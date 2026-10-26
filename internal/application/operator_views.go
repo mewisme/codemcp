@@ -52,7 +52,7 @@ func (s *ToolInventoryService) runtime() (*tools.Runtime, error) {
 	if err != nil {
 		return nil, err
 	}
-	runtime, err := tools.NewRuntimeWithAccessChecked(cfg.Integrations, cfg.Permissions.AllowDirs)
+	runtime, err := tools.NewRuntimeWithAccessChecked(cfg.Integrations.Runtime(), cfg.Permissions.AllowDirs)
 	if err != nil {
 		return nil, err
 	}

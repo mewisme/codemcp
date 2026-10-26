@@ -31,6 +31,9 @@ func openHTTPBindingsExactContext(ctx context.Context, cfg config.Config, plan l
 }
 
 func openHTTPBindingsModeContext(ctx context.Context, cfg config.Config, plan listenerPlan, exact bool) (*httpBindings, error) {
+	if err := config.ValidateCloudflare(cfg); err != nil {
+		return nil, err
+	}
 	if ctx == nil {
 		return nil, errors.New("HTTP listener operation context is unavailable")
 	}

@@ -27,7 +27,7 @@ func (a *App) Bootstrap() error {
 		}
 		if a.Tools == nil {
 			cfg := a.Config.Snapshot()
-			toolRuntime, err := tools.NewRuntimeWithAccessChecked(cfg.Integrations, cfg.Permissions.AllowDirs, func() (bool, int) { return false, 0 })
+			toolRuntime, err := tools.NewRuntimeWithAccessChecked(cfg.Integrations.Runtime(), cfg.Permissions.AllowDirs, func() (bool, int) { return false, 0 })
 			if err != nil {
 				a.bootstrapErr = fmt.Errorf("initialize tool runtime: %w", err)
 				return
@@ -151,7 +151,7 @@ func (a *App) Bootstrap() error {
 			a.Notifications.Register(notification.NewShellProviderWithPolicy(a.shellNotificationAllowed))
 		}
 		if err := application.BindRemoteOperatorOperations(a.Operations, application.RemoteOperatorServices{
-			Activity: a.Activity,
+			Activity:       a.Activity,
 			ActiveToolCall: a.Tools.ActiveToolCall,
 			CancelToolCall: func(workspaceID, callID string) (application.ToolCallCancelResult, error) {
 				result, err := a.Tools.CancelToolCall(workspaceID, callID)
@@ -312,7 +312,7 @@ func (a *App) Bootstrap() error {
 			a.bootstrapErr = err
 			return
 		}
-		a.syncMCPHTTP(a.Config.Snapshot().HTTP.MCP.Enabled)
+		a.syncMCPHTTP(mcpHTTPRuntimeRequired(a.Config.Snapshot()))
 		a.attachTunnelLifecycle()
 	})
 	if a.bootstrapErr != nil {
@@ -343,4 +343,8 @@ func (a *App) syncMCPHTTP(enabled bool) {
 	}
 	a.MCP.Activity = a.Activity
 	a.lifecycleStateMu.Unlock()
+}
+
+func mcpHTTPRuntimeRequired(cfg config.Config) bool {
+	return cfg.HTTP.MCP.Enabled || cfg.Integrations.Cloudflare.Quick.Enabled || cfg.Integrations.Cloudflare.Managed.Enabled
 }

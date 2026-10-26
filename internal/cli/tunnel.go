@@ -350,7 +350,7 @@ func tunnelRunCommand() *cobra.Command {
 
 		log := commandLogger(cmd)
 		logCommandVerbose(cmd, "TUNNEL", "tunnel.tools.initializing", "Initializing MCP tool runtime")
-		runtime, err := tools.NewRuntimeWithAccessChecked(cfg.Integrations, cfg.Permissions.AllowDirs, func() (bool, int) { return false, 0 })
+		runtime, err := tools.NewRuntimeWithAccessChecked(cfg.Integrations.Runtime(), cfg.Permissions.AllowDirs, func() (bool, int) { return false, 0 })
 		if err != nil {
 			return fmt.Errorf("initialize MCP tool runtime: %w", err)
 		}

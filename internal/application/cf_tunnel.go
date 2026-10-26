@@ -52,21 +52,13 @@ func (service *CFTunnelService) Probe(ctx context.Context) (cftunnel.ProbeResult
 }
 
 func (service *CFTunnelService) Install(ctx context.Context) (cftunnel.InstallResult, error) {
-	span := tracepkg.Start(ctx, "INTEGRATION", "integration.cf.install", "Installing Cloudflare Quick Tunnel")
-	if service == nil || service.manager == nil {
-		err := errors.New("cf-tunnel service is unavailable")
-		span.Fail(err)
-		return cftunnel.InstallResult{}, err
-	}
-	result, err := service.manager.Install(ctx)
-	span.Finish(err)
-	return result, err
+	return cftunnel.InstallResult{}, cftunnel.ErrLinkedLibrary
 }
 
 func (service *CFTunnelService) EnsureAvailable(ctx context.Context, values ...IntegrationEnsureOptions) (IntegrationEnsureResult, error) {
 	options := integrationEnsureOptions(values)
 	options.Observe = traceIntegrationEnsureObserver(ctx, options.Observe)
-	result := IntegrationEnsureResult{Integration: "cf-tunnel", Retry: "cm integration cf install"}
+	result := IntegrationEnsureResult{Integration: "cf-tunnel", Retry: "rebuild CodeMCP with go.mewis.me/cf-tunnel"}
 	if service == nil || service.LoadConfig == nil {
 		result.State, result.Detail = "failed", "cf-tunnel config loader is unavailable"
 		return result, errors.New(result.Detail)
@@ -81,7 +73,7 @@ func (service *CFTunnelService) EnsureAvailable(ctx context.Context, values ...I
 		emitIntegrationEnsureEvent(options.Observe, "cf-tunnel", "check", "skipped", result.Detail)
 		return result, nil
 	}
-	emitIntegrationEnsureEvent(options.Observe, "cf-tunnel", "check", "running", "checking existing executable")
+	emitIntegrationEnsureEvent(options.Observe, "cf-tunnel", "check", "running", "checking linked Go library")
 	status, err := service.Status(ctx)
 	result.Source = string(status.Source)
 	if err != nil {
@@ -89,60 +81,26 @@ func (service *CFTunnelService) EnsureAvailable(ctx context.Context, values ...I
 		emitIntegrationEnsureEvent(options.Observe, "cf-tunnel", "check", "failed", result.Detail)
 		return result, err
 	}
-	if status.Verified && status.Path != "" && status.Source != cftunnel.SourceUnavailable {
+	if status.Verified && status.Source == cftunnel.SourceLinked {
 		result.State = "available"
-		emitIntegrationEnsureEvent(options.Observe, "cf-tunnel", "check", "success", "existing executable available")
+		emitIntegrationEnsureEvent(options.Observe, "cf-tunnel", "check", "success", "linked Go library available")
 		return result, nil
 	}
-	if !status.ManagedSupported {
-		result.State, result.Detail = "unavailable", "managed cf-tunnel is unsupported on this platform"
-		emitIntegrationEnsureEvent(options.Observe, "cf-tunnel", "check", "unavailable", result.Detail)
-		return result, nil
-	}
-	if options.SkipManagedInstall {
-		result.State, result.Detail = "skipped", "managed installation disabled for this invocation"
-		emitIntegrationEnsureEvent(options.Observe, "cf-tunnel", "check", "skipped", result.Detail)
-		return result, nil
-	}
-	emitIntegrationEnsureEvent(options.Observe, "cf-tunnel", "install", "running", "installing managed asset")
-	installed, err := service.Install(ctx)
-	if err != nil {
-		result.State, result.Detail = "failed", err.Error()
-		emitIntegrationEnsureEvent(options.Observe, "cf-tunnel", "install", "failed", result.Detail)
-		return result, err
-	}
-	result.Source = string(installed.Status.Source)
-	switch {
-	case installed.Installed:
-		result.State = "installed"
-	case installed.AlreadyInstalled:
-		result.State = "available"
-	default:
-		result.State = "unavailable"
-	}
-	emitIntegrationEnsureEvent(options.Observe, "cf-tunnel", "install", result.State, "managed asset processed")
+	result.State, result.Detail = "unavailable", "cf-tunnel Go library is not linked into this build"
+	emitIntegrationEnsureEvent(options.Observe, "cf-tunnel", "check", "unavailable", result.Detail)
 	return result, nil
 }
 
 func (service *CFTunnelService) Update(ctx context.Context) (cftunnel.InstallResult, error) {
-	if service == nil || service.manager == nil {
-		return cftunnel.InstallResult{}, errors.New("cf-tunnel service is unavailable")
-	}
-	return service.manager.Update(ctx)
+	return cftunnel.InstallResult{}, cftunnel.ErrLinkedLibrary
 }
 
 func (service *CFTunnelService) Remove(context.Context) (cftunnel.RemoveResult, error) {
-	if service == nil || service.manager == nil {
-		return cftunnel.RemoveResult{}, errors.New("cf-tunnel service is unavailable")
-	}
-	return service.manager.Remove()
+	return cftunnel.RemoveResult{}, cftunnel.ErrLinkedLibrary
 }
 
 func (service *CFTunnelService) ResolvePath() (string, error) {
-	if service == nil || service.manager == nil {
-		return "", errors.New("cf-tunnel service is unavailable")
-	}
-	return service.manager.ResolvePath()
+	return "", cftunnel.ErrLinkedLibrary
 }
 
 func BindCFTunnelOperations(dispatcher *Dispatcher, service *CFTunnelService) error {

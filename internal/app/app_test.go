@@ -296,6 +296,7 @@ func TestReloadedShellDisableDoesNotDisableIndependentDesktopClient(t *testing.T
 
 func TestNewSharesToolRuntime(t *testing.T) {
 	cfg := config.Default()
+	cfg.HTTP.MCP.Enabled = true
 	app, err := New(cfg)
 	if err != nil {
 		t.Fatal(err)
@@ -334,6 +335,45 @@ func TestTunnelOnlyRuntimeDoesNotCreateMCPHTTPRuntime(t *testing.T) {
 	app.MCPHandler().ServeHTTP(recorder, httptest.NewRequest(http.MethodGet, "/health", nil))
 	if recorder.Code != http.StatusNotFound {
 		t.Fatalf("disabled MCP HTTP status=%d", recorder.Code)
+	}
+}
+
+func TestCloudflareQuickWithoutTCPListenerCreatesAuthenticatedMCPHandler(t *testing.T) {
+	cfg := config.Default()
+	cfg.HTTP.MCP.Enabled = false
+	cfg.Integrations.Cloudflare.Quick.Enabled = true
+	cfg.HTTP.MCP.Auth.TokenHash = "configured-hash"
+	app, err := New(cfg)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if app.MCP == nil || app.MCP.Server == nil || app.MCP.Server.Tools != app.Tools {
+		t.Fatal("Quick Tunnel requires the shared MCP handler even without a local listener")
+	}
+	request := httptest.NewRequest(http.MethodPost, "/mcp", nil)
+	response := httptest.NewRecorder()
+	app.MCPHandler().ServeHTTP(response, request)
+	if response.Code != http.StatusUnauthorized {
+		t.Fatalf("public MCP handler response=%d; want 401", response.Code)
+	}
+}
+
+func TestCloudflareManagedWithoutTCPListenerCreatesAuthenticatedMCPHandler(t *testing.T) {
+	cfg := config.Default()
+	cfg.Integrations.Cloudflare.Managed.Enabled = true
+	cfg.HTTP.MCP.Auth.TokenHash = "configured-hash"
+	app, err := New(cfg)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer app.Stop()
+	if cfg.HTTP.MCP.Enabled || app.MCP == nil || app.MCP.Server == nil || app.MCP.Server.Tools != app.Tools {
+		t.Fatal("Managed Tunnel must reuse an authenticated MCP handler without enabling direct HTTP")
+	}
+	recorder := httptest.NewRecorder()
+	app.MCPHandler().ServeHTTP(recorder, httptest.NewRequest(http.MethodPost, "/mcp", nil))
+	if recorder.Code != http.StatusUnauthorized {
+		t.Fatalf("unauthenticated managed MCP ingress returned %d", recorder.Code)
 	}
 }
 
@@ -436,6 +476,7 @@ func TestNewKeepsControllerToolsWhenFeatureInactive(t *testing.T) {
 
 func TestHandlersHonorDisabledAuthentication(t *testing.T) {
 	cfg := config.Default()
+	cfg.HTTP.MCP.Enabled = true
 	cfg.HTTP.MCP.Auth.Enabled = false
 	cfg.HTTP.Security.AllowUnauthenticatedLoopback = true
 	app, err := New(cfg)
@@ -464,6 +505,7 @@ func TestHandlersHonorDisabledAuthentication(t *testing.T) {
 
 func TestHandlersRequireEnabledAuthentication(t *testing.T) {
 	cfg := config.Default()
+	cfg.HTTP.MCP.Enabled = true
 	cfg.HTTP.MCP.Auth.TokenHash = auth.HashToken("mcp-test")
 	app, err := New(cfg)
 	if err != nil {
@@ -480,6 +522,7 @@ func TestHandlersRequireEnabledAuthentication(t *testing.T) {
 
 func TestHandlersReadAuthenticationFromRuntimeConfigStore(t *testing.T) {
 	cfg := config.Default()
+	cfg.HTTP.MCP.Enabled = true
 	cfg.HTTP.MCP.Auth.TokenHash = auth.HashToken("mcp-test")
 	app, err := New(cfg)
 	if err != nil {
@@ -502,7 +545,9 @@ func TestHandlersReadAuthenticationFromRuntimeConfigStore(t *testing.T) {
 }
 
 func TestBootstrapRewiresToolRuntime(t *testing.T) {
-	app := &App{}
+	cfg := config.Default()
+	cfg.HTTP.MCP.Enabled = true
+	app := &App{Config: config.NewRuntimeStore(cfg)}
 	if err := app.Bootstrap(); err != nil {
 		t.Fatal(err)
 	}

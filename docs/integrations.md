@@ -130,6 +130,35 @@ When Telegram topics are enabled and supported, CodeMCP provisions **Requests, C
 
 **Assets** receives approved screenshots captured with the CodeMCP `screenshot` tool whenever Telegram is connected and managed topics are effective. Screenshot approval may therefore share screen content with authorized Telegram recipients; delivery uses Telegram protected content. The screenshot result is returned to the MCP client even when Telegram upload fails. Telegram receives the **original lossless PNG screenshot as a document**, independent of the 10 MiB MCP inline image budget (which may convert to JPEG or downscale). Telegram's inline file preview may be smaller than the original file. Sensitive assets never fall back to the General chat if their Assets topic is unavailable. Other file uploads can use the same outbound asset path (PNG/JPEG/WebP/GIF, MP4/WebM/MOV, PDF, ZIP, and existing text formats), up to the Bot API's **50 MiB outbound** file upload limit. Inbound Telegram downloads stay capped at **20 MiB** and document types remain restricted.
 
-## Cloudflare quick tunnel
+## Cloudflare Tunnel (embedded Go module)
 
-The CF tunnel integration supports temporary supplemental UI flows. It is not OpenAI Secure MCP Tunnel and does not replace CodeMCP's MCP transport authority.
+CodeMCP links `go.mewis.me/cf-tunnel` at build time. It does not download or execute a separate `cf-tunnel` binary. Check the linked module with `cm integration cf status` or `cm integration cf probe`; upgrading the module requires rebuilding/updating CodeMCP.
+
+The Telegram Activity Mini App uses an independent Cloudflare Quick Tunnel connected directly to an in-memory, Telegram-authenticated HTTP handler. No local HTTP listener is opened for this Mini App. Its temporary URL changes after a reconnect; Telegram polling continues even if its tunnel cannot connect.
+
+### MCP Quick Tunnel
+
+The default `cm serve` configuration does not open a direct HTTP MCP listener or publish a public Quick Tunnel. Native Desktop/control IPC, MCP stdio and the existing OpenAI Secure MCP Tunnel are separate and unaffected.
+
+To expose CodeMCP MCP through an in-memory Cloudflare Quick Tunnel, first create the MCP authentication credential with `cm auth mcp create`, then enable the ingress:
+
+```bash
+cm config set integrations.cloudflare.quick.enabled true
+cm config set http.mcp.enabled false
+```
+
+Restart `cm serve` to activate or change the Cloudflare ingress. The ephemeral public URL is reported by the running runtime. `/mcp` still uses CodeMCP's hashed-token authentication. Do not distribute its public URL together with the MCP credential.
+
+### Dashboard-managed tunnel
+
+To use an existing Cloudflare Dashboard-managed connector, configure the public hostname and HTTP service in Cloudflare Zero Trust, and supply its connector token through an environment variable in the `cm serve` process. The default variable name is `CF_TUNNEL_TOKEN`; the variable name, not the token value, is stored in CodeMCP configuration.
+
+```bash
+cm config set integrations.cloudflare.managed.enabled true
+cm config set http.mcp.enabled true
+cm config set http.exposure.mode none
+```
+
+The managed connector and Quick Tunnel have independent `enabled` settings and may both run when configured. CodeMCP uses the embedded library for MCP ingress; no standalone binary is installed or upgraded. For Dashboard-managed ingress, configure its public hostname in Cloudflare Zero Trust and ensure the origin setting matches the running CodeMCP managed-ingress implementation. Older `cf-tunnel` builds that cannot attach a managed connector token to an in-memory handler require an authenticated **loopback-only** origin at `http.mcp.port` (default `37421`); do not enable a public direct HTTP listener. Always keep MCP authentication enabled. The Dashboard assigns the managed public hostname; the Quick URL is ephemeral.
+
+Managed connector tokens are bearer secrets. Inject `CF_TUNNEL_TOKEN` with your process manager or a protected environment; do not put its contents in `config.json`, command arguments or logs. `integrations.cloudflare.managed.token_env` selects an alternative variable name. A connector token is not a Cloudflare management API token and does not configure DNS, public hostnames or access policies. The native IPC/control endpoints must never be made public. The existing OpenAI Secure MCP Tunnel remains an independent MCP transport.

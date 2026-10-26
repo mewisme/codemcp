@@ -129,6 +129,7 @@ func runServer(cmd *cobra.Command, args []string) (runErr error) {
 	var control *runtimeControl
 	var desktop *desktoptransport.Server
 	var bindings *httpBindings
+	var cloudflare *cloudflareIngress
 	var operationMu sync.Mutex
 	var stateMu sync.RWMutex
 	lifecycle := "bootstrapping"
@@ -167,6 +168,7 @@ func runServer(cmd *cobra.Command, args []string) (runErr error) {
 		return err
 	}
 	defer func() {
+		cloudflare.Shutdown()
 		runtime.Logger.Verbose("SERVER", "server.runtime.cleanup", "Cleaning up runtime services")
 		if err := runtime.Stop(); err != nil {
 			if commandSession != nil {
@@ -249,7 +251,7 @@ func runServer(cmd *cobra.Command, args []string) (runErr error) {
 	if err := runtime.BindChatGPTWebDesktopRuntime(desktop.WebSurfaces()); err != nil {
 		return err
 	}
-	errCh := make(chan error, max(1, len(bindings.mcpListeners)))
+	errCh := make(chan error, max(3, len(bindings.mcpListeners)+2))
 	reload := func(reloadCtx context.Context) (result runtimeReloadResult, reloadErr error) {
 		if reloadCtx == nil {
 			reloadCtx = context.Background()
@@ -301,6 +303,10 @@ func runServer(cmd *cobra.Command, args []string) (runErr error) {
 		}
 		if reloadErr = config.Validate(next); reloadErr != nil {
 			configReloadSpan.FailMessage("Reload configuration validation failed", reloadErr)
+			return result, reloadErr
+		}
+		if !cloudflareConfigEqual(previousCfg, next) {
+			reloadErr = errors.New("Cloudflare MCP ingress config changed; restart cm serve to reconnect tunnels safely")
 			return result, reloadErr
 		}
 		configReloadSpan.EndMessage("Reload configuration loaded and validated", tracepkg.Int("mcp_port", next.HTTP.MCP.Port), tracepkg.String("exposure_mode", string(next.HTTP.Exposure.Mode)), tracepkg.Any("interfaces", append([]string(nil), next.HTTP.Exposure.Interfaces...)))
@@ -563,6 +569,31 @@ func runServer(cmd *cobra.Command, args []string) (runErr error) {
 	if err := waitRuntimeHTTPReady(runtimeCtx, cfg, 3*time.Second); err != nil {
 		return errors.Join(err, bindings.Shutdown())
 	}
+	cloudflareErrors := make(chan error, 2)
+	cloudflare, err = startCloudflareIngress(runtimeCtx, cfg, runtime.MCPHandler(), cloudflareErrors)
+	if err != nil {
+		runtime.Logger.Warning("NETWORK", "cloudflare.ingress.unavailable", "Cloudflare MCP ingress unavailable; local IPC remains active", err)
+	} else {
+		for _, warning := range cloudflare.warnings {
+			runtime.Logger.Warning("NETWORK", "cloudflare.ingress.partial", "One Cloudflare ingress is unavailable; other connections remain active", warning)
+		}
+		for _, url := range cloudflare.urls {
+			runtime.Logger.Ready("NETWORK", "cloudflare.quick.ready", "Cloudflare Quick MCP ingress ready", logger.With("url", url))
+		}
+		for _, id := range cloudflare.ids {
+			runtime.Logger.Ready("NETWORK", "cloudflare.managed.ready", "Cloudflare managed MCP connector ready", logger.With("tunnel_id", id))
+		}
+		go func() {
+			for {
+				select {
+				case ingressErr := <-cloudflareErrors:
+					runtime.Logger.Warning("NETWORK", "cloudflare.ingress.disconnected", "Cloudflare MCP ingress disconnected; local IPC remains active", ingressErr)
+				case <-runtimeCtx.Done():
+					return
+				}
+			}
+		}()
+	}
 	setLifecycle("listeners_ready")
 	if cfg.Tunnel.Enabled && tunnel.Configured(cfg.Tunnel) {
 		setLifecycle("tunnel_connecting")
@@ -592,6 +623,7 @@ func runServer(cmd *cobra.Command, args []string) (runErr error) {
 		if commandSession != nil {
 			commandSession.Update(presentation.ProgressPhase{ID: "server.stopping", Label: "Stopping server", State: presentation.ProgressRunning})
 		}
+		cloudflare.Shutdown()
 		listenerSpan := tracepkg.Start(runtimeCtx, "NETWORK", "server.listeners.shutdown", "Shutting down server listeners", tracepkg.String("reason", reason), tracepkg.Int("listener_count", len(bindings.mcpListeners)))
 		err := bindings.Shutdown()
 		if err != nil {

@@ -84,16 +84,13 @@ export const integrationDefinitions: IntegrationDefinition[] = [
   },
   {
     id: "cf-tunnel",
-    name: "Cloudflare binary",
-    owner: "Go Cloudflare asset manager",
+    name: "Cloudflare Tunnel",
+    owner: "Go embedded module",
     description:
-      "cloudflared executable management, separate from a running Cloudflare tunnel.",
+      "In-memory Cloudflare Quick ingress or Dashboard-managed connector via the linked Go module; no executable installation.",
     status: "integration.cf.status",
     actions: {
       probe: "integration.cf.probe",
-      install: "integration.cf.install",
-      update: "integration.cf.update",
-      remove: "integration.cf.remove",
     },
   },
   {
@@ -256,8 +253,8 @@ export function validateIntegrationDetail(
         : id === "codegraph"
           ? boolField(value, "verified")
           : boolField(raw, "verified"),
-    installed: boolField(raw, "managed_installed"),
-    supported: boolField(raw, "managed_supported"),
+    installed: id === "cf-tunnel" ? null : boolField(raw, "managed_installed"),
+    supported: id === "cf-tunnel" ? null : boolField(raw, "managed_supported"),
     state: textField(raw, "state"),
     source: textField(value, "source"),
     version:
@@ -295,10 +292,9 @@ export function validateIntegrationDetail(
   } else if (id === "cf-tunnel") {
     if (
       result.available === null ||
-      result.installed === null ||
-      result.supported === null
+      (result.source !== "linked" && result.source !== "unavailable")
     ) {
-      throw new Error("Invalid Go cloudflared binary status")
+      throw new Error("Invalid Go Cloudflare linked module status")
     }
   } else if (id === "rtk" || id === "codegraph") {
     if (
@@ -339,7 +335,7 @@ export function allowedActions(
   }
   if (id === "codegraph")
     return ["probe", "install", "install.global", "enable", "disable"]
-  if (id === "cf-tunnel") return ["probe", "install", "update", "remove"]
+  if (id === "cf-tunnel") return ["probe"]
   return []
 }
 

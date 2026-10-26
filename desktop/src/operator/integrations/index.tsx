@@ -376,24 +376,30 @@ export function DesktopIntegrationsPage({
                             label="Configured path"
                             value={boolEvidence(observed.configured)}
                           />
-                          <Evidence
-                            label="Installed"
-                            value={boolEvidence(detail?.installed)}
-                          />
+                          {selectedId !== "cf-tunnel" && (
+                            <Evidence
+                              label="Installed"
+                              value={boolEvidence(detail?.installed)}
+                            />
+                          )}
                           <Evidence
                             label={
                               selectedId === "typesafe"
                                 ? "Local configuration readiness"
                                 : selectedId === "semantic"
                                   ? "Explanation effective"
-                                  : "Binary verified"
+                                  : selectedId === "cf-tunnel"
+                                    ? "Go module linked"
+                                    : "Binary verified"
                             }
                             value={boolEvidence(detail?.available)}
                           />
-                          <Evidence
-                            label="Platform support"
-                            value={boolEvidence(detail?.supported)}
-                          />
+                          {selectedId !== "cf-tunnel" && (
+                            <Evidence
+                              label="Platform support"
+                              value={boolEvidence(detail?.supported)}
+                            />
+                          )}
                           <Evidence
                             label="Runtime ready"
                             value={
@@ -445,8 +451,15 @@ export function DesktopIntegrationsPage({
                     {selectedId === "cf-tunnel" && (
                       <Alert>
                         <AlertDescription>
-                          Cloudflare binary, not an active tunnel, provider
-                          connection or Mini App.
+                          Cloudflare Quick ingress serves authenticated MCP
+                          in memory. Dashboard-managed ingress uses a connector
+                          token from a process environment variable. Quick and
+                          Managed can be enabled independently under
+                          <code> integrations.cloudflare.quick.enabled</code> and
+                          <code> integrations.cloudflare.managed.enabled</code>.
+                          A linked module does not prove either tunnel is
+                          connected; inspect the running ingress status to
+                          confirm availability. No binary installation is needed.
                         </AlertDescription>
                       </Alert>
                     )}

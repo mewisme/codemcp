@@ -46,10 +46,11 @@ const typesafeStatus = {
 }
 const cfStatus = {
   platform: "linux",
-  source: "unavailable",
-  verified: false,
+  source: "linked",
+  version: "v0.1.1",
+  verified: true,
   managed_installed: false,
-  managed_supported: true,
+  managed_supported: false,
   path: "/private",
 }
 
@@ -271,15 +272,13 @@ describe("Go-owned integrations", () => {
         available: false,
       }
     )
-    expect(validateIntegrationDetail("cf-tunnel", cfStatus).available).toBe(
-      false
-    )
+    expect(validateIntegrationDetail("cf-tunnel", cfStatus).available).toBe(true)
     expect(() =>
       validateIntegrationDetail("typesafe", { enabled: true })
     ).toThrow(/TypeSafe/)
     expect(() =>
       validateIntegrationDetail("cf-tunnel", { platform: "linux" })
-    ).toThrow(/cloudflared/)
+    ).toThrow(/Cloudflare/)
     expect(
       validateIntegrationDetail("semantic", {
         semantic_approval_enabled: true,
@@ -288,7 +287,7 @@ describe("Go-owned integrations", () => {
     ).toMatchObject({ enabled: true, available: false })
   })
 
-  it("invokes RTK enable/install and CF removal through exact authorized capabilities", async () => {
+  it("invokes RTK enable/install and only CF probe through exact authorized capabilities", async () => {
     mocked.mockResolvedValueOnce(rtkStatus)
     await runIntegrationAction(binding, "rtk", "enable")
     expect(mocked).toHaveBeenLastCalledWith(
@@ -309,16 +308,17 @@ describe("Go-owned integrations", () => {
       8,
       "run-8"
     )
-    mocked.mockResolvedValueOnce({ status: cfStatus, removed: true })
-    await runIntegrationAction(binding, "cf-tunnel", "remove")
+    mocked.mockResolvedValueOnce({ status: cfStatus, version: "v0.1.1" })
+    await runIntegrationAction(binding, "cf-tunnel", "probe")
     expect(mocked).toHaveBeenLastCalledWith(
-      "integration.cf.remove",
+      "integration.cf.probe",
       {},
-      true,
+      false,
       "runtime-a",
       8,
       "run-8"
     )
+    await expect(runIntegrationAction(binding, "cf-tunnel", "install")).rejects.toThrow(/Unsupported/)
   })
 
   it("uses Go config compare-and-set to toggle global CodeGraph configuration", async () => {

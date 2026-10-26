@@ -17,6 +17,7 @@ import (
 
 func TestValidateRequiresAuthTokens(t *testing.T) {
 	cfg := Default()
+	cfg.HTTP.MCP.Enabled = true
 	cfg.Tunnel.Enabled = false
 	if err := Validate(cfg); err == nil {
 		t.Fatal("expected missing auth token validation error")
@@ -27,18 +28,18 @@ func TestValidateRequiresAuthTokens(t *testing.T) {
 	}
 }
 
-func TestValidateRequiresAtLeastOneMCPTransport(t *testing.T) {
+func TestValidateAllowsLocalIPCWithoutPublicMCPTransport(t *testing.T) {
 	cfg := Default()
 	cfg.Tunnel.Enabled = false
 	cfg.HTTP.MCP.Auth.Enabled = false
 	cfg.HTTP.Security.AllowUnauthenticatedLoopback = true
 	cfg.HTTP.MCP.Enabled = false
-	if err := Validate(cfg); err == nil || !strings.Contains(err.Error(), "at least one MCP transport") {
-		t.Fatalf("both transports disabled err=%v", err)
+	if err := Validate(cfg); err != nil {
+		t.Fatalf("IPC-only runtime rejected: %v", err)
 	}
 	cfg.Tunnel.Enabled = true
-	if err := Validate(cfg); err == nil || !strings.Contains(err.Error(), "at least one MCP transport") {
-		t.Fatalf("enabled unconfigured tunnel satisfied transport requirement err=%v", err)
+	if err := Validate(cfg); err != nil {
+		t.Fatalf("unconfigured optional Secure MCP Tunnel rejected: %v", err)
 	}
 	cfg.Tunnel.ID = "tunnel_test"
 	cfg.Tunnel.APIKey = "runtime-secret"
@@ -52,17 +53,17 @@ func TestValidateRequiresAtLeastOneMCPTransport(t *testing.T) {
 	}
 }
 
-func TestConfigSaveRejectsDisablingAllMCPTransports(t *testing.T) {
+func TestConfigSaveAllowsIPCOnlyTransport(t *testing.T) {
 	root := t.TempDir()
 	cfg := Default()
 	cfg.HTTP.MCP.Enabled = false
 	cfg.Tunnel.Enabled = false
 	err := saveAt(filepath.Join(root, "config.json"), filepath.Join(root, "tunnel.json"), cfg)
-	if err == nil || !strings.Contains(err.Error(), "at least one MCP transport") {
+	if err != nil {
 		t.Fatalf("save err=%v", err)
 	}
-	if _, statErr := os.Stat(filepath.Join(root, "config.json")); !os.IsNotExist(statErr) {
-		t.Fatalf("invalid transport config was persisted: %v", statErr)
+	if _, statErr := os.Stat(filepath.Join(root, "config.json")); statErr != nil {
+		t.Fatalf("IPC-only transport config was not persisted: %v", statErr)
 	}
 }
 
@@ -74,6 +75,7 @@ func TestValidateNetworkExposureRequiresAuth(t *testing.T) {
 	} {
 		t.Run(string(exposure.Mode), func(t *testing.T) {
 			cfg := Default()
+			cfg.HTTP.MCP.Enabled = true
 			cfg.Tunnel.Enabled = false
 			cfg.HTTP.Exposure = exposure
 			cfg.HTTP.Security.AllowInsecure = true
@@ -105,6 +107,7 @@ func TestValidateNetworkExposureRequiresAuth(t *testing.T) {
 
 func TestValidateNetworkExposureRequiresExplicitInsecureHTTPOptIn(t *testing.T) {
 	cfg := Default()
+	cfg.HTTP.MCP.Enabled = true
 	cfg.Tunnel.Enabled = false
 	cfg.HTTP.Exposure = ExposureConfig{Mode: ExposureAll, Interfaces: []string{}}
 	cfg.HTTP.MCP.Auth.TokenHash = "mcp"
@@ -119,6 +122,7 @@ func TestValidateNetworkExposureRequiresExplicitInsecureHTTPOptIn(t *testing.T) 
 
 func TestValidateUnauthenticatedLoopbackRequiresAcknowledgement(t *testing.T) {
 	cfg := Default()
+	cfg.HTTP.MCP.Enabled = true
 	cfg.Tunnel.Enabled = false
 	cfg.HTTP.MCP.Auth.Enabled = false
 	if err := Validate(cfg); err == nil || !strings.Contains(err.Error(), "allow_unauthenticated_loopback") {
@@ -519,7 +523,7 @@ func TestExplainMigrationRejectsCanonicalAndLegacyConflict(t *testing.T) {
 
 func TestDefaultServerUsesExposurePolicy(t *testing.T) {
 	cfg := Default()
-	if !cfg.HTTP.MCP.Enabled || cfg.HTTP.MCP.Port != 37421 || cfg.HTTP.Exposure.Mode != ExposureNone || len(cfg.HTTP.Exposure.Interfaces) != 0 {
+	if cfg.HTTP.MCP.Enabled || cfg.HTTP.MCP.Port != 37421 || cfg.HTTP.Exposure.Mode != ExposureNone || len(cfg.HTTP.Exposure.Interfaces) != 0 {
 		t.Fatalf("http mcp = %#v", cfg.HTTP.MCP)
 	}
 }

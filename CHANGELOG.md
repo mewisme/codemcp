@@ -9,6 +9,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Changed
 
+- Cloudflare Tunnel now links `go.mewis.me/cf-tunnel` directly into CodeMCP rather than downloading an executable. Telegram Activity Mini App uses an authenticated in-memory Quick Tunnel handler without a local listening port; integration management now reports the linked module instead of offering binary install/update/remove.
+
+- Direct HTTP MCP listening is disabled by default. Cloudflare Quick and Dashboard-managed MCP tunnels can both use an authenticated in-process handler, independently, without a loopback listener. Dashboard-managed connector tokens are sourced from a protected environment variable; the hostname/path routing remains Dashboard-managed. OpenAI Secure MCP Tunnel, native Desktop IPC and stdio remain separate.
+
+- Cloudflare settings now live under `integrations.cloudflare.*` instead of a top-level `cloudflare` object. Existing configurations are migrated without discarding Quick/Managed enablement or token environment references; conflicting old and new fields are rejected.
+
 - Linux scoped-broker signing key reads now walk protected parent directories using pinned no-follow file descriptors rather than resolving the full path after a separate metadata check. Final file identity is revalidated through its pinned parent; symlinked ancestors, hardlinked keys, unsafe directory modes and swapped endpoints remain denied.
 
 - Developer Makefile and PowerShell workflows now run Go without rebuilding embedded frontend assets by default. Set `EMBED=1` to rebuild them for runtime, build, test, and local-install commands.

@@ -82,6 +82,7 @@ func TestHTTPReadinessTraceAggregatesRetries(t *testing.T) {
 	ctx := tracepkg.WithObserver(context.Background(), collector.Observe)
 	cfg := config.Default()
 	cfg.HTTP.MCP.Port = testServerPort(t, server.Listener.Addr())
+	cfg.HTTP.MCP.Enabled = true
 	if err := waitRuntimeHTTPReady(ctx, cfg, time.Second); err != nil {
 		t.Fatal(err)
 	}
@@ -147,6 +148,7 @@ func TestServerReloadTraceIncludesDecisionPortsAndShutdown(t *testing.T) {
 	}
 	initialMCP := freeServerTracePort(t)
 	cfg := config.Default()
+	cfg.HTTP.MCP.Enabled = true
 	cfg.HTTP.MCP.Port = initialMCP
 	cfg.HTTP.MCP.Auth.Enabled = false
 	cfg.HTTP.Security.AllowUnauthenticatedLoopback = true

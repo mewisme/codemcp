@@ -180,6 +180,20 @@ type HTTPConfig struct {
 	MCP      MCPHTTPConfig      `json:"mcp"`
 }
 
+type CloudflareConfig struct {
+	Quick   CloudflareQuickConfig   `json:"quick"`
+	Managed CloudflareManagedConfig `json:"managed"`
+}
+
+type CloudflareQuickConfig struct {
+	Enabled bool `json:"enabled"`
+}
+
+type CloudflareManagedConfig struct {
+	Enabled  bool   `json:"enabled"`
+	TokenEnv string `json:"token_env"`
+}
+
 type HTTPSecurityConfig struct {
 	AllowInsecure                bool `json:"allow_insecure"`
 	AllowUnauthenticatedLoopback bool `json:"allow_unauthenticated_loopback"`
@@ -232,14 +246,42 @@ type legacyAuthConfig struct {
 	AdminTokenHash  string `json:"admin_token_hash,omitempty"`
 }
 
-type IntegrationsConfig = integrations.Config
+type IntegrationsConfig struct {
+	Ponytail   integrations.Ponytail   `json:"ponytail"`
+	Caveman    integrations.Caveman    `json:"caveman"`
+	Fanout     integrations.Fanout     `json:"fanout"`
+	RTK        integrations.RTK        `json:"rtk"`
+	CodeGraph  integrations.CodeGraph  `json:"codegraph"`
+	TypeSafe   integrations.TypeSafe   `json:"typesafe"`
+	Browser    integrations.Browser    `json:"browser"`
+	ChatGPTWeb integrations.ChatGPTWeb `json:"chatgpt_web"`
+	Cloudflare CloudflareConfig        `json:"cloudflare"`
+}
+
+func (value IntegrationsConfig) Runtime() integrations.Config {
+	return integrations.Config{
+		Ponytail: value.Ponytail, Caveman: value.Caveman, Fanout: value.Fanout,
+		RTK: value.RTK, CodeGraph: value.CodeGraph, TypeSafe: value.TypeSafe,
+		Browser: value.Browser, ChatGPTWeb: value.ChatGPTWeb,
+	}
+}
+
+func defaultIntegrations() IntegrationsConfig {
+	base := integrations.Default()
+	return IntegrationsConfig{
+		Ponytail: base.Ponytail, Caveman: base.Caveman, Fanout: base.Fanout,
+		RTK: base.RTK, CodeGraph: base.CodeGraph, TypeSafe: base.TypeSafe,
+		Browser: base.Browser, ChatGPTWeb: base.ChatGPTWeb,
+		Cloudflare: CloudflareConfig{Managed: CloudflareManagedConfig{TokenEnv: "CF_TUNNEL_TOKEN"}},
+	}
+}
 
 func Default() Config {
 	return Config{
 		HTTP: HTTPConfig{
 			Exposure: ExposureConfig{Mode: ExposureNone, Interfaces: []string{}},
 			Security: HTTPSecurityConfig{},
-			MCP: MCPHTTPConfig{Enabled: true, Port: 37421, Auth: MCPHTTPAuthConfig{
+			MCP: MCPHTTPConfig{Enabled: false, Port: 37421, Auth: MCPHTTPAuthConfig{
 				Enabled: true, LegacyBearer: true,
 			}},
 		},
@@ -268,7 +310,7 @@ func Default() Config {
 		Telemetry:    TelemetryConfig{Enabled: true},
 		Attribution:  attribution.DefaultConfig(),
 		Telegram:     TelegramConfig{Enabled: true, AllowedUserIDs: []int64{}, TopicsEnabled: true, LogsMiniApp: TelegramLogsMiniAppConfig{Enabled: true}},
-		Integrations: integrations.Default(),
+		Integrations: defaultIntegrations(),
 		Tunnel:       tunnel.Config{Enabled: true, Admin: tunnel.AdminConfig{Enabled: true, EnabledSet: true}},
 	}
 }
@@ -441,6 +483,10 @@ func loadAtWithTunnelSecretPolicy(configPath, secretPath string, policy tunnelSe
 	if err != nil {
 		return cfg, err
 	}
+	legacyCloudflare, err := migrateLegacyCloudflareConfig(data, &cfg)
+	if err != nil {
+		return cfg, err
+	}
 	cfg.HTTP.Exposure = NormalizeExposure(cfg.HTTP.Exposure)
 	legacyRuntime, legacyAdmin := cfg.Tunnel.APIKey, cfg.Tunnel.Admin.Key
 	legacyRuntimeMarker := legacyRuntime == secretFileMarker
@@ -455,7 +501,7 @@ func loadAtWithTunnelSecretPolicy(configPath, secretPath string, policy tunnelSe
 	if err != nil {
 		return cfg, err
 	}
-	if retiredAdmin || legacyNotifications || legacyHTTP || legacyExplain || migrateSecrets || legacyRuntime != "" || legacyAdmin != "" {
+	if retiredAdmin || legacyNotifications || legacyHTTP || legacyExplain || legacyCloudflare || migrateSecrets || legacyRuntime != "" || legacyAdmin != "" {
 		if err := saveAt(configPath, secretPath, cfg); err != nil {
 			return cfg, fmt.Errorf("migrate configuration: %w", err)
 		}
@@ -622,7 +668,7 @@ func migrateLegacyHTTPConfig(data []byte, cfg *Config) (bool, error) {
 		Auth   legacyAuthConfig   `json:"auth"`
 	}{
 		Server: legacyServerConfig{
-			Enabled: cfg.HTTP.MCP.Enabled, Port: cfg.HTTP.MCP.Port, Expose: cfg.HTTP.Exposure,
+			Enabled: true, Port: cfg.HTTP.MCP.Port, Expose: cfg.HTTP.Exposure,
 			AllowInsecureHTTP: cfg.HTTP.Security.AllowInsecure, AllowUnauthenticatedLoopback: cfg.HTTP.Security.AllowUnauthenticatedLoopback,
 		},
 		Auth: legacyAuthConfig{
@@ -760,6 +806,9 @@ func saveAt(configPath, secretPath string, cfg Config) error {
 
 func saveAtWithSecretSaver(configPath, secretPath string, cfg Config, saveSecret func(string, tunnel.Config) error) error {
 	if err := ValidateMCPTransports(cfg); err != nil {
+		return err
+	}
+	if err := ValidateCloudflare(cfg); err != nil {
 		return err
 	}
 	if err := ValidateShellConfig(cfg.Shell); err != nil {
@@ -1115,6 +1164,17 @@ func mergeConfigData(path string, persisted, runtime Config) ([]byte, error) {
 		shell["workspaces"] = shellOverlay["workspaces"]
 	}
 	if existingRoot, ok := base.(map[string]any); ok {
+		if readErr == nil {
+			previous := Default()
+			if _, err := migrateLegacyCloudflareConfig(existingData, &previous); err != nil {
+				return nil, err
+			}
+			if _, legacyCloudflare := existingRoot["cloudflare"]; legacyCloudflare {
+				if previous.Integrations.Cloudflare != runtime.Integrations.Cloudflare {
+					return nil, errors.New("legacy cloudflare configuration differs from requested values; load and migrate before saving")
+				}
+			}
+		}
 		existingTunnel, _ := existingRoot["tunnel"].(map[string]any)
 		mergedTunnel := ensureGenericObject(merged, "tunnel")
 		if _, exists := existingTunnel["api_key"]; exists {
@@ -1132,6 +1192,7 @@ func mergeConfigData(path string, persisted, runtime Config) ([]byte, error) {
 	delete(merged, "server")
 	delete(merged, "admin")
 	delete(merged, "auth")
+	delete(merged, "cloudflare")
 	// MergeGeneric preserves unknown fields from pre-retirement releases.
 	// Remove only this retired HTTP namespace; tunnel.admin is independent.
 	if http, ok := merged["http"].(map[string]any); ok {

@@ -11,10 +11,10 @@ import (
 	"go.mewis.me/codemcp/internal/upstream"
 )
 
-func TestCFTunnelScreenExposesManagedAssetLifecycleWithoutSecondTunnelAuthority(t *testing.T) {
+func TestCFTunnelScreenExposesLinkedModuleWithoutSecondTunnelAuthority(t *testing.T) {
 	status := cftunnel.Status{
-		Version: "v0.0.1", Platform: "linux/amd64", Source: cftunnel.SourceUnavailable,
-		ManagedSupported: true, Consumer: "Telegram Logs Mini App",
+		Version: "v0.1.1", Platform: "linux/amd64", Source: cftunnel.SourceLinked,
+		Verified: true, Consumer: "Telegram Logs Mini App",
 	}
 	dispatcher := &domainTestDispatcher{values: map[capability.ID]any{capability.IntegrationCFStatus: status}}
 	ui, owner := newDomainTestInterface(t, dispatcher)
@@ -23,26 +23,25 @@ func TestCFTunnelScreenExposesManagedAssetLifecycleWithoutSecondTunnelAuthority(
 		t.Fatal(err)
 	}
 	text := RichFallback(screen.Rich).Text
-	for _, want := range []string{"Cloudflare Quick Tunnel", "v0.0.1", "Telegram Logs Mini App", "Secure MCP Tunnel remains separate"} {
+	for _, want := range []string{"Cloudflare Tunnel", "v0.1.1", "Telegram Logs Mini App", "Secure MCP Tunnel remains separate", "integrations.cloudflare.quick.enabled", "integrations.cloudflare.managed.enabled"} {
 		if !strings.Contains(text, want) {
 			t.Fatalf("cf-tunnel screen missing %q: %q", want, text)
 		}
 	}
 	labels := keyboardLabels(screen.Keyboard)
-	for _, want := range []string{"Probe", "Install managed", "Back", "Home"} {
+	for _, want := range []string{"Probe", "Back", "Home"} {
 		if !strings.Contains(labels, want) {
 			t.Fatalf("cf-tunnel keyboard missing %q: %s", want, labels)
 		}
 	}
-	if strings.Contains(labels, "Remove managed") || strings.Contains(labels, "Update managed") {
-		t.Fatalf("unavailable cf-tunnel exposed managed-only actions: %s", labels)
+	if strings.Contains(labels, "Install managed") || strings.Contains(labels, "Remove managed") || strings.Contains(labels, "Update managed") {
+		t.Fatalf("embedded cf-tunnel exposed binary installer actions: %s", labels)
 	}
 }
 
-func TestCFTunnelScreenExposesUpdateAndManagedOnlyRemoveWhenInstalled(t *testing.T) {
+func TestCFTunnelScreenDoesNotExposeBinaryManagementWhenUnavailable(t *testing.T) {
 	status := cftunnel.Status{
-		Version: "v0.0.1", Platform: "linux/amd64", Source: cftunnel.SourceManaged, Path: "/managed/cf-tunnel",
-		Verified: true, ManagedSupported: true, ManagedInstalled: true, Consumer: "Telegram Logs Mini App",
+		Platform: "linux/amd64", Source: cftunnel.SourceUnavailable, Consumer: "Telegram Logs Mini App",
 	}
 	dispatcher := &domainTestDispatcher{values: map[capability.ID]any{capability.IntegrationCFStatus: status}}
 	ui, owner := newDomainTestInterface(t, dispatcher)
@@ -51,13 +50,13 @@ func TestCFTunnelScreenExposesUpdateAndManagedOnlyRemoveWhenInstalled(t *testing
 		t.Fatal(err)
 	}
 	labels := keyboardLabels(screen.Keyboard)
-	for _, want := range []string{"Probe", "Update managed", "Remove managed"} {
+	for _, want := range []string{"Probe", "Back", "Home"} {
 		if !strings.Contains(labels, want) {
 			t.Fatalf("managed cf-tunnel keyboard missing %q: %s", want, labels)
 		}
 	}
-	if strings.Contains(labels, "Install managed") {
-		t.Fatalf("managed cf-tunnel unexpectedly exposes Install: %s", labels)
+	if strings.Contains(labels, "Install managed") || strings.Contains(labels, "Update managed") || strings.Contains(labels, "Remove managed") {
+		t.Fatalf("embedded cf-tunnel unexpectedly exposes binary management: %s", labels)
 	}
 }
 

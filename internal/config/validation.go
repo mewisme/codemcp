@@ -39,6 +39,9 @@ func Validate(cfg Config) error {
 	if cfg.HTTP.MCP.Port < 1 || cfg.HTTP.MCP.Port > 65535 {
 		return fmt.Errorf("http.mcp.port must be between 1 and 65535: %d", cfg.HTTP.MCP.Port)
 	}
+	if err := ValidateCloudflare(cfg); err != nil {
+		return err
+	}
 	if _, err := NormalizeAllowDirs(cfg.Permissions.AllowDirs); err != nil {
 		return err
 	}
@@ -506,9 +509,7 @@ func SecurityWarnings(cfg Config) []string {
 }
 
 func ValidateMCPTransports(cfg Config) error {
-	if !cfg.HTTP.MCP.Enabled && (!cfg.Tunnel.Enabled || !tunnel.Configured(cfg.Tunnel)) {
-		return errors.New("at least one MCP transport must be usable: enable MCP HTTP (http.mcp.enabled) or fully configure the OpenAI Secure MCP Tunnel (tunnel.enabled, tunnel.id, and runtime API key)")
-	}
+	// Local IPC remains available without exposing an MCP network endpoint.
 	return nil
 }
 

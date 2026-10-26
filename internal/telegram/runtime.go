@@ -78,7 +78,6 @@ type Options struct {
 	StopTimeout      time.Duration
 	DeliveryInterval time.Duration
 	MiniAppLauncher  QuickTunnelLauncher
-	CFTunnelResolver func() (string, error)
 }
 
 type Runtime struct {
@@ -154,7 +153,7 @@ func NewRuntime(options Options) *Runtime {
 	} else if deliveryInterval == 0 {
 		deliveryInterval = defaultDeliveryInterval
 	}
-	return &Runtime{root: options.Root, factory: factory, pollTimeout: pollTimeout, reconnectDelay: reconnectDelay, stopTimeout: stopTimeout, deliveryInterval: deliveryInterval, logsMiniApp: newLogsMiniAppRuntime(options.MiniAppLauncher, options.CFTunnelResolver)}
+	return &Runtime{root: options.Root, factory: factory, pollTimeout: pollTimeout, reconnectDelay: reconnectDelay, stopTimeout: stopTimeout, deliveryInterval: deliveryInterval, logsMiniApp: newLogsMiniAppRuntime(options.MiniAppLauncher)}
 }
 
 func (runtime *Runtime) SetHandler(handler Handler) {

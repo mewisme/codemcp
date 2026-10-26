@@ -343,7 +343,7 @@ func TestPostInstallCoordinatorIncludesCFTunnelAndKeepsFailuresSupplemental(t *t
 	if result.Integrations[0].Integration != "rtk" || result.Integrations[1].Integration != "codegraph" || result.Integrations[2].Integration != "cf-tunnel" {
 		t.Fatalf("integration order=%#v", result.Integrations)
 	}
-	if result.Integrations[2].State != "failed" || len(result.Warnings) == 0 {
+	if result.Integrations[2].State != "unavailable" || len(result.Warnings) != 0 {
 		t.Fatalf("cf outcome=%#v warnings=%#v", result.Integrations[2], result.Warnings)
 	}
 }
@@ -381,7 +381,7 @@ func TestPostInstallCoordinatorProgressOrderingIsDeterministic(t *testing.T) {
 	wantEvents := []string{
 		"rtk/check/running", "rtk/check/success",
 		"codegraph/check/running", "codegraph/install/running", "codegraph/install/installed",
-		"cf-tunnel/check/running", "cf-tunnel/install/running", "cf-tunnel/install/failed",
+		"cf-tunnel/check/running", "cf-tunnel/check/unavailable",
 	}
 	gotEvents := make([]string, 0, len(events))
 	for _, event := range events {
@@ -390,11 +390,11 @@ func TestPostInstallCoordinatorProgressOrderingIsDeterministic(t *testing.T) {
 	if strings.Join(gotEvents, "|") != strings.Join(wantEvents, "|") {
 		t.Fatalf("events=%v want=%v", gotEvents, wantEvents)
 	}
-	if len(result.Integrations) != 3 || result.Integrations[0].State != "available" || result.Integrations[1].State != "installed" || result.Integrations[2].State != "failed" {
+	if len(result.Integrations) != 3 || result.Integrations[0].State != "available" || result.Integrations[1].State != "installed" || result.Integrations[2].State != "unavailable" {
 		t.Fatalf("result=%#v", result)
 	}
-	if len(result.Warnings) == 0 {
-		t.Fatal("failed supplemental integration was not surfaced as a warning")
+	if len(result.Warnings) != 0 {
+		t.Fatalf("unlinked Go module should not emit an installer warning: %v", result.Warnings)
 	}
 }
 

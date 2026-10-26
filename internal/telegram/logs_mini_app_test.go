@@ -44,13 +44,13 @@ type miniAppFakeLauncher struct {
 	mu        sync.Mutex
 	processes []*miniAppFakeProcess
 	err       error
-	origins   []string
+	handlers  []http.Handler
 }
 
-func (launcher *miniAppFakeLauncher) Start(_ context.Context, origin string) (QuickTunnelProcess, error) {
+func (launcher *miniAppFakeLauncher) Start(_ context.Context, handler http.Handler) (QuickTunnelProcess, error) {
 	launcher.mu.Lock()
 	defer launcher.mu.Unlock()
-	launcher.origins = append(launcher.origins, origin)
+	launcher.handlers = append(launcher.handlers, handler)
 	if launcher.err != nil {
 		return nil, launcher.err
 	}
@@ -271,7 +271,7 @@ func TestLogsMiniAppAbsentDependencyDoesNotDisableTelegramPolling(t *testing.T) 
 	}
 	health := runtime.Health()
 	if !health.Running || health.LogsMiniApp.State != MiniAppDegraded || health.LogsMiniApp.DependencyAvailable ||
-		!health.LogsMiniApp.ListenerReady || health.LogsMiniApp.TunnelRunning || health.LogsMiniApp.PublicIngressReady {
+		health.LogsMiniApp.ListenerReady || health.LogsMiniApp.TunnelRunning || health.LogsMiniApp.PublicIngressReady {
 		t.Fatalf("Telegram runtime/mini app health=%#v", health)
 	}
 	if menu := api.menus[42]; menu.Type != MenuButtonCommands {
@@ -303,8 +303,45 @@ func TestLogsMiniAppRetriesMissingDependencyAndRecoversAfterInstall(t *testing.T
 	}
 	health := runtime.Health()
 	if health.State != MiniAppReady || health.PublicURL != "https://recovered.trycloudflare.com/" || !health.DependencyAvailable ||
-		!health.ListenerReady || !health.TunnelRunning || !health.PublicIngressReady {
+		health.ListenerReady || !health.TunnelRunning || !health.PublicIngressReady {
 		t.Fatalf("recovered health=%#v", health)
+	}
+}
+
+func TestLogsMiniAppUsesInMemoryHandlerWithoutLocalListener(t *testing.T) {
+	process := &miniAppFakeProcess{events: make(chan QuickTunnelEvent, 1), done: make(chan error, 1)}
+	launcher := &miniAppFakeLauncher{processes: []*miniAppFakeProcess{process}}
+	runtime := newLogsMiniAppRuntime(launcher)
+	t.Cleanup(runtime.Stop)
+	cfg := config.TelegramConfig{Enabled: true, AllowedUserIDs: []int64{42}, LogsMiniApp: config.TelegramLogsMiniAppConfig{Enabled: true}}
+	if err := runtime.Reconcile(t.Context(), cfg, "123456:test-token"); err != nil {
+		t.Fatal(err)
+	}
+	deadline := time.Now().Add(time.Second)
+	for {
+		launcher.mu.Lock()
+		ready := len(launcher.handlers) != 0
+		var handler http.Handler
+		if ready {
+			handler = launcher.handlers[0]
+		}
+		launcher.mu.Unlock()
+		if ready {
+			request := httptest.NewRequest(http.MethodGet, "/api/logs/snapshot", nil)
+			response := httptest.NewRecorder()
+			handler.ServeHTTP(response, request)
+			if response.Code != http.StatusUnauthorized {
+				t.Fatalf("in-memory handler returned %d, want unauthorized", response.Code)
+			}
+			if health := runtime.Health(); health.Listener != "" || health.ListenerReady {
+				t.Fatalf("in-memory tunnel opened an HTTP listener: %+v", health)
+			}
+			return
+		}
+		if time.Now().After(deadline) {
+			t.Fatal("in-memory tunnel handler was not created")
+		}
+		time.Sleep(time.Millisecond)
 	}
 }
 

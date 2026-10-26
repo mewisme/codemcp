@@ -1,7 +1,6 @@
 package telegram
 
 import (
-	"bufio"
 	"context"
 	"crypto/hmac"
 	"crypto/rand"
@@ -11,11 +10,8 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
-	"io"
-	"net"
 	"net/http"
 	"net/url"
-	"os"
 	"os/exec"
 	"sort"
 	"strconv"
@@ -23,6 +19,7 @@ import (
 	"sync"
 	"time"
 
+	cftunnel "go.mewis.me/cf-tunnel"
 	"go.mewis.me/codemcp/internal/application"
 	"go.mewis.me/codemcp/internal/capability"
 	"go.mewis.me/codemcp/internal/config"
@@ -75,94 +72,46 @@ type QuickTunnelProcess interface {
 }
 
 type QuickTunnelLauncher interface {
-	Start(context.Context, string) (QuickTunnelProcess, error)
+	Start(context.Context, http.Handler) (QuickTunnelProcess, error)
 }
 
-type externalQuickTunnelLauncher struct {
-	resolveExecutable func() (string, error)
+type embeddedQuickTunnelLauncher struct{}
+
+type embeddedQuickTunnelProcess struct {
+	cancel context.CancelFunc
+	events chan QuickTunnelEvent
+	done   chan error
+	once   sync.Once
 }
 
-type externalQuickTunnelProcess struct {
-	cmd      *exec.Cmd
-	events   chan QuickTunnelEvent
-	done     chan error
-	finished chan struct{}
-	once     sync.Once
-}
-
-func (launcher externalQuickTunnelLauncher) Start(ctx context.Context, origin string) (QuickTunnelProcess, error) {
-	if launcher.resolveExecutable == nil {
-		return nil, errors.New("cf-tunnel executable resolver is unavailable")
+func (embeddedQuickTunnelLauncher) Start(ctx context.Context, handler http.Handler) (QuickTunnelProcess, error) {
+	if handler == nil {
+		return nil, errors.New("Activity Mini App handler is unavailable")
 	}
-	path, err := launcher.resolveExecutable()
+	runCtx, cancel := context.WithCancel(ctx)
+	tunnel, err := cftunnel.Start(runCtx, cftunnel.Config{Handler: handler})
 	if err != nil {
-		return nil, fmt.Errorf("resolve cf-tunnel executable: %w", err)
-	}
-	cmd := exec.Command(path, "--origin", origin)
-	stdout, err := cmd.StdoutPipe()
-	if err != nil {
+		cancel()
 		return nil, err
 	}
-	stderr, err := cmd.StderrPipe()
-	if err != nil {
-		return nil, err
-	}
-	if err := cmd.Start(); err != nil {
-		return nil, err
-	}
-	process := &externalQuickTunnelProcess{cmd: cmd, events: make(chan QuickTunnelEvent, 16), done: make(chan error, 1), finished: make(chan struct{})}
-	go process.scan(stdout)
-	go io.Copy(io.Discard, stderr)
+	process := &embeddedQuickTunnelProcess{cancel: cancel, events: make(chan QuickTunnelEvent, 2), done: make(chan error, 1)}
 	go func() {
-		err := cmd.Wait()
-		process.done <- err
-		close(process.done)
-		close(process.finished)
-	}()
-	go func() {
-		select {
-		case <-ctx.Done():
-			process.Stop()
-		case <-process.finished:
+		defer close(process.events)
+		defer close(process.done)
+		if err := tunnel.WaitUntilReady(runCtx); err == nil {
+			process.events <- QuickTunnelEvent{State: "ready", URL: tunnel.PublicURL()}
 		}
+		process.done <- tunnel.Wait()
 	}()
 	return process, nil
 }
 
-func (process *externalQuickTunnelProcess) scan(reader io.Reader) {
-	defer close(process.events)
-	scanner := bufio.NewScanner(reader)
-	scanner.Buffer(make([]byte, 1024), 64<<10)
-	for scanner.Scan() {
-		var event QuickTunnelEvent
-		if err := json.Unmarshal(scanner.Bytes(), &event); err != nil {
-			continue
-		}
-		select {
-		case process.events <- event:
-		default:
-		}
+func (process *embeddedQuickTunnelProcess) Events() <-chan QuickTunnelEvent { return process.events }
+func (process *embeddedQuickTunnelProcess) Done() <-chan error              { return process.done }
+func (process *embeddedQuickTunnelProcess) Stop() {
+	if process != nil {
+		process.once.Do(process.cancel)
 	}
-}
-
-func (process *externalQuickTunnelProcess) Events() <-chan QuickTunnelEvent { return process.events }
-func (process *externalQuickTunnelProcess) Done() <-chan error              { return process.done }
-func (process *externalQuickTunnelProcess) Stop() {
-	if process == nil || process.cmd == nil || process.cmd.Process == nil {
-		return
-	}
-	process.once.Do(func() {
-		_ = process.cmd.Process.Signal(os.Interrupt)
-		go func() {
-			timer := time.NewTimer(miniAppStopTimeout)
-			defer timer.Stop()
-			select {
-			case <-process.finished:
-			case <-timer.C:
-				_ = process.cmd.Process.Kill()
-			}
-		}()
-	})
 }
 
 type miniAppSession struct {
@@ -245,7 +194,7 @@ func (ui *Interface) logsMiniAppScreen(owner ViewOwner) (Screen, error) {
 			if !health.Enabled {
 				message = "Enable telegram.logs_mini_app.enabled to start the read-only Activity Mini App."
 			} else if !health.DependencyAvailable {
-				message = "Run cm integration cf install for the managed asset or install cf-tunnel globally yourself. Telegram polling and administration remain available without it."
+				message = "Embedded Cloudflare Tunnel could not connect. Telegram polling and administration remain available."
 			} else {
 				message = "The Activity Mini App is not ready yet."
 			}
@@ -257,13 +206,9 @@ func (ui *Interface) logsMiniAppScreen(owner ViewOwner) (Screen, error) {
 	})}, nil
 }
 
-func newLogsMiniAppRuntime(launcher QuickTunnelLauncher, resolvers ...func() (string, error)) *LogsMiniAppRuntime {
-	var resolveExecutable func() (string, error)
-	if len(resolvers) > 0 {
-		resolveExecutable = resolvers[0]
-	}
+func newLogsMiniAppRuntime(launcher QuickTunnelLauncher) *LogsMiniAppRuntime {
 	if launcher == nil {
-		launcher = externalQuickTunnelLauncher{resolveExecutable: resolveExecutable}
+		launcher = embeddedQuickTunnelLauncher{}
 	}
 	return &LogsMiniAppRuntime{launcher: launcher, now: time.Now, streams: newMiniAppStreamRegistry(), sessions: map[string]miniAppSession{}, health: LogsMiniAppHealth{State: MiniAppDisabled}}
 }
@@ -299,17 +244,11 @@ func (runtime *LogsMiniAppRuntime) Reconcile(ctx context.Context, cfg config.Tel
 		runtime.mu.Unlock()
 		return nil
 	}
-	listener, err := net.Listen("tcp", "127.0.0.1:0")
-	if err != nil {
-		runtime.setDegraded(cfg, fingerprint, fmt.Errorf("start loopback Activity Mini App listener: %w", err))
-		return err
-	}
 	if ctx == nil {
 		ctx = context.Background()
 	}
 	runCtx, cancel := context.WithCancel(ctx)
 	done := make(chan struct{})
-	server := &http.Server{Handler: runtime.handler(), ReadHeaderTimeout: 5 * time.Second}
 	runtime.mu.Lock()
 	runtime.config = cfg
 	runtime.botToken = botToken
@@ -317,19 +256,14 @@ func (runtime *LogsMiniAppRuntime) Reconcile(ctx context.Context, cfg config.Tel
 	runtime.cancel = cancel
 	runtime.done = done
 	runtime.sessions = map[string]miniAppSession{}
-	runtime.health = LogsMiniAppHealth{Enabled: true, State: MiniAppStarting, DependencyAvailable: true, ListenerReady: true, Listener: listener.Addr().String(), Generation: runtime.health.Generation + 1}
+	runtime.health = LogsMiniAppHealth{Enabled: true, State: MiniAppStarting, DependencyAvailable: true, Generation: runtime.health.Generation + 1}
 	runtime.mu.Unlock()
-	go func() {
-		_ = server.Serve(listener)
-	}()
-	go runtime.supervise(runCtx, done, server, listener.Addr().String())
+	go runtime.supervise(runCtx, done)
 	return nil
 }
 
-func (runtime *LogsMiniAppRuntime) supervise(ctx context.Context, done chan struct{}, server *http.Server, address string) {
+func (runtime *LogsMiniAppRuntime) supervise(ctx context.Context, done chan struct{}) {
 	defer close(done)
-	defer server.Close()
-	origin := "http://" + address
 	attempt := 0
 	for {
 		if ctx.Err() != nil {
@@ -345,7 +279,7 @@ func (runtime *LogsMiniAppRuntime) supervise(ctx context.Context, done chan stru
 			health.PublicIngressReady = false
 			health.LastError = ""
 		})
-		process, err := runtime.launcher.Start(ctx, origin)
+		process, err := runtime.launcher.Start(ctx, runtime.handler())
 		if err != nil {
 			runtime.updateHealth(func(health *LogsMiniAppHealth) {
 				health.State = MiniAppDegraded

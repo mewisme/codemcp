@@ -234,6 +234,7 @@ func TestConfigListDoesNotHTMLEscapeRedactionMarker(t *testing.T) {
 
 func TestConfigParentTraversalAndFlatOutput(t *testing.T) {
 	cfg := config.Default()
+	cfg.HTTP.MCP.Enabled = true
 	cfg.HTTP.MCP.Auth.TokenHash = "mcp-secret"
 	cfg.Tunnel.APIKey = "tunnel-secret"
 
@@ -328,7 +329,7 @@ func TestConfigJSONResultStaysCleanUnderVerboseAndDebug(t *testing.T) {
 				value     string
 				isDefault bool
 			}{
-				"http.mcp.enabled":    {value: "true", isDefault: true},
+				"http.mcp.enabled":    {value: "false", isDefault: true},
 				"http.mcp.port":       {value: "42517", isDefault: false},
 				"http.mcp.auth.token": {value: "mcp_********legacy", isDefault: false},
 				"tunnel.api_key":      {value: "not configured", isDefault: true},
@@ -373,7 +374,7 @@ func TestConfigHumanListUsesPresenterRowsWhilePlainRemainsCompatible(t *testing.
 	if err := printConfigSelection(plain, cfg, "http.mcp", true, configOutputOptions{}); err != nil {
 		t.Fatal(err)
 	}
-	for _, expected := range []string{"http.mcp.enabled = true", "http.mcp.port = 37421"} {
+	for _, expected := range []string{"http.mcp.enabled = false", "http.mcp.port = 37421"} {
 		if !strings.Contains(plainOutput.String(), expected) {
 			t.Fatalf("plain config output missing %q: %q", expected, plainOutput.String())
 		}

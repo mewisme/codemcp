@@ -591,33 +591,10 @@ func (ui *Interface) cfTunnelIntegrationScreen(owner ViewOwner, status cftunnel.
 		return Screen{}, err
 	}
 	primary := []Button{probe}
-	if status.Source == cftunnel.SourceUnavailable && status.ManagedSupported {
-		install, installErr := ui.stateButton(owner, "Install managed", CallbackOpen, ActionState{Route: RouteOperation, Back: RouteIntegrations, Operation: capability.IntegrationCFInstall})
-		if installErr != nil {
-			return Screen{}, installErr
-		}
-		install.Role = ButtonRolePositive
-		primary = append(primary, install)
-	}
-	secondary := []Button{}
-	destructive := []Button{}
-	if status.ManagedInstalled {
-		update, updateErr := ui.stateButton(owner, "Update managed", CallbackOpen, ActionState{Route: RouteOperation, Back: RouteIntegrations, Operation: capability.IntegrationCFUpdate})
-		if updateErr != nil {
-			return Screen{}, updateErr
-		}
-		secondary = append(secondary, update)
-		remove, removeErr := ui.stateButton(owner, "Remove managed", CallbackOpen, ActionState{Route: RouteOperation, Back: RouteIntegrations, Operation: capability.IntegrationCFRemove})
-		if removeErr != nil {
-			return Screen{}, removeErr
-		}
-		remove.Role = ButtonRoleDestructive
-		destructive = append(destructive, remove)
-	}
 	back, _ := ui.backButton(owner, RouteIntegrations)
 	home, _ := ui.homeButton(owner)
 	return Screen{Rich: BuildRichPresentation(cfTunnelStatusBlocks(status, "")...), Keyboard: BoundedActionGroups(ActionGroups{
-		Primary: primary, Secondary: secondary, Destructive: destructive, Navigation: []Button{back, home},
+		Primary: primary, Navigation: []Button{back, home},
 	})}, nil
 }
 
@@ -634,23 +611,20 @@ func cfTunnelState(status cftunnel.Status) string {
 func cfTunnelStatusBlocks(status cftunnel.Status, reportedVersion string) []RichBlock {
 	state := cfTunnelState(status)
 	rows := [][]string{
-		{"Source", displayState(string(status.Source))}, {"Managed version", status.Version},
-		{"Platform", status.Platform}, {"Verification", stateLabel(status.Verified, "Verified", "Not verified")}, {"Managed package", stateLabel(status.ManagedInstalled, "Installed", "Not installed")}, {"Consumer", status.Consumer},
+		{"Source", displayState(string(status.Source))}, {"Go module version", status.Version},
+		{"Platform", status.Platform}, {"Verification", stateLabel(status.Verified, "Linked", "Not linked")}, {"Consumer", status.Consumer},
 	}
 	if strings.TrimSpace(reportedVersion) != "" {
 		rows = append(rows, []string{"Reported version", reportedVersion})
 	}
-	if strings.TrimSpace(status.Path) != "" {
-		rows = append(rows, []string{"Executable", status.Path})
-	}
 	blocks := []RichBlock{
-		{Kind: RichHeading, Title: "Cloudflare Quick Tunnel"},
+		{Kind: RichHeading, Title: "Cloudflare Tunnel"},
 		StateBlock(statusTone(state), displayState(state), ""),
-		{Kind: RichFields, Title: "Installation", Rows: rows},
-		{Kind: RichDetails, Title: "Usage", Text: "This integration provides the temporary public URL used by Telegram Activity. Secure MCP Tunnel remains separate."},
+		{Kind: RichFields, Title: "Embedded module", Rows: rows},
+		{Kind: RichDetails, Title: "Quick / Managed ingress", Text: "Quick serves authenticated MCP entirely in memory. Managed uses a Cloudflare Dashboard connector token from a named environment variable. Configure integrations.cloudflare.quick.enabled and integrations.cloudflare.managed.enabled independently. Module linkage is not live connection status. OpenAI Secure MCP Tunnel remains separate."},
 	}
 	if status.Source == cftunnel.SourceUnavailable {
-		blocks = append(blocks, NoticeBlock(ToneWarning, "Unavailable", "Install the managed asset with cm integration cf install, or install cf-tunnel globally."))
+		blocks = append(blocks, NoticeBlock(ToneWarning, "Unavailable", "Rebuild CodeMCP with go.mewis.me/cf-tunnel linked."))
 	}
 	return blocks
 }

@@ -104,9 +104,12 @@ const (
 )
 
 var fieldSpecs = []FieldSpec{
+	{Key: "integrations.cloudflare.quick.enabled", Label: "Cloudflare Quick MCP ingress", Section: FieldSectionIntegrations, Description: "publishes the authenticated MCP handler through an in-process Quick Tunnel", Details: "Disabled by default. Requires configured MCP authentication. No direct HTTP listener is needed.", Kind: FieldBool, Editable: true, Related: []string{"http.mcp.auth.enabled", "integrations.cloudflare.managed.enabled"}, ScopedExemption: "Cloudflare ingress is configured through the universal config set command"},
+	{Key: "integrations.cloudflare.managed.enabled", Label: "Cloudflare Dashboard-managed MCP ingress", Section: FieldSectionIntegrations, Description: "connects a Cloudflare Dashboard-managed tunnel", Details: "Uses the in-memory MCP handler with the token supplied by the configured environment variable; no HTTP loopback listener is required.", Kind: FieldBool, Editable: true, Related: []string{"integrations.cloudflare.managed.token_env", "http.mcp.auth.enabled"}, ScopedExemption: "Cloudflare ingress is configured through the universal config set command"},
+	{Key: "integrations.cloudflare.managed.token_env", Label: "Cloudflare managed token environment variable", Section: FieldSectionIntegrations, Description: "names the process environment variable containing the managed tunnel connector token", Details: "Only the environment variable name is stored in config.json; never enter a token here.", Kind: FieldString, Editable: true, Related: []string{"integrations.cloudflare.managed.enabled"}, ScopedExemption: "Cloudflare ingress is configured through the universal config set command"},
 	{Key: "agent.default_backend", Label: "Default agent backend", Section: FieldSectionRuntime, Description: "sets the backend used when managed agent spawn omits an explicit backend", Details: "Defaults to chatgpt-web. Backend selection remains readiness-gated; CodeMCP never silently falls back when the selected backend is unavailable.", Kind: FieldString, Editable: true, Related: []string{"agent.max_parallel", "integrations.chatgpt_web.enabled"}},
 	{Key: "agent.max_parallel", Label: "Maximum parallel agents", Section: FieldSectionRuntime, Description: "sets the global concurrent managed-agent limit", Details: "This limit applies to all managed-agent backends.", Kind: FieldInt, Editable: true, Input: boundedIntInput(1, 128), Related: []string{"agent.default_backend"}},
-	{Key: "http.mcp.enabled", Label: "MCP HTTP server", Section: FieldSectionRuntime, Description: "controls whether the MCP HTTP transport is enabled", Details: "When disabled, clients cannot connect through the local HTTP MCP server. At least one MCP transport must remain enabled, so the Secure MCP Tunnel must be enabled before this can be disabled by itself.", Kind: FieldBool, Editable: true, Related: []string{"http.mcp.port", "http.exposure.mode", "http.mcp.auth.enabled", "tunnel.enabled"}},
+	{Key: "http.mcp.enabled", Label: "MCP HTTP server", Section: FieldSectionRuntime, Description: "controls whether the MCP HTTP transport is enabled", Details: "Disabled by default. Local IPC and stdio remain available, and Cloudflare Quick ingress can reuse the authenticated in-memory MCP handler without opening this listener.", Kind: FieldBool, Editable: true, Related: []string{"http.mcp.port", "http.exposure.mode", "http.mcp.auth.enabled", "tunnel.enabled"}},
 	{Key: "http.exposure.mode", Label: "Exposure", Section: FieldSectionRuntime, Description: "controls which local network addresses expose the MCP HTTP server", Details: "Loopback access is always retained. Any non-loopback exposure requires http.security.allow_insecure=true and valid authentication for the enabled MCP HTTP endpoint.", Kind: FieldEnum, Options: []string{"none", "all", "0.0.0.0", "interfaces"}, Values: []FieldValueSpec{{Value: "none", Description: "Bind only to loopback."}, {Value: "all", Description: "Bind loopback plus every eligible address discovered on all interfaces."}, {Value: "0.0.0.0", Description: "Bind one IPv4 wildcard listener and expose eligible IPv4 addresses."}, {Value: "interfaces", Description: "Bind loopback plus addresses from http.exposure.interfaces."}}, Editable: true, Related: []string{"http.exposure.interfaces", "http.security.allow_insecure", "http.mcp.auth.enabled"}},
 	{Key: "http.exposure.interfaces", Label: "Exposure interfaces", Section: FieldSectionRuntime, Description: "lists network interfaces used when exposure mode is interfaces", Details: "Each name must resolve to an available interface with at least one eligible IP address at runtime. Duplicate names are removed and values are normalized before persistence.", Kind: FieldList, Editable: true, Input: FieldInputSpec{ItemShape: "interface"}, Guidance: "Set http.exposure.mode=interfaces before relying on this list.", Related: []string{"http.exposure.mode", "http.security.allow_insecure"}},
 	{Key: "http.mcp.port", Label: "MCP HTTP port", Section: FieldSectionRuntime, Description: "sets the TCP port for the MCP HTTP server", Details: "Valid range is 1-65535.", Kind: FieldInt, Editable: true, Input: boundedIntInput(1, 65535), Related: []string{"http.mcp.enabled"}},
@@ -133,7 +136,7 @@ var fieldSpecs = []FieldSpec{
 	{Key: "telegram.enabled", Label: "Telegram interface", Section: FieldSectionRuntime, Description: "controls the Telegram bot runtime", Details: "Enabled by default. The bot token is stored separately in the secret store; the runtime starts only when a token exists and at least one authorized private user is configured.", Kind: FieldBool, Editable: true, Related: []string{"telegram.allowed_user_ids", "telegram.topics_enabled", "telegram.logs_mini_app.enabled"}},
 	{Key: "telegram.allowed_user_ids", Label: "Telegram authorized users", Section: FieldSectionAccess, Description: "lists Telegram user IDs allowed to invoke the private administration interface", Details: "Only positive numeric user IDs are accepted. Group and channel traffic is rejected regardless of this allowlist. The same current allowlist is rechecked for Logs Mini App requests.", Kind: FieldList, Editable: true, Input: FieldInputSpec{ItemShape: "positive-user-id"}, Related: []string{"telegram.enabled", "telegram.topics_enabled", "telegram.logs_mini_app.enabled"}},
 	{Key: "telegram.topics_enabled", Label: "Telegram private topics", Section: FieldSectionRuntime, Description: "routes Telegram administration notifications into managed private-chat topics when the bot supports topic mode", Details: "Enabled by default. Topic mode must also be supported for the bot in Telegram. Unsupported bots continue using the General private chat without losing administration or notification delivery.", Kind: FieldBool, Editable: true, Related: []string{"telegram.enabled", "telegram.allowed_user_ids"}},
-	{Key: "telegram.logs_mini_app.enabled", Label: "Telegram Logs Mini App", Section: FieldSectionRuntime, Description: "enables the read-only Telegram Logs Mini App ingress", Details: "Enabled by default. Activation requires the external cf-tunnel binary and Telegram authorization. The public URL is runtime-derived and is never persisted.", Kind: FieldBool, Editable: true, Related: []string{"telegram.enabled", "telegram.allowed_user_ids"}},
+	{Key: "telegram.logs_mini_app.enabled", Label: "Telegram Logs Mini App", Section: FieldSectionRuntime, Description: "enables the read-only Telegram Logs Mini App ingress", Details: "Enabled by default. Uses the embedded cf-tunnel Go module with an in-memory handler and Telegram authorization. The public URL is runtime-derived and never persisted.", Kind: FieldBool, Editable: true, Related: []string{"telegram.enabled", "telegram.allowed_user_ids"}},
 	{Key: "approval.semantic.enabled", Label: "Semantic approval classification", Section: FieldSectionAccess, Description: "controls optional semantic risk classification for eligible mutations", Details: "Enabled by default. Semantic classification may only preserve or tighten native policy and never grants approval.", Kind: FieldBool, Editable: true},
 	{Key: "approval.semantic.provider", Label: "Semantic approval provider", Section: FieldSectionAccess, Description: "selects the provider-neutral risk classifier", Details: "The configured provider must expose the semantic RiskClassifier capability at runtime. Missing capability follows fail_mode.", Kind: FieldString, Editable: true},
 	{Key: "approval.semantic.timeout_ms", Label: "Semantic approval timeout", Section: FieldSectionAccess, Description: "sets the bounded classification deadline in milliseconds", Details: "Classification is advisory and locally bounded. Timeout follows fail_mode and never permits execution by itself.", Kind: FieldInt, Editable: true, Input: boundedIntInput(100, 10000)},
@@ -314,6 +317,20 @@ func SetValue(cfg *Config, key, raw string) error {
 			return err
 		}
 		cfg.HTTP.MCP.Enabled = value
+	case "integrations.cloudflare.quick.enabled":
+		value, err := parseBoolField(raw, key)
+		if err != nil {
+			return err
+		}
+		cfg.Integrations.Cloudflare.Quick.Enabled = value
+	case "integrations.cloudflare.managed.enabled":
+		value, err := parseBoolField(raw, key)
+		if err != nil {
+			return err
+		}
+		cfg.Integrations.Cloudflare.Managed.Enabled = value
+	case "integrations.cloudflare.managed.token_env":
+		cfg.Integrations.Cloudflare.Managed.TokenEnv = strings.TrimSpace(raw)
 	case "http.exposure":
 		value, err := ParseExposure(raw)
 		if err != nil {
@@ -755,6 +772,12 @@ func RawValue(cfg Config, key string) (string, error) {
 		return strconv.Itoa(cfg.Agent.MaxParallel), nil
 	case "http.mcp.enabled":
 		return strconv.FormatBool(cfg.HTTP.MCP.Enabled), nil
+	case "integrations.cloudflare.quick.enabled":
+		return strconv.FormatBool(cfg.Integrations.Cloudflare.Quick.Enabled), nil
+	case "integrations.cloudflare.managed.enabled":
+		return strconv.FormatBool(cfg.Integrations.Cloudflare.Managed.Enabled), nil
+	case "integrations.cloudflare.managed.token_env":
+		return cfg.Integrations.Cloudflare.Managed.TokenEnv, nil
 	case "http.exposure":
 		exposure := NormalizeExposure(cfg.HTTP.Exposure)
 		if exposure.Mode == ExposureInterfaces {

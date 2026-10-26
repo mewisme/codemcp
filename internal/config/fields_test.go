@@ -71,11 +71,11 @@ func TestFieldSetValueValidationIsTransactional(t *testing.T) {
 	if cfg.HTTP.MCP.Port != original {
 		t.Fatalf("invalid value mutated config: %d", cfg.HTTP.MCP.Port)
 	}
-	if err := SetValueValidated(&cfg, "http.mcp.enabled", "false"); err == nil || !strings.Contains(err.Error(), "at least one MCP transport") {
-		t.Fatalf("last MCP transport disable err=%v", err)
+	if err := SetValueValidated(&cfg, "integrations.cloudflare.managed.enabled", "true"); err != nil {
+		t.Fatalf("managed ingress with in-memory handler err=%v", err)
 	}
-	if !cfg.HTTP.MCP.Enabled {
-		t.Fatal("invalid transport update mutated config")
+	if !cfg.Integrations.Cloudflare.Managed.Enabled {
+		t.Fatal("valid managed ingress update did not mutate config")
 	}
 	if err := SetValue(&cfg, "integrations.ponytail.mode", "review"); err == nil || err.Error() != "integrations.ponytail.mode must be lite, full, or ultra" {
 		t.Fatalf("ponytail err=%v", err)

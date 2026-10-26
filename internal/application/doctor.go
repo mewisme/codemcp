@@ -825,7 +825,7 @@ func telegramDoctorComponent(health TelegramHealthSnapshot) doctor.Component {
 	}
 	if health.LogsMiniAppEnabled && health.LogsMiniAppState == "degraded" {
 		component.State, component.Severity, component.Summary = doctor.StateDegraded, doctor.SeverityWarning, "Telegram interface is healthy but the Logs Mini App is degraded"
-		component.Remediations = append(component.Remediations, doctor.Remediation{ID: "telegram_logs_mini_app_dependency", Summary: "Install the verified managed asset with cm integration cf install, install cf-tunnel globally yourself, or disable telegram.logs_mini_app.enabled", Operation: string(capability.IntegrationCFInstall)})
+		component.Remediations = append(component.Remediations, doctor.Remediation{ID: "telegram_logs_mini_app_dependency", Summary: "Check the independent in-memory Cloudflare Quick Tunnel and Telegram authorization; Cloudflare MCP Quick/Managed ingress settings do not control this Mini App, or disable telegram.logs_mini_app.enabled", Operation: string(capability.IntegrationCFProbe)})
 	}
 	return component
 }

@@ -56,6 +56,10 @@ Credentials are not normal plaintext config values. Managed secrets include tunn
 
 Changing a credential that affects a running runtime is reconciled through its application owner rather than by writing a raw file.
 
+## Cloudflare ingress
+
+Cloudflare ingress configuration lives under `integrations.cloudflare`, not at the configuration root. `integrations.cloudflare.quick.enabled` controls authenticated in-memory Quick Tunnel MCP ingress. `integrations.cloudflare.managed.enabled` controls the independent Dashboard-managed connector; `integrations.cloudflare.managed.token_env` names the environment variable containing the connector token (default `CF_TUNNEL_TOKEN`), not the secret itself. Both modes may be enabled together. Consult [Cloudflare integration](integrations.md#cloudflare-tunnel-embedded-go-module) for origin requirements and security constraints. Neither mode installs or manages a standalone tunnel binary.
+
 ## Authentication and exposure
 
 HTTP MCP auth and local Admin auth are separate. The OpenAI tunnel runtime key is transport authentication and does not replace MCP/tool authorization.

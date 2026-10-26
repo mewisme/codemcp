@@ -45,6 +45,7 @@ func TestWaitRuntimeHTTPReadyRejectsMissingMCPListener(t *testing.T) {
 	_ = missing.Close()
 	cfg := config.Default()
 	cfg.HTTP.MCP.Port = missingPort
+	cfg.HTTP.MCP.Enabled = true
 	err = waitRuntimeHTTPReady(context.Background(), cfg, 100*time.Millisecond)
 	if err == nil || !strings.Contains(err.Error(), "server listeners did not become ready") {
 		t.Fatalf("error = %v", err)
@@ -188,6 +189,7 @@ func TestServeIgnoresEnabledLegacyAdminPortAndReloadPreservesMCP(t *testing.T) {
 	}
 	cfg := config.Default()
 	cfg.HTTP.MCP.Port = mcpPort
+	cfg.HTTP.MCP.Enabled = true
 	cfg.HTTP.MCP.Auth.Enabled = false
 	cfg.HTTP.Security.AllowUnauthenticatedLoopback = true
 	cfg.Tunnel.Enabled = false
@@ -290,7 +292,7 @@ func TestServeIgnoresEnabledLegacyAdminPortAndReloadPreservesMCP(t *testing.T) {
 	}
 }
 
-func TestDefaultOnUnconfiguredTunnelKeepsMCPHTTPRuntimeAvailable(t *testing.T) {
+func TestExplicitHTTPOnUnconfiguredTunnelKeepsMCPHTTPRuntimeAvailable(t *testing.T) {
 	defer configformat.SetRootPath("")
 	root := t.TempDir()
 	if err := configformat.SetRootPath(root); err != nil {
@@ -307,6 +309,7 @@ func TestDefaultOnUnconfiguredTunnelKeepsMCPHTTPRuntimeAvailable(t *testing.T) {
 
 	cfg := config.Default()
 	cfg.HTTP.MCP.Port = port
+	cfg.HTTP.MCP.Enabled = true
 	cfg.HTTP.MCP.Auth.Enabled = false
 	cfg.HTTP.Security.AllowUnauthenticatedLoopback = true
 	if err := config.Save(cfg); err != nil {

@@ -152,7 +152,7 @@ func NewWithLoggerContext(ctx context.Context, cfg config.Config, appLogger *log
 		productRecorder = nil
 	}
 	toolSpan := tracepkg.Start(ctx, "APP", "app.tools.bootstrap", "Bootstrapping tool runtime")
-	toolRuntime, err := tools.NewRuntimeWithAccessChecked(cfg.Integrations, cfg.Permissions.AllowDirs, func() (bool, int) { return false, 0 })
+	toolRuntime, err := tools.NewRuntimeWithAccessChecked(cfg.Integrations.Runtime(), cfg.Permissions.AllowDirs, func() (bool, int) { return false, 0 })
 	if err != nil {
 		toolSpan.FailMessage("Tool runtime bootstrap failed", err)
 		span.FailMessage("Server runtime application construction failed", err)
@@ -198,7 +198,7 @@ func NewWithLoggerContext(ctx context.Context, cfg config.Config, appLogger *log
 	}
 	toolRuntime.SetSemanticApprovalPolicy(semanticApprovalPolicy(cfg.Approval.Semantic))
 	var mcpRuntime *mcp.HTTPRuntime
-	if cfg.HTTP.MCP.Enabled {
+	if mcpHTTPRuntimeRequired(cfg) {
 		mcpRuntime = mcp.NewHTTPRuntimeWithTools(toolRuntime)
 		mcpRuntime.Activity = stream
 	}
@@ -223,7 +223,7 @@ func NewWithLoggerContext(ctx context.Context, cfg config.Config, appLogger *log
 		Tunnel: tunnelClient, Logger: appLogger,
 		OAuth: oauthStore, OAuthFlows: mcpoauth.NewFlowManager(oauthStore), ProductTelemetry: productRecorder, trace: observer,
 		Operations: application.NewDispatcher(), CFTunnel: cfTunnel,
-		Telegram: telegram.NewRuntime(telegram.Options{Root: config.RootPath(), CFTunnelResolver: cfTunnel.ResolvePath}), TelegramPairing: telegram.NewPairingStore(config.RootPath()),
+		Telegram: telegram.NewRuntime(telegram.Options{Root: config.RootPath()}), TelegramPairing: telegram.NewPairingStore(config.RootPath()),
 	}
 	typeSafeCandidate, err := app.prepareTypeSafe(cfg)
 	if err != nil {

@@ -8,6 +8,7 @@ import (
 
 func TestUniversalSettingInventoryCoversPersistedConfigSchema(t *testing.T) {
 	want := []string{
+		"integrations.cloudflare.quick.enabled", "integrations.cloudflare.managed.enabled", "integrations.cloudflare.managed.token_env",
 		"agent.default_backend", "agent.max_parallel",
 		"attribution.commit", "attribution.pull_request",
 		"http.mcp.auth.enabled", "http.mcp.auth.legacy_bearer", "http.mcp.auth.token_hash",

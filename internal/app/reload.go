@@ -40,7 +40,7 @@ func (a *App) ReloadConfig(next config.Config) error {
 	if err != nil {
 		return err
 	}
-	httpChanged := previous.HTTP.MCP.Enabled != next.HTTP.MCP.Enabled
+	httpChanged := mcpHTTPRuntimeRequired(previous) != mcpHTTPRuntimeRequired(next)
 	agentChanged := previous.Agent != next.Agent
 	integrationsChanged := previous.Integrations != next.Integrations
 	permissionsChanged := !slices.Equal(previous.Permissions.AllowDirs, next.Permissions.AllowDirs)
@@ -79,7 +79,7 @@ func (a *App) applyRuntimeConfig(next config.Config, typeSafeCandidate typeSafeR
 		}
 	}
 	if integrationsChanged {
-		if err := a.Tools.SyncIntegrations(next.Integrations); err != nil {
+		if err := a.Tools.SyncIntegrations(next.Integrations.Runtime()); err != nil {
 			return err
 		}
 		if a.chatGPTWeb != nil {
@@ -114,7 +114,7 @@ func (a *App) applyRuntimeConfig(next config.Config, typeSafeCandidate typeSafeR
 		}
 	}
 	if httpChanged {
-		a.syncMCPHTTP(next.HTTP.MCP.Enabled)
+		a.syncMCPHTTP(mcpHTTPRuntimeRequired(next))
 	}
 	if tunnelChanged && a.Tunnel != nil {
 		if err := a.Tunnel.Reconcile(next.Tunnel, cachedTunnelMetadata(next.Tunnel), a.runtimeRunning()); err != nil {
@@ -130,7 +130,7 @@ func (a *App) rollbackRuntimeConfig(previous config.Config, httpChanged, agentCh
 		rollbackErr = errors.Join(rollbackErr, a.Tunnel.Reconcile(previous.Tunnel, cachedTunnelMetadata(previous.Tunnel), a.runtimeRunning()))
 	}
 	if integrationsChanged {
-		rollbackErr = errors.Join(rollbackErr, a.Tools.SyncIntegrations(previous.Integrations))
+		rollbackErr = errors.Join(rollbackErr, a.Tools.SyncIntegrations(previous.Integrations.Runtime()))
 		if a.chatGPTWeb != nil {
 			_, _, runtimeCtx := a.lifecycleSnapshot()
 			rollbackErr = errors.Join(rollbackErr, a.chatGPTWeb.ReconcileRuntimeConfig(runtimeCtx))
@@ -161,7 +161,7 @@ func (a *App) rollbackRuntimeConfig(previous config.Config, httpChanged, agentCh
 		rollbackErr = errors.Join(rollbackErr, a.Telegram.Reconcile(runtimeCtx, previous.Telegram))
 	}
 	if httpChanged {
-		a.syncMCPHTTP(previous.HTTP.MCP.Enabled)
+		a.syncMCPHTTP(mcpHTTPRuntimeRequired(previous))
 	}
 	return rollbackErr
 }
