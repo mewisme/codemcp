@@ -8,6 +8,7 @@ import (
 	"strings"
 
 	"go.mewis.me/codemcp/internal/config"
+	"go.mewis.me/codemcp/internal/diagnostic"
 	typesafeintegration "go.mewis.me/codemcp/internal/integrations/typesafe"
 	tracepkg "go.mewis.me/codemcp/internal/trace"
 	"go.mewis.me/codemcp/internal/tunnel"
@@ -199,7 +200,20 @@ func (s *SettingService) Read(ctx context.Context, key string) (result SettingRe
 	}
 	if !spec.Readable {
 		if spec.ConfiguredStateKey != "" {
-			return SettingResult{}, fmt.Errorf("setting %q is write-only; use its presentation-safe configured state or credential operation", key)
+			legacy := fmt.Errorf("setting %q is write-only; use its presentation-safe configured state or credential operation", key)
+			if selector == nil {
+				state, ok := config.SettingByKey(spec.ConfiguredStateKey)
+				if ok && state.Readable && state.Derived && !state.Secret && !state.Sensitive && !state.InternalOnly && state.Selector == nil && state.Key == spec.ConfiguredStateKey {
+					return SettingResult{}, &diagnostic.Error{
+						Title:   "Setting is write-only",
+						Summary: fmt.Sprintf("setting %q cannot be read directly", key),
+						Details: []string{"Only the configured state can be read; the credential value remains protected."},
+						Actions: []diagnostic.Action{{Title: "Inspect the configured state", Command: "cm config get " + state.Key}},
+						Cause:   legacy,
+					}
+				}
+			}
+			return SettingResult{}, legacy
 		}
 		return SettingResult{}, fmt.Errorf("setting %q is write-only", key)
 	}

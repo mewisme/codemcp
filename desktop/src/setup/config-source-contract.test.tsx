@@ -34,7 +34,7 @@ describe("Desktop configuration source and snapshot reachability", () => {
   it("renders the Go-owned masked configuration catalog in the first-class Setup scope", async () => {
     const secret = {
       Spec: {
-        Key: "http.mcp.auth.token",
+        Key: "transports.http.mcp.auth.token",
         Label: "Managed MCP credential",
         Section: "access",
         Kind: "string",

@@ -24,7 +24,7 @@ cm status
 cm health
 cm doctor
 cm logs -f
-cm tunnel status
+cm transport openai status
 cm transport list
 cm transport http status
 cm transport cloudflare status
@@ -77,7 +77,7 @@ cm config verify
 cm status
 cm config get transports.http.mcp.auth.enabled
 cm workspace list
-cm tunnel status
+cm transport openai status
 ```
 
 If an OAuth provider previously redirected to the removed Admin callback

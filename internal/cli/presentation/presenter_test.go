@@ -188,6 +188,75 @@ func TestPresenterNestedFieldGroupAddsOneHierarchyLevel(t *testing.T) {
 	}
 }
 
+func TestPresenterStructuredFieldLinesPreserveHierarchyAndOrder(t *testing.T) {
+	var output bytes.Buffer
+	p := New(&output, ModeHuman, Capabilities{Width: 100, Unicode: true})
+	p.Fields(
+		Field{Label: "commands", Value: []string{"cm transport http auth disable", "", "cm auth mcp create; retry"}},
+		Field{Label: "status", Value: "ready"},
+	)
+	p.NestedFields(Field{Label: "diagnostics", Value: []string{"first cause", "second cause"}})
+	p.NestedFieldGroup("recovery", Field{Label: "next", Value: []string{"cm config set example=value"}})
+
+	want := "│  commands\n" +
+		"│    cm transport http auth disable\n" +
+		"│    \n" +
+		"│    cm auth mcp create; retry\n" +
+		"│  status — ready\n" +
+		"│  │  diagnostics\n" +
+		"│  │    first cause\n" +
+		"│  │    second cause\n" +
+		"│  │  recovery\n" +
+		"│  │  │  next\n" +
+		"│  │  │    cm config set example=value\n"
+	if got := output.String(); got != want {
+		t.Fatalf("structured lines mismatch:\nwant=%q\ngot =%q", want, got)
+	}
+}
+
+func TestPresenterStructuredFieldLinesPlainAndEmpty(t *testing.T) {
+	var output bytes.Buffer
+	p := New(&output, ModePlain, Capabilities{Width: 80, Unicode: false})
+	p.Fields(
+		Field{Label: "steps", Value: []string{"first; second", "", "third"}},
+		Field{Label: "count", Value: 2},
+		Field{Label: "empty", Value: []string(nil)},
+	)
+	p.NestedFields(Field{Label: "details", Value: []string{"nested one", "nested two"}})
+	p.NestedFieldGroup("group", Field{Label: "next", Value: []string{"cm status --json"}})
+
+	want := "  steps\n" +
+		"    first; second\n" +
+		"    \n" +
+		"    third\n" +
+		"  count  2\n" +
+		"  empty\n" +
+		"    details\n" +
+		"      nested one\n" +
+		"      nested two\n" +
+		"    group\n" +
+		"      next\n" +
+		"        cm status --json\n"
+	if got := output.String(); got != want {
+		t.Fatalf("plain structured lines mismatch:\nwant=%q\ngot =%q", want, got)
+	}
+}
+
+func TestPresenterStructuredFieldLinesWrapUnicodeAndANSI(t *testing.T) {
+	for _, mode := range []ResultMode{ModeHuman, ModePlain} {
+		var output bytes.Buffer
+		p := New(&output, mode, Capabilities{Width: 19, Unicode: true, Color: true})
+		p.Fields(Field{Label: "長い説明項目", Value: []string{"東京東京東京東京東京", "\x1b[31mresponse error; try again\x1b[0m"}})
+		p.NestedFields(Field{Label: "retry", Value: []string{"cm config set some-long-flag=true"}})
+		p.NestedFieldGroup("group", Field{Label: "next", Value: []string{"retry in console"}})
+		got := output.String()
+		assertDisplayLinesFit(t, got, 19)
+		if !strings.Contains(got, "東京") || !strings.Contains(got, "\x1b[31m") || strings.Contains(got, "[東京") {
+			t.Fatalf("mode %d lost Unicode or ANSI content: %q", mode, got)
+		}
+	}
+}
+
 func TestPresenterFieldsStayInlineUntilContentExceedsRemainingWidth(t *testing.T) {
 	var output bytes.Buffer
 	p := New(&output, ModeHuman, Capabilities{Width: 40, Unicode: true})
@@ -379,6 +448,9 @@ func TestPresenterJSONModeIsSilent(t *testing.T) {
 	p.ChildStatus(StatusWarning, "ignored")
 	p.ChildState(StatusInactive, "ignored", "ignored")
 	p.Fields(Field{Label: "ignored", Value: "ignored"})
+	p.Fields(Field{Label: "ignored", Value: []string{"one", "two"}})
+	p.NestedFields(Field{Label: "ignored", Value: []string{"one", "two"}})
+	p.NestedFieldGroup("ignored", Field{Label: "ignored", Value: []string{"one", "two"}})
 	p.List("ignored")
 	p.Rows([]string{"ignored"}, Row{"ignored"})
 	p.Note("ignored", "ignored")

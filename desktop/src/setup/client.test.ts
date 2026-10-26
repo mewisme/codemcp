@@ -10,7 +10,7 @@ import { createDesktopSetupClient } from "./client"
 
 const setting: SettingResult = {
   Spec: {
-    Key: "http.mcp.port",
+    Key: "transports.http.mcp.port",
     Label: "MCP HTTP port",
     Section: "runtime",
     Description: "Port",
@@ -35,7 +35,7 @@ describe("Desktop Setup runtime session binding", () => {
     const setup = createDesktopSetupClient(new DesktopRuntimeClient(invoke))
 
     await expect(setup.settings()).rejects.toThrow("not bound")
-    await expect(setup.setSetting("http.mcp.port", "40125")).rejects.toThrow(
+    await expect(setup.setSetting("transports.http.mcp.port", "40125")).rejects.toThrow(
       "not bound"
     )
     expect(calls).toHaveLength(0)
@@ -60,11 +60,11 @@ describe("Desktop Setup runtime session binding", () => {
     })
 
     await expect(first.settings()).resolves.toEqual([setting])
-    await second.setSetting("http.mcp.port", "40125", {
+    await second.setSetting("transports.http.mcp.port", "40125", {
       expectedValue: "39125",
       secretSource: "desktop-protected-input",
     })
-    await first.setSetting("http.mcp.port", "", { action: "unset" })
+    await first.setSetting("transports.http.mcp.port", "", { action: "unset" })
 
     expect(calls).toEqual([
       [
@@ -79,7 +79,7 @@ describe("Desktop Setup runtime session binding", () => {
         "config.set",
         {
           Action: "set",
-          Key: "http.mcp.port",
+          Key: "transports.http.mcp.port",
           Value: "40125",
           SecretSource: "desktop-protected-input",
           ExpectedValue: "39125",
@@ -94,7 +94,7 @@ describe("Desktop Setup runtime session binding", () => {
         "config.set",
         {
           Action: "unset",
-          Key: "http.mcp.port",
+          Key: "transports.http.mcp.port",
           Value: "",
           SecretSource: "desktop-protected-input",
           ExpectedValue: "",
@@ -119,7 +119,7 @@ describe("Desktop Setup runtime session binding", () => {
       targetId: "target_A",
       generation: 7,
     })
-    await expect(stale.setSetting("http.mcp.port", "40125")).rejects.toThrow(
+    await expect(stale.setSetting("transports.http.mcp.port", "40125")).rejects.toThrow(
       "not bound"
     )
     expect(calls).toHaveLength(0)

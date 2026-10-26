@@ -37,9 +37,9 @@ Registration creates a stable `ws_*` identity. See [Workspaces](workspaces.md).
 Create the tunnel in [OpenAI Platform → Tunnels](https://platform.openai.com/settings/organization/tunnels), then configure CodeMCP with its `tunnel_...` ID:
 
 ```bash
-cm tunnel configure --enabled --id tunnel_...
-cm tunnel key set
-cm tunnel status
+cm transport openai configure --enabled --id tunnel_...
+cm transport openai key set
+cm transport openai status
 ```
 
 Use a runtime key with **Tunnels Read + Use**. Tunnel creation/editing can require **Tunnels Read + Manage**; ChatGPT developer-mode access is a separate workspace permission.
@@ -51,7 +51,7 @@ Current OpenAI reference: <https://developers.openai.com/api/docs/guides/secure-
 ```bash
 cm up
 cm status
-cm tunnel status
+cm transport openai status
 cm config verify
 ```
 

@@ -10,6 +10,7 @@ import (
 
 	"go.mewis.me/codemcp/internal/application"
 	"go.mewis.me/codemcp/internal/approval"
+	"go.mewis.me/codemcp/internal/diagnostic"
 	installpkg "go.mewis.me/codemcp/internal/install"
 	managed "go.mewis.me/codemcp/internal/service"
 	tracepkg "go.mewis.me/codemcp/internal/trace"
@@ -26,8 +27,10 @@ type commandFailureAction struct {
 type commandFailure struct {
 	Title       string
 	Summary     string
+	Details     []string
 	Suggestions []string
 	Actions     []commandFailureAction
+	Structured  bool
 }
 
 type tunnelDeleteConfirmationRequiredError struct {
@@ -39,6 +42,30 @@ func (err *tunnelDeleteConfirmationRequiredError) Error() string {
 }
 
 func classifyCommandFailure(cmd *cobra.Command, err error) commandFailure {
+	var structured *diagnostic.Error
+	if errors.As(err, &structured) && structured != nil {
+		failure := commandFailure{Title: sanitizedCommandText(structured.Title), Summary: sanitizedCommandText(structured.Summary), Structured: true}
+		if failure.Title == "" {
+			failure.Title = "Command failed"
+		}
+		if failure.Summary == "" && structured.Cause != nil {
+			failure.Summary = sanitizedCommandError(structured.Cause)
+		}
+		for _, detail := range structured.Details {
+			for _, line := range strings.Split(strings.ReplaceAll(detail, "\r\n", "\n"), "\n") {
+				if text := sanitizedCommandText(line); text != "" {
+					failure.Details = append(failure.Details, text)
+				}
+			}
+		}
+		for _, action := range structured.Actions {
+			command := sanitizedCommandText(tracepkg.SanitizeCommand(action.Command))
+			if command != "" && !strings.ContainsAny(command, "\r\n") {
+				failure.Actions = append(failure.Actions, commandFailureAction{Title: sanitizedCommandText(action.Title), Command: command})
+			}
+		}
+		return failure
+	}
 	message := sanitizedCommandError(err)
 	path := relativeCommandPath(cmd)
 
@@ -245,6 +272,23 @@ func classifyCommandFailure(cmd *cobra.Command, err error) commandFailure {
 		}
 	}
 
+	return knownCommandRemediation(message)
+}
+
+func knownCommandRemediation(message string) commandFailure {
+	known := map[string]commandFailureAction{
+		"configured MCP credential is missing or inconsistent; run cm auth mcp create --recover to explicitly replace it":                                      {Title: "Recover the MCP credential", Command: "cm auth mcp create --recover"},
+		"orphaned MCP credential exists; run cm auth mcp create --recover to explicitly replace it":                                                            {Title: "Recover the MCP credential", Command: "cm auth mcp create --recover"},
+		"managed environment snapshot does not match service definition; run cm up again":                                                                      {Title: "Restart the managed runtime", Command: "cm up"},
+		"cm is not initialized; run cm init first":                                                                                                             {Title: "Initialize CodeMCP", Command: "cm init"},
+		"token hashes cannot be set through config; use cm auth mcp create":                                                                                    {Title: "Create the MCP credential", Command: "cm auth mcp create"},
+		"non-loopback HTTP exposure requires transports.http.mcp.auth.enabled=true and transports.http.mcp.auth.token_configured=true; run cm auth mcp create": {Title: "Create the MCP credential", Command: "cm auth mcp create"},
+		"transports.http.mcp.auth.enabled=true requires a configured MCP token (transports.http.mcp.auth.token_configured=false); run cm auth mcp create":      {Title: "Create the MCP credential", Command: "cm auth mcp create"},
+	}
+	if action, found := known[message]; found {
+		title, _, _ := strings.Cut(message, "; ")
+		return commandFailure{Title: title, Actions: []commandFailureAction{action}}
+	}
 	return commandFailure{Title: message}
 }
 
@@ -326,6 +370,13 @@ func sanitizedCommandError(err error) string {
 		return "Command failed"
 	}
 	return message
+}
+
+func sanitizedCommandText(value string) string {
+	if strings.TrimSpace(value) == "" {
+		return ""
+	}
+	return sanitizedCommandError(errors.New(value))
 }
 
 func safeCommandToken(value, fallback string) string {

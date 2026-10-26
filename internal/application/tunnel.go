@@ -145,7 +145,7 @@ func BindTunnelOperations(dispatcher *Dispatcher) error {
 				}
 			}
 			if input.ClearRuntimeKey {
-				if _, err := NewSettingService().Unset(ctx, "tunnel.api_key"); err != nil {
+				if _, err := NewSettingService().Unset(ctx, "transports.openai.api_key"); err != nil {
 					return nil, err
 				}
 			}
@@ -229,19 +229,19 @@ func ConfigureTunnelRuntime(ctx context.Context, input TunnelRuntimeInput) (Tunn
 	span := tracepkg.Start(ctx, "TUNNEL", "tunnel.runtime.configure", "Configuring local tunnel runtime", tracepkg.Any("changed_fields", tunnelRuntimeInputFields(input)), tracepkg.Bool("runtime_key_replacement", input.APIKey != nil))
 	changes := make([]SettingChange, 0, 5)
 	if input.Enabled != nil {
-		changes = append(changes, SettingChange{Key: "tunnel.enabled", Value: fmt.Sprint(*input.Enabled)})
+		changes = append(changes, SettingChange{Key: "transports.openai.enabled", Value: fmt.Sprint(*input.Enabled)})
 	}
 	if input.ID != nil {
-		changes = append(changes, SettingChange{Key: "tunnel.id", Value: *input.ID})
+		changes = append(changes, SettingChange{Key: "transports.openai.id", Value: *input.ID})
 	}
 	if input.APIKey != nil {
-		changes = append(changes, SettingChange{Key: "tunnel.api_key", Value: *input.APIKey})
+		changes = append(changes, SettingChange{Key: "transports.openai.api_key", Value: *input.APIKey})
 	}
 	if input.ControlPlaneBaseURL != nil {
-		changes = append(changes, SettingChange{Key: "tunnel.control_plane_base_url", Value: *input.ControlPlaneBaseURL})
+		changes = append(changes, SettingChange{Key: "transports.openai.control_plane_base_url", Value: *input.ControlPlaneBaseURL})
 	}
 	if input.OrganizationID != nil {
-		changes = append(changes, SettingChange{Key: "tunnel.organization_id", Value: *input.OrganizationID})
+		changes = append(changes, SettingChange{Key: "transports.openai.organization_id", Value: *input.OrganizationID})
 	}
 	applied, err := NewSettingService().Apply(ctx, changes)
 	if err != nil {
@@ -312,7 +312,7 @@ func SetTunnelAdminKey(ctx context.Context, input TunnelAdminKeyInput) (tunnel.A
 		span.FailMessage("Tunnel admin key validation failed", err, tracepkg.String("key_source", keySource))
 		return tunnel.AdminScope{}, err
 	}
-	changes := []SettingChange{{Key: "tunnel.admin.key", Value: key}}
+	changes := []SettingChange{{Key: "transports.openai.admin.key", Value: key}}
 	if input.Scope != nil {
 		scopeChange, err := settingChangeForAdminScope(*input.Scope)
 		if err != nil {
@@ -332,7 +332,7 @@ func SetTunnelAdminKey(ctx context.Context, input TunnelAdminKeyInput) (tunnel.A
 }
 
 func SetTunnelAdminEnabled(ctx context.Context, enabled bool) (TunnelAdminStatus, error) {
-	if _, err := NewSettingService().Apply(ctx, []SettingChange{{Key: "tunnel.admin.enabled", Value: fmt.Sprint(enabled)}}); err != nil {
+	if _, err := NewSettingService().Apply(ctx, []SettingChange{{Key: "transports.openai.admin.enabled", Value: fmt.Sprint(enabled)}}); err != nil {
 		return TunnelAdminStatus{}, err
 	}
 	return TunnelAdminKeyStatusContext(ctx)
@@ -407,7 +407,7 @@ func RemoveTunnelAdminKey(ctx context.Context) error {
 		ctx = context.Background()
 	}
 	span := tracepkg.Start(ctx, "TUNNEL", "tunnel.admin-key.remove", "Removing stored tunnel admin key")
-	applied, err := NewSettingService().Apply(ctx, []SettingChange{{Key: "tunnel.admin.key", Unset: true}})
+	applied, err := NewSettingService().Apply(ctx, []SettingChange{{Key: "transports.openai.admin.key", Unset: true}})
 	if err != nil {
 		span.FailMessage("Tunnel admin key removal failed", err)
 		return err

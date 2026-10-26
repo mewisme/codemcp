@@ -135,14 +135,20 @@ func branchDescription(key string) string {
 	switch key {
 	case "":
 		return "CodeMCP configuration schema."
-	case "server":
+	case "transports.http.mcp":
 		return "MCP HTTP server configuration."
-	case "http.exposure":
+	case "transports":
+		return "MCP transport configuration."
+	case "transports.http":
+		return "Local MCP HTTP transport configuration."
+	case "transports.http.exposure":
 		return "Controls how the MCP HTTP server is exposed."
-	case "admin":
-		return "Admin HTTP server configuration."
-	case "auth":
-		return "Authentication configuration."
+	case "transports.http.mcp.auth", "transports.cloudflare.auth":
+		return "MCP transport authentication configuration."
+	case "transports.cloudflare":
+		return "Cloudflare MCP ingress configuration."
+	case "transports.openai":
+		return "OpenAI Secure MCP Tunnel configuration."
 	case "permissions":
 		return "Filesystem access configuration."
 	case "shell":
@@ -153,8 +159,6 @@ func branchDescription(key string) string {
 		return "Ponytail integration defaults."
 	case "integrations.caveman":
 		return "Caveman integration defaults."
-	case "tunnel":
-		return "OpenAI Secure MCP Tunnel configuration."
 	default:
 		return "Configuration subtree."
 	}

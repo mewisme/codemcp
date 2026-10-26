@@ -9,6 +9,7 @@ import (
 
 	"go.mewis.me/codemcp/internal/auth"
 	"go.mewis.me/codemcp/internal/configformat"
+	"go.mewis.me/codemcp/internal/diagnostic"
 	"go.mewis.me/codemcp/internal/secretstore"
 )
 
@@ -17,19 +18,39 @@ var cloudflareTokenEnvPattern = regexp.MustCompile(`^[A-Za-z_][A-Za-z0-9_]*$`)
 func ValidateCloudflare(cfg Config) error {
 	cloudflare := cfg.Integrations.Cloudflare
 	if cloudflare.Managed.TokenEnv != "" && !cloudflareTokenEnvPattern.MatchString(cloudflare.Managed.TokenEnv) {
-		return errors.New("transports.cloudflare.managed.token_env must be a valid environment variable name, not a token")
+		return &diagnostic.Error{
+			Title:   "Invalid Cloudflare managed token environment variable",
+			Summary: "transports.cloudflare.managed.token_env must be an environment variable name, not a token value.",
+			Details: []string{"Use a valid shell environment variable name containing the Cloudflare dashboard token."},
+			Actions: []diagnostic.Action{{Title: "Set the managed token environment variable", Command: "cm transport cloudflare managed token env CF_TUNNEL_TOKEN"}},
+		}
 	}
 	if !cloudflare.Quick.Enabled && !cloudflare.Managed.Enabled {
 		return nil
 	}
 	if !cloudflare.Auth.Enabled {
-		return errors.New("Cloudflare MCP ingress requires transports.cloudflare.auth.enabled=true")
+		return &diagnostic.Error{
+			Title:   "Cloudflare MCP authentication is disabled",
+			Summary: "Public Cloudflare ingress requires transports.cloudflare.auth.enabled=true and its own bearer authentication.",
+			Details: []string{"Cloudflare authentication is independent of local HTTP MCP authentication."},
+			Actions: []diagnostic.Action{{Title: "Enable Cloudflare authentication", Command: "cm transport cloudflare auth enable"}},
+		}
 	}
 	if cloudflare.Auth.TokenHash == "" {
-		return errors.New("Cloudflare MCP ingress requires its own bearer credential; create a Cloudflare auth token before enabling public ingress")
+		return &diagnostic.Error{
+			Title:   "Cloudflare bearer credential is missing",
+			Summary: "Cloudflare MCP ingress requires its own bearer credential before public ingress can be enabled.",
+			Details: []string{"A local HTTP MCP token cannot authorize the separate Cloudflare transport."},
+			Actions: []diagnostic.Action{{Title: "Create a Cloudflare bearer credential", Command: "cm transport cloudflare auth rotate"}},
+		}
 	}
 	if cloudflare.Managed.Enabled && cloudflare.Managed.TokenEnv == "" {
-		return errors.New("transports.cloudflare.managed.token_env must name a token-bearing environment variable")
+		return &diagnostic.Error{
+			Title:   "Cloudflare managed token environment variable is missing",
+			Summary: "Managed Cloudflare ingress needs the name of an environment variable containing the dashboard token.",
+			Details: []string{"Configure only the environment variable name; do not put the token itself in config."},
+			Actions: []diagnostic.Action{{Title: "Set the managed token environment variable", Command: "cm transport cloudflare managed token env CF_TUNNEL_TOKEN"}},
+		}
 	}
 	return nil
 }
@@ -66,7 +87,7 @@ func migrateLegacyCloudflareAuth(data []byte, configPath string, cfg *Config, al
 		cloudflare.Auth.TokenHash = cfg.HTTP.MCP.Auth.TokenHash
 	}
 	if cloudflare.Auth.TokenHash == "" && !allowRecovery {
-		return false, errors.New("legacy Cloudflare ingress has no MCP credential hash; explicit Cloudflare credential recovery required")
+		return false, errors.New("legacy Cloudflare ingress has no transports.cloudflare.auth.token_hash; explicit Cloudflare credential recovery required")
 	}
 	cloudflare.Auth.Enabled = true
 	cloudflare.Auth.LegacyBearer = true
@@ -108,14 +129,14 @@ func migrateLegacyCloudflareConfig(data []byte, cfg *Config) (bool, error) {
 		return false, errors.New("configuration contains both legacy cloudflare and integrations.cloudflare; remove one representation before loading")
 	}
 	if hasCurrent {
-		if err := validateCloudflareFields(current, "integrations.cloudflare"); err != nil {
+		if err := validateCloudflareFields(current, "transports.cloudflare"); err != nil {
 			return false, err
 		}
 	}
 	if !hasLegacy {
 		return false, nil
 	}
-	if err := validateCloudflareFields(legacy, "cloudflare"); err != nil {
+	if err := validateCloudflareFields(legacy, "transports.cloudflare"); err != nil {
 		return false, err
 	}
 	encoded, err := json.Marshal(legacy)
@@ -126,7 +147,7 @@ func migrateLegacyCloudflareConfig(data []byte, cfg *Config) (bool, error) {
 		return false, fmt.Errorf("decode legacy cloudflare configuration: %w", err)
 	}
 	if value := cfg.Integrations.Cloudflare.Managed.TokenEnv; value != "" && !cloudflareTokenEnvPattern.MatchString(value) {
-		return false, errors.New("legacy cloudflare.managed.token_env must name an environment variable, not a token")
+		return false, errors.New("transports.cloudflare.managed.token_env must name an environment variable, not a token")
 	}
 	return true, nil
 }

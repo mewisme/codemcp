@@ -168,7 +168,7 @@ func authCommand() *cobra.Command {
 }
 
 func authKindCommand(kind string) *cobra.Command {
-	cmd := &cobra.Command{Use: kind, Short: "Manage " + kind + " authentication"}
+	cmd := &cobra.Command{Use: kind, Short: "Manage " + authTransportLabel(kind) + " authentication"}
 	cmd.AddCommand(authCreateCommand(kind), authToggleCommand(kind, true), authToggleCommand(kind, false), authKindStatusCommand(kind))
 	if kind == "mcp" {
 		legacy := &cobra.Command{Use: "legacy", Short: "Manage legacy MCP compatibility"}
@@ -187,7 +187,7 @@ func authCreateCommand(kind string) *cobra.Command {
 	var recoverCredential bool
 	cmd := &cobra.Command{
 		Use:   "create",
-		Short: "Create or rotate the " + kind + " token",
+		Short: "Create or rotate the " + authTransportLabel(kind) + " token",
 		Args:  cobra.NoArgs,
 		RunE: func(cmd *cobra.Command, args []string) error {
 			logCommandVerbose(cmd, "AUTH", "auth.token.rotating", "Creating or rotating authentication token", logger.WithVerbose("type", kind))
@@ -234,7 +234,7 @@ func authToggleCommand(kind string, enabled bool) *cobra.Command {
 	}
 	cmd := &cobra.Command{
 		Use:   action,
-		Short: action + " " + kind + " authentication",
+		Short: action + " " + authTransportLabel(kind) + " authentication",
 		RunE: func(cmd *cobra.Command, args []string) error {
 			logCommandVerbose(cmd, "AUTH", "auth.state.updating", "Updating authentication state", logger.WithVerbose("type", kind), logger.WithVerbose("enabled", enabled))
 			key := "transports.http.mcp.auth.enabled"
@@ -259,14 +259,14 @@ func authToggleCommand(kind string, enabled bool) *cobra.Command {
 }
 
 func authKindStatusCommand(kind string) *cobra.Command {
-	return &cobra.Command{Use: "status", Short: "Show " + kind + " authentication status without credential values", Args: cobra.NoArgs, RunE: func(cmd *cobra.Command, _ []string) error {
+	return &cobra.Command{Use: "status", Short: "Show " + authTransportLabel(kind) + " authentication status without credential values", Args: cobra.NoArgs, RunE: func(cmd *cobra.Command, _ []string) error {
 		status, err := application.GetAuthStatusContext(cmd.Context())
 		if err != nil {
 			return err
 		}
 		fields := []presentation.Field{{Label: "enabled", Value: status.MCPEnabled}, {Label: "configured", Value: status.MCPConfigured}}
 		if kind == "cloudflare" {
-			fields = []presentation.Field{{Label: "enabled", Value: status.CloudflareEnabled}, {Label: "configured", Value: status.CloudflareConfigured}}
+			fields = []presentation.Field{{Label: "enabled", Value: status.CloudflareEnabled}, {Label: "configured", Value: status.CloudflareConfigured}, {Label: "legacy bearer", Value: status.CloudflareLegacyBearer}}
 		} else {
 			fields = append(fields, presentation.Field{Label: "legacy bearer", Value: status.MCPLegacyBearer})
 		}
@@ -295,7 +295,7 @@ func authStatusCommand() *cobra.Command {
 					presentation.Field{Label: "legacy bearer", Value: status.MCPLegacyBearer},
 				)
 				presenter.Section("Cloudflare")
-				presenter.Fields(presentation.Field{Label: "enabled", Value: status.CloudflareEnabled}, presentation.Field{Label: "configured", Value: status.CloudflareConfigured})
+				presenter.Fields(presentation.Field{Label: "enabled", Value: status.CloudflareEnabled}, presentation.Field{Label: "configured", Value: status.CloudflareConfigured}, presentation.Field{Label: "legacy bearer", Value: status.CloudflareLegacyBearer})
 				return nil
 			}
 			presenter.Section("Authentication")
@@ -306,10 +306,17 @@ func authStatusCommand() *cobra.Command {
 				presentation.Field{Label: "legacy bearer", Value: status.MCPLegacyBearer},
 			)
 			presenter.SubsectionItem("Cloudflare", false)
-			presenter.NestedFields(presentation.Field{Label: "enabled", Value: status.CloudflareEnabled}, presentation.Field{Label: "configured", Value: status.CloudflareConfigured})
+			presenter.NestedFields(presentation.Field{Label: "enabled", Value: status.CloudflareEnabled}, presentation.Field{Label: "configured", Value: status.CloudflareConfigured}, presentation.Field{Label: "legacy bearer", Value: status.CloudflareLegacyBearer})
 			return nil
 		},
 	}
+}
+
+func authTransportLabel(kind string) string {
+	if kind == "cloudflare" {
+		return "Cloudflare MCP"
+	}
+	return "HTTP MCP"
 }
 
 func Execute() error {

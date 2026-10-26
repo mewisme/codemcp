@@ -11,6 +11,7 @@ import (
 	"go.mewis.me/codemcp/internal/application"
 	"go.mewis.me/codemcp/internal/cli/presentation"
 	"go.mewis.me/codemcp/internal/config"
+	"go.mewis.me/codemcp/internal/diagnostic"
 	"go.mewis.me/codemcp/internal/telegram"
 )
 
@@ -115,7 +116,14 @@ func runTelegramSetup(cmd *cobra.Command, _ []string) error {
 		return err
 	}
 	if configured.Configured == nil || !*configured.Configured {
-		return errors.New("telegram bot token is not configured; run `cm telegram token set <bot-token>` first")
+		return &diagnostic.Error{
+			Title: "Telegram bot token missing", Summary: "telegram bot token is not configured.",
+			Details: []string{"Store the token using protected input, not as a shell argument. Then restart pairing."},
+			Actions: []diagnostic.Action{
+				{Title: "Enter the bot token securely", Command: "cm telegram token set"},
+				{Title: "Start pairing", Command: "cm telegram setup"},
+			},
+		}
 	}
 
 	cfg, err := config.Load()
@@ -212,7 +220,11 @@ func finishTelegramPairingProgress(session *presentation.ProgressSession, status
 		return true, nil
 	case telegram.PairingStatusExpired:
 		session.Fail(pairingProgressID, "Waiting for Telegram pairing", "Telegram pairing expired")
-		return true, errors.New("telegram pairing code expired; run `cm telegram setup` again")
+		return true, &diagnostic.Error{
+			Title: "Telegram pairing expired", Summary: "The Telegram pairing code expired before authorization.",
+			Details: []string{"Expired pairing codes cannot be reused. Generate a new code and complete pairing before it expires."},
+			Actions: []diagnostic.Action{{Title: "Generate a new pairing code", Command: "cm telegram setup"}},
+		}
 	case telegram.PairingStatusCancelled:
 		session.Fail(pairingProgressID, "Waiting for Telegram pairing", "Telegram pairing cancelled")
 		return true, errors.New("telegram pairing was cancelled")

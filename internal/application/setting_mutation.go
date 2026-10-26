@@ -433,7 +433,7 @@ func (s *SettingService) applyStaticSettingChanges(ctx context.Context, resolved
 		return SettingApplyResult{}, err
 	}
 	if err := validateMCPAuthEnable(previous, next, resolved); err != nil {
-		validateSpan.FailMessage("Canonical setting mutation validation failed", err, tracepkg.String("key", "transports.http.mcp.auth.enabled"))
+		validateSpan.FailMessage("Canonical setting mutation validation failed", err, tracepkg.Any("keys", keys))
 		return SettingApplyResult{}, err
 	}
 	if err := s.validateApprovalExplainEnable(ctx, previous, next, resolved); err != nil {
@@ -831,7 +831,7 @@ func shouldSyncTunnelMetadata(previous, next tunnel.Config) bool {
 func settingChangeKeys(changes []SettingChange) []string {
 	keys := make([]string, 0, len(changes))
 	for _, change := range changes {
-		key := strings.TrimSpace(change.Key)
+		key := config.CanonicalFieldKey(change.Key)
 		if key != "" {
 			keys = append(keys, key)
 		}

@@ -23,7 +23,7 @@ cm transport openai status
 
 Create a transport's own MCP credential before enabling its authenticated listener. These commands manage distinct endpoints and do not display the generated secret in documentation.
 
-Local HTTP, Cloudflare Quick, Cloudflare Dashboard-managed, and OpenAI Secure MCP Tunnel can be configured independently. HTTP loopback and Cloudflare ingress have **different MCP credentials**; neither changes the other's authentication. Cloudflare Quick and managed connectors also have independent enable flags. Transport configuration is stored under `transports.http`, `transports.cloudflare`, and `transports.openai` in schema v1; see [Configuration](configuration.md#transport-owned-config-schema). `cm http`, `cm auth`, `cm mcp`, and `cm tunnel` remain supported command paths.
+Local HTTP, Cloudflare Quick, Cloudflare Dashboard-managed, and OpenAI Secure MCP Tunnel can be configured independently. HTTP loopback and Cloudflare ingress have **different MCP credentials**; neither changes the other's authentication. Cloudflare Quick and managed connectors also have independent enable flags. Transport configuration is stored under `transports.http`, `transports.cloudflare`, and `transports.openai` in schema v1; see [Configuration](configuration.md#transport-owned-config-schema). `cm http`, `cm auth`, and `cm tunnel` are retained compatibility command paths; `cm mcp` remains the direct MCP serving command.
 
 The lifecycle spelling `cm up`, `cm down`, or `cm restart` is interchangeable with `cm runtime up`, `cm runtime down`, or `cm runtime restart`. These control the complete runtime, not an individual transport.
 
@@ -36,8 +36,8 @@ The OpenAI profile comes first because it is the normal ChatGPT path.
 Create or manage the tunnel directly in [OpenAI Platform → Tunnels](https://platform.openai.com/settings/organization/tunnels), then configure CodeMCP with that tunnel ID.
 
 ```bash
-cm tunnel configure --enabled --id tunnel_...
-cm tunnel key set
+cm transport openai configure --enabled --id tunnel_...
+cm transport openai key set
 cm up
 ```
 

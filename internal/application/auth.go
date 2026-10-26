@@ -9,6 +9,7 @@ import (
 	"go.mewis.me/codemcp/internal/auth"
 	"go.mewis.me/codemcp/internal/capability"
 	"go.mewis.me/codemcp/internal/config"
+	"go.mewis.me/codemcp/internal/diagnostic"
 	"go.mewis.me/codemcp/internal/secretstore"
 	tracepkg "go.mewis.me/codemcp/internal/trace"
 )
@@ -127,16 +128,10 @@ func rotateAuthToken(ctx context.Context, kind string, recoverCredential bool, s
 		expectedHash := authTokenHash(previous, kind)
 		if expectedHash != "" {
 			if (currentErr != nil || !auth.VerifyToken(current, expectedHash)) && !recoverCredential {
-				if kind == "mcp" {
-					return errors.New("configured MCP credential is missing or inconsistent; run cm auth mcp create --recover to explicitly replace it")
-				}
-				return fmt.Errorf("configured %s credential is missing or inconsistent; explicit recovery required", kind)
+				return credentialRecoveryDiagnostic(kind, false, currentErr)
 			}
 		} else if currentErr == nil && !recoverCredential {
-			if kind == "mcp" {
-				return errors.New("orphaned MCP credential exists; run cm auth mcp create --recover to explicitly replace it")
-			}
-			return fmt.Errorf("orphaned %s credential exists; explicit recovery required", kind)
+			return credentialRecoveryDiagnostic(kind, true, nil)
 		}
 		observedHash := ""
 		if currentErr == nil {
@@ -197,6 +192,34 @@ func rotateAuthToken(ctx context.Context, kind string, recoverCredential bool, s
 	}
 	span.EndMessage("Authentication token persisted", tracepkg.String("kind", kind), tracepkg.Bool("enabled", authEnabled(status, kind)), tracepkg.Bool("configured", authConfigured(status, kind)), tracepkg.Bool("runtime_sync_pending", status.RuntimeSyncPending))
 	return token, status, nil
+}
+
+func credentialRecoveryDiagnostic(kind string, orphaned bool, cause error) error {
+	label := "MCP"
+	command := "cm transport http auth rotate --recover"
+	if kind == "cloudflare" {
+		label = "cloudflare"
+		command = "cm transport cloudflare auth rotate --recover"
+	}
+	summary := fmt.Sprintf("configured %s credential is missing or inconsistent", label)
+	legacy := fmt.Sprintf("configured %s credential is missing or inconsistent; explicit recovery required", label)
+	if kind == "mcp" {
+		legacy = "configured MCP credential is missing or inconsistent; run cm auth mcp create --recover to explicitly replace it"
+	}
+	if orphaned {
+		summary = fmt.Sprintf("orphaned %s credential exists", label)
+		legacy = fmt.Sprintf("orphaned %s credential exists; explicit recovery required", label)
+		if kind == "mcp" {
+			legacy = "orphaned MCP credential exists; run cm auth mcp create --recover to explicitly replace it"
+		}
+	}
+	return &diagnostic.Error{
+		Title:   "Authentication credential recovery required",
+		Summary: summary,
+		Details: []string{"Recovery replaces the current credential; clients using the previous credential must be reconfigured."},
+		Actions: []diagnostic.Action{{Title: "Explicitly replace the credential", Command: command}},
+		Cause:   errors.Join(errors.New(legacy), cause),
+	}
 }
 
 func SetAuthEnabled(ctx context.Context, kind string, enabled bool) (AuthStatus, error) {

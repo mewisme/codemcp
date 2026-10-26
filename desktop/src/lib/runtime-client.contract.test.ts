@@ -55,7 +55,7 @@ const doctor = { healthy: true }
 const about = { version: "test" }
 const setting: SettingResult = {
   Spec: {
-    Key: "http.mcp.port",
+    Key: "transports.http.mcp.port",
     Label: "MCP HTTP port",
     Section: "runtime",
     Description: "sets the TCP port for the MCP HTTP server",
@@ -92,7 +92,7 @@ async function expectSharedContract(client: RuntimeClient) {
     setting,
   ])
   await expect(
-    client.setSetting("http.mcp.port", "40125", {
+    client.setSetting("transports.http.mcp.port", "40125", {
       expectedValue: "39125",
     })
   ).resolves.toEqual(setting)
@@ -149,7 +149,7 @@ describe("RuntimeClient cross-adapter contract", () => {
         operation: "config.set",
         input: {
           Action: "set",
-          Key: "http.mcp.port",
+          Key: "transports.http.mcp.port",
           Value: "40125",
           SecretSource: "",
           ExpectedValue: "39125",

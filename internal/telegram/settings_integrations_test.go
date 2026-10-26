@@ -49,6 +49,34 @@ func TestConfigToolsDoNotExposeRemovedImportExport(t *testing.T) {
 	}
 }
 
+func TestAuthScreenSeparatesTransportCredentialsWithoutRevealingSecrets(t *testing.T) {
+	dispatcher := &domainTestDispatcher{values: map[capability.ID]any{
+		capability.AuthStatus: application.AuthStatus{
+			MCPEnabled: false, MCPConfigured: true, CloudflareEnabled: true,
+			CloudflareConfigured: true, CloudflareLegacyBearer: true,
+		},
+		capability.ConfigGet: application.SettingResult{Value: "<redacted>"},
+	}}
+	ui, owner := newDomainTestInterface(t, dispatcher)
+	screen, err := ui.authScreen(t.Context(), owner)
+	if err != nil {
+		t.Fatal(err)
+	}
+	display := RichFallback(screen.Rich).Text
+	for _, want := range []string{"HTTP MCP auth", "Cloudflare MCP auth", "Cloudflare MCP credential", "transports.cloudflare.auth.", "Configured"} {
+		if !strings.Contains(display, want) {
+			t.Fatalf("authentication screen missing %q: %s", want, display)
+		}
+	}
+	if strings.Contains(display, "token_hash") || strings.Contains(display, "PRIVATE_CREDENTIAL") {
+		t.Fatalf("authentication screen exposed credential internals: %s", display)
+	}
+	labels := keyboardLabels(screen.Keyboard)
+	if !strings.Contains(labels, "Enable HTTP MCP auth") || !strings.Contains(labels, "Rotate HTTP MCP credential") || strings.Contains(labels, "Rotate Cloudflare") {
+		t.Fatalf("transport action scope is ambiguous: %s", labels)
+	}
+}
+
 func TestSettingDetailUsesCanonicalCapabilityMetadata(t *testing.T) {
 	writable := config.FieldSpec{
 		Key: "example.value", Label: "Example", Description: "Canonical example",

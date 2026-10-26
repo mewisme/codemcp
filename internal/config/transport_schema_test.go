@@ -4,6 +4,7 @@ import (
 	"encoding/json"
 	"os"
 	"path/filepath"
+	"regexp"
 	"strings"
 	"testing"
 )
@@ -162,5 +163,100 @@ func TestTransportCanonicalSettingAliases(t *testing.T) {
 	}
 	if match, ok := MatchSettingSelector("tunnel.managed[tun_abc].name"); !ok || match.ResourceID != "tun_abc" || match.Spec.Key != "transports.openai.managed[<id>].name" {
 		t.Fatal("dynamic managed tunnel aliases do not resolve")
+	}
+}
+
+func TestTransportSchemaV1DiagnosticsUseCanonicalKeys(t *testing.T) {
+	cases := []struct {
+		name   string
+		change func(*Config)
+		want   string
+	}{
+		{"invalid port", func(cfg *Config) { cfg.HTTP.MCP.Port = 0 }, "transports.http.mcp.port"},
+		{"unexpected interfaces", func(cfg *Config) { cfg.HTTP.Exposure.Interfaces = []string{"eth0"} }, "transports.http.exposure.interfaces"},
+		{"missing interfaces", func(cfg *Config) { cfg.HTTP.Exposure.Mode = ExposureInterfaces }, "transports.http.exposure.mode=interfaces"},
+		{"invalid exposure", func(cfg *Config) { cfg.HTTP.Exposure.Mode = "unknown" }, "transports.http.exposure.mode"},
+		{"missing loopback acknowledgement", func(cfg *Config) { cfg.HTTP.MCP.Auth.Enabled = false }, "transports.http.security.allow_unauthenticated_loopback=true"},
+		{"unauthenticated network", func(cfg *Config) {
+			cfg.HTTP.MCP.Auth.Enabled = false
+			cfg.HTTP.Security.AllowUnauthenticatedLoopback = true
+			cfg.HTTP.Exposure.Mode = ExposureAll
+		}, "transports.http.exposure.mode=none"},
+		{"insecure exposure", func(cfg *Config) { cfg.HTTP.Exposure.Mode = ExposureAll }, "transports.http.security.allow_insecure=true"},
+		{"network credential missing", func(cfg *Config) {
+			cfg.HTTP.Exposure.Mode = ExposureAll
+			cfg.HTTP.Security.AllowInsecure = true
+			cfg.HTTP.MCP.Auth.TokenHash = ""
+		}, "transports.http.mcp.auth.token_configured=true"},
+		{"loopback credential missing", func(cfg *Config) { cfg.HTTP.MCP.Auth.TokenHash = "" }, "transports.http.mcp.auth.token_configured=false"},
+	}
+	legacyPath := regexp.MustCompile(`(^|[\s;:(])(?:http|tunnel|integrations\.cloudflare)\.[a-z_]`)
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			cfg := Default()
+			cfg.HTTP.MCP.Enabled = true
+			cfg.Tunnel.Enabled = false
+			cfg.HTTP.MCP.Auth.TokenHash = "configured"
+			tc.change(&cfg)
+			err := Validate(cfg)
+			if err == nil || !strings.Contains(err.Error(), tc.want) || legacyPath.MatchString(err.Error()) {
+				t.Fatalf("validation diagnostic must name canonical %q: %v", tc.want, err)
+			}
+		})
+	}
+	if warning := CleartextHTTPWarning(); !strings.Contains(warning, "transports.http.exposure.mode") || legacyPath.MatchString(warning) {
+		t.Fatalf("cleartext warning is not canonical: %s", warning)
+	}
+}
+
+func TestTransportSchemaV1LegacySelectorsAndHelpReportCanonicalKeys(t *testing.T) {
+	aliases := map[string]string{
+		"http.mcp.port":                         "transports.http.mcp.port",
+		"http.mcp.auth.token":                   "transports.http.mcp.auth.token",
+		"integrations.cloudflare.auth.token":    "transports.cloudflare.auth.token",
+		"tunnel.admin.key":                      "transports.openai.admin.key",
+		"server.allow_unauthenticated_loopback": "transports.http.security.allow_unauthenticated_loopback",
+	}
+	for old, key := range aliases {
+		if got := CanonicalFieldKey(old); got != key {
+			t.Fatalf("canonicalize %q = %q, want %q", old, got, key)
+		}
+		if spec, ok := SettingByKey(old); !ok || spec.Key != key {
+			t.Fatalf("legacy selector %q lost canonical setting: %#v, %v", old, spec, ok)
+		}
+	}
+	for _, key := range []string{"transports", "transports.http", "transports.http.exposure", "transports.http.mcp.auth", "transports.cloudflare", "transports.openai"} {
+		info, err := Explain(key)
+		if err != nil || info.Key != key || !info.Branch || info.Description == "Configuration subtree." {
+			t.Fatalf("canonical help for %q = %#v, %v", key, info, err)
+		}
+	}
+	if branch, err := Explain("http.exposure"); err != nil || branch.Key != "transports.http.exposure" {
+		t.Fatalf("legacy help selector returned %#v, %v", branch, err)
+	}
+	for _, contract := range DefaultOnCapabilityContracts() {
+		if CanonicalFieldKey(contract.Key) != contract.Key {
+			t.Fatalf("default-on contract has legacy key %q", contract.Key)
+		}
+	}
+	legacyPath := regexp.MustCompile(`(^|[\s;:(])(?:http|tunnel|integrations\.cloudflare)\.[a-z_]`)
+	for _, spec := range Settings() {
+		for _, value := range append(append([]string{spec.Key, spec.Description, spec.Details, spec.Guidance, spec.ReadKey, spec.WriteKey, spec.ConfiguredStateKey}, spec.Related...), spec.ScopedExemption) {
+			if legacyPath.MatchString(value) {
+				t.Fatalf("setting %q advertises legacy config path %q", spec.Key, value)
+			}
+		}
+	}
+}
+
+func TestTransportSchemaV1ExposureDecodeReportsCanonicalPath(t *testing.T) {
+	for _, payload := range []string{
+		`{"http":{"exposure":{"mode":123}}}`,
+		`{"schema_version":1,"transports":{"http":{"exposure":{"mode":123}}}}`,
+	} {
+		var cfg Config
+		if err := json.Unmarshal([]byte(payload), &cfg); err == nil || !strings.Contains(err.Error(), "transports.http.exposure") {
+			t.Fatalf("exposure decode diagnostic for %s = %v", payload, err)
+		}
 	}
 }

@@ -7,7 +7,7 @@ cm status
 cm health
 cm doctor
 cm config verify
-cm tunnel status
+cm transport openai status
 cm logs -f
 ```
 
@@ -50,8 +50,8 @@ For `tunnel_client_not_seen` (including the OpenAI 300-second message) or
 `tunnel_client_not_connected`, capture diagnostics **before** restarting:
 
 ```bash
-cm tunnel status --json
-cm tunnel status --verbose
+cm transport openai status --json
+cm transport openai status --verbose
 cm logs -f
 ```
 

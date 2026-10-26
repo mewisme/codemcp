@@ -899,17 +899,17 @@ func DesktopCoverageSnapshot() (DesktopCoverageReport, error) {
 				switch spec.ID {
 				case AuthStatus:
 					row.TypedInput = "auth.status {} (extra caller status fields cannot impersonate Go owner)"
-					row.TypedOutput = "AuthStatus {mcp_enabled,mcp_configured,mcp_legacy_bearer,unauthenticated_loopback,cleartext_http}"
+					row.TypedOutput = "AuthStatus {mcp_enabled,mcp_configured,mcp_legacy_bearer,cloudflare_enabled,cloudflare_configured,cloudflare_legacy_bearer,unauthenticated_loopback,cleartext_http}"
 					row.TestEvidence = append(row.TestEvidence, "desktop/src/operator/runtime-security-model.test.ts#status hydration does not mutate or rotate tokens")
 					row.Reason = "Read-only bound Go security posture is projected as boolean-only status with no token/hash leakage."
 				case AuthMCPEnable:
 					row.TypedInput = "auth.mcp.enable {}, confirmed=true via Desktop security dialog and native operation gate"
-					row.TypedOutput = "Go-persisted AuthStatus with mcp_enabled=true and configured-state-only credential metadata"
+					row.TypedOutput = "Go-persisted AuthStatus with mcp_enabled=true and unchanged independent Cloudflare authentication"
 					row.TestEvidence = append(row.TestEvidence, "desktop/src/operator/runtime-security-model.test.ts#enforces confirmation on authentication policy and migrations")
 					row.Reason = "Explicit confirmed native policy change is authenticated, persisted by Go, and rejects unconfirmed calls."
 				case AuthMCPDisable:
 					row.TypedInput = "auth.mcp.disable {}, confirmed=true via Desktop security dialog and native operation gate"
-					row.TypedOutput = "Go-persisted AuthStatus with mcp_enabled=false, preserving credential configuration"
+					row.TypedOutput = "Go-persisted AuthStatus with mcp_enabled=false, preserving HTTP credential and independent Cloudflare authentication"
 					row.Reason = "Go denies unsafe unauthenticated policy changes; Desktop requires explicit confirmation, and Go returns the canonical state."
 				}
 			}

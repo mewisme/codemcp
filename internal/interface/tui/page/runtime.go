@@ -3,6 +3,7 @@ package page
 import (
 	"context"
 	"fmt"
+	"net/url"
 	"runtime"
 	"strings"
 	"time"
@@ -568,7 +569,7 @@ func (page *RuntimePage) startOperation(command SystemCommand) tea.Cmd {
 			result, err := application.Initialize(application.InitOptions{Context: ctx})
 			msg.err = err
 			if err == nil {
-				msg.token = "MCP token: " + result.MCPToken
+				msg.token = "HTTP MCP token: " + result.MCPToken
 				msg.notice = "Configuration initialized"
 			}
 		case ConfigUninitialize:
@@ -755,7 +756,7 @@ func (page *RuntimePage) runtimeItems() []runtimeItem {
 			items = append(items, runtimeComponentItem(target))
 		}
 	}
-	return append(items, page.authItem("mcp"), page.installItem(), page.updateItem(), page.aboutItem())
+	return append(items, page.authItem("mcp"), page.authItem("cloudflare"), page.installItem(), page.updateItem(), page.aboutItem())
 }
 
 func runtimeComponentItem(target statussync.Target) runtimeItem {
@@ -869,8 +870,13 @@ func (page *RuntimePage) runtimeItem() runtimeItem {
 		if status.ServerEnabled {
 			mcpHTTP = endpoint(status.ServerPort, "/mcp")
 		}
+		cloudflareQuick, cloudflareManaged := "", ""
+		if status.Lifecycle == "ready" && status.RunID != "" && !status.Starting {
+			cloudflareQuick = safeRuntimePublicURL(status.CloudflareQuickURL)
+			cloudflareManaged = safeRuntimePublicURL(status.CloudflareManagedURL)
+		}
 		description = fmt.Sprintf("%s · pid %d · %s", state, status.PID, mode)
-		fields = [][2]string{{"State", state}, {"PID", fmt.Sprint(status.PID)}, {"Session", status.RunID}, {"Mode", mode}, {"Service", status.ServiceID}, {"Started", timeLabel(status.StartedAt)}, {"MCP HTTP", mcpHTTP}, {"Exposure", string(status.Exposure)}, {"Tunnel", runtimeTunnelStatus(status)}}
+		fields = [][2]string{{"State", state}, {"PID", fmt.Sprint(status.PID)}, {"Session", status.RunID}, {"Mode", mode}, {"Service", status.ServiceID}, {"Started", timeLabel(status.StartedAt)}, {"MCP HTTP", mcpHTTP}, {"Exposure", string(status.Exposure)}, {"Cloudflare Quick", cloudflareQuick}, {"Cloudflare Managed", cloudflareManaged}, {"OpenAI tunnel", runtimeTunnelStatus(status)}}
 	}
 	return runtimeItem{row: component.Row{ID: "runtime", Title: "MCP runtime process", Description: description, Search: "runtime process status service server"}, detailTitle: "MCP runtime process", detail: detailFields(fields...)}
 }
@@ -942,6 +948,9 @@ func (page *RuntimePage) serviceItem(service application.ServiceOverview) runtim
 
 func (page *RuntimePage) authItem(kind string) runtimeItem {
 	enabled, configured := page.auth.MCPEnabled, page.auth.MCPConfigured
+	if kind == "cloudflare" {
+		enabled, configured = page.auth.CloudflareEnabled, page.auth.CloudflareConfigured
+	}
 	state := "disabled"
 	if enabled {
 		state = "enabled"
@@ -952,7 +961,7 @@ func (page *RuntimePage) authItem(kind string) runtimeItem {
 	}
 	title := "MCP HTTP authentication"
 	description := state + " · token " + configuredText
-	scope := "Controls authentication only; the MCP HTTP listener is controlled by MCP HTTP server."
+	scope := "Controls transports.http.mcp.auth.* only; Cloudflare ingress has independent bearer credentials. Disabling HTTP authentication with the listener enabled requires transports.http.security.allow_unauthenticated_loopback=true and transports.http.exposure.mode=none."
 	description += " · auth only"
 	security := "Token hashes are persisted; plaintext is shown once after rotation."
 	legacyBearer := "n/a"
@@ -961,20 +970,41 @@ func (page *RuntimePage) authItem(kind string) runtimeItem {
 		if page.auth.MCPLegacyBearer {
 			legacyBearer = "enabled"
 		}
+	} else {
+		title = "Cloudflare MCP authentication"
+		scope = "Independent bearer authentication for Cloudflare Quick and Managed ingress; edit transports.cloudflare.auth.* in Configuration."
+		security = "Cloudflare requires bearer authentication while public ingress is enabled; Dashboard connector credentials are separate."
+		legacyBearer = "disabled"
+		if page.auth.CloudflareLegacyBearer {
+			legacyBearer = "enabled"
+		}
 	}
-	if page.auth.UnauthenticatedLoopback && !enabled {
+	if kind == "mcp" && page.auth.UnauthenticatedLoopback && !enabled {
 		security = config.UnauthenticatedLoopbackWarning()
 		description += " · UNAUTHENTICATED LOOPBACK"
-	} else if page.auth.CleartextHTTP {
+	} else if kind == "mcp" && page.auth.CleartextHTTP {
 		security = config.CleartextHTTPWarning()
 		description += " · CLEARTEXT HTTP"
 	}
 	fields := [][2]string{{"Enabled", fmt.Sprint(enabled)}, {"Token", configuredText}}
 	if kind == "mcp" {
 		fields = append(fields, [2]string{"OAuth", "canonical for cm mcp http"}, [2]string{"Legacy bearer", legacyBearer})
+	} else {
+		fields = append(fields, [2]string{"Legacy bearer", legacyBearer})
 	}
 	fields = append(fields, [2]string{"Scope", scope}, [2]string{"Security", security})
 	return runtimeItem{row: component.Row{ID: "auth." + kind, Title: title, Description: description, Search: "auth token " + kind}, detailTitle: title, detail: detailFields(fields...)}
+}
+
+func safeRuntimePublicURL(raw string) string {
+	if raw == "" || len(raw) > 2048 {
+		return ""
+	}
+	parsed, err := url.Parse(raw)
+	if err != nil || parsed.Scheme != "https" || parsed.Hostname() == "" || parsed.Port() != "" || parsed.User != nil || parsed.RawQuery != "" || parsed.Fragment != "" {
+		return ""
+	}
+	return parsed.String()
 }
 
 func (page *RuntimePage) installItem() runtimeItem {
@@ -1056,7 +1086,7 @@ func (page *RuntimePage) confirmActionLabel() string {
 func (page *RuntimePage) confirmTitle() string {
 	switch page.pending {
 	case AuthMCPRotate:
-		return "Rotate MCP token?"
+		return "Rotate HTTP MCP token?"
 	case RuntimeDownUser, RuntimeDownSystem:
 		return "Stop and remove managed service?"
 	case RuntimeRestartUser, RuntimeRestartSystem:
@@ -1071,7 +1101,7 @@ func (page *RuntimePage) confirmTitle() string {
 func (page *RuntimePage) confirmDescription() string {
 	switch page.pending {
 	case AuthMCPRotate:
-		return "The new plaintext token is shown once and is not persisted by the TUI. The previous token may remain accepted until the runtime reloads."
+		return "The HTTP MCP token is shown once and is not persisted by the TUI. Cloudflare credentials are unaffected. The previous HTTP token may remain accepted until the runtime reloads."
 	case RuntimeDownUser, RuntimeDownSystem:
 		return "The managed service is stopped and uninstalled. Configuration and runtime logs are preserved."
 	case RuntimeRestartUser, RuntimeRestartSystem:
@@ -1096,9 +1126,9 @@ func operationNotice(msg systemOperationMsg) string {
 	case UpdateApply:
 		return "Update completed"
 	case AuthMCPEnable:
-		return "Authentication enabled"
+		return "HTTP MCP authentication enabled"
 	case AuthMCPDisable:
-		return "Authentication disabled"
+		return "HTTP MCP authentication disabled"
 	case ConfigInitialize:
 		return "Configuration initialized"
 	case ConfigUninitialize:
@@ -1119,7 +1149,7 @@ func systemOperationTitle(command SystemCommand) string {
 	case MCPHTTPEnable, MCPHTTPDisable:
 		return "Updating MCP HTTP server"
 	case AuthMCPRotate:
-		return "Rotating authentication token"
+		return "Rotating HTTP MCP authentication token"
 	case ConfigInitialize:
 		return "Initializing configuration"
 	case ConfigUninitialize:

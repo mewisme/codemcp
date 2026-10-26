@@ -79,7 +79,7 @@ func completeConfigSet(cmd *cobra.Command, args []string, toComplete string) ([]
 	if len(args) > 1 {
 		return nil, cobra.ShellCompDirectiveNoFileComp
 	}
-	key := args[0]
+	key := config.CanonicalFieldKey(args[0])
 	spec, ok := config.SettingByKey(key)
 	if !ok {
 		if match, matched := config.MatchSettingSelector(key); matched {
@@ -93,8 +93,6 @@ func completeConfigSet(cmd *cobra.Command, args []string, toComplete string) ([]
 		return filterCompletions([]string{"true", "false"}, toComplete), cobra.ShellCompDirectiveNoFileComp
 	}
 	switch key {
-	case "transports.http.exposure":
-		return filterCompletions([]string{"none", "all", "0.0.0.0"}, toComplete), cobra.ShellCompDirectiveNoFileComp
 	case "transports.http.exposure.interfaces":
 		interfaces, err := net.Interfaces()
 		if err != nil {
@@ -179,7 +177,7 @@ func completeDynamicSettingKeys(cmd *cobra.Command, spec config.FieldSpec) []str
 		for _, item := range result.Value {
 			ids = append(ids, item.ID)
 		}
-	case "tunnel.managed":
+	case "transports.openai.managed":
 		items, err := application.ListManagedTunnels(ctx)
 		if err != nil {
 			return nil

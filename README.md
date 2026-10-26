@@ -140,11 +140,11 @@ Create the tunnel in [OpenAI Platform → Tunnels](https://platform.openai.com/s
 ```bash
 cm init
 cm workspace register ~/projects/my-project
-cm tunnel configure --enabled --id tunnel_...
-cm tunnel key set
+cm transport openai configure --enabled --id tunnel_...
+cm transport openai key set
 cm up
 cm status
-cm tunnel status
+cm transport openai status
 ```
 
 Use an OpenAI runtime key with **Tunnels Read + Use**. It is not an OpenAI Admin API key.
@@ -182,7 +182,7 @@ cm workspace list
 cm tui
 ```
 
-Use `cm transport list` to inspect independent MCP transport configuration and `cm transport --help` to manage local HTTP, Cloudflare, and OpenAI tunnel connections. See [Operations](docs/operations.md) and [Configuration](docs/configuration.md).
+Use `cm transport list` to inspect independent MCP transport configuration and `cm transport --help` to manage local HTTP, Cloudflare, and OpenAI tunnel connections. Saved schema-v1 settings live under `transports.http.*`, `transports.cloudflare.*`, and `transports.openai.*`. See [Operations](docs/operations.md) and [Configuration](docs/configuration.md).
 
 Use `cm <command> --help` for the installed binary's exact command and flag surface.
 

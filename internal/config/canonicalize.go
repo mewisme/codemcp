@@ -19,6 +19,12 @@ var startupDeprecatedConfigPaths = [][]string{
 	{"tunnel", "origin"},
 	{"tunnel", "public_url"},
 	{"tunnel", "api_key"},
+	{"transports", "openai", "command"},
+	{"transports", "openai", "args"},
+	{"transports", "openai", "origin"},
+	{"transports", "openai", "public_url"},
+	{"transports", "openai", "api_key"},
+	{"transports", "http", "admin"},
 }
 
 var startupDeprecatedTunnelPaths = [][]string{

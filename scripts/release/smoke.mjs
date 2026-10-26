@@ -55,11 +55,20 @@ try {
 
   run(["init"], { quiet: true })
   run(["config", "set", "permissions.allow_dirs", allowedDir], { quiet: true })
-  run(["config", "set", "http.mcp.port", String(serverPort)], { quiet: true })
-  run(["config", "set", "http.security.allow_unauthenticated_loopback", "true"], { quiet: true })
-  run(["config", "set", "http.mcp.auth.enabled", "false"], { quiet: true })
-  run(["config", "set", "tunnel.enabled", "false"], { quiet: true })
+  run(["config", "set", "transports.http.mcp.port", String(serverPort)], { quiet: true })
+  run(["config", "set", "transports.http.security.allow_unauthenticated_loopback", "true"], { quiet: true })
+  run(["config", "set", "transports.http.mcp.auth.enabled", "false"], { quiet: true })
+  run(["config", "set", "transports.http.mcp.enabled", "true"], { quiet: true })
+  run(["config", "set", "transports.openai.enabled", "false"], { quiet: true })
   run(["config", "verify"], { quiet: true })
+
+  const config = JSON.parse(await readFile(path.join(configDir, "config.json"), "utf8"))
+  if (config.schema_version !== 1 || !config.transports?.http?.mcp?.enabled || config.transports.http.mcp.port !== serverPort ||
+    config.transports.http.exposure.mode !== "none" || !config.transports.http.security.allow_unauthenticated_loopback ||
+    config.transports.http.mcp.auth.enabled || config.transports.openai.enabled || !config.transports.cloudflare ||
+    config.transports.cloudflare.quick.enabled || config.transports.cloudflare.managed.enabled ||
+    "http" in config || "tunnel" in config || config.integrations?.cloudflare)
+    fail("release smoke requires independent canonical schema-v1 transports")
 
   const workspaceID = await registerWorkspace(allowedDir)
   child = spawn(binary, [...globalArgs, "serve"], {

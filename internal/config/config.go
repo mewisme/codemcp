@@ -335,7 +335,7 @@ func (value *ExposureConfig) UnmarshalJSON(data []byte) error {
 	type exposureAlias ExposureConfig
 	var decoded exposureAlias
 	if err := json.Unmarshal(data, &decoded); err != nil {
-		return fmt.Errorf("http.exposure must be a boolean or exposure object: %w", err)
+		return fmt.Errorf("transports.http.exposure must be a boolean or exposure object: %w", err)
 	}
 	*value = NormalizeExposure(ExposureConfig(decoded))
 	return nil
@@ -375,11 +375,11 @@ func ParseExposure(raw string) (ExposureConfig, error) {
 	case "false", "none":
 		return ExposureConfig{Mode: ExposureNone, Interfaces: []string{}}, nil
 	case "", "interfaces":
-		return ExposureConfig{}, errors.New("server exposure must be none, all, 0.0.0.0, or a comma-separated interface list")
+		return ExposureConfig{}, errors.New("transports.http.exposure must be none, all, 0.0.0.0, or a comma-separated interface list")
 	}
 	exposure := NormalizeExposure(ExposureConfig{Mode: ExposureInterfaces, Interfaces: strings.Split(value, ",")})
 	if len(exposure.Interfaces) == 0 {
-		return ExposureConfig{}, errors.New("server exposure interface list cannot be empty")
+		return ExposureConfig{}, errors.New("transports.http.exposure.interfaces cannot be empty")
 	}
 	return exposure, nil
 }
@@ -689,7 +689,7 @@ func migrateLegacyHTTPConfig(data []byte, cfg *Config) (bool, error) {
 		}
 	}
 	if hasHTTP && hasLegacy {
-		return false, errors.New("configuration contains both canonical http and legacy server/admin/auth roots; remove one representation before loading")
+		return false, errors.New("configuration contains conflicting legacy http and server/admin/auth roots; migrate to transports.http")
 	}
 	if !hasLegacy {
 		return false, nil
@@ -1268,7 +1268,7 @@ func mergeConfigData(path string, persisted, runtime Config) ([]byte, error) {
 		delete(integrations, "cloudflare")
 	}
 	// MergeGeneric preserves unknown fields from pre-retirement releases.
-	// Remove only this retired HTTP namespace; tunnel.admin is independent.
+	// Remove only this retired HTTP namespace; transports.openai.admin is independent.
 	if http, ok := mergedTransports["http"].(map[string]any); ok {
 		delete(http, "admin")
 	}

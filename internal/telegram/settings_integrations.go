@@ -735,9 +735,9 @@ func (ui *Interface) authScreen(ctx context.Context, owner ViewOwner) (Screen, e
 	if err != nil {
 		return Screen{}, err
 	}
-	mcpToggleOp, mcpToggleLabel := capability.AuthMCPEnable, "Enable MCP auth"
+	mcpToggleOp, mcpToggleLabel := capability.AuthMCPEnable, "Enable HTTP MCP auth"
 	if authStatus.MCPEnabled {
-		mcpToggleOp, mcpToggleLabel = capability.AuthMCPDisable, "Disable MCP auth"
+		mcpToggleOp, mcpToggleLabel = capability.AuthMCPDisable, "Disable HTTP MCP auth"
 	}
 	mcpToggle, err := ui.stateButton(owner, mcpToggleLabel, CallbackOpen, ActionState{Route: RouteOperation, Back: RouteAuth, Operation: mcpToggleOp, ForceConfirm: true})
 	if err != nil {
@@ -748,7 +748,7 @@ func (ui *Interface) authScreen(ctx context.Context, owner ViewOwner) (Screen, e
 	} else {
 		mcpToggle.Role = ButtonRolePositive
 	}
-	mcpRotate, err := ui.stateButton(owner, "Rotate MCP credential", CallbackOpen, ActionState{Route: RouteOperation, Back: RouteAuth, Operation: capability.AuthMCPRotate, ForceConfirm: true, SecretInput: true})
+	mcpRotate, err := ui.stateButton(owner, "Rotate HTTP MCP credential", CallbackOpen, ActionState{Route: RouteOperation, Back: RouteAuth, Operation: capability.AuthMCPRotate, ForceConfirm: true, SecretInput: true})
 	if err != nil {
 		return Screen{}, err
 	}
@@ -757,9 +757,11 @@ func (ui *Interface) authScreen(ctx context.Context, owner ViewOwner) (Screen, e
 	return Screen{Rich: BuildRichPresentation(
 		RichBlock{Kind: RichHeading, Title: "Authentication", Text: "Private administration access"},
 		FieldsBlock("Credentials",
-			[]string{"MCP auth", boolState(authStatus.MCPEnabled)}, []string{"MCP credential", configuredLabel(authStatus.MCPConfigured)},
+			[]string{"HTTP MCP auth", boolState(authStatus.MCPEnabled)}, []string{"HTTP MCP credential", configuredLabel(authStatus.MCPConfigured)},
+			[]string{"Cloudflare MCP auth", boolState(authStatus.CloudflareEnabled)}, []string{"Cloudflare MCP credential", configuredLabel(authStatus.CloudflareConfigured)},
 			[]string{"Bot token", token.Value}, []string{"Authorized users", fmt.Sprint(len(userIDs))},
 		),
+		RichBlock{Kind: RichDetails, Title: "Transport security", Text: "HTTP MCP and Cloudflare MCP authentication are independent. HTTP controls do not change Cloudflare ingress. Cloudflare bearer authentication is configured through transports.cloudflare.auth.*; its Dashboard connector token is separate. Disabling HTTP MCP authentication with the listener enabled requires transports.http.security.allow_unauthenticated_loopback=true and transports.http.exposure.mode=none."},
 		RichBlock{Kind: RichDetails, Title: "Credential handling", Text: "Generated credentials are sent as protected content and are never rendered into the ordinary administration message."},
 	), Keyboard: BoundedActionGroups(ActionGroups{
 		Primary:    []Button{mcpToggle, usersButton},

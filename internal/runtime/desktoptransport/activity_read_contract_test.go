@@ -146,10 +146,10 @@ func TestDesktopActivityStreamScopesSnapshotAndResumesWithoutForeignEvents(t *te
 	endpoint := endpointByKind(t, server.Discovery(), EndpointUnixSocket)
 	control, binding, credential := openControlSession(t, endpoint, registry.RuntimeBinding(), issueServerBootstrap(t, server))
 	defer control.Close()
+	channel := attachChannel(t, endpoint, binding, credential, desktopprotocol.ChannelStream)
+	defer channel.Close()
 	subscribe := func(cursor uint64, expectedKind desktopprotocol.MessageKind) EventBatchPayload {
 		t.Helper()
-		channel := attachChannel(t, endpoint, binding, credential, desktopprotocol.ChannelStream)
-		defer channel.Close()
 		if socket, ok := channel.(net.Conn); ok {
 			_ = socket.SetReadDeadline(time.Now().Add(3 * time.Second))
 		}
@@ -167,7 +167,10 @@ func TestDesktopActivityStreamScopesSnapshotAndResumesWithoutForeignEvents(t *te
 		if err != nil {
 			t.Fatal(err)
 		}
-		if frame.Envelope.Kind != expectedKind || frame.Envelope.SessionID != binding.SessionID || frame.Envelope.RunID != binding.RunID {
+		if frame.Envelope.Kind != expectedKind || frame.Envelope.SessionID != binding.SessionID ||
+			frame.Envelope.RuntimeID != binding.RuntimeID || frame.Envelope.RunID != binding.RunID ||
+			frame.Envelope.TargetID != binding.TargetID || frame.Envelope.SubscriptionID != name ||
+			frame.Envelope.Name != StreamActivity {
 			t.Fatalf("stream response missing binding: %+v", frame.Envelope)
 		}
 		var result EventBatchPayload

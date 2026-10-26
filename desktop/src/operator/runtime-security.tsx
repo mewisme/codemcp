@@ -227,6 +227,38 @@ export function RuntimeSecurityPanel({
             returns raw token material; it must not be dispatched into generic
             Desktop UI state.
           </p>
+          <p className="text-xs text-muted-foreground">
+            Disabling HTTP MCP authentication while the listener is enabled
+            requires transports.http.security.allow_unauthenticated_loopback=true
+            and transports.http.exposure.mode=none. Cloudflare bearer
+            authentication is unaffected.
+          </p>
+        </CardContent>
+      </Card>
+      <Card size="sm">
+        <CardHeader>
+          <CardTitle>Cloudflare MCP authentication</CardTitle>
+          <CardDescription>
+            Independent public ingress policy under transports.cloudflare.auth.*.
+            The MCP bearer credential is separate from the Dashboard connector
+            token and from HTTP loopback authentication.
+          </CardDescription>
+        </CardHeader>
+        <CardContent className="flex flex-col gap-3">
+          {auth ? (
+            <div className="grid gap-2 sm:grid-cols-2">
+              <State title="Auth" value={auth.cloudflareEnabled ? "Enabled" : "Disabled"} />
+              <State title="Bearer credential" value={auth.cloudflareConfigured ? "Configured" : "Missing"} />
+              <State title="Legacy bearer" value={auth.cloudflareLegacyBearer ? "Enabled" : "Disabled"} />
+            </div>
+          ) : (
+            <p className="text-sm text-muted-foreground">Cloudflare authentication state has not been observed.</p>
+          )}
+          <p className="text-xs text-muted-foreground">
+            Manage Cloudflare bearer authentication through Runtime Configuration.
+            Public Cloudflare ingress requires bearer authentication; changing
+            the local HTTP policy does not change these settings.
+          </p>
         </CardContent>
       </Card>
       <Card size="sm">

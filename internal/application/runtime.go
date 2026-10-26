@@ -12,6 +12,7 @@ import (
 	"time"
 
 	"go.mewis.me/codemcp/internal/config"
+	"go.mewis.me/codemcp/internal/diagnostic"
 	runtimecontrol "go.mewis.me/codemcp/internal/runtime/control"
 	managed "go.mewis.me/codemcp/internal/service"
 )
@@ -179,7 +180,12 @@ func managedRuntimeAction(ctx context.Context, action string, scope managed.Scop
 		return RuntimeActionResult{}, fmt.Errorf("unsupported service scope: %s", scope)
 	}
 	if scope == managed.ScopeSystem && runtime.GOOS == "windows" {
-		return RuntimeActionResult{}, errors.New("system service scope is not supported on Windows; managed services use a per-user Scheduled Task")
+		return RuntimeActionResult{}, &diagnostic.Error{
+			Title:   "System services are unavailable on Windows",
+			Summary: "Windows managed services use per-user Scheduled Tasks.",
+			Actions: []diagnostic.Action{{Title: "Use the per-user managed service", Command: "cm " + action}},
+			Cause:   errors.New("system service scope is not supported on Windows; managed services use a per-user Scheduled Task"),
+		}
 	}
 	if scope == managed.ScopeSystem && detectServiceScope() == managed.ScopeUser {
 		command := "cm --config-dir " + strconv.Quote(config.RootPath()) + " " + action + " --system"
@@ -244,7 +250,12 @@ func prepareManagedSpec(spec managed.Spec) (managed.Spec, error) {
 		return spec, err
 	}
 	if !source.Exists {
-		return spec, ErrNotInitialized
+		return spec, &diagnostic.Error{
+			Title:   "CodeMCP is not initialized",
+			Summary: "Initialize CodeMCP before starting a managed runtime.",
+			Actions: []diagnostic.Action{{Title: "Initialize CodeMCP", Command: "cm init"}},
+			Cause:   ErrNotInitialized,
+		}
 	}
 	if _, err := config.VerifyRuntime(); err != nil {
 		return spec, err

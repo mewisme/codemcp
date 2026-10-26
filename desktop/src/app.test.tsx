@@ -1747,7 +1747,7 @@ function setupClient(completed: boolean): DesktopSetupClient {
 
 function configSettingsFixture(): SettingResult[] {
   return [
-    setting("runtime", "http.mcp.port", "MCP HTTP port"),
+    setting("runtime", "transports.http.mcp.port", "MCP HTTP port"),
     setting("access", "permissions.mcp_config_read", "MCP agent config reads"),
     setting("shell", "shell.path", "Executable search paths"),
     setting(
@@ -1755,7 +1755,7 @@ function configSettingsFixture(): SettingResult[] {
       "integrations.browser.enabled",
       "Browser integration enabled"
     ),
-    setting("tunnel", "tunnel.enabled", "Tunnel"),
+    setting("tunnel", "transports.openai.enabled", "Tunnel"),
   ]
 }
 

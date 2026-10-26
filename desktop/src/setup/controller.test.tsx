@@ -17,7 +17,7 @@ const targetId = "target_session_a"
 const secondTargetId = "target_session_b"
 const setting: SettingResult = {
   Spec: {
-    Key: "http.mcp.port",
+    Key: "transports.http.mcp.port",
     Label: "MCP HTTP port",
     Section: "runtime",
     Description: "Runtime port",
@@ -293,7 +293,7 @@ describe("Desktop Setup session lifecycle", () => {
     await act(async () => {
       await result.current.saveSetting(setting, "50125")
     })
-    expect(result.current.pendingSettings["http.mcp.port"]?.value).toBe("50125")
+    expect(result.current.pendingSettings["transports.http.mcp.port"]?.value).toBe("50125")
     await act(async () => {
       await result.current.selectTarget(secondTargetId)
     })

@@ -116,7 +116,7 @@ var defaultOnCapabilityContracts = []DefaultOnCapabilityContract{
 		ExplicitDisableBehavior:     "do not create or use ChatGPT Web browser-agent surfaces",
 	},
 	{
-		Key: "tunnel.enabled", FreshDefault: true,
+		Key: "transports.openai.enabled", FreshDefault: true,
 		Prerequisite:                "tunnel ID and managed runtime API key",
 		ConfiguredState:             "Secure MCP Tunnel transport is requested",
 		EffectiveState:              "remote tunnel session is connected and usable",

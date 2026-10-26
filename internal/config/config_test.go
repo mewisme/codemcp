@@ -111,7 +111,7 @@ func TestValidateNetworkExposureRequiresExplicitInsecureHTTPOptIn(t *testing.T) 
 	cfg.Tunnel.Enabled = false
 	cfg.HTTP.Exposure = ExposureConfig{Mode: ExposureAll, Interfaces: []string{}}
 	cfg.HTTP.MCP.Auth.TokenHash = "mcp"
-	if err := Validate(cfg); err == nil || !strings.Contains(err.Error(), "http.security.allow_insecure") {
+	if err := Validate(cfg); err == nil || !strings.Contains(err.Error(), "transports.http.security.allow_insecure") {
 		t.Fatalf("network exposure without insecure HTTP opt-in = %v", err)
 	}
 	cfg.HTTP.Security.AllowInsecure = true
@@ -134,7 +134,7 @@ func TestValidateUnauthenticatedLoopbackRequiresAcknowledgement(t *testing.T) {
 	}
 	cfg.HTTP.Exposure = ExposureConfig{Mode: ExposureAll, Interfaces: []string{}}
 	cfg.HTTP.Security.AllowInsecure = true
-	if err := Validate(cfg); err == nil || !strings.Contains(err.Error(), "http.exposure.mode=none") {
+	if err := Validate(cfg); err == nil || !strings.Contains(err.Error(), "transports.http.exposure.mode=none") {
 		t.Fatalf("auth-off with acknowledgement and expose all = %v", err)
 	}
 }
@@ -427,7 +427,7 @@ func TestHTTPMigrationRejectsCanonicalAndLegacyRootsTogether(t *testing.T) {
 	if err := os.WriteFile(configPath, data, 0600); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := loadAt(configPath, secretPath); err == nil || !strings.Contains(err.Error(), "both canonical http and legacy server/admin/auth roots") {
+	if _, err := loadAt(configPath, secretPath); err == nil || !strings.Contains(err.Error(), "conflicting legacy http and server/admin/auth roots; migrate to transports.http") {
 		t.Fatalf("canonical/legacy HTTP conflict error = %v", err)
 	}
 }

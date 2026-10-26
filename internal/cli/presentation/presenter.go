@@ -68,6 +68,7 @@ func AlignedRowWidths(headers []string, rows ...Row) []int {
 	return widths
 }
 
+// Field.Value accepts scalar values or []string for separately wrapped lines.
 type Field struct {
 	Label string
 	Value any
@@ -420,6 +421,14 @@ func (p *Presenter) fields(indent int, fields ...Field) {
 	stacked := labelWidth+4 >= effectiveLayoutWidth(p.capabilities.Width)/2
 	for _, field := range fields {
 		label := strings.TrimSpace(field.Label)
+		if lines, ok := field.Value.([]string); ok {
+			prefix := strings.Repeat(" ", indent)
+			if label != "" {
+				p.emitWrapped(prefix, prefix, label, func(value string) string { return p.theme.Render(RoleLabel, value) })
+			}
+			p.renderFieldLines(strings.Repeat(" ", indent+2), lines)
+			continue
+		}
 		value := fmt.Sprint(field.Value)
 		if stacked {
 			p.line(strings.Repeat(" ", indent) + p.theme.Render(RoleLabel, label))
@@ -627,8 +636,12 @@ func (p *Presenter) renderFieldDepth(glyph, label string, value any, depth int) 
 		labelPrefix += glyph + " "
 		labelContinuation = p.railPrefix(depth) + strings.Repeat(" ", displayWidth(glyph)+1)
 	}
-	valueText := strings.TrimSpace(fmt.Sprint(value))
-	if label != "" && valueText != "" && !strings.Contains(valueText, "\n") {
+	lines, multiline := value.([]string)
+	valueText := ""
+	if !multiline {
+		valueText = strings.TrimSpace(fmt.Sprint(value))
+	}
+	if !multiline && label != "" && valueText != "" && !strings.Contains(valueText, "\n") {
 		separator := " — "
 		if !p.capabilities.Unicode {
 			separator = " - "
@@ -646,12 +659,22 @@ func (p *Presenter) renderFieldDepth(glyph, label string, value any, depth int) 
 			func(value string) string { return p.theme.Render(RoleLabel, value) },
 		)
 	}
+	valuePrefix := p.railPrefix(depth) + "  "
+	if multiline {
+		p.renderFieldLines(valuePrefix, lines)
+		return
+	}
 	if valueText == "" {
 		return
 	}
-	valuePrefix := p.railPrefix(depth) + "  "
 	for _, logical := range strings.Split(valueText, "\n") {
 		p.emitWrapped(valuePrefix, valuePrefix, logical, nil)
+	}
+}
+
+func (p *Presenter) renderFieldLines(prefix string, lines []string) {
+	for _, line := range lines {
+		p.emitWrapped(prefix, prefix, line, nil)
 	}
 }
 

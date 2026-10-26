@@ -243,7 +243,7 @@ describe("Runtime management card", () => {
         if (operation === "config.snapshot.read") {
           return [
             {
-              key: "http.mcp.auth.token",
+              key: "transports.http.mcp.auth.token",
               label: "MCP access token",
               kind: "secret",
               value: "<redacted>",

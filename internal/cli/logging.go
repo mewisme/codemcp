@@ -1,6 +1,7 @@
 package cli
 
 import (
+	"errors"
 	"fmt"
 	"io"
 	"os"
@@ -14,6 +15,7 @@ import (
 
 	"go.mewis.me/codemcp/internal/cli/presentation"
 	"go.mewis.me/codemcp/internal/config"
+	"go.mewis.me/codemcp/internal/diagnostic"
 	"go.mewis.me/codemcp/internal/logger"
 	tracepkg "go.mewis.me/codemcp/internal/trace"
 	"go.mewis.me/codemcp/internal/tunnel"
@@ -267,6 +269,14 @@ func closeCommandProgress(cmd *cobra.Command, cause error) {
 			if failure.Summary != "" && !strings.EqualFold(failure.Summary, failure.Title) {
 				presenter.Fields(presentation.Field{Label: "reason", Value: failure.Summary})
 			}
+			if len(failure.Details) > 0 {
+				presenter.Section("Details")
+				fields := make([]presentation.Field, 0, len(failure.Details))
+				for _, detail := range failure.Details {
+					fields = append(fields, presentation.Field{Value: detail})
+				}
+				presenter.NestedFields(fields...)
+			}
 			if len(failure.Suggestions) > 0 {
 				presenter.Section("Suggestions")
 				fields := make([]presentation.Field, 0, len(failure.Suggestions))
@@ -277,11 +287,18 @@ func closeCommandProgress(cmd *cobra.Command, cause error) {
 			}
 			if len(failure.Actions) > 0 {
 				presenter.Section("Actions")
-				fields := make([]presentation.Field, 0, len(failure.Actions))
-				for _, action := range failure.Actions {
-					fields = append(fields, presentation.Field{Label: action.Title, Value: action.Command})
+				if failure.Structured {
+					for index, action := range failure.Actions {
+						presenter.SubsectionItem(action.Title, index == len(failure.Actions)-1)
+						presenter.NestedFields(presentation.Field{Value: action.Command})
+					}
+				} else {
+					fields := make([]presentation.Field, 0, len(failure.Actions))
+					for _, action := range failure.Actions {
+						fields = append(fields, presentation.Field{Label: action.Title, Value: action.Command})
+					}
+					presenter.NestedFields(fields...)
 				}
-				presenter.NestedFields(fields...)
 			}
 		})
 		session.CloseWith("Failed")
@@ -379,7 +396,12 @@ func logCommandFailure(cmd *cobra.Command, err error, started time.Time) {
 	format, _ := commandLogFormat(cmd)
 	verbose, debug := commandLogMode(cmd)
 	if commandMachineOutput(cmd) || format == logger.FormatJSON {
-		log.Failure("CLI", "cli.command.failed", "Command failed", err, fields...)
+		machineErr := err
+		var typed *diagnostic.Error
+		if errors.As(err, &typed) && typed != nil {
+			machineErr = errors.New(structuredFailureMessage(typed))
+		}
+		log.Failure("CLI", "cli.command.failed", "Command failed", machineErr, fields...)
 		return
 	}
 	if debug {
@@ -418,7 +440,13 @@ func commandErrorChain(err error) []string {
 		if current == nil || depth >= 32 {
 			return
 		}
-		values = append(values, fmt.Sprintf("%T: %v", current, current))
+		message := current.Error()
+		var typed *diagnostic.Error
+		if errors.As(current, &typed) && typed != nil {
+			message = strings.ReplaceAll(message, typed.Error(), structuredFailureMessage(typed))
+			message = sanitizedCommandText(message)
+		}
+		values = append(values, fmt.Sprintf("%T: %s", current, message))
 		switch typed := current.(type) {
 		case interface{ Unwrap() []error }:
 			for _, nested := range typed.Unwrap() {
@@ -430,6 +458,14 @@ func commandErrorChain(err error) []string {
 	}
 	walk(err, 0)
 	return values
+}
+
+func structuredFailureMessage(err *diagnostic.Error) string {
+	failure := classifyCommandFailure(nil, err)
+	if failure.Summary == "" || strings.EqualFold(failure.Summary, failure.Title) {
+		return failure.Title
+	}
+	return failure.Title + ": " + failure.Summary
 }
 
 func currentWorkingDirectory() string {

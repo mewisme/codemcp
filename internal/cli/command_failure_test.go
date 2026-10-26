@@ -4,14 +4,17 @@ import (
 	"bytes"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"strings"
 	"testing"
+	"unicode/utf8"
 
 	"github.com/spf13/cobra"
 
 	"go.mewis.me/codemcp/internal/application"
 	"go.mewis.me/codemcp/internal/approval"
 	"go.mewis.me/codemcp/internal/cli/presentation"
+	"go.mewis.me/codemcp/internal/diagnostic"
 	installpkg "go.mewis.me/codemcp/internal/install"
 	managed "go.mewis.me/codemcp/internal/service"
 	updatepkg "go.mewis.me/codemcp/internal/update"
@@ -19,11 +22,14 @@ import (
 	"go.mewis.me/codemcp/internal/workspace"
 )
 
-func newFailureFixture(t *testing.T, title string, run func(*cobra.Command) error) (*cobra.Command, *bytes.Buffer) {
+func newFailureFixture(t *testing.T, title string, run func(*cobra.Command) error, overrides ...presentation.Capabilities) (*cobra.Command, *bytes.Buffer) {
 	t.Helper()
 	var output bytes.Buffer
 	caps := presentation.Capabilities{
 		StdoutTTY: true, StderrTTY: true, Width: 100, Unicode: true, RawUnicode: true, Interactive: true,
+	}
+	if len(overrides) > 0 {
+		caps = overrides[0]
 	}
 	writer := presentation.WrapWriter(&output, caps)
 	root := &cobra.Command{
@@ -49,6 +55,204 @@ func newFailureFixture(t *testing.T, title string, run func(*cobra.Command) erro
 	root.SetErr(writer)
 	root.SetArgs([]string{"fixture"})
 	return root, &output
+}
+
+func TestStructuredFailureRendersDetailsAndOrderedCommands(t *testing.T) {
+	t.Setenv("CM_CONFIG_DIR", t.TempDir())
+	diagnosticErr := &diagnostic.Error{
+		Title:   "Loopback authentication needs acknowledgement",
+		Summary: "HTTP authentication is disabled without an explicit loopback acknowledgement",
+		Details: []string{
+			"The HTTP transport is currently enabled.",
+			"Public exposure must remain disabled before changing this setting.",
+		},
+		Actions: []diagnostic.Action{
+			{Title: "Restrict exposure", Command: "cm transport http exposure mode none"},
+			{Title: "Acknowledge loopback", Command: "cm config set transports.http.security.allow_unauthenticated_loopback true"},
+		},
+		Cause: application.ErrNotInitialized,
+	}
+	wrapped := fmt.Errorf("operation validation: %w", fmt.Errorf("configuration rejected: %w", diagnosticErr))
+	root, output := newFailureFixture(t, "Update HTTP security", func(*cobra.Command) error { return wrapped })
+	if err := executeCommand(root); !errors.Is(err, application.ErrNotInitialized) {
+		t.Fatalf("original error chain was lost: %v", err)
+	}
+	text := output.String()
+	for _, want := range []string{
+		"┌  Update HTTP security", "×  Loopback authentication needs acknowledgement",
+		"reason — HTTP authentication is disabled without an explicit loopback acknowledgement",
+		"│  ▸ Details", "The HTTP transport is currently enabled.",
+		"Public exposure must remain disabled before changing this setting.",
+		"│  ▸ Actions", "Restrict exposure", "Acknowledge loopback",
+		"cm transport http exposure mode none", "cm config set transports.http.security.allow_unauthenticated_loopback true",
+		"└  Failed",
+	} {
+		if !strings.Contains(text, want) {
+			t.Fatalf("structured failure missing %q: %q", want, text)
+		}
+	}
+	first, second := strings.Index(text, "cm transport http exposure mode none"), strings.Index(text, "cm config set transports.http.security.allow_unauthenticated_loopback true")
+	if first < 0 || second <= first || strings.Count(text, "cm transport http exposure mode none") != 1 || strings.Count(text, "cm config set transports.http.security.allow_unauthenticated_loopback true") != 1 {
+		t.Fatalf("expected exactly two ordered remediation commands: %q", text)
+	}
+	for _, command := range []string{"cm transport http exposure mode none", "cm config set transports.http.security.allow_unauthenticated_loopback true"} {
+		for _, line := range strings.Split(text, "\n") {
+			if strings.Contains(line, command) && (strings.Contains(line, "Restrict exposure") || strings.Contains(line, "Acknowledge loopback")) {
+				t.Fatalf("remediation command was not rendered on its own line: %q", line)
+			}
+		}
+	}
+	if strings.Contains(text, ";") || strings.Count(text, "┌  ") != 1 || strings.Count(text, "└  Failed") != 1 {
+		t.Fatalf("typed diagnostic has inline separator or duplicate frames: %q", text)
+	}
+	if failure := classifyCommandFailure(root, wrapped); failure.Title != diagnosticErr.Title {
+		t.Fatalf("typed diagnostic lost classification precedence: %#v", failure)
+	}
+}
+
+func TestStructuredFailureWrapsAtNarrowTerminalWidth(t *testing.T) {
+	t.Setenv("CM_CONFIG_DIR", t.TempDir())
+	caps := presentation.Capabilities{StdoutTTY: true, StderrTTY: true, Width: 42, Unicode: true, RawUnicode: true, Interactive: true}
+	root, output := newFailureFixture(t, "Narrow terminal", func(*cobra.Command) error {
+		return &diagnostic.Error{
+			Title:   "HTTP security validation failed",
+			Summary: "An acknowledgement is required before continuing with this local operation.",
+			Details: []string{"Only loopback endpoints may have authentication disabled without public exposure."},
+			Actions: []diagnostic.Action{{Title: "Inspect transport", Command: "cm transport http status"}},
+		}
+	}, caps)
+	if err := executeCommand(root); err == nil {
+		t.Fatal("expected failure")
+	}
+	text := output.String()
+	for _, line := range strings.Split(strings.TrimSuffix(text, "\n"), "\n") {
+		if width := utf8.RuneCountInString(line); width > caps.Width {
+			t.Fatalf("terminal line width=%d exceeds %d: %q\n%s", width, caps.Width, line, text)
+		}
+	}
+	if !strings.Contains(text, "cm transport http status") || !strings.Contains(text, "└  Failed") {
+		t.Fatalf("narrow diagnostic lost command or frame: %q", text)
+	}
+}
+
+func TestStructuredFailureSanitizesFieldsAndCommands(t *testing.T) {
+	t.Setenv("CM_CONFIG_DIR", t.TempDir())
+	root, output := newFailureFixture(t, "Sensitive diagnostic", func(*cobra.Command) error {
+		return &diagnostic.Error{
+			Title:   "Authorization: Bearer exposed-secret",
+			Summary: "Endpoint https://example.test/path?token=query-secret was rejected",
+			Details: []string{"Authorization: Bearer detail-secret"},
+			Actions: []diagnostic.Action{{Title: "Check credential", Command: "cm auth mcp create --token=command-secret"}},
+		}
+	})
+	if err := executeCommand(root); err == nil {
+		t.Fatal("expected failure")
+	}
+	text := output.String()
+	for _, raw := range []string{"exposed-secret", "query-secret", "detail-secret", "command-secret"} {
+		if strings.Contains(text, raw) {
+			t.Fatalf("structured failure exposed %q: %q", raw, text)
+		}
+	}
+	if !strings.Contains(text, "<redacted>") {
+		t.Fatalf("structured fields did not redact credentials: %q", text)
+	}
+}
+
+func TestKnownSemicolonRemediationDoesNotSplitUnknownMessages(t *testing.T) {
+	known := classifyCommandFailure(&cobra.Command{Use: "fixture"}, errors.New("configured MCP credential is missing or inconsistent; run cm auth mcp create --recover to explicitly replace it"))
+	if known.Title != "configured MCP credential is missing or inconsistent" || len(known.Actions) != 1 || known.Actions[0].Command != "cm auth mcp create --recover" {
+		t.Fatalf("known remediation did not produce a separate command: %#v", known)
+	}
+	for _, raw := range []string{
+		"SQL syntax failure: SELECT a; DROP TABLE b",
+		"SQL syntax failure: SELECT a; run cm auth mcp create",
+		"request rejected: https://example.test/a;b?source=query; explanation unavailable",
+		"request rejected: https://example.test/route; run cm init first",
+		`escaped syntax: \; run cm something`,
+	} {
+		failure := classifyCommandFailure(&cobra.Command{Use: "fixture"}, errors.New(raw))
+		if failure.Title != sanitizedCommandError(errors.New(raw)) || len(failure.Actions) != 0 || len(failure.Details) != 0 {
+			t.Fatalf("unrecognized semicolon message was reinterpreted: %#v", failure)
+		}
+	}
+}
+
+func TestStructuredFailurePlainModeHasNoColorOrTerminalRails(t *testing.T) {
+	t.Setenv("CM_CONFIG_DIR", t.TempDir())
+	caps := presentation.Capabilities{Width: 100, Unicode: true}
+	root, output := newFailureFixture(t, "Plain diagnostic", func(*cobra.Command) error {
+		return &diagnostic.Error{
+			Title: "Transport validation failed", Summary: "Local settings conflict",
+			Details: []string{"Only loopback exposure is supported."},
+			Actions: []diagnostic.Action{{Title: "Inspect configuration", Command: "cm config list"}},
+		}
+	}, caps)
+	if err := executeCommand(root); err == nil {
+		t.Fatal("expected failure")
+	}
+	text := output.String()
+	for _, value := range []string{"Transport validation failed", "Local settings conflict", "Only loopback exposure is supported.", "cm config list", "Failed"} {
+		if !strings.Contains(text, value) {
+			t.Fatalf("plain output missing %q: %q", value, text)
+		}
+	}
+	for _, forbidden := range []string{"\x1b[", "┌", "│", "└"} {
+		if strings.Contains(text, forbidden) {
+			t.Fatalf("plain output includes terminal-only decoration %q: %q", forbidden, text)
+		}
+	}
+}
+
+func TestStructuredFailureMachineFormatsKeepRemediationOutOfDiagnostics(t *testing.T) {
+	t.Setenv("CM_CONFIG_DIR", t.TempDir())
+	for _, mode := range []string{"log-json", "result-json"} {
+		t.Run(mode, func(t *testing.T) {
+			var stdout, stderr bytes.Buffer
+			root := newRootCommand()
+			root.SetOut(&stdout)
+			root.SetErr(&stderr)
+			var asJSON bool
+			child := &cobra.Command{Use: "diagnostic-fixture", RunE: func(*cobra.Command, []string) error {
+				return fmt.Errorf("inner operation: %w", &diagnostic.Error{
+					Title: "Authorization rejected", Summary: "The endpoint refused the request",
+					Details: []string{"Authentication is required."},
+					Actions: []diagnostic.Action{{Title: "Sensitive remediation", Command: "cm transport http auth enable --token=secret-command-value"}},
+				})
+			}}
+			addJSONResultFlag(child, &asJSON)
+			setCommandPresentationTitle(child, "Diagnostic fixture")
+			root.AddCommand(child)
+			if mode == "log-json" {
+				root.SetArgs(testCommandArgs(t, "--log-format=json", "--debug", "diagnostic-fixture"))
+			} else {
+				root.SetArgs(testCommandArgs(t, "diagnostic-fixture", "--json"))
+			}
+			if err := executeCommand(root); err == nil {
+				t.Fatal("expected failure")
+			}
+			if mode == "result-json" && strings.TrimSpace(stdout.String()) != "" {
+				t.Fatalf("machine result stdout polluted: %q", stdout.String())
+			}
+			output := stdout.String() + stderr.String()
+			for _, forbidden := range []string{"Sensitive remediation", "cm transport http auth enable", "secret-command-value", "┌", "│", "└"} {
+				if strings.Contains(output, forbidden) {
+					t.Fatalf("machine diagnostic emitted remediation %q: %q", forbidden, output)
+				}
+			}
+			if !strings.Contains(output, "Command failed") {
+				t.Fatalf("machine diagnostic lost failure event: %q", output)
+			}
+			if mode == "log-json" {
+				for _, line := range strings.Split(strings.TrimSpace(stdout.String()), "\n") {
+					var event map[string]any
+					if err := json.Unmarshal([]byte(line), &event); err != nil {
+						t.Fatalf("invalid JSON log event %q: %v", line, err)
+					}
+				}
+			}
+		})
+	}
 }
 
 func TestActionableFailureStaysInsideCommandWorkflow(t *testing.T) {

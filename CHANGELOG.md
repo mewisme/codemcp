@@ -7,6 +7,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Fixed
+
+- Normalize schema-v1 `transports.*` configuration paths in HTTP/Cloudflare authentication and exposure validation, OpenAI tunnel settings, runtime guidance, setup clients, and release checks. Messages now use canonical keys while explicitly supported legacy config aliases remain accepted; independent transport credential and security rules are unchanged.
+- CLI failures now present structured multiline reasons and explicit, copyable remediation commands for supported HTTP/Cloudflare auth, transport, runtime, credential recovery, and setup failures, without changing security approval or credential-isolation requirements. Unknown errors remain literal rather than being split on arbitrary semicolons.
+
 ### Changed
 
 - Loopback HTTP MCP and Cloudflare MCP are now independently enabled and authenticated transports: `http.mcp.auth` and `integrations.cloudflare.auth` use separate stored bearer credentials. `cm auth cloudflare create [--recover]`, `enable`, `disable`, and `status` manage the public ingress without mutating loopback credentials; historical shared Cloudflare bearer settings are safely migrated or require explicit recovery.

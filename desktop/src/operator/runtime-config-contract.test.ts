@@ -23,6 +23,9 @@ const auth = {
   mcp_enabled: true,
   mcp_configured: true,
   mcp_legacy_bearer: false,
+  cloudflare_enabled: true,
+  cloudflare_configured: false,
+  cloudflare_legacy_bearer: false,
   unauthenticated_loopback: false,
   cleartext_http: false,
 }

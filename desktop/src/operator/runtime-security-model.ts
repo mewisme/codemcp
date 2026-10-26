@@ -8,6 +8,9 @@ export type MCPAuthStatus = {
   enabled: boolean
   configured: boolean
   legacyBearer: boolean
+  cloudflareEnabled: boolean
+  cloudflareConfigured: boolean
+  cloudflareLegacyBearer: boolean
   unauthenticatedLoopback: boolean
   cleartextHTTP: boolean
 }
@@ -32,6 +35,9 @@ export function validateAuthStatus(value: unknown): MCPAuthStatus {
     enabled: bool(r, "mcp_enabled"),
     configured: bool(r, "mcp_configured"),
     legacyBearer: bool(r, "mcp_legacy_bearer"),
+    cloudflareEnabled: bool(r, "cloudflare_enabled"),
+    cloudflareConfigured: bool(r, "cloudflare_configured"),
+    cloudflareLegacyBearer: bool(r, "cloudflare_legacy_bearer"),
     unauthenticatedLoopback: bool(r, "unauthenticated_loopback"),
     cleartextHTTP: bool(r, "cleartext_http"),
   }

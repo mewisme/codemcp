@@ -11,6 +11,7 @@ import (
 
 	"go.mewis.me/codemcp/internal/application"
 	"go.mewis.me/codemcp/internal/cli/presentation"
+	"go.mewis.me/codemcp/internal/diagnostic"
 	"go.mewis.me/codemcp/internal/skills"
 )
 
@@ -235,7 +236,7 @@ func skillRiskReviewer(cmd *cobra.Command, yes bool, action string) func(skills.
 		risky := assessment.RequiresConfirmation()
 		if commandResultModeFor(cmd) != resultModeHuman {
 			if risky && !yes {
-				return errSkillRiskConfirmationRequired
+				return skillRiskConfirmationError(action)
 			}
 			return nil
 		}
@@ -248,7 +249,7 @@ func skillRiskReviewer(cmd *cobra.Command, yes bool, action string) func(skills.
 		}
 
 		if cmd == nil || cmd.InOrStdin() == nil {
-			return errSkillRiskConfirmationRequired
+			return skillRiskConfirmationError(action)
 		}
 		scanner := bufio.NewScanner(cmd.InOrStdin())
 		answer := ""
@@ -261,7 +262,7 @@ func skillRiskReviewer(cmd *cobra.Command, yes bool, action string) func(skills.
 				if err := scanner.Err(); err != nil {
 					return err
 				}
-				return errSkillRiskConfirmationRequired
+				return skillRiskConfirmationError(action)
 			}
 			answer = strings.ToLower(strings.TrimSpace(scanner.Text()))
 			return nil
@@ -274,6 +275,23 @@ func skillRiskReviewer(cmd *cobra.Command, yes bool, action string) func(skills.
 		default:
 			return errSkillRiskCancelled
 		}
+	}
+}
+
+func skillRiskConfirmationError(action string) error {
+	command := "cm skills add OWNER/REPO --yes"
+	if action == "update" {
+		command = "cm skills update SKILL_NAME --yes"
+	}
+	return &diagnostic.Error{
+		Title:   "Skill security risk confirmation required",
+		Summary: "The skill security assessment requires an explicit decision before proceeding.",
+		Details: []string{
+			"Review the assessment findings and source before accepting the risk.",
+			"Replace OWNER/REPO or SKILL_NAME with the intended target and retain any original --global, --workspace, --skill or --all selection. --yes bypasses the interactive risk prompt.",
+		},
+		Actions: []diagnostic.Action{{Title: "Only if you explicitly accept the security risks", Command: command}},
+		Cause:   errSkillRiskConfirmationRequired,
 	}
 }
 

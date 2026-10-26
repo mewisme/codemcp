@@ -430,7 +430,7 @@ func TestStageWithInvalidReleasedMCPAuthFailsClosedAndRetainsSource(t *testing.T
 		Manifest: manifest, TargetRoot: fixture.targetRoot,
 		RefreshManifest: fixture.refresh, ServiceControl: fixture.controller,
 	})
-	if err == nil || !strings.Contains(err.Error(), "MCP auth is enabled but no token is configured") {
+	if err == nil || !strings.Contains(err.Error(), "transports.http.mcp.auth.token_configured=false") {
 		t.Fatalf("released MCP auth without a token was not rejected: %v", err)
 	}
 	stageRoot, journalPath, _ := stagePaths(fixture.targetRoot, manifest.SourceSHA256)

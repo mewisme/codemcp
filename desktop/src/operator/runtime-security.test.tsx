@@ -18,6 +18,9 @@ const auth = {
   mcp_enabled: true,
   mcp_configured: true,
   mcp_legacy_bearer: false,
+  cloudflare_enabled: true,
+  cloudflare_configured: true,
+  cloudflare_legacy_bearer: false,
   unauthenticated_loopback: false,
   cleartext_http: false,
 }
@@ -44,7 +47,7 @@ describe("Runtime security panel", () => {
   it("reads only safe status on mount and confirms mutation with current binding", async () => {
     const user = userEvent.setup()
     render(<RuntimeSecurityPanel binding={binding} />)
-    expect(await screen.findByText("Configured")).toBeInTheDocument()
+    expect(await screen.findAllByText("Configured")).toHaveLength(2)
     expect(gateway.mock.calls.map((call) => call[1])).toEqual([
       "auth.status",
       "notification.status",
@@ -71,5 +74,7 @@ describe("Runtime security panel", () => {
     expect(
       gateway.mock.calls.some((call) => call[1] === "auth.mcp.rotate")
     ).toBe(false)
+    expect(screen.getByText("Cloudflare MCP authentication")).toBeInTheDocument()
+    expect(screen.getByText(/transports.cloudflare.auth/)).toBeInTheDocument()
   })
 })

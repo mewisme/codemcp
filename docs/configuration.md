@@ -50,7 +50,7 @@ cm config set attribution.pull_request false
 
 `attribution.pull_request` applies only when pull request creation is owned by CodeMCP; it does not modify pull requests created by unrelated tools or shell commands.
 
-Prefer domain commands such as `cm transport`, `cm telegram`, `cm llm`, and `cm integration` when a setting has richer lifecycle or secret semantics. `cm tunnel`, `cm http`, and `cm auth` remain available for compatible workflows.
+Prefer domain commands such as `cm transport`, `cm telegram`, `cm llm`, and `cm integration` when a setting has richer lifecycle or secret semantics. `cm tunnel`, `cm http`, and `cm auth` are retained compatibility command paths, not the names of schema-v1 storage fields.
 
 ## Transport-owned config schema
 
@@ -79,6 +79,7 @@ cm transport cloudflare managed disable
 cm transport openai status
 cm config get transports.http.mcp.enabled
 cm config get transports.cloudflare.quick.enabled
+cm config get transports.openai.enabled
 ```
 
 Create or recover the corresponding MCP credential before enabling an authenticated HTTP or Cloudflare listener. Cloudflare authentication does not use the loopback HTTP credential.
@@ -120,3 +121,14 @@ cm transport list
 ```
 
 The default ChatGPT tunnel path does not require public inbound MCP exposure. If you enable direct HTTP, choose bind/exposure settings intentionally and keep authentication enabled unless you have a deliberate trusted-loopback exception.
+
+For an intentionally unauthenticated, **loopback-only** MCP HTTP listener, acknowledge that exception before disabling its authentication:
+
+```bash
+cm config set transports.http.exposure.mode none
+cm config set transports.http.security.allow_unauthenticated_loopback true
+cm transport http auth disable
+cm transport http enable
+```
+
+This exception applies only to the local HTTP listener (`transports.http.*`), never to Cloudflare ingress (`transports.cloudflare.*`). Any local process can access that unauthenticated listener. To restore authentication, create a local HTTP MCP credential with `cm transport http auth create`, then use `cm transport http auth enable`; disable the loopback exception afterward.

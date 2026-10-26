@@ -2,6 +2,7 @@ package cli
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"sort"
 	"strings"
@@ -11,6 +12,7 @@ import (
 
 	"go.mewis.me/codemcp/internal/application"
 	"go.mewis.me/codemcp/internal/cli/presentation"
+	"go.mewis.me/codemcp/internal/diagnostic"
 	"go.mewis.me/codemcp/internal/logger"
 	tracepkg "go.mewis.me/codemcp/internal/trace"
 	"go.mewis.me/codemcp/internal/upstream"
@@ -167,11 +169,11 @@ func upstreamServerConfigureCommand() *cobra.Command {
 			}
 			server, err := applyUpstreamFlags(cmd, current.Value, flags, false)
 			if err != nil {
-				return err
+				return upstreamPrivateNetworkConfigureDiagnostic(err, current.Value.ID)
 			}
 			result, err := service.Update(cmd.Context(), args[0], server)
 			if err != nil {
-				return err
+				return upstreamPrivateNetworkConfigureDiagnostic(err, current.Value.ID)
 			}
 			renderEntityMutationSuccess(cmd, "Upstream server updated", result.Value.ID)
 			return nil
@@ -606,6 +608,59 @@ func applyUpstreamFlags(cmd *cobra.Command, server upstream.Server, flags upstre
 		server.AllowPrivateNetwork = flags.allowPrivateNetwork
 	}
 	return upstream.NormalizeServer(server)
+}
+
+func upstreamPrivateNetworkConfigureDiagnostic(err error, id string) error {
+	if err == nil {
+		return nil
+	}
+	blocked := false
+	for cause := err; cause != nil; cause = errors.Unwrap(cause) {
+		message := cause.Error()
+		if message == "upstream URL targets loopback; set allow_private_network to permit" ||
+			(strings.HasPrefix(message, "upstream URL uses disallowed address ") && strings.HasSuffix(message, "; set allow_private_network to permit private or loopback targets")) ||
+			strings.HasPrefix(message, "upstream URL uses non-public address ") ||
+			(strings.HasPrefix(message, "upstream host ") && strings.Contains(message, " resolves to non-public address ")) {
+			blocked = true
+			break
+		}
+	}
+	if !blocked {
+		return err
+	}
+	result := &diagnostic.Error{
+		Title:   "Upstream private-network access blocked",
+		Summary: "The upstream destination is a loopback or non-public network address.",
+		Details: []string{
+			"CodeMCP blocks private-network upstream destinations by default to reduce server-side request forgery (SSRF) risk.",
+			"Only enable private-network access if you control and trust the destination. This explicitly relaxes the outbound network restriction for this upstream.",
+			"A rejected URL change is not saved; after opting in, repeat the original URL configuration if needed.",
+		},
+		Cause: err,
+	}
+	if safeUpstreamRemediationID(id) {
+		result.Actions = []diagnostic.Action{{
+			Title:   "If you trust the destination, explicitly allow private-network access",
+			Command: "cm upstream server configure " + id + " --allow-private-network",
+		}}
+	} else {
+		result.Details = append(result.Details, "A command was not generated because the upstream server ID is not safe to include in shell syntax.")
+	}
+	return result
+}
+
+func safeUpstreamRemediationID(id string) bool {
+	if id == "" || len(id) > 128 || id != strings.TrimSpace(id) {
+		return false
+	}
+	for i := 0; i < len(id); i++ {
+		ch := id[i]
+		if ch >= 'a' && ch <= 'z' || ch >= 'A' && ch <= 'Z' || ch >= '0' && ch <= '9' || ch == '_' || i > 0 && (ch == '-' || ch == '.' || ch == ':') {
+			continue
+		}
+		return false
+	}
+	return true
 }
 
 func redactUpstreamServer(server upstream.Server) upstream.Server {

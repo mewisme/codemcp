@@ -11,6 +11,7 @@ import (
 	"strings"
 
 	managedagent "go.mewis.me/codemcp/internal/agent"
+	"go.mewis.me/codemcp/internal/diagnostic"
 	"go.mewis.me/codemcp/internal/integrations/caveman"
 	"go.mewis.me/codemcp/internal/integrations/fanout"
 	"go.mewis.me/codemcp/internal/integrations/ponytail"
@@ -37,7 +38,7 @@ func Validate(cfg Config) error {
 		}
 	}
 	if cfg.HTTP.MCP.Port < 1 || cfg.HTTP.MCP.Port > 65535 {
-		return fmt.Errorf("http.mcp.port must be between 1 and 65535: %d", cfg.HTTP.MCP.Port)
+		return fmt.Errorf("transports.http.mcp.port must be between 1 and 65535: %d", cfg.HTTP.MCP.Port)
 	}
 	if err := ValidateCloudflare(cfg); err != nil {
 		return err
@@ -124,34 +125,65 @@ func Validate(cfg Config) error {
 	switch exposure.Mode {
 	case ExposureNone, ExposureAll, ExposureWildcard:
 		if len(cfg.HTTP.Exposure.Interfaces) != 0 {
-			return errors.New("http.exposure.interfaces must be empty unless mode is interfaces")
+			return errors.New("transports.http.exposure.interfaces must be empty unless mode is interfaces")
 		}
 	case ExposureInterfaces:
 		if len(exposure.Interfaces) == 0 {
-			return errors.New("http.exposure.mode=interfaces requires at least one interface")
+			return errors.New("transports.http.exposure.mode=interfaces requires at least one interface")
 		}
 	default:
-		return fmt.Errorf("http.exposure.mode must be none, all, 0.0.0.0, or interfaces: %q", cfg.HTTP.Exposure.Mode)
+		return fmt.Errorf("transports.http.exposure.mode must be none, all, 0.0.0.0, or interfaces: %q", cfg.HTTP.Exposure.Mode)
 	}
 	mcpUnauthenticated := cfg.HTTP.MCP.Enabled && !cfg.HTTP.MCP.Auth.Enabled
 	if mcpUnauthenticated {
 		if !cfg.HTTP.Security.AllowUnauthenticatedLoopback {
-			return errors.New("disabling authentication on an enabled HTTP endpoint requires http.security.allow_unauthenticated_loopback=true; this acknowledgement is only valid with http.exposure.mode=none")
+			return diagnostic.New("HTTP authentication acknowledgement required",
+				"disabling authentication on an enabled HTTP endpoint requires transports.http.security.allow_unauthenticated_loopback=true",
+				[]string{
+					"This acknowledgement is only valid with transports.http.exposure.mode=none.",
+					"WARNING: Unauthenticated loopback access permits other local processes to connect; prefer keeping MCP authentication enabled.",
+				},
+				[]diagnostic.Action{
+					{Title: "Limit HTTP access to loopback", Command: "cm transport http exposure mode none"},
+					{Title: "Acknowledge trusted local access", Command: "cm config set transports.http.security.allow_unauthenticated_loopback true"},
+					{Title: "Retry disabling loopback MCP authentication", Command: "cm transport http auth disable"},
+				})
 		}
 		if exposure.Mode != ExposureNone {
-			return errors.New("unauthenticated HTTP endpoints require http.exposure.mode=none (loopback only); network exposure cannot be combined with disabled authentication")
+			return diagnostic.New("Unauthenticated network exposure is prohibited",
+				"unauthenticated HTTP endpoints require transports.http.exposure.mode=none (loopback only)",
+				[]string{"Network exposure cannot be combined with disabled authentication."},
+				[]diagnostic.Action{{Title: "Restrict HTTP access to loopback", Command: "cm transport http exposure mode none"}})
 		}
 	}
 	if exposure.Mode != ExposureNone && cfg.HTTP.MCP.Enabled {
 		if !cfg.HTTP.Security.AllowInsecure {
-			return errors.New("non-loopback HTTP exposure requires http.security.allow_insecure=true; prefer Secure MCP Tunnel or a TLS reverse proxy")
+			return diagnostic.New("Non-loopback HTTP requires explicit insecure transport acknowledgement",
+				"non-loopback HTTP exposure requires transports.http.security.allow_insecure=true",
+				[]string{
+					"Prefer Secure MCP Tunnel or a TLS reverse proxy instead of cleartext HTTP.",
+					"WARNING: Allowing non-loopback cleartext HTTP exposes bearer tokens and requests to network observers; use only on a trusted, encrypted network.",
+				},
+				[]diagnostic.Action{
+					{Title: "Recommended: restore loopback-only exposure", Command: "cm transport http exposure mode none"},
+					{Title: "Only for a trusted network: acknowledge insecure HTTP", Command: "cm config set transports.http.security.allow_insecure true"},
+				})
 		}
 		if cfg.HTTP.MCP.Enabled && (!cfg.HTTP.MCP.Auth.Enabled || cfg.HTTP.MCP.Auth.TokenHash == "") {
-			return errors.New("network exposure requires MCP authentication with a configured token; run cm auth mcp create")
+			return diagnostic.New("Network HTTP authentication credential required",
+				"non-loopback HTTP exposure requires transports.http.mcp.auth.enabled=true and transports.http.mcp.auth.token_configured=true",
+				[]string{"Non-loopback HTTP requires enabled authentication and a generated bearer token. Legacy selector cm auth mcp create remains supported."},
+				[]diagnostic.Action{
+					{Title: "Create or rotate the HTTP MCP credential", Command: "cm transport http auth rotate"},
+					{Title: "Enable HTTP MCP authentication", Command: "cm transport http auth enable"},
+				})
 		}
 	}
 	if cfg.HTTP.MCP.Enabled && cfg.HTTP.MCP.Auth.Enabled && cfg.HTTP.MCP.Auth.TokenHash == "" {
-		return errors.New("MCP auth is enabled but no token is configured; run cm auth mcp create")
+		return diagnostic.New("HTTP MCP authentication credential required",
+			"transports.http.mcp.auth.enabled=true requires a configured MCP token (transports.http.mcp.auth.token_configured=false)",
+			[]string{"Generate a credential through the token manager; legacy selector cm auth mcp create remains supported."},
+			[]diagnostic.Action{{Title: "Create or rotate the HTTP MCP credential", Command: "cm transport http auth create"}})
 	}
 	if err := tunnel.ValidateConfig(cfg.Tunnel); err != nil {
 		return err
@@ -494,7 +526,7 @@ func CleartextHTTPActive(cfg Config) bool {
 }
 
 func CleartextHTTPWarning() string {
-	return "WARNING: http.exposure is not none — bearer tokens and request contents travel on cleartext HTTP; CodeMCP has no built-in TLS (prefer Secure MCP Tunnel, a TLS reverse proxy, or a trusted/encrypted network)"
+	return "WARNING: transports.http.exposure.mode is not none — bearer tokens and request contents travel on cleartext HTTP; CodeMCP has no built-in TLS (prefer Secure MCP Tunnel, a TLS reverse proxy, or a trusted/encrypted network)"
 }
 
 func SecurityWarnings(cfg Config) []string {

@@ -46,7 +46,7 @@ describe("DesktopSetupWizard", () => {
   beforeEach(() => vi.clearAllMocks())
 
   it("groups settings and presents four accessible stages, preserving first-run gating", async () => {
-    expect(configGroup("http.mcp.port")).toBe("http.mcp")
+    expect(configGroup("transports.http.mcp.port")).toBe("transports.http")
     const client = fixtureClient({
       kind: "wsl",
       platform: "linux",
@@ -628,7 +628,7 @@ function fixtureClient(options: FixtureOptions): FixtureClient {
 
 function configSettingsFixture(): SettingResult[] {
   return [
-    setting("runtime", "http.mcp.port", "MCP HTTP port"),
+    setting("runtime", "transports.http.mcp.port", "MCP HTTP port"),
     setting("access", "permissions.mcp_config_read", "MCP config reads"),
     setting("shell", "shell.path", "Executable search paths"),
     setting(
@@ -636,7 +636,7 @@ function configSettingsFixture(): SettingResult[] {
       "integrations.browser.enabled",
       "Browser integration"
     ),
-    setting("tunnel", "tunnel.enabled", "Secure tunnel"),
+    setting("tunnel", "transports.openai.enabled", "Secure tunnel"),
     {
       ...setting(
         "integrations",

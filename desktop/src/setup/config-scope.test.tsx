@@ -13,7 +13,7 @@ vi.mock("sonner", () => ({
 
 const port: SettingResult = {
   Spec: {
-    Key: "http.mcp.port",
+    Key: "transports.http.mcp.port",
     Label: "MCP HTTP port",
     Section: "runtime",
     Description: "Port to accept MCP requests",

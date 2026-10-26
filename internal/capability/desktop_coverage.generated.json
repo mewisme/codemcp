@@ -1024,7 +1024,7 @@
       "resource_scope": "Authenticated Go runtime target/run/generation, canonical MCP HTTP authentication configuration",
       "availability": "Current operator-bound Go auth owner and valid persisted configuration; unsafe policy changes fail closed",
       "typed_input": "auth.mcp.disable {}, confirmed=true via Desktop security dialog and native operation gate",
-      "typed_output": "Go-persisted AuthStatus with mcp_enabled=false, preserving credential configuration",
+      "typed_output": "Go-persisted AuthStatus with mcp_enabled=false, preserving HTTP credential and independent Cloudflare authentication",
       "preconditions": "Native Desktop operator authorization and current runtime session; enable/disable additionally require explicit Desktop confirmation",
       "progress": "Canonical Go owner boolean security status or coded denied mutation; no credential hash or raw token leaves Go",
       "test_evidence": [
@@ -1068,7 +1068,7 @@
       "resource_scope": "Authenticated Go runtime target/run/generation, canonical MCP HTTP authentication configuration",
       "availability": "Current operator-bound Go auth owner and valid persisted configuration; unsafe policy changes fail closed",
       "typed_input": "auth.mcp.enable {}, confirmed=true via Desktop security dialog and native operation gate",
-      "typed_output": "Go-persisted AuthStatus with mcp_enabled=true and configured-state-only credential metadata",
+      "typed_output": "Go-persisted AuthStatus with mcp_enabled=true and unchanged independent Cloudflare authentication",
       "preconditions": "Native Desktop operator authorization and current runtime session; enable/disable additionally require explicit Desktop confirmation",
       "progress": "Canonical Go owner boolean security status or coded denied mutation; no credential hash or raw token leaves Go",
       "test_evidence": [
@@ -1156,7 +1156,7 @@
       "resource_scope": "Authenticated Go runtime target/run/generation, canonical MCP HTTP authentication configuration",
       "availability": "Current operator-bound Go auth owner and valid persisted configuration; unsafe policy changes fail closed",
       "typed_input": "auth.status {} (extra caller status fields cannot impersonate Go owner)",
-      "typed_output": "AuthStatus {mcp_enabled,mcp_configured,mcp_legacy_bearer,unauthenticated_loopback,cleartext_http}",
+      "typed_output": "AuthStatus {mcp_enabled,mcp_configured,mcp_legacy_bearer,cloudflare_enabled,cloudflare_configured,cloudflare_legacy_bearer,unauthenticated_loopback,cleartext_http}",
       "preconditions": "Native Desktop operator authorization and current runtime session; enable/disable additionally require explicit Desktop confirmation",
       "progress": "Canonical Go owner boolean security status or coded denied mutation; no credential hash or raw token leaves Go",
       "test_evidence": [

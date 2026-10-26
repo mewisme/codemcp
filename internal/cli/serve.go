@@ -17,6 +17,7 @@ import (
 	"go.mewis.me/codemcp/internal/application"
 	"go.mewis.me/codemcp/internal/cli/presentation"
 	"go.mewis.me/codemcp/internal/config"
+	"go.mewis.me/codemcp/internal/diagnostic"
 	"go.mewis.me/codemcp/internal/idgen"
 	"go.mewis.me/codemcp/internal/logger"
 	"go.mewis.me/codemcp/internal/notification"
@@ -50,7 +51,11 @@ func runServer(cmd *cobra.Command, args []string) (runErr error) {
 		return err
 	}
 	if !source.Exists {
-		err := errors.New("cm is not initialized; run cm init")
+		err := &diagnostic.Error{
+			Title: "CodeMCP is not initialized", Summary: "No runtime configuration exists.",
+			Details: []string{"Initialize CodeMCP before starting the server."},
+			Actions: []diagnostic.Action{{Title: "Initialize configuration", Command: "cm init"}},
+		}
 		configSpan.FailMessage("Server runtime config unavailable", err, tracepkg.String("path", source.Path), tracepkg.String("format", string(source.Format)), tracepkg.Bool("exists", false))
 		return err
 	}
@@ -306,7 +311,7 @@ func runServer(cmd *cobra.Command, args []string) (runErr error) {
 			return result, reloadErr
 		}
 		if !cloudflareConfigEqual(previousCfg, next) {
-			reloadErr = errors.New("Cloudflare MCP ingress config changed; restart cm serve to reconnect tunnels safely")
+			reloadErr = cloudflareIngressRestartError()
 			return result, reloadErr
 		}
 		configReloadSpan.EndMessage("Reload configuration loaded and validated", tracepkg.Int("mcp_port", next.HTTP.MCP.Port), tracepkg.String("exposure_mode", string(next.HTTP.Exposure.Mode)), tracepkg.Any("interfaces", append([]string(nil), next.HTTP.Exposure.Interfaces...)))
@@ -683,6 +688,15 @@ func runServer(cmd *cobra.Command, args []string) (runErr error) {
 }
 
 var errManagedRuntimeSelfRestart = errors.New("managed runtime self-restart requested")
+
+func cloudflareIngressRestartError() error {
+	return &diagnostic.Error{
+		Title:   "Cloudflare ingress restart required",
+		Summary: "Cloudflare MCP ingress settings cannot be reloaded while the server is running.",
+		Details: []string{"Stop the current foreground server before starting it again with the updated tunnel settings."},
+		Actions: []diagnostic.Action{{Title: "After stopping the current server, start it again", Command: "cm serve"}},
+	}
+}
 
 func runtimeLifecycleStarting(state string) bool {
 	switch state {

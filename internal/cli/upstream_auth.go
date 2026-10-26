@@ -11,6 +11,7 @@ import (
 	"go.mewis.me/codemcp/internal/application"
 	"go.mewis.me/codemcp/internal/capability"
 	"go.mewis.me/codemcp/internal/cli/presentation"
+	"go.mewis.me/codemcp/internal/diagnostic"
 	"go.mewis.me/codemcp/internal/logger"
 	mcpoauth "go.mewis.me/codemcp/internal/oauth"
 	tracepkg "go.mewis.me/codemcp/internal/trace"
@@ -151,7 +152,14 @@ func upstreamServerAuthLoginCommand() *cobra.Command {
 				return fmt.Errorf("OAuth login requires an HTTP upstream server")
 			}
 			if server.Auth.Type == "none" {
-				return fmt.Errorf("OAuth is disabled for %s; configure --auth oauth or --auth auto first", server.ID)
+				return &diagnostic.Error{
+					Title: "Upstream OAuth is disabled", Summary: "OAuth is disabled for " + server.ID + ".",
+					Details: []string{"OAuth login requires an HTTP Upstream with OAuth or automatic authentication enabled.", "Enable OAuth for this Upstream before retrying login."},
+					Actions: []diagnostic.Action{
+						{Title: "Enable OAuth", Command: fmt.Sprintf("cm upstream server configure '%s' --auth oauth", strings.ReplaceAll(server.ID, "'", "'\\''"))},
+						{Title: "Retry authorization", Command: fmt.Sprintf("cm upstream server auth login '%s'", strings.ReplaceAll(server.ID, "'", "'\\''"))},
+					},
+				}
 			}
 			ctx, cancel := context.WithTimeout(cmd.Context(), timeout)
 			defer cancel()

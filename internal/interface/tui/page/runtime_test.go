@@ -103,7 +103,7 @@ func TestRuntimeRowsUseDescriptiveTitlesAndDescriptions(t *testing.T) {
 	}
 	mcpAuthItem := page.authItem("mcp")
 	mcpAuth := mcpAuthItem.row
-	if mcpAuth.Title != "MCP HTTP authentication" || !strings.Contains(mcpAuth.Description, "auth only") || !strings.Contains(mcpAuthItem.detail, "listener is controlled by MCP HTTP server") || !strings.Contains(mcpAuthItem.detail, "Legacy bearer") {
+	if mcpAuth.Title != "MCP HTTP authentication" || !strings.Contains(mcpAuth.Description, "auth only") || !strings.Contains(mcpAuthItem.detail, "Cloudflare ingress has independent bearer credentials") || !strings.Contains(mcpAuthItem.detail, "Legacy bearer") {
 		t.Fatalf("authentication row MCP=%#v", mcpAuth)
 	}
 }
@@ -121,6 +121,41 @@ func TestRuntimeMCPHTTPRowDistinguishesConfigFromLiveListener(t *testing.T) {
 	row = item.row
 	if !strings.Contains(row.Description, "disabled · port closed") || strings.Contains(item.detail, "http://127.0.0.1:37421/mcp") {
 		t.Fatalf("MCP HTTP disabled item=%#v", item)
+	}
+}
+
+func TestRuntimeTransportAuthAndPublicEndpointsStayIndependentAndRedacted(t *testing.T) {
+	page, _ := NewRuntime(t.Context())
+	page.auth = application.AuthStatus{MCPEnabled: false, MCPConfigured: true, CloudflareEnabled: true, CloudflareConfigured: true, CloudflareLegacyBearer: true, UnauthenticatedLoopback: true}
+	page.runtime = application.RuntimeOverview{Running: true, Status: runtimecontrol.RuntimeStatus{
+		Lifecycle: "ready", RunID: "run-ready",
+		CloudflareQuickURL:   "https://quick.example.com/mcp",
+		CloudflareManagedURL: "https://bearer-secret@example.com/mcp?token=secret",
+	}}
+	items := page.runtimeItems()
+	found := false
+	for _, item := range items {
+		if item.row.ID != "auth.cloudflare" {
+			continue
+		}
+		found = true
+		if !strings.Contains(item.detail, "transports.cloudflare.auth.*") || !strings.Contains(item.detail, "Legacy bearer") || strings.Contains(item.detail, "UNAUTHENTICATED LOOPBACK") {
+			t.Fatalf("Cloudflare auth mixed with loopback policy: %+v", item)
+		}
+	}
+	if !found {
+		t.Fatal("Cloudflare authentication status missing")
+	}
+	runtime := page.runtimeItem().detail
+	if !strings.Contains(runtime, "https://quick.example.com/mcp") || strings.Contains(runtime, "bearer-secret") || strings.Contains(runtime, "token=secret") {
+		t.Fatalf("unsafe public endpoint shown: %s", runtime)
+	}
+	if got := safeRuntimePublicURL("https://managed.example.com/mcp#secret"); got != "" {
+		t.Fatalf("fragment-bearing endpoint exposed: %s", got)
+	}
+	page.runtime.Status.Starting = true
+	if strings.Contains(page.runtimeItem().detail, "https://quick.example.com/mcp") {
+		t.Fatal("Cloudflare URL advertised during runtime startup")
 	}
 }
 

@@ -32,6 +32,35 @@ func TestConfigCompletionIncludesKeysAndTypedValues(t *testing.T) {
 	}
 }
 
+func TestTransportConfigCompletionUsesCanonicalSchema(t *testing.T) {
+	selection, directive := completeConfigSelection(nil, nil, "transports.")
+	if directive != cobra.ShellCompDirectiveNoFileComp {
+		t.Fatalf("selection directive=%v", directive)
+	}
+	for _, key := range []string{"transports.http.exposure.mode", "transports.http.mcp.auth.enabled", "transports.cloudflare.auth.enabled", "transports.openai.admin.enabled"} {
+		if !hasCompletion(selection, key) {
+			t.Fatalf("missing canonical transport key %q", key)
+		}
+	}
+	values, directive := completeConfigSet(nil, []string{"transports.http.exposure.mode"}, "")
+	if directive != cobra.ShellCompDirectiveNoFileComp {
+		t.Fatalf("exposure directive=%v", directive)
+	}
+	for _, want := range []string{"none", "all", "0.0.0.0", "interfaces"} {
+		if !hasCompletion(values, want) {
+			t.Fatalf("missing exposure mode %q: %#v", want, values)
+		}
+	}
+	invalid, _ := completeConfigSet(nil, []string{"transports.http.exposure"}, "")
+	if len(invalid) != 0 {
+		t.Fatalf("non-setting subtree has value completions: %#v", invalid)
+	}
+	legacy, _ := completeConfigSet(nil, []string{"http.exposure.mode"}, "")
+	if !hasCompletion(legacy, "interfaces") {
+		t.Fatalf("legacy input alias did not resolve to canonical exposure setting: %#v", legacy)
+	}
+}
+
 func TestConfigCompletionUsesIntegrationsNamespaceOnly(t *testing.T) {
 	values, directive := completeConfigSelection(nil, nil, "")
 	if directive != cobra.ShellCompDirectiveNoFileComp {
