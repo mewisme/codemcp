@@ -31,7 +31,7 @@ func commandTraceContracts() map[string]commandTraceContract {
 			contracts[path] = commandTraceContract{Class: class, Expected: append([]string(nil), expected...)}
 		}
 	}
-	add(commandTraceTrivial, nil, "config", "doctor", "health", "network interfaces", "notification status", "tunnel config", "activity view", "logs path", "version")
+	add(commandTraceTrivial, nil, "config", "doctor", "health", "network interfaces", "network endpoints", "notification status", "tunnel config", "activity view", "logs path", "version")
 	add(commandTraceTrivial, nil, "_desktop inspect", "_desktop bootstrap", "_desktop setup inspect", "_desktop setup execute", "_desktop setup verify")
 	add(commandTraceTrivial, nil,
 		"tools list",
@@ -61,15 +61,16 @@ func commandTraceContracts() map[string]commandTraceContract {
 	add(commandTraceInstrumented, []string{"install.apply.completed"}, "install")
 	add(commandTraceTrivial, nil, "_service uninstall")
 	add(commandTraceTrivial, nil, "_service postinstall")
-	add(commandTraceInstrumented, []string{"auth.token.rotate.completed"}, "auth mcp create")
+	add(commandTraceInstrumented, []string{"auth.token.rotate.completed"}, "auth mcp create", "auth cloudflare create")
 	add(commandTraceInstrumented, []string{"auth.state.set.completed"}, "auth mcp disable", "auth mcp enable")
-	add(commandTraceInstrumented, []string{"auth.status.completed"}, "auth status")
+	add(commandTraceInstrumented, []string{"auth.status.completed"}, "auth status", "auth mcp status", "auth cloudflare status")
 	add(commandTraceInstrumented, []string{"completion.script.generate.completed", "completion.generate.completed"}, "completion")
 	add(commandTraceInstrumented, []string{"config.source.inspect.completed"}, "config path")
 	add(commandTraceInstrumented, []string{"setting.read.completed"}, "config get", "config list", "config diff", "config snapshot")
 	add(commandTraceInstrumented, []string{"setting.set.completed"}, "config patch")
 	add(commandTraceInstrumented, []string{"config.why.lookup.completed", "config.why.render.completed"}, "config why")
 	add(commandTraceInstrumented, []string{"setting.set.completed"}, "config set")
+	add(commandTraceInstrumented, []string{"setting.set.completed"}, "auth cloudflare enable", "auth cloudflare disable")
 	add(commandTraceInstrumented, []string{"setting.set.completed"},
 		"agent config backend", "agent config parallel",
 		"http mcp enable", "http mcp disable", "http mcp port", "http exposure mode", "http exposure interface add", "http exposure interface remove",

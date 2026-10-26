@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"net/http"
+	"net/url"
 	"os"
 	"strings"
 	"sync"
@@ -22,11 +23,17 @@ type cloudflareTunnel interface {
 }
 
 type cloudflareIngress struct {
-	cancel   context.CancelFunc
-	wg       sync.WaitGroup
-	urls     []string
-	ids      []string
-	warnings []error
+	cancel         context.CancelFunc
+	wg             sync.WaitGroup
+	mu             sync.RWMutex
+	quickReady     bool
+	managedReady   bool
+	quickStopped   bool
+	managedStopped bool
+	urls           []string
+	ids            []string
+	managedURL     string
+	warnings       []error
 }
 
 type cloudflareStarter func(context.Context, cftunnel.Config) (cloudflareTunnel, error)
@@ -47,7 +54,7 @@ func startCloudflareIngressWith(ctx context.Context, cfg config.Config, handler 
 	ownedCtx, cancel := context.WithCancel(ctx)
 	ingress := &cloudflareIngress{cancel: cancel}
 	failures := make([]error, 0, 2)
-	connect := func(options cftunnel.Config) (cloudflareTunnel, error) {
+	connect := func(options cftunnel.Config, isManaged bool) (cloudflareTunnel, error) {
 		started, err := start(ownedCtx, options)
 		if err != nil {
 			return nil, err
@@ -61,6 +68,17 @@ func startCloudflareIngressWith(ctx context.Context, cfg config.Config, handler 
 		ingress.wg.Add(1)
 		go func() {
 			defer ingress.wg.Done()
+			defer func() {
+				ingress.mu.Lock()
+				if isManaged {
+					ingress.managedReady = false
+					ingress.managedStopped = true
+				} else {
+					ingress.quickReady = false
+					ingress.quickStopped = true
+				}
+				ingress.mu.Unlock()
+			}()
 			if err := started.Wait(); err != nil && ownedCtx.Err() == nil {
 				select {
 				case errCh <- fmt.Errorf("Cloudflare ingress stopped: %w", err):
@@ -76,11 +94,16 @@ func startCloudflareIngressWith(ctx context.Context, cfg config.Config, handler 
 		return started, nil
 	}
 	if cfg.Integrations.Cloudflare.Quick.Enabled {
-		quick, err := connect(cftunnel.Config{Handler: handler})
+		quick, err := connect(cftunnel.Config{Handler: handler}, false)
 		if err != nil {
 			failures = append(failures, fmt.Errorf("start Cloudflare Quick MCP ingress: %w", err))
 		} else {
-			ingress.urls = append(ingress.urls, quick.PublicURL())
+			if value := safeCloudflareURL(quick.PublicURL()); value != "" {
+				ingress.urls = append(ingress.urls, value)
+				ingress.mu.Lock()
+				ingress.quickReady = !ingress.quickStopped
+				ingress.mu.Unlock()
+			}
 		}
 	}
 	if cfg.Integrations.Cloudflare.Managed.Enabled {
@@ -92,10 +115,14 @@ func startCloudflareIngressWith(ctx context.Context, cfg config.Config, handler 
 		default:
 			if _, err := cftunnel.ParseToken(token); err != nil {
 				failures = append(failures, errors.New("Cloudflare managed token format is invalid"))
-			} else if managed, err := connect(cftunnel.Config{Token: token, Handler: handler}); err != nil {
+			} else if managed, err := connect(cftunnel.Config{Token: token, Handler: handler}, true); err != nil {
 				failures = append(failures, errors.New("Cloudflare managed connector failed to start or become ready"))
 			} else {
 				ingress.ids = append(ingress.ids, managed.TunnelID())
+				ingress.managedURL = safeCloudflareURL(managed.PublicURL())
+				ingress.mu.Lock()
+				ingress.managedReady = !ingress.managedStopped
+				ingress.mu.Unlock()
 			}
 		}
 	}
@@ -107,12 +134,43 @@ func startCloudflareIngressWith(ctx context.Context, cfg config.Config, handler 
 	return ingress, nil
 }
 
+func safeCloudflareURL(raw string) string {
+	u, err := url.Parse(strings.TrimSpace(raw))
+	if err != nil || u.Scheme != "https" || u.Hostname() == "" || u.User != nil {
+		return ""
+	}
+	return "https://" + u.Host + "/mcp"
+}
+
+func (ingress *cloudflareIngress) endpoints() (string, string, string) {
+	if ingress == nil {
+		return "", "", ""
+	}
+	ingress.mu.RLock()
+	defer ingress.mu.RUnlock()
+	var quick, managed, managedURL string
+	if ingress.quickReady && len(ingress.urls) > 0 {
+		quick = ingress.urls[0]
+	}
+	if ingress.managedReady {
+		if len(ingress.ids) > 0 {
+			managed = ingress.ids[0]
+		}
+		managedURL = ingress.managedURL
+	}
+	return quick, managed, managedURL
+}
+
 func (ingress *cloudflareIngress) Shutdown() {
 	if ingress == nil {
 		return
 	}
 	ingress.cancel()
 	ingress.wg.Wait()
+	ingress.mu.Lock()
+	ingress.quickReady = false
+	ingress.managedReady = false
+	ingress.mu.Unlock()
 }
 
 func cloudflareConfigEqual(a, b config.Config) bool {

@@ -3,10 +3,13 @@ package application
 import (
 	"context"
 	"errors"
+	"net/url"
+	"strings"
 
 	"go.mewis.me/codemcp/internal/capability"
 	"go.mewis.me/codemcp/internal/config"
 	"go.mewis.me/codemcp/internal/integrations/cftunnel"
+	runtimecontrol "go.mewis.me/codemcp/internal/runtime/control"
 	tracepkg "go.mewis.me/codemcp/internal/trace"
 )
 
@@ -32,11 +35,41 @@ func NewCFTunnelServiceWithManager(manager CFTunnelAssetManager) *CFTunnelServic
 	return &CFTunnelService{manager: manager, LoadConfig: config.Load}
 }
 
-func (service *CFTunnelService) Status(context.Context) (cftunnel.Status, error) {
+func (service *CFTunnelService) Status(ctx context.Context) (cftunnel.Status, error) {
 	if service == nil || service.manager == nil {
 		return cftunnel.Status{}, errors.New("cf-tunnel service is unavailable")
 	}
-	return service.manager.Status()
+	status, err := service.manager.Status()
+	if err != nil {
+		return status, err
+	}
+	runtime, err := runtimecontrol.RequestStatusAt(ctx, config.RootPath())
+	if err != nil || runtime.Starting || runtime.Lifecycle != "ready" || runtime.RunID == "" {
+		return status, nil
+	}
+	status.CloudflareQuickURL = cfHTTPSURL(runtime.CloudflareQuickURL)
+	status.CloudflareManagedID = strings.TrimSpace(runtime.CloudflareManagedID)
+	status.CloudflareManagedHost = cfHTTPSHost(runtime.CloudflareManagedHost)
+	return status, nil
+}
+
+func cfHTTPSURL(raw string) string {
+	u, err := url.Parse(strings.TrimSpace(raw))
+	if err != nil || u.Scheme != "https" || u.Hostname() == "" || u.User != nil || u.Fragment != "" || u.RawQuery != "" || u.Port() != "" {
+		return ""
+	}
+	return u.String()
+}
+
+func cfHTTPSHost(raw string) string {
+	host := strings.TrimSpace(raw)
+	if host == "" || strings.ContainsAny(host, "/:@?#\\ ") {
+		return ""
+	}
+	if cfHTTPSURL("https://"+host) == "" {
+		return ""
+	}
+	return host
 }
 
 func (service *CFTunnelService) Probe(ctx context.Context) (cftunnel.ProbeResult, error) {

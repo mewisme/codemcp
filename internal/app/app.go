@@ -245,6 +245,14 @@ func NewWithLoggerContext(ctx context.Context, cfg config.Config, appLogger *log
 }
 
 func (a *App) MCPHandler() http.Handler {
+	return a.mcpHandler(false)
+}
+
+func (a *App) CloudflareMCPHandler() http.Handler {
+	return a.mcpHandler(true)
+}
+
+func (a *App) mcpHandler(cloudflare bool) http.Handler {
 	runtime := a.mcpSnapshot()
 	if runtime == nil {
 		return http.NotFoundHandler()
@@ -252,6 +260,9 @@ func (a *App) MCPHandler() http.Handler {
 	mux := http.NewServeMux()
 	mcpHandler := auth.DynamicHashedMiddleware(func() (bool, string) {
 		cfg := a.Config.Snapshot()
+		if cloudflare {
+			return cfg.Integrations.Cloudflare.Auth.Enabled, cfg.Integrations.Cloudflare.Auth.TokenHash
+		}
 		return cfg.HTTP.MCP.Auth.Enabled, cfg.HTTP.MCP.Auth.TokenHash
 	}, runtime.Handler())
 	mux.Handle("/mcp", mcpHandler)

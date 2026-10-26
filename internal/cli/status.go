@@ -323,6 +323,7 @@ func renderStatusEndpoints(presenter *presentation.Presenter, snapshot statusSna
 			fields = append(fields, presentation.Field{Label: "mcp http", Value: "disabled"})
 		}
 		fields = append(fields, presentation.Field{Label: "exposure", Value: statusExposureSummary(snapshot, presenter.Separator())})
+		fields = append(fields, cloudflareStatusFields(snapshot.Runtime)...)
 		presenter.NestedFields(fields...)
 		return
 	}
@@ -332,6 +333,7 @@ func renderStatusEndpoints(presenter *presentation.Presenter, snapshot statusSna
 	}
 	if snapshot.ListenerError != nil {
 		fields = append(fields, presentation.Field{Label: "network", Value: snapshot.ListenerError.Error()})
+		fields = append(fields, cloudflareStatusFields(snapshot.Runtime)...)
 		presenter.NestedFields(fields...)
 		return
 	}
@@ -361,10 +363,28 @@ func renderStatusEndpoints(presenter *presentation.Presenter, snapshot statusSna
 		presenter.NestedFields(addressFields...)
 	}
 	trailing := []presentation.Field{}
+	trailing = append(trailing, cloudflareStatusFields(snapshot.Runtime)...)
 	if !cfg.HTTP.MCP.Enabled {
 		trailing = append(trailing, presentation.Field{Label: "mcp http", Value: "disabled"})
 	}
 	presenter.NestedFields(trailing...)
+}
+
+func cloudflareStatusFields(status runtimeStatusResult) []presentation.Field {
+	fields := []presentation.Field{}
+	if status.CloudflareQuickURL != "" {
+		fields = append(fields, presentation.Field{Label: "cloudflare quick", Value: status.CloudflareQuickURL})
+	}
+	if status.CloudflareManagedID != "" {
+		fields = append(fields, presentation.Field{Label: "cloudflare connector ID", Value: status.CloudflareManagedID})
+	}
+	if status.CloudflareManagedURL != "" {
+		fields = append(fields, presentation.Field{Label: "cloudflare managed", Value: status.CloudflareManagedURL})
+	}
+	if status.CloudflareManagedHost != "" {
+		fields = append(fields, presentation.Field{Label: "cloudflare managed host", Value: status.CloudflareManagedHost})
+	}
+	return fields
 }
 
 func renderStatusTunnel(presenter *presentation.Presenter, snapshot statusSnapshot, verbose bool) {
@@ -490,6 +510,9 @@ func renderLegacyStatus(cmd *cobra.Command, snapshot statusSnapshot) {
 	log.Detail("format", snapshot.Source.Format)
 	log.Detail("transports", fmt.Sprintf("http=%t tunnel=%t", cfg.HTTP.MCP.Enabled, cfg.Tunnel.Enabled))
 	logEndpointDetails(log, cfg)
+	for _, field := range cloudflareStatusFields(runtimeStatus) {
+		log.Detail(field.Label, field.Value)
+	}
 	log.Detail("auth", fmt.Sprintf("mcp=%t", cfg.HTTP.MCP.Auth.Enabled))
 	for _, warning := range config.SecurityWarnings(cfg) {
 		name := "status.security-warning"

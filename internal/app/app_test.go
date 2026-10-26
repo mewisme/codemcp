@@ -342,7 +342,7 @@ func TestCloudflareQuickWithoutTCPListenerCreatesAuthenticatedMCPHandler(t *test
 	cfg := config.Default()
 	cfg.HTTP.MCP.Enabled = false
 	cfg.Integrations.Cloudflare.Quick.Enabled = true
-	cfg.HTTP.MCP.Auth.TokenHash = "configured-hash"
+	cfg.Integrations.Cloudflare.Auth.TokenHash = auth.HashToken("cloudflare-token")
 	app, err := New(cfg)
 	if err != nil {
 		t.Fatal(err)
@@ -352,7 +352,7 @@ func TestCloudflareQuickWithoutTCPListenerCreatesAuthenticatedMCPHandler(t *test
 	}
 	request := httptest.NewRequest(http.MethodPost, "/mcp", nil)
 	response := httptest.NewRecorder()
-	app.MCPHandler().ServeHTTP(response, request)
+	app.CloudflareMCPHandler().ServeHTTP(response, request)
 	if response.Code != http.StatusUnauthorized {
 		t.Fatalf("public MCP handler response=%d; want 401", response.Code)
 	}
@@ -361,7 +361,7 @@ func TestCloudflareQuickWithoutTCPListenerCreatesAuthenticatedMCPHandler(t *test
 func TestCloudflareManagedWithoutTCPListenerCreatesAuthenticatedMCPHandler(t *testing.T) {
 	cfg := config.Default()
 	cfg.Integrations.Cloudflare.Managed.Enabled = true
-	cfg.HTTP.MCP.Auth.TokenHash = "configured-hash"
+	cfg.Integrations.Cloudflare.Auth.TokenHash = auth.HashToken("cloudflare-token")
 	app, err := New(cfg)
 	if err != nil {
 		t.Fatal(err)
@@ -371,9 +371,50 @@ func TestCloudflareManagedWithoutTCPListenerCreatesAuthenticatedMCPHandler(t *te
 		t.Fatal("Managed Tunnel must reuse an authenticated MCP handler without enabling direct HTTP")
 	}
 	recorder := httptest.NewRecorder()
-	app.MCPHandler().ServeHTTP(recorder, httptest.NewRequest(http.MethodPost, "/mcp", nil))
+	app.CloudflareMCPHandler().ServeHTTP(recorder, httptest.NewRequest(http.MethodPost, "/mcp", nil))
 	if recorder.Code != http.StatusUnauthorized {
 		t.Fatalf("unauthenticated managed MCP ingress returned %d", recorder.Code)
+	}
+}
+
+func TestCloudflareAndLoopbackMCPAuthenticationsAreIndependent(t *testing.T) {
+	cfg := config.Default()
+	cfg.HTTP.MCP.Enabled = true
+	cfg.HTTP.MCP.Auth.Enabled = false
+	cfg.HTTP.Security.AllowUnauthenticatedLoopback = true
+	cfg.Integrations.Cloudflare.Quick.Enabled = true
+	cfg.Integrations.Cloudflare.Auth.TokenHash = auth.HashToken("cloudflare-token")
+	a, err := New(cfg)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer a.Stop()
+	assertStatus := func(handler http.Handler, token string, wantUnauthorized bool) {
+		t.Helper()
+		req := httptest.NewRequest(http.MethodPost, "/mcp", nil)
+		if token != "" {
+			req.Header.Set("Authorization", "Bearer "+token)
+		}
+		response := httptest.NewRecorder()
+		handler.ServeHTTP(response, req)
+		if unauthorized := response.Code == http.StatusUnauthorized; unauthorized != wantUnauthorized {
+			t.Fatalf("unexpected unauthorized state=%t (status=%d)", unauthorized, response.Code)
+		}
+	}
+	assertStatus(a.MCPHandler(), "", false)
+	assertStatus(a.CloudflareMCPHandler(), "", true)
+	assertStatus(a.CloudflareMCPHandler(), "cloudflare-token", false)
+	cfg.HTTP.MCP.Auth.Enabled = true
+	cfg.HTTP.MCP.Auth.TokenHash = auth.HashToken("loopback-token")
+	if err := a.ReloadConfig(cfg); err != nil {
+		t.Fatal(err)
+	}
+	assertStatus(a.MCPHandler(), "cloudflare-token", true)
+	assertStatus(a.MCPHandler(), "loopback-token", false)
+	assertStatus(a.CloudflareMCPHandler(), "loopback-token", true)
+	assertStatus(a.CloudflareMCPHandler(), "cloudflare-token", false)
+	if err := a.ReloadConfig(config.Config{}); err == nil {
+		t.Fatal("invalid config reload unexpectedly accepted")
 	}
 }
 

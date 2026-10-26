@@ -33,7 +33,7 @@ func (t *fakeCloudflareTunnel) Wait() error {
 func TestCloudflareQuickIngressUsesAuthenticatedMCPHandler(t *testing.T) {
 	cfg := config.Default()
 	cfg.Integrations.Cloudflare.Quick.Enabled = true
-	cfg.HTTP.MCP.Auth.TokenHash = "configured-hash"
+	cfg.Integrations.Cloudflare.Auth.TokenHash = "configured-hash"
 	handler := http.NewServeMux()
 	started := 0
 	service, err := startCloudflareIngressWith(t.Context(), cfg, handler, make(chan error, 2), func(ctx context.Context, got cftunnel.Config) (cloudflareTunnel, error) {
@@ -56,7 +56,7 @@ func TestCloudflareQuickCoreProvidesRealMCPWithoutHTTPListener(t *testing.T) {
 	t.Setenv("CM_CONFIG_DIR", t.TempDir())
 	cfg := config.Default()
 	cfg.Integrations.Cloudflare.Quick.Enabled = true
-	cfg.HTTP.MCP.Auth.TokenHash = "configured-hash"
+	cfg.Integrations.Cloudflare.Auth.TokenHash = "configured-hash"
 	if cfg.HTTP.MCP.Enabled || !cfg.Integrations.Cloudflare.Quick.Enabled {
 		t.Fatal("Quick Tunnel must not enable a direct HTTP listener")
 	}
@@ -87,7 +87,7 @@ func TestCloudflareQuickCoreProvidesRealMCPWithoutHTTPListener(t *testing.T) {
 
 func TestCloudflareManagedRequiresTokenEnvironmentAndSuppliesInMemoryHandler(t *testing.T) {
 	cfg := config.Default()
-	cfg.HTTP.MCP.Auth.TokenHash = "configured-hash"
+	cfg.Integrations.Cloudflare.Auth.TokenHash = "configured-hash"
 	cfg.Integrations.Cloudflare.Managed.Enabled = true
 	cfg.Integrations.Cloudflare.Managed.TokenEnv = "CF_TEST_CONNECTOR_TOKEN"
 	t.Setenv(cfg.Integrations.Cloudflare.Managed.TokenEnv, "")
@@ -126,7 +126,7 @@ func TestCloudflareManagedRequiresTokenEnvironmentAndSuppliesInMemoryHandler(t *
 
 func TestCloudflareFailedStartDoesNotExposeHandler(t *testing.T) {
 	cfg := config.Default()
-	cfg.HTTP.MCP.Auth.TokenHash = "configured-hash"
+	cfg.Integrations.Cloudflare.Auth.TokenHash = "configured-hash"
 	cfg.Integrations.Cloudflare.Quick.Enabled = true
 	want := errors.New("connection refused")
 	service, err := startCloudflareIngressWith(t.Context(), cfg, http.HandlerFunc(func(http.ResponseWriter, *http.Request) {}), make(chan error, 1), func(context.Context, cftunnel.Config) (cloudflareTunnel, error) {
@@ -139,7 +139,7 @@ func TestCloudflareFailedStartDoesNotExposeHandler(t *testing.T) {
 
 func TestCloudflareShutdownDoesNotReportFailure(t *testing.T) {
 	cfg := config.Default()
-	cfg.HTTP.MCP.Auth.TokenHash = "configured-hash"
+	cfg.Integrations.Cloudflare.Auth.TokenHash = "configured-hash"
 	cfg.Integrations.Cloudflare.Quick.Enabled = true
 	errorsCh := make(chan error, 2)
 	service, err := startCloudflareIngressWith(t.Context(), cfg, http.HandlerFunc(func(http.ResponseWriter, *http.Request) {}), errorsCh, func(ctx context.Context, _ cftunnel.Config) (cloudflareTunnel, error) {
@@ -158,7 +158,7 @@ func TestCloudflareShutdownDoesNotReportFailure(t *testing.T) {
 
 func TestCloudflareModesContinueIndependentlyAfterOneFailure(t *testing.T) {
 	cfg := config.Default()
-	cfg.HTTP.MCP.Auth.TokenHash = "configured-hash"
+	cfg.Integrations.Cloudflare.Auth.TokenHash = "configured-hash"
 	cfg.Integrations.Cloudflare.Quick.Enabled = true
 	cfg.Integrations.Cloudflare.Managed.Enabled = true
 	cfg.Integrations.Cloudflare.Managed.TokenEnv = "CF_TEST_CONCURRENT_TOKEN"

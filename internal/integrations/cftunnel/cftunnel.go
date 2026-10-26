@@ -19,14 +19,17 @@ const (
 )
 
 type Status struct {
-	Platform         string `json:"platform"`
-	Source           Source `json:"source"`
-	Path             string `json:"path,omitempty"`
-	Version          string `json:"version,omitempty"`
-	Verified         bool   `json:"verified"`
-	ManagedSupported bool   `json:"managed_supported"`
-	ManagedInstalled bool   `json:"managed_installed"`
-	Consumer         string `json:"consumer"`
+	Platform              string `json:"platform"`
+	Source                Source `json:"source"`
+	Path                  string `json:"path,omitempty"`
+	Version               string `json:"version,omitempty"`
+	Verified              bool   `json:"verified"`
+	ManagedSupported      bool   `json:"managed_supported"`
+	ManagedInstalled      bool   `json:"managed_installed"`
+	Consumer              string `json:"consumer"`
+	CloudflareQuickURL    string `json:"cloudflare_quick_url,omitempty"`
+	CloudflareManagedID   string `json:"cloudflare_managed_id,omitempty"`
+	CloudflareManagedHost string `json:"cloudflare_managed_host,omitempty"`
 }
 type ProbeResult struct {
 	Status  Status `json:"status"`

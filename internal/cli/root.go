@@ -154,9 +154,10 @@ func purgeStoredSecrets(root string) error { return application.PurgeStoredSecre
 func removeConfigRoot(root string) error   { return application.RemoveConfigRoot(root) }
 
 func authCommand() *cobra.Command {
-	cmd := &cobra.Command{Use: "auth", Short: "Manage MCP HTTP authentication"}
+	cmd := &cobra.Command{Use: "auth", Short: "Manage independent loopback and Cloudflare MCP authentication"}
 	cmd.AddCommand(
 		authKindCommand("mcp"),
+		authKindCommand("cloudflare"),
 		authStatusCommand(),
 	)
 	return cmd
@@ -164,7 +165,7 @@ func authCommand() *cobra.Command {
 
 func authKindCommand(kind string) *cobra.Command {
 	cmd := &cobra.Command{Use: kind, Short: "Manage " + kind + " authentication"}
-	cmd.AddCommand(authCreateCommand(kind), authToggleCommand(kind, true), authToggleCommand(kind, false))
+	cmd.AddCommand(authCreateCommand(kind), authToggleCommand(kind, true), authToggleCommand(kind, false), authKindStatusCommand(kind))
 	if kind == "mcp" {
 		legacy := &cobra.Command{Use: "legacy", Short: "Manage legacy MCP compatibility"}
 		bearer := &cobra.Command{Use: "bearer", Short: "Manage legacy MCP bearer compatibility"}
@@ -186,11 +187,15 @@ func authCreateCommand(kind string) *cobra.Command {
 		Args:  cobra.NoArgs,
 		RunE: func(cmd *cobra.Command, args []string) error {
 			logCommandVerbose(cmd, "AUTH", "auth.token.rotating", "Creating or rotating authentication token", logger.WithVerbose("type", kind))
+			key := "http.mcp.auth.token"
+			if kind == "cloudflare" {
+				key = "integrations.cloudflare.auth.token"
+			}
 			rotate := settingService().Rotate
 			if recoverCredential {
 				rotate = settingService().RotateWithRecovery
 			}
-			result, err := rotate(cmd.Context(), "http.mcp.auth.token")
+			result, err := rotate(cmd.Context(), key)
 			if err != nil {
 				return err
 			}
@@ -198,7 +203,10 @@ func authCreateCommand(kind string) *cobra.Command {
 			return nil
 		},
 	}
-	cmd.Flags().BoolVar(&recoverCredential, "recover", false, "explicitly replace an absent, mismatched or orphaned stored MCP credential")
+	cmd.Flags().BoolVar(&recoverCredential, "recover", false, "explicitly replace an absent, mismatched or orphaned stored credential")
+	if kind == "cloudflare" {
+		return markScopedSettings(cmd, "integrations.cloudflare.auth.token")
+	}
 	return markScopedSettings(cmd, "http.mcp.auth.token")
 }
 
@@ -225,7 +233,11 @@ func authToggleCommand(kind string, enabled bool) *cobra.Command {
 		Short: action + " " + kind + " authentication",
 		RunE: func(cmd *cobra.Command, args []string) error {
 			logCommandVerbose(cmd, "AUTH", "auth.state.updating", "Updating authentication state", logger.WithVerbose("type", kind), logger.WithVerbose("enabled", enabled))
-			if err := scopedSettingSet(cmd, "http.mcp.auth.enabled", strconv.FormatBool(enabled)); err != nil {
+			key := "http.mcp.auth.enabled"
+			if kind == "cloudflare" {
+				key = "integrations.cloudflare.auth.enabled"
+			}
+			if err := scopedSettingSet(cmd, key, strconv.FormatBool(enabled)); err != nil {
 				return err
 			}
 			state := "disabled"
@@ -236,7 +248,28 @@ func authToggleCommand(kind string, enabled bool) *cobra.Command {
 			return nil
 		},
 	}
+	if kind == "cloudflare" {
+		return markScopedSettings(cmd, "integrations.cloudflare.auth.enabled")
+	}
 	return markScopedSettings(cmd, "http.mcp.auth.enabled")
+}
+
+func authKindStatusCommand(kind string) *cobra.Command {
+	return &cobra.Command{Use: "status", Short: "Show " + kind + " authentication status without credential values", Args: cobra.NoArgs, RunE: func(cmd *cobra.Command, _ []string) error {
+		status, err := application.GetAuthStatusContext(cmd.Context())
+		if err != nil {
+			return err
+		}
+		fields := []presentation.Field{{Label: "enabled", Value: status.MCPEnabled}, {Label: "configured", Value: status.MCPConfigured}}
+		if kind == "cloudflare" {
+			fields = []presentation.Field{{Label: "enabled", Value: status.CloudflareEnabled}, {Label: "configured", Value: status.CloudflareConfigured}}
+		} else {
+			fields = append(fields, presentation.Field{Label: "legacy bearer", Value: status.MCPLegacyBearer})
+		}
+		commandPresenter(cmd).Section(strings.ToUpper(kind))
+		commandPresenter(cmd).Fields(fields...)
+		return nil
+	}}
 }
 
 func authStatusCommand() *cobra.Command {
@@ -257,6 +290,8 @@ func authStatusCommand() *cobra.Command {
 					presentation.Field{Label: "configured", Value: status.MCPConfigured},
 					presentation.Field{Label: "legacy bearer", Value: status.MCPLegacyBearer},
 				)
+				presenter.Section("Cloudflare")
+				presenter.Fields(presentation.Field{Label: "enabled", Value: status.CloudflareEnabled}, presentation.Field{Label: "configured", Value: status.CloudflareConfigured})
 				return nil
 			}
 			presenter.Section("Authentication")
@@ -266,6 +301,8 @@ func authStatusCommand() *cobra.Command {
 				presentation.Field{Label: "configured", Value: status.MCPConfigured},
 				presentation.Field{Label: "legacy bearer", Value: status.MCPLegacyBearer},
 			)
+			presenter.SubsectionItem("Cloudflare", false)
+			presenter.NestedFields(presentation.Field{Label: "enabled", Value: status.CloudflareEnabled}, presentation.Field{Label: "configured", Value: status.CloudflareConfigured})
 			return nil
 		},
 	}

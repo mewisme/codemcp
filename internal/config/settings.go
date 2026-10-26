@@ -100,6 +100,17 @@ var virtualSettingSpecs = []FieldSpec{
 		ScopedCommands: []string{"auth status"},
 	},
 	{
+		Key: "integrations.cloudflare.auth.token", Label: "Cloudflare MCP bearer token", Section: FieldSectionAccess, Kind: FieldString,
+		Virtual: true, Secret: true, Rotatable: true, ConfiguredStateKey: "integrations.cloudflare.auth.token_configured",
+		Presentation: SettingPresentationMaskedPreview, ApplicationOwner: "auth.credentials", ValueRole: SettingValueGenerated,
+		ScopedExemption: "Cloudflare bearer token rotation and recovery are owned by the authentication application service",
+	},
+	{
+		Key: "integrations.cloudflare.auth.token_configured", Label: "Cloudflare MCP bearer configured", Section: FieldSectionAccess, Kind: FieldBool,
+		Virtual: true, Derived: true, Readable: true, ApplicationOwner: "auth.credentials",
+		ScopedExemption: "dedicated Cloudflare authentication status is owned by the authentication application service",
+	},
+	{
 		Key: "tunnel.api_key_configured", Label: "Tunnel runtime key configured", Section: FieldSectionTunnel, Kind: FieldBool,
 		Virtual: true, Derived: true, Readable: true, ApplicationOwner: "tunnel.credentials",
 		ScopedCommands: []string{"tunnel status"},
@@ -252,10 +263,16 @@ func normalizeSettingSpec(spec FieldSpec) FieldSpec {
 	case "http.mcp.auth.enabled":
 		spec.ApplicationOwner = "auth"
 		spec.ScopedCommands = []string{"auth mcp enable", "auth mcp disable"}
+	case "integrations.cloudflare.auth.enabled":
+		spec.ApplicationOwner = "auth"
+		spec.ScopedExemption = "dedicated Cloudflare authentication enable/disable is owned by the auth application service"
+	case "integrations.cloudflare.auth.legacy_bearer":
+		spec.ApplicationOwner = "auth"
+		spec.ScopedExemption = "Cloudflare bearer acceptance is configured independently through config set"
 	case "http.mcp.auth.legacy_bearer":
 		spec.ApplicationOwner = "auth"
 		spec.ScopedCommands = []string{"auth mcp legacy bearer enable", "auth mcp legacy bearer disable"}
-	case "http.mcp.auth.token_hash":
+	case "http.mcp.auth.token_hash", "integrations.cloudflare.auth.token_hash":
 		spec.InternalOnly = true
 		spec.Readable, spec.Writable, spec.DefaultReset = false, false, false
 		spec.ReadKey, spec.WriteKey = "", ""

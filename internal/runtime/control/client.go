@@ -72,6 +72,10 @@ type RuntimeStatus struct {
 	ConfigFingerprint      string               `json:"config_fingerprint,omitempty"`
 	ServerEnabled          bool                 `json:"server_enabled"`
 	ServerPort             int                  `json:"server_port"`
+	CloudflareQuickURL     string               `json:"cloudflare_quick_url,omitempty"`
+	CloudflareManagedID    string               `json:"cloudflare_managed_id,omitempty"`
+	CloudflareManagedURL   string               `json:"cloudflare_managed_url,omitempty"`
+	CloudflareManagedHost  string               `json:"cloudflare_managed_host,omitempty"`
 	Exposure               config.ExposureMode  `json:"exposure"`
 	TunnelEnabled          bool                 `json:"tunnel_enabled"`
 	TunnelConfigured       bool                 `json:"tunnel_configured"`
@@ -291,6 +295,7 @@ func WaitStatusChangeAt(ctx context.Context, root, lifecycle string) (RuntimeSta
 
 func StatusFingerprint(status RuntimeStatus) string {
 	var value strings.Builder
+	fmt.Fprintf(&value, "%s|%s|%s|%s|", status.CloudflareQuickURL, status.CloudflareManagedID, status.CloudflareManagedURL, status.CloudflareManagedHost)
 	fmt.Fprintf(&value, "%d|%s|%s|%t|%t|%t|%t|%t", status.PID, status.RunID, status.Lifecycle, status.TunnelEnabled, status.TunnelConfigured, status.TunnelRunning, status.TunnelReady, status.TunnelRestarting)
 	fmt.Fprintf(&value, "|%d|%d", status.TunnelPollFailures, status.TunnelPollFailureSince.UnixNano())
 	fmt.Fprintf(&value, "|%s|%d", status.TunnelPollErrorCode, status.TunnelPollHTTPStatus)

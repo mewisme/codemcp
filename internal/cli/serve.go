@@ -434,12 +434,20 @@ func runServer(cmd *cobra.Command, args []string) (runErr error) {
 	}
 	status := func() runtimeStatusResult {
 		stateMu.RLock()
-		cfgSnapshot, lifecycleSnapshot := currentCfg, lifecycle
+		cfgSnapshot, lifecycleSnapshot, ingressSnapshot := currentCfg, lifecycle, cloudflare
 		stateMu.RUnlock()
 		tunnelStatus := runtime.Tunnel.Status()
 		overview, _ := runtime.StatusOverview(runtimeCtx)
 		fingerprint, _ := config.RuntimeFingerprint(cfgSnapshot)
-		return runtimeStatusResult{PID: os.Getpid(), RunID: metadata.RunID, Lifecycle: lifecycleSnapshot, Starting: runtimeLifecycleStarting(lifecycleSnapshot), Managed: metadata.Managed, ServiceID: metadata.ServiceID, ServiceScope: metadata.ServiceScope, StartedAt: startedAt, ConfigRoot: config.RootPath(), ConfigFingerprint: fingerprint, ServerEnabled: cfgSnapshot.HTTP.MCP.Enabled, ServerPort: cfgSnapshot.HTTP.MCP.Port, Exposure: cfgSnapshot.HTTP.Exposure.Mode, TunnelEnabled: cfgSnapshot.Tunnel.Enabled, TunnelConfigured: tunnel.Configured(cfgSnapshot.Tunnel), TunnelRunning: tunnelStatus.Running, TunnelReady: tunnelStatus.Ready, TunnelRestarting: tunnelStatus.Restarting, TunnelID: strings.TrimSpace(cfgSnapshot.Tunnel.ID), TunnelLastError: tunnelStatus.LastError, TunnelPollFailures: tunnelStatus.PollFailures, TunnelPollFailureSince: tunnelStatus.PollFailureSince, TunnelPollLastAttempt: tunnelStatus.PollLastAttempt, TunnelPollLastSuccess: tunnelStatus.PollLastSuccess, TunnelPollErrorCode: tunnelStatus.PollErrorCode, TunnelPollHTTPStatus: tunnelStatus.PollHTTPStatus, TunnelPollRequestID: tunnelStatus.PollRequestID, ToolProfile: "full", ToolCount: len(runtime.Tools.List()), Readiness: runtimeReadinessComponents(cfgSnapshot, overview, lifecycleSnapshot)}
+		quickURL, managedID, managedURL := ingressSnapshot.endpoints()
+		readiness := runtimeReadinessComponents(cfgSnapshot, overview, lifecycleSnapshot)
+		if cfgSnapshot.Integrations.Cloudflare.Quick.Enabled {
+			readiness = append(readiness, runtimecontrol.ReadinessComponent{ID: "cloudflare-quick", Label: "Cloudflare Quick MCP ingress", Configured: true, Ready: quickURL != ""})
+		}
+		if cfgSnapshot.Integrations.Cloudflare.Managed.Enabled {
+			readiness = append(readiness, runtimecontrol.ReadinessComponent{ID: "cloudflare-managed", Label: "Cloudflare managed MCP connector", Configured: true, Ready: managedID != "" || managedURL != ""})
+		}
+		return runtimeStatusResult{PID: os.Getpid(), RunID: metadata.RunID, Lifecycle: lifecycleSnapshot, Starting: runtimeLifecycleStarting(lifecycleSnapshot), Managed: metadata.Managed, ServiceID: metadata.ServiceID, ServiceScope: metadata.ServiceScope, StartedAt: startedAt, ConfigRoot: config.RootPath(), ConfigFingerprint: fingerprint, ServerEnabled: cfgSnapshot.HTTP.MCP.Enabled, ServerPort: cfgSnapshot.HTTP.MCP.Port, CloudflareQuickURL: quickURL, CloudflareManagedID: managedID, CloudflareManagedURL: managedURL, CloudflareManagedHost: strings.TrimSuffix(strings.TrimPrefix(managedURL, "https://"), "/mcp"), Exposure: cfgSnapshot.HTTP.Exposure.Mode, TunnelEnabled: cfgSnapshot.Tunnel.Enabled, TunnelConfigured: tunnel.Configured(cfgSnapshot.Tunnel), TunnelRunning: tunnelStatus.Running, TunnelReady: tunnelStatus.Ready, TunnelRestarting: tunnelStatus.Restarting, TunnelID: strings.TrimSpace(cfgSnapshot.Tunnel.ID), TunnelLastError: tunnelStatus.LastError, TunnelPollFailures: tunnelStatus.PollFailures, TunnelPollFailureSince: tunnelStatus.PollFailureSince, TunnelPollLastAttempt: tunnelStatus.PollLastAttempt, TunnelPollLastSuccess: tunnelStatus.PollLastSuccess, TunnelPollErrorCode: tunnelStatus.PollErrorCode, TunnelPollHTTPStatus: tunnelStatus.PollHTTPStatus, TunnelPollRequestID: tunnelStatus.PollRequestID, ToolProfile: "full", ToolCount: len(runtime.Tools.List()), Readiness: readiness}
 	}
 	statusWait := func(ctx context.Context, previous string) runtimeStatusResult {
 		for {
@@ -570,7 +578,11 @@ func runServer(cmd *cobra.Command, args []string) (runErr error) {
 		return errors.Join(err, bindings.Shutdown())
 	}
 	cloudflareErrors := make(chan error, 2)
-	cloudflare, err = startCloudflareIngress(runtimeCtx, cfg, runtime.MCPHandler(), cloudflareErrors)
+	startedIngress, cloudflareErr := startCloudflareIngress(runtimeCtx, cfg, runtime.CloudflareMCPHandler(), cloudflareErrors)
+	stateMu.Lock()
+	cloudflare = startedIngress
+	stateMu.Unlock()
+	err = cloudflareErr
 	if err != nil {
 		runtime.Logger.Warning("NETWORK", "cloudflare.ingress.unavailable", "Cloudflare MCP ingress unavailable; local IPC remains active", err)
 	} else {
@@ -610,7 +622,8 @@ func runServer(cmd *cobra.Command, args []string) (runErr error) {
 	setLifecycle("ready")
 	if commandSession != nil {
 		commandSession.Success("server.starting", "Starting server", "Server ready")
-		commandPresenter(cmd).Fields(endpointPresentationFields(cfg)...)
+		fields := append(endpointPresentationFields(cfg), cloudflareStatusFields(status())...)
+		commandPresenter(cmd).Fields(fields...)
 	} else {
 		logReadyEndpoints(runtime.Logger, cfg, plan)
 	}

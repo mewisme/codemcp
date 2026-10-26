@@ -12,7 +12,7 @@ func TestAuthTokenSecretStoreLifecycle(t *testing.T) {
 	defer restore()
 
 	root := t.TempDir()
-	for _, kind := range []string{"mcp"} {
+	for _, kind := range []string{"mcp", "cloudflare"} {
 		configured, err := TokenConfigured(root, kind)
 		if err != nil || configured {
 			t.Fatalf("%s initial configured=%t err=%v", kind, configured, err)
@@ -46,7 +46,7 @@ func TestAuthTokenSecretStoreLifecycle(t *testing.T) {
 
 func TestAuthTokenSecretInventoryIsStable(t *testing.T) {
 	got := SecretEntries()
-	want := []string{MCPTokenSecretName}
+	want := []string{MCPTokenSecretName, CloudflareTokenSecretName}
 	if len(got) != len(want) {
 		t.Fatalf("entries=%v want=%v", got, want)
 	}

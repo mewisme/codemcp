@@ -273,6 +273,21 @@ describe("Go-owned integrations", () => {
       }
     )
     expect(validateIntegrationDetail("cf-tunnel", cfStatus).available).toBe(true)
+    expect(validateIntegrationDetail("cf-tunnel", {
+      ...cfStatus,
+      cloudflare_quick_url: "https://quick.example.com/mcp",
+      cloudflare_managed_id: "tunnel-123",
+      cloudflare_managed_host: "managed.example.com",
+    }).cloudflare).toEqual({
+      quickURL: "https://quick.example.com/mcp",
+      managedID: "tunnel-123",
+      managedHost: "managed.example.com",
+    })
+    expect(validateIntegrationDetail("cf-tunnel", {
+      ...cfStatus,
+      cloudflare_quick_url: "http://unsafe.example.com",
+      cloudflare_managed_host: "bad.example.com/path",
+    }).cloudflare).toMatchObject({ quickURL: "", managedHost: "" })
     expect(() =>
       validateIntegrationDetail("typesafe", { enabled: true })
     ).toThrow(/TypeSafe/)

@@ -31,6 +31,11 @@ agent send | operation:managed-agent.send
 agent spawn | operation:managed-agent.spawn
 agent wait | operation:managed-agent.wait
 agent | namespace
+auth cloudflare create | operation:config.set:accepted-path
+auth cloudflare disable | operation:config.set:accepted-path
+auth cloudflare enable | operation:config.set:accepted-path
+auth cloudflare status | operation:auth.status:accepted-path
+auth cloudflare | namespace
 auth mcp create | operation:auth.mcp.rotate
 auth mcp disable | operation:auth.mcp.disable
 auth mcp enable | operation:auth.mcp.enable
@@ -38,6 +43,7 @@ auth mcp legacy bearer disable | operation:config.set:accepted-path
 auth mcp legacy bearer enable | operation:config.set:accepted-path
 auth mcp legacy bearer | namespace
 auth mcp legacy | namespace
+auth mcp status | operation:auth.status:accepted-path
 auth mcp | namespace
 auth status | operation:auth.status
 auth | namespace
@@ -175,6 +181,7 @@ logs | operation:logs.read
 mcp http | operation:mcp.http
 mcp stdio | operation:mcp.stdio
 mcp | namespace
+network endpoints | operation:status.overview:accepted-path
 network interfaces | operation:network.interfaces.list
 network | namespace
 notification approval disable | operation:config.set:accepted-path

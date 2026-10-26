@@ -16,7 +16,7 @@ type authSecretSnapshot struct {
 }
 
 func replaceAuthSecrets(root string, values map[string]string) (func() error, error) {
-	order := []string{"mcp", "admin"}
+	order := []string{"mcp", "cloudflare", "admin"}
 	snapshots := make([]authSecretSnapshot, 0, len(values))
 	for _, kind := range order {
 		if _, ok := values[kind]; !ok {
@@ -73,15 +73,19 @@ func rollbackAuthSecretSnapshot(root string, previous authSecretSnapshot, curren
 }
 
 func validateStoredMCPToken(root, expectedHash string) error {
+	return validateStoredAuthToken(root, "mcp", expectedHash)
+}
+
+func validateStoredAuthToken(root, kind, expectedHash string) error {
 	if expectedHash == "" {
-		return errors.New("MCP credential hash is not configured; explicit recovery required")
+		return fmt.Errorf("%s credential hash is not configured; explicit recovery required", kind)
 	}
-	token, err := auth.LoadToken(root, "mcp")
+	token, err := auth.LoadToken(root, kind)
 	if err != nil && !errors.Is(err, secretstore.ErrNotFound) {
 		return err
 	}
 	if err != nil || !auth.VerifyToken(token, expectedHash) {
-		return errors.New("configured MCP credential is missing or inconsistent; explicit recovery required")
+		return fmt.Errorf("configured %s credential is missing or inconsistent; explicit recovery required", kind)
 	}
 	return nil
 }

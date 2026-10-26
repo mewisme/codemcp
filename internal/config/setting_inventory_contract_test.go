@@ -8,7 +8,7 @@ import (
 
 func TestUniversalSettingInventoryCoversPersistedConfigSchema(t *testing.T) {
 	want := []string{
-		"integrations.cloudflare.quick.enabled", "integrations.cloudflare.managed.enabled", "integrations.cloudflare.managed.token_env",
+		"integrations.cloudflare.quick.enabled", "integrations.cloudflare.managed.enabled", "integrations.cloudflare.managed.token_env", "integrations.cloudflare.auth.enabled", "integrations.cloudflare.auth.legacy_bearer", "integrations.cloudflare.auth.token_hash",
 		"agent.default_backend", "agent.max_parallel",
 		"attribution.commit", "attribution.pull_request",
 		"http.mcp.auth.enabled", "http.mcp.auth.legacy_bearer", "http.mcp.auth.token_hash",
@@ -120,7 +120,7 @@ func TestTunnelAdminSettingRolesSeparateConfiguredInputsFromDerivedState(t *test
 			t.Fatalf("derived state %q has invalid metadata: %#v ok=%t", key, spec, ok)
 		}
 	}
-	for _, key := range []string{"http.mcp.auth.token"} {
+	for _, key := range []string{"http.mcp.auth.token", "integrations.cloudflare.auth.token"} {
 		spec, ok := SettingByKey(key)
 		if !ok || spec.ValueRole != SettingValueGenerated {
 			t.Fatalf("generated setting %q has invalid metadata: %#v ok=%t", key, spec, ok)
@@ -150,12 +150,13 @@ func TestUniversalSettingManagedCredentialVocabulary(t *testing.T) {
 		clearable    bool
 		verifiable   bool
 	}{
-		"telegram.token":                {state: "telegram.token_configured", presentation: SettingPresentationMaskedPreview, writable: true, clearable: true},
-		"http.mcp.auth.token":           {state: "http.mcp.auth.token_configured", presentation: SettingPresentationMaskedPreview, rotatable: true},
-		"integrations.typesafe.api_key": {state: "integrations.typesafe.api_key_configured", presentation: SettingPresentationMaskedPreview, writable: true, clearable: true},
-		"tunnel.api_key":                {state: "tunnel.api_key_configured", presentation: SettingPresentationMaskedPreview, writable: true, clearable: true},
-		"tunnel.admin.key":              {state: "tunnel.admin.key_configured", presentation: SettingPresentationMaskedPreview, writable: true, clearable: true, verifiable: true},
-		"llm.api_key":                   {state: "llm.api_key_configured", presentation: SettingPresentationMaskedPreview, writable: true, clearable: true},
+		"telegram.token":                     {state: "telegram.token_configured", presentation: SettingPresentationMaskedPreview, writable: true, clearable: true},
+		"http.mcp.auth.token":                {state: "http.mcp.auth.token_configured", presentation: SettingPresentationMaskedPreview, rotatable: true},
+		"integrations.cloudflare.auth.token": {state: "integrations.cloudflare.auth.token_configured", presentation: SettingPresentationMaskedPreview, rotatable: true},
+		"integrations.typesafe.api_key":      {state: "integrations.typesafe.api_key_configured", presentation: SettingPresentationMaskedPreview, writable: true, clearable: true},
+		"tunnel.api_key":                     {state: "tunnel.api_key_configured", presentation: SettingPresentationMaskedPreview, writable: true, clearable: true},
+		"tunnel.admin.key":                   {state: "tunnel.admin.key_configured", presentation: SettingPresentationMaskedPreview, writable: true, clearable: true, verifiable: true},
+		"llm.api_key":                        {state: "llm.api_key_configured", presentation: SettingPresentationMaskedPreview, writable: true, clearable: true},
 	}
 	for key, expected := range want {
 		spec, ok := SettingByKey(key)
@@ -166,7 +167,7 @@ func TestUniversalSettingManagedCredentialVocabulary(t *testing.T) {
 			t.Fatalf("managed credential metadata mismatch for %q: %#v", key, spec)
 		}
 	}
-	for _, hash := range []string{"http.mcp.auth.token_hash"} {
+	for _, hash := range []string{"http.mcp.auth.token_hash", "integrations.cloudflare.auth.token_hash"} {
 		spec, ok := SettingByKey(hash)
 		if !ok || !spec.InternalOnly || spec.Secret {
 			t.Fatalf("storage hash %q became a user-managed secret: %#v ok=%t", hash, spec, ok)

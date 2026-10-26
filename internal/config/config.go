@@ -183,6 +183,13 @@ type HTTPConfig struct {
 type CloudflareConfig struct {
 	Quick   CloudflareQuickConfig   `json:"quick"`
 	Managed CloudflareManagedConfig `json:"managed"`
+	Auth    CloudflareAuthConfig    `json:"auth"`
+}
+
+type CloudflareAuthConfig struct {
+	Enabled      bool   `json:"enabled"`
+	TokenHash    string `json:"token_hash,omitempty"`
+	LegacyBearer bool   `json:"legacy_bearer"`
 }
 
 type CloudflareQuickConfig struct {
@@ -272,7 +279,7 @@ func defaultIntegrations() IntegrationsConfig {
 		Ponytail: base.Ponytail, Caveman: base.Caveman, Fanout: base.Fanout,
 		RTK: base.RTK, CodeGraph: base.CodeGraph, TypeSafe: base.TypeSafe,
 		Browser: base.Browser, ChatGPTWeb: base.ChatGPTWeb,
-		Cloudflare: CloudflareConfig{Managed: CloudflareManagedConfig{TokenEnv: "CF_TUNNEL_TOKEN"}},
+		Cloudflare: CloudflareConfig{Managed: CloudflareManagedConfig{TokenEnv: "CF_TUNNEL_TOKEN"}, Auth: CloudflareAuthConfig{Enabled: true, LegacyBearer: true}},
 	}
 }
 
@@ -416,6 +423,18 @@ func LoadRuntime() (Config, error) {
 	return loadRuntimeAt(source.Path, configformat.StructuredPathFrom(source.Path, "tunnel"))
 }
 
+func LoadForCloudflareAuthRecovery() (Config, error) {
+	source, err := Source()
+	if err != nil {
+		return Config{}, err
+	}
+	return loadAtWithCloudflareAuthRecovery(source.Path, configformat.StructuredPathFrom(source.Path, "tunnel"))
+}
+
+func loadAtWithCloudflareAuthRecovery(configPath, secretPath string) (Config, error) {
+	return loadAtWithRecoveryPolicy(configPath, secretPath, tunnelSecretLoadPolicy{}, true)
+}
+
 func LoadForTunnelRuntimeKeyReplacement() (Config, error) {
 	return loadForTunnelSecretReplacement(tunnelSecretLoadPolicy{allowMissingRuntime: true})
 }
@@ -445,6 +464,10 @@ func loadRuntimeAt(configPath, secretPath string) (Config, error) {
 }
 
 func loadAtWithTunnelSecretPolicy(configPath, secretPath string, policy tunnelSecretLoadPolicy) (Config, error) {
+	return loadAtWithRecoveryPolicy(configPath, secretPath, policy, false)
+}
+
+func loadAtWithRecoveryPolicy(configPath, secretPath string, policy tunnelSecretLoadPolicy, recoverCloudflareAuth bool) (Config, error) {
 	cfg := Default()
 	if err := rejectOrphanedConfigSave(configPath, secretPath); err != nil {
 		return cfg, err
@@ -487,6 +510,10 @@ func loadAtWithTunnelSecretPolicy(configPath, secretPath string, policy tunnelSe
 	if err != nil {
 		return cfg, err
 	}
+	legacyCloudflareAuth, err := migrateLegacyCloudflareAuth(data, configPath, &cfg, recoverCloudflareAuth)
+	if err != nil {
+		return cfg, err
+	}
 	cfg.HTTP.Exposure = NormalizeExposure(cfg.HTTP.Exposure)
 	legacyRuntime, legacyAdmin := cfg.Tunnel.APIKey, cfg.Tunnel.Admin.Key
 	legacyRuntimeMarker := legacyRuntime == secretFileMarker
@@ -501,7 +528,7 @@ func loadAtWithTunnelSecretPolicy(configPath, secretPath string, policy tunnelSe
 	if err != nil {
 		return cfg, err
 	}
-	if retiredAdmin || legacyNotifications || legacyHTTP || legacyExplain || legacyCloudflare || migrateSecrets || legacyRuntime != "" || legacyAdmin != "" {
+	if (retiredAdmin || legacyNotifications || legacyHTTP || legacyExplain || legacyCloudflare || legacyCloudflareAuth || migrateSecrets || legacyRuntime != "" || legacyAdmin != "") && !recoverCloudflareAuth {
 		if err := saveAt(configPath, secretPath, cfg); err != nil {
 			return cfg, fmt.Errorf("migrate configuration: %w", err)
 		}
@@ -1166,10 +1193,17 @@ func mergeConfigData(path string, persisted, runtime Config) ([]byte, error) {
 	if existingRoot, ok := base.(map[string]any); ok {
 		if readErr == nil {
 			previous := Default()
+			if err := json.Unmarshal(existingData, &previous); err != nil {
+				return nil, err
+			}
+			if _, err := migrateLegacyHTTPConfig(existingData, &previous); err != nil {
+				return nil, err
+			}
 			if _, err := migrateLegacyCloudflareConfig(existingData, &previous); err != nil {
 				return nil, err
 			}
 			if _, legacyCloudflare := existingRoot["cloudflare"]; legacyCloudflare {
+				previous.Integrations.Cloudflare.Auth = runtime.Integrations.Cloudflare.Auth
 				if previous.Integrations.Cloudflare != runtime.Integrations.Cloudflare {
 					return nil, errors.New("legacy cloudflare configuration differs from requested values; load and migrate before saving")
 				}

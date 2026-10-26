@@ -310,6 +310,8 @@ func (s *SettingService) rotate(ctx context.Context, key string, recoverCredenti
 	switch spec.Key {
 	case "http.mcp.auth.token":
 		kind = "mcp"
+	case "integrations.cloudflare.auth.token":
+		kind = "cloudflare"
 	default:
 		return SettingResult{}, fmt.Errorf("setting %q is not rotatable", key)
 	}
@@ -399,6 +401,9 @@ func (s *SettingService) presentSecret(ctx context.Context, spec config.FieldSpe
 	case "http.mcp.auth.token":
 		value, err := authSecretPreview(config.RootPath(), "mcp", true)
 		return SettingResult{Value: value, Configured: boolPointer(true)}, err
+	case "integrations.cloudflare.auth.token":
+		value, err := authSecretPreview(config.RootPath(), "cloudflare", true)
+		return SettingResult{Value: value, Configured: boolPointer(true)}, err
 	case "telegram.token":
 		raw, err := readTelegramToken()
 		if err != nil {
@@ -473,6 +478,9 @@ func readConfiguredSetting(ctx context.Context, key string) (bool, bool, error) 
 	case "http.mcp.auth.token_configured":
 		status, err := GetAuthStatusContext(ctx)
 		return status.MCPConfigured, true, err
+	case "integrations.cloudflare.auth.token_configured":
+		status, err := GetAuthStatusContext(ctx)
+		return status.CloudflareConfigured, true, err
 	case "tunnel.api_key_configured":
 		dashboard, err := TunnelStatus()
 		if err != nil {

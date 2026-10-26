@@ -9,9 +9,10 @@ import (
 )
 
 var (
-	MCPTokenSecretName    = secretstore.AccountName(secretstore.DomainAuth, "mcp-token")
-	AdminTokenSecretName  = secretstore.AccountName(secretstore.DomainAuth, "admin-token")
-	ErrStaleTokenMutation = errors.New("authentication token changed since it was read")
+	MCPTokenSecretName        = secretstore.AccountName(secretstore.DomainAuth, "mcp-token")
+	CloudflareTokenSecretName = secretstore.AccountName(secretstore.DomainAuth, "cloudflare-mcp-token")
+	AdminTokenSecretName      = secretstore.AccountName(secretstore.DomainAuth, "admin-token")
+	ErrStaleTokenMutation     = errors.New("authentication token changed since it was read")
 )
 
 type TokenMutation struct {
@@ -21,7 +22,7 @@ type TokenMutation struct {
 }
 
 func SecretEntries() []string {
-	return []string{MCPTokenSecretName}
+	return []string{MCPTokenSecretName, CloudflareTokenSecretName}
 }
 
 func LoadToken(root, kind string) (string, error) {
@@ -76,6 +77,8 @@ func tokenSecretName(kind string) (string, error) {
 	switch strings.ToLower(strings.TrimSpace(kind)) {
 	case "mcp":
 		return MCPTokenSecretName, nil
+	case "cloudflare":
+		return CloudflareTokenSecretName, nil
 	default:
 		return "", fmt.Errorf("unsupported auth kind: %s", kind)
 	}

@@ -101,9 +101,14 @@ var commandPresentationTitleOverrides = map[string]string{
 	"config migrate":         "Migrate credentials",
 	"config migrate secrets": "Migrate secret files",
 
-	"auth mcp create":  "Authentication",
-	"auth mcp enable":  "Authentication",
-	"auth mcp disable": "Authentication",
+	"auth mcp create":         "Authentication",
+	"auth mcp enable":         "Authentication",
+	"auth mcp disable":        "Authentication",
+	"auth mcp status":         "Loopback authentication",
+	"auth cloudflare create":  "Cloudflare authentication",
+	"auth cloudflare enable":  "Cloudflare authentication",
+	"auth cloudflare disable": "Cloudflare authentication",
+	"auth cloudflare status":  "Cloudflare authentication",
 
 	"request grant revoke":     "Runtime session grant",
 	"request approve":          "Control approval request",

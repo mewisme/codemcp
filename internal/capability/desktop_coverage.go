@@ -943,7 +943,7 @@ func DesktopCoverageSnapshot() (DesktopCoverageReport, error) {
 				case IntegrationRTKEnable:
 					row.TypedInput = "integration.rtk.enable {}, confirmed=true from explicit management action"
 					row.TypedOutput = "Go RTKStatus with persisted enabled flag, separate from executable availability"
-					row.TestEvidence = append(row.TestEvidence, "desktop/src/operator/integrations/model.test.ts#invokes RTK enable/install and CF removal through exact authorized capabilities")
+					row.TestEvidence = append(row.TestEvidence, "desktop/src/operator/integrations/model.test.ts#invokes RTK enable/install and only CF probe through exact authorized capabilities")
 				case IntegrationRTKDisable:
 					row.TypedInput = "integration.rtk.disable {}, confirmed=true from explicit management action"
 					row.TypedOutput = "Go RTKStatus with disabled configuration and no fabricated readiness"
@@ -959,7 +959,7 @@ func DesktopCoverageSnapshot() (DesktopCoverageReport, error) {
 					row.TestEvidence = append(row.TestEvidence, "desktop/src/operator/integrations/model.test.ts#keeps diagnostics local until the user explicitly requests a provider probe")
 				case IntegrationCFStatus:
 					row.TypedInput = "integration.cf.status {} read only"
-					row.TypedOutput = "Go CFStatus with source,verified,managed_installed,managed_supported; missing executable stays unavailable"
+					row.TypedOutput = "Go CFStatus with verified linked Go module and optional live Quick URL or managed connector identity; no executable lifecycle"
 				}
 				row.TestEvidence = append(row.TestEvidence, "desktop/src/operator/integrations/model.test.ts#projects bounded scalar fields, no paths or credentials", "desktop/src/operator/integrations/model.test.ts#does not convert enabled/configured into ready when canonical Go observation is unknown")
 				row.Reason = "Dedicated typed Integrations UI and authenticated offline Go owner transport prove truthful source-scoped status/configuration; probes and installers remain unverified."

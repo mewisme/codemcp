@@ -87,12 +87,18 @@ func TestRecoverAuthTokenRepairsInconsistentCredential(t *testing.T) {
 			cfg.HTTP.MCP.Port = 41023
 			cfg.Integrations.Cloudflare.Quick.Enabled = true
 			cfg.HTTP.MCP.Auth.TokenHash = auth.HashToken("original")
+			cfg.Integrations.Cloudflare.Auth.TokenHash = auth.HashToken("cloudflare-original")
 			if fixture == "orphaned" {
 				cfg.Integrations.Cloudflare.Quick.Enabled = false
 				cfg.HTTP.MCP.Auth.TokenHash = ""
 			}
 			if err := config.Save(cfg); err != nil {
 				t.Fatal(err)
+			}
+			if cfg.Integrations.Cloudflare.Quick.Enabled {
+				if err := auth.StoreToken(root, "cloudflare", "cloudflare-original"); err != nil {
+					t.Fatal(err)
+				}
 			}
 			if fixture != "missing" {
 				old := "wrong"
@@ -196,12 +202,13 @@ func TestRecoverAuthTokenFailedPersistencePreservesPriorState(t *testing.T) {
 	}
 }
 
-func TestDisableAuthRequiresDisablingCloudflareIngressFirst(t *testing.T) {
+func TestCloudflareIngressAuthenticationIsIndependentOfLoopback(t *testing.T) {
 	for _, mode := range []string{"quick", "managed"} {
 		t.Run(mode, func(t *testing.T) {
 			root := isolatedAuthRoot(t)
 			cfg := config.Default()
 			cfg.HTTP.MCP.Auth.TokenHash = auth.HashToken("existing")
+			cfg.Integrations.Cloudflare.Auth.TokenHash = auth.HashToken("cf-existing")
 			if mode == "quick" {
 				cfg.Integrations.Cloudflare.Quick.Enabled = true
 			} else {
@@ -210,20 +217,26 @@ func TestDisableAuthRequiresDisablingCloudflareIngressFirst(t *testing.T) {
 			if err := config.Save(cfg); err != nil {
 				t.Fatal(err)
 			}
-			if _, err := SetAuthEnabled(t.Context(), "mcp", false); err == nil || !strings.Contains(err.Error(), "integrations.cloudflare") {
-				t.Fatalf("Cloudflare should block disabling MCP auth: %v", err)
-			}
-			cfg.Integrations.Cloudflare.Quick.Enabled = false
-			cfg.Integrations.Cloudflare.Managed.Enabled = false
-			if err := config.Save(cfg); err != nil {
+			if err := auth.StoreToken(root, "cloudflare", "cf-existing"); err != nil {
 				t.Fatal(err)
 			}
-			if status, err := SetAuthEnabled(t.Context(), "mcp", false); err != nil || status.MCPEnabled {
-				t.Fatalf("auth remained blocked after disabling Cloudflare: %v", err)
+			if status, err := SetAuthEnabled(t.Context(), "mcp", false); err != nil || status.MCPEnabled || !status.CloudflareEnabled {
+				t.Fatalf("loopback auth was not independent: status=%#v err=%v", status, err)
+			}
+			if _, err := SetAuthEnabled(t.Context(), "cloudflare", false); err == nil || !strings.Contains(err.Error(), "integrations.cloudflare.auth.enabled") {
+				t.Fatalf("public Cloudflare ingress accepted disabled auth: %v", err)
+			}
+			persisted, err := config.Load()
+			if err != nil || !persisted.Integrations.Cloudflare.Auth.Enabled || persisted.HTTP.MCP.Auth.Enabled {
+				t.Fatalf("unexpected independent persisted auth state: %#v %v", persisted.Integrations.Cloudflare.Auth, err)
 			}
 			stored, err := auth.LoadToken(root, "mcp")
 			if !errors.Is(err, secretstore.ErrNotFound) || stored != "" {
 				t.Fatalf("disable unexpectedly modified secret: %v", err)
+			}
+			cfStored, err := auth.LoadToken(root, "cloudflare")
+			if err != nil || cfStored != "cf-existing" {
+				t.Fatalf("loopback disable unexpectedly touched Cloudflare credential: %v", err)
 			}
 		})
 	}

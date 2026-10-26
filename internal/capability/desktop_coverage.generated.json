@@ -1139,7 +1139,11 @@
         "open_world": false
       },
       "cli_binding": {
-        "canonical_path": "auth status"
+        "canonical_path": "auth status",
+        "aliases": [
+          "auth mcp status",
+          "auth cloudflare status"
+        ]
       },
       "mcp_tools": [],
       "desktop_contract": {
@@ -1839,6 +1843,9 @@
           "config unset",
           "config rotate",
           "config reveal",
+          "auth cloudflare create",
+          "auth cloudflare enable",
+          "auth cloudflare disable",
           "agent config backend",
           "agent config parallel",
           "http mcp enable",
@@ -3982,7 +3989,7 @@
       "resource_scope": "Authenticated Go target/run/generation and dedicated managed integration owner",
       "availability": "Go-owned offline/disabled/unconfigured states are distinct from verified installed or ready; unavailable executable/provider is not presumed available",
       "typed_input": "integration.cf.status {} read only",
-      "typed_output": "Go CFStatus with source,verified,managed_installed,managed_supported; missing executable stays unavailable",
+      "typed_output": "Go CFStatus with verified linked Go module and optional live Quick URL or managed connector identity; no executable lifecycle",
       "preconditions": "Connected bound Desktop Go operator session; only explicit user action may mutate managed integration config or request TypeSafe diagnostics",
       "progress": "Bound canonical Go status, configuration receipt or local diagnostic result; no implicit network probe, install or process spawn",
       "test_evidence": [
@@ -4709,7 +4716,7 @@
         "desktop/src/operator/integrations/model.test.ts#refuses unbound or stale operator sessions and preserves full binding",
         "desktop/src/operator/integrations/index.test.tsx#fails closed offline and never launches probes/installations",
         "internal/runtime/desktoptransport/integrations_contract_test.go#TestDesktopIntegrationsAuthenticatedOfflineGoOwner",
-        "desktop/src/operator/integrations/model.test.ts#invokes RTK enable/install and CF removal through exact authorized capabilities",
+        "desktop/src/operator/integrations/model.test.ts#invokes RTK enable/install and only CF probe through exact authorized capabilities",
         "desktop/src/operator/integrations/model.test.ts#projects bounded scalar fields, no paths or credentials",
         "desktop/src/operator/integrations/model.test.ts#does not convert enabled/configured into ready when canonical Go observation is unknown"
       ],
@@ -9091,7 +9098,10 @@
         "open_world": false
       },
       "cli_binding": {
-        "canonical_path": "status"
+        "canonical_path": "status",
+        "aliases": [
+          "network endpoints"
+        ]
       },
       "mcp_tools": [],
       "desktop_contract": {

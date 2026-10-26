@@ -58,7 +58,7 @@ Changing a credential that affects a running runtime is reconciled through its a
 
 ## Cloudflare ingress
 
-Cloudflare ingress configuration lives under `integrations.cloudflare`, not at the configuration root. `integrations.cloudflare.quick.enabled` controls authenticated in-memory Quick Tunnel MCP ingress. `integrations.cloudflare.managed.enabled` controls the independent Dashboard-managed connector; `integrations.cloudflare.managed.token_env` names the environment variable containing the connector token (default `CF_TUNNEL_TOKEN`), not the secret itself. Both modes may be enabled together. Consult [Cloudflare integration](integrations.md#cloudflare-tunnel-embedded-go-module) for origin requirements and security constraints. Neither mode installs or manages a standalone tunnel binary.
+Cloudflare ingress configuration lives under `integrations.cloudflare`, not at the configuration root. `cm auth cloudflare create [--recover]`, `enable`, `disable`, and `status` manage its own MCP credential independently of the loopback-only `cm auth mcp` commands; `cm auth status` reports both without revealing token values. `integrations.cloudflare.quick.enabled` controls authenticated in-memory Quick Tunnel MCP ingress. `integrations.cloudflare.managed.enabled` controls the independent Dashboard-managed connector; `integrations.cloudflare.managed.token_env` names the environment variable containing the connector token (default `CF_TUNNEL_TOKEN`), not the secret itself. Both modes may be enabled together. Consult [Cloudflare integration](integrations.md#cloudflare-tunnel-embedded-go-module) for origin requirements and security constraints. Neither mode installs or manages a standalone tunnel binary.
 
 ## Authentication and exposure
 

@@ -16,7 +16,7 @@ import (
 
 func TestAuthCommandUsesNestedHierarchy(t *testing.T) {
 	cmd := authCommand()
-	for _, path := range [][]string{{"mcp", "create"}, {"mcp", "enable"}, {"mcp", "disable"}} {
+	for _, path := range [][]string{{"mcp", "create"}, {"mcp", "enable"}, {"mcp", "disable"}, {"mcp", "status"}, {"cloudflare", "create"}, {"cloudflare", "enable"}, {"cloudflare", "disable"}, {"cloudflare", "status"}} {
 		resolved, _, err := cmd.Find(path)
 		if err != nil || resolved.Name() != path[len(path)-1] {
 			t.Fatalf("auth path %v resolved to %v: %v", path, resolved, err)
@@ -42,6 +42,7 @@ func TestAuthCreateRecoverFlagRepairsMissingCredentialWithoutDisablingCloudflare
 	cfg := config.Default()
 	cfg.HTTP.MCP.Auth.TokenHash = auth.HashToken("lost-credential")
 	cfg.Integrations.Cloudflare.Quick.Enabled = true
+	cfg.Integrations.Cloudflare.Auth.TokenHash = auth.HashToken("independent-cf-token")
 	if err := config.SaveAt(root, cfg); err != nil {
 		t.Fatal(err)
 	}

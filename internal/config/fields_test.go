@@ -64,6 +64,7 @@ func TestFieldSetValueValidationIsTransactional(t *testing.T) {
 	cfg := Default()
 	cfg.Tunnel.Enabled = false
 	cfg.HTTP.MCP.Auth.TokenHash = "mcp"
+	cfg.Integrations.Cloudflare.Auth.TokenHash = "cloudflare"
 	original := cfg.HTTP.MCP.Port
 	if err := SetValueValidated(&cfg, "http.mcp.port", "70000"); err == nil || !strings.Contains(err.Error(), "between 1 and 65535") {
 		t.Fatalf("err=%v", err)

@@ -67,6 +67,20 @@ func TestCFTunnelEnsureReadOnly(t *testing.T) {
 		})
 	}
 }
+
+func TestCFTunnelEndpointValidation(t *testing.T) {
+	for _, raw := range []string{"http://example.com/mcp", "https://user:pass@example.com", "https://example.com?token=secret", "https://example.com:8443"} {
+		if got := cfHTTPSURL(raw); got != "" {
+			t.Fatalf("unsafe URL accepted: %q", got)
+		}
+	}
+	if got := cfHTTPSURL("https://example.com/mcp"); got != "https://example.com/mcp" {
+		t.Fatalf("valid URL rejected: %q", got)
+	}
+	if got := cfHTTPSHost("example.com/path"); got != "" {
+		t.Fatalf("invalid host accepted: %q", got)
+	}
+}
 func TestCFTunnelEnsureDisabled(t *testing.T) {
 	cfg := config.Default()
 	cfg.Telegram.Enabled = false

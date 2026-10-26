@@ -60,6 +60,9 @@ func TestInitializeAndAuthLifecycle(t *testing.T) {
 	if _, err := SetConfigField(t.Context(), "http.security.allow_unauthenticated_loopback", "true"); err != nil {
 		t.Fatal(err)
 	}
+	if _, err := SetConfigField(t.Context(), "http.mcp.enabled", "true"); err != nil {
+		t.Fatal(err)
+	}
 	status, err = SetAuthEnabled(t.Context(), "mcp", false)
 	if err != nil {
 		t.Fatal(err)

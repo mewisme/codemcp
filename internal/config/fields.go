@@ -104,9 +104,12 @@ const (
 )
 
 var fieldSpecs = []FieldSpec{
-	{Key: "integrations.cloudflare.quick.enabled", Label: "Cloudflare Quick MCP ingress", Section: FieldSectionIntegrations, Description: "publishes the authenticated MCP handler through an in-process Quick Tunnel", Details: "Disabled by default. Requires configured MCP authentication. No direct HTTP listener is needed.", Kind: FieldBool, Editable: true, Related: []string{"http.mcp.auth.enabled", "integrations.cloudflare.managed.enabled"}, ScopedExemption: "Cloudflare ingress is configured through the universal config set command"},
-	{Key: "integrations.cloudflare.managed.enabled", Label: "Cloudflare Dashboard-managed MCP ingress", Section: FieldSectionIntegrations, Description: "connects a Cloudflare Dashboard-managed tunnel", Details: "Uses the in-memory MCP handler with the token supplied by the configured environment variable; no HTTP loopback listener is required.", Kind: FieldBool, Editable: true, Related: []string{"integrations.cloudflare.managed.token_env", "http.mcp.auth.enabled"}, ScopedExemption: "Cloudflare ingress is configured through the universal config set command"},
+	{Key: "integrations.cloudflare.quick.enabled", Label: "Cloudflare Quick MCP ingress", Section: FieldSectionIntegrations, Description: "publishes the authenticated MCP handler through an in-process Quick Tunnel", Details: "Disabled by default. Requires a configured Cloudflare MCP bearer credential, independently of loopback HTTP authentication.", Kind: FieldBool, Editable: true, Related: []string{"integrations.cloudflare.auth.enabled", "integrations.cloudflare.managed.enabled"}, ScopedExemption: "Cloudflare ingress is configured through the universal config set command"},
+	{Key: "integrations.cloudflare.managed.enabled", Label: "Cloudflare Dashboard-managed MCP ingress", Section: FieldSectionIntegrations, Description: "connects a Cloudflare Dashboard-managed tunnel", Details: "The connector token is read from the named environment variable; Cloudflare MCP bearer authentication is configured separately under integrations.cloudflare.auth.", Kind: FieldBool, Editable: true, Related: []string{"integrations.cloudflare.managed.token_env", "integrations.cloudflare.auth.enabled"}, ScopedExemption: "Cloudflare ingress is configured through the universal config set command"},
 	{Key: "integrations.cloudflare.managed.token_env", Label: "Cloudflare managed token environment variable", Section: FieldSectionIntegrations, Description: "names the process environment variable containing the managed tunnel connector token", Details: "Only the environment variable name is stored in config.json; never enter a token here.", Kind: FieldString, Editable: true, Related: []string{"integrations.cloudflare.managed.enabled"}, ScopedExemption: "Cloudflare ingress is configured through the universal config set command"},
+	{Key: "integrations.cloudflare.auth.enabled", Label: "Cloudflare MCP authentication", Section: FieldSectionAccess, Description: "controls independent Cloudflare ingress MCP bearer authentication", Details: "Public Quick and managed Cloudflare ingress require this to stay enabled with a configured Cloudflare credential. It never changes loopback HTTP auth.", Kind: FieldBool, Editable: true, Related: []string{"integrations.cloudflare.auth.token_hash", "integrations.cloudflare.quick.enabled", "integrations.cloudflare.managed.enabled"}},
+	{Key: "integrations.cloudflare.auth.legacy_bearer", Label: "Cloudflare legacy MCP bearer", Section: FieldSectionAccess, Description: "allows Cloudflare's dedicated static bearer token", Details: "Cloudflare's bearer credential is independent of HTTP loopback MCP and of the Dashboard connector environment token.", Kind: FieldBool, Editable: true, Related: []string{"integrations.cloudflare.auth.enabled", "integrations.cloudflare.auth.token_hash"}},
+	{Key: "integrations.cloudflare.auth.token_hash", Label: "Cloudflare MCP credential", Section: FieldSectionAccess, Description: "stores Cloudflare ingress MCP credential hash", Details: "The raw Cloudflare MCP token is managed separately and never shown in config views.", Kind: FieldReadOnly, Sensitive: true, Guidance: "Rotate or recover the dedicated Cloudflare MCP bearer token.", Related: []string{"integrations.cloudflare.auth.enabled"}},
 	{Key: "agent.default_backend", Label: "Default agent backend", Section: FieldSectionRuntime, Description: "sets the backend used when managed agent spawn omits an explicit backend", Details: "Defaults to chatgpt-web. Backend selection remains readiness-gated; CodeMCP never silently falls back when the selected backend is unavailable.", Kind: FieldString, Editable: true, Related: []string{"agent.max_parallel", "integrations.chatgpt_web.enabled"}},
 	{Key: "agent.max_parallel", Label: "Maximum parallel agents", Section: FieldSectionRuntime, Description: "sets the global concurrent managed-agent limit", Details: "This limit applies to all managed-agent backends.", Kind: FieldInt, Editable: true, Input: boundedIntInput(1, 128), Related: []string{"agent.default_backend"}},
 	{Key: "http.mcp.enabled", Label: "MCP HTTP server", Section: FieldSectionRuntime, Description: "controls whether the MCP HTTP transport is enabled", Details: "Disabled by default. Local IPC and stdio remain available, and Cloudflare Quick ingress can reuse the authenticated in-memory MCP handler without opening this listener.", Kind: FieldBool, Editable: true, Related: []string{"http.mcp.port", "http.exposure.mode", "http.mcp.auth.enabled", "tunnel.enabled"}},
@@ -331,6 +334,18 @@ func SetValue(cfg *Config, key, raw string) error {
 		cfg.Integrations.Cloudflare.Managed.Enabled = value
 	case "integrations.cloudflare.managed.token_env":
 		cfg.Integrations.Cloudflare.Managed.TokenEnv = strings.TrimSpace(raw)
+	case "integrations.cloudflare.auth.enabled":
+		value, err := parseBoolField(raw, key)
+		if err != nil {
+			return err
+		}
+		cfg.Integrations.Cloudflare.Auth.Enabled = value
+	case "integrations.cloudflare.auth.legacy_bearer":
+		value, err := parseBoolField(raw, key)
+		if err != nil {
+			return err
+		}
+		cfg.Integrations.Cloudflare.Auth.LegacyBearer = value
 	case "http.exposure":
 		value, err := ParseExposure(raw)
 		if err != nil {
@@ -778,6 +793,12 @@ func RawValue(cfg Config, key string) (string, error) {
 		return strconv.FormatBool(cfg.Integrations.Cloudflare.Managed.Enabled), nil
 	case "integrations.cloudflare.managed.token_env":
 		return cfg.Integrations.Cloudflare.Managed.TokenEnv, nil
+	case "integrations.cloudflare.auth.enabled":
+		return strconv.FormatBool(cfg.Integrations.Cloudflare.Auth.Enabled), nil
+	case "integrations.cloudflare.auth.legacy_bearer":
+		return strconv.FormatBool(cfg.Integrations.Cloudflare.Auth.LegacyBearer), nil
+	case "integrations.cloudflare.auth.token_hash":
+		return cfg.Integrations.Cloudflare.Auth.TokenHash, nil
 	case "http.exposure":
 		exposure := NormalizeExposure(cfg.HTTP.Exposure)
 		if exposure.Mode == ExposureInterfaces {

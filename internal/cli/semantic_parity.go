@@ -38,6 +38,63 @@ func healthCommand() *cobra.Command {
 
 func networkCommand() *cobra.Command {
 	cmd := &cobra.Command{Use: "network", Short: "Inspect host network state"}
+	var endpointsJSON bool
+	endpoints := &cobra.Command{Use: "endpoints", Short: "Show configured loopback and live Cloudflare MCP endpoints", Args: cobra.NoArgs, RunE: func(cmd *cobra.Command, _ []string) error {
+		cfg, err := config.Load()
+		if err != nil {
+			return err
+		}
+		status, statusErr := runtimecontrol.RequestStatusAt(cmd.Context(), config.RootPath())
+		live := statusErr == nil && status.Lifecycle == "ready"
+		values := struct {
+			LoopbackEnabled bool   `json:"loopback_enabled"`
+			LoopbackURL     string `json:"loopback_url,omitempty"`
+			QuickEnabled    bool   `json:"cloudflare_quick_enabled"`
+			QuickURL        string `json:"cloudflare_quick_url,omitempty"`
+			ManagedEnabled  bool   `json:"cloudflare_managed_enabled"`
+			ManagedURL      string `json:"cloudflare_managed_url,omitempty"`
+			ManagedID       string `json:"cloudflare_managed_id,omitempty"`
+		}{LoopbackEnabled: cfg.HTTP.MCP.Enabled, QuickEnabled: cfg.Integrations.Cloudflare.Quick.Enabled, ManagedEnabled: cfg.Integrations.Cloudflare.Managed.Enabled}
+		if cfg.HTTP.MCP.Enabled {
+			port := cfg.HTTP.MCP.Port
+			if live && status.ServerPort > 0 {
+				port = status.ServerPort
+			}
+			values.LoopbackURL = endpointURL(mcpnetwork.LoopbackHost, port, "/mcp")
+		}
+		if live {
+			values.QuickURL = status.CloudflareQuickURL
+			values.ManagedURL = status.CloudflareManagedURL
+			values.ManagedID = status.CloudflareManagedID
+		}
+		if endpointsJSON {
+			return writeResultJSON(cmd, values)
+		}
+		p := commandPresenter(cmd)
+		p.Section("MCP endpoints")
+		fields := []presentation.Field{{Label: "loopback", Value: "disabled"}, {Label: "cloudflare quick", Value: "disabled"}, {Label: "cloudflare managed", Value: "disabled"}}
+		if values.LoopbackEnabled {
+			fields[0].Value = values.LoopbackURL
+		}
+		if values.QuickEnabled {
+			fields[1].Value = "not connected"
+			if values.QuickURL != "" {
+				fields[1].Value = values.QuickURL
+			}
+		}
+		if values.ManagedEnabled {
+			fields[2].Value = "not connected"
+			if values.ManagedURL != "" {
+				fields[2].Value = values.ManagedURL
+			} else if values.ManagedID != "" {
+				fields[2].Value = "connector " + values.ManagedID
+			}
+		}
+		p.NestedFields(fields...)
+		return nil
+	}}
+	addJSONResultFlag(endpoints, &endpointsJSON)
+	cmd.AddCommand(endpoints)
 	var asJSON bool
 	interfaces := &cobra.Command{Use: "interfaces", Short: "List network interfaces available to CodeMCP", Args: cobra.NoArgs, RunE: func(cmd *cobra.Command, _ []string) error {
 		values, err := mcpnetwork.Discover()

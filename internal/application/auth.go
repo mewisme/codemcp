@@ -17,6 +17,9 @@ type AuthStatus struct {
 	MCPEnabled              bool `json:"mcp_enabled"`
 	MCPConfigured           bool `json:"mcp_configured"`
 	MCPLegacyBearer         bool `json:"mcp_legacy_bearer"`
+	CloudflareEnabled       bool `json:"cloudflare_enabled"`
+	CloudflareConfigured    bool `json:"cloudflare_configured"`
+	CloudflareLegacyBearer  bool `json:"cloudflare_legacy_bearer"`
 	UnauthenticatedLoopback bool `json:"unauthenticated_loopback"`
 	CleartextHTTP           bool `json:"cleartext_http"`
 	RuntimeSyncPending      bool `json:"runtime_sync_pending,omitempty"`
@@ -109,7 +112,11 @@ func rotateAuthToken(ctx context.Context, kind string, recoverCredential bool, s
 		if err := config.ValidateExistingRootState(root); err != nil {
 			return err
 		}
-		previous, _, err := loadConfigTraced(ctx, "auth.config.load", "Loading configuration for authentication")
+		loader := config.Load
+		if recoverCredential && kind == "cloudflare" {
+			loader = config.LoadForCloudflareAuthRecovery
+		}
+		previous, _, err := loadConfigWithTracedLoader(ctx, "auth.config.load", "Loading configuration for authentication", loader)
 		if err != nil {
 			return err
 		}
@@ -117,13 +124,19 @@ func rotateAuthToken(ctx context.Context, kind string, recoverCredential bool, s
 		if currentErr != nil && !errors.Is(currentErr, secretstore.ErrNotFound) {
 			return currentErr
 		}
-		expectedHash := previous.HTTP.MCP.Auth.TokenHash
+		expectedHash := authTokenHash(previous, kind)
 		if expectedHash != "" {
 			if (currentErr != nil || !auth.VerifyToken(current, expectedHash)) && !recoverCredential {
-				return errors.New("configured MCP credential is missing or inconsistent; run cm auth mcp create --recover to explicitly replace it")
+				if kind == "mcp" {
+					return errors.New("configured MCP credential is missing or inconsistent; run cm auth mcp create --recover to explicitly replace it")
+				}
+				return fmt.Errorf("configured %s credential is missing or inconsistent; explicit recovery required", kind)
 			}
 		} else if currentErr == nil && !recoverCredential {
-			return errors.New("orphaned MCP credential exists; run cm auth mcp create --recover to explicitly replace it")
+			if kind == "mcp" {
+				return errors.New("orphaned MCP credential exists; run cm auth mcp create --recover to explicitly replace it")
+			}
+			return fmt.Errorf("orphaned %s credential exists; explicit recovery required", kind)
 		}
 		observedHash := ""
 		if currentErr == nil {
@@ -136,8 +149,7 @@ func rotateAuthToken(ctx context.Context, kind string, recoverCredential bool, s
 		hashSpan := tracepkg.Start(ctx, "AUTH", "auth.token.hash", "Hashing authentication token", tracepkg.String("kind", kind))
 		hash := auth.HashToken(token)
 		hashSpan.EndMessage("Authentication token hashed", tracepkg.String("kind", kind))
-		cfg.HTTP.MCP.Auth.TokenHash = hash
-		cfg.HTTP.MCP.Auth.Enabled = true
+		setAuthToken(&cfg, kind, hash)
 		validateSpan := tracepkg.Start(ctx, "AUTH", "auth.config.validate", "Validating authentication configuration", tracepkg.String("kind", kind))
 		if err := config.Validate(cfg); err != nil {
 			validateSpan.FailMessage("Authentication configuration validation failed", err)
@@ -154,7 +166,7 @@ func rotateAuthToken(ctx context.Context, kind string, recoverCredential bool, s
 			if loadErr != nil {
 				return errors.Join(err, fmt.Errorf("verify persisted MCP credential revision: %w", loadErr), ErrConfigReconciliationRequired)
 			}
-			if committed.HTTP.MCP.Auth.TokenHash == hash {
+			if authTokenHash(committed, kind) == hash {
 				stored, credentialErr := auth.LoadToken(root, kind)
 				if credentialErr != nil || stored != token {
 					return errors.Join(err, credentialErr, errors.New("persisted MCP credential cannot be verified"), ErrConfigReconciliationRequired)
@@ -163,8 +175,8 @@ func rotateAuthToken(ctx context.Context, kind string, recoverCredential bool, s
 				status.RuntimeSyncPending = true
 				return nil
 			}
-			if committed.HTTP.MCP.Auth.TokenHash != expectedHash {
-				return errors.Join(err, errors.New("MCP credential revision changed during persistence"), ErrConfigReconciliationRequired)
+			if authTokenHash(committed, kind) != expectedHash {
+				return errors.Join(err, fmt.Errorf("%s credential revision changed during persistence", kind), ErrConfigReconciliationRequired)
 			}
 			rollback := auth.TokenMutation{Operation: secretstore.MutationClear, ExpectedHash: hash}
 			if currentErr == nil {
@@ -210,12 +222,16 @@ func SetAuthEnabled(ctx context.Context, kind string, enabled bool) (AuthStatus,
 			span.FailMessage("Authentication state update failed", err)
 			return AuthStatus{}, err
 		}
-		if err := validateStoredMCPToken(config.RootPath(), cfg.HTTP.MCP.Auth.TokenHash); err != nil {
+		if err := validateStoredAuthToken(config.RootPath(), kind, authTokenHash(cfg, kind)); err != nil {
 			span.FailMessage("Authentication state update failed", err)
 			return AuthStatus{}, err
 		}
 	}
-	applied, err := NewSettingService().Apply(ctx, []SettingChange{{Key: "http.mcp.auth.enabled", Value: fmt.Sprint(enabled)}})
+	key := "http.mcp.auth.enabled"
+	if kind == "cloudflare" {
+		key = "integrations.cloudflare.auth.enabled"
+	}
+	applied, err := NewSettingService().Apply(ctx, []SettingChange{{Key: key, Value: fmt.Sprint(enabled)}})
 	if err != nil {
 		span.FailMessage("Authentication state update failed", err)
 		return AuthStatus{}, err
@@ -227,7 +243,7 @@ func SetAuthEnabled(ctx context.Context, kind string, enabled bool) (AuthStatus,
 
 func normalizeAuthKind(kind string) (string, error) {
 	kind = strings.ToLower(strings.TrimSpace(kind))
-	if kind != "mcp" {
+	if kind != "mcp" && kind != "cloudflare" {
 		return "", fmt.Errorf("unsupported auth kind: %s", kind)
 	}
 	return kind, nil
@@ -236,15 +252,39 @@ func normalizeAuthKind(kind string) (string, error) {
 func authStatus(cfg config.Config) AuthStatus {
 	return AuthStatus{
 		MCPEnabled: cfg.HTTP.MCP.Auth.Enabled, MCPConfigured: cfg.HTTP.MCP.Auth.TokenHash != "", MCPLegacyBearer: cfg.HTTP.MCP.Auth.LegacyBearer,
+		CloudflareEnabled: cfg.Integrations.Cloudflare.Auth.Enabled, CloudflareConfigured: cfg.Integrations.Cloudflare.Auth.TokenHash != "", CloudflareLegacyBearer: cfg.Integrations.Cloudflare.Auth.LegacyBearer,
 		UnauthenticatedLoopback: config.UnauthenticatedLoopbackActive(cfg),
 		CleartextHTTP:           config.CleartextHTTPActive(cfg),
 	}
 }
 
 func authEnabled(status AuthStatus, kind string) bool {
+	if kind == "cloudflare" {
+		return status.CloudflareEnabled
+	}
 	return status.MCPEnabled
 }
 
 func authConfigured(status AuthStatus, kind string) bool {
+	if kind == "cloudflare" {
+		return status.CloudflareConfigured
+	}
 	return status.MCPConfigured
+}
+
+func authTokenHash(cfg config.Config, kind string) string {
+	if kind == "cloudflare" {
+		return cfg.Integrations.Cloudflare.Auth.TokenHash
+	}
+	return cfg.HTTP.MCP.Auth.TokenHash
+}
+
+func setAuthToken(cfg *config.Config, kind, hash string) {
+	if kind == "cloudflare" {
+		cfg.Integrations.Cloudflare.Auth.TokenHash = hash
+		cfg.Integrations.Cloudflare.Auth.Enabled = true
+		return
+	}
+	cfg.HTTP.MCP.Auth.TokenHash = hash
+	cfg.HTTP.MCP.Auth.Enabled = true
 }

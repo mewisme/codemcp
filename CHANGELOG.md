@@ -9,7 +9,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Changed
 
-- MCP credential rotation now provides `cm auth mcp create --recover` for explicit recovery from a missing, mismatched or orphaned stored secret. Ordinary rotation remains fail-closed, recovery preserves the configuration/secret rollback checks, and Cloudflare ingress explains which integration settings must be disabled before disabling MCP authentication.
+- Loopback HTTP MCP and Cloudflare MCP are now independently enabled and authenticated transports: `http.mcp.auth` and `integrations.cloudflare.auth` use separate stored bearer credentials. `cm auth cloudflare create [--recover]`, `enable`, `disable`, and `status` manage the public ingress without mutating loopback credentials; historical shared Cloudflare bearer settings are safely migrated or require explicit recovery.
+
+- Runtime status reports the current Cloudflare Quick MCP `/mcp` URL and Dashboard-managed connector identity separately from the loopback endpoint. CLI `status`, `network endpoints`, and the Desktop Integrations view consume live runtime connection status rather than guessing ephemeral URLs; disconnects clear stale endpoint references.
+
+- MCP credential rotation now provides `cm auth mcp create --recover` for explicit recovery from a missing, mismatched or orphaned stored secret. Ordinary rotation remains fail-closed and recovery preserves the configuration/secret rollback checks.
 
 - Cloudflare Tunnel now links `go.mewis.me/cf-tunnel` directly into CodeMCP rather than downloading an executable. Telegram Activity Mini App uses an authenticated in-memory Quick Tunnel handler without a local listening port; integration management now reports the linked module instead of offering binary install/update/remove.
 

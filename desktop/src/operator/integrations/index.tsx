@@ -429,6 +429,19 @@ export function DesktopIntegrationsPage({
                           {detail.version && (
                             <Evidence label="Version" value={detail.version} />
                           )}
+                          {selectedId === "cf-tunnel" && fresh && detail.cloudflare && (
+                            <>
+                              {detail.cloudflare.quickURL && (
+                                <Evidence label="Quick public URL" value={detail.cloudflare.quickURL} />
+                              )}
+                              {detail.cloudflare.managedID && (
+                                <Evidence label="Managed tunnel ID" value={detail.cloudflare.managedID} />
+                              )}
+                              {detail.cloudflare.managedHost && (
+                                <Evidence label="Managed hostname" value={detail.cloudflare.managedHost} />
+                              )}
+                            </>
+                          )}
                           {detail.model && (
                             <Evidence label="Model" value={detail.model} />
                           )}

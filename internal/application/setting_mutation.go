@@ -383,12 +383,12 @@ func validateSecretSettingConfiguration() error {
 }
 
 func validateMCPAuthEnable(previous, next config.Config, changes []resolvedSettingChange) error {
-	if previous.HTTP.MCP.Auth.Enabled || !next.HTTP.MCP.Auth.Enabled {
-		return nil
-	}
 	for _, item := range changes {
-		if item.spec.Key == "http.mcp.auth.enabled" {
+		if item.spec.Key == "http.mcp.auth.enabled" && !previous.HTTP.MCP.Auth.Enabled && next.HTTP.MCP.Auth.Enabled {
 			return validateStoredMCPToken(config.RootPath(), next.HTTP.MCP.Auth.TokenHash)
+		}
+		if item.spec.Key == "integrations.cloudflare.auth.enabled" && !previous.Integrations.Cloudflare.Auth.Enabled && next.Integrations.Cloudflare.Auth.Enabled {
+			return validateStoredAuthToken(config.RootPath(), "cloudflare", next.Integrations.Cloudflare.Auth.TokenHash)
 		}
 	}
 	return nil

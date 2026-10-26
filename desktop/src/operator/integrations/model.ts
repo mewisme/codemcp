@@ -214,6 +214,11 @@ export type IntegrationDetail = {
   model: string
   timeout?: number
   extra: string[]
+  cloudflare?: {
+    quickURL: string
+    managedID: string
+    managedHost: string
+  }
   ponytail?: {
     active: boolean
     defaultMode: "lite" | "full" | "ultra"
@@ -236,6 +241,18 @@ function textField(obj: Record<string, unknown>, key: string) {
 }
 function boolField(obj: Record<string, unknown>, key: string): boolean | null {
   return typeof obj[key] === "boolean" ? (obj[key] as boolean) : null
+}
+
+function safeHTTPSURL(value: unknown): string {
+  if (typeof value !== "string" || value.length > 2048) return ""
+  try {
+    const url = new URL(value)
+    return url.protocol === "https:" && !url.username && !url.password && !url.search && !url.hash && !url.port
+      ? url.href
+      : ""
+  } catch {
+    return ""
+  }
 }
 
 export function validateIntegrationDetail(
@@ -295,6 +312,12 @@ export function validateIntegrationDetail(
       (result.source !== "linked" && result.source !== "unavailable")
     ) {
       throw new Error("Invalid Go Cloudflare linked module status")
+    }
+    const host = textField(raw, "cloudflare_managed_host")
+    result.cloudflare = {
+      quickURL: safeHTTPSURL(raw.cloudflare_quick_url),
+      managedID: textField(raw, "cloudflare_managed_id"),
+      managedHost: host && !/[/:@?#\\\s]/.test(host) && safeHTTPSURL(`https://${host}`) ? host : "",
     }
   } else if (id === "rtk" || id === "codegraph") {
     if (
