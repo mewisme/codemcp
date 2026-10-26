@@ -22,6 +22,7 @@ type SDKServer struct {
 	ModernCallerID        string
 	Profile               Profile
 	AuthRequirements      []AuthRequirement
+	TrustedHTTPSessions   bool
 	Tasks                 *TaskRegistry
 	FeatureRegistry       *FeatureRegistry
 	Features              *FeatureExecutor
@@ -138,6 +139,15 @@ func (s *SDKServer) addTool(schema tools.Schema) error {
 		if request != nil && request.Params != nil {
 			ctx = withProfileRequestMetadata(ctx, s.Profile, map[string]any(request.Params.Meta))
 		}
+		// The stateful Streamable HTTP transport validates this server-issued
+		// session ID before dispatch. Request metadata and clientInfo never grant
+		// controller authority. This also covers the modern protocol, whose
+		// session was previously ignored by the modern request branch below.
+		if s.TrustedHTTPSessions && request != nil && request.Session != nil {
+			if sessionID := request.Session.ID(); sessionID != "" {
+				ctx = WithIngressIdentity(ctx, s.Profile, nil, IngressIdentityOptions{MCPSessionID: sessionID})
+			}
+		}
 		if requestContext.Modern() {
 			ctx = WithIngressIdentity(ctx, s.Profile, map[string]any(request.Params.Meta), IngressIdentityOptions{})
 			callerScope := "modern:" + s.Source
@@ -153,7 +163,7 @@ func (s *SDKServer) addTool(schema tools.Schema) error {
 			}
 		} else {
 			sessionID := s.SessionID
-			if sessionID == "" && request != nil && request.Session != nil {
+			if sessionID == "" && (s.TrustedHTTPSessions || s.Source == "sse") && request != nil && request.Session != nil {
 				sessionID = request.Session.ID()
 			}
 			if sessionID != "" {

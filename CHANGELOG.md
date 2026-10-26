@@ -9,6 +9,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- Standard Codex Streamable HTTP (2025-06-18) sessions now receive server-issued MCP session identities for fanout, plan binding and managed-agent ownership, with separate session namespaces for loopback and Cloudflare. Modern sessionless MCP requests use an isolated stateless SDK handler and remain ineligible for controller authority without separate trusted binding. Per-request transport authentication remains mandatory where enabled.
+
 - Managed loopback HTTP and Cloudflare `/mcp` ingress now accept standard MCP Streamable HTTP `initialize`, `tools/list`, and `tools/call` requests from Codex and other SDK clients, while retaining CodeMCP's mirrored-header extended protocol and separate transport bearer policies. Legacy callers no longer receive `404 method not found` on the initial handshake.
 - Normalize schema-v1 `transports.*` configuration paths in HTTP/Cloudflare authentication and exposure validation, OpenAI tunnel settings, runtime guidance, setup clients, and release checks. Messages now use canonical keys while explicitly supported legacy config aliases remain accepted; independent transport credential and security rules are unchanged.
 - CLI failures now present structured multiline reasons and explicit, copyable remediation commands for supported HTTP/Cloudflare auth, transport, runtime, credential recovery, and setup failures, without changing security approval or credential-isolation requirements. Unknown errors remain literal rather than being split on arbitrary semicolons.

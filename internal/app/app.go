@@ -257,7 +257,7 @@ func (a *App) mcpHandler(cloudflare bool) http.Handler {
 	if runtime == nil {
 		return http.NotFoundHandler()
 	}
-	compatibleHandler, err := runtime.CompatibleHandler()
+	compatibleHandler, err := runtime.CompatibleHandler(cloudflare)
 	if err != nil {
 		return http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
 			http.Error(w, "MCP transport is unavailable", http.StatusServiceUnavailable)

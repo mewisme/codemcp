@@ -1,44 +1,101 @@
 package mcp
 
 import (
+	"bytes"
+	"encoding/json"
 	"errors"
+	"io"
 	"net/http"
 	"strings"
+	"sync"
+	"sync/atomic"
 	"time"
 
 	sdkmcp "github.com/modelcontextprotocol/go-sdk/mcp"
 )
 
+type sdkHTTPIngress struct {
+	closed        atomic.Bool
+	once          sync.Once
+	closeOnce     sync.Once
+	server        *SDKServer
+	handler       http.Handler
+	modernServer  *SDKServer
+	modernHandler http.Handler
+	err           error
+}
+
+func (i *sdkHTTPIngress) close() {
+	i.closed.Store(true)
+	i.once.Do(func() { i.err = errors.New("HTTP MCP runtime has been closed") })
+	i.closeOnce.Do(func() {
+		if i.server != nil {
+			i.server.Close()
+		}
+		if i.modernServer != nil {
+			i.modernServer.Close()
+		}
+	})
+}
+
 // CompatibleHandler serves the standard MCP Streamable HTTP protocol alongside
 // CodeMCP's extended HTTP protocol. Extended requests explicitly identify
 // themselves with the mirrored method/protocol headers. Standard MCP clients
 // (including Codex) use initialize and must reach the SDK protocol handler.
-func (h *HTTPRuntime) CompatibleHandler() (http.Handler, error) {
+func (h *HTTPRuntime) CompatibleHandler(cloudflare bool) (http.Handler, error) {
 	if h == nil || h.Server == nil || h.Server.Tools == nil {
 		return nil, errors.New("HTTP MCP runtime is unavailable")
 	}
-	h.sdkOnce.Do(func() {
-		h.sdkServer, h.sdkErr = NewSDKServerWithProfileAuth(h.Server.Tools, "http", "", "", h.Server.Profile, h.Server.AuthRequirements...)
-		if h.sdkErr != nil {
+	ingress, source := &h.localSDK, "http"
+	if cloudflare {
+		ingress, source = &h.cloudflareSDK, "cloudflare"
+	}
+	if ingress.closed.Load() {
+		return nil, errors.New("HTTP MCP runtime has been closed")
+	}
+	ingress.once.Do(func() {
+		ingress.server, ingress.err = NewSDKServerWithProfileAuth(h.Server.Tools, source, "", "", h.Server.Profile, h.Server.AuthRequirements...)
+		if ingress.err != nil {
 			return
 		}
-		h.sdkHandler = sdkmcp.NewStreamableHTTPHandler(func(*http.Request) *sdkmcp.Server {
-			return h.sdkServer.Server
+		// Only stateful, transport-validated sessions may own a controller.
+		// Other SDK HTTP entry points retain their default stateless identity policy.
+		ingress.server.TrustedHTTPSessions = true
+		ingress.handler = sdkmcp.NewStreamableHTTPHandler(func(*http.Request) *sdkmcp.Server {
+			return ingress.server.Server
 		}, &sdkmcp.StreamableHTTPOptions{
-			Stateless:                    true,
+			Stateless:                    false,
 			SessionTimeout:               30 * time.Minute,
 			PropagateRequestCancellation: true,
 		})
+		ingress.modernServer, ingress.err = NewSDKServerWithProfileAuth(h.Server.Tools, source, "", "", h.Server.Profile, h.Server.AuthRequirements...)
+		if ingress.err != nil {
+			return
+		}
+		ingress.modernHandler = sdkmcp.NewStreamableHTTPHandler(func(*http.Request) *sdkmcp.Server {
+			return ingress.modernServer.Server
+		}, &sdkmcp.StreamableHTTPOptions{Stateless: true, PropagateRequestCancellation: true})
 	})
-	if h.sdkErr != nil {
-		return nil, h.sdkErr
+	if ingress.err != nil {
+		return nil, ingress.err
+	}
+	if ingress.closed.Load() {
+		return nil, errors.New("HTTP MCP runtime has been closed")
 	}
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if ingress.closed.Load() {
+			http.Error(w, "MCP transport has been closed", http.StatusServiceUnavailable)
+			return
+		}
 		if hasCodeMCPExtendedHeaders(r.Header) {
 			h.ServeHTTP(w, r)
 			return
 		}
-		h.sdkHandler.ServeHTTP(w, r)
+		if modernStandardRequest(r) {
+			ingress.modernHandler.ServeHTTP(w, r)
+			return
+		}
+		ingress.handler.ServeHTTP(w, r)
 	}), nil
 }
 
@@ -49,4 +106,38 @@ func hasCodeMCPExtendedHeaders(headers http.Header) bool {
 		}
 	}
 	return false
+}
+
+type replayMCPBody struct {
+	io.Reader
+	io.Closer
+}
+
+func modernStandardRequest(r *http.Request) bool {
+	if strings.TrimSpace(r.Header.Get(ProtocolVersionHeader)) >= SupportedProtocolVersion {
+		return true
+	}
+	if r.Method != http.MethodPost || r.Body == nil {
+		return false
+	}
+	const maxProbeBytes = 1 << 20
+	body := r.Body
+	data, err := io.ReadAll(io.LimitReader(body, maxProbeBytes+1))
+	r.Body = &replayMCPBody{Reader: io.MultiReader(bytes.NewReader(data), body), Closer: body}
+	if err != nil || len(data) > maxProbeBytes {
+		return false
+	}
+	var rpc struct {
+		Params struct {
+			ProtocolVersion string                     `json:"protocolVersion"`
+			Meta            map[string]json.RawMessage `json:"_meta"`
+		} `json:"params"`
+	}
+	if json.Unmarshal(data, &rpc) != nil {
+		return false
+	}
+	var metaVersion string
+	_ = json.Unmarshal(rpc.Params.Meta["io.modelcontextprotocol/protocolVersion"], &metaVersion)
+	return strings.TrimSpace(rpc.Params.ProtocolVersion) >= SupportedProtocolVersion ||
+		strings.TrimSpace(metaVersion) >= SupportedProtocolVersion
 }

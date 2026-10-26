@@ -4,7 +4,6 @@ import (
 	"encoding/json"
 	"errors"
 	"net/http"
-	"sync"
 	"time"
 
 	"go.mewis.me/codemcp/internal/approval"
@@ -18,11 +17,8 @@ type HTTPRuntime struct {
 	Activity        *activity.Stream
 	Subscriptions   *subscriptionHub
 	ApprovalCallers *approval.CallerRegistry
-	sdkOnce         sync.Once
-	sdkCloseOnce    sync.Once
-	sdkHandler      http.Handler
-	sdkServer       *SDKServer
-	sdkErr          error
+	localSDK        sdkHTTPIngress
+	cloudflareSDK   sdkHTTPIngress
 }
 
 func NewHTTPRuntime() *HTTPRuntime { return NewHTTPRuntimeWithTools(tools.NewRuntime()) }
@@ -46,12 +42,8 @@ func (h *HTTPRuntime) CloseSubscriptions() {
 		h.Subscriptions.closeAll()
 	}
 	if h != nil {
-		h.sdkOnce.Do(func() { h.sdkErr = errors.New("HTTP MCP runtime has been closed") })
-		h.sdkCloseOnce.Do(func() {
-			if h.sdkServer != nil {
-				h.sdkServer.Close()
-			}
-		})
+		h.localSDK.close()
+		h.cloudflareSDK.close()
 	}
 }
 

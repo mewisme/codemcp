@@ -43,6 +43,11 @@ func newStandardHTTPTestApp(t *testing.T, configure func(*config.Config)) *App {
 }
 
 func standardHTTPRPC(t *testing.T, endpoint, method, payload, bearer string, modern bool) (int, map[string]any) {
+	status, result, _ := standardHTTPRPCWithSession(t, endpoint, method, payload, bearer, modern, "")
+	return status, result
+}
+
+func standardHTTPRPCWithSession(t *testing.T, endpoint, method, payload, bearer string, modern bool, sessionID string) (int, map[string]any, string) {
 	t.Helper()
 	ctx, cancel := context.WithTimeout(t.Context(), 5*time.Second)
 	defer cancel()
@@ -52,6 +57,9 @@ func standardHTTPRPC(t *testing.T, endpoint, method, payload, bearer string, mod
 	}
 	req.Header.Set("Content-Type", "application/json")
 	req.Header.Set("Accept", "application/json, text/event-stream")
+	if sessionID != "" {
+		req.Header.Set("Mcp-Session-Id", sessionID)
+	}
 	if modern {
 		req.Header.Set(mcp.ProtocolVersionHeader, mcp.SupportedProtocolVersion)
 		req.Header.Set(mcp.MethodHeader, method)
@@ -64,12 +72,13 @@ func standardHTTPRPC(t *testing.T, endpoint, method, payload, bearer string, mod
 		t.Fatal(err)
 	}
 	defer response.Body.Close()
+	issuedSessionID := response.Header.Get("Mcp-Session-Id")
 	data, err := io.ReadAll(io.LimitReader(response.Body, 1<<20))
 	if err != nil {
 		t.Fatal(err)
 	}
 	if response.StatusCode != http.StatusOK {
-		return response.StatusCode, nil
+		return response.StatusCode, nil, issuedSessionID
 	}
 	if strings.HasPrefix(response.Header.Get("Content-Type"), "text/event-stream") {
 		var message []byte
@@ -96,7 +105,7 @@ func standardHTTPRPC(t *testing.T, endpoint, method, payload, bearer string, mod
 	if rpc.Result == nil {
 		t.Fatalf("%s returned no JSON-RPC result: %s", method, data)
 	}
-	return response.StatusCode, rpc.Result
+	return response.StatusCode, rpc.Result, issuedSessionID
 }
 
 const standardInitializeJSON = `{"jsonrpc":"2.0","id":1,"method":"initialize","params":{"protocolVersion":"2025-06-18","capabilities":{},"clientInfo":{"name":"codex-interop-regression","version":"1.0.0"}}}`
@@ -152,11 +161,11 @@ func TestMCPHTTPStandardRawInitializeAndToolsList(t *testing.T) {
 	server := httptest.NewServer(a.MCPHandler())
 	defer server.Close()
 	endpoint := server.URL + "/mcp"
-	status, initialized := standardHTTPRPC(t, endpoint, "initialize", standardInitializeJSON, "", false)
-	if status != http.StatusOK || initialized["protocolVersion"] == "" {
-		t.Fatalf("initialize status=%d result=%#v", status, initialized)
+	status, initialized, sessionID := standardHTTPRPCWithSession(t, endpoint, "initialize", standardInitializeJSON, "", false, "")
+	if status != http.StatusOK || initialized["protocolVersion"] == "" || sessionID == "" {
+		t.Fatalf("initialize status=%d result=%#v sessionID=%q", status, initialized, sessionID)
 	}
-	status, listed := standardHTTPRPC(t, endpoint, "tools/list", standardToolsListJSON, "", false)
+	status, listed, _ := standardHTTPRPCWithSession(t, endpoint, "tools/list", standardToolsListJSON, "", false, sessionID)
 	tools, ok := listed["tools"].([]any)
 	if status != http.StatusOK || !ok || len(tools) == 0 {
 		t.Fatalf("tools/list status=%d result=%#v", status, listed)
