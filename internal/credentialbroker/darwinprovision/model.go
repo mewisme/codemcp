@@ -51,9 +51,33 @@ type Identity struct {
 }
 
 type Config struct {
-	Controller Identity `json:"controller"`
-	Broker     Identity `json:"broker"`
-	Worker     Identity `json:"worker"`
+	Controller   Identity        `json:"controller"`
+	Broker       Identity        `json:"broker"`
+	Worker       Identity        `json:"worker"`
+	BrokerBinary BinarySignature `json:"broker_binary"`
+	HelperBinary BinarySignature `json:"helper_binary"`
+}
+
+type BinarySignature struct {
+	SHA256 string `json:"sha256"`
+	TeamID string `json:"team_id"`
+}
+
+func (s BinarySignature) valid() bool {
+	if len(s.SHA256) != 64 || len(s.TeamID) != 10 {
+		return false
+	}
+	for _, c := range s.SHA256 {
+		if !(c >= '0' && c <= '9' || c >= 'a' && c <= 'f') {
+			return false
+		}
+	}
+	for _, c := range s.TeamID {
+		if !(c >= 'A' && c <= 'Z' || c >= '0' && c <= '9') {
+			return false
+		}
+	}
+	return true
 }
 
 type Resource struct {
@@ -114,13 +138,20 @@ type Host interface {
 func (c Config) Validate() error {
 	identities := []Identity{c.Controller, c.Broker, c.Worker}
 	if c.Broker.Name != BrokerName || c.Worker.Name != WorkerName ||
+		!c.BrokerBinary.valid() || !c.HelperBinary.valid() || c.BrokerBinary.TeamID != c.HelperBinary.TeamID ||
 		c.Controller.Name == "" || strings.HasPrefix(c.Controller.Name, "-") ||
-		len(c.Controller.Name) > 64 || strings.ContainsAny(c.Controller.Name, "/\\: \t\r\n") {
+		len(c.Controller.Name) > 64 || strings.ContainsAny(c.Controller.Name, "/\\: \t\r\n") ||
+		strings.Contains(c.Controller.Name, "..") {
 		return ErrUnsafe
+	}
+	for _, ch := range c.Controller.Name {
+		if !(ch >= 'a' && ch <= 'z' || ch >= 'A' && ch <= 'Z' || ch >= '0' && ch <= '9' || ch == '_' || ch == '-' || ch == '.') {
+			return ErrUnsafe
+		}
 	}
 	ids, groups, names := map[uint32]bool{}, map[uint32]bool{}, map[string]bool{}
 	for i, id := range identities {
-		if id.UID < 100 || id.GID == 0 || i != 0 && id.GID < 100 ||
+		if id.UID < 100 || id.UID > 1<<31-1 || id.GID == 0 || id.GID > 1<<31-1 || i != 0 && id.GID < 100 ||
 			ids[id.UID] || groups[id.GID] || names[id.Name] {
 			return ErrUnsafe
 		}
@@ -261,6 +292,9 @@ func Execute(ctx context.Context, p Proposal, r Receipt, auth Authority, host Ho
 	}
 	for _, res := range order {
 		o := observed[res.Name]
+		if p.Operation == Repair && o.Exists && !matching(res, o) {
+			return result, ErrUnsafe
+		}
 		if p.Operation == Install && o.Exists && !matching(res, o) {
 			return result, ErrUnsafe
 		}

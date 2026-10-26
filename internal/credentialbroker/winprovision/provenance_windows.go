@@ -21,6 +21,9 @@ const installerRoot = `C:\ProgramData\CodeMCP\installer`
 type NativeProvenance struct{}
 
 func OpenNativeProvenance() (*NativeProvenance, error) {
+	if err := verifyNativeController(); err != nil {
+		return nil, err
+	}
 	if err := verifyInstallerDirectory("approvals"); err != nil {
 		return nil, err
 	}
@@ -42,7 +45,7 @@ func verifyInstallerDirectory(child string) error {
 			return ErrUnsafe
 		}
 		sd, err := windows.GetNamedSecurityInfo(name, windows.SE_FILE_OBJECT, windows.OWNER_SECURITY_INFORMATION|windows.DACL_SECURITY_INFORMATION)
-		if err != nil {
+		if err != nil || sd == nil {
 			return ErrUnsafe
 		}
 		owner, _, err := sd.Owner()
@@ -81,7 +84,7 @@ func readApproved(path string) ([]byte, error) {
 		return nil, ErrDenied
 	}
 	sd, err := windows.GetSecurityInfo(h, windows.SE_FILE_OBJECT, windows.OWNER_SECURITY_INFORMATION|windows.DACL_SECURITY_INFORMATION)
-	if err != nil {
+	if err != nil || sd == nil {
 		return nil, ErrDenied
 	}
 	system, _ := windows.StringToSid("S-1-5-18")
@@ -114,7 +117,7 @@ func writeImmutable(path string, data []byte) error {
 	}
 	defer windows.CloseHandle(h)
 	got, err := windows.GetSecurityInfo(h, windows.SE_FILE_OBJECT, windows.OWNER_SECURITY_INFORMATION|windows.DACL_SECURITY_INFORMATION)
-	if err != nil {
+	if err != nil || got == nil {
 		return ErrUnsafe
 	}
 	system, _ := windows.StringToSid("S-1-5-18")
@@ -134,7 +137,10 @@ func writeImmutable(path string, data []byte) error {
 }
 
 func (NativeProvenance) Consume(ctx context.Context, receipt Receipt) error {
-	if ctx.Err() != nil || verifyInstallerDirectory("approvals") != nil {
+	if ctx.Err() != nil || verifyInstallerDirectory("approvals") != nil || verifyNativeController() != nil || verifyReceiptSignature(receipt) != nil {
+		return ErrDenied
+	}
+	if _, err := (NativeOperator{}).ElevatedOperator(ctx); err != nil {
 		return ErrDenied
 	}
 	data, err := json.Marshal(receipt)
@@ -157,7 +163,7 @@ func (NativeProvenance) Consume(ctx context.Context, receipt Receipt) error {
 }
 
 func (NativeProvenance) Append(ctx context.Context, record Record) error {
-	if ctx.Err() != nil || verifyInstallerDirectory("events") != nil {
+	if ctx.Err() != nil || verifyInstallerDirectory("events") != nil || verifyNativeController() != nil {
 		return ErrUnsafe
 	}
 	if record.ProposalDigest == "" || record.Action == "" || record.Outcome == "" || record.Resource == "" {

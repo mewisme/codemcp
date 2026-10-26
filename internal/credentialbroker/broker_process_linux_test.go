@@ -416,10 +416,13 @@ func TestScopedBrokerRealProcessAuthenticatedUnixIPC(t *testing.T) {
 	}
 	controller("inspect", signed(strings.Repeat("f", 32)))
 	stop()
-	start()
-	controller("replay", first)
-	controller("inspect", signed(strings.Repeat("g", 32)))
-	stop()
+	for restart, nonce := range []string{"g", "h"} {
+		start()
+		controller("replay", first)
+		controller("inspect", signed(strings.Repeat(nonce, 32)))
+		stop()
+		t.Logf("ROOTLESS_E2E scoped_broker_restart=%d persisted_nonce_replay=DENIED fresh_signed_scope=ALLOWED", restart+1)
+	}
 	brokerRole = "native-broker"
 	start()
 	controller("status", OperationEnvelope{})

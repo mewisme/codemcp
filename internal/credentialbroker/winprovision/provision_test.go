@@ -217,3 +217,37 @@ func TestUninstallMustBeStoppedAndEmpty(t *testing.T) {
 		t.Fatal("simulation mutated resources")
 	}
 }
+
+func TestNativeMutationPermitIsScopedAndSingleUse(t *testing.T) {
+	t.Setenv("CM_CONFIG_DIR", t.TempDir())
+	resource := Resource{Kind: Service, Name: "CodeMCPCredentialBroker"}
+	other := Resource{Kind: Service, Name: "CodeMCPWorkerHelper"}
+	ctx := context.Background()
+	if permitNativeMutation(ctx, resource, "create") {
+		t.Fatal("unauthorized direct mutation")
+	}
+	ctx = context.WithValue(ctx, nativePermitKey{}, &nativePermit{
+		changes: map[string]string{"service:CodeMCPCredentialBroker": "create"},
+		used:    map[string]bool{}, reverted: map[string]bool{},
+	})
+	if permitNativeMutation(ctx, other, "create") || permitNativeMutation(ctx, resource, "remove") {
+		t.Fatal("resource or action broadened")
+	}
+	if !permitNativeMutation(ctx, resource, "create") || permitNativeMutation(ctx, resource, "create") {
+		t.Fatal("replayed mutation grant")
+	}
+	if permitNativeMutation(ctx, resource, "remove") {
+		t.Fatal("rollback without trusted rollback scope")
+	}
+	rbctx := context.WithValue(ctx, nativeRollbackKey{}, true)
+	if !permitNativeMutation(rbctx, resource, "remove") || permitNativeMutation(rbctx, resource, "remove") {
+		t.Fatal("rollback grant replay or rejection")
+	}
+}
+
+func TestNativeAdmissionRejectsMixedStoresAndClockOverride(t *testing.T) {
+	t.Setenv("CM_CONFIG_DIR", t.TempDir())
+	if isNativeAdmission(Config{Operator: testOperator{}, Approvals: &testApprovals{}, Journal: &testJournal{}}) {
+		t.Fatal("simulated authority accepted for native provisioning")
+	}
+}

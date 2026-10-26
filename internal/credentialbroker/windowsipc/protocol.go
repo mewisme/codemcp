@@ -30,27 +30,29 @@ type Scope struct {
 }
 
 type Config struct {
-	ServiceName   string
-	PipeName      string
-	BrokerSID     string
-	ControllerSID string
-	WorkerSID     string
-	JournalDir    string
-	Key           []byte
-	Scope         Scope
+	ServiceName       string
+	PipeName          string
+	BrokerSID         string
+	BrokerImageSHA256 string
+	ControllerSID     string
+	WorkerSID         string
+	JournalDir        string
+	Key               []byte
+	Scope             Scope
 }
 
 type Request struct {
-	Version       int    `json:"version"`
-	Operation     string `json:"operation"`
-	ServiceName   string `json:"service_name"`
-	PipeName      string `json:"pipe_name"`
-	WorkerSID     string `json:"worker_sid"`
-	ControllerSID string `json:"controller_sid"`
-	BrokerSID     string `json:"broker_sid"`
-	Scope         Scope  `json:"scope"`
-	Nonce         string `json:"nonce"`
-	MAC           string `json:"mac"`
+	Version           int    `json:"version"`
+	Operation         string `json:"operation"`
+	ServiceName       string `json:"service_name"`
+	PipeName          string `json:"pipe_name"`
+	WorkerSID         string `json:"worker_sid"`
+	ControllerSID     string `json:"controller_sid"`
+	BrokerSID         string `json:"broker_sid"`
+	BrokerImageSHA256 string `json:"broker_image_sha256"`
+	Scope             Scope  `json:"scope"`
+	Nonce             string `json:"nonce"`
+	MAC               string `json:"mac"`
 }
 
 type Receipt struct {
@@ -100,7 +102,7 @@ func appendMACFields(key []byte, fields ...string) []byte {
 }
 
 func requestMAC(r Request, key []byte) []byte {
-	return appendMACFields(key, "codemcp/windowsipc/request/v1", strconv.Itoa(r.Version), r.Operation, r.ServiceName, r.PipeName, r.WorkerSID, r.ControllerSID, r.BrokerSID, r.Scope.Domain, r.Scope.Account, r.Scope.Name, r.Nonce)
+	return appendMACFields(key, "codemcp/windowsipc/request/v1", strconv.Itoa(r.Version), r.Operation, r.ServiceName, r.PipeName, r.WorkerSID, r.ControllerSID, r.BrokerSID, r.BrokerImageSHA256, r.Scope.Domain, r.Scope.Account, r.Scope.Name, r.Nonce)
 }
 
 func requestDigest(r Request) string {
@@ -127,21 +129,21 @@ func responseDigest(r Receipt) string {
 }
 
 func NewRequest(cfg Config, operation string) (Request, error) {
-	if len(cfg.Key) != 32 || !validToken(cfg.ServiceName, 96) || !validScope(cfg.Scope) || operation != InspectOperation || !validToken(cfg.WorkerSID, 128) || cfg.WorkerSID == cfg.BrokerSID || cfg.WorkerSID == cfg.ControllerSID || !validToken(cfg.BrokerSID, 128) || !validToken(cfg.ControllerSID, 128) || cfg.BrokerSID == cfg.ControllerSID {
+	if len(cfg.Key) != 32 || !validToken(cfg.ServiceName, 96) || !validScope(cfg.Scope) || operation != InspectOperation || !validHex(cfg.BrokerImageSHA256, 32) || !validToken(cfg.WorkerSID, 128) || cfg.WorkerSID == cfg.BrokerSID || cfg.WorkerSID == cfg.ControllerSID || !validToken(cfg.BrokerSID, 128) || !validToken(cfg.ControllerSID, 128) || cfg.BrokerSID == cfg.ControllerSID {
 		return Request{}, ErrInvalid
 	}
 	var nonce [16]byte
 	if _, err := rand.Read(nonce[:]); err != nil {
 		return Request{}, ErrDenied
 	}
-	r := Request{Version: Version, Operation: operation, ServiceName: cfg.ServiceName, PipeName: cfg.PipeName, WorkerSID: cfg.WorkerSID, ControllerSID: cfg.ControllerSID, BrokerSID: cfg.BrokerSID, Scope: cfg.Scope, Nonce: hex.EncodeToString(nonce[:])}
+	r := Request{Version: Version, Operation: operation, ServiceName: cfg.ServiceName, PipeName: cfg.PipeName, WorkerSID: cfg.WorkerSID, ControllerSID: cfg.ControllerSID, BrokerSID: cfg.BrokerSID, BrokerImageSHA256: cfg.BrokerImageSHA256, Scope: cfg.Scope, Nonce: hex.EncodeToString(nonce[:])}
 	r.MAC = hex.EncodeToString(requestMAC(r, cfg.Key))
 	return r, nil
 }
 
 func verifyRequest(r Request, cfg Config) error {
 	if r.Version != Version || r.Operation != InspectOperation || !validScope(r.Scope) || !validHex(r.Nonce, 16) || !validHex(r.MAC, 32) ||
-		r.ServiceName != cfg.ServiceName || r.PipeName != cfg.PipeName || r.WorkerSID != cfg.WorkerSID || r.ControllerSID != cfg.ControllerSID || r.BrokerSID != cfg.BrokerSID || r.Scope != cfg.Scope || len(cfg.Key) != 32 {
+		r.ServiceName != cfg.ServiceName || r.PipeName != cfg.PipeName || r.WorkerSID != cfg.WorkerSID || r.ControllerSID != cfg.ControllerSID || r.BrokerSID != cfg.BrokerSID || r.BrokerImageSHA256 != cfg.BrokerImageSHA256 || !validHex(r.BrokerImageSHA256, 32) || r.Scope != cfg.Scope || len(cfg.Key) != 32 {
 		return ErrDenied
 	}
 	tag, _ := hex.DecodeString(r.MAC)
@@ -211,7 +213,7 @@ func exactObject(raw []byte, fields ...string) error {
 
 func decodeRequest(data []byte) (Request, error) {
 	var r Request
-	if len(data) == 0 || len(data) > MaxFrameBytes || exactObject(data, "version", "operation", "service_name", "pipe_name", "worker_sid", "controller_sid", "broker_sid", "scope", "nonce", "mac") != nil {
+	if len(data) == 0 || len(data) > MaxFrameBytes || exactObject(data, "version", "operation", "service_name", "pipe_name", "worker_sid", "controller_sid", "broker_sid", "broker_image_sha256", "scope", "nonce", "mac") != nil {
 		return r, ErrInvalid
 	}
 	var obj map[string]json.RawMessage

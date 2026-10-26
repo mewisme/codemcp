@@ -11,13 +11,14 @@ import (
 
 func fixture() Config {
 	return Config{
-		ServiceName:   "codemcp-test-broker",
-		PipeName:      `\\.\pipe\codemcp-test`,
-		BrokerSID:     "S-1-5-18",
-		ControllerSID: "S-1-5-21-10-20-30-40",
-		WorkerSID:     "S-1-5-21-10-20-30-41",
-		Key:           bytes.Repeat([]byte{42}, 32),
-		Scope:         Scope{Domain: "workspace", Account: "tenant1", Name: "inspect"},
+		ServiceName:       "codemcp-test-broker",
+		PipeName:          `\\.\pipe\codemcp-test`,
+		BrokerSID:         "S-1-5-18",
+		BrokerImageSHA256: "4f2a3b1c5d6e7f8090abcdef0123456789abcdef0123456789abcdef01234567",
+		ControllerSID:     "S-1-5-21-10-20-30-40",
+		WorkerSID:         "S-1-5-21-10-20-30-41",
+		Key:               bytes.Repeat([]byte{42}, 32),
+		Scope:             Scope{Domain: "workspace", Account: "tenant1", Name: "inspect"},
 	}
 }
 
@@ -74,10 +75,13 @@ func TestSignedOperationRejectsTampering(t *testing.T) {
 		"wrong worker":     func(r *Request) { r.WorkerSID = cfg.ControllerSID },
 		"wrong controller": func(r *Request) { r.ControllerSID = cfg.WorkerSID },
 		"wrong broker":     func(r *Request) { r.BrokerSID = cfg.WorkerSID },
-		"wrong scope":      func(r *Request) { r.Scope.Name = "other" },
-		"wrong nonce":      func(r *Request) { r.Nonce = "00000000000000000000000000000000" },
-		"wrong mac":        func(r *Request) { r.MAC = "0000000000000000000000000000000000000000000000000000000000000000" },
-		"uppercase mac":    func(r *Request) { r.MAC = "ABCDEF0000000000000000000000000000000000000000000000000000000000" },
+		"wrong image pin": func(r *Request) {
+			r.BrokerImageSHA256 = "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+		},
+		"wrong scope":   func(r *Request) { r.Scope.Name = "other" },
+		"wrong nonce":   func(r *Request) { r.Nonce = "00000000000000000000000000000000" },
+		"wrong mac":     func(r *Request) { r.MAC = "0000000000000000000000000000000000000000000000000000000000000000" },
+		"uppercase mac": func(r *Request) { r.MAC = "ABCDEF0000000000000000000000000000000000000000000000000000000000" },
 	}
 	for label, mutate := range cases {
 		t.Run(label, func(t *testing.T) {
@@ -168,6 +172,11 @@ func TestSigningNeedsExactKeyAndScope(t *testing.T) {
 	cfg.Scope = Scope{}
 	if _, err := NewRequest(cfg, "scope.inspect"); !errors.Is(err, ErrInvalid) {
 		t.Fatal("empty scope accepted")
+	}
+	cfg = fixture()
+	cfg.BrokerImageSHA256 = ""
+	if _, err := NewRequest(cfg, InspectOperation); !errors.Is(err, ErrInvalid) {
+		t.Fatal("missing executable digest accepted")
 	}
 	cfg = fixture()
 	if _, err := NewRequest(cfg, "a very bad operation"); !errors.Is(err, ErrInvalid) {

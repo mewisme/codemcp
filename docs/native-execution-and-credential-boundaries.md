@@ -323,9 +323,9 @@ read-only `helper.probe` IPC using launchd evidence, kernel peer UID and
 scope-specific signed requests; the response is always `NOT_READY`.
 Neither is wired to a privileged worker grant or certified on native hosts.
 
-For repeatable Phase 4 source and host verification, create an isolated test
+For repeatable native broker source and host verification, create an isolated test
 directory under the project `.cm/tmp`, set `CM_CONFIG_DIR` to it, and run
-`bash scripts/ci/phase4-native-boundary.sh source`. This verifies Go tests,
+`bash scripts/ci/native-broker-boundary.sh source`. This verifies Go tests,
 vet and Windows/macOS IPC compile-only checks; it explicitly returns
 `SOURCE_VERIFIED; NATIVE_NOT_READY; HOST_KERNEL_ACCEPTANCE_NOT_RUN`.
 When an unprivileged Linux account has subordinate IDs, the `newuidmap` and
@@ -345,10 +345,21 @@ For non-admin cross-platform diagnostics, use `go run ./cmd/brokerplatform
 until separate host acceptance evidence exists. On Linux, valid storage
 provenance is not evidence that an OS-managed broker service or endpoint is
 running; those read-only flags remain false. On WSL with Windows interop,
-`bash scripts/ci/phase4-windows-native.sh` builds and runs the Windows-native
+`bash scripts/ci/windows-broker-native-tests.sh` builds and runs the Windows-native
 platform, named-pipe, provisioning and CLI unit tests from a project-owned
 isolated `CM_CONFIG_DIR`. This checks Windows API behavior rather than merely
 cross-compiling, but does not create or verify a production SCM service.
+On an operator-owned macOS host, `bash scripts/ci/phase4-macos-native.sh source`
+runs actual Darwin unit/race tests, vet, and helper/controller builds in an
+isolated project `.cm/tmp` test directory. It refuses non-Darwin hosts and
+never installs launchd services or grants. macOS provisioning now requires
+approved SHA-256 binary identities and Apple Team IDs, code-signature checks,
+root-owned no-follow paths and single-use durable receipts. Windows SCM
+provisioning also requires an independently pinned authorization key and
+signed operator scope, not merely an elevated process; a missing trust anchor
+keeps native mutation blocked. Kernel DAC isolation, privileged endpoint
+denial and real cross-principal service restarts must still be demonstrated
+before the native worker broker can claim readiness.
 To independently re-evaluate a saved `credentialbroker --preview-provisioning`
 JSON document, use the separate `go run ./cmd/brokerprovision` tool with
 `--review-file=<saved.json> --review-sha256=<externally-reviewed-os_review_sha256>

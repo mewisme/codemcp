@@ -8,6 +8,7 @@ import (
 	"errors"
 	"fmt"
 	"strings"
+	"sync"
 	"time"
 )
 
@@ -89,6 +90,8 @@ type Observation struct {
 	PolicyMatched      bool
 	Stopped            bool
 	Empty              bool
+	OriginalStartType  uint32
+	OriginalSIDType    uint32
 }
 
 type Backend interface {
@@ -117,6 +120,43 @@ type Receipt struct {
 	OperatorSID    string    `json:"operator_sid"`
 	Nonce          string    `json:"nonce"`
 	ExpiresUnix    int64     `json:"expires_unix"`
+	Signature      string    `json:"signature,omitempty"`
+}
+
+type nativePermitKey struct{}
+type nativeRollbackKey struct{}
+
+type nativePermit struct {
+	mu       sync.Mutex
+	changes  map[string]string
+	used     map[string]bool
+	reverted map[string]bool
+}
+
+func (p *nativePermit) claim(r Resource, action string, rollback bool) bool {
+	if p == nil {
+		return false
+	}
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	key := string(r.Kind) + ":" + r.Name
+	if rollback {
+		if !p.used[key] || p.reverted[key] || !(p.changes[key] == "create" && action == "remove" || p.changes[key] == "repair" && action == "restore") {
+			return false
+		}
+		p.reverted[key] = true
+		return true
+	}
+	if p.changes[key] != action || p.used[key] {
+		return false
+	}
+	p.used[key] = true
+	return true
+}
+
+func permitNativeMutation(ctx context.Context, r Resource, action string) bool {
+	p, _ := ctx.Value(nativePermitKey{}).(*nativePermit)
+	return p.claim(r, action, ctx.Value(nativeRollbackKey{}) != nil)
 }
 
 type Record struct {
@@ -221,6 +261,9 @@ func Run(ctx context.Context, p Proposal, cfg Config) (result Result, err error)
 	if cfg.Backend == nil || cfg.Mode != "" && cfg.Mode != Simulate && cfg.Mode != Apply {
 		return result, ErrUnsafe
 	}
+	if native, ok := cfg.Backend.(*Native); ok && native == nil {
+		return result, ErrUnsafe
+	}
 	observed := make([]Observation, len(resources))
 	for i, r := range resources {
 		if err = ctx.Err(); err != nil {
@@ -235,6 +278,9 @@ func Run(ctx context.Context, p Proposal, cfg Config) (result Result, err error)
 		return result, err
 	}
 	if cfg.Operator == nil || cfg.Approvals == nil || cfg.Journal == nil {
+		return result, ErrDenied
+	}
+	if isNativeBackend(cfg.Backend) && (cfg.Now != nil || !isNativeAdmission(cfg)) {
 		return result, ErrDenied
 	}
 	digest, err := Digest(p)
@@ -255,6 +301,13 @@ func Run(ctx context.Context, p Proposal, cfg Config) (result Result, err error)
 	if err = cfg.Approvals.Consume(ctx, cfg.Receipt); err != nil {
 		return result, fmt.Errorf("%w: approval unavailable: %v", ErrDenied, err)
 	}
+	if isNativeBackend(cfg.Backend) {
+		permit := &nativePermit{changes: make(map[string]string, len(result.Changes)), used: map[string]bool{}, reverted: map[string]bool{}}
+		for _, change := range result.Changes {
+			permit.changes[string(change.Resource.Kind)+":"+change.Resource.Name] = change.Action
+		}
+		ctx = context.WithValue(ctx, nativePermitKey{}, permit)
+	}
 	result.Mode = Apply
 	if len(result.Changes) == 0 {
 		return result, nil
@@ -271,6 +324,9 @@ func Run(ctx context.Context, p Proposal, cfg Config) (result Result, err error)
 	rollback := func(cause error) (Result, error) {
 		rbctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), 5*time.Second)
 		defer cancel()
+		if isNativeBackend(cfg.Backend) {
+			rbctx = context.WithValue(rbctx, nativeRollbackKey{}, true)
+		}
 		for i := len(performed) - 1; i >= 0; i-- {
 			change := performed[i]
 			var rollbackErr error
@@ -278,7 +334,8 @@ func Run(ctx context.Context, p Proposal, cfg Config) (result Result, err error)
 			case "create":
 				var current Observation
 				current, rollbackErr = cfg.Backend.Inspect(rbctx, change.Resource)
-				if rollbackErr == nil && current.Exists && current.SafeAncestors && current.Managed && current.OwnerVerified && current.DescriptorVerified && current.IdentityVerified && current.PolicyMatched && (change.Resource.Kind != Service || current.ImageVerified) {
+				ownedForRollback := current.Managed || isNativeBackend(cfg.Backend) && change.Resource.Kind == Service
+				if rollbackErr == nil && current.Exists && current.SafeAncestors && ownedForRollback && current.OwnerVerified && current.DescriptorVerified && current.IdentityVerified && current.PolicyMatched && (change.Resource.Kind != Service || current.ImageVerified) {
 					rollbackErr = cfg.Backend.Remove(rbctx, change.Resource)
 				} else {
 					rollbackErr = ErrUnsafe

@@ -30,7 +30,7 @@ for entry in \
   'brokerplatform:./cmd/brokerplatform'; do
   name="${entry%%:*}"
   package="${entry#*:}"
-  exe="phase4-${name}-windows.test.exe"
+  exe="native-broker-${name}-windows.test.exe"
   GOOS=windows GOARCH=amd64 CGO_ENABLED=0 go test -c -o "$dir/$exe" "$package"
   printf 'Windows native unit tests: %s\n' "$name"
   powershell.exe -NoProfile -NonInteractive -Command "& \"${windows_dir}\\${exe}\""

@@ -175,7 +175,7 @@ func TestWindowsReplayMarkerPersistsAcrossJournalReopen(t *testing.T) {
 	}
 	if err := windows.SetNamedSecurityInfo(cfg.JournalDir, windows.SE_FILE_OBJECT,
 		windows.OWNER_SECURITY_INFORMATION|windows.DACL_SECURITY_INFORMATION|windows.PROTECTED_DACL_SECURITY_INFORMATION, p.broker, nil, dacl, nil); err != nil {
-		t.Skipf("test account cannot provision isolated Windows directory ACL: %v", err)
+		t.Fatalf("isolated Windows replay journal ACL cannot be provisioned: %v", err)
 	}
 	j, err := newJournal(cfg, p)
 	if err != nil {
@@ -198,5 +198,26 @@ func TestWindowsReplayMarkerPersistsAcrossJournalReopen(t *testing.T) {
 	}
 	if err := reopened.consume(newReq); err != nil {
 		t.Fatalf("new nonce rejected: %v", err)
+	}
+	concurrentReq, err := NewRequest(cfg, InspectOperation)
+	if err != nil {
+		t.Fatal(err)
+	}
+	const contenders = 8
+	results := make(chan error, contenders)
+	for i := 0; i < contenders; i++ {
+		go func() { results <- reopened.consume(concurrentReq) }()
+	}
+	accepted := 0
+	for i := 0; i < contenders; i++ {
+		err := <-results
+		if err == nil {
+			accepted++
+		} else if !errors.Is(err, ErrDenied) {
+			t.Fatalf("unexpected replay journal error: %v", err)
+		}
+	}
+	if accepted != 1 {
+		t.Fatalf("concurrent replay accepted %d requests; want exactly one", accepted)
 	}
 }

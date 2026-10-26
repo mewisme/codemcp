@@ -171,7 +171,7 @@ func (launcher *osNativeWorkerLauncher) admission(ctx context.Context, request A
 }
 
 func (admission *nativeAdmissionProcess) Start() error {
-	if admission == nil || admission.process == nil {
+	if admission == nil || admission.process == nil || admission.launcher == nil || admission.ctx == nil {
 		return ErrNativeAgentLauncherUnavailable
 	}
 	admission.mu.Lock()
@@ -222,7 +222,7 @@ func (admission *nativeAdmissionProcess) Close() error {
 }
 
 func (launcher *osNativeWorkerLauncher) ReleaseNativeWorkerRoot(ctx context.Context, identity AgentIdentity, root string) error {
-	if launcher == nil || launcher.readiness == nil || identity.key() == "" || root == "" {
+	if launcher == nil || launcher.readiness == nil || ctx == nil || identity.key() == "" || root == "" {
 		return ErrNativeAgentLauncherUnavailable
 	}
 	authority, ok := launcher.readiness.(NativeWorkerRootAuthority)

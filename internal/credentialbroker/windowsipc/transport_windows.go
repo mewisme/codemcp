@@ -5,6 +5,7 @@ package windowsipc
 import (
 	"context"
 	"errors"
+	"sync"
 	"time"
 	"unsafe"
 
@@ -12,6 +13,7 @@ import (
 )
 
 const IOTimeout = 3 * time.Second
+const maxPipeInstances = 8
 
 type Server struct {
 	cfg     Config
@@ -28,7 +30,7 @@ func NewServer(cfg Config) (*Server, error) {
 	if err := ensureCurrentSID(p.broker); err != nil {
 		return nil, err
 	}
-	if err := verifyBrokerService(cfg.ServiceName, p.broker, windows.GetCurrentProcessId()); err != nil {
+	if err := verifyBrokerService(cfg.ServiceName, p.broker, windows.GetCurrentProcessId(), cfg.BrokerImageSHA256); err != nil {
 		return nil, err
 	}
 	sd, err := makeDescriptor(p, false)
@@ -47,10 +49,11 @@ func (s *Server) Serve(ctx context.Context) error {
 	if s == nil || ctx == nil || s.sd == nil || s.journal == nil {
 		return ErrDenied
 	}
+	defer clear(s.cfg.Key)
 	if err := ensureCurrentSID(s.p.broker); err != nil {
 		return err
 	}
-	if err := verifyBrokerService(s.cfg.ServiceName, s.p.broker, windows.GetCurrentProcessId()); err != nil {
+	if err := verifyBrokerService(s.cfg.ServiceName, s.p.broker, windows.GetCurrentProcessId(), s.cfg.BrokerImageSHA256); err != nil {
 		return err
 	}
 	path, err := windows.UTF16PtrFromString(s.cfg.PipeName)
@@ -58,32 +61,60 @@ func (s *Server) Serve(ctx context.Context) error {
 		return ErrDenied
 	}
 	attrs := windows.SecurityAttributes{Length: uint32(unsafe.Sizeof(windows.SecurityAttributes{})), SecurityDescriptor: s.sd}
-	for ctx.Err() == nil {
-		handle, err := windows.CreateNamedPipe(path,
-			windows.PIPE_ACCESS_DUPLEX|windows.FILE_FLAG_OVERLAPPED|windows.FILE_FLAG_FIRST_PIPE_INSTANCE,
-			windows.PIPE_TYPE_BYTE|windows.PIPE_READMODE_BYTE|windows.PIPE_WAIT|windows.PIPE_REJECT_REMOTE_CLIENTS,
-			1, MaxFrameBytes, MaxFrameBytes, uint32(IOTimeout/time.Millisecond), &attrs)
-		if err != nil {
-			return ErrDenied
-		}
-		if sd, err := windows.GetSecurityInfo(handle, windows.SE_KERNEL_OBJECT, windows.OWNER_SECURITY_INFORMATION|windows.DACL_SECURITY_INFORMATION); err != nil || verifyDescriptor(sd, s.p, false) != nil {
+	var handles []windows.Handle
+	defer func() {
+		for _, handle := range handles {
 			windows.CloseHandle(handle)
+		}
+	}()
+	for i := 0; i < maxPipeInstances; i++ {
+		access := uint32(windows.PIPE_ACCESS_DUPLEX | windows.FILE_FLAG_OVERLAPPED)
+		if i == 0 {
+			access |= windows.FILE_FLAG_FIRST_PIPE_INSTANCE
+		}
+		handle, err := windows.CreateNamedPipe(path, access,
+			windows.PIPE_TYPE_BYTE|windows.PIPE_READMODE_BYTE|windows.PIPE_WAIT|windows.PIPE_REJECT_REMOTE_CLIENTS,
+			uint32(maxPipeInstances), MaxFrameBytes, MaxFrameBytes, uint32(IOTimeout/time.Millisecond), &attrs)
+		if err != nil {
 			return ErrDenied
 		}
-		err = waitPipe(ctx, handle)
-		if err == nil {
-			s.serveConnection(ctx, handle)
-		}
-		windows.DisconnectNamedPipe(handle)
-		windows.CloseHandle(handle)
-		if ctx.Err() != nil {
-			return nil
-		}
-		if err != nil {
-			return err
+		handles = append(handles, handle)
+		if sd, err := windows.GetSecurityInfo(handle, windows.SE_KERNEL_OBJECT, windows.OWNER_SECURITY_INFORMATION|windows.DACL_SECURITY_INFORMATION); err != nil || verifyDescriptor(sd, s.p, false) != nil {
+			return ErrDenied
 		}
 	}
-	return nil
+	ctx, cancel := context.WithCancel(ctx)
+	defer cancel()
+	var group sync.WaitGroup
+	errors := make(chan error, len(handles))
+	for _, handle := range handles {
+		group.Add(1)
+		go func(handle windows.Handle) {
+			defer group.Done()
+			for ctx.Err() == nil {
+				err := waitPipe(ctx, handle)
+				if err == nil {
+					s.serveConnection(ctx, handle)
+				}
+				_ = windows.DisconnectNamedPipe(handle)
+				if ctx.Err() != nil {
+					return
+				}
+				if err != nil {
+					errors <- ErrDenied
+					cancel()
+					return
+				}
+			}
+		}(handle)
+	}
+	group.Wait()
+	select {
+	case err := <-errors:
+		return err
+	default:
+		return nil
+	}
 }
 
 func (s *Server) serveConnection(ctx context.Context, handle windows.Handle) {
@@ -101,7 +132,7 @@ func (s *Server) serveConnection(ctx context.Context, handle windows.Handle) {
 	if err != nil || verifyRequest(req, s.cfg) != nil {
 		return
 	}
-	if verifyBrokerService(s.cfg.ServiceName, s.p.broker, windows.GetCurrentProcessId()) != nil {
+	if verifyBrokerService(s.cfg.ServiceName, s.p.broker, windows.GetCurrentProcessId(), s.cfg.BrokerImageSHA256) != nil {
 		return
 	}
 	if req.Operation != InspectOperation || s.journal.consume(req) != nil || connCtx.Err() != nil {
@@ -157,23 +188,32 @@ func Call(ctx context.Context, cfg Config, req Request) (Receipt, error) {
 		return empty, ErrDenied
 	}
 	var brokerPID uint32
-	if windows.GetNamedPipeServerProcessId(handle, &brokerPID) != nil || verifyBrokerService(cfg.ServiceName, p.broker, brokerPID) != nil {
+	if windows.GetNamedPipeServerProcessId(handle, &brokerPID) != nil || verifyBrokerService(cfg.ServiceName, p.broker, brokerPID, cfg.BrokerImageSHA256) != nil {
 		return empty, ErrDenied
 	}
 	conn := &pipeConn{handle: handle, ctx: ctx}
 	if writeFrame(conn, req) != nil {
+		if ctx.Err() != nil {
+			return empty, ctx.Err()
+		}
 		return empty, ErrDenied
 	}
 	data, err := readFrame(conn)
 	if err != nil {
+		if ctx.Err() != nil {
+			return empty, ctx.Err()
+		}
 		return empty, ErrDenied
 	}
-	if verifyPeerProcess(handle, p.broker, true) != nil || verifyBrokerService(cfg.ServiceName, p.broker, brokerPID) != nil {
+	if verifyPeerProcess(handle, p.broker, true) != nil || verifyBrokerService(cfg.ServiceName, p.broker, brokerPID, cfg.BrokerImageSHA256) != nil {
 		return empty, ErrDenied
 	}
 	reply, err := decodeReceipt(data)
 	if err != nil || VerifyReceipt(reply, req, cfg.Key) != nil {
 		return empty, ErrDenied
+	}
+	if ctx.Err() != nil {
+		return empty, ctx.Err()
 	}
 	return reply, nil
 }

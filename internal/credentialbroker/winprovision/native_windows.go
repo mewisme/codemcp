@@ -17,15 +17,22 @@ import (
 
 type Native struct{}
 
-func (Native) Create(context.Context, Resource) error               { return ErrUnsupported }
-func (Native) Repair(context.Context, Resource, Observation) error  { return ErrUnsupported }
-func (Native) Restore(context.Context, Resource, Observation) error { return ErrUnsupported }
-func (Native) Remove(context.Context, Resource) error               { return ErrUnsupported }
+func (Native) Create(ctx context.Context, r Resource) error { return createNativeService(ctx, r) }
+func (Native) Repair(ctx context.Context, r Resource, before Observation) error {
+	return repairNativeService(ctx, r, before)
+}
+func (Native) Restore(ctx context.Context, r Resource, before Observation) error {
+	return restoreNativeService(ctx, r, before)
+}
+func (Native) Remove(ctx context.Context, r Resource) error { return removeNativeService(ctx, r) }
 
 type NativeOperator struct{}
 
 func (NativeOperator) ElevatedOperator(ctx context.Context) (string, error) {
 	if ctx.Err() != nil {
+		return "", ErrDenied
+	}
+	if verifyNativeController() != nil {
 		return "", ErrDenied
 	}
 	token := windows.GetCurrentProcessToken()
@@ -73,6 +80,10 @@ func inspectService(r Resource) (Observation, error) {
 	if !o.SafeAncestors {
 		return o, ErrUnsafe
 	}
+	if err := verifyServiceImage(r); err != nil {
+		return o, err
+	}
+	o.ImageVerified = true
 	m, err := mgr.Connect()
 	if err != nil {
 		return o, err
@@ -96,21 +107,22 @@ func inspectService(r Resource) (Observation, error) {
 		return o, err
 	}
 	o.Stopped = status.State == svc.Stopped
+	o.OriginalStartType = cfg.StartType
+	o.OriginalSIDType = cfg.SidType
 	o.IdentityVerified = cfg.ServiceType == windows.SERVICE_WIN32_OWN_PROCESS && strings.EqualFold(cfg.ServiceStartName, r.Account)
 	serviceSID, _, _, err := windows.LookupSID("", r.Account)
 	if err != nil || serviceSID == nil || !strings.HasPrefix(serviceSID.String(), "S-1-5-80-") {
 		o.IdentityVerified = false
 	}
-	// A matching path is not a verified image signature or digest.
-	o.ImageVerified = false
+	o.IdentityVerified = o.IdentityVerified && strings.EqualFold(cfg.BinaryPathName, `"`+r.Image+`"`)
 	sd, err := windows.GetNamedSecurityInfo(r.Name, windows.SE_SERVICE, windows.OWNER_SECURITY_INFORMATION|windows.DACL_SECURITY_INFORMATION)
 	if err != nil {
 		return o, err
 	}
-	o.OwnerVerified, o.DescriptorVerified = serviceSecurity(sd, serviceSID)
+	o.OwnerVerified, o.DescriptorVerified = serviceSecurity(sd)
 	// Ownership requires an independently protected installer provenance record.
 	o.Managed = false
-	o.PolicyMatched = o.IdentityVerified && o.ImageVerified && o.DescriptorVerified
+	o.PolicyMatched = o.IdentityVerified && o.ImageVerified && o.DescriptorVerified && cfg.StartType == mgr.StartDisabled && cfg.SidType == windows.SERVICE_SID_TYPE_UNRESTRICTED
 	return o, nil
 }
 
@@ -183,8 +195,8 @@ func safeWindowsParents(name string) bool {
 	}
 }
 
-func serviceSecurity(sd *windows.SECURITY_DESCRIPTOR, broker *windows.SID) (bool, bool) {
-	if sd == nil || broker == nil {
+func serviceSecurity(sd *windows.SECURITY_DESCRIPTOR) (bool, bool) {
+	if sd == nil {
 		return false, false
 	}
 	owner, _, err := sd.Owner()
@@ -194,7 +206,7 @@ func serviceSecurity(sd *windows.SECURITY_DESCRIPTOR, broker *windows.SID) (bool
 	system, _ := windows.StringToSid("S-1-5-18")
 	admin, _ := windows.StringToSid("S-1-5-32-544")
 	validOwner := owner != nil && (owner.Equals(system) || owner.Equals(admin))
-	return validOwner, validOwner && aclStrict(sd, []*windows.SID{system, admin, broker}, nil)
+	return validOwner, validOwner && aclStrict(sd, []*windows.SID{system, admin}, nil)
 }
 
 func secretSecurity(sd *windows.SECURITY_DESCRIPTOR, broker, worker *windows.SID) (bool, bool) {

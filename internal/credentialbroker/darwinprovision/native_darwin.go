@@ -37,7 +37,7 @@ type SystemCommands struct{}
 
 func (SystemCommands) Run(ctx context.Context, binary string, args ...string) ([]byte, error) {
 	switch binary {
-	case "/usr/bin/dscl", "/usr/bin/id", "/bin/launchctl", "/bin/ls", "/bin/ps":
+	case "/usr/bin/dscl", "/usr/bin/id", "/usr/bin/codesign", "/bin/launchctl", "/bin/ls", "/bin/ps":
 	default:
 		return nil, ErrUnsafe
 	}
@@ -72,6 +72,15 @@ func privileged() bool {
 	return os.Getuid() == 0 && os.Geteuid() == 0 && os.Getgid() == 0 && os.Getegid() == 0
 }
 
+func nativeCommands(commands CommandRunner) bool {
+	switch commands.(type) {
+	case SystemCommands, *SystemCommands:
+		return true
+	default:
+		return false
+	}
+}
+
 func safeACL(ctx context.Context, commands CommandRunner, path string) error {
 	data, err := commands.Run(ctx, "/bin/ls", "-lde", path)
 	if err != nil || len(data) == 0 || len(data) > 8192 {
@@ -98,9 +107,11 @@ func openDir(ctx context.Context, commands CommandRunner, name string, private b
 		return -1, ErrUnsafe
 	}
 	current := "/"
-	if err = safeACL(ctx, commands, current); err != nil {
+	var root unix.Stat_t
+	if unix.Fstat(fd, &root) != nil || root.Mode&unix.S_IFMT != unix.S_IFDIR || root.Uid != 0 ||
+		root.Gid != 0 || root.Mode&0022 != 0 || safeACL(ctx, commands, current) != nil {
 		unix.Close(fd)
-		return -1, err
+		return -1, ErrUnsafe
 	}
 	for _, part := range strings.Split(strings.TrimPrefix(name, "/"), "/") {
 		if part == "" || part == "." || part == ".." {
@@ -108,18 +119,20 @@ func openDir(ctx context.Context, commands CommandRunner, name string, private b
 			return -1, ErrUnsafe
 		}
 		next, e := unix.Openat(fd, part, unix.O_RDONLY|unix.O_DIRECTORY|unix.O_NOFOLLOW|unix.O_CLOEXEC, 0)
-		unix.Close(fd)
 		if e != nil {
-			return -1, ErrUnsafe
-		}
-		fd = next
-		current = filepath.Join(current, part)
-		var s unix.Stat_t
-		if unix.Fstat(fd, &s) != nil || s.Mode&unix.S_IFMT != unix.S_IFDIR || s.Uid != 0 || s.Mode&0022 != 0 ||
-			safeACL(ctx, commands, current) != nil {
 			unix.Close(fd)
 			return -1, ErrUnsafe
 		}
+		current = filepath.Join(current, part)
+		var s unix.Stat_t
+		if unix.Fstat(next, &s) != nil || s.Mode&unix.S_IFMT != unix.S_IFDIR || s.Uid != 0 ||
+			s.Gid != 0 || s.Mode&0022 != 0 || pinnedACL(ctx, commands, fd, part, next, current) != nil {
+			unix.Close(next)
+			unix.Close(fd)
+			return -1, ErrUnsafe
+		}
+		unix.Close(fd)
+		fd = next
 	}
 	var s unix.Stat_t
 	if unix.Fstat(fd, &s) != nil || s.Mode&unix.S_IFMT != unix.S_IFDIR || s.Uid != 0 || s.Gid != 0 || s.Mode&0022 != 0 ||
@@ -128,6 +141,17 @@ func openDir(ctx context.Context, commands CommandRunner, name string, private b
 		return -1, ErrUnsafe
 	}
 	return fd, nil
+}
+
+func pinnedACL(ctx context.Context, commands CommandRunner, dirfd int, name string, filefd int, path string) error {
+	var before, linked, after unix.Stat_t
+	if unix.Fstat(filefd, &before) != nil || unix.Fstatat(dirfd, name, &linked, unix.AT_SYMLINK_NOFOLLOW) != nil ||
+		!sameStat(before, linked) || safeACL(ctx, commands, path) != nil ||
+		unix.Fstatat(dirfd, name, &linked, unix.AT_SYMLINK_NOFOLLOW) != nil ||
+		unix.Fstat(filefd, &after) != nil || !sameStat(before, linked) || !sameStat(before, after) {
+		return ErrUnsafe
+	}
+	return nil
 }
 
 func readPinned(fd int, name string, max int) ([]byte, unix.Stat_t, error) {
@@ -149,8 +173,9 @@ func readPinned(fd int, name string, max int) ([]byte, unix.Stat_t, error) {
 	if err != nil || len(data) != int(st.Size) {
 		return nil, st, ErrUnsafe
 	}
-	var current unix.Stat_t
-	if unix.Fstatat(fd, name, &current, unix.AT_SYMLINK_NOFOLLOW) != nil || !sameStat(st, current) {
+	var current, opened unix.Stat_t
+	if unix.Fstat(filefd, &opened) != nil || !sameStat(st, opened) || opened.Size != st.Size ||
+		unix.Fstatat(fd, name, &current, unix.AT_SYMLINK_NOFOLLOW) != nil || !sameStat(st, current) || current.Size != st.Size {
 		return nil, st, ErrUnsafe
 	}
 	return data, st, nil
@@ -158,7 +183,7 @@ func readPinned(fd int, name string, max int) ([]byte, unix.Stat_t, error) {
 
 func sameStat(a, b unix.Stat_t) bool {
 	return a.Dev == b.Dev && a.Ino == b.Ino && a.Ctim == b.Ctim && a.Mode == b.Mode &&
-		a.Uid == b.Uid && a.Gid == b.Gid && a.Nlink == b.Nlink
+		a.Uid == b.Uid && a.Gid == b.Gid && a.Nlink == b.Nlink && a.Mtim == b.Mtim
 }
 
 func createPinned(fd int, name string, data []byte, mode uint32) error {
@@ -215,6 +240,8 @@ type SystemHost struct {
 	brokerUID   uint32
 	config      Config
 	proposal    Proposal
+	rollback    bool
+	mutated     map[string]bool
 }
 
 func NewSystemHost(commands CommandRunner) *SystemHost {
@@ -327,6 +354,9 @@ func (h *SystemHost) checkMembership(ctx context.Context, r Resource) error {
 			gid == uint64(h.config.Worker.GID) && r.Name != WorkerName {
 			return ErrUnsafe
 		}
+		if gid != uint64(r.GID) || seenPrimary {
+			return ErrUnsafe
+		}
 		if gid == uint64(r.GID) {
 			seenPrimary = true
 		}
@@ -365,7 +395,7 @@ func (h *SystemHost) ownedStamp(ctx context.Context, r Resource, st *unix.Stat_t
 		return false, nil
 	}
 	if err != nil || info.Mode&07777 != 0600 ||
-		safeACL(ctx, h.Commands, filepath.Join(manifestDir, filenameFor(r))) != nil {
+		pinnedFileACL(ctx, h.Commands, fd, filenameFor(r), filepath.Join(manifestDir, filenameFor(r)), info) != nil {
 		return false, ErrUnsafe
 	}
 	var s stamp
@@ -377,6 +407,19 @@ func (h *SystemHost) ownedStamp(ctx context.Context, r Resource, st *unix.Stat_t
 		return false, ErrUnsafe
 	}
 	return true, nil
+}
+
+func pinnedFileACL(ctx context.Context, commands CommandRunner, dirfd int, name, path string, expected unix.Stat_t) error {
+	filefd, err := unix.Openat(dirfd, name, unix.O_RDONLY|unix.O_NOFOLLOW|unix.O_NONBLOCK|unix.O_CLOEXEC, 0)
+	if err != nil {
+		return ErrUnsafe
+	}
+	defer unix.Close(filefd)
+	var current unix.Stat_t
+	if unix.Fstat(filefd, &current) != nil || !sameStat(current, expected) || current.Size != expected.Size {
+		return ErrUnsafe
+	}
+	return pinnedACL(ctx, commands, dirfd, name, filefd, path)
 }
 
 func (h *SystemHost) Inspect(ctx context.Context, r Resource) (Observation, error) {
@@ -405,7 +448,8 @@ func (h *SystemHost) Inspect(ctx context.Context, r Resource) (Observation, erro
 		}
 		return Observation{}, nil
 	}
-	if err != nil || st.Mode&07777 != 0644 || safeACL(ctx, h.Commands, r.Name) != nil {
+	if err != nil || st.Mode&07777 != 0644 ||
+		pinnedFileACL(ctx, h.Commands, fd, filepath.Base(r.Name), r.Name, st) != nil {
 		return Observation{}, ErrUnsafe
 	}
 	sum := sha256.Sum256(data)
@@ -440,7 +484,9 @@ func (h *SystemHost) deleteStamp(ctx context.Context, r Resource) error {
 		return err
 	}
 	defer unix.Close(fd)
-	if _, _, err := readPinned(fd, filenameFor(r), 4096); err != nil {
+	_, st, err := readPinned(fd, filenameFor(r), 4096)
+	if err != nil || st.Mode&07777 != 0600 ||
+		pinnedFileACL(ctx, h.Commands, fd, filenameFor(r), filepath.Join(manifestDir, filenameFor(r)), st) != nil {
 		return ErrUnsafe
 	}
 	if unix.Unlinkat(fd, filenameFor(r), 0) != nil {
@@ -532,7 +578,16 @@ func (h *SystemHost) installAccount(ctx context.Context, r Resource) error {
 }
 
 func (h *SystemHost) launch(ctx context.Context, op Operation, r Resource) error {
-	if r.Name != BrokerPlist && r.Name != HelperPlist {
+	if !h.admitted(op, r) && !(op == Uninstall && h.rollback && h.admitted(h.proposal.Operation, r)) ||
+		r.Kind != Plist || r.Name != BrokerPlist && r.Name != HelperPlist {
+		return ErrAuthority
+	}
+	path, signature, _, err := h.binaryFor(r)
+	if err != nil || h.verifyBinary(ctx, path, signature) != nil {
+		return ErrUnsafe
+	}
+	o, err := h.Inspect(ctx, r)
+	if err != nil || !matching(r, o) {
 		return ErrUnsafe
 	}
 	label := BrokerLabel
@@ -546,28 +601,12 @@ func (h *SystemHost) launch(ctx context.Context, op Operation, r Resource) error
 		if err != nil {
 			return ErrUnsafe
 		}
-		output, err := h.Commands.Run(ctx, "/bin/launchctl", "print", target)
-		if err != nil {
-			return ErrUnsafe
-		}
-		pids := launchPID.FindAllSubmatch(output, -1)
-		if len(pids) != 1 {
-			return ErrUnsafe
-		}
-		pid, err := strconv.Atoi(string(pids[0][1]))
-		if err != nil || pid <= 1 {
-			return ErrUnsafe
-		}
-		out, err := h.Commands.Run(ctx, "/bin/ps", "-o", "uid=", "-p", strconv.Itoa(pid))
-		if err != nil {
-			return ErrUnsafe
-		}
-		uid, err := strconv.ParseUint(strings.TrimSpace(string(out)), 10, 32)
 		expected := uint64(h.brokerUID)
 		if r.Name == HelperPlist {
 			expected = 0
 		}
-		if err != nil || uid != expected {
+		if h.checkLaunchedProcess(ctx, target, path, expected) != nil || h.verifyBinary(ctx, path, signature) != nil {
+			_, _ = h.Commands.Run(context.WithoutCancel(ctx), "/bin/launchctl", "bootout", target)
 			return ErrUnsafe
 		}
 	case Uninstall:
@@ -583,32 +622,105 @@ func (h *SystemHost) launch(ctx context.Context, op Operation, r Resource) error
 
 var launchPID = regexp.MustCompile(`(?m)^[ \t]*pid = ([0-9]+)[ \t]*$`)
 
-func (h *SystemHost) verifyBinary(ctx context.Context, path string) error {
+func (h *SystemHost) checkLaunchedProcess(ctx context.Context, target, path string, expectedUID uint64) error {
+	output, err := h.Commands.Run(ctx, "/bin/launchctl", "print", target)
+	if err != nil {
+		return ErrUnsafe
+	}
+	pids := launchPID.FindAllSubmatch(output, -1)
+	if len(pids) != 1 {
+		return ErrUnsafe
+	}
+	pid, err := strconv.Atoi(string(pids[0][1]))
+	if err != nil || pid <= 1 {
+		return ErrUnsafe
+	}
+	uidOutput, err := h.Commands.Run(ctx, "/bin/ps", "-o", "uid=", "-p", strconv.Itoa(pid))
+	if err != nil {
+		return ErrUnsafe
+	}
+	uid, err := strconv.ParseUint(strings.TrimSpace(string(uidOutput)), 10, 32)
+	if err != nil || uid != expectedUID {
+		return ErrUnsafe
+	}
+	pathOutput, err := h.Commands.Run(ctx, "/bin/ps", "-o", "comm=", "-p", strconv.Itoa(pid))
+	if err != nil || strings.TrimSpace(string(pathOutput)) != path {
+		return ErrUnsafe
+	}
+	return nil
+}
+
+func (h *SystemHost) binaryFor(r Resource) (string, BinarySignature, string, error) {
+	switch r.Name {
+	case BrokerPlist:
+		return BrokerExecutable, h.config.BrokerBinary, BrokerLabel, nil
+	case HelperPlist:
+		return HelperExecutable, h.config.HelperBinary, HelperLabel, nil
+	default:
+		return "", BinarySignature{}, "", ErrUnsafe
+	}
+}
+
+func signingRequirement(identifier, teamID string) string {
+	return `identifier "` + identifier + `" and anchor apple generic and certificate leaf[subject.OU] = "` + teamID + `"`
+}
+
+func (h *SystemHost) verifyBinary(ctx context.Context, path string, signature BinarySignature) error {
+	identifier := ""
+	switch path {
+	case BrokerExecutable:
+		identifier = BrokerLabel
+	case HelperExecutable:
+		identifier = HelperLabel
+	default:
+		return ErrUnsafe
+	}
+	if !signature.valid() || ctx == nil || ctx.Err() != nil {
+		return ErrUnsafe
+	}
 	fd, err := openDir(ctx, h.Commands, filepath.Dir(path), false)
 	if err != nil {
 		return err
 	}
 	defer unix.Close(fd)
 	var info unix.Stat_t
-	f, e := unix.Openat(fd, filepath.Base(path), unix.O_RDONLY|unix.O_NOFOLLOW|unix.O_CLOEXEC, 0)
+	name := filepath.Base(path)
+	f, e := unix.Openat(fd, name, unix.O_RDONLY|unix.O_NOFOLLOW|unix.O_NONBLOCK|unix.O_CLOEXEC, 0)
 	if e != nil {
 		return ErrUnsafe
 	}
-	defer unix.Close(f)
+	file := os.NewFile(uintptr(f), "verified-binary")
+	defer file.Close()
 	if unix.Fstat(f, &info) != nil || info.Mode&unix.S_IFMT != unix.S_IFREG || info.Uid != 0 ||
-		info.Gid != 0 || info.Mode&07777 != 0755 || info.Nlink != 1 ||
-		safeACL(ctx, h.Commands, path) != nil {
+		info.Gid != 0 || info.Mode&07777 != 0755 || info.Nlink != 1 || info.Size <= 0 || info.Size > 256<<20 ||
+		pinnedACL(ctx, h.Commands, fd, name, f, path) != nil {
+		return ErrUnsafe
+	}
+	hash := sha256.New()
+	if size, err := io.Copy(hash, file); err != nil || size != info.Size ||
+		hex.EncodeToString(hash.Sum(nil)) != signature.SHA256 {
+		return ErrUnsafe
+	}
+	if _, err := h.Commands.Run(ctx, "/usr/bin/codesign", "--verify", "--strict", "--all-architectures", path); err != nil {
+		return ErrUnsafe
+	}
+	if _, err := h.Commands.Run(ctx, "/usr/bin/codesign", "--verify", "--strict", "--test-requirement="+signingRequirement(identifier, signature.TeamID), path); err != nil {
+		return ErrUnsafe
+	}
+	var current, opened unix.Stat_t
+	if unix.Fstat(f, &opened) != nil || unix.Fstatat(fd, name, &current, unix.AT_SYMLINK_NOFOLLOW) != nil ||
+		!sameStat(info, opened) || !sameStat(info, current) || info.Size != opened.Size || info.Size != current.Size {
 		return ErrUnsafe
 	}
 	return nil
 }
 
 func (h *SystemHost) applyPlist(ctx context.Context, op Operation, r Resource) error {
-	path := BrokerExecutable
-	if r.Name == HelperPlist {
-		path = HelperExecutable
+	path, signature, _, err := h.binaryFor(r)
+	if err != nil {
+		return err
 	}
-	if err := h.verifyBinary(ctx, path); err != nil {
+	if err = h.verifyBinary(ctx, path, signature); err != nil {
 		return err
 	}
 	fd, err := openDir(ctx, h.Commands, filepath.Dir(r.Name), false)
@@ -668,10 +780,14 @@ func (h *SystemHost) admitted(op Operation, r Resource) bool {
 }
 
 func (h *SystemHost) Apply(ctx context.Context, op Operation, r Resource) error {
-	if !privileged() || ctx == nil || ctx.Err() != nil || !h.admitted(op, r) {
+	if !privileged() || ctx == nil || ctx.Err() != nil || !h.admitted(op, r) || h.mutated == nil {
 		return ErrAuthority
 	}
-	return h.applyResource(ctx, op, r)
+	if err := h.applyResource(ctx, op, r); err != nil {
+		return err
+	}
+	h.mutated[r.Name] = true
+	return nil
 }
 
 func (h *SystemHost) applyResource(ctx context.Context, op Operation, r Resource) error {
@@ -709,22 +825,34 @@ func (h *SystemHost) applyResource(ctx context.Context, op Operation, r Resource
 
 func (h *SystemHost) Undo(ctx context.Context, op Operation, r Resource) error {
 	// Never recreate deleted identities or overwrite previous files automatically.
-	if op == Uninstall || !privileged() || ctx == nil || ctx.Err() != nil || !h.admitted(op, r) {
+	if op == Uninstall || !privileged() || ctx == nil || ctx.Err() != nil || !h.admitted(op, r) || !h.mutated[r.Name] {
 		return ErrUnsafe
 	}
 	o, err := h.Inspect(ctx, r)
 	if err != nil || !matching(r, o) {
 		return ErrUnsafe
 	}
-	return h.applyResource(ctx, Uninstall, r)
+	h.rollback = true
+	defer func() { h.rollback = false }()
+	if err := h.applyResource(ctx, Uninstall, r); err != nil {
+		return err
+	}
+	delete(h.mutated, r.Name)
+	return nil
 }
 
 func (h *SystemHost) Begin(ctx context.Context, p Proposal, r Receipt) error {
 	h.mu.Lock()
-	if !privileged() || h.journal != nil || !validReceipt(p, r, time.Now()) ||
-		verifyController(ctx, h.Commands, p.Config.Controller) != nil {
+	if !privileged() || !nativeCommands(h.Commands) || h.journal != nil || !validReceipt(p, r, time.Now()) ||
+		verifyController(ctx, h.Commands, p.Config.Controller) != nil ||
+		spentReceipt(ctx, h.Commands, r) != nil {
 		h.mu.Unlock()
 		return ErrAuthority
+	}
+	if h.verifyBinary(ctx, BrokerExecutable, p.Config.BrokerBinary) != nil ||
+		h.verifyBinary(ctx, HelperExecutable, p.Config.HelperBinary) != nil {
+		h.mu.Unlock()
+		return ErrUnsafe
 	}
 	fd, err := openDir(ctx, h.Commands, transactionDir, true)
 	if err != nil {
@@ -743,7 +871,7 @@ func (h *SystemHost) Begin(ctx context.Context, p Proposal, r Receipt) error {
 		return err
 	}
 	for _, name := range names {
-		if strings.HasPrefix(name, "intent-") {
+		if strings.HasPrefix(name, "intent-") || name == "complete-"+r.Nonce {
 			unix.Close(fd)
 			h.mu.Unlock()
 			return ErrUnsafe
@@ -781,6 +909,7 @@ func (h *SystemHost) Begin(ctx context.Context, p Proposal, r Receipt) error {
 	h.brokerUID = p.Config.Broker.UID
 	h.config = p.Config
 	h.proposal = p
+	h.mutated = map[string]bool{}
 	return nil
 }
 
@@ -859,10 +988,35 @@ func (h *SystemHost) Close() error {
 		h.mu.Unlock()
 	}
 	h.proposal = Proposal{}
+	h.rollback = false
+	h.mutated = nil
 	return nil
 }
 
 type SystemAuthority struct{ Commands CommandRunner }
+
+func spentReceipt(ctx context.Context, commands CommandRunner, r Receipt) error {
+	fd, err := openDir(ctx, commands, approvalDir, true)
+	if err != nil {
+		return ErrAuthority
+	}
+	defer unix.Close(fd)
+	name := "spent-" + r.Nonce
+	data, st, err := readPinned(fd, name, 4096)
+	if err != nil || st.Mode&07777 != 0600 ||
+		pinnedFileACL(ctx, commands, fd, name, filepath.Join(approvalDir, name), st) != nil {
+		return ErrAuthority
+	}
+	var saved Receipt
+	if json.Unmarshal(data, &saved) != nil || saved != r {
+		return ErrAuthority
+	}
+	var pending unix.Stat_t
+	if err = unix.Fstatat(fd, "approved-"+r.Nonce, &pending, unix.AT_SYMLINK_NOFOLLOW); !errors.Is(err, unix.ENOENT) {
+		return ErrAuthority
+	}
+	return nil
+}
 
 func (a SystemAuthority) Consume(ctx context.Context, p Proposal, r Receipt) error {
 	if !privileged() || !validReceipt(p, r, time.Now()) {
@@ -872,7 +1026,7 @@ func (a SystemAuthority) Consume(ctx context.Context, p Proposal, r Receipt) err
 	if commands == nil {
 		commands = SystemCommands{}
 	}
-	if verifyController(ctx, commands, p.Config.Controller) != nil {
+	if !nativeCommands(commands) || verifyController(ctx, commands, p.Config.Controller) != nil {
 		return ErrAuthority
 	}
 	fd, err := openDir(ctx, commands, approvalDir, true)
@@ -887,7 +1041,7 @@ func (a SystemAuthority) Consume(ctx context.Context, p Proposal, r Receipt) err
 	name := "approved-" + r.Nonce
 	data, st, err := readPinned(fd, name, 4096)
 	if err != nil || st.Mode&07777 != 0600 ||
-		safeACL(ctx, commands, filepath.Join(approvalDir, name)) != nil {
+		pinnedFileACL(ctx, commands, fd, name, filepath.Join(approvalDir, name), st) != nil {
 		return ErrAuthority
 	}
 	var saved Receipt
@@ -895,7 +1049,7 @@ func (a SystemAuthority) Consume(ctx context.Context, p Proposal, r Receipt) err
 		return ErrAuthority
 	}
 	var exists unix.Stat_t
-	if unix.Fstatat(fd, "spent-"+r.Nonce, &exists, unix.AT_SYMLINK_NOFOLLOW) == nil {
+	if err = unix.Fstatat(fd, "spent-"+r.Nonce, &exists, unix.AT_SYMLINK_NOFOLLOW); !errors.Is(err, unix.ENOENT) {
 		return ErrAuthority
 	}
 	// Atomic durable rename makes the receipt one-time even across restart.

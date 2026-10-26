@@ -5,7 +5,7 @@ import os from "node:os"
 import path from "node:path"
 import test from "node:test"
 
-const script = path.resolve(import.meta.dirname, "phase4-native-boundary.sh")
+const script = path.resolve(import.meta.dirname, "native-broker-boundary.sh")
 
 function run(args, configDir) {
   return spawnSync("bash", [script, ...args], {
@@ -24,7 +24,7 @@ test("host acceptance harness requires an explicit mode", () => {
 })
 
 test("source and acceptance require isolated repository-owned test configuration", () => {
-  const outside = fs.mkdtempSync(path.join(os.tmpdir(), "phase4-host-acceptance-"))
+  const outside = fs.mkdtempSync(path.join(os.tmpdir(), "native-broker-host-acceptance-"))
   try {
     for (const mode of ["source", "acceptance"]) {
       for (const config of ["", outside]) {

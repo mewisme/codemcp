@@ -8,6 +8,7 @@ import (
 	"io"
 	"os"
 	"os/signal"
+	"strings"
 
 	"go.mewis.me/codemcp/internal/credentialbroker/windowsipc"
 )
@@ -37,6 +38,7 @@ func run(ctx context.Context, args []string, out io.Writer) error {
 	fs.StringVar(&cfg.ServiceName, "service-name", "", "preprovisioned own-process Windows service name")
 	fs.StringVar(&cfg.PipeName, "pipe-name", "", "local named-pipe endpoint")
 	fs.StringVar(&cfg.BrokerSID, "broker-sid", "", "actual broker account SID")
+	fs.StringVar(&cfg.BrokerImageSHA256, "broker-image-sha256", "", "pinned SHA-256 of the installed broker executable")
 	fs.StringVar(&cfg.ControllerSID, "controller-sid", "", "controller account SID")
 	fs.StringVar(&cfg.WorkerSID, "worker-sid", "", "denied worker account SID")
 	fs.StringVar(&cfg.JournalDir, "journal-dir", "", "preprovisioned broker-only durable replay directory")
@@ -44,7 +46,8 @@ func run(ctx context.Context, args []string, out io.Writer) error {
 	fs.StringVar(&cfg.Scope.Account, "scope-account", "", "pinned inspection account")
 	fs.StringVar(&cfg.Scope.Name, "scope-name", "", "pinned inspection subject")
 	if fs.Parse(args) != nil || fs.NArg() != 0 || *serve == *inspect || *keyFile == "" || cfg.ServiceName == "" || cfg.PipeName == "" ||
-		cfg.BrokerSID == "" || cfg.ControllerSID == "" || cfg.WorkerSID == "" || cfg.Scope.Domain == "" || cfg.Scope.Account == "" || cfg.Scope.Name == "" || (*serve && cfg.JournalDir == "") || (*inspect && cfg.JournalDir != "") {
+		cfg.BrokerSID == "" || len(cfg.BrokerImageSHA256) != 64 || strings.Trim(cfg.BrokerImageSHA256, "0123456789abcdef") != "" ||
+		cfg.ControllerSID == "" || cfg.WorkerSID == "" || cfg.Scope.Domain == "" || cfg.Scope.Account == "" || cfg.Scope.Name == "" || (*serve && cfg.JournalDir == "") || (*inspect && cfg.JournalDir != "") {
 		return errInvalidInvocation
 	}
 	key, err := windowsipc.LoadKey(cfg, *keyFile)

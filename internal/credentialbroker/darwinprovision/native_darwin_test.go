@@ -7,8 +7,11 @@ import (
 	"errors"
 	"fmt"
 	"os"
+	"path/filepath"
 	"strings"
 	"testing"
+
+	"golang.org/x/sys/unix"
 )
 
 type fakeCommands struct {
@@ -36,6 +39,54 @@ func TestDarwinCommandPolicy(t *testing.T) {
 		if _, err := (SystemCommands{}).Run(ctx, binary, "ignored"); !errors.Is(err, ErrUnsafe) {
 			t.Fatalf("unapproved command accepted: %s: %v", binary, err)
 		}
+	}
+}
+
+func TestRealProvisionerRejectsMockCommandAuthority(t *testing.T) {
+	if !nativeCommands(SystemCommands{}) || !nativeCommands(&SystemCommands{}) || nativeCommands(&fakeCommands{}) {
+		t.Fatal("command injection can bypass local authorization or codesign")
+	}
+}
+
+func TestPinnedACLRejectsRelativeInodeReplacement(t *testing.T) {
+	root := t.TempDir()
+	path := filepath.Join(root, "owned")
+	if err := os.WriteFile(path, []byte("original"), 0600); err != nil {
+		t.Fatal(err)
+	}
+	dirfd, err := unix.Open(root, unix.O_RDONLY|unix.O_DIRECTORY|unix.O_NOFOLLOW, 0)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer unix.Close(dirfd)
+	filefd, err := unix.Openat(dirfd, "owned", unix.O_RDONLY|unix.O_NOFOLLOW, 0)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer unix.Close(filefd)
+	mock := &fakeCommands{responses: map[string]string{
+		"/bin/ls -lde " + path: "-rw------- 1 root wheel 8 Oct 26 12:00 " + path + "\n",
+	}}
+	if err := pinnedACL(context.Background(), mock, dirfd, "owned", filefd, path); err != nil {
+		t.Fatalf("unchanged inode rejected: %v", err)
+	}
+	if err := os.Rename(path, filepath.Join(root, "old")); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(path, []byte("replacement"), 0600); err != nil {
+		t.Fatal(err)
+	}
+	if err := pinnedACL(context.Background(), mock, dirfd, "owned", filefd, path); !errors.Is(err, ErrUnsafe) {
+		t.Fatalf("relative inode replacement accepted: %v", err)
+	}
+	if err := os.Remove(path); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Symlink("old", path); err != nil {
+		t.Fatal(err)
+	}
+	if err := pinnedACL(context.Background(), mock, dirfd, "owned", filefd, path); !errors.Is(err, ErrUnsafe) {
+		t.Fatalf("symlink replacement accepted: %v", err)
 	}
 }
 func TestControllerDirectoryServiceAttestation(t *testing.T) {
@@ -93,33 +144,99 @@ func TestLaunchdProcessIdentityUsesTrustedFixedLabels(t *testing.T) {
 		name  string
 		plist string
 		uid   string
+		path  string
+		pid   string
 		allow bool
 	}{
-		{"broker", BrokerPlist, "420", true},
-		{"helper", HelperPlist, "0", true},
-		{"wrong-broker", BrokerPlist, "421", false},
-		{"wrong-helper", HelperPlist, "420", false},
+		{"broker", BrokerPlist, "420", BrokerExecutable, "1234", true},
+		{"helper", HelperPlist, "0", HelperExecutable, "1234", true},
+		{"wrong-broker", BrokerPlist, "421", BrokerExecutable, "1234", false},
+		{"wrong-helper", HelperPlist, "420", HelperExecutable, "1234", false},
+		{"unexpected-path", BrokerPlist, "420", HelperExecutable, "1234", false},
+		{"unexpected-pid", HelperPlist, "0", HelperExecutable, "1", false},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			label := BrokerLabel
 			if tc.plist == HelperPlist {
 				label = HelperLabel
 			}
+			path := BrokerExecutable
+			uid := uint64(420)
+			if tc.plist == HelperPlist {
+				path = HelperExecutable
+				uid = 0
+			}
 			mock := &fakeCommands{responses: map[string]string{
-				"/bin/launchctl bootstrap system " + tc.plist: "",
-				"/bin/launchctl print system/" + label:        "    pid = 1234\n",
-				"/bin/ps -o uid= -p 1234":                     tc.uid + "\n",
+				"/bin/launchctl print system/" + label: "    pid = " + tc.pid + "\n",
+				"/bin/ps -o uid= -p " + tc.pid:         tc.uid + "\n",
+				"/bin/ps -o comm= -p " + tc.pid:        tc.path + "\n",
 			}}
 			host := NewSystemHost(mock)
-			host.brokerUID = 420
-			err := host.launch(context.Background(), Install, Resource{Kind: Plist, Name: tc.plist})
+			err := host.checkLaunchedProcess(context.Background(), "system/"+label, path, uid)
 			if (err == nil) != tc.allow {
 				t.Fatalf("launch process uid %s: %v", tc.uid, err)
 			}
-			if len(mock.calls) != 3 {
-				t.Fatalf("unexpected command sequence: %+v", mock.calls)
+			if tc.allow && len(mock.calls) != 3 {
+				t.Fatalf("unexpected process checks: %+v", mock.calls)
 			}
 		})
+	}
+}
+
+func TestUnadmittedLaunchIsRejectedBeforeCommands(t *testing.T) {
+	mock := &fakeCommands{}
+	h := NewSystemHost(mock)
+	for _, op := range []Operation{Install, Repair, Uninstall} {
+		if err := h.launch(context.Background(), op, Resource{Kind: Plist, Name: HelperPlist}); !errors.Is(err, ErrAuthority) {
+			t.Fatalf("unauthorized %s accepted: %v", op, err)
+		}
+	}
+	if len(mock.calls) != 0 {
+		t.Fatalf("launched before durable admission: %v", mock.calls)
+	}
+}
+
+func TestRollbackRejectsUnrecordedResource(t *testing.T) {
+	p, err := Preview(testConfig(), Install)
+	if err != nil {
+		t.Fatal(err)
+	}
+	f, err := os.CreateTemp(t.TempDir(), "journal-")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer f.Close()
+	h := NewSystemHost(&fakeCommands{})
+	h.journal = f
+	h.proposal = p
+	h.mutated = map[string]bool{}
+	if err := h.Undo(context.Background(), Install, p.Resources[0]); !errors.Is(err, ErrUnsafe) {
+		t.Fatalf("rollback removed unrecorded resource: %v", err)
+	}
+}
+
+func TestBinarySignatureRequirementPinning(t *testing.T) {
+	for _, tc := range []struct {
+		name   string
+		digest string
+		team   string
+		valid  bool
+	}{
+		{"valid", strings.Repeat("a", 64), "ABCDE12345", true},
+		{"uppercase-hash", strings.Repeat("A", 64), "ABCDE12345", false},
+		{"invalid-hash", strings.Repeat("g", 64), "ABCDE12345", false},
+		{"invalid-team", strings.Repeat("a", 64), "ABCDE1234!", false},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			s := BinarySignature{SHA256: tc.digest, TeamID: tc.team}
+			if s.valid() != tc.valid {
+				t.Fatalf("incorrect binary signature validation: %+v", s)
+			}
+		})
+	}
+	if got := signingRequirement(BrokerLabel, "ABCDE12345"); !strings.Contains(got, `identifier "`+BrokerLabel+`"`) ||
+		!strings.Contains(got, `certificate leaf[subject.OU] = "ABCDE12345"`) {
+		t.Fatalf("unexpected signed requirement: %q", got)
 	}
 }
 func TestWorkerGroupIsolation(t *testing.T) {

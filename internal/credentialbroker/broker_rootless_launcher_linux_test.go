@@ -86,6 +86,15 @@ func TestRootlessMultiUIDAcceptance(t *testing.T) {
 		if err := requireStaticRootlessTestBinary(os.Args[0]); err != nil {
 			t.Fatal("ROOTLESS_E2E NOT_VERIFIED: ", err)
 		}
+		for _, kind := range []string{"uid", "gid"} {
+			data, err := os.ReadFile("/proc/self/" + kind + "_map")
+			if err != nil {
+				t.Fatalf("ROOTLESS_E2E NOT_VERIFIED: cannot inspect preprovisioned %s map: %v", kind, err)
+			}
+			if err := validateRootlessIDMap(string(data), []uint64{0, 1, 2, 3, 4}); err != nil {
+				t.Fatalf("ROOTLESS_E2E NOT_VERIFIED: manual %s map cannot prove five distinct non-root outside principals: %v", kind, err)
+			}
+		}
 		if err := syscall.Setgroups(nil); err != nil {
 			t.Fatalf("ROOTLESS_E2E NOT_VERIFIED: manual namespace cannot clear supplementary groups: %v", err)
 		}
@@ -204,6 +213,48 @@ func TestRootlessStaticBinaryContract(t *testing.T) {
 	}
 }
 
+var requiredRootlessKernelEvidence = []string{
+	"--- PASS: TestRootlessBrokerPrivatePathKernelDAC",
+	"--- PASS: TestScopedBrokerRealProcessAuthenticatedUnixIPC",
+	"ROOTLESS_E2E resource=broker_vault/master.key action=read UID=2 result=DENIED",
+	"ROOTLESS_E2E resource=broker_vault/master.key action=write UID=3 result=DENIED",
+	"ROOTLESS_E2E resource=broker_vault/vault.sqlite action=read UID=4 result=DENIED",
+	"ROOTLESS_E2E resource=broker_vault/master.key action=read UID=1 result=ALLOWED",
+	"ROOTLESS_E2E resource=nonce/used-nonce action=read UID=2 result=DENIED",
+	"ROOTLESS_E2E resource=worker/private-worker-state action=read UID=2 result=DENIED",
+	"ROOTLESS_E2E resource=operator_config/protected-config action=read UID=1 result=DENIED",
+	"ROOTLESS_E2E unix_socket UID=2 GID=2 kernel_connect=EACCES",
+	"ROOTLESS_E2E unix_socket group_member_UID=3 kernel_connect=ALLOWED broker_peer_auth=DENIED",
+	"ROOTLESS_E2E worker_signed_replay=DENIED same_broker_UID_signed_operation=DENIED nonce_unconsumed=VERIFIED",
+	"ROOTLESS_E2E scoped_broker_restart=1 persisted_nonce_replay=DENIED fresh_signed_scope=ALLOWED",
+	"ROOTLESS_E2E scoped_broker_restart=2 persisted_nonce_replay=DENIED fresh_signed_scope=ALLOWED",
+	"ROOTLESS_E2E native_broker authorized_status=NOT_READY signed_scope=DENIED credential_export=DENIED worker_UID=3=DENIED",
+	"ROOTLESS_E2E forged_broker_UID=1 valid_socket_metadata=YES READY_status=DENIED",
+}
+
+func missingRootlessKernelEvidence(output []byte) string {
+	for _, proof := range requiredRootlessKernelEvidence {
+		if !bytes.Contains(output, []byte(proof)) {
+			return proof
+		}
+	}
+	return ""
+}
+
+func TestRootlessKernelEvidenceMarkerValidation(t *testing.T) {
+	complete := strings.Join(requiredRootlessKernelEvidence, "\n")
+	if got := missingRootlessKernelEvidence([]byte(complete)); got != "" {
+		t.Fatalf("synthetic evidence parser fixture missing %q", got)
+	}
+	for i, proof := range requiredRootlessKernelEvidence {
+		incomplete := append([]string{}, requiredRootlessKernelEvidence[:i]...)
+		incomplete = append(incomplete, requiredRootlessKernelEvidence[i+1:]...)
+		if got := missingRootlessKernelEvidence([]byte(strings.Join(incomplete, "\n"))); got != proof {
+			t.Fatalf("missing kernel evidence was accepted or misclassified: removed=%q got=%q", proof, got)
+		}
+	}
+}
+
 func TestRootlessNamespaceEntry(t *testing.T) {
 	if os.Getenv("_CM_BROKER_ROOTLESS_ENTRY") != "1" {
 		t.Skip("only executed by the rootless namespace launcher")
@@ -271,9 +322,9 @@ func TestRootlessNamespaceEntry(t *testing.T) {
 	if err := cmd.Run(); err != nil {
 		t.Fatalf("ROOTLESS_E2E nested test failure: %v\n%s", err, output.String())
 	}
-	if !bytes.Contains(output.Bytes(), []byte("--- PASS: TestRootlessBrokerPrivatePathKernelDAC")) ||
-		!bytes.Contains(output.Bytes(), []byte("--- PASS: TestScopedBrokerRealProcessAuthenticatedUnixIPC")) {
-		t.Fatalf("ROOTLESS_E2E both kernel acceptance tests must pass, got:\n%s", output.String())
+	if missing := missingRootlessKernelEvidence(output.Bytes()); missing != "" {
+		t.Fatalf("ROOTLESS_E2E missing required kernel evidence %q", missing)
 	}
+	t.Log("ROOTLESS_E2E vault_key_nonce_worker_operator_dac=VERIFIED endpoint_peer_auth=VERIFIED broker_restarts=2 readiness_fail_closed=VERIFIED")
 	t.Logf("ROOTLESS_E2E verified distinct kernel identities, DAC and authenticated IPC:\n%s", output.String())
 }

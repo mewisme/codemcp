@@ -6,15 +6,18 @@ import (
 	"encoding/hex"
 	"errors"
 	"fmt"
+	"strings"
 	"testing"
 	"time"
 )
 
 func testConfig() Config {
 	return Config{
-		Controller: Identity{Name: "mew", UID: 501, GID: 20},
-		Broker:     Identity{Name: BrokerName, UID: 420, GID: 420},
-		Worker:     Identity{Name: WorkerName, UID: 421, GID: 421},
+		Controller:   Identity{Name: "mew", UID: 501, GID: 20},
+		Broker:       Identity{Name: BrokerName, UID: 420, GID: 420},
+		Worker:       Identity{Name: WorkerName, UID: 421, GID: 421},
+		BrokerBinary: BinarySignature{SHA256: strings.Repeat("a", 64), TeamID: "ABCDE12345"},
+		HelperBinary: BinarySignature{SHA256: strings.Repeat("b", 64), TeamID: "ABCDE12345"},
 	}
 }
 
@@ -132,6 +135,18 @@ func TestFixedPlanAndIdentitySeparation(t *testing.T) {
 	wrong = c
 	wrong.Controller.Name = "-dscl"
 	invalid = append(invalid, wrong)
+	wrong = c
+	wrong.BrokerBinary.SHA256 = ""
+	invalid = append(invalid, wrong)
+	wrong = c
+	wrong.HelperBinary.TeamID = "different!"
+	invalid = append(invalid, wrong)
+	wrong = c
+	wrong.Controller.Name = ".."
+	invalid = append(invalid, wrong)
+	wrong = c
+	wrong.Worker.UID = ^uint32(0)
+	invalid = append(invalid, wrong)
 	for _, bad := range invalid {
 		if _, err := Preview(bad, Install); !errors.Is(err, ErrUnsafe) {
 			t.Fatalf("unsafe identities accepted: %+v", bad)
@@ -179,6 +194,65 @@ func TestReceiptScopeReplayAndNoImplicitPermission(t *testing.T) {
 	_, err = Execute(context.Background(), p, r, SystemAuthority{}, NewSystemHost(nil))
 	if !errors.Is(err, ErrUnsupported) && !errors.Is(err, ErrAuthority) {
 		t.Fatalf("unprivileged real backend accepted: %v", err)
+	}
+}
+
+func TestApprovalPinsBothBinarySignatures(t *testing.T) {
+	base, err := Preview(testConfig(), Install)
+	if err != nil {
+		t.Fatal(err)
+	}
+	receipt := testReceipt(t, base)
+	for _, change := range []func(*Config){
+		func(c *Config) { c.BrokerBinary.SHA256 = strings.Repeat("c", 64) },
+		func(c *Config) { c.HelperBinary.SHA256 = strings.Repeat("d", 64) },
+		func(c *Config) { c.BrokerBinary.TeamID = "ZZZZZ12345"; c.HelperBinary.TeamID = "ZZZZZ12345" },
+	} {
+		changed := base.Config
+		change(&changed)
+		p, err := Preview(changed, Install)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if _, err := Execute(context.Background(), p, receipt, &fakeAuthority{spent: map[string]bool{}}, newFakeHost()); !errors.Is(err, ErrAuthority) {
+			t.Fatalf("different executable identity accepted on original receipt: %v", err)
+		}
+	}
+}
+
+func TestRepairRejectsAlteredOwnedResourcesBeforeMutation(t *testing.T) {
+	p, err := Preview(testConfig(), Repair)
+	if err != nil {
+		t.Fatal(err)
+	}
+	h := newFakeHost()
+	for _, r := range p.Resources {
+		h.resources[r.Name] = Observation{Exists: true, Owned: true, UID: r.UID, GID: r.GID, Digest: r.Digest}
+	}
+	r := p.Resources[len(p.Resources)-1]
+	h.resources[r.Name] = Observation{Exists: true, Owned: true, Digest: strings.Repeat("0", 64)}
+	result, err := Execute(context.Background(), p, testReceipt(t, p), &fakeAuthority{spent: map[string]bool{}}, h)
+	if !errors.Is(err, ErrUnsafe) || result.Changed || len(h.journal) != 0 {
+		t.Fatalf("altered existing resource was mutated: %+v, %v", result, err)
+	}
+}
+
+func TestUninstallNeverRecreatesDeletedResourcesDuringRollback(t *testing.T) {
+	p, err := Preview(testConfig(), Uninstall)
+	if err != nil {
+		t.Fatal(err)
+	}
+	h := newFakeHost()
+	for _, r := range p.Resources {
+		h.resources[r.Name] = Observation{Exists: true, Owned: true, UID: r.UID, GID: r.GID, Digest: r.Digest}
+	}
+	h.failAt = "apply:" + WorkerName
+	result, err := Execute(context.Background(), p, testReceipt(t, p), &fakeAuthority{spent: map[string]bool{}}, h)
+	if !errors.Is(err, ErrUnsafe) || !result.ReconciliationRequired || !result.Changed {
+		t.Fatalf("uninstall partial failure was not reported: %+v, %v", result, err)
+	}
+	if h.resources[HelperPlist].Exists || h.resources[BrokerPlist].Exists || !h.resources[WorkerName].Exists {
+		t.Fatalf("partial uninstall unexpectedly recreated resources: %+v", h.resources)
 	}
 }
 
