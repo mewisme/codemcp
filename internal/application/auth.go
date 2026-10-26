@@ -77,7 +77,15 @@ func RotateAuthToken(ctx context.Context, kind string) (string, AuthStatus, erro
 	return rotateAuthTokenWithSave(ctx, kind, nil)
 }
 
+func RecoverAuthToken(ctx context.Context, kind string) (string, AuthStatus, error) {
+	return rotateAuthToken(ctx, kind, true, nil)
+}
+
 func rotateAuthTokenWithSave(ctx context.Context, kind string, save func(config.Config) error) (string, AuthStatus, error) {
+	return rotateAuthToken(ctx, kind, false, save)
+}
+
+func rotateAuthToken(ctx context.Context, kind string, recoverCredential bool, save func(config.Config) error) (string, AuthStatus, error) {
 	if ctx == nil {
 		ctx = context.Background()
 	}
@@ -111,11 +119,15 @@ func rotateAuthTokenWithSave(ctx context.Context, kind string, save func(config.
 		}
 		expectedHash := previous.HTTP.MCP.Auth.TokenHash
 		if expectedHash != "" {
-			if currentErr != nil || !auth.VerifyToken(current, expectedHash) {
-				return errors.New("configured MCP credential is missing or inconsistent; explicit recovery required")
+			if (currentErr != nil || !auth.VerifyToken(current, expectedHash)) && !recoverCredential {
+				return errors.New("configured MCP credential is missing or inconsistent; run cm auth mcp create --recover to explicitly replace it")
 			}
-		} else if currentErr == nil {
-			return errors.New("orphaned MCP credential exists; explicit recovery required")
+		} else if currentErr == nil && !recoverCredential {
+			return errors.New("orphaned MCP credential exists; run cm auth mcp create --recover to explicitly replace it")
+		}
+		observedHash := ""
+		if currentErr == nil {
+			observedHash = auth.HashToken(current)
 		}
 		cfg := previous
 		generateSpan := tracepkg.Start(ctx, "AUTH", "auth.token.generate", "Generating authentication token", tracepkg.String("kind", kind))
@@ -133,7 +145,7 @@ func rotateAuthTokenWithSave(ctx context.Context, kind string, save func(config.
 		}
 		validateSpan.EndMessage("Authentication configuration validated", tracepkg.String("kind", kind))
 		if err := auth.MutateToken(root, kind, auth.TokenMutation{
-			Operation: secretstore.MutationSet, Value: token, ExpectedHash: expectedHash,
+			Operation: secretstore.MutationSet, Value: token, ExpectedHash: observedHash,
 		}); err != nil {
 			return err
 		}

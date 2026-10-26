@@ -8,6 +8,7 @@ import (
 	"github.com/spf13/cobra"
 
 	"go.mewis.me/codemcp/internal/application"
+	"go.mewis.me/codemcp/internal/auth"
 	"go.mewis.me/codemcp/internal/cli/presentation"
 	"go.mewis.me/codemcp/internal/config"
 	"go.mewis.me/codemcp/internal/configformat"
@@ -28,6 +29,49 @@ func TestAuthCommandUsesNestedHierarchy(t *testing.T) {
 	}
 	if resolved, _, err := cmd.Find([]string{"mcp-create"}); err == nil && resolved.Name() == "mcp-create" {
 		t.Fatal("legacy dashed auth command still exists")
+	}
+}
+
+func TestAuthCreateRecoverFlagRepairsMissingCredentialWithoutDisablingCloudflare(t *testing.T) {
+	root := t.TempDir()
+	t.Setenv(configformat.EnvConfigDir, root)
+	defer configformat.SetRootPath("")
+	if err := configformat.SetRootPath(""); err != nil {
+		t.Fatal(err)
+	}
+	cfg := config.Default()
+	cfg.HTTP.MCP.Auth.TokenHash = auth.HashToken("lost-credential")
+	cfg.Integrations.Cloudflare.Quick.Enabled = true
+	if err := config.SaveAt(root, cfg); err != nil {
+		t.Fatal(err)
+	}
+	invoke := func(args ...string) (string, error) {
+		t.Helper()
+		var output bytes.Buffer
+		cmd := newRootCommand()
+		cmd.SetOut(&output)
+		cmd.SetErr(&output)
+		cmd.SetArgs(append([]string{"--config-dir", root, "auth", "mcp", "create"}, args...))
+		err := cmd.Execute()
+		return output.String(), err
+	}
+	if _, err := invoke(); err == nil || !strings.Contains(err.Error(), "--recover") {
+		t.Fatalf("ordinary rotation did not require explicit recovery: %v", err)
+	}
+	output, err := invoke("--recover")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(output, "Token rotated") {
+		t.Fatal("successful recovery omitted token rotation confirmation")
+	}
+	stored, err := auth.LoadToken(root, "mcp")
+	if err != nil || stored == "" || strings.Contains(output, "lost-credential") || strings.Count(output, stored) != 1 {
+		t.Fatal("recovery did not emit the new token exactly once")
+	}
+	loaded, err := config.LoadAt(root)
+	if err != nil || !loaded.Integrations.Cloudflare.Quick.Enabled || !auth.VerifyToken(stored, loaded.HTTP.MCP.Auth.TokenHash) {
+		t.Fatal("CLI recovery did not preserve authenticated Cloudflare ingress")
 	}
 }
 

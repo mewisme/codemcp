@@ -179,13 +179,18 @@ func authKindCommand(kind string) *cobra.Command {
 }
 
 func authCreateCommand(kind string) *cobra.Command {
+	var recoverCredential bool
 	cmd := &cobra.Command{
 		Use:   "create",
 		Short: "Create or rotate the " + kind + " token",
 		Args:  cobra.NoArgs,
 		RunE: func(cmd *cobra.Command, args []string) error {
 			logCommandVerbose(cmd, "AUTH", "auth.token.rotating", "Creating or rotating authentication token", logger.WithVerbose("type", kind))
-			result, err := settingService().Rotate(cmd.Context(), "http.mcp.auth.token")
+			rotate := settingService().Rotate
+			if recoverCredential {
+				rotate = settingService().RotateWithRecovery
+			}
+			result, err := rotate(cmd.Context(), "http.mcp.auth.token")
 			if err != nil {
 				return err
 			}
@@ -193,6 +198,7 @@ func authCreateCommand(kind string) *cobra.Command {
 			return nil
 		},
 	}
+	cmd.Flags().BoolVar(&recoverCredential, "recover", false, "explicitly replace an absent, mismatched or orphaned stored MCP credential")
 	return markScopedSettings(cmd, "http.mcp.auth.token")
 }
 

@@ -287,6 +287,14 @@ func (s *SettingService) Unset(ctx context.Context, key string) (result SettingR
 }
 
 func (s *SettingService) Rotate(ctx context.Context, key string) (result SettingResult, resultErr error) {
+	return s.rotate(ctx, key, false)
+}
+
+func (s *SettingService) RotateWithRecovery(ctx context.Context, key string) (result SettingResult, resultErr error) {
+	return s.rotate(ctx, key, true)
+}
+
+func (s *SettingService) rotate(ctx context.Context, key string, recoverCredential bool) (result SettingResult, resultErr error) {
 	ctx = settingContext(ctx)
 	span := tracepkg.Start(ctx, "CONFIG", "setting.rotate", "Rotating canonical setting credential", tracepkg.String("key", key))
 	defer settingMutationFinish(span, "rotate", key, &result, &resultErr)()
@@ -305,7 +313,11 @@ func (s *SettingService) Rotate(ctx context.Context, key string) (result Setting
 	default:
 		return SettingResult{}, fmt.Errorf("setting %q is not rotatable", key)
 	}
-	token, status, err := RotateAuthToken(ctx, kind)
+	rotate := RotateAuthToken
+	if recoverCredential {
+		rotate = RecoverAuthToken
+	}
+	token, status, err := rotate(ctx, kind)
 	if err != nil {
 		return SettingResult{}, err
 	}

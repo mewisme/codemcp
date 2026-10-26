@@ -19,8 +19,11 @@ func ValidateCloudflare(cfg Config) error {
 	if !cloudflare.Quick.Enabled && !cloudflare.Managed.Enabled {
 		return nil
 	}
-	if !cfg.HTTP.MCP.Auth.Enabled || cfg.HTTP.MCP.Auth.TokenHash == "" {
-		return errors.New("Cloudflare MCP ingress requires MCP authentication with a configured token; run cm auth mcp create")
+	if !cfg.HTTP.MCP.Auth.Enabled {
+		return errors.New("Cloudflare MCP ingress requires authentication; disable integrations.cloudflare.quick.enabled and integrations.cloudflare.managed.enabled before disabling MCP auth")
+	}
+	if cfg.HTTP.MCP.Auth.TokenHash == "" {
+		return errors.New("Cloudflare MCP ingress requires authentication with a configured MCP token; run cm auth mcp create")
 	}
 	if cloudflare.Managed.Enabled && cloudflare.Managed.TokenEnv == "" {
 		return errors.New("integrations.cloudflare.managed.token_env must name a token-bearing environment variable")

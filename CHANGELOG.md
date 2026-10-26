@@ -9,6 +9,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Changed
 
+- MCP credential rotation now provides `cm auth mcp create --recover` for explicit recovery from a missing, mismatched or orphaned stored secret. Ordinary rotation remains fail-closed, recovery preserves the configuration/secret rollback checks, and Cloudflare ingress explains which integration settings must be disabled before disabling MCP authentication.
+
 - Cloudflare Tunnel now links `go.mewis.me/cf-tunnel` directly into CodeMCP rather than downloading an executable. Telegram Activity Mini App uses an authenticated in-memory Quick Tunnel handler without a local listening port; integration management now reports the linked module instead of offering binary install/update/remove.
 
 - Direct HTTP MCP listening is disabled by default. Cloudflare Quick and Dashboard-managed MCP tunnels can both use an authenticated in-process handler, independently, without a loopback listener. Dashboard-managed connector tokens are sourced from a protected environment variable; the hostname/path routing remains Dashboard-managed. OpenAI Secure MCP Tunnel, native Desktop IPC and stdio remain separate.

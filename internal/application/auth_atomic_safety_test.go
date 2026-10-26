@@ -79,6 +79,156 @@ func TestRotateAuthTokenFailsClosedOnMissingOrCorruptRoot(t *testing.T) {
 	}
 }
 
+func TestRecoverAuthTokenRepairsInconsistentCredential(t *testing.T) {
+	for _, fixture := range []string{"missing", "mismatched", "orphaned", "matching"} {
+		t.Run(fixture, func(t *testing.T) {
+			root := isolatedAuthRoot(t)
+			cfg := config.Default()
+			cfg.HTTP.MCP.Port = 41023
+			cfg.Integrations.Cloudflare.Quick.Enabled = true
+			cfg.HTTP.MCP.Auth.TokenHash = auth.HashToken("original")
+			if fixture == "orphaned" {
+				cfg.Integrations.Cloudflare.Quick.Enabled = false
+				cfg.HTTP.MCP.Auth.TokenHash = ""
+			}
+			if err := config.Save(cfg); err != nil {
+				t.Fatal(err)
+			}
+			if fixture != "missing" {
+				old := "wrong"
+				if fixture == "matching" {
+					old = "original"
+				}
+				if err := auth.StoreToken(root, "mcp", old); err != nil {
+					t.Fatal(err)
+				}
+			}
+			if fixture != "matching" {
+				if token, _, err := RotateAuthToken(t.Context(), "mcp"); err == nil || token != "" {
+					t.Fatal("normal rotation bypassed recovery guard")
+				}
+			}
+			token, status, err := RecoverAuthToken(t.Context(), "mcp")
+			if err != nil {
+				t.Fatal(err)
+			}
+			if token == "" || !status.MCPEnabled || !status.MCPConfigured {
+				t.Fatal("explicit recovery did not generate an enabled MCP credential")
+			}
+			stored, err := auth.LoadToken(root, "mcp")
+			if err != nil || stored != token {
+				t.Fatal("recovered token was not persisted")
+			}
+			persisted, err := config.Load()
+			if err != nil || !auth.VerifyToken(stored, persisted.HTTP.MCP.Auth.TokenHash) || persisted.HTTP.MCP.Port != cfg.HTTP.MCP.Port || persisted.Integrations.Cloudflare != cfg.Integrations.Cloudflare {
+				t.Fatal("recovery did not preserve non-credential configuration and hash")
+			}
+		})
+	}
+}
+
+func TestRecoverAuthTokenRefusesMissingOrCorruptConfig(t *testing.T) {
+	for _, fixture := range []string{"missing", "corrupt"} {
+		t.Run(fixture, func(t *testing.T) {
+			root := isolatedAuthRoot(t)
+			if fixture == "corrupt" {
+				if err := os.WriteFile(filepath.Join(root, "config.json"), []byte("{"), 0600); err != nil {
+					t.Fatal(err)
+				}
+			}
+			if token, _, err := RecoverAuthToken(t.Context(), "mcp"); err == nil || token != "" {
+				t.Fatal("recovery accepted missing or corrupt config")
+			}
+			if _, err := auth.LoadToken(root, "mcp"); !errors.Is(err, secretstore.ErrNotFound) {
+				t.Fatalf("unsafe recovery mutated secret: %v", err)
+			}
+		})
+	}
+}
+
+func TestRecoverAuthTokenFailedPersistencePreservesPriorState(t *testing.T) {
+	for _, committed := range []bool{false, true} {
+		name := "before_commit"
+		if committed {
+			name = "after_commit"
+		}
+		t.Run(name, func(t *testing.T) {
+			root := isolatedAuthRoot(t)
+			cfg := config.Default()
+			cfg.HTTP.MCP.Auth.TokenHash = auth.HashToken("old-config-token")
+			if err := config.Save(cfg); err != nil {
+				t.Fatal(err)
+			}
+			if err := auth.StoreToken(root, "mcp", "old-stored-token"); err != nil {
+				t.Fatal(err)
+			}
+			token, status, err := rotateAuthToken(t.Context(), "mcp", true, func(next config.Config) error {
+				if committed {
+					if err := config.Save(next); err != nil {
+						return err
+					}
+				}
+				return errors.New("injected write failure")
+			})
+			if committed {
+				if err != nil || token == "" || !status.RuntimeSyncPending {
+					t.Fatal("recovery lost committed token after ambiguous persistence")
+				}
+			} else if token != "" || !errors.Is(err, ErrConfigReconciliationRequired) {
+				t.Fatal("recovery reported token success before config commit")
+			}
+			stored, err := auth.LoadToken(root, "mcp")
+			if err != nil {
+				t.Fatal(err)
+			}
+			persisted, err := config.Load()
+			if err != nil {
+				t.Fatal(err)
+			}
+			if committed {
+				if stored != token || !auth.VerifyToken(stored, persisted.HTTP.MCP.Auth.TokenHash) {
+					t.Fatal("committed recovery left an inconsistent identity")
+				}
+			} else if stored != "old-stored-token" || persisted.HTTP.MCP.Auth.TokenHash != cfg.HTTP.MCP.Auth.TokenHash {
+				t.Fatal("uncommitted recovery did not restore old snapshot")
+			}
+		})
+	}
+}
+
+func TestDisableAuthRequiresDisablingCloudflareIngressFirst(t *testing.T) {
+	for _, mode := range []string{"quick", "managed"} {
+		t.Run(mode, func(t *testing.T) {
+			root := isolatedAuthRoot(t)
+			cfg := config.Default()
+			cfg.HTTP.MCP.Auth.TokenHash = auth.HashToken("existing")
+			if mode == "quick" {
+				cfg.Integrations.Cloudflare.Quick.Enabled = true
+			} else {
+				cfg.Integrations.Cloudflare.Managed.Enabled = true
+			}
+			if err := config.Save(cfg); err != nil {
+				t.Fatal(err)
+			}
+			if _, err := SetAuthEnabled(t.Context(), "mcp", false); err == nil || !strings.Contains(err.Error(), "integrations.cloudflare") {
+				t.Fatalf("Cloudflare should block disabling MCP auth: %v", err)
+			}
+			cfg.Integrations.Cloudflare.Quick.Enabled = false
+			cfg.Integrations.Cloudflare.Managed.Enabled = false
+			if err := config.Save(cfg); err != nil {
+				t.Fatal(err)
+			}
+			if status, err := SetAuthEnabled(t.Context(), "mcp", false); err != nil || status.MCPEnabled {
+				t.Fatalf("auth remained blocked after disabling Cloudflare: %v", err)
+			}
+			stored, err := auth.LoadToken(root, "mcp")
+			if !errors.Is(err, secretstore.ErrNotFound) || stored != "" {
+				t.Fatalf("disable unexpectedly modified secret: %v", err)
+			}
+		})
+	}
+}
+
 func TestSetAuthEnabledDoesNotInitializeMissingRoot(t *testing.T) {
 	root := isolatedAuthRoot(t)
 	for _, enabled := range []bool{false, true} {
