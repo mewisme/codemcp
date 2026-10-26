@@ -75,7 +75,7 @@ func TestWindowsPinnedKeyLoaderUsesVerifiedHandle(t *testing.T) {
 	if err := os.WriteFile(filename, want, 0600); err != nil {
 		t.Fatal(err)
 	}
-	if err := windows.SetNamedSecurityInfo(filename, windows.SE_FILE_OBJECT, windows.DACL_SECURITY_INFORMATION|windows.PROTECTED_DACL_SECURITY_INFORMATION, nil, nil, acl, nil); err != nil {
+	if err := windows.SetNamedSecurityInfo(filename, windows.SE_FILE_OBJECT, windows.OWNER_SECURITY_INFORMATION|windows.DACL_SECURITY_INFORMATION|windows.PROTECTED_DACL_SECURITY_INFORMATION, p.broker, nil, acl, nil); err != nil {
 		t.Skipf("cannot provision isolated test ACL: %v", err)
 	}
 	got, err := LoadKey(cfg, filename)

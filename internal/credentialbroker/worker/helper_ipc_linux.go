@@ -75,8 +75,26 @@ func NewLinuxHelperServer(cfg Config, authority *LinuxPrivilegedAuthority, grant
 	return &LinuxHelperServer{config: copyCfg, authority: authority, grants: grants}, nil
 }
 
-func helperPeerAllowed(peer *unix.Ucred, brokerUID uint32) bool {
-	return peer != nil && brokerUID != 0 && peer.Uid == brokerUID && peer.Pid > 0
+func helperPeerAllowed(peer *unix.Ucred, brokerUID, brokerGID uint32) bool {
+	return peer != nil && brokerUID != 0 && brokerGID != 0 && peer.Uid == brokerUID && peer.Gid == brokerGID && peer.Pid > 0
+}
+
+func helperKernelPeer(conn *net.UnixConn) (*unix.Ucred, error) {
+	if conn == nil {
+		return nil, ErrIdentity
+	}
+	raw, err := conn.SyscallConn()
+	if err != nil {
+		return nil, errors.Join(ErrIdentity, err)
+	}
+	var peer *unix.Ucred
+	var socketErr error
+	if err := raw.Control(func(fd uintptr) {
+		peer, socketErr = unix.GetsockoptUcred(int(fd), unix.SOL_SOCKET, unix.SO_PEERCRED)
+	}); err != nil || socketErr != nil || peer == nil || peer.Pid <= 0 {
+		return nil, ErrIdentity
+	}
+	return peer, nil
 }
 
 func (s *LinuxHelperServer) ServeConnection(ctx context.Context, conn *net.UnixConn) error {
@@ -102,16 +120,8 @@ func (s *LinuxHelperServer) ServeConnection(ctx context.Context, conn *net.UnixC
 	if err := linuxHelperPrivileges(); err != nil {
 		return err
 	}
-	var peer *unix.Ucred
-	raw, err := conn.SyscallConn()
-	if err != nil {
-		return errors.Join(ErrAccess, err)
-	}
-	var socketErr error
-	if err = raw.Control(func(fd uintptr) { peer, socketErr = unix.GetsockoptUcred(int(fd), unix.SOL_SOCKET, unix.SO_PEERCRED) }); err != nil {
-		return errors.Join(ErrAccess, err)
-	}
-	if socketErr != nil || !helperPeerAllowed(peer, s.config.BrokerUID) {
+	peer, err := helperKernelPeer(conn)
+	if err != nil || !helperPeerAllowed(peer, s.config.BrokerUID, s.config.BrokerGID) {
 		return ErrIdentity
 	}
 	if err = conn.SetDeadline(time.Now().Add(helperDeadline)); err != nil {
@@ -146,31 +156,33 @@ func (s *LinuxHelperServer) ServeConnection(ctx context.Context, conn *net.UnixC
 	if err = s.grants.AuthorizeWorkerGrant(WithSignedWorkerGrant(ctx, req.Grant), scope); err != nil {
 		return errors.Join(ErrGrant, err)
 	}
-	file, err := inspectRoot(req.Lease.Request.Root, s.config, req.Lease.Request.WorkerUID, req.Lease.Request.WorkerGID)
-	if err != nil || file != req.Lease.File {
-		return ErrLease
-	}
-	report, err := s.authority.InspectWorkerAccess(ctx, req.Lease, append([]string(nil), s.config.OperatorConfigRoots...))
-	if err != nil {
-		return errors.Join(ErrAccess, err)
-	}
-	if err = validateAccessReport(s.config, req.Lease, report); err != nil {
+	return withActiveLinuxLease(ctx, s.config, req.Lease, func() error {
+		file, err := inspectRoot(req.Lease.Request.Root, s.config, req.Lease.Request.WorkerUID, req.Lease.Request.WorkerGID)
+		if err != nil || file != req.Lease.File {
+			return ErrLease
+		}
+		report, err := s.authority.InspectWorkerAccess(ctx, req.Lease, append([]string(nil), s.config.OperatorConfigRoots...))
+		if err != nil {
+			return errors.Join(ErrAccess, err)
+		}
+		if err = validateAccessReport(s.config, req.Lease, report); err != nil {
+			return err
+		}
+		file, err = inspectRoot(req.Lease.Request.Root, s.config, req.Lease.Request.WorkerUID, req.Lease.Request.WorkerGID)
+		if err != nil || file != req.Lease.File {
+			return ErrLease
+		}
+		if ctx.Err() != nil {
+			return ErrGrant
+		}
+		response, _ := json.Marshal(HelperProbeResponse{Version: helperWireVersion, Verified: true, Nonce: req.Grant.Nonce, RequestDigest: helperRequestDigest(body)})
+		binary.BigEndian.PutUint32(length[:], uint32(len(response)))
+		if _, err = io.Copy(conn, bytes.NewReader(length[:])); err != nil {
+			return err
+		}
+		_, err = io.Copy(conn, bytes.NewReader(response))
 		return err
-	}
-	file, err = inspectRoot(req.Lease.Request.Root, s.config, req.Lease.Request.WorkerUID, req.Lease.Request.WorkerGID)
-	if err != nil || file != req.Lease.File {
-		return ErrLease
-	}
-	if ctx.Err() != nil {
-		return ErrGrant
-	}
-	response, _ := json.Marshal(HelperProbeResponse{Version: helperWireVersion, Verified: true, Nonce: req.Grant.Nonce, RequestDigest: helperRequestDigest(body)})
-	binary.BigEndian.PutUint32(length[:], uint32(len(response)))
-	if _, err = io.Copy(conn, bytes.NewReader(length[:])); err != nil {
-		return err
-	}
-	_, err = io.Copy(conn, bytes.NewReader(response))
-	return err
+	})
 }
 
 // decodeHelperRequest refuses unknown members and duplicate keys at every

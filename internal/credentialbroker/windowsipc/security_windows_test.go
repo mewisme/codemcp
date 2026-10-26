@@ -78,6 +78,53 @@ func TestWindowsPipeACLRejectsUnsafeDescriptors(t *testing.T) {
 	}
 }
 
+func TestWindowsFileACLMappingRejectsUnsafeDescriptors(t *testing.T) {
+	p, err := identities(fixture())
+	if err != nil {
+		t.Fatal(err)
+	}
+	base := fmt.Sprintf("O:%sD:P", p.broker)
+	deny := fmt.Sprintf("(D;;0x%08X;;;%s)", fileAllAccessRights, p.worker)
+	broker := fmt.Sprintf("(A;;0x%08X;;;%s)", fileAllAccessRights, p.broker)
+	reader := fmt.Sprintf("(A;;0x%08X;;;%s)", keyReaderRights, p.controller)
+	for _, tc := range []struct {
+		name   string
+		verify func(*windows.SECURITY_DESCRIPTOR, principals) error
+		reader string
+	}{
+		{"key", verifyKeyFileDescriptor, reader},
+		{"journal", verifyJournalFileDescriptor, ""},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			valid := base + deny + broker + tc.reader
+			for label, spec := range map[string]string{
+				"valid":            valid,
+				"wrong owner":      fmt.Sprintf("O:%sD:P", p.controller) + deny + broker + tc.reader,
+				"missing deny":     base + broker + tc.reader,
+				"worker allow":     base + fmt.Sprintf("(A;;0x%08X;;;%s)", fileAllAccessRights, p.worker) + broker + tc.reader,
+				"generic all":      fmt.Sprintf("O:%sD:P(D;;GA;;;%s)(A;;GA;;;%s)", p.broker, p.worker, p.broker) + tc.reader,
+				"everyone allowed": valid + "(A;;GA;;;WD)",
+				"unprotected":      fmt.Sprintf("O:%sD:", p.broker) + deny + broker + tc.reader,
+			} {
+				t.Run(label, func(t *testing.T) {
+					sd, err := windows.SecurityDescriptorFromString(spec)
+					if err != nil {
+						t.Fatal(err)
+					}
+					err = tc.verify(sd, p)
+					if label == "valid" {
+						if err != nil {
+							t.Fatalf("correct mapped file ACL rejected: %v", err)
+						}
+					} else if !errors.Is(err, ErrDenied) {
+						t.Fatalf("unsafe mapped file ACL accepted: %v", err)
+					}
+				})
+			}
+		})
+	}
+}
+
 func TestWindowsBrokerOnlyAndUnsupportedJournalFailClosed(t *testing.T) {
 	cfg := fixture()
 	if _, err := NewServer(cfg); !errors.Is(err, ErrDenied) {
@@ -127,7 +174,7 @@ func TestWindowsReplayMarkerPersistsAcrossJournalReopen(t *testing.T) {
 		t.Fatal(err)
 	}
 	if err := windows.SetNamedSecurityInfo(cfg.JournalDir, windows.SE_FILE_OBJECT,
-		windows.DACL_SECURITY_INFORMATION|windows.PROTECTED_DACL_SECURITY_INFORMATION, nil, nil, dacl, nil); err != nil {
+		windows.OWNER_SECURITY_INFORMATION|windows.DACL_SECURITY_INFORMATION|windows.PROTECTED_DACL_SECURITY_INFORMATION, p.broker, nil, dacl, nil); err != nil {
 		t.Skipf("test account cannot provision isolated Windows directory ACL: %v", err)
 	}
 	j, err := newJournal(cfg, p)

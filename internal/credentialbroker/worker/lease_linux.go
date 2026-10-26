@@ -4,6 +4,7 @@ package worker
 
 import (
 	"bytes"
+	"context"
 	"crypto/rand"
 	"encoding/hex"
 	"encoding/json"
@@ -11,7 +12,9 @@ import (
 	"fmt"
 	"io"
 	"os"
+	"runtime"
 	"strings"
+	"syscall"
 
 	"golang.org/x/sys/unix"
 )
@@ -130,6 +133,104 @@ func (s *linuxLeaseStore) withLocked(fn func(*leaseJournal, func() error) error)
 	})
 }
 
+func withActiveLinuxLease(ctx context.Context, cfg Config, lease RootLease, fn func() error) error {
+	if ctx == nil || ctx.Err() != nil || fn == nil {
+		return ErrLease
+	}
+	var dir, lock int = -1, -1
+	err := withBrokerLeaseFileIdentity(cfg, func() error {
+		var err error
+		dir, err = openLeaseDirectory(cfg)
+		if err != nil {
+			return err
+		}
+		lock, err = unix.Openat(dir, leaseLockFile, unix.O_RDONLY|unix.O_NOFOLLOW|unix.O_NONBLOCK|unix.O_CLOEXEC, 0)
+		if err != nil {
+			return err
+		}
+		if err := checkLeaseFile(dir, lock, leaseLockFile, cfg); err != nil {
+			return err
+		}
+		if err := unix.Flock(lock, unix.LOCK_SH|unix.LOCK_NB); err != nil {
+			return err
+		}
+		if err := checkLeaseFile(dir, lock, leaseLockFile, cfg); err != nil {
+			return err
+		}
+		j, err := readLeaseJournal(dir, cfg)
+		if err != nil {
+			return err
+		}
+		actual, err := j.active(lease.Request)
+		if err != nil || actual != lease || ctx.Err() != nil {
+			return ErrLease
+		}
+		return nil
+	})
+	if dir >= 0 {
+		defer unix.Close(dir)
+	}
+	if lock >= 0 {
+		defer unix.Close(lock)
+		defer unix.Flock(lock, unix.LOCK_UN)
+	}
+	if err != nil {
+		return errors.Join(ErrLease, err)
+	}
+	return fn()
+}
+
+func currentLinuxFilesystemID(number uintptr) (uint32, error) {
+	id, _, errno := syscall.RawSyscall(number, ^uintptr(0), 0, 0)
+	if errno != 0 {
+		return 0, errno
+	}
+	return uint32(id), nil
+}
+
+func withBrokerLeaseFileIdentity(cfg Config, fn func() error) error {
+	if fn == nil || cfg.BrokerUID == 0 || cfg.BrokerGID == 0 {
+		return ErrIdentity
+	}
+	if os.Geteuid() == int(cfg.BrokerUID) && os.Getegid() == int(cfg.BrokerGID) {
+		uid, uidErr := currentLinuxFilesystemID(unix.SYS_SETFSUID)
+		gid, gidErr := currentLinuxFilesystemID(unix.SYS_SETFSGID)
+		if uidErr != nil || gidErr != nil || uid != cfg.BrokerUID || gid != cfg.BrokerGID {
+			return ErrIdentity
+		}
+		return fn()
+	}
+	if os.Geteuid() != 0 || os.Getegid() != 0 {
+		return ErrIdentity
+	}
+	runtime.LockOSThread()
+	defer runtime.UnlockOSThread()
+	uid, uidErr := currentLinuxFilesystemID(unix.SYS_SETFSUID)
+	gid, gidErr := currentLinuxFilesystemID(unix.SYS_SETFSGID)
+	if uidErr != nil || gidErr != nil || uid != 0 || gid != 0 {
+		return ErrIdentity
+	}
+	// Never return the helper's OS thread to the runtime with altered file credentials.
+	defer func() {
+		_ = unix.Setfsuid(0)
+		_ = unix.Setfsgid(0)
+		u, ue := currentLinuxFilesystemID(unix.SYS_SETFSUID)
+		g, ge := currentLinuxFilesystemID(unix.SYS_SETFSGID)
+		if ue != nil || ge != nil || u != 0 || g != 0 {
+			os.Exit(1)
+		}
+	}()
+	if unix.Setfsgid(int(cfg.BrokerGID)) != nil || unix.Setfsuid(int(cfg.BrokerUID)) != nil {
+		return ErrIdentity
+	}
+	uid, uidErr = currentLinuxFilesystemID(unix.SYS_SETFSUID)
+	gid, gidErr = currentLinuxFilesystemID(unix.SYS_SETFSGID)
+	if uidErr != nil || gidErr != nil || uid != cfg.BrokerUID || gid != cfg.BrokerGID {
+		return ErrIdentity
+	}
+	return fn()
+}
+
 func checkLeaseFile(dir, fd int, name string, cfg Config) error {
 	var opened, current unix.Stat_t
 	if err := unix.Fstat(fd, &opened); err != nil ||
@@ -151,7 +252,7 @@ func sameLeaseFile(a, b *unix.Stat_t) bool {
 }
 
 func readLeaseJournal(dir int, cfg Config) (*leaseJournal, error) {
-	fd, err := unix.Openat(dir, leaseJournalFile, unix.O_RDONLY|unix.O_NOFOLLOW|unix.O_CLOEXEC, 0)
+	fd, err := unix.Openat(dir, leaseJournalFile, unix.O_RDONLY|unix.O_NOFOLLOW|unix.O_NONBLOCK|unix.O_CLOEXEC, 0)
 	if err != nil {
 		return nil, err
 	}
@@ -162,7 +263,10 @@ func readLeaseJournal(dir int, cfg Config) (*leaseJournal, error) {
 	file := os.NewFile(uintptr(fd), leaseJournalFile)
 	defer file.Close()
 	data, err := io.ReadAll(io.LimitReader(file, maxLeaseBytes+1))
-	if err != nil || len(data) > maxLeaseBytes {
+	if err != nil || len(data) > maxLeaseBytes || checkLeaseFile(dir, fd, leaseJournalFile, cfg) != nil {
+		return nil, ErrLease
+	}
+	if err := rejectDuplicateHelperKeys(json.NewDecoder(bytes.NewReader(data)), 0); err != nil {
 		return nil, ErrLease
 	}
 	var journal leaseJournal

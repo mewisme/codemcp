@@ -28,9 +28,16 @@ func inspect(cfg Config) (Report, error) {
 		Storage: provision.Config{StorageRoot: s.Root, KeyPath: s.KeyPath, DatabasePath: s.DatabasePath, BrokerUID: s.BrokerUID, ControllerUID: s.ControllerUID, WorkerUID: s.WorkerUID},
 	})
 	report.PrincipalsVerified = result.IdentityVerified
-	report.ServiceVerified = result.PrerequisitesVerified
+	// A private broker storage directory does not attest that an independent
+	// OS service, its process UID, or its authenticated socket is live.
+	// ServiceVerified and EndpointVerified require their own effective OS
+	// proofs; storage readiness alone must never promote these flags.
+	report.ServiceVerified = false
+	report.EndpointVerified = false
 	if err != nil {
 		return report, errors.Join(ErrUnprovisioned, err)
 	}
-	return report, nil
+	// A positive storage check cannot satisfy the live-service and endpoint
+	// boundaries represented by this cross-platform preflight.
+	return report, ErrUnprovisioned
 }

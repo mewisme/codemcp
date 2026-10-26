@@ -25,8 +25,8 @@ esac
 
 export CM_CONFIG_DIR="$config"
 
-go test -count=1 ./internal/credentialbroker/... ./internal/runtime/shell ./cmd/credentialbroker ./cmd/workerhelper ./cmd/brokerprovision ./cmd/windowsbroker ./cmd/machelp/...
-go vet ./internal/credentialbroker/... ./internal/runtime/shell ./cmd/credentialbroker ./cmd/workerhelper ./cmd/brokerprovision ./cmd/windowsbroker ./cmd/machelp/...
+go test -count=1 ./internal/credentialbroker/... ./internal/runtime/shell ./cmd/credentialbroker ./cmd/workerhelper ./cmd/brokerprovision ./cmd/brokerplatform ./cmd/windowsbroker ./cmd/machelp/...
+go vet ./internal/credentialbroker/... ./internal/runtime/shell ./cmd/credentialbroker ./cmd/workerhelper ./cmd/brokerprovision ./cmd/brokerplatform ./cmd/windowsbroker ./cmd/machelp/...
 GOOS=windows GOARCH=amd64 CGO_ENABLED=0 go test -c -o "$config/phase4-windowsipc.test.exe" ./internal/credentialbroker/windowsipc
 GOOS=darwin GOARCH=arm64 CGO_ENABLED=0 go test -c -o "$config/phase4-macipc.test" ./internal/credentialbroker/macipc
 GOOS=windows GOARCH=amd64 CGO_ENABLED=0 go test -c -o "$config/phase4-windows-principals.test.exe" ./internal/credentialbroker/platform
@@ -34,6 +34,10 @@ GOOS=darwin GOARCH=arm64 CGO_ENABLED=0 go test -c -o "$config/phase4-mac-princip
 GOOS=windows GOARCH=amd64 CGO_ENABLED=0 go build -o "$config/phase4-windowsbroker.exe" ./cmd/windowsbroker
 GOOS=darwin GOARCH=arm64 CGO_ENABLED=0 go build -o "$config/phase4-machelp" ./cmd/machelp
 GOOS=darwin GOARCH=arm64 CGO_ENABLED=0 go build -o "$config/phase4-machelp-controller" ./cmd/machelp/controller
+GOOS=windows GOARCH=amd64 CGO_ENABLED=0 go build -o "$config/phase4-brokerplatform-windows.exe" ./cmd/brokerplatform
+GOOS=darwin GOARCH=arm64 CGO_ENABLED=0 go build -o "$config/phase4-brokerplatform-mac" ./cmd/brokerplatform
+GOOS=windows GOARCH=amd64 CGO_ENABLED=0 go build ./internal/credentialbroker/winprovision
+GOOS=darwin GOARCH=arm64 CGO_ENABLED=0 go build ./internal/credentialbroker/darwinprovision
 
 if [[ "$mode" == "source" ]]; then
   printf '%s\n' 'SOURCE_VERIFIED; NATIVE_NOT_READY; HOST_KERNEL_ACCEPTANCE_NOT_RUN'

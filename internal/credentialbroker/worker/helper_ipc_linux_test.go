@@ -17,11 +17,38 @@ import (
 )
 
 func TestHelperPeerCredentialPolicy(t *testing.T) {
-	if helperPeerAllowed(nil, 1001) || helperPeerAllowed(&unix.Ucred{Uid: 1001, Pid: 5}, 0) || helperPeerAllowed(&unix.Ucred{Uid: 1002, Pid: 5}, 1001) || helperPeerAllowed(&unix.Ucred{Uid: 1001, Pid: 0}, 1001) {
+	if helperPeerAllowed(nil, 1001, 1001) || helperPeerAllowed(&unix.Ucred{Uid: 1001, Gid: 1001, Pid: 5}, 0, 1001) || helperPeerAllowed(&unix.Ucred{Uid: 1002, Gid: 1001, Pid: 5}, 1001, 1001) || helperPeerAllowed(&unix.Ucred{Uid: 1001, Gid: 1002, Pid: 5}, 1001, 1001) || helperPeerAllowed(&unix.Ucred{Uid: 1001, Gid: 1001, Pid: 0}, 1001, 1001) {
 		t.Fatal("forged peer accepted")
 	}
-	if !helperPeerAllowed(&unix.Ucred{Uid: 1001, Pid: 5}, 1001) {
+	if !helperPeerAllowed(&unix.Ucred{Uid: 1001, Gid: 1001, Pid: 5}, 1001, 1001) {
 		t.Fatal("valid peer denied")
+	}
+}
+
+func TestHelperReadsKernelPeerCredentials(t *testing.T) {
+	t.Setenv("CM_CONFIG_DIR", t.TempDir())
+	path := filepath.Join(t.TempDir(), "peer.sock")
+	listener, err := net.ListenUnix("unix", &net.UnixAddr{Name: path, Net: "unix"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer listener.Close()
+	client, err := net.DialUnix("unix", nil, &net.UnixAddr{Name: path, Net: "unix"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer client.Close()
+	server, err := listener.AcceptUnix()
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer server.Close()
+	peer, err := helperKernelPeer(server)
+	if err != nil || peer.Uid != uint32(os.Getuid()) || peer.Gid != uint32(os.Getgid()) || peer.Pid != int32(os.Getpid()) {
+		t.Fatalf("socket peer not attested by kernel: peer=%+v err=%v", peer, err)
+	}
+	if _, err := helperKernelPeer(nil); !errors.Is(err, ErrIdentity) {
+		t.Fatalf("nil connection accepted: %v", err)
 	}
 }
 

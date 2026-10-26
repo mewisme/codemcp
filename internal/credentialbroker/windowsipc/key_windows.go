@@ -59,6 +59,14 @@ func keyDescriptor(p principals) (*windows.SECURITY_DESCRIPTOR, error) {
 }
 
 func verifyKeyDescriptor(sd *windows.SECURITY_DESCRIPTOR, p principals) error {
+	return verifyKeyDescriptorRights(sd, p, windows.GENERIC_ALL)
+}
+
+func verifyKeyFileDescriptor(sd *windows.SECURITY_DESCRIPTOR, p principals) error {
+	return verifyKeyDescriptorRights(sd, p, fileAllAccessRights)
+}
+
+func verifyKeyDescriptorRights(sd *windows.SECURITY_DESCRIPTOR, p principals, brokerRights windows.ACCESS_MASK) error {
 	if sd == nil || keyReaderRights&0x001F0000 != 0x00120000 || keyReaderRights&0x6 != 0 {
 		return ErrDenied
 	}
@@ -78,7 +86,7 @@ func verifyKeyDescriptor(sd *windows.SECURITY_DESCRIPTOR, p principals) error {
 		sid  *windows.SID
 		mask windows.ACCESS_MASK
 		kind byte
-	}{{p.worker, windows.GENERIC_ALL, windows.ACCESS_DENIED_ACE_TYPE}, {p.broker, windows.GENERIC_ALL, windows.ACCESS_ALLOWED_ACE_TYPE}, {p.controller, keyReaderRights, windows.ACCESS_ALLOWED_ACE_TYPE}} {
+	}{{p.worker, brokerRights, windows.ACCESS_DENIED_ACE_TYPE}, {p.broker, brokerRights, windows.ACCESS_ALLOWED_ACE_TYPE}, {p.controller, keyReaderRights, windows.ACCESS_ALLOWED_ACE_TYPE}} {
 		var ace *windows.ACCESS_ALLOWED_ACE
 		if windows.GetAce(acl, uint32(i), &ace) != nil || ace == nil || ace.Header.AceType != want.kind || ace.Mask != want.mask || !(*windows.SID)(unsafe.Pointer(&ace.SidStart)).Equals(want.sid) {
 			return ErrDenied
@@ -118,7 +126,7 @@ func LoadKey(cfg Config, filename string) ([]byte, error) {
 		return nil, ErrDenied
 	}
 	sd, err := windows.GetSecurityInfo(h, windows.SE_FILE_OBJECT, windows.OWNER_SECURITY_INFORMATION|windows.DACL_SECURITY_INFORMATION)
-	if err != nil || verifyKeyDescriptor(sd, p) != nil {
+	if err != nil || verifyKeyFileDescriptor(sd, p) != nil {
 		return nil, ErrDenied
 	}
 	key := make([]byte, 32)

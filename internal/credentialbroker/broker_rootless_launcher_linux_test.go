@@ -80,7 +80,22 @@ func TestRootlessMultiUIDAcceptance(t *testing.T) {
 		t.Skip(message + "; set CM_BROKER_ROOTLESS_REQUIRED=1 to require acceptance")
 	}
 	if os.Getuid() == 0 || os.Geteuid() == 0 || os.Getgid() == 0 || os.Getegid() == 0 {
-		unavailable("requires an unprivileged host UID/GID")
+		if os.Getenv("CM_BROKER_ROOTLESS_MANUAL") != "1" {
+			unavailable("requires an unprivileged host UID/GID; pre-mapped namespaces must opt in with CM_BROKER_ROOTLESS_MANUAL=1")
+		}
+		if err := requireStaticRootlessTestBinary(os.Args[0]); err != nil {
+			t.Fatal("ROOTLESS_E2E NOT_VERIFIED: ", err)
+		}
+		if err := syscall.Setgroups(nil); err != nil {
+			t.Fatalf("ROOTLESS_E2E NOT_VERIFIED: manual namespace cannot clear supplementary groups: %v", err)
+		}
+		requireRootlessBrokerNamespace(t, 0, 1, 2, 3, 4)
+		t.Setenv("_CM_BROKER_ROOTLESS_ENTRY", "1")
+		TestRootlessNamespaceEntry(t)
+		return
+	}
+	if os.Getenv("CM_BROKER_ROOTLESS_MANUAL") == "1" {
+		t.Fatal("ROOTLESS_E2E NOT_VERIFIED: manual mapping requires namespace-local root with five independently mapped non-root host UID/GIDs")
 	}
 	unshare, err := exec.LookPath("unshare")
 	if err != nil {
@@ -180,6 +195,15 @@ func requireStaticRootlessTestBinary(path string) error {
 	return nil
 }
 
+func TestRootlessStaticBinaryContract(t *testing.T) {
+	if os.Getenv("CM_BROKER_TEST_STATIC") != "1" {
+		t.Skip("only executed by the explicit static-binary verification harness")
+	}
+	if err := requireStaticRootlessTestBinary(os.Args[0]); err != nil {
+		t.Fatalf("ROOTLESS_E2E NOT_VERIFIED: %v", err)
+	}
+}
+
 func TestRootlessNamespaceEntry(t *testing.T) {
 	if os.Getenv("_CM_BROKER_ROOTLESS_ENTRY") != "1" {
 		t.Skip("only executed by the rootless namespace launcher")
@@ -195,6 +219,13 @@ func TestRootlessNamespaceEntry(t *testing.T) {
 		if err := validateRootlessIDMap(string(data), []uint64{0, 1, 2, 3, 4}); err != nil {
 			t.Fatalf("unsafe %s map: %v", kind, err)
 		}
+	}
+	if err := syscall.Setgroups(nil); err != nil {
+		t.Fatalf("ROOTLESS_E2E NOT_VERIFIED: cannot clear inherited supplementary groups in rootless namespace: %v", err)
+	}
+	groups, err := os.Getgroups()
+	if err != nil || len(groups) != 0 {
+		t.Fatalf("ROOTLESS_E2E NOT_VERIFIED: supplementary group clearance failed: groups=%v err=%v", groups, err)
 	}
 	root := filepath.Join(t.TempDir(), "root")
 	for _, dir := range []string{root, filepath.Join(root, "tmp"), filepath.Join(root, "proc"), filepath.Join(root, "testbin")} {

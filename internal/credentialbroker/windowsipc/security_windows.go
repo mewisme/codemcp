@@ -17,6 +17,9 @@ import (
 
 const clientRights = 0x00120083
 
+// NTFS maps GENERIC_ALL ACE rights to this file-object mask on disk.
+const fileAllAccessRights windows.ACCESS_MASK = 0x001F01FF
+
 type principals struct {
 	broker     *windows.SID
 	controller *windows.SID
@@ -87,6 +90,14 @@ func makeDescriptor(p principals, journal bool) (*windows.SECURITY_DESCRIPTOR, e
 }
 
 func verifyDescriptor(sd *windows.SECURITY_DESCRIPTOR, p principals, journal bool) error {
+	return verifyDescriptorRights(sd, p, journal, windows.GENERIC_ALL)
+}
+
+func verifyJournalFileDescriptor(sd *windows.SECURITY_DESCRIPTOR, p principals) error {
+	return verifyDescriptorRights(sd, p, true, fileAllAccessRights)
+}
+
+func verifyDescriptorRights(sd *windows.SECURITY_DESCRIPTOR, p principals, journal bool, brokerRights windows.ACCESS_MASK) error {
 	if sd == nil {
 		return ErrDenied
 	}
@@ -115,8 +126,8 @@ func verifyDescriptor(sd *windows.SECURITY_DESCRIPTOR, p principals, journal boo
 		kind byte
 	}
 	entries := []entry{
-		{p.worker, windows.GENERIC_ALL, windows.ACCESS_DENIED_ACE_TYPE},
-		{p.broker, windows.GENERIC_ALL, windows.ACCESS_ALLOWED_ACE_TYPE},
+		{p.worker, brokerRights, windows.ACCESS_DENIED_ACE_TYPE},
+		{p.broker, brokerRights, windows.ACCESS_ALLOWED_ACE_TYPE},
 	}
 	if !journal {
 		entries = append(entries, entry{p.controller, windows.ACCESS_MASK(clientRights), windows.ACCESS_ALLOWED_ACE_TYPE})
@@ -247,7 +258,7 @@ func newJournal(cfg Config, p principals) (*journal, error) {
 		return nil, ErrDenied
 	}
 	got, err := windows.GetSecurityInfo(handle, windows.SE_FILE_OBJECT, windows.OWNER_SECURITY_INFORMATION|windows.DACL_SECURITY_INFORMATION)
-	if err != nil || verifyDescriptor(got, p, true) != nil {
+	if err != nil || verifyJournalFileDescriptor(got, p) != nil {
 		return nil, ErrDenied
 	}
 	sd, err := makeDescriptor(p, true)
@@ -286,7 +297,7 @@ func (j *journal) consume(req Request) error {
 	}
 	defer windows.CloseHandle(fd)
 	got, err := windows.GetSecurityInfo(fd, windows.SE_FILE_OBJECT, windows.OWNER_SECURITY_INFORMATION|windows.DACL_SECURITY_INFORMATION)
-	if err != nil || verifyDescriptor(got, j.p, true) != nil {
+	if err != nil || verifyJournalFileDescriptor(got, j.p) != nil {
 		return ErrDenied
 	}
 	var n uint32

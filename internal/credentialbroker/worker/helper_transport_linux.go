@@ -24,32 +24,12 @@ type helperEndpoint struct {
 }
 
 func helperSocketIdentity(path string, brokerGID uint32, requireSocket bool) (helperEndpoint, error) {
-	if !canonicalPath(path) || path == "/" || len(path) > 100 || brokerGID == 0 {
-		return helperEndpoint{}, ErrUnsafePath
-	}
-	dir := filepath.Dir(path)
-	fd, err := unix.Open("/", unix.O_PATH|unix.O_DIRECTORY|unix.O_CLOEXEC, 0)
+	fd, parent, err := helperSocketParentFD(path, brokerGID)
 	if err != nil {
-		return helperEndpoint{}, ErrUnsafePath
+		return helperEndpoint{}, err
 	}
-	defer func() { unix.Close(fd) }()
-	for _, component := range splitHelperPath(dir) {
-		next, e := unix.Openat2(fd, component, &unix.OpenHow{Flags: uint64(unix.O_PATH | unix.O_DIRECTORY | unix.O_NOFOLLOW | unix.O_CLOEXEC), Resolve: unix.RESOLVE_BENEATH | unix.RESOLVE_NO_SYMLINKS | unix.RESOLVE_NO_XDEV})
-		if e != nil {
-			return helperEndpoint{}, errors.Join(ErrUnsafePath, e)
-		}
-		unix.Close(fd)
-		fd = next
-		var stat unix.Stat_t
-		if unix.Fstat(fd, &stat) != nil || stat.Mode&unix.S_IFMT != unix.S_IFDIR || stat.Uid != 0 || stat.Mode&0022 != 0 {
-			return helperEndpoint{}, ErrUnsafePath
-		}
-	}
-	var parent unix.Stat_t
-	if unix.Fstat(fd, &parent) != nil || parent.Uid != 0 || parent.Gid != brokerGID || parent.Mode&07777 != 0710 {
-		return helperEndpoint{}, ErrIdentity
-	}
-	result := helperEndpoint{path: path, parent: FileIdentity{Device: uint64(parent.Dev), Inode: parent.Ino}}
+	defer unix.Close(fd)
+	result := helperEndpoint{path: path, parent: parent}
 	var sock unix.Stat_t
 	err = unix.Fstatat(fd, filepath.Base(path), &sock, unix.AT_SYMLINK_NOFOLLOW)
 	if errors.Is(err, unix.ENOENT) && !requireSocket {
@@ -60,6 +40,37 @@ func helperSocketIdentity(path string, brokerGID uint32, requireSocket bool) (he
 	}
 	result.socket = FileIdentity{Device: uint64(sock.Dev), Inode: sock.Ino}
 	return result, nil
+}
+
+func helperSocketParentFD(path string, brokerGID uint32) (int, FileIdentity, error) {
+	if !canonicalPath(path) || path == "/" || len(path) > 100 || brokerGID == 0 {
+		return -1, FileIdentity{}, ErrUnsafePath
+	}
+	dir := filepath.Dir(path)
+	fd, err := unix.Open("/", unix.O_PATH|unix.O_DIRECTORY|unix.O_CLOEXEC, 0)
+	if err != nil {
+		return -1, FileIdentity{}, ErrUnsafePath
+	}
+	for _, component := range splitHelperPath(dir) {
+		next, e := unix.Openat2(fd, component, &unix.OpenHow{Flags: uint64(unix.O_PATH | unix.O_DIRECTORY | unix.O_NOFOLLOW | unix.O_CLOEXEC), Resolve: unix.RESOLVE_BENEATH | unix.RESOLVE_NO_SYMLINKS | unix.RESOLVE_NO_XDEV})
+		if e != nil {
+			unix.Close(fd)
+			return -1, FileIdentity{}, errors.Join(ErrUnsafePath, e)
+		}
+		unix.Close(fd)
+		fd = next
+		var stat unix.Stat_t
+		if unix.Fstat(fd, &stat) != nil || stat.Mode&unix.S_IFMT != unix.S_IFDIR || stat.Uid != 0 || stat.Mode&0022 != 0 {
+			unix.Close(fd)
+			return -1, FileIdentity{}, ErrUnsafePath
+		}
+	}
+	var parent unix.Stat_t
+	if unix.Fstat(fd, &parent) != nil || parent.Uid != 0 || parent.Gid != brokerGID || parent.Mode&07777 != 0710 {
+		unix.Close(fd)
+		return -1, FileIdentity{}, ErrIdentity
+	}
+	return fd, FileIdentity{Device: uint64(parent.Dev), Inode: parent.Ino}, nil
 }
 
 func splitHelperPath(path string) []string {
@@ -82,6 +93,23 @@ func bytesToComponents(path string) []string {
 
 func sameHelperEndpoint(a, b helperEndpoint) bool {
 	return a.path == b.path && a.parent == b.parent && a.socket == b.socket
+}
+
+func unlinkPinnedHelperSocket(parentFD int, pinned helperEndpoint, brokerGID uint32) error {
+	var parent, sock unix.Stat_t
+	current, err := helperSocketIdentity(pinned.path, brokerGID, true)
+	if err != nil || !sameHelperEndpoint(pinned, current) ||
+		unix.Fstat(parentFD, &parent) != nil ||
+		pinned.parent != (FileIdentity{Device: uint64(parent.Dev), Inode: parent.Ino}) ||
+		parent.Uid != 0 || parent.Gid != brokerGID || parent.Mode&07777 != 0710 ||
+		pinned.socket == (FileIdentity{}) ||
+		unix.Fstatat(parentFD, filepath.Base(pinned.path), &sock, unix.AT_SYMLINK_NOFOLLOW) != nil ||
+		sock.Mode&unix.S_IFMT != unix.S_IFSOCK || sock.Uid != 0 || sock.Gid != brokerGID ||
+		sock.Mode&07777 != 0660 || sock.Nlink != 1 ||
+		pinned.socket != (FileIdentity{Device: uint64(sock.Dev), Inode: sock.Ino}) {
+		return ErrIdentity
+	}
+	return unix.Unlinkat(parentFD, filepath.Base(pinned.path), 0)
 }
 
 func NewLinuxHelperListener(path string, brokerGID uint32) (*net.UnixListener, error) {
@@ -125,6 +153,7 @@ func (s *LinuxHelperServer) ServeListener(ctx context.Context, listener *net.Uni
 	if ctx == nil || listener == nil || s == nil || listener.Addr().String() != path {
 		return ErrUnprovisioned
 	}
+	defer listener.Close()
 	if err := linuxHelperPrivileges(); err != nil {
 		return err
 	}
@@ -132,12 +161,16 @@ func (s *LinuxHelperServer) ServeListener(ctx context.Context, listener *net.Uni
 	if err != nil {
 		return err
 	}
+	parentFD, parent, err := helperSocketParentFD(path, s.config.BrokerGID)
+	if err != nil {
+		return err
+	}
+	defer unix.Close(parentFD)
+	if parent != pinned.parent {
+		return ErrIdentity
+	}
 	defer func() {
-		_ = listener.Close()
-		current, checkErr := helperSocketIdentity(path, s.config.BrokerGID, true)
-		if checkErr == nil && sameHelperEndpoint(pinned, current) {
-			_ = os.Remove(path)
-		}
+		_ = unlinkPinnedHelperSocket(parentFD, pinned, s.config.BrokerGID)
 	}()
 	done := make(chan struct{})
 	go func() {
@@ -200,13 +233,8 @@ func VerifyViaLinuxHelper(ctx context.Context, path string, brokerGID uint32, re
 	if err != nil || !sameHelperEndpoint(before, after) {
 		return ErrIdentity
 	}
-	raw, err := conn.SyscallConn()
-	if err != nil {
-		return ErrIdentity
-	}
-	var peer *unix.Ucred
-	var sockErr error
-	if err = raw.Control(func(fd uintptr) { peer, sockErr = unix.GetsockoptUcred(int(fd), unix.SOL_SOCKET, unix.SO_PEERCRED) }); err != nil || sockErr != nil || peer == nil || peer.Uid != 0 || peer.Pid <= 0 {
+	peer, err := helperKernelPeer(conn)
+	if err != nil || peer.Uid != 0 {
 		return ErrIdentity
 	}
 	if err = conn.SetDeadline(deadline); err != nil {

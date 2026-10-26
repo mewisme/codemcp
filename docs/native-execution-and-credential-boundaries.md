@@ -336,6 +336,19 @@ IPC test. Missing prerequisites or a failed test must return nonzero; a
 regular Go test suite with a SKIP is never kernel acceptance. Even a positive
 Linux result cannot certify native Windows SCM or macOS launchd service grants.
 No test script changes host accounts or privileged services.
+For non-admin cross-platform diagnostics, use `go run ./cmd/brokerplatform
+--inspect --broker=<OS-account-or-SID> --controller=<OS-account-or-SID>
+--worker=<OS-account-or-SID>` together with `--endpoint`, `--service`,
+`--helper` on Windows/macOS, or `--storage-root`, `--key-path`,
+`--database-path` on Linux. The output always states
+`native_worker_ready=false`, and the command returns a nonzero exit status
+until separate host acceptance evidence exists. On Linux, valid storage
+provenance is not evidence that an OS-managed broker service or endpoint is
+running; those read-only flags remain false. On WSL with Windows interop,
+`bash scripts/ci/phase4-windows-native.sh` builds and runs the Windows-native
+platform, named-pipe, provisioning and CLI unit tests from a project-owned
+isolated `CM_CONFIG_DIR`. This checks Windows API behavior rather than merely
+cross-compiling, but does not create or verify a production SCM service.
 To independently re-evaluate a saved `credentialbroker --preview-provisioning`
 JSON document, use the separate `go run ./cmd/brokerprovision` tool with
 `--review-file=<saved.json> --review-sha256=<externally-reviewed-os_review_sha256>
