@@ -24,6 +24,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- Rotating or toggling the Cloudflare MCP bearer credential now hot-reloads backend authentication without restarting the Cloudflare Quick or managed connector; existing handlers reject the previous bearer after activation, while connector connection changes still require a server restart.
 - Interactive CLI secret prompts now keep long masked credentials on one terminal line, abbreviate the mask with a character count, and adapt to terminal resizing without exposing the entered value.
 - Linux protected worker services no longer reject a correctly separated helper socket as overlapping its own parent directory. Helper sockets, grant replay storage, worker leases, staging and operator paths retain their separation checks, and missing independent provisioning still prevents startup.
 - Standard Codex Streamable HTTP (2025-06-18) sessions now receive server-issued MCP session identities for fanout, plan binding and managed-agent ownership, with separate session namespaces for loopback and Cloudflare. Modern sessionless MCP requests use an isolated stateless SDK handler and remain ineligible for controller authority without separate trusted binding. Per-request transport authentication remains mandatory where enabled.

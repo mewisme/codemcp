@@ -1,6 +1,7 @@
 package cli
 
 import (
+	"bytes"
 	"context"
 	"errors"
 	"io"
@@ -429,6 +430,98 @@ func TestTunnelOnlyServePublishesRuntimeControl(t *testing.T) {
 		time.Sleep(25 * time.Millisecond)
 	}
 	t.Fatal("tunnel-only runtime control was not published")
+}
+
+func TestCloudflareAuthRotationReloadsRunningServerWithoutRestart(t *testing.T) {
+	t.Setenv(configformat.EnvConfigDir, t.TempDir())
+	defer configformat.SetRootPath("")
+	if err := configformat.SetRootPath(""); err != nil {
+		t.Fatal(err)
+	}
+	listener, err := net.Listen("tcp", "127.0.0.1:0")
+	if err != nil {
+		t.Fatal(err)
+	}
+	port := testServerPort(t, listener.Addr())
+	_ = listener.Close()
+	cfg := config.Default()
+	cfg.HTTP.MCP.Enabled = true
+	cfg.HTTP.MCP.Port = port
+	cfg.HTTP.MCP.Auth.Enabled = false
+	cfg.HTTP.Security.AllowUnauthenticatedLoopback = true
+	cfg.Tunnel.Enabled = false
+	if err := config.Save(cfg); err != nil {
+		t.Fatal(err)
+	}
+	if _, _, err := application.RotateAuthToken(t.Context(), "cloudflare"); err != nil {
+		t.Fatal(err)
+	}
+	previous, err := config.Load()
+	if err != nil {
+		t.Fatal(err)
+	}
+	ctx, cancel := context.WithCancel(t.Context())
+	defer cancel()
+	serverCmd := &cobra.Command{Use: "serve-test"}
+	serverCmd.SetContext(ctx)
+	serverCmd.SetOut(io.Discard)
+	serverCmd.SetErr(io.Discard)
+	done := make(chan error, 1)
+	go func() { done <- runServer(serverCmd, nil) }()
+	defer func() {
+		cancel()
+		select {
+		case <-done:
+		case <-time.After(12 * time.Second):
+			t.Error("test runtime failed to stop")
+		}
+	}()
+	deadline := time.Now().Add(6 * time.Second)
+	var before runtimeStatusResult
+	for time.Now().Before(deadline) {
+		probeCtx, probeCancel := context.WithTimeout(t.Context(), 350*time.Millisecond)
+		before, err = requestRuntimeStatus(probeCtx)
+		probeCancel()
+		if err == nil && before.Lifecycle == "ready" {
+			break
+		}
+		if err != nil && !runtimecontrol.IsUnavailable(err) {
+			t.Fatal(err)
+		}
+		time.Sleep(30 * time.Millisecond)
+	}
+	if before.Lifecycle != "ready" {
+		t.Fatal("test runtime did not become ready")
+	}
+	var output bytes.Buffer
+	cmd := newRootCommand()
+	cmd.SetOut(&output)
+	cmd.SetErr(&output)
+	cmd.SetArgs([]string{"transport", "cloudflare", "auth", "rotate"})
+	if err := cmd.Execute(); err != nil {
+		t.Fatalf("running Cloudflare auth rotation failed: %v", err)
+	}
+	if !strings.Contains(output.String(), "Token rotated") || strings.Contains(output.String(), "runtime sync pending") {
+		t.Fatal("Cloudflare auth rotation did not report successful runtime activation")
+	}
+	updated, err := config.Load()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if updated.Integrations.Cloudflare.Auth.TokenHash == previous.Integrations.Cloudflare.Auth.TokenHash {
+		t.Fatal("Cloudflare auth credential hash did not rotate")
+	}
+	after, err := requestRuntimeStatus(t.Context())
+	if err != nil {
+		t.Fatal(err)
+	}
+	fingerprint, err := config.RuntimeFingerprint(updated)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if after.PID != before.PID || after.RunID != before.RunID || after.ConfigFingerprint != fingerprint || after.ServerPort != port {
+		t.Fatal("Cloudflare auth rotation restarted the runtime or left configuration out of sync")
+	}
 }
 
 func testServerPort(t *testing.T, address net.Addr) int {

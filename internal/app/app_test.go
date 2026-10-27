@@ -418,6 +418,46 @@ func TestCloudflareAndLoopbackMCPAuthenticationsAreIndependent(t *testing.T) {
 	}
 }
 
+func TestCloudflareMCPBearerRotationAppliesToExistingHandler(t *testing.T) {
+	t.Setenv("CM_CONFIG_DIR", t.TempDir())
+	cfg := config.Default()
+	cfg.HTTP.MCP.Enabled = true
+	cfg.HTTP.MCP.Auth.Enabled = true
+	cfg.HTTP.MCP.Auth.TokenHash = auth.HashToken("loopback-only-token")
+	cfg.Integrations.Cloudflare.Quick.Enabled = true
+	cfg.Integrations.Cloudflare.Auth.Enabled = true
+	cfg.Integrations.Cloudflare.Auth.TokenHash = auth.HashToken("previous-cloudflare-token")
+	a, err := New(cfg)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer a.Stop()
+	cloudflareHandler := a.CloudflareMCPHandler()
+	loopbackHandler := a.MCPHandler()
+	assertAuthorized := func(handler http.Handler, token string, authorized bool) {
+		t.Helper()
+		request := httptest.NewRequest(http.MethodPost, "/mcp", nil)
+		request.Header.Set("Authorization", "Bearer "+token)
+		response := httptest.NewRecorder()
+		handler.ServeHTTP(response, request)
+		if got := response.Code != http.StatusUnauthorized; got != authorized {
+			t.Fatalf("token authorized=%t, want %t (status=%d)", got, authorized, response.Code)
+		}
+	}
+	assertAuthorized(cloudflareHandler, "previous-cloudflare-token", true)
+	assertAuthorized(cloudflareHandler, "rotated-cloudflare-token", false)
+
+	next := cfg
+	next.Integrations.Cloudflare.Auth.TokenHash = auth.HashToken("rotated-cloudflare-token")
+	if err := a.ReloadConfig(next); err != nil {
+		t.Fatal(err)
+	}
+	assertAuthorized(cloudflareHandler, "previous-cloudflare-token", false)
+	assertAuthorized(cloudflareHandler, "rotated-cloudflare-token", true)
+	assertAuthorized(loopbackHandler, "rotated-cloudflare-token", false)
+	assertAuthorized(loopbackHandler, "loopback-only-token", true)
+}
+
 func TestReloadConfigSwitchesMCPHTTPRuntime(t *testing.T) {
 	cfg := config.Default()
 	cfg.HTTP.MCP.Auth.Enabled = false

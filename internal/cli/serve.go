@@ -310,7 +310,7 @@ func runServer(cmd *cobra.Command, args []string) (runErr error) {
 			configReloadSpan.FailMessage("Reload configuration validation failed", reloadErr)
 			return result, reloadErr
 		}
-		if !cloudflareConfigEqual(previousCfg, next) {
+		if !cloudflareIngressConfigEqual(previousCfg, next) {
 			reloadErr = cloudflareIngressRestartError()
 			return result, reloadErr
 		}
@@ -692,7 +692,7 @@ var errManagedRuntimeSelfRestart = errors.New("managed runtime self-restart requ
 func cloudflareIngressRestartError() error {
 	return &diagnostic.Error{
 		Title:   "Cloudflare ingress restart required",
-		Summary: "Cloudflare MCP ingress settings cannot be reloaded while the server is running.",
+		Summary: "Cloudflare tunnel connection settings cannot be reloaded while the server is running.",
 		Details: []string{"Stop the current foreground server before starting it again with the updated tunnel settings."},
 		Actions: []diagnostic.Action{{Title: "After stopping the current server, start it again", Command: "cm serve"}},
 	}
