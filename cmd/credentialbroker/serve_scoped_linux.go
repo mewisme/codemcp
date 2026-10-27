@@ -5,7 +5,6 @@ package main
 import (
 	"context"
 	"errors"
-	"io"
 	"os"
 	"path/filepath"
 	"strconv"
@@ -108,86 +107,9 @@ func readBrokerScopeKey(path string, brokerUID int) ([]byte, error) {
 }
 
 func readProtectedScopeKey(path string, ownerUID int) ([]byte, error) {
-	if ownerUID <= 0 || os.Getuid() != ownerUID || os.Geteuid() != ownerUID ||
-		!filepath.IsAbs(path) || filepath.Clean(path) != path || path == "/" || strings.ContainsRune(path, 0) {
-		return nil, errScopedServiceUntrusted
-	}
-	parts := strings.Split(strings.TrimPrefix(path, "/"), "/")
-	if len(parts) < 2 {
-		return nil, errScopedServiceUntrusted
-	}
-	// Pin every directory, including ancestors: Lstat(path) followed by
-	// Open(path) would allow an ancestor-symlink swap between the two checks.
-	parent, err := unix.Open("/", unix.O_RDONLY|unix.O_DIRECTORY|unix.O_NOFOLLOW|unix.O_CLOEXEC, 0)
+	key, err := credentialbroker.ReadProtectedOperationKey(path, ownerUID)
 	if err != nil {
-		return nil, errScopedServiceUntrusted
-	}
-	defer func() { _ = unix.Close(parent) }()
-	for i, part := range parts[:len(parts)-1] {
-		if part == "" || part == "." || part == ".." {
-			return nil, errScopedServiceUntrusted
-		}
-		var ancestor unix.Stat_t
-		if unix.Fstat(parent, &ancestor) != nil || ancestor.Mode&unix.S_IFMT != unix.S_IFDIR ||
-			ancestor.Mode&0022 != 0 || (ancestor.Uid != 0 && int(ancestor.Uid) != ownerUID) {
-			return nil, errScopedServiceUntrusted
-		}
-		next, openErr := unix.Openat(parent, part, unix.O_RDONLY|unix.O_DIRECTORY|unix.O_NOFOLLOW|unix.O_CLOEXEC, 0)
-		if openErr != nil {
-			return nil, errScopedServiceUntrusted
-		}
-		var st unix.Stat_t
-		if unix.Fstat(next, &st) != nil || st.Mode&unix.S_IFMT != unix.S_IFDIR ||
-			st.Mode&0022 != 0 || (st.Uid != 0 && int(st.Uid) != ownerUID) ||
-			(i == len(parts)-2 && (int(st.Uid) != ownerUID || st.Mode&07777 != 0700)) {
-			_ = unix.Close(next)
-			return nil, errScopedServiceUntrusted
-		}
-		_ = unix.Close(parent)
-		parent = next
-	}
-	fd, err := unix.Openat(parent, parts[len(parts)-1], unix.O_RDONLY|unix.O_NOFOLLOW|unix.O_CLOEXEC|unix.O_NONBLOCK, 0)
-	if err != nil {
-		return nil, errScopedServiceUntrusted
-	}
-	f := os.NewFile(uintptr(fd), "broker-scope-key")
-	defer f.Close()
-	var before, after unix.Stat_t
-	if err := unix.Fstat(fd, &before); err != nil ||
-		before.Mode&unix.S_IFMT != unix.S_IFREG || before.Mode&07777 != 0400 ||
-		before.Nlink != 1 || int(before.Uid) != ownerUID || before.Size != 32 {
-		return nil, errScopedServiceUntrusted
-	}
-	var fs unix.Statfs_t
-	if unix.Fstatfs(fd, &fs) != nil || !trustedScopedKeyFilesystem(uint32(fs.Type)) {
-		return nil, errScopedServiceUntrusted
-	}
-	key := make([]byte, 32)
-	if _, err := io.ReadFull(f, key); err != nil {
-		clear(key)
-		return nil, errScopedServiceUntrusted
-	}
-	if err := unix.Fstat(fd, &after); err != nil || before.Dev != after.Dev || before.Ino != after.Ino ||
-		before.Size != after.Size || before.Mtim != after.Mtim {
-		clear(key)
-		return nil, errScopedServiceUntrusted
-	}
-	var linked unix.Stat_t
-	if unix.Fstatat(parent, parts[len(parts)-1], &linked, unix.AT_SYMLINK_NOFOLLOW) != nil ||
-		linked.Mode&unix.S_IFMT != unix.S_IFREG || linked.Dev != before.Dev ||
-		linked.Ino != before.Ino || linked.Mtim != before.Mtim || linked.Nlink != before.Nlink ||
-		linked.Mode != before.Mode || linked.Uid != before.Uid || linked.Gid != before.Gid {
-		clear(key)
 		return nil, errScopedServiceUntrusted
 	}
 	return key, nil
-}
-
-func trustedScopedKeyFilesystem(fs uint32) bool {
-	switch fs {
-	case 0x01021997, 0x65735546, 0x6969, 0xff534d42, 0x517b, 0x5346544e:
-		return false
-	default:
-		return true
-	}
 }

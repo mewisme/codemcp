@@ -91,11 +91,6 @@ func TestScopedKeyRejectsWrongLengthAndUnsafePaths(t *testing.T) {
 	if _, err := readBrokerScopeKey(path, os.Getuid()); !errors.Is(err, errScopedServiceUntrusted) {
 		t.Fatalf("33-byte scoped key accepted: %v", err)
 	}
-	for _, fs := range []uint32{0x01021997, 0x65735546, 0x6969, 0xff534d42, 0x517b, 0x5346544e} {
-		if trustedScopedKeyFilesystem(fs) {
-			t.Fatalf("unsafe key filesystem %#x accepted", fs)
-		}
-	}
 }
 
 func TestScopedKeyRejectsSymlinkedAncestorAndHardlinks(t *testing.T) {

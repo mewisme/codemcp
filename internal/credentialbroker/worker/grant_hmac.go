@@ -116,8 +116,9 @@ func validSignedGrantScope(scope GrantScope) bool {
 	if scope.Operation != OperationProvision && scope.Operation != OperationVerify && scope.Operation != OperationRelease {
 		return false
 	}
-	if scope.BrokerUID == 0 || scope.ControllerUID == 0 || scope.BrokerUID == scope.ControllerUID ||
-		scope.WorkerUID == 0 || scope.WorkerGID == 0 ||
+	if scope.BrokerUID == 0 || scope.BrokerUID == ^uint32(0) ||
+		scope.ControllerUID == 0 || scope.ControllerUID == ^uint32(0) || scope.BrokerUID == scope.ControllerUID ||
+		scope.WorkerUID == 0 || scope.WorkerUID == ^uint32(0) || scope.WorkerGID == 0 || scope.WorkerGID == ^uint32(0) ||
 		scope.WorkerUID == scope.BrokerUID || scope.WorkerUID == scope.ControllerUID ||
 		len(scope.WorkspaceID) == 0 || len(scope.WorkspaceID) > 128 ||
 		len(scope.AttemptID) == 0 || len(scope.AttemptID) > 128 ||

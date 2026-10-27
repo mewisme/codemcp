@@ -3,7 +3,6 @@
 package main
 
 import (
-	"bytes"
 	"errors"
 	"fmt"
 	"os"
@@ -14,63 +13,6 @@ import (
 	"go.mewis.me/codemcp/internal/credentialbroker"
 	"go.mewis.me/codemcp/internal/credentialbroker/worker"
 )
-
-func TestWorkerControllerSignsExactOperationScope(t *testing.T) {
-	t.Setenv("CM_CONFIG_DIR", t.TempDir())
-	cfg := credentialbroker.Config{BrokerUID: 1001, ControllerUID: 1002, SocketGID: 1004}
-	req := worker.Request{
-		WorkspaceID: "ws_test", AttemptID: "attempt_test",
-		WorkspaceRoot: "/srv/code/workspace", Root: "/var/lib/codemcp/workers/attempt_test",
-		WorkerUID: 1003, WorkerGID: 1003,
-	}
-	key := bytes.Repeat([]byte{0x72}, 32)
-	for _, tc := range []struct {
-		operation worker.Operation
-		expected  []worker.Operation
-	}{
-		{worker.OperationProvision, []worker.Operation{worker.OperationProvision, worker.OperationVerify}},
-		{worker.OperationVerify, []worker.Operation{worker.OperationVerify}},
-		{worker.OperationRelease, []worker.Operation{worker.OperationRelease}},
-	} {
-		grants, err := signWorkerOperationGrants(tc.operation, cfg, req, key)
-		if err != nil || len(grants) != len(tc.expected) {
-			t.Fatalf("signing %s failed: grants=%d err=%v", tc.operation, len(grants), err)
-		}
-		for i, grant := range grants {
-			if grant.Scope.Operation != tc.expected[i] || grant.Scope.BrokerUID != 1001 ||
-				grant.Scope.ControllerUID != 1002 || grant.Scope.WorkspaceID != req.WorkspaceID ||
-				grant.Scope.AttemptID != req.AttemptID || grant.Scope.WorkspaceRoot != req.WorkspaceRoot ||
-				grant.Scope.Root != req.Root || grant.Scope.WorkerUID != req.WorkerUID ||
-				grant.Scope.WorkerGID != req.WorkerGID || grant.MAC == "" {
-				t.Fatalf("grant %s is not bound to exact operation and request", grant.Scope.Operation)
-			}
-		}
-		if len(grants) == 2 && grants[0].Nonce == grants[1].Nonce {
-			t.Fatal("provision reused verify nonce")
-		}
-		if _, err := worker.MarshalWorkerOperation(tc.operation, req, grants...); err != nil {
-			t.Fatalf("worker IPC client rejected complete grants for %s: %v", tc.operation, err)
-		}
-		reqOther := req
-		reqOther.AttemptID += "-different"
-		if _, err := worker.MarshalWorkerOperation(tc.operation, reqOther, grants...); !errors.Is(err, worker.ErrGrant) {
-			t.Fatalf("grants accepted modified request for %s: %v", tc.operation, err)
-		}
-	}
-	for _, tc := range []struct {
-		operation worker.Operation
-		request   worker.Request
-		key       []byte
-	}{
-		{worker.Operation("worker.inspect"), req, key},
-		{worker.OperationVerify, req, key[:31]},
-		{worker.OperationVerify, worker.Request{WorkspaceID: "ws", AttemptID: "attempt"}, key},
-	} {
-		if _, err := signWorkerOperationGrants(tc.operation, cfg, tc.request, tc.key); !errors.Is(err, worker.ErrGrant) {
-			t.Fatalf("invalid operation signing inputs accepted: %v", err)
-		}
-	}
-}
 
 func TestWorkerControllerInvocationRequiresProtectedPrincipalBeforeKeyAccess(t *testing.T) {
 	t.Setenv("CM_CONFIG_DIR", t.TempDir())
@@ -100,7 +42,7 @@ func TestWorkerControllerInvocationRequiresProtectedPrincipalBeforeKeyAccess(t *
 			t.Fatalf("untrusted controller invocation passed authentication preflight: %v", err)
 		}
 	}
-	if err := verifyWorkerControllerPrincipal(os.Getuid()+1, uint32(os.Getgid()), os.Getgid()+1); !errors.Is(err, errScopedServiceUntrusted) {
+	if _, err := worker.NewLinuxController(credentialbroker.Config{SocketPath: "/run/codemcp/broker.sock", BrokerUID: os.Getuid() + 2, ControllerUID: os.Getuid() + 1, SocketGID: os.Getgid() + 1}, uint32(os.Getgid()), "/var/lib/codemcp/controller/key"); !errors.Is(err, worker.ErrIdentity) {
 		t.Fatalf("controller identity mismatch accepted: %v", err)
 	}
 }
@@ -216,7 +158,8 @@ func TestWorkerControllerRejectsUntrustedKeyFixture(t *testing.T) {
 		clear(key)
 		t.Fatal("controller signing key symlink accepted")
 	}
-	if err := verifyWorkerControllerPrincipal(cfg.ControllerUID+1, options.ControllerGID, cfg.SocketGID); !errors.Is(err, errScopedServiceUntrusted) {
+	cfg.ControllerUID++
+	if _, err := worker.NewLinuxController(cfg, options.ControllerGID, options.KeyPath); !errors.Is(err, worker.ErrIdentity) {
 		t.Fatal("foreign controller principal accepted")
 	}
 }

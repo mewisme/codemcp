@@ -4,10 +4,50 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"strconv"
 	"testing"
 
 	"go.mewis.me/codemcp/internal/credentialbroker"
 )
+
+func TestWorkerGrantSigningRejectsReservedAndTruncatedIdentities(t *testing.T) {
+	t.Setenv("CM_CONFIG_DIR", t.TempDir())
+	cfg, req := syntheticWorkerConfig()
+	endpoint := credentialbroker.Config{BrokerUID: int(cfg.BrokerUID), ControllerUID: int(cfg.ControllerUID)}
+	key := make([]byte, 32)
+	for _, field := range []string{"broker", "controller"} {
+		for _, value := range []int64{-1, 0, 1<<32 - 1, 1 << 32, 1<<32 + 1001} {
+			if strconv.IntSize == 32 && value > 1<<31-1 {
+				continue
+			}
+			t.Run(field+"/"+strconv.FormatInt(value, 10), func(t *testing.T) {
+				bad := endpoint
+				if field == "broker" {
+					bad.BrokerUID = int(value)
+				} else {
+					bad.ControllerUID = int(value)
+				}
+				if _, err := SignOperationGrants(OperationVerify, bad, req, key); !errors.Is(err, ErrGrant) {
+					t.Fatalf("unsafe principal signed: %v", err)
+				}
+			})
+		}
+	}
+	for _, edit := range []func(*GrantScope){
+		func(s *GrantScope) { s.BrokerUID = ^uint32(0) },
+		func(s *GrantScope) { s.ControllerUID = ^uint32(0) },
+		func(s *GrantScope) { s.WorkerUID = ^uint32(0) },
+		func(s *GrantScope) { s.WorkerGID = ^uint32(0) },
+	} {
+		scope := GrantScope{Operation: OperationVerify, BrokerUID: cfg.BrokerUID, ControllerUID: cfg.ControllerUID,
+			WorkspaceID: req.WorkspaceID, AttemptID: req.AttemptID, WorkspaceRoot: req.WorkspaceRoot, Root: req.Root,
+			WorkerUID: req.WorkerUID, WorkerGID: req.WorkerGID}
+		edit(&scope)
+		if _, err := NewSignedWorkerGrant(scope, key); !errors.Is(err, ErrGrant) {
+			t.Fatalf("reserved principal signed: %v", err)
+		}
+	}
+}
 
 func TestWorkerOperationClientBindsSeparateProvisionAndVerifyGrants(t *testing.T) {
 	t.Setenv("CM_CONFIG_DIR", t.TempDir())

@@ -7,6 +7,36 @@ import (
 	"go.mewis.me/codemcp/internal/credentialbroker"
 )
 
+func SignOperationGrants(operation Operation, cfg credentialbroker.Config, req Request, key []byte) ([]SignedWorkerGrant, error) {
+	if cfg.BrokerUID <= 0 || cfg.ControllerUID <= 0 || cfg.BrokerUID == cfg.ControllerUID ||
+		uint64(cfg.BrokerUID) >= uint64(^uint32(0)) || uint64(cfg.ControllerUID) >= uint64(^uint32(0)) {
+		return nil, ErrGrant
+	}
+	operations := []Operation{operation}
+	if operation == OperationProvision {
+		operations = []Operation{OperationProvision, OperationVerify}
+	} else if operation != OperationVerify && operation != OperationRelease {
+		return nil, ErrGrant
+	}
+	grants := make([]SignedWorkerGrant, 0, len(operations))
+	for _, op := range operations {
+		grant, err := NewSignedWorkerGrant(GrantScope{
+			Operation: op, BrokerUID: uint32(cfg.BrokerUID), ControllerUID: uint32(cfg.ControllerUID),
+			WorkspaceID: req.WorkspaceID, AttemptID: req.AttemptID,
+			WorkspaceRoot: req.WorkspaceRoot, Root: req.Root,
+			WorkerUID: req.WorkerUID, WorkerGID: req.WorkerGID,
+		}, key)
+		if err != nil {
+			return nil, err
+		}
+		grants = append(grants, grant)
+	}
+	if _, err := MarshalWorkerOperation(operation, req, grants...); err != nil {
+		return nil, err
+	}
+	return grants, nil
+}
+
 func MarshalWorkerOperation(operation Operation, req Request, grants ...SignedWorkerGrant) ([]byte, error) {
 	want := []Operation{operation}
 	if operation == OperationProvision {

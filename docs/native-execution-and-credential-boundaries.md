@@ -248,11 +248,15 @@ caller-controlled context is not authority unless its complete authenticated
 scope matches and its replay marker can be atomically consumed; altered,
 expired, missing and duplicate grants are refused. This validates broker-side
 grant intent but does not by itself verify a Unix peer or provision OS accounts.
-A Linux-only privileged-helper Unix connection handler is staged for read-only
-`worker.verify`: it checks `SO_PEERCRED` against the preprovisioned broker UID,
-root helper capabilities, strict versioned bounded JSON, exact signed grant
-scope, lease inode and independent kernel worker-access evidence. It refuses
-mutating provision/release requests. The helper uses a **separate root-owned**
+A Linux-only privileged-helper Unix connection handler supports explicitly
+authorized `worker.provision`, `worker.verify` and `worker.release` resource
+operations. It checks connection-time `SO_PEERCRED` and per-packet `SO_PASSCRED`
+credentials against the preprovisioned broker UID/GID/PID, root helper
+capabilities, strict bounded JSON, exact signed operation scope and durable
+lease state. Verification requires independent kernel worker-access evidence.
+Provision and release bind mutation to the leased root inode and verify the
+resulting ownership or absence.
+These resource operations do not launch worker processes. The helper uses a **separate root-owned**
 private `0700` durable nonce store with root-only filesystem checks; reusing
 the broker UID-owned replay directory is explicitly rejected. The Linux wire protocol v2 binds a domain-separated SHA-256 digest of the complete request to the verified response, alongside the signed grant nonce. A Linux client now verifies the
 privileged root peer via `SO_PEERCRED`, strict response nonce, timeouts, and the
@@ -261,6 +265,22 @@ operator-provisioned root-owned `0710` directory in the broker's primary GID,
 with root-owned `0660` endpoint; replay markers remain under an unrelated,
 root-owned, private `0700` directory. Neither the broker nor a worker can
 install or repair these resources through the helper.
+
+The Linux `worker.LinuxController` client owns trusted controller worker
+requests and is used by `credentialbroker --call-worker-operation`. It validates
+the actual controller UID/GID, supplementary groups and capabilities, reads its
+private signing key through pinned no-follow descriptors for every request,
+and rechecks identity before broker IPC. The signing key cannot overlap the
+workspace, worker root or broker socket directory. Provision requests carry
+separate provision and verify grants with fresh nonces; key bytes are cleared
+before socket I/O. The broker remains responsible for authenticating each
+operation and consuming its durable replay marker.
+
+The native runtime still requires a scope-aware adapter from its trusted agent
+identity to these worker requests and an independently privileged process
+launcher. A non-root controller cannot switch to a distinct worker UID merely
+by setting subprocess credentials. Resource-operation success and status
+inspection therefore cannot enable the native launch readiness gate.
 
 The separate `workerhelper` CLI accepts `--policy=/etc/codemcp/worker-helper/service.json`
 with exactly one of `--inspect` or `--serve`. The policy and signing key are
