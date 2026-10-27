@@ -662,8 +662,34 @@ before rename and after directory sync; failure is reported without claiming
 a durable handoff. This does not create an independent privileged authority:
 the service still requires authenticated grants and an OS authority, and the
 installed macOS helper currently implements only its authenticated probe.
-Privileged root ownership transfer, access probes, process supervision and
-native-host filesystem/durability acceptance remain required before activation.
+The Darwin OS authority implements privileged ownership transfer and access
+probes under the exact worker UID/GID with no supplementary groups. Each
+operation reads the broker's policy-bound lease under a shared lock and checks
+the expected root inode and operation state. Operator roots and the workspace
+must have trusted, local, no-follow paths; returned access evidence is checked
+against the complete requested scope. Release refuses a lease associated with
+a process supervisor until that supervisor's stop authority is implemented.
+The installed helper still serves only probes: authenticated worker-operation
+dispatch and launchd/broker composition remain required before activation.
+
+Unix cleanup first seals each directory under the controller identity before
+opening its children. This prevents a worker from moving the helper's pinned
+traversal into another location. Cleanup rejects hardlinks, special files and
+foreign-owned descendants. Errors retain the lease and resource root. An
+interrupted traversal can leave sealed descendants that require operator
+reconciliation; they are never automatically adopted on retry. Process
+supervision, interrupted cleanup recovery and native-host filesystem/durability
+acceptance remain required before activation.
+
+On an isolated Darwin root-helper test host with three existing, distinct
+accounts and primary groups, the opt-in
+`TestDarwinPrivilegedWorkerHandoffAccessAndRelease` fixture uses
+`CM_DARWIN_WORKER_AUTHORITY_TEST=1`, `CM_DARWIN_TEST_BROKER_UID`,
+`CM_DARWIN_TEST_CONTROLLER_UID` and `CM_DARWIN_TEST_WORKER_UID`. Run it with
+`go test -count=1 -run '^TestDarwinPrivilegedWorkerHandoffAccessAndRelease$' ./internal/credentialbroker/worker`
+and an isolated `CM_CONFIG_DIR`. It creates only disposable filesystem fixtures
+and does not provision accounts or services. Passing it establishes those
+kernel operations on that host; it does not certify launchd or IPC authority.
 
 Windows service ownership uses an independent installer record and a unique
 instance marker in the SCM service description. The installer flushes the

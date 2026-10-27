@@ -9,6 +9,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Security
 
+- The macOS worker authority now implements leased root handoff, access probes under the worker UID/GID with cleared supplementary groups, and guarded cleanup. Unix cleanup seals directory parents before traversal and retains foreign-owned descendants instead of adopting them; interrupted cleanup can require operator reconciliation. macOS helper dispatch, process supervision and native host certification remain required before activation.
+
 - The Go worker service now supports protected macOS staging-root checks and durable resource leases through the shared Unix journal. Darwin adapters require local filesystems and private ACLs, accept APFS directory link counts and request full filesystem flushes for durable handoffs. Missing or corrupt initialized journals, duplicate fields, stale roots and special lock files fail closed. Privileged worker operations and native activation still require independent provisioning and host acceptance.
 
 - Windows worker helpers now start through the shared SCM runtime from a separate protected policy. Installer checks bind both service policies and require distinct broker, helper and native worker identities, separate endpoints and separate key/replay directories. Uninstall retains both services' protected data. The helper currently supports scoped inspection; native worker execution and credential readiness remain disabled pending their authority and host acceptance gates.

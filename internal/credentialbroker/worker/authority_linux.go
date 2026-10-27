@@ -5,14 +5,11 @@ package worker
 import (
 	"context"
 	"errors"
-	"io"
 	"os"
-	"os/exec"
 	"path/filepath"
 	"strconv"
 	"strings"
 	"sync/atomic"
-	"syscall"
 
 	"golang.org/x/sys/unix"
 )
@@ -165,22 +162,7 @@ func linuxOpenChild(parent int, name string) (int, error) {
 	return fd, nil
 }
 
-func linuxDirectoryNames(fd int) ([]string, error) {
-	dup, err := unix.Openat(fd, ".", unix.O_RDONLY|unix.O_DIRECTORY|unix.O_CLOEXEC, 0)
-	if err != nil {
-		return nil, err
-	}
-	file := os.NewFile(uintptr(dup), "pinned-directory")
-	defer file.Close()
-	names, err := file.Readdirnames(100001)
-	if errors.Is(err, io.EOF) {
-		err = nil
-	}
-	if err != nil || len(names) > 100000 {
-		return nil, ErrUnsafePath
-	}
-	return names, nil
-}
+func linuxDirectoryNames(fd int) ([]string, error) { return unixDirectoryNames(fd) }
 
 func (a *LinuxPrivilegedAuthority) ProvisionRoot(ctx context.Context, lease RootLease) error {
 	if a == nil {
@@ -274,8 +256,10 @@ func (a *LinuxPrivilegedAuthority) ReleaseRoot(ctx context.Context, lease RootLe
 	}
 	defer unix.Close(parent)
 	defer unix.Close(root)
+	cleaner := unixRootCleaner{controllerUID: a.config.ControllerUID, controllerGID: a.config.ControllerGID,
+		workerUID: lease.Request.WorkerUID, device: lease.File.Device, openChild: linuxOpenChild}
 	remaining := 100000
-	if err := linuxRemoveContents(ctx, root, lease.Request.WorkerUID, lease.File.Device, 0, &remaining); err != nil {
+	if err := cleaner.removeContents(ctx, root, 0, &remaining); err != nil {
 		return err
 	}
 	var st unix.Stat_t
@@ -289,64 +273,6 @@ func (a *LinuxPrivilegedAuthority) ReleaseRoot(ctx context.Context, lease RootLe
 	}
 	if err := unix.Unlinkat(parent, name, unix.AT_REMOVEDIR); err != nil {
 		return errors.Join(ErrUnsafePath, err)
-	}
-	return nil
-}
-
-func linuxRemoveContents(ctx context.Context, dir int, uid uint32, device uint64, depth int, remaining *int) error {
-	if depth > 32 {
-		return ErrUnsafePath
-	}
-	names, err := linuxDirectoryNames(dir)
-	if err != nil {
-		return err
-	}
-	for _, name := range names {
-		if err := ctx.Err(); err != nil {
-			return err
-		}
-		*remaining = *remaining - 1
-		if *remaining < 0 || name == "." || name == ".." {
-			return ErrUnsafePath
-		}
-		var st unix.Stat_t
-		if err := unix.Fstatat(dir, name, &st, unix.AT_SYMLINK_NOFOLLOW); err != nil ||
-			uint64(st.Dev) != device || st.Uid != uid {
-			return ErrUnsafePath
-		}
-		switch st.Mode & unix.S_IFMT {
-		case unix.S_IFDIR:
-			child, err := linuxOpenChild(dir, name)
-			if err != nil {
-				return err
-			}
-			var opened unix.Stat_t
-			err = unix.Fstat(child, &opened)
-			if err == nil && !sameRootState(&st, &opened) {
-				err = ErrUnsafePath
-			}
-			if err == nil {
-				err = linuxRemoveContents(ctx, child, uid, device, depth+1, remaining)
-			}
-			unix.Close(child)
-			if err != nil {
-				return err
-			}
-			if err := unix.Unlinkat(dir, name, unix.AT_REMOVEDIR); err != nil {
-				return errors.Join(ErrUnsafePath, err)
-			}
-		case unix.S_IFREG:
-			if st.Nlink != 1 {
-				return ErrUnsafePath
-			}
-			fallthrough
-		case unix.S_IFLNK:
-			if err := unix.Unlinkat(dir, name, 0); err != nil {
-				return errors.Join(ErrUnsafePath, err)
-			}
-		default:
-			return ErrUnsafePath
-		}
 	}
 	return nil
 }
@@ -477,43 +403,11 @@ func linuxAttestOperatorRoot(cfg Config, path string) error {
 	return nil
 }
 
-const workerProbeScript = `for p do
-  if (exec 3< "$p") 2>/dev/null; then r=1; else r=0; fi
-  if test -w "$p" 2>/dev/null; then w=1; else w=0; fi
-  if (cd -P "$p") 2>/dev/null; then x=1; else x=0; fi
-  printf '%s%s%s\n' "$r" "$w" "$x"
-done`
-
 func linuxWorkerProbes(ctx context.Context, uid, gid uint32, paths []string) ([]string, error) {
 	if err := linuxHelperPrivileges(); err != nil {
 		return nil, err
 	}
-	if len(paths) == 0 || len(paths) > 128 {
-		return nil, ErrAccess
-	}
-	args := append([]string{"-c", workerProbeScript, "worker-probe"}, paths...)
-	cmd := exec.CommandContext(ctx, "/bin/sh", args...)
-	cmd.Env = []string{"PATH=/usr/bin:/bin", "LC_ALL=C"}
-	cmd.Dir = "/"
-	cmd.SysProcAttr = &syscall.SysProcAttr{Credential: &syscall.Credential{
-		Uid: uid, Gid: gid, Groups: []uint32{}, NoSetGroups: false,
-	}}
-	data, err := cmd.Output()
-	if err != nil {
-		return nil, errors.Join(ErrAccess, err)
-	}
-	if len(data) != len(paths)*4 {
-		return nil, ErrAccess
-	}
-	results := make([]string, len(paths))
-	for i := range results {
-		line := string(data[i*4 : i*4+4])
-		if line[3] != '\n' || strings.Trim(line[:3], "01") != "" {
-			return nil, ErrAccess
-		}
-		results[i] = line[:3]
-	}
-	return results, nil
+	return unixWorkerProbes(ctx, uid, gid, paths)
 }
 
 var _ OSAuthority = (*LinuxPrivilegedAuthority)(nil)
