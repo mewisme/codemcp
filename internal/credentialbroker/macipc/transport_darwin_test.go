@@ -38,6 +38,24 @@ func TestLaunchdPlistPolicyRejectsUntrustedConfiguration(t *testing.T) {
 	}
 }
 
+func TestBrokerLaunchdArgumentsAreExactAndIndependent(t *testing.T) {
+	t.Setenv("CM_CONFIG_DIR", t.TempDir())
+	data := `<plist version="1.0"><dict><key>Label</key><string>me.mewis.codemcp.broker</string><key>UserName</key><string>_codemcp_broker</string><key>GroupName</key><string>_codemcp_broker</string><key>ProgramArguments</key><array><string>/Library/PrivilegedHelperTools/me.mewis.codemcp.broker</string><string>--service-policy=/Library/Application Support/CodeMCP/broker-service.json</string></array><key>RunAtLoad</key><true/><key>KeepAlive</key><true/></dict></plist>`
+	args := []string{BrokerExecutablePath, "--service-policy=" + BrokerPolicyPath}
+	if !plistIdentityPolicy([]byte(data), BrokerLaunchdLabel, BrokerExecutablePath, BrokerAccountName, BrokerAccountName, args) {
+		t.Fatal("reviewed broker startup refused")
+	}
+	for _, bad := range []string{
+		strings.Replace(data, "<string>_codemcp_broker</string>", "<string>root</string>", 1),
+		strings.Replace(data, "</array>", "<string>--status</string></array>", 1),
+		strings.Replace(data, "broker-service.json", "other.json", 1),
+	} {
+		if plistIdentityPolicy([]byte(bad), BrokerLaunchdLabel, BrokerExecutablePath, BrokerAccountName, BrokerAccountName, args) {
+			t.Fatal("changed launchd service authority accepted")
+		}
+	}
+}
+
 func TestKernelPeerGroupExclusions(t *testing.T) {
 	cred := unix.Xucred{Uid: 502, Ngroups: 2}
 	cred.Groups[0], cred.Groups[1] = 20, 504

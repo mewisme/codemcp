@@ -6,12 +6,15 @@ import (
 	"crypto/sha256"
 	"encoding/hex"
 	"encoding/json"
+	"encoding/xml"
 	"errors"
 	"fmt"
 	"path/filepath"
 	"strconv"
 	"strings"
 	"time"
+
+	"go.mewis.me/codemcp/internal/credentialbroker/macipc"
 )
 
 var (
@@ -53,11 +56,12 @@ type Identity struct {
 }
 
 type Config struct {
-	Controller   Identity        `json:"controller"`
-	Broker       Identity        `json:"broker"`
-	Worker       Identity        `json:"worker"`
-	BrokerBinary BinarySignature `json:"broker_binary"`
-	HelperBinary BinarySignature `json:"helper_binary"`
+	Controller         Identity        `json:"controller"`
+	Broker             Identity        `json:"broker"`
+	Worker             Identity        `json:"worker"`
+	BrokerBinary       BinarySignature `json:"broker_binary"`
+	HelperBinary       BinarySignature `json:"helper_binary"`
+	BrokerPolicySHA256 string          `json:"broker_policy_sha256"`
 }
 
 type BinarySignature struct {
@@ -140,6 +144,7 @@ type Host interface {
 func (c Config) Validate() error {
 	identities := []Identity{c.Controller, c.Broker, c.Worker}
 	if c.Broker.Name != BrokerName || c.Worker.Name != WorkerName ||
+		len(c.BrokerPolicySHA256) != 64 || strings.Trim(c.BrokerPolicySHA256, "0123456789abcdef") != "" ||
 		!c.BrokerBinary.valid() || !c.HelperBinary.valid() || c.BrokerBinary.TeamID != c.HelperBinary.TeamID ||
 		c.Controller.Name == "" || strings.HasPrefix(c.Controller.Name, "-") ||
 		len(c.Controller.Name) > 64 || strings.ContainsAny(c.Controller.Name, "/\\: \t\r\n") ||
@@ -160,6 +165,13 @@ func (c Config) Validate() error {
 		ids[id.UID], groups[id.GID], names[id.Name] = true, true, true
 	}
 	return nil
+}
+
+func brokerPolicyMatchesConfig(c Config, p macipc.BrokerPolicy, digest string) bool {
+	return c.Validate() == nil && p.Validate() == nil && digest == c.BrokerPolicySHA256 &&
+		p.BrokerUID == c.Broker.UID && p.BrokerGID == c.Broker.GID && p.ControllerUID == c.Controller.UID &&
+		p.ControllerGID == c.Controller.GID && p.WorkerUID == c.Worker.UID && p.SocketGID != c.Worker.GID &&
+		p.BrokerImageSHA256 == c.BrokerBinary.SHA256
 }
 
 func validPrivateGroupRecord(group []byte, r Resource) bool {
@@ -206,10 +218,16 @@ func verifyControllerGroupIsolation(ctx context.Context, commands CommandRunner,
 	return nil
 }
 
-func plist(label, executable, user, group string) []byte {
+func plist(label, executable, user, group string, arguments ...string) []byte {
+	var args strings.Builder
+	for _, value := range append([]string{executable}, arguments...) {
+		args.WriteString("<string>")
+		_ = xml.EscapeText(&args, []byte(value))
+		args.WriteString("</string>")
+	}
 	return []byte("<?xml version=\"1.0\" encoding=\"UTF-8\"?>\n<!DOCTYPE plist PUBLIC \"-//Apple//DTD PLIST 1.0//EN\" \"http://www.apple.com/DTDs/PropertyList-1.0.dtd\">\n<plist version=\"1.0\"><dict>\n" +
 		"<key>Label</key><string>" + label + "</string>\n" +
-		"<key>ProgramArguments</key><array><string>" + executable + "</string></array>\n" +
+		"<key>ProgramArguments</key><array>" + args.String() + "</array>\n" +
 		"<key>UserName</key><string>" + user + "</string>\n" +
 		"<key>GroupName</key><string>" + group + "</string>\n" +
 		"<key>RunAtLoad</key><true/>\n<key>KeepAlive</key><true/>\n</dict></plist>\n")
@@ -217,7 +235,7 @@ func plist(label, executable, user, group string) []byte {
 
 func FixedPlists() map[string][]byte {
 	return map[string][]byte{
-		BrokerPlist: plist(BrokerLabel, BrokerExecutable, BrokerName, BrokerName),
+		BrokerPlist: plist(BrokerLabel, BrokerExecutable, BrokerName, BrokerName, "--service-policy="+macipc.BrokerPolicyPath),
 		HelperPlist: plist(HelperLabel, HelperExecutable, "root", "wheel"),
 	}
 }

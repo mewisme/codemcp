@@ -30,9 +30,6 @@ func ServeScopedOperations(ctx context.Context, cfg Config, authority OperationA
 	if ctx == nil {
 		return ErrOperationDenied
 	}
-	if runtime.GOOS != "linux" {
-		return ErrUnsupported
-	}
 	if err := validateConfig(cfg, true); err != nil {
 		return err
 	}

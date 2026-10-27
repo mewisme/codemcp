@@ -9,6 +9,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Security
 
+- macOS broker jobs now start from a fixed protected policy that binds operator/broker/worker identities, the executable and root-helper configuration. Scoped inspection uses the shared Unix key reader and durable identity-bound replay store, with local-filesystem and descriptor ACL checks. Root helpers retain an exclusive listener lock and reclaim only verified stale sockets after a crash. Protected credential and native worker readiness remain disabled pending host acceptance.
+
 - Windows broker services now start from a fixed protected policy whose digest is bound to the signed installer manifest. SCM creation supplies the policy argument and both broker entrypoints share one service runtime. Broker/controller service queries use only configuration/status read rights; service control and configuration changes stay restricted to SYSTEM and Administrators. Protected key and replay ACLs remain private, and native worker activation still requires host acceptance.
 
 - Windows protected directory provisioning now creates broker-owned key and replay directories through pinned local NTFS handles and records their filesystem identities. Installer backup/restore privileges stay on a temporary thread token. Uninstall retains credential and replay directories; rollback can remove only the exact newly created empty directory. Native activation remains gated on host acceptance.

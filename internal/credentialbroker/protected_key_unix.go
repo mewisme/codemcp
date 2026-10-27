@@ -1,4 +1,4 @@
-//go:build linux
+//go:build linux || darwin
 
 package credentialbroker
 
@@ -10,6 +10,13 @@ import (
 
 	"golang.org/x/sys/unix"
 )
+
+func VerifyProtectedOperationDescriptor(fd int) error {
+	if !operationStorageTrusted(fd) {
+		return ErrOperationDenied
+	}
+	return nil
+}
 
 // ReadProtectedOperationKey returns private key bytes that the caller must clear after use.
 func ReadProtectedOperationKey(path string, ownerUID int) ([]byte, error) {
@@ -34,7 +41,7 @@ func ReadProtectedOperationKey(path string, ownerUID int) ([]byte, error) {
 		}
 		var ancestor unix.Stat_t
 		if unix.Fstat(parent, &ancestor) != nil || ancestor.Mode&unix.S_IFMT != unix.S_IFDIR ||
-			ancestor.Mode&0022 != 0 || (ancestor.Uid != 0 && int(ancestor.Uid) != ownerUID) {
+			ancestor.Mode&0022 != 0 || (ancestor.Uid != 0 && int(ancestor.Uid) != ownerUID) || !operationStorageTrusted(parent) {
 			return nil, ErrOperationDenied
 		}
 		next, openErr := unix.Openat(parent, part, unix.O_RDONLY|unix.O_DIRECTORY|unix.O_NOFOLLOW|unix.O_CLOEXEC, 0)
@@ -63,8 +70,7 @@ func ReadProtectedOperationKey(path string, ownerUID int) ([]byte, error) {
 		before.Nlink != 1 || int(before.Uid) != ownerUID || before.Size != 32 {
 		return nil, ErrOperationDenied
 	}
-	var fs unix.Statfs_t
-	if unix.Fstatfs(fd, &fs) != nil || !trustedNonceFilesystem(int64(fs.Type)) {
+	if !operationStorageTrusted(parent) || !operationStorageTrusted(fd) {
 		return nil, ErrOperationDenied
 	}
 	key := make([]byte, 32)
@@ -73,14 +79,14 @@ func ReadProtectedOperationKey(path string, ownerUID int) ([]byte, error) {
 		return nil, ErrOperationDenied
 	}
 	if err := unix.Fstat(fd, &after); err != nil || before.Dev != after.Dev || before.Ino != after.Ino ||
-		before.Size != after.Size || before.Mtim != after.Mtim {
+		before.Size != after.Size || before.Mode != after.Mode || before.Uid != after.Uid || before.Gid != after.Gid || before.Nlink != after.Nlink || !operationKeyTimesEqual(before, after) {
 		clear(key)
 		return nil, ErrOperationDenied
 	}
 	var linked unix.Stat_t
 	if unix.Fstatat(parent, parts[len(parts)-1], &linked, unix.AT_SYMLINK_NOFOLLOW) != nil ||
 		linked.Mode&unix.S_IFMT != unix.S_IFREG || linked.Dev != before.Dev ||
-		linked.Ino != before.Ino || linked.Mtim != before.Mtim || linked.Nlink != before.Nlink ||
+		linked.Ino != before.Ino || !operationKeyTimesEqual(linked, before) || linked.Nlink != before.Nlink ||
 		linked.Mode != before.Mode || linked.Uid != before.Uid || linked.Gid != before.Gid {
 		clear(key)
 		return nil, ErrOperationDenied

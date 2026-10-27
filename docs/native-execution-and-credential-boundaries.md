@@ -241,7 +241,7 @@ A missing runtime-policy digest cannot establish a complete service review.
 Both status and worker modes reuse the existing broker services; they never
 claim protected credential or native-worker readiness.
 
-The broker library offers an optional Linux-only `scope.inspect` transport,
+The broker library offers an optional Linux/macOS `scope.inspect` transport,
 separate from the status-only command entrypoint. It requires a real broker UID,
 kernel-verified controller peer UID, independently configured HMAC authority
 and a broker-owned durable one-use nonce store. It acknowledges a valid scoped
@@ -606,6 +606,40 @@ signed operator scope, not merely an elevated process; a missing trust anchor
 keeps native mutation blocked. Kernel DAC isolation, privileged endpoint
 denial and real cross-principal service restarts must still be demonstrated
 before the native worker broker can claim readiness.
+
+The macOS broker launchd job includes
+`--service-policy=/Library/Application Support/CodeMCP/broker-service.json`
+as a single argument. The fixed policy is root-owned mode `0644` under a
+root-owned `0755` parent. It declares version 1, broker/controller UID and GID,
+worker UID, a separate socket group, a socket under `/private/run/codemcp/`,
+an operation-key path, a private replay directory under `/private/var/db/`,
+executable SHA-256, root-helper policy SHA-256 and inspection scope. It contains
+no key bytes. Provisioning receipts bind `broker_policy_sha256`; the native
+provisioner checks the installed bytes and identity/image relationships before
+mutation and activation verification.
+
+Startup pins and checks the root-owned policy, executable and exact launchd
+arguments, verifies the broker's real/effective UID/GID and groups, and matches
+the root-helper policy to the broker/worker identities. Helper workspaces
+cannot overlap private broker state. The broker uses the shared Unix
+`scope.inspect` service and always reports `NOT_READY`; the root helper keeps
+its separately authenticated probe and replay authority. These transports do
+not supply worker execution or credential mutation authority.
+
+The shared operation-key reader and durable nonce store support Linux and
+Darwin through platform adapters. Darwin requires local filesystems and checks
+ACL metadata through an inherited descriptor passed to the fixed system
+`ls` binary with an isolated environment. ACL grants are rejected; deny-only
+entries are permitted. Key reads recheck inode, permissions, link count and
+timestamps; nonce markers remain bound to the controller/broker identity and
+are never removed to revive a consumed request.
+
+Root-helper socket startup holds a private exclusive listener lock before
+inspection or bind. Only a pinned root-owned socket proved disconnected may
+be reclaimed. Live listeners, uncertain probes and changed identities remain
+untouched. Shutdown removes only the created socket while retaining the lock
+through handler cleanup. Actual launchd, ACL, distinct-principal and restart
+acceptance must still run on an isolated macOS host.
 
 Windows service ownership uses an independent installer record and a unique
 instance marker in the SCM service description. The installer flushes the

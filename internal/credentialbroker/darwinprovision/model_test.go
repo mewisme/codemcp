@@ -9,15 +9,44 @@ import (
 	"strings"
 	"testing"
 	"time"
+
+	"go.mewis.me/codemcp/internal/credentialbroker"
+	"go.mewis.me/codemcp/internal/credentialbroker/macipc"
 )
 
 func testConfig() Config {
 	return Config{
-		Controller:   Identity{Name: "mew", UID: 501, GID: 20},
-		Broker:       Identity{Name: BrokerName, UID: 420, GID: 420},
-		Worker:       Identity{Name: WorkerName, UID: 421, GID: 421},
-		BrokerBinary: BinarySignature{SHA256: strings.Repeat("a", 64), TeamID: "ABCDE12345"},
-		HelperBinary: BinarySignature{SHA256: strings.Repeat("b", 64), TeamID: "ABCDE12345"},
+		Controller:         Identity{Name: "mew", UID: 501, GID: 20},
+		Broker:             Identity{Name: BrokerName, UID: 420, GID: 420},
+		Worker:             Identity{Name: WorkerName, UID: 421, GID: 421},
+		BrokerBinary:       BinarySignature{SHA256: strings.Repeat("a", 64), TeamID: "ABCDE12345"},
+		HelperBinary:       BinarySignature{SHA256: strings.Repeat("b", 64), TeamID: "ABCDE12345"},
+		BrokerPolicySHA256: strings.Repeat("c", 64),
+	}
+}
+
+func TestProvisionedBrokerPolicyPinsConfigurationAndStartup(t *testing.T) {
+	t.Setenv("CM_CONFIG_DIR", t.TempDir())
+	c := testConfig()
+	p := macipc.BrokerPolicy{Version: 1, SocketPath: "/private/run/codemcp/broker-ipc/broker.sock",
+		BrokerUID: c.Broker.UID, BrokerGID: c.Broker.GID, ControllerUID: c.Controller.UID, ControllerGID: c.Controller.GID,
+		WorkerUID: c.Worker.UID, SocketGID: 422, AuthKeyPath: "/private/var/db/codemcp-broker-keys/inspection.key",
+		NonceDir: "/private/var/db/codemcp-broker-nonces", BrokerImageSHA256: c.BrokerBinary.SHA256,
+		HelperPolicySHA256: strings.Repeat("b", 64), Scope: credentialbroker.OperationScope{Domain: "workspace", Account: "operator", Name: "inspect"}}
+	if !brokerPolicyMatchesConfig(c, p, c.BrokerPolicySHA256) {
+		t.Fatal("matching broker service policy refused")
+	}
+	p.ControllerUID++
+	if brokerPolicyMatchesConfig(c, p, c.BrokerPolicySHA256) {
+		t.Fatal("unreviewed controller accepted")
+	}
+	p.ControllerUID = c.Controller.UID
+	if brokerPolicyMatchesConfig(c, p, strings.Repeat("d", 64)) {
+		t.Fatal("repinned policy digest accepted")
+	}
+	body := string(FixedPlists()[BrokerPlist])
+	if !strings.Contains(body, "<string>--service-policy="+macipc.BrokerPolicyPath+"</string>") {
+		t.Fatal("broker launchd job omitted its protected configuration")
 	}
 }
 

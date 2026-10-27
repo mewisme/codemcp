@@ -20,6 +20,8 @@ import (
 	"time"
 
 	"golang.org/x/sys/unix"
+
+	"go.mewis.me/codemcp/internal/credentialbroker/macipc"
 )
 
 const (
@@ -690,6 +692,9 @@ func (h *SystemHost) VerifyActivation(ctx context.Context, p Proposal) error {
 	if err != nil || actual != want {
 		return ErrUnsafe
 	}
+	if h.verifyBrokerPolicy(ctx, p.Config) != nil {
+		return ErrUnsafe
+	}
 	for _, r := range p.Resources {
 		o, err := h.Inspect(ctx, r)
 		if err != nil || !matching(r, o) {
@@ -926,7 +931,7 @@ func (h *SystemHost) Begin(ctx context.Context, p Proposal, r Receipt) error {
 		return ErrAuthority
 	}
 	if h.verifyBinary(ctx, BrokerExecutable, p.Config.BrokerBinary) != nil ||
-		h.verifyBinary(ctx, HelperExecutable, p.Config.HelperBinary) != nil {
+		h.verifyBinary(ctx, HelperExecutable, p.Config.HelperBinary) != nil || h.verifyBrokerPolicy(ctx, p.Config) != nil {
 		h.mu.Unlock()
 		return ErrUnsafe
 	}
@@ -986,6 +991,17 @@ func (h *SystemHost) Begin(ctx context.Context, p Proposal, r Receipt) error {
 	h.config = p.Config
 	h.proposal = p
 	h.mutated = map[string]bool{}
+	return nil
+}
+
+func (h *SystemHost) verifyBrokerPolicy(ctx context.Context, c Config) error {
+	if ctx == nil || ctx.Err() != nil {
+		return ErrUnsafe
+	}
+	p, digest, err := macipc.ReadBrokerPolicy()
+	if err != nil || !brokerPolicyMatchesConfig(c, p, digest) {
+		return ErrUnsafe
+	}
 	return nil
 }
 

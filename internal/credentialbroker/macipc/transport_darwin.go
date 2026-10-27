@@ -17,6 +17,8 @@ import (
 	"time"
 
 	"golang.org/x/sys/unix"
+
+	"go.mewis.me/codemcp/internal/credentialbroker"
 )
 
 const exchangeTimeout = 3 * time.Second
@@ -102,6 +104,10 @@ func openPinnedRegular(p *pinnedPath, max int) ([]byte, error) {
 	}
 	f := os.NewFile(uintptr(fd), p.name)
 	defer f.Close()
+	if credentialbroker.VerifyProtectedOperationDescriptor(p.parentFD) != nil ||
+		credentialbroker.VerifyProtectedOperationDescriptor(fd) != nil {
+		return nil, ErrIdentity
+	}
 	var st unix.Stat_t
 	if unix.Fstat(fd, &st) != nil || !sameFile(st, p.file) || st.Mode != p.file.Mode || st.Uid != p.file.Uid || st.Gid != p.file.Gid {
 		return nil, ErrIdentity
@@ -110,7 +116,10 @@ func openPinnedRegular(p *pinnedPath, max int) ([]byte, error) {
 		return nil, ErrIdentity
 	}
 	data, err := io.ReadAll(io.LimitReader(f, int64(max)+1))
-	if err != nil || len(data) != int(st.Size) || p.verify() != nil {
+	var after unix.Stat_t
+	if err != nil || len(data) != int(st.Size) || unix.Fstat(fd, &after) != nil || !sameFile(st, after) ||
+		st.Size != after.Size || st.Mode != after.Mode || st.Uid != after.Uid || st.Gid != after.Gid || st.Nlink != after.Nlink ||
+		st.Mtim != after.Mtim || st.Ctim != after.Ctim || p.verify() != nil {
 		return nil, ErrIdentity
 	}
 	return data, nil
@@ -202,6 +211,10 @@ type plistNode struct {
 }
 
 func plistPolicy(data []byte, cfg Config) bool {
+	return plistIdentityPolicy(data, cfg.Label, cfg.HelperPath, "root", "wheel", []string{cfg.HelperPath})
+}
+
+func plistIdentityPolicy(data []byte, label, executable, user, group string, expectedArgs []string) bool {
 	var root plistNode
 	if xml.Unmarshal(data, &root) != nil || root.XMLName.Local != "plist" || len(root.Nodes) != 1 || root.Nodes[0].XMLName.Local != "dict" {
 		return false
@@ -231,12 +244,19 @@ func plistPolicy(data []byte, cfg Config) bool {
 		return strings.TrimSpace(value.Text)
 	}
 	args := values["ProgramArguments"]
-	return len(values) == 6 && getString("Label") == cfg.Label && getString("UserName") == "root" &&
-		getString("GroupName") == "wheel" &&
+	if args.XMLName.Local != "array" || len(args.Nodes) != len(expectedArgs) || len(expectedArgs) == 0 || expectedArgs[0] != executable {
+		return false
+	}
+	for i, arg := range args.Nodes {
+		if arg.XMLName.Local != "string" || len(arg.Nodes) != 0 || arg.Text != expectedArgs[i] {
+			return false
+		}
+	}
+	return len(values) == 6 && getString("Label") == label && getString("UserName") == user &&
+		getString("GroupName") == group &&
 		values["RunAtLoad"].XMLName.Local == "true" && len(values["RunAtLoad"].Nodes) == 0 && strings.TrimSpace(values["RunAtLoad"].Text) == "" &&
 		values["KeepAlive"].XMLName.Local == "true" && len(values["KeepAlive"].Nodes) == 0 && strings.TrimSpace(values["KeepAlive"].Text) == "" &&
-		args.XMLName.Local == "array" && len(args.Nodes) == 1 && args.Nodes[0].XMLName.Local == "string" &&
-		len(args.Nodes[0].Nodes) == 0 && strings.TrimSpace(args.Nodes[0].Text) == cfg.HelperPath
+		args.XMLName.Local == "array"
 }
 
 func launchdProcess(ctx context.Context, label string) (int, error) {
@@ -443,6 +463,7 @@ func NewServer(ctx context.Context, cfg Config) (*Server, error) {
 	}
 	replay, err := openReplayStore(cfg.ReplayDir)
 	if err != nil {
+		clear(key)
 		return nil, err
 	}
 	return &Server{config: cfg, key: key, replay: replay}, nil
@@ -456,6 +477,7 @@ func (s *Server) Serve(ctx context.Context, listener *net.UnixListener) error {
 		return ErrIdentity
 	}
 	defer s.replay.Close()
+	defer clear(s.key)
 	if ctx.Err() != nil {
 		return ctx.Err()
 	}

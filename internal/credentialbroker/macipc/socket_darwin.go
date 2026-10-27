@@ -4,12 +4,15 @@ package macipc
 
 import (
 	"context"
+	"errors"
 	"net"
 	"os"
 	"path/filepath"
 	"strings"
 
 	"golang.org/x/sys/unix"
+
+	"go.mewis.me/codemcp/internal/credentialbroker"
 )
 
 func socketParent(cfg Config) (int, error) {
@@ -32,7 +35,8 @@ func socketParent(cfg Config) (int, error) {
 		}
 		fd = next
 		var st unix.Stat_t
-		if unix.Fstat(fd, &st) != nil || st.Mode&unix.S_IFMT != unix.S_IFDIR || st.Uid != 0 || st.Mode&0022 != 0 {
+		if unix.Fstat(fd, &st) != nil || st.Mode&unix.S_IFMT != unix.S_IFDIR || st.Uid != 0 || st.Mode&0022 != 0 ||
+			credentialbroker.VerifyProtectedOperationDescriptor(fd) != nil {
 			_ = unix.Close(fd)
 			return -1, ErrIdentity
 		}
@@ -45,7 +49,7 @@ func socketParent(cfg Config) (int, error) {
 	return fd, nil
 }
 
-func ServeInstalled(ctx context.Context) error {
+func ServeInstalled(ctx context.Context) (result error) {
 	if ctx == nil || ctx.Err() != nil || os.Getuid() != 0 || os.Geteuid() != 0 {
 		return ErrIdentity
 	}
@@ -58,21 +62,35 @@ func ServeInstalled(ctx context.Context) error {
 		return err
 	}
 	defer server.replay.Close()
+	defer clear(server.key)
 	parentFD, err := socketParent(cfg)
 	if err != nil {
 		return err
 	}
 	defer unix.Close(parentFD)
-	var previous unix.Stat_t
-	if unix.Fstatat(parentFD, filepath.Base(cfg.SocketPath), &previous, unix.AT_SYMLINK_NOFOLLOW) != unix.ENOENT {
-		return ErrIdentity
+	lock, err := lockHelperListener(parentFD)
+	if err != nil {
+		return err
+	}
+	defer lock.Close()
+	if err := prepareHelperSocket(ctx, cfg, parentFD); err != nil {
+		return err
 	}
 	unix.Umask(0077)
 	listener, err := net.ListenUnix("unix", &net.UnixAddr{Name: cfg.SocketPath, Net: "unix"})
 	if err != nil {
 		return err
 	}
-	defer listener.Close()
+	listener.SetUnlinkOnClose(false)
+	var created unix.Stat_t
+	if unix.Fstatat(parentFD, filepath.Base(cfg.SocketPath), &created, unix.AT_SYMLINK_NOFOLLOW) != nil {
+		listener.Close()
+		return ErrIdentity
+	}
+	defer func() {
+		listener.Close()
+		result = errors.Join(result, unlinkOwnedHelperSocket(parentFD, cfg, created))
+	}()
 	if err := unix.Fchownat(parentFD, filepath.Base(cfg.SocketPath), 0, int(cfg.SocketGID), unix.AT_SYMLINK_NOFOLLOW); err != nil {
 		return ErrIdentity
 	}
