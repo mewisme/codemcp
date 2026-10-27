@@ -710,11 +710,29 @@ operation grants. Windows still requires its separate worker authority.
 Unix cleanup first seals each directory under the controller identity before
 opening its children. This prevents a worker from moving the helper's pinned
 traversal into another location. Cleanup rejects hardlinks, special files and
-foreign-owned descendants. Errors retain the lease and resource root. An
-interrupted traversal can leave sealed descendants that require operator
-reconciliation; they are never automatically adopted on retry. Process
-supervision, interrupted cleanup recovery and native-host filesystem/durability
-acceptance remain required before activation.
+foreign-owned descendants. Errors retain the lease and resource root. Before
+changing a directory's owner, the helper durably records its relative path and
+device/inode in a cleanup journal under its existing private grant-replay
+directory. The journal binds the full worker policy, lease and staging-parent
+identity. Retries accept a controller-owned descendant only when that exact
+directory was recorded; replaced or unrelated directories remain fenced.
+
+Cleanup records use separate file names from replay markers, private ownership,
+an exclusive lock, atomic replacement, checksums and filesystem flushes. A
+durable initialization marker distinguishes a new journal from lost initialized
+state. Missing or corrupt initialized state is never regenerated. Directory
+names remain case-sensitive in the journal. Helper startup binds the cleanup
+store to its independently provisioned grant store; an unbound authority cannot
+release resources.
+
+After removing a worker root, the helper flushes its staging parent and a
+scope-bound sync marker on the same filesystem before recording completion.
+The marker also permits recovery after an interrupted flush. The broker does
+not promote an absent `releasing` root to `released` without a helper durability
+acknowledgement. Completed cleanup tombstones continue to reject replacement
+roots. Unknown marker contents, foreign descendants, ambiguous ownership and
+corrupt journals require operator reconciliation. Process supervision and real
+host interruption/durability certification remain required before activation.
 
 On an isolated Darwin root-helper test host with three existing, distinct
 accounts and primary groups, the opt-in

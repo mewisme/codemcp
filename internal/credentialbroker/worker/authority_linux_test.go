@@ -169,6 +169,7 @@ func privilegedWorkerFixture(t *testing.T) (*LinuxPrivilegedAuthority, RootLease
 	if err != nil {
 		t.Fatal(err)
 	}
+	a.cleanup.Store(cleanupStoreFixture(t, cfg))
 	req := Request{
 		WorkspaceID: "synthetic-workspace", AttemptID: "synthetic-attempt",
 		WorkspaceRoot: workspace, Root: root, WorkerUID: workerUID, WorkerGID: workerGID,

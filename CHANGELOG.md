@@ -9,6 +9,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Security
 
+- Linux and macOS worker cleanup now records each directory's identity in a helper-owned recovery journal before changing ownership. Interrupted cleanup can resume recorded sealed directories while rejecting replacements and unrelated controller-owned data. Root deletion is flushed before acknowledgement, and the broker keeps an absent root in `releasing` state until the helper confirms completion. Corrupt or missing initialized journals remain fenced.
+
 - macOS broker and root-helper policies can now explicitly enable authenticated worker provision, verify and release operations. Separate transport/grant keys and durable replay stores bind each operation to its workspace, attempt, worker identity and leased root; signed receipts carry checked access evidence. The shared Unix controller command supports macOS, and disconnects cancel broker/helper work. Native process launch remains disabled pending supervision, storage and host certification.
 
 - The macOS worker authority now implements leased root handoff, access probes under the worker UID/GID with cleared supplementary groups, and guarded cleanup. Unix cleanup seals directory parents before traversal and retains foreign-owned descendants instead of adopting them; interrupted cleanup can require operator reconciliation. macOS helper dispatch, process supervision and native host certification remain required before activation.

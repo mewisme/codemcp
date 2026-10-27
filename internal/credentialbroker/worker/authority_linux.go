@@ -20,6 +20,14 @@ import (
 type LinuxPrivilegedAuthority struct {
 	config    Config
 	processes atomic.Pointer[LinuxProcessSupervisor]
+	cleanup   atomic.Pointer[rootCleanupStore]
+}
+
+func (a *LinuxPrivilegedAuthority) BindCleanupNonceStore(nonces *RootHelperNonceStore) error {
+	if a == nil {
+		return ErrUnprovisioned
+	}
+	return bindRootCleanupStore(&a.cleanup, a.config, nonces)
 }
 
 func NewLinuxPrivilegedAuthority(cfg Config) (*LinuxPrivilegedAuthority, error) {
@@ -249,34 +257,10 @@ func (a *LinuxPrivilegedAuthority) ReleaseRoot(ctx context.Context, lease RootLe
 			return ErrUnprovisioned
 		}
 	}
-	parent, root, err := a.openLeasedRoot(lease, lease.Request.WorkerUID, lease.Request.WorkerGID)
-	if err != nil {
-		parent, root, err = a.openLeasedRoot(lease, a.config.ControllerUID, a.config.ControllerGID)
-		if err != nil {
-			return err
-		}
-	}
-	defer unix.Close(parent)
-	defer unix.Close(root)
-	cleaner := unixRootCleaner{controllerUID: a.config.ControllerUID, controllerGID: a.config.ControllerGID,
-		workerUID: lease.Request.WorkerUID, device: lease.File.Device, openChild: linuxOpenChild}
-	remaining := 100000
-	if err := cleaner.removeContents(ctx, root, 0, &remaining); err != nil {
+	if err := a.validateLease(lease); err != nil {
 		return err
 	}
-	var st unix.Stat_t
-	name := filepath.Base(lease.Request.Root)
-	if err := unix.Fstatat(parent, name, &st, unix.AT_SYMLINK_NOFOLLOW); err != nil ||
-		uint64(st.Dev) != lease.File.Device || st.Ino != lease.File.Inode {
-		return ErrUnsafePath
-	}
-	if err := ctx.Err(); err != nil {
-		return err
-	}
-	if err := unix.Unlinkat(parent, name, unix.AT_REMOVEDIR); err != nil {
-		return errors.Join(ErrUnsafePath, err)
-	}
-	return nil
+	return releaseUnixRoot(ctx, a.config, lease, a.cleanup.Load(), a.openLeasedRoot, linuxOpenChild)
 }
 
 // InspectWorkerAccess executes real directory opens, writable-access checks

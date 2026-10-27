@@ -5,6 +5,7 @@ package worker
 import (
 	"context"
 	"errors"
+	"path/filepath"
 
 	"golang.org/x/sys/unix"
 )
@@ -15,15 +16,24 @@ type unixRootCleaner struct {
 	workerUID     uint32
 	device        uint64
 	openChild     func(int, string) (int, error)
+	authorizeSeal func(string, unix.Stat_t) error
 }
 
-func (c unixRootCleaner) seal(fd int) error {
+func (c unixRootCleaner) seal(ctx context.Context, fd int, relative string) error {
 	var before, after unix.Stat_t
 	if c.controllerUID == 0 || c.controllerGID == 0 || c.workerUID == 0 ||
 		unix.Fstat(fd, &before) != nil || uint64(before.Dev) != c.device || before.Ino == 0 ||
 		before.Mode&unix.S_IFMT != unix.S_IFDIR || (before.Uid != c.workerUID && before.Uid != c.controllerUID) ||
 		workerStorageTrusted(fd) != nil {
 		return ErrUnsafePath
+	}
+	if c.authorizeSeal != nil {
+		if err := c.authorizeSeal(relative, before); err != nil {
+			return err
+		}
+	}
+	if err := ctx.Err(); err != nil {
+		return err
 	}
 	if err := unix.Fchown(fd, int(c.controllerUID), int(c.controllerGID)); err != nil {
 		return errors.Join(ErrUnsafePath, err)
@@ -39,6 +49,10 @@ func (c unixRootCleaner) seal(fd int) error {
 }
 
 func (c unixRootCleaner) removeContents(ctx context.Context, dir, depth int, remaining *int) error {
+	return c.removeContentsAt(ctx, dir, ".", depth, remaining)
+}
+
+func (c unixRootCleaner) removeContentsAt(ctx context.Context, dir int, relative string, depth int, remaining *int) error {
 	if ctx == nil || remaining == nil || c.openChild == nil || depth > 32 {
 		return ErrUnsafePath
 	}
@@ -46,7 +60,7 @@ func (c unixRootCleaner) removeContents(ctx context.Context, dir, depth int, rem
 		return err
 	}
 	// Seal parents before opening children so worker-held descriptors cannot rename the traversal.
-	if err := c.seal(dir); err != nil {
+	if err := c.seal(ctx, dir, relative); err != nil {
 		return err
 	}
 	names, err := unixDirectoryNames(dir)
@@ -67,7 +81,7 @@ func (c unixRootCleaner) removeContents(ctx context.Context, dir, depth int, rem
 		}
 		switch st.Mode & unix.S_IFMT {
 		case unix.S_IFDIR:
-			if err := c.removeDirectory(ctx, dir, name, st, depth, remaining); err != nil {
+			if err := c.removeDirectory(ctx, dir, name, filepath.Join(relative, name), st, depth, remaining); err != nil {
 				return err
 			}
 		case unix.S_IFREG, unix.S_IFLNK:
@@ -84,8 +98,8 @@ func (c unixRootCleaner) removeContents(ctx context.Context, dir, depth int, rem
 	return nil
 }
 
-func (c unixRootCleaner) removeDirectory(ctx context.Context, parent int, name string, linked unix.Stat_t, depth int, remaining *int) error {
-	if linked.Uid != c.workerUID {
+func (c unixRootCleaner) removeDirectory(ctx context.Context, parent int, name, relative string, linked unix.Stat_t, depth int, remaining *int) error {
+	if linked.Uid != c.workerUID && (linked.Uid != c.controllerUID || c.authorizeSeal == nil) {
 		return ErrUnsafePath
 	}
 	child, err := c.openChild(parent, name)
@@ -97,7 +111,7 @@ func (c unixRootCleaner) removeDirectory(ctx context.Context, parent int, name s
 	if unix.Fstat(child, &opened) != nil || !sameRootState(&linked, &opened) {
 		return ErrUnsafePath
 	}
-	if err := c.removeContents(ctx, child, depth+1, remaining); err != nil {
+	if err := c.removeContentsAt(ctx, child, relative, depth+1, remaining); err != nil {
 		return err
 	}
 	if unix.Fstatat(parent, name, &current, unix.AT_SYMLINK_NOFOLLOW) != nil ||

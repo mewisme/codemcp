@@ -44,6 +44,10 @@ func newWorkerRuntime(cfg Config, transportKey []byte) (*workerRuntime, error) {
 		grants.Close()
 		return nil, err
 	}
+	if err := authority.BindCleanupNonceStore(nonces); err != nil {
+		grants.Close()
+		return nil, err
+	}
 	return &workerRuntime{grants: grants, authority: authority}, nil
 }
 

@@ -70,6 +70,9 @@ func NewLinuxHelperServer(cfg Config, authority *LinuxPrivilegedAuthority, grant
 	if cfg.BrokerUID == 0 || cfg.BrokerUID == cfg.ControllerUID || cfg.BrokerUID == uint32(unix.Geteuid()) {
 		return nil, ErrIdentity
 	}
+	if err := authority.BindCleanupNonceStore(store); err != nil {
+		return nil, err
+	}
 	copyCfg := cfg
 	copyCfg.OperatorConfigRoots = append([]string(nil), cfg.OperatorConfigRoots...)
 	return &LinuxHelperServer{config: copyCfg, authority: authority, grants: grants}, nil

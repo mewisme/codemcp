@@ -22,6 +22,12 @@ type releaseTestAuthority struct {
 func (a *releaseTestAuthority) ReleaseRoot(ctx context.Context, lease RootLease) error {
 	a.calls.Add(1)
 	return withLinuxOperationLease(ctx, a.cfg, lease, OperationRelease, func() error {
+		if requireRootAbsent(lease.Request.Root, a.cfg) == nil {
+			if a.release != nil {
+				return a.release(lease)
+			}
+			return nil
+		}
 		file, err := inspectRootForRelease(lease.Request.Root, a.cfg, lease.Request)
 		if err != nil {
 			return err
@@ -163,13 +169,39 @@ func TestWorkerReleaseRecoversHelperFailureBeforeAndAfterRemoval(t *testing.T) {
 				t.Fatalf("restart recovery failed: %v", err)
 			}
 			wantCalls := int32(2)
-			if removed {
-				wantCalls = 1
-			}
 			if record := releaseRecord(t, s, req); record.State != "released" || authority.calls.Load() != wantCalls {
 				t.Fatalf("recovery did not finish exact intent: %+v calls=%d", record, authority.calls.Load())
 			}
 		})
+	}
+}
+
+func TestWorkerReleaseRequiresHelperDurabilityAckForAnAbsentReleasingRoot(t *testing.T) {
+	s, req, authority := releaseFixture(t, "ready")
+	interrupted := errors.New("helper removal not acknowledged")
+	authority.release = func(lease RootLease) error {
+		if err := os.Remove(lease.Request.Root); err != nil {
+			return err
+		}
+		return interrupted
+	}
+	if err := s.releaseLeasedRoot(t.Context(), req); !errors.Is(err, interrupted) {
+		t.Fatal(err)
+	}
+	s = restartReleaseFixture(t, s)
+	authority.release = func(RootLease) error { return interrupted }
+	if err := s.releaseLeasedRoot(t.Context(), req); !errors.Is(err, interrupted) {
+		t.Fatal("missing root bypassed helper acknowledgement")
+	}
+	if record := releaseRecord(t, s, req); record.State != "releasing" || authority.calls.Load() != 2 {
+		t.Fatalf("unacknowledged removal became terminal: %+v", record)
+	}
+	authority.release = nil
+	if err := s.releaseLeasedRoot(t.Context(), req); err != nil {
+		t.Fatal(err)
+	}
+	if record := releaseRecord(t, s, req); record.State != "released" || authority.calls.Load() != 3 {
+		t.Fatal("acknowledged retry did not close release")
 	}
 }
 
@@ -209,7 +241,11 @@ func TestWorkerReleaseHandlesJournalFailureWithoutLosingCleanup(t *testing.T) {
 				t.Fatalf("unsafe operation ordering: %+v calls=%d", record, authority.calls.Load())
 			}
 			s = restartReleaseFixture(t, s)
-			if err := s.releaseLeasedRoot(t.Context(), req); err != nil || authority.calls.Load() != 1 {
+			wantCalls = 1
+			if state == "released" {
+				wantCalls = 2
+			}
+			if err := s.releaseLeasedRoot(t.Context(), req); err != nil || authority.calls.Load() != wantCalls {
 				t.Fatalf("journal retry lost cleanup: calls=%d err=%v", authority.calls.Load(), err)
 			}
 		})

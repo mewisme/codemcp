@@ -119,6 +119,7 @@ func darwinAuthorityFixture(t *testing.T) (*DarwinPrivilegedAuthority, RootLease
 	if err != nil {
 		t.Fatal(err)
 	}
+	a.cleanup.Store(cleanupStoreFixture(t, cfg))
 	return a, lease
 }
 

@@ -9,13 +9,22 @@ import (
 	"path/filepath"
 	"strings"
 	"sync"
+	"sync/atomic"
 
 	"golang.org/x/sys/unix"
 )
 
 type DarwinPrivilegedAuthority struct {
-	config Config
-	mu     sync.Mutex
+	config  Config
+	mu      sync.Mutex
+	cleanup atomic.Pointer[rootCleanupStore]
+}
+
+func (a *DarwinPrivilegedAuthority) BindCleanupNonceStore(nonces *RootHelperNonceStore) error {
+	if a == nil {
+		return ErrUnprovisioned
+	}
+	return bindRootCleanupStore(&a.cleanup, a.config, nonces)
 }
 
 func darwinHelperPrivileges() error {
@@ -170,28 +179,7 @@ func (a *DarwinPrivilegedAuthority) ProvisionRoot(ctx context.Context, lease Roo
 
 func (a *DarwinPrivilegedAuthority) ReleaseRoot(ctx context.Context, lease RootLease) error {
 	return a.withLease(ctx, lease, OperationRelease, func() error {
-		parent, root, err := a.openRoot(lease, lease.Request.WorkerUID, lease.Request.WorkerGID)
-		if err != nil {
-			parent, root, err = a.openRoot(lease, a.config.ControllerUID, a.config.ControllerGID)
-		}
-		if err != nil {
-			return err
-		}
-		defer unix.Close(parent)
-		defer unix.Close(root)
-		cleaner := unixRootCleaner{controllerUID: a.config.ControllerUID, controllerGID: a.config.ControllerGID,
-			workerUID: lease.Request.WorkerUID, device: lease.File.Device, openChild: darwinOpenChild}
-		remaining := 100000
-		if err := cleaner.removeContents(ctx, root, 0, &remaining); err != nil {
-			return err
-		}
-		var linked unix.Stat_t
-		name := filepath.Base(lease.Request.Root)
-		if unix.Fstatat(parent, name, &linked, unix.AT_SYMLINK_NOFOLLOW) != nil ||
-			uint64(linked.Dev) != lease.File.Device || linked.Ino != lease.File.Inode || ctx.Err() != nil {
-			return ErrUnsafePath
-		}
-		return unix.Unlinkat(parent, name, unix.AT_REMOVEDIR)
+		return releaseUnixRoot(ctx, a.config, lease, a.cleanup.Load(), a.openRoot, darwinOpenChild)
 	})
 }
 

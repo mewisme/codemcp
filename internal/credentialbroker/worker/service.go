@@ -296,12 +296,11 @@ func (s *Service) releaseLeasedRoot(ctx context.Context, req Request) error {
 		case "releasing", "released":
 			parent = record.ReleaseParent
 			if err := requireReleasedRootAbsent(req.Root, s.config, parent); err == nil {
-				released = true
 				if record.State == "released" {
+					released = true
 					return nil
 				}
-				ledger.released(req.Root)
-				return save()
+				return nil
 			} else if record.State == "released" {
 				return err
 			}
