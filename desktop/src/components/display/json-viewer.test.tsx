@@ -31,6 +31,18 @@ describe("JsonViewer", () => {
     expect(screen.getByRole("code")).toHaveTextContent('"command": "test"')
   })
 
+  it("copies the complete formatted JSON in either view", async () => {
+    const user = userEvent.setup()
+    const value = { request: { args: [1, true] }, status: "ok" }
+    render(<JsonViewer value={value} />)
+    const copy = screen.getByRole("button", { name: "Copy JSON" })
+    await user.click(copy)
+    expect(await navigator.clipboard.readText()).toBe(JSON.stringify(value, null, 2))
+    await user.click(screen.getByRole("tab", { name: "Raw" }))
+    await user.click(copy)
+    expect(await navigator.clipboard.readText()).toBe(JSON.stringify(value, null, 2))
+  })
+
   it("wraps long keys and values without a fixed height or horizontal scrolling", async () => {
     const { container } = render(
       <JsonViewer
@@ -64,6 +76,7 @@ describe("JsonViewer", () => {
       "true"
     )
     expect(screen.getByRole("code")).toBeInTheDocument()
+    expect(screen.getByRole("button", { name: "Copy JSON" })).toBeInTheDocument()
   })
 
   it("keeps deeply nested long strings inside the padded tree and raw view", async () => {

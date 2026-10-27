@@ -4,6 +4,7 @@ import { useState } from "react"
 import { Button } from "@/components/ui/button"
 import { Tabs, TabsTrigger } from "@/components/ui/tabs"
 
+import { CopyButton } from "./copy-button"
 import { DetailTabsList } from "./detail-tabs-list"
 
 type JsonMode = "tree" | "raw"
@@ -34,16 +35,19 @@ export function JsonViewer({
     <div className="box-border w-full max-w-full min-w-0 overflow-hidden rounded-lg border bg-muted/20">
       <div className="flex items-center justify-between gap-2 border-b px-3 py-2">
         <span className="text-xs font-medium text-muted-foreground">JSON</span>
-        <Tabs value={view} onValueChange={(next) => setView(next as JsonMode)}>
-          <DetailTabsList aria-label="JSON view" className="h-7">
-            <TabsTrigger value="tree" className="px-3 text-xs">
-              Tree
-            </TabsTrigger>
-            <TabsTrigger value="raw" className="px-3 text-xs">
-              Raw
-            </TabsTrigger>
-          </DetailTabsList>
-        </Tabs>
+        <div className="flex items-center gap-2">
+          <Tabs value={view} onValueChange={(next) => setView(next as JsonMode)}>
+            <DetailTabsList aria-label="JSON view" className="h-7">
+              <TabsTrigger value="tree" className="px-3 text-xs">
+                Tree
+              </TabsTrigger>
+              <TabsTrigger value="raw" className="px-3 text-xs">
+                Raw
+              </TabsTrigger>
+            </DetailTabsList>
+          </Tabs>
+          <CopyButton value={text} label="Copy JSON" />
+        </div>
       </div>
       <div
         data-slot="json-scroll-viewport"
