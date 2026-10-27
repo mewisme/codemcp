@@ -7,6 +7,7 @@ import (
 	"context"
 	"fmt"
 	"io"
+	"maps"
 	"os"
 	"os/exec"
 	"regexp"
@@ -29,7 +30,12 @@ const linuxSystemdOutputLimit = 16384
 var linuxSystemdProperties = []string{
 	"Id", "LoadState", "ActiveState", "SubState", "UnitFileState", "FragmentPath",
 	"DropInPaths", "User", "Group", "SupplementaryGroups", "DynamicUser",
-	"ExecStart", "NoNewPrivileges", "PrivateTmp", "ReadWritePaths",
+	"Type", "ExecStart", "NoNewPrivileges", "PrivateTmp", "PrivateDevices",
+	"ProtectSystem", "ProtectHome", "ProtectKernelTunables", "ProtectKernelModules",
+	"ProtectControlGroups", "RestrictSUIDSGID", "LockPersonality",
+	"CapabilityBoundingSet", "AmbientCapabilities", "UMask", "ReadWritePaths",
+	"RestrictAddressFamilies", "SystemCallArchitectures", "RestrictRealtime",
+	"MemoryDenyWriteExecute", "ProtectProc",
 	"MainPID",
 }
 
@@ -100,6 +106,7 @@ func parseLinuxSystemdShow(data []byte) (map[string]string, string) {
 }
 
 func attestLinuxEffectiveUnit(req OperatorPreviewRequest, probe linuxProvisionProbe, unit LinuxServiceUnit, brokerPresent bool, brokerGroups []int) LinuxServiceUnit {
+	unit.EffectiveVerified = false
 	if probe.systemdShow == nil {
 		return unit
 	}
@@ -113,27 +120,35 @@ func attestLinuxEffectiveUnit(req OperatorPreviewRequest, probe linuxProvisionPr
 		unit.VerificationBlocker = blocker
 		return unit
 	}
-	exact := map[string]string{
+	exact := linuxUnitRequirements(req)
+	for key, value := range map[string]string{
 		"Id":        "codemcp-credential-broker.service",
 		"LoadState": "loaded", "ActiveState": "active", "SubState": "running",
 		"UnitFileState": "enabled", "FragmentPath": linuxBrokerServiceUnit,
 		"DropInPaths": "", "User": req.Principals.Broker.Account,
 		"Group": req.Principals.Broker.Account, "SupplementaryGroups": "",
-		"DynamicUser": "no", "NoNewPrivileges": "yes", "PrivateTmp": "yes",
+		"DynamicUser": "no",
+	} {
+		exact[key] = value
 	}
-	for key, expected := range exact {
-		if p[key] != expected {
+	for _, key := range linuxSystemdProperties {
+		if key == "MainPID" {
+			continue
+		}
+		expected, declared := exact[key]
+		matches := declared && p[key] == expected
+		switch key {
+		case "ExecStart":
+			matches = systemdExecMatches(p[key], req.BrokerService.ExecStart, expected)
+		case "ReadWritePaths":
+			matches = systemdPathListMatches(p[key], expected)
+		case "RestrictAddressFamilies", "SystemCallArchitectures":
+			matches = systemdWordsMatch(p[key], expected)
+		}
+		if !matches {
 			unit.VerificationBlocker = "systemd_effective_" + key + "_mismatch"
 			return unit
 		}
-	}
-	if !systemdExecMatches(p["ExecStart"], req.BrokerService.ExecStart, req.BrokerService.ExecStart) {
-		unit.VerificationBlocker = "systemd_effective_ExecStart_mismatch"
-		return unit
-	}
-	if !systemdWordsMatch(p["ReadWritePaths"], linuxUnitRequirements(req)["ReadWritePaths"]) {
-		unit.VerificationBlocker = "systemd_effective_ReadWritePaths_mismatch"
-		return unit
 	}
 	if !brokerPresent || len(brokerGroups) == 0 {
 		unit.VerificationBlocker = "broker_group_exclusion_unverified"
@@ -172,9 +187,52 @@ func attestLinuxEffectiveUnit(req OperatorPreviewRequest, probe linuxProvisionPr
 			return unit
 		}
 	}
+	if !unprivilegedBrokerProcess(status) {
+		unit.VerificationBlocker = "running_process_privileges_unverified"
+		return unit
+	}
+	raw, err = probe.systemdShow()
+	if err != nil {
+		unit.VerificationBlocker = "systemd_manager_probe_failed"
+		return unit
+	}
+	current, blocker := parseLinuxSystemdShow(raw)
+	if blocker != "" || !maps.Equal(p, current) {
+		unit.VerificationBlocker = "systemd_manager_state_changed"
+		return unit
+	}
 	unit.EffectiveVerified = true
 	unit.VerificationBlocker = ""
 	return unit
+}
+
+func unprivilegedBrokerProcess(raw []byte) bool {
+	if len(raw) == 0 || len(raw) > linuxSystemdOutputLimit || bytes.ContainsAny(raw, "\x00\r") {
+		return false
+	}
+	fields := map[string]string{}
+	for _, line := range strings.Split(string(raw), "\n") {
+		key, value, ok := strings.Cut(line, ":")
+		if !ok {
+			continue
+		}
+		switch key {
+		case "CapEff", "CapPrm", "CapBnd", "CapAmb", "CapInh", "NoNewPrivs":
+			if _, duplicate := fields[key]; duplicate {
+				return false
+			}
+			fields[key] = strings.TrimSpace(value)
+		}
+	}
+	if len(fields) != 6 || fields["NoNewPrivs"] != "1" {
+		return false
+	}
+	for _, key := range []string{"CapEff", "CapPrm", "CapBnd", "CapAmb", "CapInh"} {
+		if fields[key] != "0000000000000000" {
+			return false
+		}
+	}
+	return true
 }
 
 func parseLinuxProcessCredentials(raw []byte) (int, int, []int, bool) {
@@ -224,7 +282,7 @@ func parseLinuxProcessCredentials(raw []byte) (int, int, []int, bool) {
 func systemdExecMatches(value, executable, command string) bool {
 	base := "{ path=" + executable + " ; argv[]=" + command + " ; ignore_errors=no ; "
 	return value == command || value == base+"}" || regexp.MustCompile("^"+regexp.QuoteMeta(base)+
-		`start_time=[^;]* ; stop_time=[^;]* ; pid=[0-9]+ ; code=[a-z0-9]+ ; status=[0-9]+(?:/[A-Za-z0-9_-]+)? ;? }$`).MatchString(value)
+		`start_time=[^;]* ; stop_time=[^;]* ; pid=[0-9]+ ; code=(?:[a-z0-9]+|\(null\)) ; status=[0-9]+(?:/[A-Za-z0-9_-]+)?(?: ;)? }$`).MatchString(value)
 }
 
 func systemdWordsMatch(value, expected string) bool {
