@@ -133,9 +133,46 @@ cm upstream server auth logout <id>
 
 The retired `cm mcp server ...` path is replaced by `cm upstream server ...`.
 
+For agent tools, use `upstream_servers` to inspect configured servers and
+`upstream_tools(server_id)` to inspect available names and schemas before
+`upstream_call`. An upstream tool executes under its external server's trust
+and permission boundary: CodeMCP workspace paths and approval guards do **not**
+enforce its effects. Verify the destination and data sensitivity before
+sending workspace content or credentials. Tool availability is profile-specific;
+use the negotiated schema instead of assuming every profile exposes each tool.
+
 ## Agent Plan Mode
 
-Compatible agents may treat the exact standalone token `/plan` as planning-only intent. `create_plan` is the canonical plan mutation tool; later implementation uses the normal workspace, filesystem, Git, and execution tools.
+The exact standalone tokens `/plan` and `/create-plan` select **Plan Mode**:
+read workspace context and rules, audit relevant source and plans, then persist
+through `create_plan`. Do not edit implementation files or start execution in
+the same request, even when the prompt also asks to implement. The host agent
+interprets slash tokens; an MCP tool call alone cannot inspect the raw prompt.
+
+Implementation is a separate workflow. Select the exact `plan_name` and resolve
+its worktree with `project_context(plan_execution=true)`. Only the bound phase
+can be implemented. V1 preserves its ordered checklist; V2 uses `plan_tree` for
+progress and Markdown for details. Record V2 checkpoints with
+`update_plan_tasks` and close canonical phases through `create_plan` using the
+current `expected_content_id`. The default `phase_by_phase` mode stops at one
+phase. Explicit V2 `until_timeout` can continue only after verified acceptance,
+tests, persisted closure, a commit when tracked implementation files changed,
+an authenticated closure receipt, and fresh
+`project_context(plan_execution=true, continue_next_phase=true)` scheduler
+readmission. Never edit plan progress with generic filesystem tools.
+
+On `plan_execution_conflict` or `plan_execution_recovery_required`, inspect
+`project_context(plan_execution=false)` and `preview_plan_queue`. Never take a
+live owner's lease. Only a trusted local operator may approve
+`recover_plan_execution_lease`, after confirming the old runtime stopped; then
+request fresh context and verify queue admission before resuming.
+
+When a server-issued MCP session closes, its plan execution authority is retired
+after outstanding mutations drain. The durable lease is preserved: disconnecting
+does not complete a phase or authorize a new owner. A trusted local operator can
+then approve recovery in the same server runtime. An HTTP request or SSE stream
+ending alone does not close a resumable MCP session; explicit session termination
+or transport session expiry must occur first.
 
 Managed child agents use trusted session-bound `agent_claim` authorization,
 `agent_checkpoint` for bounded recovery progress, and `agent_complete` for
@@ -144,6 +181,57 @@ tool response and with no in-flight calls, a claimed working child can be
 retried under the same public AgentID in a new backend execution. See
 [Managed agents and recovery](managed-agents.md) for authority, limits, and
 continuation semantics.
+
+## Shared tool lifecycle
+
+Read `project_context` with memory enabled before workspace work. The returned
+tool capabilities are discovery hints; the currently negotiated tool schema
+and description govern invocation. Inspect files and `load_path_rules` before
+mutations. Check actual tool results rather than assuming parity or success.
+
+If both `load_rules` and `ack_rules` are available, call `load_rules` after
+workspace context and read every returned rule before `ack_rules`. If the rules
+corpus is paginated (`complete=false`), follow `next_cursor` sequentially,
+reconstruct the `json-utf8` chunks and verify the same revision through
+`complete=true` before acknowledging it. An incomplete or stale load cannot
+authorize mutation. Reading rules anonymously is allowed but cannot create an
+acknowledgment receipt. Without these tools, follow the rules returned by
+`project_context` and load relevant `load_path_rules` before edits.
+
+When the negotiated tool profile exposes both `load_rules` and `ack_rules`,
+`project_context` defaults to `lazy_rules`: it returns rule hashes and metadata
+without rule bodies, and workspace mutations require a trusted-session
+`load_rules` → `ack_rules` handshake. Older profiles lacking these tools retain
+`full` as the compatible default. An explicit `response_mode=full` remains
+available but does not disable the negotiated mutation gate. `manifest` and
+`delta` support verified instruction-block caching; `delta` requires previously
+verified cached blocks.
+The native rules tool returns the full corpus; a missing or stale receipt must
+not be bypassed through shell or Git operations.
+
+The Skills catalog contains discovery metadata (names and descriptions), not
+activated Skill instructions. When a Skill matches the request, load its full
+body using native `skills/list` + `skills/get` when negotiated, or
+`list_skills` + `load_skill` when using Tool fallback. For opt-in versioned
+loading, use `skill_catalog` and `load_skill_revision` with `if_changed`, then
+continue via `next_offset` and `expected_revision` until complete; a truncated
+chunk is not a complete cached Skill. Do not eagerly load all Skill bodies or
+fetch the same Skill through both native and fallback paths.
+
+Before Git mutations, inspect `git_status` and `git_diff`. When a commit is
+requested, stage only owned files, review `git_diff(staged=true)`, and leave
+unrelated changes untouched. Claimed managed children must use
+`git_add(all=false, files=[...])` followed by
+`git_commit(stage_all=false)`; managed Git commits disable repository hooks.
+Never commit or push without authorization.
+
+For `approval_required`, repeat the **same** guarded tool with unchanged
+business arguments plus `_approval` containing its `challenge_id` and a
+concise, non-sensitive action title. The local operator reviews in Desktop or
+through `cm request`; the challenge itself is not approval. Honor the tool's
+pending/approved/denied/expired result. Do not retry denied actions; timeouts
+allow at most three total approval attempts for the same guarded action. Never
+switch to another tool to evade a guard.
 
 Canonical plans are scoped to the resolved Git worktree. `project_context` uses its explicit `path` when supplied, otherwise the persisted shell cwd, and returns active plans by default. Completed plans are archived and can be inspected explicitly with `plan_view=done`; execution bindings remain limited to active plans in the current worktree.
 

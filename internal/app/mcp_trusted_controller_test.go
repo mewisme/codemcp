@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"net/http"
 	"net/http/httptest"
+	"strings"
 	"testing"
 	"time"
 
@@ -126,6 +127,41 @@ func TestMCPHTTPTrustedCodexReadOnlyControllerTools(t *testing.T) {
 	defer server.Close()
 	session := connectCodexStreamableSession(t, server.URL+"/mcp")
 
+	t.Run("fanout status requires negotiated rules acknowledgement", func(t *testing.T) {
+		ctx, cancel := context.WithTimeout(t.Context(), 10*time.Second)
+		defer cancel()
+		result, err := session.CallTool(ctx, &sdkmcp.CallToolParams{
+			Name: "fanout_turn", Arguments: map[string]any{"workspace_id": workspace.ID, "prompt": "inspect current fanout mode", "action": "status"},
+		})
+		if err != nil || result == nil || !result.IsError || len(result.Content) == 0 {
+			t.Fatalf("fanout status without rules receipt: result=%#v error=%v", result, err)
+		}
+		content, ok := result.Content[0].(*sdkmcp.TextContent)
+		if !ok || !strings.Contains(content.Text, "rules acknowledgement required") {
+			t.Fatalf("unexpected fanout rules error: %#v", result.Content)
+		}
+	})
+	t.Run("project context without plan execution remains read only", func(t *testing.T) {
+		value := codexStreamableJSON(t, callCodexStreamableTool(t, session, &sdkmcp.CallToolParams{
+			Name: "project_context", Arguments: map[string]any{"workspace_id": workspace.ID, "plan_execution": false, "include_memory": false, "include_skills": false},
+		}))
+		if value["workspace_id"] != workspace.ID || value["instruction_context"] == nil {
+			t.Fatalf("read-only project_context result: %#v", value)
+		}
+	})
+	loaded := codexStreamableJSON(t, callCodexStreamableTool(t, session, &sdkmcp.CallToolParams{
+		Name: "load_rules", Arguments: map[string]any{"workspace_id": workspace.ID},
+	}))
+	revision, ok := loaded["revision"].(string)
+	if !ok || revision == "" || loaded["complete"] != true {
+		t.Fatalf("incomplete negotiated rules load: %#v", loaded)
+	}
+	acknowledged := codexStreamableJSON(t, callCodexStreamableTool(t, session, &sdkmcp.CallToolParams{
+		Name: "ack_rules", Arguments: map[string]any{"workspace_id": workspace.ID, "revision": revision},
+	}))
+	if acknowledged["acknowledged"] != true {
+		t.Fatalf("rules acknowledgement failed: %#v", acknowledged)
+	}
 	t.Run("fanout status requires the transport controller", func(t *testing.T) {
 		value := codexStreamableJSON(t, callCodexStreamableTool(t, session, &sdkmcp.CallToolParams{
 			Name: "fanout_turn", Arguments: map[string]any{"workspace_id": workspace.ID, "prompt": "inspect current fanout mode", "action": "status"},
@@ -136,14 +172,6 @@ func TestMCPHTTPTrustedCodexReadOnlyControllerTools(t *testing.T) {
 	})
 	t.Run("agent list requires the transport controller", func(t *testing.T) {
 		callCodexStreamableTool(t, session, &sdkmcp.CallToolParams{Name: "agent_list", Arguments: map[string]any{}})
-	})
-	t.Run("project context without plan execution remains read only", func(t *testing.T) {
-		value := codexStreamableJSON(t, callCodexStreamableTool(t, session, &sdkmcp.CallToolParams{
-			Name: "project_context", Arguments: map[string]any{"workspace_id": workspace.ID, "plan_execution": false, "include_memory": false, "include_skills": false},
-		}))
-		if value["workspace_id"] != workspace.ID || value["instruction_context"] == nil {
-			t.Fatalf("read-only project_context result: %#v", value)
-		}
 	})
 }
 

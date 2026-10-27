@@ -6,6 +6,42 @@ AgentID. Each backend execution of that task has an internal attempt generation
 starting at 1. The original delegation, workspace, model selection, and
 parent-agent relationship remain unchanged across recovery attempts.
 
+## Delegated child workflow
+
+Before any workspace-scoped tool call, a child must call `agent_claim` with the
+exact delegated AgentID and single-use token. A rejected claim ends that
+attempt's workspace work. Prompt-supplied IDs are not workspace authority.
+After a successful claim, call `project_context` with memory enabled for the
+bound workspace and load applicable path rules before editing. Do not request
+`plan_execution=true` unless the task explicitly delegates a plan binding.
+If the tools are exposed, fetch mandatory rules with `load_rules`, read them,
+then call `ack_rules` before substantial work; summaries do not satisfy this
+handshake. Skill catalog entries are discovery metadata, not activated
+instructions: load only applicable Skill bodies through native `skills/get`
+(after `skills/list`) or `load_skill` (after `list_skills`), not both.
+
+For meaningful steps, publish substantive, non-sensitive updates via
+`agent_reasoning({"content":"..."})`. This is user-facing progress, not hidden
+reasoning or a substitute for performing work. Use `agent_checkpoint` for a
+short private recovery summary; never put claim tokens, secrets, transcripts,
+or raw tool arguments in either channel. A retry must inspect actual project
+and Git state, not treat checkpoint hints as proof of completed mutations.
+
+Verify changes and run relevant checks before `agent_complete`. Send the full
+intended Markdown answer as `result_markdown`, a short metadata `summary`, and
+an accurate `completed`, `partial`, `blocked`, or `cancelled` status.
+`agent_complete` must be the final CodeMCP tool call. Do not mark incomplete
+work completed. For follow-up, `agent_send` only accepts a live idle child;
+`agent_wait` is a bounded state observation, not proof of completion by itself.
+
+Managed children must stage explicit owned files using
+`git_add(all=false, files=[...])` and, only when a commit is requested, use
+`git_commit(stage_all=false)` after inspecting the staged diff. This prevents
+accidental staging of unrelated concurrent work. Managed Git commits bypass
+repository hooks; do not bypass CodeMCP approval guards with shell commands.
+If a tool returns `approval_required`, preserve its business arguments and
+follow the local operator challenge flow described in [MCP tool lifecycle](mcp.md#shared-tool-lifecycle).
+
 ## Claim, activity, and inactivity
 
 Each backend attempt receives a fresh single-use `agent_claim` token. After

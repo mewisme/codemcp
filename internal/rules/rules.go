@@ -14,12 +14,13 @@ type Rule struct {
 	AlwaysApply bool     `json:"always_apply,omitempty"`
 }
 
+func IsUnconditional(rule Rule) bool {
+	return rule.AlwaysApply || len(rule.Patterns) == 0
+}
+
 func Match(rule Rule, workspaceRoot, file string) bool {
-	if rule.AlwaysApply {
+	if IsUnconditional(rule) {
 		return true
-	}
-	if len(rule.Patterns) == 0 {
-		return false
 	}
 	absolute := filepath.ToSlash(filepath.Clean(file))
 	relative, err := filepath.Rel(workspaceRoot, file)

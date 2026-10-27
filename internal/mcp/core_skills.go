@@ -197,19 +197,30 @@ func (e *FeatureExecutor) ListSkills(ctx context.Context, params map[string]any)
 	}
 	limit := len(bundles)
 	pageSize := 50
-	if e.Profile != nil && e.Profile.ID() == OpenAIProfileID {
+	openAI := e.Profile != nil && e.Profile.ID() == OpenAIProfileID
+	if openAI {
 		pageSize = openAIMaxSkills
 	}
 	if start < 0 || start > limit {
 		return nil, NewError(ErrInvalidParams, "skill cursor is not valid")
 	}
-	end := start + pageSize
-	if end > limit {
-		end = limit
-	}
-	items := make([]map[string]any, 0, end-start)
-	for _, bundle := range bundles[start:end] {
+	items := make([]map[string]any, 0, pageSize)
+	archiveBytes := 0
+	end := start
+	for end < limit && len(items) < pageSize {
+		bundle := bundles[end]
+		if openAI {
+			bundleBytes := 0
+			for _, resource := range bundle.Resources {
+				bundleBytes += len(resource.Data)
+			}
+			if archiveBytes+bundleBytes > openAIMaxArchiveBytes {
+				break
+			}
+			archiveBytes += bundleBytes
+		}
 		items = append(items, skillCatalogEntry(bundle))
+		end++
 	}
 	result := map[string]any{"skills": items}
 	if end < limit {
@@ -221,26 +232,18 @@ func (e *FeatureExecutor) ListSkills(ctx context.Context, params map[string]any)
 func projectedSkillBundles(values []skills.Skill, profile Profile) []skillBundle {
 	result := make([]skillBundle, 0, len(values))
 	openAI := profile != nil && profile.ID() == OpenAIProfileID
-	archiveBytes := 0
+	if openAI {
+		values = append([]skills.Skill(nil), values...)
+		sort.SliceStable(values, func(i, j int) bool {
+			return skills.IsBuiltin(values[i]) && !skills.IsBuiltin(values[j])
+		})
+	}
 	for _, value := range values {
 		bundle, err := buildSkillBundle(value, profile)
 		if err != nil {
 			continue
 		}
-		if openAI {
-			bundleBytes := 0
-			for _, resource := range bundle.Resources {
-				bundleBytes += len(resource.Data)
-			}
-			if archiveBytes+bundleBytes > openAIMaxArchiveBytes {
-				continue
-			}
-			archiveBytes += bundleBytes
-		}
 		result = append(result, bundle)
-		if openAI && len(result) == openAIMaxSkills {
-			break
-		}
 	}
 	return result
 }
@@ -270,7 +273,15 @@ func (e *FeatureExecutor) GetSkill(ctx context.Context, params map[string]any) (
 		if bundle.URI != rawURI {
 			return nil, NewError(ErrInvalidParams, "skill uri is not canonical")
 		}
-		return skillCatalogEntry(bundle), nil
+		result := skillCatalogEntry(bundle)
+		for _, resource := range bundle.Resources {
+			if resource.Relative == "SKILL.md" {
+				result["content"] = string(resource.Data)
+				result["digest"] = resource.Digest
+				return result, nil
+			}
+		}
+		return nil, NewError(ErrInternal, "skill manifest is missing")
 	}
 	return nil, NewError(ErrInvalidParams, "unknown skill")
 }
@@ -317,12 +328,26 @@ func skillCatalogEntry(bundle skillBundle) map[string]any {
 		})
 	}
 	return map[string]any{
-		"uri":         bundle.URI,
-		"name":        bundle.Skill.Name,
-		"description": bundle.Skill.Description,
-		"frontmatter": bundle.Frontmatter,
-		"resources":   resources,
+		"uri":             bundle.URI,
+		"name":            bundle.Skill.Name,
+		"description":     bundle.Skill.Description,
+		"frontmatter":     bundle.Frontmatter,
+		"resources":       resources,
+		"bundle_revision": skillBundleRevision(bundle.Resources),
 	}
+}
+
+func skillBundleRevision(resources []skillResource) string {
+	ordered := append([]skillResource(nil), resources...)
+	sort.Slice(ordered, func(i, j int) bool { return ordered[i].Relative < ordered[j].Relative })
+	hash := sha256.New()
+	for _, resource := range ordered {
+		hash.Write([]byte(resource.Relative))
+		hash.Write([]byte{0})
+		hash.Write([]byte(resource.Digest))
+		hash.Write([]byte{0})
+	}
+	return "sha256:" + hex.EncodeToString(hash.Sum(nil))
 }
 
 func buildSkillBundle(value skills.Skill, profile Profile) (skillBundle, error) {

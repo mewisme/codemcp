@@ -1,10 +1,14 @@
 package rules
 
 import (
+	"errors"
 	"os"
 	"path/filepath"
+	"reflect"
+	"runtime"
 	"strings"
 	"testing"
+	"unicode/utf8"
 
 	"go.mewis.me/codemcp/internal/instructionpolicy"
 )
@@ -150,14 +154,15 @@ func TestDiscoverWithUserForWorkspaceIgnoresLegacyProviderPolicyAndKeepsSourcePr
 	}
 }
 
-func TestRuleTraversalAndContentBoundsRemainBounded(t *testing.T) {
+func TestRuleTraversalDepthBoundPreservesCompleteContent(t *testing.T) {
 	root := t.TempDir()
 	atLimit := filepath.Join(root, ".newagent", "rules", "one", "two", "three", "limit.md")
 	beyond := filepath.Join(root, ".newagent", "rules", "one", "two", "three", "four", "beyond.md")
+	body := strings.Repeat("a", 5000) + " end ✅"
 	if err := os.MkdirAll(filepath.Dir(atLimit), 0o755); err != nil {
 		t.Fatal(err)
 	}
-	if err := os.WriteFile(atLimit, []byte(strings.Repeat("a", 5000)), 0o644); err != nil {
+	if err := os.WriteFile(atLimit, []byte(body), 0o644); err != nil {
 		t.Fatal(err)
 	}
 	if err := os.MkdirAll(filepath.Dir(beyond), 0o755); err != nil {
@@ -171,7 +176,143 @@ func TestRuleTraversalAndContentBoundsRemainBounded(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if len(values) != 1 || values[0].Path != atLimit || len(values[0].Content) != 4000 {
+	if len(values) != 1 || values[0].Path != atLimit || values[0].Content != body || !utf8.ValidString(values[0].Content) {
 		t.Fatalf("bounded rules=%#v", values)
+	}
+}
+
+func TestMatchUnconditionalAndScopedRules(t *testing.T) {
+	root := t.TempDir()
+	cases := []struct {
+		name string
+		rule Rule
+		want bool
+	}{
+		{name: "plain rule", rule: Rule{Content: "always"}, want: true},
+		{name: "explicit false without patterns", rule: Rule{Content: "always", AlwaysApply: false}, want: true},
+		{name: "empty patterns", rule: Rule{Patterns: []string{}}, want: true},
+		{name: "always with patterns", rule: Rule{AlwaysApply: true, Patterns: []string{"*.go"}}, want: true},
+		{name: "scoped match", rule: Rule{Patterns: []string{"*.txt"}}, want: true},
+		{name: "scoped non-match", rule: Rule{Patterns: []string{"*.go"}}, want: false},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			if got := Match(tc.rule, root, filepath.Join(root, "file.txt")); got != tc.want {
+				t.Fatalf("Match(%#v)=%v want=%v", tc.rule, got, tc.want)
+			}
+		})
+	}
+}
+
+func TestDiscoverReportsInvalidRuleSources(t *testing.T) {
+	root := t.TempDir()
+	rulesRoot := filepath.Join(root, ".cm", "rules")
+	if err := os.MkdirAll(filepath.Dir(rulesRoot), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(rulesRoot, []byte("not a directory"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	_, err := Discover(root)
+	if err == nil || !strings.Contains(err.Error(), rulesRoot) {
+		t.Fatalf("invalid native directory error=%v", err)
+	}
+	if err := os.Remove(rulesRoot); err != nil {
+		t.Fatal(err)
+	}
+	outside := t.TempDir()
+	if err := os.Symlink(outside, rulesRoot); err != nil {
+		t.Skipf("symlink unavailable: %v", err)
+	}
+	_, err = Discover(root)
+	if err == nil || !strings.Contains(err.Error(), "expected a real directory") {
+		t.Fatalf("symlink root error=%v", err)
+	}
+}
+
+func TestDiscoverPropagatesUnreadableRuleAndDirectory(t *testing.T) {
+	if runtime.GOOS == "windows" || os.Geteuid() == 0 {
+		t.Skip("permission failures are not reliably observable on this platform")
+	}
+	root := t.TempDir()
+	providerDir := filepath.Join(root, ".agents", "rules")
+	if err := os.MkdirAll(providerDir, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	path := filepath.Join(providerDir, "rule.md")
+	if err := os.WriteFile(path, []byte("important rule"), 0o000); err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = os.Chmod(path, 0o644) })
+	_, err := Discover(root)
+	if err == nil || !errors.Is(err, os.ErrPermission) || !strings.Contains(err.Error(), path) {
+		t.Fatalf("rule read error=%v", err)
+	}
+	if err := os.Chmod(path, 0o644); err != nil {
+		t.Fatal(err)
+	}
+	child := filepath.Join(providerDir, "nested")
+	if err := os.Mkdir(child, 0o000); err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = os.Chmod(child, 0o755) })
+	_, err = Discover(root)
+	if err == nil || !errors.Is(err, os.ErrPermission) || !strings.Contains(err.Error(), child) {
+		t.Fatalf("directory read error=%v", err)
+	}
+}
+
+func TestDiscoverUserPropagatesReadErrors(t *testing.T) {
+	configRoot := t.TempDir()
+	t.Setenv("CM_CONFIG_DIR", configRoot)
+	rulesRoot := filepath.Join(configRoot, "rules")
+	if err := os.WriteFile(rulesRoot, []byte("not a directory"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	_, err := DiscoverUser(t.TempDir(), instructionpolicy.DefaultConfig())
+	if err == nil || !strings.Contains(err.Error(), rulesRoot) {
+		t.Fatalf("global rule error=%v", err)
+	}
+}
+
+func TestDiscoverDeterministicOrderAndSkipsSymlinkedEntries(t *testing.T) {
+	root := t.TempDir()
+	native := filepath.Join(root, ".cm", "rules")
+	provider := filepath.Join(root, ".agents", "rules")
+	for _, dir := range []string{native, provider} {
+		if err := os.MkdirAll(dir, 0o755); err != nil {
+			t.Fatal(err)
+		}
+		for _, name := range []string{"z.md", "a.md"} {
+			if err := os.WriteFile(filepath.Join(dir, name), []byte(name), 0o644); err != nil {
+				t.Fatal(err)
+			}
+		}
+	}
+	outside := filepath.Join(t.TempDir(), "external.md")
+	if err := os.WriteFile(outside, []byte("secret"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Symlink(outside, filepath.Join(provider, "linked.md")); err != nil {
+		t.Skipf("symlink unavailable: %v", err)
+	}
+	if err := os.Symlink(filepath.Dir(outside), filepath.Join(provider, "linked-dir")); err != nil {
+		t.Fatal(err)
+	}
+	first, err := Discover(root)
+	if err != nil {
+		t.Fatal(err)
+	}
+	second, err := Discover(root)
+	if err != nil {
+		t.Fatal(err)
+	}
+	want := []string{filepath.Join(native, "a.md"), filepath.Join(native, "z.md"), filepath.Join(provider, "a.md"), filepath.Join(provider, "z.md")}
+	paths := make([]string, 0, len(first))
+	for _, rule := range first {
+		paths = append(paths, rule.Path)
+	}
+	if !reflect.DeepEqual(paths, want) || !reflect.DeepEqual(first, second) {
+		t.Fatalf("discovery order=%#v want=%#v", paths, want)
 	}
 }

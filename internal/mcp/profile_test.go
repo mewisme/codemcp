@@ -288,10 +288,12 @@ func TestFilteredProfileProjectsSameEffectiveInventoryIntoProjectContext(t *test
 		t.Fatalf("filtered tools/list lost run_command: %s", listedJSON)
 	}
 
-	value, err := server.Handle(context.Background(), "tools/call", map[string]any{
+	ctx := tools.WithMCPSessionID(context.Background(), "filtered-profile-inventory")
+	bootstrapProfileRules(t, server, ctx, item.ID)
+	value, err := server.Handle(ctx, "tools/call", map[string]any{
 		"name": "project_context",
 		"arguments": map[string]any{
-			"workspace_id": item.ID, "include_git": false, "include_memory": false, "include_skills": false,
+			"workspace_id": item.ID, "response_mode": "full", "include_git": false, "include_memory": false, "include_skills": false,
 		},
 	})
 	if err != nil {

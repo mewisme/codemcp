@@ -75,7 +75,10 @@ type Result struct {
 }
 
 type Options struct {
-	Path                string
+	Path string
+	// ResponseMode is opt-in; lazy_rules requires the caller to fetch and acknowledge rule bodies via load_rules and ack_rules before workspace actions.
+	ResponseMode        instructioncontext.ResponseMode
+	KnownBlockRevisions map[string]string
 	MaxInstructionBytes int
 	MaxSectionBytes     int
 	MaxLinesPerSection  int
@@ -277,6 +280,9 @@ func (s *Service) Build(ctx context.Context, workspaceID string, opts Options) (
 				return Result{}, err
 			}
 		}
+	}
+	if err := instructioncontext.ApplyResponseMode(&value, opts.ResponseMode, opts.KnownBlockRevisions); err != nil {
+		return Result{}, err
 	}
 	result := FromInstructionContext(value)
 	result.Summary.Plans = plans

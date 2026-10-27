@@ -125,6 +125,58 @@ type InstructionBlockBudget struct {
 	RenderedBytes int    `json:"rendered_bytes"`
 }
 
+type ResponseMode string
+
+const (
+	ResponseFull      ResponseMode = "full"
+	ResponseManifest  ResponseMode = "manifest"
+	ResponseDelta     ResponseMode = "delta"
+	ResponseLazyRules ResponseMode = "lazy_rules"
+)
+
+type InstructionBlockRevision struct {
+	Title      string `json:"title"`
+	Revision   string `json:"revision"`
+	Bytes      int    `json:"bytes"`
+	Content    string `json:"content,omitempty"`
+	Unchanged  bool   `json:"unchanged,omitempty"`
+	Structured bool   `json:"structured,omitempty"`
+}
+
+type InstructionRuleSpan struct {
+	Index  int `json:"index"`
+	Offset int `json:"offset"`
+	Bytes  int `json:"bytes"`
+}
+
+type InstructionRuleContent struct {
+	Index   int    `json:"index"`
+	Content string `json:"content"`
+}
+
+type InstructionRuleMetadata struct {
+	Index       int      `json:"index"`
+	Path        string   `json:"path"`
+	Source      string   `json:"source"`
+	Patterns    []string `json:"patterns,omitempty"`
+	AlwaysApply bool     `json:"always_apply"`
+	Required    bool     `json:"required"`
+	Revision    string   `json:"revision"`
+	Bytes       int      `json:"bytes"`
+}
+
+type InstructionManifest struct {
+	Version       int                        `json:"version"`
+	Revision      string                     `json:"revision"`
+	Bytes         int                        `json:"bytes"`
+	Blocks        []InstructionBlockRevision `json:"blocks"`
+	RuleSpans     []InstructionRuleSpan      `json:"rule_spans,omitempty"`
+	RuleContents  []InstructionRuleContent   `json:"rule_contents,omitempty"`
+	RuleRevisions []string                   `json:"rule_revisions,omitempty"`
+	RulesRevision string                     `json:"rules_revision,omitempty"`
+	RuleMetadata  []InstructionRuleMetadata  `json:"rule_metadata,omitempty"`
+}
+
 type InstructionContext struct {
 	Root                    string                   `json:"root"`
 	WorkspaceID             string                   `json:"workspace_id"`
@@ -145,5 +197,7 @@ type InstructionContext struct {
 	InstructionBytes        int                      `json:"instruction_bytes"`
 	InstructionTruncated    bool                     `json:"instruction_truncated,omitempty"`
 	InstructionBudget       []InstructionBlockBudget `json:"instruction_budget,omitempty"`
+	ResponseMode            ResponseMode             `json:"response_mode,omitempty"`
+	Manifest                *InstructionManifest     `json:"manifest,omitempty"`
 	LoadedAt                time.Time                `json:"loaded_at"`
 }

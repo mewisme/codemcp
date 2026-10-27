@@ -115,6 +115,9 @@ func TestContextSkillsRulesAndRemember(t *testing.T) {
 	if !strings.Contains(project.InstructionContext.InstructionsText, "instructions") || !strings.Contains(project.InstructionContext.InstructionsText, "Global rule") || !strings.Contains(project.InstructionContext.InstructionsText, "test skill") {
 		t.Fatalf("instructions = %q", project.InstructionContext.InstructionsText)
 	}
+	if strings.Contains(project.InstructionContext.InstructionsText, "TS rule") {
+		t.Fatalf("path-scoped rule leaked into unconditional context: %q", project.InstructionContext.InstructionsText)
+	}
 	if strings.Contains(project.InstructionContext.InstructionsText, "\nbody") {
 		t.Fatalf("skill body leaked into project context: %q", project.InstructionContext.InstructionsText)
 	}
@@ -136,7 +139,7 @@ func TestContextSkillsRulesAndRemember(t *testing.T) {
 	if err != nil || rulesResult.IsError {
 		t.Fatalf("load_path_rules failed: %#v %v", rulesResult, err)
 	}
-	if rulesResult.StructuredContent.(PathRulesResult).Count != 1 {
+	if rulesResult.StructuredContent.(PathRulesResult).Count != 2 {
 		t.Fatalf("rules = %#v", rulesResult.StructuredContent)
 	}
 

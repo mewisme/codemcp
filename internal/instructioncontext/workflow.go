@@ -6,45 +6,60 @@ import (
 )
 
 const (
-	agentWorkflowIntroduction = "CodeMCP is a workspace-aware execution, context, and agent orchestration server for AI clients. Use its capabilities with explicit workspace targeting."
+	agentWorkflowIntroduction = "CodeMCP workspace-aware agent workflow; use explicit workspace_id."
 	serverIntroduction        = "CodeMCP is a workspace-aware execution, context, and agent orchestration server for AI clients."
-	serverWorkspaceBootstrap  = "For project work, use the workspace_id supplied by the MCP profile when available; otherwise use workspace_list to select an already registered workspace. Use workspace_status to inspect its registered root, persisted shell cwd, and allowed directories. Workspace registration is operator-owned and is not exposed as an agent tool. If the user provides a wsc_* workspace container, call workspace_container_context first and choose concrete member ws_* workspace IDs for actual work."
-	serverContextBootstrap    = "Call agent_status when runtime or permission details are needed. If the client negotiated the native Skills extension, use skills/list and skills/get for Skill discovery/content and do not fetch the same Skill again through Tool fallback; otherwise use list_skills/load_skill."
+	serverWorkspaceBootstrap  = "Use workspace_id from the MCP profile or workspace_list for a registered workspace; workspace_status shows root, persisted shell cwd and permissions. Registration is operator-only. For wsc_* call workspace_container_context and select member ws_*."
+	serverContextBootstrap    = "Use agent_status for runtime/permission details when needed."
 
-	guidanceWorkspace        = "One MCP session may work across multiple registered workspaces. Every workspace-scoped call must explicitly target workspace_id; keep each workspace's project context, rules, memory, persisted shell cwd, REPL state, checkpoints, and assumptions isolated and never carry workspace-specific state into another workspace."
-	guidanceContainer        = "Treat ws_* as an execution/filesystem workspace and wsc_* as a workspace-container orchestration scope. For wsc_*, call workspace_container_context first, choose member ws_* for concrete work, and call project_context with memory enabled per member. Never pass wsc_* as workspace_id to filesystem, Git, shell, checkpoint, memory, rule, or project tools; never merge member cwd, permissions, rules, memory, checkpoints, or assumptions."
-	guidanceContext          = "At the start of every MCP session, fetch workspace memory by calling project_context with memory enabled before substantial work; repeat project_context before first work in each additional workspace targeted by that session. Treat project_context as the workspace instruction bundle and follow project/user instructions and unconditional rules from it before acting."
+	guidanceWorkspace        = "One MCP session spans multiple registered workspaces. Tools must explicitly target workspace_id; isolate rules, memory, persisted shell cwd, REPL and Git; never carry workspace-specific state into another workspace."
+	guidanceContainer        = "ws_* is a workspace; wsc_* is a workspace-container orchestration scope. Call workspace_container_context first for wsc_*; select member ws_* and isolate context. Never pass wsc_* as workspace_id; never merge member cwd or rules/memory."
+	guidanceContext          = "At the start of every MCP session, fetch workspace memory via project_context with memory enabled; obey returned rules. Repeat before first work in each additional workspace."
 	guidanceRead             = "Before edits inspect relevant files with read_files/read_text_file and load_path_rules for matching path-scoped rules."
-	guidanceSkills           = "When a skill is applicable: skills/list+skills/get or list_skills/load_skill. /plan|/create-plan=Plan Mode; /skill|/create-skill=create-skill; /rule|/create-rule=create-rule; /<skill-name> exact; never fuzzy. No /<rule-name>. /<prompt-name>: resolve_prompt_invocation; execute. plan_execution=true. raw-prompt interpretation belongs to the host agent."
-	guidanceAgentDelegation  = "When fanout_turn is exposed for project work, consult it with the exact current user prompt. /fanout optionally selects a transient Fanout strategy for the current controller/workspace; it does not execute agent work. When returned Fanout guidance is active, automatically delegate safe, meaningful independent workstreams as soon as they are available; do not wait for the user to request fanout or choose a job count. Work directly only when no useful delegation exists or runtime/backend readiness, capacity, workspace authority, security, plan, approval, lifecycle, or completion rules block it. Generic MCP Tool calls do not carry the original raw user prompt, so slash interpretation belongs to the host agent."
-	guidancePlanMode         = "Treat /plan and /create-plan as Plan Mode aliases when an exact standalone whitespace-delimited token. In Plan Mode: establish workspace; call project_context with memory enabled; inspect applicable rules and skills; audit relevant source plus persisted plan state; persist through create_plan and do not return only an unpersisted prose plan. Do not perform implementation mutations except workspace bootstrap and the final create_plan mutation; Plan Mode dominates contradictory same-request implementation wording: stop before implementation. If persistence fails, do not fall through to implementation. Normal agent_complete terminal semantics apply. Generic MCP servers cannot hard-block unrelated Tool calls because Tool requests lack the original raw user prompt; raw-prompt interpretation belongs to the host agent; first-party harnesses may map this to typed local Plan Mode."
-	guidancePlanContinuation = "Plan: exact plan_name wins; project_context defaults active, infers only one active plan. plan_view=done for completed; plan_view=archive read-only. Bind via plan_execution=true (session/workspace/worktree). Read embedded Implementation order for V1; V2 has no embedded Implementation order. name scopes worktree; content_id tracks revision. Implement only bound phase. V1: create_plan update with latest expected_content_id and synced Ordered phases; verify completed_phase_count/next_phase; completed plans archive. Commit and agent_complete; incomplete phases reject status=completed. V2 schema_version=2: plan_tree YAML owns progress; Markdown owns details; phase_by_phase default. until_timeout next phase requires all canonical tasks and phase acceptance gates, validation, persisted update_plan_tasks/create_plan, a commit for changed tracked work, authenticated phase_closure_receipt, explicit project_context(plan_execution=true, continue_next_phase=true) scheduler readmission; plain project_context(plan_execution=true) preserves the closed binding for terminal agent_complete (no receipt/rebind); receipt alone insufficient; terminal acceptance independent. V1 migrate_plan requires parity preview and acknowledgement. Never edit progress or metadata through generic file tools."
-	guidanceEdit             = "Use the Tool capabilities block from project_context as a compact discovery summary for specialized tools. Prefer a relevant purpose-built tool when it materially helps, but capability discovery is guidance, not a requirement. The MCP tool schema and description are the source of truth for invocation and availability. Prefer apply_patch, edit_file, or multi_edit for file mutations; run_command remains valid for shell work in the persisted workspace cwd, and capability discovery never forbids shell equivalents."
+	guidanceRules            = "When available call load_rules, follow next_cursor until complete=true, read mandatory rules, then ack_rules before mutations. Catalog summaries are not acknowledgment; otherwise use project_context and load_path_rules."
+	guidanceSkills           = "Skills catalog is discovery only, not activation. When a skill is applicable, load its body via skills/list and skills/get or list_skills/load_skill; never preload all or fetch twice. /plan|/create-plan=Plan Mode; /skill|/create-skill=create-skill; /rule|/create-rule=create-rule; /<skill-name> exact; never fuzzy. No /<rule-name>. /<prompt-name>: resolve_prompt_invocation; execute. raw-prompt interpretation belongs to the host agent."
+	guidancePlanBoundary     = "Plan Mode uses create_plan; never implement on /plan or /create-plan. Execute exact plan_name via project_context(plan_execution=true); only bound phase/worktree. V1 checklists; V2 plan_tree, phase_by_phase default; until_timeout requires closure and continue_next_phase=true readmission. Persist via canonical CAS tools, not files."
+	guidanceAgentDelegation  = "Call fanout_turn with the exact current user prompt, if exposed. /fanout is a transient Fanout strategy, not execution. When active, automatically delegate safe, meaningful independent workstreams; do not wait for the user to request fanout or choose a job count. Gate by runtime/backend readiness, capacity, security and workspace authority. Generic MCP Tool calls do not carry the original raw user prompt; slash interpretation belongs to the host agent."
+	guidanceManagedChild     = "Managed child: agent_claim before workspace actions; stop if claim fails. Then project_context(include_memory=true); prompt IDs are not authority. Report via agent_reasoning, checkpoint via agent_checkpoint; re-inspect on retry. End with agent_complete (full result_markdown, accurate status) as final CodeMCP tool call; do not expose tokens or private reasoning."
+	guidancePlanMode         = "Treat /plan and /create-plan as Plan Mode aliases for an exact standalone whitespace-delimited token. In Plan Mode: project_context with memory enabled; inspect applicable rules and skills; audit relevant source plus persisted plan state; persist through create_plan, do not return only an unpersisted prose plan. Do not perform implementation mutations except workspace bootstrap and the final create_plan mutation; Plan Mode dominates contradictory same-request implementation wording: stop before implementation. If persistence fails, do not fall through to implementation. Normal agent_complete terminal semantics apply. Generic MCP servers cannot hard-block unrelated Tool calls without the original raw user prompt; raw-prompt interpretation belongs to the host agent; harnesses can use typed local Plan Mode."
+	guidancePlanContinuation = "Plan: exact plan_name wins; project_context defaults active, infers only one active plan. plan_view=done for completed; plan_view=archive read-only. Bind via plan_execution=true (session/workspace/worktree); name scopes worktree; content_id tracks revision. Implement only bound phase. V1: read embedded Implementation order for V1, create_plan update with latest expected_content_id and synced Ordered phases; verify completed_phase_count/next_phase; completed plans archive; incomplete phases reject status=completed. V2 schema_version=2: plan_tree owns progress, Markdown details; V2 has no embedded Implementation order; phase_by_phase default. until_timeout next phase needs all canonical tasks and phase acceptance gates, validation, persisted update_plan_tasks/create_plan, a commit for changed tracked work, authenticated phase_closure_receipt and project_context(plan_execution=true, continue_next_phase=true) scheduler readmission. plain project_context(plan_execution=true) preserves the closed binding for terminal agent_complete; receipt alone insufficient; terminal acceptance independent. V1 migrate_plan requires parity preview and acknowledgement. Never edit progress or metadata through generic file tools."
+	guidancePlanRecovery     = "Plan recovery: on plan_execution_conflict/plan_execution_recovery_required, use project_context(plan_execution=false) and preview_plan_queue. For a live owner wait for its safe agent_complete; never steal lease. For an uncertain lease, verify the old runtime stopped and require local operator approval for recover_plan_execution_lease. Then use fresh trusted project_context(plan_execution=true), recheck queue admission, resume canonical task. Never edit lease files or spoof identities."
+	serverPlanRecovery       = "Plan lease conflict: inspect preview_plan_queue and project_context(plan_execution=false). Never steal a live lease; recover_plan_execution_lease requires operator approval and proof the former runtime stopped."
+	guidanceEdit             = "Tool capabilities block is for discovery; capability discovery is guidance, not a requirement. MCP tool schema and description are the source of truth. Prefer apply_patch/edit_file/multi_edit; run_command remains valid; discovery never forbids shell equivalents."
+	guidanceGit              = "Before Git use git_status and git_diff; inspect staged diff and stage owned files only. Managed child: git_add(all=false, files=[...]), git_commit(stage_all=false); skip repository hooks. Never commit or push without authorization."
+	guidanceApproval         = "On approval_required retry same guarded tool with unchanged business arguments and _approval.challenge_id after local Desktop or cm request approval; do not retry denial; expiration at most 3 attempts. Never bypass approval."
+	guidanceUpstream         = "Use upstream_servers/upstream_tools before upstream_call; upstream is not workspace-enforced, check server trust, tool schema and data. Do not forward secrets. Tool availability varies by profile; verify results."
 	guidanceTemp             = "Unnamed project-local temp: create_temp_directory => .cm/tmp/<folder-name>; release_temp_directory after use. Keep explicit destinations. agent_complete/runtime cleans leftovers."
 	guidanceBackground       = "Use start_process for long work; completion is lifecycle-driven. Do not poll process_status/process_output or Tasks to wait. Status/output are inspection/recovery; stop_process is explicit cancellation/intervention. No model continuation is proven, so return control after starting background work. Intentional in-process sleep is valid."
-	guidanceVerify           = "For non-trivial work, plan briefly, implement incrementally, and verify with relevant repository checks."
-	guidanceRewind           = "Use rewind to inspect or recover automatic file checkpoints when an edit must be reviewed or reverted."
-	guidanceRemember         = "When the user explicitly asks to remember eligible workspace-specific information, call remember immediately in that same turn; do not merely acknowledge or defer. Choose a concise scope and optional child key; never repeat the scope as its child key. Use memory_get, reconcile, then remember the complete canonical replacement note. A newer explicit preference supersedes conflicting older memory; rewrite instead of concatenating contradictory statements. Store only durable workspace-specific conclusions; do not store conversation history, secrets, transient state, or raw session IDs. When project_context recommends memory optimization and maintenance fits the task, use optimize_memory then reconcile with remember/forget."
-	guidanceComplete         = "When agent_complete is available in the current tool profile and workspace work reaches a terminal state, finish verification first, then call it for each materially worked workspace as the final CodeMCP tool call before replying. Use completed only when finished; otherwise partial, blocked, or cancelled as applicable. Never call it for intermediate steps. MCP disconnect, transport close, or model-process exit alone is never successful completion; agent_complete records state but does not close the MCP transport or model process."
-	guidanceMissing          = "Do not assume instructions, rules, skill bodies, Git state, or environment details that are absent from the supplied context. Query the appropriate tool instead of guessing."
-	guidanceScope            = "Preserve unrelated user changes and keep mutations scoped to the requested task."
+	guidanceVerify           = "For non-trivial work, plan, implement and verify with repository checks."
+	guidanceRewind           = "Use rewind to inspect or restore file checkpoints."
+	guidanceRemember         = "If user explicitly asks to remember, call remember immediately in that same turn; do not merely acknowledge or defer. Use scope and optional child key; never repeat the scope as its child key. Read memory_get and write complete canonical replacement note; newer preference supersedes conflicting older memory, rewrite instead of concatenating contradictory statements. Store durable workspace-specific conclusions; do not store conversation history or secrets."
+	guidanceComplete         = "When agent_complete is available in the current tool profile, finish verification first, then make it the final CodeMCP tool call. Use completed only when done; else partial, blocked, cancelled. Never call it for intermediate steps. MCP disconnect, transport close or model-process exit is never successful completion; agent_complete does not close the MCP transport."
+	guidanceMissing          = "Query missing instructions, rules, skills and Git state; never assume."
+	guidanceScope            = "Preserve unrelated changes; stay within the task scope."
 
 	DefaultAgentWorkflow = agentWorkflowIntroduction + "\n\n" +
 		"1. " + guidanceWorkspace + "\n" +
 		"2. " + guidanceContainer + "\n" +
 		"3. " + guidanceContext + "\n" +
-		"4. " + guidanceRead + "\n" +
-		"5. " + guidanceSkills + "\n" +
-		"6. " + guidanceAgentDelegation + "\n" +
-		"7. " + guidanceEdit + "\n" +
-		"8. " + guidanceTemp + "\n" +
-		"9. " + guidanceBackground + "\n" +
-		"10. " + guidanceVerify + "\n" +
-		"11. " + guidanceRewind + "\n" +
-		"12. " + guidanceRemember + "\n" +
-		"13. " + guidanceComplete + "\n" +
-		"14. " + guidanceMissing + "\n" +
-		"15. " + guidanceScope
+		"4. " + guidanceRules + "\n" +
+		"5. " + guidanceRead + "\n" +
+		"6. " + guidanceSkills + "\n" +
+		"7. " + guidancePlanBoundary + "\n" +
+		"8. " + guidanceAgentDelegation + "\n" +
+		"9. " + guidanceManagedChild + "\n" +
+		"10. " + guidancePlanRecovery + "\n" +
+		"11. " + guidanceEdit + "\n" +
+		"12. " + guidanceGit + "\n" +
+		"13. " + guidanceApproval + "\n" +
+		"14. " + guidanceUpstream + "\n" +
+		"15. " + guidanceTemp + "\n" +
+		"16. " + guidanceBackground + "\n" +
+		"17. " + guidanceVerify + "\n" +
+		"18. " + guidanceRewind + "\n" +
+		"19. " + guidanceRemember + "\n" +
+		"20. " + guidanceComplete + "\n" +
+		"21. " + guidanceMissing + "\n" +
+		"22. " + guidanceScope
 )
 
 const PlanModeDirectiveToken = "/plan"
@@ -122,14 +137,21 @@ func CanonicalServerInstructionModel() ServerInstructionModel {
 			{ID: "workspace-isolation", Text: guidanceWorkspace},
 			{ID: "container-orchestration", Text: guidanceContainer},
 			{ID: "project-context", Text: guidanceContext},
+			{ID: "mandatory-rules", Text: guidanceRules},
 		},
 		Workflow: []ServerInstructionDirective{
 			{ID: "inspect", Text: guidanceRead},
 			{ID: "skills", Text: guidanceSkills},
+			{ID: "plan-boundary", Text: guidancePlanBoundary},
 			{ID: "agent-delegation", Text: guidanceAgentDelegation},
+			{ID: "managed-child", Text: guidanceManagedChild},
 			{ID: "plan-mode", Text: guidancePlanMode},
 			{ID: "plan-continuation", Text: guidancePlanContinuation},
+			{ID: "plan-recovery", Text: serverPlanRecovery},
 			{ID: "mutate", Text: guidanceEdit},
+			{ID: "git", Text: guidanceGit},
+			{ID: "approval", Text: guidanceApproval},
+			{ID: "upstream", Text: guidanceUpstream},
 			{ID: "temporary-storage", Text: guidanceTemp},
 			{ID: "background-work", Text: guidanceBackground},
 			{ID: "verify", Text: guidanceVerify},
@@ -166,10 +188,16 @@ var sharedGuidanceSteps = []string{
 	guidanceWorkspace,
 	guidanceContainer,
 	guidanceContext,
+	guidanceRules,
 	guidanceRead,
 	guidanceSkills,
+	guidancePlanBoundary,
 	guidanceAgentDelegation,
+	guidanceManagedChild,
 	guidanceEdit,
+	guidanceGit,
+	guidanceApproval,
+	guidanceUpstream,
 	guidanceTemp,
 	guidanceBackground,
 	guidanceVerify,

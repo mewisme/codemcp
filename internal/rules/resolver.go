@@ -1,6 +1,8 @@
 package rules
 
 import (
+	"errors"
+	"fmt"
 	"os"
 	"path/filepath"
 	"sort"
@@ -18,14 +20,18 @@ func Discover(workspaceRoot string) ([]Rule, error) {
 
 func DiscoverForWorkspace(projectRoot, workspaceRoot string) ([]Rule, error) {
 	result := make([]Rule, 0)
-	walkRules(workspacestate.New(workspaceRoot).RulesRoot(), instructionsource.NativeSource, 0, &result)
+	if err := walkRules(workspacestate.New(workspaceRoot).RulesRoot(), instructionsource.NativeSource, 0, &result); err != nil {
+		return nil, err
+	}
 	providers, err := instructionsource.DiscoverDynamicProviders(projectRoot)
 	if err != nil {
 		return nil, err
 	}
 	for _, provider := range providers {
 		if provider.RulesDir != "" {
-			walkRules(provider.RulesDir, provider.Name, 0, &result)
+			if err := walkRules(provider.RulesDir, provider.Name, 0, &result); err != nil {
+				return nil, err
+			}
 		}
 	}
 	sort.SliceStable(result, func(i, j int) bool {
@@ -38,7 +44,9 @@ func DiscoverUser(home string, policy instructionpolicy.Config) ([]Rule, error) 
 	_ = home
 	_ = policy
 	result := make([]Rule, 0)
-	walkRules(filepath.Join(configformat.RootPath(), "rules"), instructionsource.NativeSource, 0, &result)
+	if err := walkRules(filepath.Join(configformat.RootPath(), "rules"), instructionsource.NativeSource, 0, &result); err != nil {
+		return nil, err
+	}
 	sort.Slice(result, func(i, j int) bool { return result[i].Path < result[j].Path })
 	return result, nil
 }
@@ -148,13 +156,23 @@ func LoadForFileWithUser(workspaceRoot, file, home string, policy instructionpol
 	return matched, nil
 }
 
-func walkRules(dir, source string, depth int, result *[]Rule) {
+func walkRules(dir, source string, depth int, result *[]Rule) error {
 	if depth > 3 {
-		return
+		return nil
+	}
+	info, err := os.Lstat(dir)
+	if errors.Is(err, os.ErrNotExist) && depth == 0 {
+		return nil
+	}
+	if err != nil {
+		return fmt.Errorf("inspect %s rules directory %q: %w", source, dir, err)
+	}
+	if !info.IsDir() || info.Mode()&os.ModeSymlink != 0 {
+		return fmt.Errorf("invalid %s rules directory %q: expected a real directory", source, dir)
 	}
 	entries, err := os.ReadDir(dir)
 	if err != nil {
-		return
+		return fmt.Errorf("read %s rules directory %q: %w", source, dir, err)
 	}
 	for _, entry := range entries {
 		if entry.Type()&os.ModeSymlink != 0 {
@@ -162,7 +180,9 @@ func walkRules(dir, source string, depth int, result *[]Rule) {
 		}
 		path := filepath.Join(dir, entry.Name())
 		if entry.IsDir() {
-			walkRules(path, source, depth+1, result)
+			if err := walkRules(path, source, depth+1, result); err != nil {
+				return err
+			}
 			continue
 		}
 		extension := strings.ToLower(filepath.Ext(entry.Name()))
@@ -170,24 +190,25 @@ func walkRules(dir, source string, depth int, result *[]Rule) {
 			continue
 		}
 		info, err := os.Lstat(path)
-		if err != nil || !info.Mode().IsRegular() || info.Mode()&os.ModeSymlink != 0 {
+		if err != nil {
+			return fmt.Errorf("inspect %s rule %q: %w", source, path, err)
+		}
+		if !info.Mode().IsRegular() || info.Mode()&os.ModeSymlink != 0 {
 			continue
 		}
 		data, err := os.ReadFile(path)
 		if err != nil {
-			continue
+			return fmt.Errorf("read %s rule %q: %w", source, path, err)
 		}
 		patterns, alwaysApply, body := parseRule(string(data))
 		if strings.TrimSpace(body) == "" {
 			continue
 		}
-		if len(body) > 4000 {
-			body = body[:4000]
-		}
 		*result = append(*result, Rule{
 			Path: path, Source: source, Patterns: patterns, Content: body, AlwaysApply: alwaysApply,
 		})
 	}
+	return nil
 }
 
 func parseRule(raw string) ([]string, bool, string) {

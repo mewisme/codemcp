@@ -146,9 +146,30 @@ func TestDefaultMCPConfigWriteEligibilityStillRequiresCanonicalApproval(t *testi
 		}},
 	})
 	if err != nil || !result.IsError {
-		t.Fatalf("pre-approval MCP write result=%#v err=%v", result, err)
+		t.Fatalf("stateless HTTP write result=%#v err=%v", result, err)
 	}
-	data, err := json.Marshal(result)
+	anonymous, err := json.Marshal(result)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(string(anonymous), "trusted session identity") {
+		t.Fatalf("stateless HTTP mutation bypassed rules bootstrap: %s", anonymous)
+	}
+	trusted := tools.WithMCPSessionID(context.Background(), "config-write-approval-test")
+	trusted = tools.WithApprovalCorrelation(trusted, "config-write-approval-caller", "config-write-approval-request")
+	profile := mcp.NewRuntimeWithTools(runtime)
+	bootstrapExternalProfileRules(t, profile, trusted, workspace.ID)
+	value, err := profile.Handle(trusted, "tools/call", map[string]any{"name": mcpconfigwire.SetToolName, "arguments": map[string]any{
+		"workspace_id": workspace.ID, "changes": []any{map[string]any{"key": "http.mcp.port", "value": "41001"}},
+	}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	approved, ok := value.(tools.Result)
+	if !ok || !approved.IsError {
+		t.Fatalf("trusted pre-approval MCP write result=%#v", value)
+	}
+	data, err := json.Marshal(approved)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -165,6 +186,35 @@ func TestDefaultMCPConfigWriteEligibilityStillRequiresCanonicalApproval(t *testi
 	if loaded.HTTP.MCP.Port != cfg.HTTP.MCP.Port {
 		t.Fatalf("pre-approval MCP write mutated config: before=%d after=%d", cfg.HTTP.MCP.Port, loaded.HTTP.MCP.Port)
 	}
+}
+
+func bootstrapExternalProfileRules(t *testing.T, profile *mcp.Runtime, ctx context.Context, workspaceID string) {
+	t.Helper()
+	call := func(name string, args map[string]any) tools.Result {
+		t.Helper()
+		value, err := profile.Handle(ctx, "tools/call", map[string]any{"name": name, "arguments": args})
+		if err != nil {
+			t.Fatalf("%s protocol error: %v", name, err)
+		}
+		result, ok := value.(tools.Result)
+		if !ok || result.IsError {
+			t.Fatalf("%s result: %#v", name, value)
+		}
+		return result
+	}
+	loaded := call("load_rules", map[string]any{"workspace_id": workspaceID})
+	data, err := json.Marshal(loaded.StructuredContent)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var snapshot struct {
+		Revision string `json:"revision"`
+		Complete bool   `json:"complete"`
+	}
+	if err := json.Unmarshal(data, &snapshot); err != nil || snapshot.Revision == "" || !snapshot.Complete {
+		t.Fatalf("rules load incomplete: %s err=%v", data, err)
+	}
+	call("ack_rules", map[string]any{"workspace_id": workspaceID, "revision": snapshot.Revision})
 }
 
 func TestExplicitMCPConfigWriteOptOutRemainsImmediate(t *testing.T) {

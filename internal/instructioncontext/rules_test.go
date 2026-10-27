@@ -3,7 +3,10 @@ package instructioncontext
 import (
 	"os"
 	"path/filepath"
+	"strings"
 	"testing"
+
+	"go.mewis.me/codemcp/internal/rules"
 )
 
 func writeRuleFile(t *testing.T, root, provider, name, content string) string {
@@ -53,6 +56,26 @@ func TestLoadUnconditionalRulesLoadsRuleWithoutPatterns(t *testing.T) {
 	}
 	if len(loaded) != 1 || loaded[0].Path != path || loaded[0].AlwaysApply || len(loaded[0].Patterns) != 0 {
 		t.Fatalf("rules = %#v", loaded)
+	}
+	matched, err := rules.LoadForFile(root, filepath.Join(root, "other.txt"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(matched) != 1 || matched[0].Path != path {
+		t.Fatalf("patternless path rule=%#v", matched)
+	}
+}
+
+func TestLoadUnconditionalRulesPreservesCompleteBody(t *testing.T) {
+	root := t.TempDir()
+	body := strings.Repeat("mandatory instructions\n", 400) + "last instruction ✅"
+	path := writeRuleFile(t, root, ".agents", "long.md", "---\nalwaysApply: true\n---\n"+body)
+	loaded, err := LoadUnconditionalRules(root)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(loaded) != 1 || loaded[0].Path != path || loaded[0].Content != body {
+		t.Fatalf("complete unconditional body not preserved: count=%d", len(loaded))
 	}
 }
 

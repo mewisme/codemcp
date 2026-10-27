@@ -55,6 +55,7 @@ func TestManagedAgentMCPToolsIsolateSessionsAndRejectNestedSpawn(t *testing.T) {
 	runtime := NewRuntimeWithProfile(toolRuntime, BaseProfile())
 	parentA := tools.WithMCPSessionID(context.Background(), "parent-a")
 	parentB := tools.WithMCPSessionID(context.Background(), "parent-b")
+	bootstrapProfileRules(t, runtime, parentA, workspace.ID)
 
 	spawn := callManagedAgentMCP(t, runtime, parentA, tools.AgentSpawnToolName, map[string]any{
 		"workspace_id": workspace.ID,
@@ -126,6 +127,7 @@ func TestManagedAgentMCPToolsIsolateSessionsAndRejectNestedSpawn(t *testing.T) {
 	if claim.IsError {
 		t.Fatalf("child claim failed: %#v", claim)
 	}
+	bootstrapProfileRules(t, runtime, childContext, workspace.ID)
 	nested := callManagedAgentMCP(t, runtime, childContext, tools.AgentSpawnToolName, map[string]any{
 		"workspace_id": workspace.ID,
 		"prompt":       "attempt grandchild",
@@ -162,6 +164,7 @@ func TestManagedAgentMCPToolsUseTrustedOpenAIControllerIdentity(t *testing.T) {
 	if tools.MCPSessionID(parentA) != "" || tools.TrustedControllerID(parentA) != "openai:parent-a" {
 		t.Fatalf("OpenAI parent identity controller=%q mcp=%q", tools.TrustedControllerID(parentA), tools.MCPSessionID(parentA))
 	}
+	bootstrapProfileRules(t, runtime, parentA, workspace.ID)
 
 	spawn := callManagedAgentMCP(t, runtime, parentA, tools.AgentSpawnToolName, map[string]any{
 		"workspace_id": workspace.ID,
@@ -198,6 +201,7 @@ func TestManagedAgentMCPToolsUseTrustedOpenAIControllerIdentity(t *testing.T) {
 	if claim.IsError {
 		t.Fatalf("OpenAI child claim failed: %#v", claim)
 	}
+	bootstrapProfileRules(t, runtime, childCtx, workspace.ID)
 	resolution, err := toolRuntime.ResolveWorkspaceAccess(childCtx, workspace.ID)
 	if err != nil || resolution.SessionAccess != tools.SessionWorkspaceAccessClaimed {
 		t.Fatalf("claimed OpenAI workspace resolution=%#v err=%v", resolution, err)
@@ -241,11 +245,12 @@ func TestManagedAgentMCPToolsRequireTrustedControllerAndBoundWait(t *testing.T) 
 	noSession := callManagedAgentMCP(t, runtime, context.Background(), tools.AgentSpawnToolName, map[string]any{
 		"workspace_id": workspace.ID, "prompt": "no session", "backend": "mcp-agent-test",
 	})
-	if !noSession.IsError || !strings.Contains(noSession.Content[0].Text, "trusted controller identity") {
+	if !noSession.IsError || !strings.Contains(noSession.Content[0].Text, "trusted session identity") {
 		t.Fatalf("untrusted spawn=%#v", noSession)
 	}
 
 	trusted := tools.WithMCPSessionID(context.Background(), "bounded-wait")
+	bootstrapProfileRules(t, runtime, trusted, workspace.ID)
 	spawn := callManagedAgentMCP(t, runtime, trusted, tools.AgentSpawnToolName, map[string]any{
 		"workspace_id": workspace.ID, "prompt": "bounded wait", "backend": "mcp-agent-test",
 	})

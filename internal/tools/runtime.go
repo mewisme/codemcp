@@ -63,6 +63,7 @@ type Runtime struct {
 	toolAdmission                  *toolAdmission
 	managedResourceReaper          *managedResourceReaper
 	InstructionChanges             *instructioncontext.ChangeStream
+	RulesBootstrap                 *rulesBootstrapStore
 	PlanExecutions                 *plandoc.ExecutionManager
 	PlanWorktrees                  *plandoc.WorktreeManager
 	PlanReadmission                plandoc.PhaseReadmission
@@ -175,7 +176,7 @@ func NewRuntimeWithAccessChecked(integrationConfig integrations.Config, globalAl
 		completionHooks.Stop()
 		return nil, errors.Join(fmt.Errorf("initialize managed agent runtime: %w", err), executions.Close())
 	}
-	runtime := &Runtime{Registry: registry, Workspaces: workspaces, Checkpoints: checkpoints, Upstream: upstreams, SessionAccess: NewSessionWorkspaceAccessManager(), Agents: agents, SessionReasoning: NewSessionReasoningStore(), Approvals: approval.NewManager(identity.ID), Completions: completions, CompletionHooks: completionHooks, Executions: executions, Shell: shell, Processes: processes, BackgroundDeliveries: backgroundDeliveries, LoopGuard: NewToolLoopGuard(), InstructionChanges: instructioncontext.NewChangeStream(), PlanExecutions: plandoc.NewExecutionManager(), PlanWorktrees: plandoc.NewWorktreeManager(), TempDirectories: NewTempDirectoryManager(workspaces), Semantic: semantic.NewManager(semantic.ManagerOptions{}), ponytailManager: ponytail.NewManager(integrationConfig.Ponytail.Active, ponytail.Mode(integrationConfig.Ponytail.Mode)), cavemanManager: caveman.NewManager(integrationConfig.Caveman.Active, caveman.Mode(integrationConfig.Caveman.Mode)), fanoutManager: fanout.NewManager(integrationConfig.Fanout.Active, fanout.Mode(integrationConfig.Fanout.Mode))}
+	runtime := &Runtime{Registry: registry, Workspaces: workspaces, Checkpoints: checkpoints, Upstream: upstreams, SessionAccess: NewSessionWorkspaceAccessManager(), Agents: agents, SessionReasoning: NewSessionReasoningStore(), Approvals: approval.NewManager(identity.ID), Completions: completions, CompletionHooks: completionHooks, Executions: executions, Shell: shell, Processes: processes, BackgroundDeliveries: backgroundDeliveries, LoopGuard: NewToolLoopGuard(), InstructionChanges: instructioncontext.NewChangeStream(), RulesBootstrap: newRulesBootstrapStore(agents), PlanExecutions: plandoc.NewExecutionManager(), PlanWorktrees: plandoc.NewWorktreeManager(), TempDirectories: NewTempDirectoryManager(workspaces), Semantic: semantic.NewManager(semantic.ManagerOptions{}), ponytailManager: ponytail.NewManager(integrationConfig.Ponytail.Active, ponytail.Mode(integrationConfig.Ponytail.Mode)), cavemanManager: caveman.NewManager(integrationConfig.Caveman.Active, caveman.Mode(integrationConfig.Caveman.Mode)), fanoutManager: fanout.NewManager(integrationConfig.Fanout.Active, fanout.Mode(integrationConfig.Fanout.Mode))}
 	runtime.PlanLeaseRecoveryAuthorization = runtime.authorizeApprovedLeaseRecovery
 	runtime.managedResourceReaper = newManagedResourceReaper(func(snapshot managedagent.Snapshot) {
 		runtime.cleanupManagedAttempt(shellruntime.AgentIdentity{ID: string(snapshot.ID), Generation: snapshot.AttemptGeneration})
@@ -203,7 +204,9 @@ func NewRuntimeWithAccessChecked(integrationConfig integrations.Config, globalAl
 	if len(environments) > 0 {
 		environment = environments[0]
 	}
-	registerCoreWithManagersAndBroker(registry, workspaces, checkpoints, environment, shell, processes, backgroundDeliveries, codeGraphProjectContextProviders(runtime))
+	contextProviders := codeGraphProjectContextProviders(runtime)
+	contextProviders.RulesBootstrap = runtime.RulesBootstrap
+	registerCoreWithManagersAndBroker(registry, workspaces, checkpoints, environment, shell, processes, backgroundDeliveries, contextProviders)
 	RegisterScreenshotTools(registry, runtime)
 	RegisterTempDirectoryTools(registry, runtime.TempDirectories)
 	RegisterInstructionAuthoringTools(registry, runtime)
@@ -289,6 +292,9 @@ func (r *Runtime) cleanupManagedAttempt(identity shellruntime.AgentIdentity) {
 	if r == nil || identity.ID == "" || identity.Session != "" || identity.Generation == 0 {
 		return
 	}
+	if r.RulesBootstrap != nil {
+		r.RulesBootstrap.endManagedAttempt(identity.ID, identity.Generation)
+	}
 	if r.Processes != nil {
 		ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
 		_ = r.Processes.CleanupAgentResources(ctx, identity)
@@ -297,6 +303,12 @@ func (r *Runtime) cleanupManagedAttempt(identity shellruntime.AgentIdentity) {
 		_ = r.Shell.CleanupAgentResources(identity)
 	}
 	globalGitMutationCoordinator.releaseAgent(identity)
+}
+
+func (r *Runtime) EndRulesSession(identity string) {
+	if r != nil && r.RulesBootstrap != nil {
+		r.RulesBootstrap.endSession(identity)
+	}
 }
 
 func (r *Runtime) InitError() error {
@@ -586,6 +598,12 @@ func (r *Runtime) Call(ctx context.Context, name string, args map[string]any) (R
 					sessionWorkspaceCount = resolution.SessionWorkspaceCount
 				}
 			}
+		}
+	}
+	if preflightErr == nil && workspaceID != "" {
+		preflightErr = r.rulesNegotiationPreflight(ctx, name, workspaceID, args)
+		if preflightErr == nil {
+			preflightErr = r.rulesMutationPreflight(ctx, name, workspaceID, args)
 		}
 	}
 	claimedApproval := approval.Request{}

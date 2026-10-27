@@ -1,6 +1,7 @@
 package mcp
 
 import (
+	"context"
 	"encoding/json"
 	"fmt"
 	"net/http"
@@ -10,7 +11,6 @@ import (
 	"strings"
 	"testing"
 
-	"go.mewis.me/codemcp/internal/checkpoint"
 	"go.mewis.me/codemcp/internal/tools"
 	"go.mewis.me/codemcp/internal/workspace"
 )
@@ -23,20 +23,17 @@ type isolationHTTPFixture struct {
 
 func newIsolationHTTPFixture(t *testing.T) isolationHTTPFixture {
 	t.Helper()
-	manager := workspace.NewManager(filepath.Join(t.TempDir(), "workspaces.json"))
-	first, err := manager.Register(t.TempDir())
+	t.Setenv("CM_CONFIG_DIR", t.TempDir())
+	toolRuntime := tools.NewRuntime()
+	t.Cleanup(toolRuntime.CompletionHooks.Stop)
+	first, err := toolRuntime.Workspaces.Register(t.TempDir())
 	if err != nil {
 		t.Fatal(err)
 	}
-	second, err := manager.Register(t.TempDir())
+	second, err := toolRuntime.Workspaces.Register(t.TempDir())
 	if err != nil {
 		t.Fatal(err)
 	}
-	checkpoints := checkpoint.NewStore(filepath.Join(t.TempDir(), "checkpoints"))
-	registry := tools.NewRegistry()
-	tools.RegisterCore(registry, manager, checkpoints)
-	tools.RegisterWorkspaceContainerTools(registry, manager)
-	toolRuntime := &tools.Runtime{Registry: registry, Workspaces: manager, Checkpoints: checkpoints, SessionAccess: tools.NewSessionWorkspaceAccessManager()}
 	return isolationHTTPFixture{runtime: NewHTTPRuntimeWithTools(toolRuntime), first: first, second: second}
 }
 
@@ -49,7 +46,9 @@ func callWorkspaceToolHTTP(t *testing.T, runtime *HTTPRuntime, sessionID, name s
 	}
 	req := modernRequest("tools/call", string(body))
 	req.Header.Set(NameHeader, name)
-	req.Header.Set(SessionIDHeader, sessionID)
+	if sessionID != "" {
+		req.Header.Set(SessionIDHeader, sessionID)
+	}
 	res := httptestResponse(runtime, req)
 	if res.Code != 200 {
 		t.Fatalf("%s status = %d: %s", name, res.Code, res.Body.String())
@@ -79,11 +78,18 @@ func TestHTTPModernTransportMetadataCannotChangeWorkspaceIsolation(t *testing.T)
 	fixture := newIsolationHTTPFixture(t)
 	firstPath := filepath.Join(fixture.first.Path, "session-a.txt")
 	secondPath := filepath.Join(fixture.second.Path, "session-b.txt")
-	if result := callWorkspaceToolHTTP(t, fixture.runtime, "session-a", "write_file", map[string]any{"workspace_id": fixture.first.ID, "path": "session-a.txt", "content": "a"}, 1); result.IsError {
-		t.Fatalf("session A first workspace failed: %#v", result)
+	trusted := tools.WithTrustedControllerID(context.Background(), "fixture:isolation-writes")
+	for _, id := range []string{fixture.first.ID, fixture.second.ID} {
+		bootstrapProfileRules(t, fixture.runtime.Server, trusted, id)
 	}
-	if result := callWorkspaceToolHTTP(t, fixture.runtime, "session-b", "write_file", map[string]any{"workspace_id": fixture.second.ID, "path": "session-b.txt", "content": "b"}, 2); result.IsError {
-		t.Fatalf("session B second workspace failed: %#v", result)
+	for _, tc := range []struct{ id, path, content string }{
+		{fixture.first.ID, "session-a.txt", "a"},
+		{fixture.second.ID, "session-b.txt", "b"},
+		{fixture.second.ID, "session-a-second.txt", "a2"},
+	} {
+		if result := callManagedAgentMCP(t, fixture.runtime.Server, trusted, "write_file", map[string]any{"workspace_id": tc.id, "path": tc.path, "content": tc.content}); result.IsError {
+			t.Fatalf("trusted workspace write failed: %#v", result)
+		}
 	}
 	if data, err := os.ReadFile(firstPath); err != nil || string(data) != "a" {
 		t.Fatalf("first workspace content = %q err=%v", data, err)
@@ -91,17 +97,26 @@ func TestHTTPModernTransportMetadataCannotChangeWorkspaceIsolation(t *testing.T)
 	if data, err := os.ReadFile(secondPath); err != nil || string(data) != "b" {
 		t.Fatalf("second workspace content = %q err=%v", data, err)
 	}
-	result := callWorkspaceToolHTTP(t, fixture.runtime, "session-a", "write_file", map[string]any{"workspace_id": fixture.second.ID, "path": "session-a-second.txt", "content": "a2"}, 3)
-	if result.IsError {
-		t.Fatalf("session A second workspace failed: %#v", result)
+	for i, tc := range []struct{ session, workspaceID, path string }{
+		{"session-a", fixture.first.ID, "session-a.txt"},
+		{"session-b", fixture.second.ID, "session-b.txt"},
+		{"session-a", fixture.second.ID, "session-a-second.txt"},
+	} {
+		result := callWorkspaceToolHTTP(t, fixture.runtime, tc.session, "write_file", map[string]any{"workspace_id": tc.workspaceID, "path": tc.path, "content": "tampered"}, 1+i)
+		if !result.IsError || !strings.Contains(result.Content[0].Text, "trusted session identity") {
+			t.Fatalf("transport metadata authorized mutation: %#v", result)
+		}
 	}
 	if data, err := os.ReadFile(filepath.Join(fixture.second.Path, "session-a-second.txt")); err != nil || string(data) != "a2" {
 		t.Fatalf("second workspace content = %q err=%v", data, err)
 	}
 	escape := filepath.Join(fixture.second.Path, "escape.txt")
-	result = callWorkspaceToolHTTP(t, fixture.runtime, "session-a", "write_file", map[string]any{"workspace_id": fixture.first.ID, "path": escape, "content": "wrong"}, 4)
+	result := callManagedAgentMCP(t, fixture.runtime.Server, trusted, "write_file", map[string]any{"workspace_id": fixture.first.ID, "path": escape, "content": "wrong"})
 	if !result.IsError {
 		t.Fatalf("workspace path escape was allowed: %#v", result)
+	}
+	if _, err := os.Stat(escape); !os.IsNotExist(err) {
+		t.Fatalf("workspace path escape created a file: %v", err)
 	}
 	if got := fixture.runtime.Server.Tools.SessionAccess.Count(); got != 0 {
 		t.Fatalf("modern session metadata created legacy workspace access state: %d", got)
@@ -110,11 +125,20 @@ func TestHTTPModernTransportMetadataCannotChangeWorkspaceIsolation(t *testing.T)
 
 func TestHTTPModernTransportMetadataDoesNotPartitionWorkspaceAccess(t *testing.T) {
 	fixture := newIsolationHTTPFixture(t)
+	trusted := tools.WithTrustedControllerID(context.Background(), "fixture:shared-workspace")
+	bootstrapProfileRules(t, fixture.runtime.Server, trusted, fixture.first.ID)
 	for i, sessionID := range []string{"session-a", "session-b"} {
 		name := fmt.Sprintf("shared-%d.txt", i)
-		result := callWorkspaceToolHTTP(t, fixture.runtime, sessionID, "write_file", map[string]any{"workspace_id": fixture.first.ID, "path": name, "content": sessionID}, 10+i)
-		if result.IsError {
-			t.Fatalf("%s sharing workspace failed: %#v", sessionID, result)
+		if result := callManagedAgentMCP(t, fixture.runtime.Server, trusted, "write_file", map[string]any{"workspace_id": fixture.first.ID, "path": name, "content": sessionID}); result.IsError {
+			t.Fatalf("trusted workspace write failed: %#v", result)
+		}
+		read := callWorkspaceToolHTTP(t, fixture.runtime, sessionID, "read_text_file", map[string]any{"workspace_id": fixture.first.ID, "path": name}, 10+i)
+		if read.IsError || len(read.Content) == 0 || !strings.Contains(read.Content[0].Text, sessionID) {
+			t.Fatalf("%s read-only sharing failed: %#v", sessionID, read)
+		}
+		denied := callWorkspaceToolHTTP(t, fixture.runtime, sessionID, "write_file", map[string]any{"workspace_id": fixture.first.ID, "path": name, "content": "tampered"}, 12+i)
+		if !denied.IsError || !strings.Contains(denied.Content[0].Text, "trusted session identity") {
+			t.Fatalf("%s transport header authorized write: %#v", sessionID, denied)
 		}
 		data, err := os.ReadFile(filepath.Join(fixture.first.Path, name))
 		if err != nil || string(data) != sessionID {
@@ -123,6 +147,36 @@ func TestHTTPModernTransportMetadataDoesNotPartitionWorkspaceAccess(t *testing.T
 	}
 	if got := fixture.runtime.Server.Tools.SessionAccess.Count(); got != 0 {
 		t.Fatalf("modern session metadata created legacy workspace access state: %d", got)
+	}
+}
+
+func TestHTTPStatelessRulesReadCannotAuthorizeMutation(t *testing.T) {
+	fixture := newIsolationHTTPFixture(t)
+	load := callWorkspaceToolHTTP(t, fixture.runtime, "", "load_rules", map[string]any{"workspace_id": fixture.first.ID}, 40)
+	if load.IsError {
+		t.Fatalf("stateless load_rules read denied: %#v", load)
+	}
+	var snapshot struct {
+		Revision string `json:"revision"`
+		Complete bool   `json:"complete"`
+	}
+	data, err := json.Marshal(load.StructuredContent)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := json.Unmarshal(data, &snapshot); err != nil || snapshot.Revision == "" || !snapshot.Complete {
+		t.Fatalf("stateless rules metadata incomplete: %s err=%v", data, err)
+	}
+	ack := callWorkspaceToolHTTP(t, fixture.runtime, "", "ack_rules", map[string]any{"workspace_id": fixture.first.ID, "revision": snapshot.Revision}, 41)
+	if !ack.IsError || !strings.Contains(ack.Content[0].Text, "trusted session identity") {
+		t.Fatalf("stateless ack_rules created authority: %#v", ack)
+	}
+	denied := callWorkspaceToolHTTP(t, fixture.runtime, "", "write_file", map[string]any{"workspace_id": fixture.first.ID, "path": "anonymous.txt", "content": "denied"}, 42)
+	if !denied.IsError || !strings.Contains(denied.Content[0].Text, "trusted session identity") {
+		t.Fatalf("stateless mutation was accepted: %#v", denied)
+	}
+	if _, err := os.Stat(filepath.Join(fixture.first.Path, "anonymous.txt")); !os.IsNotExist(err) {
+		t.Fatalf("stateless mutation touched disk: %v", err)
 	}
 }
 

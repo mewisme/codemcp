@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"reflect"
 	"strings"
 	"testing"
 	"time"
@@ -868,7 +869,7 @@ func TestWorkspaceProjectContextBuildUsesVolatileSession(t *testing.T) {
 	}
 	sourcePath := filepath.Join(project, "AGENTS.md")
 	page.contextBuild = func(_ context.Context, workspaceID string, options projectcontext.Options) (projectcontext.Result, error) {
-		if workspaceID != item.ID || options != session.Options {
+		if workspaceID != item.ID || !reflect.DeepEqual(options, session.Options) {
 			t.Fatalf("build workspace=%q options=%#v session=%#v", workspaceID, options, session.Options)
 		}
 		return projectcontext.Result{
@@ -892,7 +893,7 @@ func TestWorkspaceProjectContextBuildUsesVolatileSession(t *testing.T) {
 	buildMsg := workspaceContextBuildMessage(t, cmd)
 	updated, navigation := page.Update(buildMsg)
 	page = updated.(*WorkspacePage)
-	if navigation == nil || page.contextBuilding || session.Result == nil || session.Options != defaultWorkspaceContextOptions() {
+	if navigation == nil || page.contextBuilding || session.Result == nil || !reflect.DeepEqual(session.Options, defaultWorkspaceContextOptions()) {
 		t.Fatalf("finished build navigation=%v building=%t session=%#v", navigation != nil, page.contextBuilding, session)
 	}
 	if page.Dirty() {

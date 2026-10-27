@@ -78,7 +78,11 @@ func registerCoreWithManagersAndBroker(registry *Registry, workspaces *workspace
 	if len(providerSets) > 0 {
 		providers = providerSets[0]
 	}
+	if providers.RulesBootstrap == nil {
+		providers.RulesBootstrap = newRulesBootstrapStore(nil)
+	}
 	registerContextTools(registry, workspaces, checkpoints, providers, environment)
+	registerSkillCacheTools(registry, workspaces, providers.RulesBootstrap)
 	RegisterRewindTools(registry, workspaces, checkpoints)
 	RegisterAdvancedTools(registry, workspaces)
 	registry.MustRegister("read_files", coreSchema(CapabilityDomainFilesystem, "read_files", "Read multiple text files with rooted workspace access and a bounded combined payload.", `{"type":"object","properties":{"workspace_id":{"type":"string"},"paths":{"type":"array","items":{"type":"string"},"minItems":1,"maxItems":32}},"required":["workspace_id","paths"],"additionalProperties":false}`, `{"type":"object","properties":{"files":{"type":"array","items":{"type":"object","properties":{"path":{"type":"string"},"content":{"type":"string"}},"required":["path","content"],"additionalProperties":false}},"count":{"type":"integer"}},"required":["files","count"],"additionalProperties":false}`, RiskRead), handleReadFiles(workspaces))

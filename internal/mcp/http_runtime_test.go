@@ -173,7 +173,7 @@ func TestHTTPRuntimePonytailUsesBuiltInConfiguredMode(t *testing.T) {
 		t.Fatal(err)
 	}
 	runtime := NewHTTPRuntimeWithTools(toolRuntime)
-	body := fmt.Sprintf(`{"jsonrpc":"2.0","id":30,"method":"tools/call","params":{"name":"ponytail_turn","arguments":{"workspace_id":%q,"prompt":"continue","action":"refresh"}}}`, item.ID)
+	body := fmt.Sprintf(`{"jsonrpc":"2.0","id":30,"method":"tools/call","params":{"name":"ponytail_turn","arguments":{"workspace_id":%q,"prompt":"continue"}}}`, item.ID)
 	req := modernRequest("tools/call", body)
 	req.Header.Set(NameHeader, "ponytail_turn")
 	res := httptest.NewRecorder()
@@ -197,7 +197,7 @@ func TestHTTPRuntimeCavemanUsesBuiltInConfiguredMode(t *testing.T) {
 		t.Fatal(err)
 	}
 	runtime := NewHTTPRuntimeWithTools(toolRuntime)
-	body := fmt.Sprintf(`{"jsonrpc":"2.0","id":31,"method":"tools/call","params":{"name":"caveman_turn","arguments":{"workspace_id":%q,"prompt":"continue","action":"refresh"}}}`, item.ID)
+	body := fmt.Sprintf(`{"jsonrpc":"2.0","id":31,"method":"tools/call","params":{"name":"caveman_turn","arguments":{"workspace_id":%q,"prompt":"continue"}}}`, item.ID)
 	req := modernRequest("tools/call", body)
 	req.Header.Set(NameHeader, "caveman_turn")
 	res := httptest.NewRecorder()

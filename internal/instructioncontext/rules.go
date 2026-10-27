@@ -30,7 +30,7 @@ func filterUnconditionalRules(all []rules.Rule, err error) ([]rules.Rule, error)
 	filtered := make([]rules.Rule, 0, len(all))
 	seen := map[string]bool{}
 	for _, rule := range all {
-		if !rule.AlwaysApply && len(rule.Patterns) > 0 {
+		if !rules.IsUnconditional(rule) {
 			continue
 		}
 		contentID := ruleContentID(rule.Content)

@@ -7,6 +7,9 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
+	"time"
+
+	sdkmcp "github.com/modelcontextprotocol/go-sdk/mcp"
 
 	"go.mewis.me/codemcp/internal/configformat"
 	"go.mewis.me/codemcp/internal/instructionpolicy"
@@ -168,6 +171,18 @@ func TestSkillsExtensionManifestAndResourceRead(t *testing.T) {
 	if got["uri"] != uri {
 		t.Fatalf("skills/get uri=%#v want %q", got["uri"], uri)
 	}
+	if got["content"] != manifest || got["digest"] != digestBytes([]byte(manifest)) {
+		t.Fatalf("skills/get content or digest differs from original manifest: %#v", got)
+	}
+	if _, exists := entry["content"]; exists {
+		t.Fatal("skills/list must remain metadata-only")
+	}
+	listedResources, _ := entry["resources"].([]map[string]any)
+	for _, resource := range listedResources {
+		if resource["uri"] == uri && resource["digest"] != got["digest"] {
+			t.Fatalf("skills/list manifest digest=%v, skills/get=%v", resource["digest"], got["digest"])
+		}
+	}
 	resources, _ := entry["resources"].([]map[string]any)
 	if len(resources) == 0 {
 		if generic, ok := entry["resources"].([]any); ok {
@@ -232,6 +247,9 @@ func TestOpenAISkillsProjectionEnforcesImportLimitsWithoutChangingBase(t *testin
 	if len(baseSkills) < 6 {
 		t.Fatalf("base skills unexpectedly restricted: %d", len(baseSkills))
 	}
+	if baseSkills[0]["name"] != "skill-a" {
+		t.Fatalf("base profile ordering changed: %#v", baseSkills[0])
+	}
 
 	openai := NewFeatureExecutor(FeatureRegistryForRuntime(runtime), runtime, item.ID, "test")
 	openai.Profile = OpenAIProfile()
@@ -242,6 +260,52 @@ func TestOpenAISkillsProjectionEnforcesImportLimitsWithoutChangingBase(t *testin
 	openAISkills, _ := openAIList["skills"].([]map[string]any)
 	if len(openAISkills) != openAIMaxSkills {
 		t.Fatalf("openai skills=%d want=%d", len(openAISkills), openAIMaxSkills)
+	}
+	for index, builtin := range []string{skills.BuiltinCreateRuleName, skills.BuiltinCreateSkillName, skills.BuiltinCreatePlanName} {
+		if openAISkills[index]["name"] != builtin {
+			t.Fatalf("openai builtin priority[%d]=%v want %q", index, openAISkills[index]["name"], builtin)
+		}
+	}
+	seen := map[string]bool{}
+	cursor := ""
+	for {
+		params := map[string]any{}
+		if cursor != "" {
+			params["cursor"] = cursor
+		}
+		page, err := openai.ListSkills(context.Background(), params)
+		if err != nil {
+			t.Fatal(err)
+		}
+		entries := page["skills"].([]map[string]any)
+		if len(entries) == 0 || len(entries) > openAIMaxSkills {
+			t.Fatalf("openai page size=%d cursor=%q", len(entries), cursor)
+		}
+		for _, entry := range entries {
+			name := entry["name"].(string)
+			if seen[name] {
+				t.Fatalf("openai skill %q appeared on multiple pages", name)
+			}
+			seen[name] = true
+		}
+		next, _ := page["nextCursor"].(string)
+		if next == "" {
+			break
+		}
+		if next == cursor {
+			t.Fatalf("openai pagination did not advance from %q", cursor)
+		}
+		cursor = next
+	}
+	for _, required := range []string{"skill-a", "skill-b", "skill-c", "skill-d", "skill-e", "skill-f", skills.BuiltinCreateRuleName, skills.BuiltinCreateSkillName, skills.BuiltinCreatePlanName} {
+		if !seen[required] {
+			t.Fatalf("openai inventory missing %q across pages: %#v", required, seen)
+		}
+	}
+	for _, params := range []map[string]any{{"cursor": "-1"}, {"cursor": "not-an-offset"}, {"cursor": "999999"}} {
+		if _, err := openai.ListSkills(context.Background(), params); err == nil {
+			t.Fatalf("accepted invalid cursor: %#v", params)
+		}
 	}
 
 	oversized := skills.Skill{Name: "oversized", Description: "oversized", Source: ".cm"}
@@ -259,6 +323,153 @@ func TestOpenAISkillsProjectionEnforcesImportLimitsWithoutChangingBase(t *testin
 	}
 	if _, err := buildSkillBundle(oversized, OpenAIProfile()); err == nil {
 		t.Fatal("OpenAI profile accepted oversized SKILL.md")
+	}
+}
+
+func TestSkillBundleRevisionTracksSupportingResources(t *testing.T) {
+	t.Setenv(configformat.EnvConfigDir, t.TempDir())
+	root := t.TempDir()
+	manager := workspace.NewManager(filepath.Join(t.TempDir(), "workspaces.json"))
+	item, err := manager.Register(root)
+	if err != nil {
+		t.Fatal(err)
+	}
+	dir := filepath.Join(root, ".cm", "skills", "bundle")
+	if err := os.MkdirAll(filepath.Join(dir, "references"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	manifest := "---\nname: bundle\ndescription: bundle skill\n---\nbody\n"
+	if err := os.WriteFile(filepath.Join(dir, "SKILL.md"), []byte(manifest), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	supportPath := filepath.Join(dir, "references", "notes.txt")
+	if err := os.WriteFile(supportPath, []byte("first"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	runtime := tools.NewRuntime()
+	runtime.Workspaces = manager
+	executor := NewFeatureExecutor(FeatureRegistryForRuntime(runtime), runtime, item.ID, "test")
+	uri := skillURI("bundle", "SKILL.md")
+	read := func() (map[string]any, map[string]any) {
+		t.Helper()
+		listed, err := executor.ListSkills(context.Background(), nil)
+		if err != nil {
+			t.Fatal(err)
+		}
+		var entry map[string]any
+		for _, candidate := range listed["skills"].([]map[string]any) {
+			if candidate["name"] == "bundle" {
+				entry = candidate
+				break
+			}
+		}
+		if entry == nil {
+			t.Fatal("bundle skill missing from list")
+		}
+		got, err := executor.GetSkill(context.Background(), map[string]any{"uri": uri})
+		if err != nil {
+			t.Fatal(err)
+		}
+		if entry["bundle_revision"] != got["bundle_revision"] {
+			t.Fatalf("list/get bundle revision mismatch: list=%v get=%v", entry["bundle_revision"], got["bundle_revision"])
+		}
+		return entry, got
+	}
+	first, firstGet := read()
+	firstRevision, ok := first["bundle_revision"].(string)
+	if !ok || !strings.HasPrefix(firstRevision, "sha256:") || len(firstRevision) != 71 {
+		t.Fatalf("invalid bundle revision: %#v", first["bundle_revision"])
+	}
+	if firstGet["digest"] != digestBytes([]byte(manifest)) || firstGet["content"] != manifest {
+		t.Fatalf("original manifest changed: %#v", firstGet)
+	}
+	if err := os.WriteFile(supportPath, []byte("second"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	second, secondGet := read()
+	if second["bundle_revision"] == firstRevision {
+		t.Fatalf("support-only change did not invalidate bundle revision: %v", firstRevision)
+	}
+	if secondGet["digest"] != firstGet["digest"] || secondGet["content"] != firstGet["content"] {
+		t.Fatalf("support-only edit changed SKILL.md identity: before=%#v after=%#v", firstGet, secondGet)
+	}
+	resources, _ := second["resources"].([]map[string]any)
+	if len(resources) != 2 {
+		t.Fatalf("support files missing: %#v", second)
+	}
+	for _, resource := range resources {
+		if resource["uri"] == skillURI("bundle", "references/notes.txt") && resource["digest"] != digestBytes([]byte("second")) {
+			t.Fatalf("support digest not updated: %#v", resource)
+		}
+	}
+	bundle, err := buildSkillBundle(skills.Skill{Name: "bundle", Path: filepath.Join(dir, "SKILL.md"), Source: ".cm"}, BaseProfile())
+	if err != nil {
+		t.Fatal(err)
+	}
+	reverse := append([]skillResource(nil), bundle.Resources...)
+	for i, j := 0, len(reverse)-1; i < j; i, j = i+1, j-1 {
+		reverse[i], reverse[j] = reverse[j], reverse[i]
+	}
+	if skillBundleRevision(reverse) != second["bundle_revision"] {
+		t.Fatal("bundle revision depends on resource enumeration order")
+	}
+}
+
+func TestOpenAISkillPaginationReadsLaterSDKResources(t *testing.T) {
+	t.Setenv(configformat.EnvConfigDir, t.TempDir())
+	root := t.TempDir()
+	runtime := tools.NewRuntime()
+	item, err := runtime.Workspaces.Register(root)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for i := 0; i < 6; i++ {
+		name := "skill-" + string(rune('a'+i))
+		dir := filepath.Join(root, ".cm", "skills", name)
+		if err := os.MkdirAll(dir, 0o755); err != nil {
+			t.Fatal(err)
+		}
+		content := "---\nname: " + name + "\ndescription: " + name + "\n---\nbody " + name + "\n"
+		if err := os.WriteFile(filepath.Join(dir, "SKILL.md"), []byte(content), 0o644); err != nil {
+			t.Fatal(err)
+		}
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+	defer cancel()
+	transport, closeServer := conformanceTransport(t, ctx, cancel, runtime, item.ID, OpenAIProfile(), "stdio")
+	defer closeServer()
+	client := sdkmcp.NewClient(&sdkmcp.Implementation{Name: "skill-pagination", Version: "1.0.0"}, nil)
+	if err := sdkmcp.AddSendingCustomMethod[*conformanceSkillsListParams, *conformanceSkillsListResult](client, SkillsListMethod); err != nil {
+		t.Fatal(err)
+	}
+	session, err := client.Connect(ctx, transport, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer session.Close()
+	first, err := sdkmcp.CallCustomMethod[*conformanceSkillsListParams, *conformanceSkillsListResult](ctx, session, SkillsListMethod, &conformanceSkillsListParams{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(first.Skills) != openAIMaxSkills || first.NextCursor == "" {
+		t.Fatalf("first page size=%d cursor=%q", len(first.Skills), first.NextCursor)
+	}
+	second, err := sdkmcp.CallCustomMethod[*conformanceSkillsListParams, *conformanceSkillsListResult](ctx, session, SkillsListMethod, &conformanceSkillsListParams{Cursor: first.NextCursor})
+	if err != nil {
+		t.Fatal(err)
+	}
+	var laterURI string
+	for _, entry := range second.Skills {
+		if entry.Name == "skill-f" {
+			laterURI = entry.URI
+		}
+	}
+	if laterURI == "" {
+		t.Fatalf("later SDK page did not include skill-f: %#v", second)
+	}
+	resource, err := session.ReadResource(ctx, &sdkmcp.ReadResourceParams{URI: laterURI})
+	if err != nil || len(resource.Contents) != 1 || !strings.Contains(resource.Contents[0].Text, "body skill-f") {
+		t.Fatalf("later SDK skill resource=%#v err=%v", resource, err)
 	}
 }
 
@@ -353,6 +564,9 @@ func TestDynamicSkillRefreshesNativeSkillsProjectionWithoutRestart(t *testing.T)
 		got, err := executor.Invoke(context.Background(), SkillsGetMethod, map[string]any{"uri": uri})
 		if err != nil {
 			t.Fatal(err)
+		}
+		if content, ok := got["content"].(string); !ok || !strings.Contains(content, want) || got["digest"] != digestBytes([]byte(content)) {
+			t.Fatalf("skills/get must return current full content and its digest: %#v", got)
 		}
 		resources, _ := got["resources"].([]map[string]any)
 		if len(resources) == 0 {

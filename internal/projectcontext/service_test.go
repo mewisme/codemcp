@@ -101,6 +101,121 @@ func TestDefaultOptionsMatchInstructionContextDefaults(t *testing.T) {
 	}
 }
 
+func TestServiceBuildInstructionResponseModes(t *testing.T) {
+	t.Setenv("CM_CONFIG_DIR", t.TempDir())
+	home := t.TempDir()
+	t.Setenv("HOME", home)
+	t.Setenv("USERPROFILE", home)
+	root := t.TempDir()
+	manager := workspace.NewManager(filepath.Join(t.TempDir(), "workspaces.json"))
+	item, err := manager.Register(root)
+	if err != nil {
+		t.Fatal(err)
+	}
+	service := New(manager, nil)
+	service.MemoryStore = memory.NewStore(t.TempDir())
+	opts := Options{IncludeGit: false, IncludeMemory: false, IncludeSkills: false}
+	full, err := service.Build(context.Background(), item.ID, opts)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if full.InstructionContext.Manifest != nil || full.InstructionContext.InstructionsText == "" || full.InstructionContext.ResponseMode != "" {
+		t.Fatal("default response mode changed")
+	}
+	opts.ResponseMode = instructioncontext.ResponseDelta
+	seed, err := service.Build(context.Background(), item.ID, opts)
+	if err != nil {
+		t.Fatal(err)
+	}
+	cache := map[string]string{}
+	known := map[string]string{}
+	for _, block := range seed.InstructionContext.Manifest.Blocks {
+		cache[block.Title], known[block.Title] = block.Content, block.Revision
+	}
+	if err := instructioncontext.RestoreResponse(&seed.InstructionContext, nil); err != nil || seed.InstructionContext.InstructionsText != full.InstructionContext.InstructionsText {
+		t.Fatalf("uncached delta restore failed: %v", err)
+	}
+	opts.KnownBlockRevisions = known
+	delta, err := service.Build(context.Background(), item.ID, opts)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, block := range delta.InstructionContext.Manifest.Blocks {
+		if !block.Unchanged {
+			t.Fatalf("known block was resent: %#v", block)
+		}
+	}
+	if err := instructioncontext.RestoreResponse(&delta.InstructionContext, cache); err != nil || delta.InstructionContext.InstructionsText != full.InstructionContext.InstructionsText {
+		t.Fatalf("cached delta restore failed: %v", err)
+	}
+	opts.ResponseMode = instructioncontext.ResponseManifest
+	opts.KnownBlockRevisions = nil
+	manifest, err := service.Build(context.Background(), item.ID, opts)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := instructioncontext.RestoreResponse(&manifest.InstructionContext, nil); err != nil || manifest.InstructionContext.InstructionsText != full.InstructionContext.InstructionsText {
+		t.Fatalf("structured-only manifest restore failed: %v", err)
+	}
+	opts.ResponseMode = "unknown"
+	if _, err := service.Build(context.Background(), item.ID, opts); err == nil {
+		t.Fatal("invalid response mode accepted")
+	}
+}
+
+func TestServiceBuildLazyRulesOptionAndSeparateRetrieval(t *testing.T) {
+	t.Setenv("CM_CONFIG_DIR", t.TempDir())
+	home := t.TempDir()
+	t.Setenv("HOME", home)
+	t.Setenv("USERPROFILE", home)
+	root := t.TempDir()
+	path := filepath.Join(root, ".agents", "rules", "always.md")
+	if err := os.MkdirAll(filepath.Dir(path), 0755); err != nil {
+		t.Fatal(err)
+	}
+	content := "LAZY_RULE_UNIQUE_CORPUS_BODY_" + strings.TrimSpace(strings.Repeat("Keep rule retrieval explicit. ", 256))
+	if err := os.WriteFile(path, []byte(content), 0644); err != nil {
+		t.Fatal(err)
+	}
+	manager := workspace.NewManager(filepath.Join(t.TempDir(), "workspaces.json"))
+	item, err := manager.Register(root)
+	if err != nil {
+		t.Fatal(err)
+	}
+	service := New(manager, nil)
+	service.MemoryStore = memory.NewStore(t.TempDir())
+	options := Options{IncludeGit: false, IncludeMemory: false, IncludeSkills: false}
+	full, err := service.Build(context.Background(), item.ID, options)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(full.InstructionContext.Rules) != 1 || full.InstructionContext.Rules[0].Content != content {
+		t.Fatal("full service response did not retain the original structured rule body")
+	}
+	options.ResponseMode = instructioncontext.ResponseLazyRules
+	lazy, err := service.Build(context.Background(), item.ID, options)
+	if err != nil {
+		t.Fatal(err)
+	}
+	encoded, err := json.Marshal(lazy)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if strings.Contains(string(encoded), content) || strings.Contains(string(encoded), "LAZY_RULE_UNIQUE_CORPUS_BODY_") {
+		t.Fatal("service JSON includes a lazy rule body")
+	}
+	if lazy.InstructionContext.ResponseMode != instructioncontext.ResponseLazyRules || lazy.Summary.InstructionBytes != len(lazy.InstructionContext.InstructionsText) || lazy.InstructionContext.Manifest == nil || len(lazy.InstructionContext.Manifest.RuleMetadata) != 1 || !lazy.InstructionContext.Manifest.RuleMetadata[0].Required {
+		t.Fatal("service did not expose lazy rule option contract")
+	}
+	if !strings.Contains(lazy.InstructionContext.InstructionsText, instructioncontext.LazyRulesReminder) || lazy.InstructionContext.Manifest.RuleMetadata[0].Bytes != len(content) {
+		t.Fatal("service did not emit required handshake or rule metadata")
+	}
+	corpus, err := instructioncontext.LoadUnconditionalRules(root)
+	if err != nil || len(corpus) != 1 || corpus[0].Content != content {
+		t.Fatalf("separately loaded server-side corpus was changed: %v", err)
+	}
+}
+
 func TestServiceBuildProjectsInventoryAndPreservesDetachedFallback(t *testing.T) {
 	t.Setenv("CM_CONFIG_DIR", t.TempDir())
 	root := t.TempDir()

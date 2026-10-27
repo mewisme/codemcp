@@ -102,6 +102,10 @@ func JSONResult(value any) Result {
 	return Result{Content: []Content{{Type: "text", Text: text}}, StructuredContent: value, ResultType: "complete"}
 }
 
+func CompactJSONResult(value any) Result {
+	return limitToolResult(Result{Content: []Content{}, StructuredContent: value, ResultType: "complete"})
+}
+
 func ErrorResult(err error) Result {
 	if diagnostic, ok := diagnosticErrorResult(err); ok {
 		return diagnostic

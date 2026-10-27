@@ -120,6 +120,7 @@ type ProjectContextProviders struct {
 	AssessResume       func(context.Context, plandoc.ExecutionBinding) (*projectcontext.PlanResumeSummary, error)
 	OnResume           func(plandoc.ExecutionBinding)
 	WorkspaceCWD       func(string) (string, error)
+	RulesBootstrap     *rulesBootstrapStore
 }
 
 func RegisterContextTools(registry *Registry, workspaces *workspace.Manager, checkpoints *checkpoint.Store, environments ...ProjectContextEnvironment) {
@@ -127,6 +128,10 @@ func RegisterContextTools(registry *Registry, workspaces *workspace.Manager, che
 }
 
 func registerContextTools(registry *Registry, workspaces *workspace.Manager, checkpoints *checkpoint.Store, providers ProjectContextProviders, environments ...ProjectContextEnvironment) {
+	bootstrap := providers.RulesBootstrap
+	if bootstrap == nil {
+		bootstrap = newRulesBootstrapStore(nil)
+	}
 	memoryStore := memory.NewWorkspaceStore(memory.DefaultRoot(), workspaces)
 	memoryIndex := memory.NewHybridIndex(memory.NewLocalEmbedder(), memory.DefaultHybridWeights())
 	memoryLifecycle := memory.NewIndexLifecycle(memoryStore, memoryIndex)
@@ -157,6 +162,7 @@ func registerContextTools(registry *Registry, workspaces *workspace.Manager, che
 			InputSchema: json.RawMessage(input), OutputSchema: json.RawMessage(output), Annotations: ToolAnnotations(risk), Capability: toolCapability(domain),
 		}, handler)
 	}
+	registerRulesBootstrapTools(registry, workspaces, bootstrap)
 
 	register(CapabilityDomainSkills, "list_skills", "List Skills", "List project skills and activation descriptions across supported agent providers.", workspaceOnlySchema(``), `{"type":"object","properties":{"skills":{"type":"array","items":{"type":"object","additionalProperties":true}},"count":{"type":"integer"}},"required":["skills","count"],"additionalProperties":false}`, RiskRead, func(_ context.Context, args map[string]any) (Result, error) {
 		item, err := workspaceFromArgs(workspaces, args)
@@ -197,8 +203,50 @@ func registerContextTools(registry *Registry, workspaces *workspace.Manager, che
 		return JSONResult(value), nil
 	})
 
-	register(CapabilityDomainContext, "project_context", "Project Context", "Build the complete workspace instruction context with environment, Git, selected memory, rules, skills, bounded worktree-scoped plan summaries, and ready-to-use instructions. Active plans are returned by default; set plan_view=done for completed plans or plan_view=archive for permanently abandoned read-only plans. Plan discovery is scoped to the resolved Git worktree: explicit path wins, otherwise the persisted shell cwd is used when available. V2 compact summaries include bounded overview, task and acceptance counts, and next_action; exact plan_name selects a separately bounded phase/task tree. Optional plan_task_id with plan_name returns only the requested task\u0027s bounded semantic Markdown details. Truncation and invalid-plan diagnostics are explicit; incomplete scans never infer an active plan. plan_execution=true is valid only for active plans and binds the selected current next phase to trusted runtime identity, workspace, and worktree until terminal completion handling. A refresh with plan_execution=true preserves an existing closed binding by default, so agent_complete can verify the closed phase. Only continue_next_phase=true with plan_execution=true explicitly requests next-phase readmission after a closed V2 until_timeout phase, subject to canonical scheduler, closure verification and receipt checks; V1 and phase_by_phase never rebind within the same session. MCP session identity is preferred; trusted agent correlation is used when the transport does not expose a session ID.", workspaceOnlySchema(projectContextSchemaFields()), `{"type":"object","properties":{"root":{"type":"string"},"workspace_id":{"type":"string"},"instruction_context":{"type":"object","additionalProperties":true},"summary":{"type":"object","additionalProperties":true}},"required":["root","workspace_id","instruction_context","summary"],"additionalProperties":false}`, RiskRead, func(ctx context.Context, args map[string]any) (Result, error) {
+	register(CapabilityDomainContext, "project_context", "Project Context", "Build the complete workspace instruction context with environment, Git, selected memory, rules, skills, bounded worktree-scoped plan summaries, and ready-to-use instructions. Active plans are returned by default; set plan_view=done for completed plans or plan_view=archive for permanently abandoned read-only plans. Plan discovery is scoped to the resolved Git worktree: explicit path wins, otherwise the persisted shell cwd is used when available. V2 compact summaries include bounded overview, task and acceptance counts, and next_action; exact plan_name selects a separately bounded phase/task tree. Optional plan_task_id with plan_name returns only the requested task\u0027s bounded semantic Markdown details. Truncation and invalid-plan diagnostics are explicit; incomplete scans never infer an active plan. plan_execution=true is valid only for active plans and binds the selected current next phase to trusted runtime identity, workspace, and worktree until terminal completion handling. A refresh with plan_execution=true preserves an existing closed binding by default, so agent_complete can verify the closed phase. Only continue_next_phase=true with plan_execution=true explicitly requests next-phase readmission after a closed V2 until_timeout phase, subject to canonical scheduler, closure verification and receipt checks; V1 and phase_by_phase never rebind within the same session. MCP session identity is preferred; trusted agent correlation is used when the transport does not expose a session ID. Omitted response_mode defaults to lazy_rules when the trusted tool snapshot includes load_rules and ack_rules, otherwise full. response_mode=full preserves legacy JSON; manifest/delta use SHA256 block revisions and compact structured results. Explicit lazy_rules omits rule bodies with compact structured output; negotiated auto-lazy_rules includes JSON text for compatibility. Negotiated sessions require strict load_rules/ack_rules gating. strict_rules=true opts into mandatory per-session load_rules/ack_rules receipts before workspace mutations; strict mode cannot be disabled in that session. The concise current rules manifest is returned under _meta.rules_bootstrap.", workspaceOnlySchema(projectContextSchemaFields()), `{"type":"object","properties":{"root":{"type":"string"},"workspace_id":{"type":"string"},"instruction_context":{"type":"object","additionalProperties":true},"summary":{"type":"object","additionalProperties":true}},"required":["root","workspace_id","instruction_context","summary"],"additionalProperties":false}`, RiskRead, func(ctx context.Context, args map[string]any) (Result, error) {
 		defaults := projectcontext.DefaultOptions()
+		responseModeText, err := optionalString(args, "response_mode")
+		if err != nil {
+			return Result{}, err
+		}
+		_, explicitMode := args["response_mode"]
+		if explicitMode && responseModeText == "" {
+			return Result{}, errors.New("response_mode must be full, manifest, delta or lazy_rules")
+		}
+		negotiatedRules := rulesBootstrapNegotiated(ctx)
+		autoLazyRules := !explicitMode && negotiatedRules
+		responseMode := instructioncontext.ResponseMode(responseModeText)
+		if responseMode == "" {
+			if autoLazyRules {
+				responseMode = instructioncontext.ResponseLazyRules
+			} else {
+				responseMode = instructioncontext.ResponseFull
+			}
+		}
+		switch responseMode {
+		case instructioncontext.ResponseFull, instructioncontext.ResponseManifest, instructioncontext.ResponseDelta, instructioncontext.ResponseLazyRules:
+		default:
+			return Result{}, fmt.Errorf("invalid response_mode %q: expected full, manifest, delta or lazy_rules", responseMode)
+		}
+		knownBlockRevisions, err := projectContextKnownBlockRevisions(args)
+		if err != nil {
+			return Result{}, err
+		}
+		if responseMode != instructioncontext.ResponseDelta && len(knownBlockRevisions) > 0 {
+			return Result{}, errors.New("known_block_revisions is only supported with response_mode=delta")
+		}
+		requestedStrictRules, err := optionalBool(args, "strict_rules", false)
+		if err != nil {
+			return Result{}, err
+		}
+		strictRules := requestedStrictRules || negotiatedRules || responseMode == instructioncontext.ResponseLazyRules
+		if bootstrap.identity(ctx) == "" {
+			if autoLazyRules && !requestedStrictRules {
+				strictRules = false
+			} else if strictRules {
+				return Result{}, errors.New("strict_rules requires a trusted session identity")
+			}
+		}
 		item, err := workspaceFromArgs(workspaces, args)
 		if err != nil {
 			return Result{}, err
@@ -235,6 +283,9 @@ func registerContextTools(registry *Registry, workspaces *workspace.Manager, che
 		planExecution, err := optionalBool(args, "plan_execution", false)
 		if err != nil {
 			return Result{}, err
+		}
+		if strictRules && planExecution && !bootstrap.strict(ctx, item.ID) {
+			return Result{}, errors.New("strict_rules must first be enabled by project_context without plan_execution; call load_rules and ack_rules before binding a plan")
 		}
 		continueNextPhase, err := optionalBool(args, "continue_next_phase", false)
 		if err != nil {
@@ -282,10 +333,37 @@ func registerContextTools(registry *Registry, workspaces *workspace.Manager, che
 			Path: pathValue, MaxInstructionBytes: maxInstructionBytes, MaxSectionBytes: maxSectionBytes, MaxLinesPerSection: maxLinesPerSection,
 			MemoryQuery: memoryQuery, MaxMemoryEntries: maxMemoryEntries, MaxMemoryBytes: maxMemoryBytes,
 			IncludeGit: includeGit, IncludeMemory: includeMemory, IncludeSkills: includeSkills, PlanName: planName, PlanTaskID: planTaskID, PlanView: planView,
+			ResponseMode: responseMode, KnownBlockRevisions: knownBlockRevisions,
 			BackgroundWork: projectBackgroundCapabilities(ctx),
 		})
 		if err != nil {
 			return Result{}, err
+		}
+		snapshot, err := buildRulesSnapshot(workspaces, item.ID, value.Root, "")
+		if err != nil {
+			return Result{}, fmt.Errorf("rules snapshot: %w", err)
+		}
+		if planExecution && (strictRules || bootstrap.strict(ctx, item.ID)) {
+			_, acknowledged := bootstrap.receipt(ctx, snapshot)
+			if !acknowledged {
+				return Result{}, errors.New("rules acknowledgement required before binding a plan: call load_rules and ack_rules for this workspace")
+			}
+		}
+		finish := func() (Result, error) {
+			var result Result
+			if responseMode == instructioncontext.ResponseFull || autoLazyRules {
+				result = JSONResult(value)
+			} else {
+				result = CompactJSONResult(value)
+			}
+			if result.IsError {
+				return result, nil
+			}
+			if err := bootstrap.activate(ctx, item.ID, item.Path, value.Root, strictRules); err != nil {
+				return Result{}, err
+			}
+			result.Meta = map[string]any{"rules_bootstrap": bootstrap.manifest(ctx, snapshot)}
+			return result, nil
 		}
 		sessionKey := planExecutionSessionKey(ctx)
 		if sessionKey != "" {
@@ -309,7 +387,7 @@ func registerContextTools(registry *Registry, workspaces *workspace.Manager, che
 					return Result{}, err
 				}
 				value.Summary.PlanExecution = &previous
-				return JSONResult(value), nil
+				return finish()
 			}
 			target, err := planExecutionTarget(value.Summary.Plans)
 			if err != nil {
@@ -427,7 +505,7 @@ func registerContextTools(registry *Registry, workspaces *workspace.Manager, che
 				value.Summary.PhasePreemption = preview.Preemption
 			}
 		}
-		return JSONResult(value), nil
+		return finish()
 	})
 
 	register(CapabilityDomainRuntime, "agent_status", "Agent Status", "Show workspace permissions, runtime, rewind config, upstream configuration, and tool runtime status.", workspaceOnlySchema(``), `{"type":"object","additionalProperties":true}`, RiskRead, func(_ context.Context, args map[string]any) (Result, error) {
@@ -692,9 +770,35 @@ func workspaceOnlySchema(extra string) string {
 	return `{"type":"object","properties":{"workspace_id":{"type":"string"}` + extra + `},"required":["workspace_id"],"additionalProperties":false}`
 }
 
+func projectContextKnownBlockRevisions(args map[string]any) (map[string]string, error) {
+	value, exists := args["known_block_revisions"]
+	if !exists {
+		return nil, nil
+	}
+	switch value.(type) {
+	case map[string]any, map[string]string:
+	default:
+		return nil, errors.New("known_block_revisions must be an object of block titles to SHA256 revisions")
+	}
+	data, err := json.Marshal(value)
+	if err != nil {
+		return nil, fmt.Errorf("known_block_revisions: %w", err)
+	}
+	var known map[string]string
+	if err := json.Unmarshal(data, &known); err != nil {
+		return nil, fmt.Errorf("known_block_revisions: %w", err)
+	}
+	for title, revision := range known {
+		if strings.TrimSpace(title) == "" || len(revision) != 71 || !strings.HasPrefix(revision, "sha256:") || strings.Trim(revision[7:], "0123456789abcdef") != "" {
+			return nil, fmt.Errorf("invalid known_block_revisions entry for %q: expected sha256: followed by 64 lowercase hex digits", title)
+		}
+	}
+	return known, nil
+}
+
 func projectContextSchemaFields() string {
 	defaults := projectcontext.DefaultOptions()
-	return fmt.Sprintf(`"path":{"type":"string"},"memory_query":{"type":"string"},"plan_name":{"type":"string","minLength":1,"maxLength":64,"pattern":"^[a-z0-9][a-z0-9-]{0,63}$"},"plan_task_id":{"type":"string","minLength":1,"maxLength":40,"description":"Request bounded semantic Markdown details for exactly this V2 task; requires plan_name."},"plan_view":{"type":"string","enum":["active","done","archive"],"default":"active"},"plan_execution":{"type":"boolean","default":false},"continue_next_phase":{"type":"boolean","default":false,"description":"Requires plan_execution=true and an existing closed V2 until_timeout binding; explicitly request next-phase scheduler readmission instead of retaining the closed phase."},"max_memory_entries":{"type":"integer","minimum":%d,"maximum":%d,"default":%d},"max_memory_bytes":{"type":"integer","minimum":%d,"maximum":%d,"default":%d},"max_instruction_bytes":{"type":"integer","minimum":%d,"maximum":%d,"default":%d},"max_section_bytes":{"type":"integer","minimum":%d,"maximum":%d,"default":%d},"max_lines_per_section":{"type":"integer","minimum":%d,"maximum":%d,"default":%d},"include_git":{"type":"boolean","default":%t},"include_memory":{"type":"boolean","default":%t},"include_skills":{"type":"boolean","default":%t},`,
+	return fmt.Sprintf(`"strict_rules":{"type":"boolean","default":false,"description":"Enable rules acknowledgement enforcement for this trusted session and workspace; cannot be disabled within the session."},"response_mode":{"type":"string","enum":["full","manifest","delta","lazy_rules"],"description":"Omitted mode selects strict text-compatible lazy_rules for negotiated load_rules/ack_rules clients, otherwise full; explicit full preserves legacy JSON, manifest/delta use block revisions, and explicit lazy_rules omits rule bodies in compact structured output."},"known_block_revisions":{"type":"object","additionalProperties":{"type":"string","pattern":"^sha256:[0-9a-f]{64}$"},"description":"Block title to SHA256 revision cache hints, only for response_mode=delta; never authorizes rules acknowledgement."},"path":{"type":"string"},"memory_query":{"type":"string"},"plan_name":{"type":"string","minLength":1,"maxLength":64,"pattern":"^[a-z0-9][a-z0-9-]{0,63}$"},"plan_task_id":{"type":"string","minLength":1,"maxLength":40,"description":"Request bounded semantic Markdown details for exactly this V2 task; requires plan_name."},"plan_view":{"type":"string","enum":["active","done","archive"],"default":"active"},"plan_execution":{"type":"boolean","default":false},"continue_next_phase":{"type":"boolean","default":false,"description":"Requires plan_execution=true and an existing closed V2 until_timeout binding; explicitly request next-phase scheduler readmission instead of retaining the closed phase."},"max_memory_entries":{"type":"integer","minimum":%d,"maximum":%d,"default":%d},"max_memory_bytes":{"type":"integer","minimum":%d,"maximum":%d,"default":%d},"max_instruction_bytes":{"type":"integer","minimum":%d,"maximum":%d,"default":%d},"max_section_bytes":{"type":"integer","minimum":%d,"maximum":%d,"default":%d},"max_lines_per_section":{"type":"integer","minimum":%d,"maximum":%d,"default":%d},"include_git":{"type":"boolean","default":%t},"include_memory":{"type":"boolean","default":%t},"include_skills":{"type":"boolean","default":%t},`,
 		projectcontext.MinMemoryEntries, projectcontext.MaxMemoryEntries, defaults.MaxMemoryEntries,
 		projectcontext.MinMemoryBytes, projectcontext.MaxMemoryBytes, defaults.MaxMemoryBytes,
 		projectcontext.MinInstructionBytes, projectcontext.MaxInstructionBytes, defaults.MaxInstructionBytes,

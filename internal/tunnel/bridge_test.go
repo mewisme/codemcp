@@ -45,6 +45,66 @@ type bridgeToolCallResult struct {
 	err    error
 }
 
+func bridgeModernOpenAIToolCall(t *testing.T, bridge *sdkBridge, session, name string, args map[string]any) *sdkmcp.CallToolResult {
+	t.Helper()
+	arguments, err := json.Marshal(args)
+	if err != nil {
+		t.Fatal(err)
+	}
+	request := &sdkmcp.CallToolRequest{Params: &sdkmcp.CallToolParamsRaw{
+		Name:      name,
+		Arguments: arguments,
+		Meta: sdkmcp.Meta{
+			sdkmcp.MetaKeyProtocolVersion: localmcp.SupportedProtocolVersion,
+			"openai/session":              session,
+		},
+	}}
+	result, err := bridge.toolHandler(name)(context.Background(), request)
+	if err != nil {
+		t.Fatalf("%s for %s: %v", name, session, err)
+	}
+	if result == nil {
+		t.Fatalf("%s for %s returned no result", name, session)
+	}
+	return result
+}
+
+func bridgeBootstrapModernOpenAIRules(t *testing.T, bridge *sdkBridge, session, workspaceID string) {
+	t.Helper()
+	loaded := bridgeModernOpenAIToolCall(t, bridge, session, "load_rules", map[string]any{"workspace_id": workspaceID})
+	if loaded.IsError {
+		t.Fatalf("load_rules for %s: %#v", session, loaded)
+	}
+	var snapshot struct {
+		WorkspaceID string `json:"workspace_id"`
+		Revision    string `json:"revision"`
+		Complete    bool   `json:"complete"`
+	}
+	data, err := json.Marshal(loaded.StructuredContent)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := json.Unmarshal(data, &snapshot); err != nil || snapshot.WorkspaceID != workspaceID || snapshot.Revision == "" || !snapshot.Complete {
+		t.Fatalf("incomplete load_rules for %s: %s (%v)", session, data, err)
+	}
+	acked := bridgeModernOpenAIToolCall(t, bridge, session, "ack_rules", map[string]any{"workspace_id": workspaceID, "revision": snapshot.Revision})
+	if acked.IsError {
+		t.Fatalf("ack_rules for %s: %#v", session, acked)
+	}
+	var receipt struct {
+		WorkspaceID  string `json:"workspace_id"`
+		Revision     string `json:"revision"`
+		Acknowledged bool   `json:"acknowledged"`
+	}
+	data, err = json.Marshal(acked.StructuredContent)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := json.Unmarshal(data, &receipt); err != nil || receipt.WorkspaceID != workspaceID || receipt.Revision != snapshot.Revision || !receipt.Acknowledged {
+		t.Fatalf("invalid ack_rules for %s: %s (%v)", session, data, err)
+	}
+}
+
 func (bridgeManagedAgentBackend) ID() managedagent.BackendID { return "bridge-agent-test" }
 func (bridgeManagedAgentBackend) Ready(context.Context) (managedagent.Readiness, error) {
 	return managedagent.Readiness{Available: true, Capacity: managedagent.Capacity{MaxParallel: 5}}, nil
@@ -773,26 +833,17 @@ func TestSDKBridgeModernOpenAISessionIsolatesFanoutControllerState(t *testing.T)
 	}
 	call := func(session, prompt string) {
 		t.Helper()
-		arguments, marshalErr := json.Marshal(map[string]any{"workspace_id": item.ID, "prompt": prompt})
-		if marshalErr != nil {
-			t.Fatal(marshalErr)
-		}
-		request := &sdkmcp.CallToolRequest{Params: &sdkmcp.CallToolParamsRaw{
-			Name:      "fanout_turn",
-			Arguments: arguments,
-			Meta: sdkmcp.Meta{
-				sdkmcp.MetaKeyProtocolVersion: localmcp.SupportedProtocolVersion,
-				"openai/session":              session,
-			},
-		}}
-		result, callErr := bridge.toolHandler("fanout_turn")(context.Background(), request)
-		if callErr != nil {
-			t.Fatal(callErr)
-		}
-		if result == nil || result.IsError {
+		result := bridgeModernOpenAIToolCall(t, bridge, session, "fanout_turn", map[string]any{"workspace_id": item.ID, "prompt": prompt})
+		if result.IsError {
 			t.Fatalf("fanout result for %s = %#v", session, result)
 		}
 	}
+	bridgeBootstrapModernOpenAIRules(t, bridge, "chat-session-a", item.ID)
+	unacknowledged := bridgeModernOpenAIToolCall(t, bridge, "chat-session-b", "fanout_turn", map[string]any{"workspace_id": item.ID, "prompt": "continue", "action": "turn"})
+	if !unacknowledged.IsError {
+		t.Fatalf("session B inherited session A rules acknowledgement: %#v", unacknowledged)
+	}
+	bridgeBootstrapModernOpenAIRules(t, bridge, "chat-session-b", item.ID)
 	call("chat-session-a", "/fanout aggressive")
 	call("chat-session-b", "continue")
 
@@ -845,28 +896,14 @@ func TestSDKBridgeModernOpenAISessionCanSpawnManagedAgent(t *testing.T) {
 	}
 	call := func(session, name string, args map[string]any) *sdkmcp.CallToolResult {
 		t.Helper()
-		arguments, marshalErr := json.Marshal(args)
-		if marshalErr != nil {
-			t.Fatal(marshalErr)
-		}
-		request := &sdkmcp.CallToolRequest{Params: &sdkmcp.CallToolParamsRaw{
-			Name:      name,
-			Arguments: arguments,
-			Meta: sdkmcp.Meta{
-				sdkmcp.MetaKeyProtocolVersion: localmcp.SupportedProtocolVersion,
-				"openai/session":              session,
-			},
-		}}
-		result, callErr := bridge.toolHandler(name)(context.Background(), request)
-		if callErr != nil {
-			t.Fatal(callErr)
-		}
-		if result == nil || result.IsError {
+		result := bridgeModernOpenAIToolCall(t, bridge, session, name, args)
+		if result.IsError {
 			t.Fatalf("%s result for %s = %#v", name, session, result)
 		}
 		return result
 	}
 
+	bridgeBootstrapModernOpenAIRules(t, bridge, "chat-session-a", item.ID)
 	spawn := call("chat-session-a", tools.AgentSpawnToolName, map[string]any{
 		"workspace_id": item.ID,
 		"prompt":       "inspect one independent subsystem",

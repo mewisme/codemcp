@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"sync"
 
 	sdkmcp "github.com/modelcontextprotocol/go-sdk/mcp"
 
@@ -32,11 +33,15 @@ type SDKServer struct {
 	resourceListSub       *ResourceListChangeSubscription
 	resourceEventsCancel  context.CancelFunc
 	resourceEventsDone    chan struct{}
+	planSessions          sync.Map
 }
 
 func (s *SDKServer) Close() {
 	if s != nil {
 		s.stopResourceEventBridge()
+		if s.SessionID != "" && s.Tools != nil {
+			s.Tools.EndRulesSession("mcp:" + s.SessionID)
+		}
 	}
 	if s != nil && s.Tasks != nil {
 		s.Tasks.Close()
@@ -179,6 +184,9 @@ func (s *SDKServer) addTool(schema tools.Schema) error {
 		ctx = tools.WithCallSource(ctx, s.Source)
 		ctx = tools.WithInputRound(ctx, requestContext.RequestState, requestContext.InputResponses)
 		result, err := s.Tools.Call(ctx, schema.Name, args)
+		if request != nil {
+			s.watchRulesSession(ctx, request.Session)
+		}
 		if errors.Is(err, tools.ErrToolNotFound) {
 			return nil, err
 		}
@@ -189,6 +197,25 @@ func (s *SDKServer) addTool(schema tools.Schema) error {
 	})
 	return nil
 }
+
+func (s *SDKServer) watchRulesSession(ctx context.Context, session *sdkmcp.ServerSession) {
+	if session == nil || s.Tools == nil || s.Tools.RulesBootstrap == nil || tools.MCPSessionID(ctx) == "" {
+		return
+	}
+	identity := tools.RuntimeStateIdentity(ctx)
+	if identity != "mcp:"+tools.MCPSessionID(ctx) {
+		return
+	}
+	if _, loaded := s.planSessions.LoadOrStore(session, struct{}{}); loaded {
+		return
+	}
+	go func() {
+		_ = session.Wait()
+		s.Tools.EndRulesSession(identity)
+		s.planSessions.Delete(session)
+	}()
+}
+
 
 func sdkCallToolResult(result tools.Result) (*sdkmcp.CallToolResult, error) {
 	data, err := json.Marshal(result)

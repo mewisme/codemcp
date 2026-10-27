@@ -62,6 +62,21 @@ func TestFormatInstructionsStableOrderingAndByteCount(t *testing.T) {
 	}
 }
 
+func TestLazyRulesReminderIsOptIn(t *testing.T) {
+	value := InstructionContext{Rules: []rules.Rule{{Path: ".cm/rules/required.md", Content: "specific original rule"}}}
+	full, _ := FormatInstructions(value)
+	if strings.Contains(full, LazyRulesReminder) || !strings.Contains(full, "specific original rule") {
+		t.Fatal("default formatting changed to lazy rule loading")
+	}
+	ApplyFormattedInstructions(&value)
+	if err := ApplyResponseMode(&value, ResponseLazyRules, nil); err != nil {
+		t.Fatal(err)
+	}
+	if strings.Contains(value.InstructionsText, "specific original rule") || !strings.Contains(value.InstructionsText, "load_rules") || !strings.Contains(value.InstructionsText, "ack_rules") {
+		t.Fatal("lazy formatting did not redact rule text or expose mandatory retrieval sequence")
+	}
+}
+
 func TestFormatInstructionsDoesNotRenderImportMetadataTwice(t *testing.T) {
 	marker := "<!-- @import /workspace/import.md -->\nimported body"
 	value := InstructionContext{ProjectMemory: ProjectMemoryBundle{
@@ -174,10 +189,15 @@ func TestFormatInstructionsOmitsSkippedGit(t *testing.T) {
 
 func TestApplyFormattedInstructionsLimitUTF8(t *testing.T) {
 	value := InstructionContext{ProjectMemory: ProjectMemoryBundle{Sections: []Section{{Path: "/workspace/AGENTS.md", Kind: SectionProject, Content: strings.Repeat("🙂", 2000)}}}}
-	if err := ApplyFormattedInstructionsLimit(&value, 7000); err != nil {
+	required := canonicalInstructionBlockSubset(instructionBlocks(value), map[string]bool{
+		"Agent workflow": true, "Tool profile": true, "Environment": true, "Quick pointers": true,
+	})
+	_, minimum := renderInstructionBlocks(required)
+	limit := minimum + 100
+	if err := ApplyFormattedInstructionsLimit(&value, limit); err != nil {
 		t.Fatal(err)
 	}
-	if !value.InstructionTruncated || value.InstructionBytes > 7000 || value.InstructionBytes != len([]byte(value.InstructionsText)) || !utf8.ValidString(value.InstructionsText) {
+	if !value.InstructionTruncated || value.InstructionBytes > limit || value.InstructionBytes != len([]byte(value.InstructionsText)) || !utf8.ValidString(value.InstructionsText) {
 		t.Fatalf("value = %#v", value)
 	}
 	if strings.Contains(value.InstructionsText, "🙂") {
@@ -185,6 +205,23 @@ func TestApplyFormattedInstructionsLimitUTF8(t *testing.T) {
 	}
 	if err := ApplyFormattedInstructionsLimit(nil, 257); err != nil {
 		t.Fatal(err)
+	}
+}
+
+func TestInstructionBudgetDoesNotSilentlyOmitRulesWhenWarningCannotFit(t *testing.T) {
+	value := InstructionContext{
+		AgentWorkflow: "workflow",
+		Rules:         []rules.Rule{{Path: ".cm/rules/large.md", Content: strings.Repeat("required rule text\n", 500)}},
+	}
+	required := canonicalInstructionBlockSubset(instructionBlocks(value), map[string]bool{
+		"Agent workflow": true, "Tool profile": true, "Environment": true, "Quick pointers": true,
+	})
+	_, minimum := renderInstructionBlocks(required)
+	if err := ApplyFormattedInstructionsLimit(&value, minimum); err == nil || !strings.Contains(err.Error(), "omission warning") {
+		t.Fatalf("expected explicit failure when omitted rules cannot be signaled, got %v", err)
+	}
+	if value.InstructionsText != "" || value.InstructionBudget != nil {
+		t.Fatal("failed budget calculation partially updated instructions")
 	}
 }
 

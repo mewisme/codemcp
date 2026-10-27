@@ -24,6 +24,10 @@ const QuickPointers = `- Use load_path_rules(path) before editing files covered 
 - At the start of every MCP session, call project_context with memory enabled before substantial workspace work; repeat it before first work in each additional workspace.
 - When the user explicitly asks to remember/save/persist an eligible workspace note, identify a scope and an optional child key. Omit key for a scope-level note and never repeat the scope as its child key. Call memory_get for the target scope/key, reconcile current and new information, then call remember with the complete canonical replacement. New explicit user preferences supersede conflicting older memory; never concatenate contradictions. Use rewind for checkpoint inspection or recovery.`
 
+const omittedRulesPointer = "\n- WARNING: Always-on rules were omitted from this instruction text by the byte budget. Read instruction_context.rules in full mode, reconstruct the manifest in optimized modes, or call load_path_rules for the target file; omitted rules are not waived."
+
+const LazyRulesReminder = "Required: call load_rules to fetch the complete required rule bodies, then ack_rules with their revisions before workspace actions. Rule metadata alone does not satisfy these rules."
+
 func FormatInstructions(value InstructionContext) (string, int) {
 	return renderInstructionBlocks(instructionBlocks(value))
 }
@@ -71,6 +75,27 @@ func instructionBlocks(value InstructionContext) []instructionBlock {
 	}
 	blocks = append(blocks, instructionBlock{title: "Quick pointers", content: QuickPointers, required: true})
 	return blocks
+}
+
+func instructionBlocksForBudget(value InstructionContext) []instructionBlock {
+	blocks := instructionBlocks(value)
+	for _, entry := range value.InstructionBudget {
+		if entry.Title == "Always-on rules" && !entry.Included {
+			return withOmittedRulesPointer(blocks)
+		}
+	}
+	return blocks
+}
+
+func withOmittedRulesPointer(blocks []instructionBlock) []instructionBlock {
+	result := append([]instructionBlock(nil), blocks...)
+	for index := range result {
+		if result[index].title == "Quick pointers" {
+			result[index].content += omittedRulesPointer
+			break
+		}
+	}
+	return result
 }
 
 func renderInstructionBlocks(blocks []instructionBlock) (string, int) {
@@ -128,34 +153,15 @@ func ApplyFormattedInstructionsLimitWithPriority(value *InstructionContext, maxB
 		value.AgentWorkflow = AgentWorkflow()
 	}
 	blocks := instructionBlocks(*value)
-	required := make([]instructionBlock, 0, len(blocks))
-	for _, block := range blocks {
-		if block.required {
-			required = append(required, block)
-		}
+	selectedTitles, err := selectInstructionBlocks(blocks, maxBytes, optionalPriority)
+	if err != nil {
+		return err
 	}
-	_, minimumBytes := renderInstructionBlocks(required)
-	if minimumBytes > maxBytes {
-		return fmt.Errorf("max instruction bytes %d cannot hold required project context minimum %d", maxBytes, minimumBytes)
-	}
-	selectedTitles := map[string]bool{}
-	for _, block := range required {
-		selectedTitles[block.title] = true
-	}
-	selectionBlocks := optionalSelectionOrder(blocks, optionalPriority)
-	for _, block := range selectionBlocks {
-		if block.required {
-			continue
-		}
-		candidateTitles := make(map[string]bool, len(selectedTitles)+1)
-		for title := range selectedTitles {
-			candidateTitles[title] = true
-		}
-		candidateTitles[block.title] = true
-		candidate := canonicalInstructionBlockSubset(blocks, candidateTitles)
-		_, size := renderInstructionBlocks(candidate)
-		if size <= maxBytes {
-			selectedTitles[block.title] = true
+	if !selectedTitles["Always-on rules"] && hasInstructionBlock(blocks, "Always-on rules") {
+		blocks = withOmittedRulesPointer(blocks)
+		selectedTitles, err = selectInstructionBlocks(blocks, maxBytes, optionalPriority)
+		if err != nil {
+			return fmt.Errorf("always-on rules omitted but the instruction budget cannot fit the required omission warning: %w", err)
 		}
 	}
 	selected := canonicalInstructionBlockSubset(blocks, selectedTitles)
@@ -179,6 +185,49 @@ func ApplyFormattedInstructionsLimitWithPriority(value *InstructionContext, maxB
 		})
 	}
 	return nil
+}
+
+func hasInstructionBlock(blocks []instructionBlock, title string) bool {
+	for _, block := range blocks {
+		if block.title == title {
+			return true
+		}
+	}
+	return false
+}
+
+func selectInstructionBlocks(blocks []instructionBlock, maxBytes int, optionalPriority []string) (map[string]bool, error) {
+	required := make([]instructionBlock, 0, len(blocks))
+	for _, block := range blocks {
+		if block.required {
+			required = append(required, block)
+		}
+	}
+	_, minimumBytes := renderInstructionBlocks(required)
+	if minimumBytes > maxBytes {
+		return nil, fmt.Errorf("max instruction bytes %d cannot hold required project context minimum %d", maxBytes, minimumBytes)
+	}
+	selectedTitles := map[string]bool{}
+	for _, block := range required {
+		selectedTitles[block.title] = true
+	}
+	selectionBlocks := optionalSelectionOrder(blocks, optionalPriority)
+	for _, block := range selectionBlocks {
+		if block.required {
+			continue
+		}
+		candidateTitles := make(map[string]bool, len(selectedTitles)+1)
+		for title := range selectedTitles {
+			candidateTitles[title] = true
+		}
+		candidateTitles[block.title] = true
+		candidate := canonicalInstructionBlockSubset(blocks, candidateTitles)
+		_, size := renderInstructionBlocks(candidate)
+		if size <= maxBytes {
+			selectedTitles[block.title] = true
+		}
+	}
+	return selectedTitles, nil
 }
 
 func optionalSelectionOrder(blocks []instructionBlock, priority []string) []instructionBlock {

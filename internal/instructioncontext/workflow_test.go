@@ -534,6 +534,120 @@ func TestPlanInstructionsSeparateV2YAMLTreeFromLegacyChecklistAndRequireReadmiss
 	}
 }
 
+func TestPlanRecoveryGuidanceRequiresVerifiedOwnershipAndApproval(t *testing.T) {
+	workflow := AgentWorkflow()
+	server := StaticServerInstructions()
+	for _, expected := range []string{
+		"plan_execution_conflict", "plan_execution_recovery_required",
+		"project_context(plan_execution=false)", "preview_plan_queue",
+		"live owner", "safe agent_complete", "never steal lease",
+		"old runtime stopped", "local operator approval", "recover_plan_execution_lease",
+		"fresh trusted project_context(plan_execution=true)",
+		"recheck queue admission", "resume canonical task", "Never edit lease files or spoof identities",
+	} {
+		if !strings.Contains(workflow, expected) {
+			t.Fatalf("project workflow missing recovery guidance %q", expected)
+		}
+	}
+	for _, expected := range []string{
+		"Plan lease conflict", "preview_plan_queue", "project_context(plan_execution=false)",
+		"Never steal a live lease", "recover_plan_execution_lease", "operator approval",
+		"former runtime stopped",
+	} {
+		if !strings.Contains(server, expected) {
+			t.Fatalf("server instructions missing recovery guidance %q", expected)
+		}
+	}
+	count := 0
+	for _, directive := range CanonicalServerInstructionModel().Workflow {
+		if directive.ID == "plan-recovery" {
+			count++
+			if directive.Text != serverPlanRecovery {
+				t.Fatalf("plan recovery directive drifted: %q", directive.Text)
+			}
+		}
+	}
+	if count != 1 || strings.Count(server, serverPlanRecovery) != 1 || strings.Count(workflow, guidancePlanRecovery) != 1 {
+		t.Fatalf("plan recovery guidance not rendered exactly once: directive=%d server=%d project=%d", count, strings.Count(server, serverPlanRecovery), strings.Count(workflow, guidancePlanRecovery))
+	}
+}
+
+func TestSharedToolLifecycleGuidanceIsConsistentAndBounded(t *testing.T) {
+	workflow := AgentWorkflow()
+	server := StaticServerInstructions()
+	model := CanonicalServerInstructionModel()
+	for _, tc := range []struct {
+		id       string
+		guidance string
+		terms    []string
+	}{
+		{"plan-boundary", guidancePlanBoundary, []string{"Plan Mode", "never implement", "plan_execution=true", "plan_tree", "phase_by_phase", "until_timeout", "continue_next_phase=true", "CAS"}},
+		{"managed-child", guidanceManagedChild, []string{"agent_claim", "stop if claim fails", "project_context(include_memory=true)", "agent_reasoning", "agent_checkpoint", "agent_complete", "result_markdown", "final CodeMCP tool call"}},
+		{"git", guidanceGit, []string{"git_status", "git_diff", "git_add(all=false, files=[...])", "git_commit(stage_all=false)", "staged diff", "repository hooks", "Never commit or push without authorization"}},
+		{"approval", guidanceApproval, []string{"approval_required", "unchanged business arguments", "_approval", "challenge_id", "Desktop", "cm request", "do not retry denial", "at most 3 attempts", "Never bypass approval"}},
+		{"upstream", guidanceUpstream, []string{"upstream_servers", "upstream_tools", "upstream_call", "not workspace-enforced", "server trust", "tool schema", "Do not forward secrets", "Tool availability varies by profile"}},
+	} {
+		if strings.Count(workflow, tc.guidance) != 1 || strings.Count(server, tc.guidance) != 1 {
+			t.Fatalf("%s guidance missing or duplicated", tc.id)
+		}
+		count := 0
+		for _, directive := range model.Workflow {
+			if directive.ID == tc.id {
+				count++
+				if directive.Text != tc.guidance {
+					t.Fatalf("%s server directive drifted", tc.id)
+				}
+			}
+		}
+		if count != 1 {
+			t.Fatalf("%s directive count = %d", tc.id, count)
+		}
+		for _, term := range tc.terms {
+			if !strings.Contains(workflow, term) || !strings.Contains(server, term) {
+				t.Errorf("%s guidance missing %q", tc.id, term)
+			}
+		}
+	}
+	if len(workflow) > 9000 {
+		t.Fatalf("shared agent workflow exceeded compact instruction budget: %d bytes", len(workflow))
+	}
+}
+
+func TestInstructionBootstrapLoadsAndAcknowledgesRulesSeparatelyFromSkills(t *testing.T) {
+	for _, instructions := range []string{AgentWorkflow(), StaticServerInstructions()} {
+		for _, required := range []string{"load_rules", "ack_rules", "mandatory rules", "before work", "Skills catalog", "not activation", "When a skill is applicable", "skills/list", "skills/get", "list_skills/load_skill", "never preload all"} {
+			if !strings.Contains(instructions, required) {
+				t.Errorf("missing rules/skills bootstrap guidance %q", required)
+			}
+		}
+		if strings.Index(instructions, "load_rules") > strings.Index(instructions, "ack_rules") || strings.Count(instructions, guidanceRules) != 1 || strings.Count(instructions, guidanceSkills) != 1 {
+			t.Error("mandatory rule bootstrap or Skill activation guidance is out of order or duplicated")
+		}
+	}
+	model := CanonicalServerInstructionModel()
+	count := 0
+	for _, directive := range model.Context {
+		if directive.ID == "mandatory-rules" {
+			count++
+			if directive.Text != guidanceRules {
+				t.Fatal("server mandatory-rules directive drifted")
+			}
+		}
+	}
+	if count != 1 {
+		t.Fatalf("mandatory-rules directive count=%d", count)
+	}
+}
+
+func TestDefaultInstructionBudgetsRemainBelowTransportLimits(t *testing.T) {
+	if size := len(DefaultAgentWorkflow); size >= 7000 {
+		t.Fatalf("DefaultAgentWorkflow is %d bytes, must be below 7000", size)
+	}
+	if size := len(StaticServerInstructions()); size >= 8192 {
+		t.Fatalf("StaticServerInstructions is %d bytes, must be below 8192", size)
+	}
+}
+
 func TestSharedGuidanceRendersIntoWorkflowAndServerInstructions(t *testing.T) {
 	workflow := AgentWorkflow()
 	server := StaticServerInstructions()

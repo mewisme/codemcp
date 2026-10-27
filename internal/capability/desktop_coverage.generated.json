@@ -8184,6 +8184,92 @@
       "reason": "Read-only Go-owned approval and grant resources are rendered in first-class bound Desktop reviewer panes; mutation and cross-workspace revocation remain separate gaps."
     },
     {
+      "operation": "rules.acknowledge",
+      "resource_kind": "rules",
+      "canonical_owner": "instruction-authoring",
+      "kind": "mutation",
+      "audience": "agent",
+      "authorization": "agent",
+      "risk": "state",
+      "confirmation": {
+        "mode": "none",
+        "control_approval": false
+      },
+      "effects": {
+        "key": "rules.acknowledge",
+        "read_only": false,
+        "destructive": false,
+        "idempotent": false,
+        "open_world": false
+      },
+      "cli_binding": {},
+      "mcp_tools": [
+        "ack_rules"
+      ],
+      "desktop_contract": {
+        "surface": "desktop",
+        "state": "exempt",
+        "exemption": "protocol-only",
+        "reason": "operation belongs to the agent or protocol projection rather than an operator/reviewer product workflow",
+        "exemption_owner": "capability.product-surface-policy",
+        "guard": "protocol-audience",
+        "safe_alternative": "MCP tool ack_rules"
+      },
+      "state": "exempt",
+      "mode": "internal",
+      "resource_scope": "unverified; canonical Go/native owner must define binding",
+      "availability": "unverified; online/offline/unsupported owner evidence required",
+      "typed_input": "unverified; no typed Desktop action proof",
+      "typed_output": "unverified; no terminal result proof",
+      "preconditions": "unverified; owner authorization and state guards required",
+      "progress": "unverified; owner operation receipt required",
+      "source_evidence": "internal/capability (canonical Go operation and surface registries)",
+      "reason": "Agent-only or protocol-only capability; not a human Desktop management action."
+    },
+    {
+      "operation": "rules.load",
+      "resource_kind": "rules",
+      "canonical_owner": "unresolved-internal-agent-protocol-owner",
+      "kind": "query",
+      "audience": "agent",
+      "authorization": "agent",
+      "risk": "none",
+      "confirmation": {
+        "mode": "none",
+        "control_approval": false
+      },
+      "effects": {
+        "key": "rules.load",
+        "read_only": true,
+        "destructive": false,
+        "idempotent": true,
+        "open_world": false
+      },
+      "cli_binding": {},
+      "mcp_tools": [
+        "load_rules"
+      ],
+      "desktop_contract": {
+        "surface": "desktop",
+        "state": "exempt",
+        "exemption": "protocol-only",
+        "reason": "operation belongs to the agent or protocol projection rather than an operator/reviewer product workflow",
+        "exemption_owner": "capability.product-surface-policy",
+        "guard": "protocol-audience",
+        "safe_alternative": "MCP tool load_rules"
+      },
+      "state": "exempt",
+      "mode": "internal",
+      "resource_scope": "unverified; canonical Go/native owner must define binding",
+      "availability": "unverified; online/offline/unsupported owner evidence required",
+      "typed_input": "unverified; no typed Desktop action proof",
+      "typed_output": "unverified; no terminal result proof",
+      "preconditions": "unverified; owner authorization and state guards required",
+      "progress": "unverified; owner operation receipt required",
+      "source_evidence": "internal/capability (canonical Go operation and surface registries)",
+      "reason": "Agent-only or protocol-only capability; not a human Desktop management action."
+    },
+    {
       "operation": "rules.path.load",
       "resource_kind": "rules",
       "canonical_owner": "unresolved-internal-agent-protocol-owner",
@@ -8780,6 +8866,49 @@
       "reason": "Agent-only or protocol-only capability; not a human Desktop management action."
     },
     {
+      "operation": "skill.catalog",
+      "resource_kind": "skill",
+      "canonical_owner": "application.skills",
+      "kind": "query",
+      "audience": "agent",
+      "authorization": "agent",
+      "risk": "none",
+      "confirmation": {
+        "mode": "none",
+        "control_approval": false
+      },
+      "effects": {
+        "key": "skill.catalog",
+        "read_only": true,
+        "destructive": false,
+        "idempotent": true,
+        "open_world": false
+      },
+      "cli_binding": {},
+      "mcp_tools": [
+        "skill_catalog"
+      ],
+      "desktop_contract": {
+        "surface": "desktop",
+        "state": "exempt",
+        "exemption": "protocol-only",
+        "reason": "operation belongs to the agent or protocol projection rather than an operator/reviewer product workflow",
+        "exemption_owner": "capability.product-surface-policy",
+        "guard": "protocol-audience",
+        "safe_alternative": "MCP tool skill_catalog"
+      },
+      "state": "exempt",
+      "mode": "internal",
+      "resource_scope": "unverified; canonical Go/native owner must define binding",
+      "availability": "unverified; online/offline/unsupported owner evidence required",
+      "typed_input": "unverified; no typed Desktop action proof",
+      "typed_output": "unverified; no terminal result proof",
+      "preconditions": "unverified; owner authorization and state guards required",
+      "progress": "unverified; owner operation receipt required",
+      "source_evidence": "internal/capability (canonical Go operation and surface registries)",
+      "reason": "Agent-only or protocol-only capability; not a human Desktop management action."
+    },
+    {
       "operation": "skill.install",
       "resource_kind": "skill",
       "canonical_owner": "application.skills",
@@ -9041,6 +9170,49 @@
       ],
       "source_evidence": "desktop/src/operator/prompt-manager/skills.tsx; internal/application/skills.go; internal/runtime/desktoptransport/operations.go; internal/workspace",
       "reason": "Real authenticated Go Desktop socket and first-class Prompt Manager verify current-workspace skill inspection, explicit confirmed local removal, and deny foreign/path-shaped or stale requests."
+    },
+    {
+      "operation": "skill.revision.load",
+      "resource_kind": "skill",
+      "canonical_owner": "application.skills",
+      "kind": "query",
+      "audience": "agent",
+      "authorization": "agent",
+      "risk": "none",
+      "confirmation": {
+        "mode": "none",
+        "control_approval": false
+      },
+      "effects": {
+        "key": "skill.revision.load",
+        "read_only": true,
+        "destructive": false,
+        "idempotent": true,
+        "open_world": false
+      },
+      "cli_binding": {},
+      "mcp_tools": [
+        "load_skill_revision"
+      ],
+      "desktop_contract": {
+        "surface": "desktop",
+        "state": "exempt",
+        "exemption": "protocol-only",
+        "reason": "operation belongs to the agent or protocol projection rather than an operator/reviewer product workflow",
+        "exemption_owner": "capability.product-surface-policy",
+        "guard": "protocol-audience",
+        "safe_alternative": "MCP tool load_skill_revision"
+      },
+      "state": "exempt",
+      "mode": "internal",
+      "resource_scope": "unverified; canonical Go/native owner must define binding",
+      "availability": "unverified; online/offline/unsupported owner evidence required",
+      "typed_input": "unverified; no typed Desktop action proof",
+      "typed_output": "unverified; no terminal result proof",
+      "preconditions": "unverified; owner authorization and state guards required",
+      "progress": "unverified; owner operation receipt required",
+      "source_evidence": "internal/capability (canonical Go operation and surface registries)",
+      "reason": "Agent-only or protocol-only capability; not a human Desktop management action."
     },
     {
       "operation": "skill.update",

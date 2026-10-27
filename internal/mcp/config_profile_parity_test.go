@@ -118,18 +118,29 @@ func TestConfigSetHostConfirmationCannotBypassCodeMCPApprovalAcrossProfiles(t *t
 			provider := &profileConfigSetProvider{}
 			toolRuntime.SetConfigSetApprovalProvider(provider)
 			toolRuntime.SetConfigSetApplyProvider(provider)
-			ctx := tools.WithCallSource(context.Background(), "http")
+			ctx := tools.WithMCPSessionID(tools.WithCallSource(context.Background(), "http"), "profile-host-"+name)
 			ctx = tools.WithApprovalCorrelation(ctx, "profile-caller", "profile-request")
 			ctx = tools.WithInputRound(ctx, "host-confirmed", map[string]any{
 				"confirm": map[string]any{"accepted": true},
 			})
-			result, err := NewRuntimeWithProfile(toolRuntime, profile).Handle(ctx, "tools/call", map[string]any{
+			server := NewRuntimeWithProfile(toolRuntime, profile)
+			call := map[string]any{
 				"name": mcpconfigwire.SetToolName,
 				"arguments": map[string]any{
 					"workspace_id": workspace.ID,
 					"changes":      []any{map[string]any{"key": "http.mcp.port", "value": "41001"}},
 				},
-			})
+			}
+			blocked, err := server.Handle(ctx, "tools/call", call)
+			if err != nil {
+				t.Fatal(err)
+			}
+			blockedResult, ok := blocked.(tools.Result)
+			if !ok || !blockedResult.IsError || !strings.Contains(blockedResult.Content[0].Text, "rules acknowledgement required") || provider.applies.Load() != 0 {
+				t.Fatalf("host confirmation bypassed missing rules acknowledgement: %#v", blocked)
+			}
+			bootstrapProfileRules(t, server, ctx, workspace.ID)
+			result, err := server.Handle(ctx, "tools/call", call)
 			if err != nil {
 				t.Fatal(err)
 			}
@@ -172,8 +183,9 @@ func TestConfigSetApprovedExecutionIsCanonicalAcrossProfiles(t *testing.T) {
 				},
 			}
 			server := NewRuntimeWithProfile(toolRuntime, profile)
-			initialCtx := tools.WithCallSource(context.Background(), "http")
+			initialCtx := tools.WithMCPSessionID(tools.WithCallSource(context.Background(), "http"), "profile-approved-"+name)
 			initialCtx = tools.WithApprovalCorrelation(initialCtx, "profile-approved-caller", "profile-approved-initial")
+			bootstrapProfileRules(t, server, initialCtx, workspace.ID)
 			first, err := server.Handle(initialCtx, "tools/call", map[string]any{"name": mcpconfigwire.SetToolName, "arguments": args})
 			if err != nil {
 				t.Fatal(err)
@@ -201,7 +213,17 @@ func TestConfigSetApprovedExecutionIsCanonicalAcrossProfiles(t *testing.T) {
 			if _, err := toolRuntime.Approvals.Approve(request.ID, "reviewer", ""); err != nil {
 				t.Fatal(err)
 			}
-			retryCtx := tools.WithCallSource(context.Background(), "http")
+			unacknowledged := tools.WithMCPSessionID(tools.WithCallSource(context.Background(), "http"), "profile-unacknowledged-"+name)
+			unacknowledged = tools.WithApprovalCorrelation(unacknowledged, "profile-approved-caller", "profile-approved-unacknowledged")
+			denied, err := server.Handle(unacknowledged, "tools/call", map[string]any{"name": mcpconfigwire.SetToolName, "arguments": args})
+			if err != nil {
+				t.Fatal(err)
+			}
+			deniedResult, ok := denied.(tools.Result)
+			if !ok || !deniedResult.IsError || !strings.Contains(deniedResult.Content[0].Text, "rules acknowledgement required") || provider.applies.Load() != 0 {
+				t.Fatalf("approval bypassed separate session rules guard: %#v", denied)
+			}
+			retryCtx := tools.WithMCPSessionID(tools.WithCallSource(context.Background(), "http"), "profile-approved-"+name)
 			retryCtx = tools.WithApprovalCorrelation(retryCtx, "profile-approved-caller", "profile-approved-retry")
 			retry, err := server.Handle(retryCtx, "tools/call", map[string]any{"name": mcpconfigwire.SetToolName, "arguments": args})
 			if err != nil {

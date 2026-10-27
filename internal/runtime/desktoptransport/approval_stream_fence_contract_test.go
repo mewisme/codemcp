@@ -63,14 +63,14 @@ func TestDesktopApprovalStreamAuthenticatedWorkspaceCursorAndExpiryFence(t *test
 	if credential == "" {
 		t.Fatal("stream session was not authenticated")
 	}
+	channel := attachChannel(t, endpoint, binding, credential, desktopprotocol.ChannelStream)
+	defer channel.Close()
+	if socket, ok := channel.(net.Conn); ok {
+		_ = socket.SetDeadline(time.Now().Add(3 * time.Second))
+	}
 
 	subscribe := func(cursor uint64) (desktopprotocol.MessageKind, EventBatchPayload, GapPayload) {
 		t.Helper()
-		channel := attachChannel(t, endpoint, binding, credential, desktopprotocol.ChannelStream)
-		defer channel.Close()
-		if socket, ok := channel.(net.Conn); ok {
-			_ = socket.SetDeadline(time.Now().Add(3 * time.Second))
-		}
 		id := desktopprotocol.SubscriptionID(fmt.Sprintf("sub_%016x", cursor+1))
 		if err := writeWireFrame(channel, wireFrame{Envelope: desktopprotocol.Envelope{
 			Version: binding.Version, Kind: desktopprotocol.KindSubscribe, Channel: desktopprotocol.ChannelStream,

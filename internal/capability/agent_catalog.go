@@ -57,6 +57,8 @@ const (
 	NodeREPL                        ID = "node.repl"
 	SkillList                       ID = "skill.list"
 	SkillLoad                       ID = "skill.load"
+	SkillCatalog                    ID = "skill.catalog"
+	SkillRevisionLoad               ID = "skill.revision.load"
 	InstructionRuleCreate           ID = "instruction.rule.create"
 	InstructionSkillCreate          ID = "instruction.skill.create"
 	PlanCreate                      ID = "plan.create"
@@ -79,6 +81,8 @@ const (
 	AgentPromptUpdate               ID = "agent.prompt.update"
 	AgentPromptDelete               ID = "agent.prompt.delete"
 	RulesLoadPath                   ID = "rules.path.load"
+	RulesLoad                       ID = "rules.load"
+	RulesAcknowledge                ID = "rules.acknowledge"
 	MemoryRemember                  ID = "memory.remember"
 	MemoryGet                       ID = "memory.get"
 	MemorySearch                    ID = "memory.search"
@@ -166,6 +170,8 @@ var mcpToolBindings = map[ID][]string{
 	NodeREPL:                        {"node_repl"},
 	SkillList:                       {"list_skills"},
 	SkillLoad:                       {"load_skill"},
+	SkillCatalog:                    {"skill_catalog"},
+	SkillRevisionLoad:               {"load_skill_revision"},
 	InstructionRuleCreate:           {"create_rule"},
 	InstructionSkillCreate:          {"create_skill"},
 	PlanCreate:                      {"create_plan"},
@@ -188,6 +194,8 @@ var mcpToolBindings = map[ID][]string{
 	AgentPromptUpdate:               {"update_prompt"},
 	AgentPromptDelete:               {"delete_prompt"},
 	RulesLoadPath:                   {"load_path_rules"},
+	RulesLoad:                       {"load_rules"},
+	RulesAcknowledge:                {"ack_rules"},
 	MemoryRemember:                  {"remember"},
 	MemoryGet:                       {"memory_get"},
 	MemorySearch:                    {"memory_search"},
@@ -269,6 +277,8 @@ func agentOnlySpecs() []Spec {
 		agentMutationSpec(NodeREPL, RiskSensitive, true),
 		agentQuerySpec(SkillList, false),
 		agentQuerySpec(SkillLoad, false),
+		agentQuerySpec(SkillCatalog, false),
+		agentQuerySpec(SkillRevisionLoad, false),
 		agentMutationSpec(InstructionRuleCreate, RiskState, false),
 		agentMutationSpec(InstructionSkillCreate, RiskState, false),
 		agentMutationSpec(PlanCreate, RiskState, false),
@@ -291,6 +301,8 @@ func agentOnlySpecs() []Spec {
 		agentMutationSpec(AgentPromptUpdate, RiskState, false),
 		agentMutationSpec(AgentPromptDelete, RiskDestructive, false),
 		agentQuerySpec(RulesLoadPath, false),
+		agentQuerySpec(RulesLoad, false),
+		agentMutationSpec(RulesAcknowledge, RiskState, false),
 		agentMutationSpec(MemoryRemember, RiskState, false),
 		agentQuerySpec(MemoryGet, false),
 		agentQuerySpec(MemorySearch, false),
