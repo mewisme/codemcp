@@ -8,6 +8,9 @@ import (
 )
 
 func SignOperationGrants(operation Operation, cfg credentialbroker.Config, req Request, key []byte) ([]SignedWorkerGrant, error) {
+	if req.WorkerSID != "" {
+		return nil, ErrIdentity
+	}
 	if cfg.BrokerUID <= 0 || cfg.ControllerUID <= 0 || cfg.BrokerUID == cfg.ControllerUID ||
 		uint64(cfg.BrokerUID) >= uint64(^uint32(0)) || uint64(cfg.ControllerUID) >= uint64(^uint32(0)) {
 		return nil, ErrGrant
@@ -52,7 +55,7 @@ func MarshalWorkerOperation(operation Operation, req Request, grants ...SignedWo
 		if grant.Version != signedWorkerGrantVersion || !validSignedGrantScope(scope) || scope.Operation != want[i] ||
 			scope.WorkspaceID != req.WorkspaceID || scope.AttemptID != req.AttemptID ||
 			scope.WorkspaceRoot != req.WorkspaceRoot || scope.Root != req.Root ||
-			scope.WorkerUID != req.WorkerUID || scope.WorkerGID != req.WorkerGID ||
+			scope.WorkerUID != req.WorkerUID || scope.WorkerGID != req.WorkerGID || scope.WorkerSID != req.WorkerSID ||
 			len(grant.Nonce) != 32 || len(grant.MAC) != 64 || grant.ExpiresAt <= grant.IssuedAt {
 			return nil, ErrGrant
 		}
@@ -70,6 +73,9 @@ func MarshalWorkerOperation(operation Operation, req Request, grants ...SignedWo
 }
 
 func CallWorkerOperation(ctx context.Context, cfg credentialbroker.Config, operation Operation, req Request, grants ...SignedWorkerGrant) error {
+	if req.WorkerSID != "" {
+		return ErrIdentity
+	}
 	if ctx == nil || ctx.Err() != nil || cfg.BrokerUID <= 0 || cfg.ControllerUID <= 0 ||
 		uint64(cfg.BrokerUID) > uint64(^uint32(0)) || uint64(cfg.ControllerUID) > uint64(^uint32(0)) ||
 		cfg.BrokerUID == cfg.ControllerUID || len(grants) == 0 {

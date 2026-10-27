@@ -128,11 +128,16 @@ func validSignedGrantScope(scope GrantScope) bool {
 	default:
 		return false
 	}
-	if scope.BrokerUID == 0 || scope.BrokerUID == ^uint32(0) ||
-		scope.ControllerUID == 0 || scope.ControllerUID == ^uint32(0) || scope.BrokerUID == scope.ControllerUID ||
-		scope.WorkerUID == 0 || scope.WorkerUID == ^uint32(0) || scope.WorkerGID == 0 || scope.WorkerGID == ^uint32(0) ||
-		scope.WorkerUID == scope.BrokerUID || scope.WorkerUID == scope.ControllerUID ||
-		len(scope.WorkspaceID) == 0 || len(scope.WorkspaceID) > 128 ||
+	if scope.BrokerSID != "" || scope.ControllerSID != "" || scope.HelperSID != "" || scope.WorkerSID != "" {
+		cfg := Config{BrokerSID: scope.BrokerSID, ControllerSID: scope.ControllerSID, HelperSID: scope.HelperSID, BrokerUID: scope.BrokerUID, ControllerUID: scope.ControllerUID}
+		if validateResourcePrincipals(cfg, Request{WorkerSID: scope.WorkerSID, WorkerUID: scope.WorkerUID, WorkerGID: scope.WorkerGID}) != nil {
+			return false
+		}
+	} else if scope.BrokerUID == 0 || scope.BrokerUID == ^uint32(0) || scope.ControllerUID == 0 || scope.ControllerUID == ^uint32(0) || scope.BrokerUID == scope.ControllerUID ||
+		scope.WorkerUID == 0 || scope.WorkerUID == ^uint32(0) || scope.WorkerGID == 0 || scope.WorkerGID == ^uint32(0) || scope.WorkerUID == scope.BrokerUID || scope.WorkerUID == scope.ControllerUID {
+		return false
+	}
+	if len(scope.WorkspaceID) == 0 || len(scope.WorkspaceID) > 128 ||
 		len(scope.AttemptID) == 0 || len(scope.AttemptID) > 128 ||
 		!canonicalPath(scope.Root) || !canonicalPath(scope.WorkspaceRoot) ||
 		pathsOverlap(scope.Root, scope.WorkspaceRoot) {
@@ -163,7 +168,7 @@ func (a *HMACGrantAuthority) AuthorizeWorkerGrant(ctx context.Context, scope Gra
 	a.mu.RLock()
 	defer a.mu.RUnlock()
 	if a.nonces == nil || ctx == nil || ctx.Err() != nil || a.now == nil ||
-		!validSignedGrantScope(scope) || scope.BrokerUID != a.brokerUID || scope.ControllerUID != a.controllerUID {
+		scope.BrokerSID != "" || scope.ControllerSID != "" || scope.HelperSID != "" || scope.WorkerSID != "" || !validSignedGrantScope(scope) || scope.BrokerUID != a.brokerUID || scope.ControllerUID != a.controllerUID {
 		return ErrGrant
 	}
 	proof, err := WorkerGrantForScope(ctx, scope)

@@ -3,7 +3,6 @@
 package worker
 
 import (
-	"bytes"
 	"crypto/rand"
 	"encoding/hex"
 	"encoding/json"
@@ -158,40 +157,7 @@ func readLeaseJournal(dir int, cfg Config) (*leaseJournal, error) {
 	if err != nil || len(data) > maxLeaseBytes || checkLeaseFile(dir, fd, leaseJournalFile, cfg) != nil {
 		return nil, ErrLease
 	}
-	if err := rejectDuplicateHelperKeys(json.NewDecoder(bytes.NewReader(data)), 0); err != nil {
-		return nil, ErrLease
-	}
-	var journal leaseJournal
-	dec := json.NewDecoder(bytes.NewReader(data))
-	dec.DisallowUnknownFields()
-	if err := dec.Decode(&journal); err != nil {
-		return nil, ErrLease
-	}
-	var extra any
-	if err := dec.Decode(&extra); !errors.Is(err, io.EOF) ||
-		journal.Version != 1 || journal.ConfigID != leaseConfigID(cfg) || journal.Records == nil {
-		return nil, ErrLease
-	}
-	for root, record := range journal.Records {
-		if record.SupervisorID != "" && !lowerHex(record.SupervisorID, 64) {
-			return nil, ErrLease
-		}
-		if root != record.Lease.Request.Root || validateRequest(cfg, record.Lease.Request) != nil ||
-			record.Lease.File.Device == 0 || record.Lease.File.Inode == 0 ||
-			(record.State != "pending" && record.State != "ready" && record.State != "releasing" && record.State != "released") {
-			return nil, ErrLease
-		}
-		if record.State == "releasing" && (record.ReleaseParent.Device == 0 || record.ReleaseParent.Inode == 0) {
-			return nil, ErrLease
-		}
-		if (record.ReleaseParent.Device == 0) != (record.ReleaseParent.Inode == 0) {
-			return nil, ErrLease
-		}
-		if (record.State == "pending" || record.State == "ready") && record.ReleaseParent != (FileIdentity{}) {
-			return nil, ErrLease
-		}
-	}
-	return &journal, nil
+	return decodeLeaseJournal(data, cfg)
 }
 
 func writeLeaseJournal(dir int, journal *leaseJournal) (err error) {

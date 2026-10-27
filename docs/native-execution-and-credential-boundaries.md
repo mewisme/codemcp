@@ -870,6 +870,35 @@ dispatches only `scope.inspect`; provision/verify/release and native process
 execution still lack Windows worker authority. Linux `workerhelper --policy`
 inspection/service modes and unprivileged `--diagnose` remain available.
 
+The shared Go worker model also represents Windows principals directly through
+`BrokerSID`, `ControllerSID`, `HelperSID` and per-request `WorkerSID` fields.
+Those requests require zero Unix UID/GID values; mixed domains, shared SIDs,
+built-in system identities and noncanonical SID aliases are rejected. Windows
+directory evidence records the helper owner SID and a verified ACL, rather
+than fabricating a Unix mode. Unused SID and creation fields are omitted from
+Unix serialization, preserving existing Unix configuration hashes and grants.
+
+Windows root inspection walks fixed local NTFS paths with directory-relative
+opens, retained handles and reparse-point rejection. It pins volume, file index
+and creation identity. Staging roots must have the declared helper/controller/
+broker ACL; prepared roots require helper ownership, worker data rights and
+broker metadata rights. Alternate streams, UNC/device namespaces, reserved
+device names and trailing path aliases are rejected. Physical root identities
+and case aliases cannot acquire separate leases.
+
+Windows lease directories must be separately provisioned, broker-owned and
+protected. Their ACL grants full rights to the broker and only read/execute
+rights to the helper; the helper cannot rewrite broker lease authority. Parent
+ownership and ACL checks reject controller/helper mutation of private lease
+storage. Cross-process file locks serialize writers. A durable initialization
+byte prevents missing initialized JSON from being regenerated; fresh readers
+validate the canonical worker policy and retained release tombstones. Writers
+flush data and use write-through replacement while directory handles pin the
+path. NTFS replacement timestamp tunneling does not substitute another file
+identity. These adapters remain unactivated: worker token/access authority,
+authenticated service composition and native NTFS/SCM/fault certification are
+still required. The native Windows unit handoff includes the worker package.
+
 To independently re-evaluate a saved `credentialbroker --preview-provisioning`
 JSON document, use the separate `go run ./cmd/brokerprovision` tool with
 `--review-file=<saved.json> --review-sha256=<externally-reviewed-os_review_sha256>

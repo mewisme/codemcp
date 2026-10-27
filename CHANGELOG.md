@@ -9,6 +9,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Security
 
+- The shared worker service now represents Windows broker, controller, helper and worker SIDs directly, rejecting mixed numeric/SID identities. Windows resource inspection pins local NTFS handles, ACLs and file creation identity, while broker-owned lease journals serialize writers and use write-through replacement without regenerating missing initialized state. Unix wire formats remain unchanged. Windows worker-token authority and service activation still require implementation and native host certification.
+
 - Linux and macOS worker cleanup now records each directory's identity in a helper-owned recovery journal before changing ownership. Interrupted cleanup can resume recorded sealed directories while rejecting replacements and unrelated controller-owned data. Root deletion is flushed before acknowledgement, and the broker keeps an absent root in `releasing` state until the helper confirms completion. Corrupt or missing initialized journals remain fenced.
 
 - macOS broker and root-helper policies can now explicitly enable authenticated worker provision, verify and release operations. Separate transport/grant keys and durable replay stores bind each operation to its workspace, attempt, worker identity and leased root; signed receipts carry checked access evidence. The shared Unix controller command supports macOS, and disconnects cancel broker/helper work. Native process launch remains disabled pending supervision, storage and host certification.

@@ -16,6 +16,7 @@ type workerOperationPayload struct {
 }
 
 type workerOperationRequest struct {
+	WorkerSID     string `json:"worker_sid,omitempty"`
 	WorkspaceID   string `json:"workspace_id"`
 	AttemptID     string `json:"attempt_id"`
 	WorkspaceRoot string `json:"workspace_root"`
@@ -47,6 +48,7 @@ func NewWorkerOperationHandler(service *Service) credentialbroker.WorkerOperatio
 			return ErrGrant
 		}
 		req := Request{
+			WorkerSID:   input.Request.WorkerSID,
 			WorkspaceID: input.Request.WorkspaceID, AttemptID: input.Request.AttemptID,
 			WorkspaceRoot: input.Request.WorkspaceRoot, Root: input.Request.Root,
 			WorkerUID: input.Request.WorkerUID, WorkerGID: input.Request.WorkerGID,

@@ -26,6 +26,7 @@ for entry in \
   'platform:./internal/credentialbroker/platform' \
   'windowsipc:./internal/credentialbroker/windowsipc' \
   'winprovision:./internal/credentialbroker/winprovision' \
+  'worker:./internal/credentialbroker/worker' \
   'workerhelper:./cmd/workerhelper' \
   'windowsbroker:./cmd/windowsbroker' \
   'brokerplatform:./cmd/brokerplatform'; do

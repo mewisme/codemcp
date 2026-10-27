@@ -2,16 +2,19 @@
 
 package worker
 
-func verifyServiceIdentity(Config) error { return ErrUnsupported }
+import "golang.org/x/sys/windows"
 
-func verifyStagingBoundary(Config) error { return ErrUnsupported }
+func verifyServiceIdentity(cfg Config) error {
+	if !validSIDConfig(cfg) {
+		return ErrIdentity
+	}
+	user, err := windows.GetCurrentProcessToken().GetTokenUser()
+	if err != nil || user == nil || user.User.Sid == nil || user.User.Sid.String() != cfg.BrokerSID {
+		return ErrIdentity
+	}
+	return nil
+}
 
 func inspectRoot(string, Config, uint32, uint32) (FileIdentity, error) {
-	return FileIdentity{}, ErrUnsupported
+	return FileIdentity{}, ErrIdentity
 }
-
-func inspectRootForRelease(string, Config, Request) (FileIdentity, error) {
-	return FileIdentity{}, ErrUnsupported
-}
-
-func requireRootAbsent(string, Config) error { return ErrUnsupported }

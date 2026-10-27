@@ -4,6 +4,7 @@ import (
 	"crypto/sha256"
 	"encoding/hex"
 	"encoding/json"
+	"strings"
 )
 
 type leaseStore interface {
@@ -42,6 +43,16 @@ func (j *leaseJournal) reserve(lease RootLease) error {
 	if _, exists := j.Records[lease.Request.Root]; exists ||
 		lease.File.Device == 0 || lease.File.Inode == 0 {
 		return ErrLease
+	}
+	if lease.Request.WorkerSID != "" {
+		if lease.File.Created == 0 {
+			return ErrLease
+		}
+		for root, existing := range j.Records {
+			if strings.EqualFold(root, lease.Request.Root) || existing.Lease.File == lease.File {
+				return ErrLease
+			}
+		}
 	}
 	j.Records[lease.Request.Root] = leaseRecord{Lease: lease, State: "pending"}
 	return nil

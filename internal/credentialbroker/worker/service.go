@@ -31,6 +31,9 @@ const (
 // Config is supplied by the authenticated protected service, never by a worker process.
 // LeaseDir must already exist as a private broker-owned directory, separate from worker roots.
 type Config struct {
+	BrokerSID           string `json:",omitempty"`
+	ControllerSID       string `json:",omitempty"`
+	HelperSID           string `json:",omitempty"`
 	BrokerUID           uint32
 	BrokerGID           uint32
 	ControllerUID       uint32
@@ -41,6 +44,7 @@ type Config struct {
 }
 
 type Request struct {
+	WorkerSID     string `json:",omitempty"`
 	WorkspaceID   string
 	AttemptID     string
 	WorkspaceRoot string
@@ -52,6 +56,10 @@ type Request struct {
 // GrantScope must be authenticated by the service's real controller peer and
 // bound to this exact operation; caller-supplied strings are not grants.
 type GrantScope struct {
+	BrokerSID     string `json:",omitempty"`
+	ControllerSID string `json:",omitempty"`
+	HelperSID     string `json:",omitempty"`
+	WorkerSID     string `json:",omitempty"`
 	Operation     Operation
 	CommandDigest string `json:"command_digest,omitempty"`
 	BrokerUID     uint32
@@ -69,8 +77,9 @@ type GrantAuthority interface {
 }
 
 type FileIdentity struct {
-	Device uint64
-	Inode  uint64
+	Device  uint64
+	Inode   uint64
+	Created uint64 `json:",omitempty"`
 }
 
 type RootLease struct {
@@ -90,12 +99,14 @@ type OSAuthority interface {
 }
 
 type DirectoryEvidence struct {
-	Path      string
-	UID       uint32
-	GID       uint32
-	Mode      uint32
-	Directory bool
-	Symlink   bool
+	OwnerSID    string `json:",omitempty"`
+	ACLVerified bool   `json:",omitempty"`
+	Path        string
+	UID         uint32
+	GID         uint32
+	Mode        uint32
+	Directory   bool
+	Symlink     bool
 }
 
 type DeniedPathEvidence struct {
@@ -106,6 +117,7 @@ type DeniedPathEvidence struct {
 }
 
 type AccessReport struct {
+	WorkerSID           string `json:",omitempty"`
 	WorkerUID           uint32
 	WorkerGID           uint32
 	File                FileIdentity
@@ -158,11 +170,7 @@ func (s *Service) authorize(ctx context.Context, req Request, operation Operatio
 	if err := validateRequest(s.config, req); err != nil {
 		return err
 	}
-	scope := GrantScope{
-		Operation: operation, BrokerUID: s.config.BrokerUID, ControllerUID: s.config.ControllerUID,
-		WorkspaceID: req.WorkspaceID, AttemptID: req.AttemptID, WorkspaceRoot: req.WorkspaceRoot,
-		Root: req.Root, WorkerUID: req.WorkerUID, WorkerGID: req.WorkerGID,
-	}
+	scope := requestGrantScope(s.config, req, operation)
 	if err := s.grants.AuthorizeWorkerGrant(ctx, scope); err != nil {
 		return errors.Join(ErrGrant, err)
 	}
@@ -183,7 +191,7 @@ func (s *Service) ProvisionWorkerResources(ctx context.Context, req Request) err
 		if err := verifyStagingBoundary(s.config); err != nil {
 			return err
 		}
-		file, err := inspectRoot(req.Root, s.config, s.config.ControllerUID, s.config.ControllerGID)
+		file, err := inspectControllerResourceRoot(req.Root, s.config, req)
 		if err != nil {
 			return err
 		}
@@ -248,7 +256,7 @@ func (s *Service) verifyLease(ctx context.Context, lease RootLease) error {
 	if err := verifyStagingBoundary(s.config); err != nil {
 		return err
 	}
-	actual, err := inspectRoot(lease.Request.Root, s.config, lease.Request.WorkerUID, lease.Request.WorkerGID)
+	actual, err := inspectWorkerResourceRoot(lease.Request.Root, s.config, lease.Request)
 	if err != nil || actual != lease.File {
 		return errors.Join(ErrAccess, err)
 	}
@@ -262,7 +270,7 @@ func (s *Service) verifyLease(ctx context.Context, lease RootLease) error {
 	if err := ctx.Err(); err != nil {
 		return err
 	}
-	actual, err = inspectRoot(lease.Request.Root, s.config, lease.Request.WorkerUID, lease.Request.WorkerGID)
+	actual, err = inspectWorkerResourceRoot(lease.Request.Root, s.config, lease.Request)
 	if err != nil || actual != lease.File {
 		return errors.Join(ErrAccess, err)
 	}
@@ -397,12 +405,7 @@ func validateRequest(cfg Config, req Request) error {
 			return ErrUnsafePath
 		}
 	}
-	if req.WorkerUID == 0 || req.WorkerGID == 0 || req.WorkerUID == cfg.BrokerUID ||
-		req.WorkerUID == cfg.ControllerUID || req.WorkerGID == cfg.BrokerGID ||
-		req.WorkerGID == cfg.ControllerGID {
-		return ErrIdentity
-	}
-	return nil
+	return validateResourcePrincipals(cfg, req)
 }
 
 func canonicalPath(path string) bool {
@@ -432,7 +435,10 @@ func expectedDirectories(root string) []string {
 
 func validateAccessReport(cfg Config, lease RootLease, report AccessReport) error {
 	req := lease.Request
-	if report.WorkerUID != req.WorkerUID || report.WorkerGID != req.WorkerGID ||
+	if validateResourcePrincipals(cfg, req) != nil {
+		return ErrAccess
+	}
+	if report.WorkerUID != req.WorkerUID || report.WorkerGID != req.WorkerGID || report.WorkerSID != req.WorkerSID ||
 		report.File != lease.File || report.WorkspaceRoot != req.WorkspaceRoot || !report.WorkspaceAccessible {
 		return ErrAccess
 	}
@@ -442,8 +448,7 @@ func validateAccessReport(cfg Config, lease RootLease, report AccessReport) erro
 	}
 	seen := make(map[string]bool, len(expected))
 	for _, item := range report.Directories {
-		if !containsPath(expected, item.Path) || seen[item.Path] || !item.Directory || item.Symlink ||
-			item.UID != req.WorkerUID || item.GID != req.WorkerGID || item.Mode != 0700 {
+		if !containsPath(expected, item.Path) || seen[item.Path] || !item.Directory || item.Symlink || !validDirectoryPrincipal(cfg, req, item) {
 			return fmt.Errorf("%w: private worker directory is not independently attested", ErrAccess)
 		}
 		seen[item.Path] = true
