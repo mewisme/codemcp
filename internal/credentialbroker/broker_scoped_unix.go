@@ -10,7 +10,6 @@ import (
 	"fmt"
 	"net"
 	"os"
-	"runtime"
 	"time"
 )
 
@@ -59,9 +58,6 @@ func ServeScopedOperations(ctx context.Context, cfg Config, authority OperationA
 func ServeWorkerOperations(ctx context.Context, cfg Config, handler WorkerOperationHandler) error {
 	if ctx == nil || handler == nil {
 		return ErrOperationDenied
-	}
-	if runtime.GOOS != "linux" {
-		return ErrUnsupported
 	}
 	if err := validateConfig(cfg, true); err != nil {
 		return err
@@ -141,9 +137,6 @@ func CallWorkerOperation(ctx context.Context, cfg Config, operation string, payl
 		len(payload) > MaxWorkerFrameBytes-256 || !json.Valid(payload) || payload[0] != '{' || payload[len(payload)-1] != '}' {
 		return ErrOperationDenied
 	}
-	if runtime.GOOS != "linux" {
-		return ErrUnsupported
-	}
 	if err := validateConfig(cfg, false); err != nil {
 		return err
 	}
@@ -178,7 +171,7 @@ func CallWorkerOperation(ctx context.Context, cfg Config, operation string, payl
 	if err := verify(); err != nil {
 		return err
 	}
-	deadline := time.Now().Add(IOTimeout)
+	deadline := time.Now().Add(WorkerOperationTimeout)
 	if d, ok := ctx.Deadline(); ok && d.Before(deadline) {
 		deadline = d
 	}

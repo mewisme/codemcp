@@ -37,10 +37,17 @@ func decodeInstalledPolicy(data []byte) (Config, error) {
 		return cfg, ErrPolicy
 	}
 	var fields map[string]json.RawMessage
-	if json.Unmarshal(data, &fields) != nil || !exactFields(fields, []string{
+	if json.Unmarshal(data, &fields) != nil {
+		return cfg, ErrPolicy
+	}
+	expected := []string{
 		"socket_path", "plist_path", "helper_path", "label", "controller_key_path", "helper_key_path",
 		"replay_dir", "controller_uid", "worker_uid", "socket_gid", "scope",
-	}) {
+	}
+	if _, ok := fields["worker"]; ok {
+		expected = append(expected, "worker")
+	}
+	if !exactFields(fields, expected) {
 		return cfg, ErrPolicy
 	}
 	var scope map[string]json.RawMessage

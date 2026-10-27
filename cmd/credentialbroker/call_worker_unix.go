@@ -1,4 +1,4 @@
-//go:build linux
+//go:build linux || darwin
 
 package main
 
@@ -26,7 +26,7 @@ func callTrustedWorkerOperation(ctx context.Context, cfg credentialbroker.Config
 	if ctx == nil || ctx.Err() != nil {
 		return errScopedServiceUntrusted
 	}
-	controller, err := worker.NewLinuxController(cfg, opts.ControllerGID, opts.KeyPath)
+	controller, err := worker.NewUnixController(cfg, opts.ControllerGID, opts.KeyPath)
 	if err != nil {
 		return errScopedServiceUntrusted
 	}

@@ -1002,6 +1002,10 @@ func (h *SystemHost) verifyBrokerPolicy(ctx context.Context, c Config) error {
 	if err != nil || !brokerPolicyMatchesConfig(c, p, digest) {
 		return ErrUnsafe
 	}
+	helper, helperDigest, err := macipc.ReadHelperPolicy()
+	if err != nil || !brokerHelperPolicyMatchesConfig(c, p, helper, helperDigest) {
+		return ErrUnsafe
+	}
 	return nil
 }
 

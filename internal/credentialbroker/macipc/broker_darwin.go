@@ -46,6 +46,8 @@ func readHelperPolicyDigest() (Config, string, error) {
 	return cfg, BrokerPolicyDigest(data), err
 }
 
+func ReadHelperPolicy() (Config, string, error) { return readHelperPolicyDigest() }
+
 func verifyBrokerProcess(ctx context.Context, p BrokerPolicy) error {
 	if ctx == nil || ctx.Err() != nil || p.Validate() != nil || os.Getuid() != int(p.BrokerUID) || os.Geteuid() != int(p.BrokerUID) ||
 		os.Getgid() != int(p.BrokerGID) || os.Getegid() != int(p.BrokerGID) {
@@ -117,6 +119,9 @@ func ServeBrokerPolicy(ctx context.Context, path string) error {
 	}
 	if err := verifyBrokerProcess(ctx, policy); err != nil {
 		return err
+	}
+	if policy.Worker != nil {
+		return serveBrokerWorkers(ctx, policy)
 	}
 	key, err := credentialbroker.ReadProtectedOperationKey(policy.AuthKeyPath, int(policy.BrokerUID))
 	if err != nil {

@@ -42,7 +42,7 @@ func run(ctx context.Context, args []string) error {
 	previewProvisioning := flags.Bool("preview-provisioning", false, "JSON operator review manifest for proposed provisioning; never performs OS changes")
 	serveScoped := flags.Bool("serve-scoped-inspection", false, "serve authenticated Linux scope.inspect requests as the independently provisioned broker principal; always NOT_READY")
 	serveWorker := flags.Bool("serve-worker-operations", false, "serve authenticated Linux worker provisioning, verification and release operations")
-	callWorker := flags.Bool("call-worker-operation", false, "invoke one authenticated Linux worker operation as the trusted controller")
+	callWorker := flags.Bool("call-worker-operation", false, "invoke one authenticated Unix worker operation as the trusted controller")
 	workerOperation := flags.String("worker-operation", "", "exact worker.provision, worker.verify or worker.release operation")
 	workerControllerKey := flags.String("worker-controller-key-file", "", "preprovisioned controller-owned private 32-byte worker operation signing key")
 	workerWorkspaceID := flags.String("worker-workspace-id", "", "exact worker operation workspace identity")

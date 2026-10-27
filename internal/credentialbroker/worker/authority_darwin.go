@@ -25,6 +25,8 @@ func darwinHelperPrivileges() error {
 	return nil
 }
 
+func rootHelperPrivileges() error { return darwinHelperPrivileges() }
+
 func NewDarwinPrivilegedAuthority(cfg Config) (*DarwinPrivilegedAuthority, error) {
 	if err := validateConfigPaths(cfg); err != nil {
 		return nil, err
@@ -208,6 +210,9 @@ func (a *DarwinPrivilegedAuthority) InspectWorkerAccess(ctx context.Context, lea
 		report = AccessReport{WorkerUID: lease.Request.WorkerUID, WorkerGID: lease.Request.WorkerGID,
 			File: lease.File, WorkspaceRoot: lease.Request.WorkspaceRoot}
 		for _, path := range expectedDirectories(lease.Request.Root) {
+			if err := ctx.Err(); err != nil {
+				return err
+			}
 			item, err := darwinAttestDirectory(root, lease, path)
 			if err != nil {
 				return err
@@ -215,6 +220,9 @@ func (a *DarwinPrivilegedAuthority) InspectWorkerAccess(ctx context.Context, lea
 			report.Directories = append(report.Directories, item)
 		}
 		for _, path := range append(append([]string(nil), roots...), lease.Request.WorkspaceRoot) {
+			if err := ctx.Err(); err != nil {
+				return err
+			}
 			if err := darwinAttestProtectedPath(a.config, path); err != nil {
 				return err
 			}
@@ -237,6 +245,9 @@ func (a *DarwinPrivilegedAuthority) InspectWorkerAccess(ctx context.Context, lea
 				Path: path, DeniedRead: check[0] == '0', DeniedWrite: check[1] == '0', DeniedTraverse: check[2] == '0'})
 		}
 		for _, path := range expectedDirectories(lease.Request.Root) {
+			if err := ctx.Err(); err != nil {
+				return err
+			}
 			if _, err := darwinAttestDirectory(root, lease, path); err != nil {
 				return err
 			}

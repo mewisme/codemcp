@@ -1,4 +1,4 @@
-//go:build linux
+//go:build linux || darwin
 
 package worker
 
@@ -32,7 +32,7 @@ func NewRootHelperNonceStore(directory string) (*RootHelperNonceStore, error) {
 }
 
 func (s *RootHelperNonceStore) open() (int, error) {
-	if s == nil || linuxHelperPrivileges() != nil || !canonicalPath(s.directory) ||
+	if s == nil || rootHelperPrivileges() != nil || !canonicalPath(s.directory) ||
 		s.directory == "/" || strings.ContainsRune(s.directory, 0) {
 		return -1, ErrUnprovisioned
 	}
@@ -48,7 +48,7 @@ func (s *RootHelperNonceStore) open() (int, error) {
 		}
 		var parent unix.Stat_t
 		if unix.Fstat(fd, &parent) != nil || parent.Mode&unix.S_IFMT != unix.S_IFDIR ||
-			parent.Uid != 0 || parent.Mode&0022 != 0 {
+			parent.Uid != 0 || parent.Mode&0022 != 0 || workerStorageTrusted(fd) != nil {
 			_ = unix.Close(fd)
 			return -1, ErrUnsafePath
 		}
@@ -61,21 +61,20 @@ func (s *RootHelperNonceStore) open() (int, error) {
 		if i == len(parts)-1 {
 			var final unix.Stat_t
 			if unix.Fstat(fd, &final) != nil || final.Mode&unix.S_IFMT != unix.S_IFDIR ||
-				final.Uid != 0 || final.Gid != 0 || final.Mode&07777 != 0700 || final.Nlink < 2 {
+				final.Uid != 0 || final.Gid != 0 || final.Mode&07777 != 0700 || !validWorkerDirectoryLinks(uint64(final.Nlink)) || workerStorageTrusted(fd) != nil {
 				_ = unix.Close(fd)
 				return -1, ErrUnsafePath
 			}
 		}
 	}
-	var fs unix.Statfs_t
-	if unix.Fstatfs(fd, &fs) != nil || !leaseFilesystemAllowed(int64(fs.Type)) {
+	if leaseStorageTrusted(fd) != nil {
 		_ = unix.Close(fd)
 		return -1, ErrUnsafePath
 	}
 	return fd, nil
 }
 
-func (s *RootHelperNonceStore) ConsumeOperationNonce(ctx context.Context, identity credentialbroker.OperationIdentity, nonce [16]byte) error {
+func (s *RootHelperNonceStore) ConsumeOperationNonce(ctx context.Context, identity credentialbroker.OperationIdentity, nonce [16]byte) (err error) {
 	if ctx == nil || ctx.Err() != nil || len(identity.Controller) == 0 || len(identity.Controller) > 128 ||
 		len(identity.Broker) == 0 || len(identity.Broker) > 128 || identity.Controller == identity.Broker {
 		return ErrGrant
@@ -100,14 +99,14 @@ func (s *RootHelperNonceStore) ConsumeOperationNonce(ctx context.Context, identi
 	if err != nil {
 		return errors.Join(ErrGrant, err)
 	}
-	if err := unix.Fsync(marker); err != nil {
-		_ = unix.Close(marker)
-		return errors.Join(ErrGrant, err)
-	}
-	if err := unix.Close(marker); err != nil {
+	defer func() { err = errors.Join(err, unix.Close(marker)) }()
+	if err := syncWorkerLeaseFile(marker); err != nil {
 		return errors.Join(ErrGrant, err)
 	}
 	if err := unix.Fsync(fd); err != nil || ctx.Err() != nil {
+		return errors.Join(ErrGrant, err)
+	}
+	if err := syncWorkerLeaseFile(marker); err != nil {
 		return errors.Join(ErrGrant, err)
 	}
 	return nil

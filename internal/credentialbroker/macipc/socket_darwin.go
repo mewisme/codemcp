@@ -63,6 +63,7 @@ func ServeInstalled(ctx context.Context) (result error) {
 	}
 	defer server.replay.Close()
 	defer clear(server.key)
+	defer server.closeWorker()
 	parentFD, err := socketParent(cfg)
 	if err != nil {
 		return err

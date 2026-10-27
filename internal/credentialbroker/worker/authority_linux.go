@@ -56,6 +56,8 @@ func linuxHelperPrivileges() error {
 	return nil
 }
 
+func rootHelperPrivileges() error { return linuxHelperPrivileges() }
+
 // Root inside a nested unprivileged user namespace is not an OS-level
 // privileged helper: CAP_SETUID and filesystem ownership are scoped to that
 // namespace. Never promote a rootless fixture's capabilities into authority

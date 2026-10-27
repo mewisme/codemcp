@@ -621,10 +621,11 @@ mutation and activation verification.
 Startup pins and checks the root-owned policy, executable and exact launchd
 arguments, verifies the broker's real/effective UID/GID and groups, and matches
 the root-helper policy to the broker/worker identities. Helper workspaces
-cannot overlap private broker state. The broker uses the shared Unix
-`scope.inspect` service and always reports `NOT_READY`; the root helper keeps
-its separately authenticated probe and replay authority. These transports do
-not supply worker execution or credential mutation authority.
+cannot overlap private broker state. Without worker policy blocks the broker
+uses the shared Unix `scope.inspect` service and reports `NOT_READY`; the root
+helper serves authenticated probes. Matching worker blocks select the shared
+Go worker resource API and the independently authenticated helper operations.
+These transports do not enable process launch or credential mutation authority.
 
 The shared operation-key reader and durable nonce store support Linux and
 Darwin through platform adapters. Darwin requires local filesystems and checks
@@ -659,9 +660,8 @@ restarts; missing initialized state, ambiguous JSON and unsafe lock/journal
 files are rejected. Writers hold an exclusive file lock through atomic
 replacement and directory sync. Darwin additionally requires `F_FULLFSYNC`
 before rename and after directory sync; failure is reported without claiming
-a durable handoff. This does not create an independent privileged authority:
-the service still requires authenticated grants and an OS authority, and the
-installed macOS helper currently implements only its authenticated probe.
+a durable handoff. The service requires separately provisioned grant keys,
+replay stores and the root helper's OS authority.
 The Darwin OS authority implements privileged ownership transfer and access
 probes under the exact worker UID/GID with no supplementary groups. Each
 operation reads the broker's policy-bound lease under a shared lock and checks
@@ -669,8 +669,43 @@ the expected root inode and operation state. Operator roots and the workspace
 must have trusted, local, no-follow paths; returned access evidence is checked
 against the complete requested scope. Release refuses a lease associated with
 a process supervisor until that supervisor's stop authority is implemented.
-The installed helper still serves only probes: authenticated worker-operation
-dispatch and launchd/broker composition remain required before activation.
+The helper dispatches resource operations only when its installed policy and
+the broker policy explicitly enable matching worker configurations.
+
+The helper policy's optional `worker` object contains `config` (the canonical
+Go worker `Config` fields), `worker_gid`, `workspace_roots`, `grant_key_path`
+and `grant_nonce_dir`. Its broker UID/GID must match the helper's controller
+UID and socket group; the worker UID remains the separately pinned
+`worker_uid`. Controller, broker and worker identities/groups must remain
+distinct. The workspace list contains exact canonical roots, while each signed
+grant binds its workspace ID, attempt ID, resource root and operation. This
+allows new attempts without rewriting the installed helper policy.
+
+The broker policy's matching `worker` object contains its private
+`grant_key_path` and `nonce_dir`. These are separate from the inspection key
+and replay directory. The helper has a root-owned private grant-key copy and
+a separate root-owned grant replay store; its transport key copies remain
+distinct from the grant key. Each key is separately installed as mode 0400
+under a private mode-0700 parent. No key bytes travel in policy JSON, argv,
+environment values or IPC messages. The operator/controller's private signing
+copy is supplied through the existing protected controller key-file input.
+Provisioning binds the helper policy digest and checks the worker's primary
+group against the approved account configuration.
+
+Worker frames are limited to 64 KiB. Their transport MAC binds the signed
+grant and leased inode; helper grant verification and replay consumption run
+before any resource operation. Signed `APPLIED` receipts bind the request and
+include complete access evidence only for verification. They never grant
+native readiness. Both connection peers, process lifetimes and endpoint
+identity are checked. Disconnects and extra frames cancel active operations;
+helper work is additionally bounded by grant expiry. Transport and grant
+nonces survive service restarts, and grant keys are cleared when their verifier
+closes. The original probe keeps its 8-KiB bound and `NOT_READY` behavior.
+
+The existing `credentialbroker --call-worker-operation` command now supports
+macOS through the shared Unix controller. It requires the configured controller
+UID/GID and declared groups, reads only its protected key file and issues exact
+operation grants. Windows still requires its separate worker authority.
 
 Unix cleanup first seals each directory under the controller identity before
 opening its children. This prevents a worker from moving the helper's pinned

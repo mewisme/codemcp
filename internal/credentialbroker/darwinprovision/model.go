@@ -69,6 +69,11 @@ type BinarySignature struct {
 	TeamID string `json:"team_id"`
 }
 
+func brokerHelperPolicyMatchesConfig(c Config, p macipc.BrokerPolicy, helper macipc.Config, digest string) bool {
+	return digest == p.HelperPolicySHA256 && macipc.BrokerPolicyMatchesHelper(p, helper) &&
+		(helper.Worker == nil || helper.Worker.WorkerGID == c.Worker.GID)
+}
+
 func (s BinarySignature) valid() bool {
 	if len(s.SHA256) != 64 || len(s.TeamID) != 10 {
 		return false

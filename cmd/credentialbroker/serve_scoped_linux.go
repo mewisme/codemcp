@@ -4,7 +4,6 @@ package main
 
 import (
 	"context"
-	"errors"
 	"os"
 	"path/filepath"
 	"strconv"
@@ -14,8 +13,6 @@ import (
 
 	"go.mewis.me/codemcp/internal/credentialbroker"
 )
-
-var errScopedServiceUntrusted = errors.New("broker scoped inspection requires a preprovisioned protected principal, key and replay store")
 
 func serveScopedInspection(ctx context.Context, cfg credentialbroker.Config, opts scopedServerOptions) error {
 	if ctx == nil || ctx.Err() != nil || verifyScopedBrokerPrincipal(cfg) != nil ||

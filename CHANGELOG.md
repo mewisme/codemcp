@@ -9,6 +9,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Security
 
+- macOS broker and root-helper policies can now explicitly enable authenticated worker provision, verify and release operations. Separate transport/grant keys and durable replay stores bind each operation to its workspace, attempt, worker identity and leased root; signed receipts carry checked access evidence. The shared Unix controller command supports macOS, and disconnects cancel broker/helper work. Native process launch remains disabled pending supervision, storage and host certification.
+
 - The macOS worker authority now implements leased root handoff, access probes under the worker UID/GID with cleared supplementary groups, and guarded cleanup. Unix cleanup seals directory parents before traversal and retains foreign-owned descendants instead of adopting them; interrupted cleanup can require operator reconciliation. macOS helper dispatch, process supervision and native host certification remain required before activation.
 
 - The Go worker service now supports protected macOS staging-root checks and durable resource leases through the shared Unix journal. Darwin adapters require local filesystems and private ACLs, accept APFS directory link counts and request full filesystem flushes for durable handoffs. Missing or corrupt initialized journals, duplicate fields, stale roots and special lock files fail closed. Privileged worker operations and native activation still require independent provisioning and host acceptance.

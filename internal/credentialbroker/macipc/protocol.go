@@ -13,6 +13,7 @@ import (
 	"path/filepath"
 	"strings"
 	"time"
+	"unicode"
 )
 
 const (
@@ -35,17 +36,18 @@ var (
 )
 
 type Config struct {
-	SocketPath        string `json:"socket_path"`
-	PlistPath         string `json:"plist_path"`
-	HelperPath        string `json:"helper_path"`
-	Label             string `json:"label"`
-	ControllerKeyPath string `json:"controller_key_path"`
-	HelperKeyPath     string `json:"helper_key_path"`
-	ReplayDir         string `json:"replay_dir"`
-	ControllerUID     uint32 `json:"controller_uid"`
-	WorkerUID         uint32 `json:"worker_uid"`
-	SocketGID         uint32 `json:"socket_gid"`
-	Scope             Scope  `json:"scope"`
+	SocketPath        string        `json:"socket_path"`
+	PlistPath         string        `json:"plist_path"`
+	HelperPath        string        `json:"helper_path"`
+	Label             string        `json:"label"`
+	ControllerKeyPath string        `json:"controller_key_path"`
+	HelperKeyPath     string        `json:"helper_key_path"`
+	ReplayDir         string        `json:"replay_dir"`
+	ControllerUID     uint32        `json:"controller_uid"`
+	WorkerUID         uint32        `json:"worker_uid"`
+	SocketGID         uint32        `json:"socket_gid"`
+	Scope             Scope         `json:"scope"`
+	Worker            *WorkerPolicy `json:"worker,omitempty"`
 }
 
 type Scope struct {
@@ -107,7 +109,7 @@ func validConfig(cfg Config) bool {
 		cfg.ControllerKeyPath != cfg.HelperKeyPath && cfg.PlistPath != cfg.HelperPath &&
 		cfg.Label != "" && token(cfg.Label) && cfg.ControllerUID != 0 && cfg.WorkerUID != 0 &&
 		cfg.ControllerUID != cfg.WorkerUID && cfg.SocketGID != 0 && validScope(cfg.Scope) &&
-		cfg.Scope.WorkerUID == cfg.WorkerUID
+		cfg.Scope.WorkerUID == cfg.WorkerUID && validWorkerPolicy(cfg)
 }
 
 func overlapsPath(a, b string) bool {
@@ -205,8 +207,15 @@ func validResponse(resp Response, req Request, key []byte) bool {
 }
 
 func writeFrame(w io.Writer, value any) error {
+	return writeFrameLimit(w, value, MaxFrameBytes)
+}
+
+func writeFrameLimit(w io.Writer, value any, limit int) error {
+	if limit < 1 || limit > MaxWorkerFrameBytes {
+		return ErrProtocol
+	}
 	data, err := json.Marshal(value)
-	if err != nil || len(data) == 0 || len(data) > MaxFrameBytes {
+	if err != nil || len(data) == 0 || len(data) > limit {
 		return ErrProtocol
 	}
 	var header [4]byte
@@ -227,22 +236,34 @@ func writeFrame(w io.Writer, value any) error {
 }
 
 func readFrame(r io.Reader, dst any) error {
-	var header [4]byte
-	if _, err := io.ReadFull(r, header[:]); err != nil {
+	return readFrameLimit(r, dst, MaxFrameBytes)
+}
+
+func readFrameLimit(r io.Reader, dst any, limit int) error {
+	data, err := readFrameData(r, limit)
+	if err != nil {
 		return err
 	}
+	return strictJSON(data, dst)
+}
+
+func readFrameData(r io.Reader, limit int) ([]byte, error) {
+	if limit < 1 || limit > MaxWorkerFrameBytes {
+		return nil, ErrProtocol
+	}
+	var header [4]byte
+	if _, err := io.ReadFull(r, header[:]); err != nil {
+		return nil, err
+	}
 	size := binary.BigEndian.Uint32(header[:])
-	if size == 0 || size > MaxFrameBytes {
-		return ErrProtocol
+	if size == 0 || size > uint32(limit) {
+		return nil, ErrProtocol
 	}
 	data := make([]byte, size)
 	if _, err := io.ReadFull(r, data); err != nil {
-		return err
+		return nil, err
 	}
-	if err := strictJSON(data, dst); err != nil {
-		return ErrProtocol
-	}
-	return nil
+	return data, nil
 }
 
 func strictJSON(data []byte, dst any) error {
@@ -253,6 +274,10 @@ func strictJSON(data []byte, dst any) error {
 		fields = []string{"version", "operation", "scope", "nonce", "issued_at", "mac"}
 	case *Response:
 		fields = []string{"version", "state", "nonce", "request_digest", "mac"}
+	case *WorkerRequest:
+		return decodeWorkerFrame(data, dst)
+	case *WorkerResponse:
+		return decodeWorkerFrame(data, dst)
 	default:
 		return ErrProtocol
 	}
@@ -313,10 +338,11 @@ func scanJSON(dec *json.Decoder, depth int) error {
 		if delim == '{' {
 			name, err := dec.Token()
 			key, ok := name.(string)
-			if err != nil || !ok || seen[strings.ToLower(key)] {
+			key = foldJSONKey(key)
+			if err != nil || !ok || seen[key] {
 				return ErrProtocol
 			}
-			seen[strings.ToLower(key)] = true
+			seen[key] = true
 		}
 		if err := scanJSON(dec, depth+1); err != nil {
 			return err
@@ -327,4 +353,16 @@ func scanJSON(dec *json.Decoder, depth int) error {
 		return ErrProtocol
 	}
 	return nil
+}
+
+func foldJSONKey(key string) string {
+	return strings.Map(func(r rune) rune {
+		least := r
+		for next := unicode.SimpleFold(r); next != r; next = unicode.SimpleFold(next) {
+			if next < least {
+				least = next
+			}
+		}
+		return least
+	}, key)
 }

@@ -305,9 +305,18 @@ func serveConnScoped(ctx context.Context, conn *net.UnixConn, controllerUID int,
 			!validWorkerOperation(workerRequest.Operation) || !validWorkerOperationRequest(*workerRequest) {
 			return
 		}
+		opCtx, cancel := context.WithTimeout(ctx, WorkerOperationTimeout)
+		defer cancel()
+		deadline, _ := opCtx.Deadline()
+		if conn.SetDeadline(deadline) != nil {
+			return
+		}
+		drained := make(chan struct{})
+		go func() { defer close(drained); var extra [1]byte; _, _ = conn.Read(extra[:]); cancel() }()
+		defer func() { conn.Close(); <-drained }()
 		state := "DENIED"
-		if ctx.Err() == nil && policy.workerHandler(ctx, workerRequest.Operation, append([]byte(nil), workerRequest.Payload...)) == nil &&
-			checkPeer(conn, controllerUID) == nil {
+		if opCtx.Err() == nil && policy.workerHandler(opCtx, workerRequest.Operation, append([]byte(nil), workerRequest.Payload...)) == nil &&
+			checkPeer(conn, controllerUID) == nil && opCtx.Err() == nil {
 			state = "OK"
 		}
 		_ = writeFrame(conn, workerOperationResponse{

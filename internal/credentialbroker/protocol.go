@@ -18,6 +18,7 @@ const (
 	MaxFrameBytes            = 4096
 	MaxWorkerFrameBytes      = 64 << 10
 	IOTimeout                = 3 * time.Second
+	WorkerOperationTimeout   = 60 * time.Second
 	StatusNotReady           = "NOT_READY"
 	OperationInspectScope    = "scope.inspect"
 	OperationWorkerProvision = "worker.provision"

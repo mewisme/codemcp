@@ -9,6 +9,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"strings"
+	"sync"
 	"time"
 
 	"go.mewis.me/codemcp/internal/credentialbroker"
@@ -74,6 +75,7 @@ func grantsFromContext(ctx context.Context) []SignedWorkerGrant {
 }
 
 type HMACGrantAuthority struct {
+	mu            sync.RWMutex
 	key           [32]byte
 	brokerUID     uint32
 	controllerUID uint32
@@ -155,7 +157,12 @@ func workerGrantMAC(grant SignedWorkerGrant, key []byte) []byte {
 }
 
 func (a *HMACGrantAuthority) AuthorizeWorkerGrant(ctx context.Context, scope GrantScope) error {
-	if a == nil || a.nonces == nil || ctx == nil || ctx.Err() != nil || a.now == nil ||
+	if a == nil {
+		return ErrGrant
+	}
+	a.mu.RLock()
+	defer a.mu.RUnlock()
+	if a.nonces == nil || ctx == nil || ctx.Err() != nil || a.now == nil ||
 		!validSignedGrantScope(scope) || scope.BrokerUID != a.brokerUID || scope.ControllerUID != a.controllerUID {
 		return ErrGrant
 	}
@@ -186,6 +193,16 @@ func (a *HMACGrantAuthority) AuthorizeWorkerGrant(ctx context.Context, scope Gra
 		return ErrGrant
 	}
 	return nil
+}
+
+func (a *HMACGrantAuthority) Close() {
+	if a != nil {
+		a.mu.Lock()
+		defer a.mu.Unlock()
+		clear(a.key[:])
+		a.nonces = nil
+		a.now = nil
+	}
 }
 
 var _ GrantAuthority = (*HMACGrantAuthority)(nil)

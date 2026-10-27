@@ -377,76 +377,95 @@ func peerInGroup(cred unix.Xucred, gid uint32) bool {
 
 // Probe authenticates the independent helper but cannot report native READY.
 func Probe(ctx context.Context, cfg Config) (Response, error) {
-	if ctx == nil || ctx.Err() != nil || os.Getuid() != int(cfg.ControllerUID) || os.Geteuid() != int(cfg.ControllerUID) {
-		return Response{}, ErrIdentity
-	}
-	if err := VerifyLaunchdPolicy(ctx, cfg); err != nil {
+	var reply Response
+	err := withHelperConnection(ctx, cfg, exchangeTimeout, func(conn *net.UnixConn, key []byte) error {
+		req, err := newRequest(cfg.Scope, key)
+		if err != nil {
+			return err
+		}
+		if err = writeFrame(conn, req); err != nil {
+			return err
+		}
+		if err = readFrame(conn, &reply); err != nil {
+			return err
+		}
+		if !validResponse(reply, req, key) {
+			return ErrAuth
+		}
+		return nil
+	})
+	if err != nil {
 		return Response{}, err
+	}
+	return reply, ErrNotReady
+}
+
+func withHelperConnection(ctx context.Context, cfg Config, timeout time.Duration, exchange func(*net.UnixConn, []byte) error) error {
+	if ctx == nil || ctx.Err() != nil || exchange == nil || os.Getuid() != int(cfg.ControllerUID) || os.Geteuid() != int(cfg.ControllerUID) {
+		return ErrIdentity
+	}
+	ctx, cancel := context.WithTimeout(ctx, timeout)
+	defer cancel()
+	if err := VerifyLaunchdPolicy(ctx, cfg); err != nil {
+		return err
 	}
 	helperPID, err := launchdProcess(ctx, cfg.Label)
 	if err != nil {
-		return Response{}, ErrPolicy
+		return ErrPolicy
 	}
 	pin, err := endpoint(cfg)
 	if err != nil {
-		return Response{}, err
+		return err
 	}
 	defer pin.Close()
 	key, err := keyFor(cfg.ControllerKeyPath, cfg.ControllerUID)
 	if err != nil {
-		return Response{}, err
+		return err
 	}
-	req, err := newRequest(cfg.Scope, key)
-	if err != nil {
-		return Response{}, err
-	}
+	defer clear(key)
 	connAny, err := (&net.Dialer{Timeout: exchangeTimeout}).DialContext(ctx, "unix", cfg.SocketPath)
 	if err != nil {
-		return Response{}, err
+		return err
 	}
 	conn, ok := connAny.(*net.UnixConn)
 	if !ok {
 		connAny.Close()
-		return Response{}, ErrIdentity
+		return ErrIdentity
 	}
 	defer conn.Close()
 	stop := context.AfterFunc(ctx, func() { _ = conn.Close() })
 	defer stop()
 	peer, err := verifiedPeerProcess(conn, 0, 0)
 	if err != nil || peer.PID != helperPID || pin.verify() != nil {
-		return Response{}, ErrIdentity
+		return ErrIdentity
 	}
-	if err := conn.SetDeadline(time.Now().Add(exchangeTimeout)); err != nil {
-		return Response{}, err
+	deadline, _ := ctx.Deadline()
+	if err := conn.SetDeadline(deadline); err != nil {
+		return err
 	}
-	if err := writeFrame(conn, req); err != nil {
-		return Response{}, err
-	}
-	var reply Response
-	if err := readFrame(conn, &reply); err != nil {
-		return Response{}, err
+	if err := exchange(conn, key); err != nil {
+		return err
 	}
 	after, err := verifiedPeerProcess(conn, 0, 0)
 	if err != nil || !samePeerProcess(peer, after) || after.PID != helperPID || pin.verify() != nil || ctx.Err() != nil {
-		return Response{}, ErrIdentity
-	}
-	if !validResponse(reply, req, key) {
-		return Response{}, ErrAuth
+		return ErrIdentity
 	}
 	confirmedPID, err := launchdProcess(ctx, cfg.Label)
 	if err != nil || confirmedPID != helperPID || pin.verify() != nil || ctx.Err() != nil {
-		return Response{}, ErrPolicy
+		return ErrPolicy
 	}
-	return reply, ErrNotReady
+	return nil
 }
 
 type Server struct {
 	config Config
 	key    []byte
 	replay *replayStore
+	worker *workerRuntime
 }
 
 func NewServer(ctx context.Context, cfg Config) (*Server, error) {
+	cfg = cloneConfig(cfg)
 	if os.Getuid() != 0 || os.Geteuid() != 0 {
 		return nil, ErrIdentity
 	}
@@ -466,7 +485,16 @@ func NewServer(ctx context.Context, cfg Config) (*Server, error) {
 		clear(key)
 		return nil, err
 	}
-	return &Server{config: cfg, key: key, replay: replay}, nil
+	server := &Server{config: cfg, key: key, replay: replay}
+	if cfg.Worker != nil {
+		server.worker, err = newWorkerRuntime(cfg, key)
+		if err != nil {
+			replay.Close()
+			clear(key)
+			return nil, err
+		}
+	}
+	return server, nil
 }
 
 func (s *Server) Serve(ctx context.Context, listener *net.UnixListener) error {
@@ -478,6 +506,7 @@ func (s *Server) Serve(ctx context.Context, listener *net.UnixListener) error {
 	}
 	defer s.replay.Close()
 	defer clear(s.key)
+	defer s.closeWorker()
 	if ctx.Err() != nil {
 		return ctx.Err()
 	}
@@ -551,13 +580,51 @@ func (s *Server) serveConnection(ctx context.Context, conn *net.UnixConn) error 
 	if err := conn.SetDeadline(time.Now().Add(exchangeTimeout)); err != nil {
 		return err
 	}
-	var req Request
-	if err := readFrame(conn, &req); err != nil {
+	limit := MaxFrameBytes
+	if s.worker != nil {
+		limit = MaxWorkerFrameBytes
+	}
+	data, err := readFrameData(conn, limit)
+	if err != nil {
 		return err
 	}
 	after, err := verifiedPeerProcess(conn, s.config.ControllerUID, s.config.SocketGID)
 	if err != nil || !samePeerProcess(peer, after) || ctx.Err() != nil {
 		return ErrIdentity
+	}
+	var req Request
+	if strictJSON(data, &req) != nil {
+		var workerReq WorkerRequest
+		if s.worker == nil || strictJSON(data, &workerReq) != nil {
+			return ErrAuth
+		}
+		opDeadline := time.Now().Add(workerExchangeTimeout)
+		if expiry := time.Unix(workerReq.Grant.ExpiresAt, 0); expiry.Before(opDeadline) {
+			opDeadline = expiry
+		}
+		opCtx, cancel := context.WithDeadline(ctx, opDeadline)
+		defer cancel()
+		deadline, _ := opCtx.Deadline()
+		if conn.SetDeadline(deadline) != nil {
+			return ErrIdentity
+		}
+		drained := make(chan struct{})
+		go func() { defer close(drained); var extra [1]byte; _, _ = conn.Read(extra[:]); cancel() }()
+		defer func() { conn.Close(); <-drained }()
+		reply, err := executeWorkerRequest(opCtx, s.config, workerReq, s.key, s.worker.grants, s.worker.authority, func(nonce string) error {
+			current, err := verifiedPeerProcess(conn, s.config.ControllerUID, s.config.SocketGID)
+			if err != nil || !samePeerProcess(peer, current) {
+				return ErrIdentity
+			}
+			return s.replay.consume(nonce)
+		})
+		if err != nil || opCtx.Err() != nil {
+			return ErrAuth
+		}
+		return writeFrameLimit(conn, reply, MaxWorkerFrameBytes)
+	}
+	if len(data) > MaxFrameBytes {
+		return ErrProtocol
 	}
 	if !validRequest(req, s.config.Scope, s.key, time.Now()) {
 		return ErrAuth

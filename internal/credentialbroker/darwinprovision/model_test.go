@@ -12,6 +12,7 @@ import (
 
 	"go.mewis.me/codemcp/internal/credentialbroker"
 	"go.mewis.me/codemcp/internal/credentialbroker/macipc"
+	"go.mewis.me/codemcp/internal/credentialbroker/worker"
 )
 
 func testConfig() Config {
@@ -47,6 +48,33 @@ func TestProvisionedBrokerPolicyPinsConfigurationAndStartup(t *testing.T) {
 	body := string(FixedPlists()[BrokerPlist])
 	if !strings.Contains(body, "<string>--service-policy="+macipc.BrokerPolicyPath+"</string>") {
 		t.Fatal("broker launchd job omitted its protected configuration")
+	}
+}
+
+func TestProvisionedWorkerPolicyBindsHelperDigestAndWorkerGroup(t *testing.T) {
+	t.Setenv("CM_CONFIG_DIR", t.TempDir())
+	c := testConfig()
+	p := macipc.BrokerPolicy{Version: 1, SocketPath: "/private/run/codemcp/broker-ipc/broker.sock", BrokerUID: c.Broker.UID, BrokerGID: c.Broker.GID,
+		ControllerUID: c.Controller.UID, ControllerGID: c.Controller.GID, WorkerUID: c.Worker.UID, SocketGID: 422,
+		AuthKeyPath: "/private/var/db/broker-inspect-key/key", NonceDir: "/private/var/db/broker-inspect-nonces", BrokerImageSHA256: c.BrokerBinary.SHA256,
+		HelperPolicySHA256: strings.Repeat("b", 64), Scope: credentialbroker.OperationScope{Domain: "workspace", Account: "operator", Name: "inspect"},
+		Worker: &macipc.BrokerWorkerPolicy{GrantKeyPath: "/private/var/db/broker-worker-key/key", NonceDir: "/private/var/db/broker-worker-nonces"}}
+	h := macipc.Config{SocketPath: "/private/run/codemcp/helper-ipc/helper.sock", PlistPath: HelperPlist, HelperPath: HelperExecutable, Label: HelperLabel,
+		ControllerUID: c.Broker.UID, SocketGID: c.Broker.GID, WorkerUID: c.Worker.UID,
+		ControllerKeyPath: "/private/var/db/broker-helper-key/key", HelperKeyPath: "/private/var/db/helper-key/key", ReplayDir: "/private/var/db/helper-replay",
+		Scope: macipc.Scope{WorkspaceID: "workspace", AttemptID: "attempt", WorkspaceRoot: "/Users/operator/project", Root: "/private/worker/run", WorkerUID: c.Worker.UID},
+		Worker: &macipc.WorkerPolicy{Config: worker.Config{BrokerUID: c.Broker.UID, BrokerGID: c.Broker.GID, ControllerUID: c.Controller.UID, ControllerGID: c.Controller.GID,
+			StagingParent: "/private/var/codemcp-workers", LeaseDir: "/private/var/db/worker-leases", OperatorConfigRoots: []string{"/Users/operator/.cm"}},
+			WorkerGID: c.Worker.GID, GrantKeyPath: "/private/var/db/helper-worker-key/key", GrantNonceDir: "/private/var/db/helper-worker-nonces", WorkspaceRoots: []string{"/Users/operator/project"}}}
+	if !brokerHelperPolicyMatchesConfig(c, p, h, p.HelperPolicySHA256) {
+		t.Fatal("matching reviewed helper worker policy refused")
+	}
+	if brokerHelperPolicyMatchesConfig(c, p, h, strings.Repeat("c", 64)) {
+		t.Fatal("unreviewed helper bytes accepted")
+	}
+	h.Worker.WorkerGID++
+	if brokerHelperPolicyMatchesConfig(c, p, h, p.HelperPolicySHA256) {
+		t.Fatal("unreviewed worker group accepted")
 	}
 }
 
