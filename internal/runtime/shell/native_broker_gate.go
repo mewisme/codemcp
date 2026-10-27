@@ -16,8 +16,15 @@ var (
 )
 
 type NativeBrokerGate struct {
-	config credentialbroker.Config
-	probe  func(context.Context, credentialbroker.Config) (credentialbroker.Status, error)
+	config    credentialbroker.Config
+	probe     func(context.Context, credentialbroker.Config) (credentialbroker.Status, error)
+	resources nativeBrokerWorkerResources
+}
+
+type nativeBrokerWorkerResources interface {
+	Provision(context.Context, AgentProcessRequest, NativeWorkerPrincipal) error
+	Verify(context.Context, AgentProcessRequest, NativeWorkerPrincipal) error
+	Release(context.Context, NativeWorkerRootScope, NativeWorkerPrincipal) error
 }
 
 func NewNativeBrokerGate(config credentialbroker.Config) *NativeBrokerGate {
@@ -61,14 +68,27 @@ func (gate *NativeBrokerGate) AuthorizeNativeWorker(ctx context.Context, _ Agent
 	return gate.Check(ctx)
 }
 
-func (gate *NativeBrokerGate) VerifyNativeWorkerAccess(ctx context.Context, _ AgentProcessRequest, _ NativeWorkerPrincipal) error {
+func (gate *NativeBrokerGate) VerifyNativeWorkerAccess(ctx context.Context, request AgentProcessRequest, principal NativeWorkerPrincipal) error {
+	if gate != nil && gate.resources != nil {
+		return gate.resources.Verify(ctx, request, principal)
+	}
 	return gate.Check(ctx)
+}
+
+func (gate *NativeBrokerGate) ReleaseNativeWorkerScope(ctx context.Context, scope NativeWorkerRootScope, principal NativeWorkerPrincipal) error {
+	if gate == nil || gate.resources == nil {
+		return errors.Join(ErrProtectedBrokerNotReady, errors.New("readiness-only broker cannot release a worker scope"))
+	}
+	return gate.resources.Release(ctx, scope, principal)
 }
 
 func (gate *NativeBrokerGate) ReleaseNativeWorkerResources(ctx context.Context, _ AgentIdentity, _ string, _ NativeWorkerPrincipal) error {
 	return errors.Join(ErrProtectedBrokerNotReady, errors.New("readiness-only broker does not own worker provisioning or cleanup"))
 }
 
-func (gate *NativeBrokerGate) ProvisionNativeWorkerRoot(ctx context.Context, _ AgentProcessRequest, _ NativeWorkerPrincipal) error {
+func (gate *NativeBrokerGate) ProvisionNativeWorkerRoot(ctx context.Context, request AgentProcessRequest, principal NativeWorkerPrincipal) error {
+	if gate != nil && gate.resources != nil {
+		return gate.resources.Provision(ctx, request, principal)
+	}
 	return errors.Join(ErrProtectedBrokerNotReady, errors.New("readiness-only broker cannot provision a restricted worker root"))
 }

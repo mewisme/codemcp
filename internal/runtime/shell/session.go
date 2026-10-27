@@ -299,6 +299,16 @@ func (m *Manager) releaseAgentEnvironment(ctx context.Context, identity AgentIde
 	if !fenced || active != 0 || unsafe || foregroundActive {
 		return fmt.Errorf("%w: native worker state still has live, unsafe, or unfenced activity", ErrNativeAgentLauncherUnavailable)
 	}
+	if ctx == nil {
+		return ErrNativeAgentLauncherUnavailable
+	}
+	if err := ctx.Err(); err != nil {
+		return err
+	}
+	if caller, managed := AgentIdentityFromContext(ctx); managed && caller != claim.scope.Identity {
+		return fmt.Errorf("%w: cleanup identity differs from the claimed worker", ErrNativeAgentLauncherUnavailable)
+	}
+	ctx = WithAgentIdentity(ctx, claim.scope.Identity)
 	var releaseErr error
 	if releaser, ok := claim.launcher.(NativeWorkerRootScopeReleaser); ok {
 		releaseErr = releaser.ReleaseNativeWorkerRootScope(ctx, claim.scope)
@@ -903,7 +913,7 @@ func (m *Manager) runOnce(ctx context.Context, command, cwd, workspaceRoot, work
 				err = checkNativeAdmissionPreflight(runCtx, native)
 			}
 			if err == nil {
-				err = m.claimNativeAgentRoot(identity, request.WorkspaceID, request.AgentRoot, native)
+				err = m.claimNativeAgentRequest(request, native)
 			}
 			if err == nil {
 				nativeProcess, err = m.prepareNativeAgentProcess(runCtx, request, cmd, native, false)

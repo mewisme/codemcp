@@ -276,11 +276,19 @@ separate provision and verify grants with fresh nonces; key bytes are cleared
 before socket I/O. The broker remains responsible for authenticating each
 operation and consuming its durable replay marker.
 
-The native runtime still requires a scope-aware adapter from its trusted agent
-identity to these worker requests and an independently privileged process
-launcher. A non-root controller cannot switch to a distinct worker UID merely
-by setting subprocess credentials. Resource-operation success and status
-inspection therefore cannot enable the native launch readiness gate.
+An opt-in Linux native broker resource gate now derives these requests from
+the trusted agent identity and full workspace scope. The exact identity key,
+including its attempt generation or session digest, becomes the broker attempt
+identifier. Cleanup uses the manager's stored scope and identity; a foreign
+managed context cannot replace it. Existing worker-owned roots request broker
+verification instead of another provisioning handoff. The broker journal and
+inode checks remain authoritative; local ownership alone cannot establish a lease.
+
+Runtime activation still requires reservation of an empty controller-owned
+root under the configured staging parent and an independently privileged
+process launcher. A non-root controller cannot switch to a distinct worker UID
+merely by setting subprocess credentials. Resource-operation success and
+status inspection therefore cannot enable the native launch readiness gate.
 
 The separate `workerhelper` CLI accepts `--policy=/etc/codemcp/worker-helper/service.json`
 with exactly one of `--inspect` or `--serve`. The policy and signing key are
