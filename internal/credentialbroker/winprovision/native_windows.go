@@ -17,14 +17,24 @@ import (
 
 type Native struct{}
 
-func (Native) Create(ctx context.Context, r Resource) error { return createNativeService(ctx, r) }
+func (Native) Create(ctx context.Context, r Resource) error {
+	if r.Kind == ProtectedDirectory {
+		return createNativeDirectory(ctx, r)
+	}
+	return createNativeService(ctx, r)
+}
 func (Native) Repair(ctx context.Context, r Resource, before Observation) error {
 	return repairNativeService(ctx, r, before)
 }
 func (Native) Restore(ctx context.Context, r Resource, before Observation) error {
 	return restoreNativeService(ctx, r, before)
 }
-func (Native) Remove(ctx context.Context, r Resource) error { return removeNativeService(ctx, r) }
+func (Native) Remove(ctx context.Context, r Resource) error {
+	if r.Kind == ProtectedDirectory {
+		return removeNativeDirectory(ctx, r)
+	}
+	return removeNativeService(ctx, r)
+}
 
 type NativeOperator struct{}
 
@@ -72,7 +82,7 @@ func (Native) Inspect(ctx context.Context, r Resource) (Observation, error) {
 	if r.Kind == Service {
 		return inspectService(r)
 	}
-	return inspectDirectory(r)
+	return inspectNativeDirectory(ctx, r)
 }
 
 func inspectService(r Resource) (Observation, error) {
@@ -127,45 +137,6 @@ func inspectService(r Resource) (Observation, error) {
 	return o, nil
 }
 
-func inspectDirectory(r Resource) (Observation, error) {
-	o := Observation{SafeAncestors: safeWindowsParents(r.Name)}
-	if !o.SafeAncestors {
-		return o, ErrUnsafe
-	}
-	attrs, err := windows.GetFileAttributes(windows.StringToUTF16Ptr(r.Name))
-	if errors.Is(err, windows.ERROR_FILE_NOT_FOUND) || errors.Is(err, windows.ERROR_PATH_NOT_FOUND) {
-		return o, nil
-	}
-	if err != nil {
-		return o, err
-	}
-	o.Exists = true
-	if attrs&windows.FILE_ATTRIBUTE_DIRECTORY == 0 || attrs&windows.FILE_ATTRIBUTE_REPARSE_POINT != 0 {
-		return o, ErrUnsafe
-	}
-	broker, worker, err := protectedServiceSIDs()
-	if err != nil {
-		return o, err
-	}
-	sd, err := windows.GetNamedSecurityInfo(r.Name, windows.SE_FILE_OBJECT, windows.OWNER_SECURITY_INFORMATION|windows.DACL_SECURITY_INFORMATION)
-	if err != nil {
-		return o, err
-	}
-	o.OwnerVerified, o.DescriptorVerified = secretSecurity(sd, broker, worker)
-	if !o.DescriptorVerified {
-		return o, ErrUnsafe
-	}
-	entries, err := os.ReadDir(r.Name)
-	if err != nil {
-		return o, err
-	}
-	o.Empty = len(entries) == 0
-	o.IdentityVerified = true
-	o.PolicyMatched = o.OwnerVerified && o.DescriptorVerified
-	o.Managed = false
-	return o, nil
-}
-
 func safeWindowsParents(name string) bool {
 	clean := filepath.Clean(name)
 	if !filepath.IsAbs(clean) || strings.HasPrefix(clean, `\\`) || strings.Contains(clean[len(filepath.VolumeName(clean)):], ":") {
@@ -193,10 +164,19 @@ func safeWindowsParents(name string) bool {
 }
 
 func protectedServiceSIDs() (*windows.SID, *windows.SID, error) {
-	broker, _, _, brokerErr := windows.LookupSID("", `NT SERVICE\CodeMCPCredentialBroker`)
-	worker, _, _, workerErr := windows.LookupSID("", `NT SERVICE\CodeMCPWorkerHelper`)
+	broker, brokerErr := nativeServiceSID("CodeMCPCredentialBroker")
+	worker, workerErr := nativeServiceSID("CodeMCPWorkerHelper")
 	if brokerErr != nil || workerErr != nil || !dedicatedServiceSIDs(broker, worker) {
 		return nil, nil, ErrUnsafe
+	}
+	for account, expected := range map[string]*windows.SID{
+		`NT SERVICE\CodeMCPCredentialBroker`: broker,
+		`NT SERVICE\CodeMCPWorkerHelper`:     worker,
+	} {
+		actual, _, _, err := windows.LookupSID("", account)
+		if err == nil && !actual.Equals(expected) || err != nil && !errors.Is(err, windows.ERROR_NONE_MAPPED) {
+			return nil, nil, ErrUnsafe
+		}
 	}
 	return broker, worker, nil
 }

@@ -623,8 +623,33 @@ and ACLs matching the installer event store. An exclusive handle serializes
 mutation until completion or rollback. Missing or unsafe lock files stop the
 operation; waiting is bounded and cancellable. State and approval expiry are
 checked again after the wait, before consuming approval. This service
-ownership support does not complete Windows protected-directory provisioning,
-SCM activation, or the required native host tests.
+ownership support does not establish SCM activation or native host acceptance.
+
+The native directory adapter requires the fixed local NTFS broker parent
+`C:\ProgramData\CodeMCP\broker` to be provisioned under protected
+SYSTEM/Administrators control. It pins the volume and every path component
+without following reparse points and keeps parent handles open while it opens
+or creates the broker's `keys` and `journal` directories. Creation assigns
+broker ownership and a protected DACL granting the broker full access and
+denying the worker. Independent installer records bind volume, file ID and
+creation time; an unsealed directory is not adopted by name.
+
+Directory inspection and creation use a duplicated installer token with
+`SeBackupPrivilege` and `SeRestorePrivilege` on a dedicated locked thread.
+The process token is unchanged, and the thread returns to the pool only after
+impersonation has been cleared and verified. Missing privileges or uncertain
+restoration stop the operation. Service SIDs are derived through the operating
+system before services exist, then cross-checked against registered accounts
+when available.
+
+Uninstall removes eligible stopped services while retaining protected
+credential and replay directories, including populated directories. The result
+lists retained resources and records retention in the installer journal.
+Rollback may remove a newly created directory only through its pinned handle,
+after verifying its recorded identity, broker DACL and emptiness. No recursive
+deletion, credential reset or automatic adoption is performed. Native Windows
+privilege, filesystem and service acceptance still require a real host.
+
 To independently re-evaluate a saved `credentialbroker --preview-provisioning`
 JSON document, use the separate `go run ./cmd/brokerprovision` tool with
 `--review-file=<saved.json> --review-sha256=<externally-reviewed-os_review_sha256>

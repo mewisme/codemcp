@@ -232,6 +232,7 @@ type Result struct {
 	Changes                []Change
 	Events                 []Record
 	RequiresReconciliation bool
+	Retained               []Resource
 }
 
 type Config struct {
@@ -283,8 +284,11 @@ func candidate(p Proposal, resources []Resource, observed []Observation) ([]Chan
 				changes = append(changes, Change{r, "repair"})
 			}
 		case Uninstall:
-			if r.Kind == Service && !o.Stopped || r.Kind == ProtectedDirectory && !o.Empty || !o.PolicyMatched {
+			if !o.PolicyMatched || r.Kind == Service && !o.Stopped {
 				return nil, fmt.Errorf("%w: unsafe removal %s", ErrUnsafe, r.Name)
+			}
+			if r.Kind == ProtectedDirectory {
+				continue
 			}
 			changes = append(changes, Change{r, "remove"})
 		}
@@ -331,6 +335,13 @@ func Run(ctx context.Context, p Proposal, cfg Config) (result Result, err error)
 		}
 	}
 	result.Changes, err = candidate(p, resources, observed)
+	if err == nil && p.Operation == Uninstall {
+		for i, resource := range resources {
+			if resource.Kind == ProtectedDirectory && observed[i].Exists {
+				result.Retained = append(result.Retained, resource)
+			}
+		}
+	}
 	if err != nil || cfg.Mode != Apply {
 		return result, err
 	}
@@ -397,7 +408,7 @@ func Run(ctx context.Context, p Proposal, cfg Config) (result Result, err error)
 		ctx = context.WithValue(ctx, nativePermitKey{}, permit)
 	}
 	result.Mode = Apply
-	if len(result.Changes) == 0 {
+	if len(result.Changes) == 0 && len(result.Retained) == 0 {
 		return result, nil
 	}
 	receiptBytes, err := json.Marshal(cfg.Receipt)
@@ -407,6 +418,13 @@ func Run(ctx context.Context, p Proposal, cfg Config) (result Result, err error)
 	receiptHash := sha256.Sum256(receiptBytes)
 	record := func(r Resource, action, outcome string) Record {
 		return Record{ProposalDigest: digest, ApprovalDigest: hex.EncodeToString(receiptHash[:]), OperatorSID: operator, Operation: p.Operation, Resource: r.Name, Action: action, Outcome: outcome}
+	}
+	for _, resource := range result.Retained {
+		event := record(resource, "retain", "protected-data-preserved")
+		if err := cfg.Journal.Append(ctx, event); err != nil {
+			return result, errors.Join(ErrUnsafe, err)
+		}
+		result.Events = append(result.Events, event)
 	}
 	performed := make([]Change, 0, len(result.Changes))
 	rollback := func(cause error) (Result, error) {

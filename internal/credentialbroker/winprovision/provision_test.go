@@ -194,7 +194,7 @@ func TestProvenanceFailureBeforeWriteAndSafeRollback(t *testing.T) {
 	}
 }
 
-func TestUninstallMustBeStoppedAndEmpty(t *testing.T) {
+func TestUninstallRequiresStoppedServicesAndRetainsDirectories(t *testing.T) {
 	b := newTestBackend(t)
 	resources, _ := (Proposal{Operation: Install}).resources()
 	for _, r := range resources {
@@ -210,7 +210,7 @@ func TestUninstallMustBeStoppedAndEmpty(t *testing.T) {
 		b.states[r.Name] = o
 	}
 	r, err := Run(context.Background(), Proposal{Operation: Uninstall}, Config{Backend: b})
-	if err != nil || len(r.Changes) != 4 || r.Changes[0].Resource.Name != resources[3].Name {
+	if err != nil || len(r.Changes) != 2 || len(r.Retained) != 2 || r.Changes[0].Resource.Name != resources[3].Name {
 		t.Fatalf("uninstall order: %+v %v", r, err)
 	}
 	if len(b.mutations) != 0 {
