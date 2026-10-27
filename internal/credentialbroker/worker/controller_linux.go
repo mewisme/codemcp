@@ -53,7 +53,7 @@ func (c *LinuxController) validate() error {
 	return c.verifyIdentity(cfg.ControllerUID, c.group, cfg.SocketGID)
 }
 
-func (c *LinuxController) Call(ctx context.Context, operation Operation, req Request) error {
+func (c *LinuxController) authorizeRequest(ctx context.Context, operation Operation, req Request) error {
 	if ctx == nil {
 		return ErrGrant
 	}
@@ -78,6 +78,13 @@ func (c *LinuxController) Call(ctx context.Context, operation Operation, req Req
 	}
 	if !validSignedGrantScope(scope) || pathsOverlap(c.keyPath, req.WorkspaceRoot) || pathsOverlap(c.keyPath, req.Root) {
 		return ErrUnsafePath
+	}
+	return nil
+}
+
+func (c *LinuxController) Call(ctx context.Context, operation Operation, req Request) error {
+	if err := c.authorizeRequest(ctx, operation, req); err != nil {
+		return err
 	}
 	key, err := c.readKey(c.keyPath, c.config.ControllerUID)
 	defer clear(key)

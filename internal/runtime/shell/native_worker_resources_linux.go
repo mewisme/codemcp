@@ -23,17 +23,40 @@ type linuxNativeWorkerResources struct {
 	controllerGID uint32
 	client        nativeWorkerOperationClient
 	owner         func(string) (uint32, uint32, error)
+	allocator     *worker.LinuxRootAllocator
+	stagingParent string
 }
 
 // NewLinuxNativeBrokerGate adds resource operations without enabling process admission.
-func NewLinuxNativeBrokerGate(cfg credentialbroker.Config, controllerGID uint32, keyPath string) (*NativeBrokerGate, error) {
-	client, err := worker.NewLinuxController(cfg, controllerGID, keyPath)
+func NewLinuxNativeBrokerGate(cfg credentialbroker.Config, rootConfig worker.Config, keyPath string) (*NativeBrokerGate, error) {
+	client, err := worker.NewLinuxController(cfg, rootConfig.ControllerGID, keyPath)
+	if err != nil {
+		return nil, errors.Join(ErrProtectedBrokerNotReady, err)
+	}
+	allocator, err := worker.NewLinuxRootAllocator(client, rootConfig)
 	if err != nil {
 		return nil, errors.Join(ErrProtectedBrokerNotReady, err)
 	}
 	gate := NewNativeBrokerGate(cfg)
-	gate.resources = &linuxNativeWorkerResources{config: cfg, controllerGID: controllerGID, client: client, owner: nativeRootOwner}
+	gate.resources = &linuxNativeWorkerResources{config: cfg, controllerGID: rootConfig.ControllerGID, client: client, owner: nativeRootOwner, allocator: allocator, stagingParent: rootConfig.StagingParent}
 	return gate, nil
+}
+
+func (r *linuxNativeWorkerResources) Reserve(ctx context.Context, scope NativeWorkerRootScope, principal NativeWorkerPrincipal) (NativeWorkerRootReservation, error) {
+	if r == nil || r.allocator == nil || scope.Root != "" {
+		return nil, ErrProtectedBrokerNotReady
+	}
+	scope.Root = filepath.Join(r.stagingParent, "reservation")
+	req, err := r.request(ctx, scope, principal)
+	if err != nil {
+		return nil, err
+	}
+	req.Root = ""
+	reservation, err := r.allocator.Reserve(ctx, req)
+	if reservation == nil {
+		return nil, err
+	}
+	return reservation, err
 }
 
 func nativeRootOwner(path string) (uint32, uint32, error) {
@@ -99,6 +122,9 @@ func (r *linuxNativeWorkerResources) Provision(ctx context.Context, request Agen
 		operation = worker.OperationVerify
 	} else if uid != uint32(r.config.ControllerUID) || gid != r.controllerGID {
 		return ErrProtectedBrokerNotReady
+	}
+	if err := handoffNativeEnvironmentRoot(ctx, request); err != nil {
+		return err
 	}
 	return r.client.Call(ctx, operation, req)
 }

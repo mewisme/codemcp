@@ -31,6 +31,19 @@ func NewNativeBrokerGate(config credentialbroker.Config) *NativeBrokerGate {
 	return &NativeBrokerGate{config: config, probe: credentialbroker.QueryStatus}
 }
 
+func (gate *NativeBrokerGate) ReserveNativeWorkerRoot(ctx context.Context, scope NativeWorkerRootScope, principal NativeWorkerPrincipal) (NativeWorkerRootReservation, error) {
+	if gate == nil || gate.resources == nil {
+		return nil, ErrProtectedBrokerNotReady
+	}
+	reserver, ok := gate.resources.(interface {
+		Reserve(context.Context, NativeWorkerRootScope, NativeWorkerPrincipal) (NativeWorkerRootReservation, error)
+	})
+	if !ok {
+		return nil, ErrProtectedBrokerNotReady
+	}
+	return reserver.Reserve(ctx, scope, principal)
+}
+
 func NewBrokerBackedNativeAgentLauncher(config credentialbroker.Config, principal NativeWorkerPrincipal) (NativeAgentLauncher, error) {
 	if err := validateBrokerWorkerSeparation(config, principal); err != nil {
 		return nil, errors.Join(ErrProtectedBrokerNotReady, err)

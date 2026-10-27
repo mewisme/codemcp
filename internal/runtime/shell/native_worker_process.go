@@ -54,6 +54,17 @@ type osNativeWorkerLauncher struct {
 	readiness NativeWorkerReadiness
 }
 
+func (launcher *osNativeWorkerLauncher) ReserveNativeWorkerRoot(ctx context.Context, scope NativeWorkerRootScope) (NativeWorkerRootReservation, error) {
+	if launcher == nil || launcher.readiness == nil {
+		return nil, ErrNativeAgentLauncherUnavailable
+	}
+	reserver, ok := launcher.readiness.(NativeWorkerRootReservationAuthority)
+	if !ok {
+		return nil, ErrNativeAgentLauncherUnavailable
+	}
+	return reserver.ReserveNativeWorkerRoot(ctx, scope, launcher.principal)
+}
+
 func (launcher *osNativeWorkerLauncher) CheckNativeAdmission(ctx context.Context) error {
 	if launcher == nil || launcher.readiness == nil {
 		return ErrNativeAgentLauncherUnavailable

@@ -309,6 +309,17 @@ func (m *Manager) releaseAgentEnvironment(ctx context.Context, identity AgentIde
 		return fmt.Errorf("%w: cleanup identity differs from the claimed worker", ErrNativeAgentLauncherUnavailable)
 	}
 	ctx = WithAgentIdentity(ctx, claim.scope.Identity)
+	if discarded, err := discardNativeEnvironmentReservation(ctx, claim.scope); err != nil {
+		return err
+	} else if discarded {
+		if err := ConfirmReleasedNativeAgentRoot(identity, claim.scope.Root); err != nil {
+			return err
+		}
+		m.mu.Lock()
+		delete(m.nativeRoots, key)
+		m.mu.Unlock()
+		return nil
+	}
 	var releaseErr error
 	if releaser, ok := claim.launcher.(NativeWorkerRootScopeReleaser); ok {
 		releaseErr = releaser.ReleaseNativeWorkerRootScope(ctx, claim.scope)
@@ -887,7 +898,17 @@ func (m *Manager) runOnce(ctx context.Context, command, cwd, workspaceRoot, work
 	if policy.Path == nil {
 		policy.Path = m.workspaces.ShellPath()
 	}
-	environment, envErr := policy.environmentForCommand(ctx, mergeExecutablePath(shellPath, policy.Path))
+	environmentCtx := ctx
+	if identity, managed := AgentIdentityFromContext(ctx); managed && policy.Mode != AgentSandboxModeHost && native != nil {
+		if err := checkNativeAdmissionPreflight(runCtx, native); err != nil {
+			return ExecResult{}, errors.Join(err, execution.Finish(ExecutionStatusFailed, nil, false))
+		}
+		if err := reserveNativeEnvironmentRoot(runCtx, NativeWorkerRootScope{WorkspaceID: workspaceID, WorkspaceRoot: workspaceRoot, Identity: identity}, native); err != nil {
+			return ExecResult{}, errors.Join(err, execution.Finish(ExecutionStatusFailed, nil, false))
+		}
+		environmentCtx = withNativeReservationEnvironment(ctx, native)
+	}
+	environment, envErr := policy.environmentForCommand(environmentCtx, mergeExecutablePath(shellPath, policy.Path))
 	if envErr != nil {
 		return ExecResult{}, errors.Join(envErr, execution.Finish(ExecutionStatusFailed, nil, false))
 	}
@@ -909,9 +930,6 @@ func (m *Manager) runOnce(ctx context.Context, command, cwd, workspaceRoot, work
 			// Explicit operator-selected host execution is not an isolation boundary.
 		} else if native != nil {
 			err = validateNativeAgentRequest(runCtx, request, cmd)
-			if err == nil {
-				err = checkNativeAdmissionPreflight(runCtx, native)
-			}
 			if err == nil {
 				err = m.claimNativeAgentRequest(request, native)
 			}

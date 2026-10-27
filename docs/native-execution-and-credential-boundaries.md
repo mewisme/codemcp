@@ -284,11 +284,25 @@ managed context cannot replace it. Existing worker-owned roots request broker
 verification instead of another provisioning handoff. The broker journal and
 inode checks remain authoritative; local ownership alone cannot establish a lease.
 
-Runtime activation still requires reservation of an empty controller-owned
-root under the configured staging parent and an independently privileged
-process launcher. A non-root controller cannot switch to a distinct worker UID
-merely by setting subprocess credentials. Resource-operation success and
-status inspection therefore cannot enable the native launch readiness gate.
+Linux root allocation now reserves an unpredictable, empty controller-owned
+`0700` directory directly under the configured staging parent. It pins parent
+and root inodes through no-follow descriptors and validates the configured
+controller, scope, protected paths and local filesystem before publication.
+Foreground and background admission run before reservation; environment
+construction leaves the subtree empty for the privileged broker to create.
+Reservations remain bound to their original workspace, attempt and launcher.
+
+Cleanup can discard an empty unpublished reservation through its original
+inode proof. Failed or canceled allocations retain their cleanup capability,
+and rejected reservations cannot be adopted by retry. A broker handoff
+permanently disables local discard, including after an uncertain IPC result;
+subsequent cleanup requires the broker's durable lease authority.
+
+Runtime activation still requires an independently privileged process launcher
+and real host verification. A non-root controller cannot switch to a distinct
+worker UID merely by setting subprocess credentials. Resource-operation
+success and status inspection therefore cannot enable the native launch
+readiness gate.
 
 The separate `workerhelper` CLI accepts `--policy=/etc/codemcp/worker-helper/service.json`
 with exactly one of `--inspect` or `--serve`. The policy and signing key are

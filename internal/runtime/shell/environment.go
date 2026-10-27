@@ -31,9 +31,10 @@ var ErrAgentEnvironmentUnavailable = errors.New("managed agent shell environment
 
 var agentEnvironmentRoots = struct {
 	sync.Mutex
-	roots  map[string]string
-	closed map[string]struct{}
-	native map[string]bool
+	roots        map[string]string
+	closed       map[string]struct{}
+	native       map[string]bool
+	reservations map[string]nativeEnvironmentReservation
 }{roots: make(map[string]string), closed: make(map[string]struct{}), native: make(map[string]bool)}
 
 func shellEnvironment(ctx context.Context, shellPath []string) []string {
@@ -96,7 +97,7 @@ func buildShellExecutionEnvironment(ctx context.Context, shellPath []string, pol
 				delete(values, name)
 			}
 		}
-		root, err := ensureAgentEnvironmentRoot(identity)
+		root, err := ensureAgentEnvironmentRootForContext(ctx, identity)
 		if err != nil {
 			return shellExecutionEnvironment{}, fmt.Errorf("%w: %v", ErrAgentEnvironmentUnavailable, err)
 		}
@@ -254,6 +255,10 @@ func expandHostShellReferences(value string, host map[string]environmentValue) s
 }
 
 func ensureAgentEnvironmentRoot(identity AgentIdentity) (string, error) {
+	return ensureAgentEnvironmentRootForContext(nil, identity)
+}
+
+func ensureAgentEnvironmentRootForContext(ctx context.Context, identity AgentIdentity) (string, error) {
 	key := identity.key()
 	if key == "" {
 		return "", errors.New("invalid agent identity")
@@ -263,6 +268,9 @@ func ensureAgentEnvironmentRoot(identity AgentIdentity) (string, error) {
 	if _, closed := agentEnvironmentRoots.closed[key]; closed {
 		return "", ErrAgentResourcesClosed
 	}
+	if reservation, exists := agentEnvironmentRoots.reservations[key]; exists && !reservationEnvironmentAllowed(ctx, key, reservation) {
+		return "", ErrAgentEnvironmentUnavailable
+	}
 	if root := agentEnvironmentRoots.roots[key]; root != "" {
 		if agentEnvironmentRoots.native[key] {
 			info, err := os.Lstat(root)
@@ -271,6 +279,10 @@ func ensureAgentEnvironmentRoot(identity AgentIdentity) (string, error) {
 			}
 			if !info.IsDir() || info.Mode()&os.ModeSymlink != 0 {
 				return "", ErrAgentEnvironmentUnavailable
+			}
+		} else if reservation, ok := agentEnvironmentRoots.reservations[key]; ok {
+			if err := reservation.reservation.Validate(context.Background()); err != nil {
+				return "", err
 			}
 		} else {
 			if err := validateAgentEnvironmentRoot(root); err != nil {
@@ -352,6 +364,18 @@ func CleanupAgentShellEnvironment(identity AgentIdentity) error {
 	agentEnvironmentRoots.Lock()
 	defer agentEnvironmentRoots.Unlock()
 	agentEnvironmentRoots.closed[key] = struct{}{}
+	if current, ok := agentEnvironmentRoots.reservations[key]; ok && !agentEnvironmentRoots.native[key] {
+		discarded, err := current.reservation.Discard(context.Background())
+		if err != nil {
+			return err
+		}
+		if !discarded {
+			return ErrNativeAgentLauncherUnavailable
+		}
+		delete(agentEnvironmentRoots.reservations, key)
+		delete(agentEnvironmentRoots.roots, key)
+		return nil
+	}
 	if agentEnvironmentRoots.native[key] {
 		return errors.New("native agent root is owned by the protected broker; operator cleanup is forbidden")
 	}
@@ -378,6 +402,11 @@ func MarkNativeAgentRoot(identity AgentIdentity, root string) error {
 	}
 	if current := agentEnvironmentRoots.roots[key]; current == "" || filepath.Clean(current) != filepath.Clean(root) {
 		return errors.New("native agent root does not match its reserved private environment")
+	}
+	if reservation, ok := agentEnvironmentRoots.reservations[key]; ok {
+		if err := reservation.reservation.Validate(context.Background()); err != nil {
+			return err
+		}
 	}
 	info, err := os.Lstat(root)
 	if err != nil || !info.IsDir() || info.Mode()&os.ModeSymlink != 0 {
@@ -407,6 +436,7 @@ func ConfirmReleasedNativeAgentRoot(identity AgentIdentity, root string) error {
 	agentEnvironmentRoots.closed[key] = struct{}{}
 	delete(agentEnvironmentRoots.roots, key)
 	delete(agentEnvironmentRoots.native, key)
+	delete(agentEnvironmentRoots.reservations, key)
 	return nil
 }
 

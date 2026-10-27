@@ -365,7 +365,17 @@ func (m *ProcessManager) Start(ctx context.Context, workspaceID, command string)
 	if policy.Path == nil {
 		policy.Path = m.workspaces.ShellPath()
 	}
-	environment, err := policy.environmentForCommand(ctx, mergeExecutablePath(provider.Path, commandSearchPath(plan, policy.Path)))
+	environmentCtx := ctx
+	if isAgent && !hostMode && native != nil {
+		if err := checkNativeAdmissionPreflight(ctx, native); err != nil {
+			return StartResult{}, errors.Join(ErrAgentProcessIsolationUnavailable, err)
+		}
+		if err := reserveNativeEnvironmentRoot(ctx, NativeWorkerRootScope{WorkspaceID: workspaceID, WorkspaceRoot: workspaceItem.Path, Identity: identity}, native); err != nil {
+			return StartResult{}, errors.Join(ErrAgentProcessIsolationUnavailable, err)
+		}
+		environmentCtx = withNativeReservationEnvironment(ctx, native)
+	}
+	environment, err := policy.environmentForCommand(environmentCtx, mergeExecutablePath(provider.Path, commandSearchPath(plan, policy.Path)))
 	if err != nil {
 		return StartResult{}, err
 	}
@@ -423,9 +433,6 @@ func (m *ProcessManager) Start(ctx context.Context, workspaceID, command string)
 			// Host execution is an explicit operator trust choice, not sandbox isolation.
 		} else if native != nil {
 			err = validateNativeAgentRequest(processCtx, request, cmd)
-			if err == nil {
-				err = checkNativeAdmissionPreflight(ctx, native)
-			}
 			if err == nil {
 				err = m.shell.claimNativeAgentRequest(request, native)
 			}

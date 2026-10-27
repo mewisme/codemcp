@@ -9,6 +9,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Security
 
+- Linux native worker roots now begin as empty controller-owned reservations under the configured staging directory, with pinned parent/root inodes and cleanup that rejects replacement or populated directories. Foreground and background environment setup preserves the empty handoff to the broker, tracks canceled or failed allocations, and prevents local deletion once broker provisioning may have started.
 - Linux native broker resource operations now bind provision, verify and release to the trusted managed attempt, full workspace scope and configured worker identity. Foreground cleanup retains the workspace root and restores the stored attempt identity for operator cleanup, while rejecting foreign or canceled contexts. Successful resource operations still cannot enable native process launch.
 - Linux controller-to-broker worker calls now recheck controller identity immediately before IPC, reread the protected signing key for each request, and clear key bytes before socket I/O. Provision and verify keep distinct signed grants, and reserved UID/GID values are rejected when signing or validating worker grants. These operations do not enable native process launch without independent OS authority.
 - Linux/WSL protected broker provisioning rejects UID/GID values outside the native 32-bit range, including the reserved ownership sentinel, before consuming approval or touching OS resources. Direct backend operations use the same resource validation as signed proposals, preventing truncated identities and inconsistent principal metadata checks.
@@ -56,6 +57,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - Removed the `cm config export` and `cm config import` commands and their portable JSON configuration bundle persistence. Configuration snapshot, diff, patch, verification, and secret migration remain available.
 
 ### Added
+
+- MCP workspace instructions support SHA-256 `manifest`, `delta`, and `lazy_rules` responses with verified reconstruction. Profiles exposing `load_rules` and `ack_rules` default to body-free lazy rules and require trusted-session acknowledgement before workspace mutations; older profiles retain the legacy full response. Explicit full responses do not disable negotiated enforcement.
+- Versioned Skill discovery and retrieval expose `skill_catalog` and `load_skill_revision` with content hashes, conditional unchanged responses, and UTF-8-safe revision-pinned chunks, without eagerly activating Skill instructions. Native MCP `skills/get` also returns content integrity metadata.
 
 - Protected broker operator provisioning now pins Windows service executable identity and requires a signed, scope-bound admission for guarded SCM operations, while denying production mutation when the independent trust anchor is unavailable. Darwin provisioning pins approved executable SHA-256 and Apple Team ID, rechecks signatures and launchd process identities, and preserves one-use receipt and rollback boundaries. These remain operator-provisioned capabilities, not automatic native READY. New strict Linux rootless CI checks verify two broker restarts and require real key/vault/endpoint denial evidence; Windows native tests can run through WSL interop and macOS-native unit tests have a dedicated source-only script.
 
