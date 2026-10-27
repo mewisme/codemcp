@@ -9,6 +9,7 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/charmbracelet/x/ansi"
 	"golang.org/x/term"
 
 	"go.mewis.me/codemcp/internal/application"
@@ -52,6 +53,53 @@ func TestProtectedTerminalInputMasksSameLineHandlesBackspaceAndRestores(t *testi
 		if strings.Contains(rendered, raw) {
 			t.Fatalf("raw input %q leaked into rendering %q", raw, rendered)
 		}
+	}
+}
+
+func TestProtectedTerminalInputLongSecretResizesWithoutWrapping(t *testing.T) {
+	reader, writer, err := os.Pipe()
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer reader.Close()
+	installProtectedTerminalStubs(t)
+	previousSize := protectedInputTerminalSize
+	widths := []int{}
+	protectedInputTerminalSize = func(int) (int, int, error) {
+		width := 100
+		switch {
+		case len(widths) >= 180:
+			width = 44
+		case len(widths) >= 70:
+			width = 22
+		}
+		widths = append(widths, width)
+		return width, 24, nil
+	}
+	t.Cleanup(func() { protectedInputTerminalSize = previousSize })
+	var output bytes.Buffer
+	session := presentation.NewProgressSession(&output, presentation.ModeHuman, presentation.Capabilities{Width: 120, Unicode: true, Color: true, Interactive: true, CursorControl: true})
+	input := strings.Repeat("z", 600) + "\b\bA\r"
+	go func() {
+		_, _ = io.WriteString(writer, input)
+		_ = writer.Close()
+	}()
+	value, err := readProtectedTerminal(reader, session.Presenter(), "Cloudflare managed connector token", maxProtectedInputBytes)
+	if err != nil || value != strings.Repeat("z", 598)+"A" {
+		t.Fatalf("long protected input mismatch: bytes=%d err=%v", len(value), err)
+	}
+	redraws := strings.Split(output.String(), "\r\x1b[2K")
+	if len(redraws)-1 != len(widths) {
+		t.Fatalf("redraw count=%d terminal size checks=%d", len(redraws)-1, len(widths))
+	}
+	for index, part := range redraws[1:] {
+		line := strings.TrimSuffix(part, "\n")
+		if actual := ansi.StringWidth(line); actual >= widths[index] {
+			t.Fatalf("redraw %d uses %d columns in %d-column terminal", index, actual, widths[index])
+		}
+	}
+	if strings.Contains(output.String(), strings.Repeat("z", 10)) || !strings.Contains(output.String(), "(600)") {
+		t.Fatal("long protected input leaked secret or did not display bounded count")
 	}
 }
 

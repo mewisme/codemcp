@@ -20,9 +20,10 @@ const maxProtectedInputBytes = 16 * 1024
 var errProtectedInputCancelled = errors.New("protected input cancelled")
 
 var (
-	protectedInputIsTerminal = term.IsTerminal
-	protectedInputMakeRaw    = term.MakeRaw
-	protectedInputRestore    = term.Restore
+	protectedInputIsTerminal   = term.IsTerminal
+	protectedInputMakeRaw      = term.MakeRaw
+	protectedInputRestore      = term.Restore
+	protectedInputTerminalSize = term.GetSize
 )
 
 type protectedInputOptions struct {
@@ -97,9 +98,16 @@ func readProtectedTerminal(file *os.File, presenter *presentation.Presenter, lab
 		}
 	}()
 	escapeState := 0
+	render := func(final bool) {
+		if presenter == nil {
+			return
+		}
+		width, _, _ := protectedInputTerminalSize(int(file.Fd()))
+		presenter.ProtectedInputWithWidth(label, len(runes), final, width)
+	}
 	if presenter != nil {
-		presenter.ProtectedInput(label, 0, false)
-		defer func() { presenter.ProtectedInput(label, len(runes), true) }()
+		render(false)
+		defer func() { render(true) }()
 	}
 	for {
 		r, _, readErr := reader.ReadRune()
@@ -129,9 +137,7 @@ func readProtectedTerminal(file *os.File, presenter *presentation.Presenter, lab
 					runes = runes[:len(runes)-1]
 				}
 			}
-			if presenter != nil {
-				presenter.ProtectedInput(label, len(runes), false)
-			}
+			render(false)
 			continue
 		}
 		switch r {
@@ -157,9 +163,7 @@ func readProtectedTerminal(file *os.File, presenter *presentation.Presenter, lab
 			}
 			runes = candidate
 		}
-		if presenter != nil {
-			presenter.ProtectedInput(label, len(runes), false)
-		}
+		render(false)
 	}
 }
 

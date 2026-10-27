@@ -499,7 +499,7 @@ func (session *ProgressSession) line(value string) {
 	}
 }
 
-func (session *ProgressSession) protectedInput(label string, maskCount int, final bool) {
+func (session *ProgressSession) protectedInput(label string, maskCount int, final bool, width int) {
 	if session == nil || session.mode == ModeJSON {
 		return
 	}
@@ -510,10 +510,14 @@ func (session *ProgressSession) protectedInput(label string, maskCount int, fina
 	}
 	session.beginLocked()
 	session.clearTransientLocked()
-	line := label + ": " + strings.Repeat("*", maskCount)
-	if session.mode == ModeHuman {
-		line = session.theme.Render(RoleRail, session.glyphs.Rail) + "  " + session.theme.Render(RoleActive, session.glyphs.PhasePending) + " " + line
+	if width <= 0 {
+		width = session.capabilities.Width
 	}
+	prefix := ""
+	if session.mode == ModeHuman {
+		prefix = session.theme.Render(RoleRail, session.glyphs.Rail) + "  " + session.theme.Render(RoleActive, session.glyphs.PhasePending) + " "
+	}
+	line := protectedInputLine(prefix, label, maskCount, width)
 	if session.capabilities.CursorControl {
 		_, _ = session.sink.writeString("\r\x1b[2K" + line)
 	} else if maskCount == 0 {

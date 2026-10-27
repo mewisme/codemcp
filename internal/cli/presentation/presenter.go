@@ -534,9 +534,11 @@ func (p *Presenter) Prompt(message string) {
 	p.line(message)
 }
 
-// ProtectedInput redraws one interactive secret-input line using only mask
-// glyphs. Callers own terminal input and pass only the current secret length.
 func (p *Presenter) ProtectedInput(label string, maskCount int, final bool) {
+	p.ProtectedInputWithWidth(label, maskCount, final, 0)
+}
+
+func (p *Presenter) ProtectedInputWithWidth(label string, maskCount int, final bool, width int) {
 	if p == nil || p.mode == ModeJSON {
 		return
 	}
@@ -547,14 +549,18 @@ func (p *Presenter) ProtectedInput(label string, maskCount int, final bool) {
 	if maskCount < 0 {
 		maskCount = 0
 	}
+	if width <= 0 {
+		width = p.capabilities.Width
+	}
 	if p.session != nil {
-		p.session.protectedInput(label, maskCount, final)
+		p.session.protectedInput(label, maskCount, final, width)
 		return
 	}
-	line := label + ": " + strings.Repeat("*", maskCount)
+	prefix := ""
 	if p.mode == ModeHuman {
-		line = p.railPrefix(1) + p.theme.Render(RoleActive, p.glyphs.PhasePending) + " " + line
+		prefix = p.railPrefix(1) + p.theme.Render(RoleActive, p.glyphs.PhasePending) + " "
 	}
+	line := protectedInputLine(prefix, label, maskCount, width)
 	if p.capabilities.CursorControl {
 		_, _ = p.sink.writeString("\r\x1b[2K" + line)
 	} else if maskCount == 0 {
