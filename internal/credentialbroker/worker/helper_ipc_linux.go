@@ -14,6 +14,7 @@ import (
 	"net"
 	"strings"
 	"time"
+	"unicode"
 
 	"golang.org/x/sys/unix"
 )
@@ -330,7 +331,7 @@ func rejectDuplicateHelperKeys(decoder *json.Decoder, depth int) error {
 				return ErrGrant
 			}
 			key, ok := name.(string)
-			key = strings.ToLower(key)
+			key = foldHelperJSONKey(key)
 			if !ok || seen[key] {
 				return ErrGrant
 			}
@@ -354,4 +355,16 @@ func rejectDuplicateHelperKeys(decoder *json.Decoder, depth int) error {
 		return ErrGrant
 	}
 	return nil
+}
+
+func foldHelperJSONKey(key string) string {
+	return strings.Map(func(r rune) rune {
+		smallest := r
+		for next := unicode.SimpleFold(r); next != r; next = unicode.SimpleFold(next) {
+			if next < smallest {
+				smallest = next
+			}
+		}
+		return smallest
+	}, key)
 }

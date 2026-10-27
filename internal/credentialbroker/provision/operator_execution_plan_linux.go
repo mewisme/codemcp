@@ -148,6 +148,18 @@ func buildLinuxPlanWithProbe(req OperatorPreviewRequest, probe linuxProvisionPro
 		return LinuxProvisioningPlan{}, err
 	}
 	plan.Unit = unit
+	if unit.runtimePolicy != nil && unit.runtimePolicy.Worker != nil && req.Operation != Uninstall {
+		path := unit.runtimePolicy.Worker.NonceDir
+		present, err := inspectLinuxDirectory(OperatorDirectory{Path: path, Owner: req.Principals.Broker}, probe.lstat)
+		if err != nil {
+			return LinuxProvisioningPlan{}, err
+		}
+		kind := StepCreateDirectory
+		if present {
+			kind = StepVerifyDirectory
+		}
+		plan.Steps = append(plan.Steps, LinuxProvisioningStep{Kind: kind, Target: path, Principal: req.Principals.Broker, Mode: "0700"})
+	}
 	if req.WorkerHelper != nil {
 		helper, err := inspectLinuxWorkerHelper(*req.WorkerHelper, req, probe)
 		if err != nil {

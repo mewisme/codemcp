@@ -27,6 +27,7 @@ func main() {
 
 func run(ctx context.Context, args []string) error {
 	flags := flag.NewFlagSet("credentialbroker", flag.ContinueOnError)
+	servicePolicy := flags.String("service-policy", "", "root-owned broker service policy at its fixed installation path")
 	socket := flags.String("socket", "", "absolute path to an existing broker-owned runtime directory socket")
 	brokerUID := flags.Int("broker-uid", -1, "dedicated broker operating-system UID")
 	controllerUID := flags.Int("controller-uid", -1, "trusted controller operating-system UID")
@@ -68,6 +69,7 @@ func run(ctx context.Context, args []string) error {
 	workerAccount := flags.String("worker-account", "", "dedicated worker account for provisioning preview")
 	brokerServiceExecutable := flags.String("broker-service-executable", "", "operator-expected absolute broker service executable for read-only provenance inspection")
 	brokerServiceSHA256 := flags.String("broker-service-sha256", "", "operator-expected lowercase SHA-256 digest for broker service executable inspection")
+	brokerServiceConfigSHA256 := flags.String("broker-service-config-sha256", "", "operator-pinned root-owned broker service policy SHA-256 for provisioning review")
 	helperExecutable := flags.String("helper-executable", "", "operator-pinned absolute root helper executable for read-only provisioning review")
 	helperSHA256 := flags.String("helper-sha256", "", "operator-pinned root helper executable SHA-256")
 	helperConfigSHA256 := flags.String("helper-config-sha256", "", "operator-pinned root helper private runtime policy SHA-256")
@@ -112,6 +114,21 @@ func run(ctx context.Context, args []string) error {
 	}
 	if flags.NArg() != 0 {
 		return errors.New("unexpected positional arguments")
+	}
+	servicePolicySet := false
+	flags.Visit(func(f *flag.Flag) {
+		if f.Name == "service-policy" {
+			servicePolicySet = true
+		}
+	})
+	if servicePolicySet {
+		if flags.NFlag() != 1 || *servicePolicy == "" {
+			return errors.New("service policy cannot be combined with other broker modes or configuration")
+		}
+		return runServicePolicy(ctx, *servicePolicy)
+	}
+	if *brokerServiceConfigSHA256 != "" && !*previewProvisioning {
+		return errors.New("broker service policy digest requires --preview-provisioning")
 	}
 	helperProcessSpecified := false
 	flags.Visit(func(f *flag.Flag) {
@@ -302,6 +319,9 @@ func run(ctx context.Context, args []string) error {
 		if (*brokerServiceExecutable == "") != (*brokerServiceSHA256 == "") {
 			return errors.New("broker service executable and digest must be supplied together for static inspection")
 		}
+		if *brokerServiceConfigSHA256 != "" && (*brokerServiceExecutable == "" || socketReview == nil) {
+			return errors.New("broker service policy digest requires executable provenance and complete socket review")
+		}
 		if *socket != "" || socketGID != -1 || pipeName != "" || brokerSID != "" || controllerSID != "" {
 			return errors.New("broker transport flags cannot be combined with provisioning preview")
 		}
@@ -319,7 +339,7 @@ func run(ctx context.Context, args []string) error {
 				BrokerUID: *brokerUID, ControllerUID: *controllerUID, WorkerUID: *workerUID},
 			OperatorConfigRoots: operatorConfigRoots,
 			BrokerService: provision.LinuxBrokerServicePolicy{
-				ExecStart: *brokerServiceExecutable, SHA256: *brokerServiceSHA256,
+				ExecStart: *brokerServiceExecutable, SHA256: *brokerServiceSHA256, ConfigSHA256: *brokerServiceConfigSHA256,
 			},
 			WorkerHelper: helperReview,
 		}, provision.PreviewOperatorProvisioning, provision.BuildLinuxOperatorProvisioningPlan)

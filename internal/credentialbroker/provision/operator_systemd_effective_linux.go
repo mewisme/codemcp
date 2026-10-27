@@ -120,7 +120,7 @@ func attestLinuxEffectiveUnit(req OperatorPreviewRequest, probe linuxProvisionPr
 		unit.VerificationBlocker = blocker
 		return unit
 	}
-	exact := linuxUnitRequirements(req)
+	exact := linuxUnitRequirementsWithPolicy(req, unit.runtimePolicy)
 	for key, value := range map[string]string{
 		"Id":        "codemcp-credential-broker.service",
 		"LoadState": "loaded", "ActiveState": "active", "SubState": "running",

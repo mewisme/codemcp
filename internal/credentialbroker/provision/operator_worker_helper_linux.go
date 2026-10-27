@@ -96,6 +96,7 @@ func validateWorkerHelperPolicy(p LinuxWorkerHelperPolicy, req OperatorPreviewRe
 	protected := []string{req.Runtime.Broker, req.Runtime.Controller, req.Runtime.Worker, req.Storage.StorageRoot,
 		req.Storage.KeyPath, req.Storage.DatabasePath, linuxBrokerServiceUnit, linuxBrokerPolicyPath,
 		linuxWorkerHelperUnit, linuxWorkerHelperProvenance, linuxWorkerHelperPolicyFile, filepath.Dir(linuxWorkerHelperPolicyFile),
+		worker.LinuxBrokerPolicyPath, filepath.Dir(worker.LinuxBrokerPolicyPath),
 		p.SocketPath, filepath.Dir(p.SocketPath), p.ReplayDirectory,
 		p.StagingParent, p.LeaseDirectory}
 	if req.SocketAccess != nil {
@@ -172,7 +173,8 @@ func inspectLinuxWorkerHelper(p LinuxWorkerHelperPolicy, req OperatorPreviewRequ
 	r := LinuxWorkerHelperReview{
 		Unit: LinuxServiceUnit{Path: linuxWorkerHelperUnit, PolicyPath: linuxWorkerHelperProvenance,
 			ExpectedBinarySHA256: p.SHA256, RequiredDirectives: helperRequirements(p),
-			VerificationBlocker: "helper_unit_not_present"},
+			ExpectedConfigSHA256: p.ConfigSHA256,
+			VerificationBlocker:  "helper_unit_not_present"},
 		ExpectedConfigSHA256: p.ConfigSHA256,
 		SocketDirectory:      filepath.Dir(p.SocketPath), SocketPath: p.SocketPath, ReplayDirectory: p.ReplayDirectory,
 		StagingParent: p.StagingParent, LeaseDirectory: p.LeaseDirectory,
@@ -301,6 +303,7 @@ func inspectLinuxWorkerHelper(p LinuxWorkerHelperPolicy, req OperatorPreviewRequ
 		return r, ErrUnsafePath
 	}
 	r.ConfigVerified = true
+	r.Unit.ConfigVerified = true
 	r.VerificationBlocker = "helper_effective_systemd_unverified"
 	r.Unit.VerificationBlocker = r.VerificationBlocker
 	if !r.SocketDirectoryVerified || !r.ReplayDirectoryVerified || !r.SocketVerified || !r.StagingParentVerified || !r.LeaseDirectoryVerified {

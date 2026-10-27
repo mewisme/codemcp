@@ -29,6 +29,7 @@ type LinuxProvisioningStep struct {
 }
 
 type LinuxServiceUnit struct {
+	runtimePolicy        *worker.LinuxBrokerPolicy
 	Path                 string            `json:"path"`
 	Present              bool              `json:"present"`
 	MetadataVerified     bool              `json:"metadata_verified"`
@@ -40,6 +41,8 @@ type LinuxServiceUnit struct {
 	VerificationBlocker  string            `json:"verification_blocker"`
 	RequiredDirectives   map[string]string `json:"required_directives"`
 	ExpectedBinarySHA256 string            `json:"expected_binary_sha256,omitempty"`
+	ExpectedConfigSHA256 string            `json:"expected_config_sha256,omitempty"`
+	ConfigVerified       bool              `json:"config_verified"`
 }
 
 type LinuxSocketInspection struct {
@@ -92,11 +95,12 @@ type LinuxWorkerHelperReview struct {
 	Process                 *LinuxWorkerProcessReview `json:"process,omitempty"`
 }
 
-// LinuxBrokerServicePolicy is an expected executable identity supplied by a
-// trusted operator. Caller-supplied policy alone never attests its own origin.
+// LinuxBrokerServicePolicy is an executable and runtime policy identity
+// supplied by a trusted operator. Caller-supplied policy cannot attest its origin.
 type LinuxBrokerServicePolicy struct {
-	ExecStart string `json:"exec_start"`
-	SHA256    string `json:"sha256"`
+	ExecStart    string `json:"exec_start"`
+	SHA256       string `json:"sha256"`
+	ConfigSHA256 string `json:"config_sha256,omitempty"`
 }
 
 // LinuxProvisioningPlan is an operator-reviewed specification, not an executable

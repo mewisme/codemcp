@@ -9,6 +9,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Security
 
+- Linux broker services can now start from a fixed, root-owned service policy shared with provisioning review. Review pins the policy digest, rejects mismatched principals and helper/process scope, and includes broker replay and lease directories in the bounded write policy. Startup rejects command-line overrides and unsafe file replacements; policy and helper IPC decoding reject duplicate JSON fields with Unicode case aliases. Native execution still requires independent host acceptance.
+
 - Linux broker provisioning review now rejects missing or relaxed effective systemd hardening, retained process capabilities and disabled no-new-privileges protection. It accepts systemd metadata for a running command, rechecks the service manager after inspecting the broker and refuses verification if service state changed. These checks do not enable native execution.
 - Cloudflare Dashboard-managed connector tokens, OAuth client secrets and upstream HTTP bearer tokens now persist to encrypted SecretStore after initial `CM_SECRET_` environment import. Cloudflare connector tokens can also be set or removed through protected CLI input; existing Cloudflare token environment names migrate to the new prefix without exposing credential values.
 - Native worker launch grants now bind the complete command, environment, working directory and lease to a one-use execution identity. A staged Linux supervisor adds cgroup containment, finite resource limits, private recovery records and process-aware cleanup fencing. Production runtime activation, operator cgroup provisioning and real host acceptance remain pending; native execution is not enabled.

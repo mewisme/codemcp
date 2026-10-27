@@ -161,10 +161,10 @@ func TestLinuxSocketAccessProofIsReviewOnly(t *testing.T) {
 		t.Fatalf("systemd must allow separate socket path: %q", got)
 	}
 	legacyUnit := fixtureServiceContents(operatorPreviewFixture())
-	if err := validateLinuxUnitContents(legacyUnit, req); !errors.Is(err, ErrUnsafePath) {
+	if err := validateLinuxUnitContentsWithPolicy(legacyUnit, req, nil); !errors.Is(err, ErrUnsafePath) {
 		t.Fatalf("systemd policy without socket write access passed: %v", err)
 	}
-	if err := validateLinuxUnitContents(fixtureServiceContents(req), req); err != nil {
+	if err := validateLinuxUnitContentsWithPolicy(fixtureServiceContents(req), req, nil); err != nil {
 		t.Fatalf("systemd policy with separate socket directory rejected: %v", err)
 	}
 	seen := map[LinuxProvisioningStepKind]bool{}

@@ -83,7 +83,8 @@ func (p LinuxHelperPolicy) Validate() error {
 		if cfg.Validate() != nil {
 			return ErrHelperPolicy
 		}
-		protectedPaths := append([]string{LinuxHelperPolicyPath, filepath.Dir(LinuxHelperPolicyPath)}, paths...)
+		protectedPaths := append([]string{LinuxHelperPolicyPath, filepath.Dir(LinuxHelperPolicyPath),
+			LinuxBrokerPolicyPath, filepath.Dir(LinuxBrokerPolicyPath)}, paths...)
 		for _, protected := range protectedPaths {
 			if pathsOverlap(cfg.CgroupRoot, protected) || pathsOverlap(cfg.StateDirectory, protected) {
 				return ErrHelperPolicy

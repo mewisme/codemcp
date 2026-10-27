@@ -189,10 +189,11 @@ can be deployed. The read-only provisioning preview now optionally accepts
 controller membership, worker exclusion, socket-parent owner/mode `02710`,
 and existing endpoint owner/mode `0660`, without changing host permissions.
 Absence or ambiguous evidence remains a blocker, not proof of deployment.
-For static executable provenance review, the CLI also accepts paired
-`--broker-service-executable` and `--broker-service-sha256`. Verification needs
+For service provenance review, the CLI accepts paired
+`--broker-service-executable` and `--broker-service-sha256`, plus
+`--broker-service-config-sha256` and the complete socket review. Verification needs
 an independently root-owned `/etc/codemcp/credential-broker.policy` matching
-the declared values, root-controlled binary/parent paths, the installed unit's
+the declared `exec_start`, `sha256` and `config_sha256` values, root-controlled binary/parent paths, the installed unit's
 required restricted directives, and no unreviewed systemd drop-ins or competing
 sources. An optional bounded `systemctl --system show` probe now also checks
 the system manager's effective service properties and cross-checks its
@@ -202,6 +203,43 @@ unambiguous, currently running and independently attested instance may set
 unexpected group, unverified process identity or conflicting overrides keep it
 false with a diagnostic. Passing that review is **not** native READY or
 permission to install or mutate the service.
+
+The reviewed broker command is
+`credentialbroker --service-policy=/etc/codemcp/credential-broker/service.json`.
+This flag accepts no other broker mode or configuration flag. The fixed policy
+is a root-owned, single-link `0644` regular file under root-owned directories
+without group or other write permission. Startup opens the directory chain
+without following links and rechecks file identity, ownership, size and
+timestamps after reading. The JSON contains configuration and key paths, never
+key bytes. Unknown fields, duplicate fields including Unicode case aliases,
+unsupported versions and malformed input are rejected.
+
+A version 1 status-only policy has this shape; the IDs and paths must match
+separately provisioned identities and socket permissions:
+
+```json
+{
+  "version": 1,
+  "socket": "/run/codemcp/broker-ipc/broker.sock",
+  "broker_uid": 31001,
+  "controller_uid": 31002,
+  "socket_gid": 31004
+}
+```
+
+For worker operations, an optional `worker` object adds `config`,
+`grant_key_file`, `nonce_dir`, `helper_socket` and optional `supervisor_id`.
+Its `config` uses the same worker configuration as the helper policy:
+broker/controller UID/GID, staging parent, lease directory and exact operator
+configuration roots. The grant key remains a separately provisioned
+broker-owned private file. The helper socket and supervisor digest must match
+the independently reviewed helper and process configuration. Provisioning
+review pins the full service policy digest, checks those relationships and
+includes only its broker replay and lease directories in the additional write
+scope. Replay storage and key paths cannot overlap approved worker workspaces.
+A missing runtime-policy digest cannot establish a complete service review.
+Both status and worker modes reuse the existing broker services; they never
+claim protected credential or native-worker readiness.
 
 The broker library offers an optional Linux-only `scope.inspect` transport,
 separate from the status-only command entrypoint. It requires a real broker UID,
@@ -456,8 +494,8 @@ the existing restricted capability set. Forced stop and disconnect retain
 cgroup cleanup. A backend without graceful signalling reports that limitation
 without converting the request into forced cancellation.
 
-The process proxy, supervisor and runtime adapter still need production service
-wiring and independently verified readiness. Operator provisioning and real distinct-UID
+The process proxy, supervisor and runtime adapter require the coordinated broker
+and helper service policies and independently verified readiness. Operator provisioning and real distinct-UID
 launch, descriptor, crash and reboot acceptance remain required. A helper
 crash kills its direct worker leader; detached descendants remain contained in
 the cgroup until privileged recovery stops them. Service-level crash cleanup

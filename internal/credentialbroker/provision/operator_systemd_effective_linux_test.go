@@ -16,7 +16,7 @@ func effectiveUnitFixture(req OperatorPreviewRequest) string {
 		"FragmentPath": linuxBrokerServiceUnit, "DropInPaths": "",
 		"User": req.Principals.Broker.Account, "Group": req.Principals.Broker.Account,
 		"SupplementaryGroups": "", "DynamicUser": "no",
-		"Type": "exec", "ExecStart": req.BrokerService.ExecStart, "NoNewPrivileges": "yes",
+		"Type": "exec", "ExecStart": linuxUnitRequirements(req)["ExecStart"], "NoNewPrivileges": "yes",
 		"PrivateTmp": "yes", "ReadWritePaths": linuxUnitRequirements(req)["ReadWritePaths"],
 		"PrivateDevices": "yes", "ProtectSystem": "strict", "ProtectHome": "yes",
 		"ProtectKernelTunables": "yes", "ProtectKernelModules": "yes", "ProtectControlGroups": "yes",
@@ -94,7 +94,8 @@ func TestEffectiveSystemdAttestationRunningCommandMetadata(t *testing.T) {
 	req := operatorPreviewFixture()
 	fixtureBrokerPolicy(&req, []byte("broker"))
 	baseline := effectiveUnitFixture(req)
-	command := "{ path=" + req.BrokerService.ExecStart + " ; argv[]=" + req.BrokerService.ExecStart +
+	expected := linuxUnitRequirements(req)["ExecStart"]
+	command := "{ path=" + req.BrokerService.ExecStart + " ; argv[]=" + expected +
 		" ; ignore_errors=no ; start_time=[Tue 2026-10-27 12:00:00 UTC] ; stop_time=[n/a] ; pid=12345 ; code=(null) ; status=0/0 }"
 	for _, tc := range []struct {
 		name, command string
@@ -107,7 +108,7 @@ func TestEffectiveSystemdAttestationRunningCommandMetadata(t *testing.T) {
 		{"unknown_code", strings.Replace(command, "code=(null)", "code=(unknown)", 1), false},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
-			output := strings.Replace(baseline, "ExecStart="+req.BrokerService.ExecStart+"\n", "ExecStart="+tc.command+"\n", 1)
+			output := strings.Replace(baseline, "ExecStart="+expected+"\n", "ExecStart="+tc.command+"\n", 1)
 			probe := linuxProvisionProbe{
 				systemdShow:   func() ([]byte, error) { return []byte(output), nil },
 				processStatus: func(int) ([]byte, error) { return []byte(brokerProcessStatusFixture(req)), nil },

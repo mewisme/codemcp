@@ -57,6 +57,11 @@ func emitProvisioningPreview(ctx context.Context, out io.Writer, req provision.O
 		osReview.Operation != req.Operation || osReview.Platform != req.Platform || len(osReview.Steps) == 0 {
 		return errProvisioningPreviewUntrusted
 	}
+	if req.BrokerService.ConfigSHA256 != "" && (osReview.Unit.ExpectedConfigSHA256 != req.BrokerService.ConfigSHA256 ||
+		osReview.Unit.RequiredDirectives["ExecStart"] != req.BrokerService.ExecStart+
+			" --service-policy=/etc/codemcp/credential-broker/service.json") {
+		return errProvisioningPreviewUntrusted
+	}
 	if req.WorkerHelper != nil {
 		if osReview.WorkerHelper == nil ||
 			osReview.WorkerHelper.SocketPath != req.WorkerHelper.SocketPath ||

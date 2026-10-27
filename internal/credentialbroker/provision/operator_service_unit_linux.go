@@ -13,6 +13,8 @@ import (
 	"strings"
 	"syscall"
 	"unicode/utf8"
+
+	"go.mewis.me/codemcp/internal/credentialbroker/worker"
 )
 
 const (
@@ -110,15 +112,26 @@ func linuxOwnedPathOfType(path string, lstat func(string) (os.FileInfo, error), 
 }
 
 func linuxUnitRequirements(req OperatorPreviewRequest) map[string]string {
+	return linuxUnitRequirementsWithPolicy(req, nil)
+}
+
+func linuxUnitRequirementsWithPolicy(req OperatorPreviewRequest, policy *worker.LinuxBrokerPolicy) map[string]string {
 	readWritePaths := req.Runtime.Broker + " " + req.Storage.StorageRoot
 	if req.SocketAccess != nil {
 		readWritePaths += " " + filepath.Dir(req.SocketAccess.Path)
+	}
+	if policy != nil && policy.Worker != nil {
+		readWritePaths += " " + policy.Worker.NonceDir + " " + policy.Worker.Config.LeaseDir
+	}
+	command := req.BrokerService.ExecStart
+	if req.BrokerService.ConfigSHA256 != "" {
+		command += " --service-policy=" + worker.LinuxBrokerPolicyPath
 	}
 	return map[string]string{
 		"Type":                    "exec",
 		"User":                    req.Principals.Broker.Account,
 		"Group":                   req.Principals.Broker.Account,
-		"ExecStart":               req.BrokerService.ExecStart,
+		"ExecStart":               command,
 		"NoNewPrivileges":         "yes",
 		"PrivateTmp":              "yes",
 		"PrivateDevices":          "yes",
@@ -154,12 +167,12 @@ func safeSystemdPath(path string) bool {
 	return true
 }
 
-func validateLinuxUnitContents(raw []byte, req OperatorPreviewRequest) error {
+func validateLinuxUnitContentsWithPolicy(raw []byte, req OperatorPreviewRequest, policy *worker.LinuxBrokerPolicy) error {
 	if len(raw) == 0 || len(raw) > linuxUnitMaximumBytes || !utf8.Valid(raw) ||
 		strings.ContainsAny(string(raw), "\x00\r\\") {
 		return ErrUnsafePath
 	}
-	expected := linuxUnitRequirements(req)
+	expected := linuxUnitRequirementsWithPolicy(req, policy)
 	allowed := map[string]map[string]bool{
 		"Unit":    {"Description": true, "After": true, "Wants": true},
 		"Service": {},
@@ -211,6 +224,10 @@ func inspectLinuxBrokerUnitSources(req OperatorPreviewRequest, probe linuxProvis
 		return LinuxServiceUnit{}, ErrUnsafePath
 	}
 	policy := req.BrokerService
+	if policy.ConfigSHA256 != "" && (len(policy.ConfigSHA256) != 64 ||
+		strings.Trim(policy.ConfigSHA256, "0123456789abcdef") != "" || req.SocketAccess == nil) {
+		return LinuxServiceUnit{}, ErrUnsafePath
+	}
 	if policy != (LinuxBrokerServicePolicy{}) {
 		if !safeSystemdPath(policy.ExecStart) || policy.ExecStart == "/" ||
 			pathsOverlap(policy.ExecStart, req.Storage.StorageRoot) ||
@@ -236,7 +253,8 @@ func inspectLinuxBrokerUnitSources(req OperatorPreviewRequest, probe linuxProvis
 	unit := LinuxServiceUnit{
 		Path: linuxBrokerServiceUnit, VerificationBlocker: "unit_not_present",
 		RequiredDirectives: linuxUnitRequirements(req), ExpectedBinarySHA256: req.BrokerService.SHA256,
-		PolicyPath: linuxBrokerPolicyPath,
+		PolicyPath:           linuxBrokerPolicyPath,
+		ExpectedConfigSHA256: policy.ConfigSHA256,
 	}
 	present, err := inspectLinuxUnit(probe.lstat)
 	if err != nil {
@@ -255,6 +273,10 @@ func inspectLinuxBrokerUnitSources(req OperatorPreviewRequest, probe linuxProvis
 	}
 	unit.VerificationBlocker = "trusted_operator_executable_policy_required"
 	if policy == (LinuxBrokerServicePolicy{}) {
+		return unit, nil
+	}
+	if policy.ConfigSHA256 == "" {
+		unit.VerificationBlocker = "trusted_operator_runtime_policy_required"
 		return unit, nil
 	}
 	if probe.readFile == nil {
@@ -278,11 +300,18 @@ func inspectLinuxBrokerUnitSources(req OperatorPreviewRequest, probe linuxProvis
 	if err != nil {
 		return LinuxServiceUnit{}, errors.Join(ErrUnsafePath, err)
 	}
-	expectedPolicy := "exec_start=" + policy.ExecStart + "\nsha256=" + policy.SHA256 + "\n"
+	expectedPolicy := "exec_start=" + policy.ExecStart + "\nsha256=" + policy.SHA256 + "\nconfig_sha256=" + policy.ConfigSHA256 + "\n"
 	if string(policyBytes) != expectedPolicy {
 		return LinuxServiceUnit{}, fmt.Errorf("%w: root-owned service policy differs from expected broker identity", ErrUnsafePath)
 	}
 	unit.PolicyOriginVerified = true
+	runtimePolicy, err := inspectBrokerRuntimePolicy(req, probe)
+	if err != nil {
+		return LinuxServiceUnit{}, err
+	}
+	unit.runtimePolicy = &runtimePolicy
+	unit.ConfigVerified = true
+	unit.RequiredDirectives = linuxUnitRequirementsWithPolicy(req, &runtimePolicy)
 	if err := linuxOwnedPath(linuxBrokerServiceUnit, probe.lstat, false); err != nil {
 		return LinuxServiceUnit{}, err
 	}
@@ -290,7 +319,7 @@ func inspectLinuxBrokerUnitSources(req OperatorPreviewRequest, probe linuxProvis
 	if err != nil {
 		return LinuxServiceUnit{}, errors.Join(ErrUnsafePath, err)
 	}
-	if err := validateLinuxUnitContents(raw, req); err != nil {
+	if err := validateLinuxUnitContentsWithPolicy(raw, req, &runtimePolicy); err != nil {
 		return LinuxServiceUnit{}, err
 	}
 	unit.ContentVerified = true

@@ -5,6 +5,7 @@ package provision
 import (
 	"crypto/sha256"
 	"encoding/hex"
+	"encoding/json"
 	"errors"
 	"os"
 	"path/filepath"
@@ -12,6 +13,8 @@ import (
 	"sort"
 	"strings"
 	"testing"
+
+	"go.mewis.me/codemcp/internal/credentialbroker/worker"
 )
 
 const fixtureBrokerBinary = "/usr/local/libexec/codemcp/credentialbroker"
@@ -42,13 +45,19 @@ func fixtureServiceContents(req OperatorPreviewRequest) []byte {
 
 func fixtureBrokerUnitProbe(req OperatorPreviewRequest, unit []byte, binary []byte) linuxProvisionProbe {
 	p := linuxPlanProbe(req, true, true)
+	if req.SocketAccess != nil {
+		p = socketAccessProbe(req)
+	}
 	baseStat := p.lstat
 	p.lstat = func(path string) (os.FileInfo, error) {
 		if path == "/" || path == "/etc/codemcp" || path == "/usr" || path == "/usr/local" ||
-			path == "/usr/local/libexec" || path == "/usr/local/libexec/codemcp" {
+			path == "/usr/local/libexec" || path == "/usr/local/libexec/codemcp" || path == "/etc/codemcp/credential-broker" {
 			return provisioningFileInfo{mode: os.ModeDir | 0755, link: 1}, nil
 		}
 		if path == linuxBrokerPolicyPath {
+			return provisioningFileInfo{mode: 0644, link: 1}, nil
+		}
+		if path == worker.LinuxBrokerPolicyPath {
 			return provisioningFileInfo{mode: 0644, link: 1}, nil
 		}
 		if path == fixtureBrokerBinary {
@@ -59,7 +68,9 @@ func fixtureBrokerUnitProbe(req OperatorPreviewRequest, unit []byte, binary []by
 	p.readFile = func(path string, _ int64) ([]byte, error) {
 		switch path {
 		case linuxBrokerPolicyPath:
-			return []byte("exec_start=" + req.BrokerService.ExecStart + "\nsha256=" + req.BrokerService.SHA256 + "\n"), nil
+			return []byte("exec_start=" + req.BrokerService.ExecStart + "\nsha256=" + req.BrokerService.SHA256 + "\nconfig_sha256=" + req.BrokerService.ConfigSHA256 + "\n"), nil
+		case worker.LinuxBrokerPolicyPath:
+			return json.Marshal(fixtureBrokerRuntime(req))
 		case linuxBrokerServiceUnit:
 			return append([]byte(nil), unit...), nil
 		case fixtureBrokerBinary:
@@ -72,8 +83,19 @@ func fixtureBrokerUnitProbe(req OperatorPreviewRequest, unit []byte, binary []by
 }
 
 func fixtureBrokerPolicy(req *OperatorPreviewRequest, binary []byte) {
+	if req.SocketAccess == nil {
+		req.SocketAccess = socketAccessFixture().SocketAccess
+	}
 	digest := sha256.Sum256(binary)
-	req.BrokerService = LinuxBrokerServicePolicy{ExecStart: fixtureBrokerBinary, SHA256: hex.EncodeToString(digest[:])}
+	data, _ := json.Marshal(fixtureBrokerRuntime(*req))
+	configDigest := sha256.Sum256(data)
+	req.BrokerService = LinuxBrokerServicePolicy{ExecStart: fixtureBrokerBinary, SHA256: hex.EncodeToString(digest[:]), ConfigSHA256: hex.EncodeToString(configDigest[:])}
+}
+
+func fixtureBrokerRuntime(req OperatorPreviewRequest) worker.LinuxBrokerPolicy {
+	return worker.LinuxBrokerPolicy{Version: worker.LinuxBrokerPolicyVersion, Socket: req.SocketAccess.Path,
+		BrokerUID: uint32(req.Principals.Broker.UID), ControllerUID: uint32(req.Principals.Controller.UID),
+		SocketGID: uint32(req.SocketAccess.GID)}
 }
 
 func TestLinuxBrokerUnitStaticInspectionDoesNotAttestEffectiveService(t *testing.T) {
