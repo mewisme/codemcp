@@ -92,6 +92,7 @@ type Observation struct {
 	Empty              bool
 	OriginalStartType  uint32
 	OriginalSIDType    uint32
+	Ownership          string
 }
 
 type Backend interface {
@@ -114,6 +115,10 @@ type Journal interface {
 	Append(context.Context, Record) error
 }
 
+type MutationLocker interface {
+	LockMutation(context.Context) (func() error, error)
+}
+
 type Receipt struct {
 	ProposalDigest string    `json:"proposal_digest"`
 	Operation      Operation `json:"operation"`
@@ -131,6 +136,55 @@ type nativePermit struct {
 	changes  map[string]string
 	used     map[string]bool
 	reverted map[string]bool
+	expected map[string]string
+	created  map[string]string
+}
+
+func (p *nativePermit) bindCreated(r Resource, token string) bool {
+	if p == nil || !validOwnershipToken(token) {
+		return false
+	}
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	key := string(r.Kind) + ":" + r.Name
+	if p.changes[key] != "create" || !p.used[key] || p.reverted[key] || p.created[key] != "" {
+		return false
+	}
+	if p.created == nil {
+		p.created = map[string]string{}
+	}
+	p.created[key] = token
+	return true
+}
+
+func (p *nativePermit) ownership(r Resource, rollback bool) string {
+	if p == nil {
+		return ""
+	}
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	key := string(r.Kind) + ":" + r.Name
+	if rollback {
+		return p.created[key]
+	}
+	return p.expected[key]
+}
+
+func (p *nativePermit) inFlight(r Resource, action string, rollback bool) bool {
+	if p == nil {
+		return false
+	}
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	key := string(r.Kind) + ":" + r.Name
+	if !p.used[key] {
+		return false
+	}
+	if rollback {
+		return p.reverted[key] && (p.changes[key] == "create" && action == "remove" ||
+			p.changes[key] == "repair" && action == "restore")
+	}
+	return !p.reverted[key] && p.changes[key] == action
 }
 
 func (p *nativePermit) claim(r Resource, action string, rollback bool) bool {
@@ -254,6 +308,9 @@ func checkReceipt(p Proposal, digest, operator string, receipt Receipt, now time
 
 func Run(ctx context.Context, p Proposal, cfg Config) (result Result, err error) {
 	result.Mode = Simulate
+	if ctx == nil {
+		return result, ErrDenied
+	}
 	resources, err := p.resources()
 	if err != nil {
 		return result, err
@@ -298,13 +355,44 @@ func Run(ctx context.Context, p Proposal, cfg Config) (result Result, err error)
 	if err = checkReceipt(p, digest, operator, cfg.Receipt, now); err != nil {
 		return result, err
 	}
+	if locker, ok := cfg.Journal.(MutationLocker); ok {
+		unlock, lockErr := locker.LockMutation(ctx)
+		if lockErr != nil || unlock == nil {
+			return result, errors.Join(ErrDenied, lockErr)
+		}
+		defer func() {
+			if unlockErr := unlock(); unlockErr != nil {
+				result.RequiresReconciliation = true
+				err = errors.Join(err, unlockErr)
+			}
+		}()
+		for i, resource := range resources {
+			current, inspectErr := cfg.Backend.Inspect(ctx, resource)
+			if inspectErr != nil || current != observed[i] {
+				return result, ErrUnsafe
+			}
+		}
+	} else if isNativeBackend(cfg.Backend) {
+		return result, ErrDenied
+	}
+	now = time.Now()
+	if cfg.Now != nil {
+		now = cfg.Now()
+	}
+	if err = checkReceipt(p, digest, operator, cfg.Receipt, now); err != nil {
+		return result, err
+	}
 	if err = cfg.Approvals.Consume(ctx, cfg.Receipt); err != nil {
 		return result, fmt.Errorf("%w: approval unavailable: %v", ErrDenied, err)
 	}
 	if isNativeBackend(cfg.Backend) {
-		permit := &nativePermit{changes: make(map[string]string, len(result.Changes)), used: map[string]bool{}, reverted: map[string]bool{}}
+		permit := &nativePermit{changes: make(map[string]string, len(result.Changes)), used: map[string]bool{}, reverted: map[string]bool{},
+			expected: map[string]string{}, created: map[string]string{}}
 		for _, change := range result.Changes {
 			permit.changes[string(change.Resource.Kind)+":"+change.Resource.Name] = change.Action
+		}
+		for i, resource := range resources {
+			permit.expected[string(resource.Kind)+":"+resource.Name] = observed[i].Ownership
 		}
 		ctx = context.WithValue(ctx, nativePermitKey{}, permit)
 	}
@@ -334,8 +422,7 @@ func Run(ctx context.Context, p Proposal, cfg Config) (result Result, err error)
 			case "create":
 				var current Observation
 				current, rollbackErr = cfg.Backend.Inspect(rbctx, change.Resource)
-				ownedForRollback := current.Managed || isNativeBackend(cfg.Backend) && change.Resource.Kind == Service
-				if rollbackErr == nil && current.Exists && current.SafeAncestors && ownedForRollback && current.OwnerVerified && current.DescriptorVerified && current.IdentityVerified && current.PolicyMatched && (change.Resource.Kind != Service || current.ImageVerified) {
+				if rollbackErr == nil && current.Exists && current.SafeAncestors && current.Managed && current.OwnerVerified && current.DescriptorVerified && current.IdentityVerified && current.PolicyMatched && (change.Resource.Kind != Service || current.ImageVerified) {
 					rollbackErr = cfg.Backend.Remove(rbctx, change.Resource)
 				} else {
 					rollbackErr = ErrUnsafe

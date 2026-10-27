@@ -606,6 +606,25 @@ signed operator scope, not merely an elevated process; a missing trust anchor
 keeps native mutation blocked. Kernel DAC isolation, privileged endpoint
 denial and real cross-principal service restarts must still be demonstrated
 before the native worker broker can claim readiness.
+
+Windows service ownership uses an independent installer record and a unique
+instance marker in the SCM service description. The installer flushes the
+protected record before creating the service, and later inspection requires
+the exact service resource and marker to match that record. A matching name,
+account or executable alone cannot establish managed ownership. Retired
+markers cannot authorize a replacement, and rollback is bound to the instance
+created by that transaction. Existing services without this proof require
+operator reconciliation; they are never adopted automatically.
+
+Native installer transactions require a preprovisioned zero-length
+`C:\ProgramData\CodeMCP\installer\events\.mutation.lock` regular file,
+with one link, no reparse point, and protected SYSTEM/Administrators ownership
+and ACLs matching the installer event store. An exclusive handle serializes
+mutation until completion or rollback. Missing or unsafe lock files stop the
+operation; waiting is bounded and cancellable. State and approval expiry are
+checked again after the wait, before consuming approval. This service
+ownership support does not complete Windows protected-directory provisioning,
+SCM activation, or the required native host tests.
 To independently re-evaluate a saved `credentialbroker --preview-provisioning`
 JSON document, use the separate `go run ./cmd/brokerprovision` tool with
 `--review-file=<saved.json> --review-sha256=<externally-reviewed-os_review_sha256>

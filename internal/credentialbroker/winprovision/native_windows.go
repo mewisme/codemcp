@@ -119,8 +119,10 @@ func inspectService(r Resource) (Observation, error) {
 		return o, err
 	}
 	o.OwnerVerified, o.DescriptorVerified = serviceSecurity(sd)
-	// Ownership requires an independently protected installer provenance record.
-	o.Managed = false
+	if token, err := readNativeServiceOwnership(r, cfg.Description); err == nil {
+		o.Managed = true
+		o.Ownership = token
+	}
 	o.PolicyMatched = o.IdentityVerified && o.ImageVerified && o.DescriptorVerified && cfg.StartType == mgr.StartDisabled && cfg.SidType == windows.SERVICE_SID_TYPE_UNRESTRICTED
 	return o, nil
 }

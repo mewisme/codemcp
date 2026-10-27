@@ -9,6 +9,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Security
 
+- Windows protected service provisioning now binds service instances to durable installer ownership records, so restarts can recognize owned services while replacements remain unowned. Mutation attempts serialize through a protected installer lock, recheck state and receipt expiry after waiting, and verify the opened service handle before repair, rollback or deletion. Native provisioning and activation still require independently installed trust material and host acceptance.
+
 - Linux broker services can now start from a fixed, root-owned service policy shared with provisioning review. Review pins the policy digest, rejects mismatched principals and helper/process scope, and includes broker replay and lease directories in the bounded write policy. Startup rejects command-line overrides and unsafe file replacements; policy and helper IPC decoding reject duplicate JSON fields with Unicode case aliases. Native execution still requires independent host acceptance.
 
 - Linux broker provisioning review now rejects missing or relaxed effective systemd hardening, retained process capabilities and disabled no-new-privileges protection. It accepts systemd metadata for a running command, rechecks the service manager after inspecting the broker and refuses verification if service state changed. These checks do not enable native execution.

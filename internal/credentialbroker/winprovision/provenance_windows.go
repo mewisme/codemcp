@@ -72,15 +72,15 @@ func protectedFileDescriptor() (*windows.SECURITY_DESCRIPTOR, error) {
 func readApproved(path string) ([]byte, error) {
 	name, err := windows.UTF16PtrFromString(path)
 	if err != nil {
-		return nil, ErrDenied
+		return nil, errors.Join(ErrDenied, err)
 	}
 	h, err := windows.CreateFile(name, windows.GENERIC_READ|windows.READ_CONTROL, windows.FILE_SHARE_READ, nil, windows.OPEN_EXISTING, windows.FILE_FLAG_OPEN_REPARSE_POINT, 0)
 	if err != nil {
-		return nil, ErrDenied
+		return nil, errors.Join(ErrDenied, err)
 	}
 	defer windows.CloseHandle(h)
 	var info windows.ByHandleFileInformation
-	if windows.GetFileInformationByHandle(h, &info) != nil || info.FileAttributes&(windows.FILE_ATTRIBUTE_DIRECTORY|windows.FILE_ATTRIBUTE_REPARSE_POINT) != 0 || info.FileSizeHigh != 0 || info.FileSizeLow > 2048 {
+	if windows.GetFileInformationByHandle(h, &info) != nil || info.FileAttributes&(windows.FILE_ATTRIBUTE_DIRECTORY|windows.FILE_ATTRIBUTE_REPARSE_POINT) != 0 || info.NumberOfLinks != 1 || info.FileSizeHigh != 0 || info.FileSizeLow > 2048 {
 		return nil, ErrDenied
 	}
 	sd, err := windows.GetSecurityInfo(h, windows.SE_FILE_OBJECT, windows.OWNER_SECURITY_INFORMATION|windows.DACL_SECURITY_INFORMATION)
@@ -96,6 +96,14 @@ func readApproved(path string) ([]byte, error) {
 	data := make([]byte, info.FileSizeLow)
 	var n uint32
 	if err := windows.ReadFile(h, data, &n, nil); err != nil || n != uint32(len(data)) {
+		return nil, ErrDenied
+	}
+	var after windows.ByHandleFileInformation
+	if windows.GetFileInformationByHandle(h, &after) != nil ||
+		info.FileAttributes != after.FileAttributes || info.VolumeSerialNumber != after.VolumeSerialNumber ||
+		info.FileIndexHigh != after.FileIndexHigh || info.FileIndexLow != after.FileIndexLow ||
+		info.NumberOfLinks != after.NumberOfLinks || info.FileSizeHigh != after.FileSizeHigh ||
+		info.FileSizeLow != after.FileSizeLow || info.CreationTime != after.CreationTime || info.LastWriteTime != after.LastWriteTime {
 		return nil, ErrDenied
 	}
 	return data, nil

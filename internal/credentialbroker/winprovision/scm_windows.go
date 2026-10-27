@@ -4,25 +4,20 @@ package winprovision
 
 import (
 	"context"
+	"crypto/rand"
+	"encoding/hex"
 	"errors"
 	"fmt"
+	"strings"
 	"unsafe"
 
 	"golang.org/x/sys/windows"
+	"golang.org/x/sys/windows/svc"
 	"golang.org/x/sys/windows/svc/mgr"
 )
 
 func allowedService(r Resource) bool {
-	if r.Kind != Service {
-		return false
-	}
-	resources, _ := (Proposal{Operation: Install}).resources()
-	for _, known := range resources {
-		if r == known {
-			return true
-		}
-	}
-	return false
+	return knownServiceResource(r)
 }
 
 func serviceDescriptor() (*windows.SID, *windows.ACL, error) {
@@ -43,6 +38,9 @@ func serviceDescriptor() (*windows.SID, *windows.ACL, error) {
 }
 
 func authorizedNativeService(ctx context.Context, r Resource, action string) error {
+	if ctx == nil {
+		return ErrDenied
+	}
 	if err := ctx.Err(); err != nil {
 		return err
 	}
@@ -73,17 +71,29 @@ func createNativeService(ctx context.Context, r Resource) error {
 	if err != nil {
 		return err
 	}
+	var random [32]byte
+	if _, err := rand.Read(random[:]); err != nil {
+		return err
+	}
+	token := hex.EncodeToString(random[:])
+	if err := prepareNativeServiceOwnership(ctx, r, token); err != nil {
+		return err
+	}
 	m, err := mgr.Connect()
 	if err != nil {
 		return err
 	}
 	defer m.Disconnect()
+	if err := ctx.Err(); err != nil {
+		return err
+	}
 	s, err := m.CreateService(r.Name, r.Image, mgr.Config{
 		ServiceType:      windows.SERVICE_WIN32_OWN_PROCESS,
 		StartType:        mgr.StartDisabled,
 		ErrorControl:     mgr.ErrorNormal,
 		ServiceStartName: r.Account,
 		SidType:          windows.SERVICE_SID_TYPE_UNRESTRICTED,
+		Description:      serviceOwnershipPrefix + token,
 	})
 	if err != nil {
 		return err
@@ -94,8 +104,13 @@ func createNativeService(ctx context.Context, r Resource) error {
 		return errors.Join(ErrUnsafe, err, s.Delete())
 	}
 	checked, err := inspectService(r)
-	if err != nil || !checked.Exists || !checked.OwnerVerified || !checked.DescriptorVerified || !checked.IdentityVerified || !checked.ImageVerified || !checked.PolicyMatched || !checked.Stopped {
+	if err != nil || !checked.Exists || !checked.Managed || checked.Ownership != token || !checked.OwnerVerified ||
+		!checked.DescriptorVerified || !checked.IdentityVerified || !checked.ImageVerified || !checked.PolicyMatched || !checked.Stopped {
 		return errors.Join(ErrUnsafe, err, s.Delete())
+	}
+	permit, _ := ctx.Value(nativePermitKey{}).(*nativePermit)
+	if !permit.bindCreated(r, token) {
+		return errors.Join(ErrUnsafe, s.Delete())
 	}
 	return nil
 }
@@ -111,6 +126,20 @@ func changeServicePolicy(s *mgr.Service, start, sid uint32) error {
 		return err
 	}
 	return nil
+}
+
+func verifyOwnedServiceHandle(s *mgr.Service, r Resource, token string) (mgr.Config, error) {
+	config, configErr := s.Config()
+	status, statusErr := s.Query()
+	sd, securityErr := windows.GetSecurityInfo(s.Handle, windows.SE_SERVICE, windows.OWNER_SECURITY_INFORMATION|windows.DACL_SECURITY_INFORMATION)
+	owner, descriptor := serviceSecurity(sd)
+	if !validOwnershipToken(token) || configErr != nil || statusErr != nil || securityErr != nil || !owner || !descriptor ||
+		config.Description != serviceOwnershipPrefix+token || status.State != svc.Stopped ||
+		config.ServiceType != windows.SERVICE_WIN32_OWN_PROCESS || !strings.EqualFold(config.ServiceStartName, r.Account) ||
+		!strings.EqualFold(config.BinaryPathName, `"`+r.Image+`"`) {
+		return mgr.Config{}, ErrUnsafe
+	}
+	return config, nil
 }
 
 func repairNativeService(ctx context.Context, r Resource, before Observation) error {
@@ -131,6 +160,15 @@ func repairNativeService(ctx context.Context, r Resource, before Observation) er
 		return err
 	}
 	defer s.Close()
+	permit, _ := ctx.Value(nativePermitKey{}).(*nativePermit)
+	expected := permit.ownership(r, false)
+	config, err := verifyOwnedServiceHandle(s, r, expected)
+	if err != nil || before.Ownership != expected || config.StartType != before.OriginalStartType || config.SidType != before.OriginalSIDType {
+		return ErrUnsafe
+	}
+	if err := ctx.Err(); err != nil {
+		return err
+	}
 	if err := changeServicePolicy(s, mgr.StartDisabled, windows.SERVICE_SID_TYPE_UNRESTRICTED); err != nil {
 		return err
 	}
@@ -155,6 +193,15 @@ func restoreNativeService(ctx context.Context, r Resource, before Observation) e
 		return err
 	}
 	defer s.Close()
+	permit, _ := ctx.Value(nativePermitKey{}).(*nativePermit)
+	expected := permit.ownership(r, false)
+	config, err := verifyOwnedServiceHandle(s, r, expected)
+	if err != nil || before.Ownership != expected || config.StartType != mgr.StartDisabled || config.SidType != windows.SERVICE_SID_TYPE_UNRESTRICTED {
+		return ErrUnsafe
+	}
+	if err := ctx.Err(); err != nil {
+		return err
+	}
 	if err := changeServicePolicy(s, before.OriginalStartType, before.OriginalSIDType); err != nil {
 		return fmt.Errorf("%w: restore service policy: %v", ErrUnsafe, err)
 	}
@@ -169,7 +216,9 @@ func removeNativeService(ctx context.Context, r Resource) error {
 	if err != nil || !current.Exists || !current.SafeAncestors || !current.Stopped || !current.OwnerVerified || !current.DescriptorVerified || !current.IdentityVerified || !current.ImageVerified || !current.PolicyMatched {
 		return ErrUnsafe
 	}
-	if !current.Managed && ctx.Value(nativeRollbackKey{}) == nil {
+	permit, _ := ctx.Value(nativePermitKey{}).(*nativePermit)
+	expected := permit.ownership(r, ctx.Value(nativeRollbackKey{}) != nil)
+	if !current.Managed || expected == "" || current.Ownership != expected {
 		return ErrUnsafe
 	}
 	m, err := mgr.Connect()
@@ -178,6 +227,18 @@ func removeNativeService(ctx context.Context, r Resource) error {
 	}
 	s, err := m.OpenService(r.Name)
 	if err != nil {
+		m.Disconnect()
+		return err
+	}
+	config, configErr := verifyOwnedServiceHandle(s, r, expected)
+	if configErr != nil ||
+		config.StartType != mgr.StartDisabled || config.SidType != windows.SERVICE_SID_TYPE_UNRESTRICTED {
+		s.Close()
+		m.Disconnect()
+		return ErrUnsafe
+	}
+	if err := ctx.Err(); err != nil {
+		s.Close()
 		m.Disconnect()
 		return err
 	}
@@ -191,5 +252,5 @@ func removeNativeService(ctx context.Context, r Resource) error {
 	if err != nil || current.Exists {
 		return errors.Join(ErrUnsafe, err)
 	}
-	return nil
+	return retireNativeServiceOwnership(ctx, r, expected)
 }
