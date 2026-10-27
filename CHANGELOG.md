@@ -9,6 +9,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Security
 
+- Windows worker launch and resource inspection now share kernel token validation for dedicated SIDs, elevation, integrity, privileged groups and retained privileges. A resource verifier uses a query-only token snapshot and pinned NTFS security descriptors to check private/workspace access, mandatory integrity and protected-root denial, including deletion and ACL authority. Protected-path attestation requires removal of traversal-bypass privileges; service wiring and native Windows certification remain required before activation.
+
 - The shared worker service now represents Windows broker, controller, helper and worker SIDs directly, rejecting mixed numeric/SID identities. Windows resource inspection pins local NTFS handles, ACLs and file creation identity, while broker-owned lease journals serialize writers and use write-through replacement without regenerating missing initialized state. Unix wire formats remain unchanged. Windows worker-token authority and service activation still require implementation and native host certification.
 
 - Linux and macOS worker cleanup now records each directory's identity in a helper-owned recovery journal before changing ownership. Interrupted cleanup can resume recorded sealed directories while rejecting replacements and unrelated controller-owned data. Root deletion is flushed before acknowledgement, and the broker keeps an absent root in `releasing` state until the helper confirms completion. Corrupt or missing initialized journals remain fenced.

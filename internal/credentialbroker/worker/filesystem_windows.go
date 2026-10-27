@@ -15,6 +15,7 @@ const workerMetadataRights = windows.FILE_READ_ATTRIBUTES | windows.READ_CONTROL
 const workerAllFileRights windows.ACCESS_MASK = 0x001f01ff
 const workerHelperReadRights = windows.FILE_GENERIC_READ | windows.FILE_GENERIC_EXECUTE
 const workerFileDeleteChild = 0x40
+const workerAddFile = 0x02
 const workerAddSubdirectory = 0x04
 
 type windowsDirectory struct {

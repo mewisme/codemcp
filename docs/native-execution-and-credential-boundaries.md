@@ -880,9 +880,9 @@ Unix serialization, preserving existing Unix configuration hashes and grants.
 
 Windows root inspection walks fixed local NTFS paths with directory-relative
 opens, retained handles and reparse-point rejection. It pins volume, file index
-and creation identity. Staging roots must have the declared helper/controller/
-broker ACL; prepared roots require helper ownership, worker data rights and
-broker metadata rights. Alternate streams, UNC/device namespaces, reserved
+and creation identity. Staging roots restrict helper/controller/broker rights
+and grant Everyone traversal only; prepared roots require helper ownership,
+worker data rights and broker metadata rights. Alternate streams, UNC/device namespaces, reserved
 device names and trailing path aliases are rejected. Physical root identities
 and case aliases cannot acquire separate leases.
 
@@ -895,7 +895,7 @@ byte prevents missing initialized JSON from being regenerated; fresh readers
 validate the canonical worker policy and retained release tombstones. Writers
 flush data and use write-through replacement while directory handles pin the
 path. NTFS replacement timestamp tunneling does not substitute another file
-identity. These adapters remain unactivated: worker token/access authority,
+identity. These adapters remain unactivated: independent worker-token acquisition,
 authenticated service composition and native NTFS/SCM/fault certification are
 still required. The native Windows unit handoff includes the worker package.
 
@@ -1153,6 +1153,32 @@ socket pathname or any fallback grant. Diagnostics perform no provisioning,
 storage mutation or privileged elevation.
 The Windows implementation is source-only until a real cross-account Windows
 service test verifies DACLs, peer tokens, impersonation and cancellation.
+
+Windows worker admission shares one Go token validator between process launch
+and resource inspection. It requires a primary kernel token for a dedicated
+worker SID, rejects broker/controller/helper identities and groups, elevated or
+UIAccess tokens, integrity above medium, privileged groups that can grant
+rights, and privileges outside the change-notification allowlist. A SID string
+does not supply a token or establish independent provisioning.
+
+The resource access verifier duplicates that validated token into a query-only
+identification token and uses Windows `AccessCheck` against pinned local NTFS
+security descriptors, including owner, group and DACL. It checks traversal of
+workspace/private ancestors, exact helper-owned private-directory ACLs, and
+denial of protected-root read, write, traversal, deletion and ACL/owner mutation.
+Protected ancestors must also deny worker deletion and ACL authority. File
+identities and descriptors are rechecked before returning a report.
+Positive access evidence also requires the directory's mandatory integrity
+label (implicitly medium when absent) to be no higher than the worker's;
+discretionary access alone cannot establish access across that boundary.
+Unsupported DACL ACE types fail closed instead of supplying denial evidence.
+Because `SeChangeNotifyPrivilege` bypasses traversal checks even on denied
+directories, resource attestation requires its removal from the token rather
+than merely disabling it. Staging grants Everyone only traversal, with child
+access still controlled by protected ACLs. This verifier does not acquire
+worker tokens, provision resources, authenticate grants or activate services;
+those independent authorities and native Windows tests remain required.
+
 The independent executable can also query its own authenticated status as the
 controller with `--status`. All replies remain `NOT_READY` until a real
 broker-owned encrypted vault, authenticated request authorization, worker

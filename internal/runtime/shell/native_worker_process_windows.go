@@ -15,6 +15,7 @@ import (
 	"time"
 	"unsafe"
 
+	"go.mewis.me/codemcp/internal/credentialbroker/worker"
 	"golang.org/x/sys/windows"
 )
 
@@ -22,93 +23,16 @@ func validateOSNativeWorkerPrincipal(principal NativeWorkerPrincipal) error {
 	if principal.Token == 0 || principal.UserID != 0 || principal.GroupID != 0 {
 		return errors.New("native Windows worker requires a broker-owned process token")
 	}
-	worker, err := windows.Token(principal.Token).GetTokenUser()
+	token := windows.Token(principal.Token)
+	user, err := token.GetTokenUser()
 	if err != nil {
 		return err
 	}
-	var tokenType uint32
-	var got uint32
-	if err := windows.GetTokenInformation(windows.Token(principal.Token), windows.TokenType,
-		(*byte)(unsafe.Pointer(&tokenType)), uint32(unsafe.Sizeof(tokenType)), &got); err != nil {
-		return err
-	}
-	if got != uint32(unsafe.Sizeof(tokenType)) || tokenType != windows.TokenPrimary {
-		return errors.New("native Windows worker requires a primary process token")
-	}
-	var elevated uint32
-	if err := windows.GetTokenInformation(windows.Token(principal.Token), windows.TokenElevation,
-		(*byte)(unsafe.Pointer(&elevated)), uint32(unsafe.Sizeof(elevated)), &got); err != nil {
-		return err
-	}
-	if got != uint32(unsafe.Sizeof(elevated)) || elevated != 0 {
-		return errors.New("native Windows worker token must not be elevated")
-	}
-	var uiAccess uint32
-	if err := windows.GetTokenInformation(windows.Token(principal.Token), windows.TokenUIAccess,
-		(*byte)(unsafe.Pointer(&uiAccess)), uint32(unsafe.Sizeof(uiAccess)), &got); err != nil {
-		return err
-	}
-	if got != uint32(unsafe.Sizeof(uiAccess)) || uiAccess != 0 {
-		return errors.New("native Windows worker token must not have UIAccess")
-	}
-	if err := validateNativeWorkerPrivileges(windows.Token(principal.Token)); err != nil {
-		return err
-	}
-	current, err := windows.OpenCurrentProcessToken()
+	operator, err := windows.GetCurrentProcessToken().GetTokenUser()
 	if err != nil {
 		return err
 	}
-	defer current.Close()
-	operator, err := current.GetTokenUser()
-	if err != nil {
-		return err
-	}
-	if worker.User.Sid.Equals(operator.User.Sid) {
-		return errors.New("native Windows worker token uses the operator SID")
-	}
-	return nil
-}
-
-func validateNativeWorkerPrivileges(token windows.Token) error {
-	name, err := windows.UTF16PtrFromString("SeChangeNotifyPrivilege")
-	if err != nil {
-		return err
-	}
-	var allowed windows.LUID
-	if err := windows.LookupPrivilegeValue(nil, name, &allowed); err != nil {
-		return err
-	}
-	var needed uint32
-	err = windows.GetTokenInformation(token, windows.TokenPrivileges, nil, 0, &needed)
-	if !errors.Is(err, windows.ERROR_INSUFFICIENT_BUFFER) || needed == 0 || needed > 64*1024 {
-		return errors.New("native Windows worker token privileges cannot be verified")
-	}
-	buf := make([]byte, needed)
-	var got uint32
-	if err := windows.GetTokenInformation(token, windows.TokenPrivileges, &buf[0], needed, &got); err != nil {
-		return err
-	}
-	header := unsafe.Offsetof(windows.Tokenprivileges{}.Privileges)
-	if uintptr(got) < header || got > needed {
-		return errors.New("native Windows worker token privileges are malformed")
-	}
-	info := (*windows.Tokenprivileges)(unsafe.Pointer(&buf[0]))
-	if uintptr(info.PrivilegeCount) > (uintptr(got)-header)/unsafe.Sizeof(windows.LUIDAndAttributes{}) {
-		return errors.New("native Windows worker token privilege count is invalid")
-	}
-	if info.PrivilegeCount == 0 {
-		return nil
-	}
-	return validateNativeWorkerPrivilegeAllowlist(info.AllPrivileges(), allowed)
-}
-
-func validateNativeWorkerPrivilegeAllowlist(privileges []windows.LUIDAndAttributes, allowed windows.LUID) error {
-	for _, privilege := range privileges {
-		if privilege.Luid != allowed {
-			return errors.New("native Windows worker token retains a privilege outside its allowlist")
-		}
-	}
-	return nil
+	return worker.ValidateWindowsWorkerToken(token, user.User.Sid.String(), operator.User.Sid.String())
 }
 
 func validateOSNativeWorkerResources(_ context.Context, request AgentProcessRequest, principal NativeWorkerPrincipal, _ NativeWorkerReadiness) error {

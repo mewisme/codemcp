@@ -7,6 +7,7 @@ import (
 	"fmt"
 
 	"go.mewis.me/codemcp/internal/credentialbroker"
+	"go.mewis.me/codemcp/internal/credentialbroker/worker"
 	"golang.org/x/sys/windows"
 )
 
@@ -38,7 +39,7 @@ func validateBrokerWorkerSeparation(cfg credentialbroker.Config, principal Nativ
 		workerUser.User.Sid.Equals(broker) {
 		return errors.New("native Windows worker must use a SID distinct from trusted controller and protected broker")
 	}
-	if err := validateOSNativeWorkerPrincipal(principal); err != nil {
+	if err := worker.ValidateWindowsWorkerToken(windows.Token(principal.Token), workerUser.User.Sid.String(), cfg.ControllerSID, cfg.BrokerSID); err != nil {
 		return fmt.Errorf("native Windows broker refused unsafe worker token: %w", err)
 	}
 	return nil

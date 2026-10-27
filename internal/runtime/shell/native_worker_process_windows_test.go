@@ -71,29 +71,6 @@ func TestWindowsNativeWorkerRefusesUnbrokeredLaunch(t *testing.T) {
 	}
 }
 
-func TestWindowsNativeWorkerRejectsPrivilegeEscalation(t *testing.T) {
-	allowed := windows.LUID{LowPart: 11}
-	privileged := windows.LUID{LowPart: 12}
-	for _, tc := range []struct {
-		name       string
-		privileges []windows.LUIDAndAttributes
-		unsafe     bool
-	}{
-		{name: "no privileges"},
-		{name: "disabled dangerous privilege", privileges: []windows.LUIDAndAttributes{{Luid: privileged}}, unsafe: true},
-		{name: "disabled change-notify", privileges: []windows.LUIDAndAttributes{{Luid: allowed}}},
-		{name: "enabled change-notify", privileges: []windows.LUIDAndAttributes{{Luid: allowed, Attributes: windows.SE_PRIVILEGE_ENABLED}}},
-		{name: "enabled other privilege", privileges: []windows.LUIDAndAttributes{{Luid: privileged, Attributes: windows.SE_PRIVILEGE_ENABLED}}, unsafe: true},
-	} {
-		t.Run(tc.name, func(t *testing.T) {
-			err := validateNativeWorkerPrivilegeAllowlist(tc.privileges, allowed)
-			if (err != nil) != tc.unsafe {
-				t.Fatalf("privilege admission: got %v, unsafe=%v", err, tc.unsafe)
-			}
-		})
-	}
-}
-
 func TestWindowsNativeWorkerPrivateACLRejectsOtherIdentities(t *testing.T) {
 	worker, err := windows.StringToSid("S-1-5-21-10-20-30-40")
 	if err != nil {
