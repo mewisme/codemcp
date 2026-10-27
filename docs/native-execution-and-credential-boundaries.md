@@ -899,6 +899,31 @@ identity. These adapters remain unactivated: independent worker-token acquisitio
 authenticated service composition and native NTFS/SCM/fault certification are
 still required. The native Windows unit handoff includes the worker package.
 
+The Windows resource provisioner requires the configured helper process SID and
+rejects thread impersonation. Operations remain on one OS thread and hold a
+shared read-only lock on the broker's initialized lease journal. The exact root,
+attempt, workspace, worker, file identity and lifecycle state must match; the
+helper does not create or rewrite missing broker state. Unix and Windows
+operation admission use the same lifecycle rules.
+
+The provisioner also requires an independently supplied primary worker token;
+there is no token lookup or operator-token fallback based on a SID string. It
+accepts only an empty controller root or its own sealed pending handoff, pins
+the leased NTFS identity, applies its sealed preparation ACL,
+and creates helper-owned private directories with exact protected ACLs.
+Retries accept existing expected directories only when their ownership and ACLs
+still match. Reparse paths, unexpected descendants, changed ACLs and directory
+enumeration anomalies are retained as errors. Worker root access is published
+after directory preparation, then the token verifier checks the complete access
+report. An already published pending root is verified without rebuilding it.
+
+This provisioner does not implement general resource release and cannot itself
+serve as the complete worker OS authority. Independent token acquisition,
+authenticated broker/helper dispatch, cleanup and restart/power-loss acceptance
+remain prerequisites for service composition and native activation. Windows
+directory and locking fixtures are unit coverage; they do not certify actual
+cross-account denial or deployed service lifecycle behavior.
+
 To independently re-evaluate a saved `credentialbroker --preview-provisioning`
 JSON document, use the separate `go run ./cmd/brokerprovision` tool with
 `--review-file=<saved.json> --review-sha256=<externally-reviewed-os_review_sha256>

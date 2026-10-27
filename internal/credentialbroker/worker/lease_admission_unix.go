@@ -43,27 +43,11 @@ func withUnixOperationLease(ctx context.Context, cfg Config, lease RootLease, op
 		if err != nil {
 			return err
 		}
-		record, ok := j.Records[lease.Request.Root]
-		if !ok || record.Lease != lease || ctx.Err() != nil {
+		record, err := operationLeaseRecord(j, lease, operation)
+		if err != nil || ctx.Err() != nil {
 			return ErrLease
 		}
-		switch operation {
-		case OperationProvision:
-			if record.State != "pending" {
-				return ErrLease
-			}
-		case OperationVerify:
-			if record.State != "pending" && record.State != "ready" {
-				return ErrLease
-			}
-		case OperationLaunch:
-			if record.State != "ready" || !lowerHex(record.SupervisorID, 64) {
-				return ErrLease
-			}
-		case OperationRelease:
-			if record.State != "releasing" {
-				return ErrLease
-			}
+		if operation == OperationRelease {
 			parent, err := inspectStagingParentIdentity(cfg)
 			if err != nil || parent != record.ReleaseParent {
 				return ErrLease

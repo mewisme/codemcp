@@ -36,8 +36,7 @@ func inspectWindowsResourceRoot(root string, cfg Config, req Request, prepared b
 	defer dir.close()
 	sd, err := windows.GetSecurityInfo(dir.handle(), windows.SE_FILE_OBJECT, windows.OWNER_SECURITY_INFORMATION|windows.DACL_SECURITY_INFORMATION)
 	owner := cfg.ControllerSID
-	entries := []windowsACE{{req.WorkerSID, workerAllFileRights, windows.ACCESS_DENIED_ACE_TYPE}, {cfg.HelperSID, workerAllFileRights, windows.ACCESS_ALLOWED_ACE_TYPE},
-		{cfg.ControllerSID, workerAllFileRights, windows.ACCESS_ALLOWED_ACE_TYPE}, {cfg.BrokerSID, workerMetadataRights, windows.ACCESS_ALLOWED_ACE_TYPE}}
+	entries := controllerWindowsResourceACL(cfg, req)
 	if prepared {
 		owner = cfg.HelperSID
 		entries = preparedWindowsResourceACL(cfg, req)
@@ -46,6 +45,11 @@ func inspectWindowsResourceRoot(root string, cfg Config, req Request, prepared b
 		return FileIdentity{}, ErrUnsafePath
 	}
 	return dir.file, nil
+}
+
+func controllerWindowsResourceACL(cfg Config, req Request) []windowsACE {
+	return []windowsACE{{req.WorkerSID, workerAllFileRights, windows.ACCESS_DENIED_ACE_TYPE}, {cfg.HelperSID, workerAllFileRights, windows.ACCESS_ALLOWED_ACE_TYPE},
+		{cfg.ControllerSID, workerAllFileRights, windows.ACCESS_ALLOWED_ACE_TYPE}, {cfg.BrokerSID, workerMetadataRights, windows.ACCESS_ALLOWED_ACE_TYPE}}
 }
 
 func preparedWindowsResourceACL(cfg Config, req Request) []windowsACE {
