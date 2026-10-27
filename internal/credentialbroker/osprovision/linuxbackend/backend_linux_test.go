@@ -9,6 +9,7 @@ import (
 	"errors"
 	"os"
 	"path/filepath"
+	"strconv"
 	"strings"
 	"testing"
 
@@ -150,6 +151,49 @@ func TestDirectoryCreateInspectRemove(t *testing.T) {
 	}
 	if _, err := os.Stat(filepath.Join(root, "var/lib/codemcp/broker")); !os.IsNotExist(err) {
 		t.Fatalf("directory not removed: %v", err)
+	}
+}
+
+func TestBackendRejectsInvalidResourcesBeforeAuthorization(t *testing.T) {
+	for _, resource := range []osprovision.Resource{
+		{Kind: osprovision.Principal, Name: "cm_worker", UID: 31002, GID: 31002},
+		{Kind: osprovision.Directory, Name: "/run/codemcp/worker", UID: 31002, GID: 31002, Mode: 0700},
+	} {
+		var invalid []osprovision.Resource
+		for _, value := range []int64{-1, 0, 1<<32 - 1, 1 << 32, 1<<32 + 31002, 1<<63 - 1} {
+			if strconv.IntSize == 32 && value > 1<<31-1 {
+				continue
+			}
+			badUID, badGID := resource, resource
+			badUID.UID, badGID.GID = int(value), int(value)
+			invalid = append(invalid, badUID, badGID)
+		}
+		if resource.Kind == osprovision.Principal {
+			badMode, badDigest := resource, resource
+			badMode.Mode, badDigest.Digest = 0700, strings.Repeat("a", 64)
+			invalid = append(invalid, badMode, badDigest)
+		}
+		for i, bad := range invalid {
+			t.Run(string(resource.Kind)+"/"+strconv.Itoa(i), func(t *testing.T) {
+				backend, root, gate, executor := setupBackend(t, osprovision.Install)
+				ctx := context.Background()
+				_, inspectErr := backend.Inspect(ctx, bad)
+				for _, err := range []error{inspectErr, backend.Create(ctx, bad), backend.Repair(ctx, bad), backend.Remove(ctx, bad)} {
+					if !errors.Is(err, osprovision.ErrUnsafe) {
+						t.Fatalf("invalid resource reached OS boundary: %+v: %v", bad, err)
+					}
+				}
+				if gate.calls != 0 || len(executor.calls) != 0 || len(executor.actions) != 0 {
+					t.Fatal("invalid resource reached authorization or service lifecycle")
+				}
+				if _, err := os.Stat(filepath.Join(root, "run/codemcp")); !errors.Is(err, os.ErrNotExist) {
+					t.Fatalf("invalid resource changed runtime directories: %v", err)
+				}
+				if _, err := os.Stat(filepath.Join(root, "var/lib/codemcp")); !errors.Is(err, os.ErrNotExist) {
+					t.Fatalf("invalid resource changed persistent directories: %v", err)
+				}
+			})
+		}
 	}
 }
 

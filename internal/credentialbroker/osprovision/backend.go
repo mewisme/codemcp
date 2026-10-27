@@ -128,6 +128,45 @@ func Digest(p Proposal) (string, error) {
 	return hex.EncodeToString(s[:]), nil
 }
 
+func (r Resource) Validate() error {
+	if r.Kind == Principal || r.Kind == Directory {
+		if r.UID <= 0 || r.GID <= 0 || uint64(r.UID) >= uint64(^uint32(0)) || uint64(r.GID) >= uint64(^uint32(0)) {
+			return ErrUnsafe
+		}
+	}
+	switch r.Kind {
+	case Principal:
+		if (r.Name != "cm_broker" && r.Name != "cm_worker") || r.Mode != 0 || r.Digest != "" {
+			return ErrUnsafe
+		}
+	case Directory:
+		if r.Name != "/run/codemcp/broker" && r.Name != "/run/codemcp/worker" && r.Name != "/var/lib/codemcp/broker" && r.Name != "/var/lib/codemcp/worker" {
+			return ErrUnsafe
+		}
+		if r.Digest != "" || (r.Mode != 0700 && r.Mode != 02710) {
+			return ErrUnsafe
+		}
+	case Unit:
+		if r.Name != "/etc/systemd/system/codemcp-credential-broker.service" && r.Name != "/etc/systemd/system/codemcp-worker-helper.service" {
+			return ErrUnsafe
+		}
+		if r.UID != 0 || r.GID != 0 || r.Mode != 0 || len(r.Digest) != 64 {
+			return ErrUnsafe
+		}
+		for _, c := range r.Digest {
+			if !strings.ContainsRune("0123456789abcdef", c) {
+				return ErrUnsafe
+			}
+		}
+	default:
+		return ErrUnsafe
+	}
+	if r.Kind != Principal && (path.Clean(r.Name) != r.Name || !path.IsAbs(r.Name)) {
+		return ErrUnsafe
+	}
+	return nil
+}
+
 func validate(p Proposal) error {
 	if p.Platform != "linux" && p.Platform != "wsl" {
 		return ErrUnsupported
@@ -142,46 +181,21 @@ func validate(p Proposal) error {
 	principalUIDs := map[int]string{}
 	principalGIDs := map[int]string{}
 	for _, r := range p.Resources {
+		if err := r.Validate(); err != nil {
+			return err
+		}
 		key := string(r.Kind) + ":" + r.Name
 		if seen[key] {
 			return ErrUnsafe
 		}
 		seen[key] = true
-		switch r.Kind {
-		case Principal:
-			if (r.Name != "cm_broker" && r.Name != "cm_worker") || r.Mode != 0 || r.Digest != "" {
-				return ErrUnsafe
-			}
-			if r.UID <= 0 || r.GID <= 0 || (principalUIDs[r.UID] != "" && principalUIDs[r.UID] != r.Name) ||
+		if r.Kind == Principal {
+			if (principalUIDs[r.UID] != "" && principalUIDs[r.UID] != r.Name) ||
 				(principalGIDs[r.GID] != "" && principalGIDs[r.GID] != r.Name) {
 				return ErrUnsafe
 			}
 			principalUIDs[r.UID] = r.Name
 			principalGIDs[r.GID] = r.Name
-		case Directory:
-			if r.Name != "/run/codemcp/broker" && r.Name != "/run/codemcp/worker" && r.Name != "/var/lib/codemcp/broker" && r.Name != "/var/lib/codemcp/worker" {
-				return ErrUnsafe
-			}
-			if r.UID <= 0 || r.GID <= 0 || r.Digest != "" || (r.Mode != 0700 && r.Mode != 02710) {
-				return ErrUnsafe
-			}
-		case Unit:
-			if r.Name != "/etc/systemd/system/codemcp-credential-broker.service" && r.Name != "/etc/systemd/system/codemcp-worker-helper.service" {
-				return ErrUnsafe
-			}
-			if r.UID != 0 || r.GID != 0 || r.Mode != 0 || len(r.Digest) != 64 {
-				return ErrUnsafe
-			}
-			for _, c := range r.Digest {
-				if !strings.ContainsRune("0123456789abcdef", c) {
-					return ErrUnsafe
-				}
-			}
-		default:
-			return ErrUnsafe
-		}
-		if r.Kind != Principal && (path.Clean(r.Name) != r.Name || !path.IsAbs(r.Name)) {
-			return ErrUnsafe
 		}
 	}
 	return nil

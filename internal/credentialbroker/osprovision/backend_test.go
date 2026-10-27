@@ -3,6 +3,7 @@ package osprovision
 import (
 	"context"
 	"errors"
+	"strconv"
 	"testing"
 )
 
@@ -190,6 +191,57 @@ func TestInvalidPathRejectedBeforeApproval(t *testing.T) {
 	}
 	if a.consumed != 0 {
 		t.Fatal("approval consumed")
+	}
+}
+
+func TestResourceIdentityBoundsBeforeApproval(t *testing.T) {
+	for _, resource := range []Resource{
+		{Kind: Principal, Name: "cm_worker", UID: 31002, GID: 31002},
+		{Kind: Directory, Name: "/run/codemcp/worker", UID: 31002, GID: 31002, Mode: 0700},
+	} {
+		for _, field := range []string{"uid", "gid"} {
+			for _, value := range []int64{-1, 0, 1<<32 - 1, 1 << 32, 1<<32 + 31002, 1<<63 - 1} {
+				if strconv.IntSize == 32 && value > 1<<31-1 {
+					continue
+				}
+				t.Run(string(resource.Kind)+"/"+field+"/"+strconv.FormatInt(value, 10), func(t *testing.T) {
+					bad := resource
+					if field == "uid" {
+						bad.UID = int(value)
+					} else {
+						bad.GID = int(value)
+					}
+					p := sample()
+					receipt, authority, backend := setup(t, p)
+					p.Resources = append(p.Resources, bad)
+					if _, err := Digest(p); !errors.Is(err, ErrUnsafe) {
+						t.Fatalf("unsafe identity accepted for signing: %v", err)
+					}
+					if _, err := Execute(context.Background(), p, receipt, authority, backend); !errors.Is(err, ErrUnsafe) {
+						t.Fatalf("unsafe identity accepted for execution: %v", err)
+					}
+					if authority.consumed != 0 || len(backend.calls) != 0 || backend.reloads != 0 || len(backend.state) != 0 {
+						t.Fatal("invalid identity reached approval or OS mutation")
+					}
+				})
+			}
+		}
+	}
+}
+
+func TestResourceIdentityValidBounds(t *testing.T) {
+	for _, value := range []int64{1, 1<<31 - 1, 1<<32 - 2} {
+		if strconv.IntSize == 32 && value > 1<<31-1 {
+			continue
+		}
+		for _, r := range []Resource{
+			{Kind: Principal, Name: "cm_worker", UID: int(value), GID: int(value)},
+			{Kind: Directory, Name: "/run/codemcp/worker", UID: int(value), GID: int(value), Mode: 0700},
+		} {
+			if err := r.Validate(); err != nil {
+				t.Fatalf("valid identity rejected: %+v: %v", r, err)
+			}
+		}
 	}
 }
 

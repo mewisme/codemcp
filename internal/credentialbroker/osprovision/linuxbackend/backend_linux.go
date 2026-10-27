@@ -231,29 +231,7 @@ func validOperation(op osprovision.Operation) bool {
 }
 
 func allowed(r osprovision.Resource) bool {
-	switch r.Kind {
-	case osprovision.Principal:
-		return (r.Name == "cm_broker" || r.Name == "cm_worker") && r.UID > 0 && r.GID > 0
-	case osprovision.Directory:
-		switch r.Name {
-		case "/run/codemcp/broker", "/run/codemcp/worker", "/var/lib/codemcp/broker", "/var/lib/codemcp/worker":
-			return r.UID > 0 && r.GID > 0 && (r.Mode == 0700 || r.Mode == 02710) && r.Digest == ""
-		}
-	case osprovision.Unit:
-		if r.Name != "/etc/systemd/system/codemcp-credential-broker.service" && r.Name != "/etc/systemd/system/codemcp-worker-helper.service" {
-			return false
-		}
-		if r.UID != 0 || r.GID != 0 || r.Mode != 0 || len(r.Digest) != 64 {
-			return false
-		}
-		for _, c := range r.Digest {
-			if !strings.ContainsRune("0123456789abcdef", c) {
-				return false
-			}
-		}
-		return true
-	}
-	return false
+	return r.Validate() == nil
 }
 
 func (b *Backend) authorize(ctx context.Context, r *osprovision.Resource, operation osprovision.Operation) error {
