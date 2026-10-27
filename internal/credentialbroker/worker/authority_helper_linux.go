@@ -19,7 +19,10 @@ func NewLinuxHelperWorkerService(cfg Config, grantKey []byte, grantNonceDir, hel
 		!canonicalPath(helperPath) || len(helperPath) > 100 {
 		return nil, ErrUnprovisioned
 	}
-	forbidden := append([]string{cfg.StagingParent, cfg.LeaseDir, filepath.Dir(helperPath)}, cfg.OperatorConfigRoots...)
+	if pathsOverlap(grantNonceDir, filepath.Dir(helperPath)) {
+		return nil, ErrUnsafePath
+	}
+	forbidden := append([]string{cfg.StagingParent, cfg.LeaseDir}, cfg.OperatorConfigRoots...)
 	for _, root := range forbidden {
 		if canonicalPath(root) && pathsOverlap(grantNonceDir, root) {
 			return nil, ErrUnsafePath

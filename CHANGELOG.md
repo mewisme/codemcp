@@ -20,6 +20,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- Linux protected worker services no longer reject a correctly separated helper socket as overlapping its own parent directory. Helper sockets, grant replay storage, worker leases, staging and operator paths retain their separation checks, and missing independent provisioning still prevents startup.
 - Standard Codex Streamable HTTP (2025-06-18) sessions now receive server-issued MCP session identities for fanout, plan binding and managed-agent ownership, with separate session namespaces for loopback and Cloudflare. Modern sessionless MCP requests use an isolated stateless SDK handler and remain ineligible for controller authority without separate trusted binding. Per-request transport authentication remains mandatory where enabled.
 
 - Managed loopback HTTP and Cloudflare `/mcp` ingress now accept standard MCP Streamable HTTP `initialize`, `tools/list`, and `tools/call` requests from Codex and other SDK clients, while retaining CodeMCP's mirrored-header extended protocol and separate transport bearer policies. Legacy callers no longer receive `404 method not found` on the initial handshake.
