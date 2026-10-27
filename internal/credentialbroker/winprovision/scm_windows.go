@@ -24,8 +24,11 @@ func allowedService(r Resource) bool {
 
 func serviceDescriptor(r Resource) (*windows.SID, *windows.ACL, error) {
 	sd, err := windows.SecurityDescriptorFromString("O:SYD:P(A;;GA;;;SY)(A;;GA;;;BA)")
-	if r.Name == windowsipc.BrokerServiceName {
+	if r.Name == windowsipc.BrokerServiceName || r.Name == windowsipc.WorkerHelperServiceName {
 		policy, _, policyErr := windowsipc.ReadServicePolicy()
+		if r.Name == windowsipc.WorkerHelperServiceName {
+			policy, _, policyErr = windowsipc.ReadWorkerHelperPolicy()
+		}
 		if policyErr != nil {
 			return nil, nil, ErrUnsafe
 		}

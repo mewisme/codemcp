@@ -15,10 +15,13 @@ func TestUninstallRetainsPopulatedCredentialAndReplayDirectories(t *testing.T) {
 	}
 	cfg := testConfig(t, b, Uninstall)
 	result, err := Run(t.Context(), Proposal{Operation: Uninstall}, cfg)
-	if err != nil || len(result.Retained) != 2 || len(result.Changes) != 2 {
+	if err != nil || len(result.Retained) != 4 || len(result.Changes) != 2 {
 		t.Fatalf("uninstall lost retention: %+v %v", result, err)
 	}
-	for _, r := range resources[:2] {
+	for _, r := range resources {
+		if r.Kind != ProtectedDirectory {
+			continue
+		}
 		if !b.states[r.Name].Exists {
 			t.Fatal("credential directory was removed")
 		}
@@ -34,7 +37,7 @@ func TestUninstallRetainsPopulatedCredentialAndReplayDirectories(t *testing.T) {
 			retained++
 		}
 	}
-	if retained != 2 {
+	if retained != 4 {
 		t.Fatalf("retention audit missing: %+v", result.Events)
 	}
 }

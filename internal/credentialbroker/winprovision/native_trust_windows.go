@@ -26,6 +26,7 @@ type nativeManifest struct {
 	BrokerSHA256       string `json:"broker_sha256"`
 	WorkerSHA256       string `json:"worker_sha256"`
 	BrokerPolicySHA256 string `json:"broker_policy_sha256"`
+	WorkerPolicySHA256 string `json:"worker_policy_sha256"`
 	Signature          string `json:"signature"`
 }
 
@@ -69,7 +70,7 @@ func loadNativeManifest() (nativeManifest, error) {
 	if err := verifyNativeSignature("manifest", unsigned, manifest.Signature); err != nil {
 		return nativeManifest{}, err
 	}
-	for _, digest := range []string{manifest.ControllerSHA256, manifest.BrokerSHA256, manifest.WorkerSHA256, manifest.BrokerPolicySHA256} {
+	for _, digest := range []string{manifest.ControllerSHA256, manifest.BrokerSHA256, manifest.WorkerSHA256, manifest.BrokerPolicySHA256, manifest.WorkerPolicySHA256} {
 		if len(digest) != 64 || strings.ToLower(digest) != digest {
 			return nativeManifest{}, ErrUnsafe
 		}
@@ -137,18 +138,22 @@ func verifyServiceImage(r Resource) error {
 	if err != nil {
 		return err
 	}
+	brokerPolicy, brokerHash, err := windowsipc.ReadServicePolicy()
+	if err != nil || brokerHash != manifest.BrokerPolicySHA256 || brokerPolicy.BrokerImageSHA256 != manifest.BrokerSHA256 {
+		return ErrUnsafe
+	}
+	helperPolicy, helperHash, err := windowsipc.ReadWorkerHelperPolicy()
+	if err != nil || helperHash != manifest.WorkerPolicySHA256 || helperPolicy.BrokerImageSHA256 != manifest.WorkerSHA256 {
+		return ErrUnsafe
+	}
+	broker, helper, err := protectedServiceSIDs()
+	if err != nil || validateServicePolicies(brokerPolicy, helperPolicy, broker.String(), helper.String()) != nil {
+		return ErrUnsafe
+	}
 	var digest string
 	switch r.Name {
 	case "CodeMCPCredentialBroker":
 		digest = manifest.BrokerSHA256
-		policy, hash, err := windowsipc.ReadServicePolicy()
-		if err != nil || hash != manifest.BrokerPolicySHA256 || policy.BrokerImageSHA256 != manifest.BrokerSHA256 {
-			return ErrUnsafe
-		}
-		broker, worker, err := protectedServiceSIDs()
-		if err != nil || policy.BrokerSID != broker.String() || policy.WorkerSID != worker.String() {
-			return ErrUnsafe
-		}
 	case "CodeMCPWorkerHelper":
 		digest = manifest.WorkerSHA256
 	default:

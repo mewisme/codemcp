@@ -7,8 +7,14 @@ import (
 )
 
 func serviceArguments(r Resource) []string {
-	if knownServiceResource(r) && r.Name == windowsipc.BrokerServiceName {
+	if !knownServiceResource(r) {
+		return nil
+	}
+	switch r.Name {
+	case windowsipc.BrokerServiceName:
 		return []string{"--service-policy=" + windowsipc.ServicePolicyPath}
+	case windowsipc.WorkerHelperServiceName:
+		return []string{"--service-policy=" + windowsipc.WorkerHelperPolicyPath}
 	}
 	return nil
 }

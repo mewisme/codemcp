@@ -88,7 +88,7 @@ func openDirectoryParents(r Resource) (*directoryParents, error) {
 		return fail()
 	}
 	p.volume = id.Volume
-	for i, part := range []string{"ProgramData", "CodeMCP", "broker"} {
+	for i, part := range strings.Split(strings.TrimPrefix(filepath.Dir(r.Name), `C:\`), `\`) {
 		next, err := openDirectoryChild(p.handles[len(p.handles)-1], part, directoryReadAccess, windows.FILE_OPEN, nil)
 		if err != nil {
 			return fail()
@@ -173,7 +173,7 @@ func observeDirectoryHandle(handle windows.Handle, r Resource, volume uint32) (O
 	if err != nil || id.Volume != volume {
 		return out, ErrUnsafe
 	}
-	broker, worker, err := protectedServiceSIDs()
+	broker, worker, err := directoryPrincipals(r)
 	if err != nil {
 		return out, err
 	}
@@ -222,7 +222,7 @@ func createNativeDirectory(ctx context.Context, r Resource) error {
 			return err
 		}
 		defer parents.close()
-		broker, worker, err := protectedServiceSIDs()
+		broker, worker, err := directoryPrincipals(r)
 		if err != nil {
 			return err
 		}
@@ -267,6 +267,32 @@ func createNativeDirectory(ctx context.Context, r Resource) error {
 		}
 		return nil
 	})
+}
+
+func directoryPrincipals(r Resource) (*windows.SID, *windows.SID, error) {
+	if !knownProtectedDirectory(r) {
+		return nil, nil, ErrUnsafe
+	}
+	broker, helper, err := protectedServiceSIDs()
+	if err != nil {
+		return nil, nil, err
+	}
+	policy, _, err := windowsipc.ReadServicePolicy()
+	if err != nil {
+		return nil, nil, ErrUnsafe
+	}
+	helperPolicy, _, err := windowsipc.ReadWorkerHelperPolicy()
+	if err != nil || validateServicePolicies(policy, helperPolicy, broker.String(), helper.String()) != nil {
+		return nil, nil, ErrUnsafe
+	}
+	worker, err := windows.StringToSid(policy.WorkerSID)
+	if err != nil {
+		return nil, nil, ErrUnsafe
+	}
+	if strings.HasPrefix(r.Name, `C:\ProgramData\CodeMCP\worker-helper\`) {
+		return helper, worker, nil
+	}
+	return broker, worker, nil
 }
 
 func removeNativeDirectory(ctx context.Context, r Resource) error {

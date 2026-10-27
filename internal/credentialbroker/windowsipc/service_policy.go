@@ -15,6 +15,10 @@ const ServicePolicyPath = `C:\ProgramData\CodeMCP\broker-service.json`
 const BrokerServiceName = "CodeMCPCredentialBroker"
 const BrokerJournalPath = `C:\ProgramData\CodeMCP\broker\journal`
 const BrokerKeyDirectory = `C:\ProgramData\CodeMCP\broker\keys\`
+const WorkerHelperPolicyPath = `C:\ProgramData\CodeMCP\worker-helper-service.json`
+const WorkerHelperServiceName = "CodeMCPWorkerHelper"
+const WorkerHelperJournalPath = `C:\ProgramData\CodeMCP\worker-helper\journal`
+const WorkerHelperKeyDirectory = `C:\ProgramData\CodeMCP\worker-helper\keys\`
 
 type ServicePolicy struct {
 	Version           int    `json:"version"`
@@ -61,14 +65,22 @@ func policySID(value string, dedicated bool) bool {
 }
 
 func (p ServicePolicy) Validate() error {
-	if p.Version != ServicePolicyVersion || p.ServiceName != BrokerServiceName ||
-		!validHex(p.BrokerImageSHA256, 32) || !validScope(p.Scope) || p.JournalDir != BrokerJournalPath ||
-		!strings.HasPrefix(p.KeyFile, BrokerKeyDirectory) || !policySID(p.BrokerSID, true) ||
+	journal, keys := BrokerJournalPath, BrokerKeyDirectory
+	switch p.ServiceName {
+	case BrokerServiceName:
+	case WorkerHelperServiceName:
+		journal, keys = WorkerHelperJournalPath, WorkerHelperKeyDirectory
+	default:
+		return ErrInvalid
+	}
+	if p.Version != ServicePolicyVersion ||
+		!validHex(p.BrokerImageSHA256, 32) || !validScope(p.Scope) || p.JournalDir != journal ||
+		!strings.HasPrefix(p.KeyFile, keys) || !policySID(p.BrokerSID, true) ||
 		!policySID(p.ControllerSID, false) || !policySID(p.WorkerSID, true) ||
 		p.BrokerSID == p.ControllerSID || p.BrokerSID == p.WorkerSID || p.ControllerSID == p.WorkerSID {
 		return ErrInvalid
 	}
-	key := strings.TrimPrefix(p.KeyFile, BrokerKeyDirectory)
+	key := strings.TrimPrefix(p.KeyFile, keys)
 	if key == "" || key == "." || key == ".." || len(key) > 128 || strings.TrimRight(key, " .") != key ||
 		strings.ContainsAny(key, `\/:*?"<>|`) {
 		return ErrInvalid

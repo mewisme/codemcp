@@ -699,7 +699,7 @@ private key path and inspection scope. For example:
   "pipe_name": "\\\\.\\pipe\\codemcp-broker",
   "broker_sid": "S-1-5-80-1-2-3-4-5",
   "controller_sid": "S-1-5-21-10-20-30-1001",
-  "worker_sid": "S-1-5-80-5-4-3-2-1",
+  "worker_sid": "S-1-5-21-10-20-30-1002",
   "broker_image_sha256": "<installed executable SHA-256>",
   "journal_dir": "C:\\ProgramData\\CodeMCP\\broker\\journal",
   "key_file": "C:\\ProgramData\\CodeMCP\\broker\\keys\\inspection.key",
@@ -710,8 +710,8 @@ private key path and inspection scope. For example:
 Replace the example identities and hash with independently provisioned values.
 The signed installer manifest includes `broker_policy_sha256`, binding the
 exact policy bytes. Provisioning checks that digest, the broker image pin and
-both virtual service identities. Startup pins the local NTFS directory chain
-and policy handle, rejects reparse points, hardlinks, writable policy ACLs,
+the independently derived broker service identity. Startup pins the local NTFS
+directory chain and policy handle, rejects reparse points, hardlinks, writable policy ACLs,
 ambiguous JSON and unsupported fields, and never reads a key from argv or
 environment values.
 
@@ -734,9 +734,38 @@ SCM metadata queries request only `SC_MANAGER_CONNECT` and
 `SERVICE_QUERY_CONFIG | SERVICE_QUERY_STATUS`. The service DACL grants those
 query rights to the configured broker and controller, while SYSTEM and
 Administrators retain full control. Those grants cannot start, stop, delete
-or reconfigure the service. Worker operation authority, worker helper startup
-and actual native-host acceptance remain separate requirements; a running
-SCM inspection service does not establish protected credential or worker READY.
+or reconfigure the service. Worker operation authority and actual native-host
+acceptance remain separate requirements; a running SCM inspection service
+does not establish protected credential or worker READY.
+
+The separate helper command is
+`workerhelper.exe --service-policy=C:\ProgramData\CodeMCP\worker-helper-service.json`.
+It uses the same protected-policy format, SCM dispatcher, kernel-authenticated
+pipe protocol and durable replay implementation. Its `service_name` is
+`CodeMCPWorkerHelper`; `broker_sid` denotes the helper's own virtual service
+identity, and `controller_sid` must equal the credential broker's service SID.
+Both policies bind the same independently provisioned native `worker_sid`,
+which must differ from the helper, broker and operator. The helper image and
+pipe must differ from the broker image and pipe. The helper policy's
+`broker_image_sha256` pins `workerhelper.exe`.
+
+The helper journal is exactly
+`C:\ProgramData\CodeMCP\worker-helper\journal`, and its `key_file` is a direct
+child of `C:\ProgramData\CodeMCP\worker-helper\keys`. These directories use
+the helper service as owner, with an explicit native worker deny. The broker
+directories retain broker ownership and deny that same native worker. Both
+sets have persistent installer ownership records and survive uninstall.
+The installer must separately prepare the protected public `worker-helper`
+parent, keys and trust material; source startup never creates them implicitly.
+
+The signed installer manifest's `worker_sha256` pins the helper image and
+`worker_policy_sha256` pins the exact helper policy bytes. Provisioning
+validates both policies together before accepting either service image.
+The helper service grants configuration/status query rights only to itself
+and the broker, alongside SYSTEM/Administrators control rights. It currently
+dispatches only `scope.inspect`; provision/verify/release and native process
+execution still lack Windows worker authority. Linux `workerhelper --policy`
+inspection/service modes and unprivileged `--diagnose` remain available.
 
 To independently re-evaluate a saved `credentialbroker --preview-provisioning`
 JSON document, use the separate `go run ./cmd/brokerprovision` tool with

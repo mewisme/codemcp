@@ -15,8 +15,10 @@ func TestBrokerServiceCommandUsesTheProtectedPolicy(t *testing.T) {
 	if serviceCommand(broker) != want || len(args) != 1 || args[0] != "--service-policy="+windowsipc.ServicePolicyPath {
 		t.Fatal("broker service started without the pinned policy")
 	}
-	if len(serviceArguments(worker)) != 0 || serviceCommand(worker) != `"`+worker.Image+`"` {
-		t.Fatal("unimplemented worker service inherited broker authority")
+	args = serviceArguments(worker)
+	if len(args) != 1 || args[0] != "--service-policy="+windowsipc.WorkerHelperPolicyPath ||
+		serviceCommand(worker) != `"`+worker.Image+`" --service-policy=`+windowsipc.WorkerHelperPolicyPath {
+		t.Fatal("helper service lost its independent protected policy")
 	}
 	broker.Name = "OtherService"
 	if len(serviceArguments(broker)) != 0 {

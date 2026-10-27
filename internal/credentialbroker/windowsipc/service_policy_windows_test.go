@@ -44,6 +44,14 @@ func TestPolicyServiceRejectsInvalidModeBeforeFilesystemAccess(t *testing.T) {
 	if !errors.Is(ServeServicePolicy(t.Context(), `C:\untrusted\policy.json`), ErrDenied) {
 		t.Fatal("foreign policy path accepted")
 	}
+	if !errors.Is(ServeWorkerHelperPolicy(ctx, WorkerHelperPolicyPath), ErrDenied) ||
+		!errors.Is(ServeWorkerHelperPolicy(t.Context(), ServicePolicyPath), ErrDenied) ||
+		!errors.Is(ServeServicePolicy(t.Context(), WorkerHelperPolicyPath), ErrDenied) {
+		t.Fatal("helper and broker policy roles were exchanged")
+	}
+	if _, _, err := readServicePolicy(`C:\untrusted\policy.json`); !errors.Is(err, ErrDenied) {
+		t.Fatal("policy reader accepted an unregistered path")
+	}
 	if !errors.Is(RunService(ctx, Config{}), ErrDenied) {
 		t.Fatal("cancelled SCM runtime entered dispatcher")
 	}

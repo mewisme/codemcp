@@ -72,7 +72,24 @@ func verifyPublicDescriptor(sd *windows.SECURITY_DESCRIPTOR, readRights, generic
 }
 
 func ReadServicePolicy() (ServicePolicy, string, error) {
+	return readServicePolicy(ServicePolicyPath)
+}
+
+func ReadWorkerHelperPolicy() (ServicePolicy, string, error) {
+	return readServicePolicy(WorkerHelperPolicyPath)
+}
+
+func readServicePolicy(path string) (ServicePolicy, string, error) {
 	var none ServicePolicy
+	var policyFile, serviceName string
+	switch path {
+	case ServicePolicyPath:
+		policyFile, serviceName = "broker-service.json", BrokerServiceName
+	case WorkerHelperPolicyPath:
+		policyFile, serviceName = "worker-helper-service.json", WorkerHelperServiceName
+	default:
+		return none, "", ErrDenied
+	}
 	root, _ := windows.UTF16PtrFromString(`C:\`)
 	if windows.GetDriveType(root) != windows.DRIVE_FIXED {
 		return none, "", ErrDenied
@@ -99,8 +116,8 @@ func ReadServicePolicy() (ServicePolicy, string, error) {
 		!strings.EqualFold(windows.UTF16ToString(fs[:]), "NTFS") || flags&windows.FILE_PERSISTENT_ACLS == 0 {
 		return none, "", ErrDenied
 	}
-	for _, part := range []string{"ProgramData", "CodeMCP", "broker-service.json"} {
-		last := part == "broker-service.json"
+	for _, part := range []string{"ProgramData", "CodeMCP", policyFile} {
+		last := part == policyFile
 		value, _ := windows.NewNTUnicodeString(part)
 		attributes := windows.OBJECT_ATTRIBUTES{Length: uint32(unsafe.Sizeof(windows.OBJECT_ATTRIBUTES{})), RootDirectory: handle,
 			ObjectName: value, Attributes: windows.OBJ_CASE_INSENSITIVE | windows.OBJ_DONT_REPARSE}
@@ -151,6 +168,9 @@ func ReadServicePolicy() (ServicePolicy, string, error) {
 		return none, "", ErrDenied
 	}
 	policy, err := DecodeServicePolicy(data)
+	if err != nil || policy.ServiceName != serviceName {
+		return none, "", ErrDenied
+	}
 	return policy, ServicePolicyDigest(data), err
 }
 
@@ -158,7 +178,18 @@ func ServeServicePolicy(ctx context.Context, path string) error {
 	if ctx == nil || ctx.Err() != nil || path != ServicePolicyPath {
 		return ErrDenied
 	}
-	policy, _, err := ReadServicePolicy()
+	return serveInstalledPolicy(ctx, path)
+}
+
+func ServeWorkerHelperPolicy(ctx context.Context, path string) error {
+	if ctx == nil || ctx.Err() != nil || path != WorkerHelperPolicyPath {
+		return ErrDenied
+	}
+	return serveInstalledPolicy(ctx, path)
+}
+
+func serveInstalledPolicy(ctx context.Context, path string) error {
+	policy, _, err := readServicePolicy(path)
 	if err != nil {
 		return err
 	}

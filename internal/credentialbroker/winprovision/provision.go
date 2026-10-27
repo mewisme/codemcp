@@ -60,6 +60,8 @@ func (p Proposal) resources() ([]Resource, error) {
 		{Kind: ProtectedDirectory, Name: `C:\ProgramData\CodeMCP\broker\journal`},
 		{Kind: Service, Name: "CodeMCPCredentialBroker", Account: `NT SERVICE\CodeMCPCredentialBroker`, Image: `C:\Program Files\CodeMCP\credentialbroker.exe`},
 		{Kind: Service, Name: "CodeMCPWorkerHelper", Account: `NT SERVICE\CodeMCPWorkerHelper`, Image: `C:\Program Files\CodeMCP\workerhelper.exe`},
+		{Kind: ProtectedDirectory, Name: `C:\ProgramData\CodeMCP\worker-helper\keys`},
+		{Kind: ProtectedDirectory, Name: `C:\ProgramData\CodeMCP\worker-helper\journal`},
 	}, nil
 }
 

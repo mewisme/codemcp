@@ -105,7 +105,7 @@ func testConfig(t *testing.T, b *testBackend, op Operation) Config {
 func TestSimulationNeverMutatesOrConsumesApproval(t *testing.T) {
 	b := newTestBackend(t)
 	r, err := Run(context.Background(), Proposal{Operation: Install}, Config{Backend: b})
-	if err != nil || r.Mode != Simulate || len(r.Changes) != 4 || len(b.mutations) != 0 {
+	if err != nil || r.Mode != Simulate || len(r.Changes) != 6 || len(b.mutations) != 0 {
 		t.Fatalf("result=%+v err=%v mutations=%v", r, err, b.mutations)
 	}
 	if _, err := Run(context.Background(), Proposal{Operation: "arbitrary"}, Config{Backend: b}); !errors.Is(err, ErrUnsafe) {
@@ -127,7 +127,7 @@ func TestApplyRequiresMatchingSingleUseReceipt(t *testing.T) {
 	if _, err := Run(context.Background(), Proposal{Operation: Install}, cfg); err != nil {
 		t.Fatal(err)
 	}
-	if len(b.mutations) != 4 || cfg.Approvals.(*testApprovals).count != 1 {
+	if len(b.mutations) != 6 || cfg.Approvals.(*testApprovals).count != 1 {
 		t.Fatalf("bad mutation/approval count: %v", b.mutations)
 	}
 	if _, err := Run(context.Background(), Proposal{Operation: Install}, cfg); !errors.Is(err, ErrDenied) {
@@ -144,7 +144,7 @@ func TestApplyRequiresMatchingSingleUseReceipt(t *testing.T) {
 func TestPreflightIsReadOnlyAndShowsBlockers(t *testing.T) {
 	b := newTestBackend(t)
 	report, err := Preflight(context.Background(), Proposal{Operation: Install}, b)
-	if err != nil || !report.Ready || len(report.Observations) != 4 || len(report.Changes) != 4 || len(b.mutations) != 0 {
+	if err != nil || !report.Ready || len(report.Observations) != 6 || len(report.Changes) != 6 || len(b.mutations) != 0 {
 		t.Fatalf("preflight=%+v err=%v", report, err)
 	}
 	resources, _ := (Proposal{Operation: Install}).resources()
@@ -152,7 +152,7 @@ func TestPreflightIsReadOnlyAndShowsBlockers(t *testing.T) {
 	observation.ImageVerified = false
 	b.states[resources[2].Name] = observation
 	report, err = Preflight(context.Background(), Proposal{Operation: Install}, b)
-	if err != nil || report.Ready || len(report.Changes) != 0 || len(report.Observations) < 4 || len(b.mutations) != 0 {
+	if err != nil || report.Ready || len(report.Changes) != 0 || len(report.Observations) < 6 || len(b.mutations) != 0 {
 		t.Fatalf("unsafe preflight=%+v err=%v", report, err)
 	}
 }
@@ -163,7 +163,7 @@ func TestChangedSnapshotRejectsMutationAfterReceipt(t *testing.T) {
 	reads := 0
 	b.onInspect = func(r Resource) {
 		reads++
-		if reads == 5 {
+		if reads == 7 {
 			state := b.states[r.Name]
 			state.SafeAncestors = false
 			b.states[r.Name] = state
@@ -210,7 +210,7 @@ func TestUninstallRequiresStoppedServicesAndRetainsDirectories(t *testing.T) {
 		b.states[r.Name] = o
 	}
 	r, err := Run(context.Background(), Proposal{Operation: Uninstall}, Config{Backend: b})
-	if err != nil || len(r.Changes) != 2 || len(r.Retained) != 2 || r.Changes[0].Resource.Name != resources[3].Name {
+	if err != nil || len(r.Changes) != 2 || len(r.Retained) != 4 || r.Changes[0].Resource.Name != resources[3].Name {
 		t.Fatalf("uninstall order: %+v %v", r, err)
 	}
 	if len(b.mutations) != 0 {

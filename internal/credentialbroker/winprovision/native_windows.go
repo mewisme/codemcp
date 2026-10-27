@@ -203,10 +203,13 @@ func serviceSecurity(sd *windows.SECURITY_DESCRIPTOR) (bool, bool) {
 
 func serviceSecurityForResource(r Resource, sd *windows.SECURITY_DESCRIPTOR) (bool, bool) {
 	owner, valid := serviceSecurity(sd)
-	if r.Name != windowsipc.BrokerServiceName {
+	if r.Name != windowsipc.BrokerServiceName && r.Name != windowsipc.WorkerHelperServiceName {
 		return owner, valid
 	}
 	policy, _, err := windowsipc.ReadServicePolicy()
+	if r.Name == windowsipc.WorkerHelperServiceName {
+		policy, _, err = windowsipc.ReadWorkerHelperPolicy()
+	}
 	return owner, err == nil && windowsipc.VerifyBrokerServiceDescriptor(sd, policy.BrokerSID, policy.ControllerSID) == nil
 }
 
