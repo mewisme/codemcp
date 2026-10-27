@@ -34,17 +34,39 @@ type SDKServer struct {
 	resourceEventsCancel  context.CancelFunc
 	resourceEventsDone    chan struct{}
 	planSessions          sync.Map
+	closeOnce             sync.Once
+	lifecycle             context.Context
+	cancelLifecycle       context.CancelFunc
 }
 
 func (s *SDKServer) Close() {
-	if s != nil {
+	if s == nil {
+		return
+	}
+	s.closeOnce.Do(func() {
+		if s.cancelLifecycle != nil {
+			s.cancelLifecycle()
+		}
 		s.stopResourceEventBridge()
 		if s.SessionID != "" && s.Tools != nil {
 			s.Tools.EndRulesSession("mcp:" + s.SessionID)
 		}
+		if s.Tasks != nil {
+			s.Tasks.Close()
+		}
+	})
+	s.closeSessions()
+}
+
+func (s *SDKServer) closeSessions() {
+	if s == nil || s.Server == nil {
+		return
 	}
-	if s != nil && s.Tasks != nil {
-		s.Tasks.Close()
+	for session := range s.Server.Sessions() {
+		_ = session.Close()
+		if done, ok := s.planSessions.Load(session); ok {
+			<-done.(chan struct{})
+		}
 	}
 }
 
@@ -105,6 +127,7 @@ func NewSDKServerWithProfileAuth(toolRuntime *tools.Runtime, source, sessionID, 
 	}
 	effectiveSchemas := EffectiveToolSchemas(profile, toolRuntime.List())
 	adapter := &SDKServer{Server: server, Tools: toolRuntime, Source: source, SessionID: sessionID, BoundWorkspace: boundWorkspace, ApprovalCallers: callers, ModernCallerID: callers.Caller("modern:" + source), Profile: profile, AuthRequirements: cloneAuthRequirements(authRequirements), Tasks: tasks, FeatureRegistry: features, Features: featureExecutor, EffectiveSchemas: append([]tools.Schema(nil), effectiveSchemas...), resourceSubscriptions: resourceSubscriptions, resourceProjection: resourceProjection, resourceListSub: resourceListSub}
+	adapter.lifecycle, adapter.cancelLifecycle = context.WithCancel(context.Background())
 	for _, schema := range effectiveSchemas {
 		if err := adapter.addTool(schema); err != nil {
 			features.UnsubscribeResourceListChanges(resourceListSub)
@@ -131,6 +154,10 @@ func (s *SDKServer) addTool(schema tools.Schema) error {
 		return err
 	}
 	s.Server.AddTool(tool, func(ctx context.Context, request *sdkmcp.CallToolRequest) (*sdkmcp.CallToolResult, error) {
+		ctx, cancel := context.WithCancel(ctx)
+		defer cancel()
+		stop := context.AfterFunc(s.lifecycle, cancel)
+		defer stop()
 		args := map[string]any{}
 		if request != nil && request.Params != nil && len(request.Params.Arguments) > 0 {
 			if err := json.Unmarshal(request.Params.Arguments, &args); err != nil {
@@ -185,7 +212,7 @@ func (s *SDKServer) addTool(schema tools.Schema) error {
 		ctx = tools.WithInputRound(ctx, requestContext.RequestState, requestContext.InputResponses)
 		result, err := s.Tools.Call(ctx, schema.Name, args)
 		if request != nil {
-			s.watchRulesSession(ctx, request.Session)
+			s.watchSession(ctx, request.Session)
 		}
 		if errors.Is(err, tools.ErrToolNotFound) {
 			return nil, err
@@ -198,24 +225,28 @@ func (s *SDKServer) addTool(schema tools.Schema) error {
 	return nil
 }
 
-func (s *SDKServer) watchRulesSession(ctx context.Context, session *sdkmcp.ServerSession) {
-	if session == nil || s.Tools == nil || s.Tools.RulesBootstrap == nil || tools.MCPSessionID(ctx) == "" {
+func (s *SDKServer) watchSession(ctx context.Context, session *sdkmcp.ServerSession) {
+	if session == nil || s.Tools == nil || tools.MCPSessionID(ctx) == "" {
 		return
 	}
 	identity := tools.RuntimeStateIdentity(ctx)
 	if identity != "mcp:"+tools.MCPSessionID(ctx) {
 		return
 	}
-	if _, loaded := s.planSessions.LoadOrStore(session, struct{}{}); loaded {
+	done := make(chan struct{})
+	if _, loaded := s.planSessions.LoadOrStore(session, done); loaded {
 		return
 	}
 	go func() {
+		defer close(done)
 		_ = session.Wait()
 		s.Tools.EndRulesSession(identity)
+		if s.Tools.PlanExecutions != nil {
+			s.Tools.PlanExecutions.EndSession(tools.RuntimeStateKey(ctx))
+		}
 		s.planSessions.Delete(session)
 	}()
 }
-
 
 func sdkCallToolResult(result tools.Result) (*sdkmcp.CallToolResult, error) {
 	data, err := json.Marshal(result)

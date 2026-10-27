@@ -9,7 +9,7 @@ import (
 	"go.mewis.me/codemcp/internal/credentialbroker/winprovision"
 )
 
-var errWindowsWorkerUnavailable = errors.New("Windows worker operations require independently verified service provisioning, grant issuance and native OS authority")
+var errWindowsWorkerUnavailable = errors.New("worker operations on Windows require independently verified service provisioning, grant issuance and native OS authority")
 
 type windowsWorkerDiagnostic struct {
 	Platform                     string   `json:"platform"`

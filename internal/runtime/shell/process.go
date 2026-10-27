@@ -158,6 +158,9 @@ type managedProcess struct {
 	execution       *ExecutionRun
 	metadata        ExecutionMetadata
 	terminal        BackgroundTerminalReason
+	stopPending     int
+	stopBaseline    BackgroundTerminalReason
+	stopAccepted    bool
 	done            chan struct{}
 }
 
@@ -488,9 +491,11 @@ func (m *ProcessManager) Start(ctx context.Context, workspaceID, command string)
 		}
 		return nil
 	}
+	processStarted := false
 	abortStart := func() error {
 		var stopErr error
-		if cmd.Process != nil && cmd.ProcessState == nil {
+		_, remote := isolation.(AgentProcessWaiter)
+		if remote || cmd.Process != nil && cmd.ProcessState == nil {
 			if isolation != nil {
 				stopErr = isolation.Terminate(true)
 			} else {
@@ -502,10 +507,9 @@ func (m *ProcessManager) Start(ctx context.Context, workspaceID, command string)
 		}
 		closePipes()
 		var waitErr error
-		if cmd.Process != nil && cmd.ProcessState == nil {
-			waitErr = cmd.Wait()
-			var exitErr *exec.ExitError
-			if errors.As(waitErr, &exitErr) {
+		if remote && processStarted || cmd.Process != nil && cmd.ProcessState == nil {
+			waitErr = waitAgentProcess(cmd, isolation)
+			if _, exited := agentProcessExitCode(waitErr); exited {
 				waitErr = nil
 			}
 		}
@@ -539,7 +543,9 @@ func (m *ProcessManager) Start(ctx context.Context, workspaceID, command string)
 			err = cmd.Start()
 		}
 	}
-	if err == nil && cmd.Process == nil {
+	processStarted = err == nil
+	_, remote := isolation.(AgentProcessWaiter)
+	if err == nil && cmd.Process == nil && !remote {
 		if native != nil {
 			m.shell.markNativeWorkerUnsafe(identity)
 		}
@@ -599,7 +605,7 @@ func (m *ProcessManager) Start(ctx context.Context, workspaceID, command string)
 		defer endBackground()
 		var waitErr, isolationErr error
 		var outputErr error
-		waitErr = cmd.Wait()
+		waitErr = waitAgentProcess(cmd, isolation)
 		process.mu.Lock()
 		process.reaped = true
 		process.mu.Unlock()
@@ -629,18 +635,9 @@ func (m *ProcessManager) Start(ctx context.Context, workspaceID, command string)
 		}
 		process.mu.Lock()
 		process.outputTruncated = outputErr != nil || process.stdout.wasTruncated() || process.stderr.wasTruncated()
-		process.cleanupFailed = isolationErr != nil
-		var exitErr *exec.ExitError
-		if errors.As(waitErr, &exitErr) {
-			code := exitErr.ExitCode()
-			process.exitCode = &code
-		} else if waitErr == nil {
-			code := 0
-			process.exitCode = &code
-		} else {
-			code := -1
-			process.exitCode = &code
-		}
+		code, certain := agentProcessExitCode(waitErr)
+		process.cleanupFailed = isolationErr != nil || remote && !certain
+		process.exitCode = &code
 		if state := cmd.ProcessState; state != nil {
 			if text := signalFromState(state.String()); text != "" {
 				process.signal = &text
@@ -652,8 +649,11 @@ func (m *ProcessManager) Start(ctx context.Context, workspaceID, command string)
 		terminalIntent := process.terminal
 		process.mu.Unlock()
 		status, reason := processTerminalStatus(false, signal, exitCode, terminalIntent)
-		if isolationErr != nil || errors.Is(outputErr, ErrNativeOutputReaderStuck) {
+		if isolationErr != nil || remote && !certain || errors.Is(outputErr, ErrNativeOutputReaderStuck) {
 			status, reason = ExecutionStatusFailed, BackgroundTerminalFailure
+		}
+		if remote && !certain && native != nil {
+			m.shell.markNativeWorkerUnsafe(identity)
 		}
 		if execution != nil {
 			_ = execution.Finish(status, exitCode, false)
@@ -674,7 +674,7 @@ func (m *ProcessManager) Start(ctx context.Context, workspaceID, command string)
 	if execution != nil {
 		executionID = execution.ID()
 	}
-	return StartResult{ID: id, ExecutionID: executionID, PID: cmd.Process.Pid, Command: tracepkg.SanitizeCommand(plan.Effective), CWD: cwd, StartedAt: process.startedAt}, nil
+	return StartResult{ID: id, ExecutionID: executionID, PID: agentProcessPID(cmd), Command: tracepkg.SanitizeCommand(plan.Effective), CWD: cwd, StartedAt: process.startedAt}, nil
 }
 
 func waitIsolatedProcessOutput(wg *sync.WaitGroup, stdout, stderr io.ReadCloser) error {
@@ -776,27 +776,50 @@ func (m *ProcessManager) StopContext(ctx context.Context, workspaceID, id string
 }
 
 func (m *ProcessManager) stopFor(ctx context.Context, workspaceID, id string, force, scoped bool) (StopResult, error) {
+	if ctx == nil {
+		ctx = context.Background()
+	}
+	if err := ctx.Err(); err != nil {
+		return StopResult{}, err
+	}
 	item, err := m.find(ctx, workspaceID, id, scoped)
 	if err != nil {
 		return StopResult{}, err
 	}
 	item.mu.Lock()
-	defer item.mu.Unlock()
 	if item.exitCode != nil {
+		item.mu.Unlock()
 		return StopResult{ID: id, AlreadyExited: true}, nil
 	}
 	if item.reaped {
+		item.mu.Unlock()
 		return StopResult{ID: id, AlreadyExited: true}, nil
 	}
-	if item.cmd.Process == nil {
+	if !hasAgentProcessHandle(item.cmd, item.isolation) {
+		item.mu.Unlock()
 		return StopResult{}, errors.New("process handle is unavailable")
 	}
-	previousTerminal := item.terminal
+	if item.stopPending == 0 {
+		item.stopBaseline = item.terminal
+		item.stopAccepted = false
+	}
+	item.stopPending++
 	if item.terminal == "" {
 		item.terminal = BackgroundTerminalStopped
 	}
-	if err := item.terminate(force); err != nil {
-		item.terminal = previousTerminal
+	item.mu.Unlock()
+	err = ctx.Err()
+	if err == nil {
+		err = item.terminate(force)
+	}
+	item.mu.Lock()
+	item.stopPending--
+	item.stopAccepted = item.stopAccepted || err == nil
+	if item.stopPending == 0 && !item.stopAccepted && item.terminal == BackgroundTerminalStopped && item.exitCode == nil && !item.reaped {
+		item.terminal = item.stopBaseline
+	}
+	item.mu.Unlock()
+	if err != nil {
 		return StopResult{}, err
 	}
 	return StopResult{ID: id, Force: force}, nil
@@ -843,11 +866,15 @@ func (m *ProcessManager) Shutdown(ctx context.Context) error {
 	for _, item := range items {
 		item.mu.Lock()
 		var err error
-		if !item.reaped && item.exitCode == nil {
+		running := !item.reaped && item.exitCode == nil
+		if running {
 			item.terminal = preserveBackgroundTerminalIntent(item.terminal, BackgroundTerminalShutdown)
-			err = item.terminate(false)
+			item.stopAccepted = true
 		}
 		item.mu.Unlock()
+		if running {
+			err = item.terminate(false)
+		}
 		if err != nil && err != os.ErrProcessDone {
 			shutdownErr = errors.Join(shutdownErr, err)
 		}
@@ -860,6 +887,7 @@ func (m *ProcessManager) Shutdown(ctx context.Context) error {
 		running := item.exitCode == nil && !item.reaped
 		var err error
 		if running {
+			item.stopAccepted = true
 			err = item.terminate(true)
 		}
 		item.mu.Unlock()
@@ -1087,8 +1115,9 @@ func (m *ProcessManager) CleanupAgentResources(ctx context.Context, identity Age
 	m.mu.Unlock()
 	for _, item := range items {
 		item.mu.Lock()
-		if item.exitCode == nil && !item.reaped && item.cmd.Process != nil {
+		if item.exitCode == nil && !item.reaped && hasAgentProcessHandle(item.cmd, item.isolation) {
 			item.terminal = preserveBackgroundTerminalIntent(item.terminal, BackgroundTerminalStopped)
+			item.stopAccepted = true
 			if err := item.terminate(true); err != nil && err != os.ErrProcessDone {
 				cleanupErr = errors.Join(cleanupErr, fmt.Errorf("stop process %s: %w", item.id, err))
 			}
@@ -1251,10 +1280,7 @@ func (m *ProcessManager) compactOrderLocked() {
 func (p *managedProcess) info() ProcessInfo {
 	p.mu.Lock()
 	defer p.mu.Unlock()
-	pid := 0
-	if p.cmd.Process != nil {
-		pid = p.cmd.Process.Pid
-	}
+	pid := agentProcessPID(p.cmd)
 	return ProcessInfo{
 		ID: p.id, ExecutionID: processExecutionID(p.execution), PID: pid, Command: tracepkg.SanitizeCommand(p.command), CWD: p.cwd, StartedAt: p.startedAt,
 		Running: p.exitCode == nil, ExitCode: cloneInt(p.exitCode), Signal: cloneString(p.signal), OutputTruncated: p.outputTruncated,
@@ -1279,6 +1305,9 @@ func (p *managedProcess) finishedForRelease() bool {
 }
 
 func (p *managedProcess) terminate(force bool) error {
+	if remote, ok := p.isolation.(AgentProcessWaiter); !force && ok {
+		return remote.Terminate(false)
+	}
 	p.lifecycleMu.Lock()
 	defer p.lifecycleMu.Unlock()
 	if p.isolation != nil {

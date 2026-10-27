@@ -433,7 +433,8 @@ func TestManagedLifecycleResultGroupsReadinessByScope(t *testing.T) {
 
 func TestManagedRestartReadinessObserverStreamsScopesAsTheyBecomeReady(t *testing.T) {
 	var output bytes.Buffer
-	cmd := &cobra.Command{Use: "test"}
+	cmd := &cobra.Command{Use: "restart"}
+	(&cobra.Command{Use: "cm"}).AddCommand(cmd)
 	cmd.SetOut(presentation.WrapWriter(&output, presentation.Capabilities{Width: 100, Unicode: true, RawUnicode: true, Interactive: true, CursorControl: true, Animation: true}))
 	session := commandProgressSession(cmd)
 	session.SetTitle("Restart CodeMCP")
@@ -445,13 +446,23 @@ func TestManagedRestartReadinessObserverStreamsScopesAsTheyBecomeReady(t *testin
 		{ID: "typesafe", Label: "TypeSafe semantic provider", Configured: true, Ready: true},
 		{ID: "semantic-approval", Label: "Semantic approval", Configured: true, Ready: true},
 		{ID: "telegram", Label: "Telegram runtime", Configured: true, Ready: false},
+		{ID: "telegram-topics", Label: "Telegram topics", Configured: true, Ready: false},
+		{ID: "telegram-logs-mini-app", Label: "Telegram Logs Mini App", Configured: true, Ready: false},
 		{ID: "approval-notifications", Label: "Approval notifications", Configured: true, Ready: true},
 		{ID: "completion-notifications", Label: "Completion notifications", Configured: true, Ready: true},
+		{ID: "cloudflare-quick", Label: "Cloudflare Quick MCP ingress", Configured: true, Ready: true},
+		{ID: "cloudflare-managed", Label: "Cloudflare managed MCP connector", Configured: true, Ready: false},
+		{ID: "future-integration", Label: "Future integration", Configured: true, Ready: true},
+		{ID: "mcp-http", Label: "MCP HTTP server", Configured: true, Ready: true},
+		{ID: "openai-tunnel", Label: "OpenAI Secure MCP Tunnel", Configured: true, Ready: true},
 	}
 	observe(runtimeStatusResult{Readiness: readiness})
 
 	telegram := append([]runtimecontrol.ReadinessComponent(nil), readiness...)
 	telegram[2].Ready = true
+	observe(runtimeStatusResult{Readiness: telegram})
+	telegram[3].Ready = true
+	telegram[4].Ready = true
 	observe(runtimeStatusResult{Readiness: telegram})
 
 	observe(runtimeStatusResult{Readiness: telegram, TunnelEnabled: true, TunnelConfigured: true, TunnelReady: true})
@@ -459,9 +470,11 @@ func TestManagedRestartReadinessObserverStreamsScopesAsTheyBecomeReady(t *testin
 	traceObserve(tracepkg.Event{Component: "SERVICE", Name: "service.runtime.ready.wait.completed", Message: "Managed runtime ready", Phase: tracepkg.PhaseEnd})
 
 	text := output.String()
+	text = strings.ReplaceAll(text, "\r\x1b[2K◆  Waiting for managed runtime readiness", "")
+	text = strings.ReplaceAll(text, "\r\x1b[2K", "")
 	telegramLine := "✓ Telegram — ready"
 	tunnelLine := "✓ OpenAI Secure MCP Tunnel — ready"
-	for _, line := range []string{telegramLine, tunnelLine} {
+	for _, line := range []string{telegramLine, tunnelLine, "✓ TypeSafe semantic provider — ready", "✓ Semantic approval — ready", "✓ Cloudflare Quick MCP ingress — ready", "✓ Future integration — ready"} {
 		if count := strings.Count(text, line); count != 1 {
 			t.Fatalf("streamed readiness line %q count=%d: %q", line, count, text)
 		}
@@ -470,18 +483,47 @@ func TestManagedRestartReadinessObserverStreamsScopesAsTheyBecomeReady(t *testin
 	if telegramIndex < 0 || tunnelIndex <= telegramIndex {
 		t.Fatalf("readiness scopes were not emitted in observed completion order: %q", text)
 	}
-	if !strings.Contains(text, tunnelLine+"\n│\n") {
-		t.Fatalf("final tunnel readiness scope is missing its trailing spacer: %q", text)
-	}
-	for _, unexpected := range []string{"✓ Semantic — ready", "✓ Notifications — ready"} {
-		if strings.Contains(text, unexpected) {
-			t.Fatalf("non-lifecycle readiness leaked into restart output %q: %q", unexpected, text)
+	for _, adjacent := range []string{
+		"✓ TypeSafe semantic provider — ready\n│  ✓ Semantic approval — ready",
+		"✓ Future integration — ready\n│  ✓ Telegram — ready",
+		"✓ Telegram — ready\n│  ✓ OpenAI Secure MCP Tunnel — ready",
+		"✓ OpenAI Secure MCP Tunnel — ready\n│\n◆  Managed runtime ready",
+	} {
+		if !strings.Contains(text, adjacent) {
+			t.Fatalf("readiness spacing missing %q: %q", adjacent, text)
 		}
 	}
-	for _, id := range []string{"telegram", "tunnel"} {
+	for _, unexpected := range []string{"Telegram runtime — ready", "Telegram topics", "Telegram Logs Mini App", "Cloudflare managed MCP connector", "MCP HTTP server", "✓ Semantic — ready", "✓ Notifications — ready", "✓ TypeSafe semantic provider — ready\n│\n", "✓ Telegram — ready\n│\n"} {
+		if strings.Contains(text, unexpected) {
+			t.Fatalf("unexpected readiness output %q: %q", unexpected, text)
+		}
+	}
+	for _, id := range []string{"telegram", "tunnel", "cloudflare-quick", "future-integration", "approval-notifications"} {
 		if _, ok := streamed[id]; !ok {
 			t.Fatalf("readiness scope %q was not recorded as streamed: %#v", id, streamed)
 		}
+	}
+	for _, id := range []string{"telegram-topics", "telegram-logs-mini-app"} {
+		if _, ok := streamed[id]; ok {
+			t.Fatalf("optional Telegram detail %q was emitted: %#v", id, streamed)
+		}
+	}
+}
+
+func TestManagedReadinessCompletionSeparatorAppliesToUpAndRestart(t *testing.T) {
+	for _, path := range []string{"up", "restart", "status"} {
+		t.Run(path, func(t *testing.T) {
+			root := &cobra.Command{Use: "cm"}
+			cmd := &cobra.Command{Use: path}
+			root.AddCommand(cmd)
+			event := tracepkg.Event{Name: "service.runtime.ready.wait.completed", Phase: tracepkg.PhaseEnd}
+			if got, want := traceProgressBreakBefore(cmd, event), path != "status"; got != want {
+				t.Fatalf("completion spacer=%t want=%t", got, want)
+			}
+			if traceProgressBreakBefore(cmd, tracepkg.Event{Name: event.Name, Phase: tracepkg.PhaseStart}) {
+				t.Fatal("completion spacer was emitted before readiness finished")
+			}
+		})
 	}
 }
 
@@ -491,7 +533,7 @@ func TestManagedRestartResultUsesCompactServerSummary(t *testing.T) {
 	cmd.SetOut(presentation.WrapWriter(&output, presentation.Capabilities{Width: 100, Unicode: true, Color: false, Interactive: true}))
 	spec := managed.Spec{ID: "cm-user-test", Scope: managed.ScopeUser, ConfigRoot: "/tmp/cm"}
 	status := runtimeStatusResult{PID: 4242, RunID: "run_1234567890abcdef", ServerEnabled: false}
-	renderManagedRestartResult(cmd, spec, &fakeServiceManager{}, status)
+	renderManagedRestartResult(cmd, spec, &fakeServiceManager{}, status, nil)
 	text := output.String()
 	for _, expected := range []string{
 		"│  ✓ Server — running",
@@ -511,6 +553,38 @@ func TestManagedRestartResultUsesCompactServerSummary(t *testing.T) {
 	for _, unexpected := range []string{"Managed service restarted", "Server started", "Semantic", "Notifications"} {
 		if strings.Contains(text, unexpected) {
 			t.Fatalf("compact restart summary contains obsolete content %q: %s", unexpected, text)
+		}
+	}
+}
+
+func TestManagedRestartResultShowsPendingServicesAndCloudflareEndpoints(t *testing.T) {
+	var output bytes.Buffer
+	cmd := &cobra.Command{Use: "restart"}
+	cmd.SetOut(presentation.WrapWriter(&output, presentation.Capabilities{Width: 110, Unicode: true, Color: false, Interactive: true}))
+	spec := managed.Spec{ID: "cm-user-test", Scope: managed.ScopeUser, ConfigRoot: "/tmp/cm"}
+	status := runtimeStatusResult{
+		PID: 4242, TunnelEnabled: true, TunnelConfigured: true, TunnelReady: true,
+		CloudflareQuickURL:   "https://quick.example.com/mcp",
+		CloudflareManagedURL: "https://managed.example.com/mcp",
+		Readiness: []runtimecontrol.ReadinessComponent{
+			{ID: "telegram", Label: "Telegram runtime", Configured: true, Ready: true},
+			{ID: "telegram-topics", Label: "Telegram topics", Configured: true, Ready: false},
+			{ID: "telegram-logs-mini-app", Label: "Telegram Logs Mini App", Configured: true, Ready: false},
+			{ID: "cloudflare-quick", Label: "Cloudflare Quick MCP ingress", Configured: true, Ready: true},
+			{ID: "cloudflare-managed", Label: "Cloudflare managed MCP connector", Configured: true, Ready: false},
+			{ID: "unconfigured", Label: "Unconfigured integration", Configured: false, Ready: true},
+		},
+	}
+	renderManagedRestartResult(cmd, spec, &fakeServiceManager{}, status, map[string]struct{}{"telegram": {}, "cloudflare-quick": {}, "tunnel": {}})
+	text := output.String()
+	for _, want := range []string{"Cloudflare managed MCP connector — not ready", "cloudflare quick — https://quick.example.com/mcp", "cloudflare managed — https://managed.example.com/mcp", "Server — running"} {
+		if !strings.Contains(text, want) {
+			t.Fatalf("restart summary missing %q: %s", want, text)
+		}
+	}
+	for _, unexpected := range []string{"Telegram — ready", "Telegram topics", "Telegram Logs Mini App", "Cloudflare Quick MCP ingress — ready", "OpenAI Secure MCP Tunnel — ready", "Unconfigured integration"} {
+		if strings.Contains(text, unexpected) {
+			t.Fatalf("restart summary repeated or leaked %q: %s", unexpected, text)
 		}
 	}
 }
@@ -555,22 +629,22 @@ func TestManagedRestartStatusReadyWaitsForTelegramAndTunnel(t *testing.T) {
 }
 
 func TestManagedRestartReadinessScopeTreatsTelegramFeaturesAsNonBlocking(t *testing.T) {
-	states := managedRestartReadinessScopeStates(runtimeStatusResult{Readiness: []runtimecontrol.ReadinessComponent{
+	status := runtimeStatusResult{Readiness: []runtimecontrol.ReadinessComponent{
 		{ID: "telegram", Label: "Telegram runtime", Configured: true, Ready: true},
 		{ID: "telegram-topics", Label: "Telegram topics", Configured: true, Ready: false},
 		{ID: "telegram-logs-mini-app", Label: "Telegram Logs Mini App", Configured: true, Ready: false},
-	}})
+	}}
+	states := managedRestartReadinessStates(status)
 	if len(states) != 1 || states[0].Scope.ID != "telegram" || !states[0].Ready {
 		t.Fatalf("restart Telegram readiness=%#v", states)
 	}
-	if len(states[0].Fields) != 1 || states[0].Fields[0].Label != "Telegram runtime" {
-		t.Fatalf("restart Telegram fields=%#v", states[0].Fields)
+	if states[0].Scope.Label != "Telegram" {
+		t.Fatalf("restart Telegram label=%q", states[0].Scope.Label)
 	}
-	statusStates := managedReadinessScopeStates(runtimeStatusResult{Readiness: []runtimecontrol.ReadinessComponent{
-		{ID: "telegram", Label: "Telegram runtime", Configured: true, Ready: true},
-		{ID: "telegram-topics", Label: "Telegram topics", Configured: true, Ready: false},
-		{ID: "telegram-logs-mini-app", Label: "Telegram Logs Mini App", Configured: true, Ready: false},
-	}})
+	if detailed := managedRuntimeReadinessStates(status); len(detailed) != 3 {
+		t.Fatalf("status should retain individual Telegram subfeature diagnostics: %#v", detailed)
+	}
+	statusStates := managedReadinessScopeStates(status)
 	if len(statusStates) != 1 || statusStates[0].Ready {
 		t.Fatalf("full status should still expose optional Telegram readiness: %#v", statusStates)
 	}

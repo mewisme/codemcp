@@ -1,5 +1,9 @@
 package provision
 
+import "go.mewis.me/codemcp/internal/credentialbroker/worker"
+
+const linuxBrokerServiceUnit = "/etc/systemd/system/codemcp-credential-broker.service"
+
 type LinuxProvisioningStepKind string
 
 const (
@@ -12,6 +16,7 @@ const (
 	StepPreserveArtifact  LinuxProvisioningStepKind = "preserve_existing_artifact"
 	StepReviewSocketGroup LinuxProvisioningStepKind = "review_socket_access_group"
 	StepReviewSocket      LinuxProvisioningStepKind = "review_unix_socket_endpoint"
+	StepReviewCgroup      LinuxProvisioningStepKind = "review_worker_cgroup_delegation"
 )
 
 type LinuxProvisioningStep struct {
@@ -49,25 +54,42 @@ type LinuxSocketInspection struct {
 }
 
 type LinuxWorkerHelperPolicy struct {
-	ExecStart       string `json:"exec_start"`
-	SHA256          string `json:"sha256"`
-	ConfigSHA256    string `json:"config_sha256"`
-	SocketPath      string `json:"socket_path"`
-	ReplayDirectory string `json:"replay_directory"`
+	ExecStart       string                               `json:"exec_start"`
+	SHA256          string                               `json:"sha256"`
+	ConfigSHA256    string                               `json:"config_sha256"`
+	SocketPath      string                               `json:"socket_path"`
+	ReplayDirectory string                               `json:"replay_directory"`
+	StagingParent   string                               `json:"staging_parent"`
+	LeaseDirectory  string                               `json:"lease_directory"`
+	Process         *worker.LinuxProcessSupervisorConfig `json:"process,omitempty"`
+}
+
+type LinuxWorkerProcessReview struct {
+	Config                  worker.LinuxProcessSupervisorConfig `json:"config"`
+	StateDirectoryVerified  bool                                `json:"state_directory_verified"`
+	CgroupMetadataVerified  bool                                `json:"cgroup_metadata_verified"`
+	EffectiveUnitVerified   bool                                `json:"effective_unit_verified"`
+	MountNamespaceVerified  bool                                `json:"mount_namespace_verified"`
+	KernelAuthorityVerified bool                                `json:"kernel_authority_verified"`
 }
 
 type LinuxWorkerHelperReview struct {
-	Unit                    LinuxServiceUnit `json:"unit"`
-	ExpectedConfigSHA256    string           `json:"expected_config_sha256"`
-	SocketDirectory         string           `json:"socket_directory"`
-	SocketDirectoryVerified bool             `json:"socket_directory_verified"`
-	SocketPath              string           `json:"socket_path"`
-	SocketVerified          bool             `json:"socket_verified"`
-	ReplayDirectory         string           `json:"replay_directory"`
-	ReplayDirectoryVerified bool             `json:"replay_directory_verified"`
-	ConfigVerified          bool             `json:"config_verified"`
-	EffectiveVerified       bool             `json:"effective_verified"`
-	VerificationBlocker     string           `json:"verification_blocker"`
+	Unit                    LinuxServiceUnit          `json:"unit"`
+	ExpectedConfigSHA256    string                    `json:"expected_config_sha256"`
+	SocketDirectory         string                    `json:"socket_directory"`
+	SocketDirectoryVerified bool                      `json:"socket_directory_verified"`
+	SocketPath              string                    `json:"socket_path"`
+	SocketVerified          bool                      `json:"socket_verified"`
+	ReplayDirectory         string                    `json:"replay_directory"`
+	ReplayDirectoryVerified bool                      `json:"replay_directory_verified"`
+	StagingParent           string                    `json:"staging_parent"`
+	StagingParentVerified   bool                      `json:"staging_parent_verified"`
+	LeaseDirectory          string                    `json:"lease_directory"`
+	LeaseDirectoryVerified  bool                      `json:"lease_directory_verified"`
+	ConfigVerified          bool                      `json:"config_verified"`
+	EffectiveVerified       bool                      `json:"effective_verified"`
+	VerificationBlocker     string                    `json:"verification_blocker"`
+	Process                 *LinuxWorkerProcessReview `json:"process,omitempty"`
 }
 
 // LinuxBrokerServicePolicy is an expected executable identity supplied by a

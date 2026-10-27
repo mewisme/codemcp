@@ -146,7 +146,7 @@ func runManagedRestart(cmd *cobra.Command, spec managed.Spec, manager managed.Ma
 	if _, err := config.VerifyRuntime(); err != nil {
 		return err
 	}
-	observeReadiness, _ := managedRestartReadinessObserver(commandProgressSession(cmd))
+	observeReadiness, streamed := managedRestartReadinessObserver(commandProgressSession(cmd))
 	lifecycle := managed.Lifecycle{Manager: manager, Spec: spec, Probe: managedRestartRuntimeStatus, Shutdown: requestManagedShutdown, WaitStatusUpdate: runtimecontrol.WaitStatusUpdate, Timeout: serviceReadyTimeout, ObserveStatus: observeReadiness}
 	result, err := lifecycle.Restart(cmd.Context())
 	if err != nil {
@@ -154,7 +154,7 @@ func runManagedRestart(cmd *cobra.Command, spec managed.Spec, manager managed.Ma
 		return err
 	}
 	status := result.Status
-	renderManagedRestartResult(cmd, spec, manager, status)
+	renderManagedRestartResult(cmd, spec, manager, status, streamed)
 	return nil
 }
 
@@ -304,14 +304,14 @@ func runManagedUp(cmd *cobra.Command, spec managed.Spec, manager managed.Manager
 	if _, err := config.VerifyRuntime(); err != nil {
 		return err
 	}
-	observeReadiness, _ := managedRestartReadinessObserver(commandProgressSession(cmd))
+	observeReadiness, streamed := managedRestartReadinessObserver(commandProgressSession(cmd))
 	lifecycle := managed.Lifecycle{Manager: manager, Spec: spec, Probe: managedRestartRuntimeStatus, Shutdown: requestManagedShutdown, WaitStatusUpdate: runtimecontrol.WaitStatusUpdate, Timeout: serviceReadyTimeout, ObserveStatus: observeReadiness}
 	result, err := lifecycle.Up(cmd.Context())
 	if err != nil {
 		logManagedStartupFailure(cmd, spec, manager, err)
 		return err
 	}
-	renderManagedRestartResult(cmd, spec, manager, result.Status)
+	renderManagedRestartResult(cmd, spec, manager, result.Status, streamed)
 	return nil
 }
 
@@ -404,6 +404,7 @@ func renderManagedLifecycleResultWithReadiness(cmd *cobra.Command, message strin
 		} else {
 			fields = append(fields, presentation.Field{Label: "mcp http", Value: "disabled"})
 		}
+		fields = append(fields, cloudflareStatusFields(status)...)
 		presenter.NestedFields(fields...)
 		renderManagedReadinessScopesExcept(presenter, status, skipReadiness)
 		if _, streamed := skipReadiness["tunnel"]; !streamed {
@@ -445,8 +446,9 @@ func renderManagedLifecycleResultWithReadiness(cmd *cobra.Command, message strin
 	})
 }
 
-func renderManagedRestartResult(cmd *cobra.Command, spec managed.Spec, manager managed.Manager, status runtimeStatusResult) {
+func renderManagedRestartResult(cmd *cobra.Command, spec managed.Spec, manager managed.Manager, status runtimeStatusResult, streamed map[string]struct{}) {
 	renderMutationBlock(cmd, func(presenter *presentation.Presenter) {
+		renderManagedReadinessStatesExcept(presenter, status, streamed)
 		presenter.ChildState(presentation.StatusSuccess, "Server", "running")
 		runtimeValue := fmt.Sprintf("pid %d", status.PID)
 		if status.RunID != "" {
@@ -467,6 +469,7 @@ func renderManagedRestartResult(cmd *cobra.Command, spec managed.Spec, manager m
 		} else {
 			fields = append(fields, presentation.Field{Label: "mcp http", Value: "disabled"})
 		}
+		fields = append(fields, cloudflareStatusFields(status)...)
 		presenter.NestedFields(fields...)
 		if warning := managed.PersistenceWarning(spec); warning != "" {
 			presenter.ChildStatus(presentation.StatusWarning, warning)
@@ -506,16 +509,42 @@ var managedReadinessScopes = []managedReadinessScope{
 	{ID: "notifications", Label: "Notifications", ComponentIDs: []string{"approval-notifications", "completion-notifications"}},
 }
 
-var managedRestartReadinessScopes = []managedReadinessScope{
-	{ID: "telegram", Label: "Telegram", ComponentIDs: []string{"telegram"}},
-}
-
 func managedReadinessScopeStates(status runtimeStatusResult) []managedReadinessScopeState {
 	return readinessScopeStates(status, managedReadinessScopes)
 }
 
-func managedRestartReadinessScopeStates(status runtimeStatusResult) []managedReadinessScopeState {
-	return readinessScopeStates(status, managedRestartReadinessScopes)
+func managedRuntimeReadinessStates(status runtimeStatusResult) []managedReadinessScopeState {
+	states := make([]managedReadinessScopeState, 0, len(status.Readiness))
+	for _, component := range status.Readiness {
+		if !component.Configured || component.ID == "mcp-http" || component.ID == "openai-tunnel" {
+			continue
+		}
+		label := component.Label
+		if component.ID == "telegram" {
+			label = "Telegram"
+		}
+		if label == "" {
+			label = component.ID
+		}
+		states = append(states, managedReadinessScopeState{
+			Scope: managedReadinessScope{ID: component.ID, Label: label},
+			Ready: component.Ready,
+		})
+	}
+	return states
+}
+
+func managedRestartReadinessStates(status runtimeStatusResult) []managedReadinessScopeState {
+	states := managedRuntimeReadinessStates(status)
+	filtered := states[:0]
+	for _, state := range states {
+		switch state.Scope.ID {
+		case "telegram-topics", "telegram-logs-mini-app":
+			continue
+		}
+		filtered = append(filtered, state)
+	}
+	return filtered
 }
 
 func readinessScopeStates(status runtimeStatusResult, scopes []managedReadinessScope) []managedReadinessScopeState {
@@ -557,11 +586,31 @@ func renderManagedReadinessScope(presenter *presentation.Presenter, state manage
 	value := "ready"
 	if !state.Ready {
 		kind = presentation.StatusWarning
-		value = "partial"
+		value = "not ready"
+		if len(state.Fields) > 1 {
+			value = "partial"
+		}
 	}
-	presenter.Spacer()
 	presenter.ChildState(kind, state.Scope.Label, value)
-	presenter.NestedFields(state.Fields...)
+	if len(state.Fields) > 1 {
+		presenter.NestedFields(state.Fields...)
+	}
+}
+
+func renderManagedReadinessStatesExcept(presenter *presentation.Presenter, status runtimeStatusResult, skip map[string]struct{}) {
+	for _, state := range managedRestartReadinessStates(status) {
+		if _, ok := skip[state.Scope.ID]; !ok {
+			renderManagedReadinessScope(presenter, state)
+		}
+	}
+	if status.TunnelEnabled && status.TunnelConfigured {
+		if _, ok := skip["tunnel"]; !ok {
+			renderManagedReadinessScope(presenter, managedReadinessScopeState{
+				Scope: managedReadinessScope{ID: "tunnel", Label: "OpenAI Secure MCP Tunnel"},
+				Ready: status.TunnelReady,
+			})
+		}
+	}
 }
 
 func renderManagedReadinessScopesExcept(presenter *presentation.Presenter, status runtimeStatusResult, skip map[string]struct{}) {
@@ -572,6 +621,7 @@ func renderManagedReadinessScopesExcept(presenter *presentation.Presenter, statu
 		if _, ok := skip[state.Scope.ID]; ok {
 			continue
 		}
+		presenter.Spacer()
 		renderManagedReadinessScope(presenter, state)
 	}
 }
@@ -582,8 +632,8 @@ func managedRestartReadinessObserver(session *presentation.ProgressSession) (fun
 		if session == nil {
 			return
 		}
-		ready := make([]managedReadinessScopeState, 0, len(managedRestartReadinessScopes))
-		for _, state := range managedRestartReadinessScopeStates(status) {
+		ready := make([]managedReadinessScopeState, 0, len(status.Readiness)+1)
+		for _, state := range managedRestartReadinessStates(status) {
 			if !state.Ready {
 				continue
 			}
@@ -606,13 +656,8 @@ func managedRestartReadinessObserver(session *presentation.ProgressSession) (fun
 			return
 		}
 		session.Suspend()
-		endsReadiness := false
 		for _, state := range ready {
 			renderManagedReadinessScope(session.Presenter(), state)
-			endsReadiness = endsReadiness || state.Scope.ID == "tunnel"
-		}
-		if endsReadiness {
-			session.Presenter().Spacer()
 		}
 		session.Resume()
 	}, rendered

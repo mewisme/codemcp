@@ -16,6 +16,7 @@ type workerServiceOptions struct {
 	LeaseDir            string
 	StagingParent       string
 	HelperPath          string
+	SupervisorID        string
 	OperatorConfigRoots []string
 }
 

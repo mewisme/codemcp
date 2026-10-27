@@ -448,8 +448,7 @@ func TestSkillManagementRollbackPreservesStoreWhenMetadataCommitFails(t *testing
 
 func TestSkillManagementGlobalScopeHonorsConfigDir(t *testing.T) {
 	service, _ := newSkillManagementHarness(t)
-	previous := configformat.RootPath()
-	t.Cleanup(func() { _ = configformat.SetRootPath(previous) })
+	t.Cleanup(func() { _ = configformat.SetRootPath("") })
 	configRoot := filepath.Join(t.TempDir(), "global-config")
 	if err := configformat.SetRootPath(configRoot); err != nil {
 		t.Fatal(err)

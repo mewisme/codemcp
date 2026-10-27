@@ -72,9 +72,6 @@ func openStagingParent(cfg Config) (int, error) {
 }
 
 func inspectRoot(root string, cfg Config, uid, gid uint32) (FileIdentity, error) {
-	if !knownUnixPrincipal(uid, gid) {
-		return FileIdentity{}, ErrIdentity
-	}
 	if !canonicalPath(root) || filepath.Dir(root) != cfg.StagingParent {
 		return FileIdentity{}, ErrUnsafePath
 	}
@@ -84,6 +81,13 @@ func inspectRoot(root string, cfg Config, uid, gid uint32) (FileIdentity, error)
 	}
 	defer unix.Close(parent)
 	name := filepath.Base(root)
+	return inspectRootAt(parent, name, uid, gid)
+}
+
+func inspectRootAt(parent int, name string, uid, gid uint32) (FileIdentity, error) {
+	if !knownUnixPrincipal(uid, gid) {
+		return FileIdentity{}, ErrIdentity
+	}
 	how := &unix.OpenHow{
 		Flags:   uint64(unix.O_PATH | unix.O_NOFOLLOW | unix.O_DIRECTORY | unix.O_CLOEXEC),
 		Resolve: unix.RESOLVE_BENEATH | unix.RESOLVE_NO_SYMLINKS | unix.RESOLVE_NO_XDEV,
@@ -105,6 +109,61 @@ func inspectRoot(root string, cfg Config, uid, gid uint32) (FileIdentity, error)
 		return FileIdentity{}, ErrUnsafePath
 	}
 	return FileIdentity{Device: uint64(opened.Dev), Inode: opened.Ino}, nil
+}
+
+func inspectReleaseRoot(root string, cfg Config, req Request) (FileIdentity, FileIdentity, error) {
+	if !canonicalPath(root) || filepath.Dir(root) != cfg.StagingParent {
+		return FileIdentity{}, FileIdentity{}, ErrUnsafePath
+	}
+	parent, err := openStagingParent(cfg)
+	if err != nil {
+		return FileIdentity{}, FileIdentity{}, err
+	}
+	defer unix.Close(parent)
+	file, err := inspectRootAt(parent, filepath.Base(root), req.WorkerUID, req.WorkerGID)
+	if err != nil {
+		file, err = inspectRootAt(parent, filepath.Base(root), cfg.ControllerUID, cfg.ControllerGID)
+	}
+	if err != nil {
+		return FileIdentity{}, FileIdentity{}, err
+	}
+	var stat unix.Stat_t
+	if unix.Fstat(parent, &stat) != nil || stat.Dev == 0 || stat.Ino == 0 {
+		return FileIdentity{}, FileIdentity{}, ErrUnsafePath
+	}
+	return file, FileIdentity{Device: uint64(stat.Dev), Inode: stat.Ino}, nil
+}
+
+func inspectStagingParentIdentity(cfg Config) (FileIdentity, error) {
+	parent, err := openStagingParent(cfg)
+	if err != nil {
+		return FileIdentity{}, err
+	}
+	defer unix.Close(parent)
+	var stat unix.Stat_t
+	if unix.Fstat(parent, &stat) != nil || stat.Dev == 0 || stat.Ino == 0 {
+		return FileIdentity{}, ErrUnsafePath
+	}
+	return FileIdentity{Device: uint64(stat.Dev), Inode: stat.Ino}, nil
+}
+
+func requireReleasedRootAbsent(root string, cfg Config, pinned FileIdentity) error {
+	if !canonicalPath(root) || filepath.Dir(root) != cfg.StagingParent || pinned.Device == 0 || pinned.Inode == 0 {
+		return ErrUnsafePath
+	}
+	parent, err := openStagingParent(cfg)
+	if err != nil {
+		return err
+	}
+	defer unix.Close(parent)
+	var stat unix.Stat_t
+	if unix.Fstat(parent, &stat) != nil || pinned != (FileIdentity{Device: uint64(stat.Dev), Inode: stat.Ino}) {
+		return ErrLease
+	}
+	if err := unix.Fstatat(parent, filepath.Base(root), &stat, unix.AT_SYMLINK_NOFOLLOW); errors.Is(err, unix.ENOENT) {
+		return nil
+	}
+	return ErrUnsafePath
 }
 
 func privateWorkerDirectory(st *unix.Stat_t, uid, gid uint32) bool {

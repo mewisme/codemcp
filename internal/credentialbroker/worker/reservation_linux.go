@@ -139,6 +139,21 @@ func (r *LinuxRootReservation) Root() string {
 	return r.lease.Request.Root
 }
 
+func (r *LinuxRootReservation) LaunchLease(ctx context.Context) (RootLease, error) {
+	if r == nil || ctx == nil {
+		return RootLease{}, ErrLease
+	}
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	if r.allocator == nil || !r.handedOff || r.discarded || r.lease.File.Device == 0 || r.lease.File.Inode == 0 {
+		return RootLease{}, ErrLease
+	}
+	if err := r.allocator.controller.authorizeRequest(ctx, OperationVerify, r.lease.Request); err != nil {
+		return RootLease{}, err
+	}
+	return r.lease, nil
+}
+
 func (r *LinuxRootReservation) open(ctx context.Context) (int, int, error) {
 	if r == nil || r.allocator == nil || r.allocator.controller == nil || ctx == nil {
 		return -1, -1, ErrLease

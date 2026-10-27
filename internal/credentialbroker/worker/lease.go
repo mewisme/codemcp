@@ -11,8 +11,10 @@ type leaseStore interface {
 }
 
 type leaseRecord struct {
-	Lease RootLease `json:"lease"`
-	State string    `json:"state"`
+	Lease         RootLease    `json:"lease"`
+	SupervisorID  string       `json:"supervisor_id,omitempty"`
+	State         string       `json:"state"`
+	ReleaseParent FileIdentity `json:"release_parent,omitzero"`
 }
 
 type leaseJournal struct {
@@ -49,6 +51,38 @@ func (j *leaseJournal) ready(root string) {
 	record := j.Records[root]
 	record.State = "ready"
 	j.Records[root] = record
+}
+
+func (j *leaseJournal) prepareLaunch(lease RootLease, supervisorID string) (bool, error) {
+	record, ok := j.Records[lease.Request.Root]
+	if !ok || record.Lease != lease || record.State != "ready" || len(supervisorID) != 64 {
+		return false, ErrLease
+	}
+	for _, ch := range supervisorID {
+		if (ch < '0' || ch > '9') && (ch < 'a' || ch > 'f') {
+			return false, ErrLease
+		}
+	}
+	if record.SupervisorID != "" && record.SupervisorID != supervisorID {
+		return false, ErrLease
+	}
+	if record.SupervisorID == supervisorID {
+		return false, nil
+	}
+	record.SupervisorID = supervisorID
+	j.Records[lease.Request.Root] = record
+	return true, nil
+}
+
+func (j *leaseJournal) beginRelease(lease RootLease, parent FileIdentity) error {
+	record, ok := j.Records[lease.Request.Root]
+	if !ok || record.Lease != lease || parent.Device == 0 || parent.Inode == 0 || (record.State != "pending" && record.State != "ready") {
+		return ErrLease
+	}
+	record.State = "releasing"
+	record.ReleaseParent = parent
+	j.Records[lease.Request.Root] = record
+	return nil
 }
 
 func (j *leaseJournal) released(root string) {

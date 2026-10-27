@@ -235,9 +235,14 @@ remain prerequisites for native execution, and this command is not their install
 
 Linux worker-service resource handoffs now require a separately provisioned
 broker-owned private lease directory. The durable journal binds each attempt,
-workspace, worker identity and resource inode to pending/ready/released states.
+workspace, worker identity and resource inode to pending/ready/releasing/released states.
 Missing or corrupted records and changed OS evidence fail closed across
-restarts. The journal is not itself a privileged OS worker issuer: real
+restarts. Release persists its intent and staging-parent inode before calling
+the helper, revoking provision/verify authority while cleanup is pending.
+Authenticated retries can finish an interrupted pending or ready handoff, or
+confirm removal after a lost helper reply, only against the same recorded
+parent and root. Released tombstones never authorize deleting a replacement
+root. The journal is not itself a privileged OS worker issuer: real
 independent worker identity, scoped grants and kernel access probes remain
 mandatory before native execution can be enabled.
 An optional `HMACGrantAuthority` now validates a per-operation, per-workspace,
@@ -265,6 +270,31 @@ operator-provisioned root-owned `0710` directory in the broker's primary GID,
 with root-owned `0660` endpoint; replay markers remain under an unrelated,
 root-owned, private `0700` directory. Neither the broker nor a worker can
 install or repair these resources through the helper.
+
+Helper service startup holds an exclusive filesystem lock in the protected
+socket directory until connection handling and shutdown finish. The lock inode
+is retained across restarts. A stale socket left by a crashed helper is removed
+only after a bounded connection attempt returns `ECONNREFUSED` and the original
+root-owned socket and parent inodes are revalidated. Live listeners, ambiguous
+connection failures and replaced endpoints prevent startup.
+
+The operator helper review decodes the same runtime policy as `workerhelper`
+and compares its broker/controller IDs, operator roots, socket, replay,
+staging and lease paths with the proposal in addition to checking the file
+digest. Helper previews require `--worker-staging-parent` and
+`--worker-lease-dir` alongside the helper executable, policy digests and
+endpoint options. The staging parent is controller-owned `0711` in the
+broker's group: the controller can allocate roots, while the broker and
+worker can traverse to the exact private root without directory read or
+write access. Each worker root itself remains `0700`. The lease directory
+remains broker-owned `0700`. The resource-only helper's systemd write scope includes only
+its socket directory, replay directory and staging parent; lease journals
+remain read-only to the helper. Effective service review accepts systemd's
+serialized executable metadata and reordered capability/path lists while
+rejecting extra arguments, capabilities or writable paths.
+Effective verification also checks the declared device, filesystem, home,
+kernel, cgroup, address-family, architecture and process-hardening settings;
+missing or weakened live properties prevent verification.
 
 The Linux `worker.LinuxController` client owns trusted controller worker
 requests and is used by `credentialbroker --call-worker-operation`. It validates
@@ -304,18 +334,154 @@ worker UID merely by setting subprocess credentials. Resource-operation
 success and status inspection therefore cannot enable the native launch
 readiness gate.
 
+A staged `LinuxProcessSupervisor` provides the separate process authority for
+that integration. Launch grants bind an execution ID, exact arguments,
+explicit environment, working directory and complete worker-root lease through
+a SHA-256 request digest. The broker must persist the selected supervisor
+policy identity on the ready lease before helper launch; that ownership remains
+on releasing and released records. A helper without the matching supervisor
+cannot release a previously supervised root. Invalid UTF-8 is rejected before hashing. The
+execution ID is also the durable one-use grant nonce, so completed liveness
+records can be retired without permitting execution replay.
+Each signed authorization is one-shot even when subsequent local admission or
+launch fails; another attempt requires a new execution ID and grant.
+
+The supervisor requires separately provisioned root-owned state and a dedicated
+root-owned cgroup v2 subtree with the memory and pids controllers enabled.
+Process and memory limits are explicit. Launch uses `CLONE_INTO_CGROUP` before
+worker code runs, with distinct UID/GID, no supplementary groups and inherited
+`NoNewPrivs`. Missing clone, controller or `cgroup.kill` support fails closed.
+This requires an additional operator-approved cgroup write scope; the current
+resource-only helper service policy does not provide that authority.
+
+Provisioning previews can now include the helper's complete process configuration
+using `--helper-process-state-dir`, `--helper-process-cgroup-root`,
+`--helper-process-max-processes`, `--helper-process-max-memory-bytes` and one or
+more `--helper-process-workspace-root` arguments together
+with the existing helper review flags. The configuration must match the pinned
+runtime policy exactly, including its limits. A changed policy digest alone
+cannot substitute a different process scope.
+
+The opt-in process profile retains `ProtectSystem=strict` and `PrivateTmp=yes`.
+It proposes `ProtectHome=tmpfs`, then exposes only the explicitly reviewed
+workspaces with `BindPaths` and writable exceptions. Each launch must match an
+exact workspace root in the pinned supervisor policy. Workspace roots cannot
+overlap one another, private broker/helper resources or operator configuration.
+Workspace paths use literal systemd path encoding, including spaces; effective
+bind checks preserve the exact source, destination and recursive mount setting.
+Distinct worker
+credentials, broker file protection and access probes remain mandatory.
+Device, kernel, privilege and capability restrictions remain in the proposal.
+Alongside the workspace bindings, the cgroup hierarchy is proposed read-only through
+`ReadOnlyPaths=/sys/fs/cgroup`; only the explicit dedicated cgroup subtree and
+root-owned `0700` process journal join the helper's writable paths. The subtree
+needs an independently managed lifecycle and controller delegation; setting
+`Delegate=yes` on a different service does not grant an arbitrary external root.
+
+The preview reports process directory metadata and effective unit settings
+separately from mount-namespace and kernel authority. Matching ownership and
+systemd properties cannot establish cgroup placement, limit writes, process-tree
+termination or workspace access in the live service namespace. Those checks
+remain unverified and block activation. The offline reviewer accepts the exact
+cgroup review step, preserves its scope in the review digest, and still requires
+a separate privileged executor for any host change.
+
+With `CM_CONFIG_DIR` set to an isolated test directory, Linux operators can run
+`CM_NATIVE_WORKSPACE_MOUNT_TEST=1 go test -count=1 -run '^TestNativeWorkspaceServiceMountContract$' ./internal/credentialbroker/provision`.
+This uses the current unprivileged user's service manager and disposable files
+to verify a writable workspace binding with spaces, hidden private home content,
+an unchanged unrelated file behind a read-only mount, and live path-property
+serialization. It requires private user namespaces, the user's service bus and
+temporary directory creation under `/run/lock`. The fixture removes its unit
+and files. It proves that mount contract for the current UID; distinct worker
+identities, privileged helper capabilities and cgroup authority need their own
+acceptance checks.
+
+Working-directory and executable descriptors are opened with worker filesystem
+credentials on a locked helper thread, with supplementary groups cleared for
+those checks and all helper credentials restored before the thread is released.
+Pinned directories reject symlink escapes. Control and credential descriptors
+remain close-on-exec. A readable shebang script receives only its own pinned
+file as an additional descriptor; its interpreter sees a descriptor path as the
+script filename. The shell adapter still needs to preserve normal script-path
+behavior through its canonical shell-provider invocation.
+
+Root-owned records persist launch intent before cgroup creation and contain
+lease identities and command digests, without persisting command arguments or
+environment values. Startup stops recorded orphan groups and rejects unknown
+groups, damaged records and changed cgroup identities. A reaped leader's
+remaining descendants are killed through the cgroup, including detached process
+groups. Cleanup records quiescence before removing the cgroup, then marks the
+execution finished. Resource release requires finished records and absent
+cgroups. A closed supervisor retains the release fence, and replacement requires
+its clean shutdown plus the exclusive state lock.
+
+Staged Linux transport APIs now connect `LinuxController.LaunchProcess` to a
+broker proxy and the protected helper. The broker uses a separate
+`<resource-socket>.process` Unix packet endpoint; the existing resource/status
+stream endpoint and helper resource frames remain compatible. Both process
+hops transfer exactly three pipe or null-device descriptors with
+`SCM_RIGHTS`, installed atomically close-on-exec. Every packet must carry kernel
+PID, UID and GID credentials matching its original connection peer. Borrowing a
+connection from another process does not transfer its authority.
+
+The broker pins the endpoint, protected parent and persistent exclusive lock,
+and prepares the lease before forwarding launch. The helper admits process
+frames only when its independent supervisor is configured. Start and terminal
+receipts bind the entire request digest and execution ID. A start receipt is
+not an exit result; terminal success requires confirmed cleanup and an explicit
+exit code. Known leader exit codes remain available when cleanup is uncertain.
+Cancellation and disconnect stop the session's own process. Listener shutdown
+cancels and drains bounded handlers before unlinking the pinned socket or
+releasing its lock. Failed startup, malformed replies and lost connections
+never claim cleanup success.
+
+The native runtime now has a staged Linux broker process adapter. It forwards
+the canonical shell-provider executable, arguments, environment and working
+directory from a fixed snapshot, rejects changes before launch, and obtains
+the exact reserved root inode only after broker handoff. Foreground and
+background managers consume broker completion and explicit stdio pipes rather
+than waiting for a controller-owned child. They report no local PID for a
+broker-owned process; the managed process ID still identifies its lifecycle.
+Foreground cancellation reaches the broker session. Background launch remains
+cancellable during admission, then detaches from the completed tool request.
+Stop, shutdown and cleanup still require the broker's process-tree outcome;
+missing completion evidence retains the worker root for recovery.
+Broker sessions distinguish graceful stop from forced cancellation. A graceful
+request sends authenticated, execution-bound `SIGTERM` to the retained worker
+child handle and receives a signal acknowledgement; exit and cleanup still need
+a terminal receipt. The helper signals under the worker's credentials on a
+locked thread and verifies restoration before releasing that thread. This uses
+the existing restricted capability set. Forced stop and disconnect retain
+cgroup cleanup. A backend without graceful signalling reports that limitation
+without converting the request into forced cancellation.
+
+The process proxy, supervisor and runtime adapter still need production service
+wiring and independently verified readiness. Operator provisioning and real distinct-UID
+launch, descriptor, crash and reboot acceptance remain required. A helper
+crash kills its direct worker leader; detached descendants remain contained in
+the cgroup until privileged recovery stops them. Service-level crash cleanup
+must be certified before native execution is activated. Changed cgroup identity
+after a reboot currently requires operator recovery. Source tests and
+cross-compilation do not establish those host guarantees.
+
 The separate `workerhelper` CLI accepts `--policy=/etc/codemcp/worker-helper/service.json`
 with exactly one of `--inspect` or `--serve`. The policy and signing key are
 read from independent immutable, no-symlink, root-owned `0400` regular files
 under root-only `0700` parents on trusted local filesystems, not from argv or
-environment values. Live service entry requires exact four kernel capabilities
-(`CAP_CHOWN`, `CAP_FOWNER`, `CAP_SETUID`, `CAP_SETGID`), no extra effective,
+environment values. Live service entry requires exactly five kernel capabilities
+(`CAP_CHOWN`, `CAP_DAC_OVERRIDE`, `CAP_FOWNER`, `CAP_SETUID`, `CAP_SETGID`), no extra effective,
 permitted, inheritable, ambient or bounding capabilities, no unrelated groups,
 and `NoNewPrivs=1`. No privileged source writes, service installation or
 READY flag are performed automatically.
+`CAP_DAC_OVERRIDE` is required to open and clean leased directories owned by
+the worker with mode `0700`; UID 0 alone does not bypass those permissions
+under a restricted capability set. The helper remains constrained by its
+operator-reviewed filesystem write scope and authenticated leased operations.
 
 Read-only provisioning preview accepts a coordinated helper executable,
-executable SHA-256, private policy SHA-256, socket path and replay directory.
+executable SHA-256, private policy SHA-256, socket path, replay directory,
+staging parent and broker lease directory.
 The root-owned service provenance file must bind both digests, and the systemd
 unit's `ExecStart` must include the explicit `--policy` and `--serve` flags.
 The helper source policy file and runtime PID/permissions must be independently
@@ -413,7 +579,7 @@ calls without `--dry-run`. Output describes the steps and confirms
 resources, sign or consume a privileged operator authorization receipt, or
 make worker execution READY.
 An optional Linux helper-side `LinuxPrivilegedAuthority` now requires root
-identity plus effective `CAP_CHOWN`, `CAP_FOWNER`, `CAP_SETUID`, and `CAP_SETGID`.
+identity plus effective `CAP_CHOWN`, `CAP_DAC_OVERRIDE`, `CAP_FOWNER`, `CAP_SETUID`, and `CAP_SETGID`.
 It additionally requires the initial full-range Linux UID/GID identity maps
 and matches the host init process user namespace. UID 0 or capabilities
 obtained only inside a nested rootless test namespace cannot become a

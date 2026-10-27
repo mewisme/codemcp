@@ -12,7 +12,7 @@ func TestEmbeddedManifestIsVerifiableAndComplete(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if manifest.Version != SchemaVersion || len(manifest.Commands) != 427 {
+	if manifest.Version != SchemaVersion || len(manifest.Commands) != 429 {
 		t.Fatalf("unexpected CLI manifest version/count: %d / %d", manifest.Version, len(manifest.Commands))
 	}
 	index, err := Open(manifest)

@@ -128,9 +128,26 @@ func (s *LinuxHelperServer) ServeConnection(ctx context.Context, conn *net.UnixC
 	if err = conn.SetDeadline(time.Now().Add(helperDeadline)); err != nil {
 		return err
 	}
-	body, err := readAuthenticatedHelperPacket(conn, peer)
+	body, files, err := readProcessPacket(conn, peer)
 	if err != nil {
 		return err
+	}
+	defer closeProcessStreamFiles(files)
+	if len(files) == 3 {
+		return serveProcessSession(ctx, conn, peer, body, files, func(session context.Context, envelope processLaunchEnvelope, streams ProcessStreams) (ProcessHandle, error) {
+			scope, err := LaunchGrantScope(s.config, envelope.Request)
+			if err != nil || envelope.Grant.Scope != scope {
+				return nil, ErrGrant
+			}
+			supervisor := s.authority.processes.Load()
+			if supervisor == nil {
+				return nil, ErrUnprovisioned
+			}
+			return supervisor.Launch(WithSignedWorkerGrant(session, envelope.Grant), envelope.Request, streams)
+		})
+	}
+	if len(files) != 0 || len(body) > helperMaxFrame {
+		return ErrGrant
 	}
 	var req HelperProbeRequest
 	if err = decodeHelperRequest(body, &req); err != nil {
@@ -187,8 +204,9 @@ func (s *LinuxHelperServer) ServeConnection(ctx context.Context, conn *net.UnixC
 				return err
 			}
 		case OperationRelease:
-			if err := helperMatchRoot(s.config, req.Lease, req.Lease.Request.WorkerUID, req.Lease.Request.WorkerGID); err != nil {
-				return err
+			file, err := inspectRootForRelease(req.Lease.Request.Root, s.config, req.Lease.Request)
+			if err != nil || matchLeaseFile(req.Lease, file) != nil {
+				return errors.Join(ErrLease, err)
 			}
 			if err := s.authority.ReleaseRoot(ctx, req.Lease); err != nil {
 				return err

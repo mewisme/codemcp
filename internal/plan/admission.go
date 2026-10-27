@@ -19,7 +19,7 @@ import (
 	"go.mewis.me/codemcp/internal/oslock"
 )
 
-var ErrExecutionRecoveryRequired = errors.New("worktree execution lease is uncertain after restart; explicit operator recovery is required")
+var ErrExecutionRecoveryRequired = errors.New("worktree execution lease is uncertain; explicit operator recovery is required")
 
 type LeaseRecoveryAudit struct {
 	Actor      string
@@ -79,7 +79,7 @@ func (m *ExecutionManager) acquireLeaseLocked(session string, binding ExecutionB
 	key := executionWorktreeKey(binding.WorkspaceID, binding.WorktreeID)
 	if current, ok := m.leases[key]; ok {
 		if current.session != session {
-			return "", fmt.Errorf("%w: another session owns this worktree", ErrExecutionBindingConflict)
+			return "", fmt.Errorf("%w: %w", ErrExecutionBindingConflict, ErrExecutionWorktreeBusy)
 		}
 		if err := verifyLeaseFile(current); err != nil {
 			return "", err
@@ -90,7 +90,7 @@ func (m *ExecutionManager) acquireLeaseLocked(session string, binding ExecutionB
 		if existing.WorkspaceID == binding.WorkspaceID &&
 			executionWorktreeKey(existing.WorkspaceID, existing.WorktreeID) == key &&
 			ownerKey != executionBindingKey(session, binding.WorkspaceID, binding.WorktreeID) {
-			return "", fmt.Errorf("%w: another bound session owns this worktree", ErrExecutionBindingConflict)
+			return "", fmt.Errorf("%w: %w", ErrExecutionBindingConflict, ErrExecutionWorktreeBusy)
 		}
 	}
 	tokenBytes := make([]byte, 32)
@@ -407,6 +407,9 @@ func verifyLeaseFile(lease executionLease) error {
 }
 
 func (m *ExecutionManager) assertLeaseLocked(session, workspaceID, worktreeID string) error {
+	if err := m.assertSessionActiveLocked(session); err != nil {
+		return err
+	}
 	key := executionWorktreeKey(workspaceID, worktreeID)
 	lease, ok := m.leases[key]
 	if !ok || lease.session != session {
@@ -443,6 +446,10 @@ func (m *ExecutionManager) BeginScopedMutation(session, workspaceID, worktreeID,
 		return nil, ErrExecutionBindingConflict
 	}
 	m.mu.Lock()
+	if err := m.assertSessionActiveLocked(session); err != nil {
+		m.mu.Unlock()
+		return nil, err
+	}
 	key := executionWorktreeKey(workspaceID, worktreeID)
 	if m.sealed[key] != "" {
 		m.mu.Unlock()
@@ -478,6 +485,7 @@ func (m *ExecutionManager) BeginScopedMutation(session, workspaceID, worktreeID,
 				if m.inflight[key] == 0 {
 					delete(m.inflight, key)
 				}
+				m.retireEndedLeaseLocked(key)
 				m.mu.Unlock()
 			})
 		}, nil
@@ -500,6 +508,7 @@ func (m *ExecutionManager) BeginScopedMutation(session, workspaceID, worktreeID,
 			if m.inflight[key] == 0 {
 				delete(m.inflight, key)
 			}
+			m.retireEndedLeaseLocked(key)
 			m.mu.Unlock()
 		})
 	}, nil
@@ -510,12 +519,20 @@ func (m *ExecutionManager) BeginScopedSchedulingMutation(session, workspaceID, w
 		return nil, ErrExecutionBindingConflict
 	}
 	m.mu.Lock()
+	if err := m.assertSessionActiveLocked(session); err != nil {
+		m.mu.Unlock()
+		return nil, err
+	}
 	key := executionWorktreeKey(workspaceID, worktreeID)
 	if m.sealed[key] != "" {
 		m.mu.Unlock()
 		return nil, fmt.Errorf("%w: cooperative interruption sealed this worktree epoch", ErrExecutionBindingConflict)
 	}
 	lease, exists := m.leases[key]
+	if exists && m.ended[lease.session] {
+		m.mu.Unlock()
+		return nil, fmt.Errorf("%w: owning session has ended", ErrExecutionBindingConflict)
+	}
 	if !exists {
 		m.mu.Unlock()
 		return m.BeginScopedMutation(session, workspaceID, worktreeID, stateRoot)
@@ -539,6 +556,7 @@ func (m *ExecutionManager) BeginScopedSchedulingMutation(session, workspaceID, w
 			if m.inflight[key] == 0 {
 				delete(m.inflight, key)
 			}
+			m.retireEndedLeaseLocked(key)
 			m.mu.Unlock()
 		})
 	}, nil
@@ -562,6 +580,9 @@ func (m *ExecutionManager) AssertMutationAdmission(session, workspaceID, worktre
 	}
 	m.mu.Lock()
 	defer m.mu.Unlock()
+	if err := m.assertSessionActiveLocked(session); err != nil {
+		return err
+	}
 	lease, exists := m.leases[executionWorktreeKey(workspaceID, worktreeID)]
 	if !exists {
 		return nil

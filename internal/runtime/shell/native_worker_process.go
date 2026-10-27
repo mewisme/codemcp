@@ -8,6 +8,8 @@ import (
 	"sync"
 )
 
+var ErrNativeGracefulStopUnavailable = errors.New("broker-owned worker graceful signaling is not provisioned; forced termination is required")
+
 type NativeWorkerPrincipal struct {
 	UserID  uint32
 	GroupID uint32
@@ -16,6 +18,10 @@ type NativeWorkerPrincipal struct {
 
 type NativeWorkerReadiness interface {
 	AuthorizeNativeWorker(context.Context, AgentProcessRequest, NativeWorkerPrincipal) error
+}
+
+type nativeWorkerProcessAuthority interface {
+	PrepareNativeWorkerProcess(context.Context, AgentProcessRequest, *exec.Cmd, NativeWorkerPrincipal, bool) (AgentProcessWaiter, error)
 }
 
 type NativeWorkerAccessVerifier interface {
@@ -137,6 +143,9 @@ func (launcher *osNativeWorkerLauncher) prepare(ctx context.Context, request Age
 	if err := launcher.authorize(ctx, request); err != nil {
 		return err
 	}
+	if _, remote := launcher.readiness.(nativeWorkerProcessAuthority); remote {
+		return nil
+	}
 	if err := prepareOSNativeWorkerCommand(cmd, launcher.principal); err != nil {
 		return errors.Join(ErrNativeAgentLauncherUnavailable, err)
 	}
@@ -168,18 +177,34 @@ func verifyNativeWorkerAccess(ctx context.Context, request AgentProcessRequest, 
 }
 
 func (launcher *osNativeWorkerLauncher) PrepareForeground(ctx context.Context, request AgentProcessRequest, cmd *exec.Cmd) (AgentProcessIsolation, error) {
+	return launcher.prepareAdmission(ctx, request, cmd, false)
+}
+
+func (launcher *osNativeWorkerLauncher) PrepareBackground(ctx context.Context, request AgentProcessRequest, cmd *exec.Cmd) (AgentProcessIsolation, error) {
+	return launcher.prepareAdmission(ctx, request, cmd, true)
+}
+
+func (launcher *osNativeWorkerLauncher) prepareAdmission(ctx context.Context, request AgentProcessRequest, cmd *exec.Cmd, background bool) (AgentProcessIsolation, error) {
 	if err := launcher.prepare(ctx, request, cmd); err != nil {
 		return nil, err
+	}
+	if authority, remote := launcher.readiness.(nativeWorkerProcessAuthority); remote {
+		process, err := authority.PrepareNativeWorkerProcess(ctx, request, cmd, launcher.principal, background)
+		if err != nil || process == nil {
+			return process, errors.Join(ErrNativeAgentLauncherUnavailable, err)
+		}
+		admission := &nativeAdmissionProcess{launcher: launcher, ctx: ctx, request: request, command: cmd, process: process}
+		return &nativeAdmissionWaiter{nativeAdmissionProcess: admission, waiter: process}, nil
 	}
 	return launcher.admission(ctx, request, cmd), nil
 }
 
-func (launcher *osNativeWorkerLauncher) PrepareBackground(ctx context.Context, request AgentProcessRequest, cmd *exec.Cmd) (AgentProcessIsolation, error) {
-	if err := launcher.prepare(ctx, request, cmd); err != nil {
-		return nil, err
-	}
-	return launcher.admission(ctx, request, cmd), nil
+type nativeAdmissionWaiter struct {
+	*nativeAdmissionProcess
+	waiter AgentProcessWaiter
 }
+
+func (admission *nativeAdmissionWaiter) Wait() (int, error) { return admission.waiter.Wait() }
 
 type nativeAdmissionProcess struct {
 	mu       sync.Mutex

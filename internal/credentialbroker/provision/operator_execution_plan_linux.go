@@ -13,8 +13,6 @@ import (
 	"syscall"
 )
 
-const linuxBrokerServiceUnit = "/etc/systemd/system/codemcp-credential-broker.service"
-
 type linuxProvisionProbe struct {
 	userByName        func(string) (*user.User, error)
 	userByID          func(string) (*user.User, error)
@@ -163,17 +161,36 @@ func buildLinuxPlanWithProbe(req OperatorPreviewRequest, probe linuxProvisionPro
 			for _, directory := range []struct {
 				path     string
 				verified bool
+				owner    ExpectedPrincipal
+				mode     string
+				group    ExpectedPrincipal
 			}{
-				{helper.SocketDirectory, helper.SocketDirectoryVerified},
-				{helper.ReplayDirectory, helper.ReplayDirectoryVerified},
+				{helper.SocketDirectory, helper.SocketDirectoryVerified, ExpectedPrincipal{Account: "root"}, "0710", req.Principals.Broker},
+				{helper.ReplayDirectory, helper.ReplayDirectoryVerified, ExpectedPrincipal{Account: "root"}, "0700", ExpectedPrincipal{}},
+				{helper.StagingParent, helper.StagingParentVerified, req.Principals.Controller, "0711", req.Principals.Broker},
+				{helper.LeaseDirectory, helper.LeaseDirectoryVerified, req.Principals.Broker, "0700", ExpectedPrincipal{}},
 			} {
 				dirKind := StepCreateDirectory
 				if directory.verified {
 					dirKind = StepVerifyDirectory
 				}
-				plan.Steps = append(plan.Steps, LinuxProvisioningStep{Kind: dirKind, Target: directory.path, Mode: "0700"})
+				plan.Steps = append(plan.Steps, LinuxProvisioningStep{Kind: dirKind, Target: directory.path, Principal: directory.owner,
+					Mode: directory.mode, Group: directory.group.Account, GroupGID: directory.group.GID})
 			}
-			plan.Steps = append(plan.Steps, LinuxProvisioningStep{Kind: StepReviewSocket, Target: req.WorkerHelper.SocketPath, Mode: "0600"})
+			plan.Steps = append(plan.Steps, LinuxProvisioningStep{Kind: StepReviewSocket, Target: req.WorkerHelper.SocketPath,
+				Principal: ExpectedPrincipal{Account: "root"}, Mode: "0660", Group: req.Principals.Broker.Account, GroupGID: req.Principals.Broker.GID})
+		}
+		if process := helper.Process; process != nil {
+			stateKind := StepCreateDirectory
+			if process.StateDirectoryVerified {
+				stateKind = StepVerifyDirectory
+			}
+			if req.Operation != Uninstall {
+				plan.Steps = append(plan.Steps, LinuxProvisioningStep{Kind: stateKind, Target: process.Config.StateDirectory,
+					Principal: ExpectedPrincipal{Account: "root"}, Mode: "0700"})
+			}
+			plan.Steps = append(plan.Steps, LinuxProvisioningStep{Kind: StepReviewCgroup, Target: process.Config.CgroupRoot,
+				Principal: ExpectedPrincipal{Account: "root"}})
 		}
 		plan.Steps = append(plan.Steps, LinuxProvisioningStep{Kind: kind, Target: linuxWorkerHelperUnit, Mode: "0644"})
 	}

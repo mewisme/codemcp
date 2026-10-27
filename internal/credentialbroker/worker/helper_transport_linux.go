@@ -12,6 +12,7 @@ import (
 	"net"
 	"os"
 	"path/filepath"
+	"sync"
 	"time"
 
 	"golang.org/x/sys/unix"
@@ -166,6 +167,8 @@ func (s *LinuxHelperServer) ServeListener(ctx context.Context, listener *net.Uni
 		return ErrUnprovisioned
 	}
 	defer listener.Close()
+	ctx, cancel := context.WithCancel(ctx)
+	defer cancel()
 	if err := linuxHelperPrivileges(); err != nil {
 		return err
 	}
@@ -193,9 +196,19 @@ func (s *LinuxHelperServer) ServeListener(ctx context.Context, listener *net.Uni
 		}
 	}()
 	defer close(done)
+	var workers sync.WaitGroup
+	slots := make(chan struct{}, 128)
+	defer func() {
+		cancel()
+		_ = listener.Close()
+		workers.Wait()
+	}()
 	for {
 		conn, err := listener.AcceptUnix()
 		if ctx.Err() != nil {
+			if conn != nil {
+				_ = conn.Close()
+			}
 			return ctx.Err()
 		}
 		if err != nil {
@@ -206,7 +219,17 @@ func (s *LinuxHelperServer) ServeListener(ctx context.Context, listener *net.Uni
 			conn.Close()
 			return ErrIdentity
 		}
-		_ = s.ServeConnection(ctx, conn)
+		select {
+		case slots <- struct{}{}:
+			workers.Add(1)
+			go func() {
+				defer workers.Done()
+				defer func() { <-slots }()
+				_ = s.ServeConnection(ctx, conn)
+			}()
+		default:
+			_ = conn.Close()
+		}
 	}
 }
 

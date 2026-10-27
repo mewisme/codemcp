@@ -61,7 +61,9 @@ func describeToolError(err error) (errorDiagnostic, bool) {
 	}
 	switch {
 	case errors.Is(err, plandoc.ErrExecutionRecoveryRequired):
-		return domainDiagnostic("plan_execution_recovery_required", "uncertain_lease", "plan.execution", "Plan execution ownership cannot be verified after restart.", "request_operator_review", "Inspect the worktree lease. A trusted local operator must verify the previous runtime stopped before using approved lease recovery."), true
+		return domainDiagnostic("plan_execution_recovery_required", "uncertain_lease", "plan.execution", "Plan execution ownership cannot be verified.", "request_operator_review", "Inspect the worktree lease. A trusted local operator must verify the old session or managed attempt has ended and its work has drained, or its runtime has stopped, before approving lease recovery."), true
+	case errors.Is(err, plandoc.ErrExecutionWorktreeBusy):
+		return domainDiagnostic("plan_execution_conflict", "worktree_owned_by_another_session", "plan.execution", "Another session already owns plan execution for this Git worktree.", "wait_for_owner_completion", "Call preview_plan_queue to inspect the active phase. The owning session must finish or call agent_complete(status=partial, blocked, or cancelled) before another session can bind. Do not bypass or delete lease files."), true
 	case errors.Is(err, plandoc.ErrExecutionBindingConflict):
 		return domainDiagnostic("plan_execution_conflict", "binding_or_lease_conflict", "plan.execution", "The plan execution binding or worktree lease conflicts with the current operation.", "refresh_plan_context", "Call project_context and preview_plan_queue to inspect the active binding. Do not bypass or delete lease files."), true
 	case errors.Is(err, workspace.ErrUnavailable):

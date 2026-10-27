@@ -2,6 +2,7 @@ package mcp
 
 import (
 	"bytes"
+	"context"
 	"encoding/json"
 	"errors"
 	"io"
@@ -18,6 +19,11 @@ type sdkHTTPIngress struct {
 	closed        atomic.Bool
 	once          sync.Once
 	closeOnce     sync.Once
+	requestMu     sync.Mutex
+	requests      sync.WaitGroup
+	ctx           context.Context
+	cancel        context.CancelFunc
+	closedDone    chan struct{}
 	server        *SDKServer
 	handler       http.Handler
 	modernServer  *SDKServer
@@ -26,16 +32,40 @@ type sdkHTTPIngress struct {
 }
 
 func (i *sdkHTTPIngress) close() {
+	i.requestMu.Lock()
 	i.closed.Store(true)
+	i.requestMu.Unlock()
 	i.once.Do(func() { i.err = errors.New("HTTP MCP runtime has been closed") })
 	i.closeOnce.Do(func() {
-		if i.server != nil {
-			i.server.Close()
+		i.closedDone = make(chan struct{})
+		if i.cancel != nil {
+			i.cancel()
 		}
-		if i.modernServer != nil {
-			i.modernServer.Close()
-		}
+		// A tool may disable its own transport; drain after that tool can return.
+		go func() {
+			defer close(i.closedDone)
+			if i.server != nil {
+				i.server.Close()
+			}
+			if i.modernServer != nil {
+				i.modernServer.Close()
+			}
+			i.requests.Wait()
+			// An admitted initialization may have connected after the first snapshot.
+			i.server.closeSessions()
+			i.modernServer.closeSessions()
+		}()
 	})
+}
+
+func (i *sdkHTTPIngress) beginRequest() bool {
+	i.requestMu.Lock()
+	defer i.requestMu.Unlock()
+	if i.closed.Load() {
+		return false
+	}
+	i.requests.Add(1)
+	return true
 }
 
 // CompatibleHandler serves the standard MCP Streamable HTTP protocol alongside
@@ -54,6 +84,7 @@ func (h *HTTPRuntime) CompatibleHandler(cloudflare bool) (http.Handler, error) {
 		return nil, errors.New("HTTP MCP runtime has been closed")
 	}
 	ingress.once.Do(func() {
+		ingress.ctx, ingress.cancel = context.WithCancel(context.Background())
 		ingress.server, ingress.err = NewSDKServerWithProfileAuth(h.Server.Tools, source, "", "", h.Server.Profile, h.Server.AuthRequirements...)
 		if ingress.err != nil {
 			return
@@ -83,10 +114,16 @@ func (h *HTTPRuntime) CompatibleHandler(cloudflare bool) (http.Handler, error) {
 		return nil, errors.New("HTTP MCP runtime has been closed")
 	}
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		if ingress.closed.Load() {
+		if !ingress.beginRequest() {
 			http.Error(w, "MCP transport has been closed", http.StatusServiceUnavailable)
 			return
 		}
+		defer ingress.requests.Done()
+		ctx, cancel := context.WithCancel(r.Context())
+		defer cancel()
+		stop := context.AfterFunc(ingress.ctx, cancel)
+		defer stop()
+		r = r.WithContext(ctx)
 		if hasCodeMCPExtendedHeaders(r.Header) {
 			h.ServeHTTP(w, r)
 			return

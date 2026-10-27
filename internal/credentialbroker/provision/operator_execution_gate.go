@@ -85,7 +85,7 @@ func EvaluateLinuxProvisioningExecution(plan LinuxProvisioningPlan, req LinuxExe
 				return result, ErrIdentity
 			}
 		case StepCreateDirectory, StepVerifyDirectory:
-			if step.Mode != "0700" && step.Mode != "02710" {
+			if step.Mode != "0700" && step.Mode != "02710" && !matchesHelperDirectoryStep(plan.WorkerHelper, step) {
 				return result, ErrUnsafePath
 			}
 			if !approvedProvisionDirectory(step.Target) {
@@ -106,6 +106,12 @@ func EvaluateLinuxProvisioningExecution(plan LinuxProvisioningPlan, req LinuxExe
 			if !validServiceAccount(step.Group) || step.Target != step.Group || step.GroupGID <= 0 {
 				return result, ErrIdentity
 			}
+		case StepReviewCgroup:
+			if plan.WorkerHelper == nil || plan.WorkerHelper.Process == nil ||
+				plan.WorkerHelper.Process.Config.Validate() != nil || step.Target != plan.WorkerHelper.Process.Config.CgroupRoot ||
+				step.Principal != (ExpectedPrincipal{Account: "root"}) || step.Mode != "" || step.Group != "" || step.GroupGID != 0 {
+				return result, ErrUnsafePath
+			}
 		case StepPreserveArtifact:
 			if !approvedProvisionArtifact(step.Target) {
 				return result, ErrUnsafePath
@@ -124,6 +130,21 @@ func EvaluateLinuxProvisioningExecution(plan LinuxProvisioningPlan, req LinuxExe
 		return result, nil
 	}
 	return result, ErrAdminCapability
+}
+
+func matchesHelperDirectoryStep(helper *LinuxWorkerHelperReview, step LinuxProvisioningStep) bool {
+	if helper == nil || !validServiceAccount(step.Group) || step.GroupGID <= 0 {
+		return false
+	}
+	switch step.Mode {
+	case "0710":
+		return step.Target == helper.SocketDirectory && step.Principal == (ExpectedPrincipal{Account: "root"})
+	case "0711":
+		return step.Target == helper.StagingParent && validServiceAccount(step.Principal.Account) &&
+			step.Principal.UID > 0 && step.Principal.GID > 0 && step.Principal.GID != step.GroupGID
+	default:
+		return false
+	}
 }
 
 func approvedProvisionDirectory(path string) bool {

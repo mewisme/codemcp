@@ -64,11 +64,6 @@ type rulesPageProgress struct {
 	nextCursor string
 }
 
-type rulesPageCursor struct {
-	Revision string `json:"revision"`
-	Offset   int    `json:"offset"`
-}
-
 type rulesPage struct {
 	WorkspaceID string `json:"workspace_id"`
 	Revision    string `json:"revision"`

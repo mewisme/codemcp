@@ -11,6 +11,7 @@ import (
 	"path/filepath"
 	"strconv"
 	"strings"
+	"sync/atomic"
 	"syscall"
 
 	"golang.org/x/sys/unix"
@@ -20,7 +21,8 @@ import (
 // provisioned, privileged helper. It must not run in the unprivileged broker.
 // An authenticated controller-to-helper transport is deliberately not implied.
 type LinuxPrivilegedAuthority struct {
-	config Config
+	config    Config
+	processes atomic.Pointer[LinuxProcessSupervisor]
 }
 
 func NewLinuxPrivilegedAuthority(cfg Config) (*LinuxPrivilegedAuthority, error) {
@@ -51,10 +53,8 @@ func linuxHelperPrivileges() error {
 	if err := unix.Capget(&header, &data[0]); err != nil {
 		return errors.Join(ErrUnprovisioned, err)
 	}
-	for _, bit := range []int{unix.CAP_CHOWN, unix.CAP_FOWNER, unix.CAP_SETUID, unix.CAP_SETGID} {
-		if data[bit/32].Effective&(1<<uint(bit%32)) == 0 {
-			return ErrUnprovisioned
-		}
+	if uint64(data[0].Effective)&LinuxHelperCapabilityMask != LinuxHelperCapabilityMask {
+		return ErrUnprovisioned
 	}
 	return nil
 }
@@ -251,6 +251,19 @@ func (a *LinuxPrivilegedAuthority) ReleaseRoot(ctx context.Context, lease RootLe
 	}
 	if ctx == nil {
 		return ErrGrant
+	}
+	if supervisor := a.processes.Load(); supervisor != nil {
+		if err := supervisor.RequireLeaseStopped(ctx, lease); err != nil {
+			return err
+		}
+	} else if a.config.LeaseDir != "" {
+		id, err := processLeaseSupervisor(ctx, a.config, lease)
+		if err != nil {
+			return err
+		}
+		if id != "" {
+			return ErrUnprovisioned
+		}
 	}
 	parent, root, err := a.openLeasedRoot(lease, lease.Request.WorkerUID, lease.Request.WorkerGID)
 	if err != nil {

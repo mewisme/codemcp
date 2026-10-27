@@ -258,6 +258,19 @@ func renderRunningStatus(presenter *presentation.Presenter, snapshot statusSnaps
 	renderStatusEndpoints(presenter, snapshot, verbose)
 	renderStatusConfig(presenter, snapshot, verbose)
 	renderStatusOptionalIntegrations(presenter, snapshot, verbose)
+	renderStatusServices(presenter, status)
+}
+
+func renderStatusServices(presenter *presentation.Presenter, status runtimeStatusResult) {
+	states := managedRuntimeReadinessStates(status)
+	if len(states) == 0 {
+		return
+	}
+	presenter.Spacer()
+	presenter.Section("Services")
+	for _, state := range states {
+		renderManagedReadinessScope(presenter, state)
+	}
 }
 
 func renderStoppedStatus(presenter *presentation.Presenter, snapshot statusSnapshot, verbose bool) {

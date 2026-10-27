@@ -41,7 +41,7 @@ func (r *managedResourceReaper) observe(agent managedagent.Snapshot) {
 	}
 	start := r.cleaned[agent.ID] + 1
 	end := uint64(0)
-	if agent.AttemptGeneration > previous && previous > 0 {
+	if agent.AttemptGeneration > previous {
 		end = agent.AttemptGeneration - 1
 	}
 	if agent.State.Terminal() {

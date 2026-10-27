@@ -44,6 +44,24 @@ func TestManagedResourceReaperIgnoresMissingAgentIdentity(t *testing.T) {
 	reaper.observe(managedagent.Snapshot{State: managedagent.StateCompleted})
 	reaper.observe(managedagent.Snapshot{ID: managedagent.ID("agent_1234567890abcdef"), State: managedagent.StateCompleted})
 }
+
+func TestManagedResourceReaperStartsAtRecoveredGeneration(t *testing.T) {
+	var cleaned []uint64
+	reaper := newManagedResourceReaper(func(snapshot managedagent.Snapshot) {
+		cleaned = append(cleaned, snapshot.AttemptGeneration)
+	})
+	id := managedagent.ID("agent_1234567890abcdef")
+	reaper.observe(managedagent.Snapshot{ID: id, AttemptGeneration: 3, State: managedagent.StateWorking})
+	reaper.observe(managedagent.Snapshot{ID: id, AttemptGeneration: 2, State: managedagent.StateWorking})
+	if len(cleaned) != 2 || cleaned[0] != 1 || cleaned[1] != 2 {
+		t.Fatalf("earlier attempts missing from first recovered snapshot: %v", cleaned)
+	}
+	reaper.observe(managedagent.Snapshot{ID: id, AttemptGeneration: 3, State: managedagent.StateCompleted})
+	if len(cleaned) != 3 || cleaned[2] != 3 {
+		t.Fatalf("current attempt cleanup was not deferred until terminal: %v", cleaned)
+	}
+}
+
 func TestManagedAgentCancelReapsDedicatedShell(t *testing.T) {
 	t.Setenv("CM_CONFIG_DIR", t.TempDir())
 	runtime := NewRuntime()

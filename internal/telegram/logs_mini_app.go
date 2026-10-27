@@ -20,6 +20,7 @@ import (
 	"time"
 
 	cftunnel "go.mewis.me/cf-tunnel"
+
 	"go.mewis.me/codemcp/internal/application"
 	"go.mewis.me/codemcp/internal/capability"
 	"go.mewis.me/codemcp/internal/config"
@@ -86,7 +87,7 @@ type embeddedQuickTunnelProcess struct {
 
 func (embeddedQuickTunnelLauncher) Start(ctx context.Context, handler http.Handler) (QuickTunnelProcess, error) {
 	if handler == nil {
-		return nil, errors.New("Activity Mini App handler is unavailable")
+		return nil, errors.New("activity Mini App handler is unavailable")
 	}
 	runCtx, cancel := context.WithCancel(ctx)
 	tunnel, err := cftunnel.Start(runCtx, cftunnel.Config{Handler: handler})
@@ -414,14 +415,6 @@ func (runtime *LogsMiniAppRuntime) setReadyPublicURL(publicURL string) {
 	if rotated {
 		runtime.closeStreams()
 	}
-}
-
-func (runtime *LogsMiniAppRuntime) setDegraded(cfg config.TelegramConfig, fingerprint string, err error) {
-	runtime.mu.Lock()
-	runtime.config = cfg
-	runtime.fingerprint = fingerprint
-	runtime.health = LogsMiniAppHealth{Enabled: cfg.LogsMiniApp.Enabled, State: MiniAppDegraded, LastError: miniAppErrorText(err)}
-	runtime.mu.Unlock()
 }
 
 func (runtime *LogsMiniAppRuntime) Stop() {

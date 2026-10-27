@@ -833,7 +833,7 @@ func TestPlanExecutionConcurrentSessionsCannotBothCloseSameBaselinePhase(t *test
 				t.Fatalf("first owner binding failed: %v %#v", err, result)
 			}
 		} else {
-			assertToolErrorContains(t, result, err, "admission")
+			assertToolErrorContains(t, result, err, "worktree_owned_by_another_session")
 		}
 	}
 	completedPlan, completedOrder := agentTwoPhasePlanFixture(true, false, "")
@@ -948,7 +948,7 @@ func TestPlanExecutionBindingLossAcrossRuntimeRestartDoesNotMutatePersistedProgr
 		"plan_content": planBody, "implementation_order": orderBody,
 		"expected_content_id": created.ContentID,
 	})
-	assertToolErrorContains(t, staleMutation, mutationErr, "uncertain after restart")
+	assertToolErrorContains(t, staleMutation, mutationErr, "worktree execution lease is uncertain")
 }
 
 func TestFinalPhaseCompletionDoesNotRequireTerminalAcceptanceToCloseBinding(t *testing.T) {

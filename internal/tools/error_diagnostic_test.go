@@ -97,6 +97,7 @@ func TestErrorResultDomainDiagnosticsPreserveReasonWithoutExposingCauses(t *test
 		reason string
 	}{
 		{"plan_conflict", errors.Join(plandoc.ErrExecutionBindingConflict, errors.New("secret lock digest")), "plan_execution_conflict", "binding_or_lease_conflict"},
+		{"plan_occupied", errors.Join(plandoc.ErrExecutionBindingConflict, plandoc.ErrExecutionWorktreeBusy), "plan_execution_conflict", "worktree_owned_by_another_session"},
 		{"plan_recovery", errors.Join(plandoc.ErrExecutionRecoveryRequired, errors.New("secret epoch")), "plan_execution_recovery_required", "uncertain_lease"},
 		{"broker_protocol", errors.Join(shellruntime.ErrProtectedBrokerNotReady, shellruntime.ErrBrokerProtocolIncompatible), "native_broker_not_ready", "protocol_incompatible"},
 		{"broker_grant", errors.Join(shellruntime.ErrProtectedBrokerNotReady, shellruntime.ErrBrokerWorkerGrantUnavailable), "native_broker_not_ready", "worker_grant_unavailable"},

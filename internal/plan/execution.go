@@ -8,6 +8,7 @@ import (
 )
 
 var ErrExecutionBindingConflict = errors.New("plan execution binding conflict")
+var ErrExecutionWorktreeBusy = errors.New("phase admission denied: another session owns this worktree execution")
 
 type ExecutionBinding struct {
 	WorkspaceID           string `json:"workspace_id"`
@@ -29,11 +30,14 @@ type ExecutionTransition struct {
 }
 
 type ExecutionManager struct {
-	mu       sync.Mutex
-	bindings map[string]ExecutionBinding
-	leases   map[string]executionLease
-	inflight map[string]int
-	sealed   map[string]string
+	mu              sync.Mutex
+	bindings        map[string]ExecutionBinding
+	leases          map[string]executionLease
+	inflight        map[string]int
+	sealed          map[string]string
+	ended           map[string]bool
+	managedSessions map[string]managedAttempt
+	endedAttempts   map[managedAttempt]bool
 }
 
 func NewExecutionManager() *ExecutionManager {
@@ -59,6 +63,9 @@ func (m *ExecutionManager) BindScoped(sessionKey string, binding ExecutionBindin
 	key := executionBindingKey(sessionKey, binding.WorkspaceID, binding.WorktreeID)
 	m.mu.Lock()
 	defer m.mu.Unlock()
+	if err := m.assertSessionActiveLocked(sessionKey); err != nil {
+		return ExecutionBinding{}, err
+	}
 	current, exists := m.bindings[key]
 	if m.sealed[executionWorktreeKey(binding.WorkspaceID, binding.WorktreeID)] != "" {
 		return ExecutionBinding{}, fmt.Errorf("%w: interrupted worktree cannot rebind", ErrExecutionBindingConflict)

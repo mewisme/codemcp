@@ -525,11 +525,15 @@ func commandTraceObserver(cmd *cobra.Command) tracepkg.Observer {
 }
 
 func traceProgressBreakBefore(cmd *cobra.Command, event tracepkg.Event) bool {
-	if cmd == nil || event.Phase != tracepkg.PhaseStart || relativeCommandPath(cmd) != "restart" {
+	if cmd == nil {
 		return false
 	}
+	path := relativeCommandPath(cmd)
+	if event.Phase == tracepkg.PhaseEnd && (path == "restart" || path == "up") {
+		return event.Name == "service.runtime.ready.wait.completed"
+	}
 	name := strings.TrimSuffix(strings.TrimSpace(event.Name), ".started")
-	return name == "service.backend.install" || name == "service.backend.start"
+	return event.Phase == tracepkg.PhaseStart && path == "restart" && (name == "service.backend.install" || name == "service.backend.start")
 }
 
 func ensureCommandTraceObserver(cmd *cobra.Command) {

@@ -11,6 +11,7 @@ import (
 	"time"
 
 	cftunnel "go.mewis.me/cf-tunnel"
+
 	"go.mewis.me/codemcp/internal/config"
 	"go.mewis.me/codemcp/internal/secretstore"
 )
@@ -49,7 +50,7 @@ func startCloudflareIngressWith(ctx context.Context, cfg config.Config, handler 
 		return nil, err
 	}
 	if ctx == nil || handler == nil || errCh == nil || start == nil {
-		return nil, errors.New("Cloudflare ingress requires context, MCP handler, error channel and tunnel starter")
+		return nil, errors.New("cloudflare ingress requires context, MCP handler, error channel and tunnel starter")
 	}
 	ownedCtx, cancel := context.WithCancel(ctx)
 	ingress := &cloudflareIngress{cancel: cancel}
@@ -81,12 +82,12 @@ func startCloudflareIngressWith(ctx context.Context, cfg config.Config, handler 
 			}()
 			if err := started.Wait(); err != nil && ownedCtx.Err() == nil {
 				select {
-				case errCh <- fmt.Errorf("Cloudflare ingress stopped: %w", err):
+				case errCh <- fmt.Errorf("cloudflare ingress stopped: %w", err):
 				case <-ownedCtx.Done():
 				}
 			} else if ownedCtx.Err() == nil {
 				select {
-				case errCh <- errors.New("Cloudflare ingress stopped unexpectedly"):
+				case errCh <- errors.New("cloudflare ingress stopped unexpectedly"):
 				case <-ownedCtx.Done():
 				}
 			}
@@ -117,9 +118,9 @@ func startCloudflareIngressWith(ctx context.Context, cfg config.Config, handler 
 			failures = append(failures, fmt.Errorf("load Cloudflare managed connector secret: %w", tokenErr))
 		default:
 			if _, err := cftunnel.ParseToken(token); err != nil {
-				failures = append(failures, errors.New("Cloudflare managed token format is invalid"))
+				failures = append(failures, errors.New("cloudflare managed token format is invalid"))
 			} else if managed, err := connect(cftunnel.Config{Token: token, Handler: handler}, true); err != nil {
-				failures = append(failures, errors.New("Cloudflare managed connector failed to start or become ready"))
+				failures = append(failures, errors.New("cloudflare managed connector failed to start or become ready"))
 			} else {
 				ingress.ids = append(ingress.ids, managed.TunnelID())
 				ingress.managedURL = safeCloudflareURL(managed.PublicURL())

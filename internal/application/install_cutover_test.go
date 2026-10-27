@@ -216,8 +216,8 @@ func TestInstallCurrentMigrationErrorsCleanAndFreshInstall(t *testing.T) {
 	for _, failAt := range []string{"detect", "discard", "stage", "layout", "executable", "activate", "retire"} {
 		t.Run(failAt, func(t *testing.T) {
 			root := filepath.Join(t.TempDir(), "canonical")
-			previous := configformat.RootPath()
-			t.Cleanup(func() { _ = configformat.SetRootPath(previous) })
+			t.Setenv(configformat.EnvConfigDir, root)
+			t.Cleanup(func() { _ = configformat.SetRootPath("") })
 			if err := configformat.SetRootPath(root); err != nil {
 				t.Fatal(err)
 			}

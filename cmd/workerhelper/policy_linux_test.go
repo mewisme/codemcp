@@ -93,3 +93,61 @@ func TestWorkerHelperCLIRequiresExplicitIsolatedOperation(t *testing.T) {
 		t.Fatal("untrusted helper policy filesystem accepted")
 	}
 }
+
+func TestWorkerHelperProcessSupervisorPolicyFailsClosed(t *testing.T) {
+	t.Setenv("CM_CONFIG_DIR", t.TempDir())
+	good := validSyntheticPolicy()
+	good.Process = &worker.LinuxProcessSupervisorConfig{
+		WorkspaceRoots: []string{"/srv/codemcp/workspace"},
+		StateDirectory: "/var/lib/codemcp/worker-process-records",
+		CgroupRoot:     "/sys/fs/cgroup/codemcp-worker",
+		MaxProcesses:   32, MaxMemoryBytes: 256 << 20,
+	}
+	data, err := json.Marshal(good)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got, err := decodeHelperPolicy(data); err != nil || got.Process == nil || !got.Process.Equal(*good.Process) {
+		t.Fatalf("explicit supervisor policy rejected: %+v %v", got.Process, err)
+	}
+	for name, mutate := range map[string]func(*worker.LinuxProcessSupervisorConfig){
+		"missing state directory":  func(c *worker.LinuxProcessSupervisorConfig) { c.StateDirectory = "" },
+		"relative state directory": func(c *worker.LinuxProcessSupervisorConfig) { c.StateDirectory = "state" },
+		"state in private key":     func(c *worker.LinuxProcessSupervisorConfig) { c.StateDirectory = good.KeyFile },
+		"state in replay journal":  func(c *worker.LinuxProcessSupervisorConfig) { c.StateDirectory = good.NonceDir + "/records" },
+		"state in operator root":   func(c *worker.LinuxProcessSupervisorConfig) { c.StateDirectory = good.Config.OperatorConfigRoots[0] },
+		"state in cgroup":          func(c *worker.LinuxProcessSupervisorConfig) { c.StateDirectory = c.CgroupRoot + "/records" },
+		"untrusted cgroup":         func(c *worker.LinuxProcessSupervisorConfig) { c.CgroupRoot = "/tmp/cgroup" },
+		"cgroup traversal":         func(c *worker.LinuxProcessSupervisorConfig) { c.CgroupRoot = "/sys/fs/cgroup/../tmp" },
+		"missing cgroup":           func(c *worker.LinuxProcessSupervisorConfig) { c.CgroupRoot = "/sys/fs/cgroup/" },
+		"zero processes":           func(c *worker.LinuxProcessSupervisorConfig) { c.MaxProcesses = 0 },
+		"unbounded processes":      func(c *worker.LinuxProcessSupervisorConfig) { c.MaxProcesses = 4097 },
+		"insufficient memory":      func(c *worker.LinuxProcessSupervisorConfig) { c.MaxMemoryBytes = 63 << 20 },
+		"unbounded memory":         func(c *worker.LinuxProcessSupervisorConfig) { c.MaxMemoryBytes = 1<<40 + 1 },
+		"missing workspaces":       func(c *worker.LinuxProcessSupervisorConfig) { c.WorkspaceRoots = nil },
+		"workspace in operator root": func(c *worker.LinuxProcessSupervisorConfig) {
+			c.WorkspaceRoots = []string{good.Config.OperatorConfigRoots[0]}
+		},
+		"workspace in replay": func(c *worker.LinuxProcessSupervisorConfig) { c.WorkspaceRoots = []string{good.NonceDir} },
+		"workspace in policy parent": func(c *worker.LinuxProcessSupervisorConfig) {
+			c.WorkspaceRoots = []string{"/etc/codemcp/worker-helper"}
+		},
+		"workspace at policy file": func(c *worker.LinuxProcessSupervisorConfig) {
+			c.WorkspaceRoots = []string{worker.LinuxHelperPolicyPath}
+		},
+	} {
+		t.Run(name, func(t *testing.T) {
+			candidate := good
+			process := good.Process.Clone()
+			mutate(&process)
+			candidate.Process = &process
+			body, err := json.Marshal(candidate)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if _, err := decodeHelperPolicy(body); !errors.Is(err, errHelperPolicy) {
+				t.Fatalf("unsafe native process policy admitted: %+v: %v", process, err)
+			}
+		})
+	}
+}

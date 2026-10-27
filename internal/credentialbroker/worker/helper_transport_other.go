@@ -22,6 +22,8 @@ type HelperProbeResponse struct {
 
 type LinuxHelperServer struct{}
 
+func (s *LinuxHelperServer) ListenAndServe(context.Context, string) error { return ErrUnsupported }
+
 func NewLinuxHelperListener(string, uint32) (*net.UnixListener, error) { return nil, ErrUnsupported }
 func (s *LinuxHelperServer) ServeListener(context.Context, *net.UnixListener, string) error {
 	return ErrUnsupported

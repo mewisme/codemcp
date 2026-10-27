@@ -8,6 +8,7 @@ import (
 	"encoding/hex"
 	"encoding/json"
 	"fmt"
+	"strings"
 	"time"
 
 	"go.mewis.me/codemcp/internal/credentialbroker"
@@ -113,7 +114,16 @@ func NewSignedWorkerGrant(scope GrantScope, key []byte) (SignedWorkerGrant, erro
 }
 
 func validSignedGrantScope(scope GrantScope) bool {
-	if scope.Operation != OperationProvision && scope.Operation != OperationVerify && scope.Operation != OperationRelease {
+	switch scope.Operation {
+	case OperationLaunch:
+		if len(scope.CommandDigest) != 64 || strings.Trim(scope.CommandDigest, "0123456789abcdef") != "" {
+			return false
+		}
+	case OperationProvision, OperationVerify, OperationRelease:
+		if scope.CommandDigest != "" {
+			return false
+		}
+	default:
 		return false
 	}
 	if scope.BrokerUID == 0 || scope.BrokerUID == ^uint32(0) ||

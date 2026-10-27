@@ -95,6 +95,33 @@ func TestLinuxControllerRootReservationCreatesEmptyPinnedPrivateRoot(t *testing.
 	}
 }
 
+func TestLinuxRootLaunchLeaseRequiresHandoffAndCurrentController(t *testing.T) {
+	a, req, _ := rootAllocatorFixture(t)
+	r, err := a.Reserve(t.Context(), req)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := r.LaunchLease(t.Context()); !errors.Is(err, ErrLease) {
+		t.Fatalf("unpublished reservation yielded a launch lease: %v", err)
+	}
+	if err := r.Handoff(t.Context()); err != nil {
+		t.Fatal(err)
+	}
+	lease, err := r.LaunchLease(t.Context())
+	if err != nil || lease != r.lease {
+		t.Fatalf("launch lost the exact reserved inode and scope: %+v %v", lease, err)
+	}
+	ctx, cancel := context.WithCancel(t.Context())
+	cancel()
+	if _, err := r.LaunchLease(ctx); !errors.Is(err, context.Canceled) {
+		t.Fatalf("cancelled controller obtained a lease: %v", err)
+	}
+	a.controller.verifyIdentity = func(int, uint32, int) error { return ErrIdentity }
+	if _, err := r.LaunchLease(t.Context()); !errors.Is(err, ErrIdentity) {
+		t.Fatalf("changed controller obtained a lease: %v", err)
+	}
+}
+
 func TestLinuxControllerRootHandoffPreventsLocalDiscard(t *testing.T) {
 	a, req, _ := rootAllocatorFixture(t)
 	r, err := a.Reserve(t.Context(), req)

@@ -119,6 +119,7 @@ func TestWorkerOperationClientBindsSeparateProvisionAndVerifyGrants(t *testing.T
 	if err := CallWorkerOperation(context.Background(), endpoint, OperationVerify, req, verify); !errors.Is(err, ErrGrant) {
 		t.Fatalf("transport attempted with wrong broker principal: %v", err)
 	}
+	//lint:ignore SA1012 Verify rejection of a missing operation context.
 	if err := CallWorkerOperation(nil, endpoint, OperationVerify, req, verify); !errors.Is(err, ErrGrant) {
 		t.Fatalf("nil context accepted: %v", err)
 	}

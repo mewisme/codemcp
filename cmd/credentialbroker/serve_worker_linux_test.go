@@ -37,4 +37,13 @@ func TestWorkerServiceFlagsRejectMixedPrivileges(t *testing.T) {
 		!strings.Contains(err.Error(), "requires --serve-worker-operations") {
 		t.Fatalf("worker grant configuration accepted without service operation: %v", err)
 	}
+	if err := run(t.Context(), []string{"--worker-supervisor-id", strings.Repeat("a", 64)}); err == nil ||
+		!strings.Contains(err.Error(), "requires --serve-worker-operations") {
+		t.Fatalf("supervisor configuration accepted without worker service: %v", err)
+	}
+	for _, bad := range []string{"malformed", strings.Repeat("A", 64), strings.Repeat("a", 63), strings.Repeat("z", 64)} {
+		if err := run(t.Context(), append(append([]string{}, args...), "--worker-supervisor-id", bad)); err == nil {
+			t.Fatalf("invalid supervisor digest admitted: %q", bad)
+		}
+	}
 }

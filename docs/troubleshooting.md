@@ -11,54 +11,6 @@ cm transport openai status
 cm logs -f
 ```
 
-## Codex reports `codemcp: failed (0 tools)` for local HTTP
-
-`codex mcp list` only confirms that an MCP URL is configured; it does not
-confirm that the MCP `initialize` handshake succeeded. Codex's standard
-Streamable HTTP client sends `POST /mcp` with JSON-RPC method `initialize`
-before requesting `tools/list`. CodeMCP's managed HTTP listener must route
-these standard requests to the Go MCP SDK while retaining its extended
-`server/discover` protocol for callers using the `Mcp-Method` header.
-
-Verify that Codex is using the intended local server and an up-to-date
-CodeMCP runtime:
-
-```bash
-codex mcp list
-codex mcp get codemcp --json
-cm transport http status
-```
-
-For a loopback HTTP listener with authentication intentionally disabled,
-Codex's URL should be `http://127.0.0.1:37421/mcp` when that is the active
-port; no bearer-token environment variable is required. For authenticated
-HTTP, configure Codex's `--bearer-token-env-var` using a securely provisioned
-loopback credential. Do not use the Cloudflare or OpenAI tunnel credential.
-
-Opening `/mcp` in a browser may return HTTP 405 for `GET`; this alone is not
-an error. A `POST initialize` response of `404` with JSON-RPC `-32601 method
-not found` indicates an older HTTP runtime that did not mount the standard MCP
-handler. Rebuild/restart CodeMCP before retrying in a new Codex session.
-`codex_apps.wsl` and the locally configured `codemcp` are separate tool
-namespaces; a working connected app does not establish loopback MCP health.
-
-If Codex lists CodeMCP tools but `fanout_turn`, `agent_spawn`, or
-`project_context(plan_execution=true)` returns `trusted controller identity
-required`, the local runtime may still use an older **stateless** SDK transport.
-For Codex using MCP 2025-06-18, CodeMCP must provide a server-issued
-`Mcp-Session-Id` and retain that identity across requests. Modern MCP
-2026-07-28+ is sessionless and does not automatically gain controller authority.
-Restart the current CodeMCP runtime and start a new Codex session. Never set controller identity using request `_meta`,
-`clientInfo`, or a manually selected session ID. The HTTP and Cloudflare
-session pools are independent; Cloudflare continues to require its own bearer
-token on every request.
-With `transports.http.security.allow_unauthenticated_loopback=true` and HTTP
-auth disabled, **any process able to reach the local listener** can create an
-MCP session and use controller-scoped orchestration within existing workspace
-and approval limits. This is an explicit local-trust tradeoff, not Codex-only
-pairing. To restrict controller access, enable HTTP bearer authentication and
-configure Codex with the loopback credential; never reuse the Cloudflare token.
-
 ## Broken historical managed service keeps restarting
 
 An old user-service definition may still reference an executable or launcher

@@ -25,6 +25,7 @@ type linuxNativeWorkerResources struct {
 	owner         func(string) (uint32, uint32, error)
 	allocator     *worker.LinuxRootAllocator
 	stagingParent string
+	process       *linuxNativeProcessConfig
 }
 
 // NewLinuxNativeBrokerGate adds resource operations without enabling process admission.

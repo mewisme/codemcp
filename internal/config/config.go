@@ -1303,13 +1303,6 @@ func ensureGenericObject(root map[string]any, key string) map[string]any {
 	return current
 }
 
-func secretMarkerValue(value string) string {
-	if value == "" {
-		return ""
-	}
-	return secretFileMarker
-}
-
 type fileSnapshot struct {
 	exists bool
 	data   []byte

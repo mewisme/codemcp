@@ -21,9 +21,9 @@ import (
 )
 
 func TestCanonicalPersistenceLayoutSeparatesMachineStateFromAuthoredContent(t *testing.T) {
-	previous := configformat.RootPath()
-	t.Cleanup(func() { _ = configformat.SetRootPath(previous) })
 	root := filepath.Join(t.TempDir(), "config")
+	t.Setenv(configformat.EnvConfigDir, root)
+	t.Cleanup(func() { _ = configformat.SetRootPath("") })
 	if err := configformat.SetRootPath(root); err != nil {
 		t.Fatal(err)
 	}
@@ -84,9 +84,9 @@ func TestCanonicalPersistenceLayoutSeparatesMachineStateFromAuthoredContent(t *t
 }
 
 func TestUninitializeRemovesOwnedGlobalPersistenceAndTelemetryIdentity(t *testing.T) {
-	previous := configformat.RootPath()
-	t.Cleanup(func() { _ = configformat.SetRootPath(previous) })
 	root := filepath.Join(t.TempDir(), "config")
+	t.Setenv(configformat.EnvConfigDir, root)
+	t.Cleanup(func() { _ = configformat.SetRootPath("") })
 	if err := configformat.SetRootPath(root); err != nil {
 		t.Fatal(err)
 	}

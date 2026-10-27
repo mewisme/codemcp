@@ -60,7 +60,7 @@ func (h *subscriptionHub) closeAll() {
 	h.mu.Unlock()
 }
 
-func (h HTTPRuntime) serveSubscription(w http.ResponseWriter, r *http.Request, req Request, params map[string]any) {
+func (h *HTTPRuntime) serveSubscription(w http.ResponseWriter, r *http.Request, req Request, params map[string]any) {
 	if h.Subscriptions == nil || h.Server == nil || h.Server.Tools == nil || h.Server.Tools.Registry == nil || h.Server.Features == nil || h.Server.Features.Registry == nil {
 		writeErrorID(w, req.ID, ErrInternal, "subscription runtime unavailable")
 		return
@@ -199,7 +199,7 @@ func (h HTTPRuntime) serveSubscription(w http.ResponseWriter, r *http.Request, r
 	}
 }
 
-func (h HTTPRuntime) authorizedResourceSubscriptions(r *http.Request, notifications map[string]any) ([]ParsedResourceURI, error) {
+func (h *HTTPRuntime) authorizedResourceSubscriptions(r *http.Request, notifications map[string]any) ([]ParsedResourceURI, error) {
 	raw, _ := notifications["resourceSubscriptions"].([]any)
 	if len(raw) == 0 {
 		return nil, nil

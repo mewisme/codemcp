@@ -75,6 +75,7 @@ func TestWindowsWorkerDiagnosticNeverAdvertisesReadiness(t *testing.T) {
 func TestWindowsWorkerDiagnosticMissingProbeAndCancellation(t *testing.T) {
 	t.Setenv("CM_CONFIG_DIR", t.TempDir())
 	var output bytes.Buffer
+	//lint:ignore SA1012 Verify rejection of a missing diagnostic context.
 	if err := emitWindowsWorkerDiagnostic(nil, &output, nil); !errors.Is(err, errWindowsWorkerUnavailable) || !bytes.Contains(output.Bytes(), []byte("inspection_unavailable")) {
 		t.Fatalf("missing probe not rejected: %v %s", err, output.String())
 	}

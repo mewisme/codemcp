@@ -127,32 +127,11 @@ func attestLinuxEffectiveUnit(req OperatorPreviewRequest, probe linuxProvisionPr
 			return unit
 		}
 	}
-	execStart := p["ExecStart"]
-	base := "{ path=" + req.BrokerService.ExecStart + " ; argv[]=" + req.BrokerService.ExecStart + " ; ignore_errors=no ; "
-	serialized := execStart == base+"}" || regexp.MustCompile("^"+regexp.QuoteMeta(base)+
-		`start_time=[^;]* ; stop_time=[^;]* ; pid=[0-9]+ ; code=[a-z0-9]+ ; status=[0-9]+(?:/[A-Za-z0-9_-]+)? ;? }$`).MatchString(execStart)
-	if execStart != req.BrokerService.ExecStart && !serialized {
+	if !systemdExecMatches(p["ExecStart"], req.BrokerService.ExecStart, req.BrokerService.ExecStart) {
 		unit.VerificationBlocker = "systemd_effective_ExecStart_mismatch"
 		return unit
 	}
-	required := strings.Fields(linuxUnitRequirements(req)["ReadWritePaths"])
-	actual := strings.Fields(p["ReadWritePaths"])
-	if len(actual) != len(required) {
-		unit.VerificationBlocker = "systemd_effective_ReadWritePaths_mismatch"
-		return unit
-	}
-	seen := map[string]bool{}
-	for _, path := range required {
-		seen[path] = true
-	}
-	for _, path := range actual {
-		if !seen[path] {
-			unit.VerificationBlocker = "systemd_effective_ReadWritePaths_mismatch"
-			return unit
-		}
-		delete(seen, path)
-	}
-	if len(seen) != 0 {
+	if !systemdWordsMatch(p["ReadWritePaths"], linuxUnitRequirements(req)["ReadWritePaths"]) {
 		unit.VerificationBlocker = "systemd_effective_ReadWritePaths_mismatch"
 		return unit
 	}
@@ -240,4 +219,28 @@ func parseLinuxProcessCredentials(raw []byte) (int, int, []int, bool) {
 		groups = append(groups, n)
 	}
 	return ids[0], ids[1], groups, true
+}
+
+func systemdExecMatches(value, executable, command string) bool {
+	base := "{ path=" + executable + " ; argv[]=" + command + " ; ignore_errors=no ; "
+	return value == command || value == base+"}" || regexp.MustCompile("^"+regexp.QuoteMeta(base)+
+		`start_time=[^;]* ; stop_time=[^;]* ; pid=[0-9]+ ; code=[a-z0-9]+ ; status=[0-9]+(?:/[A-Za-z0-9_-]+)? ;? }$`).MatchString(value)
+}
+
+func systemdWordsMatch(value, expected string) bool {
+	actual, required := strings.Fields(value), strings.Fields(expected)
+	if len(actual) != len(required) {
+		return false
+	}
+	seen := make(map[string]bool, len(required))
+	for _, word := range required {
+		seen[word] = true
+	}
+	for _, word := range actual {
+		if !seen[word] {
+			return false
+		}
+		delete(seen, word)
+	}
+	return len(seen) == 0
 }

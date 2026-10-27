@@ -164,7 +164,8 @@ readmission. Never edit plan progress with generic filesystem tools.
 On `plan_execution_conflict` or `plan_execution_recovery_required`, inspect
 `project_context(plan_execution=false)` and `preview_plan_queue`. Never take a
 live owner's lease. Only a trusted local operator may approve
-`recover_plan_execution_lease`, after confirming the old runtime stopped; then
+`recover_plan_execution_lease`, after confirming the old session or managed
+attempt has ended and its work has drained, or its runtime has stopped. Then
 request fresh context and verify queue admission before resuming.
 
 When a server-issued MCP session closes, its plan execution authority is retired
@@ -173,6 +174,13 @@ does not complete a phase or authorize a new owner. A trusted local operator can
 then approve recovery in the same server runtime. An HTTP request or SSE stream
 ending alone does not close a resumable MCP session; explicit session termination
 or transport session expiry must occur first.
+
+Managed-agent cancellation and retry cleanup also retire the exact old attempt's
+plan execution sessions after its resources and outstanding plan mutations drain.
+HTTP transport shutdown cancels admitted requests and closes its SDK sessions;
+execution authority retires after those calls drain. Neither path marks plan work
+as completed or removes the durable lease marker; local approval and fresh queue
+admission remain required before a replacement session can resume execution.
 
 Managed child agents use trusted session-bound `agent_claim` authorization,
 `agent_checkpoint` for bounded recovery progress, and `agent_complete` for

@@ -10,10 +10,13 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"slices"
 	"strconv"
 	"strings"
 	"syscall"
 	"time"
+
+	"go.mewis.me/codemcp/internal/credentialbroker/worker"
 )
 
 const (
@@ -27,18 +30,33 @@ func helperServiceCommand(p LinuxWorkerHelperPolicy) string {
 }
 
 func helperRequirements(p LinuxWorkerHelperPolicy) map[string]string {
-	return map[string]string{
+	required := map[string]string{
 		"Type": "exec", "User": "root", "Group": "root", "ExecStart": helperServiceCommand(p),
 		"NoNewPrivileges": "yes", "PrivateTmp": "yes", "PrivateDevices": "yes",
 		"ProtectSystem": "strict", "ProtectHome": "yes", "ProtectKernelTunables": "yes",
 		"ProtectKernelModules": "yes", "ProtectControlGroups": "yes",
 		"RestrictSUIDSGID": "yes", "LockPersonality": "yes",
-		"CapabilityBoundingSet": "CAP_SETUID CAP_SETGID CAP_CHOWN CAP_FOWNER",
+		"CapabilityBoundingSet": worker.LinuxHelperCapabilitySet,
 		"AmbientCapabilities":   "", "UMask": "0077",
-		"ReadWritePaths":          filepath.Dir(p.SocketPath) + " " + p.ReplayDirectory,
+		"ReadWritePaths":          filepath.Dir(p.SocketPath) + " " + p.ReplayDirectory + " " + p.StagingParent,
 		"RestrictAddressFamilies": "AF_UNIX", "SystemCallArchitectures": "native",
 		"RestrictRealtime": "yes", "MemoryDenyWriteExecute": "yes", "ProtectProc": "invisible",
 	}
+	if cfg := p.Process; cfg != nil {
+		bindings, bindErr := systemdPathList(cfg.WorkspaceRoots)
+		writable := []string{filepath.Dir(p.SocketPath), p.ReplayDirectory, p.StagingParent, cfg.StateDirectory, cfg.CgroupRoot}
+		writable = append(writable, cfg.WorkspaceRoots...)
+		writePaths, writeErr := systemdPathList(writable)
+		if bindErr != nil || writeErr != nil {
+			return nil
+		}
+		required["ProtectHome"] = "tmpfs"
+		required["ProtectControlGroups"] = "no"
+		required["ReadOnlyPaths"] = "/sys/fs/cgroup"
+		required["ReadWritePaths"] = writePaths
+		required["BindPaths"] = bindings
+	}
+	return required
 }
 
 func validateWorkerHelperPolicy(p LinuxWorkerHelperPolicy, req OperatorPreviewRequest) error {
@@ -48,6 +66,20 @@ func validateWorkerHelperPolicy(p LinuxWorkerHelperPolicy, req OperatorPreviewRe
 		filepath.Dir(p.SocketPath) != "/run/codemcp/worker-helper" ||
 		p.ReplayDirectory != "/var/lib/codemcp/worker-helper-replay" {
 		return ErrUnsafePath
+	}
+	for _, path := range []string{p.StagingParent, p.LeaseDirectory} {
+		if !safeSystemdPath(path) || !strings.HasPrefix(path, "/var/lib/codemcp/") {
+			return ErrUnsafePath
+		}
+	}
+	resources := []string{req.Runtime.Broker, req.Runtime.Controller, req.Runtime.Worker, req.Storage.StorageRoot,
+		filepath.Dir(p.SocketPath), p.ReplayDirectory, p.StagingParent, p.LeaseDirectory}
+	for i, path := range resources {
+		for _, other := range resources[i+1:] {
+			if pathsOverlap(path, other) {
+				return ErrUnsafePath
+			}
+		}
 	}
 	for _, ch := range p.SHA256 {
 		if ch < '0' || ch > '9' {
@@ -63,18 +95,41 @@ func validateWorkerHelperPolicy(p LinuxWorkerHelperPolicy, req OperatorPreviewRe
 	}
 	protected := []string{req.Runtime.Broker, req.Runtime.Controller, req.Runtime.Worker, req.Storage.StorageRoot,
 		req.Storage.KeyPath, req.Storage.DatabasePath, linuxBrokerServiceUnit, linuxBrokerPolicyPath,
-		linuxWorkerHelperUnit, linuxWorkerHelperProvenance, p.SocketPath, filepath.Dir(p.SocketPath), p.ReplayDirectory}
+		linuxWorkerHelperUnit, linuxWorkerHelperProvenance, linuxWorkerHelperPolicyFile, filepath.Dir(linuxWorkerHelperPolicyFile),
+		p.SocketPath, filepath.Dir(p.SocketPath), p.ReplayDirectory,
+		p.StagingParent, p.LeaseDirectory}
 	if req.SocketAccess != nil {
 		protected = append(protected, req.SocketAccess.Path, filepath.Dir(req.SocketAccess.Path))
 	}
 	protected = append(protected, req.OperatorConfigRoots...)
+	if cfg := p.Process; cfg != nil {
+		if cfg.Validate() != nil || !safeSystemdPath(cfg.StateDirectory) || !safeSystemdPath(cfg.CgroupRoot) ||
+			!strings.HasPrefix(cfg.StateDirectory, "/var/lib/codemcp/") {
+			return ErrUnsafePath
+		}
+		for _, path := range protected {
+			if pathsOverlap(cfg.StateDirectory, path) || pathsOverlap(cfg.CgroupRoot, path) {
+				return ErrUnsafePath
+			}
+			for _, root := range cfg.WorkspaceRoots {
+				if !safeSystemdLiteralPath(root) || pathsOverlap(root, path) {
+					return ErrUnsafePath
+				}
+			}
+		}
+		writable := []string{filepath.Dir(p.SocketPath), p.ReplayDirectory, p.StagingParent, cfg.StateDirectory, cfg.CgroupRoot}
+		if _, err := systemdPathList(append(writable, cfg.WorkspaceRoots...)); err != nil {
+			return ErrUnsafePath
+		}
+		protected = append(protected, cfg.StateDirectory, cfg.CgroupRoot)
+	}
 	for _, path := range protected {
 		if pathsOverlap(p.ExecStart, path) {
 			return ErrUnsafePath
 		}
 	}
 	for _, root := range req.OperatorConfigRoots {
-		if pathsOverlap(root, p.SocketPath) || pathsOverlap(root, p.ReplayDirectory) || pathsOverlap(root, linuxWorkerHelperUnit) || pathsOverlap(root, linuxWorkerHelperProvenance) {
+		if pathsOverlap(root, p.SocketPath) || pathsOverlap(root, p.ReplayDirectory) || pathsOverlap(root, linuxWorkerHelperUnit) || pathsOverlap(root, linuxWorkerHelperProvenance) || pathsOverlap(root, p.StagingParent) || pathsOverlap(root, p.LeaseDirectory) {
 			return ErrUnsafePath
 		}
 	}
@@ -103,7 +158,7 @@ func inspectHelperDirectory(path string, gid int, mode os.FileMode, probe linuxP
 		return false, err
 	}
 	stat, ok := info.Sys().(*syscall.Stat_t)
-	if !ok || stat.Uid != 0 || int(stat.Gid) != gid || info.Mode().Perm() != mode ||
+	if !ok || !info.IsDir() || stat.Uid != 0 || int(stat.Gid) != gid || info.Mode().Perm() != mode ||
 		info.Mode()&(os.ModeSetuid|os.ModeSetgid|os.ModeSticky) != 0 {
 		return false, ErrUnsafePath
 	}
@@ -120,6 +175,7 @@ func inspectLinuxWorkerHelper(p LinuxWorkerHelperPolicy, req OperatorPreviewRequ
 			VerificationBlocker: "helper_unit_not_present"},
 		ExpectedConfigSHA256: p.ConfigSHA256,
 		SocketDirectory:      filepath.Dir(p.SocketPath), SocketPath: p.SocketPath, ReplayDirectory: p.ReplayDirectory,
+		StagingParent: p.StagingParent, LeaseDirectory: p.LeaseDirectory,
 		VerificationBlocker: "helper_unit_not_present",
 	}
 	var err error
@@ -130,6 +186,26 @@ func inspectLinuxWorkerHelper(p LinuxWorkerHelperPolicy, req OperatorPreviewRequ
 	r.ReplayDirectoryVerified, err = inspectHelperDirectory(r.ReplayDirectory, 0, 0700, probe)
 	if err != nil {
 		return r, err
+	}
+	r.StagingParentVerified, err = inspectWorkerStagingDirectory(p.StagingParent, req, probe)
+	if err != nil {
+		return r, err
+	}
+	r.LeaseDirectoryVerified, err = inspectLinuxDirectory(OperatorDirectory{Path: p.LeaseDirectory, Owner: req.Principals.Broker, Mode: "0700"}, probe.lstat)
+	if err != nil {
+		return r, err
+	}
+	if cfg := p.Process; cfg != nil {
+		r.Process = &LinuxWorkerProcessReview{Config: cfg.Clone()}
+		r.Process.StateDirectoryVerified, err = inspectHelperDirectory(cfg.StateDirectory, 0, 0700, probe)
+		if err != nil {
+			return r, err
+		}
+		if err := linuxOwnedPathDirectory(cfg.CgroupRoot, probe.lstat); err == nil {
+			r.Process.CgroupMetadataVerified = true
+		} else if !errors.Is(err, os.ErrNotExist) {
+			return r, err
+		}
 	}
 	socketInfo, socketErr := probe.lstat(p.SocketPath)
 	if socketErr != nil && !errors.Is(socketErr, os.ErrNotExist) {
@@ -220,10 +296,14 @@ func inspectLinuxWorkerHelper(p LinuxWorkerHelperPolicy, req OperatorPreviewRequ
 	if hex.EncodeToString(configDigest[:]) != p.ConfigSHA256 {
 		return r, ErrUnsafePath
 	}
+	policy, err := worker.DecodeLinuxHelperPolicy(configData)
+	if err != nil || !helperPolicyMatchesProposal(policy, p, req) {
+		return r, ErrUnsafePath
+	}
 	r.ConfigVerified = true
 	r.VerificationBlocker = "helper_effective_systemd_unverified"
 	r.Unit.VerificationBlocker = r.VerificationBlocker
-	if !r.SocketDirectoryVerified || !r.ReplayDirectoryVerified || !r.SocketVerified {
+	if !r.SocketDirectoryVerified || !r.ReplayDirectoryVerified || !r.SocketVerified || !r.StagingParentVerified || !r.LeaseDirectoryVerified {
 		r.VerificationBlocker = "helper_protected_directories_unverified"
 		return r, nil
 	}
@@ -242,9 +322,8 @@ func inspectLinuxWorkerHelper(p LinuxWorkerHelperPolicy, req OperatorPreviewRequ
 	expected := map[string]string{"Id": "codemcp-worker-helper.service", "LoadState": "loaded", "ActiveState": "active",
 		"SubState": "running", "UnitFileState": "enabled", "FragmentPath": linuxWorkerHelperUnit,
 		"DropInPaths": "", "User": "root", "Group": "root", "SupplementaryGroups": "", "DynamicUser": "no",
-		"NoNewPrivileges": "yes", "PrivateTmp": "yes",
-		"CapabilityBoundingSet": "CAP_SETUID CAP_SETGID CAP_CHOWN CAP_FOWNER", "AmbientCapabilities": "",
-		"ReadWritePaths": helperRequirements(p)["ReadWritePaths"],
+		"NoNewPrivileges":     "yes",
+		"AmbientCapabilities": "",
 	}
 	for k, v := range expected {
 		if props[k] != v {
@@ -252,9 +331,33 @@ func inspectLinuxWorkerHelper(p LinuxWorkerHelperPolicy, req OperatorPreviewRequ
 			return r, nil
 		}
 	}
-	if props["ExecStart"] != helperServiceCommand(p) {
+	if !systemdExecMatches(props["ExecStart"], p.ExecStart, helperServiceCommand(p)) {
 		r.VerificationBlocker = "helper_systemd_exec_mismatch"
 		return r, nil
+	}
+	if p.Process == nil && (props["ReadOnlyPaths"] != "" || props["BindPaths"] != "") {
+		r.VerificationBlocker = "helper_systemd_ReadOnlyPaths_mismatch"
+		return r, nil
+	}
+	for key, want := range helperRequirements(p) {
+		actual := props[key]
+		matches := actual == want
+		switch key {
+		case "ExecStart":
+			continue
+		case "ReadWritePaths", "ReadOnlyPaths":
+			matches = systemdPathListMatches(actual, want)
+		case "BindPaths":
+			matches = systemdBindPathsMatch(actual, want)
+		case "RestrictAddressFamilies", "SystemCallArchitectures":
+			matches = systemdWordsMatch(actual, want)
+		case "CapabilityBoundingSet":
+			matches = systemdWordsMatch(strings.ToUpper(actual), want)
+		}
+		if !matches {
+			r.VerificationBlocker = "helper_systemd_" + key + "_mismatch"
+			return r, nil
+		}
 	}
 	pid, err := strconv.Atoi(props["MainPID"])
 	if err != nil || pid <= 1 {
@@ -270,6 +373,15 @@ func inspectLinuxWorkerHelper(p LinuxWorkerHelperPolicy, req OperatorPreviewRequ
 		r.VerificationBlocker = "helper_process_capabilities_unverified"
 		return r, nil
 	}
+	if r.Process != nil {
+		r.Process.EffectiveUnitVerified = true
+		r.VerificationBlocker = "helper_process_kernel_authority_unverified"
+		if !r.Process.StateDirectoryVerified || !r.Process.CgroupMetadataVerified {
+			r.VerificationBlocker = "helper_process_directories_unverified"
+		}
+		r.Unit.VerificationBlocker = r.VerificationBlocker
+		return r, nil
+	}
 	r.EffectiveVerified = true
 	r.Unit.EffectiveVerified = true
 	r.VerificationBlocker = ""
@@ -277,8 +389,34 @@ func inspectLinuxWorkerHelper(p LinuxWorkerHelperPolicy, req OperatorPreviewRequ
 	return r, nil
 }
 
+func helperPolicyMatchesProposal(policy worker.LinuxHelperPolicy, p LinuxWorkerHelperPolicy, req OperatorPreviewRequest) bool {
+	cfg := policy.Config
+	processMatches := policy.Process == nil && p.Process == nil ||
+		policy.Process != nil && p.Process != nil && policy.Process.Equal(*p.Process)
+	return uint64(cfg.BrokerUID) == uint64(req.Principals.Broker.UID) && uint64(cfg.BrokerGID) == uint64(req.Principals.Broker.GID) &&
+		uint64(cfg.ControllerUID) == uint64(req.Principals.Controller.UID) && uint64(cfg.ControllerGID) == uint64(req.Principals.Controller.GID) &&
+		cfg.StagingParent == p.StagingParent && cfg.LeaseDir == p.LeaseDirectory &&
+		policy.Socket == p.SocketPath && policy.NonceDir == p.ReplayDirectory && slices.Equal(cfg.OperatorConfigRoots, req.OperatorConfigRoots) && processMatches
+}
+
+func inspectWorkerStagingDirectory(path string, req OperatorPreviewRequest, probe linuxProvisionProbe) (bool, error) {
+	info, err := probe.lstat(path)
+	if errors.Is(err, os.ErrNotExist) {
+		return false, nil
+	}
+	if err != nil || linuxOwnedPathDirectory(filepath.Dir(path), probe.lstat) != nil {
+		return false, ErrUnsafePath
+	}
+	stat, ok := info.Sys().(*syscall.Stat_t)
+	if !ok || !info.IsDir() || stat.Uid != uint32(req.Principals.Controller.UID) || stat.Gid != uint32(req.Principals.Broker.GID) ||
+		info.Mode().Perm() != 0711 || info.Mode()&(os.ModeSetuid|os.ModeSetgid|os.ModeSticky) != 0 {
+		return false, ErrUnsafePath
+	}
+	return true, nil
+}
+
 func validateHelperUnitContents(raw []byte, expected map[string]string) error {
-	if len(raw) == 0 || len(raw) > linuxUnitMaximumBytes || strings.ContainsAny(string(raw), "\x00\r\\") {
+	if len(raw) == 0 || len(raw) > linuxUnitMaximumBytes || strings.ContainsAny(string(raw), "\x00\r") {
 		return ErrUnsafePath
 	}
 	section := ""
@@ -297,6 +435,9 @@ func validateHelperUnitContents(raw []byte, expected map[string]string) error {
 		}
 		k, v, ok := strings.Cut(line, "=")
 		if !ok || seen[section+"."+k] {
+			return ErrUnsafePath
+		}
+		if strings.ContainsRune(line, '\\') && (section != "Service" || k != "ReadWritePaths" && k != "ReadOnlyPaths" && k != "BindPaths") {
 			return ErrUnsafePath
 		}
 		seen[section+"."+k] = true
@@ -342,7 +483,14 @@ func inspectLinuxHelperOverrides(probe linuxProvisionProbe) error {
 	return nil
 }
 
-var helperShowKeys = []string{"Id", "LoadState", "ActiveState", "SubState", "UnitFileState", "FragmentPath", "DropInPaths", "User", "Group", "SupplementaryGroups", "DynamicUser", "ExecStart", "NoNewPrivileges", "PrivateTmp", "CapabilityBoundingSet", "AmbientCapabilities", "ReadWritePaths", "MainPID"}
+var helperShowKeys = []string{
+	"Id", "LoadState", "ActiveState", "SubState", "UnitFileState", "FragmentPath", "DropInPaths",
+	"Type", "User", "Group", "SupplementaryGroups", "DynamicUser", "ExecStart", "MainPID",
+	"NoNewPrivileges", "PrivateTmp", "PrivateDevices", "ProtectSystem", "ProtectHome", "ProtectKernelTunables",
+	"ProtectKernelModules", "ProtectControlGroups", "RestrictSUIDSGID", "LockPersonality", "CapabilityBoundingSet",
+	"AmbientCapabilities", "UMask", "ReadWritePaths", "ReadOnlyPaths", "BindPaths", "RestrictAddressFamilies", "SystemCallArchitectures",
+	"RestrictRealtime", "MemoryDenyWriteExecute", "ProtectProc",
+}
 
 func linuxWorkerHelperSystemdShow() ([]byte, error) {
 	ctx, cancel := context.WithTimeout(context.Background(), 2*time.Second)
@@ -418,7 +566,7 @@ func rootHelperCredentials(raw []byte) bool {
 		values["CapInh"] != "0000000000000000" || values["NoNewPrivs"] != "1" {
 		return false
 	}
-	mask := uint64(1<<0 | 1<<3 | 1<<6 | 1<<7)
+	mask := worker.LinuxHelperCapabilityMask
 	for _, key := range []string{"CapEff", "CapPrm", "CapBnd"} {
 		caps, err := strconv.ParseUint(values[key], 16, 64)
 		if err != nil || caps != mask {

@@ -163,9 +163,9 @@ func TestParseLogsSinceAcceptsAbsoluteTimestamp(t *testing.T) {
 
 func setupLogsRoot(t *testing.T) string {
 	t.Helper()
-	previous := configformat.RootPath()
-	t.Cleanup(func() { _ = configformat.SetRootPath(previous) })
 	root := t.TempDir()
+	t.Setenv(configformat.EnvConfigDir, root)
+	t.Cleanup(func() { _ = configformat.SetRootPath("") })
 	if err := configformat.SetRootPath(root); err != nil {
 		t.Fatal(err)
 	}

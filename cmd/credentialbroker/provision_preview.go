@@ -61,10 +61,18 @@ func emitProvisioningPreview(ctx context.Context, out io.Writer, req provision.O
 		if osReview.WorkerHelper == nil ||
 			osReview.WorkerHelper.SocketPath != req.WorkerHelper.SocketPath ||
 			osReview.WorkerHelper.ReplayDirectory != req.WorkerHelper.ReplayDirectory ||
+			osReview.WorkerHelper.StagingParent != req.WorkerHelper.StagingParent ||
+			osReview.WorkerHelper.LeaseDirectory != req.WorkerHelper.LeaseDirectory ||
 			osReview.WorkerHelper.Unit.ExpectedBinarySHA256 != req.WorkerHelper.SHA256 ||
 			osReview.WorkerHelper.ExpectedConfigSHA256 != req.WorkerHelper.ConfigSHA256 ||
 			osReview.WorkerHelper.Unit.RequiredDirectives["ExecStart"] !=
 				req.WorkerHelper.ExecStart+" --policy=/etc/codemcp/worker-helper/service.json --serve" {
+			return errProvisioningPreviewUntrusted
+		}
+		process := osReview.WorkerHelper.Process
+		expected := req.WorkerHelper.Process
+		if expected == nil && process != nil || expected != nil && (process == nil || !process.Config.Equal(*expected) ||
+			process.KernelAuthorityVerified || process.MountNamespaceVerified || osReview.WorkerHelper.EffectiveVerified) {
 			return errProvisioningPreviewUntrusted
 		}
 	} else if osReview.WorkerHelper != nil {

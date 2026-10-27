@@ -49,14 +49,14 @@ func (h *HTTPRuntime) CloseSubscriptions() {
 
 func (h *HTTPRuntime) Handler() http.Handler { return h }
 
-func (h HTTPRuntime) emitActivity(method string, params map[string]any, status, message string, duration time.Duration) {
+func (h *HTTPRuntime) emitActivity(method string, params map[string]any, status, message string, duration time.Duration) {
 	if method == "tools/call" && h.Server != nil && h.Server.Tools != nil && h.Server.Tools.HasCallObserver() {
 		return
 	}
 	h.EmitActivity(requestActivity(method, params, status, message, duration))
 }
 
-func (h HTTPRuntime) ServeHTTP(w http.ResponseWriter, r *http.Request) {
+func (h *HTTPRuntime) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	if r.Method != http.MethodPost {
 		w.WriteHeader(http.StatusMethodNotAllowed)
 		return

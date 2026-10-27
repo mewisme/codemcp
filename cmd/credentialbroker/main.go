@@ -8,10 +8,12 @@ import (
 	"os"
 	"os/signal"
 	"runtime"
+	"strings"
 	"syscall"
 
 	"go.mewis.me/codemcp/internal/credentialbroker"
 	"go.mewis.me/codemcp/internal/credentialbroker/provision"
+	"go.mewis.me/codemcp/internal/credentialbroker/worker"
 )
 
 func main() {
@@ -54,9 +56,10 @@ func run(ctx context.Context, args []string) error {
 	scopeName := flags.String("scope-name", "", "trusted scoped-inspection name")
 	workerGrantKey := flags.String("worker-grant-key-file", "", "preprovisioned broker-owned 32-byte worker grant key")
 	workerGrantNonceDir := flags.String("worker-grant-nonce-dir", "", "preprovisioned broker-owned durable worker grant replay directory")
-	workerLeaseDir := flags.String("worker-lease-dir", "", "preprovisioned broker-owned worker resource lease directory")
-	workerStagingParent := flags.String("worker-staging-parent", "", "preprovisioned broker-owned parent directory for private worker roots")
+	workerLeaseDir := flags.String("worker-lease-dir", "", "broker-owned resource lease directory for worker service or helper provisioning review")
+	workerStagingParent := flags.String("worker-staging-parent", "", "controller-owned staging parent for worker service or helper provisioning review")
 	workerHelperPath := flags.String("worker-helper-path", "", "operator-pinned privileged worker helper executable")
+	workerSupervisorID := flags.String("worker-supervisor-id", "", "operator-provisioned native process supervisor configuration digest; requires worker service")
 	provisionOperation := flags.String("provision-operation", "", "proposed install, repair or uninstall intention for read-only inspection")
 	provisionPlatform := flags.String("provision-platform", "", "target Linux or WSL platform for provisioning preview")
 	inspectionAcknowledged := flags.Bool("inspection-acknowledged", false, "acknowledge read-only inspection; not operator authorization")
@@ -70,6 +73,15 @@ func run(ctx context.Context, args []string) error {
 	helperConfigSHA256 := flags.String("helper-config-sha256", "", "operator-pinned root helper private runtime policy SHA-256")
 	helperSocket := flags.String("helper-socket", "", "expected read-only root helper Unix socket endpoint")
 	helperReplayDir := flags.String("helper-replay-dir", "", "expected independent root-owned helper replay directory")
+	helperProcessState := flags.String("helper-process-state-dir", "", "operator-proposed root-owned process journal directory for helper review")
+	helperProcessCgroup := flags.String("helper-process-cgroup-root", "", "operator-proposed dedicated cgroup v2 subtree for helper review")
+	helperProcessLimit := flags.Uint64("helper-process-max-processes", 0, "operator-proposed maximum native worker process count")
+	helperProcessMemory := flags.Uint64("helper-process-max-memory-bytes", 0, "operator-proposed native worker memory limit in bytes")
+	var helperProcessWorkspaces []string
+	flags.Func("helper-process-workspace-root", "exact operator-approved native worker workspace root; repeatable", func(value string) error {
+		helperProcessWorkspaces = append(helperProcessWorkspaces, value)
+		return nil
+	})
 	brokerGID := flags.Int("broker-gid", -1, "broker primary GID for provisioning preview or worker service")
 	controllerGID := flags.Int("controller-gid", -1, "controller primary GID for provisioning review, worker service or invocation")
 	workerGID := flags.Int("worker-gid", -1, "worker primary GID for provisioning review or worker invocation")
@@ -101,6 +113,15 @@ func run(ctx context.Context, args []string) error {
 	if flags.NArg() != 0 {
 		return errors.New("unexpected positional arguments")
 	}
+	helperProcessSpecified := false
+	flags.Visit(func(f *flag.Flag) {
+		if strings.HasPrefix(f.Name, "helper-process-") {
+			helperProcessSpecified = true
+		}
+	})
+	if helperProcessSpecified && !*previewProvisioning {
+		return errors.New("helper process review flags require --preview-provisioning")
+	}
 	if *diagnoseWorker {
 		if runtime.GOOS != "windows" {
 			return credentialbroker.ErrUnsupported
@@ -112,7 +133,7 @@ func run(ctx context.Context, args []string) error {
 			}
 		})
 		if conflicting || !*inspectionAcknowledged {
-			return errors.New("Windows worker diagnostics require only --diagnose-worker-operations and --inspection-acknowledged")
+			return errors.New("worker diagnostics on Windows require only --diagnose-worker-operations and --inspection-acknowledged")
 		}
 		return emitWindowsWorkerDiagnostic(ctx, os.Stdout, inspectWindowsWorkerProvisioning)
 	}
@@ -145,10 +166,11 @@ func run(ctx context.Context, args []string) error {
 			GrantKeyPath: *workerGrantKey, GrantNonceDir: *workerGrantNonceDir,
 			LeaseDir: *workerLeaseDir, StagingParent: *workerStagingParent,
 			HelperPath: *workerHelperPath, OperatorConfigRoots: operatorConfigRoots,
+			SupervisorID: *workerSupervisorID,
 		})
 	}
-	if *workerGrantKey != "" || *workerGrantNonceDir != "" || *workerLeaseDir != "" ||
-		*workerStagingParent != "" || *workerHelperPath != "" {
+	if *workerGrantKey != "" || *workerGrantNonceDir != "" || *workerHelperPath != "" || *workerSupervisorID != "" ||
+		(!*previewProvisioning && (*workerLeaseDir != "" || *workerStagingParent != "")) {
 		return errors.New("worker service configuration requires --serve-worker-operations")
 	}
 	if *callWorker {
@@ -251,13 +273,22 @@ func run(ctx context.Context, args []string) error {
 	}
 	if *previewProvisioning {
 		var helperReview *provision.LinuxWorkerHelperPolicy
-		if *helperExecutable != "" || *helperSHA256 != "" || *helperConfigSHA256 != "" || *helperSocket != "" || *helperReplayDir != "" {
-			if *helperExecutable == "" || *helperSHA256 == "" || *helperConfigSHA256 == "" || *helperSocket == "" || *helperReplayDir == "" {
-				return errors.New("root helper provisioning preview requires executable, executable digest, private policy digest, socket and replay directory together")
+		if *helperExecutable != "" || *helperSHA256 != "" || *helperConfigSHA256 != "" || *helperSocket != "" || *helperReplayDir != "" || *workerStagingParent != "" || *workerLeaseDir != "" || helperProcessSpecified {
+			if *helperExecutable == "" || *helperSHA256 == "" || *helperConfigSHA256 == "" || *helperSocket == "" || *helperReplayDir == "" || *workerStagingParent == "" || *workerLeaseDir == "" {
+				return errors.New("root helper provisioning preview requires executable, executable digest, private policy digest, socket, replay directory, worker staging parent and lease directory together")
 			}
 			helperReview = &provision.LinuxWorkerHelperPolicy{
 				ExecStart: *helperExecutable, SHA256: *helperSHA256, ConfigSHA256: *helperConfigSHA256,
 				SocketPath: *helperSocket, ReplayDirectory: *helperReplayDir,
+				StagingParent: *workerStagingParent, LeaseDirectory: *workerLeaseDir,
+			}
+			if helperProcessSpecified {
+				process := worker.LinuxProcessSupervisorConfig{StateDirectory: *helperProcessState, CgroupRoot: *helperProcessCgroup,
+					MaxProcesses: *helperProcessLimit, MaxMemoryBytes: *helperProcessMemory, WorkspaceRoots: helperProcessWorkspaces}
+				if process.Validate() != nil {
+					return errors.New("helper process review requires canonical state/cgroup paths, bounded positive process and memory limits, and workspace roots together")
+				}
+				helperReview.Process = &process
 			}
 		}
 		var socketReview *provision.OperatorSocketAccess
@@ -302,7 +333,7 @@ func run(ctx context.Context, args []string) error {
 		}
 		if runtime.GOOS == "windows" {
 			if !*inspectionAcknowledged {
-				return errors.New("Windows provisioning inspection requires --inspection-acknowledged")
+				return errors.New("provisioning inspection on Windows requires --inspection-acknowledged")
 			}
 			if *provisionPlatform != "" || *brokerAccount != "" || *controllerAccount != "" || *workerAccount != "" ||
 				*brokerServiceExecutable != "" || *brokerServiceSHA256 != "" || *helperExecutable != "" ||
@@ -311,7 +342,7 @@ func run(ctx context.Context, args []string) error {
 				*runtimeController != "" || *runtimeWorker != "" || *provisionSocketPath != "" ||
 				*provisionSocketGroup != "" || *provisionSocketGID != -1 || *storageRoot != "" || *keyFile != "" ||
 				*databaseFile != "" || *workerUID != -1 || *brokerUID != -1 || *controllerUID != -1 || len(operatorConfigRoots) != 0 {
-				return errors.New("Linux provisioning review flags cannot be combined with Windows provisioning inspection")
+				return errors.New("provisioning review flags for Linux cannot be combined with Windows provisioning inspection")
 			}
 			return emitWindowsProvisioningInspection(ctx, os.Stdout, *provisionOperation)
 		}

@@ -9,6 +9,7 @@ import (
 	"testing"
 
 	"go.mewis.me/codemcp/internal/credentialbroker/provision"
+	"go.mewis.me/codemcp/internal/credentialbroker/worker"
 )
 
 func TestProvisioningPreviewRequiresReadOnlyOperatorReview(t *testing.T) {
@@ -124,11 +125,23 @@ func TestProvisioningPreviewFlagsAreIsolated(t *testing.T) {
 		{"--helper-config-sha256", strings.Repeat("b", 64)},
 		{"--helper-socket", "/run/codemcp/worker-helper/verify.sock"},
 		{"--helper-replay-dir", "/var/lib/codemcp/worker-helper-replay"},
+		{"--helper-process-state-dir", "/var/lib/codemcp/worker-process-records"},
+		{"--helper-process-cgroup-root", "/sys/fs/cgroup/codemcp-worker"},
+		{"--helper-process-max-processes", "32"},
+		{"--helper-process-max-memory-bytes", "268435456"},
+		{"--helper-process-workspace-root", "/srv/codemcp/workspace"},
+		{"--serve-worker-operations", "--helper-process-max-processes", "0"},
+		{"--worker-staging-parent", "/var/lib/codemcp/worker-staging"},
+		{"--worker-lease-dir", "/var/lib/codemcp/worker-leases"},
 		{"--preview-provisioning", "--helper-executable", "/usr/local/bin/codemcp-worker-helper"},
 		{"--preview-provisioning", "--helper-sha256", strings.Repeat("a", 64)},
 		{"--preview-provisioning", "--helper-config-sha256", strings.Repeat("b", 64)},
 		{"--preview-provisioning", "--helper-socket", "/run/codemcp/worker-helper/verify.sock"},
 		{"--preview-provisioning", "--helper-replay-dir", "/var/lib/codemcp/worker-helper-replay"},
+		{"--preview-provisioning", "--helper-process-state-dir", "/var/lib/codemcp/worker-process-records"},
+		{"--preview-provisioning", "--helper-process-workspace-root", "/srv/codemcp/workspace"},
+		{"--preview-provisioning", "--worker-staging-parent", "/var/lib/codemcp/worker-staging"},
+		{"--preview-provisioning", "--worker-lease-dir", "/var/lib/codemcp/worker-leases"},
 	} {
 		if err := run(context.Background(), args); err == nil {
 			t.Fatalf("mixed or unrequested provisioning preview flags accepted: %v", args)
@@ -158,5 +171,52 @@ func TestProvisioningPreviewFailsClosedBeforeOutput(t *testing.T) {
 		return provision.LinuxProvisioningPlan{}, nil
 	}); !errors.Is(err, provision.ErrUnsafePath) || output.Len() != 0 {
 		t.Fatalf("failed preview emitted a manifest: err=%v output=%q", err, output.String())
+	}
+}
+
+func TestProvisioningPreviewProcessScopeCannotClaimKernelAcceptance(t *testing.T) {
+	t.Setenv("CM_CONFIG_DIR", t.TempDir())
+	process := worker.LinuxProcessSupervisorConfig{StateDirectory: "/var/lib/codemcp/process-records",
+		CgroupRoot: "/sys/fs/cgroup/codemcp-worker", MaxProcesses: 32, MaxMemoryBytes: 256 << 20, WorkspaceRoots: []string{"/srv/project"}}
+	helper := &provision.LinuxWorkerHelperPolicy{ExecStart: "/usr/local/bin/workerhelper", SHA256: strings.Repeat("a", 64),
+		ConfigSHA256: strings.Repeat("b", 64), SocketPath: "/run/codemcp/worker-helper/helper.sock",
+		ReplayDirectory: "/var/lib/codemcp/worker-helper-replay", StagingParent: "/var/lib/codemcp/staging", LeaseDirectory: "/var/lib/codemcp/leases", Process: &process}
+	req := provision.OperatorPreviewRequest{Operation: provision.Install, Platform: provision.PlatformLinux, WorkerHelper: helper}
+	for _, mode := range []string{"valid", "missing", "drift", "kernel", "mount", "effective"} {
+		t.Run(mode, func(t *testing.T) {
+			review := &provision.LinuxWorkerHelperReview{SocketPath: helper.SocketPath, ReplayDirectory: helper.ReplayDirectory,
+				StagingParent: helper.StagingParent, LeaseDirectory: helper.LeaseDirectory, ExpectedConfigSHA256: helper.ConfigSHA256,
+				Unit: provision.LinuxServiceUnit{ExpectedBinarySHA256: helper.SHA256,
+					RequiredDirectives: map[string]string{"ExecStart": helper.ExecStart + " --policy=/etc/codemcp/worker-helper/service.json --serve"}},
+				Process: &provision.LinuxWorkerProcessReview{Config: process}}
+			switch mode {
+			case "missing":
+				review.Process = nil
+			case "drift":
+				review.Process.Config.MaxProcesses++
+			case "kernel":
+				review.Process.KernelAuthorityVerified = true
+			case "mount":
+				review.Process.MountNamespaceVerified = true
+			case "effective":
+				review.EffectiveVerified = true
+			}
+			var output bytes.Buffer
+			err := emitProvisioningPreview(t.Context(), &output, req,
+				func(provision.OperatorPreviewRequest) (provision.OperatorPreview, error) {
+					return provision.OperatorPreview{Operation: req.Operation, Platform: req.Platform, ReadOnly: true, OperatorReviewRequired: true,
+						Actions: []provision.OperatorAction{{Kind: provision.ActionReviewService, Target: "worker_helper", Review: "operator_review"}}}, nil
+				}, func(provision.OperatorPreviewRequest) (provision.LinuxProvisioningPlan, error) {
+					return provision.LinuxProvisioningPlan{Operation: req.Operation, Platform: req.Platform, ReadOnly: true, OperatorApprovalRequired: true,
+						WorkerHelper: review, Steps: []provision.LinuxProvisioningStep{{Kind: provision.StepReviewCgroup, Target: process.CgroupRoot}}}, nil
+				})
+			if mode == "valid" {
+				if err != nil || !strings.Contains(output.String(), `"native_worker_ready":false`) {
+					t.Fatalf("read-only process proposal failed: %v %s", err, output.String())
+				}
+			} else if !errors.Is(err, errProvisioningPreviewUntrusted) || output.Len() != 0 {
+				t.Fatalf("unverified or changed process authority was emitted: mode=%s err=%v output=%s", mode, err, output.String())
+			}
+		})
 	}
 }

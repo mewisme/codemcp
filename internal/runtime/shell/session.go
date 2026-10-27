@@ -989,11 +989,11 @@ func (m *Manager) runOnce(ctx context.Context, command, cwd, workspaceRoot, work
 	}
 	exitCode := 0
 	if err != nil {
-		var exitErr *exec.ExitError
-		if !errors.As(err, &exitErr) {
+		var exited bool
+		exitCode, exited = agentProcessExitCode(err)
+		if !exited {
 			return ExecResult{}, errors.Join(err, execution.Finish(ExecutionStatusFailed, nil, false))
 		}
-		exitCode = exitErr.ExitCode()
 	}
 	status := ExecutionStatusSuccess
 	if exitCode != 0 {
@@ -1050,6 +1050,9 @@ func runHostForegroundCommand(cmd *exec.Cmd) (error, bool, error) {
 func runNativeForegroundCommand(cmd *exec.Cmd, process AgentProcessIsolation) (error, bool, error) {
 	if process == nil || cmd == nil {
 		return ErrNativeAgentLauncherUnavailable, false, nil
+	}
+	if waiter, ok := process.(AgentProcessWaiter); ok {
+		return runIsolatedForegroundCommand(cmd, waiter)
 	}
 	if err := process.Start(); err != nil {
 		var stopErr error

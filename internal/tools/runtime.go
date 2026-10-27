@@ -295,12 +295,16 @@ func (r *Runtime) cleanupManagedAttempt(identity shellruntime.AgentIdentity) {
 	if r.RulesBootstrap != nil {
 		r.RulesBootstrap.endManagedAttempt(identity.ID, identity.Generation)
 	}
+	var cleanupErr error
 	if r.Processes != nil {
 		ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
-		_ = r.Processes.CleanupAgentResources(ctx, identity)
+		cleanupErr = r.Processes.CleanupAgentResources(ctx, identity)
 		cancel()
 	} else if r.Shell != nil {
-		_ = r.Shell.CleanupAgentResources(identity)
+		cleanupErr = r.Shell.CleanupAgentResources(identity)
+	}
+	if cleanupErr == nil && r.PlanExecutions != nil {
+		r.PlanExecutions.EndManagedAttempt(identity.ID, identity.Generation)
 	}
 	globalGitMutationCoordinator.releaseAgent(identity)
 }
@@ -510,6 +514,11 @@ func (r *Runtime) Call(ctx context.Context, name string, args map[string]any) (R
 		shellOwner = shellruntime.AgentIdentity{ID: string(trackedBinding.AgentID), Generation: trackedBinding.AttemptGeneration}
 		ctx = shellruntime.WithAgentIdentity(ctx, shellOwner)
 		defer r.Agents.FinishToolCall(trackedBinding)
+		if r.PlanExecutions != nil {
+			if err := r.PlanExecutions.BindManagedSession(RuntimeStateKey(ctx), string(trackedBinding.AgentID), trackedBinding.AttemptGeneration); err != nil {
+				return Result{}, err
+			}
+		}
 	} else if stateIdentity != "" {
 		knownManaged := false
 		if r.Agents != nil {

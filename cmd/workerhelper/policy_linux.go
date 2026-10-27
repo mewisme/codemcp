@@ -3,39 +3,29 @@
 package main
 
 import (
-	"bytes"
 	"context"
-	"encoding/json"
 	"errors"
 	"fmt"
 	"io"
 	"os"
 	"path/filepath"
 	"strings"
+	"time"
 
 	"golang.org/x/sys/unix"
 
 	"go.mewis.me/codemcp/internal/credentialbroker/worker"
 )
 
-const helperPolicyVersion = 1
-const helperPolicyMaxBytes = 16 << 10
-const helperPolicyDirectory = "/etc/codemcp/worker-helper"
-const helperPolicyFile = helperPolicyDirectory + "/service.json"
-const helperSocketDirectory = "/run/codemcp/worker-helper"
-const helperReplayDirectory = "/var/lib/codemcp/worker-helper-replay"
+const helperPolicyVersion = worker.LinuxHelperPolicyVersion
+const helperPolicyMaxBytes = worker.LinuxHelperPolicyMaxBytes
+const helperPolicyFile = worker.LinuxHelperPolicyPath
+const helperSocketDirectory = worker.LinuxHelperSocketDirectory
+const helperReplayDirectory = worker.LinuxHelperReplayDirectory
 
-var errHelperPolicy = errors.New("worker helper: operator-rooted private configuration is not verified")
+var errHelperPolicy = worker.ErrHelperPolicy
 
-// This policy is installed out of band by an operator. It is not a grant and
-// must not be read from an untrusted workspace, environment or worker process.
-type helperPolicy struct {
-	Version  int           `json:"version"`
-	Config   worker.Config `json:"worker"`
-	Socket   string        `json:"socket"`
-	KeyFile  string        `json:"key_file"`
-	NonceDir string        `json:"nonce_dir"`
-}
+type helperPolicy = worker.LinuxHelperPolicy
 
 func runHelper(ctx context.Context, filename string, serve bool) error {
 	if ctx == nil || ctx.Err() != nil || filename != helperPolicyFile {
@@ -58,103 +48,14 @@ func runHelper(ctx context.Context, filename string, serve bool) error {
 }
 
 func decodeHelperPolicy(data []byte) (helperPolicy, error) {
-	var p helperPolicy
-	if len(data) == 0 || len(data) > helperPolicyMaxBytes || bytes.IndexByte(data, 0) != -1 {
-		return p, errHelperPolicy
-	}
-	first := json.NewDecoder(bytes.NewReader(data))
-	if err := uniqueJSONKeys(first, 0); err != nil {
-		return p, errHelperPolicy
-	}
-	var extra any
-	if err := first.Decode(&extra); !errors.Is(err, io.EOF) {
-		return p, errHelperPolicy
-	}
-	dec := json.NewDecoder(bytes.NewReader(data))
-	dec.DisallowUnknownFields()
-	if err := dec.Decode(&p); err != nil || !validHelperPolicy(p) {
-		return helperPolicy{}, errHelperPolicy
-	}
-	return p, nil
-}
-
-func uniqueJSONKeys(dec *json.Decoder, depth int) error {
-	if depth > 20 {
-		return errHelperPolicy
-	}
-	v, err := dec.Token()
-	if err != nil {
-		return errHelperPolicy
-	}
-	delim, ok := v.(json.Delim)
-	if !ok {
-		return nil
-	}
-	switch delim {
-	case '{':
-		seen := make(map[string]bool)
-		for dec.More() {
-			item, err := dec.Token()
-			name, ok := item.(string)
-			if err != nil || !ok || seen[strings.ToLower(name)] {
-				return errHelperPolicy
-			}
-			seen[strings.ToLower(name)] = true
-			if err := uniqueJSONKeys(dec, depth+1); err != nil {
-				return err
-			}
-		}
-	case '[':
-		for dec.More() {
-			if err := uniqueJSONKeys(dec, depth+1); err != nil {
-				return err
-			}
-		}
-	default:
-		return errHelperPolicy
-	}
-	v, err = dec.Token()
-	if err != nil || (delim == '{' && v != json.Delim('}')) || (delim == '[' && v != json.Delim(']')) {
-		return errHelperPolicy
-	}
-	return nil
+	return worker.DecodeLinuxHelperPolicy(data)
 }
 
 func canonicalHelperPath(path string) bool {
 	return filepath.IsAbs(path) && path != "/" && filepath.Clean(path) == path && !strings.ContainsRune(path, 0)
 }
 
-func helperPathsOverlap(a, b string) bool {
-	return a == b || strings.HasPrefix(a, b+"/") || strings.HasPrefix(b, a+"/")
-}
-
-func validHelperPolicy(p helperPolicy) bool {
-	if p.Version != helperPolicyVersion || p.Config.BrokerUID == 0 || p.Config.ControllerUID == 0 ||
-		p.Config.BrokerUID == p.Config.ControllerUID || p.Config.BrokerGID == 0 || p.Config.ControllerGID == 0 ||
-		p.Config.BrokerGID == p.Config.ControllerGID ||
-		!canonicalHelperPath(p.Socket) || filepath.Dir(p.Socket) != helperSocketDirectory ||
-		!canonicalHelperPath(p.KeyFile) || !strings.HasPrefix(p.KeyFile, "/etc/codemcp/worker-helper-key/") ||
-		p.NonceDir != helperReplayDirectory ||
-		!canonicalHelperPath(p.Config.StagingParent) || !canonicalHelperPath(p.Config.LeaseDir) ||
-		len(p.Config.OperatorConfigRoots) == 0 || len(p.Config.OperatorConfigRoots) > 32 {
-		return false
-	}
-	paths := []string{p.Socket, p.KeyFile, p.NonceDir, p.Config.StagingParent, p.Config.LeaseDir}
-	for _, root := range p.Config.OperatorConfigRoots {
-		if !canonicalHelperPath(root) {
-			return false
-		}
-		paths = append(paths, root)
-	}
-	for i, path := range paths {
-		for _, next := range paths[i+1:] {
-			if helperPathsOverlap(path, next) {
-				return false
-			}
-		}
-	}
-	return true
-}
+func validHelperPolicy(p helperPolicy) bool { return p.Validate() == nil }
 
 func readRootFile(path string, maximum int, binaryKey bool) ([]byte, error) {
 	if os.Getuid() != 0 || os.Geteuid() != 0 || !canonicalHelperPath(path) || maximum <= 0 {
@@ -256,9 +157,15 @@ func serveWorkerHelper(ctx context.Context, policy helperPolicy) error {
 	if err != nil {
 		return err
 	}
-	listener, err := worker.NewLinuxHelperListener(policy.Socket, policy.Config.BrokerGID)
+	if policy.Process == nil {
+		return server.ListenAndServe(ctx, policy.Socket)
+	}
+	supervisor, err := worker.NewLinuxProcessSupervisor(ctx, authority, grants, *policy.Process)
 	if err != nil {
 		return err
 	}
-	return server.ServeListener(ctx, listener, policy.Socket)
+	serveErr := server.ListenAndServe(ctx, policy.Socket)
+	cleanup, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+	defer cancel()
+	return errors.Join(serveErr, supervisor.Close(cleanup))
 }

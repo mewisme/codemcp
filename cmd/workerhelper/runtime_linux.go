@@ -9,10 +9,11 @@ import (
 	"strings"
 
 	"golang.org/x/sys/unix"
+
+	"go.mewis.me/codemcp/internal/credentialbroker/worker"
 )
 
-// The root-only helper is deliberately restricted to the four capabilities
-// needed by kernel-backed worker probes; unrestricted host-root is denied.
+// The helper requires bounded capabilities for worker-owned resource mutation and kernel probes.
 func verifyRootHelperRuntime() error {
 	if os.Getuid() != 0 || os.Geteuid() != 0 || os.Getgid() != 0 || os.Getegid() != 0 {
 		return errHelperPolicy
@@ -32,7 +33,7 @@ func verifyRootHelperRuntime() error {
 	if unix.Capget(&header, &capabilities[0]) != nil {
 		return errHelperPolicy
 	}
-	allowed := uint32(1<<unix.CAP_CHOWN | 1<<unix.CAP_FOWNER | 1<<unix.CAP_SETUID | 1<<unix.CAP_SETGID)
+	allowed := uint32(worker.LinuxHelperCapabilityMask)
 	if capabilities[0].Effective != allowed || capabilities[0].Permitted != allowed ||
 		capabilities[0].Inheritable != 0 || capabilities[1].Effective != 0 ||
 		capabilities[1].Permitted != 0 || capabilities[1].Inheritable != 0 {

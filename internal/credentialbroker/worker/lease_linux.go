@@ -142,7 +142,7 @@ func withLinuxOperationLease(ctx context.Context, cfg Config, lease RootLease, o
 		return ErrLease
 	}
 	switch operation {
-	case OperationProvision, OperationVerify, OperationRelease:
+	case OperationProvision, OperationVerify, OperationRelease, OperationLaunch:
 	default:
 		return ErrLease
 	}
@@ -183,8 +183,16 @@ func withLinuxOperationLease(ctx context.Context, cfg Config, lease RootLease, o
 			if record.State != "pending" && record.State != "ready" {
 				return ErrLease
 			}
+		case OperationLaunch:
+			if record.State != "ready" || !lowerHex(record.SupervisorID, 64) {
+				return ErrLease
+			}
 		case OperationRelease:
-			if record.State != "ready" {
+			if record.State != "releasing" {
+				return ErrLease
+			}
+			parent, err := inspectStagingParentIdentity(cfg)
+			if err != nil || parent != record.ReleaseParent {
 				return ErrLease
 			}
 		}
@@ -307,9 +315,21 @@ func readLeaseJournal(dir int, cfg Config) (*leaseJournal, error) {
 		return nil, ErrLease
 	}
 	for root, record := range journal.Records {
+		if record.SupervisorID != "" && !lowerHex(record.SupervisorID, 64) {
+			return nil, ErrLease
+		}
 		if root != record.Lease.Request.Root || validateRequest(cfg, record.Lease.Request) != nil ||
 			record.Lease.File.Device == 0 || record.Lease.File.Inode == 0 ||
-			(record.State != "pending" && record.State != "ready" && record.State != "released") {
+			(record.State != "pending" && record.State != "ready" && record.State != "releasing" && record.State != "released") {
+			return nil, ErrLease
+		}
+		if record.State == "releasing" && (record.ReleaseParent.Device == 0 || record.ReleaseParent.Inode == 0) {
+			return nil, ErrLease
+		}
+		if (record.ReleaseParent.Device == 0) != (record.ReleaseParent.Inode == 0) {
+			return nil, ErrLease
+		}
+		if (record.State == "pending" || record.State == "ready") && record.ReleaseParent != (FileIdentity{}) {
 			return nil, ErrLease
 		}
 	}

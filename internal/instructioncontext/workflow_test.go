@@ -541,7 +541,7 @@ func TestPlanRecoveryGuidanceRequiresVerifiedOwnershipAndApproval(t *testing.T) 
 		"plan_execution_conflict", "plan_execution_recovery_required",
 		"project_context(plan_execution=false)", "preview_plan_queue",
 		"live owner", "safe agent_complete", "never steal lease",
-		"old runtime stopped", "local operator approval", "recover_plan_execution_lease",
+		"old session or managed attempt has ended", "work has drained", "local operator approval", "recover_plan_execution_lease",
 		"fresh trusted project_context(plan_execution=true)",
 		"recheck queue admission", "resume canonical task", "Never edit lease files or spoof identities",
 	} {
@@ -552,7 +552,7 @@ func TestPlanRecoveryGuidanceRequiresVerifiedOwnershipAndApproval(t *testing.T) 
 	for _, expected := range []string{
 		"Plan lease conflict", "preview_plan_queue", "project_context(plan_execution=false)",
 		"Never steal a live lease", "recover_plan_execution_lease", "operator approval",
-		"former runtime stopped",
+		"old session or managed attempt has ended", "work has drained",
 	} {
 		if !strings.Contains(server, expected) {
 			t.Fatalf("server instructions missing recovery guidance %q", expected)

@@ -8,6 +8,8 @@ import (
 	"path/filepath"
 	"strings"
 
+	"golang.org/x/sync/errgroup"
+
 	"go.mewis.me/codemcp/internal/credentialbroker"
 	"go.mewis.me/codemcp/internal/credentialbroker/worker"
 )
@@ -20,6 +22,7 @@ type workerServiceOptions struct {
 	LeaseDir            string
 	StagingParent       string
 	HelperPath          string
+	SupervisorID        string
 	OperatorConfigRoots []string
 }
 
@@ -33,6 +36,7 @@ func serveWorkerOperations(ctx context.Context, cfg credentialbroker.Config, opt
 		os.Getegid() != int(opts.BrokerGID) || !canonicalWorkerServicePath(opts.GrantKeyPath) ||
 		!canonicalWorkerServicePath(opts.GrantNonceDir) || !canonicalWorkerServicePath(opts.LeaseDir) ||
 		!canonicalWorkerServicePath(opts.StagingParent) || !canonicalWorkerServicePath(opts.HelperPath) ||
+		(opts.SupervisorID != "" && (len(opts.SupervisorID) != 64 || strings.Trim(opts.SupervisorID, "0123456789abcdef") != "")) ||
 		len(opts.OperatorConfigRoots) == 0 {
 		return errScopedServiceUntrusted
 	}
@@ -71,7 +75,19 @@ func serveWorkerOperations(ctx context.Context, cfg credentialbroker.Config, opt
 	if err != nil {
 		return err
 	}
-	return credentialbroker.ServeWorkerOperations(ctx, cfg, worker.NewWorkerOperationHandler(service))
+	if opts.SupervisorID == "" {
+		return credentialbroker.ServeWorkerOperations(ctx, cfg, worker.NewWorkerOperationHandler(service))
+	}
+	proxy, err := worker.NewLinuxWorkerProcessProxy(service, cfg, opts.SupervisorID)
+	if err != nil {
+		return err
+	}
+	group, groupCtx := errgroup.WithContext(ctx)
+	group.Go(func() error {
+		return credentialbroker.ServeWorkerOperations(groupCtx, cfg, worker.NewWorkerOperationHandler(service))
+	})
+	group.Go(func() error { return proxy.Serve(groupCtx) })
+	return group.Wait()
 }
 
 func canonicalWorkerServicePath(path string) bool {

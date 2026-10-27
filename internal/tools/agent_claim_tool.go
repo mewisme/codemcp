@@ -64,6 +64,11 @@ func RegisterAgentClaimTool(registry *Registry, runtime *Runtime) {
 		if err != nil {
 			return Result{}, err
 		}
+		if runtime.PlanExecutions != nil {
+			if err := runtime.PlanExecutions.BindManagedSession(RuntimeStateKey(ctx), string(binding.AgentID), binding.AttemptGeneration); err != nil {
+				return Result{}, err
+			}
+		}
 		// Any ordinary transport-session grants are discarded once this controller
 		// becomes a managed child. Future workspace access is exact-bound.
 		if sessionID := strings.TrimSpace(MCPSessionID(ctx)); sessionID != "" {

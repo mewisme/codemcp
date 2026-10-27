@@ -12,6 +12,7 @@ import (
 	"go.mewis.me/codemcp/internal/config"
 	"go.mewis.me/codemcp/internal/configformat"
 	mcpnetwork "go.mewis.me/codemcp/internal/network"
+	runtimecontrol "go.mewis.me/codemcp/internal/runtime/control"
 	runtimeevent "go.mewis.me/codemcp/internal/runtime/event"
 	updatepkg "go.mewis.me/codemcp/internal/update"
 )
@@ -57,6 +58,32 @@ func TestStatusReportsManagedRuntime(t *testing.T) {
 	for _, unexpected := range []string{"initialized:", "format:", "mcp local:"} {
 		if strings.Contains(text, unexpected) {
 			t.Fatalf("status unexpectedly contains %q: %s", unexpected, text)
+		}
+	}
+}
+
+func TestStatusShowsConfiguredRuntimeServices(t *testing.T) {
+	var output bytes.Buffer
+	presenter := presentation.New(&output, presentation.ModeHuman, presentation.Capabilities{Width: 110, Unicode: true, Color: false})
+	status := runtimeStatusResult{Readiness: []runtimecontrol.ReadinessComponent{
+		{ID: "telegram", Label: "Telegram runtime", Configured: true, Ready: true},
+		{ID: "cloudflare-quick", Label: "Cloudflare Quick MCP ingress", Configured: true, Ready: true},
+		{ID: "cloudflare-managed", Label: "Cloudflare managed MCP connector", Configured: true, Ready: false},
+		{ID: "future-integration", Label: "Future integration", Configured: true, Ready: true},
+		{ID: "mcp-http", Label: "MCP HTTP server", Configured: true, Ready: true},
+		{ID: "openai-tunnel", Label: "OpenAI Secure MCP Tunnel", Configured: true, Ready: true},
+		{ID: "disabled", Label: "Disabled integration", Configured: false, Ready: false},
+	}}
+	renderStatusServices(presenter, status)
+	text := output.String()
+	for _, expected := range []string{"Services", "Telegram — ready", "Cloudflare Quick MCP ingress — ready", "Cloudflare managed MCP connector — not ready", "Future integration — ready"} {
+		if !strings.Contains(text, expected) {
+			t.Fatalf("services status missing %q: %s", expected, text)
+		}
+	}
+	for _, unexpected := range []string{"Telegram runtime — ready", "MCP HTTP server", "OpenAI Secure MCP Tunnel", "Disabled integration"} {
+		if strings.Contains(text, unexpected) {
+			t.Fatalf("services status unexpectedly includes %q: %s", unexpected, text)
 		}
 	}
 }

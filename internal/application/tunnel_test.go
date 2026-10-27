@@ -435,9 +435,9 @@ func TestManagedCreateFailureDoesNotChangeRuntimeConfig(t *testing.T) {
 
 func setupTunnelApplicationRoot(t *testing.T, tunnelConfig tunnel.Config) {
 	t.Helper()
-	deferRoot := configformat.RootPath()
-	t.Cleanup(func() { _ = configformat.SetRootPath(deferRoot) })
 	root := filepath.Join(t.TempDir(), "config")
+	t.Setenv(configformat.EnvConfigDir, root)
+	t.Cleanup(func() { _ = configformat.SetRootPath("") })
 	if err := configformat.SetRootPath(root); err != nil {
 		t.Fatal(err)
 	}

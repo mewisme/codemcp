@@ -255,7 +255,7 @@ func expandHostShellReferences(value string, host map[string]environmentValue) s
 }
 
 func ensureAgentEnvironmentRoot(identity AgentIdentity) (string, error) {
-	return ensureAgentEnvironmentRootForContext(nil, identity)
+	return ensureAgentEnvironmentRootForContext(context.Background(), identity)
 }
 
 func ensureAgentEnvironmentRootForContext(ctx context.Context, identity AgentIdentity) (string, error) {

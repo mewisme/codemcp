@@ -25,6 +25,7 @@ const (
 	OperationProvision Operation = "worker.provision"
 	OperationVerify    Operation = "worker.verify"
 	OperationRelease   Operation = "worker.release"
+	OperationLaunch    Operation = "worker.launch"
 )
 
 // Config is supplied by the authenticated protected service, never by a worker process.
@@ -52,6 +53,7 @@ type Request struct {
 // bound to this exact operation; caller-supplied strings are not grants.
 type GrantScope struct {
 	Operation     Operation
+	CommandDigest string `json:"command_digest,omitempty"`
 	BrokerUID     uint32
 	ControllerUID uint32
 	WorkspaceID   string
@@ -271,43 +273,79 @@ func (s *Service) ReleaseWorkerResources(ctx context.Context, req Request) error
 	if err := s.authorize(ctx, req, OperationRelease); err != nil {
 		return err
 	}
+	return s.releaseLeasedRoot(ctx, req)
+}
+
+func (s *Service) releaseLeasedRoot(ctx context.Context, req Request) error {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	var lease RootLease
-	if err := s.withLeases(func(ledger *leaseJournal, _ func() error) error {
-		active, err := ledger.active(req)
-		if err != nil {
-			return err
-		}
-		record := ledger.Records[req.Root]
-		if record.State != "ready" {
+	var parent FileIdentity
+	released := false
+	if err := s.withLeases(func(ledger *leaseJournal, save func() error) error {
+		record, ok := ledger.Records[req.Root]
+		if !ok || record.Lease.Request != req || ctx.Err() != nil {
 			return ErrLease
 		}
+		lease = record.Lease
 		if err := verifyStagingBoundary(s.config); err != nil {
 			return err
 		}
-		file, err := inspectRootForRelease(req.Root, s.config, req)
+		switch record.State {
+		case "pending", "ready":
+		case "releasing", "released":
+			parent = record.ReleaseParent
+			if err := requireReleasedRootAbsent(req.Root, s.config, parent); err == nil {
+				released = true
+				if record.State == "released" {
+					return nil
+				}
+				ledger.released(req.Root)
+				return save()
+			} else if record.State == "released" {
+				return err
+			}
+		default:
+			return ErrLease
+		}
+		file, actualParent, err := inspectReleaseRoot(req.Root, s.config, req)
 		if err != nil {
 			return err
 		}
-		if err := matchLeaseFile(active, file); err != nil {
+		if err := matchLeaseFile(lease, file); err != nil {
 			return err
 		}
-		lease = active
-		return nil
+		if record.State == "releasing" {
+			if parent != actualParent {
+				return ErrLease
+			}
+			return nil
+		}
+		parent = actualParent
+		if err := ledger.beginRelease(lease, parent); err != nil {
+			return err
+		}
+		return save()
 	}); err != nil {
 		return err
+	}
+	if released {
+		return ctx.Err()
 	}
 	if err := s.authority.ReleaseRoot(ctx, lease); err != nil {
 		return err
 	}
-	if err := requireRootAbsent(req.Root, s.config); err != nil {
-		return err
-	}
 	return s.withLeases(func(ledger *leaseJournal, save func() error) error {
 		record, ok := ledger.Records[req.Root]
-		if !ok || record.Lease != lease || record.State != "ready" {
+		if !ok || record.Lease != lease || record.ReleaseParent != parent ||
+			(record.State != "releasing" && record.State != "released") {
 			return ErrLease
+		}
+		if err := requireReleasedRootAbsent(req.Root, s.config, parent); err != nil {
+			return err
+		}
+		if record.State == "released" {
+			return ctx.Err()
 		}
 		ledger.released(req.Root)
 		if err := save(); err != nil {

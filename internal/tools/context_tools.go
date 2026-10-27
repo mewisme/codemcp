@@ -435,6 +435,9 @@ func registerContextTools(registry *Registry, workspaces *workspace.Manager, che
 					}
 				}
 				if !preview.ScanComplete || !ready || !preview.AdmissionAllowed {
+					if preview.ScanComplete && len(preview.ActiveBindings) > 0 {
+						return Result{}, fmt.Errorf("%w: %w", plandoc.ErrExecutionBindingConflict, plandoc.ErrExecutionWorktreeBusy)
+					}
 					return Result{}, fmt.Errorf("%w: canonical worktree queue denies phase admission: %s", plandoc.ErrExecutionBindingConflict, preview.RecommendationReason)
 				}
 				if exists && previous.Closed {
