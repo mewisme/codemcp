@@ -34,15 +34,29 @@ func run(ctx context.Context, args []string) error {
 	}
 	status := flags.Bool("status", false, "query broker status as the trusted controller instead of serving")
 	diagnose := flags.Bool("diagnose", false, "report nonsecret broker transport and protected-worker readiness for headless diagnostics")
+	diagnoseWorker := flags.Bool("diagnose-worker-operations", false, "inspect Windows worker prerequisites without IPC calls or native service operations; always NOT_READY")
 	inspectProvisioning := flags.Bool("inspect-provisioning", false, "read-only check of existing broker provisioning prerequisites (does not install, repair, or uninstall)")
 	previewProvisioning := flags.Bool("preview-provisioning", false, "JSON operator review manifest for proposed provisioning; never performs OS changes")
 	serveScoped := flags.Bool("serve-scoped-inspection", false, "serve authenticated Linux scope.inspect requests as the independently provisioned broker principal; always NOT_READY")
+	serveWorker := flags.Bool("serve-worker-operations", false, "serve authenticated Linux worker provisioning, verification and release operations")
+	callWorker := flags.Bool("call-worker-operation", false, "invoke one authenticated Linux worker operation as the trusted controller")
+	workerOperation := flags.String("worker-operation", "", "exact worker.provision, worker.verify or worker.release operation")
+	workerControllerKey := flags.String("worker-controller-key-file", "", "preprovisioned controller-owned private 32-byte worker operation signing key")
+	workerWorkspaceID := flags.String("worker-workspace-id", "", "exact worker operation workspace identity")
+	workerAttemptID := flags.String("worker-attempt-id", "", "exact worker operation attempt identity")
+	workerWorkspaceRoot := flags.String("worker-workspace-root", "", "canonical absolute workspace root for worker operation")
+	workerResourceRoot := flags.String("worker-resource-root", "", "canonical absolute private worker resource root")
 	inspectScope := flags.Bool("inspect-scope", false, "query the independently provisioned scoped broker as a trusted controller; always NOT_READY")
 	scopeKey := flags.String("scope-auth-key-file", "", "broker-owned private 32-byte HMAC key file for scoped inspection")
 	scopeNonce := flags.String("scope-nonce-dir", "", "preprovisioned broker-owned private durable nonce directory")
 	scopeDomain := flags.String("scope-domain", "", "trusted scoped-inspection domain")
 	scopeAccount := flags.String("scope-account", "", "trusted scoped-inspection account")
 	scopeName := flags.String("scope-name", "", "trusted scoped-inspection name")
+	workerGrantKey := flags.String("worker-grant-key-file", "", "preprovisioned broker-owned 32-byte worker grant key")
+	workerGrantNonceDir := flags.String("worker-grant-nonce-dir", "", "preprovisioned broker-owned durable worker grant replay directory")
+	workerLeaseDir := flags.String("worker-lease-dir", "", "preprovisioned broker-owned worker resource lease directory")
+	workerStagingParent := flags.String("worker-staging-parent", "", "preprovisioned broker-owned parent directory for private worker roots")
+	workerHelperPath := flags.String("worker-helper-path", "", "operator-pinned privileged worker helper executable")
 	provisionOperation := flags.String("provision-operation", "", "proposed install, repair or uninstall intention for read-only inspection")
 	provisionPlatform := flags.String("provision-platform", "", "target Linux or WSL platform for provisioning preview")
 	inspectionAcknowledged := flags.Bool("inspection-acknowledged", false, "acknowledge read-only inspection; not operator authorization")
@@ -56,9 +70,9 @@ func run(ctx context.Context, args []string) error {
 	helperConfigSHA256 := flags.String("helper-config-sha256", "", "operator-pinned root helper private runtime policy SHA-256")
 	helperSocket := flags.String("helper-socket", "", "expected read-only root helper Unix socket endpoint")
 	helperReplayDir := flags.String("helper-replay-dir", "", "expected independent root-owned helper replay directory")
-	brokerGID := flags.Int("broker-gid", -1, "broker primary GID for provisioning preview")
-	controllerGID := flags.Int("controller-gid", -1, "controller primary GID for provisioning preview")
-	workerGID := flags.Int("worker-gid", -1, "worker primary GID for provisioning preview")
+	brokerGID := flags.Int("broker-gid", -1, "broker primary GID for provisioning preview or worker service")
+	controllerGID := flags.Int("controller-gid", -1, "controller primary GID for provisioning review, worker service or invocation")
+	workerGID := flags.Int("worker-gid", -1, "worker primary GID for provisioning review or worker invocation")
 	runtimeBroker := flags.String("runtime-broker", "", "broker runtime directory for provisioning preview")
 	runtimeController := flags.String("runtime-controller", "", "controller runtime directory for provisioning preview")
 	runtimeWorker := flags.String("runtime-worker", "", "worker runtime directory for provisioning preview")
@@ -66,7 +80,7 @@ func run(ctx context.Context, args []string) error {
 	provisionSocketGroup := flags.String("provision-socket-group", "", "separate controller socket-access group for read-only provisioning review")
 	provisionSocketGID := flags.Int("provision-socket-gid", -1, "dedicated Unix socket-access group GID for read-only provisioning review")
 	var operatorConfigRoots []string
-	flags.Func("operator-config-root", "operator configuration root to preserve, repeatable for provisioning preview", func(value string) error {
+	flags.Func("operator-config-root", "operator configuration root to preserve, repeatable for provisioning review or worker service", func(value string) error {
 		operatorConfigRoots = append(operatorConfigRoots, value)
 		return nil
 	})
@@ -74,7 +88,7 @@ func run(ctx context.Context, args []string) error {
 	storageRoot := flags.String("storage-root", "", "absolute broker-owned vault storage root")
 	keyFile := flags.String("key-file", "", "absolute path to externally provisioned broker key")
 	databaseFile := flags.String("database-file", "", "absolute path to existing broker-owned SQLite database")
-	workerUID := flags.Int("worker-uid", -1, "separate native worker operating-system UID for storage boundary verification")
+	workerUID := flags.Int("worker-uid", -1, "separate native worker UID for storage verification or worker invocation")
 	var pipeName, brokerSID, controllerSID string
 	if runtime.GOOS == "windows" {
 		flags.StringVar(&pipeName, "pipe-name", "", "local named pipe path for the readiness broker")
@@ -86,6 +100,93 @@ func run(ctx context.Context, args []string) error {
 	}
 	if flags.NArg() != 0 {
 		return errors.New("unexpected positional arguments")
+	}
+	if *diagnoseWorker {
+		if runtime.GOOS != "windows" {
+			return credentialbroker.ErrUnsupported
+		}
+		var conflicting bool
+		flags.Visit(func(f *flag.Flag) {
+			if f.Name != "diagnose-worker-operations" && f.Name != "inspection-acknowledged" {
+				conflicting = true
+			}
+		})
+		if conflicting || !*inspectionAcknowledged {
+			return errors.New("Windows worker diagnostics require only --diagnose-worker-operations and --inspection-acknowledged")
+		}
+		return emitWindowsWorkerDiagnostic(ctx, os.Stdout, inspectWindowsWorkerProvisioning)
+	}
+	if runtime.GOOS == "windows" && (*serveWorker || *callWorker) {
+		return errWindowsWorkerUnavailable
+	}
+	if *serveWorker {
+		if *callWorker || *workerOperation != "" || *workerControllerKey != "" || *workerWorkspaceID != "" ||
+			*workerAttemptID != "" || *workerWorkspaceRoot != "" || *workerResourceRoot != "" ||
+			*status || *diagnose || *inspectProvisioning || *previewProvisioning || *verifyStorage || *serveScoped || *inspectScope ||
+			*scopeKey != "" || *scopeNonce != "" || *scopeDomain != "" || *scopeAccount != "" || *scopeName != "" ||
+			*storageRoot != "" || *keyFile != "" || *databaseFile != "" || *workerUID != -1 ||
+			*provisionOperation != "" || *provisionPlatform != "" || *inspectionAcknowledged ||
+			*brokerAccount != "" || *controllerAccount != "" || *workerAccount != "" ||
+			*brokerServiceExecutable != "" || *brokerServiceSHA256 != "" || *helperExecutable != "" ||
+			*helperSHA256 != "" || *helperConfigSHA256 != "" || *helperSocket != "" || *helperReplayDir != "" ||
+			*workerGID != -1 || *runtimeBroker != "" || *runtimeController != "" || *runtimeWorker != "" ||
+			*provisionSocketPath != "" || *provisionSocketGroup != "" || *provisionSocketGID != -1 ||
+			pipeName != "" || brokerSID != "" || controllerSID != "" ||
+			*workerGrantKey == "" || *workerGrantNonceDir == "" || *workerLeaseDir == "" ||
+			*workerStagingParent == "" || *workerHelperPath == "" || *brokerGID <= 0 || *controllerGID <= 0 ||
+			uint64(*brokerGID) > uint64(^uint32(0)) || uint64(*controllerGID) > uint64(^uint32(0)) ||
+			len(operatorConfigRoots) == 0 {
+			return errors.New("worker service requires only its transport and complete preprovisioned identity, key, lease, helper and operator root configuration")
+		}
+		return serveWorkerOperations(ctx, credentialbroker.Config{
+			SocketPath: *socket, BrokerUID: *brokerUID, ControllerUID: *controllerUID, SocketGID: socketGID,
+		}, workerServiceOptions{
+			BrokerGID: uint32(*brokerGID), ControllerGID: uint32(*controllerGID),
+			GrantKeyPath: *workerGrantKey, GrantNonceDir: *workerGrantNonceDir,
+			LeaseDir: *workerLeaseDir, StagingParent: *workerStagingParent,
+			HelperPath: *workerHelperPath, OperatorConfigRoots: operatorConfigRoots,
+		})
+	}
+	if *workerGrantKey != "" || *workerGrantNonceDir != "" || *workerLeaseDir != "" ||
+		*workerStagingParent != "" || *workerHelperPath != "" {
+		return errors.New("worker service configuration requires --serve-worker-operations")
+	}
+	if *callWorker {
+		if *socket == "" || *brokerUID <= 0 || *controllerUID <= 0 || socketGID <= 0 ||
+			*workerOperation == "" || *workerControllerKey == "" || *workerWorkspaceID == "" ||
+			*workerAttemptID == "" || *workerWorkspaceRoot == "" || *workerResourceRoot == "" {
+			return errors.New("worker operation invocation requires an explicit operation, complete scope, controller-owned signing key and broker transport identity")
+		}
+		if *status || *diagnose || *inspectProvisioning || *previewProvisioning || *verifyStorage || *serveScoped || *inspectScope ||
+			*scopeKey != "" || *scopeNonce != "" || *scopeDomain != "" || *scopeAccount != "" || *scopeName != "" ||
+			*storageRoot != "" || *keyFile != "" || *databaseFile != "" ||
+			*provisionOperation != "" || *provisionPlatform != "" || *inspectionAcknowledged ||
+			*brokerAccount != "" || *controllerAccount != "" || *workerAccount != "" ||
+			*brokerServiceExecutable != "" || *brokerServiceSHA256 != "" || *helperExecutable != "" ||
+			*helperSHA256 != "" || *helperConfigSHA256 != "" || *helperSocket != "" || *helperReplayDir != "" ||
+			*brokerGID != -1 || *runtimeBroker != "" || *runtimeController != "" || *runtimeWorker != "" ||
+			*provisionSocketPath != "" || *provisionSocketGroup != "" || *provisionSocketGID != -1 ||
+			len(operatorConfigRoots) != 0 || pipeName != "" || brokerSID != "" || controllerSID != "" ||
+			*controllerGID <= 0 || *workerUID <= 0 || *workerGID <= 0 ||
+			uint64(*controllerGID) > uint64(^uint32(0)) || uint64(*workerUID) > uint64(^uint32(0)) ||
+			uint64(*workerGID) > uint64(^uint32(0)) {
+			return errors.New("worker operation requires only its authenticated controller identity, exact worker scope and broker transport flags")
+		}
+		if err := callTrustedWorkerOperation(ctx, credentialbroker.Config{
+			SocketPath: *socket, BrokerUID: *brokerUID, ControllerUID: *controllerUID, SocketGID: socketGID,
+		}, workerControllerOptions{
+			Operation: *workerOperation, KeyPath: *workerControllerKey, ControllerGID: uint32(*controllerGID),
+			WorkspaceID: *workerWorkspaceID, AttemptID: *workerAttemptID, WorkspaceRoot: *workerWorkspaceRoot,
+			Root: *workerResourceRoot, WorkerUID: uint32(*workerUID), WorkerGID: uint32(*workerGID),
+		}); err != nil {
+			return err
+		}
+		_, err := fmt.Fprintln(os.Stdout, "WORKER_OPERATION_OK; NATIVE_NOT_READY")
+		return err
+	}
+	if *workerOperation != "" || *workerControllerKey != "" || *workerWorkspaceID != "" ||
+		*workerAttemptID != "" || *workerWorkspaceRoot != "" || *workerResourceRoot != "" {
+		return errors.New("worker operation scope and signing key require --call-worker-operation")
 	}
 	if !*serveScoped && !*inspectScope && (*scopeKey != "" || *scopeNonce != "" || *scopeDomain != "" || *scopeAccount != "" || *scopeName != "") {
 		return errors.New("scoped inspection configuration requires --serve-scoped-inspection or --inspect-scope")
@@ -198,6 +299,21 @@ func run(ctx context.Context, args []string) error {
 		}
 		if *provisionOperation == "" {
 			return errors.New("provisioning inspection requires an explicit operation")
+		}
+		if runtime.GOOS == "windows" {
+			if !*inspectionAcknowledged {
+				return errors.New("Windows provisioning inspection requires --inspection-acknowledged")
+			}
+			if *provisionPlatform != "" || *brokerAccount != "" || *controllerAccount != "" || *workerAccount != "" ||
+				*brokerServiceExecutable != "" || *brokerServiceSHA256 != "" || *helperExecutable != "" ||
+				*helperSHA256 != "" || *helperConfigSHA256 != "" || *helperSocket != "" || *helperReplayDir != "" ||
+				*brokerGID != -1 || *controllerGID != -1 || *workerGID != -1 || *runtimeBroker != "" ||
+				*runtimeController != "" || *runtimeWorker != "" || *provisionSocketPath != "" ||
+				*provisionSocketGroup != "" || *provisionSocketGID != -1 || *storageRoot != "" || *keyFile != "" ||
+				*databaseFile != "" || *workerUID != -1 || *brokerUID != -1 || *controllerUID != -1 || len(operatorConfigRoots) != 0 {
+				return errors.New("Linux provisioning review flags cannot be combined with Windows provisioning inspection")
+			}
+			return emitWindowsProvisioningInspection(ctx, os.Stdout, *provisionOperation)
 		}
 		return emitProvisioningInspection(ctx, os.Stdout, provision.ReadinessRequest{
 			Operation: provision.Operation(*provisionOperation), InspectionAcknowledged: *inspectionAcknowledged,

@@ -134,7 +134,16 @@ func (s *linuxLeaseStore) withLocked(fn func(*leaseJournal, func() error) error)
 }
 
 func withActiveLinuxLease(ctx context.Context, cfg Config, lease RootLease, fn func() error) error {
+	return withLinuxOperationLease(ctx, cfg, lease, OperationVerify, fn)
+}
+
+func withLinuxOperationLease(ctx context.Context, cfg Config, lease RootLease, operation Operation, fn func() error) error {
 	if ctx == nil || ctx.Err() != nil || fn == nil {
+		return ErrLease
+	}
+	switch operation {
+	case OperationProvision, OperationVerify, OperationRelease:
+	default:
 		return ErrLease
 	}
 	var dir, lock int = -1, -1
@@ -161,8 +170,25 @@ func withActiveLinuxLease(ctx context.Context, cfg Config, lease RootLease, fn f
 		if err != nil {
 			return err
 		}
-		actual, err := j.active(lease.Request)
-		if err != nil || actual != lease || ctx.Err() != nil {
+		record, ok := j.Records[lease.Request.Root]
+		if !ok || record.Lease != lease || ctx.Err() != nil {
+			return ErrLease
+		}
+		switch operation {
+		case OperationProvision:
+			if record.State != "pending" {
+				return ErrLease
+			}
+		case OperationVerify:
+			if record.State != "pending" && record.State != "ready" {
+				return ErrLease
+			}
+		case OperationRelease:
+			if record.State != "ready" {
+				return ErrLease
+			}
+		}
+		if ctx.Err() != nil {
 			return ErrLease
 		}
 		return nil

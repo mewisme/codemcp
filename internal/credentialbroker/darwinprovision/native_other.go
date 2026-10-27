@@ -25,6 +25,7 @@ func (*SystemHost) Undo(context.Context, Operation, Resource) error  { return Er
 func (*SystemHost) Begin(context.Context, Proposal, Receipt) error   { return ErrUnsupported }
 func (*SystemHost) Checkpoint(context.Context, Step) error           { return ErrUnsupported }
 func (*SystemHost) Finish(context.Context) error                     { return ErrUnsupported }
+func (*SystemHost) VerifyActivation(context.Context, Proposal) error { return ErrUnsupported }
 func (*SystemHost) Close() error                                     { return nil }
 
 type SystemAuthority struct{ Commands CommandRunner }

@@ -9,6 +9,7 @@ import (
 	"os/user"
 	"path/filepath"
 	"strconv"
+	"strings"
 	"syscall"
 )
 
@@ -20,6 +21,7 @@ type linuxProvisionProbe struct {
 	groupByName       func(string) (*user.Group, error)
 	groupByID         func(string) (*user.Group, error)
 	groupIDs          func(*user.User) ([]string, error)
+	getent            func(string, string) (string, bool, error)
 	lstat             func(string) (os.FileInfo, error)
 	readFile          func(string, int64) ([]byte, error)
 	readDir           func(string) ([]os.DirEntry, error)
@@ -33,6 +35,7 @@ func buildLinuxOperatorProvisioningPlan(req OperatorPreviewRequest) (LinuxProvis
 		userByName: user.Lookup, userByID: user.LookupId,
 		groupByName: user.LookupGroup, groupByID: user.LookupGroupId,
 		groupIDs:          func(u *user.User) ([]string, error) { return u.GroupIds() },
+		getent:            linuxGetentRecord,
 		lstat:             os.Lstat,
 		readFile:          linuxReadProtectedFile,
 		readDir:           os.ReadDir,
@@ -44,7 +47,7 @@ func buildLinuxOperatorProvisioningPlan(req OperatorPreviewRequest) (LinuxProvis
 
 func buildLinuxPlanWithProbe(req OperatorPreviewRequest, probe linuxProvisionProbe) (LinuxProvisioningPlan, error) {
 	if probe.userByName == nil || probe.userByID == nil || probe.groupByName == nil ||
-		probe.groupByID == nil || probe.groupIDs == nil || probe.lstat == nil {
+		probe.groupByID == nil || probe.groupIDs == nil || probe.getent == nil || probe.lstat == nil {
 		return LinuxProvisioningPlan{}, ErrIdentity
 	}
 	if pathsOverlap(linuxBrokerServiceUnit, req.Storage.StorageRoot) {
@@ -90,6 +93,20 @@ func buildLinuxPlanWithProbe(req OperatorPreviewRequest, probe linuxProvisionPro
 			})
 		}
 	}
+	dirs := []OperatorDirectory{
+		{Path: req.Runtime.Broker, Owner: req.Principals.Broker, Mode: "0700"},
+		{Path: req.Runtime.Controller, Owner: req.Principals.Controller, Mode: "0700"},
+		{Path: req.Runtime.Worker, Owner: req.Principals.Worker, Mode: "0700"},
+		{Path: req.Storage.StorageRoot, Owner: req.Principals.Broker, Mode: "0700"},
+	}
+	directoryPresent := make([]bool, len(dirs))
+	for i, dir := range dirs {
+		present, err := inspectLinuxDirectory(dir, probe.lstat)
+		if err != nil {
+			return LinuxProvisioningPlan{}, err
+		}
+		directoryPresent[i] = present
+	}
 	if req.SocketAccess != nil {
 		inspection, err := inspectLinuxSocketAccess(req, probe, principalPresent, principalGroups)
 		if err != nil {
@@ -104,19 +121,9 @@ func buildLinuxPlanWithProbe(req OperatorPreviewRequest, probe linuxProvisionPro
 		}
 	}
 	if req.Operation != Uninstall {
-		dirs := []OperatorDirectory{
-			{Path: req.Runtime.Broker, Owner: req.Principals.Broker, Mode: "0700"},
-			{Path: req.Runtime.Controller, Owner: req.Principals.Controller, Mode: "0700"},
-			{Path: req.Runtime.Worker, Owner: req.Principals.Worker, Mode: "0700"},
-			{Path: req.Storage.StorageRoot, Owner: req.Principals.Broker, Mode: "0700"},
-		}
-		for _, dir := range dirs {
-			present, err := inspectLinuxDirectory(dir, probe.lstat)
-			if err != nil {
-				return LinuxProvisioningPlan{}, err
-			}
+		for i, dir := range dirs {
 			kind := StepCreateDirectory
-			if present {
+			if directoryPresent[i] {
 				kind = StepVerifyDirectory
 			}
 			plan.Steps = append(plan.Steps, LinuxProvisioningStep{
@@ -199,9 +206,13 @@ func inspectLinuxPrincipal(expected ExpectedPrincipal, probe linuxProvisionProbe
 			account.Username != expected.Account || uidRecord.Username != expected.Account ||
 			account.Uid != strconv.Itoa(expected.UID) || uidRecord.Uid != account.Uid ||
 			account.Gid != strconv.Itoa(expected.GID) ||
+			account.HomeDir != "/nonexistent" || uidRecord.HomeDir != "/nonexistent" ||
 			group.Name != expected.Account || gidRecord.Name != expected.Account ||
 			group.Gid != account.Gid || gidRecord.Gid != account.Gid {
 			return false, nil, ErrIdentity
+		}
+		if err := verifyLinuxPrincipalNSS(expected, true, probe.getent); err != nil {
+			return false, nil, err
 		}
 		groupIDs, err := probe.groupIDs(account)
 		if err != nil {
@@ -219,6 +230,9 @@ func inspectLinuxPrincipal(expected ExpectedPrincipal, probe linuxProvisionProbe
 	}
 	if linuxLookupAbsent(accountErr) && linuxLookupAbsent(uidErr) &&
 		linuxLookupAbsent(groupErr) && linuxLookupAbsent(gidErr) {
+		if err := verifyLinuxPrincipalNSS(expected, false, probe.getent); err != nil {
+			return false, nil, err
+		}
 		return false, nil, nil
 	}
 	return false, nil, ErrIdentity
@@ -237,20 +251,39 @@ func linuxLookupAbsent(err error) bool {
 }
 
 func inspectLinuxDirectory(dir OperatorDirectory, lstat func(string) (os.FileInfo, error)) (bool, error) {
-	info, err := lstat(dir.Path)
-	if errors.Is(err, os.ErrNotExist) {
-		return false, nil
+	if !canonicalOperatorPath(dir.Path) || lstat == nil {
+		return false, ErrUnsafePath
 	}
-	if err != nil {
-		return false, errors.Join(ErrUnsafePath, err)
+	current := "/"
+	parts := strings.Split(strings.TrimPrefix(dir.Path, "/"), "/")
+	for i := -1; i < len(parts); i++ {
+		if i >= 0 {
+			current = filepath.Join(current, parts[i])
+		}
+		info, err := lstat(current)
+		if errors.Is(err, os.ErrNotExist) &&
+			(current == "/run/codemcp" || strings.HasPrefix(current, "/run/codemcp/") ||
+				current == "/var/lib/codemcp" || strings.HasPrefix(current, "/var/lib/codemcp/")) {
+			return false, nil
+		}
+		if err != nil {
+			return false, errors.Join(ErrUnsafePath, err)
+		}
+		st, ok := info.Sys().(*syscall.Stat_t)
+		if !ok || !info.IsDir() || info.Mode()&(os.ModeSetuid|os.ModeSetgid|os.ModeSticky) != 0 {
+			return false, fmt.Errorf("%w: unsafe directory ancestor %q", ErrUnsafePath, current)
+		}
+		if i == len(parts)-1 {
+			if st.Uid != uint32(dir.Owner.UID) || st.Gid != uint32(dir.Owner.GID) || info.Mode().Perm() != 0700 {
+				return false, fmt.Errorf("%w: private directory %q has unexpected owner or mode", ErrUnsafePath, dir.Path)
+			}
+			return true, nil
+		}
+		if st.Uid != 0 || st.Gid != 0 || info.Mode().Perm()&0022 != 0 {
+			return false, fmt.Errorf("%w: directory ancestor %q is not root-controlled", ErrUnsafePath, current)
+		}
 	}
-	st, ok := info.Sys().(*syscall.Stat_t)
-	if !ok || !info.IsDir() || st.Uid != uint32(dir.Owner.UID) ||
-		st.Gid != uint32(dir.Owner.GID) || info.Mode().Perm() != 0700 ||
-		info.Mode()&os.ModeSetuid != 0 || info.Mode()&os.ModeSetgid != 0 || info.Mode()&os.ModeSticky != 0 {
-		return false, fmt.Errorf("%w: private directory %q has unexpected owner or mode", ErrUnsafePath, dir.Path)
-	}
-	return true, nil
+	return false, ErrUnsafePath
 }
 
 func inspectLinuxUnit(lstat func(string) (os.FileInfo, error)) (bool, error) {

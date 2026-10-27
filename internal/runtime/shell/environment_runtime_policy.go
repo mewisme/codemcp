@@ -101,7 +101,7 @@ func (m *Manager) validatePolicyTransitionLocked(next map[string]ShellWorkspaceP
 		return !reflect.DeepEqual(before, after)
 	}
 	for _, claim := range m.nativeRoots {
-		if claim != nil && (claim.workspaceID == "" || changed(claim.workspaceID)) {
+		if claim != nil && (claim.scope.WorkspaceID == "" || changed(claim.scope.WorkspaceID)) {
 			return errors.New("cannot change managed shell policy while protected native workers are claimed")
 		}
 	}

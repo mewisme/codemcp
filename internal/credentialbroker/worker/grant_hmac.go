@@ -27,13 +27,49 @@ type SignedWorkerGrant struct {
 
 type signedWorkerGrantContextKey struct{}
 
+type signedWorkerGrantSet []SignedWorkerGrant
+
 // WithSignedWorkerGrant carries untrusted proof until an authenticated broker
 // validates the signature, exact requested scope and durable replay marker.
 func WithSignedWorkerGrant(ctx context.Context, grant SignedWorkerGrant) context.Context {
 	if ctx == nil {
 		return nil
 	}
-	return context.WithValue(ctx, signedWorkerGrantContextKey{}, grant)
+	grants := grantsFromContext(ctx)
+	grants = append(grants, grant)
+	return context.WithValue(ctx, signedWorkerGrantContextKey{}, signedWorkerGrantSet(grants))
+}
+
+func WorkerGrantForScope(ctx context.Context, scope GrantScope) (SignedWorkerGrant, error) {
+	if ctx == nil || ctx.Err() != nil || !validSignedGrantScope(scope) {
+		return SignedWorkerGrant{}, ErrGrant
+	}
+	var match SignedWorkerGrant
+	count := 0
+	for _, grant := range grantsFromContext(ctx) {
+		if grant.Scope == scope {
+			match = grant
+			count++
+		}
+	}
+	if count != 1 {
+		return SignedWorkerGrant{}, ErrGrant
+	}
+	return match, nil
+}
+
+func grantsFromContext(ctx context.Context) []SignedWorkerGrant {
+	if ctx == nil {
+		return nil
+	}
+	switch grants := ctx.Value(signedWorkerGrantContextKey{}).(type) {
+	case signedWorkerGrantSet:
+		return append([]SignedWorkerGrant(nil), grants...)
+	case SignedWorkerGrant:
+		return []SignedWorkerGrant{grants}
+	default:
+		return nil
+	}
 }
 
 type HMACGrantAuthority struct {
@@ -112,8 +148,8 @@ func (a *HMACGrantAuthority) AuthorizeWorkerGrant(ctx context.Context, scope Gra
 		!validSignedGrantScope(scope) || scope.BrokerUID != a.brokerUID || scope.ControllerUID != a.controllerUID {
 		return ErrGrant
 	}
-	proof, ok := ctx.Value(signedWorkerGrantContextKey{}).(SignedWorkerGrant)
-	if !ok || proof.Version != signedWorkerGrantVersion || proof.Scope != scope ||
+	proof, err := WorkerGrantForScope(ctx, scope)
+	if err != nil || proof.Version != signedWorkerGrantVersion || proof.Scope != scope ||
 		proof.ExpiresAt <= proof.IssuedAt || proof.ExpiresAt-proof.IssuedAt > int64(workerGrantMaxLifetime/time.Second) {
 		return ErrGrant
 	}

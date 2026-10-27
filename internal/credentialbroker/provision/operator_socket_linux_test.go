@@ -24,6 +24,13 @@ func socketAccessFixture() OperatorPreviewRequest {
 
 func socketAccessProbe(req OperatorPreviewRequest) linuxProvisionProbe {
 	probe := linuxPlanProbe(req, true, true)
+	baseGetent := probe.getent
+	probe.getent = func(database, key string) (string, bool, error) {
+		if database == "group" && (key == req.SocketAccess.Group || key == strconv.Itoa(req.SocketAccess.GID)) {
+			return req.SocketAccess.Group + ":x:" + strconv.Itoa(req.SocketAccess.GID) + ":" + req.Principals.Controller.Account, true, nil
+		}
+		return baseGetent(database, key)
+	}
 	groupByName := probe.groupByName
 	probe.groupByName = func(name string) (*user.Group, error) {
 		if name == req.SocketAccess.Group {
@@ -252,6 +259,67 @@ func TestLinuxSocketAccessRejectsUnsafeExistingMetadataAndMembership(t *testing.
 			result, err := buildLinuxPlanWithProbe(req, probe)
 			if !errors.Is(err, tc.want) || !reflect.DeepEqual(result, LinuxProvisioningPlan{}) {
 				t.Fatalf("unsafe socket accepted: %+v %v", result.SocketAccess, err)
+			}
+		})
+	}
+}
+
+func TestLinuxSocketAccessRequiresExclusiveNSSGroupMembership(t *testing.T) {
+	t.Setenv("CM_CONFIG_DIR", t.TempDir())
+	req := socketAccessFixture()
+	for _, tc := range []struct {
+		name   string
+		change func(*linuxProvisionProbe)
+	}{
+		{"unexpected_operator_member", func(probe *linuxProvisionProbe) {
+			original := probe.getent
+			probe.getent = func(db, key string) (string, bool, error) {
+				value, present, err := original(db, key)
+				if db == "group" && (key == req.SocketAccess.Group || key == strconv.Itoa(req.SocketAccess.GID)) {
+					return value + ",operator", true, nil
+				}
+				return value, present, err
+			}
+		}},
+		{"worker_explicitly_listed", func(probe *linuxProvisionProbe) {
+			original := probe.getent
+			probe.getent = func(db, key string) (string, bool, error) {
+				value, present, err := original(db, key)
+				if db == "group" && (key == req.SocketAccess.Group || key == strconv.Itoa(req.SocketAccess.GID)) {
+					return value + "," + req.Principals.Worker.Account, true, nil
+				}
+				return value, present, err
+			}
+		}},
+		{"unexpected_group_primary", func(probe *linuxProvisionProbe) {
+			original := probe.getent
+			probe.getent = func(db, key string) (string, bool, error) {
+				value, present, err := original(db, key)
+				if db == "group" && (key == req.SocketAccess.Group || key == strconv.Itoa(req.SocketAccess.GID)) {
+					return strings.Replace(value, req.SocketAccess.Group, "foreign", 1), true, nil
+				}
+				return value, present, err
+			}
+		}},
+		{"group_name_gid_collision", func(probe *linuxProvisionProbe) {
+			original := probe.getent
+			probe.getent = func(db, key string) (string, bool, error) {
+				if db == "group" && key == strconv.Itoa(req.SocketAccess.GID) {
+					return "foreign:x:31004:cm_controller", true, nil
+				}
+				return original(db, key)
+			}
+		}},
+		{"group_lookup_failed", func(probe *linuxProvisionProbe) {
+			probe.getent = func(string, string) (string, bool, error) { return "", false, errors.New("NSS not available") }
+		}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			probe := socketAccessProbe(req)
+			tc.change(&probe)
+			got, err := buildLinuxPlanWithProbe(req, probe)
+			if !errors.Is(err, ErrIdentity) || !reflect.DeepEqual(got, LinuxProvisioningPlan{}) {
+				t.Fatalf("unexpected IPC group authorization: %+v %v", got.SocketAccess, err)
 			}
 		})
 	}

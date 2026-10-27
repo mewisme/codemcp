@@ -15,6 +15,7 @@ import (
 
 const Version = 1
 const MaxFrameBytes = 4096
+const MaxWorkerFrameBytes = 64 << 10
 const InspectOperation = "scope.inspect"
 
 var (
@@ -38,6 +39,7 @@ type Config struct {
 	WorkerSID         string
 	JournalDir        string
 	Key               []byte
+	WorkerGrantKey    []byte
 	Scope             Scope
 }
 
@@ -253,12 +255,16 @@ func writeFrame(w io.Writer, v any) error {
 }
 
 func readFrame(r io.Reader) ([]byte, error) {
+	return readFrameLimit(r, MaxFrameBytes)
+}
+
+func readFrameLimit(r io.Reader, limit int) ([]byte, error) {
 	var header [4]byte
 	if _, err := io.ReadFull(r, header[:]); err != nil {
 		return nil, err
 	}
 	n := binary.BigEndian.Uint32(header[:])
-	if n == 0 || n > MaxFrameBytes {
+	if n == 0 || int64(n) > int64(limit) {
 		return nil, ErrInvalid
 	}
 	data := make([]byte, int(n))
@@ -266,4 +272,25 @@ func readFrame(r io.Reader) ([]byte, error) {
 		return nil, err
 	}
 	return data, nil
+}
+
+func writeFrameLimit(w io.Writer, v any, limit int) error {
+	data, err := json.Marshal(v)
+	if err != nil || len(data) == 0 || len(data) > limit {
+		return ErrInvalid
+	}
+	var header [4]byte
+	binary.BigEndian.PutUint32(header[:], uint32(len(data)))
+	data = append(header[:], data...)
+	for len(data) > 0 {
+		n, err := w.Write(data)
+		if err != nil {
+			return err
+		}
+		if n <= 0 || n > len(data) {
+			return io.ErrShortWrite
+		}
+		data = data[n:]
+	}
+	return nil
 }

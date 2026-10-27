@@ -4,6 +4,9 @@ package credentialbroker
 
 import (
 	"context"
+	"crypto/rand"
+	"encoding/hex"
+	"encoding/json"
 	"fmt"
 	"net"
 	"os"
@@ -12,8 +15,9 @@ import (
 )
 
 type scopedBrokerPolicy struct {
-	authority OperationAuthority
-	store     OperationNonceConsumer
+	authority     OperationAuthority
+	store         OperationNonceConsumer
+	workerHandler WorkerOperationHandler
 }
 
 func unixIdentity(uid int) string {
@@ -53,6 +57,19 @@ func ServeScopedOperations(ctx context.Context, cfg Config, authority OperationA
 		store: store,
 	}
 	return serveBroker(ctx, cfg, policy)
+}
+
+func ServeWorkerOperations(ctx context.Context, cfg Config, handler WorkerOperationHandler) error {
+	if ctx == nil || handler == nil {
+		return ErrOperationDenied
+	}
+	if runtime.GOOS != "linux" {
+		return ErrUnsupported
+	}
+	if err := validateConfig(cfg, true); err != nil {
+		return err
+	}
+	return serveBroker(ctx, cfg, &scopedBrokerPolicy{workerHandler: handler})
 }
 
 // InspectScope authenticates the Unix broker endpoint and returns only NOT_READY.
@@ -120,4 +137,79 @@ func InspectScope(ctx context.Context, cfg Config, envelope OperationEnvelope) (
 		return Status{}, ErrProtocol
 	}
 	return Status{Version: reply.Version, State: reply.State}, nil
+}
+
+func CallWorkerOperation(ctx context.Context, cfg Config, operation string, payload []byte) error {
+	if ctx == nil || ctx.Err() != nil || !validWorkerOperation(operation) || len(payload) == 0 ||
+		len(payload) > MaxWorkerFrameBytes-256 || !json.Valid(payload) || payload[0] != '{' || payload[len(payload)-1] != '}' {
+		return ErrOperationDenied
+	}
+	if runtime.GOOS != "linux" {
+		return ErrUnsupported
+	}
+	if err := validateConfig(cfg, false); err != nil {
+		return err
+	}
+	if err := verifySocketDirectory(cfg); err != nil {
+		return err
+	}
+	before, err := verifySocketEndpoint(cfg)
+	if err != nil {
+		return err
+	}
+	conn, err := (&net.Dialer{Timeout: IOTimeout}).DialContext(ctx, "unix", cfg.SocketPath)
+	if err != nil {
+		return err
+	}
+	defer conn.Close()
+	stop := context.AfterFunc(ctx, func() { _ = conn.Close() })
+	defer stop()
+	peer, ok := conn.(*net.UnixConn)
+	if !ok {
+		return ErrProtocol
+	}
+	verify := func() error {
+		if err := checkPeer(peer, cfg.BrokerUID); err != nil {
+			return err
+		}
+		after, err := verifySocketEndpoint(cfg)
+		if err != nil || !os.SameFile(before, after) {
+			return ErrIdentity
+		}
+		return nil
+	}
+	if err := verify(); err != nil {
+		return err
+	}
+	deadline := time.Now().Add(IOTimeout)
+	if d, ok := ctx.Deadline(); ok && d.Before(deadline) {
+		deadline = d
+	}
+	if err := conn.SetDeadline(deadline); err != nil {
+		return err
+	}
+	var requestID [16]byte
+	if _, err := rand.Read(requestID[:]); err != nil {
+		return ErrOperationDenied
+	}
+	if err := writeFrameLimit(conn, workerOperationRequest{
+		Version: ProtocolVersion, Operation: operation, RequestID: hex.EncodeToString(requestID[:]), Payload: payload,
+	}, MaxWorkerFrameBytes); err != nil {
+		return err
+	}
+	var reply workerOperationResponse
+	if err := readFrameLimit(conn, &reply, MaxFrameBytes); err != nil {
+		return err
+	}
+	if err := verify(); err != nil {
+		return err
+	}
+	if reply.Version != ProtocolVersion || reply.Operation != operation || reply.RequestID != hex.EncodeToString(requestID[:]) ||
+		(reply.State != "OK" && reply.State != "DENIED") {
+		return ErrProtocol
+	}
+	if reply.State != "OK" {
+		return ErrOperationDenied
+	}
+	return nil
 }

@@ -30,6 +30,21 @@ type NativeWorkerRootAuthority interface {
 	ReleaseNativeWorkerResources(context.Context, AgentIdentity, string, NativeWorkerPrincipal) error
 }
 
+type NativeWorkerRootScope struct {
+	WorkspaceID   string
+	WorkspaceRoot string
+	Root          string
+	Identity      AgentIdentity
+}
+
+type NativeWorkerRootScopeAuthority interface {
+	ReleaseNativeWorkerScope(context.Context, NativeWorkerRootScope, NativeWorkerPrincipal) error
+}
+
+type NativeWorkerRootScopeReleaser interface {
+	ReleaseNativeWorkerRootScope(context.Context, NativeWorkerRootScope) error
+}
+
 type NativeWorkerRootProvisioner interface {
 	ProvisionNativeWorkerRoot(context.Context, AgentProcessRequest, NativeWorkerPrincipal) error
 }
@@ -233,4 +248,23 @@ func (launcher *osNativeWorkerLauncher) ReleaseNativeWorkerRoot(ctx context.Cont
 		return err
 	}
 	return authority.ReleaseNativeWorkerResources(ctx, identity, root, launcher.principal)
+}
+
+func (launcher *osNativeWorkerLauncher) ReleaseNativeWorkerRootScope(ctx context.Context, scope NativeWorkerRootScope) error {
+	if launcher == nil || launcher.readiness == nil || ctx == nil || scope.Identity.key() == "" || scope.Root == "" {
+		return ErrNativeAgentLauncherUnavailable
+	}
+	authority, ok := launcher.readiness.(NativeWorkerRootScopeAuthority)
+	if !ok {
+		if scope.WorkspaceRoot == "" {
+			if legacy, supported := launcher.readiness.(NativeWorkerRootAuthority); supported {
+				return legacy.ReleaseNativeWorkerResources(ctx, scope.Identity, scope.Root, launcher.principal)
+			}
+		}
+		return errors.Join(ErrNativeAgentLauncherUnavailable, errors.New("protected broker cannot release the complete worker lease scope"))
+	}
+	if err := ctx.Err(); err != nil {
+		return err
+	}
+	return authority.ReleaseNativeWorkerScope(ctx, scope, launcher.principal)
 }

@@ -110,8 +110,7 @@ func inspectService(r Resource) (Observation, error) {
 	o.OriginalStartType = cfg.StartType
 	o.OriginalSIDType = cfg.SidType
 	o.IdentityVerified = cfg.ServiceType == windows.SERVICE_WIN32_OWN_PROCESS && strings.EqualFold(cfg.ServiceStartName, r.Account)
-	serviceSID, _, _, err := windows.LookupSID("", r.Account)
-	if err != nil || serviceSID == nil || !strings.HasPrefix(serviceSID.String(), "S-1-5-80-") {
+	if _, _, err := protectedServiceSIDs(); err != nil {
 		o.IdentityVerified = false
 	}
 	o.IdentityVerified = o.IdentityVerified && strings.EqualFold(cfg.BinaryPathName, `"`+r.Image+`"`)
@@ -142,11 +141,7 @@ func inspectDirectory(r Resource) (Observation, error) {
 	if attrs&windows.FILE_ATTRIBUTE_DIRECTORY == 0 || attrs&windows.FILE_ATTRIBUTE_REPARSE_POINT != 0 {
 		return o, ErrUnsafe
 	}
-	broker, _, _, err := windows.LookupSID("", `NT SERVICE\CodeMCPCredentialBroker`)
-	if err != nil {
-		return o, err
-	}
-	worker, _, _, err := windows.LookupSID("", `NT SERVICE\CodeMCPWorkerHelper`)
+	broker, worker, err := protectedServiceSIDs()
 	if err != nil {
 		return o, err
 	}
@@ -195,6 +190,19 @@ func safeWindowsParents(name string) bool {
 	}
 }
 
+func protectedServiceSIDs() (*windows.SID, *windows.SID, error) {
+	broker, _, _, brokerErr := windows.LookupSID("", `NT SERVICE\CodeMCPCredentialBroker`)
+	worker, _, _, workerErr := windows.LookupSID("", `NT SERVICE\CodeMCPWorkerHelper`)
+	if brokerErr != nil || workerErr != nil || !dedicatedServiceSIDs(broker, worker) {
+		return nil, nil, ErrUnsafe
+	}
+	return broker, worker, nil
+}
+
+func dedicatedServiceSIDs(broker, worker *windows.SID) bool {
+	return broker != nil && worker != nil && separateVirtualServiceSIDs(broker.String(), worker.String())
+}
+
 func serviceSecurity(sd *windows.SECURITY_DESCRIPTOR) (bool, bool) {
 	if sd == nil {
 		return false, false
@@ -215,10 +223,21 @@ func secretSecurity(sd *windows.SECURITY_DESCRIPTOR, broker, worker *windows.SID
 	}
 	owner, _, err := sd.Owner()
 	validOwner := err == nil && owner != nil && owner.Equals(broker)
-	return validOwner, validOwner && aclStrict(sd, []*windows.SID{broker}, worker)
+	return validOwner, validOwner && aclStrictFile(sd, []*windows.SID{broker}, worker)
 }
 
 func aclStrict(sd *windows.SECURITY_DESCRIPTOR, permitted []*windows.SID, denied *windows.SID) bool {
+	return aclStrictRights(sd, permitted, denied, false)
+}
+
+func aclStrictFile(sd *windows.SECURITY_DESCRIPTOR, permitted []*windows.SID, denied *windows.SID) bool {
+	return aclStrictRights(sd, permitted, denied, true)
+}
+
+func aclStrictRights(sd *windows.SECURITY_DESCRIPTOR, permitted []*windows.SID, denied *windows.SID, file bool) bool {
+	if sd == nil || len(permitted) == 0 {
+		return false
+	}
 	control, _, err := sd.Control()
 	if err != nil || control&windows.SE_DACL_PROTECTED == 0 {
 		return false
@@ -230,7 +249,8 @@ func aclStrict(sd *windows.SECURITY_DESCRIPTOR, permitted []*windows.SID, denied
 	seen := map[string]bool{}
 	for i := uint32(0); i < uint32(dacl.AceCount); i++ {
 		var ace *windows.ACCESS_ALLOWED_ACE
-		if windows.GetAce(dacl, i, &ace) != nil || ace == nil || ace.Header.AceFlags != 0 || ace.Mask != windows.GENERIC_ALL {
+		if windows.GetAce(dacl, i, &ace) != nil || ace == nil || ace.Header.AceFlags != 0 ||
+			(ace.Mask != windows.GENERIC_ALL && (!file || ace.Mask != 0x001F01FF)) {
 			return false
 		}
 		id := (*windows.SID)(unsafe.Pointer(&ace.SidStart))

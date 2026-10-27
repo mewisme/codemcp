@@ -29,10 +29,11 @@ type HelperProbeRequest struct {
 }
 
 type HelperProbeResponse struct {
-	Version       int    `json:"version"`
-	Verified      bool   `json:"verified"`
-	Nonce         string `json:"nonce"`
-	RequestDigest string `json:"request_digest"`
+	Version       int           `json:"version"`
+	Verified      bool          `json:"verified"`
+	Nonce         string        `json:"nonce"`
+	RequestDigest string        `json:"request_digest"`
+	AccessReport  *AccessReport `json:"access_report,omitempty"`
 }
 
 func helperRequestDigest(body []byte) string {
@@ -127,26 +128,24 @@ func (s *LinuxHelperServer) ServeConnection(ctx context.Context, conn *net.UnixC
 	if err = conn.SetDeadline(time.Now().Add(helperDeadline)); err != nil {
 		return err
 	}
-	var length [4]byte
-	if _, err = io.ReadFull(conn, length[:]); err != nil {
-		return errors.Join(ErrGrant, err)
-	}
-	n := binary.BigEndian.Uint32(length[:])
-	if n == 0 || n > helperMaxFrame {
-		return ErrGrant
-	}
-	body := make([]byte, n)
-	if _, err = io.ReadFull(conn, body); err != nil {
-		return errors.Join(ErrGrant, err)
+	body, err := readAuthenticatedHelperPacket(conn, peer)
+	if err != nil {
+		return err
 	}
 	var req HelperProbeRequest
 	if err = decodeHelperRequest(body, &req); err != nil {
 		return ErrGrant
 	}
-	if req.Version != helperWireVersion || req.Grant.Version != signedWorkerGrantVersion || req.Grant.Scope.Operation != OperationVerify || req.Lease.File.Device == 0 || req.Lease.File.Inode == 0 {
+	operation := req.Grant.Scope.Operation
+	if req.Version != helperWireVersion || req.Grant.Version != signedWorkerGrantVersion || req.Lease.File.Device == 0 || req.Lease.File.Inode == 0 {
 		return ErrGrant
 	}
-	scope := GrantScope{Operation: OperationVerify, BrokerUID: s.config.BrokerUID, ControllerUID: s.config.ControllerUID, WorkspaceID: req.Lease.Request.WorkspaceID, AttemptID: req.Lease.Request.AttemptID, WorkspaceRoot: req.Lease.Request.WorkspaceRoot, Root: req.Lease.Request.Root, WorkerUID: req.Lease.Request.WorkerUID, WorkerGID: req.Lease.Request.WorkerGID}
+	switch operation {
+	case OperationProvision, OperationVerify, OperationRelease:
+	default:
+		return ErrGrant
+	}
+	scope := GrantScope{Operation: operation, BrokerUID: s.config.BrokerUID, ControllerUID: s.config.ControllerUID, WorkspaceID: req.Lease.Request.WorkspaceID, AttemptID: req.Lease.Request.AttemptID, WorkspaceRoot: req.Lease.Request.WorkspaceRoot, Root: req.Lease.Request.Root, WorkerUID: req.Lease.Request.WorkerUID, WorkerGID: req.Lease.Request.WorkerGID}
 	if err = validateRequest(s.config, req.Lease.Request); err != nil {
 		return err
 	}
@@ -156,33 +155,118 @@ func (s *LinuxHelperServer) ServeConnection(ctx context.Context, conn *net.UnixC
 	if err = s.grants.AuthorizeWorkerGrant(WithSignedWorkerGrant(ctx, req.Grant), scope); err != nil {
 		return errors.Join(ErrGrant, err)
 	}
-	return withActiveLinuxLease(ctx, s.config, req.Lease, func() error {
-		file, err := inspectRoot(req.Lease.Request.Root, s.config, req.Lease.Request.WorkerUID, req.Lease.Request.WorkerGID)
-		if err != nil || file != req.Lease.File {
-			return ErrLease
-		}
-		report, err := s.authority.InspectWorkerAccess(ctx, req.Lease, append([]string(nil), s.config.OperatorConfigRoots...))
-		if err != nil {
-			return errors.Join(ErrAccess, err)
-		}
-		if err = validateAccessReport(s.config, req.Lease, report); err != nil {
+	return withLinuxOperationLease(ctx, s.config, req.Lease, operation, func() error {
+		if err := verifyStagingBoundary(s.config); err != nil {
 			return err
 		}
-		file, err = inspectRoot(req.Lease.Request.Root, s.config, req.Lease.Request.WorkerUID, req.Lease.Request.WorkerGID)
-		if err != nil || file != req.Lease.File {
-			return ErrLease
+		var accessReport *AccessReport
+		switch operation {
+		case OperationProvision:
+			if err := helperMatchRoot(s.config, req.Lease, s.config.ControllerUID, s.config.ControllerGID); err != nil {
+				return err
+			}
+			if err := s.authority.ProvisionRoot(ctx, req.Lease); err != nil {
+				return err
+			}
+			if err := helperMatchRoot(s.config, req.Lease, req.Lease.Request.WorkerUID, req.Lease.Request.WorkerGID); err != nil {
+				return err
+			}
+		case OperationVerify:
+			if err := helperMatchRoot(s.config, req.Lease, req.Lease.Request.WorkerUID, req.Lease.Request.WorkerGID); err != nil {
+				return err
+			}
+			report, err := s.authority.InspectWorkerAccess(ctx, req.Lease, append([]string(nil), s.config.OperatorConfigRoots...))
+			if err != nil {
+				return errors.Join(ErrAccess, err)
+			}
+			if err := validateAccessReport(s.config, req.Lease, report); err != nil {
+				return err
+			}
+			accessReport = &report
+			if err := helperMatchRoot(s.config, req.Lease, req.Lease.Request.WorkerUID, req.Lease.Request.WorkerGID); err != nil {
+				return err
+			}
+		case OperationRelease:
+			if err := helperMatchRoot(s.config, req.Lease, req.Lease.Request.WorkerUID, req.Lease.Request.WorkerGID); err != nil {
+				return err
+			}
+			if err := s.authority.ReleaseRoot(ctx, req.Lease); err != nil {
+				return err
+			}
+			if err := requireRootAbsent(req.Lease.Request.Root, s.config); err != nil {
+				return err
+			}
+		default:
+			return ErrGrant
 		}
 		if ctx.Err() != nil {
 			return ErrGrant
 		}
-		response, _ := json.Marshal(HelperProbeResponse{Version: helperWireVersion, Verified: true, Nonce: req.Grant.Nonce, RequestDigest: helperRequestDigest(body)})
-		binary.BigEndian.PutUint32(length[:], uint32(len(response)))
-		if _, err = io.Copy(conn, bytes.NewReader(length[:])); err != nil {
-			return err
+		response, err := json.Marshal(HelperProbeResponse{Version: helperWireVersion, Verified: true, Nonce: req.Grant.Nonce, RequestDigest: helperRequestDigest(body), AccessReport: accessReport})
+		if err != nil {
+			return ErrGrant
 		}
-		_, err = io.Copy(conn, bytes.NewReader(response))
-		return err
+		return writeHelperPacket(conn, response)
 	})
+}
+
+func readAuthenticatedHelperPacket(conn *net.UnixConn, peer *unix.Ucred) ([]byte, error) {
+	if conn == nil || peer == nil || peer.Pid <= 0 {
+		return nil, ErrIdentity
+	}
+	raw, err := conn.SyscallConn()
+	if err != nil {
+		return nil, ErrIdentity
+	}
+	var optionErr error
+	if err := raw.Control(func(fd uintptr) {
+		optionErr = unix.SetsockoptInt(int(fd), unix.SOL_SOCKET, unix.SO_PASSCRED, 1)
+	}); err != nil || optionErr != nil {
+		return nil, ErrIdentity
+	}
+	packet := make([]byte, helperMaxFrame+5)
+	credentials := make([]byte, unix.CmsgSpace(unix.SizeofUcred))
+	n, oobn, flags, _, err := conn.ReadMsgUnix(packet, credentials)
+	if err != nil || flags&(unix.MSG_TRUNC|unix.MSG_CTRUNC) != 0 || n < 5 || n > helperMaxFrame+4 {
+		return nil, ErrGrant
+	}
+	if binary.BigEndian.Uint32(packet[:4]) != uint32(n-4) {
+		return nil, ErrGrant
+	}
+	messages, err := unix.ParseSocketControlMessage(credentials[:oobn])
+	if err != nil || len(messages) != 1 {
+		return nil, ErrIdentity
+	}
+	sender, err := unix.ParseUnixCredentials(&messages[0])
+	if err != nil || sender.Pid != peer.Pid || sender.Uid != peer.Uid || sender.Gid != peer.Gid {
+		return nil, ErrIdentity
+	}
+	return packet[4:n], nil
+}
+
+func writeHelperPacket(conn *net.UnixConn, body []byte) error {
+	if conn == nil || len(body) == 0 || len(body) > helperMaxFrame {
+		return ErrGrant
+	}
+	packet := make([]byte, 4+len(body))
+	binary.BigEndian.PutUint32(packet[:4], uint32(len(body)))
+	copy(packet[4:], body)
+	n, _, err := conn.WriteMsgUnix(packet, nil, nil)
+	if err != nil {
+		return err
+	}
+	if n != len(packet) {
+		return io.ErrShortWrite
+	}
+	return nil
+}
+
+func helperMatchRoot(cfg Config, lease RootLease, uid, gid uint32) error {
+	file, err := inspectRoot(lease.Request.Root, cfg, uid, gid)
+	if err != nil || file != lease.File {
+		return ErrLease
+	}
+	return nil
 }
 
 // decodeHelperRequest refuses unknown members and duplicate keys at every

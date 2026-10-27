@@ -427,7 +427,7 @@ func (m *ProcessManager) Start(ctx context.Context, workspaceID, command string)
 				err = checkNativeAdmissionPreflight(ctx, native)
 			}
 			if err == nil {
-				err = m.shell.claimNativeAgentRoot(identity, request.WorkspaceID, request.AgentRoot, native)
+				err = m.shell.claimNativeAgentRequest(request, native)
 			}
 			if err == nil {
 				releaseNative, err = m.shell.beginNativeWorkerUse(identity)

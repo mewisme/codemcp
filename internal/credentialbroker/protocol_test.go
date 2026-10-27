@@ -108,3 +108,43 @@ func TestReadinessProtocolRejectsOversizedFrameWithoutAllocatingPayload(t *testi
 		t.Fatalf("oversized broker request was accepted: %v", err)
 	}
 }
+
+func TestWorkerOperationProtocolSeparatesStatusAndAuthenticatedOperations(t *testing.T) {
+	t.Setenv("CM_CONFIG_DIR", t.TempDir())
+	read := func(value string) (request, *workerOperationRequest, error) {
+		var frame bytes.Buffer
+		var header [4]byte
+		binary.BigEndian.PutUint32(header[:], uint32(len(value)))
+		_, _ = frame.Write(header[:])
+		_, _ = frame.WriteString(value)
+		status, scope, worker, err := readBrokerRequest(&frame)
+		if scope != nil {
+			t.Fatal("worker operation frame interpreted as privileged scope inspection")
+		}
+		return status, worker, err
+	}
+	requestID := "0123456789abcdef0123456789abcdef"
+	frame := `{"version":1,"operation":"worker.verify","request_id":"` + requestID + `","payload":{}}`
+	status, worker, err := read(frame)
+	if err != nil || worker == nil || status.Operation != "" || worker.Operation != OperationWorkerVerify || worker.RequestID != requestID {
+		t.Fatalf("worker frame not classified as a dedicated operation: %v %#v %#v", err, status, worker)
+	}
+	for _, value := range []string{
+		`{"version":1,"operation":"worker.verify"}`,
+		`{"version":1,"operation":"worker.verify","request_id":"` + requestID + `","payload":{},"Payload":{}}`,
+		`{"version":1,"operation":"worker.verify","request_id":"` + requestID + `","payload":null}`,
+		`{"version":1,"operation":"worker.delete","request_id":"` + requestID + `","payload":{}}`,
+		`{"version":1,"operation":"worker.verify","request_id":"BAD","payload":{}}`,
+	} {
+		status, worker, err := read(value)
+		if value == `{"version":1,"operation":"worker.verify"}` {
+			if err != nil || status.Operation != OperationWorkerVerify || worker != nil {
+				t.Fatalf("legacy readiness frame misclassified: %v %#v %#v", err, status, worker)
+			}
+			continue
+		}
+		if !errors.Is(err, ErrProtocol) || worker != nil {
+			t.Fatalf("malformed worker frame reached handler: %v %#v", err, worker)
+		}
+	}
+}

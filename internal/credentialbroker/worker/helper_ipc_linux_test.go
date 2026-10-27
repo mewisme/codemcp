@@ -3,6 +3,7 @@
 package worker
 
 import (
+	"bytes"
 	"context"
 	"encoding/binary"
 	"encoding/json"
@@ -10,11 +11,24 @@ import (
 	"fmt"
 	"net"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"testing"
+	"time"
 
+	"go.mewis.me/codemcp/internal/testutil"
 	"golang.org/x/sys/unix"
 )
+
+func shortHelperSocketDir(t *testing.T) string {
+	t.Helper()
+	dir, err := testutil.MkdirTemp("hs-")
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = testutil.RemoveAll(dir) })
+	return dir
+}
 
 func TestHelperPeerCredentialPolicy(t *testing.T) {
 	if helperPeerAllowed(nil, 1001, 1001) || helperPeerAllowed(&unix.Ucred{Uid: 1001, Gid: 1001, Pid: 5}, 0, 1001) || helperPeerAllowed(&unix.Ucred{Uid: 1002, Gid: 1001, Pid: 5}, 1001, 1001) || helperPeerAllowed(&unix.Ucred{Uid: 1001, Gid: 1002, Pid: 5}, 1001, 1001) || helperPeerAllowed(&unix.Ucred{Uid: 1001, Gid: 1001, Pid: 0}, 1001, 1001) {
@@ -25,9 +39,132 @@ func TestHelperPeerCredentialPolicy(t *testing.T) {
 	}
 }
 
+func helperPacketPair(t *testing.T) (*net.UnixConn, *net.UnixConn) {
+	t.Helper()
+	path := filepath.Join(shortHelperSocketDir(t), "helper.sock")
+	listener, err := net.ListenUnix("unixpacket", &net.UnixAddr{Name: path, Net: "unixpacket"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = listener.Close() })
+	raw, err := listener.SyscallConn()
+	if err != nil {
+		t.Fatal(err)
+	}
+	var optionErr error
+	if err := raw.Control(func(fd uintptr) {
+		optionErr = unix.SetsockoptInt(int(fd), unix.SOL_SOCKET, unix.SO_PASSCRED, 1)
+	}); err != nil || optionErr != nil {
+		t.Fatalf("enable kernel credentials: %v %v", err, optionErr)
+	}
+	client, err := net.DialUnix("unixpacket", nil, &net.UnixAddr{Name: path, Net: "unixpacket"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = client.Close() })
+	server, err := listener.AcceptUnix()
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = server.Close() })
+	if err := server.SetDeadline(time.Now().Add(3 * time.Second)); err != nil {
+		t.Fatal(err)
+	}
+	return client, server
+}
+
+func TestAuthenticatedHelperPacketBindsKernelSender(t *testing.T) {
+	t.Setenv("CM_CONFIG_DIR", t.TempDir())
+	client, server := helperPacketPair(t)
+	peer, err := helperKernelPeer(server)
+	if err != nil {
+		t.Fatal(err)
+	}
+	body := []byte(`{"version":2,"grant":{"nonce":"test"}}`)
+	if err := writeHelperPacket(client, body); err != nil {
+		t.Fatal(err)
+	}
+	got, err := readAuthenticatedHelperPacket(server, peer)
+	if err != nil || !bytes.Equal(got, body) {
+		t.Fatalf("same-process credentialed packet refused: %v", err)
+	}
+	if err := writeHelperPacket(client, body); err != nil {
+		t.Fatal(err)
+	}
+	other := *peer
+	other.Gid++
+	if _, err := readAuthenticatedHelperPacket(server, &other); !errors.Is(err, ErrIdentity) {
+		t.Fatalf("wrong sender GID accepted: %v", err)
+	}
+}
+
+func TestAuthenticatedHelperPacketRejectsPassedConnection(t *testing.T) {
+	if os.Getenv("CM_WORKER_PACKET_CHILD") == "1" {
+		file := os.NewFile(3, "passed-helper-connection")
+		if file == nil {
+			t.Fatal("missing passed socket")
+		}
+		defer file.Close()
+		conn, err := net.FileConn(file)
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer conn.Close()
+		if err := writeHelperPacket(conn.(*net.UnixConn), []byte(`{"version":2}`)); err != nil {
+			t.Fatal(err)
+		}
+		return
+	}
+	t.Setenv("CM_CONFIG_DIR", t.TempDir())
+	client, server := helperPacketPair(t)
+	peer, err := helperKernelPeer(server)
+	if err != nil {
+		t.Fatal(err)
+	}
+	file, err := client.File()
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer file.Close()
+	cmd := exec.Command(os.Args[0], "-test.run=^TestAuthenticatedHelperPacketRejectsPassedConnection$")
+	cmd.Env = append(os.Environ(), "CM_WORKER_PACKET_CHILD=1")
+	cmd.ExtraFiles = []*os.File{file}
+	if err := cmd.Start(); err != nil {
+		t.Fatal(err)
+	}
+	_, err = readAuthenticatedHelperPacket(server, peer)
+	if !errors.Is(err, ErrIdentity) {
+		t.Fatalf("child reused broker-authenticated socket: %v", err)
+	}
+	if err := cmd.Wait(); err != nil {
+		t.Fatalf("child handoff fixture failed: %v", err)
+	}
+}
+
+func TestAuthenticatedHelperPacketRejectsFragmentedAndOversizedFrames(t *testing.T) {
+	t.Setenv("CM_CONFIG_DIR", t.TempDir())
+	for _, packet := range [][]byte{
+		{0, 0, 0, 4, 'a'},
+		{0, 0, 0, 0},
+		bytes.Repeat([]byte{'x'}, helperMaxFrame+5),
+	} {
+		client, server := helperPacketPair(t)
+		if _, _, err := client.WriteMsgUnix(packet, nil, nil); err != nil {
+			t.Fatal(err)
+		}
+		peer, err := helperKernelPeer(server)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if _, err := readAuthenticatedHelperPacket(server, peer); !errors.Is(err, ErrGrant) {
+			t.Fatalf("malformed packet accepted: %v", err)
+		}
+	}
+}
+
 func TestHelperReadsKernelPeerCredentials(t *testing.T) {
 	t.Setenv("CM_CONFIG_DIR", t.TempDir())
-	path := filepath.Join(t.TempDir(), "peer.sock")
+	path := filepath.Join(shortHelperSocketDir(t), "peer.sock")
 	listener, err := net.ListenUnix("unix", &net.UnixAddr{Name: path, Net: "unix"})
 	if err != nil {
 		t.Fatal(err)
@@ -62,7 +199,7 @@ func TestHelperRejectsUnprivilegedConstruction(t *testing.T) {
 }
 
 func TestHelperRejectsForgedPeerBeforePayload(t *testing.T) {
-	dir := t.TempDir()
+	dir := shortHelperSocketDir(t)
 	path := filepath.Join(dir, "helper.sock")
 	listener, err := net.ListenUnix("unix", &net.UnixAddr{Name: path, Net: "unix"})
 	if err != nil {

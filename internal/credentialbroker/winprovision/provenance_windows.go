@@ -49,7 +49,7 @@ func verifyInstallerDirectory(child string) error {
 			return ErrUnsafe
 		}
 		owner, _, err := sd.Owner()
-		if err != nil || owner == nil || !owner.Equals(system) && !owner.Equals(admin) || !aclStrict(sd, []*windows.SID{system, admin}, nil) {
+		if err != nil || owner == nil || !owner.Equals(system) && !owner.Equals(admin) || !aclStrictFile(sd, []*windows.SID{system, admin}, nil) {
 			return ErrUnsafe
 		}
 	}
@@ -63,7 +63,7 @@ func protectedFileDescriptor() (*windows.SECURITY_DESCRIPTOR, error) {
 	}
 	system, _ := windows.StringToSid("S-1-5-18")
 	admin, _ := windows.StringToSid("S-1-5-32-544")
-	if !aclStrict(sd, []*windows.SID{system, admin}, nil) {
+	if !aclStrictFile(sd, []*windows.SID{system, admin}, nil) {
 		return nil, ErrUnsafe
 	}
 	return sd, nil
@@ -90,7 +90,7 @@ func readApproved(path string) ([]byte, error) {
 	system, _ := windows.StringToSid("S-1-5-18")
 	admin, _ := windows.StringToSid("S-1-5-32-544")
 	owner, _, err := sd.Owner()
-	if err != nil || owner == nil || !owner.Equals(system) && !owner.Equals(admin) || !aclStrict(sd, []*windows.SID{system, admin}, nil) {
+	if err != nil || owner == nil || !owner.Equals(system) && !owner.Equals(admin) || !aclStrictFile(sd, []*windows.SID{system, admin}, nil) {
 		return nil, ErrDenied
 	}
 	data := make([]byte, info.FileSizeLow)
@@ -123,7 +123,7 @@ func writeImmutable(path string, data []byte) error {
 	system, _ := windows.StringToSid("S-1-5-18")
 	admin, _ := windows.StringToSid("S-1-5-32-544")
 	owner, _, err := got.Owner()
-	if err != nil || owner == nil || !owner.Equals(system) && !owner.Equals(admin) || !aclStrict(got, []*windows.SID{system, admin}, nil) {
+	if err != nil || owner == nil || !owner.Equals(system) && !owner.Equals(admin) || !aclStrictFile(got, []*windows.SID{system, admin}, nil) {
 		return ErrUnsafe
 	}
 	var n uint32

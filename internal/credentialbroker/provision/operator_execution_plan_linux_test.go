@@ -9,6 +9,7 @@ import (
 	"os/user"
 	"reflect"
 	"strconv"
+	"strings"
 	"syscall"
 	"testing"
 	"time"
@@ -36,7 +37,7 @@ func linuxPlanProbe(req OperatorPreviewRequest, present, unit bool) linuxProvisi
 		if present {
 			for _, p := range principals {
 				if name == p.Account || name == strconv.Itoa(p.UID) {
-					return &user.User{Username: p.Account, Uid: strconv.Itoa(p.UID), Gid: strconv.Itoa(p.GID)}, nil
+					return &user.User{Username: p.Account, Uid: strconv.Itoa(p.UID), Gid: strconv.Itoa(p.GID), HomeDir: "/nonexistent"}, nil
 				}
 			}
 		}
@@ -53,6 +54,11 @@ func linuxPlanProbe(req OperatorPreviewRequest, present, unit bool) linuxProvisi
 		return nil, os.ErrNotExist
 	}
 	stat := func(path string) (os.FileInfo, error) {
+		switch path {
+		case "/", "/run", "/run/codemcp", "/run/codemcp/operator-preview",
+			"/var", "/var/lib", "/var/lib/codemcp", "/var/lib/codemcp/operator-preview":
+			return provisioningFileInfo{mode: os.ModeDir | 0755, link: 1}, nil
+		}
 		if path == "/etc" || path == "/etc/systemd" || path == "/etc/systemd/system" {
 			return provisioningFileInfo{mode: os.ModeDir | 0755, link: 1}, nil
 		}
@@ -76,7 +82,25 @@ func linuxPlanProbe(req OperatorPreviewRequest, present, unit bool) linuxProvisi
 	return linuxProvisionProbe{
 		userByName: lookup, userByID: lookup, groupByName: groupLookup, groupByID: groupLookup,
 		groupIDs: func(u *user.User) ([]string, error) { return []string{u.Gid}, nil },
-		lstat:    stat,
+		getent: func(database, key string) (string, bool, error) {
+			if !present {
+				return "", false, nil
+			}
+			for _, p := range principals {
+				switch database {
+				case "passwd":
+					if key == p.Account || key == strconv.Itoa(p.UID) {
+						return p.Account + ":x:" + strconv.Itoa(p.UID) + ":" + strconv.Itoa(p.GID) + ":service:/nonexistent:/usr/sbin/nologin", true, nil
+					}
+				case "group":
+					if key == p.Account || key == strconv.Itoa(p.GID) {
+						return p.Account + ":x:" + strconv.Itoa(p.GID) + ":", true, nil
+					}
+				}
+			}
+			return "", false, nil
+		},
+		lstat: stat,
 	}
 }
 
@@ -186,6 +210,100 @@ func TestLinuxProvisioningRejectsIdentityCollisionsAndMembership(t *testing.T) {
 	}
 }
 
+func TestLinuxProvisioningRequiresNSSServiceAccountProvenance(t *testing.T) {
+	t.Setenv("CM_CONFIG_DIR", t.TempDir())
+	for _, tc := range []struct {
+		name string
+		edit func(*linuxProvisionProbe, OperatorPreviewRequest)
+	}{
+		{"interactive_shell", func(p *linuxProvisionProbe, r OperatorPreviewRequest) {
+			base := p.getent
+			p.getent = func(db, key string) (string, bool, error) {
+				value, present, err := base(db, key)
+				if db == "passwd" && present {
+					return strings.Replace(value, "/usr/sbin/nologin", "/bin/bash", 1), true, nil
+				}
+				return value, present, err
+			}
+		}},
+		{"interactive_home", func(p *linuxProvisionProbe, r OperatorPreviewRequest) {
+			base := p.getent
+			p.getent = func(db, key string) (string, bool, error) {
+				value, present, err := base(db, key)
+				if db == "passwd" && present {
+					return strings.Replace(value, "/nonexistent", "/home/operator", 1), true, nil
+				}
+				return value, present, err
+			}
+		}},
+		{"private_group_contains_foreign_member", func(p *linuxProvisionProbe, r OperatorPreviewRequest) {
+			base := p.getent
+			p.getent = func(db, key string) (string, bool, error) {
+				value, present, err := base(db, key)
+				if db == "group" && present {
+					return value + "operator", true, nil
+				}
+				return value, present, err
+			}
+		}},
+		{"raw_nss_name_id_disagree", func(p *linuxProvisionProbe, r OperatorPreviewRequest) {
+			base := p.getent
+			p.getent = func(db, key string) (string, bool, error) {
+				value, present, err := base(db, key)
+				if db == "passwd" && key == strconv.Itoa(r.Principals.Broker.UID) {
+					return "foreign:x:31001:31001:service:/nonexistent:/usr/sbin/nologin", true, nil
+				}
+				return value, present, err
+			}
+		}},
+		{"nss_missing_despite_go_lookup", func(p *linuxProvisionProbe, r OperatorPreviewRequest) {
+			p.getent = func(string, string) (string, bool, error) { return "", false, nil }
+		}},
+		{"nss_failure", func(p *linuxProvisionProbe, r OperatorPreviewRequest) {
+			p.getent = func(string, string) (string, bool, error) { return "", false, errors.New("NSS backend unavailable") }
+		}},
+		{"nss_probe_unavailable", func(p *linuxProvisionProbe, r OperatorPreviewRequest) { p.getent = nil }},
+		{"non_service_home_in_go_lookup", func(p *linuxProvisionProbe, r OperatorPreviewRequest) {
+			base := p.userByName
+			p.userByName = func(key string) (*user.User, error) {
+				account, err := base(key)
+				if err == nil {
+					copy := *account
+					copy.HomeDir = "/home/operator"
+					return &copy, nil
+				}
+				return account, err
+			}
+		}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			req := operatorPreviewFixture()
+			probe := linuxPlanProbe(req, true, true)
+			tc.edit(&probe, req)
+			result, err := buildLinuxPlanWithProbe(req, probe)
+			if !errors.Is(err, ErrIdentity) || !reflect.DeepEqual(result, LinuxProvisioningPlan{}) {
+				t.Fatalf("untrusted service identity accepted: %+v %v", result, err)
+			}
+		})
+	}
+	for _, op := range []Operation{Install, Repair, Uninstall} {
+		t.Run(string(op)+"_absent_nss_collision", func(t *testing.T) {
+			req := operatorPreviewFixture()
+			req.Operation = op
+			probe := linuxPlanProbe(req, false, false)
+			probe.getent = func(db, key string) (string, bool, error) {
+				if db == "passwd" && key == req.Principals.Broker.Account {
+					return "foreign:x:31001:31001:service:/nonexistent:/usr/sbin/nologin", true, nil
+				}
+				return "", false, nil
+			}
+			if _, err := buildLinuxPlanWithProbe(req, probe); !errors.Is(err, ErrIdentity) {
+				t.Fatalf("missing account collision accepted for %s: %v", op, err)
+			}
+		})
+	}
+}
+
 func TestLinuxProvisioningRejectsUnsafeServiceUnitAndDirectory(t *testing.T) {
 	t.Setenv("CM_CONFIG_DIR", t.TempDir())
 	for _, tc := range []struct {
@@ -217,6 +335,47 @@ func TestLinuxProvisioningRejectsUnsafeServiceUnitAndDirectory(t *testing.T) {
 				t.Fatalf("unsafe ownership accepted: plan=%+v err=%v", plan, err)
 			}
 		})
+	}
+}
+
+func TestLinuxProvisioningRejectsUntrustedPrivateDirectoryAncestors(t *testing.T) {
+	t.Setenv("CM_CONFIG_DIR", t.TempDir())
+	for _, op := range []Operation{Install, Repair, Uninstall} {
+		for _, tc := range []struct {
+			name    string
+			path    string
+			info    provisioningFileInfo
+			missing bool
+		}{
+			{"runtime_parent_world_writable", "/run/codemcp/operator-preview", provisioningFileInfo{mode: os.ModeDir | 0777}, false},
+			{"runtime_parent_foreign_owner", "/run/codemcp/operator-preview", provisioningFileInfo{mode: os.ModeDir | 0755, uid: 1000}, false},
+			{"runtime_parent_foreign_group", "/run/codemcp/operator-preview", provisioningFileInfo{mode: os.ModeDir | 0755, gid: 1000}, false},
+			{"runtime_parent_symlink", "/run/codemcp/operator-preview", provisioningFileInfo{mode: os.ModeSymlink | 0777}, false},
+			{"storage_parent_group_writable", "/var/lib/codemcp/operator-preview", provisioningFileInfo{mode: os.ModeDir | 0775}, false},
+			{"storage_parent_setgid", "/var/lib/codemcp/operator-preview", provisioningFileInfo{mode: os.ModeDir | os.ModeSetgid | 0755}, false},
+			{"storage_root_prefix_missing", "/var/lib", provisioningFileInfo{}, true},
+			{"runtime_root_prefix_missing", "/run", provisioningFileInfo{}, true},
+		} {
+			t.Run(string(op)+"_"+tc.name, func(t *testing.T) {
+				req := operatorPreviewFixture()
+				req.Operation = op
+				probe := linuxPlanProbe(req, true, true)
+				base := probe.lstat
+				probe.lstat = func(path string) (os.FileInfo, error) {
+					if path == tc.path {
+						if tc.missing {
+							return nil, os.ErrNotExist
+						}
+						return tc.info, nil
+					}
+					return base(path)
+				}
+				plan, err := buildLinuxPlanWithProbe(req, probe)
+				if !errors.Is(err, ErrUnsafePath) || !reflect.DeepEqual(plan, LinuxProvisioningPlan{}) {
+					t.Fatalf("untrusted directory ancestor was accepted: %+v %v", plan, err)
+				}
+			})
+		}
 	}
 }
 

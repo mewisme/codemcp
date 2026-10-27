@@ -50,6 +50,7 @@ type fakeHost struct {
 	orphan    bool
 	failAt    string
 	failUndo  bool
+	verified  int
 }
 
 func newFakeHost() *fakeHost { return &fakeHost{resources: map[string]Observation{}} }
@@ -101,7 +102,83 @@ func (h *fakeHost) Finish(context.Context) error {
 	h.orphan = false
 	return nil
 }
+func (h *fakeHost) VerifyActivation(_ context.Context, _ Proposal) error {
+	h.verified++
+	if h.failAt == "activate" {
+		return ErrUnsafe
+	}
+	return nil
+}
 func (h *fakeHost) Close() error { h.closed = true; return nil }
+
+type fakeIdentityGroups struct{ value string }
+
+func (f fakeIdentityGroups) Run(_ context.Context, binary string, args ...string) ([]byte, error) {
+	if binary != "/usr/bin/id" || strings.Join(args, " ") != "-G mew" {
+		return nil, ErrUnsafe
+	}
+	return []byte(f.value), nil
+}
+
+func TestControllerGroupIsolationRejectsSharedCredentials(t *testing.T) {
+	for _, tc := range []struct {
+		groups string
+		valid  bool
+	}{
+		{"20 12 61 80", true},
+		{"20 420 80", false},
+		{"20 421", false},
+		{"20 0", false},
+		{"20 20", false},
+		{"80", false},
+		{"20 invalid", false},
+		{"", false},
+	} {
+		got := verifyControllerGroupIsolation(context.Background(), fakeIdentityGroups{value: tc.groups}, testConfig())
+		if (got == nil) != tc.valid {
+			t.Fatalf("invalid supplemental group membership accepted=%t groups=%q err=%v", got == nil, tc.groups, got)
+		}
+	}
+}
+
+func TestPrivateGroupRecordRejectsAliasesAndMembership(t *testing.T) {
+	resource := Resource{Kind: Account, Name: BrokerName, UID: 420, GID: 420}
+	for _, tc := range []struct {
+		record string
+		valid  bool
+	}{
+		{"PrimaryGroupID: 420\nRecordName: _codemcp_broker\nGeneratedUID: TEST\n", true},
+		{"PrimaryGroupID: 421\nRecordName: _codemcp_broker\n", false},
+		{"PrimaryGroupID: 420\nRecordName: staff\n", false},
+		{"PrimaryGroupID: 420\nPrimaryGroupID: 420\nRecordName: _codemcp_broker\n", false},
+		{"PrimaryGroupID: 420\nRecordName: _codemcp_broker\n extra\n", false},
+		{"PrimaryGroupID: 420\nRecordName: _codemcp_broker\nGroupMembership: mew\n", false},
+		{"PrimaryGroupID: 420\nRecordName: _codemcp_broker\nGroupMembers:\n", false},
+		{"", false},
+	} {
+		if got := validPrivateGroupRecord([]byte(tc.record), resource); got != tc.valid {
+			t.Fatalf("unsafe group record accepted=%t record=%q", got, tc.record)
+		}
+	}
+}
+
+func TestActivationMustBeVerifiedEvenWithUnchangedProvisioning(t *testing.T) {
+	for _, operation := range []Operation{Install, Repair} {
+		p, err := Preview(testConfig(), operation)
+		if err != nil {
+			t.Fatal(err)
+		}
+		h := newFakeHost()
+		for _, r := range p.Resources {
+			h.resources[r.Name] = Observation{Exists: true, Owned: true, UID: r.UID, GID: r.GID, Digest: r.Digest}
+		}
+		h.failAt = "activate"
+		result, err := Execute(context.Background(), p, testReceipt(t, p), &fakeAuthority{spent: map[string]bool{}}, h)
+		if !errors.Is(err, ErrUnsafe) || result.Changed || !result.ReconciliationRequired || h.verified != 1 {
+			t.Fatalf("%s incorrectly accepted an inactive service: result=%+v err=%v verified=%d", operation, result, err, h.verified)
+		}
+	}
+}
 
 func TestFixedPlanAndIdentitySeparation(t *testing.T) {
 	c := testConfig()
@@ -155,6 +232,17 @@ func TestFixedPlanAndIdentitySeparation(t *testing.T) {
 	for name, data := range FixedPlists() {
 		if len(data) == 0 || len(data) > 32768 {
 			t.Fatalf("%s invalid size", name)
+		}
+	}
+	for path, principal := range map[string]string{BrokerPlist: BrokerName, HelperPlist: "root"} {
+		group := BrokerName
+		if path == HelperPlist {
+			group = "wheel"
+		}
+		data := string(FixedPlists()[path])
+		if !strings.Contains(data, "<key>UserName</key><string>"+principal+"</string>") ||
+			!strings.Contains(data, "<key>GroupName</key><string>"+group+"</string>") {
+			t.Fatalf("launchd principal not explicitly pinned in %s", path)
 		}
 	}
 }

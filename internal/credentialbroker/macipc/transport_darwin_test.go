@@ -17,12 +17,15 @@ import (
 
 func TestLaunchdPlistPolicyRejectsUntrustedConfiguration(t *testing.T) {
 	cfg := Config{Label: "org.codemcp.helper", HelperPath: "/usr/local/libexec/codemcp-helper"}
-	plist := `<plist version="1.0"><dict><key>Label</key><string>org.codemcp.helper</string><key>UserName</key><string>root</string><key>ProgramArguments</key><array><string>/usr/local/libexec/codemcp-helper</string></array><key>RunAtLoad</key><true/><key>KeepAlive</key><true/></dict></plist>`
+	plist := `<plist version="1.0"><dict><key>Label</key><string>org.codemcp.helper</string><key>UserName</key><string>root</string><key>GroupName</key><string>wheel</string><key>ProgramArguments</key><array><string>/usr/local/libexec/codemcp-helper</string></array><key>RunAtLoad</key><true/><key>KeepAlive</key><true/></dict></plist>`
 	if !plistPolicy([]byte(plist), cfg) {
 		t.Fatal("valid root launchd job rejected")
 	}
 	for _, bad := range []string{
 		strings.Replace(plist, "<string>root</string>", "<string>controller</string>", 1),
+		strings.Replace(plist, "<key>GroupName</key><string>wheel</string>", "", 1),
+		strings.Replace(plist, "<key>GroupName</key><string>wheel</string>", "<key>GroupName</key><string>staff</string>", 1),
+		strings.Replace(plist, "</dict>", "<key>GroupName</key><string>wheel</string></dict>", 1),
 		strings.Replace(plist, "<true/>", "<false/>", 1),
 		strings.Replace(plist, "</dict>", "<key>EnvironmentVariables</key><dict><key>DYLD_INSERT_LIBRARIES</key><string>/tmp/x</string></dict></dict>", 1),
 		strings.Replace(plist, "</dict>", "<key>Label</key><string>org.codemcp.helper</string></dict>", 1),

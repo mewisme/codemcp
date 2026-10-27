@@ -123,12 +123,24 @@ func NewLinuxHelperListener(path string, brokerGID uint32) (*net.UnixListener, e
 	if before.socket != (FileIdentity{}) {
 		return nil, ErrIdentity
 	}
-	listener, err := net.ListenUnix("unix", &net.UnixAddr{Name: path, Net: "unix"})
+	listener, err := net.ListenUnix("unixpacket", &net.UnixAddr{Name: path, Net: "unixpacket"})
 	if err != nil {
 		return nil, errors.Join(ErrAccess, err)
 	}
 	cleanup := func() {
 		_ = listener.Close()
+	}
+	raw, err := listener.SyscallConn()
+	if err != nil {
+		cleanup()
+		return nil, ErrIdentity
+	}
+	var optionErr error
+	if err := raw.Control(func(fd uintptr) {
+		optionErr = unix.SetsockoptInt(int(fd), unix.SOL_SOCKET, unix.SO_PASSCRED, 1)
+	}); err != nil || optionErr != nil {
+		cleanup()
+		return nil, ErrIdentity
 	}
 	if err = os.Chown(path, 0, int(brokerGID)); err != nil {
 		cleanup()
@@ -198,20 +210,21 @@ func (s *LinuxHelperServer) ServeListener(ctx context.Context, listener *net.Uni
 	}
 }
 
-func VerifyViaLinuxHelper(ctx context.Context, path string, brokerGID uint32, req HelperProbeRequest) error {
+func CallLinuxHelper(ctx context.Context, path string, brokerGID uint32, req HelperProbeRequest) (HelperProbeResponse, error) {
 	if ctx == nil || ctx.Err() != nil {
-		return ErrGrant
+		return HelperProbeResponse{}, ErrGrant
 	}
-	if req.Version != helperWireVersion || req.Grant.Version != signedWorkerGrantVersion || req.Grant.Scope.Operation != OperationVerify || req.Grant.Nonce == "" || req.Grant.Scope.BrokerUID == 0 || req.Grant.Scope.ControllerUID == 0 || req.Grant.Scope.BrokerUID == req.Grant.Scope.ControllerUID || !knownUnixPrincipal(req.Grant.Scope.BrokerUID, brokerGID) {
-		return ErrGrant
+	operation := req.Grant.Scope.Operation
+	if req.Version != helperWireVersion || req.Grant.Version != signedWorkerGrantVersion || (operation != OperationProvision && operation != OperationVerify && operation != OperationRelease) || req.Grant.Nonce == "" || req.Grant.Scope.BrokerUID == 0 || req.Grant.Scope.ControllerUID == 0 || req.Grant.Scope.BrokerUID == req.Grant.Scope.ControllerUID || !knownUnixPrincipal(req.Grant.Scope.BrokerUID, brokerGID) {
+		return HelperProbeResponse{}, ErrGrant
 	}
 	before, err := helperSocketIdentity(path, brokerGID, true)
 	if err != nil {
-		return err
+		return HelperProbeResponse{}, err
 	}
 	body, err := json.Marshal(req)
 	if err != nil || len(body) == 0 || len(body) > helperMaxFrame {
-		return ErrGrant
+		return HelperProbeResponse{}, ErrGrant
 	}
 	deadline := time.Now().Add(helperDeadline)
 	if d, ok := ctx.Deadline(); ok && d.Before(deadline) {
@@ -219,26 +232,26 @@ func VerifyViaLinuxHelper(ctx context.Context, path string, brokerGID uint32, re
 	}
 	dialCtx, cancel := context.WithDeadline(ctx, deadline)
 	defer cancel()
-	connAny, err := (&net.Dialer{}).DialContext(dialCtx, "unix", path)
+	connAny, err := (&net.Dialer{}).DialContext(dialCtx, "unixpacket", path)
 	if err != nil {
-		return errors.Join(ErrAccess, err)
+		return HelperProbeResponse{}, errors.Join(ErrAccess, err)
 	}
 	conn, ok := connAny.(*net.UnixConn)
 	if !ok {
 		connAny.Close()
-		return ErrIdentity
+		return HelperProbeResponse{}, ErrIdentity
 	}
 	defer conn.Close()
 	after, err := helperSocketIdentity(path, brokerGID, true)
 	if err != nil || !sameHelperEndpoint(before, after) {
-		return ErrIdentity
+		return HelperProbeResponse{}, ErrIdentity
 	}
 	peer, err := helperKernelPeer(conn)
 	if err != nil || peer.Uid != 0 {
-		return ErrIdentity
+		return HelperProbeResponse{}, ErrIdentity
 	}
 	if err = conn.SetDeadline(deadline); err != nil {
-		return err
+		return HelperProbeResponse{}, err
 	}
 	done := make(chan struct{})
 	go func() {
@@ -249,41 +262,47 @@ func VerifyViaLinuxHelper(ctx context.Context, path string, brokerGID uint32, re
 		}
 	}()
 	defer close(done)
-	var header [4]byte
-	binary.BigEndian.PutUint32(header[:], uint32(len(body)))
-	if _, err = conn.Write(header[:]); err != nil {
-		return errors.Join(ErrAccess, err)
+	if err = writeHelperPacket(conn, body); err != nil {
+		return HelperProbeResponse{}, errors.Join(ErrAccess, err)
 	}
-	if _, err = io.Copy(conn, bytes.NewReader(body)); err != nil {
-		return errors.Join(ErrAccess, err)
+	response := make([]byte, helperMaxFrame+5)
+	n, _, flags, _, err := conn.ReadMsgUnix(response, nil)
+	if err != nil || flags&(unix.MSG_TRUNC|unix.MSG_CTRUNC) != 0 || n < 5 || n > helperMaxFrame+4 {
+		return HelperProbeResponse{}, errors.Join(ErrAccess, err)
 	}
-	if _, err = io.ReadFull(conn, header[:]); err != nil {
-		return errors.Join(ErrAccess, err)
-	}
-	n := binary.BigEndian.Uint32(header[:])
-	if n == 0 || n > helperMaxFrame {
-		return ErrGrant
-	}
-	response := make([]byte, n)
-	if _, err = io.ReadFull(conn, response); err != nil {
-		return errors.Join(ErrAccess, err)
+	if binary.BigEndian.Uint32(response[:4]) != uint32(n-4) {
+		return HelperProbeResponse{}, ErrGrant
 	}
 	var result HelperProbeResponse
-	if err = decodeHelperResponse(response, &result); err != nil {
-		return err
+	if err = decodeHelperResponse(response[4:n], &result); err != nil {
+		return HelperProbeResponse{}, err
 	}
 	if !validHelperResponse(result, req, body) || ctx.Err() != nil {
-		return ErrGrant
+		return HelperProbeResponse{}, ErrGrant
 	}
 	final, e := helperSocketIdentity(path, brokerGID, true)
 	if e != nil || !sameHelperEndpoint(before, final) {
-		return ErrIdentity
+		return HelperProbeResponse{}, ErrIdentity
 	}
-	return nil
+	return result, nil
+}
+
+func VerifyViaLinuxHelper(ctx context.Context, path string, brokerGID uint32, req HelperProbeRequest) error {
+	if req.Grant.Scope.Operation != OperationVerify {
+		return ErrGrant
+	}
+	_, err := CallLinuxHelper(ctx, path, brokerGID, req)
+	return err
 }
 
 func validHelperResponse(result HelperProbeResponse, req HelperProbeRequest, body []byte) bool {
-	return result.Version == helperWireVersion && result.Verified && result.Nonce == req.Grant.Nonce && result.RequestDigest == helperRequestDigest(body)
+	if result.Version != helperWireVersion || !result.Verified || result.Nonce != req.Grant.Nonce || result.RequestDigest != helperRequestDigest(body) {
+		return false
+	}
+	if req.Grant.Scope.Operation == OperationVerify {
+		return result.AccessReport != nil
+	}
+	return result.AccessReport == nil
 }
 
 func decodeHelperResponse(body []byte, result *HelperProbeResponse) error {

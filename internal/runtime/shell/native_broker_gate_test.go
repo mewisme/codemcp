@@ -50,6 +50,9 @@ func TestNativeAdmissionCloseBeforeStartCannotSpawnProcess(t *testing.T) {
 }
 
 func TestUnreadyBrokerDoesNotClaimNativeWorkerOwnedRoot(t *testing.T) {
+	if os.Getuid() <= 0 || os.Getgid() <= 0 {
+		t.Skip("requires a non-root Unix controller")
+	}
 	t.Setenv("CM_CONFIG_DIR", t.TempDir())
 	manager, workspaceID, _ := newShellTestManager(t)
 	identity := AgentIdentity{ID: "agent_ddaabbcc88112233", Generation: 1}
@@ -63,7 +66,7 @@ func TestUnreadyBrokerDoesNotClaimNativeWorkerOwnedRoot(t *testing.T) {
 	if workerUID == 0 || workerGID == 0 {
 		t.Skip("no non-root worker principal available")
 	}
-	gate.config = credentialbroker.Config{ControllerUID: int(workerUID) + 1, BrokerUID: int(workerUID) + 2}
+	gate.config = credentialbroker.Config{ControllerUID: os.Getuid(), BrokerUID: int(workerUID) + 2}
 	if err := manager.SetNativeAgentLauncher(&osNativeWorkerLauncher{principal: NativeWorkerPrincipal{UserID: workerUID, GroupID: workerGID}, readiness: gate}); err != nil {
 		t.Fatal(err)
 	}

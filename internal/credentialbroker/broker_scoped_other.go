@@ -11,3 +11,9 @@ func ServeScopedOperations(context.Context, Config, OperationAuthority, *Durable
 func InspectScope(context.Context, Config, OperationEnvelope) (Status, error) {
 	return Status{}, ErrUnsupported
 }
+
+func ServeWorkerOperations(context.Context, Config, WorkerOperationHandler) error {
+	return ErrUnsupported
+}
+
+func CallWorkerOperation(context.Context, Config, string, []byte) error { return ErrUnsupported }

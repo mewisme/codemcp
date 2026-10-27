@@ -54,7 +54,7 @@ func runHelper(ctx context.Context, filename string, serve bool) error {
 		_, err = fmt.Fprintln(os.Stdout, "WORKER_HELPER_POLICY_VALIDATED; NATIVE_NOT_READY")
 		return err
 	}
-	return serveReadOnlyHelper(ctx, policy)
+	return serveWorkerHelper(ctx, policy)
 }
 
 func decodeHelperPolicy(data []byte) (helperPolicy, error) {
@@ -227,9 +227,8 @@ func trustedRootFilesystem(kind uint32) bool {
 }
 
 // Operator readiness is not inferred from a successfully parsed policy.
-// A service run is restricted to read-only worker.verify with independently
-// provisioned root-owned key, replay journal and Unix transport resources.
-func serveReadOnlyHelper(ctx context.Context, policy helperPolicy) error {
+// A service run requires independently provisioned root-owned key, replay journal and Unix transport resources.
+func serveWorkerHelper(ctx context.Context, policy helperPolicy) error {
 	if ctx == nil || ctx.Err() != nil || !validHelperPolicy(policy) {
 		return errHelperPolicy
 	}

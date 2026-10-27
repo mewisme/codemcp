@@ -102,7 +102,7 @@ func verifyNativeImage(path, expected string) error {
 	owner, _, err := sd.Owner()
 	system, _ := windows.StringToSid("S-1-5-18")
 	admins, _ := windows.StringToSid("S-1-5-32-544")
-	if err != nil || owner == nil || !owner.Equals(system) && !owner.Equals(admins) || !aclStrict(sd, []*windows.SID{system, admins}, nil) {
+	if err != nil || owner == nil || !owner.Equals(system) && !owner.Equals(admins) || !aclStrictFile(sd, []*windows.SID{system, admins}, nil) {
 		return ErrUnsafe
 	}
 	h := sha256.New()

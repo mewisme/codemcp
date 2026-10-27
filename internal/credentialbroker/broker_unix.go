@@ -281,7 +281,7 @@ func serveConnScoped(ctx context.Context, conn *net.UnixConn, controllerUID int,
 	if err := checkPeer(conn, controllerUID); err != nil {
 		return
 	}
-	req, envelope, err := readBrokerRequest(conn)
+	req, envelope, workerRequest, err := readBrokerRequest(conn)
 	if err != nil {
 		return
 	}
@@ -297,6 +297,22 @@ func serveConnScoped(ctx context.Context, conn *net.UnixConn, controllerUID int,
 		_ = writeFrame(conn, scopeInspectionResponse{
 			Version: ProtocolVersion, State: StatusNotReady,
 			Operation: OperationInspectScope, Nonce: envelope.Nonce,
+		})
+		return
+	}
+	if workerRequest != nil {
+		if policy == nil || policy.workerHandler == nil || workerRequest.Version != ProtocolVersion ||
+			!validWorkerOperation(workerRequest.Operation) || !validWorkerOperationRequest(*workerRequest) {
+			return
+		}
+		state := "DENIED"
+		if ctx.Err() == nil && policy.workerHandler(ctx, workerRequest.Operation, append([]byte(nil), workerRequest.Payload...)) == nil &&
+			checkPeer(conn, controllerUID) == nil {
+			state = "OK"
+		}
+		_ = writeFrame(conn, workerOperationResponse{
+			Version: ProtocolVersion, Operation: workerRequest.Operation,
+			RequestID: workerRequest.RequestID, State: state,
 		})
 		return
 	}

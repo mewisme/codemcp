@@ -171,9 +171,13 @@ func (s *Service) ProvisionWorkerResources(ctx context.Context, req Request) err
 	if err := s.authorize(ctx, req, OperationProvision); err != nil {
 		return err
 	}
+	if err := s.authorize(ctx, req, OperationVerify); err != nil {
+		return err
+	}
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	return s.withLeases(func(ledger *leaseJournal, save func() error) error {
+	var lease RootLease
+	if err := s.withLeases(func(ledger *leaseJournal, save func() error) error {
 		if err := verifyStagingBoundary(s.config); err != nil {
 			return err
 		}
@@ -181,19 +185,24 @@ func (s *Service) ProvisionWorkerResources(ctx context.Context, req Request) err
 		if err != nil {
 			return err
 		}
-		lease := RootLease{Request: req, File: file}
+		lease = RootLease{Request: req, File: file}
 		if err := ledger.reserve(lease); err != nil {
 			return err
 		}
-		// Persist the pending handoff before invoking the independent authority.
-		if err := save(); err != nil {
-			return err
-		}
-		if err := s.authority.ProvisionRoot(ctx, lease); err != nil {
-			return err
-		}
-		if err := s.verifyLocked(ctx, lease); err != nil {
-			return err
+		return save()
+	}); err != nil {
+		return err
+	}
+	if err := s.authority.ProvisionRoot(ctx, lease); err != nil {
+		return err
+	}
+	if err := s.verifyLease(ctx, lease); err != nil {
+		return err
+	}
+	return s.withLeases(func(ledger *leaseJournal, save func() error) error {
+		record, ok := ledger.Records[req.Root]
+		if !ok || record.Lease != lease || record.State != "pending" {
+			return ErrLease
 		}
 		ledger.ready(req.Root)
 		return save()
@@ -206,20 +215,31 @@ func (s *Service) VerifyWorkerResources(ctx context.Context, req Request) error 
 	}
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	return s.withLeases(func(ledger *leaseJournal, save func() error) error {
-		lease, err := ledger.active(req)
+	var lease RootLease
+	if err := s.withLeases(func(ledger *leaseJournal, _ func() error) error {
+		active, err := ledger.active(req)
 		if err != nil {
 			return err
 		}
-		if err := s.verifyLocked(ctx, lease); err != nil {
-			return err
+		lease = active
+		return nil
+	}); err != nil {
+		return err
+	}
+	if err := s.verifyLease(ctx, lease); err != nil {
+		return err
+	}
+	return s.withLeases(func(ledger *leaseJournal, save func() error) error {
+		record, ok := ledger.Records[req.Root]
+		if !ok || record.Lease != lease || (record.State != "pending" && record.State != "ready") {
+			return ErrLease
 		}
 		ledger.ready(req.Root)
 		return save()
 	})
 }
 
-func (s *Service) verifyLocked(ctx context.Context, lease RootLease) error {
+func (s *Service) verifyLease(ctx context.Context, lease RootLease) error {
 	if err := ctx.Err(); err != nil {
 		return err
 	}
@@ -253,10 +273,15 @@ func (s *Service) ReleaseWorkerResources(ctx context.Context, req Request) error
 	}
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	return s.withLeases(func(ledger *leaseJournal, save func() error) error {
-		lease, err := ledger.active(req)
+	var lease RootLease
+	if err := s.withLeases(func(ledger *leaseJournal, _ func() error) error {
+		active, err := ledger.active(req)
 		if err != nil {
 			return err
+		}
+		record := ledger.Records[req.Root]
+		if record.State != "ready" {
+			return ErrLease
 		}
 		if err := verifyStagingBoundary(s.config); err != nil {
 			return err
@@ -265,14 +290,24 @@ func (s *Service) ReleaseWorkerResources(ctx context.Context, req Request) error
 		if err != nil {
 			return err
 		}
-		if err := matchLeaseFile(lease, file); err != nil {
+		if err := matchLeaseFile(active, file); err != nil {
 			return err
 		}
-		if err := s.authority.ReleaseRoot(ctx, lease); err != nil {
-			return err
-		}
-		if err := requireRootAbsent(req.Root, s.config); err != nil {
-			return err
+		lease = active
+		return nil
+	}); err != nil {
+		return err
+	}
+	if err := s.authority.ReleaseRoot(ctx, lease); err != nil {
+		return err
+	}
+	if err := requireRootAbsent(req.Root, s.config); err != nil {
+		return err
+	}
+	return s.withLeases(func(ledger *leaseJournal, save func() error) error {
+		record, ok := ledger.Records[req.Root]
+		if !ok || record.Lease != lease || record.State != "ready" {
+			return ErrLease
 		}
 		ledger.released(req.Root)
 		if err := save(); err != nil {

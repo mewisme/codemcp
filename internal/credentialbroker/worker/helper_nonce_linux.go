@@ -113,9 +113,8 @@ func (s *RootHelperNonceStore) ConsumeOperationNonce(ctx context.Context, identi
 	return nil
 }
 
-// NewRootHelperGrantAuthority enables a root-owned, independently durable
-// replay store for helper-side read-only verification. It never activates a
-// privileged helper, provisions a worker, or grants native execution.
+// NewRootHelperGrantAuthority enables operation-scoped grants with a root-owned,
+// independently durable replay store. It verifies grants but does not issue them or perform worker operations.
 func NewRootHelperGrantAuthority(key []byte, brokerUID, controllerUID uint32, store *RootHelperNonceStore) (*HMACGrantAuthority, error) {
 	if len(key) != 32 || brokerUID == 0 || controllerUID == 0 || brokerUID == controllerUID || store == nil {
 		return nil, ErrGrant

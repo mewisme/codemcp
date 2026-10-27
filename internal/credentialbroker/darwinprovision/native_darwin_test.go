@@ -16,6 +16,7 @@ import (
 
 type fakeCommands struct {
 	responses map[string]string
+	sequence  map[string][]string
 	fail      map[string]bool
 	calls     []string
 }
@@ -25,6 +26,11 @@ func (f *fakeCommands) Run(_ context.Context, binary string, args ...string) ([]
 	f.calls = append(f.calls, key)
 	if f.fail[key] {
 		return nil, ErrUnsafe
+	}
+	if len(f.sequence[key]) > 0 {
+		value := f.sequence[key][0]
+		f.sequence[key] = f.sequence[key][1:]
+		return []byte(value), nil
 	}
 	value, ok := f.responses[key]
 	if !ok {
@@ -118,6 +124,57 @@ func TestControllerDirectoryServiceAttestation(t *testing.T) {
 		})
 	}
 }
+
+func TestControllerNeverInheritsProtectedServiceGroups(t *testing.T) {
+	c := testConfig()
+	for _, tc := range []struct {
+		name   string
+		groups string
+		valid  bool
+	}{
+		{"ordinary-admin", "20 12 61 80\n", true},
+		{"broker-membership", "20 420 80\n", false},
+		{"worker-membership", "20 421\n", false},
+		{"root-membership", "0 20\n", false},
+		{"missing-primary", "80 12\n", false},
+		{"duplicate-primary", "20 20\n", false},
+		{"unknown-group", "20 invalid\n", false},
+		{"empty", "", false},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			mock := &fakeCommands{responses: map[string]string{"/usr/bin/id -G mew": tc.groups}}
+			err := verifyControllerGroupIsolation(context.Background(), mock, c)
+			if (err == nil) != tc.valid || len(mock.calls) != 1 {
+				t.Fatalf("controller group isolation groups=%q err=%v calls=%v", tc.groups, err, mock.calls)
+			}
+		})
+	}
+}
+
+func TestPrivateDirectoryGroupsHaveNoAliasesOrMembers(t *testing.T) {
+	r := Resource{Kind: Account, Name: BrokerName, UID: 420, GID: 420}
+	for _, tc := range []struct {
+		name   string
+		record string
+		valid  bool
+	}{
+		{"dedicated", "PrimaryGroupID: 420\nRecordName: _codemcp_broker\nGeneratedUID: TEST\n", true},
+		{"wrong-gid", "PrimaryGroupID: 421\nRecordName: _codemcp_broker\n", false},
+		{"wrong-name", "PrimaryGroupID: 420\nRecordName: staff\n", false},
+		{"duplicate-gid", "PrimaryGroupID: 420\nPrimaryGroupID: 420\nRecordName: _codemcp_broker\n", false},
+		{"alias", "PrimaryGroupID: 420\nRecordName: _codemcp_broker\n extra\n", false},
+		{"explicit-members", "PrimaryGroupID: 420\nRecordName: _codemcp_broker\nGroupMembership: mew\n", false},
+		{"empty-member-attribute", "PrimaryGroupID: 420\nRecordName: _codemcp_broker\nGroupMembers:\n", false},
+		{"no-name", "PrimaryGroupID: 420\n", false},
+		{"empty", "", false},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			if got := validPrivateGroupRecord([]byte(tc.record), r); got != tc.valid {
+				t.Fatalf("unsafe directory group accepted=%t: %q", got, tc.record)
+			}
+		})
+	}
+}
 func TestACLAttestationFailsClosed(t *testing.T) {
 	path := "/Library/LaunchDaemons"
 	key := "/bin/ls -lde " + path
@@ -141,19 +198,29 @@ func TestACLAttestationFailsClosed(t *testing.T) {
 
 func TestLaunchdProcessIdentityUsesTrustedFixedLabels(t *testing.T) {
 	for _, tc := range []struct {
-		name  string
-		plist string
-		uid   string
-		path  string
-		pid   string
-		allow bool
+		name        string
+		plist       string
+		field       string
+		value       string
+		allow       bool
+		changePID   bool
+		changeStart bool
 	}{
-		{"broker", BrokerPlist, "420", BrokerExecutable, "1234", true},
-		{"helper", HelperPlist, "0", HelperExecutable, "1234", true},
-		{"wrong-broker", BrokerPlist, "421", BrokerExecutable, "1234", false},
-		{"wrong-helper", HelperPlist, "420", HelperExecutable, "1234", false},
-		{"unexpected-path", BrokerPlist, "420", HelperExecutable, "1234", false},
-		{"unexpected-pid", HelperPlist, "0", HelperExecutable, "1", false},
+		{name: "broker", plist: BrokerPlist, allow: true},
+		{name: "helper", plist: HelperPlist, allow: true},
+		{name: "wrong-broker-uid", plist: BrokerPlist, field: "uid=", value: "421"},
+		{name: "wrong-helper-uid", plist: HelperPlist, field: "uid=", value: "420"},
+		{name: "elevated-broker-euid", plist: BrokerPlist, field: "euid=", value: "0"},
+		{name: "switched-broker-gid", plist: BrokerPlist, field: "gid=", value: "421"},
+		{name: "elevated-broker-egid", plist: BrokerPlist, field: "egid=", value: "0"},
+		{name: "helper-gid-mismatch", plist: HelperPlist, field: "gid=", value: "421"},
+		{name: "helper-egid-mismatch", plist: HelperPlist, field: "egid=", value: "421"},
+		{name: "unexpected-path", plist: BrokerPlist, field: "comm=", value: HelperExecutable},
+		{name: "unexpected-pid", plist: HelperPlist, field: "pid", value: "1"},
+		{name: "recycled-pid", plist: BrokerPlist, changePID: true},
+		{name: "recycled-same-pid", plist: BrokerPlist, changeStart: true},
+		{name: "nested-only-pid", plist: BrokerPlist, field: "pid", value: "nested"},
+		{name: "invalid-start-time", plist: BrokerPlist, field: "lstart=", value: "unknown"},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			label := BrokerLabel
@@ -161,22 +228,42 @@ func TestLaunchdProcessIdentityUsesTrustedFixedLabels(t *testing.T) {
 				label = HelperLabel
 			}
 			path := BrokerExecutable
-			uid := uint64(420)
+			uid, gid := uint64(420), uint64(420)
 			if tc.plist == HelperPlist {
 				path = HelperExecutable
-				uid = 0
+				uid, gid = 0, 0
 			}
+			base := "/bin/ps -o "
 			mock := &fakeCommands{responses: map[string]string{
-				"/bin/launchctl print system/" + label: "    pid = " + tc.pid + "\n",
-				"/bin/ps -o uid= -p " + tc.pid:         tc.uid + "\n",
-				"/bin/ps -o comm= -p " + tc.pid:        tc.path + "\n",
-			}}
-			host := NewSystemHost(mock)
-			err := host.checkLaunchedProcess(context.Background(), "system/"+label, path, uid)
-			if (err == nil) != tc.allow {
-				t.Fatalf("launch process uid %s: %v", tc.uid, err)
+				"/bin/launchctl print system/" + label: "    pid = 1234\n",
+				base + "uid= -p 1234":                  fmt.Sprint(uid),
+				base + "euid= -p 1234":                 fmt.Sprint(uid),
+				base + "gid= -p 1234":                  fmt.Sprint(gid),
+				base + "egid= -p 1234":                 fmt.Sprint(gid),
+				base + "comm= -p 1234":                 path,
+				base + "lstart= -p 1234":               "Mon Oct 26 12:00:00 2026\n",
+			}, sequence: map[string][]string{}}
+			if tc.field == "pid" {
+				if tc.value == "nested" {
+					mock.responses["/bin/launchctl print system/"+label] = "        pid = 1234\n"
+				} else {
+					mock.responses["/bin/launchctl print system/"+label] = "    pid = " + tc.value + "\n"
+				}
+			} else if tc.field != "" {
+				mock.responses[base+tc.field+" -p 1234"] = tc.value
 			}
-			if tc.allow && len(mock.calls) != 3 {
+			if tc.changePID {
+				mock.sequence["/bin/launchctl print system/"+label] = []string{"    pid = 1234\n", "    pid = 5678\n"}
+			}
+			if tc.changeStart {
+				mock.sequence[base+"lstart= -p 1234"] = []string{"Mon Oct 26 12:00:00 2026\n", "Mon Oct 26 12:01:00 2026\n"}
+			}
+			host := NewSystemHost(mock)
+			err := host.checkLaunchedProcess(context.Background(), "system/"+label, path, uid, gid)
+			if (err == nil) != tc.allow {
+				t.Fatalf("launch process principal %s: %v", tc.name, err)
+			}
+			if tc.allow && len(mock.calls) != 9 {
 				t.Fatalf("unexpected process checks: %+v", mock.calls)
 			}
 		})
@@ -252,6 +339,7 @@ func TestWorkerGroupIsolation(t *testing.T) {
 		{"421\n", "mew 20\n" + WorkerName + " 421\nother 421\n", false},
 	} {
 		mock := &fakeCommands{responses: map[string]string{
+			"/usr/bin/id -G mew":                          "20 80\n",
 			"/usr/bin/id -G " + WorkerName:                tc.groups,
 			"/usr/bin/dscl . -list /Users PrimaryGroupID": tc.users,
 		}}

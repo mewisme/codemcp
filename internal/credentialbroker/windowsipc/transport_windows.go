@@ -3,6 +3,7 @@
 package windowsipc
 
 import (
+	"bytes"
 	"context"
 	"errors"
 	"sync"
@@ -16,10 +17,25 @@ const IOTimeout = 3 * time.Second
 const maxPipeInstances = 8
 
 type Server struct {
-	cfg     Config
-	p       principals
-	sd      *windows.SECURITY_DESCRIPTOR
-	journal *journal
+	cfg           Config
+	p             principals
+	sd            *windows.SECURITY_DESCRIPTOR
+	journal       *journal
+	workerHandler WorkerOperationHandler
+}
+
+func NewWorkerServer(cfg Config, handler WorkerOperationHandler) (*Server, error) {
+	if handler == nil || len(cfg.WorkerGrantKey) != 32 || len(cfg.Key) != 32 ||
+		bytes.Equal(cfg.WorkerGrantKey, cfg.Key) {
+		return nil, ErrDenied
+	}
+	server, err := NewServer(cfg)
+	if err != nil {
+		return nil, err
+	}
+	server.cfg.WorkerGrantKey = append([]byte(nil), cfg.WorkerGrantKey...)
+	server.workerHandler = handler
+	return server, nil
 }
 
 func NewServer(cfg Config) (*Server, error) {
@@ -42,6 +58,7 @@ func NewServer(cfg Config) (*Server, error) {
 		return nil, err
 	}
 	cfg.Key = append([]byte(nil), cfg.Key...)
+	cfg.WorkerGrantKey = nil
 	return &Server{cfg: cfg, p: p, sd: sd, journal: j}, nil
 }
 
@@ -50,6 +67,7 @@ func (s *Server) Serve(ctx context.Context) error {
 		return ErrDenied
 	}
 	defer clear(s.cfg.Key)
+	defer clear(s.cfg.WorkerGrantKey)
 	if err := ensureCurrentSID(s.p.broker); err != nil {
 		return err
 	}
@@ -121,28 +139,34 @@ func (s *Server) serveConnection(ctx context.Context, handle windows.Handle) {
 	connCtx, cancel := context.WithTimeout(ctx, IOTimeout)
 	defer cancel()
 	conn := &pipeConn{handle: handle, ctx: connCtx}
-	data, err := readFrame(conn)
+	data, err := readFrameLimit(conn, MaxWorkerFrameBytes)
 	if err != nil {
 		return
 	}
 	if verifyPeerProcess(handle, s.p.controller, false) != nil || verifyClientImpersonation(handle, s.p.controller) != nil {
 		return
 	}
-	req, err := decodeRequest(data)
-	if err != nil || verifyRequest(req, s.cfg) != nil {
-		return
-	}
 	if verifyBrokerService(s.cfg.ServiceName, s.p.broker, windows.GetCurrentProcessId(), s.cfg.BrokerImageSHA256) != nil {
 		return
 	}
-	if req.Operation != InspectOperation || s.journal.consume(req) != nil || connCtx.Err() != nil {
+	if req, err := decodeRequest(data); err == nil {
+		if verifyRequest(req, s.cfg) != nil || s.journal.consume(req) != nil || connCtx.Err() != nil {
+			return
+		}
+		receipt, err := newReceipt(req, s.cfg.Key)
+		if err == nil {
+			_ = writeFrame(conn, receipt)
+		}
 		return
 	}
-	receipt, err := newReceipt(req, s.cfg.Key)
+	workerReq, err := decodeWorkerRequest(data)
 	if err != nil {
 		return
 	}
-	_ = writeFrame(conn, receipt)
+	receipt, err := executeWorkerOperation(connCtx, s.cfg, workerReq, time.Now(), s.journal.consume, s.workerHandler)
+	if err == nil {
+		_ = writeFrame(conn, receipt)
+	}
 }
 
 func Call(ctx context.Context, cfg Config, req Request) (Receipt, error) {

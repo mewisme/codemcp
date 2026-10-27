@@ -214,7 +214,7 @@ func plistPolicy(data []byte, cfg Config) bool {
 		}
 		key := strings.TrimSpace(items[i].Text)
 		switch key {
-		case "Label", "UserName", "ProgramArguments", "RunAtLoad", "KeepAlive":
+		case "Label", "UserName", "GroupName", "ProgramArguments", "RunAtLoad", "KeepAlive":
 		default:
 			return false
 		}
@@ -231,7 +231,8 @@ func plistPolicy(data []byte, cfg Config) bool {
 		return strings.TrimSpace(value.Text)
 	}
 	args := values["ProgramArguments"]
-	return len(values) == 5 && getString("Label") == cfg.Label && getString("UserName") == "root" &&
+	return len(values) == 6 && getString("Label") == cfg.Label && getString("UserName") == "root" &&
+		getString("GroupName") == "wheel" &&
 		values["RunAtLoad"].XMLName.Local == "true" && len(values["RunAtLoad"].Nodes) == 0 && strings.TrimSpace(values["RunAtLoad"].Text) == "" &&
 		values["KeepAlive"].XMLName.Local == "true" && len(values["KeepAlive"].Nodes) == 0 && strings.TrimSpace(values["KeepAlive"].Text) == "" &&
 		args.XMLName.Local == "array" && len(args.Nodes) == 1 && args.Nodes[0].XMLName.Local == "string" &&
@@ -391,9 +392,8 @@ func Probe(ctx context.Context, cfg Config) (Response, error) {
 	defer conn.Close()
 	stop := context.AfterFunc(ctx, func() { _ = conn.Close() })
 	defer stop()
-	peer, err := peerCredentials(conn)
-	pid, pidErr := peerPID(conn)
-	if err != nil || peer.Uid != 0 || pidErr != nil || pid != helperPID || pin.verify() != nil {
+	peer, err := verifiedPeerProcess(conn, 0, 0)
+	if err != nil || peer.PID != helperPID || pin.verify() != nil {
 		return Response{}, ErrIdentity
 	}
 	if err := conn.SetDeadline(time.Now().Add(exchangeTimeout)); err != nil {
@@ -406,9 +406,8 @@ func Probe(ctx context.Context, cfg Config) (Response, error) {
 	if err := readFrame(conn, &reply); err != nil {
 		return Response{}, err
 	}
-	peer, err = peerCredentials(conn)
-	pid, pidErr = peerPID(conn)
-	if err != nil || peer.Uid != 0 || pidErr != nil || pid != helperPID || pin.verify() != nil || ctx.Err() != nil {
+	after, err := verifiedPeerProcess(conn, 0, 0)
+	if err != nil || !samePeerProcess(peer, after) || after.PID != helperPID || pin.verify() != nil || ctx.Err() != nil {
 		return Response{}, ErrIdentity
 	}
 	if !validResponse(reply, req, key) {
@@ -523,9 +522,8 @@ func (s *Server) serveConnection(ctx context.Context, conn *net.UnixConn) error 
 	defer conn.Close()
 	stop := context.AfterFunc(ctx, func() { _ = conn.Close() })
 	defer stop()
-	peer, err := peerCredentials(conn)
-	if err != nil || peer.Uid != s.config.ControllerUID || peer.Uid == s.config.WorkerUID ||
-		!peerInGroup(peer, s.config.SocketGID) {
+	peer, err := verifiedPeerProcess(conn, s.config.ControllerUID, s.config.SocketGID)
+	if err != nil || peer.RealUID == s.config.WorkerUID {
 		return ErrIdentity
 	}
 	if err := conn.SetDeadline(time.Now().Add(exchangeTimeout)); err != nil {
@@ -535,9 +533,8 @@ func (s *Server) serveConnection(ctx context.Context, conn *net.UnixConn) error 
 	if err := readFrame(conn, &req); err != nil {
 		return err
 	}
-	peer, err = peerCredentials(conn)
-	if err != nil || peer.Uid != s.config.ControllerUID || !peerInGroup(peer, s.config.SocketGID) ||
-		ctx.Err() != nil {
+	after, err := verifiedPeerProcess(conn, s.config.ControllerUID, s.config.SocketGID)
+	if err != nil || !samePeerProcess(peer, after) || ctx.Err() != nil {
 		return ErrIdentity
 	}
 	if !validRequest(req, s.config.Scope, s.key, time.Now()) {

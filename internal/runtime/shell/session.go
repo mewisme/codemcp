@@ -78,12 +78,11 @@ type Manager struct {
 }
 
 type nativeAgentRootClaim struct {
-	mu          sync.Mutex
-	root        string
-	workspaceID string
-	launcher    NativeAgentLauncher
-	active      int
-	unsafe      bool
+	mu       sync.Mutex
+	scope    NativeWorkerRootScope
+	launcher NativeAgentLauncher
+	active   int
+	unsafe   bool
 }
 
 type agentForegroundWork struct {
@@ -164,6 +163,18 @@ func (m *Manager) nativeAgentLauncher() NativeAgentLauncher {
 }
 
 func (m *Manager) claimNativeAgentRoot(identity AgentIdentity, workspaceID, root string, launcher NativeAgentLauncher) error {
+	return m.claimNativeAgentScope(NativeWorkerRootScope{WorkspaceID: workspaceID, Root: root, Identity: identity}, launcher)
+}
+
+func (m *Manager) claimNativeAgentRequest(request AgentProcessRequest, launcher NativeAgentLauncher) error {
+	return m.claimNativeAgentScope(NativeWorkerRootScope{
+		WorkspaceID: request.WorkspaceID, WorkspaceRoot: request.WorkspaceRoot,
+		Root: request.AgentRoot, Identity: request.Identity,
+	}, launcher)
+}
+
+func (m *Manager) claimNativeAgentScope(scope NativeWorkerRootScope, launcher NativeAgentLauncher) error {
+	identity, workspaceID, root := scope.Identity, scope.WorkspaceID, scope.Root
 	key := identity.key()
 	if m == nil || key == "" || workspaceID == "" || root == "" || launcher == nil {
 		return ErrNativeAgentLauncherUnavailable
@@ -177,7 +188,8 @@ func (m *Manager) claimNativeAgentRoot(identity AgentIdentity, workspaceID, root
 		m.nativeRoots = make(map[string]*nativeAgentRootClaim)
 	}
 	if previous := m.nativeRoots[key]; previous != nil {
-		if filepath.Clean(previous.root) != filepath.Clean(root) || previous.workspaceID != workspaceID {
+		if filepath.Clean(previous.scope.Root) != filepath.Clean(root) || previous.scope.WorkspaceID != workspaceID ||
+			previous.scope.WorkspaceRoot != "" && scope.WorkspaceRoot != "" && filepath.Clean(previous.scope.WorkspaceRoot) != filepath.Clean(scope.WorkspaceRoot) {
 			return fmt.Errorf("%w: native agent workspace or private root changed within the same attempt", ErrNativeAgentLauncherUnavailable)
 		}
 		return nil
@@ -185,7 +197,7 @@ func (m *Manager) claimNativeAgentRoot(identity AgentIdentity, workspaceID, root
 	if err := MarkNativeAgentRoot(identity, root); err != nil {
 		return errors.Join(ErrNativeAgentLauncherUnavailable, err)
 	}
-	m.nativeRoots[key] = &nativeAgentRootClaim{root: root, workspaceID: workspaceID, launcher: launcher}
+	m.nativeRoots[key] = &nativeAgentRootClaim{scope: scope, launcher: launcher}
 	return nil
 }
 
@@ -230,7 +242,8 @@ func (m *Manager) prepareNativeAgentProcess(ctx context.Context, request AgentPr
 	if current != claim || closed || unsafe {
 		return nil, ErrAgentResourcesClosed
 	}
-	if claim.workspaceID != request.WorkspaceID || filepath.Clean(claim.root) != filepath.Clean(request.AgentRoot) {
+	if claim.scope.WorkspaceID != request.WorkspaceID || filepath.Clean(claim.scope.Root) != filepath.Clean(request.AgentRoot) ||
+		claim.scope.WorkspaceRoot != "" && filepath.Clean(claim.scope.WorkspaceRoot) != filepath.Clean(request.WorkspaceRoot) {
 		return nil, ErrNativeAgentLauncherUnavailable
 	}
 	if err := ctx.Err(); err != nil {
@@ -286,14 +299,18 @@ func (m *Manager) releaseAgentEnvironment(ctx context.Context, identity AgentIde
 	if !fenced || active != 0 || unsafe || foregroundActive {
 		return fmt.Errorf("%w: native worker state still has live, unsafe, or unfenced activity", ErrNativeAgentLauncherUnavailable)
 	}
-	releaser, ok := claim.launcher.(NativeWorkerRootReleaser)
-	if !ok {
+	var releaseErr error
+	if releaser, ok := claim.launcher.(NativeWorkerRootScopeReleaser); ok {
+		releaseErr = releaser.ReleaseNativeWorkerRootScope(ctx, claim.scope)
+	} else if releaser, ok := claim.launcher.(NativeWorkerRootReleaser); ok {
+		releaseErr = releaser.ReleaseNativeWorkerRoot(ctx, identity, claim.scope.Root)
+	} else {
 		return fmt.Errorf("%w: native worker root cannot be released without the protected broker", ErrNativeAgentLauncherUnavailable)
 	}
-	if err := releaser.ReleaseNativeWorkerRoot(ctx, identity, claim.root); err != nil {
-		return fmt.Errorf("release native worker root through protected broker: %w", err)
+	if releaseErr != nil {
+		return fmt.Errorf("release native worker root through protected broker: %w", releaseErr)
 	}
-	if err := ConfirmReleasedNativeAgentRoot(identity, claim.root); err != nil {
+	if err := ConfirmReleasedNativeAgentRoot(identity, claim.scope.Root); err != nil {
 		return err
 	}
 	m.mu.Lock()

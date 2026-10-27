@@ -50,6 +50,9 @@ func inspectLinuxSocketAccess(req OperatorPreviewRequest, probe linuxProvisionPr
 	if present[1] && proof.GroupPresent && !member(1) {
 		return LinuxSocketInspection{}, fmt.Errorf("%w: controller lacks broker socket-access group", ErrIdentity)
 	}
+	if err := verifyLinuxSocketGroupNSS(*access, req.Principals.Controller.Account, proof.GroupPresent, probe.getent); err != nil {
+		return LinuxSocketInspection{}, err
+	}
 	proof.ControllerMembershipVerified = present[1] && proof.GroupPresent && member(1)
 	proof.WorkerExclusionVerified = present[2] && proof.GroupPresent && !member(2)
 

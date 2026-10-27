@@ -3,7 +3,6 @@
 package darwinprovision
 
 import (
-	"bytes"
 	"context"
 	"crypto/sha256"
 	"encoding/hex"
@@ -325,7 +324,7 @@ func (h *SystemHost) inspectAccount(ctx context.Context, r Resource) (Observatio
 		return o, ErrUnsafe
 	}
 	group, e := h.Commands.Run(ctx, "/usr/bin/dscl", ".", "-read", "/Groups/"+r.Name)
-	if e != nil || bytes.Contains(group, []byte("GroupMembership:")) || bytes.Contains(group, []byte("GroupMembers:")) {
+	if e != nil || !validPrivateGroupRecord(group, r) {
 		return o, ErrUnsafe
 	}
 	if e := h.checkMembership(ctx, r); e != nil {
@@ -340,6 +339,9 @@ func (h *SystemHost) inspectAccount(ctx context.Context, r Resource) (Observatio
 }
 
 func (h *SystemHost) checkMembership(ctx context.Context, r Resource) error {
+	if verifyControllerGroupIsolation(ctx, h.Commands, h.config) != nil {
+		return ErrUnsafe
+	}
 	out, err := h.Commands.Run(ctx, "/usr/bin/id", "-G", r.Name)
 	if err != nil || len(out) == 0 {
 		return ErrUnsafe
@@ -601,11 +603,11 @@ func (h *SystemHost) launch(ctx context.Context, op Operation, r Resource) error
 		if err != nil {
 			return ErrUnsafe
 		}
-		expected := uint64(h.brokerUID)
+		expectedUID, expectedGID := uint64(h.brokerUID), uint64(h.config.Broker.GID)
 		if r.Name == HelperPlist {
-			expected = 0
+			expectedUID, expectedGID = 0, 0
 		}
-		if h.checkLaunchedProcess(ctx, target, path, expected) != nil || h.verifyBinary(ctx, path, signature) != nil {
+		if h.checkLaunchedProcess(ctx, target, path, expectedUID, expectedGID) != nil || h.verifyBinary(ctx, path, signature) != nil {
 			_, _ = h.Commands.Run(context.WithoutCancel(ctx), "/bin/launchctl", "bootout", target)
 			return ErrUnsafe
 		}
@@ -620,34 +622,107 @@ func (h *SystemHost) launch(ctx context.Context, op Operation, r Resource) error
 	return nil
 }
 
-var launchPID = regexp.MustCompile(`(?m)^[ \t]*pid = ([0-9]+)[ \t]*$`)
+var launchPID = regexp.MustCompile(`(?m)^[ \t]{4}pid = ([0-9]+)[ \t]*$`)
 
-func (h *SystemHost) checkLaunchedProcess(ctx context.Context, target, path string, expectedUID uint64) error {
+func (h *SystemHost) launchedPID(ctx context.Context, target string) (int, error) {
 	output, err := h.Commands.Run(ctx, "/bin/launchctl", "print", target)
 	if err != nil {
-		return ErrUnsafe
+		return 0, ErrUnsafe
 	}
 	pids := launchPID.FindAllSubmatch(output, -1)
 	if len(pids) != 1 {
-		return ErrUnsafe
+		return 0, ErrUnsafe
 	}
 	pid, err := strconv.Atoi(string(pids[0][1]))
 	if err != nil || pid <= 1 {
-		return ErrUnsafe
+		return 0, ErrUnsafe
 	}
-	uidOutput, err := h.Commands.Run(ctx, "/bin/ps", "-o", "uid=", "-p", strconv.Itoa(pid))
+	return pid, nil
+}
+
+func (h *SystemHost) checkLaunchedProcess(ctx context.Context, target, path string, expectedUID, expectedGID uint64) error {
+	pid, err := h.launchedPID(ctx, target)
 	if err != nil {
 		return ErrUnsafe
 	}
-	uid, err := strconv.ParseUint(strings.TrimSpace(string(uidOutput)), 10, 32)
-	if err != nil || uid != expectedUID {
+	started, err := h.launchedStartTime(ctx, pid)
+	if err != nil {
 		return ErrUnsafe
+	}
+	for _, field := range []struct {
+		key  string
+		want uint64
+	}{{"uid=", expectedUID}, {"euid=", expectedUID}, {"gid=", expectedGID}, {"egid=", expectedGID}} {
+		output, err := h.Commands.Run(ctx, "/bin/ps", "-o", field.key, "-p", strconv.Itoa(pid))
+		if err != nil {
+			return ErrUnsafe
+		}
+		id, err := strconv.ParseUint(strings.TrimSpace(string(output)), 10, 32)
+		if err != nil || id != field.want {
+			return ErrUnsafe
+		}
 	}
 	pathOutput, err := h.Commands.Run(ctx, "/bin/ps", "-o", "comm=", "-p", strconv.Itoa(pid))
 	if err != nil || strings.TrimSpace(string(pathOutput)) != path {
 		return ErrUnsafe
 	}
+	current, err := h.launchedPID(ctx, target)
+	if err != nil || current != pid {
+		return ErrUnsafe
+	}
+	verifiedStart, err := h.launchedStartTime(ctx, pid)
+	if err != nil || verifiedStart != started {
+		return ErrUnsafe
+	}
 	return nil
+}
+
+func (h *SystemHost) VerifyActivation(ctx context.Context, p Proposal) error {
+	if ctx == nil || ctx.Err() != nil || !privileged() || h.journal == nil ||
+		(p.Operation != Install && p.Operation != Repair) {
+		return ErrUnsafe
+	}
+	want, err := Digest(h.proposal)
+	if err != nil {
+		return ErrUnsafe
+	}
+	actual, err := Digest(p)
+	if err != nil || actual != want {
+		return ErrUnsafe
+	}
+	for _, r := range p.Resources {
+		o, err := h.Inspect(ctx, r)
+		if err != nil || !matching(r, o) {
+			return ErrUnsafe
+		}
+		if r.Kind != Plist {
+			continue
+		}
+		path, signature, label, err := h.binaryFor(r)
+		if err != nil || h.verifyBinary(ctx, path, signature) != nil {
+			return ErrUnsafe
+		}
+		uid, gid := uint64(p.Config.Broker.UID), uint64(p.Config.Broker.GID)
+		if r.Name == HelperPlist {
+			uid, gid = 0, 0
+		}
+		if h.checkLaunchedProcess(ctx, "system/"+label, path, uid, gid) != nil {
+			return ErrUnsafe
+		}
+	}
+	return nil
+}
+
+func (h *SystemHost) launchedStartTime(ctx context.Context, pid int) (string, error) {
+	out, err := h.Commands.Run(ctx, "/bin/ps", "-o", "lstart=", "-p", strconv.Itoa(pid))
+	if err != nil {
+		return "", ErrUnsafe
+	}
+	started := strings.TrimSpace(string(out))
+	if _, err := time.Parse("Mon Jan _2 15:04:05 2006", started); err != nil {
+		return "", ErrUnsafe
+	}
+	return started, nil
 }
 
 func (h *SystemHost) binaryFor(r Resource) (string, BinarySignature, string, error) {
@@ -845,6 +920,7 @@ func (h *SystemHost) Begin(ctx context.Context, p Proposal, r Receipt) error {
 	h.mu.Lock()
 	if !privileged() || !nativeCommands(h.Commands) || h.journal != nil || !validReceipt(p, r, time.Now()) ||
 		verifyController(ctx, h.Commands, p.Config.Controller) != nil ||
+		verifyControllerGroupIsolation(ctx, h.Commands, p.Config) != nil ||
 		spentReceipt(ctx, h.Commands, r) != nil {
 		h.mu.Unlock()
 		return ErrAuthority
@@ -1026,7 +1102,8 @@ func (a SystemAuthority) Consume(ctx context.Context, p Proposal, r Receipt) err
 	if commands == nil {
 		commands = SystemCommands{}
 	}
-	if !nativeCommands(commands) || verifyController(ctx, commands, p.Config.Controller) != nil {
+	if !nativeCommands(commands) || verifyController(ctx, commands, p.Config.Controller) != nil ||
+		verifyControllerGroupIsolation(ctx, commands, p.Config) != nil {
 		return ErrAuthority
 	}
 	fd, err := openDir(ctx, commands, approvalDir, true)

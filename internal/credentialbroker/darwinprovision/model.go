@@ -1,6 +1,7 @@
 package darwinprovision
 
 import (
+	"bytes"
 	"context"
 	"crypto/sha256"
 	"encoding/hex"
@@ -8,6 +9,7 @@ import (
 	"errors"
 	"fmt"
 	"path/filepath"
+	"strconv"
 	"strings"
 	"time"
 )
@@ -160,18 +162,63 @@ func (c Config) Validate() error {
 	return nil
 }
 
-func plist(label, executable, user string) []byte {
+func validPrivateGroupRecord(group []byte, r Resource) bool {
+	if len(group) == 0 || group[0] == ' ' || group[0] == '\t' ||
+		bytes.Contains(group, []byte("GroupMembership:")) || bytes.Contains(group, []byte("GroupMembers:")) {
+		return false
+	}
+	groupAttrs := map[string]string{}
+	for _, line := range strings.Split(strings.TrimSpace(string(group)), "\n") {
+		if strings.HasPrefix(line, " ") || strings.HasPrefix(line, "\t") {
+			return false
+		}
+		key, value, ok := strings.Cut(line, ": ")
+		if ok && (key == "PrimaryGroupID" || key == "RecordName") {
+			if _, duplicate := groupAttrs[key]; duplicate {
+				return false
+			}
+			groupAttrs[key] = value
+		}
+	}
+	return groupAttrs["PrimaryGroupID"] == strconv.FormatUint(uint64(r.GID), 10) && groupAttrs["RecordName"] == r.Name
+}
+
+func verifyControllerGroupIsolation(ctx context.Context, commands CommandRunner, c Config) error {
+	if ctx == nil || ctx.Err() != nil || commands == nil || c.Controller.Name == "" || c.Controller.GID == 0 ||
+		c.Broker.GID == 0 || c.Worker.GID == 0 {
+		return ErrUnsafe
+	}
+	out, err := commands.Run(ctx, "/usr/bin/id", "-G", c.Controller.Name)
+	if err != nil || len(out) == 0 {
+		return ErrUnsafe
+	}
+	seen := map[uint64]bool{}
+	for _, value := range strings.Fields(string(out)) {
+		gid, parseErr := strconv.ParseUint(value, 10, 32)
+		if parseErr != nil || gid == 0 || gid == uint64(c.Broker.GID) || gid == uint64(c.Worker.GID) || seen[gid] {
+			return ErrUnsafe
+		}
+		seen[gid] = true
+	}
+	if !seen[uint64(c.Controller.GID)] {
+		return ErrUnsafe
+	}
+	return nil
+}
+
+func plist(label, executable, user, group string) []byte {
 	return []byte("<?xml version=\"1.0\" encoding=\"UTF-8\"?>\n<!DOCTYPE plist PUBLIC \"-//Apple//DTD PLIST 1.0//EN\" \"http://www.apple.com/DTDs/PropertyList-1.0.dtd\">\n<plist version=\"1.0\"><dict>\n" +
 		"<key>Label</key><string>" + label + "</string>\n" +
 		"<key>ProgramArguments</key><array><string>" + executable + "</string></array>\n" +
 		"<key>UserName</key><string>" + user + "</string>\n" +
+		"<key>GroupName</key><string>" + group + "</string>\n" +
 		"<key>RunAtLoad</key><true/>\n<key>KeepAlive</key><true/>\n</dict></plist>\n")
 }
 
 func FixedPlists() map[string][]byte {
 	return map[string][]byte{
-		BrokerPlist: plist(BrokerLabel, BrokerExecutable, BrokerName),
-		HelperPlist: plist(HelperLabel, HelperExecutable, "root"),
+		BrokerPlist: plist(BrokerLabel, BrokerExecutable, BrokerName, BrokerName),
+		HelperPlist: plist(HelperLabel, HelperExecutable, "root", "wheel"),
 	}
 }
 
@@ -327,6 +374,14 @@ func Execute(ctx context.Context, p Proposal, r Receipt, auth Authority, host Ho
 		applied = append(applied, res)
 		result.Steps = append(result.Steps, Step{Action: string(p.Operation), Resource: res})
 		result.Changed = true
+	}
+	if verifier, ok := host.(interface {
+		VerifyActivation(context.Context, Proposal) error
+	}); ok && p.Operation != Uninstall {
+		if e := verifier.VerifyActivation(ctx, p); e != nil {
+			result.ReconciliationRequired = true
+			return result, errors.Join(ErrUnsafe, e)
+		}
 	}
 	if e := host.Finish(ctx); e != nil {
 		result.ReconciliationRequired = true
