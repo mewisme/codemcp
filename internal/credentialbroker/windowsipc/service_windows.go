@@ -21,15 +21,20 @@ func verifyBrokerService(name string, broker *windows.SID, pid uint32, expectedI
 	if !validToken(name, 96) || broker == nil || pid == 0 || !dedicatedBrokerSID(broker.String()) || !validHex(expectedImage, 32) {
 		return ErrDenied
 	}
-	manager, err := mgr.Connect()
+	manager, err := windows.OpenSCManager(nil, nil, windows.SC_MANAGER_CONNECT)
 	if err != nil {
 		return ErrDenied
 	}
-	defer manager.Disconnect()
-	service, err := manager.OpenService(name)
+	defer windows.CloseServiceHandle(manager)
+	value, err := windows.UTF16PtrFromString(name)
 	if err != nil {
 		return ErrDenied
 	}
+	handle, err := windows.OpenService(manager, value, uint32(ServiceQueryRights))
+	if err != nil {
+		return ErrDenied
+	}
+	service := &mgr.Service{Name: name, Handle: handle}
 	defer service.Close()
 	config, err := service.Config()
 	if err != nil || config.ServiceType != windows.SERVICE_WIN32_OWN_PROCESS {

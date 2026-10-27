@@ -9,6 +9,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Security
 
+- Windows broker services now start from a fixed protected policy whose digest is bound to the signed installer manifest. SCM creation supplies the policy argument and both broker entrypoints share one service runtime. Broker/controller service queries use only configuration/status read rights; service control and configuration changes stay restricted to SYSTEM and Administrators. Protected key and replay ACLs remain private, and native worker activation still requires host acceptance.
+
 - Windows protected directory provisioning now creates broker-owned key and replay directories through pinned local NTFS handles and records their filesystem identities. Installer backup/restore privileges stay on a temporary thread token. Uninstall retains credential and replay directories; rollback can remove only the exact newly created empty directory. Native activation remains gated on host acceptance.
 
 - Windows protected service provisioning now binds service instances to durable installer ownership records, so restarts can recognize owned services while replacements remain unowned. Mutation attempts serialize through a protected installer lock, recheck state and receipt expiry after waiting, and verify the opened service handle before repair, rollback or deletion. Native provisioning and activation still require independently installed trust material and host acceptance.

@@ -14,6 +14,8 @@ import (
 	"unsafe"
 
 	"golang.org/x/sys/windows"
+
+	"go.mewis.me/codemcp/internal/credentialbroker/windowsipc"
 )
 
 const installerRoot = `C:\ProgramData\CodeMCP\installer`
@@ -49,7 +51,9 @@ func verifyInstallerDirectory(child string) error {
 			return ErrUnsafe
 		}
 		owner, _, err := sd.Owner()
-		if err != nil || owner == nil || !owner.Equals(system) && !owner.Equals(admin) || !aclStrictFile(sd, []*windows.SID{system, admin}, nil) {
+		publicRoot := name == `C:\ProgramData\CodeMCP` && windowsipc.VerifyPublicPolicyDescriptor(sd) == nil
+		if err != nil || owner == nil || !owner.Equals(system) && !owner.Equals(admin) ||
+			!aclStrictFile(sd, []*windows.SID{system, admin}, nil) && !publicRoot {
 			return ErrUnsafe
 		}
 	}

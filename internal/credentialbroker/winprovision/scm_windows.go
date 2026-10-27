@@ -14,24 +14,33 @@ import (
 	"golang.org/x/sys/windows"
 	"golang.org/x/sys/windows/svc"
 	"golang.org/x/sys/windows/svc/mgr"
+
+	"go.mewis.me/codemcp/internal/credentialbroker/windowsipc"
 )
 
 func allowedService(r Resource) bool {
 	return knownServiceResource(r)
 }
 
-func serviceDescriptor() (*windows.SID, *windows.ACL, error) {
+func serviceDescriptor(r Resource) (*windows.SID, *windows.ACL, error) {
 	sd, err := windows.SecurityDescriptorFromString("O:SYD:P(A;;GA;;;SY)(A;;GA;;;BA)")
+	if r.Name == windowsipc.BrokerServiceName {
+		policy, _, policyErr := windowsipc.ReadServicePolicy()
+		if policyErr != nil {
+			return nil, nil, ErrUnsafe
+		}
+		sd, err = windowsipc.BrokerServiceDescriptor(policy.BrokerSID, policy.ControllerSID)
+	}
 	if err != nil {
 		return nil, nil, ErrUnsafe
 	}
 	owner, _, err := sd.Owner()
-	admin, sidErr := windows.StringToSid("S-1-5-32-544")
-	if err != nil || owner == nil || sidErr != nil {
+	if err != nil || owner == nil {
 		return nil, nil, ErrUnsafe
 	}
 	dacl, _, err := sd.DACL()
-	if err != nil || dacl == nil || !aclStrict(sd, []*windows.SID{owner, admin}, nil) {
+	_, valid := serviceSecurityForResource(r, sd)
+	if err != nil || dacl == nil || !valid {
 		return nil, nil, ErrUnsafe
 	}
 	return owner, dacl, nil
@@ -67,7 +76,7 @@ func createNativeService(ctx context.Context, r Resource) error {
 	if err != nil || current.Exists || !current.SafeAncestors || !current.ImageVerified {
 		return ErrUnsafe
 	}
-	owner, dacl, err := serviceDescriptor()
+	owner, dacl, err := serviceDescriptor(r)
 	if err != nil {
 		return err
 	}
@@ -94,7 +103,7 @@ func createNativeService(ctx context.Context, r Resource) error {
 		ServiceStartName: r.Account,
 		SidType:          windows.SERVICE_SID_TYPE_UNRESTRICTED,
 		Description:      serviceOwnershipPrefix + token,
-	})
+	}, serviceArguments(r)...)
 	if err != nil {
 		return err
 	}
@@ -132,11 +141,11 @@ func verifyOwnedServiceHandle(s *mgr.Service, r Resource, token string) (mgr.Con
 	config, configErr := s.Config()
 	status, statusErr := s.Query()
 	sd, securityErr := windows.GetSecurityInfo(s.Handle, windows.SE_SERVICE, windows.OWNER_SECURITY_INFORMATION|windows.DACL_SECURITY_INFORMATION)
-	owner, descriptor := serviceSecurity(sd)
+	owner, descriptor := serviceSecurityForResource(r, sd)
 	if !validOwnershipToken(token) || configErr != nil || statusErr != nil || securityErr != nil || !owner || !descriptor ||
 		config.Description != serviceOwnershipPrefix+token || status.State != svc.Stopped ||
 		config.ServiceType != windows.SERVICE_WIN32_OWN_PROCESS || !strings.EqualFold(config.ServiceStartName, r.Account) ||
-		!strings.EqualFold(config.BinaryPathName, `"`+r.Image+`"`) {
+		config.BinaryPathName != serviceCommand(r) {
 		return mgr.Config{}, ErrUnsafe
 	}
 	return config, nil

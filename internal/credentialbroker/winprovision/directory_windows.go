@@ -11,6 +11,8 @@ import (
 	"unsafe"
 
 	"golang.org/x/sys/windows"
+
+	"go.mewis.me/codemcp/internal/credentialbroker/windowsipc"
 )
 
 const directoryReadAccess = windows.FILE_LIST_DIRECTORY | windows.FILE_TRAVERSE | windows.FILE_READ_ATTRIBUTES | windows.READ_CONTROL | windows.SYNCHRONIZE
@@ -105,7 +107,7 @@ func openDirectoryParents(r Resource) (*directoryParents, error) {
 			}
 			owner, _, err := sd.Owner()
 			if err != nil || owner == nil || !owner.Equals(system) && !owner.Equals(admin) ||
-				!aclStrictFile(sd, []*windows.SID{system, admin}, nil) {
+				!aclStrictFile(sd, []*windows.SID{system, admin}, nil) && windowsipc.VerifyPublicPolicyDescriptor(sd) != nil {
 				return fail()
 			}
 		}

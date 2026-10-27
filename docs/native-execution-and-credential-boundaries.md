@@ -650,6 +650,60 @@ after verifying its recorded identity, broker DACL and emptiness. No recursive
 deletion, credential reset or automatic adoption is performed. Native Windows
 privilege, filesystem and service acceptance still require a real host.
 
+The Windows broker SCM command now includes
+`credentialbroker.exe --service-policy=C:\ProgramData\CodeMCP\broker-service.json`.
+The broker's normal entrypoint loads that fixed policy and uses the same Go
+SCM dispatcher as `windowsbroker --serve`. The policy contains no key bytes:
+it declares a version, fixed service name, local pipe, distinct broker,
+controller and worker SIDs, executable SHA-256, exact replay directory,
+private key path and inspection scope. For example:
+
+```json
+{
+  "version": 1,
+  "service_name": "CodeMCPCredentialBroker",
+  "pipe_name": "\\\\.\\pipe\\codemcp-broker",
+  "broker_sid": "S-1-5-80-1-2-3-4-5",
+  "controller_sid": "S-1-5-21-10-20-30-1001",
+  "worker_sid": "S-1-5-80-5-4-3-2-1",
+  "broker_image_sha256": "<installed executable SHA-256>",
+  "journal_dir": "C:\\ProgramData\\CodeMCP\\broker\\journal",
+  "key_file": "C:\\ProgramData\\CodeMCP\\broker\\keys\\inspection.key",
+  "scope": {"domain": "workspace", "account": "operator", "name": "inspect"}
+}
+```
+
+Replace the example identities and hash with independently provisioned values.
+The signed installer manifest includes `broker_policy_sha256`, binding the
+exact policy bytes. Provisioning checks that digest, the broker image pin and
+both virtual service identities. Startup pins the local NTFS directory chain
+and policy handle, rejects reparse points, hardlinks, writable policy ACLs,
+ambiguous JSON and unsupported fields, and never reads a key from argv or
+environment values.
+
+The policy and its public `CodeMCP` container require protected
+SYSTEM/Administrators ownership, full rights only for those principals, and
+read-only Everyone rights. The broker parent may use the same public metadata
+ACL so its service can inspect paths; the `keys`, `journal`, installer
+approval/event stores and private key files keep their separate private ACLs.
+The public metadata SDDL is
+`O:BAD:P(A;;GA;;;SY)(A;;GA;;;BA)(A;;GR;;;WD)`; readonly grants never authorize
+file or directory modification.
+
+Installed service images remain under protected SYSTEM/Administrators
+ownership. They may grant Everyone read/execute rights so a dedicated service
+can load and hash its own image; no public write, delete or ACL-change right
+is accepted. The executable SDDL is
+`O:SYD:P(A;;GA;;;SY)(A;;GA;;;BA)(A;;GRGX;;;WD)`.
+
+SCM metadata queries request only `SC_MANAGER_CONNECT` and
+`SERVICE_QUERY_CONFIG | SERVICE_QUERY_STATUS`. The service DACL grants those
+query rights to the configured broker and controller, while SYSTEM and
+Administrators retain full control. Those grants cannot start, stop, delete
+or reconfigure the service. Worker operation authority, worker helper startup
+and actual native-host acceptance remain separate requirements; a running
+SCM inspection service does not establish protected credential or worker READY.
+
 To independently re-evaluate a saved `credentialbroker --preview-provisioning`
 JSON document, use the separate `go run ./cmd/brokerprovision` tool with
 `--review-file=<saved.json> --review-sha256=<externally-reviewed-os_review_sha256>

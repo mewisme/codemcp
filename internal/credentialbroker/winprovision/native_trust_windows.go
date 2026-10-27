@@ -13,6 +13,8 @@ import (
 	"strings"
 
 	"golang.org/x/sys/windows"
+
+	"go.mewis.me/codemcp/internal/credentialbroker/windowsipc"
 )
 
 const controllerImage = `C:\Program Files\CodeMCP\installer.exe`
@@ -20,10 +22,11 @@ const controllerImage = `C:\Program Files\CodeMCP\installer.exe`
 var pinnedApprovalKeyHex string
 
 type nativeManifest struct {
-	ControllerSHA256 string `json:"controller_sha256"`
-	BrokerSHA256     string `json:"broker_sha256"`
-	WorkerSHA256     string `json:"worker_sha256"`
-	Signature        string `json:"signature"`
+	ControllerSHA256   string `json:"controller_sha256"`
+	BrokerSHA256       string `json:"broker_sha256"`
+	WorkerSHA256       string `json:"worker_sha256"`
+	BrokerPolicySHA256 string `json:"broker_policy_sha256"`
+	Signature          string `json:"signature"`
 }
 
 func verifyNativeSignature(domain string, payload any, signature string) error {
@@ -66,7 +69,7 @@ func loadNativeManifest() (nativeManifest, error) {
 	if err := verifyNativeSignature("manifest", unsigned, manifest.Signature); err != nil {
 		return nativeManifest{}, err
 	}
-	for _, digest := range []string{manifest.ControllerSHA256, manifest.BrokerSHA256, manifest.WorkerSHA256} {
+	for _, digest := range []string{manifest.ControllerSHA256, manifest.BrokerSHA256, manifest.WorkerSHA256, manifest.BrokerPolicySHA256} {
 		if len(digest) != 64 || strings.ToLower(digest) != digest {
 			return nativeManifest{}, ErrUnsafe
 		}
@@ -102,7 +105,8 @@ func verifyNativeImage(path, expected string) error {
 	owner, _, err := sd.Owner()
 	system, _ := windows.StringToSid("S-1-5-18")
 	admins, _ := windows.StringToSid("S-1-5-32-544")
-	if err != nil || owner == nil || !owner.Equals(system) && !owner.Equals(admins) || !aclStrictFile(sd, []*windows.SID{system, admins}, nil) {
+	if err != nil || owner == nil || !owner.Equals(system) && !owner.Equals(admins) ||
+		!aclStrictFile(sd, []*windows.SID{system, admins}, nil) && windowsipc.VerifyPublicExecutableDescriptor(sd) != nil {
 		return ErrUnsafe
 	}
 	h := sha256.New()
@@ -137,6 +141,14 @@ func verifyServiceImage(r Resource) error {
 	switch r.Name {
 	case "CodeMCPCredentialBroker":
 		digest = manifest.BrokerSHA256
+		policy, hash, err := windowsipc.ReadServicePolicy()
+		if err != nil || hash != manifest.BrokerPolicySHA256 || policy.BrokerImageSHA256 != manifest.BrokerSHA256 {
+			return ErrUnsafe
+		}
+		broker, worker, err := protectedServiceSIDs()
+		if err != nil || policy.BrokerSID != broker.String() || policy.WorkerSID != worker.String() {
+			return ErrUnsafe
+		}
 	case "CodeMCPWorkerHelper":
 		digest = manifest.WorkerSHA256
 	default:

@@ -13,6 +13,8 @@ import (
 	"golang.org/x/sys/windows"
 	"golang.org/x/sys/windows/svc"
 	"golang.org/x/sys/windows/svc/mgr"
+
+	"go.mewis.me/codemcp/internal/credentialbroker/windowsipc"
 )
 
 type Native struct{}
@@ -123,12 +125,12 @@ func inspectService(r Resource) (Observation, error) {
 	if _, _, err := protectedServiceSIDs(); err != nil {
 		o.IdentityVerified = false
 	}
-	o.IdentityVerified = o.IdentityVerified && strings.EqualFold(cfg.BinaryPathName, `"`+r.Image+`"`)
+	o.IdentityVerified = o.IdentityVerified && cfg.BinaryPathName == serviceCommand(r)
 	sd, err := windows.GetNamedSecurityInfo(r.Name, windows.SE_SERVICE, windows.OWNER_SECURITY_INFORMATION|windows.DACL_SECURITY_INFORMATION)
 	if err != nil {
 		return o, err
 	}
-	o.OwnerVerified, o.DescriptorVerified = serviceSecurity(sd)
+	o.OwnerVerified, o.DescriptorVerified = serviceSecurityForResource(r, sd)
 	if token, err := readNativeServiceOwnership(r, cfg.Description); err == nil {
 		o.Managed = true
 		o.Ownership = token
@@ -197,6 +199,15 @@ func serviceSecurity(sd *windows.SECURITY_DESCRIPTOR) (bool, bool) {
 	admin, _ := windows.StringToSid("S-1-5-32-544")
 	validOwner := owner != nil && (owner.Equals(system) || owner.Equals(admin))
 	return validOwner, validOwner && aclStrict(sd, []*windows.SID{system, admin}, nil)
+}
+
+func serviceSecurityForResource(r Resource, sd *windows.SECURITY_DESCRIPTOR) (bool, bool) {
+	owner, valid := serviceSecurity(sd)
+	if r.Name != windowsipc.BrokerServiceName {
+		return owner, valid
+	}
+	policy, _, err := windowsipc.ReadServicePolicy()
+	return owner, err == nil && windowsipc.VerifyBrokerServiceDescriptor(sd, policy.BrokerSID, policy.ControllerSID) == nil
 }
 
 func secretSecurity(sd *windows.SECURITY_DESCRIPTOR, broker, worker *windows.SID) (bool, bool) {
