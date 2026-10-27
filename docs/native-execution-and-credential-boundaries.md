@@ -641,6 +641,30 @@ untouched. Shutdown removes only the created socket while retaining the lock
 through handler cleanup. Actual launchd, ACL, distinct-principal and restart
 acceptance must still run on an isolated macOS host.
 
+The Go worker service also supports Darwin staging-root inspection and the
+shared Unix durable lease journal. Broker and controller accounts must have
+distinct existing UID/GID pairs; the service must run as the dedicated broker
+without foreign supplementary groups. Staging paths are walked through
+no-follow directory descriptors. Darwin uses metadata-only `O_EVTONLY`
+handles so the broker can pin a private worker directory without gaining
+content access. Each descriptor must refer to a local filesystem with no ACL
+allow grants. Worker roots must have the exact expected UID/GID and mode 0700;
+Darwin permits the single directory link reported by APFS. Symlink aliases
+such as `/var` must be resolved to their concrete path before provisioning.
+
+Lease directories remain separately provisioned, broker-owned and private.
+The shared journal binds the full isolation policy, root device/inode,
+workspace and attempt. Pending handoffs and release tombstones survive
+restarts; missing initialized state, ambiguous JSON and unsafe lock/journal
+files are rejected. Writers hold an exclusive file lock through atomic
+replacement and directory sync. Darwin additionally requires `F_FULLFSYNC`
+before rename and after directory sync; failure is reported without claiming
+a durable handoff. This does not create an independent privileged authority:
+the service still requires authenticated grants and an OS authority, and the
+installed macOS helper currently implements only its authenticated probe.
+Privileged root ownership transfer, access probes, process supervision and
+native-host filesystem/durability acceptance remain required before activation.
+
 Windows service ownership uses an independent installer record and a unique
 instance marker in the SCM service description. The installer flushes the
 protected record before creating the service, and later inspection requires

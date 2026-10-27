@@ -1,4 +1,4 @@
-//go:build linux
+//go:build linux || darwin
 
 package worker
 
@@ -11,12 +11,15 @@ import (
 	"golang.org/x/sys/unix"
 )
 
-func TestLinuxStagingRootIsPinnedToPrivateDirectoryInode(t *testing.T) {
+func TestUnixStagingRootIsPinnedToPrivateDirectoryInode(t *testing.T) {
 	t.Setenv("CM_CONFIG_DIR", t.TempDir())
 	if os.Geteuid() == 0 || os.Getegid() == 0 {
 		t.Skip("dedicated non-root principals are required")
 	}
-	base := t.TempDir()
+	base, err := filepath.EvalSymlinks(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
 	if err := os.Chmod(base, 0700); err != nil {
 		t.Fatal(err)
 	}
@@ -77,7 +80,7 @@ func TestLinuxStagingRootIsPinnedToPrivateDirectoryInode(t *testing.T) {
 	}
 }
 
-func TestLinuxStagingAncestorRequiresTrustedOwnerAndMode(t *testing.T) {
+func TestUnixStagingAncestorRequiresTrustedOwnerAndMode(t *testing.T) {
 	t.Setenv("CM_CONFIG_DIR", t.TempDir())
 	cfg := Config{BrokerUID: 1001, ControllerUID: 1002}
 	ancestor := unix.Stat_t{Mode: unix.S_IFDIR | 0755, Uid: 1001}
@@ -129,12 +132,16 @@ func TestLinuxStagingAncestorRequiresTrustedOwnerAndMode(t *testing.T) {
 	}
 }
 
-func TestLinuxStagingParentRejectsSharedWritableDirectory(t *testing.T) {
+func TestUnixStagingParentRejectsSharedWritableDirectory(t *testing.T) {
 	t.Setenv("CM_CONFIG_DIR", t.TempDir())
 	if os.Geteuid() == 0 || os.Getegid() == 0 {
 		t.Skip("dedicated non-root principals are required")
 	}
-	parent := filepath.Join(t.TempDir(), "staging")
+	base, err := filepath.EvalSymlinks(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	parent := filepath.Join(base, "staging")
 	if err := os.Chmod(filepath.Dir(parent), 0700); err != nil {
 		t.Fatal(err)
 	}
@@ -153,7 +160,7 @@ func TestLinuxStagingParentRejectsSharedWritableDirectory(t *testing.T) {
 	}
 }
 
-func TestLinuxWorkerServiceRequiresProvisionedAuthority(t *testing.T) {
+func TestUnixWorkerServiceRequiresProvisionedAuthority(t *testing.T) {
 	t.Setenv("CM_CONFIG_DIR", t.TempDir())
 	if os.Getuid() == 0 || os.Getgid() == 0 {
 		t.Skip("independent non-root broker is required")
