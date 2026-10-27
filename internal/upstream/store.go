@@ -40,6 +40,9 @@ func (s *Store) SecretEntries() ([]string, error) {
 	}
 	entries := []string{}
 	for _, server := range servers {
+		if server.BearerTokenEnvVar != "" {
+			entries = append(entries, upstreamSecretName(server.ID, "bearer-env", server.BearerTokenEnvVar))
+		}
 		for key, value := range server.Headers {
 			if SensitiveConfigKey(key) && secretstore.IsMarker(value) {
 				entries = append(entries, upstreamSecretName(server.ID, "header", key))
@@ -220,6 +223,9 @@ func upstreamSecretChanges(previous, next []Server) []secretstore.Mutation {
 	for id := range ids {
 		changes = append(changes, mapSecretChanges(id, "header", old[id].Headers, current[id].Headers)...)
 		changes = append(changes, mapSecretChanges(id, "env", old[id].Env, current[id].Env)...)
+		if previous := old[id].BearerTokenEnvVar; previous != "" && previous != current[id].BearerTokenEnvVar {
+			changes = append(changes, secretstore.Mutation{Name: upstreamSecretName(id, "bearer-env", previous), Operation: secretstore.MutationClear})
+		}
 	}
 	return changes
 }

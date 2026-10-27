@@ -14,12 +14,47 @@ import (
 	cftunnel "go.mewis.me/cf-tunnel"
 	"go.mewis.me/codemcp/internal/app"
 	"go.mewis.me/codemcp/internal/config"
+	"go.mewis.me/codemcp/internal/secretstore"
 )
 
 type fakeCloudflareTunnel struct {
 	ctx context.Context
 	url string
 	id  string
+}
+
+func TestCloudflareIngressReloadIgnoresBackendAuthenticationChanges(t *testing.T) {
+	base := config.Default()
+	base.Integrations.Cloudflare.Quick.Enabled = true
+	base.Integrations.Cloudflare.Managed.Enabled = true
+	base.Integrations.Cloudflare.Managed.TokenEnv = "CM_SECRET_CF_TOKEN"
+	for _, tc := range []struct {
+		name          string
+		change        func(*config.Config)
+		wantUnchanged bool
+	}{
+		{"bearer rotation", func(next *config.Config) { next.Integrations.Cloudflare.Auth.TokenHash = "rotated-hash" }, true},
+		{"auth enabled", func(next *config.Config) {
+			next.Integrations.Cloudflare.Auth.Enabled = !next.Integrations.Cloudflare.Auth.Enabled
+		}, true},
+		{"legacy bearer setting", func(next *config.Config) {
+			next.Integrations.Cloudflare.Auth.LegacyBearer = !next.Integrations.Cloudflare.Auth.LegacyBearer
+		}, true},
+		{"quick connection", func(next *config.Config) { next.Integrations.Cloudflare.Quick.Enabled = false }, false},
+		{"managed connection", func(next *config.Config) { next.Integrations.Cloudflare.Managed.Enabled = false }, false},
+		{"managed token source", func(next *config.Config) { next.Integrations.Cloudflare.Managed.TokenEnv = "CM_SECRET_CF_NEW_TOKEN" }, false},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			next := base
+			tc.change(&next)
+			if got := cloudflareIngressConfigEqual(base, next); got != tc.wantUnchanged {
+				t.Fatalf("connection config unchanged=%t, want %t", got, tc.wantUnchanged)
+			}
+			if tc.wantUnchanged && !networkConfigEqual(base, next) {
+				t.Fatal("backend auth changes should not restart HTTP listeners")
+			}
+		})
+	}
 }
 
 func (t *fakeCloudflareTunnel) PublicURL() string                    { return t.url }
@@ -86,10 +121,11 @@ func TestCloudflareQuickCoreProvidesRealMCPWithoutHTTPListener(t *testing.T) {
 }
 
 func TestCloudflareManagedRequiresTokenEnvironmentAndSuppliesInMemoryHandler(t *testing.T) {
+	t.Setenv("CM_CONFIG_DIR", t.TempDir())
 	cfg := config.Default()
 	cfg.Integrations.Cloudflare.Auth.TokenHash = "configured-hash"
 	cfg.Integrations.Cloudflare.Managed.Enabled = true
-	cfg.Integrations.Cloudflare.Managed.TokenEnv = "CF_TEST_CONNECTOR_TOKEN"
+	cfg.Integrations.Cloudflare.Managed.TokenEnv = "CM_SECRET_TEST_CONNECTOR_TOKEN"
 	t.Setenv(cfg.Integrations.Cloudflare.Managed.TokenEnv, "")
 	startCount := 0
 	handler := http.NewServeMux()
@@ -120,6 +156,25 @@ func TestCloudflareManagedRequiresTokenEnvironmentAndSuppliesInMemoryHandler(t *
 	}
 	if startCount != 1 || len(service.ids) != 1 {
 		t.Fatalf("managed connectors=%d IDs=%v", startCount, service.ids)
+	}
+	service.Shutdown()
+	stored, err := secretstore.New(config.RootPath()).Get(config.CloudflareManagedSecretName)
+	if err != nil || stored == "" {
+		t.Fatalf("managed connector token not persisted: %v", err)
+	}
+	t.Setenv(cfg.Integrations.Cloudflare.Managed.TokenEnv, "")
+	service, err = startCloudflareIngressWith(t.Context(), cfg, handler, make(chan error, 2), starter)
+	if err != nil || startCount != 2 {
+		t.Fatalf("managed connector must restart without env: count=%d err=%v", startCount, err)
+	}
+	service.Shutdown()
+	cfg.Integrations.Cloudflare.Managed.TokenEnv = ""
+	if err := config.ValidateCloudflare(cfg); err != nil {
+		t.Fatalf("managed secret-only configuration rejected: %v", err)
+	}
+	service, err = startCloudflareIngressWith(t.Context(), cfg, handler, make(chan error, 2), starter)
+	if err != nil || startCount != 3 {
+		t.Fatalf("managed connector must run without token_env after import: count=%d err=%v", startCount, err)
 	}
 	service.Shutdown()
 }
@@ -157,11 +212,12 @@ func TestCloudflareShutdownDoesNotReportFailure(t *testing.T) {
 }
 
 func TestCloudflareModesContinueIndependentlyAfterOneFailure(t *testing.T) {
+	t.Setenv("CM_CONFIG_DIR", t.TempDir())
 	cfg := config.Default()
 	cfg.Integrations.Cloudflare.Auth.TokenHash = "configured-hash"
 	cfg.Integrations.Cloudflare.Quick.Enabled = true
 	cfg.Integrations.Cloudflare.Managed.Enabled = true
-	cfg.Integrations.Cloudflare.Managed.TokenEnv = "CF_TEST_CONCURRENT_TOKEN"
+	cfg.Integrations.Cloudflare.Managed.TokenEnv = "CM_SECRET_TEST_CONCURRENT_TOKEN"
 	payload, err := json.Marshal(map[string]string{"a": "test-account", "t": "2bfc84a2-8393-46b7-b3f5-56f7c778a311", "s": base64.StdEncoding.EncodeToString([]byte("connector-secret"))})
 	if err != nil {
 		t.Fatal(err)
@@ -188,6 +244,9 @@ func TestCloudflareModesContinueIndependentlyAfterOneFailure(t *testing.T) {
 	}
 	service.Shutdown()
 	t.Setenv(cfg.Integrations.Cloudflare.Managed.TokenEnv, "invalid")
+	if err := secretstore.New(config.RootPath()).Clear(config.CloudflareManagedSecretName); err != nil {
+		t.Fatal(err)
+	}
 	service, err = startCloudflareIngressWith(t.Context(), cfg, handler, make(chan error, 2), func(ctx context.Context, options cftunnel.Config) (cloudflareTunnel, error) {
 		if options.Token != "" {
 			t.Fatal("invalid managed token should not be connected")

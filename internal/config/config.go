@@ -279,7 +279,7 @@ func defaultIntegrations() IntegrationsConfig {
 		Ponytail: base.Ponytail, Caveman: base.Caveman, Fanout: base.Fanout,
 		RTK: base.RTK, CodeGraph: base.CodeGraph, TypeSafe: base.TypeSafe,
 		Browser: base.Browser, ChatGPTWeb: base.ChatGPTWeb,
-		Cloudflare: CloudflareConfig{Managed: CloudflareManagedConfig{TokenEnv: "CF_TUNNEL_TOKEN"}, Auth: CloudflareAuthConfig{Enabled: true, LegacyBearer: true}},
+		Cloudflare: CloudflareConfig{Managed: CloudflareManagedConfig{TokenEnv: "CM_SECRET_CLOUDFLARE_TOKEN"}, Auth: CloudflareAuthConfig{Enabled: true, LegacyBearer: true}},
 	}
 }
 
@@ -510,6 +510,10 @@ func loadAtWithRecoveryPolicy(configPath, secretPath string, policy tunnelSecret
 	if err != nil {
 		return cfg, err
 	}
+	legacyManagedTokenEnv, err := migrateCloudflareManagedTokenEnvironment(&cfg)
+	if err != nil {
+		return cfg, err
+	}
 	legacySchema, err := legacyTransportSchema(data)
 	if err != nil {
 		return cfg, err
@@ -537,7 +541,7 @@ func loadAtWithRecoveryPolicy(configPath, secretPath string, policy tunnelSecret
 	if err != nil {
 		return cfg, err
 	}
-	if (legacySchema || retiredAdmin || legacyNotifications || legacyHTTP || legacyExplain || legacyCloudflare || legacyCloudflareAuth || migrateSecrets || legacyRuntime != "" || legacyAdmin != "") && !recoverCloudflareAuth {
+	if (legacySchema || retiredAdmin || legacyNotifications || legacyHTTP || legacyExplain || legacyCloudflare || legacyCloudflareAuth || legacyManagedTokenEnv || migrateSecrets || legacyRuntime != "" || legacyAdmin != "") && !recoverCloudflareAuth {
 		if err := saveAt(configPath, secretPath, cfg); err != nil {
 			return cfg, fmt.Errorf("migrate configuration: %w", err)
 		}
@@ -1221,6 +1225,9 @@ func mergeConfigData(path string, persisted, runtime Config) ([]byte, error) {
 				return nil, err
 			}
 			if _, err := migrateLegacyCloudflareConfig(existingData, &previous); err != nil {
+				return nil, err
+			}
+			if _, err := migrateCloudflareManagedTokenEnvironment(&previous); err != nil {
 				return nil, err
 			}
 			if _, legacyCloudflare := existingRoot["cloudflare"]; legacyCloudflare {

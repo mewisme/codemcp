@@ -60,11 +60,6 @@ func TestDiagnosticRemediationCommandsAreRegistered(t *testing.T) {
 			c.Integrations.Cloudflare.Quick.Enabled = true
 			c.Integrations.Cloudflare.Auth.TokenHash = ""
 		}},
-		{"missing env", func(c *config.Config) {
-			c.Integrations.Cloudflare.Managed.Enabled = true
-			c.Integrations.Cloudflare.Managed.TokenEnv = ""
-			c.Integrations.Cloudflare.Auth.TokenHash = secret
-		}},
 		{"invalid env", func(c *config.Config) {
 			c.Integrations.Cloudflare.Managed.TokenEnv = "BAD=" + secret
 		}},
@@ -95,7 +90,7 @@ func assertDiagnosticActionsResolve(t *testing.T, err error, secret string) {
 			t.Fatalf("not a cm command: %q", command)
 		}
 		for _, token := range tokens[1:] {
-			if strings.Contains(strings.ToLower(token), "secret") || strings.Contains(strings.ToLower(token), "password") || strings.Contains(strings.ToLower(token), "bearer") || strings.Contains(strings.ToLower(token), "private-") {
+			if (strings.Contains(strings.ToLower(token), "secret") && !strings.HasPrefix(token, "CM_SECRET_")) || strings.Contains(strings.ToLower(token), "password") || strings.Contains(strings.ToLower(token), "bearer") || strings.Contains(strings.ToLower(token), "private-") {
 				t.Fatalf("credential-looking argument in %q", command)
 			}
 		}

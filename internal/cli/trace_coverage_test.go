@@ -180,6 +180,7 @@ func commandTraceContracts() map[string]commandTraceContract {
 	add(commandTraceInstrumented, []string{"workspace.container.delete.completed"}, "workspace container delete")
 	add(commandTraceInstrumented, []string{"workspace.container.membership.completed"}, "workspace container add", "workspace container remove")
 	add(commandTraceTrivial, nil, "find", "transport list", "transport http status", "transport cloudflare status", "transport endpoints", "transport http endpoints", "transport cloudflare endpoints")
+	add(commandTraceTrivial, nil, "transport cloudflare managed token set", "transport cloudflare managed token remove")
 	add(commandTraceInstrumented, []string{"setting.set.completed"},
 		"transport cloudflare quick enable", "transport cloudflare quick disable", "transport cloudflare managed enable", "transport cloudflare managed disable", "transport cloudflare managed token env",
 		"transport http enable", "transport http disable", "transport http port",

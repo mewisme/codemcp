@@ -8,6 +8,7 @@ import (
 	"strings"
 
 	"go.mewis.me/codemcp/internal/outboundpolicy"
+	"go.mewis.me/codemcp/internal/secretstore"
 	tracepkg "go.mewis.me/codemcp/internal/trace"
 )
 
@@ -100,6 +101,9 @@ func NormalizeServer(value Server) (Server, error) {
 	value.URL = strings.TrimSpace(value.URL)
 	value.CWD = strings.TrimSpace(value.CWD)
 	value.BearerTokenEnvVar = strings.TrimSpace(value.BearerTokenEnvVar)
+	if value.BearerTokenEnvVar != "" && !secretstore.ValidEnvironmentName(value.BearerTokenEnvVar) {
+		return Server{}, errors.New("HTTP upstream bearer token environment variable must use the CM_SECRET_ prefix")
+	}
 	if value.Transport == "stdio" && value.Command == "" {
 		return Server{}, errors.New("stdio upstream requires command")
 	}

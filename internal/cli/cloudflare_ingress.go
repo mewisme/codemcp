@@ -6,13 +6,13 @@ import (
 	"fmt"
 	"net/http"
 	"net/url"
-	"os"
 	"strings"
 	"sync"
 	"time"
 
 	cftunnel "go.mewis.me/cf-tunnel"
 	"go.mewis.me/codemcp/internal/config"
+	"go.mewis.me/codemcp/internal/secretstore"
 )
 
 type cloudflareTunnel interface {
@@ -108,10 +108,13 @@ func startCloudflareIngressWith(ctx context.Context, cfg config.Config, handler 
 	}
 	if cfg.Integrations.Cloudflare.Managed.Enabled {
 		name := cfg.Integrations.Cloudflare.Managed.TokenEnv
-		token := strings.TrimSpace(os.Getenv(name))
+		token, tokenErr := secretstore.New(config.RootPath()).GetOrImportEnvironment(config.CloudflareManagedSecretName, name, func(value string) error {
+			_, err := cftunnel.ParseToken(value)
+			return err
+		})
 		switch {
-		case token == "":
-			failures = append(failures, fmt.Errorf("Cloudflare managed token environment variable %s is unset", name))
+		case tokenErr != nil:
+			failures = append(failures, fmt.Errorf("load Cloudflare managed connector secret: %w", tokenErr))
 		default:
 			if _, err := cftunnel.ParseToken(token); err != nil {
 				failures = append(failures, errors.New("Cloudflare managed token format is invalid"))
@@ -173,6 +176,7 @@ func (ingress *cloudflareIngress) Shutdown() {
 	ingress.mu.Unlock()
 }
 
-func cloudflareConfigEqual(a, b config.Config) bool {
-	return a.Integrations.Cloudflare == b.Integrations.Cloudflare
+func cloudflareIngressConfigEqual(a, b config.Config) bool {
+	return a.Integrations.Cloudflare.Quick == b.Integrations.Cloudflare.Quick &&
+		a.Integrations.Cloudflare.Managed == b.Integrations.Cloudflare.Managed
 }

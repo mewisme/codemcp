@@ -13,6 +13,7 @@ import (
 	"golang.org/x/term"
 
 	"go.mewis.me/codemcp/internal/cli/presentation"
+	"go.mewis.me/codemcp/internal/secretstore"
 )
 
 const maxProtectedInputBytes = 16 * 1024
@@ -50,6 +51,9 @@ func readProtectedInput(cmd *cobra.Command, options protectedInputOptions) (stri
 		return validateProtectedInput(options.Explicit, limit)
 	}
 	if name := strings.TrimSpace(options.FromEnv); name != "" {
+		if !secretstore.ValidEnvironmentName(name) {
+			return "", errors.New("secret environment variable must use the CM_SECRET_ prefix")
+		}
 		value, ok := os.LookupEnv(name)
 		if !ok {
 			return "", fmt.Errorf("environment variable %q is not set", name)
@@ -57,6 +61,9 @@ func readProtectedInput(cmd *cobra.Command, options protectedInputOptions) (stri
 		return validateProtectedInput(value, limit)
 	}
 	if name := strings.TrimSpace(options.FallbackEnv); name != "" {
+		if !secretstore.ValidEnvironmentName(name) {
+			return "", errors.New("secret environment variable must use the CM_SECRET_ prefix")
+		}
 		if value, ok := os.LookupEnv(name); ok {
 			return validateProtectedInput(value, limit)
 		}

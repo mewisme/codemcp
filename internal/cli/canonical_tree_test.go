@@ -289,6 +289,8 @@ transport cloudflare endpoints | operation:status.overview:accepted-path
 transport cloudflare managed disable | operation:config.set:accepted-path
 transport cloudflare managed enable | operation:config.set:accepted-path
 transport cloudflare managed token env | operation:config.set:accepted-path
+transport cloudflare managed token remove | operation:config.set:accepted-path
+transport cloudflare managed token set | operation:config.set:accepted-path
 transport cloudflare managed token | namespace
 transport cloudflare managed | namespace
 transport cloudflare quick disable | operation:config.set:accepted-path

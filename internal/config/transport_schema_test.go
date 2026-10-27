@@ -79,7 +79,7 @@ func TestTransportSchemaV1MigratesLegacyWithPrivateBackup(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if loaded.HTTP.MCP.Port != 42501 || loaded.Integrations.Cloudflare.Managed.TokenEnv != "CF_TOKEN" || loaded.Integrations.Ponytail.Active {
+	if loaded.HTTP.MCP.Port != 42501 || loaded.Integrations.Cloudflare.Managed.TokenEnv != "CM_SECRET_CF_TOKEN" || loaded.Integrations.Ponytail.Active {
 		t.Fatal("released configuration values changed during migration")
 	}
 	backup := path + ".pre-transports-v1.bak"

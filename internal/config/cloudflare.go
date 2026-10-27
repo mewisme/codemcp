@@ -13,7 +13,10 @@ import (
 	"go.mewis.me/codemcp/internal/secretstore"
 )
 
-var cloudflareTokenEnvPattern = regexp.MustCompile(`^[A-Za-z_][A-Za-z0-9_]*$`)
+var cloudflareTokenEnvPattern = regexp.MustCompile(`^CM_SECRET_[A-Za-z0-9_]+$`)
+var legacyCloudflareTokenEnvPattern = regexp.MustCompile(`^[A-Za-z_][A-Za-z0-9_]*$`)
+
+var CloudflareManagedSecretName = secretstore.AccountName(secretstore.DomainTunnel, "cloudflare-managed-token")
 
 func ValidateCloudflare(cfg Config) error {
 	cloudflare := cfg.Integrations.Cloudflare
@@ -21,8 +24,8 @@ func ValidateCloudflare(cfg Config) error {
 		return &diagnostic.Error{
 			Title:   "Invalid Cloudflare managed token environment variable",
 			Summary: "transports.cloudflare.managed.token_env must be an environment variable name, not a token value.",
-			Details: []string{"Use a valid shell environment variable name containing the Cloudflare dashboard token."},
-			Actions: []diagnostic.Action{{Title: "Set the managed token environment variable", Command: "cm transport cloudflare managed token env CF_TUNNEL_TOKEN"}},
+			Details: []string{"Use a CM_SECRET_ prefixed environment variable for one-time import into SecretStore."},
+			Actions: []diagnostic.Action{{Title: "Set the managed token environment variable", Command: "cm transport cloudflare managed token env CM_SECRET_CLOUDFLARE_TOKEN"}},
 		}
 	}
 	if !cloudflare.Quick.Enabled && !cloudflare.Managed.Enabled {
@@ -44,15 +47,23 @@ func ValidateCloudflare(cfg Config) error {
 			Actions: []diagnostic.Action{{Title: "Create a Cloudflare bearer credential", Command: "cm transport cloudflare auth rotate"}},
 		}
 	}
-	if cloudflare.Managed.Enabled && cloudflare.Managed.TokenEnv == "" {
-		return &diagnostic.Error{
-			Title:   "Cloudflare managed token environment variable is missing",
-			Summary: "Managed Cloudflare ingress needs the name of an environment variable containing the dashboard token.",
-			Details: []string{"Configure only the environment variable name; do not put the token itself in config."},
-			Actions: []diagnostic.Action{{Title: "Set the managed token environment variable", Command: "cm transport cloudflare managed token env CF_TUNNEL_TOKEN"}},
-		}
-	}
 	return nil
+}
+
+func migrateCloudflareManagedTokenEnvironment(cfg *Config) (bool, error) {
+	name := cfg.Integrations.Cloudflare.Managed.TokenEnv
+	if name == "" || cloudflareTokenEnvPattern.MatchString(name) {
+		return false, nil
+	}
+	if name == "CF_TUNNEL_TOKEN" {
+		cfg.Integrations.Cloudflare.Managed.TokenEnv = "CM_SECRET_CLOUDFLARE_TOKEN"
+		return true, nil
+	}
+	if !legacyCloudflareTokenEnvPattern.MatchString(name) {
+		return false, errors.New("transports.cloudflare.managed.token_env must name an environment variable, not a token")
+	}
+	cfg.Integrations.Cloudflare.Managed.TokenEnv = secretstore.EnvironmentPrefix + name
+	return true, nil
 }
 
 func migrateLegacyCloudflareAuth(data []byte, configPath string, cfg *Config, allowRecovery bool) (bool, error) {
@@ -146,7 +157,7 @@ func migrateLegacyCloudflareConfig(data []byte, cfg *Config) (bool, error) {
 	if err := json.Unmarshal(encoded, &cfg.Integrations.Cloudflare); err != nil {
 		return false, fmt.Errorf("decode legacy cloudflare configuration: %w", err)
 	}
-	if value := cfg.Integrations.Cloudflare.Managed.TokenEnv; value != "" && !cloudflareTokenEnvPattern.MatchString(value) {
+	if value := cfg.Integrations.Cloudflare.Managed.TokenEnv; value != "" && !legacyCloudflareTokenEnvPattern.MatchString(value) {
 		return false, errors.New("transports.cloudflare.managed.token_env must name an environment variable, not a token")
 	}
 	return true, nil

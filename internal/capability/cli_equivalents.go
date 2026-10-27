@@ -35,7 +35,7 @@ func equivalentCLIPath(path string) string {
 		switch path {
 		case "transport cloudflare quick enable", "transport cloudflare quick disable",
 			"transport cloudflare managed enable", "transport cloudflare managed disable",
-			"transport cloudflare managed token env":
+			"transport cloudflare managed token env", "transport cloudflare managed token set", "transport cloudflare managed token remove":
 			return "config set"
 		}
 	}

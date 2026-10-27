@@ -23,6 +23,7 @@ import (
 
 	mcpoauth "go.mewis.me/codemcp/internal/oauth"
 	"go.mewis.me/codemcp/internal/outboundpolicy"
+	"go.mewis.me/codemcp/internal/secretstore"
 	tracepkg "go.mewis.me/codemcp/internal/trace"
 )
 
@@ -549,10 +550,10 @@ func (c *NativeClient) createConnection(ctx context.Context, server Server) (*rp
 		for key, value := range server.Headers {
 			headers[key] = value
 		}
-		if env := strings.TrimSpace(server.BearerTokenEnvVar); env != "" {
-			token := strings.TrimSpace(os.Getenv(env))
-			if token == "" {
-				err := fmt.Errorf("missing bearer token environment variable for %s: %s", server.ID, env)
+		if env := strings.TrimSpace(server.BearerTokenEnvVar); env != "" && !hasHeader(headers, "Authorization") {
+			token, err := secretstore.New(c.oauth.SecretRoot()).GetOrImportEnvironment(upstreamSecretName(server.ID, "bearer-env", env), env, nil)
+			if err != nil {
+				err = fmt.Errorf("resolve upstream %s bearer token: %w", server.ID, err)
 				span.FailMessage("Upstream transport creation failed", err, tracepkg.String("bearer_env", env), tracepkg.Bool("bearer_env_present", false))
 				return nil, err
 			}

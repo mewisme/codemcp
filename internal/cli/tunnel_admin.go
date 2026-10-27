@@ -83,7 +83,7 @@ func tunnelAdminKeySetCommand() *cobra.Command {
 	cmd := &cobra.Command{
 		Use:   "set [admin-api-key]",
 		Short: "Store an OpenAI tunnel admin key",
-		Long:  "Store the admin key in the secret store without contacting the control plane. Omit the key for protected interactive input; OPENAI_ADMIN_KEY remains a compatibility fallback. An optional organization, workspace, or tenant flag configures the exclusive admin scope in the same atomic mutation. Run verify explicitly after the key and scope are configured.\n\n" + protectedArgumentWarning,
+		Long:  "Store the admin key in the secret store without contacting the control plane. Omit the key for protected interactive input; CM_SECRET_OPENAI_ADMIN_KEY is the optional one-time environment import. An optional organization, workspace, or tenant flag configures the exclusive admin scope in the same atomic mutation. Run verify explicitly after the key and scope are configured.\n\n" + protectedArgumentWarning,
 		Args:  cobra.MaximumNArgs(1),
 		RunE: func(cmd *cobra.Command, args []string) error {
 			logCommandVerbose(cmd, "TUNNEL", "tunnel.admin.key.preparing", "Preparing tunnel admin key configuration")
@@ -110,14 +110,14 @@ func tunnelAdminKeySetCommand() *cobra.Command {
 				keySource = "environment"
 			}
 			if !explicitSet && strings.TrimSpace(fromEnv) == "" {
-				if _, ok := os.LookupEnv("OPENAI_ADMIN_KEY"); ok {
+				if _, ok := os.LookupEnv("CM_SECRET_OPENAI_ADMIN_KEY"); ok {
 					keySource = "environment"
 				} else {
 					keySource = "protected-input"
 				}
 			}
 			key, err := readProtectedInput(cmd, protectedInputOptions{
-				Label: "Admin API key", Explicit: explicit, ExplicitSet: explicitSet, FromEnv: fromEnv, FallbackEnv: "OPENAI_ADMIN_KEY",
+				Label: "Admin API key", Explicit: explicit, ExplicitSet: explicitSet, FromEnv: fromEnv, FallbackEnv: "CM_SECRET_OPENAI_ADMIN_KEY",
 			})
 			if err != nil {
 				if errors.Is(err, errProtectedInputCancelled) {

@@ -29,7 +29,7 @@ func (s *Store) SecretEntries() ([]string, error) {
 	}
 	entries := []string{}
 	for id, credential := range state.Credentials {
-		if secretstore.IsMarker(credential.ClientSecret) {
+		if secretstore.IsMarker(credential.ClientSecret) || credential.ClientSecretEnvVar != "" {
 			entries = append(entries, oauthSecretName(id, "client-secret"))
 		}
 		if secretstore.IsMarker(credential.AccessToken) {

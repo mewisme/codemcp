@@ -8,7 +8,6 @@ import (
 	"io"
 	"net/http"
 	"net/url"
-	"os"
 	"strings"
 	"time"
 
@@ -48,7 +47,7 @@ func (s *Store) AccessToken(ctx context.Context, config RuntimeConfig) (string, 
 		span.FailMessage("OAuth access refresh unavailable", errors.New("OAuth refresh authorization is unavailable"), tracepkg.Bool("configured", true), tracepkg.Bool("cache_hit", false), tracepkg.Bool("refresh_available", false))
 		return "", err
 	}
-	secret, err := credentialSecret(credential)
+	secret, err := s.credentialSecret(credential)
 	if err != nil {
 		span.FailMessage("OAuth client authentication unavailable", errors.New("OAuth client authentication unavailable"), tracepkg.Bool("configured", true), tracepkg.Bool("refresh_available", true))
 		return "", err
@@ -193,16 +192,16 @@ func applyTokenResponse(credential Credential, response tokenResponse) (Credenti
 	return credential, nil
 }
 
-func credentialSecret(credential Credential) (string, error) {
+func (s *Store) credentialSecret(credential Credential) (string, error) {
 	if credential.ClientSecret != "" {
 		return credential.ClientSecret, nil
 	}
 	if credential.ClientSecretEnvVar == "" {
 		return "", nil
 	}
-	value := strings.TrimSpace(os.Getenv(credential.ClientSecretEnvVar))
-	if value == "" {
-		return "", fmt.Errorf("%w: missing OAuth client secret environment variable %s", ErrLoginRequired, credential.ClientSecretEnvVar)
+	value, err := s.secrets.GetOrImportEnvironment(oauthSecretName(credential.ServerID, "client-secret"), credential.ClientSecretEnvVar, nil)
+	if err != nil {
+		return "", fmt.Errorf("%w: %v", ErrLoginRequired, err)
 	}
 	return value, nil
 }

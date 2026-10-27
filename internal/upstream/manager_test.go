@@ -133,7 +133,7 @@ func TestManagerInvalidatesOAuthCredentialOnBindingChanges(t *testing.T) {
 			return value
 		},
 		"bearer-env": func(value Server) Server {
-			value.BearerTokenEnvVar = "MCP_TOKEN"
+			value.BearerTokenEnvVar = "CM_SECRET_MCP_TOKEN"
 			return value
 		},
 		"transport": func(value Server) Server {

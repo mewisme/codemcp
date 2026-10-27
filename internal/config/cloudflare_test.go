@@ -66,7 +66,7 @@ func TestCloudflareManagedInMemoryAndEnvironmentReference(t *testing.T) {
 	if err := Validate(cfg); err == nil || !strings.Contains(err.Error(), "token_env") {
 		t.Fatalf("managed raw token value was accepted in config: %v", err)
 	}
-	cfg.Integrations.Cloudflare.Managed.TokenEnv = "CF_TUNNEL_TOKEN"
+	cfg.Integrations.Cloudflare.Managed.TokenEnv = "CM_SECRET_CLOUDFLARE_TOKEN"
 	cfg.Integrations.Cloudflare.Quick.Enabled = true
 	if err := Validate(cfg); err != nil {
 		t.Fatalf("Quick and managed ingress cannot coexist: %v", err)
@@ -104,7 +104,7 @@ func TestCloudflareSerializedOnlyUnderTransports(t *testing.T) {
 	if err := json.Unmarshal(decoded["transports"], &transports); err != nil {
 		t.Fatal(err)
 	}
-	if len(transports["http"]) == 0 || len(transports["openai"]) == 0 || len(transports["cloudflare"]) == 0 || !strings.Contains(string(transports["cloudflare"]), "CF_TUNNEL_TOKEN") {
+	if len(transports["http"]) == 0 || len(transports["openai"]) == 0 || len(transports["cloudflare"]) == 0 || !strings.Contains(string(transports["cloudflare"]), "CM_SECRET_CLOUDFLARE_TOKEN") {
 		t.Fatalf("transport schema incomplete: %s", decoded["transports"])
 	}
 }
@@ -141,7 +141,7 @@ func TestCloudflareLegacyConfigMigrationPreservesSettings(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if !loaded.Integrations.Cloudflare.Quick.Enabled || !loaded.Integrations.Cloudflare.Managed.Enabled || loaded.Integrations.Cloudflare.Managed.TokenEnv != "CF_LEGACY_MANAGED_TOKEN" || loaded.Integrations.Ponytail.Active || loaded.HTTP.MCP.Auth.TokenHash != legacyHash || loaded.Integrations.Cloudflare.Auth.TokenHash != legacyHash {
+	if !loaded.Integrations.Cloudflare.Quick.Enabled || !loaded.Integrations.Cloudflare.Managed.Enabled || loaded.Integrations.Cloudflare.Managed.TokenEnv != "CM_SECRET_CF_LEGACY_MANAGED_TOKEN" || loaded.Integrations.Ponytail.Active || loaded.HTTP.MCP.Auth.TokenHash != legacyHash || loaded.Integrations.Cloudflare.Auth.TokenHash != legacyHash {
 		t.Fatalf("legacy settings lost: Cloudflare=%#v Ponytail=%#v Auth=%#v", loaded.Integrations.Cloudflare, loaded.Integrations.Ponytail, loaded.HTTP.MCP.Auth)
 	}
 	data, err := os.ReadFile(path)

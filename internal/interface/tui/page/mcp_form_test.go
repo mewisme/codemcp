@@ -94,13 +94,13 @@ func TestMCPServerFormPreservesInactiveTransportDraftValues(t *testing.T) {
 	data.Env = "MODE=dev"
 	data.URL = "https://inactive.example/mcp"
 	data.Headers = "X-Inactive=kept"
-	data.BearerTokenEnvVar = "MCP_TOKEN"
+	data.BearerTokenEnvVar = "CM_SECRET_MCP_TOKEN"
 	data.AuthType = "none"
 	server, err := serverFromMCPForm(&data, upstream.Server{}, true)
 	if err != nil {
 		t.Fatal(err)
 	}
-	if server.Transport != "stdio" || server.Command != "node" || server.URL != "https://inactive.example/mcp" || server.Headers["X-Inactive"] != "kept" || server.BearerTokenEnvVar != "MCP_TOKEN" {
+	if server.Transport != "stdio" || server.Command != "node" || server.URL != "https://inactive.example/mcp" || server.Headers["X-Inactive"] != "kept" || server.BearerTokenEnvVar != "CM_SECRET_MCP_TOKEN" {
 		t.Fatalf("inactive HTTP draft was lost: %#v", server)
 	}
 	data.Transport = "http"

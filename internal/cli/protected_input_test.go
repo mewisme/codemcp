@@ -206,7 +206,7 @@ func TestProtectedTerminalInputReadErrorRestoresTerminal(t *testing.T) {
 func TestProtectedSecretSourcesConvergeAndNeverRenderRawValue(t *testing.T) {
 	root := isolateProtectedInputCLI(t)
 	const secret = "typesafe-secret-argument-stdin-env"
-	const envName = "CODEMCP_TEST_PROTECTED_SECRET"
+	const envName = "CM_SECRET_TEST_PROTECTED_SECRET"
 	t.Setenv(envName, secret)
 
 	tests := []struct {

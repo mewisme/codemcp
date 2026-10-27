@@ -72,6 +72,7 @@ var registrations = []registration{
 			for _, account := range []string{
 				secretstore.AccountName(secretstore.DomainTunnel, "runtime-key"),
 				secretstore.AccountName(secretstore.DomainTunnel, "admin-key"),
+				config.CloudflareManagedSecretName,
 			} {
 				isConfigured := false
 				for _, name := range configured {
@@ -87,6 +88,7 @@ var registrations = []registration{
 		owns: exactAccounts(
 			secretstore.AccountName(secretstore.DomainTunnel, "runtime-key"),
 			secretstore.AccountName(secretstore.DomainTunnel, "admin-key"),
+			config.CloudflareManagedSecretName,
 		),
 	},
 	{

@@ -9,7 +9,6 @@ import (
 	"fmt"
 	"net"
 	"net/url"
-	"os"
 	"slices"
 	"strings"
 	"sync"
@@ -17,6 +16,7 @@ import (
 
 	"github.com/modelcontextprotocol/go-sdk/oauthex"
 
+	"go.mewis.me/codemcp/internal/secretstore"
 	tracepkg "go.mewis.me/codemcp/internal/trace"
 )
 
@@ -94,6 +94,9 @@ func (m *FlowManager) begin(ctx context.Context, config LoginConfig, redirectBas
 	}
 	if config.ServerID == "" || config.ServerURL == "" {
 		return fail("OAuth login flow validation failed", errors.New("OAuth login requires server id and URL"))
+	}
+	if config.ClientSecretEnvVar != "" && !secretstore.ValidEnvironmentName(config.ClientSecretEnvVar) {
+		return fail("OAuth login flow validation failed", errors.New("OAuth client secret environment variable must use the CM_SECRET_ prefix"))
 	}
 	if err := validateRedirectURL(redirectBase); err != nil {
 		return fail("OAuth redirect URL validation failed", err)
@@ -273,7 +276,7 @@ func (m *FlowManager) Complete(ctx context.Context, id, state, code, issuer, oau
 		span.FailMessage("OAuth callback issuer validation failed", err, tracepkg.String("server", pending.Config.ServerID), tracepkg.URL("issuer", pending.Discovery.Issuer))
 		return Credential{}, err
 	}
-	secret, err := registrationSecret(pending.Registration)
+	secret, err := m.store.registrationSecret(pending.Config.ServerID, pending.Registration)
 	if err != nil {
 		span.FailMessage("OAuth client secret resolution failed", errors.New("OAuth client secret unavailable"), tracepkg.String("server", pending.Config.ServerID))
 		return Credential{}, err
@@ -292,7 +295,7 @@ func (m *FlowManager) Complete(ctx context.Context, id, state, code, issuer, oau
 	}
 	credential := Credential{
 		ServerID: pending.Config.ServerID, ServerURL: pending.Config.ServerURL, Resource: pending.Discovery.Resource, Issuer: pending.Discovery.Issuer,
-		Registration: pending.Registration.Kind, ClientID: pending.Registration.ClientID, ClientSecret: pending.Registration.ClientSecret,
+		Registration: pending.Registration.Kind, ClientID: pending.Registration.ClientID, ClientSecret: secret,
 		ClientSecretEnvVar: pending.Registration.ClientSecretEnvVar, ClientMetadataURL: pending.Registration.ClientMetadataURL,
 		AuthorizationURL: pending.Discovery.AuthServerMeta.AuthorizationEndpoint, TokenEndpoint: pending.Discovery.AuthServerMeta.TokenEndpoint,
 		TokenAuthMethod: pending.Registration.TokenAuthMethod, Scopes: append([]string(nil), pending.Scopes...),
@@ -394,11 +397,11 @@ func (s *Store) resolveRegistration(ctx context.Context, config LoginConfig, dis
 	if clientID != "" {
 		secret := ""
 		if env := strings.TrimSpace(config.ClientSecretEnvVar); env != "" {
-			secret = strings.TrimSpace(os.Getenv(env))
-			if secret == "" {
-				err := fmt.Errorf("missing OAuth client secret environment variable: %s", env)
+			var err error
+			secret, err = s.secrets.GetOrImportEnvironment(oauthSecretName(config.ServerID, "client-secret"), env, nil)
+			if err != nil {
 				span.FailMessage("OAuth pre-registered client secret unavailable", errors.New("OAuth client secret environment variable is empty"), tracepkg.Bool("client_auth_env_present", true))
-				return registration{}, err
+				return registration{}, fmt.Errorf("resolve OAuth client secret: %w", err)
 			}
 		}
 		result := registration{
@@ -569,18 +572,14 @@ func validateClientMetadataURL(raw string) error {
 	return nil
 }
 
-func registrationSecret(value registration) (string, error) {
+func (s *Store) registrationSecret(serverID string, value registration) (string, error) {
 	if value.ClientSecret != "" {
 		return value.ClientSecret, nil
 	}
 	if value.ClientSecretEnvVar == "" {
 		return "", nil
 	}
-	secret := strings.TrimSpace(os.Getenv(value.ClientSecretEnvVar))
-	if secret == "" {
-		return "", fmt.Errorf("missing OAuth client secret environment variable: %s", value.ClientSecretEnvVar)
-	}
-	return secret, nil
+	return s.secrets.GetOrImportEnvironment(oauthSecretName(serverID, "client-secret"), value.ClientSecretEnvVar, nil)
 }
 
 func selectTokenAuthMethod(supported []string, secret string) string {

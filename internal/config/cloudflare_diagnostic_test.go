@@ -11,7 +11,7 @@ import (
 
 func TestValidateCloudflareRemediationDiagnostics(t *testing.T) {
 	const privateToken = "private-token-do-not-disclose"
-	const managedCommand = "cm transport cloudflare managed token env CF_TUNNEL_TOKEN"
+	const managedCommand = "cm transport cloudflare managed token env CM_SECRET_CLOUDFLARE_TOKEN"
 	tests := []struct {
 		name      string
 		configure func(*Config)
@@ -40,23 +40,12 @@ func TestValidateCloudflareRemediationDiagnostics(t *testing.T) {
 			command: "cm transport cloudflare auth rotate",
 		},
 		{
-			name: "managed environment missing",
-			configure: func(cfg *Config) {
-				cfg.Integrations.Cloudflare.Managed.Enabled = true
-				cfg.Integrations.Cloudflare.Managed.TokenEnv = ""
-				cfg.Integrations.Cloudflare.Auth.TokenHash = "cloudflare-hash"
-			},
-			title:   "Cloudflare managed token environment variable is missing",
-			detail:  "do not put the token itself in config",
-			command: managedCommand,
-		},
-		{
 			name: "managed environment invalid",
 			configure: func(cfg *Config) {
 				cfg.Integrations.Cloudflare.Managed.TokenEnv = "CF_TUNNEL_TOKEN=" + privateToken
 			},
 			title:   "Invalid Cloudflare managed token environment variable",
-			detail:  "valid shell environment variable name",
+			detail:  "CM_SECRET_ prefixed environment variable",
 			command: managedCommand,
 		},
 	}

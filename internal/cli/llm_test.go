@@ -147,7 +147,7 @@ func TestLLMCLIProtectedAPIKeyNeverAppearsInArgumentsOutputOrConfigRoot(t *testi
 		t.Fatalf("secret leaked into config/log/trace file %s", leakedFile)
 	}
 
-	const envName = "CODEMCP_TEST_LLM_API_KEY"
+	const envName = "CM_SECRET_TEST_LLM_API_KEY"
 	const envSecret = "sk-or-v1-env-secret-that-must-never-leak"
 	t.Setenv(envName, envSecret)
 	stdout, stderr, err = executeLLMCLI(root, nil, "llm", "ollama", "key", "set", "--from-env", envName, "--json")

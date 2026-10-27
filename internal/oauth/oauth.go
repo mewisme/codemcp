@@ -95,6 +95,10 @@ func NewStore(path string) *Store {
 	return NewStoreWithClient(path, nil)
 }
 
+func (s *Store) SecretRoot() string {
+	return s.root
+}
+
 func (s *Store) Migrate() error {
 	s.mu.Lock()
 	defer s.mu.Unlock()
