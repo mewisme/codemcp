@@ -165,6 +165,9 @@ func TestServiceBuildInstructionResponseModes(t *testing.T) {
 
 func TestServiceBuildLazyRulesOptionAndSeparateRetrieval(t *testing.T) {
 	t.Setenv("CM_CONFIG_DIR", t.TempDir())
+	if err := os.WriteFile(filepath.Join(os.Getenv("CM_CONFIG_DIR"), "config.json"), []byte(`{"integrations":{"karpathy":{"enabled":false}}}`), 0600); err != nil {
+		t.Fatal(err)
+	}
 	home := t.TempDir()
 	t.Setenv("HOME", home)
 	t.Setenv("USERPROFILE", home)

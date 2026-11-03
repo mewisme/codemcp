@@ -85,8 +85,24 @@ describe("Go-owned integrations", () => {
         runIntegrationAction(binding, id, "install")
       ).rejects.toThrow(/Unsupported/)
     }
-    expect(integrationDefinitions).toHaveLength(8)
+    expect(integrationDefinitions).toHaveLength(9)
     expect(mocked).not.toHaveBeenCalled()
+  })
+
+  it("reads and toggles global Karpathy rules through Go configuration", async () => {
+    mocked.mockResolvedValueOnce({ Value: "true" })
+    expect(await readIntegration(binding, "karpathy")).toMatchObject({ enabled: true, state: "enabled" })
+    mocked.mockReset()
+    mocked
+      .mockResolvedValueOnce({ Value: "true" })
+      .mockResolvedValueOnce({})
+      .mockResolvedValueOnce({ Value: "false" })
+    expect(await runIntegrationAction(binding, "karpathy", "disable")).toMatchObject({ enabled: false })
+    expect(mocked.mock.calls).toEqual([
+      ["config.get", { key: "integrations.karpathy.enabled" }, false, "runtime-a", 8, "run-8"],
+      ["config.set", { action: "set", key: "integrations.karpathy.enabled", value: "false", expected_value: "true", check_expected: true }, true, "runtime-a", 8, "run-8"],
+      ["config.get", { key: "integrations.karpathy.enabled" }, false, "runtime-a", 8, "run-8"],
+    ])
   })
 
   it("reads Ponytail defaults only through bound, read-only Go config.get", async () => {

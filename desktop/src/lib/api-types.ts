@@ -274,6 +274,7 @@ export type PublicConfig = {
   permissions: { allow_dirs: string[] }
   shell: { path: string[] }
   integrations: {
+    karpathy: { enabled: boolean }
     ponytail: { active: boolean; mode: "lite" | "full" | "ultra" }
     caveman: {
       active: boolean

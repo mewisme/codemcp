@@ -10,6 +10,7 @@ type ID string
 
 const (
 	PonytailID   ID = "ponytail"
+	KarpathyID   ID = "karpathy"
 	CavemanID    ID = "caveman"
 	FanoutID     ID = "fanout"
 	RTKID        ID = "rtk"
@@ -34,6 +35,10 @@ type Status struct {
 type Ponytail struct {
 	Active bool   `json:"active"`
 	Mode   string `json:"mode"`
+}
+
+type Karpathy struct {
+	Enabled bool `json:"enabled"`
 }
 
 type Caveman struct {
@@ -125,6 +130,7 @@ func (value *ChatGPTWeb) UnmarshalJSON(data []byte) error {
 
 type Config struct {
 	Ponytail   Ponytail   `json:"ponytail"`
+	Karpathy   Karpathy   `json:"karpathy"`
 	Caveman    Caveman    `json:"caveman"`
 	Fanout     Fanout     `json:"fanout"`
 	RTK        RTK        `json:"rtk"`
@@ -137,6 +143,7 @@ type Config struct {
 func Default() Config {
 	return Config{
 		Ponytail:   Ponytail{Active: true, Mode: "full"},
+		Karpathy:   Karpathy{Enabled: true},
 		Caveman:    Caveman{Active: true, Mode: "full"},
 		Fanout:     Fanout{Active: true, Mode: "auto"},
 		RTK:        RTK{Enabled: true},
@@ -151,6 +158,8 @@ func IdentityFor(id ID) (Identity, bool) {
 	switch id {
 	case PonytailID:
 		return Identity{ID: PonytailID, Name: "Ponytail"}, true
+	case KarpathyID:
+		return Identity{ID: KarpathyID, Name: "Karpathy Guidelines"}, true
 	case CavemanID:
 		return Identity{ID: CavemanID, Name: "Caveman"}, true
 	case FanoutID:

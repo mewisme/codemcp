@@ -256,6 +256,7 @@ type legacyAuthConfig struct {
 
 type IntegrationsConfig struct {
 	Ponytail   integrations.Ponytail   `json:"ponytail"`
+	Karpathy   integrations.Karpathy   `json:"karpathy"`
 	Caveman    integrations.Caveman    `json:"caveman"`
 	Fanout     integrations.Fanout     `json:"fanout"`
 	RTK        integrations.RTK        `json:"rtk"`
@@ -269,7 +270,8 @@ type IntegrationsConfig struct {
 func (value IntegrationsConfig) Runtime() integrations.Config {
 	return integrations.Config{
 		Ponytail: value.Ponytail, Caveman: value.Caveman, Fanout: value.Fanout,
-		RTK: value.RTK, CodeGraph: value.CodeGraph, TypeSafe: value.TypeSafe,
+		Karpathy: value.Karpathy,
+		RTK:      value.RTK, CodeGraph: value.CodeGraph, TypeSafe: value.TypeSafe,
 		Browser: value.Browser, ChatGPTWeb: value.ChatGPTWeb,
 	}
 }
@@ -278,7 +280,8 @@ func defaultIntegrations() IntegrationsConfig {
 	base := integrations.Default()
 	return IntegrationsConfig{
 		Ponytail: base.Ponytail, Caveman: base.Caveman, Fanout: base.Fanout,
-		RTK: base.RTK, CodeGraph: base.CodeGraph, TypeSafe: base.TypeSafe,
+		Karpathy: base.Karpathy,
+		RTK:      base.RTK, CodeGraph: base.CodeGraph, TypeSafe: base.TypeSafe,
 		Browser: base.Browser, ChatGPTWeb: base.ChatGPTWeb,
 		Cloudflare: CloudflareConfig{Managed: CloudflareManagedConfig{TokenEnv: "CM_SECRET_CLOUDFLARE_TOKEN"}, Auth: CloudflareAuthConfig{Enabled: true, LegacyBearer: true}},
 	}

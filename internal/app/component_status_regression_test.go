@@ -18,8 +18,8 @@ func TestCanonicalGoCatalogHasCurrentFixedOwnersAndMatchesStatus(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if len(descriptors) != 32 {
-		t.Fatalf("fixed Go catalog changed: got %d entries, want 32", len(descriptors))
+	if len(descriptors) != 33 {
+		t.Fatalf("fixed Go catalog changed: got %d entries, want 33", len(descriptors))
 	}
 	scope, err := statussync.NewScope(statussync.Grant{
 		SubjectKind:   statussync.SubjectRuntimeOperator,

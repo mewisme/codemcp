@@ -6,8 +6,25 @@ import (
 	"os"
 	"path/filepath"
 	"slices"
+	"strings"
 	"testing"
 )
+
+func TestKarpathyGuidelinesAreEmbeddedInFull(t *testing.T) {
+	for _, section := range []string{
+		"# CLAUDE.md",
+		"## 1. Think Before Coding",
+		"## 2. Simplicity First",
+		"## 3. Surgical Changes",
+		"## 4. Goal-Driven Execution",
+		"For multi-step tasks, state a brief plan:",
+		"These guidelines are working if:",
+	} {
+		if !strings.Contains(KarpathyGuidelines, section) {
+			t.Fatalf("embedded Karpathy guidelines missing %q", section)
+		}
+	}
+}
 
 func TestDefaultActivatesFirstPartyIntegrations(t *testing.T) {
 	value := Default()
@@ -22,6 +39,7 @@ func TestCanonicalIntegrationIdentityAndOwner(t *testing.T) {
 		name string
 	}{
 		{PonytailID, "Ponytail"},
+		{KarpathyID, "Karpathy Guidelines"},
 		{CavemanID, "Caveman"},
 		{FanoutID, "Fanout"},
 		{RTKID, "RTK"},

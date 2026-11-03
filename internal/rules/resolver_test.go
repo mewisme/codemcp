@@ -13,6 +13,46 @@ import (
 	"go.mewis.me/codemcp/internal/instructionpolicy"
 )
 
+func TestKarpathyGlobalGuidelinesFollowIntegrationSetting(t *testing.T) {
+	root := t.TempDir()
+	t.Setenv("CM_CONFIG_DIR", root)
+	workspace := t.TempDir()
+	load := func() []Rule {
+		t.Helper()
+		values, err := DiscoverWithUserForWorkspace(workspace, workspace, t.TempDir(), instructionpolicy.DefaultConfig())
+		if err != nil {
+			t.Fatal(err)
+		}
+		return values
+	}
+	contains := func(values []Rule) bool {
+		for _, value := range values {
+			if value.Path == "codemcp://integrations/karpathy" {
+				if !value.AlwaysApply || !strings.Contains(value.Content, "Think Before Coding") || !strings.Contains(value.Content, "Goal-Driven Execution") {
+					t.Fatalf("invalid global guidelines: %#v", value)
+				}
+				return true
+			}
+		}
+		return false
+	}
+	if !contains(load()) {
+		t.Fatal("default-enabled Karpathy guidelines missing")
+	}
+	if err := os.WriteFile(filepath.Join(root, "config.json"), []byte(`{"integrations":{"karpathy":{"enabled":false}}}`), 0600); err != nil {
+		t.Fatal(err)
+	}
+	if contains(load()) {
+		t.Fatal("disabled Karpathy guidelines still loaded")
+	}
+	if err := os.WriteFile(filepath.Join(root, "config.json"), []byte(`{"integrations":{"karpathy":{"enabled":true}}}`), 0600); err != nil {
+		t.Fatal(err)
+	}
+	if !contains(load()) {
+		t.Fatal("reenabled Karpathy guidelines missing")
+	}
+}
+
 func TestLoadRulesAcrossProviders(t *testing.T) {
 	root := t.TempDir()
 	for _, provider := range []string{".claude", ".agents", ".cursor"} {
@@ -113,6 +153,9 @@ func TestDiscoverForWorkspaceUsesSelectedProjectProvidersAndWorkspaceNativeFirst
 func TestDiscoverWithUserForWorkspaceIgnoresLegacyProviderPolicyAndKeepsSourcePrecedence(t *testing.T) {
 	configRoot := t.TempDir()
 	t.Setenv("CM_CONFIG_DIR", configRoot)
+	if err := os.WriteFile(filepath.Join(configRoot, "config.json"), []byte(`{"integrations":{"karpathy":{"enabled":false}}}`), 0600); err != nil {
+		t.Fatal(err)
+	}
 	workspaceRoot := t.TempDir()
 	home := t.TempDir()
 

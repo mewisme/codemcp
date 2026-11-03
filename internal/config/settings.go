@@ -341,6 +341,8 @@ func normalizeSettingSpec(spec FieldSpec) FieldSpec {
 		spec.ScopedExemption = "generic config set is the canonical operator facade for background-job notification policy"
 	case "integrations.ponytail.active":
 		spec.ScopedCommands = []string{"integration ponytail enable", "integration ponytail disable"}
+	case "integrations.karpathy.enabled":
+		spec.ScopedExemption = "generic config set and the Integrations UI control this built-in global coding rule"
 	case "integrations.ponytail.mode":
 		spec.ScopedCommands = []string{"integration ponytail mode"}
 	case "integrations.caveman.active":

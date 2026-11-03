@@ -2,6 +2,7 @@ import { invokeDesktopRuntimeOperation } from "@/native/operator"
 import type { StatusSyncTarget } from "@/runtime/status-sync"
 
 export type IntegrationId =
+  | "karpathy"
   | "rtk"
   | "codegraph"
   | "typesafe"
@@ -38,6 +39,13 @@ type IntegrationDefinition = {
 }
 
 export const integrationDefinitions: IntegrationDefinition[] = [
+  {
+    id: "karpathy",
+    name: "Karpathy Guidelines",
+    owner: "Go global rules",
+    description: "Global coding guidance for simplicity, surgical changes and goal-driven verification. Enabled by default.",
+    actions: { enable: "config.set", disable: "config.set" },
+  },
   {
     id: "rtk",
     name: "RTK",
@@ -344,6 +352,7 @@ export function validateIntegrationDetail(
 
 export function isManagedIntegration(id: IntegrationId) {
   return (
+    id === "karpathy" ||
     id === "rtk" ||
     id === "codegraph" ||
     id === "typesafe" ||
@@ -356,6 +365,7 @@ export function allowedActions(
   detail: IntegrationDetail | null
 ): Action[] {
   if (!detail) return []
+  if (id === "karpathy") return ["enable", "disable"]
   if (id === "rtk" || id === "typesafe") {
     return [
       "probe",
@@ -376,6 +386,16 @@ export async function readIntegration(
   binding: IntegrationBinding,
   id: IntegrationId
 ) {
+  if (id === "karpathy") {
+    const setting = asRecord(await callIntegration<unknown>(binding, "config.get", { key: "integrations.karpathy.enabled" }))
+    const value = textField(setting, "Value")
+    if (value !== "true" && value !== "false") throw new Error("Invalid Go Karpathy configuration")
+    return {
+      enabled: value === "true", configured: true, available: true,
+      installed: true, supported: true, state: value === "true" ? "enabled" : "disabled",
+      source: "Go configuration", version: "", model: "", extra: [],
+    } satisfies IntegrationDetail
+  }
   if (id === "caveman") {
     const [activeSetting, modeSetting] = await Promise.all([
       callIntegration<unknown>(binding, "config.get", {
@@ -469,8 +489,8 @@ export async function runIntegrationAction(
   const operation = definition?.actions[action]
   if (!operation || !isManagedIntegration(id))
     throw new Error("Unsupported integration action")
-  if (id === "codegraph" && (action === "enable" || action === "disable")) {
-    const key = "integrations.codegraph.enabled"
+  if ((id === "codegraph" || id === "karpathy") && (action === "enable" || action === "disable")) {
+    const key = id === "karpathy" ? "integrations.karpathy.enabled" : "integrations.codegraph.enabled"
     const setting = asRecord(
       await callIntegration<unknown>(binding, "config.get", { key })
     )

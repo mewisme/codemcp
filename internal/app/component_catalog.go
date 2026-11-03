@@ -243,6 +243,7 @@ func (a *App) ComponentDescriptors() ([]ComponentDescriptor, error) {
 		owner   string
 	}{
 		{integrations.PonytailID, cfg.Integrations.Ponytail.Active, "integrations.ponytail"},
+		{integrations.KarpathyID, cfg.Integrations.Karpathy.Enabled, "integrations.karpathy"},
 		{integrations.CavemanID, cfg.Integrations.Caveman.Active, "integrations.caveman"},
 		{integrations.FanoutID, cfg.Integrations.Fanout.Active, "integrations.fanout"},
 		{integrations.RTKID, cfg.Integrations.RTK.Enabled, "tools.Runtime"},

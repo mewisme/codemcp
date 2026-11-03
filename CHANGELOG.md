@@ -66,6 +66,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
+- Karpathy Guidelines are bundled in the CodeMCP binary as default-enabled global coding rules, with an enable/disable control in Desktop Integrations and the `integrations.karpathy.enabled` setting; no GitHub access is required at runtime.
 - MCP workspace instructions support SHA-256 `manifest`, `delta`, and `lazy_rules` responses with verified reconstruction. Profiles exposing `load_rules` and `ack_rules` default to body-free lazy rules and require trusted-session acknowledgement before workspace mutations; older profiles retain the legacy full response. Explicit full responses do not disable negotiated enforcement.
 - Versioned Skill discovery and retrieval expose `skill_catalog` and `load_skill_revision` with content hashes, conditional unchanged responses, and UTF-8-safe revision-pinned chunks, without eagerly activating Skill instructions. Native MCP `skills/get` also returns content integrity metadata.
 

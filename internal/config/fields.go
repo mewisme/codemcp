@@ -162,6 +162,7 @@ var fieldSpecs = []FieldSpec{
 	{Key: "notifications.background_job.shell", Label: "Shell background job notifications", Section: FieldSectionRuntime, Description: "enables shell-delivered notifications for terminal background jobs when background-job notifications are enabled", Details: "Enabled as a provider preference by default, while the background-job notification category itself remains disabled by default.", Kind: FieldBool, Editable: true, Related: []string{"notifications.background_job.enabled"}},
 	{Key: "notifications.background_job.telegram", Label: "Telegram background job notifications", Section: FieldSectionRuntime, Description: "enables Telegram notifications for terminal background jobs when background-job notifications are enabled", Details: "Enabled as a provider preference by default, while the background-job notification category itself remains disabled by default.", Kind: FieldBool, Editable: true, Related: []string{"notifications.background_job.enabled"}},
 	{Key: "integrations.ponytail.active", Label: "Ponytail active", Section: FieldSectionIntegrations, Description: "controls whether Ponytail guidance is active by default", Details: "Ponytail biases coding work toward the smallest correct solution: reuse existing code, prefer standard/platform features, avoid speculative abstractions, and minimize unnecessary implementation.", Kind: FieldBool, Editable: true, Related: []string{"integrations.ponytail.mode"}},
+	{Key: "integrations.karpathy.enabled", Label: "Karpathy Guidelines enabled", Section: FieldSectionIntegrations, Description: "enables global coding guidelines inspired by Andrej Karpathy", Details: "Enabled by default. Adds Think Before Coding, Simplicity First, Surgical Changes, and Goal-Driven Execution to agent rules across workspaces. Source: multica-ai/andrej-karpathy-skills.", Kind: FieldBool, Editable: true},
 	{Key: "integrations.ponytail.mode", Label: "Ponytail mode", Section: FieldSectionIntegrations, Description: "sets the default Ponytail intensity", Details: "This persisted value selects the default runtime intensity when Ponytail is active. Session-only modes such as review/off are not valid persisted values.", Kind: FieldEnum, Options: []string{"lite", "full", "ultra"}, Values: []FieldValueSpec{{Value: "lite", Description: "Build the requested solution but point out a simpler alternative when useful."}, {Value: "full", Description: "Enforce the reuse/stdlib/native-first ladder and prefer the shortest correct implementation."}, {Value: "ultra", Description: "Apply aggressive YAGNI pressure, favor deletion or minimal implementation, and challenge unnecessary scope."}}, Editable: true, Related: []string{"integrations.ponytail.active"}},
 	{Key: "integrations.caveman.active", Label: "Caveman active", Section: FieldSectionIntegrations, Description: "controls whether Caveman response style is active by default", Details: "Caveman compresses assistant prose while preserving technical meaning, exact code, commands, numbers, and safety-critical clarity.", Kind: FieldBool, Editable: true, Related: []string{"integrations.caveman.mode"}},
 	{Key: "integrations.caveman.mode", Label: "Caveman mode", Section: FieldSectionIntegrations, Description: "sets the default Caveman response intensity and language register", Details: "The persisted mode controls how aggressively response prose is compressed. The wenyan variants use progressively stronger classical Chinese compression. Session-only aliases such as off or wenyan are not persisted modes.", Kind: FieldEnum, Options: []string{"lite", "full", "ultra", "wenyan-lite", "wenyan-full", "wenyan-ultra"}, Values: []FieldValueSpec{{Value: "lite", Description: "Remove filler and hedging while keeping normal professional sentences."}, {Value: "full", Description: "Use terse fragments where clear and aggressively remove nonessential prose."}, {Value: "ultra", Description: "Maximize compression while preserving unambiguous technical meaning."}, {Value: "wenyan-lite", Description: "Use a semi-classical Chinese register with moderate compression."}, {Value: "wenyan-full", Description: "Use strongly compressed classical Chinese sentence patterns."}, {Value: "wenyan-ultra", Description: "Use extreme classical Chinese abbreviation while retaining meaning."}}, Editable: true, Related: []string{"integrations.caveman.active"}},
@@ -620,6 +621,12 @@ func SetValue(cfg *Config, key, raw string) error {
 			return err
 		}
 		cfg.Integrations.Ponytail.Active = value
+	case "integrations.karpathy.enabled":
+		value, err := parseBoolField(raw, key)
+		if err != nil {
+			return err
+		}
+		cfg.Integrations.Karpathy.Enabled = value
 	case "integrations.ponytail.mode":
 		value := strings.ToLower(strings.TrimSpace(raw))
 		if value != "lite" && value != "full" && value != "ultra" {
@@ -925,6 +932,8 @@ func RawValue(cfg Config, key string) (string, error) {
 		return strconv.FormatBool(cfg.Notifications.BackgroundJob.Telegram), nil
 	case "integrations.ponytail.active":
 		return strconv.FormatBool(cfg.Integrations.Ponytail.Active), nil
+	case "integrations.karpathy.enabled":
+		return strconv.FormatBool(cfg.Integrations.Karpathy.Enabled), nil
 	case "integrations.ponytail.mode":
 		return cfg.Integrations.Ponytail.Mode, nil
 	case "integrations.caveman.active":

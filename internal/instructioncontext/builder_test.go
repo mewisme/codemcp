@@ -13,6 +13,7 @@ import (
 )
 
 func TestBuildAssemblesInstructionContext(t *testing.T) {
+	disableKarpathyForLegacyContextTest(t)
 	root := t.TempDir()
 	home := t.TempDir()
 	memoryRoot := t.TempDir()
@@ -107,6 +108,7 @@ func TestBuildSkipsOptionalCollectors(t *testing.T) {
 }
 
 func TestBuildLimitsFinalInstructions(t *testing.T) {
+	disableKarpathyForLegacyContextTest(t)
 	root := t.TempDir()
 	writeInstructionFile(t, filepath.Join(root, "AGENTS.md"), strings.Repeat("instruction ", 500))
 	opts := BuildOptions{
@@ -138,6 +140,15 @@ func TestBuildLimitsFinalInstructions(t *testing.T) {
 	}
 	if strings.Contains(value.InstructionsText, strings.Repeat("instruction ", 100)) {
 		t.Fatalf("oversized optional project instructions were partially rendered:\n%s", value.InstructionsText)
+	}
+}
+
+func disableKarpathyForLegacyContextTest(t *testing.T) {
+	t.Helper()
+	root := t.TempDir()
+	t.Setenv("CM_CONFIG_DIR", root)
+	if err := os.WriteFile(filepath.Join(root, "config.json"), []byte(`{"integrations":{"karpathy":{"enabled":false}}}`), 0600); err != nil {
+		t.Fatal(err)
 	}
 }
 

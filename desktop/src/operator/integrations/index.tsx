@@ -143,7 +143,7 @@ export function DesktopIntegrationsPage({
           active &&
           (selected.status ||
             selected.id === "ponytail" ||
-            selected.id === "caveman")
+            selected.id === "caveman" || selected.id === "karpathy")
         )
       )
       setTab("overview")
@@ -152,7 +152,7 @@ export function DesktopIntegrationsPage({
       active &&
       (selected.status ||
         selected.id === "ponytail" ||
-        selected.id === "caveman")
+        selected.id === "caveman" || selected.id === "karpathy")
     ) {
       void readIntegration(bound, selected.id)
         .then((result) => {

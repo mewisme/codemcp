@@ -1,6 +1,7 @@
 package rules
 
 import (
+	"encoding/json"
 	"errors"
 	"fmt"
 	"os"
@@ -11,6 +12,7 @@ import (
 	"go.mewis.me/codemcp/internal/configformat"
 	"go.mewis.me/codemcp/internal/instructionpolicy"
 	"go.mewis.me/codemcp/internal/instructionsource"
+	"go.mewis.me/codemcp/internal/integrations"
 	workspacestate "go.mewis.me/codemcp/internal/workspace/state"
 )
 
@@ -47,8 +49,37 @@ func DiscoverUser(home string, policy instructionpolicy.Config) ([]Rule, error) 
 	if err := walkRules(filepath.Join(configformat.RootPath(), "rules"), instructionsource.NativeSource, 0, &result); err != nil {
 		return nil, err
 	}
+	if enabled, err := karpathyEnabled(); err != nil {
+		return nil, err
+	} else if enabled {
+		result = append(result, Rule{
+			Path: "codemcp://integrations/karpathy", Source: instructionsource.NativeSource,
+			Content: integrations.KarpathyGuidelines, AlwaysApply: true,
+		})
+	}
 	sort.Slice(result, func(i, j int) bool { return result[i].Path < result[j].Path })
 	return result, nil
+}
+
+func karpathyEnabled() (bool, error) {
+	data, err := os.ReadFile(configformat.StructuredPath(configformat.RootPath(), "config"))
+	if errors.Is(err, os.ErrNotExist) {
+		return true, nil
+	}
+	if err != nil {
+		return false, err
+	}
+	var cfg struct {
+		Integrations struct {
+			Karpathy struct {
+				Enabled *bool `json:"enabled"`
+			} `json:"karpathy"`
+		} `json:"integrations"`
+	}
+	if err := json.Unmarshal(data, &cfg); err != nil {
+		return false, err
+	}
+	return cfg.Integrations.Karpathy.Enabled == nil || *cfg.Integrations.Karpathy.Enabled, nil
 }
 
 func DiscoverWithUser(workspaceRoot, home string, policy instructionpolicy.Config) ([]Rule, error) {

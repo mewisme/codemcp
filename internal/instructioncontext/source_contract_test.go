@@ -10,6 +10,9 @@ import (
 
 func TestDynamicProviderContractIsSharedAcrossProjectContextRulesAndSkills(t *testing.T) {
 	t.Setenv("CM_CONFIG_DIR", t.TempDir())
+	if err := os.WriteFile(filepath.Join(os.Getenv("CM_CONFIG_DIR"), "config.json"), []byte(`{"integrations":{"karpathy":{"enabled":false}}}`), 0600); err != nil {
+		t.Fatal(err)
+	}
 	workspaceRoot := t.TempDir()
 	projectRoot := filepath.Join(workspaceRoot, "packages", "app")
 	home := t.TempDir()
