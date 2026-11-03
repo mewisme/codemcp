@@ -100,6 +100,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ### Removed
 
 - Removed the `cm config export` and `cm config import` commands and their portable JSON configuration bundle persistence. Configuration snapshot, diff, patch, verification, and secret migration remain available.
+- Retired the experimental standalone privileged credential-broker, provisioning and worker-helper executables and their broker-only native-acceptance scripts. They were never active credential authorities; existing SecretStore data and the explicit trusted-host shell mode are unchanged.
 
 ### Added
 
