@@ -34,7 +34,6 @@ var canonicalTopLevelScopes = map[string]string{
 	"configformat":           "persistence",
 	"controlguard":           "domain",
 	"controlplane":           "runtime",
-	"credentialbroker":       "runtime",
 	"diagnostic":             "domain",
 	"doctor":                 "application",
 	"explain":                "domain",

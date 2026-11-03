@@ -99,9 +99,7 @@ func TestErrorResultDomainDiagnosticsPreserveReasonWithoutExposingCauses(t *test
 		{"plan_conflict", errors.Join(plandoc.ErrExecutionBindingConflict, errors.New("secret lock digest")), "plan_execution_conflict", "binding_or_lease_conflict"},
 		{"plan_occupied", errors.Join(plandoc.ErrExecutionBindingConflict, plandoc.ErrExecutionWorktreeBusy), "plan_execution_conflict", "worktree_owned_by_another_session"},
 		{"plan_recovery", errors.Join(plandoc.ErrExecutionRecoveryRequired, errors.New("secret epoch")), "plan_execution_recovery_required", "uncertain_lease"},
-		{"broker_protocol", errors.Join(shellruntime.ErrProtectedBrokerNotReady, shellruntime.ErrBrokerProtocolIncompatible), "native_broker_not_ready", "protocol_incompatible"},
-		{"broker_grant", errors.Join(shellruntime.ErrProtectedBrokerNotReady, shellruntime.ErrBrokerWorkerGrantUnavailable), "native_broker_not_ready", "worker_grant_unavailable"},
-		{"native_launch", errors.Join(shellruntime.ErrNativeAgentLauncherUnavailable, errors.New("secret environment")), "native_worker_unavailable", "native_launch_preflight_failed"},
+		{"native_launch", errors.Join(shellruntime.ErrNativeAgentLauncherUnavailable, errors.New("secret environment")), "native_isolation_unavailable", "native_launch_preflight_failed"},
 	}
 	for _, test := range tests {
 		t.Run(test.name, func(t *testing.T) {

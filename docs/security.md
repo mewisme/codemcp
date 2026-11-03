@@ -73,10 +73,11 @@ Official release builds receive the product telemetry endpoint at release build 
 
 CodeMCP cannot contain hostile native code already executing with the same OS permissions. Use an OS sandbox, container/VM, restricted account, or separate machine when that isolation is required.
 
-The [native execution and protected credential architecture contract](native-execution-and-credential-boundaries.md)
-describes the proposed distinct worker and broker OS identities, migration
-constraints, and required platform checks. It is not an implemented or
-released protection guarantee.
+The [native execution and credential storage contract](native-execution-and-credential-boundaries.md)
+documents the actual same-user process boundary, the requirement to deny
+untrusted native execution without independently verified OS containment,
+and the planned encrypted SQLite migration. A private HOME or encrypted
+credential database does not isolate an arbitrary host subprocess.
 
 ### Static analysis and accepted residual risks
 

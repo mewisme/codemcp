@@ -198,16 +198,10 @@ func TestWorkspaceShellPolicyRejectsActiveTrustTransitions(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	manager.mu.Lock()
-	manager.nativeRoots = map[string]*nativeAgentRootClaim{identity.key(): {scope: NativeWorkerRootScope{WorkspaceID: first}}}
-	manager.mu.Unlock()
 	if err := manager.SetWorkspacePolicies(map[string]ShellWorkspacePolicy{first: {Mode: AgentSandboxModeHost}}); err == nil {
-		t.Fatal("changed trust mode with protected native worker claimed")
+		t.Fatal("changed trust mode with a managed foreground command active")
 	}
 	finishForeground()
-	manager.mu.Lock()
-	manager.nativeRoots = nil
-	manager.mu.Unlock()
 	if err := manager.SetWorkspacePolicies(map[string]ShellWorkspacePolicy{first: {Mode: AgentSandboxModeHost}}); err != nil {
 		t.Fatal(err)
 	}

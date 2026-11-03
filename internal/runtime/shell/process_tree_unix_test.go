@@ -9,7 +9,6 @@ import (
 	"os/exec"
 	"path/filepath"
 	"strconv"
-	"strings"
 	"testing"
 	"time"
 )
@@ -66,7 +65,7 @@ func TestUnixProcessTreeCancelKillsGrandchild(t *testing.T) {
 	}
 }
 
-func TestUnixNativeWorkerCloseKillsGroupAfterLeaderExit(t *testing.T) {
+func TestUnixHostCleanupKillsGroupAfterLeaderExit(t *testing.T) {
 	t.Setenv("CM_CONFIG_DIR", t.TempDir())
 	marker := filepath.Join(t.TempDir(), "survived")
 	ready := filepath.Join(filepath.Dir(marker), "ready")
@@ -81,65 +80,11 @@ func TestUnixNativeWorkerCloseKillsGroupAfterLeaderExit(t *testing.T) {
 	if _, err := os.Stat(ready); err != nil {
 		t.Fatalf("descendant spawn was not confirmed: %v", err)
 	}
-	process := &nativeWorkerProcess{cmd: cmd, started: true}
-	if err := process.Close(); err != nil {
+	if err := signalCommandTree(cmd, true); err != nil && !errors.Is(err, os.ErrProcessDone) {
 		t.Fatalf("cleanup failed after leader exit: %v", err)
-	}
-	if err := process.Close(); err != nil {
-		t.Fatalf("repeat close was not idempotent: %v", err)
 	}
 	time.Sleep(1100 * time.Millisecond)
 	if _, err := os.Stat(marker); !errors.Is(err, os.ErrNotExist) {
-		t.Fatalf("close left an orphan in the owned process group: %v", err)
-	}
-}
-
-func TestUnixNativeWorkerClosePreventsLaunch(t *testing.T) {
-	t.Setenv("CM_CONFIG_DIR", t.TempDir())
-	cmd := exec.Command("sh", "-c", "exit 0")
-	configureCommandLifecycle(cmd)
-	if err := prepareOSNativeWorkerCommand(cmd, NativeWorkerPrincipal{UserID: 65534, GroupID: 65534}); err != nil {
-		t.Fatal(err)
-	}
-	process := newNativeWorkerProcess(cmd)
-	if err := process.Close(); err != nil {
-		t.Fatal(err)
-	}
-	if err := process.Start(); !errors.Is(err, ErrNativeAgentLauncherUnavailable) {
-		t.Fatalf("closed native process launched: %v", err)
-	}
-	if cmd.Process != nil {
-		t.Fatal("closed native process created a child")
-	}
-	cmd.SysProcAttr.Setpgid = false
-	if err := process.Start(); !errors.Is(err, ErrNativeAgentLauncherUnavailable) {
-		t.Fatalf("reopened native process without an owned process group: %v", err)
-	}
-}
-
-func TestUnixNativeWorkerRejectsMutatedProcessGroup(t *testing.T) {
-	t.Setenv("CM_CONFIG_DIR", t.TempDir())
-	for _, tc := range []struct {
-		name   string
-		mutate func(*exec.Cmd)
-	}{
-		{name: "disabled", mutate: func(cmd *exec.Cmd) { cmd.SysProcAttr.Setpgid = false }},
-		{name: "foreign group", mutate: func(cmd *exec.Cmd) { cmd.SysProcAttr.Pgid = os.Getpid() }},
-	} {
-		t.Run(tc.name, func(t *testing.T) {
-			cmd := exec.Command("sh", "-c", "exit 0")
-			configureCommandLifecycle(cmd)
-			if err := prepareOSNativeWorkerCommand(cmd, NativeWorkerPrincipal{UserID: 65534, GroupID: 65534}); err != nil {
-				t.Fatal(err)
-			}
-			process := newNativeWorkerProcess(cmd)
-			tc.mutate(cmd)
-			if err := process.Start(); !errors.Is(err, ErrNativeAgentLauncherUnavailable) {
-				t.Fatalf("mutated process group reached OS launcher: %v", err)
-			}
-			if cmd.Process != nil {
-				t.Fatal(strings.TrimSpace(tc.name) + " unexpectedly spawned a process")
-			}
-		})
+		t.Fatalf("cleanup left an orphan in the owned process group: %v", err)
 	}
 }

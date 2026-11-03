@@ -27,10 +27,10 @@ func (nativeLauncherWithoutBrokerLifecycle) PrepareBackground(context.Context, A
 	return nil, ErrNativeAgentLauncherUnavailable
 }
 
-func TestNativeLauncherInstallRequiresPreflightAndBrokerRootRelease(t *testing.T) {
+func TestNativeLauncherInstallRequiresVerifiedPreflight(t *testing.T) {
 	manager, _, _ := newShellTestManager(t)
 	if err := manager.SetNativeAgentLauncher(nativeLauncherWithoutBrokerLifecycle{}); !errors.Is(err, ErrNativeAgentLauncherUnavailable) {
-		t.Fatalf("installed a native launcher without admission and root-release contracts: %v", err)
+		t.Fatalf("installed a native launcher without admission contract: %v", err)
 	}
 	if manager.nativeAgentLauncher() != nil {
 		t.Fatal("unsafe native launcher changed active managed shell dispatch")
@@ -41,10 +41,6 @@ func (*rejectingNativeAgentLauncher) CheckNativeAdmission(ctx context.Context) e
 	return ctx.Err()
 }
 
-func (*rejectingNativeAgentLauncher) ReleaseNativeWorkerRoot(context.Context, AgentIdentity, string) error {
-	return ErrNativeAgentLauncherUnavailable
-}
-
 func cleanupRejectedNativeAgentFixture(t *testing.T, ctx context.Context) {
 	t.Helper()
 	identity, ok := AgentIdentityFromContext(ctx)
@@ -52,67 +48,10 @@ func cleanupRejectedNativeAgentFixture(t *testing.T, ctx context.Context) {
 		t.Fatal("test agent identity is missing")
 	}
 	t.Cleanup(func() {
-		root, err := ensureAgentEnvironmentRoot(identity)
-		if err != nil {
-			return
-		}
-		if err := os.RemoveAll(root); err != nil {
-			t.Errorf("remove rejected fixture root: %v", err)
-			return
-		}
-		if err := ConfirmReleasedNativeAgentRoot(identity, root); err != nil {
-			t.Errorf("forget rejected fixture root: %v", err)
+		if err := CleanupAgentShellEnvironment(identity); err != nil {
+			t.Errorf("clean up rejected native attempt: %v", err)
 		}
 	})
-}
-
-type nativeWorkerReadinessFunc func(context.Context, AgentProcessRequest, NativeWorkerPrincipal) error
-
-type nativeWorkerVerifiedAccessFixture struct {
-	check func(context.Context, AgentProcessRequest, NativeWorkerPrincipal) error
-}
-
-type nativeWorkerAuthorityFixture struct {
-	authorize func(context.Context, AgentProcessRequest, NativeWorkerPrincipal) error
-	provision func(context.Context, AgentProcessRequest, NativeWorkerPrincipal) error
-	verify    func(context.Context, AgentProcessRequest, NativeWorkerPrincipal) error
-	cleanup   func(context.Context, AgentIdentity, string, NativeWorkerPrincipal) error
-}
-
-func (fixture nativeWorkerAuthorityFixture) ProvisionNativeWorkerRoot(ctx context.Context, request AgentProcessRequest, principal NativeWorkerPrincipal) error {
-	if fixture.provision != nil {
-		return fixture.provision(ctx, request, principal)
-	}
-	return nil
-}
-
-func (fixture nativeWorkerAuthorityFixture) AuthorizeNativeWorker(ctx context.Context, request AgentProcessRequest, principal NativeWorkerPrincipal) error {
-	if fixture.authorize != nil {
-		return fixture.authorize(ctx, request, principal)
-	}
-	return nil
-}
-
-func (fixture nativeWorkerAuthorityFixture) VerifyNativeWorkerAccess(ctx context.Context, request AgentProcessRequest, principal NativeWorkerPrincipal) error {
-	if fixture.verify != nil {
-		return fixture.verify(ctx, request, principal)
-	}
-	return nil
-}
-
-func (fixture nativeWorkerAuthorityFixture) ReleaseNativeWorkerResources(ctx context.Context, identity AgentIdentity, root string, principal NativeWorkerPrincipal) error {
-	if fixture.cleanup != nil {
-		return fixture.cleanup(ctx, identity, root, principal)
-	}
-	return errors.New("worker root release was not provisioned")
-}
-
-func (fixture nativeWorkerVerifiedAccessFixture) AuthorizeNativeWorker(context.Context, AgentProcessRequest, NativeWorkerPrincipal) error {
-	return nil
-}
-
-func (fixture nativeWorkerVerifiedAccessFixture) VerifyNativeWorkerAccess(ctx context.Context, request AgentProcessRequest, principal NativeWorkerPrincipal) error {
-	return fixture.check(ctx, request, principal)
 }
 
 func nativeWorkerTestEnvironment(root string) []string {
@@ -136,121 +75,6 @@ func nativeWorkerTestEnvironment(root string) []string {
 		values = append(values, "USERPROFILE="+home, "APPDATA="+filepath.Join(home, "AppData", "Roaming"), "LOCALAPPDATA="+filepath.Join(home, "AppData", "Local"))
 	}
 	return values
-}
-
-func (check nativeWorkerReadinessFunc) AuthorizeNativeWorker(ctx context.Context, request AgentProcessRequest, principal NativeWorkerPrincipal) error {
-	return check(ctx, request, principal)
-}
-
-func TestOSNativeWorkerLauncherRequiresIndependentReadiness(t *testing.T) {
-	if launcher, err := NewOSNativeWorkerLauncher(NativeWorkerPrincipal{}, nil); launcher != nil || !errors.Is(err, ErrNativeAgentLauncherUnavailable) {
-		t.Fatalf("missing readiness was accepted: launcher=%T err=%v", launcher, err)
-	}
-	if launcher, err := NewOSNativeWorkerLauncher(NativeWorkerPrincipal{}, nativeWorkerReadinessFunc(func(context.Context, AgentProcessRequest, NativeWorkerPrincipal) error { return nil })); launcher != nil || !errors.Is(err, ErrNativeAgentLauncherUnavailable) {
-		t.Fatalf("invalid OS worker principal was accepted: launcher=%T err=%v", launcher, err)
-	}
-}
-
-func TestNativeWorkerAccessVerificationMustBeProvidedByProtectedBroker(t *testing.T) {
-	request := AgentProcessRequest{WorkspaceID: "workspace-scope"}
-	principal := NativeWorkerPrincipal{UserID: 65534, GroupID: 65534}
-	withoutVerifier := nativeWorkerReadinessFunc(func(context.Context, AgentProcessRequest, NativeWorkerPrincipal) error {
-		return nil
-	})
-	if err := verifyNativeWorkerAccess(context.Background(), request, principal, withoutVerifier); err == nil {
-		t.Fatal("native worker admitted without independent broker access verification")
-	}
-	denied := errors.New("worker can access operator credential state")
-	seen := 0
-	verifier := nativeWorkerVerifiedAccessFixture{check: func(_ context.Context, got AgentProcessRequest, gotPrincipal NativeWorkerPrincipal) error {
-		seen++
-		if got.WorkspaceID != request.WorkspaceID || gotPrincipal != principal {
-			return errors.New("broker received a different native worker scope")
-		}
-		return denied
-	}}
-	for range 2 {
-		if err := verifyNativeWorkerAccess(context.Background(), request, principal, verifier); !errors.Is(err, denied) {
-			t.Fatalf("broker credential-access denial was not preserved: %v", err)
-		}
-	}
-	if seen != 2 {
-		t.Fatalf("native access verifier was not consulted per attempt: %d", seen)
-	}
-}
-
-func TestNativeRootProvisioningRequiresPriorBrokerAuthorization(t *testing.T) {
-	workspace := t.TempDir()
-	agentRoot := t.TempDir()
-	identity := AgentIdentity{ID: "agent_abcd1122eeff3344", Generation: 1}
-	ctx := WithAgentIdentity(context.Background(), identity)
-	request := AgentProcessRequest{
-		WorkspaceID: "workspace-test", WorkspaceRoot: workspace,
-		CWD: workspace, AgentRoot: agentRoot, Identity: identity,
-	}
-	command := exec.CommandContext(ctx, "go", "version")
-	command.Dir = workspace
-	command.Env = nativeWorkerTestEnvironment(agentRoot)
-	provisioned := 0
-	denied := errors.New("broker principal grant is denied")
-	launcher := &osNativeWorkerLauncher{readiness: nativeWorkerAuthorityFixture{
-		authorize: func(context.Context, AgentProcessRequest, NativeWorkerPrincipal) error { return denied },
-		provision: func(context.Context, AgentProcessRequest, NativeWorkerPrincipal) error {
-			provisioned++
-			return nil
-		},
-	}}
-	if isolation, err := launcher.PrepareForeground(ctx, request, command); isolation != nil || !errors.Is(err, denied) {
-		t.Fatalf("denied broker grant did not prevent native provisioning: isolation=%T err=%v", isolation, err)
-	}
-	if provisioned != 0 {
-		t.Fatal("broker changed private root ownership before authorizing agent")
-	}
-	provisionErr := errors.New("worker ACLs cannot be safely provisioned")
-	launcher.readiness = nativeWorkerAuthorityFixture{
-		provision: func(context.Context, AgentProcessRequest, NativeWorkerPrincipal) error {
-			provisioned++
-			return provisionErr
-		},
-	}
-	if isolation, err := launcher.PrepareForeground(ctx, request, command); isolation != nil || !errors.Is(err, provisionErr) {
-		t.Fatalf("provisioning failure was ignored: isolation=%T err=%v", isolation, err)
-	}
-	if provisioned != 1 || command.Process != nil {
-		t.Fatalf("failed provisioning started a native worker or skipped broker: calls=%d process=%v", provisioned, command.Process)
-	}
-}
-
-func TestNativeWorkerAdmissionRechecksRevokedGrantImmediatelyBeforeStart(t *testing.T) {
-	workspace := t.TempDir()
-	agentRoot := t.TempDir()
-	identity := AgentIdentity{ID: "agent_13579bdf2468ace0", Generation: 1}
-	ctx := WithAgentIdentity(context.Background(), identity)
-	request := AgentProcessRequest{
-		WorkspaceID: "workspace-test", WorkspaceRoot: workspace,
-		CWD: workspace, AgentRoot: agentRoot, Identity: identity,
-	}
-	command := exec.CommandContext(ctx, "go", "version")
-	command.Dir = workspace
-	command.Env = nativeWorkerTestEnvironment(agentRoot)
-	revoked := errors.New("protected broker generation was revoked")
-	checks := 0
-	launcher := &osNativeWorkerLauncher{readiness: nativeWorkerAuthorityFixture{
-		authorize: func(context.Context, AgentProcessRequest, NativeWorkerPrincipal) error {
-			checks++
-			return revoked
-		},
-	}}
-	admission := launcher.admission(ctx, request, command)
-	if err := admission.Start(); !errors.Is(err, revoked) {
-		t.Fatalf("native process was accepted after broker revocation: %v", err)
-	}
-	if checks != 1 || command.Process != nil {
-		t.Fatalf("revoked worker created a process or skipped readiness: checks=%d process=%v", checks, command.Process)
-	}
-	if err := admission.Start(); !errors.Is(err, ErrNativeAgentLauncherUnavailable) {
-		t.Fatalf("revoked native admission was reusable: %v", err)
-	}
 }
 
 func (launcher *rejectingNativeAgentLauncher) PrepareForeground(context.Context, AgentProcessRequest, *exec.Cmd) (AgentProcessIsolation, error) {

@@ -104,11 +104,6 @@ func (m *Manager) validateShellPathTransitionLocked(path []string) error {
 	if m.globalPathSet && shellPathEqual(m.globalShellPath, path) {
 		return nil
 	}
-	for _, claim := range m.nativeRoots {
-		if claim != nil {
-			return errors.New("cannot change shell PATH while a protected native worker is claimed")
-		}
-	}
 	for _, work := range m.foreground {
 		if work != nil && work.active > 0 {
 			return errors.New("cannot change shell PATH while a managed foreground command is active")

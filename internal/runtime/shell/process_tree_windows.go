@@ -93,8 +93,8 @@ func terminateProcessTree(root uint32) (result error) {
 			return err
 		}
 	}
-	// Toolhelp is a best-effort snapshot for non-worker commands. Protected
-	// workers instead require a Job Object assigned before thread resume.
+	// Toolhelp is a best-effort snapshot; reliable native descendant cleanup
+	// requires a Job Object assigned before the child is resumed.
 	for _, pid := range processTreeTerminationOrder(root, children) {
 		handle, err := windows.OpenProcess(windows.PROCESS_TERMINATE|windows.PROCESS_QUERY_LIMITED_INFORMATION|windows.SYNCHRONIZE, false, pid)
 		if err != nil {

@@ -4,7 +4,6 @@ import (
 	"context"
 	"errors"
 	"os"
-	"path/filepath"
 	"testing"
 	"time"
 
@@ -72,7 +71,7 @@ func TestNativeForegroundTrackingAllowsIndependentAgentAttempts(t *testing.T) {
 	}
 }
 
-func TestNativeForegroundFenceRetainsWorkerHomeUntilLastCommandFinishes(t *testing.T) {
+func TestNativeForegroundFenceRetainsAgentHomeUntilLastCommandFinishes(t *testing.T) {
 	t.Setenv(configformat.EnvConfigDir, t.TempDir())
 	manager, workspaceID, _ := newShellTestManager(t)
 	identity := AgentIdentity{ID: "agent_1234567890abcdec", Generation: 1}
@@ -81,10 +80,7 @@ func TestNativeForegroundFenceRetainsWorkerHomeUntilLastCommandFinishes(t *testi
 	if err != nil {
 		t.Fatal(err)
 	}
-	fixture := &nativeWorkerRootFixture{remove: true, releasedTo: filepath.Join(t.TempDir(), "broker-released")}
-	if err := manager.claimNativeAgentRoot(identity, "workspace-test", root, fixture); err != nil {
-		t.Fatal(err)
-	}
+	t.Cleanup(func() { _ = CleanupAgentShellEnvironment(identity) })
 	finish, err := manager.beginAgentForeground(ctx, workspaceID)
 	if err != nil {
 		t.Fatal(err)
@@ -92,11 +88,11 @@ func TestNativeForegroundFenceRetainsWorkerHomeUntilLastCommandFinishes(t *testi
 	if err := manager.fenceAgentResources(identity); err != nil {
 		t.Fatal(err)
 	}
-	if err := manager.releaseAgentEnvironment(context.Background(), identity); !errors.Is(err, ErrNativeAgentLauncherUnavailable) {
-		t.Fatalf("native root was released before foreground finished: %v", err)
+	if err := manager.releaseAgentEnvironment(context.Background(), identity); !errors.Is(err, ErrAgentResourcesClosed) {
+		t.Fatalf("private state released during foreground execution: %v", err)
 	}
-	if fixture.calls != 0 {
-		t.Fatalf("native worker broker release ran while foreground was active: %d", fixture.calls)
+	if _, err := os.Stat(root); err != nil {
+		t.Fatalf("private state deleted before foreground stopped: %v", err)
 	}
 	finish()
 	if err := manager.waitAgentForeground(context.Background(), identity); err != nil {
@@ -105,7 +101,7 @@ func TestNativeForegroundFenceRetainsWorkerHomeUntilLastCommandFinishes(t *testi
 	if err := manager.releaseAgentEnvironment(context.Background(), identity); err != nil {
 		t.Fatal(err)
 	}
-	if fixture.calls != 1 {
-		t.Fatalf("native worker root was not released exactly once: %d", fixture.calls)
+	if _, err := os.Stat(root); !errors.Is(err, os.ErrNotExist) {
+		t.Fatalf("private agent state remains after all work stopped: %v", err)
 	}
 }

@@ -29,16 +29,6 @@ func TestShellExecutionModeDefaultsAndValidation(t *testing.T) {
 		t.Fatalf("explicit host mode was not installed: %q", got)
 	}
 	manager.mu.Lock()
-	manager.nativeRoots = map[string]*nativeAgentRootClaim{"active-worker": {}}
-	manager.mu.Unlock()
-	if err := manager.SetAgentExecutionMode(AgentSandboxModeIsolated); err == nil {
-		t.Fatal("native worker changed trust mode while root lease was active")
-	}
-	if manager.AgentExecutionMode() != AgentSandboxModeHost {
-		t.Fatal("failed trust transition changed the active mode")
-	}
-	manager.mu.Lock()
-	manager.nativeRoots = nil
 	manager.foreground = map[string]*agentForegroundWork{"active-agent": {active: 1}}
 	manager.mu.Unlock()
 	if err := manager.SetAgentExecutionMode(AgentSandboxModeIsolated); err == nil {

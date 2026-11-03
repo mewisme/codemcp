@@ -71,18 +71,10 @@ type Manager struct {
 	globalShellPath   []string
 	globalPathSet     bool
 	native            NativeAgentLauncher
-	nativeRoots       map[string]*nativeAgentRootClaim
+	unsafeAgents      map[string]struct{}
 	foreground        map[string]*agentForegroundWork
 	background        map[string]*agentBackgroundWork
 	timeout           time.Duration
-}
-
-type nativeAgentRootClaim struct {
-	mu       sync.Mutex
-	scope    NativeWorkerRootScope
-	launcher NativeAgentLauncher
-	active   int
-	unsafe   bool
 }
 
 type agentForegroundWork struct {
@@ -138,16 +130,20 @@ func (m *Manager) SetNativeAgentLauncher(launcher NativeAgentLauncher) error {
 	}
 	if launcher != nil {
 		if _, ok := launcher.(nativeAdmissionPreflight); !ok {
-			return fmt.Errorf("%w: native launcher must provide an authoritative readiness preflight", ErrNativeAgentLauncherUnavailable)
-		}
-		if _, ok := launcher.(NativeWorkerRootReleaser); !ok {
-			return fmt.Errorf("%w: native launcher must own worker root release", ErrNativeAgentLauncherUnavailable)
+			return fmt.Errorf("%w: native launcher must verify execution isolation", ErrNativeAgentLauncherUnavailable)
 		}
 	}
 	m.mu.Lock()
 	defer m.mu.Unlock()
-	if len(m.nativeRoots) != 0 {
-		return fmt.Errorf("%w: cannot replace native launcher while worker roots are active", ErrNativeAgentLauncherUnavailable)
+	for _, work := range m.foreground {
+		if work != nil && work.active > 0 {
+			return fmt.Errorf("%w: cannot replace native launcher while foreground agent work is active", ErrNativeAgentLauncherUnavailable)
+		}
+	}
+	for _, work := range m.background {
+		if work != nil && work.active > 0 {
+			return fmt.Errorf("%w: cannot replace native launcher while background agent work is active", ErrNativeAgentLauncherUnavailable)
+		}
 	}
 	m.native = launcher
 	return nil
@@ -162,91 +158,21 @@ func (m *Manager) nativeAgentLauncher() NativeAgentLauncher {
 	return m.native
 }
 
-func (m *Manager) claimNativeAgentRoot(identity AgentIdentity, workspaceID, root string, launcher NativeAgentLauncher) error {
-	return m.claimNativeAgentScope(NativeWorkerRootScope{WorkspaceID: workspaceID, Root: root, Identity: identity}, launcher)
-}
-
-func (m *Manager) claimNativeAgentRequest(request AgentProcessRequest, launcher NativeAgentLauncher) error {
-	return m.claimNativeAgentScope(NativeWorkerRootScope{
-		WorkspaceID: request.WorkspaceID, WorkspaceRoot: request.WorkspaceRoot,
-		Root: request.AgentRoot, Identity: request.Identity,
-	}, launcher)
-}
-
-func (m *Manager) claimNativeAgentScope(scope NativeWorkerRootScope, launcher NativeAgentLauncher) error {
-	identity, workspaceID, root := scope.Identity, scope.WorkspaceID, scope.Root
-	key := identity.key()
-	if m == nil || key == "" || workspaceID == "" || root == "" || launcher == nil {
-		return ErrNativeAgentLauncherUnavailable
-	}
-	m.mu.Lock()
-	defer m.mu.Unlock()
-	if _, closed := m.closedAgents[key]; closed {
-		return ErrAgentResourcesClosed
-	}
-	if m.nativeRoots == nil {
-		m.nativeRoots = make(map[string]*nativeAgentRootClaim)
-	}
-	if previous := m.nativeRoots[key]; previous != nil {
-		if filepath.Clean(previous.scope.Root) != filepath.Clean(root) || previous.scope.WorkspaceID != workspaceID ||
-			previous.scope.WorkspaceRoot != "" && scope.WorkspaceRoot != "" && filepath.Clean(previous.scope.WorkspaceRoot) != filepath.Clean(scope.WorkspaceRoot) {
-			return fmt.Errorf("%w: native agent workspace or private root changed within the same attempt", ErrNativeAgentLauncherUnavailable)
-		}
-		return nil
-	}
-	if err := MarkNativeAgentRoot(identity, root); err != nil {
-		return errors.Join(ErrNativeAgentLauncherUnavailable, err)
-	}
-	m.nativeRoots[key] = &nativeAgentRootClaim{scope: scope, launcher: launcher}
-	return nil
-}
-
-func (m *Manager) beginNativeWorkerUse(identity AgentIdentity) (func(), error) {
-	key := identity.key()
-	if m == nil || key == "" {
-		return nil, ErrNativeAgentLauncherUnavailable
-	}
-	m.mu.Lock()
-	claim := m.nativeRoots[key]
-	if _, closed := m.closedAgents[key]; closed || claim == nil || claim.unsafe {
-		m.mu.Unlock()
-		return nil, ErrAgentResourcesClosed
-	}
-	claim.active++
-	m.mu.Unlock()
-	return func() {
-		m.mu.Lock()
-		claim.active--
-		m.mu.Unlock()
-	}, nil
-}
-
 func (m *Manager) prepareNativeAgentProcess(ctx context.Context, request AgentProcessRequest, cmd *exec.Cmd, launcher NativeAgentLauncher, background bool) (AgentProcessIsolation, error) {
 	if m == nil || launcher == nil {
 		return nil, ErrNativeAgentLauncherUnavailable
 	}
-	key := request.Identity.key()
-	m.mu.Lock()
-	claim := m.nativeRoots[key]
-	m.mu.Unlock()
-	if claim == nil {
-		return nil, ErrNativeAgentLauncherUnavailable
+	if err := validateNativeAgentRequest(ctx, request, cmd); err != nil {
+		return nil, err
 	}
-	claim.mu.Lock()
-	defer claim.mu.Unlock()
 	m.mu.Lock()
-	current := m.nativeRoots[key]
-	_, closed := m.closedAgents[key]
-	unsafe := claim.unsafe
+	_, closed := m.closedAgents[request.Identity.key()]
+	_, unsafe := m.unsafeAgents[request.Identity.key()]
 	m.mu.Unlock()
-	if current != claim || closed || unsafe {
+	if closed || unsafe {
 		return nil, ErrAgentResourcesClosed
 	}
-	if claim.scope.WorkspaceID != request.WorkspaceID || filepath.Clean(claim.scope.Root) != filepath.Clean(request.AgentRoot) ||
-		claim.scope.WorkspaceRoot != "" && filepath.Clean(claim.scope.WorkspaceRoot) != filepath.Clean(request.WorkspaceRoot) {
-		return nil, ErrNativeAgentLauncherUnavailable
-	}
-	if err := ctx.Err(); err != nil {
+	if err := checkNativeAdmissionPreflight(ctx, launcher); err != nil {
 		return nil, err
 	}
 	if background {
@@ -255,14 +181,15 @@ func (m *Manager) prepareNativeAgentProcess(ctx context.Context, request AgentPr
 	return launcher.PrepareForeground(ctx, request, cmd)
 }
 
-func (m *Manager) markNativeWorkerUnsafe(identity AgentIdentity) {
-	if m == nil {
+func (m *Manager) markAgentProcessUnsafe(identity AgentIdentity) {
+	if m == nil || identity.key() == "" {
 		return
 	}
 	m.mu.Lock()
-	if claim := m.nativeRoots[identity.key()]; claim != nil {
-		claim.unsafe = true
+	if m.unsafeAgents == nil {
+		m.unsafeAgents = make(map[string]struct{})
 	}
+	m.unsafeAgents[identity.key()] = struct{}{}
 	m.mu.Unlock()
 }
 
@@ -270,74 +197,23 @@ func (m *Manager) releaseAgentEnvironment(ctx context.Context, identity AgentIde
 	if m == nil {
 		return CleanupAgentShellEnvironment(identity)
 	}
-	key := identity.key()
-	m.mu.Lock()
-	claim := m.nativeRoots[key]
-	if work := m.background[key]; work != nil && work.active > 0 {
-		m.mu.Unlock()
-		return fmt.Errorf("%w: managed background process is still active", ErrNativeAgentLauncherUnavailable)
-	}
-	m.mu.Unlock()
-	if claim == nil {
-		return CleanupAgentShellEnvironment(identity)
-	}
-	claim.mu.Lock()
-	defer claim.mu.Unlock()
-	m.mu.Lock()
-	current := m.nativeRoots[key]
-	_, fenced := m.closedAgents[key]
-	active := claim.active
-	unsafe := claim.unsafe
-	foregroundActive := false
-	if foreground := m.foreground[key]; foreground != nil {
-		foregroundActive = foreground.active != 0
-	}
-	m.mu.Unlock()
-	if current != claim {
-		return nil
-	}
-	if !fenced || active != 0 || unsafe || foregroundActive {
-		return fmt.Errorf("%w: native worker state still has live, unsafe, or unfenced activity", ErrNativeAgentLauncherUnavailable)
-	}
 	if ctx == nil {
-		return ErrNativeAgentLauncherUnavailable
+		return ErrAgentEnvironmentUnavailable
 	}
 	if err := ctx.Err(); err != nil {
 		return err
 	}
-	if caller, managed := AgentIdentityFromContext(ctx); managed && caller != claim.scope.Identity {
-		return fmt.Errorf("%w: cleanup identity differs from the claimed worker", ErrNativeAgentLauncherUnavailable)
-	}
-	ctx = WithAgentIdentity(ctx, claim.scope.Identity)
-	if discarded, err := discardNativeEnvironmentReservation(ctx, claim.scope); err != nil {
-		return err
-	} else if discarded {
-		if err := ConfirmReleasedNativeAgentRoot(identity, claim.scope.Root); err != nil {
-			return err
-		}
-		m.mu.Lock()
-		delete(m.nativeRoots, key)
-		m.mu.Unlock()
-		return nil
-	}
-	var releaseErr error
-	if releaser, ok := claim.launcher.(NativeWorkerRootScopeReleaser); ok {
-		releaseErr = releaser.ReleaseNativeWorkerRootScope(ctx, claim.scope)
-	} else if releaser, ok := claim.launcher.(NativeWorkerRootReleaser); ok {
-		releaseErr = releaser.ReleaseNativeWorkerRoot(ctx, identity, claim.scope.Root)
-	} else {
-		return fmt.Errorf("%w: native worker root cannot be released without the protected broker", ErrNativeAgentLauncherUnavailable)
-	}
-	if releaseErr != nil {
-		return fmt.Errorf("release native worker root through protected broker: %w", releaseErr)
-	}
-	if err := ConfirmReleasedNativeAgentRoot(identity, claim.scope.Root); err != nil {
-		return err
-	}
+	key := identity.key()
 	m.mu.Lock()
-	delete(m.nativeRoots, key)
+	_, closed := m.closedAgents[key]
+	_, unsafe := m.unsafeAgents[key]
+	backgroundBusy := m.background[key] != nil && m.background[key].active > 0
+	foregroundBusy := m.foreground[key] != nil && m.foreground[key].active > 0
 	m.mu.Unlock()
-	return nil
+	if !closed || unsafe || backgroundBusy || foregroundBusy {
+		return ErrAgentResourcesClosed
+	}
+	return CleanupAgentShellEnvironment(identity)
 }
 
 func (m *Manager) Status(workspaceID string) (Status, error) {
@@ -898,17 +774,12 @@ func (m *Manager) runOnce(ctx context.Context, command, cwd, workspaceRoot, work
 	if policy.Path == nil {
 		policy.Path = m.workspaces.ShellPath()
 	}
-	environmentCtx := ctx
-	if identity, managed := AgentIdentityFromContext(ctx); managed && policy.Mode != AgentSandboxModeHost && native != nil {
+	if _, managed := AgentIdentityFromContext(ctx); managed && policy.Mode != AgentSandboxModeHost && native != nil {
 		if err := checkNativeAdmissionPreflight(runCtx, native); err != nil {
 			return ExecResult{}, errors.Join(err, execution.Finish(ExecutionStatusFailed, nil, false))
 		}
-		if err := reserveNativeEnvironmentRoot(runCtx, NativeWorkerRootScope{WorkspaceID: workspaceID, WorkspaceRoot: workspaceRoot, Identity: identity}, native); err != nil {
-			return ExecResult{}, errors.Join(err, execution.Finish(ExecutionStatusFailed, nil, false))
-		}
-		environmentCtx = withNativeReservationEnvironment(ctx, native)
 	}
-	environment, envErr := policy.environmentForCommand(environmentCtx, mergeExecutablePath(shellPath, policy.Path))
+	environment, envErr := policy.environmentForCommand(ctx, mergeExecutablePath(shellPath, policy.Path))
 	if envErr != nil {
 		return ExecResult{}, errors.Join(envErr, execution.Finish(ExecutionStatusFailed, nil, false))
 	}
@@ -931,9 +802,6 @@ func (m *Manager) runOnce(ctx context.Context, command, cwd, workspaceRoot, work
 		} else if native != nil {
 			err = validateNativeAgentRequest(runCtx, request, cmd)
 			if err == nil {
-				err = m.claimNativeAgentRequest(request, native)
-			}
-			if err == nil {
 				nativeProcess, err = m.prepareNativeAgentProcess(runCtx, request, cmd, native, false)
 			}
 			if err == nil && nativeProcess == nil {
@@ -945,7 +813,7 @@ func (m *Manager) runOnce(ctx context.Context, command, cwd, workspaceRoot, work
 		if err != nil {
 			if nativeProcess != nil {
 				if closeErr := nativeProcess.Close(); closeErr != nil {
-					m.markNativeWorkerUnsafe(identity)
+					m.markAgentProcessUnsafe(identity)
 					err = errors.Join(err, closeErr)
 				}
 			}
@@ -968,7 +836,7 @@ func (m *Manager) runOnce(ctx context.Context, command, cwd, workspaceRoot, work
 		err, nativeOutputTruncated, cleanupErr = runNativeForegroundCommand(cmd, nativeProcess)
 		if cleanupErr != nil {
 			if identity, managed := AgentIdentityFromContext(ctx); managed {
-				m.markNativeWorkerUnsafe(identity)
+				m.markAgentProcessUnsafe(identity)
 			}
 			return ExecResult{}, errors.Join(err, cleanupErr, execution.Finish(ExecutionStatusFailed, nil, false))
 		}

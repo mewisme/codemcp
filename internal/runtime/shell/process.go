@@ -368,17 +368,12 @@ func (m *ProcessManager) Start(ctx context.Context, workspaceID, command string)
 	if policy.Path == nil {
 		policy.Path = m.workspaces.ShellPath()
 	}
-	environmentCtx := ctx
 	if isAgent && !hostMode && native != nil {
 		if err := checkNativeAdmissionPreflight(ctx, native); err != nil {
 			return StartResult{}, errors.Join(ErrAgentProcessIsolationUnavailable, err)
 		}
-		if err := reserveNativeEnvironmentRoot(ctx, NativeWorkerRootScope{WorkspaceID: workspaceID, WorkspaceRoot: workspaceItem.Path, Identity: identity}, native); err != nil {
-			return StartResult{}, errors.Join(ErrAgentProcessIsolationUnavailable, err)
-		}
-		environmentCtx = withNativeReservationEnvironment(ctx, native)
 	}
-	environment, err := policy.environmentForCommand(environmentCtx, mergeExecutablePath(provider.Path, commandSearchPath(plan, policy.Path)))
+	environment, err := policy.environmentForCommand(ctx, mergeExecutablePath(provider.Path, commandSearchPath(plan, policy.Path)))
 	if err != nil {
 		return StartResult{}, err
 	}
@@ -419,13 +414,6 @@ func (m *ProcessManager) Start(ctx context.Context, workspaceID, command string)
 		}
 		m.mu.Unlock()
 	}()
-	var releaseNative func()
-	nativePending := false
-	defer func() {
-		if nativePending {
-			releaseNative()
-		}
-	}()
 	var isolation AgentProcessIsolation
 	if isAgent {
 		request := AgentProcessRequest{
@@ -437,15 +425,6 @@ func (m *ProcessManager) Start(ctx context.Context, workspaceID, command string)
 		} else if native != nil {
 			err = validateNativeAgentRequest(processCtx, request, cmd)
 			if err == nil {
-				err = m.shell.claimNativeAgentRequest(request, native)
-			}
-			if err == nil {
-				releaseNative, err = m.shell.beginNativeWorkerUse(identity)
-				if err == nil {
-					nativePending = true
-				}
-			}
-			if err == nil {
 				isolation, err = m.shell.prepareNativeAgentProcess(ctx, request, cmd, native, true)
 			}
 		} else {
@@ -455,7 +434,7 @@ func (m *ProcessManager) Start(ctx context.Context, workspaceID, command string)
 			if isolation != nil {
 				closeErr := isolation.Close()
 				if closeErr != nil && native != nil {
-					m.shell.markNativeWorkerUnsafe(identity)
+					m.shell.markAgentProcessUnsafe(identity)
 				}
 				err = errors.Join(err, closeErr)
 			}
@@ -470,7 +449,7 @@ func (m *ProcessManager) Start(ctx context.Context, workspaceID, command string)
 		if isolation != nil {
 			closeErr := isolation.Close()
 			if closeErr != nil && native != nil {
-				m.shell.markNativeWorkerUnsafe(identity)
+				m.shell.markAgentProcessUnsafe(identity)
 			}
 			err = errors.Join(err, closeErr)
 		}
@@ -485,7 +464,7 @@ func (m *ProcessManager) Start(ctx context.Context, workspaceID, command string)
 		if isolation != nil {
 			err := isolation.Close()
 			if err != nil && native != nil {
-				m.shell.markNativeWorkerUnsafe(identity)
+				m.shell.markAgentProcessUnsafe(identity)
 			}
 			return err
 		}
@@ -515,7 +494,7 @@ func (m *ProcessManager) Start(ctx context.Context, workspaceID, command string)
 		}
 		closeErr := closeIsolation()
 		if native != nil && (stopErr != nil || waitErr != nil || closeErr != nil) {
-			m.shell.markNativeWorkerUnsafe(identity)
+			m.shell.markAgentProcessUnsafe(identity)
 		}
 		return errors.Join(stopErr, waitErr, closeErr)
 	}
@@ -534,7 +513,7 @@ func (m *ProcessManager) Start(ctx context.Context, workspaceID, command string)
 		return StartResult{}, errors.Join(ErrAgentResourcesClosed, abortStart())
 	}
 	m.mu.Unlock()
-	// Broker/OS process creation must not hold the process manager lock:
+	// Native process creation must not hold the process manager lock:
 	// cleanup/shutdown fence admission while the pending start is resolved.
 	if err = ctx.Err(); err == nil {
 		if isolation != nil {
@@ -547,7 +526,7 @@ func (m *ProcessManager) Start(ctx context.Context, workspaceID, command string)
 	_, remote := isolation.(AgentProcessWaiter)
 	if err == nil && cmd.Process == nil && !remote {
 		if native != nil {
-			m.shell.markNativeWorkerUnsafe(identity)
+			m.shell.markAgentProcessUnsafe(identity)
 		}
 		err = errors.New("background process launcher returned without a process handle")
 	}
@@ -594,7 +573,6 @@ func (m *ProcessManager) Start(ctx context.Context, workspaceID, command string)
 	delete(m.pendingStarts, id)
 	close(pending.done)
 	m.mu.Unlock()
-	nativePending = false
 	backgroundRunning = true
 
 	var outputWG sync.WaitGroup
@@ -630,7 +608,7 @@ func (m *ProcessManager) Start(ctx context.Context, workspaceID, command string)
 				isolationErr = errors.Join(isolationErr, outputErr)
 			}
 			if isolationErr != nil && native != nil {
-				m.shell.markNativeWorkerUnsafe(identity)
+				m.shell.markAgentProcessUnsafe(identity)
 			}
 		}
 		process.mu.Lock()
@@ -653,15 +631,12 @@ func (m *ProcessManager) Start(ctx context.Context, workspaceID, command string)
 			status, reason = ExecutionStatusFailed, BackgroundTerminalFailure
 		}
 		if remote && !certain && native != nil {
-			m.shell.markNativeWorkerUnsafe(identity)
+			m.shell.markAgentProcessUnsafe(identity)
 		}
 		if execution != nil {
 			_ = execution.Finish(status, exitCode, false)
 		}
 		m.publishTerminal(process, status, reason, exitCode, signal, false)
-		if releaseNative != nil {
-			releaseNative()
-		}
 		// CleanupAgentResources uses done as its release barrier.
 		endBackground()
 		close(process.done)

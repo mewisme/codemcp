@@ -15,15 +15,15 @@ import (
 	"go.mewis.me/codemcp/internal/controlplane"
 )
 
-var ErrNativeAgentLauncherUnavailable = errors.New("protected native agent worker launcher is unavailable")
+var ErrNativeAgentLauncherUnavailable = errors.New("verified native agent isolation is unavailable")
 
 type nativeEnvironmentGrant struct {
 	entries []string
 }
 
 type NativeAgentLauncher interface {
-	// Each method must enforce the OS-level native worker principal boundary.
-	// A same-user exec.Cmd, temporary HOME or environment filter is insufficient.
+	// An implementation must independently verify a real isolation boundary.
+	// A same-user exec.Cmd, private HOME or filtered environment is insufficient.
 	PrepareForeground(context.Context, AgentProcessRequest, *exec.Cmd) (AgentProcessIsolation, error)
 	PrepareBackground(context.Context, AgentProcessRequest, *exec.Cmd) (AgentProcessIsolation, error)
 }
@@ -45,7 +45,7 @@ func checkNativeAdmissionPreflight(ctx context.Context, launcher NativeAgentLaun
 		}
 		return ctx.Err()
 	}
-	return fmt.Errorf("%w: native launcher does not expose protected broker readiness", ErrNativeAgentLauncherUnavailable)
+	return fmt.Errorf("%w: native launcher does not expose verified isolation readiness", ErrNativeAgentLauncherUnavailable)
 }
 
 func validateNativeAgentRequest(ctx context.Context, request AgentProcessRequest, command *exec.Cmd) error {
@@ -57,7 +57,7 @@ func validateNativeAgentRequest(ctx context.Context, request AgentProcessRequest
 		return fmt.Errorf("%w: invalid workspace or executable", ErrNativeAgentLauncherUnavailable)
 	}
 	if !filepath.IsAbs(request.WorkspaceRoot) || !filepath.IsAbs(request.CWD) || !filepath.IsAbs(command.Dir) || !filepath.IsAbs(request.AgentRoot) {
-		return fmt.Errorf("%w: native worker paths must be absolute", ErrNativeAgentLauncherUnavailable)
+		return fmt.Errorf("%w: native agent paths must be absolute", ErrNativeAgentLauncherUnavailable)
 	}
 	root, err := filepath.EvalSymlinks(request.WorkspaceRoot)
 	if err != nil {
@@ -77,7 +77,7 @@ func validateNativeAgentRequest(ctx context.Context, request AgentProcessRequest
 	}
 	agentRootInfo, err := os.Lstat(request.AgentRoot)
 	if err != nil || !agentRootInfo.IsDir() || agentRootInfo.Mode()&os.ModeSymlink != 0 {
-		return fmt.Errorf("%w: native worker root is redirected or is not a real directory", ErrNativeAgentLauncherUnavailable)
+		return fmt.Errorf("%w: native agent root is redirected or is not a real directory", ErrNativeAgentLauncherUnavailable)
 	}
 	protected := []string{configformat.RootPath()}
 	if home, homeErr := os.UserHomeDir(); homeErr == nil && home != "" {
@@ -108,7 +108,7 @@ func validateNativeAgentRequest(ctx context.Context, request AgentProcessRequest
 	relative, err := filepath.Rel(root, cwd)
 	commandRelative, commandErr := filepath.Rel(cwd, commandDir)
 	if err != nil || relative == ".." || strings.HasPrefix(relative, ".."+string(filepath.Separator)) || commandErr != nil || commandRelative != "." {
-		return fmt.Errorf("%w: native worker working directory is outside its workspace", ErrNativeAgentLauncherUnavailable)
+		return fmt.Errorf("%w: native agent working directory is outside its workspace", ErrNativeAgentLauncherUnavailable)
 	}
 	if request.environmentGrant != nil {
 		baseline := request.environmentGrant.entries
@@ -190,11 +190,11 @@ func validateNativeAgentEnvironmentWithGrant(agentRoot string, entries []string,
 	for _, entry := range entries {
 		name, value, ok := strings.Cut(entry, "=")
 		if !ok || strings.TrimSpace(name) == "" {
-			return fmt.Errorf("%w: malformed native worker environment", ErrNativeAgentLauncherUnavailable)
+			return fmt.Errorf("%w: malformed native agent environment", ErrNativeAgentLauncherUnavailable)
 		}
 		key := strings.ToUpper(name)
 		if _, exists := values[key]; exists {
-			return fmt.Errorf("%w: duplicate native worker environment variable", ErrNativeAgentLauncherUnavailable)
+			return fmt.Errorf("%w: duplicate native agent environment variable", ErrNativeAgentLauncherUnavailable)
 		}
 		values[key] = value
 	}
@@ -220,11 +220,11 @@ func validateNativeAgentEnvironmentWithGrant(agentRoot string, entries []string,
 	for key, expected := range required {
 		value, ok := values[key]
 		if !ok || !filepath.IsAbs(value) {
-			return fmt.Errorf("%w: native worker %s is not assigned to its private state", ErrNativeAgentLauncherUnavailable, key)
+			return fmt.Errorf("%w: native agent %s is not assigned to its private state", ErrNativeAgentLauncherUnavailable, key)
 		}
 		relative, err := filepath.Rel(expected, value)
 		if err != nil || relative != "." {
-			return fmt.Errorf("%w: native worker %s escapes its private state", ErrNativeAgentLauncherUnavailable, key)
+			return fmt.Errorf("%w: native agent %s escapes its private state", ErrNativeAgentLauncherUnavailable, key)
 		}
 	}
 	allowed := map[string]bool{
@@ -248,7 +248,7 @@ func validateNativeAgentEnvironmentWithGrant(agentRoot string, entries []string,
 	for _, variable := range nativeToolchainVariables(agentRoot) {
 		allowed[variable.name] = true
 		if value, ok := values[variable.name]; ok && filepath.Clean(value) != variable.path {
-			return fmt.Errorf("%w: native worker %s escapes its private cache", ErrNativeAgentLauncherUnavailable, variable.name)
+			return fmt.Errorf("%w: native agent %s escapes its private cache", ErrNativeAgentLauncherUnavailable, variable.name)
 		}
 	}
 	if grant != nil {
@@ -265,11 +265,11 @@ func validateNativeAgentEnvironmentWithGrant(agentRoot string, entries []string,
 	}
 	for key := range values {
 		if !allowed[key] {
-			return fmt.Errorf("%w: native worker environment includes a non-allowlisted variable", ErrNativeAgentLauncherUnavailable)
+			return fmt.Errorf("%w: native agent environment includes a non-allowlisted variable", ErrNativeAgentLauncherUnavailable)
 		}
 	}
 	if config, ok := values["NPM_CONFIG_USERCONFIG"]; ok && filepath.Clean(config) != filepath.Join(home, ".npmrc") {
-		return fmt.Errorf("%w: native worker npm config escapes its private HOME", ErrNativeAgentLauncherUnavailable)
+		return fmt.Errorf("%w: native agent npm config escapes its private HOME", ErrNativeAgentLauncherUnavailable)
 	}
 	if runtime.GOOS == "windows" {
 		expected := map[string]string{
@@ -278,21 +278,21 @@ func validateNativeAgentEnvironmentWithGrant(agentRoot string, entries []string,
 		}
 		for key, want := range expected {
 			if got, ok := values[key]; ok && got != want {
-				return fmt.Errorf("%w: native worker %s escapes its private HOME", ErrNativeAgentLauncherUnavailable, key)
+				return fmt.Errorf("%w: native agent %s escapes its private HOME", ErrNativeAgentLauncherUnavailable, key)
 			}
 		}
 	}
 	if value, ok := values[strings.ToUpper(controlplane.ToolContextEnv)]; ok && value != "1" {
-		return fmt.Errorf("%w: native worker tool context was altered", ErrNativeAgentLauncherUnavailable)
+		return fmt.Errorf("%w: native agent tool context was altered", ErrNativeAgentLauncherUnavailable)
 	}
 	if entries, ok := values["PATH"]; ok {
 		paths := filepath.SplitList(entries)
 		if len(filterAgentExecutablePath(paths)) != len(paths) {
-			return fmt.Errorf("%w: native worker executable PATH is not private-safe", ErrNativeAgentLauncherUnavailable)
+			return fmt.Errorf("%w: native agent executable PATH is not private-safe", ErrNativeAgentLauncherUnavailable)
 		}
 	}
 	if values["GIT_CONFIG_NOSYSTEM"] != "1" || values["GIT_TERMINAL_PROMPT"] != "0" {
-		return fmt.Errorf("%w: native worker Git policy is not enforced", ErrNativeAgentLauncherUnavailable)
+		return fmt.Errorf("%w: native agent Git policy is not enforced", ErrNativeAgentLauncherUnavailable)
 	}
 	return nil
 }

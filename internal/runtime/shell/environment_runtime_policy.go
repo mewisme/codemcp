@@ -100,11 +100,6 @@ func (m *Manager) validatePolicyTransitionLocked(next map[string]ShellWorkspaceP
 		after := m.effectiveWorkspacePolicyLocked(workspaceID, next, mode, environment)
 		return !reflect.DeepEqual(before, after)
 	}
-	for _, claim := range m.nativeRoots {
-		if claim != nil && (claim.scope.WorkspaceID == "" || changed(claim.scope.WorkspaceID)) {
-			return errors.New("cannot change managed shell policy while protected native workers are claimed")
-		}
-	}
 	for _, work := range m.foreground {
 		if work != nil && work.active > 0 && (work.workspaceID == "" || changed(work.workspaceID)) {
 			return errors.New("cannot change managed shell policy while a foreground agent command is active")
