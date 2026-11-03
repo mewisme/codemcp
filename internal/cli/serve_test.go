@@ -519,8 +519,15 @@ func TestCloudflareAuthRotationReloadsRunningServerWithoutRestart(t *testing.T) 
 	if err != nil {
 		t.Fatal(err)
 	}
+	revision, err := config.Revision()
+	if err != nil {
+		t.Fatal(err)
+	}
 	if after.PID != before.PID || after.RunID != before.RunID || after.ConfigFingerprint != fingerprint || after.ServerPort != port {
 		t.Fatal("Cloudflare auth rotation restarted the runtime or left configuration out of sync")
+	}
+	if after.ConfigGeneration != revision || after.ConfigGeneration <= before.ConfigGeneration {
+		t.Fatalf("runtime reported a stale applied config generation after successful reload: before=%d after=%d persisted=%d", before.ConfigGeneration, after.ConfigGeneration, revision)
 	}
 }
 

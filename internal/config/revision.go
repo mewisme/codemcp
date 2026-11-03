@@ -67,6 +67,41 @@ func RevisionAt(root string) (int64, error) {
 
 func Revision() (int64, error) { return RevisionAt(RootPath()) }
 
+// LoadWithRevision returns a stable pair of JSON config and generation without
+// waiting on the writer lock. This avoids deadlocking runtime reload requests
+// made while a CLI mutation holds that lock. Any intervening committed write
+// changes generation, forcing a retry instead of labeling an old snapshot as
+// the new revision.
+func LoadWithRevision() (Config, int64, error) {
+	return loadStableConfigRevision(Load)
+}
+
+func LoadRuntimeWithRevision() (Config, int64, error) {
+	return loadStableConfigRevision(LoadRuntime)
+}
+
+func loadStableConfigRevision(load func() (Config, error)) (Config, int64, error) {
+	const maxAttempts = 5
+	for attempt := 0; attempt < maxAttempts; attempt++ {
+		before, err := Revision()
+		if err != nil {
+			return Config{}, 0, err
+		}
+		cfg, err := load()
+		if err != nil {
+			return Config{}, 0, err
+		}
+		after, err := Revision()
+		if err != nil {
+			return Config{}, 0, err
+		}
+		if before == after {
+			return cfg, after, nil
+		}
+	}
+	return Config{}, 0, ErrConfigRevisionConflict
+}
+
 // UpdateAtRevision is a cross-process compare-and-swap for typed non-secret
 // config fields. It performs load, verify, mutate, validate and durable save
 // under the same companion lock used by CLI, Desktop and root lifecycle.

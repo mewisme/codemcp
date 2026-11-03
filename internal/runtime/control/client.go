@@ -70,6 +70,7 @@ type RuntimeStatus struct {
 	StartedAt                   time.Time            `json:"started_at"`
 	ConfigRoot                  string               `json:"config_root"`
 	ConfigFingerprint           string               `json:"config_fingerprint,omitempty"`
+	ConfigGeneration            int64                `json:"config_generation,omitempty"`
 	ServerEnabled               bool                 `json:"server_enabled"`
 	ServerPort                  int                  `json:"server_port"`
 	CloudflareQuickURL          string               `json:"cloudflare_quick_url,omitempty"`

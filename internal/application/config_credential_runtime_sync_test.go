@@ -36,6 +36,10 @@ func TestConfigOverviewDetectsCredentialRotationWhenRuntimeReloadFails(t *testin
 	if err != nil {
 		t.Fatal(err)
 	}
+	runningGeneration, err := config.Revision()
+	if err != nil {
+		t.Fatal(err)
+	}
 	var reloadCalls atomic.Int32
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		if r.Header.Get("Authorization") != "Bearer local-control-token" {
@@ -44,7 +48,7 @@ func TestConfigOverviewDetectsCredentialRotationWhenRuntimeReloadFails(t *testin
 		}
 		switch r.URL.Path {
 		case "/status":
-			_ = json.NewEncoder(w).Encode(runtimecontrol.RuntimeStatus{PID: os.Getpid(), ConfigFingerprint: runningFingerprint})
+			_ = json.NewEncoder(w).Encode(runtimecontrol.RuntimeStatus{PID: os.Getpid(), ConfigFingerprint: runningFingerprint, ConfigGeneration: runningGeneration})
 		case "/reload":
 			reloadCalls.Add(1)
 			http.Error(w, "reload unavailable", http.StatusInternalServerError)
@@ -60,6 +64,9 @@ func TestConfigOverviewDetectsCredentialRotationWhenRuntimeReloadFails(t *testin
 	before, err := LoadConfigOverview(t.Context())
 	if err != nil || !before.RuntimeRunning || before.RuntimeSync.State != ConfigRuntimeCurrent {
 		t.Fatalf("initial running config not current: state=%s err=%v", before.RuntimeSync.State, err)
+	}
+	if before.RuntimeSync.PersistedGeneration != runningGeneration || before.RuntimeSync.AppliedGeneration != runningGeneration {
+		t.Fatalf("initial running revision not current: %+v", before.RuntimeSync)
 	}
 	rotated, err := Initialize(InitOptions{Context: t.Context(), Force: true})
 	if err != nil || !rotated.RuntimeSyncPending || rotated.MCPToken == "" || rotated.MCPToken == initial.MCPToken {
@@ -81,7 +88,9 @@ func TestConfigOverviewDetectsCredentialRotationWhenRuntimeReloadFails(t *testin
 	}
 	if !after.RuntimeRunning || after.RuntimeSync.State != ConfigRuntimePending ||
 		after.RuntimeSync.RuntimeFingerprint != runningFingerprint ||
-		after.RuntimeSync.PersistedFingerprint == runningFingerprint || reloadCalls.Load() != 1 {
+		after.RuntimeSync.PersistedFingerprint == runningFingerprint ||
+		after.RuntimeSync.AppliedGeneration != runningGeneration ||
+		after.RuntimeSync.PersistedGeneration <= runningGeneration || reloadCalls.Load() != 1 {
 		t.Fatalf("runtime sync did not detect stale credentials: state=%s running=%t reloads=%d", after.RuntimeSync.State, after.RuntimeRunning, reloadCalls.Load())
 	}
 	statusJSON, err := json.Marshal(after.RuntimeSync)
@@ -90,5 +99,46 @@ func TestConfigOverviewDetectsCredentialRotationWhenRuntimeReloadFails(t *testin
 	}
 	if strings.Contains(string(statusJSON), rotated.MCPToken) || strings.Contains(string(statusJSON), stored.HTTP.MCP.Auth.TokenHash) {
 		t.Fatal("runtime sync status exposed credential material")
+	}
+}
+
+func TestConfigOverviewPendingWhenGenerationDiffersButFingerprintMatches(t *testing.T) {
+	root := isolateSettingServiceConfig(t)
+	loaded, generation, err := config.LoadWithRevision()
+	if err != nil {
+		t.Fatal(err)
+	}
+	fingerprint, err := config.RuntimeFingerprint(loaded)
+	if err != nil {
+		t.Fatal(err)
+	}
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.Header.Get("Authorization") != "Bearer local-control-token" {
+			http.Error(w, "unauthorized", http.StatusUnauthorized)
+			return
+		}
+		_ = json.NewEncoder(w).Encode(runtimecontrol.RuntimeStatus{
+			PID: os.Getpid(), ConfigFingerprint: fingerprint, ConfigGeneration: generation,
+		})
+	}))
+	defer server.Close()
+	writeRuntimeState(t, root, runtimecontrol.State{
+		PID: os.Getpid(), Address: strings.TrimPrefix(server.URL, "http://"),
+		Token: "local-control-token", ConfigRoot: root,
+	})
+	before, err := LoadConfigOverview(t.Context())
+	if err != nil || before.RuntimeSync.State != ConfigRuntimeCurrent {
+		t.Fatalf("equal generations were not current: state=%s err=%v", before.RuntimeSync.State, err)
+	}
+	// A revision-only no-op save must not be reported as applied until the
+	// running process acknowledges the newer generation.
+	if err := config.Save(loaded); err != nil {
+		t.Fatal(err)
+	}
+	after, err := LoadConfigOverview(t.Context())
+	if err != nil || after.RuntimeSync.State != ConfigRuntimePending ||
+		after.RuntimeSync.PersistedFingerprint != after.RuntimeSync.RuntimeFingerprint ||
+		after.RuntimeSync.AppliedGeneration != generation || after.RuntimeSync.PersistedGeneration != generation+1 {
+		t.Fatalf("stale applied generation was treated as current: sync=%+v err=%v", after.RuntimeSync, err)
 	}
 }

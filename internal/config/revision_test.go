@@ -302,3 +302,47 @@ func TestConfigRevisionRestoredAfterFailedCredentialPersistence(t *testing.T) {
 		t.Fatalf("failed transaction changed durable JSON: %v", err)
 	}
 }
+
+func TestStableConfigSnapshotRetriesWhenGenerationChangesMidRead(t *testing.T) {
+	t.Cleanup(secretstore.UseFileForTesting())
+	root := t.TempDir()
+	t.Setenv(configformat.EnvConfigDir, root)
+	if err := configformat.SetRootPath(root); err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = configformat.SetRootPath("") })
+	if err := SaveAt(root, Default()); err != nil {
+		t.Fatal(err)
+	}
+	start, err := Revision()
+	if err != nil {
+		t.Fatal(err)
+	}
+	var calls int
+	cfg, revision, err := loadStableConfigRevision(func() (Config, error) {
+		calls++
+		current, err := LoadAt(root)
+		if err != nil {
+			return Config{}, err
+		}
+		if calls == 1 {
+			changed := current
+			changed.Telemetry.Enabled = !current.Telemetry.Enabled
+			if err := SaveAt(root, changed); err != nil {
+				return Config{}, err
+			}
+		}
+		return current, nil
+	})
+	if err != nil || calls != 2 || revision != start+1 {
+		t.Fatalf("stable snapshot failed to retry: rev=%d calls=%d err=%v", revision, calls, err)
+	}
+	latest, err := LoadAt(root)
+	if err != nil || cfg.Telemetry.Enabled != latest.Telemetry.Enabled {
+		t.Fatalf("stable snapshot returned a pre-commit config: %v", err)
+	}
+	runtimeConfig, runtimeRevision, err := LoadRuntimeWithRevision()
+	if err != nil || runtimeRevision != revision || runtimeConfig.Telemetry.Enabled != latest.Telemetry.Enabled {
+		t.Fatalf("runtime snapshot does not match durable revision: revision=%d err=%v", runtimeRevision, err)
+	}
+}

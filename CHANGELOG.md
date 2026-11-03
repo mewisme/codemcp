@@ -34,6 +34,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Changed
 
+- Runtime control status now exposes the generation actually applied by the server, separately from the persisted `config.json` generation. A bounded revision–load–revision snapshot prevents concurrent writes from being mislabeled as applied without blocking reload behind the configuration writer lock. Configuration overview reports pending sync when applied and persisted generations differ, even when effective settings have the same fingerprint.
+
 - Canonical `config_set` accepts optional `CheckRevision`/`ExpectedRevision` for typed `set`, `unset` and `apply` operations. Stale snapshots return a conflict, successful mutations report the committed generation, and independent credential/resource stores retain their own authority. Desktop's existing CodeGraph-only edit policy is unchanged.
 
 - Removed the required Linux Bubblewrap/container/namespace execution path. Trusted native host commands now run on Windows, Linux/WSL and macOS without a sandbox binary; default untrusted mode refuses execution unless independent OS isolation is explicitly verified, with no same-user fallback.\n\n- Trusted Windows host shell foreground/background processes now start suspended and enter a kill-on-close Job Object before their primary thread resumes. Context cancellation, descendant termination and handle release share a bounded native lifecycle; failed job admission refuses process execution rather than falling back to a best-effort PID snapshot. Linux and macOS retain native process-group lifecycle, and Job Objects are not treated as untrusted-code isolation.

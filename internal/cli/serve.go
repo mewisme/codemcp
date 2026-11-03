@@ -59,7 +59,7 @@ func runServer(cmd *cobra.Command, args []string) (runErr error) {
 		configSpan.FailMessage("Server runtime config unavailable", err, tracepkg.String("path", source.Path), tracepkg.String("format", string(source.Format)), tracepkg.Bool("exists", false))
 		return err
 	}
-	cfg, err := config.LoadRuntime()
+	cfg, initialGeneration, err := config.LoadRuntimeWithRevision()
 	if err != nil {
 		configSpan.FailMessage("Server runtime config load failed", err, tracepkg.String("path", source.Path), tracepkg.String("format", string(source.Format)))
 		return err
@@ -206,7 +206,7 @@ func runServer(cmd *cobra.Command, args []string) (runErr error) {
 	}
 	defer stopStatusHub()
 
-	currentCfg, currentPlan := cfg, plan
+	currentCfg, currentPlan, currentGeneration := cfg, plan, initialGeneration
 	defer bindings.CloseUnstarted()
 	identity, err := runtime.Tools.Workspaces.Instance()
 	if err != nil {
@@ -297,7 +297,8 @@ func runServer(cmd *cobra.Command, args []string) (runErr error) {
 		}
 
 		configReloadSpan := tracepkg.Start(reloadCtx, "CONFIG", "server.reload.config", "Loading and validating reload configuration", tracepkg.String("config_root", config.RootPath()))
-		next, reloadErr = config.LoadRuntime()
+		var nextGeneration int64
+		next, nextGeneration, reloadErr = config.LoadRuntimeWithRevision()
 		if reloadErr != nil {
 			configReloadSpan.FailMessage("Reload configuration load failed", reloadErr)
 			return result, reloadErr
@@ -336,7 +337,7 @@ func runServer(cmd *cobra.Command, args []string) (runErr error) {
 				return result, reloadErr
 			}
 			stateMu.Lock()
-			currentCfg, currentPlan = next, nextPlan
+			currentCfg, currentPlan, currentGeneration = next, nextPlan, nextGeneration
 			stateMu.Unlock()
 			runtime.Logger.Diagnostic(logger.Info, "CONFIG", "config.reloaded", "Configuration reloaded")
 			result = reloadResult(next, false)
@@ -395,7 +396,7 @@ func runServer(cmd *cobra.Command, args []string) (runErr error) {
 			candidate.Start(runtime, errCh)
 			bindings = candidate
 			stateMu.Lock()
-			currentCfg, currentPlan = next, nextPlan
+			currentCfg, currentPlan, currentGeneration = next, nextPlan, nextGeneration
 			stateMu.Unlock()
 			if commandSession == nil {
 				logReadyEndpoints(runtime.Logger, next, nextPlan)
@@ -427,7 +428,7 @@ func runServer(cmd *cobra.Command, args []string) (runErr error) {
 		candidate.Start(runtime, errCh)
 		bindings = candidate
 		stateMu.Lock()
-		currentCfg, currentPlan = next, nextPlan
+		currentCfg, currentPlan, currentGeneration = next, nextPlan, nextGeneration
 		stateMu.Unlock()
 		if commandSession == nil {
 			logReadyEndpoints(runtime.Logger, next, nextPlan)
@@ -439,7 +440,7 @@ func runServer(cmd *cobra.Command, args []string) (runErr error) {
 	}
 	status := func() runtimeStatusResult {
 		stateMu.RLock()
-		cfgSnapshot, lifecycleSnapshot, ingressSnapshot := currentCfg, lifecycle, cloudflare
+		cfgSnapshot, generationSnapshot, lifecycleSnapshot, ingressSnapshot := currentCfg, currentGeneration, lifecycle, cloudflare
 		stateMu.RUnlock()
 		tunnelStatus := runtime.Tunnel.Status()
 		overview, _ := runtime.StatusOverview(runtimeCtx)
@@ -453,7 +454,7 @@ func runServer(cmd *cobra.Command, args []string) (runErr error) {
 		if cfgSnapshot.Integrations.Cloudflare.Managed.Enabled {
 			readiness = append(readiness, runtimecontrol.ReadinessComponent{ID: "cloudflare-managed", Label: "Cloudflare managed MCP connector", Configured: true, Ready: managedURL != ""})
 		}
-		return runtimeStatusResult{PID: os.Getpid(), RunID: metadata.RunID, Lifecycle: lifecycleSnapshot, Starting: runtimeLifecycleStarting(lifecycleSnapshot), Managed: metadata.Managed, ServiceID: metadata.ServiceID, ServiceScope: metadata.ServiceScope, StartedAt: startedAt, ConfigRoot: config.RootPath(), ConfigFingerprint: fingerprint, ServerEnabled: cfgSnapshot.HTTP.MCP.Enabled, ServerPort: cfgSnapshot.HTTP.MCP.Port, CloudflareQuickURL: quickURL, CloudflareManagedID: managedID, CloudflareManagedURL: managedURL, CloudflareManagedHost: strings.TrimSuffix(strings.TrimPrefix(managedURL, "https://"), "/mcp"), CloudflareManagedRouteState: managedRouteState, Exposure: cfgSnapshot.HTTP.Exposure.Mode, TunnelEnabled: cfgSnapshot.Tunnel.Enabled, TunnelConfigured: tunnel.Configured(cfgSnapshot.Tunnel), TunnelRunning: tunnelStatus.Running, TunnelReady: tunnelStatus.Ready, TunnelRestarting: tunnelStatus.Restarting, TunnelID: strings.TrimSpace(cfgSnapshot.Tunnel.ID), TunnelLastError: tunnelStatus.LastError, TunnelPollFailures: tunnelStatus.PollFailures, TunnelPollFailureSince: tunnelStatus.PollFailureSince, TunnelPollLastAttempt: tunnelStatus.PollLastAttempt, TunnelPollLastSuccess: tunnelStatus.PollLastSuccess, TunnelPollErrorCode: tunnelStatus.PollErrorCode, TunnelPollHTTPStatus: tunnelStatus.PollHTTPStatus, TunnelPollRequestID: tunnelStatus.PollRequestID, ToolProfile: "full", ToolCount: len(runtime.Tools.List()), Readiness: readiness}
+		return runtimeStatusResult{PID: os.Getpid(), RunID: metadata.RunID, Lifecycle: lifecycleSnapshot, Starting: runtimeLifecycleStarting(lifecycleSnapshot), Managed: metadata.Managed, ServiceID: metadata.ServiceID, ServiceScope: metadata.ServiceScope, StartedAt: startedAt, ConfigRoot: config.RootPath(), ConfigFingerprint: fingerprint, ConfigGeneration: generationSnapshot, ServerEnabled: cfgSnapshot.HTTP.MCP.Enabled, ServerPort: cfgSnapshot.HTTP.MCP.Port, CloudflareQuickURL: quickURL, CloudflareManagedID: managedID, CloudflareManagedURL: managedURL, CloudflareManagedHost: strings.TrimSuffix(strings.TrimPrefix(managedURL, "https://"), "/mcp"), CloudflareManagedRouteState: managedRouteState, Exposure: cfgSnapshot.HTTP.Exposure.Mode, TunnelEnabled: cfgSnapshot.Tunnel.Enabled, TunnelConfigured: tunnel.Configured(cfgSnapshot.Tunnel), TunnelRunning: tunnelStatus.Running, TunnelReady: tunnelStatus.Ready, TunnelRestarting: tunnelStatus.Restarting, TunnelID: strings.TrimSpace(cfgSnapshot.Tunnel.ID), TunnelLastError: tunnelStatus.LastError, TunnelPollFailures: tunnelStatus.PollFailures, TunnelPollFailureSince: tunnelStatus.PollFailureSince, TunnelPollLastAttempt: tunnelStatus.PollLastAttempt, TunnelPollLastSuccess: tunnelStatus.PollLastSuccess, TunnelPollErrorCode: tunnelStatus.PollErrorCode, TunnelPollHTTPStatus: tunnelStatus.PollHTTPStatus, TunnelPollRequestID: tunnelStatus.PollRequestID, ToolProfile: "full", ToolCount: len(runtime.Tools.List()), Readiness: readiness}
 	}
 	statusWait := func(ctx context.Context, previous string) runtimeStatusResult {
 		for {

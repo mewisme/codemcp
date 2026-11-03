@@ -49,6 +49,8 @@ type ConfigRuntimeSync struct {
 	State                ConfigRuntimeSyncState
 	PersistedFingerprint string
 	RuntimeFingerprint   string
+	PersistedGeneration  int64
+	AppliedGeneration    int64
 	Error                string
 }
 
@@ -675,7 +677,7 @@ func LoadConfigOverview(ctx context.Context) (ConfigOverview, error) {
 	if err != nil {
 		return ConfigOverview{}, err
 	}
-	cfg, err := config.Load()
+	cfg, persistedGeneration, err := config.LoadWithRevision()
 	if err != nil {
 		return ConfigOverview{}, err
 	}
@@ -684,16 +686,18 @@ func LoadConfigOverview(ctx context.Context) (ConfigOverview, error) {
 		return ConfigOverview{}, err
 	}
 	status, running, statusErr := RuntimeStatus(ctx)
-	sync := ConfigRuntimeSync{State: ConfigRuntimeStopped, PersistedFingerprint: persistedFingerprint}
+	sync := ConfigRuntimeSync{State: ConfigRuntimeStopped, PersistedFingerprint: persistedFingerprint, PersistedGeneration: persistedGeneration}
 	if statusErr != nil {
 		sync.State, sync.Error = ConfigRuntimeUnavailable, statusErr.Error()
 	} else if running {
 		sync.RuntimeFingerprint = strings.TrimSpace(status.ConfigFingerprint)
+		sync.AppliedGeneration = status.ConfigGeneration
 		switch {
 		case sync.RuntimeFingerprint == "":
 			sync.State = ConfigRuntimeUnavailable
 			sync.Error = "running runtime does not expose configuration state"
-		case sync.RuntimeFingerprint == sync.PersistedFingerprint:
+		case sync.RuntimeFingerprint == sync.PersistedFingerprint &&
+			(sync.AppliedGeneration == 0 || sync.AppliedGeneration == sync.PersistedGeneration):
 			sync.State = ConfigRuntimeCurrent
 		default:
 			sync.State = ConfigRuntimePending
