@@ -3,6 +3,7 @@ package shell
 import (
 	"context"
 	"os/exec"
+	"path/filepath"
 	"strings"
 	"testing"
 	"time"
@@ -98,5 +99,52 @@ func TestExplicitHostModeRunsManagedForegroundAndBackground(t *testing.T) {
 	output, err := processes.Output(workspaceID, started.ID, 1024)
 	if err != nil || !strings.Contains(output.Stdout, "host-mode-background") {
 		t.Fatalf("background host output missing: result=%#v err=%v", output, err)
+	}
+}
+
+func TestExplicitHostModeSharesPrivateConfigRootAcrossForegroundAndBackground(t *testing.T) {
+	t.Setenv(configformat.EnvConfigDir, t.TempDir())
+	manager, workspaceID, _ := newShellTestManager(t)
+	identity := AgentIdentity{ID: "agent_45e3210012345678", Generation: 1}
+	t.Cleanup(func() { _ = CleanupAgentShellEnvironment(identity) })
+	if err := manager.SetAgentExecutionMode(AgentSandboxModeHost); err != nil {
+		t.Fatal(err)
+	}
+	ctx := WithAgentIdentity(context.Background(), identity)
+	provider, err := manager.resolveSessionProvider(ctx, workspaceID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	command := `printf '%s' "$CM_CONFIG_DIR"`
+	if provider.Kind == ProviderPowerShell7 || provider.Kind == ProviderWindowsPowerShell {
+		command = "Write-Output $env:CM_CONFIG_DIR"
+	}
+	root, err := ensureAgentEnvironmentRoot(identity)
+	if err != nil {
+		t.Fatal(err)
+	}
+	expected := filepath.Join(root, "home", ".cm")
+	foreground, err := manager.Exec(ctx, workspaceID, command)
+	if err != nil || foreground.ExitCode != 0 || filepath.Clean(strings.TrimSpace(foreground.Stdout)) != expected {
+		t.Fatalf("native foreground used a different config root: result=%#v err=%v", foreground, err)
+	}
+	processes := NewProcessManager(manager.workspaces, manager)
+	defer func() { _ = processes.Shutdown(context.Background()) }()
+	started, err := processes.Start(ctx, workspaceID, command)
+	if err != nil {
+		t.Fatalf("native background start failed: %v", err)
+	}
+	process, err := processes.get(workspaceID, started.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	select {
+	case <-process.done:
+	case <-time.After(5 * time.Second):
+		t.Fatal("native background process did not finish")
+	}
+	output, err := processes.Output(workspaceID, started.ID, 1024)
+	if err != nil || filepath.Clean(strings.TrimSpace(output.Stdout)) != expected {
+		t.Fatalf("native background used a different config root: output=%#v err=%v", output, err)
 	}
 }

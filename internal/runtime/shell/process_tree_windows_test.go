@@ -16,7 +16,7 @@ import (
 	"golang.org/x/sys/windows"
 )
 
-func TestWindowsWorkerJobChild(t *testing.T) {
+func TestWindowsJobChild(t *testing.T) {
 	if os.Getenv("CM_NATIVE_JOB_GRANDCHILD") == "1" {
 		if err := os.WriteFile(os.Getenv("CM_NATIVE_JOB_READY"), []byte(strconv.Itoa(os.Getpid())), 0600); err != nil {
 			t.Fatal(err)
@@ -26,7 +26,7 @@ func TestWindowsWorkerJobChild(t *testing.T) {
 	}
 	if os.Getenv("CM_NATIVE_JOB_CHILD") == "1" {
 		if os.Getenv("CM_NATIVE_JOB_READY") != "" {
-			child := exec.Command(os.Args[0], "-test.run=^TestWindowsWorkerJobChild$")
+			child := exec.Command(os.Args[0], "-test.run=^TestWindowsJobChild$")
 			child.Env = append(os.Environ(), "CM_NATIVE_JOB_GRANDCHILD=1")
 			if err := child.Start(); err != nil {
 				t.Fatal(err)
@@ -37,9 +37,9 @@ func TestWindowsWorkerJobChild(t *testing.T) {
 	}
 }
 
-func TestWindowsWorkerJobCloseReapsActiveChild(t *testing.T) {
+func TestWindowsJobObjectCloseReapsActiveChild(t *testing.T) {
 	ready := filepath.Join(t.TempDir(), "grandchild-pid")
-	command := exec.Command(os.Args[0], "-test.run=^TestWindowsWorkerJobChild$")
+	command := exec.Command(os.Args[0], "-test.run=^TestWindowsJobChild$")
 	command.Env = append(os.Environ(), "CM_NATIVE_JOB_CHILD=1", "CM_NATIVE_JOB_READY="+ready)
 	command.SysProcAttr = &syscall.SysProcAttr{CreationFlags: windows.CREATE_SUSPENDED}
 	if err := command.Start(); err != nil {
@@ -74,7 +74,7 @@ func TestWindowsWorkerJobCloseReapsActiveChild(t *testing.T) {
 	if err := windows.AssignProcessToJobObject(job, handle); err != nil {
 		t.Fatal(err)
 	}
-	if err := resumeNativeWorkerProcess(uint32(command.Process.Pid)); err != nil {
+	if err := resumeSuspendedWindowsTestProcess(uint32(command.Process.Pid)); err != nil {
 		t.Fatal(err)
 	}
 	var grandchildPID uint64
@@ -94,7 +94,7 @@ func TestWindowsWorkerJobCloseReapsActiveChild(t *testing.T) {
 		time.Sleep(10 * time.Millisecond)
 	}
 	if grandchildPID == 0 {
-		t.Fatal("native Windows worker never launched its job descendant")
+		t.Fatal("suspended Windows process never launched its job descendant")
 	}
 	grandchild, err := windows.OpenProcess(windows.SYNCHRONIZE, false, uint32(grandchildPID))
 	if err != nil {
@@ -104,9 +104,8 @@ func TestWindowsWorkerJobCloseReapsActiveChild(t *testing.T) {
 	if state, err := windows.WaitForSingleObject(grandchild, 0); err != nil || state != uint32(windows.WAIT_TIMEOUT) {
 		t.Fatalf("job descendant exited before job close: state=%d error=%v", state, err)
 	}
-	process := &nativeWorkerProcess{cmd: command, job: job, assigned: true}
-	if err := process.Close(); err != nil {
-		t.Fatalf("active worker job failed to close: %v", err)
+	if err := windows.CloseHandle(job); err != nil {
+		t.Fatalf("active Windows job failed to close: %v", err)
 	}
 	job = 0
 	if state, err := windows.WaitForSingleObject(grandchild, 5000); err != nil || state != uint32(windows.WAIT_OBJECT_0) {
@@ -154,7 +153,7 @@ func TestWindowsProcessTreeTerminationOrderRejectsCyclesAndDuplicateChildren(t *
 	}
 }
 
-func TestWindowsWorkerJobCloseIsIdempotentAndReleasesHandle(t *testing.T) {
+func TestWindowsJobObjectCloseReleasesHandle(t *testing.T) {
 	job, err := windows.CreateJobObject(nil, nil)
 	if err != nil {
 		t.Fatal(err)
@@ -166,14 +165,54 @@ func TestWindowsWorkerJobCloseIsIdempotentAndReleasesHandle(t *testing.T) {
 		_ = windows.CloseHandle(job)
 		t.Fatal(err)
 	}
-	process := &nativeWorkerProcess{job: job, assigned: true}
-	if err := process.Close(); err != nil {
-		t.Fatalf("failed to release an empty owned job: %v", err)
-	}
-	if err := process.Close(); err != nil {
-		t.Fatalf("job close is not idempotent: %v", err)
+	if err := windows.CloseHandle(job); err != nil {
+		t.Fatalf("failed to release an empty job handle: %v", err)
 	}
 	if err := windows.TerminateJobObject(job, 1); !errors.Is(err, windows.ERROR_INVALID_HANDLE) {
 		t.Fatalf("owned job handle remained live after close: %v", err)
 	}
+}
+
+func resumeSuspendedWindowsTestProcess(pid uint32) (result error) {
+	snapshot, err := windows.CreateToolhelp32Snapshot(windows.TH32CS_SNAPTHREAD, 0)
+	if err != nil {
+		return err
+	}
+	defer func() { result = errors.Join(result, windows.CloseHandle(snapshot)) }()
+	entry := windows.ThreadEntry32{Size: uint32(unsafe.Sizeof(windows.ThreadEntry32{}))}
+	if err := windows.Thread32First(snapshot, &entry); err != nil {
+		return err
+	}
+	var threadID uint32
+	for {
+		if entry.OwnerProcessID == pid {
+			if threadID != 0 {
+				return errors.New("suspended test process has multiple threads before job admission")
+			}
+			threadID = entry.ThreadID
+		}
+		entry.Size = uint32(unsafe.Sizeof(windows.ThreadEntry32{}))
+		if err := windows.Thread32Next(snapshot, &entry); err != nil {
+			if errors.Is(err, windows.ERROR_NO_MORE_FILES) {
+				break
+			}
+			return err
+		}
+	}
+	if threadID == 0 {
+		return errors.New("suspended test process thread is unavailable")
+	}
+	thread, err := windows.OpenThread(windows.THREAD_SUSPEND_RESUME, false, threadID)
+	if err != nil {
+		return err
+	}
+	defer func() { result = errors.Join(result, windows.CloseHandle(thread)) }()
+	previous, err := windows.ResumeThread(thread)
+	if err != nil {
+		return err
+	}
+	if previous != 1 {
+		return errors.New("test process was not in the expected suspended state")
+	}
+	return nil
 }

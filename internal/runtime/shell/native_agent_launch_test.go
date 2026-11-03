@@ -37,6 +37,37 @@ func TestNativeLauncherInstallRequiresVerifiedPreflight(t *testing.T) {
 	}
 }
 
+func TestNativeLauncherReplacementOnlyBlocksActiveWork(t *testing.T) {
+	manager, _, _ := newShellTestManager(t)
+	launcher := &rejectingNativeAgentLauncher{}
+	if err := manager.SetNativeAgentLauncher(launcher); err != nil {
+		t.Fatal(err)
+	}
+	manager.mu.Lock()
+	manager.foreground = map[string]*agentForegroundWork{"finished": {active: 0}}
+	manager.background = map[string]*agentBackgroundWork{"finished": {active: 0}}
+	manager.mu.Unlock()
+	if err := manager.SetNativeAgentLauncher(nil); err != nil {
+		t.Fatalf("completed activity prevented native launcher replacement: %v", err)
+	}
+	if err := manager.SetNativeAgentLauncher(launcher); err != nil {
+		t.Fatal(err)
+	}
+	manager.mu.Lock()
+	manager.foreground["running"] = &agentForegroundWork{active: 1}
+	manager.mu.Unlock()
+	if err := manager.SetNativeAgentLauncher(nil); !errors.Is(err, ErrNativeAgentLauncherUnavailable) {
+		t.Fatalf("foreground activity did not block native launcher replacement: %v", err)
+	}
+	manager.mu.Lock()
+	delete(manager.foreground, "running")
+	manager.background["running"] = &agentBackgroundWork{active: 1}
+	manager.mu.Unlock()
+	if err := manager.SetNativeAgentLauncher(nil); !errors.Is(err, ErrNativeAgentLauncherUnavailable) {
+		t.Fatalf("background activity did not block native launcher replacement: %v", err)
+	}
+}
+
 func (*rejectingNativeAgentLauncher) CheckNativeAdmission(ctx context.Context) error {
 	return ctx.Err()
 }
