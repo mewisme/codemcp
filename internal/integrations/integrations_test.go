@@ -12,7 +12,7 @@ import (
 
 func TestKarpathyGuidelinesAreEmbeddedInFull(t *testing.T) {
 	for _, section := range []string{
-		"# CLAUDE.md",
+		"# Karpathy behavioral guidelines",
 		"## 1. Think Before Coding",
 		"## 2. Simplicity First",
 		"## 3. Surgical Changes",
