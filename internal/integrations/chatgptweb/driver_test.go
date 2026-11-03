@@ -3,6 +3,7 @@ package chatgptweb
 import (
 	"context"
 	"errors"
+	"reflect"
 	"strconv"
 	"strings"
 	"sync"
@@ -16,6 +17,35 @@ import (
 // Connector names in tests are injected like AgentBackendSettings. They must
 // use a mock connector name instead of relying on the local user's config.
 const testConnectorName = "Fixture Connector"
+
+func TestConnectorRetryPriorityOrder(t *testing.T) {
+	want := []string{"Primary", "Secondary", "Primary", "Secondary"}
+	if actual := orderedConnectorAttempts([]string{"Primary", "Secondary"}, 2); !reflect.DeepEqual(actual, want) {
+		t.Fatalf("connector retry order = %v, want %v", actual, want)
+	}
+}
+
+func TestConnectorCandidatesFallBackBeforeSending(t *testing.T) {
+	tab := readyComposerTurnTab()
+	tab.attachConnectorCount = 1
+	tab.connectorProbeFailures = 8
+	driver := testDriver(t, tab)
+	driver.controlTimeout = 4 * time.Second
+	driver.turnTimeout = 9 * time.Second
+	result, err := driver.Start(context.Background(), TurnRequest{
+		Prompt: "task", WorkspaceID: "ws_test", ConnectorNames: []string{"Primary", "Secondary"}, RequireConnector: true,
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if result.Connector != "Secondary" || result.ConnectorRoute != ConnectorRouteMenu || tab.sendCalls != 1 || tab.attachCalls != 1 {
+		t.Fatalf("fallback result=%#v sends=%d attachments=%d", result, tab.sendCalls, tab.attachCalls)
+	}
+	if len(tab.connectorMenuSelections) < 2 || !strings.Contains(tab.connectorMenuSelections[0], jsString("Primary")) ||
+		!strings.Contains(tab.connectorMenuSelections[len(tab.connectorMenuSelections)-1], jsString("Secondary")) {
+		t.Fatalf("priority not preserved: %v", tab.connectorMenuSelections)
+	}
+}
 
 type driverFakeTab struct {
 	mu sync.Mutex

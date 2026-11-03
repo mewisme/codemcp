@@ -1597,7 +1597,7 @@ func applicationChatGPTWebConfig() config.Config {
 	cfg := config.Default()
 	cfg.Integrations.Browser.Enabled = true
 	cfg.Integrations.ChatGPTWeb.Enabled = true
-	cfg.Integrations.ChatGPTWeb.ConnectorName = "CodeMCP"
+	cfg.Integrations.ChatGPTWeb.ConnectorName = []string{"CodeMCP"}
 	cfg.Agent.MaxParallel = 5
 	cfg.Tunnel.Enabled = true
 	cfg.Tunnel.ID = "tunnel_test"

@@ -85,9 +85,13 @@ func Validate(cfg Config) error {
 			return fmt.Errorf("integrations.browser.path must be an absolute native or Windows path: %q", path)
 		}
 	}
-	if cfg.Integrations.ChatGPTWeb.ConnectorName != strings.TrimSpace(cfg.Integrations.ChatGPTWeb.ConnectorName) ||
-		strings.TrimSpace(cfg.Integrations.ChatGPTWeb.ConnectorName) == "" {
-		return errors.New("integrations.chatgpt_web.connector_name must be non-empty without leading or trailing whitespace")
+	if len(cfg.Integrations.ChatGPTWeb.ConnectorName) == 0 {
+		return errors.New("integrations.chatgpt_web.connector_name must contain at least one connector")
+	}
+	for _, name := range cfg.Integrations.ChatGPTWeb.ConnectorName {
+		if strings.TrimSpace(name) == "" || name != strings.TrimSpace(name) {
+			return errors.New("integrations.chatgpt_web.connector_name entries must be non-empty without leading or trailing whitespace")
+		}
 	}
 	if strings.TrimSpace(cfg.Integrations.TypeSafe.Model) == "" {
 		return errors.New("integrations.typesafe.model must not be empty")

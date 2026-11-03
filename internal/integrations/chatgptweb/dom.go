@@ -430,11 +430,54 @@ func activateConnectorWithDiagnostics(ctx context.Context, tab browser.BrowserTa
 }
 
 func activateConnectorByMenu(ctx context.Context, tab browser.BrowserTab, connector string, keyboard browser.KeyboardInputTab) error {
+	return activateConnectorByMenuAttempts(ctx, tab, connector, keyboard, 2)
+}
+
+func activateConnectorByMenuCandidates(ctx context.Context, tab browser.BrowserTab, connectors []string, keyboard browser.KeyboardInputTab) (string, error) {
+	var lastErr error
+	attempts := orderedConnectorAttempts(connectors, 2)
+	for index, connector := range attempts {
+		if err := ctx.Err(); err != nil {
+			return "", err
+		}
+		remaining := time.Until(deadlineOr(ctx, time.Now().Add(5*time.Second)))
+		remainingSlots := len(attempts) - index
+		budget := remaining / time.Duration(remainingSlots)
+		if budget <= 0 {
+			return "", context.DeadlineExceeded
+		}
+		attemptCtx, cancel := context.WithTimeout(ctx, budget)
+		err := activateConnectorByMenuAttempts(attemptCtx, tab, connector, keyboard, 1)
+		cancel()
+		if err == nil {
+			return connector, nil
+		}
+		lastErr = err
+	}
+	return "", lastErr
+}
+
+func orderedConnectorAttempts(connectors []string, retries int) []string {
+	attempts := make([]string, 0, len(connectors)*retries)
+	for retry := 0; retry < retries; retry++ {
+		attempts = append(attempts, connectors...)
+	}
+	return attempts
+}
+
+func deadlineOr(ctx context.Context, fallback time.Time) time.Time {
+	if deadline, ok := ctx.Deadline(); ok {
+		return deadline
+	}
+	return fallback
+}
+
+func activateConnectorByMenuAttempts(ctx context.Context, tab browser.BrowserTab, connector string, keyboard browser.KeyboardInputTab, maxAttempts int) error {
 	var last connectorProbeResult
 	var lastMenu connectorMenuSelectResult
 	// Rerenders can briefly hide the menu after @. Retry once, clearing only
 	// the local empty composer; neither attempt inserts the task or presses Send.
-	for attempt := 0; attempt < 2; attempt++ {
+	for attempt := 0; attempt < maxAttempts; attempt++ {
 		// If a prior selection never committed, its floating portal may still
 		// intercept the editor. Dismiss it *before* focusing/resetting the
 		// editor, including on the second attempt.
@@ -462,7 +505,7 @@ func activateConnectorByMenu(ctx context.Context, tab browser.BrowserTab, connec
 			pollUntil = time.Now().Add(4 * time.Second)
 			hasDeadline = true
 		}
-		if hasDeadline && attempt == 0 {
+		if hasDeadline && attempt == 0 && maxAttempts > 1 {
 			pollUntil = time.Now().Add(time.Until(pollUntil) * 3 / 4)
 		}
 		for {
@@ -515,7 +558,7 @@ func activateConnectorByMenu(ctx context.Context, tab browser.BrowserTab, connec
 			}
 		}
 	}
-	return fmt.Errorf("ChatGPT connector menu did not resolve the configured plugin after two bounded attempts (menu_ready=%t available_plugins=%d clicked=%t token_count=%d)", lastMenu.Ready, lastMenu.AvailableItems, lastMenu.Clicked, last.TokenCount)
+	return fmt.Errorf("ChatGPT connector menu did not resolve the configured plugin after %d bounded attempts (menu_ready=%t available_plugins=%d clicked=%t token_count=%d)", maxAttempts, lastMenu.Ready, lastMenu.AvailableItems, lastMenu.Clicked, last.TokenCount)
 }
 
 func activateConnectorByTyping(ctx context.Context, tab browser.BrowserTab, connector string, keyboard browser.KeyboardInputTab) error {

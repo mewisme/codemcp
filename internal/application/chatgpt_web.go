@@ -39,7 +39,7 @@ type ChatGPTWebStatus struct {
 	DesktopPrimary         bool                    `json:"desktop_primary_attached"`
 	DesktopLoginInProgress bool                    `json:"desktop_login_in_progress"`
 	Authenticated          bool                    `json:"authenticated"`
-	ConnectorName          string                  `json:"connector_name"`
+	ConnectorName          []string                `json:"connector_name"`
 	ConnectorAvailable     bool                    `json:"connector_available"`
 	MaxAgents              int                     `json:"max_agents"`
 	RuntimePending         bool                    `json:"runtime_pending"`
@@ -107,10 +107,10 @@ func (service *ChatGPTWebService) AgentBackendSettings(ctx context.Context) (cha
 		reason = "ChatGPT Web is " + string(status.State)
 	}
 	return chatgptweb.AgentBackendSettings{
-		Available:     available,
-		Reason:        reason,
-		MaxAgents:     status.MaxAgents,
-		ConnectorName: status.ConnectorName,
+		Available:      available,
+		Reason:         reason,
+		MaxAgents:      status.MaxAgents,
+		ConnectorNames: append([]string(nil), status.ConnectorName...),
 	}, nil
 }
 
@@ -931,7 +931,7 @@ func (service *ChatGPTWebService) baseStatus(cfg config.Config, capability brows
 	return ChatGPTWebStatus{
 		Enabled:      cfg.Integrations.ChatGPTWeb.Enabled,
 		BrowserState: browserState, BrowserFamily: capability.Family, BrowserTransport: capability.Transport,
-		ConnectorName:      strings.TrimSpace(cfg.Integrations.ChatGPTWeb.ConnectorName),
+		ConnectorName:      append([]string(nil), cfg.Integrations.ChatGPTWeb.ConnectorName...),
 		ConnectorAvailable: connectorAvailable, MaxAgents: cfg.Agent.MaxParallel,
 	}
 }

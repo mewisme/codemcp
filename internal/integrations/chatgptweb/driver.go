@@ -347,7 +347,12 @@ func (driver *Driver) FollowUp(ctx context.Context, prompt string) (TurnResult, 
 	}
 	routedPrompt := prompt
 	if request.RequireConnector {
-		routedPrompt = connectorRoutePrefix(request.ConnectorName) + prompt
+		for _, name := range connectorCandidates(request) {
+			candidate := connectorRoutePrefix(name) + prompt
+			if len(candidate) > len(routedPrompt) {
+				routedPrompt = candidate
+			}
+		}
 	}
 	if len([]byte(routedPrompt)) > driver.maxPromptBytes {
 		return TurnResult{}, fmt.Errorf("ChatGPT Web follow-up exceeds %d bytes", driver.maxPromptBytes)
@@ -430,11 +435,11 @@ func (driver *Driver) runTurn(ctx context.Context, request TurnRequest, prompt s
 	route := ConnectorRouteNone
 	var routeDiagnostics ConnectorRouteDiagnostics
 	if request.RequireConnector {
-		connector = strings.TrimSpace(request.ConnectorName)
-		preparedRoute, diagnostics, prepareErr := driver.prepareConnectorPrompt(turnCtx, connector, prompt)
+		selected, preparedRoute, diagnostics, prepareErr := driver.prepareConnectorCandidates(turnCtx, connectorCandidates(request), prompt)
 		if prepareErr != nil {
 			return TurnResult{}, prepareErr
 		}
+		connector = selected
 		route, routeDiagnostics = preparedRoute, diagnostics
 	} else if err := driver.attachAndVerifyPrompt(turnCtx, prompt, "", ConnectorRouteNone); err != nil {
 		return TurnResult{}, err
@@ -482,53 +487,77 @@ func (driver *Driver) runTurn(ctx context.Context, request TurnRequest, prompt s
 // the next connector route. A fallback is attempted only when the preceding
 // *activation* failed before prompt insertion.
 func (driver *Driver) prepareConnectorPrompt(ctx context.Context, connector, prompt string) (ConnectorRoute, ConnectorRouteDiagnostics, error) {
+	_, route, diagnostics, err := driver.prepareConnectorCandidates(ctx, []string{connector}, prompt)
+	return route, diagnostics, err
+}
+
+func (driver *Driver) prepareConnectorCandidates(ctx context.Context, connectors []string, prompt string) (string, ConnectorRoute, ConnectorRouteDiagnostics, error) {
 	var diagnostics ConnectorRouteDiagnostics
-	if connector == "" {
-		return ConnectorRouteNone, diagnostics, driverError(ErrorConnectorMismatch, "connector", "configured connector name is required", nil)
+	if len(connectors) == 0 || connectors[0] == "" {
+		return "", ConnectorRouteNone, diagnostics, driverError(ErrorConnectorMismatch, "connector", "configured connector name is required", nil)
 	}
 	if keyboard, ok := driver.tab.(browser.KeyboardInputTab); ok {
-		menuBudget := driver.controlTimeout * 2 / 5
+		menuBudget := driver.controlTimeout * 2 / 5 * time.Duration(len(connectors))
 		if menuBudget <= 0 {
 			menuBudget = driver.controlTimeout
 		}
 		menuCtx, stopMenu := context.WithTimeout(ctx, menuBudget)
-		menuErr := activateConnectorByMenu(menuCtx, driver.tab, connector, keyboard)
+		connector := connectors[0]
+		var menuErr error
+		if len(connectors) == 1 {
+			menuErr = activateConnectorByMenu(menuCtx, driver.tab, connector, keyboard)
+		} else {
+			connector, menuErr = activateConnectorByMenuCandidates(menuCtx, driver.tab, connectors, keyboard)
+		}
 		stopMenu()
 		if menuErr == nil {
 			if err := driver.attachAndVerifyPrompt(ctx, prompt, connector, ConnectorRouteMenu); err != nil {
-				return ConnectorRouteNone, diagnostics, err
+				return "", ConnectorRouteNone, diagnostics, err
 			}
-			return ConnectorRouteMenu, diagnostics, nil
+			return connector, ConnectorRouteMenu, diagnostics, nil
 		}
 		diagnostics.Menu = connectorFailureCategory(menuErr)
 		if err := ctx.Err(); err != nil {
-			return ConnectorRouteNone, diagnostics, err
+			return "", ConnectorRouteNone, diagnostics, err
 		}
 
-		typedBudget := driver.controlTimeout * 2 / 3
+		typedBudget := driver.controlTimeout * 2 / 3 * time.Duration(len(connectors))
 		if typedBudget <= 0 {
 			typedBudget = driver.controlTimeout
 		}
 		typedCtx, stopTyped := context.WithTimeout(ctx, typedBudget)
-		typedErr := activateConnectorByTyping(typedCtx, driver.tab, connector, keyboard)
-		stopTyped()
-		if typedErr == nil {
-			if err := driver.attachAndVerifyPrompt(ctx, prompt, connector, ConnectorRouteTyped); err != nil {
-				return ConnectorRouteNone, diagnostics, err
+		var typedErr error
+		for index, connector := range connectors {
+			if err := typedCtx.Err(); err != nil {
+				typedErr = err
+				break
 			}
-			return ConnectorRouteTyped, diagnostics, nil
+			remaining := time.Until(deadlineOr(typedCtx, time.Now().Add(typedBudget)))
+			attemptCtx, cancel := context.WithTimeout(typedCtx, remaining/time.Duration(len(connectors)-index))
+			typedErr = activateConnectorByTyping(attemptCtx, driver.tab, connector, keyboard)
+			cancel()
+			if typedErr == nil {
+				if err := driver.attachAndVerifyPrompt(ctx, prompt, connector, ConnectorRouteTyped); err != nil {
+					stopTyped()
+					return "", ConnectorRouteNone, diagnostics, err
+				}
+				stopTyped()
+				return connector, ConnectorRouteTyped, diagnostics, nil
+			}
 		}
+		stopTyped()
 		diagnostics.Typed = connectorFailureCategory(typedErr)
 		if err := ctx.Err(); err != nil {
-			return ConnectorRouteNone, diagnostics, err
+			return "", ConnectorRouteNone, diagnostics, err
 		}
 	} else {
 		diagnostics.Menu, diagnostics.Typed = "native_keyboard_unavailable", "native_keyboard_unavailable"
 	}
+	connector := connectors[0]
 	if err := driver.attachAndVerifyPrompt(ctx, prompt, connector, ConnectorRoutePlainText); err != nil {
-		return ConnectorRouteNone, diagnostics, err
+		return "", ConnectorRouteNone, diagnostics, err
 	}
-	return ConnectorRoutePlainText, diagnostics, nil
+	return connector, ConnectorRoutePlainText, diagnostics, nil
 }
 
 // attachAndVerifyPrompt is the pre-Send boundary for one prepared route.
@@ -833,10 +862,19 @@ func (driver *Driver) normalizeInitialRequest(request TurnRequest) (TurnRequest,
 	request.Bootstrap = normalizePrompt(request.Bootstrap)
 	request.Model = strings.TrimSpace(request.Model)
 	request.ConnectorName = strings.TrimSpace(request.ConnectorName)
+	for index := range request.ConnectorNames {
+		request.ConnectorNames[index] = strings.TrimSpace(request.ConnectorNames[index])
+	}
 	request.WorkspaceID = strings.TrimSpace(request.WorkspaceID)
 	if request.RequireConnector {
-		if request.ConnectorName == "" {
+		connectors := connectorCandidates(request)
+		if len(connectors) == 0 {
 			return TurnRequest{}, "", driverError(ErrorConnectorMismatch, "connector", "configured connector name is required for managed connector context", nil)
+		}
+		for _, connector := range connectors {
+			if connector == "" {
+				return TurnRequest{}, "", driverError(ErrorConnectorMismatch, "connector", "configured connector name is empty", nil)
+			}
 		}
 		if request.WorkspaceID == "" {
 			return TurnRequest{}, "", driverError(ErrorConnectorMismatch, "connector", "workspace ID is required for managed connector context", nil)
@@ -851,12 +889,27 @@ func (driver *Driver) normalizeInitialRequest(request TurnRequest) (TurnRequest,
 	}
 	routedPrompt := prompt
 	if request.RequireConnector {
-		routedPrompt = connectorRoutePrefix(request.ConnectorName) + prompt
+		for _, name := range connectorCandidates(request) {
+			candidate := connectorRoutePrefix(name) + prompt
+			if len(candidate) > len(routedPrompt) {
+				routedPrompt = candidate
+			}
+		}
 	}
 	if len([]byte(routedPrompt)) > driver.maxPromptBytes {
 		return TurnRequest{}, "", fmt.Errorf("ChatGPT Web composed prompt exceeds %d bytes", driver.maxPromptBytes)
 	}
 	return request, prompt, nil
+}
+
+func connectorCandidates(request TurnRequest) []string {
+	if len(request.ConnectorNames) > 0 {
+		return request.ConnectorNames
+	}
+	if request.ConnectorName != "" {
+		return []string{request.ConnectorName}
+	}
+	return nil
 }
 
 func normalizePromptForIntegrity(value string) string {

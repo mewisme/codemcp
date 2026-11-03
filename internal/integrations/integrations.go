@@ -93,8 +93,34 @@ func (value *Browser) UnmarshalJSON(data []byte) error {
 }
 
 type ChatGPTWeb struct {
-	Enabled       bool   `json:"enabled"`
-	ConnectorName string `json:"connector_name"`
+	Enabled       bool     `json:"enabled"`
+	ConnectorName []string `json:"connector_name"`
+}
+
+func (value *ChatGPTWeb) UnmarshalJSON(data []byte) error {
+	var decoded struct {
+		Enabled       *bool           `json:"enabled"`
+		ConnectorName json.RawMessage `json:"connector_name"`
+	}
+	if err := json.Unmarshal(data, &decoded); err != nil {
+		return err
+	}
+	if decoded.Enabled != nil {
+		value.Enabled = *decoded.Enabled
+	}
+	if len(decoded.ConnectorName) == 0 {
+		return nil
+	}
+	var names []string
+	if err := json.Unmarshal(decoded.ConnectorName, &names); err != nil {
+		var name string
+		if legacyErr := json.Unmarshal(decoded.ConnectorName, &name); legacyErr != nil {
+			return fmt.Errorf("decode chatgpt_web.connector_name: %w", err)
+		}
+		names = []string{name}
+	}
+	value.ConnectorName = names
+	return nil
 }
 
 type Config struct {
@@ -117,7 +143,7 @@ func Default() Config {
 		CodeGraph:  CodeGraph{Enabled: true},
 		TypeSafe:   TypeSafe{Enabled: true, Model: "jev-latest", TimeoutMS: 3000},
 		Browser:    Browser{Enabled: true, Minimized: false},
-		ChatGPTWeb: ChatGPTWeb{Enabled: true, ConnectorName: "CodeMCP"},
+		ChatGPTWeb: ChatGPTWeb{Enabled: true, ConnectorName: []string{"CodeMCP"}},
 	}
 }
 

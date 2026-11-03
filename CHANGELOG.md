@@ -77,6 +77,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Changed
 
+- ChatGPT Web `integrations.chatgpt_web.connector_name` now accepts an ordered list of connector names. Agent routing tries connectors by index priority across bounded retry rounds (for example, A, B, A, B), falls back before sending a prompt, and preserves support for existing single-name configurations. CLI status and WebView trace use the ordered setting.
+
 - Loopback HTTP MCP and Cloudflare MCP are now independently enabled and authenticated transports: `http.mcp.auth` and `integrations.cloudflare.auth` use separate stored bearer credentials. `cm auth cloudflare create [--recover]`, `enable`, `disable`, and `status` manage the public ingress without mutating loopback credentials; historical shared Cloudflare bearer settings are safely migrated or require explicit recovery.
 
 - Runtime status reports the current Cloudflare Quick MCP `/mcp` URL and Dashboard-managed connector identity separately from the loopback endpoint. CLI `status`, `network endpoints`, and the Desktop Integrations view consume live runtime connection status rather than guessing ephemeral URLs; disconnects clear stale endpoint references.

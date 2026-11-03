@@ -23,6 +23,7 @@ internal static class SelfTest
             Check(DomScripts.Snapshot("[role=\"slider\"]", 3, true).Contains("aria-valuenow"));
             Check(DomScripts.Focus("[data-reasoning-slider=true]").Contains(".focus()"));
             Check(RuntimeConnectorConfig.ParseName("{\"integrations\":{\"chatgpt_web\":{\"connector_name\":\"Configured MCP\"}}}") == "Configured MCP");
+            Check(RuntimeConnectorConfig.ParseName("{\"integrations\":{\"chatgpt_web\":{\"connector_name\":[\"Preferred\",\"Fallback\"]}}}") == "Preferred");
             MustFail(() => RuntimeConnectorConfig.ParseName("{\"integrations\":{\"chatgpt_web\":{}}}"));
             var submitOptions = TraceOptions.Parse(["--allow-input", "--allow-submit", "--wsl-distro", "Ubuntu-24.04"]);
             Check(submitOptions.AllowInput && submitOptions.AllowSubmit && submitOptions.WslDistro == "Ubuntu-24.04");

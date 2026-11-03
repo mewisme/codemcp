@@ -5,12 +5,13 @@ import (
 	"errors"
 	"os"
 	"path/filepath"
+	"slices"
 	"testing"
 )
 
 func TestDefaultActivatesFirstPartyIntegrations(t *testing.T) {
 	value := Default()
-	if !value.Ponytail.Active || value.Ponytail.Mode != "full" || !value.Caveman.Active || value.Caveman.Mode != "full" || !value.Fanout.Active || value.Fanout.Mode != "auto" || !value.RTK.Enabled || value.RTK.Path != "" || !value.CodeGraph.Enabled || value.CodeGraph.Path != "" || !value.TypeSafe.Enabled || value.TypeSafe.Model != "jev-latest" || value.TypeSafe.TimeoutMS != 3000 || !value.Browser.Enabled || value.Browser.Path != "" || !value.ChatGPTWeb.Enabled || value.ChatGPTWeb.ConnectorName != "CodeMCP" {
+	if !value.Ponytail.Active || value.Ponytail.Mode != "full" || !value.Caveman.Active || value.Caveman.Mode != "full" || !value.Fanout.Active || value.Fanout.Mode != "auto" || !value.RTK.Enabled || value.RTK.Path != "" || !value.CodeGraph.Enabled || value.CodeGraph.Path != "" || !value.TypeSafe.Enabled || value.TypeSafe.Model != "jev-latest" || value.TypeSafe.TimeoutMS != 3000 || !value.Browser.Enabled || value.Browser.Path != "" || !value.ChatGPTWeb.Enabled || !slices.Equal(value.ChatGPTWeb.ConnectorName, []string{"CodeMCP"}) {
 		t.Fatalf("default integrations = %#v", value)
 	}
 }

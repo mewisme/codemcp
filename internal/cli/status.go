@@ -317,7 +317,7 @@ func renderStatusOptionalIntegrations(presenter *presentation.Presenter, snapsho
 		fields := []presentation.Field{
 			{Label: "browser family", Value: snapshot.Browser.Family},
 			{Label: "browser transport", Value: snapshot.Browser.Transport},
-			{Label: "connector", Value: snapshot.ChatGPTWeb.ConnectorName},
+			{Label: "connector", Value: strings.Join(snapshot.ChatGPTWeb.ConnectorName, ", ")},
 			{Label: "agent capacity", Value: snapshot.ChatGPTWeb.MaxAgents},
 		}
 		presenter.NestedFields(fields...)

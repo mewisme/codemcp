@@ -68,6 +68,7 @@ type TurnRequest struct {
 	Model            string
 	Effort           EffortIntent
 	ConnectorName    string
+	ConnectorNames   []string
 	RequireConnector bool
 }
 

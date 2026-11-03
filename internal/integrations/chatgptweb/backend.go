@@ -14,10 +14,11 @@ import (
 const AgentBackendID managedagent.BackendID = "chatgpt-web"
 
 type AgentBackendSettings struct {
-	Available     bool
-	Reason        string
-	MaxAgents     int
-	ConnectorName string
+	Available      bool
+	Reason         string
+	MaxAgents      int
+	ConnectorName  string
+	ConnectorNames []string
 }
 
 type AgentBackendRuntime interface {
@@ -108,7 +109,7 @@ func (backend *AgentBackend) Ready(ctx context.Context) (managedagent.Readiness,
 	if settings.MaxAgents < 1 {
 		return managedagent.Readiness{}, errors.New("ChatGPT Web max agents must be positive")
 	}
-	if strings.TrimSpace(settings.ConnectorName) == "" {
+	if len(backendConnectorNames(settings)) == 0 {
 		return managedagent.Readiness{}, errors.New("ChatGPT Web connector name is required")
 	}
 	return managedagent.Readiness{
@@ -139,8 +140,8 @@ func (backend *AgentBackend) Spawn(ctx context.Context, request managedagent.Bac
 	if settings.MaxAgents < 1 {
 		return nil, errors.New("ChatGPT Web max agents must be positive")
 	}
-	connectorName := strings.TrimSpace(settings.ConnectorName)
-	if connectorName == "" {
+	connectorNames := backendConnectorNames(settings)
+	if len(connectorNames) == 0 {
 		return nil, errors.New("ChatGPT Web connector name is required")
 	}
 	runtime, err := backend.runtime(nonNilContext(ctx), settings.MaxAgents)
@@ -161,7 +162,7 @@ func (backend *AgentBackend) Spawn(ctx context.Context, request managedagent.Bac
 		acquisitionDone: make(chan struct{}),
 		phase:           managedagent.BackendPhaseWorking, running: true,
 	}
-	go backend.runInitial(handle, request, connectorName, bootstrap)
+	go backend.runInitial(handle, request, connectorNames, bootstrap)
 	return handle, nil
 }
 
@@ -300,7 +301,7 @@ func (backend *AgentBackend) CloseForRetry(ctx context.Context, raw managedagent
 	return backend.Close(ctx, raw)
 }
 
-func (backend *AgentBackend) runInitial(handle *agentBackendHandle, request managedagent.BackendSpawnRequest, connectorName, bootstrap string) {
+func (backend *AgentBackend) runInitial(handle *agentBackendHandle, request managedagent.BackendSpawnRequest, connectorNames []string, bootstrap string) {
 	defer handle.acquisitionOnce.Do(func() { close(handle.acquisitionDone) })
 	if err := backend.manager.WaitBackendAttemptRunnable(context.Background(), request.AgentID, request.AttemptGeneration); err != nil {
 		backend.finishFailure(handle, err)
@@ -364,7 +365,7 @@ func (backend *AgentBackend) runInitial(handle *agentBackendHandle, request mana
 	result, err := driver.Start(context.Background(), TurnRequest{
 		Bootstrap: bootstrap, Prompt: request.Prompt, WorkspaceID: request.WorkspaceID,
 		Model: request.Model, Effort: EffortIntent(request.Effort),
-		ConnectorName: connectorName, RequireConnector: true,
+		ConnectorName: connectorNames[0], ConnectorNames: connectorNames, RequireConnector: true,
 	})
 	if err != nil {
 		backend.finishFailure(handle, err)
@@ -493,6 +494,19 @@ func requireAgentBackendHandle(raw managedagent.Handle) (*agentBackendHandle, er
 		return nil, errors.New("invalid ChatGPT Web agent handle")
 	}
 	return handle, nil
+}
+
+func backendConnectorNames(settings AgentBackendSettings) []string {
+	if len(settings.ConnectorNames) == 0 && strings.TrimSpace(settings.ConnectorName) != "" {
+		return []string{strings.TrimSpace(settings.ConnectorName)}
+	}
+	names := make([]string, 0, len(settings.ConnectorNames))
+	for _, name := range settings.ConnectorNames {
+		if name = strings.TrimSpace(name); name != "" {
+			names = append(names, name)
+		}
+	}
+	return names
 }
 
 func buildAgentBootstrap(request managedagent.BackendSpawnRequest, token string) string {

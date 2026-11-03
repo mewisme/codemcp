@@ -138,7 +138,7 @@ func chatGPTWebLoginCommand() *cobra.Command {
 			session.Append(func(presenter *presentation.Presenter) {
 				presenter.NestedFields(
 					presentation.Field{Label: "state", Value: status.State},
-					presentation.Field{Label: "connector", Value: status.ConnectorName},
+					presentation.Field{Label: "connector", Value: strings.Join(status.ConnectorName, ", ")},
 				)
 				if account, ok := status.LoginAccount(); ok {
 					renderChatGPTWebLoginAccount(presenter, account)
@@ -208,7 +208,7 @@ func chatGPTWebDoctorCommand() *cobra.Command {
 				}
 				presenter.NestedFields(
 					presentation.Field{Label: "state", Value: result.Status.State},
-					presentation.Field{Label: "connector", Value: result.Status.ConnectorName},
+					presentation.Field{Label: "connector", Value: strings.Join(result.Status.ConnectorName, ", ")},
 					presentation.Field{Label: "live verified", Value: result.LiveVerified},
 				)
 			})
@@ -230,7 +230,7 @@ func renderChatGPTWebStatus(presenter *presentation.Presenter, status applicatio
 		{Label: "enabled", Value: status.Enabled},
 		{Label: "browser", Value: status.BrowserState},
 		{Label: "authenticated", Value: status.Authenticated},
-		{Label: "connector", Value: status.ConnectorName},
+		{Label: "connector", Value: strings.Join(status.ConnectorName, ", ")},
 		{Label: "connector available", Value: status.ConnectorAvailable},
 		{Label: "max agents", Value: status.MaxAgents},
 	}

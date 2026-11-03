@@ -19,10 +19,14 @@ internal static class RuntimeConnectorConfig
         var root = document.RootElement;
         if (!root.TryGetProperty("integrations", out var integrations) ||
             !integrations.TryGetProperty("chatgpt_web", out var chatgpt) ||
-            !chatgpt.TryGetProperty("connector_name", out var name) ||
-            name.ValueKind != JsonValueKind.String)
+            !chatgpt.TryGetProperty("connector_name", out var name))
             throw new InvalidOperationException("integrations.chatgpt_web.connector_name is missing from runtime config");
-        var value = name.GetString() ?? "";
+        var value = name.ValueKind switch
+        {
+            JsonValueKind.Array when name.GetArrayLength() > 0 && name[0].ValueKind == JsonValueKind.String => name[0].GetString() ?? "",
+            JsonValueKind.String => name.GetString() ?? "",
+            _ => ""
+        };
         if (value.Length is < 1 or > 128 || value != value.Trim() || value.Any(char.IsControl))
             throw new InvalidOperationException("Runtime connector name is empty or invalid");
         return value;

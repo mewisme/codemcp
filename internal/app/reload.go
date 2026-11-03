@@ -42,7 +42,7 @@ func (a *App) ReloadConfig(next config.Config) error {
 	}
 	httpChanged := mcpHTTPRuntimeRequired(previous) != mcpHTTPRuntimeRequired(next)
 	agentChanged := previous.Agent != next.Agent
-	integrationsChanged := previous.Integrations != next.Integrations
+	integrationsChanged := !reflect.DeepEqual(previous.Integrations, next.Integrations)
 	permissionsChanged := !slices.Equal(previous.Permissions.AllowDirs, next.Permissions.AllowDirs)
 	shellPathChanged := !slices.Equal(previous.Shell.Path, next.Shell.Path)
 	shellExecutionChanged := previous.Shell.Effective().Execution.Mode != next.Shell.Effective().Execution.Mode

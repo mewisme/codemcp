@@ -92,7 +92,7 @@ func TestChatGPTWebStatusPresentationContainsNoProfileOrIdentityFields(t *testin
 		State:              chatgptweb.StateReady,
 		BrowserState:       application.BrowserIntegrationAvailable,
 		Authenticated:      true,
-		ConnectorName:      "CodeMCP",
+		ConnectorName:      []string{"CodeMCP"},
 		ConnectorAvailable: true,
 		MaxAgents:          5,
 	})

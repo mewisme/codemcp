@@ -27,14 +27,24 @@ func configuredLiveConnectorName() (string, error) {
 	var fields struct {
 		Integrations struct {
 			ChatGPTWeb struct {
-				ConnectorName string `json:"connector_name"`
+				ConnectorName json.RawMessage `json:"connector_name"`
 			} `json:"chatgpt_web"`
 		} `json:"integrations"`
 	}
 	if err := json.Unmarshal(data, &fields); err != nil {
 		return "", fmt.Errorf("decode live config connector setting: %w", err)
 	}
-	name := strings.TrimSpace(fields.Integrations.ChatGPTWeb.ConnectorName)
+	var names []string
+	if err := json.Unmarshal(fields.Integrations.ChatGPTWeb.ConnectorName, &names); err != nil {
+		var name string
+		if err := json.Unmarshal(fields.Integrations.ChatGPTWeb.ConnectorName, &name); err == nil {
+			names = []string{name}
+		}
+	}
+	name := ""
+	if len(names) > 0 {
+		name = strings.TrimSpace(names[0])
+	}
 	if name == "" {
 		return "", errors.New("integrations.chatgpt_web.connector_name is not configured")
 	}
@@ -54,6 +64,7 @@ func TestLiveConnectorSettingFollowsConfig(t *testing.T) {
 		{"custom connector", `{"integrations":{"chatgpt_web":{"connector_name":"Studio Tools"}}}`, "Studio Tools"},
 		{"another connector", `{"integrations":{"chatgpt_web":{"connector_name":"Local App"}}}`, "Local App"},
 		{"multi-word connector", `{"integrations":{"chatgpt_web":{"connector_name":"MCP NAME WITH SPACE"}}}`, "MCP NAME WITH SPACE"},
+		{"prioritized connectors", `{"integrations":{"chatgpt_web":{"connector_name":["Primary", "Backup"]}}}`, "Primary"},
 		{"missing connector", `{"integrations":{"chatgpt_web":{}}}`, ""},
 		{"invalid config", `{"integrations":`, ""},
 	} {

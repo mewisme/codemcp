@@ -175,7 +175,7 @@ var fieldSpecs = []FieldSpec{
 	{Key: "integrations.browser.path", Label: "Browser executable", Section: FieldSectionIntegrations, Description: "sets an explicit Chrome, Chromium, or Edge executable", Details: "Leave empty for platform discovery. An explicit path has strict precedence: if it is invalid or unusable CodeMCP reports that failure and does not silently fall back to another browser.", Kind: FieldString, Editable: true, Related: []string{"integrations.browser.enabled", "integrations.browser.minimized"}},
 	{Key: "integrations.browser.minimized", Label: "Managed browser minimized", Section: FieldSectionIntegrations, Description: "starts managed browser verification and agent windows minimized", Details: "Disabled by default. When enabled, managed CDP verification and ChatGPT Web agent windows remain normal graphical browser windows but start minimized. Interactive ChatGPT login always opens normally so the user can complete sign-in and browser challenges directly.", Kind: FieldBool, Editable: true, Related: []string{"integrations.browser.enabled", "integrations.browser.path", "integrations.chatgpt_web.enabled"}},
 	{Key: "integrations.chatgpt_web.enabled", Label: "ChatGPT Web enabled", Section: FieldSectionIntegrations, Description: "controls whether CodeMCP may use the optional ChatGPT Web browser-agent backend", Details: "Enabled by default. Effective use still requires a usable isolated browser profile, an authenticated ChatGPT session, and the configured CodeMCP connector route. Missing prerequisites do not degrade unrelated CodeMCP runtime health.", Kind: FieldBool, Editable: true, Related: []string{"integrations.chatgpt_web.connector_name", "integrations.browser.enabled", "agent.max_parallel"}},
-	{Key: "integrations.chatgpt_web.connector_name", Label: "ChatGPT Web connector", Section: FieldSectionIntegrations, Description: "sets the ChatGPT developer connector/app name expected by the browser integration", Details: "The value identifies the connector that later turn-driving verifies and attaches. It is not a credential and must be a non-empty exact name.", Kind: FieldString, Editable: true, Related: []string{"integrations.chatgpt_web.enabled"}},
+	{Key: "integrations.chatgpt_web.connector_name", Label: "ChatGPT Web connectors", Section: FieldSectionIntegrations, Description: "lists ChatGPT developer connector names in priority order", Details: "Index zero has the highest priority. Connector selection falls back through later names; each retry round checks all names in order. Configure at least one exact name.", Kind: FieldList, Editable: true, Input: FieldInputSpec{ItemShape: "connector-name"}, Related: []string{"integrations.chatgpt_web.enabled"}},
 	{Key: "integrations.typesafe.enabled", Label: "TypeSafe enabled", Section: FieldSectionIntegrations, Description: "controls whether the optional TypeSafe semantic provider may be used", Details: "Enabled by default. Enabling does not contact TypeSafe; remote requests occur only when a semantic consumer or explicit probe uses the configured provider.", Kind: FieldBool, Editable: true, Related: []string{"integrations.typesafe.model", "integrations.typesafe.timeout_ms", "integrations.typesafe.api_key"}},
 	{Key: "integrations.typesafe.model", Label: "TypeSafe model", Section: FieldSectionIntegrations, Description: "sets the TypeSafe System One model or alias", Details: "The provider currently documents jev-latest as the stable alias. Versioned model IDs may be used when a consumer needs a pinned calibration target.", Kind: FieldString, Editable: true, Related: []string{"integrations.typesafe.enabled"}},
 	{Key: "integrations.typesafe.timeout_ms", Label: "TypeSafe timeout", Section: FieldSectionIntegrations, Description: "sets the local deadline budget in milliseconds for TypeSafe provider operations", Details: "The timeout is locally enforced and remains bounded even if the provider SDK supports a larger/default timeout.", Kind: FieldInt, Editable: true, Input: boundedIntInput(100, 30000), Related: []string{"integrations.typesafe.enabled"}},
@@ -691,7 +691,16 @@ func SetValue(cfg *Config, key, raw string) error {
 		}
 		cfg.Integrations.ChatGPTWeb.Enabled = value
 	case "integrations.chatgpt_web.connector_name":
-		cfg.Integrations.ChatGPTWeb.ConnectorName = strings.TrimSpace(raw)
+		value := strings.TrimSpace(raw)
+		if strings.HasPrefix(value, "[") {
+			var names []string
+			if err := json.Unmarshal([]byte(value), &names); err != nil {
+				return fmt.Errorf("integrations.chatgpt_web.connector_name must be an array of connector names: %w", err)
+			}
+			cfg.Integrations.ChatGPTWeb.ConnectorName = names
+		} else {
+			cfg.Integrations.ChatGPTWeb.ConnectorName = splitFieldList(raw)
+		}
 	case "integrations.typesafe.enabled":
 		value, err := parseBoolField(raw, key)
 		if err != nil {
@@ -943,7 +952,7 @@ func RawValue(cfg Config, key string) (string, error) {
 	case "integrations.chatgpt_web.enabled":
 		return strconv.FormatBool(cfg.Integrations.ChatGPTWeb.Enabled), nil
 	case "integrations.chatgpt_web.connector_name":
-		return cfg.Integrations.ChatGPTWeb.ConnectorName, nil
+		return strings.Join(cfg.Integrations.ChatGPTWeb.ConnectorName, ","), nil
 	case "integrations.typesafe.enabled":
 		return strconv.FormatBool(cfg.Integrations.TypeSafe.Enabled), nil
 	case "integrations.typesafe.model":
@@ -1034,7 +1043,7 @@ func comparableFieldValue(cfg Config, spec FieldSpec) (string, error) {
 	if spec.Sensitive {
 		return "", nil
 	}
-	if spec.Kind != FieldList {
+	if spec.Kind != FieldList || spec.Key == "integrations.chatgpt_web.connector_name" {
 		return strings.TrimSpace(value), nil
 	}
 	items := splitFieldList(value)
