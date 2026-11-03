@@ -18,9 +18,11 @@ import (
 )
 
 type fakeCloudflareTunnel struct {
-	ctx context.Context
-	url string
-	id  string
+	ctx        context.Context
+	url        string
+	id         string
+	routes     cftunnel.RouteConfig
+	configured bool
 }
 
 func TestCloudflareIngressReloadIgnoresBackendAuthenticationChanges(t *testing.T) {
@@ -59,6 +61,7 @@ func TestCloudflareIngressReloadIgnoresBackendAuthenticationChanges(t *testing.T
 
 func (t *fakeCloudflareTunnel) PublicURL() string                    { return t.url }
 func (t *fakeCloudflareTunnel) TunnelID() string                     { return t.id }
+func (t *fakeCloudflareTunnel) Routes() (cftunnel.RouteConfig, bool) { return t.routes, t.configured }
 func (t *fakeCloudflareTunnel) WaitUntilReady(context.Context) error { return nil }
 func (t *fakeCloudflareTunnel) Wait() error {
 	<-t.ctx.Done()
@@ -134,7 +137,15 @@ func TestCloudflareManagedRequiresTokenEnvironmentAndSuppliesInMemoryHandler(t *
 		if got.Token == "" || got.Handler != handler || got.OriginURL != "" {
 			t.Fatalf("managed tunnel must combine token with in-memory handler")
 		}
-		return &fakeCloudflareTunnel{ctx: ctx, id: "2bfc84a2-8393-46b7-b3f5-56f7c778a311"}, nil
+		return &fakeCloudflareTunnel{
+			ctx:        ctx,
+			id:         "2bfc84a2-8393-46b7-b3f5-56f7c778a311",
+			configured: true,
+			routes: cftunnel.RouteConfig{Routes: []cftunnel.Route{
+				{Hostname: "managed.example.com", Path: "^/mcp", Service: "http://127.0.0.1:5555"},
+				{Service: "http_status:404"},
+			}},
+		}, nil
 	}
 	_, err := startCloudflareIngressWith(t.Context(), cfg, handler, make(chan error, 2), starter)
 	if err == nil || !strings.Contains(err.Error(), "unset") || startCount != 0 {
@@ -156,6 +167,9 @@ func TestCloudflareManagedRequiresTokenEnvironmentAndSuppliesInMemoryHandler(t *
 	}
 	if startCount != 1 || len(service.ids) != 1 {
 		t.Fatalf("managed connectors=%d IDs=%v", startCount, service.ids)
+	}
+	if _, managedID, managedURL := service.endpoints(); managedID != "2bfc84a2-8393-46b7-b3f5-56f7c778a311" || managedURL != "https://managed.example.com/mcp" {
+		t.Fatalf("managed connector URL=%q ID=%q", managedURL, managedID)
 	}
 	service.Shutdown()
 	stored, err := secretstore.New(config.RootPath()).Get(config.CloudflareManagedSecretName)

@@ -6,11 +6,13 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"net/url"
 	"strings"
 
 	"github.com/spf13/cobra"
 
 	"go.mewis.me/codemcp/internal/application"
+	"go.mewis.me/codemcp/internal/auth"
 	"go.mewis.me/codemcp/internal/cli/presentation"
 	"go.mewis.me/codemcp/internal/config"
 	mcpnetwork "go.mewis.me/codemcp/internal/network"
@@ -38,7 +40,7 @@ func healthCommand() *cobra.Command {
 
 func networkCommand() *cobra.Command {
 	cmd := &cobra.Command{Use: "network", Short: "Inspect host network state"}
-	var endpointsJSON bool
+	var endpointsJSON, withToken bool
 	endpoints := &cobra.Command{Use: "endpoints", Short: "Show configured loopback and live Cloudflare MCP endpoints", Args: cobra.NoArgs, RunE: func(cmd *cobra.Command, _ []string) error {
 		cfg, err := config.Load()
 		if err != nil {
@@ -47,13 +49,14 @@ func networkCommand() *cobra.Command {
 		status, statusErr := runtimecontrol.RequestStatusAt(cmd.Context(), config.RootPath())
 		live := statusErr == nil && status.Lifecycle == "ready"
 		values := struct {
-			LoopbackEnabled bool   `json:"loopback_enabled"`
-			LoopbackURL     string `json:"loopback_url,omitempty"`
-			QuickEnabled    bool   `json:"cloudflare_quick_enabled"`
-			QuickURL        string `json:"cloudflare_quick_url,omitempty"`
-			ManagedEnabled  bool   `json:"cloudflare_managed_enabled"`
-			ManagedURL      string `json:"cloudflare_managed_url,omitempty"`
-			ManagedID       string `json:"cloudflare_managed_id,omitempty"`
+			LoopbackEnabled   bool   `json:"loopback_enabled"`
+			LoopbackURL       string `json:"loopback_url,omitempty"`
+			QuickEnabled      bool   `json:"cloudflare_quick_enabled"`
+			QuickURL          string `json:"cloudflare_quick_url,omitempty"`
+			ManagedEnabled    bool   `json:"cloudflare_managed_enabled"`
+			ManagedURL        string `json:"cloudflare_managed_url,omitempty"`
+			ManagedID         string `json:"cloudflare_managed_id,omitempty"`
+			ManagedRouteState string `json:"cloudflare_managed_route_state,omitempty"`
 		}{LoopbackEnabled: cfg.HTTP.MCP.Enabled, QuickEnabled: cfg.Integrations.Cloudflare.Quick.Enabled, ManagedEnabled: cfg.Integrations.Cloudflare.Managed.Enabled}
 		if cfg.HTTP.MCP.Enabled {
 			port := cfg.HTTP.MCP.Port
@@ -66,6 +69,17 @@ func networkCommand() *cobra.Command {
 			values.QuickURL = status.CloudflareQuickURL
 			values.ManagedURL = status.CloudflareManagedURL
 			values.ManagedID = status.CloudflareManagedID
+			values.ManagedRouteState = status.CloudflareManagedRouteState
+		}
+		if withToken {
+			values.LoopbackURL, err = authenticatedLoopbackEndpoint(config.RootPath(), cfg, values.LoopbackURL)
+			if err != nil {
+				return err
+			}
+			values.QuickURL, values.ManagedURL, err = authenticatedCloudflareEndpoints(config.RootPath(), cfg, values.QuickURL, values.ManagedURL)
+			if err != nil {
+				return err
+			}
 		}
 		if endpointsJSON {
 			return writeResultJSON(cmd, values)
@@ -87,13 +101,17 @@ func networkCommand() *cobra.Command {
 			if values.ManagedURL != "" {
 				fields[2].Value = values.ManagedURL
 			} else if values.ManagedID != "" {
-				fields[2].Value = "connector " + values.ManagedID
+				fields[2].Value = "connected; " + managedRouteDescription(values.ManagedRouteState)
 			}
+		}
+		if values.ManagedID != "" {
+			fields = append(fields, presentation.Field{Label: "cloudflare connector ID", Value: values.ManagedID})
 		}
 		p.NestedFields(fields...)
 		return nil
 	}}
 	addJSONResultFlag(endpoints, &endpointsJSON)
+	endpoints.Flags().BoolVar(&withToken, "with-token", false, "include separate MCP auth tokens in loopback and Cloudflare URLs (exposes secrets)")
 	cmd.AddCommand(endpoints)
 	var asJSON bool
 	interfaces := &cobra.Command{Use: "interfaces", Short: "List network interfaces available to CodeMCP", Args: cobra.NoArgs, RunE: func(cmd *cobra.Command, _ []string) error {
@@ -121,6 +139,57 @@ func networkCommand() *cobra.Command {
 	addJSONResultFlag(interfaces, &asJSON)
 	cmd.AddCommand(interfaces)
 	return cmd
+}
+
+func cloudflareAuthenticatedURL(raw, token string) string {
+	if clean := safeCloudflareURL(raw); clean != "" {
+		return clean + "?token=" + url.QueryEscape(token)
+	}
+	return ""
+}
+
+func authenticatedLoopbackEndpoint(root string, cfg config.Config, raw string) (string, error) {
+	if raw == "" || !cfg.HTTP.MCP.Auth.Enabled {
+		return raw, nil
+	}
+	if cfg.HTTP.MCP.Auth.TokenHash == "" {
+		return "", errors.New("loopback MCP authentication token is not configured")
+	}
+	token, err := auth.LoadToken(root, "mcp")
+	if err != nil || !auth.VerifyToken(token, cfg.HTTP.MCP.Auth.TokenHash) {
+		return "", errors.New("loopback MCP credential is missing or inconsistent; recover it with cm auth mcp create --recover")
+	}
+	u, err := url.Parse(raw)
+	if err != nil || u.Scheme != "http" || u.Hostname() != "127.0.0.1" || u.Port() == "" || u.User != nil || u.Path != "/mcp" || u.RawQuery != "" || u.Fragment != "" {
+		return "", errors.New("loopback MCP endpoint URL is invalid")
+	}
+	u.RawQuery = "token=" + url.QueryEscape(token)
+	return u.String(), nil
+}
+
+func managedRouteDescription(state string) string {
+	switch state {
+	case "awaiting_dashboard_config":
+		return "waiting for Dashboard ingress configuration"
+	case "no_matching_mcp_route":
+		return "no HTTP(S) Dashboard hostname matching /mcp"
+	default:
+		return "route status unavailable; restart CodeMCP to update the running service"
+	}
+}
+
+func authenticatedCloudflareEndpoints(root string, cfg config.Config, quick, managed string) (string, string, error) {
+	if quick == "" && managed == "" {
+		return "", "", nil
+	}
+	if !cfg.Integrations.Cloudflare.Auth.Enabled || cfg.Integrations.Cloudflare.Auth.TokenHash == "" {
+		return "", "", errors.New("Cloudflare MCP authentication is not configured")
+	}
+	token, err := auth.LoadToken(root, "cloudflare")
+	if err != nil || !auth.VerifyToken(token, cfg.Integrations.Cloudflare.Auth.TokenHash) {
+		return "", "", errors.New("Cloudflare MCP credential is missing or inconsistent; recover it with cm auth cloudflare create --recover")
+	}
+	return cloudflareAuthenticatedURL(quick, token), cloudflareAuthenticatedURL(managed, token), nil
 }
 
 func configSnapshotCommand() *cobra.Command {

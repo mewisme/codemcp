@@ -60,40 +60,41 @@ type UpstreamReloadResult struct {
 }
 
 type RuntimeStatus struct {
-	PID                    int                  `json:"pid"`
-	RunID                  string               `json:"run_id,omitempty"`
-	Lifecycle              string               `json:"lifecycle,omitempty"`
-	Starting               bool                 `json:"starting,omitempty"`
-	Managed                bool                 `json:"managed"`
-	ServiceID              string               `json:"service_id,omitempty"`
-	ServiceScope           string               `json:"service_scope,omitempty"`
-	StartedAt              time.Time            `json:"started_at"`
-	ConfigRoot             string               `json:"config_root"`
-	ConfigFingerprint      string               `json:"config_fingerprint,omitempty"`
-	ServerEnabled          bool                 `json:"server_enabled"`
-	ServerPort             int                  `json:"server_port"`
-	CloudflareQuickURL     string               `json:"cloudflare_quick_url,omitempty"`
-	CloudflareManagedID    string               `json:"cloudflare_managed_id,omitempty"`
-	CloudflareManagedURL   string               `json:"cloudflare_managed_url,omitempty"`
-	CloudflareManagedHost  string               `json:"cloudflare_managed_host,omitempty"`
-	Exposure               config.ExposureMode  `json:"exposure"`
-	TunnelEnabled          bool                 `json:"tunnel_enabled"`
-	TunnelConfigured       bool                 `json:"tunnel_configured"`
-	TunnelRunning          bool                 `json:"tunnel_running"`
-	TunnelReady            bool                 `json:"tunnel_ready"`
-	TunnelRestarting       bool                 `json:"tunnel_restarting"`
-	TunnelID               string               `json:"tunnel_id,omitempty"`
-	TunnelLastError        string               `json:"tunnel_last_error,omitempty"`
-	TunnelPollFailures     uint64               `json:"tunnel_poll_failures,omitempty"`
-	TunnelPollFailureSince time.Time            `json:"tunnel_poll_failure_since,omitempty"`
-	TunnelPollLastAttempt  time.Time            `json:"tunnel_poll_last_attempt,omitempty"`
-	TunnelPollLastSuccess  time.Time            `json:"tunnel_poll_last_success,omitempty"`
-	TunnelPollErrorCode    string               `json:"tunnel_poll_error_code,omitempty"`
-	TunnelPollHTTPStatus   int                  `json:"tunnel_poll_http_status,omitempty"`
-	TunnelPollRequestID    string               `json:"tunnel_poll_request_id,omitempty"`
-	ToolProfile            string               `json:"tool_profile,omitempty"`
-	ToolCount              int                  `json:"tool_count,omitempty"`
-	Readiness              []ReadinessComponent `json:"readiness,omitempty"`
+	PID                         int                  `json:"pid"`
+	RunID                       string               `json:"run_id,omitempty"`
+	Lifecycle                   string               `json:"lifecycle,omitempty"`
+	Starting                    bool                 `json:"starting,omitempty"`
+	Managed                     bool                 `json:"managed"`
+	ServiceID                   string               `json:"service_id,omitempty"`
+	ServiceScope                string               `json:"service_scope,omitempty"`
+	StartedAt                   time.Time            `json:"started_at"`
+	ConfigRoot                  string               `json:"config_root"`
+	ConfigFingerprint           string               `json:"config_fingerprint,omitempty"`
+	ServerEnabled               bool                 `json:"server_enabled"`
+	ServerPort                  int                  `json:"server_port"`
+	CloudflareQuickURL          string               `json:"cloudflare_quick_url,omitempty"`
+	CloudflareManagedID         string               `json:"cloudflare_managed_id,omitempty"`
+	CloudflareManagedURL        string               `json:"cloudflare_managed_url,omitempty"`
+	CloudflareManagedHost       string               `json:"cloudflare_managed_host,omitempty"`
+	CloudflareManagedRouteState string               `json:"cloudflare_managed_route_state,omitempty"`
+	Exposure                    config.ExposureMode  `json:"exposure"`
+	TunnelEnabled               bool                 `json:"tunnel_enabled"`
+	TunnelConfigured            bool                 `json:"tunnel_configured"`
+	TunnelRunning               bool                 `json:"tunnel_running"`
+	TunnelReady                 bool                 `json:"tunnel_ready"`
+	TunnelRestarting            bool                 `json:"tunnel_restarting"`
+	TunnelID                    string               `json:"tunnel_id,omitempty"`
+	TunnelLastError             string               `json:"tunnel_last_error,omitempty"`
+	TunnelPollFailures          uint64               `json:"tunnel_poll_failures,omitempty"`
+	TunnelPollFailureSince      time.Time            `json:"tunnel_poll_failure_since,omitempty"`
+	TunnelPollLastAttempt       time.Time            `json:"tunnel_poll_last_attempt,omitempty"`
+	TunnelPollLastSuccess       time.Time            `json:"tunnel_poll_last_success,omitempty"`
+	TunnelPollErrorCode         string               `json:"tunnel_poll_error_code,omitempty"`
+	TunnelPollHTTPStatus        int                  `json:"tunnel_poll_http_status,omitempty"`
+	TunnelPollRequestID         string               `json:"tunnel_poll_request_id,omitempty"`
+	ToolProfile                 string               `json:"tool_profile,omitempty"`
+	ToolCount                   int                  `json:"tool_count,omitempty"`
+	Readiness                   []ReadinessComponent `json:"readiness,omitempty"`
 }
 
 type ReadinessComponent struct {
@@ -296,6 +297,7 @@ func WaitStatusChangeAt(ctx context.Context, root, lifecycle string) (RuntimeSta
 func StatusFingerprint(status RuntimeStatus) string {
 	var value strings.Builder
 	fmt.Fprintf(&value, "%s|%s|%s|%s|", status.CloudflareQuickURL, status.CloudflareManagedID, status.CloudflareManagedURL, status.CloudflareManagedHost)
+	fmt.Fprintf(&value, "%s|", status.CloudflareManagedRouteState)
 	fmt.Fprintf(&value, "%d|%s|%s|%t|%t|%t|%t|%t", status.PID, status.RunID, status.Lifecycle, status.TunnelEnabled, status.TunnelConfigured, status.TunnelRunning, status.TunnelReady, status.TunnelRestarting)
 	fmt.Fprintf(&value, "|%d|%d", status.TunnelPollFailures, status.TunnelPollFailureSince.UnixNano())
 	fmt.Fprintf(&value, "|%s|%d", status.TunnelPollErrorCode, status.TunnelPollHTTPStatus)

@@ -458,6 +458,80 @@ func TestCloudflareMCPBearerRotationAppliesToExistingHandler(t *testing.T) {
 	assertAuthorized(loopbackHandler, "loopback-only-token", true)
 }
 
+func TestMCPQueryTokenAuthentication(t *testing.T) {
+	t.Setenv("CM_CONFIG_DIR", t.TempDir())
+	cfg := config.Default()
+	cfg.HTTP.MCP.Enabled = true
+	cfg.HTTP.MCP.Auth.TokenHash = auth.HashToken("loopback-token")
+	cfg.Integrations.Cloudflare.Quick.Enabled = true
+	cfg.Integrations.Cloudflare.Auth.TokenHash = auth.HashToken("cloudflare-token")
+	a, err := New(cfg)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer a.Stop()
+	for _, tc := range []struct {
+		name       string
+		cloudflare bool
+		path       string
+		header     string
+		xToken     string
+		allowed    bool
+	}{
+		{name: "valid query", cloudflare: true, path: "/mcp?token=cloudflare-token", allowed: true},
+		{name: "invalid query", cloudflare: true, path: "/mcp?token=wrong"},
+		{name: "missing token", cloudflare: true, path: "/mcp"},
+		{name: "repeated query", cloudflare: true, path: "/mcp?token=cloudflare-token&token=cloudflare-token"},
+		{name: "valid bearer", cloudflare: true, path: "/mcp", header: "Bearer cloudflare-token", allowed: true},
+		{name: "bearer precedence", cloudflare: true, path: "/mcp?token=wrong", header: "Bearer cloudflare-token", allowed: true},
+		{name: "invalid bearer precedence", cloudflare: true, path: "/mcp?token=cloudflare-token", header: "Bearer wrong"},
+		{name: "token header precedence", cloudflare: true, path: "/mcp?token=wrong", xToken: "cloudflare-token", allowed: true},
+		{name: "loopback accepts own query", path: "/mcp?token=loopback-token", allowed: true},
+		{name: "loopback rejects cloudflare query", path: "/mcp?token=cloudflare-token"},
+		{name: "loopback rejects invalid query", path: "/mcp?token=wrong"},
+		{name: "loopback rejects repeated query", path: "/mcp?token=loopback-token&token=loopback-token"},
+		{name: "loopback valid bearer precedence", path: "/mcp?token=wrong", header: "Bearer loopback-token", allowed: true},
+		{name: "loopback invalid bearer precedence", path: "/mcp?token=loopback-token", header: "Bearer wrong"},
+		{name: "loopback X-MCP-Token precedence", path: "/mcp?token=wrong", xToken: "loopback-token", allowed: true},
+		{name: "cloudflare rejects loopback query", cloudflare: true, path: "/mcp?token=loopback-token"},
+		{name: "loopback accepts own header", path: "/mcp", header: "Bearer loopback-token", allowed: true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			handler := a.MCPHandler()
+			if tc.cloudflare {
+				handler = a.CloudflareMCPHandler()
+			}
+			request := httptest.NewRequest(http.MethodPost, tc.path, nil)
+			if tc.header != "" {
+				request.Header.Set("Authorization", tc.header)
+			}
+			if tc.xToken != "" {
+				request.Header.Set("X-MCP-Token", tc.xToken)
+			}
+			response := httptest.NewRecorder()
+			handler.ServeHTTP(response, request)
+			if got := response.Code != http.StatusUnauthorized; got != tc.allowed {
+				t.Fatalf("authorized=%t, want=%t (status=%d)", got, tc.allowed, response.Code)
+			}
+		})
+	}
+}
+
+func TestMCPQueryTokenStripsURLBeforeForwarding(t *testing.T) {
+	var forwarded bool
+	handler := mcpQueryToken(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		forwarded = true
+		if r.URL.RawQuery != "mode=check" || r.RequestURI != "/mcp?mode=check" || r.Header.Get("X-MCP-Token") != "private-token" {
+			t.Errorf("unexpected sanitized query or header")
+		}
+	}))
+	request := httptest.NewRequest(http.MethodPost, "/mcp?token=private-token&mode=check", nil)
+	handler.ServeHTTP(httptest.NewRecorder(), request)
+	if !forwarded || request.URL.Query().Get("token") != "private-token" {
+		t.Fatal("request was not forwarded or original request was changed")
+	}
+}
+
 func TestReloadConfigSwitchesMCPHTTPRuntime(t *testing.T) {
 	cfg := config.Default()
 	cfg.HTTP.MCP.Auth.Enabled = false

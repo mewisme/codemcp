@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"net/http"
 	"net/url"
+	"regexp"
 	"strings"
 	"sync"
 	"time"
@@ -19,6 +20,7 @@ import (
 type cloudflareTunnel interface {
 	PublicURL() string
 	TunnelID() string
+	Routes() (cftunnel.RouteConfig, bool)
 	WaitUntilReady(context.Context) error
 	Wait() error
 }
@@ -33,7 +35,7 @@ type cloudflareIngress struct {
 	managedStopped bool
 	urls           []string
 	ids            []string
-	managedURL     string
+	managedTunnel  cloudflareTunnel
 	warnings       []error
 }
 
@@ -123,7 +125,7 @@ func startCloudflareIngressWith(ctx context.Context, cfg config.Config, handler 
 				failures = append(failures, errors.New("cloudflare managed connector failed to start or become ready"))
 			} else {
 				ingress.ids = append(ingress.ids, managed.TunnelID())
-				ingress.managedURL = safeCloudflareURL(managed.PublicURL())
+				ingress.managedTunnel = managed
 				ingress.mu.Lock()
 				ingress.managedReady = !ingress.managedStopped
 				ingress.mu.Unlock()
@@ -146,6 +148,28 @@ func safeCloudflareURL(raw string) string {
 	return "https://" + u.Host + "/mcp"
 }
 
+func managedMCPURL(config cftunnel.RouteConfig) string {
+	for _, route := range config.Routes {
+		if !strings.HasPrefix(route.Service, "http://") && !strings.HasPrefix(route.Service, "https://") {
+			continue
+		}
+		if route.Path != "" {
+			matches, err := regexp.MatchString(route.Path, "/mcp")
+			if err != nil || !matches {
+				continue
+			}
+		}
+		host := route.Hostname
+		if host == "" || strings.TrimSpace(host) != host || !strings.Contains(host, ".") || strings.ContainsAny(host, "*:/?#@\\") {
+			continue
+		}
+		if value := safeCloudflareURL("https://" + host); value != "" {
+			return value
+		}
+	}
+	return ""
+}
+
 func (ingress *cloudflareIngress) endpoints() (string, string, string) {
 	if ingress == nil {
 		return "", "", ""
@@ -160,9 +184,32 @@ func (ingress *cloudflareIngress) endpoints() (string, string, string) {
 		if len(ingress.ids) > 0 {
 			managed = ingress.ids[0]
 		}
-		managedURL = ingress.managedURL
+		if ingress.managedTunnel != nil {
+			if routes, ok := ingress.managedTunnel.Routes(); ok {
+				managedURL = managedMCPURL(routes)
+			}
+		}
 	}
 	return quick, managed, managedURL
+}
+
+func (ingress *cloudflareIngress) managedRouteState() string {
+	if ingress == nil {
+		return ""
+	}
+	ingress.mu.RLock()
+	defer ingress.mu.RUnlock()
+	if !ingress.managedReady || ingress.managedTunnel == nil {
+		return ""
+	}
+	routes, configured := ingress.managedTunnel.Routes()
+	if !configured {
+		return "awaiting_dashboard_config"
+	}
+	if managedMCPURL(routes) == "" {
+		return "no_matching_mcp_route"
+	}
+	return "ready"
 }
 
 func (ingress *cloudflareIngress) Shutdown() {

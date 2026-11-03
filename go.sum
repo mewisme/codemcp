@@ -490,6 +490,8 @@ github.com/zalando/go-keyring v0.2.3 h1:v9CUu9phlABObO4LPWycf+zwMG7nlbb3t/B5wa97
 github.com/zalando/go-keyring v0.2.3/go.mod h1:HL4k+OXQfJUWaMnqyuSOc0drfGPX2b51Du6K+MRgZMk=
 go.mewis.me/cf-tunnel v0.1.2 h1:TATKs4W9P4NZ+nMCCa4iuzuB0ekiD8cRH1pTOJ2RxSQ=
 go.mewis.me/cf-tunnel v0.1.2/go.mod h1:nRcHXPeZw0EXDCPLp0tDVqG/X8lGtgIfxMNt/Lb3+aE=
+go.mewis.me/cf-tunnel v0.1.3 h1:6cmzTg/w9gQ8GENmWcef1bH+KX6ePMmMtqpbYWOJuxM=
+go.mewis.me/cf-tunnel v0.1.3/go.mod h1:nRcHXPeZw0EXDCPLp0tDVqG/X8lGtgIfxMNt/Lb3+aE=
 go.opentelemetry.io/auto/sdk v1.2.1 h1:jXsnJ4Lmnqd11kwkBV2LgLoFMZKizbCi5fNZ/ipaZ64=
 go.opentelemetry.io/auto/sdk v1.2.1/go.mod h1:KRTj+aOaElaLi+wW1kO/DZRXwkF4C5xPbEe3ZiIhN7Y=
 go.opentelemetry.io/contrib/instrumentation/google.golang.org/grpc/otelgrpc v0.67.0 h1:yI1/OhfEPy7J9eoa6Sj051C7n5dvpj0QX8g4sRchg04=

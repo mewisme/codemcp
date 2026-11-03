@@ -271,6 +271,7 @@ func (a *App) mcpHandler(cloudflare bool) http.Handler {
 		}
 		return cfg.HTTP.MCP.Auth.Enabled, cfg.HTTP.MCP.Auth.TokenHash
 	}, compatibleHandler)
+	mcpHandler = mcpQueryToken(mcpHandler)
 	mux.Handle("/mcp", mcpHandler)
 	mux.Handle("/mcp/", mcpHandler)
 	mux.HandleFunc("/health", func(w http.ResponseWriter, r *http.Request) {
@@ -278,6 +279,28 @@ func (a *App) mcpHandler(cloudflare bool) http.Handler {
 		_, _ = w.Write([]byte(`{"ok":true}`))
 	})
 	return mux
+}
+
+func mcpQueryToken(next http.Handler) http.Handler {
+	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		query := r.URL.Query()
+		provided, exists := query["token"]
+		if !exists {
+			next.ServeHTTP(w, r)
+			return
+		}
+		request := r.Clone(r.Context())
+		requestURL := *r.URL
+		query.Del("token")
+		requestURL.RawQuery = query.Encode()
+		request.URL = &requestURL
+		request.RequestURI = requestURL.RequestURI()
+		if r.Header.Get("Authorization") == "" && r.Header.Get("X-MCP-Token") == "" && len(provided) == 1 {
+			request.Header = r.Header.Clone()
+			request.Header.Set("X-MCP-Token", provided[0])
+		}
+		next.ServeHTTP(w, request)
+	})
 }
 
 func (a *App) Handler() http.Handler {

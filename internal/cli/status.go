@@ -397,6 +397,9 @@ func cloudflareStatusFields(status runtimeStatusResult) []presentation.Field {
 	if status.CloudflareManagedHost != "" {
 		fields = append(fields, presentation.Field{Label: "cloudflare managed host", Value: status.CloudflareManagedHost})
 	}
+	if status.CloudflareManagedID != "" && status.CloudflareManagedURL == "" {
+		fields = append(fields, presentation.Field{Label: "cloudflare managed route", Value: managedRouteDescription(status.CloudflareManagedRouteState)})
+	}
 	return fields
 }
 

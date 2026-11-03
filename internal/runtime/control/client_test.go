@@ -205,6 +205,11 @@ func TestStatusFingerprintTracksReadinessButIgnoresSyntheticStarting(t *testing.
 	if got := StatusFingerprint(status); got == fingerprint {
 		t.Fatal("successful poll did not change status fingerprint")
 	}
+	fingerprint = StatusFingerprint(status)
+	status.CloudflareManagedRouteState = "awaiting_dashboard_config"
+	if got := StatusFingerprint(status); got == fingerprint {
+		t.Fatal("Cloudflare managed route state did not change status fingerprint")
+	}
 }
 
 func TestWaitStatusUpdateSendsFingerprint(t *testing.T) {
