@@ -46,6 +46,17 @@ initialization marker or previously created database requires explicit recovery;
 CodeMCP must never generate a replacement in those cases. New database creation
 is an explicit action restricted to an initialized managed configuration root.
 
+The registry verifies SQLite structural integrity, foreign keys, immutable
+revision triggers, encrypted record authentication and pinned key identity.
+Its inventory exposes only keyed account hints, state and revision numbers.
+`BackupEncryptedSnapshot` makes a consistent encrypted SQLite snapshot inside
+`state/credential-backups` and verifies its contents. The matching original
+master key and initialization marker must be separately preserved for recovery;
+a database snapshot alone cannot decrypt the contents. Backups stored inside
+the same root are not off-device disaster recovery. Clearing a credential
+creates a tombstone; encrypted historical revisions and backup copies remain
+until an explicit audited retention/deletion workflow is implemented.
+
 The released encrypted SecretStore file backend remains the active credential
 authority. The SQLite registry is not automatically activated or populated;
 future migration requires backup-first verification and separate client rollout.

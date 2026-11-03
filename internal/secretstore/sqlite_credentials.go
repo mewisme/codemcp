@@ -266,16 +266,20 @@ func (r *CredentialRegistry) GetCredential(ctx context.Context, scope Domain, ac
 	if currentRevision < 1 || selectedRevision < 1 || disabled != 0 || cleared != 0 || (expiry.Valid && expiry.Int64 <= time.Now().Unix()) {
 		return "", currentRevision, ErrNotFound
 	}
-	var nonce, ciphertext []byte
+	var nonce, ciphertext, fingerprint []byte
 	err = r.db.QueryRowContext(ctx,
-		"SELECT nonce,ciphertext FROM credential_revisions WHERE scope=? AND account_key=? AND revision=?",
-		scope, accountKey, selectedRevision).Scan(&nonce, &ciphertext)
+		"SELECT nonce,ciphertext,fingerprint FROM credential_revisions WHERE scope=? AND account_key=? AND revision=?",
+		scope, accountKey, selectedRevision).Scan(&nonce, &ciphertext, &fingerprint)
 	if err != nil {
 		return "", 0, fmt.Errorf("read credential revision: %w", err)
 	}
 	plaintext, err := r.openRegistryValue(scope, accountKey, selectedRevision, nonce, ciphertext)
 	if err != nil {
 		return "", 0, err
+	}
+	digest, err := r.registryFingerprint(scope, accountKey, selectedRevision, plaintext)
+	if err != nil || !hmac.Equal(fingerprint, digest) {
+		return "", 0, errors.New("credential registry fingerprint authentication failed")
 	}
 	return string(plaintext), selectedRevision, nil
 }

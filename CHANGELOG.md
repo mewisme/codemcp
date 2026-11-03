@@ -9,6 +9,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Security
 
+- The opt-in encrypted SQLite vault now validates structural integrity, foreign keys, immutable revision triggers, every encrypted record and its keyed fingerprint before producing a verified consistent snapshot. Snapshots stay encrypted and require the matching separately preserved master key and registry marker for restore. Redacted inventory discloses account state only through keyed hints; Clear preserves historical ciphertext until an explicit audited retention policy is implemented.
+
 - SQLite registry mutations now support explicit Keep/Set/Clear with cross-process revision CAS, historical revision pin/unpin and expiry/disable policy receipts. Clear records a tombstone and cannot be reversed by merely enabling the account; only an explicit new Set restores a credential. Remote Revoke remains fail-closed until a verified remote revocation workflow is available. Existing file SecretStore remains the active backend.
 
 - The optional encrypted SQLite credential registry now stores AES-256-GCM ciphertext with randomized nonces and authenticated scope/account/revision metadata; keyed account hashes, fingerprints and idempotency receipts avoid persisting plaintext account names, secret values or request IDs in SQLite and its WAL. Revision-CAS Sets reject blank credentials and prevent stale writes. Released SecretStore stays active until verified migration.

@@ -136,13 +136,7 @@ func openCredentialRegistry(root string, create bool) (*CredentialRegistry, erro
 		return nil, fmt.Errorf("%w: master key unavailable or inconsistent: %v", ErrRegistryRecoveryRequired, err)
 	}
 
-	databasePath := filepath.Join(root, relative)
-	uriPath := filepath.ToSlash(databasePath)
-	if runtime.GOOS == "windows" {
-		uriPath = "/" + uriPath
-	}
-	dsn := (&url.URL{Scheme: "file", Path: uriPath}).String()
-	db, err := sql.Open("sqlite", dsn)
+	db, err := sql.Open("sqlite", registrySQLiteURI(filepath.Join(root, relative), false))
 	if err != nil {
 		return nil, err
 	}
@@ -274,7 +268,8 @@ func createRegistrySchema(ctx context.Context, db *sql.DB, keyDigest string) err
 			revision INTEGER NOT NULL,
 			operation TEXT NOT NULL,
 			payload_digest BLOB NOT NULL,
-			created_at INTEGER NOT NULL
+			created_at INTEGER NOT NULL,
+			FOREIGN KEY (scope,account_key) REFERENCES credential_accounts(scope,account_key)
 		)`,
 		`CREATE TABLE credential_migration_journal (
 			source_key BLOB PRIMARY KEY,
@@ -310,4 +305,16 @@ func (r *CredentialRegistry) Close() error {
 	err := r.db.Close()
 	r.db = nil
 	return err
+}
+
+func registrySQLiteURI(path string, readonly bool) string {
+	uriPath := filepath.ToSlash(path)
+	if runtime.GOOS == "windows" {
+		uriPath = "/" + uriPath
+	}
+	uri := &url.URL{Scheme: "file", Path: uriPath}
+	if readonly {
+		uri.RawQuery = "mode=ro"
+	}
+	return uri.String()
 }
