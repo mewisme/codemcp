@@ -271,6 +271,7 @@ func createRegistrySchema(ctx context.Context, db *sql.DB, keyDigest string) err
 			account_key BLOB NOT NULL,
 			revision INTEGER NOT NULL,
 			operation TEXT NOT NULL,
+			payload_digest BLOB NOT NULL,
 			created_at INTEGER NOT NULL
 		)`,
 		`CREATE TABLE credential_migration_journal (

@@ -9,6 +9,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Security
 
+- The optional encrypted SQLite credential registry now stores AES-256-GCM ciphertext with randomized nonces and authenticated scope/account/revision metadata; keyed account hashes, fingerprints and idempotency receipts avoid persisting plaintext account names, secret values or request IDs in SQLite and its WAL. Revision-CAS Sets reject blank credentials and prevent stale writes. Released SecretStore stays active until verified migration.
+
 - Added an opt-in, Go-owned SQLite credential registry schema with WAL durability, immutable credential revisions, account state, idempotency receipts, and a staged migration journal. Initialization requires an existing managed config root and a pinned master key; a missing database, marker, or key fails closed rather than recreating initialized credentials. This registry is not yet the active credential backend; released encrypted SecretStore files remain untouched.
 
 - Configuration writes now retain a durable monotonic `_cm_generation` within atomically replaced `config.json` and provide revision-checked typed non-secret updates. The shared root transaction lock serializes CLI, Desktop and other Go config clients across processes; stale writers fail without overwriting newer state, while credential changes require an explicit operation. Unix config writes flush the containing directory after replacement, and rollback handles Windows file mode semantics without weakening content validation.
