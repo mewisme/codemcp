@@ -25,13 +25,15 @@ type ConfigGetInput struct {
 }
 
 type ConfigSetInput struct {
-	Action        string
-	Key           string
-	Value         string
-	Changes       []SettingChange
-	SecretSource  string
-	ExpectedValue string
-	CheckExpected bool
+	Action           string
+	Key              string
+	Value            string
+	Changes          []SettingChange
+	SecretSource     string
+	ExpectedValue    string
+	CheckExpected    bool
+	ExpectedRevision int64
+	CheckRevision    bool
 }
 
 type desktopConfigSourceView struct {
@@ -162,12 +164,33 @@ func BindSettingOperations(dispatcher *Dispatcher, service *SettingService) erro
 			if OperationInterfaceFromContext(ctx) == OperationInterfaceDesktop {
 				if input.Key != "integrations.codegraph.enabled" ||
 					(strings.TrimSpace(input.Action) != "" && !strings.EqualFold(strings.TrimSpace(input.Action), "set")) ||
-					!input.CheckExpected || input.SecretSource != "" || len(input.Changes) != 0 ||
+					!input.CheckExpected || input.CheckRevision || input.SecretSource != "" || len(input.Changes) != 0 ||
 					(input.Value != "true" && input.Value != "false") ||
 					(input.ExpectedValue != "true" && input.ExpectedValue != "false") {
 					return nil, operationError(capability.ConfigSet, ErrorUnsupported, errors.New("desktop generic configuration mutations are restricted to confirmed CodeGraph boolean changes"))
 				}
 				return service.compareAndSet(ctx, input.Key, input.ExpectedValue, input.Value)
+			}
+			if input.CheckRevision {
+				if input.CheckExpected || input.SecretSource != "" {
+					return nil, operationError(capability.ConfigSet, ErrorInvalidArgument, errors.New("revision CAS cannot combine with an independent field comparison or secret file source"))
+				}
+				var changes []SettingChange
+				switch strings.ToLower(strings.TrimSpace(input.Action)) {
+				case "", "set":
+					changes = []SettingChange{{Key: input.Key, Value: input.Value}}
+				case "unset":
+					changes = []SettingChange{{Key: input.Key, Unset: true}}
+				case "apply":
+					changes = input.Changes
+				default:
+					return nil, operationError(capability.ConfigSet, ErrorInvalidArgument, errors.New("revision CAS supports only set, unset or apply"))
+				}
+				result, err := service.ApplyAtRevision(ctx, input.ExpectedRevision, changes)
+				if errors.Is(err, config.ErrConfigRevisionConflict) {
+					return nil, staleOperationError(capability.ConfigSet, err)
+				}
+				return result, err
 			}
 			if input.CheckExpected {
 				current, err := service.Present(ctx, input.Key)
