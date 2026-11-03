@@ -1,71 +1,48 @@
-# Offline Go dependencies for managed Linux agents
+# Go module caches for native CodeMCP agents
 
-Managed Linux agents run Go with `GOPROXY=off` and per-agent writable
-`GOCACHE=/tmp/cache`. A compiled build cache does **not** replace Go module
-sources. `GOMODCACHE=/tmp/go/pkg/mod` can instead be supplied from a **separate,
-operator-provisioned, verified staging directory**, mounted read-only by
-Bubblewrap. This feature is disabled unless explicitly configured.
+CodeMCP no longer runs a built-in Bubblewrap sandbox or mounts an
+operator-provisioned Go module staging tree. Go commands use native host
+toolchains only when an operator explicitly authorizes the trusted `host`
+execution mode. The default `sandbox` mode denies untrusted native execution
+until independently verified OS containment is available.
 
-## Trusted host provisioning
+## Native Go toolchains
 
-Run these commands **outside the managed-agent sandbox**, in an approved
-operator shell. The example destination is deliberately separate from
-`$HOME/.cm`, SSH credentials, the workspace, and other application caches:
+Trusted native foreground and background commands resolve the installed Go
+binary through the effective operator-approved PATH. Managed agent commands
+receive private paths for `HOME`, `GOCACHE`, `GOMODCACHE`, `GOPATH`, and other
+toolchain caches; a host `GOCACHE` assignment is not restored into that
+agent's private environment. These paths organize state, **not** a security
+boundary: a malicious subprocess with the CodeMCP service identity can still
+access other files readable by that OS user.
 
-```sh
-STAGE=/srv/codemcp/agent-go-modcache
-install -d -m 0700 "$STAGE"
-cd /path/to/approved/codemcp/workspace
-GOMODCACHE="$STAGE" GOPROXY=https://proxy.golang.org GOSUMDB=sum.golang.org GOTOOLCHAIN=local go mod download
-GOMODCACHE="$STAGE" GOPROXY=off GOTOOLCHAIN=local go mod verify
-# Freeze directory permissions after Go has finished writing the cache.
-find "$STAGE" -exec chmod go-w {} +
-printf 'codemcp-go-modcache-v1\n' > "$STAGE/.codemcp-go-modcache-ready"
-chmod 0600 "$STAGE/.codemcp-go-modcache-ready"
-```
-
-Use the project's trusted `go.mod` and `go.sum`, check `go mod verify` exits
-successfully, and only then publish the readiness marker. For private modules,
-use a separately reviewed trusted download/provenance policy rather than
-disabling verification. Never run networked provisioning under agent authority.
-Provisioning another module graph must invalidate the marker until the new
-tree is verified. Do not populate the stage with unrelated private modules.
-
-Set **`CM_AGENT_GO_MODCACHE_STAGING=/srv/codemcp/agent-go-modcache` in the
-trusted CodeMCP service process environment**, then restart the service.
-Workspace `config.json`, shell command environment and user-supplied
-`GOMODCACHE` do not authorize the mount. The stage must be an absolute,
-non-symlinked private directory with a Go `cache/download` metadata tree. The
-runtime rejects protected host paths, symlinks, hardlinks, special files,
-group/world-writable directories, and oversized trees before binding only
-that exact staging directory at `/tmp/go/pkg/mod`.
-
-Agent-side usage remains unchanged:
+To populate module dependencies for an approved project, use a trusted
+operator shell and the project's pinned `go.mod` and `go.sum`:
 
 ```sh
-GOPROXY=off go test ./internal/runtime/shell -count=1
+cd /path/to/approved/workspace
+go mod download
+go mod verify
+go test ./...
 ```
 
-Trusted **host** builds use Go's operating-system cache by default, separate
-from protected `~/.cm` control-plane state. Explicit `GOCACHE` overrides must
-not point into that state when invoked through MCP shell tools. Agents do not
-receive host configuration secrets. If dependencies are missing, Go fails
-offline rather than downloading from the network.
+Network downloads follow the selected Go toolchain's `GOPROXY`, `GOSUMDB`,
+private-module configuration and environment. CodeMCP does not force offline
+resolution in trusted host mode. For intentionally offline execution, arrange
+a previously populated, independently reviewed module cache and configure
+`GOPROXY=off` only after verifying that required module source archives exist.
+A compiled Go build cache alone cannot replace source modules.
 
-## Limitations and verification
+## Retired staging mount
 
-The staging marker is an **operator completion assertion**, not a signature
-or a replacement for `go.mod`/`go.sum` integrity verification. The service
-does not download or sign modules. The trusted service account can still
-mutate the stage, so the operator must freeze or exclusively own it while
-agents are using it. The sandbox mounts it read-only, preventing agent writes.
+The old `CM_AGENT_GO_MODCACHE_STAGING` variable is no longer read by the
+CodeMCP runtime. No directory is automatically mounted read-only into
+`/tmp/go/pkg/mod`, and adding this environment variable does not authorize a
+sandbox or make untrusted execution available. Existing staging directories
+are **not deleted or migrated** by this removal; operators may retain them as
+ordinary independently audited backups.
 
-Tests provide an isolated synthetic module proxy/cache, perform an offline
-`go mod verify`, and compile that module inside real Bubblewrap with network
-unshared. This verifies the mount transport and Go resolution, **not** the
-full CodeMCP package regression. Full package tests require all pinned real
-modules, including `golang.org/x/sys v0.48.0`, in the verified staging tree.
-
-Future managed-assets lifecycle work should automate prefetch, integrity
-provenance, versioned immutable snapshots and scoped module selection instead
-of requiring an operator-managed stage.
+For any future untrusted/offline agent execution, a separately verified OS
+containment adapter must enforce filesystem and network denial. Host-mode
+cache path isolation, environment filtering, or a prepared Go module tree
+cannot substitute for that boundary.

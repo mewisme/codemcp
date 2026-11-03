@@ -12,9 +12,11 @@ and the intended portable runtime and storage contract.
   lifecycle and policy controls, **not a filesystem security sandbox**.
 - An untrusted command must not silently downgrade to `host` when another
   execution mechanism is missing or fails.
-- The existing isolated Linux adapter still uses Bubblewrap. It is transitional
-  and must refuse execution when its required isolation cannot be established.
-  Non-Linux isolated execution is not yet certified as portable native execution.
+- No built-in Bubblewrap, container or user-namespace launcher remains.
+  The default `sandbox` policy refuses untrusted execution on all platforms
+  unless separately verified OS containment is installed and admitted.
+  Operators may explicitly choose trusted `host` mode without installing
+  a Linux-specific sandbox dependency.
 - Privileged broker, controller and dedicated worker-helper command binaries
   were speculative implementation paths, not installed production credential
   authorities. They have been retired. No production native grant may depend on

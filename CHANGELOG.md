@@ -31,7 +31,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Changed
 
-- Trusted Windows host shell foreground/background processes now start suspended and enter a kill-on-close Job Object before their primary thread resumes. Context cancellation, descendant termination and handle release share a bounded native lifecycle; failed job admission refuses process execution rather than falling back to a best-effort PID snapshot. Linux and macOS retain native process-group lifecycle, and Job Objects are not treated as untrusted-code isolation.
+- Removed the required Linux Bubblewrap/container/namespace execution path. Trusted native host commands now run on Windows, Linux/WSL and macOS without a sandbox binary; default untrusted mode refuses execution unless independent OS isolation is explicitly verified, with no same-user fallback.\n\n- Trusted Windows host shell foreground/background processes now start suspended and enter a kill-on-close Job Object before their primary thread resumes. Context cancellation, descendant termination and handle release share a bounded native lifecycle; failed job admission refuses process execution rather than falling back to a best-effort PID snapshot. Linux and macOS retain native process-group lifecycle, and Job Objects are not treated as untrusted-code isolation.
 
 - ChatGPT Web `integrations.chatgpt_web.connector_name` now accepts an ordered list of connector names. Agent routing tries connectors by index priority across bounded retry rounds (for example, A, B, A, B), falls back before sending a prompt, and preserves support for existing single-name configurations. CLI status and WebView trace use the ordered setting.
 
@@ -55,7 +55,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Removed
 
-- Removed the `cm config export` and `cm config import` commands and their portable JSON configuration bundle persistence. Configuration snapshot, diff, patch, verification, and secret migration remain available.
+- Retired Linux-specific Bubblewrap mount/ELF closure, argument FD, user-namespace helpers and the former read-only Go module staging mount. The legacy `CM_AGENT_GO_MODCACHE_STAGING` variable is no longer consumed; any existing staging directory is left untouched.\n\n- Removed the `cm config export` and `cm config import` commands and their portable JSON configuration bundle persistence. Configuration snapshot, diff, patch, verification, and secret migration remain available.
 - Retired the experimental standalone privileged credential-broker, provisioning and worker-helper executables and their broker-only native-acceptance scripts. They were never active credential authorities; existing SecretStore data and the explicit trusted-host shell mode are unchanged.
 - Removed the unreleased broker-owned native worker principal, root lease, helper IPC and process-admission code, replacing lifecycle bookkeeping with agent-owned cancellation and private-state cleanup. Isolated untrusted execution remains dependent on a verified adapter; explicit host execution remains an operator trust choice.
 
@@ -203,35 +203,25 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 - Linux managed-agent Go module staging now rejects protected credential/config subtrees and entries owned by unrelated host users even if a staging directory is marked ready, preventing accidental disclosure through an operator-configured cache mount. Background process cleanup/shutdown now preserves the first accepted terminal intent, so a cleanup racing with global shutdown cannot misreport shutdown as agent-stopped. Added isolated regression coverage for both cases; full shell package tests still require the pinned Go module sources.
 
-- Linux managed-agent sandbox can opt in to an operator-provisioned **read-only Go module staging cache** without mounting the host `$HOME`, `.cm` configuration, or host `GOCACHE`. The trusted service-only `CM_AGENT_GO_MODCACHE_STAGING` selector validates a finalized Go module cache tree, rejects protected paths, linked/special files and unsafe permissions, and mounts it at `/tmp/go/pkg/mod`; per-agent `GOCACHE=/tmp/cache`, offline Go proxy and network isolation remain unchanged. Synthetic Go modules successfully compile inside real Bubblewrap with `GOPROXY=off`; full CodeMCP shell tests still require provisioning the project's actual pinned dependencies.
 
 - Background `ProcessManager.Shutdown` now permanently fences future process starts under the same admission mutex before snapshotting running processes. This prevents a concurrently admitted process from escaping shutdown; new regression coverage checks rejection after shutdown and idempotent teardown. Full package verification remains blocked by uncached Go `golang.org/x/sys` under the isolated offline runtime.
 
-- Linux sandbox ELF dependency closure now inspects `DT_NEEDED` even when a binary has no explicit RUNPATH and fails closed if an imported library cannot be verified in its scoped dependency closure or mounted system-library roots. Regression fixtures cover a deleted custom shared library, protected `.ssh` library, and real Bubblewrap execution of an ELF with a `$ORIGIN`-relative `.so`; this remains a bounded loader search rather than complete dynamic-linker emulation.
 
 - Linux managed shell mount planning now validates and reserves the required shell executable and its interpreter/library closure **before** consuming the bounded optional host PATH mount budget. Missing/unsafe required executables fail closed instead of being silently skipped when PATH contains hundreds of entries. Added isolated regression coverage for provider-last and provider-missing cases.
 
 - Managed background agent processes now keep their Linux OS-sandbox launcher bound to the process lifetime rather than the MCP request lifetime, preserving active jobs after request cancellation while rejecting canceled requests before launch admission. Added regression coverage for the replaced `exec.CommandContext` wrapper, request cancellation and explicit agent-owned process cleanup. Full `start_process` integration and Go package tests still require the isolated offline module cache.
 
-- Added a native Linux Bubblewrap process-start regression exercising a large `--args FD` manifest through `exec.Cmd.Start` and `Wait`, verifying the expected background command output. This tests the launcher FD transport independently; CodeMCP's `start_process` orchestration/transport and cleanup acceptance remain separate.
 
-- Linux managed shells now prioritize executables named by a bounded inspection of their command arguments and shell source before mapping optional host PATH binaries. This makes explicitly invoked custom tools reachable beyond the 256-file mount budget without mounting whole toolchain folders; regression tests cover late-PATH ordering and the real Bubblewrap foreground command path. Dynamically constructed commands and full OS-level acceptance remain pending.
 
 - Managed Linux executable closure now rejects an unavailable `#!/usr/bin/env` interpreter for a required shell provider, while skipping an invalid optional PATH entry without blocking unrelated agents. System executable symlinks are resolved and checked before trusting their target, preventing references to protected host paths. Added synthetic missing-interpreter and optional-tool regression coverage.
 
 - Linux managed-agent shell preparation now skips broken **optional** PATH executables (such as invalid shebang or symlink closures) while failing closed for the selected required shell provider. This prevents an unrelated host utility from denying every agent shell launch; regression tests check both paths. Foreground/background end-to-end verification remains separate.
 
-- Managed Linux agent executable closure now discovers ELF `DT_NEEDED` libraries from explicit `RUNPATH`/`RPATH` entries (including `$ORIGIN` paths), recursively maps individual trusted shared-library files, and rejects protected library sources without binding whole runtime directories. Synthetic GCC-built dynamic executable tests cover permitted and protected library locations. Broader loader search rules and full Bubblewrap runtime regression remain pending.
 
-- Linux managed-shell toolchain mounts now inspect bounded shebang chains and ELF `PT_INTERP` to locate interpreter executables without granting broad host filesystem mounts. `#!/usr/bin/env` accepts arbitrary safe executable names rather than a language allowlist; protected paths, invalid links and interpreter cycles fail closed. Removed the blanket read-only `/opt` system mount so third-party executables must use scoped per-file mappings. Additional dynamic-loader search paths and complete Bubblewrap integration tests remain outstanding.
 
-- Fixed Linux managed-shell Bubblewrap `--args FD` dispatch: only sandbox setup options are loaded from the argument file; the command and its arguments remain on the caller argv as required by Bubblewrap. Previously a large mount plan could produce only a usage message because Bubblewrap received no executable. Added regression assertions that the FD manifest contains options and preserves the inline command, and rejects manifests without a command.
 
-- Linux Bubblewrap launch now supports passing large argument manifests through an unlinked private file descriptor (`--args FD`) instead of process argv. This reduces host `execve` argv pressure for long mount plans without changing Bubblewrap's independent 9,000-parsed-argument limit; executable mount counts remain separately bounded. The manifest excludes environment values; tests cover NUL validation, manifest ordering and a real Bubblewrap fd handoff.
 
-- Managed Linux agent shells now bound external executable mounts to avoid both the previous 4,096-executable startup failure and Bubblewrap's 9,000-argument limit, prioritizing the selected shell provider and earlier host PATH entries. PATH discovery preserves user ordering; Bubblewrap also accepts commands with empty Args and preserves explicit argv[0]. Added regression coverage for oversized lists, the Bubblewrap argument budget and environment-value exposure; tools beyond the current mount budget still need on-demand closure support. Full Bubblewrap integration tests remain required before acceptance.
 
-- Linux managed-agent Bubblewrap now discovers additional executable files from effective host PATH instead of a fixed set of system directories and maps selected host binaries read-only without binding whole user homes. Managed shell PATH retains accepted external tool directories; Bubblewrap no longer serializes its current child environment values through `--setenv` argv. Comprehensive runtime/toolchain integration acceptance remains pending the isolated Go dependency-cache setup.
 
 - Plan execution lease recovery can now revoke an unattributed legacy lease after verified local operator approval, without forging ownership metadata or bypassing active locks. Recovery records whether the lease had verified provenance, rejects inconsistent owner metadata, and rechecks ownership before revocation. Plan recovery approval responses now explain local Desktop and CLI review options and report pending requests when a waiting tool call expires.
 
@@ -239,7 +229,6 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 - Plan execution lease recovery now uses an exact, one-shot operator approval decision instead of an unconfigured production authorizer; a cross-process worktree owner lock prevents revoking active runtimes, and recovery revalidates the marker after approval without holding the manager mutex during reviewer actions and writes an on-disk approval/outcome journal without exposing lease tokens. Queue previews distinguish abandoned durable leases from eligible plans and continue to permit verified same-session phase readmission. Generic workspace file tools cannot modify or delete the managed execution lease directory, and managed Linux agent shells see a private mount instead of the host's execution markers.
 
-- Managed-agent background sandbox regression coverage now executes the actual Linux Bubblewrap launcher and verifies workspace access, isolated HOME, and denial of a private credential fixture outside the workspace.
 
 - Destructive config lifecycle operations now validate the entire managed root and owned-entry structure before purging secrets or removing files; browser profile discovery/locking runs before secret purge, and unsafe or substituted paths fail closed.
 
@@ -247,7 +236,6 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 - Encrypted secretstore master-key publication now synchronizes key and parent directories on Unix, verifies file identity through publish and read paths, and fails closed on observed substitution. Windows retains file sync and directory identity checks without promising unsupported directory-metadata fsync.
 
-- Linux/WSL managed-agent shell commands now use OS-enforced Bubblewrap filesystem/network isolation with private HOME/config, while agent background processes use the same restricted launcher and process-tree cleanup; unsupported hosts fail closed. Trusted Bubblewrap discovery also handles root-owned executables appearing with unmapped UID in nested user namespaces. Developer shell and Makefile access to `$HOME/.cm` remains unchanged.
 
 - Legacy tunnel admin credentials are scrubbed from merged `config.json` during migration after being stored in the encrypted secretstore, preventing plaintext admin key retention across repeated config saves.
 
