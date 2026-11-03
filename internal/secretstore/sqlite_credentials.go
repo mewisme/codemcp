@@ -147,11 +147,11 @@ func (r *CredentialRegistry) PutCredential(ctx context.Context, scope Domain, ac
 	if err != nil {
 		return CredentialReceipt{}, err
 	}
-	tx, err := r.db.BeginTx(ctx, nil)
+	tx, err := r.beginRegistryWrite(ctx)
 	if err != nil {
 		return CredentialReceipt{}, err
 	}
-	defer tx.Rollback()
+	defer rollbackRegistryWrite(tx)
 	var previousScope string
 	var previousAccount []byte
 	var previousDigest []byte
@@ -203,8 +203,8 @@ func (r *CredentialRegistry) PutCredential(ctx context.Context, scope Domain, ac
 		return CredentialReceipt{}, err
 	}
 	if _, err := tx.ExecContext(ctx,
-		"UPDATE credential_accounts SET current_revision=?, updated_at=? WHERE scope=? AND account_key=?",
-		next, now, scope, accountKey); err != nil {
+		"UPDATE credential_accounts SET current_revision=?,value_revision=?,disabled=0,cleared=0,expires_at=NULL,updated_at=? WHERE scope=? AND account_key=?",
+		next, next, now, scope, accountKey); err != nil {
 		return CredentialReceipt{}, err
 	}
 	if _, err := tx.ExecContext(ctx,
@@ -212,10 +212,35 @@ func (r *CredentialRegistry) PutCredential(ctx context.Context, scope Domain, ac
 		requestKey, scope, accountKey, next, "set", fingerprint, now); err != nil {
 		return CredentialReceipt{}, err
 	}
-	if err := tx.Commit(); err != nil {
+	if _, err := tx.ExecContext(ctx, "COMMIT"); err != nil {
 		return CredentialReceipt{}, err
 	}
 	return CredentialReceipt{Revision: next}, nil
+}
+
+func (r *CredentialRegistry) beginRegistryWrite(ctx context.Context) (*sql.Conn, error) {
+	if r == nil || r.db == nil {
+		return nil, ErrUnavailable
+	}
+	conn, err := r.db.Conn(ctx)
+	if err != nil {
+		return nil, err
+	}
+	if _, err := conn.ExecContext(ctx, "BEGIN IMMEDIATE"); err != nil {
+		_ = conn.Close()
+		return nil, err
+	}
+	return conn, nil
+}
+
+func rollbackRegistryWrite(conn *sql.Conn) {
+	if conn == nil {
+		return
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+	defer cancel()
+	_, _ = conn.ExecContext(ctx, "ROLLBACK")
+	_ = conn.Close()
 }
 
 func (r *CredentialRegistry) GetCredential(ctx context.Context, scope Domain, account string) (string, int64, error) {
@@ -227,18 +252,18 @@ func (r *CredentialRegistry) GetCredential(ctx context.Context, scope Domain, ac
 		return "", 0, err
 	}
 	var currentRevision, selectedRevision int64
-	var disabled int
+	var disabled, cleared int
 	var expiry sql.NullInt64
 	err = r.db.QueryRowContext(ctx,
-		"SELECT current_revision,COALESCE(selected_revision,current_revision),disabled,expires_at FROM credential_accounts WHERE scope=? AND account_key=?",
-		scope, accountKey).Scan(&currentRevision, &selectedRevision, &disabled, &expiry)
+		"SELECT current_revision,COALESCE(selected_revision,value_revision),disabled,cleared,expires_at FROM credential_accounts WHERE scope=? AND account_key=?",
+		scope, accountKey).Scan(&currentRevision, &selectedRevision, &disabled, &cleared, &expiry)
 	if errors.Is(err, sql.ErrNoRows) {
 		return "", 0, ErrNotFound
 	}
 	if err != nil {
 		return "", 0, err
 	}
-	if currentRevision < 1 || selectedRevision < 1 || disabled != 0 || (expiry.Valid && expiry.Int64 <= time.Now().Unix()) {
+	if currentRevision < 1 || selectedRevision < 1 || disabled != 0 || cleared != 0 || (expiry.Valid && expiry.Int64 <= time.Now().Unix()) {
 		return "", currentRevision, ErrNotFound
 	}
 	var nonce, ciphertext []byte

@@ -244,8 +244,10 @@ func createRegistrySchema(ctx context.Context, db *sql.DB, keyDigest string) err
 			scope TEXT NOT NULL,
 			account_key BLOB NOT NULL,
 			current_revision INTEGER NOT NULL DEFAULT 0,
+			value_revision INTEGER NOT NULL DEFAULT 0,
 			selected_revision INTEGER,
 			disabled INTEGER NOT NULL DEFAULT 0 CHECK (disabled IN (0,1)),
+			cleared INTEGER NOT NULL DEFAULT 0 CHECK (cleared IN (0,1)),
 			expires_at INTEGER,
 			updated_at INTEGER NOT NULL,
 			PRIMARY KEY (scope, account_key)
