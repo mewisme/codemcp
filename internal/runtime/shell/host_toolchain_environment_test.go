@@ -102,3 +102,42 @@ func TestHostForegroundAndBackgroundSharePrivateToolchainCaches(t *testing.T) {
 		t.Fatalf("host execution lost its private cache root before cleanup: %v", err)
 	}
 }
+
+func TestTrustedHostRunsUnlistedNativeToolchainFromOperatorPATH(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("POSIX executable fixture")
+	}
+	t.Setenv(configformat.EnvConfigDir, t.TempDir())
+	manager, workspaceID, _ := newShellTestManager(t)
+	bin := t.TempDir()
+	writeProviderFixtureAt(t, filepath.Join(bin, "unlisted-native-tool"), 0755, "#!/bin/sh\nprintf native-toolchain-ok\n")
+	if err := manager.ApplyShellPolicySnapshot(AgentSandboxModeHost, nil, nil, []string{bin}); err != nil {
+		t.Fatal(err)
+	}
+	identity := uniqueShellTestAgentIdentity(t)
+	t.Cleanup(func() { _ = CleanupAgentShellEnvironment(identity) })
+	ctx := WithAgentIdentity(context.Background(), identity)
+	foreground, err := manager.Exec(ctx, workspaceID, "unlisted-native-tool")
+	if err != nil || foreground.ExitCode != 0 || foreground.Stdout != "native-toolchain-ok" {
+		t.Fatalf("foreground toolchain lookup failed: result=%#v err=%v", foreground, err)
+	}
+	processes := NewProcessManager(manager.workspaces, manager)
+	defer func() { _ = processes.Shutdown(context.Background()) }()
+	started, err := processes.Start(ctx, workspaceID, "unlisted-native-tool")
+	if err != nil {
+		t.Fatal(err)
+	}
+	process, err := processes.get(workspaceID, started.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	select {
+	case <-process.done:
+	case <-time.After(5 * time.Second):
+		t.Fatal("native toolchain process did not terminate")
+	}
+	output, err := processes.Output(workspaceID, started.ID, 1024)
+	if err != nil || output.ExitCode == nil || *output.ExitCode != 0 || strings.TrimSpace(output.Stdout) != "native-toolchain-ok" {
+		t.Fatalf("background toolchain lookup failed: output=%#v err=%v", output, err)
+	}
+}
