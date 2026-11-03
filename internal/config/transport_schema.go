@@ -165,7 +165,7 @@ func backupTransportMigration(path string, data []byte) error {
 	existing, mode, err := readConfigFile(filepath.Join(filepath.Dir(path), backup))
 	switch {
 	case err == nil:
-		if mode != 0600 {
+		if !configFileModeMatchesAtomicWrite(mode) {
 			return errors.New("transport migration backup has unsafe permissions; explicit recovery required")
 		}
 		if !bytes.Equal(existing, data) {

@@ -2,20 +2,15 @@ package application
 
 import (
 	"context"
-	"crypto/sha256"
 	"errors"
 	"fmt"
-	"os"
-	"path/filepath"
 	"reflect"
-	"runtime"
 	"strings"
 	"sync"
 
 	"go.mewis.me/codemcp/internal/capability"
 	"go.mewis.me/codemcp/internal/config"
 	typesafeintegration "go.mewis.me/codemcp/internal/integrations/typesafe"
-	"go.mewis.me/codemcp/internal/oslock"
 	"go.mewis.me/codemcp/internal/secretstore"
 	tracepkg "go.mewis.me/codemcp/internal/trace"
 	"go.mewis.me/codemcp/internal/tunnel"
@@ -55,73 +50,17 @@ func withStaticSettingTransaction(run func() error) error {
 }
 
 func configMutationLockPath(root string) (string, error) {
-	if strings.TrimSpace(root) == "" {
-		return "", errors.New("configuration root is required for locking")
-	}
-	absolute, err := filepath.Abs(root)
-	if err != nil {
-		return "", fmt.Errorf("resolve configuration root for locking: %w", err)
-	}
-	absolute = filepath.Clean(absolute)
-	if filepath.Dir(absolute) == absolute {
-		return "", fmt.Errorf("refusing to lock filesystem root: %s", root)
-	}
-	parent := filepath.Dir(absolute)
-	if err := os.MkdirAll(parent, 0700); err != nil {
-		return "", fmt.Errorf("prepare configuration lock directory: %w", err)
-	}
-	parent, err = filepath.EvalSymlinks(parent)
-	if err != nil {
-		return "", fmt.Errorf("resolve configuration lock directory: %w", err)
-	}
-	identity := filepath.Join(parent, filepath.Base(absolute))
-	if runtime.GOOS == "windows" {
-		identity = strings.ToLower(identity)
-	}
-	digest := sha256.Sum256([]byte(identity))
-	return filepath.Join(parent, fmt.Sprintf(".config-setting-%x.lock", digest[:16])), nil
+	return config.RootTransactionLockPath(root)
 }
 
 func withConfigRootTransaction(root string, run func() error) error {
 	staticSettingTransactionMu.Lock()
 	defer staticSettingTransactionMu.Unlock()
-	path, err := configMutationLockPath(root)
-	if err != nil {
-		return err
-	}
-	if err := validateConfigMutationLockFile(path); err != nil {
-		return err
-	}
-	lock, err := oslock.Acquire(path, oslock.Exclusive)
-	if err != nil {
-		return fmt.Errorf("lock configuration mutation: %w", err)
-	}
-	defer lock.Release()
-	if err := validateConfigMutationLockFile(path); err != nil {
-		return err
-	}
-	same, err := lock.SameFile(path)
-	if err != nil {
-		return fmt.Errorf("verify configuration lock identity: %w", err)
-	}
-	if !same {
-		return fmt.Errorf("configuration lock identity changed: %s", path)
-	}
-	return run()
+	return config.WithRootTransaction(root, run)
 }
 
 func validateConfigMutationLockFile(path string) error {
-	info, err := os.Lstat(path)
-	if errors.Is(err, os.ErrNotExist) {
-		return nil
-	}
-	if err != nil {
-		return fmt.Errorf("inspect configuration lock: %w", err)
-	}
-	if !info.Mode().IsRegular() || (runtime.GOOS != "windows" && info.Mode().Perm()&0077 != 0) {
-		return fmt.Errorf("refusing unsafe configuration lock file: %s", path)
-	}
-	return nil
+	return config.ValidateRootTransactionLockFile(path)
 }
 
 func (s *SettingService) compareAndSet(ctx context.Context, key, expected, value string) (SettingResult, error) {

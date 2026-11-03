@@ -49,7 +49,16 @@ func writeConfigFile(path string, data []byte, perm os.FileMode) error {
 		return err
 	}
 	defer root.Close()
-	return state.WriteFileAtomicRoot(root, name, data, perm)
+	if err := state.WriteFileAtomicRoot(root, name, data, perm); err != nil {
+		return err
+	}
+	// Atomic replacement already flushes the newly written file. Persist
+	// the containing directory entry as well on platforms that support it,
+	// otherwise a power loss can discard the rename after a reported success.
+	if err := syncConfigDirectory(root); err != nil {
+		return fmt.Errorf("configuration file was replaced but directory durability is uncertain; explicit recovery required: %w", err)
+	}
+	return nil
 }
 
 func removeConfigFile(path string) error {

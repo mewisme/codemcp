@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"math"
 	"os"
 	"path/filepath"
 	"sort"
@@ -1139,6 +1140,9 @@ func validatePersistedConfigState(path string, data []byte) error {
 	if err := requireConfigJSONObject(path, data); err != nil {
 		return err
 	}
+	if _, err := parseConfigGeneration(data); err != nil {
+		return err
+	}
 	cfg := Default()
 	if err := configformat.Unmarshal(configformat.JSON, data, &cfg); err != nil {
 		return fmt.Errorf("decode existing configuration %q: %w", path, err)
@@ -1193,8 +1197,16 @@ func mergeConfigData(path string, persisted, runtime Config) ([]byte, error) {
 	tunnelOverlay["organization_id"] = persisted.Tunnel.OrganizationID
 
 	var base any = map[string]any{}
+	var previousGeneration int64
 	existingData, _, readErr := readConfigFile(path)
 	if readErr == nil {
+		previousGeneration, err = parseConfigGeneration(existingData)
+		if err != nil {
+			return nil, err
+		}
+		if previousGeneration == math.MaxInt64 {
+			return nil, errors.New("configuration generation exhausted; explicit recovery required")
+		}
 		base, err = configformat.DecodeGeneric(configformat.JSON, existingData)
 		if err != nil {
 			return nil, fmt.Errorf("decode existing configuration for merge: %w", err)
@@ -1206,6 +1218,10 @@ func mergeConfigData(path string, persisted, runtime Config) ([]byte, error) {
 	if !ok {
 		return nil, errors.New("configuration must be an object")
 	}
+	// The content and generation share one atomic config.json replacement.
+	// Higher-level mutation APIs hold the canonical cross-process lock before
+	// loading or saving, so a completed generation cannot be reused.
+	merged[configGenerationField] = previousGeneration + 1
 	mergedTransports := ensureGenericObject(merged, "transports")
 	if shellOverlay, ok := overlayRoot["shell"].(map[string]any); ok {
 		shell := ensureGenericObject(merged, "shell")
@@ -1332,7 +1348,7 @@ func restoreSnapshotIfUnchanged(path string, snapshot fileSnapshot, expected []b
 	if err != nil {
 		return fmt.Errorf("refuse configuration rollback without verifying current state %q: %w", path, err)
 	}
-	if mode != 0600 || !bytes.Equal(current, expected) {
+	if !configFileModeMatchesAtomicWrite(mode) || !bytes.Equal(current, expected) {
 		return fmt.Errorf("refuse configuration rollback: %q changed since save", path)
 	}
 	return restoreSnapshot(path, snapshot)
@@ -1371,7 +1387,7 @@ func rollbackConfigSave(configPath, secretPath string, configSnapshot, secretSna
 		return fmt.Errorf("refuse tunnel rollback without inspecting proposed state: %w", expectedTunnelErr)
 	}
 	configNow, err := snapshotFile(configPath)
-	if err != nil || !configNow.exists || configNow.mode != 0600 || !bytes.Equal(configNow.data, expectedConfig) {
+	if err != nil || !configNow.exists || !configFileModeMatchesAtomicWrite(configNow.mode) || !bytes.Equal(configNow.data, expectedConfig) {
 		return errors.Join(errors.New("refuse configuration rollback: config changed since save"), err)
 	}
 	current, err := snapshotFile(secretPath)
