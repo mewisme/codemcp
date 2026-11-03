@@ -68,6 +68,83 @@ func TestMCPHTTPModernSessionlessDoesNotClaimController(t *testing.T) {
 	}
 }
 
+func TestMCPHTTPModernAuthenticatedCredentialCanAcknowledgeRules(t *testing.T) {
+	const loopToken, cloudToken = "shared-modern-credential", "shared-modern-credential"
+	a := newStandardHTTPTestApp(t, func(cfg *config.Config) {
+		cfg.HTTP.MCP.Auth.Enabled = true
+		cfg.HTTP.MCP.Auth.TokenHash = auth.HashToken(loopToken)
+		cfg.Integrations.Cloudflare.Quick.Enabled = true
+		cfg.Integrations.Cloudflare.Auth.Enabled = true
+		cfg.Integrations.Cloudflare.Auth.TokenHash = auth.HashToken(cloudToken)
+		cfg.Shell.Execution.Mode = config.ShellExecutionHost
+	})
+	root, err := testutil.MkdirTemp("modern-credential-workspace-")
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = testutil.RemoveAll(root) })
+	workspace, err := a.Tools.Workspaces.Register(root)
+	if err != nil {
+		t.Fatal(err)
+	}
+	loopback := httptest.NewServer(a.MCPHandler())
+	defer loopback.Close()
+	cloudflare := httptest.NewServer(a.CloudflareMCPHandler())
+	defer cloudflare.Close()
+	for _, test := range []struct{ name, endpoint string }{
+		{name: "loopback", endpoint: loopback.URL + "/mcp?token=" + loopToken},
+		{name: "cloudflare", endpoint: cloudflare.URL + "/mcp?token=" + cloudToken},
+	} {
+		t.Run(test.name, func(t *testing.T) {
+			client := sdkmcp.NewClient(&sdkmcp.Implementation{Name: "modern-credential-client", Version: "1.0"}, nil)
+			session, err := client.Connect(t.Context(), &sdkmcp.StreamableClientTransport{Endpoint: test.endpoint, DisableStandaloneSSE: true}, &sdkmcp.ClientSessionOptions{ProtocolVersion: mcp.SupportedProtocolVersion})
+			if err != nil {
+				t.Fatal(err)
+			}
+			defer session.Close()
+			if session.ID() != "" {
+				t.Fatalf("unexpected session ID for modern request: %q", session.ID())
+			}
+			preflight, err := session.CallTool(t.Context(), &sdkmcp.CallToolParams{
+				Name: "fanout_turn", Arguments: map[string]any{"workspace_id": workspace.ID, "action": "status", "prompt": "inspect"},
+			})
+			if err != nil || preflight == nil || !preflight.IsError {
+				t.Fatalf("unauthorized rules preflight accepted: result=%#v error=%v", preflight, err)
+			}
+			ctx := codexStreamableJSON(t, callCodexStreamableTool(t, session, &sdkmcp.CallToolParams{
+				Name: "project_context", Arguments: map[string]any{"workspace_id": workspace.ID, "strict_rules": true, "include_memory": false, "include_skills": false},
+			}))
+			if ctx["workspace_id"] != workspace.ID {
+				t.Fatalf("modern context failed: %#v", ctx)
+			}
+			loaded := codexStreamableJSON(t, callCodexStreamableTool(t, session, &sdkmcp.CallToolParams{
+				Name: "load_rules", Arguments: map[string]any{"workspace_id": workspace.ID},
+			}))
+			if loaded["complete"] != true {
+				t.Fatalf("modern rules incomplete: %#v", loaded)
+			}
+			ack := codexStreamableJSON(t, callCodexStreamableTool(t, session, &sdkmcp.CallToolParams{
+				Name: "ack_rules", Arguments: map[string]any{"workspace_id": workspace.ID, "revision": loaded["revision"]},
+			}))
+			if ack["acknowledged"] != true {
+				t.Fatalf("modern rules not acknowledged: %#v", ack)
+			}
+			result := codexStreamableJSON(t, callCodexStreamableTool(t, session, &sdkmcp.CallToolParams{
+				Name: "fanout_turn", Arguments: map[string]any{"workspace_id": workspace.ID, "action": "status", "prompt": "inspect"},
+			}))
+			if _, ok := result["mode"].(string); !ok {
+				t.Fatalf("modern tool lacked controller authority: %#v", result)
+			}
+			command := codexStreamableJSON(t, callCodexStreamableTool(t, session, &sdkmcp.CallToolParams{
+				Name: "run_command", Arguments: map[string]any{"workspace_id": workspace.ID, "command": "pwd"},
+			}))
+			if command["exit_code"] != float64(0) {
+				t.Fatalf("modern shell rejected an acknowledged controller: %#v", command)
+			}
+		})
+	}
+}
+
 func connectCodexStreamableSession(t *testing.T, endpoint string) *sdkmcp.ClientSession {
 	t.Helper()
 	client := sdkmcp.NewClient(&sdkmcp.Implementation{Name: "codex-trusted-controller-test", Version: "1.0.0"}, nil)
@@ -94,6 +171,11 @@ func callCodexStreamableTool(t *testing.T, session *sdkmcp.ClientSession, params
 		t.Fatalf("%s tools/call failed: %v", params.Name, err)
 	}
 	if result == nil || result.IsError || len(result.Content) == 0 {
+		if result != nil && result.IsError && len(result.Content) > 0 {
+			if message, ok := result.Content[0].(*sdkmcp.TextContent); ok {
+				t.Fatalf("%s tools/call returned error: %s", params.Name, message.Text)
+			}
+		}
 		t.Fatalf("%s tools/call result = %#v", params.Name, result)
 	}
 	return result

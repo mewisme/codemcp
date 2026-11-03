@@ -13,6 +13,9 @@ import (
 	"time"
 
 	sdkmcp "github.com/modelcontextprotocol/go-sdk/mcp"
+
+	"go.mewis.me/codemcp/internal/auth"
+	"go.mewis.me/codemcp/internal/tools"
 )
 
 type sdkHTTPIngress struct {
@@ -28,6 +31,8 @@ type sdkHTTPIngress struct {
 	handler       http.Handler
 	modernServer  *SDKServer
 	modernHandler http.Handler
+	principalMu   sync.Mutex
+	principals    map[string]*SDKServer
 	err           error
 }
 
@@ -49,6 +54,13 @@ func (i *sdkHTTPIngress) close() {
 			}
 			if i.modernServer != nil {
 				i.modernServer.Close()
+			}
+			i.principalMu.Lock()
+			servers := i.principals
+			i.principals = nil
+			i.principalMu.Unlock()
+			for _, server := range servers {
+				server.Close()
 			}
 			i.requests.Wait()
 			// An admitted initialization may have connected after the first snapshot.
@@ -103,8 +115,29 @@ func (h *HTTPRuntime) CompatibleHandler(cloudflare bool) (http.Handler, error) {
 		if ingress.err != nil {
 			return
 		}
-		ingress.modernHandler = sdkmcp.NewStreamableHTTPHandler(func(*http.Request) *sdkmcp.Server {
-			return ingress.modernServer.Server
+		ingress.modernHandler = sdkmcp.NewStreamableHTTPHandler(func(r *http.Request) *sdkmcp.Server {
+			principal := auth.VerifiedTokenPrincipal(r.Context())
+			if principal == "" {
+				return ingress.modernServer.Server
+			}
+			ingress.principalMu.Lock()
+			defer ingress.principalMu.Unlock()
+			if ingress.closed.Load() {
+				return nil
+			}
+			if server := ingress.principals[principal]; server != nil {
+				return server.Server
+			}
+			server, err := NewSDKServerWithProfileAuth(h.Server.Tools, source, "", "", h.Server.Profile, h.Server.AuthRequirements...)
+			if err != nil {
+				return nil
+			}
+			server.authPrincipal = "authenticated:" + source + ":" + principal
+			if ingress.principals == nil {
+				ingress.principals = make(map[string]*SDKServer)
+			}
+			ingress.principals[principal] = server
+			return server.Server
 		}, &sdkmcp.StreamableHTTPOptions{Stateless: true, PropagateRequestCancellation: true})
 	})
 	if ingress.err != nil {
@@ -125,6 +158,9 @@ func (h *HTTPRuntime) CompatibleHandler(cloudflare bool) (http.Handler, error) {
 		defer stop()
 		r = r.WithContext(ctx)
 		if hasCodeMCPExtendedHeaders(r.Header) {
+			if principal := auth.VerifiedTokenPrincipal(r.Context()); principal != "" {
+				r = r.WithContext(tools.WithTrustedControllerID(r.Context(), "authenticated:"+source+":"+principal))
+			}
 			h.ServeHTTP(w, r)
 			return
 		}

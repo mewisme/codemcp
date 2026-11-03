@@ -73,6 +73,35 @@ func TestDynamicHashedMiddlewareReadsCurrentSettingsPerRequest(t *testing.T) {
 	}
 }
 
+func TestHashedMiddlewareAuthenticatedPrincipal(t *testing.T) {
+	token := GenerateToken("test")
+	var principal string
+	next := http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		principal = VerifiedTokenPrincipal(r.Context())
+		w.WriteHeader(http.StatusNoContent)
+	})
+	request := httptest.NewRequest(http.MethodGet, "/", nil)
+	request.Header.Set("Authorization", "Bearer "+token)
+	recorder := httptest.NewRecorder()
+	HashedMiddleware(true, HashToken(token), next).ServeHTTP(recorder, request)
+	if recorder.Code != http.StatusNoContent || principal == "" || principal == token {
+		t.Fatalf("valid credential principal status=%d present=%t", recorder.Code, principal != "")
+	}
+	request.Header.Set("Authorization", "Bearer wrong")
+	principal = ""
+	recorder = httptest.NewRecorder()
+	HashedMiddleware(true, HashToken(token), next).ServeHTTP(recorder, request)
+	if recorder.Code != http.StatusUnauthorized || principal != "" {
+		t.Fatalf("invalid credential leaked principal status=%d", recorder.Code)
+	}
+	request.Header.Del("Authorization")
+	recorder = httptest.NewRecorder()
+	HashedMiddleware(false, HashToken(token), next).ServeHTTP(recorder, request)
+	if recorder.Code != http.StatusNoContent || principal != "" {
+		t.Fatalf("disabled auth promoted principal status=%d", recorder.Code)
+	}
+}
+
 func TestMiddlewareAndTokenSources(t *testing.T) {
 	next := http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) { w.WriteHeader(http.StatusNoContent) })
 	for _, test := range []struct {

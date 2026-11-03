@@ -1,10 +1,22 @@
 package auth
 
 import (
+	"context"
 	"crypto/sha256"
 	"crypto/subtle"
+	"encoding/hex"
 	"net/http"
 )
+
+type verifiedTokenContextKey struct{}
+
+func VerifiedTokenPrincipal(ctx context.Context) string {
+	if ctx == nil {
+		return ""
+	}
+	value, _ := ctx.Value(verifiedTokenContextKey{}).(string)
+	return value
+}
 
 func Middleware(token string, next http.Handler) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
@@ -28,7 +40,9 @@ func DynamicHashedMiddleware(settings func() (bool, string), next http.Handler) 
 			return
 		}
 		if tokenHash != "" && ValidateRequestHash(r, tokenHash) {
-			next.ServeHTTP(w, r)
+			principal := sha256.Sum256([]byte(tokenHash))
+			ctx := context.WithValue(r.Context(), verifiedTokenContextKey{}, hex.EncodeToString(principal[:]))
+			next.ServeHTTP(w, r.WithContext(ctx))
 			return
 		}
 		unauthorized(w)

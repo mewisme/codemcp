@@ -21,6 +21,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- Authenticated modern sessionless MCP clients connected through loopback HTTP or Cloudflare can now establish credential-scoped trusted controller state, complete strict rules acknowledgement and execute workspace tools. Unauthenticated requests remain untrusted, and loopback and Cloudflare retain independent ingress identities even when configured with the same token; clients sharing one credential still share a controller identity.
 - CLI `up`, `restart`, and `status` now report configured service readiness consistently, show Cloudflare endpoint details from live status, and avoid repeating readiness messages already streamed during startup.
 - Rotating or toggling the Cloudflare MCP bearer credential now hot-reloads backend authentication without restarting the Cloudflare Quick or managed connector; existing handlers reject the previous bearer after activation, while connector connection changes still require a server restart.
 - Interactive CLI secret prompts now keep long masked credentials on one terminal line, abbreviate the mask with a character count, and adapt to terminal resizing without exposing the entered value.
@@ -32,6 +33,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - CLI failures now present structured multiline reasons and explicit, copyable remediation commands for supported HTTP/Cloudflare auth, transport, runtime, credential recovery, and setup failures, without changing security approval or credential-isolation requirements. Unknown errors remain literal rather than being split on arbitrary semicolons.
 
 ### Changed
+
+- Canonical `config_set` accepts optional `CheckRevision`/`ExpectedRevision` for typed `set`, `unset` and `apply` operations. Stale snapshots return a conflict, successful mutations report the committed generation, and independent credential/resource stores retain their own authority. Desktop's existing CodeGraph-only edit policy is unchanged.
 
 - Removed the required Linux Bubblewrap/container/namespace execution path. Trusted native host commands now run on Windows, Linux/WSL and macOS without a sandbox binary; default untrusted mode refuses execution unless independent OS isolation is explicitly verified, with no same-user fallback.\n\n- Trusted Windows host shell foreground/background processes now start suspended and enter a kill-on-close Job Object before their primary thread resumes. Context cancellation, descendant termination and handle release share a bounded native lifecycle; failed job admission refuses process execution rather than falling back to a best-effort PID snapshot. Linux and macOS retain native process-group lifecycle, and Job Objects are not treated as untrusted-code isolation.
 

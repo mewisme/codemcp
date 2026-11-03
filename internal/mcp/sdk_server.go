@@ -24,6 +24,7 @@ type SDKServer struct {
 	Profile               Profile
 	AuthRequirements      []AuthRequirement
 	TrustedHTTPSessions   bool
+	authPrincipal         string
 	Tasks                 *TaskRegistry
 	FeatureRegistry       *FeatureRegistry
 	Features              *FeatureExecutor
@@ -181,6 +182,10 @@ func (s *SDKServer) addTool(schema tools.Schema) error {
 			}
 		}
 		if requestContext.Modern() {
+			// Sessionless HTTP cannot distinguish callers sharing a verified credential.
+			if tools.TrustedControllerID(ctx) == "" && s.authPrincipal != "" {
+				ctx = tools.WithTrustedControllerID(ctx, s.authPrincipal)
+			}
 			ctx = WithIngressIdentity(ctx, s.Profile, map[string]any(request.Params.Meta), IngressIdentityOptions{})
 			callerScope := "modern:" + s.Source
 			if controllerID := tools.TrustedControllerID(ctx); controllerID != "" {
