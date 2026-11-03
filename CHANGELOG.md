@@ -29,6 +29,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- Released encrypted SecretStore file mutations and legacy envelope migration now share a cross-process exclusive lock, preventing simultaneous CLI/runtime writers from changing files during a verified migration source snapshot. The existing in-process mutation lock remains in place; no new credential authority is activated.
+
 - Authenticated modern sessionless MCP clients connected through loopback HTTP or Cloudflare can now establish credential-scoped trusted controller state, complete strict rules acknowledgement and execute workspace tools. Unauthenticated requests remain untrusted, and loopback and Cloudflare retain independent ingress identities even when configured with the same token; clients sharing one credential still share a controller identity.
 - CLI `up`, `restart`, and `status` now report configured service readiness consistently, show Cloudflare endpoint details from live status, and avoid repeating readiness messages already streamed during startup.
 - Rotating or toggling the Cloudflare MCP bearer credential now hot-reloads backend authentication without restarting the Cloudflare Quick or managed connector; existing handlers reject the previous bearer after activation, while connector connection changes still require a server restart.

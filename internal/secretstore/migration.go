@@ -16,8 +16,16 @@ import (
 const legacyEncryptedPrefix = "cgmsecret1:"
 
 func (b *fileBackend) MigrateLegacyFiles() (int, error) {
-	b.txMu.Lock()
-	defer b.txMu.Unlock()
+	var migrated int
+	err := b.withWriteLock(func() error {
+		var err error
+		migrated, err = b.migrateLegacyFiles()
+		return err
+	})
+	return migrated, err
+}
+
+func (b *fileBackend) migrateLegacyFiles() (int, error) {
 	root, err := b.openConfigRoot(false)
 	if errors.Is(err, os.ErrNotExist) {
 		return 0, nil

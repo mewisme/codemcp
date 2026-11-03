@@ -32,9 +32,7 @@ func newFileBackend(root string) Backend {
 }
 
 func (b *fileBackend) Set(service, account, value string) error {
-	b.txMu.Lock()
-	defer b.txMu.Unlock()
-	return b.set(service, account, value)
+	return b.withWriteLock(func() error { return b.set(service, account, value) })
 }
 
 func (b *fileBackend) set(service, account, value string) error {
@@ -108,8 +106,10 @@ func (b *fileBackend) Apply(service string, changes []Change) error {
 	if len(changes) == 0 {
 		return nil
 	}
-	b.txMu.Lock()
-	defer b.txMu.Unlock()
+	return b.withWriteLock(func() error { return b.apply(service, changes) })
+}
+
+func (b *fileBackend) apply(service string, changes []Change) error {
 	mutations := make([]secretMutation, 0, len(changes))
 	hasWrite := false
 	for _, change := range changes {
@@ -193,9 +193,7 @@ func rollbackSecretMutations(root *os.Root, mutations []secretMutation) error {
 }
 
 func (b *fileBackend) Delete(service, account string) error {
-	b.txMu.Lock()
-	defer b.txMu.Unlock()
-	return b.delete(service, account)
+	return b.withWriteLock(func() error { return b.delete(service, account) })
 }
 
 func (b *fileBackend) delete(service, account string) error {
