@@ -9,6 +9,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Security
 
+- Selected CodeMCP configuration roots now use their pinned filesystem identity for JSON reads, writes and source inspection, refusing directory replacement and symlinked config files rather than silently reading or creating state under a redirected path. Cross-platform root-swap regression fixtures protect existing persisted configuration.
 - Loopback, Cloudflare Quick and Dashboard-managed MCP ingress now accept `?token=` credentials alongside Bearer headers. Query tokens are removed before MCP dispatch; each transport verifies its own independent token hash. `cm network endpoints --with-token` explicitly exports loopback and live Cloudflare MCP URLs with their respective verified stored credentials, and shows the managed connector ID separately. Default endpoint listing never reveals secrets.
 - CodeMCP now uses `cf-tunnel v0.1.3` to derive the managed MCP endpoint from received Dashboard hostname/path routes. Endpoint discovery reflects later Dashboard route updates or removal without restarting the connector; unconfigured, wildcard and non-HTTP routes are not advertised as usable MCP URLs.
 - Cloudflare managed connector status now distinguishes successful Edge registration from accepted Dashboard routing configuration and a usable MCP hostname. Network endpoint output explains missing managed URLs rather than presenting a connector ID as a working endpoint, and runtime readiness follows route availability.

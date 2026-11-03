@@ -7,6 +7,7 @@ import (
 	"os"
 	"path/filepath"
 
+	"go.mewis.me/codemcp/internal/configformat"
 	"go.mewis.me/codemcp/internal/state"
 )
 
@@ -69,6 +70,22 @@ func removeConfigFile(path string) error {
 func openConfigFileRoot(path string, create bool) (*os.Root, string, error) {
 	path = filepath.Clean(path)
 	dir := filepath.Dir(path)
+	// The selected global configuration directory has a pinned physical
+	// identity. Never silently reopen its pathname after a symlink swap or
+	// root relocation: that would redirect config and credential reads/writes.
+	if selectedRoot, selected, err := configformat.OpenSelectedRoot(dir); selected {
+		if err == nil || !create || !errors.Is(err, os.ErrNotExist) {
+			return selectedRoot, filepath.Base(path), err
+		}
+		if err := configformat.EnsureRootDirectory(dir); err != nil {
+			return nil, "", err
+		}
+		selectedRoot, selected, err = configformat.OpenSelectedRoot(dir)
+		if !selected {
+			return nil, "", errors.New("selected configuration root changed during creation")
+		}
+		return selectedRoot, filepath.Base(path), err
+	}
 	if create {
 		if err := os.MkdirAll(dir, 0700); err != nil {
 			return nil, "", err
