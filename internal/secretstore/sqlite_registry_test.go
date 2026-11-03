@@ -135,3 +135,63 @@ func TestCredentialRegistryDoesNotInitializeArbitraryRoot(t *testing.T) {
 		t.Fatalf("unmanaged root acquired registry data: %v", err)
 	}
 }
+
+func TestCredentialRegistryRejectsMasterKeySubstitution(t *testing.T) {
+	root := newManagedRegistryRoot(t)
+	registry, err := CreateCredentialRegistry(root)
+	if err != nil {
+		t.Fatal(err)
+	}
+	account := Name("existing")
+	if _, err := registry.PutCredential(t.Context(), DomainAuth, account, "must-not-be-rekeyed", 0, "original-key-request-0001"); err != nil {
+		t.Fatal(err)
+	}
+	if err := registry.Close(); err != nil {
+		t.Fatal(err)
+	}
+	keyPath := filepath.Join(root, "state", "secrets", masterKeyName)
+	changed := make([]byte, masterKeySize)
+	for i := range changed {
+		changed[i] = 0x5c
+	}
+	if err := os.WriteFile(keyPath, changed, 0600); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := OpenCredentialRegistry(root); !errors.Is(err, ErrRegistryRecoveryRequired) {
+		t.Fatalf("registry silently accepted a replacement key: %v", err)
+	}
+	if _, err := CreateCredentialRegistry(root); !errors.Is(err, ErrRegistryRecoveryRequired) {
+		t.Fatalf("create path silently replaced a registry's key: %v", err)
+	}
+}
+
+func TestCredentialRegistryPreservesReleasedFileSecrets(t *testing.T) {
+	root := newManagedRegistryRoot(t)
+	legacyName := AccountName(DomainOAuth, "existing-account")
+	legacy := New(root)
+	if err := legacy.Put(legacyName, "released-encrypted-secret"); err != nil {
+		t.Fatal(err)
+	}
+	before, err := os.ReadFile(filepath.Join(root, "state", "secrets", masterKeyName))
+	if err != nil {
+		t.Fatal(err)
+	}
+	registry, err := CreateCredentialRegistry(root)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := registry.PutCredential(t.Context(), DomainOAuth, legacyName, "new-sqlite-secret", 0, "preserve-legacy-request-0001"); err != nil {
+		t.Fatal(err)
+	}
+	if err := registry.Close(); err != nil {
+		t.Fatal(err)
+	}
+	after, err := os.ReadFile(filepath.Join(root, "state", "secrets", masterKeyName))
+	if err != nil || string(before) != string(after) {
+		t.Fatalf("registry replaced the released SecretStore master key: %v", err)
+	}
+	reloaded, err := New(root).Get(legacyName)
+	if err != nil || reloaded != "released-encrypted-secret" {
+		t.Fatalf("initializing SQLite damaged an existing released credential: %v", err)
+	}
+}

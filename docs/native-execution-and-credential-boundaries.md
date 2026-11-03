@@ -37,12 +37,21 @@ current file backend and master key remain part of the supported data format
 until a verified migration has completed. Missing or incompatible initialized
 keys must be reported as recovery errors, not silently regenerated.
 
-The target store is a single Go-owned SQLite registry with authenticated
-per-record encryption, durable transactions, explicit revision/CAS semantics,
-idempotent credential mutations and backup-first migration. Encryption at rest
-is not a guarantee against malicious code running with the operator's OS rights.
-The current protected-broker SQLite prototype is not a production credential
-authority.
+The opt-in Go-owned SQLite registry uses WAL, immutable revision history,
+AES-256-GCM with authenticated scope/account/revision metadata and keyed
+account fingerprints. Its encryption key derives from the existing pinned
+`state/secrets/.master.key` using a separate HKDF domain. The database stores
+a nonsecret key digest to detect substitution. A missing or changed master key,
+initialization marker or previously created database requires explicit recovery;
+CodeMCP must never generate a replacement in those cases. New database creation
+is an explicit action restricted to an initialized managed configuration root.
+
+The released encrypted SecretStore file backend remains the active credential
+authority. The SQLite registry is not automatically activated or populated;
+future migration requires backup-first verification and separate client rollout.
+Encryption at rest is not a guarantee against malicious code running with the
+operator's OS rights. The retired protected-broker SQLite prototype is not a
+production credential authority.
 
 JSON config and SQLite credentials require coordinated generation checks,
 cross-process serialization and explicit reconciliation after interrupted
