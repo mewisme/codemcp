@@ -421,7 +421,7 @@ func (m *ProcessManager) Start(ctx context.Context, workspaceID, command string)
 			environmentGrant: environment.nativeGrant,
 		}
 		if hostMode {
-			// Host execution is an explicit operator trust choice, not sandbox isolation.
+			isolation, err = newHostProcessLifecycle(cmd)
 		} else if native != nil {
 			err = validateNativeAgentRequest(processCtx, request, cmd)
 			if err == nil {
@@ -433,7 +433,7 @@ func (m *ProcessManager) Start(ctx context.Context, workspaceID, command string)
 		if err != nil {
 			if isolation != nil {
 				closeErr := isolation.Close()
-				if closeErr != nil && native != nil {
+				if closeErr != nil && (native != nil || hostMode) {
 					m.shell.markAgentProcessUnsafe(identity)
 				}
 				err = errors.Join(err, closeErr)
@@ -448,7 +448,7 @@ func (m *ProcessManager) Start(ctx context.Context, workspaceID, command string)
 	if err != nil {
 		if isolation != nil {
 			closeErr := isolation.Close()
-			if closeErr != nil && native != nil {
+			if closeErr != nil && (native != nil || hostMode) {
 				m.shell.markAgentProcessUnsafe(identity)
 			}
 			err = errors.Join(err, closeErr)
@@ -463,7 +463,7 @@ func (m *ProcessManager) Start(ctx context.Context, workspaceID, command string)
 	closeIsolation := func() error {
 		if isolation != nil {
 			err := isolation.Close()
-			if err != nil && native != nil {
+			if err != nil && (native != nil || hostMode) {
 				m.shell.markAgentProcessUnsafe(identity)
 			}
 			return err
@@ -493,7 +493,7 @@ func (m *ProcessManager) Start(ctx context.Context, workspaceID, command string)
 			}
 		}
 		closeErr := closeIsolation()
-		if native != nil && (stopErr != nil || waitErr != nil || closeErr != nil) {
+		if (native != nil || hostMode) && (stopErr != nil || waitErr != nil || closeErr != nil) {
 			m.shell.markAgentProcessUnsafe(identity)
 		}
 		return errors.Join(stopErr, waitErr, closeErr)
@@ -607,7 +607,7 @@ func (m *ProcessManager) Start(ctx context.Context, workspaceID, command string)
 			if errors.Is(outputErr, ErrNativeOutputReaderStuck) {
 				isolationErr = errors.Join(isolationErr, outputErr)
 			}
-			if isolationErr != nil && native != nil {
+			if isolationErr != nil && (native != nil || hostMode) {
 				m.shell.markAgentProcessUnsafe(identity)
 			}
 		}

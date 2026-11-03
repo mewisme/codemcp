@@ -63,6 +63,14 @@ background lifecycle and process-tree cleanup. Windows Job Objects and Unix
 process groups provide process lifecycle management but are not substitute
 isolation against malicious same-user code.
 
+On Windows, explicit trusted-host foreground and background commands are
+created suspended, assigned to an owned kill-on-close Job Object, and resumed
+only after job admission. Cancellation and teardown terminate the owned job,
+verify process accounting, and release its handle. Failed admission refuses
+the launch. On Unix/macOS, native process groups support foreground and
+background cancellation but cannot contain descendants that deliberately
+detach into a different process group or session.
+
 ## Validation requirements
 
 Changes to execution or credential persistence require synthetic config roots,

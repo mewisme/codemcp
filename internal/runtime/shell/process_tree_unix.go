@@ -22,6 +22,10 @@ func configureCommandLifecycle(cmd *exec.Cmd) {
 	cmd.WaitDelay = time.Second
 }
 
+func newHostProcessLifecycle(_ *exec.Cmd) (AgentProcessIsolation, error) {
+	return nil, nil
+}
+
 func signalCommandTree(cmd *exec.Cmd, force bool) error {
 	if cmd == nil || cmd.Process == nil || cmd.Process.Pid <= 0 {
 		return os.ErrProcessDone

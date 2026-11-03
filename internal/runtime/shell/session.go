@@ -844,6 +844,9 @@ func (m *Manager) runOnce(ctx context.Context, command, cwd, workspaceRoot, work
 		var cleanupErr error
 		err, nativeOutputTruncated, cleanupErr = runHostForegroundCommand(cmd)
 		if cleanupErr != nil {
+			if identity, managed := AgentIdentityFromContext(ctx); managed {
+				m.markAgentProcessUnsafe(identity)
+			}
 			return ExecResult{}, errors.Join(err, cleanupErr, execution.Finish(ExecutionStatusFailed, nil, false))
 		}
 	} else {
@@ -881,15 +884,30 @@ func (m *Manager) runOnce(ctx context.Context, command, cwd, workspaceRoot, work
 // Explicit pipes let us reap the shell leader before its descendants finish
 // writing, then terminate the group before draining the remaining output.
 func runHostForegroundCommand(cmd *exec.Cmd) (error, bool, error) {
-	stdoutWriter, stderrWriter := cmd.Stdout, cmd.Stderr
-	stdoutPipe, stderrPipe, closeWriters, err := openProcessPipes(cmd, false)
+	lifecycle, err := newHostProcessLifecycle(cmd)
 	if err != nil {
 		return err, false, nil
 	}
-	if err := cmd.Start(); err != nil {
+	stdoutWriter, stderrWriter := cmd.Stdout, cmd.Stderr
+	stdoutPipe, stderrPipe, closeWriters, err := openProcessPipes(cmd, lifecycle != nil)
+	if err != nil {
+		if lifecycle != nil {
+			return err, false, lifecycle.Close()
+		}
+		return err, false, nil
+	}
+	if lifecycle != nil {
+		err = lifecycle.Start()
+	} else {
+		err = cmd.Start()
+	}
+	if err != nil {
 		closeWriters()
 		_ = stdoutPipe.Close()
 		_ = stderrPipe.Close()
+		if lifecycle != nil {
+			return err, false, lifecycle.Close()
+		}
 		return err, false, nil
 	}
 	closeWriters()
@@ -904,7 +922,12 @@ func runHostForegroundCommand(cmd *exec.Cmd) (error, bool, error) {
 		_, _ = io.Copy(stderrWriter, stderrPipe)
 	}()
 	waitErr := cmd.Wait()
-	stopErr := signalCommandTree(cmd, true)
+	var stopErr error
+	if lifecycle != nil {
+		stopErr = lifecycle.Close()
+	} else {
+		stopErr = signalCommandTree(cmd, true)
+	}
 	if errors.Is(stopErr, os.ErrProcessDone) {
 		stopErr = nil
 	}

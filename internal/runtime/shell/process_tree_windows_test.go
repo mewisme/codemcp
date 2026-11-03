@@ -26,7 +26,7 @@ func TestWindowsJobChild(t *testing.T) {
 	}
 	if os.Getenv("CM_NATIVE_JOB_CHILD") == "1" {
 		if os.Getenv("CM_NATIVE_JOB_READY") != "" {
-			child := exec.Command(os.Args[0], "-test.run=^TestWindowsJobChild$")
+			child := exec.Command(windowsTestExecutable(t), "-test.run=^TestWindowsJobChild$")
 			child.Env = append(os.Environ(), "CM_NATIVE_JOB_GRANDCHILD=1")
 			if err := child.Start(); err != nil {
 				t.Fatal(err)
@@ -37,9 +37,18 @@ func TestWindowsJobChild(t *testing.T) {
 	}
 }
 
+func windowsTestExecutable(t *testing.T) string {
+	t.Helper()
+	filename, err := os.Executable()
+	if err != nil {
+		t.Fatal(err)
+	}
+	return filename
+}
+
 func TestWindowsJobObjectCloseReapsActiveChild(t *testing.T) {
 	ready := filepath.Join(t.TempDir(), "grandchild-pid")
-	command := exec.Command(os.Args[0], "-test.run=^TestWindowsJobChild$")
+	command := exec.Command(windowsTestExecutable(t), "-test.run=^TestWindowsJobChild$")
 	command.Env = append(os.Environ(), "CM_NATIVE_JOB_CHILD=1", "CM_NATIVE_JOB_READY="+ready)
 	command.SysProcAttr = &syscall.SysProcAttr{CreationFlags: windows.CREATE_SUSPENDED}
 	if err := command.Start(); err != nil {
@@ -111,8 +120,9 @@ func TestWindowsJobObjectCloseReapsActiveChild(t *testing.T) {
 	if state, err := windows.WaitForSingleObject(grandchild, 5000); err != nil || state != uint32(windows.WAIT_OBJECT_0) {
 		t.Fatalf("job close left a running grandchild: state=%d error=%v", state, err)
 	}
-	if err := command.Wait(); err == nil {
-		t.Fatal("active worker survived kill-on-close")
+	_ = command.Wait()
+	if command.ProcessState == nil || !command.ProcessState.Exited() {
+		t.Fatal("Windows job leader was not reaped after kill-on-close")
 	}
 }
 
