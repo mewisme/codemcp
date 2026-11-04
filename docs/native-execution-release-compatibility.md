@@ -70,7 +70,7 @@ credentials or publishing artifacts:
 
 | Gate | Evidence | Classification |
 | --- | --- | --- |
-| Go tests | 9,246/9,246 across 119 packages on the earlier certification snapshot; targeted secretstore/secretinventory coverage and race tests | Passed on recorded snapshot |
+| Go tests | 9,251/9,251 across 119 packages on the current 2026-11-04 candidate; earlier targeted secretstore/secretinventory and race coverage | Passed on candidate |
 | Desktop | 1,099/1,099 Vitest, 6/6 Chromium E2E, TypeScript build, frontend bundle and Unix installer | Passed on recorded snapshot |
 | Go vet and cross-platform Go compilation | Linux/WSL native tests and Windows amd64/Darwin arm64 builds | Passed on recorded snapshot |
 | Staticcheck | Developer checks use Staticcheck 2026.2.2 on Go 1.27; all earlier source diagnostics fixed and analyzer rerun across `./...` | **Passed on candidate working tree** |
