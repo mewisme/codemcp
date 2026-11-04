@@ -121,6 +121,11 @@ The CLI selects `--config-dir` over `CM_CONFIG_DIR` and then the default
 user-home root. Installed service launcher arguments pin that selected root,
 so later environment/HOME changes do not silently change the credential
 service identity or generate a different SQLite master-key binding.
+Development `go run` rebuilds use content-addressed staged executables under
+`runtime/bin/go-run`; restarting with a freshly built executable preserves the
+installed service ID, pinned root, encrypted file SecretStore, SQLite registry
+history and master-key identity. A failed rebuild must leave the previously
+staged executable and all credential files intact.
 
 Native foreground/background execution retains caller identity, workspace
 authorization, actual effective command approval, bounded output, cancellation,
