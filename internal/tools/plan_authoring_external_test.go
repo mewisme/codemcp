@@ -1000,7 +1000,7 @@ func TestPlanExecutionBindingLossAcrossRuntimeRestartDoesNotMutatePersistedProgr
 	assertToolErrorContains(t, staleMutation, mutationErr, "worktree execution lease is uncertain")
 }
 
-func TestFinalPhaseCompletionDoesNotRequireTerminalAcceptanceToCloseBinding(t *testing.T) {
+func TestFinalPhaseCompletionAdmitsTerminalAcceptanceBinding(t *testing.T) {
 	runtime, workspaceID, _ := newPlanAuthoringRuntime(t)
 	planBody, orderBody := finalPhasePlanFixture(false, false)
 	createdResult, err := runtime.Call(context.Background(), tools.CreatePlanToolName, map[string]any{
@@ -1039,11 +1039,17 @@ func TestFinalPhaseCompletionDoesNotRequireTerminalAcceptanceToCloseBinding(t *t
 		t.Fatalf("agent_complete after final phase err=%v result=%#v", err, completed)
 	}
 	newSession := tools.WithMCPSessionID(context.Background(), "after-final-session")
-	noNext, err := runtime.Call(newSession, "project_context", map[string]any{
+	finalAcceptance, err := runtime.Call(newSession, "project_context", map[string]any{
 		"workspace_id": workspaceID, "plan_name": "final-phase-plan", "plan_execution": true,
 		"include_git": false, "include_memory": false, "include_skills": false,
 	})
-	assertToolErrorContains(t, noNext, err, "no incomplete phase")
+	if err != nil || finalAcceptance.IsError {
+		t.Fatalf("bind terminal acceptance err=%v result=%#v", err, finalAcceptance)
+	}
+	binding := finalAcceptance.StructuredContent.(tools.ProjectContextResult).Summary.PlanExecution
+	if binding == nil || binding.PlanName != "final-phase-plan" || binding.Closed || binding.Phase.ID == "1A" {
+		t.Fatalf("terminal acceptance binding=%#v", binding)
+	}
 }
 
 func planCompletionContext(session, suffix string) context.Context {

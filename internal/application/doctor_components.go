@@ -24,6 +24,7 @@ func runtimeControlDoctorComponent(status runtimecontrol.RuntimeStatus, running 
 		State: doctor.StateHealthy, Severity: doctor.SeverityInfo, Summary: "runtime control endpoint is reachable",
 		Metrics: []doctor.Metric{
 			{ID: "pid", Value: int64(status.PID)},
+			{ID: "config_generation", Value: status.ConfigGeneration},
 			{ID: "server_port", Value: int64(status.ServerPort)},
 			{ID: "tool_count", Value: int64(status.ToolCount)},
 			{ID: "tunnel_poll_failures", Value: int64(status.TunnelPollFailures)},

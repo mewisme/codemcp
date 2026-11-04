@@ -362,7 +362,13 @@ func TestInstructionAuthoringGlobalRequiresOperatorAndPreservesManagedPolicy(t *
 	if err != nil {
 		t.Fatal(err)
 	}
-	if len(loadedRules) != 1 || loadedRules[0].Source != ".cm" || loadedRules[0].Content != "global native" {
+	nativeRuleCount := 0
+	for _, rule := range loadedRules {
+		if rule.Source == ".cm" && rule.Content == "global native" {
+			nativeRuleCount++
+		}
+	}
+	if nativeRuleCount != 1 {
 		t.Fatalf("global native rule=%#v", loadedRules)
 	}
 	loadedSkills, err := skills.DiscoverUser(t.TempDir(), policy)

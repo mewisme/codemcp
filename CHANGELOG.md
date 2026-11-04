@@ -35,6 +35,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- Runtime Doctor now projects the server's applied configuration generation as a diagnostic metric, keeping the doctor field inventory aligned with runtime control status.
+
 - Doctor now inspects the optional encrypted SQLite credential staging registry without activating or recreating it. A fully absent registry is normal while released SecretStore remains authoritative; a missing database, marker, master key, invalid identity or failed integrity check is reported as a redacted recovery condition with safe backup-and-key restoration instructions. Staged account/revision/verified-batch counts are informational and never mark an unverified migration as active.
 
 - Released encrypted SecretStore file mutations and legacy envelope migration now share a cross-process exclusive lock, preventing simultaneous CLI/runtime writers from changing files during a verified migration source snapshot. The existing in-process mutation lock remains in place; no new credential authority is activated.

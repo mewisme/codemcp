@@ -69,7 +69,7 @@ Use create_plan for all plan authoring. There is one persisted schema: schema_ve
 - End an implementation session with agent_complete(status=completed) only after the currently bound phase and its evidence are persisted. Use partial, blocked, or cancelled for unfinished work. Keep the Git tree and canonical plan state consistent.
 - dry_run validates a proposed create or update without writing. Canonical plan files must never be edited with generic file or shell tools.
 
-If authoring fails, inspect the exact diagnostic and correct the canonical inputs instead of constructing a parallel plan store.
+If authoring fails, inspect the exact diagnostic and correct the canonical inputs. Do not use generic file, patch, or shell tools as a fallback to write plan metadata.
 `
 
 type builtinSkill struct {
