@@ -54,58 +54,10 @@ func (s *Store) BackupEncryptedSourceFiles(accounts []string) (SourceCiphertextB
 	if err := ensureSecretDirectory(root, false); err != nil {
 		return SourceCiphertextBackup{}, err
 	}
-	const sourceDir = "state/secrets"
-	expected := make(map[string]string, len(accounts))
-	for _, account := range accounts {
-		relative, err := b.relativePath(s.service, account)
-		if err != nil {
-			return SourceCiphertextBackup{}, err
-		}
-		name := filepath.Base(relative)
-		if previous, exists := expected[name]; exists && previous != account {
-			return SourceCiphertextBackup{}, errors.New("credential account hash collision")
-		}
-		expected[name] = account
-	}
-	dir, err := root.Open(sourceDir)
+	files, ciphertexts, err := inspectEncryptedSourceFiles(b, root, s.service, accounts)
 	if err != nil {
 		return SourceCiphertextBackup{}, err
 	}
-	entries, err := dir.ReadDir(-1)
-	closeErr := dir.Close()
-	if err != nil || closeErr != nil {
-		return SourceCiphertextBackup{}, errors.Join(err, closeErr)
-	}
-	files := make([]SourceCiphertextFile, 0)
-	ciphertexts := make(map[string][]byte)
-	for _, entry := range entries {
-		name := entry.Name()
-		if name == masterKeyName {
-			continue
-		}
-		if strings.HasSuffix(name, ".secret") {
-			return SourceCiphertextBackup{}, errors.New("legacy secret files require explicit released-envelope migration before SQLite staging")
-		}
-		if !strings.HasSuffix(name, ".json") {
-			return SourceCiphertextBackup{}, fmt.Errorf("unknown file in released secret directory; explicit recovery required: %s", name)
-		}
-		account, recognized := expected[name]
-		if !recognized {
-			return SourceCiphertextBackup{}, fmt.Errorf("unrecognized stored credential; explicit recovery required for file %s", name)
-		}
-		relative := filepath.Join(sourceDir, name)
-		data, err := readRootedSecretFile(root, relative, maxSecretEnvelopeSize)
-		if err != nil {
-			return SourceCiphertextBackup{}, err
-		}
-		if _, err := b.open(data, keyIDFromRelative(relative)); err != nil {
-			return SourceCiphertextBackup{}, fmt.Errorf("verify released credential ciphertext for %s: %w", name, err)
-		}
-		digest := sha256.Sum256(data)
-		files = append(files, SourceCiphertextFile{Account: account, FileName: name, SHA256: hex.EncodeToString(digest[:])})
-		ciphertexts[name] = data
-	}
-	sort.Slice(files, func(i, j int) bool { return files[i].FileName < files[j].FileName })
 	var random [12]byte
 	if _, err := rand.Read(random[:]); err != nil {
 		return SourceCiphertextBackup{}, err
@@ -153,9 +105,85 @@ func (s *Store) BackupEncryptedSourceFiles(accounts []string) (SourceCiphertextB
 		return SourceCiphertextBackup{}, err
 	}
 	verified, err := io.ReadAll(io.LimitReader(current, int64(len(data)+1)))
-	closeErr = current.Close()
+	closeErr := current.Close()
 	if err != nil || closeErr != nil || !bytes.Equal(verified, data) {
 		return SourceCiphertextBackup{}, fmt.Errorf("source backup manifest verification failed: %w", errors.Join(err, closeErr))
 	}
 	return SourceCiphertextBackup{Path: filepath.Join(b.configRoot, backupRel), Files: files}, nil
+}
+
+func (s *Store) InspectEncryptedSourceFiles(accounts []string) ([]SourceCiphertextFile, error) {
+	if err := s.ready("inspect", ""); err != nil {
+		return nil, err
+	}
+	b, ok := s.backend.(*fileBackend)
+	if !ok || !configformat.IsManagedRoot(b.configRoot) {
+		return nil, ErrRegistryRecoveryRequired
+	}
+	root, err := b.openConfigRoot(false)
+	if err != nil {
+		return nil, err
+	}
+	defer root.Close()
+	if err := ensureSecretDirectory(root, false); err != nil {
+		return nil, err
+	}
+	files, _, err := inspectEncryptedSourceFiles(b, root, s.service, accounts)
+	return files, err
+}
+
+func inspectEncryptedSourceFiles(b *fileBackend, root *os.Root, service string, accounts []string) ([]SourceCiphertextFile, map[string][]byte, error) {
+	const sourceDir = "state/secrets"
+	expected := make(map[string]string, len(accounts))
+	for _, account := range accounts {
+		relative, err := b.relativePath(service, account)
+		if err != nil {
+			return nil, nil, err
+		}
+		name := filepath.Base(relative)
+		if previous, exists := expected[name]; exists && previous != account {
+			return nil, nil, errors.New("credential account hash collision")
+		}
+		expected[name] = account
+	}
+	dir, err := root.Open(sourceDir)
+	if err != nil {
+		return nil, nil, err
+	}
+	entries, err := dir.ReadDir(-1)
+	closeErr := dir.Close()
+	if err != nil || closeErr != nil {
+		return nil, nil, errors.Join(err, closeErr)
+	}
+	files := make([]SourceCiphertextFile, 0)
+	ciphertexts := make(map[string][]byte)
+	for _, entry := range entries {
+		name := entry.Name()
+		if name == masterKeyName {
+			continue
+		}
+		if strings.HasSuffix(name, ".secret") {
+			return nil, nil, errors.New("legacy secret files require explicit released-envelope migration before SQLite staging")
+		}
+		if !strings.HasSuffix(name, ".json") {
+			return nil, nil, fmt.Errorf("unknown file in released secret directory; explicit recovery required: %s", name)
+		}
+		account, recognized := expected[name]
+		if !recognized {
+			return nil, nil, fmt.Errorf("unrecognized stored credential; explicit recovery required for file %s", name)
+		}
+		relative := filepath.Join(sourceDir, name)
+		data, err := readRootedSecretFile(root, relative, maxSecretEnvelopeSize)
+		if err != nil {
+			return nil, nil, err
+		}
+		if _, err := b.open(data, keyIDFromRelative(relative)); err != nil {
+			return nil, nil, fmt.Errorf("verify released credential ciphertext for %s: %w", name, err)
+		}
+		digest := sha256.Sum256(data)
+		files = append(files, SourceCiphertextFile{Account: account, FileName: name, SHA256: hex.EncodeToString(digest[:])})
+		ciphertexts[name] = data
+	}
+	sort.Slice(files, func(i, j int) bool { return files[i].FileName < files[j].FileName })
+	return files, ciphertexts, nil
 }
