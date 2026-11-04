@@ -128,11 +128,11 @@ or token values. Missing database/marker/key, invalid key identity and corrupt
 registry return fixed recovery reason codes and direct the operator to restore
 the verified encrypted snapshot with matching original key and marker; doctor
 never silently repairs or activates the registry. Existing runtime reload and
-native shell trust diagnostics remain separate, and no retired broker/helper
-health checks are reintroduced.
+native shell trust diagnostics remain separate; there is no privileged
+credential helper or separate-worker health dependency.
 Encryption at rest is not a guarantee against malicious code running with the
-operator's OS rights. The retired protected-broker SQLite prototype is not a
-production credential authority.
+operator's OS rights. The Go-owned SecretStore remains the active credential
+authority until the verified SQLite migration is explicitly activated.
 
 JSON config and SQLite credentials require coordinated generation checks,
 cross-process serialization and explicit reconciliation after interrupted

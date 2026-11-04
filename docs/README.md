@@ -15,10 +15,10 @@ Start with [Getting started](getting-started.md). Use the other guides when you 
 | Work with config roots, settings, auth, and managed secrets | [Configuration](configuration.md) |
 | Configure RTK, CodeGraph, TypeSafe/SystemOne, LLM providers, or Telegram | [Integrations](integrations.md) |
 | Review approvals, containment, network policy, telemetry, and privacy | [Security](security.md) |
-| Understand the native execution and protected credential service architecture contract | [Native execution and credential boundaries](native-execution-and-credential-boundaries.md) |
+| Understand native command execution, trust limits, and encrypted credential storage | [Native execution and credential boundaries](native-execution-and-credential-boundaries.md) |
 | Diagnose common failures | [Troubleshooting](troubleshooting.md) |
 | Build and verify the repository | [Development](development.md) |
-| Provision offline Go module sources for managed Linux sandbox tests | [Managed agent offline Go cache](agent-offline-go-cache.md) |
+| Use Go module caches for trusted native agent toolchains | [Native agent Go module caches](agent-offline-go-cache.md) |
 | Understand Desktop targets, protocol, reconnect, WebSurface, setup, and launcher boundaries | [Desktop runtime](desktop-runtime.md) |
 
 ## MCP profiles

@@ -76,8 +76,8 @@ CodeMCP cannot contain hostile native code already executing with the same OS pe
 The [native execution and credential storage contract](native-execution-and-credential-boundaries.md)
 documents the actual same-user process boundary, the requirement to deny
 untrusted native execution without independently verified OS containment,
-and the planned encrypted SQLite migration. A private HOME or encrypted
-credential database does not isolate an arbitrary host subprocess.
+and the opt-in encrypted SQLite migration staging workflow. A private HOME
+or encrypted credential database does not isolate an arbitrary host subprocess.
 
 ### Static analysis and accepted residual risks
 
