@@ -1,4 +1,5 @@
 import { act, fireEvent, render, screen, waitFor } from "@testing-library/react"
+import userEvent from "@testing-library/user-event"
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest"
 
 import { DesktopMotionProvider } from "../motion/state"
@@ -815,9 +816,9 @@ describe("Desktop presentation preferences", () => {
     ).not.toBeInTheDocument()
   })
 
-  it("applies another window's preferences without writing them back to storage", () => {
+  it("applies another window's preferences without writing them back to storage", async () => {
     renderFixture()
-    const write = vi.spyOn(Storage.prototype, "setItem")
+    const write = vi.spyOn(window.localStorage, "setItem")
     const external = {
       mode: "canvas",
       renderer: "webgl",
@@ -841,8 +842,9 @@ describe("Desktop presentation preferences", () => {
     ).not.toBeChecked()
     expect(write).not.toHaveBeenCalled()
     openAppearanceTab("General")
-    fireEvent.click(screen.getByRole("radio", { name: "Standard" }))
-    expect(write).toHaveBeenCalledTimes(1)
+    await userEvent.setup().click(screen.getByRole("radio", { name: "Standard" }))
+    expect(screen.getByTestId("presentation-status")).toHaveTextContent("standard:vhs:webgl:false")
+    await waitFor(() => expect(write).toHaveBeenCalledTimes(1))
     expect(JSON.parse(write.mock.calls[0][1])).toMatchObject({
       mode: "standard",
       effect: "vhs",
@@ -851,7 +853,7 @@ describe("Desktop presentation preferences", () => {
   })
 
   it("retains local animation preferences when browser storage is unavailable", () => {
-    vi.spyOn(Storage.prototype, "setItem").mockImplementation(() => {
+    vi.spyOn(window.localStorage, "setItem").mockImplementation(() => {
       throw new Error("Storage is unavailable")
     })
     renderFixture()

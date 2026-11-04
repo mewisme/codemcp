@@ -18,6 +18,36 @@ import { DEFAULT_CANVAS_BACKGROUND } from "./presentation/model"
 import type { DesktopSetupClient } from "./setup/client"
 import type { LauncherOnboardingState, SetupInventory } from "./setup/types"
 
+const nativeOverlayFixture = vi.hoisted(() => ({ native: false }))
+const nativeWindowFixture = vi.hoisted(() => ({
+  isMaximized: vi.fn(async () => false),
+  isFocused: vi.fn(async () => true),
+  onFocusChanged: vi.fn(async () => () => {}),
+  onResized: vi.fn(async () => () => {}),
+  close: vi.fn(async () => {}),
+  minimize: vi.fn(async () => {}),
+  toggleMaximize: vi.fn(async () => {}),
+  startDragging: vi.fn(async () => {}),
+  startResizeDragging: vi.fn(async () => {}),
+}))
+
+vi.mock("@tauri-apps/api/core", async (importOriginal) => {
+  const actual = await importOriginal<typeof import("@tauri-apps/api/core")>()
+  return {
+    ...actual,
+    isTauri: () => nativeOverlayFixture.native,
+    invoke: (...args: Parameters<typeof actual.invoke>) =>
+      args[0] === "desktop_host_platform"
+        ? Promise.resolve("windows")
+        : actual.invoke(...args),
+  }
+})
+
+vi.mock("@tauri-apps/api/window", async (importOriginal) => ({
+  ...(await importOriginal<typeof import("@tauri-apps/api/window")>()),
+  getCurrentWindow: () => nativeWindowFixture,
+}))
+
 describe("DesktopApp setup gate", () => {
   it("rejects a direct Advanced deep link while Developer Mode is disabled", async () => {
     window.localStorage.clear()
@@ -33,6 +63,7 @@ describe("DesktopApp setup gate", () => {
     ).not.toBeInTheDocument()
   })
   beforeEach(() => {
+    nativeOverlayFixture.native = false
     window.localStorage.clear()
     window.location.hash = ""
     Object.defineProperty(window, "innerWidth", {
@@ -720,6 +751,7 @@ describe("DesktopApp setup gate", () => {
   })
 
   it("waits for WebView parking confirmation before mounting the OpenAI Command Center", async () => {
+    nativeOverlayFixture.native = true
     let parked!: () => void
     const parkPending = new Promise<void>((resolve) => {
       parked = resolve
@@ -758,6 +790,7 @@ describe("DesktopApp setup gate", () => {
   })
 
   it("retries a transient native parking failure before showing a Desktop overlay", async () => {
+    nativeOverlayFixture.native = true
     let routeActivated = false
     let attempts = 0
     const routeGate = vi
@@ -796,6 +829,7 @@ describe("DesktopApp setup gate", () => {
   })
 
   it("keeps the Desktop overlay gated after repeated native parking failures", async () => {
+    nativeOverlayFixture.native = true
     let routeActivated = false
     let failedAttempts = 0
     const routeGate = vi
@@ -830,6 +864,7 @@ describe("DesktopApp setup gate", () => {
   })
 
   it("parks native ChatGPT before showing System Center and restores its route after closing", async () => {
+    nativeOverlayFixture.native = true
     let routeActivated = false
     let releasePark!: () => void
     const parkPending = new Promise<void>((resolve) => {
@@ -1348,6 +1383,7 @@ describe("DesktopApp setup gate", () => {
   })
 
   it("opens a searchable Prompt scope dialog with a ScrollArea from the titlebar", async () => {
+    nativeOverlayFixture.native = true
     let routeActivated = false
     let releasePark!: () => void
     const parkPending = new Promise<void>((resolve) => {

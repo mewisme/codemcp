@@ -166,7 +166,7 @@ describe("ReleasedAgentInspect beside Primary Session", () => {
     render(<ReleasedAgentInspect {...props} />)
     await user.click(screen.getByRole("tab", { name: "Reasoning" }))
     expect(
-      await screen.findByText("No reasoning responses were captured.")
+      await screen.findByText("No reasoning responses or tool calls were captured.")
     ).toBeInTheDocument()
   })
 

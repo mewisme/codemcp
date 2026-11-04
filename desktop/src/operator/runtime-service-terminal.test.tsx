@@ -147,7 +147,7 @@ describe("runtime service terminal receipt binding", () => {
       })
       .mockResolvedValueOnce({ ok: true, name: "synthetic", pid: 101 })
     const view = mount()
-    await user.click(screen.getByRole("button", { name: "Inspect synthetic" }))
+    await user.click(await screen.findByRole("row", { name: /synthetic/ }))
     await user.click(screen.getByRole("button", { name: "Restart" }))
     await user.click(within(screen.getByRole("alertdialog")).getByRole("button", { name: "Confirm service restart" }))
     expect(invokeDesktopRuntimeOperation).toHaveBeenCalledWith(
@@ -174,7 +174,7 @@ describe("runtime service terminal receipt binding", () => {
       })
       .mockResolvedValueOnce(receipt)
     const view = mount()
-    await user.click(screen.getByRole("button", { name: "Inspect synthetic" }))
+    await user.click(await screen.findByRole("row", { name: /synthetic/ }))
     await user.click(screen.getByRole("button", { name: "Restart" }))
     await user.click(within(screen.getByRole("alertdialog")).getByRole("button", { name: "Confirm service restart" }))
     expect(screen.getByText(/waiting for the matching Go operation terminal result/)).toBeInTheDocument()
