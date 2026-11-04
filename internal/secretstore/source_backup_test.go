@@ -81,3 +81,58 @@ func TestEncryptedSourceBackupRejectsUnaccountedCiphertext(t *testing.T) {
 		t.Fatal(err)
 	}
 }
+
+func TestEncryptedSourceBackupManualCrossRootRestoreKeepsOriginalServiceIdentity(t *testing.T) {
+	sourceRoot := newManagedRegistryRoot(t)
+	account := AccountName(DomainOAuth, "portable", "account")
+	expected := "released-token-survives-cross-root-restore"
+	if err := New(sourceRoot).Put(account, expected); err != nil {
+		t.Fatal(err)
+	}
+	var backup SourceCiphertextBackup
+	if err := WithExclusiveFileSnapshot(sourceRoot, func(store *Store) error {
+		var err error
+		backup, err = store.BackupEncryptedSourceFiles([]string{account})
+		return err
+	}); err != nil {
+		t.Fatal(err)
+	}
+	if len(backup.Files) != 1 {
+		t.Fatal("backup did not retain released account")
+	}
+	restoredRoot := t.TempDir()
+	if err := os.MkdirAll(filepath.Join(restoredRoot, "state", "secrets"), 0700); err != nil {
+		t.Fatal(err)
+	}
+	for _, file := range [][2]string{
+		{
+			filepath.Join(sourceRoot, "state", "secrets", ".master.key"),
+			filepath.Join(restoredRoot, "state", "secrets", ".master.key"),
+		},
+		{
+			filepath.Join(backup.Path, backup.Files[0].FileName),
+			filepath.Join(restoredRoot, "state", "secrets", backup.Files[0].FileName),
+		},
+	} {
+		contents, err := os.ReadFile(file[0])
+		if err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(file[1], contents, 0600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	recovered, err := NewForIdentity(restoredRoot, sourceRoot).Get(account)
+	if err != nil || recovered != expected {
+		t.Fatalf("restored released ciphertext could not be read with pinned source identity: %v", err)
+	}
+	if _, err := New(restoredRoot).Get(account); !errors.Is(err, ErrNotFound) {
+		t.Fatalf("backup silently rewrote service identity: %v", err)
+	}
+	if err := os.Remove(filepath.Join(restoredRoot, "state", "secrets", ".master.key")); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := NewForIdentity(restoredRoot, sourceRoot).Get(account); err == nil {
+		t.Fatal("restored ciphertext was readable without its original master key")
+	}
+}

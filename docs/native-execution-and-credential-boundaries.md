@@ -72,6 +72,33 @@ idempotent retries and interrupted-import receipts are checked before a batch
 receives the `verified` status. A `verified` batch is not an `active` migration.
 Unknown encrypted files, modified source ciphertext or unrelated preexisting
 SQLite values require manual review instead of being overwritten or ignored.
+
+### Staged credential migration recovery
+
+When staging fails, **do not remove** the registry, its initialized marker,
+the original encrypted SecretStore files, or their master key. The active
+runtime still reads the released file backend; it has not switched to SQLite.
+Diagnose the failure against the private backup manifest and check whether the
+source file SHA-256, master-key identity, or target registry revision changed.
+A source or operator-edited SQLite conflict must be resolved manually rather
+than re-running with overwrite or an empty replacement credential.
+
+If the registry database is damaged, restore **a verified encrypted SQLite
+snapshot**, preserving the matching `state/credentials.initialized` marker and
+`state/secrets/.master.key` from the same identity; do not initialize a new
+empty registry. The encrypted released-source backups preserve individual
+ciphertext files exactly, but recovery at a different path requires the original
+service identity (`secretstore.NewForIdentity(storageRoot, identityRoot)`), not
+just the copied ciphertext. Source backups do not duplicate the master key.
+Restoration must be performed with runtime writers stopped and re-verified
+before migration staging is retried. A storage I/O failure, including an
+unwritable/full backup destination, aborts staging before SQLite import. If a
+crash happens after encrypted Set but before the migration journal write, the
+original deterministic request receipt permits an idempotent retry.
+
+No automatic SQLite activation, deletion, file-store rollback mutation, or
+release cutover is performed by the staging API. The safe fallback while
+migration is unverified is to continue using the unchanged released SecretStore.
 Encryption at rest is not a guarantee against malicious code running with the
 operator's OS rights. The retired protected-broker SQLite prototype is not a
 production credential authority.
