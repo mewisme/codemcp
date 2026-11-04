@@ -212,6 +212,9 @@ func (r *CredentialRegistry) ActivateVerifiedMigrationBatches(ctx context.Contex
 	if active, err := SQLiteBackendSelected(r.root); err != nil || !active {
 		return fmt.Errorf("%w: credential file-backend fence is missing or invalid: %v", ErrRegistryRecoveryRequired, err)
 	}
+	if err := requireSQLiteAuthorityFence(r.root); err != nil {
+		return err
+	}
 	integrity, err := r.VerifyIntegrity(ctx)
 	if err != nil {
 		return err

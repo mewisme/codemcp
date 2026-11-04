@@ -13,9 +13,22 @@ import (
 )
 
 const (
-	credentialBackendMarker = "state/credentials.backend"
-	credentialSQLiteActive  = "cm-credential-sqlite-active-v1\n"
+	credentialBackendMarker   = "state/credentials.backend"
+	credentialAuthorityMarker = "state/credentials.authority"
+	credentialSQLiteActive    = "cm-credential-sqlite-active-v1\n"
+	credentialSQLiteAuthority = "cm-credential-sqlite-fence-v1\n"
 )
+
+func readSQLiteAuthorityMarker(root *os.Root) (bool, error) {
+	data, err := readRootedSecretFile(root, credentialAuthorityMarker, 128)
+	if errors.Is(err, os.ErrNotExist) {
+		return false, nil
+	}
+	if err != nil || string(data) != credentialSQLiteAuthority {
+		return false, fmt.Errorf("%w: invalid credential authority marker", ErrRegistryRecoveryRequired)
+	}
+	return true, nil
+}
 
 func SQLiteBackendSelected(root string) (bool, error) {
 	if strings.TrimSpace(root) == "" {
@@ -34,6 +47,13 @@ func SQLiteBackendSelected(root string) (bool, error) {
 	defer handle.Close()
 	data, err := readRootedSecretFile(handle, credentialBackendMarker, 128)
 	if errors.Is(err, os.ErrNotExist) {
+		fenced, err := readSQLiteAuthorityMarker(handle)
+		if err != nil {
+			return false, err
+		}
+		if fenced {
+			return false, fmt.Errorf("%w: credential backend selection marker missing behind committed authority fence", ErrRegistryRecoveryRequired)
+		}
 		return false, nil
 	}
 	if err != nil {
@@ -101,11 +121,24 @@ func PublishSQLiteBackendSelection(root string) error {
 	if _, err := handle.Lstat(credentialBackendMarker); !errors.Is(err, os.ErrNotExist) {
 		return fmt.Errorf("%w: credential backend marker already exists or is inaccessible", ErrRegistryRecoveryRequired)
 	}
-	file, err := handle.OpenFile(credentialBackendMarker, os.O_WRONLY|os.O_CREATE|os.O_EXCL, 0600)
+	if _, err := handle.Lstat(credentialAuthorityMarker); !errors.Is(err, os.ErrNotExist) {
+		return fmt.Errorf("%w: credential authority fence already exists or is inaccessible", ErrRegistryRecoveryRequired)
+	}
+	if err := writeCredentialBackendMarker(handle, credentialBackendMarker, credentialSQLiteActive); err != nil {
+		return err
+	}
+	if err := writeCredentialBackendMarker(handle, credentialAuthorityMarker, credentialSQLiteAuthority); err != nil {
+		return err
+	}
+	return syncMasterKeyDirectories(handle, filepath.Dir(credentialBackendMarker))
+}
+
+func writeCredentialBackendMarker(handle *os.Root, name, value string) error {
+	file, err := handle.OpenFile(name, os.O_WRONLY|os.O_CREATE|os.O_EXCL, 0600)
 	if err != nil {
 		return err
 	}
-	if _, err := file.WriteString(credentialSQLiteActive); err != nil {
+	if _, err := file.WriteString(value); err != nil {
 		_ = file.Close()
 		return err
 	}
@@ -113,10 +146,23 @@ func PublishSQLiteBackendSelection(root string) error {
 		_ = file.Close()
 		return err
 	}
-	if err := file.Close(); err != nil {
+	return file.Close()
+}
+
+func requireSQLiteAuthorityFence(root string) error {
+	handle, err := os.OpenRoot(root)
+	if err != nil {
 		return err
 	}
-	return syncMasterKeyDirectories(handle, filepath.Dir(credentialBackendMarker))
+	defer handle.Close()
+	fenced, err := readSQLiteAuthorityMarker(handle)
+	if err != nil {
+		return err
+	}
+	if !fenced {
+		return fmt.Errorf("%w: SQLite authority fence is missing", ErrRegistryRecoveryRequired)
+	}
+	return nil
 }
 
 func VerifyActivatedSQLiteBackend(root string) error {
@@ -126,6 +172,9 @@ func VerifyActivatedSQLiteBackend(root string) error {
 	}
 	if !active {
 		return fmt.Errorf("%w: SQLite backend activation marker is missing", ErrRegistryRecoveryRequired)
+	}
+	if err := requireSQLiteAuthorityFence(root); err != nil {
+		return err
 	}
 	registry, err := OpenCredentialRegistry(root)
 	if err != nil {
@@ -197,6 +246,15 @@ func AbortPendingSQLiteBackendSelection(ctx context.Context, root string) error 
 	marker, err := readRootedSecretFile(handle, credentialBackendMarker, 128)
 	if err != nil || string(marker) != credentialSQLiteActive {
 		return ErrRegistryRecoveryRequired
+	}
+	fenced, err := readSQLiteAuthorityMarker(handle)
+	if err != nil {
+		return err
+	}
+	if fenced {
+		if err := handle.Remove(credentialAuthorityMarker); err != nil {
+			return err
+		}
 	}
 	if err := handle.Remove(credentialBackendMarker); err != nil {
 		return err

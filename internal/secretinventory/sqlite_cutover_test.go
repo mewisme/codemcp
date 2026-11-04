@@ -1,10 +1,12 @@
 package secretinventory
 
 import (
+	"bytes"
 	"context"
 	"crypto/sha256"
 	"errors"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"testing"
 	"time"
@@ -412,6 +414,9 @@ func TestSQLiteInterruptedActivationCanSafelyReturnToFileAuthority(t *testing.T)
 	if selected, err := secretstore.SQLiteBackendSelected(root); err != nil || selected {
 		t.Fatalf("recovery left the pending activation marker: %v", err)
 	}
+	if _, err := os.Stat(filepath.Join(root, "state", "credentials.authority")); !errors.Is(err, os.ErrNotExist) {
+		t.Fatalf("recovery left a stale authority fence: %v", err)
+	}
 	if got, err := stale.Get(auth.MCPTokenSecretName); err != nil || got != "released-mcp-secret" {
 		t.Fatalf("recovery did not restore the unchanged file authority: %v", err)
 	}
@@ -493,5 +498,183 @@ func TestSQLiteActivationRecoveryRejectsCorruptEncryptedBackup(t *testing.T) {
 	}
 	if active, err := secretstore.SQLiteBackendSelected(root); err != nil || !active {
 		t.Fatalf("rejected recovery removed pending fence: %v", err)
+	}
+}
+
+func TestSQLiteActivatedCredentialSurvivesColdProcessRestart(t *testing.T) {
+	root := stagedSQLiteCutoverRoot(t)
+	sourcePaths, err := filepath.Glob(filepath.Join(root, "state", "secrets", "*.json"))
+	if err != nil || len(sourcePaths) != 2 {
+		t.Fatalf("released encrypted source inventory unavailable: %v", err)
+	}
+	original := make(map[string]string, len(sourcePaths))
+	for _, path := range sourcePaths {
+		data, err := os.ReadFile(path)
+		if err != nil {
+			t.Fatal(err)
+		}
+		original[path] = string(data)
+	}
+	if _, err := ActivateEncryptedSQLite(t.Context(), root,
+		func(context.Context) error { return nil }); err != nil {
+		t.Fatal(err)
+	}
+	for _, stage := range []string{"one", "two"} {
+		cmd := exec.CommandContext(t.Context(), os.Args[0], "-test.run=^TestSQLiteColdRestartHelperProcess$")
+		cmd.Env = append(os.Environ(),
+			"CM_CONFIG_DIR="+root,
+			"CODEMCP_SQLITE_COLD_RESTART_HELPER="+stage)
+		if output, err := cmd.CombinedOutput(); err != nil {
+			t.Fatalf("cold restart subprocess failed: %v: %s", err, output)
+		}
+	}
+	got, err := secretstore.New(root).Get(auth.MCPTokenSecretName)
+	if err != nil || got != "sqlite-cold-restart-two" {
+		t.Fatalf("fresh parent store lost committed child-process credential: %v", err)
+	}
+	if err := AbortInterruptedSQLiteActivation(t.Context(), root,
+		func(context.Context) error { return nil }); !errors.Is(err, secretstore.ErrRegistryRecoveryRequired) {
+		t.Fatalf("cold restart permitted rollback after SQLite-only writes: %v", err)
+	}
+	for _, path := range sourcePaths {
+		data, err := os.ReadFile(path)
+		if err != nil || string(data) != original[path] {
+			t.Fatalf("cold process restart mutated released ciphertext source: %v", err)
+		}
+	}
+	if err := os.Remove(filepath.Join(root, "state", "credentials.backend")); err != nil {
+		t.Fatal(err)
+	}
+	cmd := exec.CommandContext(t.Context(), os.Args[0], "-test.run=^TestSQLiteColdRestartHelperProcess$")
+	cmd.Env = append(os.Environ(),
+		"CM_CONFIG_DIR="+root,
+		"CODEMCP_SQLITE_COLD_RESTART_HELPER=marker-missing")
+	if output, err := cmd.CombinedOutput(); err != nil {
+		t.Fatalf("fresh process did not fail closed after marker removal: %v: %s", err, output)
+	}
+}
+
+func TestSQLiteColdRestartHelperProcess(t *testing.T) {
+	stage := os.Getenv("CODEMCP_SQLITE_COLD_RESTART_HELPER")
+	if stage == "" {
+		return
+	}
+	root := os.Getenv("CM_CONFIG_DIR")
+	if root == "" {
+		t.Fatal("cold restart helper has no isolated root")
+	}
+	store := secretstore.New(root)
+	if stage == "marker-missing" {
+		if _, err := store.Get(auth.MCPTokenSecretName); !errors.Is(err, secretstore.ErrRegistryRecoveryRequired) {
+			t.Fatalf("restarted store recovered file authority without committed SQLite marker: %v", err)
+		}
+		return
+	}
+	expected, next := "released-mcp-secret", "sqlite-cold-restart-one"
+	if stage == "two" {
+		expected, next = "sqlite-cold-restart-one", "sqlite-cold-restart-two"
+	} else if stage != "one" {
+		t.Fatal("unknown cold restart stage")
+	}
+	actual, err := store.Get(auth.MCPTokenSecretName)
+	if err != nil || actual != expected {
+		t.Fatalf("cold restart could not reopen the latest SQLite revision: %v", err)
+	}
+	if err := store.Put(auth.MCPTokenSecretName, next); err != nil {
+		t.Fatalf("cold restart could not durably commit SQLite revision: %v", err)
+	}
+}
+
+func TestActivatedSQLiteSnapshotRestoresCommittedCredentialAfterCorruption(t *testing.T) {
+	root := stagedSQLiteCutoverRoot(t)
+	if _, err := ActivateEncryptedSQLite(t.Context(), root,
+		func(context.Context) error { return nil }); err != nil {
+		t.Fatal(err)
+	}
+	const committed = "sqlite-committed-before-backup"
+	if err := secretstore.New(root).Put(auth.MCPTokenSecretName, committed); err != nil {
+		t.Fatal(err)
+	}
+	registry, err := secretstore.OpenCredentialRegistry(root)
+	if err != nil {
+		t.Fatal(err)
+	}
+	snapshotPath, backupErr := registry.BackupEncryptedSnapshot(t.Context())
+	closeErr := registry.Close()
+	if backupErr != nil || closeErr != nil {
+		t.Fatalf("cannot preserve committed SQLite authority: %v %v", backupErr, closeErr)
+	}
+	snapshot, err := os.ReadFile(snapshotPath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if bytes.Contains(snapshot, []byte(committed)) || bytes.Contains(snapshot, []byte(auth.MCPTokenSecretName)) {
+		t.Fatal("encrypted snapshot exposed credential plaintext or account name")
+	}
+	databasePath := filepath.Join(root, "state", "credentials.sqlite")
+	if err := os.WriteFile(databasePath, []byte("corrupted-active-sqlite"), 0600); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := secretstore.New(root).Get(auth.MCPTokenSecretName); err == nil {
+		t.Fatal("corrupt active database silently fell back to file authority")
+	}
+	if err := os.WriteFile(databasePath, snapshot, 0600); err != nil {
+		t.Fatal(err)
+	}
+	if got, err := secretstore.New(root).Get(auth.MCPTokenSecretName); err != nil || got != committed {
+		t.Fatalf("restored encrypted snapshot lost the latest committed credential: %v", err)
+	}
+	if err := AbortInterruptedSQLiteActivation(t.Context(), root,
+		func(context.Context) error { return nil }); !errors.Is(err, secretstore.ErrRegistryRecoveryRequired) {
+		t.Fatalf("restored active SQLite authority allowed downgrade to stale file: %v", err)
+	}
+}
+
+func TestSQLiteAuthorityWitnessPreventsFileFallbackAfterDoubleFailure(t *testing.T) {
+	root := stagedSQLiteCutoverRoot(t)
+	if _, err := ActivateEncryptedSQLite(t.Context(), root,
+		func(context.Context) error { return nil }); err != nil {
+		t.Fatal(err)
+	}
+	if err := secretstore.New(root).Put(auth.MCPTokenSecretName, "newest-sqlite-only"); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Remove(filepath.Join(root, "state", "credentials.backend")); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(root, "state", "credentials.sqlite"), []byte("corrupted-after-marker-loss"), 0600); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := secretstore.SQLiteBackendSelected(root); !errors.Is(err, secretstore.ErrRegistryRecoveryRequired) {
+		t.Fatalf("authority witness was ignored after marker and database loss: %v", err)
+	}
+	if _, err := secretstore.New(root).Get(auth.MCPTokenSecretName); !errors.Is(err, secretstore.ErrRegistryRecoveryRequired) {
+		t.Fatalf("double failure restored stale file authority: %v", err)
+	}
+}
+
+func TestSQLiteActivationRequiresBothAuthorityMarkers(t *testing.T) {
+	root := stagedSQLiteCutoverRoot(t)
+	if err := os.WriteFile(filepath.Join(root, "state", "credentials.backend"),
+		[]byte("cm-credential-sqlite-active-v1\n"), 0600); err != nil {
+		t.Fatal(err)
+	}
+	registry, err := secretstore.OpenCredentialRegistry(root)
+	if err != nil {
+		t.Fatal(err)
+	}
+	activateErr := registry.ActivateVerifiedMigrationBatches(t.Context())
+	if err := registry.Close(); err != nil {
+		t.Fatal(err)
+	}
+	if !errors.Is(activateErr, secretstore.ErrRegistryRecoveryRequired) {
+		t.Fatalf("SQLite activation accepted missing authority witness: %v", activateErr)
+	}
+	if err := AbortInterruptedSQLiteActivation(t.Context(), root,
+		func(context.Context) error { return nil }); err != nil {
+		t.Fatalf("interrupted first-marker publication could not recover: %v", err)
+	}
+	if got, err := secretstore.New(root).Get(auth.MCPTokenSecretName); err != nil || got != "released-mcp-secret" {
+		t.Fatalf("pending marker recovery lost released file credential: %v", err)
 	}
 }

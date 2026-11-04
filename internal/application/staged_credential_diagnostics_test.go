@@ -112,3 +112,39 @@ func TestStagedCredentialDiagnosticsExplainRecoveryWithoutMutation(t *testing.T)
 		})
 	}
 }
+
+func TestStagedCredentialDiagnosticsRejectOrphanedBackendSelection(t *testing.T) {
+	root := newStagedDiagnosticRoot(t)
+	if err := os.MkdirAll(filepath.Join(root, "state"), 0700); err != nil {
+		t.Fatal(err)
+	}
+	if err := secretstore.PublishSQLiteBackendSelection(root); err != nil {
+		t.Fatal(err)
+	}
+	for _, item := range []struct {
+		name   string
+		reason string
+	}{
+		{"activated-registry-missing", "backend_registry_missing"},
+		{"invalid-activation-marker", "backend_marker_invalid"},
+	} {
+		t.Run(item.name, func(t *testing.T) {
+			if item.name == "invalid-activation-marker" {
+				if err := os.WriteFile(filepath.Join(root, "state", "credentials.backend"), []byte("invalid"), 0600); err != nil {
+					t.Fatal(err)
+				}
+			}
+			got, err := DiagnoseStagedCredentialRegistry(t.Context(), root)
+			if err != nil || !got.Present || !got.RecoveryRequired || got.Healthy ||
+				got.Active || got.Reason != item.reason {
+				t.Fatalf("orphaned active backend was classified as absent: %+v err=%v", got, err)
+			}
+			if _, err := os.Stat(filepath.Join(root, "state", "credentials.sqlite")); !errors.Is(err, os.ErrNotExist) {
+				t.Fatalf("read-only diagnostic created missing SQLite database: %v", err)
+			}
+			if err := secretstore.New(root).Put(secretstore.AccountName(secretstore.DomainAuth, "mcp"), "must-not-create"); !errors.Is(err, secretstore.ErrRegistryRecoveryRequired) {
+				t.Fatalf("orphaned backend allowed file credential mutation: %v", err)
+			}
+		})
+	}
+}

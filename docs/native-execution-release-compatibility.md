@@ -33,9 +33,10 @@ privileged worker principal, or helper executable is required at runtime.
   migration journal, every source digest and value, encrypted backup and
   SQLite integrity. `ActivateEncryptedSQLite` also requires an externally
   enforced trusted drain of **all** file-only clients and runtimes; it
-  publishes `state/credentials.backend` before committing database
-  activation. This Go-only API is deliberately not wired to ordinary startup
-  or an untrusted remote endpoint.
+  publishes `state/credentials.backend` and the redundant
+  `state/credentials.authority` fence before committing database activation.
+  Both must be preserved for recovery. This Go-only API is deliberately not
+  wired to ordinary startup or an untrusted remote endpoint.
 - **After activation:** new SecretStore instances use SQLite. Compatible
   file-backend instances created before activation reject read/write
   operations when they see the marker. **Older binaries that do not
@@ -55,6 +56,8 @@ privileged worker principal, or helper executable is required at runtime.
 | Marker published, SQLite migration **not committed** | Keep runtime drained and invoke `AbortInterruptedSQLiteActivation` only after it verifies original ciphertext and encrypted backup | Manually delete the marker or let a file-only client write behind the fence |
 | SQLite migration committed | Restart compatible runtime with the same selected root and key; if damaged, restore a verified encrypted SQLite snapshot with matching marker/key | Restore file authority or discard newer SQLite revisions |
 | Marker lost after committed migration | Fail closed and perform explicit verified recovery under an operator maintenance window | Fall back to stale file ciphertext or recreate an empty database |
+| Primary marker lost and active SQLite database unreadable | The redundant authority marker still blocks file authority; restore verified SQLite state and the matching markers/key | Infer file authority from an unreadable SQLite database |
+| Backend marker exists but database and initialization marker are both missing | Doctor reports `backend_registry_missing`; recover original initialized SQLite state and matching key | Assume SQLite was never configured, or initialize an empty replacement |
 | Older file-only binary or client is introduced | Block startup, reconcile version and credential authority before proceeding | Assume old clients honor the new marker |
 
 **The file backend is not a reversible rollback target after SQLite has
@@ -65,20 +68,22 @@ unchanged file authority *before* a verified SQLite activation.
 
 ## Certification evidence and explicit waivers
 
-Evidence collected on **2026-11-04** on `main`, without touching live
+Evidence revalidated on **2026-11-05** on `main`, without touching live
 credentials or publishing artifacts:
 
 | Gate | Evidence | Classification |
 | --- | --- | --- |
-| Go tests | 9,251/9,251 across 119 packages on the current 2026-11-04 candidate; earlier targeted secretstore/secretinventory and race coverage | Passed on candidate |
-| Desktop | 1,099/1,099 Vitest, 6/6 Chromium E2E, TypeScript build, frontend bundle and Unix installer | Passed on recorded snapshot |
-| Go vet and cross-platform Go compilation | Linux/WSL native tests and Windows amd64/Darwin arm64 builds | Passed on recorded snapshot |
-| Staticcheck | Developer checks use Staticcheck 2026.2.2 on Go 1.27; all earlier source diagnostics fixed and analyzer rerun across `./...` | **Passed on candidate working tree** |
+| Go tests | 9,259/9,259 across 119 packages; 1,003/1,003 race tests across secretstore, secretinventory and application | Passed on current candidate |
+| Desktop | 1,099/1,099 Vitest, 6/6 Chromium E2E, TypeScript typecheck, frontend build and Unix installer | Passed on current candidate |
+| Go vet and cross-platform Go compilation | `go vet ./...`; Windows amd64 and Darwin arm64 builds of affected Go packages; prior Linux/WSL and Windows native lifecycle proofs | Passed on recorded candidate |
+| Staticcheck | Staticcheck 2026.2.2 on Go 1.27.3 over `./...` with no diagnostics | Passed on current candidate |
 | Rust/Tauri native build | No Rust toolchain available | **Operator-waived; not tested** |
 | Isolated service smoke | `cm init` was denied from MCP tool execution context by the CodeMCP control-plane guard | **Operator-waived; not passed and guard not bypassed** |
 
 Re-run relevant tests against the exact release candidate when a release is
 authorized. Skipped or blocked checks must never be reported as passing tests.
+Completion of this local certification does not authorize a Git push, release
+publication or production SQLite cutover.
 
 ## Go/no-go for a future release
 

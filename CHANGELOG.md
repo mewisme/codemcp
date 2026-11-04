@@ -9,6 +9,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Security
 
+- A second durable SQLite authority marker now fences legacy file-backed reads after simultaneous loss of the primary backend marker and SQLite database integrity. Cutover requires both markers before committing activation; pending recovery removes them in a fail-closed order.
+
 - Documented the pre-release native execution and SQLite compatibility/recovery ledger, including fail-closed downgrade limits and explicit separation of passed tests from operator-waived checks. Added a packaging regression test to reject reintroduction of retired broker/helper and Bubblewrap runtime requirements.
 
 - Managed child-agent claims now refuse to bind to the owning MCP controller session, preserving separation between parent and child identities. Modern MCP ingress identity projection also preserves an existing session binding instead of replacing it with profile metadata.
@@ -42,6 +44,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - Cloudflare Dashboard-managed connector tokens, OAuth client secrets and upstream HTTP bearer tokens now persist to encrypted SecretStore after initial `CM_SECRET_` environment import. Cloudflare connector tokens can also be set or removed through protected CLI input; existing Cloudflare token environment names migrate to the new prefix without exposing credential values.
 
 ### Fixed
+
+- Credential Doctor now reports a recovery condition when the SQLite activation marker survives but its database and initialization marker are absent, rather than incorrectly treating the registry as unconfigured. Cold-process restart regression tests verify committed SQLite revisions across separate Go processes and fail-closed behavior after activation-marker loss.
 
 - ChatGPT Web connector menu selection now requires an exact configured plugin name, preventing a longer prefix-matching plugin from being chosen when the requested connector is absent.
 

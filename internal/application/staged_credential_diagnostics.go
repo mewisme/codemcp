@@ -44,8 +44,18 @@ func DiagnoseStagedCredentialRegistry(ctx context.Context, root string) (StagedC
 	marker, markerErr := os.Lstat(filepath.Join(root, "state", "credentials.initialized"))
 	missingDB := errors.Is(dbErr, os.ErrNotExist)
 	missingMarker := errors.Is(markerErr, os.ErrNotExist)
+	selected, selectionErr := secretstore.SQLiteBackendSelected(root)
+	if selectionErr != nil {
+		result.Present = true
+		result.RecoveryRequired, result.Reason = true, "backend_marker_invalid"
+		return result, nil
+	}
 	if missingDB && missingMarker {
-		return result, nil // not configured; released file-backed store is authoritative
+		if selected {
+			result.Present = true
+			result.RecoveryRequired, result.Reason = true, "backend_registry_missing"
+		}
+		return result, nil
 	}
 	result.Present = true
 	recovery := func(reason string) (StagedCredentialDiagnostic, error) {
@@ -91,10 +101,6 @@ func DiagnoseStagedCredentialRegistry(ctx context.Context, root string) (StagedC
 	result.Accounts = report.Accounts
 	result.Revisions = report.Revisions
 	result.VerifiedBatches = batches
-	selected, err := secretstore.SQLiteBackendSelected(root)
-	if err != nil {
-		return recovery("backend_marker_invalid")
-	}
 	if selected {
 		if err := secretstore.VerifyActivatedSQLiteBackend(root); err != nil {
 			return recovery("backend_activation_incomplete")

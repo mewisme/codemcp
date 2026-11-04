@@ -259,6 +259,40 @@ func defaultDoctorProviders(deps DoctorDependencies) []doctor.Provider {
 			if err != nil {
 				return doctor.Component{}, err
 			}
+			staged, err := DiagnoseStagedCredentialRegistry(ctx, configformat.RootPath())
+			if err != nil {
+				return doctor.Component{}, err
+			}
+			if staged.RecoveryRequired {
+				return doctor.Component{
+					State: doctor.StateDegraded, Severity: doctor.SeverityWarning,
+					Summary: "SQLite credential authority requires recovery (" + staged.Reason + ")",
+					Metrics: []doctor.Metric{
+						{ID: "managed", Value: 0},
+						{ID: "checked", Value: 0},
+						{ID: "configured", Value: 0},
+						{ID: "missing", Value: 0},
+						{ID: "required_missing", Value: 0},
+						{ID: "failed", Value: 0},
+						{ID: "sqlite_accounts", Value: int64(staged.Accounts)},
+						{ID: "sqlite_revisions", Value: int64(staged.Revisions)},
+						{ID: "sqlite_verified_batches", Value: int64(staged.VerifiedBatches)},
+					},
+					Flags: []doctor.Flag{
+						{ID: "available", Value: false},
+						{ID: "config_initialized", Value: inspection.Exists},
+						{ID: "sqlite_root_managed", Value: staged.RootManaged},
+						{ID: "sqlite_master_key_present", Value: staged.MasterKeyPresent},
+						{ID: "sqlite_healthy", Value: false},
+						{ID: "sqlite_active", Value: staged.Active},
+						{ID: "sqlite_recovery_required", Value: true},
+					},
+					Remediations: []doctor.Remediation{{
+						ID:      "sqlite_staging_recovery",
+						Summary: "Preserve released ciphertext; restore a verified encrypted SQLite snapshot with its original master key and initialization/backend/authority markers. Never downgrade an active SQLite authority to file credentials",
+					}},
+				}, nil
+			}
 			inventory, err := secretinventory.Inventory(configformat.RootPath())
 			if err != nil {
 				return doctor.Component{}, err
@@ -279,13 +313,8 @@ func defaultDoctorProviders(deps DoctorDependencies) []doctor.Provider {
 			if !status.Available || status.Failed > 0 || requiredMissing > 0 {
 				component.State, component.Severity, component.Summary = doctor.StateDegraded, doctor.SeverityWarning, "secret inventory is partially unavailable"
 			}
-			// Optional SQLite staging is never an authority for released
-			// credentials. Missing staging is normal; broken initialized
-			// staging requires explicit recovery without touching source.
-			staged, err := DiagnoseStagedCredentialRegistry(ctx, configformat.RootPath())
-			if err != nil {
-				return doctor.Component{}, err
-			}
+			// SQLite staging is optional until an explicit backend cutover.
+			// A selected backend with missing registry state requires recovery.
 			if staged.Present {
 				component.Metrics = append(component.Metrics,
 					doctor.Metric{ID: "sqlite_accounts", Value: int64(staged.Accounts)},
@@ -299,14 +328,6 @@ func defaultDoctorProviders(deps DoctorDependencies) []doctor.Provider {
 					doctor.Flag{ID: "sqlite_active", Value: staged.Active},
 					doctor.Flag{ID: "sqlite_recovery_required", Value: staged.RecoveryRequired},
 				)
-				if staged.RecoveryRequired {
-					component.State, component.Severity = doctor.StateDegraded, doctor.SeverityWarning
-					component.Summary = "staged credential registry requires recovery (" + staged.Reason + ")"
-					component.Remediations = append(component.Remediations, doctor.Remediation{
-						ID:      "sqlite_staging_recovery",
-						Summary: "Restore the verified encrypted registry snapshot with its original master key and marker; preserve the released SecretStore files",
-					})
-				}
 			}
 			return component, nil
 		}),

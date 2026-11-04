@@ -101,4 +101,20 @@ func TestDoctorSecretInventoryReportsStagedSQLiteWithoutActivatingIt(t *testing.
 	if _, err := os.Stat(filepath.Join(root, "state", "credentials.sqlite")); !os.IsNotExist(err) {
 		t.Fatalf("doctor silently recreated deleted registry: %v", err)
 	}
+	if err := os.Remove(filepath.Join(root, "state", "credentials.initialized")); err != nil {
+		t.Fatal(err)
+	}
+	if err := secretstore.PublishSQLiteBackendSelection(root); err != nil {
+		t.Fatal(err)
+	}
+	orphanedAuthority := inspect()
+	if orphanedAuthority.State != doctor.StateDegraded || orphanedAuthority.Severity != doctor.SeverityWarning ||
+		!flag(orphanedAuthority, "sqlite_recovery_required") ||
+		!strings.Contains(orphanedAuthority.Summary, "backend_registry_missing") ||
+		len(orphanedAuthority.Remediations) == 0 {
+		t.Fatalf("doctor failed to report orphaned active backend selection: %+v", orphanedAuthority)
+	}
+	if _, err := os.Stat(filepath.Join(root, "state", "credentials.sqlite")); !os.IsNotExist(err) {
+		t.Fatalf("doctor recreated missing active SQLite database: %v", err)
+	}
 }

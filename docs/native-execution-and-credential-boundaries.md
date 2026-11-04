@@ -141,10 +141,13 @@ verified migration nor changes the credential backend.
 `secretinventory.ActivateEncryptedSQLite` additionally requires a caller-owned
 trusted runtime-drain callback. Before the callback may approve activation,
 the operator must stop all older runtime and client writers that cannot
-observe the backend selection fence. The function publishes a durable
-`state/credentials.backend` marker **before** committing the verified SQLite
-migration, so both already-constructed and newly opened file SecretStore
-instances fail closed during a crash or incomplete activation. Only after
+observe the backend selection fence. The function publishes durable
+`state/credentials.backend` and `state/credentials.authority` markers
+**before** committing the verified SQLite migration. The authority marker
+remains an independent fence if the selection marker and database are lost
+together. Both markers are required for an active SQLite backend; already-
+constructed and newly opened file SecretStore instances fail closed during
+a crash or incomplete activation. Only after
 the activation journal commits and SQLite integrity is reverified does
 `secretstore.New` route credential operations through SQLite. Nothing in
 ordinary startup, doctor or staging implicitly performs this cutover.
@@ -157,7 +160,10 @@ migration, the verified encrypted backup remains intact and every released
 ciphertext file still matches its backed-up contents. A modified source,
 corrupt backup or committed SQLite journal keeps the system fenced for
 explicit operator recovery. The original source files, master key, SQLite
-database, initialization marker and verified backups must be preserved.
+database, initialization marker, both backend authority markers and verified
+backups must be preserved. Pre-commit recovery removes the authority marker
+first so the primary backend marker continues fencing file writes until
+both have been safely cleared.
 
 After SQLite activation commits, file SecretStore is not a reversible
 rollback target: new SQLite-only credential revisions could otherwise be
@@ -167,10 +173,12 @@ older file-only client must be blocked unless a separately reviewed export,
 reconciliation and credential-preservation procedure is provided. There is
 no automatic downgrade or deletion of released ciphertext files.
 
-The canonical doctor `storage.secrets` component now checks optional SQLite
-staging only when a registry database or initialization marker exists. An
-absent staging registry is normal. When staged data exists it reports private
-account/revision/batch counts and flags for managed root, master key, integrity,
+The canonical doctor `storage.secrets` component checks SQLite registry files
+and the backend-selection marker. A missing staging registry is normal only
+when no SQLite backend-selection marker is present. An orphaned or invalid
+backend-selection marker is a recovery condition, not an empty registry. When
+staged data exists Doctor reports private account/revision/batch counts and
+flags for managed root, master key, integrity,
 activation and recovery, without exposing raw account identifiers, file paths
 or token values. Missing database/marker/key, invalid key identity and corrupt
 registry return fixed recovery reason codes and direct the operator to restore
