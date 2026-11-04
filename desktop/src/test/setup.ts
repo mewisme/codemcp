@@ -1,9 +1,33 @@
 import "@testing-library/jest-dom/vitest"
 
 import { cleanup } from "@testing-library/react"
-import { afterEach, vi } from "vitest"
+import { afterEach, beforeEach, vi } from "vitest"
 
 afterEach(() => cleanup())
+
+const localStorageValues = new Map<string, string>()
+const localStorageFallback: Storage = {
+  get length() {
+    return localStorageValues.size
+  },
+  clear: () => localStorageValues.clear(),
+  getItem: (key) => localStorageValues.get(String(key)) ?? null,
+  key: (index) => [...localStorageValues.keys()][index] ?? null,
+  removeItem: (key) => localStorageValues.delete(String(key)),
+  setItem: (key, value) => localStorageValues.set(String(key), String(value)),
+}
+
+function restoreMissingLocalStorage() {
+  // Node 26's disabled Web Storage global can shadow jsdom's localStorage.
+  if (typeof window.localStorage !== "undefined") return
+  Object.defineProperty(window, "localStorage", {
+    configurable: true,
+    value: localStorageFallback,
+  })
+}
+
+restoreMissingLocalStorage()
+beforeEach(restoreMissingLocalStorage)
 
 Object.defineProperty(window, "matchMedia", {
   configurable: true,
