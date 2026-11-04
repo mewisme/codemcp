@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest"
 
-import { managedAgentTabLayout } from "./managed-agent-tab-strip"
+import { managedAgentTabLayout } from "./managed-agent-tab-layout"
 
 describe("Chromium-like managed agent tab compression", () => {
   it("keeps tabs together and gives the selected tab its full preferred width", () => {
