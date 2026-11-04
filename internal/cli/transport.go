@@ -2,16 +2,14 @@ package cli
 
 import (
 	"fmt"
-	"os"
 	"strings"
 
 	"github.com/spf13/cobra"
-	cftunnel "go.mewis.me/cf-tunnel"
 
+	"go.mewis.me/codemcp/internal/application"
 	"go.mewis.me/codemcp/internal/cli/presentation"
 	"go.mewis.me/codemcp/internal/config"
 	mcpnetwork "go.mewis.me/codemcp/internal/network"
-	"go.mewis.me/codemcp/internal/secretstore"
 	"go.mewis.me/codemcp/internal/tunnel"
 )
 
@@ -44,11 +42,15 @@ func transportListCommand() *cobra.Command {
 		if err != nil {
 			return err
 		}
+		managedTokenConfigured, err := application.CloudflareManagedConnectorCredentialConfigured(config.RootPath())
+		if err != nil {
+			return err
+		}
 		cloudflare := cfg.Integrations.Cloudflare
 		values := []transportOverview{
 			{Name: "http", Enabled: cfg.HTTP.MCP.Enabled, Configured: cfg.HTTP.MCP.Port > 0},
 			{Name: "cloudflare quick", Enabled: cloudflare.Quick.Enabled, Configured: cloudflare.Auth.Enabled && strings.TrimSpace(cloudflare.Auth.TokenHash) != ""},
-			{Name: "cloudflare managed", Enabled: cloudflare.Managed.Enabled, Configured: cloudflare.Auth.Enabled && strings.TrimSpace(cloudflare.Auth.TokenHash) != "" && cloudflareManagedTokenConfigured()},
+			{Name: "cloudflare managed", Enabled: cloudflare.Managed.Enabled, Configured: cloudflare.Auth.Enabled && strings.TrimSpace(cloudflare.Auth.TokenHash) != "" && managedTokenConfigured},
 			{Name: "openai", Enabled: cfg.Tunnel.Enabled, Configured: tunnel.Configured(cfg.Tunnel)},
 		}
 		if cfg.HTTP.MCP.Enabled {
@@ -173,10 +175,7 @@ func transportCloudflareManagedCommand() *cobra.Command {
 			return err
 		}
 		defer zeroProtectedString(&value)
-		if _, err := cftunnel.ParseToken(value); err != nil {
-			return fmt.Errorf("invalid Cloudflare managed connector token format")
-		}
-		if err := secretstore.New(config.RootPath()).Put(config.CloudflareManagedSecretName, value); err != nil {
+		if err := application.SetCloudflareManagedConnectorCredential(cmd.Context(), config.RootPath(), value); err != nil {
 			return err
 		}
 		renderMutationSuccess(cmd, "Cloudflare managed connector token stored", presentation.Field{Label: "credential", Value: "cloudflare-managed"})
@@ -184,14 +183,7 @@ func transportCloudflareManagedCommand() *cobra.Command {
 	}}
 	set.Flags().StringVar(&fromEnv, "from-env", "", "Import the connector token from a CM_SECRET_ environment variable")
 	remove := &cobra.Command{Use: "remove", Short: "Remove the stored Cloudflare managed connector token", Args: cobra.NoArgs, RunE: func(cmd *cobra.Command, _ []string) error {
-		cfg, err := config.Load()
-		if err != nil {
-			return err
-		}
-		if name := cfg.Integrations.Cloudflare.Managed.TokenEnv; name != "" && strings.TrimSpace(os.Getenv(name)) != "" {
-			return fmt.Errorf("unset Cloudflare managed token import environment variable %s before removal to prevent automatic reimport", name)
-		}
-		if err := secretstore.New(config.RootPath()).Clear(config.CloudflareManagedSecretName); err != nil {
+		if err := application.ClearCloudflareManagedConnectorCredential(cmd.Context(), config.RootPath()); err != nil {
 			return err
 		}
 		renderMutationSuccess(cmd, "Cloudflare managed connector token removed", presentation.Field{Label: "credential", Value: "cloudflare-managed"})
@@ -202,15 +194,14 @@ func transportCloudflareManagedCommand() *cobra.Command {
 	return cmd
 }
 
-func cloudflareManagedTokenConfigured() bool {
-	_, err := secretstore.New(config.RootPath()).Get(config.CloudflareManagedSecretName)
-	return err == nil
-}
-
 func transportCloudflareStatusCommand() *cobra.Command {
 	var asJSON bool
 	cmd := &cobra.Command{Use: "status", Short: "Show Cloudflare ingress modes and authentication state", Args: cobra.NoArgs, RunE: func(cmd *cobra.Command, _ []string) error {
 		cfg, err := config.Load()
+		if err != nil {
+			return err
+		}
+		configured, err := application.CloudflareManagedConnectorCredentialConfigured(config.RootPath())
 		if err != nil {
 			return err
 		}
@@ -225,7 +216,7 @@ func transportCloudflareStatusCommand() *cobra.Command {
 			QuickEnabled:           cfg.Integrations.Cloudflare.Quick.Enabled,
 			ManagedEnabled:         cfg.Integrations.Cloudflare.Managed.Enabled,
 			ManagedTokenEnv:        cfg.Integrations.Cloudflare.Managed.TokenEnv,
-			ManagedTokenConfigured: cloudflareManagedTokenConfigured(),
+			ManagedTokenConfigured: configured,
 			AuthEnabled:            cfg.Integrations.Cloudflare.Auth.Enabled,
 			AuthConfigured:         strings.TrimSpace(cfg.Integrations.Cloudflare.Auth.TokenHash) != "",
 		}

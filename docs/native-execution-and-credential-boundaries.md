@@ -72,7 +72,13 @@ and mutation outcomes may be traced only as redacted operation/result/revision
 metadata, while successful SQLite mutations retain keyed durable receipts.
 Attaching an external client with a permissive authorization callback would
 violate this contract. The released file-backed SecretStore still serves all
-production credentials.
+production credentials. The CLI Cloudflare managed connector token route now
+uses the same Go-owned application mutation layer, with the canonical config
+transaction lock and environment-reimport guard checked atomically. Existing
+LLM credential actions in CLI/TUI/Telegram and Desktop's protected-secret
+operation presentation are likewise Go application/capability consumers.
+No client may independently read/write the staging SQLite database or infer
+plaintext credentials from the redacted application results.
 
 The Go-only `secretinventory.StageEncryptedSQLite(ctx, root)` staging entrypoint
 is explicitly opt-in and does not switch the production backend. It locks the

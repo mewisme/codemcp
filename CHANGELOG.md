@@ -48,6 +48,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Changed
 
+- Cloudflare managed connector token set/remove/status now pass through one Go application credential mutation owner instead of writing SecretStore directly from the CLI. Mutations acquire the canonical config transaction lock, validate the initialized source state and apply explicit Set/Clear semantics; removal rejects a still-populated `CM_SECRET_` import environment inside that lock. CLI/TUI/Telegram/Desktop retain their existing Go application/capability credential routes, with a regression contract preventing direct SQLite staging access or plaintext-secret storage from client adapters.
+
 - Runtime control status now exposes the generation actually applied by the server, separately from the persisted `config.json` generation. A bounded revision–load–revision snapshot prevents concurrent writes from being mislabeled as applied without blocking reload behind the configuration writer lock. Configuration overview reports pending sync when applied and persisted generations differ, even when effective settings have the same fingerprint.
 
 - Canonical `config_set` accepts optional `CheckRevision`/`ExpectedRevision` for typed `set`, `unset` and `apply` operations. Stale snapshots return a conflict, successful mutations report the committed generation, and independent credential/resource stores retain their own authority. Desktop's existing CodeGraph-only edit policy is unchanged.
