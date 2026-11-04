@@ -16,10 +16,16 @@ echo "==> go vet"
 go vet ./...
 
 echo "==> staticcheck"
-if ! command -v staticcheck >/dev/null 2>&1; then
-  go install honnef.co/go/tools/cmd/staticcheck@v0.8.1
+# v0.8.2 decodes the export-data format emitted by Go 1.27.2+.
+# Keep an incompatible globally installed binary untouched.
+staticcheck_cmd="$(command -v staticcheck || true)"
+if [[ -z "$staticcheck_cmd" ]] || [[ "$("$staticcheck_cmd" -version 2>/dev/null)" != "staticcheck 2026.2.2 (0.8.2)" ]]; then
+  staticcheck_bin_dir="$check_config_dir/bin"
+  mkdir -p "$staticcheck_bin_dir"
+  GOBIN="$staticcheck_bin_dir" go install honnef.co/go/tools/cmd/staticcheck@v0.8.2
+  staticcheck_cmd="$staticcheck_bin_dir/staticcheck"
 fi
-staticcheck ./...
+"$staticcheck_cmd" ./...
 
 echo "==> go mod tidy -diff"
 go mod tidy -diff
