@@ -146,3 +146,60 @@ func VerifyActivatedSQLiteBackend(root string) error {
 	}
 	return nil
 }
+
+// AbortPendingSQLiteBackendSelection removes an uncommitted activation fence.
+// The caller must hold the config transaction and file writer locks, and
+// independently verify that no incompatible runtime is still running.
+// An active SQLite migration can never be reverted by this method.
+func AbortPendingSQLiteBackendSelection(ctx context.Context, root string) error {
+	if ctx == nil {
+		return ErrRegistryRecoveryRequired
+	}
+	selected, err := SQLiteBackendSelected(root)
+	if err != nil || !selected {
+		return fmt.Errorf("%w: pending SQLite activation marker is unavailable: %v", ErrRegistryRecoveryRequired, err)
+	}
+	registry, err := OpenCredentialRegistry(root)
+	if err != nil {
+		return err
+	}
+	defer registry.Close()
+	if _, err := registry.VerifyIntegrity(ctx); err != nil {
+		return err
+	}
+	active, err := registry.ActiveMigrationBatchCount(ctx)
+	if err != nil {
+		return err
+	}
+	verified, err := registry.VerifiedMigrationBatchCount(ctx)
+	if err != nil {
+		return err
+	}
+	var committed int
+	if err := registry.db.QueryRowContext(ctx,
+		"SELECT COUNT(*) FROM credential_migration_journal WHERE status='committed'").Scan(&committed); err != nil {
+		return err
+	}
+	if active != 0 || verified == 0 || committed != 0 {
+		return fmt.Errorf("%w: SQLite migration has committed or cannot be verified as pending", ErrRegistryRecoveryRequired)
+	}
+	if err := registry.VerifyReleasedSourceForRecovery(ctx); err != nil {
+		return fmt.Errorf("%w: released ciphertext no longer matches verified backup: %v", ErrRegistryRecoveryRequired, err)
+	}
+	handle, pinned, err := configformat.OpenSelectedRoot(root)
+	if !pinned {
+		handle, err = os.OpenRoot(root)
+	}
+	if err != nil {
+		return err
+	}
+	defer handle.Close()
+	marker, err := readRootedSecretFile(handle, credentialBackendMarker, 128)
+	if err != nil || string(marker) != credentialSQLiteActive {
+		return ErrRegistryRecoveryRequired
+	}
+	if err := handle.Remove(credentialBackendMarker); err != nil {
+		return err
+	}
+	return syncMasterKeyDirectories(handle, filepath.Dir(credentialBackendMarker))
+}

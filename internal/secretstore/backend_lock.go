@@ -10,6 +10,7 @@ import (
 	"runtime"
 	"strings"
 
+	"go.mewis.me/codemcp/internal/configformat"
 	"go.mewis.me/codemcp/internal/oslock"
 )
 
@@ -75,4 +76,14 @@ func WithExclusiveFileSnapshot(root string, read func(*Store) error) error {
 		return errors.New("secret snapshot requires the released file backend")
 	}
 	return backend.withWriteLock(func() error { return read(store) })
+}
+
+// WithExclusiveCredentialWriterFence is for recovery paths that must hold
+// the released file writer lock while an SQLite cutover marker is present.
+// The callback must not mutate released credentials.
+func WithExclusiveCredentialWriterFence(root string, run func() error) error {
+	if strings.TrimSpace(root) == "" || run == nil || !configformat.IsManagedRoot(root) {
+		return ErrRegistryRecoveryRequired
+	}
+	return newFileBackend(root).(*fileBackend).withWriteLock(run)
 }

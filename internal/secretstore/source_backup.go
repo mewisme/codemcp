@@ -2,6 +2,7 @@ package secretstore
 
 import (
 	"bytes"
+	"context"
 	"crypto/rand"
 	"crypto/sha256"
 	"encoding/hex"
@@ -54,7 +55,7 @@ func (s *Store) BackupEncryptedSourceFiles(accounts []string) (SourceCiphertextB
 	if err := ensureSecretDirectory(root, false); err != nil {
 		return SourceCiphertextBackup{}, err
 	}
-	files, ciphertexts, err := inspectEncryptedSourceFiles(b, root, s.service, accounts)
+	files, ciphertexts, err := inspectEncryptedSourceFiles(b, root, s.service, accounts, false)
 	if err != nil {
 		return SourceCiphertextBackup{}, err
 	}
@@ -128,11 +129,33 @@ func (s *Store) InspectEncryptedSourceFiles(accounts []string) ([]SourceCipherte
 	if err := ensureSecretDirectory(root, false); err != nil {
 		return nil, err
 	}
-	files, _, err := inspectEncryptedSourceFiles(b, root, s.service, accounts)
+	files, _, err := inspectEncryptedSourceFiles(b, root, s.service, accounts, false)
 	return files, err
 }
 
-func inspectEncryptedSourceFiles(b *fileBackend, root *os.Root, service string, accounts []string) ([]SourceCiphertextFile, map[string][]byte, error) {
+func (r *CredentialRegistry) VerifyReleasedSourceForRecovery(ctx context.Context) error {
+	if r == nil || r.db == nil || ctx == nil {
+		return ErrUnavailable
+	}
+	handle, selected, err := configformat.OpenSelectedRoot(r.root)
+	if !selected {
+		handle, err = os.OpenRoot(r.root)
+	}
+	if err != nil {
+		return err
+	}
+	defer handle.Close()
+	if err := ensureSecretDirectory(handle, false); err != nil {
+		return err
+	}
+	files, _, err := inspectEncryptedSourceFiles(newFileBackend(r.root).(*fileBackend), handle, "", nil, true)
+	if err != nil {
+		return err
+	}
+	return r.VerifyEncryptedSourceBackup(ctx, files)
+}
+
+func inspectEncryptedSourceFiles(b *fileBackend, root *os.Root, service string, accounts []string, recovery bool) ([]SourceCiphertextFile, map[string][]byte, error) {
 	const sourceDir = "state/secrets"
 	expected := make(map[string]string, len(accounts))
 	for _, account := range accounts {
@@ -169,7 +192,7 @@ func inspectEncryptedSourceFiles(b *fileBackend, root *os.Root, service string, 
 			return nil, nil, fmt.Errorf("unknown file in released secret directory; explicit recovery required: %s", name)
 		}
 		account, recognized := expected[name]
-		if !recognized {
+		if !recognized && !recovery {
 			return nil, nil, fmt.Errorf("unrecognized stored credential; explicit recovery required for file %s", name)
 		}
 		relative := filepath.Join(sourceDir, name)

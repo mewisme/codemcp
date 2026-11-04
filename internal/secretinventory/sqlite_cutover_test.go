@@ -387,3 +387,111 @@ func TestSQLiteActivationCannotCommitUnverifiedCredentialRecords(t *testing.T) {
 		t.Fatalf("failed activation silently restored a credential authority: %v", err)
 	}
 }
+
+func TestSQLiteInterruptedActivationCanSafelyReturnToFileAuthority(t *testing.T) {
+	root := stagedSQLiteCutoverRoot(t)
+	stale := secretstore.New(root)
+	if err := secretstore.PublishSQLiteBackendSelection(root); err != nil {
+		t.Fatal(err)
+	}
+	for _, gate := range []func(context.Context) error{
+		nil,
+		func(context.Context) error { return errors.New("runtime not drained") },
+	} {
+		if err := AbortInterruptedSQLiteActivation(t.Context(), root, gate); err == nil {
+			t.Fatal("untrusted activation recovery removed the file-backend fence")
+		}
+		if selected, err := secretstore.SQLiteBackendSelected(root); err != nil || !selected {
+			t.Fatalf("denied recovery changed backend authority: %v", err)
+		}
+	}
+	if err := AbortInterruptedSQLiteActivation(t.Context(), root,
+		func(context.Context) error { return nil }); err != nil {
+		t.Fatalf("abort of a never-committed activation failed: %v", err)
+	}
+	if selected, err := secretstore.SQLiteBackendSelected(root); err != nil || selected {
+		t.Fatalf("recovery left the pending activation marker: %v", err)
+	}
+	if got, err := stale.Get(auth.MCPTokenSecretName); err != nil || got != "released-mcp-secret" {
+		t.Fatalf("recovery did not restore the unchanged file authority: %v", err)
+	}
+	if ready, err := CheckSQLiteCutoverReadiness(t.Context(), root); err != nil || !ready.Ready {
+		t.Fatalf("aborted cutover did not preserve its recoverable staged backup: %+v %v", ready, err)
+	}
+	if _, err := ActivateEncryptedSQLite(t.Context(), root,
+		func(context.Context) error { return nil }); err != nil {
+		t.Fatalf("recovered staging could not activate later: %v", err)
+	}
+}
+
+func TestSQLiteActivationRecoveryRefusesCommittedDatabase(t *testing.T) {
+	root := stagedSQLiteCutoverRoot(t)
+	if _, err := ActivateEncryptedSQLite(t.Context(), root,
+		func(context.Context) error { return nil }); err != nil {
+		t.Fatal(err)
+	}
+	active := secretstore.New(root)
+	if err := active.Put(auth.MCPTokenSecretName, "new-sqlite-only-value"); err != nil {
+		t.Fatal(err)
+	}
+	if err := AbortInterruptedSQLiteActivation(t.Context(), root,
+		func(context.Context) error { return nil }); !errors.Is(err, secretstore.ErrRegistryRecoveryRequired) {
+		t.Fatalf("recovery silently reverted a committed SQLite database: %v", err)
+	}
+	if got, err := secretstore.New(root).Get(auth.MCPTokenSecretName); err != nil || got != "new-sqlite-only-value" {
+		t.Fatalf("refused recovery discarded active SQLite changes: %v", err)
+	}
+}
+
+func TestSQLiteActivationRecoveryRejectsChangedReleasedCiphertext(t *testing.T) {
+	root := stagedSQLiteCutoverRoot(t)
+	if err := secretstore.PublishSQLiteBackendSelection(root); err != nil {
+		t.Fatal(err)
+	}
+	files, err := filepath.Glob(filepath.Join(root, "state", "secrets", "*.json"))
+	if err != nil || len(files) == 0 {
+		t.Fatalf("expected encrypted source files: %v", err)
+	}
+	original, err := os.ReadFile(files[0])
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(files[0], []byte("altered-encrypted-source"), 0600); err != nil {
+		t.Fatal(err)
+	}
+	if err := AbortInterruptedSQLiteActivation(t.Context(), root,
+		func(context.Context) error { return nil }); !errors.Is(err, secretstore.ErrRegistryRecoveryRequired) {
+		t.Fatalf("recovery accepted a changed released source: %v", err)
+	}
+	if active, err := secretstore.SQLiteBackendSelected(root); err != nil || !active {
+		t.Fatalf("rejected recovery removed pending fence: %v", err)
+	}
+	if err := os.WriteFile(files[0], original, 0600); err != nil {
+		t.Fatal(err)
+	}
+	if err := AbortInterruptedSQLiteActivation(t.Context(), root,
+		func(context.Context) error { return nil }); err != nil {
+		t.Fatalf("restored ciphertext could not be recovered: %v", err)
+	}
+}
+
+func TestSQLiteActivationRecoveryRejectsCorruptEncryptedBackup(t *testing.T) {
+	root := stagedSQLiteCutoverRoot(t)
+	if err := secretstore.PublishSQLiteBackendSelection(root); err != nil {
+		t.Fatal(err)
+	}
+	backupPaths, err := filepath.Glob(filepath.Join(root, "state", "credential-backups", "source-*", "manifest.json"))
+	if err != nil || len(backupPaths) != 1 {
+		t.Fatalf("expected one verified migration backup: %v", err)
+	}
+	if err := os.WriteFile(backupPaths[0], []byte("corrupt-manifest"), 0600); err != nil {
+		t.Fatal(err)
+	}
+	if err := AbortInterruptedSQLiteActivation(t.Context(), root,
+		func(context.Context) error { return nil }); !errors.Is(err, secretstore.ErrRegistryRecoveryRequired) {
+		t.Fatalf("recovery accepted corrupted encrypted backup: %v", err)
+	}
+	if active, err := secretstore.SQLiteBackendSelected(root); err != nil || !active {
+		t.Fatalf("rejected recovery removed pending fence: %v", err)
+	}
+}

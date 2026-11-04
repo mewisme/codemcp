@@ -8,6 +8,7 @@ import (
 	"fmt"
 
 	"go.mewis.me/codemcp/internal/config"
+	"go.mewis.me/codemcp/internal/configformat"
 	"go.mewis.me/codemcp/internal/secretstore"
 )
 
@@ -140,4 +141,24 @@ func ActivateEncryptedSQLite(ctx context.Context, root string, verifyDrained fun
 		return SQLiteCutoverReadiness{}, err
 	}
 	return result, nil
+}
+
+// AbortInterruptedSQLiteActivation recovers file authority only when the
+// SQLite activation transaction never committed. Any later cutover attempt
+// must reverify the file source; active SQLite mutations are never rolled back.
+func AbortInterruptedSQLiteActivation(ctx context.Context, root string, verifyDrained func(context.Context) error) error {
+	if ctx == nil || root == "" || verifyDrained == nil {
+		return errors.New("SQLite activation abort requires a root, context and trusted runtime-drain gate")
+	}
+	if !configformat.IsManagedRoot(root) {
+		return secretstore.ErrRegistryRecoveryRequired
+	}
+	return config.WithRootTransaction(root, func() error {
+		return secretstore.WithExclusiveCredentialWriterFence(root, func() error {
+			if err := verifyDrained(ctx); err != nil {
+				return fmt.Errorf("credential activation recovery drain gate rejected: %w", err)
+			}
+			return secretstore.AbortPendingSQLiteBackendSelection(ctx, root)
+		})
+	})
 }
