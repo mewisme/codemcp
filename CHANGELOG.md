@@ -50,6 +50,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Changed
 
+- Telegram System now offers a fast restart of the current managed binary and a separate confirmed development restart for verified Go-run development runtimes. The development path rebuilds the embedded frontend and Go binary before replacing the service; server startup sends a fresh notification to the existing Runtime / System topic, or to the authorized chat when topics are unavailable. Restart progress is no longer persisted or reconciled by editing an old Telegram message.
+
 - Cloudflare managed connector token set/remove/status now pass through one Go application credential mutation owner instead of writing SecretStore directly from the CLI. Mutations acquire the canonical config transaction lock, validate the initialized source state and apply explicit Set/Clear semantics; removal rejects a still-populated `CM_SECRET_` import environment inside that lock. CLI/TUI/Telegram/Desktop retain their existing Go application/capability credential routes, with a regression contract preventing direct SQLite staging access or plaintext-secret storage from client adapters.
 
 - Runtime control status now exposes the generation actually applied by the server, separately from the persisted `config.json` generation. A bounded revision–load–revision snapshot prevents concurrent writes from being mislabeled as applied without blocking reload behind the configuration writer lock. Configuration overview reports pending sync when applied and persisted generations differ, even when effective settings have the same fingerprint.

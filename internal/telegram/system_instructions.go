@@ -77,7 +77,7 @@ func (ui *Interface) systemScreen(ctx context.Context, owner ViewOwner) (Screen,
 	if err != nil {
 		return Screen{}, err
 	}
-	restart, err := ui.stateButton(owner, "Restart", CallbackOpen, ActionState{Route: RouteOperation, Back: RouteSystem, Operation: capability.RuntimeRestart, Input: application.RuntimeActionInput{}, ForceConfirm: true})
+	restart, err := ui.stateButton(owner, "Restart runtime", CallbackOpen, ActionState{Route: RouteOperation, Back: RouteSystem, Operation: capability.RuntimeRestart, Input: application.RuntimeActionInput{}, ForceConfirm: true})
 	if err != nil {
 		return Screen{}, err
 	}
@@ -97,6 +97,14 @@ func (ui *Interface) systemScreen(ctx context.Context, owner ViewOwner) (Screen,
 	if !about.RuntimeRunning {
 		runtimeAction = up
 	}
+	primary := []Button{doctorButton, updateCheck, runtimeAction}
+	if about.RuntimeRunning && application.DevelopmentRuntimeRestartAvailable() {
+		development, err := ui.stateButton(owner, "Development restart", CallbackOpen, ActionState{Route: RouteOperation, Back: RouteSystem, Operation: capability.RuntimeRestart, Input: application.RuntimeActionInput{Development: true}, ForceConfirm: true})
+		if err != nil {
+			return Screen{}, err
+		}
+		primary = append(primary, development)
+	}
 	rows := [][]string{{"Version", about.Version}, {"Commit", compactPresentationValue(about.Commit)}, {"Install method", string(about.InstallMethod)}, {"Server uptime", about.ServerUptime.String()}}
 	if about.MachineUptimeOK {
 		rows = append(rows, []string{"Machine uptime", about.MachineUptime.String()})
@@ -110,7 +118,7 @@ func (ui *Interface) systemScreen(ctx context.Context, owner ViewOwner) (Screen,
 		StateBlock(stateTone(about.RuntimeRunning), stateLabel(about.RuntimeRunning, "Runtime running", "Runtime stopped"), ""),
 		RichBlock{Kind: RichFields, Title: "Build and uptime", Rows: rows},
 		RichBlock{Kind: RichDetails, Title: "Local-only actions", Text: "Actions that require local elevation or another owner return a command to run locally instead of executing it through Telegram."},
-	), Keyboard: BoundedActionGroups(ActionGroups{Primary: []Button{doctorButton, updateCheck, runtimeAction}, Secondary: []Button{componentsButton, toolsButton, updateApply, installCurrent}, Destructive: destructive, Navigation: []Button{back, home}})}, nil
+	), Keyboard: BoundedActionGroups(ActionGroups{Primary: primary, Secondary: []Button{componentsButton, toolsButton, updateApply, installCurrent}, Destructive: destructive, Navigation: []Button{back, home}})}, nil
 }
 
 func (ui *Interface) doctorScreen(ctx context.Context, owner ViewOwner, state ActionState) (Screen, error) {

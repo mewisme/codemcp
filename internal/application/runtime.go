@@ -9,6 +9,7 @@ import (
 	"runtime"
 	"strconv"
 	"strings"
+	"sync"
 	"time"
 
 	"go.mewis.me/codemcp/internal/config"
@@ -18,6 +19,8 @@ import (
 )
 
 var ErrNotInitialized = errors.New("cm is not initialized; run cm init first")
+
+var developmentRestartMu sync.Mutex
 
 const managedReadyTimeout = managed.DefaultLifecycleTimeout
 
@@ -168,7 +171,41 @@ func ManagedRuntimeAction(ctx context.Context, action string, scope managed.Scop
 	return managedRuntimeAction(ctx, action, scope, "")
 }
 
+func RestartCurrentRuntime(ctx context.Context, scope managed.Scope) (RuntimeActionResult, error) {
+	return managedRuntimeActionWithBuild(ctx, "restart", scope, "", false)
+}
+
+func DevelopmentRuntimeRestartAvailable() bool {
+	return managed.IsGoRunDevelopmentBinary(config.RootPath(), os.Args[0])
+}
+
+func DevelopmentRuntimeRestart(ctx context.Context, scope managed.Scope) (RuntimeActionResult, error) {
+	if !DevelopmentRuntimeRestartAvailable() {
+		return RuntimeActionResult{}, errors.New("development restart requires a CodeMCP go-run development service")
+	}
+	if !developmentRestartMu.TryLock() {
+		return RuntimeActionResult{}, errors.New("development restart is already running")
+	}
+	defer developmentRestartMu.Unlock()
+	status, running, err := runtimeStatusFast(ctx)
+	if err != nil {
+		return RuntimeActionResult{}, err
+	}
+	if !running || !status.Managed || status.PID != os.Getpid() || status.ServiceID == "" || (status.ServiceScope != string(managed.ScopeUser) && status.ServiceScope != string(managed.ScopeSystem)) {
+		return RuntimeActionResult{}, errors.New("development restart requires the active managed runtime")
+	}
+	if scope != "" && scope != managed.Scope(status.ServiceScope) {
+		return RuntimeActionResult{}, errors.New("development restart target scope changed")
+	}
+	scope = managed.Scope(status.ServiceScope)
+	return ManagedRuntimeAction(ctx, "restart", scope)
+}
+
 func managedRuntimeAction(ctx context.Context, action string, scope managed.Scope, binary string) (RuntimeActionResult, error) {
+	return managedRuntimeActionWithBuild(ctx, action, scope, binary, true)
+}
+
+func managedRuntimeActionWithBuild(ctx context.Context, action string, scope managed.Scope, binary string, rebuildDevelopment bool) (RuntimeActionResult, error) {
 	action = strings.ToLower(strings.TrimSpace(action))
 	if action != "up" && action != "down" && action != "restart" {
 		return RuntimeActionResult{}, fmt.Errorf("unsupported runtime action: %s", action)
@@ -195,7 +232,11 @@ func managedRuntimeAction(ctx context.Context, action string, scope managed.Scop
 	if err != nil {
 		return RuntimeActionResult{}, err
 	}
-	spec, err = prepareManagedActionSpec(ctx, spec, action)
+	if action == "restart" && !rebuildDevelopment {
+		spec.Binary, err = managed.PrepareManagedBinaryContext(ctx, spec.ConfigRoot, spec.Binary)
+	} else {
+		spec, err = prepareManagedActionSpec(ctx, spec, action)
+	}
 	if err != nil {
 		return RuntimeActionResult{}, err
 	}

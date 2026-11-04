@@ -33,6 +33,26 @@ func TestSystemScreenActivatesCanonicalAdministration(t *testing.T) {
 	}
 }
 
+func TestTelegramDevelopmentRestartConfirmationNamesBuildSteps(t *testing.T) {
+	ui, owner := newDomainTestInterface(t, &domainTestDispatcher{})
+	for _, tc := range []struct {
+		development bool
+		want        string
+	}{
+		{false, "Restart"},
+		{true, "Rebuild the embedded frontend and Go runtime"},
+	} {
+		state := ActionState{Route: RouteOperation, Back: RouteSystem, Operation: capability.RuntimeRestart, Input: application.RuntimeActionInput{Development: tc.development}, ForceConfirm: true}
+		screen, err := ui.operationScreen(t.Context(), owner, state)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if text := screenText(screen); !strings.Contains(text, tc.want) {
+			t.Fatalf("development=%v confirmation=%q", tc.development, text)
+		}
+	}
+}
+
 func TestTelegramComponentStatusUsesExistingSignedCallbackAndSafeProjection(t *testing.T) {
 	ui, owner := newDomainTestInterface(t, &domainTestDispatcher{})
 	items := []statussync.Target{{ID: "service:tunnel", Kind: statussync.KindService, Owner: "tunnel.Client", Phase: statussync.PhaseStarting, Health: statussync.HealthDegraded, ObservedAt: time.Now().UTC(), OperationStep: "verifying", OperationID: "op_123"}}

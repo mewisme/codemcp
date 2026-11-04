@@ -98,7 +98,6 @@ type Interface struct {
 	inputs         *InputStore
 	callbacks      *CallbackCodec
 	router         *Router
-	operations     *operationMessageStore
 	runtimeStatus  RuntimeStatusResolver
 	completionList CompletionListResolver
 	completionView CompletionViewResolver
@@ -122,7 +121,7 @@ func NewInterface(options InterfaceOptions) (*Interface, error) {
 	ui := &Interface{
 		runtime: options.Runtime, dispatcher: options.Dispatcher, versions: options.VersionResolver,
 		states: NewViewStateStore(stateTTL, defaultViewStateMax), inputs: NewInputStore(stateTTL), callbacks: codec, router: NewRouter(),
-		operations: newOperationMessageStore(options.Runtime.root), runtimeStatus: options.RuntimeStatus,
+		runtimeStatus:  options.RuntimeStatus,
 		completionList: options.CompletionList, completionView: options.CompletionView,
 		oauthCancel: options.OAuthCancel, oauthPending: make(map[string]telegramOAuthSession),
 	}
@@ -363,34 +362,23 @@ func (ui *Interface) handleCallback(ctx context.Context, update Update) {
 	ui.answerCallback(ctx, update.CallbackQuery.ID, "", false)
 	messageID := update.CallbackQuery.Message.MessageID
 	approvalDecision := state.Operation == capability.RequestApprove || state.Operation == capability.RequestDeny
-	if hasSpec && shouldShowWorking(spec, state) {
-		if err := ui.prepareDurableOperation(ctx, owner, messageID, state); err != nil {
-			screen, _ := ui.operationErrorScreen(owner, state, err)
-			_ = ui.runtime.EditScreen(ctx, owner.ChatID, messageID, withRouteBreadcrumb(screen, state))
-			return
-		}
-	}
 	if hasSpec && shouldShowWorking(spec, state) && !approvalDecision {
 		_ = ui.runtime.EditScreen(ctx, owner.ChatID, messageID, workingScreen(state))
 	}
 	screen, err := ui.renderState(ctx, owner, state)
 	if err != nil {
-		if preserveDurableOperationOnError(state, err) {
+		if state.Operation == capability.RuntimeRestart && (errors.Is(err, context.Canceled) || errors.Is(err, context.DeadlineExceeded)) {
 			return
 		}
-		ui.clearDurableOperation(owner.ChatID, messageID, state)
 		screen, _ = ui.operationErrorScreen(owner, state, err)
 		_ = ui.runtime.EditScreen(ctx, owner.ChatID, messageID, withRouteBreadcrumb(screen, state))
 		return
 	}
 	if approvalDecision {
 		_ = ui.runtime.DeleteMessage(ctx, owner.ChatID, messageID)
-		ui.clearDurableOperation(owner.ChatID, messageID, state)
 		return
 	}
-	if editErr := ui.runtime.EditScreen(ctx, owner.ChatID, messageID, screen); editErr == nil {
-		ui.clearDurableOperation(owner.ChatID, messageID, state)
-	}
+	_ = ui.runtime.EditScreen(ctx, owner.ChatID, messageID, screen)
 }
 
 func (ui *Interface) callbackStateIsStale(ctx context.Context, state ActionState) bool {
@@ -668,6 +656,10 @@ func (ui *Interface) operationScreen(ctx context.Context, owner ViewOwner, state
 		return Screen{}, fmt.Errorf("unknown operation: %s", state.Operation)
 	}
 	operationPresentation, _ := productadapter.PresentationFor(state.Operation, "")
+	if input, ok := state.Input.(application.RuntimeActionInput); ok && state.Operation == capability.RuntimeRestart && input.Development {
+		operationPresentation.Title = "Development restart"
+		operationPresentation.Subject = "Rebuild the embedded frontend and Go runtime from the verified development source, then restart the service."
+	}
 	if state.ExpectedVersion != "" {
 		if ui.versions == nil {
 			return Screen{}, errors.New("telegram resource version validation is unavailable")
@@ -762,9 +754,16 @@ func workingScreen(state ActionState) Screen {
 			title = metadata.Title
 		}
 	}
+	if input, ok := state.Input.(application.RuntimeActionInput); ok && state.Operation == capability.RuntimeRestart && input.Development {
+		title = "Development restart"
+	}
+	description := "Operation in progress"
+	if state.Operation == capability.RuntimeRestart {
+		description = "A new CodeMCP started notification will appear in Runtime / System when the server starts."
+	}
 	return withRouteBreadcrumb(Screen{Rich: BuildRichPresentation(
 		RichBlock{Kind: RichHeading, Title: title},
-		StateBlock(TonePending, "Working", "Operation in progress"),
+		StateBlock(TonePending, "Working", description),
 	), Keyboard: [][]Button{{{Text: lifecycleLabel(productadapter.LifecycleWorking) + "…", Disabled: true, Role: ButtonRoleNeutral}}}}, state)
 }
 

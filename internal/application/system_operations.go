@@ -9,7 +9,8 @@ import (
 )
 
 type RuntimeActionInput struct {
-	Scope managed.Scope
+	Scope       managed.Scope
+	Development bool
 }
 
 type PromptListInput struct {
@@ -56,7 +57,10 @@ func BindSystemOperations(dispatcher *Dispatcher, services SystemOperationServic
 			return ManagedRuntimeAction(ctx, "down", input.Scope)
 		})},
 		{capability.RuntimeRestart, typedOperation[RuntimeActionInput](capability.RuntimeRestart, func(ctx context.Context, input RuntimeActionInput) (any, error) {
-			return ManagedRuntimeAction(ctx, "restart", input.Scope)
+			if input.Development {
+				return DevelopmentRuntimeRestart(ctx, input.Scope)
+			}
+			return RestartCurrentRuntime(ctx, input.Scope)
 		})},
 		{capability.RuntimeServiceList, func(ctx context.Context, _ any) (any, error) { return ListRuntimeServices(ctx) }},
 		{capability.RuntimeServiceRestart, typedOperation[RuntimeServiceRestartInput](capability.RuntimeServiceRestart, func(ctx context.Context, input RuntimeServiceRestartInput) (any, error) {
