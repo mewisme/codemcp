@@ -110,6 +110,15 @@ restore stale settings or clear newer credentials. Existing released secret
 formats must stay readable through the migration, and no legacy secret files
 are deleted before verified activation and rollback support.
 
+The SQLite registry uses `BEGIN IMMEDIATE` plus revision CAS and idempotency
+receipts to coordinate independent native processes. Legacy file SecretStore
+writers share an exclusive cross-process lock; staged migrations also hold the
+canonical configuration transaction lock. Two concurrent staging processes
+serialize their source snapshot and import; only one creates each immutable
+credential revision, and an idempotent replay must not change the persisted
+`config.json` generation. These are consistency locks, not an OS sandbox or
+credential isolation from malicious code running as the same OS user.
+
 ## Process and client ownership
 
 Go owns the runtime and all credential/configuration mutations. CLI, TUI,
