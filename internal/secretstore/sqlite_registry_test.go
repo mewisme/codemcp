@@ -37,7 +37,7 @@ func TestCredentialRegistrySchemaAndWALReopen(t *testing.T) {
 	if err := registry.db.QueryRow("PRAGMA journal_mode").Scan(&mode); err != nil || mode != "wal" {
 		t.Fatalf("registry journal mode=%s err=%v", mode, err)
 	}
-	for _, table := range []string{"registry_meta", "credential_accounts", "credential_revisions", "credential_receipts", "credential_migration_journal"} {
+	for _, table := range []string{"registry_meta", "credential_accounts", "credential_revisions", "credential_receipts", "credential_migration_journal", "credential_migration_batches"} {
 		var name string
 		if err := registry.db.QueryRow("SELECT name FROM sqlite_master WHERE type='table' AND name=?", table).Scan(&name); err != nil || name != table {
 			t.Fatalf("missing registry table %s: %v", table, err)

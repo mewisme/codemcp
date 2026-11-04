@@ -1,0 +1,83 @@
+package secretstore
+
+import (
+	"bytes"
+	"encoding/json"
+	"errors"
+	"os"
+	"path/filepath"
+	"strings"
+	"testing"
+)
+
+func TestEncryptedSourceBackupRetainsExactReleasedCiphertext(t *testing.T) {
+	root := newManagedRegistryRoot(t)
+	account := AccountName(DomainOAuth, "provider", "account")
+	token := "released-backup-secret"
+	store := New(root)
+	if err := store.Put(account, token); err != nil {
+		t.Fatal(err)
+	}
+	var backup SourceCiphertextBackup
+	if err := WithExclusiveFileSnapshot(root, func(locked *Store) error {
+		var err error
+		backup, err = locked.BackupEncryptedSourceFiles([]string{account})
+		return err
+	}); err != nil {
+		t.Fatal(err)
+	}
+	if len(backup.Files) != 1 || !strings.HasSuffix(backup.Files[0].FileName, ".json") {
+		t.Fatalf("source backup missed owned ciphertext: %+v", backup.Files)
+	}
+	sourceFile := filepath.Join(root, "state", "secrets", backup.Files[0].FileName)
+	source, err := os.ReadFile(sourceFile)
+	if err != nil {
+		t.Fatal(err)
+	}
+	copied, err := os.ReadFile(filepath.Join(backup.Path, backup.Files[0].FileName))
+	if err != nil || !bytes.Equal(source, copied) {
+		t.Fatalf("encrypted source was modified during backup: %v", err)
+	}
+	if bytes.Contains(copied, []byte(token)) {
+		t.Fatal("source backup contains plaintext credential")
+	}
+	manifest, err := os.ReadFile(filepath.Join(backup.Path, "manifest.json"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	var decoded map[string]any
+	if err := json.Unmarshal(manifest, &decoded); err != nil {
+		t.Fatal(err)
+	}
+	if bytes.Contains(manifest, []byte(account)) || bytes.Contains(manifest, []byte(token)) {
+		t.Fatal("backup manifest disclosed account identity or secret")
+	}
+	if got, err := New(root).Get(account); err != nil || got != token {
+		t.Fatalf("backup changed released credential: %v", err)
+	}
+}
+
+func TestEncryptedSourceBackupRejectsUnaccountedCiphertext(t *testing.T) {
+	root := newManagedRegistryRoot(t)
+	unknown := AccountName(DomainOAuth, "not-enumerated")
+	if err := New(root).Put(unknown, "must-not-silently-drop"); err != nil {
+		t.Fatal(err)
+	}
+	err := WithExclusiveFileSnapshot(root, func(store *Store) error {
+		_, err := store.BackupEncryptedSourceFiles([]string{AccountName(DomainAuth, "expected")})
+		return err
+	})
+	if err == nil || !strings.Contains(err.Error(), "unrecognized stored credential") {
+		t.Fatalf("unknown secret was silently omitted: %v", err)
+	}
+	if _, err := New(root).Get(unknown); err != nil {
+		t.Fatalf("failed preflight deleted an unknown secret: %v", err)
+	}
+	entries, err := os.ReadDir(filepath.Join(root, "state", "credential-backups"))
+	if err == nil && len(entries) != 0 {
+		t.Fatal("invalid inventory created a misleading source backup")
+	}
+	if err != nil && !errors.Is(err, os.ErrNotExist) {
+		t.Fatal(err)
+	}
+}

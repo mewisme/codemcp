@@ -60,6 +60,18 @@ until an explicit audited retention/deletion workflow is implemented.
 The released encrypted SecretStore file backend remains the active credential
 authority. The SQLite registry is not automatically activated or populated;
 future migration requires backup-first verification and separate client rollout.
+
+The Go-only `secretinventory.StageEncryptedSQLite(ctx, root)` staging entrypoint
+is explicitly opt-in and does not switch the production backend. It locks the
+canonical configuration transaction and released SecretStore writer, verifies
+the complete registered domain inventory, and preserves every released ciphertext
+byte in a private encrypted-source backup directory. Its redacted manifest stores
+only file digests and opaque filenames; the master key remains a separately
+required recovery artifact. Each SQLite import must round-trip successfully;
+idempotent retries and interrupted-import receipts are checked before a batch
+receives the `verified` status. A `verified` batch is not an `active` migration.
+Unknown encrypted files, modified source ciphertext or unrelated preexisting
+SQLite values require manual review instead of being overwritten or ignored.
 Encryption at rest is not a guarantee against malicious code running with the
 operator's OS rights. The retired protected-broker SQLite prototype is not a
 production credential authority.

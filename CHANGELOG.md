@@ -9,6 +9,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Security
 
+- Added an explicitly invoked, backup-first SQLite credential staging workflow. It acquires canonical config and cross-process SecretStore writer locks, rejects unrecognized or malformed released ciphertext, snapshots exact encrypted source files with a redacted digest manifest, verifies every imported value and its source digest, and records a durable verified migration batch. Interrupted imports resume only with matching idempotency receipts; a pre-existing unrelated SQLite value or a changed released source fails closed. No production read cutover or deletion of source credentials occurs.
+
 - The opt-in encrypted SQLite vault now validates structural integrity, foreign keys, immutable revision triggers, every encrypted record and its keyed fingerprint before producing a verified consistent snapshot. Snapshots stay encrypted and require the matching separately preserved master key and registry marker for restore. Redacted inventory discloses account state only through keyed hints; Clear preserves historical ciphertext until an explicit audited retention policy is implemented.
 
 - SQLite registry mutations now support explicit Keep/Set/Clear with cross-process revision CAS, historical revision pin/unpin and expiry/disable policy receipts. Clear records a tombstone and cannot be reversed by merely enabling the account; only an explicit new Set restores a credential. Remote Revoke remains fail-closed until a verified remote revocation workflow is available. Existing file SecretStore remains the active backend.

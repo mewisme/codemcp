@@ -1,0 +1,153 @@
+package secretstore
+
+import (
+	"bytes"
+	"crypto/rand"
+	"crypto/sha256"
+	"encoding/hex"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"io"
+	"path/filepath"
+	"sort"
+	"strings"
+
+	"go.mewis.me/codemcp/internal/configformat"
+	"go.mewis.me/codemcp/internal/state"
+)
+
+type SourceCiphertextFile struct {
+	Account  string `json:"-"`
+	FileName string `json:"file_name"`
+	SHA256   string `json:"sha256"`
+}
+
+type SourceCiphertextBackup struct {
+	Path  string                 `json:"-"`
+	Files []SourceCiphertextFile `json:"files"`
+}
+
+// BackupEncryptedSourceFiles snapshots all existing managed SecretStore
+// envelopes while a caller holds WithExclusiveFileSnapshot. It rejects
+// unknown/legacy filenames; explicit recovery is necessary before importing
+// data that cannot be associated with a known released account. The master
+// key is NOT duplicated: operators must separately preserve its identity.
+func (s *Store) BackupEncryptedSourceFiles(accounts []string) (SourceCiphertextBackup, error) {
+	if err := s.ready("backup", ""); err != nil {
+		return SourceCiphertextBackup{}, err
+	}
+	b, ok := s.backend.(*fileBackend)
+	if !ok {
+		return SourceCiphertextBackup{}, errors.New("encrypted source backup requires released file backend")
+	}
+	if !configformat.IsManagedRoot(b.configRoot) {
+		return SourceCiphertextBackup{}, errors.New("source backup requires initialized managed config root")
+	}
+	root, err := b.openConfigRoot(false)
+	if err != nil {
+		return SourceCiphertextBackup{}, err
+	}
+	defer root.Close()
+	if err := ensureSecretDirectory(root, false); err != nil {
+		return SourceCiphertextBackup{}, err
+	}
+	const sourceDir = "state/secrets"
+	expected := make(map[string]string, len(accounts))
+	for _, account := range accounts {
+		relative, err := b.relativePath(s.service, account)
+		if err != nil {
+			return SourceCiphertextBackup{}, err
+		}
+		name := filepath.Base(relative)
+		if previous, exists := expected[name]; exists && previous != account {
+			return SourceCiphertextBackup{}, errors.New("credential account hash collision")
+		}
+		expected[name] = account
+	}
+	dir, err := root.Open(sourceDir)
+	if err != nil {
+		return SourceCiphertextBackup{}, err
+	}
+	entries, err := dir.ReadDir(-1)
+	closeErr := dir.Close()
+	if err != nil || closeErr != nil {
+		return SourceCiphertextBackup{}, errors.Join(err, closeErr)
+	}
+	files := make([]SourceCiphertextFile, 0)
+	ciphertexts := make(map[string][]byte)
+	for _, entry := range entries {
+		name := entry.Name()
+		if name == masterKeyName {
+			continue
+		}
+		if strings.HasSuffix(name, ".secret") {
+			return SourceCiphertextBackup{}, errors.New("legacy secret files require explicit released-envelope migration before SQLite staging")
+		}
+		if !strings.HasSuffix(name, ".json") {
+			return SourceCiphertextBackup{}, fmt.Errorf("unknown file in released secret directory; explicit recovery required: %s", name)
+		}
+		account, recognized := expected[name]
+		if !recognized {
+			return SourceCiphertextBackup{}, fmt.Errorf("unrecognized stored credential; explicit recovery required for file %s", name)
+		}
+		relative := filepath.Join(sourceDir, name)
+		data, err := readRootedSecretFile(root, relative, maxSecretEnvelopeSize)
+		if err != nil {
+			return SourceCiphertextBackup{}, err
+		}
+		if _, err := b.open(data, keyIDFromRelative(relative)); err != nil {
+			return SourceCiphertextBackup{}, fmt.Errorf("verify released credential ciphertext for %s: %w", name, err)
+		}
+		digest := sha256.Sum256(data)
+		files = append(files, SourceCiphertextFile{Account: account, FileName: name, SHA256: hex.EncodeToString(digest[:])})
+		ciphertexts[name] = data
+	}
+	sort.Slice(files, func(i, j int) bool { return files[i].FileName < files[j].FileName })
+	var random [12]byte
+	if _, err := rand.Read(random[:]); err != nil {
+		return SourceCiphertextBackup{}, err
+	}
+	backupRel := filepath.Join("state", "credential-backups", "source-"+hex.EncodeToString(random[:]))
+	if err := root.MkdirAll(filepath.Dir(backupRel), 0700); err != nil {
+		return SourceCiphertextBackup{}, err
+	}
+	if err := root.Mkdir(backupRel, 0700); err != nil {
+		return SourceCiphertextBackup{}, err
+	}
+	for _, record := range files {
+		relative := filepath.Join(backupRel, record.FileName)
+		if err := state.WriteFileAtomicRoot(root, relative, ciphertexts[record.FileName], 0600); err != nil {
+			return SourceCiphertextBackup{}, fmt.Errorf("write encrypted source backup: %w", err)
+		}
+		written, err := readRootedSecretFile(root, relative, maxSecretEnvelopeSize)
+		if err != nil || !bytes.Equal(written, ciphertexts[record.FileName]) {
+			return SourceCiphertextBackup{}, fmt.Errorf("verify encrypted source backup: %w", err)
+		}
+	}
+	manifest := struct {
+		Version int                    `json:"version"`
+		Files   []SourceCiphertextFile `json:"files"`
+	}{Version: 1, Files: files}
+	data, err := json.Marshal(manifest)
+	if err != nil {
+		return SourceCiphertextBackup{}, err
+	}
+	data = append(data, '\n')
+	if err := state.WriteFileAtomicRoot(root, filepath.Join(backupRel, "manifest.json"), data, 0600); err != nil {
+		return SourceCiphertextBackup{}, err
+	}
+	if err := syncMasterKeyDirectories(root, backupRel); err != nil {
+		return SourceCiphertextBackup{}, err
+	}
+	current, err := root.Open(filepath.Join(backupRel, "manifest.json"))
+	if err != nil {
+		return SourceCiphertextBackup{}, err
+	}
+	verified, err := io.ReadAll(io.LimitReader(current, int64(len(data)+1)))
+	closeErr = current.Close()
+	if err != nil || closeErr != nil || !bytes.Equal(verified, data) {
+		return SourceCiphertextBackup{}, fmt.Errorf("source backup manifest verification failed: %w", errors.Join(err, closeErr))
+	}
+	return SourceCiphertextBackup{Path: filepath.Join(b.configRoot, backupRel), Files: files}, nil
+}

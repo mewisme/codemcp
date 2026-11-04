@@ -278,6 +278,14 @@ func createRegistrySchema(ctx context.Context, db *sql.DB, keyDigest string) err
 			created_at INTEGER NOT NULL,
 			updated_at INTEGER NOT NULL
 		)`,
+		`CREATE TABLE credential_migration_batches (
+			manifest_digest BLOB PRIMARY KEY,
+			backup_label TEXT NOT NULL,
+			source_count INTEGER NOT NULL CHECK (source_count >= 0),
+			status TEXT NOT NULL CHECK (status IN ('staged', 'verified', 'active')),
+			created_at INTEGER NOT NULL,
+			updated_at INTEGER NOT NULL
+		)`,
 	} {
 		if _, err := tx.ExecContext(ctx, statement); err != nil {
 			return fmt.Errorf("create credential registry schema: %w", err)

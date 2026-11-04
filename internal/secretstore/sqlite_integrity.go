@@ -19,6 +19,7 @@ type CredentialRegistryIntegrity struct {
 	Revisions  int
 	Receipts   int
 	Migrations int
+	Batches    int
 }
 
 func (r *CredentialRegistry) VerifyIntegrity(ctx context.Context) (CredentialRegistryIntegrity, error) {
@@ -167,6 +168,7 @@ func (r *CredentialRegistry) verifyRegistryRows(ctx context.Context, db *sql.DB)
 	}{
 		{"credential_receipts", &result.Receipts},
 		{"credential_migration_journal", &result.Migrations},
+		{"credential_migration_batches", &result.Batches},
 	} {
 		if err := db.QueryRowContext(ctx, "SELECT COUNT(*) FROM "+table.name).Scan(table.dst); err != nil {
 			return result, err
@@ -180,6 +182,28 @@ func (r *CredentialRegistry) verifyRegistryRows(ctx context.Context, db *sql.DB)
 	}
 	if malformedReceipts != 0 {
 		return result, fmt.Errorf("%w: malformed credential receipts", ErrRegistryRecoveryRequired)
+	}
+	var malformedMigrations int
+	if err := db.QueryRowContext(ctx,
+		`SELECT COUNT(*) FROM credential_migration_journal j
+		 LEFT JOIN credential_accounts a ON a.account_key=j.source_key
+		 WHERE length(j.source_key)!=32 OR length(j.source_digest)!=32 OR a.account_key IS NULL`).
+		Scan(&malformedMigrations); err != nil {
+		return result, err
+	}
+	if malformedMigrations != 0 {
+		return result, fmt.Errorf("%w: orphaned or malformed released migration records", ErrRegistryRecoveryRequired)
+	}
+	var malformedBatches int
+	if err := db.QueryRowContext(ctx,
+		`SELECT COUNT(*) FROM credential_migration_batches
+		 WHERE length(manifest_digest)!=32 OR source_count>?
+		 OR length(backup_label)!=31 OR backup_label NOT GLOB 'source-[0-9a-f]*'`,
+		result.Migrations).Scan(&malformedBatches); err != nil {
+		return result, err
+	}
+	if malformedBatches != 0 {
+		return result, fmt.Errorf("%w: invalid staged migration batch metadata", ErrRegistryRecoveryRequired)
 	}
 	return result, nil
 }
