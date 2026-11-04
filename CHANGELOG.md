@@ -9,6 +9,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Security
 
+- Documented the pre-release native execution and SQLite compatibility/recovery ledger, including fail-closed downgrade limits and explicit separation of passed tests from operator-waived checks. Added a packaging regression test to reject reintroduction of retired broker/helper and Bubblewrap runtime requirements.
+
 - Managed child-agent claims now refuse to bind to the owning MCP controller session, preserving separation between parent and child identities. Modern MCP ingress identity projection also preserves an existing session binding instead of replacing it with profile metadata.
 
 - Native Desktop WebView debugging is bound to the requesting trusted MCP session, workspace and live surface lease; temporary debug tabs expire automatically, and screenshot capture rechecks ownership after asynchronous transfer. Debug controls requiring mutation are protected by explicit operator approval.

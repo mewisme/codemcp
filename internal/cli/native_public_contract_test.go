@@ -2,6 +2,7 @@ package cli
 
 import (
 	"errors"
+	"io/fs"
 	"os"
 	"path/filepath"
 	"strings"
@@ -70,6 +71,50 @@ func TestPublicRuntimeContractsOmitRetiredCredentialHelpers(t *testing.T) {
 			if strings.Contains(body, forbidden) {
 				t.Errorf("%s advertises retired public authority %q", path, forbidden)
 			}
+		}
+	}
+}
+
+func TestNativePackagingDoesNotRestoreRetiredIsolationDependencies(t *testing.T) {
+	root := cliAdapterRepositoryRoot(t)
+	retired := []string{
+		"credentialbroker", "brokerplatform", "brokerprovision",
+		"windowsbroker", "workerhelper", "machelp", "bubblewrap", "bwrap",
+	}
+	check := func(path string) {
+		t.Helper()
+		data, err := os.ReadFile(path)
+		if err != nil {
+			t.Fatal(err)
+		}
+		body := strings.ToLower(string(data))
+		for _, forbidden := range retired {
+			if strings.Contains(body, forbidden) {
+				relative, _ := filepath.Rel(root, path)
+				t.Errorf("packaging still mentions retired native isolation %q in %s", forbidden, relative)
+			}
+		}
+	}
+	for _, relative := range []string{"Makefile", "go.mod", "install.sh"} {
+		check(filepath.Join(root, relative))
+	}
+	for _, relative := range []string{".github/workflows", "scripts/installer", "scripts/release", "scripts/dev"} {
+		base := filepath.Join(root, relative)
+		err := filepath.WalkDir(base, func(path string, entry fs.DirEntry, walkErr error) error {
+			if walkErr != nil {
+				return walkErr
+			}
+			if entry.IsDir() {
+				return nil
+			}
+			switch filepath.Ext(entry.Name()) {
+			case ".go", ".json", ".js", ".mjs", ".sh", ".ps1", ".yml", ".yaml", ".toml":
+				check(path)
+			}
+			return nil
+		})
+		if err != nil {
+			t.Fatalf("inspect native packaging %s: %v", relative, err)
 		}
 	}
 }

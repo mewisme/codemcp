@@ -16,6 +16,7 @@ Start with [Getting started](getting-started.md). Use the other guides when you 
 | Configure RTK, CodeGraph, TypeSafe/SystemOne, LLM providers, or Telegram | [Integrations](integrations.md) |
 | Review approvals, containment, network policy, telemetry, and privacy | [Security](security.md) |
 | Understand native command execution, trust limits, and encrypted credential storage | [Native execution and credential boundaries](native-execution-and-credential-boundaries.md) |
+| Review pre-release native execution support, SQLite cutover and recovery rules | [Native execution compatibility ledger](native-execution-release-compatibility.md) |
 | Diagnose common failures | [Troubleshooting](troubleshooting.md) |
 | Build and verify the repository | [Development](development.md) |
 | Use Go module caches for trusted native agent toolchains | [Native agent Go module caches](agent-offline-go-cache.md) |
