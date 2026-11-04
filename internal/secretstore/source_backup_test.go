@@ -6,6 +6,7 @@ import (
 	"errors"
 	"os"
 	"path/filepath"
+	"runtime"
 	"strings"
 	"testing"
 )
@@ -54,6 +55,50 @@ func TestEncryptedSourceBackupRetainsExactReleasedCiphertext(t *testing.T) {
 	}
 	if got, err := New(root).Get(account); err != nil || got != token {
 		t.Fatalf("backup changed released credential: %v", err)
+	}
+}
+
+func TestEncryptedSourceBackupRejectsUnsafeParentDirectory(t *testing.T) {
+	for _, mode := range []string{"public-permissions", "symlink"} {
+		t.Run(mode, func(t *testing.T) {
+			if runtime.GOOS == "windows" && mode == "public-permissions" {
+				t.Skip("POSIX mode enforcement does not apply to Windows")
+			}
+			root := newManagedRegistryRoot(t)
+			account := AccountName(DomainOAuth, "backup-hardening")
+			const value = "released-ciphertext-remains-unchanged"
+			if err := New(root).Put(account, value); err != nil {
+				t.Fatal(err)
+			}
+			parent := filepath.Join(root, "state", "credential-backups")
+			switch mode {
+			case "public-permissions":
+				if err := os.MkdirAll(parent, 0700); err != nil {
+					t.Fatal(err)
+				}
+				if err := os.Chmod(parent, 0755); err != nil {
+					t.Fatal(err)
+				}
+			case "symlink":
+				target := filepath.Join(root, "state", "redirected-backups")
+				if err := os.MkdirAll(target, 0700); err != nil {
+					t.Fatal(err)
+				}
+				if err := os.Symlink(target, parent); err != nil {
+					t.Skipf("symlink fixture unavailable: %v", err)
+				}
+			}
+			err := WithExclusiveFileSnapshot(root, func(source *Store) error {
+				_, err := source.BackupEncryptedSourceFiles([]string{account})
+				return err
+			})
+			if err == nil {
+				t.Fatal("source backup accepted a symlinked or nonprivate destination")
+			}
+			if got, err := New(root).Get(account); err != nil || got != value {
+				t.Fatalf("rejected backup changed released source: %v", err)
+			}
+		})
 	}
 }
 

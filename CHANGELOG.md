@@ -9,6 +9,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Security
 
+- Encrypted source-file migration backups now reject public-permission or symlinked backup directories before writing any snapshot. SQLite registry initialization also rejects symlinked or nonprivate WAL, shared-memory and journal sidecar files before opening the database. Regression checks enforce that untrusted native agent policy cannot be promoted to same-user `host` execution by changing environment inheritance, and that forged approval context cannot bypass the credential authorization callback.
+
 - Added a Go-only, opt-in staged SQLite credential application interface with mandatory caller-supplied authorization for overview, redacted list/status, revision-CAS rotate/pin/clear and fail-closed remote revoke. Approved, rejected and denied actions emit redacted trace outcomes; successful mutations retain durable HMAC-keyed SQLite receipts. No new MCP/HTTP credential endpoint is exposed, no implicit caller is trusted, and the released SecretStore remains active.
 
 - Added an explicitly invoked, backup-first SQLite credential staging workflow. It acquires canonical config and cross-process SecretStore writer locks, rejects unrecognized or malformed released ciphertext, snapshots exact encrypted source files with a redacted digest manifest, verifies every imported value and its source digest, and records a durable verified migration batch. Interrupted imports resume only with matching idempotency receipts; a pre-existing unrelated SQLite value or a changed released source fails closed. No production read cutover or deletion of source credentials occurs.

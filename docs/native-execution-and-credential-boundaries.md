@@ -30,6 +30,14 @@ AES encryption or process-group handling prevents this. Untrusted native executi
 must remain disabled unless a real independent OS isolation mechanism is
 implemented, verified and explicitly admitted.
 
+Managed native commands inherit a small default environment allowlist rather
+than operator credentials. Explicit `inherit=all` is a trusted operator
+choice: ordinary host token variables can then be passed to the subprocess,
+even though CodeMCP-prefixed secret and approval variables remain reserved.
+Never treat this setting or a private HOME as protection against a malicious
+same-user process. Do not put tokens in shell arguments; process listings and
+command output can reveal them even when CodeMCP status/log metadata is masked.
+
 ## Credential storage and configuration
 
 The released `internal/secretstore` encrypts managed secrets at rest. Its

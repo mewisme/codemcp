@@ -125,6 +125,16 @@ func openCredentialRegistry(root string, create bool) (*CredentialRegistry, erro
 		(runtime.GOOS != "windows" && info.Mode().Perm()&0077 != 0) {
 		return nil, fmt.Errorf("%w: credential database is not a private regular file: %v", ErrRegistryRecoveryRequired, err)
 	}
+	for _, suffix := range []string{"-wal", "-shm", "-journal"} {
+		sidecar, sidecarErr := opened.Lstat(relative + suffix)
+		if errors.Is(sidecarErr, os.ErrNotExist) {
+			continue
+		}
+		if sidecarErr != nil || !sidecar.Mode().IsRegular() ||
+			(runtime.GOOS != "windows" && sidecar.Mode().Perm()&0077 != 0) {
+			return nil, fmt.Errorf("%w: credential SQLite sidecar is not a private regular file: %v", ErrRegistryRecoveryRequired, sidecarErr)
+		}
+	}
 	backend := newFileBackend(root).(*fileBackend)
 	var master []byte
 	if newFile {

@@ -9,7 +9,9 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"os"
 	"path/filepath"
+	"runtime"
 	"sort"
 	"strings"
 
@@ -109,8 +111,14 @@ func (s *Store) BackupEncryptedSourceFiles(accounts []string) (SourceCiphertextB
 		return SourceCiphertextBackup{}, err
 	}
 	backupRel := filepath.Join("state", "credential-backups", "source-"+hex.EncodeToString(random[:]))
-	if err := root.MkdirAll(filepath.Dir(backupRel), 0700); err != nil {
+	backupParent := filepath.Dir(backupRel)
+	if err := root.MkdirAll(backupParent, 0700); err != nil {
 		return SourceCiphertextBackup{}, err
+	}
+	parentInfo, err := root.Lstat(backupParent)
+	if err != nil || !parentInfo.IsDir() || parentInfo.Mode()&os.ModeSymlink != 0 ||
+		(runtime.GOOS != "windows" && parentInfo.Mode().Perm()&0077 != 0) {
+		return SourceCiphertextBackup{}, fmt.Errorf("credential source backup directory is not private and physical: %w", errors.Join(err, ErrRegistryRecoveryRequired))
 	}
 	if err := root.Mkdir(backupRel, 0700); err != nil {
 		return SourceCiphertextBackup{}, err

@@ -12,6 +12,7 @@ import (
 
 	"go.mewis.me/codemcp/internal/config"
 	"go.mewis.me/codemcp/internal/configformat"
+	"go.mewis.me/codemcp/internal/controlguard"
 	"go.mewis.me/codemcp/internal/secretstore"
 	tracepkg "go.mewis.me/codemcp/internal/trace"
 )
@@ -154,6 +155,35 @@ func TestStagedCredentialServiceDoesNotAutoInitializeMissingVault(t *testing.T) 
 	}
 	if _, err := os.Stat(filepath.Join(root, "state", "credentials.sqlite")); !errors.Is(err, os.ErrNotExist) {
 		t.Fatalf("unauthorized registry creation touched config root: %v", err)
+	}
+}
+
+func TestStagedCredentialServiceRejectsUntrustedApprovalContext(t *testing.T) {
+	root := t.TempDir()
+	if err := config.SaveAt(root, config.Default()); err != nil {
+		t.Fatal(err)
+	}
+	if err := configformat.MarkRoot(root); err != nil {
+		t.Fatal(err)
+	}
+	denied, err := NewStagedCredentialService(root,
+		func(context.Context, string, secretstore.Domain, string) error {
+			return errors.New("operator did not authorize credential rotation")
+		})
+	if err != nil {
+		t.Fatal(err)
+	}
+	// An approval-looking context field is not a substitute for the
+	// independently enforced credential account authorization callback.
+	ctx := controlguard.WithApproval(t.Context(), controlguard.Approval{
+		Capability: "credential.staged.rotate",
+	})
+	if _, err := denied.Rotate(ctx, secretstore.DomainOAuth, "forged-account",
+		"must-not-persist", 0, "forged-context-request-0001"); !errors.Is(err, ErrStagedCredentialApproval) {
+		t.Fatalf("untrusted approval context bypassed credential authorizer: %v", err)
+	}
+	if _, err := os.Lstat(filepath.Join(root, "state", "credentials.sqlite")); !errors.Is(err, os.ErrNotExist) {
+		t.Fatalf("unauthorized request initialized a credential store: %v", err)
 	}
 }
 
