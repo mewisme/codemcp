@@ -118,6 +118,18 @@ original deterministic request receipt permits an idempotent retry.
 No automatic SQLite activation, deletion, file-store rollback mutation, or
 release cutover is performed by the staging API. The safe fallback while
 migration is unverified is to continue using the unchanged released SecretStore.
+
+The canonical doctor `storage.secrets` component now checks optional SQLite
+staging only when a registry database or initialization marker exists. An
+absent staging registry is normal. When staged data exists it reports private
+account/revision/batch counts and flags for managed root, master key, integrity,
+activation and recovery, without exposing raw account identifiers, file paths
+or token values. Missing database/marker/key, invalid key identity and corrupt
+registry return fixed recovery reason codes and direct the operator to restore
+the verified encrypted snapshot with matching original key and marker; doctor
+never silently repairs or activates the registry. Existing runtime reload and
+native shell trust diagnostics remain separate, and no retired broker/helper
+health checks are reintroduced.
 Encryption at rest is not a guarantee against malicious code running with the
 operator's OS rights. The retired protected-broker SQLite prototype is not a
 production credential authority.

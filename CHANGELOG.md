@@ -33,6 +33,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- Doctor now inspects the optional encrypted SQLite credential staging registry without activating or recreating it. A fully absent registry is normal while released SecretStore remains authoritative; a missing database, marker, master key, invalid identity or failed integrity check is reported as a redacted recovery condition with safe backup-and-key restoration instructions. Staged account/revision/verified-batch counts are informational and never mark an unverified migration as active.
+
 - Released encrypted SecretStore file mutations and legacy envelope migration now share a cross-process exclusive lock, preventing simultaneous CLI/runtime writers from changing files during a verified migration source snapshot. The existing in-process mutation lock remains in place; no new credential authority is activated.
 
 - Authenticated modern sessionless MCP clients connected through loopback HTTP or Cloudflare can now establish credential-scoped trusted controller state, complete strict rules acknowledgement and execute workspace tools. Unauthenticated requests remain untrusted, and loopback and Cloudflare retain independent ingress identities even when configured with the same token; clients sharing one credential still share a controller identity.

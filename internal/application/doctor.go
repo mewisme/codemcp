@@ -254,7 +254,7 @@ func defaultDoctorProviders(deps DoctorDependencies) []doctor.Provider {
 			}
 			return workspaceLocalStateDoctorComponent(diagnostics, failures), nil
 		}),
-		doctorProvider(doctor.ComponentSecretInventory, func(context.Context) (doctor.Component, error) {
+		doctorProvider(doctor.ComponentSecretInventory, func(ctx context.Context) (doctor.Component, error) {
 			inspection, err := snapshot.inspectConfig()
 			if err != nil {
 				return doctor.Component{}, err
@@ -278,6 +278,35 @@ func defaultDoctorProviders(deps DoctorDependencies) []doctor.Provider {
 			}
 			if !status.Available || status.Failed > 0 || requiredMissing > 0 {
 				component.State, component.Severity, component.Summary = doctor.StateDegraded, doctor.SeverityWarning, "secret inventory is partially unavailable"
+			}
+			// Optional SQLite staging is never an authority for released
+			// credentials. Missing staging is normal; broken initialized
+			// staging requires explicit recovery without touching source.
+			staged, err := DiagnoseStagedCredentialRegistry(ctx, configformat.RootPath())
+			if err != nil {
+				return doctor.Component{}, err
+			}
+			if staged.Present {
+				component.Metrics = append(component.Metrics,
+					doctor.Metric{ID: "sqlite_accounts", Value: int64(staged.Accounts)},
+					doctor.Metric{ID: "sqlite_revisions", Value: int64(staged.Revisions)},
+					doctor.Metric{ID: "sqlite_verified_batches", Value: int64(staged.VerifiedBatches)},
+				)
+				component.Flags = append(component.Flags,
+					doctor.Flag{ID: "sqlite_root_managed", Value: staged.RootManaged},
+					doctor.Flag{ID: "sqlite_master_key_present", Value: staged.MasterKeyPresent},
+					doctor.Flag{ID: "sqlite_healthy", Value: staged.Healthy},
+					doctor.Flag{ID: "sqlite_active", Value: staged.Active},
+					doctor.Flag{ID: "sqlite_recovery_required", Value: staged.RecoveryRequired},
+				)
+				if staged.RecoveryRequired {
+					component.State, component.Severity = doctor.StateDegraded, doctor.SeverityWarning
+					component.Summary = "staged credential registry requires recovery (" + staged.Reason + ")"
+					component.Remediations = append(component.Remediations, doctor.Remediation{
+						ID:      "sqlite_staging_recovery",
+						Summary: "Restore the verified encrypted registry snapshot with its original master key and marker; preserve the released SecretStore files",
+					})
+				}
 			}
 			return component, nil
 		}),
