@@ -14,6 +14,7 @@ import (
 	"go.mewis.me/codemcp/internal/application"
 	"go.mewis.me/codemcp/internal/configformat"
 	gitpkg "go.mewis.me/codemcp/internal/git"
+	plandoc "go.mewis.me/codemcp/internal/plan"
 	"go.mewis.me/codemcp/internal/skills"
 	"go.mewis.me/codemcp/internal/tools"
 	workspacestate "go.mewis.me/codemcp/internal/workspace/state"
@@ -25,7 +26,47 @@ func (rejectingPlanAuthoringProvider) AuthorPlan(context.Context, map[string]any
 	return nil, errors.New(strings.Repeat("p", 5000))
 }
 
-func newPlanAuthoringRuntime(t *testing.T) (*tools.Runtime, string, string) {
+type canonicalToolTestRuntime struct {
+	*tools.Runtime
+}
+
+func (runtime *canonicalToolTestRuntime) Call(ctx context.Context, name string, args map[string]any) (tools.Result, error) {
+	if name == tools.CreatePlanToolName {
+		body, bodyOK := args["plan_content"].(string)
+		order, orderOK := args["implementation_order"].(string)
+		if bodyOK && orderOK && body != "" && order != "" {
+			if old, err := plandoc.ParseParts(body, order); err == nil {
+				worktreeID := plandoc.WorktreeIDFromContext(ctx)
+				if worktreeID == "" {
+					worktreeID = plandoc.MainWorktreeID
+				}
+				planName, _ := args["name"].(string)
+				if tree, details, _, err := plandoc.ConvertLegacyPlan(old, planName, worktreeID); err == nil {
+					encoded, _ := json.Marshal(tree)
+					var input map[string]any
+					_ = json.Unmarshal(encoded, &input)
+					delete(input, "overview")
+					delete(input, "worktree")
+					delete(input, "name")
+					delete(input, "scheduling")
+					updated := make(map[string]any, len(args))
+					for key, value := range args {
+						updated[key] = value
+					}
+					delete(updated, "plan_content")
+					delete(updated, "implementation_order")
+					updated["plan_tree"] = input
+					updated["details"] = "# " + tree.Title + "\n\n" + tree.Overview + "\n\n" + details
+					updated["schema_version"] = float64(plandoc.V2SchemaVersion)
+					args = updated
+				}
+			}
+		}
+	}
+	return runtime.Runtime.Call(ctx, name, args)
+}
+
+func newPlanAuthoringRuntime(t *testing.T) (*canonicalToolTestRuntime, string, string) {
 	t.Helper()
 	t.Setenv(configformat.EnvConfigDir, t.TempDir())
 	runtime := tools.NewRuntime()
@@ -35,7 +76,47 @@ func newPlanAuthoringRuntime(t *testing.T) (*tools.Runtime, string, string) {
 		t.Fatal(err)
 	}
 	runtime.SetPlanAuthoringProvider(application.NewAgentPlanAuthoringProvider(runtime.Workspaces, runtime.InstructionChanges))
-	return runtime, item.ID, root
+	return &canonicalToolTestRuntime{Runtime: runtime}, item.ID, root
+}
+
+func canonicalBoundUpdateArgs(t *testing.T, path, workspaceID, name, expectedContentID string, completeFirst bool, note string) map[string]any {
+	t.Helper()
+	stored, err := os.ReadFile(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	data, err := plandoc.ParseV2Frontmatter(stored, name, plandoc.MainWorktreeID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	tree := data.Tree
+	if completeFirst {
+		tree.Phases[0].Tasks[0].Status = plandoc.TaskCompleted
+	}
+	details := data.Details
+	if note != "" && !strings.Contains(details, note) {
+		task := tree.Phases[0].Tasks[0]
+		marker := "### Task " + task.ID + ": " + task.Title
+		if !strings.Contains(details, marker) {
+			t.Fatalf("bound task details missing: %q", marker)
+		}
+		details = strings.Replace(details, marker, marker+"\n\n"+note, 1)
+	}
+	encoded, err := json.Marshal(tree)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var fields map[string]any
+	if err := json.Unmarshal(encoded, &fields); err != nil {
+		t.Fatal(err)
+	}
+	delete(fields, "overview")
+	delete(fields, "content_ref")
+	return map[string]any{
+		"workspace_id": workspaceID, "mode": "update", "name": name,
+		"expected_content_id": expectedContentID, "plan_tree": fields,
+		"details": details,
+	}
 }
 
 func TestCreatePlanToolUsesCanonicalOwnerAndReservedGuidance(t *testing.T) {
@@ -52,7 +133,7 @@ func TestCreatePlanToolUsesCanonicalOwnerAndReservedGuidance(t *testing.T) {
 		t.Fatalf("create_plan input is not strict: %#v", input)
 	}
 	properties, _ := input["properties"].(map[string]any)
-	for _, required := range []string{"workspace_id", "mode", "name", "plan_content", "implementation_order"} {
+	for _, required := range []string{"workspace_id", "mode", "name", "plan_tree", "details", "schema_version"} {
 		if _, ok := properties[required]; !ok {
 			t.Fatalf("create_plan missing input property %q", required)
 		}
@@ -88,9 +169,9 @@ func TestCreatePlanToolUsesCanonicalOwnerAndReservedGuidance(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if !strings.Contains(string(createdData), "name: \"agent-plan\"") ||
-		!strings.Contains(string(createdData), "status: \"pending\"") ||
-		!strings.Contains(string(createdData), "worktree: \"main\"") {
+	if !strings.Contains(string(createdData), "name: agent-plan") ||
+		!strings.Contains(string(createdData), "schema_version: 2") ||
+		!strings.Contains(string(createdData), "worktree: main") {
 		t.Fatalf("created plan metadata missing: %s", createdData)
 	}
 
@@ -124,7 +205,7 @@ func TestCreatePlanToolUsesCanonicalOwnerAndReservedGuidance(t *testing.T) {
 	if err := json.Unmarshal([]byte(loadedResult.Content[0].Text), &loaded); err != nil {
 		t.Fatal(err)
 	}
-	for _, marker := range []string{"create_plan", "Plan Mode", "expected_content_id", "isolated by Git worktree", "canonical YAML metadata", "plan_view=done", "plan_execution=true", "bound phase", "embedded Ordered phases", "completed_phase_count", "archived flag", "agent_complete(status=completed)", "partial, blocked, or cancelled", "Do not use generic", "schema_version=2", "plan_tree", "phase_by_phase", "until_timeout", "migrate_plan"} {
+	for _, marker := range []string{"create_plan", "Plan Mode", "expected_content_id", "plan_view=done", "plan_execution=true", "agent_complete(status=completed)", "phase_by_phase", "until_timeout", "schema_version: 2", "plan_tree", "## Final Acceptance", "Task", "content_ref"} {
 		if !strings.Contains(loaded.Content, marker) {
 			t.Fatalf("create-plan guidance missing %q: %q", marker, loaded.Content)
 		}
@@ -611,28 +692,19 @@ func TestCreatePlanExecutionProgressClosesOnlyAfterSuccessfulCanonicalWrite(t *t
 		t.Fatalf("bind execution err=%v result=%#v", err, boundResult)
 	}
 
-	editedPlan, editedOrder := agentTwoPhasePlanFixture(false, false, "future-note")
-	dryRun, err := runtime.Call(ctx, tools.CreatePlanToolName, map[string]any{
-		"workspace_id": workspaceID, "mode": "update", "name": "progress-plan",
-		"plan_content": editedPlan, "implementation_order": editedOrder,
-		"expected_content_id": created.ContentID, "dry_run": true,
-	})
+	editedArgs := canonicalBoundUpdateArgs(t, created.Path, workspaceID, "progress-plan", created.ContentID, false, "Bound task clarification.")
+	editedArgs["dry_run"] = true
+	dryRun, err := runtime.Call(ctx, tools.CreatePlanToolName, editedArgs)
 	if err != nil || dryRun.IsError {
 		t.Fatalf("dry-run update err=%v result=%#v", err, dryRun)
 	}
-	stale, err := runtime.Call(ctx, tools.CreatePlanToolName, map[string]any{
-		"workspace_id": workspaceID, "mode": "update", "name": "progress-plan",
-		"plan_content": editedPlan, "implementation_order": editedOrder,
-		"expected_content_id": "sha256:" + strings.Repeat("0", 64),
-	})
-	assertToolErrorContains(t, stale, err, "bound baseline")
+	staleArgs := canonicalBoundUpdateArgs(t, created.Path, workspaceID, "progress-plan", "sha256:"+strings.Repeat("0", 64), false, "Bound task clarification.")
+	stale, err := runtime.Call(ctx, tools.CreatePlanToolName, staleArgs)
+	assertToolErrorContains(t, stale, err, "baseline revision is stale")
 
 	runtime.SetPlanAuthoringProvider(rejectingPlanAuthoringProvider{})
-	providerFailure, err := runtime.Call(ctx, tools.CreatePlanToolName, map[string]any{
-		"workspace_id": workspaceID, "mode": "update", "name": "progress-plan",
-		"plan_content": editedPlan, "implementation_order": editedOrder,
-		"expected_content_id": created.ContentID,
-	})
+	providerArgs := canonicalBoundUpdateArgs(t, created.Path, workspaceID, "progress-plan", created.ContentID, false, "Bound task clarification.")
+	providerFailure, err := runtime.Call(ctx, tools.CreatePlanToolName, providerArgs)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -641,21 +713,14 @@ func TestCreatePlanExecutionProgressClosesOnlyAfterSuccessfulCanonicalWrite(t *t
 	}
 	runtime.SetPlanAuthoringProvider(application.NewAgentPlanAuthoringProvider(runtime.Workspaces, runtime.InstructionChanges))
 
-	editResult, err := runtime.Call(ctx, tools.CreatePlanToolName, map[string]any{
-		"workspace_id": workspaceID, "mode": "update", "name": "progress-plan",
-		"plan_content": editedPlan, "implementation_order": editedOrder,
-		"expected_content_id": created.ContentID,
-	})
+	editArgs := canonicalBoundUpdateArgs(t, created.Path, workspaceID, "progress-plan", created.ContentID, false, "Bound task clarification.")
+	editResult, err := runtime.Call(ctx, tools.CreatePlanToolName, editArgs)
 	if err != nil || editResult.IsError {
 		t.Fatalf("non-progress update err=%v result=%#v", err, editResult)
 	}
 	edited := editResult.StructuredContent.(application.PlanAuthoringResult)
-	completedPlan, completedOrder := agentTwoPhasePlanFixture(true, false, "future-note")
-	completedResult, err := runtime.Call(ctx, tools.CreatePlanToolName, map[string]any{
-		"workspace_id": workspaceID, "mode": "update", "name": "progress-plan",
-		"plan_content": completedPlan, "implementation_order": completedOrder,
-		"expected_content_id": edited.ContentID,
-	})
+	completedArgs := canonicalBoundUpdateArgs(t, created.Path, workspaceID, "progress-plan", edited.ContentID, true, "Bound task clarification.")
+	completedResult, err := runtime.Call(ctx, tools.CreatePlanToolName, completedArgs)
 	if err != nil || completedResult.IsError {
 		t.Fatalf("phase completion update err=%v result=%#v", err, completedResult)
 	}
@@ -663,12 +728,8 @@ func TestCreatePlanExecutionProgressClosesOnlyAfterSuccessfulCanonicalWrite(t *t
 	if completed.CompletedPhaseCount != 1 || completed.NextPhase == nil || completed.NextPhase.ID != "1B" {
 		t.Fatalf("completed result=%#v", completed)
 	}
-	afterClosePlan, afterCloseOrder := agentTwoPhasePlanFixture(true, false, "future-note-after-close")
-	afterClose, err := runtime.Call(ctx, tools.CreatePlanToolName, map[string]any{
-		"workspace_id": workspaceID, "mode": "update", "name": "progress-plan",
-		"plan_content": afterClosePlan, "implementation_order": afterCloseOrder,
-		"expected_content_id": completed.ContentID,
-	})
+	afterCloseArgs := canonicalBoundUpdateArgs(t, created.Path, workspaceID, "progress-plan", completed.ContentID, true, "After close edit.")
+	afterClose, err := runtime.Call(ctx, tools.CreatePlanToolName, afterCloseArgs)
 	assertToolErrorContains(t, afterClose, err, "already closed")
 }
 
@@ -767,23 +828,15 @@ func TestPlanExecutionStaleRetryRefreshesSameBoundPhase(t *testing.T) {
 		t.Fatalf("bind execution err=%v result=%#v", err, bound)
 	}
 
-	externalPlan, externalOrder := agentTwoPhasePlanFixture(false, false, "external-future-note")
-	externalResult, err := runtime.Call(ctx, tools.CreatePlanToolName, map[string]any{
-		"workspace_id": workspaceID, "mode": "update", "name": "stale-retry-plan",
-		"plan_content": externalPlan, "implementation_order": externalOrder,
-		"expected_content_id": created.ContentID,
-	})
+	externalArgs := canonicalBoundUpdateArgs(t, created.Path, workspaceID, "stale-retry-plan", created.ContentID, false, "External owner detail update.")
+	externalResult, err := runtime.Call(ctx, tools.CreatePlanToolName, externalArgs)
 	if err != nil || externalResult.IsError {
 		t.Fatalf("external canonical edit err=%v result=%#v", err, externalResult)
 	}
 	external := externalResult.StructuredContent.(application.PlanAuthoringResult)
 
-	completedOldPlan, completedOldOrder := agentTwoPhasePlanFixture(true, false, "")
-	stale, err := runtime.Call(ctx, tools.CreatePlanToolName, map[string]any{
-		"workspace_id": workspaceID, "mode": "update", "name": "stale-retry-plan",
-		"plan_content": completedOldPlan, "implementation_order": completedOldOrder,
-		"expected_content_id": created.ContentID,
-	})
+	staleArgs := canonicalBoundUpdateArgs(t, created.Path, workspaceID, "stale-retry-plan", created.ContentID, true, "")
+	stale, err := runtime.Call(ctx, tools.CreatePlanToolName, staleArgs)
 	assertToolErrorContains(t, stale, err, "baseline")
 
 	refreshedResult, err := runtime.Call(ctx, "project_context", map[string]any{
@@ -797,12 +850,8 @@ func TestPlanExecutionStaleRetryRefreshesSameBoundPhase(t *testing.T) {
 	if refreshed == nil || refreshed.BaselineContentID != external.ContentID || refreshed.Phase.ID != "1A" {
 		t.Fatalf("refreshed binding=%#v external=%#v", refreshed, external)
 	}
-	completedPlan, completedOrder := agentTwoPhasePlanFixture(true, false, "external-future-note")
-	retry, err := runtime.Call(ctx, tools.CreatePlanToolName, map[string]any{
-		"workspace_id": workspaceID, "mode": "update", "name": "stale-retry-plan",
-		"plan_content": completedPlan, "implementation_order": completedOrder,
-		"expected_content_id": external.ContentID,
-	})
+	retryArgs := canonicalBoundUpdateArgs(t, created.Path, workspaceID, "stale-retry-plan", external.ContentID, true, "")
+	retry, err := runtime.Call(ctx, tools.CreatePlanToolName, retryArgs)
 	if err != nil || retry.IsError {
 		t.Fatalf("retry progress err=%v result=%#v", err, retry)
 	}
@@ -1077,7 +1126,7 @@ func agentTwoPhasePlanFixture(firstDone, secondDone bool, futureNote string) (st
 	}
 	plan := "# Persisted plan\n\n## Goal\nPersist safely.\n\n## Phase 1A - Persist state\n\n- [" + first + "] Persist the state.\n\n## Phase 1B - Verify state\n\n- [" + second + "] Verify the state."
 	if futureNote != "" {
-		plan += "\n- [ ] " + futureNote + "."
+		plan += "\n\n" + futureNote + "."
 	}
 	plan += "\n\n## Acceptance\nState is durable."
 	order := "## Execution rules\nComplete one phase.\n\n## Why this order\nPersistence comes first.\n\n## Ordered phases\n\n- [" + first + "] Phase 1A - Persist state\n- [" + second + "] Phase 1B - Verify state\n\n## Terminal acceptance\n\n- [ ] Durable-state validation passes."

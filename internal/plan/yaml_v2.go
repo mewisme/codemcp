@@ -51,7 +51,7 @@ type v2PhaseHeader struct {
 	Title          string           `yaml:"title,omitempty"`
 	ContentRef     string           `yaml:"content_ref,omitempty"`
 	LegacyOverview *string          `yaml:"overview,omitempty"`
-	Status         V2PhaseStatus    `yaml:"status"`
+	Status         V2PhaseStatus    `yaml:"status,omitempty"`
 	Tasks          []TreeTask       `yaml:"tasks"`
 	Acceptance     []TreeAcceptance `yaml:"acceptance,omitempty"`
 }
@@ -65,8 +65,8 @@ type v2Header struct {
 	Worktree      string           `yaml:"worktree"`
 	Execution     ExecutionPolicy  `yaml:"execution"`
 	Scheduling    *PlanScheduling  `yaml:"scheduling,omitempty"`
-	Status        Status           `yaml:"status"`
-	Progress      *V2Progress      `yaml:"progress"`
+	Status        Status           `yaml:"status,omitempty"`
+	Progress      *V2Progress      `yaml:"progress,omitempty"`
 	Phases        []v2PhaseHeader  `yaml:"phases"`
 	Acceptance    []TreeAcceptance `yaml:"acceptance"`
 }
@@ -107,7 +107,7 @@ func v2Schema() v2FieldSpec {
 		"schema_version": v2Scalar(true),
 		"name":           v2Scalar(true),
 		"title":          v2Scalar(true),
-		"overview":       v2Scalar(true),
+		"overview":       v2Scalar(false),
 		"worktree":       v2Scalar(true),
 		"execution":      v2Object(false, map[string]v2FieldSpec{"mode": v2Scalar(true)}),
 		"scheduling": v2Object(false, map[string]v2FieldSpec{
@@ -208,6 +208,12 @@ func ParseV2Frontmatter(data []byte, expectedName, expectedWorktree string) (V2P
 		if err := hydrateV2ContentTree(&tree, details); err != nil {
 			return V2PlanData{}, err
 		}
+	} else if !v2HasField(root, "overview") {
+		_, overview, err := ParseCanonicalDetails(tree, details)
+		if err != nil {
+			return V2PlanData{}, err
+		}
+		tree.Overview = overview
 	}
 	if err := tree.Validate(); err != nil {
 		return V2PlanData{}, err
@@ -234,7 +240,12 @@ func ParseV2Frontmatter(data []byte, expectedName, expectedWorktree string) (V2P
 	if len(legacyPhaseContext) > 0 {
 		details = strings.TrimSpace(details + "\n\n" + strings.Join(legacyPhaseContext, "\n\n"))
 	}
-	sections, err := ParseV2MarkdownDetails(tree, details)
+	var sections []V2DetailSection
+	if !contentRefs && !v2HasField(root, "overview") {
+		sections, _, err = ParseCanonicalDetails(tree, details)
+	} else {
+		sections, err = ParseV2MarkdownDetails(tree, details)
+	}
 	if err != nil {
 		return V2PlanData{}, err
 	}

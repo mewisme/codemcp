@@ -10,6 +10,9 @@ import (
 var ErrExecutionBindingConflict = errors.New("plan execution binding conflict")
 var ErrExecutionWorktreeBusy = errors.New("phase admission denied: another session owns this worktree execution")
 
+const TerminalAcceptanceBindingID = "terminal_acceptance"
+const TerminalAcceptanceBindingTitle = "Final Acceptance"
+
 type ExecutionBinding struct {
 	WorkspaceID           string `json:"workspace_id"`
 	WorktreeID            string `json:"worktree_id,omitempty"`
@@ -19,6 +22,7 @@ type ExecutionBinding struct {
 	BaselineContentID     string `json:"baseline_content_id"`
 	CompletedPhases       int    `json:"completed_phases"`
 	Phase                 Phase  `json:"phase"`
+	TerminalAcceptance    bool   `json:"terminal_acceptance,omitempty"`
 	Closed                bool   `json:"closed"`
 }
 
@@ -224,7 +228,7 @@ func (m *ExecutionManager) PrepareUpdate(sessionKey, workspaceID, planName, expe
 }
 
 func (m *ExecutionManager) PrepareUpdateWorktree(sessionKey, workspaceID, worktreeID, planName, expectedContentID string, next Document) (ExecutionTransition, error) {
-	return m.prepareUpdateProjection(sessionKey, workspaceID, worktreeID, planName, expectedContentID, next.Phases(), next.CompletedPhaseCount(), next.ContentID())
+	return m.prepareUpdateProjection(sessionKey, workspaceID, worktreeID, planName, expectedContentID, next.Phases(), next.CompletedPhaseCount(), next.ContentID(), false)
 }
 
 func (m *ExecutionManager) PrepareUpdateV2Worktree(sessionKey, workspaceID, worktreeID, planName, expectedContentID string, next PlanTree, contentID string) (ExecutionTransition, error) {
@@ -244,10 +248,10 @@ func (m *ExecutionManager) PrepareUpdateV2Worktree(sessionKey, workspaceID, work
 	for _, phase := range next.Phases {
 		phases = append(phases, Phase{ID: phase.ID, Title: phase.Title, Completed: phase.DerivedV2Status() == V2PhaseCompleted})
 	}
-	return m.prepareUpdateProjection(sessionKey, workspaceID, worktreeID, planName, expectedContentID, phases, next.DerivedV2Progress().CompletedPhases, contentID)
+	return m.prepareUpdateProjection(sessionKey, workspaceID, worktreeID, planName, expectedContentID, phases, next.DerivedV2Progress().CompletedPhases, contentID, next.DerivedV2Status() == StatusCompleted)
 }
 
-func (m *ExecutionManager) prepareUpdateProjection(sessionKey, workspaceID, worktreeID, planName, expectedContentID string, phases []Phase, nextCompleted int, contentID string) (ExecutionTransition, error) {
+func (m *ExecutionManager) prepareUpdateProjection(sessionKey, workspaceID, worktreeID, planName, expectedContentID string, phases []Phase, nextCompleted int, contentID string, terminalComplete bool) (ExecutionTransition, error) {
 	sessionKey = strings.TrimSpace(sessionKey)
 	workspaceID = strings.TrimSpace(workspaceID)
 	worktreeID = strings.TrimSpace(worktreeID)
@@ -277,6 +281,17 @@ func (m *ExecutionManager) prepareUpdateProjection(sessionKey, workspaceID, work
 	}
 	if binding.BaselineContentID != expectedContentID {
 		return ExecutionTransition{}, fmt.Errorf("%w: expected content %q does not match bound baseline %q", ErrExecutionBindingConflict, expectedContentID, binding.BaselineContentID)
+	}
+	if binding.TerminalAcceptance {
+		if binding.SchemaVersion != V2SchemaVersion || binding.CompletedPhases != len(phases) || nextCompleted != len(phases) {
+			return ExecutionTransition{}, fmt.Errorf("%w: final acceptance requires all phases to remain completed", ErrExecutionBindingConflict)
+		}
+		for _, phase := range phases {
+			if !phase.Completed {
+				return ExecutionTransition{}, fmt.Errorf("%w: completed phase cannot regress during final acceptance", ErrExecutionBindingConflict)
+			}
+		}
+		return ExecutionTransition{binding: binding, nextContentID: contentID, nextCompleted: nextCompleted, closes: terminalComplete}, nil
 	}
 	if binding.CompletedPhases < 0 || binding.CompletedPhases >= len(phases) {
 		return ExecutionTransition{}, errors.New("bound plan phase is missing from the updated document")
@@ -343,7 +358,7 @@ func (m *ExecutionManager) CommitTaskCheckpointWorktree(sessionKey, workspaceID,
 	if err := m.assertLeaseLocked(strings.TrimSpace(sessionKey), workspaceID, worktreeID); err != nil {
 		return err
 	}
-	if !ok || binding.Closed || binding.PlanName != planName || binding.BaselineContentID != expectedContentID {
+	if !ok || binding.Closed || binding.TerminalAcceptance || binding.PlanName != planName || binding.BaselineContentID != expectedContentID {
 		return fmt.Errorf("%w: task checkpoint does not match active phase binding or current revision", ErrExecutionBindingConflict)
 	}
 	if completedPhases < binding.CompletedPhases || completedPhases > binding.CompletedPhases+1 {
@@ -395,6 +410,14 @@ func validateExecutionBinding(binding ExecutionBinding) error {
 	}
 	if binding.Phase.Completed {
 		return errors.New("plan execution phase must be incomplete")
+	}
+	if binding.TerminalAcceptance {
+		if binding.SchemaVersion != V2SchemaVersion || binding.CompletedPhases < 1 ||
+			binding.Phase.ID != TerminalAcceptanceBindingID ||
+			binding.Phase.Title != TerminalAcceptanceBindingTitle {
+			return errors.New("invalid final acceptance execution binding")
+		}
+		return nil
 	}
 	if err := validatePhaseIdentity(binding.Phase.ID, binding.Phase.Title, "phase", 0); err != nil {
 		return err

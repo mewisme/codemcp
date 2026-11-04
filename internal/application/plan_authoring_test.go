@@ -2,10 +2,12 @@ package application
 
 import (
 	"bytes"
+	"context"
 	"crypto/sha256"
 	"encoding/hex"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"os"
 	"path/filepath"
 	"runtime"
@@ -21,7 +23,34 @@ import (
 	workspacestate "go.mewis.me/codemcp/internal/workspace/state"
 )
 
-func newPlanAuthoringHarness(t *testing.T) (*PlanAuthoringService, *workspace.Manager, workspace.Workspace) {
+type canonicalAuthoringTestHarness struct {
+	*PlanAuthoringService
+}
+
+func (s *canonicalAuthoringTestHarness) Write(ctx context.Context, request PlanAuthoringRequest) (PlanAuthoringResult, error) {
+	if request.PlanTree == nil && request.PlanContent != "" && request.ImplementationOrder != "" {
+		legacy, err := plandoc.ParseParts(request.PlanContent, request.ImplementationOrder)
+		if err != nil {
+			return PlanAuthoringResult{}, fmt.Errorf("%w: invalid fixture: %v", ErrPlanInvalid, err)
+		}
+		worktreeID := plandoc.WorktreeIDFromContext(ctx)
+		if worktreeID == "" {
+			worktreeID = plandoc.MainWorktreeID
+		}
+		tree, details, _, err := plandoc.ConvertLegacyPlan(legacy, request.Name, worktreeID)
+		if err != nil {
+			return PlanAuthoringResult{}, fmt.Errorf("%w: invalid fixture: %v", ErrPlanInvalid, err)
+		}
+		request.SchemaVersion = plandoc.V2SchemaVersion
+		request.PlanTree = &tree
+		request.Details = details
+		request.PlanContent = ""
+		request.ImplementationOrder = ""
+	}
+	return s.PlanAuthoringService.Write(ctx, request)
+}
+
+func newPlanAuthoringHarness(t *testing.T) (*canonicalAuthoringTestHarness, *workspace.Manager, workspace.Workspace) {
 	t.Helper()
 	t.Setenv(configformat.EnvConfigDir, t.TempDir())
 	manager := workspace.NewManager(filepath.Join(t.TempDir(), "workspaces.json"))
@@ -29,7 +58,7 @@ func newPlanAuthoringHarness(t *testing.T) (*PlanAuthoringService, *workspace.Ma
 	if err != nil {
 		t.Fatal(err)
 	}
-	return NewPlanAuthoringService(manager), manager, item
+	return &canonicalAuthoringTestHarness{PlanAuthoringService: NewPlanAuthoringService(manager)}, manager, item
 }
 
 func TestPlanAuthoringCreateUpdateDryRunAndBoundedResult(t *testing.T) {
@@ -74,7 +103,7 @@ func TestPlanAuthoringCreateUpdateDryRunAndBoundedResult(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	document, err := plandoc.Parse(data)
+	document, err := plandoc.ParseVersioned(data)
 	if err != nil || document.ContentID() != created.ContentID {
 		t.Fatalf("document id=%q result=%q err=%v", document.ContentID(), created.ContentID, err)
 	}
@@ -123,7 +152,7 @@ func TestPlanAuthoringCreateUpdateDryRunAndBoundedResult(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	archivedDocument, err := plandoc.Parse(archivedData)
+	archivedDocument, err := plandoc.ParseVersioned(archivedData)
 	if err != nil || archivedDocument.ContentID() != updated.ContentID {
 		t.Fatalf("archived document id=%q result=%q err=%v", archivedDocument.ContentID(), updated.ContentID, err)
 	}
@@ -201,7 +230,7 @@ func TestPlanAuthoringScopesSameNameAndProgressByWorktree(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	mainDocument, err := plandoc.Parse(mainData)
+	mainDocument, err := plandoc.ParseVersioned(mainData)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -309,18 +338,18 @@ func TestPlanAuthoringRejectsSymlinkRootsAndPathSwap(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	document, err := plandoc.Parse(data)
+	document, err := plandoc.ParseVersioned(data)
 	if err != nil || document.ContentID() != created.ContentID {
 		t.Fatalf("original plan changed: id=%q want=%q err=%v", document.ContentID(), created.ContentID, err)
 	}
 }
 
-func TestPlanAuthoringRepairsMalformedTargetWithRawContentIdentity(t *testing.T) {
+func TestPlanAuthoringRejectsMalformedTargetInsteadOfOverwritingUntrustedData(t *testing.T) {
 	service, _, item := newPlanAuthoringHarness(t)
-	planBody, orderBody := planAuthoringFixture(false)
+	body, order := planAuthoringFixture(false)
 	created, err := service.Write(t.Context(), PlanAuthoringRequest{
 		WorkspaceID: item.ID, Mode: PlanCreate, Name: "manual-edit",
-		PlanContent: planBody, ImplementationOrder: orderBody,
+		PlanContent: body, ImplementationOrder: order,
 	})
 	if err != nil {
 		t.Fatal(err)
@@ -329,33 +358,19 @@ func TestPlanAuthoringRepairsMalformedTargetWithRawContentIdentity(t *testing.T)
 	if err := os.WriteFile(created.Path, malformed, 0o600); err != nil {
 		t.Fatal(err)
 	}
-	sum := sha256.Sum256(malformed)
-	rawID := "sha256:" + hex.EncodeToString(sum[:])
-	if _, err := service.Write(t.Context(), PlanAuthoringRequest{
-		WorkspaceID: item.ID, Mode: PlanUpdate, Name: "manual-edit",
-		PlanContent: planBody, ImplementationOrder: orderBody,
-		ExpectedContentID: created.ContentID,
-	}); err == nil || !errors.Is(err, ErrPlanStale) || !strings.Contains(err.Error(), rawID) {
-		t.Fatalf("stale malformed target error=%v", err)
+	hash := sha256.Sum256(malformed)
+	rawID := "sha256:" + hex.EncodeToString(hash[:])
+	for _, id := range []string{created.ContentID, rawID} {
+		if _, err := service.Write(t.Context(), PlanAuthoringRequest{
+			WorkspaceID: item.ID, Mode: PlanUpdate, Name: "manual-edit",
+			PlanContent: body, ImplementationOrder: order, ExpectedContentID: id,
+		}); err == nil || !errors.Is(err, ErrPlanConflict) {
+			t.Fatalf("malformed source was overwritten for %s: %v", id, err)
+		}
 	}
-	repaired, err := service.Write(t.Context(), PlanAuthoringRequest{
-		WorkspaceID: item.ID, Mode: PlanUpdate, Name: "manual-edit",
-		PlanContent: planBody, ImplementationOrder: orderBody,
-		ExpectedContentID: rawID,
-	})
-	if err != nil {
-		t.Fatal(err)
-	}
-	if repaired.ContentID != created.ContentID || repaired.Status != plandoc.StatusPending {
-		t.Fatalf("repaired=%#v created=%#v", repaired, created)
-	}
-	data, err := os.ReadFile(created.Path)
-	if err != nil {
-		t.Fatal(err)
-	}
-	document, err := plandoc.Parse(data)
-	if err != nil || document.ContentID() != repaired.ContentID {
-		t.Fatalf("repaired document id=%q err=%v", document.ContentID(), err)
+	after, err := os.ReadFile(created.Path)
+	if err != nil || !bytes.Equal(after, malformed) {
+		t.Fatalf("malformed source changed by rejected update: %v", err)
 	}
 }
 
@@ -442,7 +457,7 @@ func TestPlanAuthoringUpdateDetectsConcurrentCanonicalChange(t *testing.T) {
 
 func TestPlanAuthoringConcurrentUpdateHasExactlyOneStaleWriter(t *testing.T) {
 	_, manager, item := newPlanAuthoringHarness(t)
-	initial := NewPlanAuthoringService(manager)
+	initial := &canonicalAuthoringTestHarness{PlanAuthoringService: NewPlanAuthoringService(manager)}
 	planBody, orderBody := planAuthoringFixture(false)
 	created, err := initial.Write(t.Context(), PlanAuthoringRequest{
 		WorkspaceID: item.ID, Mode: PlanCreate, Name: "racing-update",
@@ -453,8 +468,8 @@ func TestPlanAuthoringConcurrentUpdateHasExactlyOneStaleWriter(t *testing.T) {
 	}
 
 	changes := instructioncontext.NewChangeStream()
-	left := NewPlanAuthoringService(manager, changes)
-	right := NewPlanAuthoringService(manager, changes)
+	left := &canonicalAuthoringTestHarness{PlanAuthoringService: NewPlanAuthoringService(manager, changes)}
+	right := &canonicalAuthoringTestHarness{PlanAuthoringService: NewPlanAuthoringService(manager, changes)}
 	ready := make(chan struct{}, 1)
 	release := make(chan struct{})
 	left.activationHook = func(point string) error {
@@ -475,7 +490,7 @@ func TestPlanAuthoringConcurrentUpdateHasExactlyOneStaleWriter(t *testing.T) {
 	outcomes := make(chan outcome, 2)
 	var writers sync.WaitGroup
 	writers.Add(2)
-	run := func(service *PlanAuthoringService, content string) {
+	run := func(service *canonicalAuthoringTestHarness, content string) {
 		defer writers.Done()
 		result, err := service.Write(t.Context(), PlanAuthoringRequest{
 			WorkspaceID: item.ID, Mode: PlanUpdate, Name: "racing-update",
@@ -510,7 +525,7 @@ func TestPlanAuthoringConcurrentUpdateHasExactlyOneStaleWriter(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	document, err := plandoc.Parse(data)
+	document, err := plandoc.ParseVersioned(data)
 	if err != nil || document.ContentID() != winner.ContentID {
 		t.Fatalf("winning document id=%q want=%q err=%v", document.ContentID(), winner.ContentID, err)
 	}
@@ -525,8 +540,8 @@ func TestPlanAuthoringConcurrentUpdateHasExactlyOneStaleWriter(t *testing.T) {
 func TestPlanAuthoringConcurrentCreateHasExactlyOneConflict(t *testing.T) {
 	_, manager, item := newPlanAuthoringHarness(t)
 	changes := instructioncontext.NewChangeStream()
-	left := NewPlanAuthoringService(manager, changes)
-	right := NewPlanAuthoringService(manager, changes)
+	left := &canonicalAuthoringTestHarness{PlanAuthoringService: NewPlanAuthoringService(manager, changes)}
+	right := &canonicalAuthoringTestHarness{PlanAuthoringService: NewPlanAuthoringService(manager, changes)}
 	ready := make(chan struct{}, 1)
 	release := make(chan struct{})
 	left.activationHook = func(point string) error {
@@ -541,7 +556,7 @@ func TestPlanAuthoringConcurrentCreateHasExactlyOneConflict(t *testing.T) {
 	errs := make(chan error, 2)
 	var writers sync.WaitGroup
 	writers.Add(2)
-	run := func(service *PlanAuthoringService) {
+	run := func(service *canonicalAuthoringTestHarness) {
 		defer writers.Done()
 		_, err := service.Write(t.Context(), PlanAuthoringRequest{
 			WorkspaceID: item.ID, Mode: PlanCreate, Name: "racing-create",

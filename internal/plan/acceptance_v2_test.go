@@ -117,7 +117,6 @@ func TestV2PhaseAcceptanceRoundTripAndSpoofedProjection(t *testing.T) {
 		t.Fatal(err)
 	}
 	if len(parsed.Tree.Phases[1].Acceptance) != len(tree.Phases[1].Acceptance) ||
-		parsed.Tree.Phases[1].Acceptance[0].ContentRef == "" ||
 		parsed.Tree.Phases[1].Acceptance[0].Title != tree.Phases[1].Acceptance[0].Title ||
 		parsed.Tree.Phases[1].Acceptance[0].ID != tree.Phases[1].Acceptance[0].ID ||
 		parsed.Tree.Phases[1].Acceptance[0].Status != tree.Phases[1].Acceptance[0].Status ||
@@ -132,10 +131,10 @@ func TestV2PhaseAcceptanceRoundTripAndSpoofedProjection(t *testing.T) {
 		t.Fatalf("round trip changed canonical representation: %v", err)
 	}
 	for name, value := range map[string][]byte{
-		"status spoof":       bytes.Replace(canonical.Render(), []byte("status: in_progress"), []byte("status: completed"), 1),
-		"count spoof":        bytes.Replace(canonical.Render(), []byte("completed_phases: 1"), []byte("completed_phases: 2"), 1),
-		"next action spoof":  bytes.Replace(canonical.Render(), []byte("next_acceptance_id: A1"), []byte("next_acceptance_id: A9"), 1),
-		"phase status spoof": bytes.Replace(canonical.Render(), []byte("status: in_progress"), []byte("status: completed"), 1),
+		"status spoof":       bytes.Replace(canonical.Render(), []byte("name: transport-integrity"), []byte("name: transport-integrity\nstatus: completed"), 1),
+		"count spoof":        bytes.Replace(canonical.Render(), []byte("name: transport-integrity"), []byte("name: transport-integrity\nprogress:\n  total_phases: 999\n  completed_phases: 1\n  total_tasks: 4\n  completed_tasks: 4"), 1),
+		"next action spoof":  bytes.Replace(canonical.Render(), []byte("name: transport-integrity"), []byte("name: transport-integrity\nprogress:\n  total_phases: 2\n  completed_phases: 1\n  total_tasks: 4\n  completed_tasks: 4\n  next_phase_id: \"21\"\n  next_acceptance_id: A9"), 1),
+		"phase status spoof": bytes.Replace(canonical.Render(), []byte("title: Recovery contract"), []byte("title: Recovery contract\n      status: completed"), 1),
 	} {
 		t.Run(name, func(t *testing.T) {
 			if _, err := ParseV2Frontmatter(value, tree.Name, tree.Worktree); err == nil {

@@ -38,8 +38,8 @@ func TestV2ProjectContextYAMLFirstTaskNavigationAndOnDemandDetails(t *testing.T)
 	details := "PRIVATE_DOMAIN_REFERENCE: authorization requires a valid owner token."
 	args := v2ToolArgs(t, workspaceID, "create", "task-navigation", "", tree)
 	args["details"] = strings.Replace(args["details"].(string),
-		"## Check owner {#work-1a-1}",
-		"## Check owner {#work-1a-1}\n\n"+details, 1)
+		"### Task 1A.1: Check owner",
+		"### Task 1A.1: Check owner\n\n"+details, 1)
 	created, err := runtime.Call(context.Background(), tools.CreatePlanToolName, args)
 	if err != nil || created.IsError {
 		t.Fatalf("V2 create: %v %#v", err, created)
@@ -61,7 +61,7 @@ func TestV2ProjectContextYAMLFirstTaskNavigationAndOnDemandDetails(t *testing.T)
 	}
 	task := summary.SelectedTree.Phases[0].Tasks[0]
 	if task.ID != "1A.1" || task.Status != plandoc.TaskBlocked ||
-		task.BlockedReason != "Needs a scoped credential." || task.ContentRef != "work-1a-1" {
+		task.BlockedReason != "Needs a scoped credential." || task.Title != "Check owner" {
 		t.Fatalf("task metadata unavailable without Markdown: %#v", task)
 	}
 	jsonResult, _ := json.Marshal(result.StructuredContent)

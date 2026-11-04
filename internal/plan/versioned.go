@@ -1,6 +1,7 @@
 package plan
 
 import (
+	"bytes"
 	"crypto/sha256"
 	"encoding/hex"
 	"fmt"
@@ -36,7 +37,7 @@ func ParseVersioned(data []byte) (VersionedDocument, error) {
 		if err != nil {
 			return VersionedDocument{}, err
 		}
-		if parsed.HasLegacyPhaseOverview || parsed.Tree.ContentRef == "" {
+		if !bytes.Equal(canonical.Render(), data) {
 			sum := sha256.Sum256(data)
 			canonical.rendered = append([]byte(nil), data...)
 			canonical.contentID = "sha256:" + hex.EncodeToString(sum[:])
@@ -216,10 +217,18 @@ func ValidateVersionedUpdate(previous, next VersionedDocument) error {
 	case 1:
 		return ValidateUpdate(previous.legacy, next.legacy)
 	case V2SchemaVersion:
-		if err := ValidatePlanTreeUpdate(previous.tree, next.tree); err != nil {
+		previousDetails, err := ParseV2Frontmatter(previous.Render(), previous.tree.Name, previous.tree.Worktree)
+		if err != nil {
 			return err
 		}
-		previousDetails, err := ParseV2Frontmatter(previous.Render(), previous.tree.Name, previous.tree.Worktree)
+		priorCanonical, err := NewVersionedV2(previousDetails.Tree, previousDetails.Details)
+		if err != nil {
+			return err
+		}
+		if err := ValidatePlanTreeUpdate(priorCanonical.tree, next.tree); err != nil {
+			return err
+		}
+		previousDetails, err = ParseV2Frontmatter(priorCanonical.Render(), previous.tree.Name, previous.tree.Worktree)
 		if err != nil {
 			return err
 		}
@@ -232,22 +241,14 @@ func ValidateVersionedUpdate(previous, next VersionedDocument) error {
 				return validationError(ErrorStateRegression, "details", 0, "legacy phase context cannot be discarded")
 			}
 		}
-		for _, phase := range previous.tree.Phases {
+		for _, phase := range priorCanonical.tree.Phases {
 			for _, task := range phase.Tasks {
-				if task.Status == TaskCompleted && task.ContentRef != "" {
-					before, exists := previousDetails.DetailByRef(task.ContentRef)
-					after, remains := nextDetails.DetailByRef(task.ContentRef)
+				if task.Status == TaskCompleted {
+					before, exists := previousDetails.DetailByRef(TaskDetailKey(task.ID))
+					after, remains := nextDetails.DetailByRef(TaskDetailKey(task.ID))
 					if !exists || !remains || before != after {
-						return validationError(ErrorStateRegression, "content_ref", 0, "Markdown content for completed work cannot change")
+						return validationError(ErrorStateRegression, "details", 0, "Markdown content for completed work cannot change")
 					}
-				}
-				if task.Status != TaskCompleted || task.DetailsRef == "" {
-					continue
-				}
-				before, exists := previousDetails.DetailByRef(task.DetailsRef)
-				after, remains := nextDetails.DetailByRef(task.DetailsRef)
-				if !exists || !remains || before != after {
-					return validationError(ErrorStateRegression, "details", 0, "technical details for completed work cannot change")
 				}
 			}
 		}

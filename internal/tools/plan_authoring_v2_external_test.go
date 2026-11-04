@@ -39,47 +39,36 @@ func v2ToolArgs(t *testing.T, workspaceID, mode, name, id string, tree plandoc.P
 	if err := json.Unmarshal(encoded, &value); err != nil {
 		t.Fatal(err)
 	}
-	ref := func(prefix, id string) string {
-		return strings.ToLower(prefix + "-" + strings.NewReplacer(".", "-", "_", "-").Replace(id))
-	}
-	var content []string
-	value["content_ref"] = "plan-content"
-	delete(value, "title")
 	delete(value, "overview")
-	content = append(content, "## "+tree.Title+" {#plan-content}\n\n"+tree.Overview)
+	delete(value, "content_ref")
+	var content []string
+	content = append(content, "# "+tree.Title+"\n\n"+tree.Overview)
 	for index, phase := range tree.Phases {
 		phaseValue := value["phases"].([]any)[index].(map[string]any)
-		phaseRef := ref("phase", phase.ID)
-		phaseValue["content_ref"] = phaseRef
-		delete(phaseValue, "title")
-		content = append(content, "## "+phase.Title+" {#"+phaseRef+"}")
+		delete(phaseValue, "content_ref")
+		content = append(content, "## Phase "+phase.ID+": "+phase.Title)
 		for taskIndex, task := range phase.Tasks {
 			taskValue := phaseValue["tasks"].([]any)[taskIndex].(map[string]any)
-			taskRef := ref("work", task.ID)
-			taskValue["content_ref"] = taskRef
-			delete(taskValue, "title")
+			delete(taskValue, "content_ref")
 			delete(taskValue, "details_ref")
-			content = append(content, "## "+task.Title+" {#"+taskRef+"}")
+			content = append(content, "### Task "+task.ID+": "+task.Title)
 		}
 		for gateIndex, gate := range phase.Acceptance {
 			gateValue := phaseValue["acceptance"].([]any)[gateIndex].(map[string]any)
-			gateRef := ref("gate-"+phase.ID, gate.ID)
-			gateValue["content_ref"] = gateRef
-			delete(gateValue, "title")
-			content = append(content, "## "+gate.Title+" {#"+gateRef+"}")
+			delete(gateValue, "content_ref")
+			content = append(content, "### Acceptance "+gate.ID+": "+gate.Title)
 		}
 	}
+	content = append(content, "## Final Acceptance")
 	for index, gate := range tree.Acceptance {
 		gateValue := value["acceptance"].([]any)[index].(map[string]any)
-		gateRef := ref("terminal", gate.ID)
-		gateValue["content_ref"] = gateRef
-		delete(gateValue, "title")
-		content = append(content, "## "+gate.Title+" {#"+gateRef+"}")
+		delete(gateValue, "content_ref")
+		content = append(content, "### Acceptance "+gate.ID+": "+gate.Title)
 	}
 	args := map[string]any{
 		"workspace_id": workspaceID, "mode": mode, "name": name,
-		"schema_version": float64(2), "plan_tree": value,
-		"details": strings.Join(content, "\n\n") + "\n\n## Owner contract\n\nOnly the owner changes active state.",
+		"plan_tree": value,
+		"details":   strings.Join(content, "\n\n") + "\n\n## Owner contract\n\nOnly the owner changes active state.",
 	}
 	if id != "" {
 		args["expected_content_id"] = id
@@ -98,9 +87,14 @@ func TestV2CreatePlanToolSchemaAndStructuralAuthoring(t *testing.T) {
 		t.Fatal(err)
 	}
 	properties := fields["properties"].(map[string]any)
-	for _, field := range []string{"schema_version", "plan_tree", "details", "plan_content", "implementation_order"} {
+	for _, field := range []string{"schema_version", "plan_tree", "details"} {
 		if _, ok := properties[field]; !ok {
 			t.Fatalf("missing schema field %q", field)
+		}
+	}
+	for _, removed := range []string{"plan_content", "implementation_order"} {
+		if _, found := properties[removed]; found {
+			t.Fatalf("obsolete authoring field %q exposed", removed)
 		}
 	}
 	if properties["plan_tree"].(map[string]any)["additionalProperties"] != false {
@@ -112,12 +106,12 @@ func TestV2CreatePlanToolSchemaAndStructuralAuthoring(t *testing.T) {
 		t.Fatal("V2 root overview belongs in content, not the schema")
 	}
 	rootRequired := planTreeSchema["required"].([]any)
-	foundRootRef := false
+	foundTitle := false
 	for _, field := range rootRequired {
-		foundRootRef = foundRootRef || field == "content_ref"
+		foundTitle = foundTitle || field == "title"
 	}
-	if !foundRootRef {
-		t.Fatal("V2 root content_ref must be required")
+	if !foundTitle {
+		t.Fatal("canonical tree title must be required")
 	}
 	phaseSchema := treeProperties["phases"].(map[string]any)["items"].(map[string]any)
 	if phaseSchema["additionalProperties"] != false {

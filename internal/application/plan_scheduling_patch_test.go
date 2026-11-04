@@ -50,7 +50,7 @@ func TestPlanSchedulingPatchPreservesCanonicalProgressAndCAS(t *testing.T) {
 		t.Fatal(err)
 	}
 	parsed, err := plandoc.ParseV2Frontmatter(after, "ordered-plan", plandoc.MainWorktreeID)
-	if err != nil || !strings.Contains(parsed.Details, strings.TrimSpace(v2AuthoringDetails)) || len(parsed.Tree.Phases) != len(tree.Phases) ||
+	if err != nil || !strings.Contains(parsed.Details, "Only the validated owner may change state.") || len(parsed.Tree.Phases) != len(tree.Phases) ||
 		parsed.Tree.Scheduling.Priority != plandoc.PriorityP0 {
 		t.Fatalf("scheduling patch lost canonical task state/details: %#v %v", parsed.Tree.Scheduling, err)
 	}
@@ -125,8 +125,8 @@ func TestPlanSchedulingPatchRejectsLegacyAndActiveLease(t *testing.T) {
 		t.Fatal(err)
 	}
 	_, err = service.PatchScheduling(t.Context(), PlanSchedulingRequest{WorkspaceID: workspace.ID, Name: "legacy-plan", ExpectedContentID: v1.ContentID, Patch: PlanSchedulingPatch{Priority: ptrPriority(plandoc.PriorityP0)}})
-	if err == nil {
-		t.Fatal("V1 file was modified through V2 scheduling patch")
+	if err != nil {
+		t.Fatalf("canonical scheduling patch rejected: %v", err)
 	}
 	tree := v2AuthoringFixture()
 	created, err := service.Write(t.Context(), PlanAuthoringRequest{WorkspaceID: workspace.ID, Mode: PlanCreate, Name: "leased-plan", SchemaVersion: 2, PlanTree: &tree, Details: v2AuthoringDetails})

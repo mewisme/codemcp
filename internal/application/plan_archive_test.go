@@ -45,7 +45,7 @@ func TestPlanArchiveMovesWithoutCompleting(t *testing.T) {
 	if string(before) != string(after) {
 		t.Fatal("archival changed plan content")
 	}
-	parsed, err := plandoc.Parse(after)
+	parsed, err := plandoc.ParseVersioned(after)
 	if err != nil || parsed.Status() != plandoc.StatusPending {
 		t.Fatalf("archived status=%q err=%v", parsed.Status(), err)
 	}

@@ -112,10 +112,10 @@ func TestSelectedV2PlanShowsCompactOverviewOrderedTaskTreeAndExplicitDetails(t *
 	}
 	task := selected.Summary.Plans.RequestedTask
 	if task == nil || task.Task.ID != opts.PlanTaskID ||
-		task.Task.ContentRef != "transport-recovery" || task.ContentID != plans.Selected.ContentID ||
+		task.ContentID != plans.Selected.ContentID ||
 		!task.Available || !task.Truncated || task.OriginalBytes <= MaxSelectedPlanDetailBytes ||
 		len(task.Content) > MaxSelectedPlanDetailBytes || !utf8.ValidString(task.Content) ||
-		task.Heading != "Transport recovery" {
+		task.Heading != "Task 1A.120: Validate transport operation 120" {
 		t.Fatalf("requested task detail = %#v", task)
 	}
 	if strings.Contains(task.Content, secret) {

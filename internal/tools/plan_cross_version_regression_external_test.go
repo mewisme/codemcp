@@ -12,62 +12,57 @@ import (
 	"go.mewis.me/codemcp/internal/tools"
 )
 
-func TestMixedVersionQueuePreviewAndMigrationRemainReadOnly(t *testing.T) {
+func TestCanonicalQueuePreviewAndSingleSchemaToolContract(t *testing.T) {
 	runtime, workspaceID, _ := newPlanAuthoringRuntime(t)
-	body, order := agentPlanFixture(false)
-	legacy, err := runtime.Call(context.Background(), tools.CreatePlanToolName, map[string]any{
-		"workspace_id": workspaceID, "mode": "create", "name": "legacy-compatible",
-		"plan_content": body, "implementation_order": order,
-	})
-	if err != nil || legacy.IsError {
-		t.Fatalf("legacy create: %v %#v", err, legacy)
+	if _, registered := runtime.Registry.Schema("migrate_plan"); registered {
+		t.Fatal("manual conversion tool is still exposed")
 	}
-	legacyArtifact := legacy.StructuredContent.(application.PlanAuthoringResult)
 	tree := v2ToolTree()
+	first, err := runtime.Call(context.Background(), tools.CreatePlanToolName,
+		v2ToolArgs(t, workspaceID, "create", "lower-priority", "", tree))
+	if err != nil || first.IsError {
+		t.Fatalf("default canonical create: %v %#v", err, first)
+	}
+	firstArtifact := first.StructuredContent.(application.PlanAuthoringResult)
 	tree.Scheduling.Priority = plandoc.PriorityP1
-	modern, err := runtime.Call(context.Background(), tools.CreatePlanToolName, v2ToolArgs(t, workspaceID, "create", "modern-compatible", "", tree))
-	if err != nil || modern.IsError {
-		t.Fatalf("modern create: %v %#v", err, modern)
+	second, err := runtime.Call(context.Background(), tools.CreatePlanToolName,
+		v2ToolArgs(t, workspaceID, "create", "higher-priority", "", tree))
+	if err != nil || second.IsError {
+		t.Fatalf("priority canonical create: %v %#v", err, second)
 	}
-	modernArtifact := modern.StructuredContent.(application.PlanAuthoringResult)
-	beforeLegacy, err := os.ReadFile(legacyArtifact.Path)
-	if err != nil {
-		t.Fatal(err)
-	}
-	beforeModern, err := os.ReadFile(modernArtifact.Path)
-	if err != nil {
-		t.Fatal(err)
+	secondArtifact := second.StructuredContent.(application.PlanAuthoringResult)
+	original := make(map[string][]byte)
+	for _, path := range []string{firstArtifact.Path, secondArtifact.Path} {
+		original[path], err = os.ReadFile(path)
+		if err != nil {
+			t.Fatal(err)
+		}
 	}
 	for i := 0; i < 2; i++ {
-		queue, err := runtime.Call(context.Background(), tools.PreviewPlanQueueToolName, map[string]any{"workspace_id": workspaceID})
+		queue, err := runtime.Call(context.Background(), tools.PreviewPlanQueueToolName,
+			map[string]any{"workspace_id": workspaceID})
 		if err != nil || queue.IsError {
-			t.Fatalf("mixed queue preview: %v %#v", err, queue)
+			t.Fatalf("read-only queue: %v %#v", err, queue)
 		}
 		result := queue.StructuredContent.(projectcontext.PlanQueuePreview)
-		if !result.ScanComplete || !result.AdmissionAllowed || result.Recommended != "modern-compatible" || len(result.Candidates) != 2 {
-			t.Fatalf("mixed queue inferred wrong priority: %#v", result)
-		}
-		migration, err := runtime.Call(context.Background(), tools.MigratePlanToolName, map[string]any{
-			"workspace_id": workspaceID, "name": "legacy-compatible", "expected_content_id": legacyArtifact.ContentID, "dry_run": true,
-		})
-		if err != nil || migration.IsError {
-			t.Fatalf("legacy dry-run: %v %#v", err, migration)
-		}
-		preview := migration.StructuredContent.(application.PlanMigrationResult)
-		if !preview.Ready || !preview.DryRun || preview.ContentID == legacyArtifact.ContentID {
-			t.Fatalf("migration preview failed parity: %#v", preview)
+		if !result.ScanComplete || !result.AdmissionAllowed ||
+			result.Recommended != "higher-priority" || len(result.Candidates) != 2 {
+			t.Fatalf("unexpected canonical priority: %#v", result)
 		}
 	}
-	for path, before := range map[string][]byte{legacyArtifact.Path: beforeLegacy, modernArtifact.Path: beforeModern} {
+	for path, before := range original {
 		after, err := os.ReadFile(path)
 		if err != nil || !bytes.Equal(before, after) {
-			t.Fatalf("preview modified canonical source %q: %v", path, err)
+			t.Fatalf("read-only queue changed %s: %v", path, err)
 		}
 	}
-	wrongSchema := v2ToolArgs(t, workspaceID, "update", "legacy-compatible", legacyArtifact.ContentID, tree)
-	denied, err := runtime.Call(context.Background(), tools.CreatePlanToolName, wrongSchema)
-	assertToolErrorContains(t, denied, err, "schema")
-	stale := v2ToolArgs(t, workspaceID, "update", "modern-compatible", legacyArtifact.ContentID, tree)
+	oldVersion := v2ToolArgs(t, workspaceID, "update", "lower-priority", firstArtifact.ContentID, tree)
+	oldVersion["schema_version"] = float64(1)
+	denied, err := runtime.Call(context.Background(), tools.CreatePlanToolName, oldVersion)
+	if err == nil && !denied.IsError {
+		t.Fatal("noncanonical schema version was accepted")
+	}
+	stale := v2ToolArgs(t, workspaceID, "update", "higher-priority", firstArtifact.ContentID, tree)
 	denied, err = runtime.Call(context.Background(), tools.CreatePlanToolName, stale)
 	assertToolErrorContains(t, denied, err, "stale")
 }

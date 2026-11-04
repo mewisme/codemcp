@@ -21,11 +21,8 @@ func NewV2CanonicalDocument(tree PlanTree, details string) (V2CanonicalDocument,
 	if err != nil {
 		return V2CanonicalDocument{}, err
 	}
-	if _, err := ParseV2MarkdownDetails(tree, normalized); err != nil {
-		return V2CanonicalDocument{}, err
-	}
 	var errContent error
-	tree, normalized, errContent = v2PrepareContentTree(tree, normalized)
+	tree, normalized, _, errContent = prepareCanonicalPlan(tree, normalized)
 	if errContent != nil {
 		return V2CanonicalDocument{}, errContent
 	}
@@ -34,11 +31,9 @@ func NewV2CanonicalDocument(tree PlanTree, details string) (V2CanonicalDocument,
 	header := v2Header{
 		SchemaVersion: V2SchemaVersion,
 		Name:          tree.Name,
-		ContentRef:    tree.ContentRef,
+		Title:         tree.Title,
 		Worktree:      tree.Worktree,
 		Execution:     ExecutionPolicy{Mode: tree.Execution.EffectiveMode()},
-		Status:        status,
-		Progress:      &progress,
 		Phases:        make([]v2PhaseHeader, 0, len(tree.Phases)),
 		Acceptance:    make([]TreeAcceptance, 0, len(tree.Acceptance)),
 	}
@@ -49,25 +44,21 @@ func NewV2CanonicalDocument(tree PlanTree, details string) (V2CanonicalDocument,
 	for _, phase := range tree.Phases {
 		tasks := make([]TreeTask, len(phase.Tasks))
 		for index, task := range phase.Tasks {
-			task.Title = ""
 			task.DetailsRef = ""
 			tasks[index] = task
 		}
 		acceptance := make([]TreeAcceptance, len(phase.Acceptance))
 		for index, gate := range phase.Acceptance {
-			gate.Title = ""
 			acceptance[index] = gate
 		}
 		header.Phases = append(header.Phases, v2PhaseHeader{
 			ID:         phase.ID,
-			ContentRef: phase.ContentRef,
-			Status:     phase.DerivedV2Status(),
+			Title:      phase.Title,
 			Tasks:      tasks,
 			Acceptance: acceptance,
 		})
 	}
 	for _, gate := range tree.Acceptance {
-		gate.Title = ""
 		header.Acceptance = append(header.Acceptance, gate)
 	}
 	encoded, err := yaml.Marshal(header)

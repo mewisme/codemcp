@@ -12,7 +12,7 @@ import (
 	plan "go.mewis.me/codemcp/internal/plan"
 )
 
-func TestV2AuthoringRejectsNestedDescriptionInjectedIntoCanonicalDocument(t *testing.T) {
+func TestCanonicalAuthoringRejectsDuplicatePhaseTitleInjectedIntoYAML(t *testing.T) {
 	service, _, workspace := newPlanAuthoringHarness(t)
 	tree := v2AuthoringFixture()
 	req := PlanAuthoringRequest{
@@ -38,7 +38,7 @@ func TestV2AuthoringRejectsNestedDescriptionInjectedIntoCanonicalDocument(t *tes
 	}
 	start := strings.LastIndex(content[:position], "\n") + 1
 	indent := strings.Repeat(" ", position-start)
-	patched := bytes.Replace(original, []byte(marker), []byte(marker+"\n"+indent+"overview: Cannot live inside phase schema"), 1)
+	patched := bytes.Replace(original, []byte(marker), []byte(marker+"\n"+indent+"title: Spoofed phase title"), 1)
 	if err := os.WriteFile(created.Path, patched, 0o600); err != nil {
 		t.Fatal(err)
 	}

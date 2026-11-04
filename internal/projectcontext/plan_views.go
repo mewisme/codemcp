@@ -22,16 +22,13 @@ const (
 type PlanTreeTaskSummary struct {
 	ID            string            `json:"id"`
 	Title         string            `json:"title"`
-	ContentRef    string            `json:"content_ref,omitempty"`
 	Status        plandoc.TaskState `json:"status"`
 	BlockedReason string            `json:"blocked_reason,omitempty"`
-	DetailsRef    string            `json:"details_ref,omitempty"`
 }
 
 type PlanTreeAcceptanceSummary struct {
 	ID            string            `json:"id"`
 	Title         string            `json:"title"`
-	ContentRef    string            `json:"content_ref,omitempty"`
 	Status        plandoc.TaskState `json:"status"`
 	BlockedReason string            `json:"blocked_reason,omitempty"`
 }
@@ -39,7 +36,6 @@ type PlanTreeAcceptanceSummary struct {
 type PlanTreePhaseSummary struct {
 	ID         string                      `json:"id"`
 	Title      string                      `json:"title"`
-	ContentRef string                      `json:"content_ref,omitempty"`
 	Status     plandoc.V2PhaseStatus       `json:"status"`
 	TaskCount  int                         `json:"task_count"`
 	Tasks      []PlanTreeTaskSummary       `json:"tasks"`
@@ -48,7 +44,6 @@ type PlanTreePhaseSummary struct {
 
 type PlanTreeProjection struct {
 	ContentID       string                      `json:"content_id"`
-	ContentRef      string                      `json:"content_ref,omitempty"`
 	Phases          []PlanTreePhaseSummary      `json:"phases"`
 	Acceptance      []PlanTreeAcceptanceSummary `json:"acceptance"`
 	TotalPhases     int                         `json:"total_phases"`
@@ -112,21 +107,21 @@ func boundedUTF8(value string, limit int) (string, bool) {
 
 func projectTask(task plandoc.TreeTask) PlanTreeTaskSummary {
 	return PlanTreeTaskSummary{
-		ID: task.ID, Title: task.Title, ContentRef: task.ContentRef, Status: task.Status,
-		BlockedReason: task.BlockedReason, DetailsRef: task.DetailsRef,
+		ID: task.ID, Title: task.Title, Status: task.Status,
+		BlockedReason: task.BlockedReason,
 	}
 }
 
 func projectAcceptance(gate plandoc.TreeAcceptance) PlanTreeAcceptanceSummary {
 	return PlanTreeAcceptanceSummary{
-		ID: gate.ID, Title: gate.Title, ContentRef: gate.ContentRef, Status: gate.Status, BlockedReason: gate.BlockedReason,
+		ID: gate.ID, Title: gate.Title, Status: gate.Status, BlockedReason: gate.BlockedReason,
 	}
 }
 
 func projectSelectedTree(data plandoc.V2PlanData, contentID string) *PlanTreeProjection {
 	tree := data.Tree
 	projection := &PlanTreeProjection{
-		ContentID: contentID, ContentRef: tree.ContentRef, Phases: []PlanTreePhaseSummary{},
+		ContentID: contentID, Phases: []PlanTreePhaseSummary{},
 		Acceptance: []PlanTreeAcceptanceSummary{}, TotalPhases: len(tree.Phases),
 		TotalTasks: data.Progress.TotalTasks,
 	}
@@ -144,7 +139,7 @@ func projectSelectedTree(data plandoc.V2PlanData, contentID string) *PlanTreePro
 			break
 		}
 		node := PlanTreePhaseSummary{
-			ID: phase.ID, Title: phase.Title, ContentRef: phase.ContentRef, Status: phase.DerivedV2Status(),
+			ID: phase.ID, Title: phase.Title, Status: phase.DerivedV2Status(),
 			TaskCount: len(phase.Tasks), Tasks: []PlanTreeTaskSummary{},
 			Acceptance: []PlanTreeAcceptanceSummary{},
 		}
@@ -215,13 +210,7 @@ func projectSelectedTask(data plandoc.V2PlanData, contentID, taskID string) (*Pl
 				continue
 			}
 			result := &PlanTaskDetail{Task: projectTask(task), PhaseID: phase.ID, ContentID: contentID}
-			contentRef := task.ContentRef
-			if contentRef == "" {
-				contentRef = task.DetailsRef
-			}
-			if contentRef == "" {
-				return result, nil
-			}
+			contentRef := plandoc.TaskDetailKey(task.ID)
 			for _, section := range data.DetailSections {
 				if section.Ref != contentRef {
 					continue
@@ -231,6 +220,19 @@ func projectSelectedTask(data plandoc.V2PlanData, contentID, taskID string) (*Pl
 				result.Content, result.Truncated = boundedUTF8(section.Content, MaxSelectedPlanDetailBytes)
 				result.Available = true
 				return result, nil
+			}
+			// Import-only compatibility for historical documents not yet
+			// rewritten because an execution lease still holds the plan.
+			for _, legacyRef := range []string{task.ContentRef, task.DetailsRef} {
+				for _, section := range data.DetailSections {
+					if legacyRef != "" && section.Ref == legacyRef {
+						result.Heading = section.Heading
+						result.OriginalBytes = len(section.Content)
+						result.Content, result.Truncated = boundedUTF8(section.Content, MaxSelectedPlanDetailBytes)
+						result.Available = true
+						return result, nil
+					}
+				}
 			}
 			return nil, fmt.Errorf("semantic details for task %q could not be resolved", taskID)
 		}

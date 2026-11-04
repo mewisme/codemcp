@@ -77,6 +77,20 @@ func (s *PlanAuthoringService) verifyBoundPhase(ctx context.Context, binding pla
 	if err != nil {
 		return err
 	}
+	if binding.TerminalAcceptance {
+		if binding.Phase.ID != plandoc.TerminalAcceptanceBindingID ||
+			binding.CompletedPhases != len(parsed.Tree.Phases) ||
+			parsed.Tree.DerivedV2Status() != plandoc.StatusCompleted ||
+			len(parsed.Tree.Acceptance) == 0 {
+			return fmt.Errorf("%w: final acceptance has not been durably completed", ErrPlanConflict)
+		}
+		for _, gate := range parsed.Tree.Acceptance {
+			if gate.Status != plandoc.TaskCompleted {
+				return fmt.Errorf("%w: pending final acceptance gate %s", ErrPlanConflict, gate.ID)
+			}
+		}
+		return nil
+	}
 	index := binding.CompletedPhases - 1
 	if index >= len(parsed.Tree.Phases) {
 		return fmt.Errorf("%w: closed phase missing from canonical tree", ErrPlanStale)

@@ -48,8 +48,8 @@ func RegisterPlanTaskCheckpointTool(registry *Registry, runtime *Runtime) {
 			return boundedPlanAuthoringError(err), nil
 		}
 		binding, ok := runtime.PlanExecutions.LookupWorktree(sessionKey, workspaceID, worktreeID)
-		if !ok || binding.Closed {
-			return boundedPlanAuthoringError(errors.New("an active trusted plan phase binding is required")), nil
+		if !ok || binding.Closed || binding.TerminalAcceptance {
+			return boundedPlanAuthoringError(errors.New("an active trusted task-phase binding is required; final acceptance is updated through create_plan")), nil
 		}
 		if binding.PlanName != stringArgument(args, "name") || binding.Phase.ID != stringArgument(args, "phase_id") {
 			return boundedPlanAuthoringError(errors.New("checkpoint must target the bound plan and phase")), nil

@@ -26,8 +26,8 @@ func TestRootOverviewIsOnlyAuthoredPhaseFreeOverview(t *testing.T) {
 	if got := strings.Count(string(payload), "\noverview:"); got != 0 {
 		t.Fatalf("new canonical schema must not embed overview in YAML: %d", got)
 	}
-	if !strings.Contains(string(payload), tree.Overview) || !strings.Contains(string(payload), "content_ref: plan-overview") {
-		t.Fatal("root Markdown overview or content reference missing")
+	if !strings.Contains(string(payload), tree.Overview) || !strings.Contains(string(payload), "## Phase 1A: Authorization contract") {
+		t.Fatal("root Markdown overview or phase ID heading missing")
 	}
 	parsed, err := ParseV2Frontmatter(payload, tree.Name, tree.Worktree)
 	if err != nil {
@@ -100,14 +100,11 @@ func TestVersionedUpdateRejectsDroppingLegacyPhaseContext(t *testing.T) {
 	if err := ValidateVersionedUpdate(previous, next); err == nil {
 		t.Fatal("lost legacy context was accepted")
 	}
-	preserved, err := PreserveLegacyPhaseContext(previous, next)
+	preserved, _, err := UpgradeToCanonical([]byte(original), "transport-integrity", MainWorktreeID)
 	if err != nil {
 		t.Fatal(err)
 	}
-	if err := ValidateVersionedUpdate(previous, preserved); err != nil {
-		t.Fatalf("preserved semantics rejected: %v", err)
-	}
 	if !bytes.Contains(preserved.Render(), []byte("Keep legacy recovery requirements.")) {
-		t.Fatal("canonical update discarded legacy phase context")
+		t.Fatal("automatic conversion discarded historical phase context")
 	}
 }

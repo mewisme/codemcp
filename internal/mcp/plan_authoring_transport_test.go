@@ -14,12 +14,11 @@ import (
 	"go.mewis.me/codemcp/internal/tools"
 )
 
-func TestCanonicalPlanToolSchemasPreserveVersionedAuthoringAndMigrationGates(t *testing.T) {
+func TestCanonicalPlanToolSchemasPreserveSingleAuthoringAndExecutionGates(t *testing.T) {
 	t.Setenv("CM_CONFIG_DIR", t.TempDir())
 	runtime := tools.NewRuntime()
 	checks := map[string][]string{
-		tools.CreatePlanToolName:        {"schema_version", "plan_tree", "details", "plan_content", "implementation_order", "expected_content_id"},
-		tools.MigratePlanToolName:       {"expected_content_id", "preview_content_id", "acknowledge_migration", "dry_run"},
+		tools.CreatePlanToolName:        {"schema_version", "plan_tree", "details", "expected_content_id"},
 		tools.UpdatePlanTasksToolName:   {"phase_id", "expected_content_id", "tasks"},
 		tools.SetPlanSchedulingToolName: {"expected_content_id", "patch"},
 		tools.SetPlanExecutionToolName:  {"expected_content_id", "mode"},
@@ -168,7 +167,6 @@ func TestPlanAuthoringAndMigrationContractsEquivalentAcrossHTTPAndStdio(t *testi
 
 	for _, name := range []string{
 		tools.CreatePlanToolName,
-		tools.MigratePlanToolName,
 		tools.UpdatePlanTasksToolName,
 		tools.SetPlanSchedulingToolName,
 		tools.SetPlanExecutionToolName,

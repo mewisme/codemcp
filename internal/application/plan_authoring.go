@@ -200,7 +200,11 @@ func (s *PlanAuthoringService) writeLocked(ctx context.Context, request PlanAuth
 		return PlanAuthoringResult{}, fmt.Errorf("%w: expected content %q, found %q", ErrPlanStale, strings.TrimSpace(request.ExpectedContentID), currentID)
 	}
 	if request.Mode == PlanUpdate && currentValid && currentDocument.SchemaVersion() != document.SchemaVersion() {
-		return PlanAuthoringResult{}, fmt.Errorf("%w: plan schema version cannot change during update", ErrPlanConflict)
+		converted, _, err := plandoc.UpgradeToCanonical(currentDocument.Render(), request.Name, worktreeID)
+		if err != nil {
+			return PlanAuthoringResult{}, fmt.Errorf("%w: historical plan cannot be converted safely: %v", ErrPlanConflict, err)
+		}
+		currentDocument = converted
 	}
 	if request.Mode == PlanUpdate && currentValid {
 		document, err = plandoc.PreserveLegacyPhaseContext(currentDocument, document)
@@ -288,20 +292,7 @@ func (s *PlanAuthoringService) writeLocked(ctx context.Context, request PlanAuth
 
 func buildPlanAuthoringDocument(request PlanAuthoringRequest, worktreeID string) (plandoc.VersionedDocument, error) {
 	switch request.SchemaVersion {
-	case 0, 1:
-		if request.PlanTree != nil || request.Details != "" {
-			return plandoc.VersionedDocument{}, errors.New("V1 request cannot include V2 plan_tree or details")
-		}
-		legacy, err := plandoc.ParseParts(request.PlanContent, request.ImplementationOrder)
-		if err != nil {
-			return plandoc.VersionedDocument{}, err
-		}
-		legacy, err = legacy.WithArtifactMetadata(request.Name, worktreeID)
-		if err != nil {
-			return plandoc.VersionedDocument{}, err
-		}
-		return plandoc.ParseVersioned(legacy.Render())
-	case plandoc.V2SchemaVersion:
+	case 0, plandoc.V2SchemaVersion:
 		if request.PlanTree == nil || request.PlanContent != "" || request.ImplementationOrder != "" {
 			return plandoc.VersionedDocument{}, errors.New("V2 requires plan_tree and details without legacy plan_content or implementation_order")
 		}

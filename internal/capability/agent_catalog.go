@@ -62,7 +62,6 @@ const (
 	InstructionRuleCreate           ID = "instruction.rule.create"
 	InstructionSkillCreate          ID = "instruction.skill.create"
 	PlanCreate                      ID = "plan.create"
-	PlanMigrate                     ID = "plan.migrate"
 	PlanTaskCheckpoint              ID = "plan.task.checkpoint"
 	PlanQueuePreview                ID = "plan.queue.preview"
 	PlanSchedulingSet               ID = "plan.scheduling.set"
@@ -175,7 +174,6 @@ var mcpToolBindings = map[ID][]string{
 	InstructionRuleCreate:           {"create_rule"},
 	InstructionSkillCreate:          {"create_skill"},
 	PlanCreate:                      {"create_plan"},
-	PlanMigrate:                     {"migrate_plan"},
 	PlanTaskCheckpoint:              {"update_plan_tasks"},
 	PlanQueuePreview:                {"preview_plan_queue"},
 	PlanSchedulingSet:               {"set_plan_scheduling"},
@@ -282,7 +280,6 @@ func agentOnlySpecs() []Spec {
 		agentMutationSpec(InstructionRuleCreate, RiskState, false),
 		agentMutationSpec(InstructionSkillCreate, RiskState, false),
 		agentMutationSpec(PlanCreate, RiskState, false),
-		agentMutationSpec(PlanMigrate, RiskState, false),
 		agentMutationSpec(PlanTaskCheckpoint, RiskState, false),
 		agentQuerySpec(PlanQueuePreview, false),
 		agentMutationSpec(PlanSchedulingSet, RiskState, false),

@@ -149,17 +149,33 @@ through `create_plan`. Do not edit implementation files or start execution in
 the same request, even when the prompt also asks to implement. The host agent
 interprets slash tokens; an MCP tool call alone cannot inspect the raw prompt.
 
+Plan authoring and execution use a single canonical format: `schema_version: 2`
+is inserted by the server when omitted in tool input. Each phase, task and
+acceptance gate has an immutable ID and an explicit YAML `title`. Markdown
+details are resolved by headings such as `## Phase 1: Audit`,
+`### Task 1.1: Inspect source`, and `### Acceptance A1: Confirm readiness`
+under the owning phase or `## Final Acceptance`. IDs and titles must agree
+between YAML and Markdown; no authored `content_ref`, external implementation
+order or duplicated checkbox progress is needed. Old persisted plans are
+converted automatically when their state can be preserved and no execution
+lease owns the file. Immutable historical records preserve the verbatim source
+when individual task checkpoint mapping is ambiguous.
+
 Implementation is a separate workflow. Select the exact `plan_name` and resolve
 its worktree with `project_context(plan_execution=true)`. Only the bound phase
-can be implemented. V1 preserves its ordered checklist; V2 uses `plan_tree` for
-progress and Markdown for details. Record V2 checkpoints with
-`update_plan_tasks` and close canonical phases through `create_plan` using the
-current `expected_content_id`. The default `phase_by_phase` mode stops at one
-phase. Explicit V2 `until_timeout` can continue only after verified acceptance,
-tests, persisted closure, a commit when tracked implementation files changed,
-an authenticated closure receipt, and fresh
-`project_context(plan_execution=true, continue_next_phase=true)` scheduler
-readmission. Never edit plan progress with generic filesystem tools.
+can be implemented. Record checkpoints with `update_plan_tasks` and close
+canonical phases through `create_plan` using the current `expected_content_id`.
+The default `phase_by_phase` mode stops at one phase. Explicit `until_timeout`
+can continue only after verified acceptance, tests, persisted closure, a commit
+when tracked implementation files changed, an authenticated closure receipt,
+and fresh `project_context(plan_execution=true, continue_next_phase=true)`
+scheduler readmission. Never edit plan progress with generic filesystem tools.
+Once all phases are complete, pending final acceptance gates remain actionable.
+`project_context(plan_execution=true)` creates a distinct final acceptance
+binding under the same lease/priority rules. Checkpoint its gates with
+`create_plan(mode=update, expected_content_id=...)`; successful completion
+archives the plan and permits `agent_complete(status=completed)`.
+`update_plan_tasks` cannot update final acceptance gates.
 
 On `plan_execution_conflict` or `plan_execution_recovery_required`, inspect
 `project_context(plan_execution=false)` and `preview_plan_queue`. Never take a

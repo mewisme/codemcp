@@ -13,7 +13,7 @@ import (
 	workspacestate "go.mewis.me/codemcp/internal/workspace/state"
 )
 
-func TestVersionedPlanAuthoringPreservesLegacyUpdatesAndRefusesV2Downgrades(t *testing.T) {
+func TestCanonicalPlanAuthoringRejectsObsoleteInputsAndPreservesSiblingIsolation(t *testing.T) {
 	service, _, item := newPlanAuthoringHarness(t)
 	root := workspacestate.New(item.Path).PlansRoot()
 	if err := os.MkdirAll(root, 0o700); err != nil {
@@ -40,12 +40,12 @@ func TestVersionedPlanAuthoringPreservesLegacyUpdatesAndRefusesV2Downgrades(t *t
 	}
 	body, order := planAuthoringFixture(false)
 	for _, dry := range []bool{true, false} {
-		_, err = service.Write(t.Context(), PlanAuthoringRequest{
+		_, err = service.PlanAuthoringService.Write(t.Context(), PlanAuthoringRequest{
 			WorkspaceID: item.ID, Mode: PlanUpdate, Name: "tree-managed",
 			PlanContent: body, ImplementationOrder: order, ExpectedContentID: treeDoc.ContentID(), DryRun: dry,
 		})
-		if !errors.Is(err, ErrPlanConflict) {
-			t.Fatalf("V1 request downgraded V2 document (dry=%t): %v", dry, err)
+		if !errors.Is(err, ErrPlanInvalid) {
+			t.Fatalf("obsolete authoring input was accepted (dry=%t): %v", dry, err)
 		}
 	}
 	after, err := os.ReadFile(treePath)
@@ -63,7 +63,7 @@ func TestVersionedPlanAuthoringPreservesLegacyUpdatesAndRefusesV2Downgrades(t *t
 	if err != nil {
 		t.Fatal(err)
 	}
-	legacyDoc, err := plandoc.Parse(legacyData)
+	legacyDoc, err := plandoc.ParseVersioned(legacyData)
 	if err != nil {
 		t.Fatal(err)
 	}

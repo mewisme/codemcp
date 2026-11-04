@@ -401,7 +401,12 @@ func registerContextTools(registry *Registry, workspaces *workspace.Manager, che
 				PlanName: target.Name, BaselineContentID: target.ContentID,
 				SchemaVersion:   target.SchemaVersion,
 				CompletedPhases: target.CompletedPhaseCount,
-				Phase:           plandoc.Phase{ID: target.NextPhase.ID, Title: target.NextPhase.Title},
+			}
+			if target.NextPhase != nil {
+				requested.Phase = plandoc.Phase{ID: target.NextPhase.ID, Title: target.NextPhase.Title}
+			} else {
+				requested.TerminalAcceptance = true
+				requested.Phase = plandoc.Phase{ID: plandoc.TerminalAcceptanceBindingID, Title: plandoc.TerminalAcceptanceBindingTitle}
 			}
 			if target.SchemaVersion == plandoc.V2SchemaVersion {
 				requested.SchedulingFingerprint = target.Scheduling.Fingerprint()
@@ -830,8 +835,13 @@ func planExecutionTarget(plans projectcontext.PlanContext) (projectcontext.PlanS
 			return projectcontext.PlanSummary{}, errors.New("plan execution requires a non-completed plan")
 		}
 	}
-	if target.Status == plandoc.StatusCompleted || target.NextPhase == nil {
-		return projectcontext.PlanSummary{}, fmt.Errorf("plan %q has no incomplete phase to execute", target.Name)
+	if target.Status == plandoc.StatusCompleted {
+		return projectcontext.PlanSummary{}, fmt.Errorf("plan %q has already completed final acceptance", target.Name)
+	}
+	if target.NextPhase == nil && (target.SchemaVersion != plandoc.V2SchemaVersion ||
+		target.NextAction == nil || target.NextAction.Kind != plandoc.V2ActionTerminalAcceptance ||
+		target.CompletedPhaseCount != target.PhaseCount) {
+		return projectcontext.PlanSummary{}, fmt.Errorf("plan %q has no pending phase or final acceptance to execute", target.Name)
 	}
 	return *target, nil
 }

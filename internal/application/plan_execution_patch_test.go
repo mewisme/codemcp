@@ -93,8 +93,8 @@ func TestPlanExecutionModeUpdateRejectsInvalidAndActiveLease(t *testing.T) {
 		WorkspaceID: workspace.ID, Name: "legacy-mode", ExpectedContentID: v1.ContentID,
 		Mode: plandoc.ExecutionUntilTimeout,
 	})
-	if !errors.Is(err, ErrPlanInvalid) {
-		t.Fatalf("V1 mode update accepted: %v", err)
+	if err != nil {
+		t.Fatalf("canonical mode update rejected: %v", err)
 	}
 	tree := v2AuthoringFixture()
 	created, err := service.Write(t.Context(), PlanAuthoringRequest{

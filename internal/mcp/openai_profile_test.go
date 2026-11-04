@@ -67,7 +67,7 @@ func TestOpenAIProfilePrioritizesCanonicalWorkflowGuidance(t *testing.T) {
 	if !strings.HasPrefix(openai, openAIInstructionHeading+" ") || strings.TrimPrefix(openai, openAIInstructionHeading+" ") != base {
 		t.Fatalf("OpenAI instructions changed canonical semantics: %q", openai)
 	}
-	for _, expected := range []string{"/plan", "/create-plan", "/skill", "/create-skill", "/rule", "/create-rule", "/<skill-name>", "skills/list", "skills/get", "list_skills/load_skill", "create_plan", "stop before implementation", "raw-prompt interpretation belongs to the host agent", "No /<rule-name>", "exact plan_name wins", "plan_execution=true", "Implement only bound phase", "latest expected_content_id", "completed_phase_count", "incomplete phases reject status=completed"} {
+	for _, expected := range []string{"/plan", "/create-plan", "/skill", "/create-skill", "/rule", "/create-rule", "/<skill-name>", "skills/list", "skills/get", "list_skills/load_skill", "create_plan", "stop before implementation", "raw-prompt interpretation belongs to the host agent", "No /<rule-name>", "plan_execution=true", "schema_version=2", "stable IDs", "title", "expected_content_id", "completed_phase_count", "Terminal acceptance"} {
 		if !strings.Contains(base, expected) || !strings.Contains(openai, expected) {
 			t.Fatalf("profile instructions missing Plan Mode semantics %q: base=%q openai=%q", expected, base, openai)
 		}

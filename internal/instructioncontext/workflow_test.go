@@ -450,27 +450,21 @@ func TestPlanModeGuidanceIsCanonicalAndStopsBeforeImplementation(t *testing.T) {
 func TestPlanContinuationGuidanceUsesDeterministicSelectionAndCanonicalProgressUpdates(t *testing.T) {
 	server := StaticServerInstructions()
 	for _, expected := range []string{
-		"exact plan_name wins",
-		"project_context defaults active",
-		"infers only one active plan",
-		"plan_view=done for completed; plan_view=archive read-only",
+		"project_context(plan_name=...)",
 		"plan_view=archive",
 		"plan_view=done",
 		"plan_execution=true",
-		"session/workspace/worktree",
-		"embedded Implementation order",
-		"V2 has no embedded Implementation order",
-		"name scopes worktree",
-		"content_id tracks revision",
-		"Implement only bound phase",
-		"synced Ordered phases",
-		"create_plan update",
-		"latest expected_content_id",
+		"schema_version=2",
+		"YAML plan_tree",
+		"stable IDs",
+		"Markdown details",
+		"without content_ref",
+		"create_plan mode=update",
+		"expected_content_id",
 		"completed_phase_count",
-		"next_phase",
-		"completed plans archive",
-		"incomplete phases reject status=completed",
-		"Never edit progress or metadata through generic file tools",
+		"next_action",
+		"Terminal acceptance",
+		"Do not bypass CAS",
 	} {
 		if !strings.Contains(server, expected) {
 			t.Fatalf("plan continuation guidance missing %q: %s", expected, server)
@@ -494,42 +488,34 @@ func TestPlanContinuationGuidanceUsesDeterministicSelectionAndCanonicalProgressU
 	}
 }
 
-func TestPlanInstructionsSeparateV2YAMLTreeFromLegacyChecklistAndRequireReadmission(t *testing.T) {
+func TestPlanInstructionsRequireSingleCanonicalIDTreeAndReadmission(t *testing.T) {
 	workflow := AgentWorkflow()
 	server := StaticServerInstructions()
 	if !strings.Contains(workflow, "/plan|/create-plan=Plan Mode") || !strings.Contains(workflow, "plan_execution=true") {
-		t.Fatal("project workflow no longer directs agents to canonical Plan Mode and execution binding")
+		t.Fatal("project workflow no longer directs agents to Plan Mode and execution binding")
 	}
-	for _, expected := range []string{
+	for _, required := range []string{
 		"schema_version=2",
+		"server default",
 		"plan_tree",
-		"Implementation order",
-		"migrate_plan",
+		"stable IDs",
+		"titles",
+		"without content_ref",
 		"phase_by_phase",
 		"until_timeout",
 		"agent_complete",
 		"readmission",
+		"phase_closure_receipt",
+		"Terminal acceptance",
+		"automatically",
 	} {
-		if !strings.Contains(server, expected) {
-			t.Errorf("server instructions must include %q", expected)
+		if !strings.Contains(server, required) {
+			t.Errorf("server instructions missing canonical plan guidance %q", required)
 		}
 	}
-	for _, expected := range []string{
-		"V2 has no embedded Implementation order",
-		"all canonical tasks and phase acceptance gates",
-		"persisted update_plan_tasks/create_plan",
-		"a commit for changed tracked work",
-		"authenticated phase_closure_receipt",
-		"terminal agent_complete",
-		"project_context(plan_execution=true, continue_next_phase=true) scheduler readmission",
-		"plain project_context(plan_execution=true) preserves the closed binding",
-		"receipt alone insufficient",
-		"terminal acceptance independent",
-		"embedded Implementation order for V1",
-		"migrate_plan requires parity preview and acknowledgement",
-	} {
-		if !strings.Contains(server, expected) {
-			t.Errorf("server instructions missing canonical plan contract %q", expected)
+	for _, forbidden := range []string{"migrate_plan", "preview_content_id", "acknowledge_migration"} {
+		if strings.Contains(server, forbidden) {
+			t.Errorf("server instructions still promote manual conversion: %q", forbidden)
 		}
 	}
 }

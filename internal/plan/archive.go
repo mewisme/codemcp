@@ -8,6 +8,7 @@ import (
 	"path/filepath"
 	"strings"
 
+	"go.mewis.me/codemcp/internal/oslock"
 	statepkg "go.mewis.me/codemcp/internal/state"
 )
 
@@ -16,7 +17,8 @@ func ReconcileWorkspacePlans(plansRoot string) error {
 	if plansRoot == "." || plansRoot == "" {
 		return errors.New("plans root is required")
 	}
-	if err := reconcilePlanScope(plansRoot, MainWorktreeID); err != nil {
+	stateRoot := filepath.Dir(plansRoot)
+	if err := reconcilePlanScope(plansRoot, MainWorktreeID, stateRoot); err != nil {
 		return err
 	}
 	worktreesRoot := filepath.Join(plansRoot, WorktreeNamespace())
@@ -34,7 +36,7 @@ func ReconcileWorkspacePlans(plansRoot string) error {
 		if !entry.IsDir() || entry.Type()&os.ModeSymlink != 0 || ValidateWorktreeID(entry.Name()) != nil || entry.Name() == MainWorktreeID {
 			continue
 		}
-		if err := reconcilePlanScope(filepath.Join(worktreesRoot, entry.Name()), entry.Name()); err != nil {
+		if err := reconcilePlanScope(filepath.Join(worktreesRoot, entry.Name()), entry.Name(), stateRoot); err != nil {
 			return err
 		}
 	}
@@ -45,7 +47,73 @@ func ArchiveCompletedPlans(plansRoot string) error {
 	return ReconcileWorkspacePlans(plansRoot)
 }
 
-func reconcilePlanScope(scopeRoot, worktreeID string) error {
+func reconcilePlanScope(scopeRoot, worktreeID, stateRoot string) error {
+	guard, err := tryCanonicalPlanUpgradeGuard(stateRoot, worktreeID)
+	if err != nil {
+		return err
+	}
+	if guard == nil {
+		return nil
+	}
+	defer guard.Release()
+	return reconcilePlanScopeLocked(scopeRoot, worktreeID)
+}
+
+// Coordinate canonicalization with the same cross-runtime owner lock used by
+// execution binding. Never rewrite a plan while a live or uncertain epoch
+// marker exists; the owner must finish or recover it first.
+func tryCanonicalPlanUpgradeGuard(stateRoot, worktreeID string) (*oslock.Lock, error) {
+	directory := filepath.Join(stateRoot, "plan-execution-leases")
+	if err := os.Mkdir(directory, 0o700); err != nil && !errors.Is(err, os.ErrExist) {
+		return nil, err
+	}
+	info, err := os.Lstat(directory)
+	if err != nil || !info.IsDir() || info.Mode()&os.ModeSymlink != 0 {
+		return nil, fmt.Errorf("unsafe plan execution lease directory: %w", ErrExecutionBindingConflict)
+	}
+	marker := filepath.Join(directory, worktreeID+".lease")
+	if _, err := os.Lstat(marker); err == nil {
+		return nil, nil
+	} else if !errors.Is(err, os.ErrNotExist) {
+		return nil, err
+	}
+	path := filepath.Join(directory, worktreeID+".owner.lock")
+	lockInfo, err := os.Lstat(path)
+	if err != nil && !errors.Is(err, os.ErrNotExist) {
+		return nil, err
+	}
+	if lockInfo != nil && (!lockInfo.Mode().IsRegular() || lockInfo.Mode()&os.ModeSymlink != 0) {
+		return nil, ErrExecutionBindingConflict
+	}
+	var guard *oslock.Lock
+	var acquired bool
+	if lockInfo == nil {
+		guard, acquired, err = oslock.TryAcquire(path, oslock.Exclusive)
+	} else {
+		guard, acquired, err = oslock.TryAcquireExisting(path, oslock.Exclusive)
+	}
+	if err != nil {
+		return nil, err
+	}
+	if !acquired {
+		return nil, nil
+	}
+	same, err := guard.SameFile(path)
+	if err != nil || !same {
+		_ = guard.Release()
+		return nil, ErrExecutionBindingConflict
+	}
+	if _, err := os.Lstat(marker); err == nil {
+		_ = guard.Release()
+		return nil, nil
+	} else if !errors.Is(err, os.ErrNotExist) {
+		_ = guard.Release()
+		return nil, err
+	}
+	return guard, nil
+}
+
+func reconcilePlanScopeLocked(scopeRoot, worktreeID string) error {
 	if _, err := existingRealPlanDirectory(scopeRoot); err != nil {
 		return err
 	}
@@ -70,7 +138,13 @@ func reconcilePlanScope(scopeRoot, worktreeID string) error {
 		if err != nil {
 			return err
 		}
-		document, err := ParseVersioned(data)
+		document, _, err := UpgradeToCanonical(data, planName, worktreeID)
+		if err != nil {
+			original, parseErr := ParseVersioned(data)
+			if parseErr == nil && original.Status() == StatusCompleted {
+				document, _, err = UpgradeHistoricalArchive(data, planName, worktreeID)
+			}
+		}
 		if err != nil {
 			continue
 		}
@@ -81,10 +155,24 @@ func reconcilePlanScope(scopeRoot, worktreeID string) error {
 		canonicalData := canonical.Render()
 		if canonical.Status() != StatusCompleted {
 			if !bytes.Equal(data, canonicalData) {
+				latest, err := os.ReadFile(source)
+				if err != nil {
+					return err
+				}
+				if !bytes.Equal(latest, data) {
+					continue
+				}
 				if err := statepkg.WriteFileAtomic(source, canonicalData, 0o600); err != nil {
 					return err
 				}
 			}
+			continue
+		}
+		latest, err := os.ReadFile(source)
+		if err != nil {
+			return err
+		}
+		if !bytes.Equal(latest, data) {
 			continue
 		}
 
@@ -132,7 +220,10 @@ func reconcilePlanScope(scopeRoot, worktreeID string) error {
 			return err
 		}
 	}
-	return reconcileDoneMetadata(filepath.Join(scopeRoot, DoneNamespace()), worktreeID)
+	if err := reconcileDoneMetadata(filepath.Join(scopeRoot, DoneNamespace()), worktreeID); err != nil {
+		return err
+	}
+	return reconcileAbandonedMetadata(filepath.Join(scopeRoot, ArchiveNamespace()), worktreeID)
 }
 
 func reconcileDoneMetadata(doneRoot, worktreeID string) error {
@@ -159,18 +250,63 @@ func reconcileDoneMetadata(doneRoot, worktreeID string) error {
 		if err != nil {
 			return err
 		}
-		document, err := ParseVersioned(data)
+		document, _, err := UpgradeHistoricalArchive(data, name, worktreeID)
 		if err != nil || document.Status() != StatusCompleted {
 			continue
 		}
-		canonical, err := document.WithArtifactMetadata(name, worktreeID)
-		if err != nil {
-			continue
-		}
-		if !bytes.Equal(data, canonical.Render()) {
-			if err := statepkg.WriteFileAtomic(path, canonical.Render(), 0o600); err != nil {
+		if !bytes.Equal(data, document.Render()) {
+			current, err := os.ReadFile(path)
+			if err != nil {
 				return err
 			}
+			if !bytes.Equal(current, data) {
+				continue
+			}
+			if err := statepkg.WriteFileAtomic(path, document.Render(), 0o600); err != nil {
+				return err
+			}
+		}
+	}
+	return nil
+}
+
+func reconcileAbandonedMetadata(archiveRoot, worktreeID string) error {
+	if _, err := existingRealPlanDirectory(archiveRoot); err != nil {
+		return err
+	}
+	entries, err := os.ReadDir(archiveRoot)
+	if errors.Is(err, os.ErrNotExist) {
+		return nil
+	}
+	if err != nil {
+		return err
+	}
+	for _, entry := range entries {
+		if !entry.Type().IsRegular() || entry.Type()&os.ModeSymlink != 0 || filepath.Ext(entry.Name()) != ".md" {
+			continue
+		}
+		name := strings.TrimSuffix(entry.Name(), ".md")
+		if ValidateName(name) != nil {
+			continue
+		}
+		path := filepath.Join(archiveRoot, entry.Name())
+		source, err := os.ReadFile(path)
+		if err != nil {
+			return err
+		}
+		canonical, changed, err := UpgradeHistoricalArchive(source, name, worktreeID)
+		if err != nil || !changed {
+			continue
+		}
+		current, err := os.ReadFile(path)
+		if err != nil {
+			return err
+		}
+		if !bytes.Equal(current, source) {
+			continue
+		}
+		if err := statepkg.WriteFileAtomic(path, canonical.Render(), 0o600); err != nil {
+			return err
 		}
 	}
 	return nil

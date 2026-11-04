@@ -10,7 +10,7 @@ import (
 	"go.mewis.me/codemcp/internal/tools"
 )
 
-func createCheckpointFixture(t *testing.T, runtime *tools.Runtime, workspaceID, name string) application.PlanAuthoringResult {
+func createCheckpointFixture(t *testing.T, runtime *canonicalToolTestRuntime, workspaceID, name string) application.PlanAuthoringResult {
 	t.Helper()
 	tree := v2ToolTree()
 	tree.Phases[0].Tasks = append(tree.Phases[0].Tasks, plandoc.TreeTask{ID: "1A.2", Title: "Verify owner session", Status: plandoc.TaskPending})
@@ -21,7 +21,7 @@ func createCheckpointFixture(t *testing.T, runtime *tools.Runtime, workspaceID, 
 	return created.StructuredContent.(application.PlanAuthoringResult)
 }
 
-func bindCheckpointSession(t *testing.T, runtime *tools.Runtime, ctx context.Context, workspaceID, name string) {
+func bindCheckpointSession(t *testing.T, runtime *canonicalToolTestRuntime, ctx context.Context, workspaceID, name string) {
 	t.Helper()
 	result, err := runtime.Call(ctx, "project_context", map[string]any{"workspace_id": workspaceID, "plan_name": name, "plan_execution": true, "include_git": false, "include_memory": false, "include_skills": false})
 	if err != nil || result.IsError {
