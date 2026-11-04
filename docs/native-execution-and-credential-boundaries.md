@@ -135,6 +135,13 @@ Development `go run` rebuilds use content-addressed staged executables under
 installed service ID, pinned root, encrypted file SecretStore, SQLite registry
 history and master-key identity. A failed rebuild must leave the previously
 staged executable and all credential files intact.
+Native systemd unit, Windows Task Scheduler launcher and macOS launchd plist
+definitions keep `--config-dir` pinned when replacing only the executable;
+definition reconciliation must detect the prior binary without re-keying the
+service. Their generated commands and arguments must not contain plaintext
+credential values, SecretStore key paths or SQLite internals. Linux and Windows
+have executable regression tests; launchd generation has compile-time coverage
+and requires a macOS host for final native-runtime certification.
 
 Native foreground/background execution retains caller identity, workspace
 authorization, actual effective command approval, bounded output, cancellation,
