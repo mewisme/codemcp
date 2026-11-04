@@ -22,6 +22,11 @@ func (r *CredentialRegistry) StageLegacyCredential(ctx context.Context, scope Do
 	if ctx == nil || len(sourceDigest) != sha256.Size {
 		return false, errors.New("staged import requires context and source ciphertext SHA-256")
 	}
+	if active, err := r.ActiveMigrationBatchCount(ctx); err != nil {
+		return false, err
+	} else if active > 0 {
+		return false, ErrRegistryRecoveryRequired
+	}
 	key, err := r.accountIdentity(scope, account)
 	if err != nil {
 		return false, err
@@ -121,8 +126,8 @@ func (r *CredentialRegistry) StageLegacyCredential(ctx context.Context, scope Do
 
 // RecordVerifiedMigrationBatch records that a complete encrypted source
 // backup and all of its referenced credential records passed round-trip
-// verification. This is NOT activation: the released file backend remains
-// authoritative until a separate, explicit cutover protocol exists.
+// verification. This does not activate SQLite; a separately authorized
+// cutover must publish the durable backend fence before database activation.
 func (r *CredentialRegistry) RecordVerifiedMigrationBatch(ctx context.Context, manifestDigest []byte, backupLabel string, sourceCount int) error {
 	if ctx == nil || len(manifestDigest) != sha256.Size || sourceCount < 0 ||
 		!strings.HasPrefix(backupLabel, "source-") || len(backupLabel) != len("source-")+24 {
@@ -185,4 +190,71 @@ func (r *CredentialRegistry) VerifiedMigrationBatchCount(ctx context.Context) (i
 	err := r.db.QueryRowContext(ctx,
 		"SELECT COUNT(*) FROM credential_migration_batches WHERE status='verified'").Scan(&count)
 	return count, err
+}
+
+func (r *CredentialRegistry) ActiveMigrationBatchCount(ctx context.Context) (int, error) {
+	if ctx == nil || r == nil || r.db == nil {
+		return 0, ErrUnavailable
+	}
+	var count int
+	err := r.db.QueryRowContext(ctx,
+		"SELECT COUNT(*) FROM credential_migration_batches WHERE status='active'").Scan(&count)
+	return count, err
+}
+
+// ActivateVerifiedMigrationBatches is the final database-side step of an
+// externally fenced cutover. The durable file-backend fence must already
+// exist; failures after fence publication require explicit recovery.
+func (r *CredentialRegistry) ActivateVerifiedMigrationBatches(ctx context.Context) error {
+	if ctx == nil || r == nil || r.db == nil {
+		return ErrUnavailable
+	}
+	if active, err := SQLiteBackendSelected(r.root); err != nil || !active {
+		return fmt.Errorf("%w: credential file-backend fence is missing or invalid: %v", ErrRegistryRecoveryRequired, err)
+	}
+	integrity, err := r.VerifyIntegrity(ctx)
+	if err != nil {
+		return err
+	}
+	if integrity.Accounts != integrity.Migrations || integrity.Revisions != integrity.Migrations {
+		return fmt.Errorf("%w: SQLite records differ from verified migration journal", ErrRegistryRecoveryRequired)
+	}
+	conn, err := r.beginRegistryWrite(ctx)
+	if err != nil {
+		return err
+	}
+	defer rollbackRegistryWrite(conn)
+	var batches, committed int
+	if err := conn.QueryRowContext(ctx,
+		"SELECT COUNT(*) FROM credential_migration_batches WHERE status='verified'").Scan(&batches); err != nil {
+		return err
+	}
+	if err := conn.QueryRowContext(ctx,
+		"SELECT COUNT(*) FROM credential_migration_batches WHERE status='active'").Scan(&committed); err != nil {
+		return err
+	}
+	if batches == 0 || committed != 0 {
+		return ErrRegistryRecoveryRequired
+	}
+	var invalid int
+	if err := conn.QueryRowContext(ctx,
+		"SELECT COUNT(*) FROM credential_migration_batches WHERE status='verified' AND source_count != ?",
+		integrity.Migrations).Scan(&invalid); err != nil {
+		return err
+	}
+	if invalid != 0 {
+		return ErrRegistryRecoveryRequired
+	}
+	if _, err := conn.ExecContext(ctx,
+		"UPDATE credential_migration_batches SET status='active',updated_at=? WHERE status='verified'",
+		time.Now().Unix()); err != nil {
+		return err
+	}
+	if _, err := conn.ExecContext(ctx,
+		"UPDATE credential_migration_journal SET status='committed',updated_at=? WHERE status='verified'",
+		time.Now().Unix()); err != nil {
+		return err
+	}
+	_, err = conn.ExecContext(ctx, "COMMIT")
+	return err
 }

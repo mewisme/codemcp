@@ -32,7 +32,12 @@ func newFileBackend(root string) Backend {
 }
 
 func (b *fileBackend) Set(service, account, value string) error {
-	return b.withWriteLock(func() error { return b.set(service, account, value) })
+	return b.withWriteLock(func() error {
+		if err := requireFileCredentialBackend(b.configRoot); err != nil {
+			return err
+		}
+		return b.set(service, account, value)
+	})
 }
 
 func (b *fileBackend) set(service, account, value string) error {
@@ -62,7 +67,15 @@ func (b *fileBackend) set(service, account, value string) error {
 	return state.WriteFileAtomicRoot(root, relative, sealed, 0600)
 }
 
-func (b *fileBackend) Get(service, account string) (string, error) {
+func (b *fileBackend) Get(service, account string) (value string, err error) {
+	if err := requireFileCredentialBackend(b.configRoot); err != nil {
+		return "", err
+	}
+	defer func() {
+		if fenced := requireFileCredentialBackend(b.configRoot); fenced != nil {
+			value, err = "", fenced
+		}
+	}()
 	relative, err := b.relativePath(service, account)
 	if err != nil {
 		return "", err
@@ -106,7 +119,12 @@ func (b *fileBackend) Apply(service string, changes []Change) error {
 	if len(changes) == 0 {
 		return nil
 	}
-	return b.withWriteLock(func() error { return b.apply(service, changes) })
+	return b.withWriteLock(func() error {
+		if err := requireFileCredentialBackend(b.configRoot); err != nil {
+			return err
+		}
+		return b.apply(service, changes)
+	})
 }
 
 func (b *fileBackend) apply(service string, changes []Change) error {
@@ -193,7 +211,12 @@ func rollbackSecretMutations(root *os.Root, mutations []secretMutation) error {
 }
 
 func (b *fileBackend) Delete(service, account string) error {
-	return b.withWriteLock(func() error { return b.delete(service, account) })
+	return b.withWriteLock(func() error {
+		if err := requireFileCredentialBackend(b.configRoot); err != nil {
+			return err
+		}
+		return b.delete(service, account)
+	})
 }
 
 func (b *fileBackend) delete(service, account string) error {

@@ -71,6 +71,16 @@ func (s *StagedCredentialService) open(ctx context.Context, operation string, sc
 		auditStagedCredentialEvent(ctx, operation, "unavailable", 0)
 		return nil, err
 	}
+	selected, err := secretstore.SQLiteBackendSelected(s.root)
+	if err != nil {
+		_ = registry.Close()
+		return nil, err
+	}
+	active, err := registry.ActiveMigrationBatchCount(ctx)
+	if err != nil || selected != (active > 0) {
+		_ = registry.Close()
+		return nil, fmt.Errorf("%w: credential backend selection is incomplete: %v", secretstore.ErrRegistryRecoveryRequired, err)
+	}
 	return registry, nil
 }
 
@@ -99,8 +109,16 @@ func (s *StagedCredentialService) Overview(ctx context.Context) (StagedCredentia
 	if err != nil {
 		return StagedCredentialOverview{}, err
 	}
-	// No API in this layer can activate a staged migration.
-	return StagedCredentialOverview{SchemaVersion: 1, Accounts: integrity.Accounts, Revisions: integrity.Revisions, VerifiedBatches: count, Active: false}, nil
+	active, err := registry.ActiveMigrationBatchCount(ctx)
+	if err != nil {
+		return StagedCredentialOverview{}, err
+	}
+	if active > 0 {
+		if err := secretstore.VerifyActivatedSQLiteBackend(s.root); err != nil {
+			return StagedCredentialOverview{}, err
+		}
+	}
+	return StagedCredentialOverview{SchemaVersion: 1, Accounts: integrity.Accounts, Revisions: integrity.Revisions, VerifiedBatches: count, Active: active > 0}, nil
 }
 
 func (s *StagedCredentialService) List(ctx context.Context, scope secretstore.Domain) ([]secretstore.CredentialInventoryItem, error) {

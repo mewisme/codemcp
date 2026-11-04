@@ -132,7 +132,26 @@ func NewForIdentity(storageRoot, identityRoot string) *Store {
 	backendMu.RLock()
 	factory := defaultBackendFactory
 	backendMu.RUnlock()
-	return &Store{service: servicePrefix + "/" + hex.EncodeToString(sum[:8]), backend: factory(storageAbsolute)}
+	store := &Store{service: servicePrefix + "/" + hex.EncodeToString(sum[:8]), backend: factory(storageAbsolute)}
+	if _, isFile := store.backend.(*fileBackend); isFile {
+		selected, err := SQLiteBackendSelected(storageAbsolute)
+		if err != nil {
+			store.initErr = err
+		} else if selected {
+			if storageAbsolute != identityAbsolute {
+				store.initErr = fmt.Errorf("%w: SQLite credential identity requires the canonical storage root", ErrRegistryRecoveryRequired)
+			} else if err := VerifyActivatedSQLiteBackend(storageAbsolute); err != nil {
+				store.initErr = err
+			} else {
+				store.backend = &sqliteCredentialBackend{root: storageAbsolute, requireActive: true}
+			}
+		} else if active, err := activeSQLiteWithoutMarker(storageAbsolute); err != nil {
+			store.initErr = err
+		} else if active {
+			store.initErr = ErrRegistryRecoveryRequired
+		}
+	}
+	return store
 }
 
 func Name(parts ...string) string {

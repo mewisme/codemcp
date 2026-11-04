@@ -158,6 +158,38 @@ func TestStagedCredentialServiceDoesNotAutoInitializeMissingVault(t *testing.T) 
 	}
 }
 
+func TestStagedCredentialServiceRefusesInterruptedBackendActivation(t *testing.T) {
+	root := newStagedDiagnosticRoot(t)
+	registry, err := secretstore.CreateCredentialRegistry(root)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := registry.Close(); err != nil {
+		t.Fatal(err)
+	}
+	service, err := NewStagedCredentialService(root,
+		func(context.Context, string, secretstore.Domain, string) error { return nil })
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := secretstore.PublishSQLiteBackendSelection(root); err != nil {
+		t.Fatal(err)
+	}
+	for _, check := range []func() error{
+		func() error { _, err := service.Overview(t.Context()); return err },
+		func() error { _, err := service.List(t.Context(), ""); return err },
+		func() error {
+			_, err := service.Rotate(t.Context(), secretstore.DomainOAuth,
+				secretstore.AccountName(secretstore.DomainOAuth, "sensitive"), "denied", 0, "denied-activation-0001")
+			return err
+		},
+	} {
+		if err := check(); !errors.Is(err, secretstore.ErrRegistryRecoveryRequired) {
+			t.Fatalf("staged service operated with incomplete backend activation: %v", err)
+		}
+	}
+}
+
 func TestStagedCredentialServiceRejectsUntrustedApprovalContext(t *testing.T) {
 	root := t.TempDir()
 	if err := config.SaveAt(root, config.Default()); err != nil {

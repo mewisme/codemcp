@@ -9,7 +9,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Security
 
-- Added an explicit SQLite credential cutover preflight that reconciles every released ciphertext digest, source account, encrypted SQLite revision, migration journal and intact backup under the existing config and SecretStore writer locks. An opt-in SQLite-backed SecretStore adapter supports transactional multi-credential Set/Clear and reopen tests; neither feature activates SQLite, changes the production file backend or deletes released credentials.
+- Encrypted SQLite credentials now support an explicit, Go-only activation after a trusted runtime-drain gate and full ciphertext, migration-journal, and encrypted-backup verification. A durable, private backend marker fences previously constructed file SecretStore readers and writers; subsequent SecretStore instances select SQLite and preserve transactional writes across restart. An interrupted or inconsistent cutover fails closed instead of silently restoring stale file credentials. Activation is never automatic, and the released encrypted source files are retained for audited recovery.
 
 - Encrypted source-file migration backups now reject public-permission or symlinked backup directories before writing any snapshot. SQLite registry initialization also rejects symlinked or nonprivate WAL, shared-memory and journal sidecar files before opening the database. Regression checks enforce that untrusted native agent policy cannot be promoted to same-user `host` execution by changing environment inheritance, and that forged approval context cannot bypass the credential authorization callback.
 

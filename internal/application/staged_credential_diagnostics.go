@@ -91,9 +91,18 @@ func DiagnoseStagedCredentialRegistry(ctx context.Context, root string) (StagedC
 	result.Accounts = report.Accounts
 	result.Revisions = report.Revisions
 	result.VerifiedBatches = batches
+	selected, err := secretstore.SQLiteBackendSelected(root)
+	if err != nil {
+		return recovery("backend_marker_invalid")
+	}
+	if selected {
+		if err := secretstore.VerifyActivatedSQLiteBackend(root); err != nil {
+			return recovery("backend_activation_incomplete")
+		}
+		result.Active = true
+	} else if active, err := registry.ActiveMigrationBatchCount(ctx); err != nil || active != 0 {
+		return recovery("backend_activation_marker_missing")
+	}
 	result.Healthy = true
-	// The released file-backed SecretStore remains authoritative. Presence
-	// of 'verified' migration batches is not permission to activate SQLite.
-	result.Active = false
 	return result, nil
 }

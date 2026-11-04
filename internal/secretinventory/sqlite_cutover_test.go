@@ -1,10 +1,13 @@
 package secretinventory
 
 import (
+	"context"
+	"crypto/sha256"
 	"errors"
 	"os"
 	"path/filepath"
 	"testing"
+	"time"
 
 	"go.mewis.me/codemcp/internal/auth"
 	"go.mewis.me/codemcp/internal/secretstore"
@@ -178,5 +181,209 @@ func TestExplicitSQLiteCredentialAdapterRollsBackWholeBatch(t *testing.T) {
 	}
 	if ready, err := CheckSQLiteCutoverReadiness(t.Context(), root); err != nil || !ready.Ready {
 		t.Fatalf("failed batch changed staged source: %+v, %v", ready, err)
+	}
+}
+
+func TestSQLiteActivationSwitchesNewStoresAndFencesExistingFileStore(t *testing.T) {
+	root := stagedSQLiteCutoverRoot(t)
+	stale := secretstore.New(root)
+	before, err := filepath.Glob(filepath.Join(root, "state", "secrets", "*.json"))
+	if err != nil || len(before) != 2 {
+		t.Fatalf("released ciphertext files not found: %v", err)
+	}
+	original := make(map[string]string)
+	for _, path := range before {
+		data, err := os.ReadFile(path)
+		if err != nil {
+			t.Fatal(err)
+		}
+		original[path] = string(data)
+	}
+	verifiedDrain := false
+	result, err := ActivateEncryptedSQLite(t.Context(), root, func(ctx context.Context) error {
+		verifiedDrain = true
+		return ctx.Err()
+	})
+	if err != nil || !result.Ready || !verifiedDrain {
+		t.Fatalf("activation failed: %+v %v", result, err)
+	}
+	for _, path := range before {
+		data, err := os.ReadFile(path)
+		if err != nil || string(data) != original[path] {
+			t.Fatalf("activation changed released encrypted backup source: %v", err)
+		}
+	}
+	for _, operation := range []func() error{
+		func() error { _, err := stale.Get(auth.MCPTokenSecretName); return err },
+		func() error { return stale.Put(auth.MCPTokenSecretName, "must-not-write-file") },
+		func() error { return stale.Clear(auth.MCPTokenSecretName) },
+	} {
+		if err := operation(); !errors.Is(err, secretstore.ErrRegistryRecoveryRequired) {
+			t.Fatalf("preactivation file store ignored cutover fence: %v", err)
+		}
+	}
+	active := secretstore.New(root)
+	if got, err := active.Get(auth.MCPTokenSecretName); err != nil || got != "released-mcp-secret" {
+		t.Fatalf("new store did not select SQLite: %v", err)
+	}
+	if _, err := secretstore.NewForIdentity(root, filepath.Join(root, "alternate-identity")).Get(auth.MCPTokenSecretName); !errors.Is(err, secretstore.ErrRegistryRecoveryRequired) {
+		t.Fatalf("SQLite routed a distinct released identity into the same encrypted account: %v", err)
+	}
+	if err := active.Put(auth.MCPTokenSecretName, "sqlite-after-cutover"); err != nil {
+		t.Fatal(err)
+	}
+	if got, err := secretstore.New(root).Get(auth.MCPTokenSecretName); err != nil || got != "sqlite-after-cutover" {
+		t.Fatalf("reopened store did not persist SQLite credentials: %v", err)
+	}
+	for _, path := range before {
+		data, err := os.ReadFile(path)
+		if err != nil || string(data) != original[path] {
+			t.Fatalf("SQLite write changed original ciphertext files: %v", err)
+		}
+	}
+	registry, err := secretstore.OpenCredentialRegistry(root)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer registry.Close()
+	if activeBatches, err := registry.ActiveMigrationBatchCount(t.Context()); err != nil || activeBatches == 0 {
+		t.Fatalf("activation did not commit durable migration state: %d %v", activeBatches, err)
+	}
+	if _, err := ActivateEncryptedSQLite(t.Context(), root, func(context.Context) error { return nil }); err == nil {
+		t.Fatal("activation unexpectedly repeated against an already active root")
+	}
+}
+
+func TestSQLiteActivationRequiresTrustedDrainAndMatchingSource(t *testing.T) {
+	root := stagedSQLiteCutoverRoot(t)
+	for _, drain := range []func(context.Context) error{
+		nil,
+		func(context.Context) error { return errors.New("runtime still running") },
+	} {
+		if _, err := ActivateEncryptedSQLite(t.Context(), root, drain); err == nil {
+			t.Fatal("activation accepted missing or rejected runtime-drain gate")
+		}
+		if selected, err := secretstore.SQLiteBackendSelected(root); err != nil || selected {
+			t.Fatalf("failed gate left active backend marker: %v", err)
+		}
+	}
+	if err := secretstore.New(root).Put(auth.MCPTokenSecretName, "new-file-credential"); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := ActivateEncryptedSQLite(t.Context(), root, func(context.Context) error { return nil }); err == nil {
+		t.Fatal("activation accepted divergent released source")
+	}
+	if got, err := secretstore.New(root).Get(auth.MCPTokenSecretName); err != nil || got != "new-file-credential" {
+		t.Fatalf("failed activation changed file-backed credential: %v", err)
+	}
+}
+
+func TestSQLiteActivationInterruptedAfterFenceFailsClosed(t *testing.T) {
+	root := stagedSQLiteCutoverRoot(t)
+	stale := secretstore.New(root)
+	if err := secretstore.PublishSQLiteBackendSelection(root); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := secretstore.New(root).Get(auth.MCPTokenSecretName); !errors.Is(err, secretstore.ErrRegistryRecoveryRequired) {
+		t.Fatalf("uncommitted backend marker did not fail closed: %v", err)
+	}
+	if _, err := stale.Get(auth.MCPTokenSecretName); !errors.Is(err, secretstore.ErrRegistryRecoveryRequired) {
+		t.Fatalf("already constructed file reader ignored interrupted activation: %v", err)
+	}
+	if err := stale.Put(auth.MCPTokenSecretName, "not-authorized"); !errors.Is(err, secretstore.ErrRegistryRecoveryRequired) {
+		t.Fatalf("stale writer ignored activation fence: %v", err)
+	}
+	if _, err := StageEncryptedSQLite(t.Context(), root); err == nil {
+		t.Fatal("staging resumed automatically behind an incomplete activation fence")
+	}
+}
+
+func TestSQLiteActivationMarkerRemovalDoesNotRestoreStaleFileBackend(t *testing.T) {
+	root := stagedSQLiteCutoverRoot(t)
+	if _, err := ActivateEncryptedSQLite(t.Context(), root, func(context.Context) error { return nil }); err != nil {
+		t.Fatal(err)
+	}
+	active := secretstore.New(root)
+	if err := os.Remove(filepath.Join(root, "state", "credentials.backend")); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := active.Get(auth.MCPTokenSecretName); !errors.Is(err, secretstore.ErrRegistryRecoveryRequired) {
+		t.Fatalf("active store ignored missing backend marker: %v", err)
+	}
+	if _, err := secretstore.New(root).Get(auth.MCPTokenSecretName); !errors.Is(err, secretstore.ErrRegistryRecoveryRequired) {
+		t.Fatalf("new store selected stale file despite active SQLite journal: %v", err)
+	}
+}
+
+func TestSQLiteActivationSerializesConcurrentReleasedWriter(t *testing.T) {
+	root := stagedSQLiteCutoverRoot(t)
+	stale := secretstore.New(root)
+	gateEntered := make(chan struct{})
+	gateContinue := make(chan struct{})
+	activationDone := make(chan error, 1)
+	go func() {
+		_, err := ActivateEncryptedSQLite(t.Context(), root, func(context.Context) error {
+			close(gateEntered)
+			<-gateContinue
+			return nil
+		})
+		activationDone <- err
+	}()
+	select {
+	case <-gateEntered:
+	case <-time.After(5 * time.Second):
+		t.Fatal("activation never acquired the credential writer fence")
+	}
+	writerDone := make(chan error, 1)
+	go func() { writerDone <- stale.Put(auth.MCPTokenSecretName, "unapproved-racing-write") }()
+	close(gateContinue)
+	select {
+	case err := <-activationDone:
+		if err != nil {
+			t.Fatalf("activation rejected known-good staging: %v", err)
+		}
+	case <-time.After(5 * time.Second):
+		t.Fatal("activation deadlocked with a concurrent writer")
+	}
+	select {
+	case err := <-writerDone:
+		if !errors.Is(err, secretstore.ErrRegistryRecoveryRequired) {
+			t.Fatalf("racing file write bypassed activation fence: %v", err)
+		}
+	case <-time.After(5 * time.Second):
+		t.Fatal("concurrent file writer was not released after cutover")
+	}
+	if got, err := secretstore.New(root).Get(auth.MCPTokenSecretName); err != nil || got != "released-mcp-secret" {
+		t.Fatalf("SQLite selected a stale concurrently-written credential: %v", err)
+	}
+}
+
+func TestSQLiteActivationCannotCommitUnverifiedCredentialRecords(t *testing.T) {
+	root := newSQLiteStageRoot(t)
+	registry, err := secretstore.CreateCredentialRegistry(root)
+	if err != nil {
+		t.Fatal(err)
+	}
+	account := secretstore.AccountName(secretstore.DomainAuth, "unverified")
+	if _, err := registry.PutCredential(t.Context(), secretstore.DomainAuth, account,
+		"not-imported-from-source", 0, "unverified-staging-record-0001"); err != nil {
+		t.Fatal(err)
+	}
+	manifest := sha256.Sum256([]byte("invented backup"))
+	if err := registry.RecordVerifiedMigrationBatch(t.Context(), manifest[:],
+		"source-aaaaaaaaaaaaaaaaaaaaaaaa", 0); err != nil {
+		t.Fatal(err)
+	}
+	if err := secretstore.PublishSQLiteBackendSelection(root); err != nil {
+		t.Fatal(err)
+	}
+	if err := registry.ActivateVerifiedMigrationBatches(t.Context()); !errors.Is(err, secretstore.ErrRegistryRecoveryRequired) {
+		t.Fatalf("direct activation accepted SQLite credential without matching migration journal: %v", err)
+	}
+	if err := registry.Close(); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := secretstore.New(root).Get(account); !errors.Is(err, secretstore.ErrRegistryRecoveryRequired) {
+		t.Fatalf("failed activation silently restored a credential authority: %v", err)
 	}
 }

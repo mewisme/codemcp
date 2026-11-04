@@ -13,7 +13,8 @@ import (
 )
 
 type sqliteCredentialBackend struct {
-	root string
+	root          string
+	requireActive bool
 }
 
 // NewSQLiteCredentialStore opens an explicit SQLite-backed SecretStore
@@ -38,7 +39,11 @@ func NewSQLiteCredentialStore(root string) (*Store, error) {
 	if err != nil {
 		return nil, err
 	}
-	store.backend = &sqliteCredentialBackend{root: filepath.Clean(absolute)}
+	selected, err := SQLiteBackendSelected(absolute)
+	if err != nil {
+		return nil, err
+	}
+	store.backend = &sqliteCredentialBackend{root: filepath.Clean(absolute), requireActive: selected}
 	return store, nil
 }
 
@@ -67,6 +72,11 @@ func sqliteAccountScope(name string) (Domain, error) {
 }
 
 func (b *sqliteCredentialBackend) withRegistry(run func(context.Context, *CredentialRegistry) error) error {
+	if b.requireActive {
+		if err := VerifyActivatedSQLiteBackend(b.root); err != nil {
+			return err
+		}
+	}
 	registry, err := OpenCredentialRegistry(b.root)
 	if err != nil {
 		return err
