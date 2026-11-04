@@ -150,13 +150,6 @@ func (a *App) Start(ctx context.Context) error {
 		return a.rollbackRuntimeStart(ctx, err)
 	}
 	a.transitionLifecycle(lifecycleReady, ctx)
-	if a.Telegram != nil {
-		a.launchGenerationWorker(func() {
-			if err := a.Telegram.NotifyRuntimeStarted(ctx); err != nil && ctx.Err() == nil && a.Logger != nil {
-				a.Logger.Warning("TELEGRAM", "telegram.runtime.start.notification.failed", "Telegram startup notification failed", err)
-			}
-		})
-	}
 	a.recordRuntimeUsage(ctx, producttelemetry.EventRuntimeStarted, started, nil)
 	span.EndMessage("Application runtime started", tracepkg.Bool("running", true))
 	return nil

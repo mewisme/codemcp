@@ -627,6 +627,15 @@ func runServer(cmd *cobra.Command, args []string) (runErr error) {
 		}
 	}
 	setLifecycle("ready")
+	if runtime.Telegram != nil {
+		go func() {
+			notifyCtx, cancel := context.WithTimeout(runtimeCtx, 20*time.Second)
+			defer cancel()
+			if err := runtime.Telegram.NotifyServerReady(notifyCtx); err != nil && runtimeCtx.Err() == nil {
+				runtime.Logger.Warning("TELEGRAM", "telegram.server.ready.notification.failed", "Telegram server-ready notification failed", err)
+			}
+		}()
+	}
 	if commandSession != nil {
 		commandSession.Success("server.starting", "Starting server", "Server ready")
 		fields := append(endpointPresentationFields(cfg), cloudflareStatusFields(status())...)

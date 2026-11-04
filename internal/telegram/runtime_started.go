@@ -8,26 +8,30 @@ import (
 	"time"
 )
 
-func (runtime *Runtime) NotifyRuntimeStarted(ctx context.Context) error {
+func (runtime *Runtime) NotifyServerReady(ctx context.Context) error {
 	if runtime == nil {
 		return nil
 	}
 	runtime.mu.RLock()
-	ready := runtime.health.Running && !runtime.health.SetupMode && runtime.config.Enabled
+	enabled := runtime.config.Enabled
+	ready := runtime.health.Running && !runtime.health.SetupMode
 	recipients := append([]int64(nil), runtime.config.AllowedUserIDs...)
 	runtime.mu.RUnlock()
-	if !ready || len(recipients) == 0 {
+	if !enabled || len(recipients) == 0 {
 		return nil
+	}
+	if !ready {
+		return errors.New("Telegram is unavailable for the server-ready notification")
 	}
 	if ctx == nil {
 		ctx = context.Background()
 	}
 	screen := Screen{Rich: BuildRichPresentation(
-		RichBlock{Kind: RichHeading, Title: "CodeMCP started"},
-		StateBlock(ToneSuccess, "Runtime started", ""),
+		RichBlock{Kind: RichHeading, Title: "CodeMCP ready"},
+		StateBlock(ToneSuccess, "Server ready", ""),
 		FieldsBlock("Process",
 			[]string{"PID", fmt.Sprint(os.Getpid())},
-			[]string{"Started", time.Now().UTC().Format(time.RFC3339)},
+			[]string{"Ready at", time.Now().UTC().Format(time.RFC3339)},
 		),
 	)}
 	var result error
@@ -35,8 +39,25 @@ func (runtime *Runtime) NotifyRuntimeStarted(ctx context.Context) error {
 		if chatID <= 0 {
 			continue
 		}
-		if _, err := runtime.SendRichMessageToTopic(ctx, chatID, TopicRuntime, screen, RichMessageOptions{}); err != nil {
-			result = errors.Join(result, fmt.Errorf("notify authorized Telegram chat %d: %w", chatID, err))
+		var sendErr error
+		for attempt := 0; attempt < 3; attempt++ {
+			if err := ctx.Err(); err != nil {
+				return errors.Join(result, err)
+			}
+			_, sendErr = runtime.SendRichMessageToTopic(ctx, chatID, TopicRuntime, screen, RichMessageOptions{})
+			if sendErr == nil {
+				break
+			}
+			kind := transportErrorKind(sendErr)
+			if attempt == 2 || kind == transportErrorForbidden || kind == transportErrorUnauthorized || kind == transportErrorBadRequest {
+				break
+			}
+			if err := waitContext(ctx, time.Duration(attempt+1)*250*time.Millisecond); err != nil {
+				return errors.Join(result, err)
+			}
+		}
+		if sendErr != nil {
+			result = errors.Join(result, fmt.Errorf("notify authorized Telegram chat %d: %w", chatID, sendErr))
 		}
 	}
 	return result
