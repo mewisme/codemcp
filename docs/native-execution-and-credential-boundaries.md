@@ -61,6 +61,19 @@ The released encrypted SecretStore file backend remains the active credential
 authority. The SQLite registry is not automatically activated or populated;
 future migration requires backup-first verification and separate client rollout.
 
+The Go-only `application.NewStagedCredentialService` API is an opt-in
+staging interface: callers must supply and enforce their own trusted principal,
+account-scope authorization and operation approval policy. There is deliberately
+no default allow policy and no MCP/HTTP/desktop endpoint wired to this service.
+Its overview, keyed account-hint list/status and revision-CAS rotate/pin/clear
+operations never expose secret plaintext; Revoke refuses to mutate a credential
+until remote revocation has been independently verified. Authorization decisions
+and mutation outcomes may be traced only as redacted operation/result/revision
+metadata, while successful SQLite mutations retain keyed durable receipts.
+Attaching an external client with a permissive authorization callback would
+violate this contract. The released file-backed SecretStore still serves all
+production credentials.
+
 The Go-only `secretinventory.StageEncryptedSQLite(ctx, root)` staging entrypoint
 is explicitly opt-in and does not switch the production backend. It locks the
 canonical configuration transaction and released SecretStore writer, verifies
