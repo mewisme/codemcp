@@ -11,7 +11,7 @@ import (
 
 func (service *ChatGPTWebService) TraceAgentWebView(ctx context.Context, resourceKey, tabID, suite string) (chatgptweb.ManagedSurfaceTrace, error) {
 	if service == nil {
-		return chatgptweb.ManagedSurfaceTrace{}, errors.New("ChatGPT Web runtime is unavailable")
+		return chatgptweb.ManagedSurfaceTrace{}, errors.New("chatgpt web runtime is unavailable")
 	}
 	var tab browser.BrowserTab
 	var lease browser.LeaseSnapshot
@@ -20,7 +20,7 @@ func (service *ChatGPTWebService) TraceAgentWebView(ctx context.Context, resourc
 		if lease, found = desktop.Lease(resourceKey); found {
 			tab, found = desktop.Tab(resourceKey)
 			if !found {
-				return chatgptweb.ManagedSurfaceTrace{}, errors.New("Desktop managed surface is no longer available")
+				return chatgptweb.ManagedSurfaceTrace{}, errors.New("desktop managed surface is no longer available")
 			}
 		}
 	}

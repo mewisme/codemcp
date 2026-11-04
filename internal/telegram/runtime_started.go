@@ -21,7 +21,7 @@ func (runtime *Runtime) NotifyServerReady(ctx context.Context) error {
 		return nil
 	}
 	if !ready {
-		return errors.New("Telegram is unavailable for the server-ready notification")
+		return errors.New("telegram is unavailable for the server-ready notification")
 	}
 	if ctx == nil {
 		ctx = context.Background()

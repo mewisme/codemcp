@@ -43,6 +43,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- ChatGPT Web connector menu selection now requires an exact configured plugin name, preventing a longer prefix-matching plugin from being chosen when the requested connector is absent.
+
+- Resolved Go 1.27-compatible Staticcheck findings by removing unused configuration/plan helpers, simplifying canonical plan serialization without changing the emitted schema, and normalizing error strings and timing assertions.
+
 - ChatGPT Web managed-agent model and effort controls now use bounded UI polling, additional slider-layout detection and selected-effort verification. Unavailable or ambiguous controls still fail closed before entering the child prompt.
 
 - Runtime Doctor now projects the server's applied configuration generation as a diagnostic metric, keeping the doctor field inventory aligned with runtime control status.

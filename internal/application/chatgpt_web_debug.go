@@ -38,11 +38,11 @@ func (service *ChatGPTWebService) QueryAgentWebViewDebug(ctx context.Context, re
 
 func (service *ChatGPTWebService) debugRuntime() (chatgptweb.DebugRuntime, error) {
 	if service == nil {
-		return nil, errors.New("ChatGPT Web service is unavailable")
+		return nil, errors.New("chatgpt web service is unavailable")
 	}
 	runtime, ok := service.desktop().(chatgptweb.DebugRuntime)
 	if !ok || runtime == nil {
-		return nil, errors.New("Desktop WebView debug runtime is unavailable")
+		return nil, errors.New("desktop WebView debug runtime is unavailable")
 	}
 	return runtime, nil
 }

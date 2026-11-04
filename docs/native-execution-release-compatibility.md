@@ -73,13 +73,12 @@ credentials or publishing artifacts:
 | Go tests | 9,246/9,246 across 119 packages on the earlier certification snapshot; targeted secretstore/secretinventory coverage and race tests | Passed on recorded snapshot |
 | Desktop | 1,099/1,099 Vitest, 6/6 Chromium E2E, TypeScript build, frontend bundle and Unix installer | Passed on recorded snapshot |
 | Go vet and cross-platform Go compilation | Linux/WSL native tests and Windows amd64/Darwin arm64 builds | Passed on recorded snapshot |
-| Staticcheck | Updated developer checks to Staticcheck 2026.2.2 for Go 1.27; analyzer executes, but source diagnostics remain | **Executed, not green** |
+| Staticcheck | Developer checks use Staticcheck 2026.2.2 on Go 1.27; all earlier source diagnostics fixed and analyzer rerun across `./...` | **Passed on candidate working tree** |
 | Rust/Tauri native build | No Rust toolchain available | **Operator-waived; not tested** |
 | Isolated service smoke | `cm init` was denied from MCP tool execution context by the CodeMCP control-plane guard | **Operator-waived; not passed and guard not bypassed** |
 
 Re-run relevant tests against the exact release candidate when a release is
-authorized. Staticcheck diagnostics are not a successful analyzer gate.
-Skipped or blocked checks must never be reported as passing tests.
+authorized. Skipped or blocked checks must never be reported as passing tests.
 
 ## Go/no-go for a future release
 
@@ -88,7 +87,7 @@ Before any separately authorized release or live SQLite cutover:
 1. Verify the exact candidate commit, clean release staging and matching
    configuration root/key, and confirm all external file-only clients are
    stopped or made incompatible with startup.
-2. Review outstanding Staticcheck findings, cross-platform platform gaps,
+2. Re-run Staticcheck on the candidate, review cross-platform platform gaps,
    release notes and the precise recovery backup/key inventory.
 3. Obtain an explicit operator go/no-go for the irreversible SQLite authority
    switch and for any real artifact release. Neither decision is implied by

@@ -56,7 +56,7 @@ func TestDebugSurfaceOwnsSeparateTemporaryChatAndFencesCaller(t *testing.T) {
 	}
 	if created.Owner != AgentSurfaceOwnerDebugSession || created.WorkspaceID != "ws_debug" || created.AgentID != "" ||
 		string(navigated.SurfaceID) != session.SurfaceID || navigated.URL != debugTemporaryURL ||
-		session.WorkspaceID != "ws_debug" || session.ExpiresAt.Sub(time.Now()) > debugSurfaceIdleTTL {
+		session.WorkspaceID != "ws_debug" || time.Until(session.ExpiresAt) > debugSurfaceIdleTTL {
 		t.Fatalf("debug lease did not create its own Temporary Chat: created=%+v nav=%+v session=%+v", created, navigated, session)
 	}
 	if _, err := bridge.OpenDebug(t.Context(), "ws_debug", "mcp_session_one"); err == nil {

@@ -94,7 +94,7 @@ func (bridge *WebSurfaceBridge) OpenDebug(ctx context.Context, workspaceID, owne
 	var created SurfaceCreateResponse
 	if err := decodeWebSurfaceResponse(responsePayload, &created); err != nil || !created.Created {
 		if err == nil {
-			err = errors.New("Desktop did not confirm debug surface creation")
+			err = errors.New("desktop did not confirm debug surface creation")
 		}
 		return rollback(err)
 	}

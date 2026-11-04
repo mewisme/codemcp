@@ -45,12 +45,12 @@ func (s *SettingService) ApplyAtRevision(ctx context.Context, expected int64, ch
 	if _, owned, err := typeSafeSecretSettingChange(resolved); err != nil {
 		return RevisionedSettingApplyResult{}, err
 	} else if owned {
-		return RevisionedSettingApplyResult{}, errors.New("TypeSafe credential mutations require the credential-store authority")
+		return RevisionedSettingApplyResult{}, errors.New("type-safe credential mutations require the credential-store authority")
 	}
 	if _, owned, err := telegramSecretSettingChange(resolved); err != nil {
 		return RevisionedSettingApplyResult{}, err
 	} else if owned {
-		return RevisionedSettingApplyResult{}, errors.New("Telegram credential mutations require the credential-store authority")
+		return RevisionedSettingApplyResult{}, errors.New("telegram credential mutations require the credential-store authority")
 	}
 	var result RevisionedSettingApplyResult
 	err = withStaticSettingTransaction(func() error {

@@ -183,11 +183,11 @@ func authenticatedCloudflareEndpoints(root string, cfg config.Config, quick, man
 		return "", "", nil
 	}
 	if !cfg.Integrations.Cloudflare.Auth.Enabled || cfg.Integrations.Cloudflare.Auth.TokenHash == "" {
-		return "", "", errors.New("Cloudflare MCP authentication is not configured")
+		return "", "", errors.New("cloudflare MCP authentication is not configured")
 	}
 	token, err := auth.LoadToken(root, "cloudflare")
 	if err != nil || !auth.VerifyToken(token, cfg.Integrations.Cloudflare.Auth.TokenHash) {
-		return "", "", errors.New("Cloudflare MCP credential is missing or inconsistent; recover it with cm auth cloudflare create --recover")
+		return "", "", errors.New("cloudflare MCP credential is missing or inconsistent; recover it with cm auth cloudflare create --recover")
 	}
 	return cloudflareAuthenticatedURL(quick, token), cloudflareAuthenticatedURL(managed, token), nil
 }

@@ -476,7 +476,7 @@ const matches=uniqueButtons.filter(button=>{
   const aria=canon(button.getAttribute('aria-label')||'');
   if(aria===n)return true;
   const full=canon(button.innerText||button.textContent||'');
-  return full===n||full.startsWith(n+' ')||full.startsWith(n+'\n');
+  return full===n;
 });
 const exact=matches.filter(b=>canon(label(b))===canon(name)||canon(b.getAttribute('aria-label')||'')===canon(name));
 const finalMatches=exact.length===1?exact:matches;

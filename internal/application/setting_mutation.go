@@ -59,10 +59,6 @@ func withConfigRootTransaction(root string, run func() error) error {
 	return config.WithRootTransaction(root, run)
 }
 
-func validateConfigMutationLockFile(path string) error {
-	return config.ValidateRootTransactionLockFile(path)
-}
-
 func (s *SettingService) compareAndSet(ctx context.Context, key, expected, value string) (SettingResult, error) {
 	if key != "integrations.codegraph.enabled" || (value != "true" && value != "false") || (expected != "true" && expected != "false") {
 		return SettingResult{}, operationError(capability.ConfigSet, ErrorUnsupported, errors.New("compare-and-set is restricted to CodeGraph boolean mutations"))
