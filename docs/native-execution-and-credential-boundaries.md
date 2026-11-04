@@ -117,6 +117,10 @@ Telegram, Desktop and MCP transports consume its authenticated operations
 instead of writing a second persistent credential store. Developer `go run`,
 staged binaries and installed services must resolve to the same canonical
 selected configuration root, key identity, persisted revisions and credentials.
+The CLI selects `--config-dir` over `CM_CONFIG_DIR` and then the default
+user-home root. Installed service launcher arguments pin that selected root,
+so later environment/HOME changes do not silently change the credential
+service identity or generate a different SQLite master-key binding.
 
 Native foreground/background execution retains caller identity, workspace
 authorization, actual effective command approval, bounded output, cancellation,
