@@ -20,6 +20,9 @@ func TestTrustedPrimarySessionsRetainShellAndProcessOwnershipAcrossCompletion(t 
 	if err := server.InitError(); err != nil {
 		t.Fatal(err)
 	}
+	if err := server.Shell.SetAgentExecutionMode(shellruntime.AgentSandboxModeHost); err != nil {
+		t.Fatal(err)
+	}
 	t.Cleanup(func() {
 		if err := cleanupBootstrapRuntime(server); err != nil {
 			t.Error(err)

@@ -65,9 +65,11 @@ the same root are not off-device disaster recovery. Clearing a credential
 creates a tombstone; encrypted historical revisions and backup copies remain
 until an explicit audited retention/deletion workflow is implemented.
 
-The released encrypted SecretStore file backend remains the active credential
-authority. The SQLite registry is not automatically activated or populated;
-future migration requires backup-first verification and separate client rollout.
+The released encrypted SecretStore file backend remains the **default**
+credential authority. The SQLite registry is not automatically populated or
+activated. A separate Go-only, opt-in cutover can switch authority after
+backup-first verification and a trusted runtime-drain gate. Until that cutover
+commits, file credentials remain authoritative.
 
 The Go-only `application.NewStagedCredentialService` API is an opt-in
 staging interface: callers must supply and enforce their own trusted principal,
@@ -79,8 +81,9 @@ until remote revocation has been independently verified. Authorization decisions
 and mutation outcomes may be traced only as redacted operation/result/revision
 metadata, while successful SQLite mutations retain keyed durable receipts.
 Attaching an external client with a permissive authorization callback would
-violate this contract. The released file-backed SecretStore still serves all
-production credentials. The CLI Cloudflare managed connector token route now
+violate this contract. The released file-backed SecretStore serves credentials
+until an explicitly verified SQLite activation. The CLI Cloudflare managed
+connector token route now
 uses the same Go-owned application mutation layer, with the canonical config
 transaction lock and environment-reimport guard checked atomically. Existing
 LLM credential actions in CLI/TUI/Telegram and Desktop's protected-secret
@@ -126,6 +129,43 @@ original deterministic request receipt permits an idempotent retry.
 No automatic SQLite activation, deletion, file-store rollback mutation, or
 release cutover is performed by the staging API. The safe fallback while
 migration is unverified is to continue using the unchanged released SecretStore.
+
+### Opt-in SQLite activation and interrupted-cutover recovery
+
+The Go-only `secretinventory.CheckSQLiteCutoverReadiness` is a read-only
+preflight that holds both the configuration transaction lock and the released
+credential writer lock while checking every encrypted source file, staged
+credential, migration journal and verified backup. It neither creates a
+verified migration nor changes the credential backend.
+
+`secretinventory.ActivateEncryptedSQLite` additionally requires a caller-owned
+trusted runtime-drain callback. Before the callback may approve activation,
+the operator must stop all older runtime and client writers that cannot
+observe the backend selection fence. The function publishes a durable
+`state/credentials.backend` marker **before** committing the verified SQLite
+migration, so both already-constructed and newly opened file SecretStore
+instances fail closed during a crash or incomplete activation. Only after
+the activation journal commits and SQLite integrity is reverified does
+`secretstore.New` route credential operations through SQLite. Nothing in
+ordinary startup, doctor or staging implicitly performs this cutover.
+
+An interrupted activation with a published marker is **not** permission to
+remove that marker manually or resume file writes. With the runtime drained
+and the same trusted locks held, `secretinventory.AbortInterruptedSQLiteActivation`
+can restore file authority only when SQLite has **never committed** an active
+migration, the verified encrypted backup remains intact and every released
+ciphertext file still matches its backed-up contents. A modified source,
+corrupt backup or committed SQLite journal keeps the system fenced for
+explicit operator recovery. The original source files, master key, SQLite
+database, initialization marker and verified backups must be preserved.
+
+After SQLite activation commits, file SecretStore is not a reversible
+rollback target: new SQLite-only credential revisions could otherwise be
+silently discarded. Recovery must use a verified encrypted SQLite snapshot
+and its matching master key and initialization marker. A downgrade to an
+older file-only client must be blocked unless a separately reviewed export,
+reconciliation and credential-preservation procedure is provided. There is
+no automatic downgrade or deletion of released ciphertext files.
 
 The canonical doctor `storage.secrets` component now checks optional SQLite
 staging only when a registry database or initialization marker exists. An

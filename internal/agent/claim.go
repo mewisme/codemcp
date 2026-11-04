@@ -5,6 +5,7 @@ import (
 	"crypto/sha256"
 	"crypto/subtle"
 	"encoding/base64"
+	"encoding/hex"
 	"errors"
 	"fmt"
 	"strings"
@@ -188,6 +189,9 @@ func (manager *Manager) ConsumeClaim(id ID, token, sessionID string) (ClaimBindi
 		if previous.AgentID == id && previous.AttemptGeneration == item.record.AttemptGeneration {
 			return ClaimBinding{}, NewClaimFailure(ClaimFailureSessionReused, item.record.AttemptGeneration)
 		}
+		return ClaimBinding{}, NewClaimFailure(ClaimFailureSessionBound, item.record.AttemptGeneration)
+	}
+	if item.record.Owner.Kind == ControllerMCP && (hex.EncodeToString(sessionDigest[:]) == item.record.Owner.ID || sessionID == item.record.Owner.ID) {
 		return ClaimBinding{}, NewClaimFailure(ClaimFailureSessionBound, item.record.AttemptGeneration)
 	}
 

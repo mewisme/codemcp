@@ -61,16 +61,17 @@ func TestStateTransitionsRejectBackwardAndTerminalChanges(t *testing.T) {
 
 func TestNormalizeSpawnInputBoundsAndCanonicalizesOnlyMetadata(t *testing.T) {
 	input, err := NormalizeSpawnInput(SpawnInput{
-		WorkspaceID: " ws_test ",
-		Prompt:      "  preserve task whitespace  ",
-		Backend:     " ChatGPT-Web ",
-		Model:       " model-x ",
-		Effort:      " HIGH ",
+		WorkspaceID:   " ws_test ",
+		Prompt:        "  preserve task whitespace  ",
+		Backend:       " ChatGPT-Web ",
+		Model:         " model-x ",
+		Effort:        " HIGH ",
+		ConnectorName: " HWSL ",
 	})
 	if err != nil {
 		t.Fatal(err)
 	}
-	if input.WorkspaceID != "ws_test" || input.Backend != "chatgpt-web" || input.Model != "model-x" || input.Effort != "high" {
+	if input.WorkspaceID != "ws_test" || input.Backend != "chatgpt-web" || input.Model != "model-x" || input.Effort != "high" || input.ConnectorName != "HWSL" {
 		t.Fatalf("normalized input=%#v", input)
 	}
 	if input.Prompt != "  preserve task whitespace  " {
@@ -82,6 +83,7 @@ func TestNormalizeSpawnInputBoundsAndCanonicalizesOnlyMetadata(t *testing.T) {
 		{WorkspaceID: "ws_test", Prompt: "   "},
 		{WorkspaceID: "ws_test", Prompt: strings.Repeat("x", MaxPromptBytes+1)},
 		{WorkspaceID: "ws_test", Prompt: "task", Model: strings.Repeat("m", MaxModelBytes+1)},
+		{WorkspaceID: "ws_test", Prompt: "task", ConnectorName: strings.Repeat("c", MaxModelBytes+1)},
 		{WorkspaceID: "ws_test", Prompt: "task", Effort: "extreme"},
 	} {
 		if _, err := NormalizeSpawnInput(value); err == nil {

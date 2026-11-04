@@ -9,6 +9,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Security
 
+- Managed child-agent claims now refuse to bind to the owning MCP controller session, preserving separation between parent and child identities. Modern MCP ingress identity projection also preserves an existing session binding instead of replacing it with profile metadata.
+
+- Native Desktop WebView debugging is bound to the requesting trusted MCP session, workspace and live surface lease; temporary debug tabs expire automatically, and screenshot capture rechecks ownership after asynchronous transfer. Debug controls requiring mutation are protected by explicit operator approval.
+
 - Encrypted SQLite credentials now support an explicit, Go-only activation after a trusted runtime-drain gate and full ciphertext, migration-journal, and encrypted-backup verification. A durable, private backend marker fences previously constructed file SecretStore readers and writers; subsequent SecretStore instances select SQLite and preserve transactional writes across restart. An interrupted cutover fails closed; a separately gated recovery can restore file authority only before SQLite activation commits, while rollback after live SQLite writes is refused. Activation is never automatic, and the released encrypted source files are retained for audited recovery.
 
 - Encrypted source-file migration backups now reject public-permission or symlinked backup directories before writing any snapshot. SQLite registry initialization also rejects symlinked or nonprivate WAL, shared-memory and journal sidecar files before opening the database. Regression checks enforce that untrusted native agent policy cannot be promoted to same-user `host` execution by changing environment inheritance, and that forged approval context cannot bypass the credential authorization callback.
@@ -37,6 +41,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- ChatGPT Web managed-agent model and effort controls now use bounded UI polling, additional slider-layout detection and selected-effort verification. Unavailable or ambiguous controls still fail closed before entering the child prompt.
+
 - Runtime Doctor now projects the server's applied configuration generation as a diagnostic metric, keeping the doctor field inventory aligned with runtime control status.
 
 - Doctor now inspects the optional encrypted SQLite credential staging registry without activating or recreating it. A fully absent registry is normal while released SecretStore remains authoritative; a missing database, marker, master key, invalid identity or failed integrity check is reported as a redacted recovery condition with safe backup-and-key restoration instructions. Staged account/revision/verified-batch counts are informational and never mark an unverified migration as active.
@@ -55,6 +61,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - CLI failures now present structured multiline reasons and explicit, copyable remediation commands for supported HTTP/Cloudflare auth, transport, runtime, credential recovery, and setup failures, without changing security approval or credential-isolation requirements. Unknown errors remain literal rather than being split on arbitrary semicolons.
 
 ### Changed
+
+- Managed subagent spawn accepts an optional connector-name override, retaining the configured prioritized connector fallback when the override is absent or unavailable.
 
 - Telegram System now offers a fast restart of the current managed binary and a separate confirmed development restart for verified Go-run development runtimes. The development path rebuilds the embedded frontend and Go binary before replacing the service; each new server process sends a ready notification after its listeners and required tunnel become ready, regardless of whether CLI, Desktop or Telegram initiated the restart; delivery uses the existing Runtime / System topic or the authorized chat when topics are unavailable. Restart progress is no longer persisted or reconciled by editing an old Telegram message.
 
@@ -93,6 +101,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - Removed the unreleased broker-owned native worker principal, root lease, helper IPC and process-admission code, replacing lifecycle bookkeeping with agent-owned cancellation and private-state cleanup. Isolated untrusted execution remains dependent on a verified adapter; explicit host execution remains an operator trust choice.
 
 ### Added
+
+- Added runtime-bound `agent_webview_trace` and managed WebView debug tools for inspecting active signed-in Desktop surfaces, plus a separate short-lived Temporary Chat debug session with bounded actions, event inspection and screenshots. These use the native Desktop browser host instead of requiring an independent WebView2 profile.
 
 - Karpathy Guidelines are bundled in the CodeMCP binary as default-enabled global coding rules, with an enable/disable control in Desktop Integrations and the `integrations.karpathy.enabled` setting; no GitHub access is required at runtime.
 - MCP workspace instructions support SHA-256 `manifest`, `delta`, and `lazy_rules` responses with verified reconstruction. Profiles exposing `load_rules` and `ack_rules` default to body-free lazy rules and require trusted-session acknowledgement before workspace mutations; older profiles retain the legacy full response. Explicit full responses do not disable negotiated enforcement.

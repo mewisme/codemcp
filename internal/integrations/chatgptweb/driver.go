@@ -21,7 +21,7 @@ const (
 	DefaultCompletionProofTimeout = 60 * time.Second
 	DefaultStableFinalFor         = 1500 * time.Millisecond
 	DefaultTitleStableFor         = 1200 * time.Millisecond
-	DefaultDriverPollInterval     = 150 * time.Millisecond
+	DefaultDriverPollInterval     = uiPollLifecycleInterval
 	DefaultDriverCloseTimeout     = 3 * time.Second
 )
 
@@ -401,7 +401,15 @@ func (driver *Driver) State() TurnState {
 	return driver.state
 }
 
-func (driver *Driver) runTurn(ctx context.Context, request TurnRequest, prompt string, initial bool) (TurnResult, error) {
+func (driver *Driver) runTurn(ctx context.Context, request TurnRequest, prompt string, initial bool) (result TurnResult, turnErr error) {
+	defer func() {
+		if turnErr == nil || !request.RequireConnector || ctx.Err() != nil {
+			return
+		}
+		if trace := driver.captureConnectorTrace(ctx, connectorCandidates(request)); trace != nil {
+			turnErr = fmt.Errorf("%w; active subagent surface trace: %s", turnErr, trace.Summary())
+		}
+	}()
 	turnCtx, cancel := context.WithTimeout(ctx, driver.turnTimeout)
 	defer cancel()
 	baseline, err := driver.inspectHealthy(turnCtx, "preflight")
@@ -465,7 +473,7 @@ func (driver *Driver) runTurn(ctx context.Context, request TurnRequest, prompt s
 	if err := driver.waitSubmissionAccepted(turnCtx, baseline, titles, reasoning); err != nil {
 		return TurnResult{}, err
 	}
-	result, err := driver.waitFinal(turnCtx, baseline, titles, reasoning)
+	result, err = driver.waitFinal(turnCtx, baseline, titles, reasoning)
 	if err != nil {
 		return TurnResult{}, err
 	}
@@ -497,7 +505,7 @@ func (driver *Driver) prepareConnectorCandidates(ctx context.Context, connectors
 		return "", ConnectorRouteNone, diagnostics, driverError(ErrorConnectorMismatch, "connector", "configured connector name is required", nil)
 	}
 	if keyboard, ok := driver.tab.(browser.KeyboardInputTab); ok {
-		menuBudget := driver.controlTimeout * 2 / 5 * time.Duration(len(connectors))
+		menuBudget := driver.controlTimeout * time.Duration(len(connectors))
 		if menuBudget <= 0 {
 			menuBudget = driver.controlTimeout
 		}
@@ -517,6 +525,7 @@ func (driver *Driver) prepareConnectorCandidates(ctx context.Context, connectors
 			return connector, ConnectorRouteMenu, diagnostics, nil
 		}
 		diagnostics.Menu = connectorFailureCategory(menuErr)
+		diagnostics.MenuTrace = driver.captureConnectorTrace(ctx, connectors)
 		if err := ctx.Err(); err != nil {
 			return "", ConnectorRouteNone, diagnostics, err
 		}
@@ -547,6 +556,7 @@ func (driver *Driver) prepareConnectorCandidates(ctx context.Context, connectors
 		}
 		stopTyped()
 		diagnostics.Typed = connectorFailureCategory(typedErr)
+		diagnostics.TypedTrace = driver.captureConnectorTrace(ctx, connectors)
 		if err := ctx.Err(); err != nil {
 			return "", ConnectorRouteNone, diagnostics, err
 		}
@@ -558,6 +568,16 @@ func (driver *Driver) prepareConnectorCandidates(ctx context.Context, connectors
 		return "", ConnectorRouteNone, diagnostics, err
 	}
 	return connector, ConnectorRoutePlainText, diagnostics, nil
+}
+
+func (driver *Driver) captureConnectorTrace(ctx context.Context, connectors []string) *ConnectorSurfaceTrace {
+	traceCtx, cancel := context.WithTimeout(ctx, 600*time.Millisecond)
+	defer cancel()
+	trace, err := driver.TraceConnectorSurface(traceCtx, connectors)
+	if err != nil {
+		return nil
+	}
+	return &trace
 }
 
 // attachAndVerifyPrompt is the pre-Send boundary for one prepared route.

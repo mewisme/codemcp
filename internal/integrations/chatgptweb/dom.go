@@ -11,6 +11,11 @@ import (
 	"go.mewis.me/codemcp/internal/integrations/browser"
 )
 
+const (
+	connectorMenuPollTimeout  = 5 * time.Second
+	connectorMenuPollInterval = uiPollPopupInterval
+)
+
 type domSnapshot struct {
 	Origin                          string `json:"origin"`
 	Title                           string `json:"title"`
@@ -57,6 +62,10 @@ type connectorMenuSelectResult struct {
 	Clicked        bool `json:"clicked"`
 	Matches        int  `json:"matches"`
 	AvailableItems int  `json:"available_items"`
+}
+
+type nativeTextStatus struct {
+	Ready bool `json:"ready"`
 }
 
 // Reading a mention in a floating portal must not refocus the editor or
@@ -174,19 +183,42 @@ func inspectDOM(ctx context.Context, tab browser.BrowserTab) (domSnapshot, error
 
 func configureControlsExpression(model string) string {
 	return fmt.Sprintf(`/*codemcp:controls*/(async()=>{%s
+%s
 const norm=s=>(s||'').replace(/\s+/g,' ').trim();
 const modelKey=s=>norm(s).replace(/\s+Pro$/i,'').toLowerCase();
-const sleep=ms=>new Promise(r=>setTimeout(r,ms));
 const requestedModel=%s;
 const findControl=()=>{const composers=[...document.querySelectorAll(%s)].filter(visible);if(composers.length!==1)throw new Error('expected one visible composer');const form=composers[0].closest('form');if(!form)throw new Error('composer form missing');const controls=[...form.querySelectorAll(%s)].filter(visible);const preferred=controls.filter(el=>el.getAttribute('data-testid')==='model-switcher-dropdown-button'||el.getAttribute('aria-label')==='Select ChatGPT model');if(preferred.length===1)return preferred[0];if(preferred.length>1)return null;if(controls.length===1)return controls[0];if(controls.length>1)return null;const global=[...document.querySelectorAll('button[aria-label="Select ChatGPT model"],button[data-testid="model-switcher-dropdown-button"]')].filter(visible);return global.length===1?global[0]:null;};
-const open=async()=>{const control=findControl();if(!control)throw new Error('model control unavailable or ambiguous');if(control.getAttribute('aria-expanded')!=='true'&&control.getAttribute('data-state')!=='open'){control.click();await sleep(120);}const menus=[...document.querySelectorAll(%s)].filter(visible).filter(m=>m.querySelector(%s)||m.querySelector('[data-model-picker-view-toggle],[role="menuitem"][aria-expanded]'));const deepest=menus.filter(m=>!menus.some(other=>other!==m&&m.contains(other)));const withRows=deepest.filter(m=>m.querySelector(%s));const matches=withRows.length?withRows:deepest;if(matches.length!==1)throw new Error('model menu unavailable or ambiguous');return matches[0];};
+const menuNow=()=>{const menus=[...document.querySelectorAll(%s)].filter(visible).filter(m=>m.querySelector(%s)||m.querySelector('[data-model-picker-view-toggle],[role="menuitem"][aria-expanded]'));const deepest=menus.filter(m=>!menus.some(other=>other!==m&&m.contains(other)));const withRows=deepest.filter(m=>m.querySelector(%s));const matches=withRows.length?withRows:deepest;if(matches.length>1)throw new Error('model menu ambiguous');return matches[0]||null;};
+const open=async()=>{const control=findControl();if(!control)throw new Error('model control unavailable or ambiguous');if(control.getAttribute('aria-expanded')!=='true'&&control.getAttribute('data-state')!=='open')control.click();const menu=await pollUI(menuNow,1500,uiPollControl);if(!menu)throw new Error('model menu unavailable');return menu;};
+const rowsOf=menu=>[...menu.querySelectorAll(%s)].filter(visible);
+const matchesOf=menu=>rowsOf(menu).filter(el=>modelKey(el.innerText||el.textContent)===modelKey(requestedModel));
 let available=[];let modelVerified=requestedModel==='';
 try{
-if(requestedModel!==''){let menu=await open();const modelRows=()=>[...menu.querySelectorAll(%s)].filter(visible);const matchingModelRows=()=>modelRows().filter(el=>modelKey(el.innerText||el.textContent)===modelKey(requestedModel));available=modelRows().map(el=>norm(el.innerText||el.textContent)).filter(Boolean);let rows=matchingModelRows();if(rows.length===0){const triggers=[...menu.querySelectorAll('[data-model-picker-view-toggle],[role="menuitem"][aria-expanded]')].filter(visible).filter(el=>!el.disabled&&el.getAttribute('aria-disabled')!=='true');const selectModel=triggers.filter(el=>/select model/i.test(norm(el.getAttribute('aria-label')||el.innerText||el.textContent))||el.hasAttribute('data-model-picker-view-toggle'));if(selectModel.length!==1)throw new Error('model picker toggle unavailable or ambiguous');selectModel[0].click();await sleep(150);menu=await open();rows=matchingModelRows();available=modelRows().map(el=>norm(el.innerText||el.textContent)).filter(Boolean);}if(rows.length!==1)throw new Error('requested model row unavailable or ambiguous');if(rows[0].getAttribute('aria-disabled')==='true'||rows[0].disabled)throw new Error('requested model is disabled');if(rows[0].getAttribute('aria-checked')!=='true'){rows[0].click();await sleep(150);menu=await open();rows=matchingModelRows();}modelVerified=rows.length===1&&rows[0].getAttribute('aria-checked')==='true';if(!modelVerified)throw new Error('requested model could not be verified');}
+if(requestedModel!==''){
+  let menu=await open(),rows=matchesOf(menu);
+  available=rowsOf(menu).map(el=>norm(el.innerText||el.textContent)).filter(Boolean);
+  if(rows.length===0){
+    const triggers=[...menu.querySelectorAll('[data-model-picker-view-toggle],[role="menuitem"][aria-expanded]')].filter(visible).filter(el=>!el.disabled&&el.getAttribute('aria-disabled')!=='true');
+    const selectModel=triggers.filter(el=>/select model/i.test(norm(el.getAttribute('aria-label')||el.innerText||el.textContent))||el.hasAttribute('data-model-picker-view-toggle'));
+    if(selectModel.length!==1)throw new Error('model picker toggle unavailable or ambiguous');
+    selectModel[0].click();
+    menu=await pollUI(()=>{const found=menuNow();return found&&matchesOf(found).length?found:null;},1500,uiPollControl);
+    if(!menu)throw new Error('requested model submenu unavailable');
+    rows=matchesOf(menu);
+    available=rowsOf(menu).map(el=>norm(el.innerText||el.textContent)).filter(Boolean);
+  }
+  if(rows.length!==1)throw new Error('requested model row unavailable or ambiguous');
+  if(rows[0].getAttribute('aria-disabled')==='true'||rows[0].disabled)throw new Error('requested model is disabled');
+  if(rows[0].getAttribute('aria-checked')!=='true'){
+    rows[0].click();
+    modelVerified=!!(await pollUI(async()=>{const updated=await open(),matches=matchesOf(updated);if(matches.length>1)throw new Error('requested model rows ambiguous');return matches.length===1&&matches[0].getAttribute('aria-checked')==='true';},1500,uiPollControl));
+  }else modelVerified=true;
+  if(!modelVerified)throw new Error('requested model could not be verified');
+}
 return {available_models:available,model_verified:modelVerified};
-}finally{try{const control=findControl();if(control&&(control.getAttribute('aria-expanded')==='true'||control.getAttribute('data-state')==='open')){control.click();await sleep(80);}}catch{}}
+}finally{try{const control=findControl();if(control&&(control.getAttribute('aria-expanded')==='true'||control.getAttribute('data-state')==='open')){control.click();await pollUI(()=>!menuNow()&&control.getAttribute('aria-expanded')!=='true',400,uiPollInput);}}catch{}}
 })()`,
-		visiblePrelude(), jsString(model), jsString(ComposerSelector), jsString(ModelControlSelector), jsString(ModelMenuSelector), jsString(ModelItemSelector), jsString(ModelItemSelector), jsString(ModelItemSelector))
+		visiblePrelude(), pagePollingPrelude(), jsString(model), jsString(ComposerSelector), jsString(ModelControlSelector), jsString(ModelMenuSelector), jsString(ModelItemSelector), jsString(ModelItemSelector), jsString(ModelItemSelector))
 }
 
 func configureControls(ctx context.Context, tab browser.BrowserTab, model string) (controlResult, error) {
@@ -255,8 +287,61 @@ return {ready:true};})()`, composerSafetyPrelude())
 
 func connectorAtTriggerExpression() string {
 	return fmt.Sprintf(`/*codemcp:connector-at-trigger*/(()=>{%s
-const c=readComposer(),text=(c.innerText||c.textContent||'').trim();
-return {empty:text==='',ready:text==='@',duplicate:text==='@@'};})()`, connectorReadOnlyComposerPrelude())
+const c=readComposer(),text=(c.innerText||c.textContent||'').replace(/[\u200B-\u200D\uFEFF\u00A0]/g,'').trim();
+return {empty:text==='',ready:text==='@'||text.startsWith('@'),duplicate:text.startsWith('@@')};})()`, connectorReadOnlyComposerPrelude())
+}
+
+func nativeComposerTextExpression(expected string) string {
+	return fmt.Sprintf(`/*codemcp:native-text-status*/(()=>{%s
+%s
+const c=readComposer(),expected=%s;
+return {ready:norm(composerText(c))===norm(expected)};})()`,
+		connectorReadOnlyComposerPrelude(), connectorMentionPrelude(), jsString(expected))
+}
+
+func waitNativeComposerText(ctx context.Context, tab browser.BrowserTab, expected string, timeout time.Duration) error {
+	stable := 0
+	needed := 2
+	if deadline, ok := ctx.Deadline(); ok && time.Until(deadline) < 2*uiPollInputInterval {
+		needed = 1
+	}
+	err := pollUI(ctx, timeout, uiPollInputInterval, func(pollCtx context.Context) (bool, error) {
+		var status nativeTextStatus
+		if err := tab.Evaluate(pollCtx, nativeComposerTextExpression(expected), &status); err != nil {
+			return false, err
+		}
+		if !status.Ready {
+			stable = 0
+			return false, nil
+		}
+		stable++
+		return stable >= needed, nil
+	})
+	if err != nil {
+		return fmt.Errorf("native composer text was not confirmed stable: %w", err)
+	}
+	return nil
+}
+
+func clearConnectorBeforeRetry(ctx context.Context, tab browser.BrowserTab) error {
+	if err := dismissConnectorMentionPicker(ctx, tab); err != nil {
+		return fmt.Errorf("dismiss connector picker before retry: %w", err)
+	}
+	var reset composerResetResult
+	if err := tab.Evaluate(ctx, resetComposerForConnectorExpression(), &reset); err != nil {
+		return fmt.Errorf("clear composer before retry: %w", err)
+	}
+	if !reset.Ready {
+		return fmt.Errorf("composer clear before retry was not verified")
+	}
+	var status connectorAtTriggerStatus
+	if err := tab.Evaluate(ctx, connectorAtTriggerExpression(), &status); err != nil {
+		return fmt.Errorf("verify cleared composer before retry: %w", err)
+	}
+	if !status.Empty {
+		return fmt.Errorf("composer was not empty after retry cleanup")
+	}
+	return nil
 }
 
 // Native key dispatch can report success without inserting @ into ChatGPT's
@@ -264,33 +349,49 @@ return {empty:text==='',ready:text==='@',duplicate:text==='@@'};})()`, connector
 // Input.insertText is an independent native input path. Check the editor
 // before and after this fallback to avoid duplicate '@' or stale content.
 func enterConnectorAtTrigger(ctx context.Context, tab browser.BrowserTab, keyboard browser.KeyboardInputTab) error {
-	keyErr := keyboard.PressKey(ctx, "@")
 	var status connectorAtTriggerStatus
-	deadline := time.Now().Add(220 * time.Millisecond)
-	for {
-		if err := tab.Evaluate(ctx, connectorAtTriggerExpression(), &status); err != nil {
+	if err := tab.Evaluate(ctx, connectorAtTriggerExpression(), &status); err != nil {
+		return err
+	}
+	if status.Ready {
+		return nil
+	}
+	if status.Duplicate {
+		if err := clearConnectorBeforeRetry(ctx, tab); err != nil {
 			return err
 		}
+	} else if !status.Empty {
+		return fmt.Errorf("unexpected composer content before native @ trigger")
+	}
+	keyErr := keyboard.PressKey(ctx, "@")
+	clearedAfterDuplicate := false
+	pollErr := pollUI(ctx, 850*time.Millisecond, uiPollInputInterval, func(pollCtx context.Context) (bool, error) {
+		if err := tab.Evaluate(pollCtx, connectorAtTriggerExpression(), &status); err != nil {
+			return false, err
+		}
 		if status.Ready {
-			return nil
+			return true, nil
 		}
 		if status.Duplicate {
-			if err := dismissConnectorMentionPicker(ctx, tab); err != nil {
-				return err
+			if err := clearConnectorBeforeRetry(pollCtx, tab); err != nil {
+				return false, fmt.Errorf("duplicate native @ trigger could not be safely cleared: %w", err)
 			}
-			var reset composerResetResult
-			if err := tab.Evaluate(ctx, resetComposerForConnectorExpression(), &reset); err != nil || !reset.Ready {
-				return fmt.Errorf("duplicate native @ trigger could not be safely cleared")
-			}
-			break
+			clearedAfterDuplicate = true
+			return true, nil
 		}
 		if !status.Empty {
-			return fmt.Errorf("native @ trigger left unexpected composer content")
+			return false, fmt.Errorf("native @ trigger left unexpected composer content")
 		}
-		if time.Now().After(deadline) {
-			break
-		}
-		if err := waitConnectorControl(ctx, 55*time.Millisecond); err != nil {
+		return false, nil
+	})
+	if pollErr == nil && !clearedAfterDuplicate {
+		return nil
+	}
+	if pollErr != nil && (!errors.Is(pollErr, context.DeadlineExceeded) || ctx.Err() != nil) {
+		return pollErr
+	}
+	if !clearedAfterDuplicate {
+		if err := clearConnectorBeforeRetry(ctx, tab); err != nil {
 			return err
 		}
 	}
@@ -304,7 +405,24 @@ func enterConnectorAtTrigger(ctx context.Context, tab browser.BrowserTab, keyboa
 		return err
 	}
 	if !status.Ready {
+		if status.Duplicate {
+			_ = clearConnectorBeforeRetry(ctx, tab)
+		}
 		return fmt.Errorf("native @ trigger did not persist in composer")
+	}
+	checks := 0
+	if err := pollUI(ctx, 250*time.Millisecond, uiPollInputInterval, func(pollCtx context.Context) (bool, error) {
+		if err := tab.Evaluate(pollCtx, connectorAtTriggerExpression(), &status); err != nil {
+			return false, err
+		}
+		if !status.Ready {
+			return false, fmt.Errorf("native @ trigger became unstable after text fallback")
+		}
+		checks++
+		return checks >= 2, nil
+	}); err != nil {
+		_ = clearConnectorBeforeRetry(ctx, tab)
+		return err
 	}
 	return nil
 }
@@ -329,23 +447,51 @@ token_count:chosen.length};})()`,
 func selectConnectorMenuItemExpression(connector string) string {
 	return fmt.Sprintf(`/*codemcp:connector-menu-select*/(()=>{%s
 const name=%s,canon=s=>(s||'').trim().replace(/\s+/g,' ').toLocaleLowerCase();
-readComposer();
-const menus=[...document.querySelectorAll('[data-composer-overlay-floating-ui="true"] [data-mention-list-scroll-area]')].filter(visible);
-if(menus.length>1)throw new Error('multiple visible ChatGPT mention menus');
+const editor=readComposer();
+const cleanText=s=>(s||'').replace(/[\u200B-\u200D\uFEFF\u00A0]/g,'').trim();
+if(!cleanText(editor.innerText||editor.textContent).startsWith('@'))return {ready:false,clicked:false,matches:0,available_items:0};
+const menus=[...document.querySelectorAll('[data-composer-overlay-floating-ui="true"] [data-mention-list-scroll-area],[data-mention-list-scroll-area],[data-composer-overlay-floating-ui="true"]')].filter(visible);
 if(menus.length===0)return {ready:false,clicked:false,matches:0,available_items:0};
-const sections=[...menus[0].querySelectorAll('[data-mention-section-id="plugins"]')].filter(visible);
-if(sections.length>1)throw new Error('multiple ChatGPT plugin sections');
+const deepestMenus=menus.filter(m=>!menus.some(other=>other!==m&&m.contains(other)));
+if(deepestMenus.length>1)throw new Error('multiple visible ChatGPT mention menus');
+const menu=deepestMenus[0];
+const pluginSections=[...menu.querySelectorAll('[data-mention-section-id="plugins"]')].filter(visible);
+if(pluginSections.length>1)throw new Error('multiple ChatGPT plugin sections');
+const sections=pluginSections.length?pluginSections:[...menu.querySelectorAll('[data-mention-section-id],[data-mention-section-items]')].filter(visible);
 if(sections.length===0)return {ready:true,clicked:false,matches:0,available_items:0};
-const buttons=[...sections[0].querySelectorAll(':scope > [data-mention-section-items] > button[data-list-navigation-item="true"]')].filter(visible);
-const label=button=>button.querySelector('[data-menu-row-content] span.min-w-0.truncate.shrink-0')?.textContent||'';
-const matches=buttons.filter(button=>canon(label(button))===canon(name));
-if(matches.length>1)throw new Error('duplicate ChatGPT connector menu items');
-if(matches.length===0)return {ready:true,clicked:false,matches:0,available_items:buttons.length};
-const chosen=matches[0];
+const buttons=sections.flatMap(s=>[...s.querySelectorAll('[data-mention-section-items] > button,[data-mention-section-items] > [role="option"],[data-mention-section-items] > [role="menuitem"],button[data-list-navigation-item="true"]')]).filter(visible);
+const uniqueButtons=[...new Set(buttons)];
+if(uniqueButtons.length===0)return {ready:true,clicked:false,matches:0,available_items:0};
+const label=button=>{
+  const row=button.querySelector('[data-menu-row-content]')||button;
+  const specific=row.querySelector('[data-menu-item-label],[data-menu-row-title],span.truncate,[class*="truncate"]');
+  if(specific&&(specific.textContent||'').trim().length>0)return specific.textContent.trim();
+  const textSpan=[...row.querySelectorAll('span')].find(s=>(s.textContent||'').trim().length>0);
+  if(textSpan)return textSpan.textContent.trim();
+  return (button.getAttribute('aria-label')||button.innerText||button.textContent||'').trim();
+};
+const matches=uniqueButtons.filter(button=>{
+  const l=canon(label(button)), n=canon(name);
+  if(l===n)return true;
+  const aria=canon(button.getAttribute('aria-label')||'');
+  if(aria===n)return true;
+  const full=canon(button.innerText||button.textContent||'');
+  return full===n||full.startsWith(n+' ')||full.startsWith(n+'\n');
+});
+const exact=matches.filter(b=>canon(label(b))===canon(name)||canon(b.getAttribute('aria-label')||'')===canon(name));
+const finalMatches=exact.length===1?exact:matches;
+if(finalMatches.length>1)throw new Error('duplicate ChatGPT connector menu items');
+if(finalMatches.length===0)return {ready:true,clicked:false,matches:0,available_items:uniqueButtons.length};
+const chosen=finalMatches[0];
 if(chosen.disabled||chosen.getAttribute('aria-disabled')==='true')throw new Error('connector menu item is disabled');
 if(!chosen.isConnected)throw new Error('connector menu changed before selection');
+chosen.focus();
+if(typeof PointerEvent!=='undefined'){try{chosen.dispatchEvent(new PointerEvent('pointerdown',{bubbles:true,cancelable:true}));}catch(_){}}
+try{chosen.dispatchEvent(new MouseEvent('mousedown',{bubbles:true,cancelable:true}));}catch(_){}
+if(typeof PointerEvent!=='undefined'){try{chosen.dispatchEvent(new PointerEvent('pointerup',{bubbles:true,cancelable:true}));}catch(_){}}
+try{chosen.dispatchEvent(new MouseEvent('mouseup',{bubbles:true,cancelable:true}));}catch(_){}
 chosen.click();
-return {ready:true,clicked:true,matches:1,available_items:buttons.length};})()`,
+return {ready:true,clicked:true,matches:1,available_items:uniqueButtons.length};})()`,
 		connectorReadOnlyComposerPrelude(), jsString(connector))
 }
 
@@ -391,9 +537,9 @@ func activateConnectorWithDiagnostics(ctx context.Context, tab browser.BrowserTa
 		diagnostics.Menu, diagnostics.Typed = "native_keyboard_unavailable", "native_keyboard_unavailable"
 		return ConnectorRoutePlainText, diagnostics, nil
 	}
-	menuBudget := 5 * time.Second
+	menuBudget := 2*connectorMenuPollTimeout + 2*time.Second
 	if deadline, ok := ctx.Deadline(); ok {
-		menuBudget = time.Until(deadline) * 2 / 5
+		menuBudget = min(menuBudget, time.Until(deadline)*2/3)
 		if menuBudget <= 0 {
 			return ConnectorRouteNone, diagnostics, ctx.Err()
 		}
@@ -481,32 +627,23 @@ func activateConnectorByMenuAttempts(ctx context.Context, tab browser.BrowserTab
 		// If a prior selection never committed, its floating portal may still
 		// intercept the editor. Dismiss it *before* focusing/resetting the
 		// editor, including on the second attempt.
-		if err := dismissConnectorMentionPicker(ctx, tab); err != nil {
+		if err := clearConnectorBeforeRetry(ctx, tab); err != nil {
 			return err
-		}
-		var reset composerResetResult
-		if err := tab.Evaluate(ctx, resetComposerForConnectorExpression(), &reset); err != nil {
-			return err
-		}
-		if !reset.Ready {
-			return fmt.Errorf("composer reset could not be verified")
 		}
 		if err := enterConnectorAtTrigger(ctx, tab, keyboard); err != nil {
 			return err
 		}
 		clicked := false
-		// The floating @ menu shell can appear immediately while the plugins
-		// section is still loading asynchronously. The previous 10x80ms loop
-		// reset the menu before this list appeared (observed >2s on live web).
-		// Give the first activation most of its allotted time; preserve a
-		// smaller window for the second activation when the first UI is stale.
-		pollUntil, hasDeadline := ctx.Deadline()
-		if !hasDeadline {
-			pollUntil = time.Now().Add(4 * time.Second)
-			hasDeadline = true
-		}
-		if hasDeadline && attempt == 0 && maxAttempts > 1 {
-			pollUntil = time.Now().Add(time.Until(pollUntil) * 3 / 4)
+		pollUntil := time.Now().Add(connectorMenuPollTimeout)
+		if deadline, ok := ctx.Deadline(); ok {
+			deadline = deadline.Add(-min(250*time.Millisecond, time.Until(deadline)/4))
+			if attempt < maxAttempts-1 {
+				deadline = time.Now().Add(time.Until(deadline) * time.Duration(maxAttempts-attempt) /
+					time.Duration(maxAttempts-attempt+1))
+			}
+			if deadline.Before(pollUntil) {
+				pollUntil = deadline
+			}
 		}
 		for {
 			if err := tab.Evaluate(ctx, selectConnectorMenuItemExpression(connector), &lastMenu); err != nil {
@@ -516,46 +653,42 @@ func activateConnectorByMenuAttempts(ctx context.Context, tab browser.BrowserTab
 				clicked = true
 				break
 			}
-			delay := 120 * time.Millisecond
-			if hasDeadline {
-				remaining := time.Until(pollUntil)
-				if remaining <= 0 {
-					break
-				}
-				if remaining < delay {
-					delay = remaining
-				}
+			remaining := time.Until(pollUntil)
+			if remaining <= 0 {
+				break
 			}
-			if err := waitConnectorControl(ctx, delay); err != nil {
+			if err := waitConnectorControl(ctx, min(uiPollPopupInterval, remaining)); err != nil {
 				return err
 			}
 		}
 		if !clicked {
+			if err := ctx.Err(); err != nil {
+				return err
+			}
+			if err := clearConnectorBeforeRetry(ctx, tab); err != nil {
+				return err
+			}
 			continue
 		}
-		for probeAttempt := 0; probeAttempt < 8; probeAttempt++ {
-			if err := tab.Evaluate(ctx, probeConnectorExpression(connector), &last); err != nil {
+		if err := pollUI(ctx, 1100*time.Millisecond, uiPollControlInterval, func(pollCtx context.Context) (bool, error) {
+			if err := tab.Evaluate(pollCtx, probeConnectorExpression(connector), &last); err != nil {
+				return false, err
+			}
+			return last.Confirmed, nil
+		}); err == nil {
+			if err := dismissConnectorMentionPicker(ctx, tab); err != nil {
 				return err
 			}
-			if last.Confirmed {
-				// The selected mention may exist while a stale floating menu is
-				// still visible. Dismiss it without changing the structured token
-				// and prove the token again before any prompt insertion.
-				if err := dismissConnectorMentionPicker(ctx, tab); err != nil {
-					return err
-				}
-				var retained connectorProbeResult
-				if err := tab.Evaluate(ctx, probeConnectorExpression(connector), &retained); err != nil {
-					return err
-				}
-				if !retained.Confirmed {
-					return fmt.Errorf("connector token disappeared while closing the mention menu")
-				}
-				return nil
-			}
-			if err := waitConnectorControl(ctx, 80*time.Millisecond); err != nil {
+			var retained connectorProbeResult
+			if err := tab.Evaluate(ctx, probeConnectorExpression(connector), &retained); err != nil {
 				return err
 			}
+			if !retained.Confirmed {
+				return fmt.Errorf("connector token disappeared while closing the mention menu")
+			}
+			return nil
+		} else if !errors.Is(err, context.DeadlineExceeded) || ctx.Err() != nil {
+			return err
 		}
 	}
 	return fmt.Errorf("ChatGPT connector menu did not resolve the configured plugin after %d bounded attempts (menu_ready=%t available_plugins=%d clicked=%t token_count=%d)", maxAttempts, lastMenu.Ready, lastMenu.AvailableItems, lastMenu.Clicked, last.TokenCount)
@@ -581,25 +714,23 @@ func activateConnectorByTyping(ctx context.Context, tab browser.BrowserTab, conn
 	if err := keyboard.InsertText(ctx, connector); err != nil {
 		return err
 	}
-	if err := waitConnectorControl(ctx, 240*time.Millisecond); err != nil {
+	if err := waitNativeComposerText(ctx, tab, "@"+connector, 1100*time.Millisecond); err != nil {
 		return err
 	}
 	if err := keyboard.PressKey(ctx, " "); err != nil {
 		return err
 	}
-	for attempt := 0; attempt < 8; attempt++ {
+	err := pollUI(ctx, 1400*time.Millisecond, uiPollControlInterval, func(pollCtx context.Context) (bool, error) {
 		var proof connectorProbeResult
-		if err := tab.Evaluate(ctx, probeConnectorExpression(connector), &proof); err != nil {
-			return err
+		if err := tab.Evaluate(pollCtx, probeConnectorExpression(connector), &proof); err != nil {
+			return false, err
 		}
-		if proof.Confirmed {
-			return nil
-		}
-		if err := waitConnectorControl(ctx, 80*time.Millisecond); err != nil {
-			return err
-		}
+		return proof.Confirmed, nil
+	})
+	if err != nil {
+		return fmt.Errorf("native typed connector did not resolve to a structured mention: %w", err)
 	}
-	return fmt.Errorf("native typed connector did not resolve to a structured mention")
+	return nil
 }
 
 func waitConnectorControl(ctx context.Context, duration time.Duration) error {
@@ -689,22 +820,8 @@ func attachPlainPrompt(ctx context.Context, tab browser.BrowserTab, prompt, conn
 		}
 		full := connectorRoutePrefix(connector) + prompt
 		if err := insertPlainTextChunks(ctx, keyboard, full); err == nil {
-			// Permit the rich editor to commit the native input on real surfaces.
-			// Tiny test/control budgets must not be consumed by a fixed delay.
-			settle := 100 * time.Millisecond
-			if deadline, hasDeadline := ctx.Deadline(); hasDeadline {
-				remaining := time.Until(deadline)
-				if remaining <= 0 {
-					return promptAttachResult{}, ctx.Err()
-				}
-				if remaining < 200*time.Millisecond {
-					settle = 0
-				}
-			}
-			if settle > 0 {
-				if err := waitConnectorControl(ctx, settle); err != nil {
-					return promptAttachResult{}, err
-				}
+			if err := waitNativeComposerText(ctx, tab, full, 900*time.Millisecond); err != nil {
+				return promptAttachResult{}, err
 			}
 			// Inserting a literal @prefix through native CDP can reopen the
 			// mention picker even though no plugin item was selected. Close that
@@ -771,7 +888,7 @@ type connectorPickerStatus struct {
 func connectorPickerStatusExpression() string {
 	return fmt.Sprintf(`/*codemcp:mention-picker-status*/(()=>{%s
 if(location.origin!=='https://chatgpt.com')throw new Error('mention picker origin changed');
-const panels=[...document.querySelectorAll('[data-composer-overlay-floating-ui="true"] [data-mention-list-scroll-area]')].filter(visible);
+const panels=[...document.querySelectorAll('[data-mention-list-scroll-area]')].filter(visible);
 if(panels.length>1)throw new Error('multiple visible mention menus');
 return {open:panels.length===1};})()`, visiblePrelude())
 }
@@ -781,7 +898,7 @@ return {open:panels.length===1};})()`, visiblePrelude())
 // receive this focused-editor keydown when native CDP dispatch is dropped.
 func dismissConnectorPickerDOMExpression() string {
 	return fmt.Sprintf(`/*codemcp:mention-picker-dismiss*/(()=>{%s
-const c=readComposer(),menus=[...document.querySelectorAll('[data-composer-overlay-floating-ui="true"] [data-mention-list-scroll-area]')].filter(visible);
+const c=readComposer(),menus=[...document.querySelectorAll('[data-mention-list-scroll-area]')].filter(visible);
 if(menus.length>1)throw new Error('multiple mention pickers before dismissal');
 if(menus.length===0)return {attempted:false};
 c.dispatchEvent(new KeyboardEvent('keydown',{key:'Escape',code:'Escape',bubbles:true,cancelable:true}));
@@ -789,14 +906,18 @@ return {attempted:true};})()`, connectorReadOnlyComposerPrelude())
 }
 
 func dismissConnectorMentionPicker(ctx context.Context, tab browser.BrowserTab) error {
-	isOpen := func() (bool, error) {
+	isOpen := func(probeCtx context.Context) (bool, error) {
 		var status connectorPickerStatus
-		if err := tab.Evaluate(ctx, connectorPickerStatusExpression(), &status); err != nil {
+		if err := tab.Evaluate(probeCtx, connectorPickerStatusExpression(), &status); err != nil {
 			return false, err
 		}
 		return status.Open, nil
 	}
-	open, err := isOpen()
+	closed := func(probeCtx context.Context) (bool, error) {
+		open, err := isOpen(probeCtx)
+		return !open, err
+	}
+	open, err := isOpen(ctx)
 	if err != nil || !open {
 		return err
 	}
@@ -804,11 +925,9 @@ func dismissConnectorMentionPicker(ctx context.Context, tab browser.BrowserTab) 
 		// CDP may report success yet never deliver the native key event.
 		// Check DOM state rather than trusting the callback response.
 		if keyboard.PressKey(ctx, "\x1b") == nil {
-			if err := waitConnectorControl(ctx, 80*time.Millisecond); err != nil {
-				return err
-			}
-			open, err = isOpen()
-			if err != nil || !open {
+			if err := pollUI(ctx, 350*time.Millisecond, uiPollInputInterval, closed); err == nil {
+				return nil
+			} else if !errors.Is(err, context.DeadlineExceeded) || ctx.Err() != nil {
 				return err
 			}
 		}
@@ -819,13 +938,9 @@ func dismissConnectorMentionPicker(ctx context.Context, tab browser.BrowserTab) 
 	if err := tab.Evaluate(ctx, dismissConnectorPickerDOMExpression(), &dismissal); err != nil {
 		return err
 	}
-	if dismissal.Attempted {
-		if err := waitConnectorControl(ctx, 80*time.Millisecond); err != nil {
-			return err
-		}
-	}
-	open, err = isOpen()
-	if err != nil || !open {
+	if err := pollUI(ctx, 350*time.Millisecond, uiPollInputInterval, closed); err == nil {
+		return nil
+	} else if !errors.Is(err, context.DeadlineExceeded) || ctx.Err() != nil {
 		return err
 	}
 	return fmt.Errorf("ChatGPT mention menu remained open after bounded native and DOM dismissal")
@@ -836,10 +951,11 @@ func dismissConnectorMentionPicker(ctx context.Context, tab browser.BrowserTab) 
 func activatePlainSendExpression(connector, prompt string) string {
 	return fmt.Sprintf(`/*codemcp:send-plain*/(async()=>{%s
 %s
+%s
 const c=safeComposer(),name=%s,expected=%s;
-const form=c.closest('form'),sleep=ms=>new Promise(r=>setTimeout(r,ms));
+const form=c.closest('form');
 const integrity=s=>(s||'').replace(/\r\n/g,'\n').trim();
-for(let attempt=0;attempt<40;attempt++){
+const sent=await pollUI(()=>{
   const sends=[...form.querySelectorAll(%s)].filter(visible);
   if(sends.length>1)throw new Error('send control is ambiguous');
   if(sends.length===1&&sends[0].disabled!==true&&sends[0].getAttribute('aria-disabled')!=='true'){
@@ -847,12 +963,13 @@ for(let attempt=0;attempt<40;attempt++){
     if(integrity(composerText(c))!==integrity(expected))throw new Error('plain connector prompt changed before Send');
     if(connectorTokens(c,name).length!==0)throw new Error('unexpected structured mention in plain fallback');
     if([...document.querySelectorAll('[data-mention-list-scroll-area]')].some(visible))throw new Error('mention picker still open before plain fallback Send');
-    sends[0].click();return {activated:true};
+    sends[0].click();return true;
   }
-  await sleep(100);
-}
-throw new Error('send control did not become ready');})()`,
-		composerSafetyPrelude(), connectorMentionPrelude(), jsString(connector), jsString(connectorRoutePrefix(connector)+prompt), jsString(SendButtonSelector))
+  return false;
+},4000,uiPollControl);
+if(!sent)throw new Error('send control did not become ready');
+return {activated:true};})()`,
+		composerSafetyPrelude(), connectorMentionPrelude(), pagePollingPrelude(), jsString(connector), jsString(connectorRoutePrefix(connector)+prompt), jsString(SendButtonSelector))
 }
 
 func activatePlainSend(ctx context.Context, tab browser.BrowserTab, connector, prompt string) (sendResult, error) {
@@ -874,9 +991,10 @@ func activateSendExpression(connector ...string) string {
 	}
 	return fmt.Sprintf(`/*codemcp:send*/(async()=>{%s
 %s
-const name=%s,expected=%s, sleep=ms=>new Promise(r=>setTimeout(r,ms));
+%s
+const name=%s,expected=%s;
 const composer=safeComposer(),form=composer.closest('form');
-for(let attempt=0;attempt<40;attempt++){
+const sent=await pollUI(()=>{
   const sends=[...form.querySelectorAll(%s)].filter(visible);
   if(sends.length>1)throw new Error('send control is ambiguous');
   if(sends.length===1){
@@ -888,13 +1006,14 @@ for(let attempt=0;attempt<40;attempt++){
         if(chosen.length!==1||!connectorAtStart(current,chosen[0]))throw new Error('connector mention lost before submission');
         if(expected&&norm(textAfterConnector(current,chosen[0]))!==norm(expected))throw new Error('structured connector prompt changed before Send');
       }else if(expected&&norm(composerText(current))!==norm(expected))throw new Error('composer prompt changed before Send');
-      send.click();return {activated:true};
+      send.click();return true;
     }
   }
-  await sleep(100);
-}
-throw new Error('send control did not become ready');})()`,
-		composerSafetyPrelude(), connectorMentionPrelude(), jsString(name), jsString(prompt), jsString(SendButtonSelector))
+  return false;
+},4000,uiPollControl);
+if(!sent)throw new Error('send control did not become ready');
+return {activated:true};})()`,
+		composerSafetyPrelude(), connectorMentionPrelude(), pagePollingPrelude(), jsString(name), jsString(prompt), jsString(SendButtonSelector))
 }
 
 func activateSend(ctx context.Context, tab browser.BrowserTab, connector, prompt string) (sendResult, error) {
@@ -928,8 +1047,8 @@ type onboardingResult struct {
 // so it never double-clicks Continue after a delayed state transition.
 func temporaryChatOnboardingExpression(allowClick bool) string {
 	return fmt.Sprintf(`/*codemcp:onboarding*/(async()=>{%s
+%s
 if(location.origin!=='https://chatgpt.com'||location.pathname!=='/'||new URL(location.href).searchParams.get('temporary-chat')!=='true')throw new Error('onboarding requires Temporary Chat');
-const sleep=ms=>new Promise(resolve=>setTimeout(resolve,ms));
 const visibleDialogs=()=>[...document.querySelectorAll('[role="dialog"],[role="alertdialog"]')].filter(visible);
 const recognized=el=>{
   const text=(el.innerText||el.textContent||'').replace(/\s+/g,' ').trim();
@@ -946,14 +1065,14 @@ const buttons=[...matches[0].querySelectorAll('button')].filter(visible).filter(
 if(buttons.length!==1)throw new Error('Temporary Chat onboarding Continue unavailable or ambiguous');
 if(buttons[0].disabled||buttons[0].getAttribute('aria-disabled')==='true'||buttons[0].closest('[inert]'))throw new Error('Temporary Chat onboarding Continue disabled');
 buttons[0].click();
-for(let attempt=0;attempt<5;attempt++){
-  await sleep(45);
+const closed=await pollUI(()=>{
   const now=visibleDialogs();
-  if(now.length===0)return {pending:false,clicked:true};
+  if(now.length===0)return true;
   if(now.length!==1||!recognized(now[0]))throw new Error('unrelated dialog replaced Temporary Chat onboarding');
-}
-return {pending:true,clicked:true};
-})()`, visiblePrelude(), allowClick)
+  return false;
+},500,uiPollInput);
+return {pending:!closed,clicked:true};
+})()`, visiblePrelude(), pagePollingPrelude(), allowClick)
 }
 
 func dismissTemporaryChatOnboarding(ctx context.Context, tab browser.BrowserTab, allowClick bool) (onboardingResult, error) {

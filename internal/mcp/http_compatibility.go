@@ -97,7 +97,11 @@ func (h *HTTPRuntime) CompatibleHandler(cloudflare bool) (http.Handler, error) {
 	}
 	ingress.once.Do(func() {
 		ingress.ctx, ingress.cancel = context.WithCancel(context.Background())
-		ingress.server, ingress.err = NewSDKServerWithProfileAuth(h.Server.Tools, source, "", "", h.Server.Profile, h.Server.AuthRequirements...)
+		profile := h.Server.Profile
+		if cloudflare && (profile == nil || profile.ID() == BaseProfileID) {
+			profile = OpenAIProfile()
+		}
+		ingress.server, ingress.err = NewSDKServerWithProfileAuth(h.Server.Tools, source, "", "", profile, h.Server.AuthRequirements...)
 		if ingress.err != nil {
 			return
 		}
@@ -111,7 +115,7 @@ func (h *HTTPRuntime) CompatibleHandler(cloudflare bool) (http.Handler, error) {
 			SessionTimeout:               30 * time.Minute,
 			PropagateRequestCancellation: true,
 		})
-		ingress.modernServer, ingress.err = NewSDKServerWithProfileAuth(h.Server.Tools, source, "", "", h.Server.Profile, h.Server.AuthRequirements...)
+		ingress.modernServer, ingress.err = NewSDKServerWithProfileAuth(h.Server.Tools, source, "", "", profile, h.Server.AuthRequirements...)
 		if ingress.err != nil {
 			return
 		}
@@ -128,7 +132,7 @@ func (h *HTTPRuntime) CompatibleHandler(cloudflare bool) (http.Handler, error) {
 			if server := ingress.principals[principal]; server != nil {
 				return server.Server
 			}
-			server, err := NewSDKServerWithProfileAuth(h.Server.Tools, source, "", "", h.Server.Profile, h.Server.AuthRequirements...)
+			server, err := NewSDKServerWithProfileAuth(h.Server.Tools, source, "", "", profile, h.Server.AuthRequirements...)
 			if err != nil {
 				return nil
 			}
@@ -158,6 +162,7 @@ func (h *HTTPRuntime) CompatibleHandler(cloudflare bool) (http.Handler, error) {
 		defer stop()
 		r = r.WithContext(ctx)
 		if hasCodeMCPExtendedHeaders(r.Header) {
+			r = r.WithContext(tools.WithCallSource(r.Context(), source))
 			if principal := auth.VerifiedTokenPrincipal(r.Context()); principal != "" {
 				r = r.WithContext(tools.WithTrustedControllerID(r.Context(), "authenticated:"+source+":"+principal))
 			}

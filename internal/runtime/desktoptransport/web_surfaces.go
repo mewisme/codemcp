@@ -146,6 +146,7 @@ type WebSurfaceBridge struct {
 	caller       webSurfaceCaller
 	hosts        map[desktopprotocol.SessionID]*webSurfaceHost
 	leases       map[string]*webSurfaceLease
+	debug        map[string]*debugWebSurfaceLease
 	primary      map[desktopprotocol.SessionID]*webSurfaceLease
 	closed       bool
 	now          func() time.Time
@@ -155,7 +156,7 @@ type WebSurfaceBridge struct {
 func newWebSurfaceBridge(agents *managedagent.Manager, associations *AgentSurfaceRegistry, caller webSurfaceCaller) *WebSurfaceBridge {
 	return &WebSurfaceBridge{
 		agents: agents, associations: associations, caller: caller,
-		hosts: map[desktopprotocol.SessionID]*webSurfaceHost{}, leases: map[string]*webSurfaceLease{}, primary: map[desktopprotocol.SessionID]*webSurfaceLease{},
+		hosts: map[desktopprotocol.SessionID]*webSurfaceHost{}, leases: map[string]*webSurfaceLease{}, debug: map[string]*debugWebSurfaceLease{}, primary: map[desktopprotocol.SessionID]*webSurfaceLease{},
 		now: time.Now, idleTTL: browser.DefaultAgentIdleTTL,
 	}
 }
@@ -218,6 +219,21 @@ func (bridge *WebSurfaceBridge) failHost(sessionID desktopprotocol.SessionID, re
 		}
 		if lease.tab != nil {
 			tabs = append(tabs, lease.tab)
+		}
+	}
+	for id, record := range bridge.debug {
+		if record.sessionID != sessionID {
+			continue
+		}
+		delete(bridge.debug, id)
+		if record.timer != nil {
+			record.timer.Stop()
+		}
+		if record.associated {
+			failed = append(failed, record.surfaceID)
+		}
+		if record.tab != nil {
+			tabs = append(tabs, record.tab)
 		}
 	}
 	bridge.mu.Unlock()

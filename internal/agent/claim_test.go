@@ -74,6 +74,9 @@ func TestClaimRejectsWrongAgentTokenAndSessionReuse(t *testing.T) {
 	if _, ok := manager.SessionBinding("session-a"); ok {
 		t.Fatal("wrong-agent token created a session binding")
 	}
+	if _, err := manager.ConsumeClaim(first.ID, firstClaim.Token(), "parent-session"); !errors.Is(err, ErrSessionBound) {
+		t.Fatalf("child claimed owner session: %v", err)
+	}
 	if _, err := manager.ConsumeClaim(first.ID, firstClaim.Token(), "session-a"); err != nil {
 		t.Fatal(err)
 	}

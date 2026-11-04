@@ -81,7 +81,20 @@ func (s *SettingService) ApplyAtRevision(ctx context.Context, expected int64, ch
 		if err != nil {
 			return err
 		}
-		if result.Revision != expected && result.Revision != expected+1 {
+		if result.Revision == expected {
+			// A successful no-op CAS must still consume its generation.
+			if err := config.SaveAtWithTunnelCredentialMutations(config.RootPath(), result.Config, config.TunnelCredentialMutations{
+				RuntimeKey: config.TunnelCredentialMutation{Operation: config.TunnelCredentialKeep},
+				AdminKey:   config.TunnelCredentialMutation{Operation: config.TunnelCredentialKeep},
+			}); err != nil {
+				return err
+			}
+			result.Revision, err = config.Revision()
+			if err != nil {
+				return err
+			}
+		}
+		if result.Revision != expected+1 {
 			return fmt.Errorf("configuration generation advanced unexpectedly: expected %d, got %d", expected, result.Revision)
 		}
 		return nil

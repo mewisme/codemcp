@@ -19,6 +19,7 @@ type AgentSurfaceOwner string
 const (
 	AgentSurfaceOwnerLauncherPrimary AgentSurfaceOwner = "launcher_primary"
 	AgentSurfaceOwnerManagedAgent    AgentSurfaceOwner = "managed_agent"
+	AgentSurfaceOwnerDebugSession    AgentSurfaceOwner = "debug_session"
 )
 
 type AgentSurfaceState string
@@ -79,6 +80,14 @@ func (registry *AgentSurfaceRegistry) AcquireAgent(surfaceID desktopprotocol.Sur
 		return AgentSurface{}, errors.New("agent surface workspace_id is required")
 	}
 	return registry.acquire(AgentSurface{SurfaceID: surfaceID, Owner: AgentSurfaceOwnerManagedAgent, AgentID: agent.ID, WorkspaceID: agent.WorkspaceID})
+}
+
+func (registry *AgentSurfaceRegistry) AcquireDebug(surfaceID desktopprotocol.SurfaceID, workspaceID string) (AgentSurface, error) {
+	workspaceID = strings.TrimSpace(workspaceID)
+	if workspaceID == "" {
+		return AgentSurface{}, errors.New("debug surface workspace is required")
+	}
+	return registry.acquire(AgentSurface{SurfaceID: surfaceID, Owner: AgentSurfaceOwnerDebugSession, WorkspaceID: workspaceID})
 }
 
 func (registry *AgentSurfaceRegistry) acquire(surface AgentSurface) (AgentSurface, error) {

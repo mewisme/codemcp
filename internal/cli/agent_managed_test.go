@@ -19,6 +19,13 @@ import (
 	"go.mewis.me/codemcp/internal/tools"
 )
 
+func TestManagedAgentSpawnCLIExposesPreferredConnector(t *testing.T) {
+	flag := managedAgentSpawnCommand().Flags().Lookup("connector-name")
+	if flag == nil || flag.DefValue != "" {
+		t.Fatal("managed agent spawn must expose optional --connector-name")
+	}
+}
+
 func TestManagedAgentPresentationConvertsOnlyTypedMarkdown(t *testing.T) {
 	const source = "# Heading\n\n**bold** and [link](https://example.com)\n\n- [x] done"
 	for _, test := range []struct {

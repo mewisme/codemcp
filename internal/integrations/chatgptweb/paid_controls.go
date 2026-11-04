@@ -16,14 +16,37 @@ import (
 func paidPickerPrelude() string {
 	return fmt.Sprintf(`%s
 %s
+%s
 const sleep=ms=>new Promise(resolve=>setTimeout(resolve,ms));
 const label=el=>(el.getAttribute('aria-label')||el.innerText||el.textContent||'').replace(/\s+/g,' ').trim();
 const disabled=el=>!!(el.disabled||el.closest('[aria-disabled="true"],[inert]')||el.getAttribute('data-disabled')==='true');
 const modelControl=()=>{const buttons=controls();if(buttons.length!==1)throw new Error('model control unavailable or ambiguous');return buttons[0];};
-const sliderCandidates=menu=>[...menu.querySelectorAll('[role="slider"][aria-valuenow]')].filter(el=>{
-  const owner=el.closest('[data-model-picker-power-slider],[role="menuitem"][data-reasoning-slider]');
-  return owner?visible(owner):visible(el);
-});
+const triggerClick=btn=>{
+  try{btn.focus();}catch(_){}
+  if(typeof PointerEvent!=='undefined'){try{btn.dispatchEvent(new PointerEvent('pointerdown',{bubbles:true,cancelable:true}));}catch(_){}}
+  try{btn.dispatchEvent(new MouseEvent('mousedown',{bubbles:true,cancelable:true}));}catch(_){}
+  if(typeof PointerEvent!=='undefined'){try{btn.dispatchEvent(new PointerEvent('pointerup',{bubbles:true,cancelable:true}));}catch(_){}}
+  try{btn.dispatchEvent(new MouseEvent('mouseup',{bubbles:true,cancelable:true}));}catch(_){}
+  btn.click();
+};
+const sliderAttr=(el,name)=>el?(el.getAttribute(name)||el.closest('['+name+']')?.getAttribute(name)||el.querySelector('['+name+']')?.getAttribute(name)||''):'';
+const sliderCandidates=menu=>{
+  const levels=[
+    '[role="slider"][aria-valuenow]',
+    '[data-model-picker-power-slider] [aria-valuenow][aria-valuemin][aria-valuemax],[data-model-reasoning-effort-slider] [aria-valuenow][aria-valuemin][aria-valuemax]',
+    '[data-model-picker-power-slider][aria-valuenow][aria-valuemin][aria-valuemax],[data-model-reasoning-effort-slider][aria-valuenow][aria-valuemin][aria-valuemax],[role="menuitem"][data-reasoning-slider][aria-valuenow][aria-valuemin][aria-valuemax]'
+  ];
+  for(const selector of levels){
+    const matches=menu.matches?.(selector)?[menu]:[];
+    const items=[...matches,...menu.querySelectorAll(selector)].filter(el=>{
+      const owner=el.closest('[data-model-picker-power-slider],[data-model-reasoning-effort-slider]');
+      const row=el.closest('[role="menuitem"][data-reasoning-slider]');
+      return (owner&&visible(owner))||(row&&visible(row))||visible(el);
+    });
+    if(items.length)return items;
+  }
+  return [];
+};
 const sliderKeyTarget=slider=>{
   const row=slider.closest('[role="menuitem"][data-reasoning-slider]');
   return row&&visible(row)?row:slider;
@@ -31,15 +54,20 @@ const sliderKeyTarget=slider=>{
 const openPicker=async()=>{
   if(location.origin!=='https://chatgpt.com')throw new Error('model picker origin changed');
   if([...document.querySelectorAll(%s)].filter(visible).length!==1)throw new Error('composer count changed');
-  const button=modelControl();
-  if(!expanded(button)&&knownPopovers().length===0)button.click();
-  const until=Date.now()+1000;
-  while(true){
+  let lastClick=0;
+  const menu=await pollUI(()=>{
     const menus=knownPopovers();
+    if(menus.length>1)return null;
     if(menus.length===1)return menus[0].closest('[role="menu"]')||menus[0];
-    if(menus.length>1||Date.now()>=until)throw new Error('model picker unavailable or ambiguous');
-    await sleep(70);
-  }
+    const button=modelControl();
+    if(!expanded(button)&&Date.now()-lastClick>=600){
+      lastClick=Date.now();
+      triggerClick(button);
+    }
+    return null;
+  },4000,uiPollControl);
+  if(!menu)throw new Error('model picker unavailable or ambiguous');
+  return menu;
 };
 const preferChatMode=async()=>{
   const editors=[...document.querySelectorAll(%s)].filter(visible);
@@ -61,13 +89,55 @@ const preferChatMode=async()=>{
   const active=el=>el.getAttribute('aria-selected')==='true'||el.getAttribute('aria-checked')==='true'||el.getAttribute('data-state')==='active';
   if(active(work[0])&&!active(chat[0])){
     if(disabled(chat[0]))throw new Error('Chat mode disabled');
-    chat[0].click();await sleep(90);
+    chat[0].click();
+    const verified=await pollUI(()=>{
     const refreshed=[...document.querySelectorAll('[data-testid="composer-mode-switcher"],[data-chat-mode-switcher], [role="tablist"]')].filter(visible)
       .filter(el=>el.closest('form')===form||form.parentElement?.contains(el));
     const chatNow=refreshed.flatMap(el=>[...el.querySelectorAll('button,[role="tab"],[role="radio"]')]).filter(visible).filter(el=>label(el)==='Chat');
-    if(chatNow.length!==1||!active(chatNow[0]))throw new Error('Chat mode was not verified');
+    if(chatNow.length>1)throw new Error('Chat mode was not verified');
+    return chatNow.length===1&&active(chatNow[0]);
+    },650,uiPollInput);
+    if(!verified)throw new Error('Chat mode was not verified');
   }
-};`, visiblePrelude(), modelPopoverDetectionPrelude(), jsString(ComposerSelector), jsString(ComposerSelector))
+};`, visiblePrelude(), modelPopoverDetectionPrelude(), pagePollingPrelude(), jsString(ComposerSelector), jsString(ComposerSelector))
+}
+
+func inspectSelectedReasoningEffortExpression(effort EffortIntent) string {
+	level := "medium"
+	if effort == EffortHigh {
+		level = "high"
+	}
+	return fmt.Sprintf(`/*codemcp:selected-effort-inspect*/(()=>{%s
+const editors=[...document.querySelectorAll(%s)].filter(visible);
+if(location.origin!=='https://chatgpt.com'||editors.length!==1)return {verified:false};
+const form=editors[0].closest('form');
+if(!form)return {verified:false};
+const region=form.parentElement&&form.parentElement!==document.body?form.parentElement:form;
+const controls=[...region.querySelectorAll('button[data-composer-navigation-target="reasoning"][data-selected-reasoning-effort]')].filter(visible);
+if(controls.length!==1||!form.contains(controls[0])||controls[0].disabled)return {verified:false};
+const marker=(controls[0].getAttribute('data-selected-reasoning-effort')||'').trim().toLowerCase();
+if(!marker)return {verified:false};
+const value=(controls[0].innerText||controls[0].textContent||'').replace(/\s+/g,' ').trim();
+const selected=[...value.matchAll(/(?:^|\s)(Instant|Medium|High|Extra High)(?=\s|$)/gi)].map(m=>m[1].toLowerCase());
+if(selected.length>1)return {verified:false};
+const aliases={medium:'medium',standard:'medium',high:'high',extended:'high',xhigh:'extra high','extra-high':'extra high',extra_high:'extra high',instant:'instant'};
+const canonical=aliases[marker]||'';
+if(selected.length===1&&canonical&&selected[0]!==canonical)return {verified:false};
+const actual=selected[0]||canonical,required=%s;
+return {verified:actual==='high'||actual==='extra high'||required==='medium'&&actual==='medium'};
+})()`, visiblePrelude(), jsString(ComposerSelector), jsString(level))
+}
+
+type selectedEffortSnapshot struct {
+	Verified bool `json:"verified"`
+}
+
+func inspectSelectedReasoningEffort(ctx context.Context, tab browser.BrowserTab, effort EffortIntent) (bool, error) {
+	var state selectedEffortSnapshot
+	if err := tab.Evaluate(ctx, inspectSelectedReasoningEffortExpression(effort), &state); err != nil {
+		return false, err
+	}
+	return state.Verified, nil
 }
 
 func preferChatModeExpression() string {
@@ -97,27 +167,32 @@ type paidSliderSnapshot struct {
 	Step        string `json:"step"`
 	Current     string `json:"current"`
 	Description string `json:"description"`
+	Error       string `json:"error,omitempty"`
 }
 
 func inspectPaidSliderExpression() string {
 	return fmt.Sprintf(`/*codemcp:paid-slider-inspect*/(async()=>{%s
-await openPicker();
-const until=Date.now()+700;
-while(true){
-  const menus=knownPopovers();
-  if(menus.length!==1)throw new Error('model picker changed during slider inspection');
-  const menu=menus[0].closest('[role="menu"]')||menus[0];
-  const sliders=sliderCandidates(menu);
-  if(sliders.length>1)return {available:false};
-  if(sliders.length===1){
-    const slider=sliders[0];
-    if(disabled(slider))return {available:false};
-    return {available:true,minimum:slider.getAttribute('aria-valuemin')||'',maximum:slider.getAttribute('aria-valuemax')||'',
-      step:slider.getAttribute('aria-valuestep')||slider.getAttribute('step')||slider.getAttribute('data-step')||'',
-      current:slider.getAttribute('aria-valuenow')||'',description:(slider.getAttribute('aria-valuetext')||'').slice(0,80)};
-  }
-  if(Date.now()>=until)return {available:false};
-  await sleep(70);
+try{
+  await openPicker();
+  const found=await pollUI(()=>{
+    const menus=knownPopovers();
+    if(menus.length>1)return null;
+    if(menus.length===0)return null;
+    const menu=menus[0].closest('[role="menu"]')||menus[0];
+    const sliders=sliderCandidates(menu);
+    if(sliders.length>1)return {available:false};
+    if(sliders.length===1){
+      const slider=sliders[0];
+      if(disabled(slider))return {available:false};
+      return {available:true,minimum:sliderAttr(slider,'aria-valuemin'),maximum:sliderAttr(slider,'aria-valuemax'),
+        step:sliderAttr(slider,'aria-valuestep')||sliderAttr(slider,'step')||sliderAttr(slider,'data-step'),
+        current:sliderAttr(slider,'aria-valuenow'),description:(sliderAttr(slider,'aria-valuetext')||sliderAttr(slider,'aria-label')).slice(0,80)};
+    }
+    return null;
+  },1500,uiPollControl);
+  return found||{available:false};
+}catch(err){
+  return {available:false,error:String(err&&err.message||err)};
 }
 })()`, paidPickerPrelude())
 }
@@ -150,7 +225,7 @@ const menu=await openPicker();
 const radio=[...menu.querySelectorAll('[role="menuitemradio"],[role="radio"],[role="option"]')].filter(visible);
 const items=[...menu.querySelectorAll('[role="menuitem"]')].filter(visible);
 const details={radio_count:radio.length,item_count:items.length,composer_owned:true};
-if(menu.querySelector('[data-model-picker-view-toggle],[data-model-picker-power-slider],[data-reasoning-slider]'))return {available:false,...details};
+if(menu.querySelector('[data-model-picker-view-toggle],[data-model-picker-power-slider],[data-model-reasoning-effort-slider],[data-reasoning-slider]'))return {available:false,...details};
 if(sliderCandidates(menu).length)return {available:false,...details};
 const entries=radio.length?radio:items.filter(el=>!el.hasAttribute('aria-haspopup'));
 if(entries.length<2||entries.length>8||entries.some(disabled))return {available:false,...details};
@@ -186,7 +261,7 @@ const entries=menu=>{
   return radio.length?radio:[...menu.querySelectorAll('[role="menuitem"]')].filter(visible).filter(el=>!el.hasAttribute('aria-haspopup'));
 };
 const menu=await openPicker(),options=entries(menu),count=%d,target=%d;
-if(menu.querySelector('[data-model-picker-view-toggle],[data-model-picker-power-slider],[data-reasoning-slider]'))throw new Error('combined model and effort picker is not a selectable effort menu');
+if(menu.querySelector('[data-model-picker-view-toggle],[data-model-picker-power-slider],[data-model-reasoning-effort-slider],[data-reasoning-slider]'))throw new Error('combined model and effort picker is not a selectable effort menu');
 if(count<2||count>8||target<1||target>=count||options.length!==count||options.some(disabled))throw new Error('effort menu structure changed');
 const current=plainLabel(button);
 const checked=menu=>(entries(menu).map((el,i)=>(selected(el)||(current&&plainLabel(el)===current))?i:-1).filter(i=>i>=0));
@@ -210,7 +285,7 @@ while(Date.now()<deadline){
   const matches=refreshed.map((el,i)=>(selected(el)||(targetLabel&&triggerLabel&&(plainLabel(el)===targetLabel||plainLabel(el).startsWith(triggerLabel+' '))&&i===target))?i:-1).filter(i=>i>=0);
   if(matches.length===1&&matches[0]===target)return {verified:true,changed:true};
   if(matches.length>1)throw new Error('effort menu selection ambiguous');
-  await sleep(70);
+  await sleep(uiPollControl);
 }
 throw new Error('effort menu selection not verified');
 })()`, paidPickerPrelude(), jsString(ComposerSelector), count, target)
@@ -254,8 +329,9 @@ const sliders=sliderCandidates(menu);
 if(sliders.length!==1||disabled(sliders[0]))throw new Error('slider unavailable or ambiguous');
 const slider=sliders[0];
 const keyTarget=sliderKeyTarget(slider);
+if(!keyTarget.hasAttribute('tabindex'))keyTarget.setAttribute('tabindex','-1');
 keyTarget.focus();
-return {focused:document.activeElement===keyTarget,current:slider.getAttribute('aria-valuenow')||'',minimum:slider.getAttribute('aria-valuemin')||'',maximum:slider.getAttribute('aria-valuemax')||''};
+return {focused:Boolean(document.activeElement&&(document.activeElement===keyTarget||keyTarget.contains(document.activeElement))),current:sliderAttr(slider,'aria-valuenow'),minimum:sliderAttr(slider,'aria-valuemin'),maximum:sliderAttr(slider,'aria-valuemax')};
 })()`, paidPickerPrelude())
 }
 
@@ -299,24 +375,22 @@ func adjustPaidSliderNative(ctx context.Context, tab browser.BrowserTab, keyboar
 		if err := keyboard.PressKey(ctx, key); err != nil {
 			return sliderAdjustmentResult{}, err
 		}
-		deadline := time.Now().Add(550 * time.Millisecond)
-		for {
-			observed, err := inspectPaidSlider(ctx, tab)
+		err := pollUI(ctx, 550*time.Millisecond, uiPollInputInterval, func(pollCtx context.Context) (bool, error) {
+			observed, err := inspectPaidSlider(pollCtx, tab)
 			if err != nil || !observed.Available || indexOf(observed.Minimum) != 0 || indexOf(observed.Maximum) != len(ticks)-1 {
-				return sliderAdjustmentResult{}, fmt.Errorf("native paid slider state could not be verified")
+				return false, fmt.Errorf("native paid slider state could not be verified")
 			}
 			next := indexOf(observed.Current)
 			if next == expected {
-				break
+				return true, nil
 			}
-			if next != current || time.Now().After(deadline) {
-				return sliderAdjustmentResult{}, fmt.Errorf("native paid slider step could not be verified")
+			if next != current {
+				return false, fmt.Errorf("native paid slider step moved unexpectedly")
 			}
-			select {
-			case <-ctx.Done():
-				return sliderAdjustmentResult{}, ctx.Err()
-			case <-time.After(65 * time.Millisecond):
-			}
+			return false, nil
+		})
+		if err != nil {
+			return sliderAdjustmentResult{}, fmt.Errorf("native paid slider step could not be verified: %w", err)
 		}
 		changed = true
 		current = expected
@@ -351,13 +425,13 @@ const locate=()=>{
 };
 const matchingIndex=value=>ticks.findIndex(tick=>Math.abs(tick-value)<0.000001);
 let slider=locate();
-const min=Number(slider.getAttribute('aria-valuemin')),max=Number(slider.getAttribute('aria-valuemax'));
+const min=Number(sliderAttr(slider,'aria-valuemin')),max=Number(sliderAttr(slider,'aria-valuemax'));
 if(Math.abs(min-ticks[0])>0.000001||Math.abs(max-ticks[ticks.length-1])>0.000001)throw new Error('slider bounds changed');
-let currentIndex=matchingIndex(Number(slider.getAttribute('aria-valuenow')));
+let currentIndex=matchingIndex(Number(sliderAttr(slider,'aria-valuenow')));
 const targetIndex=matchingIndex(target);
 if(currentIndex<0||targetIndex<0)throw new Error('slider ticks ambiguous');
 if(currentIndex===targetIndex)return {verified:true,changed:false};
-const beforeLabel=slider.getAttribute('aria-valuetext')||'';
+const beforeLabel=sliderAttr(slider,'aria-valuetext')||sliderAttr(slider,'aria-label');
 const key=targetIndex>currentIndex?'ArrowRight':'ArrowLeft';
 const steps=Math.abs(targetIndex-currentIndex);
 for(let index=0;index<steps;index++){
@@ -366,22 +440,22 @@ for(let index=0;index<steps;index++){
   if(Date.now()-started>maxActionMillis)throw new Error('slider adjustment timed out');
   slider=locate();
   const keyTarget=sliderKeyTarget(slider);
+  if(!keyTarget.hasAttribute('tabindex'))keyTarget.setAttribute('tabindex','-1');
   keyTarget.focus();
   keyTarget.dispatchEvent(new KeyboardEvent('keydown',{key,code:key,bubbles:true,cancelable:true}));
-  let advanced=false;
-  for(let retry=0;retry<5;retry++){
-    await sleep(35);
+  const advanced=await pollUI(()=>{
     if(Date.now()-started>maxActionMillis)throw new Error('slider adjustment timed out');
     slider=locate();
-    const next=matchingIndex(Number(slider.getAttribute('aria-valuenow')));
-    if(next===currentIndex+Math.sign(targetIndex-currentIndex)){currentIndex=next;advanced=true;break;}
+    const next=matchingIndex(Number(sliderAttr(slider,'aria-valuenow')));
+    if(next===currentIndex+Math.sign(targetIndex-currentIndex)){currentIndex=next;return true;}
     if(next!==currentIndex)throw new Error('slider moved unexpectedly');
-  }
+    return false;
+  },300,50);
   if(!advanced)throw new Error('slider keyboard control unavailable');
 }
 slider=locate();
-const finalValue=Number(slider.getAttribute('aria-valuenow'));
-const finalLabel=slider.getAttribute('aria-valuetext')||'';
+const finalValue=Number(sliderAttr(slider,'aria-valuenow'));
+const finalLabel=sliderAttr(slider,'aria-valuetext')||sliderAttr(slider,'aria-label');
 if(matchingIndex(finalValue)!==targetIndex)throw new Error('slider effort not verified');
 // ARIA text may legitimately repeat across adjacent numeric ticks on a
 // longer scale. Verify that the label remains exposed, not that it is unique.

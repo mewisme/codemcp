@@ -21,7 +21,11 @@ import (
 
 func newContextToolRuntime(t *testing.T) (*Runtime, string, string, *checkpoint.Store) {
 	t.Helper()
-	t.Setenv("CM_CONFIG_DIR", t.TempDir())
+	configRoot := t.TempDir()
+	t.Setenv("CM_CONFIG_DIR", configRoot)
+	if err := os.WriteFile(filepath.Join(configRoot, "config.json"), []byte(`{"integrations":{"karpathy":{"enabled":false}}}`), 0600); err != nil {
+		t.Fatal(err)
+	}
 	testHome := t.TempDir()
 	t.Setenv("HOME", testHome)
 	t.Setenv("USERPROFILE", testHome)

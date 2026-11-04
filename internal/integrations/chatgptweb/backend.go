@@ -140,7 +140,7 @@ func (backend *AgentBackend) Spawn(ctx context.Context, request managedagent.Bac
 	if settings.MaxAgents < 1 {
 		return nil, errors.New("ChatGPT Web max agents must be positive")
 	}
-	connectorNames := backendConnectorNames(settings)
+	connectorNames := preferredBackendConnectors(backendConnectorNames(settings), request.ConnectorName)
 	if len(connectorNames) == 0 {
 		return nil, errors.New("ChatGPT Web connector name is required")
 	}
@@ -408,7 +408,14 @@ func connectorRouteResultText(result TurnResult) string {
 		if typed == "" {
 			typed = "not_recorded"
 		}
-		return "[Connector route: plain-text fallback. Plugin activation was not verified. Structured routing failures: menu=" + menu + ", typed=" + typed + ".]\n\n" + result.Text
+		diagnostic := "[Connector route: plain-text fallback. Plugin activation was not verified. Structured routing failures: menu=" + menu + ", typed=" + typed + "."
+		if result.ConnectorRouteDiagnostics.MenuTrace != nil {
+			diagnostic += " Active subagent surface after menu: " + result.ConnectorRouteDiagnostics.MenuTrace.Summary() + "."
+		}
+		if result.ConnectorRouteDiagnostics.TypedTrace != nil {
+			diagnostic += " Active subagent surface after typing: " + result.ConnectorRouteDiagnostics.TypedTrace.Summary() + "."
+		}
+		return diagnostic + "]\n\n" + result.Text
 	}
 	return result.Text
 }
@@ -507,6 +514,25 @@ func backendConnectorNames(settings AgentBackendSettings) []string {
 		}
 	}
 	return names
+}
+
+func preferredBackendConnectors(configured []string, preferred string) []string {
+	preferred = strings.TrimSpace(preferred)
+	if preferred == "" || len(configured) < 2 {
+		return configured
+	}
+	for index, name := range configured {
+		if !strings.EqualFold(name, preferred) {
+			continue
+		}
+		if index == 0 {
+			return configured
+		}
+		rotated := make([]string, 0, len(configured))
+		rotated = append(rotated, configured[index:]...)
+		return append(rotated, configured[:index]...)
+	}
+	return configured
 }
 
 func buildAgentBootstrap(request managedagent.BackendSpawnRequest, token string) string {

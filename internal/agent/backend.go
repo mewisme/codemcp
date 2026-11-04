@@ -110,11 +110,12 @@ type BackendSpawnRequest struct {
 	Prompt            string
 	// Continuation contains only bounded, server-observable recovery context.
 	// The original delegated Prompt stays unchanged across attempts.
-	Continuation string
-	Model        string
-	Effort       string
-	ParentID     ID
-	Depth        int
+	Continuation  string
+	Model         string
+	Effort        string
+	ConnectorName string
+	ParentID      ID
+	Depth         int
 }
 
 func ValidateBackendSpawnRequest(request BackendSpawnRequest) error {
@@ -126,7 +127,7 @@ func ValidateBackendSpawnRequest(request BackendSpawnRequest) error {
 	}
 	if _, err := NormalizeSpawnInput(SpawnInput{
 		WorkspaceID: request.WorkspaceID, Prompt: request.Prompt,
-		Model: request.Model, Effort: request.Effort,
+		Model: request.Model, Effort: request.Effort, ConnectorName: request.ConnectorName,
 	}); err != nil {
 		return err
 	}

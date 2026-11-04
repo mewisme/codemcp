@@ -70,6 +70,9 @@ func newApprovalShellRuntime(t *testing.T) (*Runtime, string) {
 	}
 	registry := NewRegistry()
 	shell := shellruntime.NewManager(manager, filepath.Join(t.TempDir(), "shell-state"))
+	if err := shell.SetAgentExecutionMode(shellruntime.AgentSandboxModeHost); err != nil {
+		t.Fatal(err)
+	}
 	processes := shellruntime.NewProcessManager(manager, shell)
 	runtime := &Runtime{Registry: registry, Workspaces: manager, Checkpoints: checkpoint.NewStore(filepath.Join(t.TempDir(), "checkpoints")), SessionAccess: NewSessionWorkspaceAccessManager(), Approvals: approval.NewManager(identity.ID), Shell: shell, Processes: processes, Semantic: semantic.NewManager(semantic.ManagerOptions{})}
 	runtime.SetSemanticApprovalPolicy(DefaultSemanticApprovalPolicy())

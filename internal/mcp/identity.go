@@ -44,6 +44,9 @@ func WithIngressIdentity(ctx context.Context, profile Profile, meta map[string]a
 	if !options.TrustProfileController {
 		return ctx
 	}
+	if sessionID := strings.TrimSpace(tools.MCPSessionID(ctx)); sessionID != "" {
+		return ctx
+	}
 	projection := ProjectIdentity(profile, meta)
 	if projection.ControllerHint == "" {
 		return ctx

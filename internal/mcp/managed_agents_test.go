@@ -3,11 +3,14 @@ package mcp
 import (
 	"context"
 	"encoding/json"
+	"net/http"
+	"net/http/httptest"
 	"strings"
 	"sync"
 	"testing"
 
 	managedagent "go.mewis.me/codemcp/internal/agent"
+	"go.mewis.me/codemcp/internal/auth"
 	"go.mewis.me/codemcp/internal/tools"
 )
 
@@ -16,14 +19,20 @@ type managedAgentMCPHandle struct {
 	phase managedagent.BackendPhase
 }
 
-type managedAgentMCPBackend struct{}
+type managedAgentMCPBackend struct {
+	defaultPhase managedagent.BackendPhase
+}
 
 func (managedAgentMCPBackend) ID() managedagent.BackendID { return "mcp-agent-test" }
 func (managedAgentMCPBackend) Ready(context.Context) (managedagent.Readiness, error) {
 	return managedagent.Readiness{Available: true, Capacity: managedagent.Capacity{MaxParallel: 5}}, nil
 }
-func (managedAgentMCPBackend) Spawn(context.Context, managedagent.BackendSpawnRequest) (managedagent.Handle, error) {
-	return &managedAgentMCPHandle{phase: managedagent.BackendPhaseIdle}, nil
+func (b managedAgentMCPBackend) Spawn(context.Context, managedagent.BackendSpawnRequest) (managedagent.Handle, error) {
+	phase := b.defaultPhase
+	if phase == "" {
+		phase = managedagent.BackendPhaseIdle
+	}
+	return &managedAgentMCPHandle{phase: phase}, nil
 }
 func (managedAgentMCPBackend) Send(_ context.Context, raw managedagent.Handle, _ managedagent.Message) error {
 	handle := raw.(*managedAgentMCPHandle)
@@ -142,7 +151,7 @@ func TestManagedAgentMCPToolsUseTrustedOpenAIControllerIdentity(t *testing.T) {
 	t.Setenv("CM_CONFIG_DIR", t.TempDir())
 	toolRuntime := tools.NewRuntime()
 	defer toolRuntime.CompletionHooks.Stop()
-	if err := toolRuntime.Agents.RegisterBackend(managedAgentMCPBackend{}); err != nil {
+	if err := toolRuntime.Agents.RegisterBackend(managedAgentMCPBackend{defaultPhase: managedagent.BackendPhaseWorking}); err != nil {
 		t.Fatal(err)
 	}
 	workspace, err := toolRuntime.Workspaces.Register(t.TempDir())
@@ -220,12 +229,42 @@ func TestManagedAgentMCPToolsUseTrustedOpenAIControllerIdentity(t *testing.T) {
 	}
 
 	completed := callManagedAgentMCP(t, runtime, childCtx, tools.AgentCompleteToolName, map[string]any{
-		"workspace_id": workspace.ID,
-		"status":       "completed",
-		"title":        "Managed child finished",
+		"workspace_id":    workspace.ID,
+		"status":          "completed",
+		"title":           "Managed child finished",
+		"result_markdown": "Child work finished successfully",
 	})
 	if completed.IsError {
 		t.Fatalf("OpenAI child completion failed: %#v", completed)
+	}
+
+	// After child completes, parent must retain full access to its agent tools.
+	waited := callManagedAgentMCP(t, runtime, parentA, tools.AgentWaitToolName, map[string]any{
+		"agent_id": string(child.ID),
+	})
+	if waited.IsError {
+		t.Fatalf("OpenAI parent wait after child completion failed: %#v", waited)
+	}
+	var waitedChild managedagent.Snapshot
+	decodeManagedAgentStructured(t, waited.StructuredContent, &waitedChild)
+	if waitedChild.State != managedagent.StateCompleted {
+		t.Fatalf("waited child state=%v, want %v", waitedChild.State, managedagent.StateCompleted)
+	}
+
+	listed := callManagedAgentMCP(t, runtime, parentA, tools.AgentListToolName, map[string]any{})
+	if listed.IsError {
+		t.Fatalf("OpenAI parent list after child completion failed: %#v", listed)
+	}
+	var listedAgents []managedagent.Snapshot
+	decodeManagedAgentStructured(t, listed.StructuredContent, &listedAgents)
+	if len(listedAgents) != 1 || listedAgents[0].ID != child.ID {
+		t.Fatalf("OpenAI parent list returned %#v", listedAgents)
+	}
+
+	// Terminal child cannot issue further tool calls.
+	childPostComplete := callManagedAgentMCP(t, runtime, childCtx, tools.AgentListToolName, map[string]any{})
+	if !childPostComplete.IsError || !strings.Contains(childPostComplete.Content[0].Text, "managed agent claim rejected") {
+		t.Fatalf("child tool call after terminal state was not rejected: %#v", childPostComplete)
 	}
 }
 
@@ -233,7 +272,7 @@ func TestManagedAgentMCPToolsRequireTrustedControllerAndBoundWait(t *testing.T) 
 	t.Setenv("CM_CONFIG_DIR", t.TempDir())
 	toolRuntime := tools.NewRuntime()
 	defer toolRuntime.CompletionHooks.Stop()
-	if err := toolRuntime.Agents.RegisterBackend(managedAgentMCPBackend{}); err != nil {
+	if err := toolRuntime.Agents.RegisterBackend(managedAgentMCPBackend{defaultPhase: managedagent.BackendPhaseWorking}); err != nil {
 		t.Fatal(err)
 	}
 	workspace, err := toolRuntime.Workspaces.Register(t.TempDir())
@@ -285,5 +324,255 @@ func decodeManagedAgentStructured(t *testing.T, value any, target any) {
 	}
 	if err := json.Unmarshal(data, target); err != nil {
 		t.Fatalf("decode managed agent structured content: %v data=%s", err, data)
+	}
+}
+
+func TestManagedAgentStreamableHTTPCloudflareClaimIsolation(t *testing.T) {
+	t.Setenv("CM_CONFIG_DIR", t.TempDir())
+	toolRuntime := tools.NewRuntime()
+	defer toolRuntime.CompletionHooks.Stop()
+	if err := toolRuntime.Agents.RegisterBackend(managedAgentMCPBackend{defaultPhase: managedagent.BackendPhaseWorking}); err != nil {
+		t.Fatal(err)
+	}
+	workspace, err := toolRuntime.Workspaces.Register(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	runtime := NewHTTPRuntimeWithTools(toolRuntime)
+	t.Cleanup(runtime.CloseSubscriptions)
+	compatibleHandler, err := runtime.CompatibleHandler(true)
+	if err != nil {
+		t.Fatal(err)
+	}
+	token := "cf-secret-token"
+	handler := auth.HashedMiddleware(true, auth.HashToken(token), compatibleHandler)
+
+	reqID := 0
+	call := func(metaSession, toolName string, args map[string]any) *httptest.ResponseRecorder {
+		t.Helper()
+		reqID++
+		payload := map[string]any{
+			"jsonrpc": "2.0",
+			"id":      reqID,
+			"method":  "tools/call",
+			"params": map[string]any{
+				"name":      toolName,
+				"arguments": args,
+				"_meta": map[string]any{
+					"io.modelcontextprotocol/protocolVersion":    "2026-07-28",
+					"io.modelcontextprotocol/clientInfo":         map[string]any{"name": "test-client", "version": "1.0"},
+					"io.modelcontextprotocol/clientCapabilities": map[string]any{},
+					openAISessionMetaKey:                        metaSession,
+				},
+			},
+		}
+		data, err := json.Marshal(payload)
+		if err != nil {
+			t.Fatal(err)
+		}
+		req := httptest.NewRequest(http.MethodPost, "/mcp", strings.NewReader(string(data)))
+		req.Header.Set("Content-Type", "application/json")
+		req.Header.Set("Accept", "application/json, text/event-stream")
+		req.Header.Set(ProtocolVersionHeader, "2026-07-28")
+		req.Header.Set(MethodHeader, "tools/call")
+		req.Header.Set(NameHeader, toolName)
+		req.Header.Set("Authorization", "Bearer "+token)
+		res := httptest.NewRecorder()
+		handler.ServeHTTP(res, req)
+		return res
+	}
+
+	bootstrapRules := func(session string) {
+		t.Helper()
+		loadRes := call(session, "load_rules", map[string]any{"workspace_id": workspace.ID})
+		if loadRes.Code != http.StatusOK {
+			t.Fatalf("load_rules status %d: %s", loadRes.Code, loadRes.Body.String())
+		}
+		var loadRPC struct {
+			Result struct {
+				StructuredContent struct {
+					Revision string `json:"revision"`
+					Complete bool   `json:"complete"`
+				} `json:"structuredContent"`
+			} `json:"result"`
+		}
+		if err := json.Unmarshal(loadRes.Body.Bytes(), &loadRPC); err != nil {
+			t.Fatalf("decode load_rules rpc: %v", err)
+		}
+		ackRes := call(session, "ack_rules", map[string]any{
+			"workspace_id": workspace.ID,
+			"revision":     loadRPC.Result.StructuredContent.Revision,
+		})
+		if ackRes.Code != http.StatusOK {
+			t.Fatalf("ack_rules status %d: %s", ackRes.Code, ackRes.Body.String())
+		}
+	}
+	bootstrapRules("parent-chat")
+
+	// 1. Parent spawns subagent over Cloudflare
+	spawnRes := call("parent-chat", tools.AgentSpawnToolName, map[string]any{
+		"workspace_id": workspace.ID,
+		"prompt":       "perform subagent task",
+		"backend":      "mcp-agent-test",
+	})
+	if spawnRes.Code != http.StatusOK {
+		t.Fatalf("spawn http status %d: %s", spawnRes.Code, spawnRes.Body.String())
+	}
+	var spawnRPC struct {
+		Result struct {
+			IsError           bool                    `json:"isError"`
+			Content           []struct{ Text string } `json:"content"`
+			StructuredContent managedagent.Snapshot   `json:"structuredContent"`
+		} `json:"result"`
+		Error any `json:"error"`
+	}
+	if err := json.Unmarshal(spawnRes.Body.Bytes(), &spawnRPC); err != nil {
+		t.Fatalf("decode spawn rpc: %v body=%s", err, spawnRes.Body.String())
+	}
+	if spawnRPC.Error != nil || spawnRPC.Result.IsError {
+		t.Fatalf("spawn failed: err=%v result=%#v", spawnRPC.Error, spawnRPC.Result)
+	}
+	child := spawnRPC.Result.StructuredContent
+	if child.ID == "" {
+		t.Fatalf("empty child id in spawn: %#v", spawnRPC.Result)
+	}
+
+	// 2. Child claims subagent session over Cloudflare with its own chat session
+	credential, err := toolRuntime.Agents.IssueClaim(child.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	claimRes := call("child-chat", tools.AgentClaimToolName, map[string]any{
+		"agent_id": string(child.ID),
+		"token":    credential.Token(),
+	})
+	if claimRes.Code != http.StatusOK {
+		t.Fatalf("claim http status %d: %s", claimRes.Code, claimRes.Body.String())
+	}
+	var claimRPC struct {
+		Result struct {
+			IsError bool                    `json:"isError"`
+			Content []struct{ Text string } `json:"content"`
+		} `json:"result"`
+		Error any `json:"error"`
+	}
+	if err := json.Unmarshal(claimRes.Body.Bytes(), &claimRPC); err != nil {
+		t.Fatalf("decode claim rpc: %v body=%s", err, claimRes.Body.String())
+	}
+	if claimRPC.Error != nil || claimRPC.Result.IsError {
+		t.Fatalf("claim failed: err=%v result=%#v", claimRPC.Error, claimRPC.Result)
+	}
+	bootstrapRules("child-chat")
+
+	// 3. Parent calls agent_wait while child is working - succeeds
+	waitRes1 := call("parent-chat", tools.AgentWaitToolName, map[string]any{
+		"agent_id":   string(child.ID),
+		"timeout_ms": 100,
+	})
+	if waitRes1.Code != http.StatusOK {
+		t.Fatalf("parent wait http status %d: %s", waitRes1.Code, waitRes1.Body.String())
+	}
+	var waitRPC1 struct {
+		Result struct {
+			IsError bool `json:"isError"`
+		} `json:"result"`
+		Error any `json:"error"`
+	}
+	if err := json.Unmarshal(waitRes1.Body.Bytes(), &waitRPC1); err != nil {
+		t.Fatalf("decode wait rpc 1: %v body=%s", err, waitRes1.Body.String())
+	}
+	if waitRPC1.Error != nil || waitRPC1.Result.IsError {
+		t.Fatalf("parent wait 1 failed: err=%v result=%#v", waitRPC1.Error, waitRPC1.Result)
+	}
+
+	// 4. Child completes
+	completeRes := call("child-chat", tools.AgentCompleteToolName, map[string]any{
+		"workspace_id":    workspace.ID,
+		"status":          "completed",
+		"title":           "child finished successfully",
+		"result_markdown": "child finished successfully",
+	})
+	if completeRes.Code != http.StatusOK {
+		t.Fatalf("complete http status %d: %s", completeRes.Code, completeRes.Body.String())
+	}
+	var completeRPC struct {
+		Result struct {
+			IsError bool                    `json:"isError"`
+			Content []struct{ Text string } `json:"content"`
+		} `json:"result"`
+		Error any `json:"error"`
+	}
+	if err := json.Unmarshal(completeRes.Body.Bytes(), &completeRPC); err != nil {
+		t.Fatalf("decode complete rpc: %v body=%s", err, completeRes.Body.String())
+	}
+	if completeRPC.Error != nil || completeRPC.Result.IsError {
+		t.Fatalf("complete failed: err=%v result=%#v", completeRPC.Error, completeRPC.Result)
+	}
+
+	// 5. Parent calls agent_wait after child completion - MUST NOT fail with claim rejection!
+	waitRes2 := call("parent-chat", tools.AgentWaitToolName, map[string]any{
+		"agent_id": string(child.ID),
+	})
+	if waitRes2.Code != http.StatusOK {
+		t.Fatalf("parent wait 2 http status %d: %s", waitRes2.Code, waitRes2.Body.String())
+	}
+	var waitRPC2 struct {
+		Result struct {
+			IsError           bool                    `json:"isError"`
+			Content           []struct{ Text string } `json:"content"`
+			StructuredContent managedagent.Snapshot   `json:"structuredContent"`
+		} `json:"result"`
+		Error any `json:"error"`
+	}
+	if err := json.Unmarshal(waitRes2.Body.Bytes(), &waitRPC2); err != nil {
+		t.Fatalf("decode wait rpc 2: %v body=%s", err, waitRes2.Body.String())
+	}
+	if waitRPC2.Error != nil || waitRPC2.Result.IsError {
+		t.Fatalf("parent wait 2 after child completion failed: err=%v result=%#v", waitRPC2.Error, waitRPC2.Result)
+	}
+	if waitRPC2.Result.StructuredContent.State != managedagent.StateCompleted {
+		t.Fatalf("child state=%v, want %v", waitRPC2.Result.StructuredContent.State, managedagent.StateCompleted)
+	}
+
+	// 6. Parent calls agent_list after child completion - MUST NOT fail with claim rejection!
+	listRes := call("parent-chat", tools.AgentListToolName, map[string]any{})
+	if listRes.Code != http.StatusOK {
+		t.Fatalf("parent list http status %d: %s", listRes.Code, listRes.Body.String())
+	}
+	var listRPC struct {
+		Result struct {
+			IsError           bool                    `json:"isError"`
+			Content           []struct{ Text string } `json:"content"`
+			StructuredContent []managedagent.Snapshot `json:"structuredContent"`
+		} `json:"result"`
+		Error any `json:"error"`
+	}
+	if err := json.Unmarshal(listRes.Body.Bytes(), &listRPC); err != nil {
+		t.Fatalf("decode list rpc: %v body=%s", err, listRes.Body.String())
+	}
+	if listRPC.Error != nil || listRPC.Result.IsError {
+		t.Fatalf("parent list after child completion failed: err=%v result=%#v", listRPC.Error, listRPC.Result)
+	}
+	if len(listRPC.Result.StructuredContent) != 1 || listRPC.Result.StructuredContent[0].ID != child.ID {
+		t.Fatalf("parent list returned %#v", listRPC.Result.StructuredContent)
+	}
+
+	// 7. Child tool call after completion MUST be rejected with claim rejection.
+	childPostRes := call("child-chat", tools.AgentListToolName, map[string]any{})
+	if childPostRes.Code != http.StatusOK {
+		t.Fatalf("child post http status %d: %s", childPostRes.Code, childPostRes.Body.String())
+	}
+	var childPostRPC struct {
+		Result struct {
+			IsError bool                    `json:"isError"`
+			Content []struct{ Text string } `json:"content"`
+		} `json:"result"`
+		Error any `json:"error"`
+	}
+	if err := json.Unmarshal(childPostRes.Body.Bytes(), &childPostRPC); err != nil {
+		t.Fatalf("decode child post rpc: %v body=%s", err, childPostRes.Body.String())
+	}
+	if !childPostRPC.Result.IsError || len(childPostRPC.Result.Content) == 0 || !strings.Contains(childPostRPC.Result.Content[0].Text, "managed agent claim rejected") {
+		t.Fatalf("expected claim rejection on terminal child, got %#v", childPostRPC)
 	}
 }

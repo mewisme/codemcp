@@ -161,7 +161,7 @@ func newRecoveryFixture(t *testing.T, options ManagerOptions) (*Manager, *recove
 	})
 	owner, _ := NewMCPController("parent")
 	spawned, err := manager.Spawn(t.Context(), owner, ManagedSpawnRequest{
-		Input: SpawnInput{WorkspaceID: "ws_test", Prompt: "Original delegated task: implement feature", Backend: "recovery-test", Model: "model-test", Effort: "high"},
+		Input: SpawnInput{WorkspaceID: "ws_test", Prompt: "Original delegated task: implement feature", Backend: "recovery-test", Model: "model-test", Effort: "high", ConnectorName: "HWSL"},
 	})
 	if err != nil {
 		t.Fatal(err)
@@ -245,6 +245,7 @@ func TestRetryReusesAgentIDWithFreshBackendCredentialAndBoundedContinuation(t *t
 	}
 	if requests[1].AgentID != spawned.ID || requests[1].Prompt != requests[0].Prompt ||
 		requests[1].WorkspaceID != requests[0].WorkspaceID || requests[1].Model != requests[0].Model || requests[1].Effort != "high" ||
+		requests[0].ConnectorName != "HWSL" || requests[1].ConnectorName != requests[0].ConnectorName ||
 		!strings.Contains(requests[1].Continuation, "Reviewed service boundaries") ||
 		!strings.Contains(requests[1].Continuation, "git_commit: completed successfully") ||
 		strings.Contains(requests[1].Continuation, "Original delegated task") {

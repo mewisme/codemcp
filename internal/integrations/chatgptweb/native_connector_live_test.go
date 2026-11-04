@@ -93,6 +93,9 @@ func TestLiveConnectorSettingFollowsConfig(t *testing.T) {
 // This opt-in acceptance test uses the CodeMCP-owned authenticated browser
 // profile. It clicks Send only with a separate explicit opt-in, and always
 // resolves the connector from integrations.chatgpt_web.connector_name.
+// This CDP test owns a separate Chromium profile. It is not a Desktop WebView2
+// trace; use Driver.TraceConnectorSurface on the leased Desktop tab instead.
+// Never point Chromium at Desktop's active WebView2 data directory.
 func TestNativeConnectorLiveChatGPT(t *testing.T) {
 	if os.Getenv("CM_NATIVE_CONNECTOR_LIVE") != "1" {
 		t.Skip("requires explicit opt-in to authenticated ChatGPT browser")

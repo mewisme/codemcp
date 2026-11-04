@@ -16,6 +16,7 @@ import (
 	managedagent "go.mewis.me/codemcp/internal/agent"
 	agentcompletion "go.mewis.me/codemcp/internal/history/completion"
 	plandoc "go.mewis.me/codemcp/internal/plan"
+	shellruntime "go.mewis.me/codemcp/internal/runtime/shell"
 )
 
 type completionManagedBackend struct {
@@ -865,6 +866,9 @@ func newCompletionToolRuntime(t *testing.T) (*Runtime, string) {
 	t.Helper()
 	t.Setenv("CM_CONFIG_DIR", t.TempDir())
 	runtime := NewRuntime()
+	if err := runtime.Shell.SetAgentExecutionMode(shellruntime.AgentSandboxModeHost); err != nil {
+		t.Fatal(err)
+	}
 	runtime.CompletionHooks.Unregister("codegraph")
 	t.Cleanup(runtime.CompletionHooks.Stop)
 	item, err := runtime.Workspaces.Register(t.TempDir())

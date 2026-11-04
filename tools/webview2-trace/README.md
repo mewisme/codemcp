@@ -2,6 +2,18 @@
 
 Independent Windows WebView2 diagnostic harness for CodeMCP. Runs without Tauri or the Go runtime and can inspect or drive the page through WebView2/CDP. It is not restricted to ChatGPT or effort controls.
 
+## Preferred: trace an existing managed agent
+
+When CodeMCP Desktop is running, prefer the MCP `agent_webview_trace` tool, which evaluates inside the **existing leased managed-agent WebView2** using Desktop's shared userdata. It does not create a new window, contend for the WebView2 profile lock, or require copying a login. Obtain an `agent_id` from `agent_list` after starting a ChatGPT Web subagent:
+
+```json
+{"workspace_id":"ws_example","agent_id":"agent_0123456789abcdef","action":"inspect"}
+```
+
+For read-only validation, set `"action":"test"` with `"suite":"composer"`, `"effort"`, `"connector"`, or `"plus"`. These suites inspect the **current** DOM state, so a closed menu is reported as closed rather than opened automatically. They do not click buttons, type, navigate, or send prompts. Use the MCP `screenshot` tool with `target=webview`, `agent_id`, and local approval for visual evidence. Both tools reject expired or foreign agent leases. Only numeric and boolean structure diagnostics are returned from `agent_webview_trace`.
+
+The standalone C# window below is a **fallback** when Desktop cannot host an active agent surface or when interactive CDP-level investigation is explicitly needed. It must not open Desktop's occupied userdata concurrently. Temporary Chat avoids ordinary conversation history, but does not make connector operations side-effect-free; the managed trace suites therefore never submit prompts or invoke tools.
+
 ## Requirements
 
 - Windows with Microsoft Edge WebView2 Runtime.

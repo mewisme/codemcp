@@ -50,6 +50,9 @@ func newShellToolTestRuntime(t *testing.T) (*Runtime, string, string) {
 	checkpoints := checkpoint.NewStore(filepath.Join(t.TempDir(), "checkpoint-state"))
 	registry := NewRegistry()
 	shell := shellruntime.NewManager(workspaces, filepath.Join(t.TempDir(), "shell-state"))
+	if err := shell.SetAgentExecutionMode(shellruntime.AgentSandboxModeHost); err != nil {
+		t.Fatal(err)
+	}
 	RegisterWorkspaceTools(registry, workspaces, shell)
 	RegisterFilesystemTools(registry, workspaces, checkpoints)
 	processes := shellruntime.NewProcessManager(workspaces, shell)
@@ -289,6 +292,9 @@ func TestRuntimeOwnsShellToolProcessManager(t *testing.T) {
 		t.Setenv("SHELL", "/bin/sh")
 	}
 	runtime := NewRuntime()
+	if err := runtime.Shell.SetAgentExecutionMode(shellruntime.AgentSandboxModeHost); err != nil {
+		t.Fatal(err)
+	}
 	if runtime.Processes == nil {
 		t.Fatal("runtime process manager is nil")
 	}

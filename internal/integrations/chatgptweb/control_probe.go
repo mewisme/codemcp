@@ -54,7 +54,7 @@ out.composer_buttons=buttons.length;
 out.composer_popup_buttons=buttons.filter(el=>['menu','listbox'].includes(el.getAttribute('aria-haspopup'))||el.hasAttribute('aria-expanded')).length;
 out.composer_text_buttons=buttons.filter(el=>((el.innerText||el.textContent||'').trim().length>0)).length;
 const region=form.parentElement&&form.parentElement!==document.body?form.parentElement:form;
-const special=query(region,'button[data-testid*="effort"],button[data-testid*="thinking"],button[data-testid*="intelligence"],button[aria-label*="effort" i],button[aria-label*="thinking" i]');
+const special=query(region,'button[data-composer-navigation-target="reasoning"],button[data-testid*="effort"],button[data-testid*="thinking"],button[data-testid*="intelligence"],button[aria-label*="effort" i],button[aria-label*="thinking" i]');
 out.composer_effort_buttons=special.length;
 const popup=query(region,'button[aria-haspopup="menu"],button[aria-haspopup="listbox"],button[aria-expanded]')
   .filter(el=>!disabled(el)&&((el.innerText||el.textContent||'').trim().length>0));

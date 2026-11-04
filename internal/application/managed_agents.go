@@ -19,11 +19,12 @@ type ManagedAgentService struct {
 }
 
 type ManagedAgentSpawnInput struct {
-	WorkspaceID string `json:"workspace_id"`
-	Prompt      string `json:"prompt"`
-	Backend     string `json:"backend,omitempty"`
-	Model       string `json:"model,omitempty"`
-	Effort      string `json:"effort,omitempty"`
+	WorkspaceID   string `json:"workspace_id"`
+	Prompt        string `json:"prompt"`
+	Backend       string `json:"backend,omitempty"`
+	Model         string `json:"model,omitempty"`
+	Effort        string `json:"effort,omitempty"`
+	ConnectorName string `json:"connector_name,omitempty"`
 }
 
 type ManagedAgentListInput struct {
@@ -78,7 +79,7 @@ func (service *ManagedAgentService) Spawn(ctx context.Context, input ManagedAgen
 	}
 	return service.Manager.Spawn(ctx, managedagent.OperatorController(), managedagent.ManagedSpawnRequest{Input: managedagent.SpawnInput{
 		WorkspaceID: workspaceID, Prompt: input.Prompt, Backend: managedagent.BackendID(input.Backend),
-		Model: input.Model, Effort: input.Effort,
+		Model: input.Model, Effort: input.Effort, ConnectorName: input.ConnectorName,
 	}})
 }
 

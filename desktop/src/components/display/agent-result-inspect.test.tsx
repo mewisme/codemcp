@@ -187,14 +187,16 @@ describe("shared AgentResultInspect", () => {
       "overflow-visible",
       "p-4"
     )
+    const tableRegion = screen.getByRole("region", { name: "Markdown table" })
     expect(
       screen
         .getByLabelText("Agent result inspect")
-        .querySelector('[data-slot="scroll-area"]')
-    ).toBeNull()
-    const tableRegion = screen.getByRole("region", { name: "Markdown table" })
+        .querySelectorAll('[data-slot="scroll-area"]')
+    ).toHaveLength(1)
     expect(tableRegion).toHaveAttribute("data-slot", "scroll-area")
-    expect(tableRegion.querySelector('[data-orientation="horizontal"]')).not.toBeNull()
+    expect(
+      tableRegion.querySelector('[data-slot="scroll-area-viewport"]')
+    ).toHaveStyle({ overflowX: "scroll" })
     expect(screen.getByRole("table")).toBeInTheDocument()
     rerender(
       <AgentResultInspect
@@ -211,6 +213,10 @@ describe("shared AgentResultInspect", () => {
       "data-slot",
       "scroll-area"
     )
-    expect(codeBlock?.closest('[data-slot="scroll-area"]')?.querySelector('[data-orientation="horizontal"]')).not.toBeNull()
+    expect(
+      codeBlock
+        ?.closest('[data-slot="scroll-area"]')
+        ?.querySelector('[data-slot="scroll-area-viewport"]')
+    ).toHaveStyle({ overflowX: "scroll" })
   })
 })

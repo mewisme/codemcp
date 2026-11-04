@@ -88,3 +88,40 @@ for(const item of menu.children)item.click=()=>{
 		})
 	}
 }
+
+func TestPaidSliderInspectionWaitsForDelayedDesktopPickerPortal(t *testing.T) {
+	node, err := exec.LookPath("node")
+	if err != nil {
+		t.Skip("Node.js unavailable")
+	}
+	jsdom, err := filepath.Abs("../../../desktop/node_modules/jsdom")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := os.Stat(jsdom); err != nil {
+		t.Skip("jsdom unavailable")
+	}
+	const runner = `
+const {JSDOM}=require(process.argv[1]);
+const html='<form><div id="prompt-textarea" contenteditable="true"></div><button aria-haspopup="menu" aria-expanded="false">Model</button></form>'+
+'<div role="menu" hidden><div role="menuitem" data-reasoning-slider="true"><span role="slider" aria-valuemin="0" aria-valuemax="3" aria-valuenow="1"></span></div></div>';
+const dom=new JSDOM(html,{url:'https://chatgpt.com/',runScripts:'outside-only'});
+const w=dom.window,d=w.document;
+w.HTMLElement.prototype.getBoundingClientRect=()=>({width:110,height:30});
+const trigger=d.querySelector('button'),menu=d.querySelector('[role="menu"]');
+trigger.click=()=>{setTimeout(()=>{menu.hidden=false;trigger.setAttribute('aria-expanded','true')},1300)};
+(async()=>{const inspect=await w.eval(process.argv[2]);process.stdout.write(JSON.stringify(inspect));w.close()})()
+.catch(err=>{process.stderr.write(err.stack||String(err));w.close();process.exitCode=1});
+`
+	output, err := exec.Command(node, "-e", runner, jsdom, inspectPaidSliderExpression()).CombinedOutput()
+	if err != nil {
+		t.Fatalf("delayed model picker inspection failed: %v: %s", err, output)
+	}
+	var got paidSliderSnapshot
+	if err := json.Unmarshal(output, &got); err != nil {
+		t.Fatalf("decode paid slider: %v: %s", err, output)
+	}
+	if !got.Available || got.Minimum != "0" || got.Maximum != "3" || got.Current != "1" {
+		t.Fatalf("delayed picker slider not found: %+v", got)
+	}
+}

@@ -29,7 +29,7 @@ const screenshotMaxInlineBytes = 10 * 1024 * 1024
 func RegisterScreenshotTools(registry *Registry, runtime *Runtime) {
 	var approvalUses screenshotApprovalUses
 	registry.MustRegister("screenshot", Schema{
-		Name: "screenshot", Title: "Screenshot", Description: "List or capture screen, monitor, window, region, CodeMCP-managed Chromium webview, or CSS element. Webview supports full_page. Window capture supports optional raise_window. Captures require approval. Images are bounded PNG/JPEG. Approved captures are also delivered to authorized Telegram Assets topics when Telegram topics are connected and enabled.",
+		Name: "screenshot", Title: "Screenshot", Description: "List or capture screen, monitor, window, region, CodeMCP-managed Desktop WebView2 or Chromium tab, or CSS element. Webview supports full_page. Window capture supports optional raise_window. Captures require approval. Images are bounded PNG/JPEG. Approved captures are also delivered to authorized Telegram Assets topics when Telegram topics are connected and enabled.",
 		Approval:    inlineApprovalMetadata(),
 		Capability:  toolCapability(CapabilityDomainCapture),
 		Annotations: map[string]any{"readOnlyHint": false, "destructiveHint": false, "idempotentHint": false, "openWorldHint": true},

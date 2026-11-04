@@ -49,6 +49,7 @@ func TestDesktopCanonicalInputJSONContracts(t *testing.T) {
 		{capability.ManagedAgentSpawn, `{"workspace_id":"ws_one","prompt":"Commit changes"}`, ManagedAgentSpawnInput{WorkspaceID: "ws_one", Prompt: "Commit changes"}},
 		{capability.ManagedAgentSpawn, `{"workspace_id":"ws_one","prompt":"Review files","backend":"chatgpt-web","model":"gpt-6"}`, ManagedAgentSpawnInput{WorkspaceID: "ws_one", Prompt: "Review files", Backend: "chatgpt-web", Model: "gpt-6"}},
 		{capability.ManagedAgentSpawn, `{"workspace_id":"ws_one","prompt":"Review files","backend":"chatgpt-web","effort":"high"}`, ManagedAgentSpawnInput{WorkspaceID: "ws_one", Prompt: "Review files", Backend: "chatgpt-web", Effort: "high"}},
+		{capability.ManagedAgentSpawn, `{"workspace_id":"ws_one","prompt":"Review files","backend":"chatgpt-web","connector_name":"HWSL"}`, ManagedAgentSpawnInput{WorkspaceID: "ws_one", Prompt: "Review files", Backend: "chatgpt-web", ConnectorName: "HWSL"}},
 		{capability.ManagedAgentWait, `{"agent_id":"agent_one","after_revision":4,"timeout_ms":1000}`, ManagedAgentWaitInput{AgentID: "agent_one", AfterRevision: 4, TimeoutMS: 1000}},
 		{capability.RequestExplanationView, `{"id":"req_one"}`, ApprovalExplanationReadInput{ID: "req_one"}},
 		{capability.RequestExplain, `{"id":"req_one","retry":true}`, ApprovalExplainInput{ID: "req_one", Retry: true}},

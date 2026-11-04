@@ -10,7 +10,10 @@ pub(super) fn validate_surface_owner(request: &SurfaceCreateRequest) -> Result<(
         "managed_agent" if !request.agent_id.is_empty() && !request.workspace_id.is_empty() => {
             Ok(())
         }
-        "launcher_primary" | "managed_agent" => Err(callback_error(
+        "debug_session" if request.agent_id.is_empty() && !request.workspace_id.is_empty() => {
+            Ok(())
+        }
+        "launcher_primary" | "managed_agent" | "debug_session" => Err(callback_error(
             ErrorCode::InvalidArgument,
             "Desktop WebSurface owner metadata is inconsistent",
             false,

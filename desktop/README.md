@@ -50,7 +50,7 @@ Artifact ownership:
 
 The Desktop artifact is never copied into a Go embed directory.
 
-For isolated Windows WebView2 debugging outside Tauri, see [`../tools/webview2-trace/README.md`](../tools/webview2-trace/README.md). The harness has a separate lifecycle and accepts explicit profile and command-file paths.
+For signed-in ChatGPT Web debugging, prefer the MCP `agent_webview_trace` tool on an active managed-agent tab. It uses the existing Desktop WebView2 userdata and does not open another browser. The independent C# harness at [`../tools/webview2-trace/README.md`](../tools/webview2-trace/README.md) is a fallback and has a separate profile/window lifecycle.
 
 ## Native Desktop shell
 

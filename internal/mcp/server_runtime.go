@@ -88,9 +88,20 @@ func (r *Runtime) Handle(ctx context.Context, method string, params map[string]a
 		ctx = WithRequestBackgroundCapabilities(ctx, r.Profile, requestContext)
 		ctx = tools.WithEffectiveToolSnapshot(ctx, ToolProfileName(r.Profile), effectiveSchemas)
 		ctx = tools.WithInputRound(ctx, requestContext.RequestState, requestContext.InputResponses)
-		ctx = tools.WithCallSource(ctx, "http")
+		if tools.CallSource(ctx) == "" {
+			ctx = tools.WithCallSource(ctx, "http")
+		}
 		ctx = tools.WithCallDetails(ctx, "tools/call", params)
 		ctx = upstream.WithRequestMeta(ctx, meta)
+		if requestContext.Modern() {
+			profile := r.Profile
+			if tools.CallSource(ctx) == "cloudflare" && (profile == nil || profile.ID() == BaseProfileID) {
+				profile = OpenAIProfile()
+			}
+			ctx = WithIngressIdentity(ctx, profile, meta, IngressIdentityOptions{
+				TrustProfileController: true,
+			})
+		}
 		result, err := r.Tools.Call(ctx, name, args)
 		if errors.Is(err, tools.ErrToolNotFound) {
 			return nil, ProtocolError(err)

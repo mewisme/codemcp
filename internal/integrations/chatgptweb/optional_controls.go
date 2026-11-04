@@ -17,6 +17,7 @@ import (
 type optionalControlDiagnostic struct {
 	Status string
 	Reason string
+	Trace  *ConnectorSurfaceTrace
 }
 
 func optionalProbeTimeout(controlTimeout time.Duration) time.Duration {
@@ -32,6 +33,19 @@ func (driver *Driver) recordOptionalControlDiagnostic(status, reason string) {
 	driver.optionalControls = optionalControlDiagnostic{Status: status, Reason: reason}
 	driver.mu.Unlock()
 	slog.Debug("ChatGPT Web optional control discovery", "status", status, "reason", reason)
+}
+
+func (driver *Driver) recordPaidControlFailure(ctx context.Context, reason string, managed bool) {
+	var trace *ConnectorSurfaceTrace
+	if managed {
+		trace = driver.captureConnectorTrace(ctx, nil)
+	}
+	driver.recordOptionalControlDiagnostic("skipped", reason)
+	if trace != nil {
+		driver.mu.Lock()
+		driver.optionalControls.Trace = trace
+		driver.mu.Unlock()
+	}
 }
 
 func (driver *Driver) discoverOptionalControls(ctx context.Context) (controlCapabilities, bool) {
@@ -63,7 +77,7 @@ func (driver *Driver) discoverOptionalControls(ctx context.Context) (controlCapa
 		case <-probeCtx.Done():
 			driver.recordOptionalControlDiagnostic("skipped", "controls_unavailable")
 			return capabilities, false
-		case <-time.After(100 * time.Millisecond):
+		case <-time.After(uiPollControlInterval):
 		}
 	}
 }
@@ -76,6 +90,26 @@ func optionalAdjustmentTimeout(controlTimeout time.Duration) time.Duration {
 	return budget
 }
 
+func paidSliderInspectionFailureCode(err error) string {
+	switch {
+	case errors.Is(err, context.DeadlineExceeded):
+		return "slider_inspection_timeout"
+	case errors.Is(err, context.Canceled):
+		return "slider_inspection_cancelled"
+	}
+	message := strings.ToLower(err.Error())
+	switch {
+	case strings.Contains(message, "lifecycle state"), strings.Contains(message, "websurface is closed"):
+		return "slider_inspection_surface_lost"
+	case strings.Contains(message, "model picker"), strings.Contains(message, "popover"):
+		return "slider_inspection_popup_state"
+	case strings.Contains(message, "evaluation"), strings.Contains(message, "surface.evaluate"):
+		return "slider_inspection_evaluate_error"
+	default:
+		return "slider_inspection_unavailable"
+	}
+}
+
 // configurePaidControls adjusts only the existing model's effort slider.
 // Explicit model selection is handled separately.
 func (driver *Driver) configurePaidControls(ctx context.Context, capabilities controlCapabilities, managed bool) {
@@ -83,12 +117,30 @@ func (driver *Driver) configurePaidControls(ctx context.Context, capabilities co
 		return
 	}
 	if _, native := driver.tab.(browser.KeyboardInputTab); managed && !native {
-		driver.recordOptionalControlDiagnostic("skipped", "native_keyboard_unavailable")
+		driver.recordPaidControlFailure(ctx, "native_keyboard_unavailable", managed)
 		return
 	}
+	if managed {
+		driver.mu.Lock()
+		effort := driver.effortIntent
+		driver.mu.Unlock()
+		if effort == EffortLow {
+			effort = EffortMedium
+		}
+		probeCtx, cancel := context.WithTimeout(ctx, optionalAdjustmentTimeout(driver.controlTimeout))
+		verified, err := inspectSelectedReasoningEffort(probeCtx, driver.tab, effort)
+		cancel()
+		if err == nil && verified {
+			driver.recordOptionalControlDiagnostic("adjusted", "selected_effort_verified")
+			return
+		}
+	}
 	controlCtx, cancel := context.WithTimeout(ctx, optionalAdjustmentTimeout(driver.controlTimeout))
-	defer cancel()
 	inspected, inspectionErr := inspectPaidSlider(controlCtx, driver.tab)
+	cancel()
+	if inspectionErr == nil && !inspected.Available && inspected.Error != "" {
+		inspectionErr = errors.New(inspected.Error)
+	}
 	if inspectionErr != nil || !inspected.Available {
 		driver.mu.Lock()
 		effort := driver.effortIntent
@@ -96,14 +148,18 @@ func (driver *Driver) configurePaidControls(ctx context.Context, capabilities co
 		if managed && effort == EffortLow {
 			effort = EffortMedium
 		}
-		if _, menu, err := selectEffortMenu(controlCtx, driver.tab, effort); err != nil {
+		menuCtx, menuCancel := context.WithTimeout(ctx, optionalAdjustmentTimeout(driver.controlTimeout))
+		_, menu, err := selectEffortMenu(menuCtx, driver.tab, effort)
+		menuCancel()
+		if err != nil {
 			reason := "slider_unavailable"
 			if inspectionErr != nil {
-				reason = "slider_inspection_unavailable"
-			} else if menu.RadioCount > 0 || menu.ItemCount > 0 {
-				reason = fmt.Sprintf("effort_menu_unverified_radio_%d_item_%d_owned_%t", menu.RadioCount, menu.ItemCount, menu.ComposerOwned)
+				reason = paidSliderInspectionFailureCode(inspectionErr)
 			}
-			driver.recordOptionalControlDiagnostic("skipped", reason)
+			if menu.RadioCount > 0 || menu.ItemCount > 0 {
+				reason += fmt.Sprintf("_menu_radio_%d_item_%d_owned_%t", menu.RadioCount, menu.ItemCount, menu.ComposerOwned)
+			}
+			driver.recordPaidControlFailure(ctx, reason, managed)
 			return
 		}
 		driver.recordOptionalControlDiagnostic("adjusted", "effort_menu_verified")
@@ -111,7 +167,7 @@ func (driver *Driver) configurePaidControls(ctx context.Context, capabilities co
 	}
 	ticks, ok := sliderTicks(inspected.Minimum, inspected.Maximum, inspected.Step)
 	if !ok {
-		driver.recordOptionalControlDiagnostic("skipped", "slider_bounds_unsupported")
+		driver.recordPaidControlFailure(ctx, "slider_bounds_unsupported", managed)
 		return
 	}
 	driver.mu.Lock()
@@ -122,13 +178,16 @@ func (driver *Driver) configurePaidControls(ctx context.Context, capabilities co
 	}
 	target, ok := effortSliderTarget(effort, ticks)
 	if !ok {
-		driver.recordOptionalControlDiagnostic("skipped", "slider_effort_unavailable")
+		driver.recordPaidControlFailure(ctx, "slider_effort_unavailable", managed)
 		return
 	}
+	controlCtx, cancel = context.WithTimeout(ctx, optionalAdjustmentTimeout(driver.controlTimeout))
 	if _, err := adjustPaidSlider(controlCtx, driver.tab, target, ticks); err != nil {
-		driver.recordOptionalControlDiagnostic("skipped", "slider_adjustment_unavailable")
+		cancel()
+		driver.recordPaidControlFailure(ctx, "slider_adjustment_unavailable", managed)
 		return
 	}
+	cancel()
 	driver.recordOptionalControlDiagnostic("adjusted", "paid_controls_verified")
 }
 
@@ -229,9 +288,14 @@ func (driver *Driver) prepareControlsAndComposer(ctx context.Context, request Tu
 		driver.mu.Lock()
 		verified := capabilityAvailable && driver.optionalControls.Status == "adjusted"
 		reason := driver.optionalControls.Reason
+		trace := driver.optionalControls.Trace
 		driver.mu.Unlock()
 		if !verified {
-			return driverError(ErrorUIContract, "effort", fmt.Sprintf("managed ChatGPT Web effort controls were unavailable or could not be verified (reason=%s, composer_buttons=%d, popup_buttons=%d, text_buttons=%d, effort_buttons=%d, model_controls=%d); connector and prompt were not entered", reason, capabilities.ComposerButtons, capabilities.ComposerPopupButtons, capabilities.ComposerTextButtons, capabilities.ComposerEffortButtons, capabilities.ModelControlCount), nil)
+			evidence := ""
+			if trace != nil {
+				evidence = ", active_picker=" + trace.Summary()
+			}
+			return driverError(ErrorUIContract, "effort", fmt.Sprintf("managed ChatGPT Web effort controls were unavailable or could not be verified (reason=%s, composer_buttons=%d, popup_buttons=%d, text_buttons=%d, effort_buttons=%d, model_controls=%d%s); connector and prompt were not entered", reason, capabilities.ComposerButtons, capabilities.ComposerPopupButtons, capabilities.ComposerTextButtons, capabilities.ComposerEffortButtons, capabilities.ModelControlCount, evidence), nil)
 		}
 	}
 	if recoveryErr != nil {

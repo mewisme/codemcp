@@ -91,7 +91,7 @@ internal sealed partial class TraceWindow : Form
         catch (Exception ex)
         {
             log.Write("startup-error", new { type = ex.GetType().Name, ex.Message });
-            status.Text = "Failed to start; inspect events.jsonl. Close Desktop before sharing its WebView2 profile.";
+            status.Text = "Failed to start. Prefer agent_webview_trace on the active Desktop; close Desktop before using its profile here.";
         }
     }
 

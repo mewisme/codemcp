@@ -10,6 +10,7 @@ import (
 	"image/color"
 	"image/png"
 	"testing"
+	"time"
 
 	"go.mewis.me/codemcp/internal/integrations/browser"
 	"go.mewis.me/codemcp/internal/runtime/desktopprotocol"
@@ -28,6 +29,8 @@ func (s *screenshotStubCaller) call(_ context.Context, session desktopprotocol.S
 		return nil, errors.New("callback escaped owning session")
 	}
 	switch name {
+	case SurfaceEvaluateCallback:
+		return json.Marshal(SurfaceEvaluateResponse{Value: json.RawMessage(`{"ready":true}`)})
 	case SurfaceScreenshotOpenCallback:
 		var input surfaceScreenshotOpenRequest
 		if err := json.Unmarshal(payload, &input); err != nil || input.SurfaceID != s.surface {
@@ -101,6 +104,43 @@ func TestDesktopNativeScreenshotChunksAndCleanup(t *testing.T) {
 	}
 	if caller.openCount != 1 || caller.chunkCount < 2 || caller.closeCount != 1 {
 		t.Fatalf("callback lifecycle %#v", caller)
+	}
+}
+
+func TestDesktopDebugScreenshotRequiresExactSessionAndWorkspace(t *testing.T) {
+	bridge, caller, want := screenshotBridgeFixture(t, false)
+	delete(bridge.primary, caller.session)
+	id := "debug_0123456789abcdef"
+	now := time.Now().UTC()
+	bridge.debug[id] = &debugWebSurfaceLease{
+		ownerSession: "trusted-session", workspaceID: "ws_capture",
+		sessionID: caller.session, surfaceID: caller.surface,
+		tab: newRemoteWebSurfaceTab(caller.surface, caller.session,
+			bridge.hosts[caller.session].info.Host.Surface, caller),
+		openedAt: now, expiresAt: now.Add(debugSurfaceIdleTTL),
+	}
+	t.Cleanup(func() {
+		bridge.mu.Lock()
+		if record := bridge.debug[id]; record != nil && record.timer != nil {
+			record.timer.Stop()
+		}
+		bridge.mu.Unlock()
+	})
+	for _, tc := range []struct{ workspace, owner string }{
+		{"ws_other", "trusted-session"},
+		{"ws_capture", "other-session"},
+	} {
+		if _, err := bridge.CaptureDebugScreenshot(t.Context(), id, tc.workspace, tc.owner, "", false); err == nil {
+			t.Fatalf("foreign debug screenshot session was accepted: %+v", tc)
+		}
+	}
+	if caller.openCount != 0 {
+		t.Fatal("foreign caller reached native screenshot callback")
+	}
+	image, err := bridge.CaptureDebugScreenshot(t.Context(), id, "ws_capture", "trusted-session", "", false)
+	if err != nil || !bytes.Equal(image, want) || caller.openCount != 1 || caller.closeCount != 1 {
+		t.Fatalf("owned debug screenshot failed: length=%d open=%d close=%d err=%v",
+			len(image), caller.openCount, caller.closeCount, err)
 	}
 }
 

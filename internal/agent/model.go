@@ -106,11 +106,12 @@ func ValidateTransition(from, to State) error {
 }
 
 type SpawnInput struct {
-	WorkspaceID string    `json:"workspace_id"`
-	Prompt      string    `json:"prompt"`
-	Backend     BackendID `json:"backend,omitempty"`
-	Model       string    `json:"model,omitempty"`
-	Effort      string    `json:"effort,omitempty"`
+	WorkspaceID   string    `json:"workspace_id"`
+	Prompt        string    `json:"prompt"`
+	Backend       BackendID `json:"backend,omitempty"`
+	Model         string    `json:"model,omitempty"`
+	Effort        string    `json:"effort,omitempty"`
+	ConnectorName string    `json:"connector_name,omitempty"`
 }
 
 // ResultFormat identifies the canonical agent result representation.
@@ -152,6 +153,9 @@ func NormalizeSpawnInput(input SpawnInput) (SpawnInput, error) {
 	}
 	var err error
 	if input.Model, err = normalizeOptionalText("model", input.Model, MaxModelBytes); err != nil {
+		return SpawnInput{}, err
+	}
+	if input.ConnectorName, err = normalizeOptionalText("connector_name", input.ConnectorName, MaxModelBytes); err != nil {
 		return SpawnInput{}, err
 	}
 	input.Effort = strings.ToLower(strings.TrimSpace(input.Effort))

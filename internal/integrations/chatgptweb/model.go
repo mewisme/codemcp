@@ -88,8 +88,10 @@ type TurnResult struct {
 }
 
 type ConnectorRouteDiagnostics struct {
-	Menu  string
-	Typed string
+	Menu       string
+	Typed      string
+	MenuTrace  *ConnectorSurfaceTrace
+	TypedTrace *ConnectorSurfaceTrace
 }
 
 type ConnectorRoute string

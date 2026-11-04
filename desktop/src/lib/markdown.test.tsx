@@ -43,7 +43,10 @@ describe("shared Markdown renderer", () => {
         .every((item) => item.hasAttribute("disabled"))
     ).toBe(true)
     const tableRegion = screen.getByRole("region", { name: "Markdown table" })
-    expect(tableRegion).toHaveClass("overflow-x-auto")
+    expect(tableRegion).toHaveAttribute("data-slot", "scroll-area")
+    expect(
+      tableRegion.querySelector('[data-slot="scroll-area-viewport"]')
+    ).toHaveStyle({ overflowX: "scroll" })
     expect(within(tableRegion).getByRole("table")).toBeInTheDocument()
     expect(
       within(tableRegion).getByRole("cell", { name: "42" })

@@ -12,6 +12,11 @@ const (
 	AgentSend                       ID = "agent.send"
 	AgentCancel                     ID = "agent.cancel"
 	AgentStatusRead                 ID = "agent.status.read"
+	AgentWebViewTrace               ID = "agent.webview.trace"
+	AgentWebViewDebugSession        ID = "agent.webview.debug.session"
+	AgentWebViewDebugQuery          ID = "agent.webview.debug.query"
+	AgentWebViewDebugAction         ID = "agent.webview.debug.action"
+	AgentWebViewDebugCapture        ID = "agent.webview.debug.capture"
 	FileReadText                    ID = "file.read.text"
 	FileReadBinary                  ID = "file.read.binary"
 	FileReadBatch                   ID = "file.read.batch"
@@ -116,6 +121,11 @@ var mcpToolBindings = map[ID][]string{
 	AgentWait:                       {"agent_wait"},
 	AgentSend:                       {"agent_send"},
 	AgentCancel:                     {"agent_cancel"},
+	AgentWebViewTrace:               {"agent_webview_trace"},
+	AgentWebViewDebugSession:        {"webview_debug_session"},
+	AgentWebViewDebugQuery:          {"webview_debug_query"},
+	AgentWebViewDebugAction:         {"webview_debug_action"},
+	AgentWebViewDebugCapture:        {"webview_debug_capture"},
 	VersionAbout:                    {"get_version"},
 	WorkspaceList:                   {"workspace_list"},
 	WorkspaceContainerList:          {"workspace_container_list"},
@@ -230,6 +240,11 @@ func agentOnlySpecs() []Spec {
 		agentMutationSpec(AgentSend, RiskState, false),
 		agentMutationSpec(AgentCancel, RiskState, false),
 		agentQuerySpec(AgentStatusRead, false),
+		agentQuerySpec(AgentWebViewTrace, false),
+		agentMutationSpec(AgentWebViewDebugSession, RiskSensitive, false),
+		agentQuerySpec(AgentWebViewDebugQuery, false),
+		agentMutationSpec(AgentWebViewDebugAction, RiskSensitive, false),
+		agentMutationSpec(AgentWebViewDebugCapture, RiskSensitive, false),
 		agentQuerySpec(FileReadText, false),
 		agentQuerySpec(FileReadBinary, false),
 		agentQuerySpec(FileReadBatch, false),

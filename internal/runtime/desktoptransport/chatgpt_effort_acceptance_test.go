@@ -116,6 +116,8 @@ func runDesktopEffortProtocol(t *testing.T, scenario desktopEffortScenario) (cha
 				value = json.RawMessage(`{"focused":true}`)
 			case strings.Contains(request.Expression, "/*codemcp:connector-reset*/"):
 				value = json.RawMessage(`{"ready":true}`)
+			case strings.Contains(request.Expression, "/*codemcp:native-text-status*/"):
+				value = json.RawMessage(`{"ready":true}`)
 			case strings.Contains(request.Expression, "/*codemcp:connector-probe*/"):
 				value, _ = json.Marshal(map[string]bool{"confirmed": !scenario.badConnector})
 			case strings.Contains(request.Expression, "/*codemcp:popover-status*/"):
@@ -163,6 +165,8 @@ func runDesktopEffortProtocol(t *testing.T, scenario desktopEffortScenario) (cha
 					return nil, errors.New("optional effort slider changed")
 				}
 				value, _ = json.Marshal(map[string]any{"available": true, "minimum": "0", "maximum": "2", "step": "1", "current": strconv.Itoa(recorder.sliderCurrent)})
+			case strings.Contains(request.Expression, "/*codemcp:selected-effort-inspect*/"):
+				value = json.RawMessage(`{"verified":false}`)
 			case strings.Contains(request.Expression, "/*codemcp:paid-slider-focus*/"):
 				recorder.slider++
 				value, _ = json.Marshal(map[string]any{"focused": true, "minimum": "0", "maximum": "2", "current": strconv.Itoa(recorder.sliderCurrent)})

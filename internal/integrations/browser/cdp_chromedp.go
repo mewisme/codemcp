@@ -312,6 +312,8 @@ func (tab *chromedpBrowserTab) PressKey(ctx context.Context, key string) error {
 		key = kb.ArrowLeft
 	case "ArrowRight":
 		key = kb.ArrowRight
+	case "Escape", "\x1b":
+		key = kb.Escape
 	}
 	return tab.run(ctx, chromedp.KeyEvent(key))
 }

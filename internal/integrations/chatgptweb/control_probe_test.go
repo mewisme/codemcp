@@ -118,6 +118,11 @@ finally { w.close(); }
 			composers: 1, models: 1,
 		},
 		{
+			name:      "reasoning navigation selector takes priority over unrelated composer menus",
+			html:      `<header><button aria-label="Select ChatGPT model">Personalized</button></header><form><div id="prompt-textarea" contenteditable="true"></div><button aria-haspopup="menu" data-composer-navigation-target="reasoning" data-selected-reasoning-effort="max">6 Medium</button><button aria-haspopup="menu">Add files</button></form>`,
+			composers: 1, models: 1,
+		},
+		{
 			name:      "current nested picker slider disabled row and onboarding",
 			html:      `<button aria-label="Select ChatGPT model">GPT-6</button>` + composer + `<div role="menu"><div data-model-picker-view="simple"><button data-model-picker-view-toggle="true" aria-label="Select model">Select model</button><div role="menuitemradio" aria-disabled="true">Locked</div><div role="menuitemradio" aria-checked="true">GPT-6</div><div role="slider" aria-valuemin="0" aria-valuemax="2" aria-valuenow="1" aria-valuetext="Medium"></div></div></div><div role="dialog">Not in history. No model training. Memory off.<button>Continue</button></div>`,
 			composers: 1, models: 1, menus: 1, rows: 2, nested: true, sliders: 1, onboarding: true, firstModelDisabled: true,

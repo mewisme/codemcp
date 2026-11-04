@@ -25,16 +25,21 @@ func TestConnectorMenuSelectsExactConfiguredPlugin(t *testing.T) {
 const {JSDOM}=require(process.argv[1]),scenario=process.argv[2],target=process.argv[3];
 const dom=new JSDOM('<form><div data-testid="prompt-textarea" contenteditable="true" tabindex="0"></div></form>',{url:'https://chatgpt.com/?temporary-chat=true',runScripts:'outside-only'});
 const w=dom.window,d=w.document,c=d.querySelector('[data-testid="prompt-textarea"]');
+c.textContent=scenario==='not-at-trigger'?'':'@';
 w.HTMLElement.prototype.getBoundingClientRect=function(){return{width:320,height:42,left:0,top:0}};
 d.elementFromPoint=()=>scenario==='floating-menu-overlaps-editor'?d.querySelector('[data-mention-list-scroll-area]')||c:c;
 let clicks=0,selected='',focusCalls=0;
 const makeMenu=()=>{const overlay=d.createElement('div');overlay.setAttribute('data-composer-overlay-floating-ui','true');
-const menu=d.createElement('div');menu.setAttribute('data-mention-list-scroll-area','true');overlay.append(menu);d.body.append(overlay);return menu};
+const menu=d.createElement('div');menu.setAttribute('data-mention-list-scroll-area','true');
+if(scenario==='menu-without-floating-wrapper')d.body.append(menu);
+else{overlay.append(menu);d.body.append(overlay)}
+return menu};
 const makeSection=(menu,id)=>{const section=d.createElement('div');section.setAttribute('data-mention-section-id',id);
 const items=d.createElement('div');items.setAttribute('data-mention-section-items','true');section.append(items);menu.append(section);return items};
-const add=(section,name,disabled=false)=>{const item=d.createElement('button');item.type='button';item.setAttribute('data-list-navigation-item','true');
+const add=(section,name,disabled=false)=>{const item=d.createElement(scenario==='role-option'?'div':'button');item.type='button';item.setAttribute('data-list-navigation-item','true');
+if(scenario==='role-option')item.setAttribute('role','option');
 const row=d.createElement('div');row.setAttribute('data-menu-row-content','true');
-const label=d.createElement('span');label.className='min-w-0 truncate shrink-0';label.textContent=name;row.append(label);
+const label=d.createElement('span');label.className=scenario==='changed-title-classes'?'connector-title':'min-w-0 truncate shrink-0';label.textContent=name;row.append(label);
 const desc=d.createElement('span');desc.textContent='App description not part of name';row.append(desc);item.append(row);
 item.disabled=disabled;item.addEventListener('click',()=>{clicks++;selected=name;const token=d.createElement('span');token.setAttribute('data-id','plugin:fixture');token.setAttribute('data-keyword',name);c.append(token)});
 section.append(item);return item};
@@ -70,6 +75,9 @@ process.stdout.write(JSON.stringify({response,error,clicks,selected,focusCalls})
 		wantMenuOpen bool
 	}{
 		{"exact-name", 1, false, true},
+		{"changed-title-classes", 1, false, true},
+		{"role-option", 1, false, true},
+		{"menu-without-floating-wrapper", 1, false, true},
 		{"menu-closes-on-editor-refocus", 1, false, true},
 		{"floating-menu-overlaps-editor", 1, false, true},
 		{"action-collision", 1, false, true},
@@ -80,6 +88,7 @@ process.stdout.write(JSON.stringify({response,error,clicks,selected,focusCalls})
 		{"hidden", 0, false, true},
 		{"multiple-menus", 0, true, true},
 		{"no-menu", 0, false, false},
+		{"not-at-trigger", 0, false, false},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			cmd := exec.Command(node, "-e", runner, jsdom, tc.name, configured, selectConnectorMenuItemExpression(configured))

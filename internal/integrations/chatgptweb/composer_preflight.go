@@ -18,7 +18,7 @@ func modelPopoverDetectionPrelude() string {
   const form=editors.length===1?editors[0].closest('form'):null;
   if(form){
     const region=form.parentElement&&form.parentElement!==document.body?form.parentElement:form;
-    const special=[...region.querySelectorAll('button[data-testid*="effort"],button[data-testid*="thinking"],button[data-testid*="intelligence"],button[aria-label*="effort" i],button[aria-label*="thinking" i]')].filter(visible);
+    const special=[...region.querySelectorAll('button[data-composer-navigation-target="reasoning"],button[data-testid*="effort"],button[data-testid*="thinking"],button[data-testid*="intelligence"],button[aria-label*="effort" i],button[aria-label*="thinking" i]')].filter(visible);
     if(special.length)return special;
     const popup=[...region.querySelectorAll('button[aria-haspopup="menu"],button[aria-haspopup="listbox"],button[aria-expanded]')].filter(visible)
       .filter(el=>!el.disabled&&((el.innerText||el.textContent||'').trim().length>0));
@@ -33,7 +33,7 @@ const allModelPopovers=()=>{
     .map(id=>document.getElementById(id)).filter(Boolean);
   return [...new Set([...document.querySelectorAll(%s),...linked])].filter(visible).filter(el=>
     el.matches('[data-testid="composer-intelligence-picker-content"],[data-model-picker-view]')||
-    Boolean(el.querySelector('[data-model-picker-view],[data-model-picker-view-toggle],[data-model-picker-power-slider]'))||
+    Boolean(el.querySelector('[data-model-picker-view],[data-model-picker-view-toggle],[data-model-picker-power-slider],[data-model-reasoning-effort-slider]'))||
     (triggerOpen&&Boolean(el.querySelector('[role="menuitemradio"],[role="radio"],[role="option"],[role="menuitem"]')))
   );
 };
@@ -91,7 +91,7 @@ const safeComposer=()=>{
 func closeModelPopoverExpression() string {
 	return fmt.Sprintf(`/*codemcp:popover-recovery*/(async()=>{%s
 %s
-const sleep=ms=>new Promise(resolve=>setTimeout(resolve,ms));
+%s
 const open=()=>allModelPopovers().length>0||controls().some(expanded);
 if(location.origin!=='https://chatgpt.com')throw new Error('popover recovery origin changed');
 if(!open())return {closed:true,steps:0};
@@ -111,11 +111,10 @@ for(let attempt=0;attempt<4;attempt++){
     const target=siblings[0]||document.activeElement||document;
     target.dispatchEvent(new KeyboardEvent('keydown',{key:'Escape',code:'Escape',bubbles:true,cancelable:true}));
   }
-  await sleep(75);
-  if(!open())return {closed:true,steps:attempt+1};
+  if(await pollUI(()=>!open(),350,uiPollInput))return {closed:true,steps:attempt+1};
 }
 throw new Error('model popover remained open after bounded recovery');
-})()`, visiblePrelude(), modelPopoverDetectionPrelude())
+})()`, visiblePrelude(), modelPopoverDetectionPrelude(), pagePollingPrelude())
 }
 
 func focusComposerExpression() string {
@@ -232,12 +231,18 @@ func dismissModelPopover(ctx context.Context, tab browser.BrowserTab) error {
 			if err := keyboard.PressKey(ctx, "\x1b"); err != nil {
 				return fmt.Errorf("native model picker Escape failed: %w", err)
 			}
-			timer := time.NewTimer(120 * time.Millisecond)
-			select {
-			case <-ctx.Done():
-				timer.Stop()
-				return ctx.Err()
-			case <-timer.C:
+			err := pollUI(ctx, 350*time.Millisecond, uiPollInputInterval, func(pollCtx context.Context) (bool, error) {
+				var state modelPopoverStatusResult
+				if err := tab.Evaluate(pollCtx, modelPopoverStatusExpression(), &state); err != nil {
+					return false, err
+				}
+				return !state.Open, nil
+			})
+			if err == nil {
+				break
+			}
+			if !errors.Is(err, context.DeadlineExceeded) || ctx.Err() != nil {
+				return err
 			}
 		}
 	}
@@ -263,10 +268,10 @@ func focusComposer(ctx context.Context, tab browser.BrowserTab) error {
 }
 
 func boundedRecoveryTimeout(controlTimeout time.Duration) time.Duration {
-	if controlTimeout < 1500*time.Millisecond {
+	if controlTimeout < 3*time.Second {
 		return controlTimeout
 	}
-	return 1500 * time.Millisecond
+	return 3 * time.Second
 }
 
 // recoverComposer runs after optional and strict control preparation, including
@@ -292,9 +297,7 @@ func (driver *Driver) recoverComposer(ctx context.Context, tryKeyboardFocus bool
 					continue
 				}
 				if !state.Focused {
-					// This character is discarded by connector-reset before insertion.
-					// safeComposer below remains the verified focus fallback.
-					_ = keyboard.PressKey(recoveryCtx, "@")
+					_ = keyboard.PressKey(recoveryCtx, "ArrowLeft")
 				}
 			}
 		}

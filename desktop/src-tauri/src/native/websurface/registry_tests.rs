@@ -11,6 +11,25 @@ const PROFILE: &str = "profile_aaaaaaaaaaaaaaaa";
 const SURFACE: &str = "surface_aaaaaaaaaaaaaaaa";
 
 #[test]
+fn debug_surface_owner_requires_workspace_and_no_agent_identity() {
+    let mut request = SurfaceCreateRequest {
+        surface_id: SURFACE.to_owned(),
+        owner: "debug_session".to_owned(),
+        agent_id: String::new(),
+        workspace_id: "ws_debug".to_owned(),
+    };
+    assert!(validate_surface_owner(&request).is_ok());
+    request.workspace_id.clear();
+    assert!(validate_surface_owner(&request).is_err());
+    request.workspace_id = "ws_debug".to_owned();
+    request.agent_id = "agent_1111111111111111".to_owned();
+    assert!(validate_surface_owner(&request).is_err());
+    request.agent_id.clear();
+    request.owner = "script_session".to_owned();
+    assert!(validate_surface_owner(&request).is_err());
+}
+
+#[test]
 fn native_geometry_mismatch_uses_device_pixels_and_allows_rounding() {
     let expected = SurfaceBounds {
         x: 160.25,

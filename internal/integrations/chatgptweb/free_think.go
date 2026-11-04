@@ -21,8 +21,8 @@ type freeThinkResult struct {
 func configureFreeThinkExpression(enabled bool) string {
 	return fmt.Sprintf(`/*codemcp:free-think*/(async()=>{%s
 %s
+%s
 const desired=%t;
-const sleep=ms=>new Promise(resolve=>setTimeout(resolve,ms));
 const findThink=()=>{
   if(location.origin!=='https://chatgpt.com'||location.pathname!=='/'||new URL(location.href).searchParams.get('temporary-chat')!=='true')throw new Error('Think requires owned Temporary Chat');
   if([...document.querySelectorAll('[role="dialog"],[role="alertdialog"]')].some(visible))throw new Error('dialog obstructs Think control');
@@ -47,16 +47,17 @@ if(current.disabled)return {verified:false,changed:false,reason:'disabled'};
 if(current.state!=='true'&&current.state!=='false')return {verified:false,changed:false,reason:'state_unknown'};
 if((current.state==='true')===desired)return {verified:true,changed:false,reason:'already_selected'};
 current.button.click();
-for(let retry=0;retry<5;retry++){
-  await sleep(45);
+const confirmed=await pollUI(()=>{
   current=findThink();
   if(current===null||current.disabled)throw new Error('Think control disappeared after toggle');
   if(current.state==='true'||current.state==='false'){
-    if((current.state==='true')===desired)return {verified:true,changed:true,reason:'verified'};
+    if((current.state==='true')===desired)return true;
   }
-}
+  return false;
+},500,uiPollInput);
+if(confirmed)return {verified:true,changed:true,reason:'verified'};
 throw new Error('Think state was not verified after toggle');
-})()`, visiblePrelude(), modelPopoverDetectionPrelude(), enabled, jsString(ComposerSelector), jsString(ThinkControlSelector))
+})()`, visiblePrelude(), modelPopoverDetectionPrelude(), pagePollingPrelude(), enabled, jsString(ComposerSelector), jsString(ThinkControlSelector))
 }
 
 func configureFreeThink(ctx context.Context, tab browser.BrowserTab, enabled bool) (freeThinkResult, error) {

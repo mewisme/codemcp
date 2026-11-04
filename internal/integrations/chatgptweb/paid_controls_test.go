@@ -5,6 +5,7 @@ import (
 	"errors"
 	"strings"
 	"testing"
+	"time"
 )
 
 func paidReadyTab() *driverFakeTab {
@@ -12,6 +13,64 @@ func paidReadyTab() *driverFakeTab {
 	tab.probe = controlCapabilities{Origin: "https://chatgpt.com", ComposerCount: 1, ModelControlCount: 1}
 	tab.paidSlider = paidSliderSnapshot{Available: true, Minimum: "0", Maximum: "5", Current: "0", Description: "Instant"}
 	return tab
+}
+
+func TestManagedEffortMenuGetsFreshBudgetAfterSliderInspectionTimeout(t *testing.T) {
+	tab := paidReadyTab()
+	tab.paidSliderUntilTimeout = true
+	tab.effortMenu = effortMenuSnapshot{Available: true, Count: 3, Selected: 0, RadioCount: 3, ComposerOwned: true}
+	driver := testDriver(t, tab)
+	driver.controlTimeout = 80 * time.Millisecond
+	driver.effortIntent = EffortLow
+	driver.configurePaidControls(context.Background(), controlCapabilities{ModelControlCount: 1}, true)
+	if tab.paidSliderCalls != 1 || tab.effortMenuInspections != 1 || tab.effortMenuSelections != 1 {
+		t.Fatalf("expired slider inspection starved effort menu fallback: slider=%d inspect=%d select=%d",
+			tab.paidSliderCalls, tab.effortMenuInspections, tab.effortMenuSelections)
+	}
+	if !strings.Contains(tab.effortMenuSelectionExpression, "target=1;") {
+		t.Fatal("managed subagent did not select a verified non-first effort position")
+	}
+	if driver.optionalControls.Status != "adjusted" || driver.optionalControls.Reason != "effort_menu_verified" {
+		t.Fatalf("fallback did not verify effort: %+v", driver.optionalControls)
+	}
+}
+
+func TestManagedEffortFailureReportsSafePickerStructure(t *testing.T) {
+	tab := paidReadyTab()
+	tab.paidSliderErr = errors.New("model picker failed")
+	tab.effortMenu = effortMenuSnapshot{ItemCount: 3, ComposerOwned: true}
+	driver := testDriver(t, tab)
+	_, err := driver.Start(context.Background(), TurnRequest{
+		Prompt: "Check connector availability", WorkspaceID: "ws_test",
+		RequireConnector: true, ConnectorName: testConnectorName,
+	})
+	if !IsDriverErrorCode(err, ErrorUIContract) {
+		t.Fatalf("unverified effort was not rejected: %v", err)
+	}
+	if driver.optionalControls.Reason != "slider_inspection_popup_state_menu_radio_0_item_3_owned_true" {
+		t.Fatalf("missing bounded menu structure: %+v", driver.optionalControls)
+	}
+	if tab.attachCalls != 0 || tab.sendCalls != 0 {
+		t.Fatal("connector task submitted without verified effort")
+	}
+}
+
+func TestPaidSliderInspectionErrorClassificationIsBounded(t *testing.T) {
+	for _, tc := range []struct {
+		err  error
+		want string
+	}{
+		{context.DeadlineExceeded, "slider_inspection_timeout"},
+		{context.Canceled, "slider_inspection_cancelled"},
+		{errors.New("Desktop WebSurface is no longer in the requested lifecycle state"), "slider_inspection_surface_lost"},
+		{errors.New("model picker unavailable or ambiguous"), "slider_inspection_popup_state"},
+		{errors.New("desktop callback surface.evaluate failed: JavaScript execution failed"), "slider_inspection_evaluate_error"},
+		{errors.New("slider DOM changed secret account name"), "slider_inspection_unavailable"},
+	} {
+		if got := paidSliderInspectionFailureCode(tc.err); got != tc.want {
+			t.Fatalf("slider error should be classified without exposing raw text: got %q want %q", got, tc.want)
+		}
+	}
 }
 
 func TestPaidControlsPreserveDefaultModelAndAdjustTaskEffort(t *testing.T) {

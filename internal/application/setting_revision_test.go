@@ -42,6 +42,30 @@ func TestTypedSettingCASRejectsStaleGeneration(t *testing.T) {
 	}
 }
 
+func TestTypedSettingCASConsumesRevisionOnNoOp(t *testing.T) {
+	isolateSettingServiceConfig(t)
+	service := NewSettingService()
+	current, err := config.Load()
+	if err != nil {
+		t.Fatal(err)
+	}
+	generation, err := config.Revision()
+	if err != nil {
+		t.Fatal(err)
+	}
+	change := []SettingChange{{Key: "telemetry.enabled", Value: strconv.FormatBool(current.Telemetry.Enabled)}}
+	result, err := service.ApplyAtRevision(t.Context(), generation, change)
+	if err != nil || result.Revision != generation+1 {
+		t.Fatalf("no-op CAS did not consume revision: result=%#v err=%v", result, err)
+	}
+	if _, err := service.ApplyAtRevision(t.Context(), generation, change); !errors.Is(err, config.ErrConfigRevisionConflict) {
+		t.Fatalf("replayed no-op CAS escaped stale revision guard: %v", err)
+	}
+	if persisted, err := config.Load(); err != nil || persisted.Telemetry.Enabled != current.Telemetry.Enabled {
+		t.Fatalf("no-op CAS mutated setting: %v", err)
+	}
+}
+
 func TestConfigSetDispatcherRevisionCASDoesNotBroadenDesktopAuthority(t *testing.T) {
 	isolateSettingServiceConfig(t)
 	dispatcher := NewDispatcher()

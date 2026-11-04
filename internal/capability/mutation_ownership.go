@@ -117,6 +117,7 @@ func buildMutationOwners() map[ID]MutationOwner {
 	add(MutationOwnerAgentCompletion, AgentComplete)
 	add(MutationOwnerManagedAgent,
 		AgentClaim, AgentCheckpoint, AgentReasoning, AgentSpawn, AgentSend, AgentCancel,
+		AgentWebViewDebugSession, AgentWebViewDebugAction,
 		ManagedAgentSpawn, ManagedAgentSend, ManagedAgentCancel,
 	)
 	add(MutationOwnerFilesystem,
@@ -125,7 +126,7 @@ func buildMutationOwners() map[ID]MutationOwner {
 	)
 	add(MutationOwnerGit, GitAdd, GitCommit, GitCheckout, GitReset, GitRestore, GitStash, GitPull, GitPush)
 	add(MutationOwnerShell, ShellReset, ShellRun)
-	add(MutationOwnerScreenshot, ScreenshotCapture)
+	add(MutationOwnerScreenshot, ScreenshotCapture, AgentWebViewDebugCapture)
 	add(MutationOwnerProcess, ProcessStart, ProcessStop, ProcessClearFinished)
 	add(MutationOwnerJSRuntime, NodeREPL)
 	add(MutationOwnerInstructionAuthoring, InstructionRuleCreate, InstructionSkillCreate, RulesAcknowledge)

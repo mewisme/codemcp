@@ -34,6 +34,9 @@ func TestManagedAgentToolSchemasAreStrictAndBounded(t *testing.T) {
 	if string(definition.Properties["effort"]) != `{"type":"string","enum":["auto","low","medium","high"]}` {
 		t.Fatalf("agent_spawn effort enum unexpected: %s", definition.Properties["effort"])
 	}
+	if string(definition.Properties["connector_name"]) != `{"type":"string","maxLength":128}` {
+		t.Fatalf("agent_spawn optional connector_name is missing or unbounded: %s", definition.Properties["connector_name"])
+	}
 	for _, forbidden := range []string{"owner", "controller", "session_id", "parent_id", "depth"} {
 		if strings.Contains(spawnSchema, forbidden) {
 			t.Fatalf("agent_spawn exposes trusted orchestration field %q: %s", forbidden, spawnSchema)

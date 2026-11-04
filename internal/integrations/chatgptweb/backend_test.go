@@ -652,6 +652,71 @@ func registerBackendTestAdapter(t *testing.T, manager *managedagent.Manager, run
 	}
 }
 
+func TestPreferredBackendConnectorsPreserveCircularFallback(t *testing.T) {
+	configured := []string{"WSL", "HWSL", "Other"}
+	for _, tc := range []struct {
+		preferred string
+		want      string
+	}{
+		{"", "WSL,HWSL,Other,WSL,HWSL,Other"},
+		{" HWSL ", "HWSL,Other,WSL,HWSL,Other,WSL"},
+		{"other", "Other,WSL,HWSL,Other,WSL,HWSL"},
+		{"Unknown", "WSL,HWSL,Other,WSL,HWSL,Other"},
+	} {
+		t.Run(tc.preferred, func(t *testing.T) {
+			rotated := preferredBackendConnectors(configured, tc.preferred)
+			if got := strings.Join(orderedConnectorAttempts(rotated, 2), ","); got != tc.want {
+				t.Fatalf("connector circular routing=%q, want %q", got, tc.want)
+			}
+			if got := strings.Join(configured, ","); got != "WSL,HWSL,Other" {
+				t.Fatalf("caller settings mutated: %q", got)
+			}
+		})
+	}
+}
+
+func TestManagedBackendHonorsExplicitConnectorPreference(t *testing.T) {
+	manager := newBackendTestManager(t, 2)
+	runtime := newBackendTestRuntime()
+	called := make(chan struct{}, 1)
+	gate := make(chan struct{})
+	defer close(gate)
+	driver := &backendTestDriver{startCalled: called, startGate: gate, startResult: TurnResult{State: TurnFinal, Text: "done"}}
+	backend, err := NewAgentBackend(AgentBackendOptions{
+		Manager: manager,
+		Settings: func(context.Context) (AgentBackendSettings, error) {
+			return AgentBackendSettings{Available: true, MaxAgents: 2, ConnectorNames: []string{"WSL", "HWSL"}}, nil
+		},
+		Runtime: func(context.Context, int) (AgentBackendRuntime, error) { return runtime, nil },
+		Driver:  func(browser.BrowserTab) (AgentTurnDriver, error) { return driver, nil },
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := manager.RegisterBackend(backend); err != nil {
+		t.Fatal(err)
+	}
+	owner, _ := managedagent.NewMCPController("parent-session-preferred")
+	spawned, err := manager.Spawn(t.Context(), owner, managedagent.ManagedSpawnRequest{Input: managedagent.SpawnInput{
+		WorkspaceID: "ws_test", Prompt: "inspect", ConnectorName: "HWSL",
+	}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	select {
+	case <-called:
+	case <-time.After(time.Second):
+		t.Fatal("backend driver did not start")
+	}
+	request := driver.request()
+	if got := strings.Join(request.ConnectorNames, ","); got != "HWSL,WSL" || request.ConnectorName != "HWSL" || !request.RequireConnector {
+		t.Fatalf("subagent didn't inherit preferred connector and circular fallback: %#v", request)
+	}
+	if _, ok := runtime.Tab(managedagent.AttemptResourceKey(spawned.ID, 1)); !ok {
+		t.Fatal("managed agent was not bound to backend tab")
+	}
+}
+
 func TestAgentBackendClaimCompletionFinalAndRelease(t *testing.T) {
 	manager := newBackendTestManager(t, 2)
 	runtime := newBackendTestRuntime()

@@ -28,7 +28,7 @@ func TestConnectorRetryPriorityOrder(t *testing.T) {
 func TestConnectorCandidatesFallBackBeforeSending(t *testing.T) {
 	tab := readyComposerTurnTab()
 	tab.attachConnectorCount = 1
-	tab.connectorProbeFailures = 8
+	tab.connectorProbeFailures = 14
 	driver := testDriver(t, tab)
 	driver.controlTimeout = 4 * time.Second
 	driver.turnTimeout = 9 * time.Second
@@ -90,6 +90,13 @@ type driverFakeTab struct {
 	chatModeCalls                    int
 	chatModeErr                      error
 	paidSliderCalls                  int
+	selectedEffortVerified           bool
+	selectedEffortInspections        int
+	paidSliderUntilTimeout           bool
+	effortMenu                       effortMenuSnapshot
+	effortMenuInspections            int
+	effortMenuSelections             int
+	effortMenuSelectionExpression    string
 	paidSliderErr                    error
 	paidSlider                       paidSliderSnapshot
 	sliderAdjustmentCalls            int
@@ -114,6 +121,9 @@ type driverFakeTab struct {
 	connectorMenuLeavesOverlayOnMiss bool
 	connectorMenuLoadAfter           time.Duration
 	connectorMenuFirstSeen           time.Time
+	connectorMenuAvailableAfterReset int
+	connectorResetCount              int
+	connectorResetFailAfter          int
 	connectorTypedVerified           bool
 	plainAttachText                  string
 	plainAttachCalls                 int
@@ -135,6 +145,8 @@ type driverFakeTab struct {
 	keyboardAtDuplicated             bool
 	keyboardAtReady                  bool
 	keyboardAtFallbacks              int
+	keyboardAtAppearsAfter           time.Duration
+	keyboardAtPressedAt              time.Time
 	primeCalls                       int
 	primeErr                         error
 	primeFailures                    int
@@ -320,6 +332,10 @@ func (tab *driverFakeTab) Evaluate(ctx context.Context, expression string, resul
 		return nil
 	case strings.Contains(expression, "/*codemcp:paid-slider-inspect*/"):
 		tab.paidSliderCalls++
+		if tab.paidSliderUntilTimeout {
+			<-ctx.Done()
+			return ctx.Err()
+		}
 		if tab.paidSliderErr != nil {
 			return tab.paidSliderErr
 		}
@@ -328,6 +344,23 @@ func (tab *driverFakeTab) Evaluate(ctx context.Context, expression string, resul
 			return errors.New("paid slider inspection result type mismatch")
 		}
 		*value = tab.paidSlider
+		return nil
+	case strings.Contains(expression, "/*codemcp:effort-menu-inspect*/"):
+		tab.effortMenuInspections++
+		value, ok := result.(*effortMenuSnapshot)
+		if !ok {
+			return errors.New("effort menu inspection result type mismatch")
+		}
+		*value = tab.effortMenu
+		return nil
+	case strings.Contains(expression, "/*codemcp:effort-menu-select*/"):
+		tab.effortMenuSelections++
+		tab.effortMenuSelectionExpression = expression
+		value, ok := result.(*sliderAdjustmentResult)
+		if !ok {
+			return errors.New("effort menu selection result type mismatch")
+		}
+		*value = sliderAdjustmentResult{Verified: true, Changed: true}
 		return nil
 	case strings.Contains(expression, "/*codemcp:paid-slider-focus*/"):
 		tab.sliderAdjustmentCalls++
@@ -411,6 +444,13 @@ func (tab *driverFakeTab) Evaluate(ctx context.Context, expression string, resul
 		*value = composerFocusResult{Focused: tab.composerFocused}
 		return nil
 	case strings.Contains(expression, "/*codemcp:connector-reset*/"):
+		tab.connectorResetCount++
+		if tab.connectorResetFailAfter > 0 && tab.connectorResetCount >= tab.connectorResetFailAfter {
+			return errors.New("fixture composer reset rejected")
+		}
+		if tab.connectorMenuAvailableAfterReset > 0 && tab.connectorResetCount >= tab.connectorMenuAvailableAfterReset {
+			tab.connectorMenuUnavailable = false
+		}
 		tab.keyboardAtReady = false
 		tab.keyboardAtDuplicated = false
 		value, ok := result.(*composerResetResult)
@@ -424,7 +464,23 @@ func (tab *driverFakeTab) Evaluate(ctx context.Context, expression string, resul
 		if !ok {
 			return errors.New("native @ trigger result type mismatch")
 		}
-		*value = connectorAtTriggerStatus{Ready: tab.keyboardAtReady && !tab.keyboardAtDuplicated, Empty: !tab.keyboardAtReady && !tab.keyboardAtDuplicated, Duplicate: tab.keyboardAtDuplicated}
+		waiting := tab.keyboardAtReady && tab.keyboardAtAppearsAfter > 0 && time.Since(tab.keyboardAtPressedAt) < tab.keyboardAtAppearsAfter
+		*value = connectorAtTriggerStatus{Ready: tab.keyboardAtReady && !tab.keyboardAtDuplicated && !waiting, Empty: (!tab.keyboardAtReady || waiting) && !tab.keyboardAtDuplicated, Duplicate: tab.keyboardAtDuplicated}
+		return nil
+	case strings.Contains(expression, "/*codemcp:selected-effort-inspect*/"):
+		value, ok := result.(*selectedEffortSnapshot)
+		if !ok {
+			return errors.New("selected effort result type mismatch")
+		}
+		tab.selectedEffortInspections++
+		*value = selectedEffortSnapshot{Verified: tab.selectedEffortVerified}
+		return nil
+	case strings.Contains(expression, "/*codemcp:native-text-status*/"):
+		value, ok := result.(*nativeTextStatus)
+		if !ok {
+			return errors.New("native text status result type mismatch")
+		}
+		*value = nativeTextStatus{Ready: len(tab.keyboardText) > 0 || tab.plainNativeText != ""}
 		return nil
 	case strings.Contains(expression, "/*codemcp:connector-probe*/"):
 		value, ok := result.(*connectorProbeResult)
@@ -599,6 +655,7 @@ func (tab *driverFakeTab) PressKey(_ context.Context, key string) error {
 		if !tab.keyboardAtDropped && tab.keyboardErr == nil {
 			tab.keyboardAtReady = true
 			tab.keyboardAtDuplicated = tab.keyboardAtDuplicates
+			tab.keyboardAtPressedAt = time.Now()
 		}
 	}
 	return tab.keyboardErr
@@ -1273,7 +1330,7 @@ func TestDriverFollowUpPromptBoundIncludesConnectorRoute(t *testing.T) {
 
 func TestSendActivationWaitsForReadyControlBeforeSingleClick(t *testing.T) {
 	expression := activateSendExpression()
-	for _, required := range []string{"attempt<40", "await sleep(100)", "send.click();return {activated:true}", "send control did not become ready", "connectorAtStart(current,chosen[0])"} {
+	for _, required := range []string{"await pollUI(", "},4000,uiPollControl)", "send.click();return true", "send control did not become ready", "connectorAtStart(current,chosen[0])"} {
 		if !strings.Contains(expression, required) {
 			t.Fatalf("send activation expression missing %q", required)
 		}
@@ -1377,6 +1434,92 @@ func TestDuplicateNativeAtTriggerIsClearedBeforeConnectorRouting(t *testing.T) {
 	}
 }
 
+func TestConnectorTriggerDoesNotTypeSecondAtIntoExistingComposer(t *testing.T) {
+	tab := readyComposerTurnTab()
+	tab.keyboardAtReady = true
+	ctx, cancel := context.WithTimeout(context.Background(), time.Second)
+	defer cancel()
+	if err := enterConnectorAtTrigger(ctx, tab, tab); err != nil {
+		t.Fatal(err)
+	}
+	if len(tab.keyboardKeys) != 0 || tab.keyboardAtFallbacks != 0 || !tab.keyboardAtReady {
+		t.Fatalf("existing @ must be reused without another key: keys=%v fallbacks=%d ready=%t", tab.keyboardKeys, tab.keyboardAtFallbacks, tab.keyboardAtReady)
+	}
+}
+
+func TestConnectorTriggerWaitsForDelayedNativeAtWithoutDuplicateInsertion(t *testing.T) {
+	tab := readyComposerTurnTab()
+	tab.keyboardAtAppearsAfter = 600 * time.Millisecond
+	ctx, cancel := context.WithTimeout(context.Background(), 2*time.Second)
+	defer cancel()
+	if err := enterConnectorAtTrigger(ctx, tab, tab); err != nil {
+		t.Fatal(err)
+	}
+	if len(tab.keyboardKeys) != 1 || tab.keyboardAtFallbacks != 0 || tab.keyboardAtDuplicated {
+		t.Fatalf("late native @ created an extra trigger: keys=%v fallbacks=%d duplicate=%t", tab.keyboardKeys, tab.keyboardAtFallbacks, tab.keyboardAtDuplicated)
+	}
+}
+
+func TestConnectorNativeFallbackClearsComposerBeforeInsertingAt(t *testing.T) {
+	tab := readyComposerTurnTab()
+	tab.keyboardAtDropped = true
+	ctx, cancel := context.WithTimeout(context.Background(), 2*time.Second)
+	defer cancel()
+	if err := enterConnectorAtTrigger(ctx, tab, tab); err != nil {
+		t.Fatal(err)
+	}
+	if tab.connectorResetCount != 1 || tab.keyboardAtFallbacks != 1 ||
+		strings.Join(tab.keyboardKeys, "|") != "@" || tab.keyboardAtDuplicated {
+		t.Fatalf("native fallback bypassed clear-and-verify: resets=%d insert=%d keys=%v duplicate=%t",
+			tab.connectorResetCount, tab.keyboardAtFallbacks, tab.keyboardKeys, tab.keyboardAtDuplicated)
+	}
+}
+
+func TestConnectorNativeFallbackRejectsFailedComposerClear(t *testing.T) {
+	tab := readyComposerTurnTab()
+	tab.keyboardAtDropped = true
+	tab.connectorResetFailAfter = 1
+	ctx, cancel := context.WithTimeout(context.Background(), 2*time.Second)
+	defer cancel()
+	err := enterConnectorAtTrigger(ctx, tab, tab)
+	if err == nil || !strings.Contains(err.Error(), "clear composer before retry") ||
+		tab.connectorResetCount != 1 || tab.keyboardAtFallbacks != 0 {
+		t.Fatalf("unverified composer cleanup must prevent a second native @: err=%v resets=%d insert=%d",
+			err, tab.connectorResetCount, tab.keyboardAtFallbacks)
+	}
+}
+
+func TestConnectorMenuTimeoutClearsComposerBeforeRetry(t *testing.T) {
+	tab := readyComposerTurnTab()
+	tab.attachConnectorCount = 1
+	tab.connectorMenuUnavailable = true
+	tab.connectorMenuAvailableAfterReset = 3
+	ctx, cancel := context.WithTimeout(context.Background(), 2400*time.Millisecond)
+	defer cancel()
+	err := activateConnectorByMenuAttempts(ctx, tab, testConnectorName, tab, 2)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if tab.connectorResetCount != 3 || strings.Join(tab.keyboardKeys, "|") != "@|@" || tab.keyboardAtDuplicated ||
+		len(tab.connectorMenuSelections) < 3 {
+		t.Fatalf("menu retry must dismiss and clear composer after timeout, then reinsert one @: resets=%d keys=%v duplicate=%t probes=%d",
+			tab.connectorResetCount, tab.keyboardKeys, tab.keyboardAtDuplicated, len(tab.connectorMenuSelections))
+	}
+}
+
+func TestConnectorMenuTimeoutFailsClosedWhenComposerCannotBeCleared(t *testing.T) {
+	tab := readyComposerTurnTab()
+	tab.connectorMenuUnavailable = true
+	tab.connectorResetFailAfter = 2
+	ctx, cancel := context.WithTimeout(context.Background(), 1200*time.Millisecond)
+	defer cancel()
+	err := activateConnectorByMenuAttempts(ctx, tab, testConnectorName, tab, 2)
+	if err == nil || !strings.Contains(err.Error(), "clear composer before retry") ||
+		tab.connectorResetCount != 2 || strings.Join(tab.keyboardKeys, "|") != "@" {
+		t.Fatalf("failed cleanup must not trigger another @: err=%v resets=%d keys=%v", err, tab.connectorResetCount, tab.keyboardKeys)
+	}
+}
+
 func TestConnectorMenuWaitsForPickerDismissalAndRetainsMention(t *testing.T) {
 	tab := readyComposerTurnTab()
 	tab.attachConnectorCount = 1
@@ -1447,8 +1590,45 @@ func TestConnectorMenuWaitsForAsynchronouslyLoadedPlugins(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if result.ConnectorRoute != ConnectorRouteMenu || strings.Join(tab.keyboardKeys, "|") != "@" || tab.sendCalls != 1 || tab.plainSendCalls != 0 || len(tab.connectorMenuSelections) < 10 {
+	if result.ConnectorRoute != ConnectorRouteMenu || strings.Join(tab.keyboardKeys, "|") != "@" || tab.sendCalls != 1 || tab.plainSendCalls != 0 || tab.connectorResetCount != 1 || len(tab.connectorMenuSelections) < 5 {
 		t.Fatalf("deferred plugin list should resolve on first floating-menu attempt: route=%s keys=%v menuProbes=%d send=%d plainSend=%d", result.ConnectorRoute, tab.keyboardKeys, len(tab.connectorMenuSelections), tab.sendCalls, tab.plainSendCalls)
+	}
+}
+
+func TestConnectorMenuPollsForFiveSecondsAndStopsWhenPluginAppears(t *testing.T) {
+	if connectorMenuPollTimeout != 5*time.Second || connectorMenuPollInterval != 200*time.Millisecond {
+		t.Fatalf("connector popup polling contract changed: timeout=%s interval=%s", connectorMenuPollTimeout, connectorMenuPollInterval)
+	}
+	tab := readyComposerTurnTab()
+	tab.attachConnectorCount = 1
+	tab.connectorMenuLoadAfter = 2600 * time.Millisecond
+	ctx, cancel := context.WithTimeout(context.Background(), 8*time.Second)
+	defer cancel()
+	start := time.Now()
+	if err := activateConnectorByMenuAttempts(ctx, tab, testConnectorName, tab, 2); err != nil {
+		t.Fatal(err)
+	}
+	if elapsed := time.Since(start); elapsed < 2500*time.Millisecond || elapsed >= connectorMenuPollTimeout {
+		t.Fatalf("polling did not stop after the delayed plugin appeared: elapsed=%s", elapsed)
+	}
+	if tab.connectorResetCount != 1 || len(tab.keyboardKeys) != 1 || len(tab.connectorMenuSelections) < 10 {
+		t.Fatalf("plugin appeared within five seconds but the route was retried: resets=%d keys=%v checks=%d",
+			tab.connectorResetCount, tab.keyboardKeys, len(tab.connectorMenuSelections))
+	}
+}
+
+func TestConnectorMenuReservesTimeToClearAfterPollingDeadline(t *testing.T) {
+	tab := readyComposerTurnTab()
+	tab.connectorMenuUnavailable = true
+	ctx, cancel := context.WithTimeout(context.Background(), 1100*time.Millisecond)
+	defer cancel()
+	err := activateConnectorByMenuAttempts(ctx, tab, testConnectorName, tab, 1)
+	if err == nil || !strings.Contains(err.Error(), "did not resolve the configured plugin") {
+		t.Fatalf("unavailable menu must fail after a bounded poll: %v", err)
+	}
+	if tab.connectorResetCount != 2 || strings.Join(tab.keyboardKeys, "|") != "@" || tab.keyboardAtReady {
+		t.Fatalf("timeout must clear composer before returning: resets=%d keys=%v ready=%t",
+			tab.connectorResetCount, tab.keyboardKeys, tab.keyboardAtReady)
 	}
 }
 
@@ -1632,7 +1812,7 @@ func TestManagedTurnMissingConnectorNameFailsBeforeNavigation(t *testing.T) {
 func TestConnectorRetriesOnceBeforeAllowingSubmission(t *testing.T) {
 	tab := readyComposerTurnTab()
 	tab.attachConnectorCount = 1
-	tab.connectorProbeFailures = 8
+	tab.connectorProbeFailures = 14
 	ctx, cancel := context.WithTimeout(context.Background(), 4*time.Second)
 	defer cancel()
 	if _, err := activateConnector(ctx, tab, "Internal Connector"); err != nil {
@@ -1695,8 +1875,8 @@ func TestUnfocusedComposerReceivesNativeKeyboardActivationBeforeConnector(t *tes
 	if _, err := driver.Start(context.Background(), TurnRequest{Prompt: "task", WorkspaceID: "ws_test", ConnectorName: testConnectorName, RequireConnector: true}); err != nil {
 		t.Fatal(err)
 	}
-	if got := strings.Join(tab.keyboardKeys, "|"); got != "@|@" {
-		t.Fatalf("unfocused composer did not receive initial trigger before configured connector mention: %q", got)
+	if got := strings.Join(tab.keyboardKeys, "|"); got != "ArrowLeft|@" {
+		t.Fatalf("unfocused composer must use a non-text focus key before the single connector trigger: %q", got)
 	}
 	if tab.attachCalls != 1 || tab.sendCalls != 1 {
 		t.Fatalf("keyboard focus activation duplicated or lost prompt: attach=%d send=%d", tab.attachCalls, tab.sendCalls)

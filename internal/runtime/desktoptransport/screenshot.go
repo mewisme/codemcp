@@ -25,11 +25,14 @@ const (
 )
 
 type WebSurfaceScreenshotRequest struct {
-	AgentResourceKey string
-	SurfaceID        string
-	Selector         string
-	FullPage         bool
-	Primary          bool
+	AgentResourceKey  string
+	SurfaceID         string
+	Selector          string
+	FullPage          bool
+	Primary           bool
+	DebugSessionID    string
+	DebugWorkspaceID  string
+	DebugOwnerSession string
 }
 
 func (bridge *WebSurfaceBridge) ScreenshotLease(agentResourceKey string) (browser.LeaseSnapshot, bool) {
@@ -129,33 +132,48 @@ func (bridge *WebSurfaceBridge) CaptureWebSurfaceScreenshot(ctx context.Context,
 	if len(request.Selector) > 4096 {
 		return nil, errors.New("CSS selector exceeds size limit")
 	}
-	if !request.Primary && request.AgentResourceKey == "" {
+	if !request.Primary && request.AgentResourceKey == "" && request.DebugSessionID == "" {
 		return nil, errors.New("managed agent screenshot lease is required")
 	}
-	if request.Primary && request.AgentResourceKey != "" {
+	if request.Primary && (request.AgentResourceKey != "" || request.DebugSessionID != "") ||
+		request.DebugSessionID != "" && request.AgentResourceKey != "" {
 		return nil, errors.New("primary screenshot cannot reference an agent resource")
 	}
 
 	var session desktopprotocol.SessionID
 	var surface desktopprotocol.SurfaceID
 	var original *webSurfaceLease
+	var originalDebug *debugWebSurfaceLease
 	bridge.mu.Lock()
 	if bridge.closed {
 		bridge.mu.Unlock()
 		return nil, ErrWebSurfaceHostUnavailable
 	}
-	if request.Primary {
+	if request.DebugSessionID != "" {
+		originalDebug = bridge.debug[request.DebugSessionID]
+		if originalDebug == nil || originalDebug.workspaceID != request.DebugWorkspaceID ||
+			originalDebug.ownerSession != request.DebugOwnerSession ||
+			originalDebug.tab == nil || bridge.hosts[originalDebug.sessionID] == nil ||
+			!bridge.now().Before(originalDebug.expiresAt) ||
+			request.SurfaceID != string(originalDebug.surfaceID) {
+			bridge.mu.Unlock()
+			return nil, errors.New("debug screenshot session is unavailable or belongs to another caller")
+		}
+		session, surface = originalDebug.sessionID, originalDebug.surfaceID
+	} else if request.Primary {
 		original = bridge.onlyPrimaryScreenshotLeaseLocked()
 	} else {
 		original = bridge.leases[request.AgentResourceKey]
 	}
-	if original == nil || original.tab == nil || !original.counted ||
+	if request.DebugSessionID == "" && (original == nil || original.tab == nil || !original.counted ||
 		original.snapshot.State != browser.LeaseActive ||
-		bridge.hosts[original.sessionID] == nil {
+		bridge.hosts[original.sessionID] == nil) {
 		bridge.mu.Unlock()
 		return nil, errors.New("requested Desktop screenshot WebSurface is unavailable")
 	}
-	if request.Primary {
+	if request.DebugSessionID != "" {
+		// The debug lease has already been validated independently.
+	} else if request.Primary {
 		if request.SurfaceID != "" && request.SurfaceID != "primary" && request.SurfaceID != string(original.surfaceID) {
 			bridge.mu.Unlock()
 			return nil, errors.New("primary surface ID does not match active Desktop session")
@@ -164,7 +182,9 @@ func (bridge *WebSurfaceBridge) CaptureWebSurfaceScreenshot(ctx context.Context,
 		bridge.mu.Unlock()
 		return nil, errors.New("surface ID does not match managed agent lease")
 	}
-	session, surface = original.sessionID, original.surfaceID
+	if request.DebugSessionID == "" {
+		session, surface = original.sessionID, original.surfaceID
+	}
 	bridge.mu.Unlock()
 
 	captureCtx, cancel := context.WithTimeout(ctx, 85*time.Second)
@@ -240,7 +260,16 @@ func (bridge *WebSurfaceBridge) CaptureWebSurfaceScreenshot(ctx context.Context,
 	// Check lease again after potentially slow asynchronous CDP / chunk transfer.
 	bridge.mu.Lock()
 	var current *webSurfaceLease
-	if request.Primary {
+	if request.DebugSessionID != "" {
+		valid := !bridge.closed && bridge.debug[request.DebugSessionID] == originalDebug &&
+			bridge.hosts[session] != nil && originalDebug.workspaceID == request.DebugWorkspaceID &&
+			originalDebug.ownerSession == request.DebugOwnerSession
+		bridge.mu.Unlock()
+		if !valid {
+			return nil, errors.New("debug screenshot lease expired during capture")
+		}
+		return out, nil
+	} else if request.Primary {
 		current = bridge.primary[session]
 	} else {
 		current = bridge.leases[request.AgentResourceKey]

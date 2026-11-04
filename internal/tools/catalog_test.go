@@ -212,6 +212,9 @@ func TestFirstPartyApprovableToolsAdvertiseInlineApproval(t *testing.T) {
 		"run_command":                  true,
 		"screenshot":                   true,
 		"start_process":                true,
+		"webview_debug_session":        true,
+		"webview_debug_action":         true,
+		"webview_debug_capture":        true,
 	}
 	got := map[string]bool{}
 	for _, schema := range runtime.Registry.ListSchemas() {

@@ -220,6 +220,8 @@ func NewRuntimeWithAccessChecked(integrationConfig integrations.Config, globalAl
 	RegisterPlanArchiveTool(registry, runtime)
 	RegisterPromptTools(registry, runtime)
 	RegisterManagedAgentTools(registry, runtime)
+	RegisterAgentWebViewTraceTool(registry, runtime)
+	RegisterWebViewDebugTools(registry, runtime)
 	RegisterAgentClaimTool(registry, runtime)
 	RegisterAgentCheckpointTool(registry, runtime)
 	RegisterAgentReasoningTools(registry, runtime)
