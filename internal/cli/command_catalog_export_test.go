@@ -304,7 +304,7 @@ func TestExportCommandCatalogCapabilitySecurityParity(t *testing.T) {
 			t.Fatalf("unclassified CLI record %q", command.Path)
 		}
 	}
-	if operations != 326 || namespaces != 99 || presentations != 4 || accepted == 0 {
+	if operations != 331 || namespaces != 100 || presentations != 4 || accepted == 0 {
 		t.Fatalf("classification coverage ops=%d namespaces=%d presentations=%d accepted=%d", operations, namespaces, presentations, accepted)
 	}
 }

@@ -37,6 +37,15 @@ privileged worker principal, or helper executable is required at runtime.
   `state/credentials.authority` fence before committing database activation.
   Both must be preserved for recovery. This Go-only API is deliberately not
   wired to ordinary startup or an untrusted remote endpoint.
+- **Operator commands:** `cm config sqlite status|stage|activate|snapshot|verify`
+  expose the Go migration APIs only through the local CLI. Staging and
+  activation require an explicit config root, matching root confirmation,
+  stopped-runtime checks and operator confirmation that older credential
+  writers are drained; activation additionally requires preserved backup/key
+  confirmation. Staging and activation create verified encrypted SQLite
+  snapshots for offline recovery. The explicit `snapshot` operation protects
+  later committed SQLite-only revisions. These commands do not stop or restart
+  external clients.
 - **After activation:** new SecretStore instances use SQLite. Compatible
   file-backend instances created before activation reject read/write
   operations when they see the marker. **Older binaries that do not

@@ -77,7 +77,7 @@ func buildMutationOwners() map[ID]MutationOwner {
 
 	add(MutationOwnerApplicationLifecycle,
 		InstallRun, UpdateApply,
-		ConfigInit, ConfigUninit, ConfigMigrate, ConfigMigrateSecrets,
+		ConfigInit, ConfigUninit, ConfigMigrate, ConfigMigrateSecrets, ConfigSQLiteStage, ConfigSQLiteActivate, ConfigSQLiteSnapshot,
 	)
 	add(MutationOwnerApplicationSettings, ConfigSet, ConfigPatch)
 	add(MutationOwnerApplicationAuth,

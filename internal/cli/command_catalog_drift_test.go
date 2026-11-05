@@ -182,8 +182,8 @@ func TestCommandCatalogCoverageDoesNotConfuseStructureWithSemantics(t *testing.T
 		t.Fatal(err)
 	}
 	coverage := commandcatalog.CoverageOf(manifest)
-	if coverage.PublicPaths != 429 || coverage.ClassifiedPaths != coverage.PublicPaths ||
-		coverage.RunnablePaths != 330 {
+	if coverage.PublicPaths != 435 || coverage.ClassifiedPaths != coverage.PublicPaths ||
+		coverage.RunnablePaths != 335 {
 		t.Fatalf("public CLI structural coverage regressed: %+v", coverage)
 	}
 	if coverage.OpaqueArgsPaths == 0 || coverage.UnknownArityPaths == 0 ||

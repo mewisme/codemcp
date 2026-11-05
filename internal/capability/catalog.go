@@ -49,6 +49,11 @@ const (
 	ConfigMigrate              ID = "config.migrate"
 	ConfigMigrateSecrets       ID = "config.migrate.secrets"
 	ConfigVerify               ID = "config.verify"
+	ConfigSQLiteStatus         ID = "config.sqlite.status"
+	ConfigSQLiteStage          ID = "config.sqlite.stage"
+	ConfigSQLiteActivate       ID = "config.sqlite.activate"
+	ConfigSQLiteSnapshot       ID = "config.sqlite.snapshot"
+	ConfigSQLiteVerify         ID = "config.sqlite.verify"
 	PromptList                 ID = "prompt.list"
 	PromptGet                  ID = "prompt.get"
 	PromptCreate               ID = "prompt.create"
@@ -260,6 +265,11 @@ func buildSpecs() []Spec {
 		operatorSensitive(ConfigMigrate, "config migrate", false),
 		operatorSensitive(ConfigMigrateSecrets, "config migrate secrets", false),
 		operatorQuery(ConfigVerify, "config verify", "config validate"),
+		operatorQuery(ConfigSQLiteStatus, "config sqlite status"),
+		operatorSensitive(ConfigSQLiteStage, "config sqlite stage", false),
+		offlineSQLiteActivationSpec(),
+		operatorSensitive(ConfigSQLiteSnapshot, "config sqlite snapshot", false),
+		operatorQuery(ConfigSQLiteVerify, "config sqlite verify"),
 		operatorQuery(PromptList, "prompt list"),
 		operatorQuery(PromptGet, "prompt get"),
 		operatorMutation(PromptCreate, "prompt create", RiskState, false),
@@ -377,6 +387,12 @@ func operatorMutation(id ID, path string, risk MutationRisk, openWorld bool, ali
 
 func operatorSensitive(id ID, path string, openWorld bool, aliases ...string) Spec {
 	return operatorMutation(id, path, RiskSensitive, openWorld, aliases...)
+}
+
+func offlineSQLiteActivationSpec() Spec {
+	spec := operatorSensitive(ConfigSQLiteActivate, "config sqlite activate", false)
+	spec.Confirmation.Mode = ConfirmationRequired
+	return spec
 }
 
 func operatorDestructive(id ID, path string, openWorld bool, aliases ...string) Spec {

@@ -196,6 +196,51 @@ export const canonicalPresentationContract = {
       "confirmation": "none",
       "input": "none"
     },
+    "config.sqlite.activate": {
+      "operation": "config.sqlite.activate",
+      "title": "Activate Config Sqlite",
+      "subject": "Config Sqlite",
+      "category": "change",
+      "danger": "caution",
+      "confirmation": "required",
+      "input": "form"
+    },
+    "config.sqlite.snapshot": {
+      "operation": "config.sqlite.snapshot",
+      "title": "Snapshot Config Sqlite",
+      "subject": "Config Sqlite",
+      "category": "change",
+      "danger": "caution",
+      "confirmation": "none",
+      "input": "form"
+    },
+    "config.sqlite.stage": {
+      "operation": "config.sqlite.stage",
+      "title": "Stage Config Sqlite",
+      "subject": "Config Sqlite",
+      "category": "change",
+      "danger": "caution",
+      "confirmation": "none",
+      "input": "form"
+    },
+    "config.sqlite.status": {
+      "operation": "config.sqlite.status",
+      "title": "Status Config Sqlite",
+      "subject": "Config Sqlite",
+      "category": "read",
+      "danger": "none",
+      "confirmation": "none",
+      "input": "none"
+    },
+    "config.sqlite.verify": {
+      "operation": "config.sqlite.verify",
+      "title": "Verify Config Sqlite",
+      "subject": "Config Sqlite",
+      "category": "read",
+      "danger": "none",
+      "confirmation": "none",
+      "input": "none"
+    },
     "config.uninit": {
       "operation": "config.uninit",
       "title": "Uninit",

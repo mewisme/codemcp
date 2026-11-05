@@ -60,6 +60,12 @@ config reveal | operation:config.set:accepted-path
 config rotate | operation:config.set:accepted-path
 config set | operation:config.set
 config snapshot | operation:config.snapshot.read
+config sqlite activate | operation:config.sqlite.activate
+config sqlite snapshot | operation:config.sqlite.snapshot
+config sqlite stage | operation:config.sqlite.stage
+config sqlite status | operation:config.sqlite.status
+config sqlite verify | operation:config.sqlite.verify
+config sqlite | namespace
 config unset | operation:config.set:accepted-path
 config verify | operation:config.verify
 config why | operation:config.get:accepted-path

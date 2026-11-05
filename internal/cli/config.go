@@ -28,6 +28,7 @@ func configCommand() *cobra.Command {
 		configRotateCommand(),
 		configRevealCommand(),
 		configMigrateCommand(),
+		configSQLiteCommand(),
 		configVerifyCommand(),
 	)
 	return cmd

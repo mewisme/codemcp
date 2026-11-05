@@ -18,6 +18,14 @@ var remoteBootstrapOperationIDs = idSet(
 	ConfigMigrateSecrets,
 )
 
+var offlineCredentialOperationIDs = idSet(
+	ConfigSQLiteStatus,
+	ConfigSQLiteStage,
+	ConfigSQLiteActivate,
+	ConfigSQLiteSnapshot,
+	ConfigSQLiteVerify,
+)
+
 var remoteHostLocalOperationIDs = idSet(
 	ActivityCancel,
 	ServerForeground,
@@ -103,6 +111,17 @@ func productSurfaceExemption(spec Spec, surface Surface) (SurfaceContract, bool)
 			ExemptionOwner:  productSurfacePolicyOwner,
 			Guard:           SurfaceGuardProtocolAudience,
 			SafeAlternative: protocolSafeAlternative(spec),
+		}, true
+	}
+	if offlineCredentialOperationIDs[spec.ID] {
+		return SurfaceContract{
+			Surface:         surface,
+			State:           SurfaceExempt,
+			Exemption:       SurfaceExemptionHostLocalPrimitive,
+			Reason:          "offline credential cutover requires all runtime and client writers to be stopped independently",
+			ExemptionOwner:  productSurfacePolicyOwner,
+			Guard:           SurfaceGuardHostLocalOperation,
+			SafeAlternative: cliSafeAlternative(spec),
 		}, true
 	}
 	if spec.ID == ActivityCancel && surface != SurfaceDesktop {
@@ -226,7 +245,8 @@ func exemptionGuardMatches(spec Spec, contract SurfaceContract) bool {
 		return (contract.Surface == SurfaceTelegram && remoteBootstrapOperationIDs[spec.ID]) ||
 			(contract.Surface == SurfaceTelegram && telegramBootstrapOperationIDs[spec.ID])
 	case SurfaceGuardHostLocalOperation:
-		return (spec.ID == ActivityCancel && contract.Surface != SurfaceDesktop) ||
+		return offlineCredentialOperationIDs[spec.ID] ||
+			(spec.ID == ActivityCancel && contract.Surface != SurfaceDesktop) ||
 			(contract.Surface == SurfaceTelegram && remoteHostLocalOperationIDs[spec.ID]) ||
 			(contract.Surface == SurfaceTUI && tuiHostLocalOperationIDs[spec.ID])
 	case SurfaceGuardRemovedArchitecture:

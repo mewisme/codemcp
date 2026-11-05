@@ -132,6 +132,52 @@ migration is unverified is to continue using the unchanged released SecretStore.
 
 ### Opt-in SQLite activation and interrupted-cutover recovery
 
+The trusted local operator CLI exposes `cm config sqlite status`, `stage`,
+`activate`, `snapshot`, and `verify`. Offline staging and activation require
+an explicit `--config-dir`, matching `--confirm-root`, and `--confirm-drained`; activation
+also requires `--confirm-backup-preserved`. They reject an existing runtime
+control record and a known running/indeterminate managed service, and repeat
+the drain check inside the activation transaction. These checks cannot detect
+arbitrary external file-only programs, so the operator must actually stop
+every old client and prevent it from restarting during the maintenance window.
+The CLI does not automatically stop or restart services. An active MCP tool
+execution context does not receive an exemption from control-plane approval.
+
+Run this from a trusted host terminal, with a binary built from the SQLite-aware
+source, while all runtime and credential-writing clients are stopped:
+
+If an installed `cm` still reports an older release, use `go run .` from the
+checked-out CodeMCP source in place of `cm` for these commands. Do not restart
+an older installed binary after activation. On Windows, an installed Scheduled
+Task with indeterminate run state must be disabled/uninstalled and independently
+verified stopped; a status that cannot prove shutdown blocks activation.
+
+```sh
+ROOT=/absolute/path/to/initialized/config-root
+cm --config-dir "$ROOT" config sqlite status
+cm --config-dir "$ROOT" config sqlite stage --confirm-root "$ROOT" --confirm-drained
+# Preserve the reported encrypted source backup and matching master key securely off-device.
+cm --config-dir "$ROOT" config sqlite activate --confirm-root "$ROOT" --confirm-drained --confirm-backup-preserved
+cm --config-dir "$ROOT" config sqlite verify
+# After subsequent SQLite-only revisions, refresh an encrypted recovery snapshot.
+cm --config-dir "$ROOT" config sqlite snapshot --confirm-root "$ROOT"
+```
+
+The `stage` command leaves file credentials authoritative and creates a
+verified encrypted SQLite snapshot in addition to the exact source-ciphertext
+backup. Activation creates verified pre-commit and committed-active SQLite
+snapshots. The separately authorized `snapshot` command can also back up an
+active registry while the service is running. Copy reported backup and snapshot
+paths to independently protected storage together with the matching master key;
+same-root files alone are not disaster recovery. Activation only commits
+after full source/backup readiness and a second drain gate; `verify`
+checks committed SQLite authority and encrypted registry integrity. The operator
+must restart only SQLite-aware clients using the same root and master key. A
+failed activation after publishing backend markers must be recovered by the
+verified interrupted-cutover procedure, never by manually deleting them. Older
+`cm` binaries may not contain these commands and cannot safely participate
+after cutover.
+
 The Go-only `secretinventory.CheckSQLiteCutoverReadiness` is a read-only
 preflight that holds both the configuration transaction lock and the released
 credential writer lock while checking every encrypted source file, staged

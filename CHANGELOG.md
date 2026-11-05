@@ -9,6 +9,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Security
 
+- Added a local-only `cm config sqlite` operator workflow to inspect credential authority, stage and verify encrypted source and SQLite snapshots, explicitly activate SQLite after a repeated offline runtime-drain gate, back up active SQLite revisions on demand, and verify committed registry integrity. Mutations require an exact config-root confirmation and operator attestations; activation rejects known live or indeterminate services, preserves source ciphertext and never silently downgrades to file authority.
+
 - A second durable SQLite authority marker now fences legacy file-backed reads after simultaneous loss of the primary backend marker and SQLite database integrity. Cutover requires both markers before committing activation; pending recovery removes them in a fail-closed order.
 
 - Documented the pre-release native execution and SQLite compatibility/recovery ledger, including fail-closed downgrade limits and explicit separation of passed tests from operator-waived checks. Added a packaging regression test to reject reintroduction of retired broker/helper and Bubblewrap runtime requirements.

@@ -2101,6 +2101,221 @@
       "reason": "First-class Runtime Configuration inspector renders verified owner settings under bounded scroll; Go and UI reject secret leakage and old-run replies."
     },
     {
+      "operation": "config.sqlite.activate",
+      "resource_kind": "config",
+      "canonical_owner": "application.lifecycle",
+      "kind": "mutation",
+      "audience": "operator",
+      "authorization": "operator",
+      "risk": "sensitive",
+      "confirmation": {
+        "mode": "required",
+        "control_approval": true
+      },
+      "effects": {
+        "key": "config.sqlite.activate",
+        "read_only": false,
+        "destructive": false,
+        "idempotent": false,
+        "open_world": false
+      },
+      "cli_binding": {
+        "canonical_path": "config sqlite activate"
+      },
+      "mcp_tools": [],
+      "desktop_contract": {
+        "surface": "desktop",
+        "state": "exempt",
+        "exemption": "host-local-primitive",
+        "reason": "offline credential cutover requires all runtime and client writers to be stopped independently",
+        "exemption_owner": "capability.product-surface-policy",
+        "guard": "host-local-operation",
+        "safe_alternative": "cm config sqlite activate"
+      },
+      "state": "exempt",
+      "mode": "normal",
+      "resource_scope": "unverified; canonical Go/native owner must define binding",
+      "availability": "unverified; online/offline/unsupported owner evidence required",
+      "typed_input": "unverified; no typed Desktop action proof",
+      "typed_output": "unverified; no terminal result proof",
+      "preconditions": "unverified; owner authorization and state guards required",
+      "progress": "unverified; owner operation receipt required",
+      "source_evidence": "internal/capability (canonical Go operation and surface registries)",
+      "reason": "Canonical Desktop surface exemption: offline credential cutover requires all runtime and client writers to be stopped independently"
+    },
+    {
+      "operation": "config.sqlite.snapshot",
+      "resource_kind": "config",
+      "canonical_owner": "application.lifecycle",
+      "kind": "mutation",
+      "audience": "operator",
+      "authorization": "operator",
+      "risk": "sensitive",
+      "confirmation": {
+        "mode": "none",
+        "control_approval": true
+      },
+      "effects": {
+        "key": "config.sqlite.snapshot",
+        "read_only": false,
+        "destructive": false,
+        "idempotent": false,
+        "open_world": false
+      },
+      "cli_binding": {
+        "canonical_path": "config sqlite snapshot"
+      },
+      "mcp_tools": [],
+      "desktop_contract": {
+        "surface": "desktop",
+        "state": "exempt",
+        "exemption": "host-local-primitive",
+        "reason": "offline credential cutover requires all runtime and client writers to be stopped independently",
+        "exemption_owner": "capability.product-surface-policy",
+        "guard": "host-local-operation",
+        "safe_alternative": "cm config sqlite snapshot"
+      },
+      "state": "exempt",
+      "mode": "normal",
+      "resource_scope": "unverified; canonical Go/native owner must define binding",
+      "availability": "unverified; online/offline/unsupported owner evidence required",
+      "typed_input": "unverified; no typed Desktop action proof",
+      "typed_output": "unverified; no terminal result proof",
+      "preconditions": "unverified; owner authorization and state guards required",
+      "progress": "unverified; owner operation receipt required",
+      "source_evidence": "internal/capability (canonical Go operation and surface registries)",
+      "reason": "Canonical Desktop surface exemption: offline credential cutover requires all runtime and client writers to be stopped independently"
+    },
+    {
+      "operation": "config.sqlite.stage",
+      "resource_kind": "config",
+      "canonical_owner": "application.lifecycle",
+      "kind": "mutation",
+      "audience": "operator",
+      "authorization": "operator",
+      "risk": "sensitive",
+      "confirmation": {
+        "mode": "none",
+        "control_approval": true
+      },
+      "effects": {
+        "key": "config.sqlite.stage",
+        "read_only": false,
+        "destructive": false,
+        "idempotent": false,
+        "open_world": false
+      },
+      "cli_binding": {
+        "canonical_path": "config sqlite stage"
+      },
+      "mcp_tools": [],
+      "desktop_contract": {
+        "surface": "desktop",
+        "state": "exempt",
+        "exemption": "host-local-primitive",
+        "reason": "offline credential cutover requires all runtime and client writers to be stopped independently",
+        "exemption_owner": "capability.product-surface-policy",
+        "guard": "host-local-operation",
+        "safe_alternative": "cm config sqlite stage"
+      },
+      "state": "exempt",
+      "mode": "normal",
+      "resource_scope": "unverified; canonical Go/native owner must define binding",
+      "availability": "unverified; online/offline/unsupported owner evidence required",
+      "typed_input": "unverified; no typed Desktop action proof",
+      "typed_output": "unverified; no terminal result proof",
+      "preconditions": "unverified; owner authorization and state guards required",
+      "progress": "unverified; owner operation receipt required",
+      "source_evidence": "internal/capability (canonical Go operation and surface registries)",
+      "reason": "Canonical Desktop surface exemption: offline credential cutover requires all runtime and client writers to be stopped independently"
+    },
+    {
+      "operation": "config.sqlite.status",
+      "resource_kind": "config",
+      "canonical_owner": "application.setting-service",
+      "kind": "query",
+      "audience": "operator",
+      "authorization": "operator",
+      "risk": "none",
+      "confirmation": {
+        "mode": "none",
+        "control_approval": false
+      },
+      "effects": {
+        "key": "config.sqlite.status",
+        "read_only": true,
+        "destructive": false,
+        "idempotent": true,
+        "open_world": false
+      },
+      "cli_binding": {
+        "canonical_path": "config sqlite status"
+      },
+      "mcp_tools": [],
+      "desktop_contract": {
+        "surface": "desktop",
+        "state": "exempt",
+        "exemption": "host-local-primitive",
+        "reason": "offline credential cutover requires all runtime and client writers to be stopped independently",
+        "exemption_owner": "capability.product-surface-policy",
+        "guard": "host-local-operation",
+        "safe_alternative": "cm config sqlite status"
+      },
+      "state": "exempt",
+      "mode": "normal",
+      "resource_scope": "unverified; canonical Go/native owner must define binding",
+      "availability": "unverified; online/offline/unsupported owner evidence required",
+      "typed_input": "unverified; no typed Desktop action proof",
+      "typed_output": "unverified; no terminal result proof",
+      "preconditions": "unverified; owner authorization and state guards required",
+      "progress": "unverified; owner operation receipt required",
+      "source_evidence": "internal/capability (canonical Go operation and surface registries)",
+      "reason": "Canonical Desktop surface exemption: offline credential cutover requires all runtime and client writers to be stopped independently"
+    },
+    {
+      "operation": "config.sqlite.verify",
+      "resource_kind": "config",
+      "canonical_owner": "application.setting-service",
+      "kind": "query",
+      "audience": "operator",
+      "authorization": "operator",
+      "risk": "none",
+      "confirmation": {
+        "mode": "none",
+        "control_approval": false
+      },
+      "effects": {
+        "key": "config.sqlite.verify",
+        "read_only": true,
+        "destructive": false,
+        "idempotent": true,
+        "open_world": false
+      },
+      "cli_binding": {
+        "canonical_path": "config sqlite verify"
+      },
+      "mcp_tools": [],
+      "desktop_contract": {
+        "surface": "desktop",
+        "state": "exempt",
+        "exemption": "host-local-primitive",
+        "reason": "offline credential cutover requires all runtime and client writers to be stopped independently",
+        "exemption_owner": "capability.product-surface-policy",
+        "guard": "host-local-operation",
+        "safe_alternative": "cm config sqlite verify"
+      },
+      "state": "exempt",
+      "mode": "normal",
+      "resource_scope": "unverified; canonical Go/native owner must define binding",
+      "availability": "unverified; online/offline/unsupported owner evidence required",
+      "typed_input": "unverified; no typed Desktop action proof",
+      "typed_output": "unverified; no terminal result proof",
+      "preconditions": "unverified; owner authorization and state guards required",
+      "progress": "unverified; owner operation receipt required",
+      "source_evidence": "internal/capability (canonical Go operation and surface registries)",
+      "reason": "Canonical Desktop surface exemption: offline credential cutover requires all runtime and client writers to be stopped independently"
+    },
+    {
       "operation": "config.uninit",
       "resource_kind": "config",
       "canonical_owner": "application.lifecycle",
