@@ -1,0 +1,71 @@
+# Tools, approvals and security model
+
+Names, schemas and categories are defined once, in `crates/gateway/src/tools.rs`. The workspace host
+(`extensions/workspace/src/catalog.ts`) implements exactly that list (a test fails on any drift). A tool that is not
+listed does not exist; nothing reports success without doing the work.
+
+## Catalogue
+
+| Tool | Category | Approval | Notes |
+| --- | --- | --- | --- |
+| `workspace_info` | read | no | roots, trust, remote, generation; works in an untrusted workspace |
+| `read_file` | read | no | unsaved editor text preferred; `version` returned for open documents |
+| `list_files` | read | no | glob via the editor's `findFiles`; `node_modules` and VCS folders excluded |
+| `search_text` | read | no | literal/regex; unsaved buffers searched; binaries and files over 1 MiB skipped |
+| `get_diagnostics` | read | no | `languages.getDiagnostics`, roots only |
+| `find_symbols`, `go_to_definition`, `find_references` | read | no | the editor's language providers; locations outside the roots are counted, never returned |
+| `git_status`, `git_diff`, `git_log` | read | no | fixed read-only `git` options, no pager/external diff/textconv, validated pathspecs after `--` |
+| `edit_file` | write | yes | exact-match edits as one `WorkspaceEdit`; `expectedVersion` refuses stale edits; `save` optional |
+| `write_file` | write | yes | create, or replace with `overwrite`; open documents honour `expectedVersion` |
+| `delete_path` | write | yes | to the trash when the host has one, otherwise permanent (the prompt says so); `recursive` needed for non-empty folders |
+| `rename_path` | write | yes | same root, destination must not exist |
+| `run_command` | execute | yes | visible `CodeMCP:` terminal; real exit code; timeout/cancel kill the process tree |
+
+Deferred (not in the catalogue): task/agent tools, skills, memory, browser, network-category tools.
+
+## Approval flow
+
+Write and execute tools are refused until the user answers a native modal in the window that holds the active workspace.
+
+* The gateway builds the prompt: action, category, **principal and ingress** (`local-http`, `openai-tunnel`,
+  `cloudflare-*`), workspace and remote host, the exact paths or command, and a request fingerprint
+  (SHA-256 of principal, tool, canonical arguments, workspace identity, generation and operation id).
+* The window must echo `approvalId` and fingerprint; a mismatch (changed command, other prompt) is a denial.
+* Choices: **Allow once**, **Allow for session** (same principal, tool, workspace identity and generation, so a handoff ends
+  it; for `run_command` only the *identical* command), or **Deny/dismiss**. Grants also expire after one hour.
+* Fail closed: no UI, an unreachable window, a prompt unanswered for the timeout (default 120 s), a malformed answer, an
+  untrusted workspace, a request that expired or whose generation changed while the dialog was open, all deny.
+  A denied or late answer never reaches the host.
+* Prompts are queued one at a time per window and shown in the status tree as “Pending approvals”.
+* The final fence is unchanged: the host runs a call only for the window, workspace identity and generation it holds, and a
+  lease change aborts running calls.
+
+## Other protections
+
+* Scopes: each ingress credential carries the tool categories it may use (Named Tunnel `scopes`, Quick = read); out-of-scope
+  tools are not listed and not callable.
+* Rate limit per principal: 60 burst / 30 s⁻¹ for reads, 10 burst / 2 s⁻¹ for write/execute.
+* Audit trail (`CodeMCP: Show Audit Log`): metadata only (tool, category, principal, approval outcome, result code, timing,
+  argument hash); no arguments, file contents or output.
+* Workspace Trust: everything except `workspace_info` is disabled in an untrusted workspace.
+* Paths: relative only; absolute paths, URIs, `..`, backslashes, encoded separators, control characters and Windows device
+  names are rejected; canonical-path containment defeats symlinks and junctions (also for targets that do not exist yet).
+
+## Command execution
+
+`run_command` runs the command in a managed child process whose I/O is mirrored into a visible Pseudoterminal. Shell
+Integration is not used: Phase 0 showed PowerShell integration reports exit code 1 for every failure, and `sendText` proves
+nothing, whereas the managed process gives the true exit status, captured output and a killable process tree on every
+platform. The environment is an allow-list (credentials such as `*_KEY`/`*_TOKEN` are not inherited) and output is masked for
+known token shapes and for the values of secret-looking variables of the editor process. Output keeps the first 224 KiB and last
+32 KiB. After a remote disconnect the outcome of a running command is unknown and recorded as interrupted, never as success or
+replayed. On Windows the whole tree is killed with `taskkill /T`; on Unix the process group is sent `SIGKILL`.
+
+## Known limits
+
+* Symlink check and use are separate steps; a link swapped in between is a residual race.
+* No OS sandbox: an approved command has the user's privileges.
+* `find_references` always includes the declaration (the provider command offers no switch).
+* The approval modal is verified by unit tests and the gateway policy tests with a window double; clicking the real modal is
+  not automated.
+* Remote-SSH was not available for verification (Remote-WSL was).
