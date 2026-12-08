@@ -73,7 +73,7 @@ pub async fn serve(
     Ok(HttpIngress { addr, task })
 }
 
-fn json_error(status: StatusCode, code: i64, message: &str) -> Response {
+pub(crate) fn json_error(status: StatusCode, code: i64, message: &str) -> Response {
     let body = serde_json::json!({"jsonrpc": "2.0", "id": null, "error": {"code": code, "message": message}});
     (
         status,
@@ -132,7 +132,7 @@ fn authenticate(headers: &HeaderMap, token: &str) -> Result<(), Response> {
     Err(r)
 }
 
-fn hdr<'a>(headers: &'a HeaderMap, name: &str) -> Option<&'a str> {
+pub(crate) fn hdr<'a>(headers: &'a HeaderMap, name: &str) -> Option<&'a str> {
     headers.get(name).and_then(|v| v.to_str().ok())
 }
 
@@ -162,7 +162,37 @@ async fn post_mcp(State(st): State<AppState>, headers: HeaderMap, body: Bytes) -
     {
         return r;
     }
-    let ct_ok = hdr(&headers, "content-type")
+    dispatch(
+        &st.server,
+        &Principal {
+            id: LOCAL_PRINCIPAL,
+            transport: "local-http",
+            scopes: None,
+        },
+        &headers,
+        &body,
+    )
+    .await
+}
+
+/// Who is calling and what they may use; produced by an ingress after it authenticated the request.
+pub struct Principal<'a> {
+    /// Stable principal id.
+    pub id: &'a str,
+    /// Ingress name (metadata only).
+    pub transport: &'a str,
+    /// Allowed tool categories (`None` = all).
+    pub scopes: Option<&'a [codemcp_protocol::Category]>,
+}
+
+/// Shared tail of every HTTP ingress: framing checks, then the one MCP dispatcher, then the reply mapping.
+pub async fn dispatch(
+    server: &McpServer,
+    who: &Principal<'_>,
+    headers: &HeaderMap,
+    body: &[u8],
+) -> Response {
+    let ct_ok = hdr(headers, "content-type")
         .is_some_and(|c| c.to_ascii_lowercase().starts_with("application/json"));
     if !ct_ok {
         return json_error(
@@ -172,17 +202,18 @@ async fn post_mcp(State(st): State<AppState>, headers: HeaderMap, body: Bytes) -
         );
     }
     let ing = Ingress {
-        caller: LOCAL_PRINCIPAL,
-        transport: "local-http",
-        session: hdr(&headers, "mcp-session-id"),
+        caller: who.id,
+        transport: who.transport,
+        session: hdr(headers, "mcp-session-id"),
         headers: HeaderView {
-            protocol_version: hdr(&headers, "mcp-protocol-version"),
-            method: hdr(&headers, "mcp-method"),
-            name: hdr(&headers, "mcp-name"),
+            protocol_version: hdr(headers, "mcp-protocol-version"),
+            method: hdr(headers, "mcp-method"),
+            name: hdr(headers, "mcp-name"),
         },
         require_mirrored_headers: true,
+        scopes: who.scopes,
     };
-    let reply = st.server.handle(&ing, &body).await;
+    let reply = server.handle(&ing, body).await;
     let status = StatusCode::from_u16(reply.status).unwrap_or(StatusCode::INTERNAL_SERVER_ERROR);
     let mut resp = match reply.body {
         Some(b) => (

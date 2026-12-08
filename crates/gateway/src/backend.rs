@@ -88,9 +88,17 @@ impl HubBackend {
 }
 
 fn sanitize_id(raw: &str, fallback: &str) -> String {
+    // Unsupported characters (e.g. the '@' of an e-mail principal) become '_' rather than vanishing, so distinct
+    // principals do not silently merge into one id.
     let cleaned: String = raw
         .chars()
-        .filter(|c| c.is_ascii_alphanumeric() || matches!(c, '.' | '_' | ':' | '-'))
+        .map(|c| {
+            if c.is_ascii_alphanumeric() || matches!(c, '.' | '_' | ':' | '-') {
+                c
+            } else {
+                '_'
+            }
+        })
         .take(100)
         .collect();
     if cleaned.is_empty() {

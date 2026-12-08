@@ -40,6 +40,7 @@ pub struct Hub {
     pub recovered: bool,
     seq: AtomicU64,
     tunnels: std::sync::OnceLock<Arc<crate::tunnel::TunnelManager>>,
+    cloudflare: std::sync::OnceLock<Arc<crate::cloudflare::CloudflareManager>>,
 }
 
 fn perr(e: CoordError) -> ProtocolError {
@@ -85,6 +86,7 @@ impl Hub {
             recovered,
             seq: AtomicU64::new(0),
             tunnels: std::sync::OnceLock::new(),
+            cloudflare: std::sync::OnceLock::new(),
         })
     }
 
@@ -187,6 +189,7 @@ impl Hub {
             "tunnel.openai.configure" => self.tunnel_configure(&req.payload),
             "tunnel.openai.clear" => self.tunnels().map(|t| t.clear()),
             "tunnel.openai.status" => self.tunnels().map(|t| t.status()),
+            m if m.starts_with("tunnel.cloudflare.") => self.cloudflare_call(m, &req.payload).await,
             _ => Err(ProtocolError::new(
                 ErrorCode::UnknownMethod,
                 "unknown method",
@@ -201,6 +204,42 @@ impl Hub {
     /// Installs the tunnel manager (once, at startup).
     pub fn set_tunnels(&self, t: Arc<crate::tunnel::TunnelManager>) {
         let _ = self.tunnels.set(t);
+    }
+
+    /// Installs the Cloudflare manager (once, at startup).
+    pub fn set_cloudflare(&self, c: Arc<crate::cloudflare::CloudflareManager>) {
+        let _ = self.cloudflare.set(c);
+    }
+
+    async fn cloudflare_call(&self, method: &str, p: &Value) -> Result<Value, ProtocolError> {
+        let cf = self.cloudflare()?;
+        match method {
+            "tunnel.cloudflare.configure" => cf.configure_named(p).await,
+            "tunnel.cloudflare.quick.start" => cf.start_quick(p).await,
+            "tunnel.cloudflare.stop" => {
+                cf.stop(p.get("mode").and_then(Value::as_str).unwrap_or(""))
+                    .await
+            }
+            "tunnel.cloudflare.status" => Ok(cf.status().await),
+            _ => Err(ProtocolError::new(
+                ErrorCode::UnknownMethod,
+                "unknown method",
+            )),
+        }
+    }
+
+    /// The Cloudflare manager, when installed.
+    pub fn cloudflare_manager(&self) -> Option<&Arc<crate::cloudflare::CloudflareManager>> {
+        self.cloudflare.get()
+    }
+
+    fn cloudflare(&self) -> Result<&Arc<crate::cloudflare::CloudflareManager>, ProtocolError> {
+        self.cloudflare.get().ok_or_else(|| {
+            ProtocolError::new(
+                ErrorCode::UnsupportedCapability,
+                "Cloudflare tunnels are not available",
+            )
+        })
     }
 
     /// The tunnel manager, when installed.

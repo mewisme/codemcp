@@ -36,6 +36,7 @@ impl CommandHandler for McpHandler {
                     name: name.as_deref(),
                 },
                 require_mirrored_headers: false,
+                scopes: None,
             };
             let reply = mcp.handle(&ing, &raw).await;
             let mut headers = Vec::new();

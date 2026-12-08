@@ -115,6 +115,9 @@ pub async fn start(cfg: Config) -> Result<Running, StartError> {
         cfg.openai_base_url.clone(),
     ));
     hub.set_tunnels(Arc::clone(&tunnels));
+    hub.set_cloudflare(Arc::new(crate::cloudflare::CloudflareManager::new(
+        Arc::clone(&mcp),
+    )));
     let mcp_token = random_token()?;
     let http = serve_http(Arc::clone(&mcp), mcp_token.clone(), cfg.mcp_port).await?;
     write_json_private(
@@ -139,6 +142,9 @@ impl Running {
         self.http.stop();
         if let Some(t) = self.hub.tunnel_manager() {
             t.shutdown().await;
+        }
+        if let Some(c) = self.hub.cloudflare_manager() {
+            c.shutdown().await;
         }
         let _ = std::fs::remove_file(self.cfg.endpoint_path());
         let _ = std::fs::remove_file(self.cfg.mcp_endpoint_path());
