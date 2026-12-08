@@ -26,8 +26,8 @@ Minimum declared editor: `engines.vscode ^1.93.0`.
 
 | Package | Built | Binaries | Verified |
 | --- | --- | --- | --- |
-| `win32-x64` | yes (release, build paths removed) | gateway, native module | `verify-vsix` (paths, credentials, private references, manifest), clean-install smoke without a Rust toolchain on PATH (1.93.0 and stable) |
-| `linux-x64` | yes (release, built in WSL Debian) | gateway, native module | `verify-vsix`; native module loads in the WSL extension host; Rust tests pass |
+| `win32-x64` | yes (release, build paths removed) | gateway, native module | `verify-vsix` (paths, credentials, private references, manifest), clean-install smoke without a Rust toolchain on PATH (1.93.0 and stable), host suites on both editors |
+| `linux-x64` | yes (release, built in WSL Debian) | gateway, native module | `verify-vsix`; Rust tests pass on Debian; the native module was **not** loaded in a WSL extension host for this candidate (the previous candidate was) |
 | other targets | no | | not built |
 
 Packages are **unsigned**; integrity is by SHA-256 (`SHA256SUMS.txt`) and the CycloneDX SBOM next to them.
@@ -48,6 +48,14 @@ Packages are **unsigned**; integrity is by SHA-256 (`SHA256SUMS.txt`) and the Cy
 | Browser tools (managed Chromium) | **partial** | real headless Edge on Windows incl. isolation, limits, crash and handoff; Linux/macOS real-browser runs and a visible interactive sign-in were not run |
 | Integrated Browser API | **unsupported** | proposed API only (refused to published extensions); recorded by the host suite on 1.93.0 and 1.149 |
 | Management views and diagnostics | **passed** | view-model unit tests, real-editor checks of data paths; no screenshots, contrast or screen-reader measurement; no Webviews exist |
+| Native code intelligence: outline, line anchors, structural search and rewrite preview, 57-language registry | **partial** | Rust and vitest suites with the real native module and a fake editor; 18 grammars linked, 39 downloaded on demand (real downloads of three grammars verified, the rest are covered by the pinned-digest tests); real-editor provider behaviour only through the existing host suite |
+| Verified edits: `edit_lines`, `edit_apply`, `lsp_rename`, `ast_rewrite`, `expectedRevision` | **partial** | vitest with real files and the fake editor; the real-editor suite checks the tool catalogue and categories, not each edit path |
+| Debug and test tools (`debug_*`, `test_*`, `process_*`) | **passed** | a real debug adapter (inline DAP fixture) driven through real VS Code 1.93.0 and stable; process cancellation states on real child trees |
+| Git planning and atomic commits (`git_hunks`, `git_commit_plan`, `git_commit_apply`, conflicts) | **passed** | real `git` in temporary repositories: user-staged entry byte-identical, hunks, hooks, stale index/HEAD, conflicts; Windows only for the TypeScript tests |
+| Agents: typed results, revival, isolated worktrees, integration | **passed** | real engine, real `git` and the fake agent program; the real `codex` CLI was not rerun for these additions |
+| Review, experiments, resource references, revisions and context deltas | **passed** | vitest with real stores, git, processes and native memory; reviewer agents are the fake agent program |
+| Agent view actions, Reviews & Experiments view, approval details | **partial** | view-model and approval unit tests and the real-editor view check; the modal itself, the diff editor and keyboard/screen-reader use were not exercised |
+| Persistent eval cells, OS automation, web search | **not provided** | deferred by decision (see `docs/tools.md`) |
 | Chaos: handoff during in-flight writes, owner close, restart grace, SQLite corruption/contention, tunnel retries, cancellation | **passed** | `crates/*/tests`, node end-to-end suites |
 | Chaos: editor crash/restart, WSL stop, network loss on SSH, container restart | **not tested** | no automated fault injection against real editors/hosts |
 

@@ -3,6 +3,10 @@
 Capability → implementation → verification, with an honest status. *Verified* means executed here; *partial* names the gap;
 *deferred* was not built. Test locations are relative to the repository root.
 
+The capabilities added after the first release candidate (code intelligence, verified edits, debug and tests, Git commits,
+durable agents, knowledge, resources, reviews, experiments, UI) are traced in [audit/final-traceability.md](audit/final-traceability.md);
+what ran is in [audit/verification.md](audit/verification.md) and the measurements in [audit/performance.md](audit/performance.md).
+
 ## Foundation
 
 | Capability | Implementation | Verification | Status |
