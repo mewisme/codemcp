@@ -9,6 +9,7 @@ import type { MemoryHandle } from "./catalog.js";
 import type { AgentEngineHandle } from "./native.js";
 import { WorkspaceHost } from "./host.js";
 import { vscodeEditor } from "./editor.js";
+import { nodeGrammarFetch } from "./grammars.js";
 import { nodeFileAccess } from "./files-node.js";
 import type { FileAccess } from "./files.js";
 import { loadNative } from "./native.js";
@@ -46,6 +47,9 @@ export function activate(context: vscode.ExtensionContext): void {
     platform: process.platform,
     arch: process.arch,
   });
+  // WebAssembly grammars live in the extension's private storage on the host that parses (never in the project).
+  native.api?.astSetGrammarDir(path.join(context.globalStorageUri.fsPath, "grammars"));
+  const grammarFetch = nodeGrammarFetch();
   // One memory database per workspace identity, kept in the extension's private global storage (never in the project).
   const memoryHandles = new Map<string, MemoryHandle>();
   const openMemory = (identity: string): MemoryHandle | undefined => {
@@ -82,6 +86,7 @@ export function activate(context: vscode.ExtensionContext): void {
   };
   const host = new WorkspaceHost({
     identity: IDENTITY,
+    grammarFetch: () => (vscode.workspace.getConfiguration("codemcp").get<boolean>("ast.downloadGrammars", true) ? grammarFetch : undefined),
     native,
     now: () => Date.now(),
     files: vscodeFileAccess(),

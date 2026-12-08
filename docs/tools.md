@@ -15,7 +15,9 @@ listed does not exist; nothing reports success without doing the work.
 | `get_diagnostics` | read | no | `languages.getDiagnostics`, roots only |
 | `find_symbols`, `go_to_definition`, `find_references`, `find_implementations` | read | no | the editor's language providers; locations outside the roots are counted, never returned |
 | `document_symbols`, `hover`, `code_actions` | read | no | provider output (hover text capped at 4000 characters); `document_symbols` and `read_file` outlines fall back to the bundled grammar (`ast:<language>`); code actions are listed, never applied |
-| `ast_search` | read | no | structural search with `$A`/`$$A` metavariables over rust, typescript, tsx, javascript, python, go and json; unsaved buffers searched; syntax-error files are counted |
+| `ast_search` | read | no | structural search with `$A`/`$$A` metavariables over 57 languages (18 built in, 39 on demand); unsaved buffers searched; files whose grammar is missing are listed in `missingGrammars`, syntax-error files are counted |
+| `ast_grammars` | read | no | grammar state of every language: linked, installed, notInstalled, invalid (fails its pinned checksum); downloads nothing |
+| `ast_grammar_install` | network | yes | downloads one pinned WebAssembly grammar from stencil-hq/wasm-grammars into the extension's private storage on the parsing host, verifies size and SHA-256, installs atomically; needs setting `codemcp.ast.downloadGrammars`; no project data is sent |
 | `git_status`, `git_diff`, `git_log` | read | no | fixed read-only `git` options, no pager/external diff/textconv, validated pathspecs after `--` |
 | `edit_file` | write | yes | exact-match edits as one `WorkspaceEdit`; `expectedVersion` refuses stale edits; `save` optional |
 | `edit_lines` | write | yes | edits by `LINE#HASH` anchors from `read_file` with `anchors`; any stale anchor refuses the whole edit and returns current anchors; CRLF and final newline preserved; optional `expectedRevision`/`expectedVersion`; goes through the editor |

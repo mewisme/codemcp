@@ -1,5 +1,5 @@
 import { ProtocolError, type ExecutionEnvelope } from "@codemcp/protocol";
-import type { AstApi } from "./ast.js";
+import { isMissingGrammar, missingGrammarError, type AstApi } from "./ast.js";
 import type { ToolCtx } from "./catalog.js";
 import type { FileEdit } from "./editor-api.js";
 import { resolveTarget, revisionOf, type ToolResult } from "./files.js";
@@ -204,7 +204,9 @@ export async function astRewrite(a: Record<string, unknown>, c: ToolCtx, env: Ex
   const rootIdx = typeof a["root"] === "number" ? a["root"] : 0;
   const root = c.roots[rootIdx];
   if (!root) throw new ProtocolError("InvalidRequest", "no such workspace root");
-  const only = typeof a["language"] === "string" ? a["language"] : undefined;
+  const named = typeof a["language"] === "string" ? a["language"] : undefined;
+  const only = named === undefined ? undefined : (ast.resolveLanguage(named) ?? undefined);
+  if (named !== undefined && only === undefined) throw new ProtocolError("InvalidRequest", `no such language: ${named} (see ast_grammars)`);
   const max = typeof a["maxResults"] === "number" ? a["maxResults"] : 200;
   let candidates: string[];
   if (typeof a["path"] === "string") candidates = [(await resolveTarget(c.files, c.roots, a["path"], rootIdx, true)).rel];
@@ -232,6 +234,10 @@ export async function astRewrite(a: Record<string, unknown>, c: ToolCtx, env: Ex
       r = JSON.parse(ast.rewrite(lang, snap.text, String(a["pattern"]), typeof a["replacement"] === "string" ? a["replacement"] : "", max - total + 1)) as typeof r;
     } catch (e) {
       const err = nativeFailure(e);
+      if (isMissingGrammar(err)) {
+        if (typeof a["path"] === "string") throw missingGrammarError(err);
+        continue;
+      }
       if (err.code === "InvalidRequest" && typeof a["path"] !== "string" && only === undefined && /pattern/.test(err.message)) continue;
       throw err;
     }

@@ -12,6 +12,10 @@ export interface NativeApi {
   astLanguageForPath(path: string): string | null;
   astSearch(language: string, source: string, pattern: string, maxResults: number, maxSnippetChars: number): string;
   astOutline(language: string, source: string, maxResults: number): string;
+  astResolveLanguage(alias: string): string | null;
+  astSetGrammarDir(dir: string): void;
+  astGrammarStatus(): string;
+  astGrammarInstall(language: string, compressed: Uint8Array): string;
   astRewrite(language: string, source: string, pattern: string, replacement: string, maxResults: number): string;
   editAnchoredView(text: string, first: number, last: number): string;
   editRevision(text: string): string;

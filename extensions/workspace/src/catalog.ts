@@ -1,6 +1,7 @@
 import { fileURLToPath } from "node:url";
 import { ProtocolError, type ExecutionEnvelope, type WorkspaceRoot } from "@codemcp/protocol";
 import { resolveCwd, rootFsPath } from "./cwd.js";
+import { astGrammarInstall, astGrammars, type GrammarFetch } from "./grammars.js";
 import { astSearch, outlineOf, type AstApi } from "./ast.js";
 import { debugAdopt, debugBreakpointAdd, debugBreakpointRemove, debugBreakpoints, debugControl, debugEvaluate, debugInspect, debugLaunch, debugSessions, type DebugRegistry } from "./debug.js";
 import { processCancel, processList, processOutput, processStart, processStatus, testCancel, testDiscover, testFailures, testRun, testStatus } from "./exec-tools.js";
@@ -40,6 +41,8 @@ export interface ToolCtx {
   ast?: AstApi | undefined;
   /** Anchored edits and diffs (native module); undefined when it is unavailable. */
   edit?: EditApi | undefined;
+  /** Downloads pinned grammar assets; returns undefined when downloads are turned off. */
+  grammarFetch?: (() => GrammarFetch | undefined) | undefined;
   /** Edit proposals created by previews and consumed by edit_apply. */
   proposals: ProposalStore;
   /** Background processes and test runs started for MCP callers. */
@@ -202,13 +205,13 @@ async function readWithOutline(a: Args, c: ToolCtx): Promise<ToolResult> {
   const r = await readFile(c.files, c.roots, a as unknown as ReadFileArgs, c.edit ? (t, f, l) => c.edit!.anchoredView(t, f, l) : undefined);
   if (!bool(a, "outline")) return r;
   const o = await outlineOf(c, r.structuredContent["uri"] as string, r.structuredContent["path"] as string);
-  return { ...r, structuredContent: { ...r.structuredContent, outline: o.outline, outlineSource: o.source } };
+  return { ...r, structuredContent: { ...r.structuredContent, outline: o.outline, outlineSource: o.source, ...(o.missingGrammar ? { missingGrammar: o.missingGrammar } : {}) } };
 }
 
 async function documentSymbols(a: Args, c: ToolCtx): Promise<ToolResult> {
   const t = await resolveTarget(c.files, c.roots, str(a, "path") ?? "", rootIndex(a), true);
   const o = await outlineOf(c, t.uri, t.rel);
-  return result({ path: t.rel, root: t.rootIndex, source: o.source, symbols: o.outline, ...(o.hasParseErrors ? { hasParseErrors: true } : {}) });
+  return result({ path: t.rel, root: t.rootIndex, source: o.source, symbols: o.outline, ...(o.hasParseErrors ? { hasParseErrors: true } : {}), ...(o.missingGrammar ? { missingGrammar: o.missingGrammar } : {}) });
 }
 
 async function hover(a: Args, c: ToolCtx): Promise<ToolResult> {
@@ -437,6 +440,8 @@ export const CATALOG: Record<string, CatalogEntry> = {
   go_to_definition: { category: "read", run: (a, c) => atPosition(a, c, "def") },
   find_references: { category: "read", run: (a, c) => atPosition(a, c, "ref") },
   ast_search: { category: "read", run: astSearch },
+  ast_grammars: { category: "read", run: async (a, c) => astGrammars(a, c) },
+  ast_grammar_install: { category: "network", run: astGrammarInstall },
   find_implementations: { category: "read", run: (a, c) => atPosition(a, c, "impl") },
   document_symbols: { category: "read", run: documentSymbols },
   hover: { category: "read", run: hover },

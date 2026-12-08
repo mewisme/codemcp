@@ -48,6 +48,12 @@
           "default": "",
           "scope": "machine",
           "description": "Absolute path of the codex program used by CodeMCP agents. Empty uses codex from PATH."
+        },
+        "codemcp.ast.downloadGrammars": {
+          "type": "boolean",
+          "default": true,
+          "scope": "machine",
+          "description": "Allow structural-search grammars for less common languages to be downloaded from the pinned stencil-hq/wasm-grammars release when an agent asks and you approve. Only the module is requested; no project data is sent. Turn off to stay offline."
         }
       }
     }

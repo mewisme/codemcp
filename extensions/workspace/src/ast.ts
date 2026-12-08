@@ -8,9 +8,29 @@ import { isSensitivePath, splitRelative } from "./fsguard.js";
 /** Syntax-aware queries implemented by the native module (`crates/ast`). */
 export interface AstApi {
   languageFor(path: string): string | null;
+  /** Canonical language name for a name or alias. */
+  resolveLanguage(alias: string): string | null;
   search(language: string, source: string, pattern: string, maxResults: number, maxSnippetChars: number): string;
   outline(language: string, source: string, maxResults: number): string;
   rewrite(language: string, source: string, pattern: string, replacement: string, maxResults: number): string;
+  grammarStatus(): GrammarReport;
+  installGrammar(language: string, compressed: Uint8Array): GrammarState;
+}
+
+/** State of one language's grammar. */
+export interface GrammarState {
+  language: string;
+  kind: "native" | "wasm";
+  state: "linked" | "installed" | "notInstalled" | "invalid";
+  file?: string;
+  size?: number;
+  sha256?: string;
+}
+
+export interface GrammarReport {
+  /** Release of the pinned grammar assets. */
+  release: string;
+  grammars: GrammarState[];
 }
 
 /** Adapts the native module to [`AstApi`]; undefined when the module is unavailable or too old to have it. */
@@ -18,15 +38,23 @@ export function astOf(api: NativeApi | undefined): AstApi | undefined {
   if (!api || typeof api.astSearch !== "function") return undefined;
   return {
     languageFor: (path) => api.astLanguageForPath(path),
+    resolveLanguage: (alias) => api.astResolveLanguage(alias),
     search: (l, s, p, m, n) => api.astSearch(l, s, p, m, n),
     outline: (l, s, m) => api.astOutline(l, s, m),
     rewrite: (l, s, p, r, m) => api.astRewrite(l, s, p, r, m),
+    grammarStatus: () => JSON.parse(api.astGrammarStatus()) as GrammarReport,
+    installGrammar(language, compressed) {
+      try {
+        return JSON.parse(api.astGrammarInstall(language, compressed)) as GrammarState;
+      } catch (e) {
+        throw nativeError(e);
+      }
+    },
   };
 }
 
 const MAX_FILE_BYTES = 1_048_576;
 const MAX_FILES = 2000;
-const LANGUAGES = ["rust", "typescript", "tsx", "javascript", "python", "go", "json"];
 
 /** Native errors carry a JSON `{code,message}` reason; anything else is internal and is not echoed (it may hold source text). */
 function nativeError(e: unknown): ProtocolError {
@@ -35,6 +63,16 @@ function nativeError(e: unknown): ProtocolError {
     if (j.code === "InvalidRequest" || j.code === "UnsupportedCapability") return new ProtocolError(j.code, j.message ?? "request refused");
   } catch { /* not ours */ }
   return new ProtocolError("Internal", "structural query failed");
+}
+
+/** A downloaded grammar that is not installed or not valid (as opposed to a refused request). */
+export function isMissingGrammar(e: ProtocolError): boolean {
+  return e.code === "UnsupportedCapability" && /grammar/.test(e.message);
+}
+
+/** The same error with what to do about it. */
+export function missingGrammarError(e: ProtocolError): ProtocolError {
+  return new ProtocolError("UnsupportedCapability", `${e.message}; install it with ast_grammar_install (see ast_grammars)`);
 }
 
 function need(c: ToolCtx): AstApi {
@@ -64,8 +102,9 @@ export async function astSearch(a: Record<string, unknown>, c: ToolCtx): Promise
   const rootIdx = typeof a["root"] === "number" ? a["root"] : 0;
   const root = c.roots[rootIdx];
   if (!root) throw new ProtocolError("InvalidRequest", "no such workspace root");
-  const only = typeof a["language"] === "string" ? a["language"] : undefined;
-  if (only !== undefined && !LANGUAGES.includes(only)) throw new ProtocolError("InvalidRequest", `language must be one of ${LANGUAGES.join(", ")}`);
+  const named = typeof a["language"] === "string" ? a["language"] : undefined;
+  const only = named === undefined ? undefined : (ast.resolveLanguage(named) ?? undefined);
+  if (named !== undefined && only === undefined) throw new ProtocolError("InvalidRequest", `no such language: ${named} (see ast_grammars)`);
   const max = typeof a["maxResults"] === "number" ? a["maxResults"] : 100;
 
   let candidates: string[];
@@ -79,6 +118,7 @@ export async function astSearch(a: Record<string, unknown>, c: ToolCtx): Promise
 
   const matches: Record<string, unknown>[] = [];
   const unsupported = new Set<string>();
+  const missing = new Set<string>();
   let scanned = 0;
   let skipped = 0;
   let withErrors = 0;
@@ -98,6 +138,12 @@ export async function astSearch(a: Record<string, unknown>, c: ToolCtx): Promise
       r = JSON.parse(ast.search(lang, src, pattern, max - matches.length + 1, 300)) as typeof r;
     } catch (e) {
       const err = nativeError(e);
+      if (isMissingGrammar(err)) {
+        // A language whose grammar is not installed: named files fail clearly, a glob reports it and goes on.
+        if (typeof a["path"] === "string") throw missingGrammarError(err);
+        missing.add(lang);
+        continue;
+      }
       // A pattern that is invalid for one language is not invalid for the others: report it and go on when several languages are searched.
       if (err.code === "InvalidRequest" && /pattern/.test(err.message) && only === undefined && typeof a["path"] !== "string") { unsupported.add(lang); continue; }
       throw err;
@@ -110,12 +156,12 @@ export async function astSearch(a: Record<string, unknown>, c: ToolCtx): Promise
     }
     if (truncated || r.truncated) { truncated = true; break; }
   }
-  const structured = { root: rootIdx, pattern, matches, count: matches.length, scannedFiles: scanned, skippedFiles: skipped, filesWithParseErrors: withErrors, patternInvalidFor: [...unsupported], truncated };
+  const structured = { root: rootIdx, pattern, matches, count: matches.length, scannedFiles: scanned, skippedFiles: skipped, filesWithParseErrors: withErrors, patternInvalidFor: [...unsupported], missingGrammars: [...missing], truncated };
   return { content: [{ type: "text", text: JSON.stringify(structured, null, 2) }], structuredContent: structured };
 }
 
 /** The language server's outline, or the bundled grammar's when no provider answers; absent only when neither can. */
-export async function outlineOf(c: ToolCtx, uri: string, rel: string): Promise<{ outline: OutlineItem[]; source: string; hasParseErrors?: boolean }> {
+export async function outlineOf(c: ToolCtx, uri: string, rel: string): Promise<{ outline: OutlineItem[]; source: string; hasParseErrors?: boolean; missingGrammar?: string }> {
   const provided = await c.editor.documentSymbols(uri);
   if (provided.length > 0) return { outline: provided, source: "documentSymbolProvider" };
   const lang = c.ast?.languageFor(rel);
@@ -125,7 +171,10 @@ export async function outlineOf(c: ToolCtx, uri: string, rel: string): Promise<{
       try {
         const r = JSON.parse(c.ast.outline(lang, src, 2000)) as { symbols: OutlineItem[]; hasParseErrors: boolean };
         return { outline: r.symbols, source: `ast:${lang}`, hasParseErrors: r.hasParseErrors };
-      } catch { /* fall through to unavailable */ }
+      } catch (e) {
+        const err = nativeError(e);
+        if (isMissingGrammar(err)) return { outline: [], source: "unavailable", missingGrammar: lang };
+      }
     }
   }
   return { outline: [], source: "unavailable" };

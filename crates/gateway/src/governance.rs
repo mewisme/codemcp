@@ -216,6 +216,7 @@ pub fn review(tool: &str, args: &Value) -> Result<(), String> {
             };
             fits("the debug configuration", &shown, 1500)
         }
+        "ast_grammar_install" => fits("the language", s("language"), 32),
         "debug_evaluate" => fits("the expression", s("expression"), 1500),
         "debug_breakpoint_add" => {
             fits("the path", s("path"), 4096)?;
@@ -449,6 +450,11 @@ fn summary_raw(tool: &str, args: &Value) -> Vec<String> {
             "Remove {} breakpoint(s) this client added",
             args.get("ids").and_then(Value::as_array).map_or(0, Vec::len)
         )],
+        "ast_grammar_install" => vec![
+            format!("Download the {} grammar (a WebAssembly module)", s("language")),
+            "From the pinned stencil-hq/wasm-grammars release; the module is verified against its pinned SHA-256 before it is used.".to_owned(),
+            "No project data is sent.".to_owned(),
+        ],
         "edit_apply" => vec![
             format!("Apply the previewed edit proposal {}", s("proposalId")),
             "The files and changes are in the proposal; review them in the CodeMCP view before allowing.".to_owned(),
@@ -1278,5 +1284,19 @@ mod tests {
         )));
         assert!(needs_approval(Category::Control, "debug_adopt"));
         assert!(!needs_approval(Category::Read, "debug_inspect"));
+    }
+
+    #[test]
+    fn a_grammar_download_is_a_network_action_that_is_reviewed_and_explained() {
+        let args = json!({"language": "zig"});
+        assert!(needs_approval(Category::Network, "ast_grammar_install"));
+        assert!(!needs_approval(Category::Read, "ast_grammars"));
+        assert!(review("ast_grammar_install", &args).is_ok());
+        assert!(review("ast_grammar_install", &json!({"language": "a".repeat(40)})).is_err());
+        let w = summary("ast_grammar_install", &args).join(" ");
+        assert!(
+            w.contains("zig") && w.contains("SHA-256") && w.contains("No project data"),
+            "{w}"
+        );
     }
 }

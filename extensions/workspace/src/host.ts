@@ -10,6 +10,7 @@ import { ContextCache, buildContext, type SourceId } from "./context.js";
 import { discoverSkills } from "./skills.js";
 import { fileURLToPath } from "node:url";
 import { astOf } from "./ast.js";
+import type { GrammarFetch } from "./grammars.js";
 import { editOf, ProposalStore } from "./edit.js";
 import { DebugRegistry } from "./debug.js";
 import { ProcessSupervisor } from "./processes.js";
@@ -37,6 +38,8 @@ interface Lease {
 
 export interface HostDeps {
   identity: BuildIdentity;
+  /** Grammar downloader, or undefined while downloads are turned off; read on every call. */
+  grammarFetch?: (() => GrammarFetch | undefined) | undefined;
   native: { state: NativeState; api?: NativeApi | undefined };
   facts: HostFacts;
   files: FileAccess;
@@ -274,7 +277,7 @@ export class WorkspaceHost {
     try {
       result = entry === undefined
         ? this.workspaceInfo(env)
-        : await entry.run(env.args as Record<string, unknown>, { files: this.deps.files, editor: this.deps.editor, roots: this.deps.facts.workspaceRoots(), signal: ac.signal, memory: (id) => this.deps.memory(id), agents: (id) => this.deps.agents.open(id), context: this.cache, home: this.deps.home, regex: this.deps.native.api ? (p, ci) => new this.deps.native.api!.RegexSearch(p, ci) : undefined, ast: astOf(this.deps.native.api), edit: editOf(this.deps.native.api), proposals: this.proposals, processes: this.processes, debug: this.debug }, env);
+        : await entry.run(env.args as Record<string, unknown>, { files: this.deps.files, editor: this.deps.editor, roots: this.deps.facts.workspaceRoots(), signal: ac.signal, memory: (id) => this.deps.memory(id), agents: (id) => this.deps.agents.open(id), context: this.cache, home: this.deps.home, regex: this.deps.native.api ? (p, ci) => new this.deps.native.api!.RegexSearch(p, ci) : undefined, ast: astOf(this.deps.native.api), edit: editOf(this.deps.native.api), proposals: this.proposals, processes: this.processes, grammarFetch: this.deps.grammarFetch, debug: this.debug }, env);
     } finally {
       clearTimeout(timer);
       this.running.delete(ac);

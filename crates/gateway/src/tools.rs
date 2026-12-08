@@ -103,9 +103,23 @@ fn catalogue() -> Vec<ToolDef> {
         ToolDef {
             name: "ast_search",
             title: "Structural search",
-            description: "Search code by syntax instead of text. `pattern` is code of the target language where `$NAME` matches one node and `$$$NAME` a list of nodes, for example `console.log($A)`. Comments and string contents never match. Give `path` for one file or `glob` (default every file) to search many; the language comes from the file extension (rust, typescript, tsx, javascript, python, go, json) or is forced with `language`. Unsaved editor buffers are searched. Results include captures and `filesWithParseErrors` (matches may be incomplete in files with syntax errors).",
-            input_schema: json!({"type": "object", "properties": {"pattern": {"type": "string", "minLength": 1, "maxLength": 2048}, "language": {"type": "string", "enum": ["rust", "typescript", "tsx", "javascript", "python", "go", "json"]}, "path": {"type": "string", "minLength": 1, "maxLength": 4096, "description": "One file, relative to a workspace root."}, "glob": {"type": "string", "minLength": 1, "maxLength": 256}, "root": {"type": "integer", "minimum": 0, "maximum": 63, "description": "Index of the workspace root (multi-root workspaces). Defaults to 0."}, "maxResults": {"type": "integer", "minimum": 1, "maximum": 500, "description": "Default 100."}}, "required": ["pattern"], "additionalProperties": false}),
+            description: "Search code by syntax instead of text, in any of 57 languages (see ast_grammars; 18 are built in, 39 need their grammar installed with ast_grammar_install). `pattern` is code of the target language where `$NAME` matches one node and `$$$NAME` a list of nodes, for example `console.log($A)`. Comments and string contents never match. Give `path` for one file or `glob` (default every file) to search many; the language comes from the file extension or is forced with `language`. Files whose grammar is not installed are listed in missingGrammars, not skipped silently. Unsaved editor buffers are searched. Results include captures and `filesWithParseErrors` (matches may be incomplete in files with syntax errors).",
+            input_schema: json!({"type": "object", "properties": {"pattern": {"type": "string", "minLength": 1, "maxLength": 2048}, "language": {"type": "string", "minLength": 1, "maxLength": 32, "description": "Language name or alias from ast_grammars. Defaults to the file extension."}, "path": {"type": "string", "minLength": 1, "maxLength": 4096, "description": "One file, relative to a workspace root."}, "glob": {"type": "string", "minLength": 1, "maxLength": 256}, "root": {"type": "integer", "minimum": 0, "maximum": 63, "description": "Index of the workspace root (multi-root workspaces). Defaults to 0."}, "maxResults": {"type": "integer", "minimum": 1, "maximum": 500, "description": "Default 100."}}, "required": ["pattern"], "additionalProperties": false}),
             category: Category::Read,
+        },
+        ToolDef {
+            name: "ast_grammars",
+            title: "Grammar status",
+            description: "State of the structural-search grammar of every supported language: linked (built in), installed, notInstalled (downloaded on request with ast_grammar_install) or invalid (fails its pinned checksum). Nothing is downloaded by this call.",
+            input_schema: json!({"type": "object", "properties": {"state": {"enum": ["linked", "installed", "notInstalled", "invalid"]}}, "required": [], "additionalProperties": false}),
+            category: Category::Read,
+        },
+        ToolDef {
+            name: "ast_grammar_install",
+            title: "Install a grammar",
+            description: "Download the WebAssembly grammar of one language from the pinned stencil-hq/wasm-grammars release into CodeMCP's private storage on the host that parses, verify its size and SHA-256 against the pinned manifest and install it atomically. Only the module is requested; no project data is sent. Requires user approval and the codemcp.ast.downloadGrammars setting.",
+            input_schema: json!({"type": "object", "properties": {"language": {"type": "string", "minLength": 1, "maxLength": 32}}, "required": ["language"], "additionalProperties": false}),
+            category: Category::Network,
         },
         ToolDef {
             name: "find_implementations",
@@ -188,7 +202,7 @@ fn catalogue() -> Vec<ToolDef> {
             name: "ast_rewrite",
             title: "Preview a structural rewrite",
             description: "Rewrite code by syntax: every match of pattern (see ast_search) is replaced by replacement, a template that may use the pattern's metavariables ($A, $$$A). Returns an edit proposal with unified diffs WITHOUT changing anything; apply it with edit_apply. Nested matches are skipped (run again for them) and a rewrite that introduces syntax errors is flagged.",
-            input_schema: json!({"type": "object", "properties": {"pattern": {"type": "string", "minLength": 1, "maxLength": 2048}, "replacement": {"type": "string", "maxLength": 20000}, "language": {"type": "string", "enum": ["rust", "typescript", "tsx", "javascript", "python", "go", "json"]}, "path": {"type": "string", "minLength": 1, "maxLength": 4096}, "glob": {"type": "string", "minLength": 1, "maxLength": 256}, "root": {"type": "integer", "minimum": 0, "maximum": 63}, "maxResults": {"type": "integer", "minimum": 1, "maximum": 500}}, "required": ["pattern", "replacement"], "additionalProperties": false}),
+            input_schema: json!({"type": "object", "properties": {"pattern": {"type": "string", "minLength": 1, "maxLength": 2048}, "replacement": {"type": "string", "maxLength": 20000}, "language": {"type": "string", "minLength": 1, "maxLength": 32, "description": "Language name or alias from ast_grammars. Defaults to the file extension."}, "path": {"type": "string", "minLength": 1, "maxLength": 4096}, "glob": {"type": "string", "minLength": 1, "maxLength": 256}, "root": {"type": "integer", "minimum": 0, "maximum": 63}, "maxResults": {"type": "integer", "minimum": 1, "maximum": 500}}, "required": ["pattern", "replacement"], "additionalProperties": false}),
             category: Category::Read,
         },
         ToolDef {

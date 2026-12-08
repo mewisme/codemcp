@@ -10,6 +10,7 @@ import { ContextCache } from "../src/context.js";
 import { ProcessSupervisor } from "../src/processes.js";
 import { DebugRegistry } from "../src/debug.js";
 import { ProposalStore, editOf } from "../src/edit.js";
+import type { GrammarFetch } from "../src/grammars.js";
 import { nodeFileAccess } from "../src/files-node.js";
 import { fakeEditor, uriOf, type OpenDocs } from "./support/fake-editor.js";
 import { createRequire } from "node:module";
@@ -33,19 +34,22 @@ const editor = fakeEditor(open);
 const files = nodeFileAccess(open);
 const ac = new AbortController();
 const proposals = new ProposalStore();
+let fetchGrammar: GrammarFetch | undefined;
 const processes = new ProcessSupervisor();
 const debug = new DebugRegistry(editor.debug);
-const ctx = (): ToolCtx => ({ files, editor, roots, signal: ac.signal, memory: () => undefined, context: new ContextCache(), proposals, processes, debug, agents: () => undefined, home: undefined, regex: nativeApi ? (p, ci) => new nativeApi.RegexSearch(p, ci) : undefined, ast: astOf(nativeApi), edit: editOf(nativeApi) });
+const ctx = (): ToolCtx => ({ files, editor, roots, signal: ac.signal, memory: () => undefined, context: new ContextCache(), proposals, processes, debug, agents: () => undefined, home: undefined, regex: nativeApi ? (p, ci) => new nativeApi.RegexSearch(p, ci) : undefined, ast: astOf(nativeApi), edit: editOf(nativeApi), grammarFetch: () => fetchGrammar });
 const env = (tool: string, category: ExecutionEnvelope["category"], args: Record<string, unknown>): ExecutionEnvelope => ({ requestId: "r", operationId: "o", callerId: "c", windowInstanceId: "w", workspaceIdentity: "ws", activationGeneration: 1, tool, category, args, deadlineUnixMs: Date.now() + 60_000 });
 const run = (tool: string, args: Record<string, unknown>) => CATALOG[tool]!.run(args, ctx(), env(tool, CATALOG[tool]!.category, args));
 const sc = (r: Awaited<ReturnType<typeof run>>) => r.structuredContent;
 
 beforeAll(() => {
   base = mkdtempSync(join(tmpdir(), "cm-cat-"));
+  nativeApi?.astSetGrammarDir(join(base, "grammars"));
   [a, b, outside] = ["a", "b", "outside"].map((n) => join(base, n)) as [string, string, string];
   for (const d of [a, b, outside, join(a, "src"), join(a, "node_modules")]) mkdirSync(d, { recursive: true });
   writeFileSync(join(a, "src", "main.ts"), "export const answer = 42;\nconsole.log(answer);\n");
   writeFileSync(join(a, "src", "util.ts"), "export function util() { return 'answer'; }\n");
+  writeFileSync(join(a, "src", "data.unknownext"), "plain\n");
   writeFileSync(join(a, "notes.md"), "# Notes\nanswer is here\n");
   writeFileSync(join(a, "node_modules", "dep.js"), "answer");
   writeFileSync(join(a, "bin.dat"), Buffer.from([0, 1, 2]));
@@ -137,9 +141,9 @@ describe("read tools", () => {
 describe("language intelligence beyond definitions", () => {
   it("returns the outline with read_file and names where it came from", async () => {
     const uri = `${uriOf(a)}/src/main.ts`;
-    // no provider: the bundled grammar answers (this file declares nothing the outline lists)
-    expect(sc(await run("read_file", { path: "src/main.ts", outline: true }))).toMatchObject({ outline: [], outlineSource: "ast:typescript" });
-    expect(sc(await run("read_file", { path: "notes.md", outline: true }))).toMatchObject({ outline: [], outlineSource: "unavailable" });
+    // no provider: the bundled grammar answers
+    expect(sc(await run("read_file", { path: "src/main.ts", outline: true }))).toMatchObject({ outline: [{ name: "answer", kind: "constant" }], outlineSource: "ast:typescript" });
+    expect(sc(await run("read_file", { path: "src/data.unknownext", outline: true }))).toMatchObject({ outline: [], outlineSource: "unavailable" });
     editor.outline[uri] = [{ name: "answer", kind: "Variable", startLine: 1, endLine: 1, children: [] }];
     const r = sc(await run("read_file", { path: "src/main.ts", outline: true }));
     expect(r).toMatchObject({ outlineSource: "documentSymbolProvider" });
@@ -168,7 +172,7 @@ describe("ast_search and the outline fallback (real native grammars)", () => {
     mkdirSync(join(a, "ast"), { recursive: true });
     writeFileSync(join(a, "ast", "one.ts"), "// legacy(1)\nconst s = 'legacy(2)';\nlegacy(3);\n");
     writeFileSync(join(a, "ast", "two.py"), "legacy(4)\n");
-    writeFileSync(join(a, "ast", "notes.md"), "legacy(5)\n");
+    writeFileSync(join(a, "ast", "notes.txt"), "legacy(5)\n");
     const r = await run("ast_search", { pattern: "legacy($A)", glob: "ast/*" });
     expect(items(r).map((m) => [m.path, m.captures["A"]?.text])).toEqual([["ast/one.ts", "3"], ["ast/two.py", "4"]]);
     expect(sc(r)).toMatchObject({ scannedFiles: 2, skippedFiles: 1 });
@@ -208,7 +212,7 @@ describe("ast_search and the outline fallback (real native grammars)", () => {
     expect(sc(await run("document_symbols", { path: "ast/shape.ts" }))["source"]).toBe("documentSymbolProvider");
     delete editor.outline[`${uriOf(a)}/ast/shape.ts`];
     // no grammar and no provider
-    expect(sc(await run("document_symbols", { path: "notes.md" }))["source"]).toBe("unavailable");
+    expect(sc(await run("document_symbols", { path: "bin.dat" }))["source"]).toBe("unavailable");
   });
 });
 
@@ -348,6 +352,46 @@ describe("edit proposals: lsp_rename and ast_rewrite with edit_apply", () => {
     editor.rename = { files: [{ uri: "file:///c%3A/Windows/x.ts", edits: [{ start: 0, end: 1, newText: "x" }] }] };
     await expect(CATALOG["lsp_rename"]!.run({ path: "r1.ts", line: 1, column: 7, newName: "x" }, ctx(), { ...as("c"), tool: "lsp_rename", category: "read" })).rejects.toMatchObject({ code: "InvalidRequest" });
     editor.rename = { files: [] };
+  });
+});
+
+describe("grammar delivery for the 57-language registry", () => {
+  const sc2 = (r: Awaited<ReturnType<typeof run>>) => r.structuredContent;
+
+  it("reports 18 linked and 39 downloadable grammars and downloads nothing by itself", async () => {
+    const r = sc2(await run("ast_grammars", {}));
+    expect(r).toMatchObject({ total: 57, linked: 18, notInstalled: 39, installed: 0, invalid: 0, release: "v1" });
+    expect((sc2(await run("ast_grammars", { state: "notInstalled" }))["grammars"] as { language: string; file: string; sha256: string }[]).map((g) => g.language)).toContain("zig");
+    expect(sc2(await run("ast_grammars", { state: "linked" }))["grammars"]).toHaveLength(18);
+  });
+
+  it("lists files whose grammar is missing, fails clearly for a named file and never invents matches", async () => {
+    mkdirSync(join(a, "zg"), { recursive: true });
+    writeFileSync(join(a, "zg", "main.zig"), "pub fn main() void { work(1); }\n");
+    writeFileSync(join(a, "zg", "main.ts"), "work(2);\n");
+    const r = await run("ast_search", { pattern: "work($A)", glob: "zg/*" });
+    expect(sc2(r)).toMatchObject({ missingGrammars: ["zig"], scannedFiles: 1 });
+    expect((sc2(r)["matches"] as { path: string }[]).map((m) => m.path)).toEqual(["zg/main.ts"]);
+    await expect(run("ast_search", { pattern: "work($A)", path: "zg/main.zig" })).rejects.toMatchObject({ code: "UnsupportedCapability", message: expect.stringContaining("ast_grammar_install") });
+    expect(sc2(await run("document_symbols", { path: "zg/main.zig" }))).toMatchObject({ source: "unavailable", missingGrammar: "zig" });
+    await expect(run("ast_rewrite", { pattern: "work($A)", replacement: "x($A)", path: "zg/main.zig" })).rejects.toMatchObject({ code: "UnsupportedCapability" });
+  });
+
+  it("refuses to install when downloads are off, for linked or unknown languages, and rejects a wrong or oversized download", async () => {
+    fetchGrammar = undefined;
+    await expect(run("ast_grammar_install", { language: "zig" })).rejects.toMatchObject({ code: "UnsupportedCapability", message: expect.stringContaining("turned off") });
+    const asked: { url: string; max: number }[] = [];
+    fetchGrammar = async (url, max) => { asked.push({ url, max }); return Buffer.from("not a zstd module"); };
+    await expect(run("ast_grammar_install", { language: "rust" })).rejects.toMatchObject({ code: "InvalidRequest", message: expect.stringContaining("linked") });
+    await expect(run("ast_grammar_install", { language: "klingon" })).rejects.toMatchObject({ code: "InvalidRequest" });
+    expect(asked).toHaveLength(0);
+    await expect(run("ast_grammar_install", { language: "zig" })).rejects.toMatchObject({ code: "InvalidRequest" });
+    expect(asked[0]?.url).toMatch(/^https:\/\/github\.com\/stencil-hq\/wasm-grammars\/releases\/download\/v1\/zig-[0-9a-f]{16}\.wasm\.zst$/);
+    expect(asked[0]?.max).toBeGreaterThan(1_000_000);
+    expect((sc2(await run("ast_grammars", { state: "notInstalled" }))["grammars"] as { language: string }[]).map((g) => g.language)).toContain("zig");
+    fetchGrammar = async () => { throw new Error("offline"); };
+    await expect(run("ast_grammar_install", { language: "zig" })).rejects.toThrow();
+    fetchGrammar = undefined;
   });
 });
 
