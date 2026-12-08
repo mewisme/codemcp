@@ -486,3 +486,31 @@ fn dispatch_ties_the_actor_to_the_host_not_the_caller() {
     assert!(dispatch(&s, "nope", &json!({}), "x").is_err());
     assert_eq!(MemError::Secret.code(), "InvalidRequest");
 }
+
+#[test]
+fn concurrent_writers_on_one_database_file_do_not_lose_or_corrupt_data() {
+    // Two windows of the same workspace (or a restart overlapping a shutdown) open the same file at once.
+    let d = dir("contention");
+    let path = d.join("memory.sqlite");
+    Store::open(&path, "ws1:abc").unwrap();
+    let threads: Vec<_> = (0..8)
+        .map(|t| {
+            let p = path.clone();
+            std::thread::spawn(move || {
+                let s = Store::open(&p, "ws1:abc").unwrap();
+                for i in 0..40 {
+                    s.save(mem(
+                        &format!("writer {t} fact {i} unique-{t}-{i}"),
+                        Source::User,
+                    ))
+                    .unwrap_or_else(|e| panic!("writer {t} save {i}: {e}"));
+                }
+            })
+        })
+        .collect();
+    for t in threads {
+        t.join().unwrap();
+    }
+    let s = Store::open(&path, "ws1:abc").unwrap();
+    assert_eq!(s.stats().unwrap()["workspace"], 320, "no write was lost");
+}
