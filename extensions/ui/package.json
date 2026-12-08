@@ -270,6 +270,12 @@
         "title": "Reconnect Cloudflare Named Tunnel",
         "category": "CodeMCP",
         "icon": "$(debug-restart)"
+      },
+      {
+        "command": "codemcp.mcp.copyConnection",
+        "title": "Copy Local MCP Connection",
+        "category": "CodeMCP",
+        "icon": "$(link)"
       }
     ],
     "configuration": [
@@ -487,6 +493,11 @@
           "command": "codemcp.browser.closeAll",
           "when": "view == codemcp.mcp",
           "group": "overflow@1"
+        },
+        {
+          "command": "codemcp.mcp.copyConnection",
+          "when": "view == codemcp.mcp",
+          "group": "navigation@2"
         }
       ],
       "view/item/context": [

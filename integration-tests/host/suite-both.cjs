@@ -93,7 +93,7 @@ exports.run = async function run() {
   // The management views: real view models built from real gateway, host and coordination state.
   {
     const cmds = await vscode.commands.getCommands(true);
-    for (const c of ["codemcp.views.refresh", "codemcp.activity.filter", "codemcp.diagnostics.copy", "codemcp.settings.open", "codemcp.agent.cancelItem", "codemcp.browser.closeAll", "codemcp.openai.reconnect", "codemcp.cloudflare.named.enable", "codemcp.agents.monitor", "codemcp.memory.manage", "codemcp.skills.list"]) assert.ok(cmds.includes(c), "command " + c);
+    for (const c of ["codemcp.views.refresh", "codemcp.activity.filter", "codemcp.diagnostics.copy", "codemcp.settings.open", "codemcp.agent.cancelItem", "codemcp.browser.closeAll", "codemcp.openai.reconnect", "codemcp.cloudflare.named.enable", "codemcp.agents.monitor", "codemcp.memory.manage", "codemcp.skills.list", "codemcp.mcp.copyConnection"]) assert.ok(cmds.includes(c), "command " + c);
     await vscode.commands.executeCommand("codemcp.views.refresh");
     const flat = (n) => n.flatMap((x) => [x, ...flat(x.children ?? [])]);
     const model = async (name) => flat(await vscode.commands.executeCommand("_codemcp.viewModel", name));

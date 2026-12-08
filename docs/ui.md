@@ -8,7 +8,7 @@ There is no CLI, TUI, admin website or Webview (so there is no Webview CSP surfa
 | View | Shows | Actions |
 | --- | --- | --- |
 | Active Workspace | which window is active (radio-style ●/○), local/remote identity of every window, host connection, blocked-handoff reason | Activate Here, Deactivate, Pick Workspace, Reconcile (only when blocked) |
-| MCP & Gateway | gateway health, native module, bind address (loopback only), MCP versions, transports, effective tool count, request/error counts and uptime, browser availability | Restart Gateway, Close All Browser Sessions |
+| MCP & Gateway | gateway health, native module, bind address (loopback only), MCP versions, transports, effective tool count, request/error counts and uptime, browser availability | Copy Local MCP Connection (URL + bearer token, after a warning), Restart Gateway, Close All Browser Sessions |
 | Tunnels | OpenAI Secure Tunnel, Cloudflare Named, Cloudflare Quick (separate), each with credential status (never the secret), health, origin-authentication posture, safe URLs | enable/disable, set/remove secret (native input + SecretStorage), reconnect, test, start/stop Quick (modal warning first) |
 | Agent Tasks | parent/child tree of all agents (any controller), backend, mode, state, elapsed time, claims | Cancel (confirmation) |
 | Activity & Approvals | approval queue (waiting), recent approvals in this window, tool-call feed (caller, tool, outcome, duration, cause) | Filter by caller/tool/category/approval/outcome, Show Audit Log |
@@ -57,7 +57,7 @@ colours, unique ids, state words); contrast and screen-reader behaviour in a run
 ## Commands
 
 `codemcp.activateHere`, `deactivate`, `pickWorkspace`, `reconcile`, `restartGateway`, `showStatus`, `showAuditLog`,
-`views.refresh`, `activity.filter`, `activity.clearFilter`, `diagnostics.copy`, `settings.open`, `agent.cancel`,
+`mcp.copyConnection`, `views.refresh`, `activity.filter`, `activity.clearFilter`, `diagnostics.copy`, `settings.open`, `agent.cancel`,
 `agent.cancelItem`, `agents.monitor`, `browser.closeAll`, `memory.manage`, `skills.list`, `context.debug`,
 `openai.{setCredential,removeCredential,enable,disable,reconnect,test}`,
 `cloudflare.{setNamedToken,removeNamedToken,named.enable,named.disable,named.reconnect,startQuick,stopQuick}`.

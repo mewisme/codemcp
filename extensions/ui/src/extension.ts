@@ -1,4 +1,5 @@
 import { randomBytes, randomUUID } from "node:crypto";
+import { readFile } from "node:fs/promises";
 import { join } from "node:path";
 import * as vscode from "vscode";
 import { ProtocolError, sanitizeDiagnostic, type FolderUri } from "@codemcp/protocol";
@@ -291,6 +292,21 @@ export async function activate(context: vscode.ExtensionContext): Promise<void> 
       await run("store the tunnel key", async () => { await tunnel.setCredential(key); return {}; });
     }),
     vscode.commands.registerCommand("codemcp.openai.removeCredential", () => run("remove the tunnel key", async () => { await tunnel.removeCredential(); return {}; })),
+    vscode.commands.registerCommand("codemcp.mcp.copyConnection", async () => {
+      await run("copy the local MCP connection", async () => {
+        const dir = await resolveStateDir(binary);
+        let ep: { url?: unknown; token?: unknown };
+        try {
+          ep = JSON.parse(await readFile(join(dir, "mcp-endpoint.json"), "utf8")) as typeof ep;
+        } catch {
+          throw new Error("the gateway has not published its local endpoint yet");
+        }
+        if (typeof ep.url !== "string" || typeof ep.token !== "string") throw new Error("the local endpoint file is not valid");
+        const ok = await vscode.window.showWarningMessage("The connection settings include a bearer token. Anyone who has it and can reach this machine can use the active workspace's tools (writes and commands still ask you first). Copy it only into your own MCP client configuration; it changes whenever the gateway restarts.", { modal: true }, "Copy connection");
+        if (ok === "Copy connection") await vscode.env.clipboard.writeText(JSON.stringify({ type: "http", url: ep.url, headers: { Authorization: `Bearer ${ep.token}` } }, null, 2));
+        return {};
+      });
+    }),
     vscode.commands.registerCommand("codemcp.openai.reconnect", () => run("reconnect the OpenAI tunnel", async () => { await tunnel.sync(true); return {}; })),
     vscode.commands.registerCommand("codemcp.cloudflare.named.enable", async () => {
       const ok = await vscode.window.showWarningMessage("A Cloudflare Named Tunnel publishes this machine's CodeMCP endpoint on your public hostname. Only requests carrying a valid Cloudflare Access token for your team and audience are served; read and write tools may be reachable by every caller you allow. Make sure the Access policy is what you intend.", { modal: true }, "Enable Named Tunnel");
