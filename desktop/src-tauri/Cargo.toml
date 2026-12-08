@@ -19,7 +19,7 @@ custom-protocol = ["tauri/custom-protocol"]
 
 [dependencies]
 async-trait = "0.1"
-rand = "0.9"
+rand = "0.10"
 serde = { version = "1", features = ["derive"] }
 serde_json = { version = "1", features = ["raw_value"] }
 tauri = { version = "2.12.1", features = ["unstable", "tray-icon"] }
