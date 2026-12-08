@@ -358,3 +358,39 @@ async fn a_call_that_cannot_be_shown_completely_is_refused_before_any_prompt() {
     assert_eq!(w.exec_seen.load(Relaxed), 0);
     g.shutdown().await;
 }
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn a_used_idempotency_key_is_refused_before_prompting_and_intent_reaches_the_prompt() {
+    let (g, dir, w, prompts, count) = setup("gov-idem", Ui::Allow("allowOnce")).await;
+    let m = mcp(&dir);
+    let mut args = EDIT();
+    args["idempotencyKey"] = json!("edit-1");
+    args["intent"] = json!("rename a to b");
+    let first = call(&m, "edit_file", args.clone()).await;
+    assert_eq!(first["isError"], false, "{first}");
+    let p = prompts.lock().unwrap()[0].clone();
+    assert_eq!(p["intent"], "rename a to b");
+    assert_eq!(count.load(Relaxed), 1);
+    let execs = w.exec_seen.load(Relaxed);
+
+    // The same key again is a conflict: no second effect (the earlier outcome is not known to be repeatable).
+    let again = call(&m, "edit_file", args.clone()).await;
+    assert_eq!(code(&again), "Conflict", "{again}");
+    assert_eq!(
+        w.exec_seen.load(Relaxed),
+        execs,
+        "the window never saw a second call"
+    );
+
+    // A different key runs normally.
+    args["idempotencyKey"] = json!("edit-2");
+    assert_eq!(call(&m, "edit_file", args).await["isError"], false);
+
+    // Malformed metadata never reaches the window either.
+    let mut bad = EDIT();
+    bad["idempotencyKey"] = json!("has space");
+    let before = w.exec_seen.load(Relaxed);
+    assert_ne!(call(&m, "edit_file", bad).await["isError"], false);
+    assert_eq!(w.exec_seen.load(Relaxed), before);
+    g.shutdown().await;
+}

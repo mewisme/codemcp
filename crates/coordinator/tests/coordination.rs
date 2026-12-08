@@ -479,3 +479,120 @@ fn randomized_chaos_preserves_invariants() {
         .expect("invariants hold");
     assert!(n >= 8, "chaos should have produced many grants, got {n}");
 }
+
+fn meta<'a>(caller: &'a str, key: &'a str) -> OpMeta<'a> {
+    OpMeta {
+        caller,
+        idempotency_key: Some(key),
+        ..OpMeta::default()
+    }
+}
+
+#[test]
+fn a_used_idempotency_key_is_refused_with_the_earlier_state_and_is_scoped_to_the_caller() {
+    let mut c = two_windows("idem");
+    let g = grant(c.activate("A").unwrap());
+    let a = adm("A", "ws-a", g);
+    c.begin_operation_as(
+        &a,
+        "o1",
+        Category::Write,
+        "write_file",
+        &meta("alice", "k1"),
+    )
+    .unwrap();
+    // while the first one is still running
+    assert_eq!(
+        denied(c.begin_operation_as(
+            &a,
+            "o2",
+            Category::Write,
+            "write_file",
+            &meta("alice", "k1")
+        )),
+        Denied::Replayed("dispatched".into())
+    );
+    // after it ended with unknown effects the key still refuses a re-run
+    c.finish_operation("o1", Outcome::Unknown).unwrap();
+    assert_eq!(
+        denied(c.begin_operation_as(
+            &a,
+            "o3",
+            Category::Write,
+            "write_file",
+            &meta("alice", "k1")
+        )),
+        Denied::Replayed("unknown".into())
+    );
+    // another caller may use the same key; another key is independent
+    c.begin_operation_as(&a, "o4", Category::Write, "write_file", &meta("bob", "k1"))
+        .unwrap();
+    c.begin_operation_as(
+        &a,
+        "o5",
+        Category::Write,
+        "write_file",
+        &meta("alice", "k2"),
+    )
+    .unwrap();
+}
+
+#[test]
+fn a_refused_replay_leaves_no_journal_row_behind() {
+    let mut c = two_windows("idem-rows");
+    let g = grant(c.activate("A").unwrap());
+    let a = adm("A", "ws-a", g);
+    c.begin_operation_as(&a, "o1", Category::Write, "write_file", &meta("alice", "k"))
+        .unwrap();
+    c.finish_operation("o1", Outcome::Completed).unwrap();
+    let _ = c.begin_operation_as(&a, "o2", Category::Write, "write_file", &meta("alice", "k"));
+    assert_eq!(c.open_effectful(g).unwrap(), 0);
+    // "o2" was never recorded, so its id is still free
+    c.begin_operation_as(
+        &a,
+        "o2",
+        Category::Write,
+        "write_file",
+        &meta("alice", "other"),
+    )
+    .unwrap();
+}
+
+#[test]
+fn a_failing_lock_is_an_error_never_ownership_and_contention_is_busy() {
+    let dir = tmp("lockio");
+    // a directory cannot be opened as the lock file: an I/O failure, not "owner" and not "busy"
+    assert!(try_owner_lock(&dir).is_err());
+    let path = dir.join("owner.lock");
+    let first = match try_owner_lock(&path).unwrap() {
+        LockOutcome::Acquired(l) => l,
+        LockOutcome::Busy => panic!("an unheld lock must be acquired"),
+    };
+    assert!(matches!(try_owner_lock(&path).unwrap(), LockOutcome::Busy));
+    drop(first);
+    assert!(matches!(
+        try_owner_lock(&path).unwrap(),
+        LockOutcome::Acquired(_)
+    ));
+}
+
+#[test]
+fn a_storage_failure_while_admitting_changes_neither_the_lease_nor_the_holder() {
+    let dir = tmp("storage-fail");
+    let path = dir.join("c.db");
+    let mut c = Coordinator::open(&path).unwrap();
+    c.register_window(win("A", Some("ws-a"))).unwrap();
+    let g = grant(c.activate("A").unwrap());
+    // Break the journal underneath the coordinator.
+    rusqlite::Connection::open(&path)
+        .unwrap()
+        .execute_batch("DROP INDEX operations_open; DROP INDEX operations_idempotency; ALTER TABLE operations RENAME TO operations_gone;")
+        .unwrap();
+    assert!(matches!(
+        c.begin_operation(&adm("A", "ws-a", g), "op", Category::Write, "write_file"),
+        Err(CoordError::Storage(_))
+    ));
+    let lease = c.lease().unwrap();
+    assert_eq!((lease.state, lease.generation), (State::Active, g));
+    assert_eq!(lease.window_id.as_deref(), Some("A"));
+}

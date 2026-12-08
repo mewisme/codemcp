@@ -31,7 +31,7 @@ async function measure(name: string, runs: number, fn: () => Promise<unknown>): 
   }
   t.sort((x, y) => x - y);
   const q = (p: number) => t[Math.min(t.length - 1, Math.floor(p * t.length))]!;
-  console.log(JSON.stringify({ bench: name, runs, p50_ms: +q(0.5).toFixed(2), p95_ms: +q(0.95).toFixed(2) }));
+  process.stdout.write(JSON.stringify({ bench: name, runs, p50_ms: +q(0.5).toFixed(2), p95_ms: +q(0.95).toFixed(2) }) + "\n");
 }
 
 describe.skipIf(!enabled)("baseline benchmark", () => {
@@ -48,7 +48,7 @@ describe.skipIf(!enabled)("baseline benchmark", () => {
 
   it("measures read, search and edit", async () => {
     const run = (tool: string, args: Record<string, unknown>) => CATALOG[tool]!.run(args, ctx(), env(tool, args));
-    console.log(JSON.stringify({ fixture: { files: FILES, linesPerFile: LINES }, node: process.version, platform: process.platform }));
+    process.stdout.write(JSON.stringify({ fixture: { files: FILES, linesPerFile: LINES }, node: process.version, platform: process.platform }) + "\n");
     await measure("read_file", 50, () => run("read_file", { path: "src/f10.ts" }));
     await measure("search_text.literal", 10, () => run("search_text", { query: "needle0-hit", maxResults: 100 }));
     await measure("list_files", 10, () => run("list_files", { glob: "src/*.ts" }));

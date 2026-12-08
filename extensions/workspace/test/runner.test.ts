@@ -55,6 +55,16 @@ describe("runCommand", () => {
     expect(r.output).not.toContain("sk-abcdefghijklmnopqrstuv");
   });
 
+  it("does not pass variables loaded from another project's .env file", async () => {
+    // Variables a tool such as dotenv put into the extension host for project A must not reach a command run for project B.
+    const foreign = { DATABASE_URL: "postgres://a/db", NEXT_PUBLIC_API: "https://a.example", PROJECT_A_FLAG: "1", NODE_OPTIONS: "--inspect" };
+    const env = { ...process.env, ...foreign } as NodeJS.ProcessEnv;
+    const names = Object.keys(foreign).map((k) => JSON.stringify(k)).join(",");
+    const r = await runCommand({ ...base, env, command: node(`console.log('seen=' + [${names.replace(/"/g, "'")}].filter((k) => k in process.env).join(','))`) });
+    expect(r.output).toContain("seen=");
+    expect(r.output).not.toMatch(/seen=\S/);
+  });
+
   it("streams masked chunks to the terminal as they arrive", async () => {
     const chunks: string[] = [];
     await runCommand({ ...base, command: node("console.log('Bearer abcdefghijklmnopqrstuvwxyz'); console.log('done')"), onData: (c) => chunks.push(c) });

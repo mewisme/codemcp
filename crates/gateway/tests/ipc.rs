@@ -36,6 +36,12 @@ fn exec_env(
             .as_millis() as u64
             + 20_000,
         cancellation_id: None,
+        agent_id: None,
+        attempt_generation: None,
+        execution_workspace_id: None,
+        source_revision: None,
+        intent: None,
+        idempotency_key: None,
     }
 }
 
