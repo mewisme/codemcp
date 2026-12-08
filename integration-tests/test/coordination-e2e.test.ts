@@ -70,7 +70,7 @@ async function window(name: string, env: NodeJS.ProcessEnv, folder: string): Pro
   const sup = new GatewaySupervisor({
     stateDir: () => resolveStateDir(BIN, env), gatewayBinary: BIN, identity: ID, windowInstanceId: id, editor: "test", env, sleep: (ms) => sleep(Math.min(ms, 60)),
   });
-  sup.onAttached((c) => void co.attach(c, c.helloInfo.snapshot));
+  sup.onAttached((c) => void co.attach(c, c.helloInfo.snapshot).catch(() => undefined));
   await sup.start();
   await co.setHostConnected(true);
   const w = { id, sup, co, host, folder };
