@@ -70,6 +70,48 @@ exports.run = async function run() {
     await vscode.commands.executeCommand("workbench.action.revertAndCloseActiveEditor");
   }
 
+  // Browser tools over the real MCP endpoint: a real (headless) browser, the real gateway, the real extension. The approval
+  // modal is replaced by the non-production test hook; local windows only (the gateway and the browser are local).
+  if (!vscode.env.remoteName) {
+    const fs = require("node:fs");
+    const path = require("node:path");
+    const http = require("node:http");
+    const ep = JSON.parse(fs.readFileSync(path.join(process.env.CODEMCP_STATE_DIR, "mcp-endpoint.json"), "utf8"));
+    const call = async (name, args) => {
+      const r = await fetch(ep.url, { method: "POST", headers: { "content-type": "application/json", accept: "application/json, text/event-stream", authorization: "Bearer " + ep.token, "mcp-protocol-version": "2026-07-28", "mcp-method": "tools/call", "mcp-name": name },
+        body: JSON.stringify({ jsonrpc: "2.0", id: 1, method: "tools/call", params: { name, arguments: args, _meta: { "io.modelcontextprotocol/protocolVersion": "2026-07-28" } } }) });
+      return (await r.json()).result;
+    };
+    const listed = await call("browser_list", {});
+    if (listed.structuredContent.available) {
+      const server = http.createServer((req, res) => { res.setHeader("content-type", "text/html"); res.end(req.url.startsWith("/two") ? "<title>Two</title>second" : "<title>One</title><a href=\"/two\">next</a>"); });
+      await new Promise((r) => server.listen(0, "127.0.0.1", r));
+      const base = "http://127.0.0.1:" + server.address().port;
+      try {
+        await vscode.commands.executeCommand("_codemcp.testApprovalDecision", "deny");
+        const denied = await call("browser_open", { url: base + "/" });
+        assert.equal(denied.structuredContent.error.code, "ApprovalDenied", JSON.stringify(denied));
+        assert.deepEqual((await call("browser_list", {})).structuredContent.sessions, [], "a denied open starts no browser");
+        await vscode.commands.executeCommand("_codemcp.testApprovalDecision", "allowOnce");
+        const opened = await call("browser_open", { url: base + "/" });
+        assert.equal(opened.isError, false, JSON.stringify(opened));
+        const sid = opened.structuredContent.sessionId;
+        const snap = await call("browser_snapshot", { sessionId: sid });
+        assert.ok(snap.content[0].text.startsWith("[UNTRUSTED WEB CONTENT"));
+        const link = snap.structuredContent.elements.find((e) => e.tag === "a").ref;
+        const clicked = await call("browser_click", { sessionId: sid, ref: link });
+        assert.equal(clicked.structuredContent.title, "Two", JSON.stringify(clicked));
+        assert.equal((await call("browser_screenshot", { sessionId: sid })).content[0].type, "image");
+        assert.equal((await call("browser_close", { sessionId: sid })).isError, false);
+        assert.deepEqual((await call("browser_list", {})).structuredContent.sessions, []);
+        globalThis.__cmBrowserRan = true;
+      } finally {
+        await vscode.commands.executeCommand("_codemcp.testApprovalDecision", undefined);
+        server.close();
+      }
+    }
+  }
+
   // The real editor adapter: every tool, executed on the workspace host through the lease-fenced bridge. (Policy and
   // approval live in the gateway and are covered by its tests; these calls start at the host's final fence.)
   {
@@ -323,5 +365,9 @@ exports.run = async function run() {
     await vscode.commands.executeCommand("codemcp.cloudflare.stopQuick");
     await waitForStatus((x) => x.cloudflare && !x.cloudflare.quick.configured, 20000, "quick tunnel stopped");
   }
-  record("both")({ gatewayPid: after.link.pid, remoteName: s.companion.hello.remoteName, platform: s.companion.hello.platform });
+  let integratedBrowserCall = "absent";
+  if (typeof vscode.window.openBrowserTab === "function") {
+    try { await vscode.window.openBrowserTab("about:blank"); integratedBrowserCall = "UNEXPECTEDLY-ALLOWED"; } catch (e) { integratedBrowserCall = String(e && e.message || e).slice(0, 80); }
+  }
+  record("both")({ integratedBrowserCall, browserRan: globalThis.__cmBrowserRan === true, integratedBrowserApi: typeof vscode.window.openBrowserTab, gatewayPid: after.link.pid, remoteName: s.companion.hello.remoteName, platform: s.companion.hello.platform });
 };

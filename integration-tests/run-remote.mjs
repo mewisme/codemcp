@@ -23,7 +23,7 @@ console.log(wsl(`${server} --install-extension '${wslVsix}' 2>&1 | tail -1`).tri
 // Agents: build the labelled fake agent program inside the distro and point the machine-scoped setting at it.
 const fake = wsl(`cd '${wsl(`wslpath -a '${root.replace(/\\/g, "/")}'`).trim()}' && CARGO_TARGET_DIR=$HOME/.cache/cm-target cargo build -p codemcp-agents --bin fake-codex >&2 && echo $HOME/.cache/cm-target/debug/fake-codex`).trim();
 const settingsPath = "~/.cursor-server/data/Machine/settings.json";
-wsl(`mkdir -p ~/.cursor-server/data/Machine && printf '{"codemcp.agents.codexPath": "%s"}' '${fake}' > ${settingsPath}`);
+wsl(`mkdir -p ~/.cursor-server/data/Machine && printf '{"codemcp.agents.codexPath": "%s", "codemcp.browser.headless": true}' '${fake}' > ${settingsPath}`);
 const work = mkdtempSync(join(tmpdir(), "codemcp-it-remote-"));
 const out = join(work, "out.json");
 writeFileSync(join(tmpdir(), "codemcp-it-trigger.json"), JSON.stringify({ out, close: true, env: { CODEMCP_FAKE_CODEX: fake }, suite: "suite-both.cjs" }));

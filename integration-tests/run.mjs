@@ -26,7 +26,7 @@ for (const version of versions) {
     const work = mkdtempSync(join(tmpdir(), "codemcp-it-"));
     const userData = join(work, "user");
     mkdirSync(join(userData, "User"), { recursive: true });
-    writeFileSync(join(userData, "User", "settings.json"), JSON.stringify({ "codemcp.bridge.companionTimeoutMs": 2000, "security.workspace.trust.enabled": false, "telemetry.telemetryLevel": "off", "update.mode": "none" }));
+    writeFileSync(join(userData, "User", "settings.json"), JSON.stringify({ "codemcp.bridge.companionTimeoutMs": 2000, "codemcp.browser.headless": true, "security.workspace.trust.enabled": false, "telemetry.telemetryLevel": "off", "update.mode": "none" }));
     const fake = join(root, "target", "debug", process.platform === "win32" ? "fake-codex.exe" : "fake-codex");
     if (existsSync(fake)) writeFileSync(join(userData, "User", "settings.json"), JSON.stringify({ ...JSON.parse(readFileSync(join(userData, "User", "settings.json"), "utf8")), "codemcp.agents.codexPath": fake }));
     const folder = join(work, "workspace");
@@ -46,7 +46,7 @@ for (const version of versions) {
       let gone = false;
       for (let i = 0; i < 40 && !gone; i++) { gone = !alive(rec.gatewayPid); if (!gone) await sleep(250); }
       if (!gone) throw new Error(`gateway pid ${rec.gatewayPid} outlived the extension host`);
-      console.log("PASS");
+      console.log(`PASS (browser block ran: ${rec.browserRan}; vscode.window.openBrowserTab: ${rec.integratedBrowserApi} -> ${rec.integratedBrowserCall})`);
     } catch (e) {
       failed++;
       console.log(`FAIL\n${String(e?.message ?? e).split("\n").slice(0, 6).join("\n")}`);
