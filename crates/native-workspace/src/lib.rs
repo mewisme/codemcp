@@ -42,11 +42,13 @@ pub fn validate_envelope(raw: String) -> Result<String> {
 }
 
 fn ast_err(e: &codemcp_ast::AstError) -> Error {
+    use codemcp_ast::AstError as A;
     let code = match e {
-        codemcp_ast::AstError::BadPattern(_) => "InvalidRequest",
-        codemcp_ast::AstError::TooLarge(_) | codemcp_ast::AstError::UnknownVariable(_) => {
+        A::BadPattern(_) | A::TooLarge(_) | A::UnknownVariable(_) | A::ParseFailed => {
             "InvalidRequest"
         }
+        // A downloaded grammar that is missing or invalid: the language exists but cannot be used yet.
+        A::GrammarNotInstalled(_) | A::GrammarInvalid(..) => "UnsupportedCapability",
     };
     Error::new(
         Status::InvalidArg,
@@ -125,10 +127,52 @@ fn ast_limits(max_results: u32, max_snippet_chars: u32) -> codemcp_ast::Limits {
     }
 }
 
+/// Canonical language name for a name or alias, or null when it is not in the registry.
+#[napi]
+pub fn ast_resolve_language(alias: String) -> Option<String> {
+    codemcp_ast::SupportLang::from_alias(&alias).map(|l| l.canonical_name().to_owned())
+}
+
 /// Language short name for a file path, or null when no grammar is bundled for it.
 #[napi]
 pub fn ast_language_for_path(path: String) -> Option<String> {
-    codemcp_ast::Lang::from_path(&path).map(|l| l.name().to_owned())
+    codemcp_ast::SupportLang::from_path(std::path::Path::new(&path))
+        .map(|l| l.canonical_name().to_owned())
+}
+
+fn grammar_err(code: &str, message: &str) -> Error {
+    Error::new(
+        Status::InvalidArg,
+        serde_json::json!({"code": code, "message": message}).to_string(),
+    )
+}
+
+/// Sets the directory WebAssembly grammars are read from and installed into.
+#[napi]
+pub fn ast_set_grammar_dir(dir: String) {
+    codemcp_ast::set_grammar_dir(std::path::PathBuf::from(dir));
+}
+
+/// Every language with its grammar state (JSON): `linked`, `installed`, `notInstalled` or `invalid`, and the pinned
+/// asset for downloaded grammars.
+#[napi]
+pub fn ast_grammar_status() -> Result<String> {
+    let body = serde_json::json!({
+        "release": codemcp_ast::language::wasm_grammars::RELEASE,
+        "grammars": codemcp_ast::install::statuses(),
+    });
+    Ok(body.to_string())
+}
+
+/// Installs a downloaded grammar: `compressed` is the release asset (`<file>.zst`); it is decompressed with a size bound,
+/// checked against the pinned size and SHA-256, and only then made visible.
+#[napi]
+pub fn ast_grammar_install(language: String, compressed: Buffer) -> Result<String> {
+    let lang = codemcp_ast::SupportLang::from_alias(&language)
+        .ok_or_else(|| grammar_err("InvalidRequest", "no such language"))?;
+    codemcp_ast::install::install(lang, &compressed)
+        .map_err(|e| grammar_err("InvalidRequest", &e.to_string()))?;
+    Ok(serde_json::json!(codemcp_ast::install::status(lang)).to_string())
 }
 
 /// Structural search of `source` (JSON result).
@@ -140,7 +184,7 @@ pub fn ast_search(
     max_results: u32,
     max_snippet_chars: u32,
 ) -> Result<String> {
-    let lang = codemcp_ast::Lang::from_name(&language).ok_or_else(|| {
+    let lang = codemcp_ast::SupportLang::from_alias(&language).ok_or_else(|| {
         Error::new(
             Status::InvalidArg,
             r#"{"code":"UnsupportedCapability","message":"no grammar for this language"}"#,
@@ -165,7 +209,7 @@ pub fn ast_rewrite(
     replacement: String,
     max_results: u32,
 ) -> Result<String> {
-    let lang = codemcp_ast::Lang::from_name(&language).ok_or_else(|| {
+    let lang = codemcp_ast::SupportLang::from_alias(&language).ok_or_else(|| {
         Error::new(
             Status::InvalidArg,
             r#"{"code":"UnsupportedCapability","message":"no grammar for this language"}"#,
@@ -185,7 +229,7 @@ pub fn ast_rewrite(
 /// Declaration outline of `source` (JSON result).
 #[napi]
 pub fn ast_outline(language: String, source: String, max_results: u32) -> Result<String> {
-    let lang = codemcp_ast::Lang::from_name(&language).ok_or_else(|| {
+    let lang = codemcp_ast::SupportLang::from_alias(&language).ok_or_else(|| {
         Error::new(
             Status::InvalidArg,
             r#"{"code":"UnsupportedCapability","message":"no grammar for this language"}"#,
