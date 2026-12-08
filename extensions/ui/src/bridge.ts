@@ -8,6 +8,8 @@ export interface BridgeDeps {
   getCommands(): PromiseLike<string[]>;
   now(): number;
   newId(): string;
+  /** 256 bits of fresh randomness, hex encoded: the pairing secret of this bridge instance. */
+  newSecret(): string;
   sleep(ms: number): Promise<void>;
 }
 
@@ -30,12 +32,16 @@ function isReply(v: unknown): v is Reply {
 export class BridgeClient {
   private nonce: string | undefined;
   private disposed = false;
+  /** Pairing secret: the first caller to say hello with it owns the workspace host's bridge; nobody else can use it. */
+  private readonly proof: string;
 
   constructor(
     private readonly deps: BridgeDeps,
     private readonly identity: BuildIdentity,
     readonly windowInstanceId: string,
-  ) {}
+  ) {
+    this.proof = deps.newSecret();
+  }
 
   /** Waits for the companion's command, performs `hello`, enforces version compatibility. */
   async connect(companionTimeoutMs: number): Promise<HelloResult> {
@@ -67,7 +73,7 @@ export class BridgeClient {
     this.assertLive();
     const id = `u-${this.deps.newId()}`;
     const deadline = this.deps.now() + timeoutMs;
-    const frame = encodeEnvelope(makeRequest(id, method, payload, { windowInstanceId: this.windowInstanceId, deadlineUnixMs: deadline }));
+    const frame = encodeEnvelope(makeRequest(id, method, payload, { windowInstanceId: this.windowInstanceId, deadlineUnixMs: deadline, proof: this.proof }));
     let timer: ReturnType<typeof setTimeout> | undefined;
     const timeout = new Promise<never>((_, reject) => {
       timer = setTimeout(() => reject(new ProtocolError("DeadlineExceeded", "workspace host did not answer in time")), timeoutMs);

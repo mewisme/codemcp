@@ -12,6 +12,8 @@ export interface ApprovalRequest {
   generation: number;
   operationId: string;
   summary: string[];
+  /** What "allow for the session" would cover, in words; null when only "allow once" may be offered. */
+  sessionScope: string | null;
 }
 
 export type Decision = "allowOnce" | "allowSession" | "deny";
@@ -37,7 +39,7 @@ export function parseRequest(p: unknown): ApprovalRequest {
   if (typeof p !== "object" || p === null) throw new ProtocolError("InvalidRequest", "malformed approval request");
   const o = p as Record<string, unknown>;
   const summary = o["summary"];
-  if (!Array.isArray(summary) || summary.length > 20 || summary.some((l) => typeof l !== "string" || l.length > 2000)) throw new ProtocolError("InvalidRequest", "malformed approval request");
+  if (!Array.isArray(summary) || summary.length > 20 || summary.some((l) => typeof l !== "string" || l.length > 5000)) throw new ProtocolError("InvalidRequest", "malformed approval request");
   const gen = o["generation"];
   const exp = o["expiresAtUnixMs"];
   if (typeof gen !== "number" || !Number.isSafeInteger(gen) || gen < 0 || typeof exp !== "number" || !Number.isFinite(exp)) throw new ProtocolError("InvalidRequest", "malformed approval request");
@@ -45,6 +47,7 @@ export function parseRequest(p: unknown): ApprovalRequest {
     approvalId: str(o["approvalId"], 128), fingerprint: str(o["fingerprint"], 128), expiresAtUnixMs: exp, tool: str(o["tool"], 64), category: str(o["category"], 16),
     principal: str(o["principal"], 256), transport: str(o["transport"], 64), workspaceIdentity: str(o["workspaceIdentity"], 128), generation: gen, operationId: str(o["operationId"], 128),
     summary: summary as string[],
+    sessionScope: typeof o["sessionScope"] === "string" && o["sessionScope"].length <= 120 ? o["sessionScope"] : null,
   };
 }
 

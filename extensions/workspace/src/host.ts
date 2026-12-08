@@ -1,4 +1,4 @@
-import { randomUUID } from "node:crypto";
+import { createHash, randomUUID, timingSafeEqual } from "node:crypto";
 import {
   BRIDGE_COMMANDS, ProtocolError, encodeEnvelope, errorResponse, okResponse, parseEnvelope, parseExecution,
   type BuildIdentity, type Category, type Envelope, type ExecutionEnvelope, type NativeState, type WorkspaceInfoResult,
@@ -61,6 +61,7 @@ export interface BridgeReply {
  */
 export class WorkspaceHost {
   readonly instanceNonce = randomUUID();
+  private pairing: Buffer | undefined;
   private boundWindow: string | undefined;
   private lease: Lease | undefined;
   private seq = 0;
@@ -115,6 +116,8 @@ export class WorkspaceHost {
     if (req.deadlineUnixMs !== undefined && this.deps.now() > req.deadlineUnixMs) {
       return this.fail(req, new ProtocolError("DeadlineExceeded", "deadline passed before execution"));
     }
+    const denied = this.checkPairing(req);
+    if (denied) return this.fail(req, denied);
     try {
       if (req.method === "hello") return this.hello(req);
       if (req.windowInstanceId === undefined || req.windowInstanceId !== this.boundWindow) {
@@ -263,7 +266,7 @@ export class WorkspaceHost {
     try {
       result = entry === undefined
         ? this.workspaceInfo(env)
-        : await entry.run(env.args as Record<string, unknown>, { files: this.deps.files, editor: this.deps.editor, roots: this.deps.facts.workspaceRoots(), signal: ac.signal, memory: (id) => this.deps.memory(id), agents: (id) => this.deps.agents.open(id), context: this.cache, home: this.deps.home }, env);
+        : await entry.run(env.args as Record<string, unknown>, { files: this.deps.files, editor: this.deps.editor, roots: this.deps.facts.workspaceRoots(), signal: ac.signal, memory: (id) => this.deps.memory(id), agents: (id) => this.deps.agents.open(id), context: this.cache, home: this.deps.home, regex: this.deps.native.api ? (p, ci) => new this.deps.native.api!.RegexSearch(p, ci) : undefined }, env);
     } finally {
       clearTimeout(timer);
       this.running.delete(ac);
@@ -286,6 +289,26 @@ export class WorkspaceHost {
       roots: this.deps.facts.workspaceRoots(),
     };
     return { content: [{ type: "text", text: JSON.stringify(info, null, 2) }], structuredContent: info as unknown as Record<string, unknown> };
+  }
+
+  /**
+   * The bridge commands are callable by every extension in the extension host, so possession of the pairing proof is
+   * what makes a caller THE UI companion. The first hello claims the host; every later frame must carry the same proof.
+   * (This cannot stop an extension that registers the command before this one: that is the same trust level as any
+   * extension in the host, see docs/security.md.)
+   */
+  private checkPairing(req: Envelope): ProtocolError | undefined {
+    const proof = req.proof;
+    const wellFormed = typeof proof === "string" && proof.length >= 32 && proof.length <= 256;
+    if (this.pairing === undefined) {
+      if (req.method === "hello" && wellFormed) {
+        this.pairing = createHash("sha256").update(proof).digest();
+        return undefined;
+      }
+      return new ProtocolError("InvalidRequest", "the bridge is not paired: hello with a proof is required first");
+    }
+    if (wellFormed && timingSafeEqual(createHash("sha256").update(proof).digest(), this.pairing)) return undefined;
+    return new ProtocolError("InvalidRequest", "the bridge is claimed by another caller; reload the window if the editor restarted its extensions");
   }
 
   private hello(req: Envelope): BridgeReply {

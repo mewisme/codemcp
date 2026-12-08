@@ -1,5 +1,6 @@
 // End-to-end in Node: several "windows" (real Supervisor + Coordination + real WorkspaceHost) against the REAL gateway
 // binary over the real local pipe. Only the VS Code command transport is replaced by a direct call into the host.
+const PAIR = "0123456789abcdef".repeat(4);
 import { existsSync, mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join, resolve } from "node:path";
@@ -57,11 +58,11 @@ async function window(name: string, env: NodeJS.ProcessEnv, folder: string): Pro
   });
   const id = `win-${name}`;
   const callHost = async (method: string, payload: Record<string, unknown>): Promise<Record<string, unknown>> => {
-    const r = parseEnvelope((await host.handle(encodeEnvelope(makeRequest(`b-${method}-${Math.random().toString(36).slice(2)}`, method, payload, { windowInstanceId: id })))).frame);
+    const r = parseEnvelope((await host.handle(encodeEnvelope(makeRequest(`b-${method}-${Math.random().toString(36).slice(2)}`, method, payload, { proof: PAIR, windowInstanceId: id })))).frame);
     if (r.error) throw Object.assign(new Error(r.error.message), { code: r.error.code });
     return r.payload;
   };
-  await host.handle(encodeEnvelope(makeRequest("hello", "hello", {}, { windowInstanceId: id }))); // bind, as the bridge does
+  await host.handle(encodeEnvelope(makeRequest("hello", "hello", {}, { proof: PAIR, windowInstanceId: id }))); // bind, as the bridge does
   const co = new Coordination({
     windowInstanceId: id, editor: "test", environment: () => "local", label: () => name,
     folders: () => [{ scheme: "file", authority: "", path: `/${folder}` }], bridgeCall: (m, p) => callHost(m, p), approve: () => Promise.reject(new Error("no approval UI in this test window")), log: () => undefined,
@@ -135,7 +136,7 @@ describe("routing through the real chain gateway → UI → workspace host", () 
     const stale = parseEnvelope((await a.host.handle(encodeEnvelope(makeRequest("late", "exec", {
       requestId: "r", operationId: "op-late", callerId: "c", windowInstanceId: a.id, workspaceIdentity: String(ia["workspaceIdentity"]),
       activationGeneration: Number(ia["generation"]), tool: "workspace_info", category: "read", args: {}, deadlineUnixMs: Date.now() + 5000,
-    }, { windowInstanceId: a.id })))).frame);
+    }, { proof: PAIR, windowInstanceId: a.id })))).frame);
     expect(stale.error?.code).toBe("NotActive");
   }, 60_000);
 

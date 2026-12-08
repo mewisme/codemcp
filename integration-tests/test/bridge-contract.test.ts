@@ -1,5 +1,6 @@
 // Contract tests: the UI client is wired straight to the REAL WorkspaceHost (no VS Code). Labelled fakes: the
 // command transport and the clock only.
+const PAIR = `secret-${"0123456789abcdef".repeat(4)}`;
 import { describe, expect, it } from "vitest";
 import { BRIDGE_COMMANDS, PROTOCOL_VERSION, ProtocolError, encodeEnvelope, makeRequest, parseEnvelope, type BuildIdentity } from "@codemcp/protocol";
 import { WorkspaceHost } from "../../extensions/workspace/src/host.js";
@@ -24,6 +25,7 @@ function deps(host: WorkspaceHost | undefined, over: Partial<BridgeDeps> = {}): 
     getCommands: async () => (host ? [BRIDGE_COMMANDS.hello, BRIDGE_COMMANDS.call] : []),
     now: () => Date.now(),
     newId: () => `n${++counter}`,
+    newSecret: () => `secret-${"0123456789abcdef".repeat(4)}`,
     sleep: (ms) => new Promise((r) => setTimeout(r, Math.min(ms, 5))),
     ...over,
   };
@@ -64,9 +66,9 @@ describe("BridgeClient ↔ WorkspaceHost", () => {
   it("rejects a forged window id and unbound requests at the host", async () => {
     const host = makeHost();
     const c = new BridgeClient(deps(host), ID, "win-1");
-    const forged = encodeEnvelope(makeRequest("x1", "ping", {}, { windowInstanceId: "forged" }));
+    const forged = encodeEnvelope(makeRequest("x1", "ping", {}, { proof: PAIR, windowInstanceId: "forged" }));
     expect(parseEnvelope((await host.handle(forged)).frame).error?.code).toBe("InvalidRequest");
-    const unbound = encodeEnvelope(makeRequest("x2", "ping", {}, { windowInstanceId: "win-1" }));
+    const unbound = encodeEnvelope(makeRequest("x2", "ping", {}, { proof: PAIR, windowInstanceId: "win-1" }));
     expect(parseEnvelope((await host.handle(unbound)).frame).error?.code).toBe("InvalidRequest");
     c.dispose();
   });
@@ -85,7 +87,7 @@ describe("BridgeClient ↔ WorkspaceHost", () => {
     const host = makeHost();
     const slow = new BridgeClient(deps(host, { executeCommand: () => new Promise(() => undefined) }), ID, "win-1");
     await expect(slow.connect(300)).rejects.toMatchObject({ code: "DeadlineExceeded" });
-    const expired = encodeEnvelope(makeRequest("d1", "hello", {}, { windowInstanceId: "w", deadlineUnixMs: Date.now() - 1 }));
+    const expired = encodeEnvelope(makeRequest("d1", "hello", {}, { proof: PAIR, windowInstanceId: "w", deadlineUnixMs: Date.now() - 1 }));
     expect(parseEnvelope((await host.handle(expired)).frame).error?.code).toBe("DeadlineExceeded");
   });
 
@@ -101,8 +103,8 @@ describe("BridgeClient ↔ WorkspaceHost", () => {
     expect(parseEnvelope((await host.handle(12345)).frame).error?.code).toBe("InvalidRequest");
     expect(parseEnvelope((await host.handle("not json")).frame).error?.code).toBe("InvalidRequest");
     expect(parseEnvelope((await host.handle('{"v":9}')).frame).error?.code).toBe("ProtocolMismatch");
-    const unknown = encodeEnvelope(makeRequest("u1", "nope", {}, { windowInstanceId: "w" }));
-    await host.handle(encodeEnvelope(makeRequest("h", "hello", {}, { windowInstanceId: "w" })));
+    const unknown = encodeEnvelope(makeRequest("u1", "nope", {}, { proof: PAIR, windowInstanceId: "w" }));
+    await host.handle(encodeEnvelope(makeRequest("h", "hello", {}, { proof: PAIR, windowInstanceId: "w" })));
     expect(parseEnvelope((await host.handle(unknown)).frame).error?.code).toBe("UnknownMethod");
   });
 

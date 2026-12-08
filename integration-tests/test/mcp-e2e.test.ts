@@ -1,6 +1,7 @@
 /* eslint-disable @typescript-eslint/no-explicit-any -- JSON-RPC replies are inspected structurally in these tests */
 // MCP clients → real gateway binary (loopback HTTP) → real UI-side coordination → real WorkspaceHost → real files.
 // Substituted pieces: the VS Code command transport (direct call into the host) and the editor's open-document map.
+const PAIR = "0123456789abcdef".repeat(4);
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join, resolve } from "node:path";
@@ -60,11 +61,11 @@ async function window(name: string, env: NodeJS.ProcessEnv, files: Record<string
   });
   const id = `win-${name}`;
   const callHost = async (method: string, payload: Record<string, unknown>): Promise<Record<string, unknown>> => {
-    const r = parseEnvelope((await host.handle(encodeEnvelope(makeRequest(`b-${Math.random().toString(36).slice(2)}`, method, payload, { windowInstanceId: id })))).frame);
+    const r = parseEnvelope((await host.handle(encodeEnvelope(makeRequest(`b-${Math.random().toString(36).slice(2)}`, method, payload, { proof: PAIR, windowInstanceId: id })))).frame);
     if (r.error) throw new ProtocolError(r.error.code as ErrorCode, r.error.message);
     return r.payload;
   };
-  await host.handle(encodeEnvelope(makeRequest("hello", "hello", {}, { windowInstanceId: id })));
+  await host.handle(encodeEnvelope(makeRequest("hello", "hello", {}, { proof: PAIR, windowInstanceId: id })));
   const co = new Coordination({
     windowInstanceId: id, editor: "test", environment: () => "local", label: () => name,
     folders: () => [{ scheme: "file", authority: "", path: pathToFileURL(dir).pathname }], bridgeCall: (m, p) => callHost(m, p), approve: () => Promise.reject(new Error("no approval UI in this test window")), log: () => undefined,

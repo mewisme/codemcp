@@ -1,4 +1,4 @@
-import { randomUUID } from "node:crypto";
+import { randomBytes, randomUUID } from "node:crypto";
 import { join } from "node:path";
 import * as vscode from "vscode";
 import { ProtocolError, sanitizeDiagnostic, type FolderUri } from "@codemcp/protocol";
@@ -50,6 +50,7 @@ export async function activate(context: vscode.ExtensionContext): Promise<void> 
       getCommands: () => vscode.commands.getCommands(true),
       now: () => Date.now(),
       newId: () => randomUUID(),
+      newSecret: () => randomBytes(32).toString("hex"),
       sleep: (ms) => new Promise((resolve) => setTimeout(resolve, ms)),
     },
     IDENTITY,
@@ -90,9 +91,9 @@ export async function activate(context: vscode.ExtensionContext): Promise<void> 
     prompt: async (req) => {
       if (testDecision) return testDecision;
       const { title, detail } = describeApproval(req, { workspace: vscode.workspace.name ?? "(no folder)", remote: vscode.env.remoteName ? `remote: ${vscode.env.remoteName}` : "local" });
-      const session = req.category === "execute" ? "Allow this exact command for the session" : "Allow for this session";
-      const pick = await vscode.window.showWarningMessage(title, { modal: true, detail }, "Allow once", session);
-      return pick === "Allow once" ? "allowOnce" : pick === session ? "allowSession" : "deny";
+      const session = req.sessionScope;
+      const pick = await vscode.window.showWarningMessage(title, { modal: true, detail }, "Allow once", ...(session ? [session] : []));
+      return pick === "Allow once" ? "allowOnce" : session && pick === session ? "allowSession" : "deny";
     },
   });
   const rt = new Runtime({

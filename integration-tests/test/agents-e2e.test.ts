@@ -2,6 +2,7 @@
 // MCP clients → real gateway binary → real coordination → real WorkspaceHost → REAL native agent engine → real child
 // process. Substituted pieces: the VS Code command transport, the approval modal (auto-allows once) and the agent
 // program, which is the labelled test double `fake-codex`.
+const PAIR = "0123456789abcdef".repeat(4);
 import { existsSync, mkdtempSync, readFileSync, rmSync } from "node:fs";
 import { createRequire } from "node:module";
 import { tmpdir } from "node:os";
@@ -67,11 +68,11 @@ async function window(name: string, env: NodeJS.ProcessEnv, program: string | nu
   });
   const id = `win-${name}`;
   const callHost = async (method: string, payload: Record<string, unknown>): Promise<Record<string, unknown>> => {
-    const r = parseEnvelope((await host.handle(encodeEnvelope(makeRequest(`b-${Math.random().toString(36).slice(2)}`, method, payload, { windowInstanceId: id })))).frame);
+    const r = parseEnvelope((await host.handle(encodeEnvelope(makeRequest(`b-${Math.random().toString(36).slice(2)}`, method, payload, { proof: PAIR, windowInstanceId: id })))).frame);
     if (r.error) throw new ProtocolError(r.error.code as ErrorCode, r.error.message);
     return r.payload;
   };
-  await host.handle(encodeEnvelope(makeRequest("hello", "hello", {}, { windowInstanceId: id })));
+  await host.handle(encodeEnvelope(makeRequest("hello", "hello", {}, { proof: PAIR, windowInstanceId: id })));
   const co = new Coordination({
     windowInstanceId: id, editor: "test", environment: () => "local", label: () => name,
     folders: () => [{ scheme: "file", authority: "", path: pathToFileURL(dir).pathname }], bridgeCall: (m, p) => callHost(m, p),

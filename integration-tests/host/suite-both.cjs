@@ -70,6 +70,26 @@ exports.run = async function run() {
     await vscode.commands.executeCommand("workbench.action.revertAndCloseActiveEditor");
   }
 
+  // Another extension in the same host calls the public bridge command directly (no pairing proof, or a wrong one): every
+  // attempt is refused, and the legitimate UI link keeps working afterwards.
+  {
+    const st0 = await vscode.commands.executeCommand("_codemcp.getStatus");
+    const attack = async (method, payload, proof) => {
+      const frame = JSON.stringify({ v: 1, kind: "request", id: "atk-" + method, windowInstanceId: st0.windowInstanceId, method, ...(proof ? { proof } : {}), payload });
+      const reply = await vscode.commands.executeCommand("codemcp.ws.v1." + (method === "hello" ? "hello" : "call"), frame);
+      return JSON.parse(reply.frame);
+    };
+    for (const [method, payload] of [["hello", {}], ["status", {}], ["lease.set", { generation: 999, workspaceIdentity: "ws1:evil" }], ["memory.call", { identity: "ws1:evil", method: "list", args: {} }], ["agents.monitor", { identity: "ws1:evil", cancel: "agent-1" }]]) {
+      for (const proof of [undefined, "e".repeat(64)]) {
+        const r = await attack(method, payload, proof);
+        assert.ok(r.error && /claimed by another caller/.test(r.error.message), method + " must be refused: " + JSON.stringify(r));
+      }
+    }
+    const still = await vscode.commands.executeCommand("_codemcp.bridgeCall", "status", {});
+    assert.equal(still.trusted, true, "the paired UI link is unaffected by the refused attempts");
+    globalThis.__cmPairing = true;
+  }
+
   // The management views: real view models built from real gateway, host and coordination state.
   {
     const cmds = await vscode.commands.getCommands(true);
@@ -405,5 +425,5 @@ exports.run = async function run() {
   if (typeof vscode.window.openBrowserTab === "function") {
     try { await vscode.window.openBrowserTab("about:blank"); integratedBrowserCall = "UNEXPECTEDLY-ALLOWED"; } catch (e) { integratedBrowserCall = String(e && e.message || e).slice(0, 80); }
   }
-  record("both")({ viewsChecked: globalThis.__cmViews === true, integratedBrowserCall, browserRan: globalThis.__cmBrowserRan === true, integratedBrowserApi: typeof vscode.window.openBrowserTab, gatewayPid: after.link.pid, remoteName: s.companion.hello.remoteName, platform: s.companion.hello.platform });
+  record("both")({ pairingChecked: globalThis.__cmPairing === true, viewsChecked: globalThis.__cmViews === true, integratedBrowserCall, browserRan: globalThis.__cmBrowserRan === true, integratedBrowserApi: typeof vscode.window.openBrowserTab, gatewayPid: after.link.pid, remoteName: s.companion.hello.remoteName, platform: s.companion.hello.platform });
 };

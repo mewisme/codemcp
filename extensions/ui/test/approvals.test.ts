@@ -1,7 +1,7 @@
 import { describe, expect, it } from "vitest";
 import { Approvals, describe as describeReq, parseRequest, type ApprovalDeps, type ApprovalRequest, type Decision } from "../src/approvals.js";
 
-const REQ = (over: Partial<ApprovalRequest> = {}): ApprovalRequest => ({ approvalId: "apr-1", fingerprint: "f".repeat(64), expiresAtUnixMs: 10_000, tool: "run_command", category: "execute", principal: "access:alice@example.com", transport: "cloudflare-named", workspaceIdentity: "ws1:a", generation: 4, operationId: "op-1", summary: ["Command: ls"], ...over });
+const REQ = (over: Partial<ApprovalRequest> = {}): ApprovalRequest => ({ approvalId: "apr-1", fingerprint: "f".repeat(64), expiresAtUnixMs: 10_000, tool: "run_command", category: "execute", principal: "access:alice@example.com", transport: "cloudflare-named", workspaceIdentity: "ws1:a", generation: 4, operationId: "op-1", summary: ["Command: ls"], sessionScope: "Allow this exact command for the session", ...over });
 
 function harness(over: Partial<ApprovalDeps> = {}) {
   const st = { now: 1000, trusted: true, lease: { generation: 4, workspaceIdentity: "ws1:a" } as { generation: number; workspaceIdentity: string } | undefined, shown: [] as ApprovalRequest[], decide: (async () => "allowOnce") as (r: ApprovalRequest) => Promise<Decision>, logs: [] as string[] };
