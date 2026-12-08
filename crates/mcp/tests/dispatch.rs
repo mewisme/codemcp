@@ -79,6 +79,7 @@ fn ing<'a>(session: Option<&'a str>) -> Ingress<'a> {
         session,
         headers: HeaderView::default(),
         require_mirrored_headers: false,
+        scopes: None,
     }
 }
 
@@ -509,4 +510,56 @@ fn registry_rejects_duplicates_and_non_object_schemas() {
         ..t("c")
     };
     assert!(Registry::new(vec![invalid], vec![]).is_err());
+}
+
+#[tokio::test]
+async fn scopes_hide_and_refuse_tools_and_resources_outside_the_credential() {
+    let (s, backend) = server();
+    let read_only = [Category::Read];
+    let scoped = Ingress {
+        scopes: Some(&read_only),
+        ..ing(None)
+    };
+    let list = s.handle(&scoped, &modern("tools/list", json!({}))).await;
+    let names: Vec<_> = list.body.unwrap()["result"]["tools"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|t| t["name"].as_str().unwrap().to_owned())
+        .collect();
+    assert_eq!(names, ["echo"], "write tools are not even listed");
+
+    let before = backend.calls.load(Ordering::Relaxed);
+    let call = s
+        .handle(
+            &scoped,
+            &modern("tools/call", json!({"name": "fail", "arguments": {}})),
+        )
+        .await;
+    let result = call.body.unwrap()["result"].clone();
+    assert_eq!(result["isError"], true);
+    assert_eq!(result["structuredContent"]["error"]["code"], "Forbidden");
+    assert_eq!(
+        backend.calls.load(Ordering::Relaxed),
+        before,
+        "an out-of-scope call never reaches the backend"
+    );
+
+    let none: [Category; 0] = [];
+    let nothing = Ingress {
+        scopes: Some(&none),
+        ..ing(None)
+    };
+    let res = s
+        .handle(
+            &nothing,
+            &modern("resources/read", json!({"uri": "codemcp://x"})),
+        )
+        .await;
+    assert!(
+        res.body.unwrap()["error"]["message"]
+            .as_str()
+            .unwrap()
+            .contains("Forbidden")
+    );
 }

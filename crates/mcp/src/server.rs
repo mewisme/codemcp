@@ -30,6 +30,15 @@ pub struct CallCtx {
     pub era: Era,
     /// JSON-RPC id rendered as text.
     pub request_id: String,
+    /// Categories this caller may use (`None` = all).
+    pub scopes: Option<Vec<Category>>,
+}
+
+impl CallCtx {
+    /// True when the caller's scopes include `c`.
+    pub fn allows(&self, c: Category) -> bool {
+        self.scopes.as_ref().is_none_or(|s| s.contains(&c))
+    }
 }
 
 /// Successful tool output.
@@ -91,6 +100,9 @@ pub struct Ingress<'a> {
     pub headers: HeaderView<'a>,
     /// Reject modern requests that omit `Mcp-Method` (true for HTTP, which must follow the spec strictly).
     pub require_mirrored_headers: bool,
+    /// Tool categories this credential may use; `None` means every category. Out-of-scope tools are neither listed
+    /// nor callable, and resources need the `read` scope.
+    pub scopes: Option<&'a [Category]>,
 }
 
 /// What to send back.
@@ -281,6 +293,7 @@ impl McpServer {
                 Value::String(s) => s.clone(),
                 other => other.to_string(),
             },
+            scopes: ing.scopes.map(<[Category]>::to_vec),
         };
         let not_found = |id: Value| {
             err(
@@ -294,7 +307,7 @@ impl McpServer {
         match method {
             "ping" => ok(id, with_type(json!({}), era)),
             "server/discover" => self.discover(id),
-            "tools/list" if self.registry.has_tools() => self.tools_list(id, params, era),
+            "tools/list" if self.registry.has_tools() => self.tools_list(&ctx, id, params, era),
             "tools/call" if self.registry.has_tools() => {
                 self.tools_call(&ctx, id, params, era).await
             }
@@ -441,13 +454,14 @@ impl McpServer {
         )
     }
 
-    fn tools_list(&self, id: Value, params: &Value, era: Era) -> Reply {
+    fn tools_list(&self, ctx: &CallCtx, id: Value, params: &Value, era: Era) -> Reply {
         if let Some(r) = bad_cursor(&id, params) {
             return r;
         }
         let tools: Vec<Value> = self
             .registry
             .tools()
+            .filter(|t| ctx.allows(t.category))
             .map(|t| {
                 json!({
                     "name": t.name,
@@ -474,6 +488,21 @@ impl McpServer {
         let Some(tool) = self.registry.tool(name) else {
             return err(200, id, -32602, "unknown tool", None);
         };
+        if !ctx.allows(tool.category) {
+            return ok(
+                id,
+                with_type(
+                    failure_result(&ToolFailure {
+                        code: "Forbidden".into(),
+                        message: format!(
+                            "this credential may not use {} tools",
+                            tool.category.as_str()
+                        ),
+                    }),
+                    era,
+                ),
+            );
+        }
         let args = params
             .get("arguments")
             .cloned()
@@ -510,6 +539,15 @@ impl McpServer {
         let Some(uri) = params.get("uri").and_then(Value::as_str) else {
             return err(200, id, -32602, "uri is required", None);
         };
+        if !ctx.allows(Category::Read) {
+            return err(
+                200,
+                id,
+                -32603,
+                "Forbidden: this credential may not read resources",
+                None,
+            );
+        }
         if !self.registry.resources().iter().any(|r| r.uri == uri) {
             // `-32002` before 2026-07-28, `-32602` afterwards.
             let code = if era == Era::Legacy { -32002 } else { -32602 };
