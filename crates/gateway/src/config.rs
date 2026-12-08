@@ -18,6 +18,10 @@ pub struct Config {
     pub approval_timeout: Duration,
     /// OpenAI API origin used by the tunnel (override only for tests).
     pub openai_base_url: String,
+    /// Browser program for browser tools (`None` auto-detects Chrome, Edge or Chromium).
+    pub browser_path: Option<PathBuf>,
+    /// Run browser sessions without a visible window.
+    pub browser_headless: bool,
 }
 
 fn env_ms(key: &str, default_ms: u64) -> Duration {
@@ -46,6 +50,13 @@ impl Config {
             approval_timeout: env_ms("CODEMCP_APPROVAL_TIMEOUT_MS", 120_000),
             openai_base_url: std::env::var("CODEMCP_OPENAI_BASE_URL")
                 .unwrap_or_else(|_| "https://api.openai.com".to_owned()),
+            browser_path: std::env::var_os("CODEMCP_BROWSER_PATH")
+                .filter(|p| !p.is_empty())
+                .map(PathBuf::from),
+            browser_headless: matches!(
+                std::env::var("CODEMCP_BROWSER_HEADLESS").as_deref(),
+                Ok("1" | "true")
+            ),
         })
     }
 

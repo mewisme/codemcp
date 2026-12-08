@@ -42,6 +42,7 @@ pub struct Running {
     /// Configuration in force.
     pub cfg: Config,
     accept: JoinHandle<()>,
+    sweeper: JoinHandle<()>,
     _lock: OwnerLock,
 }
 
@@ -101,6 +102,21 @@ pub async fn start(cfg: Config) -> Result<Running, StartError> {
         hub.start_holder_grace();
     }
     let accept = tokio::spawn(accept_loop(Arc::clone(&hub), listener));
+    // Browser sessions belong to one workspace generation: when the lease changes or ends they are closed.
+    let sweeper = {
+        let hub = Arc::clone(&hub);
+        tokio::spawn(async move {
+            loop {
+                tokio::time::sleep(std::time::Duration::from_millis(500)).await;
+                let current = hub
+                    .lease()
+                    .ok()
+                    .filter(|l| l.state == State::Active)
+                    .and_then(|l| u64::try_from(l.generation).ok());
+                hub.browser.fence(current).await;
+            }
+        })
+    };
     let registry =
         Registry::new(tools::tools(), tools::resources()).map_err(StartError::Storage)?;
     let mcp = Arc::new(McpServer::new(
@@ -131,6 +147,7 @@ pub async fn start(cfg: Config) -> Result<Running, StartError> {
         endpoint,
         cfg,
         accept,
+        sweeper,
         _lock: lock,
     })
 }
@@ -139,7 +156,9 @@ impl Running {
     /// Stops accepting, removes the endpoint file (best effort) and releases the owner lock.
     pub async fn shutdown(self) {
         self.accept.abort();
+        self.sweeper.abort();
         self.http.stop();
+        self.hub.browser.shutdown().await;
         if let Some(t) = self.hub.tunnel_manager() {
             t.shutdown().await;
         }

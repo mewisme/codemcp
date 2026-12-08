@@ -18,6 +18,7 @@ path = "src/main.rs"
 [dependencies]
 codemcp-protocol = { path = "../protocol" }
 codemcp-coordinator = { path = "../coordinator" }
+codemcp-browser = { path = "../browser" }
 codemcp-mcp = { path = "../mcp" }
 codemcp-openai-tunnel = { path = "../openai-tunnel" }
 codemcp-cloudflare = { path = "../cloudflare" }

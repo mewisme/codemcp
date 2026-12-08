@@ -15,7 +15,7 @@ pub const GRANT_TTL: Duration = Duration::from_secs(3600);
 /// Whether a tool needs the user's approval before it runs. Cancelling one's own agent is the only effectful tool that
 /// does not: it starts nothing and only stops work the user already approved.
 pub fn needs_approval(category: Category, tool: &str) -> bool {
-    tool != "agent_cancel"
+    !matches!(tool, "agent_cancel" | "browser_close")
         && matches!(
             category,
             Category::Write | Category::Execute | Category::Network | Category::Control
@@ -172,6 +172,35 @@ pub fn summary(tool: &str, args: &Value) -> Vec<String> {
             }
             v
         }
+        "browser_open" | "browser_navigate" => {
+            let u = if s("url").is_empty() {
+                "(blank page)"
+            } else {
+                s("url")
+            };
+            vec![
+                format!("Open in an isolated browser session: {}", clip(u, 600)),
+                "The page runs in its own throw-away browser profile. Its content is untrusted and is returned to the MCP client.".to_owned(),
+            ]
+        }
+        "browser_click" => vec![format!(
+            "Click element {} in browser session {}",
+            s("ref"),
+            s("sessionId")
+        )],
+        "browser_type" => vec![
+            format!(
+                "Type into element {} of browser session {}",
+                s("ref"),
+                s("sessionId")
+            ),
+            format!("Text: {}", clip(s("text"), 300)),
+            if args.get("submit").and_then(Value::as_bool) == Some(true) {
+                "Then press Enter.".to_owned()
+            } else {
+                "Without pressing Enter.".to_owned()
+            },
+        ],
         "agent_send" => vec![format!(
             "Send to agent {}: {}",
             s("agentId"),

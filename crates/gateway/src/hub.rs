@@ -40,6 +40,8 @@ pub struct Hub {
     pub recovered: bool,
     /// Metadata-only audit trail of tool calls.
     pub audit: crate::governance::Audit,
+    /// Managed browser sessions (local to the gateway's machine; closed whenever the workspace generation changes).
+    pub browser: codemcp_browser::Manager,
     seq: AtomicU64,
     tunnels: std::sync::OnceLock<Arc<crate::tunnel::TunnelManager>>,
     cloudflare: std::sync::OnceLock<Arc<crate::cloudflare::CloudflareManager>>,
@@ -77,6 +79,11 @@ fn transfer_json(t: &Transfer) -> Value {
 impl Hub {
     /// Creates the hub around an opened coordinator.
     pub fn new(coord: Coordinator, cfg: Config, token: String, recovered: bool) -> Arc<Self> {
+        let (cfg_profiles, cfg_browser, cfg_headless) = (
+            cfg.state_dir.join("browser-profiles"),
+            cfg.browser_path.clone(),
+            cfg.browser_headless,
+        );
         Arc::new(Self {
             inner: Mutex::new(Inner {
                 coord,
@@ -87,6 +94,12 @@ impl Hub {
             token,
             recovered,
             audit: crate::governance::Audit::default(),
+            browser: {
+                let mut b = codemcp_browser::Config::new(cfg_profiles);
+                b.executable = cfg_browser;
+                b.headless = cfg_headless;
+                codemcp_browser::Manager::new(b)
+            },
             seq: AtomicU64::new(0),
             tunnels: std::sync::OnceLock::new(),
             cloudflare: std::sync::OnceLock::new(),

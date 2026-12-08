@@ -36,6 +36,8 @@ pub fn cfg(dir: &std::path::Path) -> Config {
         mcp_port: 0,
         approval_timeout: Duration::from_millis(600),
         openai_base_url: "https://api.openai.com".to_owned(),
+        browser_path: None,
+        browser_headless: true,
     }
 }
 
