@@ -8,10 +8,44 @@ repository.workspace = true
 rust-version.workspace = true
 
 [dependencies]
-ast-grep-core = { version = "0.51", features = ["tree-sitter"] }
-ast-grep-language = { version = "0.51", default-features = false, features = ["tree-sitter-rust", "tree-sitter-typescript", "tree-sitter-javascript", "tree-sitter-python", "tree-sitter-go", "tree-sitter-json"] }
+anyhow = "1"
+ast-grep-core = { version = "0.41", default-features = false, features = ["tree-sitter"] }
+ruzstd = "0.9"
+sha2 = "0.11"
+phf = { version = "0.14", features = ["macros"] }
+tree-sitter = "0.26"
+tree-sitter-bash = "0.25"
+tree-sitter-c = "0.24"
+tree-sitter-cpp = "0.23"
+tree-sitter-css = "0.25"
+tree-sitter-diff = "0.1"
+tree-sitter-go = "0.25"
+tree-sitter-html = "0.23"
+tree-sitter-java = "0.23"
+tree-sitter-javascript = "0.25"
+tree-sitter-json = "0.24"
+tree-sitter-md = "0.5"
+tree-sitter-python = "0.25"
+tree-sitter-regex = "0.25"
+tree-sitter-rust = "0.24"
+tree-sitter-toml-ng = "0.7"
+tree-sitter-typescript = "0.23"
+tree-sitter-yaml = "0.7"
 serde = { workspace = true }
 thiserror.workspace = true
+
+[features]
+# Grammars outside the linked set load as WebAssembly. Needs wasmtime (and CMake at build time); without it such
+# languages report their grammar as invalid and the linked grammars work unchanged.
+default = ["wasm"]
+wasm = ["tree-sitter/wasm"]
+
+[dev-dependencies]
+# Natively compiled stand-ins for WebAssembly grammars the tests parse without downloads.
+tree-sitter-elisp = "1.7.2"
+tree-sitter-fortran = "0.6.0"
+tree-sitter-ruby = "0.23"
+tree-sitter-swift = "0.7"
 
 [lints]
 workspace = true

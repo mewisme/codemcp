@@ -22,3 +22,10 @@ incorporated:
     license: MIT
     changes: "SIMD line tokenizer (nightly-only xutf) replaced by split_inclusive; unified_diff text renderer added; upstream unit tests kept; git apply round-trip test added"
 ```
+  - upstream: can1357/oh-my-pi
+    commit: 9fb37e220c7933149cbd452816ec70d8acda9265
+    paths: [crates/ast/src/language/mod.rs, crates/ast/src/language/grammar.rs, crates/ast/src/language/parsers.rs, crates/ast/src/language/wasm_grammars.rs, crates/ast/src/outline.rs]
+    codemcp_path: crates/ast/src/
+    license: MIT
+    changes: "language registry (57 languages, 18 linked and 39 WebAssembly) and outline extractor forked with their unit tests; a loaded module must match its pinned size and SHA-256; Zig metavariable character changed to an ASCII one because the grammar does not lex the upstream character; outline names fall back to the first identifier child for grammars without a name field; installer, status and registry tests added"
+    grammar_assets: "stencil-hq/wasm-grammars release v1; per-asset file, size and SHA-256 pinned in wasm_grammars.rs; fetched only by explicit request"

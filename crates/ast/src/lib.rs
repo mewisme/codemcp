@@ -4,86 +4,18 @@
 //! the caller's [`Limits`]. Patterns are ordinary code of the target language where `$NAME` matches one node and `$$$NAME`
 //! matches a list of nodes.
 
-use ast_grep_core::{AstGrep, Pattern};
-use ast_grep_language::SupportLang;
+use ast_grep_core::Pattern;
+use ast_grep_core::tree_sitter::LanguageExt;
+use language::grammar::LanguageGrammar;
 use serde::Serialize;
 use std::collections::BTreeMap;
-use std::path::Path;
 
-/// Languages with a bundled grammar.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum Lang {
-    /// Rust.
-    Rust,
-    /// TypeScript.
-    TypeScript,
-    /// TypeScript with JSX.
-    Tsx,
-    /// JavaScript and JSX.
-    JavaScript,
-    /// Python.
-    Python,
-    /// Go.
-    Go,
-    /// JSON.
-    Json,
-}
+pub mod install;
+pub mod language;
+pub mod outline;
 
-impl Lang {
-    /// Looks a language up by its short name (`rust`, `typescript`, `tsx`, `javascript`, `python`, `go`, `json`).
-    pub fn from_name(name: &str) -> Option<Self> {
-        Some(match name {
-            "rust" => Self::Rust,
-            "typescript" | "ts" => Self::TypeScript,
-            "tsx" => Self::Tsx,
-            "javascript" | "js" | "jsx" => Self::JavaScript,
-            "python" | "py" => Self::Python,
-            "go" => Self::Go,
-            "json" => Self::Json,
-            _ => return None,
-        })
-    }
-
-    /// Looks a language up by file extension.
-    pub fn from_path(path: &str) -> Option<Self> {
-        let ext = Path::new(path).extension()?.to_str()?.to_ascii_lowercase();
-        Some(match ext.as_str() {
-            "rs" => Self::Rust,
-            "ts" | "mts" | "cts" => Self::TypeScript,
-            "tsx" => Self::Tsx,
-            "js" | "mjs" | "cjs" | "jsx" => Self::JavaScript,
-            "py" | "pyi" => Self::Python,
-            "go" => Self::Go,
-            "json" => Self::Json,
-            _ => return None,
-        })
-    }
-
-    /// Stable lowercase name.
-    pub fn name(self) -> &'static str {
-        match self {
-            Self::Rust => "rust",
-            Self::TypeScript => "typescript",
-            Self::Tsx => "tsx",
-            Self::JavaScript => "javascript",
-            Self::Python => "python",
-            Self::Go => "go",
-            Self::Json => "json",
-        }
-    }
-
-    fn support(self) -> SupportLang {
-        match self {
-            Self::Rust => SupportLang::Rust,
-            Self::TypeScript => SupportLang::TypeScript,
-            Self::Tsx => SupportLang::Tsx,
-            Self::JavaScript => SupportLang::JavaScript,
-            Self::Python => SupportLang::Python,
-            Self::Go => SupportLang::Go,
-            Self::Json => SupportLang::Json,
-        }
-    }
-}
+pub use language::SupportLang;
+pub use language::grammar::{GrammarError, GrammarSource, set_grammar_dir};
 
 /// Failure of an AST operation. Messages never contain source text.
 #[derive(Debug, thiserror::Error, PartialEq, Eq)]
@@ -91,6 +23,15 @@ pub enum AstError {
     /// The pattern is not valid code of the language (or has no single root node).
     #[error("the pattern is not valid {0} code")]
     BadPattern(&'static str),
+    /// The language's grammar is a WebAssembly module that is not in the grammar directory.
+    #[error("the {0} grammar is not installed")]
+    GrammarNotInstalled(&'static str),
+    /// The grammar module could not be loaded.
+    #[error("the {0} grammar cannot be loaded: {1}")]
+    GrammarInvalid(&'static str, String),
+    /// The parser produced no tree.
+    #[error("the source could not be parsed")]
+    ParseFailed,
     /// The replacement names a metavariable the pattern does not define.
     #[error("the replacement uses `${0}`, which the pattern does not define")]
     UnknownVariable(String),
@@ -182,8 +123,10 @@ pub struct SearchResult {
 pub struct OutlineNode {
     /// Declared name.
     pub name: String,
-    /// `function`, `method`, `class`, `struct`, `enum`, `interface`, `trait`, `module`, `type`, `constant`, `impl`.
+    /// LSP-style symbol kind: `function`, `method`, `class`, `struct`, `enum`, `interface`, `module`, `constant`, ...
     pub kind: String,
+    /// The first source line of the declaration, cut before its body.
+    pub detail: String,
     /// 1-based first line.
     pub start_line: usize,
     /// 1-based last line.
@@ -255,6 +198,14 @@ fn clip(s: &str, max: usize) -> String {
     }
 }
 
+/// The grammar of `lang` is loaded (a WebAssembly one may still be missing); parsing a missing grammar would panic.
+fn ensure_grammar(lang: SupportLang) -> Result<(), AstError> {
+    lang.grammar().load().map(|_| ()).map_err(|e| match e {
+        GrammarError::NotInstalled { language } => AstError::GrammarNotInstalled(language),
+        GrammarError::Invalid { language, reason } => AstError::GrammarInvalid(language, reason),
+    })
+}
+
 fn check_size(src: &str, limits: &Limits) -> Result<(), AstError> {
     if src.len() > limits.max_source_bytes {
         return Err(AstError::TooLarge(limits.max_source_bytes));
@@ -264,19 +215,20 @@ fn check_size(src: &str, limits: &Limits) -> Result<(), AstError> {
 
 /// Finds every match of `pattern` in `source`.
 pub fn search(
-    lang: Lang,
+    lang: SupportLang,
     source: &str,
     pattern: &str,
     limits: &Limits,
 ) -> Result<SearchResult, AstError> {
     check_size(source, limits)?;
+    ensure_grammar(lang)?;
     let pat =
-        Pattern::try_new(pattern, lang.support()).map_err(|_| AstError::BadPattern(lang.name()))?;
+        Pattern::try_new(pattern, lang).map_err(|_| AstError::BadPattern(lang.canonical_name()))?;
     // A pattern with syntax errors would silently match nothing (or the wrong thing).
     if pat.has_error() {
-        return Err(AstError::BadPattern(lang.name()));
+        return Err(AstError::BadPattern(lang.canonical_name()));
     }
-    let grep = AstGrep::new(source, lang.support());
+    let grep = lang.ast_grep(source);
     let root = grep.root();
     let pos = Positions::new(source);
     let mut matches = Vec::new();
@@ -332,99 +284,55 @@ fn has_error<D: ast_grep_core::Doc>(root: &ast_grep_core::Node<'_, D>) -> bool {
     root.dfs().any(|n| n.is_error() || n.is_missing())
 }
 
-/// Declaration kinds per language: `(syntax kind, outline kind)`.
-fn declaration_kinds(lang: Lang) -> &'static [(&'static str, &'static str)] {
-    match lang {
-        Lang::Rust => &[
-            ("function_item", "function"),
-            ("struct_item", "struct"),
-            ("enum_item", "enum"),
-            ("trait_item", "trait"),
-            ("impl_item", "impl"),
-            ("mod_item", "module"),
-            ("type_item", "type"),
-            ("const_item", "constant"),
-            ("static_item", "constant"),
-        ],
-        Lang::TypeScript | Lang::Tsx | Lang::JavaScript => &[
-            ("function_declaration", "function"),
-            ("generator_function_declaration", "function"),
-            ("class_declaration", "class"),
-            ("method_definition", "method"),
-            ("interface_declaration", "interface"),
-            ("type_alias_declaration", "type"),
-            ("enum_declaration", "enum"),
-            ("abstract_class_declaration", "class"),
-            ("internal_module", "module"),
-        ],
-        Lang::Python => &[
-            ("function_definition", "function"),
-            ("class_definition", "class"),
-        ],
-        Lang::Go => &[
-            ("function_declaration", "function"),
-            ("method_declaration", "method"),
-            ("type_spec", "type"),
-        ],
-        Lang::Json => &[],
-    }
-}
-
-fn declared_name<D: ast_grep_core::Doc>(node: &ast_grep_core::Node<'_, D>) -> Option<String> {
-    // Rust `impl` blocks are named by the type they implement; everything else by `name`.
-    let field = node.field("name").or_else(|| node.field("type"))?;
-    Some(field.text().into_owned())
-}
-
-/// Lists the declarations of `source` as a tree.
-pub fn outline(lang: Lang, source: &str, limits: &Limits) -> Result<OutlineResult, AstError> {
+/// Lists the declarations of `source` as a tree: top-level items with their direct members, imports left out.
+pub fn outline(
+    lang: SupportLang,
+    source: &str,
+    limits: &Limits,
+) -> Result<OutlineResult, AstError> {
     check_size(source, limits)?;
-    let grep = AstGrep::new(source, lang.support());
-    let root = grep.root();
+    ensure_grammar(lang)?;
     let pos = Positions::new(source);
-    let kinds = declaration_kinds(lang);
     let mut budget = limits.max_results;
     let mut truncated = false;
-    let symbols = collect(&root, kinds, &pos, &mut budget, &mut truncated);
+    let mut symbols = Vec::new();
+    for item in outline::outline(source, lang)
+        .into_iter()
+        .filter(|i| !i.is_import)
+    {
+        if budget == 0 {
+            truncated = true;
+            break;
+        }
+        budget -= 1;
+        let mut children = Vec::new();
+        for m in item.members {
+            if budget == 0 {
+                truncated = true;
+                break;
+            }
+            budget -= 1;
+            children.push(node_of(&pos, m.entry, Vec::new()));
+        }
+        symbols.push(node_of(&pos, item.entry, children));
+    }
     Ok(OutlineResult {
         symbols,
         truncated,
-        has_parse_errors: has_error(&root),
+        has_parse_errors: has_error(&lang.ast_grep(source).root()),
     })
 }
 
-fn collect<D: ast_grep_core::Doc>(
-    node: &ast_grep_core::Node<'_, D>,
-    kinds: &[(&str, &str)],
-    pos: &Positions<'_>,
-    budget: &mut usize,
-    truncated: &mut bool,
-) -> Vec<OutlineNode> {
-    let mut out = Vec::new();
-    for child in node.children() {
-        let kind = child.kind();
-        match kinds.iter().find(|(k, _)| *k == kind.as_ref()) {
-            Some((_, label)) => {
-                if *budget == 0 {
-                    *truncated = true;
-                    return out;
-                }
-                *budget -= 1;
-                let r = child.range();
-                let span = pos.span(r.start, r.end);
-                out.push(OutlineNode {
-                    name: declared_name(&child).unwrap_or_else(|| "(anonymous)".into()),
-                    kind: (*label).to_owned(),
-                    start_line: span.start_line,
-                    end_line: span.end_line,
-                    children: collect(&child, kinds, pos, budget, truncated),
-                });
-            }
-            // Containers without a declaration of their own (export statements, blocks, bodies): look inside.
-            None => out.extend(collect(&child, kinds, pos, budget, truncated)),
-        }
+fn node_of(pos: &Positions<'_>, e: outline::Entry, children: Vec<OutlineNode>) -> OutlineNode {
+    let span = pos.span(e.range.byte_offset.start, e.range.byte_offset.end);
+    OutlineNode {
+        name: e.name,
+        kind: e.symbol_type.name().to_owned(),
+        detail: e.signature,
+        start_line: span.start_line,
+        end_line: span.end_line,
+        children,
     }
-    out
 }
 
 /// One text replacement computed by a rewrite.
@@ -489,17 +397,18 @@ fn template_variables(template: &str) -> Vec<String> {
 /// Computes the edits that replace every match of `pattern` with `replacement` (a template using the pattern's
 /// metavariables). Nothing is written anywhere: the caller previews and applies the edits.
 pub fn rewrite(
-    lang: Lang,
+    lang: SupportLang,
     source: &str,
     pattern: &str,
     replacement: &str,
     limits: &Limits,
 ) -> Result<RewriteResult, AstError> {
     check_size(source, limits)?;
+    ensure_grammar(lang)?;
     let pat =
-        Pattern::try_new(pattern, lang.support()).map_err(|_| AstError::BadPattern(lang.name()))?;
+        Pattern::try_new(pattern, lang).map_err(|_| AstError::BadPattern(lang.canonical_name()))?;
     if pat.has_error() {
-        return Err(AstError::BadPattern(lang.name()));
+        return Err(AstError::BadPattern(lang.canonical_name()));
     }
     let defined = pat.defined_vars();
     if let Some(unknown) = template_variables(replacement)
@@ -508,7 +417,7 @@ pub fn rewrite(
     {
         return Err(AstError::UnknownVariable(unknown));
     }
-    let grep = AstGrep::new(source, lang.support());
+    let grep = lang.ast_grep(source);
     let root = grep.root();
     let pos = Positions::new(source);
     let mut edits: Vec<RewriteEdit> = Vec::new();
@@ -542,9 +451,8 @@ pub fn rewrite(
     }
     new_text.push_str(&source[cursor..]);
     let had_errors = has_error(&root);
-    let introduces = !edits.is_empty()
-        && !had_errors
-        && has_error(&AstGrep::new(new_text.as_str(), lang.support()).root());
+    let introduces =
+        !edits.is_empty() && !had_errors && has_error(&lang.ast_grep(new_text.as_str()).root());
     Ok(RewriteResult {
         edits,
         new_text,
