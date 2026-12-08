@@ -311,6 +311,19 @@ const MAX_PLANS = 20;
 const MAX_GROUPS = 20;
 const MAX_FILES_PER_GROUP = 200;
 
+/** For the approval prompt: the groups of a stored plan (any caller: the user decides) and whether the repository moved since. */
+export async function planDetail(c: ToolCtx, id: string): Promise<{ text: string; stale: boolean }> {
+  const p = c.commitPlans.peek(id);
+  if (!p) return { text: "This commit plan no longer exists (it expired or the workspace changed), so applying it will fail.", stale: true };
+  const now = await snapshot(c, rootFsPath(c.roots, p.root)).catch(() => undefined);
+  const stale = now === undefined || now.head !== p.base.head || now.branch !== p.base.branch || now.indexDigest !== p.base.indexDigest;
+  const lines = p.order.map((n, i) => {
+    const g = p.groups[n]!;
+    return `${i + 1}. ${g.message}\n   ${g.files.map((f) => (f.hunks ? `${f.path} (${f.hunks.length} hunk(s))` : f.path)).join(", ")}${g.evidence.length > 0 ? `\n   evidence: ${g.evidence.join(", ")}` : ""}`;
+  });
+  return { text: `${stale ? "STALE: the repository changed since the plan; applying will be refused.\n" : ""}Branch ${p.base.branch ?? "(detached)"}; commits in order:\n${lines.join("\n")}\nYour own staged changes are not included${p.includeStaged ? " (except those the plan names)" : ""}. Hooks run. Nothing is pushed.`, stale };
+}
+
 /** Full text of a stored commit plan for resource reads. */
 export function planText(store: CommitPlanStore, env: ExecutionEnvelope, id: string): { text: string; expiresInMs: number } {
   const p = store.get(env, id);
@@ -327,6 +340,12 @@ export class CommitPlanStore {
 
   clock(): number {
     return this.now();
+  }
+
+  /** Any caller's plan, for the user-facing approval prompt; never used by tool calls. */
+  peek(id: string): CommitPlan | undefined {
+    this.prune();
+    return this.items.get(id);
   }
 
   create(env: ExecutionEnvelope, plan: Omit<CommitPlan, "id" | "caller" | "generation" | "createdAt" | "digest">): CommitPlan {

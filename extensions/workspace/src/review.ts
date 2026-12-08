@@ -76,6 +76,12 @@ export class ReviewStore {
     return r;
   }
 
+  /** Every caller's reviews, for the user-facing overview; never used by tool calls. */
+  list(): Review[] {
+    this.prune();
+    return [...this.items.values()];
+  }
+
   clear(): void {
     this.items.clear();
   }
@@ -178,6 +184,12 @@ const sourceOf = (a: Args, kind: "diff" | "commit" | "branch"): DiffSource => {
 };
 
 const sortFindings = (f: Finding[]): Finding[] => [...f].sort((x, y) => ORDER.indexOf(x.severity) - ORDER.indexOf(y.severity) || y.confidence - x.confidence || x.path.localeCompare(y.path) || x.line - y.line);
+
+/** Counts and mode of a review, without checking staleness or collecting reviewers (cheap, for overviews). */
+export function reviewOverview(r: Review): Record<string, unknown> {
+  const counts = Object.fromEntries(ORDER.map((s) => [s, r.findings.filter((f) => f.severity === s).length]));
+  return { id: r.id, description: r.description, head: r.head?.slice(0, 10) ?? null, mode: r.assist.length === 0 ? "static-only" : "model-assisted", counts, reviewers: { started: r.assist.length, collected: r.assist.filter((a) => a.collected).length, failed: r.assist.filter((a) => a.error !== undefined).length }, createdAt: r.createdAt };
+}
 
 /** `review_diff`, `review_commit`, `review_branch`: an immutable snapshot of the diff plus the static-only findings. */
 export const reviewStart = (kind: "diff" | "commit" | "branch") => async (a: Args, c: ToolCtx, env: ExecutionEnvelope): Promise<ToolResult> => {

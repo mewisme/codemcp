@@ -13,7 +13,7 @@ import { ContextCache } from "../src/context.js";
 import { DebugRegistry } from "../src/debug.js";
 import { ProposalStore, editOf } from "../src/edit.js";
 import { nodeFileAccess } from "../src/files-node.js";
-import { CommitPlanStore, conflictRegions, vcsOf } from "../src/gitops.js";
+import { CommitPlanStore, conflictRegions, planDetail, vcsOf } from "../src/gitops.js";
 import { ReviewStore } from "../src/review.js";
 import { ExperimentStore } from "../src/experiment.js";
 import { loadNative } from "../src/native.js";
@@ -317,5 +317,23 @@ describe("conflict resolution", () => {
     function conflict2(): void { writeFileSync(join(repo, "src/c.txt"), "<<<<<<< HEAD\nmain\n=======\nother\n>>>>>>> x\n"); }
     const plan2 = sc(await run("git_commit_plan", { groups: [{ message: "fix(src): resolve", files: [{ path: "src/c.txt" }] }] }));
     expect((plan2["problems"] as { code: string }[]).map((x) => x.code)).toContain("in-progress");
+  });
+});
+
+describe("approval details", () => {
+  it("describes a stored plan for the user and notices when the repository moved", async () => {
+    write("src/a.rs", lines(30).replace("line 3\n", "THREE\n"));
+    const r = sc(await run("git_commit_plan", { groups: [{ message: "feat(src): change line three", files: [{ path: "src/a.rs" }] }] }));
+    const fresh = await planDetail(ctx(), r["planId"] as string);
+    expect(fresh.stale).toBe(false);
+    expect(fresh.text).toContain("1. feat(src): change line three");
+    expect(fresh.text).toContain("Hooks run. Nothing is pushed.");
+    g("add", "src/b.rs"); // any index change makes the plan stale
+    write("src/b.rs", lines(5) + "x\n");
+    g("add", "src/b.rs");
+    const moved = await planDetail(ctx(), r["planId"] as string);
+    expect(moved.stale).toBe(true);
+    expect(moved.text).toContain("STALE");
+    expect((await planDetail(ctx(), "plan-gone")).stale).toBe(true);
   });
 });

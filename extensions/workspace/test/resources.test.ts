@@ -10,7 +10,7 @@ import { PROTOCOL_VERSION, type ExecutionEnvelope, type WorkspaceRoot } from "@c
 import { CATALOG, type MemoryHandle, type ToolCtx } from "../src/catalog.js";
 import { ContextCache } from "../src/context.js";
 import { DebugRegistry } from "../src/debug.js";
-import { ProposalStore, editOf, proposalFromEdits } from "../src/edit.js";
+import { ProposalStore, editOf, proposalDetail, proposalFromEdits } from "../src/edit.js";
 import { nodeFileAccess } from "../src/files-node.js";
 import { CommitPlanStore } from "../src/gitops.js";
 import { ReviewStore } from "../src/review.js";
@@ -163,5 +163,20 @@ describe("resolution", () => {
     expect(JSON.parse(text(r))).toMatchObject({ revision: expect.stringMatching(/^[0-9a-f]{16}$/) });
     await expect(read("codemcp://workspace/other")).rejects.toMatchObject({ code: "InvalidRequest" });
     await expect(read("codemcp://git/status")).rejects.toMatchObject({ code: "InvalidRequest" });
+  });
+
+  it("describes a stored proposal for the approval prompt, with a stale badge once the file moved", async () => {
+    const uri = `${uriOf(work)}/a.txt`;
+    writeFileSync(join(work, "a.txt"), "hello world\n");
+    const created = await proposalFromEdits(ctx(), env("lsp_rename", "alice", 1), "test", [{ uri, edits: [{ start: 0, end: 5, newText: "HOWDY" }] }]);
+    const id = created.structuredContent["proposalId"] as string;
+    const fresh = await proposalDetail(ctx(), id);
+    expect(fresh.stale).toBe(false);
+    expect(fresh.text).toContain("+HOWDY world");
+    writeFileSync(join(work, "a.txt"), "changed meanwhile\n");
+    const moved = await proposalDetail(ctx(), id);
+    expect(moved).toMatchObject({ stale: true });
+    expect(moved.text).toContain("STALE: a.txt");
+    expect((await proposalDetail(ctx(), "prop-gone")).stale).toBe(true);
   });
 });

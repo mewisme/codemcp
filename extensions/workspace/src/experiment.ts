@@ -110,6 +110,12 @@ export class ExperimentStore {
     return e;
   }
 
+  /** Every caller's experiments, for the user-facing overview; never used by tool calls. */
+  list(): Experiment[] {
+    this.prune();
+    return [...this.items.values()];
+  }
+
   remove(e: Experiment): void {
     this.items.delete(e.id);
     try {
@@ -284,6 +290,11 @@ export function compareStats(b: Stats, cand: Stats, direction: "min" | "max"): {
   if (lo >= hi) reasons.push("the sample ranges overlap");
   if (reasons.length > 0 || delta === 0) return { verdict: "inconclusive", deltaPct, reasons };
   return { verdict: better ? "improved" : "regressed", deltaPct, reasons };
+}
+
+/** Compact view for overviews: label states and medians only. */
+export function experimentOverview(e: Experiment): Record<string, unknown> {
+  return { id: e.id, name: e.name, metric: e.metric, baseSha: e.copy.baseSha.slice(0, 10), isolated: true, environment: { platform: e.fingerprint["platform"], cpus: e.fingerprint["cpus"], node: e.fingerprint["node"] }, labels: [...e.labels.values()].map((l) => { const m = measured(l); const st = m.length > 0 ? stats(m) : undefined; return { label: l.name, state: l.state, reason: l.reason, measured: m.length, expected: e.runs, median: st?.median ?? null, cv: st?.cv ?? null, patchFiles: l.patchFiles.length }; }) };
 }
 
 function labelView(e: Experiment, l: Label): Record<string, unknown> {

@@ -120,6 +120,12 @@ export class ProposalStore {
     return this.now();
   }
 
+  /** Any caller's proposal, for the user-facing approval prompt; never used by tool calls. */
+  peek(id: string): Proposal | undefined {
+    this.prune();
+    return this.items.get(id);
+  }
+
   create(env: ExecutionEnvelope, kind: string, files: ProposalFile[], onApplied?: Proposal["onApplied"]): Proposal {
     this.prune();
     while (this.items.size >= MAX_PROPOSALS) this.items.delete(this.items.keys().next().value as string);
@@ -193,6 +199,20 @@ async function toProposalFiles(c: ToolCtx, edit: EditApi, files: FileEdit[]): Pr
 /** Turns computed edits into a stored proposal with diffs; nothing is changed. */
 export async function proposalFromEdits(c: ToolCtx, env: ExecutionEnvelope, kind: string, files: FileEdit[], onApplied?: Proposal["onApplied"]): Promise<ToolResult> {
   return describe(c.proposals.create(env, kind, await toProposalFiles(c, need(c), files), onApplied));
+}
+
+/** For the approval prompt: the files and diffs of a stored proposal (any caller: the user decides) and whether it is stale. */
+export async function proposalDetail(c: ToolCtx, id: string): Promise<{ text: string; stale: boolean }> {
+  const p = c.proposals.peek(id);
+  if (!p) return { text: "This edit proposal no longer exists (it expired or the workspace changed), so applying it will fail.", stale: true };
+  const stale: string[] = [];
+  for (const f of p.files) {
+    const now = await snapshot(c, f.uri).then((s) => s.revision, () => undefined);
+    if (now !== f.revision) stale.push(f.rel);
+  }
+  const head = `${p.kind}: ${p.files.length} file(s) — ${p.files.map((f) => f.rel).join(", ")}`;
+  const diffs = p.files.map((f) => f.diff).join("\n");
+  return { text: `${stale.length > 0 ? `STALE: ${stale.join(", ")} changed since the preview; applying will be refused.\n` : ""}${head}\n\n${diffs.length > 4000 ? `${diffs.slice(0, 4000)}\n… (diff shortened; read the whole diff with resource_read)` : diffs}`, stale: stale.length > 0 };
 }
 
 /** Full text of a stored proposal (kind, files and complete diffs) for resource reads. */

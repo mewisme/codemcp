@@ -4,17 +4,20 @@ import {
   type BuildIdentity, type Category, type Envelope, type ExecutionEnvelope, type NativeState, type WorkspaceInfoResult,
   type WorkspaceRoot,
 } from "@codemcp/protocol";
-import { CATALOG, type MemoryHandle } from "./catalog.js";
+import { CATALOG, type MemoryHandle, type ToolCtx } from "./catalog.js";
 import type { AgentEngineHandle } from "./native.js";
 import { ContextCache, buildContext, type SourceId } from "./context.js";
 import { discoverSkills } from "./skills.js";
 import { fileURLToPath } from "node:url";
+import { readFile as readFileBytes } from "node:fs/promises";
+import { resolve as resolvePath, sep } from "node:path";
+import { runGitRaw } from "./git.js";
 import { astOf } from "./ast.js";
 import type { GrammarFetch } from "./grammars.js";
-import { editOf, ProposalStore } from "./edit.js";
-import { CommitPlanStore, vcsOf } from "./gitops.js";
-import { ExperimentStore, isolationOf } from "./experiment.js";
-import { ReviewStore } from "./review.js";
+import { editOf, ProposalStore, proposalDetail } from "./edit.js";
+import { CommitPlanStore, planDetail, vcsOf } from "./gitops.js";
+import { ExperimentStore, experimentOverview, isolationOf } from "./experiment.js";
+import { ReviewStore, reviewOverview } from "./review.js";
 import { DebugRegistry } from "./debug.js";
 import { ProcessSupervisor } from "./processes.js";
 import type { EditorApi } from "./editor-api.js";
@@ -155,6 +158,12 @@ export class WorkspaceHost {
           return this.reply(okResponse(req, this.id(), this.memoryCall(req.payload)));
         case "agents.monitor":
           return this.reply(okResponse(req, this.id(), this.agentsMonitor(req.payload)));
+        case "inspect.subject":
+          return this.reply(okResponse(req, this.id(), await this.inspectSubject(req.payload)));
+        case "inspect.work":
+          return this.reply(okResponse(req, this.id(), this.inspectWork()));
+        case "agents.worktree":
+          return this.reply(okResponse(req, this.id(), await this.agentsWorktree(req.payload)));
         case "skills.list":
           return this.reply(okResponse(req, this.id(), await this.skillsList()));
         case "context.build":
@@ -212,6 +221,8 @@ export class WorkspaceHost {
     const cancel = p["cancel"];
     try {
       if (typeof cancel === "string") h.call("monitor_cancel", JSON.stringify({ agentId: cancel }), "editor-user");
+      if (typeof p["revive"] === "string") h.call("monitor_revive", JSON.stringify({ agentId: p["revive"], message: p["message"] }), "editor-user");
+      if (typeof p["discard"] === "string") h.call("monitor_discard", JSON.stringify({ agentId: p["discard"], force: p["force"] === true }), "editor-user");
       return JSON.parse(h.call("monitor", "{}", "editor-user")) as Record<string, unknown>;
     } catch (e) {
       try {
@@ -222,6 +233,73 @@ export class WorkspaceHost {
       }
       throw new ProtocolError("Internal", "agent operation failed");
     }
+  }
+
+  /**
+   * The files an isolated agent changed and, for one of them, the text before (baseline) and after, for the editor's
+   * diff view. Text files up to 1 MiB only; this is the user's own view and never an MCP path.
+   */
+  private async agentsWorktree(p: Record<string, unknown>): Promise<Record<string, unknown>> {
+    const identity = p["identity"];
+    const agentId = p["agentId"];
+    if (typeof identity !== "string" || typeof agentId !== "string") throw new ProtocolError("InvalidRequest", "invalid agents request");
+    const h = this.deps.agents.open(identity);
+    if (!h) throw new ProtocolError("UnsupportedCapability", "agents need the native module, which is unavailable");
+    let info: { path: string; baselineTree: string; changes: { files: { path: string; status: string; binary: boolean }[] }; state: string };
+    try {
+      info = JSON.parse(h.call("monitor_worktree", JSON.stringify({ agentId }), "editor-user")) as typeof info;
+    } catch (e) {
+      try {
+        const parsed = JSON.parse(e instanceof Error ? e.message : "") as { code?: string; message?: string };
+        if (typeof parsed.code === "string" && typeof parsed.message === "string") throw new ProtocolError(parsed.code as ProtocolError["code"], parsed.message);
+      } catch (inner) {
+        if (inner instanceof ProtocolError) throw inner;
+      }
+      throw new ProtocolError("Internal", "agent operation failed");
+    }
+    const path = p["path"];
+    if (path === undefined) return { state: info.state, files: info.changes.files };
+    const file = info.changes.files.find((f) => f.path === path);
+    if (typeof path !== "string" || !file) throw new ProtocolError("InvalidRequest", "that file is not among the agent's changes");
+    if (file.binary) throw new ProtocolError("UnsupportedCapability", "binary files cannot be shown as text");
+    const ac = new AbortController();
+    const before = file.status === "A" ? { code: 0, stdout: Buffer.alloc(0) } : await runGitRaw(["show", `${info.baselineTree}:${path}`], info.path, ac.signal, { maxBytes: 1_048_576 });
+    if (before.code !== 0) throw new ProtocolError("Internal", "the baseline of the file could not be read");
+    let after: Buffer = Buffer.alloc(0);
+    if (file.status !== "D") {
+      const abs = resolvePath(info.path, ...path.split("/"));
+      if (!abs.startsWith(resolvePath(info.path) + sep)) throw new ProtocolError("InvalidRequest", "that file is not among the agent's changes");
+      after = await readFileBytes(abs).catch(() => Buffer.alloc(0));
+    }
+    if (after.length > 1_048_576 || before.stdout.length > 1_048_576) throw new ProtocolError("InvalidRequest", "the file is larger than 1 MiB");
+    if (before.stdout.includes(0) || after.includes(0)) throw new ProtocolError("UnsupportedCapability", "binary files cannot be shown as text");
+    return { path, status: file.status, before: before.stdout.toString("utf8"), after: after.toString("utf8") };
+  }
+
+  /**
+   * What an approval is about, for the user's prompt: the full diffs of an edit proposal or the groups of a commit plan,
+   * each checked again against the files and repository as they are now (a stale one says so). User-facing only.
+   */
+  private async inspectSubject(p: Record<string, unknown>): Promise<Record<string, unknown>> {
+    this.requireTrusted();
+    const kind = p["kind"];
+    const id = p["id"];
+    if ((kind !== "proposal" && kind !== "plan") || typeof id !== "string" || id.length === 0 || id.length > 128) throw new ProtocolError("InvalidRequest", "invalid inspection request");
+    const ac = new AbortController();
+    const timer = setTimeout(() => ac.abort(), 10_000);
+    try {
+      const c = this.toolCtx(ac.signal);
+      const d = kind === "proposal" ? await proposalDetail(c, id) : await planDetail(c, id);
+      return { kind, id, text: d.text, stale: d.stale };
+    } finally {
+      clearTimeout(timer);
+    }
+  }
+
+  /** The user's overview of reviews and experiments of this workspace (no content, counts and states only). */
+  private inspectWork(): Record<string, unknown> {
+    this.requireTrusted();
+    return { reviews: this.reviews.list().slice(-20).map(reviewOverview), experiments: this.experiments.list().map(experimentOverview) };
   }
 
   private requireTrusted(): void {
@@ -285,12 +363,17 @@ export class WorkspaceHost {
     try {
       result = entry === undefined
         ? this.workspaceInfo(env)
-        : await entry.run(env.args as Record<string, unknown>, { files: this.deps.files, editor: this.deps.editor, roots: this.deps.facts.workspaceRoots(), signal: ac.signal, memory: (id) => this.deps.memory(id), agents: (id) => this.deps.agents.open(id), context: this.cache, home: this.deps.home, regex: this.deps.native.api ? (p, ci) => new this.deps.native.api!.RegexSearch(p, ci) : undefined, ast: astOf(this.deps.native.api), edit: editOf(this.deps.native.api), proposals: this.proposals, processes: this.processes, commitPlans: this.commitPlans, reviews: this.reviews, experiments: this.experiments, isolation: isolationOf(this.deps.native.api), scratch: this.deps.scratch, vcs: vcsOf(this.deps.native.api), grammarFetch: this.deps.grammarFetch, debug: this.debug }, env);
+        : await entry.run(env.args as Record<string, unknown>, this.toolCtx(ac.signal), env);
     } finally {
       clearTimeout(timer);
       this.running.delete(ac);
     }
     return this.reply(okResponse(req, this.id(), { content: result.content, structuredContent: result.structuredContent }));
+  }
+
+  /** The context every tool runs with (also used by the user-facing inspection calls). */
+  private toolCtx(signal: AbortSignal): ToolCtx {
+    return { files: this.deps.files, editor: this.deps.editor, roots: this.deps.facts.workspaceRoots(), signal, memory: (id) => this.deps.memory(id), agents: (id) => this.deps.agents.open(id), context: this.cache, home: this.deps.home, regex: this.deps.native.api ? (p, ci) => new this.deps.native.api!.RegexSearch(p, ci) : undefined, ast: astOf(this.deps.native.api), edit: editOf(this.deps.native.api), proposals: this.proposals, processes: this.processes, commitPlans: this.commitPlans, reviews: this.reviews, experiments: this.experiments, isolation: isolationOf(this.deps.native.api), scratch: this.deps.scratch, vcs: vcsOf(this.deps.native.api), grammarFetch: this.deps.grammarFetch, debug: this.debug };
   }
 
   workspaceInfo(env: ExecutionEnvelope): ToolResult {
