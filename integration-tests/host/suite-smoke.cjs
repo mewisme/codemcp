@@ -1,0 +1,56 @@
+"use strict";
+/* global fetch */
+// Clean-install smoke test: the extensions come from the INSTALLED release-candidate VSIX files (Production mode, so no
+// test hooks exist), and no Rust toolchain is on PATH. It uses only public commands and the public MCP endpoint.
+const { assert, vscode, sleep, record } = require("./common.cjs");
+const fs = require("node:fs");
+const path = require("node:path");
+
+exports.run = async function run() {
+  const ui = vscode.extensions.getExtension("mewisme.codemcp-ui");
+  const ws = vscode.extensions.getExtension("mewisme.codemcp-workspace");
+  assert.ok(ui && ws, "both extensions are installed from the VSIX files");
+  assert.notEqual(ui.extensionPath, ws.extensionPath);
+  assert.ok(!ui.extensionPath.includes("extensionDevelopment"), "running the installed copy, not a development path");
+  await ui.activate();
+  await ws.activate();
+  const hooks = await vscode.commands.getCommands(true);
+  assert.ok(!hooks.some((c) => c.startsWith("_codemcp.")), "no test hooks exist in a Production install");
+  for (const c of ["codemcp.activateHere", "codemcp.diagnostics.copy", "codemcp.mcp.copyConnection", "codemcp.agents.monitor"]) assert.ok(hooks.includes(c), `command ${c}`);
+
+  const stateDir = process.env.CODEMCP_STATE_DIR;
+  const epFile = path.join(stateDir, "mcp-endpoint.json");
+  for (let i = 0; i < 120 && !fs.existsSync(epFile); i++) await sleep(250);
+  assert.ok(fs.existsSync(epFile), "the gateway published its local endpoint");
+  const ep = JSON.parse(fs.readFileSync(epFile, "utf8"));
+  const V = "2026-07-28";
+  const call = async (method, params, name) => {
+    const r = await fetch(ep.url, { method: "POST", headers: { "content-type": "application/json", accept: "application/json, text/event-stream", authorization: "Bearer " + ep.token, "mcp-protocol-version": V, "mcp-method": method, ...(name ? { "mcp-name": name } : {}) },
+      body: JSON.stringify({ jsonrpc: "2.0", id: 1, method, params: { ...params, _meta: { "io.modelcontextprotocol/protocolVersion": V, "io.modelcontextprotocol/clientCapabilities": {} } } }) });
+    return (await r.json()).result;
+  };
+  const noauth = await fetch(ep.url, { method: "POST", headers: { "content-type": "application/json" }, body: "{}" });
+  assert.equal(noauth.status, 401, "the endpoint refuses unauthenticated callers");
+  const tools = (await call("tools/list", {})).tools.map((t) => t.name);
+  for (const t of ["read_file", "edit_file", "run_command", "agent_spawn", "browser_open", "memory_save", "skill_list"]) assert.ok(tools.includes(t), `tool ${t}`);
+  const inactive = await call("tools/call", { name: "workspace_info", arguments: {} }, "workspace_info");
+  assert.equal(inactive.structuredContent.error.code, "NotActive", "nothing is active until the user activates a window");
+
+  // The user activates this window (a public command); the paired bridge, the workspace extension and its native module answer.
+  await vscode.commands.executeCommand("codemcp.activateHere");
+  let info;
+  for (let i = 0; i < 80; i++) {
+    info = await call("tools/call", { name: "workspace_info", arguments: {} }, "workspace_info");
+    if (!info.isError) break;
+    await sleep(250);
+  }
+  assert.equal(info.isError, false, JSON.stringify(info));
+  assert.equal(info.structuredContent.native.state, "loaded", "the native module loads from the installed package");
+  assert.equal(info.structuredContent.trusted, true);
+  const read = await call("tools/call", { name: "read_file", arguments: { path: "a.txt" } }, "read_file");
+  assert.equal(read.isError, false, JSON.stringify(read));
+  const mem = await call("tools/call", { name: "memory_list", arguments: {} }, "memory_list");
+  assert.equal(mem.isError, false, "native memory works in the installed package: " + JSON.stringify(mem));
+  // an effectful tool needs approval; nobody answers the real modal in this suite, so we do not call one.
+  record("smoke")({ gatewayPid: ep.pid, version: info.structuredContent.version ?? null });
+};
