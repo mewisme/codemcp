@@ -56,12 +56,26 @@ export function parseRequest(p: unknown): ApprovalRequest {
 export class Approvals {
   private chain: Promise<unknown> = Promise.resolve();
   private count = 0;
+  private seq = 0;
+  private readonly waiting = new Map<number, { tool: string; principal: string; sinceUnixMs: number }>();
+  /** Most recent decisions first (this window only; kept in memory, never persisted). */
+  readonly history: { atUnixMs: number; tool: string; category: string; principal: string; result: "allowOnce" | "allowSession" | "deny" | "expired" | "refused" }[] = [];
   private listeners = new Set<() => void>();
 
   constructor(private readonly d: ApprovalDeps) {}
 
   get pending(): number {
     return this.count;
+  }
+
+  /** Requests currently waiting for the user (metadata only). */
+  pendingList(): { tool: string; principal: string; sinceUnixMs: number }[] {
+    return [...this.waiting.values()];
+  }
+
+  private record(req: ApprovalRequest, result: Approvals["history"][number]["result"]): void {
+    this.history.unshift({ atUnixMs: this.d.now(), tool: req.tool, category: req.category, principal: req.principal, result });
+    this.history.length = Math.min(this.history.length, 50);
   }
 
   onDidChange(fn: () => void): { dispose(): void } {
@@ -76,10 +90,17 @@ export class Approvals {
 
   handle(payload: unknown): Promise<Record<string, unknown>> {
     const req = parseRequest(payload);
+    const key = ++this.seq;
+    this.waiting.set(key, { tool: req.tool, principal: req.principal, sinceUnixMs: this.d.now() });
     this.bump(1);
     const run = this.chain.then(() => this.ask(req), () => this.ask(req));
     this.chain = run.catch(() => undefined);
-    return run.finally(() => this.bump(-1));
+    return run
+      .then(
+        (r) => { this.record(req, r["decision"] as "allowOnce" | "allowSession" | "deny"); return r; },
+        (e: unknown) => { this.record(req, e instanceof Error && /expired/.test(e.message) ? "expired" : "refused"); throw e; },
+      )
+      .finally(() => { this.waiting.delete(key); this.bump(-1); });
   }
 
   private check(req: ApprovalRequest): void {

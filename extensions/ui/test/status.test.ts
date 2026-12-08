@@ -1,7 +1,7 @@
 import { describe, expect, it } from "vitest";
 import type { HelloResult } from "@codemcp/protocol";
 import type { CoordinationView } from "../src/coordination.js";
-import { computeOverall, toRows, type Snapshot } from "../src/status.js";
+import { computeOverall, type Snapshot } from "../src/status.js";
 
 const hello = (native: HelloResult["native"]): HelloResult => ({ componentVersion: "0.1.0", protocolVersion: 1, remoteName: null, platform: "win32", arch: "x64", native });
 const view = (over: Partial<CoordinationView> = {}): CoordinationView => ({
@@ -35,17 +35,4 @@ describe("computeOverall never reports healthier than reality", () => {
   });
   it("disconnected workspace is an error", () =>
     expect(computeOverall(snap({ companion: { state: "disconnected", reason: "x" } })).severity).toBe("error"));
-  it("rows show every window with the holder marked and carry the same severities", () => {
-    const rows = toRows(snap({
-      link: { state: "failed", reason: "boom" },
-      coordination: view({ state: "active", role: "other", holderLabel: "b", windows: [
-        { windowId: "me", label: "a", editor: "e", environment: "local", workspaceIdentity: "ws1:a", isHolder: false, hostConnected: true },
-        { windowId: "w2", label: "b", editor: "e", environment: "wsl+Debian", workspaceIdentity: "ws1:b", isHolder: true, hostConnected: false },
-      ] }),
-    }));
-    expect(rows.find((r) => r.label === "Gateway")).toMatchObject({ severity: "error" });
-    expect(rows.filter((r) => r.label.includes("Window")).map((r) => r.label)).toEqual(["○ Window", "● Window"]);
-    expect(rows.find((r) => r.value.includes("host disconnected"))).toBeDefined();
-    expect(rows[0]).toMatchObject({ label: "Overall", severity: "error" });
-  });
 });

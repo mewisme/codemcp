@@ -1,6 +1,5 @@
 import { describe, expect, it } from "vitest";
 import { OpenAiTunnel, validateKey, validateTunnelId, type TunnelDeps } from "../src/tunnel.js";
-import { toRows, type Snapshot } from "../src/status.js";
 
 // The gateway is replaced by a recording fake whose answers follow the real tunnel.openai.* contract.
 function harness(opts: { enabled?: boolean; tunnelId?: string; key?: string | undefined } = {}) {
@@ -104,16 +103,5 @@ describe("OpenAiTunnel", () => {
     expect(validateTunnelId("tun_ab-1")).toBeUndefined();
     for (const bad of ["short", "has space1234", "tab\t12345678", "x".repeat(5000)]) expect(validateKey(bad), bad).toBeDefined();
     expect(validateKey("sk-proj-abcdefgh")).toBeUndefined();
-  });
-
-  it("status rows reflect each tunnel state honestly", () => {
-    const base = { componentVersion: "0", protocolVersion: 1, windowInstanceId: "w", companion: { state: "connecting" }, link: { state: "connecting" }, coordination: { state: "unknown", role: "none", windows: [], youId: "w" } } as unknown as Snapshot;
-    const row = (openai: Snapshot["openai"]) => toRows({ ...base, openai }).find((r) => r.label === "OpenAI tunnel")!;
-    const v = { enabled: true, tunnelId: "t", hasCredential: true };
-    expect(row({ ...v, enabled: false }).value).toBe("disabled");
-    expect(row({ ...v, blocker: "store the tunnel API key" })).toMatchObject({ severity: "warn" });
-    expect(row({ ...v, state: "connected", inFlight: 1, completed: 4 }).value).toContain("connected");
-    expect(row({ ...v, state: "authFailed", rejectedStatus: 403 })).toMatchObject({ severity: "error" });
-    expect(row({ ...v, state: "reconnecting", lastError: "network", nextRetryMs: 4000 }).value).toContain("retry in 4s");
   });
 });

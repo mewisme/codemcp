@@ -13,7 +13,8 @@ import { GatewaySupervisor } from "./supervisor.js";
 import { CloudflareTunnels, type NamedSettings } from "./cloudflare.js";
 import { registerManagement } from "./manage.js";
 import { OpenAiTunnel, validateKey, validateTunnelId } from "./tunnel.js";
-import { StatusBar, StatusView } from "./view.js";
+import { registerPanels } from "./panels.js";
+import { StatusBar } from "./view.js";
 
 let runtime: Runtime | undefined;
 let auditChannel: vscode.OutputChannel | undefined;
@@ -65,7 +66,8 @@ export async function activate(context: vscode.ExtensionContext): Promise<void> 
     env: () => {
       const c = vscode.workspace.getConfiguration("codemcp");
       const path = c.get<string>("browser.executablePath", "").trim();
-      return { ...process.env, ...(path ? { CODEMCP_BROWSER_PATH: path } : {}), ...(c.get<boolean>("browser.headless", false) ? { CODEMCP_BROWSER_HEADLESS: "1" } : {}) };
+      const approvalMs = Math.round(Math.min(600, Math.max(10, c.get<number>("approvals.timeoutSeconds", 120))) * 1000);
+      return { ...process.env, CODEMCP_APPROVAL_TIMEOUT_MS: String(approvalMs), ...(path ? { CODEMCP_BROWSER_PATH: path } : {}), ...(c.get<boolean>("browser.headless", false) ? { CODEMCP_BROWSER_HEADLESS: "1" } : {}) };
     },
   });
   let testDecision: "allowOnce" | "deny" | undefined; // set only through the non-production test hook below
@@ -151,10 +153,28 @@ export async function activate(context: vscode.ExtensionContext): Promise<void> 
     identity: () => coordination.view().windows.find((w) => w.windowId === windowInstanceId)?.workspaceIdentity ?? undefined,
   });
 
-  const view = new StatusView(snapshot);
+  const panels = registerPanels(context, {
+    snapshot,
+    gateway: (method, payload) => coordination.request(method, payload),
+    host: (method, payload) => bridge.call(method, payload),
+    identity: () => coordination.view().windows.find((w) => w.windowId === windowInstanceId)?.workspaceIdentity ?? undefined,
+    approvals: () => approvals.current,
+    log,
+    features: () => ({
+      remoteName: vscode.env.remoteName,
+      appName: vscode.env.appName,
+      uiKind: vscode.env.uiKind === vscode.UIKind.Web ? "web" : "desktop",
+      trusted: vscode.workspace.isTrusted,
+      api: {
+        integratedBrowser: typeof (vscode.window as unknown as Record<string, unknown>)["openBrowserTab"] === "function" ? "proposed-only (refused to published extensions)" : "absent",
+        languageModelTools: typeof (vscode as unknown as { lm?: { invokeTool?: unknown } }).lm?.invokeTool === "function" ? "present" : "absent",
+        terminalShellIntegration: typeof vscode.window.onDidEndTerminalShellExecution === "function" ? "present" : "absent",
+      },
+    }),
+  });
   const bar = new StatusBar();
   const refresh = (): void => {
-    view.refresh();
+    panels.refresh();
     bar.update(snapshot());
     void vscode.commands.executeCommand("setContext", "codemcp.holdsLease", coordination.view().role === "holder");
     void vscode.commands.executeCommand("setContext", "codemcp.blocked", coordination.view().state === "blocked");
@@ -196,10 +216,8 @@ export async function activate(context: vscode.ExtensionContext): Promise<void> 
 
   context.subscriptions.push(
     channel,
-    view,
     bar,
     rt.onDidChange(refresh),
-    vscode.window.registerTreeDataProvider("codemcp.status", view),
     vscode.workspace.onDidChangeWorkspaceFolders(() => void coordination.update().catch((e: unknown) => log(`workspace update failed: ${problem(e)}`))),
     vscode.commands.registerCommand("codemcp.showStatus", async () => {
       const o = computeOverall(snapshot());
@@ -272,6 +290,13 @@ export async function activate(context: vscode.ExtensionContext): Promise<void> 
       await run("store the tunnel key", async () => { await tunnel.setCredential(key); return {}; });
     }),
     vscode.commands.registerCommand("codemcp.openai.removeCredential", () => run("remove the tunnel key", async () => { await tunnel.removeCredential(); return {}; })),
+    vscode.commands.registerCommand("codemcp.openai.reconnect", () => run("reconnect the OpenAI tunnel", async () => { await tunnel.sync(true); return {}; })),
+    vscode.commands.registerCommand("codemcp.cloudflare.named.enable", async () => {
+      const ok = await vscode.window.showWarningMessage("A Cloudflare Named Tunnel publishes this machine's CodeMCP endpoint on your public hostname. Only requests carrying a valid Cloudflare Access token for your team and audience are served; read and write tools may be reachable by every caller you allow. Make sure the Access policy is what you intend.", { modal: true }, "Enable Named Tunnel");
+      if (ok === "Enable Named Tunnel") await cfg().update("cloudflare.named.enabled", true, vscode.ConfigurationTarget.Global);
+    }),
+    vscode.commands.registerCommand("codemcp.cloudflare.named.disable", async () => { await cfg().update("cloudflare.named.enabled", false, vscode.ConfigurationTarget.Global); }),
+    vscode.commands.registerCommand("codemcp.cloudflare.named.reconnect", () => run("reconnect the Named Tunnel", async () => { await cloudflare.sync(); return {}; })),
     vscode.commands.registerCommand("codemcp.openai.enable", async () => { await cfg().update("openai.enabled", true, vscode.ConfigurationTarget.Global); }),
     vscode.commands.registerCommand("codemcp.openai.disable", async () => { await cfg().update("openai.enabled", false, vscode.ConfigurationTarget.Global); }),
     vscode.commands.registerCommand("codemcp.openai.test", async () => {
@@ -283,6 +308,7 @@ export async function activate(context: vscode.ExtensionContext): Promise<void> 
     ...(context.extensionMode !== vscode.ExtensionMode.Production
       ? [
       vscode.commands.registerCommand("_codemcp.getStatus", () => snapshot()),
+      vscode.commands.registerCommand("_codemcp.viewModel", (name: string) => panels.model(name)),
       vscode.commands.registerCommand("_codemcp.testApprovalDecision", (d?: "allowOnce" | "deny") => { testDecision = d; }),
       vscode.commands.registerCommand("_codemcp.openaiSetKey", (k: string) => tunnel.setCredential(k)),
       vscode.commands.registerCommand("_codemcp.openaiSync", () => tunnel.sync(true)),

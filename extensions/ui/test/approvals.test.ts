@@ -17,6 +17,30 @@ describe("Approvals", () => {
     expect(st.shown).toHaveLength(1);
   });
 
+  it("keeps a visible queue while waiting and a bounded history of every outcome (metadata only)", async () => {
+    const { a, st } = harness();
+    let release: () => void = () => undefined;
+    st.decide = () => new Promise<Decision>((res) => { release = () => res("allowOnce"); });
+    const p = a.handle(REQ());
+    await new Promise((r) => setTimeout(r, 5));
+    expect(a.pendingList()).toEqual([{ tool: "run_command", principal: "access:alice@example.com", sinceUnixMs: 1000 }]);
+    release();
+    await p;
+    expect(a.pendingList()).toEqual([]);
+    st.now = 10_000;
+    await expect(a.handle(REQ({ approvalId: "apr-2" }))).rejects.toThrow();
+    st.now = 1000;
+    st.lease = undefined;
+    await expect(a.handle(REQ({ approvalId: "apr-3" }))).rejects.toThrow();
+    st.lease = { generation: 4, workspaceIdentity: "ws1:a" };
+    st.decide = async () => "deny";
+    await a.handle(REQ({ approvalId: "apr-4" }));
+    expect(a.history.map((h) => h.result)).toEqual(["deny", "refused", "expired", "allowOnce"]);
+    expect(JSON.stringify(a.history)).not.toContain("Command: ls");
+    for (let i = 0; i < 60; i++) await a.handle(REQ({ approvalId: `apr-x${i}` }));
+    expect(a.history).toHaveLength(50);
+  });
+
   it("refuses expired requests without ever prompting", async () => {
     const { a, st } = harness();
     st.now = 10_000;
