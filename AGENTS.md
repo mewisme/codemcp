@@ -24,6 +24,9 @@ MCP client / tunnel → crates/mcp (dispatcher, Backend trait)
 - `scripts/` — build, bundle, package, verify, release tooling. `docs/` — per-feature docs; `docs/adr/` decisions; `docs/security.md` threat model.
 
 ## Development Commands
+
+Building needs CMake on `PATH` (wasmtime C API for the WebAssembly grammars in `crates/ast`).
+
 ```sh
 pnpm install --frozen-lockfile
 pnpm build                      # release Rust (paths remapped) + TS bundles

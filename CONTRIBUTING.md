@@ -5,6 +5,13 @@
   describe what the diff changes. One logical change per commit, tests with the code.
 * Before committing: `pnpm lint && pnpm typecheck && pnpm test` (and `pnpm test:host` for extension changes).
 
+## Build prerequisites
+
+Rust (stable, edition 2024), Node with pnpm, and **CMake**: structural search loads WebAssembly grammars through wasmtime,
+whose C API is built with CMake. `cargo build` fails early with "failed to spawn `cmake`" when it is missing. The
+`wasm` feature of `codemcp-ast` can be turned off to build without it; languages whose grammar is not linked then
+report their grammar as invalid.
+
 ## No secrets, no local data
 
 Never commit tunnel keys, tokens, credentials, personal paths, logs or fixtures taken from real projects. Secrets live in
