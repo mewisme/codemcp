@@ -1,0 +1,8 @@
+/.local/
+# build / tooling output
+target/
+node_modules/
+.vscode-test/
+*.vsix
+spikes/ext/ui/bin/
+spikes/ext/workspace/native/
