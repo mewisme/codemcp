@@ -266,8 +266,8 @@ export async function activate(context: vscode.ExtensionContext): Promise<void> 
       const msg = v.blocker ? `not running: ${v.blocker}` : v.state === "connected" ? "connected to the OpenAI tunnel" : v.state === "authFailed" ? `credentials rejected (HTTP ${v.rejectedStatus ?? "?"})` : `state: ${v.state ?? "unknown"}${v.lastError ? ` (${v.lastError})` : ""}`;
       void vscode.window.showInformationMessage(`CodeMCP: ${msg}`);
     }),
-    // Test hooks: only registered for an extension under test (ExtensionMode.Test). In a normal install these commands do not exist, so no other extension can drive activation or the workspace bridge through them.
-    ...(context.extensionMode === vscode.ExtensionMode.Test
+    // Test hooks: registered only for an extension under development or test (never ExtensionMode.Production). In a normal install these commands do not exist, so no other extension can drive activation or the workspace bridge through them.
+    ...(context.extensionMode !== vscode.ExtensionMode.Production
       ? [
       vscode.commands.registerCommand("_codemcp.getStatus", () => snapshot()),
       vscode.commands.registerCommand("_codemcp.openaiSetKey", (k: string) => tunnel.setCredential(k)),
