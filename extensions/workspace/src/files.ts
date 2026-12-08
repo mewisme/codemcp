@@ -9,6 +9,8 @@ export interface FileAccess {
   stat(uri: string): Promise<{ size: number; kind: "file" | "directory" | "other" }>;
   /** Canonical filesystem path for `file:` URIs (symlinks resolved); undefined for other schemes. */
   realpath(uri: string): Promise<string | undefined>;
+  /** Directory entries (names only). */
+  list(uri: string): Promise<{ name: string; kind: "file" | "directory" | "other" }[]>;
   caseInsensitive: boolean;
   pathSep: string;
 }

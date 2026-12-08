@@ -28,7 +28,19 @@ export interface TerminalSink {
   finish(statusLine: string): void;
 }
 
+export interface ActiveContext {
+  /** URI of the active text editor, if any. */
+  activeFile?: string | undefined;
+  activeDirty?: boolean | undefined;
+  selection?: { startLine: number; endLine: number; text: string } | undefined;
+  openDocuments: { uri: string; dirty: boolean }[];
+}
+
 export interface EditorApi {
+  /** Active editor, selection (bounded text) and open documents right now. */
+  activeContext(): ActiveContext;
+  /** Calls `listener` when workspace content changes (file system events, document edits, folder changes). Returns an unsubscribe. */
+  onChange(listener: () => void): () => void;
   /** Relative paths (forward slashes) of files under `root` matching `glob`, honouring the editor's excludes. */
   findFiles(root: { uri: string }, glob: string, max: number): Promise<string[]>;
   diagnostics(): DiagnosticItem[];

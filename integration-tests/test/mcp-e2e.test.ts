@@ -54,7 +54,7 @@ async function window(name: string, env: NodeJS.ProcessEnv, files: Record<string
   const open = new Map<string, { text: string; dirty: boolean; version: number }>();
   const rootUri = pathToFileURL(dir).toString();
   const host = new WorkspaceHost({
-    identity: ID, native: { state: { state: "loaded", version: ID.componentVersion } }, now: () => Date.now(), files: nodeFileAccess(open), editor: fakeEditor(open),
+    identity: ID, native: { state: { state: "loaded", version: ID.componentVersion } }, now: () => Date.now(), files: nodeFileAccess(open), editor: fakeEditor(open), memory: () => undefined, home: undefined,
     facts: { remoteName: null, platform: process.platform, arch: process.arch, isTrusted: () => true, workspaceFolderCount: () => 1,
       workspaceRoots: () => [{ name, uri: rootUri, scheme: "file", authority: "", index: 0 }] },
   });

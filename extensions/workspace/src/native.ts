@@ -9,6 +9,7 @@ export interface NativeApi {
   nativeInfo(): { version: string; protocolVersion: number; target: string };
   validateEnvelope(raw: string): string;
   echoAsync(value: string): Promise<string>;
+  MemoryStore: new (path: string, identity: string) => { call(method: string, argsJson: string, principal: string): string; close(): void };
 }
 
 export interface NativeLoadResult {

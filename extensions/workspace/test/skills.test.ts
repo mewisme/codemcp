@@ -1,0 +1,116 @@
+// Real skill directories in temp folders, including hostile ones.
+import { mkdirSync, mkdtempSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { afterAll, beforeAll, describe, expect, it } from "vitest";
+import { discoverSkills, parseFrontmatter, readSkill } from "../src/skills.js";
+
+let base: string;
+let proj: string;
+let proj2: string;
+let home: string;
+let outside: string;
+const skill = (dir: string, name: string, fm: string, body = "Body text\n", extra: Record<string, string> = {}): void => {
+  const d = join(dir, name);
+  mkdirSync(d, { recursive: true });
+  writeFileSync(join(d, "SKILL.md"), `---\n${fm}\n---\n${body}`);
+  for (const [f, c] of Object.entries(extra)) {
+    mkdirSync(join(d, ...f.split("/").slice(0, -1)), { recursive: true });
+    writeFileSync(join(d, ...f.split("/")), c);
+  }
+};
+
+beforeAll(() => {
+  base = mkdtempSync(join(tmpdir(), "cm-skills-"));
+  [proj, proj2, home, outside] = ["p1", "p2", "home", "outside"].map((n) => join(base, n)) as [string, string, string, string];
+  for (const d of [proj, proj2, home, outside]) mkdirSync(d, { recursive: true });
+  writeFileSync(join(outside, "secret.txt"), "OUTSIDE SECRET");
+  skill(join(proj, ".github", "skills"), "deploy", "name: deploy\ndescription: Deploy the app. Use when asked to ship.\nargument-hint: [env]", "# Deploy\nRun the pipeline.\n", { "scripts/run.sh": "echo hi", "ref/notes.md": "notes" });
+  skill(join(proj, ".claude", "skills"), "deploy", "name: deploy\ndescription: Claude copy of deploy");
+  skill(join(proj, ".agents", "skills"), "lint", "name: lint\ndescription: >\n  Lint the project\n  and report.\nuser-invocable: false\ndisable-model-invocation: true");
+  skill(join(proj2, ".github", "skills"), "deploy", "name: deploy\ndescription: second root deploy");
+  skill(join(proj2, ".github", "skills"), "only-two", "name: only-two\ndescription: only in root two");
+  skill(join(home, ".copilot", "skills"), "deploy", "name: deploy\ndescription: personal deploy");
+  skill(join(home, ".copilot", "skills"), "personal-only", "name: personal-only\ndescription: personal skill", "personal body", { "res.txt": "personal resource", "bin.dat": "a\0b" });
+  // hostile / invalid ones
+  skill(join(proj, ".github", "skills"), "bad-name", "name: Bad_Name\ndescription: x");
+  skill(join(proj, ".github", "skills"), "mismatch", "name: other\ndescription: x");
+  skill(join(proj, ".github", "skills"), "no-desc", "name: no-desc");
+  skill(join(proj, ".github", "skills"), "anchors", "name: anchors\ndescription: &a boom");
+  skill(join(proj, ".github", "skills"), "aliasing", "name: aliasing\ndescription: *a");
+  skill(join(proj, ".github", "skills"), "nested", "name: nested\ndescription: x\nmeta:\n  key: value");
+  mkdirSync(join(proj, ".github", "skills", "empty-dir"), { recursive: true });
+  try {
+    symlinkSync(outside, join(proj, ".github", "skills", "linked-out"), "junction");
+    writeFileSync(join(proj, ".github", "skills", "deploy", "ref", "x"), "");
+    symlinkSync(join(outside, "secret.txt"), join(proj, ".github", "skills", "deploy", "escape.txt"), "file");
+    symlinkSync(outside, join(proj, ".github", "skills", "deploy", "escape-dir"), "junction");
+  } catch { /* links not permitted: tests below assert on their effect only if created */ }
+});
+afterAll(() => rmSync(base, { recursive: true, force: true }));
+
+const discover = () => discoverSkills([{ index: 0, path: proj }, { index: 1, path: proj2 }], home);
+
+describe("discovery and precedence", () => {
+  it("resolves name clashes: project over personal, root order, then .github > .claude > .agents", async () => {
+    const { skills } = await discover();
+    const byName = Object.fromEntries(skills.map((s) => [s.name, s]));
+    expect(Object.keys(byName).sort()).toEqual(["deploy", "lint", "only-two", "personal-only"]);
+    expect(byName["deploy"]).toMatchObject({ scope: "project", root: 0, location: ".github/skills/deploy", description: "Deploy the app. Use when asked to ship.", argumentHint: "[env]" });
+    expect(byName["deploy"]!.shadows).toEqual([".claude/skills/deploy", ".github/skills/deploy", "~/.copilot/skills/deploy"]);
+    expect(byName["lint"]).toMatchObject({ description: "Lint the project and report.", userInvocable: false, disableModelInvocation: true });
+    expect(byName["personal-only"]).toMatchObject({ scope: "personal", location: "~/.copilot/skills/personal-only" });
+    expect(skills.every((s) => !s.location.includes(base))).toBe(true);
+  });
+
+  it("reports invalid skills and never loads them", async () => {
+    const { skills, problems } = await discover();
+    const bad = problems.map((p) => p.location);
+    for (const l of ["bad-name", "mismatch", "no-desc", "anchors", "aliasing", "nested"]) expect(bad, l).toContain(`.github/skills/${l}`);
+    expect(skills.some((s) => ["bad-name", "mismatch", "anchors", "aliasing", "nested"].includes(s.name))).toBe(false);
+    expect(problems.find((p) => p.location.endsWith("/anchors"))!.reason).toMatch(/anchors|aliases|tags/);
+    expect(bad).not.toContain(".github/skills/empty-dir");
+    expect(bad).toContain(".github/skills/linked-out");
+  });
+
+  it("returns nothing for missing locations and tolerates roots without a path (virtual file systems)", async () => {
+    const r = await discoverSkills([{ index: 0, path: undefined }, { index: 1, path: join(base, "nope") }], undefined);
+    expect(r).toEqual({ skills: [], problems: [] });
+  });
+});
+
+describe("readSkill", () => {
+  it("progressive disclosure: body plus a resource list, slash activation, no resource contents", async () => {
+    const { skills } = await discover();
+    const r = await readSkill(skills, "/deploy", undefined);
+    expect(r.body).toBe("# Deploy\nRun the pipeline.\n");
+    expect(r.resources).toEqual(expect.arrayContaining(["scripts/run.sh", "ref/notes.md"]));
+    expect(r.resources).not.toContain("SKILL.md");
+    expect(r.resources!.some((x) => x.startsWith("escape"))).toBe(false);
+    expect(JSON.stringify(r)).not.toContain(base);
+    await expect(readSkill(skills, "nope", undefined)).rejects.toMatchObject({ code: "InvalidRequest" });
+  });
+
+  it("reads text resources inside the skill and nothing else", async () => {
+    const { skills } = await discover();
+    expect((await readSkill(skills, "deploy", "ref/notes.md")).text).toBe("notes");
+    expect((await readSkill(skills, "personal-only", "res.txt")).text).toBe("personal resource");
+    for (const bad of ["../../outside/secret.txt", "/etc/passwd", "..\\x", "escape.txt", "escape-dir/secret.txt", "%2e%2e/x", "SKILL.md/../../x"]) {
+      await expect(readSkill(skills, "deploy", bad), bad).rejects.toMatchObject({ code: "InvalidRequest" });
+    }
+    await expect(readSkill(skills, "personal-only", "bin.dat")).rejects.toMatchObject({ message: expect.stringContaining("binary") });
+    await expect(readSkill(skills, "deploy", "scripts")).rejects.toMatchObject({ message: expect.stringContaining("not a regular file") });
+  });
+});
+
+describe("parseFrontmatter", () => {
+  it("handles quotes, block scalars and CRLF, and rejects structural trickery", () => {
+    const f = parseFrontmatter('---\r\nname: "quoted-name"\r\ndescription: |\r\n  line one\r\n  line two\r\nother: \'single\'\r\n---\r\nbody\r\n');
+    expect(f.fields).toEqual({ name: "quoted-name", description: "line one\nline two", other: "single" });
+    expect(f.body).toBe("body\n");
+    for (const bad of ["no frontmatter", "---\nname: x", "---\nname: a\nname: b\n---\n", "---\n- a\n- b\n---\n", "---\nkey: !!python/object x\n---\n", "---\n<<: *base\n---\n", "---\n  indented: x\n---\n", "---\nname:x\n---\n"]) {
+      expect(() => parseFrontmatter(bad), bad).toThrow();
+    }
+    expect(() => parseFrontmatter(`---\nname: a\n${"x: y\n".repeat(3000)}---\n`)).toThrow(/too large|duplicate/);
+  });
+});

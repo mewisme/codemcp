@@ -6,6 +6,7 @@ import { join } from "node:path";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import type { ExecutionEnvelope, WorkspaceRoot } from "@codemcp/protocol";
 import { CATALOG, type ToolCtx } from "../src/catalog.js";
+import { ContextCache } from "../src/context.js";
 import { nodeFileAccess } from "../src/files-node.js";
 import { fakeEditor, uriOf, type OpenDocs } from "./support/fake-editor.js";
 
@@ -18,7 +19,7 @@ const open: OpenDocs = new Map();
 const editor = fakeEditor(open);
 const files = nodeFileAccess(open);
 const ac = new AbortController();
-const ctx = (): ToolCtx => ({ files, editor, roots, signal: ac.signal });
+const ctx = (): ToolCtx => ({ files, editor, roots, signal: ac.signal, memory: () => undefined, context: new ContextCache(), home: undefined });
 const env = (tool: string, category: ExecutionEnvelope["category"], args: Record<string, unknown>): ExecutionEnvelope => ({ requestId: "r", operationId: "o", callerId: "c", windowInstanceId: "w", workspaceIdentity: "ws", activationGeneration: 1, tool, category, args, deadlineUnixMs: Date.now() + 60_000 });
 const run = (tool: string, args: Record<string, unknown>) => CATALOG[tool]!.run(args, ctx(), env(tool, CATALOG[tool]!.category, args));
 const sc = (r: Awaited<ReturnType<typeof run>>) => r.structuredContent;

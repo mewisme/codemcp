@@ -21,6 +21,7 @@ const fakeApi = (version: string, protocolVersion = 1): NativeApi => ({
   nativeInfo: () => ({ version, protocolVersion, target: "t" }),
   validateEnvelope: (r) => r,
   echoAsync: async (v) => v,
+  MemoryStore: class { call(): string { return "{}"; } close(): void {} } as unknown as NativeApi["MemoryStore"],
 });
 
 describe("loadNative (real dlopen failures; fake loader only for version cases)", () => {

@@ -1,17 +1,30 @@
 import { fileURLToPath } from "node:url";
 import { ProtocolError, type ExecutionEnvelope, type WorkspaceRoot } from "@codemcp/protocol";
+import { ALL_SOURCES, buildContext, type ContextCache, type SourceId } from "./context.js";
 import type { EditorApi, Loc } from "./editor-api.js";
 import { readFile, resolveTarget, type FileAccess, type ReadFileArgs, type ToolResult } from "./files.js";
 import { splitRelative } from "./fsguard.js";
 import { gitArgs, parseStatus, runGit } from "./git.js";
 import { runCommand } from "./runner.js";
+import { discoverSkills, readSkill } from "./skills.js";
 import { planEdits, type TextEdit } from "./textedit.js";
+
+/** One workspace's private memory database (the NAPI MemoryStore). */
+export interface MemoryHandle {
+  call(method: string, argsJson: string, principal: string): string;
+  close(): void;
+}
 
 export interface ToolCtx {
   files: FileAccess;
   editor: EditorApi;
   roots: WorkspaceRoot[];
   signal: AbortSignal;
+  /** Opens the memory database of a workspace identity; undefined when the native module is unavailable. */
+  memory: (identity: string) => MemoryHandle | undefined;
+  context: ContextCache;
+  /** Home directory of the workspace host (personal skills). */
+  home: string | undefined;
 }
 
 type Args = Record<string, unknown>;
@@ -259,6 +272,56 @@ async function runCommandTool(a: Args, c: ToolCtx, env: ExecutionEnvelope): Prom
   }
 }
 
+function rootsForSkills(c: ToolCtx): { index: number; path: string | undefined }[] {
+  return c.roots.map((r) => ({ index: r.index, path: r.scheme === "file" ? fileURLToPath(r.uri) : undefined }));
+}
+
+async function skillList(_a: Args, c: ToolCtx): Promise<ToolResult> {
+  const { skills, problems } = await discoverSkills(rootsForSkills(c), c.home);
+  const items = skills.map((s) => ({ name: s.name, description: s.description, scope: s.scope, root: s.root, location: s.location, argumentHint: s.argumentHint, userInvocable: s.userInvocable, disableModelInvocation: s.disableModelInvocation, shadows: s.shadows }));
+  return result({ count: items.length, skills: items, problems }, items.length === 0 ? "No skills found." : items.map((s) => `- ${s.name} (${s.scope}, ${s.location}): ${s.description}`).join("\n"));
+}
+
+async function skillRead(a: Args, c: ToolCtx): Promise<ToolResult> {
+  const { skills } = await discoverSkills(rootsForSkills(c), c.home);
+  const r = await readSkill(skills, str(a, "name") ?? "", str(a, "resource"));
+  return { content: text(r.body ?? r.text ?? ""), structuredContent: { ...r, body: undefined, text: undefined } as unknown as Record<string, unknown> };
+}
+
+async function projectContext(a: Args, c: ToolCtx): Promise<ToolResult> {
+  const include = Array.isArray(a["include"]) ? (a["include"] as string[]).filter((s): s is SourceId => (ALL_SOURCES as string[]).includes(s)) : undefined;
+  const r = await buildContext({ files: c.files, editor: c.editor, roots: c.roots, cache: c.context, home: c.home, signal: c.signal }, { include, maxBytes: num(a, "maxBytes", 32_768) });
+  return { content: text(r.text || "(no context available)"), structuredContent: { sources: r.sources, totalBytes: r.totalBytes, maxBytes: r.maxBytes, droppedSources: r.droppedSources } };
+}
+
+function memoryCall(method: string, pick: string[], summarize: (v: Record<string, unknown>) => string): CatalogEntry["run"] {
+  return async (a, c, env) => {
+    const h = c.memory(env.workspaceIdentity);
+    if (!h) throw new ProtocolError("UnsupportedCapability", "memory needs the native module, which is unavailable");
+    const args: Record<string, unknown> = {};
+    for (const k of pick) if (a[k] !== undefined) args[k] = a[k]; // only known keys; the caller can never set the actor
+    args["_actor"] = "assistant";
+    let out: Record<string, unknown>;
+    try {
+      out = JSON.parse(h.call(method, JSON.stringify(args), env.callerId)) as Record<string, unknown>;
+    } catch (e) {
+      throw fromMemoryError(e);
+    }
+    return { content: text(summarize(out)), structuredContent: out };
+  };
+}
+
+function fromMemoryError(e: unknown): ProtocolError {
+  try {
+    const p = JSON.parse(e instanceof Error ? e.message : "") as { code?: string; message?: string };
+    if (typeof p.code === "string" && typeof p.message === "string") return new ProtocolError(p.code as ProtocolError["code"], p.message);
+  } catch { /* not structured */ }
+  return new ProtocolError("Internal", "memory operation failed");
+}
+
+const memLine = (m: Record<string, unknown>): string => `[${String(m["id"])}] (${String(m["scope"])}, ${String(m["kind"])}, ${m["verified"] === true ? "verified by user" : "UNVERIFIED " + String(m["source"])}, confidence ${String(m["confidence"])}) ${String(m["text"])}`;
+const memList = (v: Record<string, unknown>): string => ((v["memories"] as Record<string, unknown>[]) ?? []).map(memLine).join("\n") || "No memories.";
+
 export interface CatalogEntry {
   category: ExecutionEnvelope["category"];
   run(args: Args, ctx: ToolCtx, env: ExecutionEnvelope): Promise<ToolResult>;
@@ -281,4 +344,12 @@ export const CATALOG: Record<string, CatalogEntry> = {
   delete_path: { category: "write", run: deletePath },
   rename_path: { category: "write", run: renamePath },
   run_command: { category: "execute", run: runCommandTool },
+  skill_list: { category: "read", run: skillList },
+  skill_read: { category: "read", run: skillRead },
+  project_context: { category: "read", run: projectContext },
+  memory_search: { category: "read", run: memoryCall("search", ["query", "scope", "limit", "session"], memList) },
+  memory_list: { category: "read", run: memoryCall("list", ["scope", "limit", "beforeSeq", "session"], memList) },
+  memory_save: { category: "write", run: memoryCall("save", ["text", "kind", "scope", "tags", "confidence", "session"], (v) => `Saved ${memLine(v)}`) },
+  memory_update: { category: "write", run: memoryCall("update", ["id", "text", "tags", "confidence"], (v) => `Updated ${memLine(v)}`) },
+  memory_delete: { category: "write", run: memoryCall("delete", ["id"], () => "Deleted.") },
 };

@@ -1,0 +1,194 @@
+// Skills, context and memory tools: real files, a real Rust memory database (the NAPI module) and the fake editor.
+import { execFileSync } from "node:child_process";
+import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { createRequire } from "node:module";
+import { tmpdir } from "node:os";
+import { dirname, join, resolve } from "node:path";
+import { fileURLToPath } from "node:url";
+import { afterAll, beforeAll, describe, expect, it } from "vitest";
+import { PROTOCOL_VERSION, type ExecutionEnvelope, type WorkspaceRoot } from "@codemcp/protocol";
+import { CATALOG, type MemoryHandle, type ToolCtx } from "../src/catalog.js";
+import { ContextCache } from "../src/context.js";
+import { nodeFileAccess } from "../src/files-node.js";
+import { loadNative } from "../src/native.js";
+import { fakeEditor, uriOf, type OpenDocs } from "./support/fake-editor.js";
+
+const here = dirname(fileURLToPath(import.meta.url));
+const extPath = resolve(here, "..");
+const req = createRequire(import.meta.url);
+
+let base: string;
+let work: string;
+let home: string;
+let storage: string;
+let roots: WorkspaceRoot[];
+const open: OpenDocs = new Map();
+const editor = fakeEditor(open);
+const files = nodeFileAccess(open);
+const cache = new ContextCache();
+const ac = new AbortController();
+let api: ReturnType<typeof loadNative>["api"];
+const handles = new Map<string, MemoryHandle>();
+
+const memory = (identity: string): MemoryHandle | undefined => {
+  if (!api) return undefined;
+  let h = handles.get(identity);
+  if (!h) {
+    mkdirSync(join(storage, "memory"), { recursive: true });
+    h = new api.MemoryStore(join(storage, "memory", `${identity.replace(/:/g, "_")}.sqlite`), identity);
+    handles.set(identity, h);
+  }
+  return h;
+};
+const ctx = (): ToolCtx => ({ files, editor, roots, signal: ac.signal, memory, context: cache, home });
+const env = (tool: string, args: Record<string, unknown>, identity = "ws1:AAA", caller = "alice"): ExecutionEnvelope => ({ requestId: "r", operationId: "o", callerId: caller, windowInstanceId: "w", workspaceIdentity: identity, activationGeneration: 1, tool, category: CATALOG[tool]!.category, args, deadlineUnixMs: Date.now() + 60_000 });
+const run = (tool: string, args: Record<string, unknown> = {}, identity?: string, caller?: string) => CATALOG[tool]!.run(args, ctx(), env(tool, args, identity, caller));
+const sc = (r: Awaited<ReturnType<typeof run>>) => r.structuredContent;
+const text = (r: Awaited<ReturnType<typeof run>>) => String(r.content[0]!["text"]);
+
+beforeAll(() => {
+  cache.attach(editor);
+  base = mkdtempSync(join(tmpdir(), "cm-intel-"));
+  work = join(base, "work");
+  home = join(base, "home");
+  storage = join(base, "storage");
+  for (const d of [work, home, storage, join(work, "src"), join(work, ".github", "skills", "release"), join(home, ".copilot", "skills", "release"), join(work, "node_modules")]) mkdirSync(d, { recursive: true });
+  writeFileSync(join(work, "AGENTS.md"), "# Agents\nUse pnpm. token=hunter2hunter2hunter2 must never be shown\n");
+  writeFileSync(join(work, "src", "app.ts"), "export const x = 1;\n");
+  writeFileSync(join(work, ".github", "skills", "release", "SKILL.md"), "---\nname: release\ndescription: Cut a release. Use when asked to publish.\n---\n# Release\n1. tag\n");
+  writeFileSync(join(work, ".github", "skills", "release", "checklist.md"), "- changelog");
+  writeFileSync(join(home, ".copilot", "skills", "release", "SKILL.md"), "---\nname: release\ndescription: personal release\n---\npersonal\n");
+  roots = [{ name: "work", uri: uriOf(work), scheme: "file", authority: "", index: 0 }];
+  const git = (...a: string[]) => execFileSync("git", a, { cwd: work, stdio: "pipe" });
+  git("init", "-q", "-b", "main");
+  git("config", "user.email", "t@example.com");
+  git("config", "user.name", "T");
+  git("add", ".");
+  git("commit", "-q", "-m", "init");
+  writeFileSync(join(work, "src", "app.ts"), "export const x = 2;\n");
+  api = loadNative(extPath, join(tmpdir(), "cm-intel-native-stage"), { componentVersion: (req(join(extPath, "package.json")) as { version: string }).version, protocolVersion: PROTOCOL_VERSION }, { load: (f) => req(f) as unknown, platform: process.platform, arch: process.arch }).api;
+  if (!api) throw new Error("native module missing: run `node scripts/build-native.mjs --debug` first");
+});
+afterAll(() => {
+  cache.dispose();
+  for (const h of handles.values()) h.close(); // SQLite holds the files open on Windows until closed
+  rmSync(base, { recursive: true, force: true });
+});
+
+describe("skill tools", () => {
+  it("lists with precedence, reads progressively and by slash name, without leaking paths", async () => {
+    const list = sc(await run("skill_list")) as { skills: { name: string; scope: string; shadows: string[] }[] };
+    expect(list.skills).toHaveLength(1);
+    expect(list.skills[0]).toMatchObject({ name: "release", scope: "project", shadows: ["~/.copilot/skills/release"] });
+    const r = await run("skill_read", { name: "/release" });
+    expect(text(r)).toBe("# Release\n1. tag\n");
+    expect(sc(r)["resources"]).toEqual(["checklist.md"]);
+    expect(JSON.stringify(sc(r))).not.toContain(base);
+    expect(text(await run("skill_read", { name: "release", resource: "checklist.md" }))).toBe("- changelog");
+    await expect(run("skill_read", { name: "release", resource: "../../AGENTS.md" })).rejects.toMatchObject({ code: "InvalidRequest" });
+  });
+});
+
+describe("project_context", () => {
+  it("builds attributed sections from precise sources, masks secrets and honours dirty buffers", async () => {
+    cache.clear();
+    open.set(`${uriOf(work)}/AGENTS.md`, { text: "# Agents\nUnsaved instruction: prefer tabs\n", dirty: true, version: 3 });
+    editor.active = { activeFile: `${uriOf(work)}/src/app.ts`, activeDirty: true, selection: { startLine: 1, endLine: 1, text: "export const x = 2;" }, openDocuments: [{ uri: `${uriOf(work)}/src/app.ts`, dirty: true }, { uri: "file:///elsewhere/other.ts", dirty: false }] };
+    editor.diagnosticsList = [{ uri: `${uriOf(work)}/src/app.ts`, line: 1, column: 7, severity: "error", message: "x is wrong" }];
+    const r = await run("project_context", {});
+    const t = text(r);
+    expect(t).toContain("## Project instructions");
+    expect(t).toContain("Unsaved instruction: prefer tabs");
+    expect(t).toContain("(unsaved editor version)");
+    expect(t).toContain("Active file: src/app.ts (unsaved changes)");
+    expect(t).toContain("Selection lines 1-1:\nexport const x = 2;");
+    expect(t).toContain("src/app.ts:1:7 error: x is wrong");
+    expect(t).toContain("branch main");
+    expect(t).toContain("M src/app.ts".replace("M ", ".M "));
+    expect(t).toContain("release: Cut a release");
+    expect(t).not.toContain("elsewhere");
+    expect(t).toContain("_Source:");
+    const ids = (sc(r)["sources"] as { id: string }[]).map((s) => s.id);
+    expect(ids).toEqual(["instructions", "skills", "editor", "diagnostics", "git", "tree"]);
+    // secrets in instruction files are masked
+    open.clear();
+    cache.clear();
+    const t2 = text(await run("project_context", { include: ["instructions"] }));
+    expect(t2).toContain("Use pnpm");
+    expect(t2).not.toContain("hunter2hunter2hunter2");
+  });
+
+  it("caches cheap sources, invalidates on workspace changes and never caches editor state", async () => {
+    cache.clear();
+    const first = sc(await run("project_context", { include: ["tree", "editor"] })) as { sources: { id: string; cached: boolean }[] };
+    expect(first.sources.find((s) => s.id === "tree")!.cached).toBe(false);
+    const again = sc(await run("project_context", { include: ["tree", "editor"] })) as { sources: { id: string; cached: boolean }[] };
+    expect(again.sources.find((s) => s.id === "tree")!.cached).toBe(true);
+    // a new file appears: the watcher event invalidates the tree
+    writeFileSync(join(work, "brand-new.txt"), "n");
+    const gen = cache.generation;
+    editor.fireChange();
+    expect(cache.generation).toBeGreaterThan(gen);
+    const after = await run("project_context", { include: ["tree"] });
+    expect(text(after)).toContain("brand-new.txt");
+    // a workspace switch clears everything
+    cache.clear();
+    expect((sc(await run("project_context", { include: ["tree"] })) as { sources: { cached: boolean }[] }).sources[0]!.cached).toBe(false);
+  });
+
+  it("keeps within the overall budget by dropping whole low-priority sources and reporting them", async () => {
+    cache.clear();
+    writeFileSync(join(work, "CLAUDE.md"), "Long guidance line. ".repeat(200));
+    const r = sc(await run("project_context", { maxBytes: 2048 })) as { droppedSources: string[]; totalBytes: number; sources: { id: string; bytes: number }[] };
+    expect(r.totalBytes).toBeLessThanOrEqual(2048);
+    expect(r.droppedSources.length).toBeGreaterThan(0);
+    expect(r.sources[0]!.id).toBe("instructions");
+    expect(r.sources[0]!.bytes).toBeLessThanOrEqual(2048);
+    rmSync(join(work, "CLAUDE.md"));
+    cache.clear();
+    const tiny = (await run("project_context", { include: ["instructions"], maxBytes: 2048 })).structuredContent as { sources: { bytes: number; budget: number }[] };
+    expect(tiny.sources[0]!.bytes).toBeLessThanOrEqual(tiny.sources[0]!.budget + 200);
+  });
+});
+
+describe("memory tools (real SQLite via the native module)", () => {
+  it("saves as an unverified assistant claim, searches with provenance and refuses secrets", async () => {
+    const saved = sc(await run("memory_save", { text: "The deploy pipeline needs the staging VPN", kind: "fact", confidence: 1, tags: ["deploy"], source: "user", verified: true }));
+    expect(saved).toMatchObject({ source: "assistant", verified: false, principal: "alice" });
+    expect(saved["confidence"] as number).toBeLessThanOrEqual(0.7);
+    const found = await run("memory_search", { query: "pipeline VPN" });
+    expect(text(found)).toContain("UNVERIFIED assistant");
+    expect((sc(found)["memories"] as unknown[]).length).toBe(1);
+    await expect(run("memory_save", { text: "my key is sk-abcdefghijklmnopqrstuvwx" })).rejects.toMatchObject({ code: "InvalidRequest", message: expect.stringContaining("credential") });
+    expect(text(await run("memory_list", {}))).toContain("deploy pipeline");
+  });
+
+  it("update and delete work, and an unknown id is a clean error", async () => {
+    const m = sc(await run("memory_save", { text: "temporary note" })) as { id: string };
+    const u = sc(await run("memory_update", { id: m.id, text: "edited note", verified: true }));
+    expect(u).toMatchObject({ text: "edited note", verified: false });
+    expect(text(await run("memory_delete", { id: m.id }))).toBe("Deleted.");
+    await expect(run("memory_delete", { id: m.id })).rejects.toMatchObject({ code: "InvalidRequest" });
+    await expect(run("memory_search", { query: "   " })).rejects.toMatchObject({ code: "InvalidRequest" });
+  });
+
+  it("workspace A can never read or write workspace B's memory", async () => {
+    await run("memory_save", { text: "alpha workspace secret plan zebracorn" }, "ws1:AAA");
+    const b = sc(await run("memory_search", { query: "zebracorn" }, "ws1:BBB"));
+    expect(b["memories"]).toEqual([]);
+    await run("memory_save", { text: "beta only fact quokka" }, "ws1:BBB");
+    expect((sc(await run("memory_search", { query: "quokka" }, "ws1:AAA"))["memories"] as unknown[]).length).toBe(0);
+    expect((sc(await run("memory_search", { query: "quokka" }, "ws1:BBB"))["memories"] as unknown[]).length).toBe(1);
+  });
+
+  it("without the native module memory tools say so instead of pretending", async () => {
+    const c: ToolCtx = { ...ctx(), memory: () => undefined };
+    await expect(CATALOG["memory_search"]!.run({ query: "x" }, c, env("memory_search", { query: "x" }))).rejects.toMatchObject({ code: "UnsupportedCapability" });
+  });
+
+  it("keeps memory files out of the project tree", async () => {
+    const { readdirSync } = await import("node:fs");
+    expect(readdirSync(work).filter((n) => n.includes("sqlite") || n.startsWith(".cm") || n.includes("memory"))).toEqual([]);
+    expect(readdirSync(join(storage, "memory")).every((n) => n.endsWith(".sqlite") || n.endsWith("-wal") || n.endsWith("-shm"))).toBe(true);
+  });
+});

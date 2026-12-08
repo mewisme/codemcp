@@ -4,7 +4,10 @@ import {
   type BuildIdentity, type Category, type Envelope, type ExecutionEnvelope, type NativeState, type WorkspaceInfoResult,
   type WorkspaceRoot,
 } from "@codemcp/protocol";
-import { CATALOG } from "./catalog.js";
+import { CATALOG, type MemoryHandle } from "./catalog.js";
+import { ContextCache, buildContext, type SourceId } from "./context.js";
+import { discoverSkills } from "./skills.js";
+import { fileURLToPath } from "node:url";
 import type { EditorApi } from "./editor-api.js";
 import type { FileAccess, ToolResult } from "./files.js";
 import type { NativeApi } from "./native.js";
@@ -33,6 +36,10 @@ export interface HostDeps {
   facts: HostFacts;
   files: FileAccess;
   editor: EditorApi;
+  /** Opens a workspace's memory database; undefined when the native module is unavailable. */
+  memory(identity: string): MemoryHandle | undefined;
+  /** Home directory of this host (personal skills). */
+  home: string | undefined;
   now(): number;
 }
 
@@ -59,8 +66,11 @@ export class WorkspaceHost {
    * workspace must not keep running (or finish writing) after the active workspace changed.
    */
   private readonly running = new Set<AbortController>();
+  private readonly cache = new ContextCache();
 
-  constructor(readonly deps: HostDeps) {}
+  constructor(readonly deps: HostDeps) {
+    this.cache.attach(deps.editor);
+  }
 
   private id(): string {
     this.seq += 1;
@@ -116,6 +126,12 @@ export class WorkspaceHost {
           return this.reply(okResponse(req, this.id(), {}));
         case "exec":
           return await this.exec(req);
+        case "memory.call":
+          return this.reply(okResponse(req, this.id(), this.memoryCall(req.payload)));
+        case "skills.list":
+          return this.reply(okResponse(req, this.id(), await this.skillsList()));
+        case "context.build":
+          return this.reply(okResponse(req, this.id(), await this.contextBuild(req.payload)));
         case "ping":
           return this.reply(okResponse(req, this.id(), { pong: true, echo: req.payload }));
         case "status":
@@ -132,6 +148,57 @@ export class WorkspaceHost {
       }
     } catch (e) {
       return this.fail(req, e instanceof ProtocolError ? e : new ProtocolError("Internal", "request failed"));
+    }
+  }
+
+  /**
+   * Editor-UI management of memory (list, edit, verify, delete, export, import, adopt). These are user-initiated calls from
+   * the bound UI window, so entries written here are attributed to the user; MCP callers can never take this path.
+   */
+  private memoryCall(p: Record<string, unknown>): Record<string, unknown> {
+    const identity = p["identity"];
+    const method = p["method"];
+    const allowed = ["list", "search", "get", "save", "update", "delete", "export", "import", "adopt", "compact", "stats"];
+    if (typeof identity !== "string" || typeof method !== "string" || !allowed.includes(method)) throw new ProtocolError("InvalidRequest", "invalid memory request");
+    const handle = this.deps.memory(identity);
+    if (!handle) throw new ProtocolError("UnsupportedCapability", "memory needs the native module, which is unavailable");
+    const args = { ...(typeof p["args"] === "object" && p["args"] !== null ? (p["args"] as Record<string, unknown>) : {}), _actor: "user" };
+    try {
+      return JSON.parse(handle.call(method, JSON.stringify(args), "editor-user")) as Record<string, unknown>;
+    } catch (e) {
+      try {
+        const parsed = JSON.parse(e instanceof Error ? e.message : "") as { code?: string; message?: string };
+        if (typeof parsed.code === "string" && typeof parsed.message === "string") throw new ProtocolError(parsed.code as ProtocolError["code"], parsed.message);
+      } catch (inner) {
+        if (inner instanceof ProtocolError) throw inner;
+      }
+      throw new ProtocolError("Internal", "memory operation failed");
+    }
+  }
+
+  private requireTrusted(): void {
+    if (!this.deps.facts.isTrusted()) throw new ProtocolError("UntrustedWorkspace", "this workspace is not trusted");
+  }
+
+  private async skillsList(): Promise<Record<string, unknown>> {
+    this.requireTrusted();
+    const roots = this.deps.facts.workspaceRoots().map((r) => ({ index: r.index, path: r.scheme === "file" ? fileURLToPath(r.uri) : undefined }));
+    const { skills, problems } = await discoverSkills(roots, this.deps.home);
+    return { skills: skills.map((s) => ({ name: s.name, description: s.description, scope: s.scope, root: s.root, location: s.location, userInvocable: s.userInvocable, disableModelInvocation: s.disableModelInvocation, shadows: s.shadows })), problems };
+  }
+
+  private async contextBuild(p: Record<string, unknown>): Promise<Record<string, unknown>> {
+    this.requireTrusted();
+    const ac = new AbortController();
+    const timer = setTimeout(() => ac.abort(), 20_000);
+    try {
+      const r = await buildContext(
+        { files: this.deps.files, editor: this.deps.editor, roots: this.deps.facts.workspaceRoots(), cache: this.cache, home: this.deps.home, signal: ac.signal },
+        { include: Array.isArray(p["include"]) ? (p["include"] as SourceId[]) : undefined, maxBytes: typeof p["maxBytes"] === "number" ? Math.min(200_000, p["maxBytes"]) : 32_768 },
+      );
+      return { text: r.text, sources: r.sources, totalBytes: r.totalBytes, maxBytes: r.maxBytes, droppedSources: r.droppedSources };
+    } finally {
+      clearTimeout(timer);
     }
   }
 
@@ -170,7 +237,7 @@ export class WorkspaceHost {
     try {
       result = entry === undefined
         ? this.workspaceInfo(env)
-        : await entry.run(env.args as Record<string, unknown>, { files: this.deps.files, editor: this.deps.editor, roots: this.deps.facts.workspaceRoots(), signal: ac.signal }, env);
+        : await entry.run(env.args as Record<string, unknown>, { files: this.deps.files, editor: this.deps.editor, roots: this.deps.facts.workspaceRoots(), signal: ac.signal, memory: (id) => this.deps.memory(id), context: this.cache, home: this.deps.home }, env);
     } finally {
       clearTimeout(timer);
       this.running.delete(ac);
@@ -217,6 +284,11 @@ export class WorkspaceHost {
 
   private abortRunning(): void {
     for (const ac of this.running) ac.abort();
+    this.cache.clear(); // cached context belongs to the workspace that was active
+  }
+
+  dispose(): void {
+    this.cache.dispose();
   }
 }
 

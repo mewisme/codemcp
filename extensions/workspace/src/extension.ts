@@ -1,7 +1,11 @@
 import { createRequire } from "node:module";
+import * as os from "node:os";
+import * as path from "node:path";
+import { mkdirSync } from "node:fs";
 import * as vscode from "vscode";
 import { BRIDGE_COMMANDS } from "@codemcp/protocol";
 import { IDENTITY } from "./build.js";
+import type { MemoryHandle } from "./catalog.js";
 import { WorkspaceHost } from "./host.js";
 import { vscodeEditor } from "./editor.js";
 import { nodeFileAccess } from "./files-node.js";
@@ -26,6 +30,7 @@ function vscodeFileAccess(): FileAccess {
       return { size: s.size, kind };
     },
     realpath: (uri) => node.realpath(uri),
+    list: async (uri) => (await vscode.workspace.fs.readDirectory(vscode.Uri.parse(uri))).map(([name, t]) => ({ name, kind: t & vscode.FileType.File ? "file" as const : t & vscode.FileType.Directory ? "directory" as const : "other" as const })),
     caseInsensitive: node.caseInsensitive,
     pathSep: node.pathSep,
   };
@@ -40,12 +45,28 @@ export function activate(context: vscode.ExtensionContext): void {
     platform: process.platform,
     arch: process.arch,
   });
+  // One memory database per workspace identity, kept in the extension's private global storage (never in the project).
+  const memoryHandles = new Map<string, MemoryHandle>();
+  const openMemory = (identity: string): MemoryHandle | undefined => {
+    const api = native.api;
+    if (!api || !/^[A-Za-z0-9:_-]{1,128}$/.test(identity)) return undefined;
+    let h = memoryHandles.get(identity);
+    if (!h) {
+      const dir = path.join(context.globalStorageUri.fsPath, "memory");
+      mkdirSync(dir, { recursive: true });
+      h = new api.MemoryStore(path.join(dir, `${identity.replace(/:/g, "_")}.sqlite`), identity);
+      memoryHandles.set(identity, h);
+    }
+    return h;
+  };
   const host = new WorkspaceHost({
     identity: IDENTITY,
     native,
     now: () => Date.now(),
     files: vscodeFileAccess(),
     editor: vscodeEditor(),
+    home: os.homedir(),
+    memory: (identity) => openMemory(identity),
     facts: {
       remoteName: vscode.env.remoteName ?? null,
       platform: process.platform,
@@ -60,7 +81,7 @@ export function activate(context: vscode.ExtensionContext): void {
   context.subscriptions.push(
     vscode.commands.registerCommand(BRIDGE_COMMANDS.hello, (frame: unknown) => host.handle(frame)),
     vscode.commands.registerCommand(BRIDGE_COMMANDS.call, (frame: unknown) => host.handle(frame)),
-    { dispose: () => host.unbind() },
+    { dispose: () => { host.unbind(); host.dispose(); for (const h of memoryHandles.values()) h.close(); memoryHandles.clear(); } },
   );
 }
 

@@ -41,6 +41,61 @@ pub fn validate_envelope(raw: String) -> Result<String> {
     env.encode().map_err(to_napi)
 }
 
+/// Private per-workspace memory database. One handle per workspace; calls are JSON in, JSON out so the TypeScript side
+/// stays a thin adapter and the rules (provenance, secrets, limits, search) live only in Rust.
+#[napi]
+pub struct MemoryStore {
+    inner: std::sync::Mutex<Option<codemcp_memory::Store>>,
+}
+
+fn mem_err(e: &codemcp_memory::MemError) -> Error {
+    Error::new(
+        Status::InvalidArg,
+        serde_json::json!({"code": e.code(), "message": e.to_string()}).to_string(),
+    )
+}
+
+#[napi]
+impl MemoryStore {
+    /// Closes the database and releases its files (needed on Windows before the files can be removed or updated).
+    #[napi]
+    pub fn close(&self) {
+        if let Ok(mut g) = self.inner.lock() {
+            *g = None;
+        }
+    }
+
+    /// Opens (creating and migrating) the database for `identity`.
+    #[napi(constructor)]
+    pub fn new(path: String, identity: String) -> Result<Self> {
+        let store = codemcp_memory::Store::open(std::path::Path::new(&path), &identity)
+            .map_err(|e| mem_err(&e))?;
+        Ok(Self {
+            inner: std::sync::Mutex::new(Some(store)),
+        })
+    }
+
+    /// Runs one memory method.
+    #[napi]
+    pub fn call(&self, method: String, args_json: String, principal: String) -> Result<String> {
+        let args: serde_json::Value = serde_json::from_str(&args_json).map_err(|_| {
+            mem_err(&codemcp_memory::MemError::Invalid(
+                "arguments are not valid JSON".into(),
+            ))
+        })?;
+        let guard = self
+            .inner
+            .lock()
+            .map_err(|_| mem_err(&codemcp_memory::MemError::Storage))?;
+        let store = guard
+            .as_ref()
+            .ok_or_else(|| mem_err(&codemcp_memory::MemError::Storage))?;
+        codemcp_memory::dispatch(store, &method, &args, &principal)
+            .map(|v| v.to_string())
+            .map_err(|e| mem_err(&e))
+    }
+}
+
 /// Async proof that work runs off the extension host's JavaScript thread.
 #[napi]
 pub async fn echo_async(value: String) -> Result<String> {

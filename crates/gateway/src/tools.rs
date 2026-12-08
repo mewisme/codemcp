@@ -133,6 +133,62 @@ pub fn tools() -> Vec<ToolDef> {
             input_schema: json!({"type": "object", "properties": {"command": {"type": "string", "minLength": 1, "maxLength": 8192}, "cwd": {"type": "string", "minLength": 1, "maxLength": 4096, "description": "Working directory relative to a workspace root. Defaults to the root."}, "root": {"type": "integer", "minimum": 0, "maximum": 63, "description": "Index of the workspace root (multi-root workspaces). Defaults to 0."}, "timeoutMs": {"type": "integer", "minimum": 1000, "maximum": 600000, "description": "Default 120000."}}, "required": ["command"], "additionalProperties": false}),
             category: Category::Execute,
         },
+        ToolDef {
+            name: "skill_list",
+            title: "List skills",
+            description: "List Agent Skills available for this workspace (SKILL.md in .github/skills, .claude/skills, .agents/skills of the roots, then ~/.copilot/skills, ~/.claude/skills, ~/.agents/skills). Names and descriptions only; use skill_read for instructions. Project skills override personal ones; the `shadows` field shows what a skill hides, and `problems` lists invalid skills that were not loaded.",
+            input_schema: json!({"type": "object", "properties": {}, "required": [], "additionalProperties": false}),
+            category: Category::Read,
+        },
+        ToolDef {
+            name: "skill_read",
+            title: "Read skill",
+            description: "Read a skill's instructions (progressive disclosure: the body plus a list of resource files), or one text resource inside the skill directory. `name` also accepts the slash form `/skill-name`. Nothing is executed.",
+            input_schema: json!({"type": "object", "properties": {"name": {"type": "string", "minLength": 1, "maxLength": 65}, "resource": {"type": "string", "minLength": 1, "maxLength": 512, "description": "Path of a resource relative to the skill directory."}}, "required": ["name"], "additionalProperties": false}),
+            category: Category::Read,
+        },
+        ToolDef {
+            name: "project_context",
+            title: "Project context",
+            description: "Build compact, attributed context for the active workspace from precise editor sources: project instruction files (AGENTS.md, CLAUDE.md, copilot-instructions), available skills, the active editor selection and open/unsaved documents, diagnostics, Git status and a shallow file tree. Each source has its own byte budget, sections are secret-masked, and sources that do not fit maxBytes are dropped whole and reported.",
+            input_schema: json!({"type": "object", "properties": {"include": {"type": "array", "maxItems": 6, "items": {"type": "string", "enum": ["instructions", "skills", "editor", "diagnostics", "git", "tree"]}}, "maxBytes": {"type": "integer", "minimum": 2048, "maximum": 200000, "description": "Overall budget. Default 32768."}}, "required": [], "additionalProperties": false}),
+            category: Category::Read,
+        },
+        ToolDef {
+            name: "memory_search",
+            title: "Search memory",
+            description: "Search this workspace's private memory (full-text, ranked). Every result shows its provenance: who wrote it, confidence, and whether the USER verified it. Unverified entries are claims, not facts.",
+            input_schema: json!({"type": "object", "properties": {"query": {"type": "string", "minLength": 1, "maxLength": 256}, "scope": {"type": "string", "enum": ["session", "workspace", "user"], "description": "Where the memory applies. Defaults to workspace."}, "session": {"type": "string", "minLength": 1, "maxLength": 128}, "limit": {"type": "integer", "minimum": 1, "maximum": 100}}, "required": ["query"], "additionalProperties": false}),
+            category: Category::Read,
+        },
+        ToolDef {
+            name: "memory_list",
+            title: "List memory",
+            description: "List this workspace's memories, newest first, with provenance. Use beforeSeq from the previous page to continue.",
+            input_schema: json!({"type": "object", "properties": {"scope": {"type": "string", "enum": ["session", "workspace", "user"], "description": "Where the memory applies. Defaults to workspace."}, "session": {"type": "string", "minLength": 1, "maxLength": 128}, "limit": {"type": "integer", "minimum": 1, "maximum": 100}, "beforeSeq": {"type": "integer", "minimum": 1}}, "required": [], "additionalProperties": false}),
+            category: Category::Read,
+        },
+        ToolDef {
+            name: "memory_save",
+            title: "Save memory",
+            description: "Remember something about this workspace in private storage (never in the repository). Entries written here are recorded as assistant claims: unverified and with capped confidence; only the user can verify them in the editor. Credentials and secrets are refused. Requires user approval.",
+            input_schema: json!({"type": "object", "properties": {"text": {"type": "string", "minLength": 1, "maxLength": 8192}, "kind": {"type": "string", "enum": ["fact", "observation", "preference", "instruction"]}, "scope": {"type": "string", "enum": ["session", "workspace", "user"], "description": "Where the memory applies. Defaults to workspace."}, "session": {"type": "string", "minLength": 1, "maxLength": 128, "description": "Required for session scope."}, "tags": {"type": "array", "maxItems": 16, "items": {"type": "string", "minLength": 1, "maxLength": 40}}, "confidence": {"type": "number", "minimum": 0, "maximum": 1}}, "required": ["text"], "additionalProperties": false}),
+            category: Category::Write,
+        },
+        ToolDef {
+            name: "memory_update",
+            title: "Update memory",
+            description: "Replace the text, tags or confidence of a memory. Changing the text of a verified memory clears its verification. Requires user approval.",
+            input_schema: json!({"type": "object", "properties": {"id": {"type": "string", "minLength": 1, "maxLength": 64}, "text": {"type": "string", "minLength": 1, "maxLength": 8192}, "tags": {"type": "array", "maxItems": 16, "items": {"type": "string", "minLength": 1, "maxLength": 40}}, "confidence": {"type": "number", "minimum": 0, "maximum": 1}}, "required": ["id"], "additionalProperties": false}),
+            category: Category::Write,
+        },
+        ToolDef {
+            name: "memory_delete",
+            title: "Delete memory",
+            description: "Delete one memory. Requires user approval.",
+            input_schema: json!({"type": "object", "properties": {"id": {"type": "string", "minLength": 1, "maxLength": 64}}, "required": ["id"], "additionalProperties": false}),
+            category: Category::Write,
+        },
     ]
 }
 

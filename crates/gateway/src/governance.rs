@@ -121,6 +121,30 @@ pub fn summary(tool: &str, args: &Value) -> Vec<String> {
                 args.get("recursive").and_then(Value::as_bool) == Some(true)
             ),
         ],
+        "memory_save" => vec![
+            format!("Remember: {}", clip(s("text"), 600)),
+            format!(
+                "Scope: {}",
+                if s("scope").is_empty() {
+                    "workspace"
+                } else {
+                    s("scope")
+                }
+            ),
+            "Stored privately by the extension, marked as an unverified assistant claim".to_owned(),
+        ],
+        "memory_update" => vec![
+            format!("Change memory {}", s("id")),
+            format!(
+                "New text: {}",
+                if s("text").is_empty() {
+                    "(unchanged)"
+                } else {
+                    s("text")
+                }
+            ),
+        ],
+        "memory_delete" => vec![format!("Delete memory {}", s("id"))],
         "rename_path" => vec![
             format!("From: {}", s("from")),
             format!("To: {}", s("to")),

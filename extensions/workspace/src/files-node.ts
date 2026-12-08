@@ -20,6 +20,7 @@ export function nodeFileAccess(openDocs: Map<string, { text: string; dirty: bool
       if (!uri.startsWith("file:")) return undefined;
       return fsp.realpath(p(uri));
     },
+    list: async (uri) => (await fsp.readdir(p(uri), { withFileTypes: true })).map((d) => ({ name: d.name, kind: d.isFile() ? "file" : d.isDirectory() ? "directory" : "other" })),
     caseInsensitive: process.platform === "win32" || process.platform === "darwin",
     pathSep: sep,
   };

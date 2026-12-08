@@ -24,6 +24,7 @@ const TOKEN_PATTERNS: RegExp[] = [
   /\bxox[abprs]-[A-Za-z0-9-]{10,}/g, // Slack
   /\beyJ[A-Za-z0-9_-]{8,}\.[A-Za-z0-9_-]{8,}\.[A-Za-z0-9_-]{8,}/g, // JWTs
   /(Bearer\s+)[A-Za-z0-9._~+/=-]{12,}/gi,
+  /((?:password|passwd|secret|api[_-]?key|token)["']?\s*[=:]\s*["']?)[^\s"']{8,}/gi, // key=value / key: value
   /-----BEGIN [A-Z ]*PRIVATE KEY-----[\s\S]*?-----END [A-Z ]*PRIVATE KEY-----/g,
 ];
 

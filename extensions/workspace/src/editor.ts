@@ -28,6 +28,27 @@ export function vscodeEditor(): EditorApi {
     if (!(await vscode.workspace.applyEdit(edit))) throw new ProtocolError("Conflict", "the editor refused the edit (the document changed or is read-only)");
   };
   return {
+    activeContext() {
+      const ed = vscode.window.activeTextEditor;
+      const sel = ed && !ed.selection.isEmpty ? ed.selection : undefined;
+      return {
+        activeFile: ed?.document.uri.toString(),
+        activeDirty: ed?.document.isDirty,
+        selection: ed && sel ? { startLine: sel.start.line + 1, endLine: sel.end.line + 1, text: ed.document.getText(sel).slice(0, 4000) } : undefined,
+        openDocuments: vscode.workspace.textDocuments.filter((d) => !d.isClosed && d.uri.scheme !== "output" && d.uri.scheme !== "git").map((d) => ({ uri: d.uri.toString(), dirty: d.isDirty })),
+      };
+    },
+
+    onChange(listener) {
+      const watcher = vscode.workspace.createFileSystemWatcher("**/*");
+      const subs = [
+        watcher.onDidCreate(listener), watcher.onDidChange(listener), watcher.onDidDelete(listener), watcher,
+        vscode.workspace.onDidChangeTextDocument((e) => { if (e.contentChanges.length > 0) listener(); }),
+        vscode.workspace.onDidChangeWorkspaceFolders(listener),
+      ];
+      return () => { for (const s of subs) s.dispose(); };
+    },
+
     async findFiles(root, glob, max) {
       const folder = vscode.workspace.getWorkspaceFolder(vscode.Uri.parse(root.uri));
       if (!folder) return [];
@@ -97,17 +118,23 @@ export function vscodeEditor(): EditorApi {
 
     async deletePath(uri, recursive) {
       const u = vscode.Uri.parse(uri);
-      try {
-        await vscode.workspace.fs.delete(u, { recursive, useTrash: true });
-      } catch {
-        // No trash on this host (headless Linux, some remotes): the user approved this exact deletion, so retry for real,
-        // but only if the path is still there; a non-empty directory without `recursive` still fails here.
-        if (!(await vscode.workspace.fs.stat(u).then(() => true, () => false))) return;
+      const isDir = ((await vscode.workspace.fs.stat(u)).type & vscode.FileType.Directory) !== 0;
+      const fail = (): ProtocolError => new ProtocolError("Conflict", isDir && !recursive ? "could not delete the path (a non-empty directory needs recursive)" : "could not delete the path");
+      if (!isDir) {
+        // Single files go to the trash when the host has one. Directories are deleted permanently: moving a tree to the
+        // trash can stall for a long time when editor services watch it (seen with skill folders), and the caller had to
+        // ask for `recursive` explicitly and the user approved the exact path.
         try {
-          await vscode.workspace.fs.delete(u, { recursive, useTrash: false });
+          await vscode.workspace.fs.delete(u, { useTrash: true });
+          return;
         } catch {
-          throw new ProtocolError("Conflict", recursive ? "could not delete the path" : "could not delete the path (a non-empty directory needs recursive)");
+          if (!(await vscode.workspace.fs.stat(u).then(() => true, () => false))) return;
         }
+      }
+      try {
+        await vscode.workspace.fs.delete(u, { recursive, useTrash: false });
+      } catch {
+        throw fail();
       }
     },
 

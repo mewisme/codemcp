@@ -5,7 +5,7 @@ import { promises as fsp } from "node:fs";
 import { join, relative, sep } from "node:path";
 import { fileURLToPath, pathToFileURL } from "node:url";
 import { ProtocolError } from "@codemcp/protocol";
-import type { DiagnosticItem, EditorApi, Loc, SymbolItem } from "../../src/editor-api.js";
+import type { ActiveContext, DiagnosticItem, EditorApi, Loc, SymbolItem } from "../../src/editor-api.js";
 import { applyPlan } from "../../src/textedit.js";
 
 export type OpenDocs = Map<string, { text: string; dirty: boolean; version: number }>;
@@ -40,6 +40,8 @@ async function walk(dir: string, base: string, out: string[], max: number): Prom
 }
 
 export interface FakeEditor extends EditorApi {
+  active: ActiveContext;
+  fireChange(): void;
   terminals: { title: string; output: string; status?: string }[];
   diagnosticsList: DiagnosticItem[];
   symbolList: SymbolItem[];
@@ -49,7 +51,12 @@ export interface FakeEditor extends EditorApi {
 
 export function fakeEditor(open: OpenDocs): FakeEditor {
   const p = (uri: string): string => fileURLToPath(uri);
+  const listeners = new Set<() => void>();
   const ed: FakeEditor = {
+    active: { openDocuments: [] },
+    fireChange: () => listeners.forEach((l) => l()),
+    activeContext: () => ed.active,
+    onChange: (l) => { listeners.add(l); return () => void listeners.delete(l); },
     terminals: [],
     diagnosticsList: [],
     symbolList: [],

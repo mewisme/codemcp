@@ -12,6 +12,7 @@ name = "codemcp_native_workspace"
 crate-type = ["cdylib", "rlib"]
 
 [dependencies]
+codemcp-memory = { path = "../memory" }
 codemcp-protocol = { path = "../protocol" }
 napi.workspace = true
 napi-derive.workspace = true
