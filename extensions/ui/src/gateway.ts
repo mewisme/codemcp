@@ -1,5 +1,5 @@
 import { spawn, type ChildProcessWithoutNullStreams } from "node:child_process";
-import { existsSync } from "node:fs";
+import { chmodSync, existsSync } from "node:fs";
 import {
   MAX_FRAME_BYTES, ProtocolError, encodeEnvelope, makeRequest, parseEnvelope, unwrapResponse, type Envelope,
 } from "@codemcp/protocol";
@@ -50,6 +50,10 @@ export class GatewayProcess {
     if (!existsSync(this.binary)) {
       this.set({ state: "failed", reason: "gateway binary not found for this platform" });
       return Promise.resolve(this.current);
+    }
+    // VSIX archives do not reliably preserve the executable bit on Linux/macOS.
+    if (process.platform !== "win32") {
+      try { chmodSync(this.binary, 0o755); } catch { /* read-only install: spawn will report it */ }
     }
     this.set({ state: "starting" });
     let child: ChildProcessWithoutNullStreams;
