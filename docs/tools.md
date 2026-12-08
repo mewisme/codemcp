@@ -17,11 +17,15 @@ listed does not exist; nothing reports success without doing the work.
 | `git_status`, `git_diff`, `git_log` | read | no | fixed read-only `git` options, no pager/external diff/textconv, validated pathspecs after `--` |
 | `edit_file` | write | yes | exact-match edits as one `WorkspaceEdit`; `expectedVersion` refuses stale edits; `save` optional |
 | `write_file` | write | yes | create, or replace with `overwrite`; open documents honour `expectedVersion` |
-| `delete_path` | write | yes | to the trash when the host has one, otherwise permanent (the prompt says so); `recursive` needed for non-empty folders |
+| `delete_path` | write | yes | files go to the trash when the host has one; directories are deleted permanently (the prompt says so) and need `recursive` when non-empty |
 | `rename_path` | write | yes | same root, destination must not exist |
+| `skill_list`, `skill_read` | read | no | see [intelligence.md](intelligence.md): precedence, progressive disclosure |
+| `project_context` | read | no | attributed, budgeted, secret-masked sections from editor sources |
+| `memory_search`, `memory_list` | read | no | private per-workspace memory with provenance |
+| `memory_save`, `memory_update`, `memory_delete` | write | yes | MCP-written memory is an unverified assistant claim |
 | `run_command` | execute | yes | visible `CodeMCP:` terminal; real exit code; timeout/cancel kill the process tree |
 
-Deferred (not in the catalogue): task/agent tools, skills, memory, browser, network-category tools.
+Deferred (not in the catalogue): task/agent tools, browser, network-category tools, skill installer.
 
 ## Approval flow
 
