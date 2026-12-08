@@ -1,0 +1,17 @@
+[package]
+name = "codemcp-ast"
+description = "Syntax-aware structural search, outline and rewrite for CodeMCP"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+repository.workspace = true
+rust-version.workspace = true
+
+[dependencies]
+ast-grep-core = { version = "0.51", features = ["tree-sitter"] }
+ast-grep-language = { version = "0.51", default-features = false, features = ["tree-sitter-rust", "tree-sitter-typescript", "tree-sitter-javascript", "tree-sitter-python", "tree-sitter-go", "tree-sitter-json"] }
+serde = { workspace = true }
+thiserror.workspace = true
+
+[lints]
+workspace = true

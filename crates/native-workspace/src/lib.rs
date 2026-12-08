@@ -41,6 +41,70 @@ pub fn validate_envelope(raw: String) -> Result<String> {
     env.encode().map_err(to_napi)
 }
 
+fn ast_err(e: &codemcp_ast::AstError) -> Error {
+    let code = match e {
+        codemcp_ast::AstError::BadPattern(_) => "InvalidRequest",
+        codemcp_ast::AstError::TooLarge(_) => "InvalidRequest",
+    };
+    Error::new(
+        Status::InvalidArg,
+        serde_json::json!({"code": code, "message": e.to_string()}).to_string(),
+    )
+}
+
+fn ast_limits(max_results: u32, max_snippet_chars: u32) -> codemcp_ast::Limits {
+    codemcp_ast::Limits {
+        max_results: usize::try_from(max_results).unwrap_or(usize::MAX),
+        max_snippet_chars: usize::try_from(max_snippet_chars).unwrap_or(usize::MAX),
+        ..codemcp_ast::Limits::default()
+    }
+}
+
+/// Language short name for a file path, or null when no grammar is bundled for it.
+#[napi]
+pub fn ast_language_for_path(path: String) -> Option<String> {
+    codemcp_ast::Lang::from_path(&path).map(|l| l.name().to_owned())
+}
+
+/// Structural search of `source` (JSON result).
+#[napi]
+pub fn ast_search(
+    language: String,
+    source: String,
+    pattern: String,
+    max_results: u32,
+    max_snippet_chars: u32,
+) -> Result<String> {
+    let lang = codemcp_ast::Lang::from_name(&language).ok_or_else(|| {
+        Error::new(
+            Status::InvalidArg,
+            r#"{"code":"UnsupportedCapability","message":"no grammar for this language"}"#,
+        )
+    })?;
+    let r = codemcp_ast::search(
+        lang,
+        &source,
+        &pattern,
+        &ast_limits(max_results, max_snippet_chars),
+    )
+    .map_err(|e| ast_err(&e))?;
+    serde_json::to_string(&r).map_err(|_| Error::new(Status::GenericFailure, "encode"))
+}
+
+/// Declaration outline of `source` (JSON result).
+#[napi]
+pub fn ast_outline(language: String, source: String, max_results: u32) -> Result<String> {
+    let lang = codemcp_ast::Lang::from_name(&language).ok_or_else(|| {
+        Error::new(
+            Status::InvalidArg,
+            r#"{"code":"UnsupportedCapability","message":"no grammar for this language"}"#,
+        )
+    })?;
+    let r = codemcp_ast::outline(lang, &source, &ast_limits(max_results, 300))
+        .map_err(|e| ast_err(&e))?;
+    serde_json::to_string(&r).map_err(|_| Error::new(Status::GenericFailure, "encode"))
+}
+
 /// Private per-workspace memory database. One handle per workspace; calls are JSON in, JSON out so the TypeScript side
 /// stays a thin adapter and the rules (provenance, secrets, limits, search) live only in Rust.
 #[napi]
