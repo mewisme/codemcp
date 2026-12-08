@@ -1,5 +1,6 @@
 import type { HelloResult } from "@codemcp/protocol";
-import type { GatewayState } from "./gateway.js";
+import type { CoordinationView } from "./coordination.js";
+import type { Link } from "./supervisor.js";
 
 export type Severity = "ok" | "warn" | "error" | "pending";
 
@@ -15,7 +16,8 @@ export interface Snapshot {
   protocolVersion: number;
   windowInstanceId: string;
   companion: CompanionState;
-  gateway: GatewayState;
+  link: Link;
+  coordination: CoordinationView;
 }
 
 export interface Overall {
@@ -39,13 +41,29 @@ export function computeOverall(s: Snapshot): Overall {
     case "connected":
       break;
   }
-  if (s.gateway.state === "failed") return { severity: "error", label: "gateway unavailable", detail: s.gateway.reason };
-  if (s.gateway.state === "starting") return { severity: "pending", label: "starting gateway", detail: "The gateway process is starting." };
-  if (s.gateway.state === "stopped") return { severity: "warn", label: "gateway stopped", detail: "The gateway process is not running." };
+  switch (s.link.state) {
+    case "failed": return { severity: "error", label: "gateway unavailable", detail: s.link.reason };
+    case "connecting": return { severity: "pending", label: "starting gateway", detail: "Attaching to the CodeMCP gateway." };
+    case "reconnecting": return { severity: "warn", label: "reconnecting to gateway", detail: `Attempt ${s.link.attempt}: ${s.link.reason}` };
+    case "stopped": return { severity: "warn", label: "gateway stopped", detail: "The gateway link is stopped." };
+    case "attached": break;
+  }
   if (s.companion.hello.native.state === "unavailable") {
     return { severity: "warn", label: "degraded (native module unavailable)", detail: s.companion.hello.native.reason ?? "native module unavailable" };
   }
-  return { severity: "ok", label: "connected", detail: "UI companion, workspace companion and gateway are healthy." };
+  const c = s.coordination;
+  switch (c.state) {
+    case "blocked":
+      return { severity: "error", label: "blocked: reconciliation needed", detail: `The active workspace is blocked (${c.blockedReason ?? "unknown"}). Effects of a running operation are unknown; reconcile to continue.` };
+    case "transferring":
+      return { severity: "pending", label: "handing off", detail: "The active workspace is being handed to another window." };
+    case "active":
+      return c.role === "holder"
+        ? { severity: "ok", label: "active here", detail: "This window is the active workspace; MCP tools run here." }
+        : { severity: "ok", label: "inactive", detail: `Another window${c.holderLabel ? ` (${c.holderLabel})` : ""} is the active workspace.` };
+    default:
+      return { severity: "ok", label: "no active workspace", detail: "Connected. Use “Activate Here” to let MCP clients use this workspace." };
+  }
 }
 
 export interface Row {
@@ -56,8 +74,17 @@ export interface Row {
 
 /** Rows for the status tree view. */
 export function toRows(s: Snapshot): Row[] {
-  const rows: Row[] = [];
-  rows.push({ label: "Overall", value: computeOverall(s).label, severity: computeOverall(s).severity });
+  const o = computeOverall(s);
+  const rows: Row[] = [{ label: "Overall", value: o.label, severity: o.severity }];
+  const c = s.coordination;
+  rows.push({
+    label: "Active workspace",
+    value: c.state === "unknown" ? "unknown (not attached)" : c.state === "none" ? "none" : c.role === "holder" ? "this window" : c.holderLabel ?? "another window",
+    severity: c.state === "blocked" ? "error" : c.state === "transferring" ? "pending" : c.state === "unknown" ? "warn" : "ok",
+  });
+  for (const w of c.windows) {
+    rows.push({ label: w.isHolder ? "● Window" : "○ Window", value: `${w.label}${w.windowId === c.youId ? " (this window)" : ""} — ${w.environment}${w.hostConnected ? "" : ", host disconnected"}`, severity: w.hostConnected ? "ok" : "warn" });
+  }
   switch (s.companion.state) {
     case "connected": {
       const h = s.companion.hello;
@@ -73,11 +100,12 @@ export function toRows(s: Snapshot): Row[] {
     default:
       rows.push({ label: "Workspace companion", value: `${s.companion.state}: ${s.companion.reason}`, severity: "error" });
   }
-  switch (s.gateway.state) {
-    case "ready": rows.push({ label: "Gateway", value: `ready (pid ${s.gateway.pid}, v${s.gateway.version})`, severity: "ok" }); break;
-    case "starting": rows.push({ label: "Gateway", value: "starting", severity: "pending" }); break;
+  switch (s.link.state) {
+    case "attached": rows.push({ label: "Gateway", value: `attached${s.link.owner ? " (owner)" : ""} v${s.link.gatewayVersion} pid ${s.link.pid}`, severity: "ok" }); break;
+    case "connecting": rows.push({ label: "Gateway", value: "starting", severity: "pending" }); break;
+    case "reconnecting": rows.push({ label: "Gateway", value: `reconnecting (attempt ${s.link.attempt})`, severity: "warn" }); break;
     case "stopped": rows.push({ label: "Gateway", value: "stopped", severity: "warn" }); break;
-    case "failed": rows.push({ label: "Gateway", value: `failed: ${s.gateway.reason}`, severity: "error" }); break;
+    case "failed": rows.push({ label: "Gateway", value: `failed: ${s.link.reason}`, severity: "error" }); break;
   }
   rows.push({ label: "Protocol", value: `v${s.protocolVersion}`, severity: "ok" });
   rows.push({ label: "Version", value: s.componentVersion, severity: "ok" });

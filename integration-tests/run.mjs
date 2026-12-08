@@ -37,7 +37,7 @@ for (const version of versions) {
         extensionDevelopmentPath: scenario.dev.map((d) => join(root, d)),
         extensionTestsPath: join(here, "host", scenario.suite),
         launchArgs: [folder, "--user-data-dir", userData, "--extensions-dir", join(work, "ext"), "--disable-gpu", "--disable-workspace-trust"],
-        extensionTestsEnv: { CODEMCP_TEST_OUT: out },
+        extensionTestsEnv: { CODEMCP_TEST_OUT: out, CODEMCP_STATE_DIR: join(work, "state") },
       });
       // After the window closed, the gateway child must be gone (no orphan).
       const rec = JSON.parse(readFileSync(out, "utf8"));

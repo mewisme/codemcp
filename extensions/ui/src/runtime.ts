@@ -1,11 +1,13 @@
 import { ProtocolError, sanitizeDiagnostic, type BuildIdentity } from "@codemcp/protocol";
 import type { BridgeClient } from "./bridge.js";
-import type { GatewayProcess } from "./gateway.js";
+import type { Coordination } from "./coordination.js";
+import type { GatewaySupervisor } from "./supervisor.js";
 import type { CompanionState, Snapshot } from "./status.js";
 
 export interface RuntimeDeps {
   bridge: BridgeClient;
-  gateway: GatewayProcess;
+  supervisor: GatewaySupervisor;
+  coordination: Coordination;
   identity: BuildIdentity;
   companionTimeoutMs(): number;
   healthIntervalMs: number;
@@ -15,8 +17,8 @@ export interface RuntimeDeps {
 }
 
 /**
- * Aggregates the bridge and the gateway into one observable snapshot, keeps the bridge healthy
- * (detects a dropped workspace host, reconnects when it returns) and owns teardown.
+ * Aggregates the bridge, the gateway link and the coordination state into one observable snapshot, keeps the
+ * bridge healthy (detects a dropped workspace host, tells the gateway, reconnects when it returns) and owns teardown.
  */
 export class Runtime {
   private companion: CompanionState = { state: "connecting" };
@@ -24,7 +26,7 @@ export class Runtime {
   private timer: unknown;
   private disposed = false;
   private checking = false;
-  private gatewaySub: { dispose(): void } | undefined;
+  private subs: { dispose(): void }[] = [];
 
   constructor(private readonly deps: RuntimeDeps) {}
 
@@ -34,7 +36,8 @@ export class Runtime {
       protocolVersion: this.deps.identity.protocolVersion,
       windowInstanceId: this.deps.bridge.windowInstanceId,
       companion: this.companion,
-      gateway: this.deps.gateway.state,
+      link: this.deps.supervisor.link,
+      coordination: this.deps.coordination.view(),
     };
   }
 
@@ -49,9 +52,18 @@ export class Runtime {
   }
 
   async start(): Promise<void> {
-    this.gatewaySub = this.deps.gateway.onDidChange(() => this.emit());
+    const { supervisor, coordination } = this.deps;
+    this.subs.push(
+      supervisor.onAttached((client) => {
+        void coordination.attach(client, client.helloInfo.snapshot).catch((e: unknown) => {
+          this.deps.log(`coordination attach failed: ${sanitizeDiagnostic(e instanceof Error ? e.message : "error")}`);
+        });
+      }),
+      supervisor.onLink(() => this.emit()),
+      coordination.onDidChange(() => this.emit()),
+    );
     this.timer = this.deps.setInterval(() => void this.health(), this.deps.healthIntervalMs);
-    await Promise.all([this.connectBridge(this.deps.companionTimeoutMs()), this.deps.gateway.start()]);
+    await Promise.all([this.connectBridge(this.deps.companionTimeoutMs()), supervisor.start()]);
     this.emit();
   }
 
@@ -59,6 +71,7 @@ export class Runtime {
     try {
       const hello = await this.deps.bridge.connect(timeoutMs);
       this.set({ state: "connected", hello });
+      void this.deps.coordination.setHostConnected(true);
     } catch (e) {
       if (this.disposed) return;
       const code = e instanceof ProtocolError ? e.code : "Internal";
@@ -85,6 +98,7 @@ export class Runtime {
           const reason = sanitizeDiagnostic(e instanceof Error ? e.message : "ping failed");
           this.deps.log(`workspace host unreachable: ${reason}`);
           this.set({ state: "disconnected", reason });
+          void this.deps.coordination.setHostConnected(false);
         }
       } else if (this.companion.state === "disconnected" || this.companion.state === "missing") {
         await this.connectBridge(1000);
@@ -95,18 +109,17 @@ export class Runtime {
   }
 
   async restartGateway(): Promise<void> {
-    await this.deps.gateway.stop();
-    await this.deps.gateway.start();
-    this.emit();
+    await this.deps.supervisor.restartOwned();
   }
 
   async dispose(): Promise<void> {
     if (this.disposed) return;
     this.disposed = true;
     if (this.timer !== undefined) this.deps.clearInterval(this.timer);
-    this.gatewaySub?.dispose();
+    for (const s of this.subs) s.dispose();
     this.deps.bridge.dispose();
+    this.deps.coordination.dispose();
     this.listeners.clear();
-    await this.deps.gateway.stop();
+    await this.deps.supervisor.stop();
   }
 }

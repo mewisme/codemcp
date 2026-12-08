@@ -6,8 +6,9 @@ import {
 
 export type GatewayState =
   | { state: "stopped" }
+  | { state: "busy" }
   | { state: "starting" }
-  | { state: "ready"; pid: number; version: string }
+  | { state: "ready"; pid: number; version: string; endpoint?: string }
   | { state: "failed"; reason: string };
 
 interface Pending {
@@ -28,8 +29,14 @@ export class GatewayProcess {
   private buffer = "";
   private overflow = false;
   private listeners = new Set<(s: GatewayState) => void>();
+  /** Exit code of the last child (3 = another gateway owns the state directory). */
+  lastExitCode: number | null = null;
 
-  constructor(private readonly binary: string, private readonly log: (line: string) => void = () => undefined) {}
+  constructor(
+    private readonly binary: string,
+    private readonly log: (line: string) => void = () => undefined,
+    private readonly env: NodeJS.ProcessEnv = process.env,
+  ) {}
 
   get state(): GatewayState {
     return this.current;
@@ -58,7 +65,7 @@ export class GatewayProcess {
     this.set({ state: "starting" });
     let child: ChildProcessWithoutNullStreams;
     try {
-      child = spawn(this.binary, [], { stdio: ["pipe", "pipe", "pipe"], windowsHide: true });
+      child = spawn(this.binary, [], { stdio: ["pipe", "pipe", "pipe"], windowsHide: true, env: this.env });
     } catch {
       this.set({ state: "failed", reason: "gateway could not be spawned" });
       return Promise.resolve(this.current);
@@ -69,7 +76,10 @@ export class GatewayProcess {
     // stderr is drained and never forwarded raw (it could contain paths or secrets); only its size is logged.
     child.stderr.on("data", (d: Buffer) => this.log(`gateway stderr: ${d.length} bytes`));
     child.on("error", () => this.onExit("gateway process error"));
-    child.on("exit", (code) => this.onExit(`gateway exited (${code ?? "signal"})`));
+    child.on("exit", (code) => {
+      this.lastExitCode = code;
+      this.onExit(`gateway exited (${code ?? "signal"})`);
+    });
     return new Promise((resolve) => {
       const timer = setTimeout(() => {
         if (this.current.state === "starting") {
@@ -117,10 +127,16 @@ export class GatewayProcess {
       this.log("gateway produced an invalid frame; dropped");
       return;
     }
+    if (env.kind === "event" && env.method === "owner_busy" && this.current.state === "starting") {
+      // Another gateway already owns this machine's coordination state; the caller attaches to it instead.
+      this.set({ state: "busy" });
+      return;
+    }
     if (env.kind === "event" && env.method === "ready" && this.current.state === "starting") {
       const version = typeof env.payload["version"] === "string" ? env.payload["version"] : "unknown";
       const pid = typeof env.payload["pid"] === "number" ? env.payload["pid"] : -1;
-      this.set({ state: "ready", pid, version });
+      const endpoint = typeof env.payload["endpoint"] === "string" ? env.payload["endpoint"] : undefined;
+      this.set(endpoint === undefined ? { state: "ready", pid, version } : { state: "ready", pid, version, endpoint });
       return;
     }
     if (env.kind === "response" && env.correlationId !== undefined) {
@@ -167,7 +183,7 @@ export class GatewayProcess {
       this.pending.delete(id);
     }
     if (this.current.state !== "stopped") {
-      this.set(this.current.state === "failed" ? this.current : { state: "failed", reason });
+      this.set(this.current.state === "failed" || this.current.state === "busy" ? this.current : { state: "failed", reason });
     }
   }
 

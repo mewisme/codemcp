@@ -1,0 +1,181 @@
+import {
+  ProtocolError, parseExecution, sanitizeDiagnostic,
+  type CoordinationSnapshot, type FolderUri, type LeaseState, type WireWindow,
+} from "@codemcp/protocol";
+import type { IpcClient } from "./ipc-client.js";
+
+export interface CoordinationDeps {
+  windowInstanceId: string;
+  editor: string;
+  environment(): string;
+  label(): string;
+  folders(): FolderUri[];
+  /** Calls the workspace companion (lease fence, tool execution). */
+  bridgeCall(method: string, payload: Record<string, unknown>, timeoutMs: number): Promise<Record<string, unknown>>;
+  log(line: string): void;
+}
+
+/** What the UI shows. Derived only from the gateway's authoritative snapshot. */
+export interface CoordinationView {
+  /** `unknown` while detached from the gateway. */
+  state: LeaseState | "unknown";
+  role: "holder" | "other" | "nobody" | "unknown";
+  holderLabel: string | null;
+  generation: number;
+  blockedReason: string | null;
+  windows: WireWindow[];
+  youId: string;
+}
+
+/**
+ * This window's side of the single-active-workspace protocol: announces its folders, mirrors the gateway's
+ * authoritative lease, keeps the workspace host's lease fence in sync (fail-closed), and executes `host.exec`.
+ */
+export class Coordination {
+  private client: IpcClient | undefined;
+  private snapshot: CoordinationSnapshot | undefined;
+  private hostLease: { generation: number; workspaceIdentity: string } | undefined;
+  private hostConnected = false;
+  private chain: Promise<void> = Promise.resolve();
+  private listeners = new Set<() => void>();
+  private disposed = false;
+
+  constructor(private readonly d: CoordinationDeps) {}
+
+  onDidChange(fn: () => void): { dispose(): void } {
+    this.listeners.add(fn);
+    return { dispose: () => this.listeners.delete(fn) };
+  }
+
+  private emit(): void {
+    if (!this.disposed) for (const l of this.listeners) l();
+  }
+
+  view(): CoordinationView {
+    const s = this.snapshot;
+    const youId = this.d.windowInstanceId;
+    if (!s) return { state: "unknown", role: "unknown", holderLabel: null, generation: 0, blockedReason: null, windows: [], youId };
+    const holder = s.windows.find((w) => w.isHolder);
+    const held = s.lease.state === "active" || s.lease.state === "transferring";
+    return {
+      state: s.lease.state,
+      role: !held ? "nobody" : s.lease.windowId === youId ? "holder" : "other",
+      holderLabel: holder?.label ?? null,
+      generation: s.lease.generation,
+      blockedReason: s.lease.blockedReason,
+      windows: s.windows,
+      youId,
+    };
+  }
+
+  private holds(): boolean {
+    const l = this.snapshot?.lease;
+    return l?.state === "active" && l.windowId === this.d.windowInstanceId;
+  }
+
+  /** Called after every (re)attach to the gateway. */
+  async attach(client: IpcClient, initial: unknown): Promise<void> {
+    this.client = client;
+    this.hostLease = undefined; // unknown after a reconnect: re-established from the next snapshot
+    client.handle("host.exec", (p) => this.execute(p));
+    client.onEvent((method, payload) => {
+      if (method === "state.changed") this.setSnapshot(payload["snapshot"]);
+    });
+    client.onClose(() => {
+      if (this.client !== client) return;
+      this.client = undefined;
+      this.snapshot = undefined;
+      this.enqueue(() => this.syncHost()); // fail closed: drop the host lease while detached
+      this.emit();
+    });
+    this.setSnapshot(initial);
+    await this.update();
+    await client.request("workspace.hostState", { connected: this.hostConnected }).catch(() => undefined);
+  }
+
+  private setSnapshot(raw: unknown): void {
+    if (typeof raw !== "object" || raw === null) return;
+    this.snapshot = raw as CoordinationSnapshot;
+    this.enqueue(() => this.syncHost());
+    this.emit();
+  }
+
+  private enqueue(fn: () => Promise<void>): void {
+    this.chain = this.chain.then(fn, fn);
+  }
+
+  /** (Re)announces this window's folders; the gateway computes the workspace identity. */
+  async update(): Promise<void> {
+    const c = this.client;
+    if (!c) return;
+    await c.request("workspace.update", {
+      label: this.d.label(), environment: this.d.environment(), editor: this.d.editor, folders: this.d.folders() as unknown as Record<string, unknown>[],
+    });
+  }
+
+  /** The workspace host became reachable / unreachable. */
+  async setHostConnected(connected: boolean): Promise<void> {
+    this.hostConnected = connected;
+    await this.client?.request("workspace.hostState", { connected }).catch((e: unknown) => {
+      this.d.log(`hostState not delivered: ${sanitizeDiagnostic(e instanceof Error ? e.message : "error")}`);
+    });
+  }
+
+  private async req(method: string, payload: Record<string, unknown> = {}): Promise<Record<string, unknown>> {
+    if (!this.client) throw new ProtocolError("TransportUnavailable", "not attached to the gateway");
+    return this.client.request(method, payload);
+  }
+
+  /** Makes this window the active one (starts a handoff when another window holds the lease). */
+  activate(): Promise<Record<string, unknown>> {
+    return this.req("coordinator.activate");
+  }
+
+  deactivate(): Promise<Record<string, unknown>> {
+    const l = this.snapshot?.lease;
+    if (!this.holds() || !l) return Promise.reject(new ProtocolError("NotActive", "this window is not the active workspace"));
+    return this.req("coordinator.deactivate", { generation: l.generation });
+  }
+
+  reconcile(): Promise<Record<string, unknown>> {
+    return this.req("coordinator.reconcile");
+  }
+
+  /** Asks the gateway to route `workspace_info` to the active window (the same path MCP tools will use). */
+  workspaceInfo(): Promise<Record<string, unknown>> {
+    return this.req("internal.workspaceInfo");
+  }
+
+  private async syncHost(): Promise<void> {
+    const l = this.snapshot?.lease;
+    const desired = this.holds() && l?.workspaceIdentity ? { generation: l.generation, workspaceIdentity: l.workspaceIdentity } : undefined;
+    const same = desired === this.hostLease || (desired && this.hostLease && desired.generation === this.hostLease.generation && desired.workspaceIdentity === this.hostLease.workspaceIdentity);
+    if (same) return;
+    try {
+      if (desired) await this.d.bridgeCall("lease.set", { ...desired }, 5000);
+      else await this.d.bridgeCall("lease.clear", {}, 5000);
+      this.hostLease = desired;
+    } catch (e) {
+      this.hostLease = undefined; // unknown: retried on the next snapshot, execution fails closed meanwhile
+      this.d.log(`host lease sync failed: ${sanitizeDiagnostic(e instanceof Error ? e.message : "error")}`);
+    }
+  }
+
+  /** Executes a gateway-dispatched call: re-validated here, then fenced again on the workspace host. */
+  private async execute(payload: Record<string, unknown>): Promise<Record<string, unknown>> {
+    const env = parseExecution(payload);
+    await this.chain; // let a just-received activation reach the workspace host first
+    const l = this.snapshot?.lease;
+    if (!this.holds() || !l || l.generation !== env.activationGeneration || l.workspaceIdentity !== env.workspaceIdentity || env.windowInstanceId !== this.d.windowInstanceId) {
+      throw new ProtocolError("WorkspaceChanged", "this window no longer holds the workspace the call was created for");
+    }
+    const remaining = Math.max(1, env.deadlineUnixMs - Date.now());
+    return this.d.bridgeCall("exec", env as unknown as Record<string, unknown>, remaining);
+  }
+
+  dispose(): void {
+    this.disposed = true;
+    this.listeners.clear();
+    this.client = undefined;
+  }
+}

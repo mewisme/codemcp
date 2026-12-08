@@ -1,0 +1,192 @@
+import { ProtocolError, sanitizeDiagnostic, type BuildIdentity } from "@codemcp/protocol";
+import { GatewayProcess } from "./gateway.js";
+import { readEndpoint, type EndpointInfo } from "./endpoint.js";
+import { IpcClient } from "./ipc-client.js";
+
+export type Link =
+  | { state: "connecting" }
+  | { state: "attached"; owner: boolean; gatewayVersion: string; pid: number }
+  | { state: "reconnecting"; attempt: number; reason: string }
+  | { state: "failed"; reason: string }
+  | { state: "stopped" };
+
+export interface SupervisorOptions {
+  /** Resolves the coordination directory (asked of the gateway binary so it is defined in one place). */
+  stateDir: () => Promise<string>;
+  gatewayBinary: string;
+  identity: BuildIdentity;
+  windowInstanceId: string;
+  editor: string;
+  env?: NodeJS.ProcessEnv;
+  log?: (line: string) => void;
+  sleep?: (ms: number) => Promise<void>;
+  random?: () => number;
+  maxAttempts?: number;
+}
+
+/**
+ * Keeps this window attached to the machine's single gateway.
+ *
+ * Election: attach to a running gateway if there is one; otherwise spawn one as a child. The gateway holds an OS
+ * lock, so concurrent spawns by several windows yield exactly one owner; the losers exit with code 3 and attach.
+ * If the connection drops (the owning window closed, crash), the loop runs the election again with bounded,
+ * jittered backoff. Closing the owner window ends the gateway; the surviving windows start a new one.
+ */
+export class GatewaySupervisor {
+  link: Link = { state: "connecting" };
+  private client: IpcClient | undefined;
+  private child: GatewayProcess | undefined;
+  private stopped = false;
+  private linkListeners = new Set<(l: Link) => void>();
+  private attachListeners = new Set<(c: IpcClient) => void>();
+  private dir: Promise<string> | undefined;
+  private firstSettled: (() => void) | undefined;
+  private readonly sleep: (ms: number) => Promise<void>;
+  private readonly random: () => number;
+
+  constructor(private readonly o: SupervisorOptions) {
+    this.sleep = o.sleep ?? ((ms) => new Promise((r) => setTimeout(r, ms)));
+    this.random = o.random ?? Math.random;
+  }
+
+  get current(): IpcClient | undefined {
+    return this.client && !this.client.isClosed ? this.client : undefined;
+  }
+
+  onLink(fn: (l: Link) => void): { dispose(): void } {
+    this.linkListeners.add(fn);
+    return { dispose: () => this.linkListeners.delete(fn) };
+  }
+
+  /** Called after every successful (re)attach, before the link is announced as attached. */
+  onAttached(fn: (c: IpcClient) => void): { dispose(): void } {
+    this.attachListeners.add(fn);
+    return { dispose: () => this.attachListeners.delete(fn) };
+  }
+
+  private setLink(l: Link): void {
+    this.link = l;
+    for (const f of this.linkListeners) f(l);
+  }
+
+  /** Starts the election loop; resolves once the first attempt ended in `attached` or `failed`. */
+  start(): Promise<void> {
+    const first = new Promise<void>((resolve) => { this.firstSettled = resolve; });
+    void this.loop();
+    return first;
+  }
+
+  private settleFirst(): void {
+    this.firstSettled?.();
+    this.firstSettled = undefined;
+  }
+
+  private async loop(): Promise<void> {
+    let attempt = 0;
+    let reason = "";
+    const max = this.o.maxAttempts ?? 40;
+    while (!this.stopped) {
+      this.setLink(attempt === 0 ? { state: "connecting" } : { state: "reconnecting", attempt, reason });
+      try {
+        const client = await this.attachOnce();
+        if (this.stopped) { client.close(); break; }
+        attempt = 0;
+        this.client = client;
+        for (const f of this.attachListeners) f(client);
+        const owner = this.child?.state.state === "ready";
+        const info = client.helloInfo;
+        this.setLink({ state: "attached", owner, gatewayVersion: info.gatewayVersion, pid: info.pid });
+        this.settleFirst();
+        await new Promise<void>((resolve) => client.onClose(resolve));
+        this.client = undefined;
+        reason = "gateway connection lost";
+        this.o.log?.(reason);
+      } catch (e) {
+        reason = sanitizeDiagnostic(e instanceof Error ? e.message : "attach failed");
+        if (e instanceof ProtocolError && e.code === "ProtocolMismatch") {
+          this.setLink({ state: "failed", reason });
+          this.settleFirst();
+          return;
+        }
+        attempt += 1;
+        if (attempt > max) {
+          this.setLink({ state: "failed", reason: `gave up after ${max} attempts: ${reason}` });
+          this.settleFirst();
+          return;
+        }
+      }
+      if (!this.stopped) {
+        attempt = Math.max(attempt, 1);
+        await this.sleep(Math.min(150 * 2 ** (attempt - 1), 2000) + Math.floor(this.random() * 250));
+      }
+    }
+  }
+
+  private async connectTo(ep: EndpointInfo): Promise<IpcClient> {
+    const { client, hello } = await IpcClient.connect(ep, this.o.identity, this.o.windowInstanceId, this.o.editor);
+    client.helloInfo = {
+      gatewayVersion: typeof hello["gatewayVersion"] === "string" ? hello["gatewayVersion"] : "unknown",
+      pid: typeof hello["pid"] === "number" ? hello["pid"] : -1,
+      snapshot: hello["snapshot"],
+    };
+    return client;
+  }
+
+  private stateDir(): Promise<string> {
+    this.dir ??= this.o.stateDir();
+    return this.dir.catch((e: unknown) => {
+      this.dir = undefined;
+      throw e;
+    });
+  }
+
+  private async attachOnce(): Promise<IpcClient> {
+    const dir = await this.stateDir();
+    const existing = readEndpoint(dir);
+    if (existing) {
+      try {
+        return await this.connectTo(existing);
+      } catch (e) {
+        if (e instanceof ProtocolError && e.code === "ProtocolMismatch") throw e;
+        // stale endpoint file or dead gateway: fall through and try to become the owner
+      }
+    }
+    if (!this.child || this.child.state.state === "failed" || this.child.state.state === "stopped" || this.child.state.state === "busy") {
+      this.child = new GatewayProcess(this.o.gatewayBinary, this.o.log, this.o.env ?? process.env);
+    }
+    const st = await this.child.start();
+    if (st.state === "ready") {
+      const ep = readEndpoint(dir);
+      if (!ep) throw new ProtocolError("TransportUnavailable", "gateway started without an endpoint");
+      return this.connectTo(ep);
+    }
+    if (st.state === "busy") {
+      // Another window won the election: wait for its endpoint to appear and attach to it.
+      this.child = undefined;
+      for (let i = 0; i < 50 && !this.stopped; i++) {
+        const ep = readEndpoint(dir);
+        if (ep) {
+          try { return await this.connectTo(ep); } catch (e) { if (e instanceof ProtocolError && e.code === "ProtocolMismatch") throw e; }
+        }
+        await this.sleep(100);
+      }
+      throw new ProtocolError("TransportUnavailable", "the gateway owner did not publish a usable endpoint");
+    }
+    throw new ProtocolError("TransportUnavailable", st.state === "failed" ? st.reason : "gateway did not start");
+  }
+
+  /** Restarts the owned gateway child (no effect when attached to another window's gateway). */
+  async restartOwned(): Promise<void> {
+    if (this.child) await this.child.stop();
+    this.client?.close();
+  }
+
+  async stop(): Promise<void> {
+    this.stopped = true;
+    this.client?.close();
+    await this.child?.stop();
+    this.child = undefined;
+    this.setLink({ state: "stopped" });
+    this.settleFirst();
+  }
+}

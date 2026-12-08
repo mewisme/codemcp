@@ -6,13 +6,26 @@
   "publisher": "mewisme",
   "private": true,
   "license": "MIT",
-  "repository": { "type": "git", "url": "https://github.com/mewisme/codemcp" },
-  "engines": { "vscode": "^1.93.0" },
-  "categories": ["Other"],
+  "repository": {
+    "type": "git",
+    "url": "https://github.com/mewisme/codemcp"
+  },
+  "engines": {
+    "vscode": "^1.93.0"
+  },
+  "categories": [
+    "Other"
+  ],
   "main": "./dist/extension.js",
-  "extensionKind": ["ui"],
-  "extensionPack": ["mewisme.codemcp-workspace"],
-  "activationEvents": ["onStartupFinished"],
+  "extensionKind": [
+    "ui"
+  ],
+  "extensionPack": [
+    "mewisme.codemcp-workspace"
+  ],
+  "activationEvents": [
+    "onStartupFinished"
+  ],
   "capabilities": {
     "untrustedWorkspaces": {
       "supported": "limited",
@@ -25,14 +38,58 @@
   },
   "contributes": {
     "viewsContainers": {
-      "activitybar": [{ "id": "codemcp", "title": "CodeMCP", "icon": "media/codemcp.svg" }]
+      "activitybar": [
+        {
+          "id": "codemcp",
+          "title": "CodeMCP",
+          "icon": "media/codemcp.svg"
+        }
+      ]
     },
     "views": {
-      "codemcp": [{ "id": "codemcp.status", "name": "Status" }]
+      "codemcp": [
+        {
+          "id": "codemcp.status",
+          "name": "Status"
+        }
+      ]
     },
     "commands": [
-      { "command": "codemcp.showStatus", "title": "Show Status", "category": "CodeMCP" },
-      { "command": "codemcp.restartGateway", "title": "Restart Gateway", "category": "CodeMCP" }
+      {
+        "command": "codemcp.showStatus",
+        "title": "Show Status",
+        "category": "CodeMCP"
+      },
+      {
+        "command": "codemcp.pickWorkspace",
+        "title": "Choose Active Workspace…",
+        "category": "CodeMCP",
+        "icon": "$(account)"
+      },
+      {
+        "command": "codemcp.activateHere",
+        "title": "Activate Here",
+        "category": "CodeMCP",
+        "icon": "$(record)"
+      },
+      {
+        "command": "codemcp.deactivate",
+        "title": "Deactivate",
+        "category": "CodeMCP",
+        "icon": "$(circle-slash)",
+        "enablement": "codemcp.holdsLease"
+      },
+      {
+        "command": "codemcp.reconcile",
+        "title": "Reconcile Blocked Workspace…",
+        "category": "CodeMCP",
+        "enablement": "codemcp.blocked"
+      },
+      {
+        "command": "codemcp.restartGateway",
+        "title": "Restart Gateway",
+        "category": "CodeMCP"
+      }
     ],
     "configuration": {
       "title": "CodeMCP",
@@ -45,6 +102,25 @@
           "description": "How long to wait for the workspace companion before reporting it as missing."
         }
       }
+    },
+    "menus": {
+      "view/title": [
+        {
+          "command": "codemcp.activateHere",
+          "when": "view == codemcp.status && !codemcp.holdsLease",
+          "group": "navigation@1"
+        },
+        {
+          "command": "codemcp.deactivate",
+          "when": "view == codemcp.status && codemcp.holdsLease",
+          "group": "navigation@1"
+        },
+        {
+          "command": "codemcp.pickWorkspace",
+          "when": "view == codemcp.status",
+          "group": "navigation@2"
+        }
+      ]
     }
   },
   "scripts": {

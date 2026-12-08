@@ -11,8 +11,7 @@ exports.run = async function run() {
   assert.equal(s.companion.state, "missing", JSON.stringify(s.companion));
   assert.match(s.companion.reason, /not installed|did not activate/);
   // the gateway is independent of the companion and still runs
-  const g = await waitForStatus((x) => x.gateway.state !== "starting", 20000, "gateway");
-  assert.equal(g.gateway.state, "ready");
+  const g = await waitForStatus((x) => x.link.state === "attached", 20000, "gateway");
   await assert.rejects(() => vscode.commands.executeCommand("_codemcp.bridgeCall", "ping"), /not connected|TransportUnavailable/i);
-  record("missing")({ gatewayPid: g.gateway.pid });
+  record("missing")({ gatewayPid: g.link.pid });
 };
