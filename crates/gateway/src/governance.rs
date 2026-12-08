@@ -232,6 +232,7 @@ pub fn review(tool: &str, args: &Value) -> Result<(), String> {
         "browser_type" => fits("the text", s("text"), 300),
         "browser_open" | "browser_navigate" => fits("the URL", s("url"), 2048),
         "agent_send" | "agent_revive" => fits("the message", s("message"), 1500),
+        "review_assist" => fits("the focus", s("focus"), 500),
         "agent_spawn" => {
             if s("mode") == "write" {
                 fits("the prompt of a write agent", s("prompt"), 1500)?;
@@ -279,7 +280,7 @@ pub fn grant_label(tool: &str, args: &Value) -> Option<&'static str> {
         "rename_path" => Some("Allow this rename for the session"),
         "agent_spawn" => Some("Allow agents with this mode and claims for the session"),
         "agent_send" => Some("Allow messages to this agent for the session"),
-        "agent_revive" | "agent_discard" => None,
+        "agent_revive" | "agent_discard" | "review_assist" => None,
         "browser_open" | "browser_navigate" => Some("Allow this site for the session"),
         "browser_click" => Some("Allow clicks in this browser session"),
         "browser_type" => None,
@@ -590,6 +591,10 @@ fn summary_raw(tool: &str, args: &Value) -> Vec<String> {
         "agent_revive" => vec![
             format!("Continue agent {} as a new attempt: {}", s("agentId"), s("message")),
             "The earlier attempt's effects are unknown and are not repeated.".to_owned(),
+        ],
+        "review_assist" => vec![
+            format!("Start read-only reviewer agents for review {}", s("reviewId")),
+            "They receive the reviewed diff, run in the agent program's read-only sandbox and cannot change files.".to_owned(),
         ],
         "agent_discard" => vec![
             format!("Delete the isolated working copy of agent {}", s("agentId")),
@@ -1357,7 +1362,7 @@ mod tests {
     #[test]
     fn reviving_and_discarding_agents_are_approved_each_time_and_isolation_changes_the_spawn_grant()
     {
-        for tool in ["agent_revive", "agent_discard"] {
+        for tool in ["agent_revive", "agent_discard", "review_assist"] {
             assert!(needs_approval(Category::Control, tool), "{tool}");
             assert!(grant_label(tool, &json!({})).is_none(), "{tool}");
         }
