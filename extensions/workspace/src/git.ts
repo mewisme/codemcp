@@ -30,6 +30,25 @@ export function gitArgs(o: GitOp): string[] {
   }
 }
 
+/** Argument prefix for commands that may run the user's hooks: everything of BASE except the hooks override. */
+export const HOOKED_BASE = BASE.filter((_, i) => !(BASE[i] === "-c" && BASE[i + 1]?.startsWith("core.hooksPath=")) && !(BASE[i]?.startsWith("core.hooksPath=") ?? false));
+
+export interface GitRun {
+  code: number;
+  stdout: Buffer;
+  /** First part of stderr, for messages. */
+  stderr: string;
+  truncated: boolean;
+}
+
+export interface GitRunOptions {
+  /** Added to the sanitized environment (for example GIT_INDEX_FILE). */
+  env?: Record<string, string> | undefined;
+  stdin?: string | Buffer | undefined;
+  maxBytes?: number | undefined;
+  timeoutMs?: number | undefined;
+}
+
 export interface GitResult {
   stdout: string;
   truncated: boolean;
@@ -87,6 +106,35 @@ export async function runGit(args: string[], cwd: string, maxBytes: number, sign
       resolve({ stdout: out.length > maxBytes ? out.subarray(0, maxBytes).toString("utf8") : out.toString("utf8"), truncated: out.length > maxBytes });
     });
     child.stdin?.end();
+  });
+}
+
+/**
+ * Runs git and returns its exit status instead of failing on a non-zero one, for callers that interpret it. The same
+ * safeguards apply: absolute git, no filter drivers, sanitized environment, no prompts.
+ */
+export async function runGitRaw(args: string[], cwd: string, signal: AbortSignal, o: GitRunOptions = {}): Promise<GitRun> {
+  resolvedGit ??= resolveGit();
+  const git = resolvedGit;
+  if (git === undefined) throw new ProtocolError("UnsupportedCapability", "git is not installed on the workspace host");
+  await assertNoFilterDrivers(git, cwd, signal);
+  const max = o.maxBytes ?? 4_194_304;
+  return new Promise((resolve, reject) => {
+    const child = execFile(git, args, { cwd, env: { ...safeEnv(process.env), GIT_TERMINAL_PROMPT: "0", GIT_OPTIONAL_LOCKS: "0", GIT_CONFIG_NOSYSTEM: "1", ...o.env }, timeout: o.timeoutMs ?? 60_000, maxBuffer: max + 1, windowsHide: true, encoding: "buffer", signal }, (err, stdout, stderr) => {
+      const out = Buffer.from(stdout);
+      const errText = Buffer.from(stderr).toString("utf8").slice(0, 600);
+      if (signal.aborted) return reject(new ProtocolError("Cancelled", "git was cancelled"));
+      if (err) {
+        const e = err as NodeJS.ErrnoException & { code?: string | number };
+        if (e.code === "ENOENT") return reject(new ProtocolError("UnsupportedCapability", "git is not installed on the workspace host"));
+        if (e.code === "ERR_CHILD_PROCESS_STDIO_MAXBUFFER") return resolve({ code: 0, stdout: out.subarray(0, max), stderr: errText, truncated: true });
+        if (typeof e.code === "number") return resolve({ code: e.code, stdout: out, stderr: errText, truncated: false });
+        return reject(new ProtocolError("Internal", "git could not be run"));
+      }
+      resolve({ code: 0, stdout: out, stderr: errText, truncated: false });
+    });
+    if (o.stdin !== undefined) child.stdin?.end(o.stdin);
+    else child.stdin?.end();
   });
 }
 

@@ -184,6 +184,11 @@ async function toProposalFiles(c: ToolCtx, edit: EditApi, files: FileEdit[]): Pr
   return out;
 }
 
+/** Turns computed edits into a stored proposal with diffs; nothing is changed. */
+export async function proposalFromEdits(c: ToolCtx, env: ExecutionEnvelope, kind: string, files: FileEdit[]): Promise<ToolResult> {
+  return describe(c.proposals.create(env, kind, await toProposalFiles(c, need(c), files)));
+}
+
 /** `lsp_rename`: the language server's rename as a proposal. */
 export async function lspRename(a: Record<string, unknown>, c: ToolCtx, env: ExecutionEnvelope): Promise<ToolResult> {
   const edit = need(c);

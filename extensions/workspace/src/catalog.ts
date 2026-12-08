@@ -1,6 +1,7 @@
 import { fileURLToPath } from "node:url";
 import { ProtocolError, type ExecutionEnvelope, type WorkspaceRoot } from "@codemcp/protocol";
 import { resolveCwd, rootFsPath } from "./cwd.js";
+import { gitCommitApply, gitCommitPlan, gitConflicts, gitHunks, gitResolvePreview, gitShow, type CommitPlanStore, type VcsApi } from "./gitops.js";
 import { astGrammarInstall, astGrammars, type GrammarFetch } from "./grammars.js";
 import { astSearch, outlineOf, type AstApi } from "./ast.js";
 import { debugAdopt, debugBreakpointAdd, debugBreakpointRemove, debugBreakpoints, debugControl, debugEvaluate, debugInspect, debugLaunch, debugSessions, type DebugRegistry } from "./debug.js";
@@ -43,6 +44,10 @@ export interface ToolCtx {
   edit?: EditApi | undefined;
   /** Downloads pinned grammar assets; returns undefined when downloads are turned off. */
   grammarFetch?: (() => GrammarFetch | undefined) | undefined;
+  /** Diff reading and commit rules (native module); undefined when it is unavailable. */
+  vcs?: VcsApi | undefined;
+  /** Commit plans created by git_commit_plan and consumed by git_commit_apply. */
+  commitPlans: CommitPlanStore;
   /** Edit proposals created by previews and consumed by edit_apply. */
   proposals: ProposalStore;
   /** Background processes and test runs started for MCP callers. */
@@ -449,6 +454,12 @@ export const CATALOG: Record<string, CatalogEntry> = {
   git_status: { category: "read", run: (a, c) => gitTool(a, c, "status") },
   git_diff: { category: "read", run: (a, c) => gitTool(a, c, "diff") },
   git_log: { category: "read", run: (a, c) => gitTool(a, c, "log") },
+  git_hunks: { category: "read", run: gitHunks },
+  git_show: { category: "read", run: gitShow },
+  git_conflicts: { category: "read", run: gitConflicts },
+  git_resolve_preview: { category: "read", run: gitResolvePreview },
+  git_commit_plan: { category: "read", run: gitCommitPlan },
+  git_commit_apply: { category: "write", run: gitCommitApply },
   edit_file: { category: "write", run: editFile },
   edit_lines: { category: "write", run: editLines },
   edit_apply: { category: "write", run: editApply },

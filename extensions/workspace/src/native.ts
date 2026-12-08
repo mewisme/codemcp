@@ -12,6 +12,11 @@ export interface NativeApi {
   astLanguageForPath(path: string): string | null;
   astSearch(language: string, source: string, pattern: string, maxResults: number, maxSnippetChars: number): string;
   astOutline(language: string, source: string, maxResults: number): string;
+  vcsParseDiff(text: string): string;
+  vcsSelectPatch(diffText: string, path: string, idsJson: string): string;
+  vcsValidateMessage(message: string, changedJson: string): string;
+  vcsOrderGroups(depsJson: string): string;
+  vcsForbiddenPath(path: string): string | null;
   astResolveLanguage(alias: string): string | null;
   astSetGrammarDir(dir: string): void;
   astGrammarStatus(): string;
