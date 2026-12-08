@@ -1,0 +1,12 @@
+{
+  "name": "codemcp-integration-tests",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "test": "node run.mjs"
+  },
+  "dependencies": {
+    "@codemcp/protocol": "workspace:*"
+  }
+}

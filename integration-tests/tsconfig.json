@@ -1,0 +1,27 @@
+{
+  "extends": "../tsconfig.base.json",
+  "compilerOptions": {
+    "outDir": "dist-types",
+    "rootDir": ".",
+    "types": [
+      "node",
+      "vscode"
+    ],
+    "emitDeclarationOnly": true
+  },
+  "include": [
+    "src",
+    "test"
+  ],
+  "references": [
+    {
+      "path": "../packages/protocol"
+    },
+    {
+      "path": "../extensions/ui"
+    },
+    {
+      "path": "../extensions/workspace"
+    }
+  ]
+}
