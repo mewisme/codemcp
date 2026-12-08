@@ -45,6 +45,10 @@ pub enum ErrorCode {
     InvalidRequest,
     /// The method is not known to the callee.
     UnknownMethod,
+    /// The target changed since the caller last saw it (stale document version, existing destination).
+    Conflict,
+    /// The caller exceeded its request rate.
+    RateLimited,
     /// Unexpected internal failure (message is sanitized).
     Internal,
 }

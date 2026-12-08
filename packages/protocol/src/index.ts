@@ -22,6 +22,8 @@ export const ERROR_CODES = [
   "PayloadTooLarge",
   "InvalidRequest",
   "UnknownMethod",
+  "Conflict",
+  "RateLimited",
   "Internal",
 ] as const;
 export type ErrorCode = (typeof ERROR_CODES)[number];
