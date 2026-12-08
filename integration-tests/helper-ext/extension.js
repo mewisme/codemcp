@@ -13,6 +13,7 @@ exports.activate = () => {
   let cfg;
   try { cfg = JSON.parse(fs.readFileSync(trigger, "utf8")); fs.unlinkSync(trigger); } catch { return; }
   process.env.CODEMCP_TEST_OUT = cfg.out;
+  Object.assign(process.env, cfg.env ?? {});
   setTimeout(async () => {
     let result;
     try {

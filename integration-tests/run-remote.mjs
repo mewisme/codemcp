@@ -20,9 +20,13 @@ const wslVsix = wsl(`wslpath -a '${vsix.replace(/\\/g, "/")}'`).trim();
 const server = "~/.cursor-server/bin/*/bin/cursor-server";
 wsl(`mkdir -p ${remoteRoot}/workspace && printf 'hello\\n' > ${remoteRoot}/workspace/a.txt`);
 console.log(wsl(`${server} --install-extension '${wslVsix}' 2>&1 | tail -1`).trim());
+// Agents: build the labelled fake agent program inside the distro and point the machine-scoped setting at it.
+const fake = wsl(`cd '${wsl(`wslpath -a '${root.replace(/\\/g, "/")}'`).trim()}' && CARGO_TARGET_DIR=$HOME/.cache/cm-target cargo build -p codemcp-agents --bin fake-codex >&2 && echo $HOME/.cache/cm-target/debug/fake-codex`).trim();
+const settingsPath = "~/.cursor-server/data/Machine/settings.json";
+wsl(`mkdir -p ~/.cursor-server/data/Machine && printf '{"codemcp.agents.codexPath": "%s"}' '${fake}' > ${settingsPath}`);
 const work = mkdtempSync(join(tmpdir(), "codemcp-it-remote-"));
 const out = join(work, "out.json");
-writeFileSync(join(tmpdir(), "codemcp-it-trigger.json"), JSON.stringify({ out, close: true, suite: "suite-both.cjs" }));
+writeFileSync(join(tmpdir(), "codemcp-it-trigger.json"), JSON.stringify({ out, close: true, env: { CODEMCP_FAKE_CODEX: fake }, suite: "suite-both.cjs" }));
 spawn(exe, ["--remote", `wsl+${distro}`, `--extensionDevelopmentPath=${join(root, "extensions/ui")}`, `--extensionDevelopmentPath=${join(here, "helper-ext")}`, "--new-window", `${remoteRoot}/workspace`], { stdio: "ignore", detached: true }).unref();
 const end = Date.now() + 240_000;
 while (!existsSync(`${out}.result`) && Date.now() < end) await new Promise((r) => setTimeout(r, 1000));
@@ -34,6 +38,6 @@ if (existsSync(`${out}.result`)) {
   const rec = existsSync(out) ? JSON.parse(readFileSync(out, "utf8")) : {};
   console.log(r.ok ? `PASS remote workspace host: remote=${rec.remoteName} platform=${rec.platform}` : `FAIL ${r.error}`);
 } else console.log("FAIL timeout waiting for the remote window");
-try { wsl(`${server} --uninstall-extension mewisme.codemcp-workspace 2>&1 | tail -1; rm -rf ${remoteRoot}`); } catch { /* best effort */ }
+try { wsl(`rm -f ${settingsPath}; ${server} --uninstall-extension mewisme.codemcp-workspace 2>&1 | tail -1; rm -rf ${remoteRoot}`); } catch { /* best effort */ }
 rmSync(work, { recursive: true, force: true });
 process.exit(ok ? 0 : 1);

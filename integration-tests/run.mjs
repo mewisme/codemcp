@@ -27,6 +27,8 @@ for (const version of versions) {
     const userData = join(work, "user");
     mkdirSync(join(userData, "User"), { recursive: true });
     writeFileSync(join(userData, "User", "settings.json"), JSON.stringify({ "codemcp.bridge.companionTimeoutMs": 2000, "security.workspace.trust.enabled": false, "telemetry.telemetryLevel": "off", "update.mode": "none" }));
+    const fake = join(root, "target", "debug", process.platform === "win32" ? "fake-codex.exe" : "fake-codex");
+    if (existsSync(fake)) writeFileSync(join(userData, "User", "settings.json"), JSON.stringify({ ...JSON.parse(readFileSync(join(userData, "User", "settings.json"), "utf8")), "codemcp.agents.codexPath": fake }));
     const folder = join(work, "workspace");
     cpSync(join(here, "fixtures/workspace"), folder, { recursive: true });
     const out = join(work, "out.json");
@@ -37,7 +39,7 @@ for (const version of versions) {
         extensionDevelopmentPath: scenario.dev.map((d) => join(root, d)),
         extensionTestsPath: join(here, "host", scenario.suite),
         launchArgs: [folder, "--user-data-dir", userData, "--extensions-dir", join(work, "ext"), "--disable-gpu", "--disable-workspace-trust"],
-        extensionTestsEnv: { CODEMCP_TEST_OUT: out, CODEMCP_STATE_DIR: join(work, "state") },
+        extensionTestsEnv: { CODEMCP_TEST_OUT: out, CODEMCP_STATE_DIR: join(work, "state"), ...(existsSync(fake) ? { CODEMCP_FAKE_CODEX: fake } : {}) },
       });
       // After the window closed, the gateway child must be gone (no orphan).
       const rec = JSON.parse(readFileSync(out, "utf8"));

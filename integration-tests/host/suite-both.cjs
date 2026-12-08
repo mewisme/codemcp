@@ -76,7 +76,7 @@ exports.run = async function run() {
     const st = await vscode.commands.executeCommand("_codemcp.getStatus");
     const me = st.coordination.windows.find((w) => w.windowId === st.windowInstanceId);
     let n = 0;
-    const CATS = { read_file: "read", list_files: "read", search_text: "read", get_diagnostics: "read", find_symbols: "read", go_to_definition: "read", find_references: "read", git_status: "read", git_diff: "read", git_log: "read", skill_list: "read", skill_read: "read", project_context: "read", memory_search: "read", memory_list: "read", memory_save: "write", memory_update: "write", memory_delete: "write", edit_file: "write", write_file: "write", delete_path: "write", rename_path: "write", run_command: "execute" };
+    const CATS = { read_file: "read", list_files: "read", search_text: "read", get_diagnostics: "read", find_symbols: "read", go_to_definition: "read", find_references: "read", git_status: "read", git_diff: "read", git_log: "read", skill_list: "read", skill_read: "read", project_context: "read", memory_search: "read", memory_list: "read", memory_save: "write", memory_update: "write", memory_delete: "write", agent_spawn: "control", agent_list: "read", agent_get: "read", agent_wait: "read", agent_send: "control", agent_cancel: "control", agent_task_get: "read", edit_file: "write", write_file: "write", delete_path: "write", rename_path: "write", run_command: "execute" };
     const tool = (name, args) => vscode.commands.executeCommand("_codemcp.bridgeCall", "exec", {
       requestId: "suite-" + ++n, operationId: "suite-op-" + n, callerId: "suite", windowInstanceId: st.windowInstanceId, workspaceIdentity: me.workspaceIdentity,
       activationGeneration: st.coordination.generation, tool: name, category: CATS[name], args, deadlineUnixMs: Date.now() + 60000,
@@ -194,6 +194,27 @@ exports.run = async function run() {
     assert.ok(pc.structuredContent.sources.every((x) => x.bytes <= x.budget + 400));
     await vscode.commands.executeCommand("workbench.action.revertAndCloseActiveEditor");
     await sc("delete_path", { path: ".github", recursive: true });
+
+    // Agents: the real extension, real native engine and real child processes; the agent program is the labelled
+    // test double fake-codex, configured through the real codemcp.agents.codexPath setting (skipped where it is absent).
+    if (process.env.CODEMCP_FAKE_CODEX) {
+      const sp = await sc("agent_spawn", { prompt: "report on a.txt" });
+      assert.ok(sp._task && sp._task.taskId === sp.agentId, JSON.stringify(sp));
+      const w = await sc("agent_wait", { agentId: sp.agentId, timeoutMs: 30000 });
+      assert.equal(w.state, "idle", JSON.stringify(w));
+      assert.equal(w.result, "fake answer to: report on a.txt");
+      const long = await sc("agent_spawn", { prompt: "sleep:30000 long" });
+      const seen = await vscode.commands.executeCommand("_codemcp.bridgeCall", "agents.monitor", { identity: me.workspaceIdentity });
+      assert.ok(seen.agents.some((a) => a.agentId === long.agentId), "the editor user sees every agent");
+      await vscode.commands.executeCommand("_codemcp.bridgeCall", "agents.monitor", { identity: me.workspaceIdentity, cancel: long.agentId });
+      let g;
+      for (let i = 0; i < 100; i++) { g = await sc("agent_get", { agentId: long.agentId }); if (g.state === "cancelled") break; await new Promise((r) => setTimeout(r, 100)); }
+      assert.equal(g.state, "cancelled", "the user can cancel any agent: " + JSON.stringify(g));
+      assert.ok((await vscode.commands.getCommands(true)).includes("codemcp.agents.monitor"), "the monitor command is contributed");
+      await sc("agent_spawn", { prompt: "sleep:30000 fenced" });
+      const entries2 = await vscode.workspace.fs.readDirectory(folder);
+      assert.ok(!entries2.some(([n]) => /agent|sqlite/i.test(n)), "agent state lives outside the project");
+    }
 
     // Git (the suite itself runs on the local machine, so it can only prepare a repository for local windows)
     if (!vscode.env.remoteName) {

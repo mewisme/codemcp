@@ -11,7 +11,7 @@ const ID: BuildIdentity = { componentVersion: "0.1.0", protocolVersion: PROTOCOL
 const FACTS = { remoteName: "wsl", platform: "linux", arch: "x64", isTrusted: () => true, workspaceFolderCount: () => 1, workspaceRoots: () => [] };
 
 function makeHost(identity = ID, native: { state: "loaded" | "unavailable"; version?: string; reason?: string } = { state: "loaded", version: "0.1.0" }): WorkspaceHost {
-  return new WorkspaceHost({ identity, native: { state: native }, facts: FACTS, files: nodeFileAccess(), editor: fakeEditor(new Map()), memory: () => undefined, home: undefined, now: () => Date.now() });
+  return new WorkspaceHost({ identity, native: { state: native }, facts: FACTS, files: nodeFileAccess(), editor: fakeEditor(new Map()), memory: () => undefined, agents: { open: () => undefined, fenceAll: () => undefined }, home: undefined, now: () => Date.now() });
 }
 
 let counter = 0;

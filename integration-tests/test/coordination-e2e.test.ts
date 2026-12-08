@@ -51,7 +51,7 @@ function stateEnv(): { env: NodeJS.ProcessEnv; dir: string } {
 
 async function window(name: string, env: NodeJS.ProcessEnv, folder: string): Promise<Win> {
   const host = new WorkspaceHost({
-    identity: ID, native: { state: { state: "loaded", version: ID.componentVersion } }, now: () => Date.now(), files: nodeFileAccess(), editor: fakeEditor(new Map()), memory: () => undefined, home: undefined,
+    identity: ID, native: { state: { state: "loaded", version: ID.componentVersion } }, now: () => Date.now(), files: nodeFileAccess(), editor: fakeEditor(new Map()), memory: () => undefined, agents: { open: () => undefined, fenceAll: () => undefined }, home: undefined,
     facts: { remoteName: null, platform: "win32", arch: "x64", isTrusted: () => true, workspaceFolderCount: () => 1,
       workspaceRoots: () => [{ name: name, uri: `file:///${folder}`, scheme: "file", authority: "", index: 0 }] },
   });

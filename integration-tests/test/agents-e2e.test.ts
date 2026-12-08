@@ -1,0 +1,207 @@
+/* eslint-disable @typescript-eslint/no-explicit-any -- JSON-RPC replies are inspected structurally in these tests */
+// MCP clients → real gateway binary → real coordination → real WorkspaceHost → REAL native agent engine → real child
+// process. Substituted pieces: the VS Code command transport, the approval modal (auto-allows once) and the agent
+// program, which is the labelled test double `fake-codex`.
+import { existsSync, mkdtempSync, readFileSync, rmSync } from "node:fs";
+import { createRequire } from "node:module";
+import { tmpdir } from "node:os";
+import { dirname, join, resolve } from "node:path";
+import { fileURLToPath, pathToFileURL } from "node:url";
+import { Client } from "@modelcontextprotocol/sdk/client/index.js";
+import { StreamableHTTPClientTransport } from "@modelcontextprotocol/sdk/client/streamableHttp.js";
+import { afterEach, beforeAll, describe, expect, it } from "vitest";
+import { PROTOCOL_VERSION, ProtocolError, encodeEnvelope, makeRequest, parseEnvelope, type BuildIdentity, type ErrorCode } from "@codemcp/protocol";
+import { Coordination } from "../../extensions/ui/src/coordination.js";
+import { resolveStateDir } from "../../extensions/ui/src/endpoint.js";
+import { GatewaySupervisor } from "../../extensions/ui/src/supervisor.js";
+import { nodeFileAccess } from "../../extensions/workspace/src/files-node.js";
+import { loadNative, type AgentEngineHandle } from "../../extensions/workspace/src/native.js";
+import { fakeEditor } from "../../extensions/workspace/test/support/fake-editor.js";
+import { WorkspaceHost } from "../../extensions/workspace/src/host.js";
+
+const here = dirname(fileURLToPath(import.meta.url));
+const exe = process.platform === "win32" ? ".exe" : "";
+const BIN = resolve(here, "../../extensions/ui/bin", `codemcp-gateway${exe}`);
+const FAKE = resolve(here, "../../target/debug", `fake-codex${exe}`);
+const WS_EXT = resolve(here, "../../extensions/workspace");
+const ID: BuildIdentity = { componentVersion: (JSON.parse(readFileSync(resolve(here, "../../package.json"), "utf8")) as { version: string }).version, protocolVersion: PROTOCOL_VERSION };
+const sleep = (ms: number): Promise<void> => new Promise<void>((r) => setTimeout(r, ms));
+const MODERN = "2026-07-28";
+const TASKS = "io.modelcontextprotocol/tasks";
+const req = createRequire(import.meta.url);
+
+beforeAll(() => {
+  for (const f of [BIN, FAKE]) if (!existsSync(f)) throw new Error(`${f} missing: build the native artifacts and \`cargo build -p codemcp-agents --bin fake-codex\``);
+});
+
+async function until(f: () => boolean, what: string, ms = 20_000): Promise<void> {
+  const end = Date.now() + ms;
+  while (Date.now() < end) { if (f()) return; await sleep(25); }
+  throw new Error(`timed out waiting for ${what}`);
+}
+
+const cleanup: (() => Promise<void> | void)[] = [];
+afterEach(async () => { for (const f of cleanup.splice(0).reverse()) await f(); });
+
+async function window(name: string, env: NodeJS.ProcessEnv, program: string | null = FAKE) {
+  const dir = mkdtempSync(join(tmpdir(), `cm-ag-${name}-`));
+  const store = mkdtempSync(join(tmpdir(), `cm-ag-store-${name}-`));
+  cleanup.push(() => rmSync(dir, { recursive: true, force: true }));
+  const api = loadNative(WS_EXT, join(tmpdir(), "cm-agents-e2e-stage"), ID, { load: (f) => req(f) as unknown, platform: process.platform, arch: process.arch }).api;
+  if (!api) throw new Error("native module missing");
+  const engines = new Map<string, AgentEngineHandle>();
+  cleanup.push(() => { for (const h of engines.values()) h.close(); rmSync(store, { recursive: true, force: true }); });
+  const rootUri = pathToFileURL(dir).toString();
+  const open = new Map<string, { text: string; dirty: boolean; version: number }>();
+  const host = new WorkspaceHost({
+    identity: ID, native: { state: { state: "loaded", version: ID.componentVersion } }, now: () => Date.now(), files: nodeFileAccess(open), editor: fakeEditor(open), memory: () => undefined, home: undefined,
+    agents: {
+      open: (identity) => {
+        let h = engines.get(identity);
+        if (!h) { h = new api.AgentEngine(join(store, `${identity.replace(/:/g, "_")}.sqlite`), identity, join(store, "scratch"), program); engines.set(identity, h); }
+        return h;
+      },
+      fenceAll: () => { for (const h of engines.values()) h.fenceAll(); },
+    },
+    facts: { remoteName: null, platform: process.platform, arch: process.arch, isTrusted: () => true, workspaceFolderCount: () => 1, workspaceRoots: () => [{ name, uri: rootUri, scheme: "file", authority: "", index: 0 }] },
+  });
+  const id = `win-${name}`;
+  const callHost = async (method: string, payload: Record<string, unknown>): Promise<Record<string, unknown>> => {
+    const r = parseEnvelope((await host.handle(encodeEnvelope(makeRequest(`b-${Math.random().toString(36).slice(2)}`, method, payload, { windowInstanceId: id })))).frame);
+    if (r.error) throw new ProtocolError(r.error.code as ErrorCode, r.error.message);
+    return r.payload;
+  };
+  await host.handle(encodeEnvelope(makeRequest("hello", "hello", {}, { windowInstanceId: id })));
+  const co = new Coordination({
+    windowInstanceId: id, editor: "test", environment: () => "local", label: () => name,
+    folders: () => [{ scheme: "file", authority: "", path: pathToFileURL(dir).pathname }], bridgeCall: (m, p) => callHost(m, p),
+    approve: (p: any) => Promise.resolve({ approvalId: p.approvalId, fingerprint: p.fingerprint, decision: "allowOnce" }), log: () => undefined,
+  });
+  const sup = new GatewaySupervisor({ stateDir: () => resolveStateDir(BIN, env), gatewayBinary: BIN, identity: ID, windowInstanceId: id, editor: "test", env, sleep: (ms) => sleep(Math.min(ms, 60)) });
+  sup.onAttached((c) => void co.attach(c, c.helloInfo.snapshot));
+  await sup.start();
+  await co.setHostConnected(true);
+  await until(() => co.view().state !== "unknown", "initial snapshot");
+  cleanup.push(() => sup.stop());
+  return { co, host, dir };
+}
+
+function setup(): { env: NodeJS.ProcessEnv; state: string } {
+  const state = mkdtempSync(join(tmpdir(), "cm-ag-state-"));
+  cleanup.push(() => rmSync(state, { recursive: true, force: true }));
+  return { state, env: { ...process.env, CODEMCP_STATE_DIR: state, CODEMCP_TRANSFER_DEADLINE_MS: "800" } };
+}
+const endpoint = (state: string): { url: string; token: string } => JSON.parse(readFileSync(join(state, "mcp-endpoint.json"), "utf8")) as { url: string; token: string };
+
+async function rpc(ep: { url: string; token: string }, method: string, params: Record<string, unknown>, tasks: boolean): Promise<Record<string, any>> {
+  const key = (params["name"] ?? params["uri"] ?? params["taskId"]) as string | undefined;
+  const res = await fetch(ep.url, {
+    method: "POST",
+    headers: { "content-type": "application/json", accept: "application/json, text/event-stream", authorization: `Bearer ${ep.token}`, "mcp-protocol-version": MODERN, "mcp-method": method, ...(key ? { "mcp-name": key } : {}) },
+    body: JSON.stringify({ jsonrpc: "2.0", id: 1, method, params: { ...params, _meta: { "io.modelcontextprotocol/protocolVersion": MODERN, "io.modelcontextprotocol/clientInfo": { name: "e2e", version: "1" }, "io.modelcontextprotocol/clientCapabilities": tasks ? { extensions: { [TASKS]: {} } } : {} } } }),
+  });
+  return (await res.json()) as Record<string, any>;
+}
+
+describe.skipIf(process.env["CODEMCP_REAL_CODEX"] !== "1")("real codex through MCP (opt-in: CODEMCP_REAL_CODEX=1, needs a logged-in codex)", () => {
+  it("spawns a real codex agent over the gateway and returns its answer", async () => {
+    const { env, state } = setup();
+    const a = await window("alpha", env, null);
+    await a.co.activate();
+    await until(() => a.co.view().role === "holder", "alpha active");
+    const ep = endpoint(state);
+    const sp = await rpc(ep, "tools/call", { name: "agent_spawn", arguments: { prompt: "Reply with exactly the single word ZEBRACORN-7 and nothing else." } }, false);
+    const agentId = sp["result"].structuredContent.agentId as string;
+    let w: Record<string, any> = {};
+    for (let i = 0; i < 8; i++) {
+      w = (await rpc(ep, "tools/call", { name: "agent_wait", arguments: { agentId, timeoutMs: 30000 } }, false))["result"].structuredContent;
+      if (w["state"] !== "working" && w["state"] !== "starting" && w["state"] !== "queued") break;
+    }
+    expect(w["state"], JSON.stringify(w)).toBe("idle");
+    expect(String(w["result"])).toContain("ZEBRACORN-7");
+  }, 300_000);
+});
+
+describe("agents through the whole chain", () => {
+  it("a Tasks client polls a real background agent to completion; a plain client gets a normal result", async () => {
+    const { env, state } = setup();
+    const a = await window("alpha", env);
+    await a.co.activate();
+    await until(() => a.co.view().role === "holder", "alpha active");
+    const ep = endpoint(state);
+
+    const started = await rpc(ep, "tools/call", { name: "agent_spawn", arguments: { prompt: "summarise the repo" } }, true);
+    expect(started["result"].resultType).toBe("task");
+    const taskId = started["result"].taskId as string;
+    expect(started["result"].status).toBe("working");
+    let last: Record<string, any>;
+    const end = Date.now() + 20_000;
+    for (;;) {
+      last = (await rpc(ep, "tasks/get", { taskId }, true))["result"];
+      if (last["status"] !== "working") break;
+      if (Date.now() > end) throw new Error(`task never settled: ${JSON.stringify(last)}`);
+      await sleep(100);
+    }
+    expect(last).toMatchObject({ resultType: "complete", taskId });
+    // an idle agent whose turn answered is reported as completed work of this task
+    expect(["completed", "working"]).toContain(last["status"]);
+
+    const plain = await rpc(ep, "tools/call", { name: "agent_spawn", arguments: { prompt: "second" } }, false);
+    expect(plain["result"].resultType).toBe("complete");
+    const agentId = plain["result"].structuredContent.agentId as string;
+    expect(plain["result"].structuredContent._task).toBeUndefined();
+    const waited = await rpc(ep, "tools/call", { name: "agent_wait", arguments: { agentId, timeoutMs: 20000 } }, false);
+    expect(waited["result"].structuredContent).toMatchObject({ state: "idle", result: "fake answer to: second" });
+    expect(waited["result"].content[0].text).toContain("fake answer to: second");
+  }, 90_000);
+
+  it("the official SDK (legacy) runs agent_spawn/agent_wait/agent_cancel; cancel kills the real process", async () => {
+    const { env, state } = setup();
+    const a = await window("alpha", env);
+    await a.co.activate();
+    await until(() => a.co.view().role === "holder", "alpha active");
+    const ep = endpoint(state);
+    const client = new Client({ name: "sdk-e2e", version: "1.0.0" });
+    await client.connect(new StreamableHTTPClientTransport(new URL(ep.url), { requestInit: { headers: { authorization: `Bearer ${ep.token}` } } }));
+    cleanup.push(() => client.close());
+    expect((await client.listTools()).tools.map((t) => t.name)).toEqual(expect.arrayContaining(["agent_spawn", "agent_wait", "agent_cancel", "agent_send"]));
+    const sp = await client.callTool({ name: "agent_spawn", arguments: { prompt: "sleep:30000 never finishes" } });
+    expect(sp.isError).toBe(false);
+    const agentId = (sp.structuredContent as any).agentId as string;
+    const waiting = await client.callTool({ name: "agent_wait", arguments: { agentId, timeoutMs: 1000 } });
+    expect(waiting.structuredContent).toMatchObject({ state: "working", timedOut: true });
+    const c = await client.callTool({ name: "agent_cancel", arguments: { agentId } });
+    expect(c.isError).toBe(false);
+    const done = await client.callTool({ name: "agent_wait", arguments: { agentId, timeoutMs: 15000 } });
+    expect((done.structuredContent as any).state).toBe("cancelled");
+    const none = await client.callTool({ name: "agent_get", arguments: { agentId: "agent-doesnotexist" } });
+    expect(none.isError).toBe(true);
+  }, 90_000);
+
+  it("handing the workspace to another window interrupts agents and hides their tasks", async () => {
+    const { env, state } = setup();
+    const a = await window("alpha", env);
+    const b = await window("beta", env);
+    await a.co.activate();
+    await until(() => a.co.view().role === "holder", "alpha active");
+    const ep = endpoint(state);
+    const sp = await rpc(ep, "tools/call", { name: "agent_spawn", arguments: { prompt: "sleep:30000 long" } }, true);
+    const taskId = sp["result"].taskId as string;
+    await b.co.activate();
+    await until(() => b.co.view().role === "holder", "beta active");
+    // beta does not know alpha's task
+    expect((await rpc(ep, "tasks/get", { taskId }, true))["error"]?.code).toBe(-32602);
+    // back to alpha: the task still exists but was interrupted, never resumed
+    await a.co.activate();
+    await until(() => a.co.view().role === "holder", "alpha active again");
+    let t: Record<string, any>;
+    const stop = Date.now() + 10_000;
+    do {
+      t = (await rpc(ep, "tasks/get", { taskId }, true))["result"];
+      if (t["status"] !== "working") break;
+      await sleep(100);
+    } while (Date.now() < stop);
+    expect(t["status"], JSON.stringify(t)).toBe("failed");
+    expect(String(t["statusMessage"])).toMatch(/interrupted|deactivated/);
+  }, 90_000);
+});
