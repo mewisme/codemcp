@@ -1,23 +1,100 @@
 # CodeMCP for VS Code
 
-An MCP server that runs inside VS Code-compatible editors. A Rust gateway (managed by the extension) speaks MCP to
-clients, workspace operations use native editor APIs, and a single workspace per machine is active at a time.
+CodeMCP makes the workspace you have open in VS Code (or a compatible editor) available to MCP clients: read, search,
+edit and run commands through the editor's own APIs, with your approval for anything that changes state. It is an
+**extension**, not a standalone program: a managed Rust gateway process, a UI extension and a workspace extension that
+run where they belong (including SSH, WSL and dev-container hosts).
 
-> Status: early development on the `vscode` branch. The gateway process, the UI and workspace companions and the
-> typed bridge between them work; MCP tools, tunnels, approvals, agents and the management UI are still being built.
-> The Go product on `main` is unrelated and unaffected.
+> Status: **release candidate** (`0.1.0-rc.1`). It has not been published to any marketplace. See
+> [the support matrix](docs/support-matrix.md) for what was actually tested and what was not, and
+> [the security model](docs/security.md) before exposing anything to a network. The Go product on `main` is unrelated.
 
-## Components
+## How it works
 
-| Component | Runs on | Role |
-| --- | --- | --- |
-| `extensions/ui` (`mewisme.codemcp-ui`) | local machine | owns the gateway child process, status UI, bridge client |
-| `extensions/workspace` (`mewisme.codemcp-workspace`) | where the project lives (local, SSH, WSL, container) | answers bridge requests, loads the native module |
-| `crates/gateway` | local machine, child of the UI extension | process lifecycle and protocol loop |
-| `crates/native-workspace` | workspace host, loaded via NAPI-RS | Rust core for the workspace extension |
-| `crates/protocol`, `packages/protocol` | both | one versioned, bounded message envelope |
+```mermaid
+flowchart LR
+  subgraph Local machine
+    C1[Local MCP client] --> G
+    UI[UI extension\nstatus, approvals, tunnels] <-->|IPC| G[Rust gateway\nMCP, policy, tunnels, browser]
+  end
+  C2[OpenAI / Cloudflare] -->|tunnel| G
+  UI <-->|paired bridge| WS
+  subgraph Where the project lives: local, SSH, WSL, container
+    WS[Workspace extension\nVS Code APIs + native module:\nmemory, agents, regex]
+  end
+```
 
-Install the UI extension: it carries the workspace companion as an extension pack. No Rust toolchain is needed by users.
+- **Single active workspace per machine.** Windows and editors announce their folders; you choose which one MCP tools
+  use. Every request is bound to that window, workspace and activation generation. After a switch, old requests fail;
+  they are never sent to the new project.
+- **Editor-native tools** use the open editor state: unsaved buffers, diagnostics, symbols, the Git extension, tasks and
+  a visible terminal for commands.
+- **Approvals** are native modal prompts in the editor window (the local one, also for remote workspaces). Writes,
+  commands, network and control actions always ask; calls that could not be shown completely are refused.
+- **Agents** start background sub-agents (the `codex` CLI) with their own tasks, claims and cancellation; MCP clients that
+  support the Tasks extension can poll them as tasks.
+- **Browser tools** drive isolated Chrome/Edge/Chromium sessions on your desktop; you sign in yourself.
+- **Skills, project context and memory** are served read-only from the workspace and private extension storage.
+
+## Install
+
+You need VS Code 1.93 or newer (or Cursor). No Rust toolchain is required: the platform packages carry the binaries.
+
+1. Download the two `.vsix` files for your platform from a release (or build them, below) and verify `SHA256SUMS.txt`.
+2. Install `codemcp-ui-<version>-<platform>.vsix` (`Extensions: Install from VSIX…`). It carries the workspace extension as
+   an extension pack; for SSH/WSL/containers the editor installs `codemcp-workspace` on the remote host, which needs the
+   matching remote platform package.
+3. Trust the workspace. Open the **CodeMCP** view and use **Activate Here**.
+4. In **MCP & Gateway**, run **Copy Local MCP Connection** and paste it into your MCP client (streamable HTTP with a
+   bearer token on a loopback address).
+
+Supported package platforms: `win32-x64`, `linux-x64`. Other platforms are not built or tested yet.
+
+## Tunnels (optional)
+
+| | Direction | Authentication | Use |
+| --- | --- | --- | --- |
+| OpenAI Secure MCP Tunnel | outbound only | your API key (secret storage) | OpenAI clients |
+| Cloudflare Named Tunnel | public hostname | Cloudflare Access JWT checked by the gateway + caller allow-list | your own clients |
+| Cloudflare Quick Tunnel | random public URL | bearer token only | development only |
+
+Secrets are entered through native prompts and stored in the editor's secret storage; they never appear in settings, logs
+or diagnostics. Nothing is exposed until you enable it. Read [docs/security.md](docs/security.md): approvals and trust are
+**not an OS sandbox**.
+
+## Documentation
+
+[Architecture](docs/architecture.md) · [Coordination](docs/coordination.md) · [MCP](docs/mcp.md) ·
+[Tools and approvals](docs/tools.md) · [Intelligence (skills, context, memory)](docs/intelligence.md) ·
+[Agents](docs/agents.md) · [Browser](docs/browser.md) · [OpenAI tunnel](docs/openai-tunnel.md) ·
+[Cloudflare](docs/cloudflare.md) · [UI](docs/ui.md) · [Storage and upgrades](docs/storage.md) ·
+[Security](docs/security.md) · [Support matrix](docs/support-matrix.md) · [Release](docs/release.md) ·
+[Requirements traceability](docs/traceability.md) · [Decisions](docs/adr/)
+
+## FAQ
+
+**Why does a workspace window say “inactive”?** Another window is the active workspace. Activate this one; the other
+window's running operations finish first, or the handoff blocks and asks you to reconcile.
+
+**Why was my command or write refused without a prompt?** The prompt must be able to show everything that will run. Split
+long commands or edit sets, and avoid control or bidirectional text characters.
+
+**Why can't a client read `.env`?** Credential files are never returned by read and search tools; open them yourself.
+
+**Browser tools say unsupported.** No Chrome, Edge or Chromium was found; set `codemcp.browser.executablePath`.
+
+**Memory or agents are unavailable.** The native module did not load on that host; file, search, editing, git and command
+tools keep working. See Diagnostics.
+
+**“The bridge is claimed by another caller”.** Reload the window; the editor restarted extensions asymmetrically.
+
+## Known limitations
+
+- Tunnels were verified against local doubles and a real Cloudflare Quick Tunnel; a real OpenAI service run and a real
+  Cloudflare Named Tunnel with Access were not possible (no credentials).
+- Only the `codex` agent backend exists; the `claude` CLI backend is not implemented. Write-agent claims are advisory.
+- The editor's Integrated Browser has no stable extension API, so managed browser sessions are used instead.
+- Packages are unsigned. macOS, ARM64, Windsurf, VSCodium and Remote-SSH were not tested.
 
 ## Build
 
@@ -25,19 +102,15 @@ Prerequisites: Node 22+, pnpm (see `packageManager`), Rust 1.100 (pinned by `rus
 
 ```sh
 pnpm install
-pnpm build          # Rust (release) + TypeScript bundles
-pnpm lint           # eslint, rustfmt, clippy -D warnings
+pnpm build            # Rust (release, build paths removed) + TypeScript bundles
+pnpm lint             # eslint, rustfmt, clippy -D warnings
 pnpm typecheck
-pnpm test           # vitest + cargo test (needs a prior build for the real-process tests)
-pnpm test:host      # real VS Code 1.93.0 and stable extension hosts
-pnpm package        # per-platform VSIX files into dist-vsix/
+pnpm test             # vitest + cargo test
+pnpm test:host        # real VS Code 1.93.0 and stable extension hosts
+pnpm package          # per-platform VSIX files into dist-vsix/
+pnpm verify:vsix      # scan the packages for paths, credentials and private references
+pnpm release:manifest # SHA256SUMS.txt, CycloneDX SBOM, release-manifest.json (nothing is published)
+pnpm audit            # pnpm audit + cargo deny
 ```
 
-Use `node scripts/build-native.mjs --debug` for faster local Rust builds.
-
-## Security model (short)
-
-Workspace Trust, URI containment and approvals are policy, **not an OS sandbox**: shell commands and native code run with
-your user's permissions. Do not commit credentials, tokens or local data; see [CONTRIBUTING.md](CONTRIBUTING.md).
-
-More: [architecture](docs/architecture.md) · [feasibility evidence](docs/phase-0/README.md) · [ADRs](docs/adr/).
+Use `node scripts/build-native.mjs --debug` for faster local Rust builds. Contributions: [CONTRIBUTING.md](CONTRIBUTING.md).

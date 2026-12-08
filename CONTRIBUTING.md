@@ -8,7 +8,7 @@
 ## No secrets, no local data
 
 Never commit tunnel keys, tokens, credentials, personal paths, logs or fixtures taken from real projects. Secrets live in
-VS Code SecretStorage on the local UI host and reach the gateway over local IPC, never via argv, environment or URLs.
+VS Code SecretStorage on the local UI host and reach the gateway over local IPC; they are never put in argv, URLs, settings or logs (the `cloudflared` child receives its tunnel token through its own environment only).
 `scripts/package.mjs` fails when a VSIX contains developer paths, source maps or secret-looking files.
 
 ## Compatibility rules

@@ -1,0 +1,97 @@
+# Security
+
+CodeMCP exposes one VS Code workspace to MCP clients, some of them reachable from the internet through tunnels. It is a
+production-facing execution surface. This document is the threat model, the audit result and the residual risk.
+
+## What this is not
+
+**VS Code Workspace Trust, path containment and approvals are policy, not an OS sandbox.** Once the user approves a shell
+command, that command runs with the user's full privileges and can read, write or send anything the user can. Agents run in
+their program's own sandbox (`codex --sandbox`), which is that program's guarantee and not CodeMCP's. Nothing here claims
+that processes on a remote host can be reliably terminated when the connection to it is lost.
+
+## Route and trust boundaries
+
+```mermaid
+flowchart LR
+  C[MCP client / tunnel] -->|Bearer token, Access JWT, OpenAI tunnel| I[Gateway ingress]
+  I --> P[Principal + scopes]
+  P --> B[Workspace/generation binding]
+  B --> A[Approval + rate limit + audit]
+  A -->|IPC: pipe/socket, token, window id| U[UI extension host]
+  U -->|paired bridge command| W[Workspace extension host]
+  W --> T[Tool / process / native engine]
+```
+
+Every hop re-checks: ingress authenticates and maps a principal; the binding captures the lease (window, workspace,
+generation) at admission and the coordinator re-admits right before dispatch; the UI re-checks the lease; the workspace
+host fences again and aborts running work on a lease change. A stale request fails, it is never re-routed.
+
+## Threat model
+
+| Attack | Defence | Evidence | Status |
+| --- | --- | --- | --- |
+| Access JWT bypass (alg confusion, `none`, wrong audience/issuer, expiry, unknown key id) | RS256 pinned, `kid` required, `exp`/`iss`/`aud` required, fail-closed key cache, JWKS only from `*.cloudflareaccess.com` over HTTPS, mandatory caller allow-list, Host and Origin checks | `crates/cloudflare/tests/access.rs`, `crates/gateway/tests/cloudflare.rs`; independent code audit | holds |
+| Spoofed IPC peer | Windows pipe DACL for the user's SID, Unix `0600` socket in a `0700` directory with a peer UID check, token on the first frame (constant-time), envelopes bound to the authenticated window id, a connected window id cannot be taken over | `crates/gateway/tests/ipc.rs` | holds; same-user caveat below |
+| Forged editor commands | `_codemcp.*` test hooks exist only when the extension is not in Production mode; the public bridge commands require a per-session pairing proof (first hello claims the host, every later frame must match) | `extensions/workspace/test/host.test.ts`; the host suite replays the attack against the real commands in VS Code 1.93 and stable | fixed (audit F1); residual: an extension that registers the command first |
+| Stale generation / handoff races | Fencing at admission, dispatch, UI and host; unknown fate of a dispatched write blocks the lease instead of re-running it | `crates/gateway/tests/{ipc,governance,detach}.rs`, randomized race suites (112 and 96 rounds) | holds |
+| Path traversal, URI schemes | Lexical rules (no `..`, schemes, backslashes, control characters, reserved names, nested percent-encoding) plus canonical `realpath` containment | `extensions/workspace/test/{catalog,files}.test.ts` | holds; check-then-use race on symlinks is documented in code |
+| Symlink race | Canonical containment before use; TOCTOU between check and use is not eliminated | `files.ts` comment | residual (low) |
+| Exfiltration from shell | Allow-listed environment, output masking, head/tail bounds, approval of the exact command; the user must be able to read the whole command (calls that cannot be shown completely are refused) | `crates/gateway/tests/governance.rs` | mitigated, **not a sandbox** |
+| Prompt injection / tool output poisoning | Browser pages, agent output and memories are marked as untrusted data; approvals are bound to the exact arguments and never carry model-written justification; session grants are narrow | `crates/gateway/tests/browser_http.rs`, `extensions/workspace/test/intelligence.test.ts` | mitigated (marking and approvals reduce, they do not prevent) |
+| Memory contamination | Assistant writes are never verified and confidence is capped; credentials refused; imports unverified; a memory is one line so text cannot forge another header | `crates/memory/tests`, `intelligence.test.ts` | holds |
+| Cross-principal task/agent/browser access | Ownership checked in the engine and manager; foreign ids are indistinguishable from unknown ids; task methods honour credential scopes | `crates/agents/tests`, `crates/mcp/tests/dispatch.rs`, `crates/browser/tests` | holds |
+
+## Independent audit (route end to end)
+
+A read-only review of the whole route found the issues below. Severity is the reviewer's, disposition is ours.
+
+| # | Severity | Finding | Disposition |
+| --- | --- | --- | --- |
+| F1 | high | Public bridge commands usable by any extension: re-hello, `lease.set`, `exec` as any principal, memory writes marked "verified by user", agent monitor/cancel | **Fixed**: pairing proof in the envelope (`proof`, both codecs). Residual: an extension that registers `codemcp.ws.v1.*` before this one would receive the proof; that needs an installed extension of the same trust level. Reload the window after "bridge claimed" errors. |
+| F2 | high | Approval prompt clipped the command at 1500 of 8192 characters; padding, bidi and control characters could hide the tail; writes showed only a byte count | **Fixed**: such calls are refused before any prompt; control/bidi characters are rejected or shown escaped; writes show a digest, head and tail, and warn for hook/task/CI locations; edits show up to 10 complete edits |
+| F3 | medium-high | "Allow for this session" covered any arguments of non-shell tools (a read agent grant covered a write agent; a `write_file` grant covered `.git/hooks`) | **Fixed**: grants are bound to path / origin / mode+claims / exact command, and are not offered for typed browser text or code-bearing paths |
+| F4 | medium | Browser DevTools endpoint is an unauthenticated loopback TCP port of the private browser process | **Accepted residual**: `--remote-debugging-pipe` cannot be used portably without unsafe handle inheritance on Windows. Mitigations: ephemeral profile and process, loopback only, Chromium's Host/Origin checks, sessions closed on workspace change. Any local process of the same machine can still reach it while a session is open. |
+| F5 | medium | A process the user ran through an approved command could read the IPC token and answer approvals | **Partially fixed**: a connected window id can no longer be taken over. Residual: the token file is readable by the same user (standard same-user boundary); do not approve untrusted commands |
+| F6 | medium | `search_text` regex ran in the JS engine (catastrophic backtracking freezes the extension host) | **Fixed**: regex mode runs in the native linear-time engine; without the native module only regex mode is refused |
+| F7 | medium-low | A caller that disconnects after dispatch left the operation open and unaudited | **Fixed**: dispatched calls run to completion in their own task and are always audited |
+| F8 | medium-low | Read tools returned credential files; agent/skill/memory text was not marked untrusted | **Fixed for credentials** (`.env*`, `.npmrc`, private keys, `.git/config`, ...: refused and skipped by search) and for agent output and memories. Residual: skill bodies and instruction files are workspace-controlled by design |
+| F9 | medium-low | `git` resolved against the workspace on Windows; repository filter drivers could run on "read" calls | **Fixed**: absolute git from PATH only; repositories defining filter drivers (other than git-lfs) are refused |
+| F10 | low | Pre-auth buffering up to 1 MiB, JWKS refetch herd, task methods ignored credential scopes, ... | JWKS reservation and task scopes **fixed**. Residual (low): no connection cap or header timeout on the loopback and origin listeners (the origin listener is only reached through cloudflared); the named-pipe name is predictable, so a process that squats it before the gateway starts could receive a stale token (the endpoint file is written after the pipe is bound); the host does not re-validate tool arguments against the schema (the gateway does) |
+
+Not verified by the audit: `FILE_FLAG_FIRST_PIPE_INSTANCE`, `PIPE_REJECT_REMOTE_CLIENTS` defaults, the exact libuv `cwd`
+search order (the fix does not depend on it), and hyper's behaviour of dropping handler futures (the fix does not depend
+on it).
+
+## Dependencies and supply chain
+
+- `cargo deny check` (advisories, licences, bans, sources) passes with one documented exception: RUSTSEC-2023-0071 (`rsa`
+  0.9, Marvin timing side channel) is a **dev-dependency** used to generate throw-away keys in tests; the shipped verifier uses
+  patched `rsa` 0.10 through `jsonwebtoken` and only verifies public-key signatures.
+- `pnpm audit --prod` reports nothing. `pnpm audit` reports two moderate `minimatch` advisories inside `@vscode/vsce`
+  (packaging tool, not shipped).
+- Shipped JavaScript is bundled from first-party sources only (no third-party runtime npm packages). The SBOM
+  (`dist-vsix/SBOM.cdx.json`) lists the Rust crates in the shipped binaries with versions and licences.
+- `cloudflared` and the browser are never bundled or downloaded: the user installs `cloudflared` (optionally pinned by
+  SHA-256) and a browser. Platform binaries are covered by SHA-256 checksums of the VSIX files; **packages are not signed**
+  (no signing key was available).
+
+## Secrets and private data
+
+- Credentials: OpenAI key in SecretStorage and an HTTP header only; Cloudflare tunnel token in SecretStorage and the child
+  environment only (`TUNNEL_TOKEN`, never argv); MCP bearer tokens in a user-only state file. None is written to settings,
+  logs, audit records, diagnostics or error messages. There is no telemetry (ADR-0011).
+- `scripts/verify-vsix.mjs` scans every file of every VSIX, binaries included, for developer paths, user directories,
+  API-key, private-key, JWT patterns and private plan references; release builds remap build paths. It passes for the
+  release candidates.
+- The copied diagnostics keep their line structure but drop local paths, URL queries and token-like strings.
+
+## Revocation and deletion
+
+Removing a credential command deletes the secret; disabling a tunnel stops it; "Close All Browser Sessions" ends every
+browser session; memory entries can be deleted individually and the memory database is private extension storage that the
+user can delete (`docs/storage.md`).
+
+## Reporting
+
+Report suspected vulnerabilities privately to the repository owner rather than in a public issue.
