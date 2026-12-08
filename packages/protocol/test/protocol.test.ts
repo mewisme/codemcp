@@ -77,3 +77,23 @@ describe("diagnostic sanitising", () => {
     expect(s).toContain("<path>");
   });
 });
+
+import { parseExecution } from "../src/index.js";
+
+interface ExecCase { name: string; raw: string; expect: string }
+const execCases = JSON.parse(readFileSync(new URL("../fixtures/execution-cases.json", import.meta.url), "utf8")) as ExecCase[];
+
+describe("execution envelope fixtures (identical to crates/protocol)", () => {
+  for (const c of execCases) {
+    it(c.name, () => {
+      let got = "ok";
+      try {
+        parseExecution(JSON.parse(c.raw));
+      } catch (e) {
+        if (e instanceof ProtocolError) got = e.code;
+        else throw e;
+      }
+      expect(got).toBe(c.expect);
+    });
+  }
+});

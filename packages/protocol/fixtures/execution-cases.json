@@ -1,0 +1,132 @@
+[
+  {
+    "name": "minimal valid",
+    "raw": "{\"requestId\":\"r1\",\"operationId\":\"op1\",\"callerId\":\"caller-1\",\"windowInstanceId\":\"w1\",\"workspaceIdentity\":\"ws1:abcdef\",\"activationGeneration\":3,\"tool\":\"read_file\",\"category\":\"read\",\"args\":{\"path\":\"a.txt\"},\"deadlineUnixMs\":1800000000000}",
+    "expect": "ok"
+  },
+  {
+    "name": "all optional fields",
+    "raw": "{\"requestId\":\"r1\",\"operationId\":\"op1\",\"callerId\":\"caller-1\",\"windowInstanceId\":\"w1\",\"workspaceIdentity\":\"ws1:abcdef\",\"activationGeneration\":3,\"tool\":\"read_file\",\"category\":\"read\",\"args\":{\"path\":\"a.txt\"},\"deadlineUnixMs\":1800000000000,\"taskId\":\"t1\",\"cancellationId\":\"c1\"}",
+    "expect": "ok"
+  },
+  {
+    "name": "generation zero",
+    "raw": "{\"requestId\":\"r1\",\"operationId\":\"op1\",\"callerId\":\"caller-1\",\"windowInstanceId\":\"w1\",\"workspaceIdentity\":\"ws1:abcdef\",\"activationGeneration\":0,\"tool\":\"read_file\",\"category\":\"read\",\"args\":{\"path\":\"a.txt\"},\"deadlineUnixMs\":1800000000000}",
+    "expect": "ok"
+  },
+  {
+    "name": "missing requestId",
+    "raw": "{\"operationId\":\"op1\",\"callerId\":\"caller-1\",\"windowInstanceId\":\"w1\",\"workspaceIdentity\":\"ws1:abcdef\",\"activationGeneration\":3,\"tool\":\"read_file\",\"category\":\"read\",\"args\":{\"path\":\"a.txt\"},\"deadlineUnixMs\":1800000000000}",
+    "expect": "InvalidRequest"
+  },
+  {
+    "name": "missing operationId",
+    "raw": "{\"requestId\":\"r1\",\"callerId\":\"caller-1\",\"windowInstanceId\":\"w1\",\"workspaceIdentity\":\"ws1:abcdef\",\"activationGeneration\":3,\"tool\":\"read_file\",\"category\":\"read\",\"args\":{\"path\":\"a.txt\"},\"deadlineUnixMs\":1800000000000}",
+    "expect": "InvalidRequest"
+  },
+  {
+    "name": "missing callerId",
+    "raw": "{\"requestId\":\"r1\",\"operationId\":\"op1\",\"windowInstanceId\":\"w1\",\"workspaceIdentity\":\"ws1:abcdef\",\"activationGeneration\":3,\"tool\":\"read_file\",\"category\":\"read\",\"args\":{\"path\":\"a.txt\"},\"deadlineUnixMs\":1800000000000}",
+    "expect": "InvalidRequest"
+  },
+  {
+    "name": "missing windowInstanceId",
+    "raw": "{\"requestId\":\"r1\",\"operationId\":\"op1\",\"callerId\":\"caller-1\",\"workspaceIdentity\":\"ws1:abcdef\",\"activationGeneration\":3,\"tool\":\"read_file\",\"category\":\"read\",\"args\":{\"path\":\"a.txt\"},\"deadlineUnixMs\":1800000000000}",
+    "expect": "InvalidRequest"
+  },
+  {
+    "name": "missing workspaceIdentity",
+    "raw": "{\"requestId\":\"r1\",\"operationId\":\"op1\",\"callerId\":\"caller-1\",\"windowInstanceId\":\"w1\",\"activationGeneration\":3,\"tool\":\"read_file\",\"category\":\"read\",\"args\":{\"path\":\"a.txt\"},\"deadlineUnixMs\":1800000000000}",
+    "expect": "InvalidRequest"
+  },
+  {
+    "name": "missing activationGeneration",
+    "raw": "{\"requestId\":\"r1\",\"operationId\":\"op1\",\"callerId\":\"caller-1\",\"windowInstanceId\":\"w1\",\"workspaceIdentity\":\"ws1:abcdef\",\"tool\":\"read_file\",\"category\":\"read\",\"args\":{\"path\":\"a.txt\"},\"deadlineUnixMs\":1800000000000}",
+    "expect": "InvalidRequest"
+  },
+  {
+    "name": "missing tool",
+    "raw": "{\"requestId\":\"r1\",\"operationId\":\"op1\",\"callerId\":\"caller-1\",\"windowInstanceId\":\"w1\",\"workspaceIdentity\":\"ws1:abcdef\",\"activationGeneration\":3,\"category\":\"read\",\"args\":{\"path\":\"a.txt\"},\"deadlineUnixMs\":1800000000000}",
+    "expect": "InvalidRequest"
+  },
+  {
+    "name": "missing category",
+    "raw": "{\"requestId\":\"r1\",\"operationId\":\"op1\",\"callerId\":\"caller-1\",\"windowInstanceId\":\"w1\",\"workspaceIdentity\":\"ws1:abcdef\",\"activationGeneration\":3,\"tool\":\"read_file\",\"args\":{\"path\":\"a.txt\"},\"deadlineUnixMs\":1800000000000}",
+    "expect": "InvalidRequest"
+  },
+  {
+    "name": "missing args",
+    "raw": "{\"requestId\":\"r1\",\"operationId\":\"op1\",\"callerId\":\"caller-1\",\"windowInstanceId\":\"w1\",\"workspaceIdentity\":\"ws1:abcdef\",\"activationGeneration\":3,\"tool\":\"read_file\",\"category\":\"read\",\"deadlineUnixMs\":1800000000000}",
+    "expect": "InvalidRequest"
+  },
+  {
+    "name": "missing deadlineUnixMs",
+    "raw": "{\"requestId\":\"r1\",\"operationId\":\"op1\",\"callerId\":\"caller-1\",\"windowInstanceId\":\"w1\",\"workspaceIdentity\":\"ws1:abcdef\",\"activationGeneration\":3,\"tool\":\"read_file\",\"category\":\"read\",\"args\":{\"path\":\"a.txt\"}}",
+    "expect": "InvalidRequest"
+  },
+  {
+    "name": "unknown field",
+    "raw": "{\"requestId\":\"r1\",\"operationId\":\"op1\",\"callerId\":\"caller-1\",\"windowInstanceId\":\"w1\",\"workspaceIdentity\":\"ws1:abcdef\",\"activationGeneration\":3,\"tool\":\"read_file\",\"category\":\"read\",\"args\":{\"path\":\"a.txt\"},\"deadlineUnixMs\":1800000000000,\"extra\":1}",
+    "expect": "InvalidRequest"
+  },
+  {
+    "name": "bad category",
+    "raw": "{\"requestId\":\"r1\",\"operationId\":\"op1\",\"callerId\":\"caller-1\",\"windowInstanceId\":\"w1\",\"workspaceIdentity\":\"ws1:abcdef\",\"activationGeneration\":3,\"tool\":\"read_file\",\"category\":\"admin\",\"args\":{\"path\":\"a.txt\"},\"deadlineUnixMs\":1800000000000}",
+    "expect": "InvalidRequest"
+  },
+  {
+    "name": "negative generation",
+    "raw": "{\"requestId\":\"r1\",\"operationId\":\"op1\",\"callerId\":\"caller-1\",\"windowInstanceId\":\"w1\",\"workspaceIdentity\":\"ws1:abcdef\",\"activationGeneration\":-1,\"tool\":\"read_file\",\"category\":\"read\",\"args\":{\"path\":\"a.txt\"},\"deadlineUnixMs\":1800000000000}",
+    "expect": "InvalidRequest"
+  },
+  {
+    "name": "fractional generation",
+    "raw": "{\"requestId\":\"r1\",\"operationId\":\"op1\",\"callerId\":\"caller-1\",\"windowInstanceId\":\"w1\",\"workspaceIdentity\":\"ws1:abcdef\",\"activationGeneration\":1.5,\"tool\":\"read_file\",\"category\":\"read\",\"args\":{\"path\":\"a.txt\"},\"deadlineUnixMs\":1800000000000}",
+    "expect": "InvalidRequest"
+  },
+  {
+    "name": "string generation",
+    "raw": "{\"requestId\":\"r1\",\"operationId\":\"op1\",\"callerId\":\"caller-1\",\"windowInstanceId\":\"w1\",\"workspaceIdentity\":\"ws1:abcdef\",\"activationGeneration\":\"3\",\"tool\":\"read_file\",\"category\":\"read\",\"args\":{\"path\":\"a.txt\"},\"deadlineUnixMs\":1800000000000}",
+    "expect": "InvalidRequest"
+  },
+  {
+    "name": "generation beyond i64",
+    "raw": "{\"requestId\":\"r1\",\"operationId\":\"op1\",\"callerId\":\"c\",\"windowInstanceId\":\"w1\",\"workspaceIdentity\":\"ws1:a\",\"activationGeneration\":18446744073709551615,\"tool\":\"t\",\"category\":\"read\",\"args\":{},\"deadlineUnixMs\":1}",
+    "expect": "InvalidRequest"
+  },
+  {
+    "name": "args not object",
+    "raw": "{\"requestId\":\"r1\",\"operationId\":\"op1\",\"callerId\":\"caller-1\",\"windowInstanceId\":\"w1\",\"workspaceIdentity\":\"ws1:abcdef\",\"activationGeneration\":3,\"tool\":\"read_file\",\"category\":\"read\",\"args\":[],\"deadlineUnixMs\":1800000000000}",
+    "expect": "InvalidRequest"
+  },
+  {
+    "name": "tool with slash",
+    "raw": "{\"requestId\":\"r1\",\"operationId\":\"op1\",\"callerId\":\"caller-1\",\"windowInstanceId\":\"w1\",\"workspaceIdentity\":\"ws1:abcdef\",\"activationGeneration\":3,\"tool\":\"a/b\",\"category\":\"read\",\"args\":{\"path\":\"a.txt\"},\"deadlineUnixMs\":1800000000000}",
+    "expect": "InvalidRequest"
+  },
+  {
+    "name": "operation id with space",
+    "raw": "{\"requestId\":\"r1\",\"operationId\":\"a b\",\"callerId\":\"caller-1\",\"windowInstanceId\":\"w1\",\"workspaceIdentity\":\"ws1:abcdef\",\"activationGeneration\":3,\"tool\":\"read_file\",\"category\":\"read\",\"args\":{\"path\":\"a.txt\"},\"deadlineUnixMs\":1800000000000}",
+    "expect": "InvalidRequest"
+  },
+  {
+    "name": "tool too long",
+    "raw": "{\"requestId\":\"r1\",\"operationId\":\"op1\",\"callerId\":\"caller-1\",\"windowInstanceId\":\"w1\",\"workspaceIdentity\":\"ws1:abcdef\",\"activationGeneration\":3,\"tool\":\"ttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttt\",\"category\":\"read\",\"args\":{\"path\":\"a.txt\"},\"deadlineUnixMs\":1800000000000}",
+    "expect": "InvalidRequest"
+  },
+  {
+    "name": "task id invalid",
+    "raw": "{\"requestId\":\"r1\",\"operationId\":\"op1\",\"callerId\":\"caller-1\",\"windowInstanceId\":\"w1\",\"workspaceIdentity\":\"ws1:abcdef\",\"activationGeneration\":3,\"tool\":\"read_file\",\"category\":\"read\",\"args\":{\"path\":\"a.txt\"},\"deadlineUnixMs\":1800000000000,\"taskId\":\"a b\"}",
+    "expect": "InvalidRequest"
+  },
+  {
+    "name": "not an object",
+    "raw": "[1]",
+    "expect": "InvalidRequest"
+  },
+  {
+    "name": "negative deadline",
+    "raw": "{\"requestId\":\"r1\",\"operationId\":\"op1\",\"callerId\":\"caller-1\",\"windowInstanceId\":\"w1\",\"workspaceIdentity\":\"ws1:abcdef\",\"activationGeneration\":3,\"tool\":\"read_file\",\"category\":\"read\",\"args\":{\"path\":\"a.txt\"},\"deadlineUnixMs\":-5}",
+    "expect": "InvalidRequest"
+  }
+]

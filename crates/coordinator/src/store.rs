@@ -1,4 +1,4 @@
-use codemcp_protocol::ErrorCode;
+use codemcp_protocol::{Category, ErrorCode};
 use rusqlite::{Connection, Transaction, TransactionBehavior, params};
 use serde::{Deserialize, Serialize};
 use std::collections::BTreeMap;
@@ -59,34 +59,6 @@ impl BlockReason {
             "remoteDisconnected" => Self::RemoteDisconnected,
             _ => return None,
         })
-    }
-}
-
-/// Tool privilege category.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(rename_all = "lowercase")]
-pub enum Category {
-    /// Observes only; safe to cancel.
-    Read,
-    /// Modifies files.
-    Write,
-    /// Runs processes.
-    Execute,
-    /// Uses the network.
-    Network,
-    /// Controls agents, approvals or settings.
-    Control,
-}
-
-impl Category {
-    fn as_str(self) -> &'static str {
-        match self {
-            Category::Read => "read",
-            Category::Write => "write",
-            Category::Execute => "execute",
-            Category::Network => "network",
-            Category::Control => "control",
-        }
     }
 }
 

@@ -241,3 +241,66 @@ export function sanitizeDiagnostic(text: string): string {
     .trim()
     .slice(0, 300);
 }
+
+// ---- Execution binding -----------------------------------------------------------------------------------
+
+export const CATEGORIES = ["read", "write", "execute", "network", "control"] as const;
+export type Category = (typeof CATEGORIES)[number];
+
+/**
+ * Everything a tool call is bound to. Admission and final execution both re-validate every field;
+ * an activation change fences the call, it is never re-routed to the newly active workspace.
+ */
+export interface ExecutionEnvelope {
+  requestId: string;
+  operationId: string;
+  callerId: string;
+  windowInstanceId: string;
+  workspaceIdentity: string;
+  activationGeneration: number;
+  taskId?: string;
+  tool: string;
+  category: Category;
+  args: Record<string, unknown>;
+  deadlineUnixMs: number;
+  cancellationId?: string;
+}
+
+const EXEC_KEYS = new Set([
+  "requestId", "operationId", "callerId", "windowInstanceId", "workspaceIdentity", "activationGeneration",
+  "taskId", "tool", "category", "args", "deadlineUnixMs", "cancellationId",
+]);
+
+export function parseExecution(value: unknown): ExecutionEnvelope {
+  const bad = () => new ProtocolError("InvalidRequest", "not a valid execution envelope");
+  if (!isObject(value)) throw bad();
+  for (const k of Object.keys(value)) if (!EXEC_KEYS.has(k)) throw bad();
+  const str = (k: string, max: number): string => {
+    const v = value[k];
+    if (!validIdent(v, max)) throw bad();
+    return v;
+  };
+  const gen = value["activationGeneration"];
+  const dl = value["deadlineUnixMs"];
+  const cat = value["category"];
+  const args = value["args"];
+  if (typeof gen !== "number" || !Number.isSafeInteger(gen) || gen < 0) throw bad();
+  if (typeof dl !== "number" || !Number.isSafeInteger(dl) || dl < 0) throw bad();
+  if (typeof cat !== "string" || !(CATEGORIES as readonly string[]).includes(cat)) throw bad();
+  if (!isObject(args)) throw bad();
+  const env: ExecutionEnvelope = {
+    requestId: str("requestId", MAX_ID_LEN),
+    operationId: str("operationId", MAX_ID_LEN),
+    callerId: str("callerId", MAX_ID_LEN),
+    windowInstanceId: str("windowInstanceId", MAX_ID_LEN),
+    workspaceIdentity: str("workspaceIdentity", MAX_ID_LEN),
+    activationGeneration: gen,
+    tool: str("tool", MAX_METHOD_LEN),
+    category: cat as Category,
+    args,
+    deadlineUnixMs: dl,
+  };
+  if (value["taskId"] !== undefined) env.taskId = str("taskId", MAX_ID_LEN);
+  if (value["cancellationId"] !== undefined) env.cancellationId = str("cancellationId", MAX_ID_LEN);
+  return env;
+}

@@ -15,9 +15,10 @@ mod identity;
 mod lock;
 mod store;
 
+pub use codemcp_protocol::Category;
 pub use identity::{FolderUri, IdentityError, canonical_folder, workspace_identity};
 pub use lock::{LockOutcome, OwnerLock, try_owner_lock};
 pub use store::{
-    Admission, BlockReason, Category, CoordError, Coordinator, Denied, Lease, Outcome, Registered,
-    Snapshot, State, Transfer, WindowInfo, WindowView,
+    Admission, BlockReason, CoordError, Coordinator, Denied, Lease, Outcome, Registered, Snapshot,
+    State, Transfer, WindowInfo, WindowView,
 };

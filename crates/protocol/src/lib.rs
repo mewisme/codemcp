@@ -290,6 +290,107 @@ pub fn parse_envelope(raw: &[u8]) -> Result<Envelope, ProtocolError> {
     Ok(env)
 }
 
+/// Tool privilege category.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum Category {
+    /// Observes only; safe to cancel.
+    Read,
+    /// Modifies files.
+    Write,
+    /// Runs processes.
+    Execute,
+    /// Uses the network.
+    Network,
+    /// Controls agents, approvals or settings.
+    Control,
+}
+
+impl Category {
+    /// Stable lowercase name.
+    pub fn as_str(self) -> &'static str {
+        match self {
+            Category::Read => "read",
+            Category::Write => "write",
+            Category::Execute => "execute",
+            Category::Network => "network",
+            Category::Control => "control",
+        }
+    }
+
+    /// Everything except reads can change state, so its outcome must be known before a handoff.
+    pub fn is_effectful(self) -> bool {
+        self != Category::Read
+    }
+}
+
+/// Everything a tool call is bound to. Admission and final execution both re-validate every field; an
+/// activation change fences the call, it is never re-routed to the newly active workspace.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct ExecutionEnvelope {
+    /// Id of the originating request.
+    pub request_id: String,
+    /// Unique id of this operation; never reused, never replayed.
+    pub operation_id: String,
+    /// Authenticated caller or scoped tunnel identity.
+    pub caller_id: String,
+    /// Window instance the call was authorized for.
+    pub window_instance_id: String,
+    /// Workspace identity the call was authorized for.
+    pub workspace_identity: String,
+    /// Activation generation the call was authorized for.
+    pub activation_generation: u64,
+    /// Owning task, if any.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub task_id: Option<String>,
+    /// Tool name.
+    pub tool: String,
+    /// Tool privilege category.
+    pub category: Category,
+    /// Tool arguments.
+    pub args: Value,
+    /// Absolute deadline in milliseconds since the Unix epoch.
+    pub deadline_unix_ms: u64,
+    /// Cancellation handle.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub cancellation_id: Option<String>,
+}
+
+/// Validates an execution envelope carried in a request payload.
+pub fn parse_execution(payload: &Value) -> Result<ExecutionEnvelope, ProtocolError> {
+    let invalid = |m: &str| ProtocolError::new(ErrorCode::InvalidRequest, m);
+    let env: ExecutionEnvelope = serde_json::from_value(payload.clone())
+        .map_err(|_| invalid("not a valid execution envelope"))?;
+    let idents = [
+        &env.request_id,
+        &env.operation_id,
+        &env.caller_id,
+        &env.window_instance_id,
+        &env.workspace_identity,
+    ];
+    if idents.iter().any(|s| !valid_ident(s, MAX_ID_LEN))
+        || !valid_ident(&env.tool, MAX_METHOD_LEN)
+        || env
+            .task_id
+            .as_deref()
+            .is_some_and(|s| !valid_ident(s, MAX_ID_LEN))
+        || env
+            .cancellation_id
+            .as_deref()
+            .is_some_and(|s| !valid_ident(s, MAX_ID_LEN))
+    {
+        return Err(invalid("invalid identifier in execution envelope"));
+    }
+    if !env.args.is_object() {
+        return Err(invalid("args must be an object"));
+    }
+    if i64::try_from(env.activation_generation).is_err() {
+        return Err(invalid("generation out of range"));
+    }
+    Ok(env)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -314,6 +415,32 @@ mod tests {
         assert!(cases.len() >= 20, "fixture file unexpectedly small");
         for c in cases {
             let got = match parse_envelope(c.raw.as_bytes()) {
+                Ok(_) => "ok".to_owned(),
+                Err(e) => e.code.to_string(),
+            };
+            assert_eq!(got, c.expect, "case {}", c.name);
+        }
+    }
+
+    #[derive(Deserialize)]
+    struct ExecCase {
+        name: String,
+        raw: String,
+        expect: String,
+    }
+
+    #[test]
+    fn execution_fixtures_agree_with_typescript() {
+        let path = concat!(
+            env!("CARGO_MANIFEST_DIR"),
+            "/../../packages/protocol/fixtures/execution-cases.json"
+        );
+        let cases: Vec<ExecCase> =
+            serde_json::from_slice(&std::fs::read(path).expect("fixtures")).expect("json");
+        assert!(cases.len() >= 10);
+        for c in cases {
+            let v: Value = serde_json::from_str(&c.raw).unwrap_or(Value::Null);
+            let got = match parse_execution(&v) {
                 Ok(_) => "ok".to_owned(),
                 Err(e) => e.code.to_string(),
             };
