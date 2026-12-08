@@ -1,0 +1,554 @@
+use crate::registry::{Registry, ToolDef};
+use crate::session::{SessionError, SessionStore};
+use crate::{LEGACY_VERSIONS, MAX_REQUEST_BYTES, META_SERVER_INFO, META_VERSION, MODERN_VERSION};
+use codemcp_protocol::Category;
+use serde_json::{Map, Value, json};
+use std::pin::Pin;
+use std::sync::Arc;
+
+/// Boxed future (keeps [`Backend`] object safe without extra dependencies).
+pub type BoxFuture<'a, T> = Pin<Box<dyn Future<Output = T> + Send + 'a>>;
+
+/// Protocol era of the current request.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Era {
+    /// `2026-07-28` and later: stateless, per-request metadata.
+    Modern,
+    /// `initialize` handshake revisions.
+    Legacy,
+}
+
+/// Everything a backend may know about the call. The principal is supplied by the ingress after it authenticated
+/// the transport; the dispatcher never invents one.
+#[derive(Debug, Clone)]
+pub struct CallCtx {
+    /// Authenticated caller or scoped tunnel identity.
+    pub caller: String,
+    /// Ingress name (`local-http`, `openai-tunnel`, `cloudflare`): metadata only, never a privilege.
+    pub transport: String,
+    /// Era of this request.
+    pub era: Era,
+    /// JSON-RPC id rendered as text.
+    pub request_id: String,
+}
+
+/// Successful tool output.
+#[derive(Debug, Clone, Default)]
+pub struct ToolOutput {
+    /// MCP content blocks.
+    pub content: Vec<Value>,
+    /// Optional structured result.
+    pub structured: Option<Value>,
+}
+
+/// Failure of a tool call as the model should see it (`isError: true`).
+#[derive(Debug, Clone)]
+pub struct ToolFailure {
+    /// Stable machine-readable code (protocol error taxonomy name).
+    pub code: String,
+    /// Sanitized message.
+    pub message: String,
+}
+
+/// Where tool calls and resource reads are executed.
+pub trait Backend: Send + Sync {
+    /// Runs a tool. Arguments are already schema-validated.
+    fn call_tool<'a>(
+        &'a self,
+        ctx: &'a CallCtx,
+        tool: &'a ToolDef,
+        args: Value,
+    ) -> BoxFuture<'a, Result<ToolOutput, ToolFailure>>;
+    /// Reads a registered resource; returns MCP `contents` entries.
+    fn read_resource<'a>(
+        &'a self,
+        ctx: &'a CallCtx,
+        uri: &'a str,
+    ) -> BoxFuture<'a, Result<Vec<Value>, ToolFailure>>;
+}
+
+/// Transport metadata mirrored into headers (HTTP) or the tunnel command's headers.
+#[derive(Debug, Clone, Default)]
+pub struct HeaderView<'a> {
+    /// `MCP-Protocol-Version`.
+    pub protocol_version: Option<&'a str>,
+    /// `Mcp-Method`.
+    pub method: Option<&'a str>,
+    /// `Mcp-Name`.
+    pub name: Option<&'a str>,
+}
+
+/// One inbound message with its authenticated context.
+#[derive(Debug, Clone)]
+pub struct Ingress<'a> {
+    /// Authenticated principal.
+    pub caller: &'a str,
+    /// Ingress name.
+    pub transport: &'a str,
+    /// `Mcp-Session-Id` (legacy era).
+    pub session: Option<&'a str>,
+    /// Mirrored headers.
+    pub headers: HeaderView<'a>,
+    /// Reject modern requests that omit `Mcp-Method` (true for HTTP, which must follow the spec strictly).
+    pub require_mirrored_headers: bool,
+}
+
+/// What to send back.
+#[derive(Debug, Clone, PartialEq)]
+pub struct Reply {
+    /// Suggested HTTP status (tunnels pass it through as `resp_code`).
+    pub status: u16,
+    /// JSON-RPC response; `None` for notifications and ignored client responses.
+    pub body: Option<Value>,
+    /// `Mcp-Session-Id` to return (legacy `initialize`).
+    pub session_id: Option<String>,
+}
+
+fn err(status: u16, id: Value, code: i64, message: &str, data: Option<Value>) -> Reply {
+    let mut e = json!({"code": code, "message": message});
+    if let Some(d) = data {
+        e["data"] = d;
+    }
+    Reply {
+        status,
+        body: Some(json!({"jsonrpc": "2.0", "id": id, "error": e})),
+        session_id: None,
+    }
+}
+
+fn ok(id: Value, result: Value) -> Reply {
+    Reply {
+        status: 200,
+        body: Some(json!({"jsonrpc": "2.0", "id": id, "result": result})),
+        session_id: None,
+    }
+}
+
+fn supported_versions() -> Vec<&'static str> {
+    std::iter::once(MODERN_VERSION)
+        .chain(LEGACY_VERSIONS)
+        .collect()
+}
+
+/// The server.
+pub struct McpServer {
+    registry: Registry,
+    backend: Arc<dyn Backend>,
+    sessions: SessionStore,
+    name: String,
+    version: String,
+    instructions: String,
+}
+
+const MAX_RESULT_BYTES: usize = 900 * 1024;
+
+impl McpServer {
+    /// Creates a server around a registry and a backend.
+    pub fn new(
+        registry: Registry,
+        backend: Arc<dyn Backend>,
+        name: &str,
+        version: &str,
+        instructions: &str,
+    ) -> Self {
+        Self {
+            registry,
+            backend,
+            sessions: SessionStore::default(),
+            name: name.to_owned(),
+            version: version.to_owned(),
+            instructions: instructions.to_owned(),
+        }
+    }
+
+    /// The registry (for diagnostics, e.g. effective tool count).
+    pub fn registry(&self) -> &Registry {
+        &self.registry
+    }
+
+    /// Terminates a legacy session (HTTP DELETE). Returns whether it existed for this principal.
+    pub fn end_session(&self, id: &str, caller: &str) -> bool {
+        self.sessions.end(id, caller)
+    }
+
+    fn capabilities(&self) -> Value {
+        let mut c = Map::new();
+        if self.registry.has_tools() {
+            c.insert("tools".into(), json!({"listChanged": false}));
+        }
+        if self.registry.has_resources() {
+            c.insert(
+                "resources".into(),
+                json!({"subscribe": false, "listChanged": false}),
+            );
+        }
+        Value::Object(c)
+    }
+
+    /// Handles one raw message.
+    pub async fn handle(&self, ing: &Ingress<'_>, raw: &[u8]) -> Reply {
+        if raw.len() > MAX_REQUEST_BYTES {
+            return err(
+                413,
+                Value::Null,
+                -32600,
+                "request exceeds the size limit",
+                None,
+            );
+        }
+        let Ok(value) = serde_json::from_slice::<Value>(raw) else {
+            return err(400, Value::Null, -32700, "parse error", None);
+        };
+        let Value::Object(obj) = value else {
+            let msg = if value.is_array() {
+                "batch requests are not supported"
+            } else {
+                "invalid request"
+            };
+            return err(400, Value::Null, -32600, msg, None);
+        };
+        let id = obj.get("id").cloned();
+        let id_ok = matches!(id, None | Some(Value::String(_)) | Some(Value::Number(_)));
+        if obj.get("jsonrpc") != Some(&json!("2.0")) || !id_ok {
+            return err(400, Value::Null, -32600, "invalid request", None);
+        }
+        let Some(method) = obj.get("method").and_then(Value::as_str) else {
+            // A client "response" to a server request: this server never sends requests, so it is ignored.
+            return Reply {
+                status: 202,
+                body: None,
+                session_id: None,
+            };
+        };
+        let params = obj.get("params").cloned().unwrap_or_else(|| json!({}));
+        if !params.is_object() {
+            return err(
+                400,
+                id.unwrap_or(Value::Null),
+                -32602,
+                "params must be an object",
+                None,
+            );
+        }
+        let Some(id) = id else {
+            return self.notification(ing, method);
+        };
+        self.request(ing, id, method, &params).await
+    }
+
+    fn notification(&self, ing: &Ingress<'_>, method: &str) -> Reply {
+        if method == "notifications/initialized"
+            && let Some(s) = ing.session
+            && self.sessions.mark_initialized(s, ing.caller).is_err()
+        {
+            return err(404, Value::Null, -32001, "unknown session", None);
+        }
+        Reply {
+            status: 202,
+            body: None,
+            session_id: None,
+        }
+    }
+
+    async fn request(&self, ing: &Ingress<'_>, id: Value, method: &str, params: &Value) -> Reply {
+        if method == "initialize" {
+            return self.initialize(ing, id, params);
+        }
+        let meta = params.get("_meta").and_then(Value::as_object);
+        let meta_version = meta
+            .and_then(|m| m.get(META_VERSION))
+            .and_then(Value::as_str);
+        let era = if meta_version.is_some() {
+            if let Some(r) =
+                self.check_modern(ing, &id, method, params, meta_version.unwrap_or_default())
+            {
+                return r;
+            }
+            Era::Modern
+        } else if method == "server/discover" {
+            Era::Modern // discovery is the era-neutral entry point
+        } else {
+            match self.legacy_session(ing, &id) {
+                Ok(()) => Era::Legacy,
+                Err(r) => return r,
+            }
+        };
+        let ctx = CallCtx {
+            caller: ing.caller.to_owned(),
+            transport: ing.transport.to_owned(),
+            era,
+            request_id: match &id {
+                Value::String(s) => s.clone(),
+                other => other.to_string(),
+            },
+        };
+        let not_found = |id: Value| {
+            err(
+                if era == Era::Modern { 404 } else { 200 },
+                id,
+                -32601,
+                "method not found",
+                None,
+            )
+        };
+        match method {
+            "ping" => ok(id, with_type(json!({}), era)),
+            "server/discover" => self.discover(id),
+            "tools/list" if self.registry.has_tools() => self.tools_list(id, params, era),
+            "tools/call" if self.registry.has_tools() => {
+                self.tools_call(&ctx, id, params, era).await
+            }
+            "resources/list" if self.registry.has_resources() => {
+                if let Some(r) = bad_cursor(&id, params) {
+                    return r;
+                }
+                let list: Vec<Value> = self
+                    .registry
+                    .resources()
+                    .iter()
+                    .map(|r| json!({"uri": r.uri, "name": r.name, "description": r.description, "mimeType": r.mime_type}))
+                    .collect();
+                ok(id, with_type(json!({"resources": list}), era))
+            }
+            "resources/templates/list" if self.registry.has_resources() => {
+                if let Some(r) = bad_cursor(&id, params) {
+                    return r;
+                }
+                ok(id, with_type(json!({"resourceTemplates": []}), era))
+            }
+            "resources/read" if self.registry.has_resources() => {
+                self.resources_read(&ctx, id, params, era).await
+            }
+            _ => not_found(id),
+        }
+    }
+
+    fn initialize(&self, ing: &Ingress<'_>, id: Value, params: &Value) -> Reply {
+        let requested = params.get("protocolVersion").and_then(Value::as_str);
+        if requested.is_none() {
+            return err(400, id, -32602, "protocolVersion is required", None);
+        }
+        // Echo the client's version when it is one we serve; otherwise offer our newest legacy revision.
+        let version = requested
+            .filter(|v| LEGACY_VERSIONS.contains(v))
+            .unwrap_or(LEGACY_VERSIONS[0]);
+        let session = self.sessions.create(ing.caller, version);
+        let mut reply = ok(
+            id,
+            json!({
+                "protocolVersion": version,
+                "capabilities": self.capabilities(),
+                "serverInfo": {"name": self.name, "version": self.version},
+                "instructions": self.instructions,
+            }),
+        );
+        reply.session_id = Some(session);
+        reply
+    }
+
+    fn legacy_session(&self, ing: &Ingress<'_>, id: &Value) -> Result<(), Reply> {
+        let Some(s) = ing.session else {
+            return Err(err(
+                400,
+                id.clone(),
+                -32600,
+                "Mcp-Session-Id is required; send initialize first",
+                None,
+            ));
+        };
+        match self.sessions.touch(s, ing.caller) {
+            Ok(_) => Ok(()),
+            Err(SessionError::Unknown) => Err(err(
+                404,
+                id.clone(),
+                -32001,
+                "unknown or expired session",
+                None,
+            )),
+            Err(SessionError::NotInitialized) => Err(err(
+                400,
+                id.clone(),
+                -32600,
+                "session is not initialized; send notifications/initialized",
+                None,
+            )),
+        }
+    }
+
+    fn check_modern(
+        &self,
+        ing: &Ingress<'_>,
+        id: &Value,
+        method: &str,
+        params: &Value,
+        version: &str,
+    ) -> Option<Reply> {
+        if version != MODERN_VERSION {
+            return Some(err(
+                400,
+                id.clone(),
+                -32022,
+                "Unsupported protocol version",
+                Some(json!({"supported": supported_versions(), "requested": version})),
+            ));
+        }
+        let mismatch = |what: &str| {
+            err(
+                400,
+                id.clone(),
+                -32020,
+                &format!("{what} header does not match the request body"),
+                None,
+            )
+        };
+        if let Some(h) = ing.headers.protocol_version
+            && h != version
+        {
+            return Some(mismatch("MCP-Protocol-Version"));
+        }
+        match ing.headers.method {
+            Some(h) if h != method => return Some(mismatch("Mcp-Method")),
+            None if ing.require_mirrored_headers => return Some(mismatch("Mcp-Method")),
+            _ => {}
+        }
+        if let Some(h) = ing.headers.name
+            && matches!(method, "tools/call" | "prompts/get" | "resources/read")
+            && !h.starts_with("=?base64?")
+        {
+            let expected = params
+                .get("name")
+                .or_else(|| params.get("uri"))
+                .and_then(Value::as_str);
+            if expected != Some(h) {
+                return Some(mismatch("Mcp-Name"));
+            }
+        }
+        None
+    }
+
+    fn discover(&self, id: Value) -> Reply {
+        ok(
+            id,
+            json!({
+                "resultType": "complete",
+                "supportedVersions": supported_versions(),
+                "capabilities": self.capabilities(),
+                "_meta": { META_SERVER_INFO: {"name": self.name, "version": self.version} },
+                "instructions": self.instructions,
+                "ttlMs": 60_000,
+                "cacheScope": "private",
+            }),
+        )
+    }
+
+    fn tools_list(&self, id: Value, params: &Value, era: Era) -> Reply {
+        if let Some(r) = bad_cursor(&id, params) {
+            return r;
+        }
+        let tools: Vec<Value> = self
+            .registry
+            .tools()
+            .map(|t| {
+                json!({
+                    "name": t.name,
+                    "title": t.title,
+                    "description": t.description,
+                    "inputSchema": t.input_schema,
+                    "annotations": {
+                        "title": t.title,
+                        "readOnlyHint": t.category == Category::Read,
+                        "destructiveHint": matches!(t.category, Category::Write | Category::Execute),
+                        "idempotentHint": t.category == Category::Read,
+                        "openWorldHint": matches!(t.category, Category::Network),
+                    },
+                })
+            })
+            .collect();
+        ok(id, with_type(json!({"tools": tools}), era))
+    }
+
+    async fn tools_call(&self, ctx: &CallCtx, id: Value, params: &Value, era: Era) -> Reply {
+        let Some(name) = params.get("name").and_then(Value::as_str) else {
+            return err(200, id, -32602, "name is required", None);
+        };
+        let Some(tool) = self.registry.tool(name) else {
+            return err(200, id, -32602, "unknown tool", None);
+        };
+        let args = params
+            .get("arguments")
+            .cloned()
+            .unwrap_or_else(|| json!({}));
+        if !args.is_object() {
+            return err(200, id, -32602, "arguments must be an object", None);
+        }
+        if let Err(m) = self.registry.validate(name, &args) {
+            return err(200, id, -32602, &format!("invalid arguments: {m}"), None);
+        }
+        let result = match self.backend.call_tool(ctx, tool, args).await {
+            Ok(out) => {
+                let mut r = json!({"content": out.content, "isError": false});
+                if let Some(s) = out.structured {
+                    r["structuredContent"] = s;
+                }
+                r
+            }
+            Err(f) => failure_result(&f),
+        };
+        let result =
+            if serde_json::to_vec(&result).map_or(usize::MAX, |v| v.len()) > MAX_RESULT_BYTES {
+                failure_result(&ToolFailure {
+                    code: "PayloadTooLarge".into(),
+                    message: "tool result exceeds the size limit".into(),
+                })
+            } else {
+                result
+            };
+        ok(id, with_type(result, era))
+    }
+
+    async fn resources_read(&self, ctx: &CallCtx, id: Value, params: &Value, era: Era) -> Reply {
+        let Some(uri) = params.get("uri").and_then(Value::as_str) else {
+            return err(200, id, -32602, "uri is required", None);
+        };
+        if !self.registry.resources().iter().any(|r| r.uri == uri) {
+            // `-32002` before 2026-07-28, `-32602` afterwards.
+            let code = if era == Era::Legacy { -32002 } else { -32602 };
+            return err(
+                200,
+                id,
+                code,
+                "resource not found",
+                Some(json!({"uri": uri})),
+            );
+        }
+        match self.backend.read_resource(ctx, uri).await {
+            Ok(contents) => ok(id, with_type(json!({"contents": contents}), era)),
+            Err(f) => err(200, id, -32603, &format!("{}: {}", f.code, f.message), None),
+        }
+    }
+}
+
+fn failure_result(f: &ToolFailure) -> Value {
+    json!({
+        "content": [{"type": "text", "text": format!("{}: {}", f.code, f.message)}],
+        "structuredContent": {"error": {"code": f.code, "message": f.message}},
+        "isError": true,
+    })
+}
+
+fn with_type(mut v: Value, era: Era) -> Value {
+    if era == Era::Modern
+        && let Some(o) = v.as_object_mut()
+    {
+        o.insert("resultType".into(), json!("complete"));
+    }
+    v
+}
+
+/// We never issue pagination cursors, so any supplied cursor is invalid.
+fn bad_cursor(id: &Value, params: &Value) -> Option<Reply> {
+    match params.get("cursor") {
+        None | Some(Value::Null) => None,
+        Some(_) => Some(err(200, id.clone(), -32602, "invalid cursor", None)),
+    }
+}

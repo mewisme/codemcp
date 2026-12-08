@@ -1,0 +1,36 @@
+//! MCP dispatcher shared by every ingress (local HTTP, OpenAI tunnel, Cloudflare tunnel).
+//!
+//! One [`McpServer`] owns the canonical registry; transports only move bytes and metadata in and out, so every
+//! ingress gets identical behaviour apart from the authenticated principal it supplies.
+//!
+//! Two protocol eras are served side by side, chosen by how a request opens (MCP "dual-era" server):
+//! * **modern** (`2026-07-28`): stateless; every request carries `_meta."io.modelcontextprotocol/protocolVersion"`;
+//!   `server/discover` describes the server; unsupported versions get `-32022`;
+//! * **legacy** (`2024-11-05` … `2025-11-25`): `initialize`, `notifications/initialized`, then session-scoped calls.
+//!
+//! Capabilities are advertised only when implemented: tasks and prompts are not yet, so they are absent from both
+//! `server/discover` and `initialize`, and their methods do not exist.
+
+mod registry;
+mod server;
+mod session;
+
+pub use registry::{Registry, ResourceDef, ToolDef};
+pub use server::{
+    Backend, BoxFuture, CallCtx, Era, HeaderView, Ingress, McpServer, Reply, ToolFailure,
+    ToolOutput,
+};
+pub use session::SessionStore;
+
+/// The modern protocol revision.
+pub const MODERN_VERSION: &str = "2026-07-28";
+/// Legacy revisions served through the `initialize` handshake, newest first.
+pub const LEGACY_VERSIONS: [&str; 4] = ["2025-11-25", "2025-06-18", "2025-03-26", "2024-11-05"];
+/// Key under `_meta` carrying the protocol version of a modern request.
+pub const META_VERSION: &str = "io.modelcontextprotocol/protocolVersion";
+/// Key under `_meta` carrying the client capabilities of a modern request.
+pub const META_CAPABILITIES: &str = "io.modelcontextprotocol/clientCapabilities";
+/// Key under `_meta` carrying the server identity in `server/discover`.
+pub const META_SERVER_INFO: &str = "io.modelcontextprotocol/serverInfo";
+/// Maximum accepted request body.
+pub const MAX_REQUEST_BYTES: usize = 1024 * 1024;

@@ -1,0 +1,512 @@
+//! Protocol behaviour of the dispatcher. The backend here is a labelled in-memory test double: these tests are about
+//! negotiation, validation and error mapping, not about tool execution (that is covered end to end elsewhere).
+#![allow(missing_docs)]
+
+use codemcp_mcp::*;
+use codemcp_protocol::Category;
+use serde_json::{Value, json};
+use std::sync::Arc;
+use std::sync::atomic::{AtomicUsize, Ordering};
+
+struct TestBackend {
+    calls: AtomicUsize,
+}
+
+impl Backend for TestBackend {
+    fn call_tool<'a>(
+        &'a self,
+        ctx: &'a CallCtx,
+        tool: &'a ToolDef,
+        args: Value,
+    ) -> BoxFuture<'a, Result<ToolOutput, ToolFailure>> {
+        self.calls.fetch_add(1, Ordering::Relaxed);
+        Box::pin(async move {
+            match tool.name {
+                "echo" => Ok(ToolOutput {
+                    content: vec![json!({"type": "text", "text": args["text"]})],
+                    structured: Some(
+                        json!({"caller": ctx.caller, "transport": ctx.transport, "era": format!("{:?}", ctx.era)}),
+                    ),
+                }),
+                _ => Err(ToolFailure {
+                    code: "NotActive".into(),
+                    message: "no workspace is active".into(),
+                }),
+            }
+        })
+    }
+    fn read_resource<'a>(
+        &'a self,
+        _ctx: &'a CallCtx,
+        uri: &'a str,
+    ) -> BoxFuture<'a, Result<Vec<Value>, ToolFailure>> {
+        Box::pin(async move {
+            Ok(vec![
+                json!({"uri": uri, "mimeType": "application/json", "text": "{}"}),
+            ])
+        })
+    }
+}
+
+fn server() -> (McpServer, Arc<TestBackend>) {
+    let backend = Arc::new(TestBackend {
+        calls: AtomicUsize::new(0),
+    });
+    let reg = Registry::new(
+        vec![
+            ToolDef {
+                name: "echo",
+                title: "Echo",
+                description: "echo",
+                input_schema: json!({"type":"object","properties":{"text":{"type":"string","maxLength":10}},"required":["text"],"additionalProperties":false}),
+                category: Category::Read,
+            },
+            ToolDef { name: "fail", title: "Fail", description: "fails", input_schema: json!({"type":"object"}), category: Category::Write },
+        ],
+        vec![ResourceDef { uri: "codemcp://x", name: "x", description: "x", mime_type: "application/json" }],
+    )
+    .unwrap();
+    (
+        McpServer::new(reg, backend.clone(), "codemcp-test", "9.9.9", "hello"),
+        backend,
+    )
+}
+
+fn ing<'a>(session: Option<&'a str>) -> Ingress<'a> {
+    Ingress {
+        caller: "alice",
+        transport: "test",
+        session,
+        headers: HeaderView::default(),
+        require_mirrored_headers: false,
+    }
+}
+
+fn modern(method: &str, extra: Value) -> Vec<u8> {
+    let mut params = json!({"_meta": {META_VERSION: MODERN_VERSION, "io.modelcontextprotocol/clientInfo": {"name":"t","version":"1"}, META_CAPABILITIES: {}}});
+    if let (Some(p), Some(e)) = (params.as_object_mut(), extra.as_object()) {
+        p.extend(e.clone());
+    }
+    serde_json::to_vec(&json!({"jsonrpc":"2.0","id":1,"method":method,"params":params})).unwrap()
+}
+
+fn legacy(method: &str, params: Value) -> Vec<u8> {
+    serde_json::to_vec(&json!({"jsonrpc":"2.0","id":7,"method":method,"params":params})).unwrap()
+}
+
+fn error_code(r: &Reply) -> i64 {
+    r.body.as_ref().unwrap()["error"]["code"].as_i64().unwrap()
+}
+
+async fn legacy_session(s: &McpServer, version: &str) -> (String, Value) {
+    let r = s.handle(&ing(None), &legacy("initialize", json!({"protocolVersion": version, "capabilities": {}, "clientInfo": {"name":"c","version":"1"}}))).await;
+    let sid = r.session_id.clone().expect("session id");
+    let note =
+        serde_json::to_vec(&json!({"jsonrpc":"2.0","method":"notifications/initialized"})).unwrap();
+    assert_eq!(s.handle(&ing(Some(&sid)), &note).await.status, 202);
+    (sid, r.body.unwrap()["result"].clone())
+}
+
+#[tokio::test]
+async fn modern_discover_lists_versions_capabilities_and_identity_but_no_unimplemented_features() {
+    let (s, _) = server();
+    let r = s
+        .handle(&ing(None), &modern("server/discover", json!({})))
+        .await;
+    let res = &r.body.unwrap()["result"];
+    assert_eq!(res["resultType"], "complete");
+    assert_eq!(res["supportedVersions"][0], MODERN_VERSION);
+    assert!(
+        res["supportedVersions"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .any(|v| v == "2025-11-25")
+    );
+    assert!(
+        res["capabilities"]["tools"].is_object() && res["capabilities"]["resources"].is_object()
+    );
+    assert!(
+        res["capabilities"].get("prompts").is_none(),
+        "prompts are not implemented, so not advertised"
+    );
+    assert!(
+        res["capabilities"].get("extensions").is_none(),
+        "tasks are not implemented, so not advertised"
+    );
+    assert_eq!(res["_meta"][META_SERVER_INFO]["name"], "codemcp-test");
+}
+
+#[tokio::test]
+async fn modern_requests_are_stateless_and_carry_the_authenticated_principal() {
+    let (s, _) = server();
+    let r = s
+        .handle(
+            &ing(None),
+            &modern(
+                "tools/call",
+                json!({"name":"echo","arguments":{"text":"hi"}}),
+            ),
+        )
+        .await;
+    let res = &r.body.unwrap()["result"];
+    assert_eq!(res["isError"], false);
+    assert_eq!(res["resultType"], "complete");
+    assert_eq!(res["content"][0]["text"], "hi");
+    assert_eq!(res["structuredContent"]["caller"], "alice");
+    assert_eq!(res["structuredContent"]["era"], "Modern");
+}
+
+#[tokio::test]
+async fn unsupported_modern_version_gets_32022_with_the_supported_list() {
+    let (s, _) = server();
+    let body = serde_json::to_vec(&json!({"jsonrpc":"2.0","id":1,"method":"tools/list","params":{"_meta":{META_VERSION:"2031-01-01"}}})).unwrap();
+    let r = s.handle(&ing(None), &body).await;
+    assert_eq!((r.status, error_code(&r)), (400, -32022));
+    let data = &r.body.unwrap()["error"]["data"];
+    assert_eq!(data["requested"], "2031-01-01");
+    assert_eq!(data["supported"][0], MODERN_VERSION);
+}
+
+#[tokio::test]
+async fn mirrored_headers_must_match_the_body() {
+    let (s, _) = server();
+    let call = modern(
+        "tools/call",
+        json!({"name":"echo","arguments":{"text":"x"}}),
+    );
+    let bad_version = Ingress {
+        headers: HeaderView {
+            protocol_version: Some("2025-11-25"),
+            ..Default::default()
+        },
+        ..ing(None)
+    };
+    assert_eq!(error_code(&s.handle(&bad_version, &call).await), -32020);
+    let bad_method = Ingress {
+        headers: HeaderView {
+            method: Some("tools/list"),
+            ..Default::default()
+        },
+        ..ing(None)
+    };
+    assert_eq!(error_code(&s.handle(&bad_method, &call).await), -32020);
+    let bad_name = Ingress {
+        headers: HeaderView {
+            method: Some("tools/call"),
+            name: Some("fail"),
+            ..Default::default()
+        },
+        ..ing(None)
+    };
+    assert_eq!(error_code(&s.handle(&bad_name, &call).await), -32020);
+    let good = Ingress {
+        headers: HeaderView {
+            protocol_version: Some(MODERN_VERSION),
+            method: Some("tools/call"),
+            name: Some("echo"),
+        },
+        ..ing(None)
+    };
+    assert_eq!(s.handle(&good, &call).await.status, 200);
+    let strict = Ingress {
+        require_mirrored_headers: true,
+        ..ing(None)
+    };
+    assert_eq!(
+        error_code(&s.handle(&strict, &call).await),
+        -32020,
+        "HTTP must send Mcp-Method"
+    );
+}
+
+#[tokio::test]
+async fn legacy_handshake_negotiates_the_requested_revision_and_requires_a_session() {
+    let (s, _) = server();
+    for v in ["2024-11-05", "2025-03-26", "2025-06-18", "2025-11-25"] {
+        let (_, res) = legacy_session(&s, v).await;
+        assert_eq!(
+            res["protocolVersion"], v,
+            "server echoes a revision it serves"
+        );
+        assert!(res["capabilities"]["tools"].is_object());
+        assert!(
+            res.get("resultType").is_none(),
+            "legacy results carry no resultType"
+        );
+    }
+    // unknown / newer revision: server answers with its newest legacy revision, client decides
+    let (_, res) = legacy_session(&s, "2099-01-01").await;
+    assert_eq!(res["protocolVersion"], "2025-11-25");
+    // a legacy request without a session id is refused, with a bogus one it is a 404
+    let r = s.handle(&ing(None), &legacy("tools/list", json!({}))).await;
+    assert_eq!((r.status, error_code(&r)), (400, -32600));
+    let r = s
+        .handle(&ing(Some("bogus")), &legacy("tools/list", json!({})))
+        .await;
+    assert_eq!((r.status, error_code(&r)), (404, -32001));
+}
+
+#[tokio::test]
+async fn legacy_calls_work_after_initialized_and_not_before() {
+    let (s, _) = server();
+    let r = s
+        .handle(
+            &ing(None),
+            &legacy("initialize", json!({"protocolVersion":"2025-06-18"})),
+        )
+        .await;
+    let sid = r.session_id.unwrap();
+    let early = s
+        .handle(&ing(Some(&sid)), &legacy("tools/list", json!({})))
+        .await;
+    assert_eq!(
+        early.status, 400,
+        "initialized notification is required first"
+    );
+    let note =
+        serde_json::to_vec(&json!({"jsonrpc":"2.0","method":"notifications/initialized"})).unwrap();
+    s.handle(&ing(Some(&sid)), &note).await;
+    let list = s
+        .handle(&ing(Some(&sid)), &legacy("tools/list", json!({})))
+        .await;
+    let tools = &list.body.unwrap()["result"]["tools"];
+    assert_eq!(tools.as_array().unwrap().len(), 2);
+    assert_eq!(tools[0]["annotations"]["readOnlyHint"], true);
+    assert_eq!(tools[1]["annotations"]["destructiveHint"], true);
+    let call = s
+        .handle(
+            &ing(Some(&sid)),
+            &legacy(
+                "tools/call",
+                json!({"name":"echo","arguments":{"text":"ok"}}),
+            ),
+        )
+        .await;
+    assert_eq!(
+        call.body.unwrap()["result"]["structuredContent"]["era"],
+        "Legacy"
+    );
+}
+
+#[tokio::test]
+async fn sessions_are_bound_to_their_principal_and_can_be_ended() {
+    let (s, _) = server();
+    let (sid, _) = legacy_session(&s, "2025-11-25").await;
+    let mallory = Ingress {
+        caller: "mallory",
+        session: Some(&sid),
+        ..ing(None)
+    };
+    let r = s.handle(&mallory, &legacy("tools/list", json!({}))).await;
+    assert_eq!(r.status, 404, "another principal cannot use the session");
+    assert!(!s.end_session(&sid, "mallory"));
+    assert!(s.end_session(&sid, "alice"));
+    assert_eq!(
+        s.handle(&ing(Some(&sid)), &legacy("tools/list", json!({})))
+            .await
+            .status,
+        404
+    );
+}
+
+#[tokio::test]
+async fn invalid_inputs_get_precise_json_rpc_errors() {
+    let (s, backend) = server();
+    let ctx = |t: &str, a: Value| modern("tools/call", json!({"name": t, "arguments": a}));
+    assert_eq!(
+        error_code(&s.handle(&ing(None), &ctx("nope", json!({}))).await),
+        -32602
+    );
+    assert_eq!(
+        error_code(&s.handle(&ing(None), &ctx("echo", json!({}))).await),
+        -32602,
+        "missing required"
+    );
+    assert_eq!(
+        error_code(
+            &s.handle(&ing(None), &ctx("echo", json!({"text":"x","extra":1})))
+                .await
+        ),
+        -32602,
+        "additionalProperties"
+    );
+    assert_eq!(
+        error_code(
+            &s.handle(
+                &ing(None),
+                &ctx("echo", json!({"text":"far too long for the limit"}))
+            )
+            .await
+        ),
+        -32602
+    );
+    assert_eq!(
+        error_code(&s.handle(&ing(None), &ctx("echo", json!({"text": 5}))).await),
+        -32602,
+        "wrong type"
+    );
+    assert_eq!(
+        backend.calls.load(Ordering::Relaxed),
+        0,
+        "invalid calls never reach the backend"
+    );
+    assert_eq!(
+        error_code(&s.handle(&ing(None), b"{not json").await),
+        -32700
+    );
+    assert_eq!(
+        error_code(&s.handle(&ing(None), b"[{}]").await),
+        -32600,
+        "batches are not supported"
+    );
+    assert_eq!(
+        error_code(
+            &s.handle(&ing(None), br#"{"jsonrpc":"1.0","id":1,"method":"ping"}"#)
+                .await
+        ),
+        -32600
+    );
+    assert_eq!(
+        error_code(
+            &s.handle(
+                &ing(None),
+                br#"{"jsonrpc":"2.0","id":{"a":1},"method":"ping"}"#
+            )
+            .await
+        ),
+        -32600
+    );
+    let big = vec![b' '; MAX_REQUEST_BYTES + 1];
+    assert_eq!(s.handle(&ing(None), &big).await.status, 413);
+    let r = s
+        .handle(&ing(None), &modern("tools/list", json!({"cursor":"abc"})))
+        .await;
+    assert_eq!(error_code(&r), -32602, "this server never issues cursors");
+}
+
+#[tokio::test]
+async fn tool_failures_are_results_with_is_error_not_protocol_errors() {
+    let (s, _) = server();
+    let r = s
+        .handle(
+            &ing(None),
+            &modern("tools/call", json!({"name":"fail","arguments":{}})),
+        )
+        .await;
+    let res = &r.body.unwrap()["result"];
+    assert_eq!(res["isError"], true);
+    assert_eq!(res["structuredContent"]["error"]["code"], "NotActive");
+    assert!(
+        res["content"][0]["text"]
+            .as_str()
+            .unwrap()
+            .starts_with("NotActive")
+    );
+}
+
+#[tokio::test]
+async fn unknown_methods_and_unimplemented_extensions_do_not_exist() {
+    let (s, _) = server();
+    for m in [
+        "tasks/get",
+        "tasks/update",
+        "tasks/cancel",
+        "prompts/list",
+        "prompts/get",
+        "subscriptions/listen",
+        "completion/complete",
+        "nope",
+    ] {
+        let r = s
+            .handle(&ing(None), &modern(m, json!({"taskId":"t1"})))
+            .await;
+        assert_eq!((r.status, error_code(&r)), (404, -32601), "{m}");
+    }
+    // a client declaring the Tasks extension still never receives a task handle
+    let body = serde_json::to_vec(&json!({"jsonrpc":"2.0","id":1,"method":"tools/call","params":{"name":"echo","arguments":{"text":"x"},
+        "_meta":{META_VERSION:MODERN_VERSION, META_CAPABILITIES:{"extensions":{"io.modelcontextprotocol/tasks":{}}}}}})).unwrap();
+    let r = s.handle(&ing(None), &body).await;
+    assert_eq!(r.body.unwrap()["result"]["resultType"], "complete");
+}
+
+#[tokio::test]
+async fn resources_use_era_specific_not_found_codes() {
+    let (s, _) = server();
+    let r = s
+        .handle(
+            &ing(None),
+            &modern("resources/read", json!({"uri":"codemcp://x"})),
+        )
+        .await;
+    assert_eq!(
+        r.body.unwrap()["result"]["contents"][0]["uri"],
+        "codemcp://x"
+    );
+    assert_eq!(
+        error_code(
+            &s.handle(
+                &ing(None),
+                &modern("resources/read", json!({"uri":"file:///etc/passwd"}))
+            )
+            .await
+        ),
+        -32602
+    );
+    let (sid, _) = legacy_session(&s, "2025-06-18").await;
+    let r = s
+        .handle(
+            &ing(Some(&sid)),
+            &legacy("resources/read", json!({"uri":"file:///etc/passwd"})),
+        )
+        .await;
+    assert_eq!(error_code(&r), -32002);
+    let r = s
+        .handle(&ing(Some(&sid)), &legacy("resources/list", json!({})))
+        .await;
+    assert_eq!(
+        r.body.unwrap()["result"]["resources"][0]["uri"],
+        "codemcp://x"
+    );
+}
+
+#[tokio::test]
+async fn notifications_and_client_responses_are_accepted_without_a_body() {
+    let (s, _) = server();
+    let n = serde_json::to_vec(
+        &json!({"jsonrpc":"2.0","method":"notifications/cancelled","params":{"requestId":1}}),
+    )
+    .unwrap();
+    assert_eq!(
+        s.handle(&ing(None), &n).await,
+        Reply {
+            status: 202,
+            body: None,
+            session_id: None
+        }
+    );
+    let resp = serde_json::to_vec(&json!({"jsonrpc":"2.0","id":3,"result":{}})).unwrap();
+    assert_eq!(s.handle(&ing(None), &resp).await.status, 202);
+}
+
+#[test]
+fn registry_rejects_duplicates_and_non_object_schemas() {
+    let t = |name| ToolDef {
+        name,
+        title: "t",
+        description: "d",
+        input_schema: json!({"type":"object"}),
+        category: Category::Read,
+    };
+    assert!(Registry::new(vec![t("a"), t("a")], vec![]).is_err());
+    let bad = ToolDef {
+        input_schema: json!({"type":"string"}),
+        ..t("b")
+    };
+    assert!(Registry::new(vec![bad], vec![]).is_err());
+    let invalid = ToolDef {
+        input_schema: json!({"type":"object","properties":{"x":{"type":"nonsense"}}}),
+        ..t("c")
+    };
+    assert!(Registry::new(vec![invalid], vec![]).is_err());
+}
