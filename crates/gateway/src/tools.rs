@@ -493,6 +493,20 @@ fn catalogue() -> Vec<ToolDef> {
             category: Category::Control,
         },
         ToolDef {
+            name: "resource_read",
+            title: "Read resource",
+            description: "Read a CodeMCP resource reference as paged text with a checksum: codemcp://skills/<name>[/<resource>], codemcp://memory/<id>, codemcp://agents/<agentId>/result, codemcp://processes/<processId>/output, codemcp://proposals/<proposalId> (the full diffs), codemcp://plans/<planId>, codemcp://git/diff, codemcp://workspace/active (a context manifest). A reference is a name, not a permission: ownership, activation and lifetime are checked on every read, so another caller's reference or an expired one is refused. Use resource_list for the shapes and the tools that create things for the ids.",
+            input_schema: json!({"type": "object", "properties": {"uri": {"type": "string", "minLength": 12, "maxLength": 256, "pattern": "^codemcp://[a-z]+/"}, "offset": {"type": "integer", "minimum": 0, "description": "Byte offset to continue from (nextOffset of the previous page)."}, "maxBytes": {"type": "integer", "minimum": 1000, "maximum": 262144, "description": "Default 32768."}, "expectedChecksum": {"type": "string", "pattern": "^sha256:[0-9a-f]{64}$", "description": "Checksum of an earlier read; the answer says stale when the content changed."}}, "required": ["uri"], "additionalProperties": false}),
+            category: Category::Read,
+        },
+        ToolDef {
+            name: "resource_list",
+            title: "List resource kinds",
+            description: "List the codemcp:// resource reference shapes that resource_read understands.",
+            input_schema: json!({"type": "object", "properties": {}, "required": [], "additionalProperties": false}),
+            category: Category::Read,
+        },
+        ToolDef {
             name: "agent_list",
             title: "List agents",
             description: "List your agents (newest first) with state, revision and limits, or as a parent-child tree.",
