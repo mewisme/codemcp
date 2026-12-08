@@ -1,4 +1,5 @@
 "use strict";
+/* global fetch */
 // Both companions loaded in one window (local). Real extension host, real Rust gateway, real NAPI module.
 const { assert, vscode, waitForStatus, record } = require("./common.cjs");
 
@@ -81,5 +82,61 @@ exports.run = async function run() {
   await vscode.commands.executeCommand("codemcp.restartGateway");
   const after = await waitForStatus((x) => x.link.state === "attached" && x.link.pid !== before, 30000, "gateway restart");
   assert.equal(after.companion.state, "connected");
+  // OpenAI tunnel against a local control-plane double: settings + SecretStorage + gateway + workspace host, in this editor.
+  if (!vscode.env.remoteName) {
+    const http = require("node:http");
+    const KEY = "sk-host-suite-key-123456";
+    const plane = { cmds: [], posts: [], auth: new Set() };
+    const server = http.createServer((req, res) => {
+      plane.auth.add(req.headers.authorization);
+      const chunks = [];
+      req.on("data", (c) => chunks.push(c));
+      req.on("end", () => {
+        if (req.url.includes("/poll")) {
+          const c = plane.cmds.shift();
+          if (!c) return setTimeout(() => { res.statusCode = 204; res.end(); }, 50);
+          res.setHeader("content-type", "application/json");
+          return res.end(JSON.stringify({ commands: [c] }));
+        }
+        if (req.method === "POST") plane.posts.push({ body: JSON.parse(Buffer.concat(chunks).toString()), shard: req.headers["x-tunnel-shard-token"] });
+        res.setHeader("content-type", "application/json");
+        res.end(req.method === "POST" ? '{"status":"ok"}' : '{"id":"tun_host","name":"n","description":"d"}');
+      });
+    });
+    await new Promise((r) => server.listen(0, "127.0.0.1", r));
+    process.env.CODEMCP_OPENAI_BASE_URL = "http://127.0.0.1:" + server.address().port;
+    try {
+      const before2 = (await waitForStatus((x) => x.link.state === "attached", 30000, "gateway")).link.pid;
+      await vscode.commands.executeCommand("codemcp.restartGateway"); // the new gateway inherits the control-plane URL
+      await waitForStatus((x) => x.link.state === "attached" && x.link.pid !== before2, 30000, "gateway restart #2");
+      await vscode.commands.executeCommand("_codemcp.activate");
+      await waitForStatus((x) => x.coordination.role === "holder", 20000, "re-activation");
+      const cfgw = vscode.workspace.getConfiguration("codemcp");
+      await cfgw.update("openai.tunnelId", "tun_host", vscode.ConfigurationTarget.Global);
+      await cfgw.update("openai.enabled", true, vscode.ConfigurationTarget.Global);
+      await vscode.commands.executeCommand("_codemcp.openaiSetKey", KEY);
+      const up = await waitForStatus((x) => x.openai && x.openai.state === "connected", 30000, "tunnel connected").catch(async (e) => { throw new Error("tunnel never connected; openai=" + JSON.stringify((await vscode.commands.executeCommand("_codemcp.getStatus")).openai) + "; plane=" + JSON.stringify([...plane.auth])); });
+      assert.equal(up.openai.hasCredential, true);
+      assert.ok(!JSON.stringify(up).includes(KEY), "status never carries the key");
+      plane.cmds.push({ request_id: "host-1", shard_token: "shard-host-1", command_type: "jsonrpc", channel: "main", headers: {}, jsonrpc: { jsonrpc: "2.0", id: "r1", method: "tools/call", params: { name: "workspace_info", arguments: {}, _meta: { "io.modelcontextprotocol/protocolVersion": "2026-07-28" } } } });
+      const t0 = Date.now();
+      while (!plane.posts.find((p) => p.body.request_id === "host-1")) {
+        if (Date.now() - t0 > 20000) throw new Error("tunnel call was never answered");
+        await new Promise((r) => setTimeout(r, 50));
+      }
+      const posted = plane.posts.find((p) => p.body.request_id === "host-1");
+      assert.equal(posted.shard, "shard-host-1");
+      assert.equal(posted.body.resp_json.result.isError, false, JSON.stringify(posted.body));
+      assert.equal(posted.body.resp_json.result.structuredContent.tool, "workspace_info");
+      assert.equal(posted.body.resp_json.result.structuredContent.roots.length, (vscode.workspace.workspaceFolders ?? []).length);
+      assert.deepEqual([...plane.auth], ["Bearer " + KEY]);
+      // removing the key stops the tunnel
+      await vscode.commands.executeCommand("codemcp.openai.removeCredential");
+      await waitForStatus((x) => x.openai && x.openai.state === undefined && x.openai.hasCredential === false, 20000, "tunnel removed");
+    } finally {
+      await vscode.workspace.getConfiguration("codemcp").update("openai.enabled", false, vscode.ConfigurationTarget.Global);
+      await new Promise((r) => server.close(r));
+    }
+  }
   record("both")({ gatewayPid: after.link.pid, remoteName: s.companion.hello.remoteName, platform: s.companion.hello.platform });
 };

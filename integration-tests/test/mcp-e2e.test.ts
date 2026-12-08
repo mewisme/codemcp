@@ -1,3 +1,4 @@
+/* eslint-disable @typescript-eslint/no-explicit-any -- JSON-RPC replies are inspected structurally in these tests */
 // MCP clients → real gateway binary (loopback HTTP) → real UI-side coordination → real WorkspaceHost → real files.
 // Substituted pieces: the VS Code command transport (direct call into the host) and the editor's open-document map.
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";

@@ -89,6 +89,31 @@
         "command": "codemcp.restartGateway",
         "title": "Restart Gateway",
         "category": "CodeMCP"
+      },
+      {
+        "command": "codemcp.openai.setCredential",
+        "title": "OpenAI Tunnel: Set ID and API Key…",
+        "category": "CodeMCP"
+      },
+      {
+        "command": "codemcp.openai.removeCredential",
+        "title": "OpenAI Tunnel: Remove API Key",
+        "category": "CodeMCP"
+      },
+      {
+        "command": "codemcp.openai.enable",
+        "title": "OpenAI Tunnel: Enable",
+        "category": "CodeMCP"
+      },
+      {
+        "command": "codemcp.openai.disable",
+        "title": "OpenAI Tunnel: Disable",
+        "category": "CodeMCP"
+      },
+      {
+        "command": "codemcp.openai.test",
+        "title": "OpenAI Tunnel: Test Connection",
+        "category": "CodeMCP"
       }
     ],
     "configuration": {
@@ -100,6 +125,17 @@
           "minimum": 1000,
           "maximum": 120000,
           "description": "How long to wait for the workspace companion before reporting it as missing."
+        },
+        "codemcp.openai.enabled": {
+          "type": "boolean",
+          "default": false,
+          "description": "Connect this machine's CodeMCP gateway to your OpenAI Secure MCP Tunnel. Needs the tunnel ID and an API key stored with 'CodeMCP: OpenAI Tunnel: Set ID and API Key'."
+        },
+        "codemcp.openai.tunnelId": {
+          "type": "string",
+          "default": "",
+          "scope": "machine",
+          "description": "Tunnel ID of your OpenAI Secure MCP Tunnel (not secret). The API key is kept in secret storage, never here."
         }
       }
     },

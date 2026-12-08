@@ -7,11 +7,15 @@ import { IDENTITY } from "./build.js";
 import { Coordination } from "./coordination.js";
 import { resolveStateDir } from "./endpoint.js";
 import { Runtime } from "./runtime.js";
-import { computeOverall } from "./status.js";
+import { computeOverall, type Snapshot } from "./status.js";
 import { GatewaySupervisor } from "./supervisor.js";
+import { OpenAiTunnel, validateKey, validateTunnelId } from "./tunnel.js";
 import { StatusBar, StatusView } from "./view.js";
 
 let runtime: Runtime | undefined;
+
+/** SecretStorage key of the OpenAI tunnel API key. */
+const OPENAI_KEY_SECRET = "codemcp.openai.tunnelKey";
 
 function folders(): FolderUri[] {
   return (vscode.workspace.workspaceFolders ?? []).map((f) => ({ scheme: f.uri.scheme, authority: f.uri.authority, path: f.uri.path }));
@@ -75,11 +79,26 @@ export async function activate(context: vscode.ExtensionContext): Promise<void> 
   });
   runtime = rt;
 
-  const view = new StatusView(() => rt.snapshot());
+  const cfg = (): vscode.WorkspaceConfiguration => vscode.workspace.getConfiguration("codemcp");
+  const tunnel = new OpenAiTunnel({
+    secrets: {
+      get: async () => context.secrets.get(OPENAI_KEY_SECRET),
+      store: async (v) => context.secrets.store(OPENAI_KEY_SECRET, v),
+      delete: async () => context.secrets.delete(OPENAI_KEY_SECRET),
+    },
+    settings: { tunnelId: () => cfg().get<string>("openai.tunnelId", ""), enabled: () => cfg().get<boolean>("openai.enabled", false) },
+    request: (method, payload) => coordination.request(method, payload),
+    sleep: (ms) => new Promise((resolve) => setTimeout(resolve, ms)),
+    log,
+  });
+  const snapshot = (): Snapshot => ({ ...rt.snapshot(), openai: tunnel.view() });
+  const syncTunnel = (): void => void tunnel.sync().catch((err: unknown) => log(`tunnel sync failed: ${problem(err)}`));
+
+  const view = new StatusView(snapshot);
   const bar = new StatusBar();
   const refresh = (): void => {
     view.refresh();
-    bar.update(rt.snapshot());
+    bar.update(snapshot());
     void vscode.commands.executeCommand("setContext", "codemcp.holdsLease", coordination.view().role === "holder");
     void vscode.commands.executeCommand("setContext", "codemcp.blocked", coordination.view().state === "blocked");
   };
@@ -126,7 +145,7 @@ export async function activate(context: vscode.ExtensionContext): Promise<void> 
     vscode.window.registerTreeDataProvider("codemcp.status", view),
     vscode.workspace.onDidChangeWorkspaceFolders(() => void coordination.update().catch((e: unknown) => log(`workspace update failed: ${problem(e)}`))),
     vscode.commands.registerCommand("codemcp.showStatus", async () => {
-      const o = computeOverall(rt.snapshot());
+      const o = computeOverall(snapshot());
       await vscode.window.showInformationMessage(`CodeMCP: ${o.label}. ${o.detail}`);
     }),
     vscode.commands.registerCommand("codemcp.activateHere", () => run("activate this window", () => coordination.activate())),
@@ -134,8 +153,40 @@ export async function activate(context: vscode.ExtensionContext): Promise<void> 
     vscode.commands.registerCommand("codemcp.reconcile", pick),
     vscode.commands.registerCommand("codemcp.pickWorkspace", pick),
     vscode.commands.registerCommand("codemcp.restartGateway", () => rt.restartGateway()),
+    tunnel.onDidChange(refresh),
+    // The gateway owns the connection; poll its sanitized status so the UI reflects reconnects and rejections.
+    ((): { dispose(): void } => {
+      const h = setInterval(() => { if (tunnel.view().enabled && rt.snapshot().link.state === "attached") void tunnel.refresh().catch(() => undefined); }, 2000);
+      return { dispose: () => clearInterval(h) };
+    })(),
+    context.secrets.onDidChange((ev) => { if (ev.key === OPENAI_KEY_SECRET) syncTunnel(); }),
+    vscode.workspace.onDidChangeConfiguration((ev) => { if (ev.affectsConfiguration("codemcp.openai")) syncTunnel(); }),
+    rt.onDidChange(() => { if (rt.snapshot().link.state === "attached" && tunnel.view().blocker === "not attached to the gateway") syncTunnel(); }),
+    vscode.commands.registerCommand("codemcp.openai.setCredential", async () => {
+      let id = cfg().get<string>("openai.tunnelId", "").trim();
+      if (validateTunnelId(id)) {
+        const entered = await vscode.window.showInputBox({ title: "CodeMCP: OpenAI tunnel ID", prompt: "The tunnel ID from your OpenAI Secure MCP Tunnel setup", validateInput: (v) => validateTunnelId(v.trim()) });
+        if (!entered) return;
+        id = entered.trim();
+        await cfg().update("openai.tunnelId", id, vscode.ConfigurationTarget.Global);
+      }
+      const key = await vscode.window.showInputBox({ title: "CodeMCP: OpenAI tunnel API key", prompt: "Stored in the editor's secret storage. It is never written to settings, files or logs.", password: true, ignoreFocusOut: true, validateInput: (v) => validateKey(v.trim()) });
+      if (!key) return;
+      await cfg().update("openai.enabled", true, vscode.ConfigurationTarget.Global);
+      await run("store the tunnel key", async () => { await tunnel.setCredential(key); return {}; });
+    }),
+    vscode.commands.registerCommand("codemcp.openai.removeCredential", () => run("remove the tunnel key", async () => { await tunnel.removeCredential(); return {}; })),
+    vscode.commands.registerCommand("codemcp.openai.enable", async () => { await cfg().update("openai.enabled", true, vscode.ConfigurationTarget.Global); }),
+    vscode.commands.registerCommand("codemcp.openai.disable", async () => { await cfg().update("openai.enabled", false, vscode.ConfigurationTarget.Global); }),
+    vscode.commands.registerCommand("codemcp.openai.test", async () => {
+      const v = await tunnel.test();
+      const msg = v.blocker ? `not running: ${v.blocker}` : v.state === "connected" ? "connected to the OpenAI tunnel" : v.state === "authFailed" ? `credentials rejected (HTTP ${v.rejectedStatus ?? "?"})` : `state: ${v.state ?? "unknown"}${v.lastError ? ` (${v.lastError})` : ""}`;
+      void vscode.window.showInformationMessage(`CodeMCP: ${msg}`);
+    }),
     // Hidden (underscore) commands used by tests and, later, by the product UI.
-    vscode.commands.registerCommand("_codemcp.getStatus", () => rt.snapshot()),
+    vscode.commands.registerCommand("_codemcp.getStatus", () => snapshot()),
+    vscode.commands.registerCommand("_codemcp.openaiSetKey", (k: string) => tunnel.setCredential(k)),
+    vscode.commands.registerCommand("_codemcp.openaiSync", () => tunnel.sync(true)),
     vscode.commands.registerCommand("_codemcp.bridgeCall", (method: string, payload?: Record<string, unknown>) => bridge.call(method, payload ?? {})),
     vscode.commands.registerCommand("_codemcp.activate", () => coordination.activate()),
     vscode.commands.registerCommand("_codemcp.deactivate", () => coordination.deactivate()),
@@ -144,7 +195,7 @@ export async function activate(context: vscode.ExtensionContext): Promise<void> 
     { dispose: () => void rt.dispose() },
   );
   // Never block activation on the (bounded) companion wait and the gateway election.
-  void rt.start().then(refresh);
+  void rt.start().then(refresh).then(() => syncTunnel());
 }
 
 export async function deactivate(): Promise<void> {

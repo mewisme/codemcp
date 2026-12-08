@@ -1,6 +1,7 @@
 import type { HelloResult } from "@codemcp/protocol";
 import type { CoordinationView } from "./coordination.js";
 import type { Link } from "./supervisor.js";
+import type { TunnelView } from "./tunnel.js";
 
 export type Severity = "ok" | "warn" | "error" | "pending";
 
@@ -18,6 +19,7 @@ export interface Snapshot {
   companion: CompanionState;
   link: Link;
   coordination: CoordinationView;
+  openai?: TunnelView | undefined;
 }
 
 export interface Overall {
@@ -107,7 +109,20 @@ export function toRows(s: Snapshot): Row[] {
     case "stopped": rows.push({ label: "Gateway", value: "stopped", severity: "warn" }); break;
     case "failed": rows.push({ label: "Gateway", value: `failed: ${s.link.reason}`, severity: "error" }); break;
   }
+  if (s.openai) rows.push(openaiRow(s.openai));
   rows.push({ label: "Protocol", value: `v${s.protocolVersion}`, severity: "ok" });
   rows.push({ label: "Version", value: s.componentVersion, severity: "ok" });
   return rows;
+}
+
+function openaiRow(t: TunnelView): Row {
+  if (!t.enabled) return { label: "OpenAI tunnel", value: "disabled", severity: "ok" };
+  if (t.blocker) return { label: "OpenAI tunnel", value: `not running: ${t.blocker}`, severity: "warn" };
+  switch (t.state) {
+    case "connected": return { label: "OpenAI tunnel", value: `connected (${t.inFlight ?? 0} running, ${t.completed ?? 0} answered)`, severity: "ok" };
+    case "reconnecting": return { label: "OpenAI tunnel", value: `reconnecting (${t.lastError ?? "error"}, retry in ${Math.round((t.nextRetryMs ?? 0) / 1000)}s)`, severity: "warn" };
+    case "authFailed": return { label: "OpenAI tunnel", value: `credentials rejected (HTTP ${t.rejectedStatus ?? "?"}): update the key`, severity: "error" };
+    case "connecting": return { label: "OpenAI tunnel", value: "connecting", severity: "pending" };
+    default: return { label: "OpenAI tunnel", value: "stopped", severity: "warn" };
+  }
 }

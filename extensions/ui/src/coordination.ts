@@ -121,6 +121,11 @@ export class Coordination {
     });
   }
 
+  /** Sends an arbitrary gateway request over the current link (used by non-coordination features such as tunnels). */
+  request(method: string, payload: Record<string, unknown>): Promise<Record<string, unknown>> {
+    return this.req(method, payload);
+  }
+
   private async req(method: string, payload: Record<string, unknown> = {}): Promise<Record<string, unknown>> {
     if (!this.client) throw new ProtocolError("TransportUnavailable", "not attached to the gateway");
     return this.client.request(method, payload);
