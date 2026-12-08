@@ -110,6 +110,11 @@ pub async fn start(cfg: Config) -> Result<Running, StartError> {
         crate::VERSION,
         "CodeMCP exposes the single active VS Code workspace. Tools fail with NotActive until the user activates a window in the editor.",
     ));
+    let tunnels = Arc::new(crate::tunnel::TunnelManager::new(
+        Arc::clone(&mcp),
+        cfg.openai_base_url.clone(),
+    ));
+    hub.set_tunnels(Arc::clone(&tunnels));
     let mcp_token = random_token()?;
     let http = serve_http(Arc::clone(&mcp), mcp_token.clone(), cfg.mcp_port).await?;
     write_json_private(
@@ -132,6 +137,9 @@ impl Running {
     pub async fn shutdown(self) {
         self.accept.abort();
         self.http.stop();
+        if let Some(t) = self.hub.tunnel_manager() {
+            t.shutdown().await;
+        }
         let _ = std::fs::remove_file(self.cfg.endpoint_path());
         let _ = std::fs::remove_file(self.cfg.mcp_endpoint_path());
     }

@@ -39,6 +39,7 @@ pub struct Hub {
     /// The database was replaced after corruption (generations re-seeded).
     pub recovered: bool,
     seq: AtomicU64,
+    tunnels: std::sync::OnceLock<Arc<crate::tunnel::TunnelManager>>,
 }
 
 fn perr(e: CoordError) -> ProtocolError {
@@ -83,6 +84,7 @@ impl Hub {
             token,
             recovered,
             seq: AtomicU64::new(0),
+            tunnels: std::sync::OnceLock::new(),
         })
     }
 
@@ -182,6 +184,9 @@ impl Hub {
             "coordinator.deactivate" => self.deactivate(window, &req.payload),
             "coordinator.reconcile" => self.reconcile(),
             "internal.workspaceInfo" => self.workspace_info().await,
+            "tunnel.openai.configure" => self.tunnel_configure(&req.payload),
+            "tunnel.openai.clear" => self.tunnels().map(|t| t.clear()),
+            "tunnel.openai.status" => self.tunnels().map(|t| t.status()),
             _ => Err(ProtocolError::new(
                 ErrorCode::UnknownMethod,
                 "unknown method",
@@ -191,6 +196,40 @@ impl Hub {
             Ok(p) => Envelope::ok_response(req, &id, p),
             Err(e) => Envelope::error_response(Some(&req.id), &id, e),
         }
+    }
+
+    /// Installs the tunnel manager (once, at startup).
+    pub fn set_tunnels(&self, t: Arc<crate::tunnel::TunnelManager>) {
+        let _ = self.tunnels.set(t);
+    }
+
+    /// The tunnel manager, when installed.
+    pub fn tunnel_manager(&self) -> Option<&Arc<crate::tunnel::TunnelManager>> {
+        self.tunnels.get()
+    }
+
+    fn tunnels(&self) -> Result<&Arc<crate::tunnel::TunnelManager>, ProtocolError> {
+        self.tunnels.get().ok_or_else(|| {
+            ProtocolError::new(
+                ErrorCode::UnsupportedCapability,
+                "tunnels are not available",
+            )
+        })
+    }
+
+    fn tunnel_configure(&self, p: &Value) -> Result<Value, ProtocolError> {
+        let s = |k: &str| {
+            p.get(k)
+                .and_then(Value::as_str)
+                .filter(|v| !v.is_empty() && v.len() <= 4096)
+        };
+        let (Some(id), Some(key)) = (s("tunnelId"), s("apiKey")) else {
+            return Err(ProtocolError::new(
+                ErrorCode::InvalidRequest,
+                "tunnelId and apiKey are required",
+            ));
+        };
+        self.tunnels()?.configure(id, key)
     }
 
     fn workspace_update(&self, window: &str, p: &Value) -> Result<Value, ProtocolError> {

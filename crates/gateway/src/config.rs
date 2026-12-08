@@ -14,6 +14,8 @@ pub struct Config {
     pub holder_grace: Duration,
     /// Loopback port of the local MCP endpoint (0 = pick a free port).
     pub mcp_port: u16,
+    /// OpenAI API origin used by the tunnel (override only for tests).
+    pub openai_base_url: String,
 }
 
 fn env_ms(key: &str, default_ms: u64) -> Duration {
@@ -39,6 +41,8 @@ impl Config {
                 .ok()
                 .and_then(|v| v.parse().ok())
                 .unwrap_or(0),
+            openai_base_url: std::env::var("CODEMCP_OPENAI_BASE_URL")
+                .unwrap_or_else(|_| "https://api.openai.com".to_owned()),
         })
     }
 

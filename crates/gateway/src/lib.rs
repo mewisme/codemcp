@@ -13,6 +13,7 @@ pub mod http;
 pub mod hub;
 pub mod run;
 pub mod tools;
+pub mod tunnel;
 #[cfg(windows)]
 pub mod winsec;
 
