@@ -10,6 +10,7 @@ export interface AstApi {
   languageFor(path: string): string | null;
   search(language: string, source: string, pattern: string, maxResults: number, maxSnippetChars: number): string;
   outline(language: string, source: string, maxResults: number): string;
+  rewrite(language: string, source: string, pattern: string, replacement: string, maxResults: number): string;
 }
 
 /** Adapts the native module to [`AstApi`]; undefined when the module is unavailable or too old to have it. */
@@ -19,6 +20,7 @@ export function astOf(api: NativeApi | undefined): AstApi | undefined {
     languageFor: (path) => api.astLanguageForPath(path),
     search: (l, s, p, m, n) => api.astSearch(l, s, p, m, n),
     outline: (l, s, m) => api.astOutline(l, s, m),
+    rewrite: (l, s, p, r, m) => api.astRewrite(l, s, p, r, m),
   };
 }
 

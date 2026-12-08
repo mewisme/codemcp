@@ -1,10 +1,11 @@
 import * as vscode from "vscode";
 import { ProtocolError } from "@codemcp/protocol";
-import type { CodeActionItem, DiagnosticItem, EditorApi, Loc, OutlineItem, SymbolItem, TerminalSink } from "./editor-api.js";
+import type { CodeActionItem, DiagnosticItem, EditorApi, FileEdit, Loc, OutlineItem, SymbolItem, TerminalSink } from "./editor-api.js";
 
 const SEVERITY: DiagnosticItem["severity"][] = ["error", "warning", "information", "hint"];
 
 const MAX_OUTLINE_NODES = 2000;
+const MAX_RENAME_FILES = 200;
 
 function toOutline(syms: readonly vscode.DocumentSymbol[], budget: { left: number }): OutlineItem[] {
   const out: OutlineItem[] = [];
@@ -126,6 +127,36 @@ export function vscodeEditor(): EditorApi {
         const ca = a as Partial<vscode.CodeAction>;
         return { title: a.title, kind: ca.kind?.value, isPreferred: ca.isPreferred === true, hasEdit: ca.edit !== undefined, disabledReason: ca.disabled?.reason };
       });
+    },
+
+    async renameEdits(uri, line, column, newName) {
+      const we = await vscode.commands.executeCommand<vscode.WorkspaceEdit | undefined>("vscode.executeDocumentRenameProvider", vscode.Uri.parse(uri), new vscode.Position(line - 1, column - 1), newName);
+      if (!we) return { files: [] };
+      const entries = we.entries();
+      // `size` counts every affected resource; text entries are only the documents. A difference means file operations.
+      if (we.size !== entries.length) return { files: [], unsupported: "the rename also renames or creates files, which a text preview cannot show" };
+      if (entries.length > MAX_RENAME_FILES) return { files: [], unsupported: `the rename touches more than ${MAX_RENAME_FILES} files` };
+      const files: FileEdit[] = [];
+      for (const [u, edits] of entries) {
+        const doc = await openDoc(u);
+        files.push({ uri: u.toString(), expectedVersion: doc.version, edits: edits.map((e) => ({ start: doc.offsetAt(e.range.start), end: doc.offsetAt(e.range.end), newText: e.newText })) });
+      }
+      return { files };
+    },
+
+    async applyWorkspaceEdit(files, o) {
+      const we = new vscode.WorkspaceEdit();
+      const docs: vscode.TextDocument[] = [];
+      for (const f of files) {
+        const u = vscode.Uri.parse(f.uri);
+        const doc = await openDoc(u);
+        if (f.expectedVersion !== undefined && doc.version !== f.expectedVersion) throw new ProtocolError("Conflict", `a document is at version ${doc.version}, not ${f.expectedVersion}`);
+        for (const e of f.edits) we.replace(u, new vscode.Range(doc.positionAt(e.start), doc.positionAt(e.end)), e.newText);
+        docs.push(doc);
+      }
+      await applyOrConflict(we);
+      if (o.save) for (const d of docs) await d.save();
+      return { versions: Object.fromEntries(docs.map((d) => [d.uri.toString(), d.version])) };
     },
 
     async applyTextEdits(uri, edits, o) {

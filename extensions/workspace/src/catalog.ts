@@ -1,10 +1,11 @@
 import { fileURLToPath } from "node:url";
 import { ProtocolError, type ExecutionEnvelope, type WorkspaceRoot } from "@codemcp/protocol";
 import { astSearch, outlineOf, type AstApi } from "./ast.js";
+import { astRewrite, editApply, editLines, lspRename, type EditApi, type ProposalStore } from "./edit.js";
 import type { AgentEngineHandle } from "./native.js";
 import { ALL_SOURCES, buildContext, type ContextCache, type SourceId } from "./context.js";
 import type { EditorApi, Loc } from "./editor-api.js";
-import { readFile, resolveTarget, type FileAccess, type ReadFileArgs, type ToolResult } from "./files.js";
+import { readFile, resolveTarget, revisionOf, type FileAccess, type ReadFileArgs, type ToolResult } from "./files.js";
 import { isSensitivePath, splitRelative } from "./fsguard.js";
 import { gitArgs, parseStatus, runGit } from "./git.js";
 import { runCommand } from "./runner.js";
@@ -33,6 +34,10 @@ export interface ToolCtx {
   regex?: ((pattern: string, caseInsensitive: boolean) => { scan(text: string, max: number): string }) | undefined;
   /** Syntax-aware queries (native module); undefined when it is unavailable, which falls back to the language server only. */
   ast?: AstApi | undefined;
+  /** Anchored edits and diffs (native module); undefined when it is unavailable. */
+  edit?: EditApi | undefined;
+  /** Edit proposals created by previews and consumed by edit_apply. */
+  proposals: ProposalStore;
 }
 
 type Args = Record<string, unknown>;
@@ -193,7 +198,7 @@ async function atPosition(a: Args, c: ToolCtx, kind: "def" | "ref" | "impl"): Pr
 
 /** Reads a file and, when asked, attaches the editor's outline of it (absent when no language provider answers). */
 async function readWithOutline(a: Args, c: ToolCtx): Promise<ToolResult> {
-  const r = await readFile(c.files, c.roots, a as unknown as ReadFileArgs);
+  const r = await readFile(c.files, c.roots, a as unknown as ReadFileArgs, c.edit ? (t, f, l) => c.edit!.anchoredView(t, f, l) : undefined);
   if (!bool(a, "outline")) return r;
   const o = await outlineOf(c, r.structuredContent["uri"] as string, r.structuredContent["path"] as string);
   return { ...r, structuredContent: { ...r.structuredContent, outline: o.outline, outlineSource: o.source } };
@@ -259,6 +264,9 @@ async function editFile(a: Args, c: ToolCtx): Promise<ToolResult> {
   }
   if (expected !== undefined && cur.version === null) {
     throw new ProtocolError("Conflict", "expectedVersion was given but the file is not open in the editor, so it has no version; omit expectedVersion");
+  }
+  if (typeof a["expectedRevision"] === "string" && a["expectedRevision"] !== revisionOf(new TextEncoder().encode(cur.text))) {
+    throw new ProtocolError("Conflict", "the file changed since the revision you read; read it again before editing");
   }
   const plan = planEdits(cur.text, a["edits"] as TextEdit[]);
   const out = await c.editor.applyTextEdits(t.uri, plan, { expectedVersion: cur.version ?? undefined, save: bool(a, "save") });
@@ -443,6 +451,10 @@ export const CATALOG: Record<string, CatalogEntry> = {
   git_diff: { category: "read", run: (a, c) => gitTool(a, c, "diff") },
   git_log: { category: "read", run: (a, c) => gitTool(a, c, "log") },
   edit_file: { category: "write", run: editFile },
+  edit_lines: { category: "write", run: editLines },
+  edit_apply: { category: "write", run: editApply },
+  lsp_rename: { category: "read", run: lspRename },
+  ast_rewrite: { category: "read", run: astRewrite },
   write_file: { category: "write", run: writeFile },
   delete_path: { category: "write", run: deletePath },
   rename_path: { category: "write", run: renamePath },

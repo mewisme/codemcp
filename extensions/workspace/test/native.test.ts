@@ -27,6 +27,11 @@ const fakeApi = (version: string, protocolVersion = 1): NativeApi => ({
   astLanguageForPath: () => null,
   astSearch: () => { throw new Error("unused"); },
   astOutline: () => { throw new Error("unused"); },
+  astRewrite: () => { throw new Error("unused"); },
+  editAnchoredView: () => "",
+  editRevision: () => "",
+  editDiff: () => "",
+  editApplyAnchored: () => { throw new Error("unused"); },
 });
 
 describe("loadNative (real dlopen failures; fake loader only for version cases)", () => {

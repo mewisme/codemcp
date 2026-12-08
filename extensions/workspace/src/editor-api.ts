@@ -42,6 +42,14 @@ export interface CodeActionItem {
   disabledReason?: string | undefined;
 }
 
+/** Replacements for one document (UTF-16 offsets into the text the edits were computed from). */
+export interface FileEdit {
+  uri: string;
+  edits: { start: number; end: number; newText: string }[];
+  /** Refuse when an open document is at another version. */
+  expectedVersion?: number | undefined;
+}
+
 export interface TerminalSink {
   write(text: string): void;
   /** Prints the final status line and leaves the terminal open for the user to read. */
@@ -74,6 +82,10 @@ export interface EditorApi {
   implementations(uri: string, line: number, column: number): Promise<Loc[]>;
   /** Code actions for a 1-based inclusive range. */
   codeActions(uri: string, startLine: number, startColumn: number, endLine: number, endColumn: number): Promise<CodeActionItem[]>;
+  /** The language server's rename as per-file replacements. `unsupported` is set when the edit also renames or creates files. */
+  renameEdits(uri: string, line: number, column: number, newName: string): Promise<{ files: FileEdit[]; unsupported?: string | undefined }>;
+  /** Applies edits to several documents as ONE all-or-nothing, undoable change. */
+  applyWorkspaceEdit(files: FileEdit[], opts: { save: boolean }): Promise<{ versions: Record<string, number> }>;
   /** Applies replacements (UTF-16 offsets into the current document text) as one undoable edit. */
   applyTextEdits(uri: string, edits: { start: number; end: number; newText: string }[], opts: { expectedVersion?: number | undefined; save: boolean }): Promise<{ version: number; dirty: boolean }>;
   /** Creates (or, with `overwrite`, replaces) a file with `content`. For an open document honours `expectedVersion`. */

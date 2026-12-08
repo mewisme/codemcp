@@ -170,7 +170,7 @@ exports.run = async function run() {
     const st = await vscode.commands.executeCommand("_codemcp.getStatus");
     const me = st.coordination.windows.find((w) => w.windowId === st.windowInstanceId);
     let n = 0;
-    const CATS = { read_file: "read", list_files: "read", search_text: "read", get_diagnostics: "read", find_symbols: "read", go_to_definition: "read", find_references: "read", ast_search: "read", find_implementations: "read", document_symbols: "read", hover: "read", code_actions: "read", git_status: "read", git_diff: "read", git_log: "read", skill_list: "read", skill_read: "read", project_context: "read", memory_search: "read", memory_list: "read", memory_save: "write", memory_update: "write", memory_delete: "write", agent_spawn: "control", agent_list: "read", agent_get: "read", agent_wait: "read", agent_send: "control", agent_cancel: "control", agent_task_get: "read", edit_file: "write", write_file: "write", delete_path: "write", rename_path: "write", run_command: "execute" };
+    const CATS = { read_file: "read", list_files: "read", search_text: "read", get_diagnostics: "read", find_symbols: "read", go_to_definition: "read", find_references: "read", ast_search: "read", edit_lines: "write", edit_apply: "write", lsp_rename: "read", ast_rewrite: "read", find_implementations: "read", document_symbols: "read", hover: "read", code_actions: "read", git_status: "read", git_diff: "read", git_log: "read", skill_list: "read", skill_read: "read", project_context: "read", memory_search: "read", memory_list: "read", memory_save: "write", memory_update: "write", memory_delete: "write", agent_spawn: "control", agent_list: "read", agent_get: "read", agent_wait: "read", agent_send: "control", agent_cancel: "control", agent_task_get: "read", edit_file: "write", write_file: "write", delete_path: "write", rename_path: "write", run_command: "execute" };
     const tool = (name, args) => vscode.commands.executeCommand("_codemcp.bridgeCall", "exec", {
       requestId: "suite-" + ++n, operationId: "suite-op-" + n, callerId: "suite", windowInstanceId: st.windowInstanceId, workspaceIdentity: me.workspaceIdentity,
       activationGeneration: st.coordination.generation, tool: name, category: CATS[name], args, deadlineUnixMs: Date.now() + 60000,
@@ -217,6 +217,45 @@ exports.run = async function run() {
     assert.deepEqual(as.matches.map((m) => [m.path, m.captures.A.text]), [["suite/shape.ts", "2"]], JSON.stringify(as));
     const ol = await sc("document_symbols", { path: "suite/shape.ts" });
     assert.ok(/^ast:typescript$|documentSymbolProvider/.test(ol.source) && ol.symbols.some((x) => x.name === "K"), JSON.stringify(ol));
+    // anchored edit on the real editor buffer: dirty, undoable, disk untouched; stale anchors refuse everything
+    const anc = await sc("read_file", { path: "suite/shape.ts", anchors: true });
+    const anchorOf = async (n) => new RegExp("^" + n + "#[0-9a-f]{4}", "m").exec(String((await tool("read_file", { path: "suite/shape.ts", anchors: true })).content[0].text))[0];
+    const line2 = await anchorOf(2);
+    const shapeDoc = await vscode.workspace.openTextDocument(vscode.Uri.joinPath(folder, "suite/shape.ts"));
+    const el = await sc("edit_lines", { path: "suite/shape.ts", expectedRevision: anc.revision, edits: [{ op: "replace", start: line2, lines: ["modern(2);"] }] });
+    assert.equal(el.dirty, true);
+    assert.ok(shapeDoc.getText().includes("modern(2);") && !(await readText("suite/shape.ts")).includes("modern(2);"), "the editor buffer changed, the disk did not");
+    await assert.rejects(() => tool("edit_lines", { path: "suite/shape.ts", edits: [{ op: "replace", start: line2, lines: ["again"] }] }), /Conflict|changed since the anchors/);
+
+    // proposals: structural rewrite and language-server rename through one all-or-nothing WorkspaceEdit
+    await sc("write_file", { path: "suite/second.ts", content: "legacy(5);\n" });
+    const pr = await sc("ast_rewrite", { pattern: "legacy($A)", replacement: "fresh($A)", glob: "suite/second.ts" });
+    assert.equal(pr.fileCount, 1);
+    assert.equal(await readText("suite/second.ts"), "legacy(5);\n", "a preview changes nothing");
+    const ap = await sc("edit_apply", { proposalId: pr.proposalId });
+    assert.equal(ap.applied, 1);
+    const second = await vscode.workspace.openTextDocument(vscode.Uri.joinPath(folder, "suite/second.ts"));
+    assert.equal(second.getText(), "fresh(5);\n");
+    const pr2 = await sc("ast_rewrite", { pattern: "fresh($A)", replacement: "newest($A)", path: "suite/second.ts" });
+    // the user types in the buffer after the preview: the proposal is stale and nothing is applied
+    const typed = new vscode.WorkspaceEdit();
+    typed.insert(second.uri, new vscode.Position(0, 0), "// typed\n");
+    await vscode.workspace.applyEdit(typed);
+    await assert.rejects(() => tool("edit_apply", { proposalId: pr2.proposalId }), /Conflict|stale/);
+    assert.equal(second.getText(), "// typed\nfresh(5);\n", "the stale proposal changed nothing");
+    const undo = new vscode.WorkspaceEdit();
+    undo.delete(second.uri, new vscode.Range(0, 0, 1, 0));
+    await vscode.workspace.applyEdit(undo);
+    const renameSub = vscode.languages.registerRenameProvider({ pattern: "**/*.ts" }, { provideRenameEdits: (doc, pos, newName) => { const we = new vscode.WorkspaceEdit(); we.replace(doc.uri, new vscode.Range(0, 0, 0, 5), newName); return we; } });
+    try {
+      const rn = await sc("lsp_rename", { path: "suite/second.ts", line: 1, column: 1, newName: "renamed" });
+      assert.equal(rn.kind, "rename");
+      await sc("edit_apply", { proposalId: rn.proposalId });
+      assert.ok(second.getText().startsWith("renamed"), second.getText());
+      await assert.rejects(() => tool("edit_apply", { proposalId: rn.proposalId }), /InvalidRequest|no such edit proposal/);
+    } finally {
+      renameSub.dispose();
+    }
     await sc("delete_path", { path: "suite", recursive: true });
 
     // outside-root and traversal attempts are refused before anything is touched

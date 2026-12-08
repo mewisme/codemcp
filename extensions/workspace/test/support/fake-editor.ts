@@ -5,7 +5,7 @@ import { promises as fsp } from "node:fs";
 import { join, relative, sep } from "node:path";
 import { fileURLToPath, pathToFileURL } from "node:url";
 import { ProtocolError } from "@codemcp/protocol";
-import type { ActiveContext, CodeActionItem, DiagnosticItem, EditorApi, Loc, OutlineItem, SymbolItem } from "../../src/editor-api.js";
+import type { ActiveContext, CodeActionItem, DiagnosticItem, EditorApi, FileEdit, Loc, OutlineItem, SymbolItem } from "../../src/editor-api.js";
 import { applyPlan } from "../../src/textedit.js";
 
 export type OpenDocs = Map<string, { text: string; dirty: boolean; version: number }>;
@@ -51,6 +51,7 @@ export interface FakeEditor extends EditorApi {
   hovers: string[];
   impls: Loc[];
   actions: CodeActionItem[];
+  rename: { files: FileEdit[]; unsupported?: string };
 }
 
 export function fakeEditor(open: OpenDocs): FakeEditor {
@@ -70,6 +71,7 @@ export function fakeEditor(open: OpenDocs): FakeEditor {
     hovers: [],
     impls: [],
     actions: [],
+    rename: { files: [] },
     async findFiles(root, glob, max) {
       const base = p(root.uri);
       const all: string[] = [];
@@ -85,6 +87,17 @@ export function fakeEditor(open: OpenDocs): FakeEditor {
     hover: async () => ed.hovers,
     implementations: async () => ed.impls,
     codeActions: async () => ed.actions,
+    renameEdits: async () => ed.rename,
+    async applyWorkspaceEdit(files, o) {
+      // all-or-nothing: check every document before changing any
+      for (const f of files) {
+        const doc = open.get(f.uri);
+        if (doc && f.expectedVersion !== undefined && doc.version !== f.expectedVersion) throw new ProtocolError("Conflict", "document changed");
+      }
+      const versions: Record<string, number> = {};
+      for (const f of files) versions[f.uri] = (await ed.applyTextEdits(f.uri, f.edits, { expectedVersion: f.expectedVersion, save: o.save })).version;
+      return { versions };
+    },
     async applyTextEdits(uri, edits, o) {
       const doc = open.get(uri);
       if (doc) {

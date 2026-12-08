@@ -18,6 +18,9 @@ listed does not exist; nothing reports success without doing the work.
 | `ast_search` | read | no | structural search with `$A`/`$$A` metavariables over rust, typescript, tsx, javascript, python, go and json; unsaved buffers searched; syntax-error files are counted |
 | `git_status`, `git_diff`, `git_log` | read | no | fixed read-only `git` options, no pager/external diff/textconv, validated pathspecs after `--` |
 | `edit_file` | write | yes | exact-match edits as one `WorkspaceEdit`; `expectedVersion` refuses stale edits; `save` optional |
+| `edit_lines` | write | yes | edits by `LINE#HASH` anchors from `read_file` with `anchors`; any stale anchor refuses the whole edit and returns current anchors; CRLF and final newline preserved; optional `expectedRevision`/`expectedVersion`; goes through the editor |
+| `lsp_rename`, `ast_rewrite` | read | no | preview only: return an edit proposal (files, edit counts, unified diffs); nothing changes |
+| `edit_apply` | write | yes, every time | applies a proposal as one all-or-nothing editor change; refused when any file or unsaved buffer changed since the preview, or when the proposal belongs to another caller or activation; proposals expire after 10 minutes |
 | `write_file` | write | yes | create, or replace with `overwrite`; open documents honour `expectedVersion` |
 | `delete_path` | write | yes | files go to the trash when the host has one; directories are deleted permanently (the prompt says so) and need `recursive` when non-empty |
 | `rename_path` | write | yes | same root, destination must not exist |

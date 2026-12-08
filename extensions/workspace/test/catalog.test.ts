@@ -7,6 +7,7 @@ import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import type { ExecutionEnvelope, WorkspaceRoot } from "@codemcp/protocol";
 import { CATALOG, type ToolCtx } from "../src/catalog.js";
 import { ContextCache } from "../src/context.js";
+import { ProposalStore, editOf } from "../src/edit.js";
 import { nodeFileAccess } from "../src/files-node.js";
 import { fakeEditor, uriOf, type OpenDocs } from "./support/fake-editor.js";
 import { createRequire } from "node:module";
@@ -29,7 +30,8 @@ const open: OpenDocs = new Map();
 const editor = fakeEditor(open);
 const files = nodeFileAccess(open);
 const ac = new AbortController();
-const ctx = (): ToolCtx => ({ files, editor, roots, signal: ac.signal, memory: () => undefined, context: new ContextCache(), agents: () => undefined, home: undefined, regex: nativeApi ? (p, ci) => new nativeApi.RegexSearch(p, ci) : undefined, ast: astOf(nativeApi) });
+const proposals = new ProposalStore();
+const ctx = (): ToolCtx => ({ files, editor, roots, signal: ac.signal, memory: () => undefined, context: new ContextCache(), proposals, agents: () => undefined, home: undefined, regex: nativeApi ? (p, ci) => new nativeApi.RegexSearch(p, ci) : undefined, ast: astOf(nativeApi), edit: editOf(nativeApi) });
 const env = (tool: string, category: ExecutionEnvelope["category"], args: Record<string, unknown>): ExecutionEnvelope => ({ requestId: "r", operationId: "o", callerId: "c", windowInstanceId: "w", workspaceIdentity: "ws", activationGeneration: 1, tool, category, args, deadlineUnixMs: Date.now() + 60_000 });
 const run = (tool: string, args: Record<string, unknown>) => CATALOG[tool]!.run(args, ctx(), env(tool, CATALOG[tool]!.category, args));
 const sc = (r: Awaited<ReturnType<typeof run>>) => r.structuredContent;
@@ -203,6 +205,145 @@ describe("ast_search and the outline fallback (real native grammars)", () => {
     delete editor.outline[`${uriOf(a)}/ast/shape.ts`];
     // no grammar and no provider
     expect(sc(await run("document_symbols", { path: "notes.md" }))["source"]).toBe("unavailable");
+  });
+});
+
+describe("anchored edits", () => {
+  const anchors = async (path: string): Promise<Map<number, string>> => {
+    const r = await run("read_file", { path, anchors: true });
+    const m = new Map<number, string>();
+    for (const l of String(r.content[0]?.["text"]).split("\n")) {
+      const x = /^(\d+)#([0-9a-f]{4})\|/.exec(l);
+      if (x) m.set(Number(x[1]), `${x[1]}#${x[2]}`);
+    }
+    return m;
+  };
+
+  it("reads with anchors and edits by them, keeping CRLF and reporting revisions", async () => {
+    writeFileSync(join(a, "anch.txt"), "one\r\ntwo\r\nthree\r\n");
+    const r = await run("read_file", { path: "anch.txt", anchors: true });
+    expect(String(r.content[0]?.["text"])).toMatch(/^1#[0-9a-f]{4}\|one\n2#[0-9a-f]{4}\|two\n3#/);
+    expect(sc(r)).toMatchObject({ anchored: true, lineCount: 3 });
+    const an = await anchors("anch.txt");
+    const out = sc(await run("edit_lines", { path: "anch.txt", expectedRevision: sc(r)["revision"], edits: [{ op: "replace", start: an.get(2), lines: ["TWO", "2b"] }] }));
+    expect(out).toMatchObject({ applied: 1, linesAdded: 2, linesRemoved: 1 });
+    expect(readFileSync(join(a, "anch.txt"), "utf8")).toBe("one\r\nTWO\r\n2b\r\nthree\r\n");
+    expect(out["revisionBefore"]).toBe(sc(r)["revision"]);
+    expect(out["revisionAfter"]).not.toBe(out["revisionBefore"]);
+  });
+
+  it("refuses the whole edit when a line changed and shows the current anchors", async () => {
+    writeFileSync(join(a, "stale.txt"), "a\nb\nc\n");
+    const an = await anchors("stale.txt");
+    writeFileSync(join(a, "stale.txt"), "a\nB changed\nc\n");
+    const err = await run("edit_lines", { path: "stale.txt", edits: [{ op: "replace", start: an.get(1), lines: ["A"] }, { op: "replace", start: an.get(2), lines: ["x"] }] }).catch((e: unknown) => e);
+    expect(err).toMatchObject({ code: "Conflict", message: expect.stringContaining("B changed") });
+    expect(readFileSync(join(a, "stale.txt"), "utf8")).toBe("a\nB changed\nc\n");
+  });
+
+  it("refuses a stale revision, a stale version and credential files", async () => {
+    writeFileSync(join(a, "rev.txt"), "a\n");
+    const an = await anchors("rev.txt");
+    const edits = [{ op: "replace", start: an.get(1), lines: ["b"] }];
+    await expect(run("edit_lines", { path: "rev.txt", expectedRevision: "sha256:" + "0".repeat(64), edits })).rejects.toMatchObject({ code: "Conflict" });
+    await expect(run("edit_lines", { path: "rev.txt", expectedVersion: 3, edits })).rejects.toMatchObject({ code: "Conflict" });
+    writeFileSync(join(a, ".env"), "SECRET=1\n");
+    await expect(run("edit_lines", { path: ".env", edits })).rejects.toMatchObject({ code: "InvalidRequest" });
+    await expect(run("edit_lines", { path: "rev.txt", edits: [{ op: "replace", start: "nope", lines: [] }] })).rejects.toMatchObject({ code: "InvalidRequest" });
+    expect(readFileSync(join(a, "rev.txt"), "utf8")).toBe("a\n");
+  });
+
+  it("edits an open dirty buffer, not the disk, and refuses when the buffer moved on", async () => {
+    writeFileSync(join(a, "buf.txt"), "disk\n");
+    const uri = `${uriOf(a)}/buf.txt`;
+    open.set(uri, { text: "buffer one\nbuffer two\n", dirty: true, version: 4 });
+    try {
+      const an = await anchors("buf.txt");
+      const out = sc(await run("edit_lines", { path: "buf.txt", expectedVersion: 4, edits: [{ op: "insertAfter", at: an.get(1), lines: ["inserted"] }] }));
+      expect(out).toMatchObject({ dirty: true, applied: 1 });
+      expect(open.get(uri)?.text).toBe("buffer one\ninserted\nbuffer two\n");
+      expect(readFileSync(join(a, "buf.txt"), "utf8")).toBe("disk\n");
+      await expect(run("edit_lines", { path: "buf.txt", expectedVersion: 4, edits: [{ op: "insertAfter", at: an.get(1), lines: ["again"] }] })).rejects.toMatchObject({ code: "Conflict" });
+    } finally {
+      open.delete(uri);
+    }
+  });
+
+  it("edit_file also honours expectedRevision", async () => {
+    writeFileSync(join(a, "efr.txt"), "alpha\n");
+    const rev = sc(await run("read_file", { path: "efr.txt" }))["revision"];
+    writeFileSync(join(a, "efr.txt"), "alpha changed\n");
+    await expect(run("edit_file", { path: "efr.txt", expectedRevision: rev, edits: [{ oldText: "alpha", newText: "x" }] })).rejects.toMatchObject({ code: "Conflict" });
+  });
+});
+
+describe("edit proposals: lsp_rename and ast_rewrite with edit_apply", () => {
+  const as = (caller: string, generation = 1): ExecutionEnvelope => ({ ...env("edit_apply", "write", {}), callerId: caller, activationGeneration: generation });
+  const apply = (id: string, caller = "c", generation = 1) => CATALOG["edit_apply"]!.run({ proposalId: id }, ctx(), { ...as(caller, generation), args: { proposalId: id } });
+  const preview = (args: Record<string, unknown>, caller = "c", generation = 1) => CATALOG["ast_rewrite"]!.run(args, ctx(), { ...as(caller, generation), tool: "ast_rewrite", category: "read", args });
+
+  it("previews a rewrite with a diff, changes nothing, then applies it in every file at once", async () => {
+    writeFileSync(join(a, "p1.ts"), "legacy(1);\nlegacy(2);\n");
+    writeFileSync(join(a, "p2.ts"), "// legacy(3)\nlegacy(4);\n");
+    const r = sc(await preview({ pattern: "legacy($A)", replacement: "modern($A, true)", glob: "p?.ts" }));
+    expect(r).toMatchObject({ fileCount: 2, editCount: 3, kind: "rewrite" });
+    expect(readFileSync(join(a, "p1.ts"), "utf8")).toBe("legacy(1);\nlegacy(2);\n");
+    expect((r["files"] as { diff: string }[])[0]?.diff).toContain("+modern(1, true);");
+    const out = sc(await apply(r["proposalId"] as string));
+    expect(out).toMatchObject({ applied: 3 });
+    expect(readFileSync(join(a, "p1.ts"), "utf8")).toBe("modern(1, true);\nmodern(2, true);\n");
+    expect(readFileSync(join(a, "p2.ts"), "utf8")).toBe("// legacy(3)\nmodern(4, true);\n");
+    // a proposal can be applied only once
+    await expect(apply(r["proposalId"] as string)).rejects.toMatchObject({ code: "InvalidRequest" });
+  });
+
+  it("refuses a stale proposal (file or unsaved buffer changed) without applying any file", async () => {
+    writeFileSync(join(a, "s1.ts"), "legacy(1);\n");
+    writeFileSync(join(a, "s2.ts"), "legacy(2);\n");
+    const r = sc(await preview({ pattern: "legacy($A)", replacement: "modern($A)", glob: "s?.ts" }));
+    writeFileSync(join(a, "s2.ts"), "legacy(2); // edited meanwhile\n");
+    await expect(apply(r["proposalId"] as string)).rejects.toMatchObject({ code: "Conflict", message: expect.stringContaining("s2.ts") });
+    expect(readFileSync(join(a, "s1.ts"), "utf8")).toBe("legacy(1);\n");
+    const r2 = sc(await preview({ pattern: "legacy($A)", replacement: "modern($A)", path: "s1.ts" }));
+    const uri = `${uriOf(a)}/s1.ts`;
+    open.set(uri, { text: "legacy(1); // typed by the user\n", dirty: true, version: 9 });
+    try {
+      await expect(apply(r2["proposalId"] as string)).rejects.toMatchObject({ code: "Conflict" });
+      expect(open.get(uri)?.text).toBe("legacy(1); // typed by the user\n");
+    } finally {
+      open.delete(uri);
+    }
+  });
+
+  it("binds a proposal to its caller and activation and refuses unsafe rewrites", async () => {
+    writeFileSync(join(a, "b1.ts"), "legacy(1);\n");
+    const r = sc(await preview({ pattern: "legacy($A)", replacement: "modern($A)", path: "b1.ts" }, "alice", 5));
+    const id = r["proposalId"] as string;
+    await expect(apply(id, "mallory", 5)).rejects.toMatchObject({ code: "InvalidRequest" });
+    await expect(apply(id, "alice", 6)).rejects.toMatchObject({ code: "InvalidRequest" });
+    await expect(preview({ pattern: "legacy($A)", replacement: "modern($B)", path: "b1.ts" })).rejects.toMatchObject({ code: "InvalidRequest" });
+    await expect(preview({ pattern: "legacy($A)", replacement: "modern(", path: "b1.ts" })).rejects.toMatchObject({ code: "InvalidRequest", message: expect.stringContaining("syntax errors") });
+    await expect(preview({ pattern: "neverthere($A)", replacement: "x", path: "b1.ts" })).rejects.toMatchObject({ code: "InvalidRequest" });
+    expect(readFileSync(join(a, "b1.ts"), "utf8")).toBe("legacy(1);\n");
+    expect(sc(await apply(id, "alice", 5))["applied"]).toBe(1);
+  });
+
+  it("turns the language server's rename into a proposal and refuses file operations and credential files", async () => {
+    writeFileSync(join(a, "r1.ts"), "const oldName = 1;\nuse(oldName);\n");
+    const uri = `${uriOf(a)}/r1.ts`;
+    editor.rename = { files: [{ uri, edits: [{ start: 6, end: 13, newText: "newName" }, { start: 23, end: 30, newText: "newName" }] }] };
+    const r = sc(await CATALOG["lsp_rename"]!.run({ path: "r1.ts", line: 1, column: 7, newName: "newName" }, ctx(), { ...as("c"), tool: "lsp_rename", category: "read" }));
+    expect(r).toMatchObject({ kind: "rename", fileCount: 1, editCount: 2 });
+    expect(readFileSync(join(a, "r1.ts"), "utf8")).toContain("oldName");
+    await apply(r["proposalId"] as string);
+    expect(readFileSync(join(a, "r1.ts"), "utf8")).toBe("const newName = 1;\nuse(newName);\n");
+    editor.rename = { files: [], unsupported: "the rename also renames or creates files" };
+    await expect(CATALOG["lsp_rename"]!.run({ path: "r1.ts", line: 1, column: 7, newName: "x" }, ctx(), { ...as("c"), tool: "lsp_rename", category: "read" })).rejects.toMatchObject({ code: "UnsupportedCapability" });
+    editor.rename = { files: [{ uri: `${uriOf(a)}/.env`, edits: [{ start: 0, end: 1, newText: "x" }] }] };
+    await expect(CATALOG["lsp_rename"]!.run({ path: "r1.ts", line: 1, column: 7, newName: "x" }, ctx(), { ...as("c"), tool: "lsp_rename", category: "read" })).rejects.toMatchObject({ code: "InvalidRequest" });
+    editor.rename = { files: [{ uri: "file:///c%3A/Windows/x.ts", edits: [{ start: 0, end: 1, newText: "x" }] }] };
+    await expect(CATALOG["lsp_rename"]!.run({ path: "r1.ts", line: 1, column: 7, newName: "x" }, ctx(), { ...as("c"), tool: "lsp_rename", category: "read" })).rejects.toMatchObject({ code: "InvalidRequest" });
+    editor.rename = { files: [] };
   });
 });
 

@@ -8,6 +8,7 @@ import { afterAll, beforeAll, describe, it } from "vitest";
 import type { ExecutionEnvelope, WorkspaceRoot } from "@codemcp/protocol";
 import { CATALOG, type ToolCtx } from "../src/catalog.js";
 import { ContextCache } from "../src/context.js";
+import { ProposalStore } from "../src/edit.js";
 import { nodeFileAccess } from "../src/files-node.js";
 import { fakeEditor, uriOf, type OpenDocs } from "./support/fake-editor.js";
 
@@ -18,7 +19,8 @@ let base: string;
 let roots: WorkspaceRoot[];
 const open: OpenDocs = new Map();
 const ac = new AbortController();
-const ctx = (): ToolCtx => ({ files: nodeFileAccess(open), editor: fakeEditor(open), roots, signal: ac.signal, memory: () => undefined, context: new ContextCache(), agents: () => undefined, home: undefined, regex: undefined });
+const proposals = new ProposalStore();
+const ctx = (): ToolCtx => ({ files: nodeFileAccess(open), editor: fakeEditor(open), roots, signal: ac.signal, memory: () => undefined, context: new ContextCache(), proposals, agents: () => undefined, home: undefined, regex: undefined });
 const env = (tool: string, args: Record<string, unknown>): ExecutionEnvelope => ({ requestId: "r", operationId: "o", callerId: "c", windowInstanceId: "w", workspaceIdentity: "ws", activationGeneration: 1, tool, category: CATALOG[tool]!.category, args, deadlineUnixMs: Date.now() + 60_000 });
 
 async function measure(name: string, runs: number, fn: () => Promise<unknown>): Promise<void> {

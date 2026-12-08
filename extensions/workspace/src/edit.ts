@@ -1,0 +1,278 @@
+import { ProtocolError, type ExecutionEnvelope } from "@codemcp/protocol";
+import type { AstApi } from "./ast.js";
+import type { ToolCtx } from "./catalog.js";
+import type { FileEdit } from "./editor-api.js";
+import { resolveTarget, revisionOf, type ToolResult } from "./files.js";
+import { isSensitivePath, splitRelative } from "./fsguard.js";
+import type { NativeApi } from "./native.js";
+
+/** Anchored edits, revisions and diffs implemented by the native module (`crates/edit`). */
+export interface AnchoredResult {
+  /** Replacements against the original text (UTF-16 offsets). */
+  replacements: { start: number; end: number; newText: string }[];
+  newText: string;
+  linesAdded: number;
+  linesRemoved: number;
+}
+
+export interface EditApi {
+  anchoredView(text: string, first: number, last: number): string;
+  diff(path: string, oldText: string, newText: string): string;
+  applyAnchored(text: string, editsJson: string): AnchoredResult;
+}
+
+export function editOf(api: NativeApi | undefined): EditApi | undefined {
+  if (!api || typeof api.editApplyAnchored !== "function") return undefined;
+  return {
+    anchoredView: (t, f, l) => api.editAnchoredView(t, f, l),
+    diff: (p, o, n) => api.editDiff(p, o, n),
+    applyAnchored(text, editsJson) {
+      try {
+        return JSON.parse(api.editApplyAnchored(text, editsJson)) as AnchoredResult;
+      } catch (e) {
+        throw nativeFailure(e);
+      }
+    },
+  };
+}
+
+/** Native refusals carry a JSON `{code,message}`; anything else is internal and is not echoed. */
+export function nativeFailure(e: unknown): ProtocolError {
+  try {
+    const j = JSON.parse((e as Error).message) as { code?: string; message?: string };
+    if (j.code === "Conflict" || j.code === "InvalidRequest" || j.code === "UnsupportedCapability") return new ProtocolError(j.code, j.message ?? "request refused");
+  } catch { /* not ours */ }
+  return new ProtocolError("Internal", "edit computation failed");
+}
+
+const need = (c: ToolCtx): EditApi => {
+  if (!c.edit) throw new ProtocolError("UnsupportedCapability", "anchored edits and previews need the native module, which is unavailable");
+  return c.edit;
+};
+
+async function snapshot(c: ToolCtx, uri: string): Promise<{ text: string; version: number | null; revision: string }> {
+  const open = c.files.openDocument(uri);
+  if (open) return { text: open.text, version: open.version, revision: revisionOf(new TextEncoder().encode(open.text)) };
+  const bytes = await c.files.readDisk(uri);
+  if (bytes.subarray(0, 8000).includes(0)) throw new ProtocolError("InvalidRequest", "file looks binary; only text files can be edited");
+  return { text: new TextDecoder().decode(bytes), version: null, revision: revisionOf(bytes) };
+}
+
+/** `edit_lines`: edits validated against line anchors, applied through the editor. */
+export async function editLines(a: Record<string, unknown>, c: ToolCtx): Promise<ToolResult> {
+  const edit = need(c);
+  const t = await resolveTarget(c.files, c.roots, typeof a["path"] === "string" ? a["path"] : "", typeof a["root"] === "number" ? a["root"] : 0, true);
+  if (isSensitivePath(splitRelative(t.rel))) throw new ProtocolError("InvalidRequest", "credential files cannot be edited");
+  const st = await c.files.stat(t.uri);
+  if (st.kind !== "file") throw new ProtocolError("InvalidRequest", "path is not a regular file");
+  const before = await snapshot(c, t.uri);
+  if (typeof a["expectedRevision"] === "string" && a["expectedRevision"] !== before.revision) {
+    throw new ProtocolError("Conflict", `the file changed since revision ${a["expectedRevision"].slice(0, 19)}…; read it again`);
+  }
+  if (typeof a["expectedVersion"] === "number" && a["expectedVersion"] !== before.version) {
+    throw new ProtocolError("Conflict", `the document is at version ${String(before.version)}, not ${a["expectedVersion"]}; read it again before editing`);
+  }
+  const applied = edit.applyAnchored(before.text, JSON.stringify(a["edits"]));
+  const save = a["save"] === true;
+  const out = await c.editor.applyTextEdits(t.uri, applied.replacements, { expectedVersion: before.version ?? undefined, save });
+  const after = revisionOf(new TextEncoder().encode(applied.newText));
+  return {
+    content: [{ type: "text", text: `Edited ${t.rel}: ${a["edits"] instanceof Array ? a["edits"].length : 0} anchored edit(s), +${applied.linesAdded} -${applied.linesRemoved} lines; document version ${out.version}${out.dirty ? " (unsaved)" : ""}.` }],
+    structuredContent: { path: t.rel, root: t.rootIndex, applied: applied.replacements.length, linesAdded: applied.linesAdded, linesRemoved: applied.linesRemoved, revisionBefore: before.revision, revisionAfter: after, version: out.version, dirty: out.dirty, saved: save },
+  };
+}
+
+// ---- proposals ---------------------------------------------------------------------------------------------------
+
+interface ProposalFile extends FileEdit {
+  rel: string;
+  root: number;
+  /** Revision of the text the edits were computed from. */
+  revision: string;
+  diff: string;
+  newRevision: string;
+}
+
+interface Proposal {
+  id: string;
+  /** Who created it: only that caller, in that activation, may apply it. */
+  caller: string;
+  generation: number;
+  kind: string;
+  createdAt: number;
+  files: ProposalFile[];
+}
+
+const TTL_MS = 10 * 60_000;
+const MAX_PROPOSALS = 50;
+const MAX_DIFF_CHARS = 20_000;
+
+/** In-memory edit proposals. They die with the workspace host, the activation or the clock. */
+export class ProposalStore {
+  private readonly items = new Map<string, Proposal>();
+  private seq = 0;
+
+  constructor(private readonly now: () => number = Date.now) {}
+
+  create(env: ExecutionEnvelope, kind: string, files: ProposalFile[]): Proposal {
+    this.prune();
+    while (this.items.size >= MAX_PROPOSALS) this.items.delete(this.items.keys().next().value as string);
+    const id = `prop-${this.now().toString(36)}-${(++this.seq).toString(36)}`;
+    const p: Proposal = { id, caller: env.callerId, generation: env.activationGeneration, kind, createdAt: this.now(), files };
+    this.items.set(id, p);
+    return p;
+  }
+
+  /** The proposal for `env`'s caller and activation; anything else looks like it does not exist. */
+  get(env: ExecutionEnvelope, id: string): Proposal {
+    this.prune();
+    const p = this.items.get(id);
+    if (!p || p.caller !== env.callerId || p.generation !== env.activationGeneration) throw new ProtocolError("InvalidRequest", "no such edit proposal (it may have expired, or belong to another caller or workspace activation)");
+    return p;
+  }
+
+  discard(id: string): void {
+    this.items.delete(id);
+  }
+
+  clear(): void {
+    this.items.clear();
+  }
+
+  get size(): number {
+    return this.items.size;
+  }
+
+  private prune(): void {
+    const cutoff = this.now() - TTL_MS;
+    for (const [id, p] of this.items) if (p.createdAt < cutoff) this.items.delete(id);
+  }
+}
+
+/** UTF-16 offset of a byte offset in `text`'s UTF-8 encoding. */
+function utf16At(bytes: Uint8Array, byte: number): number {
+  return new TextDecoder().decode(bytes.subarray(0, byte)).length;
+}
+
+function applyOffsets(text: string, edits: FileEdit["edits"]): string {
+  let out = "";
+  let cursor = 0;
+  for (const e of [...edits].sort((x, y) => x.start - y.start)) {
+    out += text.slice(cursor, e.start) + e.newText;
+    cursor = e.end;
+  }
+  return out + text.slice(cursor);
+}
+
+function describe(p: Proposal): ToolResult {
+  const files = p.files.map((f) => ({ path: f.rel, root: f.root, edits: f.edits.length, baseRevision: f.revision, resultRevision: f.newRevision, diff: f.diff.length > MAX_DIFF_CHARS ? f.diff.slice(0, MAX_DIFF_CHARS) + "\n… (diff truncated)" : f.diff, diffTruncated: f.diff.length > MAX_DIFF_CHARS }));
+  const structured = { proposalId: p.id, kind: p.kind, expiresInMs: TTL_MS, fileCount: files.length, editCount: files.reduce((n, f) => n + f.edits, 0), files, apply: "edit_apply" };
+  return { content: [{ type: "text", text: `Edit proposal ${p.id}: ${structured.editCount} edit(s) in ${files.length} file(s). Nothing has been changed; apply with edit_apply.\n\n${files.map((f) => f.diff).join("\n")}` }], structuredContent: structured };
+}
+
+async function toProposalFiles(c: ToolCtx, edit: EditApi, files: FileEdit[]): Promise<ProposalFile[]> {
+  const out: ProposalFile[] = [];
+  for (const f of files) {
+    const rel = c.roots.map((r) => ({ r, base: r.uri.replace(/\/+$/, "") + "/" })).find((x) => f.uri.startsWith(x.base));
+    if (!rel) throw new ProtocolError("InvalidRequest", "the edit touches a file outside the workspace roots");
+    const relPath = decodeURIComponent(f.uri.slice(rel.base.length));
+    if (isSensitivePath(splitRelative(relPath))) throw new ProtocolError("InvalidRequest", "the edit touches a credential file");
+    const snap = await snapshot(c, f.uri);
+    const newText = applyOffsets(snap.text, f.edits);
+    out.push({ ...f, expectedVersion: snap.version ?? f.expectedVersion, rel: relPath, root: rel.r.index, revision: snap.revision, diff: edit.diff(relPath, snap.text, newText), newRevision: revisionOf(new TextEncoder().encode(newText)) });
+  }
+  return out;
+}
+
+/** `lsp_rename`: the language server's rename as a proposal. */
+export async function lspRename(a: Record<string, unknown>, c: ToolCtx, env: ExecutionEnvelope): Promise<ToolResult> {
+  const edit = need(c);
+  const t = await resolveTarget(c.files, c.roots, typeof a["path"] === "string" ? a["path"] : "", typeof a["root"] === "number" ? a["root"] : 0, true);
+  const newName = typeof a["newName"] === "string" ? a["newName"] : "";
+  const r = await c.editor.renameEdits(t.uri, Number(a["line"]), Number(a["column"]), newName);
+  if (r.unsupported) throw new ProtocolError("UnsupportedCapability", r.unsupported);
+  if (r.files.length === 0) throw new ProtocolError("InvalidRequest", "the language server offers no rename at this position");
+  const files = await toProposalFiles(c, edit, r.files);
+  return describe(c.proposals.create(env, "rename", files));
+}
+
+/** `ast_rewrite`: a structural rewrite of one file or a glob as a proposal. */
+export async function astRewrite(a: Record<string, unknown>, c: ToolCtx, env: ExecutionEnvelope): Promise<ToolResult> {
+  const edit = need(c);
+  const ast: AstApi | undefined = c.ast;
+  if (!ast) throw new ProtocolError("UnsupportedCapability", "structural rewrite needs the native module, which is unavailable");
+  const rootIdx = typeof a["root"] === "number" ? a["root"] : 0;
+  const root = c.roots[rootIdx];
+  if (!root) throw new ProtocolError("InvalidRequest", "no such workspace root");
+  const only = typeof a["language"] === "string" ? a["language"] : undefined;
+  const max = typeof a["maxResults"] === "number" ? a["maxResults"] : 200;
+  let candidates: string[];
+  if (typeof a["path"] === "string") candidates = [(await resolveTarget(c.files, c.roots, a["path"], rootIdx, true)).rel];
+  else {
+    const glob = typeof a["glob"] === "string" ? a["glob"] : "**/*";
+    if (glob.includes("\\") || glob.startsWith("/") || glob.includes("..")) throw new ProtocolError("InvalidRequest", "glob must be relative without '..' or backslashes");
+    candidates = await c.editor.findFiles(root, glob, 2000);
+  }
+  const files: FileEdit[] = [];
+  let total = 0;
+  const notes = { skippedNested: 0, filesWithParseErrors: 0, introducesParseErrors: [] as string[] };
+  for (const rel of candidates) {
+    const lang = ast.languageFor(rel);
+    if (!lang || (only !== undefined && lang !== only) || isSensitivePath(splitRelative(rel))) continue;
+    const uri = `${root.uri.replace(/\/+$/, "")}/${rel.split("/").map(encodeURIComponent).join("/")}`;
+    let snap;
+    try {
+      snap = await snapshot(c, uri);
+    } catch {
+      continue;
+    }
+    if (snap.text.length > 1_048_576) continue;
+    let r: { edits: { startByte: number; endByte: number; newText: string }[]; skippedNested: number; hasParseErrors: boolean; introducesParseErrors: boolean; truncated: boolean };
+    try {
+      r = JSON.parse(ast.rewrite(lang, snap.text, String(a["pattern"]), typeof a["replacement"] === "string" ? a["replacement"] : "", max - total + 1)) as typeof r;
+    } catch (e) {
+      const err = nativeFailure(e);
+      if (err.code === "InvalidRequest" && typeof a["path"] !== "string" && only === undefined && /pattern/.test(err.message)) continue;
+      throw err;
+    }
+    notes.skippedNested += r.skippedNested;
+    if (r.hasParseErrors) notes.filesWithParseErrors++;
+    if (r.introducesParseErrors) notes.introducesParseErrors.push(rel);
+    if (r.edits.length === 0) continue;
+    const bytes = new TextEncoder().encode(snap.text);
+    const edits = r.edits.slice(0, max - total).map((e) => ({ start: utf16At(bytes, e.startByte), end: utf16At(bytes, e.endByte), newText: e.newText }));
+    total += edits.length;
+    files.push({ uri, edits, expectedVersion: snap.version ?? undefined });
+    if (total >= max) break;
+  }
+  if (files.length === 0) throw new ProtocolError("InvalidRequest", "the pattern matches nothing");
+  if (notes.introducesParseErrors.length > 0) throw new ProtocolError("InvalidRequest", `the replacement would introduce syntax errors in ${notes.introducesParseErrors.slice(0, 5).join(", ")}; fix the template`);
+  const proposal = c.proposals.create(env, "rewrite", await toProposalFiles(c, edit, files));
+  const d = describe(proposal);
+  return { ...d, structuredContent: { ...d.structuredContent, skippedNestedMatches: notes.skippedNested, filesWithParseErrors: notes.filesWithParseErrors } };
+}
+
+/** `edit_apply`: applies a proposal if nothing it was based on has changed. */
+export async function editApply(a: Record<string, unknown>, c: ToolCtx, env: ExecutionEnvelope): Promise<ToolResult> {
+  const p = c.proposals.get(env, typeof a["proposalId"] === "string" ? a["proposalId"] : "");
+  const stale: string[] = [];
+  for (const f of p.files) {
+    let now: string;
+    try {
+      now = (await snapshot(c, f.uri)).revision;
+    } catch {
+      stale.push(f.rel);
+      continue;
+    }
+    if (now !== f.revision) stale.push(f.rel);
+  }
+  if (stale.length > 0) {
+    c.proposals.discard(p.id);
+    throw new ProtocolError("Conflict", `the proposal is stale: ${stale.slice(0, 10).join(", ")} changed since it was previewed; nothing was applied. Create a new proposal.`);
+  }
+  const save = a["save"] === true;
+  const out = await c.editor.applyWorkspaceEdit(p.files.map((f) => ({ uri: f.uri, edits: f.edits, expectedVersion: f.expectedVersion })), { save });
+  c.proposals.discard(p.id);
+  const structured = { proposalId: p.id, kind: p.kind, applied: p.files.reduce((n, f) => n + f.edits.length, 0), files: p.files.map((f) => ({ path: f.rel, root: f.root, revisionBefore: f.revision, revisionAfter: f.newRevision, version: out.versions[f.uri] ?? null })), saved: save };
+  return { content: [{ type: "text", text: `Applied proposal ${p.id}: ${structured.applied} edit(s) in ${p.files.length} file(s)${save ? "" : " (unsaved)"}.` }], structuredContent: structured };
+}

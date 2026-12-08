@@ -26,7 +26,12 @@ export interface ReadFileArgs {
   startLine?: number;
   /** 1-based last line (inclusive) of a line-range read. */
   endLine?: number;
+  /** Prefix every returned line with its edit anchor. Reads by line (from line 1 unless startLine is given). */
+  anchors?: boolean;
 }
+
+/** Renders lines `first..=last` of `text` with anchors; supplied by the native module. */
+export type AnchorView = (text: string, first: number, last: number) => string;
 
 export interface ToolResult {
   content: Record<string, unknown>[];
@@ -76,7 +81,7 @@ function alignUtf8(bytes: Uint8Array, startsMidFile: boolean, endsMidFile: boole
   return bytes.subarray(s, e);
 }
 
-export async function readFile(files: FileAccess, roots: WorkspaceRoot[], args: ReadFileArgs): Promise<ToolResult> {
+export async function readFile(files: FileAccess, roots: WorkspaceRoot[], args: ReadFileArgs, anchorView?: AnchorView): Promise<ToolResult> {
   const rootIndex = args.root ?? 0;
   const root = roots[rootIndex];
   if (!root) throw new ProtocolError("InvalidRequest", `no workspace root at index ${rootIndex}`);
@@ -134,8 +139,9 @@ export async function readFile(files: FileAccess, roots: WorkspaceRoot[], args: 
   };
   const decode = (b: Uint8Array): string => new TextDecoder("utf-8", { fatal: false }).decode(b);
 
-  if (args.startLine !== undefined || args.endLine !== undefined) {
+  if (args.startLine !== undefined || args.endLine !== undefined || args.anchors === true) {
     if (args.offset !== undefined) throw new ProtocolError("InvalidRequest", "use either offset or a line range, not both");
+    if (args.anchors === true && !anchorView) throw new ProtocolError("UnsupportedCapability", "anchors need the native module, which is unavailable");
     const first = args.startLine ?? 1;
     if (first > Math.max(starts.length, 1)) throw new ProtocolError("InvalidRequest", `startLine ${first} is past the last line (${starts.length})`);
     const requestedLast = Math.min(args.endLine ?? first + DEFAULT_LINES - 1, starts.length);
@@ -153,9 +159,10 @@ export async function readFile(files: FileAccess, roots: WorkspaceRoot[], args: 
     }
     const budgetStopped = last < requestedLast || lineCut;
     return {
-      content: [{ type: "text", text: decode(slice) }],
+      content: [{ type: "text", text: args.anchors === true && !lineCut ? anchorView!(decode(all), first, last) : decode(slice) }],
       structuredContent: {
         ...common,
+        ...(args.anchors === true ? { anchored: !lineCut } : {}),
         startLine: starts.length === 0 ? 0 : first,
         endLine: last,
         returnedBytes: slice.byteLength,

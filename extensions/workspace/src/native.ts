@@ -12,6 +12,11 @@ export interface NativeApi {
   astLanguageForPath(path: string): string | null;
   astSearch(language: string, source: string, pattern: string, maxResults: number, maxSnippetChars: number): string;
   astOutline(language: string, source: string, maxResults: number): string;
+  astRewrite(language: string, source: string, pattern: string, replacement: string, maxResults: number): string;
+  editAnchoredView(text: string, first: number, last: number): string;
+  editRevision(text: string): string;
+  editDiff(path: string, oldText: string, newText: string): string;
+  editApplyAnchored(text: string, editsJson: string): string;
   RegexSearch: new (pattern: string, caseInsensitive: boolean) => { scan(text: string, max: number): string };
   AgentEngine: new (path: string, identity: string, scratch: string, codexPath?: string | null) => AgentEngineHandle;
   MemoryStore: new (path: string, identity: string) => { call(method: string, argsJson: string, principal: string): string; close(): void };
