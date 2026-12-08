@@ -17,7 +17,8 @@ export interface SupervisorOptions {
   identity: BuildIdentity;
   windowInstanceId: string;
   editor: string;
-  env?: NodeJS.ProcessEnv;
+  /** Environment of the gateway child; a function is evaluated at each start so settings changes apply to the next gateway. */
+  env?: NodeJS.ProcessEnv | (() => NodeJS.ProcessEnv);
   log?: (line: string) => void;
   sleep?: (ms: number) => Promise<void>;
   random?: () => number;
@@ -152,7 +153,7 @@ export class GatewaySupervisor {
       }
     }
     if (!this.child || this.child.state.state === "failed" || this.child.state.state === "stopped" || this.child.state.state === "busy") {
-      this.child = new GatewayProcess(this.o.gatewayBinary, this.o.log, this.o.env ?? process.env);
+      this.child = new GatewayProcess(this.o.gatewayBinary, this.o.log, (typeof this.o.env === "function" ? this.o.env() : (this.o.env ?? process.env)));
     }
     const st = await this.child.start();
     if (st.state === "ready") {

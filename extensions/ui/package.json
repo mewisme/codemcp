@@ -182,6 +182,18 @@
           "scope": "machine",
           "description": "Tunnel ID of your OpenAI Secure MCP Tunnel (not secret). The API key is kept in secret storage, never here."
         },
+        "codemcp.browser.executablePath": {
+          "type": "string",
+          "default": "",
+          "scope": "machine",
+          "description": "Absolute path of the Chrome, Edge or Chromium program used by CodeMCP browser tools. Empty auto-detects. Applies when the gateway next starts."
+        },
+        "codemcp.browser.headless": {
+          "type": "boolean",
+          "default": false,
+          "scope": "machine",
+          "description": "Run browser sessions without a visible window. Interactive sign-in needs a visible window. Applies when the gateway next starts."
+        },
         "codemcp.cloudflare.cloudflaredPath": {
           "type": "string",
           "default": "",

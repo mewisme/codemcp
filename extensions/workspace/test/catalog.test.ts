@@ -199,12 +199,13 @@ describe("run_command", () => {
 describe("catalogue parity", () => {
   it("the host implements exactly the tools the gateway advertises (and vice versa)", () => {
     const rs = readFileSync(join(__dirname, "../../../crates/gateway/src/tools.rs"), "utf8");
-    const advertised = [...rs.matchAll(/^\s+name: "([a-z_]+)",/gm)].map((m) => m[1]!);
+    // browser_* tools run inside the gateway (the browser is on the local desktop), so the workspace host never implements them
+    const advertised = [...rs.matchAll(/^\s+name: "([a-z_]+)",/gm)].map((m) => m[1]!).filter((n) => !n.startsWith("browser_"));
     // agent_task_* are internal operations the gateway routes for the Tasks extension; they are not advertised tools
     const internal = ["agent_task_get", "agent_task_update", "agent_task_cancel"];
     const implemented = ["workspace_info", ...Object.keys(CATALOG).filter((n) => !internal.includes(n))];
     expect(implemented.sort()).toEqual(advertised.sort());
     const categories = [...rs.matchAll(/name: "([a-z_]+)",[\s\S]*?category: Category::(\w+),/g)].map((m) => [m[1]!, m[2]!.toLowerCase()] as const);
-    for (const [name, cat] of categories) if (name !== "workspace_info") expect(CATALOG[name]!.category, name).toBe(cat);
+    for (const [name, cat] of categories) if (name !== "workspace_info" && !name.startsWith("browser_")) expect(CATALOG[name]!.category, name).toBe(cat);
   });
 });

@@ -62,7 +62,13 @@ export async function activate(context: vscode.ExtensionContext): Promise<void> 
     windowInstanceId,
     editor: vscode.env.appName,
     log,
+    env: () => {
+      const c = vscode.workspace.getConfiguration("codemcp");
+      const path = c.get<string>("browser.executablePath", "").trim();
+      return { ...process.env, ...(path ? { CODEMCP_BROWSER_PATH: path } : {}), ...(c.get<boolean>("browser.headless", false) ? { CODEMCP_BROWSER_HEADLESS: "1" } : {}) };
+    },
   });
+  let testDecision: "allowOnce" | "deny" | undefined; // set only through the non-production test hook below
   const approvals: { current?: Approvals } = {};
   const coordination = new Coordination({
     windowInstanceId,
@@ -80,6 +86,7 @@ export async function activate(context: vscode.ExtensionContext): Promise<void> 
     lease: () => coordination.heldLease(),
     log,
     prompt: async (req) => {
+      if (testDecision) return testDecision;
       const { title, detail } = describeApproval(req, { workspace: vscode.workspace.name ?? "(no folder)", remote: vscode.env.remoteName ? `remote: ${vscode.env.remoteName}` : "local" });
       const session = req.category === "execute" ? "Allow this exact command for the session" : "Allow for this session";
       const pick = await vscode.window.showWarningMessage(title, { modal: true, detail }, "Allow once", session);
@@ -276,6 +283,7 @@ export async function activate(context: vscode.ExtensionContext): Promise<void> 
     ...(context.extensionMode !== vscode.ExtensionMode.Production
       ? [
       vscode.commands.registerCommand("_codemcp.getStatus", () => snapshot()),
+      vscode.commands.registerCommand("_codemcp.testApprovalDecision", (d?: "allowOnce" | "deny") => { testDecision = d; }),
       vscode.commands.registerCommand("_codemcp.openaiSetKey", (k: string) => tunnel.setCredential(k)),
       vscode.commands.registerCommand("_codemcp.openaiSync", () => tunnel.sync(true)),
       vscode.commands.registerCommand("_codemcp.cloudflareQuick", (binary: string) => cloudflare.startQuick(binary, "")),
