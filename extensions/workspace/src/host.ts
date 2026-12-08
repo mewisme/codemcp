@@ -1,7 +1,8 @@
 import { randomUUID } from "node:crypto";
 import {
-  BRIDGE_COMMANDS, ProtocolError, encodeEnvelope, errorResponse, okResponse, parseEnvelope,
-  type BuildIdentity, type Envelope, type NativeState,
+  BRIDGE_COMMANDS, ProtocolError, encodeEnvelope, errorResponse, okResponse, parseEnvelope, parseExecution,
+  type BuildIdentity, type Category, type Envelope, type ExecutionEnvelope, type NativeState, type WorkspaceInfoResult,
+  type WorkspaceRoot,
 } from "@codemcp/protocol";
 import type { NativeApi } from "./native.js";
 
@@ -13,6 +14,17 @@ export interface HostFacts {
   arch: string;
   isTrusted(): boolean;
   workspaceFolderCount(): number;
+  workspaceRoots(): WorkspaceRoot[];
+}
+
+interface Lease {
+  generation: number;
+  workspaceIdentity: string;
+}
+
+interface Tool {
+  category: Category;
+  run(env: ExecutionEnvelope, host: WorkspaceHost): Record<string, unknown>;
 }
 
 export interface HostDeps {
@@ -38,7 +50,12 @@ export interface BridgeReply {
 export class WorkspaceHost {
   readonly instanceNonce = randomUUID();
   private boundWindow: string | undefined;
+  private lease: Lease | undefined;
   private seq = 0;
+  /** Tools this host can run. A tool that is not listed does not exist: there are no stubs that report success. */
+  private readonly tools = new Map<string, Tool>([
+    ["workspace_info", { category: "read", run: (env, host) => host.workspaceInfo(env) }],
+  ]);
 
   constructor(private readonly deps: HostDeps) {}
 
@@ -88,6 +105,13 @@ export class WorkspaceHost {
         return this.fail(req, new ProtocolError("InvalidRequest", "request is not bound to this workspace host"));
       }
       switch (req.method) {
+        case "lease.set":
+          return this.setLease(req);
+        case "lease.clear":
+          this.lease = undefined;
+          return this.reply(okResponse(req, this.id(), {}));
+        case "exec":
+          return this.exec(req);
         case "ping":
           return this.reply(okResponse(req, this.id(), { pong: true, echo: req.payload }));
         case "status":
@@ -107,6 +131,49 @@ export class WorkspaceHost {
     }
   }
 
+  private setLease(req: Envelope): BridgeReply {
+    const g = req.payload["generation"];
+    const w = req.payload["workspaceIdentity"];
+    if (typeof g !== "number" || !Number.isSafeInteger(g) || g < 0 || typeof w !== "string" || w.length === 0 || w.length > 128) {
+      return this.fail(req, new ProtocolError("InvalidRequest", "invalid lease"));
+    }
+    this.lease = { generation: g, workspaceIdentity: w };
+    return this.reply(okResponse(req, this.id(), {}));
+  }
+
+  /**
+   * Final-execution fence: the call must carry exactly the window, workspace identity and generation this host was
+   * told are active. A mismatch fails; it is never executed against whatever is active now.
+   */
+  private exec(req: Envelope): BridgeReply {
+    const env = parseExecution(req.payload);
+    if (this.deps.now() > env.deadlineUnixMs) throw new ProtocolError("DeadlineExceeded", "deadline passed before execution");
+    if (this.lease === undefined) throw new ProtocolError("NotActive", "this workspace is not active");
+    if (env.windowInstanceId !== this.boundWindow || env.activationGeneration !== this.lease.generation || env.workspaceIdentity !== this.lease.workspaceIdentity) {
+      throw new ProtocolError("WorkspaceChanged", "the active workspace changed since this call was created");
+    }
+    const tool = this.tools.get(env.tool);
+    if (!tool) throw new ProtocolError("UnsupportedCapability", "tool is not available");
+    if (tool.category !== env.category) throw new ProtocolError("InvalidRequest", "category does not match the tool");
+    return this.reply(okResponse(req, this.id(), tool.run(env, this)));
+  }
+
+  workspaceInfo(env: ExecutionEnvelope): WorkspaceInfoResult & Record<string, unknown> {
+    return {
+      tool: "workspace_info",
+      version: this.deps.identity.componentVersion,
+      protocolVersion: this.deps.identity.protocolVersion,
+      remoteName: this.deps.facts.remoteName,
+      platform: this.deps.facts.platform,
+      arch: this.deps.facts.arch,
+      trusted: this.deps.facts.isTrusted(),
+      native: this.deps.native.state,
+      workspaceIdentity: env.workspaceIdentity,
+      generation: env.activationGeneration,
+      roots: this.deps.facts.workspaceRoots(),
+    };
+  }
+
   private hello(req: Envelope): BridgeReply {
     const w = req.windowInstanceId;
     if (w === undefined) return this.fail(req, new ProtocolError("InvalidRequest", "hello requires a windowInstanceId"));
@@ -120,9 +187,10 @@ export class WorkspaceHost {
     }));
   }
 
-  /** Drops the binding (deactivation): later requests are refused until a new hello. */
+  /** Drops the binding and the lease (deactivation): later requests are refused until a new hello. */
   unbind(): void {
     this.boundWindow = undefined;
+    this.lease = undefined;
   }
 }
 

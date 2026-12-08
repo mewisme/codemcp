@@ -4,7 +4,7 @@ import { WorkspaceHost } from "../src/host.js";
 import type { NativeApi } from "../src/native.js";
 
 const ID = { componentVersion: "0.1.0", protocolVersion: PROTOCOL_VERSION };
-const FACTS = { remoteName: null, platform: "win32", arch: "x64", isTrusted: () => false, workspaceFolderCount: () => 0 };
+const FACTS = { remoteName: null, platform: "win32", arch: "x64", isTrusted: () => false, workspaceFolderCount: () => 0, workspaceRoots: () => [] };
 
 describe("WorkspaceHost", () => {
   it("serves status in an untrusted workspace with zero folders and says so", () => {
@@ -42,5 +42,64 @@ describe("WorkspaceHost", () => {
     host.unbind();
     const r = parseEnvelope(host.handle(encodeEnvelope(makeRequest("p", "ping", {}, { windowInstanceId: "w" }))).frame);
     expect(r.error?.code).toBe("InvalidRequest");
+  });
+});
+
+describe("WorkspaceHost final-execution fence", () => {
+  const roots = [{ name: "proj", uri: "file:///work/proj", scheme: "file", authority: "", index: 0 }];
+  const mk = () => new WorkspaceHost({
+    identity: ID, native: { state: { state: "loaded", version: "0.1.0" } },
+    facts: { ...FACTS, isTrusted: () => true, workspaceFolderCount: () => 1, workspaceRoots: () => roots }, now: () => Date.now(),
+  });
+  const send = (h: WorkspaceHost, id: string, method: string, payload: Record<string, unknown>) =>
+    parseEnvelope(h.handle(encodeEnvelope(makeRequest(id, method, payload, { windowInstanceId: "w1" }))).frame);
+  const exec = (over: Record<string, unknown> = {}) => ({
+    requestId: "r1", operationId: "op1", callerId: "c", windowInstanceId: "w1", workspaceIdentity: "ws1:aaa",
+    activationGeneration: 4, tool: "workspace_info", category: "read", args: {}, deadlineUnixMs: Date.now() + 5000, ...over,
+  });
+  const bound = () => {
+    const h = mk();
+    send(h, "h", "hello", {});
+    return h;
+  };
+
+  it("refuses to execute before the window was told it holds the lease", () => {
+    expect(send(bound(), "e", "exec", exec()).error?.code).toBe("NotActive");
+  });
+
+  it("runs workspace_info for exactly the leased window, workspace and generation", () => {
+    const h = bound();
+    send(h, "l", "lease.set", { generation: 4, workspaceIdentity: "ws1:aaa" });
+    const r = send(h, "e", "exec", exec());
+    expect(r.error).toBeUndefined();
+    expect(r.payload).toMatchObject({ tool: "workspace_info", generation: 4, workspaceIdentity: "ws1:aaa", trusted: true, roots });
+  });
+
+  it("fails stale generation, other workspace and other window instead of running them", () => {
+    const h = bound();
+    send(h, "l", "lease.set", { generation: 5, workspaceIdentity: "ws1:aaa" });
+    expect(send(h, "e1", "exec", exec({ activationGeneration: 4 })).error?.code).toBe("WorkspaceChanged");
+    expect(send(h, "e2", "exec", exec({ activationGeneration: 5, workspaceIdentity: "ws1:bbb" })).error?.code).toBe("WorkspaceChanged");
+    expect(send(h, "e3", "exec", exec({ activationGeneration: 5, windowInstanceId: "w2" })).error?.code).toBe("WorkspaceChanged");
+  });
+
+  it("clearing the lease or unbinding fences everything immediately", () => {
+    const h = bound();
+    send(h, "l", "lease.set", { generation: 4, workspaceIdentity: "ws1:aaa" });
+    send(h, "c", "lease.clear", {});
+    expect(send(h, "e", "exec", exec()).error?.code).toBe("NotActive");
+    send(h, "l2", "lease.set", { generation: 4, workspaceIdentity: "ws1:aaa" });
+    h.unbind();
+    expect(send(h, "e2", "exec", exec()).error?.code).toBe("InvalidRequest");
+  });
+
+  it("rejects unknown tools, category tampering, expired deadlines and malformed leases", () => {
+    const h = bound();
+    send(h, "l", "lease.set", { generation: 4, workspaceIdentity: "ws1:aaa" });
+    expect(send(h, "e1", "exec", exec({ tool: "run_command", category: "execute" })).error?.code).toBe("UnsupportedCapability");
+    expect(send(h, "e2", "exec", exec({ category: "write" })).error?.code).toBe("InvalidRequest");
+    expect(send(h, "e3", "exec", exec({ deadlineUnixMs: Date.now() - 1 })).error?.code).toBe("DeadlineExceeded");
+    expect(send(h, "e4", "lease.set", { generation: -1, workspaceIdentity: "x" }).error?.code).toBe("InvalidRequest");
+    expect(send(h, "e5", "exec", { tool: "workspace_info" }).error?.code).toBe("InvalidRequest");
   });
 });

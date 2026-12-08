@@ -24,6 +24,8 @@ export function activate(context: vscode.ExtensionContext): void {
       arch: process.arch,
       isTrusted: () => vscode.workspace.isTrusted,
       workspaceFolderCount: () => vscode.workspace.workspaceFolders?.length ?? 0,
+      workspaceRoots: () =>
+        (vscode.workspace.workspaceFolders ?? []).map((f) => ({ name: f.name, uri: f.uri.toString(), scheme: f.uri.scheme, authority: f.uri.authority, index: f.index })),
     },
   });
   // One command serves both hello and calls so there is a single entry point to bound and audit.

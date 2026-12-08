@@ -304,3 +304,62 @@ export function parseExecution(value: unknown): ExecutionEnvelope {
   if (value["cancellationId"] !== undefined) env.cancellationId = str("cancellationId", MAX_ID_LEN);
   return env;
 }
+
+// ---- Coordination wire types (gateway <-> window) ------------------------------------------------------------
+
+export type LeaseState = "none" | "active" | "transferring" | "blocked";
+export type BlockReason = "unknownInflight" | "holderLost" | "remoteDisconnected";
+
+export interface WireLease {
+  state: LeaseState;
+  windowId: string | null;
+  workspaceIdentity: string | null;
+  generation: number;
+  pendingTarget: string | null;
+  blockedReason: BlockReason | null;
+}
+
+export interface WireWindow {
+  windowId: string;
+  label: string;
+  editor: string;
+  environment: string;
+  workspaceIdentity: string | null;
+  isHolder: boolean;
+  hostConnected: boolean;
+}
+
+export interface CoordinationSnapshot {
+  lease: WireLease;
+  windows: WireWindow[];
+}
+
+export interface WorkspaceRoot {
+  name: string;
+  uri: string;
+  scheme: string;
+  authority: string;
+  index: number;
+}
+
+/** Result of the `workspace_info` tool: the exact active roots, build versions and health. */
+export interface WorkspaceInfoResult {
+  tool: "workspace_info";
+  version: string;
+  protocolVersion: number;
+  remoteName: string | null;
+  platform: string;
+  arch: string;
+  trusted: boolean;
+  native: NativeState;
+  workspaceIdentity: string;
+  generation: number;
+  roots: WorkspaceRoot[];
+}
+
+/** Folder as sent to the gateway for identity computation (the gateway owns canonicalisation). */
+export interface FolderUri {
+  scheme: string;
+  authority: string;
+  path: string;
+}
