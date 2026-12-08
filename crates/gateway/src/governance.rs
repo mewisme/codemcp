@@ -217,6 +217,7 @@ pub fn review(tool: &str, args: &Value) -> Result<(), String> {
             fits("the debug configuration", &shown, 1500)
         }
         "ast_grammar_install" => fits("the language", s("language"), 32),
+        "git_commit_apply" => fits("the plan id", s("planId"), 128),
         "debug_evaluate" => fits("the expression", s("expression"), 1500),
         "debug_breakpoint_add" => {
             fits("the path", s("path"), 4096)?;
@@ -259,7 +260,7 @@ pub fn grant_label(tool: &str, args: &Value) -> Option<&'static str> {
             Some("Allow this exact command for the session")
         }
         // A proposal's files are known only to the workspace host, so every apply is asked about on its own.
-        "edit_apply" => None,
+        "edit_apply" | "git_commit_apply" => None,
         // Running code in the debuggee or starting a program is asked about every time.
         "debug_launch" | "debug_evaluate" | "debug_adopt" => None,
         "debug_control" => Some("Allow stepping and continuing this debug session"),
@@ -450,6 +451,11 @@ fn summary_raw(tool: &str, args: &Value) -> Vec<String> {
             "Remove {} breakpoint(s) this client added",
             args.get("ids").and_then(Value::as_array).map_or(0, Vec::len)
         )],
+        "git_commit_apply" => vec![
+            format!("Create the commits of plan {} (digest {})", s("planId"), if s("planDigest").is_empty() { "not given" } else { s("planDigest") }),
+            "Each commit is built apart from your staged changes, which stay as they are; your repository hooks run.".to_owned(),
+            "The commit messages and files are in the plan: review them in the CodeMCP view before allowing. Nothing is pushed.".to_owned(),
+        ],
         "ast_grammar_install" => vec![
             format!("Download the {} grammar (a WebAssembly module)", s("language")),
             "From the pinned stencil-hq/wasm-grammars release; the module is verified against its pinned SHA-256 before it is used.".to_owned(),
@@ -1298,5 +1304,32 @@ mod tests {
             w.contains("zig") && w.contains("SHA-256") && w.contains("No project data"),
             "{w}"
         );
+    }
+
+    #[test]
+    fn creating_commits_is_asked_about_every_time_and_planning_is_free() {
+        assert!(needs_approval(Category::Write, "git_commit_apply"));
+        assert!(grant_label("git_commit_apply", &json!({})).is_none());
+        for tool in [
+            "git_hunks",
+            "git_show",
+            "git_conflicts",
+            "git_resolve_preview",
+            "git_commit_plan",
+        ] {
+            assert!(!needs_approval(Category::Read, tool), "{tool}");
+        }
+        let w = summary(
+            "git_commit_apply",
+            &json!({"planId": "plan-1", "planDigest": "0123456789abcdef"}),
+        )
+        .join(" ");
+        assert!(
+            w.contains("plan-1")
+                && w.contains("0123456789abcdef")
+                && w.contains("Nothing is pushed"),
+            "{w}"
+        );
+        assert!(review("git_commit_apply", &json!({"planId": "x".repeat(200)})).is_err());
     }
 }
