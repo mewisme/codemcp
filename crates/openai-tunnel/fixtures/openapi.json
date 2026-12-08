@@ -1,0 +1,2598 @@
+{
+  "openapi": "3.1.0",
+  "info": {
+    "title": "Secure MCP Tunnel client control-plane API",
+    "description": "Language-independent HTTP and JSON contract implemented by Secure MCP Tunnel clients. This document intentionally contains only the client-facing metadata, managed Cloudflare runtime fetch, long-poll, and response endpoints.",
+    "version": "0.0.1"
+  },
+  "servers": [
+    {
+      "url": "https://api.openai.com"
+    }
+  ],
+  "security": [
+    {
+      "BearerAuth": []
+    }
+  ],
+  "paths": {
+    "/v1/tunnels/{tunnel_id}": {
+      "get": {
+        "summary": "Fetch a tunnel metadata record by id",
+        "description": "Fetch the minimal tunnel metadata used for startup diagnostics. Optional client_release guidance includes the latest stable release and can identify the release reported in X-Tunnel-Client-Version. Clients must ignore fields they do not recognize.",
+        "operationId": "getTunnelMetadata",
+        "parameters": [
+          {
+            "name": "tunnel_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "description": "Opaque tunnel identifier.",
+              "title": "Tunnel Id"
+            },
+            "description": "Opaque tunnel identifier.",
+            "example": "tunnel_1234abcd"
+          },
+          {
+            "name": "X-Tunnel-MCP-Server-Info",
+            "in": "header",
+            "required": false,
+            "description": "Optional compact JSON declaration of MCP channel capabilities. Version 1 is unchanged and allows only `version`, `channels`, channel `name`, and optional `proc_affinity`. Version 2 adds optional `stateless`; `stateless` and `proc_affinity` are independent booleans, omitted values mean false, and false values are not serialized. Clients emit v1 when no stateless capability is advertised and v2 when stateless is present. Names are canonical and unique, with at most 32 channels and 4096 UTF-8 bytes. The value must not include URLs, commands, transport details, headers, payloads, secrets, targets, or customer IDs. This is additive metadata; older tunnel-service versions ignore it.",
+            "schema": {
+              "type": "string",
+              "maxLength": 4096
+            },
+            "examples": {
+              "legacy-stdio-and-harpoon": {
+                "summary": "Legacy v1 process-affine stdio main plus built-in Harpoon",
+                "value": "{\"version\":1,\"channels\":[{\"name\":\"main\",\"proc_affinity\":true},{\"name\":\"harpoon\",\"proc_affinity\":true}]}"
+              },
+              "modern-harpoon": {
+                "summary": "Self-contained Harpoon requests with replica-local registration",
+                "value": "{\"version\":2,\"channels\":[{\"name\":\"harpoon\",\"stateless\":true,\"proc_affinity\":true}]}"
+              }
+            }
+          },
+          {
+            "name": "X-Tunnel-Client-Wire-Protocol-Version",
+            "in": "header",
+            "required": false,
+            "description": "Optional dated tunnel-client/control-plane wire-contract version. A missing header means legacy/backfill semantics; unknown future values must not be treated as the current version. This header is independent of per-channel MCP capabilities in X-Tunnel-MCP-Server-Info.",
+            "schema": {
+              "type": "string"
+            },
+            "example": "2026-08-25"
+          },
+          {
+            "name": "X-Tunnel-Client-Capabilities",
+            "in": "header",
+            "required": false,
+            "description": "Optional comma-separated set of case-sensitive client capability names on control-plane requests. Names use ASCII HTTP token characters, with at most 128 bytes per name and 64 nonempty members before deduplication. Combine repeated fields with one comma; the aggregate limit is 4096 bytes including those separators. Trim only space/tab around members, ignore empty members, and deduplicate names. Unknown valid names may coexist. Missing, empty, malformed, or over-limit declarations grant no capabilities. wrong-cluster-v1 advertises support for poll routing corrections; emission requires separate service activation and remains disabled. This is not authorization.",
+            "schema": {
+              "type": "string",
+              "maxLength": 4096
+            },
+            "example": "wrong-cluster-v1"
+          },
+          {
+            "name": "X-Tunnel-Client-Name",
+            "in": "header",
+            "required": false,
+            "description": "Stable client implementation name for diagnostics.",
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "X-Tunnel-Client-Version",
+            "in": "header",
+            "required": false,
+            "description": "Client implementation version for diagnostics.",
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/TunnelClientMetadata"
+                },
+                "example": {
+                  "id": "tunnel_123",
+                  "name": "Production MCP",
+                  "description": "Tunnel for the production MCP server",
+                  "client_release": {
+                    "latest_stable": {
+                      "version": "0.0.21",
+                      "released_at": "2026-11-14T18:25:22Z"
+                    },
+                    "current": {
+                      "version": "0.0.10",
+                      "released_at": "2026-07-02T18:28:29Z"
+                    },
+                    "upgrade": "required"
+                  }
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Tunnel-service error response (403). Stable codes: `tunnel_active_organization_required`, `tunnel_use_forbidden`. Code details and mitigations are documented in the APIErrorBody.code schema.",
+            "x-tunnel-error-codes": [
+              "tunnel_active_organization_required",
+              "tunnel_use_forbidden"
+            ],
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/APIErrorResponse"
+                }
+              }
+            }
+          },
+          "429": {
+            "description": "Tunnel-service error response (429). Stable codes: `rate_limit_exceeded`. Code details and mitigations are documented in the APIErrorBody.code schema.",
+            "x-tunnel-error-codes": [
+              "rate_limit_exceeded"
+            ],
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/APIErrorResponse"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "BearerAuth": []
+          }
+        ]
+      }
+    },
+    "/v1/tunnels/{tunnel_id}/protocol": {
+      "get": {
+        "summary": "Discover supported tunnel protocols and a compatible selection",
+        "description": "Recommend a compatible profile without reserving or selecting runtime work.",
+        "operationId": "discoverTunnelProtocol",
+        "parameters": [
+          {
+            "name": "tunnel_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "description": "Opaque tunnel identifier.",
+              "title": "Tunnel Id"
+            },
+            "description": "Opaque tunnel identifier."
+          },
+          {
+            "name": "Tunnel-Accept-Protocol-Versions",
+            "in": "header",
+            "required": false,
+            "description": "Comma-separated profiles the client implements. Repeated fields are combined; at most 16 members before deduplication and 1024 aggregate value bytes, including joining commas. Identifiers are legacy or valid YYYY-MM-DD dates. Omission or no supported intersection returns selected_version: null. Malformed lists return 400. The returned selection is advisory and does not change runtime request handling.",
+            "schema": {
+              "type": "string",
+              "maxLength": 1024
+            },
+            "example": "legacy, 2026-08-25"
+          },
+          {
+            "name": "X-Tunnel-Client-Name",
+            "in": "header",
+            "required": false,
+            "description": "Stable client implementation name for diagnostics.",
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "X-Tunnel-Client-Version",
+            "in": "header",
+            "required": false,
+            "description": "Client implementation version for diagnostics.",
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProtocolDiscoveryResponse"
+                }
+              }
+            },
+            "headers": {
+              "Tunnel-Supported-Protocol-Versions": {
+                "description": "Supported tunnel wire profiles, oldest first. This advertisement does not negotiate or select a protocol for the request.",
+                "schema": {
+                  "type": "string"
+                },
+                "example": "legacy, 2026-08-25"
+              },
+              "Tunnel-Min-Protocol-Version": {
+                "description": "Oldest supported tunnel wire profile. legacy remains supported; no new protocol requirement is enforced.",
+                "schema": {
+                  "type": "string"
+                },
+                "example": "legacy"
+              },
+              "Tunnel-Latest-Protocol-Version": {
+                "description": "Latest supported dated tunnel wire protocol. Advertising it does not deprecate a profile or start a retirement clock.",
+                "schema": {
+                  "type": "string"
+                },
+                "example": "2026-08-25"
+              },
+              "Cache-Control": {
+                "description": "Discovery responses must not be stored.",
+                "schema": {
+                  "type": "string"
+                },
+                "example": "no-store"
+              }
+            }
+          },
+          "400": {
+            "description": "Tunnel-service error response (400). Stable codes: `invalid_tunnel_id_format`, `tunnel_protocol_headers_invalid`. Code details and mitigations are documented in the APIErrorBody.code schema.",
+            "x-tunnel-error-codes": [
+              "invalid_tunnel_id_format",
+              "tunnel_protocol_headers_invalid"
+            ],
+            "headers": {
+              "Tunnel-Supported-Protocol-Versions": {
+                "description": "Supported tunnel wire profiles, oldest first. This advertisement does not negotiate or select a protocol for the request.",
+                "schema": {
+                  "type": "string"
+                },
+                "example": "legacy, 2026-08-25"
+              },
+              "Tunnel-Min-Protocol-Version": {
+                "description": "Oldest supported tunnel wire profile. legacy remains supported; no new protocol requirement is enforced.",
+                "schema": {
+                  "type": "string"
+                },
+                "example": "legacy"
+              },
+              "Tunnel-Latest-Protocol-Version": {
+                "description": "Latest supported dated tunnel wire protocol. Advertising it does not deprecate a profile or start a retirement clock.",
+                "schema": {
+                  "type": "string"
+                },
+                "example": "2026-08-25"
+              },
+              "Cache-Control": {
+                "description": "Discovery responses must not be stored.",
+                "schema": {
+                  "type": "string"
+                },
+                "example": "no-store"
+              }
+            },
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/APIErrorResponse"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Tunnel-service error response (401). Stable codes: `tunnel_active_organization_required`, `tunnel_missing_principals`, `tunnel_use_forbidden`. Code details and mitigations are documented in the APIErrorBody.code schema.",
+            "x-tunnel-error-codes": [
+              "tunnel_active_organization_required",
+              "tunnel_missing_principals",
+              "tunnel_use_forbidden"
+            ],
+            "headers": {
+              "Tunnel-Supported-Protocol-Versions": {
+                "description": "Supported tunnel wire profiles, oldest first. This advertisement does not negotiate or select a protocol for the request.",
+                "schema": {
+                  "type": "string"
+                },
+                "example": "legacy, 2026-08-25"
+              },
+              "Tunnel-Min-Protocol-Version": {
+                "description": "Oldest supported tunnel wire profile. legacy remains supported; no new protocol requirement is enforced.",
+                "schema": {
+                  "type": "string"
+                },
+                "example": "legacy"
+              },
+              "Tunnel-Latest-Protocol-Version": {
+                "description": "Latest supported dated tunnel wire protocol. Advertising it does not deprecate a profile or start a retirement clock.",
+                "schema": {
+                  "type": "string"
+                },
+                "example": "2026-08-25"
+              },
+              "Cache-Control": {
+                "description": "Discovery responses must not be stored.",
+                "schema": {
+                  "type": "string"
+                },
+                "example": "no-store"
+              }
+            },
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/APIErrorResponse"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Tunnel-service error response (403).",
+            "x-tunnel-error-codes": [],
+            "headers": {
+              "Tunnel-Supported-Protocol-Versions": {
+                "description": "Supported tunnel wire profiles, oldest first. This advertisement does not negotiate or select a protocol for the request.",
+                "schema": {
+                  "type": "string"
+                },
+                "example": "legacy, 2026-08-25"
+              },
+              "Tunnel-Min-Protocol-Version": {
+                "description": "Oldest supported tunnel wire profile. legacy remains supported; no new protocol requirement is enforced.",
+                "schema": {
+                  "type": "string"
+                },
+                "example": "legacy"
+              },
+              "Tunnel-Latest-Protocol-Version": {
+                "description": "Latest supported dated tunnel wire protocol. Advertising it does not deprecate a profile or start a retirement clock.",
+                "schema": {
+                  "type": "string"
+                },
+                "example": "2026-08-25"
+              },
+              "Cache-Control": {
+                "description": "Discovery responses must not be stored.",
+                "schema": {
+                  "type": "string"
+                },
+                "example": "no-store"
+              }
+            },
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/APIErrorResponse"
+                }
+              }
+            }
+          },
+          "503": {
+            "description": "Tunnel-service error response (503).",
+            "x-tunnel-error-codes": [],
+            "headers": {
+              "Tunnel-Supported-Protocol-Versions": {
+                "description": "Supported tunnel wire profiles, oldest first. This advertisement does not negotiate or select a protocol for the request.",
+                "schema": {
+                  "type": "string"
+                },
+                "example": "legacy, 2026-08-25"
+              },
+              "Tunnel-Min-Protocol-Version": {
+                "description": "Oldest supported tunnel wire profile. legacy remains supported; no new protocol requirement is enforced.",
+                "schema": {
+                  "type": "string"
+                },
+                "example": "legacy"
+              },
+              "Tunnel-Latest-Protocol-Version": {
+                "description": "Latest supported dated tunnel wire protocol. Advertising it does not deprecate a profile or start a retirement clock.",
+                "schema": {
+                  "type": "string"
+                },
+                "example": "2026-08-25"
+              },
+              "Cache-Control": {
+                "description": "Discovery responses must not be stored.",
+                "schema": {
+                  "type": "string"
+                },
+                "example": "no-store"
+              },
+              "Retry-After": {
+                "schema": {
+                  "type": "string"
+                }
+              }
+            },
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/APIErrorResponse"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "BearerAuth": []
+          }
+        ]
+      }
+    },
+    "/v1/tunnels/{tunnel_id}/cloudflare/runtime": {
+      "get": {
+        "summary": "Fetch managed Cloudflare runtime material for a tunnel client",
+        "description": "Fetch managed Cloudflare provider metadata and the runtime token for an explicitly enabled bundled cloudflared companion. This endpoint requires a non-admin secret runtime API key with api.organization.tunnel.use, and the same currently attached organization or workspace principal must pass a fresh per-tunnel use check. Treat the entire response as secret-bearing and never persist, cache, or log it.",
+        "operationId": "getCloudflareRuntime",
+        "parameters": [
+          {
+            "name": "tunnel_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "description": "Opaque tunnel identifier.",
+              "title": "Tunnel Id"
+            },
+            "description": "Opaque tunnel identifier."
+          },
+          {
+            "name": "X-Tunnel-MCP-Server-Info",
+            "in": "header",
+            "required": false,
+            "description": "Optional compact JSON declaration of MCP channel capabilities. Version 1 is unchanged and allows only `version`, `channels`, channel `name`, and optional `proc_affinity`. Version 2 adds optional `stateless`; `stateless` and `proc_affinity` are independent booleans, omitted values mean false, and false values are not serialized. Clients emit v1 when no stateless capability is advertised and v2 when stateless is present. Names are canonical and unique, with at most 32 channels and 4096 UTF-8 bytes. The value must not include URLs, commands, transport details, headers, payloads, secrets, targets, or customer IDs. This is additive metadata; older tunnel-service versions ignore it.",
+            "schema": {
+              "type": "string",
+              "maxLength": 4096
+            },
+            "examples": {
+              "legacy-stdio-and-harpoon": {
+                "summary": "Legacy v1 process-affine stdio main plus built-in Harpoon",
+                "value": "{\"version\":1,\"channels\":[{\"name\":\"main\",\"proc_affinity\":true},{\"name\":\"harpoon\",\"proc_affinity\":true}]}"
+              },
+              "modern-harpoon": {
+                "summary": "Self-contained Harpoon requests with replica-local registration",
+                "value": "{\"version\":2,\"channels\":[{\"name\":\"harpoon\",\"stateless\":true,\"proc_affinity\":true}]}"
+              }
+            }
+          },
+          {
+            "name": "X-Tunnel-Client-Wire-Protocol-Version",
+            "in": "header",
+            "required": false,
+            "description": "Optional dated tunnel-client/control-plane wire-contract version. A missing header means legacy/backfill semantics; unknown future values must not be treated as the current version. This header is independent of per-channel MCP capabilities in X-Tunnel-MCP-Server-Info.",
+            "schema": {
+              "type": "string"
+            },
+            "example": "2026-08-25"
+          },
+          {
+            "name": "X-Tunnel-Client-Capabilities",
+            "in": "header",
+            "required": false,
+            "description": "Optional comma-separated set of case-sensitive client capability names on control-plane requests. Names use ASCII HTTP token characters, with at most 128 bytes per name and 64 nonempty members before deduplication. Combine repeated fields with one comma; the aggregate limit is 4096 bytes including those separators. Trim only space/tab around members, ignore empty members, and deduplicate names. Unknown valid names may coexist. Missing, empty, malformed, or over-limit declarations grant no capabilities. wrong-cluster-v1 advertises support for poll routing corrections; emission requires separate service activation and remains disabled. This is not authorization.",
+            "schema": {
+              "type": "string",
+              "maxLength": 4096
+            },
+            "example": "wrong-cluster-v1"
+          },
+          {
+            "name": "X-Tunnel-Client-Name",
+            "in": "header",
+            "required": false,
+            "description": "Stable client implementation name for diagnostics.",
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "X-Tunnel-Client-Version",
+            "in": "header",
+            "required": false,
+            "description": "Client implementation version for diagnostics.",
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ManagedCloudflareRuntimeResponse"
+                }
+              }
+            },
+            "headers": {
+              "Cache-Control": {
+                "description": "Prevents storage of this secret-bearing response.",
+                "schema": {
+                  "type": "string"
+                }
+              },
+              "Pragma": {
+                "description": "Legacy no-cache hint for this secret-bearing response.",
+                "schema": {
+                  "type": "string"
+                }
+              },
+              "Tunnel-Supported-Protocol-Versions": {
+                "description": "Supported tunnel wire profiles, oldest first. This advertisement does not negotiate or select a protocol for the request.",
+                "schema": {
+                  "type": "string"
+                },
+                "example": "legacy, 2026-08-25"
+              },
+              "Tunnel-Min-Protocol-Version": {
+                "description": "Oldest supported tunnel wire profile. legacy remains supported; no new protocol requirement is enforced.",
+                "schema": {
+                  "type": "string"
+                },
+                "example": "legacy"
+              },
+              "Tunnel-Latest-Protocol-Version": {
+                "description": "Latest supported dated tunnel wire protocol. Advertising it does not deprecate a profile or start a retirement clock.",
+                "schema": {
+                  "type": "string"
+                },
+                "example": "2026-08-25"
+              }
+            }
+          },
+          "400": {
+            "description": "Tunnel-service error response (400). Stable codes: `invalid_tunnel_id_format`. Code details and mitigations are documented in the APIErrorBody.code schema.",
+            "x-tunnel-error-codes": [
+              "invalid_tunnel_id_format"
+            ],
+            "headers": {
+              "Tunnel-Supported-Protocol-Versions": {
+                "description": "Supported tunnel wire profiles, oldest first. This advertisement does not negotiate or select a protocol for the request.",
+                "schema": {
+                  "type": "string"
+                },
+                "example": "legacy, 2026-08-25"
+              },
+              "Tunnel-Min-Protocol-Version": {
+                "description": "Oldest supported tunnel wire profile. legacy remains supported; no new protocol requirement is enforced.",
+                "schema": {
+                  "type": "string"
+                },
+                "example": "legacy"
+              },
+              "Tunnel-Latest-Protocol-Version": {
+                "description": "Latest supported dated tunnel wire protocol. Advertising it does not deprecate a profile or start a retirement clock.",
+                "schema": {
+                  "type": "string"
+                },
+                "example": "2026-08-25"
+              }
+            },
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/APIErrorResponse"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Tunnel-service error response (401). Stable codes: `tunnel_active_organization_required`, `tunnel_missing_principals`, `tunnel_use_forbidden`. Code details and mitigations are documented in the APIErrorBody.code schema.",
+            "x-tunnel-error-codes": [
+              "tunnel_active_organization_required",
+              "tunnel_missing_principals",
+              "tunnel_use_forbidden"
+            ],
+            "headers": {
+              "Tunnel-Supported-Protocol-Versions": {
+                "description": "Supported tunnel wire profiles, oldest first. This advertisement does not negotiate or select a protocol for the request.",
+                "schema": {
+                  "type": "string"
+                },
+                "example": "legacy, 2026-08-25"
+              },
+              "Tunnel-Min-Protocol-Version": {
+                "description": "Oldest supported tunnel wire profile. legacy remains supported; no new protocol requirement is enforced.",
+                "schema": {
+                  "type": "string"
+                },
+                "example": "legacy"
+              },
+              "Tunnel-Latest-Protocol-Version": {
+                "description": "Latest supported dated tunnel wire protocol. Advertising it does not deprecate a profile or start a retirement clock.",
+                "schema": {
+                  "type": "string"
+                },
+                "example": "2026-08-25"
+              }
+            },
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/APIErrorResponse"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "The logical tunnel has no managed Cloudflare runtime material.",
+            "headers": {
+              "Cache-Control": {
+                "description": "Prevents storage of this secret-bearing response.",
+                "schema": {
+                  "type": "string"
+                }
+              },
+              "Pragma": {
+                "description": "Legacy no-cache hint for this secret-bearing response.",
+                "schema": {
+                  "type": "string"
+                }
+              },
+              "Tunnel-Supported-Protocol-Versions": {
+                "description": "Supported tunnel wire profiles, oldest first. This advertisement does not negotiate or select a protocol for the request.",
+                "schema": {
+                  "type": "string"
+                },
+                "example": "legacy, 2026-08-25"
+              },
+              "Tunnel-Min-Protocol-Version": {
+                "description": "Oldest supported tunnel wire profile. legacy remains supported; no new protocol requirement is enforced.",
+                "schema": {
+                  "type": "string"
+                },
+                "example": "legacy"
+              },
+              "Tunnel-Latest-Protocol-Version": {
+                "description": "Latest supported dated tunnel wire protocol. Advertising it does not deprecate a profile or start a retirement clock.",
+                "schema": {
+                  "type": "string"
+                },
+                "example": "2026-08-25"
+              }
+            },
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/APIErrorResponse"
+                }
+              }
+            }
+          },
+          "429": {
+            "description": "Tunnel-service error response (429). Stable codes: `rate_limit_exceeded`. Code details and mitigations are documented in the APIErrorBody.code schema.",
+            "x-tunnel-error-codes": [
+              "rate_limit_exceeded"
+            ],
+            "headers": {
+              "Tunnel-Supported-Protocol-Versions": {
+                "description": "Supported tunnel wire profiles, oldest first. This advertisement does not negotiate or select a protocol for the request.",
+                "schema": {
+                  "type": "string"
+                },
+                "example": "legacy, 2026-08-25"
+              },
+              "Tunnel-Min-Protocol-Version": {
+                "description": "Oldest supported tunnel wire profile. legacy remains supported; no new protocol requirement is enforced.",
+                "schema": {
+                  "type": "string"
+                },
+                "example": "legacy"
+              },
+              "Tunnel-Latest-Protocol-Version": {
+                "description": "Latest supported dated tunnel wire protocol. Advertising it does not deprecate a profile or start a retirement clock.",
+                "schema": {
+                  "type": "string"
+                },
+                "example": "2026-08-25"
+              }
+            },
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/APIErrorResponse"
+                }
+              }
+            }
+          },
+          "500": {
+            "description": "Managed Cloudflare runtime material could not be loaded or decrypted.",
+            "headers": {
+              "Cache-Control": {
+                "description": "Prevents storage of this secret-bearing response.",
+                "schema": {
+                  "type": "string"
+                }
+              },
+              "Pragma": {
+                "description": "Legacy no-cache hint for this secret-bearing response.",
+                "schema": {
+                  "type": "string"
+                }
+              },
+              "Tunnel-Supported-Protocol-Versions": {
+                "description": "Supported tunnel wire profiles, oldest first. This advertisement does not negotiate or select a protocol for the request.",
+                "schema": {
+                  "type": "string"
+                },
+                "example": "legacy, 2026-08-25"
+              },
+              "Tunnel-Min-Protocol-Version": {
+                "description": "Oldest supported tunnel wire profile. legacy remains supported; no new protocol requirement is enforced.",
+                "schema": {
+                  "type": "string"
+                },
+                "example": "legacy"
+              },
+              "Tunnel-Latest-Protocol-Version": {
+                "description": "Latest supported dated tunnel wire protocol. Advertising it does not deprecate a profile or start a retirement clock.",
+                "schema": {
+                  "type": "string"
+                },
+                "example": "2026-08-25"
+              }
+            },
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/APIErrorResponse"
+                }
+              }
+            }
+          },
+          "503": {
+            "description": "Tunnel runtime surface is temporarily unavailable; optional Retry-After.",
+            "headers": {
+              "Retry-After": {
+                "schema": {
+                  "type": "string"
+                }
+              },
+              "Tunnel-Supported-Protocol-Versions": {
+                "description": "Supported tunnel wire profiles, oldest first. This advertisement does not negotiate or select a protocol for the request.",
+                "schema": {
+                  "type": "string"
+                },
+                "example": "legacy, 2026-08-25"
+              },
+              "Tunnel-Min-Protocol-Version": {
+                "description": "Oldest supported tunnel wire profile. legacy remains supported; no new protocol requirement is enforced.",
+                "schema": {
+                  "type": "string"
+                },
+                "example": "legacy"
+              },
+              "Tunnel-Latest-Protocol-Version": {
+                "description": "Latest supported dated tunnel wire protocol. Advertising it does not deprecate a profile or start a retirement clock.",
+                "schema": {
+                  "type": "string"
+                },
+                "example": "2026-08-25"
+              }
+            },
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/APIErrorResponse"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "BearerAuth": []
+          }
+        ]
+      }
+    },
+    "/v1/tunnels/{tunnel_id}/poll": {
+      "get": {
+        "summary": "Long-poll for pending MCP requests destined for a tunnel client",
+        "operationId": "pollTunnelCommands",
+        "parameters": [
+          {
+            "name": "tunnel_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "description": "Opaque tunnel identifier.",
+              "title": "Tunnel Id"
+            },
+            "description": "Opaque tunnel identifier."
+          },
+          {
+            "name": "limit",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "integer",
+                  "maximum": 25,
+                  "minimum": 1
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "Optional maximum number of requests to return",
+              "title": "Limit"
+            },
+            "description": "Optional maximum number of requests to return"
+          },
+          {
+            "name": "timeout_ms",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "integer",
+                  "minimum": 1
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "Optional client-requested poll wait timeout in milliseconds",
+              "title": "Timeout Ms"
+            },
+            "description": "Optional client-requested poll wait timeout in milliseconds"
+          },
+          {
+            "name": "X-Tunnel-MCP-Server-Info",
+            "in": "header",
+            "required": false,
+            "description": "Optional compact JSON declaration of MCP channel capabilities. Version 1 is unchanged and allows only `version`, `channels`, channel `name`, and optional `proc_affinity`. Version 2 adds optional `stateless`; `stateless` and `proc_affinity` are independent booleans, omitted values mean false, and false values are not serialized. Clients emit v1 when no stateless capability is advertised and v2 when stateless is present. Names are canonical and unique, with at most 32 channels and 4096 UTF-8 bytes. The value must not include URLs, commands, transport details, headers, payloads, secrets, targets, or customer IDs. This is additive metadata; older tunnel-service versions ignore it.",
+            "schema": {
+              "type": "string",
+              "maxLength": 4096
+            },
+            "examples": {
+              "legacy-stdio-and-harpoon": {
+                "summary": "Legacy v1 process-affine stdio main plus built-in Harpoon",
+                "value": "{\"version\":1,\"channels\":[{\"name\":\"main\",\"proc_affinity\":true},{\"name\":\"harpoon\",\"proc_affinity\":true}]}"
+              },
+              "modern-harpoon": {
+                "summary": "Self-contained Harpoon requests with replica-local registration",
+                "value": "{\"version\":2,\"channels\":[{\"name\":\"harpoon\",\"stateless\":true,\"proc_affinity\":true}]}"
+              }
+            }
+          },
+          {
+            "name": "X-Tunnel-Client-Wire-Protocol-Version",
+            "in": "header",
+            "required": false,
+            "description": "Optional dated tunnel-client/control-plane wire-contract version. A missing header means legacy/backfill semantics; unknown future values must not be treated as the current version. This header is independent of per-channel MCP capabilities in X-Tunnel-MCP-Server-Info.",
+            "schema": {
+              "type": "string"
+            },
+            "example": "2026-08-25"
+          },
+          {
+            "name": "X-Tunnel-Client-Capabilities",
+            "in": "header",
+            "required": false,
+            "description": "Optional comma-separated set of case-sensitive client capability names on control-plane requests. Names use ASCII HTTP token characters, with at most 128 bytes per name and 64 nonempty members before deduplication. Combine repeated fields with one comma; the aggregate limit is 4096 bytes including those separators. Trim only space/tab around members, ignore empty members, and deduplicate names. Unknown valid names may coexist. Missing, empty, malformed, or over-limit declarations grant no capabilities. wrong-cluster-v1 advertises support for poll routing corrections; emission requires separate service activation and remains disabled. This is not authorization.",
+            "schema": {
+              "type": "string",
+              "maxLength": 4096
+            },
+            "example": "wrong-cluster-v1"
+          },
+          {
+            "name": "X-Tunnel-Shard-Token",
+            "in": "header",
+            "required": false,
+            "description": "Opaque cached polling token learned from a validated wrong_cluster response. Omit for tokenless bootstrap through the same endpoint and residency. This cache is independent of original command tokens echoed on response and notification delivery. Older services ignore this optional header.",
+            "schema": {
+              "type": "string",
+              "minLength": 1,
+              "maxLength": 4096,
+              "pattern": "^[\\x21-\\x2b\\x2d-\\x7e]+$"
+            }
+          },
+          {
+            "name": "X-Tunnel-Client-Name",
+            "in": "header",
+            "required": false,
+            "description": "Stable client implementation name for diagnostics.",
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "X-Tunnel-Client-Version",
+            "in": "header",
+            "required": false,
+            "description": "Client implementation version for diagnostics.",
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/PolledCommandList"
+                },
+                "example": {
+                  "commands": [
+                    {
+                      "request_id": "req_123",
+                      "shard_token": "opaque-shard-token",
+                      "command_type": "jsonrpc",
+                      "channel": "main",
+                      "created_at": "2026-01-01T00:00:00Z",
+                      "response_timeout": "30s",
+                      "headers": {
+                        "Mcp-Session-Id": [
+                          "session_123"
+                        ]
+                      },
+                      "jsonrpc": {
+                        "jsonrpc": "2.0",
+                        "id": "rpc_123",
+                        "method": "tools/list",
+                        "params": {}
+                      }
+                    },
+                    {
+                      "request_id": "req_124",
+                      "shard_token": "opaque-shard-token",
+                      "command_type": "session_termination",
+                      "channel": "main",
+                      "created_at": "2026-01-01T00:00:01Z",
+                      "response_timeout": "30s",
+                      "headers": {
+                        "Mcp-Session-Id": [
+                          "session_123"
+                        ]
+                      }
+                    }
+                  ]
+                }
+              }
+            },
+            "headers": {
+              "Tunnel-Supported-Protocol-Versions": {
+                "description": "Supported tunnel wire profiles, oldest first. This advertisement does not negotiate or select a protocol for the request.",
+                "schema": {
+                  "type": "string"
+                },
+                "example": "legacy, 2026-08-25"
+              },
+              "Tunnel-Min-Protocol-Version": {
+                "description": "Oldest supported tunnel wire profile. legacy remains supported; no new protocol requirement is enforced.",
+                "schema": {
+                  "type": "string"
+                },
+                "example": "legacy"
+              },
+              "Tunnel-Latest-Protocol-Version": {
+                "description": "Latest supported dated tunnel wire protocol. Advertising it does not deprecate a profile or start a retirement clock.",
+                "schema": {
+                  "type": "string"
+                },
+                "example": "2026-08-25"
+              }
+            }
+          },
+          "204": {
+            "description": "No Content",
+            "headers": {
+              "Tunnel-Supported-Protocol-Versions": {
+                "description": "Supported tunnel wire profiles, oldest first. This advertisement does not negotiate or select a protocol for the request.",
+                "schema": {
+                  "type": "string"
+                },
+                "example": "legacy, 2026-08-25"
+              },
+              "Tunnel-Min-Protocol-Version": {
+                "description": "Oldest supported tunnel wire profile. legacy remains supported; no new protocol requirement is enforced.",
+                "schema": {
+                  "type": "string"
+                },
+                "example": "legacy"
+              },
+              "Tunnel-Latest-Protocol-Version": {
+                "description": "Latest supported dated tunnel wire protocol. Advertising it does not deprecate a profile or start a retirement clock.",
+                "schema": {
+                  "type": "string"
+                },
+                "example": "2026-08-25"
+              }
+            }
+          },
+          "400": {
+            "description": "Tunnel-service error response (400). Stable codes: `invalid_tunnel_id_format`. Code details and mitigations are documented in the APIErrorBody.code schema.",
+            "x-tunnel-error-codes": [
+              "invalid_tunnel_id_format"
+            ],
+            "headers": {
+              "Tunnel-Supported-Protocol-Versions": {
+                "description": "Supported tunnel wire profiles, oldest first. This advertisement does not negotiate or select a protocol for the request.",
+                "schema": {
+                  "type": "string"
+                },
+                "example": "legacy, 2026-08-25"
+              },
+              "Tunnel-Min-Protocol-Version": {
+                "description": "Oldest supported tunnel wire profile. legacy remains supported; no new protocol requirement is enforced.",
+                "schema": {
+                  "type": "string"
+                },
+                "example": "legacy"
+              },
+              "Tunnel-Latest-Protocol-Version": {
+                "description": "Latest supported dated tunnel wire protocol. Advertising it does not deprecate a profile or start a retirement clock.",
+                "schema": {
+                  "type": "string"
+                },
+                "example": "2026-08-25"
+              }
+            },
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/APIErrorResponse"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Tunnel-service error response (401). Stable codes: `tunnel_active_organization_required`, `tunnel_missing_principals`, `tunnel_use_forbidden`. Code details and mitigations are documented in the APIErrorBody.code schema.",
+            "x-tunnel-error-codes": [
+              "tunnel_active_organization_required",
+              "tunnel_missing_principals",
+              "tunnel_use_forbidden"
+            ],
+            "headers": {
+              "Tunnel-Supported-Protocol-Versions": {
+                "description": "Supported tunnel wire profiles, oldest first. This advertisement does not negotiate or select a protocol for the request.",
+                "schema": {
+                  "type": "string"
+                },
+                "example": "legacy, 2026-08-25"
+              },
+              "Tunnel-Min-Protocol-Version": {
+                "description": "Oldest supported tunnel wire profile. legacy remains supported; no new protocol requirement is enforced.",
+                "schema": {
+                  "type": "string"
+                },
+                "example": "legacy"
+              },
+              "Tunnel-Latest-Protocol-Version": {
+                "description": "Latest supported dated tunnel wire protocol. Advertising it does not deprecate a profile or start a retirement clock.",
+                "schema": {
+                  "type": "string"
+                },
+                "example": "2026-08-25"
+              }
+            },
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/APIErrorResponse"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Tunnel-service error response (403). Stable codes: `tunnel_runtime_key_scope_required`. Code details and mitigations are documented in the APIErrorBody.code schema.",
+            "x-tunnel-error-codes": [
+              "tunnel_runtime_key_scope_required"
+            ],
+            "headers": {
+              "Tunnel-Supported-Protocol-Versions": {
+                "description": "Supported tunnel wire profiles, oldest first. This advertisement does not negotiate or select a protocol for the request.",
+                "schema": {
+                  "type": "string"
+                },
+                "example": "legacy, 2026-08-25"
+              },
+              "Tunnel-Min-Protocol-Version": {
+                "description": "Oldest supported tunnel wire profile. legacy remains supported; no new protocol requirement is enforced.",
+                "schema": {
+                  "type": "string"
+                },
+                "example": "legacy"
+              },
+              "Tunnel-Latest-Protocol-Version": {
+                "description": "Latest supported dated tunnel wire protocol. Advertising it does not deprecate a profile or start a retirement clock.",
+                "schema": {
+                  "type": "string"
+                },
+                "example": "2026-08-25"
+              }
+            },
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/APIErrorResponse"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "Optional poll routing correction, only after separate activation and wrong-cluster-v1 membership in a valid X-Tunnel-Client-Capabilities declaration. No production emission is enabled. Only error.code=wrong_cluster is a correction; other 409s retain ordinary error behavior. Validate the bounded body and token, then retry the same configured endpoint/residency after backoff.",
+            "x-tunnel-error-codes": [
+              "wrong_cluster"
+            ],
+            "headers": {
+              "X-Tunnel-Shard-Token": {
+                "required": true,
+                "description": "Required exactly once; 1–4096 visible ASCII bytes excluding comma. This header is the canonical token location; the JSON body declares only code and policy_revision.",
+                "schema": {
+                  "type": "string",
+                  "minLength": 1,
+                  "maxLength": 4096,
+                  "pattern": "^[\\x21-\\x2b\\x2d-\\x7e]+$"
+                }
+              },
+              "Retry-After": {
+                "schema": {
+                  "type": "string"
+                }
+              },
+              "Tunnel-Supported-Protocol-Versions": {
+                "description": "Supported tunnel wire profiles, oldest first. This advertisement does not negotiate or select a protocol for the request.",
+                "schema": {
+                  "type": "string"
+                },
+                "example": "legacy, 2026-08-25"
+              },
+              "Tunnel-Min-Protocol-Version": {
+                "description": "Oldest supported tunnel wire profile. legacy remains supported; no new protocol requirement is enforced.",
+                "schema": {
+                  "type": "string"
+                },
+                "example": "legacy"
+              },
+              "Tunnel-Latest-Protocol-Version": {
+                "description": "Latest supported dated tunnel wire protocol. Advertising it does not deprecate a profile or start a retirement clock.",
+                "schema": {
+                  "type": "string"
+                },
+                "example": "2026-08-25"
+              }
+            },
+            "content": {
+              "application/json": {
+                "example": {
+                  "error": {
+                    "code": "wrong_cluster",
+                    "policy_revision": 42
+                  }
+                },
+                "schema": {
+                  "$ref": "#/components/schemas/WrongClusterErrorResponse"
+                }
+              }
+            }
+          },
+          "429": {
+            "description": "Tunnel-service error response (429). Stable codes: `rate_limit_exceeded`. Code details and mitigations are documented in the APIErrorBody.code schema.",
+            "x-tunnel-error-codes": [
+              "rate_limit_exceeded"
+            ],
+            "headers": {
+              "Retry-After": {
+                "schema": {
+                  "type": "string"
+                }
+              },
+              "Tunnel-Supported-Protocol-Versions": {
+                "description": "Supported tunnel wire profiles, oldest first. This advertisement does not negotiate or select a protocol for the request.",
+                "schema": {
+                  "type": "string"
+                },
+                "example": "legacy, 2026-08-25"
+              },
+              "Tunnel-Min-Protocol-Version": {
+                "description": "Oldest supported tunnel wire profile. legacy remains supported; no new protocol requirement is enforced.",
+                "schema": {
+                  "type": "string"
+                },
+                "example": "legacy"
+              },
+              "Tunnel-Latest-Protocol-Version": {
+                "description": "Latest supported dated tunnel wire protocol. Advertising it does not deprecate a profile or start a retirement clock.",
+                "schema": {
+                  "type": "string"
+                },
+                "example": "2026-08-25"
+              }
+            },
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/APIErrorResponse"
+                }
+              }
+            }
+          },
+          "503": {
+            "description": "Retryable service unavailability; optional Retry-After.",
+            "headers": {
+              "Retry-After": {
+                "schema": {
+                  "type": "string"
+                }
+              },
+              "Tunnel-Supported-Protocol-Versions": {
+                "description": "Supported tunnel wire profiles, oldest first. This advertisement does not negotiate or select a protocol for the request.",
+                "schema": {
+                  "type": "string"
+                },
+                "example": "legacy, 2026-08-25"
+              },
+              "Tunnel-Min-Protocol-Version": {
+                "description": "Oldest supported tunnel wire profile. legacy remains supported; no new protocol requirement is enforced.",
+                "schema": {
+                  "type": "string"
+                },
+                "example": "legacy"
+              },
+              "Tunnel-Latest-Protocol-Version": {
+                "description": "Latest supported dated tunnel wire protocol. Advertising it does not deprecate a profile or start a retirement clock.",
+                "schema": {
+                  "type": "string"
+                },
+                "example": "2026-08-25"
+              }
+            },
+            "x-tunnel-error-codes": [
+              "tunnel_transport_unavailable"
+            ],
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/APIErrorResponse"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "BearerAuth": []
+          }
+        ],
+        "description": "Long-poll for pending commands. A 204 response means the poll completed without commands; issue another poll. A 200 response contains every command the client must process. When present, response_timeout is a relative duration for the complete command lifecycle, anchored when the poll response is received. Supporting clients include wrong-cluster-v1 in the common X-Tunnel-Client-Capabilities set. Only a validated 409 error.code=wrong_cluster may update the polling token; the configured endpoint and residency remain fixed. Empty successful polls retain the polling token. Routing corrections require separate server activation."
+      }
+    },
+    "/v1/tunnels/{tunnel_id}/response": {
+      "post": {
+        "summary": "Deliver the final JSON-RPC response for an in-flight tunnel request",
+        "operationId": "postTunnelResponse",
+        "parameters": [
+          {
+            "name": "tunnel_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "description": "Opaque tunnel identifier.",
+              "title": "Tunnel Id"
+            },
+            "description": "Opaque tunnel identifier."
+          },
+          {
+            "name": "X-Tunnel-MCP-Server-Info",
+            "in": "header",
+            "required": false,
+            "description": "Optional compact JSON declaration of MCP channel capabilities. Version 1 is unchanged and allows only `version`, `channels`, channel `name`, and optional `proc_affinity`. Version 2 adds optional `stateless`; `stateless` and `proc_affinity` are independent booleans, omitted values mean false, and false values are not serialized. Clients emit v1 when no stateless capability is advertised and v2 when stateless is present. Names are canonical and unique, with at most 32 channels and 4096 UTF-8 bytes. The value must not include URLs, commands, transport details, headers, payloads, secrets, targets, or customer IDs. This is additive metadata; older tunnel-service versions ignore it.",
+            "schema": {
+              "type": "string",
+              "maxLength": 4096
+            },
+            "examples": {
+              "legacy-stdio-and-harpoon": {
+                "summary": "Legacy v1 process-affine stdio main plus built-in Harpoon",
+                "value": "{\"version\":1,\"channels\":[{\"name\":\"main\",\"proc_affinity\":true},{\"name\":\"harpoon\",\"proc_affinity\":true}]}"
+              },
+              "modern-harpoon": {
+                "summary": "Self-contained Harpoon requests with replica-local registration",
+                "value": "{\"version\":2,\"channels\":[{\"name\":\"harpoon\",\"stateless\":true,\"proc_affinity\":true}]}"
+              }
+            }
+          },
+          {
+            "name": "X-Tunnel-Client-Wire-Protocol-Version",
+            "in": "header",
+            "required": false,
+            "description": "Optional dated tunnel-client/control-plane wire-contract version. A missing header means legacy/backfill semantics; unknown future values must not be treated as the current version. This header is independent of per-channel MCP capabilities in X-Tunnel-MCP-Server-Info.",
+            "schema": {
+              "type": "string"
+            },
+            "example": "2026-08-25"
+          },
+          {
+            "name": "X-Tunnel-Client-Capabilities",
+            "in": "header",
+            "required": false,
+            "description": "Optional comma-separated set of case-sensitive client capability names on control-plane requests. Names use ASCII HTTP token characters, with at most 128 bytes per name and 64 nonempty members before deduplication. Combine repeated fields with one comma; the aggregate limit is 4096 bytes including those separators. Trim only space/tab around members, ignore empty members, and deduplicate names. Unknown valid names may coexist. Missing, empty, malformed, or over-limit declarations grant no capabilities. wrong-cluster-v1 advertises support for poll routing corrections; emission requires separate service activation and remains disabled. This is not authorization.",
+            "schema": {
+              "type": "string",
+              "maxLength": 4096
+            },
+            "example": "wrong-cluster-v1"
+          },
+          {
+            "name": "X-Tunnel-Client-Name",
+            "in": "header",
+            "required": false,
+            "description": "Stable client implementation name for diagnostics.",
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "X-Tunnel-Client-Version",
+            "in": "header",
+            "required": false,
+            "description": "Client implementation version for diagnostics.",
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "X-Tunnel-Shard-Token",
+            "in": "header",
+            "required": true,
+            "description": "Opaque shard token from the polled command. Echo it exactly; do not place it in the JSON body.",
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "X-Client-Request-Id",
+            "in": "header",
+            "required": false,
+            "description": "Optional control-plane request identifier for diagnostics.",
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/TunnelResponsePayload"
+              },
+              "example": {
+                "request_id": "req_123",
+                "channel": "main",
+                "resp_json": {
+                  "jsonrpc": "2.0",
+                  "id": "rpc_123",
+                  "result": {
+                    "tools": []
+                  }
+                },
+                "resp_headers": {
+                  "Content-Type": [
+                    "application/json"
+                  ]
+                },
+                "resp_code": 200,
+                "resp_type": "jsonrpc_response"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/TunnelResponseAck"
+                }
+              }
+            },
+            "headers": {
+              "Tunnel-Supported-Protocol-Versions": {
+                "description": "Supported tunnel wire profiles, oldest first. This advertisement does not negotiate or select a protocol for the request.",
+                "schema": {
+                  "type": "string"
+                },
+                "example": "legacy, 2026-08-25"
+              },
+              "Tunnel-Min-Protocol-Version": {
+                "description": "Oldest supported tunnel wire profile. legacy remains supported; no new protocol requirement is enforced.",
+                "schema": {
+                  "type": "string"
+                },
+                "example": "legacy"
+              },
+              "Tunnel-Latest-Protocol-Version": {
+                "description": "Latest supported dated tunnel wire protocol. Advertising it does not deprecate a profile or start a retirement clock.",
+                "schema": {
+                  "type": "string"
+                },
+                "example": "2026-08-25"
+              }
+            }
+          },
+          "400": {
+            "description": "Tunnel-service error response (400). Stable codes: `invalid_channel_format`, `invalid_json_payload`, `invalid_tunnel_client_response`, `invalid_tunnel_id_format`. Code details and mitigations are documented in the APIErrorBody.code schema.",
+            "x-tunnel-error-codes": [
+              "invalid_channel_format",
+              "invalid_json_payload",
+              "invalid_tunnel_client_response",
+              "invalid_tunnel_id_format"
+            ],
+            "headers": {
+              "Tunnel-Supported-Protocol-Versions": {
+                "description": "Supported tunnel wire profiles, oldest first. This advertisement does not negotiate or select a protocol for the request.",
+                "schema": {
+                  "type": "string"
+                },
+                "example": "legacy, 2026-08-25"
+              },
+              "Tunnel-Min-Protocol-Version": {
+                "description": "Oldest supported tunnel wire profile. legacy remains supported; no new protocol requirement is enforced.",
+                "schema": {
+                  "type": "string"
+                },
+                "example": "legacy"
+              },
+              "Tunnel-Latest-Protocol-Version": {
+                "description": "Latest supported dated tunnel wire protocol. Advertising it does not deprecate a profile or start a retirement clock.",
+                "schema": {
+                  "type": "string"
+                },
+                "example": "2026-08-25"
+              }
+            },
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/APIErrorResponse"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Tunnel-service error response (401). Stable codes: `tunnel_active_organization_required`, `tunnel_missing_principals`, `tunnel_request_mismatch`, `tunnel_use_forbidden`. Code details and mitigations are documented in the APIErrorBody.code schema.",
+            "x-tunnel-error-codes": [
+              "tunnel_active_organization_required",
+              "tunnel_missing_principals",
+              "tunnel_request_mismatch",
+              "tunnel_use_forbidden"
+            ],
+            "headers": {
+              "Tunnel-Supported-Protocol-Versions": {
+                "description": "Supported tunnel wire profiles, oldest first. This advertisement does not negotiate or select a protocol for the request.",
+                "schema": {
+                  "type": "string"
+                },
+                "example": "legacy, 2026-08-25"
+              },
+              "Tunnel-Min-Protocol-Version": {
+                "description": "Oldest supported tunnel wire profile. legacy remains supported; no new protocol requirement is enforced.",
+                "schema": {
+                  "type": "string"
+                },
+                "example": "legacy"
+              },
+              "Tunnel-Latest-Protocol-Version": {
+                "description": "Latest supported dated tunnel wire protocol. Advertising it does not deprecate a profile or start a retirement clock.",
+                "schema": {
+                  "type": "string"
+                },
+                "example": "2026-08-25"
+              }
+            },
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/APIErrorResponse"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Tunnel-service error response (403). Stable codes: `tunnel_runtime_key_scope_required`. Code details and mitigations are documented in the APIErrorBody.code schema.",
+            "x-tunnel-error-codes": [
+              "tunnel_runtime_key_scope_required"
+            ],
+            "headers": {
+              "Tunnel-Supported-Protocol-Versions": {
+                "description": "Supported tunnel wire profiles, oldest first. This advertisement does not negotiate or select a protocol for the request.",
+                "schema": {
+                  "type": "string"
+                },
+                "example": "legacy, 2026-08-25"
+              },
+              "Tunnel-Min-Protocol-Version": {
+                "description": "Oldest supported tunnel wire profile. legacy remains supported; no new protocol requirement is enforced.",
+                "schema": {
+                  "type": "string"
+                },
+                "example": "legacy"
+              },
+              "Tunnel-Latest-Protocol-Version": {
+                "description": "Latest supported dated tunnel wire protocol. Advertising it does not deprecate a profile or start a retirement clock.",
+                "schema": {
+                  "type": "string"
+                },
+                "example": "2026-08-25"
+              }
+            },
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/APIErrorResponse"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "Tunnel-service error response (404). Stable codes: `pending_request_not_found`. Code details and mitigations are documented in the APIErrorBody.code schema.",
+            "x-tunnel-error-codes": [
+              "pending_request_not_found"
+            ],
+            "headers": {
+              "Tunnel-Supported-Protocol-Versions": {
+                "description": "Supported tunnel wire profiles, oldest first. This advertisement does not negotiate or select a protocol for the request.",
+                "schema": {
+                  "type": "string"
+                },
+                "example": "legacy, 2026-08-25"
+              },
+              "Tunnel-Min-Protocol-Version": {
+                "description": "Oldest supported tunnel wire profile. legacy remains supported; no new protocol requirement is enforced.",
+                "schema": {
+                  "type": "string"
+                },
+                "example": "legacy"
+              },
+              "Tunnel-Latest-Protocol-Version": {
+                "description": "Latest supported dated tunnel wire protocol. Advertising it does not deprecate a profile or start a retirement clock.",
+                "schema": {
+                  "type": "string"
+                },
+                "example": "2026-08-25"
+              }
+            },
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/APIErrorResponse"
+                }
+              }
+            }
+          },
+          "413": {
+            "description": "Tunnel-service error response (413). Stable codes: `request_body_too_large`. Code details and mitigations are documented in the APIErrorBody.code schema.",
+            "x-tunnel-error-codes": [
+              "request_body_too_large"
+            ],
+            "headers": {
+              "Tunnel-Supported-Protocol-Versions": {
+                "description": "Supported tunnel wire profiles, oldest first. This advertisement does not negotiate or select a protocol for the request.",
+                "schema": {
+                  "type": "string"
+                },
+                "example": "legacy, 2026-08-25"
+              },
+              "Tunnel-Min-Protocol-Version": {
+                "description": "Oldest supported tunnel wire profile. legacy remains supported; no new protocol requirement is enforced.",
+                "schema": {
+                  "type": "string"
+                },
+                "example": "legacy"
+              },
+              "Tunnel-Latest-Protocol-Version": {
+                "description": "Latest supported dated tunnel wire protocol. Advertising it does not deprecate a profile or start a retirement clock.",
+                "schema": {
+                  "type": "string"
+                },
+                "example": "2026-08-25"
+              }
+            },
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/APIErrorResponse"
+                }
+              }
+            }
+          },
+          "429": {
+            "description": "Tunnel-service error response (429). Stable codes: `rate_limit_exceeded`. Code details and mitigations are documented in the APIErrorBody.code schema.",
+            "x-tunnel-error-codes": [
+              "rate_limit_exceeded"
+            ],
+            "headers": {
+              "Retry-After": {
+                "schema": {
+                  "type": "string"
+                }
+              },
+              "Tunnel-Supported-Protocol-Versions": {
+                "description": "Supported tunnel wire profiles, oldest first. This advertisement does not negotiate or select a protocol for the request.",
+                "schema": {
+                  "type": "string"
+                },
+                "example": "legacy, 2026-08-25"
+              },
+              "Tunnel-Min-Protocol-Version": {
+                "description": "Oldest supported tunnel wire profile. legacy remains supported; no new protocol requirement is enforced.",
+                "schema": {
+                  "type": "string"
+                },
+                "example": "legacy"
+              },
+              "Tunnel-Latest-Protocol-Version": {
+                "description": "Latest supported dated tunnel wire protocol. Advertising it does not deprecate a profile or start a retirement clock.",
+                "schema": {
+                  "type": "string"
+                },
+                "example": "2026-08-25"
+              }
+            },
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/APIErrorResponse"
+                }
+              }
+            }
+          },
+          "503": {
+            "description": "Retryable service unavailability; optional Retry-After.",
+            "headers": {
+              "Retry-After": {
+                "schema": {
+                  "type": "string"
+                }
+              },
+              "Tunnel-Supported-Protocol-Versions": {
+                "description": "Supported tunnel wire profiles, oldest first. This advertisement does not negotiate or select a protocol for the request.",
+                "schema": {
+                  "type": "string"
+                },
+                "example": "legacy, 2026-08-25"
+              },
+              "Tunnel-Min-Protocol-Version": {
+                "description": "Oldest supported tunnel wire profile. legacy remains supported; no new protocol requirement is enforced.",
+                "schema": {
+                  "type": "string"
+                },
+                "example": "legacy"
+              },
+              "Tunnel-Latest-Protocol-Version": {
+                "description": "Latest supported dated tunnel wire protocol. Advertising it does not deprecate a profile or start a retirement clock.",
+                "schema": {
+                  "type": "string"
+                },
+                "example": "2026-08-25"
+              }
+            },
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/APIErrorResponse"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "BearerAuth": []
+          }
+        ],
+        "description": "Post the result for one polled command. Echo the command request_id in the JSON body and its original shard_token in the X-Tunnel-Shard-Token header, including notifications delivered after polling changes placement. Never substitute the cached polling token or replay tool execution. Preserve recognized target JSON-RPC errors, including -32003 and -32004, exactly in resp_json. Only non-protocol failures may synthesize -32603 with optional error.data.tunnel_failure provenance."
+      }
+    }
+  },
+  "components": {
+    "securitySchemes": {
+      "BearerAuth": {
+        "type": "http",
+        "scheme": "bearer",
+        "bearerFormat": "API key",
+        "description": "Send the tunnel API key as Authorization: Bearer <key>."
+      }
+    },
+    "schemas": {
+      "APIErrorResponse": {
+        "properties": {
+          "error": {
+            "$ref": "#/components/schemas/APIErrorBody"
+          }
+        },
+        "type": "object",
+        "required": [
+          "error"
+        ],
+        "title": "APIErrorResponse"
+      },
+      "ManagedCloudflareRuntimeResponse": {
+        "properties": {
+          "cloudflare_tunnel": {
+            "$ref": "#/components/schemas/CloudflareTunnelResponse",
+            "description": "Non-secret metadata for the managed Cloudflare tunnel."
+          },
+          "runtime_token": {
+            "type": "string",
+            "format": "password",
+            "title": "Runtime Token",
+            "description": "Managed Cloudflare runtime token for cloudflared."
+          }
+        },
+        "type": "object",
+        "required": [
+          "cloudflare_tunnel",
+          "runtime_token"
+        ],
+        "title": "ManagedCloudflareRuntimeResponse"
+      },
+      "PolledCommandList": {
+        "properties": {
+          "commands": {
+            "items": {
+              "oneOf": [
+                {
+                  "$ref": "#/components/schemas/JsonRpcPolledCommand"
+                },
+                {
+                  "$ref": "#/components/schemas/SessionTerminationPolledCommand"
+                }
+              ],
+              "discriminator": {
+                "propertyName": "command_type",
+                "mapping": {
+                  "jsonrpc": "#/components/schemas/JsonRpcPolledCommand",
+                  "session_termination": "#/components/schemas/SessionTerminationPolledCommand"
+                }
+              }
+            },
+            "type": "array",
+            "title": "Commands",
+            "description": "Pending commands the tunnel client must process from this poll response."
+          }
+        },
+        "type": "object",
+        "required": [
+          "commands"
+        ],
+        "title": "PolledCommandList"
+      },
+      "ProtocolDiscoveryResponse": {
+        "properties": {
+          "schema_version": {
+            "type": "integer",
+            "const": 1,
+            "title": "Schema Version",
+            "default": 1
+          },
+          "selected_version": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Selected Version"
+          },
+          "supported_versions": {
+            "items": {
+              "type": "string"
+            },
+            "type": "array",
+            "title": "Supported Versions"
+          },
+          "minimum_version": {
+            "type": "string",
+            "title": "Minimum Version"
+          },
+          "latest_version": {
+            "type": "string",
+            "title": "Latest Version"
+          },
+          "versions": {
+            "items": {
+              "$ref": "#/components/schemas/ProtocolVersionInfo"
+            },
+            "type": "array",
+            "title": "Versions"
+          }
+        },
+        "type": "object",
+        "required": [
+          "selected_version",
+          "supported_versions",
+          "minimum_version",
+          "latest_version",
+          "versions"
+        ],
+        "title": "ProtocolDiscoveryResponse"
+      },
+      "TunnelClientMetadata": {
+        "type": "object",
+        "description": "Minimal tunnel metadata used by a tunnel client during startup. The service may return additional management fields; clients must ignore fields they do not recognize.",
+        "properties": {
+          "id": {
+            "type": "string",
+            "description": "Opaque tunnel identifier."
+          },
+          "name": {
+            "type": "string",
+            "description": "Human-readable tunnel name."
+          },
+          "description": {
+            "type": "string",
+            "description": "Human-readable tunnel description."
+          },
+          "client_release": {
+            "$ref": "#/components/schemas/TunnelClientReleaseGuidance"
+          }
+        },
+        "required": [
+          "id",
+          "name",
+          "description"
+        ],
+        "additionalProperties": true
+      },
+      "TunnelResponseAck": {
+        "properties": {
+          "status": {
+            "type": "string",
+            "const": "ok",
+            "title": "Status",
+            "description": "Acknowledgement indicator",
+            "default": "ok"
+          }
+        },
+        "type": "object",
+        "title": "TunnelResponseAck"
+      },
+      "TunnelResponsePayload": {
+        "properties": {
+          "request_id": {
+            "type": "string",
+            "title": "Request Id",
+            "description": "Request identifier received from long-poll"
+          },
+          "channel": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Channel",
+            "description": "Logical channel for routing MCP traffic (defaults to main)."
+          },
+          "resp_json": {
+            "anyOf": [
+              {
+                "additionalProperties": true,
+                "type": "object"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Resp Json",
+            "description": "Final JSON payload (omitted when acknowledging notifications). Preserve recognized target JSON-RPC errors exactly. A synthesized -32603 failure may carry optional provenance at error.data.tunnel_failure; the nested schema is published in x-tunnel-failure-schema while this payload remains runtime-opaque.",
+            "x-tunnel-failure-schema": {
+              "$schema": "https://json-schema.org/draft/2020-12/schema",
+              "additionalProperties": true,
+              "allOf": [
+                {
+                  "if": {
+                    "properties": {
+                      "source": {
+                        "const": "target_http"
+                      }
+                    },
+                    "required": [
+                      "source"
+                    ]
+                  },
+                  "then": {
+                    "properties": {
+                      "upstream_response_received": {
+                        "const": true
+                      },
+                      "upstream_status": {
+                        "maximum": 599,
+                        "minimum": 400,
+                        "type": "integer"
+                      }
+                    },
+                    "required": [
+                      "upstream_status"
+                    ]
+                  }
+                },
+                {
+                  "if": {
+                    "properties": {
+                      "upstream_status": {
+                        "type": "integer"
+                      }
+                    },
+                    "required": [
+                      "upstream_status"
+                    ]
+                  },
+                  "then": {
+                    "properties": {
+                      "source": {
+                        "const": "target_http"
+                      },
+                      "upstream_response_received": {
+                        "const": true
+                      }
+                    }
+                  }
+                },
+                {
+                  "if": {
+                    "properties": {
+                      "source": {
+                        "const": "transport_closed"
+                      }
+                    },
+                    "required": [
+                      "source"
+                    ]
+                  },
+                  "then": {
+                    "properties": {
+                      "upstream_response_received": {
+                        "const": false
+                      },
+                      "upstream_status": {
+                        "type": "null"
+                      }
+                    }
+                  }
+                }
+              ],
+              "description": "Bounded provenance for a synthesized non-protocol MCP failure.\n\nThe response payload remains opaque at the tunnel-service wire boundary. This\nmodel owns the published nested contract and gives readers an opt-in validator\nwithout making provenance mandatory for existing clients.",
+              "properties": {
+                "version": {
+                  "description": "Positive schema version; readers must tolerate future versions.",
+                  "minimum": 1,
+                  "title": "Version",
+                  "type": "integer",
+                  "x-current-version": 1
+                },
+                "source": {
+                  "description": "Bounded failure source. Readers use known values only and treat unknown values as an unclassified tunnel failure.",
+                  "maxLength": 64,
+                  "minLength": 1,
+                  "title": "Source",
+                  "type": "string",
+                  "x-known-values": [
+                    "target_http",
+                    "dns",
+                    "tls",
+                    "connect",
+                    "transport_closed",
+                    "timeout",
+                    "protocol",
+                    "client_internal"
+                  ]
+                },
+                "upstream_response_received": {
+                  "description": "Whether the target returned an HTTP response before the failure.",
+                  "title": "Upstream Response Received",
+                  "type": "boolean"
+                },
+                "upstream_status": {
+                  "anyOf": [
+                    {
+                      "maximum": 599,
+                      "minimum": 400,
+                      "type": "integer"
+                    },
+                    {
+                      "type": "null"
+                    }
+                  ],
+                  "description": "Target HTTP error status. Present only for source=target_http when an actual target response was received; omit it for synthesized gateway status.",
+                  "title": "Upstream Status"
+                },
+                "transport_error_kind": {
+                  "description": "Optional bounded diagnostic kind emitted by newer tunnel-clients for a synthesized transport failure. Readers must tolerate omission and unknown future values.",
+                  "maxLength": 64,
+                  "minLength": 1,
+                  "title": "Transport Error Kind",
+                  "type": "string",
+                  "x-known-values": [
+                    "closed_pipe",
+                    "connection_aborted",
+                    "connection_closed",
+                    "connection_refused",
+                    "connection_reset",
+                    "dial",
+                    "dns",
+                    "eof",
+                    "host_unreachable",
+                    "http_status",
+                    "invalid_mcp_error",
+                    "invalid_protocol_response",
+                    "malformed_json",
+                    "network_unreachable",
+                    "non_protocol_response",
+                    "response_body_missing",
+                    "response_body_too_large",
+                    "response_body_unreadable",
+                    "timeout",
+                    "tls",
+                    "unexpected_eof",
+                    "unknown"
+                  ]
+                }
+              },
+              "required": [
+                "version",
+                "source",
+                "upstream_response_received"
+              ],
+              "title": "TunnelFailureProvenance",
+              "type": "object"
+            }
+          },
+          "resp_headers": {
+            "additionalProperties": {
+              "items": {
+                "type": "string"
+              },
+              "type": "array"
+            },
+            "type": "object",
+            "title": "Resp Headers",
+            "description": "Auxiliary metadata for the response"
+          },
+          "resp_code": {
+            "type": "integer",
+            "title": "Resp Code",
+            "description": "HTTP-style status code describing the upstream MCP response"
+          },
+          "resp_type": {
+            "$ref": "#/components/schemas/ResponsePayloadType",
+            "description": "Indicates whether the payload contains a JSON response body (JSON-RPC response, JSON-RPC notification), or an ack-only notification/session termination response",
+            "default": "jsonrpc_response"
+          },
+          "resp_timing": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/ResponseTiming"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Optional untrusted v1 client timing for a matching terminal JSON-RPC result/error when a measured duration is available; otherwise omit it. Invalid or unsupported telemetry is ignored without rejecting the response. Fully deploy the tolerant service reader before releasing timing-enabled clients; subsequent service rollback targets must retain that reader."
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "required": [
+          "request_id",
+          "resp_code"
+        ],
+        "title": "TunnelResponsePayload"
+      },
+      "WrongClusterErrorResponse": {
+        "properties": {
+          "error": {
+            "$ref": "#/components/schemas/WrongClusterErrorBody"
+          }
+        },
+        "type": "object",
+        "required": [
+          "error"
+        ],
+        "title": "WrongClusterErrorResponse"
+      },
+      "APIErrorBody": {
+        "properties": {
+          "message": {
+            "type": "string",
+            "title": "Message",
+            "description": "Human-readable error message."
+          },
+          "type": {
+            "type": "string",
+            "title": "Type",
+            "description": "OpenAI API error category, for example invalid_request_error or server_error."
+          },
+          "param": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Param",
+            "description": "Request parameter related to the error when one is available."
+          },
+          "code": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Code",
+            "description": "Stable tunnel-service error code when one is available. Generic platform or validation errors can return null or a non-tunnel code.\n\nKnown tunnel-service codes:\n- `invalid_channel_format`: The MCP channel name contains unsupported characters. Mitigation: Use lowercase letters, digits, hyphens, or underscores in channel names.\n- `invalid_client_network_access_policy_cidr`: One allowed CIDR in the client-network access policy is invalid; param identifies its zero-based list index. Mitigation: Correct the indicated entry using the validation message. Enter a network address for the prefix, or /32 for one IPv4 address and /128 for one IPv6 address.\n- `invalid_client_network_access_policy_cidrs`: The client-network access policy allowed_cidrs list is empty or exceeds its limit. Mitigation: Provide between 1 and 100 allowed CIDRs.\n- `invalid_client_network_access_policy_request`: The client-network access policy request body or one of its fields is malformed. Mitigation: Send a JSON object matching the policy request schema; param identifies the invalid field when available.\n- `invalid_json_payload`: The MCP request body could not be decoded as a JSON object, or a tunnel response payload, forwarded header, or request ID contains an unpaired Unicode surrogate. Mitigation: Fix the MCP caller/server to send valid JSON objects and Unicode without unpaired surrogates. Valid non-ASCII text is supported.\n- `invalid_tunnel_client_response`: tunnel-client submitted an invalid response status code or forwarded header value. Mitigation: Send a status from 100 through 599 and forwarded header values containing only horizontal tabs, printable ASCII, or Latin-1 obs-text (0x80 through 0xff). The service attempts bounded gateway-error completion for a rejected final response; do not replay the tool call automatically.\n- `invalid_tunnel_id_format`: The tunnel ID path segment is not a tunnel_<32 lowercase alphanumeric> value. Mitigation: Use the exact tunnel ID from Platform tunnel settings in control_plane.tunnel_id, CONTROL_PLANE_TUNNEL_ID, or --control-plane.tunnel-id.\n- `missing_mcp_session_id`: An MCP session termination request did not include Mcp-Session-Id. Mitigation: Send DELETE session termination requests with the Mcp-Session-Id header from the active MCP session.\n- `oauth_shim_audience_unavailable`: The connected tunnel-client does not advertise OAuth token audience lookup. Mitigation: Upgrade tunnel-client before using the opt-in private_key_jwt audience lookup.\n- `oauth_shim_harpoon_call_failed`: The OAuth shim Harpoon call failed or returned an invalid upstream response. Mitigation: Check the Harpoon target URL, upstream MCP server health, and tunnel-client logs.\n- `oauth_shim_invalid_target_uri`: An OAuth shim metadata URI was malformed or used an invalid harpoon target label. Mitigation: Use an absolute http(s) URI or harpoon://<label> that matches harpoon.targets[].label.\n- `oauth_shim_target_not_found`: The requested OAuth shim target label was not found. Mitigation: Add or correct the matching harpoon.targets[].label entry and restart tunnel-client.\n- `oauth_shim_unshimmable_endpoint`: The OAuth shim could not map the upstream metadata endpoint to a supported tunnel route. Mitigation: Configure supported OAuth metadata endpoints and grouped harpoon targets for auth-server metadata.\n- `oauth_shim_upstream_timeout`: The OAuth shim timed out waiting for a Harpoon response. Mitigation: Ensure the Harpoon target and upstream MCP server respond before the tunnel timeout.\n- `pending_request_not_found`: The pending request was already processed, expired, or never existed for this tunnel. Mitigation: No manual action is needed for isolated races; if repeated, ensure only healthy clients acknowledge requests for this tunnel.\n- `rate_limit_exceeded`: The caller exceeded the tunnel-service rate limit for this route or tunnel. Mitigation: Reduce request concurrency or volume and let tunnel-client retry after backoff.\n- `request_body_too_large`: The MCP request body or queued tunnel response exceeded the service byte limit. Mitigation: Send a smaller MCP request or response body; avoid large inline payloads.\n- `rfc9728_www_authenticate_unsupported`: The request attempted an RFC9728 WWW-Authenticate probe flow that tunnels do not support. Mitigation: Use the well-known OAuth discovery endpoints instead of WWW-Authenticate probing.\n- `tunnel_active_organization_context_required`: The route requires an active organization context but none was available. Mitigation: Select or pass the intended organization ID before listing principals or managing principal-validation overrides.\n- `tunnel_active_organization_required`: The tunnel is organization-backed and the request did not include an explicit organization context. Mitigation: Set --control-plane.organization-id, CONTROL_PLANE_ORGANIZATION_ID, or control_plane.organization_id for tunnel-client.\n- `tunnel_client_network_access_denied`: The tunnel has client-network enforcement enabled and the request network is unknown or outside its allowed CIDRs. Mitigation: Retry from an allowed client network, or clear/update the tunnel client-network access policy if the restriction is no longer intended.\n- `tunnel_client_not_connected`: The tunnel-client is not currently connected to drain requests for this tunnel. Mitigation: Start or restart tunnel-client, then check its /readyz endpoint and logs.\n- `tunnel_client_not_seen`: No tunnel-client has polled recently for this tunnel. Mitigation: Start or restart tunnel-client with the matching control_plane.tunnel_id and control_plane.api_key.\n- `tunnel_management_permission_required`: The caller lacks tunnel management permission for the active org or workspace. Mitigation: Use an admin key or account with Tunnels Read and Manage for the target org/workspace.\n- `tunnel_missing_principals`: The authenticated request did not contain org/workspace principals that can be checked for tunnel use. Mitigation: Use a runtime API key associated with the intended organization or workspace.\n- `tunnel_principal_association_unverified`: Tunnel creation or update requested principals whose association could not be automatically verified. Mitigation: Use an automatically verifiable org/workspace/tenant combination or request a reviewed association override.\n- `tunnel_principal_limit_exceeded`: A tunnel principal list exceeded the per-kind limit. Mitigation: Reduce each of tenant_ids, workspace_ids, and organization_ids to the documented maximum.\n- `tunnel_principal_validation_override_automatically_derivable`: A reviewed principal-validation override was rejected because the association is already automatically derivable. Mitigation: Create or update the tunnel directly; no reviewed override is needed for that principal set.\n- `tunnel_principal_validation_override_management_permission_required`: The caller lacks permission to manage tunnel principal-validation overrides. Mitigation: Use a credential authorized for tunnel principal-validation override management.\n- `tunnel_protocol_headers_invalid`: The protocol discovery acceptance header is malformed or exceeds its limits. Mitigation: Send at most 16 comma-separated legacy or valid YYYY-MM-DD identifiers within 1024 aggregate value bytes, or omit the header to inspect support without a selection.\n- `tunnel_queue_full`: The per-tunnel pending request queue is full. Mitigation: Reduce MCP request concurrency or add enough healthy tunnel-client capacity to drain the tunnel.\n- `tunnel_request_mismatch`: The response request_id does not belong to the tunnel being acknowledged. Mitigation: Verify the client uses the same control_plane.tunnel_id that received the command.\n- `tunnel_routing_not_found`: The exact public tunnel ID was not found by a completed routing metadata lookup. Mitigation: Check the tunnel ID. Do not retry this lookup within the same operation; a new operation may check again.\n- `tunnel_runtime_key_scope_required`: The runtime API key lacks Tunnels Use for polling or submitting responses. Mitigation: In Platform API key settings, grant Tunnels Use to the runtime key or configure tunnel-client with a key that has Tunnels Use.\n- `tunnel_transport_unavailable`: Redis master changed during queue-v1 work. Mitigation: Retry if safe; promotion may lose or duplicate work.\n- `tunnel_use_forbidden`: The caller does not have tunnel use permission for any default principal. Mitigation: Use credentials for a principal that has access to this tunnel or recreate/connect the runtime in the owning org/workspace.\n- `wrong_cluster`: A capable poller reached a placement that is no longer current. Mitigation: Validate the replacement X-Tunnel-Shard-Token and policy_revision, then poll the same configured endpoint after backoff. Production emission requires separate activation.",
+            "x-tunnel-error-codes": [
+              "invalid_channel_format",
+              "invalid_client_network_access_policy_cidr",
+              "invalid_client_network_access_policy_cidrs",
+              "invalid_client_network_access_policy_request",
+              "invalid_json_payload",
+              "invalid_tunnel_client_response",
+              "invalid_tunnel_id_format",
+              "missing_mcp_session_id",
+              "oauth_shim_audience_unavailable",
+              "oauth_shim_harpoon_call_failed",
+              "oauth_shim_invalid_target_uri",
+              "oauth_shim_target_not_found",
+              "oauth_shim_unshimmable_endpoint",
+              "oauth_shim_upstream_timeout",
+              "pending_request_not_found",
+              "rate_limit_exceeded",
+              "request_body_too_large",
+              "rfc9728_www_authenticate_unsupported",
+              "tunnel_active_organization_context_required",
+              "tunnel_active_organization_required",
+              "tunnel_client_network_access_denied",
+              "tunnel_client_not_connected",
+              "tunnel_client_not_seen",
+              "tunnel_management_permission_required",
+              "tunnel_missing_principals",
+              "tunnel_principal_association_unverified",
+              "tunnel_principal_limit_exceeded",
+              "tunnel_principal_validation_override_automatically_derivable",
+              "tunnel_principal_validation_override_management_permission_required",
+              "tunnel_protocol_headers_invalid",
+              "tunnel_queue_full",
+              "tunnel_request_mismatch",
+              "tunnel_routing_not_found",
+              "tunnel_runtime_key_scope_required",
+              "tunnel_transport_unavailable",
+              "tunnel_use_forbidden",
+              "wrong_cluster"
+            ]
+          }
+        },
+        "type": "object",
+        "required": [
+          "message",
+          "type"
+        ],
+        "title": "APIErrorBody"
+      },
+      "CloudflareTunnelResponse": {
+        "properties": {
+          "tunnel_id": {
+            "type": "string",
+            "title": "Tunnel Id",
+            "description": "Cloudflare tunnel identifier"
+          },
+          "name": {
+            "type": "string",
+            "title": "Name",
+            "description": "Deterministic managed Cloudflare tunnel name"
+          },
+          "account_id": {
+            "type": "string",
+            "title": "Account Id",
+            "description": "Configured Cloudflare account identifier"
+          },
+          "created_at": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Created At",
+            "description": "Cloudflare creation timestamp"
+          }
+        },
+        "type": "object",
+        "required": [
+          "tunnel_id",
+          "name",
+          "account_id"
+        ],
+        "title": "CloudflareTunnelResponse"
+      },
+      "JsonRpcPolledCommand": {
+        "properties": {
+          "request_id": {
+            "type": "string",
+            "title": "Request Id",
+            "description": "Opaque identifier assigned by TunnelService"
+          },
+          "shard_token": {
+            "type": "string",
+            "title": "Shard Token",
+            "description": "Opaque identifier for the backend shard/worker handling the request"
+          },
+          "channel": {
+            "type": "string",
+            "title": "Channel",
+            "description": "Logical channel for routing MCP traffic (defaults to main).",
+            "default": "main"
+          },
+          "created_at": {
+            "type": "string",
+            "title": "Created At",
+            "description": "RFC3339 timestamp indicating when the request was enqueued"
+          },
+          "response_timeout": {
+            "anyOf": [
+              {
+                "type": "string",
+                "pattern": "^[0-9]+(?:ns|us|ms|s|m|h)$"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Response Timeout",
+            "description": "When present, response_timeout is a relative duration for the complete command lifecycle, anchored when the poll response is received. The value contains one non-negative integer followed by one unit: ns, us, ms, s, m, or h. A valid zero such as '0s' represents immediate expiry at the contract level. An absent or null value retains legacy no-deadline behavior.",
+            "examples": [
+              "30s",
+              "4500ms"
+            ]
+          },
+          "headers": {
+            "additionalProperties": {
+              "items": {
+                "type": "string"
+              },
+              "type": "array"
+            },
+            "type": "object",
+            "title": "Headers",
+            "description": "Auxiliary metadata for the request"
+          },
+          "command_type": {
+            "type": "string",
+            "const": "jsonrpc",
+            "title": "Command Type",
+            "description": "Discriminator for the command payload type",
+            "default": "jsonrpc"
+          },
+          "jsonrpc": {
+            "additionalProperties": true,
+            "type": "object",
+            "title": "Jsonrpc",
+            "description": "JSON-RPC request body to send upstream"
+          },
+          "trace_context": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/TraceContext"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Optional W3C context for client trace correlation, emitted only when service tracing is enabled and the poll advertises trace-context-v1. Never forward to the customer MCP server unless the customer's local client configuration explicitly enables forwarding; default disabled. No baggage."
+          }
+        },
+        "additionalProperties": true,
+        "type": "object",
+        "required": [
+          "request_id",
+          "shard_token",
+          "created_at",
+          "jsonrpc"
+        ],
+        "title": "JsonRpcPolledCommand"
+      },
+      "SessionTerminationPolledCommand": {
+        "properties": {
+          "request_id": {
+            "type": "string",
+            "title": "Request Id",
+            "description": "Opaque identifier assigned by TunnelService"
+          },
+          "shard_token": {
+            "type": "string",
+            "title": "Shard Token",
+            "description": "Opaque identifier for the backend shard/worker handling the request"
+          },
+          "channel": {
+            "type": "string",
+            "title": "Channel",
+            "description": "Logical channel for routing MCP traffic (defaults to main).",
+            "default": "main"
+          },
+          "created_at": {
+            "type": "string",
+            "title": "Created At",
+            "description": "RFC3339 timestamp indicating when the request was enqueued"
+          },
+          "response_timeout": {
+            "anyOf": [
+              {
+                "type": "string",
+                "pattern": "^[0-9]+(?:ns|us|ms|s|m|h)$"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Response Timeout",
+            "description": "When present, response_timeout is a relative duration for the complete command lifecycle, anchored when the poll response is received. The value contains one non-negative integer followed by one unit: ns, us, ms, s, m, or h. A valid zero such as '0s' represents immediate expiry at the contract level. An absent or null value retains legacy no-deadline behavior.",
+            "examples": [
+              "30s",
+              "4500ms"
+            ]
+          },
+          "headers": {
+            "additionalProperties": {
+              "items": {
+                "type": "string"
+              },
+              "type": "array"
+            },
+            "type": "object",
+            "title": "Headers",
+            "description": "Auxiliary metadata for the request"
+          },
+          "command_type": {
+            "type": "string",
+            "const": "session_termination",
+            "title": "Command Type",
+            "description": "Discriminator for the command payload type",
+            "default": "session_termination"
+          }
+        },
+        "additionalProperties": true,
+        "type": "object",
+        "required": [
+          "request_id",
+          "shard_token",
+          "created_at"
+        ],
+        "title": "SessionTerminationPolledCommand"
+      },
+      "ProtocolVersionInfo": {
+        "properties": {
+          "id": {
+            "type": "string",
+            "title": "Id"
+          },
+          "status": {
+            "type": "string",
+            "enum": [
+              "current",
+              "deprecated",
+              "retired"
+            ],
+            "title": "Status",
+            "default": "current"
+          },
+          "deprecated_at": {
+            "anyOf": [
+              {
+                "type": "string",
+                "format": "date-time"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Deprecated At"
+          },
+          "sunset_at": {
+            "anyOf": [
+              {
+                "type": "string",
+                "format": "date-time"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Sunset At"
+          },
+          "migration_url": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Migration Url"
+          }
+        },
+        "type": "object",
+        "required": [
+          "id"
+        ],
+        "title": "ProtocolVersionInfo"
+      },
+      "TunnelClientReleaseGuidance": {
+        "properties": {
+          "latest_stable": {
+            "$ref": "#/components/schemas/TunnelClientRelease"
+          },
+          "current": {
+            "$ref": "#/components/schemas/TunnelClientRelease",
+            "title": "Current",
+            "description": "Published release matching the requesting client, when known."
+          },
+          "upgrade": {
+            "type": "string",
+            "enum": [
+              "recommended",
+              "required"
+            ],
+            "title": "Upgrade",
+            "description": "Upgrade guidance for the requesting client, when available."
+          }
+        },
+        "type": "object",
+        "required": [
+          "latest_stable"
+        ],
+        "title": "TunnelClientReleaseGuidance"
+      },
+      "ResponsePayloadType": {
+        "type": "string",
+        "enum": [
+          "jsonrpc_response",
+          "jsonrpc_notify",
+          "notify_ack",
+          "session_termination_response"
+        ],
+        "title": "ResponsePayloadType"
+      },
+      "ResponseTiming": {
+        "properties": {
+          "version": {
+            "type": "integer",
+            "const": 1,
+            "maximum": 1,
+            "minimum": 1,
+            "title": "Version"
+          },
+          "transport": {
+            "type": "string",
+            "enum": [
+              "stdio",
+              "streamable_http"
+            ],
+            "title": "Transport"
+          },
+          "target_elapsed_us": {
+            "type": "integer",
+            "maximum": 86400000000,
+            "minimum": 0,
+            "title": "Target Elapsed Us",
+            "description": "Monotonic elapsed microseconds from sending the MCP operation to receiving its matching final JSON-RPC result or error. Includes the customer network, MCP execution, SDK processing and streaming backpressure; excludes tunnel response posting and retries. Freeze once and reuse across response POST retries."
+          }
+        },
+        "type": "object",
+        "required": [
+          "version",
+          "transport",
+          "target_elapsed_us"
+        ],
+        "title": "ResponseTiming"
+      },
+      "WrongClusterErrorBody": {
+        "properties": {
+          "code": {
+            "type": "string",
+            "const": "wrong_cluster",
+            "title": "Code"
+          },
+          "policy_revision": {
+            "type": "integer",
+            "maximum": 9007199254740991,
+            "minimum": 0,
+            "title": "Policy Revision",
+            "description": "Required JSON integer (no fractional or exponent notation). Monotonically ordered within a tunnel's configured endpoint/environment/residency. A revision must never be reused for a different placement."
+          }
+        },
+        "type": "object",
+        "required": [
+          "code",
+          "policy_revision"
+        ],
+        "title": "WrongClusterErrorBody"
+      },
+      "TraceContext": {
+        "properties": {
+          "traceparent": {
+            "type": "string",
+            "maxLength": 55,
+            "minLength": 55,
+            "pattern": "^00-[0-9a-f]{32}-[0-9a-f]{16}-[0-9a-f]{2}$",
+            "title": "Traceparent"
+          },
+          "tracestate": {
+            "anyOf": [
+              {
+                "type": "string",
+                "maxLength": 512
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Tracestate"
+          }
+        },
+        "type": "object",
+        "required": [
+          "traceparent"
+        ],
+        "title": "TraceContext"
+      },
+      "TunnelClientRelease": {
+        "properties": {
+          "version": {
+            "type": "string",
+            "title": "Version",
+            "description": "Stable semantic version without the tag's leading v."
+          },
+          "released_at": {
+            "type": "string",
+            "format": "date-time",
+            "title": "Released At",
+            "description": "Publication time in UTC."
+          }
+        },
+        "type": "object",
+        "required": [
+          "version",
+          "released_at"
+        ],
+        "title": "TunnelClientRelease"
+      }
+    }
+  }
+}

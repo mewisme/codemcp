@@ -1,0 +1,24 @@
+[package]
+name = "codemcp-openai-tunnel"
+description = "Native Rust client for the OpenAI Secure MCP Tunnel wire protocol"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+repository.workspace = true
+rust-version.workspace = true
+
+[dependencies]
+serde.workspace = true
+serde_json.workspace = true
+tokio = { version = "1", features = ["rt", "macros", "time", "sync"] }
+tokio-util = "0.7"
+reqwest = { version = "0.13", default-features = false, features = ["json", "rustls"] }
+rand = "0.10"
+
+[dev-dependencies]
+axum = { version = "0.8", default-features = false, features = ["http1", "tokio", "json"] }
+jsonschema = "0.65"
+tokio = { version = "1", features = ["rt-multi-thread", "macros", "time", "sync", "net"] }
+
+[lints]
+workspace = true
