@@ -462,7 +462,11 @@ impl Hub {
             deadline_unix_ms: now_ms() + 10_000,
             cancellation_id: None,
         };
-        self.execute(env).await
+        let payload = self.execute(env).await?;
+        Ok(payload
+            .get("structuredContent")
+            .cloned()
+            .unwrap_or(Value::Null))
     }
 
     /// After a restart a previous holder gets a grace period to reconnect; otherwise it is treated as gone.

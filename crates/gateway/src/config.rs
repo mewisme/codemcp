@@ -12,6 +12,8 @@ pub struct Config {
     pub transfer_deadline: Duration,
     /// After a restart, how long a previous holder has to reconnect before it is considered gone.
     pub holder_grace: Duration,
+    /// Loopback port of the local MCP endpoint (0 = pick a free port).
+    pub mcp_port: u16,
 }
 
 fn env_ms(key: &str, default_ms: u64) -> Duration {
@@ -23,7 +25,7 @@ fn env_ms(key: &str, default_ms: u64) -> Duration {
 }
 
 impl Config {
-    /// Builds the configuration from `CODEMCP_STATE_DIR`, `CODEMCP_TRANSFER_DEADLINE_MS`, `CODEMCP_HOLDER_GRACE_MS`.
+    /// Builds the configuration from `CODEMCP_STATE_DIR`, `CODEMCP_TRANSFER_DEADLINE_MS`, `CODEMCP_HOLDER_GRACE_MS`, `CODEMCP_MCP_PORT`.
     pub fn from_env() -> std::io::Result<Self> {
         let state_dir = match std::env::var_os("CODEMCP_STATE_DIR") {
             Some(d) if !d.is_empty() => PathBuf::from(d),
@@ -33,6 +35,10 @@ impl Config {
             state_dir,
             transfer_deadline: env_ms("CODEMCP_TRANSFER_DEADLINE_MS", 10_000),
             holder_grace: env_ms("CODEMCP_HOLDER_GRACE_MS", 15_000),
+            mcp_port: std::env::var("CODEMCP_MCP_PORT")
+                .ok()
+                .and_then(|v| v.parse().ok())
+                .unwrap_or(0),
         })
     }
 
@@ -54,6 +60,10 @@ impl Config {
     /// Path of the coordination database.
     pub fn db_path(&self) -> PathBuf {
         self.state_dir.join("coordinator.db")
+    }
+    /// Path of the local MCP endpoint description (URL and bearer token; owner-readable).
+    pub fn mcp_endpoint_path(&self) -> PathBuf {
+        self.state_dir.join("mcp-endpoint.json")
     }
     /// Path of the endpoint description file.
     pub fn endpoint_path(&self) -> PathBuf {

@@ -52,8 +52,13 @@ pub fn tokens_equal(a: &str, b: &str) -> bool {
     diff == 0
 }
 
-/// Writes the file atomically (temp + rename), owner-only on Unix.
+/// Writes the endpoint file atomically (temp + rename), owner-only on Unix.
 pub fn write_endpoint(path: &Path, file: &EndpointFile) -> std::io::Result<()> {
+    write_json_private(path, file)
+}
+
+/// Writes any serializable value atomically (temp + rename), owner-only on Unix.
+pub fn write_json_private<T: Serialize>(path: &Path, file: &T) -> std::io::Result<()> {
     let tmp = path.with_extension("json.tmp");
     #[cfg(unix)]
     {

@@ -1,10 +1,14 @@
 //! Gateway startup: owner lock, database, listener, endpoint file.
 
+use crate::backend::HubBackend;
 use crate::config::Config;
 use crate::conn::{accept_loop, bind};
-use crate::endpoint::{EndpointFile, random_token, write_endpoint};
+use crate::endpoint::{EndpointFile, random_token, write_endpoint, write_json_private};
+use crate::http::{HttpIngress, serve as serve_http};
 use crate::hub::Hub;
+use crate::tools;
 use codemcp_coordinator::{CoordError, Coordinator, LockOutcome, OwnerLock, State, try_owner_lock};
+use codemcp_mcp::{McpServer, Registry};
 use std::sync::Arc;
 use tokio::task::JoinHandle;
 
@@ -29,6 +33,10 @@ impl From<std::io::Error> for StartError {
 pub struct Running {
     /// Shared state (also the entry point for the MCP layer's `execute`).
     pub hub: Arc<Hub>,
+    /// The MCP dispatcher shared by every ingress.
+    pub mcp: Arc<McpServer>,
+    /// Local loopback MCP listener.
+    pub http: HttpIngress,
     /// Pipe name or socket path clients connect to.
     pub endpoint: String,
     /// Configuration in force.
@@ -93,8 +101,25 @@ pub async fn start(cfg: Config) -> Result<Running, StartError> {
         hub.start_holder_grace();
     }
     let accept = tokio::spawn(accept_loop(Arc::clone(&hub), listener));
+    let registry =
+        Registry::new(tools::tools(), tools::resources()).map_err(StartError::Storage)?;
+    let mcp = Arc::new(McpServer::new(
+        registry,
+        Arc::new(HubBackend::new(Arc::clone(&hub))),
+        "codemcp",
+        crate::VERSION,
+        "CodeMCP exposes the single active VS Code workspace. Tools fail with NotActive until the user activates a window in the editor.",
+    ));
+    let mcp_token = random_token()?;
+    let http = serve_http(Arc::clone(&mcp), mcp_token.clone(), cfg.mcp_port).await?;
+    write_json_private(
+        &cfg.mcp_endpoint_path(),
+        &serde_json::json!({"url": http.url(), "token": mcp_token, "pid": std::process::id()}),
+    )?;
     Ok(Running {
         hub,
+        mcp,
+        http,
         endpoint,
         cfg,
         accept,
@@ -106,6 +131,8 @@ impl Running {
     /// Stops accepting, removes the endpoint file (best effort) and releases the owner lock.
     pub async fn shutdown(self) {
         self.accept.abort();
+        self.http.stop();
         let _ = std::fs::remove_file(self.cfg.endpoint_path());
+        let _ = std::fs::remove_file(self.cfg.mcp_endpoint_path());
     }
 }

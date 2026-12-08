@@ -333,7 +333,11 @@ async fn no_active_workspace_rejects_tool_routing() {
 async fn workspace_info_is_routed_to_the_active_window_only() {
     let (g, dir) = gateway("info").await;
     let responder = |name: &'static str| -> Responder {
-        Arc::new(move |_| Some(Ok(json!({"answeredBy": name}))))
+        Arc::new(move |_| {
+            Some(Ok(
+                json!({"content": [], "structuredContent": {"answeredBy": name}}),
+            ))
+        })
     };
     let a = Client::connect(&dir, "wa", responder("A")).await;
     let b = Client::connect(&dir, "wb", responder("B")).await;

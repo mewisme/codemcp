@@ -108,9 +108,9 @@ async fn control_channel_answers_ping_and_status() {
     wait_exit(&mut g, Duration::from_secs(5)).unwrap();
 }
 
-/// The endpoint is reachable by the owner only and the gateway opens no TCP listener.
+/// The IPC endpoint is reachable by the owner only and the only TCP listener is on loopback.
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
-async fn endpoint_is_user_only_and_no_tcp_listener_exists() {
+async fn endpoint_is_user_only_and_tcp_listener_is_loopback_only() {
     let dir = temp_state_dir("sec");
     let (mut g, mut out) = spawn(&dir);
     let ready = first_event(&mut out);
@@ -141,11 +141,17 @@ async fn endpoint_is_user_only_and_no_tcp_listener_exists() {
             .output()
             .unwrap();
         let text = String::from_utf8_lossy(&net.stdout);
+        let listeners: Vec<&str> = text
+            .lines()
+            .filter(|l| l.contains("LISTENING") && l.trim_end().ends_with(&pid))
+            .collect();
+        assert!(!listeners.is_empty(), "the loopback MCP listener exists");
         assert!(
-            !text
-                .lines()
-                .any(|l| l.contains("LISTENING") && l.trim_end().ends_with(&pid)),
-            "no TCP listener"
+            listeners.iter().all(|l| l
+                .split_whitespace()
+                .nth(1)
+                .is_some_and(|a| a.starts_with("127.0.0.1:"))),
+            "every TCP listener is loopback-only: {listeners:?}"
         );
     }
     #[cfg(unix)]
@@ -169,9 +175,18 @@ async fn endpoint_is_user_only_and_no_tcp_listener_exists() {
             0o600
         );
         let ss = Command::new("ss").args(["-ltnp"]).output().unwrap();
+        let out = String::from_utf8_lossy(&ss.stdout).into_owned();
+        let mine: Vec<&str> = out
+            .lines()
+            .filter(|l| l.contains(&format!("pid={pid},")))
+            .collect();
+        assert!(!mine.is_empty(), "the loopback MCP listener exists");
         assert!(
-            !String::from_utf8_lossy(&ss.stdout).contains(&format!("pid={pid},")),
-            "no TCP listener"
+            mine.iter().all(|l| l
+                .split_whitespace()
+                .nth(3)
+                .is_some_and(|a| a.starts_with("127.0.0.1:"))),
+            "every TCP listener is loopback-only: {mine:?}"
         );
     }
     drop(g.stdin.take());

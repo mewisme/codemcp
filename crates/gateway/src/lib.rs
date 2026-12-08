@@ -4,12 +4,15 @@
 //! ping, status) and the process exits when stdin closes, so it can never outlive the extension host. Windows talk to
 //! it over an authenticated local pipe/socket served from [`run`]/[`conn`].
 
+pub mod backend;
 pub mod config;
 pub mod conn;
 pub mod endpoint;
 pub mod frames;
+pub mod http;
 pub mod hub;
 pub mod run;
+pub mod tools;
 #[cfg(windows)]
 pub mod winsec;
 

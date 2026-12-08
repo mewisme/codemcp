@@ -33,6 +33,7 @@ pub fn cfg(dir: &std::path::Path) -> Config {
         state_dir: dir.to_path_buf(),
         transfer_deadline: Duration::from_millis(600),
         holder_grace: Duration::from_millis(400),
+        mcp_port: 0,
     }
 }
 

@@ -1,0 +1,202 @@
+//! Local Streamable HTTP ingress: loopback only, bearer-authenticated, DNS-rebinding protected.
+//!
+//! The listener is deliberately not configurable to a non-loopback address: exposing the gateway beyond this machine
+//! is the job of the tunnel ingresses, which authenticate their own principal and use the same dispatcher.
+
+use crate::endpoint::tokens_equal;
+use axum::body::Bytes;
+use axum::extract::State;
+use axum::http::{HeaderMap, HeaderValue, StatusCode, header};
+use axum::response::{IntoResponse, Response};
+use axum::routing::post;
+use axum::{Router, extract::DefaultBodyLimit};
+use codemcp_mcp::{HeaderView, Ingress, MAX_REQUEST_BYTES, McpServer};
+use std::net::SocketAddr;
+use std::sync::Arc;
+use tokio::net::TcpListener;
+use tokio::task::JoinHandle;
+
+/// Principal id of the holder of the local MCP token.
+pub const LOCAL_PRINCIPAL: &str = "local-token";
+
+#[derive(Clone)]
+struct AppState {
+    server: Arc<McpServer>,
+    token: Arc<String>,
+    port: u16,
+}
+
+/// A running listener.
+pub struct HttpIngress {
+    /// Address actually bound (always loopback).
+    pub addr: SocketAddr,
+    task: JoinHandle<()>,
+}
+
+impl HttpIngress {
+    /// Stops accepting connections.
+    pub fn stop(&self) {
+        self.task.abort();
+    }
+
+    /// URL of the MCP endpoint.
+    pub fn url(&self) -> String {
+        format!("http://127.0.0.1:{}/mcp", self.addr.port())
+    }
+}
+
+/// Binds `127.0.0.1:port` (0 = ephemeral) and serves `/mcp`.
+pub async fn serve(
+    server: Arc<McpServer>,
+    token: String,
+    port: u16,
+) -> std::io::Result<HttpIngress> {
+    let listener = TcpListener::bind(SocketAddr::from(([127, 0, 0, 1], port))).await?;
+    let addr = listener.local_addr()?;
+    let state = AppState {
+        server,
+        token: Arc::new(token),
+        port: addr.port(),
+    };
+    let app = Router::new()
+        .route(
+            "/mcp",
+            post(post_mcp)
+                .get(method_not_allowed)
+                .delete(delete_session),
+        )
+        .layer(DefaultBodyLimit::max(MAX_REQUEST_BYTES))
+        .with_state(state);
+    let task = tokio::spawn(async move {
+        let _ = axum::serve(listener, app).await;
+    });
+    Ok(HttpIngress { addr, task })
+}
+
+fn json_error(status: StatusCode, code: i64, message: &str) -> Response {
+    let body = serde_json::json!({"jsonrpc": "2.0", "id": null, "error": {"code": code, "message": message}});
+    (
+        status,
+        [(header::CONTENT_TYPE, "application/json")],
+        body.to_string(),
+    )
+        .into_response()
+}
+
+/// Host and Origin must be loopback names on our port; anything else is a DNS-rebinding attempt.
+fn guard_origin(headers: &HeaderMap, port: u16) -> Result<(), Response> {
+    let forbidden = || json_error(StatusCode::FORBIDDEN, -32600, "forbidden origin");
+    let host = headers
+        .get(header::HOST)
+        .and_then(|v| v.to_str().ok())
+        .ok_or_else(forbidden)?;
+    let allowed_hosts = [
+        format!("127.0.0.1:{port}"),
+        format!("localhost:{port}"),
+        format!("[::1]:{port}"),
+    ];
+    if !allowed_hosts.iter().any(|h| h.eq_ignore_ascii_case(host)) {
+        return Err(forbidden());
+    }
+    if let Some(origin) = headers.get(header::ORIGIN) {
+        let origin = origin.to_str().map_err(|_| forbidden())?;
+        let rest = origin
+            .strip_prefix("http://")
+            .or_else(|| origin.strip_prefix("https://"))
+            .ok_or_else(forbidden)?;
+        let host_only = rest
+            .rsplit_once(':')
+            .filter(|(_, p)| p.chars().all(|c| c.is_ascii_digit()))
+            .map_or(rest, |(h, _)| h);
+        if !matches!(
+            host_only.to_ascii_lowercase().as_str(),
+            "127.0.0.1" | "localhost" | "[::1]"
+        ) {
+            return Err(forbidden());
+        }
+    }
+    Ok(())
+}
+
+fn authenticate(headers: &HeaderMap, token: &str) -> Result<(), Response> {
+    let presented = headers
+        .get(header::AUTHORIZATION)
+        .and_then(|v| v.to_str().ok())
+        .and_then(|v| v.strip_prefix("Bearer "));
+    if presented.is_some_and(|p| tokens_equal(p, token)) {
+        return Ok(());
+    }
+    let mut r = json_error(StatusCode::UNAUTHORIZED, -32600, "authentication required");
+    r.headers_mut()
+        .insert(header::WWW_AUTHENTICATE, HeaderValue::from_static("Bearer"));
+    Err(r)
+}
+
+fn hdr<'a>(headers: &'a HeaderMap, name: &str) -> Option<&'a str> {
+    headers.get(name).and_then(|v| v.to_str().ok())
+}
+
+async fn method_not_allowed() -> Response {
+    let mut r = json_error(StatusCode::METHOD_NOT_ALLOWED, -32600, "use POST");
+    r.headers_mut()
+        .insert(header::ALLOW, HeaderValue::from_static("POST, DELETE"));
+    r
+}
+
+async fn delete_session(State(st): State<AppState>, headers: HeaderMap) -> Response {
+    if let Err(r) = guard_origin(&headers, st.port).and_then(|()| authenticate(&headers, &st.token))
+    {
+        return r;
+    }
+    match hdr(&headers, "mcp-session-id") {
+        Some(id) if st.server.end_session(id, LOCAL_PRINCIPAL) => {
+            StatusCode::NO_CONTENT.into_response()
+        }
+        _ => json_error(StatusCode::NOT_FOUND, -32001, "unknown session"),
+    }
+}
+
+async fn post_mcp(State(st): State<AppState>, headers: HeaderMap, body: Bytes) -> Response {
+    // Origin first (cheap, unauthenticated), then the bearer token, then anything that parses the body.
+    if let Err(r) = guard_origin(&headers, st.port).and_then(|()| authenticate(&headers, &st.token))
+    {
+        return r;
+    }
+    let ct_ok = hdr(&headers, "content-type")
+        .is_some_and(|c| c.to_ascii_lowercase().starts_with("application/json"));
+    if !ct_ok {
+        return json_error(
+            StatusCode::UNSUPPORTED_MEDIA_TYPE,
+            -32600,
+            "Content-Type must be application/json",
+        );
+    }
+    let ing = Ingress {
+        caller: LOCAL_PRINCIPAL,
+        transport: "local-http",
+        session: hdr(&headers, "mcp-session-id"),
+        headers: HeaderView {
+            protocol_version: hdr(&headers, "mcp-protocol-version"),
+            method: hdr(&headers, "mcp-method"),
+            name: hdr(&headers, "mcp-name"),
+        },
+        require_mirrored_headers: true,
+    };
+    let reply = st.server.handle(&ing, &body).await;
+    let status = StatusCode::from_u16(reply.status).unwrap_or(StatusCode::INTERNAL_SERVER_ERROR);
+    let mut resp = match reply.body {
+        Some(b) => (
+            status,
+            [(header::CONTENT_TYPE, "application/json")],
+            b.to_string(),
+        )
+            .into_response(),
+        None => status.into_response(),
+    };
+    if let Some(sid) = reply.session_id
+        && let Ok(v) = HeaderValue::from_str(&sid)
+    {
+        resp.headers_mut().insert("mcp-session-id", v);
+    }
+    resp
+}
