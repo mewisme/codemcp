@@ -1,0 +1,89 @@
+//! Runtime configuration: where coordination state lives and the timing knobs.
+
+use std::path::{Path, PathBuf};
+use std::time::Duration;
+
+/// Gateway configuration. Environment overrides exist for CI and for isolating test runs.
+#[derive(Debug, Clone)]
+pub struct Config {
+    /// Directory holding the owner lock, database and endpoint file. Local disk only.
+    pub state_dir: PathBuf,
+    /// How long a handoff waits for effectful operations before the lease is blocked.
+    pub transfer_deadline: Duration,
+    /// After a restart, how long a previous holder has to reconnect before it is considered gone.
+    pub holder_grace: Duration,
+}
+
+fn env_ms(key: &str, default_ms: u64) -> Duration {
+    let ms = std::env::var(key)
+        .ok()
+        .and_then(|v| v.parse::<u64>().ok())
+        .unwrap_or(default_ms);
+    Duration::from_millis(ms.clamp(50, 600_000))
+}
+
+impl Config {
+    /// Builds the configuration from `CODEMCP_STATE_DIR`, `CODEMCP_TRANSFER_DEADLINE_MS`, `CODEMCP_HOLDER_GRACE_MS`.
+    pub fn from_env() -> std::io::Result<Self> {
+        let state_dir = match std::env::var_os("CODEMCP_STATE_DIR") {
+            Some(d) if !d.is_empty() => PathBuf::from(d),
+            _ => default_state_dir()?,
+        };
+        Ok(Self {
+            state_dir,
+            transfer_deadline: env_ms("CODEMCP_TRANSFER_DEADLINE_MS", 10_000),
+            holder_grace: env_ms("CODEMCP_HOLDER_GRACE_MS", 15_000),
+        })
+    }
+
+    /// Creates the state directory (owner-only on Unix) if needed.
+    pub fn ensure_state_dir(&self) -> std::io::Result<()> {
+        std::fs::create_dir_all(&self.state_dir)?;
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::PermissionsExt;
+            std::fs::set_permissions(&self.state_dir, std::fs::Permissions::from_mode(0o700))?;
+        }
+        Ok(())
+    }
+
+    /// Path of the OS owner lock.
+    pub fn lock_path(&self) -> PathBuf {
+        self.state_dir.join("owner.lock")
+    }
+    /// Path of the coordination database.
+    pub fn db_path(&self) -> PathBuf {
+        self.state_dir.join("coordinator.db")
+    }
+    /// Path of the endpoint description file.
+    pub fn endpoint_path(&self) -> PathBuf {
+        self.state_dir.join("endpoint.json")
+    }
+}
+
+fn default_state_dir() -> std::io::Result<PathBuf> {
+    let missing = || {
+        std::io::Error::new(
+            std::io::ErrorKind::NotFound,
+            "no per-user state directory available",
+        )
+    };
+    #[cfg(windows)]
+    {
+        let base = std::env::var_os("LOCALAPPDATA").ok_or_else(missing)?;
+        Ok(Path::new(&base).join("CodeMCP").join("coordination"))
+    }
+    #[cfg(target_os = "macos")]
+    {
+        let home = std::env::var_os("HOME").ok_or_else(missing)?;
+        Ok(Path::new(&home).join("Library/Application Support/CodeMCP/coordination"))
+    }
+    #[cfg(all(unix, not(target_os = "macos")))]
+    {
+        if let Some(x) = std::env::var_os("XDG_STATE_HOME").filter(|v| !v.is_empty()) {
+            return Ok(Path::new(&x).join("codemcp"));
+        }
+        let home = std::env::var_os("HOME").ok_or_else(missing)?;
+        Ok(Path::new(&home).join(".local/state/codemcp"))
+    }
+}

@@ -1,5 +1,12 @@
 //! `codemcp-gateway` entry point.
 
+use codemcp_gateway::{
+    config::Config,
+    run::{StartError, start},
+    serve,
+};
+use codemcp_protocol::Envelope;
+use serde_json::json;
 use std::io::{BufReader, stdin, stdout};
 
 fn main() {
@@ -7,8 +14,34 @@ fn main() {
         println!("{}", codemcp_gateway::VERSION);
         return;
     }
-    let result = codemcp_gateway::serve(BufReader::new(stdin().lock()), stdout().lock());
-    if result.is_err() {
+    let Ok(cfg) = Config::from_env() else {
+        eprintln!("no per-user state directory available");
         std::process::exit(1);
+    };
+    let Ok(rt) = tokio::runtime::Builder::new_multi_thread()
+        .enable_all()
+        .build()
+    else {
+        eprintln!("cannot start the async runtime");
+        std::process::exit(1);
+    };
+    match rt.block_on(start(cfg)) {
+        Err(StartError::Busy) => {
+            // Another gateway owns this machine's coordination state: not an error, the caller attaches to it.
+            if let Ok(line) = Envelope::event("g0", "owner_busy", json!({})).encode() {
+                println!("{line}");
+            }
+            std::process::exit(3);
+        }
+        Err(_) => {
+            eprintln!("gateway failed to start");
+            std::process::exit(1);
+        }
+        Ok(running) => {
+            let extra = json!({ "endpoint": running.endpoint });
+            let served = serve(BufReader::new(stdin().lock()), stdout().lock(), extra);
+            rt.block_on(running.shutdown());
+            std::process::exit(i32::from(served.is_err()));
+        }
     }
 }

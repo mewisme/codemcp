@@ -1,0 +1,515 @@
+//! The hub: coordinator state, authenticated window connections, and gateway→window request routing.
+
+use crate::config::Config;
+use codemcp_coordinator::{
+    Admission, CoordError, Coordinator, FolderUri, Lease, Outcome, State, Transfer, WindowInfo,
+    workspace_identity,
+};
+use codemcp_protocol::{Envelope, ErrorCode, ExecutionEnvelope, Kind, ProtocolError};
+use serde_json::{Value, json};
+use std::collections::HashMap;
+use std::sync::atomic::{AtomicU64, Ordering};
+use std::sync::{Arc, Mutex, MutexGuard};
+use std::time::Duration;
+use tokio::sync::{mpsc, oneshot};
+
+struct Conn {
+    id: u64,
+    tx: mpsc::Sender<String>,
+}
+
+struct Pending {
+    window: String,
+    tx: oneshot::Sender<Result<Value, ProtocolError>>,
+}
+
+struct Inner {
+    coord: Coordinator,
+    conns: HashMap<String, Conn>,
+    pending: HashMap<String, Pending>,
+}
+
+/// Shared gateway state.
+pub struct Hub {
+    inner: Mutex<Inner>,
+    /// Configuration in force.
+    pub cfg: Config,
+    /// Per-run authentication token.
+    pub token: String,
+    /// The database was replaced after corruption (generations re-seeded).
+    pub recovered: bool,
+    seq: AtomicU64,
+}
+
+fn perr(e: CoordError) -> ProtocolError {
+    match e {
+        CoordError::Denied(d) => ProtocolError::new(d.code(), d.to_string()),
+        CoordError::Storage(_) => {
+            ProtocolError::new(ErrorCode::Internal, "coordination storage error")
+        }
+    }
+}
+
+fn now_ms() -> u64 {
+    std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map(|d| u64::try_from(d.as_millis()).unwrap_or(u64::MAX))
+        .unwrap_or(0)
+}
+
+fn transfer_json(t: &Transfer) -> Value {
+    match t {
+        Transfer::Completed { generation } => {
+            json!({"result": "completed", "generation": generation})
+        }
+        Transfer::AlreadyActive { generation } => {
+            json!({"result": "alreadyActive", "generation": generation})
+        }
+        Transfer::Waiting { inflight } => json!({"result": "waiting", "inflight": inflight}),
+        Transfer::Released => json!({"result": "released"}),
+    }
+}
+
+impl Hub {
+    /// Creates the hub around an opened coordinator.
+    pub fn new(coord: Coordinator, cfg: Config, token: String, recovered: bool) -> Arc<Self> {
+        Arc::new(Self {
+            inner: Mutex::new(Inner {
+                coord,
+                conns: HashMap::new(),
+                pending: HashMap::new(),
+            }),
+            cfg,
+            token,
+            recovered,
+            seq: AtomicU64::new(0),
+        })
+    }
+
+    fn lock(&self) -> MutexGuard<'_, Inner> {
+        // A poisoned lock means a handler panicked mid-update; the database is still transactionally consistent.
+        self.inner
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+    }
+
+    fn next_id(&self, prefix: &str) -> String {
+        format!("{prefix}{}", self.seq.fetch_add(1, Ordering::Relaxed) + 1)
+    }
+
+    /// Registers the connection of an authenticated window (a previous connection of the same window is dropped).
+    pub fn attach(&self, window: &str, tx: mpsc::Sender<String>) -> u64 {
+        let id = self.seq.fetch_add(1, Ordering::Relaxed) + 1;
+        self.lock().conns.insert(window.to_owned(), Conn { id, tx });
+        id
+    }
+
+    /// Connection closed: the window is gone (holder released or blocked), pending requests to it fail.
+    pub fn detach(self: &Arc<Self>, window: &str, conn_id: u64) {
+        {
+            let mut g = self.lock();
+            match g.conns.get(window) {
+                Some(c) if c.id == conn_id => {}
+                _ => return, // superseded by a newer connection of the same window
+            }
+            g.conns.remove(window);
+            let failed: Vec<String> = g
+                .pending
+                .iter()
+                .filter(|(_, p)| p.window == window)
+                .map(|(k, _)| k.clone())
+                .collect();
+            for k in failed {
+                if let Some(p) = g.pending.remove(&k) {
+                    let _ = p.tx.send(Err(ProtocolError::new(
+                        ErrorCode::RemoteDisconnected,
+                        "window disconnected",
+                    )));
+                }
+            }
+            let _ = g.coord.window_gone(window);
+        }
+        self.broadcast();
+    }
+
+    /// Sends the current snapshot to every connected window.
+    pub fn broadcast(&self) {
+        let mut g = self.lock();
+        let Ok(snap) = g.coord.snapshot() else { return };
+        let snap = serde_json::to_value(&snap).unwrap_or(Value::Null);
+        let mut dead = Vec::new();
+        for (w, c) in &g.conns {
+            let ev = Envelope::event("e0", "state.changed", json!({"snapshot": snap, "you": w}));
+            let line = ev.encode().unwrap_or_default();
+            if c.tx.try_send(line).is_err() {
+                dead.push(w.clone()); // slow consumer: drop the connection rather than buffer without bound
+            }
+        }
+        for w in dead {
+            g.conns.remove(&w);
+        }
+    }
+
+    fn snapshot_json(&self) -> Value {
+        let mut g = self.lock();
+        g.coord
+            .snapshot()
+            .ok()
+            .and_then(|s| serde_json::to_value(s).ok())
+            .unwrap_or(Value::Null)
+    }
+
+    /// Payload of a successful `auth`.
+    pub fn auth_payload(&self) -> Value {
+        json!({
+            "gatewayVersion": crate::VERSION,
+            "protocolVersion": codemcp_protocol::PROTOCOL_VERSION,
+            "pid": std::process::id(),
+            "recoveredFromCorruption": self.recovered,
+            "snapshot": self.snapshot_json(),
+        })
+    }
+
+    /// Handles one authenticated request from `window`.
+    pub async fn handle(self: &Arc<Self>, window: &str, req: &Envelope) -> Envelope {
+        let id = self.next_id("g");
+        let method = req.method.as_deref().unwrap_or("");
+        let out = match method {
+            "workspace.update" => self.workspace_update(window, &req.payload),
+            "workspace.hostState" => self.host_state(window, &req.payload),
+            "coordinator.getState" => Ok(self.snapshot_json()),
+            "coordinator.activate" => self.activate(window),
+            "coordinator.deactivate" => self.deactivate(window, &req.payload),
+            "coordinator.reconcile" => self.reconcile(),
+            "internal.workspaceInfo" => self.workspace_info().await,
+            _ => Err(ProtocolError::new(
+                ErrorCode::UnknownMethod,
+                "unknown method",
+            )),
+        };
+        match out {
+            Ok(p) => Envelope::ok_response(req, &id, p),
+            Err(e) => Envelope::error_response(Some(&req.id), &id, e),
+        }
+    }
+
+    fn workspace_update(&self, window: &str, p: &Value) -> Result<Value, ProtocolError> {
+        let bad = |m: &str| ProtocolError::new(ErrorCode::InvalidRequest, m);
+        let s = |k: &str| {
+            p.get(k)
+                .and_then(Value::as_str)
+                .filter(|v| v.len() <= 256)
+                .map(str::to_owned)
+        };
+        let label = s("label").ok_or_else(|| bad("label required"))?;
+        let environment = s("environment").ok_or_else(|| bad("environment required"))?;
+        let editor = s("editor").unwrap_or_default();
+        let folders: Vec<FolderUri> =
+            serde_json::from_value(p.get("folders").cloned().unwrap_or(json!([])))
+                .map_err(|_| bad("invalid folders"))?;
+        if folders.len() > 64
+            || folders
+                .iter()
+                .any(|f| f.path.len() > 4096 || f.authority.len() > 256 || f.scheme.len() > 32)
+        {
+            return Err(bad("too many or oversized folders"));
+        }
+        let identity = if folders.is_empty() {
+            None
+        } else {
+            Some(
+                workspace_identity(&environment, &folders)
+                    .map_err(|_| bad("invalid workspace folder"))?,
+            )
+        };
+        let info = WindowInfo {
+            window_id: window.to_owned(),
+            label,
+            editor,
+            environment,
+            workspace_identity: identity.clone(),
+        };
+        let reg = self.lock().coord.register_window(info).map_err(perr)?;
+        self.broadcast();
+        Ok(json!({"workspaceIdentity": identity, "resumedHolder": reg.resumed_holder}))
+    }
+
+    fn host_state(&self, window: &str, p: &Value) -> Result<Value, ProtocolError> {
+        let connected = p
+            .get("connected")
+            .and_then(Value::as_bool)
+            .ok_or_else(|| ProtocolError::new(ErrorCode::InvalidRequest, "connected required"))?;
+        self.lock()
+            .coord
+            .set_host_connected(window, connected)
+            .map_err(perr)?;
+        self.broadcast();
+        Ok(json!({}))
+    }
+
+    fn activate(self: &Arc<Self>, window: &str) -> Result<Value, ProtocolError> {
+        let t = self.lock().coord.activate(window).map_err(perr)?;
+        if let Transfer::Waiting { .. } = t {
+            let lease = self.lock().coord.lease().map_err(perr)?;
+            self.schedule_deadline(lease.generation);
+        }
+        self.broadcast();
+        Ok(transfer_json(&t))
+    }
+
+    fn schedule_deadline(self: &Arc<Self>, generation: i64) {
+        let hub = Arc::clone(self);
+        tokio::spawn(async move {
+            tokio::time::sleep(hub.cfg.transfer_deadline).await;
+            {
+                let mut g = hub.lock();
+                if let Ok(l) = g.coord.lease()
+                    && l.state == State::Transferring
+                    && l.generation == generation
+                {
+                    let _ = g.coord.settle_transfer(true);
+                }
+            }
+            hub.broadcast();
+        });
+    }
+
+    fn deactivate(&self, window: &str, p: &Value) -> Result<Value, ProtocolError> {
+        let generation = p
+            .get("generation")
+            .and_then(Value::as_i64)
+            .ok_or_else(|| ProtocolError::new(ErrorCode::InvalidRequest, "generation required"))?;
+        self.lock()
+            .coord
+            .deactivate(window, generation)
+            .map_err(perr)?;
+        self.broadcast();
+        Ok(json!({}))
+    }
+
+    fn reconcile(&self) -> Result<Value, ProtocolError> {
+        let did = self.lock().coord.reconcile().map_err(perr)?;
+        self.broadcast();
+        Ok(json!({"reconciled": did}))
+    }
+
+    /// After operations finish, a pending handoff may be able to complete.
+    fn maybe_settle(&self) {
+        let mut g = self.lock();
+        if g.coord
+            .lease()
+            .is_ok_and(|l: Lease| l.state == State::Transferring)
+        {
+            let _ = g.coord.settle_transfer(false);
+        }
+    }
+
+    /// Sends a request to a window and awaits its answer (bounded by `timeout`).
+    async fn request_window(
+        self: &Arc<Self>,
+        window: &str,
+        method: &str,
+        payload: Value,
+        timeout: Duration,
+    ) -> Result<Value, ProtocolError> {
+        let id = self.next_id("h");
+        let (tx, rx) = oneshot::channel();
+        {
+            let mut g = self.lock();
+            let conn_tx = g.conns.get(window).map(|c| c.tx.clone()).ok_or_else(|| {
+                ProtocolError::new(ErrorCode::RemoteDisconnected, "window is not connected")
+            })?;
+            let line = Envelope::request(&id, method, payload)
+                .encode()
+                .map_err(|e| ProtocolError::new(e.code, "request too large"))?;
+            g.pending.insert(
+                id.clone(),
+                Pending {
+                    window: window.to_owned(),
+                    tx,
+                },
+            );
+            if conn_tx.try_send(line).is_err() {
+                g.pending.remove(&id);
+                return Err(ProtocolError::new(
+                    ErrorCode::TransportUnavailable,
+                    "window connection is saturated",
+                ));
+            }
+        }
+        match tokio::time::timeout(timeout, rx).await {
+            Ok(Ok(r)) => r,
+            Ok(Err(_)) => Err(ProtocolError::new(
+                ErrorCode::TransportUnavailable,
+                "request dropped",
+            )),
+            Err(_) => {
+                self.lock().pending.remove(&id);
+                Err(ProtocolError::new(
+                    ErrorCode::DeadlineExceeded,
+                    "window did not answer in time",
+                ))
+            }
+        }
+    }
+
+    /// Routes a response from `window` to the request waiting for it. A window can only answer its own requests.
+    pub fn on_response(&self, window: &str, env: &Envelope) {
+        let Some(corr) = env.correlation_id.as_deref() else {
+            return;
+        };
+        let mut g = self.lock();
+        match g.pending.get(corr) {
+            Some(p) if p.window == window => {}
+            _ => return,
+        }
+        let Some(p) = g.pending.remove(corr) else {
+            return;
+        };
+        let r = match &env.error {
+            Some(e) => Err(ProtocolError::new(e.code, e.message.clone())),
+            None => Ok(env.payload.clone()),
+        };
+        let _ = p.tx.send(r);
+    }
+
+    /// Executes a tool call on the window it was authorized for. The call is admitted against the lease (window,
+    /// workspace identity, generation), recorded as an operation, dispatched, and its outcome recorded. A stale
+    /// call fails; it is never re-routed to whatever workspace is active now.
+    pub async fn execute(self: &Arc<Self>, env: ExecutionEnvelope) -> Result<Value, ProtocolError> {
+        let remaining = env.deadline_unix_ms.saturating_sub(now_ms());
+        if remaining == 0 {
+            return Err(ProtocolError::new(
+                ErrorCode::DeadlineExceeded,
+                "deadline passed before dispatch",
+            ));
+        }
+        let generation = i64::try_from(env.activation_generation).map_err(|_| {
+            ProtocolError::new(ErrorCode::InvalidRequest, "generation out of range")
+        })?;
+        {
+            let adm = Admission {
+                window_id: &env.window_instance_id,
+                workspace_identity: &env.workspace_identity,
+                generation,
+            };
+            self.lock()
+                .coord
+                .begin_operation(&adm, &env.operation_id, env.category, &env.tool)
+                .map_err(perr)?;
+        }
+        let payload = serde_json::to_value(&env)
+            .map_err(|_| ProtocolError::new(ErrorCode::Internal, "encode"))?;
+        let result = self
+            .request_window(
+                &env.window_instance_id,
+                "host.exec",
+                payload,
+                Duration::from_millis(remaining),
+            )
+            .await;
+        let outcome = match &result {
+            Ok(_) => Outcome::Completed,
+            Err(e) if e.code == ErrorCode::Cancelled => Outcome::Cancelled,
+            Err(e)
+                if matches!(
+                    e.code,
+                    ErrorCode::TransportUnavailable
+                        | ErrorCode::DeadlineExceeded
+                        | ErrorCode::RemoteDisconnected
+                ) =>
+            {
+                if env.category.is_effectful() {
+                    Outcome::Unknown
+                } else {
+                    Outcome::Cancelled
+                }
+            }
+            Err(_) => Outcome::Failed,
+        };
+        let _ = self
+            .lock()
+            .coord
+            .finish_operation(&env.operation_id, outcome);
+        self.maybe_settle();
+        self.broadcast();
+        result
+    }
+
+    async fn workspace_info(self: &Arc<Self>) -> Result<Value, ProtocolError> {
+        let lease = self.lock().coord.lease().map_err(perr)?;
+        let (Some(window), Some(ws), State::Active) = (
+            lease.window_id.clone(),
+            lease.workspace_identity.clone(),
+            lease.state,
+        ) else {
+            return Err(ProtocolError::new(
+                ErrorCode::NotActive,
+                "no workspace is active",
+            ));
+        };
+        let env = ExecutionEnvelope {
+            request_id: self.next_id("req-"),
+            operation_id: self.next_id(&format!("op-{}-", now_ms())),
+            caller_id: "gateway-internal".into(),
+            window_instance_id: window,
+            workspace_identity: ws,
+            activation_generation: u64::try_from(lease.generation).unwrap_or(0),
+            task_id: None,
+            tool: "workspace_info".into(),
+            category: codemcp_protocol::Category::Read,
+            args: json!({}),
+            deadline_unix_ms: now_ms() + 10_000,
+            cancellation_id: None,
+        };
+        self.execute(env).await
+    }
+
+    /// After a restart a previous holder gets a grace period to reconnect; otherwise it is treated as gone.
+    pub fn start_holder_grace(self: &Arc<Self>) {
+        let hub = Arc::clone(self);
+        tokio::spawn(async move {
+            tokio::time::sleep(hub.cfg.holder_grace).await;
+            let holder = {
+                let mut g = hub.lock();
+                let Ok(snap) = g.coord.snapshot() else { return };
+                let l = snap.lease;
+                match (l.state, l.window_id) {
+                    (State::Active | State::Transferring, Some(w))
+                        if !snap.windows.iter().any(|x| x.info.window_id == w) =>
+                    {
+                        Some(w)
+                    }
+                    _ => None,
+                }
+            };
+            if let Some(w) = holder {
+                let _ = hub.lock().coord.window_gone(&w);
+                hub.broadcast();
+            }
+        });
+    }
+
+    /// Verifies the persisted lease history (diagnostics and tests). Returns the number of grants.
+    pub fn audit(&self) -> Result<usize, String> {
+        self.lock().coord.audit().map_err(|e| e.to_string())?
+    }
+
+    /// Current lease (diagnostics and tests).
+    pub fn lease(&self) -> Result<Lease, String> {
+        self.lock().coord.lease().map_err(|e| e.to_string())
+    }
+
+    /// Effectful operations still open for a generation (diagnostics and tests).
+    pub fn open_effectful(&self, generation: i64) -> usize {
+        self.lock()
+            .coord
+            .open_effectful(generation)
+            .unwrap_or(usize::MAX)
+    }
+
+    /// Request kind check helper for connection loops.
+    pub fn is_request(env: &Envelope) -> bool {
+        env.kind == Kind::Request
+    }
+}

@@ -1,7 +1,17 @@
-//! Gateway control loop (Phase 1 scope: lifecycle + protocol only; MCP arrives in a later phase).
+//! CodeMCP gateway.
 //!
-//! The extension owns this process: it speaks newline-delimited envelopes on stdin/stdout and exits when
-//! stdin closes, so it can never outlive the extension host.
+//! The extension owns this process: its stdin/stdout carry a tiny newline-delimited control channel (ready event,
+//! ping, status) and the process exits when stdin closes, so it can never outlive the extension host. Windows talk to
+//! it over an authenticated local pipe/socket served from [`run`]/[`conn`].
+
+pub mod config;
+pub mod conn;
+pub mod endpoint;
+pub mod frames;
+pub mod hub;
+pub mod run;
+#[cfg(windows)]
+pub mod winsec;
 
 use codemcp_protocol::{
     Envelope, ErrorCode, Kind, MAX_FRAME_BYTES, PROTOCOL_VERSION, ProtocolError, parse_envelope,
@@ -84,7 +94,11 @@ fn read_bounded_line(input: &mut impl BufRead) -> std::io::Result<Option<Result<
 }
 
 /// Runs the control loop until `input` reaches EOF. Returns the number of requests served.
-pub fn serve(mut input: impl BufRead, mut output: impl Write) -> std::io::Result<u64> {
+pub fn serve(
+    mut input: impl BufRead,
+    mut output: impl Write,
+    ready_extra: serde_json::Value,
+) -> std::io::Result<u64> {
     let mut seq: u64 = 0;
     let mut next_id = move || {
         seq += 1;
@@ -101,11 +115,13 @@ pub fn serve(mut input: impl BufRead, mut output: impl Write) -> std::io::Result
         }
     };
     emit(
-        &Envelope::event(
-            &next_id(),
-            "ready",
-            json!({ "version": VERSION, "protocolVersion": PROTOCOL_VERSION, "pid": std::process::id() }),
-        ),
+        &Envelope::event(&next_id(), "ready", {
+            let mut p = json!({ "version": VERSION, "protocolVersion": PROTOCOL_VERSION, "pid": std::process::id() });
+            if let (Some(m), Some(extra)) = (p.as_object_mut(), ready_extra.as_object()) {
+                m.extend(extra.clone());
+            }
+            p
+        }),
         &mut output,
     )?;
     let mut served = 0;
@@ -140,7 +156,7 @@ mod tests {
 
     fn run(input: &[u8]) -> Vec<Envelope> {
         let mut out = Vec::new();
-        serve(Cursor::new(input.to_vec()), &mut out).unwrap();
+        serve(Cursor::new(input.to_vec()), &mut out, json!({})).unwrap();
         String::from_utf8(out)
             .unwrap()
             .lines()

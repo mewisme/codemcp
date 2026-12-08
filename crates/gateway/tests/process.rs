@@ -1,0 +1,179 @@
+//! The real gateway binary: ownership, lifecycle, and "no listener except the user-only endpoint".
+#![allow(missing_docs)]
+
+mod common;
+
+use codemcp_protocol::{Kind, parse_envelope};
+use common::*;
+use std::io::{BufRead, BufReader};
+use std::process::{Child, Command, Stdio};
+use std::time::{Duration, Instant};
+
+fn spawn(dir: &std::path::Path) -> (Child, std::io::Lines<BufReader<std::process::ChildStdout>>) {
+    let mut child = Command::new(env!("CARGO_BIN_EXE_codemcp-gateway"))
+        .env("CODEMCP_STATE_DIR", dir)
+        .stdin(Stdio::piped())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::null())
+        .spawn()
+        .unwrap();
+    let lines = BufReader::new(child.stdout.take().unwrap()).lines();
+    (child, lines)
+}
+
+fn first_event(
+    lines: &mut std::io::Lines<BufReader<std::process::ChildStdout>>,
+) -> codemcp_protocol::Envelope {
+    let line = lines.next().expect("gateway output").unwrap();
+    parse_envelope(line.as_bytes()).unwrap()
+}
+
+fn wait_exit(child: &mut Child, within: Duration) -> Option<std::process::ExitStatus> {
+    let end = Instant::now() + within;
+    while Instant::now() < end {
+        if let Some(s) = child.try_wait().unwrap() {
+            return Some(s);
+        }
+        std::thread::sleep(Duration::from_millis(25));
+    }
+    None
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn owner_lifecycle_dual_start_and_crash_recovery() {
+    let dir = temp_state_dir("proc");
+    let (mut first, mut out1) = spawn(&dir);
+    let ready = first_event(&mut out1);
+    assert_eq!(
+        (ready.kind, ready.method.as_deref()),
+        (Kind::Event, Some("ready"))
+    );
+    assert!(ready.payload["endpoint"].is_string());
+    let ep = endpoint(&dir);
+    assert_eq!(ep.pid, first.id());
+    assert_eq!(ep.token.len(), 64);
+
+    // a window can authenticate and use the live gateway
+    let c = Client::connect(&dir, "w1", ok_responder()).await;
+    c.register("/proj/x").await;
+    assert_eq!(
+        c.request("coordinator.getState", serde_json::json!({}))
+            .await
+            .payload["lease"]["state"],
+        "none"
+    );
+    c.close();
+
+    // dual owner attempt: the second process refuses and exits 3 (the caller attaches to the first)
+    let (mut second, mut out2) = spawn(&dir);
+    let busy = first_event(&mut out2);
+    assert_eq!(busy.method.as_deref(), Some("owner_busy"));
+    assert_eq!(
+        wait_exit(&mut second, Duration::from_secs(5)).and_then(|s| s.code()),
+        Some(3)
+    );
+
+    // hard kill of the owner (no cleanup runs): the OS releases the lock, a new owner starts
+    first.kill().unwrap();
+    first.wait().unwrap();
+    let (mut third, mut out3) = spawn(&dir);
+    assert_eq!(first_event(&mut out3).method.as_deref(), Some("ready"));
+    assert_ne!(endpoint(&dir).pid, first.id());
+
+    // closing stdin (the extension host went away) ends the gateway and removes the endpoint file
+    drop(third.stdin.take());
+    let status = wait_exit(&mut third, Duration::from_secs(5))
+        .expect("gateway exits when its parent closes stdin");
+    assert!(status.success());
+    assert!(!dir.join("endpoint.json").exists());
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn control_channel_answers_ping_and_status() {
+    use std::io::Write;
+    let dir = temp_state_dir("ctl");
+    let (mut g, mut out) = spawn(&dir);
+    first_event(&mut out);
+    let stdin = g.stdin.as_mut().unwrap();
+    writeln!(
+        stdin,
+        r#"{{"v":1,"kind":"request","id":"p1","method":"status","payload":{{}}}}"#
+    )
+    .unwrap();
+    stdin.flush().unwrap();
+    let resp = first_event(&mut out);
+    assert_eq!(resp.correlation_id.as_deref(), Some("p1"));
+    assert_eq!(resp.payload["component"], "gateway");
+    drop(g.stdin.take());
+    wait_exit(&mut g, Duration::from_secs(5)).unwrap();
+}
+
+/// The endpoint is reachable by the owner only and the gateway opens no TCP listener.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn endpoint_is_user_only_and_no_tcp_listener_exists() {
+    let dir = temp_state_dir("sec");
+    let (mut g, mut out) = spawn(&dir);
+    let ready = first_event(&mut out);
+    let pid = g.id().to_string();
+    #[cfg(windows)]
+    {
+        let name = ready.payload["endpoint"].as_str().unwrap();
+        let sddl = codemcp_gateway::winsec::pipe_sddl(name).unwrap();
+        let aces = sddl.matches("(A;").count();
+        assert_eq!(
+            aces,
+            1,
+            "exactly one ACE: {}",
+            sddl.split("D:").nth(1).unwrap_or("")
+        );
+        assert!(
+            sddl.contains("D:P("),
+            "DACL is protected (no inherited ACEs)"
+        );
+        for everyone in [";;;WD)", ";;;AN)", ";;;BU)", ";;;AU)"] {
+            assert!(
+                !sddl.contains(everyone),
+                "no ACE for Everyone/anonymous/users"
+            );
+        }
+        let net = Command::new("netstat")
+            .args(["-ano", "-p", "TCP"])
+            .output()
+            .unwrap();
+        let text = String::from_utf8_lossy(&net.stdout);
+        assert!(
+            !text
+                .lines()
+                .any(|l| l.contains("LISTENING") && l.trim_end().ends_with(&pid)),
+            "no TCP listener"
+        );
+    }
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        let sock = ready.payload["endpoint"].as_str().unwrap();
+        assert_eq!(
+            std::fs::metadata(sock).unwrap().permissions().mode() & 0o777,
+            0o600
+        );
+        assert_eq!(
+            std::fs::metadata(&dir).unwrap().permissions().mode() & 0o777,
+            0o700
+        );
+        assert_eq!(
+            std::fs::metadata(dir.join("endpoint.json"))
+                .unwrap()
+                .permissions()
+                .mode()
+                & 0o777,
+            0o600
+        );
+        let ss = Command::new("ss").args(["-ltnp"]).output().unwrap();
+        assert!(
+            !String::from_utf8_lossy(&ss.stdout).contains(&format!("pid={pid},")),
+            "no TCP listener"
+        );
+    }
+    drop(g.stdin.take());
+    wait_exit(&mut g, Duration::from_secs(5)).unwrap();
+}
