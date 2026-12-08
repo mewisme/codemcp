@@ -1,0 +1,64 @@
+// Verifies every VSIX in dist-vsix/ before it can be called a release candidate:
+//  - manifest sanity (publisher, version match, engines, license, no pnpm workspace specifiers, no scripts)
+//  - no source maps, env files, keys, or plan/local documents inside
+//  - no developer paths (this checkout, home directory, user name) and no credential-looking strings in ANY file,
+//    including the native binaries.
+// usage: node scripts/verify-vsix.mjs [dir]
+import { readFileSync, readdirSync } from "node:fs";
+import { basename, dirname, join, resolve } from "node:path";
+import { fileURLToPath } from "node:url";
+import { createRequire } from "node:module";
+
+const root = resolve(dirname(fileURLToPath(import.meta.url)), "..");
+const dir = process.argv[2] ? resolve(process.argv[2]) : join(root, "dist-vsix");
+const JSZip = createRequire(join(root, "package.json"))("jszip");
+const version = JSON.parse(readFileSync(join(root, "package.json"), "utf8")).version;
+
+const home = (process.env.USERPROFILE ?? process.env.HOME ?? "").replace(/\\/g, "/");
+const user = basename(home);
+const literal = [root.replace(/\\/g, "/"), root, home, home.replace(/\//g, "\\")].filter((n) => n.length > 4);
+const patterns = [
+  [/[A-Za-z]:[\\/]Users[\\/][A-Za-z0-9._-]+[\\/]/g, "Windows user directory"],
+  [/\/home\/[a-z_][a-z0-9_-]*\//g, "Linux home directory"],
+  [/\/Users\/[A-Za-z0-9._-]+\//g, "macOS user directory"],
+  [/sk-(?:proj-)?(?=[A-Za-z0-9_-]*\d)[A-Za-z0-9_-]{24,}/g, "API key"], // must contain a digit: the secret-prefix list inside the memory crate is not a key
+  [/-----BEGIN [A-Z ]*PRIVATE KEY-----/g, "private key"],
+  [/\bAKIA[0-9A-Z]{16}\b/g, "AWS key"],
+  [/eyJ[A-Za-z0-9_-]{20,}\.[A-Za-z0-9_-]{20,}\.[A-Za-z0-9_-]{10,}/g, "JWT"],
+  [/MASTER_PLAN|AGENT_START_PROMPT|CodeMCP-VSCode-Implementation-Blueprint/g, "private plan reference"],
+];
+const forbidden = /(^|\/)(\.env[^/]*|.*\.map|.*\.pem|.*\.key|\.local\/.*|.*\.sqlite|.*\.log)$/i;
+
+const files = readdirSync(dir).filter((f) => f.endsWith(".vsix")).sort();
+if (files.length === 0) throw new Error(`no VSIX in ${dir}`);
+let problems = 0;
+const fail = (f, m) => { problems++; console.error(`FAIL ${f}: ${m}`); };
+
+for (const f of files) {
+  const zip = await JSZip.loadAsync(readFileSync(join(dir, f)));
+  const names = Object.keys(zip.files).filter((n) => !zip.files[n].dir);
+  const mfEntry = zip.file("extension/package.json");
+  if (!mfEntry) { fail(f, "no extension/package.json"); continue; }
+  const mf = JSON.parse(await mfEntry.async("string"));
+  if (mf.version !== version) fail(f, `version ${mf.version} != root ${version}`);
+  if (mf.publisher !== "mewisme") fail(f, "unexpected publisher");
+  if (!mf.engines?.vscode) fail(f, "no engines.vscode");
+  if (mf.scripts || mf.private) fail(f, "scripts/private left in the manifest");
+  if (JSON.stringify(mf.dependencies ?? {}).includes("workspace:")) fail(f, "workspace: specifier in dependencies");
+  if (!names.some((n) => /^extension\/LICENSE/i.test(n))) fail(f, "no LICENSE");
+  for (const n of names) {
+    if (forbidden.test(n)) fail(f, `forbidden file ${n}`);
+    const buf = await zip.files[n].async("nodebuffer");
+    const text = buf.toString("latin1");
+    for (const lit of literal) if (text.includes(lit)) fail(f, `${n} contains a developer path (${lit.slice(0, 3)}…)`);
+    if (user.length > 2 && new RegExp(`[\\\\/]${user.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")}[\\\\/]`, "i").test(text)) fail(f, `${n} contains the build user's name in a path`);
+    for (const [re, what] of patterns) {
+      re.lastIndex = 0;
+      const m = re.exec(text);
+      if (m) fail(f, `${n} contains a ${what}`);
+    }
+  }
+  console.log(`checked ${f}: ${names.length} files`);
+}
+if (problems) { console.error(`${problems} problem(s)`); process.exit(1); }
+console.log(`all ${files.length} VSIX files verified`);

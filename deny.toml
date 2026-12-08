@@ -1,0 +1,24 @@
+# cargo-deny policy: advisories, licences, sources. Run with `cargo deny check`.
+[graph]
+all-features = false
+
+[advisories]
+ignore = [
+  # rsa 0.9 (Marvin timing side channel) is a DEV-dependency used only to generate throw-away signing keys in the
+  # Cloudflare Access tests. The shipped verifier uses rsa 0.10 through jsonwebtoken, which is patched, and only
+  # performs public-key verification. See docs/security.md.
+  { id = "RUSTSEC-2023-0071", reason = "dev-dependency only (test key generation); not in any shipped binary" },
+]
+
+[licenses]
+allow = ["MIT", "Apache-2.0", "Apache-2.0 WITH LLVM-exception", "BSD-2-Clause", "BSD-3-Clause", "ISC", "Unicode-3.0", "Unicode-DFS-2016", "Zlib", "CC0-1.0", "MPL-2.0", "OpenSSL", "BSL-1.0", "0BSD", "CDLA-Permissive-2.0", "MIT-0"]
+confidence-threshold = 0.8
+
+[bans]
+multiple-versions = "allow"
+wildcards = "allow"
+
+[sources]
+unknown-registry = "deny"
+unknown-git = "deny"
+allow-registry = ["https://github.com/rust-lang/crates.io-index"]

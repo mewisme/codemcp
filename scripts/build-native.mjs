@@ -12,7 +12,18 @@ const debug = process.argv.includes("--debug");
 const profile = debug ? "debug" : "release";
 const run = (cmd, args, opts = {}) => execFileSync(cmd, args, { cwd: root, stdio: "inherit", ...opts });
 
-run("cargo", ["build", "--locked", ...(debug ? [] : ["--release"]), "-p", "codemcp-gateway", "-p", "codemcp-native-workspace"]);
+// Release builds do not embed the build machine's paths (panic locations, debug info): sources, the cargo registry and
+// the toolchain are remapped to fixed placeholders so artifacts do not depend on where they were built.
+const home = (v, d) => process.env[v] ?? join(process.env.USERPROFILE ?? process.env.HOME ?? "", d);
+const userHome = process.env.USERPROFILE ?? process.env.HOME ?? "";
+// rustc applies the LAST matching remap, so the broad home directory comes first and the specific ones override it.
+const remap = [[userHome, "/userhome"], [root, "/codemcp-src"], [home("CARGO_HOME", ".cargo"), "/cargo"], [home("RUSTUP_HOME", ".rustup"), "/rustup"]]
+  .filter(([from]) => from.length > 3)
+  .flatMap(([from, to]) => [from, from.replace(/\\/g, "/")].map((f) => `--remap-path-prefix=${f}=${to}`));
+// C code (for example aws-lc) records __FILE__ too: MSVC trims prefixes with /d1trimfile, gcc and clang remap them.
+const cflags = [root, userHome].filter((p) => p.length > 3).flatMap((p) => (process.platform === "win32" ? [`/d1trimfile:${p}`] : [`-ffile-prefix-map=${p}=/build`]));
+const env = debug ? process.env : { ...process.env, RUSTFLAGS: [process.env.RUSTFLAGS ?? "", ...remap].join(" ").trim(), CFLAGS: [process.env.CFLAGS ?? "", ...cflags].join(" ").trim() };
+run("cargo", ["build", "--locked", ...(debug ? [] : ["--release"]), "-p", "codemcp-gateway", "-p", "codemcp-native-workspace"], { env });
 const meta = JSON.parse(execFileSync("cargo", ["metadata", "--format-version", "1", "--no-deps"], { cwd: root, encoding: "utf8", maxBuffer: 64 * 1024 * 1024 }));
 const outDir = join(meta.target_directory, profile);
 

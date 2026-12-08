@@ -4,9 +4,14 @@
   "version": "0.1.0",
   "description": "CodeMCP for VS Code: MCP-first, Rust-powered, editor-native",
   "license": "MIT",
-  "repository": { "type": "git", "url": "https://github.com/mewisme/codemcp" },
+  "repository": {
+    "type": "git",
+    "url": "https://github.com/mewisme/codemcp"
+  },
   "packageManager": "pnpm@12.23.0",
-  "engines": { "node": ">=22" },
+  "engines": {
+    "node": ">=22"
+  },
   "scripts": {
     "build:ts": "tsc -b && pnpm --filter codemcp-ui --filter codemcp-workspace run bundle",
     "build:rust": "node scripts/build-native.mjs",
@@ -30,6 +35,7 @@
     "@vscode/vsce": "^4.1.1",
     "esbuild": "^0.28.2",
     "eslint": "^10.16.0",
+    "jszip": "^3.10.2",
     "typescript": "~6.0.3",
     "typescript-eslint": "^8.75.0",
     "vitest": "^5.1.2"
