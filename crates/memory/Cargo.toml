@@ -1,0 +1,21 @@
+[package]
+name = "codemcp-memory"
+description = "Private per-workspace memory store (SQLite + FTS5) for CodeMCP"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+repository.workspace = true
+rust-version.workspace = true
+
+[dependencies]
+rusqlite = { version = "0.43", features = ["bundled"] }
+serde.workspace = true
+serde_json.workspace = true
+thiserror.workspace = true
+getrandom = "0.4"
+
+[dev-dependencies]
+rand = "0.10"
+
+[lints]
+workspace = true

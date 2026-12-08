@@ -314,9 +314,22 @@ dependencies = [
 ]
 
 [[package]]
+name = "codemcp-memory"
+version = "0.1.0"
+dependencies = [
+ "getrandom 0.4.4",
+ "rand 0.10.4",
+ "rusqlite",
+ "serde",
+ "serde_json",
+ "thiserror",
+]
+
+[[package]]
 name = "codemcp-native-workspace"
 version = "0.1.0"
 dependencies = [
+ "codemcp-memory",
  "codemcp-protocol",
  "napi",
  "napi-build",
