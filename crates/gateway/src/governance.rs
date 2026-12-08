@@ -208,6 +208,20 @@ pub fn review(tool: &str, args: &Value) -> Result<(), String> {
             fits("the path", s("path"), 4096)
         }
         "edit_apply" => fits("the proposal id", s("proposalId"), 128),
+        "debug_launch" => {
+            let shown = match args.get("configuration") {
+                Some(Value::String(name)) => name.clone(),
+                Some(other) => other.to_string(),
+                None => String::new(),
+            };
+            fits("the debug configuration", &shown, 1500)
+        }
+        "debug_evaluate" => fits("the expression", s("expression"), 1500),
+        "debug_breakpoint_add" => {
+            fits("the path", s("path"), 4096)?;
+            fits("the condition", s("condition"), 500)?;
+            fits("the log message", s("logMessage"), 500)
+        }
         "write_file" | "delete_path" => fits("the path", s("path"), 4096),
         "rename_path" => {
             fits("the source path", s("from"), 4096)?;
@@ -245,6 +259,12 @@ pub fn grant_label(tool: &str, args: &Value) -> Option<&'static str> {
         }
         // A proposal's files are known only to the workspace host, so every apply is asked about on its own.
         "edit_apply" => None,
+        // Running code in the debuggee or starting a program is asked about every time.
+        "debug_launch" | "debug_evaluate" | "debug_adopt" => None,
+        "debug_control" => Some("Allow stepping and continuing this debug session"),
+        "debug_breakpoint_add" | "debug_breakpoint_remove" => {
+            Some("Allow breakpoint changes for the session")
+        }
         "write_file" | "edit_file" | "edit_lines" | "delete_path"
             if code_bearing_path(path("path")) =>
         {
@@ -269,6 +289,7 @@ fn grant_scope(tool: &str, args: &Value) -> String {
     let g = |k: &str| args.get(k).cloned().unwrap_or(Value::Null);
     match tool {
         "run_command" | "process_start" | "test_run" | "browser_type" => args_hash(args),
+        "debug_control" => args_hash(&json!([g("sessionId")])),
         "write_file" | "edit_file" | "edit_lines" | "delete_path" => {
             args_hash(&json!([g("path"), g("root")]))
         }
@@ -402,6 +423,32 @@ fn summary_raw(tool: &str, args: &Value) -> Vec<String> {
             }
             v
         }
+        "debug_launch" => vec![
+            match args.get("configuration") {
+                Some(Value::String(name)) => format!("Start the debug configuration “{name}” from launch.json"),
+                Some(other) => format!("Start a debug session with this configuration: {other}"),
+                None => "Start a debug session".to_owned(),
+            },
+            format!("Workspace root index: {root}"),
+            "A debug session runs the program with the debugger attached.".to_owned(),
+        ],
+        "debug_adopt" => vec![
+            format!("Let this client control the debug session {} that you started", s("sessionId")),
+            "It can then step, continue, inspect variables and stop the session.".to_owned(),
+        ],
+        "debug_control" => vec![format!("Debug session {}: {}", s("sessionId"), s("action"))],
+        "debug_evaluate" => vec![
+            format!("Evaluate in debug session {}: {}", s("sessionId"), s("expression")),
+            "The expression runs inside the program being debugged and can change its state.".to_owned(),
+        ],
+        "debug_breakpoint_add" => vec![
+            format!("Set a breakpoint at {}:{}", s("path"), args.get("line").and_then(Value::as_u64).unwrap_or(0)),
+            format!("Workspace root index: {root}"),
+        ],
+        "debug_breakpoint_remove" => vec![format!(
+            "Remove {} breakpoint(s) this client added",
+            args.get("ids").and_then(Value::as_array).map_or(0, Vec::len)
+        )],
         "edit_apply" => vec![
             format!("Apply the previewed edit proposal {}", s("proposalId")),
             "The files and changes are in the proposal; review them in the CodeMCP view before allowing.".to_owned(),
@@ -1180,5 +1227,56 @@ mod tests {
         ] {
             assert!(!needs_approval(Category::Read, tool));
         }
+    }
+
+    #[test]
+    fn debugging_is_reviewed_and_the_risky_calls_are_asked_about_every_time() {
+        let launch = json!({"configuration": {"type": "node", "request": "launch", "name": "x", "program": "a.js"}});
+        assert!(review("debug_launch", &launch).is_ok());
+        assert!(summary("debug_launch", &launch).join(" ").contains("a.js"));
+        assert!(review("debug_launch", &json!({"configuration": "x".repeat(2000)})).is_err());
+        assert!(
+            summary("debug_launch", &json!({"configuration": "Run app"}))
+                .join(" ")
+                .contains("launch.json")
+        );
+        for tool in ["debug_launch", "debug_evaluate", "debug_adopt"] {
+            assert!(
+                grant_label(tool, &json!({})).is_none(),
+                "{tool} has no session grant"
+            );
+        }
+        assert!(review("debug_evaluate", &json!({"expression": "a\u{202e}b"})).is_err());
+        assert!(
+            summary(
+                "debug_evaluate",
+                &json!({"sessionId": "s", "expression": "x = 1"})
+            )
+            .join(" ")
+            .contains("can change")
+        );
+        // stepping is grantable but only for the one session
+        let g = Grants::default();
+        let e1 = env(
+            "debug_control",
+            Category::Control,
+            json!({"sessionId": "s1", "action": "stepOver"}),
+            1,
+        );
+        g.grant(&e1);
+        assert!(g.covers(&env(
+            "debug_control",
+            Category::Control,
+            json!({"sessionId": "s1", "action": "continue"}),
+            1
+        )));
+        assert!(!g.covers(&env(
+            "debug_control",
+            Category::Control,
+            json!({"sessionId": "s2", "action": "stepOver"}),
+            1
+        )));
+        assert!(needs_approval(Category::Control, "debug_adopt"));
+        assert!(!needs_approval(Category::Read, "debug_inspect"));
     }
 }
