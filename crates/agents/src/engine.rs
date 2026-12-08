@@ -1,6 +1,7 @@
 //! Scheduler, persistence and the JSON method surface.
 
 use crate::backend::{AgentBackend, Mode, TurnOutcome, TurnRequest};
+use crate::isolation;
 use rusqlite::{Connection, OptionalExtension, params};
 use serde_json::{Value, json};
 use sha2::{Digest, Sha256};
@@ -91,6 +92,10 @@ CREATE TABLE agents(
   root_index INTEGER NOT NULL DEFAULT 0, prompt_preview TEXT NOT NULL, prompt_hash TEXT NOT NULL, idempotency_key TEXT,
   claims TEXT NOT NULL DEFAULT '[]', session_ref TEXT, turn_count INTEGER NOT NULL DEFAULT 0, timeout_ms INTEGER NOT NULL,
   result TEXT, error TEXT, status_message TEXT, created_at INTEGER NOT NULL, updated_at INTEGER NOT NULL,
+  attempt INTEGER NOT NULL DEFAULT 1, output_schema TEXT, result_json TEXT,
+  isolation TEXT NOT NULL DEFAULT 'none' CHECK(isolation IN ('none','worktree')),
+  worktree_state TEXT NOT NULL DEFAULT 'none' CHECK(worktree_state IN ('none','active','ready','uncertain','integrated','discarded')),
+  base_sha TEXT, baseline_tree TEXT, worktree_path TEXT, changes TEXT,
   UNIQUE(controller, idempotency_key)
 );
 CREATE INDEX agents_controller ON agents(controller, rowid);
@@ -98,7 +103,7 @@ CREATE TABLE events(rowid INTEGER PRIMARY KEY AUTOINCREMENT, agent_id TEXT NOT N
 CREATE INDEX events_agent ON events(agent_id, rowid);
 ";
 
-const COLS: &str = "id, parent_id, controller, backend, mode, state, revision, depth, workspace_identity, generation, root_index, prompt_preview, idempotency_key, claims, session_ref, turn_count, timeout_ms, result, error, status_message, created_at, updated_at";
+const COLS: &str = "id, parent_id, controller, backend, mode, state, revision, depth, workspace_identity, generation, root_index, prompt_preview, idempotency_key, claims, session_ref, turn_count, timeout_ms, result, error, status_message, created_at, updated_at, attempt, result_json, isolation, worktree_state, base_sha, changes";
 const MAX_PROMPT: usize = 16_384;
 const MAX_RESULT: usize = 64 * 1024;
 const MAX_EVENTS: i64 = 200;
@@ -258,6 +263,8 @@ impl Engine {
                 ));
             }
         }
+        // A copy an interrupted agent was writing in may hold half-finished work: kept, but never presented as ready.
+        conn.execute("UPDATE agents SET worktree_state='uncertain' WHERE worktree_state='active' AND state IN ('queued','starting','working')", [])?;
         // Crash recovery: the effects of whatever was running are unknown, so it is recorded as such and never replayed.
         conn.execute(
             "UPDATE agents SET state='interrupted', revision=revision+1, updated_at=?1, status_message='The editor stopped while this agent was running; its effects are unknown and it was not restarted.' WHERE state IN ('queued','starting','working')",
@@ -282,9 +289,9 @@ impl Engine {
 
     fn prune(&self) {
         let db = lock(&self.inner.db);
-        let _ = db.execute("DELETE FROM agents WHERE state IN ('completed','failed','cancelled','interrupted') AND updated_at < ?1", [now_ms() - TTL_MS]);
+        let _ = db.execute("DELETE FROM agents WHERE state IN ('completed','failed','cancelled','interrupted') AND worktree_state NOT IN ('active','ready','uncertain') AND updated_at < ?1", [now_ms() - TTL_MS]);
         let _ = db.execute(
-            "DELETE FROM agents WHERE state IN ('completed','failed','cancelled','interrupted') AND rowid NOT IN (SELECT rowid FROM agents WHERE state IN ('completed','failed','cancelled','interrupted') ORDER BY rowid DESC LIMIT ?1)",
+            "DELETE FROM agents WHERE state IN ('completed','failed','cancelled','interrupted') AND worktree_state NOT IN ('active','ready','uncertain') AND rowid NOT IN (SELECT rowid FROM agents WHERE state IN ('completed','failed','cancelled','interrupted') ORDER BY rowid DESC LIMIT ?1)",
             [i64::try_from(self.inner.cfg.history).unwrap_or(100)],
         );
         let _ = db.execute(
@@ -352,10 +359,39 @@ impl Engine {
         error: Option<&str>,
         session: Option<&str>,
     ) {
+        self.write_state(None, id, state, message, result, error, session);
+    }
+
+    /// Like `set_state`, but only for the attempt that owns the agent: a superseded attempt's late writes change nothing.
+    #[allow(clippy::too_many_arguments)]
+    fn set_state_at(
+        &self,
+        attempt: i64,
+        id: &str,
+        state: &str,
+        message: Option<&str>,
+        result: Option<&str>,
+        error: Option<&str>,
+        session: Option<&str>,
+    ) {
+        self.write_state(Some(attempt), id, state, message, result, error, session);
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    fn write_state(
+        &self,
+        attempt: Option<i64>,
+        id: &str,
+        state: &str,
+        message: Option<&str>,
+        result: Option<&str>,
+        error: Option<&str>,
+        session: Option<&str>,
+    ) {
         let db = lock(&self.inner.db);
         let _ = db.execute(
-            "UPDATE agents SET state=?2, revision=revision+1, updated_at=?3, status_message=COALESCE(?4, status_message), result=COALESCE(?5, result), error=COALESCE(?6, error), session_ref=COALESCE(?7, session_ref) WHERE id=?1",
-            params![id, state, now_ms(), message, result, error, session],
+            "UPDATE agents SET state=?2, revision=revision+1, updated_at=?3, status_message=COALESCE(?4, status_message), result=COALESCE(?5, result), error=COALESCE(?6, error), session_ref=COALESCE(?7, session_ref) WHERE id=?1 AND (?8 IS NULL OR attempt=?8)",
+            params![id, state, now_ms(), message, result, error, session, attempt],
         );
     }
 
@@ -414,6 +450,26 @@ impl Engine {
                 "this workspace root is not available to agents (agents need a root on a real file system)",
             ));
         }
+        let output_schema = match args.get("outputSchema") {
+            None | Some(Value::Null) => None,
+            Some(v) => {
+                let text = v.to_string();
+                if !v.is_object() || text.len() > 16_384 {
+                    return Err(bad(
+                        "outputSchema must be a JSON Schema object of at most 16 KiB",
+                    ));
+                }
+                jsonschema::validator_for(v)
+                    .map_err(|_| bad("outputSchema is not a valid JSON Schema"))?;
+                Some(text)
+            }
+        };
+        let isolation = match args["isolation"].as_str().unwrap_or("none") {
+            "none" => "none",
+            "worktree" if mode == Mode::Write => "worktree",
+            "worktree" => return Err(bad("only write agents need an isolated working copy")),
+            _ => return Err(bad("isolation must be none or worktree")),
+        };
         let key = args["idempotencyKey"]
             .as_str()
             .filter(|k| !k.is_empty() && k.len() <= 128);
@@ -447,9 +503,9 @@ impl Engine {
             }
             let t = now_ms();
             let inserted = db.execute(
-                "INSERT INTO agents(id, parent_id, controller, backend, mode, state, revision, depth, workspace_identity, generation, root_index, prompt_preview, prompt_hash, idempotency_key, claims, timeout_ms, status_message, created_at, updated_at)
-                 VALUES (?1,?2,?3,?4,?5,'queued',1,?6,?7,?8,?9,?10,?11,?12,?13,?14,'Waiting for a free slot.',?15,?15)",
-                params![id, parent, principal, backend, if mode == Mode::Write { "write" } else { "read" }, depth, self.inner.identity, generation, root_index, clip(prompt, 200), hash, key, serde_json::to_string(&claims).unwrap_or_default(), timeout_ms, t],
+                "INSERT INTO agents(id, parent_id, controller, backend, mode, state, revision, depth, workspace_identity, generation, root_index, prompt_preview, prompt_hash, idempotency_key, claims, timeout_ms, status_message, created_at, updated_at, output_schema, isolation)
+                 VALUES (?1,?2,?3,?4,?5,'queued',1,?6,?7,?8,?9,?10,?11,?12,?13,?14,'Waiting for a free slot.',?15,?15,?16,?17)",
+                params![id, parent, principal, backend, if mode == Mode::Write { "write" } else { "read" }, depth, self.inner.identity, generation, root_index, clip(prompt, 200), hash, key, serde_json::to_string(&claims).unwrap_or_default(), timeout_ms, t, output_schema, isolation],
             );
             match inserted {
                 Ok(_) => {}
@@ -587,10 +643,32 @@ impl Engine {
         cancel: Arc<Notify>,
         reason: Arc<AtomicU8>,
     ) {
-        let backend = match self.row(&id) {
-            Ok(a) => a["backend"].as_str().unwrap_or("codex").to_owned(),
+        let mut cwd = cwd;
+        let (backend, attempt, isolated) = match self.row(&id) {
+            Ok(a) => (
+                a["backend"].as_str().unwrap_or("codex").to_owned(),
+                a["attempt"].as_i64().unwrap_or(1),
+                a["isolation"] == "worktree",
+            ),
             Err(_) => return self.finish_run(&id),
         };
+        if isolated {
+            match self.ensure_worktree(&id, &cwd).await {
+                Ok(p) => cwd = p,
+                Err(m) => {
+                    self.set_state_at(
+                        attempt,
+                        &id,
+                        "failed",
+                        Some(&clip(&m, 300)),
+                        None,
+                        Some(&clip(&m, 300)),
+                        None,
+                    );
+                    return self.finish_run(&id);
+                }
+            }
+        }
         let Some(b) = self
             .inner
             .cfg
@@ -625,7 +703,8 @@ impl Engine {
             );
             let rdy = b.ready().await;
             if !rdy.ready {
-                self.set_state(
+                self.set_state_at(
+                    attempt,
                     &id,
                     "failed",
                     Some(&rdy.detail),
@@ -635,7 +714,8 @@ impl Engine {
                 );
                 break;
             }
-            self.set_state(
+            self.set_state_at(
+                attempt,
                 &id,
                 "working",
                 Some(if session.is_some() {
@@ -659,14 +739,24 @@ impl Engine {
             };
             let idc = id.clone();
             let sink: crate::backend::ActivitySink = Arc::new(move |k, t| me2.event(&idc, k, t));
+            let schema: Option<String> = lock(&self.inner.db)
+                .query_row("SELECT output_schema FROM agents WHERE id=?1", [&id], |r| {
+                    r.get(0)
+                })
+                .ok()
+                .flatten();
+            let typed_note = schema
+                .as_ref()
+                .map(|s| format!("When you finish, reply with ONLY a JSON value, no prose and no code fence, that matches this JSON Schema: {s}\n\n"))
+                .unwrap_or_default();
             let full = if mode == Mode::Read {
                 format!(
-                    "You are a read-only sub-agent working for an MCP client through CodeMCP. Do not modify files. Report findings concisely.\n\n{prompt}"
+                    "You are a read-only sub-agent working for an MCP client through CodeMCP. Do not modify files. Report findings concisely.\n\n{typed_note}{prompt}"
                 )
             } else {
                 let claims = a["claims"].to_string();
                 format!(
-                    "You are a sub-agent working for an MCP client through CodeMCP. Change only files under these paths: {claims}. Other agents own the rest of the workspace. Report what you changed.\n\n{prompt}"
+                    "You are a sub-agent working for an MCP client through CodeMCP. Change only files under these paths: {claims}. Other agents own the rest of the workspace. Report what you changed.\n\n{typed_note}{prompt}"
                 )
             };
             let req = TurnRequest {
@@ -680,6 +770,10 @@ impl Engine {
             };
             let outcome = b.run_turn(req, sink, Arc::clone(&cancel)).await;
             let interrupted = reason.load(Ordering::SeqCst) == Reason::Interrupt as u8;
+            if isolated {
+                let ready = matches!(outcome, TurnOutcome::Done { .. }) && !interrupted;
+                self.capture_worktree(&id, attempt, ready).await;
+            }
             match outcome {
                 TurnOutcome::Done {
                     message,
@@ -691,11 +785,12 @@ impl Engine {
                     session = s.or(session);
                     let m = clip(&message, MAX_RESULT);
                     if interrupted {
-                        self.set_state(&id, "interrupted", Some("The workspace changed while the agent ran; its result is kept but may be incomplete."), Some(&m), None, session.as_deref());
+                        self.set_state_at(attempt, &id, "interrupted", Some("The workspace changed while the agent ran; its result is kept but may be incomplete."), Some(&m), None, session.as_deref());
                         break;
                     }
                     if more && session.is_some() {
-                        self.set_state(
+                        self.set_state_at(
+                            attempt,
                             &id,
                             "working",
                             Some("Turn finished; delivering the next queued message."),
@@ -705,18 +800,54 @@ impl Engine {
                         );
                         continue;
                     }
+                    let checked = match schema.as_deref().map(|sch| typed_result(sch, &message)) {
+                        Some(Ok(v)) => Some(v.to_string()),
+                        Some(Err(e)) => {
+                            let why = clip(
+                                &format!("The answer does not match the output schema: {e}"),
+                                300,
+                            );
+                            self.set_state_at(
+                                attempt,
+                                &id,
+                                "failed",
+                                Some(&why),
+                                Some(&m),
+                                Some(&why),
+                                session.as_deref(),
+                            );
+                            break;
+                        }
+                        None => None,
+                    };
+                    {
+                        let db = lock(&self.inner.db);
+                        let _ = db.execute(
+                            "UPDATE agents SET result_json=?2 WHERE id=?1 AND attempt=?3",
+                            params![id, checked, attempt],
+                        );
+                    }
                     let (state, msg) = if session.is_some() {
                         ("idle", "Finished; the agent can receive further messages.")
                     } else {
                         ("completed", "Finished.")
                     };
-                    self.set_state(&id, state, Some(msg), Some(&m), None, session.as_deref());
+                    self.set_state_at(
+                        attempt,
+                        &id,
+                        state,
+                        Some(msg),
+                        Some(&m),
+                        None,
+                        session.as_deref(),
+                    );
                 }
                 TurnOutcome::Cancelled => {
                     if interrupted {
-                        self.set_state(&id, "interrupted", Some("The workspace was deactivated or changed; the agent was stopped. Side effects of write agents are unknown."), None, None, None);
+                        self.set_state_at(attempt, &id, "interrupted", Some("The workspace was deactivated or changed; the agent was stopped. Side effects of write agents are unknown."), None, None, None);
                     } else {
-                        self.set_state(
+                        self.set_state_at(
+                            attempt,
                             &id,
                             "cancelled",
                             Some("Cancelled; the agent process tree was killed."),
@@ -726,7 +857,8 @@ impl Engine {
                         );
                     }
                 }
-                TurnOutcome::TimedOut => self.set_state(
+                TurnOutcome::TimedOut => self.set_state_at(
+                    attempt,
                     &id,
                     "failed",
                     Some("The agent exceeded its time limit and was killed."),
@@ -734,7 +866,8 @@ impl Engine {
                     Some("timed out"),
                     None,
                 ),
-                TurnOutcome::Failed(m) => self.set_state(
+                TurnOutcome::Failed(m) => self.set_state_at(
+                    attempt,
                     &id,
                     "failed",
                     Some(&clip(&m, 300)),
@@ -760,6 +893,248 @@ impl Engine {
         }
         self.prune();
         self.schedule();
+    }
+
+    /// The working copy of an isolated agent: reused when it exists, created from the live workspace otherwise.
+    async fn ensure_worktree(&self, id: &str, root: &Path) -> Result<PathBuf, String> {
+        let (state, path): (String, Option<String>) = lock(&self.inner.db)
+            .query_row(
+                "SELECT worktree_state, worktree_path FROM agents WHERE id=?1",
+                [id],
+                |r| Ok((r.get(0)?, r.get(1)?)),
+            )
+            .map_err(|_| "the agent is gone".to_owned())?;
+        match (state.as_str(), path) {
+            ("active" | "ready" | "uncertain", Some(p)) if Path::new(&p).is_dir() => {
+                let _ = lock(&self.inner.db).execute(
+                    "UPDATE agents SET worktree_state='active' WHERE id=?1",
+                    [id],
+                );
+                Ok(PathBuf::from(p))
+            }
+            ("none", _) => {
+                let (root, scratch, agent) = (
+                    root.to_path_buf(),
+                    self.inner.cfg.scratch.clone(),
+                    id.to_owned(),
+                );
+                let created =
+                    tokio::task::spawn_blocking(move || isolation::create(&root, &scratch, &agent))
+                        .await
+                        .map_err(|_| "the isolated copy could not be created".to_owned())??;
+                let notes = serde_json::to_string(&json!({"files": [], "notes": created.notes}))
+                    .unwrap_or_default();
+                let _ = lock(&self.inner.db).execute(
+                    "UPDATE agents SET worktree_state='active', worktree_path=?2, base_sha=?3, baseline_tree=?4, changes=?5 WHERE id=?1",
+                    params![id, created.path.to_string_lossy(), created.base_sha, created.baseline_tree, notes],
+                );
+                self.event(
+                    id,
+                    "isolation",
+                    "working copy created from the current workspace",
+                );
+                Ok(created.path)
+            }
+            _ => Err("the isolated working copy of this agent no longer exists".into()),
+        }
+    }
+
+    /// Records what the agent changed in its copy. `ready` only after a turn that ended normally.
+    async fn capture_worktree(&self, id: &str, attempt: i64, ready: bool) {
+        let row: Option<(Option<String>, Option<String>, Option<String>)> = lock(&self.inner.db)
+            .query_row(
+                "SELECT worktree_path, baseline_tree, changes FROM agents WHERE id=?1",
+                [id],
+                |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)),
+            )
+            .ok();
+        let Some((Some(path), Some(base), old)) = row else {
+            return;
+        };
+        let scratch = self.inner.cfg.scratch.clone();
+        let wt = PathBuf::from(&path);
+        let notes = old
+            .and_then(|o| serde_json::from_str::<Value>(&o).ok())
+            .map_or(json!([]), |v| v["notes"].clone());
+        let captured =
+            tokio::task::spawn_blocking(move || isolation::capture(&wt, &scratch, &base)).await;
+        let (changes, ok) = match captured {
+            Ok(Ok(mut c)) => {
+                c["notes"] = notes;
+                (c, true)
+            }
+            _ => (
+                json!({"files": [], "notes": notes, "error": "the changes could not be read back"}),
+                false,
+            ),
+        };
+        let state = if ready && ok { "ready" } else { "uncertain" };
+        let _ = lock(&self.inner.db).execute(
+            "UPDATE agents SET worktree_state=?2, changes=?3 WHERE id=?1 AND attempt=?4",
+            params![id, state, changes.to_string(), attempt],
+        );
+    }
+
+    fn root_of(&self, a: &Value) -> Result<PathBuf, AgentError> {
+        let (_, roots) = lock(&self.inner.ctx).clone();
+        usize::try_from(a["root"].as_i64().unwrap_or(-1))
+            .ok()
+            .and_then(|i| roots.get(i).cloned())
+            .ok_or_else(|| AgentError::Conflict("the workspace is not active".into()))
+    }
+
+    /// A finished isolated agent whose changes can be integrated: its copy and baseline.
+    pub fn integration_info(&self, principal: &str, id: &str) -> Result<Value, AgentError> {
+        let a = self.owned(principal, id)?;
+        let conflict = |m: &str| AgentError::Conflict(m.to_owned());
+        if a["isolation"] != "worktree" {
+            return Err(conflict("this agent did not work in an isolated copy"));
+        }
+        if !matches!(a["state"].as_str(), Some("idle" | "completed")) {
+            return Err(conflict(
+                "the agent has not finished normally; its changes are not safe to integrate",
+            ));
+        }
+        match a["worktree"]["state"].as_str() {
+            Some("ready") => {}
+            Some("integrated") => return Err(conflict("these changes were already integrated")),
+            Some("discarded") => return Err(conflict("the isolated copy was discarded")),
+            _ => return Err(conflict("the isolated copy is not in a verified state")),
+        }
+        let (path, tree): (String, String) = lock(&self.inner.db).query_row(
+            "SELECT worktree_path, baseline_tree FROM agents WHERE id=?1",
+            [id],
+            |r| Ok((r.get(0)?, r.get(1)?)),
+        )?;
+        let root = self.root_of(&a)?;
+        Ok(
+            json!({"agentId": id, "path": path, "root": root.to_string_lossy(), "baselineTree": tree, "baseSha": a["worktree"]["baseSha"], "changes": a["worktree"]["changes"], "attempt": a["attempt"]}),
+        )
+    }
+
+    /// The changes were applied to the workspace: the copy is no longer needed and is removed.
+    pub fn mark_integrated(&self, principal: &str, id: &str) -> Result<Value, AgentError> {
+        let info = self.integration_info(principal, id)?;
+        let a = self.owned(principal, id)?;
+        let root = self.root_of(&a)?;
+        let path = PathBuf::from(info["path"].as_str().unwrap_or_default());
+        let _ = isolation::remove(&root, &path, &self.inner.cfg.scratch);
+        let _ = lock(&self.inner.db).execute("UPDATE agents SET worktree_state='integrated', revision=revision+1, updated_at=?2 WHERE id=?1", params![id, now_ms()]);
+        self.event(id, "isolation", "changes integrated; working copy removed");
+        Ok(public(&self.row(id)?))
+    }
+
+    /// Deletes the isolated copy. Work that was not integrated is only deleted with `force`.
+    pub fn discard_worktree(
+        &self,
+        principal: &str,
+        id: &str,
+        force: bool,
+    ) -> Result<Value, AgentError> {
+        let a = self.owned(principal, id)?;
+        let conflict = |m: &str| AgentError::Conflict(m.to_owned());
+        if a["isolation"] != "worktree" {
+            return Err(conflict("this agent did not work in an isolated copy"));
+        }
+        if matches!(a["state"].as_str(), Some("queued" | "starting" | "working")) {
+            return Err(conflict("the agent is still running; cancel it first"));
+        }
+        match a["worktree"]["state"].as_str() {
+            Some("ready" | "uncertain" | "active") => {
+                if !force {
+                    let n = a["worktree"]["changes"]["total"].as_u64().unwrap_or(0);
+                    return Err(AgentError::Conflict(format!(
+                        "the copy holds {n} change(s) that were not integrated; pass force to delete them"
+                    )));
+                }
+            }
+            _ => return Err(conflict("there is no isolated copy to discard")),
+        }
+        let root = self.root_of(&a)?;
+        let path: Option<String> = lock(&self.inner.db).query_row(
+            "SELECT worktree_path FROM agents WHERE id=?1",
+            [id],
+            |r| r.get(0),
+        )?;
+        if let Some(p) = path {
+            isolation::remove(&root, Path::new(&p), &self.inner.cfg.scratch)
+                .map_err(AgentError::Conflict)?;
+        }
+        let _ = lock(&self.inner.db).execute("UPDATE agents SET worktree_state='discarded', revision=revision+1, updated_at=?2 WHERE id=?1", params![id, now_ms()]);
+        self.event(id, "isolation", "working copy discarded");
+        Ok(public(&self.row(id)?))
+    }
+
+    /// Continues an agent whose last attempt was interrupted or failed, as a NEW attempt in the current activation.
+    /// The previous attempt's effects are unknown and are not repeated: the agent resumes its session with the caller's
+    /// message and is told to inspect the files first.
+    pub fn revive(&self, principal: &str, id: &str, message: &str) -> Result<Value, AgentError> {
+        let a = self.owned(principal, id)?;
+        let conflict = |m: &str| AgentError::Conflict(m.to_owned());
+        if message.trim().is_empty() || message.len() > MAX_PROMPT {
+            return Err(AgentError::Invalid(
+                "message is required (at most 16 KiB)".into(),
+            ));
+        }
+        let state = a["state"].as_str().unwrap_or("").to_owned();
+        if !matches!(state.as_str(), "interrupted" | "failed") {
+            return Err(AgentError::Conflict(format!(
+                "the agent is {state}; only an interrupted or failed agent can be revived"
+            )));
+        }
+        if a["sessionRef"].is_null() {
+            return Err(conflict(
+                "the agent has no session to resume; start a new agent",
+            ));
+        }
+        let resumable = self
+            .inner
+            .cfg
+            .backends
+            .iter()
+            .any(|b| Some(b.id()) == a["backend"].as_str() && b.can_resume());
+        if !resumable {
+            return Err(conflict("this backend cannot resume a session"));
+        }
+        if lock(&self.inner.running).contains_key(id) {
+            return Err(conflict(
+                "the previous attempt is still stopping; try again in a moment",
+            ));
+        }
+        let (generation, roots) = lock(&self.inner.ctx).clone();
+        if generation < 0
+            || usize::try_from(a["root"].as_i64().unwrap_or(-1))
+                .ok()
+                .and_then(|i| roots.get(i))
+                .is_none()
+        {
+            return Err(conflict("the workspace is not active"));
+        }
+        let attempt = a["attempt"].as_i64().unwrap_or(1) + 1;
+        let changed = lock(&self.inner.db).execute(
+            "UPDATE agents SET attempt=?2, generation=?3, state='queued', revision=revision+1, updated_at=?4, error=NULL, status_message='Revived; waiting for a free slot.' WHERE id=?1 AND state=?5 AND attempt=?6",
+            params![id, attempt, generation, now_ms(), state, attempt - 1],
+        )?;
+        if changed == 0 {
+            return Err(conflict("the agent changed; read it again"));
+        }
+        let note = format!(
+            "This is a continuation after the previous attempt ended as {state}. Its side effects are unknown and were not repeated. Inspect the current state of the files before acting and do not assume earlier steps finished.\n\n{message}"
+        );
+        lock(&self.inner.pending)
+            .entry(id.to_owned())
+            .or_default()
+            .push_back(note);
+        self.event(
+            id,
+            "revive",
+            &format!(
+                "attempt {attempt} started; attempt {} ended as {state}",
+                attempt - 1
+            ),
+        );
+        self.schedule();
+        Ok(public(&self.row(id)?))
     }
 
     /// An owned agent.
@@ -976,6 +1351,25 @@ impl Engine {
     }
 }
 
+/// Parses the agent's answer (a bare JSON value or one in a code fence) and checks it against the caller's schema.
+fn typed_result(schema: &str, answer: &str) -> Result<Value, String> {
+    let schema: Value =
+        serde_json::from_str(schema).map_err(|_| "the stored schema is unreadable".to_owned())?;
+    let mut text = answer.trim();
+    if let Some(rest) = text.strip_prefix("```") {
+        let body = rest.split_once('\n').map_or("", |(_, b)| b);
+        text = body.trim_end().strip_suffix("```").unwrap_or(body).trim();
+    }
+    let value: Value =
+        serde_json::from_str(text).map_err(|_| "it is not a single JSON value".to_owned())?;
+    let validator = jsonschema::validator_for(&schema)
+        .map_err(|_| "the stored schema is invalid".to_owned())?;
+    if let Some(e) = validator.iter_errors(&value).next() {
+        return Err(clip(&e.to_string(), 160));
+    }
+    Ok(value)
+}
+
 fn event_row(inner: &Inner, id: &str, kind: &str, text: &str) {
     let clean: String = text
         .chars()
@@ -992,6 +1386,14 @@ fn event_row(inner: &Inner, id: &str, kind: &str, text: &str) {
 
 fn agent_json(r: &rusqlite::Row<'_>) -> rusqlite::Result<Value> {
     let claims: String = r.get(13)?;
+    let isolation: String = r.get(24)?;
+    let wstate: String = r.get(25)?;
+    let worktree = if isolation == "worktree" {
+        let changes: Option<String> = r.get(27)?;
+        json!({"state": wstate, "baseSha": r.get::<_, Option<String>>(26)?, "changes": changes.and_then(|c| serde_json::from_str::<Value>(&c).ok())})
+    } else {
+        Value::Null
+    };
     Ok(json!({
         "agentId": r.get::<_, String>(0)?, "parentId": r.get::<_, Option<String>>(1)?, "controller": r.get::<_, String>(2)?,
         "backend": r.get::<_, String>(3)?, "mode": r.get::<_, String>(4)?, "state": r.get::<_, String>(5)?,
@@ -1001,6 +1403,9 @@ fn agent_json(r: &rusqlite::Row<'_>) -> rusqlite::Result<Value> {
         "sessionRef": r.get::<_, Option<String>>(14)?, "turnCount": r.get::<_, i64>(15)?, "timeoutMs": r.get::<_, i64>(16)?,
         "result": r.get::<_, Option<String>>(17)?, "error": r.get::<_, Option<String>>(18)?, "statusMessage": r.get::<_, Option<String>>(19)?,
         "createdAtUnixMs": r.get::<_, i64>(20)?, "updatedAtUnixMs": r.get::<_, i64>(21)?,
+        "attempt": r.get::<_, i64>(22)?,
+        "resultJson": r.get::<_, Option<String>>(23)?.and_then(|j| serde_json::from_str::<Value>(&j).ok()),
+        "isolation": isolation, "worktree": worktree,
     }))
 }
 
@@ -1093,6 +1498,18 @@ pub fn dispatch(
             args.get("ifRevision").and_then(Value::as_i64),
         ),
         "cancel" => e.cancel(principal, id()?),
+        "revive" => e.revive(
+            principal,
+            id()?,
+            s("message").ok_or_else(|| AgentError::Invalid("message is required".into()))?,
+        ),
+        "integration_info" => e.integration_info(principal, id()?),
+        "integrated" => e.mark_integrated(principal, id()?),
+        "discard_worktree" => e.discard_worktree(
+            principal,
+            id()?,
+            args.get("force").and_then(Value::as_bool).unwrap_or(false),
+        ),
         "task_get" => e.owned(principal, id()?).map(|a| task_view(&a)),
         "task_cancel" => e.cancel(principal, id()?).map(|_| json!({})),
         "task_update" => e.owned(principal, id()?).map(|_| json!({})),

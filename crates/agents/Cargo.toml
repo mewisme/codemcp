@@ -11,6 +11,7 @@ rust-version.workspace = true
 rusqlite = { version = "0.43", features = ["bundled"] }
 serde_json.workspace = true
 sha2 = "0.11"
+jsonschema = { version = "0.65", default-features = false }
 thiserror.workspace = true
 getrandom = "0.4"
 tokio = { version = "1", features = ["rt-multi-thread", "macros", "time", "sync", "process", "io-util", "fs"] }

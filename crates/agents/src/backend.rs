@@ -79,6 +79,10 @@ pub type ActivitySink = Arc<dyn Fn(&str, &str) + Send + Sync>;
 pub trait AgentBackend: Send + Sync + 'static {
     /// Stable id (`codex`).
     fn id(&self) -> &'static str;
+    /// Whether a finished or interrupted agent can continue its session in a new attempt.
+    fn can_resume(&self) -> bool {
+        false
+    }
     /// Whether the program is installed and answers.
     fn ready(&self) -> BoxFuture<Readiness>;
     /// Runs one turn to completion, cancellation or timeout.
@@ -155,6 +159,10 @@ impl CodexBackend {
 impl AgentBackend for CodexBackend {
     fn id(&self) -> &'static str {
         "codex"
+    }
+
+    fn can_resume(&self) -> bool {
+        true
     }
 
     fn ready(&self) -> BoxFuture<Readiness> {
