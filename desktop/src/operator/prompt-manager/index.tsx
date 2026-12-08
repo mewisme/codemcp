@@ -1,6 +1,7 @@
 import { Plus, RefreshCw, Trash2 } from "lucide-react"
 import { useCallback, useEffect, useMemo, useRef, useState } from "react"
 
+import { OperatorDataTable } from "@/components/display/operator-data-table"
 import {
   AlertDialog,
   AlertDialogAction,
@@ -12,7 +13,6 @@ import {
   AlertDialogTitle,
 } from "@/components/ui/alert-dialog"
 import { Badge } from "@/components/ui/badge"
-import { OperatorDataTable } from "@/components/display/operator-data-table"
 import { Button } from "@/components/ui/button"
 import {
   Card,

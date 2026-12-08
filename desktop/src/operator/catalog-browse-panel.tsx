@@ -2,7 +2,11 @@ import { AlignLeft, ArrowLeft, Play, Search } from "lucide-react"
 
 import { DetailTabsList } from "@/components/display/detail-tabs-list"
 import { JsonViewer } from "@/components/display/json-viewer"
-import { OperatorDataTable, type OperatorTableColumn } from "@/components/display/operator-data-table"
+import { StallGuard } from "@/components/display/load-stalled"
+import {
+  OperatorDataTable,
+  type OperatorTableColumn,
+} from "@/components/display/operator-data-table"
 import { StatusBadge } from "@/components/display/status-badge"
 import {
   AlertDialog,
@@ -58,22 +62,36 @@ const operationColumns: OperatorTableColumn<CatalogOperation>[] = [
     header: "Operation",
     cell: (operation) => (
       <div className="flex min-w-0 flex-col gap-0.5">
-        <span className="truncate font-medium">{String(operation.presentation.title ?? operation.id)}</span>
-        <span className="truncate font-mono text-muted-foreground">{operation.id}</span>
+        <span className="truncate font-medium">
+          {String(operation.presentation.title ?? operation.id)}
+        </span>
+        <span className="truncate font-mono text-muted-foreground">
+          {operation.id}
+        </span>
       </div>
     ),
-    sortValue: (operation) => String(operation.presentation.title ?? operation.id),
+    sortValue: (operation) =>
+      String(operation.presentation.title ?? operation.id),
   },
   {
     id: "category",
     header: "Category",
-    cell: (operation) => <Badge variant="outline">{String(operation.presentation.category ?? operation.kind)}</Badge>,
-    sortValue: (operation) => String(operation.presentation.category ?? operation.kind),
+    cell: (operation) => (
+      <Badge variant="outline">
+        {String(operation.presentation.category ?? operation.kind)}
+      </Badge>
+    ),
+    sortValue: (operation) =>
+      String(operation.presentation.category ?? operation.kind),
   },
   {
     id: "readiness",
     header: "Readiness",
-    cell: (operation) => <StatusBadge tone={operation.readiness.ready ? "success" : "error"}>{operation.readiness.ready ? "Available" : "Unavailable"}</StatusBadge>,
+    cell: (operation) => (
+      <StatusBadge tone={operation.readiness.ready ? "success" : "error"}>
+        {operation.readiness.ready ? "Available" : "Unavailable"}
+      </StatusBadge>
+    ),
     sortValue: (operation) => Number(operation.readiness.ready),
   },
 ]
@@ -98,6 +116,7 @@ export function CatalogBrowsePanel({
     setSearch,
     loading,
     setError,
+    setRevision,
     selected,
     input,
     setInput,
@@ -207,18 +226,35 @@ export function CatalogBrowsePanel({
                   <span className="text-sm font-medium">Operation catalog</span>
                   <Badge variant="secondary">{visible.length} operations</Badge>
                 </div>
-                <OperatorDataTable
-                  rows={visible.slice(0, rowLimit)}
-                  columns={operationColumns}
-                  getRowId={(operation) => operation.id}
-                  selectedId={selected?.id}
-                  onRowClick={pick}
-                  ariaLabel="Operation catalog"
-                  emptyMessage={loading ? "Loading runtime catalog…" : "No matching operations. Try another scope or search term."}
-                  dense
-                />
+                {loading && visible.length === 0 ? (
+                  <StallGuard
+                    onRetry={() => setRevision((value) => value + 1)}
+                    title="Runtime catalog is taking too long to load"
+                  >
+                    <p role="status" className="text-sm text-muted-foreground">
+                      Loading runtime catalog…
+                    </p>
+                  </StallGuard>
+                ) : (
+                  <OperatorDataTable
+                    rows={visible.slice(0, rowLimit)}
+                    columns={operationColumns}
+                    getRowId={(operation) => operation.id}
+                    selectedId={selected?.id}
+                    onRowClick={pick}
+                    ariaLabel="Operation catalog"
+                    emptyMessage="No matching operations. Try another scope or search term."
+                    dense
+                  />
+                )}
                 {visible.length > rowLimit && (
-                  <Button size="sm" variant="outline" onClick={() => setRowLimit((limit) => Math.min(limit + 100, 1024))}>
+                  <Button
+                    size="sm"
+                    variant="outline"
+                    onClick={() =>
+                      setRowLimit((limit) => Math.min(limit + 100, 1024))
+                    }
+                  >
                     Show more operations ({visible.length - rowLimit} remaining)
                   </Button>
                 )}

@@ -92,8 +92,8 @@ async function expectSharedContract(client: RuntimeClient) {
     setting,
   ])
   await expect(
-    client.setSetting("transports.http.mcp.port", "40125", {
-      expectedValue: "39125",
+    client.setSetting("integrations.codegraph.enabled", "true", {
+      expectedValue: "false",
     })
   ).resolves.toEqual(setting)
 }
@@ -149,10 +149,10 @@ describe("RuntimeClient cross-adapter contract", () => {
         operation: "config.set",
         input: {
           Action: "set",
-          Key: "transports.http.mcp.port",
-          Value: "40125",
+          Key: "integrations.codegraph.enabled",
+          Value: "true",
           SecretSource: "",
-          ExpectedValue: "39125",
+          ExpectedValue: "false",
           CheckExpected: true,
         },
         confirmed: false,

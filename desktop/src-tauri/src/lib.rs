@@ -43,6 +43,9 @@ pub fn run() {
             None,
         ))
         .plugin(tauri_plugin_notification::init())
+        // Native-only clipboard writer for one-time credentials. No capability
+        // grants clipboard permissions to any WebView.
+        .plugin(tauri_plugin_clipboard_manager::init())
         .plugin(tauri_plugin_deep_link::init())
         .invoke_handler(tauri::generate_handler![
             desktop_notify_approval,
@@ -71,8 +74,14 @@ pub fn run() {
             native::desktop_runtime_dev_restart_available,
             native::desktop_runtime_retry,
             native::desktop_runtime_invoke,
+            native::desktop_runtime_cancel_login,
             native::desktop_llm_credential_set,
             native::desktop_tunnel_credential_set,
+            native::telegram_setup::desktop_telegram_setup,
+            native::protected_secrets::desktop_auth_mcp_rotate,
+            native::protected_secrets::desktop_config_mutate,
+            native::protected_secrets::desktop_runtime_config_initialize,
+            native::protected_secrets::desktop_runtime_config_reset,
             native::desktop_operator_state,
             native::desktop_operation_catalog,
             native::desktop_surface_set_bounds,

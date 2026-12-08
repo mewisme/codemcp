@@ -1,8 +1,16 @@
-import { render, screen, waitFor, within } from "@testing-library/react"
+import {
+  act,
+  render,
+  renderHook,
+  screen,
+  waitFor,
+  within,
+} from "@testing-library/react"
 import userEvent from "@testing-library/user-event"
+import { createElement, type ReactNode } from "react"
 import { MemoryRouter, Route, Routes, useLocation } from "react-router-dom"
 import { toast } from "sonner"
-import { describe, expect, it, vi } from "vitest"
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest"
 
 vi.mock("sonner", () => ({
   toast: { error: vi.fn(), warning: vi.fn(), dismiss: vi.fn() },
@@ -12,6 +20,12 @@ import type { ApprovalRequest } from "@/lib/api-types"
 import type { StatusOverview, Workspace } from "@/lib/runtime-domain"
 import type { DesktopOperatorState } from "@/native/operator"
 import type { RuntimeTargetView } from "@/native/runtime"
+import type { DesktopRuntimeClient } from "@/runtime/runtime-client"
+import {
+  type RuntimeStatusSnapshot,
+  RuntimeStatusStore,
+} from "@/runtime/status-store"
+import { RuntimeStatusContext } from "@/runtime/status-store-context"
 
 import type { OperatorAgent } from "../operator/client"
 import { DesktopHomeDashboard } from "./dashboard"
@@ -181,6 +195,7 @@ function Fixture({
               status={overview}
               overviewLoading={false}
               overviewError=""
+              onRetry={() => {}}
               insights={insights}
             />
           }
@@ -363,5 +378,218 @@ describe("Desktop Home command dashboard", () => {
     ).toBeNull()
     await user.click(serviceIssue)
     expect(screen.getByTestId("home-route")).toHaveTextContent("/connections")
+  })
+})
+
+describe("Home insights status-driven refresh", () => {
+  const agentTarget = (revision: number) => ({
+    id: "agent:one",
+    kind: "agent",
+    owner: "agent.Manager",
+    phase: "ready",
+    health: "healthy",
+    ready: true,
+    enabled: true,
+    configured: true,
+    generation: 1,
+    revision,
+    observed_at: "2026-11-19T00:00:00Z",
+    stale: false,
+  })
+  const ready = (
+    targets: Record<string, unknown> = {},
+    overrides: Partial<RuntimeStatusSnapshot> = {}
+  ) =>
+    ({
+      phase: "ready",
+      targetId: "target_1",
+      switchGeneration: 1,
+      runId: "run_1",
+      targets,
+      ...overrides,
+    }) as unknown as RuntimeStatusSnapshot
+  function fakeStore(initial: RuntimeStatusSnapshot) {
+    let current = initial
+    const listeners = new Set<() => void>()
+    return {
+      getSnapshot: () => current,
+      subscribe: (listener: () => void) => {
+        listeners.add(listener)
+        return () => listeners.delete(listener)
+      },
+      publish(next: RuntimeStatusSnapshot) {
+        current = next
+        listeners.forEach((listener) => listener())
+      },
+    }
+  }
+  const wrapperFor =
+    (store: unknown) =>
+    ({ children }: { children: ReactNode }) =>
+      createElement(
+        RuntimeStatusContext.Provider,
+        { value: store as never },
+        children
+      )
+  const mount = (
+    store: unknown,
+    readers: HomeInsightReaders,
+    runId = "run_1"
+  ) =>
+    renderHook(
+      ({ run }) =>
+        useHomeInsights({
+          targetId: "target_1",
+          generation: 1,
+          runId: run,
+          connected: true,
+          readers,
+        }),
+      { wrapper: wrapperFor(store), initialProps: { run: runId } }
+    )
+
+  beforeEach(() => vi.useFakeTimers())
+  afterEach(() => vi.useRealTimers())
+
+  it("refreshes once per status signal, including empty to non-empty agents, instead of polling", async () => {
+    const readers = createReaders()
+    const store = fakeStore(ready())
+    const view = mount(store, readers)
+    await act(async () => await Promise.resolve())
+    expect(readers.agents).toHaveBeenCalledTimes(1)
+    await act(async () => vi.advanceTimersByTimeAsync(20_000))
+    expect(readers.agents).toHaveBeenCalledTimes(1)
+    await act(async () => store.publish(ready({ "agent:one": agentTarget(2) })))
+    await act(async () => await Promise.resolve())
+    expect(readers.agents).toHaveBeenCalledTimes(2)
+    expect(readers.requests).toHaveBeenCalledTimes(2)
+    view.unmount()
+  })
+
+  it("coalesces signals that arrive during a refresh into one follow-up", async () => {
+    let release!: (rows: OperatorAgent[]) => void
+    const readers = createReaders()
+    vi.mocked(readers.agents)
+      .mockResolvedValueOnce(agents)
+      .mockImplementationOnce(
+        () =>
+          new Promise((resolve) => {
+            release = resolve
+          })
+      )
+    const store = fakeStore(ready({ "agent:one": agentTarget(1) }))
+    const view = mount(store, readers)
+    await act(async () => await Promise.resolve())
+    await act(async () => store.publish(ready({ "agent:one": agentTarget(2) })))
+    await act(async () => store.publish(ready({ "agent:one": agentTarget(3) })))
+    await act(async () => store.publish(ready({ "agent:one": agentTarget(4) })))
+    expect(readers.agents).toHaveBeenCalledTimes(2)
+    await act(async () => release(agents))
+    await act(async () => await Promise.resolve())
+    expect(readers.agents).toHaveBeenCalledTimes(3)
+    view.unmount()
+  })
+
+  it("uses a 30s lost-event fallback when bound and the 15s fallback when no store exists", async () => {
+    const boundReaders = createReaders()
+    const bound = mount(fakeStore(ready()), boundReaders)
+    await act(async () => await Promise.resolve())
+    await act(async () => vi.advanceTimersByTimeAsync(29_000))
+    expect(boundReaders.agents).toHaveBeenCalledTimes(1)
+    await act(async () => vi.advanceTimersByTimeAsync(1_000))
+    expect(boundReaders.agents).toHaveBeenCalledTimes(2)
+    bound.unmount()
+
+    const unboundReaders = createReaders()
+    const unbound = mount(null, unboundReaders)
+    await act(async () => await Promise.resolve())
+    await act(async () => vi.advanceTimersByTimeAsync(14_000))
+    expect(unboundReaders.agents).toHaveBeenCalledTimes(1)
+    await act(async () => vi.advanceTimersByTimeAsync(1_000))
+    expect(unboundReaders.agents).toHaveBeenCalledTimes(2)
+    unbound.unmount()
+  })
+
+  it("discards the late result of a replaced run and re-hydrates the new run", async () => {
+    let resolveOld!: (rows: OperatorAgent[]) => void
+    const readers = createReaders()
+    vi.mocked(readers.agents)
+      .mockImplementationOnce(
+        () =>
+          new Promise((resolve) => {
+            resolveOld = resolve
+          })
+      )
+      .mockResolvedValueOnce([agents[0]])
+    const store = fakeStore(ready())
+    const view = mount(store, readers)
+    await act(async () => await Promise.resolve())
+    await act(async () =>
+      store.publish(
+        ready({}, { runId: "run_2" } as Partial<RuntimeStatusSnapshot>)
+      )
+    )
+    view.rerender({ run: "run_2" })
+    await act(async () => await Promise.resolve())
+    await act(async () => resolveOld(agents))
+    expect(readers.agents).toHaveBeenCalledTimes(2)
+    expect(view.result.current.agents).toEqual([agents[0]])
+    view.unmount()
+  })
+
+  it("runs exactly one Go status loop for many subscribers without parallel timer loops", async () => {
+    const syncStatus = vi
+      .fn()
+      .mockResolvedValueOnce({
+        schema_version: 1,
+        run_id: "run_1",
+        revision: 1,
+        cursor: "c1",
+        mode: "full",
+        changed: true,
+        resync_required: false,
+        targets: [agentTarget(1)],
+        removed: [],
+        errors: [],
+      })
+      .mockImplementation(() => new Promise(() => {}))
+    const store = new RuntimeStatusStore(
+      { syncStatus } as unknown as DesktopRuntimeClient,
+      { targetId: "target_1", generation: 1, runId: "run_1" }
+    )
+    const first = createReaders()
+    const second = createReaders()
+    const view = renderHook(
+      () => [
+        useHomeInsights({
+          targetId: "target_1",
+          generation: 1,
+          runId: "run_1",
+          connected: true,
+          readers: first,
+        }),
+        useHomeInsights({
+          targetId: "target_1",
+          generation: 1,
+          runId: "run_1",
+          connected: true,
+          readers: second,
+        }),
+      ],
+      { wrapper: wrapperFor(store) }
+    )
+    await act(async () => vi.advanceTimersByTimeAsync(0))
+    await act(async () => vi.advanceTimersByTimeAsync(14_000))
+    // One full read plus a single pending long poll, regardless of subscribers.
+    expect(syncStatus).toHaveBeenCalledTimes(2)
+    expect(first.agents).toHaveBeenCalledTimes(2)
+    expect(second.agents).toHaveBeenCalledTimes(2)
+    await act(async () => vi.advanceTimersByTimeAsync(15_000))
+    expect(syncStatus).toHaveBeenCalledTimes(2)
+    // Bound fallback is 30s, so no 15s timer runs in parallel.
+    expect(first.agents).toHaveBeenCalledTimes(2)
+    await act(async () => vi.advanceTimersByTimeAsync(1_000))
+    expect(first.agents).toHaveBeenCalledTimes(3)
+    view.unmount()
   })
 })

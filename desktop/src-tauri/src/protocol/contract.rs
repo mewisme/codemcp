@@ -71,7 +71,7 @@ pub enum ClientError {
     Closed,
     #[error("desktop request capacity reached")]
     Capacity,
-    #[error("desktop runtime rejected request: {0:?}")]
+    #[error("desktop runtime rejected request ({code:?}): {message}", code = .0.code, message = .0.message)]
     Remote(ProtocolError),
 }
 

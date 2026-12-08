@@ -547,8 +547,24 @@ export async function runIntegrationAction(
       throw new Error("Invalid Go global resolution")
     return {
       outcome: raw.available
-        ? "Global executable available"
-        : "No global executable found",
+        ? "PATH executable found and verified by Go; nothing was installed"
+        : "No PATH executable found; nothing was installed",
+      detail,
+    }
+  }
+  if (action === "install") {
+    if (
+      (id !== "rtk" && id !== "codegraph") ||
+      (raw.installed !== true && raw.already_installed !== true) ||
+      detail?.installed !== true ||
+      detail.available !== true
+    ) {
+      throw new Error(
+        "Go did not verify the managed executable after installation"
+      )
+    }
+    return {
+      outcome: "Managed executable installed and verified by Go",
       detail,
     }
   }

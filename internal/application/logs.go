@@ -45,9 +45,9 @@ type LogsSnapshot struct {
 }
 
 type LogsInfo struct {
-	Path  string
-	Files int
-	Bytes int64
+	Path  string `json:"path"`
+	Files int    `json:"files"`
+	Bytes int64  `json:"bytes"`
 }
 
 func BuildLogsQuery(options LogsQueryOptions, now time.Time) (runtimeevent.Query, error) {

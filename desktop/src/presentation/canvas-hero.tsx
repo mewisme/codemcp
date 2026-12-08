@@ -352,7 +352,7 @@ function ArtContent({
         </div>
       ) : null}
       <div className="relative flex items-center justify-between gap-3">
-        <span className="flex items-center gap-2 font-mono text-[10px] font-semibold tracking-[0.2em] text-muted-foreground uppercase">
+        <span className="flex items-center gap-2 font-mono text-xs font-semibold tracking-[0.2em] text-muted-foreground uppercase">
           <Blocks className="size-3.5" />
           CODEMCP <span className="text-foreground/60">/</span>{" "}
           {effect.toUpperCase().replace("-", " ")}
@@ -372,7 +372,7 @@ function ArtContent({
           {subtitle}
         </span>
       </div>
-      <div className="relative flex items-center gap-3 text-[10px] font-medium tracking-wider text-muted-foreground uppercase">
+      <div className="relative flex items-center gap-3 text-xs font-medium tracking-wider text-muted-foreground uppercase">
         <Activity className="size-3" />
         {target ? `TARGET: ${target}` : "NATIVE OPERATIONS"}
         <span className="size-1 rounded-full bg-foreground/50" />
@@ -540,7 +540,7 @@ export function DesktopCanvasHero({
             size="sm"
             variant="secondary"
             aria-label="Retry Canvas renderer"
-            className="h-6 border border-border bg-background/90 px-2 text-[10px]"
+            className="h-6 border border-border bg-background/90 px-2 text-xs"
             onClick={() => {
               setFailedVariants((previous) => {
                 const next = new Set(previous)
@@ -558,12 +558,12 @@ export function DesktopCanvasHero({
         <div className="pointer-events-none flex items-center gap-1.5">
           <Badge
             variant="secondary"
-            className="border border-border bg-background/90 text-[10px]"
+            className="border border-border bg-background/90 text-xs"
           >
             <Sparkles data-icon="inline-start" />
             {effect ? effect.replace("-", " ") : "No supported effect"}
           </Badge>
-          <StatusBadge tone={rendererTone} className="text-[10px]">
+          <StatusBadge tone={rendererTone} className="text-xs">
             <Cpu data-icon="inline-start" />
             {rendererLabel}
           </StatusBadge>

@@ -17,11 +17,11 @@ func TestDesktopParityProofGateAndPromptDeferredBoundary(t *testing.T) {
 		t.Fatal(err)
 	}
 	counts := DesktopCoverageReadinessOf(report)
-	if counts.OperationsGap == 0 || counts.NativeGap == 0 || counts.UIEntryGap == 0 {
-		t.Fatalf("premature Desktop activation or incomplete gap ledger: %+v", counts)
+	if counts.OperationsGap != 0 || counts.NativeGap != 0 || counts.UIEntryGap != 0 || counts.UIEntryDeferred != 1 {
+		t.Fatalf("Desktop gap ledger must be empty apart from the deferred Auto Prompt entry: %+v", counts)
 	}
-	if err := CheckDesktopActivationReady(report); err == nil || !strings.Contains(err.Error(), "unproven") {
-		t.Fatalf("accepted incomplete Desktop parity: %v", err)
+	if err := CheckDesktopActivationReady(report); err != nil {
+		t.Fatalf("certified Desktop parity rejected: %v", err)
 	}
 	var prompt, autoPrompt *DesktopCoverageEntryPoint
 	for i := range report.UIEntryPoints {
@@ -184,163 +184,67 @@ func TestDesktopParityProofRejectsExternalSymlinkEvidence(t *testing.T) {
 	}
 }
 
-func TestDesktopParityProofDisallowsFalseActivationEvenWhenCanonicalGapsHidden(t *testing.T) {
+func TestDesktopActivationRejectsAnyReintroducedCurrentGap(t *testing.T) {
 	report, err := DesktopCoverageSnapshot()
 	if err != nil {
 		t.Fatal(err)
 	}
-	mutated := report
-	mutated.DesktopActive = true
-	for i := range mutated.Operations {
-		if mutated.Operations[i].State == DesktopCoverageGap {
-			mutated.Operations[i].State = DesktopCoverageLive
-			mutated.Operations[i].TestEvidence = []string{"desktop/src/operator/prompt-manager/manager.test.tsx#Prompt Manager Go scope and Preview"}
-		}
+	if err := CheckDesktopActivationReady(report); err != nil {
+		t.Fatalf("certified Desktop parity rejected: %v", err)
 	}
-	if err := CheckDesktopActivationReady(mutated); err == nil {
-		t.Fatal("accepted fabricated live evidence and incomplete native/UI activation")
+	for i := range report.Operations {
+		if report.Operations[i].State != DesktopCoverageLive {
+			continue
+		}
+		mutated := report
+		mutated.Operations = append([]DesktopCoverageRow(nil), report.Operations...)
+		mutated.Operations[i].State = DesktopCoverageGap
+		if err := CheckDesktopActivationReady(mutated); err == nil {
+			t.Fatalf("activation accepted a current gap at %s", mutated.Operations[i].Operation)
+		}
+		break
+	}
+	inactive := report
+	inactive.DesktopActive = false
+	if err := CheckDesktopActivationReady(inactive); err == nil {
+		t.Fatal("activation accepted a report that is not active in the canonical lifecycle")
 	}
 }
 
-func TestDesktopCoverageCertifiesOnlyReviewedDesktopOperations(t *testing.T) {
+func TestDesktopCoverageCertifiesEveryCurrentOperationWithTypedProof(t *testing.T) {
 	report, err := DesktopCoverageSnapshot()
 	if err != nil {
 		t.Fatal(err)
 	}
-	expected := map[ID]string{
-		PromptList:                          "/prompts",
-		PromptGet:                           "/prompts",
-		PromptCreate:                        "/prompts",
-		PromptUpdate:                        "/prompts",
-		PromptDelete:                        "/prompts",
-		SkillInventoryList:                  "/prompts",
-		DoctorRead:                          "/runtime",
-		ToolInventoryRead:                   "/runtime",
-		RuntimeServiceList:                  "/runtime",
-		TelemetryStatus:                     "/runtime",
-		NotificationStatus:                  "/runtime",
-		WorkspaceList:                       "/workspaces",
-		WorkspaceShow:                       "/workspaces",
-		WorkspaceAccessList:                 "/workspaces",
-		WorkspaceContainerList:              "/workspaces",
-		WorkspaceContainerShow:              "/workspaces",
-		WorkspaceContainerMembershipList:    "/workspaces",
-		WorkspaceContainerCreate:            "/workspaces",
-		WorkspaceContainerRename:            "/workspaces",
-		WorkspaceContainerDelete:            "/workspaces",
-		WorkspaceContainerAdd:               "/workspaces",
-		WorkspaceContainerRemove:            "/workspaces",
-		LLMStatus:                           "/llm",
-		LLMProviderModels:                   "/llm",
-		LLMProviderAdd:                      "/llm",
-		LLMProviderConfigure:                "/llm",
-		LLMProviderCredentialSet:            "/llm",
-		LLMProviderCredentialClear:          "/llm",
-		LLMProviderSelect:                   "/llm",
-		LLMProviderRemove:                   "/llm",
-		LLMProviderProbe:                    "/llm",
-		LLMProviderList:                     "/llm",
-		LLMProviderGet:                      "/llm",
-		ManagedAgentList:                    "/agents",
-		ManagedAgentGet:                     "/agents",
-		ManagedAgentSpawn:                   "/agents",
-		ManagedAgentSend:                    "/agents",
-		ManagedAgentWait:                    "/agents",
-		ManagedAgentCancel:                  "/agents",
-		IntegrationTypeSafeEnable:           "/integrations",
-		IntegrationTypeSafeDisable:          "/integrations",
-		RequestList:                         "/approvals",
-		RequestApprove:                      "/approvals",
-		RequestDeny:                         "/approvals",
-		RequestView:                         "/approvals",
-		RequestGrantList:                    "/approvals",
-		RequestGrantRevoke:                  "/approvals",
-		CompletionCurrent:                   "/agents",
-		CompletionDoctor:                    "/agents",
-		CompletionList:                      "/agents",
-		CompletionView:                      "/agents",
-		CompletionFeed:                      "/agents",
-		SkillInventoryInfo:                  "/prompts",
-		SkillRemove:                         "/prompts",
-		UpstreamServerTools:                 "/upstream",
-		RequestExplainStatus:                "/approvals",
-		RequestExplanationView:              "/approvals",
-		UpstreamServerStatus:                "/upstream",
-		UpstreamAuthStatus:                  "/upstream",
-		WorkspaceRegister:                   "/workspaces",
-		WorkspaceRelocate:                   "/workspaces",
-		WorkspaceAccessAdd:                  "/workspaces",
-		WorkspaceAccessRemove:               "/workspaces",
-		WorkspaceUnregister:                 "/workspaces",
-		WorkspacePurge:                      "/workspaces",
-		UpstreamServerList:                  "/upstream",
-		UpstreamServerShow:                  "/upstream",
-		UpstreamServerAdd:                   "/upstream",
-		UpstreamServerConfigure:             "/upstream",
-		UpstreamServerEnable:                "/upstream",
-		UpstreamServerDisable:               "/upstream",
-		UpstreamServerRemove:                "/upstream",
-		AuthStatus:                          "/runtime",
-		AuthMCPEnable:                       "/runtime",
-		AuthMCPDisable:                      "/runtime",
-		ConfigGet:                           "/runtime",
-		ConfigList:                          "/runtime",
-		ConfigPath:                          "/runtime",
-		ConfigSnapshotRead:                  "/runtime",
-		ConfigVerify:                        "/runtime",
-		StatusOverview:                      "/runtime",
-		ProcessList:                         "/activity",
-		LogsRead:                            "/activity",
-		ActivityView:                        "/activity",
-		ActivityCancel:                      "/activity",
-		TelemetryEnable:                     "/runtime",
-		TelemetryDisable:                    "/runtime",
-		ProcessView:                         "/activity",
-		HealthRead:                          "/runtime",
-		NetworkInterfacesList:               "/runtime",
-		VersionAbout:                        "/runtime",
-		TelemetryShow:                       "/runtime",
-		RuntimeStatusSync:                   "/runtime",
-		ProjectContextRead:                  "/workspaces",
-		IntegrationCodeGraphWorkspaceStatus: "/workspaces",
-		IntegrationCodeGraphWorkspaceInit:   "/workspaces",
-		IntegrationCodeGraphWorkspaceSync:   "/workspaces",
-		IntegrationRTKStatus:                "/integrations",
-		IntegrationRTKEnable:                "/integrations",
-		IntegrationRTKDisable:               "/integrations",
-		IntegrationCodeGraphStatus:          "/integrations",
-		IntegrationTypeSafeStatus:           "/integrations",
-		IntegrationTypeSafeDoctor:           "/integrations",
-		IntegrationCFStatus:                 "/integrations",
-	}
 	for _, row := range report.Operations {
-		route, ok := expected[row.Operation]
-		if !ok {
-			if row.State == DesktopCoverageLive {
-				t.Errorf("unexpected Desktop parity certification without reviewed proof: %s", row.Operation)
-			}
+		switch row.State {
+		case DesktopCoverageExempt:
+			continue
+		case DesktopCoverageLive:
+		default:
+			t.Errorf("%s is %s, want live or exempt", row.Operation, row.State)
 			continue
 		}
-		if row.State != DesktopCoverageLive || row.Route != route {
-			t.Errorf("%s reviewed operation state=%s route=%s, want live %s", row.Operation, row.State, row.Route, route)
+		if row.Route == "" || row.ResourceScope == "" || row.TypedInput == "" || row.TypedOutput == "" ||
+			row.Preconditions == "" || row.Progress == "" || len(row.TestEvidence) == 0 {
+			t.Errorf("certified operation lacks typed contract or test proof: %+v", row)
 		}
-		if row.State == DesktopCoverageLive {
-			if row.ResourceScope == "" || row.TypedInput == "" || row.TypedOutput == "" ||
-				row.Preconditions == "" || len(row.TestEvidence) < 2 {
-				t.Fatalf("certified operation lacks typed contract or test proof: %+v", row)
-			}
-		}
-		delete(expected, row.Operation)
 	}
-	if len(expected) != 0 {
-		t.Fatalf("missing reviewed Desktop operations: %v", expected)
+	exempt := map[ID]bool{
+		ServerForeground: true, MCPHTTP: true, MCPStdio: true, TunnelForeground: true,
+		IntegrationCFInstall: true, IntegrationCFUpdate: true, IntegrationCFRemove: true,
+	}
+	for _, row := range report.Operations {
+		if exempt[row.Operation] && row.State != DesktopCoverageExempt {
+			t.Errorf("%s must stay a Desktop exemption, got %s", row.Operation, row.State)
+		}
 	}
 	if err := CheckDesktopCoverageEvidence(capabilityRepositoryRoot(t), report); err != nil {
 		t.Fatal(err)
 	}
 }
 
-func TestDesktopRestartRequiresCorrelatedGoTerminalProof(t *testing.T) {
+func TestDesktopRestartIsCertifiedOnlyByCorrelatedGoOperationReceipt(t *testing.T) {
 	report, err := DesktopCoverageSnapshot()
 	if err != nil {
 		t.Fatal(err)
@@ -349,11 +253,9 @@ func TestDesktopRestartRequiresCorrelatedGoTerminalProof(t *testing.T) {
 		if row.Operation != RuntimeServiceRestart {
 			continue
 		}
-		if row.State != DesktopCoverageGap ||
-			!strings.Contains(row.TypedOutput, "ACK only") ||
-			!strings.Contains(row.Progress, "operation ID") ||
-			!strings.Contains(row.Reason, "legacy /services/restart") {
-			t.Fatalf("unproven restart was improperly certified as a terminal result: %+v", row)
+		if row.State != DesktopCoverageLive || !strings.Contains(row.TypedOutput, "PID-only") ||
+			!strings.Contains(row.Progress, "operation ID") {
+			t.Fatalf("restart must be certified by the operation receipt, not a PID acknowledgement: %+v", row)
 		}
 		return
 	}

@@ -49,9 +49,9 @@ func main() {
 		fail(fmt.Errorf("desktop coverage drift: review canonical changes and run go run ./cmd/desktopcoverage -write"))
 	}
 	counts := capability.DesktopCoverageReadinessOf(report)
-	fmt.Fprintf(os.Stderr, "Desktop parity: active=%t; live=%d exempt=%d unproven=%d; native gaps=%d; UI gaps=%d\n",
+	fmt.Fprintf(os.Stderr, "Desktop parity: active=%t; live=%d exempt=%d unproven=%d; native gaps=%d; UI gaps=%d; UI deferred=%d\n",
 		report.DesktopActive, counts.OperationsLive, counts.OperationsExempt,
-		counts.OperationsGap, counts.NativeGap, counts.UIEntryGap)
+		counts.OperationsGap, counts.NativeGap, counts.UIEntryGap, counts.UIEntryDeferred)
 }
 
 func fail(err error) {

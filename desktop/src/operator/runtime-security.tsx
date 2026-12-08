@@ -23,6 +23,7 @@ import {
 } from "@/components/ui/card"
 import { Separator } from "@/components/ui/separator"
 import { Skeleton } from "@/components/ui/skeleton"
+import { MCP_TOKEN_REVEAL_COMMAND, rotateMcpToken } from "@/native/protected"
 
 import {
   changeMCPAuth,
@@ -36,7 +37,30 @@ import {
 } from "./runtime-security-model"
 
 type Action =
-  "auth.enable" | "auth.disable" | "migrate.legacy" | "migrate.envelopes"
+  | "auth.enable"
+  | "auth.disable"
+  | "auth.rotate"
+  | "migrate.legacy"
+  | "migrate.envelopes"
+
+function describeMcpRotation(receipt: {
+  token_delivered: boolean
+  delivery_error?: string
+}) {
+  if (receipt.token_delivered)
+    return "MCP token rotated. The new token was copied to the system clipboard; paste it into your MCP client now, then clear the clipboard."
+  const why =
+    receipt.delivery_error === "stale_session"
+      ? "The runtime session changed before the token could be copied."
+      : "The system clipboard was unavailable."
+  return (
+    "MCP token rotated, but it was not copied. " +
+    why +
+    " Run `" +
+    MCP_TOKEN_REVEAL_COMMAND +
+    "` in a separate terminal to read it. Desktop did not rotate it again."
+  )
+}
 const reason = (value: unknown) =>
   value instanceof Error ? value.message : "Go operation unavailable"
 function State({ title, value }: { title: string; value: string }) {
@@ -117,6 +141,20 @@ export function RuntimeSecurityPanel({
   }
   function confirmAction(action: Action) {
     void run(async () => {
+      if (action === "auth.rotate") {
+        if (!bound.targetId || !bound.runId || bound.generation === undefined)
+          throw new Error("Runtime binding is unavailable")
+        return describeMcpRotation(
+          await rotateMcpToken(
+            {
+              targetId: bound.targetId,
+              generation: bound.generation,
+              runId: bound.runId,
+            },
+            true
+          )
+        )
+      }
       if (action === "auth.enable" || action === "auth.disable") {
         await changeMCPAuth(bound, action === "auth.enable")
         return "HTTP MCP authentication policy updated by Go"
@@ -215,6 +253,14 @@ export function RuntimeSecurityPanel({
             <Button
               size="sm"
               variant="outline"
+              disabled={!ready || busy || !auth || !auth.enabled}
+              onClick={() => setConfirmation("auth.rotate")}
+            >
+              Rotate and copy new MCP token
+            </Button>
+            <Button
+              size="sm"
+              variant="outline"
               disabled={!ready || busy}
               onClick={() => setRevision((value) => value + 1)}
             >
@@ -223,9 +269,12 @@ export function RuntimeSecurityPanel({
             </Button>
           </div>
           <p className="text-xs text-muted-foreground">
-            Token rotation requires trusted local CLI delivery. The Go operation
-            returns raw token material; it must not be dispatched into generic
-            Desktop UI state.
+            Rotation is performed by the trusted native shell: the new token is
+            copied straight to the system clipboard and never enters this
+            screen. The system clipboard is shared with other applications and
+            not every clipboard manager keeps it secret. If the copy fails, run
+            {" "}
+            <code>{MCP_TOKEN_REVEAL_COMMAND}</code> in a separate terminal.
           </p>
           <p className="text-xs text-muted-foreground">
             Disabling HTTP MCP authentication while the listener is enabled
@@ -359,9 +408,9 @@ export function RuntimeSecurityPanel({
           <AlertDialogHeader>
             <AlertDialogTitle>Confirm Go security change</AlertDialogTitle>
             <AlertDialogDescription>
-              This may modify MCP access or persisted credential data. Existing
-              clients could be disconnected. Go remains the authorization
-              authority.
+              {confirmation === "auth.rotate"
+                ? "Rotating invalidates the current HTTP MCP token: connected MCP clients will stop working until they use the new token. The new token is copied to the system clipboard, which other applications and clipboard managers can read."
+                : "This may modify MCP access or persisted credential data. Existing clients could be disconnected. Go remains the authorization authority."}
             </AlertDialogDescription>
           </AlertDialogHeader>
           <AlertDialogFooter>

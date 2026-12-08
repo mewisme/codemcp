@@ -194,4 +194,87 @@ describe("Desktop MCP server management", () => {
     expect(screen.queryByLabelText("Full callback URL")).not.toBeInTheDocument()
     expect(document.body.textContent).not.toContain("PRIVATE_CODE")
   })
+
+  it("never carries an authorization session or pasted callback to another selected server", async () => {
+    const user = userEvent.setup()
+    const docs = { ...server, id: "docs", name: "Docs MCP" }
+    operator.mockImplementation(async (op, input) => {
+      const id = (input as { id?: string } | undefined)?.id ?? "search"
+      const row = id === "docs" ? docs : server
+      switch (op) {
+        case "upstream.server.list":
+          return [server, docs]
+        case "upstream.server.show":
+          return { ...row, expected_fingerprint: "e".repeat(64) }
+        case "upstream.server.status":
+          return { ...health, id: row.id, name: row.name }
+        case "upstream.server.auth.status":
+          return { ...oauth, server_id: row.id }
+        case "upstream.server.auth.login":
+          return {
+            session_id: "session-valid",
+            authorization_url: "https://auth.example/authorize?state=state_1",
+            expires_at: "2031-01-01T00:00:00Z",
+          }
+        case "upstream.server.auth.complete":
+          throw new Error("callback contains PRIVATE_CODE")
+        default:
+          return {}
+      }
+    })
+    render(<DesktopUpstreamPage binding={binding} />)
+    await screen.findAllByText("Search MCP")
+    await user.click(screen.getByRole("tab", { name: "OAuth" }))
+    await user.click(screen.getByRole("button", { name: /Begin OAuth/ }))
+    await user.type(
+      await screen.findByLabelText("Full callback URL"),
+      "http://127.0.0.1/callback?code=PRIVATE_CODE"
+    )
+    await user.click(screen.getByRole("button", { name: /Docs MCP/ }))
+    await screen.findAllByText("Docs MCP")
+    expect(screen.queryByLabelText("Full callback URL")).not.toBeInTheDocument()
+    expect(screen.queryByLabelText(/Authorization URL/)).not.toBeInTheDocument()
+    expect(
+      operator.mock.calls.some((call) => call[0] === "upstream.server.auth.complete")
+    ).toBe(false)
+    expect(document.body.textContent).not.toContain("PRIVATE_CODE")
+  })
+
+  it("shows only a generic message when Go rejects a callback and keeps credentials out of the DOM", async () => {
+    const user = userEvent.setup()
+    operator.mockImplementation(async (op) => {
+      switch (op) {
+        case "upstream.server.list":
+          return [server]
+        case "upstream.server.show":
+          return { ...server, expected_fingerprint: "e".repeat(64) }
+        case "upstream.server.status":
+          return health
+        case "upstream.server.auth.status":
+          return oauth
+        case "upstream.server.auth.login":
+          return {
+            session_id: "session-valid",
+            authorization_url: "https://auth.example/authorize?state=state_1",
+            expires_at: "2031-01-01T00:00:00Z",
+          }
+        case "upstream.server.auth.complete":
+          throw new Error("replayed callback http://127.0.0.1/callback?code=PRIVATE_CODE")
+        default:
+          return {}
+      }
+    })
+    render(<DesktopUpstreamPage binding={binding} />)
+    await screen.findAllByText("Search MCP")
+    await user.click(screen.getByRole("tab", { name: "OAuth" }))
+    await user.click(screen.getByRole("button", { name: /Begin OAuth/ }))
+    await user.type(
+      await screen.findByLabelText("Full callback URL"),
+      "http://127.0.0.1/callback?code=PRIVATE_CODE"
+    )
+    await user.click(screen.getByRole("button", { name: /Complete OAuth with Go/ }))
+    expect(await screen.findByText(/callback was rejected by Go/)).toBeInTheDocument()
+    expect(document.body.textContent).not.toContain("PRIVATE_CODE")
+    expect(screen.queryByLabelText("Full callback URL")).toHaveValue("")
+  })
 })

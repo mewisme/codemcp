@@ -20,6 +20,7 @@ import type {
   DesktopChatGPTStatus,
 } from "@/native"
 import {
+  cancelDesktopChatGPTLogin,
   focusDesktopSurface,
   insertDesktopSurfacePromptText,
   invokeDesktopRuntimeOperation,
@@ -83,6 +84,7 @@ vi.mock("@/native", () => ({
   setDesktopSurfaceVisible: vi.fn().mockResolvedValue(undefined),
   focusDesktopSurface: vi.fn().mockResolvedValue(undefined),
   invokeDesktopRuntimeOperation: vi.fn().mockResolvedValue(undefined),
+  cancelDesktopChatGPTLogin: vi.fn().mockResolvedValue(true),
 }))
 
 async function expectAgentCount(count: number) {
@@ -2252,7 +2254,7 @@ describe("Desktop native OpenAI child binding", () => {
     }
   )
 
-  it("automatically opens the Desktop primary WebView and waits for verified status", async () => {
+  it("opens the Desktop primary WebView on explicit sign-in and waits for verified status", async () => {
     const status: DesktopChatGPTStatus = {
       enabled: true,
       state: "needs_login",
@@ -2272,13 +2274,25 @@ describe("Desktop native OpenAI child binding", () => {
     }
     vi.mocked(readDesktopOpenAIState).mockResolvedValue(state)
     let finishLogin!: (value: DesktopChatGPTStatus) => void
+    let loggedIn = false
     const loginPending = new Promise<DesktopChatGPTStatus>((resolve) => {
       finishLogin = resolve
     })
     vi.mocked(invokeDesktopRuntimeOperation).mockImplementation(
       async (operation) => {
-        if (operation === "integration.chatgpt-web.login")
-          return (await loginPending) as never
+        if (operation === "integration.chatgpt-web.login") {
+          const result = await loginPending
+          loggedIn = true
+          return result as never
+        }
+        // Go reports the post-login detailed state on the follow-up read.
+        if (loggedIn)
+          return {
+            ...status,
+            state: "ready",
+            desktop_profile_ready: true,
+            authenticated: true,
+          } as never
         return status as never
       }
     )
@@ -2296,11 +2310,32 @@ describe("Desktop native OpenAI child binding", () => {
         />
       </TooltipProvider>
     )
+    // An unverified profile is never signed in without an explicit click.
+    await screen.findByRole("button", { name: "Sign in to ChatGPT" })
+    expect(
+      vi
+        .mocked(invokeDesktopRuntimeOperation)
+        .mock.calls.some(
+          ([operation]) => operation === "integration.chatgpt-web.login"
+        )
+    ).toBe(false)
+    await user.click(screen.getByRole("button", { name: "Sign in to ChatGPT" }))
+    // Nothing is sent until the operator confirms.
+    expect(
+      vi
+        .mocked(invokeDesktopRuntimeOperation)
+        .mock.calls.some(
+          ([operation]) => operation === "integration.chatgpt-web.login"
+        )
+    ).toBe(false)
+    await user.click(
+      await screen.findByRole("button", { name: "Open sign-in" })
+    )
     await waitFor(() =>
       expect(invokeDesktopRuntimeOperation).toHaveBeenCalledWith(
         "integration.chatgpt-web.login",
-        undefined,
-        false,
+        {},
+        true,
         "target_login",
         1,
         "run_login"
@@ -2354,6 +2389,133 @@ describe("Desktop native OpenAI child binding", () => {
       "data-native-surface",
       "surface_login"
     )
+    expect(
+      vi
+        .mocked(invokeDesktopRuntimeOperation)
+        .mock.calls.filter(
+          ([operation]) => operation === "integration.chatgpt-web.login"
+        )
+    ).toHaveLength(1)
+  })
+
+  it("shows sign-in progress and cancels a pending login without reporting an error", async () => {
+    const status: DesktopChatGPTStatus = {
+      enabled: true,
+      state: "needs_login",
+      surface_provider: "desktop",
+      desktop_host_available: true,
+      desktop_profile_ready: false,
+      desktop_primary_attached: false,
+      authenticated: false,
+    }
+    vi.mocked(readDesktopOpenAIState).mockResolvedValue({
+      target_id: "target_cancel",
+      run_id: "run_cancel",
+      connection_generation: 1,
+      synchronized: true,
+      agents: [],
+      surfaces: [] as DesktopAgentSurface[],
+    })
+    let rejectLogin!: (reason: Error) => void
+    vi.mocked(invokeDesktopRuntimeOperation).mockImplementation(
+      async (operation) => {
+        if (operation === "integration.chatgpt-web.login")
+          return new Promise((_, reject) => {
+            rejectLogin = reject
+          })
+        return status as never
+      }
+    )
+    vi.mocked(cancelDesktopChatGPTLogin).mockImplementation(async () => {
+      rejectLogin(new Error("ChatGPT sign-in was cancelled"))
+      return true
+    })
+    const user = userEvent.setup()
+    render(
+      <TooltipProvider>
+        <DesktopOpenAIWorkspace
+          phase="connected"
+          targetId="target_cancel"
+          panels={{ primary: 65, fanout: 35 }}
+          collapsed={false}
+          obscured={false}
+          onPanelsChange={vi.fn()}
+          onCollapsedChange={vi.fn()}
+        />
+      </TooltipProvider>
+    )
+    await user.click(
+      await screen.findByRole("button", { name: "Sign in to ChatGPT" })
+    )
+    await user.click(
+      await screen.findByRole("button", { name: "Open sign-in" })
+    )
+    expect(
+      await screen.findByText("Waiting for ChatGPT sign-in")
+    ).toBeInTheDocument()
+    await user.click(screen.getByRole("button", { name: "Cancel sign-in" }))
+    await waitFor(() =>
+      expect(cancelDesktopChatGPTLogin).toHaveBeenCalledTimes(1)
+    )
+    await waitFor(() =>
+      expect(
+        screen.queryByText("Waiting for ChatGPT sign-in")
+      ).not.toBeInTheDocument()
+    )
+    expect(screen.queryByText(/was cancelled/i)).not.toBeInTheDocument()
+  })
+
+  it("does not restart automatic restore after the operator cancels it", async () => {
+    const status: DesktopChatGPTStatus = {
+      enabled: true,
+      state: "ready",
+      surface_provider: "desktop",
+      desktop_host_available: true,
+      desktop_profile_ready: true,
+      desktop_primary_attached: false,
+      authenticated: true,
+    }
+    vi.mocked(readDesktopOpenAIState).mockResolvedValue({
+      target_id: "target_norestore",
+      run_id: "run_norestore",
+      connection_generation: 1,
+      synchronized: true,
+      agents: [],
+      surfaces: [] as DesktopAgentSurface[],
+    })
+    let rejectLogin!: (reason: Error) => void
+    vi.mocked(invokeDesktopRuntimeOperation).mockImplementation(
+      async (operation) => {
+        if (operation === "integration.chatgpt-web.login")
+          return new Promise((_, reject) => {
+            rejectLogin = reject
+          })
+        return status as never
+      }
+    )
+    vi.mocked(cancelDesktopChatGPTLogin).mockImplementation(async () => {
+      rejectLogin(new Error("ChatGPT sign-in was cancelled"))
+      return true
+    })
+    const user = userEvent.setup()
+    render(
+      <TooltipProvider>
+        <DesktopOpenAIWorkspace
+          phase="connected"
+          targetId="target_norestore"
+          panels={{ primary: 65, fanout: 35 }}
+          collapsed={false}
+          obscured={false}
+          onPanelsChange={vi.fn()}
+          onCollapsedChange={vi.fn()}
+        />
+      </TooltipProvider>
+    )
+    await user.click(
+      await screen.findByRole("button", { name: "Cancel sign-in" })
+    )
+    await waitFor(() => expect(cancelDesktopChatGPTLogin).toHaveBeenCalled())
+    await new Promise((resolve) => setTimeout(resolve, 2500))
     expect(
       vi
         .mocked(invokeDesktopRuntimeOperation)
@@ -2756,16 +2918,20 @@ describe("Desktop native OpenAI child binding", () => {
       desktop_login_in_progress: false,
       authenticated: false,
     }
+    let loggedIn = false
     vi.mocked(invokeDesktopRuntimeOperation).mockImplementation(
       async (operation) => {
-        if (operation === "integration.chatgpt-web.login")
-          return {
-            ...status,
-            state: "ready",
-            desktop_profile_ready: true,
-            authenticated: true,
-          } as never
-        return status as never
+        const ready = {
+          ...status,
+          state: "ready",
+          desktop_profile_ready: true,
+          authenticated: true,
+        }
+        if (operation === "integration.chatgpt-web.login") {
+          loggedIn = true
+          return ready as never
+        }
+        return (loggedIn ? ready : status) as never
       }
     )
     render(

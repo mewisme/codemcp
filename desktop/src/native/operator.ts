@@ -35,6 +35,11 @@ export function readDesktopOperatorState() {
   return invoke<DesktopOperatorState>("desktop_operator_state")
 }
 
+/** Cancels the pending interactive ChatGPT sign-in; false when none runs. */
+export function cancelDesktopChatGPTLogin() {
+  return invoke<boolean>("desktop_runtime_cancel_login")
+}
+
 export interface DesktopOperationDescriptor {
   id: string
   kind: string

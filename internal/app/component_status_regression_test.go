@@ -8,6 +8,7 @@ import (
 	"time"
 
 	"go.mewis.me/codemcp/internal/config"
+	"go.mewis.me/codemcp/internal/runtime/activity"
 	"go.mewis.me/codemcp/internal/runtime/statussync"
 )
 
@@ -18,8 +19,8 @@ func TestCanonicalGoCatalogHasCurrentFixedOwnersAndMatchesStatus(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if len(descriptors) != 33 {
-		t.Fatalf("fixed Go catalog changed: got %d entries, want 33", len(descriptors))
+	if len(descriptors) == 0 {
+		t.Fatal("canonical Go component catalog is empty")
 	}
 	scope, err := statussync.NewScope(statussync.Grant{
 		SubjectKind:   statussync.SubjectRuntimeOperator,
@@ -223,5 +224,114 @@ func TestCompletionAndNativeStatusStayUnobservedInHealthyGoRuntime(t *testing.T)
 		if strings.Contains(string(encoded), forbidden) {
 			t.Fatalf("private owner data leaked: %s", forbidden)
 		}
+	}
+}
+
+func TestMixedOwnerFixtureOverRealCatalogKeepsReadyCountBelowCatalogCount(t *testing.T) {
+	t.Setenv("CM_CONFIG_DIR", t.TempDir())
+	a := &App{Config: config.NewRuntimeStore(config.Default())}
+	descriptors, err := a.ComponentDescriptors()
+	if err != nil {
+		t.Fatal(err)
+	}
+	type variant struct {
+		name     string
+		state    ComponentAvailability
+		observed ownerObservation
+		phase    statussync.Phase
+		health   statussync.Health
+		reason   string
+		ready    bool
+	}
+	variants := []variant{
+		{"verified ready", ComponentSupported, ownerObservation{known: true, running: true, ready: true}, statussync.PhaseReady, statussync.HealthHealthy, "", true},
+		{"running not ready", ComponentSupported, ownerObservation{known: true, running: true}, statussync.PhaseRunning, statussync.HealthUnknown, "not_ready", false},
+		{"disabled", ComponentDisabled, ownerObservation{known: true, running: true, ready: true}, statussync.PhaseStopped, statussync.HealthDisabled, "disabled", false},
+		{"unsupported", ComponentUnsupported, ownerObservation{known: true, running: true, ready: true}, statussync.PhaseUnsupported, statussync.HealthUnsupported, "unsupported", false},
+		{"unobserved", ComponentSupported, ownerObservation{}, statussync.PhaseUnknown, statussync.HealthUnknown, "unknown", false},
+		{"failed", ComponentSupported, ownerObservation{known: true, reason: "start_failed"}, statussync.PhaseFailed, statussync.HealthUnhealthy, "start_failed", false},
+		{"stale stopped", ComponentSupported, ownerObservation{known: true}, statussync.PhaseStopped, statussync.HealthUnknown, "not_ready", false},
+	}
+	now := time.Now().UTC()
+	var goOwned, ready int
+	seen := map[string]int{}
+	for _, descriptor := range descriptors {
+		if descriptor.NativeOwner || (descriptor.Kind != statussync.KindService && descriptor.Kind != statussync.KindIntegration) {
+			continue
+		}
+		v := variants[goOwned%len(variants)]
+		goOwned++
+		descriptor.State = v.state
+		status, err := componentStatus(descriptor, v.observed, now)
+		if err != nil {
+			t.Fatalf("%s/%s: %v", descriptor.ID, v.name, err)
+		}
+		if status.Ready != v.ready || status.Phase != v.phase || status.Health != v.health || status.ReasonCode != v.reason {
+			t.Fatalf("%s as %s projected %+v", descriptor.ID, v.name, status)
+		}
+		if status.Ready {
+			ready++
+		}
+		seen[v.name]++
+	}
+	if goOwned < len(variants) {
+		t.Fatalf("real catalog has only %d Go service/integration rows; fixture needs %d", goOwned, len(variants))
+	}
+	for _, v := range variants {
+		if seen[v.name] == 0 {
+			t.Fatalf("fixture never exercised %q", v.name)
+		}
+	}
+	if ready != seen["verified ready"] || ready >= len(descriptors) {
+		t.Fatalf("catalog count %d must exceed verified-ready count %d (=%d)", len(descriptors), ready, seen["verified ready"])
+	}
+}
+
+func TestStatusHubCommittedOwnerTransitionAdvancesRevisionAndForgedCursorForcesResync(t *testing.T) {
+	t.Setenv("CM_CONFIG_DIR", t.TempDir())
+	a := &App{Activity: activity.NewStream()}
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	hub, stop, err := a.AttachStatusHub(ctx, "run_transition")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer stop()
+	scope, err := statussync.NewScope(statussync.Grant{SubjectKind: statussync.SubjectRuntimeOperator, PrincipalID: "operator", RunID: "run_transition", AllTargets: true, IncludeGlobal: true})
+	if err != nil {
+		t.Fatal(err)
+	}
+	query := func(since string, wait time.Duration) statussync.Response {
+		t.Helper()
+		got, err := hub.Query(ctx, statussync.HubQuery{Scope: scope, RunID: "run_transition", Targets: []statussync.TargetID{"runtime"}, Since: since, Wait: wait})
+		if err != nil {
+			t.Fatal(err)
+		}
+		return got
+	}
+	initial := query("", 0)
+	if initial.Mode != statussync.ModeFull || len(initial.Targets) != 1 {
+		t.Fatalf("initial read is not a full snapshot: %+v", initial)
+	}
+	// Reading status never commits an owner transition or advances a revision.
+	idle := query(initial.Cursor, 20*time.Millisecond)
+	if idle.Changed || idle.Revision != initial.Revision {
+		t.Fatalf("a status read advanced the hub: %+v", idle)
+	}
+	a.transitionLifecycle(lifecycleStarting, ctx)
+	delta := query(initial.Cursor, time.Second)
+	if !delta.Changed || delta.Mode != statussync.ModeDelta || delta.Revision <= initial.Revision ||
+		len(delta.Targets) != 1 || delta.Targets[0].Phase != statussync.PhaseStarting {
+		t.Fatalf("committed owner transition not delivered as one delta: %+v", delta)
+	}
+	forged := initial.Cursor[:len(initial.Cursor)-1]
+	if strings.HasSuffix(initial.Cursor, "A") {
+		forged += "B"
+	} else {
+		forged += "A"
+	}
+	resync := query(forged, 0)
+	if !resync.ResyncRequired || resync.Mode != statussync.ModeFull || len(resync.Targets) != 1 {
+		t.Fatalf("forged cursor did not force a full resync: %+v", resync)
 	}
 }

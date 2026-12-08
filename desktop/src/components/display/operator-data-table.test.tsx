@@ -1,8 +1,8 @@
 import { fireEvent, render, screen, within } from "@testing-library/react"
 import { describe, expect, it, vi } from "vitest"
 
-import { OperatorDataTable } from "./operator-data-table"
 import type { OperatorTablePagination } from "./operator-data-table"
+import { OperatorDataTable } from "./operator-data-table"
 
 type RecordRow = { id: string; title: string; count: number }
 const records: RecordRow[] = [
@@ -64,7 +64,7 @@ describe("OperatorDataTable", () => {
   it("supports mode changes, explicit load and guarded near-bottom scroll", () => {
     const paging = pagination({ mode: "infinite", totalLoaded: 2, hasMore: true })
     const { container, rerender } = render(table(records, paging))
-    const scroll = container.querySelector("[data-operator-table-scroll]")!
+    const scroll = container.querySelector("[data-operator-table-scroll] [data-slot='scroll-area-viewport']")!
     fireEvent.scroll(scroll)
     expect(paging.onLoadMore).not.toHaveBeenCalled()
     Object.defineProperties(scroll, { scrollHeight: { configurable: true, value: 300 }, clientHeight: { configurable: true, value: 200 }, scrollTop: { configurable: true, value: 60 } })

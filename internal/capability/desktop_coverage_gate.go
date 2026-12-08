@@ -6,6 +6,7 @@ import (
 	"go/parser"
 	"go/token"
 	"os"
+	slashpath "path"
 	"path/filepath"
 	"strings"
 	"unicode"
@@ -18,6 +19,18 @@ type DesktopCoverageReadiness struct {
 	OperationsGap    int
 	NativeGap        int
 	UIEntryGap       int
+	// UIEntryDeferred counts the exact future entry point owned by a plan that
+	// has not yet introduced its capability; it never relaxes current gaps.
+	UIEntryDeferred int
+}
+
+// desktopFutureEntryPoint matches only the canonical deferred Auto Prompt
+// session automation entry. Any other name, owner or wording stays a gap.
+func desktopFutureEntryPoint(entry DesktopCoverageEntryPoint) bool {
+	return entry.Name == "auto-prompt.session-automation" &&
+		entry.Owner == "chatgpt-web-shared-sessions" &&
+		entry.Status == DesktopCoverageGap &&
+		strings.HasPrefix(entry.Requirement, "Deferred future session-specific Auto Prompt")
 }
 
 func DesktopCoverageReadinessOf(report DesktopCoverageReport) DesktopCoverageReadiness {
@@ -38,7 +51,12 @@ func DesktopCoverageReadinessOf(report DesktopCoverageReport) DesktopCoverageRea
 		}
 	}
 	for _, entry := range report.UIEntryPoints {
-		if entry.Status == DesktopCoverageGap {
+		if entry.Status != DesktopCoverageGap {
+			continue
+		}
+		if desktopFutureEntryPoint(entry) {
+			counts.UIEntryDeferred++
+		} else {
 			counts.UIEntryGap++
 		}
 	}
@@ -70,6 +88,9 @@ func CheckDesktopCoverageEvidence(root string, report DesktopCoverageReport) err
 		if row.State != DesktopCoverageLive {
 			continue
 		}
+		if err := checkDesktopProductionSources(root, row.SourceEvidence); err != nil {
+			return fmt.Errorf("operation %s: %w", row.Operation, err)
+		}
 		if err := checkDesktopTestEvidence(root, row.TestEvidence); err != nil {
 			return fmt.Errorf("operation %s: %w", row.Operation, err)
 		}
@@ -96,8 +117,7 @@ func checkDesktopTestEvidence(root string, evidence []string) error {
 	for _, item := range evidence {
 		path, testName, ok := strings.Cut(item, "#")
 		if !ok || strings.TrimSpace(testName) == "" ||
-			!(strings.HasSuffix(path, ".test.ts") || strings.HasSuffix(path, ".test.tsx") ||
-				strings.HasSuffix(path, "_test.go")) {
+			!(isDesktopTestSourceName(path) || strings.HasSuffix(path, ".rs")) {
 			return fmt.Errorf("test evidence must name a test file and a specific test: %q", item)
 		}
 		if err := checkDesktopEvidenceFile(root, path); err != nil {
@@ -127,6 +147,9 @@ func desktopTestCaseDeclared(path, name string, source []byte) bool {
 			}
 		}
 		return false
+	}
+	if strings.HasSuffix(path, ".rs") {
+		return desktopRustCaseDeclared(name, source)
 	}
 	return desktopVitestCaseDeclared(name, source)
 }
@@ -298,8 +321,9 @@ func checkDesktopEvidenceFile(root, name string) error {
 }
 
 func checkDesktopEvidencePath(root, name string) error {
-	if name == "" || filepath.IsAbs(name) || filepath.Clean(name) != name ||
-		strings.HasPrefix(name, "..") || strings.Contains(name, "\\") {
+	if name == "" || name == "." || filepath.IsAbs(name) || slashpath.IsAbs(name) ||
+		slashpath.Clean(name) != name || name == ".." || strings.HasPrefix(name, "../") ||
+		strings.ContainsAny(name, "\\:") {
 		return fmt.Errorf("invalid source evidence path %q", name)
 	}
 	path := filepath.Join(root, filepath.FromSlash(name))

@@ -79,7 +79,40 @@ type InvokePayload struct {
 	Confirmed bool            `json:"confirmed,omitempty"`
 }
 
+// desktopStreamOperations maps stream-kind canonical operations to the
+// authenticated Desktop subscription that carries them. Unary invocation of
+// these operations is rejected: a snapshot handler must never masquerade as a
+// live stream.
+var desktopStreamOperations = map[capability.ID]string{
+	capability.ActivityStream:  StreamActivity,
+	capability.ExecutionStream: StreamExecutions,
+	capability.RequestStream:   StreamApprovals,
+	capability.LogsFollow:      StreamRuntimeEvents,
+}
+
+func desktopStreamReadiness(streams StreamSources, stream string) OperationReadiness {
+	available := false
+	switch stream {
+	case StreamActivity:
+		available = streams.Activity != nil
+	case StreamExecutions:
+		available = streams.Executions != nil
+	case StreamApprovals:
+		available = streams.Approvals != nil && streams.Approvals.Events() != nil
+	case StreamRuntimeEvents:
+		available = streams.Events != nil
+	}
+	if !available {
+		return OperationReadiness{UnavailableReason: "the " + stream + " owner stream is unavailable in this runtime"}
+	}
+	return OperationReadiness{Ready: true}
+}
+
 func BuildOperationCatalog(dispatcher OperationDispatcher) OperationCatalog {
+	return buildOperationCatalog(dispatcher, StreamSources{})
+}
+
+func buildOperationCatalog(dispatcher OperationDispatcher, streams StreamSources) OperationCatalog {
 	generated := productadapter.GeneratedContract()
 	catalog := OperationCatalog{
 		Version:                    1,
@@ -99,6 +132,9 @@ func BuildOperationCatalog(dispatcher OperationDispatcher) OperationCatalog {
 		}
 		presentation, _ := productadapter.PresentationFor(spec.ID, "")
 		readiness := desktopOperationReadiness(dispatcher, spec, contract)
+		if stream, routed := desktopStreamOperations[spec.ID]; routed && contract.State != capability.SurfaceExempt {
+			readiness = desktopStreamReadiness(streams, stream)
+		}
 		catalog.Operations = append(catalog.Operations, OperationDescriptor{
 			ID: spec.ID, Kind: spec.Kind, Audience: spec.Audience, Authorization: spec.Authorization,
 			Risk: spec.Risk, Confirmation: spec.Confirmation, Effects: spec.Effects,
@@ -110,7 +146,11 @@ func BuildOperationCatalog(dispatcher OperationDispatcher) OperationCatalog {
 }
 
 func BuildOperationCatalogPage(dispatcher OperationDispatcher, request OperationCatalogRequest) OperationCatalogPage {
-	catalog := BuildOperationCatalog(dispatcher)
+	return buildOperationCatalogPage(dispatcher, StreamSources{}, request)
+}
+
+func buildOperationCatalogPage(dispatcher OperationDispatcher, streams StreamSources, request OperationCatalogRequest) OperationCatalogPage {
+	catalog := buildOperationCatalog(dispatcher, streams)
 	offset := request.Offset
 	if offset < 0 {
 		offset = 0
@@ -159,8 +199,16 @@ func decodeOperationCatalogRequest(raw json.RawMessage) (OperationCatalogRequest
 }
 
 func desktopOperationReadiness(dispatcher OperationDispatcher, spec capability.Spec, contract capability.SurfaceContract) OperationReadiness {
+	if protectedTunnelCredentialOnly(spec.ID) {
+		return OperationReadiness{UnavailableReason: "Tunnel keys require the protected native one-time credential entry"}
+	}
 	if spec.ID == capability.AuthMCPRotate {
-		return OperationReadiness{UnavailableReason: "MCP token rotation requires a trusted one-time credential delivery path"}
+		// Rotation is served only by the protected native entry that delivers
+		// the one-time token; the generic JSON dispatcher still rejects it.
+		if dispatcher == nil || !dispatcher.Bound(spec.ID) {
+			return OperationReadiness{UnavailableReason: "canonical operation is not bound in this runtime"}
+		}
+		return OperationReadiness{Ready: true}
 	}
 	if legacyCloudflareAssetAction(spec.ID) {
 		return OperationReadiness{UnavailableReason: "Cloudflare is a linked transport; standalone asset installation and removal are unavailable"}
@@ -180,7 +228,18 @@ func desktopOperationReadiness(dispatcher OperationDispatcher, spec capability.S
 
 func dispatchDesktopOperation(ctx context.Context, dispatcher OperationDispatcher, name string, raw json.RawMessage) (any, error) {
 	operation := capability.ID(strings.TrimSpace(name))
-	if operation == capability.AuthMCPRotate || legacyCloudflareAssetAction(operation) {
+	if _, routed := desktopStreamOperations[operation]; routed {
+		// Stream operations are only available as authenticated subscriptions.
+		return nil, applicationOperationError(application.ErrorUnsupported)
+	}
+	if protectedTunnelCredentialOnly(operation) {
+		return nil, applicationOperationError(application.ErrorUnsupported)
+	}
+	if operation == capability.RuntimeServiceRestart {
+		// Desktop restart is owned by the component action receipt path.
+		return nil, applicationOperationError(application.ErrorUnsupported)
+	}
+	if IsProtectedDesktopRequest(name) || operation == capability.AuthMCPRotate || operation == capability.TelegramSetup || legacyCloudflareAssetAction(operation) {
 		return nil, applicationOperationError(application.ErrorUnsupported)
 	}
 	spec, ok := capability.Lookup(operation)
@@ -208,7 +267,12 @@ func dispatchDesktopOperation(ctx context.Context, dispatcher OperationDispatche
 	if requiresDesktopConfirmation(spec) && !payload.Confirmed {
 		return nil, applicationOperationError(application.ErrorInvalidArgument)
 	}
-	if operation == capability.IntegrationTypeSafeEnable || operation == capability.IntegrationTypeSafeDisable {
+	if genericTunnelInputCarriesCredential(operation, payload.Input) {
+		return nil, applicationOperationError(application.ErrorInvalidArgument)
+	}
+	if operation == capability.IntegrationTypeSafeEnable || operation == capability.IntegrationTypeSafeDisable ||
+		operation == capability.ConfigMigrate || operation == capability.ConfigMigrateSecrets ||
+		operation == capability.LogsPath || operation == capability.LogsClear {
 		if _, err := decodeStrictJSON[struct{}](payload.Input); err != nil {
 			return nil, applicationOperationError(application.ErrorInvalidArgument)
 		}
@@ -230,6 +294,9 @@ func dispatchDesktopOperation(ctx context.Context, dispatcher OperationDispatche
 			RuntimeRunning: about.RuntimeRunning, MachineUptimeOK: about.MachineUptimeOK,
 			ServerUptime: about.ServerUptime.String(), MachineUptime: about.MachineUptime.String(),
 		}, nil
+	}
+	if projected, ok := projectDesktopMaintenance(operation, result.Value); ok {
+		return projected, nil
 	}
 	return result.Value, nil
 }
@@ -310,9 +377,11 @@ func requiresDesktopConfirmation(spec capability.Spec) bool {
 		spec.ID == capability.TunnelConfigure || spec.ID == capability.TunnelUse ||
 		spec.ID == capability.TunnelUpdate || spec.ID == capability.TunnelAdminKeyVerify ||
 		spec.ID == capability.AuthMCPEnable || spec.ID == capability.AuthMCPDisable ||
-		spec.ID == capability.ConfigSet ||
+		spec.ID == capability.ConfigSet || spec.ID == capability.ConfigMigrate || spec.ID == capability.ConfigMigrateSecrets ||
 		spec.ID == capability.IntegrationCodeGraphWorkspaceInit ||
 		spec.ID == capability.IntegrationCodeGraphWorkspaceSync ||
+		spec.ID == capability.IntegrationRTKInstall || spec.ID == capability.IntegrationCodeGraphInstall ||
+		spec.ID == capability.IntegrationChatGPTWebLogin || spec.ID == capability.IntegrationChatGPTWebLogout ||
 		spec.ID == capability.ManagedAgentCancel ||
 		spec.ID == capability.IntegrationTypeSafeEnable || spec.ID == capability.IntegrationTypeSafeDisable
 }

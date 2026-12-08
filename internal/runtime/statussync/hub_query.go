@@ -234,7 +234,7 @@ func (h *Hub) readLocked(query HubQuery) (Response, error) {
 				if err := bound.Target.Validate(); err != nil {
 					return Response{}, errors.New("invalid canonical target projection")
 				}
-				selected = append(selected, cloneTarget(bound.Target))
+				selected = append(selected, query.Scope.view(bound.Target))
 			}
 			sort.Slice(selected, func(i, j int) bool { return selected[i].ID < selected[j].ID })
 			response.Targets = selected
@@ -290,7 +290,7 @@ func (h *Hub) readLocked(query HubQuery) (Response, error) {
 			return value != nil && (query.WorkspaceID == "" || value.WorkspaceID == query.WorkspaceID) && query.Scope.allowed(*value)
 		}
 		if visible(item.after) {
-			response.Targets = append(response.Targets, cloneTarget(item.after.Target))
+			response.Targets = append(response.Targets, query.Scope.view(item.after.Target))
 			matched[id] = true
 		} else if visible(item.before) {
 			response.Removed = append(response.Removed, id)
@@ -341,7 +341,7 @@ func selectCached(s Scope, runID, workspace string, requested []TargetID, candid
 			return nil, errors.New("duplicate scoped status target")
 		}
 		matched[bound.Target.ID] = true
-		result = append(result, cloneTarget(bound.Target))
+		result = append(result, s.view(bound.Target))
 	}
 	if len(requested) > 0 && len(matched) != len(wanted) {
 		return nil, ErrNotFound

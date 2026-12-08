@@ -248,8 +248,8 @@ jobs:
         env:
           CM_CONFIG_DIR: ${{ runner.temp }}/cm-desktop-parity
         run: |
-          go run ./cmd/desktopcoverage -check
-          go test -count=1 -run '^TestDesktopCoverage|^TestDesktopParity' ./internal/capability
+          go run ./cmd/desktopcoverage -check -require-active
+          go test -count=1 -run '^TestDesktopCoverage|^TestDesktopParity|^TestDesktopActivation|^TestDesktopEntryPoint|^TestDesktopRust|^TestDesktopEvidence|^TestDesktopRestart' ./internal/capability
 
       - name: Go coverage gate
         if: needs.changes.outputs.full == 'true'
@@ -539,6 +539,17 @@ jobs:
         if: needs.changes.outputs.full == 'true' && runner.os == 'Windows'
         shell: powershell
         run: ./scripts/installer/test-powershell.ps1
+
+      - name: Desktop parity evidence and portable Desktop transport proofs
+        if: needs.changes.outputs.full == 'true' && runner.os == 'Windows'
+        shell: bash
+        env:
+          CM_CONFIG_DIR: ${{ runner.temp }}/cm-desktop-parity-windows
+        run: |
+          mkdir -p "$CM_CONFIG_DIR"
+          go run ./cmd/desktopcoverage -check -require-active
+          go test -count=1 -run '^TestDesktopCoverage|^TestDesktopParity|^TestDesktopActivation|^TestDesktopEntryPoint|^TestDesktopRust|^TestDesktopEvidence' ./internal/capability
+          go test -count=1 -run '^TestProtectedNamesAreExact|^TestProtectedMCPRotation|^TestDesktopTunnelManagementThroughGoOwner|^TestDesktopManagedInstallThroughGoOwner|^TestDesktopManagedExecutableInstall' ./internal/runtime/desktoptransport
 
       - name: Install pinned Inno Setup for Windows setup smoke
         if: needs.changes.outputs.full == 'true' && runner.os == 'Windows'

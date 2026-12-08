@@ -80,6 +80,14 @@ cargo test --manifest-path desktop/src-tauri/Cargo.toml --locked --all-targets
 
 CI runs pinned Rust 1.99.0 format, check, Clippy and tests on Linux and Windows after preparing the Desktop frontend assets. Dedicated Go race and regression jobs cover agent lifecycle, background delivery, upstream, integrations and installer/release integrity. These checks do not package or sign the Tauri application. `native:dev` starts the Tauri shell with the Desktop Vite dev server. `native:build` performs a non-bundled native launcher build; installer/signing/release packaging is a separate release concern.
 
+Fully native Windows development (Desktop app and Go runtime both on Windows, no WSL):
+
+```powershell
+.\scripts\dev\desktop.ps1
+```
+
+The script sets `CODEMCP_DESKTOP_NATIVE_DEV_ROOT` to the checkout and runs `native:dev`. The launcher builds the Go CLI with `go build` into `%LOCALAPPDATA%\codemcp\desktop-dev\<hash>\cm.exe`, rebuilds it when Go sources are newer, and does not enumerate WSL distributions. Select the **Native Windows** runtime target; Developer Mode then offers the same rebuild-and-restart flow as the WSL profile (`pnpm.cmd build:embedded`, `go build`, `cm.exe _desktop restart`). The source directory must be a local drive path (UNC and `\\wsl$` paths are rejected). Requires Go and pnpm on `PATH`.
+
 Windows native WebView2 acceptance is available from a native Windows checkout:
 
 ```powershell

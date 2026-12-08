@@ -1,11 +1,11 @@
 import { act, render, screen } from "@testing-library/react"
 import { beforeEach, describe, expect, it, vi } from "vitest"
 
+import { RuntimeTransportsPanel } from "./runtime-transports"
 import {
   readTransportSnapshot,
   type TransportSnapshot,
 } from "./runtime-transports-model"
-import { RuntimeTransportsPanel } from "./runtime-transports"
 
 vi.mock("./runtime-transports-model", () => ({
   readTransportSnapshot: vi.fn(),

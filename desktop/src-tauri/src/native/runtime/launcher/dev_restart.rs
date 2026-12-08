@@ -60,8 +60,8 @@ test -x "$binary"
 exec "$binary" _desktop restart --target-id "$expected" --scope "$scope" --confirmed
 "#;
 
-pub(crate) trait WslDevRestartExecutor {
-    fn is_wsl_dev_target(&self, locator: &RuntimeTargetLocator) -> bool;
+pub(crate) trait DevRestartExecutor {
+    fn is_dev_target(&self, locator: &RuntimeTargetLocator) -> bool;
     fn run_dev_step<'a>(
         &'a self,
         locator: &'a RuntimeTargetLocator,
@@ -71,7 +71,7 @@ pub(crate) trait WslDevRestartExecutor {
     ) -> impl std::future::Future<Output = Result<(), RuntimeLauncherError>> + Send + 'a;
 }
 
-impl WslDevRestartExecutor for CommandRuntimeLauncher {
+impl CommandRuntimeLauncher {
     fn is_wsl_dev_target(&self, locator: &RuntimeTargetLocator) -> bool {
         self.platform == HostPlatform::Windows
             && locator.kind == RuntimeTargetKind::Wsl
@@ -83,6 +83,58 @@ impl WslDevRestartExecutor for CommandRuntimeLauncher {
             })
     }
 
+    /// Windows-hosted steps: argv-only process launches, never a shell.
+    async fn run_native_dev_step(
+        &self,
+        target_id: &str,
+        scope: &str,
+        step: DevRestartStep,
+    ) -> Result<(), RuntimeLauncherError> {
+        let source = self
+            .native_dev
+            .as_ref()
+            .expect("validated development profile")
+            .source_dir
+            .clone();
+        match step {
+            DevRestartStep::Frontend => {
+                let args = [
+                    "--dir".to_owned(),
+                    source.join("desktop").to_string_lossy().into_owned(),
+                    "build:embedded".to_owned(),
+                ];
+                self.runner
+                    .run("pnpm.cmd", &args, DEV_FRONTEND_TIMEOUT)
+                    .await?;
+            }
+            DevRestartStep::Runtime => {
+                self.native_dev_binary(true).await?;
+            }
+            DevRestartStep::Restart => {
+                let binary = self.native_dev_binary(false).await?;
+                let args = [
+                    "_desktop".to_owned(),
+                    "restart".to_owned(),
+                    "--target-id".to_owned(),
+                    target_id.to_owned(),
+                    "--scope".to_owned(),
+                    scope.to_owned(),
+                    "--confirmed".to_owned(),
+                ];
+                self.runner
+                    .run(&binary.to_string_lossy(), &args, DEV_RESTART_TIMEOUT)
+                    .await?;
+            }
+        }
+        Ok(())
+    }
+}
+
+impl DevRestartExecutor for CommandRuntimeLauncher {
+    fn is_dev_target(&self, locator: &RuntimeTargetLocator) -> bool {
+        self.native_dev_active(locator.kind) || self.is_wsl_dev_target(locator)
+    }
+
     async fn run_dev_step(
         &self,
         locator: &RuntimeTargetLocator,
@@ -90,9 +142,9 @@ impl WslDevRestartExecutor for CommandRuntimeLauncher {
         scope: &str,
         step: DevRestartStep,
     ) -> Result<(), RuntimeLauncherError> {
-        if !self.is_wsl_dev_target(locator) {
+        if !self.is_dev_target(locator) {
             return Err(RuntimeLauncherError::Contract(
-                "WSL development profile is required".into(),
+                "development profile is required".into(),
             ));
         }
         if matches!(step, DevRestartStep::Restart)
@@ -102,6 +154,9 @@ impl WslDevRestartExecutor for CommandRuntimeLauncher {
             return Err(RuntimeLauncherError::Contract(
                 "invalid development restart target or service scope".into(),
             ));
+        }
+        if self.native_dev_active(locator.kind) {
+            return self.run_native_dev_step(target_id, scope, step).await;
         }
         let dev = self
             .wsl_dev
@@ -123,11 +178,6 @@ impl WslDevRestartExecutor for CommandRuntimeLauncher {
             dev.source_dir.clone(),
         ];
         if matches!(step, DevRestartStep::Restart) {
-            if scope != "user" && scope != "system" {
-                return Err(RuntimeLauncherError::Contract(
-                    "unsupported managed service scope".into(),
-                ));
-            }
             args.push(target_id.to_owned());
             args.push(scope.to_owned());
         }
@@ -220,7 +270,12 @@ mod tests {
 
     #[async_trait]
     impl CommandRunner for CountingRunner {
-        async fn run(&self, _: &str, _: &[String], _: Duration) -> Result<CommandOutput, RuntimeLauncherError> {
+        async fn run(
+            &self,
+            _: &str,
+            _: &[String],
+            _: Duration,
+        ) -> Result<CommandOutput, RuntimeLauncherError> {
             *self.0.lock().unwrap() += 1;
             Ok(CommandOutput { stdout: Vec::new() })
         }
@@ -236,6 +291,7 @@ mod tests {
             wsl_program: "wsl.exe".into(),
             wsl_runtime_program: "cm".into(),
             wsl_dev: dev,
+            native_dev: None,
         };
         let profile = WslDevRuntime {
             distribution: "Ubuntu".into(),
@@ -243,14 +299,120 @@ mod tests {
         };
         let locator = RuntimeTargetLocator::wsl("Ubuntu");
         for (launcher, target, scope) in [
-            (build(HostPlatform::Linux, Some(profile.clone())), "target_0123456789abcdef", "user"),
-            (build(HostPlatform::Windows, None), "target_0123456789abcdef", "user"),
-            (build(HostPlatform::Windows, Some(profile.clone())), "target_invalid!", "user"),
-            (build(HostPlatform::Windows, Some(profile.clone())), "target_0123456789abcdef", "invalid"),
+            (
+                build(HostPlatform::Linux, Some(profile.clone())),
+                "target_0123456789abcdef",
+                "user",
+            ),
+            (
+                build(HostPlatform::Windows, None),
+                "target_0123456789abcdef",
+                "user",
+            ),
+            (
+                build(HostPlatform::Windows, Some(profile.clone())),
+                "target_invalid!",
+                "user",
+            ),
+            (
+                build(HostPlatform::Windows, Some(profile.clone())),
+                "target_0123456789abcdef",
+                "invalid",
+            ),
         ] {
-            assert!(launcher.run_dev_step(&locator, target, scope, DevRestartStep::Restart).await.is_err());
+            assert!(launcher
+                .run_dev_step(&locator, target, scope, DevRestartStep::Restart)
+                .await
+                .is_err());
         }
         assert_eq!(*runner.0.lock().unwrap(), 0);
+    }
+
+    #[derive(Default)]
+    struct RecordingRunner(Mutex<Vec<(String, Vec<String>)>>);
+
+    #[async_trait]
+    impl CommandRunner for RecordingRunner {
+        async fn run(
+            &self,
+            program: &str,
+            args: &[String],
+            _: Duration,
+        ) -> Result<CommandOutput, RuntimeLauncherError> {
+            // Emulate `go build -o <path>` so the launcher can install the result.
+            if let Some(position) = args.iter().position(|value| value == "-o") {
+                std::fs::write(&args[position + 1], b"cm").unwrap();
+            }
+            self.0
+                .lock()
+                .unwrap()
+                .push((program.to_owned(), args.to_vec()));
+            Ok(CommandOutput { stdout: Vec::new() })
+        }
+    }
+
+    #[cfg(windows)]
+    #[tokio::test]
+    async fn native_windows_development_steps_use_argv_only_and_the_cached_cli() {
+        let source =
+            std::env::temp_dir().join(format!("codemcp-native-steps-{}", std::process::id()));
+        std::fs::create_dir_all(&source).unwrap();
+        let runner = Arc::new(RecordingRunner::default());
+        let launcher = CommandRuntimeLauncher {
+            runner: runner.clone(),
+            platform: HostPlatform::Windows,
+            native_runtime_program: "cm".into(),
+            wsl_program: "wsl.exe".into(),
+            wsl_runtime_program: "cm".into(),
+            wsl_dev: None,
+            native_dev: Some(NativeDevRuntime {
+                source_dir: source.clone(),
+            }),
+        };
+        let locator = RuntimeTargetLocator::native(RuntimeTargetKind::NativeWindows);
+        let target = "target_0123456789abcdef";
+        for step in [
+            DevRestartStep::Frontend,
+            DevRestartStep::Runtime,
+            DevRestartStep::Restart,
+        ] {
+            launcher
+                .run_dev_step(&locator, target, "user", step)
+                .await
+                .unwrap();
+        }
+        let binary = launcher.native_dev_binary(false).await.unwrap();
+        let calls = runner.0.lock().unwrap().clone();
+        let _ = std::fs::remove_dir_all(binary.parent().unwrap());
+        let _ = std::fs::remove_dir_all(&source);
+        assert_eq!(calls.len(), 3);
+        assert_eq!(calls[0].0, "pnpm.cmd");
+        assert_eq!(calls[0].1[2], "build:embedded");
+        assert_eq!(calls[1].0, "go");
+        assert_eq!(&calls[1].1[..2], ["build", "-C"]);
+        assert_eq!(calls[2].0, binary.to_string_lossy());
+        assert_eq!(
+            calls[2].1,
+            [
+                "_desktop",
+                "restart",
+                "--target-id",
+                target,
+                "--scope",
+                "user",
+                "--confirmed"
+            ]
+        );
+        // Wrong host or target kind must not reach any process.
+        assert!(launcher
+            .run_dev_step(
+                &RuntimeTargetLocator::wsl("Ubuntu"),
+                target,
+                "user",
+                DevRestartStep::Runtime
+            )
+            .await
+            .is_err());
     }
     #[test]
     fn scripts_never_interpolate_external_values_or_use_cached_build_check() {

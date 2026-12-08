@@ -73,7 +73,7 @@ func (h *Hub) QueryFullPage(ctx context.Context, query HubQuery, pageAfter Targe
 			h.mu.Unlock()
 			return Response{}, errors.New("invalid canonical target projection")
 		}
-		response.Targets = append(response.Targets, cloneTarget(bound.Target))
+		response.Targets = append(response.Targets, query.Scope.view(bound.Target))
 	}
 	if len(ids) > limit {
 		response.NextPage = response.Targets[last-1].ID

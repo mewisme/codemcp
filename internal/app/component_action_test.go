@@ -265,3 +265,139 @@ func TestComponentActionLedgerKeepsAllActiveRecordsAtCapacity(t *testing.T) {
 		t.Fatalf("active operations discarded: %d %d", len(l.active), len(l.order))
 	}
 }
+
+func TestComponentStatusAllowsOnlyDescriptorBoundRestartForReadyRuntime(t *testing.T) {
+	a, scope, request, cleanup := targetActionFixture(t)
+	defer cleanup()
+	allowed := func(targets []statussync.BoundTarget, id statussync.TargetID) []statussync.Eligibility {
+		for _, bound := range targets {
+			if bound.Target.ID == id {
+				return bound.Target.Actions
+			}
+		}
+		t.Fatalf("missing target %s", id)
+		return nil
+	}
+	candidates, err := a.componentStatusCandidates(request.RunID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, action := range allowed(candidates, request.Target) {
+		if !action.Supported || action.Allowed {
+			t.Fatalf("an unconfigured owner must stay supported but denied: %+v", action)
+		}
+	}
+	if _, err := a.Config.Update(func(cfg config.Config) (config.Config, error) {
+		cfg.Tunnel.ID, cfg.Tunnel.APIKey = "tunnel_synthetic", "synthetic-key"
+		return cfg, nil
+	}); err != nil {
+		t.Fatal(err)
+	}
+	candidates, err = a.componentStatusCandidates(request.RunID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, action := range allowed(candidates, request.Target) {
+		if !action.Supported || !action.Allowed {
+			t.Fatalf("descriptor-bound action was not allowed for a ready runtime: %+v", action)
+		}
+	}
+	if got := allowed(candidates, "runtime"); len(got) != 0 {
+		t.Fatalf("runtime inspect-only target gained actions: %+v", got)
+	}
+	for _, bound := range candidates {
+		for _, action := range bound.Target.Actions {
+			if action.Allowed && (bound.Target.Kind != statussync.KindService && bound.Target.Kind != statussync.KindUpstream) {
+				t.Fatalf("non-service target %s allowed %+v", bound.Target.ID, action)
+			}
+		}
+	}
+	selected, err := scope.Select(request.RunID, "", []statussync.TargetID{request.Target}, candidates)
+	if err != nil || len(selected) != 1 || len(selected[0].Actions) == 0 || !selected[0].Actions[0].Allowed {
+		t.Fatalf("operator scope lost projected permission: %+v %v", selected, err)
+	}
+	_, _, runCtx := a.lifecycleSnapshot()
+	a.transitionLifecycle(lifecycleStopping, runCtx)
+	stopping, err := a.componentStatusCandidates(request.RunID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, bound := range stopping {
+		for _, action := range bound.Target.Actions {
+			if action.Allowed {
+				t.Fatalf("stopping runtime still allows %s %+v", bound.Target.ID, action)
+			}
+		}
+	}
+	other, err := a.componentStatusCandidates("run_other")
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, bound := range other {
+		for _, action := range bound.Target.Actions {
+			if action.Allowed {
+				t.Fatalf("foreign run projected permission for %s", bound.Target.ID)
+			}
+		}
+	}
+}
+
+func TestDegradedComponentOperationIsPromotedOnlyByOwnerHealthAndOnlyForItself(t *testing.T) {
+	a, _, request, cleanup := targetActionFixture(t)
+	defer cleanup()
+	_, generation, runCtx := a.lifecycleSnapshot()
+	ledger := a.componentActionLedger
+	reserve := func(key string) ComponentOperation {
+		t.Helper()
+		record, _, err := ledger.reserve(ComponentOperation{RunID: request.RunID, Target: request.Target, Action: request.Action, Actor: "operator_a", RunGeneration: generation}, key)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return ledger.transition(record.ID, OperationDegraded, "not_ready")
+	}
+	notReady := reserve("promotion_a")
+	var healthy atomic.Bool
+	done := make(chan struct{})
+	go func() {
+		a.verifyDegradedComponentAction(runCtx, ledger, notReady, generation, healthy.Load, time.Millisecond, 5*time.Second)
+		close(done)
+	}()
+	time.Sleep(20 * time.Millisecond)
+	if current, _ := ledger.current(request.Target); current.Step != OperationDegraded {
+		t.Fatalf("operation was promoted without owner health: %+v", current)
+	}
+	healthy.Store(true)
+	select {
+	case <-done:
+	case <-time.After(3 * time.Second):
+		t.Fatal("verification did not finish")
+	}
+	if current, _ := ledger.current(request.Target); current.ID != notReady.ID || current.Step != OperationReady || current.ReasonCode != "" {
+		t.Fatalf("owner health did not promote the same operation: %+v", current)
+	}
+	failed := ledger.transition(reserve("promotion_b").ID, OperationFailed, "restart_failed")
+	if promoted, ok := ledger.promoteVerified(failed.ID); ok || promoted.Step == OperationReady {
+		t.Fatalf("a failed operation must never be promoted: %+v", promoted)
+	}
+	older := reserve("promotion_c")
+	newer, _, err := ledger.reserve(ComponentOperation{RunID: request.RunID, Target: request.Target, Action: request.Action, Actor: "operator_a", RunGeneration: generation}, "promotion_d")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, ok := ledger.promoteVerified(older.ID); !ok {
+		t.Fatal("record promotion requires only the degraded/not_ready record itself")
+	}
+	ledger.mu.Lock()
+	active := ledger.active[request.Target]
+	ledger.mu.Unlock()
+	if active != newer.ID {
+		t.Fatalf("promotion disturbed the newer operation's active fence: %q", active)
+	}
+	ledger.transition(older.ID, OperationDegraded, "not_ready")
+	ledger.mu.Lock()
+	active = ledger.active[request.Target]
+	ledger.mu.Unlock()
+	if active != newer.ID {
+		t.Fatalf("a late terminal transition of an older operation cleared the newer fence: %q", active)
+	}
+}

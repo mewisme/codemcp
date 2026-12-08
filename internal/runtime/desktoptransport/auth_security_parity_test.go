@@ -101,10 +101,22 @@ func TestDesktopAuthStatusAndPolicyAuthenticatedGoOwnerParity(t *testing.T) {
 		t.Fatal("missing canonical MCP token rotation operation")
 	}
 	surface, ok := rotate.Surface(capability.SurfaceDesktop)
-	if !ok || desktopOperationReadiness(dispatcher, rotate, surface).Ready {
-		t.Fatal("generic Desktop operations advertised raw-token rotation as available")
+	if !ok || !desktopOperationReadiness(dispatcher, rotate, surface).Ready {
+		t.Fatal("bound MCP token rotation must be advertised through its protected native entry")
 	}
 	reject(capability.AuthMCPRotate, map[string]any{}, true, desktopprotocol.ErrorUnsupported)
+	protectedRotate := capability.ID(ProtectedMCPRotateRequest)
+	reject(protectedRotate, map[string]any{}, false, desktopprotocol.ErrorInvalidArgument)
+	reject(protectedRotate, map[string]any{"token": "forged"}, true, desktopprotocol.ErrorInvalidArgument)
+	rotated := call(protectedRotate, map[string]any{}, true)
+	if rotated.Error != nil {
+		t.Fatalf("protected rotation denied: %+v", rotated.Error)
+	}
+	var rotation application.AuthRotationResult
+	if err := json.Unmarshal(rotated.Payload, &rotation); err != nil || rotation.Token == "" || rotation.Token == initialized.MCPToken || !rotation.Status.MCPConfigured {
+		t.Fatalf("protected rotation returned no new one-time token: err=%v %+v", err, rotation.Status)
+	}
+	initialized.MCPToken = rotation.Token
 	initial := success(capability.AuthStatus, map[string]any{}, false)
 	if !initial.MCPEnabled || !initial.MCPConfigured || initial.CleartextHTTP || initial.UnauthenticatedLoopback {
 		t.Fatalf("default Go authentication flags not preserved: %+v", initial)

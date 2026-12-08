@@ -1,6 +1,7 @@
 import { CircleCheck, FolderKanban } from "lucide-react"
 import { useNavigate } from "react-router-dom"
 
+import { StallGuard } from "@/components/display/load-stalled"
 import { StatusBadge } from "@/components/display/status-badge"
 import {
   Card,
@@ -28,7 +29,9 @@ export function ProjectAccessCard({
   overviewLoading,
   connected,
   status,
+  onRetry,
 }: {
+  onRetry: () => void
   importantWorkspaces: Workspace[]
   workspaces: Workspace[]
   overviewLoading: boolean
@@ -54,10 +57,15 @@ export function ProjectAccessCard({
       <CardContent>
         {(overviewLoading || (connected && status === null)) &&
         !workspaces.length ? (
-          <div className="flex flex-col gap-2">
-            <Skeleton className="h-12 w-full" />
-            <Skeleton className="h-12 w-full" />
-          </div>
+          <StallGuard
+            onRetry={onRetry}
+            title="Workspaces are taking too long to load"
+          >
+            <div className="flex flex-col gap-2">
+              <Skeleton className="h-12 w-full" />
+              <Skeleton className="h-12 w-full" />
+            </div>
+          </StallGuard>
         ) : importantWorkspaces.length ? (
           <ItemGroup>
             {importantWorkspaces.map((workspace) => (

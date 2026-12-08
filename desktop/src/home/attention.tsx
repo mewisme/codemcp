@@ -92,7 +92,8 @@ export function AttentionCard({
                       Inspect service readiness and configuration.
                     </ItemDescription>
                   </ItemContent>
-                  <ItemActions className="shrink-0">
+                  <ItemActions className="shrink-0 text-xs font-medium">
+                    Open Connections
                     <ArrowRight />
                   </ItemActions>
                 </button>

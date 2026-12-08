@@ -1,6 +1,7 @@
 import type { SettingResult } from "@/lib/api-types"
 import type { canonicalPresentationContract } from "@/lib/operation-presentation.generated"
 import type { StatusOverview, Tool, Workspace } from "@/lib/runtime-domain"
+import type { ConfigMutationReceipt } from "@/native/protected"
 
 type CanonicalOperation = keyof typeof canonicalPresentationContract.operations
 
@@ -52,6 +53,17 @@ export type RuntimeOperationInput<K extends RuntimeOperation> =
 export type RuntimeOperationOutput<K extends RuntimeOperation> =
   RuntimeOperationMap[K]["output"]
 
+/** Canonical setting result, or the allowlisted receipt of a protected Desktop mutation. */
+export type SettingMutationOutcome = SettingResult | ConfigMutationReceipt
+
+export type SettingMutationOptions = {
+  action?: "set" | "unset" | "rotate" | "verify"
+  expectedValue?: string
+  secretSource?: string
+  /** config.json revision captured when the value was rendered (protected Desktop path). */
+  expectedRevision?: number
+}
+
 export type RuntimeInvokeOptions = { confirmed?: boolean }
 
 export interface RuntimeOperationTransport {
@@ -77,12 +89,8 @@ export interface RuntimeClient {
   setSetting(
     key: string,
     value: string,
-    options?: {
-      action?: "set" | "unset" | "rotate" | "verify"
-      expectedValue?: string
-      secretSource?: string
-    }
-  ): Promise<SettingResult>
+    options?: SettingMutationOptions
+  ): Promise<SettingMutationOutcome>
 }
 
 export abstract class CanonicalRuntimeClient implements RuntimeClient {
@@ -129,12 +137,8 @@ export abstract class CanonicalRuntimeClient implements RuntimeClient {
   setSetting(
     key: string,
     value: string,
-    options: {
-      action?: "set" | "unset" | "rotate" | "verify"
-      expectedValue?: string
-      secretSource?: string
-    } = {}
-  ) {
+    options: SettingMutationOptions = {}
+  ): Promise<SettingMutationOutcome> {
     return this.transport.invoke("config.set", {
       Action: options.action ?? "set",
       Key: key,

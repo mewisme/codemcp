@@ -74,6 +74,9 @@ type Server struct {
 	server   *http.Server
 	path     string
 	trace    tracepkg.Observer
+	// cancelStreams ends long-lived SSE handlers, which http.Server.Shutdown
+	// would otherwise wait on until its deadline.
+	cancelStreams context.CancelFunc
 }
 
 func runtimeControlPath() string { return runtimecontrol.Path() }
@@ -427,8 +430,10 @@ func StartContext(ctx context.Context, options Options) (*Server, error) {
 	mux.HandleFunc("/executions/stream", authenticatedControl(controlState.Token, http.MethodGet, func(w http.ResponseWriter, r *http.Request) {
 		serveRuntimeExecutionFeed(w, r, options.Executions)
 	}))
+	streamCtx, cancelStreams := context.WithCancel(context.Background())
 	server := newHTTPServer(mux)
-	control := &Server{state: controlState, listener: listener, server: server, path: path, trace: tracepkg.ObserverFromContext(ctx)}
+	server.BaseContext = func(net.Listener) context.Context { return streamCtx }
+	control := &Server{state: controlState, listener: listener, server: server, path: path, trace: tracepkg.ObserverFromContext(ctx), cancelStreams: cancelStreams}
 	go serveRuntimeControl(server, listener, options.Log)
 	span.EndMessage("Runtime control endpoint started", tracepkg.String("address", controlState.Address), tracepkg.String("state_file", path), tracepkg.Int64("state_bytes", int64(len(stateData))))
 	return control, nil
@@ -688,6 +693,9 @@ func (c *Server) Close() error {
 		return nil
 	}
 	span := tracepkg.StartObserver(c.trace, "CONTROL", "runtime.control.cleanup", "Cleaning up runtime control endpoint", tracepkg.String("address", c.state.Address), tracepkg.String("state_file", c.path))
+	if c.cancelStreams != nil {
+		c.cancelStreams()
+	}
 	ctx, cancel := context.WithTimeout(context.Background(), 2*time.Second)
 	defer cancel()
 	shutdownSpan := tracepkg.StartObserver(c.trace, "CONTROL", "runtime.control.shutdown", "Shutting down runtime control HTTP server", tracepkg.String("address", c.state.Address))

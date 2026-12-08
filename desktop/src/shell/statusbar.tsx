@@ -5,6 +5,7 @@ import {
   statusToneColorClasses,
 } from "@/components/display/status-badge-tone"
 import { cn } from "@/lib/utils"
+import { useDataHealthState } from "@/runtime/data-health-context"
 import type { DesktopShellPhase } from "@/runtime/runtime-shell"
 
 import { phaseLabel } from "./navigation-model"
@@ -53,15 +54,28 @@ export function DesktopRuntimeStatusBarItem({
   phase: DesktopShellPhase
   targetName?: string
 }) {
-  const tone = phaseTones[phase]
+  const health = useDataHealthState()
+  const connectedPhase = phase === "connected"
+  const tone =
+    connectedPhase && health === "error"
+      ? "error"
+      : connectedPhase && health === "delayed"
+        ? "warn"
+        : phaseTones[phase]
   const label = phaseLabel(phase)
+  const dataLabel =
+    connectedPhase && health
+      ? health === "error"
+        ? " · data error"
+        : " · data delayed"
+      : ""
 
   return (
     <div
       data-desktop-statusbar-runtime
       data-runtime-phase={phase}
       role="group"
-      aria-label={`Runtime ${label}${targetName ? ` · ${targetName}` : ""}`}
+      aria-label={`Runtime ${label}${dataLabel}${targetName ? ` · ${targetName}` : ""}`}
       className="flex min-w-0 items-center gap-2"
     >
       <span
@@ -75,6 +89,7 @@ export function DesktopRuntimeStatusBarItem({
       </span>
       <span className="shrink-0 font-medium text-foreground/85">
         Runtime {label}
+        {dataLabel}
       </span>
       {targetName ? (
         <>

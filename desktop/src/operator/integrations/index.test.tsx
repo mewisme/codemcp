@@ -141,6 +141,42 @@ describe("Desktop integrations", () => {
         "r-a"
       )
     )
+    expect(
+      await screen.findByText(/did not verify the managed executable/)
+    ).toBeInTheDocument()
+  })
+
+  it("labels global resolution as a PATH inspection and never installs", async () => {
+    const user = userEvent.setup()
+    renderPage()
+    await screen.findAllByText("RTK")
+    await user.click(screen.getByRole("tab", { name: "Management" }))
+    expect(
+      screen.queryByRole("button", { name: /install globally|Resolve global/i })
+    ).not.toBeInTheDocument()
+    mocked.mockClear()
+    await user.click(
+      screen.getByRole("button", { name: "Use/inspect PATH executable" })
+    )
+    expect(screen.queryByRole("alertdialog")).not.toBeInTheDocument()
+    await waitFor(() =>
+      expect(mocked).toHaveBeenCalledWith(
+        "integration.rtk.install.global",
+        {},
+        false,
+        "t-a",
+        1,
+        "r-a"
+      )
+    )
+    expect(mocked).not.toHaveBeenCalledWith(
+      "integration.rtk.install",
+      expect.anything(),
+      expect.anything(),
+      expect.anything(),
+      expect.anything(),
+      expect.anything()
+    )
   })
 
   it("keeps other passive integrations inspect-only", async () => {

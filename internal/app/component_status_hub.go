@@ -93,6 +93,12 @@ func (a *App) AttachStatusHub(ctx context.Context, runID string) (*statussync.Hu
 	a.componentActionLedger = newComponentActionLedger()
 	a.componentActionMu.Unlock()
 	a.statusHubMu.Unlock()
+	// The first snapshot predates the action ledger, so permissions it could
+	// not project are republished once the run owns action authority.
+	select {
+	case wake <- struct{}{}:
+	default:
+	}
 	stop := func() {
 		once.Do(func() {
 			cancel()

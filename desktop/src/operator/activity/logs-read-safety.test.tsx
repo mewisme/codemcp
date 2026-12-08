@@ -36,15 +36,15 @@ describe("authenticated Go logs read inspector", () => {
 
   it("rejects unconnected and invalid bindings before IPC", async () => {
     await expect(
-      readRuntimeLogs({ ...binding, connected: false }),
+      readRuntimeLogs({ ...binding, connected: false })
     ).rejects.toThrow("connected Go runtime")
     await expect(readRuntimeLogPath({ ...binding, runId: "" })).rejects.toThrow(
-      "connected Go runtime",
+      "connected Go runtime"
     )
     expect(invokeDesktopRuntimeOperation).not.toHaveBeenCalled()
     render(<RuntimeLogsInspector binding={{ ...binding, connected: false }} />)
     expect(
-      screen.getByRole("button", { name: "Inspect Go logs" }),
+      screen.getByRole("button", { name: "Inspect Go logs" })
     ).toBeDisabled()
     expect(invokeDesktopRuntimeOperation).not.toHaveBeenCalled()
   })
@@ -55,12 +55,12 @@ describe("authenticated Go logs read inspector", () => {
     await user.click(screen.getByRole("button", { name: "Inspect Go logs" }))
     await screen.findByText("safe event")
     expect(
-      screen.getByText(/isolated\/logs\/runtime.jsonl/),
+      screen.getByText(/isolated\/logs\/runtime.jsonl/)
     ).toBeInTheDocument()
     expect(
       screen
         .getByRole("region", { name: "Go runtime log inspector" })
-        .querySelector("[data-log-read-scroll]"),
+        .querySelector("[data-log-read-scroll]")
     ).toHaveAttribute("data-slot", "scroll-area")
     expect(invokeDesktopRuntimeOperation).toHaveBeenCalledWith(
       "logs.read",
@@ -68,7 +68,7 @@ describe("authenticated Go logs read inspector", () => {
       false,
       "target_one",
       3,
-      "run_one",
+      "run_one"
     )
     expect(invokeDesktopRuntimeOperation).toHaveBeenCalledWith(
       "logs.path",
@@ -76,7 +76,7 @@ describe("authenticated Go logs read inspector", () => {
       false,
       "target_one",
       3,
-      "run_one",
+      "run_one"
     )
   })
 
@@ -106,12 +106,12 @@ describe("authenticated Go logs read inspector", () => {
         if (input && typeof input === "object" && "cursor" in input)
           return { events: [{ ...entry, sequence: 2, message: "older event" }] }
         return { events: [entry], has_more: true, next_cursor: "cursor_a" }
-      },
+      }
     )
     const view = render(<RuntimeLogsInspector binding={binding} />)
     await user.click(screen.getByRole("button", { name: "Inspect Go logs" }))
     await user.click(
-      await screen.findByRole("button", { name: "Older Go logs" }),
+      await screen.findByRole("button", { name: "Older Go logs" })
     )
     await screen.findByText("older event")
     expect(invokeDesktopRuntimeOperation).toHaveBeenCalledWith(
@@ -120,7 +120,7 @@ describe("authenticated Go logs read inspector", () => {
       false,
       "target_one",
       3,
-      "run_one",
+      "run_one"
     )
 
     let finish!: (value: unknown) => void
@@ -133,7 +133,7 @@ describe("authenticated Go logs read inspector", () => {
           })
         : new Promise((resolve) => {
             finish = resolve
-          }),
+          })
     )
     await user.click(screen.getByRole("button", { name: "Inspect Go logs" }))
     await waitFor(() => expect(finish).toBeTypeOf("function"))
@@ -141,10 +141,58 @@ describe("authenticated Go logs read inspector", () => {
       <RuntimeLogsInspector
         key="run_changed"
         binding={{ ...binding, runId: "run_changed" }}
-      />,
+      />
     )
     await act(async () => finish({ events: [entry] }))
     expect(screen.queryByText("safe event")).not.toBeInTheDocument()
     expect(screen.queryByText("older event")).not.toBeInTheDocument()
+  })
+
+  it("clears the Go journal only after an explicit destructive confirmation and shows Go's refreshed metadata", async () => {
+    const user = userEvent.setup()
+    render(<RuntimeLogsInspector binding={binding} />)
+    await user.click(screen.getByRole("button", { name: "Inspect Go logs" }))
+    await screen.findByText("safe event")
+    vi.mocked(invokeDesktopRuntimeOperation).mockClear()
+
+    await user.click(screen.getByRole("button", { name: "Clear Go logs" }))
+    await user.click(screen.getByRole("button", { name: "Cancel" }))
+    expect(invokeDesktopRuntimeOperation).not.toHaveBeenCalled()
+
+    vi.mocked(invokeDesktopRuntimeOperation).mockResolvedValueOnce({
+      path: "/isolated/logs/runtime.jsonl",
+      files: 0,
+      bytes: 0,
+    })
+    await user.click(screen.getByRole("button", { name: "Clear Go logs" }))
+    await user.click(screen.getByRole("button", { name: "Clear logs" }))
+    await screen.findByText("Go cleared the runtime journal.")
+    expect(invokeDesktopRuntimeOperation).toHaveBeenCalledWith(
+      "logs.clear",
+      {},
+      true,
+      "target_one",
+      3,
+      "run_one"
+    )
+    expect(screen.queryByText("safe event")).not.toBeInTheDocument()
+    expect(screen.getByText(/0 files · 0 bytes/)).toBeInTheDocument()
+  })
+
+  it("rejects a malformed clear receipt and an unconnected binding without IPC", async () => {
+    const user = userEvent.setup()
+    const view = render(<RuntimeLogsInspector binding={binding} />)
+    vi.mocked(invokeDesktopRuntimeOperation).mockResolvedValueOnce({ ok: true })
+    await user.click(screen.getByRole("button", { name: "Clear Go logs" }))
+    await user.click(screen.getByRole("button", { name: "Clear logs" }))
+    expect(await screen.findByRole("alert")).toHaveTextContent(
+      "Invalid Go logs.clear response"
+    )
+    vi.mocked(invokeDesktopRuntimeOperation).mockClear()
+    view.rerender(
+      <RuntimeLogsInspector binding={{ ...binding, connected: false }} />
+    )
+    expect(screen.getByRole("button", { name: "Clear Go logs" })).toBeDisabled()
+    expect(invokeDesktopRuntimeOperation).not.toHaveBeenCalled()
   })
 })

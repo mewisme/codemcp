@@ -120,6 +120,8 @@ func productAdapterEvidence(operation OperationInventory, contract SurfaceContra
 			return nil, false
 		}
 		return []string{"command-backed action " + operation.CLI.CanonicalPath}, true
+	case SurfaceDesktop:
+		return desktopProductAdapterEvidence(operation.ID, contract)
 	case SurfaceTelegram:
 		return telegramProductAdapterEvidence(operation.ID)
 	default:

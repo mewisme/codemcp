@@ -119,7 +119,7 @@ function SystemRow({ item }: { item: SystemStatusItem }) {
           {item.detail}
         </p>
       </div>
-      <StatusBadge tone={item.tone} className="shrink-0 text-[10px]">
+      <StatusBadge tone={item.tone} className="shrink-0 text-xs">
         {item.label}
       </StatusBadge>
     </div>
@@ -208,6 +208,10 @@ export function DesktopSystemCenter({
   const canonical = useRuntimeStatusSnapshot()
   const lastObserved = useRuntimeComponentObservation(canonical)
   const currentComponents =
+    phase !== "disconnected" &&
+    phase !== "connecting" &&
+    phase !== "reconnecting" &&
+    phase !== "discovering" &&
     canonical.phase === "ready" &&
     Boolean(target?.target_id && statusRunId) &&
     canonical.targetId === target?.target_id &&
@@ -229,7 +233,7 @@ export function DesktopSystemCenter({
   >(null)
   const [quickNotificationsOpen, setQuickNotificationsOpen] = useState(false)
   const scrollRef = useRef<HTMLDivElement>(null)
-  const componentReturnRef = useRef<HTMLButtonElement | null>(null)
+  const componentReturnRef = useRef<string | null>(null)
   const backRef = useRef<HTMLButtonElement>(null)
   const componentRows = useMemo(
     () =>
@@ -258,8 +262,8 @@ export function DesktopSystemCenter({
     )
     if (viewport) viewport.scrollTop = 0
   }
-  const inspectComponent = (id: string, button: HTMLButtonElement) => {
-    componentReturnRef.current = button
+  const inspectComponent = (id: string) => {
+    componentReturnRef.current = id
     setInspectedComponentId(id)
     const viewport = scrollRef.current?.querySelector<HTMLElement>(
       "[data-slot='scroll-area-viewport']"
@@ -268,7 +272,20 @@ export function DesktopSystemCenter({
   }
   const backToComponents = () => {
     setInspectedComponentId(null)
-    requestAnimationFrame(() => componentReturnRef.current?.focus())
+    // The list row is remounted when the detail closes: look it up again.
+    requestAnimationFrame(() =>
+      Array.from(
+        scrollRef.current?.querySelectorAll<HTMLButtonElement>(
+          "[data-system-center-component]"
+        ) ?? []
+      )
+        .find(
+          (row) =>
+            row.getAttribute("data-system-center-component") ===
+            componentReturnRef.current
+        )
+        ?.focus()
+    )
   }
   useEffect(() => {
     if (open && inspectedComponent) backRef.current?.focus()
@@ -608,9 +625,7 @@ export function DesktopSystemCenter({
                       data-system-center-component={component.id}
                       aria-label={`Inspect ${componentTitle(component)}`}
                       className="flex min-w-0 items-center justify-between gap-2 rounded-lg border px-3 py-2 text-left hover:bg-muted/40 focus-visible:outline-2 focus-visible:outline-ring"
-                      onClick={(event) =>
-                        inspectComponent(component.id, event.currentTarget)
-                      }
+                      onClick={() => inspectComponent(component.id)}
                     >
                       <span className="min-w-0 flex-1">
                         <span className="block truncate text-xs font-medium">

@@ -271,7 +271,7 @@ export function AppearanceWallpaper() {
                               {preset.src === DEFAULT_CANVAS_BACKGROUND ? (
                                 <Badge
                                   variant="secondary"
-                                  className="absolute bottom-2 left-2 border border-border/50 bg-background/85 text-[10px]"
+                                  className="absolute bottom-2 left-2 border border-border/50 bg-background/85 text-xs"
                                 >
                                   Default
                                 </Badge>

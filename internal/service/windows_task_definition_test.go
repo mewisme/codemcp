@@ -138,12 +138,12 @@ func TestWindowsTaskDefinitionRejectsAlteredSecurityOrExecution(t *testing.T) {
 		{"settings disabled", `<Hidden>true</Hidden><Enabled>true</Enabled>`, `<Hidden>true</Hidden><Enabled>false</Enabled>`},
 		{"multiple instances", `<MultipleInstancesPolicy>IgnoreNew</MultipleInstancesPolicy>`, `<MultipleInstancesPolicy>Parallel</MultipleInstancesPolicy>`},
 		{"battery policy", `<StopIfGoingOnBatteries>false</StopIfGoingOnBatteries>`, `<StopIfGoingOnBatteries>true</StopIfGoingOnBatteries>`},
-		{"unexpected setting", `<Settings>`, `<Settings><UseUnifiedSchedulingEngine>true</UseUnifiedSchedulingEngine>`},
+		{"unexpected setting", `<Settings>`, `<Settings><UseUnifiedSchedulingEngine>false</UseUnifiedSchedulingEngine>`},
 		{"changed optional setting", `<Settings>`, `<Settings><RunOnlyIfNetworkAvailable>true</RunOnlyIfNetworkAvailable>`},
 		{"duplicate hidden", `<Hidden>true</Hidden>`, `<Hidden>true</Hidden><Hidden>true</Hidden>`},
 		{"untrusted namespace", `<RunLevel>LeastPrivilege</RunLevel>`, `<RunLevel xmlns="https://example.test">LeastPrivilege</RunLevel>`},
 		{"missing working directory", `<WorkingDirectory>C:\Users\Mew</WorkingDirectory>`, ""},
-		{"missing runlevel", `<RunLevel>LeastPrivilege</RunLevel>`, ""},
+		{"elevated runlevel", `<RunLevel>LeastPrivilege</RunLevel>`, `<RunLevel>HighestAvailable</RunLevel>`},
 		{"settings metadata", `<Settings>`, `<Settings><Untrusted>anything</Untrusted>`},
 	}
 	for _, tc := range cases {

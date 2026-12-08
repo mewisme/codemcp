@@ -261,11 +261,6 @@ export function useSetupSettings({
       try {
         await client.setSetting(item.Spec.Key, value, {
           action,
-          expectedValue:
-            action === "set" && !item.Spec.Secret ? item.Value : undefined,
-          secretSource: item.Spec.Secret
-            ? "desktop-protected-input"
-            : undefined,
         })
         const next = await client.settings()
         if (epoch !== settingsEpoch.current) return false

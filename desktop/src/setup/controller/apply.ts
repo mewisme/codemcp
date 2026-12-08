@@ -143,13 +143,6 @@ export function useSetupApply({
             pending.value,
             {
               action: pending.action,
-              expectedValue:
-                pending.action === "set" && !pending.item.Spec.Secret
-                  ? pending.item.Value
-                  : undefined,
-              secretSource: pending.item.Spec.Secret
-                ? "desktop-protected-input"
-                : undefined,
             }
           )
           setPendingSettings((previous) => {

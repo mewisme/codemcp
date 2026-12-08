@@ -167,7 +167,7 @@ var allowedDetailCodes = map[string]bool{
 	"active_count": true, "pending_count": true, "failed_count": true,
 	"restart_count": true, "poll_failures": true, "http_status": true,
 	"retry_count": true, "process_count": true,
-	"event_sequence": true,
+	"event_sequence": true, "capacity": true, "profile_ready": true,
 }
 
 func (t Target) Validate() error {

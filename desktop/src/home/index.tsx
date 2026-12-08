@@ -8,6 +8,7 @@ import {
   Sparkles,
 } from "lucide-react"
 
+import { StallGuard } from "@/components/display/load-stalled"
 import { StatusBadge } from "@/components/display/status-badge"
 import { StateCut } from "@/components/keyframery/state-cut"
 import {
@@ -35,6 +36,7 @@ import { Skeleton } from "@/components/ui/skeleton"
 import type { RuntimeClient } from "@/lib/runtime-client"
 import type { StatusOverview } from "@/lib/runtime-domain"
 import type { RuntimeTargetView } from "@/native/runtime"
+import { useReportDataHealth } from "@/runtime/data-health-context"
 import type { DesktopShellPhase } from "@/runtime/runtime-shell"
 
 import {
@@ -45,6 +47,7 @@ import {
 import { DesktopHomeDashboard } from "./dashboard"
 import { useHomeInsights } from "./insights"
 import { useDesktopOverview } from "./overview"
+import { TelegramSetupCard } from "./telegram-setup"
 
 export function DesktopHomePage({
   runtimeClient,
@@ -67,6 +70,12 @@ export function DesktopHomePage({
     connected: phase === "connected" || phase === "degraded",
   })
 
+  useReportDataHealth(overview.error || insights.error ? "error" : null)
+  const retry = () => {
+    void overview.refresh()
+    void insights.refresh()
+  }
+
   return (
     <>
       <DesktopPageHeaderActions>
@@ -76,10 +85,7 @@ export function DesktopHomePage({
             variant="outline"
             aria-label="Refresh overview"
             disabled={overview.loading || insights.loading}
-            onClick={() => {
-              void overview.refresh()
-              void insights.refresh()
-            }}
+            onClick={retry}
           >
             <RefreshCw
               className={
@@ -99,6 +105,7 @@ export function DesktopHomePage({
         overviewLoading={overview.loading}
         overviewError={overview.error}
         insights={insights}
+        onRetry={retry}
       />
     </>
   )
@@ -107,18 +114,36 @@ export function DesktopHomePage({
 export function DesktopConnectionsPage({
   runtimeClient,
   phase,
+  targetId = "",
+  generation,
+  runId,
 }: {
   runtimeClient: RuntimeClient
   phase: DesktopShellPhase
+  targetId?: string
+  generation?: number
+  runId?: string
 }) {
-  const overview = useDesktopOverview(runtimeClient, phase)
+  const overview = useDesktopOverview(runtimeClient, phase, {
+    workspaces: false,
+  })
+  useReportDataHealth(overview.error ? "error" : null)
   return (
     <section className="flex min-h-full flex-col gap-4">
       <ConnectionsSummary
+        onRetry={() => void overview.refresh()}
         status={overview.status}
         phase={phase}
         loading={overview.loading}
         expanded
+      />
+      <TelegramSetupCard
+        binding={{
+          targetId,
+          generation,
+          runId,
+          connected: phase === "connected",
+        }}
       />
     </section>
   )
@@ -169,7 +194,9 @@ function ConnectionsSummary({
   phase,
   loading,
   expanded = false,
+  onRetry,
 }: {
+  onRetry: () => void
   status: StatusOverview | null
   phase: DesktopShellPhase
   loading: boolean
@@ -199,11 +226,16 @@ function ConnectionsSummary({
       </CardHeader>
       <CardContent className="pb-3">
         {loading ? (
-          <div className="space-y-2">
-            <Skeleton className="h-10 w-full" />
-            <Skeleton className="h-10 w-full" />
-            <Skeleton className="h-10 w-full" />
-          </div>
+          <StallGuard
+            onRetry={onRetry}
+            title="Connection status is taking too long to load"
+          >
+            <div className="space-y-2">
+              <Skeleton className="h-10 w-full" />
+              <Skeleton className="h-10 w-full" />
+              <Skeleton className="h-10 w-full" />
+            </div>
+          </StallGuard>
         ) : rows.length ? (
           <ItemGroup className="gap-1">
             {rows.map(([label, ready]) => (

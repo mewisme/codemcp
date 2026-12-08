@@ -8,7 +8,7 @@ function ScrollArea({
   scrollbarOrientation = "vertical",
   ...props
 }: React.ComponentProps<typeof ScrollAreaPrimitive.Root> & {
-  scrollbarOrientation?: "horizontal" | "vertical"
+  scrollbarOrientation?: "horizontal" | "vertical" | "both"
 }) {
   return (
     <ScrollAreaPrimitive.Root
@@ -22,7 +22,14 @@ function ScrollArea({
       >
         {children}
       </ScrollAreaPrimitive.Viewport>
-      <ScrollBar orientation={scrollbarOrientation} />
+      {scrollbarOrientation === "both" ? (
+        <>
+          <ScrollBar orientation="vertical" />
+          <ScrollBar orientation="horizontal" />
+        </>
+      ) : (
+        <ScrollBar orientation={scrollbarOrientation} />
+      )}
       <ScrollAreaPrimitive.Corner />
     </ScrollAreaPrimitive.Root>
   )

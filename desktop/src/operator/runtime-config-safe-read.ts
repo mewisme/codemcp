@@ -7,6 +7,7 @@ export type RuntimeConfigSource = {
   exists: boolean
   format: string
   file: string
+  revision: number
 }
 export type RuntimeConfigSetting = {
   key: string
@@ -32,11 +33,19 @@ export function projectConfigSource(value: unknown): RuntimeConfigSource {
     v.format.length > 24 ||
     v.file.length > 128 ||
     !/^[\w.-]+$/.test(v.file) ||
-    v.file === ".."
+    v.file === ".." ||
+    typeof v.revision !== "number" ||
+    !Number.isSafeInteger(v.revision) ||
+    v.revision < 0
   ) {
     throw new Error("Unsafe Go configuration source")
   }
-  return { exists: v.exists, format: v.format, file: v.file }
+  return {
+    exists: v.exists,
+    format: v.format,
+    file: v.file,
+    revision: v.revision,
+  }
 }
 
 export function projectConfigSnapshot(value: unknown): RuntimeConfigSetting[] {

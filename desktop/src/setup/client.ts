@@ -1,6 +1,10 @@
 import { invoke } from "@tauri-apps/api/core"
 
 import type { SettingResult } from "@/lib/api-types"
+import type {
+  SettingMutationOptions,
+  SettingMutationOutcome,
+} from "@/lib/runtime-client"
 import {
   readRuntimeTargets,
   type RuntimeSwitchResult,
@@ -34,12 +38,8 @@ export interface DesktopSetupClient {
   setSetting(
     key: string,
     value: string,
-    options?: {
-      action?: "set" | "unset" | "rotate" | "verify"
-      expectedValue?: string
-      secretSource?: string
-    }
-  ): Promise<SettingResult>
+    options?: SettingMutationOptions
+  ): Promise<SettingMutationOutcome>
   /** Return a new Setup facade using the exact captured native runtime session. */
   withRuntimeSession?(binding: DesktopRuntimeBinding): DesktopSetupClient
 }
@@ -70,10 +70,7 @@ export function createDesktopSetupClient(
     activateTarget: switchRuntimeTarget,
     settings: () => runtimeClient.settings({ includeCatalog: true }),
     setSetting: (key, value, options) =>
-      runtimeClient.setSetting(key, value, {
-        ...options,
-        secretSource: options?.secretSource ?? "desktop-protected-input",
-      }),
+      runtimeClient.setSetting(key, value, options),
     withRuntimeSession: (binding) =>
       createDesktopSetupClient(runtimeClient.withBinding(binding)),
   }

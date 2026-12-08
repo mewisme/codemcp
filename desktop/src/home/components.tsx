@@ -103,7 +103,7 @@ export function ServiceFootnote({
           {!status
             ? "Status unavailable"
             : failing.length
-              ? `${failing.map((item) => item.name).join(", ")} needs review`
+              ? `${failing.length} ${failing.length === 1 ? "service needs" : "services need"} attention · see above`
               : `${enabled.length} enabled · no reported issues`}
         </StateCut>
       </div>

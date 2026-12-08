@@ -719,4 +719,117 @@ describe("System Center status aggregation", () => {
       tone: "neutral",
     })
   })
+
+  it("never reports Go component rows while the runtime is offline, even from a previously ready snapshot", () => {
+    const component = {
+      id: "service:telegram",
+      kind: "service" as const,
+      owner: "telegram.Runtime",
+      phase: "ready" as const,
+      health: "healthy" as const,
+      ready: true,
+      enabled: true,
+      configured: true,
+      stale: false,
+      revision: 3,
+      generation: 1,
+      observed_at: "2026-10-16T00:00:00Z",
+    }
+    const items = systemStatusItems({
+      phase: "disconnected",
+      target,
+      tunnel,
+      restart: idle,
+      expectedRunId: "run_old",
+      expectedGeneration: 4,
+      canonical: {
+        source: "go-status-sync",
+        phase: "ready",
+        targetId: "target_main",
+        switchGeneration: 4,
+        runId: "run_old",
+        revision: 3,
+        cursor: "signed",
+        sequence: 3,
+        error: "",
+        targets: { "service:telegram": component },
+      },
+    })
+    expect(items.find((item) => item.id === "runtime")).toMatchObject({
+      source: "native",
+      label: "Offline",
+    })
+    expect(items.some((item) => item.id === "go:service:telegram")).toBe(false)
+    expect(items.find((item) => item.id === "go-status-unavailable")).toMatchObject(
+      { label: "Unknown", priority: 0 }
+    )
+  })
+
+  it("keeps pending completion and background owners independent of the native host row", () => {
+    const entry = (
+      id: string,
+      overrides: Partial<RuntimeStatusSnapshot["targets"][string]>
+    ): RuntimeStatusSnapshot["targets"][string] => ({
+      id,
+      kind: "service",
+      owner: `Go.${id}`,
+      phase: "ready",
+      health: "healthy",
+      ready: true,
+      enabled: true,
+      configured: true,
+      stale: false,
+      revision: 5,
+      generation: 1,
+      observed_at: "2026-10-16T00:00:00Z",
+      ...overrides,
+    })
+    const items = systemStatusItems({
+      phase: "connected",
+      target: {
+        ...target,
+        degraded: true,
+        readiness: [
+          { id: "completion-notifications", label: "Completion", configured: true, ready: false },
+        ],
+      },
+      tunnel,
+      restart: idle,
+      expectedRunId: "run_live",
+      expectedGeneration: 9,
+      canonical: {
+        source: "go-status-sync",
+        phase: "ready",
+        targetId: "target_main",
+        switchGeneration: 9,
+        runId: "run_live",
+        revision: 5,
+        cursor: "signed",
+        sequence: 5,
+        error: "",
+        targets: {
+          "service:completion-manager": entry("service:completion-manager", {}),
+          "service:completion-notifications": entry(
+            "service:completion-notifications",
+            { phase: "unknown", health: "unknown", ready: false }
+          ),
+          "service:background-notifications": entry(
+            "service:background-notifications",
+            { phase: "running", health: "degraded", ready: false }
+          ),
+        },
+      },
+    })
+    // Native host readiness stays native; a pending completion owner is a Go row.
+    expect(items.find((item) => item.id === "runtime")).toMatchObject({
+      label: "Connected",
+      priority: 0,
+    })
+    const go = (name: string) => items.find((item) => item.id === `go:service:${name}`)
+    expect(go("completion-manager")).toMatchObject({ label: "Ready", priority: 0 })
+    expect(go("completion-notifications")).toMatchObject({ label: "Unknown", priority: 0 })
+    expect(go("background-notifications")).toMatchObject({ label: "Degraded", priority: 2 })
+    expect(items.some((item) => item.id === "readiness:completion-notifications")).toBe(false)
+    expect(systemStatusSummary(items)).toMatchObject({ issues: 1, tone: "warn" })
+  })
 })

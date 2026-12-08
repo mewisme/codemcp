@@ -4,6 +4,7 @@ import { useMemo, useState } from "react"
 import { useLocation, useNavigate } from "react-router-dom"
 
 import { Tabs, TabsList, TabsTrigger } from "@/components/ui/tabs"
+import { useReportDataHealth } from "@/runtime/data-health-context"
 import type { DesktopShellPhase } from "@/runtime/runtime-shell"
 
 import {
@@ -53,6 +54,7 @@ export function DesktopWorkspaceManagement({
   const { workspaces, containers, loading, error, refresh } =
     useWorkspaceResources(client, connected)
   useStatusToast({ id: "desktop-workspace-management-error", message: error })
+  useReportDataHealth(error ? "error" : null)
   const { selectedWorkspace, selectedContainer, chosen, choices, filtered } =
     selectWorkspaceResources(kind, id, workspaces, containers, search)
   const contextFlow = useWorkspaceContext({
@@ -155,6 +157,7 @@ export function DesktopWorkspaceManagement({
           onCreate={() =>
             setEditor(kind === "workspaces" ? "register" : "container-create")
           }
+          onRetry={() => void refresh()}
         />
 
         <WorkspaceResourceDetails

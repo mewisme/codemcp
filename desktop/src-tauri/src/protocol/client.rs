@@ -147,6 +147,25 @@ impl DesktopProtocolClient {
         session.request_with_id(request_id, name, payload).await
     }
 
+    /// Like `request_with_timeout`, for callers that must cancel by id.
+    pub async fn request_with_id_and_timeout(
+        &self,
+        request_id: &str,
+        name: &str,
+        payload: Option<Value>,
+        request_timeout: Duration,
+    ) -> Result<Option<Value>, ClientError> {
+        let session = self
+            .current
+            .read()
+            .await
+            .clone()
+            .ok_or(ClientError::Disconnected)?;
+        session
+            .request_with_id_and_timeout(request_id, name, payload, request_timeout)
+            .await
+    }
+
     pub async fn cancel(&self, request_id: &str) -> Result<(), ClientError> {
         let session = self
             .current

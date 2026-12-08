@@ -22,6 +22,7 @@ import {
   CardHeader,
   CardTitle,
 } from "@/components/ui/card"
+import { Checkbox } from "@/components/ui/checkbox"
 import { Input } from "@/components/ui/input"
 import { Label } from "@/components/ui/label"
 import { ScrollArea } from "@/components/ui/scroll-area"
@@ -57,6 +58,7 @@ type Command =
   | "web.doctor"
   | "web.login"
   | "web.logout"
+  | "web.logout.force"
   | "tunnel.enable"
   | "tunnel.disable"
   | "tunnel.sync"
@@ -107,6 +109,7 @@ export function DesktopOpenAIAdminPage({
   const [credential, setCredential] = useState("")
   const [keyKind, setKeyKind] = useState<"admin" | "runtime">("admin")
   const [name, setName] = useState("")
+  const [generateAck, setGenerateAck] = useState(false)
   const [description, setDescription] = useState("")
   const [runtimeId, setRuntimeId] = useState("")
   const [runtimeURL, setRuntimeURL] = useState("")
@@ -141,6 +144,7 @@ export function DesktopOpenAIAdminPage({
       setResources(null)
       setSelectedId("")
       setCredential("")
+      setGenerateAck(false)
       setDiagnostics(null)
       setLoading(active)
     })
@@ -192,6 +196,9 @@ export function DesktopOpenAIAdminPage({
           break
         case "web.login":
           setWeb(await runChatGPTAction(bound, "login"))
+          break
+        case "web.logout.force":
+          setWeb(await runChatGPTAction(bound, "logout", true))
           break
         case "web.logout":
           setWeb(await runChatGPTAction(bound, "logout"))
@@ -260,7 +267,10 @@ export function DesktopOpenAIAdminPage({
           await manageTunnel(bound, "update", { id, name, description })
           break
         case "resource.use":
-          await manageTunnel(bound, "use", { id })
+          await manageTunnel(bound, "use", {
+            id,
+            generateRuntimeKey: generateAck && !tunnel?.runtimeKeyConfigured,
+          })
           break
         case "resource.delete":
           await manageTunnel(bound, "delete", { id })
@@ -507,6 +517,14 @@ export function DesktopOpenAIAdminPage({
                     >
                       Logout
                     </Button>
+                    <Button
+                      size="sm"
+                      variant="destructive"
+                      disabled={!active || busy || !web?.enabled}
+                      onClick={() => request("web.logout.force")}
+                    >
+                      Force logout
+                    </Button>
                     <Button size="sm" variant="ghost" asChild>
                       <Link to="/openai">Native workspace</Link>
                     </Button>
@@ -694,7 +712,11 @@ export function DesktopOpenAIAdminPage({
                         size="sm"
                         variant="outline"
                         disabled={
-                          !active || busy || !tunnel?.adminManage || !selected
+                          !active ||
+                          busy ||
+                          !tunnel?.adminManage ||
+                          !selected ||
+                          (!tunnel?.runtimeKeyConfigured && !generateAck)
                         }
                         onClick={() => request("resource.use", selected?.id)}
                       >
@@ -711,10 +733,25 @@ export function DesktopOpenAIAdminPage({
                         Delete
                       </Button>
                     </div>
+                    {tunnel && !tunnel.runtimeKeyConfigured && (
+                      <div className="flex items-start gap-2">
+                        <Checkbox
+                          id="tunnel-generate-ack"
+                          checked={generateAck}
+                          onCheckedChange={(value) => setGenerateAck(value === true)}
+                        />
+                        <Label htmlFor="tunnel-generate-ack" className="text-xs">
+                          No runtime key is stored. Allow Go to generate and store
+                          one with the admin key; the value never reaches this
+                          window.
+                        </Label>
+                      </div>
+                    )}
                     <p className="text-xs text-muted-foreground">
-                      Create uses the current admin scope. Use delegates runtime
-                      key generation to Go. Deletion can clear the local active
-                      tunnel.
+                      Create uses the current admin scope. Use selects the
+                      tunnel with the stored runtime key or, after the
+                      acknowledgement above, a key generated and kept by Go.
+                      Deletion can clear the local active tunnel.
                     </p>
                   </div>
                 </ScrollArea>
@@ -892,8 +929,9 @@ export function DesktopOpenAIAdminPage({
               Confirm {pending?.command ?? "operation"}
             </AlertDialogTitle>
             <AlertDialogDescription>
-              Go will authorize this operation. Browser sessions, managed
-              resources and credentials can affect other clients.{" "}
+              {pending?.command === "web.logout.force"
+                ? "Force logout interrupts active agents and browser leases and removes the CodeMCP-owned ChatGPT profile. "
+                : "Go will authorize this operation. Browser sessions, managed resources and credentials can affect other clients. "}
               {pending?.id ? "Target resource: " + pending.id : ""}
             </AlertDialogDescription>
           </AlertDialogHeader>

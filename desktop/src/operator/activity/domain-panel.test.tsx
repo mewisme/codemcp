@@ -1,6 +1,6 @@
 import { act, render, screen, waitFor, within } from "@testing-library/react"
 import userEvent from "@testing-library/user-event"
-import { beforeEach, describe, expect, it, vi } from "vitest"
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest"
 
 import { TooltipProvider } from "@/components/ui/tooltip"
 import type { RuntimeStatusSnapshot } from "@/runtime/status-store"
@@ -325,6 +325,8 @@ describe("Go execution/process/completion Activity panels", () => {
   it("refreshes when canonical runtime status changes before the next poll", async () => {
     let snapshot = {
       phase: "ready",
+      targetId: binding.targetId,
+      switchGeneration: binding.generation,
       runId: binding.runId,
       targets: {},
     } as RuntimeStatusSnapshot
@@ -374,6 +376,167 @@ describe("Go execution/process/completion Activity panels", () => {
     expect(
       screen.getByRole("button", { name: "Inspect execution exec_one" })
     ).toBeInTheDocument()
+  })
+
+  describe("with a canonical status store", () => {
+    const executionTarget = (revision: number, phase = "ready") => ({
+      id: "execution",
+      kind: "execution",
+      owner: "go",
+      phase,
+      health: "healthy",
+      ready: true,
+      enabled: true,
+      configured: true,
+      generation: 4,
+      revision,
+      observed_at: "2026-10-17T00:00:00Z",
+      stale: false,
+    })
+    const ready = (
+      targets: Record<string, unknown> = {},
+      overrides: Partial<RuntimeStatusSnapshot> = {}
+    ) =>
+      ({
+        phase: "ready",
+        targetId: binding.targetId,
+        switchGeneration: binding.generation,
+        runId: binding.runId,
+        targets,
+        ...overrides,
+      }) as unknown as RuntimeStatusSnapshot
+    function fakeStore(initial: RuntimeStatusSnapshot) {
+      let current = initial
+      const listeners = new Set<() => void>()
+      return {
+        getSnapshot: () => current,
+        subscribe: (listener: () => void) => {
+          listeners.add(listener)
+          return () => listeners.delete(listener)
+        },
+        publish(next: RuntimeStatusSnapshot) {
+          current = next
+          listeners.forEach((listener) => listener())
+        },
+      }
+    }
+    const mountWith = (
+      store: ReturnType<typeof fakeStore> | null,
+      value: DomainBinding = binding
+    ) => (
+      <RuntimeStatusContext.Provider value={store as never}>
+        <ActivityDomainPanel type="executions" binding={value} />
+      </RuntimeStatusContext.Provider>
+    )
+
+    beforeEach(() => {
+      vi.useFakeTimers()
+      vi.mocked(listDomain).mockReset()
+    })
+    afterEach(() => vi.useRealTimers())
+
+    it("refreshes on a status signal when the collection transitions from empty to non-empty", async () => {
+      vi.mocked(listDomain)
+        .mockResolvedValueOnce([])
+        .mockResolvedValueOnce([execution])
+      const store = fakeStore(ready())
+      const view = render(mountWith(store))
+      await act(async () => await Promise.resolve())
+      expect(listDomain).toHaveBeenCalledTimes(1)
+      await act(async () =>
+        store.publish(ready({ execution: executionTarget(2) }))
+      )
+      await act(async () => await Promise.resolve())
+      expect(listDomain).toHaveBeenCalledTimes(2)
+      expect(
+        screen.getByRole("button", { name: "Inspect execution exec_one" })
+      ).toBeInTheDocument()
+      view.unmount()
+    })
+
+    it("refreshes on a status signal when a target becomes a tombstone or is removed", async () => {
+      vi.mocked(listDomain)
+        .mockResolvedValueOnce([execution])
+        .mockResolvedValueOnce([])
+        .mockResolvedValueOnce([])
+      const store = fakeStore(ready({ execution: executionTarget(2) }))
+      const view = render(mountWith(store))
+      await act(async () => await Promise.resolve())
+      await act(async () =>
+        store.publish(ready({ execution: executionTarget(3, "removed") }))
+      )
+      await act(async () => await Promise.resolve())
+      expect(listDomain).toHaveBeenCalledTimes(2)
+      await act(async () => store.publish(ready({})))
+      await act(async () => await Promise.resolve())
+      expect(listDomain).toHaveBeenCalledTimes(3)
+      view.unmount()
+    })
+
+    it("polls every 30s when the store is bound and every 5s when there is no store", async () => {
+      vi.mocked(listDomain).mockResolvedValue([])
+      const bound = render(mountWith(fakeStore(ready())))
+      await act(async () => await Promise.resolve())
+      await act(async () => vi.advanceTimersByTimeAsync(29_000))
+      expect(listDomain).toHaveBeenCalledTimes(1)
+      await act(async () => vi.advanceTimersByTimeAsync(1_000))
+      expect(listDomain).toHaveBeenCalledTimes(2)
+      bound.unmount()
+
+      vi.mocked(listDomain).mockClear()
+      const unbound = render(mountWith(null))
+      await act(async () => await Promise.resolve())
+      await act(async () => vi.advanceTimersByTimeAsync(5_000))
+      expect(listDomain).toHaveBeenCalledTimes(2)
+      unbound.unmount()
+    })
+
+    it("keeps the 5s poll while the store belongs to another run and ignores its signals", async () => {
+      vi.mocked(listDomain).mockResolvedValue([])
+      const store = fakeStore(ready({}, { runId: "run_other" }))
+      const view = render(mountWith(store))
+      await act(async () => await Promise.resolve())
+      await act(async () =>
+        store.publish(
+          ready({ execution: executionTarget(2) }, { runId: "run_other" })
+        )
+      )
+      await act(async () => await Promise.resolve())
+      expect(listDomain).toHaveBeenCalledTimes(1)
+      await act(async () => vi.advanceTimersByTimeAsync(5_000))
+      expect(listDomain).toHaveBeenCalledTimes(2)
+      view.unmount()
+    })
+
+    it("discards the late result of a replaced run and re-hydrates the new run", async () => {
+      let resolveOld!: (rows: (typeof execution)[]) => void
+      vi.mocked(listDomain)
+        .mockImplementationOnce(
+          () =>
+            new Promise((resolve) => {
+              resolveOld = resolve
+            })
+        )
+        .mockResolvedValueOnce([{ ...execution, id: "exec_new" }])
+      const store = fakeStore(ready())
+      const view = render(mountWith(store))
+      await act(async () => await Promise.resolve())
+      const next = { ...binding, runId: "run_b", generation: 5 }
+      await act(async () =>
+        store.publish(ready({}, { runId: "run_b", switchGeneration: 5 }))
+      )
+      view.rerender(mountWith(store, next))
+      await act(async () => await Promise.resolve())
+      await act(async () => resolveOld([execution]))
+      expect(listDomain).toHaveBeenCalledTimes(2)
+      expect(
+        screen.getByRole("button", { name: "Inspect execution exec_new" })
+      ).toBeInTheDocument()
+      expect(
+        screen.queryByRole("button", { name: "Inspect execution exec_one" })
+      ).not.toBeInTheDocument()
+      view.unmount()
+    })
   })
 
   it.each(["executions", "completions"] as const)(

@@ -4,10 +4,21 @@ import {
   OperatorDataTable,
   type OperatorTableColumn,
 } from "@/components/display/operator-data-table"
+import {
+  AlertDialog,
+  AlertDialogAction,
+  AlertDialogCancel,
+  AlertDialogContent,
+  AlertDialogDescription,
+  AlertDialogFooter,
+  AlertDialogHeader,
+  AlertDialogTitle,
+} from "@/components/ui/alert-dialog"
 import { Button } from "@/components/ui/button"
 import { ScrollArea } from "@/components/ui/scroll-area"
 
 import {
+  clearRuntimeLogs,
   type LogsPathInfo,
   type LogsReadBinding,
   type LogsReadEvent,
@@ -59,6 +70,8 @@ export function RuntimeLogsInspector({
   const [error, setError] = useState("")
   const [loading, setLoading] = useState(false)
   const [omitted, setOmitted] = useState(0)
+  const [confirmingClear, setConfirmingClear] = useState(false)
+  const [notice, setNotice] = useState("")
   const lease = useRef(0)
   const busy = useRef(false)
   const key = JSON.stringify([
@@ -84,6 +97,8 @@ export function RuntimeLogsInspector({
       setCursor("")
       setOmitted(0)
       setError("")
+      setNotice("")
+      setConfirmingClear(false)
       setLoading(false)
       busy.current = false
     })
@@ -126,6 +141,32 @@ export function RuntimeLogsInspector({
     }
   }
 
+  async function clearLogs() {
+    setConfirmingClear(false)
+    if (!ready || busy.current) return
+    busy.current = true
+    const revision = ++lease.current
+    setLoading(true)
+    try {
+      const path = await clearRuntimeLogs(binding)
+      if (revision !== lease.current) return
+      setInfo(path)
+      setEvents([])
+      setCursor("")
+      setOmitted(0)
+      setError("")
+      setNotice("Go cleared the runtime journal.")
+    } catch (cause) {
+      if (revision === lease.current)
+        setError(cause instanceof Error ? cause.message : String(cause))
+    } finally {
+      if (revision === lease.current) {
+        busy.current = false
+        setLoading(false)
+      }
+    }
+  }
+
   return (
     <section
       aria-label="Go runtime log inspector"
@@ -144,6 +185,14 @@ export function RuntimeLogsInspector({
         >
           Inspect Go logs
         </Button>
+        <Button
+          size="sm"
+          variant="destructive"
+          disabled={!ready || loading}
+          onClick={() => setConfirmingClear(true)}
+        >
+          Clear Go logs
+        </Button>
       </div>
       {!ready && (
         <p role="status" className="text-xs text-muted-foreground">
@@ -161,6 +210,11 @@ export function RuntimeLogsInspector({
       {error && (
         <p role="alert" className="text-xs text-destructive">
           {error}
+        </p>
+      )}
+      {notice && (
+        <p role="status" className="text-xs text-muted-foreground">
+          {notice}
         </p>
       )}
       {omitted > 0 && (
@@ -189,6 +243,23 @@ export function RuntimeLogsInspector({
           Older Go logs
         </Button>
       )}
+      <AlertDialog open={confirmingClear} onOpenChange={setConfirmingClear}>
+        <AlertDialogContent>
+          <AlertDialogHeader>
+            <AlertDialogTitle>Clear Go runtime logs?</AlertDialogTitle>
+            <AlertDialogDescription>
+              This permanently deletes the persisted runtime journal for this
+              Go runtime. Running processes and agents are not affected.
+            </AlertDialogDescription>
+          </AlertDialogHeader>
+          <AlertDialogFooter>
+            <AlertDialogCancel>Cancel</AlertDialogCancel>
+            <AlertDialogAction onClick={() => void clearLogs()}>
+              Clear logs
+            </AlertDialogAction>
+          </AlertDialogFooter>
+        </AlertDialogContent>
+      </AlertDialog>
     </section>
   )
 }

@@ -50,7 +50,7 @@ type SurfaceCounts struct {
 var surfaceLifecycles = []SurfaceLifecycle{
 	{Surface: SurfaceCLI, Active: true},
 	{Surface: SurfaceTUI, Active: true},
-	{Surface: SurfaceDesktop, Active: false},
+	{Surface: SurfaceDesktop, Active: true},
 	{Surface: SurfaceTelegram, Active: true},
 }
 

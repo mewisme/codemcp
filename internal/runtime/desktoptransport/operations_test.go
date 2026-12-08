@@ -451,12 +451,21 @@ func TestOperationCatalogCoversDesktopHumanCapabilityContract(t *testing.T) {
 				t.Fatalf("%s exempt readiness=%#v", operation.ID, operation.Readiness)
 			}
 		} else if operation.ID == capability.AuthMCPRotate {
+			if !operation.Readiness.Ready && operation.Readiness.UnavailableReason == "" {
+				t.Fatalf("MCP rotation readiness lacks a reason: %#v", operation.Readiness)
+			}
+		} else if protectedTunnelCredentialOnly(operation.ID) {
 			if operation.Readiness.Ready || operation.Readiness.UnavailableReason == "" {
-				t.Fatalf("generic Desktop must not expose a raw-token rotation operation: %#v", operation.Readiness)
+				t.Fatalf("generic tunnel key entry %s advertised readiness: %#v", operation.ID, operation.Readiness)
 			}
 		} else if legacyCloudflareAssetAction(operation.ID) {
 			if operation.Readiness.Ready || operation.Readiness.UnavailableReason == "" {
 				t.Fatalf("retired Cloudflare asset action %s advertised Desktop readiness: %#v", operation.ID, operation.Readiness)
+			}
+		} else if _, routed := desktopStreamOperations[operation.ID]; routed {
+			// Stream operations are ready only through their owner subscription.
+			if operation.Readiness.Ready || operation.Readiness.UnavailableReason == "" {
+				t.Fatalf("%s advertised readiness without an owner stream: %#v", operation.ID, operation.Readiness)
 			}
 		} else if !operation.Readiness.Ready {
 			t.Fatalf("%s bound Desktop operation unexpectedly unavailable: %#v", operation.ID, operation.Readiness)

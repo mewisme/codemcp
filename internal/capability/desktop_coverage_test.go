@@ -38,19 +38,19 @@ func TestDesktopCoverageRejectsFalseLiveAndEntryPointLeaks(t *testing.T) {
 		t.Fatal("missing canonical operations")
 	}
 
-	t.Run("no implicit full Desktop activation", func(t *testing.T) {
+	t.Run("Desktop cannot drop its active lifecycle state", func(t *testing.T) {
 		mutated := baseline
-		mutated.DesktopActive = true
+		mutated.DesktopActive = false
 		if err := ValidateDesktopCoverage(mutated); err == nil {
-			t.Fatal("activated incomplete Desktop surface")
+			t.Fatal("accepted Desktop active state diverging from canonical lifecycle")
 		}
 	})
 	t.Run("false live proof", func(t *testing.T) {
 		mutated := baseline
 		mutated.Operations = append([]DesktopCoverageRow(nil), baseline.Operations...)
 		for i := range mutated.Operations {
-			if mutated.Operations[i].State == DesktopCoverageGap {
-				mutated.Operations[i].State = DesktopCoverageLive
+			if mutated.Operations[i].State == DesktopCoverageLive {
+				mutated.Operations[i].TestEvidence = nil
 				break
 			}
 		}
@@ -171,8 +171,9 @@ func TestDesktopCoverageDetectsCanonicalMetadataAndRegistryDrift(t *testing.T) {
 				row.Confirmation.Mode = ConfirmationRequired
 			}
 		},
-		"effects":                        func(row *DesktopCoverageRow) { row.Effects.Destructive = !row.Effects.Destructive },
-		"typed adapter without evidence": func(row *DesktopCoverageRow) { row.State = DesktopCoverageLive },
+		"effects":                               func(row *DesktopCoverageRow) { row.Effects.Destructive = !row.Effects.Destructive },
+		"certified operation downgraded to gap": func(row *DesktopCoverageRow) { row.State = DesktopCoverageGap },
+		"live proof evidence removed":           func(row *DesktopCoverageRow) { row.TestEvidence = nil },
 	}
 	for name, mutate := range mutations {
 		t.Run(name, func(t *testing.T) {

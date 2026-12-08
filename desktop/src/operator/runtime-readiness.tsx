@@ -90,7 +90,7 @@ export function RuntimeReadiness({
                     {part.label || part.id}
                   </span>
                   {(!connected || !part.ready || !part.configured) && (
-                    <span className="ml-auto shrink-0 text-[10px] text-muted-foreground">
+                    <span className="ml-auto shrink-0 text-xs text-muted-foreground">
                       {!connected
                         ? "Unavailable"
                         : !part.configured

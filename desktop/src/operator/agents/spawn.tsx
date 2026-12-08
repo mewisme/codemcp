@@ -26,7 +26,11 @@ export function AgentSpawn({
   runId,
   workspaceId,
   onCreated,
+  open: controlledOpen,
+  onOpenChange,
 }: {
+  open?: boolean
+  onOpenChange?: (open: boolean) => void
   active: boolean
   targetId?: string
   generation?: number
@@ -34,7 +38,12 @@ export function AgentSpawn({
   workspaceId?: string
   onCreated: () => void
 }) {
-  const [open, setOpen] = useState(false)
+  const [internalOpen, setInternalOpen] = useState(false)
+  const open = controlledOpen ?? internalOpen
+  const setOpen = (next: boolean) => {
+    setInternalOpen(next)
+    onOpenChange?.(next)
+  }
   const [workspace, setWorkspace] = useState(workspaceId ?? "")
   const [prompt, setPrompt] = useState("")
   const [backend, setBackend] = useState("")
@@ -45,7 +54,7 @@ export function AgentSpawn({
     const generationRef = epoch
     ++generationRef.current
     queueMicrotask(() => {
-      setOpen(false)
+      setInternalOpen(false)
       setWorkspace(workspaceId ?? "")
       setPrompt("")
       setBusy(false)

@@ -9,6 +9,7 @@ import {
 } from "lucide-react"
 import { useCallback, useEffect, useMemo, useRef, useState } from "react"
 
+import { OperatorDataTable } from "@/components/display/operator-data-table"
 import {
   AlertDialog,
   AlertDialogAction,
@@ -20,7 +21,6 @@ import {
   AlertDialogTitle,
 } from "@/components/ui/alert-dialog"
 import { Badge } from "@/components/ui/badge"
-import { OperatorDataTable } from "@/components/display/operator-data-table"
 import { Button } from "@/components/ui/button"
 import {
   Card,
@@ -474,16 +474,19 @@ export function DesktopLLMPage({ binding }: { binding: LLMBinding }) {
                       {selected && (
                         <div className="flex flex-wrap gap-2">
                           <Badge variant="outline">
-                            {selected.core
-                              ? "Core provider"
-                              : "Custom provider"}
+                            Provider type: {selected.core ? "core" : "custom"}
                           </Badge>
-                          <Badge variant="outline">{selected.protocol}</Badge>
-                          <Badge variant="outline">{selected.readiness}</Badge>
                           <Badge variant="outline">
+                            Protocol: {selected.protocol}
+                          </Badge>
+                          <Badge variant="outline">
+                            Health: {selected.readiness}
+                          </Badge>
+                          <Badge variant="outline">
+                            Credential:{" "}
                             {selected.credential.configured
-                              ? "Credential configured"
-                              : "No credential"}
+                              ? "configured"
+                              : "none"}
                           </Badge>
                         </div>
                       )}
@@ -493,6 +496,11 @@ export function DesktopLLMPage({ binding }: { binding: LLMBinding }) {
                             size="sm"
                             variant="outline"
                             disabled={busy || selected.selected}
+                            aria-describedby={
+                              busy || selected.selected
+                                ? "llm-use-provider-reason"
+                                : undefined
+                            }
                             onClick={() =>
                               void run("Select provider", () =>
                                 llmInvoke(bound, "llm.provider.select", {
@@ -503,6 +511,16 @@ export function DesktopLLMPage({ binding }: { binding: LLMBinding }) {
                           >
                             Use provider
                           </Button>
+                          {(busy || selected.selected) && (
+                            <p
+                              id="llm-use-provider-reason"
+                              className="w-full text-xs text-muted-foreground"
+                            >
+                              {busy
+                                ? "Wait for the current operation to finish."
+                                : "This is already the active provider."}
+                            </p>
+                          )}
                           <Button
                             size="sm"
                             variant="outline"
@@ -629,9 +647,24 @@ export function DesktopLLMPage({ binding }: { binding: LLMBinding }) {
                             size="sm"
                             onClick={() => selectModel(draft.model)}
                             disabled={busy || !draft.model.trim()}
+                            aria-describedby={
+                              busy || !draft.model.trim()
+                                ? "llm-set-model-reason"
+                                : undefined
+                            }
                           >
                             Set model
                           </Button>
+                          {(busy || !draft.model.trim()) && (
+                            <p
+                              id="llm-set-model-reason"
+                              className="text-xs text-muted-foreground"
+                            >
+                              {busy
+                                ? "Wait for the current operation to finish."
+                                : "Enter a model name to enable Set model."}
+                            </p>
+                          )}
                           {selected.id === "ollama" && (
                             <div className="flex flex-col gap-2 border-t pt-3">
                               <Label>Ollama connection mode</Label>
@@ -733,7 +766,10 @@ export function DesktopLLMPage({ binding }: { binding: LLMBinding }) {
                         width: "35%",
                         sortValue: (model) => model.name || model.id,
                         cell: (model) => (
-                          <span className="font-medium" title={model.name || model.id}>
+                          <span
+                            className="font-medium"
+                            title={model.name || model.id}
+                          >
                             {model.name || model.id}
                           </span>
                         ),
@@ -744,7 +780,10 @@ export function DesktopLLMPage({ binding }: { binding: LLMBinding }) {
                         width: "30%",
                         sortValue: (model) => model.id,
                         cell: (model) => (
-                          <span className="font-mono text-muted-foreground" title={model.id}>
+                          <span
+                            className="font-mono text-muted-foreground"
+                            title={model.id}
+                          >
                             {model.id}
                           </span>
                         ),
@@ -753,12 +792,15 @@ export function DesktopLLMPage({ binding }: { binding: LLMBinding }) {
                         id: "context",
                         header: "Context",
                         sortValue: (model) => model.context_length,
-                        cell: (model) => model.context_length?.toLocaleString() ?? "—",
+                        cell: (model) =>
+                          model.context_length?.toLocaleString() ?? "—",
                       },
                       {
                         id: "access",
                         header: "Access",
-                        cell: (model) => modelCatalog?.model_access?.[model.id]?.state ?? "Not checked",
+                        cell: (model) =>
+                          modelCatalog?.model_access?.[model.id]?.state ??
+                          "Not checked",
                       },
                       {
                         id: "action",

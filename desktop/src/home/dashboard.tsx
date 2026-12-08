@@ -22,7 +22,9 @@ export function DesktopHomeDashboard({
   overviewLoading,
   overviewError,
   insights,
+  onRetry,
 }: {
+  onRetry: () => void
   phase: DesktopShellPhase
   activeTarget: RuntimeTargetView | null
   workspaces: Workspace[]
@@ -137,6 +139,7 @@ export function DesktopHomeDashboard({
             insights={insights}
             connected={connected}
             activeAgents={activeAgents}
+            onRetry={onRetry}
           />
         </div>
 
@@ -147,6 +150,7 @@ export function DesktopHomeDashboard({
             overviewLoading={overviewLoading}
             connected={connected}
             status={status}
+            onRetry={onRetry}
           />
 
           <ServiceFootnote

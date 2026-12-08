@@ -98,8 +98,10 @@ describe("DesktopTunnelReconnectControl", () => {
     }
   )
 
-  it("allows an explicit retry after failure and shows the error", () => {
-    const reconnect = vi.fn(async () => {})
+  it("requires confirmation before an explicit retry and shows the error", async () => {
+    const reconnect = vi.fn(async (confirmed: boolean) => {
+      void confirmed
+    })
     render(
       <TooltipProvider>
         <DesktopTunnelReconnectControl
@@ -117,7 +119,19 @@ describe("DesktopTunnelReconnectControl", () => {
     fireEvent.click(
       screen.getByRole("button", { name: "Reconnect OpenAI Tunnel" })
     )
-    expect(reconnect).toHaveBeenCalledOnce()
+    expect(reconnect).not.toHaveBeenCalled()
+    expect(
+      await screen.findByText(/OpenAI tunnel connection will be dropped/i)
+    ).toBeInTheDocument()
+    fireEvent.click(screen.getByRole("button", { name: "Cancel" }))
+    expect(reconnect).not.toHaveBeenCalled()
+    fireEvent.click(
+      screen.getByRole("button", { name: "Reconnect OpenAI Tunnel" })
+    )
+    fireEvent.click(
+      await screen.findByRole("button", { name: "Reconnect tunnel" })
+    )
+    expect(reconnect).toHaveBeenCalledExactlyOnceWith(true)
   })
 
   it("disables reconnection without a configured tunnel or runtime binding", () => {

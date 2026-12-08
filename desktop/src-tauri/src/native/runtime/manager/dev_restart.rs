@@ -1,5 +1,5 @@
-//! Host-owned WSL development rebuild lifecycle: independent of Go connectivity.
-use super::super::launcher::{DevRestartStep, WslDevRestartExecutor};
+//! Host-owned development rebuild lifecycle: independent of Go connectivity.
+use super::super::launcher::{validate_native_source_dir, DevRestartExecutor, DevRestartStep};
 use super::*;
 use serde::Serialize;
 use std::time::{SystemTime, UNIX_EPOCH};
@@ -74,15 +74,17 @@ fn timestamp() -> String {
 
 fn allowed_target(target: &RuntimeTarget, expected: &str) -> Result<(), String> {
     if target.target_id != expected
-        || target.kind != super::super::model::RuntimeTargetKind::Wsl
+        || !matches!(
+            target.kind,
+            super::super::model::RuntimeTargetKind::Wsl
+                | super::super::model::RuntimeTargetKind::NativeWindows
+        )
         || !target.managed
         || !target.running
         || target.ownership_conflict
         || !target.lifecycle_allowed("runtime.restart")
     {
-        return Err(
-            "WSL development restart requires a managed, nonconflicted runtime target".into(),
-        );
+        return Err("development restart requires a managed, nonconflicted runtime target".into());
     }
     Ok(())
 }
@@ -94,7 +96,11 @@ impl RuntimeTargetManager {
         !expected_target_id.is_empty()
             && self.preferences.selected().is_some_and(|selected| {
                 selected.target_id.as_deref() == Some(expected_target_id)
-                    && selected.locator().kind == super::super::model::RuntimeTargetKind::Wsl
+                    && matches!(
+                        selected.locator().kind,
+                        super::super::model::RuntimeTargetKind::Wsl
+                            | super::super::model::RuntimeTargetKind::NativeWindows
+                    )
             })
             && self.dev_profile_read().await.verified
     }
@@ -140,7 +146,7 @@ impl RuntimeTargetManager {
         expected_target_id: &str,
     ) -> Result<DevRestartStatus, String> {
         if !self.dev_restart_available(expected_target_id).await {
-            return Err("Developer Mode and a verified source tree in the selected WSL distribution are required".into());
+            return Err("Developer Mode and a verified source tree for the selected runtime target are required".into());
         }
         {
             let current = self.dev_restart.lock().unwrap();
@@ -148,7 +154,7 @@ impl RuntimeTargetManager {
                 return Err("development runtime restart already in progress".into());
             }
         }
-        // Reserve the operation before slow WSL inspection, rejecting races.
+        // Reserve the operation before slow runtime inspection, rejecting races.
         {
             let mut current = self.dev_restart.lock().unwrap();
             if current.phase.ongoing() {
@@ -158,8 +164,8 @@ impl RuntimeTargetManager {
                 phase: DevRestartPhase::Validating,
                 target_id: Some(expected_target_id.to_owned()),
                 started_at: Some(timestamp()),
-                message: Some("Validating WSL development target".into()),
-                logs: vec!["Validating WSL development target".into()],
+                message: Some("Validating development target".into()),
+                logs: vec!["Validating development target".into()],
                 ..Default::default()
             };
         }
@@ -191,16 +197,22 @@ impl RuntimeTargetManager {
         let profile = self.dev_profile_read().await;
         if !profile.verified || profile.distribution.as_deref() != locator.distribution.as_deref() {
             return Err(
-                "development source verification failed or selected WSL distribution changed"
-                    .into(),
+                "development source verification failed or selected runtime target changed".into(),
             );
         }
         // Pin the authorized source for this invocation. Disabling Developer
         // Mode after the work started prevents future launches but does not
         // tear down an in-flight managed restart halfway through.
         let baseline_preferences = self.preferences.dev_profile();
-        let launcher =
-            launcher.with_dev_source(profile.distribution.unwrap(), profile.source_dir.unwrap());
+        let source_dir = profile
+            .source_dir
+            .ok_or_else(|| "verified development profile has no source directory".to_owned())?;
+        let launcher = match profile.distribution {
+            Some(distribution) => launcher.with_dev_source(distribution, source_dir),
+            None => launcher.with_native_dev_source(
+                validate_native_source_dir(&source_dir).map_err(|error| error.to_string())?,
+            ),
+        };
         let scope = target.preferred_scope().to_owned();
         for (phase, label, step) in [
             (
@@ -297,5 +309,53 @@ mod tests {
         assert_eq!(json["phase"], "waiting_ready");
         assert_eq!(json["target_id"], "target_0123456789abcdef");
         assert!(json["logs"].is_array());
+    }
+
+    fn managed_running_wsl_target() -> RuntimeTarget {
+        RuntimeTarget {
+            target_id: "target_0123456789abcdef".to_owned(),
+            kind: super::super::super::model::RuntimeTargetKind::Wsl,
+            name: "WSL Ubuntu".to_owned(),
+            distribution: "Ubuntu".to_owned(),
+            platform: "linux".to_owned(),
+            arch: "amd64".to_owned(),
+            runtime_version: "0.3.3".to_owned(),
+            protocol_version: crate::protocol::VERSION,
+            config_root: "/home/test/.cm".to_owned(),
+            config_root_id: "target_0123456789abcdef".to_owned(),
+            binary_installed: true,
+            configured: true,
+            running: true,
+            managed: true,
+            ownership_conflict: false,
+            state: super::super::super::model::RuntimeTargetState::Ready,
+            runtime_id: "inst_0123456789abcdef0123456789abcdef".to_owned(),
+            run_id: "run_0123456789abcdef".to_owned(),
+            endpoints: Vec::new(),
+            services: Vec::new(),
+            lifecycle_operations: vec!["runtime.restart".to_owned()],
+            readiness: Vec::new(),
+            diagnostics: Vec::new(),
+        }
+    }
+
+    #[test]
+    fn development_restart_accepts_only_the_exact_managed_running_nonconflicted_target() {
+        let target = managed_running_wsl_target();
+        assert!(allowed_target(&target, "target_0123456789abcdef").is_ok());
+        assert!(allowed_target(&target, "target_fedcba9876543210").is_err());
+        let mut unmanaged = target.clone();
+        unmanaged.managed = false;
+        let mut stopped = target.clone();
+        stopped.running = false;
+        let mut conflicted = target.clone();
+        conflicted.ownership_conflict = true;
+        let mut unadvertised = target.clone();
+        unadvertised.lifecycle_operations.clear();
+        let mut native_unix = target.clone();
+        native_unix.kind = super::super::super::model::RuntimeTargetKind::NativeUnix;
+        for rejected in [unmanaged, stopped, conflicted, unadvertised, native_unix] {
+            assert!(allowed_target(&rejected, "target_0123456789abcdef").is_err());
+        }
     }
 }

@@ -36,7 +36,8 @@ export function statusOverviewFromSync(
 
 export function useDesktopOverview(
   runtimeClient: RuntimeClient,
-  phase: DesktopShellPhase
+  phase: DesktopShellPhase,
+  { workspaces: includeWorkspaces = true }: { workspaces?: boolean } = {}
 ) {
   const store = useContext(RuntimeStatusContext)
   const canonical = useRuntimeStatusSnapshot()
@@ -62,6 +63,7 @@ export function useDesktopOverview(
       setWorkspacesSource(null)
       return
     }
+    if (store && !includeWorkspaces) return
     setLoading(true)
     setError("")
     try {
@@ -74,7 +76,7 @@ export function useDesktopOverview(
       } else {
         const [nextStatus, nextWorkspaces] = await Promise.all([
           runtimeClient.status(),
-          runtimeClient.workspaces(),
+          includeWorkspaces ? runtimeClient.workspaces() : Promise.resolve([]),
         ])
         if (request !== requestId.current) return
         setLegacyStatus(nextStatus)
@@ -87,7 +89,7 @@ export function useDesktopOverview(
     } finally {
       if (request === requestId.current) setLoading(false)
     }
-  }, [connected, runtimeClient, store])
+  }, [connected, includeWorkspaces, runtimeClient, store])
 
   useEffect(() => {
     const lease = requestId

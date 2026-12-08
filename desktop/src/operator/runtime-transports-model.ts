@@ -3,6 +3,7 @@ import {
   type IntegrationBinding,
   validateIntegrationDetail,
 } from "@/operator/integrations/model"
+
 import {
   projectConfigSnapshot,
   type RuntimeConfigSetting,

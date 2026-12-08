@@ -11,6 +11,7 @@ import { Button } from "@/components/ui/button"
 import { Input } from "@/components/ui/input"
 import { ScrollArea } from "@/components/ui/scroll-area"
 import { cn } from "@/lib/utils"
+import { statusTargetsSignal } from "@/runtime/status-signal"
 import { useRuntimeStatusSnapshot } from "@/runtime/status-store-context"
 import { DesktopConfirmation } from "@/shell/desktop-confirmation"
 import {
@@ -46,6 +47,7 @@ function stateFor(record: DomainRecord) {
 }
 
 const POLL_INTERVAL_MS = 5000
+const STATUS_FALLBACK_INTERVAL_MS = 30000
 
 export function ActivityDomainPanel({
   type,
@@ -91,6 +93,11 @@ export function ActivityDomainPanel({
     ]
   )
   const canonical = useRuntimeStatusSnapshot()
+  const limitRef = useRef(limit)
+  useEffect(() => {
+    limitRef.current = limit
+  }, [limit])
+  const lastSignal = useRef({ key: "", signal: "" })
   const key = JSON.stringify([
     binding.targetId,
     binding.generation,
@@ -102,23 +109,24 @@ export function ActivityDomainPanel({
   const rows = recordSet?.key === key ? recordSet.rows : []
   const statusSignal = useMemo(
     () =>
-      canonical.phase === "ready" && canonical.runId === binding.runId
-        ? Object.values(canonical.targets)
-            .filter(
-              (target) =>
-                target.kind ===
-                (type === "executions"
-                  ? "execution"
-                  : type === "processes"
-                    ? "process"
-                    : "completion")
-            )
-            .map((target) => `${target.id}:${target.revision}:${target.phase}`)
-            .sort()
-            .join("|")
-        : "",
-    [canonical, type, binding.runId]
+      statusTargetsSignal(
+        canonical,
+        {
+          targetId: binding.targetId,
+          runId: binding.runId,
+          generation: binding.generation,
+        },
+        (target) =>
+          target.kind ===
+          (type === "executions"
+            ? "execution"
+            : type === "processes"
+              ? "process"
+              : "completion")
+      ),
+    [canonical, type, binding.targetId, binding.runId, binding.generation]
   )
+  const signalBound = statusSignal !== ""
   const ready = Boolean(
     binding.connected &&
     binding.workspaceId &&
@@ -185,20 +193,37 @@ export function ActivityDomainPanel({
   }, [key, ready, refresh])
 
   useEffect(() => {
-    if (!ready || !statusSignal) return
+    const last = lastSignal.current
+    lastSignal.current = { key, signal: statusSignal }
+    // The key effect owns hydration; later signal changes (including
+    // empty->nonempty and removed targets) refresh through the same
+    // single-flight path, queuing one follow-up if a request is running.
+    if (
+      !ready ||
+      !statusSignal ||
+      last.key !== key ||
+      last.signal === statusSignal
+    )
+      return
     const current = epoch.current
     queueMicrotask(() => {
-      if (epoch.current === current) void refresh(current, limit)
+      if (epoch.current === current)
+        void refresh(current, limitRef.current, true)
     })
-  }, [statusSignal, ready, refresh, limit])
+  }, [statusSignal, key, ready, refresh])
 
   useEffect(() => {
     if (!ready) return
-    const timer = window.setInterval(() => {
-      void refresh(epoch.current, limit)
-    }, POLL_INTERVAL_MS)
+    // With a matching ready status store, signals drive refreshes and the
+    // timer only covers lost events; otherwise keep the short poll.
+    const timer = window.setInterval(
+      () => {
+        void refresh(epoch.current, limit)
+      },
+      signalBound ? STATUS_FALLBACK_INTERVAL_MS : POLL_INTERVAL_MS
+    )
     return () => window.clearInterval(timer)
-  }, [ready, refresh, limit])
+  }, [ready, refresh, limit, signalBound])
 
   const show = async (id: string) => {
     if (loading || working) return

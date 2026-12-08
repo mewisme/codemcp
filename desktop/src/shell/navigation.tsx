@@ -65,7 +65,7 @@ export function DesktopSidebar({
                 <span className="truncate text-sm font-semibold tracking-tight">
                   CodeMCP
                 </span>
-                <span className="truncate text-[11px] text-sidebar-foreground/60">
+                <span className="truncate text-[11px] text-sidebar-foreground/70">
                   DESKTOP WORKSPACE
                 </span>
               </span>
@@ -94,7 +94,7 @@ export function DesktopSidebar({
       <SidebarFooter className="border-t border-sidebar-border p-3 group-data-[collapsible=icon]:items-center group-data-[collapsible=icon]:p-2">
         <div className="flex min-w-0 flex-col gap-2 rounded-lg border border-sidebar-border bg-sidebar-accent/30 p-3 group-data-[collapsible=icon]:hidden">
           <div className="flex items-center justify-between gap-2">
-            <span className="text-[10px] font-semibold tracking-widest text-sidebar-foreground/60 uppercase">
+            <span className="text-xs font-semibold tracking-widest text-sidebar-foreground/70 uppercase">
               ACTIVE ENVIRONMENT
             </span>
             <ConnectionDot phase={phase} />
@@ -105,7 +105,7 @@ export function DesktopSidebar({
           >
             {activeTargetName ?? "No runtime attached"}
           </span>
-          <span className="text-[11px] text-sidebar-foreground/60">
+          <span className="text-[11px] text-sidebar-foreground/70">
             {phaseLabel(phase)}
           </span>
         </div>
@@ -145,7 +145,7 @@ function NavigationGroup({
 }) {
   return (
     <SidebarGroup className="gap-1 p-0">
-      <SidebarGroupLabel className="px-3 text-[10px] font-semibold tracking-[0.14em] text-sidebar-foreground/55">
+      <SidebarGroupLabel className="px-3 text-xs font-semibold tracking-[0.14em] text-sidebar-foreground/70">
         {label}
       </SidebarGroupLabel>
       <SidebarGroupContent>

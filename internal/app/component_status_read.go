@@ -208,11 +208,17 @@ func (a *App) componentStatusCandidates(runID string) ([]statussync.BoundTarget,
 	if a.ProductTelemetry != nil {
 		observations["service:telemetry"] = ownerObservation{known: true, running: running}
 	}
+	a.componentActionMu.Lock()
+	actionRunValid := a.componentActionLedger != nil && a.componentActionRun == runID
+	a.componentActionMu.Unlock()
 	results := make([]statussync.BoundTarget, 0, len(descriptors))
 	for _, descriptor := range descriptors {
 		status, err := componentStatus(descriptor, observations[descriptor.ID], at)
 		if err != nil {
 			return nil, err
+		}
+		if running && actionRunValid {
+			status.Actions = projectComponentActionPermissions(descriptor, status)
 		}
 		if operation, ok := a.componentOperation(runID, descriptor.ID); ok {
 			status.OperationID = operation.ID

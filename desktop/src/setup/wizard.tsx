@@ -202,7 +202,7 @@ export function DesktopSetupWizard({
                           >
                             <StepperIndicator
                               className={cn(
-                                "size-5 rounded-md border border-sidebar-border bg-sidebar-accent text-[10px] text-sidebar-foreground data-[state=completed]:bg-primary data-[state=completed]:text-primary-foreground"
+                                "size-5 rounded-md border border-sidebar-border bg-sidebar-accent text-xs text-sidebar-foreground data-[state=completed]:bg-primary data-[state=completed]:text-primary-foreground"
                               )}
                             >
                               {completed && index !== currentIndex ? (
@@ -243,7 +243,7 @@ export function DesktopSetupWizard({
             </>
           ) : null}
           <div className="min-w-0 flex-1">
-            <div className="text-[10px] font-semibold tracking-widest text-muted-foreground uppercase">
+            <div className="text-xs font-semibold tracking-widest text-muted-foreground uppercase">
               {reviewMode ? "REVIEW EXISTING SETUP" : "FIRST-RUN SETUP"}
             </div>
             <div className="truncate text-sm font-semibold tracking-tight">
@@ -290,7 +290,7 @@ export function DesktopSetupWizard({
                     aria-controls={`${stepperId}-panel`}
                     className="flex min-w-0 justify-start gap-2 rounded-md px-2 py-1.5 text-left"
                   >
-                    <StepperIndicator className="size-5 rounded-md text-[10px]">
+                    <StepperIndicator className="size-5 rounded-md text-xs">
                       {index + 1}
                     </StepperIndicator>
                     <span className="truncate text-xs">{step.title}</span>
@@ -309,7 +309,7 @@ export function DesktopSetupWizard({
             className="mx-auto flex w-full max-w-4xl flex-col gap-5 p-4 pb-16 sm:p-6 lg:p-8"
           >
             <div className="flex flex-col gap-1">
-              <span className="text-[10px] font-semibold tracking-widest text-muted-foreground uppercase">
+              <span className="text-xs font-semibold tracking-widest text-muted-foreground uppercase">
                 SETUP · {currentIndex + 1}/{onboardingSteps.length}
               </span>
               <h1 className="text-xl font-semibold tracking-tight sm:text-2xl">

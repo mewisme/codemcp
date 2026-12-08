@@ -233,9 +233,10 @@ func runServer(cmd *cobra.Command, args []string) (runErr error) {
 		StatusScope: func(context.Context) (statussync.Scope, error) {
 			return runtime.RuntimeDesktopStatusScope(metadata.RunID)
 		},
-		Root:       config.RootPath(),
-		Registry:   desktopRegistry,
-		Operations: runtime.Operations,
+		ComponentAction: desktopComponentAction(runtime),
+		Root:            config.RootPath(),
+		Registry:        desktopRegistry,
+		Operations:      runtime.Operations,
 		Streams: desktoptransport.StreamSources{
 			Journal:     recorder.Journal,
 			Events:      recorder.Stream,

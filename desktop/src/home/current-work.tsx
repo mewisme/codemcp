@@ -1,6 +1,7 @@
 import { ArrowRight, Bot } from "lucide-react"
 import { useNavigate } from "react-router-dom"
 
+import { StallGuard } from "@/components/display/load-stalled"
 import { SemanticStatusBadge } from "@/components/display/semantic-status-badge"
 import {
   Card,
@@ -35,7 +36,9 @@ export function CurrentWorkCard({
   insights,
   connected,
   activeAgents,
+  onRetry,
 }: {
+  onRetry: () => void
   insights: HomeInsights
   connected: boolean
   activeAgents: OperatorAgent[]
@@ -57,10 +60,15 @@ export function CurrentWorkCard({
       </CardHeader>
       <CardContent>
         {insights.loading && insights.agents === null && connected ? (
-          <div className="flex flex-col gap-2">
-            <Skeleton className="h-14 w-full" />
-            <Skeleton className="h-14 w-full" />
-          </div>
+          <StallGuard
+            onRetry={onRetry}
+            title="Agent activity is taking too long to load"
+          >
+            <div className="flex flex-col gap-2">
+              <Skeleton className="h-14 w-full" />
+              <Skeleton className="h-14 w-full" />
+            </div>
+          </StallGuard>
         ) : insights.agents === null ? (
           <p className="text-sm text-muted-foreground">
             Agent activity is unavailable until the runtime responds.

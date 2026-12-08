@@ -64,7 +64,7 @@ describe("Desktop catalog session boundaries", () => {
       await screen.findByRole("row", { name: /tools.read_one/ })
     ).toBeInTheDocument()
     const list = screen.getByRole("table", { name: "Operation catalog" })
-    expect(list.closest("[data-operator-data-table]")?.querySelector(".overflow-auto")).toBeInTheDocument()
+    expect(list.closest("[data-operator-data-table]")?.querySelector("[data-operator-table-scroll]")).toBeInTheDocument()
     fireEvent.click(screen.getByRole("row", { name: /tools.read_one/ }))
     const inspector = screen.getByLabelText("Operation inspector")
     expect(inspector.querySelector('[data-slot="scroll-area"]')).not.toBeNull()
@@ -160,5 +160,33 @@ describe("Desktop catalog session boundaries", () => {
         "run_three"
       )
     )
+  })
+
+  it("never runs a protected-secret operation from the generic JSON editor", async () => {
+    const protectedOperation = operation("tools.protected_secret", "write")
+    protectedOperation.presentation = {
+      ...protectedOperation.presentation,
+      input: "protected-secret",
+    }
+    vi.mocked(readDesktopOperationCatalog).mockResolvedValue({
+      version: 1,
+      offset: 0,
+      total: 1,
+      operations: [protectedOperation],
+    })
+    render(
+      <DesktopOperationBrowser
+        targetId="target_one"
+        connected
+        generation={3}
+        runId="run_three"
+        initialScope="Tools"
+      />
+    )
+    fireEvent.click(await screen.findByRole("row", { name: /tools.protected_secret/ }))
+    expect(screen.getByRole("button", { name: "Review and run" })).toBeDisabled()
+    expect(screen.getByLabelText("Operation JSON input")).toBeDisabled()
+    fireEvent.click(screen.getByRole("button", { name: "Review and run" }))
+    expect(invokeDesktopRuntimeOperation).not.toHaveBeenCalled()
   })
 })

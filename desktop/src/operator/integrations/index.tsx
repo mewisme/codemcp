@@ -64,7 +64,7 @@ const displayedIntegrations = integrationDefinitions.filter(
 const labels: Record<Action, string> = {
   probe: "Run probe",
   install: "Install",
-  "install.global": "Resolve global",
+  "install.global": "Use/inspect PATH executable",
   enable: "Enable",
   disable: "Disable",
   doctor: "Local doctor",
@@ -726,8 +726,11 @@ export function DesktopIntegrationsPage({
               {pending
                 ? labels[pending.action] + " for " + pending.id + "."
                 : ""}{" "}
-              Go will authorize this against the current runtime. Executable and
-              provider changes may affect existing sessions.
+              Go will authorize this against the current runtime.{" "}
+              {pending?.action === "install"
+                ? "Go downloads the pinned managed executable and verifies its checksum before activation. "
+                : ""}
+              Executable and provider changes may affect existing sessions.
             </AlertDialogDescription>
           </AlertDialogHeader>
           <AlertDialogFooter>

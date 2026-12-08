@@ -16,6 +16,7 @@ const Toaster = ({ ...props }: ToasterProps) => {
       position="top-center"
       offset={{ top: "calc(2.25rem + 3.5rem + 0.5rem)" }}
       visibleToasts={1}
+      closeButton
       theme={theme as ToasterProps["theme"]}
       className="toaster group"
       icons={{

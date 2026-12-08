@@ -75,6 +75,14 @@ Tauri's notification plugin uses **Windows PowerShell** as the sender for
 regular notification title or icon API. Desktop Settings → Notifications can
 turn those OS toasts off independently of Shell and Telegram.
 
+For native development with the checkout on a Windows drive, run from the repository root:
+
+```bash
+make desktop-dev
+```
+
+This runs `pnpm --dir desktop native:dev` (Vite HMR plus the real Tauri window; Rust changes rebuild and relaunch the window) with `CODEMCP_DESKTOP_NATIVE_DEV_ROOT` pointing at the checkout, so the Windows runtime is built from this Go source into `%LOCALAPPDATA%\codemcp\desktop-dev` and rebuilt when `.go` files change. It never uses or replaces an installed `cm`. Run `make bootstrap` once first. The checkout must be on a local drive-letter path (no UNC or `\\wsl$`). Without `make`: `$env:CODEMCP_DESKTOP_NATIVE_DEV_ROOT = (Get-Location).Path; pnpm --dir desktop native:dev`.
+
 For native development on a Windows host with the checkout in WSL, run from Windows PowerShell:
 
 ```powershell

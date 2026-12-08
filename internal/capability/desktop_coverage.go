@@ -95,12 +95,39 @@ func DesktopCoverageSnapshot() (DesktopCoverageReport, error) {
 		InventoryVersion: InventoryVersion,
 		DesktopActive:    SurfaceActive(SurfaceDesktop),
 		Native: []DesktopCoverageEntryPoint{
-			{"native.runtime.discovery", "desktop/src-tauri/src/native/runtime/launcher/discovery.rs", DesktopModeNormal, "rust-native", DesktopCoverageGap, "Missing, stopped and invalid runtime targets need typed, tested status evidence.", nil},
-			{"native.runtime.bootstrap", "desktop/src-tauri/src/native/runtime/launcher/bootstrap.rs", DesktopModeNormal, "rust-native/go-install", DesktopCoverageGap, "Only verified existing executable single-target bootstrap; no clean-machine supply claim.", nil},
-			{"native.runtime.lifecycle", "desktop/src-tauri/src/native/runtime/launcher", DesktopModeNormal, "rust-native/go-runtime", DesktopCoverageGap, "Target-bound operation and verified terminal outcome are not yet certified.", nil},
-			{"native.runtime.dev-restart", "desktop/src/shell/system-center.tsx", DesktopModeDeveloper, "rust-native", DesktopCoverageGap, "Developer-only source build and Dev Restart must be mode-gated at every entry point.", nil},
-			{"native.webview.lifecycle", "desktop/src-tauri/src/native", DesktopModeNormal, "rust-native", DesktopCoverageGap, "Native WebView overlay geometry and lifecycle are Rust-owned.", nil},
-			{"native.tunnel.reconnect", "desktop/src/shell/system-center.tsx", DesktopModeNormal, "rust-native/go-tunnel", DesktopCoverageGap, "Manual reconnection must not report Go readiness from a native ACK.", nil},
+			{"native.runtime.discovery", "desktop/src-tauri/src/native/runtime/launcher/discovery.rs", DesktopModeNormal, "rust-native", DesktopCoverageLive, "Missing, stopped and invalid runtime targets produce typed status; wrong root, platform or kind, Ready without a run ID and non-JSON output are rejected.", []string{
+				"desktop/src-tauri/src/native/runtime/launcher/discovery.rs#inspection_reports_missing_and_stopped_targets_and_rejects_invalid_identity",
+				"desktop/src-tauri/src/native/runtime/launcher/platform.rs#unsupported_and_malformed_host_targets_never_execute",
+			}},
+			{"native.runtime.bootstrap", "desktop/src-tauri/src/native/runtime/launcher/bootstrap.rs", DesktopModeNormal, "rust-native/go-install", DesktopCoverageLive, "Validated, redacted single-target bootstrap of an existing executable; a missing executable is a prerequisite, with no clean-machine supply claim.", []string{
+				"desktop/src-tauri/src/native/runtime/launcher/bootstrap.rs#bootstrap_ticket_and_binding_remain_validated_and_redacted",
+				"desktop/src-tauri/src/native/runtime/launcher/process.rs#missing_runtime_executable_is_a_prerequisite_not_a_failed_install",
+			}},
+			{"native.runtime.lifecycle", "desktop/src-tauri/src/native/runtime/launcher/lifecycle.rs", DesktopModeNormal, "rust-native/go-runtime", DesktopCoverageLive, "Lifecycle actions run only for the exact inspected target, generation, state and run with confirmation, and the outcome is a fresh inspection, never an ACK.", []string{
+				"desktop/src-tauri/src/native/runtime/launcher/lifecycle.rs#lifecycle_command_refuses_unadvertised_operations_without_running_anything",
+				"desktop/src-tauri/src/native/runtime/launcher/lifecycle.rs#confirmed_lifecycle_uses_exact_target_scope_argv_and_returns_a_fresh_inspection",
+				"desktop/src-tauri/src/native/runtime/manager.rs#offline_lifecycle_requires_fresh_target_generation_state_confirmation_and_binary",
+				"desktop/src-tauri/src/native/runtime/manager.rs#native_lifecycle_rejects_missing_or_replaced_run_when_runtime_is_running",
+			}},
+			{"native.runtime.dev-restart", "desktop/src-tauri/src/native/runtime/manager/dev_restart.rs", DesktopModeDeveloper, "rust-native", DesktopCoverageLive, "Developer-only source build and Dev Restart accept only the exact managed, running, non-conflicted target with a verified source profile, using argv only.", []string{
+				"desktop/src-tauri/src/native/runtime/manager/dev_restart.rs#development_restart_accepts_only_the_exact_managed_running_nonconflicted_target",
+				"desktop/src-tauri/src/native/runtime/launcher/dev_restart.rs#developer_rebuild_requires_matching_windows_profile_and_valid_target",
+				"desktop/src-tauri/src/native/runtime/launcher/dev_restart.rs#native_windows_development_steps_use_argv_only_and_the_cached_cli",
+			}},
+			{"native.webview.lifecycle", "desktop/src-tauri/src/native/websurface/placement.rs", DesktopModeNormal, "rust-native", DesktopCoverageLive, "Native WebView placement and bounds are Rust-owned: the overlay waits for the park ACK, stale callbacks cannot unpark, and each surface keeps its own owner.", []string{
+				"desktop/src-tauri/src/native/websurface/placement.rs#changing_route_never_unparks_a_hidden_agent_and_preserves_requested_state",
+				"desktop/src-tauri/src/native/websurface/placement.rs#showing_another_agent_parks_previous_without_parking_primary",
+				"desktop/src-tauri/src/native/websurface/placement.rs#stale_bounds_and_route_callbacks_cannot_restore_occluded_surface",
+				"desktop/src-tauri/src/native/websurface/registry_tests.rs#shell_parking_confirmation_fails_closed_when_native_host_cannot_confirm",
+				"desktop/src-tauri/src/native/websurface/registry_tests.rs#reapplying_native_bounds_never_changes_parked_presentation_state",
+				"desktop/src/shell/overlay-readiness.test.ts#waits for the WebView2 parking receipt on every native route",
+			}},
+			{"native.tunnel.reconnect", "desktop/src/shell/use-tunnel-reconnect.ts", DesktopModeNormal, "rust-native/go-tunnel", DesktopCoverageLive, "Manual reconnect is a Go tunnel restart plus native transport: success needs the same operation's terminal ready receipt and a fresh tunnel owner, never a native ACK.", []string{
+				"desktop/src/shell/use-tunnel-reconnect.test.tsx#verifies reconnect only from the same operation's terminal ready on canonical Go revisions",
+				"desktop/src/shell/use-tunnel-reconnect.test.tsx#rejects an unconfirmed reconnect before any gateway call",
+				"desktop/src/shell/use-tunnel-reconnect.test.tsx#rejects a PID-only acknowledgement and never reports connection",
+				"desktop/src-tauri/src/native/runtime/manager/gateway.rs#restart_rejects_pid_only_acknowledgement_and_legacy_name_input",
+			}},
 		},
 		UIEntryPoints: []DesktopCoverageEntryPoint{
 			{Name: "llm.management", Source: "desktop/src/operator/llm/index.tsx", Mode: DesktopModeNormal, Owner: "go-runtime", Status: DesktopCoverageLive, Requirement: "First-class Go-owned LLM provider inventory/details, model discovery/selection, managed credentials and current-run bounded operator actions; never reveal provider tokens.", TestEvidence: []string{
@@ -117,7 +144,12 @@ func DesktopCoverageSnapshot() (DesktopCoverageReport, error) {
 				"desktop/src/app.test.tsx#unlocks Developer Mode in Settings but keeps source/profile controls under Runtime",
 				"desktop/src/shell/command-palette.test.tsx#routes Desktop settings locally while runtime setup never invokes local settings",
 			}},
-			{"runtime.management", "desktop/src/operator/runtime.tsx", DesktopModeNormal, "go-runtime", DesktopCoverageGap, "Go management and source diagnostics require distinct operator/developer modes.", nil},
+			{Name: "runtime.management", Source: "desktop/src/operator/runtime.tsx", Mode: DesktopModeNormal, Owner: "go-runtime", Status: DesktopCoverageLive, Requirement: "Go management and source diagnostics use distinct operator and developer modes; nothing reads Go while offline and stale replies are discarded.", TestEvidence: []string{
+				"desktop/src/operator/runtime.test.tsx#never mounts development lifecycle details with Developer Mode off",
+				"desktop/src/operator/runtime.test.tsx#opens the setup wizard from Configuration without requiring a connected runtime",
+				"desktop/src/operator/runtime.test.tsx#discards an older configuration reply after the inspected runtime changes",
+				"desktop/src/operator/runtime-components.test.tsx#denies a changed target generation and never dispatches a mutation",
+			}},
 			{Name: "command.center", Source: "desktop/src/shell/command-center-catalog.ts", Mode: DesktopModeNormal, Owner: "desktop-shell", Status: DesktopCoverageLive, Requirement: "The keyboard-accessible bound Command Center filters developer commands and stale recent/pinned entries, keeps runtime-target actions distinct from Desktop settings and never dispatches hidden controls.", TestEvidence: []string{
 				"desktop/src/shell/command-palette.test.tsx#hides Advanced commands without Developer Mode, then exposes them only when enabled",
 				"desktop/src/shell/command-palette.test.tsx#drops removed developer commands from stale recent and pinned lists",
@@ -140,9 +172,25 @@ func DesktopCoverageSnapshot() (DesktopCoverageReport, error) {
 				"desktop/src/shell/navigation.test.tsx#keeps Desktop-local settings separate from runtime setup and rejects route lookalikes",
 				"desktop/src/app.test.tsx#renders the Desktop control center and routes between shell areas",
 			}},
-			{"native.deep-links", "desktop/src-tauri/src/native", DesktopModeNormal, "rust-native", DesktopCoverageGap, "Native desktop/setup entry must not bypass route or developer-mode guards.", nil},
-			{"advanced.generic-json", "desktop/src/shell/routes.tsx", DesktopModeDeveloper, "desktop-shell", DesktopCoverageGap, "Generic Advanced JSON does not count as operator coverage and must be disabled in normal mode.", nil},
-			{"direct.invocation", "desktop/src/lib/runtime-client.ts", DesktopModeNormal, "go-runtime/rust-native", DesktopCoverageGap, "Typed target, run, principal and workspace checks are required before live proof.", nil},
+			{Name: "native.deep-links", Source: "desktop/src-tauri/src/native/navigation.rs", Mode: DesktopModeNormal, Owner: "rust-native", Status: DesktopCoverageLive, Requirement: "The codemcp://desktop allowlist rejects /advanced, unknown and repeated parameters and maps /setup to Settings; the shell keeps a second route allowlist so a native link cannot bypass route or Developer Mode guards.", TestEvidence: []string{
+				"desktop/src-tauri/src/native/navigation.rs#links_accept_only_known_routes_and_sanitized_resource_ids",
+				"desktop/src-tauri/src/native/navigation.rs#forwarded_second_instance_reuses_validated_deep_link_intent",
+				"desktop/src/lifecycle/navigation.test.tsx#rejects unsupported routes and ignores duplicate notification events",
+				"desktop/src/shell/deeplink-auth-boundary.test.tsx#does not promote a direct advanced URL into permission when developer mode is off",
+				"desktop/src/app.test.tsx#rejects a direct Advanced deep link while Developer Mode is disabled",
+			}},
+			{Name: "advanced.generic-json", Source: "desktop/src/shell/routes.tsx", Mode: DesktopModeDeveloper, Owner: "desktop-shell", Status: DesktopCoverageLive, Requirement: "Generic Advanced JSON is not operator coverage: /advanced redirects to Runtime unless Developer Mode is on, protected-secret operations never run from the editor, mutations need explicit confirmation and the Go ACL is never bypassed.", TestEvidence: []string{
+				"desktop/src/app.test.tsx#rejects a direct Advanced deep link while Developer Mode is disabled",
+				"desktop/src/operator/catalog.test.tsx#never runs a protected-secret operation from the generic JSON editor",
+				"desktop/src/operator/catalog.test.tsx#does not invoke mutation operations without an explicit confirmation",
+				"desktop/src-tauri/src/native/mod.rs#generic_runtime_invocation_is_shell_only_and_never_carries_protected_operations",
+			}},
+			{Name: "direct.invocation", Source: "desktop/src/lib/runtime-client.ts", Mode: DesktopModeNormal, Owner: "go-runtime/rust-native", Status: DesktopCoverageLive, Requirement: "Every Desktop invocation carries a typed target/run/generation binding; native checks the trusted shell label on every call and rejects protected-only operation names from the generic route.", TestEvidence: []string{
+				"desktop/src/lib/runtime-client.contract.test.ts#requires a target/run/generation binding for every shared Desktop action",
+				"desktop/src/lib/runtime-client.contract.test.ts#rejects invalid binding generations and ambiguous identities before native IPC",
+				"desktop/src/native/contract.test.ts#preserves target and run fences for runtime and operator operations",
+				"desktop/src-tauri/src/native/mod.rs#generic_runtime_invocation_is_shell_only_and_never_carries_protected_operations",
+			}},
 		},
 	}
 	for _, spec := range All() {
@@ -182,7 +230,7 @@ func DesktopCoverageSnapshot() (DesktopCoverageReport, error) {
 			state, route = DesktopCoverageExempt, ""
 			reason = "Canonical Desktop surface exemption: " + contract.Reason
 		}
-		if state == DesktopCoverageGap && contract.State != SurfacePlanned {
+		if state == DesktopCoverageGap && contract.State != SurfacePlanned && contract.State != SurfaceRequired {
 			return DesktopCoverageReport{}, fmt.Errorf("operation %s has unexpected inactive Desktop state %s", spec.ID, contract.State)
 		}
 		row := DesktopCoverageRow{
@@ -354,7 +402,7 @@ func DesktopCoverageSnapshot() (DesktopCoverageReport, error) {
 				row.Availability = "Go SkillManagementService resolves managed/unmanaged workspace skill provenance without remote package installation"
 				row.Preconditions = "Bound operator session with selected workspace and skill name; Go rejects path traversal, conflicting scopes and missing/foreign workspace; removal requires native confirmation"
 				row.Progress = "Go-owned SkillView detail or terminal SkillRemoveResult, with path/availability rechecked after removal"
-				row.SourceEvidence = "desktop/src/operator/prompt-manager/skills.tsx; internal/application/skills.go; internal/runtime/desktoptransport/operations.go; internal/workspace"
+				row.SourceEvidence = "desktop/src/operator/prompt-manager/skills.tsx; internal/application/skills.go; internal/runtime/desktoptransport/operations.go; internal/workspace/workspace.go"
 				row.TestEvidence = []string{
 					"internal/runtime/desktoptransport/skill_authenticated_transport_test.go#TestDesktopSkillInformationAndRemovalAuthenticatedSocket",
 					"internal/runtime/desktoptransport/skill_inventory_read_test.go#TestDesktopSkillInformationScopeAndRemovalAuthorization",
@@ -378,7 +426,7 @@ func DesktopCoverageSnapshot() (DesktopCoverageReport, error) {
 				row.Availability = "Go completion owner and registered workspace service, including explicit healthy, missing, unavailable and blocked states"
 				row.Preconditions = "First-class Desktop Agents completion panel requires current target/generation/run/workspace and validates record ID, owner scope and bounded limits"
 				row.Progress = "Go-persisted current/latest/doctor/history/feed record and sequence, or coded denied/missing result without a fabricated terminal completion"
-				row.SourceEvidence = "desktop/src/operator/activity/domain-panel.tsx; desktop/src/operator/activity/domain-client.ts; internal/application/remote_operator.go; internal/history/completion; internal/runtime/desktoptransport/operations.go"
+				row.SourceEvidence = "desktop/src/operator/activity/domain-panel.tsx; desktop/src/operator/activity/domain-client.ts; internal/application/remote_operator.go; internal/history/completion/service.go; internal/runtime/desktoptransport/operations.go"
 				row.TestEvidence = []string{
 					"internal/runtime/desktoptransport/completion_read_transport_test.go#TestDesktopCompletionAuthenticatedScopedReadAndBoundedHistory",
 					"desktop/src/operator/agents/completion-read-contract.test.tsx#routes all five Go completion operations through the authenticated runtime binding",
@@ -497,7 +545,7 @@ func DesktopCoverageSnapshot() (DesktopCoverageReport, error) {
 				row.Availability = "Canonical Go approvals manager returns available pending requests or scoped grants; absent/deadline-expired resources do not become approvable"
 				row.Preconditions = "Authorized reviewer/operator binding, active runtime session and Go-owned workspace/request identities"
 				row.Progress = "Bound read-only Go request/grant inventory or typed denial; no implied approval, explanation or grant mutation"
-				row.SourceEvidence = "desktop/src/operator/approvals/index.tsx; desktop/src/operator/approvals/model.ts; internal/application/remote_operator.go; internal/runtime/desktoptransport/operations.go"
+				row.SourceEvidence = "desktop/src/operator/approvals/index.tsx; desktop/src/operator/approvals/data.ts; internal/application/remote_operator.go; internal/runtime/desktoptransport/operations.go"
 				row.TestEvidence = []string{
 					"internal/runtime/desktoptransport/approval_management_contract_test.go#TestDesktopApprovalAuthenticatedGoOwnerAndScopedGrants",
 					"desktop/src/operator/approvals/index.test.tsx#does not expose queued requests or grants from a previous runtime",
@@ -545,7 +593,7 @@ func DesktopCoverageSnapshot() (DesktopCoverageReport, error) {
 				row.Availability = "Go ManagedAgentService with bounded backend readiness; no live external LLM provider or fabricated terminal completion"
 				row.Preconditions = "Bound operator runtime session; workspace identity and agent state validated by Go; cancellation needs visible confirmation and native confirmed=true"
 				row.Progress = "Go canonical managed-agent lifecycle state/revision or coded denial; idle, cancelled and unavailable remain distinct"
-				row.SourceEvidence = "desktop/src/operator/agents/index.tsx; desktop/src/operator/agents/actions.ts; desktop/src/operator/client.ts; internal/application/managed_agent.go; internal/runtime/desktoptransport/operations.go"
+				row.SourceEvidence = "desktop/src/operator/agents/index.tsx; desktop/src/operator/agents/actions.ts; desktop/src/operator/client.ts; internal/application/managed_agents.go; internal/runtime/desktoptransport/operations.go"
 				row.TestEvidence = []string{
 					"internal/runtime/desktoptransport/agent_management_lifecycle_test.go#TestDesktopManagedAgentAuthenticatedOfflineLifecycle",
 					"desktop/src/operator/agents/managed-agent-lifecycle.test.tsx#reads canonical detail, waits on an observed revision, and sends only an idle follow-up",
@@ -581,7 +629,7 @@ func DesktopCoverageSnapshot() (DesktopCoverageReport, error) {
 				row.Availability = "Go provider owner list/detail returns stored provider metadata without contacting external LLM providers"
 				row.Preconditions = "Current operator binding, selected configured provider ID, no secret reveal and fail-closed missing/duplicate/foreign IDs"
 				row.Progress = "Go-owned provider list/detail or coded not-found/denied result; never status-derived invented providers"
-				row.SourceEvidence = "desktop/src/operator/llm/index.tsx; desktop/src/operator/llm/model.ts; internal/application/llm.go; internal/runtime/desktoptransport/operations.go"
+				row.SourceEvidence = "desktop/src/operator/llm/index.tsx; desktop/src/operator/llm/model.ts; internal/application/llm_providers.go; internal/runtime/desktoptransport/operations.go"
 				row.TestEvidence = []string{
 					"internal/runtime/desktoptransport/llm_provider_reads_contract_test.go#TestDesktopLLMProviderReadsAuthenticatedAndRedacted",
 					"desktop/src/operator/llm/provider-reads.test.tsx#uses authenticated canonical provider list and detail, not status inventory",
@@ -721,7 +769,7 @@ func DesktopCoverageSnapshot() (DesktopCoverageReport, error) {
 				row.Availability = "Bound Go owner with operator authorization; Go rejects absent workspace and unauthorized global changes"
 				row.Preconditions = "Current session binding, scope validation, Go operator authorization, and explicit confirmation for destructive deletion"
 				row.Progress = "One Go mutation receipt or coded error; false success, inherited deletion and stale runtime writes are rejected"
-				row.SourceEvidence = "desktop/src/operator/prompt-manager/model.ts; desktop/src/operator/prompt-manager/manager.tsx; internal/application/prompts.go; internal/runtime/desktoptransport/operations.go"
+				row.SourceEvidence = "desktop/src/operator/prompt-manager/model.ts; desktop/src/operator/prompt-manager/page.tsx; internal/application/prompts.go; internal/runtime/desktoptransport/operations.go"
 				row.TestEvidence = []string{
 					"desktop/src/operator/prompt-manager/manager.test.tsx#blocks mutation when runtime generation or run binding is unavailable",
 					"desktop/src/operator/prompt-manager/manager.test.tsx#rejects failed Go Prompt writes and scoped deletes without success feedback",
@@ -921,7 +969,7 @@ func DesktopCoverageSnapshot() (DesktopCoverageReport, error) {
 				row.Availability = "Go-owned offline/disabled/unconfigured states are distinct from verified installed or ready; unavailable executable/provider is not presumed available"
 				row.Preconditions = "Connected bound Desktop Go operator session; only explicit user action may mutate managed integration config or request TypeSafe diagnostics"
 				row.Progress = "Bound canonical Go status, configuration receipt or local diagnostic result; no implicit network probe, install or process spawn"
-				row.SourceEvidence = "desktop/src/operator/integrations/index.tsx; desktop/src/operator/integrations/model.ts; internal/application; internal/runtime/desktoptransport/operations.go"
+				row.SourceEvidence = "desktop/src/operator/integrations/index.tsx; desktop/src/operator/integrations/model.ts; internal/application/rtk.go; internal/application/codegraph.go; internal/application/typesafe.go; internal/runtime/desktoptransport/operations.go"
 				row.TestEvidence = []string{
 					"desktop/src/operator/integrations/model.test.ts#refuses unbound or stale operator sessions and preserves full binding",
 					"desktop/src/operator/integrations/index.test.tsx#fails closed offline and never launches probes/installations",
@@ -1271,6 +1319,7 @@ func DesktopCoverageSnapshot() (DesktopCoverageReport, error) {
 				}
 			}
 		}
+		applyDesktopProof(&row)
 		report.Operations = append(report.Operations, row)
 	}
 	sort.Slice(report.Operations, func(i, j int) bool { return report.Operations[i].Operation < report.Operations[j].Operation })

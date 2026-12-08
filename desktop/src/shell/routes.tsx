@@ -215,6 +215,9 @@ export function DesktopShellRoutes({
               key={operatorKey}
               runtimeClient={boundRuntimeClient}
               phase={runtime.phase}
+              targetId={authorizedOperatorLink ? operatorTarget : ""}
+              generation={authorizedOperatorLink ? session?.generation : undefined}
+              runId={authorizedOperatorLink ? session?.runId : undefined}
             />
           }
         />

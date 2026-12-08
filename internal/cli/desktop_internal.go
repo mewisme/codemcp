@@ -102,5 +102,36 @@ func internalDesktopCommand() *cobra.Command {
 		markMachineOutput(child)
 		command.AddCommand(child)
 	}
+	var initTargetID, initConfirmation string
+	var initConfirmed, initForce bool
+	configInit := &cobra.Command{Use: "init", Short: "Run canonical config.init for the exact stopped Desktop target", Hidden: true, Args: cobra.NoArgs, Annotations: map[string]string{canonicalOperationAnnotation: string(capability.ConfigInit)}, RunE: func(cmd *cobra.Command, _ []string) error {
+		result, err := desktoptransport.InitializeLocalConfig(cmd.Context(), application.Initialize, desktopprotocol.TargetID(initTargetID), initForce, initConfirmed, initConfirmation)
+		if err != nil {
+			return err
+		}
+		return writeResultJSON(cmd, result)
+	}}
+	configInit.Flags().StringVar(&initTargetID, "target-id", "", "expected runtime target identity")
+	configInit.Flags().BoolVar(&initConfirmed, "confirmed", false, "confirm the canonical operation")
+	configInit.Flags().BoolVar(&initForce, "force", false, "reinitialize an existing configuration and rotate the MCP token")
+	configInit.Flags().StringVar(&initConfirmation, "confirmation", "", "literal reinitialization confirmation")
+	markMachineOutput(configInit)
+	configGroup := &cobra.Command{Use: "config", Short: "Desktop runtime configuration lifecycle", Hidden: true}
+	configGroup.AddCommand(configInit)
+	var resetTargetID, resetConfirmation string
+	var resetConfirmed bool
+	configReset := &cobra.Command{Use: "reset", Short: "Run canonical config.uninit for the exact stopped Desktop target", Hidden: true, Args: cobra.NoArgs, Annotations: map[string]string{canonicalOperationAnnotation: string(capability.ConfigUninit)}, RunE: func(cmd *cobra.Command, _ []string) error {
+		result, err := desktoptransport.ResetLocalConfig(cmd.Context(), application.UninitializeContext, desktopprotocol.TargetID(resetTargetID), resetConfirmed, resetConfirmation)
+		if err != nil {
+			return err
+		}
+		return writeResultJSON(cmd, result)
+	}}
+	configReset.Flags().StringVar(&resetTargetID, "target-id", "", "expected runtime target identity")
+	configReset.Flags().BoolVar(&resetConfirmed, "confirmed", false, "confirm the canonical operation")
+	configReset.Flags().StringVar(&resetConfirmation, "confirmation", "", "literal deletion confirmation")
+	markMachineOutput(configReset)
+	configGroup.AddCommand(configReset)
+	command.AddCommand(configGroup)
 	return command
 }

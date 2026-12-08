@@ -143,7 +143,7 @@ export function OpenAIWorkspacePanels({
         >
           <div className="flex h-full min-h-0 flex-col gap-2 pr-2">
             <div className="flex h-7 shrink-0 items-center justify-between gap-2">
-              <span className="text-[10px] font-semibold tracking-widest text-muted-foreground uppercase">
+              <span className="text-xs font-semibold tracking-widest text-muted-foreground uppercase">
                 PRIMARY SESSION
               </span>
               <div className="flex items-center gap-1">
@@ -204,7 +204,7 @@ export function OpenAIWorkspacePanels({
         >
           <div className="flex h-full min-h-0 min-w-0 flex-col gap-2 pl-2">
             <div className="flex h-7 shrink-0 items-center justify-between gap-2">
-              <span className="text-[10px] font-semibold tracking-widest text-muted-foreground uppercase">
+              <span className="text-xs font-semibold tracking-widest text-muted-foreground uppercase">
                 MANAGED AGENTS
               </span>
               <div className="flex items-center gap-1">

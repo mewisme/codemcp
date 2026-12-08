@@ -1,6 +1,7 @@
-import { useEffect, useRef, useState } from "react"
+import { useEffect, useLayoutEffect, useRef, useState } from "react"
 import { toast } from "sonner"
 
+import { toastRuntimeError } from "@/lib/runtime-error"
 import {
   desktopDevRestartAvailable,
   devRestartActive,
@@ -20,7 +21,10 @@ import { useDesktopDeveloperMode } from "../lifecycle/developer-mode"
 import { useStatusToast } from "../shell/use-status-toast"
 import {
   projectRuntimeUpdate,
+  projectRuntimeUpdateApply,
+  type RuntimeUpdateApplyOutcome,
   type RuntimeUpdateInspection,
+  updateVerified,
 } from "./runtime-update-model"
 import { useDesktopDevRestartStatus } from "./use-dev-restart-status"
 
@@ -42,6 +46,33 @@ export function useRuntimeActions({
   const [actionBusy, setBusy] = useState(false)
   const [action, setAction] = useState<RuntimeAction | null>(null)
   const [update, setUpdate] = useState<RuntimeUpdateInspection | null>(null)
+  const [applied, setApplied] = useState<{
+    targetId: string
+    runId?: string
+    outcome: RuntimeUpdateApplyOutcome
+  } | null>(null)
+  // Late results are fenced against the binding that initiated them.
+  const currentBinding = useRef({ targetId: "", generation, runId })
+  useLayoutEffect(() => {
+    currentBinding.current = {
+      targetId: target?.target_id ?? "",
+      generation,
+      runId,
+    }
+  }, [target?.target_id, generation, runId])
+  useEffect(() => {
+    // An inspection describes one run; the apply outcome is kept across the
+    // restart it causes so the new run can verify it.
+    queueMicrotask(() => setUpdate(null))
+  }, [target?.target_id, generation, runId])
+  const stillCurrent = (captured: {
+    targetId: string
+    generation?: number
+    runId?: string
+  }) =>
+    currentBinding.current.targetId === captured.targetId &&
+    currentBinding.current.generation === captured.generation &&
+    currentBinding.current.runId === captured.runId
   const [availableDevTargetId, setAvailableDevTargetId] = useState<
     string | null
   >(null)
@@ -163,7 +194,7 @@ export function useRuntimeActions({
       toast.success("Runtime started. The connection is being refreshed.")
       await onRefresh()
     } catch (value) {
-      toast.error("Runtime start failed", { description: errorText(value) })
+      toastRuntimeError(errorText(value), { title: "Runtime start failed" })
     } finally {
       setBusy(false)
     }
@@ -177,7 +208,7 @@ export function useRuntimeActions({
       toast.success("Target discovery and attachment were retried.")
       await onRefresh()
     } catch (value) {
-      toast.error("Runtime retry failed", { description: errorText(value) })
+      toastRuntimeError(errorText(value), { title: "Runtime retry failed" })
     } finally {
       setBusy(false)
     }
@@ -185,6 +216,7 @@ export function useRuntimeActions({
 
   async function checkUpdate() {
     if (!target || !connected || busy) return
+    const captured = { targetId: target.target_id, generation, runId }
     setBusy(true)
     setUpdate(null)
     try {
@@ -197,9 +229,12 @@ export function useRuntimeActions({
         generation,
         runId
       )
-      setUpdate(projectRuntimeUpdate(response))
+      const projected = projectRuntimeUpdate(response)
+      // A late check from a previous target/run must not describe this one.
+      if (stillCurrent(captured)) setUpdate(projected)
     } catch (value) {
-      toast.error("Update check failed", { description: errorText(value) })
+      if (stillCurrent(captured))
+        toastRuntimeError(errorText(value), { title: "Update check failed" })
     } finally {
       setBusy(false)
     }
@@ -210,6 +245,7 @@ export function useRuntimeActions({
     setAction(null)
     if (!target || !selected || busy || (selected === "update" && !connected))
       return
+    const captured = { targetId: target.target_id, generation, runId }
     setBusy(true)
     try {
       await targetStillSelected(target.target_id)
@@ -227,15 +263,53 @@ export function useRuntimeActions({
         })
         return
       }
-      const operation =
-        selected === "restart"
-          ? "runtime.restart"
-          : selected === "down"
-            ? "runtime.down"
-            : "update.apply"
-      // The active runtime still owns service lifecycle, install and update policy.
-      // The confirmation is rendered here, then passed as a canonical reviewer flag.
-      if (!connected && selected !== "update") {
+      // Restart/stop are verified OUTSIDE the process that is being stopped:
+      // always through the native, target/run/generation-bound lifecycle
+      // manager, connected or not. Only update stays on the bound canonical
+      // operation gateway, which still owns install/update policy.
+      if (selected === "update") {
+        let outcome: RuntimeUpdateApplyOutcome
+        try {
+          outcome = projectRuntimeUpdateApply(
+            await invokeDesktopRuntimeOperation<unknown>(
+              "update.apply",
+              {},
+              true,
+              target.target_id,
+              generation,
+              runId
+            )
+          )
+        } catch (value) {
+          // The apply restarts the runtime this request was talking to; a
+          // lost connection is not a verified update nor a verified failure.
+          setApplied({
+            targetId: captured.targetId,
+            runId: captured.runId,
+            outcome: { kind: "unverified", reason: errorText(value) },
+          })
+          throw value
+        }
+        setApplied({
+          targetId: captured.targetId,
+          runId: captured.runId,
+          outcome,
+        })
+        if (outcome.kind === "external")
+          toast.message("Update must be run outside Desktop", {
+            description: outcome.reason,
+          })
+        else if (outcome.kind === "unchanged")
+          toast.message("No update was applied", {
+            description: outcome.notice,
+          })
+        else
+          toast.message("Update installed", {
+            description: "Waiting for the runtime to report the new version.",
+          })
+        await onRefresh()
+        return
+      } else {
         const snapshot = await readRuntimeTargets()
         const inspected = snapshot.targets.find(
           (item) => item.target_id === target.target_id
@@ -255,28 +329,15 @@ export function useRuntimeActions({
           runId: target.running ? runId : undefined,
           confirmed: true,
         })
-      } else {
-        await invokeDesktopRuntimeOperation(
-          operation,
-          selected === "update"
-            ? {}
-            : { Scope: target.preferred_scope ?? "user" },
-          true,
-          target.target_id,
-          generation,
-          runId
-        )
       }
       toast.success(
         selected === "down"
           ? "Runtime stop requested."
-          : selected === "restart"
-            ? "Runtime restart requested."
-            : "Runtime update requested."
+          : "Runtime restart requested."
       )
       await onRefresh()
     } catch (value) {
-      toast.error("Runtime action failed", { description: errorText(value) })
+      toastRuntimeError(errorText(value), { title: "Runtime action failed" })
     } finally {
       setBusy(false)
     }
@@ -287,6 +348,19 @@ export function useRuntimeActions({
     action,
     setAction,
     update,
+    updateOutcome:
+      applied && applied.targetId === target?.target_id
+        ? applied.outcome
+        : null,
+    updateVerified:
+      applied?.targetId === target?.target_id &&
+      updateVerified(
+        applied?.outcome ?? null,
+        target?.runtime_version
+          ? { runtimeVersion: target.runtime_version, runId }
+          : null,
+        applied?.runId
+      ),
     connected,
     managed,
     canRestart,

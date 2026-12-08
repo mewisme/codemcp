@@ -49,8 +49,14 @@ func TestDesktopRuntimeServiceRestartOperatorIntentAndAcknowledgementBoundary(t 
 		!spec.Confirmation.ControlApproval || spec.Kind != capability.KindRuntime || spec.Effects.ReadOnly {
 		t.Fatalf("restart lacks operator control approval metadata: %+v", spec)
 	}
-	invoke := func(input any, confirmed bool) (any, error) {
-		return dispatchDesktopOperation(t.Context(), dispatcher, string(capability.RuntimeServiceRestart), mustJSON(t, InvokePayload{Input: mustJSON(t, input), Confirmed: confirmed}))
+	if _, err := dispatchDesktopOperation(t.Context(), dispatcher, string(capability.RuntimeServiceRestart), mustJSON(t, InvokePayload{Input: mustJSON(t, application.RuntimeServiceRestartInput{Name: "tunnel"}), Confirmed: true})); application.ErrorCodeOf(err) != application.ErrorUnsupported || len(requests) != 0 {
+		t.Fatalf("Desktop generic dispatch reached the legacy PID-ACK owner: err=%v calls=%v", err, requests)
+	}
+	// The legacy owner stays the CLI/TUI adapter contract: input is strict and
+	// the result is only an ACK, never an operation receipt.
+	invoke := func(input any, _ bool) (any, error) {
+		result, err := dispatcher.Dispatch(t.Context(), application.DispatchRequest{Operation: capability.RuntimeServiceRestart, Input: json.RawMessage(mustJSON(t, input))})
+		return result.Value, err
 	}
 	for _, input := range []any{map[string]string{"name": ""}, map[string]string{"name": "tunnel", "workspace_id": "ws_other"}, map[string]string{"name": "tunnel", "run_id": "run_old"}} {
 		if _, err := invoke(input, true); err == nil {

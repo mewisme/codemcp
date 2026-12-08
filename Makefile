@@ -21,7 +21,7 @@ CM_OPTIONAL_FRONTEND = $(if $(filter 1 true yes,$(EMBED)),$(FRONTEND_BUILD),@:)
 CM_COMMANDS = install upgrade init uninit down logs request llm tui config auth tools execution process workspace skills prompt upstream mcp tunnel http permissions shell notification telemetry telegram integration status health network activity doctor agent completion version service runtime transport find
 CM_FRONTEND_COMMANDS = up restart serve
 CM_PASSTHROUGH_TARGETS = run $(CM_COMMANDS) $(CM_FRONTEND_COMMANDS)
-CM_DEVELOPER_TARGETS = help bootstrap frontend-build check test test-race test-installer build frontend-dev generate check-generated check-cli-catalog install-local release-smoke release-smoke-runtime security-gosec security-baseline
+CM_DEVELOPER_TARGETS = help bootstrap frontend-build check test test-race test-installer build frontend-dev desktop-dev generate check-generated check-cli-catalog install-local release-smoke release-smoke-runtime security-gosec security-baseline
 CM_KNOWN_TARGETS = $(CM_DEVELOPER_TARGETS) $(CM_PASSTHROUGH_TARGETS)
 CM_PRIMARY_GOAL := $(firstword $(MAKECMDGOALS))
 CM_FORWARDING := $(filter $(CM_PRIMARY_GOAL),$(CM_PASSTHROUGH_TARGETS))
@@ -56,6 +56,7 @@ help:
 		'  Windows        powershell -File scripts/dev/run.ps1 [cm args]' \
 		'  up|restart     Manage the runtime using Go' \
 		'  serve          Serve CodeMCP in foreground using Go' \
+		'  desktop-dev    Run Tauri Desktop in dev mode on Windows (Vite HMR, Rust rebuild, Go runtime built from this checkout)' \
 		'  EMBED=1        Build embedded frontend first (run/up/restart/serve/build/check/test/test-race)' \
 		'  <cm-command>   Run any other public cm command' \
 		'                  positional subcommands/args are forwarded directly' \
@@ -127,6 +128,10 @@ security-baseline:
 
 frontend-dev:
 	$(PNPM) --dir desktop dev:mini-app
+
+desktop-dev: export CODEMCP_DESKTOP_NATIVE_DEV_ROOT := $(CURDIR)
+desktop-dev:
+	$(PNPM) --dir desktop native:dev
 
 endif
 

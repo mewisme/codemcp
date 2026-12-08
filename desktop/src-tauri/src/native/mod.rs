@@ -5,8 +5,10 @@ pub(crate) mod notification_preferences;
 mod openai;
 mod operator;
 mod probe;
+pub(crate) mod protected_secrets;
 mod runtime;
 mod state;
+pub(crate) mod telegram_setup;
 mod websurface;
 
 use std::{env, error::Error, fs, io, sync::Arc};
@@ -131,6 +133,16 @@ pub async fn desktop_runtime_retry(
 }
 
 #[tauri::command(rename_all = "snake_case")]
+pub async fn desktop_runtime_cancel_login(
+    state: State<'_, NativeState>,
+    webview: tauri::Webview,
+) -> Result<bool, String> {
+    check_generic_invoke(webview.label(), "integration.chatgpt-web.login")?;
+    state.runtime_targets().cancel_login().await
+}
+
+#[tauri::command(rename_all = "snake_case")]
+#[allow(clippy::too_many_arguments)]
 pub async fn desktop_runtime_lifecycle(
     state: State<'_, NativeState>,
     webview: tauri::Webview,
@@ -227,7 +239,54 @@ pub async fn desktop_runtime_dev_restart_available(
         .await)
 }
 
+/// Operations that only a dedicated native command may submit because they
+/// carry secrets. The generic gateway never forwards them.
+const PROTECTED_ONLY_OPERATIONS: &[&str] = &[
+    "desktop.llm.credential.set",
+    "desktop.auth.mcp.rotate",
+    "desktop.config.mutate",
+    "desktop.telegram.setup",
+    "desktop.tunnel.credential.set",
+];
+
+fn check_generic_invoke(webview_label: &str, operation: &str) -> Result<(), String> {
+    if webview_label != SHELL_WEBVIEW_LABEL {
+        return Err("runtime operations require the trusted Desktop shell".into());
+    }
+    if PROTECTED_ONLY_OPERATIONS.contains(&operation) {
+        return Err("this operation requires its protected native entry".into());
+    }
+    Ok(())
+}
+
+#[cfg(test)]
+mod generic_invoke_tests {
+    use super::*;
+
+    #[test]
+    fn generic_runtime_invocation_is_shell_only_and_never_carries_protected_operations() {
+        assert!(check_generic_invoke("shell", "workspace.show").is_ok());
+        for label in ["main", "agent-surface", "chatgpt", ""] {
+            assert!(
+                check_generic_invoke(label, "workspace.show").is_err(),
+                "{label}"
+            );
+            assert!(
+                check_generic_invoke(label, "runtime.status.sync").is_err(),
+                "{label}"
+            );
+        }
+        for operation in PROTECTED_ONLY_OPERATIONS {
+            assert!(
+                check_generic_invoke("shell", operation).is_err(),
+                "{operation}"
+            );
+        }
+    }
+}
+
 #[tauri::command(rename_all = "snake_case")]
+#[allow(clippy::too_many_arguments)]
 pub async fn desktop_runtime_invoke(
     state: State<'_, NativeState>,
     webview: tauri::Webview,
@@ -238,12 +297,7 @@ pub async fn desktop_runtime_invoke(
     expected_generation: Option<u64>,
     expected_run_id: Option<String>,
 ) -> Result<Value, String> {
-    if operation == "desktop.llm.credential.set" {
-        return Err("LLM credentials require the protected native entry".into());
-    }
-    if operation == "runtime.status.sync" && webview.label() != SHELL_WEBVIEW_LABEL {
-        return Err("runtime status sync requires the trusted Desktop shell".into());
-    }
+    check_generic_invoke(webview.label(), &operation)?;
     state
         .runtime_targets()
         .invoke_operation(
@@ -299,24 +353,11 @@ pub async fn desktop_tunnel_credential_set(
     if webview.label() != SHELL_WEBVIEW_LABEL {
         return Err("Tunnel credential entry requires the trusted Desktop shell".into());
     }
-    if credential.trim().is_empty() || credential.len() > 8192 {
-        return Err("Tunnel credential is empty or exceeds the supported limit".into());
-    }
-    let (operation, input) = match kind.as_str() {
-        "admin" => (
-            "tunnel.admin.key.set",
-            serde_json::json!({"Key":credential,"KeySource":"desktop-protected"}),
-        ),
-        "runtime" => (
-            "tunnel.configure",
-            serde_json::json!({"Runtime":{"APIKey":credential}}),
-        ),
-        _ => return Err("Unsupported tunnel credential kind".into()),
-    };
+    let input = tunnel_credential_input(&kind, &credential)?;
     state
         .runtime_targets()
         .invoke_operation(
-            operation,
+            "desktop.tunnel.credential.set",
             Some(input),
             true,
             Some(&expected_target_id),
@@ -324,6 +365,44 @@ pub async fn desktop_tunnel_credential_set(
             Some(&expected_run_id),
         )
         .await
+}
+
+/// Builds the protected Go request body. Only the exact admin/runtime kinds
+/// are accepted and the credential is bounded before it leaves the shell.
+fn tunnel_credential_input(kind: &str, credential: &str) -> Result<Value, String> {
+    if credential.trim().is_empty() || credential.len() > 8192 {
+        return Err("Tunnel credential is empty or exceeds the supported limit".into());
+    }
+    match kind {
+        "admin" | "runtime" => Ok(serde_json::json!({"kind": kind, "credential": credential})),
+        _ => Err("Unsupported tunnel credential kind".into()),
+    }
+}
+
+#[cfg(test)]
+mod tunnel_credential_tests {
+    use super::*;
+
+    #[test]
+    fn tunnel_credentials_use_only_the_protected_request_shape_and_bounds() {
+        let admin = tunnel_credential_input("admin", "k").unwrap();
+        assert_eq!(admin["kind"], "admin");
+        assert_eq!(admin["credential"], "k");
+        assert_eq!(admin.as_object().unwrap().len(), 2);
+        assert!(tunnel_credential_input("runtime", "k").is_ok());
+        for kind in [
+            "",
+            "Admin",
+            "admin ",
+            "tunnel.configure",
+            "desktop.tunnel.credential.set",
+        ] {
+            assert!(tunnel_credential_input(kind, "k").is_err(), "{kind}");
+        }
+        assert!(tunnel_credential_input("admin", "   ").is_err());
+        assert!(tunnel_credential_input("admin", &"x".repeat(8193)).is_err());
+        assert!(tunnel_credential_input("admin", &"x".repeat(8192)).is_ok());
+    }
 }
 
 #[tauri::command(rename_all = "snake_case")]

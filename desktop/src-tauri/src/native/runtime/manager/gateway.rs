@@ -13,7 +13,21 @@ fn operation_error_message(operation: &str, error: ClientError) -> String {
     {
         return "Agent result is no longer available in this runtime. Close this tab.".to_owned();
     }
-    error.to_string()
+    match error {
+        ClientError::Remote(remote) => {
+            // Stable machine-readable tail parsed by the Desktop toast
+            // (desktop/src/lib/runtime-error.ts); keep both in sync.
+            let code = serde_json::to_value(&remote.code)
+                .ok()
+                .and_then(|value| value.as_str().map(str::to_owned))
+                .unwrap_or_else(|| "internal".to_owned());
+            format!(
+                "Operation {operation}: {} [code={code}, retryable={}]",
+                remote.message, remote.retryable
+            )
+        }
+        other => other.to_string(),
+    }
 }
 
 fn validate_status_sync_reply(value: &Value, expected_run_id: &str) -> Result<(), String> {
@@ -42,6 +56,7 @@ fn validate_status_sync_reply(value: &Value, expected_run_id: &str) -> Result<()
     Ok(())
 }
 
+#[allow(clippy::too_many_arguments)]
 fn validate_operation_reply_binding(
     same_client: bool,
     phase: ConnectionPhase,
@@ -87,24 +102,113 @@ fn require_restart_request_binding(
     Ok(())
 }
 
-fn validate_restart_ack(operation: &str, response: &Value, input: &Value) -> Result<(), String> {
+const RESTART_ACTIONS: [&str; 3] = ["restart", "reconnect", "refresh"];
+const RECEIPT_STEPS: [&str; 9] = [
+    "accepted",
+    "preflight",
+    "draining",
+    "replacing",
+    "verifying",
+    "ready",
+    "degraded",
+    "failed",
+    "cancelled",
+];
+
+fn valid_operation_id(value: &str) -> bool {
+    value.len() == 27
+        && value.starts_with("op_")
+        && value[3..]
+            .bytes()
+            .all(|byte| byte.is_ascii_digit() || (b'a'..=b'f').contains(&byte))
+}
+
+/// The Go component action contract: canonical target, action, both
+/// generation fences and a stable idempotency key. The legacy `{Name}` input
+/// has no operation receipt and is never forwarded.
+fn validate_restart_request_input(input: &Value) -> Result<(), String> {
+    let fields = input
+        .as_object()
+        .ok_or("Service restart requires the full component action request")?;
+    let target = fields.get("target").and_then(Value::as_str).unwrap_or("");
+    let action = fields.get("action").and_then(Value::as_str).unwrap_or("");
+    let key = fields
+        .get("idempotency_key")
+        .and_then(Value::as_str)
+        .unwrap_or("");
+    const KEYS: [&str; 6] = [
+        "target",
+        "action",
+        "expected_run_generation",
+        "expected_target_generation",
+        "idempotency_key",
+        "confirm_disruption",
+    ];
+    if fields.len() != KEYS.len()
+        || KEYS.iter().any(|name| !fields.contains_key(*name))
+        || target.is_empty()
+        || !RESTART_ACTIONS.contains(&action)
+        || fields
+            .get("expected_run_generation")
+            .and_then(Value::as_u64)
+            .is_none_or(|generation| generation == 0)
+        || fields
+            .get("expected_target_generation")
+            .and_then(Value::as_u64)
+            .is_none()
+        || key.is_empty()
+        || key.len() > 128
+        || key.contains(|c: char| c.is_whitespace() || c == '/' || c == '\\')
+        || key.contains("..")
+        || fields.get("confirm_disruption").and_then(Value::as_bool) != Some(true)
+    {
+        return Err("Service restart requires a complete confirmed component action".to_owned());
+    }
+    Ok(())
+}
+
+/// A PID-only `{ok,name,pid}` acknowledgement proves nothing about the
+/// operation. Only the exact Go ledger receipt for the requested action is
+/// accepted.
+fn validate_restart_receipt(
+    operation: &str,
+    response: &Value,
+    input: &Value,
+    expected_run_id: &str,
+) -> Result<(), String> {
     if operation != "runtime.service.restart" {
         return Ok(());
     }
-    let requested_name = input
-        .get("name")
-        .or_else(|| input.get("Name"))
+    let matches_input = |name: &str, expected: &str| {
+        response.get(name).and_then(Value::as_str) == Some(expected)
+            && input.get(name).and_then(Value::as_str) == Some(expected)
+    };
+    let id_valid = response
+        .get("id")
         .and_then(Value::as_str)
-        .filter(|name| !name.trim().is_empty())
-        .ok_or("Service restart requires a service name")?;
-    if response.get("ok").and_then(Value::as_bool) != Some(true)
-        || response.get("name").and_then(Value::as_str) != Some(requested_name)
-        || !response
-            .get("pid")
-            .and_then(Value::as_i64)
-            .is_some_and(|pid| pid > 0)
+        .is_some_and(valid_operation_id);
+    let step_valid = response
+        .get("step")
+        .and_then(Value::as_str)
+        .is_some_and(|step| RECEIPT_STEPS.contains(&step));
+    let target = input.get("target").and_then(Value::as_str).unwrap_or("");
+    let action = input.get("action").and_then(Value::as_str).unwrap_or("");
+    if !id_valid
+        || !step_valid
+        || response.get("run_id").and_then(Value::as_str) != Some(expected_run_id)
+        || response.get("target").and_then(Value::as_str) != Some(target)
+        || !matches_input("action", action)
+        || response.get("run_generation").and_then(Value::as_u64)
+            != input.get("expected_run_generation").and_then(Value::as_u64)
+        || response.get("target_generation").and_then(Value::as_u64)
+            != input
+                .get("expected_target_generation")
+                .and_then(Value::as_u64)
     {
-        return Err("Service restart was not acknowledged by the current runtime".to_owned());
+        return Err(
+            "Service restart did not return a matching operation receipt from the current runtime"
+                .to_owned(),
+        );
     }
     Ok(())
 }
@@ -158,7 +262,10 @@ impl RuntimeTargetManager {
         expected_generation: Option<u64>,
         expected_run_id: Option<&str>,
     ) -> Result<Value, String> {
-        if operation != "desktop.llm.credential.set" {
+        if operation != "desktop.llm.credential.set"
+            && operation != "desktop.tunnel.credential.set"
+            && operation != "desktop.telegram.setup"
+        {
             validate_operation_name(operation)?;
         }
         require_restart_request_binding(
@@ -195,12 +302,11 @@ impl RuntimeTargetManager {
         // operation. Its protocol payload is the query itself, whereas
         // canonical application dispatch receives {input, confirmed}.
         let restart_input = if operation == "runtime.service.restart" {
-            Some(
-                input
-                    .as_ref()
-                    .ok_or("Service restart requires a service name")?
-                    .clone(),
-            )
+            let input = input
+                .as_ref()
+                .ok_or("Service restart requires the full component action request")?;
+            validate_restart_request_input(input)?;
+            Some(input.clone())
         } else {
             None
         };
@@ -257,10 +363,7 @@ impl RuntimeTargetManager {
         // the switch lock while awaiting the response, or request.list/status
         // cannot observe the resolution (or expiry) until IPC returns.
         let reply = if operation == "integration.chatgpt-web.login" {
-            client
-                .request_with_timeout(operation, Some(payload), Duration::from_secs(11 * 60))
-                .await
-                .map_err(|error| error.to_string())?
+            self.invoke_login(&client, operation, payload).await?
         } else if matches!(operation, "request.approve" | "request.deny") {
             client
                 .request(operation, Some(payload))
@@ -290,9 +393,75 @@ impl RuntimeTargetManager {
         )?;
         let reply = reply.unwrap_or(Value::Null);
         if let Some(input) = restart_input.as_ref() {
-            validate_restart_ack(operation, &reply, input)?;
+            validate_restart_receipt(
+                operation,
+                &reply,
+                input,
+                expected_run_id.ok_or("Desktop runtime session binding is required")?,
+            )?;
         }
         Ok(reply)
+    }
+
+    async fn invoke_login(
+        &self,
+        client: &Arc<DesktopProtocolClient>,
+        operation: &str,
+        payload: Value,
+    ) -> Result<Option<Value>, String> {
+        let request_id = crate::protocol::new_request_id();
+        let cancelled = Arc::new(AtomicBool::new(false));
+        {
+            let mut pending = self
+                .login_request
+                .lock()
+                .map_err(|_| "login state unavailable".to_owned())?;
+            if pending.is_some() {
+                return Err("ChatGPT sign-in is already in progress".to_owned());
+            }
+            *pending = Some(PendingLogin {
+                request_id: request_id.clone(),
+                client: client.clone(),
+                cancelled: cancelled.clone(),
+            });
+        }
+        let result = client
+            .request_with_id_and_timeout(
+                &request_id,
+                operation,
+                Some(payload),
+                Duration::from_secs(11 * 60),
+            )
+            .await;
+        if let Ok(mut pending) = self.login_request.lock() {
+            pending.take();
+        }
+        result.map_err(|error| {
+            if cancelled.load(Ordering::SeqCst) {
+                "ChatGPT sign-in was cancelled".to_owned()
+            } else {
+                error.to_string()
+            }
+        })
+    }
+
+    /// Cancels the pending interactive sign-in; false when none is running.
+    pub async fn cancel_login(&self) -> Result<bool, String> {
+        let pending = self
+            .login_request
+            .lock()
+            .map_err(|_| "login state unavailable".to_owned())?
+            .take();
+        let Some(pending) = pending else {
+            return Ok(false);
+        };
+        pending.cancelled.store(true, Ordering::SeqCst);
+        pending
+            .client
+            .cancel(&pending.request_id)
+            .await
+            .map_err(|error| error.to_string())?;
+        Ok(true)
     }
 
     pub async fn active_runtime_id(&self) -> Result<String, String> {
@@ -384,51 +553,120 @@ mod terminal_result_error_tests {
         assert!(check(Some(target), Some(9), Some(""), target).is_err());
     }
 
-    #[test]
-    fn restart_ack_validates_identity_but_never_claims_terminal_readiness() {
-        let input = serde_json::json!({"name": "tunnel"});
-        let ack = serde_json::json!({"ok": true, "name": "tunnel", "pid": 42});
-        assert!(validate_restart_ack("runtime.service.restart", &ack, &input).is_ok());
-        assert!(validate_restart_ack(
-            "runtime.service.restart",
-            &ack,
-            &serde_json::json!({"Name": "tunnel"})
-        )
-        .is_ok());
-        for response in [
-            serde_json::json!({"ok": false, "name": "tunnel", "pid": 42}),
-            serde_json::json!({"ok": true, "name": "telegram", "pid": 42}),
-            serde_json::json!({"ok": true, "name": "tunnel", "pid": 0}),
-            serde_json::json!({"ok": true, "name": "tunnel"}),
-            Value::Null,
-        ] {
-            assert!(validate_restart_ack("runtime.service.restart", &response, &input).is_err());
-        }
-        assert!(
-            validate_restart_ack("runtime.service.restart", &ack, &serde_json::json!({})).is_err()
-        );
-        assert!(validate_restart_ack("doctor.read", &Value::Null, &Value::Null).is_ok());
-        assert!(ack.get("ready").is_none());
+    fn restart_input() -> Value {
+        serde_json::json!({
+            "target": "service:tunnel",
+            "action": "restart",
+            "expected_run_generation": 3,
+            "expected_target_generation": 7,
+            "idempotency_key": "restart_tunnel_1",
+            "confirm_disruption": true,
+        })
+    }
+
+    fn restart_receipt() -> Value {
+        serde_json::json!({
+            "id": "op_0123456789abcdef01234567",
+            "run_id": "run_0123456789abcdef",
+            "target": "service:tunnel",
+            "action": "restart",
+            "run_generation": 3,
+            "target_generation": 7,
+            "step": "ready",
+        })
     }
 
     #[test]
-    fn restart_ack_rejects_ambiguous_identity_and_unproven_terminal_fields() {
-        let input = serde_json::json!({"Name": "tunnel"});
-        for response in [
-            serde_json::json!({"ok": true, "name": "tunnel", "pid": -1}),
-            serde_json::json!({"ok": true, "name": "tunnel", "pid": "42"}),
-            serde_json::json!({"ok": 1, "name": "tunnel", "pid": 42}),
-            serde_json::json!({"ok": true, "name": "tunnel ", "pid": 42}),
-            serde_json::json!({"ok": true, "name": "tunnel", "pid": 42.5}),
-        ] {
-            assert!(validate_restart_ack("runtime.service.restart", &response, &input).is_err());
-        }
-        assert!(validate_restart_ack(
+    fn restart_receipt_requires_exact_operation_identity_run_and_both_generations() {
+        let run = "run_0123456789abcdef";
+        let input = restart_input();
+        assert!(validate_restart_request_input(&input).is_ok());
+        assert!(validate_restart_receipt(
             "runtime.service.restart",
-            &serde_json::json!({"ok":true,"name":"tunnel","pid":42,"ready":false,"terminal":false}),
+            &restart_receipt(),
             &input,
+            run
         )
         .is_ok());
+        assert!(validate_restart_receipt("doctor.read", &Value::Null, &Value::Null, run).is_ok());
+        let mutations: [(&str, Value); 9] = [
+            ("id", serde_json::json!("op_short")),
+            ("id", serde_json::json!("op_0123456789ABCDEF01234567")),
+            ("run_id", serde_json::json!("run_replaced")),
+            ("target", serde_json::json!("service:telegram")),
+            ("action", serde_json::json!("reconnect")),
+            ("run_generation", serde_json::json!(4)),
+            ("target_generation", serde_json::json!(8)),
+            ("step", serde_json::json!("finished")),
+            ("id", Value::Null),
+        ];
+        for (field, value) in mutations {
+            let mut receipt = restart_receipt();
+            receipt[field] = value;
+            assert!(
+                validate_restart_receipt("runtime.service.restart", &receipt, &input, run).is_err(),
+                "accepted a receipt with a changed {field}"
+            );
+        }
+        assert!(validate_restart_receipt(
+            "runtime.service.restart",
+            &restart_receipt(),
+            &input,
+            "run_replaced"
+        )
+        .is_err());
+    }
+
+    #[test]
+    fn restart_rejects_pid_only_acknowledgement_and_legacy_name_input() {
+        let run = "run_0123456789abcdef";
+        let input = restart_input();
+        for response in [
+            serde_json::json!({"ok": true, "name": "tunnel", "pid": 42}),
+            serde_json::json!({"ok": true, "name": "tunnel", "pid": 42, "ready": false}),
+            serde_json::json!({}),
+            Value::Null,
+        ] {
+            assert!(
+                validate_restart_receipt("runtime.service.restart", &response, &input, run)
+                    .is_err()
+            );
+        }
+        for legacy in [
+            serde_json::json!({"name": "tunnel"}),
+            serde_json::json!({"Name": "tunnel"}),
+            serde_json::json!({}),
+            Value::Null,
+        ] {
+            assert!(validate_restart_request_input(&legacy).is_err());
+        }
+    }
+
+    #[test]
+    fn restart_request_input_requires_complete_confirmed_fenced_action() {
+        for (field, value) in [
+            ("target", serde_json::json!("")),
+            ("action", serde_json::json!("reset")),
+            ("expected_run_generation", serde_json::json!(0)),
+            ("expected_target_generation", serde_json::json!("7")),
+            ("idempotency_key", serde_json::json!("")),
+            ("idempotency_key", serde_json::json!("a b")),
+            ("idempotency_key", serde_json::json!("a/../b")),
+            ("confirm_disruption", serde_json::json!(false)),
+        ] {
+            let mut input = restart_input();
+            input[field] = value;
+            assert!(
+                validate_restart_request_input(&input).is_err(),
+                "accepted an invalid {field}"
+            );
+        }
+        let mut extra = restart_input();
+        extra["run_id"] = serde_json::json!("run_0123456789abcdef");
+        assert!(validate_restart_request_input(&extra).is_err());
+        let mut missing = restart_input();
+        missing.as_object_mut().unwrap().remove("idempotency_key");
+        assert!(validate_restart_request_input(&missing).is_err());
     }
 
     #[test]
@@ -449,7 +687,10 @@ mod terminal_result_error_tests {
             retryable: false,
             stale: false,
         });
-        assert!(operation_error_message("workspace.show", other).contains("NotFound"));
+        assert_eq!(
+            operation_error_message("workspace.show", other),
+            "Operation workspace.show: requested resource was not found [code=not_found, retryable=false]"
+        );
     }
 
     #[test]

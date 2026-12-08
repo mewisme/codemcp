@@ -23,6 +23,9 @@ type namedPipeListener struct {
 	pending  windows.Handle
 	closed   bool
 	endpoint Endpoint
+	// connecting is the handle Accept is blocked on; connectDone closes when it returns.
+	connecting  windows.Handle
+	connectDone chan struct{}
 }
 
 func listenNative(_ string, binding desktopprotocol.RuntimeBinding) (transportListener, error) {
@@ -94,6 +97,8 @@ func (listener *namedPipeListener) Accept() (io.ReadWriteCloser, error) {
 		}
 	}
 	listener.pending = handle
+	done := make(chan struct{})
+	listener.connecting, listener.connectDone = handle, done
 	listener.mu.Unlock()
 
 	err = windows.ConnectNamedPipe(handle, nil)
@@ -105,8 +110,10 @@ func (listener *namedPipeListener) Accept() (io.ReadWriteCloser, error) {
 	if listener.pending == handle {
 		listener.pending = 0
 	}
+	listener.connecting = 0
 	closed := listener.closed
 	listener.mu.Unlock()
+	close(done)
 	if err != nil || closed {
 		_ = windows.CloseHandle(handle)
 		if closed {
@@ -126,11 +133,27 @@ func (listener *namedPipeListener) Close() error {
 	listener.closed = true
 	pending := listener.pending
 	listener.pending = 0
+	connecting, done := listener.connecting, listener.connectDone
 	listener.mu.Unlock()
-	if pending != 0 {
+	if pending == 0 {
+		return nil
+	}
+	if connecting != pending {
 		return windows.CloseHandle(pending)
 	}
-	return nil
+	// Accept is blocked in ConnectNamedPipe on this handle and closes it when it
+	// returns. Cancellation issued before the call starts is lost, so repeat it.
+	timeout := time.After(2 * time.Second)
+	for {
+		_ = windows.CancelIoEx(pending, nil)
+		select {
+		case <-done:
+			return nil
+		case <-timeout:
+			return errors.New("desktop transport listener accept did not stop")
+		case <-time.After(10 * time.Millisecond):
+		}
+	}
 }
 
 func (listener *namedPipeListener) Endpoint() Endpoint { return listener.endpoint }
@@ -180,6 +203,9 @@ func (conn *namedPipeConn) Close() error {
 	handle := conn.handle
 	conn.handle = 0
 	conn.mu.Unlock()
+	// Handles are synchronous: CloseHandle would block behind a Read blocked in
+	// another goroutine, so cancel its I/O first.
+	_ = windows.CancelIoEx(handle, nil)
 	_ = windows.DisconnectNamedPipe(handle)
 	return windows.CloseHandle(handle)
 }

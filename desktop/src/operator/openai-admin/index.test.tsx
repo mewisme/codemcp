@@ -173,4 +173,130 @@ describe("Desktop OpenAI administration", () => {
       true
     )
   })
+
+  it("disables every administration action while managed login is in flight", async () => {
+    const user = userEvent.setup()
+    let resolveLogin: (value: unknown) => void = () => {}
+    const login = new Promise<unknown>((resolve) => {
+      resolveLogin = resolve
+    })
+    gateway.mockImplementation(async (_, operation) => {
+      if (operation === "integration.browser.status") return browser
+      if (operation === "integration.chatgpt-web.status") return chatgpt
+      if (operation === "tunnel.status") return tunnel
+      if (operation === "integration.chatgpt-web.login") return login
+      return {}
+    })
+    renderPage()
+    await screen.findByText("available")
+    await user.click(screen.getByRole("tab", { name: "ChatGPT Web" }))
+    await user.click(screen.getByRole("button", { name: "Start managed login" }))
+    await user.click(
+      within(screen.getByRole("alertdialog")).getByRole("button", {
+        name: "Confirm",
+      })
+    )
+    await waitFor(() =>
+      expect(gateway).toHaveBeenCalledWith(
+        binding,
+        "integration.chatgpt-web.login",
+        {},
+        true
+      )
+    )
+    for (const name of ["Start managed login", "Run live doctor", "Logout", "Force logout"]) {
+      expect(screen.getByRole("button", { name })).toBeDisabled()
+    }
+    resolveLogin(chatgpt)
+    await waitFor(() =>
+      expect(screen.getByRole("button", { name: "Logout" })).toBeEnabled()
+    )
+  })
+
+  it("forces logout only after a confirmation that names the agent and lease interruption", async () => {
+    const user = userEvent.setup()
+    renderPage()
+    await screen.findByText("available")
+    await user.click(screen.getByRole("tab", { name: "ChatGPT Web" }))
+    await user.click(screen.getByRole("button", { name: "Force logout" }))
+    const dialog = screen.getByRole("alertdialog")
+    expect(within(dialog).getByText(/interrupts active agents and browser leases/)).toBeInTheDocument()
+    expect(
+      gateway.mock.calls.some((call) => call[1] === "integration.chatgpt-web.logout")
+    ).toBe(false)
+    await user.click(within(dialog).getByRole("button", { name: "Cancel" }))
+    expect(
+      gateway.mock.calls.some((call) => call[1] === "integration.chatgpt-web.logout")
+    ).toBe(false)
+    await user.click(screen.getByRole("button", { name: "Force logout" }))
+    await user.click(
+      within(screen.getByRole("alertdialog")).getByRole("button", { name: "Confirm" })
+    )
+    await waitFor(() =>
+      expect(gateway).toHaveBeenCalledWith(
+        binding,
+        "integration.chatgpt-web.logout",
+        { Force: true },
+        true
+      )
+    )
+  })
+
+  it("selects a tunnel with a stored runtime key without generation and requires acknowledgement otherwise", async () => {
+    const user = userEvent.setup()
+    const resource = { id: "tun123", name: "Managed", description: "", organization_ids: ["org"] }
+    const respond = (runtimeKey: boolean) =>
+      gateway.mockImplementation(async (_, operation) => {
+        if (operation === "integration.browser.status") return browser
+        if (operation === "integration.chatgpt-web.status") return chatgpt
+        if (operation === "tunnel.status")
+          return { ...tunnel, RuntimeKeyConfigured: runtimeKey }
+        if (operation === "tunnel.list") return [resource]
+        if (operation === "tunnel.get") return { Metadata: resource }
+        return {}
+      })
+    respond(false)
+    const view = renderPage()
+    await screen.findByText("available")
+    await user.click(screen.getByRole("tab", { name: "Managed tunnels" }))
+    await user.click(screen.getByRole("button", { name: "Load remote" }))
+    await screen.findByRole("button", { name: "Managed" })
+    const use = screen.getByRole("button", { name: "Use" })
+    expect(use).toBeDisabled()
+    await user.click(screen.getByRole("checkbox"))
+    expect(use).toBeEnabled()
+    await user.click(use)
+    await user.click(
+      within(screen.getByRole("alertdialog")).getByRole("button", { name: "Confirm" })
+    )
+    await waitFor(() =>
+      expect(gateway).toHaveBeenCalledWith(
+        binding,
+        "tunnel.use",
+        { ID: "tun123", AutoGenerateRuntimeKey: true },
+        true
+      )
+    )
+    view.unmount()
+    gateway.mockReset()
+    respond(true)
+    renderPage()
+    await screen.findByText("available")
+    await user.click(screen.getByRole("tab", { name: "Managed tunnels" }))
+    await user.click(screen.getByRole("button", { name: "Load remote" }))
+    await screen.findByRole("button", { name: "Managed" })
+    expect(screen.queryByRole("checkbox")).not.toBeInTheDocument()
+    await user.click(screen.getByRole("button", { name: "Use" }))
+    await user.click(
+      within(screen.getByRole("alertdialog")).getByRole("button", { name: "Confirm" })
+    )
+    await waitFor(() =>
+      expect(gateway).toHaveBeenCalledWith(
+        binding,
+        "tunnel.use",
+        { ID: "tun123", AutoGenerateRuntimeKey: false },
+        true
+      )
+    )
+  })
 })

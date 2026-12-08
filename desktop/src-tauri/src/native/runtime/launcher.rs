@@ -18,14 +18,17 @@ mod bootstrap;
 mod dev_restart;
 mod discovery;
 mod lifecycle;
+mod native_dev;
 mod platform;
 mod process;
 mod setup;
 mod wsl;
 
 pub(crate) use bootstrap::{BootstrapMaterial, TargetBootstrapProvider};
-pub(crate) use dev_restart::{DevRestartStep, WslDevRestartExecutor};
-pub(crate) use lifecycle::RuntimeLifecycleAction;
+pub(crate) use dev_restart::{DevRestartExecutor, DevRestartStep};
+pub(crate) use lifecycle::{ConfigInitializationResponse, RuntimeLifecycleAction};
+use native_dev::NativeDevRuntime;
+pub(crate) use native_dev::{validate_native_source_dir, verify_native_source_dir};
 pub(crate) use platform::HostPlatform;
 pub(crate) use process::{CommandOutput, CommandRunner, RuntimeLauncherError, TokioCommandRunner};
 pub(crate) use wsl::validate_distribution as validate_dev_distribution;
@@ -46,6 +49,7 @@ const BOOTSTRAP_TIMEOUT: Duration = Duration::from_secs(5);
 const SETUP_INSPECT_TIMEOUT: Duration = Duration::from_secs(30);
 const SETUP_EXECUTE_TIMEOUT: Duration = Duration::from_secs(5 * 60);
 const SETUP_VERIFY_TIMEOUT: Duration = Duration::from_secs(30);
+const CONFIG_MAINTENANCE_TIMEOUT: Duration = Duration::from_secs(60);
 const WSL_LIST_TIMEOUT: Duration = Duration::from_secs(15);
 const WSL_DEV_INSPECT_TIMEOUT: Duration = Duration::from_secs(90);
 const DEFAULT_ATTACH_TIMEOUT: Duration = Duration::from_secs(10);
@@ -68,6 +72,21 @@ pub(crate) trait RuntimeLauncher: Send + Sync {
         locator: &RuntimeTargetLocator,
         target: &RuntimeTarget,
         action: RuntimeLifecycleAction,
+    ) -> Result<RuntimeTarget, RuntimeLauncherError>;
+    /// Canonical `config.init` through the fixed hidden Go adapter.
+    async fn config_initialize(
+        &self,
+        locator: &RuntimeTargetLocator,
+        target: &RuntimeTarget,
+        force: bool,
+        confirmation: &str,
+    ) -> Result<ConfigInitializationResponse, RuntimeLauncherError>;
+    /// Canonical `config.uninit`; success is a freshly inspected Missing target.
+    async fn config_reset(
+        &self,
+        locator: &RuntimeTargetLocator,
+        target: &RuntimeTarget,
+        confirmation: &str,
     ) -> Result<RuntimeTarget, RuntimeLauncherError>;
     async fn bootstrap(
         &self,
@@ -100,6 +119,7 @@ pub(crate) struct CommandRuntimeLauncher {
     wsl_program: String,
     wsl_runtime_program: String,
     wsl_dev: Option<WslDevRuntime>,
+    native_dev: Option<NativeDevRuntime>,
 }
 
 impl std::fmt::Debug for CommandRuntimeLauncher {
@@ -117,6 +137,10 @@ impl CommandRuntimeLauncher {
             distribution,
             source_dir,
         });
+        self
+    }
+    pub(crate) fn with_native_dev_source(mut self, source_dir: std::path::PathBuf) -> Self {
+        self.native_dev = Some(NativeDevRuntime { source_dir });
         self
     }
     pub fn production() -> Self {
@@ -145,6 +169,10 @@ impl CommandRuntimeLauncher {
                 }
                 _ => None,
             },
+            native_dev: env::var("CODEMCP_DESKTOP_NATIVE_DEV_ROOT")
+                .ok()
+                .and_then(|value| validate_native_source_dir(&value).ok())
+                .map(|source_dir| NativeDevRuntime { source_dir }),
         }
     }
 }
@@ -216,6 +244,7 @@ mod tests {
             native_runtime_program: "cm.exe".to_owned(),
             wsl_program: "wsl.exe".to_owned(),
             wsl_runtime_program: "cm".to_owned(),
+            native_dev: None,
             wsl_dev: None,
         };
         let wsl = RuntimeTargetLocator::wsl("Ubuntu-24.04");
@@ -248,6 +277,7 @@ mod tests {
             native_runtime_program: "cm.exe".to_owned(),
             wsl_program: "wsl.exe".to_owned(),
             wsl_runtime_program: "cm".to_owned(),
+            native_dev: None,
             wsl_dev: Some(WslDevRuntime {
                 distribution: "Ubuntu-24.04".to_owned(),
                 source_dir: "/home/example/codemcp".to_owned(),
@@ -285,6 +315,7 @@ mod tests {
             native_runtime_program: "cm.exe".to_owned(),
             wsl_program: "wsl.exe".to_owned(),
             wsl_runtime_program: "cm".to_owned(),
+            native_dev: None,
             wsl_dev: None,
         };
         launcher
@@ -318,6 +349,7 @@ mod tests {
             native_runtime_program: "cm.exe".to_owned(),
             wsl_program: "wsl.exe".to_owned(),
             wsl_runtime_program: "/home/mew/.local/bin/cm".to_owned(),
+            native_dev: None,
             wsl_dev: Some(WslDevRuntime {
                 distribution: "Ubuntu-24.04".to_owned(),
                 source_dir: "/home/mew/projects/mcp/chatgpt-mcp".to_owned(),
@@ -394,6 +426,7 @@ mod tests {
             native_runtime_program: "C:\\Program Files\\CodeMCP\\cm.exe".to_owned(),
             wsl_program: "wsl.exe".to_owned(),
             wsl_runtime_program: "cm".to_owned(),
+            native_dev: None,
             wsl_dev: None,
         };
         for kind in [
@@ -440,6 +473,7 @@ mod tests {
             native_runtime_program: "cm.exe".to_owned(),
             wsl_program: "wsl.exe".to_owned(),
             wsl_runtime_program: "cm".to_owned(),
+            native_dev: None,
             wsl_dev: Some(WslDevRuntime {
                 distribution: "Ubuntu-24.04".to_owned(),
                 source_dir: source.to_owned(),

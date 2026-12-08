@@ -3,6 +3,7 @@ import { useRef, useState } from "react"
 import { toast } from "sonner"
 
 import type { ApprovalRequest } from "@/lib/api-types"
+import { toastRuntimeError } from "@/lib/runtime-error"
 
 import {
   resolveOperatorRequest,
@@ -155,7 +156,7 @@ export function useApprovalDecisions({
             : "Request denied"
       )
     } catch (cause) {
-      if (epoch.current === current) toast.error(errorText(cause))
+      if (epoch.current === current) toastRuntimeError(errorText(cause))
     } finally {
       if (inFlight.current === binding) inFlight.current = null
       if (epoch.current === current) setPendingBinding(null)

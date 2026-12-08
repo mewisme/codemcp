@@ -1,6 +1,7 @@
 import { beforeEach, describe, expect, it, vi } from "vitest"
 
 import { callIntegration } from "@/operator/integrations/model"
+
 import { readTransportSnapshot } from "./runtime-transports-model"
 
 vi.mock("@/operator/integrations/model", async (importOriginal) => {

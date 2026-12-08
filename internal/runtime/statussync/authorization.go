@@ -220,12 +220,42 @@ func (s Scope) Select(runID, workspaceFilter string, requested []TargetID, candi
 			return nil, errors.New("duplicate status projection")
 		}
 		matched[bound.Target.ID] = struct{}{}
-		selected = append(selected, cloneTarget(bound.Target))
+		selected = append(selected, s.view(bound.Target))
 	}
 	if len(requested) != 0 && len(matched) != len(wanted) {
 		return nil, ErrNotFound
 	}
 	return selected, nil
+}
+
+// GrantsTarget reports whether this authenticated scope covers the target
+// ID in this run. It is a pre-owner gate for mutation adapters; the owner
+// still performs the producer-bound workspace/ownership selection.
+func (s Scope) GrantsTarget(runID string, id TargetID) bool {
+	if s.principalID == "" || s.runID == "" || runID != s.runID {
+		return false
+	}
+	if _, _, err := ParseTargetID(string(id)); err != nil {
+		return false
+	}
+	if s.allTargets {
+		return true
+	}
+	_, ok := s.targets[id]
+	return ok
+}
+
+// view clones a target for this scope. Source-side action eligibility is an
+// upper bound that only operator subjects may keep; managed agents never
+// receive mutation authority through status projection.
+func (s Scope) view(target Target) Target {
+	clone := cloneTarget(target)
+	if s.subjectKind != SubjectRuntimeOperator && s.subjectKind != SubjectDesktopOperator {
+		for i := range clone.Actions {
+			clone.Actions[i].Allowed = false
+		}
+	}
+	return clone
 }
 
 func cloneTarget(target Target) Target {

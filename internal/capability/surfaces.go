@@ -78,6 +78,23 @@ var telegramBootstrapOperationIDs = idSet(
 // classify them as exempt.
 var removedArchitectureOperationIDs = idSet()
 
+// desktopHostLocalOperationIDs are foreground/stdio primitives that cannot be
+// driven from Desktop; Desktop uses the target lifecycle operations instead.
+var desktopHostLocalOperationIDs = idSet(
+	ServerForeground,
+	MCPHTTP,
+	MCPStdio,
+	TunnelForeground,
+)
+
+// desktopRemovedAssetOperationIDs are standalone-asset lifecycle operations
+// whose executable no longer exists (the connector is a linked Go library).
+var desktopRemovedAssetOperationIDs = idSet(
+	IntegrationCFInstall,
+	IntegrationCFUpdate,
+	IntegrationCFRemove,
+)
+
 func surfaceContracts(spec Spec) []SurfaceContract {
 	contracts := make([]SurfaceContract, 0, len(ProductSurfaces))
 	for _, surface := range ProductSurfaces {
@@ -156,6 +173,28 @@ func productSurfaceExemption(spec Spec, surface Surface) (SurfaceContract, bool)
 			ExemptionOwner:  productSurfacePolicyOwner,
 			Guard:           SurfaceGuardHostLocalOperation,
 			SafeAlternative: cliSafeAlternative(spec),
+		}, true
+	}
+	if surface == SurfaceDesktop && desktopHostLocalOperationIDs[spec.ID] {
+		return SurfaceContract{
+			Surface:         surface,
+			State:           SurfaceExempt,
+			Exemption:       SurfaceExemptionHostLocalPrimitive,
+			Reason:          "operation occupies the host terminal or protocol stdio; Desktop drives the managed target lifecycle and status instead of spawning a foreground process",
+			ExemptionOwner:  productSurfacePolicyOwner,
+			Guard:           SurfaceGuardHostLocalOperation,
+			SafeAlternative: cliSafeAlternative(spec),
+		}, true
+	}
+	if surface == SurfaceDesktop && desktopRemovedAssetOperationIDs[spec.ID] {
+		return SurfaceContract{
+			Surface:         surface,
+			State:           SurfaceExempt,
+			Exemption:       SurfaceExemptionRemovedArchitecture,
+			Reason:          "Cloudflare tunnel support is a linked Go library with no standalone executable lifecycle to install, update or remove",
+			ExemptionOwner:  productSurfacePolicyOwner,
+			Guard:           SurfaceGuardRemovedArchitecture,
+			SafeAlternative: "Configure and probe the Cloudflare transport from the Desktop tunnel settings",
 		}, true
 	}
 	if removedArchitectureOperationIDs[spec.ID] {
@@ -247,10 +286,12 @@ func exemptionGuardMatches(spec Spec, contract SurfaceContract) bool {
 	case SurfaceGuardHostLocalOperation:
 		return offlineCredentialOperationIDs[spec.ID] ||
 			(spec.ID == ActivityCancel && contract.Surface != SurfaceDesktop) ||
+			(contract.Surface == SurfaceDesktop && desktopHostLocalOperationIDs[spec.ID]) ||
 			(contract.Surface == SurfaceTelegram && remoteHostLocalOperationIDs[spec.ID]) ||
 			(contract.Surface == SurfaceTUI && tuiHostLocalOperationIDs[spec.ID])
 	case SurfaceGuardRemovedArchitecture:
-		return removedArchitectureOperationIDs[spec.ID]
+		return removedArchitectureOperationIDs[spec.ID] ||
+			(contract.Surface == SurfaceDesktop && desktopRemovedAssetOperationIDs[spec.ID])
 	default:
 		return false
 	}

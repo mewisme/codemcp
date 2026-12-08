@@ -24,6 +24,7 @@ serde = { version = "1", features = ["derive"] }
 serde_json = { version = "1", features = ["raw_value"] }
 tauri = { version = "2.12.1", features = ["unstable", "tray-icon"] }
 tauri-plugin-autostart = "2"
+tauri-plugin-clipboard-manager = "2.5.0"
 tauri-plugin-deep-link = "2"
 tauri-plugin-notification = "2"
 tauri-plugin-single-instance = "2"

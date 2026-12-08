@@ -258,12 +258,27 @@ describe("DesktopSetupWizard", () => {
       run
     ) => {
       calls.push({ operation, target, generation, run })
-      return structuredClone(client.settingItems[0]) as never
+      return { exists: true, format: "json", file: "config.json", revision: 3 } as never
     }
+    const mutations: Array<{ binding: unknown; input: unknown }> = []
     const write = client.setSetting.bind(client)
     client.withRuntimeSession = (binding) => {
       bindings.push(binding)
-      const runtime = new DesktopRuntimeClient(invoke, binding)
+      const runtime = new DesktopRuntimeClient(
+        invoke,
+        binding,
+        async (protectedBinding, input) => {
+          mutations.push({ binding: protectedBinding, input })
+          return {
+            operation: "config.set",
+            action: "set",
+            settings: [],
+            runtime_reloaded: false,
+            runtime_sync_pending: false,
+            secret_delivered: false,
+          }
+        }
+      )
       return {
         ...client,
         setSetting: async (key, value, options) => {
@@ -299,10 +314,26 @@ describe("DesktopSetupWizard", () => {
     ])
     expect(calls).toEqual([
       {
-        operation: "config.set",
+        operation: "config.path",
         target: client.target.target_id,
         generation: 1,
         run: "run_fixture",
+      },
+    ])
+    expect(mutations).toEqual([
+      {
+        binding: {
+          targetId: client.target.target_id,
+          generation: 1,
+          runId: "run_fixture",
+        },
+        input: {
+          operation: "config.set",
+          action: "set",
+          key: "integrations.codegraph.enabled",
+          value: "true",
+          expected_revision: 3,
+        },
       },
     ])
     expect(client.setCalls).toEqual([

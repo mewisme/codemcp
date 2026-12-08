@@ -33,6 +33,7 @@ mod discovery;
 mod gateway;
 mod observer;
 mod recovery;
+mod secrets;
 mod switching;
 mod targets;
 
@@ -50,6 +51,7 @@ use discovery::RuntimeInventory;
 use observer::PublishableConnectionObserver;
 #[cfg(test)]
 use recovery::{needs_session_recovery, STUCK_CONNECTING_TIMEOUT, STUCK_RECONNECT_ATTEMPTS};
+pub use secrets::{SecretDelivery, SecretOperationOutcome};
 
 use super::dev_profile::{self, DesktopDevProfile};
 use super::{
@@ -65,6 +67,14 @@ use super::{
     },
     persistence::{LauncherOnboardingState, LauncherPreferencesStore},
 };
+
+/// The single in-flight interactive ChatGPT sign-in request, so the operator
+/// can cancel the wait without a second runtime operation.
+struct PendingLogin {
+    request_id: String,
+    client: Arc<DesktopProtocolClient>,
+    cancelled: Arc<AtomicBool>,
+}
 
 pub struct RuntimeTargetManager {
     notification_app: Option<AppHandle>,
@@ -85,6 +95,7 @@ pub struct RuntimeTargetManager {
     workspace_selection: RwLock<Option<String>>,
     switch_generation: AtomicU64,
     dev_restart: StdMutex<DevRestartStatus>,
+    login_request: StdMutex<Option<PendingLogin>>,
 }
 
 impl std::fmt::Debug for RuntimeTargetManager {
@@ -297,6 +308,7 @@ impl RuntimeTargetManager {
             workspace_selection: RwLock::new(None),
             switch_generation: AtomicU64::new(0),
             dev_restart: StdMutex::new(DevRestartStatus::default()),
+            login_request: StdMutex::new(None),
         })
     }
 

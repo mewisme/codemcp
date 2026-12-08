@@ -338,8 +338,15 @@ describe("Go-owned integrations", () => {
       8,
       "run-8"
     )
-    mocked.mockResolvedValueOnce({ status: rtkStatus, installed: true })
-    await runIntegrationAction(binding, "rtk", "install")
+    mocked.mockResolvedValueOnce({
+      status: { ...rtkStatus, managed_installed: true },
+      installed: true,
+    })
+    await expect(
+      runIntegrationAction(binding, "rtk", "install")
+    ).resolves.toMatchObject({
+      outcome: "Managed executable installed and verified by Go",
+    })
     expect(mocked).toHaveBeenLastCalledWith(
       "integration.rtk.install",
       {},
@@ -361,6 +368,40 @@ describe("Go-owned integrations", () => {
     await expect(
       runIntegrationAction(binding, "cf-tunnel", "install")
     ).rejects.toThrow(/Unsupported/)
+  })
+
+  it("never reports success for an unverified managed install and describes PATH resolution without installing", async () => {
+    mocked.mockResolvedValueOnce({ status: rtkStatus, installed: true })
+    await expect(
+      runIntegrationAction(binding, "rtk", "install")
+    ).rejects.toThrow(/did not verify the managed executable/)
+    mocked.mockResolvedValueOnce({
+      status: { ...codegraphStatus, managed_installed: true, resolution: { source: "managed", verified: false } },
+      installed: true,
+    })
+    await expect(
+      runIntegrationAction(binding, "codegraph", "install")
+    ).rejects.toThrow(/did not verify the managed executable/)
+    mocked.mockResolvedValueOnce({ status: rtkStatus, available: false })
+    await expect(
+      runIntegrationAction(binding, "rtk", "install.global")
+    ).resolves.toMatchObject({
+      outcome: "No PATH executable found; nothing was installed",
+    })
+    expect(mocked).toHaveBeenLastCalledWith(
+      "integration.rtk.install.global",
+      {},
+      false,
+      "runtime-a",
+      8,
+      "run-8"
+    )
+    mocked.mockResolvedValueOnce({ status: codegraphStatus, available: true })
+    await expect(
+      runIntegrationAction(binding, "codegraph", "install.global")
+    ).resolves.toMatchObject({
+      outcome: "PATH executable found and verified by Go; nothing was installed",
+    })
   })
 
   it("uses Go config compare-and-set to toggle global CodeGraph configuration", async () => {

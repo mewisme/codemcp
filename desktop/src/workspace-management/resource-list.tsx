@@ -9,6 +9,7 @@ import {
 import type { ReactNode } from "react"
 import type { Dispatch, SetStateAction } from "react"
 
+import { StallGuard } from "@/components/display/load-stalled"
 import { StatusBadge } from "@/components/display/status-badge"
 import { ListCut } from "@/components/keyframery/list-cut"
 import { LoadCut } from "@/components/keyframery/load-cut"
@@ -75,6 +76,7 @@ export function WorkspaceResourceList({
   setSearch,
   onSelect,
   onCreate,
+  onRetry,
 }: {
   kind: ResourceKind
   id: string | null
@@ -86,6 +88,7 @@ export function WorkspaceResourceList({
   setSearch: Dispatch<SetStateAction<string>>
   onSelect: (id: string) => void
   onCreate: () => void
+  onRetry: () => void
 }) {
   return (
     <Card
@@ -141,11 +144,16 @@ export function WorkspaceResourceList({
           hold={250}
           className="h-full min-h-0"
           skeleton={
-            <div className="flex flex-col gap-3 p-4">
-              <Skeleton className="h-14 w-full" />
-              <Skeleton className="h-14 w-full" />
-              <Skeleton className="h-14 w-full" />
-            </div>
+            <StallGuard
+              onRetry={onRetry}
+              title="Workspaces are taking too long to load"
+            >
+              <div className="flex flex-col gap-3 p-4">
+                <Skeleton className="h-14 w-full" />
+                <Skeleton className="h-14 w-full" />
+                <Skeleton className="h-14 w-full" />
+              </div>
+            </StallGuard>
           }
         >
           {!filtered.length ? (

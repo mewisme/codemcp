@@ -22,6 +22,16 @@ import {
   useState,
 } from "react"
 
+import {
+  AlertDialog,
+  AlertDialogAction,
+  AlertDialogCancel,
+  AlertDialogContent,
+  AlertDialogDescription,
+  AlertDialogFooter,
+  AlertDialogHeader,
+  AlertDialogTitle,
+} from "@/components/ui/alert-dialog"
 import { Button } from "@/components/ui/button"
 import {
   Dialog,
@@ -51,6 +61,7 @@ import {
   DesktopPageHeaderActions,
 } from "@/shell/page-header-actions"
 
+import { LoginProgress } from "./login-progress"
 import type { useOpenAIAgents } from "./use-openai-agents"
 import type { useOpenAIAppearance } from "./use-openai-appearance"
 import type { useOpenAIPrompts } from "./use-openai-prompts"
@@ -380,6 +391,9 @@ export function OpenAIWorkspaceToolbar({
   primaryId,
   signingIn,
   login,
+  cancelLogin,
+  cancelling,
+  loginActive,
   promptScopeMenuOpen,
   menuPresentationReady,
   setPromptScopeMenuOpen,
@@ -411,6 +425,7 @@ export function OpenAIWorkspaceToolbar({
   resizePhase,
   setPrimaryRevealNonce,
 }: Props) {
+  const [confirmSignIn, setConfirmSignIn] = useState(false)
   const promptButton = (
     <DesktopPageActionButton
       size="sm"
@@ -460,7 +475,13 @@ export function OpenAIWorkspaceToolbar({
                 chatGPTStatus.desktop_profile_ready ? "outline" : "default"
               }
               disabled={signingIn}
-              onClick={() => void login()}
+              onClick={() =>
+                // A verified profile is only reopened. A first sign-in needs an
+                // explicit confirmation before Go launches the login.
+                chatGPTStatus.desktop_profile_ready
+                  ? void login()
+                  : setConfirmSignIn(true)
+              }
             >
               {signingIn ? <RefreshCw className="animate-spin" /> : <LogIn />}
               <span data-desktop-action-label>
@@ -475,6 +496,31 @@ export function OpenAIWorkspaceToolbar({
             </DesktopPageActionButton>
           </DesktopPageActionTooltip>
         )}
+      {connected && loginActive && (
+        <LoginProgress
+          restoring={Boolean(chatGPTStatus?.desktop_profile_ready)}
+          cancelling={cancelling}
+          onCancel={() => void cancelLogin()}
+        />
+      )}
+      <AlertDialog open={confirmSignIn} onOpenChange={setConfirmSignIn}>
+        <AlertDialogContent>
+          <AlertDialogHeader>
+            <AlertDialogTitle>Sign in to ChatGPT?</AlertDialogTitle>
+            <AlertDialogDescription>
+              CodeMCP opens its private ChatGPT WebView so you can sign in. The
+              session stays in this Desktop profile and the runtime only
+              verifies that you are signed in. You can cancel while waiting.
+            </AlertDialogDescription>
+          </AlertDialogHeader>
+          <AlertDialogFooter>
+            <AlertDialogCancel>Not now</AlertDialogCancel>
+            <AlertDialogAction onClick={() => void login()}>
+              Open sign-in
+            </AlertDialogAction>
+          </AlertDialogFooter>
+        </AlertDialogContent>
+      </AlertDialog>
       {connected && (
         <PromptPickerDialog
           open={promptScopeMenuOpen && menuPresentationReady}

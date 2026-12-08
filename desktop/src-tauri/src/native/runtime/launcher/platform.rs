@@ -70,6 +70,13 @@ impl CommandRuntimeLauncher {
                     .iter()
                     .map(|value| (*value).to_owned())
                     .collect::<Vec<_>>();
+                if self.native_dev_active(locator.kind) {
+                    let program = self.native_dev_binary(false).await?;
+                    return self
+                        .runner
+                        .run(&program.to_string_lossy(), &command_args, deadline)
+                        .await;
+                }
                 self.runner
                     .run(&self.native_runtime_program, &command_args, deadline)
                     .await
@@ -127,9 +134,12 @@ mod tests {
                 wsl_program: "wsl.exe".into(),
                 wsl_runtime_program: "cm".into(),
                 wsl_dev: None,
+                native_dev: None,
             };
             assert!(matches!(
-                launcher.run_desktop(&locator, &["_desktop", "inspect"], INSPECT_TIMEOUT).await,
+                launcher
+                    .run_desktop(&locator, &["_desktop", "inspect"], INSPECT_TIMEOUT)
+                    .await,
                 Err(RuntimeLauncherError::Contract(_))
             ));
             assert_eq!(*runner.0.lock().unwrap(), 0);

@@ -10,11 +10,24 @@ import {
 import type { RuntimeClient } from "@/lib/runtime-client"
 import type { StatusOverview } from "@/lib/runtime-domain"
 import { invokeDesktopRuntimeOperation } from "@/native/operator"
+import {
+  componentRestartAllowed,
+  componentRestartRequest,
+  goRunGeneration,
+  newComponentActionKey,
+  restartOperationReceipt,
+  type RestartReceiptStep,
+  restartTerminalOutcome,
+} from "@/operator/runtime-components-model"
 import type { DesktopRuntimeBinding } from "@/runtime/runtime-client"
 import type {
   RuntimeStatusSnapshot,
   RuntimeStatusStore,
 } from "@/runtime/status-store"
+import {
+  type StatusSyncResponse,
+  validateStatusSyncResponse,
+} from "@/runtime/status-sync"
 
 const absentStatus: RuntimeStatusSnapshot = {
   source: "go-status-sync",
@@ -53,7 +66,7 @@ export interface TunnelReconnectModel {
   error: string
   available: boolean
   busy: boolean
-  reconnect: () => Promise<void>
+  reconnect: (confirmed: boolean) => Promise<void>
 }
 
 const STATUS_POLL_MS = 2_500
@@ -116,6 +129,13 @@ export function useDesktopTunnelReconnect(
   const previousSuccessfulPoll = useRef("")
   const previousStatusRevision = useRef(0)
   const acknowledged = useRef(false)
+  const operation = useRef<{
+    id: string
+    step: RestartReceiptStep
+    runGeneration: number
+    revision: number
+    generation: number
+  } | null>(null)
   const targetId = binding?.targetId ?? ""
   const generation = binding?.generation
   const runId = binding?.runId ?? ""
@@ -213,6 +233,24 @@ export function useDesktopTunnelReconnect(
       const restarting =
         current.phase === "starting" || current.phase === "stopping"
       const ready = status.tunnel_ready
+      const operationState = operation.current
+      const outcome = operationState
+        ? restartTerminalOutcome(canonical, {
+            targetId: canonical.targetId,
+            componentId: "service:tunnel",
+            runId,
+            switchGeneration: generation ?? 0,
+            revision: operationState.revision,
+            componentGeneration: operationState.generation,
+            operationId: operationState.id,
+            runGeneration: operationState.runGeneration,
+            receiptStep:
+              operationState.step === "failed" ||
+              operationState.step === "cancelled"
+                ? operationState.step
+                : null,
+          })
+        : null
       if (
         stageRef.current === "requesting" ||
         stageRef.current === "restarting"
@@ -223,42 +261,50 @@ export function useDesktopTunnelReconnect(
             "Previous tunnel connection is being replaced."
           )
       }
+      // Only THIS operation's terminal result plus fresh owner readiness is
+      // success; an unrelated newer healthy revision is not.
       if (
         stageRef.current === "verifying" &&
         acknowledged.current &&
         hasFreshPoll(status)
       ) {
-        if (ready) {
+        if (outcome === "ready" && ready) {
           inFlight.current = false
           setError("")
           transition(
             "connected",
-            "Canonical tunnel readiness recovered after restart."
+            "This operation reached ready and the tunnel owner is healthy."
           )
-        } else if (
-          current.phase === "failed" ||
-          current.health === "unhealthy"
-        ) {
+        } else if (outcome === "failed" || outcome === "cancelled") {
           inFlight.current = false
-          setError("Canonical tunnel health reports failed recovery.")
+          setError(`The Go tunnel restart operation ${outcome}.`)
           transition("failed", "New tunnel generation did not become healthy.")
         }
       }
       if (
         stageRef.current === "timed_out" &&
         acknowledged.current &&
+        outcome === "ready" &&
         ready &&
         hasFreshPoll(status)
       )
         transition(
           "connected",
-          "Canonical tunnel readiness recovered after the verification window."
+          "This operation reached ready after the verification window."
         )
     })
     return () => {
       cancelled = true
     }
-  }, [statusStore, canonical, runId, transition, hasFreshPoll, status])
+  }, [
+    statusStore,
+    canonical,
+    runId,
+    generation,
+    transition,
+    hasFreshPoll,
+    status,
+  ])
 
   const check = useCallback(
     (lease: number): Promise<void> => {
@@ -298,6 +344,7 @@ export function useDesktopTunnelReconnect(
               next.tunnel_running &&
               !next.tunnel_restarting &&
               acknowledged.current &&
+              operation.current?.step === "ready" &&
               hasFreshPoll(next)
             ) {
               inFlight.current = false
@@ -318,6 +365,7 @@ export function useDesktopTunnelReconnect(
           if (
             stageRef.current === "timed_out" &&
             acknowledged.current &&
+            operation.current?.step === "ready" &&
             hasFreshPoll(next) &&
             next.tunnel_ready &&
             next.tunnel_running &&
@@ -356,6 +404,7 @@ export function useDesktopTunnelReconnect(
     previousSuccessfulPoll.current = ""
     previousStatusRevision.current = 0
     acknowledged.current = false
+    operation.current = null
     // Reset the presentation on the next microtask, keeping effect setup
     // synchronous and fencing stale target callbacks before they can publish.
     queueMicrotask(() => {
@@ -414,80 +463,188 @@ export function useDesktopTunnelReconnect(
     return () => window.clearInterval(timer)
   }, [available, stage, expire])
 
-  const reconnect = useCallback(async () => {
-    if (
-      !available ||
-      inFlight.current ||
-      !status?.tunnel_enabled ||
-      !status.tunnel_configured
-    )
-      return
-    const lease = leaseRef.current
-    inFlight.current = true
-    setAwaitingAck(true)
-    verifyingSince.current = 0
-    requestingSince.current = Date.now()
-    previousSuccessfulPoll.current = status.tunnel_poll_last_success ?? ""
-    previousStatusRevision.current =
-      canonical.targets["service:tunnel"]?.revision ?? 0
-    acknowledged.current = false
-    setError("")
-    setEvents([])
-    stageRef.current = null
-    transition("requesting", "Requesting an isolated OpenAI tunnel restart.")
-    try {
-      const result = await invokeRestart<{
-        ok: boolean
-        name: string
-        pid: number
-      }>(
-        "runtime.service.restart",
-        { Name: "tunnel" },
-        false,
-        targetId,
-        generation,
-        runId
-      )
-      if (lease !== leaseRef.current) return
-      setAwaitingAck(false)
-      if (!result.ok || result.name !== "tunnel") {
-        throw new Error("Tunnel restart was not acknowledged.")
+  const preflightSnapshot = useCallback(
+    async (bound: {
+      targetId: string
+      generation: number
+      runId: string
+    }): Promise<RuntimeStatusSnapshot> => {
+      if (statusStore) {
+        const current = canonicalRef.current
+        if (
+          current.phase !== "ready" ||
+          current.targetId !== bound.targetId ||
+          current.switchGeneration !== bound.generation ||
+          current.runId !== bound.runId
+        )
+          throw new Error(
+            "Canonical runtime status does not match the bound session."
+          )
+        return current
       }
-      acknowledged.current = true
-      transition(
-        "started",
-        "New tunnel generation started without restarting CodeMCP."
+      // One bound read through the existing gateway; no polling loop.
+      const response = validateStatusSyncResponse(
+        await invokeRestart<StatusSyncResponse>(
+          "runtime.status.sync",
+          { targets: ["runtime", "service:tunnel"] },
+          false,
+          bound.targetId,
+          bound.generation,
+          bound.runId
+        ),
+        bound.runId
       )
-      verifyingSince.current = Date.now()
-      transition("verifying", "Waiting for a successful control-plane poll.")
-      await check(lease)
-    } catch (reason) {
-      if (lease !== leaseRef.current) return
-      inFlight.current = false
-      setAwaitingAck(false)
-      const detail = reason instanceof Error ? reason.message : String(reason)
-      setError(detail)
-      if (isUncertainTransportFailure(detail)) {
+      if (
+        response.mode !== "full" ||
+        response.resync_required ||
+        response.targets.length !== 2
+      )
+        throw new Error(
+          "Go status preflight is stale. Review the current status."
+        )
+      return {
+        ...absentStatus,
+        phase: "ready",
+        targetId: bound.targetId,
+        switchGeneration: bound.generation,
+        runId: bound.runId,
+        revision: response.revision,
+        cursor: response.cursor,
+        targets: Object.fromEntries(
+          response.targets.map((item) => [item.id, item])
+        ),
+      }
+    },
+    [statusStore, invokeRestart]
+  )
+
+  const reconnect = useCallback(
+    async (confirmed: boolean) => {
+      if (!confirmed)
+        throw new Error(
+          "Reconnecting the OpenAI Tunnel requires explicit confirmation."
+        )
+      if (
+        !available ||
+        generation === undefined ||
+        inFlight.current ||
+        !status?.tunnel_enabled ||
+        !status.tunnel_configured
+      )
+        return
+      const lease = leaseRef.current
+      // The exact binding is captured once; a later target/run/switch change
+      // invalidates this attempt through the lease and the native fences.
+      const bound = { targetId, generation, runId }
+      inFlight.current = true
+      setAwaitingAck(true)
+      verifyingSince.current = 0
+      requestingSince.current = Date.now()
+      previousSuccessfulPoll.current = status.tunnel_poll_last_success ?? ""
+      previousStatusRevision.current =
+        canonical.targets["service:tunnel"]?.revision ?? 0
+      acknowledged.current = false
+      operation.current = null
+      setError("")
+      setEvents([])
+      stageRef.current = null
+      transition("requesting", "Requesting an isolated OpenAI tunnel restart.")
+      let requestSent = false
+      try {
+        const snapshot = await preflightSnapshot(bound)
+        if (lease !== leaseRef.current) return
+        const tunnel = snapshot.targets["service:tunnel"]
+        const goRun = goRunGeneration(snapshot)
+        if (
+          !tunnel ||
+          goRun === null ||
+          !componentRestartAllowed(snapshot, tunnel)
+        )
+          throw new Error(
+            "OpenAI Tunnel restart is not currently allowed by the Go runtime. Review the current status."
+          )
+        previousStatusRevision.current = tunnel.revision
+        const request = componentRestartRequest(
+          snapshot,
+          tunnel,
+          newComponentActionKey()
+        )
+        requestSent = true
+        const response = await invokeRestart<unknown>(
+          "runtime.service.restart",
+          request,
+          true,
+          bound.targetId,
+          bound.generation,
+          bound.runId
+        )
+        if (lease !== leaseRef.current) return
+        setAwaitingAck(false)
+        const receipt = restartOperationReceipt(response, {
+          runId: bound.runId,
+          runGeneration: goRun,
+          targetId: "service:tunnel",
+          targetGeneration: tunnel.generation,
+        })
+        acknowledged.current = true
+        operation.current = {
+          id: receipt.id,
+          step: receipt.step,
+          runGeneration: receipt.runGeneration,
+          revision: tunnel.revision,
+          generation: tunnel.generation,
+        }
+        if (receipt.step === "failed" || receipt.step === "cancelled") {
+          inFlight.current = false
+          setError(`The Go tunnel restart operation ${receipt.step}.`)
+          transition(
+            "failed",
+            "Go reported the tunnel restart as unsuccessful."
+          )
+          return
+        }
+        transition(
+          "started",
+          "Go accepted the isolated tunnel restart operation without restarting CodeMCP."
+        )
         verifyingSince.current = Date.now()
         transition(
-          "timed_out",
-          "No restart acknowledgment received; the backend may still be reconnecting."
+          "verifying",
+          "Waiting for this operation's terminal result and owner readiness."
         )
-      } else {
-        transition("failed", "Tunnel restart request failed.")
+        await check(lease)
+      } catch (reason) {
+        if (lease !== leaseRef.current) return
+        inFlight.current = false
+        setAwaitingAck(false)
+        const detail = reason instanceof Error ? reason.message : String(reason)
+        setError(detail)
+        // After the request left the shell the tunnel may already be
+        // disrupted: report it as unverified, never as a clean failure.
+        if (requestSent || isUncertainTransportFailure(detail)) {
+          verifyingSince.current = Date.now()
+          transition(
+            "timed_out",
+            "No matching operation receipt was verified; the backend may still be reconnecting."
+          )
+        } else {
+          transition("failed", "Tunnel restart request failed.")
+        }
       }
-    }
-  }, [
-    available,
-    status,
-    targetId,
-    generation,
-    runId,
-    invokeRestart,
-    transition,
-    check,
-    canonical,
-  ])
+    },
+    [
+      available,
+      status,
+      targetId,
+      generation,
+      runId,
+      invokeRestart,
+      transition,
+      check,
+      canonical,
+      preflightSnapshot,
+    ]
+  )
 
   return {
     status,

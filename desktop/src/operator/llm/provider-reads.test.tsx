@@ -72,7 +72,7 @@ it("uses authenticated canonical provider list and detail, not status inventory"
       "run_llm"
     )
   )
-  expect(await screen.findByText("Credential configured")).toBeInTheDocument()
+  expect(await screen.findByText("Credential: configured")).toBeInTheDocument()
   await user.click(screen.getByRole("tab", { name: "Credentials" }))
   expect(screen.getByText("********")).toBeInTheDocument()
   expect(invoke).toHaveBeenCalledWith(

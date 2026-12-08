@@ -320,6 +320,8 @@ export async function manageTunnel(
     name?: string
     description?: string
     scope?: TunnelAdminStatus["adminScope"]
+    /** Explicit acknowledgement that Go may generate and store a runtime key. */
+    generateRuntimeKey?: boolean
   }
 ) {
   if (action === "create") {
@@ -351,7 +353,7 @@ export async function manageTunnel(
       "tunnel.use",
       {
         ID: existing.id,
-        AutoGenerateRuntimeKey: true,
+        AutoGenerateRuntimeKey: input.generateRuntimeKey === true,
       },
       true
     )

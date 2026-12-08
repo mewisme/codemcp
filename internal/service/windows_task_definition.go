@@ -165,8 +165,14 @@ func (actual *windowsTaskNode) matches(expected *windowsTaskNode, sid, parent st
 		}
 	}
 	for _, child := range expected.children {
-		if !seen[child.name] && !(child.name.Local == "Enabled" &&
-			child.text == "true" && (actual.name.Local == "Settings" || actual.name.Local == "LogonTrigger")) {
+		if seen[child.name] {
+			continue
+		}
+		// Task Scheduler omits defaults when exporting: Enabled=true and RunLevel=LeastPrivilege.
+		omittedDefault := child.name.Local == "Enabled" && child.text == "true" &&
+			(actual.name.Local == "Settings" || actual.name.Local == "LogonTrigger") ||
+			child.name.Local == "RunLevel" && child.text == "LeastPrivilege" && actual.name.Local == "Principal"
+		if !omittedDefault {
 			return false
 		}
 	}
@@ -253,7 +259,7 @@ func windowsTaskAllowedAddition(parent string, child *windowsTaskNode) bool {
 		"DeleteExpiredTaskAfter":          "PT0S",
 		"Volatile":                        "false",
 		"DisallowStartOnRemoteAppSession": "false",
-		"UseUnifiedSchedulingEngine":      "false",
+		"UseUnifiedSchedulingEngine":      "true",
 	}
 	value, ok := defaults[child.name.Local]
 	return ok && child.text == value

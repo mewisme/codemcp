@@ -8,7 +8,6 @@ import {
 } from "react"
 
 import { AgentResultInspect } from "@/components/display/agent-result-inspect"
-import { AgentReasoningInspect } from "./agent-reasoning-inspect"
 import { DetailSummary } from "@/components/display/detail-row"
 import { DetailTabsList } from "@/components/display/detail-tabs-list"
 import { JsonViewer } from "@/components/display/json-viewer"
@@ -34,6 +33,7 @@ import {
   type OperatorAgent,
   waitOperatorAgent,
 } from "../client"
+import { AgentReasoningInspect } from "./agent-reasoning-inspect"
 
 export function AgentInspector({
   selected,

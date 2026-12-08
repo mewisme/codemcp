@@ -18,6 +18,7 @@ import {
   DropdownMenuLabel,
   DropdownMenuTrigger,
 } from "@/components/ui/dropdown-menu"
+import { ScrollArea } from "@/components/ui/scroll-area"
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select"
 import {
   Table,
@@ -77,6 +78,17 @@ function valueComparison(
   })
 }
 
+/** ScrollArea viewports enclosing the table, innermost first. */
+function scrollViewports(start: HTMLElement | null): HTMLElement[] {
+  const viewports: HTMLElement[] = []
+  let viewport = start?.closest<HTMLElement>('[data-slot="scroll-area-viewport"]') ?? null
+  while (viewport) {
+    viewports.push(viewport)
+    viewport = viewport.parentElement?.closest<HTMLElement>('[data-slot="scroll-area-viewport"]') ?? null
+  }
+  return viewports
+}
+
 export function OperatorDataTable<T>({
   rows,
   columns,
@@ -118,9 +130,11 @@ export function OperatorDataTable<T>({
   // eslint-disable-next-line react-hooks/incompatible-library
   const rowVirtualizer = useVirtualizer({
     count: renderedRows.length,
-    getScrollElement: () =>
-      scrollElement.current?.closest<HTMLElement>('[data-slot="scroll-area-viewport"]') ??
-      scrollElement.current,
+    getScrollElement: () => {
+      const viewports = scrollViewports(scrollElement.current)
+      return viewports.find((viewport) => viewport.scrollHeight > viewport.clientHeight) ??
+        viewports[0] ?? scrollElement.current
+    },
     estimateSize: () => compact ? 32 : 44,
     overscan: 12,
     enabled: pagination?.mode === "infinite" && renderedRows.length > 300,
@@ -159,15 +173,17 @@ export function OperatorDataTable<T>({
   }, [pagination])
 
   useEffect(() => {
-    const outer = scrollElement.current?.closest<HTMLElement>('[data-slot="scroll-area-viewport"]')
-    if (!outer) return
-    const onScroll = () => {
+    const viewports = scrollViewports(scrollElement.current)
+    const onScroll = (event: Event) => {
       if (pagination?.mode !== "infinite") return
-      if (outer.scrollHeight <= 0 || outer.clientHeight <= 0) return
-      if (outer.scrollHeight - outer.scrollTop - outer.clientHeight <= 160) loadMore()
+      const viewport = event.currentTarget as HTMLElement
+      if (viewport.scrollHeight <= 0 || viewport.clientHeight <= 0) return
+      if (viewport.scrollHeight - viewport.scrollTop - viewport.clientHeight <= 160) loadMore()
     }
-    outer.addEventListener("scroll", onScroll, { passive: true })
-    return () => outer.removeEventListener("scroll", onScroll)
+    for (const viewport of viewports) viewport.addEventListener("scroll", onScroll, { passive: true })
+    return () => {
+      for (const viewport of viewports) viewport.removeEventListener("scroll", onScroll)
+    }
   }, [loadMore, pagination?.mode])
 
   function nextPage() {
@@ -283,20 +299,15 @@ export function OperatorDataTable<T>({
           </DropdownMenu>
         </div>
       </div>
-      <div
-        className="min-h-0 min-w-0 flex-1 overflow-auto"
+      <ScrollArea
+        scrollbarOrientation="both"
         data-operator-table-scroll
-        ref={scrollElement}
-        onScroll={(event) => {
-          if (pagination?.mode !== "infinite") return
-          const element = event.currentTarget
-          if (element.scrollHeight <= 0 || element.clientHeight <= 0) return
-          if (element.scrollHeight - element.scrollTop - element.clientHeight <= 160) loadMore()
-        }}
+        className="min-h-0 min-w-0 flex-1 [&_[data-slot=table-container]]:overflow-visible"
       >
+      <div ref={scrollElement}>
         <Table aria-label={ariaLabel} className="min-w-max table-fixed text-xs">
-          <TableHeader className="sticky top-0 z-10 bg-muted/60 backdrop-blur-sm">
-            <TableRow className="hover:bg-transparent">
+          <TableHeader className="sticky top-0 z-10 bg-background shadow-[inset_0_-1px_0_var(--border)]">
+            <TableRow className="bg-muted/60 hover:bg-muted/60">
               {visibleColumns.map((column) => (
                 <TableHead
                   key={column.id}
@@ -406,6 +417,7 @@ export function OperatorDataTable<T>({
           </TableBody>
         </Table>
       </div>
+      </ScrollArea>
       {pagination && (
         <div className="flex shrink-0 flex-wrap items-center justify-between gap-2 border-t px-3 py-2 text-xs text-muted-foreground">
           <div className="flex items-center gap-2">

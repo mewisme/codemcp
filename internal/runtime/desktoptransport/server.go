@@ -14,6 +14,7 @@ import (
 	"sync"
 	"time"
 
+	"go.mewis.me/codemcp/internal/capability"
 	"go.mewis.me/codemcp/internal/idgen"
 	"go.mewis.me/codemcp/internal/runtime/desktopprotocol"
 	"go.mewis.me/codemcp/internal/runtime/statussync"
@@ -50,6 +51,7 @@ type Options struct {
 	Operations        OperationDispatcher
 	StatusHub         *statussync.Hub
 	StatusScope       func(context.Context) (statussync.Scope, error)
+	ComponentAction   ComponentActionHandler
 	Streams           StreamSources
 	EnableWSLLoopback bool
 }
@@ -65,6 +67,7 @@ type Server struct {
 	operations      OperationDispatcher
 	statusHub       *statussync.Hub
 	statusScope     func(context.Context) (statussync.Scope, error)
+	componentAction ComponentActionHandler
 	statusSlots     chan struct{}
 	streams         StreamSources
 	subscriptions   *desktopSubscriptionRegistry
@@ -157,6 +160,7 @@ func Start(ctx context.Context, options Options) (*Server, error) {
 		notifications:   notifications,
 		registry:        options.Registry,
 		operations:      options.Operations,
+		componentAction: options.ComponentAction,
 		statusHub:       options.StatusHub,
 		statusScope:     options.StatusScope,
 		statusSlots:     make(chan struct{}, 32),
@@ -547,6 +551,17 @@ func (server *Server) serveControl(conn io.ReadWriteCloser, binding desktopproto
 }
 
 func (server *Server) handleRequest(ctx context.Context, binding desktopprotocol.SessionBinding, request desktopprotocol.Envelope) desktopprotocol.Envelope {
+	response := server.dispatchRequest(ctx, binding, request)
+	if response.Error != nil {
+		log.Printf("desktop request %q rejected: code=%s retryable=%t", request.Name, response.Error.Code, response.Error.Retryable)
+	}
+	return response
+}
+
+func (server *Server) dispatchRequest(ctx context.Context, binding desktopprotocol.SessionBinding, request desktopprotocol.Envelope) desktopprotocol.Envelope {
+	if request.Name == string(capability.RuntimeServiceRestart) {
+		return server.handleDesktopComponentAction(ctx, binding, request)
+	}
 	if request.Name == "runtime.status.sync" {
 		return server.handleDesktopStatusSync(ctx, binding, request)
 	}
@@ -580,7 +595,7 @@ func (server *Server) handleRequest(ctx context.Context, binding desktopprotocol
 		if err != nil {
 			return responseEnvelope(binding, request.RequestID, protocolErrorFromApplication(err), nil)
 		}
-		payload, err := marshalPayload(BuildOperationCatalogPage(server.operations, catalogRequest))
+		payload, err := marshalPayload(buildOperationCatalogPage(server.catalogDispatcher(), server.streams, catalogRequest))
 		if err != nil {
 			return responseEnvelope(binding, request.RequestID, protocolErrorFromDesktopProtocol(err), nil)
 		}
@@ -608,8 +623,45 @@ func (server *Server) handleRequest(ctx context.Context, binding desktopprotocol
 		}
 		return responseEnvelope(binding, request.RequestID, nil, payload)
 	}
+	if request.Name == DesktopTunnelCredentialSetRequest {
+		value, err := dispatchDesktopTunnelCredentialSet(ctx, server.operations, request.Payload)
+		if err != nil {
+			return responseEnvelope(binding, request.RequestID, protocolErrorFromApplication(err), nil)
+		}
+		payload, err := marshalPayload(value)
+		if err != nil {
+			return responseEnvelope(binding, request.RequestID, protocolErrorFromDesktopProtocol(err), nil)
+		}
+		return responseEnvelope(binding, request.RequestID, nil, payload)
+	}
 	if request.Name == "desktop.llm.credential.set" {
 		value, err := dispatchDesktopLLMCredentialSet(ctx, server.operations, request.Payload)
+		if err != nil {
+			return responseEnvelope(binding, request.RequestID, protocolErrorFromApplication(err), nil)
+		}
+		payload, err := marshalPayload(value)
+		if err != nil {
+			return responseEnvelope(binding, request.RequestID, protocolErrorFromDesktopProtocol(err), nil)
+		}
+		return responseEnvelope(binding, request.RequestID, nil, payload)
+	}
+	if request.Name == ProtectedTelegramSetupRequest {
+		value, err := dispatchDesktopTelegramSetup(ctx, server.operations, request.Payload)
+		if err != nil {
+			return responseEnvelope(binding, request.RequestID, protocolErrorFromApplication(err), nil)
+		}
+		payload, err := marshalPayload(value)
+		if err != nil {
+			return responseEnvelope(binding, request.RequestID, protocolErrorFromDesktopProtocol(err), nil)
+		}
+		return responseEnvelope(binding, request.RequestID, nil, payload)
+	}
+	if request.Name == ProtectedMCPRotateRequest || request.Name == ProtectedConfigMutateRequest {
+		dispatch := dispatchDesktopMCPRotate
+		if request.Name == ProtectedConfigMutateRequest {
+			dispatch = dispatchDesktopConfigMutate
+		}
+		value, err := dispatch(ctx, server.operations, request.Payload)
 		if err != nil {
 			return responseEnvelope(binding, request.RequestID, protocolErrorFromApplication(err), nil)
 		}

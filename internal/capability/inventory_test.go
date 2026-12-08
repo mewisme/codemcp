@@ -45,8 +45,8 @@ func TestSurfaceLifecyclePreventsPlannedStateOnActiveInterfaces(t *testing.T) {
 		}
 		seen[lifecycle.Surface] = true
 	}
-	if !seen[SurfaceDesktop] || SurfaceActive(SurfaceDesktop) {
-		t.Fatalf("desktop lifecycle must be declared inactive before its production adapter is live")
+	if !seen[SurfaceDesktop] || !SurfaceActive(SurfaceDesktop) {
+		t.Fatalf("desktop lifecycle must be declared active once every current capability is certified")
 	}
 	for _, surface := range AllSurfaces {
 		if !seen[surface] {

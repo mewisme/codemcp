@@ -1,7 +1,7 @@
 import { beforeEach, describe, expect, it, vi } from "vitest"
 
 import { DesktopRuntimeClient } from "./runtime-client"
-import { validateStatusSyncResponse, type StatusSyncResponse } from "./status-sync"
+import { type StatusSyncResponse,validateStatusSyncResponse } from "./status-sync"
 
 const invoke = vi.hoisted(() => vi.fn())
 vi.mock("@tauri-apps/api/core", () => ({ invoke }))

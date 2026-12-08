@@ -47,6 +47,22 @@ const initial: RuntimeStatusSnapshot = {
   targets: { "service:telegram": baseTarget },
 }
 
+const runtimeTarget: StatusSyncTarget = {
+  id: "runtime",
+  kind: "runtime",
+  owner: "app.App",
+  phase: "ready",
+  health: "healthy",
+  ready: true,
+  stale: false,
+  configured: null,
+  enabled: null,
+  // Go run generation; intentionally different from the native switch (7).
+  generation: 11,
+  revision: 9,
+  observed_at: "2026-10-16T00:00:00Z",
+}
+
 function mount(snapshot: RuntimeStatusSnapshot = initial, compact = false) {
   let current = snapshot
   const listeners = new Set<() => void>()
@@ -102,7 +118,7 @@ describe("RuntimeComponentsExplorer authorization and lifecycle", () => {
     const list = document.querySelector("[data-component-list-scroll]")
     expect(list).toHaveClass("h-full", "min-h-0", "flex-1")
     expect(
-      list?.querySelector("[data-operator-data-table] .overflow-auto")
+      list?.querySelector("[data-operator-data-table] [data-operator-table-scroll]")
     ).toBeInTheDocument()
     expect(
       screen.getAllByRole("row").filter((row) => row.hasAttribute("data-operator-row-id"))
@@ -172,7 +188,7 @@ describe("RuntimeComponentsExplorer authorization and lifecycle", () => {
     expect(invokeDesktopRuntimeOperation).not.toHaveBeenCalled()
   })
 
-  it("rechecks owner authority and never promotes a legacy restart ACK into verified terminal success", async () => {
+  it("rechecks owner authority and never promotes a PID-only restart ACK into a receipt or verified success", async () => {
     const user = userEvent.setup()
     const allowed: StatusSyncTarget = {
       ...baseTarget,
@@ -187,12 +203,15 @@ describe("RuntimeComponentsExplorer authorization and lifecycle", () => {
         mode: "full",
         changed: true,
         resync_required: false,
-        targets: [allowed],
+        targets: [runtimeTarget, allowed],
         removed: [],
         errors: [],
       })
       .mockResolvedValueOnce({ ok: true, name: "telegram", pid: 77 })
-    const view = mount({ ...initial, targets: { [allowed.id]: allowed } })
+    const view = mount({
+      ...initial,
+      targets: { runtime: runtimeTarget, [allowed.id]: allowed },
+    })
     await user.click(screen.getByRole("row", { name: /telegram/ }))
     await user.click(screen.getByRole("button", { name: "Restart" }))
     expect(screen.getByRole("alertdialog")).toHaveTextContent(
@@ -205,7 +224,7 @@ describe("RuntimeComponentsExplorer authorization and lifecycle", () => {
     )
     expect(invokeDesktopRuntimeOperation).toHaveBeenCalledWith(
       "runtime.status.sync",
-      { target: "service:telegram" },
+      { targets: ["runtime", "service:telegram"] },
       false,
       "target_good",
       7,
@@ -213,7 +232,15 @@ describe("RuntimeComponentsExplorer authorization and lifecycle", () => {
     )
     expect(invokeDesktopRuntimeOperation).toHaveBeenCalledWith(
       "runtime.service.restart",
-      { Name: "telegram" },
+      {
+        target: "service:telegram",
+        action: "restart",
+        // Go run generation (runtime target), not the native switch (7).
+        expected_run_generation: runtimeTarget.generation,
+        expected_target_generation: 5,
+        idempotency_key: expect.stringMatching(/^restart_[a-f0-9]{24}$/),
+        confirm_disruption: true,
+      },
       true,
       "target_good",
       7,
@@ -225,6 +252,7 @@ describe("RuntimeComponentsExplorer authorization and lifecycle", () => {
       revision: 11,
       cursor: "next",
       targets: {
+        runtime: runtimeTarget,
         "service:telegram": {
           ...allowed,
           revision: 11,
@@ -255,7 +283,7 @@ describe("RuntimeComponentsExplorer authorization and lifecycle", () => {
         mode: "full",
         changed: true,
         resync_required: false,
-        targets: [allowed],
+        targets: [runtimeTarget, allowed],
         removed: [],
         errors: [],
       })
@@ -265,10 +293,13 @@ describe("RuntimeComponentsExplorer authorization and lifecycle", () => {
         target: "service:telegram",
         action: "restart",
         target_generation: 5,
-        run_generation: 7,
+        run_generation: runtimeTarget.generation,
         step: "verifying",
       })
-    const view = mount({ ...initial, targets: { [allowed.id]: allowed } })
+    const view = mount({
+      ...initial,
+      targets: { runtime: runtimeTarget, [allowed.id]: allowed },
+    })
     await user.click(screen.getByRole("row", { name: /telegram/ }))
     await user.click(screen.getByRole("button", { name: "Restart" }))
     await user.click(
@@ -284,6 +315,7 @@ describe("RuntimeComponentsExplorer authorization and lifecycle", () => {
       ...initial,
       revision: 11,
       targets: {
+        runtime: runtimeTarget,
         [allowed.id]: {
           ...allowed,
           operation_id: `op_${"b".repeat(24)}`,
@@ -300,6 +332,7 @@ describe("RuntimeComponentsExplorer authorization and lifecycle", () => {
       ...initial,
       revision: 12,
       targets: {
+        runtime: runtimeTarget,
         [allowed.id]: {
           ...allowed,
           operation_id: id,
@@ -330,7 +363,7 @@ describe("RuntimeComponentsExplorer authorization and lifecycle", () => {
         mode: "full",
         changed: true,
         resync_required: false,
-        targets: [allowed],
+        targets: [runtimeTarget, allowed],
         removed: [],
         errors: [],
       })
@@ -340,10 +373,13 @@ describe("RuntimeComponentsExplorer authorization and lifecycle", () => {
         target: "service:telegram",
         action: "restart",
         target_generation: 5,
-        run_generation: 7,
+        run_generation: runtimeTarget.generation,
         step: "verifying",
       })
-    const view = mount({ ...initial, targets: { [allowed.id]: allowed } })
+    const view = mount({
+      ...initial,
+      targets: { runtime: runtimeTarget, [allowed.id]: allowed },
+    })
     await user.click(screen.getByRole("row", { name: /telegram/ }))
     await user.click(screen.getByRole("button", { name: "Restart" }))
     await user.click(
@@ -355,6 +391,7 @@ describe("RuntimeComponentsExplorer authorization and lifecycle", () => {
       ...initial,
       revision: 12,
       targets: {
+        runtime: runtimeTarget,
         [allowed.id]: {
           ...allowed,
           phase: "failed",
@@ -387,11 +424,14 @@ describe("RuntimeComponentsExplorer authorization and lifecycle", () => {
       mode: "full",
       changed: true,
       resync_required: false,
-      targets: [{ ...allowed, revision: 11 }],
+      targets: [runtimeTarget, { ...allowed, revision: 11 }],
       removed: [],
       errors: [],
     })
-    mount({ ...initial, targets: { [allowed.id]: allowed } })
+    mount({
+      ...initial,
+      targets: { runtime: runtimeTarget, [allowed.id]: allowed },
+    })
     await user.click(screen.getByRole("row", { name: /telegram/ }))
     await user.click(screen.getByRole("button", { name: "Restart" }))
     await user.click(
@@ -414,7 +454,10 @@ describe("RuntimeComponentsExplorer authorization and lifecycle", () => {
       ...baseTarget,
       actions: [{ action: "restart", supported: true, allowed: true }],
     }
-    const view = mount({ ...initial, targets: { [allowed.id]: allowed } })
+    const view = mount({
+      ...initial,
+      targets: { runtime: runtimeTarget, [allowed.id]: allowed },
+    })
     await user.click(screen.getByRole("row", { name: /telegram/ }))
     expect(screen.getByRole("button", { name: "Restart" })).toBeEnabled()
     const selectedRow = screen.getByRole("row", { name: /telegram/ })
@@ -452,7 +495,10 @@ describe("RuntimeComponentsExplorer authorization and lifecycle", () => {
       ...initial,
       phase: "ready",
       revision: 11,
-      targets: { [allowed.id]: { ...allowed, revision: 11 } },
+      targets: {
+        runtime: runtimeTarget,
+        [allowed.id]: { ...allowed, revision: 11 },
+      },
     })
     expect(screen.getByRole("button", { name: "Restart" })).toBeEnabled()
   })

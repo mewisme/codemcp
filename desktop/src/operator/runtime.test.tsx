@@ -237,6 +237,7 @@ describe("Runtime management card", () => {
             exists: true,
             file: "config.json",
             format: "json",
+            revision: 2,
             absolute_path: "/private/root",
           }
         }
@@ -332,7 +333,7 @@ describe("Runtime management card", () => {
         if (operation === "config.snapshot.read") return []
         if (operation === "config.path") {
           if (binding.runId === "run-old") return oldSource
-          return { exists: true, file: "current.json", format: "json" }
+          return { exists: true, file: "current.json", format: "json", revision: 4 }
         }
         throw new Error("Unexpected operation")
       })
@@ -366,7 +367,7 @@ describe("Runtime management card", () => {
       expect(
         await screen.findByText(/current.json · json · Present/)
       ).toBeInTheDocument()
-      releaseOld({ exists: true, file: "old.json", format: "json" })
+      releaseOld({ exists: true, file: "old.json", format: "json", revision: 3 })
       expect(screen.queryByText(/old.json/)).not.toBeInTheDocument()
     } finally {
       invoke.mockRestore()

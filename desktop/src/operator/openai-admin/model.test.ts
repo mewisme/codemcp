@@ -243,6 +243,15 @@ describe("OpenAI administration contract", () => {
     expect(gateway).toHaveBeenLastCalledWith(
       binding,
       "tunnel.use",
+      { ID: "tun123", AutoGenerateRuntimeKey: false },
+      true
+    )
+    gateway.mockResolvedValueOnce({ Metadata: resource })
+    gateway.mockResolvedValueOnce({ Metadata: resource })
+    await manageTunnel(binding, "use", { id: "tun123", generateRuntimeKey: true })
+    expect(gateway).toHaveBeenLastCalledWith(
+      binding,
+      "tunnel.use",
       { ID: "tun123", AutoGenerateRuntimeKey: true },
       true
     )

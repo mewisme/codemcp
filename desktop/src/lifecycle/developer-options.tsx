@@ -204,15 +204,15 @@ export function DesktopDeveloperSettings({
               <ToggleGroupItem value="manual">Manual</ToggleGroupItem>
             </ToggleGroup>
             <FieldDescription>
-              Automatic detection uses the native WSL development profile.
-              Manual paths are validated by the native launcher.
+              Automatic detection finds this checkout for the selected Windows
+              or WSL runtime. Manual paths are validated by the native launcher.
             </FieldDescription>
           </Field>
           {mode === "manual" && (
             <>
               <Field>
                 <FieldLabel htmlFor="desktop-dev-distribution">
-                  WSL distribution
+                  WSL distribution (empty for native Windows)
                 </FieldLabel>
                 <Input
                   id="desktop-dev-distribution"
@@ -224,18 +224,18 @@ export function DesktopDeveloperSettings({
               </Field>
               <Field>
                 <FieldLabel htmlFor="desktop-dev-source">
-                  Source directory (inside WSL)
+                  Source directory (Windows path, or inside WSL)
                 </FieldLabel>
                 <Input
                   id="desktop-dev-source"
                   value={sourceDir}
                   disabled={busy}
                   onChange={(event) => setSourceDir(event.target.value)}
-                  placeholder="/home/user/projects/codemcp"
+                  placeholder="C:\src\codemcp"
                 />
               </Field>
               <Button
-                disabled={busy || !distribution.trim() || !sourceDir.trim()}
+                disabled={busy || !sourceDir.trim()}
                 variant="outline"
                 onClick={() => void persist("manual")}
               >

@@ -41,16 +41,35 @@ impl RuntimeTargetManager {
             return;
         }
         let target = match self.launcher.inspect(&selected.locator()).await {
-            Ok(target) => target,
-            Err(error) => {
-                self.attachment_failed(&target_id, "inspecting", &error.to_string());
+            Ok(target)
+                if target.state == RuntimeTargetState::Ready && target.target_id == target_id =>
+            {
+                target
+            }
+            Ok(target) if target.target_id != target_id => {
+                self.attachment_failed(&target_id, "inspecting", "runtime target is not ready");
+                return;
+            }
+            outcome => {
+                // The saved target is down or unreachable (for example WSL is
+                // stopped). Move to another ready target; when both are up the
+                // user's saved choice is never overridden.
+                if self.attach_fallback(&target_id).await {
+                    return;
+                }
+                match outcome {
+                    Err(error) => {
+                        self.attachment_failed(&target_id, "inspecting", &error.to_string())
+                    }
+                    Ok(_) => self.attachment_failed(
+                        &target_id,
+                        "inspecting",
+                        "runtime target is not ready",
+                    ),
+                }
                 return;
             }
         };
-        if target.target_id != target_id || target.state != RuntimeTargetState::Ready {
-            self.attachment_failed(&target_id, "inspecting", "runtime target is not ready");
-            return;
-        }
         // The protocol client handles transient reconnects. After sustained
         // failures, replace its session transactionally without discarding
         // the existing client until a candidate successfully attaches.
@@ -85,6 +104,33 @@ impl RuntimeTargetManager {
         if let Err(error) = self.switch_to_target(selected.locator(), target).await {
             self.attachment_failed(&target_id, "connecting", &error);
         }
+    }
+
+    /// Attach to the first ready target other than the unavailable one,
+    /// native before WSL. Persists it as the new selection on success.
+    async fn attach_fallback(&self, unavailable: &str) -> bool {
+        let Ok(discovery) = self.launcher.discover().await else {
+            return false;
+        };
+        self.update_catalog(&discovery).await;
+        let mut candidates = discovery
+            .targets
+            .into_iter()
+            .filter(|target| {
+                target.target_id != unavailable && target.state == RuntimeTargetState::Ready
+            })
+            .collect::<Vec<_>>();
+        candidates.sort_by_key(|left| left.kind);
+        for candidate in candidates {
+            if self.connected_target_result(&candidate).await.is_some() {
+                return true;
+            }
+            let locator = candidate.locator();
+            if self.switch_to_target(locator, candidate).await.is_ok() {
+                return true;
+            }
+        }
+        false
     }
 }
 pub(super) fn needs_session_recovery(connection: &ConnectionSnapshot, elapsed: Duration) -> bool {

@@ -165,9 +165,34 @@ func (l *componentActionLedger) transition(id string, step ComponentOperationSte
 	l.records[id] = record
 	switch step {
 	case OperationReady, OperationDegraded, OperationFailed, OperationCancelled:
-		delete(l.active, record.Target)
+		if l.active[record.Target] == id {
+			delete(l.active, record.Target)
+		}
 	}
 	return record
+}
+
+func (l *componentActionLedger) stillDegradedNotReady(id string) bool {
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	record, ok := l.records[id]
+	return ok && record.Step == OperationDegraded && record.ReasonCode == "not_ready"
+}
+
+// promoteVerified upgrades only a degraded/not_ready record. It never touches
+// the active-target fence, which a newer operation may already own.
+func (l *componentActionLedger) promoteVerified(id string) (ComponentOperation, bool) {
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	record, ok := l.records[id]
+	if !ok || record.Step != OperationDegraded || record.ReasonCode != "not_ready" {
+		return ComponentOperation{}, false
+	}
+	record.Step = OperationReady
+	record.ReasonCode = ""
+	record.UpdatedAt = time.Now().UTC()
+	l.records[id] = record
+	return record, true
 }
 
 // ComponentActionAuthorizer is provided ONLY by an authenticated host adapter.
@@ -323,9 +348,22 @@ func (a *App) executeComponentAction(ctx context.Context, scope statussync.Scope
 			return record, nil
 		}
 	}
-	// Existing tunnel restart ACK is asynchronous. Never forge Ready; a later
-	// owner event can prove health without replaying the disruptive action.
+	// Restart ACKs of asynchronous owners (e.g. the tunnel) precede readiness.
+	// Never forge Ready here; the same operation is promoted later ONLY if the
+	// owner itself proves health, without replaying the disruptive action.
 	step(OperationDegraded, "not_ready")
+	go a.verifyDegradedComponentAction(ctxNow, ledger, record, generation, func() bool {
+		post, err := a.componentStatusCandidates(input.RunID)
+		if err != nil {
+			return false
+		}
+		for _, item := range post {
+			if item.Target.ID == input.Target {
+				return item.Target.Ready && item.Target.Health == statussync.HealthHealthy && item.Target.Phase == statussync.PhaseReady && !item.Target.Stale
+			}
+		}
+		return false
+	}, componentVerifyInterval, componentVerifyWindow)
 	return record, nil
 }
 
@@ -338,4 +376,70 @@ func (a *App) componentOperation(runID string, target statussync.TargetID) (Comp
 		return ComponentOperation{}, false
 	}
 	return ledger.current(target)
+}
+
+const (
+	componentVerifyInterval = 500 * time.Millisecond
+	componentVerifyWindow   = 60 * time.Second
+)
+
+// verifyDegradedComponentAction watches ONE degraded/not_ready operation for
+// a bounded window. It stops on runtime stop/generation change or when a
+// newer operation supersedes the record, and only promotes the same
+// operation after the owner reports healthy readiness.
+func (a *App) verifyDegradedComponentAction(runCtx context.Context, ledger *componentActionLedger, operation ComponentOperation, generation uint64, ready func() bool, interval, window time.Duration) {
+	if runCtx == nil || ledger == nil {
+		return
+	}
+	ticker := time.NewTicker(interval)
+	defer ticker.Stop()
+	deadline := time.NewTimer(window)
+	defer deadline.Stop()
+	for {
+		select {
+		case <-runCtx.Done():
+			return
+		case <-deadline.C:
+			return
+		case <-ticker.C:
+		}
+		phase, gen, _ := a.lifecycleSnapshot()
+		if phase != lifecycleReady || gen != generation {
+			return
+		}
+		if !ledger.stillDegradedNotReady(operation.ID) {
+			return
+		}
+		if !ready() {
+			continue
+		}
+		if _, promoted := ledger.promoteVerified(operation.ID); promoted {
+			a.publishComponentStatusActivity("runtime.action", string(operation.Target))
+		}
+		return
+	}
+}
+
+// projectComponentActionPermissions marks an action Allowed only when the
+// canonical descriptor binds it to the existing safe restart owner handler.
+// Allowed is an upper bound for an authenticated operator scope: the status
+// scope clears it for non-operator subjects, and execution rechecks
+// confirmation, review, run and generation fences.
+func projectComponentActionPermissions(desc ComponentDescriptor, status statussync.Target) []statussync.Eligibility {
+	actions := make([]statussync.Eligibility, len(status.Actions))
+	copy(actions, status.Actions)
+	if desc.State != ComponentSupported || desc.LegacyService == "" || status.Stale ||
+		status.Health == statussync.HealthDisabled || status.Health == statussync.HealthUnsupported ||
+		(desc.Enabled != nil && !*desc.Enabled) || (desc.Configured != nil && !*desc.Configured) {
+		return actions
+	}
+	for i := range actions {
+		for _, meta := range desc.Actions {
+			if meta.Name == actions[i].Action && meta.Supported && actions[i].Supported &&
+				meta.Operation == capability.RuntimeServiceRestart && !meta.RequiresResource && !meta.RequiresWorkspace {
+				actions[i].Allowed = true
+			}
+		}
+	}
+	return actions
 }

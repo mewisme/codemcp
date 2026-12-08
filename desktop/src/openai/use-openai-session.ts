@@ -2,16 +2,24 @@ import {
   type Dispatch,
   type SetStateAction,
   useCallback,
+  useContext,
   useEffect,
+  useMemo,
   useRef,
   useState,
 } from "react"
 
 import {
+  cancelDesktopChatGPTLogin,
   type DesktopChatGPTStatus,
   type DesktopOpenAIState,
   invokeDesktopRuntimeOperation,
 } from "@/native"
+import { statusTargetsSignal } from "@/runtime/status-signal"
+import {
+  RuntimeStatusContext,
+  useRuntimeStatusSnapshot,
+} from "@/runtime/status-store-context"
 import { useStatusToast } from "@/shell/use-status-toast"
 
 export function useOpenAISession({
@@ -46,11 +54,48 @@ export function useOpenAISession({
   const statusError =
     binding === statusErrorEntry.binding ? statusErrorEntry.message : ""
   const [signingIn, setSigningIn] = useState(false)
+  const [cancelling, setCancelling] = useState(false)
   const loginInFlight = useRef(false)
   // Every status request and mutating action shares one publication fence.
   // Old requests may finish, but cannot publish after a newer operation starts.
   const statusSequence = useRef(0)
-  const autoRestore = useRef({ incarnation: "", attempts: 0, lastAttemptAt: 0 })
+  const autoRestore = useRef({
+    incarnation: "",
+    attempts: 0,
+    lastAttemptAt: 0,
+    suppressed: false,
+  })
+  const recheck = useRef<((queue?: boolean) => Promise<void>) | null>(null)
+  const lastSignal = useRef({ binding: "", signal: "" })
+  const store = useContext(RuntimeStatusContext)
+  const canonical = useRuntimeStatusSnapshot()
+  // Detailed authenticated/profile/primary state is always read from Go; the
+  // canonical status only says when to read it again.
+  const statusSignal = useMemo(
+    () =>
+      store && binding
+        ? statusTargetsSignal(
+            canonical,
+            {
+              targetId,
+              runId: data?.run_id,
+              generation: data?.connection_generation,
+            },
+            (target) =>
+              target.id === "integration:chatgpt-web" ||
+              target.id === "desktop:native-webviews"
+          )
+        : "",
+    [
+      store,
+      binding,
+      canonical,
+      targetId,
+      data?.run_id,
+      data?.connection_generation,
+    ]
+  )
+  const signalBound = statusSignal !== ""
   useStatusToast({
     id: "desktop-openai-sign-in",
     level: "info",
@@ -73,8 +118,14 @@ export function useOpenAISession({
     if (!binding) return
     let disposed = false
     let inFlight = false
-    const checkStatus = async () => {
-      if (inFlight) return
+    let pending = false
+    // `queue` marks a signal or action that must not be lost: a request that
+    // is already running schedules exactly one follow-up read.
+    const checkStatus = async (queue = false) => {
+      if (inFlight) {
+        if (queue) pending = true
+        return
+      }
       inFlight = true
       const requestSequence = sequence.current
       try {
@@ -100,65 +151,125 @@ export function useOpenAISession({
         }
       } finally {
         inFlight = false
+        if (pending && !disposed) {
+          pending = false
+          void checkStatus()
+        }
       }
     }
+    recheck.current = checkStatus
     void checkStatus()
-    const interval = window.setInterval(() => void checkStatus(), 5000)
     return () => {
       disposed = true
       ++sequence.current
-      window.clearInterval(interval)
+      if (recheck.current === checkStatus) recheck.current = null
     }
   }, [binding, targetId, data?.connection_generation, data?.run_id])
+
+  useEffect(() => {
+    if (!binding) return
+    // A bound status store signals changes; the timer only covers lost
+    // events. Without one the original short cadence remains.
+    const interval = window.setInterval(
+      () => void recheck.current?.(),
+      signalBound ? 30000 : 5000
+    )
+    return () => window.clearInterval(interval)
+  }, [binding, signalBound])
+
+  useEffect(() => {
+    const last = lastSignal.current
+    lastSignal.current = { binding, signal: statusSignal }
+    // The binding effect owns hydration for a new binding.
+    if (!binding || !statusSignal || last.binding !== binding) return
+    if (last.signal !== statusSignal) recheck.current?.(true)
+  }, [binding, statusSignal])
 
   const loginEnabled = chatGPTStatus?.enabled
   const loginHostAvailable = chatGPTStatus?.desktop_host_available
   const loginGeneration = data?.connection_generation
   const loginRunId = data?.run_id
-  const login = useCallback(async () => {
-    if (
-      !connected ||
-      !loginEnabled ||
-      !loginHostAvailable ||
-      loginInFlight.current
-    )
-      return
-    loginInFlight.current = true
-    const actionSequence = ++statusSequence.current
-    setSigningIn(true)
-    setActionError("")
-    try {
-      const status = await invokeDesktopRuntimeOperation<DesktopChatGPTStatus>(
-        "integration.chatgpt-web.login",
-        undefined,
-        false,
-        targetId,
-        loginGeneration,
-        loginRunId
+  const login = useCallback(
+    async (options?: { restore?: boolean }) => {
+      if (
+        !connected ||
+        !loginEnabled ||
+        !loginHostAvailable ||
+        loginInFlight.current
       )
-      if (actionSequence === statusSequence.current) {
-        setStatusEntry({ binding, value: status })
-        setStatusErrorEntry({ binding, message: "" })
-        refresh()
+        return
+      // An explicit click re-enables automatic restore after a cancel.
+      if (!options?.restore) autoRestore.current.suppressed = false
+      loginInFlight.current = true
+      const actionSequence = ++statusSequence.current
+      setSigningIn(true)
+      setActionError("")
+      try {
+        const status =
+          await invokeDesktopRuntimeOperation<DesktopChatGPTStatus>(
+            "integration.chatgpt-web.login",
+            {},
+            // Go requires explicit confirmation. Callers are the confirmed
+            // Sign in button and the restore of an already verified profile.
+            true,
+            targetId,
+            loginGeneration,
+            loginRunId
+          )
+        if (actionSequence === statusSequence.current) {
+          setStatusEntry({ binding, value: status })
+          setStatusErrorEntry({ binding, message: "" })
+          refresh()
+          // The login result is not the detailed profile read; re-read it.
+          recheck.current?.(true)
+        }
+      } catch (value) {
+        if (actionSequence === statusSequence.current) {
+          const message = value instanceof Error ? value.message : String(value)
+          // A cancelled sign-in is an operator decision, not a failure.
+          if (!/was cancelled/i.test(message)) setActionError(message)
+          recheck.current?.(true)
+        }
+      } finally {
+        loginInFlight.current = false
+        setSigningIn(false)
       }
+    },
+    [
+      connected,
+      binding,
+      loginEnabled,
+      loginHostAvailable,
+      loginGeneration,
+      loginRunId,
+      refresh,
+      setActionError,
+      targetId,
+    ]
+  )
+
+  const cancelLogin = useCallback(async () => {
+    setCancelling(true)
+    // Stop automatic restore first so a cancelled verified restore does not
+    // immediately start again.
+    autoRestore.current.suppressed = true
+    try {
+      const cancelled = await cancelDesktopChatGPTLogin()
+      if (!cancelled)
+        setActionError(
+          "No sign-in is running in this Desktop session. Status was refreshed."
+        )
     } catch (value) {
-      if (actionSequence === statusSequence.current)
-        setActionError(value instanceof Error ? value.message : String(value))
+      setActionError(value instanceof Error ? value.message : String(value))
     } finally {
-      loginInFlight.current = false
-      setSigningIn(false)
+      setCancelling(false)
+      recheck.current?.(true)
     }
-  }, [
-    connected,
-    binding,
-    loginEnabled,
-    loginHostAvailable,
-    loginGeneration,
-    loginRunId,
-    refresh,
-    setActionError,
-    targetId,
-  ])
+  }, [setActionError])
+  // Go reports sign-in in progress even after a Desktop reload, when this
+  // hook did not start it.
+  const loginActive =
+    signingIn || chatGPTStatus?.desktop_login_in_progress === true
 
   const verifiedSurfaceReady = Boolean(
     chatGPTStatus?.desktop_profile_ready &&
@@ -177,7 +288,12 @@ export function useOpenAISession({
     )
     const incarnation = `${targetId}/${data?.connection_generation}/${data?.run_id}`
     if (autoRestore.current.incarnation !== incarnation) {
-      autoRestore.current = { incarnation, attempts: 0, lastAttemptAt: 0 }
+      autoRestore.current = {
+        incarnation,
+        attempts: 0,
+        lastAttemptAt: 0,
+        suppressed: false,
+      }
     }
     if (primaryId) {
       // A successful attachment must not consume recovery opportunities if
@@ -191,16 +307,13 @@ export function useOpenAISession({
       data.target_id !== targetId ||
       !chatGPTStatus?.enabled ||
       !chatGPTStatus.desktop_host_available ||
+      autoRestore.current.suppressed ||
       (!detached && !orphanedLogin)
     )
       return
-    // An unverified profile may require an actual user sign-in. Open it once
-    // automatically, but do not repeatedly relaunch an unfinished login.
-    if (
-      !chatGPTStatus.desktop_profile_ready &&
-      autoRestore.current.attempts > 0
-    )
-      return
+    // An unverified profile needs an explicit user sign-in; only a verified
+    // profile is restored without a click.
+    if (detached && !chatGPTStatus.desktop_profile_ready) return
     let cancelled = false
     let timer: number
     const schedule = () => {
@@ -211,17 +324,22 @@ export function useOpenAISession({
           : Math.min(30000, 2000 * 2 ** Math.min(attempts - 1, 4))
       const delay = Math.max(0, lastAttemptAt + backoff - Date.now())
       timer = window.setTimeout(async () => {
-        if (cancelled) return
+        if (cancelled || autoRestore.current.suppressed) return
         if (loginInFlight.current) {
           timer = window.setTimeout(schedule, 1000)
           return
         }
         autoRestore.current.attempts += 1
         autoRestore.current.lastAttemptAt = Date.now()
-        await login()
+        await login({ restore: true })
         // Keep recovering an authenticated profile even if status polling
         // returns unchanged values after a failed native attachment.
-        if (!cancelled && chatGPTStatus?.desktop_profile_ready) schedule()
+        if (
+          !cancelled &&
+          !autoRestore.current.suppressed &&
+          chatGPTStatus?.desktop_profile_ready
+        )
+          schedule()
       }, delay)
     }
     schedule()
@@ -244,5 +362,14 @@ export function useOpenAISession({
     targetId,
   ])
 
-  return { chatGPTStatus, statusError, signingIn, login, verifiedSurfaceReady }
+  return {
+    chatGPTStatus,
+    statusError,
+    signingIn,
+    login,
+    cancelLogin,
+    cancelling,
+    loginActive,
+    verifiedSurfaceReady,
+  }
 }

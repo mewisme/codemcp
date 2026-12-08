@@ -5,8 +5,10 @@ import type { StatusSyncTarget } from "@/runtime/status-sync"
 
 import {
   componentRestartAllowed,
+  componentRestartRequest,
   componentState,
   componentTitle,
+  newComponentActionKey,
   restartOperationReceipt,
   restartTerminalOutcome,
   runtimeComponents,
@@ -47,7 +49,12 @@ const snapshot = (
   error: "",
   targets: Object.fromEntries(items.map((item) => [item.id, item])),
 })
-
+const runtime = target("runtime", {
+  kind: "runtime",
+  // Go run generation; deliberately different from the native switch (7).
+  generation: 12,
+  actions: [],
+})
 describe("runtime components canonical action/health projection", () => {
   it("filters/sorts dynamic Go services without displaying native or unauthorized targets", () => {
     const items = [
@@ -88,7 +95,7 @@ describe("runtime components canonical action/health projection", () => {
     const allowed = target("service:telegram", {
       actions: [{ action: "restart", supported: true, allowed: true }],
     })
-    const current = snapshot([allowed])
+    const current = snapshot([runtime, allowed])
     expect(componentRestartAllowed(current, baseline)).toBe(false)
     expect(componentRestartAllowed(current, allowed)).toBe(true)
     for (const candidate of [
@@ -108,15 +115,38 @@ describe("runtime components canonical action/health projection", () => {
         kind: "integration",
         actions: allowed.actions,
       }),
+      target("upstream:alpha", { kind: "service", actions: allowed.actions }),
+      target("service:alpha", { kind: "upstream", actions: allowed.actions }),
     ]) {
-      expect(componentRestartAllowed(snapshot([candidate]), candidate)).toBe(
-        false
-      )
+      expect(
+        componentRestartAllowed(snapshot([runtime, candidate]), candidate)
+      ).toBe(false)
     }
-    expect(componentRestartAllowed(snapshot([allowed], "stale"), allowed)).toBe(
-      false
-    )
-    expect(componentRestartAllowed(snapshot([]), allowed)).toBe(false)
+    const upstream = target("upstream:alpha", {
+      kind: "upstream",
+      configured: null,
+      enabled: null,
+      actions: allowed.actions,
+    })
+    expect(
+      componentRestartAllowed(snapshot([runtime, upstream]), upstream)
+    ).toBe(true)
+    // Without a valid Go run generation (or with a stale runtime target)
+    // no restart is possible, regardless of the native switch generation.
+    expect(componentRestartAllowed(snapshot([allowed]), allowed)).toBe(false)
+    for (const broken of [
+      target("runtime", { kind: "runtime", generation: 0, actions: [] }),
+      target("runtime", { kind: "runtime", stale: true, actions: [] }),
+      target("runtime", { kind: "service", actions: [] }),
+    ]) {
+      expect(
+        componentRestartAllowed(snapshot([broken, allowed]), allowed)
+      ).toBe(false)
+    }
+    expect(
+      componentRestartAllowed(snapshot([runtime, allowed], "stale"), allowed)
+    ).toBe(false)
+    expect(componentRestartAllowed(snapshot([runtime]), allowed)).toBe(false)
     expect(
       componentRestartAllowed(
         current,
@@ -222,12 +252,13 @@ describe("runtime components canonical action/health projection", () => {
       action: "restart",
       step: "verifying",
     }
-    expect(
+    expect(() =>
       restartOperationReceipt({ ok: true, name: "tunnel", pid: 123 }, expected)
-    ).toBeNull()
+    ).toThrow(/does not match/)
     expect(restartOperationReceipt(record, expected)).toEqual({
       id: record.id,
       runGeneration: 12,
+      step: "verifying",
     })
     for (const forged of [
       { ...record, run_id: "another-run" },
@@ -250,7 +281,8 @@ describe("runtime components canonical action/health projection", () => {
       componentId: "service:tunnel",
       runId: "run_bound",
       switchGeneration: 7,
-      runGeneration: 7,
+      // Go run generation (runtime target), not the native switch (7).
+      runGeneration: 12,
       revision: 6,
       componentGeneration: 4,
       operationId: op,
@@ -261,19 +293,38 @@ describe("runtime components canonical action/health projection", () => {
       operation_id: op,
       operation_step: "ready",
     })
-    expect(restartTerminalOutcome(snapshot([ready]), lifecycle)).toBe("ready")
+    expect(restartTerminalOutcome(snapshot([runtime, ready]), lifecycle)).toBe(
+      "ready"
+    )
     expect(
-      restartTerminalOutcome(snapshot([ready]), {
+      restartTerminalOutcome(snapshot([runtime, ready]), {
         ...lifecycle,
         operationId: null,
       })
     ).toBeNull()
     expect(
-      restartTerminalOutcome(snapshot([ready]), {
+      restartTerminalOutcome(snapshot([runtime, ready]), {
         ...lifecycle,
         runId: "old_run",
       })
     ).toBeNull()
+    // The native switch generation can never stand in for the Go run.
+    expect(
+      restartTerminalOutcome(snapshot([runtime, ready]), {
+        ...lifecycle,
+        runGeneration: 7,
+      })
+    ).toBeNull()
+    expect(
+      restartTerminalOutcome(
+        snapshot([
+          target("runtime", { kind: "runtime", generation: 13, actions: [] }),
+          ready,
+        ]),
+        lifecycle
+      )
+    ).toBeNull()
+    expect(restartTerminalOutcome(snapshot([ready]), lifecycle)).toBeNull()
     for (const wrong of [
       { ...ready, operation_id: `op_${"c".repeat(24)}` },
       { ...ready, operation_step: "verifying" },
@@ -282,7 +333,9 @@ describe("runtime components canonical action/health projection", () => {
       { ...ready, stale: true },
       { ...ready, ready: false },
     ]) {
-      expect(restartTerminalOutcome(snapshot([wrong]), lifecycle)).toBeNull()
+      expect(
+        restartTerminalOutcome(snapshot([runtime, wrong]), lifecycle)
+      ).toBeNull()
     }
     const failed = {
       ...ready,
@@ -291,12 +344,57 @@ describe("runtime components canonical action/health projection", () => {
       ready: false,
       operation_step: "failed",
     }
-    expect(restartTerminalOutcome(snapshot([failed]), lifecycle)).toBe("failed")
+    expect(restartTerminalOutcome(snapshot([runtime, failed]), lifecycle)).toBe(
+      "failed"
+    )
     expect(
-      restartTerminalOutcome(snapshot([{ ...failed, stale: true }]), lifecycle)
+      restartTerminalOutcome(
+        snapshot([runtime, { ...failed, stale: true }]),
+        lifecycle
+      )
     ).toBeNull()
     expect(
-      restartTerminalOutcome(snapshot([failed], "stale"), lifecycle)
+      restartTerminalOutcome(snapshot([runtime, failed], "stale"), lifecycle)
     ).toBeNull()
+    // A Go-declared terminal non-ready receipt is reported, but a receipt can
+    // never upgrade an operation to ready.
+    expect(
+      restartTerminalOutcome(snapshot([runtime]), {
+        ...lifecycle,
+        receiptStep: "failed",
+      })
+    ).toBe("failed")
+    expect(
+      restartTerminalOutcome(snapshot([runtime]), {
+        ...lifecycle,
+        receiptStep: "ready",
+      })
+    ).toBeNull()
+  })
+
+  it("builds the full fenced restart request from the Go run generation", () => {
+    const tunnel = target("service:tunnel", { generation: 4 })
+    expect(
+      componentRestartRequest(
+        snapshot([runtime, tunnel]),
+        tunnel,
+        "restart_key_1"
+      )
+    ).toEqual({
+      target: "service:tunnel",
+      action: "restart",
+      expected_run_generation: 12,
+      expected_target_generation: 4,
+      idempotency_key: "restart_key_1",
+      confirm_disruption: true,
+    })
+    expect(() =>
+      componentRestartRequest(snapshot([tunnel]), tunnel, "key")
+    ).toThrow()
+    expect(() =>
+      componentRestartRequest(snapshot([runtime, tunnel]), tunnel, "")
+    ).toThrow()
+    expect(newComponentActionKey()).toMatch(/^restart_[a-f0-9]{24}$/)
+    expect(newComponentActionKey()).not.toBe(newComponentActionKey())
   })
 })

@@ -2,6 +2,8 @@ import type { Dispatch, RefObject, SetStateAction } from "react"
 import { useState } from "react"
 import { toast } from "sonner"
 
+import { toastRuntimeError } from "@/lib/runtime-error"
+
 import {
   cancelOperatorAgent,
   type OperatorAgent,
@@ -83,7 +85,7 @@ export function useAgentActions({
       setRefreshCount((value) => value + 1)
       toast.success("Follow-up sent to agent")
     } catch (cause) {
-      if (epoch.current === current) toast.error(errorText(cause))
+      if (epoch.current === current) toastRuntimeError(errorText(cause))
     } finally {
       if (epoch.current === current) setPendingSendBinding("")
     }
@@ -101,7 +103,7 @@ export function useAgentActions({
         toast.success("Agent cancellation requested")
       }
     } catch (cause) {
-      if (epoch.current === current) toast.error(errorText(cause))
+      if (epoch.current === current) toastRuntimeError(errorText(cause))
     }
   }
 

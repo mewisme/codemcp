@@ -90,11 +90,19 @@ func TestDesktopRuntimeRestartAcknowledgementHasNoMatchingTerminalRevision(t *te
 	if err := application.BindSystemOperations(dispatcher, application.SystemOperationServices{}); err != nil {
 		t.Fatal(err)
 	}
-	value, err := dispatchDesktopOperation(t.Context(), dispatcher, string(capability.RuntimeServiceRestart),
-		mustJSON(t, InvokePayload{Input: mustJSON(t, application.RuntimeServiceRestartInput{Name: "synthetic"}), Confirmed: true}))
+	legacyPayload := mustJSON(t, InvokePayload{Input: mustJSON(t, application.RuntimeServiceRestartInput{Name: "synthetic"}), Confirmed: true})
+	if _, err := dispatchDesktopOperation(t.Context(), dispatcher, string(capability.RuntimeServiceRestart), legacyPayload); application.ErrorCodeOf(err) != application.ErrorUnsupported || restarts != 0 {
+		t.Fatalf("Desktop generic dispatch must not use the PID-ACK restart path: err=%v restarts=%d", err, restarts)
+	}
+	// The legacy owner remains for CLI/TUI consumers and still only ACKs.
+	result, err := dispatcher.Dispatch(t.Context(), application.DispatchRequest{
+		Operation: capability.RuntimeServiceRestart,
+		Input:     application.RuntimeServiceRestartInput{Name: "synthetic"},
+	})
 	if err != nil {
 		t.Fatal(err)
 	}
+	value := result.Value
 	ack, ok := value.(application.RuntimeServiceRestartResult)
 	if !ok || !ack.OK || ack.Name != "synthetic" || ack.PID != os.Getpid() || restarts != 1 {
 		t.Fatalf("Go operator invocation was not acknowledged correctly: %#v restarts=%d", value, restarts)

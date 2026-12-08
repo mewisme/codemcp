@@ -37,9 +37,10 @@ type ConfigSetInput struct {
 }
 
 type desktopConfigSourceView struct {
-	Exists bool   `json:"exists"`
-	Format string `json:"format"`
-	File   string `json:"file"`
+	Exists   bool   `json:"exists"`
+	Format   string `json:"format"`
+	File     string `json:"file"`
+	Revision int64  `json:"revision"`
 }
 
 type desktopConfigSettingView struct {
@@ -65,13 +66,7 @@ func desktopConfigSnapshot(ctx context.Context, settings *SettingService) ([]des
 		if spec.InternalOnly || !spec.Readable && !spec.Secret {
 			continue
 		}
-		value := item.Value
-		if spec.Secret || spec.Sensitive {
-			value = config.RedactedValue
-		} else if strings.ContainsAny(value, "/\\") || len(value) > 512 {
-			value = "<withheld>"
-		}
-		row := desktopConfigSettingView{Key: spec.Key, Label: spec.Label, Kind: string(spec.Kind), Value: value, Secret: spec.Secret || spec.Sensitive, Configured: item.Configured != nil && *item.Configured}
+		row := desktopConfigSettingProjection(item)
 		budget += len(row.Key) + len(row.Label) + len(row.Kind) + len(row.Value) + 112
 		if budget > desktopConfigSnapshotLimit {
 			return nil, operationError(capability.ConfigSnapshotRead, ErrorUnsupported, errors.New("safe configuration projection exceeds desktop size limit"))
@@ -86,7 +81,11 @@ func desktopConfigSource(ctx context.Context) (desktopConfigSourceView, error) {
 	if err != nil {
 		return desktopConfigSourceView{}, err
 	}
-	return desktopConfigSourceView{Exists: source.Exists, Format: string(source.Format), File: filepath.Base(source.Path)}, nil
+	revision, err := config.Revision()
+	if err != nil {
+		return desktopConfigSourceView{}, err
+	}
+	return desktopConfigSourceView{Exists: source.Exists, Format: string(source.Format), File: filepath.Base(source.Path), Revision: revision}, nil
 }
 
 func BindSettingOperations(dispatcher *Dispatcher, service *SettingService) error {
@@ -160,7 +159,7 @@ func BindSettingOperations(dispatcher *Dispatcher, service *SettingService) erro
 			}
 			return service.Present(ctx, input.Key)
 		})},
-		{capability.ConfigSet, typedOperation[ConfigSetInput](capability.ConfigSet, func(ctx context.Context, input ConfigSetInput) (any, error) {
+		{capability.ConfigSet, desktopProtectedConfigMutation(service, typedOperation[ConfigSetInput](capability.ConfigSet, func(ctx context.Context, input ConfigSetInput) (any, error) {
 			if OperationInterfaceFromContext(ctx) == OperationInterfaceDesktop {
 				if input.Key != "integrations.codegraph.enabled" ||
 					(strings.TrimSpace(input.Action) != "" && !strings.EqualFold(strings.TrimSpace(input.Action), "set")) ||
@@ -215,7 +214,7 @@ func BindSettingOperations(dispatcher *Dispatcher, service *SettingService) erro
 			default:
 				return nil, operationError(capability.ConfigSet, ErrorInvalidArgument, errors.New("unsupported canonical setting action"))
 			}
-		})},
+		}))},
 	}
 	for _, binding := range bindings {
 		if err := dispatcher.Register(binding.id, binding.handler); err != nil {
@@ -223,4 +222,18 @@ func BindSettingOperations(dispatcher *Dispatcher, service *SettingService) erro
 		}
 	}
 	return nil
+}
+
+// desktopProtectedConfigMutation routes the Go-only DesktopConfigMutationInput
+// to the typed protected path and every other input to the generic handler.
+func desktopProtectedConfigMutation(service *SettingService, generic OperationHandler) OperationHandler {
+	return func(ctx context.Context, raw any) (any, error) {
+		if mutation, ok := raw.(DesktopConfigMutationInput); ok {
+			if OperationInterfaceFromContext(ctx) != OperationInterfaceDesktop {
+				return nil, operationError(capability.ConfigSet, ErrorUnsupported, errors.New("protected configuration mutation is Desktop-only"))
+			}
+			return service.executeDesktopConfigMutation(ctx, mutation)
+		}
+		return generic(ctx, raw)
+	}
 }

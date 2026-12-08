@@ -1,8 +1,8 @@
 import { act, renderHook, waitFor } from "@testing-library/react"
 import { describe, expect, it } from "vitest"
 
-import type { ActivityEvent } from "./model"
 import { mergeEvents, useActivityJournal } from "./journal"
+import type { ActivityEvent } from "./model"
 
 function event(sequence: number): ActivityEvent {
   return {

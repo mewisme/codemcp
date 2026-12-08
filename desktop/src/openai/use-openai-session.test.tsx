@@ -1,7 +1,10 @@
 import { act, renderHook } from "@testing-library/react"
+import { createElement, type ReactNode } from "react"
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest"
 
 import { invokeDesktopRuntimeOperation } from "@/native"
+import type { RuntimeStatusSnapshot } from "@/runtime/status-store"
+import { RuntimeStatusContext } from "@/runtime/status-store-context"
 
 import { useOpenAISession } from "./use-openai-session"
 
@@ -123,6 +126,7 @@ describe("OpenAI session polling ownership", () => {
       .mockResolvedValueOnce(ready)
       .mockReturnValueOnce(oldPoll.promise)
       .mockReturnValueOnce(pendingLogin.promise)
+      .mockResolvedValueOnce({ ...ready, desktop_primary_attached: false })
     const view = setup()
     await act(async () => await Promise.resolve())
     await act(async () => vi.advanceTimersByTimeAsync(5_000))
@@ -140,5 +144,142 @@ describe("OpenAI session polling ownership", () => {
     )
     expect(view.refresh).toHaveBeenCalledOnce()
     view.unmount()
+  })
+
+  describe("with a canonical status store", () => {
+    const chatGPTTarget = (revision: number) => ({
+      id: "integration:chatgpt-web",
+      kind: "integration",
+      owner: "integrations.chatgpt-web",
+      phase: "ready",
+      health: "healthy",
+      ready: true,
+      enabled: true,
+      configured: true,
+      generation: 1,
+      revision,
+      observed_at: "2026-11-19T00:00:00Z",
+      stale: false,
+    })
+    const snapshot = (
+      revision: number,
+      runId = "run_one",
+      targetId = "target_one"
+    ) =>
+      ({
+        phase: "ready",
+        source: "go-status-sync",
+        targetId,
+        switchGeneration: 1,
+        runId,
+        revision,
+        cursor: String(revision),
+        targets: { "integration:chatgpt-web": chatGPTTarget(revision) },
+        error: "",
+        sequence: revision,
+      }) as unknown as RuntimeStatusSnapshot
+    function fakeStore(initial: RuntimeStatusSnapshot) {
+      let current = initial
+      const listeners = new Set<() => void>()
+      return {
+        getSnapshot: () => current,
+        subscribe: (listener: () => void) => {
+          listeners.add(listener)
+          return () => listeners.delete(listener)
+        },
+        publish(next: RuntimeStatusSnapshot) {
+          current = next
+          listeners.forEach((listener) => listener())
+        },
+      }
+    }
+    function setupBound(store: ReturnType<typeof fakeStore> | null) {
+      const refresh = vi.fn()
+      const setActionError = vi.fn()
+      const wrapper = ({ children }: { children: ReactNode }) =>
+        createElement(
+          RuntimeStatusContext.Provider,
+          { value: store as never },
+          children
+        )
+      const view = renderHook(
+        ({ data, targetId }) =>
+          useOpenAISession({
+            connected: true,
+            data,
+            targetId,
+            refresh,
+            setActionError,
+            primaryId: "primary",
+          }),
+        {
+          wrapper,
+          initialProps: { data: state(), targetId: "target_one" },
+        }
+      )
+      return view
+    }
+
+    it("re-reads detailed status when the bound store signals a change instead of polling", async () => {
+      vi.mocked(invokeDesktopRuntimeOperation).mockResolvedValue(ready)
+      const store = fakeStore(snapshot(1))
+      const view = setupBound(store)
+      await act(async () => await Promise.resolve())
+      expect(invokeDesktopRuntimeOperation).toHaveBeenCalledTimes(1)
+      await act(async () => vi.advanceTimersByTimeAsync(20_000))
+      expect(invokeDesktopRuntimeOperation).toHaveBeenCalledTimes(1)
+      await act(async () => store.publish(snapshot(2)))
+      await act(async () => await Promise.resolve())
+      expect(invokeDesktopRuntimeOperation).toHaveBeenCalledTimes(2)
+      expect(view.result.current.chatGPTStatus).toEqual(ready)
+      view.unmount()
+    })
+
+    it("uses a 30s lost-event fallback when bound and the 5s poll when unbound", async () => {
+      vi.mocked(invokeDesktopRuntimeOperation).mockResolvedValue(ready)
+      const bound = setupBound(fakeStore(snapshot(1)))
+      await act(async () => vi.advanceTimersByTimeAsync(29_000))
+      expect(invokeDesktopRuntimeOperation).toHaveBeenCalledTimes(1)
+      await act(async () => vi.advanceTimersByTimeAsync(1_000))
+      expect(invokeDesktopRuntimeOperation).toHaveBeenCalledTimes(2)
+      bound.unmount()
+
+      vi.mocked(invokeDesktopRuntimeOperation).mockClear()
+      const unbound = setupBound(null)
+      await act(async () => vi.advanceTimersByTimeAsync(4_000))
+      expect(invokeDesktopRuntimeOperation).toHaveBeenCalledTimes(1)
+      await act(async () => vi.advanceTimersByTimeAsync(1_000))
+      expect(invokeDesktopRuntimeOperation).toHaveBeenCalledTimes(2)
+      unbound.unmount()
+    })
+
+    it("re-hydrates on a run switch and discards the late result of the old run", async () => {
+      const old = deferred<typeof ready>()
+      vi.mocked(invokeDesktopRuntimeOperation)
+        .mockReturnValueOnce(old.promise)
+        .mockResolvedValueOnce({ ...ready, desktop_profile_ready: false })
+      const store = fakeStore(snapshot(1))
+      const view = setupBound(store)
+      await act(async () => store.publish(snapshot(1, "run_two")))
+      view.rerender({ data: state("run_two"), targetId: "target_one" })
+      await act(async () => await Promise.resolve())
+      await act(async () => old.resolve(ready))
+      expect(invokeDesktopRuntimeOperation).toHaveBeenCalledTimes(2)
+      expect(view.result.current.chatGPTStatus?.desktop_profile_ready).toBe(
+        false
+      )
+      view.unmount()
+    })
+
+    it("ignores a status signal that belongs to another run", async () => {
+      vi.mocked(invokeDesktopRuntimeOperation).mockResolvedValue(ready)
+      const store = fakeStore(snapshot(1))
+      const view = setupBound(store)
+      await act(async () => await Promise.resolve())
+      await act(async () => store.publish(snapshot(2, "run_other")))
+      await act(async () => await Promise.resolve())
+      expect(invokeDesktopRuntimeOperation).toHaveBeenCalledTimes(1)
+      view.unmount()
+    })
   })
 })

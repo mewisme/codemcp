@@ -5,45 +5,41 @@ import (
 	"testing"
 )
 
-func TestDesktopEntryPointReadinessRetainsSeparateNativeAndGoBoundaries(t *testing.T) {
+func TestDesktopEntryPointReadinessIsProvenPerEntrypointWithOnlyAutoPromptDeferred(t *testing.T) {
 	report, err := DesktopCoverageSnapshot()
 	if err != nil {
 		t.Fatal(err)
 	}
-	native := make(map[string]DesktopCoverageEntryPoint, len(report.Native))
+	root := capabilityRepositoryRoot(t)
+	deferred := 0
+	for _, entry := range append(append([]DesktopCoverageEntryPoint(nil), report.Native...), report.UIEntryPoints...) {
+		if desktopFutureEntryPoint(entry) {
+			deferred++
+			if len(entry.TestEvidence) != 0 {
+				t.Errorf("deferred entrypoint must not carry proof: %+v", entry)
+			}
+			continue
+		}
+		if entry.Status != DesktopCoverageLive || len(entry.TestEvidence) == 0 {
+			t.Errorf("current entrypoint lacks independent runnable evidence: %+v", entry)
+		}
+	}
+	if deferred != 1 {
+		t.Fatalf("exactly the Auto Prompt session automation entry may be deferred, got %d", deferred)
+	}
+	if err := CheckDesktopCoverageEvidence(root, report); err != nil {
+		t.Fatal(err)
+	}
 	for _, entry := range report.Native {
-		native[entry.Name] = entry
-	}
-	ui := make(map[string]DesktopCoverageEntryPoint, len(report.UIEntryPoints))
-	for _, entry := range report.UIEntryPoints {
-		ui[entry.Name] = entry
-	}
-	for _, name := range []string{"native.runtime.discovery", "native.runtime.bootstrap", "native.runtime.lifecycle", "native.webview.lifecycle", "native.tunnel.reconnect"} {
-		entry, ok := native[name]
-		if !ok || entry.Mode != DesktopModeNormal || entry.Status != DesktopCoverageGap || len(entry.TestEvidence) != 0 {
-			t.Errorf("native readiness must not inherit a Go operation's live proof: %s: %+v", name, entry)
+		if strings.Contains(entry.Source, ";") {
+			t.Errorf("native source must be one concrete file: %+v", entry)
 		}
 	}
-	for _, name := range []string{"runtime.management", "direct.invocation", "native.deep-links"} {
-		entry, ok := ui[name]
-		if !ok || entry.Mode != DesktopModeNormal || entry.Status != DesktopCoverageGap || len(entry.TestEvidence) != 0 {
-			t.Errorf("UI entry must remain unverified independently of Go coverage: %s: %+v", name, entry)
+	developerOnly := map[string]bool{"native.runtime.dev-restart": true, "advanced.generic-json": true}
+	for _, entry := range append(append([]DesktopCoverageEntryPoint(nil), report.Native...), report.UIEntryPoints...) {
+		if developerOnly[entry.Name] && entry.Mode != DesktopModeDeveloper {
+			t.Errorf("developer entrypoint lost its mode gate: %+v", entry)
 		}
-	}
-	for _, name := range []string{"desktop.settings", "command.center", "runtime.routes", "sidebar.menus", "llm.management", "titlebar.system-center"} {
-		entry, ok := ui[name]
-		if !ok || entry.Mode != DesktopModeNormal || entry.Status != DesktopCoverageLive || len(entry.TestEvidence) < 3 {
-			t.Errorf("reviewed Desktop shell entrypoint lacks independent runnable UI evidence: %s: %+v", name, entry)
-		}
-	}
-	dev, ok := native["native.runtime.dev-restart"]
-	if !ok || dev.Mode != DesktopModeDeveloper || dev.Status != DesktopCoverageGap || len(dev.TestEvidence) != 0 ||
-		!strings.Contains(dev.Requirement, "mode-gated") {
-		t.Fatalf("source rebuild/restart cannot be certified as a normal action: %+v", dev)
-	}
-	json, ok := ui["advanced.generic-json"]
-	if !ok || json.Mode != DesktopModeDeveloper || json.Status != DesktopCoverageGap {
-		t.Fatalf("Advanced JSON must remain developer-only and unverified: %+v", json)
 	}
 	for _, row := range report.Operations {
 		if row.State == DesktopCoverageLive && row.Mode == DesktopModeDeveloper {
@@ -51,11 +47,11 @@ func TestDesktopEntryPointReadinessRetainsSeparateNativeAndGoBoundaries(t *testi
 		}
 	}
 	counts := DesktopCoverageReadinessOf(report)
-	if counts.NativeGap != len(report.Native) || counts.UIEntryGap != len(report.UIEntryPoints)-7 {
-		t.Fatalf("native and UI entrypoints must have independent truthful gap counts: %+v", counts)
+	if counts.NativeGap != 0 || counts.UIEntryGap != 0 || counts.UIEntryDeferred != 1 || counts.OperationsGap != 0 {
+		t.Fatalf("unexpected readiness counts: %+v", counts)
 	}
-	if err := CheckDesktopActivationReady(report); err == nil || !strings.Contains(err.Error(), "unproven") {
-		t.Fatalf("incomplete native/Go/UI readiness accepted: %v", err)
+	if err := CheckDesktopActivationReady(report); err != nil {
+		t.Fatalf("complete Desktop parity rejected: %v", err)
 	}
 }
 

@@ -91,6 +91,22 @@ export async function readRuntimeLogs(
   return page
 }
 
+function parseLogsPathInfo(result: unknown, operation: string): LogsPathInfo {
+  if (!result || typeof result !== "object" || Array.isArray(result))
+    throw new Error(`Invalid Go ${operation} response`)
+  const info = result as LogsPathInfo
+  if (
+    typeof info.path !== "string" ||
+    !info.path ||
+    !Number.isSafeInteger(info.files) ||
+    info.files < 0 ||
+    !Number.isSafeInteger(info.bytes) ||
+    info.bytes < 0
+  )
+    throw new Error(`Invalid Go ${operation} response`)
+  return info
+}
+
 export async function readRuntimeLogPath(
   binding: LogsReadBinding,
 ): Promise<LogsPathInfo> {
@@ -103,17 +119,22 @@ export async function readRuntimeLogPath(
     binding.generation,
     binding.runId,
   )
-  if (!result || typeof result !== "object" || Array.isArray(result))
-    throw new Error("Invalid Go logs.path response")
-  const info = result as LogsPathInfo
-  if (
-    typeof info.path !== "string" ||
-    !info.path ||
-    !Number.isSafeInteger(info.files) ||
-    info.files < 0 ||
-    !Number.isSafeInteger(info.bytes) ||
-    info.bytes < 0
+  return parseLogsPathInfo(result, "logs.path")
+}
+
+// Destructive: removes the persisted Go runtime journal. Callers must obtain
+// an explicit operator confirmation first; Go returns refreshed path metadata.
+export async function clearRuntimeLogs(
+  binding: LogsReadBinding,
+): Promise<LogsPathInfo> {
+  assertConnected(binding)
+  const result = await invokeDesktopRuntimeOperation<unknown>(
+    "logs.clear",
+    {},
+    true,
+    binding.targetId,
+    binding.generation,
+    binding.runId,
   )
-    throw new Error("Invalid Go logs.path response")
-  return info
+  return parseLogsPathInfo(result, "logs.clear")
 }

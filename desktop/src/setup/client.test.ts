@@ -45,9 +45,25 @@ describe("Desktop Setup runtime session binding", () => {
     const calls: unknown[][] = []
     const invoke: DesktopRuntimeInvoke = async (...args) => {
       calls.push(args)
+      if ((args[0] as string) === "config.path")
+        return { exists: true, format: "json", file: "config.json", revision: 5 } as never
       return (args[0] === "config.list" ? [setting] : setting) as never
     }
-    const unbound = createDesktopSetupClient(new DesktopRuntimeClient(invoke))
+    const mutations: unknown[][] = []
+    const receipt = {
+      operation: "config.set",
+      action: "set",
+      settings: [],
+      runtime_reloaded: false,
+      runtime_sync_pending: false,
+      secret_delivered: false,
+    }
+    const unbound = createDesktopSetupClient(
+      new DesktopRuntimeClient(invoke, undefined, async (...args) => {
+        mutations.push(args)
+        return receipt
+      })
+    )
     const first = unbound.withRuntimeSession!({
       targetId: "target_A",
       generation: 7,
@@ -61,51 +77,71 @@ describe("Desktop Setup runtime session binding", () => {
 
     await expect(first.settings()).resolves.toEqual([setting])
     await second.setSetting("transports.http.mcp.port", "40125", {
-      expectedValue: "39125",
-      secretSource: "desktop-protected-input",
+      expectedRevision: 9,
     })
     await first.setSetting("transports.http.mcp.port", "", { action: "unset" })
 
-    expect(calls).toEqual([
+    expect(calls.map((call) => [call[0], call[3], call[4], call[5]])).toEqual([
+      ["config.list", "target_A", 7, "run_A"],
+      ["config.path", "target_A", 7, "run_A"],
+    ])
+    expect(mutations).toEqual([
       [
-        "config.list",
-        { Prefix: "", Query: "", IncludeCatalog: true, Offset: 0, Limit: 8 },
-        false,
-        "target_A",
-        7,
-        "run_A",
+        { targetId: "target_B", generation: 8, runId: "run_B" },
+        {
+          operation: "config.set",
+          action: "set",
+          key: "transports.http.mcp.port",
+          value: "40125",
+          expected_revision: 9,
+        },
       ],
       [
-        "config.set",
+        { targetId: "target_A", generation: 7, runId: "run_A" },
         {
-          Action: "set",
-          Key: "transports.http.mcp.port",
-          Value: "40125",
-          SecretSource: "desktop-protected-input",
-          ExpectedValue: "39125",
-          CheckExpected: true,
+          operation: "config.set",
+          action: "unset",
+          key: "transports.http.mcp.port",
+          expected_revision: 5,
         },
-        false,
-        "target_B",
-        8,
-        "run_B",
-      ],
-      [
-        "config.set",
-        {
-          Action: "unset",
-          Key: "transports.http.mcp.port",
-          Value: "",
-          SecretSource: "desktop-protected-input",
-          ExpectedValue: "",
-          CheckExpected: false,
-        },
-        false,
-        "target_A",
-        7,
-        "run_A",
       ],
     ])
+  })
+
+  it("never sends secrets or arbitrary keys through the generic config.set path", async () => {
+    const calls: unknown[][] = []
+    const invoke: DesktopRuntimeInvoke = async (...args) => {
+      calls.push(args)
+      return setting as never
+    }
+    const mutations: unknown[][] = []
+    const client = createDesktopSetupClient(
+      new DesktopRuntimeClient(
+        invoke,
+        { targetId: "target_A", generation: 7, runId: "run_A" },
+        async (...args) => {
+          mutations.push(args)
+          return {
+            operation: "config.set",
+            action: "rotate",
+            settings: [],
+            runtime_reloaded: false,
+            runtime_sync_pending: false,
+            secret_delivered: true,
+          }
+        }
+      )
+    )
+    await client.setSetting("transports.openai.api_key", "sk-secret", {
+      action: "rotate",
+    })
+    expect(calls.every((call) => call[0] !== "config.set")).toBe(true)
+    expect(mutations).toHaveLength(1)
+    expect(mutations[0][1]).toEqual({
+      operation: "config.set",
+      action: "rotate",
+      key: "transports.openai.api_key",
+    })
   })
 
   it("does not create a usable session from incomplete native binding", async () => {

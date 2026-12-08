@@ -1,5 +1,7 @@
-import { CircleX, RefreshCw, Search } from "lucide-react"
+import { Bot, CircleX, Plus, RefreshCw, Search } from "lucide-react"
+import { useState } from "react"
 
+import { StallGuard } from "@/components/display/load-stalled"
 import {
   OperatorDataTable,
   type OperatorTableColumn,
@@ -9,6 +11,13 @@ import { StateCut } from "@/components/keyframery/state-cut"
 import { ValueCut } from "@/components/keyframery/value-cut"
 import { Badge } from "@/components/ui/badge"
 import { Button } from "@/components/ui/button"
+import {
+  Empty,
+  EmptyDescription,
+  EmptyHeader,
+  EmptyMedia,
+  EmptyTitle,
+} from "@/components/ui/empty"
 import {
   InputGroup,
   InputGroupAddon,
@@ -55,6 +64,7 @@ export function AgentList({
   onRefresh: () => void
   onCreated: () => void
 }) {
+  const [spawnOpen, setSpawnOpen] = useState(false)
   const {
     query,
     setQuery,
@@ -87,7 +97,11 @@ export function AgentList({
       sortValue: (agent) => agent.title || agent.id,
       cell: (agent) => (
         <div className="flex min-w-0 flex-col gap-1">
-          {agent.title ? <span className="truncate font-medium" title={agent.title}>{agent.title}</span> : null}
+          {agent.title ? (
+            <span className="truncate font-medium" title={agent.title}>
+              {agent.title}
+            </span>
+          ) : null}
           <button
             type="button"
             className="w-fit max-w-full truncate text-left font-mono text-muted-foreground hover:text-foreground focus-visible:rounded-sm focus-visible:outline-2 focus-visible:outline-ring"
@@ -99,7 +113,11 @@ export function AgentList({
           >
             {agent.id}
           </button>
-          {agent.error ? <span className="truncate text-destructive" title={agent.error}>{agent.error}</span> : null}
+          {agent.error ? (
+            <span className="truncate text-destructive" title={agent.error}>
+              {agent.error}
+            </span>
+          ) : null}
         </div>
       ),
     },
@@ -110,8 +128,17 @@ export function AgentList({
       sortValue: (agent) => agent.backend,
       cell: (agent) => (
         <div className="flex min-w-0 flex-col gap-1">
-          <span className="truncate" title={agent.backend}>{agent.backend || "Unknown backend"}</span>
-          {agent.model ? <span className="truncate text-muted-foreground" title={agent.model}>{agent.model}</span> : null}
+          <span className="truncate" title={agent.backend}>
+            {agent.backend || "Unknown backend"}
+          </span>
+          {agent.model ? (
+            <span
+              className="truncate text-muted-foreground"
+              title={agent.model}
+            >
+              {agent.model}
+            </span>
+          ) : null}
         </div>
       ),
     },
@@ -122,8 +149,14 @@ export function AgentList({
       sortValue: (agent) => agent.workspace_id,
       cell: (agent) => (
         <div className="flex min-w-0 flex-col gap-1 font-mono text-muted-foreground">
-          <span className="truncate" title={agent.workspace_id}>{agent.workspace_id || "–"}</span>
-          {agent.parent_id ? <span className="truncate" title={agent.parent_id}>Parent: {agent.parent_id}</span> : null}
+          <span className="truncate" title={agent.workspace_id}>
+            {agent.workspace_id || "–"}
+          </span>
+          {agent.parent_id ? (
+            <span className="truncate" title={agent.parent_id}>
+              Parent: {agent.parent_id}
+            </span>
+          ) : null}
         </div>
       ),
     },
@@ -132,26 +165,31 @@ export function AgentList({
       header: "Activity",
       width: "9rem",
       sortValue: (agent) => agent.turn ?? undefined,
-      cell: (agent) => <span className="text-muted-foreground tabular-nums">Turn {agent.turn ?? "–"} · Rev {agent.revision ?? "–"}</span>,
+      cell: (agent) => (
+        <span className="text-muted-foreground tabular-nums">
+          Turn {agent.turn ?? "–"} · Rev {agent.revision ?? "–"}
+        </span>
+      ),
     },
     {
       id: "actions",
       header: "Actions",
       width: "5rem",
-      cell: (agent) => ["working", "queued", "pending", "running"].includes(agent.state) ? (
-        <Button
-          type="button"
-          size="icon-sm"
-          variant="ghost"
-          aria-label={`Cancel agent ${agent.id}`}
-          title="Cancel agent"
-          className="text-muted-foreground hover:text-destructive"
-          disabled={!active}
-          onClick={() => onCancel(agent)}
-        >
-          <CircleX />
-        </Button>
-      ) : null,
+      cell: (agent) =>
+        ["working", "queued", "pending", "running"].includes(agent.state) ? (
+          <Button
+            type="button"
+            size="icon-sm"
+            variant="ghost"
+            aria-label={`Cancel agent ${agent.id}`}
+            title="Cancel agent"
+            className="text-muted-foreground hover:text-destructive"
+            disabled={!active}
+            onClick={() => onCancel(agent)}
+          >
+            <CircleX />
+          </Button>
+        ) : null,
     },
   ]
   return (
@@ -182,6 +220,8 @@ export function AgentList({
           runId={runId}
           workspaceId={workspaceId}
           onCreated={onCreated}
+          open={spawnOpen}
+          onOpenChange={setSpawnOpen}
         />
       </DesktopPageHeaderActions>
       <section
@@ -226,7 +266,33 @@ export function AgentList({
           </NativeSelect>
         </div>
         {(loading || externalLoading) && visible.length === 0 ? (
-          <Skeleton className="h-28 w-full" />
+          <StallGuard
+            onRetry={onRefresh}
+            title="Agents are taking too long to load"
+          >
+            <Skeleton className="h-28 w-full" />
+          </StallGuard>
+        ) : visible.length === 0 && !query && stateFilter === "all" ? (
+          <Empty className="min-h-56 border">
+            <EmptyHeader>
+              <EmptyMedia variant="icon">
+                <Bot />
+              </EmptyMedia>
+              <EmptyTitle>No agents yet</EmptyTitle>
+              <EmptyDescription>
+                Spawn a managed agent in a registered workspace to see it here.
+              </EmptyDescription>
+            </EmptyHeader>
+            <Button
+              size="sm"
+              variant="outline"
+              disabled={!active || !runId || !Number.isSafeInteger(generation)}
+              onClick={() => setSpawnOpen(true)}
+            >
+              <Plus data-icon="inline-start" />
+              Spawn agent
+            </Button>
+          </Empty>
         ) : (
           <OperatorDataTable
             rows={visible}
@@ -235,15 +301,37 @@ export function AgentList({
             selectedId={selected?.id}
             onRowClick={active ? onInspect : undefined}
             ariaLabel="Managed agents"
-            emptyMessage={query || stateFilter !== "all" ? "No agents match these filters." : "No managed agents in this workspace."}
+            emptyMessage={
+              query || stateFilter !== "all"
+                ? "No agents match these filters."
+                : "No managed agents in this workspace."
+            }
             dense
           />
         )}
-        {!loading && !externalLoading && visible.length === 0 && (query || stateFilter !== "all") ? (
-          <Button size="sm" variant="outline" onClick={() => { setQuery(""); setStateFilter("all") }}>Clear filters</Button>
+        {!loading &&
+        !externalLoading &&
+        visible.length === 0 &&
+        (query || stateFilter !== "all") ? (
+          <Button
+            size="sm"
+            variant="outline"
+            onClick={() => {
+              setQuery("")
+              setStateFilter("all")
+            }}
+          >
+            Clear filters
+          </Button>
         ) : null}
         {filtered.length > visibleLimit ? (
-          <Button size="sm" variant="outline" onClick={() => setVisibleLimit((value) => Math.min(value + 100, 500))}>
+          <Button
+            size="sm"
+            variant="outline"
+            onClick={() =>
+              setVisibleLimit((value) => Math.min(value + 100, 500))
+            }
+          >
             Show more agents ({filtered.length - visibleLimit} remaining)
           </Button>
         ) : null}

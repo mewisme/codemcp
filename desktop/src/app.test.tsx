@@ -92,8 +92,8 @@ describe("DesktopApp setup gate", () => {
       "shrink-0"
     )
     expect(layout?.querySelector("[data-runtime-components-card]")).toHaveClass(
-      "min-h-0",
-      "flex-1",
+      "h-[28rem]",
+      "shrink-0",
       "overflow-hidden"
     )
     expect(layout?.querySelector("[data-component-list-scroll]")).toBeNull()

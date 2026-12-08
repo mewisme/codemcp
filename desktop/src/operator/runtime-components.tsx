@@ -2,8 +2,8 @@ import { ArrowLeft, CircleAlert, RotateCcw, Search } from "lucide-react"
 import { useContext, useEffect, useMemo, useRef, useState } from "react"
 import { toast } from "sonner"
 
-import { StatusBadge } from "@/components/display/status-badge"
 import { OperatorDataTable, type OperatorTableColumn } from "@/components/display/operator-data-table"
+import { StatusBadge } from "@/components/display/status-badge"
 import { Button } from "@/components/ui/button"
 import { Input } from "@/components/ui/input"
 import { ScrollArea } from "@/components/ui/scroll-area"
@@ -26,10 +26,14 @@ import {
   type ComponentFilter,
   componentImpact,
   componentRestartAllowed,
+  componentRestartRequest,
   componentState,
   componentStateLabel,
   componentTitle,
+  goRunGeneration,
+  newComponentActionKey,
   restartOperationReceipt,
+  type RestartReceiptStep,
   restartTerminalOutcome,
   runtimeComponents,
   verifiedReadyCount,
@@ -43,10 +47,14 @@ type PendingAction = {
   switchGeneration: number
   revision: number
   componentGeneration: number
+  /** Go runtime-target generation; never the native switch generation. */
+  runGeneration: number
+  idempotencyKey: string
 }
-type Lifecycle = PendingAction & {
+type Lifecycle = Omit<PendingAction, "runGeneration"> & {
   operationId: string | null
   runGeneration: number | null
+  receiptStep?: RestartReceiptStep | null
   phase: "verifying" | "unverified"
 }
 
@@ -155,10 +163,12 @@ export function RuntimeComponentsExplorer({
   }, [lifecycle, terminal])
 
   const askRestart = () => {
+    const runGeneration = goRunGeneration(snapshot)
     if (
       !detail ||
       !canRestart ||
       busy ||
+      runGeneration === null ||
       (lifecycle?.phase === "verifying" && !terminal)
     )
       return
@@ -169,6 +179,8 @@ export function RuntimeComponentsExplorer({
       switchGeneration: snapshot.switchGeneration,
       revision: detail.revision,
       componentGeneration: detail.generation,
+      runGeneration,
+      idempotencyKey: newComponentActionKey(),
     })
   }
 
@@ -187,23 +199,32 @@ export function RuntimeComponentsExplorer({
       !current ||
       !componentRestartAllowed(snapshot, current) ||
       current.revision !== action.revision ||
-      current.generation !== action.componentGeneration
+      current.generation !== action.componentGeneration ||
+      goRunGeneration(snapshot) !== action.runGeneration
     )
       return
     setBusy(true)
     let acknowledged = false
     try {
-      const inspection = await client.syncStatus({ target: action.componentId })
+      const inspection = await client.syncStatus({
+        targets: ["runtime", action.componentId],
+      })
       if (!validSession()) return
       const fresh = inspection.targets.find(
         (item) => item.id === action.componentId
+      )
+      const freshRuntime = inspection.targets.find(
+        (item) => item.id === "runtime"
       )
       if (
         inspection.run_id !== action.runId ||
         inspection.mode !== "full" ||
         inspection.resync_required ||
-        inspection.targets.length !== 1 ||
+        inspection.targets.length !== 2 ||
         !fresh ||
+        !freshRuntime ||
+        freshRuntime.stale ||
+        freshRuntime.generation !== action.runGeneration ||
         fresh.revision !== action.revision ||
         fresh.generation !== action.componentGeneration ||
         !componentRestartAllowed(snapshot, fresh)
@@ -211,9 +232,14 @@ export function RuntimeComponentsExplorer({
         throw new Error(
           "Component availability or authorization changed. Review the current status."
         )
-      const receipt = await invokeDesktopRuntimeOperation<unknown>(
+      const request = componentRestartRequest(
+        snapshot,
+        fresh,
+        action.idempotencyKey
+      )
+      const response = await invokeDesktopRuntimeOperation<unknown>(
         "runtime.service.restart",
-        { Name: action.componentId.slice("service:".length) },
+        request,
         true,
         action.targetId,
         action.switchGeneration,
@@ -221,22 +247,22 @@ export function RuntimeComponentsExplorer({
       )
       if (!validSession()) return
       acknowledged = true
-      const operation = restartOperationReceipt(receipt, {
+      const operation = restartOperationReceipt(response, {
         runId: action.runId,
-        runGeneration: action.switchGeneration,
+        runGeneration: action.runGeneration,
         targetId: action.componentId,
         targetGeneration: action.componentGeneration,
       })
       setLifecycle({
         ...action,
-        operationId: operation?.id ?? null,
-        runGeneration: operation?.runGeneration ?? null,
-        phase: operation ? "verifying" : "unverified",
+        operationId: operation.id,
+        runGeneration: operation.runGeneration,
+        receiptStep: operation.step,
+        phase: "verifying",
       })
-      toast.message("Service restart request acknowledged", {
-        description: operation
-          ? "Waiting for the exact Go operation terminal result and owner readiness."
-          : "Go returned an ACK without an operation receipt. Terminal outcome is unverified.",
+      toast.message("Service restart accepted by Go", {
+        description:
+          "Waiting for the exact Go operation terminal result and owner readiness.",
       })
     } catch {
       if (validSession()) {
@@ -249,7 +275,7 @@ export function RuntimeComponentsExplorer({
           })
         toast.error(
           acknowledged
-            ? "Restart acknowledged, but terminal outcome could not be verified"
+            ? "Restart sent, but its Go operation receipt could not be verified"
             : "Service restart request failed",
           {
             description:

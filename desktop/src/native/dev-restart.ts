@@ -3,6 +3,7 @@ import { invoke } from "@tauri-apps/api/core"
 export interface DesktopDevProfile {
   enabled: boolean
   mode: "auto" | "manual"
+  target?: "native_windows" | "wsl"
   distribution?: string
   source_dir?: string
   verified: boolean

@@ -8,6 +8,7 @@ import {
 import {
   activeDesktopNavigationPath,
   navigation,
+  pageContentWidthClass,
   pageDescriptions,
 } from "./navigation-model"
 
@@ -83,5 +84,23 @@ describe("Desktop shell navigation", () => {
     }
     expect(pageDescriptions["/settings"]).toMatch(/Desktop appearance/)
     expect(pageDescriptions["/runtime"]).toMatch(/Go runtime/)
+  })
+})
+
+describe("Desktop page content width", () => {
+  it("caps form and list pages but lets data-dense pages fill the width", () => {
+    expect(pageContentWidthClass("/home")).toBe("max-w-[96rem]")
+    expect(pageContentWidthClass("/settings")).toBe("max-w-[96rem]")
+    for (const path of [
+      "/runtime",
+      "/advanced",
+      "/activity",
+      "/workspaces",
+      "/agents",
+      "/approvals",
+      "/openai",
+    ])
+      expect(pageContentWidthClass(path)).toBe("")
+    expect(pageContentWidthClass("/home", true)).toBe("")
   })
 })

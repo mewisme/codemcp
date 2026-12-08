@@ -63,8 +63,7 @@ export const pageDescriptions: Record<DesktopRoutePath, string> = {
   "/prompts": "Go-managed global and workspace Prompt definitions",
   "/llm": "Conventional LLM providers, models and managed credentials",
   "/upstream": "Go-managed upstream MCP servers, tools and OAuth authorization",
-  "/integrations":
-    "RTK, CodeGraph, TypeSafe and Go integration diagnostics",
+  "/integrations": "RTK, CodeGraph, TypeSafe and Go integration diagnostics",
   "/openai-admin":
     "Browser and ChatGPT Web integration, OpenAI tunnel and managed resources",
   "/approvals": "Permission requests and grants reviewed through Go",
@@ -92,4 +91,32 @@ export function activeDesktopNavigationPath(pathname: string) {
 
 export function phaseLabel(phase: DesktopShellPhase) {
   return phase[0].toUpperCase() + phase.slice(1)
+}
+
+/** Data-dense and master-detail pages own their panes and fill the viewport. */
+const paneOwnedPaths: readonly string[] = [
+  "/activity",
+  "/workspaces",
+  "/agents",
+  "/approvals",
+  "/runtime",
+  "/advanced",
+]
+
+export function isPaneOwnedPath(path: string) {
+  return paneOwnedPaths.includes(path)
+}
+
+/** Readable measure for form-like and list pages on ultrawide displays. */
+export const PAGE_CONTENT_MAX_WIDTH_CLASS = "max-w-[96rem]"
+
+/**
+ * Single content-width decision for the shell page container. Pane-owned pages
+ * and the native OpenAI surface fill the width; others are capped and centered
+ * unless the caller opts out with `fullWidth`.
+ */
+export function pageContentWidthClass(path: string, fullWidth = false) {
+  return fullWidth || path === "/openai" || isPaneOwnedPath(path)
+    ? ""
+    : PAGE_CONTENT_MAX_WIDTH_CLASS
 }
