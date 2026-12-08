@@ -1,6 +1,6 @@
 # ADR-0007 — Tunnel strategy
 
-Status: accepted (OpenAI), provisional (Cloudflare).
+Status: accepted (OpenAI), accepted (Cloudflare: managed cloudflared; see docs/cloudflare.md for the evidence).
 
 **Decision.** OpenAI: native Rust client of the published wire protocol (wire version `2026-08-25`, source commit
 recorded in fixtures), in-process dispatch into the single gateway dispatcher; advertise only implemented
