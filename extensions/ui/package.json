@@ -114,6 +114,26 @@
         "command": "codemcp.openai.test",
         "title": "OpenAI Tunnel: Test Connection",
         "category": "CodeMCP"
+      },
+      {
+        "command": "codemcp.cloudflare.setNamedToken",
+        "title": "Cloudflare: Set Named Tunnel Token…",
+        "category": "CodeMCP"
+      },
+      {
+        "command": "codemcp.cloudflare.removeNamedToken",
+        "title": "Cloudflare: Remove Named Tunnel Token",
+        "category": "CodeMCP"
+      },
+      {
+        "command": "codemcp.cloudflare.startQuick",
+        "title": "Cloudflare: Start Quick Tunnel (development only)…",
+        "category": "CodeMCP"
+      },
+      {
+        "command": "codemcp.cloudflare.stopQuick",
+        "title": "Cloudflare: Stop Quick Tunnel",
+        "category": "CodeMCP"
       }
     ],
     "configuration": {
@@ -136,6 +156,86 @@
           "default": "",
           "scope": "machine",
           "description": "Tunnel ID of your OpenAI Secure MCP Tunnel (not secret). The API key is kept in secret storage, never here."
+        },
+        "codemcp.cloudflare.cloudflaredPath": {
+          "type": "string",
+          "default": "",
+          "scope": "machine",
+          "description": "Absolute path to an official cloudflared you installed. CodeMCP never downloads it."
+        },
+        "codemcp.cloudflare.cloudflaredSha256": {
+          "type": "string",
+          "default": "",
+          "scope": "machine",
+          "description": "Optional SHA-256 (hex) the cloudflared binary must match before it is run."
+        },
+        "codemcp.cloudflare.named.enabled": {
+          "type": "boolean",
+          "default": false,
+          "scope": "machine",
+          "description": "Run a Cloudflare Named Tunnel to this machine's CodeMCP gateway. Needs the token, hostname and Access settings below."
+        },
+        "codemcp.cloudflare.named.hostname": {
+          "type": "string",
+          "default": "",
+          "scope": "machine",
+          "description": "Public hostname of the Named Tunnel route (for example mcp.example.com). Its service URL in Cloudflare must be http://127.0.0.1:<originPort>."
+        },
+        "codemcp.cloudflare.named.originPort": {
+          "type": "number",
+          "default": 8788,
+          "minimum": 1024,
+          "maximum": 65535,
+          "scope": "machine",
+          "description": "Fixed loopback port the tunnel forwards to (must be free)."
+        },
+        "codemcp.cloudflare.named.teamDomain": {
+          "type": "string",
+          "default": "",
+          "scope": "machine",
+          "description": "Cloudflare Access team domain, <team>.cloudflareaccess.com."
+        },
+        "codemcp.cloudflare.named.audience": {
+          "type": "string",
+          "default": "",
+          "scope": "machine",
+          "description": "Audience (AUD) tag of the Access application protecting the hostname."
+        },
+        "codemcp.cloudflare.named.allowedCallers": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          },
+          "default": [],
+          "scope": "machine",
+          "description": "Emails or service-token client IDs allowed to call tools. Access alone is not authorization: an empty list denies everyone."
+        },
+        "codemcp.cloudflare.named.scopes": {
+          "type": "array",
+          "items": {
+            "type": "string",
+            "enum": [
+              "read",
+              "write",
+              "execute",
+              "network",
+              "control"
+            ]
+          },
+          "default": [
+            "read"
+          ],
+          "scope": "machine",
+          "description": "Tool categories exposed through the Named Tunnel."
+        },
+        "codemcp.cloudflare.named.allowedOrigins": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          },
+          "default": [],
+          "scope": "machine",
+          "description": "Browser origins (https://…) allowed to call the tunnel, besides its own hostname."
         }
       }
     },

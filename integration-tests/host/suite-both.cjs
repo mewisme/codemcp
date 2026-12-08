@@ -115,7 +115,7 @@ exports.run = async function run() {
       await cfgw.update("openai.tunnelId", "tun_host", vscode.ConfigurationTarget.Global);
       await cfgw.update("openai.enabled", true, vscode.ConfigurationTarget.Global);
       await vscode.commands.executeCommand("_codemcp.openaiSetKey", KEY);
-      const up = await waitForStatus((x) => x.openai && x.openai.state === "connected", 30000, "tunnel connected").catch(async (e) => { throw new Error("tunnel never connected; openai=" + JSON.stringify((await vscode.commands.executeCommand("_codemcp.getStatus")).openai) + "; plane=" + JSON.stringify([...plane.auth])); });
+      const up = await waitForStatus((x) => x.openai && x.openai.state === "connected", 30000, "tunnel connected").catch(async () => { throw new Error("tunnel never connected; openai=" + JSON.stringify((await vscode.commands.executeCommand("_codemcp.getStatus")).openai) + "; plane=" + JSON.stringify([...plane.auth])); });
       assert.equal(up.openai.hasCredential, true);
       assert.ok(!JSON.stringify(up).includes(KEY), "status never carries the key");
       plane.cmds.push({ request_id: "host-1", shard_token: "shard-host-1", command_type: "jsonrpc", channel: "main", headers: {}, jsonrpc: { jsonrpc: "2.0", id: "r1", method: "tools/call", params: { name: "workspace_info", arguments: {}, _meta: { "io.modelcontextprotocol/protocolVersion": "2026-07-28" } } } });
@@ -137,6 +137,27 @@ exports.run = async function run() {
       await vscode.workspace.getConfiguration("codemcp").update("openai.enabled", false, vscode.ConfigurationTarget.Global);
       await new Promise((r) => server.close(r));
     }
+  }
+  // Real Quick Tunnel through Cloudflare's edge, driven through the extension (opt-in: needs network and cloudflared).
+  if (!vscode.env.remoteName && process.env.CODEMCP_REAL_CLOUDFLARED) {
+    const q = await vscode.commands.executeCommand("_codemcp.cloudflareQuick", process.env.CODEMCP_REAL_CLOUDFLARED);
+    assert.ok(q.token && q.token.length >= 32);
+    const st = await waitForStatus((x) => x.cloudflare && x.cloudflare.quick.state === "running" && x.cloudflare.quick.url, 90000, "quick tunnel URL");
+    assert.ok(!JSON.stringify(st).includes(q.token), "status never carries the quick token");
+    const url = st.cloudflare.quick.url;
+    let body;
+    for (let i = 0; i < 60 && !body; i++) {
+      const r = await fetch(url + "/mcp", { method: "POST", headers: { "content-type": "application/json", authorization: "Bearer " + q.token, "mcp-method": "tools/call", "mcp-name": "workspace_info", "mcp-protocol-version": "2026-07-28" }, body: JSON.stringify({ jsonrpc: "2.0", id: 1, method: "tools/call", params: { name: "workspace_info", arguments: {}, _meta: { "io.modelcontextprotocol/protocolVersion": "2026-07-28" } } }) }).catch(() => undefined);
+      if (r && r.status === 200) body = await r.json();
+      else await new Promise((res) => setTimeout(res, 1000));
+    }
+    assert.ok(body, "no answer through the real Quick Tunnel");
+    assert.equal(body.result.isError, false, JSON.stringify(body));
+    assert.equal(body.result.structuredContent.tool, "workspace_info");
+    const denied = await fetch(url + "/mcp", { method: "POST", headers: { "content-type": "application/json" }, body: "{}" });
+    assert.equal(denied.status, 401);
+    await vscode.commands.executeCommand("codemcp.cloudflare.stopQuick");
+    await waitForStatus((x) => x.cloudflare && !x.cloudflare.quick.configured, 20000, "quick tunnel stopped");
   }
   record("both")({ gatewayPid: after.link.pid, remoteName: s.companion.hello.remoteName, platform: s.companion.hello.platform });
 };

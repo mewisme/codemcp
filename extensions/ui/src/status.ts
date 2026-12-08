@@ -1,6 +1,7 @@
 import type { HelloResult } from "@codemcp/protocol";
 import type { CoordinationView } from "./coordination.js";
 import type { Link } from "./supervisor.js";
+import type { CloudflareView } from "./cloudflare.js";
 import type { TunnelView } from "./tunnel.js";
 
 export type Severity = "ok" | "warn" | "error" | "pending";
@@ -20,6 +21,7 @@ export interface Snapshot {
   link: Link;
   coordination: CoordinationView;
   openai?: TunnelView | undefined;
+  cloudflare?: CloudflareView | undefined;
 }
 
 export interface Overall {
@@ -110,6 +112,7 @@ export function toRows(s: Snapshot): Row[] {
     case "failed": rows.push({ label: "Gateway", value: `failed: ${s.link.reason}`, severity: "error" }); break;
   }
   if (s.openai) rows.push(openaiRow(s.openai));
+  if (s.cloudflare) rows.push(...cloudflareRows(s.cloudflare));
   rows.push({ label: "Protocol", value: `v${s.protocolVersion}`, severity: "ok" });
   rows.push({ label: "Version", value: s.componentVersion, severity: "ok" });
   return rows;
@@ -125,4 +128,20 @@ function openaiRow(t: TunnelView): Row {
     case "connecting": return { label: "OpenAI tunnel", value: "connecting", severity: "pending" };
     default: return { label: "OpenAI tunnel", value: "stopped", severity: "warn" };
   }
+}
+
+function cloudflareRows(c: CloudflareView): Row[] {
+  const rows: Row[] = [];
+  if (c.namedEnabled) {
+    const n = c.named;
+    rows.push(c.blocker
+      ? { label: "Cloudflare Named Tunnel", value: `not running: ${c.blocker}`, severity: "warn" }
+      : !n.configured
+        ? { label: "Cloudflare Named Tunnel", value: "starting", severity: "pending" }
+        : { label: "Cloudflare Named Tunnel", value: `${n.state ?? "unknown"}${n.hostname ? ` (${n.hostname})` : ""}${n.restarts ? `, restarted ${n.restarts}x` : ""}`, severity: n.state === "running" ? "ok" : n.state === "stopped" ? "warn" : "pending" });
+  }
+  if (c.quick.configured) {
+    rows.push({ label: "Cloudflare Quick Tunnel (dev only)", value: `${c.quick.state ?? "unknown"}${c.quick.url ? ` ${c.quick.url}` : ""} — anyone with the URL and token can read`, severity: "warn" });
+  }
+  return rows;
 }
