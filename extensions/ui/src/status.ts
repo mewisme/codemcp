@@ -22,6 +22,7 @@ export interface Snapshot {
   coordination: CoordinationView;
   openai?: TunnelView | undefined;
   cloudflare?: CloudflareView | undefined;
+  pendingApprovals?: number | undefined;
 }
 
 export interface Overall {
@@ -111,6 +112,7 @@ export function toRows(s: Snapshot): Row[] {
     case "stopped": rows.push({ label: "Gateway", value: "stopped", severity: "warn" }); break;
     case "failed": rows.push({ label: "Gateway", value: `failed: ${s.link.reason}`, severity: "error" }); break;
   }
+  if (s.pendingApprovals) rows.push({ label: "Pending approvals", value: `${s.pendingApprovals} waiting for your answer`, severity: "warn" });
   if (s.openai) rows.push(openaiRow(s.openai));
   if (s.cloudflare) rows.push(...cloudflareRows(s.cloudflare));
   rows.push({ label: "Protocol", value: `v${s.protocolVersion}`, severity: "ok" });

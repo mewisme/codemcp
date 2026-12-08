@@ -12,6 +12,8 @@ export interface CoordinationDeps {
   folders(): FolderUri[];
   /** Calls the workspace companion (lease fence, tool execution). */
   bridgeCall(method: string, payload: Record<string, unknown>, timeoutMs: number): Promise<Record<string, unknown>>;
+  /** Answers a gateway approval prompt (`ui.approve`). */
+  approve(payload: unknown): Promise<Record<string, unknown>>;
   log(line: string): void;
 }
 
@@ -68,6 +70,14 @@ export class Coordination {
     };
   }
 
+  /** The lease this window holds right now, or undefined. */
+  heldLease(): { generation: number; workspaceIdentity: string } | undefined {
+    const s = this.snapshot;
+    if (!s || !this.holds()) return undefined;
+    const me = s.windows.find((w) => w.windowId === this.d.windowInstanceId);
+    return me?.workspaceIdentity ? { generation: s.lease.generation, workspaceIdentity: me.workspaceIdentity } : undefined;
+  }
+
   private holds(): boolean {
     const l = this.snapshot?.lease;
     return l?.state === "active" && l.windowId === this.d.windowInstanceId;
@@ -78,6 +88,7 @@ export class Coordination {
     this.client = client;
     this.hostLease = undefined; // unknown after a reconnect: re-established from the next snapshot
     client.handle("host.exec", (p) => this.execute(p));
+    client.handle("ui.approve", (p) => this.d.approve(p));
     client.onEvent((method, payload) => {
       if (method === "state.changed") this.setSnapshot(payload["snapshot"]);
     });

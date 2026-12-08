@@ -1,0 +1,119 @@
+import { ProtocolError } from "@codemcp/protocol";
+
+export interface ApprovalRequest {
+  approvalId: string;
+  fingerprint: string;
+  expiresAtUnixMs: number;
+  tool: string;
+  category: string;
+  principal: string;
+  transport: string;
+  workspaceIdentity: string;
+  generation: number;
+  operationId: string;
+  summary: string[];
+}
+
+export type Decision = "allowOnce" | "allowSession" | "deny";
+
+export interface ApprovalDeps {
+  now(): number;
+  /** Whether the workspace (on the workspace host) is trusted. Asked every time, never cached. */
+  trusted(): Promise<boolean>;
+  /** The lease this window currently holds, if any. */
+  lease(): { generation: number; workspaceIdentity: string } | undefined;
+  /** Shows the native prompt and returns the user's choice; any dismissal must resolve to `deny`. */
+  prompt(req: ApprovalRequest): Promise<Decision>;
+  log(line: string): void;
+}
+
+const str = (v: unknown, max: number): string => {
+  if (typeof v !== "string" || v.length === 0 || v.length > max) throw new ProtocolError("InvalidRequest", "malformed approval request");
+  return v;
+};
+
+/** Strict parse of the gateway's `ui.approve` payload (untrusted input as far as the UI is concerned). */
+export function parseRequest(p: unknown): ApprovalRequest {
+  if (typeof p !== "object" || p === null) throw new ProtocolError("InvalidRequest", "malformed approval request");
+  const o = p as Record<string, unknown>;
+  const summary = o["summary"];
+  if (!Array.isArray(summary) || summary.length > 20 || summary.some((l) => typeof l !== "string" || l.length > 2000)) throw new ProtocolError("InvalidRequest", "malformed approval request");
+  const gen = o["generation"];
+  const exp = o["expiresAtUnixMs"];
+  if (typeof gen !== "number" || !Number.isSafeInteger(gen) || gen < 0 || typeof exp !== "number" || !Number.isFinite(exp)) throw new ProtocolError("InvalidRequest", "malformed approval request");
+  return {
+    approvalId: str(o["approvalId"], 128), fingerprint: str(o["fingerprint"], 128), expiresAtUnixMs: exp, tool: str(o["tool"], 64), category: str(o["category"], 16),
+    principal: str(o["principal"], 256), transport: str(o["transport"], 64), workspaceIdentity: str(o["workspaceIdentity"], 128), generation: gen, operationId: str(o["operationId"], 128),
+    summary: summary as string[],
+  };
+}
+
+/**
+ * Presents approval requests one at a time (a queue, never overlapping modals) and answers exactly the request asked.
+ * A request is refused, not prompted, when it is expired, belongs to a workspace/generation this window no longer
+ * holds, or the workspace is untrusted; and an answer that arrives after expiry is discarded.
+ */
+export class Approvals {
+  private chain: Promise<unknown> = Promise.resolve();
+  private count = 0;
+  private listeners = new Set<() => void>();
+
+  constructor(private readonly d: ApprovalDeps) {}
+
+  get pending(): number {
+    return this.count;
+  }
+
+  onDidChange(fn: () => void): { dispose(): void } {
+    this.listeners.add(fn);
+    return { dispose: () => this.listeners.delete(fn) };
+  }
+
+  private bump(n: number): void {
+    this.count += n;
+    for (const l of this.listeners) l();
+  }
+
+  handle(payload: unknown): Promise<Record<string, unknown>> {
+    const req = parseRequest(payload);
+    this.bump(1);
+    const run = this.chain.then(() => this.ask(req), () => this.ask(req));
+    this.chain = run.catch(() => undefined);
+    return run.finally(() => this.bump(-1));
+  }
+
+  private check(req: ApprovalRequest): void {
+    const denied = (m: string): ProtocolError => new ProtocolError("ApprovalDenied", m);
+    if (this.d.now() >= req.expiresAtUnixMs) throw denied("the approval request expired");
+    const l = this.d.lease();
+    if (!l || l.generation !== req.generation || l.workspaceIdentity !== req.workspaceIdentity) throw denied("the request belongs to a workspace that is no longer active in this window");
+  }
+
+  private async ask(req: ApprovalRequest): Promise<Record<string, unknown>> {
+    this.check(req);
+    if (!(await this.d.trusted())) throw new ProtocolError("UntrustedWorkspace", "this workspace is not trusted; commands and edits are disabled");
+    this.check(req); // the queue may have made us wait
+    const decision = await this.d.prompt(req);
+    try {
+      this.check(req); // expiry or a handoff while the dialog was open invalidates the answer
+    } catch (e) {
+      this.d.log(`approval ${req.approvalId.slice(0, 8)} answered too late`);
+      throw e;
+    }
+    return { approvalId: req.approvalId, fingerprint: req.fingerprint, decision };
+  }
+}
+
+/** Text of the native prompt: everything the user needs to judge the action. */
+export function describe(req: ApprovalRequest, where: { workspace: string; remote: string }): { title: string; detail: string } {
+  const detail = [
+    `Action: ${req.tool} (${req.category})`,
+    `Requested by: ${req.principal} via ${req.transport}`,
+    `Workspace: ${where.workspace} — ${where.remote}`,
+    "",
+    ...req.summary,
+    "",
+    `Request ID: ${req.fingerprint.slice(0, 12)}`,
+  ].join("\n");
+  return { title: `CodeMCP wants to ${req.category === "execute" ? "run a command" : "change files"}`, detail };
+}

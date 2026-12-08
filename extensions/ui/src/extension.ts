@@ -2,6 +2,7 @@ import { randomUUID } from "node:crypto";
 import { join } from "node:path";
 import * as vscode from "vscode";
 import { ProtocolError, sanitizeDiagnostic, type FolderUri } from "@codemcp/protocol";
+import { Approvals, describe as describeApproval } from "./approvals.js";
 import { BridgeClient } from "./bridge.js";
 import { IDENTITY } from "./build.js";
 import { Coordination } from "./coordination.js";
@@ -14,6 +15,7 @@ import { OpenAiTunnel, validateKey, validateTunnelId } from "./tunnel.js";
 import { StatusBar, StatusView } from "./view.js";
 
 let runtime: Runtime | undefined;
+let auditChannel: vscode.OutputChannel | undefined;
 
 /** SecretStorage key of the OpenAI tunnel API key. */
 const OPENAI_KEY_SECRET = "codemcp.openai.tunnelKey";
@@ -60,6 +62,7 @@ export async function activate(context: vscode.ExtensionContext): Promise<void> 
     editor: vscode.env.appName,
     log,
   });
+  const approvals: { current?: Approvals } = {};
   const coordination = new Coordination({
     windowInstanceId,
     editor: vscode.env.appName,
@@ -67,7 +70,20 @@ export async function activate(context: vscode.ExtensionContext): Promise<void> 
     label: () => vscode.workspace.name ?? "(no folder)",
     folders,
     bridgeCall: (method, payload, timeoutMs) => bridge.call(method, payload, timeoutMs),
+    approve: (payload) => (approvals.current ? approvals.current.handle(payload) : Promise.reject(new ProtocolError("ApprovalDenied", "approvals are not ready"))),
     log,
+  });
+  approvals.current = new Approvals({
+    now: () => Date.now(),
+    trusted: async () => (await bridge.call("status", {}, 5000))["trusted"] === true,
+    lease: () => coordination.heldLease(),
+    log,
+    prompt: async (req) => {
+      const { title, detail } = describeApproval(req, { workspace: vscode.workspace.name ?? "(no folder)", remote: vscode.env.remoteName ? `remote: ${vscode.env.remoteName}` : "local" });
+      const session = req.category === "execute" ? "Allow this exact command for the session" : "Allow for this session";
+      const pick = await vscode.window.showWarningMessage(title, { modal: true, detail }, "Allow once", session);
+      return pick === "Allow once" ? "allowOnce" : pick === session ? "allowSession" : "deny";
+    },
   });
   const rt = new Runtime({
     bridge,
@@ -116,7 +132,7 @@ export async function activate(context: vscode.ExtensionContext): Promise<void> 
     request: (method, payload) => coordination.request(method, payload),
     log,
   });
-  const snapshot = (): Snapshot => ({ ...rt.snapshot(), openai: tunnel.view(), cloudflare: cloudflare.view() });
+  const snapshot = (): Snapshot => ({ ...rt.snapshot(), openai: tunnel.view(), cloudflare: cloudflare.view(), pendingApprovals: approvals.current?.pending ?? 0 });
   const syncTunnel = (): void => {
     void tunnel.sync().catch((err: unknown) => log(`tunnel sync failed: ${problem(err)}`));
     void cloudflare.sync().catch((err: unknown) => log(`cloudflare sync failed: ${problem(err)}`));
@@ -181,6 +197,20 @@ export async function activate(context: vscode.ExtensionContext): Promise<void> 
     vscode.commands.registerCommand("codemcp.reconcile", pick),
     vscode.commands.registerCommand("codemcp.pickWorkspace", pick),
     vscode.commands.registerCommand("codemcp.restartGateway", () => rt.restartGateway()),
+    approvals.current.onDidChange(refresh),
+    vscode.commands.registerCommand("codemcp.showAuditLog", async () => {
+      await run("read the audit log", async () => {
+        const r = await coordination.request("audit.list", { limit: 200 });
+        const ch = auditChannel ??= vscode.window.createOutputChannel("CodeMCP Audit");
+        ch.clear();
+        ch.appendLine("Most recent first. Metadata only: no arguments, file contents or command output are recorded.");
+        for (const ev of (r["events"] as Record<string, unknown>[]) ?? []) {
+          ch.appendLine(`#${String(ev["seq"])} ${new Date(Number(ev["atUnixMs"])).toISOString()} ${String(ev["tool"])} [${String(ev["category"])}] by ${String(ev["principal"])} gen ${String(ev["generation"])} approval=${String(ev["approval"])} -> ${String(ev["outcome"])} (${String(ev["durationMs"])} ms) args#${String(ev["argsFingerprint"])}`);
+        }
+        ch.show(true);
+        return {};
+      });
+    }),
     tunnel.onDidChange(refresh),
     cloudflare.onDidChange(refresh),
     // The gateway owns the connection; poll its sanitized status so the UI reflects reconnects and rejections.
@@ -236,16 +266,20 @@ export async function activate(context: vscode.ExtensionContext): Promise<void> 
       const msg = v.blocker ? `not running: ${v.blocker}` : v.state === "connected" ? "connected to the OpenAI tunnel" : v.state === "authFailed" ? `credentials rejected (HTTP ${v.rejectedStatus ?? "?"})` : `state: ${v.state ?? "unknown"}${v.lastError ? ` (${v.lastError})` : ""}`;
       void vscode.window.showInformationMessage(`CodeMCP: ${msg}`);
     }),
-    // Hidden (underscore) commands used by tests and, later, by the product UI.
-    vscode.commands.registerCommand("_codemcp.getStatus", () => snapshot()),
-    vscode.commands.registerCommand("_codemcp.openaiSetKey", (k: string) => tunnel.setCredential(k)),
-    vscode.commands.registerCommand("_codemcp.openaiSync", () => tunnel.sync(true)),
-    vscode.commands.registerCommand("_codemcp.cloudflareQuick", (binary: string) => cloudflare.startQuick(binary, "")),
-    vscode.commands.registerCommand("_codemcp.bridgeCall", (method: string, payload?: Record<string, unknown>) => bridge.call(method, payload ?? {})),
-    vscode.commands.registerCommand("_codemcp.activate", () => coordination.activate()),
-    vscode.commands.registerCommand("_codemcp.deactivate", () => coordination.deactivate()),
-    vscode.commands.registerCommand("_codemcp.reconcile", () => coordination.reconcile()),
-    vscode.commands.registerCommand("_codemcp.workspaceInfo", () => coordination.workspaceInfo()),
+    // Test hooks: only registered for an extension under test (ExtensionMode.Test). In a normal install these commands do not exist, so no other extension can drive activation or the workspace bridge through them.
+    ...(context.extensionMode === vscode.ExtensionMode.Test
+      ? [
+      vscode.commands.registerCommand("_codemcp.getStatus", () => snapshot()),
+      vscode.commands.registerCommand("_codemcp.openaiSetKey", (k: string) => tunnel.setCredential(k)),
+      vscode.commands.registerCommand("_codemcp.openaiSync", () => tunnel.sync(true)),
+      vscode.commands.registerCommand("_codemcp.cloudflareQuick", (binary: string) => cloudflare.startQuick(binary, "")),
+      vscode.commands.registerCommand("_codemcp.bridgeCall", (method: string, payload?: Record<string, unknown>) => bridge.call(method, payload ?? {})),
+      vscode.commands.registerCommand("_codemcp.activate", () => coordination.activate()),
+      vscode.commands.registerCommand("_codemcp.deactivate", () => coordination.deactivate()),
+      vscode.commands.registerCommand("_codemcp.reconcile", () => coordination.reconcile()),
+      vscode.commands.registerCommand("_codemcp.workspaceInfo", () => coordination.workspaceInfo()),
+      ]
+      : []),
     { dispose: () => void rt.dispose() },
   );
   // Never block activation on the (bounded) companion wait and the gateway election.

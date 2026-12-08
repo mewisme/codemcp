@@ -134,6 +134,11 @@
         "command": "codemcp.cloudflare.stopQuick",
         "title": "Cloudflare: Stop Quick Tunnel",
         "category": "CodeMCP"
+      },
+      {
+        "command": "codemcp.showAuditLog",
+        "title": "Show Audit Log",
+        "category": "CodeMCP"
       }
     ],
     "configuration": {

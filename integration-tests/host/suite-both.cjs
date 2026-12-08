@@ -1,7 +1,8 @@
 "use strict";
-/* global fetch */
+/* global fetch, TextDecoder */
 // Both companions loaded in one window (local). Real extension host, real Rust gateway, real NAPI module.
 const { assert, vscode, waitForStatus, record } = require("./common.cjs");
+const fs = require("node:fs");
 
 exports.run = async function run() {
   const ui = vscode.extensions.getExtension("mewisme.codemcp-ui");
@@ -67,6 +68,107 @@ exports.run = async function run() {
     assert.equal(esc.isError, true);
     assert.equal(esc.structuredContent.error.code, "InvalidRequest");
     await vscode.commands.executeCommand("workbench.action.revertAndCloseActiveEditor");
+  }
+
+  // The real editor adapter: every tool, executed on the workspace host through the lease-fenced bridge. (Policy and
+  // approval live in the gateway and are covered by its tests; these calls start at the host's final fence.)
+  {
+    const st = await vscode.commands.executeCommand("_codemcp.getStatus");
+    const me = st.coordination.windows.find((w) => w.windowId === st.windowInstanceId);
+    let n = 0;
+    const CATS = { read_file: "read", list_files: "read", search_text: "read", get_diagnostics: "read", find_symbols: "read", go_to_definition: "read", find_references: "read", git_status: "read", git_diff: "read", git_log: "read", edit_file: "write", write_file: "write", delete_path: "write", rename_path: "write", run_command: "execute" };
+    const tool = (name, args) => vscode.commands.executeCommand("_codemcp.bridgeCall", "exec", {
+      requestId: "suite-" + ++n, operationId: "suite-op-" + n, callerId: "suite", windowInstanceId: st.windowInstanceId, workspaceIdentity: me.workspaceIdentity,
+      activationGeneration: st.coordination.generation, tool: name, category: CATS[name], args, deadlineUnixMs: Date.now() + 60000,
+    });
+    const sc = async (name, args) => (await tool(name, args)).structuredContent;
+    const folder = vscode.workspace.workspaceFolders[0].uri;
+    const readText = async (rel) => new TextDecoder().decode(await vscode.workspace.fs.readFile(vscode.Uri.joinPath(folder, rel)));
+
+    // read-side tools
+    const lf = await sc("list_files", { pattern: "*.txt" });
+    assert.ok(lf.files.includes("a.txt"), JSON.stringify(lf));
+    const hit = await sc("search_text", { query: "hello", glob: "*.txt" });
+    assert.ok(hit.matches.some((m) => m.path === "a.txt"), JSON.stringify(hit));
+
+    // edit through the editor: dirty buffer, version check, disk untouched until saved
+    const doc = await vscode.workspace.openTextDocument(vscode.Uri.joinPath(folder, "a.txt"));
+    const diskBefore = await readText("a.txt");
+    const first = await sc("edit_file", { path: "a.txt", edits: [{ oldText: "hello", newText: "HELLO" }] });
+    assert.equal(first.dirty, true);
+    assert.ok(doc.getText().includes("HELLO"), "the editor buffer changed");
+    assert.equal(await readText("a.txt"), diskBefore, "disk untouched until the user saves");
+    await assert.rejects(() => tool("edit_file", { path: "a.txt", expectedVersion: first.version - 1, edits: [{ oldText: "HELLO", newText: "x" }] }), /Conflict|version/);
+    const rf = await sc("read_file", { path: "a.txt" });
+    assert.equal(rf.source, "editorBuffer");
+    assert.equal(rf.version, first.version);
+    await sc("edit_file", { path: "a.txt", expectedVersion: first.version, edits: [{ oldText: "HELLO", newText: "hello" }], save: true });
+    assert.equal(doc.isDirty, false);
+    assert.equal(await readText("a.txt"), diskBefore, "round trip restored the file");
+
+    // create, rename, delete
+    await sc("write_file", { path: "suite/new.txt", content: "created" });
+    assert.equal(await readText("suite/new.txt"), "created");
+    await assert.rejects(() => tool("write_file", { path: "suite/new.txt", content: "again" }), /Conflict|exists/);
+    await sc("rename_path", { from: "suite/new.txt", to: "suite/renamed.txt" });
+    assert.equal(await readText("suite/renamed.txt"), "created");
+    await assert.rejects(() => vscode.workspace.fs.stat(vscode.Uri.joinPath(folder, "suite/new.txt")));
+    await assert.rejects(() => tool("delete_path", { path: "suite" }), /Conflict|recursive|delete/);
+    await sc("delete_path", { path: "suite", recursive: true });
+    await assert.rejects(() => vscode.workspace.fs.stat(vscode.Uri.joinPath(folder, "suite")));
+
+    // outside-root and traversal attempts are refused before anything is touched
+    for (const p of ["../outside.txt", "/etc/passwd", "C:/Windows/win.ini", "a.txt/../../x"]) {
+      await assert.rejects(() => tool("write_file", { path: p, content: "pwn" }), /InvalidRequest|relative|outside|traversal|path/i, p);
+    }
+
+    // diagnostics and language-provider tools, with providers registered by this suite (the editor's real code paths)
+    const diags = vscode.languages.createDiagnosticCollection("suite");
+    diags.set(vscode.Uri.joinPath(folder, "a.txt"), [new vscode.Diagnostic(new vscode.Range(0, 0, 0, 3), "suite problem", vscode.DiagnosticSeverity.Error)]);
+    const d = await sc("get_diagnostics", { path: "a.txt" });
+    assert.ok(d.diagnostics.some((x) => x.message === "suite problem" && x.severity === "error" && x.line === 1), JSON.stringify(d));
+    const selector = { pattern: "**/*.txt" };
+    const target = new vscode.Location(vscode.Uri.joinPath(folder, "a.txt"), new vscode.Position(0, 0));
+    const subs = [
+      vscode.languages.registerWorkspaceSymbolProvider({ provideWorkspaceSymbols: () => [new vscode.SymbolInformation("suiteSymbol", vscode.SymbolKind.Function, "", target)] }),
+      vscode.languages.registerDefinitionProvider(selector, { provideDefinition: () => target }),
+      vscode.languages.registerReferenceProvider(selector, { provideReferences: () => [target] }),
+    ];
+    try {
+      const sy = await sc("find_symbols", { query: "suite" });
+      assert.ok(sy.symbols.some((x) => x.name === "suiteSymbol" && x.path === "a.txt"), JSON.stringify(sy));
+      const df = await sc("go_to_definition", { path: "a.txt", line: 1, column: 1 });
+      assert.ok(df.locations.some((x) => x.path === "a.txt"), JSON.stringify(df));
+      const rr = await sc("find_references", { path: "a.txt", line: 1, column: 1 });
+      assert.ok(rr.locations.length >= 1, JSON.stringify(rr));
+    } finally {
+      for (const x of subs) x.dispose();
+      diags.dispose();
+    }
+
+    // commands run on the workspace host, visible in a CodeMCP terminal, with the real exit code
+    const ok = await sc("run_command", { command: "echo suite-ran" });
+    assert.equal(ok.exitCode, 0);
+    assert.equal(ok.executionMode, "managed-process-terminal");
+    assert.ok((await tool("run_command", { command: "echo suite-ran" })).content[0].text.includes("suite-ran"));
+    assert.ok(vscode.window.terminals.some((t) => t.name.startsWith("CodeMCP:")), "the command is visible in a terminal");
+    assert.equal((await sc("run_command", { command: "exit 3" })).exitCode, 3, "a failing command is not reported as success");
+
+    // Git (the suite itself runs on the local machine, so it can only prepare a repository for local windows)
+    if (!vscode.env.remoteName) {
+      const cp = require("node:child_process");
+      const dir = folder.fsPath;
+      const gitq = (...a) => cp.execFileSync("git", a, { cwd: dir, stdio: "pipe" });
+      gitq("init", "-q");
+      gitq("-c", "user.name=Suite", "-c", "user.email=s@example.com", "add", "a.txt");
+      gitq("-c", "user.name=Suite", "-c", "user.email=s@example.com", "commit", "-q", "-m", "suite commit");
+      fs.appendFileSync(require("node:path").join(dir, "a.txt"), "changed\n");
+      const gs = await sc("git_status", {});
+      assert.ok(gs.entries.some((e) => e.path === "a.txt"), JSON.stringify(gs));
+      assert.ok((await tool("git_diff", {})).content[0].text.includes("+changed"));
+      const gl = await sc("git_log", {});
+      assert.equal(gl.commits[0].subject, "suite commit");
+    }
   }
 
   // deactivation fences the host immediately
