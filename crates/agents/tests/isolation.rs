@@ -369,7 +369,6 @@ async fn an_isolated_agent_sees_the_live_workspace_and_cannot_touch_it() {
     r.engine
         .send("alice", &p, "write:a.txt=one\nagent edit\n", None)
         .unwrap();
-    wait_state(&r.engine, &p, &["working", "queued"]).await;
     let g = loop {
         let g = wait_state(&r.engine, &p, &["idle", "failed"]).await;
         if g["result"] == "wrote" {

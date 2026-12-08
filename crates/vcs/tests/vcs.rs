@@ -32,6 +32,8 @@ fn repo(name: &str) -> PathBuf {
     git(&d, &["config", "user.email", "t@example.com"]);
     git(&d, &["config", "user.name", "Tester"]);
     git(&d, &["config", "core.autocrlf", "false"]);
+    // Modes come from the index only: a Unix checkout would otherwise reset them from the file system on `git add`.
+    git(&d, &["config", "core.fileMode", "false"]);
     d
 }
 
