@@ -1,0 +1,207 @@
+// Tool logic on real files with the fake editor (see support/fake-editor.ts). Real-editor behaviour is covered by the
+// VS Code host suite.
+import { mkdirSync, mkdtempSync, readFileSync, readdirSync, existsSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { afterAll, beforeAll, describe, expect, it } from "vitest";
+import type { ExecutionEnvelope, WorkspaceRoot } from "@codemcp/protocol";
+import { CATALOG, type ToolCtx } from "../src/catalog.js";
+import { nodeFileAccess } from "../src/files-node.js";
+import { fakeEditor, uriOf, type OpenDocs } from "./support/fake-editor.js";
+
+let base: string;
+let a: string;
+let b: string;
+let outside: string;
+let roots: WorkspaceRoot[];
+const open: OpenDocs = new Map();
+const editor = fakeEditor(open);
+const files = nodeFileAccess(open);
+const ac = new AbortController();
+const ctx = (): ToolCtx => ({ files, editor, roots, signal: ac.signal });
+const env = (tool: string, category: ExecutionEnvelope["category"], args: Record<string, unknown>): ExecutionEnvelope => ({ requestId: "r", operationId: "o", callerId: "c", windowInstanceId: "w", workspaceIdentity: "ws", activationGeneration: 1, tool, category, args, deadlineUnixMs: Date.now() + 60_000 });
+const run = (tool: string, args: Record<string, unknown>) => CATALOG[tool]!.run(args, ctx(), env(tool, CATALOG[tool]!.category, args));
+const sc = (r: Awaited<ReturnType<typeof run>>) => r.structuredContent;
+
+beforeAll(() => {
+  base = mkdtempSync(join(tmpdir(), "cm-cat-"));
+  [a, b, outside] = ["a", "b", "outside"].map((n) => join(base, n)) as [string, string, string];
+  for (const d of [a, b, outside, join(a, "src"), join(a, "node_modules")]) mkdirSync(d, { recursive: true });
+  writeFileSync(join(a, "src", "main.ts"), "export const answer = 42;\nconsole.log(answer);\n");
+  writeFileSync(join(a, "src", "util.ts"), "export function util() { return 'answer'; }\n");
+  writeFileSync(join(a, "notes.md"), "# Notes\nanswer is here\n");
+  writeFileSync(join(a, "node_modules", "dep.js"), "answer");
+  writeFileSync(join(a, "bin.dat"), Buffer.from([0, 1, 2]));
+  writeFileSync(join(b, "other.txt"), "in b");
+  writeFileSync(join(outside, "secret.txt"), "SECRET");
+  try { symlinkSync(outside, join(a, "link-out"), "junction"); } catch { /* skipped below if missing */ }
+  roots = [a, b].map((p, i) => ({ name: `r${i}`, uri: uriOf(p), scheme: "file", authority: "", index: i }));
+});
+afterAll(() => rmSync(base, { recursive: true, force: true }));
+
+describe("read tools", () => {
+  it("list_files honours globs, excludes, limits and roots", async () => {
+    expect(sc(await run("list_files", { pattern: "src/**/*.ts" }))["files"]).toEqual(["src/main.ts", "src/util.ts"]);
+    const all = sc(await run("list_files", {}))["files"] as string[];
+    expect(all).toContain("notes.md");
+    expect(all.some((f) => f.includes("node_modules"))).toBe(false);
+    expect(sc(await run("list_files", { maxResults: 1 }))).toMatchObject({ count: 1, truncated: true });
+    expect(sc(await run("list_files", { root: 1 }))["files"]).toEqual(["other.txt"]);
+    for (const bad of ["../*", "/etc/*", "a\\b"]) await expect(run("list_files", { pattern: bad })).rejects.toMatchObject({ code: "InvalidRequest" });
+  });
+
+  it("search_text finds literal and regex matches, prefers dirty buffers, skips binaries", async () => {
+    const lit = sc(await run("search_text", { query: "answer", glob: "**/*.{ts,md}" }));
+    expect((lit["matches"] as { path: string }[]).map((m) => m.path).sort()).toEqual(["notes.md", "src/main.ts", "src/main.ts", "src/util.ts"].sort());
+    const rx = sc(await run("search_text", { query: "^export (const|function)", regex: true, glob: "src/*.ts" }));
+    expect(rx["matches"]).toHaveLength(2);
+    open.set(`${uriOf(a)}/src/util.ts`, { text: "// only in the editor: UNSAVED_MARKER\n", dirty: true, version: 2 });
+    const dirty = sc(await run("search_text", { query: "UNSAVED_MARKER" }));
+    expect(dirty["matches"]).toEqual([{ path: "src/util.ts", line: 1, column: 24, text: "// only in the editor: UNSAVED_MARKER" }]);
+    open.clear();
+    expect(sc(await run("search_text", { query: "ANSWER", caseSensitive: true, glob: "notes.md" }))["matches"]).toEqual([]);
+    expect(sc(await run("search_text", { query: "x", glob: "bin.dat" }))).toMatchObject({ matches: [], skippedFiles: 1 });
+    await expect(run("search_text", { query: "(", regex: true })).rejects.toMatchObject({ code: "InvalidRequest" });
+    expect(sc(await run("search_text", { query: "answer", maxResults: 1 }))).toMatchObject({ truncated: true });
+  });
+
+  it("diagnostics, symbols, definitions and references only expose locations inside the roots", async () => {
+    editor.diagnosticsList = [
+      { uri: `${uriOf(a)}/src/main.ts`, line: 3, column: 5, severity: "error", message: "boom", source: "ts", code: "2304" },
+      { uri: `${uriOf(a)}/src/util.ts`, line: 1, column: 1, severity: "hint", message: "style" },
+      { uri: `${uriOf(outside)}/secret.txt`, line: 1, column: 1, severity: "error", message: "leak" },
+    ];
+    const d = sc(await run("get_diagnostics", {}));
+    expect(d["diagnostics"]).toEqual([{ root: 0, path: "src/main.ts", line: 3, column: 5, severity: "error", message: "boom", source: "ts", code: "2304" }]);
+    expect(sc(await run("get_diagnostics", { severity: "hint" }))["count"]).toBe(2);
+    expect(sc(await run("get_diagnostics", { path: "src/util.ts", severity: "hint" }))["count"]).toBe(1);
+    editor.symbolList = [{ name: "answer", kind: "Variable", uri: `${uriOf(a)}/src/main.ts`, line: 1, column: 14 }, { name: "answerElsewhere", kind: "Function", uri: `${uriOf(outside)}/x.ts`, line: 1, column: 1 }];
+    expect((sc(await run("find_symbols", { query: "answer" }))["symbols"] as unknown[]).length).toBe(1);
+    editor.defs = [{ uri: `${uriOf(a)}/src/main.ts`, line: 1, column: 14 }, { uri: "file:///c%3A/Windows/system.ini", line: 1, column: 1 }];
+    expect(sc(await run("go_to_definition", { path: "src/main.ts", line: 2, column: 13 }))).toMatchObject({ count: 1, outsideWorkspace: 1 });
+    editor.refs = [{ uri: `${uriOf(a)}/src/main.ts`, line: 2, column: 13 }];
+    expect(sc(await run("find_references", { path: "src/main.ts", line: 1, column: 14 }))["count"]).toBe(1);
+    await expect(run("go_to_definition", { path: "missing.ts", line: 1, column: 1 })).rejects.toMatchObject({ code: "InvalidRequest" });
+  });
+});
+
+describe("edit_file", () => {
+  it("edits on disk when the file is not open and refuses an ambiguous or stale oldText", async () => {
+    writeFileSync(join(a, "e.txt"), "alpha beta alpha\n");
+    await expect(run("edit_file", { path: "e.txt", edits: [{ oldText: "alpha", newText: "x" }] })).rejects.toMatchObject({ code: "Conflict" });
+    const r = await run("edit_file", { path: "e.txt", edits: [{ oldText: "beta", newText: "BETA" }] });
+    expect(sc(r)).toMatchObject({ applied: 1, saved: false });
+    expect(readFileSync(join(a, "e.txt"), "utf8")).toBe("alpha BETA alpha\n");
+    await expect(run("edit_file", { path: "e.txt", edits: [{ oldText: "beta", newText: "x" }] })).rejects.toMatchObject({ code: "Conflict" });
+  });
+
+  it("edits the editor buffer (not the disk) and enforces expectedVersion", async () => {
+    writeFileSync(join(a, "d.txt"), "disk text\n");
+    const uri = `${uriOf(a)}/d.txt`;
+    open.set(uri, { text: "buffer text\n", dirty: true, version: 5 });
+    await expect(run("edit_file", { path: "d.txt", expectedVersion: 4, edits: [{ oldText: "buffer", newText: "B" }] })).rejects.toMatchObject({ code: "Conflict", message: expect.stringContaining("version 5") });
+    expect(open.get(uri)!.text).toBe("buffer text\n");
+    const ok = await run("edit_file", { path: "d.txt", expectedVersion: 5, edits: [{ oldText: "buffer", newText: "BUFFER" }] });
+    expect(sc(ok)).toMatchObject({ version: 6, dirty: true });
+    expect(open.get(uri)!.text).toBe("BUFFER text\n");
+    expect(readFileSync(join(a, "d.txt"), "utf8")).toBe("disk text\n");
+    // a version for a file that is not open cannot be honoured
+    open.clear();
+    await expect(run("edit_file", { path: "d.txt", expectedVersion: 1, edits: [{ oldText: "disk", newText: "D" }] })).rejects.toMatchObject({ code: "Conflict" });
+  });
+
+  it("refuses binaries, directories, missing files and escapes", async () => {
+    await expect(run("edit_file", { path: "bin.dat", edits: [{ oldText: "a", newText: "b" }] })).rejects.toMatchObject({ code: "InvalidRequest" });
+    await expect(run("edit_file", { path: "src", edits: [{ oldText: "a", newText: "b" }] })).rejects.toMatchObject({ code: "InvalidRequest" });
+    await expect(run("edit_file", { path: "nope.txt", edits: [{ oldText: "a", newText: "b" }] })).rejects.toMatchObject({ code: "InvalidRequest" });
+    for (const p of ["../outside/secret.txt", "/etc/passwd", "link-out/secret.txt"]) {
+      await expect(run("edit_file", { path: p, edits: [{ oldText: "SECRET", newText: "x" }] }), p).rejects.toMatchObject({ code: "InvalidRequest" });
+    }
+    expect(readFileSync(join(outside, "secret.txt"), "utf8")).toBe("SECRET");
+  });
+});
+
+describe("write_file, delete_path, rename_path", () => {
+  it("creates new files (with parents), refuses silent overwrite, overwrites on request", async () => {
+    const r = await run("write_file", { path: "new/dir/f.txt", content: "hello" });
+    expect(sc(r)).toMatchObject({ created: true });
+    expect(readFileSync(join(a, "new", "dir", "f.txt"), "utf8")).toBe("hello");
+    await expect(run("write_file", { path: "new/dir/f.txt", content: "x" })).rejects.toMatchObject({ code: "Conflict" });
+    expect(sc(await run("write_file", { path: "new/dir/f.txt", content: "v2", overwrite: true }))).toMatchObject({ created: false });
+    expect(readFileSync(join(a, "new", "dir", "f.txt"), "utf8")).toBe("v2");
+    await expect(run("write_file", { path: "src", content: "x", overwrite: true })).rejects.toMatchObject({ code: "InvalidRequest" });
+  });
+
+  it("never writes outside the root, even through a link or a not-yet-existing path", async () => {
+    for (const p of ["../outside/new.txt", "link-out/new.txt", "link-out/deep/er/new.txt"]) {
+      await expect(run("write_file", { path: p, content: "pwn" }), p).rejects.toMatchObject({ code: "InvalidRequest" });
+    }
+    expect(readdirSync(outside)).toEqual(["secret.txt"]);
+  });
+
+  it("deletes files and (only with recursive) non-empty directories; the root itself is unreachable", async () => {
+    writeFileSync(join(a, "del.txt"), "x");
+    await run("delete_path", { path: "del.txt" });
+    expect(existsSync(join(a, "del.txt"))).toBe(false);
+    await expect(run("delete_path", { path: "new" })).rejects.toBeDefined();
+    expect(existsSync(join(a, "new"))).toBe(true);
+    await run("delete_path", { path: "new", recursive: true });
+    expect(existsSync(join(a, "new"))).toBe(false);
+    for (const p of [".", "", "..", "link-out/secret.txt"]) await expect(run("delete_path", { path: p }), p).rejects.toMatchObject({ code: "InvalidRequest" });
+    expect(existsSync(join(outside, "secret.txt"))).toBe(true);
+  });
+
+  it("renames inside a root, refuses an existing destination and a move into itself", async () => {
+    mkdirSync(join(a, "rn"), { recursive: true });
+    writeFileSync(join(a, "rn", "x.txt"), "x");
+    await run("rename_path", { from: "rn/x.txt", to: "rn/y.txt" });
+    expect(existsSync(join(a, "rn", "y.txt"))).toBe(true);
+    writeFileSync(join(a, "rn", "z.txt"), "z");
+    await expect(run("rename_path", { from: "rn/y.txt", to: "rn/z.txt" })).rejects.toMatchObject({ code: "Conflict" });
+    await expect(run("rename_path", { from: "rn", to: "rn/inner" })).rejects.toMatchObject({ code: "InvalidRequest" });
+    await expect(run("rename_path", { from: "rn/y.txt", to: "../outside/y.txt" })).rejects.toMatchObject({ code: "InvalidRequest" });
+    await expect(run("rename_path", { from: "link-out/secret.txt", to: "stolen.txt" })).rejects.toMatchObject({ code: "InvalidRequest" });
+    expect(existsSync(join(a, "stolen.txt"))).toBe(false);
+  });
+});
+
+describe("run_command", () => {
+  const node = `"${process.execPath}"`;
+  it("runs in the root or a validated cwd, shows output in a visible terminal and returns the real exit code", async () => {
+    const r = await run("run_command", { command: `${node} -e "console.log(process.cwd().split(/[\\\\/]/).pop())"`, cwd: "src" });
+    expect(sc(r)).toMatchObject({ exitCode: 0, timedOut: false, cwd: "src", executionMode: "managed-process-terminal" });
+    expect(String(r.content[0]!["text"])).toContain("src");
+    const term = editor.terminals.at(-1)!;
+    expect(term.title).toContain("CodeMCP:");
+    expect(term.output).toContain("$ ");
+    expect(term.status).toContain("exit code 0");
+    const bad = await run("run_command", { command: `${node} -e "process.exit(3)"` });
+    expect(sc(bad)["exitCode"]).toBe(3);
+    expect(editor.terminals.at(-1)!.status).toContain("exit code 3");
+  });
+
+  it("refuses a cwd outside the root or that is not a directory", async () => {
+    for (const cwd of ["../outside", "link-out", "notes.md", "missing"]) await expect(run("run_command", { command: "echo x", cwd }), cwd).rejects.toMatchObject({ code: "InvalidRequest" });
+  });
+
+  it("reports timeouts and cancellation honestly", async () => {
+    const t = await run("run_command", { command: `${node} -e "setInterval(()=>{},1000)"`, timeoutMs: 1000 });
+    expect(sc(t)).toMatchObject({ timedOut: true });
+    const stop = new AbortController();
+    const p = CATALOG["run_command"]!.run({ command: `${node} -e "setInterval(()=>{},1000)"` }, { ...ctx(), signal: stop.signal }, env("run_command", "execute", {}));
+    setTimeout(() => stop.abort(), 300);
+    await expect(p).rejects.toMatchObject({ code: "Cancelled" });
+    expect(editor.terminals.at(-1)!.status).toContain("Cancelled");
+  }, 30_000);
+});
+
+describe("catalogue parity", () => {
+  it("the host implements exactly the tools the gateway advertises (and vice versa)", () => {
+    const rs = readFileSync(join(__dirname, "../../../crates/gateway/src/tools.rs"), "utf8");
+    const advertised = [...rs.matchAll(/^\s+name: "([a-z_]+)",/gm)].map((m) => m[1]!);
+    const implemented = ["workspace_info", ...Object.keys(CATALOG)];
+    expect(implemented.sort()).toEqual(advertised.sort());
+    const categories = [...rs.matchAll(/name: "([a-z_]+)",[\s\S]*?category: Category::(\w+),/g)].map((m) => [m[1]!, m[2]!.toLowerCase()] as const);
+    for (const [name, cat] of categories) if (name !== "workspace_info") expect(CATALOG[name]!.category, name).toBe(cat);
+  });
+});

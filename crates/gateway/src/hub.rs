@@ -38,6 +38,8 @@ pub struct Hub {
     pub token: String,
     /// The database was replaced after corruption (generations re-seeded).
     pub recovered: bool,
+    /// Metadata-only audit trail of tool calls.
+    pub audit: crate::governance::Audit,
     seq: AtomicU64,
     tunnels: std::sync::OnceLock<Arc<crate::tunnel::TunnelManager>>,
     cloudflare: std::sync::OnceLock<Arc<crate::cloudflare::CloudflareManager>>,
@@ -84,6 +86,7 @@ impl Hub {
             cfg,
             token,
             recovered,
+            audit: crate::governance::Audit::default(),
             seq: AtomicU64::new(0),
             tunnels: std::sync::OnceLock::new(),
             cloudflare: std::sync::OnceLock::new(),
@@ -186,6 +189,12 @@ impl Hub {
             "coordinator.deactivate" => self.deactivate(window, &req.payload),
             "coordinator.reconcile" => self.reconcile(),
             "internal.workspaceInfo" => self.workspace_info().await,
+            "audit.list" => Ok(self.audit.list(
+                req.payload
+                    .get("limit")
+                    .and_then(Value::as_u64)
+                    .map_or(100, |l| usize::try_from(l).unwrap_or(100).min(1000)),
+            )),
             "tunnel.openai.configure" => self.tunnel_configure(&req.payload),
             "tunnel.openai.clear" => self.tunnels().map(|t| t.clear()),
             "tunnel.openai.status" => self.tunnels().map(|t| t.status()),
@@ -383,7 +392,7 @@ impl Hub {
     }
 
     /// Sends a request to a window and awaits its answer (bounded by `timeout`).
-    async fn request_window(
+    pub async fn request_window(
         self: &Arc<Self>,
         window: &str,
         method: &str,

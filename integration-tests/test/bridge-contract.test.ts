@@ -4,13 +4,14 @@ import { describe, expect, it } from "vitest";
 import { BRIDGE_COMMANDS, PROTOCOL_VERSION, ProtocolError, encodeEnvelope, makeRequest, parseEnvelope, type BuildIdentity } from "@codemcp/protocol";
 import { WorkspaceHost } from "../../extensions/workspace/src/host.js";
 import { nodeFileAccess } from "../../extensions/workspace/src/files-node.js";
+import { fakeEditor } from "../../extensions/workspace/test/support/fake-editor.js";
 import { BridgeClient, type BridgeDeps } from "../../extensions/ui/src/bridge.js";
 
 const ID: BuildIdentity = { componentVersion: "0.1.0", protocolVersion: PROTOCOL_VERSION };
 const FACTS = { remoteName: "wsl", platform: "linux", arch: "x64", isTrusted: () => true, workspaceFolderCount: () => 1, workspaceRoots: () => [] };
 
 function makeHost(identity = ID, native: { state: "loaded" | "unavailable"; version?: string; reason?: string } = { state: "loaded", version: "0.1.0" }): WorkspaceHost {
-  return new WorkspaceHost({ identity, native: { state: native }, facts: FACTS, files: nodeFileAccess(), now: () => Date.now() });
+  return new WorkspaceHost({ identity, native: { state: native }, facts: FACTS, files: nodeFileAccess(), editor: fakeEditor(new Map()), now: () => Date.now() });
 }
 
 let counter = 0;

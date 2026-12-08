@@ -204,7 +204,11 @@ async fn tunnel_calls_run_in_the_active_workspace_and_follow_handoffs() {
         .iter()
         .map(|t| t["name"].as_str().unwrap().to_owned())
         .collect();
-    assert_eq!(names, ["workspace_info", "read_file"]);
+    let catalogue: Vec<String> = codemcp_gateway::tools::tools()
+        .iter()
+        .map(|t| t.name.to_owned())
+        .collect();
+    assert_eq!(names, catalogue);
     g.shutdown().await;
 }
 

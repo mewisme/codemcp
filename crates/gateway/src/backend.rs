@@ -1,6 +1,10 @@
 //! Connects the MCP dispatcher to the hub: binds every call to the lease that is current when the request is admitted
 //! and sends it to exactly that window. Handoffs after this point fail the call; they never redirect it.
 
+use crate::governance::{
+    AuditEvent, Decision, Grants, RateLimiter, audit_args_fingerprint, fingerprint, needs_approval,
+    parse_answer, summary,
+};
 use crate::hub::Hub;
 use crate::tools::WORKSPACE_RESOURCE;
 use codemcp_coordinator::State;
@@ -9,6 +13,7 @@ use codemcp_protocol::{ErrorCode, ExecutionEnvelope, ProtocolError};
 use serde_json::{Value, json};
 use std::sync::Arc;
 use std::sync::atomic::{AtomicU64, Ordering};
+use std::time::Instant;
 
 /// Default time a tool call may take end to end.
 const CALL_DEADLINE_MS: u64 = 30_000;
@@ -17,6 +22,8 @@ const CALL_DEADLINE_MS: u64 = 30_000;
 pub struct HubBackend {
     hub: Arc<Hub>,
     seq: AtomicU64,
+    grants: Grants,
+    limiter: RateLimiter,
 }
 
 impl HubBackend {
@@ -25,6 +32,8 @@ impl HubBackend {
         Self {
             hub,
             seq: AtomicU64::new(0),
+            grants: Grants::default(),
+            limiter: RateLimiter::default(),
         }
     }
 
@@ -57,9 +66,8 @@ impl HubBackend {
             };
             return Err(ProtocolError::new(ErrorCode::NotActive, msg));
         };
-        let now = std::time::SystemTime::now()
-            .duration_since(std::time::UNIX_EPOCH)
-            .map_or(0, |d| u64::try_from(d.as_millis()).unwrap_or(0));
+        let now = now_ms();
+        let args_for_deadline = args.clone();
         Ok(ExecutionEnvelope {
             request_id: sanitize_id(&ctx.request_id, &self.next("req")),
             operation_id: self.next("op"),
@@ -71,9 +79,62 @@ impl HubBackend {
             tool: tool.name.to_owned(),
             category: tool.category,
             args,
-            deadline_unix_ms: now + CALL_DEADLINE_MS,
+            deadline_unix_ms: now + deadline_ms(tool.name, &args_for_deadline),
             cancellation_id: None,
         })
+    }
+
+    /// Asks the user, in the window the call is bound to, whether this exact action may run. Any failure to get a
+    /// definite "allow" is a denial: no UI, a timeout, a malformed or mismatched answer all fail closed.
+    async fn approve(
+        &self,
+        ctx: &CallCtx,
+        env: &ExecutionEnvelope,
+    ) -> Result<&'static str, ProtocolError> {
+        if self.grants.covers(env) {
+            return Ok("grant");
+        }
+        let fp = fingerprint(env);
+        let approval_id = self.next("apr");
+        let payload = json!({
+            "approvalId": approval_id,
+            "fingerprint": fp,
+            "expiresAtUnixMs": now_ms() + u64::try_from(self.hub.cfg.approval_timeout.as_millis()).unwrap_or(0),
+            "tool": env.tool,
+            "category": env.category,
+            "principal": ctx.caller,
+            "transport": ctx.transport,
+            "workspaceIdentity": env.workspace_identity,
+            "generation": env.activation_generation,
+            "operationId": env.operation_id,
+            "summary": summary(&env.tool, &env.args),
+        });
+        let denied = |m: &str| ProtocolError::new(ErrorCode::ApprovalDenied, m);
+        let answer = match self
+            .hub
+            .request_window(
+                &env.window_instance_id,
+                "ui.approve",
+                payload,
+                self.hub.cfg.approval_timeout,
+            )
+            .await
+        {
+            Ok(a) => a,
+            Err(e) if e.code == ErrorCode::UntrustedWorkspace => return Err(e),
+            Err(e) if e.code == ErrorCode::DeadlineExceeded => {
+                return Err(denied("the approval prompt timed out"));
+            }
+            Err(_) => return Err(denied("no approval UI is available in the active window")),
+        };
+        match parse_answer(&answer, &approval_id, &fp)? {
+            Decision::AllowOnce => Ok("once"),
+            Decision::AllowSession => {
+                self.grants.grant(env);
+                Ok("session")
+            }
+            Decision::Deny => Err(denied("the user denied this action")),
+        }
     }
 
     async fn run(
@@ -82,8 +143,62 @@ impl HubBackend {
         tool: &ToolDef,
         args: Value,
     ) -> Result<Value, ProtocolError> {
-        let env = self.bind(ctx, tool, args)?;
-        self.hub.execute(env).await
+        let started = Instant::now();
+        let fp = audit_args_fingerprint(&args);
+        let mut approval = "none";
+        let mut operation = String::new();
+        let mut generation = 0;
+        let result = async {
+            self.limiter.check(&ctx.caller, tool.category)?;
+            let mut env = self.bind(ctx, tool, args)?;
+            operation.clone_from(&env.operation_id);
+            generation = env.activation_generation;
+            if needs_approval(tool.category) {
+                approval = "denied";
+                approval = self.approve(ctx, &env).await?;
+                // The wait for the user must not eat the call's own time budget.
+                env.deadline_unix_ms = now_ms() + deadline_ms(tool.name, &env.args);
+            }
+            self.hub.execute(env).await
+        }
+        .await;
+        let outcome = match &result {
+            Ok(_) => "ok".to_owned(),
+            Err(e) => e.code.to_string(),
+        };
+        self.hub.audit.record(AuditEvent {
+            seq: 0,
+            at_unix_ms: now_ms(),
+            tool: tool.name.to_owned(),
+            category: tool.category.as_str(),
+            principal: ctx.caller.clone(),
+            operation_id: operation,
+            generation,
+            approval,
+            outcome,
+            duration_ms: u64::try_from(started.elapsed().as_millis()).unwrap_or(u64::MAX),
+            args_fingerprint: fp,
+        });
+        result
+    }
+}
+
+fn now_ms() -> u64 {
+    std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map_or(0, |d| u64::try_from(d.as_millis()).unwrap_or(0))
+}
+
+/// Time budget of a call: the command timeout (plus slack) for `run_command`, a fixed budget otherwise.
+fn deadline_ms(tool: &str, args: &Value) -> u64 {
+    if tool == "run_command" {
+        args.get("timeoutMs")
+            .and_then(Value::as_u64)
+            .unwrap_or(120_000)
+            .min(600_000)
+            + 15_000
+    } else {
+        CALL_DEADLINE_MS
     }
 }
 

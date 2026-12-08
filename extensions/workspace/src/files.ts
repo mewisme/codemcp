@@ -4,7 +4,7 @@ import { isInside, joinUri, splitRelative } from "./fsguard.js";
 /** Everything the file tools need from the editor, injected so the logic is testable against real files. */
 export interface FileAccess {
   /** Text of an open document, if the file is open (dirty or not). */
-  openDocument(uri: string): { text: string; dirty: boolean } | undefined;
+  openDocument(uri: string): { text: string; dirty: boolean; version: number } | undefined;
   readDisk(uri: string): Promise<Uint8Array>;
   stat(uri: string): Promise<{ size: number; kind: "file" | "directory" | "other" }>;
   /** Canonical filesystem path for `file:` URIs (symlinks resolved); undefined for other schemes. */
@@ -28,7 +28,7 @@ export interface ToolResult {
 const DEFAULT_MAX = 262_144;
 const HARD_MAX = 1_048_576;
 
-function isMissing(e: unknown): boolean {
+export function isMissing(e: unknown): boolean {
   return typeof e === "object" && e !== null && ["ENOENT", "FileNotFound", "EntryNotFound (FileSystemError)"].some((c) => (e as { code?: string }).code === c || String((e as { name?: string }).name).includes("EntryNotFound") || String((e as Error).message).includes("ENOENT"));
 }
 
@@ -103,6 +103,7 @@ export async function readFile(files: FileAccess, roots: WorkspaceRoot[], args: 
       uri,
       source,
       dirty: open?.dirty ?? false,
+      version: open?.version ?? null,
       sizeBytes: total,
       offset,
       returnedBytes: aligned.byteLength,
@@ -110,4 +111,54 @@ export async function readFile(files: FileAccess, roots: WorkspaceRoot[], args: 
       containment: rootReal === undefined ? "lexical" : "canonical",
     },
   };
+}
+
+export interface Target {
+  root: WorkspaceRoot;
+  rootIndex: number;
+  segs: string[];
+  uri: string;
+  /** Path relative to the root, forward slashes. */
+  rel: string;
+  exists: boolean;
+}
+
+/**
+ * Resolves a workspace-relative path to a URI for an operation that may create or change it. The canonical location
+ * (symlinks and junctions resolved) of the target — or of its nearest existing ancestor when it does not exist yet —
+ * must stay inside the canonical root. Check and use are separate steps, so a link swapped in between is a residual
+ * race that is documented rather than hidden.
+ */
+export async function resolveTarget(files: FileAccess, roots: WorkspaceRoot[], rel: string, rootIndex = 0, mustExist = false): Promise<Target> {
+  const root = roots[rootIndex];
+  if (!root) throw new ProtocolError("InvalidRequest", `no workspace root at index ${rootIndex}`);
+  const segs = splitRelative(rel);
+  const uri = joinUri(root.uri, segs);
+  const rootReal = await files.realpath(root.uri);
+  let exists = true;
+  try {
+    await files.stat(uri);
+  } catch (e) {
+    if (!isMissing(e)) throw new ProtocolError("Internal", "cannot stat path");
+    exists = false;
+  }
+  if (mustExist && !exists) throw new ProtocolError("InvalidRequest", "path not found");
+  if (rootReal !== undefined) {
+    // Walk up to the first ancestor that exists and verify where it really is.
+    for (let n = segs.length; n >= 0; n--) {
+      const probe = n === segs.length ? uri : n === 0 ? root.uri : joinUri(root.uri, segs.slice(0, n));
+      let real: string | undefined;
+      try {
+        real = await files.realpath(probe);
+      } catch (e) {
+        if (isMissing(e)) continue;
+        throw new ProtocolError("Internal", "cannot resolve path");
+      }
+      if (real !== undefined && !isInside(rootReal, real, files.caseInsensitive, files.pathSep)) {
+        throw new ProtocolError("InvalidRequest", "path resolves outside the workspace root");
+      }
+      break;
+    }
+  }
+  return { root, rootIndex, segs, uri, rel: segs.join("/"), exists };
 }

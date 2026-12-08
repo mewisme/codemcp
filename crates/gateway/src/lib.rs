@@ -10,6 +10,7 @@ pub mod config;
 pub mod conn;
 pub mod endpoint;
 pub mod frames;
+pub mod governance;
 pub mod http;
 pub mod hub;
 pub mod origin;

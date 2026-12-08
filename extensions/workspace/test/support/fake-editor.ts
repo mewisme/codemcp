@@ -1,0 +1,107 @@
+// TEST DOUBLE of the VS Code side (`EditorApi`): works on real files in a temp directory. It models only what the
+// tool logic relies on (open-document versions, undo-less edits, trash-less delete). The real adapter is exercised in
+// the real VS Code host suite.
+import { promises as fsp } from "node:fs";
+import { join, relative, sep } from "node:path";
+import { fileURLToPath, pathToFileURL } from "node:url";
+import { ProtocolError } from "@codemcp/protocol";
+import type { DiagnosticItem, EditorApi, Loc, SymbolItem } from "../../src/editor-api.js";
+import { applyPlan } from "../../src/textedit.js";
+
+export type OpenDocs = Map<string, { text: string; dirty: boolean; version: number }>;
+
+export function globToRegExp(glob: string): RegExp {
+  let re = "";
+  for (let i = 0; i < glob.length; i++) {
+    const c = glob[i]!;
+    if (c === "*" && glob[i + 1] === "*") {
+      i++;
+      if (glob[i + 1] === "/") i++;
+      re += "(?:.*/)?";
+    } else if (c === "*") re += "[^/]*";
+    else if (c === "?") re += "[^/]";
+    else if (c === "{") {
+      const end = glob.indexOf("}", i);
+      re += `(?:${glob.slice(i + 1, end).split(",").map((s) => s.replace(/[.+^$()|[\]\\]/g, "\\$&")).join("|")})`;
+      i = end;
+    } else re += c.replace(/[.+^$()|[\]\\]/g, "\\$&");
+  }
+  return new RegExp(`^${re}$`);
+}
+
+async function walk(dir: string, base: string, out: string[], max: number): Promise<void> {
+  for (const e of await fsp.readdir(dir, { withFileTypes: true })) {
+    if (out.length >= max) return;
+    if (e.name === "node_modules" || e.name === ".git") continue;
+    const p = join(dir, e.name);
+    if (e.isDirectory()) await walk(p, base, out, max);
+    else if (e.isFile()) out.push(relative(base, p).split(sep).join("/"));
+  }
+}
+
+export interface FakeEditor extends EditorApi {
+  terminals: { title: string; output: string; status?: string }[];
+  diagnosticsList: DiagnosticItem[];
+  symbolList: SymbolItem[];
+  defs: Loc[];
+  refs: Loc[];
+}
+
+export function fakeEditor(open: OpenDocs): FakeEditor {
+  const p = (uri: string): string => fileURLToPath(uri);
+  const ed: FakeEditor = {
+    terminals: [],
+    diagnosticsList: [],
+    symbolList: [],
+    defs: [],
+    refs: [],
+    async findFiles(root, glob, max) {
+      const base = p(root.uri);
+      const all: string[] = [];
+      await walk(base, base, all, 100_000);
+      const re = globToRegExp(glob);
+      return all.filter((f) => re.test(f)).slice(0, max);
+    },
+    diagnostics: () => ed.diagnosticsList,
+    workspaceSymbols: async (q) => ed.symbolList.filter((s) => s.name.toLowerCase().includes(q.toLowerCase())),
+    definitions: async () => ed.defs,
+    references: async () => ed.refs,
+    async applyTextEdits(uri, edits, o) {
+      const doc = open.get(uri);
+      if (doc) {
+        if (o.expectedVersion !== undefined && doc.version !== o.expectedVersion) throw new ProtocolError("Conflict", "document changed");
+        doc.text = applyPlan(doc.text, edits);
+        doc.version += 1;
+        doc.dirty = !o.save;
+        if (o.save) await fsp.writeFile(p(uri), doc.text);
+        return { version: doc.version, dirty: doc.dirty };
+      }
+      const text = await fsp.readFile(p(uri), "utf8");
+      await fsp.writeFile(p(uri), applyPlan(text, edits));
+      return { version: 1, dirty: false };
+    },
+    async writeFile(uri, content, o) {
+      const doc = open.get(uri);
+      if (doc && o.expectedVersion !== undefined && doc.version !== o.expectedVersion) throw new ProtocolError("Conflict", "document changed");
+      await fsp.mkdir(join(p(uri), ".."), { recursive: true });
+      await fsp.writeFile(p(uri), content, { flag: o.overwrite ? "w" : "wx" });
+      if (doc) { doc.text = content; doc.version += 1; doc.dirty = false; }
+      return { version: doc?.version ?? null };
+    },
+    deletePath: async (uri, recursive) => {
+      await fsp.rm(p(uri), { recursive, force: false });
+    },
+    renamePath: async (a, b) => {
+      await fsp.mkdir(join(p(b), ".."), { recursive: true });
+      await fsp.rename(p(a), p(b));
+    },
+    openTerminal(title) {
+      const t: { title: string; output: string; status?: string } = { title, output: "" };
+      ed.terminals.push(t);
+      return { write: (s) => void (t.output += s), finish: (s) => void (t.status = s) };
+    },
+  };
+  return ed;
+}
+
+export const uriOf = (path: string): string => pathToFileURL(path).toString();

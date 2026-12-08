@@ -85,7 +85,14 @@ async fn rmcp_modern_discover_lifecycle_lists_and_calls_the_real_tools() {
     );
     let tools = client.list_all_tools().await.unwrap();
     let names: Vec<_> = tools.iter().map(|t| t.name.to_string()).collect();
-    assert_eq!(names, ["workspace_info", "read_file"]);
+    let catalogue: Vec<String> = codemcp_gateway::tools::tools()
+        .iter()
+        .map(|t| t.name.to_owned())
+        .collect();
+    assert_eq!(
+        names, catalogue,
+        "the endpoint serves exactly the catalogue"
+    );
     let res = client
         .call_tool(
             CallToolRequestParams::new("read_file")
@@ -128,7 +135,7 @@ async fn rmcp_legacy_initialize_lifecycle_negotiates_and_works() {
         Some("codemcp")
     );
     let tools = client.list_all_tools().await.unwrap();
-    assert_eq!(tools.len(), 2);
+    assert_eq!(tools.len(), codemcp_gateway::tools::tools().len());
     let res = client
         .call_tool(CallToolRequestParams::new("workspace_info"))
         .await
@@ -153,7 +160,10 @@ async fn rmcp_auto_lifecycle_prefers_modern() {
         )
         .await
         .expect("auto lifecycle");
-    assert_eq!(client.list_all_tools().await.unwrap().len(), 2);
+    assert_eq!(
+        client.list_all_tools().await.unwrap().len(),
+        codemcp_gateway::tools::tools().len()
+    );
     client.cancel().await.ok();
     g.shutdown().await;
 }
@@ -463,10 +473,10 @@ async fn invalid_tool_arguments_never_reach_the_window() {
     }
     assert!(
         client
-            .call_tool(CallToolRequestParams::new("run_command"))
+            .call_tool(CallToolRequestParams::new("no_such_tool"))
             .await
             .is_err(),
-        "unimplemented tools do not exist"
+        "unknown tools do not exist"
     );
     assert_eq!(w.exec_seen.load(std::sync::atomic::Ordering::Relaxed), 0);
     client.cancel().await.ok();

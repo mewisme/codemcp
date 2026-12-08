@@ -7,6 +7,7 @@ import { fileURLToPath } from "node:url";
 import { afterEach, beforeAll, describe, expect, it } from "vitest";
 import { PROTOCOL_VERSION, encodeEnvelope, makeRequest, parseEnvelope, type BuildIdentity } from "@codemcp/protocol";
 import { nodeFileAccess } from "../../extensions/workspace/src/files-node.js";
+import { fakeEditor } from "../../extensions/workspace/test/support/fake-editor.js";
 import { WorkspaceHost } from "../../extensions/workspace/src/host.js";
 import { Coordination } from "../../extensions/ui/src/coordination.js";
 import { resolveStateDir } from "../../extensions/ui/src/endpoint.js";
@@ -50,7 +51,7 @@ function stateEnv(): { env: NodeJS.ProcessEnv; dir: string } {
 
 async function window(name: string, env: NodeJS.ProcessEnv, folder: string): Promise<Win> {
   const host = new WorkspaceHost({
-    identity: ID, native: { state: { state: "loaded", version: ID.componentVersion } }, now: () => Date.now(), files: nodeFileAccess(),
+    identity: ID, native: { state: { state: "loaded", version: ID.componentVersion } }, now: () => Date.now(), files: nodeFileAccess(), editor: fakeEditor(new Map()),
     facts: { remoteName: null, platform: "win32", arch: "x64", isTrusted: () => true, workspaceFolderCount: () => 1,
       workspaceRoots: () => [{ name: name, uri: `file:///${folder}`, scheme: "file", authority: "", index: 0 }] },
   });
@@ -63,7 +64,7 @@ async function window(name: string, env: NodeJS.ProcessEnv, folder: string): Pro
   await host.handle(encodeEnvelope(makeRequest("hello", "hello", {}, { windowInstanceId: id }))); // bind, as the bridge does
   const co = new Coordination({
     windowInstanceId: id, editor: "test", environment: () => "local", label: () => name,
-    folders: () => [{ scheme: "file", authority: "", path: `/${folder}` }], bridgeCall: (m, p) => callHost(m, p), log: () => undefined,
+    folders: () => [{ scheme: "file", authority: "", path: `/${folder}` }], bridgeCall: (m, p) => callHost(m, p), approve: () => Promise.reject(new Error("no approval UI in this test window")), log: () => undefined,
   });
   const sup = new GatewaySupervisor({
     stateDir: () => resolveStateDir(BIN, env), gatewayBinary: BIN, identity: ID, windowInstanceId: id, editor: "test", env, sleep: (ms) => sleep(Math.min(ms, 60)),

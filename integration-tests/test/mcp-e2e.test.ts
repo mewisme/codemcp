@@ -14,6 +14,7 @@ import { Coordination } from "../../extensions/ui/src/coordination.js";
 import { resolveStateDir } from "../../extensions/ui/src/endpoint.js";
 import { GatewaySupervisor } from "../../extensions/ui/src/supervisor.js";
 import { nodeFileAccess } from "../../extensions/workspace/src/files-node.js";
+import { fakeEditor } from "../../extensions/workspace/test/support/fake-editor.js";
 import { WorkspaceHost } from "../../extensions/workspace/src/host.js";
 
 const here = dirname(fileURLToPath(import.meta.url));
@@ -32,7 +33,7 @@ async function until(f: () => boolean, what: string, ms = 15_000): Promise<void>
   throw new Error(`timed out waiting for ${what}`);
 }
 
-interface Win { id: string; sup: GatewaySupervisor; co: Coordination; open: Map<string, { text: string; dirty: boolean }>; dir: string }
+interface Win { id: string; sup: GatewaySupervisor; co: Coordination; open: Map<string, { text: string; dirty: boolean; version: number }>; dir: string }
 const cleanup: (() => Promise<void> | void)[] = [];
 afterEach(async () => { for (const f of cleanup.splice(0).reverse()) await f(); });
 
@@ -50,10 +51,10 @@ async function window(name: string, env: NodeJS.ProcessEnv, files: Record<string
     mkdirSync(dirname(p), { recursive: true });
     writeFileSync(p, text);
   }
-  const open = new Map<string, { text: string; dirty: boolean }>();
+  const open = new Map<string, { text: string; dirty: boolean; version: number }>();
   const rootUri = pathToFileURL(dir).toString();
   const host = new WorkspaceHost({
-    identity: ID, native: { state: { state: "loaded", version: ID.componentVersion } }, now: () => Date.now(), files: nodeFileAccess(open),
+    identity: ID, native: { state: { state: "loaded", version: ID.componentVersion } }, now: () => Date.now(), files: nodeFileAccess(open), editor: fakeEditor(open),
     facts: { remoteName: null, platform: process.platform, arch: process.arch, isTrusted: () => true, workspaceFolderCount: () => 1,
       workspaceRoots: () => [{ name, uri: rootUri, scheme: "file", authority: "", index: 0 }] },
   });
@@ -66,7 +67,7 @@ async function window(name: string, env: NodeJS.ProcessEnv, files: Record<string
   await host.handle(encodeEnvelope(makeRequest("hello", "hello", {}, { windowInstanceId: id })));
   const co = new Coordination({
     windowInstanceId: id, editor: "test", environment: () => "local", label: () => name,
-    folders: () => [{ scheme: "file", authority: "", path: pathToFileURL(dir).pathname }], bridgeCall: (m, p) => callHost(m, p), log: () => undefined,
+    folders: () => [{ scheme: "file", authority: "", path: pathToFileURL(dir).pathname }], bridgeCall: (m, p) => callHost(m, p), approve: () => Promise.reject(new Error("no approval UI in this test window")), log: () => undefined,
   });
   const sup = new GatewaySupervisor({ stateDir: () => resolveStateDir(BIN, env), gatewayBinary: BIN, identity: ID, windowInstanceId: id, editor: "test", env, sleep: (ms) => sleep(Math.min(ms, 60)) });
   sup.onAttached((c) => void co.attach(c, c.helloInfo.snapshot));
@@ -100,7 +101,8 @@ describe("a real MCP client reads real files through the whole chain", () => {
     const client = new Client({ name: "sdk-e2e", version: "1.0.0" });
     await client.connect(new StreamableHTTPClientTransport(new URL(ep.url), { requestInit: { headers: { authorization: `Bearer ${ep.token}` } } }));
     cleanup.push(() => client.close());
-    expect((await client.listTools()).tools.map((t) => t.name)).toEqual(["workspace_info", "read_file"]);
+    const names = (await client.listTools()).tools.map((t) => t.name);
+    expect(names).toEqual(expect.arrayContaining(["workspace_info", "read_file", "edit_file", "run_command", "git_status"]));
 
     const none = await client.callTool({ name: "read_file", arguments: { path: "src/hello.txt" } });
     expect(none.isError).toBe(true);
@@ -123,7 +125,7 @@ describe("a real MCP client reads real files through the whole chain", () => {
     await a.co.activate();
     await until(() => a.co.view().role === "holder", "alpha active");
     const ep = mcpEndpoint(state);
-    a.open.set(`${pathToFileURL(a.dir).toString()}/notes.txt`, { text: "unsaved edit", dirty: true });
+    a.open.set(`${pathToFileURL(a.dir).toString()}/notes.txt`, { text: "unsaved edit", dirty: true, version: 3 });
     const dirty = await rpc(ep, "tools/call", { name: "read_file", arguments: { path: "notes.txt" } });
     expect(dirty.body!["result"].content[0].text).toBe("unsaved edit");
     expect(dirty.body!["result"].structuredContent).toMatchObject({ source: "editorBuffer", dirty: true });

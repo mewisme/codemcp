@@ -4,7 +4,9 @@ import {
   type BuildIdentity, type Category, type Envelope, type ExecutionEnvelope, type NativeState, type WorkspaceInfoResult,
   type WorkspaceRoot,
 } from "@codemcp/protocol";
-import { readFile, type FileAccess, type ReadFileArgs, type ToolResult } from "./files.js";
+import { CATALOG } from "./catalog.js";
+import type { EditorApi } from "./editor-api.js";
+import type { FileAccess, ToolResult } from "./files.js";
 import type { NativeApi } from "./native.js";
 
 export { BRIDGE_COMMANDS };
@@ -25,16 +27,12 @@ interface Lease {
   workspaceIdentity: string;
 }
 
-interface Tool {
-  category: Category;
-  run(env: ExecutionEnvelope, host: WorkspaceHost): Promise<ToolResult>;
-}
-
 export interface HostDeps {
   identity: BuildIdentity;
   native: { state: NativeState; api?: NativeApi | undefined };
   facts: HostFacts;
   files: FileAccess;
+  editor: EditorApi;
   now(): number;
 }
 
@@ -56,11 +54,11 @@ export class WorkspaceHost {
   private boundWindow: string | undefined;
   private lease: Lease | undefined;
   private seq = 0;
-  /** Tools this host can run. A tool that is not listed does not exist: there are no stubs that report success. */
-  private readonly tools = new Map<string, Tool>([
-    ["workspace_info", { category: "read", run: (env, host) => Promise.resolve(host.workspaceInfo(env)) }],
-    ["read_file", { category: "read", run: (env, host) => readFile(host.deps.files, host.deps.facts.workspaceRoots(), env.args as unknown as ReadFileArgs) }],
-  ]);
+  /**
+   * Calls currently executing. A lease change or unbind aborts them: an operation started for the previous
+   * workspace must not keep running (or finish writing) after the active workspace changed.
+   */
+  private readonly running = new Set<AbortController>();
 
   constructor(readonly deps: HostDeps) {}
 
@@ -114,6 +112,7 @@ export class WorkspaceHost {
           return this.setLease(req);
         case "lease.clear":
           this.lease = undefined;
+          this.abortRunning();
           return this.reply(okResponse(req, this.id(), {}));
         case "exec":
           return await this.exec(req);
@@ -142,6 +141,7 @@ export class WorkspaceHost {
     if (typeof g !== "number" || !Number.isSafeInteger(g) || g < 0 || typeof w !== "string" || w.length === 0 || w.length > 128) {
       return this.fail(req, new ProtocolError("InvalidRequest", "invalid lease"));
     }
+    if (this.lease === undefined || this.lease.generation !== g || this.lease.workspaceIdentity !== w) this.abortRunning();
     this.lease = { generation: g, workspaceIdentity: w };
     return this.reply(okResponse(req, this.id(), {}));
   }
@@ -157,10 +157,24 @@ export class WorkspaceHost {
     if (env.windowInstanceId !== this.boundWindow || env.activationGeneration !== this.lease.generation || env.workspaceIdentity !== this.lease.workspaceIdentity) {
       throw new ProtocolError("WorkspaceChanged", "the active workspace changed since this call was created");
     }
-    const tool = this.tools.get(env.tool);
-    if (!tool) throw new ProtocolError("UnsupportedCapability", "tool is not available");
-    if (tool.category !== env.category) throw new ProtocolError("InvalidRequest", "category does not match the tool");
-    const result = await tool.run(env, this);
+    const entry = env.tool === "workspace_info" ? undefined : CATALOG[env.tool];
+    if (env.tool !== "workspace_info" && !entry) throw new ProtocolError("UnsupportedCapability", "tool is not available");
+    const category: Category = env.tool === "workspace_info" ? "read" : entry!.category;
+    if (category !== env.category) throw new ProtocolError("InvalidRequest", "category does not match the tool");
+    // Declared capability: only workspace_info works in an untrusted workspace.
+    if (env.tool !== "workspace_info" && !this.deps.facts.isTrusted()) throw new ProtocolError("UntrustedWorkspace", "this workspace is not trusted; file, search, Git and command tools are disabled");
+    const ac = new AbortController();
+    const timer = setTimeout(() => ac.abort(), Math.max(1, env.deadlineUnixMs - this.deps.now()));
+    this.running.add(ac);
+    let result: ToolResult;
+    try {
+      result = entry === undefined
+        ? this.workspaceInfo(env)
+        : await entry.run(env.args as Record<string, unknown>, { files: this.deps.files, editor: this.deps.editor, roots: this.deps.facts.workspaceRoots(), signal: ac.signal }, env);
+    } finally {
+      clearTimeout(timer);
+      this.running.delete(ac);
+    }
     return this.reply(okResponse(req, this.id(), { content: result.content, structuredContent: result.structuredContent }));
   }
 
@@ -198,6 +212,11 @@ export class WorkspaceHost {
   unbind(): void {
     this.boundWindow = undefined;
     this.lease = undefined;
+    this.abortRunning();
+  }
+
+  private abortRunning(): void {
+    for (const ac of this.running) ac.abort();
   }
 }
 

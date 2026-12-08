@@ -3,6 +3,7 @@ import * as vscode from "vscode";
 import { BRIDGE_COMMANDS } from "@codemcp/protocol";
 import { IDENTITY } from "./build.js";
 import { WorkspaceHost } from "./host.js";
+import { vscodeEditor } from "./editor.js";
 import { nodeFileAccess } from "./files-node.js";
 import type { FileAccess } from "./files.js";
 import { loadNative } from "./native.js";
@@ -16,7 +17,7 @@ function vscodeFileAccess(): FileAccess {
   return {
     openDocument: (uri) => {
       const doc = vscode.workspace.textDocuments.find((d) => !d.isClosed && d.uri.toString() === uri);
-      return doc ? { text: doc.getText(), dirty: doc.isDirty } : undefined;
+      return doc ? { text: doc.getText(), dirty: doc.isDirty, version: doc.version } : undefined;
     },
     readDisk: async (uri) => vscode.workspace.fs.readFile(vscode.Uri.parse(uri)),
     stat: async (uri) => {
@@ -44,6 +45,7 @@ export function activate(context: vscode.ExtensionContext): void {
     native,
     now: () => Date.now(),
     files: vscodeFileAccess(),
+    editor: vscodeEditor(),
     facts: {
       remoteName: vscode.env.remoteName ?? null,
       platform: process.platform,

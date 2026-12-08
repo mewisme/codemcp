@@ -1,0 +1,284 @@
+import { fileURLToPath } from "node:url";
+import { ProtocolError, type ExecutionEnvelope, type WorkspaceRoot } from "@codemcp/protocol";
+import type { EditorApi, Loc } from "./editor-api.js";
+import { readFile, resolveTarget, type FileAccess, type ReadFileArgs, type ToolResult } from "./files.js";
+import { splitRelative } from "./fsguard.js";
+import { gitArgs, parseStatus, runGit } from "./git.js";
+import { runCommand } from "./runner.js";
+import { planEdits, type TextEdit } from "./textedit.js";
+
+export interface ToolCtx {
+  files: FileAccess;
+  editor: EditorApi;
+  roots: WorkspaceRoot[];
+  signal: AbortSignal;
+}
+
+type Args = Record<string, unknown>;
+const text = (value: unknown): ToolResult["content"] => [{ type: "text", text: typeof value === "string" ? value : JSON.stringify(value, null, 2) }];
+const result = (structured: Record<string, unknown>, summary?: string): ToolResult => ({ content: text(summary ?? structured), structuredContent: structured });
+const num = (a: Args, k: string, d: number): number => (typeof a[k] === "number" ? (a[k] as number) : d);
+const str = (a: Args, k: string): string | undefined => (typeof a[k] === "string" ? (a[k] as string) : undefined);
+const bool = (a: Args, k: string): boolean => a[k] === true;
+const rootIndex = (a: Args): number => num(a, "root", 0);
+
+/** Where a location is relative to the roots, or undefined when it lies outside every root. */
+function relativize(roots: WorkspaceRoot[], uri: string): { root: number; path: string } | undefined {
+  for (const r of roots) {
+    const base = r.uri.replace(/\/+$/, "") + "/";
+    if (uri.startsWith(base)) {
+      try {
+        return { root: r.index, path: decodeURIComponent(uri.slice(base.length)) };
+      } catch {
+        return undefined;
+      }
+    }
+  }
+  return undefined;
+}
+
+function relLocs(roots: WorkspaceRoot[], locs: Loc[]): { items: { root: number; path: string; line: number; column: number }[]; outside: number } {
+  const items: { root: number; path: string; line: number; column: number }[] = [];
+  let outside = 0;
+  for (const l of locs) {
+    const r = relativize(roots, l.uri);
+    if (r) items.push({ ...r, line: l.line, column: l.column });
+    else outside++;
+  }
+  return { items, outside };
+}
+
+function rootFsPath(roots: WorkspaceRoot[], index: number): string {
+  const r = roots[index];
+  if (!r) throw new ProtocolError("InvalidRequest", `no workspace root at index ${index}`);
+  if (r.scheme !== "file") throw new ProtocolError("UnsupportedCapability", "this tool needs a root on a real file system");
+  return fileURLToPath(r.uri);
+}
+
+async function listFiles(a: Args, c: ToolCtx): Promise<ToolResult> {
+  const root = c.roots[rootIndex(a)];
+  if (!root) throw new ProtocolError("InvalidRequest", "no such workspace root");
+  const glob = str(a, "pattern") ?? "**/*";
+  if (glob.includes("\\") || glob.startsWith("/") || glob.includes("..")) throw new ProtocolError("InvalidRequest", "pattern must be a relative glob without '..' or backslashes");
+  const max = num(a, "maxResults", 200);
+  const found = await c.editor.findFiles(root, glob, max + 1);
+  const files = found.slice(0, max).sort();
+  return result({ root: root.index, count: files.length, truncated: found.length > max, files });
+}
+
+async function searchText(a: Args, c: ToolCtx): Promise<ToolResult> {
+  const root = c.roots[rootIndex(a)];
+  if (!root) throw new ProtocolError("InvalidRequest", "no such workspace root");
+  const query = str(a, "query") ?? "";
+  const flags = bool(a, "caseSensitive") ? "g" : "gi";
+  let re: RegExp;
+  try {
+    re = new RegExp(bool(a, "regex") ? query : query.replace(/[.*+?^${}()|[\]\\]/g, "\\$&"), flags);
+  } catch {
+    throw new ProtocolError("InvalidRequest", "invalid regular expression");
+  }
+  const max = num(a, "maxResults", 100);
+  const files = await c.editor.findFiles(root, str(a, "glob") ?? "**/*", 5000);
+  const matches: { path: string; line: number; column: number; text: string }[] = [];
+  let scanned = 0;
+  let skipped = 0;
+  for (const rel of files) {
+    if (c.signal.aborted) throw new ProtocolError("Cancelled", "search cancelled");
+    if (matches.length >= max) break;
+    let segs: string[];
+    try {
+      segs = splitRelative(rel);
+    } catch {
+      skipped++;
+      continue;
+    }
+    const uri = `${root.uri.replace(/\/+$/, "")}/${segs.map(encodeURIComponent).join("/")}`;
+    let body: string;
+    const open = c.files.openDocument(uri);
+    if (open) body = open.text;
+    else {
+      try {
+        const st = await c.files.stat(uri);
+        if (st.kind !== "file" || st.size > 1_048_576) { skipped++; continue; }
+        const bytes = await c.files.readDisk(uri);
+        if (bytes.subarray(0, 8000).includes(0)) { skipped++; continue; }
+        body = new TextDecoder().decode(bytes);
+      } catch {
+        skipped++;
+        continue;
+      }
+    }
+    scanned++;
+    const lines = body.split(/\r?\n/);
+    for (let i = 0; i < lines.length && matches.length < max; i++) {
+      re.lastIndex = 0;
+      const m = re.exec(lines[i]!);
+      if (m) matches.push({ path: rel, line: i + 1, column: m.index + 1, text: lines[i]!.slice(0, 300) });
+    }
+  }
+  return result({ root: root.index, matches, scannedFiles: scanned, skippedFiles: skipped, truncated: matches.length >= max });
+}
+
+const SEV = ["error", "warning", "information", "hint"] as const;
+
+async function getDiagnostics(a: Args, c: ToolCtx): Promise<ToolResult> {
+  const min = Math.max(0, SEV.indexOf((str(a, "severity") as (typeof SEV)[number] | undefined) ?? "warning"));
+  const only = str(a, "path") === undefined ? undefined : (await resolveTarget(c.files, c.roots, str(a, "path")!, rootIndex(a), false)).uri;
+  const items: Record<string, unknown>[] = [];
+  const max = num(a, "maxResults", 200);
+  for (const d of c.editor.diagnostics()) {
+    if (SEV.indexOf(d.severity) > min) continue;
+    if (only !== undefined && d.uri !== only) continue;
+    const rel = relativize(c.roots, d.uri);
+    if (!rel) continue;
+    items.push({ root: rel.root, path: rel.path, line: d.line, column: d.column, severity: d.severity, message: d.message.slice(0, 500), source: d.source, code: d.code });
+    if (items.length >= max) break;
+  }
+  return result({ count: items.length, truncated: items.length >= max, diagnostics: items });
+}
+
+async function findSymbols(a: Args, c: ToolCtx): Promise<ToolResult> {
+  const max = num(a, "maxResults", 50);
+  const all = await c.editor.workspaceSymbols(str(a, "query") ?? "");
+  const items = all.flatMap((s) => {
+    const r = relativize(c.roots, s.uri);
+    return r ? [{ name: s.name, kind: s.kind, container: s.container, root: r.root, path: r.path, line: s.line, column: s.column }] : [];
+  });
+  return result({ count: Math.min(items.length, max), truncated: items.length > max, symbols: items.slice(0, max) });
+}
+
+async function atPosition(a: Args, c: ToolCtx, kind: "def" | "ref"): Promise<ToolResult> {
+  const t = await resolveTarget(c.files, c.roots, str(a, "path") ?? "", rootIndex(a), true);
+  const line = num(a, "line", 1);
+  const column = num(a, "column", 1);
+  const locs = kind === "def" ? await c.editor.definitions(t.uri, line, column) : await c.editor.references(t.uri, line, column, bool(a, "includeDeclaration"));
+  const { items, outside } = relLocs(c.roots, locs);
+  const max = num(a, "maxResults", 200);
+  return result({ count: Math.min(items.length, max), truncated: items.length > max, outsideWorkspace: outside, locations: items.slice(0, max) });
+}
+
+async function gitTool(a: Args, c: ToolCtx, op: "status" | "diff" | "log"): Promise<ToolResult> {
+  const cwd = rootFsPath(c.roots, rootIndex(a));
+  if (op === "status") {
+    const r = await runGit(gitArgs({ op: "status" }), cwd, 1_048_576, c.signal);
+    return result({ ...parseStatus(r.stdout), truncated: r.truncated });
+  }
+  if (op === "diff") {
+    const max = num(a, "maxBytes", 262_144);
+    const paths = Array.isArray(a["paths"]) ? (a["paths"] as string[]) : [];
+    const r = await runGit(gitArgs({ op: "diff", staged: bool(a, "staged"), paths }), cwd, max, c.signal);
+    return { content: text(r.stdout || "(no changes)"), structuredContent: { truncated: r.truncated, bytes: Buffer.byteLength(r.stdout) } };
+  }
+  const r = await runGit(gitArgs({ op: "log", maxCount: num(a, "maxCount", 20), path: str(a, "path") }), cwd, 262_144, c.signal);
+  const commits = r.stdout.split("\n").filter(Boolean).map((l) => {
+    const [hash, author, date, subject] = l.split("\x1f");
+    return { hash, author, date, subject };
+  });
+  return result({ count: commits.length, commits });
+}
+
+async function currentText(c: ToolCtx, uri: string): Promise<{ text: string; version: number | null }> {
+  const open = c.files.openDocument(uri);
+  if (open) return { text: open.text, version: open.version };
+  const bytes = await c.files.readDisk(uri);
+  if (bytes.subarray(0, 8000).includes(0)) throw new ProtocolError("InvalidRequest", "file looks binary; only text files can be edited");
+  return { text: new TextDecoder().decode(bytes), version: null };
+}
+
+async function editFile(a: Args, c: ToolCtx): Promise<ToolResult> {
+  const t = await resolveTarget(c.files, c.roots, str(a, "path") ?? "", rootIndex(a), true);
+  const st = await c.files.stat(t.uri);
+  if (st.kind !== "file") throw new ProtocolError("InvalidRequest", "path is not a regular file");
+  const expected = typeof a["expectedVersion"] === "number" ? (a["expectedVersion"] as number) : undefined;
+  const cur = await currentText(c, t.uri);
+  if (expected !== undefined && cur.version !== null && cur.version !== expected) {
+    throw new ProtocolError("Conflict", `the document is at version ${cur.version}, not ${expected}; read it again before editing`);
+  }
+  if (expected !== undefined && cur.version === null) {
+    throw new ProtocolError("Conflict", "expectedVersion was given but the file is not open in the editor, so it has no version; omit expectedVersion");
+  }
+  const plan = planEdits(cur.text, a["edits"] as TextEdit[]);
+  const out = await c.editor.applyTextEdits(t.uri, plan, { expectedVersion: cur.version ?? undefined, save: bool(a, "save") });
+  return result({ path: t.rel, root: t.rootIndex, applied: plan.length, version: out.version, dirty: out.dirty, saved: bool(a, "save") }, `Edited ${t.rel}: ${plan.length} replacement(s); document version ${out.version}${out.dirty ? " (unsaved)" : ""}.`);
+}
+
+async function writeFile(a: Args, c: ToolCtx): Promise<ToolResult> {
+  const t = await resolveTarget(c.files, c.roots, str(a, "path") ?? "", rootIndex(a), false);
+  if (t.exists) {
+    const st = await c.files.stat(t.uri);
+    if (st.kind !== "file") throw new ProtocolError("InvalidRequest", "path is not a regular file");
+    if (!bool(a, "overwrite")) throw new ProtocolError("Conflict", "the file already exists; set overwrite to replace it");
+  }
+  const expected = typeof a["expectedVersion"] === "number" ? (a["expectedVersion"] as number) : undefined;
+  const out = await c.editor.writeFile(t.uri, str(a, "content") ?? "", { overwrite: bool(a, "overwrite"), expectedVersion: expected });
+  return result({ path: t.rel, root: t.rootIndex, created: !t.exists, version: out.version }, `${t.exists ? "Replaced" : "Created"} ${t.rel}.`);
+}
+
+async function deletePath(a: Args, c: ToolCtx): Promise<ToolResult> {
+  const t = await resolveTarget(c.files, c.roots, str(a, "path") ?? "", rootIndex(a), true);
+  await c.editor.deletePath(t.uri, bool(a, "recursive"));
+  return result({ path: t.rel, root: t.rootIndex, deleted: true }, `Deleted ${t.rel}.`);
+}
+
+async function renamePath(a: Args, c: ToolCtx): Promise<ToolResult> {
+  const from = await resolveTarget(c.files, c.roots, str(a, "from") ?? "", rootIndex(a), true);
+  const to = await resolveTarget(c.files, c.roots, str(a, "to") ?? "", rootIndex(a), false);
+  if (to.exists) throw new ProtocolError("Conflict", "the destination already exists");
+  if (to.rel === from.rel || to.rel.startsWith(from.rel + "/")) throw new ProtocolError("InvalidRequest", "cannot move a path into itself");
+  await c.editor.renamePath(from.uri, to.uri);
+  return result({ from: from.rel, to: to.rel, root: from.rootIndex }, `Renamed ${from.rel} to ${to.rel}.`);
+}
+
+async function runCommandTool(a: Args, c: ToolCtx, env: ExecutionEnvelope): Promise<ToolResult> {
+  const idx = rootIndex(a);
+  const rel = str(a, "cwd");
+  let cwdRel = "";
+  if (rel !== undefined && rel !== "" && rel !== ".") {
+    const t = await resolveTarget(c.files, c.roots, rel, idx, true);
+    const st = await c.files.stat(t.uri);
+    if (st.kind !== "directory") throw new ProtocolError("InvalidRequest", "cwd is not a directory");
+    cwdRel = t.rel;
+  }
+  const base = rootFsPath(c.roots, idx);
+  const cwd = cwdRel === "" ? base : `${base}/${cwdRel}`;
+  const command = str(a, "command") ?? "";
+  const sink = c.editor.openTerminal(`CodeMCP: ${command.replace(/\s+/g, " ").slice(0, 40)}`);
+  sink.write(`$ ${command}\r\n`);
+  const remaining = Math.max(1000, env.deadlineUnixMs - Date.now() - 2000);
+  try {
+    const r = await runCommand({ command, cwd, timeoutMs: Math.min(num(a, "timeoutMs", 120_000), remaining), signal: c.signal, onData: (chunk) => sink.write(chunk.replace(/\r?\n/g, "\r\n")) });
+    const status = r.timedOut ? "timed out" : r.exitCode === null ? `terminated by ${r.signal ?? "signal"}` : `exit code ${r.exitCode}`;
+    sink.finish(`\r\n[CodeMCP] ${status} in ${r.durationMs} ms`);
+    return {
+      content: text(`${r.output}${r.output.endsWith("\n") || r.output === "" ? "" : "\n"}[${status}]`),
+      structuredContent: { exitCode: r.exitCode, signal: r.signal, timedOut: r.timedOut, durationMs: r.durationMs, truncated: r.truncated, totalBytes: r.totalBytes, cwd: cwdRel === "" ? "." : cwdRel, root: idx, executionMode: "managed-process-terminal" },
+    };
+  } catch (e) {
+    sink.finish(`\r\n[CodeMCP] ${e instanceof ProtocolError ? e.code : "failed"}`);
+    throw e;
+  }
+}
+
+export interface CatalogEntry {
+  category: ExecutionEnvelope["category"];
+  run(args: Args, ctx: ToolCtx, env: ExecutionEnvelope): Promise<ToolResult>;
+}
+
+/** Every tool the workspace host implements; must match the gateway's catalogue exactly (checked by a test). */
+export const CATALOG: Record<string, CatalogEntry> = {
+  read_file: { category: "read", run: (a, c) => readFile(c.files, c.roots, a as unknown as ReadFileArgs) },
+  list_files: { category: "read", run: listFiles },
+  search_text: { category: "read", run: searchText },
+  get_diagnostics: { category: "read", run: getDiagnostics },
+  find_symbols: { category: "read", run: findSymbols },
+  go_to_definition: { category: "read", run: (a, c) => atPosition(a, c, "def") },
+  find_references: { category: "read", run: (a, c) => atPosition(a, c, "ref") },
+  git_status: { category: "read", run: (a, c) => gitTool(a, c, "status") },
+  git_diff: { category: "read", run: (a, c) => gitTool(a, c, "diff") },
+  git_log: { category: "read", run: (a, c) => gitTool(a, c, "log") },
+  edit_file: { category: "write", run: editFile },
+  write_file: { category: "write", run: writeFile },
+  delete_path: { category: "write", run: deletePath },
+  rename_path: { category: "write", run: renamePath },
+  run_command: { category: "execute", run: runCommandTool },
+};

@@ -15,7 +15,7 @@ let rootA: string;
 let rootB: string;
 let outside: string;
 let roots: WorkspaceRoot[];
-const open = new Map<string, { text: string; dirty: boolean }>();
+const open = new Map<string, { text: string; dirty: boolean; version: number }>();
 const files = nodeFileAccess(open);
 const uriOf = (p: string) => pathToFileURL(p).toString();
 
@@ -53,7 +53,7 @@ describe("read_file", () => {
 
   it("returns unsaved editor changes instead of the stale bytes on disk", async () => {
     const uri = `${uriOf(rootA)}/src/main.txt`;
-    open.set(uri, { text: "DIRTY EDIT", dirty: true });
+    open.set(uri, { text: "DIRTY EDIT", dirty: true, version: 7 });
     const r = await readFile(files, roots, { path: "src/main.txt" });
     expect(r.content[0]).toEqual({ type: "text", text: "DIRTY EDIT" });
     expect(r.structuredContent).toMatchObject({ source: "editorBuffer", dirty: true });

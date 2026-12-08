@@ -7,7 +7,7 @@ import type { FileAccess } from "./files.js";
  * FileAccess over plain Node filesystem calls for `file:` URIs. The extension uses it for canonical-path (symlink)
  * checks; tests use it end to end with real files and a map standing in for editor buffers.
  */
-export function nodeFileAccess(openDocs: Map<string, { text: string; dirty: boolean }> = new Map()): FileAccess {
+export function nodeFileAccess(openDocs: Map<string, { text: string; dirty: boolean; version: number }> = new Map()): FileAccess {
   const p = (uri: string): string => fileURLToPath(uri);
   return {
     openDocument: (uri) => openDocs.get(uri),
