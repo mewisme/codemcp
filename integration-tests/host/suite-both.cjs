@@ -33,6 +33,41 @@ exports.run = async function run() {
   if (vscode.env.remoteName) assert.equal(info.remoteName, vscode.env.remoteName.split("+")[0] === "wsl" ? "wsl" : info.remoteName);
   assert.equal(info.native.state, "loaded");
 
+  // The same chain over the real HTTP MCP endpoint (gateway runs in this host only for local windows).
+  if (!vscode.env.remoteName) {
+    const fs = require("node:fs");
+    const path = require("node:path");
+    const ep = JSON.parse(fs.readFileSync(path.join(process.env.CODEMCP_STATE_DIR, "mcp-endpoint.json"), "utf8"));
+    const V = "2026-07-28";
+    const call = async (name, args) => {
+      const r = await fetch(ep.url, {
+        method: "POST",
+        headers: { "content-type": "application/json", accept: "application/json, text/event-stream", authorization: "Bearer " + ep.token, "mcp-protocol-version": V, "mcp-method": "tools/call", "mcp-name": name },
+        body: JSON.stringify({ jsonrpc: "2.0", id: 1, method: "tools/call", params: { name, arguments: args, _meta: { "io.modelcontextprotocol/protocolVersion": V } } }),
+      });
+      assert.equal(r.status, 200);
+      return (await r.json()).result;
+    };
+    const disk = await call("read_file", { path: "a.txt" });
+    assert.equal(disk.isError, false, JSON.stringify(disk));
+    assert.equal(disk.structuredContent.source, "disk");
+    const onDisk = disk.content[0].text;
+    // unsaved edit in a real editor buffer is what the MCP client must see
+    const doc = await vscode.workspace.openTextDocument(vscode.Uri.joinPath(vscode.workspace.workspaceFolders[0].uri, "a.txt"));
+    const ed = await vscode.window.showTextDocument(doc);
+    await ed.edit((b) => b.insert(new vscode.Position(0, 0), "UNSAVED-MARKER\n"));
+    assert.ok(doc.isDirty);
+    const dirty = await call("read_file", { path: "a.txt" });
+    assert.equal(dirty.structuredContent.source, "editorBuffer");
+    assert.ok(dirty.content[0].text.startsWith("UNSAVED-MARKER"));
+    assert.equal(dirty.structuredContent.dirty, true);
+    assert.ok(!onDisk.includes("UNSAVED-MARKER"));
+    const esc = await call("read_file", { path: "../outside.txt" });
+    assert.equal(esc.isError, true);
+    assert.equal(esc.structuredContent.error.code, "InvalidRequest");
+    await vscode.commands.executeCommand("workbench.action.revertAndCloseActiveEditor");
+  }
+
   // deactivation fences the host immediately
   await vscode.commands.executeCommand("_codemcp.deactivate");
   await waitForStatus((x) => x.coordination.state === "none", 20000, "deactivation");

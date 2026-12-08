@@ -8,5 +8,8 @@
   },
   "dependencies": {
     "@codemcp/protocol": "workspace:*"
+  },
+  "devDependencies": {
+    "@modelcontextprotocol/sdk": "1.32.2"
   }
 }
