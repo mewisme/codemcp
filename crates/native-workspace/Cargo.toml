@@ -17,6 +17,7 @@ codemcp-ast = { path = "../ast" }
 codemcp-edit = { path = "../edit" }
 codemcp-memory = { path = "../memory" }
 codemcp-protocol = { path = "../protocol" }
+codemcp-vcs = { path = "../vcs" }
 napi.workspace = true
 napi-derive.workspace = true
 regex = "1"

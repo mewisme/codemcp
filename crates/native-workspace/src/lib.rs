@@ -147,6 +147,69 @@ fn grammar_err(code: &str, message: &str) -> Error {
     )
 }
 
+fn vcs_err(e: &codemcp_vcs::VcsError) -> Error {
+    Error::new(
+        Status::InvalidArg,
+        serde_json::json!({"code": "InvalidRequest", "message": e.to_string()}).to_string(),
+    )
+}
+
+/// Reads `git diff` output into files and hunks with stable ids (JSON).
+#[napi]
+pub fn vcs_parse_diff(text: String) -> Result<String> {
+    let files = codemcp_vcs::parse_diff(&text).map_err(|e| vcs_err(&e))?;
+    serde_json::to_string(&files).map_err(|_| Error::new(Status::GenericFailure, "encode"))
+}
+
+/// A patch of one file of `diff_text` with only the hunks in `ids_json` (a JSON list of hunk ids).
+#[napi]
+pub fn vcs_select_patch(diff_text: String, path: String, ids_json: String) -> Result<String> {
+    let ids: Vec<String> = serde_json::from_str(&ids_json).map_err(|_| {
+        vcs_err(&codemcp_vcs::VcsError::Malformed(
+            "hunk ids are not a JSON list of strings",
+        ))
+    })?;
+    let files = codemcp_vcs::parse_diff(&diff_text).map_err(|e| vcs_err(&e))?;
+    let file = files
+        .iter()
+        .find(|f| f.path == path)
+        .ok_or_else(|| vcs_err(&codemcp_vcs::VcsError::NoHunks(path.clone())))?;
+    codemcp_vcs::select_patch(file, &ids).map_err(|e| vcs_err(&e))
+}
+
+/// Checks a commit message against the changed paths (JSON list of violations; empty when acceptable).
+#[napi]
+pub fn vcs_validate_message(message: String, changed_json: String) -> Result<String> {
+    let changed: Vec<String> = serde_json::from_str(&changed_json).map_err(|_| {
+        vcs_err(&codemcp_vcs::VcsError::Malformed(
+            "changed paths are not a JSON list of strings",
+        ))
+    })?;
+    serde_json::to_string(&codemcp_vcs::validate_message(&message, &changed))
+        .map_err(|_| Error::new(Status::GenericFailure, "encode"))
+}
+
+/// Orders commit groups by their dependencies (JSON: `{"order": [...]}` or `{"violation": {...}}`).
+#[napi]
+pub fn vcs_order_groups(deps_json: String) -> Result<String> {
+    let deps: Vec<Vec<usize>> = serde_json::from_str(&deps_json).map_err(|_| {
+        vcs_err(&codemcp_vcs::VcsError::Malformed(
+            "dependencies are not a JSON list of lists",
+        ))
+    })?;
+    Ok(match codemcp_vcs::order_groups(&deps) {
+        Ok(order) => serde_json::json!({"order": order}),
+        Err(v) => serde_json::json!({"violation": v}),
+    }
+    .to_string())
+}
+
+/// Why a path may never be committed by CodeMCP, or null.
+#[napi]
+pub fn vcs_forbidden_path(path: String) -> Option<String> {
+    codemcp_vcs::forbidden_path(&path).map(str::to_owned)
+}
+
 /// Sets the directory WebAssembly grammars are read from and installed into.
 #[napi]
 pub fn ast_set_grammar_dir(dir: String) {
