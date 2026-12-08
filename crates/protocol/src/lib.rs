@@ -1,0 +1,355 @@
+//! Versioned, bounded message envelope shared by every CodeMCP component.
+//!
+//! The same contract is implemented in TypeScript (`packages/protocol`); both sides are tested against
+//! `packages/protocol/fixtures/cases.json` so they cannot drift.
+
+use serde::{Deserialize, Serialize};
+use serde_json::Value;
+use std::fmt;
+
+/// Wire protocol major version. Components with different values refuse to talk.
+pub const PROTOCOL_VERSION: u32 = 1;
+/// Hard upper bound for one encoded envelope.
+pub const MAX_FRAME_BYTES: usize = 1024 * 1024;
+/// Maximum length of identifiers (request, window, correlation, cancellation ids).
+pub const MAX_ID_LEN: usize = 128;
+/// Maximum length of a method name.
+pub const MAX_METHOD_LEN: usize = 64;
+
+/// Error taxonomy shared by every component. Serialized as its variant name.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+pub enum ErrorCode {
+    /// The workspace is not the active one (or the caller holds no lease).
+    NotActive,
+    /// The active workspace/generation changed after the request was created.
+    WorkspaceChanged,
+    /// The workspace is not trusted.
+    UntrustedWorkspace,
+    /// The user (or policy) denied approval.
+    ApprovalDenied,
+    /// The operation was cancelled.
+    Cancelled,
+    /// The deadline passed.
+    DeadlineExceeded,
+    /// The remote workspace host disconnected; effects may be unknown.
+    RemoteDisconnected,
+    /// The capability is not supported by this editor, host or build.
+    UnsupportedCapability,
+    /// A transport (IPC, command bridge, tunnel) is not available.
+    TransportUnavailable,
+    /// Components speak different protocol versions or builds.
+    ProtocolMismatch,
+    /// The frame exceeds [`MAX_FRAME_BYTES`].
+    PayloadTooLarge,
+    /// The frame is not a valid envelope.
+    InvalidRequest,
+    /// The method is not known to the callee.
+    UnknownMethod,
+    /// Unexpected internal failure (message is sanitized).
+    Internal,
+}
+
+impl fmt::Display for ErrorCode {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        let name = serde_json::to_value(self)
+            .ok()
+            .and_then(|v| v.as_str().map(str::to_owned))
+            .unwrap_or_default();
+        f.write_str(&name)
+    }
+}
+
+/// Typed protocol error. `message` never carries secrets or absolute paths.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, thiserror::Error)]
+#[error("{code}: {message}")]
+#[serde(deny_unknown_fields)]
+pub struct ProtocolError {
+    /// Machine-readable code.
+    pub code: ErrorCode,
+    /// Human-readable, sanitized description.
+    pub message: String,
+}
+
+impl ProtocolError {
+    /// Builds an error.
+    pub fn new(code: ErrorCode, message: impl Into<String>) -> Self {
+        Self {
+            code,
+            message: message.into(),
+        }
+    }
+}
+
+/// Envelope kind.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum Kind {
+    /// Caller → callee, expects a response.
+    Request,
+    /// Callee → caller, correlated to a request.
+    Response,
+    /// One-way notification.
+    Event,
+}
+
+/// The message envelope.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct Envelope {
+    /// Protocol version; must equal [`PROTOCOL_VERSION`].
+    pub v: u32,
+    /// Message kind.
+    pub kind: Kind,
+    /// Unique id of this message.
+    pub id: String,
+    /// Window instance the message belongs to (binding).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub window_instance_id: Option<String>,
+    /// For responses: id of the request answered.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub correlation_id: Option<String>,
+    /// Absolute deadline, milliseconds since the Unix epoch.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub deadline_unix_ms: Option<u64>,
+    /// Identifier used to cancel an in-flight request.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub cancellation_id: Option<String>,
+    /// Method (requests and events).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub method: Option<String>,
+    /// Method arguments or result.
+    #[serde(default = "empty_object")]
+    pub payload: Value,
+    /// Failure (responses only).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub error: Option<ProtocolError>,
+}
+
+fn empty_object() -> Value {
+    Value::Object(serde_json::Map::new())
+}
+
+fn valid_ident(s: &str, max: usize) -> bool {
+    !s.is_empty()
+        && s.len() <= max
+        && s.bytes()
+            .all(|b| b.is_ascii_alphanumeric() || matches!(b, b'.' | b'_' | b':' | b'-'))
+}
+
+fn has_forbidden_key(v: &Value) -> bool {
+    match v {
+        Value::Object(m) => m.iter().any(|(k, v)| {
+            matches!(k.as_str(), "__proto__" | "constructor" | "prototype") || has_forbidden_key(v)
+        }),
+        Value::Array(a) => a.iter().any(has_forbidden_key),
+        _ => false,
+    }
+}
+
+impl Envelope {
+    /// Creates a request.
+    pub fn request(id: &str, method: &str, payload: Value) -> Self {
+        Self {
+            v: PROTOCOL_VERSION,
+            kind: Kind::Request,
+            id: id.to_owned(),
+            window_instance_id: None,
+            correlation_id: None,
+            deadline_unix_ms: None,
+            cancellation_id: None,
+            method: Some(method.to_owned()),
+            payload,
+            error: None,
+        }
+    }
+
+    /// Creates a success response to `request`.
+    pub fn ok_response(request: &Envelope, id: &str, payload: Value) -> Self {
+        Self {
+            v: PROTOCOL_VERSION,
+            kind: Kind::Response,
+            id: id.to_owned(),
+            window_instance_id: request.window_instance_id.clone(),
+            correlation_id: Some(request.id.clone()),
+            deadline_unix_ms: None,
+            cancellation_id: None,
+            method: None,
+            payload,
+            error: None,
+        }
+    }
+
+    /// Creates an error response to the request id `correlation` (which may be unknown).
+    pub fn error_response(correlation: Option<&str>, id: &str, error: ProtocolError) -> Self {
+        Self {
+            v: PROTOCOL_VERSION,
+            kind: Kind::Response,
+            id: id.to_owned(),
+            window_instance_id: None,
+            correlation_id: correlation.map(str::to_owned),
+            deadline_unix_ms: None,
+            cancellation_id: None,
+            method: None,
+            payload: empty_object(),
+            error: Some(error),
+        }
+    }
+
+    /// Creates an event.
+    pub fn event(id: &str, method: &str, payload: Value) -> Self {
+        Self {
+            kind: Kind::Event,
+            ..Self::request(id, method, payload)
+        }
+    }
+
+    /// Serializes to a single JSON line (no trailing newline), enforcing the frame bound.
+    pub fn encode(&self) -> Result<String, ProtocolError> {
+        let s = serde_json::to_string(self)
+            .map_err(|_| ProtocolError::new(ErrorCode::Internal, "encode failed"))?;
+        if s.len() > MAX_FRAME_BYTES {
+            return Err(ProtocolError::new(
+                ErrorCode::PayloadTooLarge,
+                "encoded frame too large",
+            ));
+        }
+        Ok(s)
+    }
+}
+
+/// Parses and validates one envelope. Order matters: size first, so oversize input is never parsed.
+pub fn parse_envelope(raw: &[u8]) -> Result<Envelope, ProtocolError> {
+    if raw.len() > MAX_FRAME_BYTES {
+        return Err(ProtocolError::new(
+            ErrorCode::PayloadTooLarge,
+            "frame exceeds the size limit",
+        ));
+    }
+    let invalid = |m: &str| ProtocolError::new(ErrorCode::InvalidRequest, m);
+    let value: Value =
+        serde_json::from_slice(raw).map_err(|_| invalid("frame is not valid JSON"))?;
+    if has_forbidden_key(&value) {
+        return Err(invalid("forbidden object key"));
+    }
+    // Report a version problem as such even when other fields are from a newer contract.
+    if let Some(v) = value.get("v")
+        && v.as_u64() != Some(u64::from(PROTOCOL_VERSION))
+    {
+        return Err(ProtocolError::new(
+            ErrorCode::ProtocolMismatch,
+            format!("unsupported protocol version (expected {PROTOCOL_VERSION})"),
+        ));
+    }
+    let env: Envelope =
+        serde_json::from_value(value).map_err(|_| invalid("frame is not a valid envelope"))?;
+    if !valid_ident(&env.id, MAX_ID_LEN) {
+        return Err(invalid("invalid id"));
+    }
+    for s in [
+        &env.window_instance_id,
+        &env.correlation_id,
+        &env.cancellation_id,
+    ]
+    .into_iter()
+    .flatten()
+    {
+        if !valid_ident(s, MAX_ID_LEN) {
+            return Err(invalid("invalid identifier field"));
+        }
+    }
+    if env
+        .method
+        .as_deref()
+        .is_some_and(|m| !valid_ident(m, MAX_METHOD_LEN))
+    {
+        return Err(invalid("invalid method"));
+    }
+    if !env.payload.is_object() {
+        return Err(invalid("payload must be an object"));
+    }
+    match env.kind {
+        Kind::Request | Kind::Event => {
+            if env.method.is_none() {
+                return Err(invalid("method is required"));
+            }
+            if env.error.is_some() || env.correlation_id.is_some() {
+                return Err(invalid(
+                    "requests and events carry neither error nor correlationId",
+                ));
+            }
+        }
+        Kind::Response => {
+            if env.correlation_id.is_none() && env.error.is_none() {
+                return Err(invalid("correlationId is required on successful responses"));
+            }
+            if env.method.is_some() {
+                return Err(invalid("responses carry no method"));
+            }
+        }
+    }
+    Ok(env)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use serde::Deserialize;
+
+    #[derive(Deserialize)]
+    struct Case {
+        name: String,
+        raw: String,
+        expect: String,
+    }
+
+    /// Shared with the TypeScript implementation: both must classify every case identically.
+    #[test]
+    fn shared_fixtures_agree_with_typescript() {
+        let path = concat!(
+            env!("CARGO_MANIFEST_DIR"),
+            "/../../packages/protocol/fixtures/cases.json"
+        );
+        let cases: Vec<Case> =
+            serde_json::from_slice(&std::fs::read(path).expect("fixtures")).expect("cases.json");
+        assert!(cases.len() >= 20, "fixture file unexpectedly small");
+        for c in cases {
+            let got = match parse_envelope(c.raw.as_bytes()) {
+                Ok(_) => "ok".to_owned(),
+                Err(e) => e.code.to_string(),
+            };
+            assert_eq!(got, c.expect, "case {}", c.name);
+        }
+    }
+
+    #[test]
+    fn oversize_is_rejected_before_parsing() {
+        let big = vec![b'{'; MAX_FRAME_BYTES + 1];
+        assert_eq!(
+            parse_envelope(&big).unwrap_err().code,
+            ErrorCode::PayloadTooLarge
+        );
+    }
+
+    #[test]
+    fn round_trip_preserves_request_fields() {
+        let mut req = Envelope::request("r1", "ping", serde_json::json!({"a": 1}));
+        req.window_instance_id = Some("w1".into());
+        req.deadline_unix_ms = Some(1_700_000_000_000);
+        let parsed = parse_envelope(req.encode().unwrap().as_bytes()).unwrap();
+        assert_eq!(parsed, req);
+        let resp = Envelope::ok_response(&parsed, "r2", serde_json::json!({"pong": true}));
+        let back = parse_envelope(resp.encode().unwrap().as_bytes()).unwrap();
+        assert_eq!(back.correlation_id.as_deref(), Some("r1"));
+        assert_eq!(back.window_instance_id.as_deref(), Some("w1"));
+    }
+
+    #[test]
+    fn deeply_nested_input_does_not_overflow_the_stack() {
+        let nested = format!("{}1{}", "[".repeat(100_000), "]".repeat(100_000));
+        let raw = format!(r#"{{"v":1,"kind":"request","id":"a","method":"m","payload":{nested}}}"#);
+        assert_eq!(
+            parse_envelope(raw.as_bytes()).unwrap_err().code,
+            ErrorCode::InvalidRequest
+        );
+    }
+}

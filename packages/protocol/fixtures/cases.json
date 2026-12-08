@@ -1,0 +1,207 @@
+[
+  {
+    "name": "request minimal",
+    "raw": "{\"v\":1,\"kind\":\"request\",\"id\":\"r1\",\"method\":\"ping\",\"payload\":{}}",
+    "expect": "ok"
+  },
+  {
+    "name": "request all fields",
+    "raw": "{\"v\":1,\"kind\":\"request\",\"id\":\"r1\",\"method\":\"ping\",\"payload\":{\"a\":[1,2,{\"b\":null}]},\"windowInstanceId\":\"w-1\",\"deadlineUnixMs\":1700000000000,\"cancellationId\":\"c.1\"}",
+    "expect": "ok"
+  },
+  {
+    "name": "response ok",
+    "raw": "{\"v\":1,\"kind\":\"response\",\"id\":\"s1\",\"correlationId\":\"r1\",\"payload\":{\"pong\":true}}",
+    "expect": "ok"
+  },
+  {
+    "name": "response error",
+    "raw": "{\"v\":1,\"kind\":\"response\",\"id\":\"s1\",\"correlationId\":\"r1\",\"payload\":{},\"error\":{\"code\":\"NotActive\",\"message\":\"no active workspace\"}}",
+    "expect": "ok"
+  },
+  {
+    "name": "event",
+    "raw": "{\"v\":1,\"kind\":\"event\",\"id\":\"e1\",\"method\":\"ready\",\"payload\":{}}",
+    "expect": "ok"
+  },
+  {
+    "name": "uncorrelated error response (request id unknown)",
+    "raw": "{\"v\":1,\"kind\":\"response\",\"id\":\"s1\",\"payload\":{},\"error\":{\"code\":\"InvalidRequest\",\"message\":\"bad frame\"}}",
+    "expect": "ok"
+  },
+  {
+    "name": "payload omitted defaults to object",
+    "raw": "{\"v\":1,\"kind\":\"request\",\"id\":\"r1\",\"method\":\"ping\"}",
+    "expect": "ok"
+  },
+  {
+    "name": "large payload under limit",
+    "raw": "{\"v\":1,\"kind\":\"request\",\"id\":\"r1\",\"method\":\"ping\",\"payload\":{\"blob\":\"xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx\"}}",
+    "expect": "ok"
+  },
+  {
+    "name": "not json",
+    "raw": "this is not json",
+    "expect": "InvalidRequest"
+  },
+  {
+    "name": "empty input",
+    "raw": "",
+    "expect": "InvalidRequest"
+  },
+  {
+    "name": "json array",
+    "raw": "[1,2]",
+    "expect": "InvalidRequest"
+  },
+  {
+    "name": "json null",
+    "raw": "null",
+    "expect": "InvalidRequest"
+  },
+  {
+    "name": "missing version",
+    "raw": "{\"kind\":\"request\",\"id\":\"r1\",\"method\":\"ping\",\"payload\":{}}",
+    "expect": "InvalidRequest"
+  },
+  {
+    "name": "future version",
+    "raw": "{\"v\":2,\"kind\":\"request\",\"id\":\"r1\",\"method\":\"ping\",\"payload\":{}}",
+    "expect": "ProtocolMismatch"
+  },
+  {
+    "name": "version as string",
+    "raw": "{\"v\":\"1\",\"kind\":\"request\",\"id\":\"r1\",\"method\":\"ping\",\"payload\":{}}",
+    "expect": "ProtocolMismatch"
+  },
+  {
+    "name": "version zero",
+    "raw": "{\"v\":0,\"kind\":\"request\",\"id\":\"r1\",\"method\":\"ping\",\"payload\":{}}",
+    "expect": "ProtocolMismatch"
+  },
+  {
+    "name": "unknown top-level field",
+    "raw": "{\"v\":1,\"kind\":\"request\",\"id\":\"r1\",\"method\":\"ping\",\"payload\":{},\"extra\":1}",
+    "expect": "InvalidRequest"
+  },
+  {
+    "name": "unknown kind",
+    "raw": "{\"v\":1,\"kind\":\"stream\",\"id\":\"r1\",\"method\":\"ping\",\"payload\":{}}",
+    "expect": "InvalidRequest"
+  },
+  {
+    "name": "request without method",
+    "raw": "{\"v\":1,\"kind\":\"request\",\"id\":\"r1\",\"payload\":{}}",
+    "expect": "InvalidRequest"
+  },
+  {
+    "name": "response without correlation",
+    "raw": "{\"v\":1,\"kind\":\"response\",\"id\":\"s1\",\"payload\":{}}",
+    "expect": "InvalidRequest"
+  },
+  {
+    "name": "request with correlation",
+    "raw": "{\"v\":1,\"kind\":\"request\",\"id\":\"r1\",\"method\":\"ping\",\"payload\":{},\"correlationId\":\"x\"}",
+    "expect": "InvalidRequest"
+  },
+  {
+    "name": "request with error",
+    "raw": "{\"v\":1,\"kind\":\"request\",\"id\":\"r1\",\"method\":\"ping\",\"payload\":{},\"error\":{\"code\":\"Internal\",\"message\":\"x\"}}",
+    "expect": "InvalidRequest"
+  },
+  {
+    "name": "response with method",
+    "raw": "{\"v\":1,\"kind\":\"response\",\"id\":\"s1\",\"correlationId\":\"r1\",\"method\":\"ping\",\"payload\":{}}",
+    "expect": "InvalidRequest"
+  },
+  {
+    "name": "id with space",
+    "raw": "{\"v\":1,\"kind\":\"request\",\"id\":\"a b\",\"method\":\"ping\",\"payload\":{}}",
+    "expect": "InvalidRequest"
+  },
+  {
+    "name": "empty id",
+    "raw": "{\"v\":1,\"kind\":\"request\",\"id\":\"\",\"method\":\"ping\",\"payload\":{}}",
+    "expect": "InvalidRequest"
+  },
+  {
+    "name": "id too long",
+    "raw": "{\"v\":1,\"kind\":\"request\",\"id\":\"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa\",\"method\":\"ping\",\"payload\":{}}",
+    "expect": "InvalidRequest"
+  },
+  {
+    "name": "id at limit",
+    "raw": "{\"v\":1,\"kind\":\"request\",\"id\":\"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa\",\"method\":\"ping\",\"payload\":{}}",
+    "expect": "ok"
+  },
+  {
+    "name": "non-ascii id",
+    "raw": "{\"v\":1,\"kind\":\"request\",\"id\":\"idé\",\"method\":\"ping\",\"payload\":{}}",
+    "expect": "InvalidRequest"
+  },
+  {
+    "name": "method too long",
+    "raw": "{\"v\":1,\"kind\":\"request\",\"id\":\"r1\",\"method\":\"mmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmm\",\"payload\":{}}",
+    "expect": "InvalidRequest"
+  },
+  {
+    "name": "method with slash",
+    "raw": "{\"v\":1,\"kind\":\"request\",\"id\":\"r1\",\"method\":\"a/b\",\"payload\":{}}",
+    "expect": "InvalidRequest"
+  },
+  {
+    "name": "window id invalid",
+    "raw": "{\"v\":1,\"kind\":\"request\",\"id\":\"r1\",\"method\":\"ping\",\"payload\":{},\"windowInstanceId\":\"w w\"}",
+    "expect": "InvalidRequest"
+  },
+  {
+    "name": "proto key in payload",
+    "raw": "{\"v\":1,\"kind\":\"request\",\"id\":\"r1\",\"method\":\"ping\",\"payload\":{\"a\":{\"__proto__\":{\"x\":1}}}}",
+    "expect": "InvalidRequest"
+  },
+  {
+    "name": "constructor key nested in array",
+    "raw": "{\"v\":1,\"kind\":\"request\",\"id\":\"r1\",\"method\":\"ping\",\"payload\":{\"a\":[{\"constructor\":1}]}}",
+    "expect": "InvalidRequest"
+  },
+  {
+    "name": "payload is array",
+    "raw": "{\"v\":1,\"kind\":\"request\",\"id\":\"r1\",\"method\":\"ping\",\"payload\":[]}",
+    "expect": "InvalidRequest"
+  },
+  {
+    "name": "payload is null",
+    "raw": "{\"v\":1,\"kind\":\"request\",\"id\":\"r1\",\"method\":\"ping\",\"payload\":null}",
+    "expect": "InvalidRequest"
+  },
+  {
+    "name": "payload is string",
+    "raw": "{\"v\":1,\"kind\":\"request\",\"id\":\"r1\",\"method\":\"ping\",\"payload\":\"x\"}",
+    "expect": "InvalidRequest"
+  },
+  {
+    "name": "unknown error code",
+    "raw": "{\"v\":1,\"kind\":\"response\",\"id\":\"s1\",\"correlationId\":\"r1\",\"payload\":{},\"error\":{\"code\":\"Boom\",\"message\":\"x\"}}",
+    "expect": "InvalidRequest"
+  },
+  {
+    "name": "error with extra field",
+    "raw": "{\"v\":1,\"kind\":\"response\",\"id\":\"s1\",\"correlationId\":\"r1\",\"payload\":{},\"error\":{\"code\":\"Internal\",\"message\":\"x\",\"stack\":\"s\"}}",
+    "expect": "InvalidRequest"
+  },
+  {
+    "name": "negative deadline",
+    "raw": "{\"v\":1,\"kind\":\"request\",\"id\":\"r1\",\"method\":\"ping\",\"payload\":{},\"deadlineUnixMs\":-1}",
+    "expect": "InvalidRequest"
+  },
+  {
+    "name": "fractional deadline",
+    "raw": "{\"v\":1,\"kind\":\"request\",\"id\":\"r1\",\"method\":\"ping\",\"payload\":{},\"deadlineUnixMs\":1.5}",
+    "expect": "InvalidRequest"
+  },
+  {
+    "name": "string deadline",
+    "raw": "{\"v\":1,\"kind\":\"request\",\"id\":\"r1\",\"method\":\"ping\",\"payload\":{},\"deadlineUnixMs\":\"1\"}",
+    "expect": "InvalidRequest"
+  }
+]

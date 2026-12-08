@@ -1,0 +1,40 @@
+[workspace]
+resolver = "3"
+members = ["crates/protocol", "crates/gateway", "crates/native-workspace"]
+
+[workspace.package]
+version = "0.1.0"
+edition = "2024"
+license = "MIT"
+repository = "https://github.com/mewisme/codemcp"
+rust-version = "1.89"
+
+[workspace.dependencies]
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+thiserror = "2"
+napi = { version = "3", default-features = false, features = ["napi9", "async", "tokio_rt"] }
+napi-derive = "3"
+napi-build = "2"
+tokio = { version = "1", features = ["rt-multi-thread", "macros", "time"] }
+
+[workspace.lints.rust]
+unsafe_code = "deny"
+missing_docs = "warn"
+
+[workspace.lints.clippy]
+all = { level = "deny", priority = -1 }
+
+[profile.release]
+lto = "thin"
+codegen-units = 1
+strip = "symbols"
+panic = "abort"
+
+[profile.dev]
+opt-level = 0
+debug = 1
+incremental = true
+
+[profile.dev.package."*"]
+debug = 0
