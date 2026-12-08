@@ -399,9 +399,11 @@ impl Coordinator {
     /// Registers (or updates) a window. A window that held the lease before a gateway restart is resumed.
     pub fn register_window(&mut self, info: WindowInfo) -> Result<Registered, CoordError> {
         let lease = self.lease()?;
-        let resumed_holder = matches!(lease.state, State::Active | State::Transferring)
-            && lease.window_id.as_deref() == Some(info.window_id.as_str())
-            && !self.windows.contains_key(&info.window_id);
+        let holds = matches!(lease.state, State::Active | State::Transferring)
+            && lease.window_id.as_deref() == Some(info.window_id.as_str());
+        let resumed_holder = holds && !self.windows.contains_key(&info.window_id);
+        let identity_changed =
+            holds && info.workspace_identity.as_deref() != lease.workspace_identity.as_deref();
         match self.windows.get_mut(&info.window_id) {
             Some(w) => w.info = info,
             None => {
@@ -413,6 +415,15 @@ impl Coordinator {
                     },
                 );
             }
+        }
+        if identity_changed {
+            // The holder now shows a different set of folders: the lease was granted for the old workspace.
+            let tx = self
+                .conn
+                .transaction_with_behavior(TransactionBehavior::Immediate)?;
+            let lease = Self::read_lease(&tx)?;
+            Self::release_holder(&tx, &lease, BlockReason::HolderLost, "workspaceChanged")?;
+            tx.commit()?;
         }
         Ok(Registered { resumed_holder })
     }

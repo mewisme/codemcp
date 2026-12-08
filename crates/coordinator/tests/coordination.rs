@@ -223,6 +223,29 @@ fn handoff_target_leaving_aborts_the_handoff_and_keeps_the_holder() {
 }
 
 #[test]
+fn changing_the_holders_folders_ends_the_lease_for_the_old_workspace() {
+    let mut c = two_windows("folders");
+    let g = grant(c.activate("A").unwrap());
+    c.register_window(win("A", Some("ws-a"))).unwrap(); // same folders: nothing happens
+    c.admit(&adm("A", "ws-a", g)).unwrap();
+    c.register_window(win("A", Some("ws-a-with-extra-root")))
+        .unwrap();
+    assert_eq!(c.lease().unwrap().state, State::None);
+    assert_eq!(denied(c.admit(&adm("A", "ws-a", g))), Denied::NotActive);
+    // with an effectful call open the change blocks instead
+    let g2 = grant(c.activate("A").unwrap());
+    c.begin_operation(
+        &adm("A", "ws-a-with-extra-root", g2),
+        "op",
+        Category::Write,
+        "write_file",
+    )
+    .unwrap();
+    c.register_window(win("A", Some("ws-a-again"))).unwrap();
+    assert_eq!(c.lease().unwrap().state, State::Blocked);
+}
+
+#[test]
 fn operation_ids_are_never_reused() {
     let mut c = two_windows("dup");
     let g = grant(c.activate("A").unwrap());
