@@ -68,4 +68,4 @@ replayed. On Windows the whole tree is killed with `taskkill /T`; on Unix the pr
 * `find_references` always includes the declaration (the provider command offers no switch).
 * The approval modal is verified by unit tests and the gateway policy tests with a window double; clicking the real modal is
   not automated.
-* Remote-SSH was not available for verification (Remote-WSL was).
+* Remote-SSH was not available for verification; Remote-WSL (Cursor + Debian) ran every tool through the bridge and passed.
