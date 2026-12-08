@@ -1,3 +1,4 @@
+import { createHash } from "node:crypto";
 import { ProtocolError, type WorkspaceRoot } from "@codemcp/protocol";
 import type { EditorApi } from "./editor-api.js";
 import type { FileAccess } from "./files.js";
@@ -25,6 +26,10 @@ export interface SourceReport {
   ms: number;
   /** What produced the data, for attribution. */
   origin: string;
+  /** SHA-256 prefix of the delivered section text: equal digests mean equal content. */
+  digest: string;
+  /** The text is part of this answer (false for manifest answers and unchanged sources of a delta). */
+  included: boolean;
 }
 
 export interface ContextResult {
@@ -33,6 +38,10 @@ export interface ContextResult {
   totalBytes: number;
   maxBytes: number;
   droppedSources: SourceId[];
+  /** Digest over every source digest: one value that changes when anything changed. */
+  revision: string;
+  /** Sources the caller already holds (delta mode). */
+  unchanged: SourceId[];
 }
 
 interface Entry {
@@ -197,7 +206,7 @@ const TITLES: Record<SourceId, string> = { instructions: "Project instructions",
  * and secret-masked. Sources that do not fit the overall cap are dropped whole (reported), never silently truncated mid-way
  * beyond their own budget.
  */
-export async function buildContext(d: ContextDeps, opts: { include?: SourceId[] | undefined; maxBytes: number }): Promise<ContextResult> {
+export async function buildContext(d: ContextDeps, opts: { include?: SourceId[] | undefined; maxBytes: number; mode?: "full" | "manifest" | "delta"; known?: Partial<Record<SourceId, string>> }): Promise<ContextResult> {
   const include = opts.include && opts.include.length ? ALL_SOURCES.filter((s) => opts.include!.includes(s)) : ALL_SOURCES;
   const producers: Record<SourceId, { cacheable: boolean; run: Producer }> = {
     instructions: { cacheable: true, run: () => instructions(d) },
@@ -210,6 +219,7 @@ export async function buildContext(d: ContextDeps, opts: { include?: SourceId[] 
   const reports: SourceReport[] = [];
   const sections: string[] = [];
   const dropped: SourceId[] = [];
+  const unchanged: SourceId[] = [];
   let total = 0;
   for (const id of include) {
     if (d.signal.aborted) throw new ProtocolError("Cancelled", "context build cancelled");
@@ -234,9 +244,17 @@ export async function buildContext(d: ContextDeps, opts: { include?: SourceId[] 
     const c = clip(entry.text, Math.min(budget, room));
     const section = `${header}${c.text}\n`;
     const size = bytes(section);
-    total += size;
-    sections.push(section);
-    reports.push({ id, title: TITLES[id], bytes: size, budget, truncated: c.truncated, cached, ms: Date.now() - started, origin: entry.origin });
+    const digest = createHash("sha256").update(section).digest("hex").slice(0, 16);
+    const mode = opts.mode ?? "full";
+    const held = mode === "delta" && opts.known?.[id] === digest;
+    const included = mode !== "manifest" && !held;
+    if (included) {
+      total += size;
+      sections.push(section);
+    }
+    if (held) unchanged.push(id);
+    reports.push({ id, title: TITLES[id], bytes: size, budget, truncated: c.truncated, cached, ms: Date.now() - started, origin: entry.origin, digest, included });
   }
-  return { text: sections.join("\n"), sources: reports, totalBytes: total, maxBytes: opts.maxBytes, droppedSources: dropped };
+  const revision = createHash("sha256").update(reports.map((r) => `${r.id}:${r.digest}`).join("\n")).digest("hex").slice(0, 16);
+  return { text: sections.join("\n"), sources: reports, totalBytes: total, maxBytes: opts.maxBytes, droppedSources: dropped, revision, unchanged };
 }

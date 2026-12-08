@@ -339,20 +339,31 @@ function rootsForSkills(c: ToolCtx): { index: number; path: string | undefined }
 
 async function skillList(_a: Args, c: ToolCtx): Promise<ToolResult> {
   const { skills, problems } = await discoverSkills(rootsForSkills(c), c.home);
-  const items = skills.map((s) => ({ name: s.name, description: s.description, scope: s.scope, root: s.root, location: s.location, argumentHint: s.argumentHint, userInvocable: s.userInvocable, disableModelInvocation: s.disableModelInvocation, shadows: s.shadows }));
+  const items = skills.map((s) => ({ revision: s.revision, name: s.name, description: s.description, scope: s.scope, root: s.root, location: s.location, argumentHint: s.argumentHint, userInvocable: s.userInvocable, disableModelInvocation: s.disableModelInvocation, shadows: s.shadows }));
   return result({ count: items.length, skills: items, problems }, items.length === 0 ? "No skills found." : items.map((s) => `- ${s.name} (${s.scope}, ${s.location}): ${s.description}`).join("\n"));
 }
 
 async function skillRead(a: Args, c: ToolCtx): Promise<ToolResult> {
   const { skills } = await discoverSkills(rootsForSkills(c), c.home);
-  const r = await readSkill(skills, str(a, "name") ?? "", str(a, "resource"));
+  const r = await readSkill(skills, str(a, "name") ?? "", str(a, "resource"), str(a, "expectedRevision"));
   return { content: text(r.body ?? r.text ?? ""), structuredContent: { ...r, body: undefined, text: undefined } as unknown as Record<string, unknown> };
+}
+
+function knownDigests(v: unknown): Partial<Record<SourceId, string>> {
+  const out: Partial<Record<SourceId, string>> = {};
+  if (typeof v !== "object" || v === null) return out;
+  for (const id of ALL_SOURCES) {
+    const d = (v as Record<string, unknown>)[id];
+    if (typeof d === "string") out[id] = d;
+  }
+  return out;
 }
 
 async function projectContext(a: Args, c: ToolCtx): Promise<ToolResult> {
   const include = Array.isArray(a["include"]) ? (a["include"] as string[]).filter((s): s is SourceId => (ALL_SOURCES as string[]).includes(s)) : undefined;
-  const r = await buildContext({ files: c.files, editor: c.editor, roots: c.roots, cache: c.context, home: c.home, signal: c.signal }, { include, maxBytes: num(a, "maxBytes", 32_768) });
-  return { content: text(r.text || "(no context available)"), structuredContent: { sources: r.sources, totalBytes: r.totalBytes, maxBytes: r.maxBytes, droppedSources: r.droppedSources } };
+  const r = await buildContext({ files: c.files, editor: c.editor, roots: c.roots, cache: c.context, home: c.home, signal: c.signal }, { include, maxBytes: num(a, "maxBytes", 32_768), mode: a["mode"] === "manifest" || a["mode"] === "delta" ? a["mode"] : "full", known: knownDigests(a["known"]) });
+  const body = r.text || (r.unchanged.length > 0 ? "(nothing changed since the revisions you hold)" : "(no context available)");
+  return { content: text(body), structuredContent: { revision: r.revision, sources: r.sources, unchanged: r.unchanged, totalBytes: r.totalBytes, maxBytes: r.maxBytes, droppedSources: r.droppedSources } };
 }
 
 function memoryCall(method: string, pick: string[], summarize: (v: Record<string, unknown>) => string): CatalogEntry["run"] {
@@ -380,7 +391,7 @@ function fromMemoryError(e: unknown): ProtocolError {
   return new ProtocolError("Internal", "memory operation failed");
 }
 
-const memLine = (m: Record<string, unknown>): string => `[${String(m["id"])}] (${String(m["scope"])}, ${String(m["kind"])}, ${m["verified"] === true ? "verified by user" : "UNVERIFIED " + String(m["source"])}, confidence ${String(m["confidence"])}) ${String(m["text"]).replace(/[\r\n\u2028\u2029]+/g, " ⏎ ")}`;
+const memLine = (m: Record<string, unknown>): string => `[${String(m["id"])} r${String(m["revision"])}] (${String(m["scope"])}, ${String(m["kind"])}, ${m["verified"] === true ? "verified by user" : "UNVERIFIED " + String(m["source"])}, confidence ${String(m["confidence"])}) ${String(m["text"]).replace(/[\r\n\u2028\u2029]+/g, " ⏎ ")}`;
 const memList = (v: Record<string, unknown>): string => ((v["memories"] as Record<string, unknown>[]) ?? []).map(memLine).join("\n") || "No memories.";
 
 const AGENT_ACTIVE = new Set(["queued", "starting", "working"]);
@@ -511,6 +522,6 @@ export const CATALOG: Record<string, CatalogEntry> = {
   memory_search: { category: "read", run: memoryCall("search", ["query", "scope", "limit", "session"], memList) },
   memory_list: { category: "read", run: memoryCall("list", ["scope", "limit", "beforeSeq", "session"], memList) },
   memory_save: { category: "write", run: memoryCall("save", ["text", "kind", "scope", "tags", "confidence", "session"], (v) => `Saved ${memLine(v)}`) },
-  memory_update: { category: "write", run: memoryCall("update", ["id", "text", "tags", "confidence"], (v) => `Updated ${memLine(v)}`) },
-  memory_delete: { category: "write", run: memoryCall("delete", ["id"], () => "Deleted.") },
+  memory_update: { category: "write", run: memoryCall("update", ["id", "expectedRevision", "text", "tags", "confidence"], (v) => `Updated ${memLine(v)}`) },
+  memory_delete: { category: "write", run: memoryCall("delete", ["id", "expectedRevision"], () => "Deleted.") },
 };

@@ -1,6 +1,6 @@
 // Skills, context and memory tools: real files, a real Rust memory database (the NAPI module) and the fake editor.
 import { execFileSync } from "node:child_process";
-import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { createRequire } from "node:module";
 import { tmpdir } from "node:os";
 import { dirname, join, resolve } from "node:path";
@@ -207,5 +207,70 @@ describe("memory tools (real SQLite via the native module)", () => {
     const { readdirSync } = await import("node:fs");
     expect(readdirSync(work).filter((n) => n.includes("sqlite") || n.startsWith(".cm") || n.includes("memory"))).toEqual([]);
     expect(readdirSync(join(storage, "memory")).every((n) => n.endsWith(".sqlite") || n.endsWith("-wal") || n.endsWith("-shm"))).toBe(true);
+  });
+});
+
+describe("revisions and incremental context", () => {
+  it("tracks skill revisions and says when a held revision is outdated", async () => {
+    const file = join(work, ".github", "skills", "release", "SKILL.md");
+    const original = readFileSync(file, "utf8");
+    try {
+      const rev = ((sc(await run("skill_list")) as { skills: { revision: string }[] }).skills[0]!).revision;
+      expect(rev).toMatch(/^sha256:[0-9a-f]{64}$/);
+      const same = sc(await run("skill_read", { name: "release", expectedRevision: rev }));
+      expect(same["revision"]).toBe(rev);
+      expect(same["outdated"]).toBeUndefined();
+      writeFileSync(file, original.replace("1. tag", "1. tag\n2. publish"));
+      const now = sc(await run("skill_read", { name: "release", expectedRevision: rev }));
+      expect(now["outdated"]).toBe(true);
+      expect(now["revision"]).not.toBe(rev);
+      expect(((sc(await run("skill_list")) as { skills: { revision: string }[] }).skills[0]!).revision).toBe(now["revision"]);
+      // a resource read reports the skill's revision too
+      expect(sc(await run("skill_read", { name: "release", resource: "checklist.md", expectedRevision: rev }))["outdated"]).toBe(true);
+    } finally {
+      writeFileSync(file, original);
+    }
+  });
+
+  it("serves a manifest and a delta whose content follows real unsaved buffer changes", async () => {
+    cache.clear();
+    open.clear();
+    editor.active = { activeFile: `${uriOf(work)}/src/app.ts`, activeDirty: false, selection: { startLine: 1, endLine: 1, text: "export const x = 2;" }, openDocuments: [] } as typeof editor.active;
+    editor.diagnosticsList = [];
+    const full = sc(await run("project_context", { include: ["instructions", "editor", "tree"] })) as { revision: string; sources: { id: string; digest: string; included: boolean }[] };
+    expect(full.sources.every((s) => s.included && /^[0-9a-f]{16}$/.test(s.digest))).toBe(true);
+    const known = Object.fromEntries(full.sources.map((s) => [s.id, s.digest]));
+
+    const manifest = await run("project_context", { include: ["instructions", "editor", "tree"], mode: "manifest" });
+    expect(text(manifest)).not.toContain("Use pnpm");
+    expect(sc(manifest)["revision"]).toBe(full.revision);
+    expect((sc(manifest)["sources"] as { included: boolean }[]).some((s) => s.included)).toBe(false);
+
+    const same = await run("project_context", { include: ["instructions", "editor", "tree"], mode: "delta", known });
+    expect(sc(same)["unchanged"]).toEqual(["instructions", "editor", "tree"]);
+    expect(text(same)).toContain("nothing changed");
+
+    // an unsaved edit changes the editor source only
+    editor.active = { activeFile: `${uriOf(work)}/src/app.ts`, activeDirty: true, selection: { startLine: 1, endLine: 1, text: "export const x = 99;" }, openDocuments: [] } as typeof editor.active;
+    const delta = await run("project_context", { include: ["instructions", "editor", "tree"], mode: "delta", known });
+    expect(sc(delta)["unchanged"]).toEqual(["instructions", "tree"]);
+    expect(text(delta)).toContain("x = 99");
+    expect(text(delta)).not.toContain("Use pnpm");
+    expect(sc(delta)["revision"]).not.toBe(full.revision);
+    // a malformed digest map is ignored rather than trusted
+    const bogus = await run("project_context", { include: ["editor"], mode: "delta", known: { editor: 7 } });
+    expect(text(bogus)).toContain("x = 99");
+  });
+
+  it("refuses a memory change made from a stale revision, so concurrent agents cannot overwrite each other", async () => {
+    const saved = sc(await run("memory_save", { text: "ci runs on thursday", kind: "fact", scope: "workspace" }));
+    const id = saved["id"] as string;
+    const r1 = saved["revision"] as number;
+    const a1 = sc(await run("memory_update", { id, expectedRevision: r1, text: "ci runs on friday" }));
+    expect(a1["revision"]).toBe(r1 + 1);
+    await expect(run("memory_update", { id, expectedRevision: r1, text: "ci runs on monday" })).rejects.toMatchObject({ code: "Conflict" });
+    await expect(run("memory_delete", { id, expectedRevision: r1 })).rejects.toMatchObject({ code: "Conflict" });
+    expect(text(await run("memory_search", { query: "friday" }))).toContain("ci runs on friday");
+    await run("memory_delete", { id, expectedRevision: r1 + 1 });
   });
 });

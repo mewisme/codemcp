@@ -1,3 +1,4 @@
+import { createHash } from "node:crypto";
 import { promises as fsp } from "node:fs";
 import { join, sep } from "node:path";
 import { ProtocolError } from "@codemcp/protocol";
@@ -20,6 +21,8 @@ export interface SkillInfo {
   userInvocable: boolean;
   disableModelInvocation: boolean;
   context?: string | undefined;
+  /** SHA-256 of SKILL.md: changes whenever the instructions or their metadata change. */
+  revision: string;
   /** Lower-precedence skills of the same name that this one hides. */
   shadows: string[];
   /** Absolute directory (host-internal, not returned to callers). */
@@ -97,6 +100,8 @@ async function realpathOrUndefined(p: string): Promise<string | undefined> {
   }
 }
 
+export const revisionOfBytes = (b: Uint8Array): string => `sha256:${createHash("sha256").update(b).digest("hex")}`;
+
 export interface DiscoverResult {
   skills: SkillInfo[];
   problems: SkillProblem[];
@@ -137,14 +142,15 @@ export async function discoverSkills(roots: { index: number; path: string | unde
         continue;
       }
       try {
-        const { fields } = parseFrontmatter(await fsp.readFile(file, "utf8"));
+        const source = await fsp.readFile(file);
+        const { fields } = parseFrontmatter(source.toString("utf8"));
         const fname = fields["name"] ?? "";
         const description = fields["description"] ?? "";
         if (!NAME_RE.test(fname) || fname.length > 64) throw new Error("name must be lowercase letters, digits and hyphens (max 64)");
         if (fname !== name) throw new Error("name must match the directory name");
         if (description.length === 0 || description.length > 1024) throw new Error("description is required (max 1024 characters)");
         const bool = (k: string, d: boolean): boolean => (fields[k] === "true" ? true : fields[k] === "false" ? false : d);
-        const info: SkillInfo = { name, description, scope: p.scope, root: p.root, location, argumentHint: fields["argument-hint"], userInvocable: bool("user-invocable", true), disableModelInvocation: bool("disable-model-invocation", false), context: fields["context"], shadows: [], dir: dirReal };
+        const info: SkillInfo = { revision: revisionOfBytes(source), name, description, scope: p.scope, root: p.root, location, argumentHint: fields["argument-hint"], userInvocable: bool("user-invocable", true), disableModelInvocation: bool("disable-model-invocation", false), context: fields["context"], shadows: [], dir: dirReal };
         const existing = found.get(name);
         if (existing) existing.shadows.push(location);
         else found.set(name, info);
@@ -179,6 +185,9 @@ export interface SkillContent {
   name: string;
   location: string;
   scope: "project" | "personal";
+  revision: string;
+  /** Set when the caller named a revision that is no longer the current one. */
+  outdated?: boolean;
   body?: string;
   resources?: string[];
   resource?: string;
@@ -187,17 +196,19 @@ export interface SkillContent {
 }
 
 /** Reads a skill's instructions, or one resource under its directory. Nothing is executed. */
-export async function readSkill(skills: SkillInfo[], rawName: string, resource: string | undefined): Promise<SkillContent> {
+export async function readSkill(skills: SkillInfo[], rawName: string, resource: string | undefined, expectedRevision?: string): Promise<SkillContent> {
   const name = rawName.startsWith("/") ? rawName.slice(1) : rawName; // exact slash activation: "/skill-name"
   const skill = skills.find((s) => s.name === name);
   if (!skill) throw new ProtocolError("InvalidRequest", `no skill named ${JSON.stringify(name)}; use skill_list`);
   const cap = (s: string): { s: string; truncated: boolean } => (Buffer.byteLength(s) > MAX_FILE ? { s: Buffer.from(s).subarray(0, MAX_FILE).toString("utf8"), truncated: true } : { s, truncated: false });
   if (resource === undefined) {
-    const { body } = parseFrontmatter(await fsp.readFile(join(skill.dir, "SKILL.md"), "utf8"));
+    const source = await fsp.readFile(join(skill.dir, "SKILL.md"));
+    const { body } = parseFrontmatter(source.toString("utf8"));
+    const revision = revisionOfBytes(source);
     const resources: string[] = [];
     await walk(skill.dir, "", 0, resources);
     const c = cap(body);
-    return { name: skill.name, location: skill.location, scope: skill.scope, body: c.s, resources, truncated: c.truncated };
+    return { name: skill.name, location: skill.location, scope: skill.scope, revision, ...(expectedRevision !== undefined && expectedRevision !== revision ? { outdated: true } : {}), body: c.s, resources, truncated: c.truncated };
   }
   const segs = splitRelative(resource);
   const target = join(skill.dir, ...segs);
@@ -210,5 +221,5 @@ export async function readSkill(skills: SkillInfo[], rawName: string, resource: 
   const bytes = await fsp.readFile(real);
   if (bytes.subarray(0, 8000).includes(0)) throw new ProtocolError("InvalidRequest", "resource looks binary; only text can be read");
   const c = cap(bytes.toString("utf8"));
-  return { name: skill.name, location: skill.location, scope: skill.scope, resource: segs.join("/"), text: c.s, truncated: c.truncated };
+  return { name: skill.name, location: skill.location, scope: skill.scope, revision: skill.revision, ...(expectedRevision !== undefined && expectedRevision !== skill.revision ? { outdated: true } : {}), resource: segs.join("/"), text: c.s, truncated: c.truncated };
 }
