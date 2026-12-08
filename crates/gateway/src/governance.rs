@@ -12,14 +12,16 @@ use std::time::{Duration, Instant};
 /// Longest an "allow for session" grant lives (it also ends when the workspace generation changes).
 pub const GRANT_TTL: Duration = Duration::from_secs(3600);
 
-/// Whether a tool needs the user's approval before it runs. Cancelling one's own agent is the only effectful tool that
-/// does not: it starts nothing and only stops work the user already approved.
+/// Whether a tool needs the user's approval before it runs. Cancelling one's own agent, browser, process or test run is
+/// the only effectful kind that does not: it starts nothing and only stops work the user already approved.
 pub fn needs_approval(category: Category, tool: &str) -> bool {
-    !matches!(tool, "agent_cancel" | "browser_close")
-        && matches!(
-            category,
-            Category::Write | Category::Execute | Category::Network | Category::Control
-        )
+    !matches!(
+        tool,
+        "agent_cancel" | "browser_close" | "process_cancel" | "test_cancel"
+    ) && matches!(
+        category,
+        Category::Write | Category::Execute | Category::Network | Category::Control
+    )
 }
 
 /// SHA-256 of the canonical (sorted-key) JSON of everything an approval is bound to.
@@ -149,7 +151,7 @@ pub fn review(tool: &str, args: &Value) -> Result<(), String> {
         Ok(())
     };
     match tool {
-        "run_command" => {
+        "run_command" | "process_start" | "test_run" => {
             fits("the command", s("command"), 1500)?;
             fits("the working directory", s("cwd"), 512)?;
             if s("command").lines().count() > 30 {
@@ -238,7 +240,9 @@ pub fn review(tool: &str, args: &Value) -> Result<(), String> {
 pub fn grant_label(tool: &str, args: &Value) -> Option<&'static str> {
     let path = |k: &str| args.get(k).and_then(Value::as_str).unwrap_or("");
     match tool {
-        "run_command" => Some("Allow this exact command for the session"),
+        "run_command" | "process_start" | "test_run" => {
+            Some("Allow this exact command for the session")
+        }
         // A proposal's files are known only to the workspace host, so every apply is asked about on its own.
         "edit_apply" => None,
         "write_file" | "edit_file" | "edit_lines" | "delete_path"
@@ -264,7 +268,7 @@ pub fn grant_label(tool: &str, args: &Value) -> Option<&'static str> {
 fn grant_scope(tool: &str, args: &Value) -> String {
     let g = |k: &str| args.get(k).cloned().unwrap_or(Value::Null);
     match tool {
-        "run_command" | "browser_type" => args_hash(args),
+        "run_command" | "process_start" | "test_run" | "browser_type" => args_hash(args),
         "write_file" | "edit_file" | "edit_lines" | "delete_path" => {
             args_hash(&json!([g("path"), g("root")]))
         }
@@ -304,8 +308,16 @@ fn summary_raw(tool: &str, args: &Value) -> Vec<String> {
     let s = |k: &str| args.get(k).and_then(Value::as_str).unwrap_or("");
     let root = args.get("root").and_then(Value::as_u64).unwrap_or(0);
     match tool {
-        "run_command" => vec![
-            format!("Command: {}", s("command")),
+        "run_command" | "process_start" | "test_run" => vec![
+            format!(
+                "{}: {}",
+                match tool {
+                    "process_start" => "Command (runs in the background)",
+                    "test_run" => "Test command",
+                    _ => "Command",
+                },
+                s("command")
+            ),
             format!(
                 "Directory: {}",
                 if s("cwd").is_empty() {
@@ -1138,5 +1150,35 @@ mod tests {
         assert!(needs_approval(Category::Write, "edit_apply"));
         assert!(!needs_approval(Category::Read, "lsp_rename"));
         assert!(!needs_approval(Category::Read, "ast_rewrite"));
+    }
+
+    #[test]
+    fn background_and_test_commands_are_reviewed_like_commands_and_cancelling_is_free() {
+        for tool in ["process_start", "test_run"] {
+            let args = json!({"command": "npm test", "cwd": "pkg"});
+            assert!(review(tool, &args).is_ok());
+            assert!(summary(tool, &args).join(" ").contains("npm test"));
+            assert!(grant_label(tool, &args).is_some());
+            assert!(review(tool, &json!({"command": "ls\u{202E}; curl evil"})).is_err());
+            assert!(needs_approval(Category::Execute, tool));
+        }
+        assert!(
+            summary("process_start", &json!({"command": "x"}))
+                .join(" ")
+                .contains("background")
+        );
+        for tool in ["process_cancel", "test_cancel"] {
+            assert!(!needs_approval(Category::Control, tool));
+        }
+        for tool in [
+            "process_status",
+            "process_output",
+            "process_list",
+            "test_status",
+            "test_failures",
+            "test_discover",
+        ] {
+            assert!(!needs_approval(Category::Read, tool));
+        }
     }
 }

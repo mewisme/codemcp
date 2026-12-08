@@ -416,9 +416,9 @@ fn now_ms() -> u64 {
         .map_or(0, |d| u64::try_from(d.as_millis()).unwrap_or(0))
 }
 
-/// Time budget of a call: the command timeout (plus slack) for `run_command`, a fixed budget otherwise.
+/// Time budget of a call: the command timeout (plus slack) for `run_command` and `test_run`, a fixed budget otherwise.
 fn deadline_ms(tool: &str, args: &Value) -> u64 {
-    if tool == "run_command" {
+    if tool == "run_command" || tool == "test_run" {
         args.get("timeoutMs")
             .and_then(Value::as_u64)
             .unwrap_or(120_000)
