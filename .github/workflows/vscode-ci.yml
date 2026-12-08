@@ -1,0 +1,73 @@
+name: vscode-ci
+
+on:
+  push:
+    branches: [vscode]
+  pull_request:
+    branches: [vscode]
+
+permissions:
+  contents: read
+
+concurrency:
+  group: vscode-ci-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  build-test:
+    name: ${{ matrix.os }}
+    runs-on: ${{ matrix.os }}
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, windows-latest, macos-latest]
+    steps:
+      - uses: actions/checkout@v4
+      - uses: pnpm/action-setup@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: pnpm
+      - uses: dtolnay/rust-toolchain@master
+        with:
+          toolchain: 1.100.0
+          components: rustfmt, clippy
+      - uses: Swatinem/rust-cache@v2
+      - run: pnpm install --frozen-lockfile
+      - run: pnpm run versions:check
+      - run: pnpm run build
+      - run: pnpm run lint
+      - run: pnpm run typecheck
+      - run: pnpm run test
+      - name: Extension host tests (Linux, virtual display)
+        if: runner.os == 'Linux'
+        run: xvfb-run -a pnpm run test:host
+      - name: Extension host tests
+        if: runner.os != 'Linux'
+        run: pnpm run test:host
+      - name: Package VSIX
+        run: pnpm run package
+      - uses: actions/upload-artifact@v4
+        with:
+          name: vsix-${{ matrix.os }}
+          path: |
+            dist-vsix/*.vsix
+            dist-vsix/SHA256SUMS-*.txt
+          retention-days: 7
+
+  audit:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: pnpm/action-setup@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: pnpm
+      - run: pnpm install --frozen-lockfile
+      - run: pnpm audit --prod
+      - uses: dtolnay/rust-toolchain@master
+        with:
+          toolchain: 1.100.0
+      - run: cargo install cargo-audit --locked
+      - run: cargo audit
