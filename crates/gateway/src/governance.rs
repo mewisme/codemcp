@@ -17,7 +17,7 @@ pub const GRANT_TTL: Duration = Duration::from_secs(3600);
 pub fn needs_approval(category: Category, tool: &str) -> bool {
     !matches!(
         tool,
-        "agent_cancel" | "browser_close" | "process_cancel" | "test_cancel"
+        "agent_cancel" | "browser_close" | "process_cancel" | "test_cancel" | "experiment_cancel"
     ) && matches!(
         category,
         Category::Write | Category::Execute | Category::Network | Category::Control
@@ -233,6 +233,15 @@ pub fn review(tool: &str, args: &Value) -> Result<(), String> {
         "browser_open" | "browser_navigate" => fits("the URL", s("url"), 2048),
         "agent_send" | "agent_revive" => fits("the message", s("message"), 1500),
         "review_assist" => fits("the focus", s("focus"), 500),
+        "experiment_prepare" => {
+            fits("the command", s("command"), 1500)?;
+            fits("the name", s("name"), 60)?;
+            if s("command").lines().count() > 30 {
+                return Err("the command has more than 30 lines and cannot be shown completely in the approval prompt".to_owned());
+            }
+            Ok(())
+        }
+        "experiment_run" => fits("the patch", s("patch"), 6000),
         "agent_spawn" => {
             if s("mode") == "write" {
                 fits("the prompt of a write agent", s("prompt"), 1500)?;
@@ -280,7 +289,8 @@ pub fn grant_label(tool: &str, args: &Value) -> Option<&'static str> {
         "rename_path" => Some("Allow this rename for the session"),
         "agent_spawn" => Some("Allow agents with this mode and claims for the session"),
         "agent_send" => Some("Allow messages to this agent for the session"),
-        "agent_revive" | "agent_discard" | "review_assist" => None,
+        "agent_revive" | "agent_discard" | "review_assist" | "experiment_prepare"
+        | "experiment_run" => None,
         "browser_open" | "browser_navigate" => Some("Allow this site for the session"),
         "browser_click" => Some("Allow clicks in this browser session"),
         "browser_type" => None,
@@ -591,6 +601,15 @@ fn summary_raw(tool: &str, args: &Value) -> Vec<String> {
         "agent_revive" => vec![
             format!("Continue agent {} as a new attempt: {}", s("agentId"), s("message")),
             "The earlier attempt's effects are unknown and are not repeated.".to_owned(),
+        ],
+        "experiment_prepare" => vec![
+            format!("Prepare experiment {}: run `{}` repeatedly and read the metric {}", s("name"), s("command"), args.get("metric").map(|m| m["name"].to_string()).unwrap_or_default()),
+            format!("It will run in an isolated copy of the workspace; permitted patch paths: {}", args.get("permittedPaths").map(Value::to_string).unwrap_or_else(|| "any non-credential path".to_owned())),
+            "Preparing creates the copy only; every measured run is asked about separately.".to_owned(),
+        ],
+        "experiment_run" => vec![
+            format!("Run label {} of experiment {}: executes the command approved for the experiment in its isolated copy", s("label"), s("experimentId")),
+            if s("patch").is_empty() { "No patch: the baseline is measured.".to_owned() } else { format!("The candidate patch is applied to the copy first and the patched code runs:\n{}", s("patch")) },
         ],
         "review_assist" => vec![
             format!("Start read-only reviewer agents for review {}", s("reviewId")),
@@ -1362,11 +1381,19 @@ mod tests {
     #[test]
     fn reviving_and_discarding_agents_are_approved_each_time_and_isolation_changes_the_spawn_grant()
     {
-        for tool in ["agent_revive", "agent_discard", "review_assist"] {
+        for tool in [
+            "agent_revive",
+            "agent_discard",
+            "review_assist",
+            "experiment_prepare",
+            "experiment_run",
+        ] {
             assert!(needs_approval(Category::Control, tool), "{tool}");
             assert!(grant_label(tool, &json!({})).is_none(), "{tool}");
         }
         assert!(!needs_approval(Category::Read, "agent_integrate"));
+        assert!(!needs_approval(Category::Control, "experiment_cancel"));
+        assert!(review("experiment_run", &json!({"patch": "x".repeat(6001)})).is_err());
         let plain = json!({"mode": "write", "claims": ["a"], "prompt": "x"});
         let isolated =
             json!({"mode": "write", "claims": ["a"], "prompt": "x", "isolation": "worktree"});
