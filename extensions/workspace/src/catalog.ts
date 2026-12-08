@@ -2,6 +2,7 @@ import { fileURLToPath } from "node:url";
 import { ProtocolError, type ExecutionEnvelope, type WorkspaceRoot } from "@codemcp/protocol";
 import { resolveCwd, rootFsPath } from "./cwd.js";
 import { gitCommitApply, gitCommitPlan, gitConflicts, gitHunks, gitResolvePreview, gitShow, type CommitPlanStore, type VcsApi } from "./gitops.js";
+import { integrateAgent } from "./agent-integrate.js";
 import { astGrammarInstall, astGrammars, type GrammarFetch } from "./grammars.js";
 import { astSearch, outlineOf, type AstApi } from "./ast.js";
 import { debugAdopt, debugBreakpointAdd, debugBreakpointRemove, debugBreakpoints, debugControl, debugEvaluate, debugInspect, debugLaunch, debugSessions, type DebugRegistry } from "./debug.js";
@@ -407,7 +408,7 @@ function pickArgs(a: Args, keys: string[]): Record<string, unknown> {
 }
 
 async function agentSpawn(a: Args, c: ToolCtx, env: ExecutionEnvelope): Promise<ToolResult> {
-  const agent = agentCall(c, env, "spawn", pickArgs(a, ["prompt", "backend", "mode", "claims", "parentId", "timeoutMs", "idempotencyKey", "root"]));
+  const agent = agentCall(c, env, "spawn", pickArgs(a, ["prompt", "backend", "mode", "claims", "parentId", "timeoutMs", "idempotencyKey", "root", "outputSchema", "isolation"]));
   const task = agentCall(c, env, "task_create", { taskId: agent["agentId"] });
   return { content: text(`Started ${agentLine(agent)}\nUse agent_wait or agent_get with agentId ${String(agent["agentId"])}.`), structuredContent: { ...agent, _task: task } };
 }
@@ -424,7 +425,7 @@ async function agentWait(a: Args, c: ToolCtx, env: ExecutionEnvelope): Promise<T
 }
 
 const agentSimple = (method: string): CatalogEntry["run"] => async (a, c, env) => {
-  const r = agentCall(c, env, method, pickArgs(a, ["agentId", "message", "ifRevision", "state", "parentId", "limit"]));
+  const r = agentCall(c, env, method, pickArgs(a, ["agentId", "message", "ifRevision", "state", "parentId", "limit", "force"]));
   return { content: text(typeof r["agentId"] === "string" ? agentLine(r) : r), structuredContent: r };
 };
 
@@ -500,6 +501,9 @@ export const CATALOG: Record<string, CatalogEntry> = {
   agent_wait: { category: "read", run: agentWait },
   agent_send: { category: "control", run: agentSimple("send") },
   agent_cancel: { category: "control", run: agentSimple("cancel") },
+  agent_revive: { category: "control", run: agentSimple("revive") },
+  agent_discard: { category: "control", run: agentSimple("discard_worktree") },
+  agent_integrate: { category: "read", run: async (a, c, env) => integrateAgent(c, env, agentCall(c, env, "integration_info", { agentId: a["agentId"] }), () => { agentCall(c, env, "integrated", { agentId: a["agentId"] }); }) },
   // Internal: task operations routed by the gateway for the Tasks extension. Not in the advertised tool catalogue.
   agent_task_get: { category: "read", run: agentTask("task_get") },
   agent_task_update: { category: "read", run: agentTask("task_update") },

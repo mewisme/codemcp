@@ -92,7 +92,15 @@ fn main() {
         println!("{{\"type\":\"turn.failed\",\"error\":{{\"message\":\"fake failure\"}}}}");
         std::process::exit(1);
     }
-    let answer = format!("fake answer to: {user}");
+    if let Some((f, t)) = user.strip_prefix("write:").and_then(|w| w.split_once('=')) {
+        let target = std::env::current_dir().unwrap().join(f);
+        std::fs::create_dir_all(target.parent().unwrap()).unwrap();
+        std::fs::write(target, t.replace("\\n", "\n")).unwrap();
+    }
+    let answer = match user.strip_prefix("json:") {
+        Some(j) => j.to_owned(),
+        None => format!("fake answer to: {user}"),
+    };
     println!(
         "{{\"type\":\"item.completed\",\"item\":{{\"id\":\"i0\",\"type\":\"command_execution\",\"command\":\"ls\"}}}}"
     );

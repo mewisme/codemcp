@@ -50,7 +50,7 @@ const need = (c: ToolCtx): EditApi => {
   return c.edit;
 };
 
-async function snapshot(c: ToolCtx, uri: string): Promise<{ text: string; version: number | null; revision: string }> {
+export async function snapshot(c: ToolCtx, uri: string): Promise<{ text: string; version: number | null; revision: string }> {
   const open = c.files.openDocument(uri);
   if (open) return { text: open.text, version: open.version, revision: revisionOf(new TextEncoder().encode(open.text)) };
   const bytes = await c.files.readDisk(uri);
@@ -101,6 +101,8 @@ interface Proposal {
   kind: string;
   createdAt: number;
   files: ProposalFile[];
+  /** Runs after a successful apply (`saved`: the files were written); may return a note for the caller. */
+  onApplied?: ((saved: boolean) => string | undefined) | undefined;
 }
 
 const TTL_MS = 10 * 60_000;
@@ -114,11 +116,11 @@ export class ProposalStore {
 
   constructor(private readonly now: () => number = Date.now) {}
 
-  create(env: ExecutionEnvelope, kind: string, files: ProposalFile[]): Proposal {
+  create(env: ExecutionEnvelope, kind: string, files: ProposalFile[], onApplied?: Proposal["onApplied"]): Proposal {
     this.prune();
     while (this.items.size >= MAX_PROPOSALS) this.items.delete(this.items.keys().next().value as string);
     const id = `prop-${this.now().toString(36)}-${(++this.seq).toString(36)}`;
-    const p: Proposal = { id, caller: env.callerId, generation: env.activationGeneration, kind, createdAt: this.now(), files };
+    const p: Proposal = { id, caller: env.callerId, generation: env.activationGeneration, kind, createdAt: this.now(), files, onApplied };
     this.items.set(id, p);
     return p;
   }
@@ -185,8 +187,8 @@ async function toProposalFiles(c: ToolCtx, edit: EditApi, files: FileEdit[]): Pr
 }
 
 /** Turns computed edits into a stored proposal with diffs; nothing is changed. */
-export async function proposalFromEdits(c: ToolCtx, env: ExecutionEnvelope, kind: string, files: FileEdit[]): Promise<ToolResult> {
-  return describe(c.proposals.create(env, kind, await toProposalFiles(c, need(c), files)));
+export async function proposalFromEdits(c: ToolCtx, env: ExecutionEnvelope, kind: string, files: FileEdit[], onApplied?: Proposal["onApplied"]): Promise<ToolResult> {
+  return describe(c.proposals.create(env, kind, await toProposalFiles(c, need(c), files), onApplied));
 }
 
 /** `lsp_rename`: the language server's rename as a proposal. */
@@ -284,6 +286,7 @@ export async function editApply(a: Record<string, unknown>, c: ToolCtx, env: Exe
   const save = a["save"] === true;
   const out = await c.editor.applyWorkspaceEdit(p.files.map((f) => ({ uri: f.uri, edits: f.edits, expectedVersion: f.expectedVersion })), { save });
   c.proposals.discard(p.id);
+  const note = p.onApplied?.(save);
   const structured = { proposalId: p.id, kind: p.kind, applied: p.files.reduce((n, f) => n + f.edits.length, 0), files: p.files.map((f) => ({ path: f.rel, root: f.root, revisionBefore: f.revision, revisionAfter: f.newRevision, version: out.versions[f.uri] ?? null })), saved: save };
-  return { content: [{ type: "text", text: `Applied proposal ${p.id}: ${structured.applied} edit(s) in ${p.files.length} file(s)${save ? "" : " (unsaved)"}.` }], structuredContent: structured };
+  return { content: [{ type: "text", text: `Applied proposal ${p.id}: ${structured.applied} edit(s) in ${p.files.length} file(s)${save ? "" : " (unsaved)"}.${note ? ` ${note}` : ""}` }], structuredContent: structured };
 }
