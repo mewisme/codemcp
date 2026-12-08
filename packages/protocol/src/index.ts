@@ -56,6 +56,8 @@ export interface Envelope {
   correlationId?: string;
   deadlineUnixMs?: number;
   cancellationId?: string;
+  /** Pairing secret of the workspace bridge (UI host to workspace host only); never logged or echoed. */
+  proof?: string;
   method?: string;
   payload: Record<string, unknown>;
   error?: WireError;
@@ -64,7 +66,7 @@ export interface Envelope {
 const FORBIDDEN_KEYS = new Set(["__proto__", "constructor", "prototype"]);
 const ENVELOPE_KEYS = new Set([
   "v", "kind", "id", "windowInstanceId", "correlationId", "deadlineUnixMs",
-  "cancellationId", "method", "payload", "error",
+  "cancellationId", "proof", "method", "payload", "error",
 ]);
 const IDENT = /^[A-Za-z0-9._:-]+$/;
 const encoder = new TextEncoder();
@@ -109,10 +111,11 @@ export function parseEnvelope(raw: string | Uint8Array): Envelope {
   if (kind !== "request" && kind !== "response" && kind !== "event") throw invalid("frame is not a valid envelope");
   if (typeof value["id"] !== "string") throw invalid("frame is not a valid envelope");
   const env: Envelope = { v: PROTOCOL_VERSION, kind, id: value["id"], payload: {} };
-  for (const k of ["windowInstanceId", "correlationId", "cancellationId", "method"] as const) {
+  for (const k of ["windowInstanceId", "correlationId", "cancellationId", "method", "proof"] as const) {
     const x = value[k];
     if (x === undefined) continue;
     if (typeof x !== "string") throw invalid("frame is not a valid envelope");
+    if (k === "proof" && (x.length > 256 || !IDENT.test(x))) throw invalid("frame is not a valid envelope");
     env[k] = x;
   }
   const dl = value["deadlineUnixMs"];
@@ -164,6 +167,7 @@ export interface RequestOptions {
   windowInstanceId?: string;
   deadlineUnixMs?: number;
   cancellationId?: string;
+  proof?: string;
 }
 
 export function makeRequest(id: string, method: string, payload: Record<string, unknown> = {}, opts: RequestOptions = {}): Envelope {
@@ -171,6 +175,7 @@ export function makeRequest(id: string, method: string, payload: Record<string, 
   if (opts.windowInstanceId !== undefined) env.windowInstanceId = opts.windowInstanceId;
   if (opts.deadlineUnixMs !== undefined) env.deadlineUnixMs = opts.deadlineUnixMs;
   if (opts.cancellationId !== undefined) env.cancellationId = opts.cancellationId;
+  if (opts.proof !== undefined) env.proof = opts.proof;
   return env;
 }
 

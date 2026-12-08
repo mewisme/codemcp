@@ -97,3 +97,14 @@ describe("execution envelope fixtures (identical to crates/protocol)", () => {
     });
   }
 });
+
+describe("bridge proof", () => {
+  it("round-trips and is validated like the Rust codec", () => {
+    const frame = encodeEnvelope(makeRequest("a", "hello", {}, { proof: "0123456789abcdef0123456789abcdef" }));
+    expect(parseEnvelope(frame).proof).toBe("0123456789abcdef0123456789abcdef");
+    for (const bad of ["has space", "x".repeat(300), 7]) {
+      const raw = JSON.stringify({ v: 1, kind: "request", id: "a", method: "hello", proof: bad, payload: {} });
+      expect(() => parseEnvelope(raw), String(bad).slice(0, 10)).toThrow();
+    }
+  });
+});

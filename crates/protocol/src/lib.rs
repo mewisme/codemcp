@@ -118,6 +118,9 @@ pub struct Envelope {
     /// Identifier used to cancel an in-flight request.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub cancellation_id: Option<String>,
+    /// Pairing secret of the workspace bridge (UI host to workspace host only). Never logged or echoed.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub proof: Option<String>,
     /// Method (requests and events).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub method: Option<String>,
@@ -161,6 +164,7 @@ impl Envelope {
             correlation_id: None,
             deadline_unix_ms: None,
             cancellation_id: None,
+            proof: None,
             method: Some(method.to_owned()),
             payload,
             error: None,
@@ -177,6 +181,7 @@ impl Envelope {
             correlation_id: Some(request.id.clone()),
             deadline_unix_ms: None,
             cancellation_id: None,
+            proof: None,
             method: None,
             payload,
             error: None,
@@ -193,6 +198,7 @@ impl Envelope {
             correlation_id: correlation.map(str::to_owned),
             deadline_unix_ms: None,
             cancellation_id: None,
+            proof: None,
             method: None,
             payload: empty_object(),
             error: Some(error),
@@ -253,6 +259,7 @@ pub fn parse_envelope(raw: &[u8]) -> Result<Envelope, ProtocolError> {
         &env.window_instance_id,
         &env.correlation_id,
         &env.cancellation_id,
+        &env.proof,
     ]
     .into_iter()
     .flatten()
@@ -397,6 +404,25 @@ pub fn parse_execution(payload: &Value) -> Result<ExecutionEnvelope, ProtocolErr
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn the_bridge_proof_round_trips_and_is_strictly_validated() {
+        let ok = br#"{"v":1,"kind":"request","id":"a","method":"hello","proof":"0123456789abcdef0123456789abcdef","payload":{}}"#;
+        let e = super::parse_envelope(ok).unwrap();
+        assert_eq!(e.proof.as_deref(), Some("0123456789abcdef0123456789abcdef"));
+        assert!(serde_json::to_string(&e).unwrap().contains("proof"));
+        for bad in [
+            br#"{"v":1,"kind":"request","id":"a","method":"hello","proof":"has space","payload":{}}"#.as_slice(),
+            br#"{"v":1,"kind":"request","id":"a","method":"hello","proof":7,"payload":{}}"#.as_slice(),
+        ] {
+            assert!(super::parse_envelope(bad).is_err());
+        }
+        let long = format!(
+            r#"{{"v":1,"kind":"request","id":"a","method":"hello","proof":"{}","payload":{{}}}}"#,
+            "x".repeat(300)
+        );
+        assert!(super::parse_envelope(long.as_bytes()).is_err());
+    }
+
     use super::*;
     use serde::Deserialize;
 
