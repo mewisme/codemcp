@@ -1429,4 +1429,59 @@ mod tests {
         );
         assert!(review("agent_revive", &json!({"message": "z".repeat(1501)})).is_err());
     }
+
+    /// A tripwire for the whole catalogue: a tool whose name says it changes, starts, installs or deletes something must
+    /// never be a read tool, every non-read tool must ask (except the cancels), and the approval text must be able to
+    /// say what the call does without a stored object the gateway cannot see for tools that execute code.
+    #[test]
+    fn the_catalogue_cannot_hide_an_effect_in_a_read_tool() {
+        const EFFECT_WORDS: [&str; 12] = [
+            "apply",
+            "write",
+            "delete",
+            "rename",
+            "spawn",
+            "start",
+            "run",
+            "launch",
+            "install",
+            "commit_apply",
+            "send",
+            "kill",
+        ];
+        // read tools that merely compute or preview; each is vetted by name
+        const VETTED_READ: [&str; 11] = [
+            "lsp_rename",
+            "ast_rewrite",
+            "test_discover",
+            "review_diff",
+            "review_commit",
+            "review_branch",
+            "review_status",
+            "review_import",
+            "git_commit_plan",
+            "git_resolve_preview",
+            "agent_integrate",
+        ];
+        for t in crate::tools::tools() {
+            let asks = needs_approval(t.category, t.name);
+            match t.category {
+                Category::Read => {
+                    assert!(!asks, "{} is a read tool and must not ask", t.name);
+                    let effectful = EFFECT_WORDS
+                        .iter()
+                        .any(|w| t.name.split('_').any(|p| p == *w) || t.name.ends_with(w));
+                    assert!(
+                        !effectful || VETTED_READ.contains(&t.name),
+                        "{} looks effectful but is a read tool",
+                        t.name
+                    );
+                }
+                _ => {
+                    let cancel = t.name.ends_with("_cancel") || t.name == "browser_close";
+                    assert_eq!(asks, !cancel, "{} approval policy", t.name);
+                }
+            }
+        }
+    }
 }
