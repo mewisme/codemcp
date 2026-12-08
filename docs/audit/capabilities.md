@@ -480,8 +480,8 @@ Baseline facts that shape every row:
   existing_tests: [integration-tests/run.mjs, integration-tests/smoke.mjs]
   verified_evidence: ["win32-x64 and linux-x64 VSIX built, verified, installed in clean hosts; Cursor over WSL Debian passed"]
   upstream_reference: {project: codemcp-main, pinned_commit: e629cc47a131b781def2b90b52c7d531c5c5477c, path: docs/native-execution-release-compatibility.md}
-  needed_delta: "schema version bump with mismatch rejection, migration backups, privacy scan of repository and VSIX"
-  impact: [storage, schema]
+  needed_delta: "privacy scan of repository and VSIX; schemas edited in place with unchanged identifiers"
+  impact: [privacy]
   adr: ADR-0028
   acceptance_tests: ["release: privacy scan; old data opens after upgrade"]
 ```

@@ -13,4 +13,4 @@ Agents carry a workspace generation only (`crates/agents/src/engine.rs`). A reco
 - Mutating tools report `requested`, `admitted`, then `applied`, `failed` or `uncertain`.
 
 ## Consequences
-Envelope and agents schema change (additive, versioned). Old rows get attempt 1.
+The envelope and the agent and operation stores change in place; their identifiers are unchanged.

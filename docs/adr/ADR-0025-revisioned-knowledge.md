@@ -12,4 +12,4 @@ Skills and memory have no revision, so consumers cannot detect staleness or conc
 - No embedding or external index service.
 
 ## Consequences
-Memory schema migration with backup (see ADR-0028).
+The memory store schema changes in place (ADR-0028).

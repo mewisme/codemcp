@@ -1,4 +1,4 @@
-# Risk register, migrations and unexecuted checks
+# Risk register and unexecuted checks
 
 ## Risks
 
@@ -13,14 +13,12 @@
 | R7 | Child worktree deleted with unmerged work | low | data loss | retention markers (ADR-0024) |
 | R8 | Resource URI read across principals or workspaces | medium | disclosure | per-read authorization (ADR-0026) |
 | R9 | Tree-sitter grammars bloat the native addon | medium | package size | measure and record; gate languages |
-| R10 | Store migration corrupts existing memory or agents | low | data loss | backup before migrate (ADR-0028) |
 | R11 | Public APIs cannot run other extensions' tests | certain | feature gap | configured commands, documented limitation |
 
-## Migrations and rollback
+## Schemas
 
-- Agents store: add `attempt` columns with default 1. Rollback: restore the timestamped backup; older binaries ignore the new columns only if the file is copied back before migration.
-- Memory store: add `revision` and `provenance` columns. Same backup rule.
-- Envelope: additive optional fields; older peers reject unknown fields, so versions are checked in the handshake.
+The product is unreleased, so stores and wire shapes change in place with unchanged identifiers and no migrations (ADR-0028).
+Development databases from earlier snapshots are recreated.
 
 ## Unexecuted checks inherited from the release candidate
 
