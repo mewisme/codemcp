@@ -154,6 +154,59 @@ fn vcs_err(e: &codemcp_vcs::VcsError) -> Error {
     )
 }
 
+fn iso_err(m: String) -> Error {
+    Error::new(
+        Status::InvalidArg,
+        serde_json::json!({"code": "InvalidRequest", "message": m}).to_string(),
+    )
+}
+
+/// Creates an isolated Git working copy of `root` for `id` under `scratch` (JSON: path, baseSha, baselineTree, notes).
+#[napi]
+pub fn isolation_create(root: String, scratch: String, id: String) -> Result<String> {
+    let c = codemcp_agents::isolation::create(
+        std::path::Path::new(&root),
+        std::path::Path::new(&scratch),
+        &id,
+    )
+    .map_err(iso_err)?;
+    Ok(serde_json::json!({"path": c.path.to_string_lossy(), "baseSha": c.base_sha, "baselineTree": c.baseline_tree, "notes": c.notes}).to_string())
+}
+
+/// Restores an isolated copy to its baseline tree.
+#[napi]
+pub fn isolation_reset(path: String, scratch: String, baseline_tree: String) -> Result<()> {
+    codemcp_agents::isolation::reset(
+        std::path::Path::new(&path),
+        std::path::Path::new(&scratch),
+        &baseline_tree,
+    )
+    .map_err(iso_err)
+}
+
+/// Applies a unified diff to an isolated copy; returns the touched paths (JSON list).
+#[napi]
+pub fn isolation_apply(path: String, scratch: String, patch: String) -> Result<String> {
+    let paths = codemcp_agents::isolation::apply_patch(
+        std::path::Path::new(&path),
+        std::path::Path::new(&scratch),
+        patch.as_bytes(),
+    )
+    .map_err(iso_err)?;
+    serde_json::to_string(&paths).map_err(|_| Error::new(Status::GenericFailure, "encode"))
+}
+
+/// Removes an isolated copy of `root`.
+#[napi]
+pub fn isolation_remove(root: String, path: String, scratch: String) -> Result<()> {
+    codemcp_agents::isolation::remove(
+        std::path::Path::new(&root),
+        std::path::Path::new(&path),
+        std::path::Path::new(&scratch),
+    )
+    .map_err(iso_err)
+}
+
 /// Reads `git diff` output into files and hunks with stable ids (JSON).
 #[napi]
 pub fn vcs_parse_diff(text: String) -> Result<String> {

@@ -9,7 +9,7 @@
 
 mod backend;
 mod engine;
-mod isolation;
+pub mod isolation;
 
 pub use backend::{
     ActivitySink, AgentBackend, BoxFuture, CodexBackend, Mode, Readiness, TurnOutcome, TurnRequest,

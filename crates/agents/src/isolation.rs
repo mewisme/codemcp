@@ -294,3 +294,45 @@ pub fn remove(root: &Path, wt: &Path, scratch: &Path) -> Result<(), String> {
     let _ = git(root, &hooks, &["worktree", "prune"], None);
     Ok(())
 }
+
+/// Returns the copy to `baseline_tree`: tracked files, the index and untracked files all match it again.
+pub fn reset(wt: &Path, scratch: &Path, baseline_tree: &str) -> Result<(), String> {
+    let hooks = hooks_dir(scratch)?;
+    git(
+        wt,
+        &hooks,
+        &["read-tree", "--reset", "-u", baseline_tree],
+        None,
+    )?;
+    git(wt, &hooks, &["clean", "-fdq"], None)?;
+    Ok(())
+}
+
+/// Applies a unified diff to the copy (all or nothing) and returns the paths it touches.
+pub fn apply_patch(wt: &Path, scratch: &Path, patch: &[u8]) -> Result<Vec<String>, String> {
+    let hooks = hooks_dir(scratch)?;
+    git(
+        wt,
+        &hooks,
+        &["apply", "--check", "--whitespace=nowarn", "-"],
+        Some(patch),
+    )
+    .map_err(|_| "the patch does not apply to the experiment copy".to_owned())?;
+    let names = git(wt, &hooks, &["apply", "--numstat", "-z", "-"], Some(patch))?;
+    git(
+        wt,
+        &hooks,
+        &["apply", "--whitespace=nowarn", "-"],
+        Some(patch),
+    )?;
+    Ok(names
+        .split(|b| *b == 0)
+        .filter(|e| !e.is_empty())
+        .filter_map(|e| {
+            String::from_utf8_lossy(e)
+                .splitn(3, '\t')
+                .nth(2)
+                .map(str::to_owned)
+        })
+        .collect())
+}

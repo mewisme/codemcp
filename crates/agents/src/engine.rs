@@ -1006,9 +1006,9 @@ impl Engine {
             [id],
             |r| Ok((r.get(0)?, r.get(1)?)),
         )?;
-        let root = self.root_of(&a)?;
+        self.root_of(&a)?;
         Ok(
-            json!({"agentId": id, "path": path, "root": root.to_string_lossy(), "baselineTree": tree, "baseSha": a["worktree"]["baseSha"], "changes": a["worktree"]["changes"], "attempt": a["attempt"]}),
+            json!({"agentId": id, "path": path, "rootIndex": a["root"], "baselineTree": tree, "baseSha": a["worktree"]["baseSha"], "changes": a["worktree"]["changes"], "attempt": a["attempt"]}),
         )
     }
 
