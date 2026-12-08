@@ -146,6 +146,11 @@
         "category": "CodeMCP"
       },
       {
+        "command": "codemcp.agents.monitor",
+        "title": "Show Agents…",
+        "category": "CodeMCP"
+      },
+      {
         "command": "codemcp.skills.list",
         "title": "List Skills",
         "category": "CodeMCP"

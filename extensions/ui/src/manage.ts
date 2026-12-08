@@ -89,6 +89,24 @@ export function registerManagement(context: vscode.ExtensionContext, d: ManageDe
     await vscode.window.showQuickPick(items, { title: "CodeMCP skills (project overrides personal; the same list MCP clients see)", placeHolder: items.length ? "Skills found" : "No skills found in .github/skills, .claude/skills, .agents/skills or the personal equivalents" });
   };
 
+  type Agent = { agentId: string; state: string; mode: string; backend: string; statusMessage?: string; parentId?: string; controller?: string; claims?: string[]; turnCount?: number };
+  const agents = async (): Promise<void> => {
+    const identity = d.identity();
+    if (!identity) throw new Error("this window is not attached to the gateway yet");
+    const list = (await d.call("agents.monitor", { identity }))["agents"] as Agent[];
+    const active = (a: Agent): boolean => ["queued", "starting", "working"].includes(a.state);
+    const items = list.map((a) => ({
+      label: `${active(a) ? "$(sync~spin)" : a.state === "failed" || a.state === "interrupted" ? "$(error)" : "$(check)"} ${a.agentId}`,
+      description: `${a.state} · ${a.backend} · ${a.mode}${a.parentId ? ` · child of ${a.parentId}` : ""}`,
+      detail: `${a.statusMessage ?? ""}${a.claims?.length ? ` · claims: ${a.claims.join(", ")}` : ""} · started by ${a.controller ?? "unknown"}`,
+      a,
+    }));
+    const pick = await vscode.window.showQuickPick(items, { title: "CodeMCP agents (every agent of this workspace, whoever started it)", placeHolder: items.length ? "Select a running agent to cancel it" : "No agents yet" });
+    if (!pick || !active(pick.a)) return;
+    const ok = await vscode.window.showWarningMessage(`Cancel agent ${pick.a.agentId}? Its whole process tree is killed; changes it already made are not undone.`, { modal: true }, "Cancel agent");
+    if (ok === "Cancel agent") await d.call("agents.monitor", { identity, cancel: pick.a.agentId });
+  };
+
   let channel: vscode.OutputChannel | undefined;
   const debugContext = async (): Promise<void> => {
     const r = await d.call("context.build", {});
@@ -104,6 +122,7 @@ export function registerManagement(context: vscode.ExtensionContext, d: ManageDe
 
   context.subscriptions.push(
     vscode.commands.registerCommand("codemcp.memory.manage", () => guarded("manage memory", manage)),
+    vscode.commands.registerCommand("codemcp.agents.monitor", () => guarded("show agents", agents)),
     vscode.commands.registerCommand("codemcp.skills.list", () => guarded("list skills", skills)),
     vscode.commands.registerCommand("codemcp.context.debug", () => guarded("build the context preview", debugContext)),
   );
