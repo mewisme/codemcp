@@ -1,0 +1,69 @@
+# Editor UI
+
+CodeMCP is operated entirely from the editor: native views, Quick Picks, modal prompts, the status bar and Settings.
+There is no CLI, TUI, admin website or Webview (so there is no Webview CSP surface).
+
+## Views (Activity Bar → CodeMCP)
+
+| View | Shows | Actions |
+| --- | --- | --- |
+| Active Workspace | which window is active (radio-style ●/○), local/remote identity of every window, host connection, blocked-handoff reason | Activate Here, Deactivate, Pick Workspace, Reconcile (only when blocked) |
+| MCP & Gateway | gateway health, native module, bind address (loopback only), MCP versions, transports, effective tool count, request/error counts and uptime, browser availability | Restart Gateway, Close All Browser Sessions |
+| Tunnels | OpenAI Secure Tunnel, Cloudflare Named, Cloudflare Quick (separate), each with credential status (never the secret), health, origin-authentication posture, safe URLs | enable/disable, set/remove secret (native input + SecretStorage), reconnect, test, start/stop Quick (modal warning first) |
+| Agent Tasks | parent/child tree of all agents (any controller), backend, mode, state, elapsed time, claims | Cancel (confirmation) |
+| Activity & Approvals | approval queue (waiting), recent approvals in this window, tool-call feed (caller, tool, outcome, duration, cause) | Filter by caller/tool/category/approval/outcome, Show Audit Log |
+| Skills | inventory with scope, shadowing, load problems | List/inspect |
+| Memory | memories with verified/unverified provenance | Manage (add, edit, verify, delete, export/import) |
+| Diagnostics | the former `doctor`: editor and host location, workspace host, native module, gateway IPC, MCP endpoint, active workspace, trust, tunnels, browser, editor API feature detection, expected fallbacks | Copy Diagnostics |
+
+Inactive windows run only the lightweight status bar and views; nothing activates automatically on focus, reload or
+restore. Data for a view is fetched only while it is visible (3 s refresh) except Skills and Memory (on show and on
+Refresh).
+
+## Honest states
+
+Every component is exactly one of `connected`, `degraded`, `blocked`, `inactive`, `unsupported`, `not configured`
+(`src/models.ts`, unit-tested). The word is always in the text, never colour alone. Examples: a missing native module is
+*degraded* (and says what still works); no installed browser is *unsupported*; a tunnel with no key is *not
+configured*; a rejected key or blocked lease is *blocked*; another window being active is *inactive*.
+
+## Approvals
+
+Approval prompts are native modal dialogs in the active window's UI host (so for Remote-SSH/WSL/Containers they open in
+the **local** editor) and are queued one at a time. Pending and recent decisions are listed under Activity & Approvals.
+Decisions are in-memory metadata only.
+
+## Settings (Settings → CodeMCP)
+
+| Category | Settings |
+| --- | --- |
+| Workspace | `codemcp.bridge.companionTimeoutMs` |
+| MCP & Security | `codemcp.approvals.timeoutSeconds` (applies when the gateway next starts) |
+| Tunnels | `codemcp.openai.*`, `codemcp.cloudflare.*` (secrets are never settings) |
+| Browser | `codemcp.browser.executablePath`, `codemcp.browser.headless` |
+| Agents | `codemcp.agents.codexPath` |
+
+Skills, memory, performance and privacy have no options today (memory is private to the workspace and never stored in
+the project; audit records are metadata only), so no placeholder settings were added.
+
+## Accessibility and theming
+
+Tree items carry accessibility labels, use codicons and **theme colour tokens only** (`testing.iconPassed`,
+`list.warningForeground`, `list.errorForeground`), so light, dark and high-contrast themes apply. Everything is reachable
+from the keyboard (tree navigation, Command Palette, view title and inline actions); narrow panels truncate descriptions
+and keep full text in tooltips. These properties are enforced by unit tests on the view models (labels, icons, token-only
+colours, unique ids, state words); contrast and screen-reader behaviour in a running editor were **not** measured.
+
+## Commands
+
+`codemcp.activateHere`, `deactivate`, `pickWorkspace`, `reconcile`, `restartGateway`, `showStatus`, `showAuditLog`,
+`views.refresh`, `activity.filter`, `activity.clearFilter`, `diagnostics.copy`, `settings.open`, `agent.cancel`,
+`agent.cancelItem`, `agents.monitor`, `browser.closeAll`, `memory.manage`, `skills.list`, `context.debug`,
+`openai.{setCredential,removeCredential,enable,disable,reconnect,test}`,
+`cloudflare.{setNamedToken,removeNamedToken,named.enable,named.disable,named.reconnect,startQuick,stopQuick}`.
+
+## Not covered
+
+No screenshots were captured, and the real approval-modal click, Cursor/Windsurf visual checks, slow-SSH latency and
+panel rendering at narrow widths are not automated; the view models and the real data paths are tested (unit tests and
+the VS Code 1.93/stable host suites), including multi-window selection in the coordination suites.
