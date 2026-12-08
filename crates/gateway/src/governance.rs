@@ -231,7 +231,7 @@ pub fn review(tool: &str, args: &Value) -> Result<(), String> {
         }
         "browser_type" => fits("the text", s("text"), 300),
         "browser_open" | "browser_navigate" => fits("the URL", s("url"), 2048),
-        "agent_send" => fits("the message", s("message"), 1500),
+        "agent_send" | "agent_revive" => fits("the message", s("message"), 1500),
         "agent_spawn" => {
             if s("mode") == "write" {
                 fits("the prompt of a write agent", s("prompt"), 1500)?;
@@ -279,6 +279,7 @@ pub fn grant_label(tool: &str, args: &Value) -> Option<&'static str> {
         "rename_path" => Some("Allow this rename for the session"),
         "agent_spawn" => Some("Allow agents with this mode and claims for the session"),
         "agent_send" => Some("Allow messages to this agent for the session"),
+        "agent_revive" | "agent_discard" => None,
         "browser_open" | "browser_navigate" => Some("Allow this site for the session"),
         "browser_click" => Some("Allow clicks in this browser session"),
         "browser_type" => None,
@@ -296,7 +297,12 @@ fn grant_scope(tool: &str, args: &Value) -> String {
             args_hash(&json!([g("path"), g("root")]))
         }
         "rename_path" => args_hash(&json!([g("from"), g("to"), g("root")])),
-        "agent_spawn" => args_hash(&json!([g("mode"), g("backend"), g("claims")])),
+        "agent_spawn" => args_hash(&json!([
+            g("mode"),
+            g("backend"),
+            g("claims"),
+            g("isolation")
+        ])),
         "agent_send" => args_hash(&json!([g("agentId")])),
         "browser_click" => args_hash(&json!([g("sessionId")])),
         "browser_open" | "browser_navigate" => {
@@ -541,6 +547,9 @@ fn summary_raw(tool: &str, args: &Value) -> Vec<String> {
                 ),
                 format!("Workspace root index: {root}"),
             ];
+            if s("isolation") == "worktree" {
+                v.push("It works in a separate Git working copy started from your current files; nothing reaches your workspace unless you apply a proposal later.".to_owned());
+            }
             if write {
                 v.push(format!("It may change files. Claimed paths (advisory, not enforced by the agent program): {}", args.get("claims").map(Value::to_string).unwrap_or_default()));
             } else {
@@ -578,6 +587,18 @@ fn summary_raw(tool: &str, args: &Value) -> Vec<String> {
             },
         ],
         "agent_send" => vec![format!("Send to agent {}: {}", s("agentId"), s("message"))],
+        "agent_revive" => vec![
+            format!("Continue agent {} as a new attempt: {}", s("agentId"), s("message")),
+            "The earlier attempt's effects are unknown and are not repeated.".to_owned(),
+        ],
+        "agent_discard" => vec![
+            format!("Delete the isolated working copy of agent {}", s("agentId")),
+            if args.get("force").and_then(Value::as_bool) == Some(true) {
+                "FORCED: changes that were not integrated will be lost.".to_owned()
+            } else {
+                "Refused unless the changes were integrated.".to_owned()
+            },
+        ],
         "rename_path" => vec![
             format!("From: {}", s("from")),
             format!("To: {}", s("to")),
@@ -1331,5 +1352,34 @@ mod tests {
             "{w}"
         );
         assert!(review("git_commit_apply", &json!({"planId": "x".repeat(200)})).is_err());
+    }
+
+    #[test]
+    fn reviving_and_discarding_agents_are_approved_each_time_and_isolation_changes_the_spawn_grant()
+    {
+        for tool in ["agent_revive", "agent_discard"] {
+            assert!(needs_approval(Category::Control, tool), "{tool}");
+            assert!(grant_label(tool, &json!({})).is_none(), "{tool}");
+        }
+        assert!(!needs_approval(Category::Read, "agent_integrate"));
+        let plain = json!({"mode": "write", "claims": ["a"], "prompt": "x"});
+        let isolated =
+            json!({"mode": "write", "claims": ["a"], "prompt": "x", "isolation": "worktree"});
+        assert_ne!(
+            grant_scope("agent_spawn", &plain),
+            grant_scope("agent_spawn", &isolated)
+        );
+        let w = summary(
+            "agent_discard",
+            &json!({"agentId": "agent-1", "force": true}),
+        )
+        .join(" ");
+        assert!(w.contains("FORCED") && w.contains("agent-1"), "{w}");
+        assert!(
+            summary("agent_spawn", &isolated)
+                .join(" ")
+                .contains("separate Git working copy")
+        );
+        assert!(review("agent_revive", &json!({"message": "z".repeat(1501)})).is_err());
     }
 }
