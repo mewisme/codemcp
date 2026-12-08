@@ -1,0 +1,17 @@
+[package]
+name = "codemcp-edit"
+description = "Line-anchored, revision-checked text edits for CodeMCP"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+repository.workspace = true
+rust-version.workspace = true
+
+[dependencies]
+serde = { workspace = true }
+sha2 = "0.11"
+similar = "2"
+thiserror.workspace = true
+
+[lints]
+workspace = true

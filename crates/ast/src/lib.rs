@@ -91,6 +91,9 @@ pub enum AstError {
     /// The pattern is not valid code of the language (or has no single root node).
     #[error("the pattern is not valid {0} code")]
     BadPattern(&'static str),
+    /// The replacement names a metavariable the pattern does not define.
+    #[error("the replacement uses `${0}`, which the pattern does not define")]
+    UnknownVariable(String),
     /// The source is larger than the limit.
     #[error("source is larger than {0} bytes")]
     TooLarge(usize),
@@ -422,4 +425,132 @@ fn collect<D: ast_grep_core::Doc>(
         }
     }
     out
+}
+
+/// One text replacement computed by a rewrite.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct RewriteEdit {
+    /// The code that is replaced.
+    #[serde(flatten)]
+    pub span: Span,
+    /// The code it is replaced with.
+    pub new_text: String,
+}
+
+/// Result of a rewrite: the edits against the original text and the text after applying them.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct RewriteResult {
+    /// Non-overlapping edits in source order.
+    pub edits: Vec<RewriteEdit>,
+    /// The source with every edit applied.
+    pub new_text: String,
+    /// Matches left out because they sit inside an earlier match.
+    pub skipped_nested: usize,
+    /// More matches exist than `max_results`; none beyond the limit are included.
+    pub truncated: bool,
+    /// The original source had syntax errors, so matches may be incomplete.
+    pub has_parse_errors: bool,
+    /// The rewritten text has syntax errors the original did not: the rewrite is probably wrong.
+    pub introduces_parse_errors: bool,
+}
+
+/// Names of the metavariables a replacement template uses (`$A` and `$$$A`).
+fn template_variables(template: &str) -> Vec<String> {
+    let bytes = template.as_bytes();
+    let mut out = Vec::new();
+    let mut i = 0;
+    while i < bytes.len() {
+        if bytes[i] == b'$' {
+            let mut j = i;
+            while j < bytes.len() && bytes[j] == b'$' {
+                j += 1;
+            }
+            let start = j;
+            while j < bytes.len()
+                && (bytes[j].is_ascii_uppercase()
+                    || bytes[j] == b'_'
+                    || (j > start && bytes[j].is_ascii_digit()))
+            {
+                j += 1;
+            }
+            if j > start {
+                out.push(template[start..j].to_owned());
+            }
+            i = j.max(i + 1);
+        } else {
+            i += 1;
+        }
+    }
+    out
+}
+
+/// Computes the edits that replace every match of `pattern` with `replacement` (a template using the pattern's
+/// metavariables). Nothing is written anywhere: the caller previews and applies the edits.
+pub fn rewrite(
+    lang: Lang,
+    source: &str,
+    pattern: &str,
+    replacement: &str,
+    limits: &Limits,
+) -> Result<RewriteResult, AstError> {
+    check_size(source, limits)?;
+    let pat =
+        Pattern::try_new(pattern, lang.support()).map_err(|_| AstError::BadPattern(lang.name()))?;
+    if pat.has_error() {
+        return Err(AstError::BadPattern(lang.name()));
+    }
+    let defined = pat.defined_vars();
+    if let Some(unknown) = template_variables(replacement)
+        .into_iter()
+        .find(|v| !defined.contains(v.as_str()))
+    {
+        return Err(AstError::UnknownVariable(unknown));
+    }
+    let grep = AstGrep::new(source, lang.support());
+    let root = grep.root();
+    let pos = Positions::new(source);
+    let mut edits: Vec<RewriteEdit> = Vec::new();
+    let (mut skipped_nested, mut truncated) = (0, false);
+    let mut last_end = 0;
+    for m in root.find_all(&pat) {
+        let range = m.range();
+        if !edits.is_empty() && range.start < last_end {
+            skipped_nested += 1;
+            continue;
+        }
+        if edits.len() >= limits.max_results {
+            truncated = true;
+            break;
+        }
+        let edit = m.replace_by(replacement);
+        let end = edit.position + edit.deleted_length;
+        let new_text = String::from_utf8_lossy(&edit.inserted_text).into_owned();
+        last_end = end;
+        edits.push(RewriteEdit {
+            span: pos.span(edit.position, end),
+            new_text,
+        });
+    }
+    let mut new_text = String::with_capacity(source.len());
+    let mut cursor = 0;
+    for e in &edits {
+        new_text.push_str(&source[cursor..e.span.start_byte]);
+        new_text.push_str(&e.new_text);
+        cursor = e.span.end_byte;
+    }
+    new_text.push_str(&source[cursor..]);
+    let had_errors = has_error(&root);
+    let introduces = !edits.is_empty()
+        && !had_errors
+        && has_error(&AstGrep::new(new_text.as_str(), lang.support()).root());
+    Ok(RewriteResult {
+        edits,
+        new_text,
+        skipped_nested,
+        truncated,
+        has_parse_errors: had_errors,
+        introduces_parse_errors: introduces,
+    })
 }

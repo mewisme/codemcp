@@ -14,6 +14,7 @@ crate-type = ["cdylib", "rlib"]
 [dependencies]
 codemcp-agents = { path = "../agents" }
 codemcp-ast = { path = "../ast" }
+codemcp-edit = { path = "../edit" }
 codemcp-memory = { path = "../memory" }
 codemcp-protocol = { path = "../protocol" }
 napi.workspace = true

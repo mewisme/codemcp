@@ -44,12 +44,77 @@ pub fn validate_envelope(raw: String) -> Result<String> {
 fn ast_err(e: &codemcp_ast::AstError) -> Error {
     let code = match e {
         codemcp_ast::AstError::BadPattern(_) => "InvalidRequest",
-        codemcp_ast::AstError::TooLarge(_) => "InvalidRequest",
+        codemcp_ast::AstError::TooLarge(_) | codemcp_ast::AstError::UnknownVariable(_) => {
+            "InvalidRequest"
+        }
     };
     Error::new(
         Status::InvalidArg,
         serde_json::json!({"code": code, "message": e.to_string()}).to_string(),
     )
+}
+
+fn edit_err(e: &codemcp_edit::EditError) -> Error {
+    use codemcp_edit::EditError as E;
+    let (code, message) = match e {
+        E::Mismatch {
+            mismatches,
+            context,
+        } => {
+            let stale: Vec<String> = mismatches
+                .iter()
+                .map(|m| format!("{} is now {}", m.given, m.current))
+                .collect();
+            let mut m = format!(
+                "the text changed since the anchors were issued ({}); current lines:\n{context}",
+                stale.join(", ")
+            );
+            if let Some((cut, _)) = m.char_indices().nth(2000) {
+                m.truncate(cut);
+            }
+            ("Conflict", m)
+        }
+        other => ("InvalidRequest", other.to_string()),
+    };
+    Error::new(
+        Status::InvalidArg,
+        serde_json::json!({"code": code, "message": message}).to_string(),
+    )
+}
+
+/// `LINE#HASH|text` rendering of lines `first..=last` (1-based).
+#[napi]
+pub fn edit_anchored_view(text: String, first: u32, last: u32) -> String {
+    codemcp_edit::anchored_view(
+        &text,
+        usize::try_from(first).unwrap_or(usize::MAX),
+        usize::try_from(last).unwrap_or(usize::MAX),
+    )
+}
+
+/// `sha256:` revision of the exact text.
+#[napi]
+pub fn edit_revision(text: String) -> String {
+    codemcp_edit::revision(&text)
+}
+
+/// Unified diff of two texts for `path`.
+#[napi]
+pub fn edit_diff(path: String, old: String, new: String) -> String {
+    codemcp_edit::unified_diff(&path, &old, &new)
+}
+
+/// Validates anchored `edits_json` against `text` and returns the replacements (JSON), or refuses the whole request.
+#[napi]
+pub fn edit_apply_anchored(text: String, edits_json: String) -> Result<String> {
+    let edits: Vec<codemcp_edit::Edit> = serde_json::from_str(&edits_json).map_err(|_| {
+        Error::new(
+            Status::InvalidArg,
+            r#"{"code":"InvalidRequest","message":"edits are not a valid list of anchored edits"}"#,
+        )
+    })?;
+    let applied = codemcp_edit::apply(&text, &edits).map_err(|e| edit_err(&e))?;
+    serde_json::to_string(&applied).map_err(|_| Error::new(Status::GenericFailure, "encode"))
 }
 
 fn ast_limits(max_results: u32, max_snippet_chars: u32) -> codemcp_ast::Limits {
@@ -86,6 +151,32 @@ pub fn ast_search(
         &source,
         &pattern,
         &ast_limits(max_results, max_snippet_chars),
+    )
+    .map_err(|e| ast_err(&e))?;
+    serde_json::to_string(&r).map_err(|_| Error::new(Status::GenericFailure, "encode"))
+}
+
+/// Structural rewrite of `source`: the edits and the rewritten text (JSON). Nothing is written.
+#[napi]
+pub fn ast_rewrite(
+    language: String,
+    source: String,
+    pattern: String,
+    replacement: String,
+    max_results: u32,
+) -> Result<String> {
+    let lang = codemcp_ast::Lang::from_name(&language).ok_or_else(|| {
+        Error::new(
+            Status::InvalidArg,
+            r#"{"code":"UnsupportedCapability","message":"no grammar for this language"}"#,
+        )
+    })?;
+    let r = codemcp_ast::rewrite(
+        lang,
+        &source,
+        &pattern,
+        &replacement,
+        &ast_limits(max_results, 300),
     )
     .map_err(|e| ast_err(&e))?;
     serde_json::to_string(&r).map_err(|_| Error::new(Status::GenericFailure, "encode"))

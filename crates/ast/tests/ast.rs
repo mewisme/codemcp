@@ -1,5 +1,5 @@
 //! Structural search and outline on real source in each bundled language.
-use codemcp_ast::{AstError, Lang, Limits, outline, search};
+use codemcp_ast::{AstError, Lang, Limits, outline, rewrite, search};
 
 const RUST: &str = r#"// call old_api(1) in a comment must not match
 fn caller() {
@@ -165,4 +165,78 @@ fn outline_is_capped_and_languages_resolve_from_paths() {
             .symbols
             .is_empty()
     );
+}
+
+#[test]
+fn rewrite_replaces_code_with_captures_and_leaves_comments_and_strings_alone() {
+    let r = rewrite(
+        Lang::Rust,
+        RUST,
+        "old_api($A)",
+        "new_api($A, true)",
+        &Limits::default(),
+    )
+    .unwrap();
+    assert_eq!(r.edits.len(), 1);
+    assert!(r.new_text.contains("new_api(3, true);"));
+    assert!(r.new_text.contains("// call old_api(1) in a comment"));
+    assert!(r.new_text.contains("\"old_api(2)\""));
+    assert!(!r.introduces_parse_errors && !r.has_parse_errors);
+    // the edits reproduce new_text
+    let mut out = RUST.to_owned();
+    for e in r.edits.iter().rev() {
+        out.replace_range(e.span.start_byte..e.span.end_byte, &e.new_text);
+    }
+    assert_eq!(out, r.new_text);
+}
+
+#[test]
+fn rewrite_handles_nested_matches_unknown_variables_and_broken_results() {
+    let nested = rewrite(
+        Lang::JavaScript,
+        "f(f(1));\n",
+        "f($A)",
+        "g($A)",
+        &Limits::default(),
+    )
+    .unwrap();
+    assert_eq!(nested.edits.len(), 1);
+    assert_eq!(nested.skipped_nested, 1);
+    assert_eq!(
+        nested.new_text, "g(f(1));\n",
+        "the outer match wins; a second run rewrites the inner one"
+    );
+
+    assert_eq!(
+        rewrite(
+            Lang::Rust,
+            RUST,
+            "old_api($A)",
+            "new($B)",
+            &Limits::default()
+        )
+        .unwrap_err(),
+        AstError::UnknownVariable("B".into())
+    );
+    let broken = rewrite(
+        Lang::Rust,
+        RUST,
+        "old_api($A)",
+        "new_api(",
+        &Limits::default(),
+    )
+    .unwrap();
+    assert!(
+        broken.introduces_parse_errors,
+        "a replacement that breaks the syntax is flagged"
+    );
+    let none = rewrite(
+        Lang::Rust,
+        RUST,
+        "nothing_like_this($A)",
+        "x",
+        &Limits::default(),
+    )
+    .unwrap();
+    assert!(none.edits.is_empty() && none.new_text == RUST);
 }
