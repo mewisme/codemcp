@@ -1286,11 +1286,71 @@ impl Engine {
             .into_iter()
             .map(|mut a| {
                 let mut p = public(&a);
+                p["resumable"] = json!(self.resumable(&a));
                 p["controller"] = a["controller"].take();
                 p
             })
             .collect();
         Ok(json!({"agents": agents}))
+    }
+
+    /// Whether a new attempt could continue this agent: it ended without a result it can stand on, it has a session and
+    /// its backend can resume sessions. The editor offers "Revive" only when this is true.
+    fn resumable(&self, a: &Value) -> bool {
+        matches!(a["state"].as_str(), Some("interrupted" | "failed"))
+            && !a["sessionRef"].is_null()
+            && self
+                .inner
+                .cfg
+                .backends
+                .iter()
+                .any(|b| Some(b.id()) == a["backend"].as_str() && b.can_resume())
+    }
+
+    /// Revives any agent (editor user only).
+    pub fn monitor_revive(&self, id: &str, message: &str) -> Result<Value, AgentError> {
+        let controller = self.row(id)?["controller"]
+            .as_str()
+            .unwrap_or_default()
+            .to_owned();
+        self.revive(&controller, id, message)
+    }
+
+    /// Discards the isolated copy of any agent (editor user only).
+    pub fn monitor_discard(&self, id: &str, force: bool) -> Result<Value, AgentError> {
+        let controller = self.row(id)?["controller"]
+            .as_str()
+            .unwrap_or_default()
+            .to_owned();
+        self.discard_worktree(&controller, id, force)
+    }
+
+    /// The copy and baseline of any agent's isolated working copy, for the editor's diff view (editor user only).
+    pub fn monitor_worktree(&self, id: &str) -> Result<Value, AgentError> {
+        let a = self.row(id)?;
+        if a["isolation"] != "worktree"
+            || !matches!(
+                a["worktree"]["state"].as_str(),
+                Some("ready" | "uncertain" | "active")
+            )
+        {
+            return Err(AgentError::Conflict(
+                "there is no isolated copy to show".into(),
+            ));
+        }
+        let (path, tree): (Option<String>, Option<String>) = lock(&self.inner.db).query_row(
+            "SELECT worktree_path, baseline_tree FROM agents WHERE id=?1",
+            [id],
+            |r| Ok((r.get(0)?, r.get(1)?)),
+        )?;
+        match (path, tree) {
+            (Some(p), Some(t)) if Path::new(&p).is_dir() => Ok(
+                json!({"path": p, "baselineTree": t, "changes": a["worktree"]["changes"], "state": a["worktree"]["state"]}),
+            ),
+            _ => Err(AgentError::Conflict(
+                "the isolated copy no longer exists".into(),
+            )),
+        }
     }
 
     /// Cancels any agent (editor user only).
@@ -1517,6 +1577,15 @@ pub fn dispatch(
         "running" => Ok(json!({"running": e.running_count()})),
         "monitor" => e.monitor(),
         "monitor_cancel" => e.monitor_cancel(id()?),
+        "monitor_revive" => e.monitor_revive(
+            id()?,
+            s("message").ok_or_else(|| AgentError::Invalid("message is required".into()))?,
+        ),
+        "monitor_discard" => e.monitor_discard(
+            id()?,
+            args.get("force").and_then(Value::as_bool).unwrap_or(false),
+        ),
+        "monitor_worktree" => e.monitor_worktree(id()?),
         _ => Err(AgentError::Invalid("unknown agent method".into())),
     }
 }

@@ -522,3 +522,67 @@ async fn isolation_is_refused_where_a_faithful_copy_is_impossible() {
             .contains("unresolved merge conflicts")
     );
 }
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn the_editor_monitor_offers_revival_only_where_it_can_work_and_can_act_on_any_agent() {
+    for (resumable, name) in [(true, "mon-yes"), (false, "mon-no")] {
+        let r = rig(name, resumable);
+        let s = spawn(&r.engine, json!({"prompt": "first"}));
+        wait_state(&r.engine, &s, &["idle"]).await;
+        r.engine.send("alice", &s, "hang", None).unwrap();
+        until_working(&r.engine, &s).await;
+        r.engine.fence_all();
+        wait_state(&r.engine, &s, &["interrupted"]).await;
+        let row = |e: &Engine| {
+            e.monitor().unwrap()["agents"]
+                .as_array()
+                .unwrap()
+                .iter()
+                .find(|a| a["agentId"] == s.as_str())
+                .cloned()
+                .unwrap()
+        };
+        assert_eq!(row(&r.engine)["resumable"], json!(resumable), "{name}");
+        assert!(
+            row(&r.engine)["sessionRef"].is_null(),
+            "the session reference never leaves the engine"
+        );
+        if resumable {
+            r.engine.bind(2, vec![r.root.clone()]);
+            let v = r.engine.monitor_revive(&s, "carry on").unwrap();
+            assert_eq!(v["attempt"], 2);
+            wait_state(&r.engine, &s, &["idle"]).await;
+            assert_eq!(
+                row(&r.engine)["resumable"],
+                json!(false),
+                "a live agent is not revivable"
+            );
+        } else {
+            assert!(matches!(
+                r.engine.monitor_revive(&s, "carry on"),
+                Err(AgentError::Conflict(_))
+            ));
+        }
+    }
+
+    // a copy can be inspected and discarded by the editor user without owning the agent
+    let r = rig("mon-copy", true);
+    let p = spawn(
+        &r.engine,
+        json!({"prompt": "write:a.txt=changed\n", "mode": "write", "claims": ["a.txt"], "isolation": "worktree"}),
+    );
+    wait_state(&r.engine, &p, &["idle"]).await;
+    let w = r.engine.monitor_worktree(&p).unwrap();
+    assert_eq!(w["state"], "ready");
+    assert!(Path::new(w["path"].as_str().unwrap()).is_dir());
+    assert_eq!(w["changes"]["files"][0]["path"], "a.txt");
+    assert!(matches!(
+        r.engine.monitor_discard(&p, false),
+        Err(AgentError::Conflict(_))
+    ));
+    assert_eq!(
+        r.engine.monitor_discard(&p, true).unwrap()["worktree"]["state"],
+        "discarded"
+    );
+    assert!(r.engine.monitor_worktree(&p).is_err());
+}
