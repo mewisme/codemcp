@@ -267,8 +267,19 @@ async fn parallelism_queue_and_backend_limits_hold_under_load() {
         r.backend.peak.load(Ordering::SeqCst)
     );
     assert_eq!(r.backend.calls.load(Ordering::SeqCst), 30);
-    // FIFO: the first started is the first spawned
-    assert_eq!(r.backend.log.lock().unwrap()[0].0, "sleep:40 job0");
+    // FIFO: the first three to start (they start together, so their relative order is not defined) are the first three
+    // spawned, and nothing later started before them
+    let mut first: Vec<String> = r
+        .backend
+        .log
+        .lock()
+        .unwrap()
+        .iter()
+        .take(3)
+        .map(|(p, _)| p.clone())
+        .collect();
+    first.sort();
+    assert_eq!(first, ["sleep:40 job0", "sleep:40 job1", "sleep:40 job2"]);
 
     let q = rig_with("queue", |c| {
         c.max_parallel = 1;
