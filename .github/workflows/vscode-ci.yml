@@ -47,12 +47,18 @@ jobs:
         run: pnpm run test:host
       - name: Package VSIX
         run: pnpm run package
+      - name: Verify packages (no developer paths, credentials or private references)
+        run: pnpm run verify:vsix
+      - name: Checksums, SBOM and manifest (nothing is published)
+        run: pnpm run release:manifest
       - uses: actions/upload-artifact@v4
         with:
           name: vsix-${{ matrix.os }}
           path: |
             dist-vsix/*.vsix
-            dist-vsix/SHA256SUMS-*.txt
+            dist-vsix/SHA256SUMS*.txt
+            dist-vsix/SBOM.cdx.json
+            dist-vsix/release-manifest.json
           retention-days: 7
 
   audit:
@@ -69,5 +75,5 @@ jobs:
       - uses: dtolnay/rust-toolchain@master
         with:
           toolchain: 1.100.0
-      - run: cargo install cargo-audit --locked
-      - run: cargo audit
+      - run: cargo install cargo-deny --locked
+      - run: cargo deny check

@@ -18,14 +18,16 @@
     "build": "pnpm run build:rust && pnpm run build:ts",
     "typecheck": "tsc -b",
     "lint": "eslint . && cargo fmt --all --check && cargo clippy --workspace --all-targets -- -D warnings",
-    "test:ts": "vitest run",
+    "test:ts": "cargo build -p codemcp-agents --bin fake-codex && vitest run",
     "test:rust": "cargo test --workspace",
     "test:host": "pnpm --filter codemcp-integration-tests run test",
     "test": "pnpm run test:ts && pnpm run test:rust",
     "versions:check": "node scripts/sync-versions.mjs --check",
     "versions:set": "node scripts/sync-versions.mjs --set",
     "package": "node scripts/package.mjs",
-    "audit": "pnpm audit --prod && cargo audit"
+    "audit": "pnpm audit --prod && cargo deny check",
+    "verify:vsix": "node scripts/verify-vsix.mjs",
+    "release:manifest": "node scripts/release.mjs"
   },
   "devDependencies": {
     "@eslint/js": "^10.0.0",
