@@ -2,8 +2,8 @@
 //! and sends it to exactly that window. Handoffs after this point fail the call; they never redirect it.
 
 use crate::governance::{
-    AuditEvent, Decision, Grants, RateLimiter, audit_args_fingerprint, fingerprint, needs_approval,
-    parse_answer, summary,
+    AuditEvent, Decision, Grants, RateLimiter, audit_args_fingerprint, fingerprint, grant_label,
+    needs_approval, parse_answer, review, summary,
 };
 use crate::hub::Hub;
 use crate::tools::WORKSPACE_RESOURCE;
@@ -119,6 +119,7 @@ impl HubBackend {
             "generation": env.activation_generation,
             "operationId": env.operation_id,
             "summary": summary(&env.tool, &env.args),
+            "sessionScope": grant_label(&env.tool, &env.args),
         });
         let denied = |m: &str| ProtocolError::new(ErrorCode::ApprovalDenied, m);
         let answer = match self
@@ -140,10 +141,12 @@ impl HubBackend {
         };
         match parse_answer(&answer, &approval_id, &fp)? {
             Decision::AllowOnce => Ok("once"),
-            Decision::AllowSession => {
+            Decision::AllowSession if grant_label(&env.tool, &env.args).is_some() => {
                 self.grants.grant(env);
                 Ok("session")
             }
+            // A session grant was not on offer for this call (or the answer is forged): it counts as "once" only.
+            Decision::AllowSession => Ok("once"),
             Decision::Deny => Err(denied("the user denied this action")),
         }
     }
@@ -159,41 +162,86 @@ impl HubBackend {
         let mut approval = "none";
         let mut operation = String::new();
         let mut generation = 0;
+        let mut recorded = false;
         let result = async {
             self.limiter.check(&ctx.caller, tool.category)?;
             let mut env = self.bind(ctx, tool, args)?;
             operation.clone_from(&env.operation_id);
             generation = env.activation_generation;
             if needs_approval(tool.category, tool.name) {
+                review(tool.name, &env.args)
+                    .map_err(|m| ProtocolError::new(ErrorCode::InvalidRequest, m))?;
                 approval = "denied";
                 approval = self.approve(ctx, &env).await?;
                 // The wait for the user must not eat the call's own time budget.
                 env.deadline_unix_ms = now_ms() + deadline_ms(tool.name, &env.args);
             }
-            if tool.name.starts_with("browser_") {
-                browser_exec(&self.hub.browser, &env).await
-            } else {
-                self.hub.execute(env).await
-            }
+            // From here the call is dispatched. It is finished and audited by a task of its own, so a caller that
+            // disconnects (or a tunnel deadline that drops this future) can neither leave the operation open in the
+            // coordinator nor skip the audit record.
+            recorded = true;
+            let hub = Arc::clone(&self.hub);
+            let browser = tool.name.starts_with("browser_");
+            let (name, category, principal, op, generation, approval, fp) = (
+                tool.name,
+                tool.category.as_str(),
+                ctx.caller.clone(),
+                operation.clone(),
+                generation,
+                approval,
+                fp.clone(),
+            );
+            let task = tokio::spawn(async move {
+                let r = if browser {
+                    browser_exec(&hub.browser, &env).await
+                } else {
+                    hub.execute(env).await
+                };
+                hub.audit.record(AuditEvent {
+                    seq: 0,
+                    at_unix_ms: now_ms(),
+                    tool: name.to_owned(),
+                    category,
+                    principal,
+                    operation_id: op,
+                    generation,
+                    approval,
+                    outcome: match &r {
+                        Ok(_) => "ok".to_owned(),
+                        Err(e) => e.code.to_string(),
+                    },
+                    duration_ms: u64::try_from(started.elapsed().as_millis()).unwrap_or(u64::MAX),
+                    args_fingerprint: fp,
+                });
+                r
+            });
+            task.await.unwrap_or_else(|_| {
+                Err(ProtocolError::new(
+                    ErrorCode::Internal,
+                    "the call ended unexpectedly",
+                ))
+            })
         }
         .await;
-        let outcome = match &result {
-            Ok(_) => "ok".to_owned(),
-            Err(e) => e.code.to_string(),
-        };
-        self.hub.audit.record(AuditEvent {
-            seq: 0,
-            at_unix_ms: now_ms(),
-            tool: tool.name.to_owned(),
-            category: tool.category.as_str(),
-            principal: ctx.caller.clone(),
-            operation_id: operation,
-            generation,
-            approval,
-            outcome,
-            duration_ms: u64::try_from(started.elapsed().as_millis()).unwrap_or(u64::MAX),
-            args_fingerprint: fp,
-        });
+        if !recorded {
+            let outcome = match &result {
+                Ok(_) => "ok".to_owned(),
+                Err(e) => e.code.to_string(),
+            };
+            self.hub.audit.record(AuditEvent {
+                seq: 0,
+                at_unix_ms: now_ms(),
+                tool: tool.name.to_owned(),
+                category: tool.category.as_str(),
+                principal: ctx.caller.clone(),
+                operation_id: operation,
+                generation,
+                approval,
+                outcome,
+                duration_ms: u64::try_from(started.elapsed().as_millis()).unwrap_or(u64::MAX),
+                args_fingerprint: fp,
+            });
+        }
         result
     }
 }
@@ -444,6 +492,13 @@ impl Backend for HubBackend {
                 TaskOp::Cancel => ("agent_task_cancel", codemcp_protocol::Category::Control),
             };
             let payload = async {
+                // A credential limited to read scope cannot cancel anything, and vice versa.
+                if !ctx.allows(cat) {
+                    return Err(ProtocolError::new(
+                        ErrorCode::InvalidRequest,
+                        "unknown task",
+                    ));
+                }
                 self.limiter
                     .check(&ctx.caller, codemcp_protocol::Category::Read)?;
                 let env = self.bind_named(ctx, name, cat, json!({"taskId": task_id}))?;

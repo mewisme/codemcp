@@ -231,7 +231,7 @@ impl AccessVerifier {
     /// trigger this, but a flood of bogus kids cannot turn into a flood of fetches).
     async fn refresh(&self) -> Result<(), AccessError> {
         {
-            let c = self
+            let mut c = self
                 .cache
                 .lock()
                 .unwrap_or_else(std::sync::PoisonError::into_inner);
@@ -244,6 +244,8 @@ impl AccessVerifier {
                     Ok(())
                 };
             }
+            // Reserve the attempt BEFORE fetching: concurrent requests with an unknown key id must not each start a fetch.
+            c.last_attempt = Some(Instant::now());
         }
         let fetched = self.source.fetch().await;
         let mut c = self

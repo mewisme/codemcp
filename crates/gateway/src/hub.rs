@@ -121,11 +121,17 @@ impl Hub {
         format!("{prefix}{}", self.seq.fetch_add(1, Ordering::Relaxed) + 1)
     }
 
-    /// Registers the connection of an authenticated window (a previous connection of the same window is dropped).
-    pub fn attach(&self, window: &str, tx: mpsc::Sender<String>) -> u64 {
+    /// Registers the connection of an authenticated window. A window that is still connected cannot be taken over by a
+    /// second connection that merely knows its id (ids are broadcast to every window): `None` means refused. A window
+    /// whose previous connection is gone reconnects normally.
+    pub fn attach(&self, window: &str, tx: mpsc::Sender<String>) -> Option<u64> {
         let id = self.seq.fetch_add(1, Ordering::Relaxed) + 1;
-        self.lock().conns.insert(window.to_owned(), Conn { id, tx });
-        id
+        let mut g = self.lock();
+        if g.conns.get(window).is_some_and(|c| !c.tx.is_closed()) {
+            return None;
+        }
+        g.conns.insert(window.to_owned(), Conn { id, tx });
+        Some(id)
     }
 
     /// Connection closed: the window is gone (holder released or blocked), pending requests to it fail.

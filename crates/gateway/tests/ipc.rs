@@ -575,3 +575,47 @@ async fn a_corrupt_database_is_quarantined_and_generations_stay_ahead() {
     }));
     g.shutdown().await;
 }
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn a_connected_window_cannot_be_taken_over_by_a_connection_that_only_knows_its_id() {
+    let (g, dir) = gateway("takeover").await;
+    let w = Client::connect(&dir, "victim", ok_responder()).await;
+    w.register("/proj/a").await;
+    w.activate().await;
+    // An attacker with the token (same user) learns every window id from state broadcasts and tries to attach as the holder.
+    let rejected = Client::connect_with(&dir, "victim", ok_responder(), None, None).await;
+    assert!(
+        matches!(rejected, Err(codemcp_protocol::ErrorCode::InvalidRequest)),
+        "second connection with the same window id is refused"
+    );
+    // the real window keeps its connection and its lease
+    assert!(
+        w.request("coordinator.getState", json!({}))
+            .await
+            .error
+            .is_none()
+    );
+    assert_eq!(g.hub.lease().unwrap().window_id.as_deref(), Some("victim"));
+    // once the real window is gone, the id can reconnect normally
+    w.close();
+    eventually(
+        || {
+            g.hub
+                .lease()
+                .map(|l| l.window_id.is_none())
+                .unwrap_or(false)
+                || g.hub
+                    .lease()
+                    .map(|l| l.state != codemcp_coordinator::State::Active)
+                    .unwrap_or(false)
+        },
+        "the lease to notice the disconnect",
+    )
+    .await;
+    let again = Client::connect_with(&dir, "victim", ok_responder(), None, None).await;
+    assert!(
+        again.is_ok(),
+        "a reconnect after the old connection ended works"
+    );
+    g.shutdown().await;
+}

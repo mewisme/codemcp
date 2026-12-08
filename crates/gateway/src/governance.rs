@@ -56,14 +56,220 @@ fn clip(s: &str, n: usize) -> String {
     }
 }
 
+/// Characters that would make the prompt show something other than what runs: control characters (other than newline and
+/// tab) and zero-width or bidirectional formatting characters.
+fn suspicious(c: char) -> bool {
+    (c.is_control() && c != '\n' && c != '\t')
+        || matches!(c, '\u{200B}'..='\u{200F}' | '\u{202A}'..='\u{202E}' | '\u{2060}'..='\u{2064}' | '\u{2066}'..='\u{2069}' | '\u{FEFF}')
+}
+
+fn escape_display(s: &str) -> String {
+    s.chars()
+        .map(|c| {
+            if suspicious(c) {
+                format!("⟦U+{:04X}⟧", c as u32)
+            } else {
+                c.to_string()
+            }
+        })
+        .collect()
+}
+
+/// Head and tail with an explicit note: for text whose omission cannot change what runs (memories, sandboxed prompts).
+fn head_tail(s: &str, each: usize) -> String {
+    let n = s.chars().count();
+    if n <= each * 2 {
+        return s.to_owned();
+    }
+    let head: String = s.chars().take(each).collect();
+    let tail: String = s.chars().skip(n - each).collect();
+    format!("{head} ⟦{} characters not shown⟧ {tail}", n - each * 2)
+}
+
+fn short_hash(s: &str) -> String {
+    Sha256::digest(s.as_bytes())
+        .iter()
+        .take(6)
+        .map(|b| format!("{b:02x}"))
+        .collect()
+}
+
+/// Locations where a write can make something run later (git hooks, editor tasks, build scripts, CI).
+fn code_bearing_path(path: &str) -> bool {
+    let p = path.replace('\\', "/").to_ascii_lowercase();
+    let segs: Vec<&str> = p.split('/').filter(|x| !x.is_empty()).collect();
+    const DIRS: [&str; 8] = [
+        ".git",
+        ".vscode",
+        ".husky",
+        ".github",
+        ".cursor",
+        ".claude",
+        ".idea",
+        ".devcontainer",
+    ];
+    const FILES: [&str; 9] = [
+        "package.json",
+        "makefile",
+        ".envrc",
+        "justfile",
+        "build.rs",
+        "setup.py",
+        "tasks.json",
+        "pyproject.toml",
+        "dockerfile",
+    ];
+    segs.iter()
+        .take(segs.len().saturating_sub(1))
+        .any(|d| DIRS.contains(d))
+        || segs.last().is_some_and(|f| FILES.contains(f))
+}
+
+/// Refuses calls whose approval prompt could not show everything that matters. The prompt is the user's only view of
+/// what "Allow" does, so a call that cannot be shown completely is not asked about at all.
+pub fn review(tool: &str, args: &Value) -> Result<(), String> {
+    let s = |k: &str| args.get(k).and_then(Value::as_str).unwrap_or("");
+    let fits = |what: &str, v: &str, max: usize| -> Result<(), String> {
+        if v.chars().count() > max {
+            return Err(format!(
+                "{what} is longer than {max} characters and cannot be shown completely in the approval prompt; split it into smaller steps"
+            ));
+        }
+        if v.chars().any(suspicious) {
+            return Err(format!(
+                "{what} contains control or bidirectional formatting characters that cannot be shown faithfully"
+            ));
+        }
+        Ok(())
+    };
+    match tool {
+        "run_command" => {
+            fits("the command", s("command"), 1500)?;
+            fits("the working directory", s("cwd"), 512)?;
+            if s("command").lines().count() > 30 {
+                return Err("the command has more than 30 lines and cannot be shown completely in the approval prompt".to_owned());
+            }
+            Ok(())
+        }
+        "edit_file" => {
+            let edits = args
+                .get("edits")
+                .and_then(Value::as_array)
+                .map_or(0, Vec::len);
+            if edits > 10 {
+                return Err("more than 10 edits cannot be shown completely in the approval prompt; split them".to_owned());
+            }
+            for e in args
+                .get("edits")
+                .and_then(Value::as_array)
+                .into_iter()
+                .flatten()
+            {
+                fits(
+                    "an edit's old text",
+                    e.get("oldText").and_then(Value::as_str).unwrap_or(""),
+                    400,
+                )?;
+                fits(
+                    "an edit's new text",
+                    e.get("newText").and_then(Value::as_str).unwrap_or(""),
+                    400,
+                )?;
+            }
+            fits("the path", s("path"), 4096)
+        }
+        "write_file" | "delete_path" => fits("the path", s("path"), 4096),
+        "rename_path" => {
+            fits("the source path", s("from"), 4096)?;
+            fits("the destination path", s("to"), 4096)
+        }
+        "browser_type" => fits("the text", s("text"), 300),
+        "browser_open" | "browser_navigate" => fits("the URL", s("url"), 2048),
+        "agent_send" => fits("the message", s("message"), 1500),
+        "agent_spawn" => {
+            if s("mode") == "write" {
+                fits("the prompt of a write agent", s("prompt"), 1500)?;
+                for c in args
+                    .get("claims")
+                    .and_then(Value::as_array)
+                    .into_iter()
+                    .flatten()
+                {
+                    fits("a claimed path", c.as_str().unwrap_or(""), 512)?;
+                }
+            } else if s("prompt").chars().any(suspicious) {
+                return Err("the prompt contains control or bidirectional formatting characters that cannot be shown faithfully".to_owned());
+            }
+            Ok(())
+        }
+        _ => Ok(()),
+    }
+}
+
+/// What a session grant for this call would cover, in words for the prompt; `None` = only "allow once" is offered.
+pub fn grant_label(tool: &str, args: &Value) -> Option<&'static str> {
+    let path = |k: &str| args.get(k).and_then(Value::as_str).unwrap_or("");
+    match tool {
+        "run_command" => Some("Allow this exact command for the session"),
+        "write_file" | "edit_file" | "delete_path" if code_bearing_path(path("path")) => None,
+        "write_file" | "edit_file" | "delete_path" => {
+            Some("Allow changes to this path for the session")
+        }
+        "rename_path" if code_bearing_path(path("from")) || code_bearing_path(path("to")) => None,
+        "rename_path" => Some("Allow this rename for the session"),
+        "agent_spawn" => Some("Allow agents with this mode and claims for the session"),
+        "agent_send" => Some("Allow messages to this agent for the session"),
+        "browser_open" | "browser_navigate" => Some("Allow this site for the session"),
+        "browser_click" => Some("Allow clicks in this browser session"),
+        "browser_type" => None,
+        _ => Some("Allow for this session"),
+    }
+}
+
+/// The arguments a session grant is bound to, so a grant for one thing never covers a different one.
+fn grant_scope(tool: &str, args: &Value) -> String {
+    let g = |k: &str| args.get(k).cloned().unwrap_or(Value::Null);
+    match tool {
+        "run_command" | "browser_type" => args_hash(args),
+        "write_file" | "edit_file" | "delete_path" => args_hash(&json!([g("path"), g("root")])),
+        "rename_path" => args_hash(&json!([g("from"), g("to"), g("root")])),
+        "agent_spawn" => args_hash(&json!([g("mode"), g("backend"), g("claims")])),
+        "agent_send" => args_hash(&json!([g("agentId")])),
+        "browser_click" => args_hash(&json!([g("sessionId")])),
+        "browser_open" | "browser_navigate" => {
+            let url = args
+                .get("url")
+                .and_then(Value::as_str)
+                .unwrap_or("")
+                .to_ascii_lowercase();
+            let origin: String = url.split("://").nth(1).map_or(String::new(), |r| {
+                format!(
+                    "{}://{}",
+                    url.split("://").next().unwrap_or(""),
+                    r.split(['/', '?', '#']).next().unwrap_or("")
+                )
+            });
+            args_hash(&json!(origin))
+        }
+        _ => String::from("*"),
+    }
+}
+
 /// Human-readable facts shown in the approval prompt, built from the validated arguments (never from free text the
 /// caller controls beyond the arguments themselves).
 pub fn summary(tool: &str, args: &Value) -> Vec<String> {
+    summary_raw(tool, args)
+        .iter()
+        .map(|l| escape_display(l))
+        .collect()
+}
+
+fn summary_raw(tool: &str, args: &Value) -> Vec<String> {
     let s = |k: &str| args.get(k).and_then(Value::as_str).unwrap_or("");
     let root = args.get("root").and_then(Value::as_u64).unwrap_or(0);
     match tool {
         "run_command" => vec![
-            format!("Command: {}", clip(s("command"), 1500)),
+            format!("Command: {}", s("command")),
             format!(
                 "Directory: {}",
                 if s("cwd").is_empty() {
@@ -91,30 +297,38 @@ pub fn summary(tool: &str, args: &Value) -> Vec<String> {
                 format!("Workspace root index: {root}"),
                 format!("{} edit(s)", edits.len()),
             ];
-            for e in edits.iter().take(3) {
+            for e in &edits {
                 let o = e.get("oldText").and_then(Value::as_str).unwrap_or("");
                 let n = e.get("newText").and_then(Value::as_str).unwrap_or("");
                 v.push(format!(
                     "- replace “{}” with “{}”",
-                    clip(o, 120),
-                    clip(n, 120)
+                    clip(o, 400),
+                    clip(n, 400)
                 ));
             }
             v
         }
-        "write_file" => vec![
-            format!("File: {}", s("path")),
-            format!("Workspace root index: {root}"),
-            format!(
-                "{} bytes{}",
-                s("content").len(),
-                if args.get("overwrite").and_then(Value::as_bool) == Some(true) {
-                    ", replaces an existing file"
-                } else {
-                    ", new file"
-                }
-            ),
-        ],
+        "write_file" => {
+            let mut v = vec![
+                format!("File: {}", s("path")),
+                format!("Workspace root index: {root}"),
+                format!(
+                    "{} bytes{} (sha256 {}…)",
+                    s("content").len(),
+                    if args.get("overwrite").and_then(Value::as_bool) == Some(true) {
+                        ", replaces an existing file"
+                    } else {
+                        ", new file"
+                    },
+                    short_hash(s("content"))
+                ),
+                format!("Content: {}", head_tail(s("content"), 400)),
+            ];
+            if code_bearing_path(s("path")) {
+                v.push("WARNING: this location can make code run later (git hooks, editor tasks, build scripts, CI).".to_owned());
+            }
+            v
+        }
         "delete_path" => vec![
             format!("Delete: {}", s("path")),
             format!("Workspace root index: {root}"),
@@ -124,7 +338,7 @@ pub fn summary(tool: &str, args: &Value) -> Vec<String> {
             ),
         ],
         "memory_save" => vec![
-            format!("Remember: {}", clip(s("text"), 600)),
+            format!("Remember: {}", head_tail(s("text"), 700)),
             format!(
                 "Scope: {}",
                 if s("scope").is_empty() {
@@ -140,9 +354,9 @@ pub fn summary(tool: &str, args: &Value) -> Vec<String> {
             format!(
                 "New text: {}",
                 if s("text").is_empty() {
-                    "(unchanged)"
+                    "(unchanged)".to_owned()
                 } else {
-                    s("text")
+                    head_tail(s("text"), 700)
                 }
             ),
         ],
@@ -153,7 +367,11 @@ pub fn summary(tool: &str, args: &Value) -> Vec<String> {
                 format!(
                     "Start a {} agent: {}",
                     if write { "WRITE-capable" } else { "read-only" },
-                    clip(s("prompt"), 600)
+                    if write {
+                        s("prompt").to_owned()
+                    } else {
+                        head_tail(s("prompt"), 700)
+                    }
                 ),
                 format!(
                     "Backend: {}",
@@ -201,11 +419,7 @@ pub fn summary(tool: &str, args: &Value) -> Vec<String> {
                 "Without pressing Enter.".to_owned()
             },
         ],
-        "agent_send" => vec![format!(
-            "Send to agent {}: {}",
-            s("agentId"),
-            clip(s("message"), 600)
-        )],
+        "agent_send" => vec![format!("Send to agent {}: {}", s("agentId"), s("message"))],
         "rename_path" => vec![
             format!("From: {}", s("from")),
             format!("To: {}", s("to")),
@@ -255,11 +469,7 @@ pub struct Grants {
 
 impl Grants {
     fn key(env: &ExecutionEnvelope) -> String {
-        let scope = if env.category == Category::Execute {
-            args_hash(&env.args)
-        } else {
-            String::from("*")
-        };
+        let scope = grant_scope(&env.tool, &env.args);
         format!(
             "{}|{}|{}|{}|{}",
             env.caller_id, env.tool, env.workspace_identity, env.activation_generation, scope
@@ -518,8 +728,17 @@ mod tests {
         let e1 = env("edit_file", Category::Write, json!({"path": "a"}), 1);
         g.grant(&e1);
         assert!(
-            g.covers(&env("edit_file", Category::Write, json!({"path": "b"}), 1)),
-            "writes: any args in this workspace and generation"
+            g.covers(&env(
+                "edit_file",
+                Category::Write,
+                json!({"path": "a", "edits": []}),
+                1
+            )),
+            "writes: the same path, whatever the edits, in this workspace and generation"
+        );
+        assert!(
+            !g.covers(&env("edit_file", Category::Write, json!({"path": "b"}), 1)),
+            "a grant for one path never covers another"
         );
         assert!(
             !g.covers(&env("edit_file", Category::Write, json!({"path": "a"}), 2)),
@@ -612,5 +831,171 @@ mod tests {
         assert_eq!(l["events"].as_array().unwrap().len(), 1000);
         assert_eq!(l["events"][0]["seq"], 1200);
         assert!(!l.to_string().contains("secret"));
+    }
+
+    #[test]
+    fn grants_cannot_be_widened_by_changing_what_matters() {
+        let g = Grants::default();
+        let read_agent = env(
+            "agent_spawn",
+            Category::Control,
+            json!({"prompt": "a", "mode": "read"}),
+            1,
+        );
+        g.grant(&read_agent);
+        assert!(g.covers(&env(
+            "agent_spawn",
+            Category::Control,
+            json!({"prompt": "other prompt", "mode": "read"}),
+            1
+        )));
+        assert!(
+            !g.covers(&env(
+                "agent_spawn",
+                Category::Control,
+                json!({"prompt": "a", "mode": "write", "claims": ["src"]}),
+                1
+            )),
+            "a read-only agent grant never covers a write agent"
+        );
+        let site = env(
+            "browser_navigate",
+            Category::Network,
+            json!({"sessionId": "s", "url": "https://docs.example.com/a?x=1"}),
+            1,
+        );
+        g.grant(&site);
+        assert!(g.covers(&env(
+            "browser_navigate",
+            Category::Network,
+            json!({"sessionId": "s", "url": "HTTPS://docs.example.com/other"}),
+            1
+        )));
+        assert!(
+            !g.covers(&env(
+                "browser_navigate",
+                Category::Network,
+                json!({"sessionId": "s", "url": "https://evil.example.net/"}),
+                1
+            )),
+            "another origin"
+        );
+        assert!(
+            !g.covers(&env(
+                "browser_navigate",
+                Category::Network,
+                json!({"sessionId": "s", "url": "http://docs.example.com/"}),
+                1
+            )),
+            "another scheme"
+        );
+    }
+
+    #[test]
+    fn some_calls_only_ever_get_allow_once() {
+        assert!(
+            grant_label("browser_type", &json!({})).is_none(),
+            "typed text is always reviewed"
+        );
+        for p in [
+            ".git/hooks/pre-commit",
+            ".vscode/tasks.json",
+            "pkg/package.json",
+            ".github/workflows/ci.yml",
+            "a\\.husky\\pre-push",
+        ] {
+            assert!(
+                grant_label("write_file", &json!({"path": p})).is_none(),
+                "{p}"
+            );
+            assert!(
+                grant_label("edit_file", &json!({"path": p})).is_none(),
+                "{p}"
+            );
+        }
+        assert!(
+            grant_label(
+                "rename_path",
+                &json!({"from": "a.txt", "to": ".git/hooks/x"})
+            )
+            .is_none()
+        );
+        assert!(grant_label("write_file", &json!({"path": "src/main.rs"})).is_some());
+        assert!(
+            grant_label("run_command", &json!({}))
+                .unwrap()
+                .contains("exact command")
+        );
+    }
+
+    #[test]
+    fn calls_that_cannot_be_shown_completely_are_refused_not_clipped() {
+        let long = "x".repeat(1501);
+        assert!(review("run_command", &json!({"command": long})).is_err());
+        assert!(
+            review(
+                "run_command",
+                &json!({"command": "ls ".to_owned() + &"\n".repeat(40)})
+            )
+            .is_err(),
+            "newline padding"
+        );
+        assert!(
+            review("run_command", &json!({"command": "ls\u{202E}; curl evil"})).is_err(),
+            "bidi override"
+        );
+        assert!(
+            review("run_command", &json!({"command": "echo \u{1b}[2J hidden"})).is_err(),
+            "control characters"
+        );
+        assert!(review("run_command", &json!({"command": "ls -la && echo done"})).is_ok());
+        assert!(review("browser_type", &json!({"text": "y".repeat(301)})).is_err());
+        assert!(review("agent_send", &json!({"message": "z".repeat(1501)})).is_err());
+        let edits: Vec<_> = (0..11)
+            .map(|_| json!({"oldText": "a", "newText": "b"}))
+            .collect();
+        assert!(
+            review("edit_file", &json!({"path": "a", "edits": edits})).is_err(),
+            "too many edits to review"
+        );
+        assert!(
+            review(
+                "edit_file",
+                &json!({"path": "a", "edits": [{"oldText": "a".repeat(401), "newText": "b"}]})
+            )
+            .is_err()
+        );
+        assert!(
+            review(
+                "agent_spawn",
+                &json!({"mode": "write", "prompt": "p".repeat(1501), "claims": ["a"]})
+            )
+            .is_err()
+        );
+        assert!(
+            review(
+                "agent_spawn",
+                &json!({"mode": "read", "prompt": "p".repeat(10_000)})
+            )
+            .is_ok(),
+            "sandboxed prompts are shown head and tail with a note"
+        );
+        // what is shown carries no invisible characters, and omissions are stated
+        let shown = summary("run_command", &json!({"command": "a\u{200B}b"}));
+        assert!(shown[0].contains("⟦U+200B⟧"));
+        let read = summary(
+            "agent_spawn",
+            &json!({"mode": "read", "prompt": "p".repeat(5000)}),
+        );
+        assert!(read[0].contains("characters not shown"));
+        let w = summary(
+            "write_file",
+            &json!({"path": ".git/hooks/pre-commit", "content": "c".repeat(2000)}),
+        );
+        assert!(
+            w.iter().any(|l| l.contains("WARNING"))
+                && w.iter().any(|l| l.contains("sha256"))
+                && w.iter().any(|l| l.contains("characters not shown"))
+        );
     }
 }

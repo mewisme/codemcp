@@ -180,7 +180,17 @@ async fn serve_conn(hub: Arc<Hub>, stream: Stream) {
         );
         return finish(writer, tx).await;
     }
-    let conn_id = hub.attach(&window, tx.clone());
+    let Some(conn_id) = hub.attach(&window, tx.clone()) else {
+        reply(
+            &tx,
+            &reject(
+                Some(&auth),
+                ErrorCode::InvalidRequest,
+                "this window is already connected",
+            ),
+        );
+        return finish(writer, tx).await;
+    };
     reply(&tx, &Envelope::ok_response(&auth, "g0", hub.auth_payload()));
 
     // --- request loop
