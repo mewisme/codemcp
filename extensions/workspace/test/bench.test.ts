@@ -15,7 +15,7 @@ import { nodeFileAccess } from "../src/files-node.js";
 import { fakeEditor, uriOf, type OpenDocs } from "./support/fake-editor.js";
 
 const enabled = process.env.CODEMCP_BENCH === "1";
-const FILES = 400;
+const FILES = Number(process.env.CODEMCP_BENCH_FILES ?? 400);
 const LINES = 200;
 let base: string;
 let roots: WorkspaceRoot[];
