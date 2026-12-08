@@ -9,6 +9,15 @@ import { CATALOG, type ToolCtx } from "../src/catalog.js";
 import { ContextCache } from "../src/context.js";
 import { nodeFileAccess } from "../src/files-node.js";
 import { fakeEditor, uriOf, type OpenDocs } from "./support/fake-editor.js";
+import { createRequire } from "node:module";
+import { dirname, resolve } from "node:path";
+import { fileURLToPath } from "node:url";
+import { loadNative } from "../src/native.js";
+import { PROTOCOL_VERSION } from "@codemcp/protocol";
+
+// The REAL native module provides linear-time regular expressions for search_text.
+const here = dirname(fileURLToPath(import.meta.url));
+const nativeApi = loadNative(resolve(here, ".."), join(tmpdir(), "cm-cat-native-stage"), { componentVersion: "0.1.0", protocolVersion: PROTOCOL_VERSION }, { load: (f) => createRequire(import.meta.url)(f) as unknown, platform: process.platform, arch: process.arch }).api;
 
 let base: string;
 let a: string;
@@ -19,7 +28,7 @@ const open: OpenDocs = new Map();
 const editor = fakeEditor(open);
 const files = nodeFileAccess(open);
 const ac = new AbortController();
-const ctx = (): ToolCtx => ({ files, editor, roots, signal: ac.signal, memory: () => undefined, context: new ContextCache(), agents: () => undefined, home: undefined });
+const ctx = (): ToolCtx => ({ files, editor, roots, signal: ac.signal, memory: () => undefined, context: new ContextCache(), agents: () => undefined, home: undefined, regex: nativeApi ? (p, ci) => new nativeApi.RegexSearch(p, ci) : undefined });
 const env = (tool: string, category: ExecutionEnvelope["category"], args: Record<string, unknown>): ExecutionEnvelope => ({ requestId: "r", operationId: "o", callerId: "c", windowInstanceId: "w", workspaceIdentity: "ws", activationGeneration: 1, tool, category, args, deadlineUnixMs: Date.now() + 60_000 });
 const run = (tool: string, args: Record<string, unknown>) => CATALOG[tool]!.run(args, ctx(), env(tool, CATALOG[tool]!.category, args));
 const sc = (r: Awaited<ReturnType<typeof run>>) => r.structuredContent;
@@ -40,6 +49,24 @@ beforeAll(() => {
 });
 afterAll(() => rmSync(base, { recursive: true, force: true }));
 
+describe("credential files are never handed to MCP clients", () => {
+  it("read_file refuses secret stores, search skips them, lookalikes stay readable", async () => {
+    mkdirSync(join(a, ".ssh"), { recursive: true });
+    mkdirSync(join(a, ".git"), { recursive: true });
+    for (const [p, body] of [[".env", "TOKEN=hunter2-secret-value"], [".env.local", "X=1"], [".ssh/id_rsa", "PRIVATE"], [".git/config", "[remote]"], ["server.pem", "PEM"], [".env.example", "TOKEN=changeme"], ["notes-key.txt", "plain"], [".ssh/id_rsa.pub", "pub"]] as const) writeFileSync(join(a, p), body);
+    for (const p of [".env", ".env.local", ".ssh/id_rsa", ".git/config", "server.pem", ".ssh/id_rsa.pub"]) {
+      await expect(run("read_file", { path: p }), p).rejects.toMatchObject({ code: "InvalidRequest", message: expect.stringContaining("holds credentials") });
+    }
+    for (const p of [".env.example", "notes-key.txt"]) expect(sc(await run("read_file", { path: p }))).toBeDefined();
+    const hits = sc(await run("search_text", { query: "hunter2-secret-value" }));
+    expect(hits["matches"]).toEqual([]);
+    expect(JSON.stringify(hits)).not.toContain("hunter2");
+    // the same applies to differently-cased and encoded spellings (they resolve to the same segments)
+    await expect(run("read_file", { path: ".ENV" })).rejects.toMatchObject({ code: "InvalidRequest" });
+    await expect(run("read_file", { path: "%2eenv" })).rejects.toMatchObject({ code: "InvalidRequest" });
+  });
+});
+
 describe("read tools", () => {
   it("list_files honours globs, excludes, limits and roots", async () => {
     expect(sc(await run("list_files", { pattern: "src/**/*.ts" }))["files"]).toEqual(["src/main.ts", "src/util.ts"]);
@@ -49,6 +76,20 @@ describe("read tools", () => {
     expect(sc(await run("list_files", { maxResults: 1 }))).toMatchObject({ count: 1, truncated: true });
     expect(sc(await run("list_files", { root: 1 }))["files"]).toEqual(["other.txt"]);
     for (const bad of ["../*", "/etc/*", "a\\b"]) await expect(run("list_files", { pattern: bad })).rejects.toMatchObject({ code: "InvalidRequest" });
+  });
+
+  it("search_text cannot be frozen by a catastrophic pattern, and refuses what it cannot run safely", async () => {
+    expect(nativeApi, "native module staged").toBeDefined();
+    writeFileSync(join(a, "src", "evil.txt"), `${"a".repeat(60)}!\n`);
+    const t0 = Date.now();
+    const r = sc(await run("search_text", { query: "(a+)+$", regex: true, glob: "src/evil.txt" }));
+    expect(Date.now() - t0, "linear-time engine").toBeLessThan(2000);
+    expect(r["matches"]).toBeDefined();
+    await expect(run("search_text", { query: "(unclosed", regex: true })).rejects.toMatchObject({ code: "InvalidRequest" });
+    await expect(run("search_text", { query: "x{1000}{1000}{1000}", regex: true })).rejects.toMatchObject({ code: "InvalidRequest" });
+    const c = { ...ctx(), regex: undefined };
+    await expect(CATALOG["search_text"]!.run({ query: "a+", regex: true }, c, env("search_text", "read", {}))).rejects.toMatchObject({ code: "UnsupportedCapability" });
+    expect(sc(await run("search_text", { query: "a+b", glob: "src/evil.txt" }))["matches"]).toEqual([]);
   });
 
   it("search_text finds literal and regex matches, prefers dirty buffers, skips binaries", async () => {

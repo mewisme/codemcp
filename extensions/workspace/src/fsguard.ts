@@ -5,6 +5,27 @@ import { ProtocolError } from "@codemcp/protocol";
  * (or be interpreted differently by another layer) is rejected before any filesystem call; symlink escapes are
  * checked separately against canonical paths.
  */
+/**
+ * Files that hold credentials. MCP clients (including remote ones behind a tunnel) are never handed their content by the
+ * read tools: the user can still open them in the editor, or approve an explicit command. This is a safety net against
+ * accidental exposure, not a guarantee: a shell command, once approved, can read anything the user can.
+ */
+export function isSensitivePath(segs: string[]): boolean {
+  const lower = segs.map((s) => s.toLowerCase());
+  const name = lower[lower.length - 1] ?? "";
+  const dirs = lower.slice(0, -1);
+  if (name === ".env" || (name.startsWith(".env.") && !/\.(example|sample|template|dist|defaults)$/.test(name))) return true;
+  if ([".npmrc", ".pypirc", ".netrc", ".git-credentials", ".dockercfg", "credentials.json", "secrets.json"].includes(name)) return true;
+  if (/^id_(rsa|dsa|ecdsa|ed25519)(?!.*\.pub$)/.test(name)) return true;
+  if (/\.(pem|key|p12|pfx|kdbx|ppk|jks|keystore)$/.test(name)) return true;
+  if (dirs.includes(".ssh") || dirs.includes(".gnupg")) return true;
+  if (dirs.includes(".aws") && (name === "credentials" || name === "config")) return true;
+  if (dirs.at(-1) === ".git" && name === "config") return true;
+  return false;
+}
+
+export const SENSITIVE_MESSAGE = "this file holds credentials; CodeMCP does not return it to MCP clients. Open it in the editor yourself.";
+
 export function splitRelative(rel: string): string[] {
   const bad = (m: string) => new ProtocolError("InvalidRequest", m);
   if (rel.length === 0 || rel.length > 4096) throw bad("path length is out of range");

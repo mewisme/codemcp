@@ -360,6 +360,7 @@ dependencies = [
  "napi",
  "napi-build",
  "napi-derive",
+ "regex",
  "serde_json",
  "tokio",
 ]

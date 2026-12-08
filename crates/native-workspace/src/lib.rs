@@ -96,6 +96,49 @@ impl MemoryStore {
     }
 }
 
+/// A compiled regular expression that matches in time linear in the input (no backtracking): user-supplied patterns
+/// from MCP clients can never freeze the extension host the way a JavaScript RegExp can.
+#[napi]
+pub struct RegexSearch {
+    re: regex::Regex,
+}
+
+#[napi]
+impl RegexSearch {
+    /// Compiles `pattern`; invalid or excessively large patterns are refused.
+    #[napi(constructor)]
+    pub fn new(pattern: String, case_insensitive: bool) -> Result<Self> {
+        let re = regex::RegexBuilder::new(&pattern)
+            .case_insensitive(case_insensitive)
+            .size_limit(1 << 20)
+            .dfa_size_limit(4 << 20)
+            .nest_limit(50)
+            .build()
+            .map_err(|_| Error::new(Status::InvalidArg, "invalid regular expression"))?;
+        Ok(Self { re })
+    }
+
+    /// First match of every line of `text` as JSON `[{line, column, text}]` (at most `max`).
+    #[napi]
+    pub fn scan(&self, text: String, max: u32) -> String {
+        let mut out = Vec::new();
+        for (i, line) in text.split('\n').enumerate() {
+            if out.len() >= max as usize {
+                break;
+            }
+            let line = line.strip_suffix('\r').unwrap_or(line);
+            if let Some(m) = self.re.find(line) {
+                out.push(serde_json::json!({
+                    "line": i + 1,
+                    "column": line[..m.start()].chars().count() + 1,
+                    "text": line.chars().take(300).collect::<String>(),
+                }));
+            }
+        }
+        serde_json::Value::Array(out).to_string()
+    }
+}
+
 /// Agent engine of one workspace: owns a small runtime that runs agent programs in the background. Calls are JSON in,
 /// JSON out and never block on an agent (long waits are polled by the caller).
 #[napi]

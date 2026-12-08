@@ -23,6 +23,7 @@ const fakeApi = (version: string, protocolVersion = 1): NativeApi => ({
   echoAsync: async (v) => v,
   MemoryStore: class { call(): string { return "{}"; } close(): void {} } as unknown as NativeApi["MemoryStore"],
   AgentEngine: class {} as unknown as NativeApi["AgentEngine"],
+  RegexSearch: class {} as unknown as NativeApi["RegexSearch"],
 });
 
 describe("loadNative (real dlopen failures; fake loader only for version cases)", () => {

@@ -17,6 +17,7 @@ codemcp-memory = { path = "../memory" }
 codemcp-protocol = { path = "../protocol" }
 napi.workspace = true
 napi-derive.workspace = true
+regex = "1"
 serde_json.workspace = true
 tokio = { workspace = true, features = ["rt-multi-thread", "time"] }
 

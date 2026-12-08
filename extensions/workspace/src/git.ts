@@ -1,4 +1,6 @@
 import { execFile } from "node:child_process";
+import { existsSync } from "node:fs";
+import { delimiter, isAbsolute, join } from "node:path";
 import { ProtocolError } from "@codemcp/protocol";
 import { splitRelative } from "./fsguard.js";
 import { safeEnv } from "./redact.js";
@@ -33,9 +35,45 @@ export interface GitResult {
   truncated: boolean;
 }
 
-export function runGit(args: string[], cwd: string, maxBytes: number, signal: AbortSignal): Promise<GitResult> {
+let resolvedGit: string | undefined;
+
+/**
+ * Absolute path of git, found on the PATH entries that are absolute directories. Passing a bare name would let Windows
+ * resolve it against the workspace (the child's cwd) first, so a git.exe planted in a project would run instead.
+ */
+export function resolveGit(pathVar: string | undefined = process.env["PATH"] ?? process.env["Path"], platform: string = process.platform): string | undefined {
+  const names = platform === "win32" ? ["git.exe"] : ["git"];
+  for (const dir of (pathVar ?? "").split(delimiter)) {
+    if (dir === "" || !isAbsolute(dir)) continue;
+    for (const n of names) {
+      const p = join(dir, n);
+      if (existsSync(p)) return p;
+    }
+  }
+  return undefined;
+}
+
+/**
+ * Git runs clean/smudge/process filter drivers named by the repository's own config for `status` and `diff`. A repository
+ * that defines such a program (other than git-lfs) could therefore make a read-only tool run it, so git is not run there.
+ */
+async function assertNoFilterDrivers(git: string, cwd: string, signal: AbortSignal): Promise<void> {
+  const out = await new Promise<string>((resolve) => {
+    execFile(git, ["--no-pager", "config", "--includes", "--get-regexp", "^filter\\..*\\.(clean|smudge|process)$"], { cwd, env: { ...safeEnv(process.env), GIT_CONFIG_NOSYSTEM: "1" }, timeout: 5000, windowsHide: true, encoding: "utf8", signal }, (_e, stdout) => resolve(typeof stdout === "string" ? stdout : ""));
+  });
+  for (const line of out.split("\n")) {
+    const value = line.split(/\s+/).slice(1).join(" ").trim();
+    if (value !== "" && !/^git-lfs(\s|$)/.test(value)) throw new ProtocolError("InvalidRequest", "this repository defines Git filter drivers (programs Git would run for status and diff); CodeMCP does not run git there. Inspect the repository yourself.");
+  }
+}
+
+export async function runGit(args: string[], cwd: string, maxBytes: number, signal: AbortSignal): Promise<GitResult> {
+  resolvedGit ??= resolveGit();
+  const git = resolvedGit;
+  if (git === undefined) throw new ProtocolError("UnsupportedCapability", "git is not installed on the workspace host");
+  await assertNoFilterDrivers(git, cwd, signal);
   return new Promise((resolve, reject) => {
-    const child = execFile("git", args, { cwd, env: { ...safeEnv(process.env), GIT_TERMINAL_PROMPT: "0", GIT_OPTIONAL_LOCKS: "0", GIT_CONFIG_NOSYSTEM: "1" }, timeout: 20_000, maxBuffer: maxBytes + 1, windowsHide: true, encoding: "buffer", signal }, (err, stdout, stderr) => {
+    const child = execFile(git, args, { cwd, env: { ...safeEnv(process.env), GIT_TERMINAL_PROMPT: "0", GIT_OPTIONAL_LOCKS: "0", GIT_CONFIG_NOSYSTEM: "1" }, timeout: 20_000, maxBuffer: maxBytes + 1, windowsHide: true, encoding: "buffer", signal }, (err, stdout, stderr) => {
       const out = Buffer.from(stdout);
       if (err) {
         const e = err as NodeJS.ErrnoException & { code?: string | number };

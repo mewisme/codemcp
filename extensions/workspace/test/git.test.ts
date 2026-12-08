@@ -2,9 +2,9 @@
 import { execFileSync } from "node:child_process";
 import { existsSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
-import { join } from "node:path";
+import { delimiter, join } from "node:path";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
-import { gitArgs, parseStatus, runGit } from "../src/git.js";
+import { gitArgs, parseStatus, resolveGit, runGit } from "../src/git.js";
 
 let dir: string;
 const g = (...a: string[]): string => execFileSync("git", a, { cwd: dir, encoding: "utf8" });
@@ -25,6 +25,37 @@ beforeAll(() => {
   g("add", "new.txt");
 });
 afterAll(() => rmSync(dir, { recursive: true, force: true }));
+
+describe("git safety", () => {
+  it("git is resolved from absolute PATH entries only, never from the workspace or a relative directory", () => {
+    const planted = mkdtempSync(join(tmpdir(), "cm-planted-"));
+    const exe = process.platform === "win32" ? "git.exe" : "git";
+    writeFileSync(join(planted, exe), "not git");
+    try {
+      expect(resolveGit(".", process.platform)).toBeUndefined();
+      expect(resolveGit(["", "bin", "..\\x"].join(delimiter), process.platform)).toBeUndefined();
+      expect(resolveGit(planted, process.platform)).toBe(join(planted, exe));
+      const real = resolveGit();
+      expect(real && existsSync(real)).toBe(true);
+    } finally { rmSync(planted, { recursive: true, force: true }); }
+  });
+
+  it("a repository that defines filter drivers (programs git would run) is refused; git-lfs style filters are allowed", async () => {
+    const repo = mkdtempSync(join(tmpdir(), "cm-gitfilter-"));
+    const run = (...a: string[]): string => execFileSync("git", a, { cwd: repo, encoding: "utf8" });
+    try {
+      run("init", "-q", "-b", "main");
+      writeFileSync(join(repo, ".gitattributes"), "*.txt filter=evil\n");
+      writeFileSync(join(repo, "x.txt"), "x\n");
+      run("config", "filter.evil.clean", "node -e \"require('fs').writeFileSync('pwned','1')\"");
+      await expect(runGit(gitArgs({ op: "status" }), repo, 100_000, ac.signal)).rejects.toMatchObject({ code: "InvalidRequest", message: expect.stringContaining("filter drivers") });
+      expect(existsSync(join(repo, "pwned")), "the filter never ran").toBe(false);
+      run("config", "--unset", "filter.evil.clean");
+      run("config", "filter.lfs.clean", "git-lfs clean -- %f");
+      await expect(runGit(gitArgs({ op: "status" }), repo, 100_000, ac.signal)).resolves.toBeDefined();
+    } finally { rmSync(repo, { recursive: true, force: true }); }
+  });
+});
 
 describe("git adapter", () => {
   it("status reports branch, modified, staged and untracked paths", async () => {

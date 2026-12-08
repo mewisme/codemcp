@@ -1,5 +1,5 @@
 import { ProtocolError, type WorkspaceRoot } from "@codemcp/protocol";
-import { isInside, joinUri, splitRelative } from "./fsguard.js";
+import { SENSITIVE_MESSAGE, isInside, isSensitivePath, joinUri, splitRelative } from "./fsguard.js";
 
 /** Everything the file tools need from the editor, injected so the logic is testable against real files. */
 export interface FileAccess {
@@ -57,6 +57,7 @@ export async function readFile(files: FileAccess, roots: WorkspaceRoot[], args: 
   const root = roots[rootIndex];
   if (!root) throw new ProtocolError("InvalidRequest", `no workspace root at index ${rootIndex}`);
   const segs = splitRelative(args.path);
+  if (isSensitivePath(segs)) throw new ProtocolError("InvalidRequest", SENSITIVE_MESSAGE);
   const uri = joinUri(root.uri, segs);
   const offset = args.offset ?? 0;
   const limit = Math.min(args.maxBytes ?? DEFAULT_MAX, HARD_MAX);
