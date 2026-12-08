@@ -14,7 +14,16 @@ fn main() {
         println!("{}", codemcp_gateway::VERSION);
         return;
     }
-    let Ok(cfg) = Config::from_env() else {
+    let cfg = Config::from_env();
+    if std::env::args().nth(1).as_deref() == Some("--state-dir") {
+        // Single source of truth for the coordination directory: clients ask the binary instead of re-deriving it.
+        match cfg {
+            Ok(c) => println!("{}", c.state_dir.display()),
+            Err(_) => std::process::exit(1),
+        }
+        return;
+    }
+    let Ok(cfg) = cfg else {
         eprintln!("no per-user state directory available");
         std::process::exit(1);
     };
