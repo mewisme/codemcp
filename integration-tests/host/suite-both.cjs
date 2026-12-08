@@ -170,7 +170,7 @@ exports.run = async function run() {
     const st = await vscode.commands.executeCommand("_codemcp.getStatus");
     const me = st.coordination.windows.find((w) => w.windowId === st.windowInstanceId);
     let n = 0;
-    const CATS = { read_file: "read", list_files: "read", search_text: "read", get_diagnostics: "read", find_symbols: "read", go_to_definition: "read", find_references: "read", git_status: "read", git_diff: "read", git_log: "read", skill_list: "read", skill_read: "read", project_context: "read", memory_search: "read", memory_list: "read", memory_save: "write", memory_update: "write", memory_delete: "write", agent_spawn: "control", agent_list: "read", agent_get: "read", agent_wait: "read", agent_send: "control", agent_cancel: "control", agent_task_get: "read", edit_file: "write", write_file: "write", delete_path: "write", rename_path: "write", run_command: "execute" };
+    const CATS = { read_file: "read", list_files: "read", search_text: "read", get_diagnostics: "read", find_symbols: "read", go_to_definition: "read", find_references: "read", find_implementations: "read", document_symbols: "read", hover: "read", code_actions: "read", git_status: "read", git_diff: "read", git_log: "read", skill_list: "read", skill_read: "read", project_context: "read", memory_search: "read", memory_list: "read", memory_save: "write", memory_update: "write", memory_delete: "write", agent_spawn: "control", agent_list: "read", agent_get: "read", agent_wait: "read", agent_send: "control", agent_cancel: "control", agent_task_get: "read", edit_file: "write", write_file: "write", delete_path: "write", rename_path: "write", run_command: "execute" };
     const tool = (name, args) => vscode.commands.executeCommand("_codemcp.bridgeCall", "exec", {
       requestId: "suite-" + ++n, operationId: "suite-op-" + n, callerId: "suite", windowInstanceId: st.windowInstanceId, workspaceIdentity: me.workspaceIdentity,
       activationGeneration: st.coordination.generation, tool: name, category: CATS[name], args, deadlineUnixMs: Date.now() + 60000,
@@ -227,6 +227,10 @@ exports.run = async function run() {
       vscode.languages.registerWorkspaceSymbolProvider({ provideWorkspaceSymbols: () => [new vscode.SymbolInformation("suiteSymbol", vscode.SymbolKind.Function, "", target)] }),
       vscode.languages.registerDefinitionProvider(selector, { provideDefinition: () => target }),
       vscode.languages.registerReferenceProvider(selector, { provideReferences: () => [target] }),
+      vscode.languages.registerImplementationProvider(selector, { provideImplementation: () => target }),
+      vscode.languages.registerHoverProvider(selector, { provideHover: () => new vscode.Hover(new vscode.MarkdownString("suite hover text")) }),
+      vscode.languages.registerDocumentSymbolProvider(selector, { provideDocumentSymbols: () => [new vscode.DocumentSymbol("outer", "detail", vscode.SymbolKind.Class, new vscode.Range(0, 0, 0, 5), new vscode.Range(0, 0, 0, 5))] }),
+      vscode.languages.registerCodeActionsProvider(selector, { provideCodeActions: () => [Object.assign(new vscode.CodeAction("suite fix", vscode.CodeActionKind.QuickFix), { edit: new vscode.WorkspaceEdit(), isPreferred: true })] }),
     ];
     try {
       const sy = await sc("find_symbols", { query: "suite" });
@@ -235,6 +239,20 @@ exports.run = async function run() {
       assert.ok(df.locations.some((x) => x.path === "a.txt"), JSON.stringify(df));
       const rr = await sc("find_references", { path: "a.txt", line: 1, column: 1 });
       assert.ok(rr.locations.length >= 1, JSON.stringify(rr));
+      const im = await sc("find_implementations", { path: "a.txt", line: 1, column: 1 });
+      assert.ok(im.locations.some((x) => x.path === "a.txt"), JSON.stringify(im));
+      const hv = await sc("hover", { path: "a.txt", line: 1, column: 1 });
+      assert.ok(hv.hover.some((x) => x.includes("suite hover text")), JSON.stringify(hv));
+      const ds = await sc("document_symbols", { path: "a.txt" });
+      assert.equal(ds.source, "documentSymbolProvider");
+      assert.ok(ds.symbols.some((x) => x.name === "outer" && x.kind === "Class" && x.startLine === 1), JSON.stringify(ds));
+      const ca = await sc("code_actions", { path: "a.txt", startLine: 1 });
+      assert.ok(ca.actions.some((x) => x.title === "suite fix" && x.isPreferred && x.hasEdit), JSON.stringify(ca));
+      const ro = await sc("read_file", { path: "a.txt", outline: true });
+      assert.ok(/^sha256:[0-9a-f]{64}$/.test(ro.revision) && ro.outline.length === 1, JSON.stringify(ro));
+      const lr = await sc("read_file", { path: "a.txt", startLine: 1, endLine: 1 });
+      assert.equal(lr.startLine, 1);
+      assert.equal(lr.revision, ro.revision, "the revision identifies the text, not the call");
     } finally {
       for (const x of subs) x.dispose();
       diags.dispose();

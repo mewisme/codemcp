@@ -41,14 +41,17 @@ fn catalogue() -> Vec<ToolDef> {
         ToolDef {
             name: "read_file",
             title: "Read file",
-            description: "Read a UTF-8 text file from the active workspace. `path` is relative to a workspace root (absolute paths, `..`, backslashes and symlinks leaving the root are rejected). Unsaved editor changes are returned when the file is open and dirty. Binary files are refused. Output is limited to maxBytes (default 262144, at most 1048576).",
+            description: "Read a UTF-8 text file from the active workspace. `path` is relative to a workspace root (absolute paths, `..`, backslashes and symlinks leaving the root are rejected). Unsaved editor changes are returned when the file is open and dirty. Binary files are refused. Every result carries a content `revision` (sha256 of the exact text) and `lineCount`. Read by byte `offset` or by `startLine`/`endLine`. Output is limited to maxBytes (default 262144, at most 1048576); `nextOffset` or `nextStartLine` continues a truncated read.",
             input_schema: json!({
                 "type": "object",
                 "properties": {
                     "path": {"type": "string", "minLength": 1, "maxLength": 4096, "description": "File path relative to a workspace root."},
                     "root": {"type": "integer", "minimum": 0, "maximum": 63, "description": "Index of the workspace root (multi-root workspaces). Defaults to 0."},
                     "offset": {"type": "integer", "minimum": 0, "description": "Byte offset to start reading at."},
-                    "maxBytes": {"type": "integer", "minimum": 1, "maximum": 1_048_576, "description": "Maximum bytes to return."}
+                    "maxBytes": {"type": "integer", "minimum": 1, "maximum": 1_048_576, "description": "Maximum bytes to return."},
+                    "startLine": {"type": "integer", "minimum": 1, "maximum": 10000000, "description": "1-based first line of a line-range read (use instead of offset). Whole lines are returned within maxBytes; nextStartLine continues."},
+                    "endLine": {"type": "integer", "minimum": 1, "maximum": 10000000, "description": "1-based last line, inclusive. Defaults to 2000 lines after startLine."},
+                    "outline": {"type": "boolean", "description": "Also return the file's symbol outline from the language server when one answers."}
                 },
                 "required": ["path"],
                 "additionalProperties": false
@@ -95,6 +98,34 @@ fn catalogue() -> Vec<ToolDef> {
             title: "Find references",
             description: "Find references to the symbol at a position using the editor's language providers.",
             input_schema: json!({"type": "object", "properties": {"path": {"type": "string", "minLength": 1, "maxLength": 4096, "description": "File path relative to a workspace root."}, "root": {"type": "integer", "minimum": 0, "maximum": 63, "description": "Index of the workspace root (multi-root workspaces). Defaults to 0."}, "line": {"type": "integer", "minimum": 1, "maximum": 10000000, "description": "1-based line."}, "column": {"type": "integer", "minimum": 1, "maximum": 100000, "description": "1-based column."}, "includeDeclaration": {"type": "boolean"}, "maxResults": {"type": "integer", "minimum": 1, "maximum": 500}}, "required": ["path", "line", "column"], "additionalProperties": false}),
+            category: Category::Read,
+        },
+        ToolDef {
+            name: "find_implementations",
+            title: "Find implementations",
+            description: "Find implementations of the symbol (interface, abstract method) at a position using the editor's language providers.",
+            input_schema: json!({"type": "object", "properties": {"path": {"type": "string", "minLength": 1, "maxLength": 4096, "description": "File path relative to a workspace root."}, "root": {"type": "integer", "minimum": 0, "maximum": 63, "description": "Index of the workspace root (multi-root workspaces). Defaults to 0."}, "line": {"type": "integer", "minimum": 1, "maximum": 10000000, "description": "1-based line."}, "column": {"type": "integer", "minimum": 1, "maximum": 100000, "description": "1-based column."}, "maxResults": {"type": "integer", "minimum": 1, "maximum": 500}}, "required": ["path", "line", "column"], "additionalProperties": false}),
+            category: Category::Read,
+        },
+        ToolDef {
+            name: "document_symbols",
+            title: "Document symbols",
+            description: "Return the hierarchical outline (classes, functions, members with 1-based line ranges) of one file from the editor's language providers. The source is reported as unavailable when no provider answers.",
+            input_schema: json!({"type": "object", "properties": {"path": {"type": "string", "minLength": 1, "maxLength": 4096, "description": "File path relative to a workspace root."}, "root": {"type": "integer", "minimum": 0, "maximum": 63, "description": "Index of the workspace root (multi-root workspaces). Defaults to 0."}}, "required": ["path"], "additionalProperties": false}),
+            category: Category::Read,
+        },
+        ToolDef {
+            name: "hover",
+            title: "Hover",
+            description: "Return the editor's hover information (type, signature, documentation) at a position.",
+            input_schema: json!({"type": "object", "properties": {"path": {"type": "string", "minLength": 1, "maxLength": 4096, "description": "File path relative to a workspace root."}, "root": {"type": "integer", "minimum": 0, "maximum": 63, "description": "Index of the workspace root (multi-root workspaces). Defaults to 0."}, "line": {"type": "integer", "minimum": 1, "maximum": 10000000, "description": "1-based line."}, "column": {"type": "integer", "minimum": 1, "maximum": 100000, "description": "1-based column."}}, "required": ["path", "line", "column"], "additionalProperties": false}),
+            category: Category::Read,
+        },
+        ToolDef {
+            name: "code_actions",
+            title: "Code actions",
+            description: "List the quick fixes and refactorings the language servers offer for a range. Listing only: nothing is applied.",
+            input_schema: json!({"type": "object", "properties": {"path": {"type": "string", "minLength": 1, "maxLength": 4096, "description": "File path relative to a workspace root."}, "root": {"type": "integer", "minimum": 0, "maximum": 63, "description": "Index of the workspace root (multi-root workspaces). Defaults to 0."}, "startLine": {"type": "integer", "minimum": 1, "maximum": 10000000}, "startColumn": {"type": "integer", "minimum": 1, "maximum": 100000}, "endLine": {"type": "integer", "minimum": 1, "maximum": 10000000}, "endColumn": {"type": "integer", "minimum": 1, "maximum": 100000}, "maxResults": {"type": "integer", "minimum": 1, "maximum": 200}}, "required": ["path", "startLine"], "additionalProperties": false}),
             category: Category::Read,
         },
         ToolDef {

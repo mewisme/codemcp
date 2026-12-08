@@ -1,3 +1,4 @@
+import { createHash } from "node:crypto";
 import { ProtocolError, type WorkspaceRoot } from "@codemcp/protocol";
 import { SENSITIVE_MESSAGE, isInside, isSensitivePath, joinUri, splitRelative } from "./fsguard.js";
 
@@ -18,8 +19,13 @@ export interface FileAccess {
 export interface ReadFileArgs {
   path: string;
   root?: number;
+  /** Byte offset to start at. Mutually exclusive with the line range. */
   offset?: number;
   maxBytes?: number;
+  /** 1-based first line of a line-range read. */
+  startLine?: number;
+  /** 1-based last line (inclusive) of a line-range read. */
+  endLine?: number;
 }
 
 export interface ToolResult {
@@ -29,6 +35,24 @@ export interface ToolResult {
 
 const DEFAULT_MAX = 262_144;
 const HARD_MAX = 1_048_576;
+/** Lines returned by a line-range read that names no end. */
+const DEFAULT_LINES = 2000;
+
+/** Identifies the exact text a read returned from: later edits can prove they act on what the caller saw. */
+export function revisionOf(bytes: Uint8Array): string {
+  return `sha256:${createHash("sha256").update(bytes).digest("hex")}`;
+}
+
+/** Byte offset of the start of every line (a final empty line after a trailing newline does not count). */
+function lineStarts(bytes: Uint8Array): number[] {
+  const starts = bytes.length === 0 ? [] : [0];
+  let i = bytes.indexOf(10);
+  while (i !== -1 && i + 1 < bytes.length) {
+    starts.push(i + 1);
+    i = bytes.indexOf(10, i + 1);
+  }
+  return starts;
+}
 
 export function isMissing(e: unknown): boolean {
   return typeof e === "object" && e !== null && ["ENOENT", "FileNotFound", "EntryNotFound (FileSystemError)"].some((c) => (e as { code?: string }).code === c || String((e as { name?: string }).name).includes("EntryNotFound") || String((e as Error).message).includes("ENOENT"));
@@ -95,23 +119,63 @@ export async function readFile(files: FileAccess, roots: WorkspaceRoot[], args: 
   const probe = all.subarray(0, 8000);
   if (probe.includes(0)) throw new ProtocolError("InvalidRequest", "file looks binary; only text files can be read");
   const total = all.byteLength;
+  const starts = lineStarts(all);
+  const common = {
+    path: segs.join("/"),
+    root: rootIndex,
+    uri,
+    source,
+    dirty: open?.dirty ?? false,
+    version: open?.version ?? null,
+    revision: revisionOf(all),
+    sizeBytes: total,
+    lineCount: starts.length,
+    containment: rootReal === undefined ? "lexical" : "canonical",
+  };
+  const decode = (b: Uint8Array): string => new TextDecoder("utf-8", { fatal: false }).decode(b);
+
+  if (args.startLine !== undefined || args.endLine !== undefined) {
+    if (args.offset !== undefined) throw new ProtocolError("InvalidRequest", "use either offset or a line range, not both");
+    const first = args.startLine ?? 1;
+    if (first > Math.max(starts.length, 1)) throw new ProtocolError("InvalidRequest", `startLine ${first} is past the last line (${starts.length})`);
+    const requestedLast = Math.min(args.endLine ?? first + DEFAULT_LINES - 1, starts.length);
+    if (requestedLast < first && starts.length > 0) throw new ProtocolError("InvalidRequest", "endLine is before startLine");
+    const begin = starts[first - 1] ?? 0;
+    const lineEnd = (n: number): number => starts[n] ?? total;
+    // Whole lines only; the budget never splits a line unless a single line alone exceeds it.
+    let last = starts.length === 0 ? 0 : first;
+    while (last < requestedLast && lineEnd(last + 1) - begin <= limit) last++;
+    let slice = all.subarray(begin, lineEnd(last));
+    let lineCut = false;
+    if (slice.byteLength > limit) {
+      slice = alignUtf8(slice.subarray(0, limit), false, true);
+      lineCut = true;
+    }
+    const budgetStopped = last < requestedLast || lineCut;
+    return {
+      content: [{ type: "text", text: decode(slice) }],
+      structuredContent: {
+        ...common,
+        startLine: starts.length === 0 ? 0 : first,
+        endLine: last,
+        returnedBytes: slice.byteLength,
+        truncated: budgetStopped,
+        ...(budgetStopped && !lineCut ? { nextStartLine: last + 1 } : {}),
+        ...(lineCut ? { lineTruncated: true } : {}),
+      },
+    };
+  }
+
   const slice = all.subarray(Math.min(offset, total), Math.min(offset + limit, total));
   const aligned = alignUtf8(slice, offset > 0, offset + limit < total);
-  const text = new TextDecoder("utf-8", { fatal: false }).decode(aligned);
   return {
-    content: [{ type: "text", text }],
+    content: [{ type: "text", text: decode(aligned) }],
     structuredContent: {
-      path: segs.join("/"),
-      root: rootIndex,
-      uri,
-      source,
-      dirty: open?.dirty ?? false,
-      version: open?.version ?? null,
-      sizeBytes: total,
+      ...common,
       offset,
       returnedBytes: aligned.byteLength,
       truncated: offset + limit < total,
-      containment: rootReal === undefined ? "lexical" : "canonical",
+      ...(offset + limit < total ? { nextOffset: offset + aligned.byteLength } : {}),
     },
   };
 }

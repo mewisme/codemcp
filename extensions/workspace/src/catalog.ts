@@ -178,14 +178,43 @@ async function findSymbols(a: Args, c: ToolCtx): Promise<ToolResult> {
   return result({ count: Math.min(items.length, max), truncated: items.length > max, symbols: items.slice(0, max) });
 }
 
-async function atPosition(a: Args, c: ToolCtx, kind: "def" | "ref"): Promise<ToolResult> {
+async function atPosition(a: Args, c: ToolCtx, kind: "def" | "ref" | "impl"): Promise<ToolResult> {
   const t = await resolveTarget(c.files, c.roots, str(a, "path") ?? "", rootIndex(a), true);
   const line = num(a, "line", 1);
   const column = num(a, "column", 1);
-  const locs = kind === "def" ? await c.editor.definitions(t.uri, line, column) : await c.editor.references(t.uri, line, column, bool(a, "includeDeclaration"));
+  const locs = kind === "def" ? await c.editor.definitions(t.uri, line, column) : kind === "impl" ? await c.editor.implementations(t.uri, line, column) : await c.editor.references(t.uri, line, column, bool(a, "includeDeclaration"));
   const { items, outside } = relLocs(c.roots, locs);
   const max = num(a, "maxResults", 200);
   return result({ count: Math.min(items.length, max), truncated: items.length > max, outsideWorkspace: outside, locations: items.slice(0, max) });
+}
+
+/** Reads a file and, when asked, attaches the editor's outline of it (absent when no language provider answers). */
+async function readWithOutline(a: Args, c: ToolCtx): Promise<ToolResult> {
+  const r = await readFile(c.files, c.roots, a as unknown as ReadFileArgs);
+  if (!bool(a, "outline")) return r;
+  const outline = await c.editor.documentSymbols(r.structuredContent["uri"] as string);
+  return { ...r, structuredContent: { ...r.structuredContent, outline, outlineSource: outline.length > 0 ? "documentSymbolProvider" : "unavailable" } };
+}
+
+async function documentSymbols(a: Args, c: ToolCtx): Promise<ToolResult> {
+  const t = await resolveTarget(c.files, c.roots, str(a, "path") ?? "", rootIndex(a), true);
+  const outline = await c.editor.documentSymbols(t.uri);
+  return result({ path: t.rel, root: t.rootIndex, source: outline.length > 0 ? "documentSymbolProvider" : "unavailable", symbols: outline });
+}
+
+async function hover(a: Args, c: ToolCtx): Promise<ToolResult> {
+  const t = await resolveTarget(c.files, c.roots, str(a, "path") ?? "", rootIndex(a), true);
+  const items = (await c.editor.hover(t.uri, num(a, "line", 1), num(a, "column", 1))).map((h) => h.slice(0, 4000));
+  return result({ path: t.rel, root: t.rootIndex, count: items.length, hover: items.slice(0, 10) });
+}
+
+async function codeActions(a: Args, c: ToolCtx): Promise<ToolResult> {
+  const t = await resolveTarget(c.files, c.roots, str(a, "path") ?? "", rootIndex(a), true);
+  const startLine = num(a, "startLine", 1);
+  const startColumn = num(a, "startColumn", 1);
+  const items = await c.editor.codeActions(t.uri, startLine, startColumn, num(a, "endLine", startLine), num(a, "endColumn", startColumn));
+  const max = num(a, "maxResults", 50);
+  return result({ path: t.rel, root: t.rootIndex, count: Math.min(items.length, max), truncated: items.length > max, actions: items.slice(0, max) });
 }
 
 async function gitTool(a: Args, c: ToolCtx, op: "status" | "diff" | "log"): Promise<ToolResult> {
@@ -395,13 +424,17 @@ export interface CatalogEntry {
 
 /** Every tool the workspace host implements; must match the gateway's catalogue exactly (checked by a test). */
 export const CATALOG: Record<string, CatalogEntry> = {
-  read_file: { category: "read", run: (a, c) => readFile(c.files, c.roots, a as unknown as ReadFileArgs) },
+  read_file: { category: "read", run: readWithOutline },
   list_files: { category: "read", run: listFiles },
   search_text: { category: "read", run: searchText },
   get_diagnostics: { category: "read", run: getDiagnostics },
   find_symbols: { category: "read", run: findSymbols },
   go_to_definition: { category: "read", run: (a, c) => atPosition(a, c, "def") },
   find_references: { category: "read", run: (a, c) => atPosition(a, c, "ref") },
+  find_implementations: { category: "read", run: (a, c) => atPosition(a, c, "impl") },
+  document_symbols: { category: "read", run: documentSymbols },
+  hover: { category: "read", run: hover },
+  code_actions: { category: "read", run: codeActions },
   git_status: { category: "read", run: (a, c) => gitTool(a, c, "status") },
   git_diff: { category: "read", run: (a, c) => gitTool(a, c, "diff") },
   git_log: { category: "read", run: (a, c) => gitTool(a, c, "log") },

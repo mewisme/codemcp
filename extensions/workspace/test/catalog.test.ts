@@ -127,6 +127,31 @@ describe("read tools", () => {
   });
 });
 
+describe("language intelligence beyond definitions", () => {
+  it("returns the outline with read_file and says when no provider answered", async () => {
+    const uri = `${uriOf(a)}/src/main.ts`;
+    expect(sc(await run("read_file", { path: "src/main.ts", outline: true }))).toMatchObject({ outline: [], outlineSource: "unavailable" });
+    editor.outline[uri] = [{ name: "answer", kind: "Variable", startLine: 1, endLine: 1, children: [] }];
+    const r = sc(await run("read_file", { path: "src/main.ts", outline: true }));
+    expect(r).toMatchObject({ outlineSource: "documentSymbolProvider" });
+    expect((r["outline"] as { name: string }[])[0]?.name).toBe("answer");
+    expect(sc(await run("read_file", { path: "src/main.ts" }))["outline"]).toBeUndefined();
+    expect(sc(await run("document_symbols", { path: "src/main.ts" }))).toMatchObject({ source: "documentSymbolProvider", path: "src/main.ts" });
+  });
+
+  it("returns hover text, implementations inside the roots only, and lists code actions without applying them", async () => {
+    editor.hovers = ["const answer: 42", "x".repeat(5000)];
+    const h = sc(await run("hover", { path: "src/main.ts", line: 1, column: 14 }));
+    expect(h["count"]).toBe(2);
+    expect(((h["hover"] as string[])[1] ?? "").length).toBe(4000);
+    editor.impls = [{ uri: `${uriOf(a)}/src/util.ts`, line: 1, column: 17 }, { uri: "file:///c%3A/Windows/system.ini", line: 1, column: 1 }];
+    expect(sc(await run("find_implementations", { path: "src/main.ts", line: 1, column: 14 }))).toMatchObject({ count: 1, outsideWorkspace: 1 });
+    editor.actions = [{ title: "Add import", kind: "quickfix", isPreferred: true, hasEdit: true }];
+    expect(sc(await run("code_actions", { path: "src/main.ts", startLine: 1 }))).toMatchObject({ count: 1, actions: [{ title: "Add import", hasEdit: true }] });
+    await expect(run("hover", { path: "missing.ts", line: 1, column: 1 })).rejects.toMatchObject({ code: "InvalidRequest" });
+  });
+});
+
 describe("edit_file", () => {
   it("edits on disk when the file is not open and refuses an ambiguous or stale oldText", async () => {
     writeFileSync(join(a, "e.txt"), "alpha beta alpha\n");

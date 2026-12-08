@@ -22,6 +22,26 @@ export interface SymbolItem extends Loc {
   container?: string | undefined;
 }
 
+/** One node of a document outline (1-based, inclusive line range). */
+export interface OutlineItem {
+  name: string;
+  kind: string;
+  detail?: string | undefined;
+  startLine: number;
+  endLine: number;
+  children: OutlineItem[];
+}
+
+/** A quick fix or refactoring a language server offers at a range. It is listed only: applying goes through the edit transaction. */
+export interface CodeActionItem {
+  title: string;
+  kind?: string | undefined;
+  isPreferred: boolean;
+  /** The action edits files (as opposed to running a command). */
+  hasEdit: boolean;
+  disabledReason?: string | undefined;
+}
+
 export interface TerminalSink {
   write(text: string): void;
   /** Prints the final status line and leaves the terminal open for the user to read. */
@@ -47,6 +67,13 @@ export interface EditorApi {
   workspaceSymbols(query: string): Promise<SymbolItem[]>;
   definitions(uri: string, line: number, column: number): Promise<Loc[]>;
   references(uri: string, line: number, column: number, includeDeclaration: boolean): Promise<Loc[]>;
+  /** Hierarchical outline from the document-symbol provider; empty when no provider answers. */
+  documentSymbols(uri: string): Promise<OutlineItem[]>;
+  /** Hover text (plain markdown strings) at a position. */
+  hover(uri: string, line: number, column: number): Promise<string[]>;
+  implementations(uri: string, line: number, column: number): Promise<Loc[]>;
+  /** Code actions for a 1-based inclusive range. */
+  codeActions(uri: string, startLine: number, startColumn: number, endLine: number, endColumn: number): Promise<CodeActionItem[]>;
   /** Applies replacements (UTF-16 offsets into the current document text) as one undoable edit. */
   applyTextEdits(uri: string, edits: { start: number; end: number; newText: string }[], opts: { expectedVersion?: number | undefined; save: boolean }): Promise<{ version: number; dirty: boolean }>;
   /** Creates (or, with `overwrite`, replaces) a file with `content`. For an open document honours `expectedVersion`. */

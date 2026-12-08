@@ -112,3 +112,61 @@ describe("read_file", () => {
     else await rejects(attempt, /not found/);
   });
 });
+
+describe("read_file revisions and line ranges", () => {
+  const lines = (n: number) => Array.from({ length: n }, (_, i) => `line ${i + 1}`).join("\n") + "\n";
+  const sc = (r: Awaited<ReturnType<typeof readFile>>) => r.structuredContent;
+
+  it("identifies the exact text read, from disk and from a dirty buffer, and counts lines", async () => {
+    const disk = sc(await readFile(files, roots, { path: "src/main.txt" }));
+    expect(disk["revision"]).toMatch(/^sha256:[0-9a-f]{64}$/);
+    expect(disk["lineCount"]).toBe(2);
+    const uri = `${uriOf(rootA)}/src/main.txt`;
+    open.set(uri, { text: "DIRTY EDIT", dirty: true, version: 3 });
+    const dirty = sc(await readFile(files, roots, { path: "src/main.txt" }));
+    open.delete(uri);
+    expect(dirty["revision"]).not.toBe(disk["revision"]);
+    expect(dirty["lineCount"]).toBe(1);
+    expect(sc(await readFile(files, roots, { path: "src/main.txt", offset: 3, maxBytes: 4 }))["revision"]).toBe(disk["revision"]);
+  });
+
+  it("returns whole lines for a range and continues with nextStartLine when the budget stops it", async () => {
+    writeFileSync(join(rootA, "lines.txt"), lines(100));
+    const exact = await readFile(files, roots, { path: "lines.txt", startLine: 3, endLine: 5 });
+    expect(exact.content[0]).toEqual({ type: "text", text: "line 3\nline 4\nline 5\n" });
+    expect(sc(exact)).toMatchObject({ startLine: 3, endLine: 5, truncated: false, lineCount: 100 });
+    expect(sc(exact)["nextStartLine"]).toBeUndefined();
+
+    const first = await readFile(files, roots, { path: "lines.txt", startLine: 1, maxBytes: 30 });
+    const text = String(first.content[0]?.["text"]);
+    expect(text.endsWith("\n")).toBe(true);
+    expect(text.split("\n").filter(Boolean).every((l) => /^line \d+$/.test(l))).toBe(true);
+    expect(sc(first)["truncated"]).toBe(true);
+    const next = await readFile(files, roots, { path: "lines.txt", startLine: sc(first)["nextStartLine"] as number, endLine: 100 });
+    expect(String(next.content[0]?.["text"]).startsWith(`line ${sc(first)["nextStartLine"]}\n`)).toBe(true);
+    expect(sc(first)["revision"]).toBe(sc(next)["revision"]);
+  });
+
+  it("handles a final line without a newline, CRLF files and empty files", async () => {
+    writeFileSync(join(rootA, "tail.txt"), "a\r\nb\r\nlast");
+    const r = await readFile(files, roots, { path: "tail.txt", startLine: 2 });
+    expect(r.content[0]).toEqual({ type: "text", text: "b\r\nlast" });
+    expect(sc(r)).toMatchObject({ startLine: 2, endLine: 3, lineCount: 3, truncated: false });
+    writeFileSync(join(rootA, "empty.txt"), "");
+    expect(sc(await readFile(files, roots, { path: "empty.txt", startLine: 1 }))).toMatchObject({ lineCount: 0, returnedBytes: 0, endLine: 0 });
+  });
+
+  it("cuts a single over-long line on a character boundary and says so", async () => {
+    writeFileSync(join(rootA, "wide.txt"), "é".repeat(100) + "\nnext\n");
+    const r = await readFile(files, roots, { path: "wide.txt", startLine: 1, maxBytes: 51 });
+    expect(sc(r)).toMatchObject({ truncated: true, lineTruncated: true });
+    expect(String(r.content[0]?.["text"])).toMatch(/^é+$/);
+    expect(sc(r)["returnedBytes"]).toBe(50);
+  });
+
+  it("rejects a start past the end, an inverted range, and mixing offset with lines", async () => {
+    await rejects(readFile(files, roots, { path: "lines.txt", startLine: 101 }), /past the last line/);
+    await rejects(readFile(files, roots, { path: "lines.txt", startLine: 9, endLine: 3 }), /before startLine/);
+    await rejects(readFile(files, roots, { path: "lines.txt", startLine: 1, offset: 4 }), /either offset or a line range/);
+  });
+});

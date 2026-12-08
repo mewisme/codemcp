@@ -5,7 +5,7 @@ import { promises as fsp } from "node:fs";
 import { join, relative, sep } from "node:path";
 import { fileURLToPath, pathToFileURL } from "node:url";
 import { ProtocolError } from "@codemcp/protocol";
-import type { ActiveContext, DiagnosticItem, EditorApi, Loc, SymbolItem } from "../../src/editor-api.js";
+import type { ActiveContext, CodeActionItem, DiagnosticItem, EditorApi, Loc, OutlineItem, SymbolItem } from "../../src/editor-api.js";
 import { applyPlan } from "../../src/textedit.js";
 
 export type OpenDocs = Map<string, { text: string; dirty: boolean; version: number }>;
@@ -47,6 +47,10 @@ export interface FakeEditor extends EditorApi {
   symbolList: SymbolItem[];
   defs: Loc[];
   refs: Loc[];
+  outline: Record<string, OutlineItem[]>;
+  hovers: string[];
+  impls: Loc[];
+  actions: CodeActionItem[];
 }
 
 export function fakeEditor(open: OpenDocs): FakeEditor {
@@ -62,6 +66,10 @@ export function fakeEditor(open: OpenDocs): FakeEditor {
     symbolList: [],
     defs: [],
     refs: [],
+    outline: {},
+    hovers: [],
+    impls: [],
+    actions: [],
     async findFiles(root, glob, max) {
       const base = p(root.uri);
       const all: string[] = [];
@@ -73,6 +81,10 @@ export function fakeEditor(open: OpenDocs): FakeEditor {
     workspaceSymbols: async (q) => ed.symbolList.filter((s) => s.name.toLowerCase().includes(q.toLowerCase())),
     definitions: async () => ed.defs,
     references: async () => ed.refs,
+    documentSymbols: async (uri) => ed.outline[uri] ?? [],
+    hover: async () => ed.hovers,
+    implementations: async () => ed.impls,
+    codeActions: async () => ed.actions,
     async applyTextEdits(uri, edits, o) {
       const doc = open.get(uri);
       if (doc) {

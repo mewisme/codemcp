@@ -9,11 +9,12 @@ listed does not exist; nothing reports success without doing the work.
 | Tool | Category | Approval | Notes |
 | --- | --- | --- | --- |
 | `workspace_info` | read | no | roots, trust, remote, generation; works in an untrusted workspace |
-| `read_file` | read | no | unsaved editor text preferred; `version` returned for open documents |
+| `read_file` | read | no | unsaved editor text preferred; `version` for open documents; `revision`, `lineCount`, line ranges, paging cursors and optional `outline` |
 | `list_files` | read | no | glob via the editor's `findFiles`; `node_modules` and VCS folders excluded |
 | `search_text` | read | no | literal/regex; unsaved buffers searched; binaries and files over 1 MiB skipped |
 | `get_diagnostics` | read | no | `languages.getDiagnostics`, roots only |
-| `find_symbols`, `go_to_definition`, `find_references` | read | no | the editor's language providers; locations outside the roots are counted, never returned |
+| `find_symbols`, `go_to_definition`, `find_references`, `find_implementations` | read | no | the editor's language providers; locations outside the roots are counted, never returned |
+| `document_symbols`, `hover`, `code_actions` | read | no | provider output only (hover text capped at 4000 characters); code actions are listed, never applied |
 | `git_status`, `git_diff`, `git_log` | read | no | fixed read-only `git` options, no pager/external diff/textconv, validated pathspecs after `--` |
 | `edit_file` | write | yes | exact-match edits as one `WorkspaceEdit`; `expectedVersion` refuses stale edits; `save` optional |
 | `write_file` | write | yes | create, or replace with `overwrite`; open documents honour `expectedVersion` |

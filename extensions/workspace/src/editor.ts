@@ -1,8 +1,25 @@
 import * as vscode from "vscode";
 import { ProtocolError } from "@codemcp/protocol";
-import type { DiagnosticItem, EditorApi, Loc, SymbolItem, TerminalSink } from "./editor-api.js";
+import type { CodeActionItem, DiagnosticItem, EditorApi, Loc, OutlineItem, SymbolItem, TerminalSink } from "./editor-api.js";
 
 const SEVERITY: DiagnosticItem["severity"][] = ["error", "warning", "information", "hint"];
+
+const MAX_OUTLINE_NODES = 2000;
+
+function toOutline(syms: readonly vscode.DocumentSymbol[], budget: { left: number }): OutlineItem[] {
+  const out: OutlineItem[] = [];
+  for (const s of syms) {
+    if (budget.left-- <= 0) break;
+    out.push({ name: s.name, kind: vscode.SymbolKind[s.kind] ?? "Unknown", detail: s.detail || undefined, startLine: s.range.start.line + 1, endLine: s.range.end.line + 1, children: toOutline(s.children, budget) });
+  }
+  return out;
+}
+
+function hoverText(c: vscode.MarkdownString | vscode.MarkedString): string {
+  if (typeof c === "string") return c;
+  if (c instanceof vscode.MarkdownString) return c.value;
+  return "language" in c ? "```" + c.language + "\n" + c.value + "\n```" : "";
+}
 
 function toLoc(l: vscode.Location | vscode.LocationLink): Loc {
   const uri = "targetUri" in l ? l.targetUri : l.uri;
@@ -82,6 +99,33 @@ export function vscodeEditor(): EditorApi {
       const r = await vscode.commands.executeCommand<vscode.Location[]>("vscode.executeReferenceProvider", vscode.Uri.parse(uri), pos);
       void includeDeclaration; // the provider command always includes the declaration; callers may filter
       return (r ?? []).map(toLoc);
+    },
+
+    async documentSymbols(uri) {
+      const r = await vscode.commands.executeCommand<(vscode.DocumentSymbol | vscode.SymbolInformation)[]>("vscode.executeDocumentSymbolProvider", vscode.Uri.parse(uri));
+      // Providers answer with either nested DocumentSymbols or flat SymbolInformation; only the nested form carries a hierarchy.
+      const nested = (r ?? []).filter((x): x is vscode.DocumentSymbol => "children" in x);
+      return toOutline(nested, { left: MAX_OUTLINE_NODES });
+    },
+
+    async hover(uri, line, column) {
+      const r = await vscode.commands.executeCommand<vscode.Hover[]>("vscode.executeHoverProvider", vscode.Uri.parse(uri), new vscode.Position(line - 1, column - 1));
+      return (r ?? []).flatMap((h) => h.contents.map(hoverText)).filter((t) => t.length > 0);
+    },
+
+    async implementations(uri, line, column) {
+      const r = await vscode.commands.executeCommand<(vscode.Location | vscode.LocationLink)[]>("vscode.executeImplementationProvider", vscode.Uri.parse(uri), new vscode.Position(line - 1, column - 1));
+      return (r ?? []).map(toLoc);
+    },
+
+    async codeActions(uri, startLine, startColumn, endLine, endColumn) {
+      const range = new vscode.Range(startLine - 1, startColumn - 1, endLine - 1, endColumn - 1);
+      const r = await vscode.commands.executeCommand<(vscode.CodeAction | vscode.Command)[]>("vscode.executeCodeActionProvider", vscode.Uri.parse(uri), range);
+      return (r ?? []).map((a): CodeActionItem => {
+        // A bare Command has none of the CodeAction fields; they are then absent or false, never invented.
+        const ca = a as Partial<vscode.CodeAction>;
+        return { title: a.title, kind: ca.kind?.value, isPreferred: ca.isPreferred === true, hasEdit: ca.edit !== undefined, disabledReason: ca.disabled?.reason };
+      });
     },
 
     async applyTextEdits(uri, edits, o) {
