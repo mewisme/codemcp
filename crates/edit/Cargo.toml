@@ -8,9 +8,9 @@ repository.workspace = true
 rust-version.workspace = true
 
 [dependencies]
+codemcp-diff = { path = "../diff" }
 serde = { workspace = true }
 sha2 = "0.11"
-similar = "2"
 thiserror.workspace = true
 
 [lints]

@@ -416,12 +416,5 @@ pub fn apply(text: &str, edits: &[Edit]) -> Result<Applied, EditError> {
 
 /// Unified diff of `old` to `new` for a file called `path`, empty when they are equal.
 pub fn unified_diff(path: &str, old: &str, new: &str) -> String {
-    if old == new {
-        return String::new();
-    }
-    similar::TextDiff::from_lines(old, new)
-        .unified_diff()
-        .context_radius(3)
-        .header(&format!("a/{path}"), &format!("b/{path}"))
-        .to_string()
+    codemcp_diff::unified_diff(path, old, new, 3)
 }
