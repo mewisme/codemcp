@@ -1,6 +1,6 @@
 # ADR-0006 — MCP versions, Tasks, and `rmcp`
 
-Status: accepted; each claim gated by Phase 3 conformance.
+Status: accepted; engine choice amended by ADR-0014 (own dispatcher, rmcp as conformance client).
 
 **Decision.** Dual-era server on `rmcp` (pinned, currently 3.12.1): modern `2026-07-28` (stateless, `server/discover`,
 per-request `_meta`, `-32022` on unsupported versions) and legacy `2025-*` handshake chosen by how a request opens.
