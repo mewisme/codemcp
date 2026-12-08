@@ -1,8 +1,12 @@
 import * as vscode from "vscode";
 import { sanitizeDiagnostic } from "@codemcp/protocol";
 import type { Approvals } from "./approvals.js";
-import { activityNodes, agentNodes, diagnosticsNodes, diagnosticsText, memoryNodes, mcpNodes, skillNodes, tunnelNodes, workspaceNodes, type ActivityFilter, type AgentRow, type AuditRow, type Features, type GatewayInfo, type MemoryRow, type Node, type SkillRow, type UiState } from "./models.js";
+import { activityNodes, agentNodes, workNodes, diagnosticsNodes, diagnosticsText, memoryNodes, mcpNodes, skillNodes, tunnelNodes, workspaceNodes, type ActivityFilter, type AgentRow, type WorkOverview, type AuditRow, type Features, type GatewayInfo, type MemoryRow, type Node, type SkillRow, type UiState } from "./models.js";
 import type { Snapshot } from "./status.js";
+
+const DIFF_SCHEME = "codemcp-agent-diff";
+/** Text of the files shown in agent diffs; bounded by the host (1 MiB per side) and kept only while the window lives. */
+const diffDocs = new Map<string, string>();
 
 export interface PanelDeps {
   snapshot(): Snapshot;
@@ -57,7 +61,7 @@ const POLL_MS = 3000;
 
 /** Registers the management views, their data refresh, and their commands. */
 export function registerPanels(context: vscode.ExtensionContext, d: PanelDeps): { refresh(): void; model(name: string): Node[] } {
-  const data: { info?: GatewayInfo; infoError?: string; agents?: AgentRow[]; agentsError?: string; audit?: AuditRow[]; skills?: { list: SkillRow[]; problems: { location: string; reason: string }[] }; skillsError?: string; memory?: MemoryRow[]; memoryError?: string } = {};
+  const data: { work?: WorkOverview; workError?: string; info?: GatewayInfo; infoError?: string; agents?: AgentRow[]; agentsError?: string; audit?: AuditRow[]; skills?: { list: SkillRow[]; problems: { location: string; reason: string }[] }; skillsError?: string; memory?: MemoryRow[]; memoryError?: string } = {};
   let filter: ActivityFilter = { text: "" };
   const state = (): UiState => {
     const ap = d.approvals();
@@ -68,6 +72,7 @@ export function registerPanels(context: vscode.ExtensionContext, d: PanelDeps): 
     mcp: new NodeTree(() => mcpNodes(d.snapshot(), data.info, data.infoError)),
     tunnels: new NodeTree(() => tunnelNodes(d.snapshot())),
     agents: new NodeTree(() => agentNodes(data.agents, Date.now(), data.agentsError), true),
+    work: new NodeTree(() => workNodes(data.work, data.workError), true),
     activity: new NodeTree(() => activityNodes(data.audit, state().approvals, filter, Date.now())),
     skills: new NodeTree(() => skillNodes(data.skills?.list, data.skills?.problems, data.skillsError)),
     memory: new NodeTree(() => memoryNodes(data.memory, data.memoryError)),
@@ -90,6 +95,9 @@ export function registerPanels(context: vscode.ExtensionContext, d: PanelDeps): 
     const identity = d.identity();
     if (identity && (force || visible("agents"))) {
       jobs.push(d.host("agents.monitor", { identity }).then((r) => { data.agents = (r["agents"] as AgentRow[] | undefined) ?? []; delete data.agentsError; }, (e: unknown) => { delete data.agents; data.agentsError = err(e); }));
+    }
+    if (identity && (force || visible("work"))) {
+      jobs.push(d.host("inspect.work", {}).then((r) => { data.work = r as unknown as WorkOverview; delete data.workError; }, (e: unknown) => { delete data.work; data.workError = err(e); }));
     }
     await Promise.all(jobs);
     for (const t of Object.values(trees)) t.refresh();
@@ -142,6 +150,7 @@ export function registerPanels(context: vscode.ExtensionContext, d: PanelDeps): 
     views.skills.onDidChangeVisibility((e) => { if (e.visible) void loadSkills(); }),
     views.memory.onDidChangeVisibility((e) => { if (e.visible) void loadMemory(); }),
     views.agents.onDidChangeVisibility((e) => { if (e.visible) void pull(); }),
+    views.work.onDidChangeVisibility((e) => { if (e.visible) void pull(); }),
     views.activity.onDidChangeVisibility((e) => { if (e.visible) void pull(); }),
     views.mcp.onDidChangeVisibility((e) => { if (e.visible) void pull(); }),
     views.diagnostics.onDidChangeVisibility((e) => { if (e.visible) void pull(); }),
@@ -162,6 +171,37 @@ export function registerPanels(context: vscode.ExtensionContext, d: PanelDeps): 
       if (el?.id.startsWith("ag.")) await confirmCancel(el.id.slice(3));
     })),
     vscode.commands.registerCommand("codemcp.agent.cancelItem", (n?: Node) => guard("cancel the agent", async () => { if (n?.id.startsWith("ag.")) await confirmCancel(n.id.slice(3)); })()),
+    vscode.commands.registerCommand("codemcp.agent.revive", (n?: Node) => guard("revive the agent", async () => {
+      const identity = d.identity();
+      if (!n?.id.startsWith("ag.") || !identity) return;
+      const message = await vscode.window.showInputBox({ title: `Revive ${n.id.slice(3)}`, prompt: "A new attempt resumes the agent's session with this message. The earlier attempt's effects are unknown and are not repeated; the agent is told to inspect the files first.", ignoreFocusOut: true });
+      if (message === undefined || message.trim() === "") return;
+      await d.host("agents.monitor", { identity, revive: n.id.slice(3), message });
+      await pull();
+    })()),
+    vscode.commands.registerCommand("codemcp.agent.viewCopy", (n?: Node) => guard("show the agent's changes", async () => {
+      const identity = d.identity();
+      if (!n?.id.startsWith("ag.") || !identity) return;
+      const agentId = n.id.slice(3);
+      const list = await d.host("agents.worktree", { identity, agentId });
+      const files = (list["files"] as { path: string; status: string; binary: boolean }[] | undefined) ?? [];
+      const pick = await vscode.window.showQuickPick(files.map((f) => ({ label: f.path, description: f.binary ? "binary (cannot be shown)" : f.status === "A" ? "added" : f.status === "D" ? "deleted" : "modified" })), { title: `Changes in the isolated copy of ${agentId} (${String(list["state"])})`, placeHolder: files.length ? "Open a file's diff against what the agent started from" : "The agent has not changed anything" });
+      if (!pick) return;
+      const f = await d.host("agents.worktree", { identity, agentId, path: pick.label });
+      const key = `${agentId}/${pick.label}`;
+      diffDocs.set(`b/${key}`, String(f["before"] ?? ""));
+      diffDocs.set(`a/${key}`, String(f["after"] ?? ""));
+      await vscode.commands.executeCommand("vscode.diff", vscode.Uri.from({ scheme: DIFF_SCHEME, path: `/b/${key}` }), vscode.Uri.from({ scheme: DIFF_SCHEME, path: `/a/${key}` }), `${pick.label} (baseline ↔ ${agentId})`);
+    })()),
+    vscode.commands.registerCommand("codemcp.agent.discardCopy", (n?: Node) => guard("discard the isolated copy", async () => {
+      const identity = d.identity();
+      if (!n?.id.startsWith("ag.") || !identity) return;
+      const ok = await vscode.window.showWarningMessage(`Delete the isolated copy of ${n.id.slice(3)}? Changes in it that were not integrated into your workspace are lost.`, { modal: true }, "Delete copy");
+      if (ok !== "Delete copy") return;
+      await d.host("agents.monitor", { identity, discard: n.id.slice(3), force: true });
+      await pull();
+    })()),
+    vscode.workspace.registerTextDocumentContentProvider(DIFF_SCHEME, { provideTextDocumentContent: (uri) => diffDocs.get(uri.path.slice(1)) ?? "" }),
     vscode.commands.registerCommand("codemcp.browser.closeAll", guard("close browser sessions", async () => {
       const ok = await vscode.window.showWarningMessage("Close every CodeMCP browser session? Open pages are discarded.", { modal: true }, "Close sessions");
       if (ok === "Close sessions") { await d.gateway("browser.closeAll", {}); await pull(); }

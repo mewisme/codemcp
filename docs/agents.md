@@ -67,3 +67,7 @@ Engine behaviour (a labelled scripted backend), real process handling (labelled 
 filtering, stdin prompts, sandbox flags, resume, tree kill), the gateway (negotiation, approvals, routing), the whole
 chain over HTTP with the real native engine, VS Code 1.93 and stable host suites, and an opt-in test against the real
 `codex` (`CODEMCP_REAL_CODEX=1 cargo test -p codemcp-agents --test real_codex`).
+
+## Typed results, revival and isolated copies
+
+`outputSchema`, `isolation`, `agent_revive`, `agent_integrate` and `agent_discard` are described in [tools.md](tools.md#agents-typed-results-revival-and-isolated-working-copies). The editor view shows each agent's attempt and copy state and offers Revive, View copy changes and Discard copy as user actions (ownership is not required there: the user sees every agent of the workspace).

@@ -2,7 +2,7 @@ import { describe, expect, it } from "vitest";
 import type { HelloResult } from "@codemcp/protocol";
 import type { CoordinationView } from "../src/coordination.js";
 import type { Snapshot } from "../src/status.js";
-import { agentNodes, activityNodes, browserHealth, cloudflareNamedHealth, diagnosticsChecks, diagnosticsNodes, diagnosticsText, fallbacks, gatewayHealth, healthWord, mcpNodes, memoryNodes, nativeHealth, openaiHealth, redactReport, skillNodes, tunnelNodes, workspaceHealth, workspaceNodes, type AgentRow, type AuditRow, type GatewayInfo, type Node, type UiState } from "../src/models.js";
+import { workNodes, agentNodes, activityNodes, browserHealth, cloudflareNamedHealth, diagnosticsChecks, diagnosticsNodes, diagnosticsText, fallbacks, gatewayHealth, healthWord, mcpNodes, memoryNodes, nativeHealth, openaiHealth, redactReport, skillNodes, tunnelNodes, workspaceHealth, workspaceNodes, type AgentRow, type AuditRow, type GatewayInfo, type Node, type UiState } from "../src/models.js";
 
 const hello = (native: HelloResult["native"]): HelloResult => ({ componentVersion: "0.1.0", protocolVersion: 1, remoteName: null, platform: "win32", arch: "x64", native });
 const view = (over: Partial<CoordinationView> = {}): CoordinationView => ({ state: "none", role: "nobody", holderLabel: null, generation: 0, blockedReason: null, windows: [], youId: "me", ...over });
@@ -100,6 +100,40 @@ describe("tree models", () => {
     expect(n[1]!.health).toBe("blocked");
     expect(agentNodes([], 0)[0]!.label).toBe("No agents");
     expect(agentNodes(undefined, 0, "no host")[0]!.description).toContain("no host");
+  });
+  it("agents show their attempt and isolated copy, and offer revival and copy actions only where they can work", () => {
+    const rows: AgentRow[] = [
+      { agentId: "agent-r", state: "interrupted", mode: "write", backend: "codex", attempt: 2, resumable: true, isolation: "worktree", worktree: { state: "uncertain", changes: { total: 3 } } },
+      { agentId: "agent-n", state: "failed", mode: "read", backend: "codex", resumable: false },
+      { agentId: "agent-i", state: "idle", mode: "write", backend: "codex", isolation: "worktree", worktree: { state: "ready", changes: { total: 1 } } },
+      { agentId: "agent-d", state: "completed", mode: "write", backend: "codex", isolation: "worktree", worktree: { state: "integrated" } },
+    ];
+    const n = agentNodes(rows, 10);
+    const by = (id: string) => n.find((x) => x.label === id)!;
+    expect(by("agent-r").description).toContain("attempt 2");
+    expect(by("agent-r").description).toContain("copy uncertain (3 changed)");
+    expect(by("agent-r").context).toBe("agent.done agent.revivable agent.copy");
+    expect(by("agent-r").tooltip).toContain("cannot be integrated");
+    expect(by("agent-n").context).toBe("agent.done");
+    expect(by("agent-n").tooltip).toContain("Cannot be revived");
+    expect(by("agent-i").context).toBe("agent.done agent.copy");
+    expect(by("agent-d").context).toBe("agent.done");
+    expect(by("agent-d").description).not.toContain("attempt");
+  });
+  it("reviews and experiments show verdict inputs, honest modes and measured labels", () => {
+    expect(workNodes(undefined, "no host")[0]!.description).toContain("no host");
+    expect(workNodes({ reviews: [], experiments: [] })[0]!.label).toBe("No reviews or experiments");
+    const n = workNodes({
+      reviews: [{ id: "review-1", description: "working tree against head", head: "abc1234567", mode: "static-only", counts: { P0: 1, P1: 0, P2: 2, P3: 0 }, reviewers: { started: 0, collected: 0, failed: 0 } }, { id: "review-2", description: "commit HEAD", head: null, mode: "model-assisted", counts: { P2: 1 }, reviewers: { started: 2, collected: 1, failed: 1 } }],
+      experiments: [{ id: "exp-1", name: "parser speed", metric: { name: "ms", direction: "min" }, baseSha: "abc1234567", environment: { platform: "win32", cpus: 8 }, labels: [{ label: "baseline", state: "complete", measured: 5, expected: 5, median: 102.345678, cv: 0.021, patchFiles: 0 }, { label: "bad", state: "failed", reason: "timed out", measured: 1, expected: 5, median: null, cv: null, patchFiles: 1 }] }],
+    });
+    expect(n[0]).toMatchObject({ label: "review-1", health: "blocked" });
+    expect(n[0]!.description).toContain("static-only · P0:1 P1:0 P2:2 P3:0");
+    expect(n[0]!.tooltip).toContain("no model reviewed");
+    expect(n[1]!.health).toBe("inactive");
+    expect(n[1]!.tooltip).toContain("2 started, 1 collected, 1 failed");
+    expect(n[2]!.children![0]!.description).toContain("complete · 5/5 measured · median 102.3 · variation 2.1% · baseline");
+    expect(n[2]!.children![1]).toMatchObject({ health: "blocked", tooltip: "timed out" });
   });
   it("activity filters by principal/tool/outcome and marks failures", () => {
     const audit: AuditRow[] = [

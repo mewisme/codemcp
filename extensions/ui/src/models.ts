@@ -43,8 +43,45 @@ export interface AgentRow {
   controller?: string;
   statusMessage?: string;
   claims?: string[];
+  /** Which attempt of this agent is current (1 for the first). */
+  attempt?: number;
+  /** A new attempt could continue it: ended interrupted or failed, has a session and the backend can resume. */
+  resumable?: boolean;
+  isolation?: string;
+  worktree?: { state: string; changes?: { total?: number; truncated?: boolean } | null } | null;
+  resultJson?: unknown;
   createdAtUnixMs?: number;
   updatedAtUnixMs?: number;
+}
+
+export interface WorkOverview {
+  reviews: { id: string; description: string; head: string | null; mode: string; counts: Record<string, number>; reviewers: { started: number; collected: number; failed: number } }[];
+  experiments: { id: string; name: string; metric: { name: string; direction: string }; baseSha: string; environment: { platform?: string; cpus?: number }; labels: { label: string; state: string; reason?: string; measured: number; expected: number; median: number | null; cv: number | null; patchFiles: number }[] }[];
+}
+
+export function workNodes(w: WorkOverview | undefined, error?: string): Node[] {
+  if (!w) return [node("wk.none", "Reviews and experiments unavailable", "degraded", error ?? "the workspace host has not answered yet")];
+  if (w.reviews.length === 0 && w.experiments.length === 0) return [node("wk.empty", "No reviews or experiments", undefined, "started by MCP clients; kept in memory for this workspace session")];
+  const out: Node[] = [];
+  for (const r of w.reviews) {
+    const live = ["P0", "P1", "P2", "P3"].map((s) => `${s}:${String(r.counts[s] ?? 0)}`).join(" ");
+    const blocking = (r.counts["P0"] ?? 0) + (r.counts["P1"] ?? 0) > 0;
+    const n = node(`wk.rv.${r.id}`, r.id, blocking ? "blocked" : "inactive", `${r.mode} · ${live}`);
+    n.icon = blocking ? "error" : "pass";
+    n.tooltip = `${r.description}${r.head ? ` at ${r.head}` : ""}\n${r.mode === "static-only" ? "Static checks only: no model reviewed this change." : `Reviewer agents: ${r.reviewers.started} started, ${r.reviewers.collected} collected, ${r.reviewers.failed} failed.`}\nRead the findings with review_status.`;
+    out.push(n);
+  }
+  for (const e of w.experiments) {
+    const n = node(`wk.ex.${e.id}`, `${e.name} (${e.id})`, "inactive", `${e.metric.name} (${e.metric.direction === "min" ? "lower" : "higher"} is better) · isolated copy of ${e.baseSha}`);
+    n.icon = "beaker";
+    n.children = e.labels.map((l) => {
+      const c = node(`wk.ex.${e.id}.${l.label}`, l.label, l.state === "failed" ? "blocked" : l.state === "running" ? "degraded" : "inactive", `${l.state} · ${l.measured}/${l.expected} measured${l.median !== null ? ` · median ${Number(l.median.toPrecision(4))}` : ""}${l.cv !== null ? ` · variation ${(l.cv * 100).toFixed(1)}%` : ""}${l.patchFiles > 0 ? ` · patch of ${l.patchFiles} file(s)` : " · baseline"}`);
+      if (l.reason) c.tooltip = l.reason;
+      return c;
+    });
+    out.push(n);
+  }
+  return out;
 }
 
 export interface AuditRow {
@@ -291,11 +328,11 @@ export function agentNodes(rows: AgentRow[] | undefined, now: number, error?: st
     const n: Node = {
       id: `ag.${r.agentId}`,
       label: r.agentId,
-      description: `${r.state} · ${r.backend} · ${r.mode} · ${elapsed((active ? now : (r.updatedAtUnixMs ?? now)) - started)}`,
+      description: `${r.state} · ${r.backend} · ${r.mode}${(r.attempt ?? 1) > 1 ? ` · attempt ${String(r.attempt)}` : ""}${r.worktree ? ` · copy ${r.worktree.state}${typeof r.worktree.changes?.total === "number" ? ` (${r.worktree.changes.total} changed)` : ""}` : ""} · ${elapsed((active ? now : (r.updatedAtUnixMs ?? now)) - started)}`,
       icon: active ? "sync~spin" : r.state === "completed" || r.state === "idle" ? "pass" : r.state === "cancelled" ? "circle-slash" : "error",
       health: h,
-      context: active ? "agent.active" : "agent.done",
-      tooltip: `${r.statusMessage ?? ""}${r.claims?.length ? `\nclaims: ${r.claims.join(", ")}` : ""}\nstarted by ${r.controller ?? "unknown"}`.trim(),
+      context: active ? "agent.active" : `agent.done${r.resumable === true ? " agent.revivable" : ""}${r.worktree && ["ready", "uncertain", "active"].includes(r.worktree.state) ? " agent.copy" : ""}`,
+      tooltip: `${r.statusMessage ?? ""}${r.claims?.length ? `\nclaims: ${r.claims.join(", ")}` : ""}${r.worktree?.state === "uncertain" ? "\nThe isolated copy may hold half-finished work: it cannot be integrated, only inspected or discarded." : ""}${r.resumable === true ? "\nCan be revived as a new attempt." : r.state === "interrupted" || r.state === "failed" ? "\nCannot be revived: no resumable session or the backend cannot resume." : ""}\nstarted by ${r.controller ?? "unknown"}`.trim(),
     };
     if (r.state === "completed" || r.state === "idle") n.color = OK;
     if (h === "blocked") n.color = ERR;

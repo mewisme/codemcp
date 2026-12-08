@@ -1,13 +1,29 @@
 import { describe, expect, it } from "vitest";
 import { Approvals, describe as describeReq, parseRequest, type ApprovalDeps, type ApprovalRequest, type Decision } from "../src/approvals.js";
 
-const REQ = (over: Partial<ApprovalRequest> = {}): ApprovalRequest => ({ approvalId: "apr-1", fingerprint: "f".repeat(64), expiresAtUnixMs: 10_000, tool: "run_command", category: "execute", principal: "access:alice@example.com", transport: "cloudflare-named", workspaceIdentity: "ws1:a", generation: 4, operationId: "op-1", summary: ["Command: ls"], sessionScope: "Allow this exact command for the session", ...over });
+const REQ = (over: Partial<ApprovalRequest> = {}): ApprovalRequest => ({ approvalId: "apr-1", fingerprint: "f".repeat(64), expiresAtUnixMs: 10_000, tool: "run_command", category: "execute", principal: "access:alice@example.com", transport: "cloudflare-named", workspaceIdentity: "ws1:a", generation: 4, operationId: "op-1", summary: ["Command: ls"], sessionScope: "Allow this exact command for the session", subject: null, ...over });
 
 function harness(over: Partial<ApprovalDeps> = {}) {
   const st = { now: 1000, trusted: true, lease: { generation: 4, workspaceIdentity: "ws1:a" } as { generation: number; workspaceIdentity: string } | undefined, shown: [] as ApprovalRequest[], decide: (async () => "allowOnce") as (r: ApprovalRequest) => Promise<Decision>, logs: [] as string[] };
   const deps: ApprovalDeps = { now: () => st.now, trusted: async () => st.trusted, lease: () => st.lease, prompt: async (r) => { st.shown.push(r); return st.decide(r); }, log: (l) => st.logs.push(l), ...over };
   return { st, a: new Approvals(deps) };
 }
+
+describe("approval subject", () => {
+  const wire = (subject: unknown) => ({ approvalId: "apr-1", fingerprint: "f".repeat(64), expiresAtUnixMs: 10_000, tool: "edit_apply", category: "write", principal: "p", transport: "t", workspaceIdentity: "ws1:a", generation: 1, operationId: "op", summary: ["Apply edit proposal prop-1"], sessionScope: null, subject });
+  it("accepts only a proposal or plan with a plain id and ignores anything else", () => {
+    expect(parseRequest(wire({ kind: "proposal", id: "prop-1" })).subject).toEqual({ kind: "proposal", id: "prop-1" });
+    expect(parseRequest(wire({ kind: "plan", id: "plan-1" })).subject).toEqual({ kind: "plan", id: "plan-1" });
+    for (const bad of [null, "x", { kind: "file", id: "a" }, { kind: "plan", id: "../x" }, { kind: "plan", id: "a".repeat(200) }, { kind: "plan" }]) expect(parseRequest(wire(bad)).subject, JSON.stringify(bad)).toBeNull();
+  });
+  it("puts what the host says about the subject into the prompt, bounded", () => {
+    const where = { workspace: "w", remote: "local" };
+    const d = describeReq(REQ({ subject: { kind: "proposal", id: "prop-1" } }), where, "STALE: a.ts changed\n" + "x".repeat(9000));
+    expect(d.detail).toContain("STALE: a.ts changed");
+    expect(d.detail.length).toBeLessThan(7000);
+    expect(describeReq(REQ(), where).detail).not.toContain("STALE");
+  });
+});
 
 describe("Approvals", () => {
   it("answers exactly the request that was asked (id and fingerprint echoed)", async () => {

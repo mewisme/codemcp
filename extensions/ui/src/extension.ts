@@ -91,7 +91,12 @@ export async function activate(context: vscode.ExtensionContext): Promise<void> 
     log,
     prompt: async (req) => {
       if (testDecision) return testDecision;
-      const { title, detail } = describeApproval(req, { workspace: vscode.workspace.name ?? "(no folder)", remote: vscode.env.remoteName ? `remote: ${vscode.env.remoteName}` : "local" });
+      // The gateway cannot see host-side proposals and plans, so the prompt asks the workspace host what it is about.
+      let subjectText: string | undefined;
+      if (req.subject) {
+        subjectText = await bridge.call("inspect.subject", { kind: req.subject.kind, id: req.subject.id }, 8000).then((r) => (typeof r["text"] === "string" ? r["text"] : "(no details)"), (e: unknown) => `(details could not be read from the workspace host: ${sanitizeDiagnostic(e instanceof Error ? e.message : "error")})`);
+      }
+      const { title, detail } = describeApproval(req, { workspace: vscode.workspace.name ?? "(no folder)", remote: vscode.env.remoteName ? `remote: ${vscode.env.remoteName}` : "local" }, subjectText);
       const session = req.sessionScope;
       const pick = await vscode.window.showWarningMessage(title, { modal: true, detail }, "Allow once", ...(session ? [session] : []));
       return pick === "Allow once" ? "allowOnce" : session && pick === session ? "allowSession" : "deny";

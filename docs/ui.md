@@ -10,7 +10,8 @@ There is no CLI, TUI, admin website or Webview (so there is no Webview CSP surfa
 | Active Workspace | which window is active (radio-style ●/○), local/remote identity of every window, host connection, blocked-handoff reason | Activate Here, Deactivate, Pick Workspace, Reconcile (only when blocked) |
 | MCP & Gateway | gateway health, native module, bind address (loopback only), MCP versions, transports, effective tool count, request/error counts and uptime, browser availability | Copy Local MCP Connection (URL + bearer token, after a warning), Restart Gateway, Close All Browser Sessions |
 | Tunnels | OpenAI Secure Tunnel, Cloudflare Named, Cloudflare Quick (separate), each with credential status (never the secret), health, origin-authentication posture, safe URLs | enable/disable, set/remove secret (native input + SecretStorage), reconnect, test, start/stop Quick (modal warning first) |
-| Agent Tasks | parent/child tree of all agents (any controller), backend, mode, state, elapsed time, claims | Cancel (confirmation) |
+| Agent Tasks | parent/child tree of all agents (any controller), backend, mode, state, attempt number, isolated-copy state and change count, elapsed time, claims | Cancel (confirmation); Revive as a new attempt (only where the agent has a resumable session and its backend can resume); View copy changes (native diff against what the agent started from); Discard copy (modal, says unintegrated changes are lost) |
+| Reviews & Experiments | review snapshots with P0–P3 counts and honest mode (static-only or model-assisted); experiments with label states, measured count, median and variation | read-only overview; the findings and comparisons come from `review_status` and `experiment_compare` |
 | Activity & Approvals | approval queue (waiting), recent approvals in this window, tool-call feed (caller, tool, outcome, duration, cause) | Filter by caller/tool/category/approval/outcome, Show Audit Log |
 | Skills | inventory with scope, shadowing, load problems | List/inspect |
 | Memory | memories with verified/unverified provenance | Manage (add, edit, verify, delete, export/import) |
@@ -67,3 +68,7 @@ colours, unique ids, state words); contrast and screen-reader behaviour in a run
 No screenshots were captured, and the real approval-modal click, Cursor/Windsurf visual checks, slow-SSH latency and
 panel rendering at narrow widths are not automated; the view models and the real data paths are tested (unit tests and
 the VS Code 1.93/stable host suites), including multi-window selection in the coordination suites.
+
+## Approval details for host-side objects
+
+An approval for `edit_apply` or `git_commit_apply` names a stored proposal or plan the gateway cannot see. The prompt therefore asks the workspace host (user-only `inspect.subject` call) for the proposal's diffs or the plan's groups in order, re-checked against the files and repository as they are now, and puts a `STALE` line first when they moved. A host that cannot answer, or an object that expired, is said so in the prompt; the user can still decide.

@@ -69,6 +69,11 @@
           "visibility": "visible"
         },
         {
+          "id": "codemcp.work",
+          "name": "Reviews & Experiments",
+          "visibility": "collapsed"
+        },
+        {
           "id": "codemcp.activity",
           "name": "Activity & Approvals",
           "visibility": "collapsed"
@@ -240,6 +245,24 @@
         "title": "Cancel Agent",
         "category": "CodeMCP",
         "icon": "$(stop-circle)"
+      },
+      {
+        "command": "codemcp.agent.revive",
+        "title": "Revive Agent as a New Attempt",
+        "category": "CodeMCP",
+        "icon": "$(debug-restart)"
+      },
+      {
+        "command": "codemcp.agent.viewCopy",
+        "title": "View Agent's Isolated Copy Changes",
+        "category": "CodeMCP",
+        "icon": "$(diff)"
+      },
+      {
+        "command": "codemcp.agent.discardCopy",
+        "title": "Discard Agent's Isolated Copy",
+        "category": "CodeMCP",
+        "icon": "$(trash)"
       },
       {
         "command": "codemcp.browser.closeAll",
@@ -451,7 +474,7 @@
         },
         {
           "command": "codemcp.views.refresh",
-          "when": "view == codemcp.mcp || view == codemcp.tunnels || view == codemcp.agents || view == codemcp.activity || view == codemcp.skills || view == codemcp.memory || view == codemcp.diagnostics",
+          "when": "view == codemcp.mcp || view == codemcp.tunnels || view == codemcp.agents || view == codemcp.work || view == codemcp.activity || view == codemcp.skills || view == codemcp.memory || view == codemcp.diagnostics",
           "group": "navigation@9"
         },
         {
@@ -505,6 +528,21 @@
           "command": "codemcp.agent.cancelItem",
           "when": "view == codemcp.agents && viewItem == agent.active",
           "group": "inline@1"
+        },
+        {
+          "command": "codemcp.agent.revive",
+          "when": "view == codemcp.agents && viewItem =~ /agent\\.revivable/",
+          "group": "inline@1"
+        },
+        {
+          "command": "codemcp.agent.viewCopy",
+          "when": "view == codemcp.agents && viewItem =~ /agent\\.copy/",
+          "group": "inline@2"
+        },
+        {
+          "command": "codemcp.agent.discardCopy",
+          "when": "view == codemcp.agents && viewItem =~ /agent\\.copy/",
+          "group": "9_cleanup"
         },
         {
           "command": "codemcp.openai.setCredential",

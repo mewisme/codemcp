@@ -14,6 +14,8 @@ export interface ApprovalRequest {
   summary: string[];
   /** What "allow for the session" would cover, in words; null when only "allow once" may be offered. */
   sessionScope: string | null;
+  /** The stored proposal or plan the request is about; the prompt shows it, fetched from the workspace host. */
+  subject: { kind: "proposal" | "plan"; id: string } | null;
 }
 
 export type Decision = "allowOnce" | "allowSession" | "deny";
@@ -34,6 +36,13 @@ const str = (v: unknown, max: number): string => {
   return v;
 };
 
+function parseSubject(v: unknown): ApprovalRequest["subject"] {
+  if (typeof v !== "object" || v === null) return null;
+  const o = v as Record<string, unknown>;
+  if ((o["kind"] !== "proposal" && o["kind"] !== "plan") || typeof o["id"] !== "string" || !/^[A-Za-z0-9._:-]{1,128}$/.test(o["id"])) return null;
+  return { kind: o["kind"], id: o["id"] };
+}
+
 /** Strict parse of the gateway's `ui.approve` payload (untrusted input as far as the UI is concerned). */
 export function parseRequest(p: unknown): ApprovalRequest {
   if (typeof p !== "object" || p === null) throw new ProtocolError("InvalidRequest", "malformed approval request");
@@ -47,6 +56,7 @@ export function parseRequest(p: unknown): ApprovalRequest {
     approvalId: str(o["approvalId"], 128), fingerprint: str(o["fingerprint"], 128), expiresAtUnixMs: exp, tool: str(o["tool"], 64), category: str(o["category"], 16),
     principal: str(o["principal"], 256), transport: str(o["transport"], 64), workspaceIdentity: str(o["workspaceIdentity"], 128), generation: gen, operationId: str(o["operationId"], 128),
     summary: summary as string[],
+    subject: parseSubject(o["subject"]),
     sessionScope: typeof o["sessionScope"] === "string" && o["sessionScope"].length <= 120 ? o["sessionScope"] : null,
   };
 }
@@ -129,13 +139,14 @@ export class Approvals {
 }
 
 /** Text of the native prompt: everything the user needs to judge the action. */
-export function describe(req: ApprovalRequest, where: { workspace: string; remote: string }): { title: string; detail: string } {
+export function describe(req: ApprovalRequest, where: { workspace: string; remote: string }, subjectText?: string): { title: string; detail: string } {
   const detail = [
     `Action: ${req.tool} (${req.category})`,
     `Requested by: ${req.principal} via ${req.transport}`,
     `Workspace: ${where.workspace} — ${where.remote}`,
     "",
     ...req.summary,
+    ...(subjectText !== undefined ? ["", subjectText.slice(0, 6000)] : []),
     "",
     `Request ID: ${req.fingerprint.slice(0, 12)}`,
   ].join("\n");
