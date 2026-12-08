@@ -13,6 +13,7 @@ import { astOf } from "./ast.js";
 import type { GrammarFetch } from "./grammars.js";
 import { editOf, ProposalStore } from "./edit.js";
 import { CommitPlanStore, vcsOf } from "./gitops.js";
+import { ExperimentStore, isolationOf } from "./experiment.js";
 import { ReviewStore } from "./review.js";
 import { DebugRegistry } from "./debug.js";
 import { ProcessSupervisor } from "./processes.js";
@@ -50,6 +51,8 @@ export interface HostDeps {
   memory(identity: string): MemoryHandle | undefined;
   /** Agent engines per workspace identity. `fenceAll` stops every running agent (lease change or deactivation). */
   agents: { open(identity: string): AgentEngineHandle | undefined; fenceAll(): void };
+  /** Private directory for isolated copies (experiments); undefined disables them. */
+  scratch?: string | undefined;
   /** Home directory of this host (personal skills). */
   home: string | undefined;
   now(): number;
@@ -84,6 +87,7 @@ export class WorkspaceHost {
   private readonly processes = new ProcessSupervisor();
   private readonly commitPlans = new CommitPlanStore();
   private readonly reviews = new ReviewStore();
+  private readonly experiments = new ExperimentStore(Date.now, () => isolationOf(this.deps.native.api));
   private readonly debug: DebugRegistry;
 
   constructor(readonly deps: HostDeps) {
@@ -281,7 +285,7 @@ export class WorkspaceHost {
     try {
       result = entry === undefined
         ? this.workspaceInfo(env)
-        : await entry.run(env.args as Record<string, unknown>, { files: this.deps.files, editor: this.deps.editor, roots: this.deps.facts.workspaceRoots(), signal: ac.signal, memory: (id) => this.deps.memory(id), agents: (id) => this.deps.agents.open(id), context: this.cache, home: this.deps.home, regex: this.deps.native.api ? (p, ci) => new this.deps.native.api!.RegexSearch(p, ci) : undefined, ast: astOf(this.deps.native.api), edit: editOf(this.deps.native.api), proposals: this.proposals, processes: this.processes, commitPlans: this.commitPlans, reviews: this.reviews, vcs: vcsOf(this.deps.native.api), grammarFetch: this.deps.grammarFetch, debug: this.debug }, env);
+        : await entry.run(env.args as Record<string, unknown>, { files: this.deps.files, editor: this.deps.editor, roots: this.deps.facts.workspaceRoots(), signal: ac.signal, memory: (id) => this.deps.memory(id), agents: (id) => this.deps.agents.open(id), context: this.cache, home: this.deps.home, regex: this.deps.native.api ? (p, ci) => new this.deps.native.api!.RegexSearch(p, ci) : undefined, ast: astOf(this.deps.native.api), edit: editOf(this.deps.native.api), proposals: this.proposals, processes: this.processes, commitPlans: this.commitPlans, reviews: this.reviews, experiments: this.experiments, isolation: isolationOf(this.deps.native.api), scratch: this.deps.scratch, vcs: vcsOf(this.deps.native.api), grammarFetch: this.deps.grammarFetch, debug: this.debug }, env);
     } finally {
       clearTimeout(timer);
       this.running.delete(ac);
@@ -352,6 +356,7 @@ export class WorkspaceHost {
     this.proposals.clear();
     this.commitPlans.clear();
     this.reviews.clear();
+    this.experiments.clear();
     void this.processes.clear(); // processes belong to the activation that started them
     void this.debug.clear(); // debug sessions CodeMCP started end with the activation; the user's own are left alone
     this.deps.agents.fenceAll(); // agents belong to the generation that created them

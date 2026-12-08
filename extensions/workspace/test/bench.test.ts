@@ -13,6 +13,7 @@ import { DebugRegistry } from "../src/debug.js";
 import { ProposalStore } from "../src/edit.js";
 import { CommitPlanStore } from "../src/gitops.js";
 import { ReviewStore } from "../src/review.js";
+import { ExperimentStore } from "../src/experiment.js";
 import { nodeFileAccess } from "../src/files-node.js";
 import { fakeEditor, uriOf, type OpenDocs } from "./support/fake-editor.js";
 
@@ -27,7 +28,7 @@ const proposals = new ProposalStore();
 const editor = fakeEditor(open);
 const processes = new ProcessSupervisor();
 const debug = new DebugRegistry(editor.debug);
-const ctx = (): ToolCtx => ({ files: nodeFileAccess(open), editor, roots, signal: ac.signal, memory: () => undefined, context: new ContextCache(), proposals, commitPlans: new CommitPlanStore(), reviews: new ReviewStore(), processes, debug, agents: () => undefined, home: undefined, regex: undefined });
+const ctx = (): ToolCtx => ({ files: nodeFileAccess(open), editor, roots, signal: ac.signal, memory: () => undefined, context: new ContextCache(), proposals, commitPlans: new CommitPlanStore(), reviews: new ReviewStore(), experiments: new ExperimentStore(), processes, debug, agents: () => undefined, home: undefined, regex: undefined });
 const env = (tool: string, args: Record<string, unknown>): ExecutionEnvelope => ({ requestId: "r", operationId: "o", callerId: "c", windowInstanceId: "w", workspaceIdentity: "ws", activationGeneration: 1, tool, category: CATALOG[tool]!.category, args, deadlineUnixMs: Date.now() + 60_000 });
 
 async function measure(name: string, runs: number, fn: () => Promise<unknown>): Promise<void> {

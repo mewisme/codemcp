@@ -15,6 +15,7 @@ import { nodeFileAccess } from "../src/files-node.js";
 import { CommitPlanStore } from "../src/gitops.js";
 import { loadNative, type AgentEngineHandle } from "../src/native.js";
 import { ProcessSupervisor } from "../src/processes.js";
+import { ExperimentStore } from "../src/experiment.js";
 import { mergeFindings, parseAdded, ReviewStore, type Finding } from "../src/review.js";
 import { fakeEditor, uriOf } from "./support/fake-editor.js";
 
@@ -33,7 +34,7 @@ const reviews = new ReviewStore();
 const proposals = new ProposalStore();
 const native = loadNative(resolve(here, ".."), join(tmpdir(), "cm-review-stage"), { componentVersion: (req(join(resolve(here, ".."), "package.json")) as { version: string }).version, protocolVersion: PROTOCOL_VERSION }, { load: (f) => req(f) as unknown, platform: process.platform, arch: process.arch }).api;
 const g = (...a: string[]): string => execFileSync("git", a, { cwd: repo, encoding: "utf8" });
-const ctx = (): ToolCtx => ({ files: nodeFileAccess(open), editor, roots, signal: new AbortController().signal, memory: () => undefined, agents: () => (withEngine ? engine : undefined), context: new ContextCache(), proposals, commitPlans: new CommitPlanStore(), reviews, processes: new ProcessSupervisor(), debug: new DebugRegistry(editor.debug), home: undefined, edit: editOf(native) });
+const ctx = (): ToolCtx => ({ files: nodeFileAccess(open), editor, roots, signal: new AbortController().signal, memory: () => undefined, agents: () => (withEngine ? engine : undefined), context: new ContextCache(), proposals, commitPlans: new CommitPlanStore(), reviews, experiments: new ExperimentStore(), processes: new ProcessSupervisor(), debug: new DebugRegistry(editor.debug), home: undefined, edit: editOf(native) });
 const env = (tool: string, who = "alice"): ExecutionEnvelope => ({ requestId: "r", operationId: "o", callerId: who, windowInstanceId: "w", workspaceIdentity: "ws1:AAA", activationGeneration: 1, tool, category: CATALOG[tool]!.category, args: {}, deadlineUnixMs: Date.now() + 60_000 });
 const run = (tool: string, args: Record<string, unknown> = {}, who?: string) => CATALOG[tool]!.run(args, ctx(), env(tool, who));
 const sc = (r: Awaited<ReturnType<typeof run>>) => r.structuredContent;

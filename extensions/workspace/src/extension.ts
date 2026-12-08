@@ -92,6 +92,7 @@ export function activate(context: vscode.ExtensionContext): void {
     files: vscodeFileAccess(),
     editor: vscodeEditor(context.subscriptions),
     home: os.homedir(),
+    scratch: path.join(context.globalStorageUri.fsPath, "scratch"),
     agents,
     memory: (identity) => openMemory(identity),
     facts: {

@@ -11,6 +11,7 @@ import { DebugRegistry } from "../src/debug.js";
 import { ProposalStore } from "../src/edit.js";
 import { CommitPlanStore } from "../src/gitops.js";
 import { ReviewStore } from "../src/review.js";
+import { ExperimentStore } from "../src/experiment.js";
 import { nodeFileAccess } from "../src/files-node.js";
 import { ProcessSupervisor } from "../src/processes.js";
 import { fakeEditor, uriOf } from "./support/fake-editor.js";
@@ -21,7 +22,7 @@ const open = new Map<string, { text: string; dirty: boolean; version: number }>(
 const editor = fakeEditor(open);
 const debug = new DebugRegistry(editor.debug);
 const ac = new AbortController();
-const ctx = (): ToolCtx => ({ files: nodeFileAccess(open), editor, roots, signal: ac.signal, memory: () => undefined, context: new ContextCache(), agents: () => undefined, home: undefined, proposals: new ProposalStore(), commitPlans: new CommitPlanStore(), reviews: new ReviewStore(), processes: new ProcessSupervisor(), debug });
+const ctx = (): ToolCtx => ({ files: nodeFileAccess(open), editor, roots, signal: ac.signal, memory: () => undefined, context: new ContextCache(), agents: () => undefined, home: undefined, proposals: new ProposalStore(), commitPlans: new CommitPlanStore(), reviews: new ReviewStore(), experiments: new ExperimentStore(), processes: new ProcessSupervisor(), debug });
 const env = (tool: string, args: Record<string, unknown>, caller = "alice", generation = 1): ExecutionEnvelope => ({ requestId: "r", operationId: "o", callerId: caller, windowInstanceId: "w", workspaceIdentity: "ws", activationGeneration: generation, tool, category: CATALOG[tool]!.category, args, deadlineUnixMs: Date.now() + 60_000 });
 const run = (tool: string, args: Record<string, unknown>, caller = "alice", generation = 1) => CATALOG[tool]!.run(args, ctx(), env(tool, args, caller, generation));
 const sc = (r: Awaited<ReturnType<typeof run>>) => r.structuredContent;

@@ -13,6 +13,10 @@ export interface NativeApi {
   astSearch(language: string, source: string, pattern: string, maxResults: number, maxSnippetChars: number): string;
   astOutline(language: string, source: string, maxResults: number): string;
   vcsParseDiff(text: string): string;
+  isolationCreate(root: string, scratch: string, id: string): string;
+  isolationReset(path: string, scratch: string, baselineTree: string): void;
+  isolationApply(path: string, scratch: string, patch: string): string;
+  isolationRemove(root: string, path: string, scratch: string): void;
   vcsSelectPatch(diffText: string, path: string, idsJson: string): string;
   vcsValidateMessage(message: string, changedJson: string): string;
   vcsOrderGroups(depsJson: string): string;

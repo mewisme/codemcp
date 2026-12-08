@@ -14,6 +14,7 @@ import { DebugRegistry } from "../src/debug.js";
 import { ProposalStore } from "../src/edit.js";
 import { CommitPlanStore } from "../src/gitops.js";
 import { ReviewStore } from "../src/review.js";
+import { ExperimentStore } from "../src/experiment.js";
 import { nodeFileAccess } from "../src/files-node.js";
 import { loadNative, type AgentEngineHandle } from "../src/native.js";
 import { fakeEditor, uriOf } from "./support/fake-editor.js";
@@ -44,7 +45,7 @@ const agents = (identity: string): AgentEngineHandle | undefined => {
 const proposals = new ProposalStore();
 const processes = new ProcessSupervisor();
 const debug = new DebugRegistry(editor.debug);
-const ctx = (): ToolCtx => ({ files, editor, roots, signal: ac.signal, memory: () => undefined, agents, context: new ContextCache(), proposals, commitPlans: new CommitPlanStore(), reviews: new ReviewStore(), processes, debug, home: undefined });
+const ctx = (): ToolCtx => ({ files, editor, roots, signal: ac.signal, memory: () => undefined, agents, context: new ContextCache(), proposals, commitPlans: new CommitPlanStore(), reviews: new ReviewStore(), experiments: new ExperimentStore(), processes, debug, home: undefined });
 const env = (tool: string, args: Record<string, unknown>, who = "alice", generation = 1, identity = "ws1:AAA"): ExecutionEnvelope => ({ requestId: "r", operationId: "o", callerId: who, windowInstanceId: "w", workspaceIdentity: identity, activationGeneration: generation, tool, category: CATALOG[tool]!.category, args, deadlineUnixMs: Date.now() + 60_000 });
 const run = (tool: string, args: Record<string, unknown> = {}, who?: string, generation?: number, identity?: string) => CATALOG[tool]!.run(args, ctx(), env(tool, args, who, generation, identity));
 const sc = (r: Awaited<ReturnType<typeof run>>) => r.structuredContent;
