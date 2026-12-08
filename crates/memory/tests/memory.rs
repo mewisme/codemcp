@@ -522,20 +522,55 @@ fn concurrent_writers_on_one_database_file_do_not_lose_or_corrupt_data() {
 #[test]
 fn revision_checks_stop_one_writer_from_silently_overwriting_another() {
     let (s, _) = store("cas");
-    let m = s.save(mem("deploys run on friday", Source::Assistant)).unwrap();
+    let m = s
+        .save(mem("deploys run on friday", Source::Assistant))
+        .unwrap();
     let id = m["id"].as_str().unwrap();
     assert_eq!(m["revision"], 1);
 
     // two agents read revision 1; the first change wins, the second is told to read again
-    let first = s.update(id, Some(1), Some("deploys run on tuesday"), None, None, None, Source::Assistant).unwrap();
+    let first = s
+        .update(
+            id,
+            Some(1),
+            Some("deploys run on tuesday"),
+            None,
+            None,
+            None,
+            Source::Assistant,
+        )
+        .unwrap();
     assert_eq!(first["revision"], 2);
-    let late = s.update(id, Some(1), Some("deploys run on monday"), None, None, None, Source::Assistant);
-    assert!(matches!(&late, Err(MemError::Conflict(m)) if m.contains("revision 2, not 1")), "{late:?}");
+    let late = s.update(
+        id,
+        Some(1),
+        Some("deploys run on monday"),
+        None,
+        None,
+        None,
+        Source::Assistant,
+    );
+    assert!(
+        matches!(&late, Err(MemError::Conflict(m)) if m.contains("revision 2, not 1")),
+        "{late:?}"
+    );
     assert_eq!(s.get(id).unwrap()["text"], "deploys run on tuesday");
     assert_eq!(late.unwrap_err().code(), "Conflict");
 
     // without an expected revision the previous behaviour holds, and every change moves the revision
-    assert_eq!(s.update(id, None, None, Some(&["ops".to_owned()]), None, None, Source::User).unwrap()["revision"], 3);
+    assert_eq!(
+        s.update(
+            id,
+            None,
+            None,
+            Some(&["ops".to_owned()]),
+            None,
+            None,
+            Source::User
+        )
+        .unwrap()["revision"],
+        3
+    );
 
     // deleting also needs the revision the caller saw
     assert!(matches!(s.delete(id, Some(2)), Err(MemError::Conflict(_))));
