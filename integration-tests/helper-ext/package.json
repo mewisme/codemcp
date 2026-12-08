@@ -1,0 +1,12 @@
+{
+  "name": "codemcp-test-helper",
+  "displayName": "CodeMCP test helper (not shipped)",
+  "publisher": "codemcp-test",
+  "version": "0.0.0",
+  "private": true,
+  "engines": { "vscode": "^1.93.0" },
+  "main": "./extension.js",
+  "extensionKind": ["ui"],
+  "activationEvents": ["onStartupFinished"],
+  "capabilities": { "untrustedWorkspaces": { "supported": true } }
+}
