@@ -51,7 +51,7 @@ fn catalogue() -> Vec<ToolDef> {
                     "maxBytes": {"type": "integer", "minimum": 1, "maximum": 1_048_576, "description": "Maximum bytes to return."},
                     "startLine": {"type": "integer", "minimum": 1, "maximum": 10000000, "description": "1-based first line of a line-range read (use instead of offset). Whole lines are returned within maxBytes; nextStartLine continues."},
                     "endLine": {"type": "integer", "minimum": 1, "maximum": 10000000, "description": "1-based last line, inclusive. Defaults to 2000 lines after startLine."},
-                    "outline": {"type": "boolean", "description": "Also return the file's symbol outline from the language server when one answers."}
+                    "anchors": {"type": "boolean", "description": "Prefix every returned line with its anchor (LINE#HASH|text) for edit_lines. Needs a line range or no offset."}, "outline": {"type": "boolean", "description": "Also return the file's symbol outline from the language server when one answers."}
                 },
                 "required": ["path"],
                 "additionalProperties": false
@@ -160,8 +160,36 @@ fn catalogue() -> Vec<ToolDef> {
             name: "edit_file",
             title: "Edit file",
             description: "Edit a text file through the editor (undo-able, visible, honours unsaved changes). Each edit replaces one exact occurrence of oldText with newText; oldText must match exactly once unless replaceAll is true. Pass expectedVersion (from a previous read_file/edit_file `version`) to refuse the edit when the document changed in the meantime. Requires user approval.",
-            input_schema: json!({"type": "object", "properties": {"path": {"type": "string", "minLength": 1, "maxLength": 4096, "description": "File path relative to a workspace root."}, "root": {"type": "integer", "minimum": 0, "maximum": 63, "description": "Index of the workspace root (multi-root workspaces). Defaults to 0."}, "edits": {"type": "array", "minItems": 1, "maxItems": 50, "items": {"type": "object", "properties": {"oldText": {"type": "string", "minLength": 1, "maxLength": 200000}, "newText": {"type": "string", "maxLength": 200000}, "replaceAll": {"type": "boolean"}}, "required": ["oldText", "newText"], "additionalProperties": false}}, "expectedVersion": {"type": "integer", "minimum": 0, "description": "Document version the edit was based on."}, "save": {"type": "boolean", "description": "Save the document after editing. Defaults to false."}}, "required": ["path", "edits"], "additionalProperties": false}),
+            input_schema: json!({"type": "object", "properties": {"path": {"type": "string", "minLength": 1, "maxLength": 4096, "description": "File path relative to a workspace root."}, "root": {"type": "integer", "minimum": 0, "maximum": 63, "description": "Index of the workspace root (multi-root workspaces). Defaults to 0."}, "edits": {"type": "array", "minItems": 1, "maxItems": 50, "items": {"type": "object", "properties": {"oldText": {"type": "string", "minLength": 1, "maxLength": 200000}, "newText": {"type": "string", "maxLength": 200000}, "replaceAll": {"type": "boolean"}}, "required": ["oldText", "newText"], "additionalProperties": false}}, "expectedRevision": {"type": "string", "pattern": "^sha256:[0-9a-f]{64}$", "description": "Revision from read_file; the edit is refused when the text changed since."}, "expectedVersion": {"type": "integer", "minimum": 0, "description": "Document version the edit was based on."}, "save": {"type": "boolean", "description": "Save the document after editing. Defaults to false."}}, "required": ["path", "edits"], "additionalProperties": false}),
             category: Category::Write,
+        },
+        ToolDef {
+            name: "edit_lines",
+            title: "Edit lines by anchor",
+            description: "Edit a text file by line anchors from read_file with anchors=true (LINE#HASH). Every anchor is checked against the current text first; when any line changed, nothing is applied and the current anchors around the stale lines are returned to retry from. Operations: replace (start..end, empty lines deletes), insertBefore, insertAfter. Line endings and a missing final newline are preserved. Pass expectedRevision to also refuse when the file changed anywhere. Goes through the editor like edit_file. Requires user approval.",
+            input_schema: json!({"type": "object", "properties": {"path": {"type": "string", "minLength": 1, "maxLength": 4096, "description": "File path relative to a workspace root."}, "root": {"type": "integer", "minimum": 0, "maximum": 63, "description": "Index of the workspace root (multi-root workspaces). Defaults to 0."}, "edits": {"type": "array", "minItems": 1, "maxItems": 500, "items": {"oneOf": [{"type": "object", "properties": {"op": {"const": "replace"}, "start": {"type": "string", "pattern": "^[0-9]+#[0-9a-f]{4}$"}, "end": {"type": "string", "pattern": "^[0-9]+#[0-9a-f]{4}$"}, "lines": {"type": "array", "maxItems": 2000, "items": {"type": "string", "maxLength": 20000}, "description": "Lines without line terminators."}}, "required": ["op", "start", "lines"], "additionalProperties": false}, {"type": "object", "properties": {"op": {"enum": ["insertBefore", "insertAfter"]}, "at": {"type": "string", "pattern": "^[0-9]+#[0-9a-f]{4}$"}, "lines": {"type": "array", "maxItems": 2000, "items": {"type": "string", "maxLength": 20000}, "description": "Lines without line terminators."}}, "required": ["op", "at", "lines"], "additionalProperties": false}]}}, "expectedRevision": {"type": "string", "pattern": "^sha256:[0-9a-f]{64}$"}, "expectedVersion": {"type": "integer", "minimum": 0}, "save": {"type": "boolean"}}, "required": ["path", "edits"], "additionalProperties": false}),
+            category: Category::Write,
+        },
+        ToolDef {
+            name: "edit_apply",
+            title: "Apply edit proposal",
+            description: "Apply an edit proposal created by lsp_rename or ast_rewrite as one all-or-nothing change through the editor. The proposal is refused when any of its files changed since it was previewed, when it belongs to another caller or workspace activation, or when it expired. Requires user approval for every apply.",
+            input_schema: json!({"type": "object", "properties": {"proposalId": {"type": "string", "minLength": 1, "maxLength": 128}, "save": {"type": "boolean"}}, "required": ["proposalId"], "additionalProperties": false}),
+            category: Category::Write,
+        },
+        ToolDef {
+            name: "lsp_rename",
+            title: "Preview a rename",
+            description: "Ask the language server to rename the symbol at a position and return the result as an edit proposal (affected files, edit counts, unified diffs) WITHOUT changing anything. Apply it with edit_apply. Edits that would also rename or create files are refused because the preview could not show them.",
+            input_schema: json!({"type": "object", "properties": {"path": {"type": "string", "minLength": 1, "maxLength": 4096, "description": "File path relative to a workspace root."}, "root": {"type": "integer", "minimum": 0, "maximum": 63, "description": "Index of the workspace root (multi-root workspaces). Defaults to 0."}, "line": {"type": "integer", "minimum": 1, "maximum": 10000000}, "column": {"type": "integer", "minimum": 1, "maximum": 100000}, "newName": {"type": "string", "minLength": 1, "maxLength": 256}}, "required": ["path", "line", "column", "newName"], "additionalProperties": false}),
+            category: Category::Read,
+        },
+        ToolDef {
+            name: "ast_rewrite",
+            title: "Preview a structural rewrite",
+            description: "Rewrite code by syntax: every match of pattern (see ast_search) is replaced by replacement, a template that may use the pattern's metavariables ($A, $$$A). Returns an edit proposal with unified diffs WITHOUT changing anything; apply it with edit_apply. Nested matches are skipped (run again for them) and a rewrite that introduces syntax errors is flagged.",
+            input_schema: json!({"type": "object", "properties": {"pattern": {"type": "string", "minLength": 1, "maxLength": 2048}, "replacement": {"type": "string", "maxLength": 20000}, "language": {"type": "string", "enum": ["rust", "typescript", "tsx", "javascript", "python", "go", "json"]}, "path": {"type": "string", "minLength": 1, "maxLength": 4096}, "glob": {"type": "string", "minLength": 1, "maxLength": 256}, "root": {"type": "integer", "minimum": 0, "maximum": 63}, "maxResults": {"type": "integer", "minimum": 1, "maximum": 500}}, "required": ["pattern", "replacement"], "additionalProperties": false}),
+            category: Category::Read,
         },
         ToolDef {
             name: "write_file",

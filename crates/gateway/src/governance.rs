@@ -184,6 +184,28 @@ pub fn review(tool: &str, args: &Value) -> Result<(), String> {
             }
             fits("the path", s("path"), 4096)
         }
+        "edit_lines" => {
+            let edits = args
+                .get("edits")
+                .and_then(Value::as_array)
+                .cloned()
+                .unwrap_or_default();
+            if edits.len() > 10 {
+                return Err("more than 10 edits cannot be shown completely in the approval prompt; split them".to_owned());
+            }
+            for e in &edits {
+                for l in e
+                    .get("lines")
+                    .and_then(Value::as_array)
+                    .into_iter()
+                    .flatten()
+                {
+                    fits("an inserted line", l.as_str().unwrap_or(""), 400)?;
+                }
+            }
+            fits("the path", s("path"), 4096)
+        }
+        "edit_apply" => fits("the proposal id", s("proposalId"), 128),
         "write_file" | "delete_path" => fits("the path", s("path"), 4096),
         "rename_path" => {
             fits("the source path", s("from"), 4096)?;
@@ -217,8 +239,14 @@ pub fn grant_label(tool: &str, args: &Value) -> Option<&'static str> {
     let path = |k: &str| args.get(k).and_then(Value::as_str).unwrap_or("");
     match tool {
         "run_command" => Some("Allow this exact command for the session"),
-        "write_file" | "edit_file" | "delete_path" if code_bearing_path(path("path")) => None,
-        "write_file" | "edit_file" | "delete_path" => {
+        // A proposal's files are known only to the workspace host, so every apply is asked about on its own.
+        "edit_apply" => None,
+        "write_file" | "edit_file" | "edit_lines" | "delete_path"
+            if code_bearing_path(path("path")) =>
+        {
+            None
+        }
+        "write_file" | "edit_file" | "edit_lines" | "delete_path" => {
             Some("Allow changes to this path for the session")
         }
         "rename_path" if code_bearing_path(path("from")) || code_bearing_path(path("to")) => None,
@@ -237,7 +265,9 @@ fn grant_scope(tool: &str, args: &Value) -> String {
     let g = |k: &str| args.get(k).cloned().unwrap_or(Value::Null);
     match tool {
         "run_command" | "browser_type" => args_hash(args),
-        "write_file" | "edit_file" | "delete_path" => args_hash(&json!([g("path"), g("root")])),
+        "write_file" | "edit_file" | "edit_lines" | "delete_path" => {
+            args_hash(&json!([g("path"), g("root")]))
+        }
         "rename_path" => args_hash(&json!([g("from"), g("to"), g("root")])),
         "agent_spawn" => args_hash(&json!([g("mode"), g("backend"), g("claims")])),
         "agent_send" => args_hash(&json!([g("agentId")])),
@@ -314,6 +344,57 @@ fn summary_raw(tool: &str, args: &Value) -> Vec<String> {
             }
             v
         }
+        "edit_lines" => {
+            let edits = args
+                .get("edits")
+                .and_then(Value::as_array)
+                .cloned()
+                .unwrap_or_default();
+            let mut v = vec![
+                format!("File: {}", s("path")),
+                format!("Workspace root index: {root}"),
+                format!("{} anchored edit(s)", edits.len()),
+            ];
+            if code_bearing_path(s("path")) {
+                v.push("WARNING: this location can make code run later (git hooks, editor tasks, build scripts, CI).".to_owned());
+            }
+            let line_of = |a: Option<&Value>| {
+                a.and_then(Value::as_str)
+                    .and_then(|a| a.split('#').next())
+                    .unwrap_or("?")
+                    .to_owned()
+            };
+            for e in &edits {
+                let lines: Vec<&str> = e
+                    .get("lines")
+                    .and_then(Value::as_array)
+                    .into_iter()
+                    .flatten()
+                    .filter_map(Value::as_str)
+                    .collect();
+                let body = clip(&lines.join("\n"), 400);
+                v.push(match e.get("op").and_then(Value::as_str).unwrap_or("") {
+                    "replace" => {
+                        let start = line_of(e.get("start"));
+                        let end = e.get("end").map_or_else(|| start.clone(), |x| line_of(Some(x)));
+                        if lines.is_empty() {
+                            format!("- delete lines {start}-{end}")
+                        } else {
+                            format!("- replace lines {start}-{end} with “{body}”")
+                        }
+                    }
+                    "insertBefore" => format!("- insert before line {}: “{body}”", line_of(e.get("at"))),
+                    "insertAfter" => format!("- insert after line {}: “{body}”", line_of(e.get("at"))),
+                    other => format!("- unknown operation {}", clip(other, 40)),
+                });
+            }
+            v
+        }
+        "edit_apply" => vec![
+            format!("Apply the previewed edit proposal {}", s("proposalId")),
+            "The files and changes are in the proposal; review them in the CodeMCP view before allowing.".to_owned(),
+            "The proposal is refused if any file changed since it was previewed.".to_owned(),
+        ],
         "write_file" => {
             let mut v = vec![
                 format!("File: {}", s("path")),
@@ -1018,5 +1099,44 @@ mod tests {
                 && w.iter().any(|l| l.contains("sha256"))
                 && w.iter().any(|l| l.contains("characters not shown"))
         );
+    }
+
+    #[test]
+    fn anchored_edits_show_every_operation_and_never_carry_a_blanket_grant() {
+        let args = json!({"path": "src/a.rs", "edits": [
+            {"op": "replace", "start": "12#ab12", "end": "14#cd34", "lines": ["let x = 1;"]},
+            {"op": "replace", "start": "20#0000", "lines": []},
+            {"op": "insertAfter", "at": "3#1111", "lines": ["// note"]},
+        ]});
+        assert!(review("edit_lines", &args).is_ok());
+        let w = summary("edit_lines", &args).join("\n");
+        assert!(
+            w.contains("src/a.rs") && w.contains("replace lines 12-14 with “let x = 1;”"),
+            "{w}"
+        );
+        assert!(
+            w.contains("delete lines 20-20") && w.contains("insert after line 3"),
+            "{w}"
+        );
+        assert!(grant_label("edit_lines", &args).is_some());
+        assert!(grant_label("edit_lines", &json!({"path": ".github/workflows/ci.yml"})).is_none());
+        let many: Vec<Value> = (0..11)
+            .map(|i| json!({"op": "insertAfter", "at": format!("{i}#0000"), "lines": ["x"]}))
+            .collect();
+        assert!(review("edit_lines", &json!({"path": "a", "edits": many})).is_err());
+        assert!(review("edit_lines", &json!({"path": "a", "edits": [{"op": "insertAfter", "at": "1#0000", "lines": ["a\u{202e}b"]}]})).is_err());
+    }
+
+    #[test]
+    fn applying_a_proposal_is_asked_about_every_time() {
+        let args = json!({"proposalId": "prop-1-1"});
+        assert!(
+            grant_label("edit_apply", &args).is_none(),
+            "its files are unknown to the gateway"
+        );
+        assert!(summary("edit_apply", &args).join(" ").contains("prop-1-1"));
+        assert!(needs_approval(Category::Write, "edit_apply"));
+        assert!(!needs_approval(Category::Read, "lsp_rename"));
+        assert!(!needs_approval(Category::Read, "ast_rewrite"));
     }
 }
