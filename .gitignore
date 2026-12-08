@@ -11,3 +11,4 @@ dist-types/
 *.tsbuildinfo
 extensions/ui/bin/
 extensions/workspace/native/
+dist-vsix/

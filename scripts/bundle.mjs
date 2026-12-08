@@ -18,7 +18,7 @@ await build({
   format: "cjs",
   target: "node20",
   external: ["vscode"],
-  sourcemap: true,
+  sourcemap: false,
   minify: false,
   legalComments: "none",
   define: { __COMPONENT_VERSION__: JSON.stringify(pkg.version) },

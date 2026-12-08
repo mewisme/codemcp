@@ -1,0 +1,65 @@
+// Packages platform-specific VSIX files for the host (or a named target) into dist-vsix/.
+// The UI package carries the gateway binary; the workspace package carries the native module. Each stage
+// contains ONLY artifacts for its target, so a VSIX never ships another platform's binaries.
+// usage: node scripts/package.mjs [--target win32-x64|linux-x64|...]   (artifacts must already be built)
+import { execFileSync } from "node:child_process";
+import { cpSync, existsSync, mkdirSync, readFileSync, readdirSync, rmSync, statSync, writeFileSync } from "node:fs";
+import { createHash } from "node:crypto";
+import { dirname, join, resolve } from "node:path";
+import { fileURLToPath } from "node:url";
+
+const root = resolve(dirname(fileURLToPath(import.meta.url)), "..");
+const arg = (k) => (process.argv.includes(k) ? process.argv[process.argv.indexOf(k) + 1] : undefined);
+const target = arg("--target") ?? `${process.platform}-${process.arch}`;
+const [plat, arch] = target.split("-");
+const out = join(root, "dist-vsix");
+mkdirSync(out, { recursive: true });
+const exe = plat === "win32" ? ".exe" : "";
+
+const specs = [
+  { name: "ui", keep: [["bin", `codemcp-gateway${exe}`]] },
+  { name: "workspace", keep: [["native", `${plat}-${arch}.node`]] },
+];
+const results = [];
+for (const s of specs) {
+  const src = join(root, "extensions", s.name);
+  const stage = join(out, `stage-${s.name}-${target}`);
+  rmSync(stage, { recursive: true, force: true });
+  mkdirSync(stage, { recursive: true });
+  for (const f of ["package.json", "README.md"]) cpSync(join(src, f), join(stage, f));
+  cpSync(join(root, "LICENSE"), join(stage, "LICENSE"));
+  cpSync(join(src, "dist", "extension.js"), join(stage, "dist", "extension.js"));
+  if (existsSync(join(src, "media"))) cpSync(join(src, "media"), join(stage, "media"), { recursive: true });
+  for (const [dir, file] of s.keep) {
+    const from = join(src, dir, file);
+    if (!existsSync(from)) throw new Error(`missing ${dir}/${file} for ${target}; build it first`);
+    mkdirSync(join(stage, dir), { recursive: true });
+    cpSync(from, join(stage, dir, file));
+  }
+  // workspace: pnpm "workspace:*" specifiers must not leak into the published manifest (bundled, so no runtime deps)
+  const pkg = JSON.parse(readFileSync(join(stage, "package.json"), "utf8"));
+  delete pkg.dependencies; delete pkg.scripts; delete pkg.private;
+  writeFileSync(join(stage, "package.json"), `${JSON.stringify(pkg, null, 2)}\n`);
+  const vsix = join(out, `codemcp-${s.name}-${pkg.version}-${target}.vsix`);
+  execFileSync(process.execPath, [join(root, "node_modules/@vscode/vsce/vsce"), "package", "--target", target, "--no-dependencies", "--allow-missing-repository", "-o", vsix], { cwd: stage, stdio: "inherit" });
+  results.push(vsix);
+}
+
+// Leak scan: no developer paths, no source maps, no secrets-looking files inside the packages.
+let bad = 0;
+for (const v of results) {
+  const listing = execFileSync(process.execPath, [join(root, "node_modules/@vscode/vsce/vsce"), "ls", "--tree"], { cwd: join(out, `stage-${v.includes("-ui-") ? "ui" : "workspace"}-${target}`), encoding: "utf8" });
+  if (/\.map\b|\.env|secret|\.pem/i.test(listing)) { console.error(`unexpected file in ${v}`); bad++; }
+}
+const needles = [root.replace(/\\/g, "/"), root, process.env.USERPROFILE ?? "\0", process.env.HOME ?? "\0"].filter((n) => n.length > 3);
+for (const s of specs) {
+  const js = readFileSync(join(out, `stage-${s.name}-${target}`, "dist", "extension.js"), "utf8");
+  for (const n of needles) if (js.includes(n)) { console.error(`developer path leaked in ${s.name} bundle`); bad++; }
+}
+for (const v of results) {
+  const sum = createHash("sha256").update(readFileSync(v)).digest("hex");
+  console.log(`${sum}  ${v.split(/[\\/]/).pop()}  ${statSync(v).size} bytes`);
+}
+writeFileSync(join(out, `SHA256SUMS-${target}.txt`), results.map((v) => `${createHash("sha256").update(readFileSync(v)).digest("hex")}  ${v.split(/[\\/]/).pop()}\n`).join(""));
+for (const d of readdirSync(out)) if (d.startsWith("stage-")) rmSync(join(out, d), { recursive: true, force: true });
+process.exit(bad ? 1 : 0);
