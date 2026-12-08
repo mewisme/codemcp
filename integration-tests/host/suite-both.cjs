@@ -70,6 +70,32 @@ exports.run = async function run() {
     await vscode.commands.executeCommand("workbench.action.revertAndCloseActiveEditor");
   }
 
+  // The management views: real view models built from real gateway, host and coordination state.
+  {
+    const cmds = await vscode.commands.getCommands(true);
+    for (const c of ["codemcp.views.refresh", "codemcp.activity.filter", "codemcp.diagnostics.copy", "codemcp.settings.open", "codemcp.agent.cancelItem", "codemcp.browser.closeAll", "codemcp.openai.reconnect", "codemcp.cloudflare.named.enable", "codemcp.agents.monitor", "codemcp.memory.manage", "codemcp.skills.list"]) assert.ok(cmds.includes(c), "command " + c);
+    await vscode.commands.executeCommand("codemcp.views.refresh");
+    const flat = (n) => n.flatMap((x) => [x, ...flat(x.children ?? [])]);
+    const model = async (name) => flat(await vscode.commands.executeCommand("_codemcp.viewModel", name));
+    const ws = await model("workspace");
+    assert.equal(ws[0].health, "connected", JSON.stringify(ws[0]));
+    assert.ok(ws.some((x) => x.label.includes("(this window)") && x.health === "connected"), JSON.stringify(ws));
+    const mcp = await model("mcp");
+    const bind = mcp.find((x) => x.id === "mcp.bind");
+    assert.ok(bind && bind.description.includes("127.0.0.1:"), "real bind address: " + JSON.stringify(mcp.map((x) => x.id + ":" + x.description)));
+    assert.ok(Number(mcp.find((x) => x.id === "mcp.tools").description) >= 30, "effective tool count");
+    assert.equal(mcp.find((x) => x.id === "mcp.native").health, "connected");
+    const tun = await model("tunnels");
+    for (const id of ["tun.openai", "tun.cfnamed", "tun.cfquick"]) assert.ok(tun.some((x) => x.id === id), id);
+    assert.equal(tun.find((x) => x.id === "tun.openai").health, "notConfigured", "nothing is configured in the suite: no fake health");
+    await vscode.commands.executeCommand("codemcp.diagnostics.copy");
+    const report = await vscode.env.clipboard.readText();
+    assert.ok(report.startsWith("CodeMCP diagnostics") && report.includes("Native module") && report.includes("Gateway IPC"), report);
+    const home = require("node:os").homedir();
+    assert.ok(!report.includes(home) && !/[A-Za-z0-9_-]{32,}/.test(report), "no local path or token-like string in the copied diagnostics");
+    globalThis.__cmViews = true;
+  }
+
   // Browser tools over the real MCP endpoint: a real (headless) browser, the real gateway, the real extension. The approval
   // modal is replaced by the non-production test hook; local windows only (the gateway and the browser are local).
   if (!vscode.env.remoteName) {
@@ -105,6 +131,12 @@ exports.run = async function run() {
         assert.equal((await call("browser_close", { sessionId: sid })).isError, false);
         assert.deepEqual((await call("browser_list", {})).structuredContent.sessions, []);
         globalThis.__cmBrowserRan = true;
+        await vscode.commands.executeCommand("codemcp.views.refresh");
+        const act = (await vscode.commands.executeCommand("_codemcp.viewModel", "activity")).filter((x) => /^act\.\d+$/.test(x.id));
+        assert.ok(act.some((x) => x.label === "read_file" && x.health === "connected"), "completed calls appear in the activity feed: " + JSON.stringify((await vscode.commands.executeCommand("_codemcp.viewModel", "activity")).slice(2).map((x) => x.id + ":" + x.label)));
+        const refused = act.find((x) => x.label === "browser_open" && x.health === "blocked");
+        assert.ok(refused && refused.description.includes("ApprovalDenied"), "the denied open is shown with its cause: " + JSON.stringify(act.slice(0, 4)));
+        assert.ok(!JSON.stringify(act).includes(base), "activity never carries URLs or arguments");
       } finally {
         await vscode.commands.executeCommand("_codemcp.testApprovalDecision", undefined);
         server.close();
@@ -253,6 +285,10 @@ exports.run = async function run() {
       for (let i = 0; i < 100; i++) { g = await sc("agent_get", { agentId: long.agentId }); if (g.state === "cancelled") break; await new Promise((r) => setTimeout(r, 100)); }
       assert.equal(g.state, "cancelled", "the user can cancel any agent: " + JSON.stringify(g));
       assert.ok((await vscode.commands.getCommands(true)).includes("codemcp.agents.monitor"), "the monitor command is contributed");
+      await vscode.commands.executeCommand("codemcp.views.refresh");
+      const agentNodes = await vscode.commands.executeCommand("_codemcp.viewModel", "agents");
+      assert.ok(agentNodes.some((x) => x.id === "ag." + sp.agentId), "agents appear in the Agent Tasks view");
+      assert.equal(agentNodes.find((x) => x.id === "ag." + long.agentId).label, long.agentId);
       await sc("agent_spawn", { prompt: "sleep:30000 fenced" });
       const entries2 = await vscode.workspace.fs.readDirectory(folder);
       assert.ok(!entries2.some(([n]) => /agent|sqlite/i.test(n)), "agent state lives outside the project");
@@ -369,5 +405,5 @@ exports.run = async function run() {
   if (typeof vscode.window.openBrowserTab === "function") {
     try { await vscode.window.openBrowserTab("about:blank"); integratedBrowserCall = "UNEXPECTEDLY-ALLOWED"; } catch (e) { integratedBrowserCall = String(e && e.message || e).slice(0, 80); }
   }
-  record("both")({ integratedBrowserCall, browserRan: globalThis.__cmBrowserRan === true, integratedBrowserApi: typeof vscode.window.openBrowserTab, gatewayPid: after.link.pid, remoteName: s.companion.hello.remoteName, platform: s.companion.hello.platform });
+  record("both")({ viewsChecked: globalThis.__cmViews === true, integratedBrowserCall, browserRan: globalThis.__cmBrowserRan === true, integratedBrowserApi: typeof vscode.window.openBrowserTab, gatewayPid: after.link.pid, remoteName: s.companion.hello.remoteName, platform: s.companion.hello.platform });
 };

@@ -46,7 +46,7 @@ for (const version of versions) {
       let gone = false;
       for (let i = 0; i < 40 && !gone; i++) { gone = !alive(rec.gatewayPid); if (!gone) await sleep(250); }
       if (!gone) throw new Error(`gateway pid ${rec.gatewayPid} outlived the extension host`);
-      console.log(`PASS (browser block ran: ${rec.browserRan}; vscode.window.openBrowserTab: ${rec.integratedBrowserApi} -> ${rec.integratedBrowserCall})`);
+      console.log(`PASS (views checked: ${rec.viewsChecked}; browser block ran: ${rec.browserRan}; vscode.window.openBrowserTab: ${rec.integratedBrowserApi} -> ${rec.integratedBrowserCall})`);
     } catch (e) {
       failed++;
       console.log(`FAIL\n${String(e?.message ?? e).split("\n").slice(0, 6).join("\n")}`);
