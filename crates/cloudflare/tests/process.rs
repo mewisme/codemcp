@@ -52,6 +52,7 @@ fn alive(pid: u32) -> bool {
 
 #[tokio::test]
 async fn binaries_are_verified_before_they_run() {
+    let _l = ENV_LOCK.lock().await; // the banner test below changes the fake binary's environment
     assert_eq!(verify_binary(&fake(), None).await.unwrap(), "2099.1.0");
     assert_eq!(
         verify_binary(std::path::Path::new("cloudflared"), None).await,
