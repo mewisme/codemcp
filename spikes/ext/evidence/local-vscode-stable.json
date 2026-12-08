@@ -1,0 +1,325 @@
+{
+  "editor": "Visual Studio Code",
+  "version": "1.149.0",
+  "remoteName": null,
+  "uiHost": {
+    "pid": 26024,
+    "platform": "win32"
+  },
+  "gateway": {
+    "pid": 27836,
+    "extHostPid": 26024,
+    "stateDir": "<home>\\AppData\\Local\\Temp\\cm-gw-WXgYNd",
+    "name": "codemcp-spike-26024"
+  },
+  "workspaceExtVisible": true,
+  "workspaceExtKind": "UI",
+  "workspaceExtExportsReachable": "undefined",
+  "workspaceHost": {
+    "pid": 26024,
+    "platform": "win32",
+    "arch": "x64",
+    "remoteName": null,
+    "appName": "Visual Studio Code",
+    "vscodeVersion": "1.149.0",
+    "uiKind": "Desktop",
+    "hostname_hash": "bb1a817d"
+  },
+  "largeArgument8MiB": "delivered:8388608",
+  "pingLatencyMsPerCallAvgParallel200": 0.1236905,
+  "ping": {
+    "host": {
+      "pid": 26024,
+      "platform": "win32",
+      "arch": "x64",
+      "remoteName": null,
+      "appName": "Visual Studio Code",
+      "vscodeVersion": "1.149.0",
+      "uiKind": "Desktop",
+      "hostname_hash": "bb1a817d"
+    },
+    "folders": [
+      {
+        "scheme": "file",
+        "authority": "",
+        "index": 0
+      }
+    ]
+  },
+  "apis": {
+    "versions": "1.149.0",
+    "shellIntegrationEvents": true,
+    "secretStorage": true,
+    "workspaceFs": true,
+    "isTrusted": true,
+    "getDiagnostics": true,
+    "findFiles": true,
+    "applyEdit": true,
+    "tasksExecute": true,
+    "lmTools": true,
+    "lmInvokeTool": true,
+    "mcpProvider": true,
+    "openBrowserApi": [],
+    "windowKeysBrowser": [
+      "browserTabs",
+      "onDidOpenBrowserTab",
+      "onDidCloseBrowserTab",
+      "activeBrowserTab",
+      "onDidChangeActiveBrowserTab",
+      "onDidChangeBrowserTabState",
+      "openBrowserTab"
+    ],
+    "commandsBrowser": [
+      "workbench.mcp.browseResources",
+      "workbench.action.browser.goBack",
+      "workbench.action.browser.goForward",
+      "workbench.action.browser.reload",
+      "workbench.action.browser.hardReload",
+      "workbench.action.browser.focusUrlInput",
+      "workbench.action.browser.openExternal",
+      "workbench.action.browser.openSettings",
+      "workbench.action.browser.toggleFavorite",
+      "workbench.action.browser.clearGlobalStorage",
+      "workbench.action.browser.clearWorkspaceStorage",
+      "workbench.action.browser.clearEphemeralStorage",
+      "workbench.action.browser.clearAgentStorage",
+      "workbench.action.browser.showHistory",
+      "workbench.action.browser.managePermissions",
+      "workbench.action.browser.toggleDevTools",
+      "workbench.action.browser.addElementToChat",
+      "workbench.action.browser.addElementCommentToChat",
+      "workbench.action.browser.stopElementSelection",
+      "workbench.action.browser.addConsoleLogsToChat",
+      "workbench.action.browser.addScreenshotToChat",
+      "workbench.action.browser.addAreaScreenshotToChat",
+      "workbench.action.browser.addFullPageScreenshotToChat",
+      "workbench.action.browser.zoomIn",
+      "workbench.action.browser.zoomOut",
+      "workbench.action.browser.resetZoom",
+      "workbench.action.browser.toggleDeviceEmulation",
+      "workbench.action.browser.pickDevicePreset",
+      "workbench.action.browser.setUserAgent",
+      "workbench.action.browser.toggleMobileEmulation",
+      "workbench.action.browser.resetEmulation",
+      "workbench.action.browser.showFind",
+      "workbench.action.browser.hideFind",
+      "workbench.action.browser.findNext",
+      "workbench.action.browser.findPrevious",
+      "workbench.action.browser.quickOpen",
+      "workbench.action.browser.open",
+      "workbench.action.browser.open.fromNewTabButton",
+      "workbench.action.browser.openFile",
+      "workbench.action.browser.openOrList"
+    ],
+    "gitState": "api1 repos=1"
+  },
+  "napi": {
+    "version": "0.1.0",
+    "add": 42
+  },
+  "dirty": {
+    "uriScheme": "file",
+    "authorityPresent": false,
+    "dirty": true,
+    "bufferDiffersFromDisk": true,
+    "diskUnchanged": true,
+    "version": 2,
+    "staleVersionDetected": true
+  },
+  "task": {
+    "taskProcessExit": 3
+  },
+  "terminal": {
+    "shellIntegrationActive": true,
+    "ok": {
+      "exit": 0,
+      "hasOutput": true
+    },
+    "fail": {
+      "exit": 1,
+      "hasOutput": true
+    },
+    "sendTextReturns": "undefined"
+  },
+  "uiLmTools": [
+    "open_browser_page",
+    "read_page",
+    "screenshot_page",
+    "navigate_page",
+    "click_element",
+    "type_in_page",
+    "list_browser_pages"
+  ],
+  "uiLmToolCount": 36,
+  "openBrowserTab": "throws: Extension 'codemcp-spike.ui' CANNOT use API proposal: browser.\nIts package.json#enabledApiProposals-property declares: [] but NOT browser.\n The missing proposal",
+  "lmBrowserInvoke": {
+    "list_browser_pages": "OK: [\"No browser pages are currently open.\"]",
+    "open_browser_page": "throws: timeout (likely awaiting confirmation UI)"
+  },
+  "lmToolSchemas": [
+    {
+      "name": "open_browser_page",
+      "tags": [],
+      "schemaKeys": [
+        "url",
+        "forceNew"
+      ]
+    },
+    {
+      "name": "read_page",
+      "tags": [],
+      "schemaKeys": [
+        "pageId"
+      ]
+    },
+    {
+      "name": "screenshot_page",
+      "tags": [],
+      "schemaKeys": [
+        "pageId",
+        "ref",
+        "selector",
+        "element",
+        "scrollIntoViewIfNeeded"
+      ]
+    },
+    {
+      "name": "navigate_page",
+      "tags": [],
+      "schemaKeys": [
+        "pageId",
+        "type",
+        "url"
+      ]
+    },
+    {
+      "name": "click_element",
+      "tags": [],
+      "schemaKeys": [
+        "pageId",
+        "ref",
+        "selector",
+        "element",
+        "dblClick",
+        "button"
+      ]
+    },
+    {
+      "name": "type_in_page",
+      "tags": [],
+      "schemaKeys": [
+        "pageId",
+        "text",
+        "submit",
+        "key",
+        "ref",
+        "selector",
+        "element"
+      ]
+    },
+    {
+      "name": "list_browser_pages",
+      "tags": [],
+      "schemaKeys": []
+    }
+  ],
+  "secretsOnUiHost": true,
+  "results": [
+    {
+      "k": "gateway.child_started",
+      "ok": true,
+      "detail": "childPid=27836"
+    },
+    {
+      "k": "bridge.companion_command_registered",
+      "ok": true
+    },
+    {
+      "k": "bridge.unbound_call_rejected",
+      "ok": true,
+      "detail": "NotBound"
+    },
+    {
+      "k": "bridge.bind",
+      "ok": true,
+      "detail": "workspaceHostRemote=null platform=win32"
+    },
+    {
+      "k": "bridge.forged_window_id_rejected",
+      "ok": true,
+      "detail": "NotBound"
+    },
+    {
+      "k": "bridge.second_bind_rejected",
+      "ok": true,
+      "detail": "AlreadyBoundToOtherWindow"
+    },
+    {
+      "k": "bridge.unknown_method_rejected",
+      "ok": true,
+      "detail": "UnknownMethod"
+    },
+    {
+      "k": "bridge.missing_command_error",
+      "ok": true,
+      "detail": "command 'codemcp-spike.workspace.absent' not found"
+    },
+    {
+      "k": "bridge.duplicate_registration_detected",
+      "ok": true,
+      "detail": "throws:command 'codemcp-spike.workspace.call' already exists"
+    },
+    {
+      "k": "bridge.original_command_still_routes",
+      "ok": true,
+      "detail": "pid=26024"
+    },
+    {
+      "k": "bridge.oversize_result_rejected_by_callee",
+      "ok": true,
+      "detail": "ResultTooLarge"
+    },
+    {
+      "k": "bridge.900k_result_ok",
+      "ok": true,
+      "detail": "ms=3"
+    },
+    {
+      "k": "workspace.ping",
+      "ok": true,
+      "detail": ""
+    },
+    {
+      "k": "workspace.apis",
+      "ok": true,
+      "detail": ""
+    },
+    {
+      "k": "workspace.napi",
+      "ok": true,
+      "detail": ""
+    },
+    {
+      "k": "workspace.dirty",
+      "ok": true,
+      "detail": ""
+    },
+    {
+      "k": "workspace.task",
+      "ok": true,
+      "detail": ""
+    },
+    {
+      "k": "workspace.terminal",
+      "ok": true,
+      "detail": ""
+    },
+    {
+      "k": "lifecycle.child_exits_after_window_close",
+      "ok": true,
+      "detail": ""
+    }
+  ],
+  "gatewayChildPid": 27836,
+  "orphanAfterWindowClose": false
+}

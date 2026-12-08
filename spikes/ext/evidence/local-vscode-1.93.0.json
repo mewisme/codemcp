@@ -1,0 +1,205 @@
+{
+  "editor": "Visual Studio Code",
+  "version": "1.93.0",
+  "remoteName": null,
+  "uiHost": {
+    "pid": 42776,
+    "platform": "win32"
+  },
+  "gateway": {
+    "pid": 36916,
+    "extHostPid": 42776,
+    "stateDir": "<home>\\AppData\\Local\\Temp\\cm-gw-R00vNP",
+    "name": "codemcp-spike-42776"
+  },
+  "workspaceExtVisible": true,
+  "workspaceExtKind": "UI",
+  "workspaceExtExportsReachable": "undefined",
+  "workspaceHost": {
+    "pid": 42776,
+    "platform": "win32",
+    "arch": "x64",
+    "remoteName": null,
+    "appName": "Visual Studio Code",
+    "vscodeVersion": "1.93.0",
+    "uiKind": "Desktop",
+    "hostname_hash": "bb1a817d"
+  },
+  "largeArgument8MiB": "delivered:8388608",
+  "pingLatencyMsPerCallAvgParallel200": 0.06686,
+  "ping": {
+    "host": {
+      "pid": 42776,
+      "platform": "win32",
+      "arch": "x64",
+      "remoteName": null,
+      "appName": "Visual Studio Code",
+      "vscodeVersion": "1.93.0",
+      "uiKind": "Desktop",
+      "hostname_hash": "bb1a817d"
+    },
+    "folders": [
+      {
+        "scheme": "file",
+        "authority": "",
+        "index": 0
+      }
+    ]
+  },
+  "apis": {
+    "versions": "1.93.0",
+    "shellIntegrationEvents": true,
+    "secretStorage": true,
+    "workspaceFs": true,
+    "isTrusted": true,
+    "getDiagnostics": true,
+    "findFiles": true,
+    "applyEdit": true,
+    "tasksExecute": true,
+    "lmTools": "unavailable: Extension 'codemcp-spike.workspace' CANNOT use API proposal: lmTools.",
+    "lmInvokeTool": true,
+    "mcpProvider": false,
+    "windowKeysBrowser": [],
+    "commandsBrowser": [
+      "jsBrowserBreakpoints.focus",
+      "jsBrowserBreakpoints.resetViewLocation"
+    ],
+    "gitState": "api1 repos=1"
+  },
+  "napi": {
+    "version": "0.1.0",
+    "add": 42
+  },
+  "dirty": {
+    "uriScheme": "file",
+    "authorityPresent": false,
+    "dirty": true,
+    "bufferDiffersFromDisk": true,
+    "diskUnchanged": true,
+    "version": 2,
+    "staleVersionDetected": true
+  },
+  "task": {
+    "taskProcessExit": 3
+  },
+  "terminal": {
+    "shellIntegrationActive": true,
+    "ok": {
+      "exit": 0,
+      "hasOutput": true
+    },
+    "fail": {
+      "exit": 1,
+      "hasOutput": true
+    },
+    "sendTextReturns": "undefined"
+  },
+  "uiLmTools": "n/a",
+  "uiLmToolCount": "n/a",
+  "openBrowserTab": "throws: absent",
+  "lmBrowserInvoke": {
+    "list_browser_pages": "throws: Extension 'codemcp-spike.ui' CANNOT use API proposal: lmTools.\nIts package.json#enabledApiProposals-property declares: [] but NOT lmTools.\n The missing proposal MUST be added and you must start in ext",
+    "open_browser_page": "throws: Extension 'codemcp-spike.ui' CANNOT use API proposal: lmTools.\nIts package.json#enabledApiProposals-property declares: [] but NOT lmTools.\n The missing proposal MUST be added and you must start in ext"
+  },
+  "lmToolSchemas": "n/a",
+  "secretsOnUiHost": true,
+  "results": [
+    {
+      "k": "gateway.child_started",
+      "ok": true,
+      "detail": "childPid=36916"
+    },
+    {
+      "k": "bridge.companion_command_registered",
+      "ok": true
+    },
+    {
+      "k": "bridge.unbound_call_rejected",
+      "ok": true,
+      "detail": "NotBound"
+    },
+    {
+      "k": "bridge.bind",
+      "ok": true,
+      "detail": "workspaceHostRemote=null platform=win32"
+    },
+    {
+      "k": "bridge.forged_window_id_rejected",
+      "ok": true,
+      "detail": "NotBound"
+    },
+    {
+      "k": "bridge.second_bind_rejected",
+      "ok": true,
+      "detail": "AlreadyBoundToOtherWindow"
+    },
+    {
+      "k": "bridge.unknown_method_rejected",
+      "ok": true,
+      "detail": "UnknownMethod"
+    },
+    {
+      "k": "bridge.missing_command_error",
+      "ok": true,
+      "detail": "command 'codemcp-spike.workspace.absent' not found"
+    },
+    {
+      "k": "bridge.duplicate_registration_detected",
+      "ok": true,
+      "detail": "throws:command 'codemcp-spike.workspace.call' already exists"
+    },
+    {
+      "k": "bridge.original_command_still_routes",
+      "ok": true,
+      "detail": "pid=42776"
+    },
+    {
+      "k": "bridge.oversize_result_rejected_by_callee",
+      "ok": true,
+      "detail": "ResultTooLarge"
+    },
+    {
+      "k": "bridge.900k_result_ok",
+      "ok": true,
+      "detail": "ms=8"
+    },
+    {
+      "k": "workspace.ping",
+      "ok": true,
+      "detail": ""
+    },
+    {
+      "k": "workspace.apis",
+      "ok": true,
+      "detail": ""
+    },
+    {
+      "k": "workspace.napi",
+      "ok": true,
+      "detail": ""
+    },
+    {
+      "k": "workspace.dirty",
+      "ok": true,
+      "detail": ""
+    },
+    {
+      "k": "workspace.task",
+      "ok": true,
+      "detail": ""
+    },
+    {
+      "k": "workspace.terminal",
+      "ok": true,
+      "detail": ""
+    },
+    {
+      "k": "lifecycle.child_exits_after_window_close",
+      "ok": true,
+      "detail": ""
+    }
+  ],
+  "gatewayChildPid": 36916,
+  "extensionHostExitedAfterWindowClose": true,
+  "orphanAfterWindowClose": false
+}

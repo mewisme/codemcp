@@ -1,0 +1,4 @@
+# Phase 0 feasibility spikes. Removable; superseded by the real workspace in Phase 1.
+[workspace]
+resolver = "3"
+members = ["lease", "gateway-spike", "napi-spike"]

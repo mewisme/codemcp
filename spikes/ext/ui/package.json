@@ -1,0 +1,34 @@
+{
+  "name": "ui",
+  "displayName": "CodeMCP Spike UI",
+  "publisher": "codemcp-spike",
+  "version": "0.0.1",
+  "private": true,
+  "engines": {
+    "vscode": "^1.93.0"
+  },
+  "main": "./extension.js",
+  "extensionKind": [
+    "ui"
+  ],
+  "activationEvents": [
+    "onStartupFinished"
+  ],
+  "contributes": {
+    "commands": [
+      {
+        "command": "codemcp-spike.ui.status",
+        "title": "CodeMCP Spike: Status"
+      }
+    ]
+  },
+  "capabilities": {
+    "untrustedWorkspaces": {
+      "supported": "limited",
+      "description": "Spike: reports state only; tool execution would be gated on trust."
+    }
+  },
+  "extensionPack": [
+    "codemcp-spike.workspace"
+  ]
+}

@@ -1,0 +1,16 @@
+[package]
+name = "napi-spike"
+version = "0.1.0"
+edition = "2024"
+
+[dependencies]
+lease = { version = "0.1.0", path = "../lease" }
+napi = { version = "3.17.0", features = ["napi9", "async", "tokio_rt"] }
+napi-derive = "3.8.0"
+tokio = { version = "1.54.1", features = ["time"] }
+
+[build-dependencies]
+napi-build = "2.7.0"
+
+[lib]
+crate-type = ["cdylib"]

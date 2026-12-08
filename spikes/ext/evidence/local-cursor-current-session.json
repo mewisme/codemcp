@@ -1,0 +1,243 @@
+{
+  "editor": "Cursor",
+  "version": "1.147.0",
+  "remoteName": null,
+  "uiHost": {
+    "pid": 17588,
+    "platform": "win32"
+  },
+  "gateway": {
+    "pid": 24416,
+    "extHostPid": 17588,
+    "stateDir": "<home>\\AppData\\Local\\Temp\\cm-gw-4x4Q9P",
+    "name": "codemcp-spike-17588"
+  },
+  "workspaceExtVisible": true,
+  "workspaceExtKind": "UI",
+  "workspaceExtExportsReachable": "undefined",
+  "workspaceHost": {
+    "pid": 17588,
+    "platform": "win32",
+    "arch": "x64",
+    "remoteName": null,
+    "appName": "Cursor",
+    "vscodeVersion": "1.147.0",
+    "uiKind": "Desktop",
+    "hostname_hash": "bb1a817d"
+  },
+  "largeArgument8MiB": "delivered:8388608",
+  "pingLatencyMsPerCallAvgParallel200": 0.0795985,
+  "ping": {
+    "host": {
+      "pid": 17588,
+      "platform": "win32",
+      "arch": "x64",
+      "remoteName": null,
+      "appName": "Cursor",
+      "vscodeVersion": "1.147.0",
+      "uiKind": "Desktop",
+      "hostname_hash": "bb1a817d"
+    },
+    "folders": [
+      {
+        "scheme": "file",
+        "authority": "",
+        "index": 0
+      }
+    ]
+  },
+  "apis": {
+    "versions": "1.147.0",
+    "shellIntegrationEvents": true,
+    "secretStorage": true,
+    "workspaceFs": true,
+    "isTrusted": true,
+    "getDiagnostics": true,
+    "findFiles": true,
+    "applyEdit": true,
+    "tasksExecute": true,
+    "lmTools": true,
+    "lmInvokeTool": true,
+    "mcpProvider": true,
+    "windowKeysBrowser": [],
+    "commandsBrowser": [
+      "workbench.action.openBrowserEditor",
+      "workbench.action.newBrowserTab",
+      "workbench.action.reloadBrowserTab",
+      "workbench.action.focusBrowserLocationBar",
+      "browser.splitEditorWithNewBrowserTab",
+      "browser.splitEditorWithNewBrowserTabToDirection",
+      "composer.openBrowserTab",
+      "cursor.browserAutomation.internal.captureScreenshot",
+      "cursor.browserAutomation.internal.navigateWebview",
+      "cursor.browserView.executeJavaScript",
+      "cursor.browserView.executeJavaScriptInIsolatedWorld",
+      "cursor.browserView.navigate",
+      "cursor.browserView.goBack",
+      "cursor.browserView.goForward",
+      "cursor.browserView.reload",
+      "cursor.browserView.getURL",
+      "cursor.browserView.getTitle",
+      "cursor.browserView.resize",
+      "cursor.browserView.takeScreenshot",
+      "cursor.browserView.getConsoleLogs",
+      "cursor.browserView.getNetworkRequests",
+      "browserView.blur",
+      "cursor.browserView.listTabs",
+      "cursor.browserView.selectTab",
+      "cursor.browserView.newTab",
+      "cursor.browserView.closeTab",
+      "cursor.browserView.newHeadlessTab",
+      "cursor.browserView.isHeadless",
+      "cursor.browserView.showHeadlessTab",
+      "cursor.browserView.focusOrShowTab",
+      "cursor.browserView.hideTab",
+      "cursor.browserView.updateScreenshot",
+      "cursor.browserView.setLocked",
+      "cursor.browserView.isLocked",
+      "cursor.browserView.configureDialogHandling",
+      "cursor.browserView.sendCDPCommand",
+      "cursor.browserView.clearAgentDeviceEmulation",
+      "cursor.browserView.setRecordingType",
+      "cursor.browserView.getRecordingType",
+      "cursor.browserOriginAllowlist.ensureNavigationAllowed"
+    ],
+    "gitState": "api1 repos=1"
+  },
+  "napi": {
+    "version": "0.1.0",
+    "add": 42
+  },
+  "dirty": {
+    "uriScheme": "file",
+    "authorityPresent": false,
+    "dirty": true,
+    "bufferDiffersFromDisk": true,
+    "diskUnchanged": true,
+    "version": 2,
+    "staleVersionDetected": true
+  },
+  "task": {
+    "taskProcessExit": 3
+  },
+  "terminal": {
+    "shellIntegrationActive": true,
+    "ok": {
+      "exit": 0,
+      "hasOutput": true
+    },
+    "fail": {
+      "exit": 1,
+      "hasOutput": true
+    },
+    "sendTextReturns": "undefined"
+  },
+  "uiLmTools": [],
+  "uiLmToolCount": 0,
+  "openBrowserTab": "throws: absent",
+  "lmBrowserInvoke": {
+    "list_browser_pages": "throws: Language model tools are not available",
+    "open_browser_page": "throws: Language model tools are not available"
+  },
+  "lmToolSchemas": [],
+  "secretsOnUiHost": true,
+  "results": [
+    {
+      "k": "gateway.child_started",
+      "ok": true,
+      "detail": "childPid=24416"
+    },
+    {
+      "k": "bridge.companion_command_registered",
+      "ok": true
+    },
+    {
+      "k": "bridge.unbound_call_rejected",
+      "ok": true,
+      "detail": "NotBound"
+    },
+    {
+      "k": "bridge.bind",
+      "ok": true,
+      "detail": "workspaceHostRemote=null platform=win32"
+    },
+    {
+      "k": "bridge.forged_window_id_rejected",
+      "ok": true,
+      "detail": "NotBound"
+    },
+    {
+      "k": "bridge.second_bind_rejected",
+      "ok": true,
+      "detail": "AlreadyBoundToOtherWindow"
+    },
+    {
+      "k": "bridge.unknown_method_rejected",
+      "ok": true,
+      "detail": "UnknownMethod"
+    },
+    {
+      "k": "bridge.missing_command_error",
+      "ok": true,
+      "detail": "command 'codemcp-spike.workspace.absent' not found"
+    },
+    {
+      "k": "bridge.duplicate_registration_detected",
+      "ok": true,
+      "detail": "throws:command 'codemcp-spike.workspace.call' already exists"
+    },
+    {
+      "k": "bridge.original_command_still_routes",
+      "ok": true,
+      "detail": "pid=17588"
+    },
+    {
+      "k": "bridge.oversize_result_rejected_by_callee",
+      "ok": true,
+      "detail": "ResultTooLarge"
+    },
+    {
+      "k": "bridge.900k_result_ok",
+      "ok": true,
+      "detail": "ms=3"
+    },
+    {
+      "k": "workspace.ping",
+      "ok": true,
+      "detail": ""
+    },
+    {
+      "k": "workspace.apis",
+      "ok": true,
+      "detail": ""
+    },
+    {
+      "k": "workspace.napi",
+      "ok": true,
+      "detail": ""
+    },
+    {
+      "k": "workspace.dirty",
+      "ok": true,
+      "detail": ""
+    },
+    {
+      "k": "workspace.task",
+      "ok": true,
+      "detail": ""
+    },
+    {
+      "k": "workspace.terminal",
+      "ok": true,
+      "detail": ""
+    },
+    {
+      "k": "lifecycle.child_exits_after_window_close",
+      "ok": true,
+      "detail": ""
+    }
+  ],
+  "gatewayChildPid": 24416,
+  "extensionHostExitedAfterWindowClose": true,
+  "orphanAfterWindowClose": false
+}
