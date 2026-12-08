@@ -9,6 +9,9 @@ export interface NativeApi {
   nativeInfo(): { version: string; protocolVersion: number; target: string };
   validateEnvelope(raw: string): string;
   echoAsync(value: string): Promise<string>;
+  astLanguageForPath(path: string): string | null;
+  astSearch(language: string, source: string, pattern: string, maxResults: number, maxSnippetChars: number): string;
+  astOutline(language: string, source: string, maxResults: number): string;
   RegexSearch: new (pattern: string, caseInsensitive: boolean) => { scan(text: string, max: number): string };
   AgentEngine: new (path: string, identity: string, scratch: string, codexPath?: string | null) => AgentEngineHandle;
   MemoryStore: new (path: string, identity: string) => { call(method: string, argsJson: string, principal: string): string; close(): void };

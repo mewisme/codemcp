@@ -1,5 +1,6 @@
 import { fileURLToPath } from "node:url";
 import { ProtocolError, type ExecutionEnvelope, type WorkspaceRoot } from "@codemcp/protocol";
+import { astSearch, outlineOf, type AstApi } from "./ast.js";
 import type { AgentEngineHandle } from "./native.js";
 import { ALL_SOURCES, buildContext, type ContextCache, type SourceId } from "./context.js";
 import type { EditorApi, Loc } from "./editor-api.js";
@@ -30,6 +31,8 @@ export interface ToolCtx {
   home: string | undefined;
   /** Linear-time regular expressions (native module); undefined when it is unavailable, which disables regex search only. */
   regex?: ((pattern: string, caseInsensitive: boolean) => { scan(text: string, max: number): string }) | undefined;
+  /** Syntax-aware queries (native module); undefined when it is unavailable, which falls back to the language server only. */
+  ast?: AstApi | undefined;
 }
 
 type Args = Record<string, unknown>;
@@ -192,14 +195,14 @@ async function atPosition(a: Args, c: ToolCtx, kind: "def" | "ref" | "impl"): Pr
 async function readWithOutline(a: Args, c: ToolCtx): Promise<ToolResult> {
   const r = await readFile(c.files, c.roots, a as unknown as ReadFileArgs);
   if (!bool(a, "outline")) return r;
-  const outline = await c.editor.documentSymbols(r.structuredContent["uri"] as string);
-  return { ...r, structuredContent: { ...r.structuredContent, outline, outlineSource: outline.length > 0 ? "documentSymbolProvider" : "unavailable" } };
+  const o = await outlineOf(c, r.structuredContent["uri"] as string, r.structuredContent["path"] as string);
+  return { ...r, structuredContent: { ...r.structuredContent, outline: o.outline, outlineSource: o.source } };
 }
 
 async function documentSymbols(a: Args, c: ToolCtx): Promise<ToolResult> {
   const t = await resolveTarget(c.files, c.roots, str(a, "path") ?? "", rootIndex(a), true);
-  const outline = await c.editor.documentSymbols(t.uri);
-  return result({ path: t.rel, root: t.rootIndex, source: outline.length > 0 ? "documentSymbolProvider" : "unavailable", symbols: outline });
+  const o = await outlineOf(c, t.uri, t.rel);
+  return result({ path: t.rel, root: t.rootIndex, source: o.source, symbols: o.outline, ...(o.hasParseErrors ? { hasParseErrors: true } : {}) });
 }
 
 async function hover(a: Args, c: ToolCtx): Promise<ToolResult> {
@@ -431,6 +434,7 @@ export const CATALOG: Record<string, CatalogEntry> = {
   find_symbols: { category: "read", run: findSymbols },
   go_to_definition: { category: "read", run: (a, c) => atPosition(a, c, "def") },
   find_references: { category: "read", run: (a, c) => atPosition(a, c, "ref") },
+  ast_search: { category: "read", run: astSearch },
   find_implementations: { category: "read", run: (a, c) => atPosition(a, c, "impl") },
   document_symbols: { category: "read", run: documentSymbols },
   hover: { category: "read", run: hover },

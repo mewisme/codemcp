@@ -101,6 +101,13 @@ fn catalogue() -> Vec<ToolDef> {
             category: Category::Read,
         },
         ToolDef {
+            name: "ast_search",
+            title: "Structural search",
+            description: "Search code by syntax instead of text. `pattern` is code of the target language where `$NAME` matches one node and `$$$NAME` a list of nodes, for example `console.log($A)`. Comments and string contents never match. Give `path` for one file or `glob` (default every file) to search many; the language comes from the file extension (rust, typescript, tsx, javascript, python, go, json) or is forced with `language`. Unsaved editor buffers are searched. Results include captures and `filesWithParseErrors` (matches may be incomplete in files with syntax errors).",
+            input_schema: json!({"type": "object", "properties": {"pattern": {"type": "string", "minLength": 1, "maxLength": 2048}, "language": {"type": "string", "enum": ["rust", "typescript", "tsx", "javascript", "python", "go", "json"]}, "path": {"type": "string", "minLength": 1, "maxLength": 4096, "description": "One file, relative to a workspace root."}, "glob": {"type": "string", "minLength": 1, "maxLength": 256}, "root": {"type": "integer", "minimum": 0, "maximum": 63, "description": "Index of the workspace root (multi-root workspaces). Defaults to 0."}, "maxResults": {"type": "integer", "minimum": 1, "maximum": 500, "description": "Default 100."}}, "required": ["pattern"], "additionalProperties": false}),
+            category: Category::Read,
+        },
+        ToolDef {
             name: "find_implementations",
             title: "Find implementations",
             description: "Find implementations of the symbol (interface, abstract method) at a position using the editor's language providers.",
@@ -110,7 +117,7 @@ fn catalogue() -> Vec<ToolDef> {
         ToolDef {
             name: "document_symbols",
             title: "Document symbols",
-            description: "Return the hierarchical outline (classes, functions, members with 1-based line ranges) of one file from the editor's language providers. The source is reported as unavailable when no provider answers.",
+            description: "Return the hierarchical outline (classes, functions, members with 1-based line ranges) of one file. The source is the editor's language provider, or the bundled grammar (`ast:<language>`) when no provider answers, or unavailable.",
             input_schema: json!({"type": "object", "properties": {"path": {"type": "string", "minLength": 1, "maxLength": 4096, "description": "File path relative to a workspace root."}, "root": {"type": "integer", "minimum": 0, "maximum": 63, "description": "Index of the workspace root (multi-root workspaces). Defaults to 0."}}, "required": ["path"], "additionalProperties": false}),
             category: Category::Read,
         },

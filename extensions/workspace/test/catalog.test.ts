@@ -13,6 +13,7 @@ import { createRequire } from "node:module";
 import { dirname, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import { loadNative } from "../src/native.js";
+import { astOf } from "../src/ast.js";
 import { PROTOCOL_VERSION } from "@codemcp/protocol";
 
 // The REAL native module provides linear-time regular expressions for search_text.
@@ -28,7 +29,7 @@ const open: OpenDocs = new Map();
 const editor = fakeEditor(open);
 const files = nodeFileAccess(open);
 const ac = new AbortController();
-const ctx = (): ToolCtx => ({ files, editor, roots, signal: ac.signal, memory: () => undefined, context: new ContextCache(), agents: () => undefined, home: undefined, regex: nativeApi ? (p, ci) => new nativeApi.RegexSearch(p, ci) : undefined });
+const ctx = (): ToolCtx => ({ files, editor, roots, signal: ac.signal, memory: () => undefined, context: new ContextCache(), agents: () => undefined, home: undefined, regex: nativeApi ? (p, ci) => new nativeApi.RegexSearch(p, ci) : undefined, ast: astOf(nativeApi) });
 const env = (tool: string, category: ExecutionEnvelope["category"], args: Record<string, unknown>): ExecutionEnvelope => ({ requestId: "r", operationId: "o", callerId: "c", windowInstanceId: "w", workspaceIdentity: "ws", activationGeneration: 1, tool, category, args, deadlineUnixMs: Date.now() + 60_000 });
 const run = (tool: string, args: Record<string, unknown>) => CATALOG[tool]!.run(args, ctx(), env(tool, CATALOG[tool]!.category, args));
 const sc = (r: Awaited<ReturnType<typeof run>>) => r.structuredContent;
@@ -128,9 +129,11 @@ describe("read tools", () => {
 });
 
 describe("language intelligence beyond definitions", () => {
-  it("returns the outline with read_file and says when no provider answered", async () => {
+  it("returns the outline with read_file and names where it came from", async () => {
     const uri = `${uriOf(a)}/src/main.ts`;
-    expect(sc(await run("read_file", { path: "src/main.ts", outline: true }))).toMatchObject({ outline: [], outlineSource: "unavailable" });
+    // no provider: the bundled grammar answers (this file declares nothing the outline lists)
+    expect(sc(await run("read_file", { path: "src/main.ts", outline: true }))).toMatchObject({ outline: [], outlineSource: "ast:typescript" });
+    expect(sc(await run("read_file", { path: "notes.md", outline: true }))).toMatchObject({ outline: [], outlineSource: "unavailable" });
     editor.outline[uri] = [{ name: "answer", kind: "Variable", startLine: 1, endLine: 1, children: [] }];
     const r = sc(await run("read_file", { path: "src/main.ts", outline: true }));
     expect(r).toMatchObject({ outlineSource: "documentSymbolProvider" });
@@ -149,6 +152,57 @@ describe("language intelligence beyond definitions", () => {
     editor.actions = [{ title: "Add import", kind: "quickfix", isPreferred: true, hasEdit: true }];
     expect(sc(await run("code_actions", { path: "src/main.ts", startLine: 1 }))).toMatchObject({ count: 1, actions: [{ title: "Add import", hasEdit: true }] });
     await expect(run("hover", { path: "missing.ts", line: 1, column: 1 })).rejects.toMatchObject({ code: "InvalidRequest" });
+  });
+});
+
+describe("ast_search and the outline fallback (real native grammars)", () => {
+  const items = (r: Awaited<ReturnType<typeof run>>) => sc(r)["matches"] as { path: string; text: string; startLine: number; captures: Record<string, { text: string }> }[];
+
+  it("finds code by syntax in unsaved buffers, ignoring comments and strings", async () => {
+    mkdirSync(join(a, "ast"), { recursive: true });
+    writeFileSync(join(a, "ast", "one.ts"), "// legacy(1)\nconst s = 'legacy(2)';\nlegacy(3);\n");
+    writeFileSync(join(a, "ast", "two.py"), "legacy(4)\n");
+    writeFileSync(join(a, "ast", "notes.md"), "legacy(5)\n");
+    const r = await run("ast_search", { pattern: "legacy($A)", glob: "ast/*" });
+    expect(items(r).map((m) => [m.path, m.captures["A"]?.text])).toEqual([["ast/one.ts", "3"], ["ast/two.py", "4"]]);
+    expect(sc(r)).toMatchObject({ scannedFiles: 2, skippedFiles: 1 });
+    // the buffer, not the stale disk text, is searched
+    open.set(`${uriOf(a)}/ast/one.ts`, { text: "legacy(9);\n", dirty: true, version: 2 });
+    try {
+      expect(items(await run("ast_search", { pattern: "legacy($A)", path: "ast/one.ts" })).map((m) => m.captures["A"]?.text)).toEqual(["9"]);
+    } finally {
+      open.delete(`${uriOf(a)}/ast/one.ts`);
+    }
+  });
+
+  it("refuses an invalid pattern for a named file, a forced language outside the grammars and a missing path", async () => {
+    await expect(run("ast_search", { pattern: "fn (", path: "ast/one.ts", language: "typescript" })).rejects.toMatchObject({ code: "InvalidRequest" });
+    await expect(run("ast_search", { pattern: "x", language: "cobol" })).rejects.toMatchObject({ code: "InvalidRequest" });
+    await expect(run("ast_search", { pattern: "x", path: "ast/none.ts" })).rejects.toMatchObject({ code: "InvalidRequest" });
+    await expect(run("ast_search", { pattern: "x", glob: "../*" })).rejects.toMatchObject({ code: "InvalidRequest" });
+  });
+
+  it("never searches credential files and caps the results", async () => {
+    writeFileSync(join(a, ".env.ts"), "legacy(7);\n");
+    writeFileSync(join(a, "ast", "many.js"), Array.from({ length: 20 }, (_, i) => `legacy(${i});`).join("\n"));
+    const all = await run("ast_search", { pattern: "legacy($A)", glob: "**/*.{ts,js}", maxResults: 5 });
+    expect(items(all).length).toBe(5);
+    expect(sc(all)["truncated"]).toBe(true);
+    expect(items(all).some((m) => m.path.includes(".env"))).toBe(false);
+  });
+
+  it("falls back to the bundled grammar for outlines when no language server answers", async () => {
+    writeFileSync(join(a, "ast", "shape.ts"), "export class Shape {\n  area() { return 0; }\n}\nfunction helper() {}\n");
+    const doc = sc(await run("document_symbols", { path: "ast/shape.ts" }));
+    expect(doc["source"]).toBe("ast:typescript");
+    expect((doc["symbols"] as { name: string; children: { name: string }[] }[]).map((s) => s.name)).toEqual(["Shape", "helper"]);
+    expect(sc(await run("read_file", { path: "ast/shape.ts", outline: true }))).toMatchObject({ outlineSource: "ast:typescript" });
+    // a provider answer wins over the grammar
+    editor.outline[`${uriOf(a)}/ast/shape.ts`] = [{ name: "fromProvider", kind: "Class", startLine: 1, endLine: 3, children: [] }];
+    expect(sc(await run("document_symbols", { path: "ast/shape.ts" }))["source"]).toBe("documentSymbolProvider");
+    delete editor.outline[`${uriOf(a)}/ast/shape.ts`];
+    // no grammar and no provider
+    expect(sc(await run("document_symbols", { path: "notes.md" }))["source"]).toBe("unavailable");
   });
 });
 

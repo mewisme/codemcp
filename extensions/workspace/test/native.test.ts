@@ -24,6 +24,9 @@ const fakeApi = (version: string, protocolVersion = 1): NativeApi => ({
   MemoryStore: class { call(): string { return "{}"; } close(): void {} } as unknown as NativeApi["MemoryStore"],
   AgentEngine: class {} as unknown as NativeApi["AgentEngine"],
   RegexSearch: class {} as unknown as NativeApi["RegexSearch"],
+  astLanguageForPath: () => null,
+  astSearch: () => { throw new Error("unused"); },
+  astOutline: () => { throw new Error("unused"); },
 });
 
 describe("loadNative (real dlopen failures; fake loader only for version cases)", () => {

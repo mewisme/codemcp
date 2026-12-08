@@ -48,6 +48,9 @@ describe("WorkspaceHost", () => {
       MemoryStore: class { call(): string { return "{}"; } close(): void {} } as unknown as NativeApi["MemoryStore"],
       AgentEngine: class {} as unknown as NativeApi["AgentEngine"],
       RegexSearch: class {} as unknown as NativeApi["RegexSearch"],
+      astLanguageForPath: () => null,
+      astSearch: () => { throw new Error("unused"); },
+      astOutline: () => { throw new Error("unused"); },
     };
     const host = new WorkspaceHost({ identity: ID, native: { state: { state: "loaded", version: "0.1.0" }, api: native }, facts: FACTS, files: nodeFileAccess(), editor: fakeEditor(new Map()), memory: () => undefined, agents: { open: () => undefined, fenceAll: () => undefined }, home: undefined, now: () => 0 });
     expect(parseEnvelope((await host.handle("anything")).frame).error).toMatchObject({ code: "PayloadTooLarge" });
@@ -61,6 +64,9 @@ describe("WorkspaceHost", () => {
       MemoryStore: class { call(): string { return "{}"; } close(): void {} } as unknown as NativeApi["MemoryStore"],
       AgentEngine: class {} as unknown as NativeApi["AgentEngine"],
       RegexSearch: class {} as unknown as NativeApi["RegexSearch"],
+      astLanguageForPath: () => null,
+      astSearch: () => { throw new Error("unused"); },
+      astOutline: () => { throw new Error("unused"); },
     };
     const host = new WorkspaceHost({ identity: ID, native: { state: { state: "loaded" }, api: native }, facts: FACTS, files: nodeFileAccess(), editor: fakeEditor(new Map()), memory: () => undefined, agents: { open: () => undefined, fenceAll: () => undefined }, home: undefined, now: () => 0 });
     const e = parseEnvelope((await host.handle("x")).frame).error;

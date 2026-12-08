@@ -170,7 +170,7 @@ exports.run = async function run() {
     const st = await vscode.commands.executeCommand("_codemcp.getStatus");
     const me = st.coordination.windows.find((w) => w.windowId === st.windowInstanceId);
     let n = 0;
-    const CATS = { read_file: "read", list_files: "read", search_text: "read", get_diagnostics: "read", find_symbols: "read", go_to_definition: "read", find_references: "read", find_implementations: "read", document_symbols: "read", hover: "read", code_actions: "read", git_status: "read", git_diff: "read", git_log: "read", skill_list: "read", skill_read: "read", project_context: "read", memory_search: "read", memory_list: "read", memory_save: "write", memory_update: "write", memory_delete: "write", agent_spawn: "control", agent_list: "read", agent_get: "read", agent_wait: "read", agent_send: "control", agent_cancel: "control", agent_task_get: "read", edit_file: "write", write_file: "write", delete_path: "write", rename_path: "write", run_command: "execute" };
+    const CATS = { read_file: "read", list_files: "read", search_text: "read", get_diagnostics: "read", find_symbols: "read", go_to_definition: "read", find_references: "read", ast_search: "read", find_implementations: "read", document_symbols: "read", hover: "read", code_actions: "read", git_status: "read", git_diff: "read", git_log: "read", skill_list: "read", skill_read: "read", project_context: "read", memory_search: "read", memory_list: "read", memory_save: "write", memory_update: "write", memory_delete: "write", agent_spawn: "control", agent_list: "read", agent_get: "read", agent_wait: "read", agent_send: "control", agent_cancel: "control", agent_task_get: "read", edit_file: "write", write_file: "write", delete_path: "write", rename_path: "write", run_command: "execute" };
     const tool = (name, args) => vscode.commands.executeCommand("_codemcp.bridgeCall", "exec", {
       requestId: "suite-" + ++n, operationId: "suite-op-" + n, callerId: "suite", windowInstanceId: st.windowInstanceId, workspaceIdentity: me.workspaceIdentity,
       activationGeneration: st.coordination.generation, tool: name, category: CATS[name], args, deadlineUnixMs: Date.now() + 60000,
@@ -210,6 +210,14 @@ exports.run = async function run() {
     await assert.rejects(() => tool("delete_path", { path: "suite" }), /Conflict|recursive|delete/);
     await sc("delete_path", { path: "suite", recursive: true });
     await assert.rejects(() => vscode.workspace.fs.stat(vscode.Uri.joinPath(folder, "suite")));
+
+    // structural search runs in the native grammar module inside the real extension host
+    await sc("write_file", { path: "suite/shape.ts", content: "// legacy(1)\nlegacy(2);\nclass K { m() {} }\n" });
+    const as = await sc("ast_search", { pattern: "legacy($A)", glob: "suite/*.ts" });
+    assert.deepEqual(as.matches.map((m) => [m.path, m.captures.A.text]), [["suite/shape.ts", "2"]], JSON.stringify(as));
+    const ol = await sc("document_symbols", { path: "suite/shape.ts" });
+    assert.ok(/^ast:typescript$|documentSymbolProvider/.test(ol.source) && ol.symbols.some((x) => x.name === "K"), JSON.stringify(ol));
+    await sc("delete_path", { path: "suite", recursive: true });
 
     // outside-root and traversal attempts are refused before anything is touched
     for (const p of ["../outside.txt", "/etc/passwd", "C:/Windows/win.ini", "a.txt/../../x"]) {

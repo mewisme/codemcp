@@ -14,7 +14,8 @@ listed does not exist; nothing reports success without doing the work.
 | `search_text` | read | no | literal/regex; unsaved buffers searched; binaries and files over 1 MiB skipped |
 | `get_diagnostics` | read | no | `languages.getDiagnostics`, roots only |
 | `find_symbols`, `go_to_definition`, `find_references`, `find_implementations` | read | no | the editor's language providers; locations outside the roots are counted, never returned |
-| `document_symbols`, `hover`, `code_actions` | read | no | provider output only (hover text capped at 4000 characters); code actions are listed, never applied |
+| `document_symbols`, `hover`, `code_actions` | read | no | provider output (hover text capped at 4000 characters); `document_symbols` and `read_file` outlines fall back to the bundled grammar (`ast:<language>`); code actions are listed, never applied |
+| `ast_search` | read | no | structural search with `$A`/`$$A` metavariables over rust, typescript, tsx, javascript, python, go and json; unsaved buffers searched; syntax-error files are counted |
 | `git_status`, `git_diff`, `git_log` | read | no | fixed read-only `git` options, no pager/external diff/textconv, validated pathspecs after `--` |
 | `edit_file` | write | yes | exact-match edits as one `WorkspaceEdit`; `expectedVersion` refuses stale edits; `save` optional |
 | `write_file` | write | yes | create, or replace with `overwrite`; open documents honour `expectedVersion` |
