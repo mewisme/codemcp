@@ -39,6 +39,9 @@ pub enum MemError {
     /// Database written by a newer version.
     #[error("the memory database was written by a newer version")]
     SchemaTooNew,
+    /// The entry changed since the caller read it.
+    #[error("{0}")]
+    Conflict(String),
     /// Storage failure (sanitized).
     #[error("memory storage error")]
     Storage,
@@ -49,7 +52,7 @@ impl MemError {
     pub fn code(&self) -> &'static str {
         match self {
             Self::Invalid(_) | Self::Secret | Self::NotFound => "InvalidRequest",
-            Self::Full => "Conflict",
+            Self::Full | Self::Conflict(_) => "Conflict",
             Self::SchemaTooNew => "UnsupportedCapability",
             Self::Storage => "Internal",
         }
@@ -249,7 +252,8 @@ CREATE TABLE memories(
   confidence REAL NOT NULL CHECK(confidence >= 0 AND confidence <= 1),
   verified INTEGER NOT NULL DEFAULT 0,
   created_at INTEGER NOT NULL,
-  updated_at INTEGER NOT NULL
+  updated_at INTEGER NOT NULL,
+  revision INTEGER NOT NULL DEFAULT 1
 );
 CREATE INDEX memories_scope ON memories(scope, rowid);
 CREATE VIRTUAL TABLE memories_fts USING fts5(text, tags, content='memories', content_rowid='rowid', tokenize='porter unicode61');
@@ -266,7 +270,7 @@ END;
 CREATE TABLE meta(key TEXT PRIMARY KEY, value TEXT NOT NULL);
 ";
 
-const COLS: &str = "id, scope, session, kind, text, tags, source, principal, confidence, verified, created_at, updated_at, rowid";
+const COLS: &str = "id, scope, session, kind, text, tags, source, principal, confidence, verified, created_at, updated_at, rowid, revision";
 
 fn row_json(r: &rusqlite::Row<'_>) -> rusqlite::Result<Value> {
     let tags: String = r.get(5)?;
@@ -276,7 +280,7 @@ fn row_json(r: &rusqlite::Row<'_>) -> rusqlite::Result<Value> {
         "tags": tags.split('\u{1f}').filter(|t| !t.is_empty()).collect::<Vec<_>>(),
         "source": r.get::<_, String>(6)?, "principal": r.get::<_, String>(7)?, "confidence": r.get::<_, f64>(8)?,
         "verified": r.get::<_, i64>(9)? != 0, "createdAtUnixMs": r.get::<_, i64>(10)?, "updatedAtUnixMs": r.get::<_, i64>(11)?,
-        "seq": r.get::<_, i64>(12)?,
+        "seq": r.get::<_, i64>(12)?, "revision": r.get::<_, i64>(13)?,
     }))
 }
 
@@ -484,9 +488,11 @@ impl Store {
 
     /// Edits text, tags, confidence or verification. Only `actor == User` may verify an entry; any change of the text by a
     /// non-user clears verification, because the verified claim no longer describes what is stored.
+    #[allow(clippy::too_many_arguments)]
     pub fn update(
         &self,
         id: &str,
+        expected_revision: Option<i64>,
         text: Option<&str>,
         tags: Option<&[String]>,
         confidence: Option<f64>,
@@ -494,6 +500,7 @@ impl Store {
         actor: Source,
     ) -> Result<Value, MemError> {
         let cur = self.get(id)?;
+        Self::check_revision(&cur, expected_revision)?;
         let mut new_text = cur["text"].as_str().unwrap_or_default().to_owned();
         let mut was_verified = cur["verified"].as_bool().unwrap_or(false);
         if let Some(t) = text {
@@ -532,21 +539,39 @@ impl Store {
         if actor != Source::User {
             conf = conf.min(0.7);
         }
-        self.conn.execute("UPDATE memories SET text=?2, tags=?3, confidence=?4, verified=?5, updated_at=?6 WHERE id=?1", params![id, new_text, new_tags, conf, i64::from(was_verified), now_ms()])?;
+        let changed = self.conn.execute("UPDATE memories SET text=?2, tags=?3, confidence=?4, verified=?5, updated_at=?6, revision=revision+1 WHERE id=?1 AND revision=?7", params![id, new_text, new_tags, conf, i64::from(was_verified), now_ms(), cur["revision"].as_i64()])?;
+        if changed == 0 {
+            return Err(MemError::Conflict(
+                "the memory changed while it was being updated; read it again".into(),
+            ));
+        }
         self.get(id)
     }
 
-    /// Deletes an entry.
-    pub fn delete(&self, id: &str) -> Result<(), MemError> {
-        if self
-            .conn
-            .execute("DELETE FROM memories WHERE id=?1", [id])?
-            == 0
-        {
-            Err(MemError::NotFound)
-        } else {
-            Ok(())
+    fn check_revision(cur: &Value, expected: Option<i64>) -> Result<(), MemError> {
+        match expected {
+            Some(e) if cur["revision"].as_i64() != Some(e) => Err(MemError::Conflict(format!(
+                "the memory is at revision {}, not {e}; read it again before changing it",
+                cur["revision"]
+            ))),
+            _ => Ok(()),
         }
+    }
+
+    /// Deletes an entry; with `expected_revision` only if nobody changed it since the caller read it.
+    pub fn delete(&self, id: &str, expected_revision: Option<i64>) -> Result<(), MemError> {
+        let cur = self.get(id)?;
+        Self::check_revision(&cur, expected_revision)?;
+        if self.conn.execute(
+            "DELETE FROM memories WHERE id=?1 AND revision=?2",
+            params![id, cur["revision"].as_i64()],
+        )? == 0
+        {
+            return Err(MemError::Conflict(
+                "the memory changed while it was being deleted; read it again".into(),
+            ));
+        }
+        Ok(())
     }
 
     /// Drops every entry of one session.
@@ -753,6 +778,7 @@ pub fn dispatch(
             let t = tags();
             store.update(
                 s("id").ok_or_else(|| MemError::Invalid("id is required".into()))?,
+                args.get("expectedRevision").and_then(Value::as_i64),
                 s("text"),
                 args.get("tags").map(|_| t.as_slice()),
                 args.get("confidence").and_then(Value::as_f64),
@@ -761,7 +787,10 @@ pub fn dispatch(
             )
         }
         "delete" => store
-            .delete(s("id").ok_or_else(|| MemError::Invalid("id is required".into()))?)
+            .delete(
+                s("id").ok_or_else(|| MemError::Invalid("id is required".into()))?,
+                args.get("expectedRevision").and_then(Value::as_i64),
+            )
             .map(|()| json!({"deleted": true})),
         "export" => store.export(),
         "import" => store.import(
