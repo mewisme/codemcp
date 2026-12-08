@@ -8,8 +8,28 @@ use serde_json::json;
 /// Resource URI exposing the active workspace description.
 pub const WORKSPACE_RESOURCE: &str = "codemcp://workspace/info";
 
+/// Optional call metadata every effectful tool accepts. The gateway lifts both out of the arguments into the execution
+/// envelope, so tool implementations never see them.
+pub const CALL_META_KEYS: [&str; 2] = ["idempotencyKey", "intent"];
+
 /// Tools that are really implemented. A tool that is not here does not exist; there are no success-reporting stubs.
+/// Effectful tools additionally accept [`CALL_META_KEYS`].
 pub fn tools() -> Vec<ToolDef> {
+    let mut all = catalogue();
+    for t in all.iter_mut().filter(|t| t.category.is_effectful()) {
+        if let Some(props) = t
+            .input_schema
+            .get_mut("properties")
+            .and_then(|p| p.as_object_mut())
+        {
+            props.insert("idempotencyKey".into(), json!({"type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[A-Za-z0-9._:-]+$", "description": "Optional. A key already used by an earlier call of yours is refused instead of running the call again."}));
+            props.insert("intent".into(), json!({"type": "string", "minLength": 1, "maxLength": 200, "description": "Optional. What this call is for; shown in the approval prompt and the operation journal."}));
+        }
+    }
+    all
+}
+
+fn catalogue() -> Vec<ToolDef> {
     vec![
         ToolDef {
             name: "workspace_info",

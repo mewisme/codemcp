@@ -301,6 +301,9 @@ pub fn parse_envelope(raw: &[u8]) -> Result<Envelope, ProtocolError> {
     Ok(env)
 }
 
+/// Longest accepted `intent`.
+pub const MAX_INTENT_CHARS: usize = 200;
+
 /// Tool privilege category.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "lowercase")]
@@ -366,6 +369,24 @@ pub struct ExecutionEnvelope {
     /// Cancellation handle.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub cancellation_id: Option<String>,
+    /// Logical agent on whose behalf the call runs.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub agent_id: Option<String>,
+    /// Physical attempt of that agent; calls from an older attempt are refused.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub attempt_generation: Option<u64>,
+    /// Isolated child workspace the call targets; it is owned by the active workspace, never activated itself.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub execution_workspace_id: Option<String>,
+    /// Revision of the source text the caller based the call on.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub source_revision: Option<String>,
+    /// Short description of what the caller intends; shown in approvals and the journal.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub intent: Option<String>,
+    /// Caller-chosen key; an effectful operation with a used key is refused, never re-run.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub idempotency_key: Option<String>,
 }
 
 /// Validates an execution envelope carried in a request payload.
@@ -390,6 +411,23 @@ pub fn parse_execution(payload: &Value) -> Result<ExecutionEnvelope, ProtocolErr
             .cancellation_id
             .as_deref()
             .is_some_and(|s| !valid_ident(s, MAX_ID_LEN))
+        || [
+            &env.agent_id,
+            &env.execution_workspace_id,
+            &env.idempotency_key,
+        ]
+        .iter()
+        .any(|o| o.as_deref().is_some_and(|s| !valid_ident(s, MAX_ID_LEN)))
+        || env
+            .source_revision
+            .as_deref()
+            .is_some_and(|s| !valid_ident(s, MAX_ID_LEN))
+        || env
+            .attempt_generation
+            .is_some_and(|g| i64::try_from(g).is_err())
+        || env.intent.as_deref().is_some_and(|s| {
+            s.is_empty() || s.chars().count() > MAX_INTENT_CHARS || s.chars().any(char::is_control)
+        })
     {
         return Err(invalid("invalid identifier in execution envelope"));
     }

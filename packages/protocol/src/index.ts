@@ -271,11 +271,26 @@ export interface ExecutionEnvelope {
   args: Record<string, unknown>;
   deadlineUnixMs: number;
   cancellationId?: string;
+  /** Logical agent on whose behalf the call runs. */
+  agentId?: string;
+  /** Physical attempt of that agent; calls from an older attempt are refused. */
+  attemptGeneration?: number;
+  /** Isolated child workspace the call targets (owned by the active workspace, never activated itself). */
+  executionWorkspaceId?: string;
+  /** Revision of the source text the caller based the call on. */
+  sourceRevision?: string;
+  /** Short description of what the caller intends. */
+  intent?: string;
+  /** Caller-chosen key; an effectful operation with a used key is refused, never re-run. */
+  idempotencyKey?: string;
 }
+
+export const MAX_INTENT_CHARS = 200;
 
 const EXEC_KEYS = new Set([
   "requestId", "operationId", "callerId", "windowInstanceId", "workspaceIdentity", "activationGeneration",
   "taskId", "tool", "category", "args", "deadlineUnixMs", "cancellationId",
+  "agentId", "attemptGeneration", "executionWorkspaceId", "sourceRevision", "intent", "idempotencyKey",
 ]);
 
 export function parseExecution(value: unknown): ExecutionEnvelope {
@@ -309,6 +324,20 @@ export function parseExecution(value: unknown): ExecutionEnvelope {
   };
   if (value["taskId"] !== undefined) env.taskId = str("taskId", MAX_ID_LEN);
   if (value["cancellationId"] !== undefined) env.cancellationId = str("cancellationId", MAX_ID_LEN);
+  for (const k of ["agentId", "executionWorkspaceId", "sourceRevision", "idempotencyKey"] as const) {
+    if (value[k] !== undefined) env[k] = str(k, MAX_ID_LEN);
+  }
+  const attempt = value["attemptGeneration"];
+  if (attempt !== undefined) {
+    if (typeof attempt !== "number" || !Number.isSafeInteger(attempt) || attempt < 0) throw bad();
+    env.attemptGeneration = attempt;
+  }
+  const intent = value["intent"];
+  if (intent !== undefined) {
+    // eslint-disable-next-line no-control-regex
+    if (typeof intent !== "string" || intent.length === 0 || [...intent].length > MAX_INTENT_CHARS || /[\u0000-\u001f\u007f]/.test(intent)) throw bad();
+    env.intent = intent;
+  }
   return env;
 }
 

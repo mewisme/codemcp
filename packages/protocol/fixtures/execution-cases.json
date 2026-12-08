@@ -128,5 +128,45 @@
     "name": "negative deadline",
     "raw": "{\"requestId\":\"r1\",\"operationId\":\"op1\",\"callerId\":\"caller-1\",\"windowInstanceId\":\"w1\",\"workspaceIdentity\":\"ws1:abcdef\",\"activationGeneration\":3,\"tool\":\"read_file\",\"category\":\"read\",\"args\":{\"path\":\"a.txt\"},\"deadlineUnixMs\":-5}",
     "expect": "InvalidRequest"
+  },
+  {
+    "name": "agent attempt, revision, intent and idempotency key",
+    "raw": "{\"requestId\":\"r1\",\"operationId\":\"op1\",\"callerId\":\"caller-1\",\"windowInstanceId\":\"w1\",\"workspaceIdentity\":\"ws1:abcdef\",\"activationGeneration\":3,\"tool\":\"edit_file\",\"category\":\"write\",\"args\":{\"path\":\"a.txt\"},\"deadlineUnixMs\":1800000000000,\"agentId\":\"agent-1\",\"attemptGeneration\":2,\"executionWorkspaceId\":\"child-1\",\"sourceRevision\":\"sha256:abc123\",\"intent\":\"rename a to b\",\"idempotencyKey\":\"edit-1\"}",
+    "expect": "ok"
+  },
+  {
+    "name": "negative attempt generation",
+    "raw": "{\"requestId\":\"r1\",\"operationId\":\"op1\",\"callerId\":\"caller-1\",\"windowInstanceId\":\"w1\",\"workspaceIdentity\":\"ws1:abcdef\",\"activationGeneration\":3,\"tool\":\"edit_file\",\"category\":\"write\",\"args\":{\"path\":\"a.txt\"},\"deadlineUnixMs\":1800000000000,\"agentId\":\"a\",\"attemptGeneration\":-1}",
+    "expect": "InvalidRequest"
+  },
+  {
+    "name": "fractional attempt generation",
+    "raw": "{\"requestId\":\"r1\",\"operationId\":\"op1\",\"callerId\":\"caller-1\",\"windowInstanceId\":\"w1\",\"workspaceIdentity\":\"ws1:abcdef\",\"activationGeneration\":3,\"tool\":\"edit_file\",\"category\":\"write\",\"args\":{\"path\":\"a.txt\"},\"deadlineUnixMs\":1800000000000,\"agentId\":\"a\",\"attemptGeneration\":1.5}",
+    "expect": "InvalidRequest"
+  },
+  {
+    "name": "idempotency key with a space",
+    "raw": "{\"requestId\":\"r1\",\"operationId\":\"op1\",\"callerId\":\"caller-1\",\"windowInstanceId\":\"w1\",\"workspaceIdentity\":\"ws1:abcdef\",\"activationGeneration\":3,\"tool\":\"edit_file\",\"category\":\"write\",\"args\":{\"path\":\"a.txt\"},\"deadlineUnixMs\":1800000000000,\"idempotencyKey\":\"a b\"}",
+    "expect": "InvalidRequest"
+  },
+  {
+    "name": "empty intent",
+    "raw": "{\"requestId\":\"r1\",\"operationId\":\"op1\",\"callerId\":\"caller-1\",\"windowInstanceId\":\"w1\",\"workspaceIdentity\":\"ws1:abcdef\",\"activationGeneration\":3,\"tool\":\"edit_file\",\"category\":\"write\",\"args\":{\"path\":\"a.txt\"},\"deadlineUnixMs\":1800000000000,\"intent\":\"\"}",
+    "expect": "InvalidRequest"
+  },
+  {
+    "name": "intent with a control character",
+    "raw": "{\"requestId\":\"r1\",\"operationId\":\"op1\",\"callerId\":\"caller-1\",\"windowInstanceId\":\"w1\",\"workspaceIdentity\":\"ws1:abcdef\",\"activationGeneration\":3,\"tool\":\"edit_file\",\"category\":\"write\",\"args\":{\"path\":\"a.txt\"},\"deadlineUnixMs\":1800000000000,\"intent\":\"a\\u0007b\"}",
+    "expect": "InvalidRequest"
+  },
+  {
+    "name": "intent over the limit",
+    "raw": "{\"requestId\":\"r1\",\"operationId\":\"op1\",\"callerId\":\"caller-1\",\"windowInstanceId\":\"w1\",\"workspaceIdentity\":\"ws1:abcdef\",\"activationGeneration\":3,\"tool\":\"edit_file\",\"category\":\"write\",\"args\":{\"path\":\"a.txt\"},\"deadlineUnixMs\":1800000000000,\"intent\":\"xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx\"}",
+    "expect": "InvalidRequest"
+  },
+  {
+    "name": "source revision with a path separator",
+    "raw": "{\"requestId\":\"r1\",\"operationId\":\"op1\",\"callerId\":\"caller-1\",\"windowInstanceId\":\"w1\",\"workspaceIdentity\":\"ws1:abcdef\",\"activationGeneration\":3,\"tool\":\"edit_file\",\"category\":\"write\",\"args\":{\"path\":\"a.txt\"},\"deadlineUnixMs\":1800000000000,\"sourceRevision\":\"a/b\"}",
+    "expect": "InvalidRequest"
   }
 ]

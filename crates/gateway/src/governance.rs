@@ -31,6 +31,12 @@ pub fn fingerprint(env: &ExecutionEnvelope) -> String {
         "workspace": env.workspace_identity,
         "generation": env.activation_generation,
         "operation": env.operation_id,
+        "agent": env.agent_id,
+        "attempt": env.attempt_generation,
+        "executionWorkspace": env.execution_workspace_id,
+        "sourceRevision": env.source_revision,
+        "intent": env.intent,
+        "idempotencyKey": env.idempotency_key,
     });
     let bytes = serde_json::to_vec(&canon).unwrap_or_default();
     Sha256::digest(bytes)
@@ -460,7 +466,8 @@ pub fn parse_answer(
     }
 }
 
-/// Session grants. A grant covers the same principal, tool, workspace identity and generation; for command execution it
+/// Session grants. A grant covers the same principal, tool, workspace identity, generation, agent attempt and execution
+/// workspace (a recovered attempt starts without grants); for command execution it
 /// also covers only the exact same arguments (no standing shell permission).
 #[derive(Default)]
 pub struct Grants {
@@ -471,8 +478,16 @@ impl Grants {
     fn key(env: &ExecutionEnvelope) -> String {
         let scope = grant_scope(&env.tool, &env.args);
         format!(
-            "{}|{}|{}|{}|{}",
-            env.caller_id, env.tool, env.workspace_identity, env.activation_generation, scope
+            "{}|{}|{}|{}|{}|{}|{}|{}",
+            env.caller_id,
+            env.tool,
+            env.workspace_identity,
+            env.activation_generation,
+            scope,
+            env.agent_id.as_deref().unwrap_or(""),
+            env.attempt_generation
+                .map_or(String::new(), |g| g.to_string()),
+            env.execution_workspace_id.as_deref().unwrap_or("")
         )
     }
 
@@ -654,6 +669,12 @@ mod tests {
             args,
             deadline_unix_ms: 1,
             cancellation_id: None,
+            agent_id: None,
+            attempt_generation: None,
+            execution_workspace_id: None,
+            source_revision: None,
+            intent: None,
+            idempotency_key: None,
         }
     }
 

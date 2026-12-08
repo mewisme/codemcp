@@ -2,8 +2,8 @@
 
 use crate::config::Config;
 use codemcp_coordinator::{
-    Admission, CoordError, Coordinator, FolderUri, Lease, Outcome, State, Transfer, WindowInfo,
-    workspace_identity,
+    Admission, CoordError, Coordinator, FolderUri, Lease, OpMeta, Outcome, State, Transfer,
+    WindowInfo, workspace_identity,
 };
 use codemcp_protocol::{Envelope, ErrorCode, ExecutionEnvelope, Kind, ProtocolError};
 use serde_json::{Value, json};
@@ -528,7 +528,21 @@ impl Hub {
             };
             self.lock()
                 .coord
-                .begin_operation(&adm, &env.operation_id, env.category, &env.tool)
+                .begin_operation_as(
+                    &adm,
+                    &env.operation_id,
+                    env.category,
+                    &env.tool,
+                    &OpMeta {
+                        caller: &env.caller_id,
+                        idempotency_key: env.idempotency_key.as_deref(),
+                        intent: env.intent.as_deref(),
+                        agent_id: env.agent_id.as_deref(),
+                        attempt: env.attempt_generation,
+                        source_revision: env.source_revision.as_deref(),
+                        execution_workspace: env.execution_workspace_id.as_deref(),
+                    },
+                )
                 .map_err(perr)?;
         }
         let payload = serde_json::to_value(&env)
@@ -594,6 +608,12 @@ impl Hub {
             args: json!({}),
             deadline_unix_ms: now_ms() + 10_000,
             cancellation_id: None,
+            agent_id: None,
+            attempt_generation: None,
+            execution_workspace_id: None,
+            source_revision: None,
+            intent: None,
+            idempotency_key: None,
         };
         let payload = self.execute(env).await?;
         Ok(payload

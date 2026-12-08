@@ -62,6 +62,25 @@ impl BlockReason {
     }
 }
 
+/// What the journal records about who asked for an operation and why.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct OpMeta<'a> {
+    /// Authenticated caller; scopes the idempotency key.
+    pub caller: &'a str,
+    /// Caller-chosen key; an effectful operation with a used key is refused.
+    pub idempotency_key: Option<&'a str>,
+    /// What the caller intends.
+    pub intent: Option<&'a str>,
+    /// Logical agent.
+    pub agent_id: Option<&'a str>,
+    /// Agent attempt.
+    pub attempt: Option<u64>,
+    /// Source revision the call was based on.
+    pub source_revision: Option<&'a str>,
+    /// Isolated execution workspace.
+    pub execution_workspace: Option<&'a str>,
+}
+
 /// How an operation ended.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Outcome {
@@ -134,6 +153,9 @@ pub enum Denied {
     /// The operation id was already used.
     #[error("duplicate operation id")]
     Duplicate,
+    /// The idempotency key was already used by an earlier operation; it is never run again.
+    #[error("idempotency key already used by an operation that is {0}")]
+    Replayed(String),
     /// No handoff is pending.
     #[error("no handoff is pending")]
     NotTransferring,
@@ -151,6 +173,7 @@ impl Denied {
             | Denied::Busy(_)
             | Denied::Duplicate
             | Denied::NotTransferring => ErrorCode::InvalidRequest,
+            Denied::Replayed(_) => ErrorCode::Conflict,
         }
     }
 }
@@ -319,7 +342,14 @@ impl Coordinator {
                     generation INTEGER NOT NULL,
                     category TEXT NOT NULL,
                     tool TEXT NOT NULL,
-                    state TEXT NOT NULL);
+                    state TEXT NOT NULL,
+                    caller TEXT,
+                    idempotency_key TEXT,
+                    intent TEXT,
+                    agent_id TEXT,
+                    attempt INTEGER,
+                    source_revision TEXT,
+                    execution_workspace TEXT);
                  CREATE INDEX IF NOT EXISTS operations_open ON operations(generation, state);
                  PRAGMA user_version = 1;
                  COMMIT;",
@@ -329,6 +359,10 @@ impl Coordinator {
                 params![seed],
             )?;
         }
+        conn.execute_batch(
+            "CREATE UNIQUE INDEX IF NOT EXISTS operations_idempotency
+             ON operations(caller, idempotency_key) WHERE idempotency_key IS NOT NULL;",
+        )?;
         let mut c = Self {
             conn,
             windows: BTreeMap::new(),
@@ -734,14 +768,56 @@ impl Coordinator {
         category: Category,
         tool: &str,
     ) -> Result<(), CoordError> {
+        self.begin_operation_as(a, op_id, category, tool, &OpMeta::default())
+    }
+
+    /// Like [`Self::begin_operation`], recording who asked and why. An idempotency key that an earlier operation
+    /// already used is refused with that operation's state (the operation is never run a second time).
+    pub fn begin_operation_as(
+        &mut self,
+        a: &Admission<'_>,
+        op_id: &str,
+        category: Category,
+        tool: &str,
+        meta: &OpMeta<'_>,
+    ) -> Result<(), CoordError> {
         let tx = self
             .conn
             .transaction_with_behavior(TransactionBehavior::Immediate)?;
         let lease = Self::read_lease(&tx)?;
         Self::check(&lease, a, &self.windows)?;
+        if let Some(key) = meta.idempotency_key {
+            let prior: Option<String> = tx
+                .query_row(
+                    "SELECT state FROM operations WHERE caller=?1 AND idempotency_key=?2",
+                    params![meta.caller, key],
+                    |r| r.get(0),
+                )
+                .map(Some)
+                .or_else(|e| match e {
+                    rusqlite::Error::QueryReturnedNoRows => Ok(None),
+                    e => Err(e),
+                })?;
+            if let Some(state) = prior {
+                return Err(Denied::Replayed(state).into());
+            }
+        }
         let inserted = tx.execute(
-            "INSERT OR IGNORE INTO operations(op_id,generation,category,tool,state) VALUES(?1,?2,?3,?4,'dispatched')",
-            params![op_id, a.generation, category.as_str(), tool],
+            "INSERT OR IGNORE INTO operations(op_id,generation,category,tool,state,caller,idempotency_key,intent,agent_id,attempt,source_revision,execution_workspace)
+             VALUES(?1,?2,?3,?4,'dispatched',?5,?6,?7,?8,?9,?10,?11)",
+            params![
+                op_id,
+                a.generation,
+                category.as_str(),
+                tool,
+                meta.caller,
+                meta.idempotency_key,
+                meta.intent,
+                meta.agent_id,
+                meta.attempt.and_then(|n| i64::try_from(n).ok()),
+                meta.source_revision,
+                meta.execution_workspace
+            ],
         )?;
         if inserted == 0 {
             return Err(Denied::Duplicate.into());

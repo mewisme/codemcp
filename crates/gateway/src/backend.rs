@@ -78,6 +78,9 @@ impl HubBackend {
             return Err(ProtocolError::new(ErrorCode::NotActive, msg));
         };
         let now = now_ms();
+        let mut args = args;
+        let idempotency_key = take_meta(&mut args, "idempotencyKey")?;
+        let intent = take_meta(&mut args, "intent")?;
         let args_for_deadline = args.clone();
         Ok(ExecutionEnvelope {
             request_id: sanitize_id(&ctx.request_id, &self.next("req")),
@@ -92,6 +95,12 @@ impl HubBackend {
             args,
             deadline_unix_ms: now + deadline_ms(tool_name, &args_for_deadline),
             cancellation_id: None,
+            agent_id: None,
+            attempt_generation: None,
+            execution_workspace_id: None,
+            source_revision: None,
+            intent,
+            idempotency_key,
         })
     }
 
@@ -118,6 +127,10 @@ impl HubBackend {
             "workspaceIdentity": env.workspace_identity,
             "generation": env.activation_generation,
             "operationId": env.operation_id,
+            "agentId": env.agent_id,
+            "attempt": env.attempt_generation,
+            "sourceRevision": env.source_revision,
+            "intent": env.intent,
             "summary": summary(&env.tool, &env.args),
             "sessionScope": grant_label(&env.tool, &env.args),
         });
@@ -381,6 +394,18 @@ async fn browser_exec(b: &Manager, env: &ExecutionEnvelope) -> Result<Value, Pro
         other => Err(ProtocolError::new(
             ErrorCode::UnknownMethod,
             format!("unknown browser tool {other}"),
+        )),
+    }
+}
+
+/// Removes a call-metadata argument (already schema-validated) so it travels in the envelope, not in the tool arguments.
+fn take_meta(args: &mut Value, key: &str) -> Result<Option<String>, ProtocolError> {
+    match args.as_object_mut().and_then(|o| o.remove(key)) {
+        None => Ok(None),
+        Some(Value::String(s)) => Ok(Some(s)),
+        Some(_) => Err(ProtocolError::new(
+            ErrorCode::InvalidRequest,
+            "call metadata must be a string",
         )),
     }
 }
