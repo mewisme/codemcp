@@ -42,6 +42,8 @@ pub struct Hub {
     pub audit: crate::governance::Audit,
     /// Managed browser sessions (local to the gateway's machine; closed whenever the workspace generation changes).
     pub browser: codemcp_browser::Manager,
+    info: std::sync::OnceLock<Value>,
+    started: std::time::Instant,
     seq: AtomicU64,
     tunnels: std::sync::OnceLock<Arc<crate::tunnel::TunnelManager>>,
     cloudflare: std::sync::OnceLock<Arc<crate::cloudflare::CloudflareManager>>,
@@ -100,6 +102,8 @@ impl Hub {
                 b.headless = cfg_headless;
                 codemcp_browser::Manager::new(b)
             },
+            info: std::sync::OnceLock::new(),
+            started: std::time::Instant::now(),
             seq: AtomicU64::new(0),
             tunnels: std::sync::OnceLock::new(),
             cloudflare: std::sync::OnceLock::new(),
@@ -208,6 +212,11 @@ impl Hub {
                     .and_then(Value::as_u64)
                     .map_or(100, |l| usize::try_from(l).unwrap_or(100).min(1000)),
             )),
+            "gateway.info" => Ok(self.gateway_info()),
+            "browser.closeAll" => {
+                self.browser.shutdown().await;
+                Ok(json!({}))
+            }
             "tunnel.openai.configure" => self.tunnel_configure(&req.payload),
             "tunnel.openai.clear" => self.tunnels().map(|t| t.clear()),
             "tunnel.openai.status" => self.tunnels().map(|t| t.status()),
@@ -221,6 +230,24 @@ impl Hub {
             Ok(p) => Envelope::ok_response(req, &id, p),
             Err(e) => Envelope::error_response(Some(&req.id), &id, e),
         }
+    }
+
+    /// Records what the MCP endpoint offers (once, at startup): versions, transports, bind address and tool count.
+    pub fn set_info(&self, v: Value) {
+        let _ = self.info.set(v);
+    }
+
+    /// Health facts for the editor's management UI. Contains no tokens, credentials or arguments.
+    fn gateway_info(&self) -> Value {
+        let avail = self.browser.availability();
+        let mut v = self.info.get().cloned().unwrap_or_else(|| json!({}));
+        v["version"] = json!(crate::VERSION);
+        v["protocolVersion"] = json!(codemcp_protocol::PROTOCOL_VERSION);
+        v["uptimeMs"] =
+            json!(u64::try_from(self.started.elapsed().as_millis()).unwrap_or(u64::MAX));
+        v["metrics"] = self.audit.metrics();
+        v["browser"] = json!({"available": avail.available, "browser": avail.browser, "reason": avail.reason, "sessions": self.browser.count()});
+        v
     }
 
     /// Installs the tunnel manager (once, at startup).

@@ -136,6 +136,12 @@ pub async fn start(cfg: Config) -> Result<Running, StartError> {
     )));
     let mcp_token = random_token()?;
     let http = serve_http(Arc::clone(&mcp), mcp_token.clone(), cfg.mcp_port).await?;
+    hub.set_info(serde_json::json!({
+        "mcpVersions": mcp.supported_versions(),
+        "transports": ["streamable-http (loopback)"],
+        "bindAddress": http.url().trim_start_matches("http://").split('/').next().unwrap_or(""),
+        "toolCount": mcp.registry().tools().count(),
+    }));
     write_json_private(
         &cfg.mcp_endpoint_path(),
         &serde_json::json!({"url": http.url(), "token": mcp_token, "pid": std::process::id()}),

@@ -208,6 +208,11 @@ impl McpServer {
         }
     }
 
+    /// Protocol revisions this server speaks, newest first.
+    pub fn supported_versions(&self) -> Vec<&'static str> {
+        supported_versions()
+    }
+
     /// The registry (for diagnostics, e.g. effective tool count).
     pub fn registry(&self) -> &Registry {
         &self.registry

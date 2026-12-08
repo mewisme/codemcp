@@ -373,6 +373,24 @@ pub struct Audit {
 impl Audit {
     const CAP: usize = 1000;
 
+    /// Counts over the retained events: `{total, errors, byOutcome}` (the trail keeps the most recent 1000).
+    pub fn metrics(&self) -> Value {
+        let q = self
+            .events
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
+        let mut by: std::collections::BTreeMap<&str, u64> = std::collections::BTreeMap::new();
+        for e in q.iter() {
+            *by.entry(e.outcome.as_str()).or_default() += 1;
+        }
+        let errors: u64 = by
+            .iter()
+            .filter(|(k, _)| **k != "ok")
+            .map(|(_, v)| *v)
+            .sum();
+        json!({"total": q.len(), "errors": errors, "byOutcome": by})
+    }
+
     /// Appends an event.
     pub fn record(&self, mut e: AuditEvent) {
         e.seq = self.seq.fetch_add(1, std::sync::atomic::Ordering::Relaxed) + 1;
