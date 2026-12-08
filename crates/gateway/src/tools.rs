@@ -189,6 +189,48 @@ pub fn tools() -> Vec<ToolDef> {
             input_schema: json!({"type": "object", "properties": {"id": {"type": "string", "minLength": 1, "maxLength": 64}}, "required": ["id"], "additionalProperties": false}),
             category: Category::Write,
         },
+        ToolDef {
+            name: "agent_spawn",
+            title: "Spawn agent",
+            description: "Start a background sub-agent (the codex program) in this workspace and return promptly with its agentId. Read agents run in the program's read-only sandbox; write agents must claim the paths they may change (claims are advisory between agents) and serialize against overlapping claims. The agent belongs to you: only your principal can see, message or cancel it, it is bound to this workspace activation and is interrupted if the active workspace changes. Clients that declared the Tasks extension receive a task handle (poll tasks/get); others use agent_wait or agent_get. Requires user approval.",
+            input_schema: json!({"type": "object", "properties": {"prompt": {"type": "string", "minLength": 1, "maxLength": 16384}, "backend": {"type": "string", "enum": ["codex"]}, "mode": {"type": "string", "enum": ["read", "write"], "description": "Defaults to read."}, "claims": {"type": "array", "maxItems": 20, "items": {"type": "string", "minLength": 1, "maxLength": 512}, "description": "Relative paths a write agent may change."}, "parentId": {"type": "string", "minLength": 1, "maxLength": 64, "description": "Make this a child of one of your agents (one child level)."}, "timeoutMs": {"type": "integer", "minimum": 1000, "maximum": 3600000, "description": "Time limit of one turn. Default 900000."}, "idempotencyKey": {"type": "string", "minLength": 1, "maxLength": 128, "description": "Retrying with the same key returns the same agent instead of starting another."}, "root": {"type": "integer", "minimum": 0, "maximum": 63}}, "required": ["prompt"], "additionalProperties": false}),
+            category: Category::Control,
+        },
+        ToolDef {
+            name: "agent_list",
+            title: "List agents",
+            description: "List your agents (newest first) with state, revision and limits, or as a parent-child tree.",
+            input_schema: json!({"type": "object", "properties": {"state": {"type": "string", "enum": ["queued", "starting", "working", "idle", "completed", "failed", "cancelled", "interrupted"]}, "parentId": {"type": "string", "minLength": 1, "maxLength": 64}, "limit": {"type": "integer", "minimum": 1, "maximum": 100}, "tree": {"type": "boolean"}}, "required": [], "additionalProperties": false}),
+            category: Category::Read,
+        },
+        ToolDef {
+            name: "agent_get",
+            title: "Get agent",
+            description: "Get one of your agents: state, revision, status message, result of the latest turn and recent activity.",
+            input_schema: json!({"type": "object", "properties": {"agentId": {"type": "string", "minLength": 1, "maxLength": 64}}, "required": ["agentId"], "additionalProperties": false}),
+            category: Category::Read,
+        },
+        ToolDef {
+            name: "agent_wait",
+            title: "Wait for agent",
+            description: "Wait until one of your agents finishes its turn (or timeoutMs elapses, default 20000, at most 60000) and return it. Call again to keep waiting.",
+            input_schema: json!({"type": "object", "properties": {"agentId": {"type": "string", "minLength": 1, "maxLength": 64}, "timeoutMs": {"type": "integer", "minimum": 1000, "maximum": 60000}}, "required": ["agentId"], "additionalProperties": false}),
+            category: Category::Read,
+        },
+        ToolDef {
+            name: "agent_send",
+            title: "Message agent",
+            description: "Send a follow-up message to one of your agents: delivered in order, starting a new turn that resumes the agent's session when it is idle. ifRevision refuses the message when the agent changed since you last read it. Requires user approval.",
+            input_schema: json!({"type": "object", "properties": {"agentId": {"type": "string", "minLength": 1, "maxLength": 64}, "message": {"type": "string", "minLength": 1, "maxLength": 16384}, "ifRevision": {"type": "integer", "minimum": 0}}, "required": ["agentId", "message"], "additionalProperties": false}),
+            category: Category::Control,
+        },
+        ToolDef {
+            name: "agent_cancel",
+            title: "Cancel agent",
+            description: "Cancel one of your agents. A queued agent is cancelled at once; a running one has its whole process tree killed (cancelling is safe, but the effects of a write agent up to that point are not undone). No approval needed.",
+            input_schema: json!({"type": "object", "properties": {"agentId": {"type": "string", "minLength": 1, "maxLength": 64}}, "required": ["agentId"], "additionalProperties": false}),
+            category: Category::Control,
+        },
     ]
 }
 

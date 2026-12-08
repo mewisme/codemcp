@@ -8,7 +8,7 @@ use crate::governance::{
 use crate::hub::Hub;
 use crate::tools::WORKSPACE_RESOURCE;
 use codemcp_coordinator::State;
-use codemcp_mcp::{Backend, BoxFuture, CallCtx, ToolDef, ToolFailure, ToolOutput};
+use codemcp_mcp::{Backend, BoxFuture, CallCtx, TaskOp, ToolDef, ToolFailure, ToolOutput};
 use codemcp_protocol::{ErrorCode, ExecutionEnvelope, ProtocolError};
 use serde_json::{Value, json};
 use std::sync::Arc;
@@ -52,6 +52,16 @@ impl HubBackend {
         tool: &ToolDef,
         args: Value,
     ) -> Result<ExecutionEnvelope, ProtocolError> {
+        self.bind_named(ctx, tool.name, tool.category, args)
+    }
+
+    fn bind_named(
+        &self,
+        ctx: &CallCtx,
+        tool_name: &'static str,
+        category: codemcp_protocol::Category,
+        args: Value,
+    ) -> Result<ExecutionEnvelope, ProtocolError> {
         let lease = self
             .hub
             .lease()
@@ -76,10 +86,10 @@ impl HubBackend {
             workspace_identity: workspace,
             activation_generation: u64::try_from(lease.generation).unwrap_or(0),
             task_id: None,
-            tool: tool.name.to_owned(),
-            category: tool.category,
+            tool: tool_name.to_owned(),
+            category,
             args,
-            deadline_unix_ms: now + deadline_ms(tool.name, &args_for_deadline),
+            deadline_unix_ms: now + deadline_ms(tool_name, &args_for_deadline),
             cancellation_id: None,
         })
     }
@@ -153,7 +163,7 @@ impl HubBackend {
             let mut env = self.bind(ctx, tool, args)?;
             operation.clone_from(&env.operation_id);
             generation = env.activation_generation;
-            if needs_approval(tool.category) {
+            if needs_approval(tool.category, tool.name) {
                 approval = "denied";
                 approval = self.approve(ctx, &env).await?;
                 // The wait for the user must not eat the call's own time budget.
@@ -196,6 +206,12 @@ fn deadline_ms(tool: &str, args: &Value) -> u64 {
             .and_then(Value::as_u64)
             .unwrap_or(120_000)
             .min(600_000)
+            + 15_000
+    } else if tool == "agent_wait" {
+        args.get("timeoutMs")
+            .and_then(Value::as_u64)
+            .unwrap_or(20_000)
+            .min(60_000)
             + 15_000
     } else {
         CALL_DEADLINE_MS
@@ -250,10 +266,51 @@ impl Backend for HubBackend {
                     message: "workspace host returned malformed content".into(),
                 });
             }
+            let mut structured = payload.get("structuredContent").cloned();
+            // A host that started background work hands back its task handle under `_task`; it is routed to the dispatcher,
+            // which returns it only to clients that declared the Tasks extension.
+            let task = structured
+                .as_mut()
+                .and_then(|s| s.as_object_mut())
+                .and_then(|o| o.remove("_task"));
             Ok(ToolOutput {
                 content,
-                structured: payload.get("structuredContent").cloned(),
+                structured,
+                task,
             })
+        })
+    }
+
+    fn supports_tasks(&self) -> bool {
+        true
+    }
+
+    fn task_op<'a>(
+        &'a self,
+        ctx: &'a CallCtx,
+        op: TaskOp,
+        task_id: &'a str,
+    ) -> BoxFuture<'a, Result<Value, ToolFailure>> {
+        Box::pin(async move {
+            // Task reads, acknowledgements and cancellation of the caller's own task need no approval: they run no new
+            // work. They are still bound to the CURRENT workspace, so a task of another workspace is simply unknown.
+            let (name, cat) = match op {
+                TaskOp::Get => ("agent_task_get", codemcp_protocol::Category::Read),
+                TaskOp::Update => ("agent_task_update", codemcp_protocol::Category::Read),
+                TaskOp::Cancel => ("agent_task_cancel", codemcp_protocol::Category::Control),
+            };
+            let payload = async {
+                self.limiter
+                    .check(&ctx.caller, codemcp_protocol::Category::Read)?;
+                let env = self.bind_named(ctx, name, cat, json!({"taskId": task_id}))?;
+                self.hub.execute(env).await
+            }
+            .await
+            .map_err(failure)?;
+            Ok(payload
+                .get("structuredContent")
+                .cloned()
+                .unwrap_or_else(|| json!({})))
         })
     }
 

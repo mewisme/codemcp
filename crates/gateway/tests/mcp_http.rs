@@ -339,8 +339,8 @@ async fn protocol_errors_map_to_the_documented_http_statuses() {
             r.status().as_u16(),
             r.json::<Value>().await.unwrap()["error"]["code"].as_i64()
         ),
-        (404, Some(-32601)),
-        "Tasks are not implemented, so not routable"
+        (400, Some(-32021)),
+        "a client that did not declare the Tasks extension cannot use task methods"
     );
 
     let r = post(

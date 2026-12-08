@@ -17,7 +17,7 @@ mod session;
 
 pub use registry::{Registry, ResourceDef, ToolDef};
 pub use server::{
-    Backend, BoxFuture, CallCtx, Era, HeaderView, Ingress, McpServer, Reply, ToolFailure,
+    Backend, BoxFuture, CallCtx, Era, HeaderView, Ingress, McpServer, Reply, TaskOp, ToolFailure,
     ToolOutput,
 };
 pub use session::SessionStore;

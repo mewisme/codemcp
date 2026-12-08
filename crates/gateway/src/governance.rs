@@ -12,12 +12,14 @@ use std::time::{Duration, Instant};
 /// Longest an "allow for session" grant lives (it also ends when the workspace generation changes).
 pub const GRANT_TTL: Duration = Duration::from_secs(3600);
 
-/// Whether a tool needs the user's approval before it runs.
-pub fn needs_approval(category: Category) -> bool {
-    matches!(
-        category,
-        Category::Write | Category::Execute | Category::Network | Category::Control
-    )
+/// Whether a tool needs the user's approval before it runs. Cancelling one's own agent is the only effectful tool that
+/// does not: it starts nothing and only stops work the user already approved.
+pub fn needs_approval(category: Category, tool: &str) -> bool {
+    tool != "agent_cancel"
+        && matches!(
+            category,
+            Category::Write | Category::Execute | Category::Network | Category::Control
+        )
 }
 
 /// SHA-256 of the canonical (sorted-key) JSON of everything an approval is bound to.
@@ -145,6 +147,36 @@ pub fn summary(tool: &str, args: &Value) -> Vec<String> {
             ),
         ],
         "memory_delete" => vec![format!("Delete memory {}", s("id"))],
+        "agent_spawn" => {
+            let write = s("mode") == "write";
+            let mut v = vec![
+                format!(
+                    "Start a {} agent: {}",
+                    if write { "WRITE-capable" } else { "read-only" },
+                    clip(s("prompt"), 600)
+                ),
+                format!(
+                    "Backend: {}",
+                    if s("backend").is_empty() {
+                        "codex"
+                    } else {
+                        s("backend")
+                    }
+                ),
+                format!("Workspace root index: {root}"),
+            ];
+            if write {
+                v.push(format!("It may change files. Claimed paths (advisory, not enforced by the agent program): {}", args.get("claims").map(Value::to_string).unwrap_or_default()));
+            } else {
+                v.push("It runs in the agent program's read-only sandbox and cannot modify the workspace.".to_owned());
+            }
+            v
+        }
+        "agent_send" => vec![format!(
+            "Send to agent {}: {}",
+            s("agentId"),
+            clip(s("message"), 600)
+        )],
         "rename_path" => vec![
             format!("From: {}", s("from")),
             format!("To: {}", s("to")),

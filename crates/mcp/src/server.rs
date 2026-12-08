@@ -32,6 +32,9 @@ pub struct CallCtx {
     pub request_id: String,
     /// Categories this caller may use (`None` = all).
     pub scopes: Option<Vec<Category>>,
+    /// The request declared the `io.modelcontextprotocol/tasks` extension (modern era only). Task handles are returned
+    /// only when this is true.
+    pub tasks: bool,
 }
 
 impl CallCtx {
@@ -48,6 +51,20 @@ pub struct ToolOutput {
     pub content: Vec<Value>,
     /// Optional structured result.
     pub structured: Option<Value>,
+    /// A task handle (`taskId`, `status`, ...) for work that continues in the background. It is returned as a
+    /// `CreateTaskResult` only to clients that declared the Tasks extension; everyone else gets the normal result.
+    pub task: Option<Value>,
+}
+
+/// Operations of the Tasks extension.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum TaskOp {
+    /// `tasks/get`
+    Get,
+    /// `tasks/update`
+    Update,
+    /// `tasks/cancel`
+    Cancel,
 }
 
 /// Failure of a tool call as the model should see it (`isError: true`).
@@ -74,6 +91,24 @@ pub trait Backend: Send + Sync {
         ctx: &'a CallCtx,
         uri: &'a str,
     ) -> BoxFuture<'a, Result<Vec<Value>, ToolFailure>>;
+    /// Whether durable tasks are available; the extension is advertised only then.
+    fn supports_tasks(&self) -> bool {
+        false
+    }
+    /// Runs a Tasks operation for the caller's task `task_id`; `Get` returns the task object, the others `{}`.
+    fn task_op<'a>(
+        &'a self,
+        _ctx: &'a CallCtx,
+        _op: TaskOp,
+        _task_id: &'a str,
+    ) -> BoxFuture<'a, Result<Value, ToolFailure>> {
+        Box::pin(async {
+            Err(ToolFailure {
+                code: "UnsupportedCapability".into(),
+                message: "tasks are not supported".into(),
+            })
+        })
+    }
 }
 
 /// Transport metadata mirrored into headers (HTTP) or the tunnel command's headers.
@@ -197,6 +232,17 @@ impl McpServer {
         Value::Object(c)
     }
 
+    /// Capabilities for `server/discover`: the base set plus the Tasks extension when tasks are really available.
+    fn discover_capabilities(&self) -> Value {
+        let mut c = self.capabilities();
+        if self.backend.supports_tasks()
+            && let Some(o) = c.as_object_mut()
+        {
+            o.insert("extensions".into(), json!({ TASKS_EXTENSION: {} }));
+        }
+        c
+    }
+
     /// Handles one raw message.
     pub async fn handle(&self, ing: &Ingress<'_>, raw: &[u8]) -> Reply {
         if raw.len() > MAX_REQUEST_BYTES {
@@ -294,6 +340,7 @@ impl McpServer {
                 other => other.to_string(),
             },
             scopes: ing.scopes.map(<[Category]>::to_vec),
+            tasks: era == Era::Modern && declares_tasks(meta),
         };
         let not_found = |id: Value| {
             err(
@@ -308,6 +355,11 @@ impl McpServer {
             "ping" => ok(id, with_type(json!({}), era)),
             "server/discover" => self.discover(id),
             "tools/list" if self.registry.has_tools() => self.tools_list(&ctx, id, params, era),
+            "tasks/get" | "tasks/update" | "tasks/cancel"
+                if era == Era::Modern && self.backend.supports_tasks() =>
+            {
+                self.tasks_method(&ctx, id, method, params).await
+            }
             "tools/call" if self.registry.has_tools() => {
                 self.tools_call(&ctx, id, params, era).await
             }
@@ -425,12 +477,21 @@ impl McpServer {
             _ => {}
         }
         if let Some(h) = ing.headers.name
-            && matches!(method, "tools/call" | "prompts/get" | "resources/read")
+            && matches!(
+                method,
+                "tools/call"
+                    | "prompts/get"
+                    | "resources/read"
+                    | "tasks/get"
+                    | "tasks/update"
+                    | "tasks/cancel"
+            )
             && !h.starts_with("=?base64?")
         {
             let expected = params
                 .get("name")
                 .or_else(|| params.get("uri"))
+                .or_else(|| params.get("taskId"))
                 .and_then(Value::as_str);
             if expected != Some(h) {
                 return Some(mismatch("Mcp-Name"));
@@ -445,7 +506,7 @@ impl McpServer {
             json!({
                 "resultType": "complete",
                 "supportedVersions": supported_versions(),
-                "capabilities": self.capabilities(),
+                "capabilities": self.discover_capabilities(),
                 "_meta": { META_SERVER_INFO: {"name": self.name, "version": self.version} },
                 "instructions": self.instructions,
                 "ttlMs": 60_000,
@@ -513,8 +574,12 @@ impl McpServer {
         if let Err(m) = self.registry.validate(name, &args) {
             return err(200, id, -32602, &format!("invalid arguments: {m}"), None);
         }
+        let mut task_handle = None;
         let result = match self.backend.call_tool(ctx, tool, args).await {
             Ok(out) => {
+                if ctx.tasks {
+                    task_handle = out.task.clone();
+                }
                 let mut r = json!({"content": out.content, "isError": false});
                 if let Some(s) = out.structured {
                     r["structuredContent"] = s;
@@ -523,6 +588,11 @@ impl McpServer {
             }
             Err(f) => failure_result(&f),
         };
+        if let Some(Value::Object(mut t)) = task_handle {
+            // Only a client that declared the extension reaches this branch; the handle replaces the standard result.
+            t.insert("resultType".into(), json!("task"));
+            return ok(id, Value::Object(t));
+        }
         let result =
             if serde_json::to_vec(&result).map_or(usize::MAX, |v| v.len()) > MAX_RESULT_BYTES {
                 failure_result(&ToolFailure {
@@ -533,6 +603,42 @@ impl McpServer {
                 result
             };
         ok(id, with_type(result, era))
+    }
+
+    async fn tasks_method(&self, ctx: &CallCtx, id: Value, method: &str, params: &Value) -> Reply {
+        if !ctx.tasks {
+            return err(
+                400,
+                id,
+                -32021,
+                "Missing required client capability",
+                Some(json!({"requiredCapabilities": {"extensions": {TASKS_EXTENSION: {}}}})),
+            );
+        }
+        let Some(task_id) = params
+            .get("taskId")
+            .and_then(Value::as_str)
+            .filter(|t| !t.is_empty() && t.len() <= 128)
+        else {
+            return err(200, id, -32602, "taskId is required", None);
+        };
+        let op = match method {
+            "tasks/get" => TaskOp::Get,
+            "tasks/update" => TaskOp::Update,
+            _ => TaskOp::Cancel,
+        };
+        match self.backend.task_op(ctx, op, task_id).await {
+            Ok(v) => {
+                let mut r = if op == TaskOp::Get { v } else { json!({}) };
+                if let Some(o) = r.as_object_mut() {
+                    o.insert("resultType".into(), json!("complete"));
+                }
+                ok(id, r)
+            }
+            // Unknown and foreign tasks are indistinguishable by design.
+            Err(f) if f.code == "InvalidRequest" => err(200, id, -32602, "unknown task", None),
+            Err(f) => err(200, id, -32603, &format!("{}: {}", f.code, f.message), None),
+        }
     }
 
     async fn resources_read(&self, ctx: &CallCtx, id: Value, params: &Value, era: Era) -> Reply {
@@ -565,6 +671,16 @@ impl McpServer {
         }
     }
 }
+
+/// Whether per-request capabilities declare the Tasks extension.
+fn declares_tasks(meta: Option<&Map<String, Value>>) -> bool {
+    meta.and_then(|m| m.get(crate::META_CAPABILITIES))
+        .and_then(|c| c.get("extensions"))
+        .and_then(|e| e.get(TASKS_EXTENSION))
+        .is_some_and(Value::is_object)
+}
+
+const TASKS_EXTENSION: &str = "io.modelcontextprotocol/tasks";
 
 fn failure_result(f: &ToolFailure) -> Value {
     json!({

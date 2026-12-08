@@ -10,6 +10,7 @@ use std::sync::atomic::{AtomicUsize, Ordering};
 
 struct TestBackend {
     calls: AtomicUsize,
+    tasks: bool,
 }
 
 impl Backend for TestBackend {
@@ -27,12 +28,44 @@ impl Backend for TestBackend {
                     structured: Some(
                         json!({"caller": ctx.caller, "transport": ctx.transport, "era": format!("{:?}", ctx.era)}),
                     ),
+                    task: None,
+                }),
+                "spawn" => Ok(ToolOutput {
+                    content: vec![json!({"type": "text", "text": "started agent-1"})],
+                    structured: Some(json!({"agentId": "agent-1"})),
+                    task: Some(
+                        json!({"taskId": "agent-1", "status": "working", "createdAt": "2026-01-01T00:00:00Z", "lastUpdatedAt": "2026-01-01T00:00:00Z", "ttlMs": 1000, "pollIntervalMs": 100}),
+                    ),
                 }),
                 _ => Err(ToolFailure {
                     code: "NotActive".into(),
                     message: "no workspace is active".into(),
                 }),
             }
+        })
+    }
+    fn supports_tasks(&self) -> bool {
+        self.tasks
+    }
+    fn task_op<'a>(
+        &'a self,
+        ctx: &'a CallCtx,
+        op: TaskOp,
+        task_id: &'a str,
+    ) -> BoxFuture<'a, Result<Value, ToolFailure>> {
+        Box::pin(async move {
+            if task_id != "agent-1" || ctx.caller != "alice" {
+                return Err(ToolFailure {
+                    code: "InvalidRequest".into(),
+                    message: "no such agent".into(),
+                });
+            }
+            Ok(match op {
+                TaskOp::Get => {
+                    json!({"taskId": "agent-1", "status": "working", "createdAt": "2026-01-01T00:00:00Z", "lastUpdatedAt": "2026-01-01T00:00:00Z", "ttlMs": 1000})
+                }
+                _ => json!({}),
+            })
         })
     }
     fn read_resource<'a>(
@@ -49,8 +82,13 @@ impl Backend for TestBackend {
 }
 
 fn server() -> (McpServer, Arc<TestBackend>) {
+    server_with(false)
+}
+
+fn server_with(tasks: bool) -> (McpServer, Arc<TestBackend>) {
     let backend = Arc::new(TestBackend {
         calls: AtomicUsize::new(0),
+        tasks,
     });
     let reg = Registry::new(
         vec![
@@ -61,6 +99,7 @@ fn server() -> (McpServer, Arc<TestBackend>) {
                 input_schema: json!({"type":"object","properties":{"text":{"type":"string","maxLength":10}},"required":["text"],"additionalProperties":false}),
                 category: Category::Read,
             },
+            ToolDef { name: "spawn", title: "Spawn", description: "starts background work", input_schema: json!({"type":"object"}), category: Category::Control },
             ToolDef { name: "fail", title: "Fail", description: "fails", input_schema: json!({"type":"object"}), category: Category::Write },
         ],
         vec![ResourceDef { uri: "codemcp://x", name: "x", description: "x", mime_type: "application/json" }],
@@ -272,9 +311,9 @@ async fn legacy_calls_work_after_initialized_and_not_before() {
         .handle(&ing(Some(&sid)), &legacy("tools/list", json!({})))
         .await;
     let tools = &list.body.unwrap()["result"]["tools"];
-    assert_eq!(tools.as_array().unwrap().len(), 2);
+    assert_eq!(tools.as_array().unwrap().len(), 3);
     assert_eq!(tools[0]["annotations"]["readOnlyHint"], true);
-    assert_eq!(tools[1]["annotations"]["destructiveHint"], true);
+    assert_eq!(tools[2]["annotations"]["destructiveHint"], true);
     let call = s
         .handle(
             &ing(Some(&sid)),
@@ -561,5 +600,201 @@ async fn scopes_hide_and_refuse_tools_and_resources_outside_the_credential() {
             .as_str()
             .unwrap()
             .contains("Forbidden")
+    );
+}
+
+fn modern_with_tasks(method: &str, extra: Value, declare: bool) -> Vec<u8> {
+    let mut caps = json!({});
+    if declare {
+        caps = json!({"extensions": {"io.modelcontextprotocol/tasks": {}}});
+    }
+    let mut params = json!({"_meta": {META_VERSION: MODERN_VERSION, META_CAPABILITIES: caps}});
+    if let (Some(p), Some(e)) = (params.as_object_mut(), extra.as_object()) {
+        p.extend(e.clone());
+    }
+    serde_json::to_vec(&json!({"jsonrpc":"2.0","id":1,"method":method,"params":params})).unwrap()
+}
+
+async fn call(s: &McpServer, who: &str, body: Vec<u8>) -> Value {
+    let i = Ingress {
+        caller: who,
+        ..ing(None)
+    };
+    s.handle(&i, &body).await.body.unwrap()
+}
+
+#[tokio::test]
+async fn task_handles_reach_only_clients_that_declared_the_extension() {
+    let (s, _) = server_with(true);
+    let with = call(
+        &s,
+        "alice",
+        modern_with_tasks(
+            "tools/call",
+            json!({"name": "spawn", "arguments": {}}),
+            true,
+        ),
+    )
+    .await;
+    assert_eq!(with["result"]["resultType"], "task");
+    assert_eq!(
+        (
+            with["result"]["taskId"].as_str(),
+            with["result"]["status"].as_str()
+        ),
+        (Some("agent-1"), Some("working"))
+    );
+    assert!(
+        with["result"].get("content").is_none(),
+        "a CreateTaskResult replaces the standard result"
+    );
+    // the same tool call without the extension is an ordinary result: never a task handle
+    let without = call(
+        &s,
+        "alice",
+        modern_with_tasks(
+            "tools/call",
+            json!({"name": "spawn", "arguments": {}}),
+            false,
+        ),
+    )
+    .await;
+    assert_eq!(without["result"]["resultType"], "complete");
+    assert_eq!(without["result"]["structuredContent"]["agentId"], "agent-1");
+    assert!(without["result"].get("taskId").is_none());
+    // legacy clients never see tasks either
+    let init = s.handle(&ing(None), &serde_json::to_vec(&json!({"jsonrpc":"2.0","id":1,"method":"initialize","params":{"protocolVersion":"2025-11-25","capabilities":{"extensions":{"io.modelcontextprotocol/tasks":{}}},"clientInfo":{"name":"t","version":"1"}}})).unwrap()).await;
+    let sid = init.session_id.unwrap();
+    s.handle(
+        &ing(Some(&sid)),
+        &serde_json::to_vec(&json!({"jsonrpc":"2.0","method":"notifications/initialized"}))
+            .unwrap(),
+    )
+    .await;
+    let legacy = s.handle(&ing(Some(&sid)), &serde_json::to_vec(&json!({"jsonrpc":"2.0","id":2,"method":"tools/call","params":{"name":"spawn","arguments":{}}})).unwrap()).await.body.unwrap();
+    assert!(
+        legacy["result"].get("taskId").is_none() && legacy["result"].get("resultType").is_none()
+    );
+    let legacy_tasks = s
+        .handle(
+            &ing(Some(&sid)),
+            &serde_json::to_vec(
+                &json!({"jsonrpc":"2.0","id":3,"method":"tasks/get","params":{"taskId":"agent-1"}}),
+            )
+            .unwrap(),
+        )
+        .await
+        .body
+        .unwrap();
+    assert_eq!(legacy_tasks["error"]["code"], -32601);
+}
+
+#[tokio::test]
+async fn task_methods_negotiate_authorize_and_hide_unknown_tasks() {
+    let (s, _) = server_with(true);
+    let get = |declare| modern_with_tasks("tasks/get", json!({"taskId": "agent-1"}), declare);
+    let r = call(&s, "alice", get(true)).await;
+    assert_eq!(
+        (
+            r["result"]["resultType"].as_str(),
+            r["result"]["status"].as_str()
+        ),
+        (Some("complete"), Some("working"))
+    );
+    // missing capability: -32021 naming the extension
+    let m = call(&s, "alice", get(false)).await;
+    assert_eq!(m["error"]["code"], -32021);
+    assert!(
+        m["error"]["data"]["requiredCapabilities"]["extensions"]["io.modelcontextprotocol/tasks"]
+            .is_object()
+    );
+    // another principal and an unknown id look identical
+    let other = call(&s, "mallory", get(true)).await;
+    let unknown = call(
+        &s,
+        "alice",
+        modern_with_tasks("tasks/get", json!({"taskId": "nope"}), true),
+    )
+    .await;
+    assert_eq!(other["error"]["code"], -32602);
+    assert_eq!(other["error"], unknown["error"]);
+    for method in ["tasks/update", "tasks/cancel"] {
+        let ack = call(
+            &s,
+            "alice",
+            modern_with_tasks(
+                method,
+                json!({"taskId": "agent-1", "inputResponses": {}}),
+                true,
+            ),
+        )
+        .await;
+        assert_eq!(ack["result"], json!({"resultType": "complete"}), "{method}");
+        assert_eq!(
+            call(
+                &s,
+                "mallory",
+                modern_with_tasks(method, json!({"taskId": "agent-1"}), true)
+            )
+            .await["error"]["code"],
+            -32602
+        );
+    }
+    assert_eq!(
+        call(&s, "alice", modern_with_tasks("tasks/get", json!({}), true)).await["error"]["code"],
+        -32602
+    );
+    // Mcp-Name must carry the task id on HTTP
+    let body = get(true);
+    let bad_name = Ingress {
+        caller: "alice",
+        headers: HeaderView {
+            method: Some("tasks/get"),
+            name: Some("other-task"),
+            ..Default::default()
+        },
+        ..ing(None)
+    };
+    assert_eq!(
+        s.handle(&bad_name, &body).await.body.unwrap()["error"]["code"],
+        -32020
+    );
+    let good_name = Ingress {
+        caller: "alice",
+        headers: HeaderView {
+            method: Some("tasks/get"),
+            name: Some("agent-1"),
+            ..Default::default()
+        },
+        ..ing(None)
+    };
+    assert!(s.handle(&good_name, &body).await.body.unwrap()["result"].is_object());
+}
+
+#[tokio::test]
+async fn the_extension_is_advertised_only_when_tasks_really_exist() {
+    for (tasks, expect) in [(true, true), (false, false)] {
+        let (s, _) = server_with(tasks);
+        let r = call(
+            &s,
+            "alice",
+            modern_with_tasks("server/discover", json!({}), false),
+        )
+        .await;
+        assert_eq!(
+            r["result"]["capabilities"]["extensions"]["io.modelcontextprotocol/tasks"].is_object(),
+            expect
+        );
+    }
+    let (s, _) = server_with(false);
+    assert_eq!(
+        call(
+            &s,
+            "alice",
+            modern_with_tasks("tasks/get", json!({"taskId": "x"}), true)
+        )
+        .await["error"]["code"],
+        -32601,
+        "no backend support: the method does not exist"
     );
 }
