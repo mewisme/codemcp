@@ -112,7 +112,10 @@ export class Coordination {
   }
 
   private enqueue(fn: () => Promise<void>): void {
-    this.chain = this.chain.then(fn, fn);
+    // A queued step that fails (the link closed while it ran) must not poison the queue or surface as an unhandled rejection.
+    this.chain = this.chain.then(fn, fn).catch((e: unknown) => {
+      this.d.log(`coordination step failed: ${sanitizeDiagnostic(e instanceof Error ? e.message : "error")}`);
+    });
   }
 
   /** (Re)announces this window's folders; the gateway computes the workspace identity. */
