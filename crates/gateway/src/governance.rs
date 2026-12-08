@@ -262,6 +262,21 @@ pub fn review(tool: &str, args: &Value) -> Result<(), String> {
     }
 }
 
+/// The stored object an approval is about, so the editor can show it (host-side proposals and plans are invisible to the gateway).
+pub fn approval_subject(tool: &str, args: &Value) -> Option<Value> {
+    let id = |k: &str, kind: &str| {
+        args.get(k)
+            .and_then(Value::as_str)
+            .filter(|s| !s.is_empty() && s.len() <= 128)
+            .map(|s| json!({"kind": kind, "id": s}))
+    };
+    match tool {
+        "edit_apply" => id("proposalId", "proposal"),
+        "git_commit_apply" => id("planId", "plan"),
+        _ => None,
+    }
+}
+
 /// What a session grant for this call would cover, in words for the prompt; `None` = only "allow once" is offered.
 pub fn grant_label(tool: &str, args: &Value) -> Option<&'static str> {
     let path = |k: &str| args.get(k).and_then(Value::as_str).unwrap_or("");
