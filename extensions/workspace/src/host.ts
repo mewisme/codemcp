@@ -4,6 +4,7 @@ import {
   type BuildIdentity, type Category, type Envelope, type ExecutionEnvelope, type NativeState, type WorkspaceInfoResult,
   type WorkspaceRoot,
 } from "@codemcp/protocol";
+import { readFile, type FileAccess, type ReadFileArgs, type ToolResult } from "./files.js";
 import type { NativeApi } from "./native.js";
 
 export { BRIDGE_COMMANDS };
@@ -17,6 +18,8 @@ export interface HostFacts {
   workspaceRoots(): WorkspaceRoot[];
 }
 
+export type { FileAccess };
+
 interface Lease {
   generation: number;
   workspaceIdentity: string;
@@ -24,13 +27,14 @@ interface Lease {
 
 interface Tool {
   category: Category;
-  run(env: ExecutionEnvelope, host: WorkspaceHost): Record<string, unknown>;
+  run(env: ExecutionEnvelope, host: WorkspaceHost): Promise<ToolResult>;
 }
 
 export interface HostDeps {
   identity: BuildIdentity;
   native: { state: NativeState; api?: NativeApi | undefined };
   facts: HostFacts;
+  files: FileAccess;
   now(): number;
 }
 
@@ -54,10 +58,11 @@ export class WorkspaceHost {
   private seq = 0;
   /** Tools this host can run. A tool that is not listed does not exist: there are no stubs that report success. */
   private readonly tools = new Map<string, Tool>([
-    ["workspace_info", { category: "read", run: (env, host) => host.workspaceInfo(env) }],
+    ["workspace_info", { category: "read", run: (env, host) => Promise.resolve(host.workspaceInfo(env)) }],
+    ["read_file", { category: "read", run: (env, host) => readFile(host.deps.files, host.deps.facts.workspaceRoots(), env.args as unknown as ReadFileArgs) }],
   ]);
 
-  constructor(private readonly deps: HostDeps) {}
+  constructor(readonly deps: HostDeps) {}
 
   private id(): string {
     this.seq += 1;
@@ -85,7 +90,7 @@ export class WorkspaceHost {
     return parseEnvelope(frame);
   }
 
-  handle(frame: unknown): BridgeReply {
+  async handle(frame: unknown): Promise<BridgeReply> {
     if (typeof frame !== "string") {
       return this.fail(undefined, new ProtocolError("InvalidRequest", "frame must be a string"));
     }
@@ -111,7 +116,7 @@ export class WorkspaceHost {
           this.lease = undefined;
           return this.reply(okResponse(req, this.id(), {}));
         case "exec":
-          return this.exec(req);
+          return await this.exec(req);
         case "ping":
           return this.reply(okResponse(req, this.id(), { pong: true, echo: req.payload }));
         case "status":
@@ -145,7 +150,7 @@ export class WorkspaceHost {
    * Final-execution fence: the call must carry exactly the window, workspace identity and generation this host was
    * told are active. A mismatch fails; it is never executed against whatever is active now.
    */
-  private exec(req: Envelope): BridgeReply {
+  private async exec(req: Envelope): Promise<BridgeReply> {
     const env = parseExecution(req.payload);
     if (this.deps.now() > env.deadlineUnixMs) throw new ProtocolError("DeadlineExceeded", "deadline passed before execution");
     if (this.lease === undefined) throw new ProtocolError("NotActive", "this workspace is not active");
@@ -155,11 +160,12 @@ export class WorkspaceHost {
     const tool = this.tools.get(env.tool);
     if (!tool) throw new ProtocolError("UnsupportedCapability", "tool is not available");
     if (tool.category !== env.category) throw new ProtocolError("InvalidRequest", "category does not match the tool");
-    return this.reply(okResponse(req, this.id(), tool.run(env, this)));
+    const result = await tool.run(env, this);
+    return this.reply(okResponse(req, this.id(), { content: result.content, structuredContent: result.structuredContent }));
   }
 
-  workspaceInfo(env: ExecutionEnvelope): WorkspaceInfoResult & Record<string, unknown> {
-    return {
+  workspaceInfo(env: ExecutionEnvelope): ToolResult {
+    const info: WorkspaceInfoResult = {
       tool: "workspace_info",
       version: this.deps.identity.componentVersion,
       protocolVersion: this.deps.identity.protocolVersion,
@@ -172,6 +178,7 @@ export class WorkspaceHost {
       generation: env.activationGeneration,
       roots: this.deps.facts.workspaceRoots(),
     };
+    return { content: [{ type: "text", text: JSON.stringify(info, null, 2) }], structuredContent: info as unknown as Record<string, unknown> };
   }
 
   private hello(req: Envelope): BridgeReply {

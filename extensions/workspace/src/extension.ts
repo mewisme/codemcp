@@ -3,7 +3,32 @@ import * as vscode from "vscode";
 import { BRIDGE_COMMANDS } from "@codemcp/protocol";
 import { IDENTITY } from "./build.js";
 import { WorkspaceHost } from "./host.js";
+import { nodeFileAccess } from "./files-node.js";
+import type { FileAccess } from "./files.js";
 import { loadNative } from "./native.js";
+
+/**
+ * File access through VS Code APIs: open documents (including unsaved edits) first, `workspace.fs` for bytes so
+ * remote and virtual file systems work, and canonical paths for `file:` URIs to defeat symlink escapes.
+ */
+function vscodeFileAccess(): FileAccess {
+  const node = nodeFileAccess();
+  return {
+    openDocument: (uri) => {
+      const doc = vscode.workspace.textDocuments.find((d) => !d.isClosed && d.uri.toString() === uri);
+      return doc ? { text: doc.getText(), dirty: doc.isDirty } : undefined;
+    },
+    readDisk: async (uri) => vscode.workspace.fs.readFile(vscode.Uri.parse(uri)),
+    stat: async (uri) => {
+      const s = await vscode.workspace.fs.stat(vscode.Uri.parse(uri));
+      const kind = s.type & vscode.FileType.File ? "file" : s.type & vscode.FileType.Directory ? "directory" : "other";
+      return { size: s.size, kind };
+    },
+    realpath: (uri) => node.realpath(uri),
+    caseInsensitive: node.caseInsensitive,
+    pathSep: node.pathSep,
+  };
+}
 
 /** Workspace companion. Runs on the host that owns the project (local, SSH, WSL or container). */
 export function activate(context: vscode.ExtensionContext): void {
@@ -18,6 +43,7 @@ export function activate(context: vscode.ExtensionContext): void {
     identity: IDENTITY,
     native,
     now: () => Date.now(),
+    files: vscodeFileAccess(),
     facts: {
       remoteName: vscode.env.remoteName ?? null,
       platform: process.platform,

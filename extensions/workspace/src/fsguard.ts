@@ -1,0 +1,50 @@
+import { ProtocolError } from "@codemcp/protocol";
+
+/**
+ * Lexical containment rules for workspace-relative paths. Everything that could address something outside the root
+ * (or be interpreted differently by another layer) is rejected before any filesystem call; symlink escapes are
+ * checked separately against canonical paths.
+ */
+export function splitRelative(rel: string): string[] {
+  const bad = (m: string) => new ProtocolError("InvalidRequest", m);
+  if (rel.length === 0 || rel.length > 4096) throw bad("path length is out of range");
+  // eslint-disable-next-line no-control-regex
+  if (/[\u0000-\u001f\u007f]/.test(rel)) throw bad("path contains control characters");
+  if (rel.includes("\\")) throw bad("backslashes are not allowed; use forward slashes");
+  if (rel.startsWith("/") || /^[A-Za-z]:/.test(rel) || rel.startsWith("~")) throw bad("path must be relative to a workspace root");
+  if (/^[A-Za-z][A-Za-z0-9+.-]*:/.test(rel)) throw bad("URIs are not accepted; use a path relative to a workspace root");
+  let decoded = rel;
+  for (let i = 0; i < 3 && /%[0-9a-fA-F]{2}/.test(decoded); i++) {
+    try {
+      decoded = decodeURIComponent(decoded);
+    } catch {
+      throw bad("invalid percent-encoding in path");
+    }
+    if (decoded.includes("\\") || decoded.includes("\0")) throw bad("encoded separator tricks are not allowed");
+  }
+  const segs = decoded.split("/");
+  for (const s of segs) {
+    if (s === ".." || s === ".") throw bad("path traversal is not allowed");
+    if (s === "") throw bad("empty path segment");
+  }
+  // On Windows, trailing dots/spaces and reserved device names alias other files.
+  for (const s of segs) {
+    if (/[. ]$/.test(s)) throw bad("path segment ends with a dot or space");
+    if (/^(con|prn|aux|nul|com[1-9]|lpt[1-9])(\..*)?$/i.test(s)) throw bad("reserved device name in path");
+    if (/[<>:"|?*]/.test(s)) throw bad("path segment contains a reserved character");
+  }
+  return segs;
+}
+
+/** Joins a root URI (string form) and validated segments without any normalisation surprises. */
+export function joinUri(rootUri: string, segs: string[]): string {
+  return `${rootUri.replace(/\/+$/, "")}/${segs.map((s) => encodeURIComponent(s)).join("/")}`;
+}
+
+/** True when `child` is `root` or inside it, comparing canonical filesystem paths. */
+export function isInside(rootReal: string, childReal: string, caseInsensitive: boolean, sep: string): boolean {
+  const norm = (p: string) => (caseInsensitive ? p.toLowerCase() : p);
+  const r = norm(rootReal).replace(/[\\/]+$/, "");
+  const c = norm(childReal);
+  return c === r || c.startsWith(r + sep);
+}

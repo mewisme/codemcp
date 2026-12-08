@@ -3,13 +3,14 @@
 import { describe, expect, it } from "vitest";
 import { BRIDGE_COMMANDS, PROTOCOL_VERSION, ProtocolError, encodeEnvelope, makeRequest, parseEnvelope, type BuildIdentity } from "@codemcp/protocol";
 import { WorkspaceHost } from "../../extensions/workspace/src/host.js";
+import { nodeFileAccess } from "../../extensions/workspace/src/files-node.js";
 import { BridgeClient, type BridgeDeps } from "../../extensions/ui/src/bridge.js";
 
 const ID: BuildIdentity = { componentVersion: "0.1.0", protocolVersion: PROTOCOL_VERSION };
 const FACTS = { remoteName: "wsl", platform: "linux", arch: "x64", isTrusted: () => true, workspaceFolderCount: () => 1, workspaceRoots: () => [] };
 
 function makeHost(identity = ID, native: { state: "loaded" | "unavailable"; version?: string; reason?: string } = { state: "loaded", version: "0.1.0" }): WorkspaceHost {
-  return new WorkspaceHost({ identity, native: { state: native }, facts: FACTS, now: () => Date.now() });
+  return new WorkspaceHost({ identity, native: { state: native }, facts: FACTS, files: nodeFileAccess(), now: () => Date.now() });
 }
 
 let counter = 0;
@@ -59,13 +60,13 @@ describe("BridgeClient ↔ WorkspaceHost", () => {
     await expect(c.call("ping")).rejects.toMatchObject({ code: "WorkspaceChanged" });
   });
 
-  it("rejects a forged window id and unbound requests at the host", () => {
+  it("rejects a forged window id and unbound requests at the host", async () => {
     const host = makeHost();
     const c = new BridgeClient(deps(host), ID, "win-1");
     const forged = encodeEnvelope(makeRequest("x1", "ping", {}, { windowInstanceId: "forged" }));
-    expect(parseEnvelope(host.handle(forged).frame).error?.code).toBe("InvalidRequest");
+    expect(parseEnvelope((await host.handle(forged)).frame).error?.code).toBe("InvalidRequest");
     const unbound = encodeEnvelope(makeRequest("x2", "ping", {}, { windowInstanceId: "win-1" }));
-    expect(parseEnvelope(host.handle(unbound).frame).error?.code).toBe("InvalidRequest");
+    expect(parseEnvelope((await host.handle(unbound)).frame).error?.code).toBe("InvalidRequest");
     c.dispose();
   });
 
@@ -84,7 +85,7 @@ describe("BridgeClient ↔ WorkspaceHost", () => {
     const slow = new BridgeClient(deps(host, { executeCommand: () => new Promise(() => undefined) }), ID, "win-1");
     await expect(slow.connect(300)).rejects.toMatchObject({ code: "DeadlineExceeded" });
     const expired = encodeEnvelope(makeRequest("d1", "hello", {}, { windowInstanceId: "w", deadlineUnixMs: Date.now() - 1 }));
-    expect(parseEnvelope(host.handle(expired).frame).error?.code).toBe("DeadlineExceeded");
+    expect(parseEnvelope((await host.handle(expired)).frame).error?.code).toBe("DeadlineExceeded");
   });
 
   it("rejects oversize requests before they reach the command", async () => {
@@ -94,14 +95,14 @@ describe("BridgeClient ↔ WorkspaceHost", () => {
     await expect(c.call("ping", { blob: "x".repeat(2 * 1024 * 1024) })).rejects.toMatchObject({ code: "PayloadTooLarge" });
   });
 
-  it("rejects malformed and non-string frames with typed errors (no throw across the bridge)", () => {
+  it("rejects malformed and non-string frames with typed errors (no throw across the bridge)", async () => {
     const host = makeHost();
-    expect(parseEnvelope(host.handle(12345).frame).error?.code).toBe("InvalidRequest");
-    expect(parseEnvelope(host.handle("not json").frame).error?.code).toBe("InvalidRequest");
-    expect(parseEnvelope(host.handle('{"v":9}').frame).error?.code).toBe("ProtocolMismatch");
+    expect(parseEnvelope((await host.handle(12345)).frame).error?.code).toBe("InvalidRequest");
+    expect(parseEnvelope((await host.handle("not json")).frame).error?.code).toBe("InvalidRequest");
+    expect(parseEnvelope((await host.handle('{"v":9}')).frame).error?.code).toBe("ProtocolMismatch");
     const unknown = encodeEnvelope(makeRequest("u1", "nope", {}, { windowInstanceId: "w" }));
-    host.handle(encodeEnvelope(makeRequest("h", "hello", {}, { windowInstanceId: "w" })));
-    expect(parseEnvelope(host.handle(unknown).frame).error?.code).toBe("UnknownMethod");
+    await host.handle(encodeEnvelope(makeRequest("h", "hello", {}, { windowInstanceId: "w" })));
+    expect(parseEnvelope((await host.handle(unknown)).frame).error?.code).toBe("UnknownMethod");
   });
 
   it("is unusable after dispose and surfaces reply-shape violations", async () => {

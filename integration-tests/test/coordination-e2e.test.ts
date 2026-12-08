@@ -6,6 +6,7 @@ import { dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import { afterEach, beforeAll, describe, expect, it } from "vitest";
 import { PROTOCOL_VERSION, encodeEnvelope, makeRequest, parseEnvelope, type BuildIdentity } from "@codemcp/protocol";
+import { nodeFileAccess } from "../../extensions/workspace/src/files-node.js";
 import { WorkspaceHost } from "../../extensions/workspace/src/host.js";
 import { Coordination } from "../../extensions/ui/src/coordination.js";
 import { resolveStateDir } from "../../extensions/ui/src/endpoint.js";
@@ -49,17 +50,17 @@ function stateEnv(): { env: NodeJS.ProcessEnv; dir: string } {
 
 async function window(name: string, env: NodeJS.ProcessEnv, folder: string): Promise<Win> {
   const host = new WorkspaceHost({
-    identity: ID, native: { state: { state: "loaded", version: ID.componentVersion } }, now: () => Date.now(),
+    identity: ID, native: { state: { state: "loaded", version: ID.componentVersion } }, now: () => Date.now(), files: nodeFileAccess(),
     facts: { remoteName: null, platform: "win32", arch: "x64", isTrusted: () => true, workspaceFolderCount: () => 1,
       workspaceRoots: () => [{ name: name, uri: `file:///${folder}`, scheme: "file", authority: "", index: 0 }] },
   });
   const id = `win-${name}`;
   const callHost = async (method: string, payload: Record<string, unknown>): Promise<Record<string, unknown>> => {
-    const r = parseEnvelope(host.handle(encodeEnvelope(makeRequest(`b-${method}-${Math.random().toString(36).slice(2)}`, method, payload, { windowInstanceId: id }))).frame);
+    const r = parseEnvelope((await host.handle(encodeEnvelope(makeRequest(`b-${method}-${Math.random().toString(36).slice(2)}`, method, payload, { windowInstanceId: id })))).frame);
     if (r.error) throw Object.assign(new Error(r.error.message), { code: r.error.code });
     return r.payload;
   };
-  host.handle(encodeEnvelope(makeRequest("hello", "hello", {}, { windowInstanceId: id }))); // bind, as the bridge does
+  await host.handle(encodeEnvelope(makeRequest("hello", "hello", {}, { windowInstanceId: id }))); // bind, as the bridge does
   const co = new Coordination({
     windowInstanceId: id, editor: "test", environment: () => "local", label: () => name,
     folders: () => [{ scheme: "file", authority: "", path: `/${folder}` }], bridgeCall: (m, p) => callHost(m, p), log: () => undefined,
@@ -130,10 +131,10 @@ describe("routing through the real chain gateway → UI → workspace host", () 
     expect((ib["roots"] as { name: string }[])[0]?.name).toBe("beta");
     expect(Number(ib["generation"])).toBeGreaterThan(Number(ia["generation"]));
     // the demoted window's host has been fenced: a direct, late call authorized for the old generation fails
-    const stale = parseEnvelope(a.host.handle(encodeEnvelope(makeRequest("late", "exec", {
+    const stale = parseEnvelope((await a.host.handle(encodeEnvelope(makeRequest("late", "exec", {
       requestId: "r", operationId: "op-late", callerId: "c", windowInstanceId: a.id, workspaceIdentity: String(ia["workspaceIdentity"]),
       activationGeneration: Number(ia["generation"]), tool: "workspace_info", category: "read", args: {}, deadlineUnixMs: Date.now() + 5000,
-    }, { windowInstanceId: a.id }))).frame);
+    }, { windowInstanceId: a.id })))).frame);
     expect(stale.error?.code).toBe("NotActive");
   }, 60_000);
 

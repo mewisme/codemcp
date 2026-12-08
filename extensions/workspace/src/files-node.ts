@@ -1,0 +1,26 @@
+import { promises as fsp } from "node:fs";
+import { fileURLToPath } from "node:url";
+import { sep } from "node:path";
+import type { FileAccess } from "./files.js";
+
+/**
+ * FileAccess over plain Node filesystem calls for `file:` URIs. The extension uses it for canonical-path (symlink)
+ * checks; tests use it end to end with real files and a map standing in for editor buffers.
+ */
+export function nodeFileAccess(openDocs: Map<string, { text: string; dirty: boolean }> = new Map()): FileAccess {
+  const p = (uri: string): string => fileURLToPath(uri);
+  return {
+    openDocument: (uri) => openDocs.get(uri),
+    readDisk: async (uri) => new Uint8Array(await fsp.readFile(p(uri))),
+    stat: async (uri) => {
+      const s = await fsp.stat(p(uri));
+      return { size: s.size, kind: s.isFile() ? "file" : s.isDirectory() ? "directory" : "other" };
+    },
+    realpath: async (uri) => {
+      if (!uri.startsWith("file:")) return undefined;
+      return fsp.realpath(p(uri));
+    },
+    caseInsensitive: process.platform === "win32" || process.platform === "darwin",
+    pathSep: sep,
+  };
+}
