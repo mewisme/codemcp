@@ -2,6 +2,7 @@ import { fileURLToPath } from "node:url";
 import { ProtocolError, type ExecutionEnvelope, type WorkspaceRoot } from "@codemcp/protocol";
 import { resolveCwd, rootFsPath } from "./cwd.js";
 import { gitCommitApply, gitCommitPlan, gitConflicts, gitHunks, gitResolvePreview, gitShow, type CommitPlanStore, type VcsApi } from "./gitops.js";
+import { resourceList, resourceRead } from "./resources.js";
 import { integrateAgent } from "./agent-integrate.js";
 import { astGrammarInstall, astGrammars, type GrammarFetch } from "./grammars.js";
 import { astSearch, outlineOf, type AstApi } from "./ast.js";
@@ -511,6 +512,8 @@ export const CATALOG: Record<string, CatalogEntry> = {
   agent_get: { category: "read", run: agentSimple("get") },
   agent_wait: { category: "read", run: agentWait },
   agent_send: { category: "control", run: agentSimple("send") },
+  resource_read: { category: "read", run: (a, c, env) => resourceRead(a, c, env, (tool, args) => CATALOG[tool]!.run(args, c, { ...env, tool, category: CATALOG[tool]!.category, args })) },
+  resource_list: { category: "read", run: async () => resourceList() },
   agent_cancel: { category: "control", run: agentSimple("cancel") },
   agent_revive: { category: "control", run: agentSimple("revive") },
   agent_discard: { category: "control", run: agentSimple("discard_worktree") },

@@ -116,6 +116,10 @@ export class ProposalStore {
 
   constructor(private readonly now: () => number = Date.now) {}
 
+  clock(): number {
+    return this.now();
+  }
+
   create(env: ExecutionEnvelope, kind: string, files: ProposalFile[], onApplied?: Proposal["onApplied"]): Proposal {
     this.prune();
     while (this.items.size >= MAX_PROPOSALS) this.items.delete(this.items.keys().next().value as string);
@@ -189,6 +193,12 @@ async function toProposalFiles(c: ToolCtx, edit: EditApi, files: FileEdit[]): Pr
 /** Turns computed edits into a stored proposal with diffs; nothing is changed. */
 export async function proposalFromEdits(c: ToolCtx, env: ExecutionEnvelope, kind: string, files: FileEdit[], onApplied?: Proposal["onApplied"]): Promise<ToolResult> {
   return describe(c.proposals.create(env, kind, await toProposalFiles(c, need(c), files), onApplied));
+}
+
+/** Full text of a stored proposal (kind, files and complete diffs) for resource reads. */
+export function proposalText(c: ToolCtx, env: ExecutionEnvelope, id: string): { text: string; expiresInMs: number } {
+  const p = c.proposals.get(env, id);
+  return { text: `Edit proposal ${p.id} (${p.kind}), ${p.files.length} file(s)\n\n${p.files.map((f) => f.diff).join("\n")}`, expiresInMs: Math.max(0, p.createdAt + TTL_MS - c.proposals.clock()) };
 }
 
 /** `lsp_rename`: the language server's rename as a proposal. */

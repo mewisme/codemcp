@@ -295,12 +295,23 @@ const MAX_PLANS = 20;
 const MAX_GROUPS = 20;
 const MAX_FILES_PER_GROUP = 200;
 
+/** Full text of a stored commit plan for resource reads. */
+export function planText(store: CommitPlanStore, env: ExecutionEnvelope, id: string): { text: string; expiresInMs: number } {
+  const p = store.get(env, id);
+  const body = { planId: p.id, planDigest: p.digest, base: p.base, includeStaged: p.includeStaged, order: p.order, groups: p.groups };
+  return { text: JSON.stringify(body, null, 2), expiresInMs: Math.max(0, p.createdAt + PLAN_TTL_MS - store.clock()) };
+}
+
 /** In-memory commit plans; bound to caller and activation and to the repository state they were built from. */
 export class CommitPlanStore {
   private readonly items = new Map<string, CommitPlan>();
   private seq = 0;
 
   constructor(private readonly now: () => number = Date.now) {}
+
+  clock(): number {
+    return this.now();
+  }
 
   create(env: ExecutionEnvelope, plan: Omit<CommitPlan, "id" | "caller" | "generation" | "createdAt" | "digest">): CommitPlan {
     this.prune();
