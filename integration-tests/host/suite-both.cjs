@@ -76,7 +76,7 @@ exports.run = async function run() {
     const st = await vscode.commands.executeCommand("_codemcp.getStatus");
     const me = st.coordination.windows.find((w) => w.windowId === st.windowInstanceId);
     let n = 0;
-    const CATS = { read_file: "read", list_files: "read", search_text: "read", get_diagnostics: "read", find_symbols: "read", go_to_definition: "read", find_references: "read", git_status: "read", git_diff: "read", git_log: "read", edit_file: "write", write_file: "write", delete_path: "write", rename_path: "write", run_command: "execute" };
+    const CATS = { read_file: "read", list_files: "read", search_text: "read", get_diagnostics: "read", find_symbols: "read", go_to_definition: "read", find_references: "read", git_status: "read", git_diff: "read", git_log: "read", skill_list: "read", skill_read: "read", project_context: "read", memory_search: "read", memory_list: "read", memory_save: "write", memory_update: "write", memory_delete: "write", edit_file: "write", write_file: "write", delete_path: "write", rename_path: "write", run_command: "execute" };
     const tool = (name, args) => vscode.commands.executeCommand("_codemcp.bridgeCall", "exec", {
       requestId: "suite-" + ++n, operationId: "suite-op-" + n, callerId: "suite", windowInstanceId: st.windowInstanceId, workspaceIdentity: me.workspaceIdentity,
       activationGeneration: st.coordination.generation, tool: name, category: CATS[name], args, deadlineUnixMs: Date.now() + 60000,
@@ -153,6 +153,47 @@ exports.run = async function run() {
     assert.ok((await tool("run_command", { command: "echo suite-ran" })).content[0].text.includes("suite-ran"));
     assert.ok(vscode.window.terminals.some((t) => t.name.startsWith("CodeMCP:")), "the command is visible in a terminal");
     assert.equal((await sc("run_command", { command: "exit 3" })).exitCode, 3, "a failing command is not reported as success");
+
+    // Memory (real Rust SQLite inside the real extension host), skills and context
+    const saved = await sc("memory_save", { text: "Suite fact: staging deploys use blue-green", kind: "fact", confidence: 1 });
+    assert.equal(saved.verified, false, "an MCP caller's memory is an unverified claim");
+    assert.equal(saved.source, "assistant");
+    const found = await sc("memory_search", { query: "blue green deploys" });
+    assert.ok(found.memories.some((m) => m.id === saved.id), JSON.stringify(found));
+    await assert.rejects(() => tool("memory_save", { text: "key sk-abcdefghijklmnopqrstuvwx" }), /credential|InvalidRequest/);
+    // the editor user manages memory through the bridge (attributed to the user) and can verify
+    const ident = me.workspaceIdentity;
+    const verify = await vscode.commands.executeCommand("_codemcp.bridgeCall", "memory.call", { identity: ident, method: "update", args: { id: saved.id, verified: true } });
+    assert.equal(verify.verified, true);
+    const userSaved = await vscode.commands.executeCommand("_codemcp.bridgeCall", "memory.call", { identity: ident, method: "save", args: { text: "User-entered preference: tabs", kind: "preference", confidence: 1 } });
+    assert.equal(userSaved.source, "user");
+    assert.equal(userSaved.verified, true);
+    const listing = await sc("memory_list", {});
+    assert.ok(listing.memories.length >= 2);
+    await sc("memory_delete", { id: saved.id });
+    await vscode.commands.executeCommand("_codemcp.bridgeCall", "memory.call", { identity: ident, method: "delete", args: { id: userSaved.id } });
+    const entries = await vscode.workspace.fs.readDirectory(folder);
+    assert.ok(!entries.some(([n]) => /sqlite|memory|\.cm/i.test(n)), "no memory files land in the project: " + JSON.stringify(entries));
+
+    await sc("write_file", { path: ".github/skills/suite-skill/SKILL.md", content: "---\nname: suite-skill\ndescription: A skill created by the suite. Use when testing.\n---\n# Suite skill\nDo the thing.\n" });
+    await sc("write_file", { path: ".github/skills/suite-skill/notes.md", content: "resource text" });
+    const sl = await sc("skill_list", {});
+    assert.ok(sl.skills.some((x) => x.name === "suite-skill" && x.scope === "project"), JSON.stringify(sl));
+    const sr = await tool("skill_read", { name: "/suite-skill" });
+    assert.ok(sr.content[0].text.includes("Do the thing."));
+    assert.deepEqual(sr.structuredContent.resources, ["notes.md"]);
+    assert.equal((await tool("skill_read", { name: "suite-skill", resource: "notes.md" })).content[0].text, "resource text");
+    await assert.rejects(() => tool("skill_read", { name: "suite-skill", resource: "../../../a.txt" }), /InvalidRequest|outside|traversal|path/i);
+    // context includes the unsaved editor buffer state and the diagnostics provider
+    const edit = await vscode.window.showTextDocument(doc);
+    await edit.edit((b) => b.insert(new vscode.Position(0, 0), "CONTEXT-DIRTY-MARKER\n"));
+    edit.selection = new vscode.Selection(0, 0, 0, 5);
+    const pc = await tool("project_context", { include: ["editor", "skills", "tree"] });
+    assert.ok(pc.content[0].text.includes("a.txt (unsaved changes)"), pc.content[0].text);
+    assert.ok(pc.content[0].text.includes("suite-skill"), "skills appear in the context");
+    assert.ok(pc.structuredContent.sources.every((x) => x.bytes <= x.budget + 400));
+    await vscode.commands.executeCommand("workbench.action.revertAndCloseActiveEditor");
+    await sc("delete_path", { path: ".github", recursive: true });
 
     // Git (the suite itself runs on the local machine, so it can only prepare a repository for local windows)
     if (!vscode.env.remoteName) {

@@ -139,6 +139,21 @@
         "command": "codemcp.showAuditLog",
         "title": "Show Audit Log",
         "category": "CodeMCP"
+      },
+      {
+        "command": "codemcp.memory.manage",
+        "title": "Manage Memory…",
+        "category": "CodeMCP"
+      },
+      {
+        "command": "codemcp.skills.list",
+        "title": "List Skills",
+        "category": "CodeMCP"
+      },
+      {
+        "command": "codemcp.context.debug",
+        "title": "Show Context Preview",
+        "category": "CodeMCP"
       }
     ],
     "configuration": {

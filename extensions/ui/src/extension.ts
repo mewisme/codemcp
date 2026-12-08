@@ -11,6 +11,7 @@ import { Runtime } from "./runtime.js";
 import { computeOverall, type Snapshot } from "./status.js";
 import { GatewaySupervisor } from "./supervisor.js";
 import { CloudflareTunnels, type NamedSettings } from "./cloudflare.js";
+import { registerManagement } from "./manage.js";
 import { OpenAiTunnel, validateKey, validateTunnelId } from "./tunnel.js";
 import { StatusBar, StatusView } from "./view.js";
 
@@ -137,6 +138,11 @@ export async function activate(context: vscode.ExtensionContext): Promise<void> 
     void tunnel.sync().catch((err: unknown) => log(`tunnel sync failed: ${problem(err)}`));
     void cloudflare.sync().catch((err: unknown) => log(`cloudflare sync failed: ${problem(err)}`));
   };
+
+  registerManagement(context, {
+    call: (method, payload) => bridge.call(method, payload),
+    identity: () => coordination.view().windows.find((w) => w.windowId === windowInstanceId)?.workspaceIdentity ?? undefined,
+  });
 
   const view = new StatusView(snapshot);
   const bar = new StatusBar();
