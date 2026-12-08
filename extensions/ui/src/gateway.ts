@@ -1,0 +1,198 @@
+import { spawn, type ChildProcessWithoutNullStreams } from "node:child_process";
+import { existsSync } from "node:fs";
+import {
+  MAX_FRAME_BYTES, ProtocolError, encodeEnvelope, makeRequest, parseEnvelope, unwrapResponse, type Envelope,
+} from "@codemcp/protocol";
+
+export type GatewayState =
+  | { state: "stopped" }
+  | { state: "starting" }
+  | { state: "ready"; pid: number; version: string }
+  | { state: "failed"; reason: string };
+
+interface Pending {
+  resolve(v: Record<string, unknown>): void;
+  reject(e: ProtocolError): void;
+  timer: ReturnType<typeof setTimeout>;
+}
+
+/**
+ * Supervises the Rust gateway as a child of the extension host. The child exits on stdin EOF, so stopping is
+ * "close stdin", escalated to a kill after a grace period. No restart loop here (Phase 2 owns election/restart).
+ */
+export class GatewayProcess {
+  private child: ChildProcessWithoutNullStreams | undefined;
+  private current: GatewayState = { state: "stopped" };
+  private pending = new Map<string, Pending>();
+  private seq = 0;
+  private buffer = "";
+  private overflow = false;
+  private listeners = new Set<(s: GatewayState) => void>();
+
+  constructor(private readonly binary: string, private readonly log: (line: string) => void = () => undefined) {}
+
+  get state(): GatewayState {
+    return this.current;
+  }
+
+  onDidChange(fn: (s: GatewayState) => void): { dispose(): void } {
+    this.listeners.add(fn);
+    return { dispose: () => this.listeners.delete(fn) };
+  }
+
+  private set(s: GatewayState): void {
+    this.current = s;
+    for (const l of this.listeners) l(s);
+  }
+
+  start(readyTimeoutMs = 10_000): Promise<GatewayState> {
+    if (this.child) return Promise.resolve(this.current);
+    if (!existsSync(this.binary)) {
+      this.set({ state: "failed", reason: "gateway binary not found for this platform" });
+      return Promise.resolve(this.current);
+    }
+    this.set({ state: "starting" });
+    let child: ChildProcessWithoutNullStreams;
+    try {
+      child = spawn(this.binary, [], { stdio: ["pipe", "pipe", "pipe"], windowsHide: true });
+    } catch {
+      this.set({ state: "failed", reason: "gateway could not be spawned" });
+      return Promise.resolve(this.current);
+    }
+    this.child = child;
+    child.stdout.setEncoding("utf8");
+    child.stdout.on("data", (chunk: string) => this.onData(chunk));
+    // stderr is drained and never forwarded raw (it could contain paths or secrets); only its size is logged.
+    child.stderr.on("data", (d: Buffer) => this.log(`gateway stderr: ${d.length} bytes`));
+    child.on("error", () => this.onExit("gateway process error"));
+    child.on("exit", (code) => this.onExit(`gateway exited (${code ?? "signal"})`));
+    return new Promise((resolve) => {
+      const timer = setTimeout(() => {
+        if (this.current.state === "starting") {
+          this.set({ state: "failed", reason: "gateway did not become ready" });
+          this.kill();
+        }
+        sub.dispose();
+        resolve(this.current);
+      }, readyTimeoutMs);
+      const sub = this.onDidChange((s) => {
+        if (s.state !== "starting") {
+          clearTimeout(timer);
+          sub.dispose();
+          resolve(s);
+        }
+      });
+    });
+  }
+
+  private onData(chunk: string): void {
+    this.buffer += chunk;
+    for (;;) {
+      const i = this.buffer.indexOf("\n");
+      if (i < 0) break;
+      const line = this.buffer.slice(0, i);
+      this.buffer = this.buffer.slice(i + 1);
+      if (this.overflow) {
+        this.overflow = false;
+        continue;
+      }
+      this.onLine(line);
+    }
+    if (this.buffer.length > MAX_FRAME_BYTES) {
+      this.buffer = "";
+      this.overflow = true;
+      this.log("gateway produced an oversize line; dropped");
+    }
+  }
+
+  private onLine(line: string): void {
+    let env: Envelope;
+    try {
+      env = parseEnvelope(line);
+    } catch {
+      this.log("gateway produced an invalid frame; dropped");
+      return;
+    }
+    if (env.kind === "event" && env.method === "ready" && this.current.state === "starting") {
+      const version = typeof env.payload["version"] === "string" ? env.payload["version"] : "unknown";
+      const pid = typeof env.payload["pid"] === "number" ? env.payload["pid"] : -1;
+      this.set({ state: "ready", pid, version });
+      return;
+    }
+    if (env.kind === "response" && env.correlationId !== undefined) {
+      const p = this.pending.get(env.correlationId);
+      if (!p) return;
+      this.pending.delete(env.correlationId);
+      clearTimeout(p.timer);
+      try {
+        p.resolve(unwrapResponse(env, env.correlationId));
+      } catch (e) {
+        p.reject(e instanceof ProtocolError ? e : new ProtocolError("Internal", "invalid response"));
+      }
+    }
+  }
+
+  request(method: string, payload: Record<string, unknown> = {}, timeoutMs = 5000): Promise<Record<string, unknown>> {
+    const child = this.child;
+    if (!child || this.current.state !== "ready") {
+      return Promise.reject(new ProtocolError("TransportUnavailable", "gateway is not running"));
+    }
+    this.seq += 1;
+    const id = `gw-${this.seq}`;
+    return new Promise((resolve, reject) => {
+      const timer = setTimeout(() => {
+        this.pending.delete(id);
+        reject(new ProtocolError("DeadlineExceeded", "gateway did not answer in time"));
+      }, timeoutMs);
+      this.pending.set(id, { resolve, reject, timer });
+      child.stdin.write(`${encodeEnvelope(makeRequest(id, method, payload))}\n`, (err) => {
+        if (err) {
+          this.pending.delete(id);
+          clearTimeout(timer);
+          reject(new ProtocolError("TransportUnavailable", "gateway pipe closed"));
+        }
+      });
+    });
+  }
+
+  private onExit(reason: string): void {
+    this.child = undefined;
+    for (const [id, p] of this.pending) {
+      clearTimeout(p.timer);
+      p.reject(new ProtocolError("TransportUnavailable", "gateway exited"));
+      this.pending.delete(id);
+    }
+    if (this.current.state !== "stopped") {
+      this.set(this.current.state === "failed" ? this.current : { state: "failed", reason });
+    }
+  }
+
+  private kill(): void {
+    try {
+      this.child?.kill();
+    } catch { /* already gone */ }
+  }
+
+  /** Graceful stop: close stdin (the child exits on EOF), then kill after `graceMs`. */
+  async stop(graceMs = 2000): Promise<void> {
+    const child = this.child;
+    this.set({ state: "stopped" });
+    if (!child) return;
+    await new Promise<void>((resolve) => {
+      const timer = setTimeout(() => {
+        this.kill();
+        resolve();
+      }, graceMs);
+      child.once("exit", () => {
+        clearTimeout(timer);
+        resolve();
+      });
+      try {
+        child.stdin.end();
+      } catch {
+        this.kill();
+      }
+    });
+    this.child = undefined;
+  }
+}

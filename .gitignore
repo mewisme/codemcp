@@ -6,3 +6,8 @@ node_modules/
 *.vsix
 spikes/ext/ui/bin/
 spikes/ext/workspace/native/
+dist/
+dist-types/
+*.tsbuildinfo
+extensions/ui/bin/
+extensions/workspace/native/

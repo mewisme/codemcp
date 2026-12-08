@@ -1,0 +1,59 @@
+// Real process tests: spawns the actual Rust gateway built by `pnpm build:rust`.
+import { existsSync } from "node:fs";
+import { dirname, join, resolve } from "node:path";
+import { fileURLToPath } from "node:url";
+import { beforeAll, describe, expect, it } from "vitest";
+import { GatewayProcess } from "../src/gateway.js";
+
+const here = dirname(fileURLToPath(import.meta.url));
+const BIN = resolve(here, "../bin", process.platform === "win32" ? "codemcp-gateway.exe" : "codemcp-gateway");
+
+beforeAll(() => {
+  if (!existsSync(BIN)) throw new Error("gateway binary missing: run `pnpm build:rust` (or `node scripts/build-native.mjs --debug`) first");
+});
+
+describe("GatewayProcess (real Rust gateway)", () => {
+  it("starts, answers typed requests, and stops by closing stdin", async () => {
+    const g = new GatewayProcess(BIN);
+    const s = await g.start();
+    expect(s.state).toBe("ready");
+    expect(await g.request("ping", { n: 1 })).toEqual({ pong: true, echo: { n: 1 } });
+    expect(await g.request("status")).toMatchObject({ component: "gateway", protocolVersion: 1 });
+    await expect(g.request("nope")).rejects.toMatchObject({ code: "UnknownMethod" });
+    const t0 = Date.now();
+    await g.stop();
+    expect(Date.now() - t0).toBeLessThan(1500); // graceful (EOF), not the kill escalation
+    expect(g.state.state).toBe("stopped");
+    await expect(g.request("ping")).rejects.toMatchObject({ code: "TransportUnavailable" });
+  });
+
+  it("reports a crashed child as failed and rejects in-flight requests", async () => {
+    const g = new GatewayProcess(BIN);
+    await g.start();
+    const pid = (g.state as { pid: number }).pid;
+    const inflight = g.request("ping", {}, 3000);
+    process.kill(pid);
+    await inflight.catch(() => undefined);
+    await new Promise((r) => setTimeout(r, 200));
+    expect(g.state.state).toBe("failed");
+    await expect(g.request("ping")).rejects.toMatchObject({ code: "TransportUnavailable" });
+    await g.stop();
+  });
+
+  it("fails cleanly when the binary is missing", async () => {
+    const g = new GatewayProcess(join(here, "does-not-exist"));
+    const s = await g.start();
+    expect(s).toMatchObject({ state: "failed", reason: expect.stringContaining("not found") });
+    expect(JSON.stringify(s)).not.toContain(here);
+  });
+
+  it("two instances are independent children and neither outlives stop()", async () => {
+    const a = new GatewayProcess(BIN);
+    const b = new GatewayProcess(BIN);
+    await Promise.all([a.start(), b.start()]);
+    const pids = [a, b].map((g) => (g.state as { pid: number }).pid);
+    expect(new Set(pids).size).toBe(2);
+    await Promise.all([a.stop(), b.stop()]);
+    for (const pid of pids) expect(() => process.kill(pid, 0)).toThrow();
+  });
+});

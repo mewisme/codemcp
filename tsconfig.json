@@ -1,0 +1,9 @@
+{
+  "files": [],
+  "references": [
+    { "path": "packages/protocol" },
+    { "path": "extensions/ui" },
+    { "path": "extensions/workspace" },
+    { "path": "integration-tests" }
+  ]
+}

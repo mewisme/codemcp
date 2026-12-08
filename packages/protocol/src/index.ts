@@ -1,0 +1,243 @@
+/**
+ * Versioned, bounded message envelope shared by every CodeMCP component.
+ * Mirrors `crates/protocol`; both are tested against `fixtures/cases.json`.
+ */
+
+export const PROTOCOL_VERSION = 1;
+export const MAX_FRAME_BYTES = 1024 * 1024;
+export const MAX_ID_LEN = 128;
+export const MAX_METHOD_LEN = 64;
+
+export const ERROR_CODES = [
+  "NotActive",
+  "WorkspaceChanged",
+  "UntrustedWorkspace",
+  "ApprovalDenied",
+  "Cancelled",
+  "DeadlineExceeded",
+  "RemoteDisconnected",
+  "UnsupportedCapability",
+  "TransportUnavailable",
+  "ProtocolMismatch",
+  "PayloadTooLarge",
+  "InvalidRequest",
+  "UnknownMethod",
+  "Internal",
+] as const;
+export type ErrorCode = (typeof ERROR_CODES)[number];
+
+export interface WireError {
+  code: ErrorCode;
+  message: string;
+}
+
+/** Typed protocol error. Messages are sanitized: no secrets, no absolute paths. */
+export class ProtocolError extends Error {
+  readonly code: ErrorCode;
+  constructor(code: ErrorCode, message: string) {
+    super(message);
+    this.name = "ProtocolError";
+    this.code = code;
+  }
+  toWire(): WireError {
+    return { code: this.code, message: this.message };
+  }
+}
+
+export type Kind = "request" | "response" | "event";
+
+export interface Envelope {
+  v: number;
+  kind: Kind;
+  id: string;
+  windowInstanceId?: string;
+  correlationId?: string;
+  deadlineUnixMs?: number;
+  cancellationId?: string;
+  method?: string;
+  payload: Record<string, unknown>;
+  error?: WireError;
+}
+
+const FORBIDDEN_KEYS = new Set(["__proto__", "constructor", "prototype"]);
+const ENVELOPE_KEYS = new Set([
+  "v", "kind", "id", "windowInstanceId", "correlationId", "deadlineUnixMs",
+  "cancellationId", "method", "payload", "error",
+]);
+const IDENT = /^[A-Za-z0-9._:-]+$/;
+const encoder = new TextEncoder();
+
+function byteLength(raw: string | Uint8Array): number {
+  if (typeof raw !== "string") return raw.byteLength;
+  // UTF-8 is at most 3 bytes per UTF-16 unit; avoid encoding obviously small strings.
+  if (raw.length * 3 <= MAX_FRAME_BYTES) return 0;
+  return encoder.encode(raw).byteLength;
+}
+
+const invalid = (m: string) => new ProtocolError("InvalidRequest", m);
+const isObject = (v: unknown): v is Record<string, unknown> =>
+  typeof v === "object" && v !== null && !Array.isArray(v);
+const validIdent = (v: unknown, max: number): v is string =>
+  typeof v === "string" && v.length > 0 && v.length <= max && IDENT.test(v);
+
+/** Parses and validates one envelope. Size is checked before parsing. */
+export function parseEnvelope(raw: string | Uint8Array): Envelope {
+  if (byteLength(raw) > MAX_FRAME_BYTES) {
+    throw new ProtocolError("PayloadTooLarge", "frame exceeds the size limit");
+  }
+  const text = typeof raw === "string" ? raw : new TextDecoder("utf-8", { fatal: true }).decode(raw);
+  let value: unknown;
+  try {
+    value = JSON.parse(text, (key, v: unknown) => {
+      if (FORBIDDEN_KEYS.has(key)) throw new Error("forbidden key");
+      return v;
+    });
+  } catch (e) {
+    throw invalid(e instanceof Error && e.message === "forbidden key" ? "forbidden object key" : "frame is not valid JSON");
+  }
+  if (isObject(value) && "v" in value) {
+    if (value["v"] !== PROTOCOL_VERSION) {
+      throw new ProtocolError("ProtocolMismatch", `unsupported protocol version (expected ${PROTOCOL_VERSION})`);
+    }
+  }
+  if (!isObject(value)) throw invalid("frame is not a valid envelope");
+  for (const k of Object.keys(value)) if (!ENVELOPE_KEYS.has(k)) throw invalid("frame is not a valid envelope");
+  if (value["v"] !== PROTOCOL_VERSION) throw invalid("frame is not a valid envelope");
+  const kind = value["kind"];
+  if (kind !== "request" && kind !== "response" && kind !== "event") throw invalid("frame is not a valid envelope");
+  if (typeof value["id"] !== "string") throw invalid("frame is not a valid envelope");
+  const env: Envelope = { v: PROTOCOL_VERSION, kind, id: value["id"], payload: {} };
+  for (const k of ["windowInstanceId", "correlationId", "cancellationId", "method"] as const) {
+    const x = value[k];
+    if (x === undefined) continue;
+    if (typeof x !== "string") throw invalid("frame is not a valid envelope");
+    env[k] = x;
+  }
+  const dl = value["deadlineUnixMs"];
+  if (dl !== undefined) {
+    if (typeof dl !== "number" || !Number.isSafeInteger(dl) || dl < 0) throw invalid("frame is not a valid envelope");
+    env.deadlineUnixMs = dl;
+  }
+  const err = value["error"];
+  if (err !== undefined) {
+    if (!isObject(err)) throw invalid("frame is not a valid envelope");
+    const keys = Object.keys(err);
+    const code = err["code"];
+    if (keys.some((k) => k !== "code" && k !== "message") || typeof err["message"] !== "string" ||
+        typeof code !== "string" || !(ERROR_CODES as readonly string[]).includes(code)) {
+      throw invalid("frame is not a valid envelope");
+    }
+    env.error = { code: code as ErrorCode, message: err["message"] };
+  }
+  const payload = "payload" in value ? value["payload"] : {};
+  if (!isObject(payload)) throw invalid("payload must be an object");
+  env.payload = payload;
+
+  if (!validIdent(env.id, MAX_ID_LEN)) throw invalid("invalid id");
+  for (const k of ["windowInstanceId", "correlationId", "cancellationId"] as const) {
+    const x = env[k];
+    if (x !== undefined && !validIdent(x, MAX_ID_LEN)) throw invalid("invalid identifier field");
+  }
+  if (env.method !== undefined && !validIdent(env.method, MAX_METHOD_LEN)) throw invalid("invalid method");
+  if (kind === "response") {
+    if (env.correlationId === undefined && env.error === undefined) throw invalid("correlationId is required on successful responses");
+    if (env.method !== undefined) throw invalid("responses carry no method");
+  } else {
+    if (env.method === undefined) throw invalid("method is required");
+    if (env.error !== undefined || env.correlationId !== undefined) throw invalid("requests and events carry neither error nor correlationId");
+  }
+  return env;
+}
+
+/** Serializes an envelope, enforcing the frame bound. */
+export function encodeEnvelope(env: Envelope): string {
+  const s = JSON.stringify(env);
+  if (encoder.encode(s).byteLength > MAX_FRAME_BYTES) {
+    throw new ProtocolError("PayloadTooLarge", "encoded frame too large");
+  }
+  return s;
+}
+
+export interface RequestOptions {
+  windowInstanceId?: string;
+  deadlineUnixMs?: number;
+  cancellationId?: string;
+}
+
+export function makeRequest(id: string, method: string, payload: Record<string, unknown> = {}, opts: RequestOptions = {}): Envelope {
+  const env: Envelope = { v: PROTOCOL_VERSION, kind: "request", id, method, payload };
+  if (opts.windowInstanceId !== undefined) env.windowInstanceId = opts.windowInstanceId;
+  if (opts.deadlineUnixMs !== undefined) env.deadlineUnixMs = opts.deadlineUnixMs;
+  if (opts.cancellationId !== undefined) env.cancellationId = opts.cancellationId;
+  return env;
+}
+
+export function okResponse(request: Envelope, id: string, payload: Record<string, unknown>): Envelope {
+  const env: Envelope = { v: PROTOCOL_VERSION, kind: "response", id, correlationId: request.id, payload };
+  if (request.windowInstanceId !== undefined) env.windowInstanceId = request.windowInstanceId;
+  return env;
+}
+
+export function errorResponse(request: Envelope | undefined, id: string, error: WireError): Envelope {
+  const env: Envelope = { v: PROTOCOL_VERSION, kind: "response", id, payload: {}, error };
+  if (request !== undefined) env.correlationId = request.id;
+  return env;
+}
+
+/** Turns a response envelope into its payload or throws the carried typed error. */
+export function unwrapResponse(response: Envelope, expectedCorrelationId: string): Record<string, unknown> {
+  if (response.kind !== "response" || response.correlationId !== expectedCorrelationId) {
+    throw new ProtocolError("InvalidRequest", "response does not correlate with the request");
+  }
+  if (response.error) throw new ProtocolError(response.error.code, response.error.message);
+  return response.payload;
+}
+
+// ---- Command bridge (UI companion -> workspace companion) ----------------------------------------------
+
+/** Versioned, unique command ids. A new bridge contract gets a new id; old ids are never reused. */
+export const BRIDGE_COMMANDS = {
+  hello: "codemcp.ws.v1.hello",
+  call: "codemcp.ws.v1.call",
+} as const;
+
+export interface BuildIdentity {
+  /** Version shared by both extensions, the native module and the gateway. */
+  componentVersion: string;
+  protocolVersion: number;
+}
+
+export interface NativeState {
+  state: "loaded" | "unavailable";
+  version?: string;
+  /** Sanitized reason; never an absolute path. */
+  reason?: string;
+}
+
+/** Payload of the `hello` response. The per-activation nonce travels beside the frame, not inside it. */
+export interface HelloResult extends BuildIdentity {
+  remoteName: string | null;
+  platform: string;
+  arch: string;
+  native: NativeState;
+}
+
+/** Returns a typed error when two components must not talk to each other. */
+export function checkCompatibility(local: BuildIdentity, remote: BuildIdentity): ProtocolError | undefined {
+  if (local.protocolVersion !== remote.protocolVersion) {
+    return new ProtocolError("ProtocolMismatch", `protocol version mismatch (local ${local.protocolVersion}, remote ${remote.protocolVersion})`);
+  }
+  if (local.componentVersion !== remote.componentVersion) {
+    return new ProtocolError("ProtocolMismatch", `component version mismatch (local ${local.componentVersion}, remote ${remote.componentVersion})`);
+  }
+  return undefined;
+}
+
+/** Strips absolute filesystem paths and the user name from diagnostic text. */
+export function sanitizeDiagnostic(text: string): string {
+  return text
+    .replace(/(?:[A-Za-z]:)?[\\/](?:[^\s'"`<>|:*?\\/]+[\\/])+[^\s'"`<>|:*?\\/]*/g, "<path>")
+    .replace(/\s+/g, " ")
+    .trim()
+    .slice(0, 300);
+}

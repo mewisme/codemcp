@@ -1,0 +1,39 @@
+import { createRequire } from "node:module";
+import * as vscode from "vscode";
+import { BRIDGE_COMMANDS } from "@codemcp/protocol";
+import { IDENTITY } from "./build.js";
+import { WorkspaceHost } from "./host.js";
+import { loadNative } from "./native.js";
+
+/** Workspace companion. Runs on the host that owns the project (local, SSH, WSL or container). */
+export function activate(context: vscode.ExtensionContext): void {
+  // Bundled as CommonJS, so `require` is available at runtime.
+  const nodeRequire = typeof require === "function" ? require : createRequire(__filename);
+  const native = loadNative(context.extensionUri.fsPath, context.globalStorageUri.fsPath, IDENTITY, {
+    load: (file) => nodeRequire(file) as unknown,
+    platform: process.platform,
+    arch: process.arch,
+  });
+  const host = new WorkspaceHost({
+    identity: IDENTITY,
+    native,
+    now: () => Date.now(),
+    facts: {
+      remoteName: vscode.env.remoteName ?? null,
+      platform: process.platform,
+      arch: process.arch,
+      isTrusted: () => vscode.workspace.isTrusted,
+      workspaceFolderCount: () => vscode.workspace.workspaceFolders?.length ?? 0,
+    },
+  });
+  // One command serves both hello and calls so there is a single entry point to bound and audit.
+  context.subscriptions.push(
+    vscode.commands.registerCommand(BRIDGE_COMMANDS.hello, (frame: unknown) => host.handle(frame)),
+    vscode.commands.registerCommand(BRIDGE_COMMANDS.call, (frame: unknown) => host.handle(frame)),
+    { dispose: () => host.unbind() },
+  );
+}
+
+export function deactivate(): void {
+  // All disposables are owned by context.subscriptions.
+}

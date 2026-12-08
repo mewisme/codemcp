@@ -1,0 +1,56 @@
+{
+  "name": "codemcp-ui",
+  "displayName": "CodeMCP",
+  "description": "CodeMCP for VS Code: MCP-first, Rust-powered, editor-native. UI companion (runs on the local machine).",
+  "version": "0.1.0",
+  "publisher": "mewisme",
+  "private": true,
+  "license": "MIT",
+  "repository": { "type": "git", "url": "https://github.com/mewisme/codemcp" },
+  "engines": { "vscode": "^1.93.0" },
+  "categories": ["Other"],
+  "main": "./dist/extension.js",
+  "extensionKind": ["ui"],
+  "extensionPack": ["mewisme.codemcp-workspace"],
+  "activationEvents": ["onStartupFinished"],
+  "capabilities": {
+    "untrustedWorkspaces": {
+      "supported": "limited",
+      "description": "The UI companion only shows status in an untrusted workspace; no tool can run until the workspace is trusted."
+    },
+    "virtualWorkspaces": {
+      "supported": false,
+      "description": "Requires a workspace host with a real filesystem."
+    }
+  },
+  "contributes": {
+    "viewsContainers": {
+      "activitybar": [{ "id": "codemcp", "title": "CodeMCP", "icon": "media/codemcp.svg" }]
+    },
+    "views": {
+      "codemcp": [{ "id": "codemcp.status", "name": "Status" }]
+    },
+    "commands": [
+      { "command": "codemcp.showStatus", "title": "Show Status", "category": "CodeMCP" },
+      { "command": "codemcp.restartGateway", "title": "Restart Gateway", "category": "CodeMCP" }
+    ],
+    "configuration": {
+      "title": "CodeMCP",
+      "properties": {
+        "codemcp.bridge.companionTimeoutMs": {
+          "type": "number",
+          "default": 15000,
+          "minimum": 1000,
+          "maximum": 120000,
+          "description": "How long to wait for the workspace companion before reporting it as missing."
+        }
+      }
+    }
+  },
+  "scripts": {
+    "bundle": "node ../../scripts/bundle.mjs ui"
+  },
+  "dependencies": {
+    "@codemcp/protocol": "workspace:*"
+  }
+}
