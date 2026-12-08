@@ -28,7 +28,7 @@ function vscodeFileAccess(): FileAccess {
     stat: async (uri) => {
       const s = await vscode.workspace.fs.stat(vscode.Uri.parse(uri));
       const kind = s.type & vscode.FileType.File ? "file" : s.type & vscode.FileType.Directory ? "directory" : "other";
-      return { size: s.size, kind };
+      return { size: s.size, mtimeMs: s.mtime, kind };
     },
     realpath: (uri) => node.realpath(uri),
     list: async (uri) => (await vscode.workspace.fs.readDirectory(vscode.Uri.parse(uri))).map(([name, t]) => ({ name, kind: t & vscode.FileType.File ? "file" as const : t & vscode.FileType.Directory ? "directory" as const : "other" as const })),

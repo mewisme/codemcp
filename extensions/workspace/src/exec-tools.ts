@@ -1,0 +1,242 @@
+import { ProtocolError, type ExecutionEnvelope } from "@codemcp/protocol";
+import type { ToolCtx } from "./catalog.js";
+import { resolveCwd } from "./cwd.js";
+import { resolveTarget, type ToolResult } from "./files.js";
+import { isSensitivePath, splitRelative } from "./fsguard.js";
+import { describeProcess, type ProcessRecord } from "./processes.js";
+import { MAX_REPORT_BYTES, parseReport, type ParsedReport, type TestCase } from "./testreport.js";
+
+type Args = Record<string, unknown>;
+const result = (structured: Record<string, unknown>, summary: string): ToolResult => ({ content: [{ type: "text", text: summary }], structuredContent: structured });
+const num = (a: Args, k: string, d: number): number => (typeof a[k] === "number" ? (a[k] as number) : d);
+const str = (a: Args, k: string): string | undefined => (typeof a[k] === "string" ? (a[k] as string) : undefined);
+
+const DEFAULT_TIMEOUT_MS = 120_000;
+const MAX_WAIT_MS = 10 * 60_000;
+
+function supervisor(c: ToolCtx): NonNullable<ToolCtx["processes"]> {
+  return c.processes;
+}
+
+async function start(a: Args, c: ToolCtx, env: ExecutionEnvelope, kind: "process" | "test", meta: Record<string, unknown>): Promise<ProcessRecord> {
+  const idx = num(a, "root", 0);
+  const dir = await resolveCwd(c.files, c.roots, idx, str(a, "cwd"));
+  const command = str(a, "command") ?? "";
+  const remaining = Math.max(1000, env.deadlineUnixMs - Date.now() - 2000);
+  const sink = c.editor.openTerminal(`CodeMCP ${kind}: ${command.replace(/\s+/g, " ").slice(0, 36)}`);
+  const timeoutMs = Math.min(num(a, "timeoutMs", DEFAULT_TIMEOUT_MS), 60 * 60_000);
+  void remaining; // a background run outlives the call that started it; only a waiting call is bounded by the deadline
+  return supervisor(c).start(env, { kind, command, cwd: dir.cwd, timeoutMs, terminal: sink, meta: { ...meta, root: idx, cwdRel: dir.rel } });
+}
+
+/** `process_start`: runs a command in the background and returns its id. */
+export async function processStart(a: Args, c: ToolCtx, env: ExecutionEnvelope): Promise<ToolResult> {
+  const r = await start(a, c, env, "process", {});
+  return result({ ...describeProcess(r), cwd: r.meta["cwdRel"], root: r.meta["root"] }, `Started ${r.id}. Poll process_status; read output with process_output; stop it with process_cancel.`);
+}
+
+export async function processStatus(a: Args, c: ToolCtx, env: ExecutionEnvelope): Promise<ToolResult> {
+  const r = supervisor(c).get(env, str(a, "processId") ?? "");
+  return result(describeProcess(r), `${r.id}: ${r.state}${r.cancel === "none" ? "" : ` (cancel ${r.cancel})`}`);
+}
+
+export async function processList(_a: Args, c: ToolCtx, env: ExecutionEnvelope): Promise<ToolResult> {
+  const items = supervisor(c).list(env).map(describeProcess);
+  return result({ count: items.length, processes: items }, items.length === 0 ? "No processes." : items.map((i) => `${String(i["processId"])}: ${String(i["state"])}`).join("\n"));
+}
+
+/** `process_output`: a page of the (masked, bounded) output, by absolute character offset. */
+export async function processOutput(a: Args, c: ToolCtx, env: ExecutionEnvelope): Promise<ToolResult> {
+  const r = supervisor(c).get(env, str(a, "processId") ?? "");
+  const offset = num(a, "offset", r.droppedChars);
+  const max = Math.min(num(a, "maxChars", 20_000), 100_000);
+  if (offset < 0 || offset > r.totalChars) throw new ProtocolError("InvalidRequest", `offset must be between 0 and ${r.totalChars}`);
+  const from = Math.max(offset, r.droppedChars);
+  const text = r.output.slice(from - r.droppedChars, from - r.droppedChars + max);
+  const next = from + text.length;
+  return result({ processId: r.id, offset: from, nextOffset: next, requestedOffsetDropped: offset < r.droppedChars, done: r.state !== "running" && next >= r.totalChars, state: r.state, totalChars: r.totalChars, droppedChars: r.droppedChars }, text);
+}
+
+/** `process_cancel`: requests termination; `cancel` reports requested, signal_sent, confirmed or unknown. */
+export async function processCancel(a: Args, c: ToolCtx, env: ExecutionEnvelope): Promise<ToolResult> {
+  const r = await supervisor(c).cancel(env, str(a, "processId") ?? "");
+  return result(describeProcess(r), r.cancel === "confirmed" ? `${r.id} was stopped (confirmed).` : r.cancel === "unknown" ? `${r.id}: termination was requested but could not be confirmed; it may still be running.` : `${r.id}: ${r.state}`);
+}
+
+// ---- tests ---------------------------------------------------------------------------------------------------------
+
+interface ReportSpec {
+  format: "junit" | "tap";
+  path: string;
+  /** Modification time of the report before the run, or null when it did not exist. */
+  mtimeBefore: number | null;
+}
+
+type ReportStatus = "not requested" | "missing" | "stale" | "unparseable" | "parsed";
+
+interface Finalized {
+  report: ParsedReport | undefined;
+  status: ReportStatus;
+}
+
+async function readText(c: ToolCtx, rel: string, root: number): Promise<{ text: string; mtimeMs: number } | undefined> {
+  try {
+    const t = await resolveTarget(c.files, c.roots, rel, root, false);
+    if (!t.exists) return undefined;
+    const st = await c.files.stat(t.uri);
+    if (st.kind !== "file" || st.size > MAX_REPORT_BYTES) return undefined;
+    return { text: new TextDecoder().decode(await c.files.readDisk(t.uri)), mtimeMs: st.mtimeMs };
+  } catch {
+    return undefined;
+  }
+}
+
+/** The report counts only when the command wrote it during this run: an old file left on disk proves nothing. */
+async function finalize(c: ToolCtx, r: ProcessRecord): Promise<Finalized> {
+  const cached = r.meta["finalized"] as Finalized | undefined;
+  if (cached) return cached;
+  const spec = r.meta["report"] as ReportSpec | undefined;
+  let out: Finalized;
+  if (!spec) out = { report: undefined, status: "not requested" };
+  else {
+    const f = await readText(c, spec.path, r.meta["root"] as number);
+    if (!f) out = { report: undefined, status: "missing" };
+    else if (f.mtimeMs < r.startedAt - 1000 || (spec.mtimeBefore !== null && f.mtimeMs <= spec.mtimeBefore)) out = { report: undefined, status: "stale" };
+    else {
+      const parsed = parseReport(spec.format, f.text);
+      out = parsed ? { report: parsed, status: "parsed" } : { report: undefined, status: "unparseable" };
+    }
+  }
+  r.meta["finalized"] = out;
+  return out;
+}
+
+type RunState = "running" | "passed" | "failed" | "timed_out" | "cancelled" | "errored";
+
+function runState(r: ProcessRecord, f: Finalized | undefined): { state: RunState; note?: string } {
+  if (r.state === "running") return { state: "running" };
+  if (r.state === "cancelled") return { state: "cancelled" };
+  if (r.state === "timed_out") return { state: "timed_out" };
+  if (r.state === "unknown") return { state: "errored" };
+  const failed = f?.report ? f.report.failed + f.report.errored > 0 : false;
+  if (r.exitCode === 0 && failed) return { state: "failed", note: "the command exited 0 but its report lists failures" };
+  if (r.exitCode !== 0 && f?.report && !failed) return { state: "failed", note: "the command exited non-zero although its report lists no failures" };
+  return { state: r.exitCode === 0 ? "passed" : "failed" };
+}
+
+function counts(p: ParsedReport | undefined): Record<string, unknown> | undefined {
+  return p ? { total: p.cases.length, passed: p.passed, failed: p.failed, errored: p.errored, skipped: p.skipped, truncated: p.truncated, format: p.format } : undefined;
+}
+
+async function describeRun(c: ToolCtx, env: ExecutionEnvelope, r: ProcessRecord): Promise<ToolResult> {
+  const f = r.state === "running" ? undefined : await finalize(c, r);
+  const { state, note } = runState(r, f);
+  const parent = typeof r.meta["rerunOf"] === "string" ? safeGet(c, env, r.meta["rerunOf"]) : undefined;
+  const parentFinal = parent && parent.state !== "running" ? await finalize(c, parent) : undefined;
+  const structured = {
+    runId: r.id,
+    state,
+    ...(note ? { note } : {}),
+    command: describeProcess(r)["command"],
+    exitCode: r.exitCode,
+    signal: r.signal,
+    cancel: r.cancel,
+    durationMs: (r.endedAt ?? Date.now()) - r.startedAt,
+    reportStatus: f?.status ?? "pending",
+    counts: counts(f?.report),
+    ...(parent ? { rerunOf: parent.id, baseline: { state: runState(parent, parentFinal).state, counts: counts(parentFinal?.report) } } : {}),
+    resultSource: f?.report ? `report:${f.report.format}` : "exit status",
+  };
+  const head = `${r.id}: ${state}${f?.report ? ` — ${f.report.passed} passed, ${f.report.failed + f.report.errored} failed, ${f.report.skipped} skipped` : ""}`;
+  return result(structured, note ? `${head}\n${note}` : head);
+}
+
+function safeGet(c: ToolCtx, env: ExecutionEnvelope, id: string): ProcessRecord | undefined {
+  try {
+    return supervisor(c).get(env, id);
+  } catch {
+    return undefined;
+  }
+}
+
+/** `test_run`: runs a test command in the background (or waits) and reads results from a report it wrote. */
+export async function testRun(a: Args, c: ToolCtx, env: ExecutionEnvelope): Promise<ToolResult> {
+  const idx = num(a, "root", 0);
+  const meta: Record<string, unknown> = {};
+  const rep: unknown = a["report"];
+  if (rep !== undefined) {
+    if (typeof rep !== "object" || rep === null || !("format" in rep) || !("path" in rep) || (rep.format !== "junit" && rep.format !== "tap") || typeof rep.path !== "string") throw new ProtocolError("InvalidRequest", "report needs a format (junit or tap) and a path");
+    if (isSensitivePath(splitRelative(rep.path))) throw new ProtocolError("InvalidRequest", "the report path is a credential file");
+    const before = await readText(c, rep.path, idx);
+    const t = await resolveTarget(c.files, c.roots, rep.path, idx, false);
+    meta["report"] = { format: rep.format, path: t.rel, mtimeBefore: before?.mtimeMs ?? null } satisfies ReportSpec;
+  }
+  if (typeof a["rerunOf"] === "string") {
+    supervisor(c).get(env, a["rerunOf"]); // must be this caller's run in this activation
+    meta["rerunOf"] = a["rerunOf"];
+  }
+  const r = await start(a, c, env, "test", meta);
+  if (a["wait"] === false) return result({ runId: r.id, state: "running" }, `Started test run ${r.id}. Poll test_status.`);
+  const budget = Math.min(MAX_WAIT_MS, Math.max(1000, env.deadlineUnixMs - Date.now() - 3000));
+  await supervisor(c).finished(env, r.id, budget);
+  return describeRun(c, env, r);
+}
+
+export async function testStatus(a: Args, c: ToolCtx, env: ExecutionEnvelope): Promise<ToolResult> {
+  return describeRun(c, env, supervisor(c).get(env, str(a, "runId") ?? ""));
+}
+
+/** `test_failures`: the failed cases from the report, or the output tail when no report exists. */
+export async function testFailures(a: Args, c: ToolCtx, env: ExecutionEnvelope): Promise<ToolResult> {
+  const r = supervisor(c).get(env, str(a, "runId") ?? "");
+  if (r.state === "running") throw new ProtocolError("InvalidRequest", "the run is still in progress");
+  const f = await finalize(c, r);
+  const max = Math.min(num(a, "maxResults", 50), 500);
+  if (!f.report) {
+    const tail = r.output.slice(-4000);
+    return result({ runId: r.id, itemized: false, reportStatus: f.status, failures: [], outputTail: tail, exitCode: r.exitCode }, `No report: failures cannot be itemized (${f.status}). Last output:\n${tail}`);
+  }
+  const bad: TestCase[] = f.report.cases.filter((x) => x.status === "failed" || x.status === "error");
+  const items = bad.slice(0, max);
+  return result({ runId: r.id, itemized: true, reportStatus: f.status, count: bad.length, truncated: bad.length > max, failures: items }, items.length === 0 ? "No failed cases in the report." : items.map((x) => `✗ ${x.classname ? x.classname + " › " : ""}${x.name}${x.message ? `: ${x.message}` : ""}`).join("\n"));
+}
+
+export async function testCancel(a: Args, c: ToolCtx, env: ExecutionEnvelope): Promise<ToolResult> {
+  const r = await supervisor(c).cancel(env, str(a, "runId") ?? "");
+  return describeRun(c, env, r);
+}
+
+// ---- discovery -----------------------------------------------------------------------------------------------------
+
+interface Candidate {
+  command: string;
+  source: string;
+  filterHint?: string;
+  reportHint?: string;
+}
+
+async function exists(c: ToolCtx, rel: string, root: number): Promise<boolean> {
+  try {
+    return (await resolveTarget(c.files, c.roots, rel, root, false)).exists;
+  } catch {
+    return false;
+  }
+}
+
+/** `test_discover`: well-known test entry points of the project. They are suggestions the caller may run with test_run. */
+export async function testDiscover(a: Args, c: ToolCtx): Promise<ToolResult> {
+  const idx = num(a, "root", 0);
+  const out: Candidate[] = [];
+  const pkg = await readText(c, "package.json", idx);
+  if (pkg) {
+    try {
+      const parsed: unknown = JSON.parse(pkg.text);
+      const scripts = typeof parsed === "object" && parsed !== null && "scripts" in parsed && typeof parsed.scripts === "object" && parsed.scripts !== null ? parsed.scripts : {};
+      if ("test" in scripts && typeof scripts.test === "string") out.push({ command: "npm test", source: "package.json scripts.test", filterHint: "npm test -- <pattern>", reportHint: "depends on the runner (for example vitest --reporter=junit --outputFile=…)" });
+    } catch { /* not JSON: ignore */ }
+  }
+  if (await exists(c, "Cargo.toml", idx)) out.push({ command: "cargo test", source: "Cargo.toml", filterHint: "cargo test <name>", reportHint: "no built-in report; the exit status is the result" });
+  if (await exists(c, "go.mod", idx)) out.push({ command: "go test ./...", source: "go.mod", filterHint: "go test ./... -run <regexp>" });
+  if ((await exists(c, "pytest.ini", idx)) || (await exists(c, "pyproject.toml", idx)) || (await exists(c, "tox.ini", idx))) out.push({ command: "python -m pytest", source: "pytest configuration", filterHint: "python -m pytest -k <expression>", reportHint: "python -m pytest --junitxml=report.xml" });
+  return result({ count: out.length, candidates: out, provenance: "detected from project files; nothing was run" }, out.length === 0 ? "No well-known test entry point found; pass a command to test_run." : out.map((x) => `${x.command}  (${x.source})`).join("\n"));
+}

@@ -170,7 +170,7 @@ exports.run = async function run() {
     const st = await vscode.commands.executeCommand("_codemcp.getStatus");
     const me = st.coordination.windows.find((w) => w.windowId === st.windowInstanceId);
     let n = 0;
-    const CATS = { read_file: "read", list_files: "read", search_text: "read", get_diagnostics: "read", find_symbols: "read", go_to_definition: "read", find_references: "read", ast_search: "read", edit_lines: "write", edit_apply: "write", lsp_rename: "read", ast_rewrite: "read", find_implementations: "read", document_symbols: "read", hover: "read", code_actions: "read", git_status: "read", git_diff: "read", git_log: "read", skill_list: "read", skill_read: "read", project_context: "read", memory_search: "read", memory_list: "read", memory_save: "write", memory_update: "write", memory_delete: "write", agent_spawn: "control", agent_list: "read", agent_get: "read", agent_wait: "read", agent_send: "control", agent_cancel: "control", agent_task_get: "read", edit_file: "write", write_file: "write", delete_path: "write", rename_path: "write", run_command: "execute" };
+    const CATS = { read_file: "read", list_files: "read", search_text: "read", get_diagnostics: "read", find_symbols: "read", go_to_definition: "read", find_references: "read", ast_search: "read", process_start: "execute", process_status: "read", process_output: "read", process_list: "read", process_cancel: "control", test_discover: "read", test_run: "execute", test_status: "read", test_failures: "read", test_cancel: "control", edit_lines: "write", edit_apply: "write", lsp_rename: "read", ast_rewrite: "read", find_implementations: "read", document_symbols: "read", hover: "read", code_actions: "read", git_status: "read", git_diff: "read", git_log: "read", skill_list: "read", skill_read: "read", project_context: "read", memory_search: "read", memory_list: "read", memory_save: "write", memory_update: "write", memory_delete: "write", agent_spawn: "control", agent_list: "read", agent_get: "read", agent_wait: "read", agent_send: "control", agent_cancel: "control", agent_task_get: "read", edit_file: "write", write_file: "write", delete_path: "write", rename_path: "write", run_command: "execute" };
     const tool = (name, args) => vscode.commands.executeCommand("_codemcp.bridgeCall", "exec", {
       requestId: "suite-" + ++n, operationId: "suite-op-" + n, callerId: "suite", windowInstanceId: st.windowInstanceId, workspaceIdentity: me.workspaceIdentity,
       activationGeneration: st.coordination.generation, tool: name, category: CATS[name], args, deadlineUnixMs: Date.now() + 60000,
@@ -312,6 +312,19 @@ exports.run = async function run() {
     assert.ok((await tool("run_command", { command: "echo suite-ran" })).content[0].text.includes("suite-ran"));
     assert.ok(vscode.window.terminals.some((t) => t.name.startsWith("CodeMCP:")), "the command is visible in a terminal");
     assert.equal((await sc("run_command", { command: "exit 3" })).exitCode, 3, "a failing command is not reported as success");
+
+    // background processes and test runs through the real host: real exit codes, staged cancellation, visible terminals
+    // (process.execPath is the editor binary here, not node: only shell builtins and system tools are used)
+    const sleeper = process.platform === "win32" ? "ping -n 40 127.0.0.1 > nul" : "sleep 40";
+    const bg = await sc("process_start", { command: sleeper });
+    assert.equal(bg.state, "running");
+    const cancelled = await sc("process_cancel", { processId: bg.processId });
+    assert.equal(cancelled.state, "cancelled");
+    assert.equal(cancelled.cancel, "confirmed");
+    const failedRun = await sc("test_run", { command: "exit 3" });
+    assert.equal(failedRun.state, "failed");
+    assert.equal(failedRun.exitCode, 3);
+    assert.equal((await sc("test_run", { command: "exit 0" })).state, "passed");
 
     // Memory (real Rust SQLite inside the real extension host), skills and context
     const saved = await sc("memory_save", { text: "Suite fact: staging deploys use blue-green", kind: "fact", confidence: 1 });

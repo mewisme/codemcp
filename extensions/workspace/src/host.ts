@@ -11,6 +11,7 @@ import { discoverSkills } from "./skills.js";
 import { fileURLToPath } from "node:url";
 import { astOf } from "./ast.js";
 import { editOf, ProposalStore } from "./edit.js";
+import { ProcessSupervisor } from "./processes.js";
 import type { EditorApi } from "./editor-api.js";
 import type { FileAccess, ToolResult } from "./files.js";
 import type { NativeApi } from "./native.js";
@@ -74,6 +75,7 @@ export class WorkspaceHost {
   private readonly running = new Set<AbortController>();
   private readonly cache = new ContextCache();
   private readonly proposals = new ProposalStore();
+  private readonly processes = new ProcessSupervisor();
 
   constructor(readonly deps: HostDeps) {
     this.cache.attach(deps.editor);
@@ -269,7 +271,7 @@ export class WorkspaceHost {
     try {
       result = entry === undefined
         ? this.workspaceInfo(env)
-        : await entry.run(env.args as Record<string, unknown>, { files: this.deps.files, editor: this.deps.editor, roots: this.deps.facts.workspaceRoots(), signal: ac.signal, memory: (id) => this.deps.memory(id), agents: (id) => this.deps.agents.open(id), context: this.cache, home: this.deps.home, regex: this.deps.native.api ? (p, ci) => new this.deps.native.api!.RegexSearch(p, ci) : undefined, ast: astOf(this.deps.native.api), edit: editOf(this.deps.native.api), proposals: this.proposals }, env);
+        : await entry.run(env.args as Record<string, unknown>, { files: this.deps.files, editor: this.deps.editor, roots: this.deps.facts.workspaceRoots(), signal: ac.signal, memory: (id) => this.deps.memory(id), agents: (id) => this.deps.agents.open(id), context: this.cache, home: this.deps.home, regex: this.deps.native.api ? (p, ci) => new this.deps.native.api!.RegexSearch(p, ci) : undefined, ast: astOf(this.deps.native.api), edit: editOf(this.deps.native.api), proposals: this.proposals, processes: this.processes }, env);
     } finally {
       clearTimeout(timer);
       this.running.delete(ac);
@@ -338,6 +340,7 @@ export class WorkspaceHost {
     for (const ac of this.running) ac.abort();
     this.cache.clear(); // cached context belongs to the workspace that was active
     this.proposals.clear();
+    void this.processes.clear(); // processes belong to the activation that started them
     this.deps.agents.fenceAll(); // agents belong to the generation that created them
   }
 

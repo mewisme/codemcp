@@ -7,7 +7,7 @@ export interface FileAccess {
   /** Text of an open document, if the file is open (dirty or not). */
   openDocument(uri: string): { text: string; dirty: boolean; version: number } | undefined;
   readDisk(uri: string): Promise<Uint8Array>;
-  stat(uri: string): Promise<{ size: number; kind: "file" | "directory" | "other" }>;
+  stat(uri: string): Promise<{ size: number; mtimeMs: number; kind: "file" | "directory" | "other" }>;
   /** Canonical filesystem path for `file:` URIs (symlinks resolved); undefined for other schemes. */
   realpath(uri: string): Promise<string | undefined>;
   /** Directory entries (names only). */

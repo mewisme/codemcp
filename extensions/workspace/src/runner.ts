@@ -10,6 +10,8 @@ export interface RunOptions {
   /** Called with masked output as it arrives (for the visible terminal). */
   onData?: (masked: string) => void;
   env?: NodeJS.ProcessEnv;
+  /** Called once with the child's process id. */
+  onSpawn?: (pid: number) => void;
 }
 
 export interface RunResult {
@@ -54,6 +56,7 @@ export function runCommand(o: RunOptions): Promise<RunResult> {
   return new Promise<RunResult>((resolve, reject) => {
     if (o.signal.aborted) return reject(new ProtocolError("Cancelled", "cancelled before start"));
     const child = spawn(o.command, { shell: true, cwd: o.cwd, env: safeEnv(env), stdio: ["ignore", "pipe", "pipe"], windowsHide: true, detached: process.platform !== "win32" });
+    if (child.pid !== undefined) o.onSpawn?.(child.pid);
     const head: Buffer[] = [];
     let headBytes = 0;
     let tail = Buffer.alloc(0);

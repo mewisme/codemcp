@@ -9,6 +9,7 @@ import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { PROTOCOL_VERSION, type ExecutionEnvelope, type WorkspaceRoot } from "@codemcp/protocol";
 import { CATALOG, type ToolCtx } from "../src/catalog.js";
 import { ContextCache } from "../src/context.js";
+import { ProcessSupervisor } from "../src/processes.js";
 import { ProposalStore } from "../src/edit.js";
 import { nodeFileAccess } from "../src/files-node.js";
 import { loadNative, type AgentEngineHandle } from "../src/native.js";
@@ -38,7 +39,8 @@ const agents = (identity: string): AgentEngineHandle | undefined => {
   return h;
 };
 const proposals = new ProposalStore();
-const ctx = (): ToolCtx => ({ files, editor, roots, signal: ac.signal, memory: () => undefined, agents, context: new ContextCache(), proposals, home: undefined });
+const processes = new ProcessSupervisor();
+const ctx = (): ToolCtx => ({ files, editor, roots, signal: ac.signal, memory: () => undefined, agents, context: new ContextCache(), proposals, processes, home: undefined });
 const env = (tool: string, args: Record<string, unknown>, who = "alice", generation = 1, identity = "ws1:AAA"): ExecutionEnvelope => ({ requestId: "r", operationId: "o", callerId: who, windowInstanceId: "w", workspaceIdentity: identity, activationGeneration: generation, tool, category: CATALOG[tool]!.category, args, deadlineUnixMs: Date.now() + 60_000 });
 const run = (tool: string, args: Record<string, unknown> = {}, who?: string, generation?: number, identity?: string) => CATALOG[tool]!.run(args, ctx(), env(tool, args, who, generation, identity));
 const sc = (r: Awaited<ReturnType<typeof run>>) => r.structuredContent;

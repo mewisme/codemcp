@@ -14,7 +14,7 @@ export function nodeFileAccess(openDocs: Map<string, { text: string; dirty: bool
     readDisk: async (uri) => new Uint8Array(await fsp.readFile(p(uri))),
     stat: async (uri) => {
       const s = await fsp.stat(p(uri));
-      return { size: s.size, kind: s.isFile() ? "file" : s.isDirectory() ? "directory" : "other" };
+      return { size: s.size, mtimeMs: s.mtimeMs, kind: s.isFile() ? "file" : s.isDirectory() ? "directory" : "other" };
     },
     realpath: async (uri) => {
       if (!uri.startsWith("file:")) return undefined;

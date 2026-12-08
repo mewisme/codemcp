@@ -24,6 +24,13 @@ listed does not exist; nothing reports success without doing the work.
 | `write_file` | write | yes | create, or replace with `overwrite`; open documents honour `expectedVersion` |
 | `delete_path` | write | yes | files go to the trash when the host has one; directories are deleted permanently (the prompt says so) and need `recursive` when non-empty |
 | `rename_path` | write | yes | same root, destination must not exist |
+| `process_start` | execute | yes | background command in a visible terminal; returns `processId` at once; same review and exact-command grant as `run_command`; at most 8 running |
+| `process_status`, `process_output`, `process_list` | read | no | state (running, exited, timed_out, cancelled, unknown), exit code, output paged by absolute offset (last 512 KiB kept, secrets masked); only the starting caller in the same activation can see a process |
+| `process_cancel` | control | no | stops the whole tree; `cancel` is requested, signal_sent, then confirmed once the process has exited, or unknown when termination cannot be confirmed |
+| `test_discover` | read | no | detects npm, cargo, go and pytest entry points from project files; runs nothing |
+| `test_run` | execute | yes | runs a test command; with `report` {junit or tap, path} results come from that file only if the command wrote it during this run (old, missing, unparseable and contradicting reports are named); otherwise the exit status; `wait:false`, `rerunOf` baseline |
+| `test_status`, `test_failures` | read | no | run state with counts and result source; failed cases with messages, or the output tail when no report exists |
+| `test_cancel` | control | no | same cancellation states as `process_cancel` |
 | `skill_list`, `skill_read` | read | no | see [intelligence.md](intelligence.md): precedence, progressive disclosure |
 | `project_context` | read | no | attributed, budgeted, secret-masked sections from editor sources |
 | `memory_search`, `memory_list` | read | no | private per-workspace memory with provenance |

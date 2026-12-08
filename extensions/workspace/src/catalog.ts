@@ -1,6 +1,9 @@
 import { fileURLToPath } from "node:url";
 import { ProtocolError, type ExecutionEnvelope, type WorkspaceRoot } from "@codemcp/protocol";
+import { resolveCwd, rootFsPath } from "./cwd.js";
 import { astSearch, outlineOf, type AstApi } from "./ast.js";
+import { processCancel, processList, processOutput, processStart, processStatus, testCancel, testDiscover, testFailures, testRun, testStatus } from "./exec-tools.js";
+import type { ProcessSupervisor } from "./processes.js";
 import { astRewrite, editApply, editLines, lspRename, type EditApi, type ProposalStore } from "./edit.js";
 import type { AgentEngineHandle } from "./native.js";
 import { ALL_SOURCES, buildContext, type ContextCache, type SourceId } from "./context.js";
@@ -38,6 +41,8 @@ export interface ToolCtx {
   edit?: EditApi | undefined;
   /** Edit proposals created by previews and consumed by edit_apply. */
   proposals: ProposalStore;
+  /** Background processes and test runs started for MCP callers. */
+  processes: ProcessSupervisor;
 }
 
 type Args = Record<string, unknown>;
@@ -72,13 +77,6 @@ function relLocs(roots: WorkspaceRoot[], locs: Loc[]): { items: { root: number; 
     else outside++;
   }
   return { items, outside };
-}
-
-function rootFsPath(roots: WorkspaceRoot[], index: number): string {
-  const r = roots[index];
-  if (!r) throw new ProtocolError("InvalidRequest", `no workspace root at index ${index}`);
-  if (r.scheme !== "file") throw new ProtocolError("UnsupportedCapability", "this tool needs a root on a real file system");
-  return fileURLToPath(r.uri);
 }
 
 async function listFiles(a: Args, c: ToolCtx): Promise<ToolResult> {
@@ -302,16 +300,9 @@ async function renamePath(a: Args, c: ToolCtx): Promise<ToolResult> {
 
 async function runCommandTool(a: Args, c: ToolCtx, env: ExecutionEnvelope): Promise<ToolResult> {
   const idx = rootIndex(a);
-  const rel = str(a, "cwd");
-  let cwdRel = "";
-  if (rel !== undefined && rel !== "" && rel !== ".") {
-    const t = await resolveTarget(c.files, c.roots, rel, idx, true);
-    const st = await c.files.stat(t.uri);
-    if (st.kind !== "directory") throw new ProtocolError("InvalidRequest", "cwd is not a directory");
-    cwdRel = t.rel;
-  }
-  const base = rootFsPath(c.roots, idx);
-  const cwd = cwdRel === "" ? base : `${base}/${cwdRel}`;
+  const dir = await resolveCwd(c.files, c.roots, idx, str(a, "cwd"));
+  const { cwd } = dir;
+  const cwdRel = dir.rel === "." ? "" : dir.rel;
   const command = str(a, "command") ?? "";
   const sink = c.editor.openTerminal(`CodeMCP: ${command.replace(/\s+/g, " ").slice(0, 40)}`);
   sink.write(`$ ${command}\r\n`);
@@ -459,6 +450,16 @@ export const CATALOG: Record<string, CatalogEntry> = {
   delete_path: { category: "write", run: deletePath },
   rename_path: { category: "write", run: renamePath },
   run_command: { category: "execute", run: runCommandTool },
+  process_start: { category: "execute", run: processStart },
+  process_status: { category: "read", run: processStatus },
+  process_output: { category: "read", run: processOutput },
+  process_list: { category: "read", run: processList },
+  process_cancel: { category: "control", run: processCancel },
+  test_discover: { category: "read", run: testDiscover },
+  test_run: { category: "execute", run: testRun },
+  test_status: { category: "read", run: testStatus },
+  test_failures: { category: "read", run: testFailures },
+  test_cancel: { category: "control", run: testCancel },
   skill_list: { category: "read", run: skillList },
   skill_read: { category: "read", run: skillRead },
   project_context: { category: "read", run: projectContext },
