@@ -31,6 +31,12 @@ listed does not exist; nothing reports success without doing the work.
 | `test_run` | execute | yes | runs a test command; with `report` {junit or tap, path} results come from that file only if the command wrote it during this run (old, missing, unparseable and contradicting reports are named); otherwise the exit status; `wait:false`, `rerunOf` baseline |
 | `test_status`, `test_failures` | read | no | run state with counts and result source; failed cases with messages, or the output tail when no report exists |
 | `test_cancel` | control | no | same cancellation states as `process_cancel` |
+| `debug_sessions`, `debug_breakpoints` | read | no | the editor's public Debug API: sessions with origin (codemcp or user), whether this client may drive them and the adapter capabilities reported at `initialize`; source breakpoints in the roots |
+| `debug_launch` | execute | yes, every time | starts a session from a launch.json name or an inline configuration; the configuration is shown in full |
+| `debug_adopt` | control | yes, every time | lets this client drive a session the user started; one caller, one activation; sessions of the user are otherwise refused |
+| `debug_control`, `debug_inspect` | control, read | control: yes (grantable per session) | continue, pause, step, terminate; threads, stack, scopes, variables (masked and bounded); adapters that refuse a request are reported as unsupported |
+| `debug_evaluate` | execute | yes, every time | evaluates inside the debuggee and can change its state |
+| `debug_breakpoint_add`, `debug_breakpoint_remove` | control | yes | removal only touches breakpoints this client added; credential files cannot hold breakpoints |
 | `skill_list`, `skill_read` | read | no | see [intelligence.md](intelligence.md): precedence, progressive disclosure |
 | `project_context` | read | no | attributed, budgeted, secret-masked sections from editor sources |
 | `memory_search`, `memory_list` | read | no | private per-workspace memory with provenance |
@@ -85,3 +91,5 @@ replayed. On Windows the whole tree is killed with `taskkill /T`; on Unix the pr
 * The approval modal is verified by unit tests and the gateway policy tests with a window double; clicking the real modal is
   not automated.
 * Remote-SSH was not available for verification; Remote-WSL (Cursor + Debian) ran every tool through the bridge and passed.
+
+Debug tools use only `vscode.debug` and `DebugSession.customRequest`; there is no route through editor internals. Sessions CodeMCP started end when the active workspace changes; the user's own sessions are never stopped by that. Adapter support differs by language: the extension-host suite proves launch, breakpoint, stack, variables, evaluate, stepping, adoption and termination against a Debug Adapter Protocol fixture, not against every real adapter.

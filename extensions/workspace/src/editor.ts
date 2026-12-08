@@ -1,5 +1,6 @@
 import * as vscode from "vscode";
 import { ProtocolError } from "@codemcp/protocol";
+import { vscodeDebug } from "./debug-editor.js";
 import type { CodeActionItem, DiagnosticItem, EditorApi, FileEdit, Loc, OutlineItem, SymbolItem, TerminalSink } from "./editor-api.js";
 
 const SEVERITY: DiagnosticItem["severity"][] = ["error", "warning", "information", "hint"];
@@ -34,7 +35,7 @@ function replaceAll(doc: vscode.TextDocument, text: string): vscode.Range {
 }
 
 /** The VS Code implementation of {@link EditorApi}: public, stable APIs only. */
-export function vscodeEditor(): EditorApi {
+export function vscodeEditor(subscriptions: vscode.Disposable[]): EditorApi {
   const openDoc = async (uri: vscode.Uri): Promise<vscode.TextDocument> => {
     try {
       return await vscode.workspace.openTextDocument(uri);
@@ -46,6 +47,7 @@ export function vscodeEditor(): EditorApi {
     if (!(await vscode.workspace.applyEdit(edit))) throw new ProtocolError("Conflict", "the editor refused the edit (the document changed or is read-only)");
   };
   return {
+    debug: vscodeDebug(subscriptions),
     activeContext() {
       const ed = vscode.window.activeTextEditor;
       const sel = ed && !ed.selection.isEmpty ? ed.selection : undefined;

@@ -2,6 +2,7 @@ import { fileURLToPath } from "node:url";
 import { ProtocolError, type ExecutionEnvelope, type WorkspaceRoot } from "@codemcp/protocol";
 import { resolveCwd, rootFsPath } from "./cwd.js";
 import { astSearch, outlineOf, type AstApi } from "./ast.js";
+import { debugAdopt, debugBreakpointAdd, debugBreakpointRemove, debugBreakpoints, debugControl, debugEvaluate, debugInspect, debugLaunch, debugSessions, type DebugRegistry } from "./debug.js";
 import { processCancel, processList, processOutput, processStart, processStatus, testCancel, testDiscover, testFailures, testRun, testStatus } from "./exec-tools.js";
 import type { ProcessSupervisor } from "./processes.js";
 import { astRewrite, editApply, editLines, lspRename, type EditApi, type ProposalStore } from "./edit.js";
@@ -43,6 +44,8 @@ export interface ToolCtx {
   proposals: ProposalStore;
   /** Background processes and test runs started for MCP callers. */
   processes: ProcessSupervisor;
+  /** Debug sessions CodeMCP started or adopted. */
+  debug: DebugRegistry;
 }
 
 type Args = Record<string, unknown>;
@@ -450,6 +453,15 @@ export const CATALOG: Record<string, CatalogEntry> = {
   delete_path: { category: "write", run: deletePath },
   rename_path: { category: "write", run: renamePath },
   run_command: { category: "execute", run: runCommandTool },
+  debug_sessions: { category: "read", run: debugSessions },
+  debug_launch: { category: "execute", run: debugLaunch },
+  debug_adopt: { category: "control", run: debugAdopt },
+  debug_control: { category: "control", run: debugControl },
+  debug_inspect: { category: "read", run: debugInspect },
+  debug_evaluate: { category: "execute", run: debugEvaluate },
+  debug_breakpoints: { category: "read", run: debugBreakpoints },
+  debug_breakpoint_add: { category: "control", run: debugBreakpointAdd },
+  debug_breakpoint_remove: { category: "control", run: debugBreakpointRemove },
   process_start: { category: "execute", run: processStart },
   process_status: { category: "read", run: processStatus },
   process_output: { category: "read", run: processOutput },

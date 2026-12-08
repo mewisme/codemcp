@@ -170,7 +170,7 @@ exports.run = async function run() {
     const st = await vscode.commands.executeCommand("_codemcp.getStatus");
     const me = st.coordination.windows.find((w) => w.windowId === st.windowInstanceId);
     let n = 0;
-    const CATS = { read_file: "read", list_files: "read", search_text: "read", get_diagnostics: "read", find_symbols: "read", go_to_definition: "read", find_references: "read", ast_search: "read", process_start: "execute", process_status: "read", process_output: "read", process_list: "read", process_cancel: "control", test_discover: "read", test_run: "execute", test_status: "read", test_failures: "read", test_cancel: "control", edit_lines: "write", edit_apply: "write", lsp_rename: "read", ast_rewrite: "read", find_implementations: "read", document_symbols: "read", hover: "read", code_actions: "read", git_status: "read", git_diff: "read", git_log: "read", skill_list: "read", skill_read: "read", project_context: "read", memory_search: "read", memory_list: "read", memory_save: "write", memory_update: "write", memory_delete: "write", agent_spawn: "control", agent_list: "read", agent_get: "read", agent_wait: "read", agent_send: "control", agent_cancel: "control", agent_task_get: "read", edit_file: "write", write_file: "write", delete_path: "write", rename_path: "write", run_command: "execute" };
+    const CATS = { read_file: "read", list_files: "read", search_text: "read", get_diagnostics: "read", find_symbols: "read", go_to_definition: "read", find_references: "read", ast_search: "read", debug_sessions: "read", debug_launch: "execute", debug_adopt: "control", debug_control: "control", debug_inspect: "read", debug_evaluate: "execute", debug_breakpoints: "read", debug_breakpoint_add: "control", debug_breakpoint_remove: "control", process_start: "execute", process_status: "read", process_output: "read", process_list: "read", process_cancel: "control", test_discover: "read", test_run: "execute", test_status: "read", test_failures: "read", test_cancel: "control", edit_lines: "write", edit_apply: "write", lsp_rename: "read", ast_rewrite: "read", find_implementations: "read", document_symbols: "read", hover: "read", code_actions: "read", git_status: "read", git_diff: "read", git_log: "read", skill_list: "read", skill_read: "read", project_context: "read", memory_search: "read", memory_list: "read", memory_save: "write", memory_update: "write", memory_delete: "write", agent_spawn: "control", agent_list: "read", agent_get: "read", agent_wait: "read", agent_send: "control", agent_cancel: "control", agent_task_get: "read", edit_file: "write", write_file: "write", delete_path: "write", rename_path: "write", run_command: "execute" };
     const tool = (name, args) => vscode.commands.executeCommand("_codemcp.bridgeCall", "exec", {
       requestId: "suite-" + ++n, operationId: "suite-op-" + n, callerId: "suite", windowInstanceId: st.windowInstanceId, workspaceIdentity: me.workspaceIdentity,
       activationGeneration: st.coordination.generation, tool: name, category: CATS[name], args, deadlineUnixMs: Date.now() + 60000,
@@ -325,6 +325,38 @@ exports.run = async function run() {
     assert.equal(failedRun.state, "failed");
     assert.equal(failedRun.exitCode, 3);
     assert.equal((await sc("test_run", { command: "exit 0" })).state, "passed");
+
+    // Debugging through the public Debug API against a real adapter (a Debug Adapter Protocol fixture run inline by the editor)
+    const waitFor = async (f, what) => { for (let i = 0; i < 80; i++) { const v = await f(); if (v) return v; await new Promise((r) => setTimeout(r, 100)); } throw new Error("timed out waiting for " + what); };
+    const program = vscode.Uri.joinPath(folder, "a.txt").fsPath;
+    const dbgBp = await sc("debug_breakpoint_add", { path: "a.txt", line: 1 });
+    const launched = await sc("debug_launch", { configuration: { type: "codemcp-fixture", request: "launch", name: "Fixture", program } });
+    assert.equal(launched.origin, "codemcp");
+    assert.equal(launched.capabilities.supportsEvaluateForHovers, true, JSON.stringify(launched));
+    const dsid = launched.sessionId;
+    const stack = await waitFor(async () => { const r = await sc("debug_inspect", { sessionId: dsid, what: "stack" }).catch(() => undefined); return r && r.frames.length > 0 ? r : undefined; }, "a stopped thread");
+    assert.equal(stack.frames[0].name, "main");
+    assert.equal(stack.frames[0].line, 2);
+    const scopes = await sc("debug_inspect", { sessionId: dsid, what: "scopes", frameId: stack.frames[0].id });
+    const vars = await sc("debug_inspect", { sessionId: dsid, what: "variables", variablesReference: scopes.scopes[0].variablesReference });
+    assert.equal(vars.variables.find((v) => v.name === "answer").value, "42");
+    assert.ok(!vars.variables.find((v) => v.name === "apiKey").value.includes("abcdefghijklmnopqrstuvwxyz"), "secret-looking values are masked");
+    assert.equal((await sc("debug_evaluate", { sessionId: dsid, expression: "answer + 1" })).result, "evaluated answer + 1");
+    assert.equal((await sc("debug_control", { sessionId: dsid, action: "stepOver" })).action, "stepOver");
+    assert.ok((await sc("debug_breakpoints", {})).breakpoints.some((b) => b.id === dbgBp.id && b.addedByCodeMcp), "the breakpoint is listed");
+    assert.equal((await sc("debug_breakpoint_remove", { ids: [dbgBp.id] })).removed, 1);
+    // a session the user starts is visible but refused until adopted
+    const userStarted = await vscode.debug.startDebugging(vscode.workspace.workspaceFolders[0], { type: "codemcp-fixture", request: "launch", name: "User session", program });
+    assert.ok(userStarted);
+    const userSession = await waitFor(async () => (await sc("debug_sessions", {})).sessions.find((x) => x.name === "User session"), "the user's session");
+    assert.equal(userSession.origin, "user");
+    assert.equal(userSession.controllable, false);
+    await assert.rejects(() => tool("debug_inspect", { sessionId: userSession.sessionId, what: "threads" }), /adopt/);
+    await sc("debug_adopt", { sessionId: userSession.sessionId });
+    assert.equal((await sc("debug_inspect", { sessionId: userSession.sessionId, what: "threads" })).threads[0].name, "main");
+    for (const id of [dsid, userSession.sessionId]) await sc("debug_control", { sessionId: id, action: "terminate" });
+    await waitFor(async () => (await sc("debug_sessions", {})).count === 0, "all sessions to end");
+    await assert.rejects(() => tool("debug_control", { sessionId: dsid, action: "continue" }), /no such debug session/);
 
     // Memory (real Rust SQLite inside the real extension host), skills and context
     const saved = await sc("memory_save", { text: "Suite fact: staging deploys use blue-green", kind: "fact", confidence: 1 });

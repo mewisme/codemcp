@@ -85,7 +85,7 @@ export function activate(context: vscode.ExtensionContext): void {
     native,
     now: () => Date.now(),
     files: vscodeFileAccess(),
-    editor: vscodeEditor(),
+    editor: vscodeEditor(context.subscriptions),
     home: os.homedir(),
     agents,
     memory: (identity) => openMemory(identity),

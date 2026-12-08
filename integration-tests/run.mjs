@@ -20,7 +20,7 @@ let failed = 0;
 for (const version of versions) {
   const vscodeExecutablePath = await downloadAndUnzipVSCode(version);
   for (const scenario of [
-    { name: "both", dev: ["extensions/ui", "extensions/workspace"], suite: "suite-both.cjs" },
+    { name: "both", dev: ["extensions/ui", "extensions/workspace", "integration-tests/debug-fixture"], suite: "suite-both.cjs" },
     { name: "missing", dev: ["extensions/ui"], suite: "suite-missing.cjs" },
   ]) {
     const work = mkdtempSync(join(tmpdir(), "codemcp-it-"));

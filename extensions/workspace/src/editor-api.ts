@@ -50,6 +50,48 @@ export interface FileEdit {
   expectedVersion?: number | undefined;
 }
 
+/** An inline debug configuration (the shape the editor requires). */
+export interface DebugConfig {
+  type: string;
+  request: string;
+  name: string;
+  [key: string]: unknown;
+}
+
+export interface DebugSessionInfo {
+  id: string;
+  name: string;
+  type: string;
+  request: string;
+  /** Adapter capabilities from its `initialize` response, when the editor reported them. */
+  capabilities?: Record<string, unknown> | undefined;
+  /** Thread the adapter last reported as stopped. */
+  stoppedThreadId?: number | undefined;
+}
+
+export interface BreakpointInfo {
+  id: string;
+  /** Workspace-relative locations are computed by the caller; this is the document URI. */
+  uri: string;
+  line: number;
+  enabled: boolean;
+  condition?: string | undefined;
+  logMessage?: string | undefined;
+}
+
+/** The editor's public debug API, reduced to what the tools need. Requests are DAP requests to the session's adapter. */
+export interface DebugApi {
+  sessions(): DebugSessionInfo[];
+  /** Starts a session from a launch.json configuration name or an inline configuration, in the folder `folderUri`. */
+  launch(config: string | DebugConfig, folderUri: string, noDebug: boolean): Promise<DebugSessionInfo>;
+  /** Sends a DAP request to a session's adapter and returns its body. */
+  request(sessionId: string, command: string, args: Record<string, unknown>): Promise<Record<string, unknown>>;
+  stop(sessionId: string): Promise<void>;
+  breakpoints(): BreakpointInfo[];
+  addBreakpoint(uri: string, line: number, opts: { condition?: string | undefined; logMessage?: string | undefined }): BreakpointInfo;
+  removeBreakpoints(ids: string[]): number;
+}
+
 export interface TerminalSink {
   write(text: string): void;
   /** Prints the final status line and leaves the terminal open for the user to read. */
@@ -92,6 +134,8 @@ export interface EditorApi {
   writeFile(uri: string, content: string, opts: { overwrite: boolean; expectedVersion?: number | undefined }): Promise<{ version: number | null }>;
   deletePath(uri: string, recursive: boolean): Promise<void>;
   renamePath(from: string, to: string): Promise<void>;
+  /** Debug sessions and breakpoints (public Debug API). */
+  debug: DebugApi;
   /** Opens a visible terminal for a command run. */
   openTerminal(title: string): TerminalSink;
 }

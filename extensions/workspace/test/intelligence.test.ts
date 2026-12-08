@@ -10,6 +10,7 @@ import { PROTOCOL_VERSION, type ExecutionEnvelope, type WorkspaceRoot } from "@c
 import { CATALOG, type MemoryHandle, type ToolCtx } from "../src/catalog.js";
 import { ContextCache } from "../src/context.js";
 import { ProcessSupervisor } from "../src/processes.js";
+import { DebugRegistry } from "../src/debug.js";
 import { ProposalStore } from "../src/edit.js";
 import { nodeFileAccess } from "../src/files-node.js";
 import { loadNative } from "../src/native.js";
@@ -44,7 +45,8 @@ const memory = (identity: string): MemoryHandle | undefined => {
 };
 const proposals = new ProposalStore();
 const processes = new ProcessSupervisor();
-const ctx = (): ToolCtx => ({ files, editor, roots, signal: ac.signal, memory, agents: () => undefined, context: cache, home, proposals, processes });
+const debug = new DebugRegistry(editor.debug);
+const ctx = (): ToolCtx => ({ files, editor, roots, signal: ac.signal, memory, agents: () => undefined, context: cache, home, proposals, processes, debug });
 const env = (tool: string, args: Record<string, unknown>, identity = "ws1:AAA", caller = "alice"): ExecutionEnvelope => ({ requestId: "r", operationId: "o", callerId: caller, windowInstanceId: "w", workspaceIdentity: identity, activationGeneration: 1, tool, category: CATALOG[tool]!.category, args, deadlineUnixMs: Date.now() + 60_000 });
 const run = (tool: string, args: Record<string, unknown> = {}, identity?: string, caller?: string) => CATALOG[tool]!.run(args, ctx(), env(tool, args, identity, caller));
 const sc = (r: Awaited<ReturnType<typeof run>>) => r.structuredContent;

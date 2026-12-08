@@ -1,0 +1,15 @@
+{
+  "name": "codemcp-debug-fixture",
+  "displayName": "CodeMCP debug adapter fixture (not shipped)",
+  "publisher": "codemcp-test",
+  "version": "0.0.0",
+  "private": true,
+  "engines": { "vscode": "^1.93.0" },
+  "main": "./extension.js",
+  "extensionKind": ["workspace"],
+  "activationEvents": ["onDebug"],
+  "capabilities": { "untrustedWorkspaces": { "supported": true } },
+  "contributes": {
+    "debuggers": [{ "type": "codemcp-fixture", "label": "CodeMCP fixture", "languages": ["plaintext"] }]
+  }
+}

@@ -5,7 +5,7 @@ import { promises as fsp } from "node:fs";
 import { join, relative, sep } from "node:path";
 import { fileURLToPath, pathToFileURL } from "node:url";
 import { ProtocolError } from "@codemcp/protocol";
-import type { ActiveContext, CodeActionItem, DiagnosticItem, EditorApi, FileEdit, Loc, OutlineItem, SymbolItem } from "../../src/editor-api.js";
+import type { BreakpointInfo, DebugSessionInfo, ActiveContext, CodeActionItem, DiagnosticItem, EditorApi, FileEdit, Loc, OutlineItem, SymbolItem } from "../../src/editor-api.js";
 import { applyPlan } from "../../src/textedit.js";
 
 export type OpenDocs = Map<string, { text: string; dirty: boolean; version: number }>;
@@ -52,9 +52,15 @@ export interface FakeEditor extends EditorApi {
   impls: Loc[];
   actions: CodeActionItem[];
   rename: { files: FileEdit[]; unsupported?: string };
+  /** Debug sessions the fake editor currently runs. */
+  debugSessions: DebugSessionInfo[];
+  /** Answers DAP requests of every fake session (throws to simulate an adapter refusing). */
+  adapter: (command: string, args: Record<string, unknown>) => Record<string, unknown>;
+  stopped: string[];
 }
 
 export function fakeEditor(open: OpenDocs): FakeEditor {
+  let bps: BreakpointInfo[] = [];
   const p = (uri: string): string => fileURLToPath(uri);
   const listeners = new Set<() => void>();
   const ed: FakeEditor = {
@@ -72,6 +78,9 @@ export function fakeEditor(open: OpenDocs): FakeEditor {
     impls: [],
     actions: [],
     rename: { files: [] },
+    debugSessions: [],
+    adapter: () => ({}),
+    stopped: [],
     async findFiles(root, glob, max) {
       const base = p(root.uri);
       const all: string[] = [];
@@ -88,6 +97,38 @@ export function fakeEditor(open: OpenDocs): FakeEditor {
     implementations: async () => ed.impls,
     codeActions: async () => ed.actions,
     renameEdits: async () => ed.rename,
+    debug: {
+      sessions: () => ed.debugSessions,
+      async launch(config, _folder, noDebug) {
+        const c = typeof config === "string" ? { type: "fake", request: "launch", name: config } : config;
+        const s: DebugSessionInfo = { id: `dbg-${ed.debugSessions.length + 1}-${Date.now()}`, name: c.name, type: c.type, request: c.request, capabilities: { supportsConfigurationDoneRequest: true, noDebug } };
+        ed.debugSessions.push(s);
+        return s;
+      },
+      async request(id, command, args) {
+        if (!ed.debugSessions.some((s) => s.id === id)) throw new ProtocolError("InvalidRequest", "no such debug session");
+        try {
+          return ed.adapter(command, args);
+        } catch (e) {
+          throw new ProtocolError("UnsupportedCapability", `the debug adapter refused ${command}: ${e instanceof Error ? e.message : "error"}`);
+        }
+      },
+      async stop(id) {
+        ed.stopped.push(id);
+        ed.debugSessions = ed.debugSessions.filter((s) => s.id !== id);
+      },
+      breakpoints: () => bps,
+      addBreakpoint(uri, line, o) {
+        const b: BreakpointInfo = { id: `bp-${bps.length + 1}-${Date.now()}`, uri, line, enabled: true, condition: o.condition, logMessage: o.logMessage };
+        bps.push(b);
+        return b;
+      },
+      removeBreakpoints(ids) {
+        const n = bps.filter((b) => ids.includes(b.id)).length;
+        bps = bps.filter((b) => !ids.includes(b.id));
+        return n;
+      },
+    },
     async applyWorkspaceEdit(files, o) {
       // all-or-nothing: check every document before changing any
       for (const f of files) {
