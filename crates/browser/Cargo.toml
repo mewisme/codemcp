@@ -1,0 +1,19 @@
+[package]
+name = "codemcp-browser"
+description = "Managed, isolated Chromium sessions driven over the DevTools protocol for CodeMCP browser tools"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+repository.workspace = true
+rust-version.workspace = true
+
+[dependencies]
+codemcp-cloudflare = { path = "../cloudflare" }
+futures-util = { version = "0.3", default-features = false, features = ["sink", "std"] }
+serde_json.workspace = true
+thiserror.workspace = true
+tokio = { version = "1", features = ["rt-multi-thread", "macros", "time", "sync", "process", "io-util", "net", "fs"] }
+tokio-tungstenite = "0.30"
+
+[lints]
+workspace = true

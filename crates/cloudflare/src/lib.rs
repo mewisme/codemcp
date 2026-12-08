@@ -9,6 +9,7 @@ pub use access::{
     AccessConfig, AccessError, AccessVerifier, HttpJwks, Identity, Jwk, JwksSource,
     validate_team_domain,
 };
+pub use jobguard::adopt as adopt_into_kill_on_close_job;
 pub use process::{
     Cloudflared, CloudflaredConfig, Mode, ProcessError, ProcessState, ProcessStatus, verify_binary,
 };
