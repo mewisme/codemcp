@@ -1,5 +1,6 @@
 import { fileURLToPath } from "node:url";
 import { ProtocolError, type ExecutionEnvelope, type WorkspaceRoot } from "@codemcp/protocol";
+import type { AgentEngineHandle } from "./native.js";
 import { ALL_SOURCES, buildContext, type ContextCache, type SourceId } from "./context.js";
 import type { EditorApi, Loc } from "./editor-api.js";
 import { readFile, resolveTarget, type FileAccess, type ReadFileArgs, type ToolResult } from "./files.js";
@@ -23,6 +24,8 @@ export interface ToolCtx {
   /** Opens the memory database of a workspace identity; undefined when the native module is unavailable. */
   memory: (identity: string) => MemoryHandle | undefined;
   context: ContextCache;
+  /** Opens the agent engine of a workspace identity; undefined when the native module is unavailable. */
+  agents: (identity: string) => AgentEngineHandle | undefined;
   /** Home directory of the workspace host (personal skills). */
   home: string | undefined;
 }
@@ -322,6 +325,53 @@ function fromMemoryError(e: unknown): ProtocolError {
 const memLine = (m: Record<string, unknown>): string => `[${String(m["id"])}] (${String(m["scope"])}, ${String(m["kind"])}, ${m["verified"] === true ? "verified by user" : "UNVERIFIED " + String(m["source"])}, confidence ${String(m["confidence"])}) ${String(m["text"])}`;
 const memList = (v: Record<string, unknown>): string => ((v["memories"] as Record<string, unknown>[]) ?? []).map(memLine).join("\n") || "No memories.";
 
+const AGENT_ACTIVE = new Set(["queued", "starting", "working"]);
+
+/** Calls the engine of this workspace with the caller's principal; the engine enforces ownership. */
+function agentCall(c: ToolCtx, env: ExecutionEnvelope, method: string, args: Record<string, unknown>): Record<string, unknown> {
+  const h = c.agents(env.workspaceIdentity);
+  if (!h) throw new ProtocolError("UnsupportedCapability", "agents need the native module, which is unavailable");
+  // Binding (generation and roots) is refreshed on every call, so an agent can only ever run for the generation that created it.
+  h.bind(env.activationGeneration, JSON.stringify(c.roots.map((r) => (r.scheme === "file" ? fileURLToPath(r.uri) : ""))));
+  try {
+    return JSON.parse(h.call(method, JSON.stringify(args), env.callerId)) as Record<string, unknown>;
+  } catch (e) {
+    throw fromMemoryError(e);
+  }
+}
+
+const agentLine = (a: Record<string, unknown>): string => `${String(a["agentId"])} [${String(a["state"])}] ${String(a["statusMessage"] ?? "")}${typeof a["result"] === "string" ? `\n\n${a["result"]}` : ""}`;
+
+function pickArgs(a: Args, keys: string[]): Record<string, unknown> {
+  const out: Record<string, unknown> = {};
+  for (const k of keys) if (a[k] !== undefined) out[k] = a[k];
+  return out;
+}
+
+async function agentSpawn(a: Args, c: ToolCtx, env: ExecutionEnvelope): Promise<ToolResult> {
+  const agent = agentCall(c, env, "spawn", pickArgs(a, ["prompt", "backend", "mode", "claims", "parentId", "timeoutMs", "idempotencyKey", "root"]));
+  const task = agentCall(c, env, "task_create", { taskId: agent["agentId"] });
+  return { content: text(`Started ${agentLine(agent)}\nUse agent_wait or agent_get with agentId ${String(agent["agentId"])}.`), structuredContent: { ...agent, _task: task } };
+}
+
+async function agentWait(a: Args, c: ToolCtx, env: ExecutionEnvelope): Promise<ToolResult> {
+  const end = Date.now() + num(a, "timeoutMs", 20_000);
+  for (;;) {
+    const agent = agentCall(c, env, "get", { agentId: a["agentId"] });
+    const done = !AGENT_ACTIVE.has(String(agent["state"]));
+    if (done || Date.now() >= end) return { content: text(agentLine(agent)), structuredContent: { ...agent, timedOut: !done } };
+    if (c.signal.aborted) throw new ProtocolError("Cancelled", "wait cancelled");
+    await new Promise<void>((r) => setTimeout(r, 300));
+  }
+}
+
+const agentSimple = (method: string): CatalogEntry["run"] => async (a, c, env) => {
+  const r = agentCall(c, env, method, pickArgs(a, ["agentId", "message", "ifRevision", "state", "parentId", "limit"]));
+  return { content: text(typeof r["agentId"] === "string" ? agentLine(r) : r), structuredContent: r };
+};
+
+const agentTask = (method: string): CatalogEntry["run"] => async (a, c, env) => ({ content: text("task"), structuredContent: agentCall(c, env, method, { taskId: a["taskId"] }) });
+
 export interface CatalogEntry {
   category: ExecutionEnvelope["category"];
   run(args: Args, ctx: ToolCtx, env: ExecutionEnvelope): Promise<ToolResult>;
@@ -347,6 +397,19 @@ export const CATALOG: Record<string, CatalogEntry> = {
   skill_list: { category: "read", run: skillList },
   skill_read: { category: "read", run: skillRead },
   project_context: { category: "read", run: projectContext },
+  agent_spawn: { category: "control", run: agentSpawn },
+  agent_list: { category: "read", run: async (a, c, env) => {
+    const r = agentCall(c, env, a["tree"] === true ? "tree" : "list", pickArgs(a, ["state", "parentId", "limit"]));
+    return { content: text(r), structuredContent: r };
+  } },
+  agent_get: { category: "read", run: agentSimple("get") },
+  agent_wait: { category: "read", run: agentWait },
+  agent_send: { category: "control", run: agentSimple("send") },
+  agent_cancel: { category: "control", run: agentSimple("cancel") },
+  // Internal: task operations routed by the gateway for the Tasks extension. Not in the advertised tool catalogue.
+  agent_task_get: { category: "read", run: agentTask("task_get") },
+  agent_task_update: { category: "read", run: agentTask("task_update") },
+  agent_task_cancel: { category: "control", run: agentTask("task_cancel") },
   memory_search: { category: "read", run: memoryCall("search", ["query", "scope", "limit", "session"], memList) },
   memory_list: { category: "read", run: memoryCall("list", ["scope", "limit", "beforeSeq", "session"], memList) },
   memory_save: { category: "write", run: memoryCall("save", ["text", "kind", "scope", "tags", "confidence", "session"], (v) => `Saved ${memLine(v)}`) },

@@ -40,7 +40,7 @@ const memory = (identity: string): MemoryHandle | undefined => {
   }
   return h;
 };
-const ctx = (): ToolCtx => ({ files, editor, roots, signal: ac.signal, memory, context: cache, home });
+const ctx = (): ToolCtx => ({ files, editor, roots, signal: ac.signal, memory, agents: () => undefined, context: cache, home });
 const env = (tool: string, args: Record<string, unknown>, identity = "ws1:AAA", caller = "alice"): ExecutionEnvelope => ({ requestId: "r", operationId: "o", callerId: caller, windowInstanceId: "w", workspaceIdentity: identity, activationGeneration: 1, tool, category: CATALOG[tool]!.category, args, deadlineUnixMs: Date.now() + 60_000 });
 const run = (tool: string, args: Record<string, unknown> = {}, identity?: string, caller?: string) => CATALOG[tool]!.run(args, ctx(), env(tool, args, identity, caller));
 const sc = (r: Awaited<ReturnType<typeof run>>) => r.structuredContent;

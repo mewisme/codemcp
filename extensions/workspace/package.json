@@ -6,12 +6,23 @@
   "publisher": "mewisme",
   "private": true,
   "license": "MIT",
-  "repository": { "type": "git", "url": "https://github.com/mewisme/codemcp" },
-  "engines": { "vscode": "^1.93.0" },
-  "categories": ["Other"],
+  "repository": {
+    "type": "git",
+    "url": "https://github.com/mewisme/codemcp"
+  },
+  "engines": {
+    "vscode": "^1.93.0"
+  },
+  "categories": [
+    "Other"
+  ],
   "main": "./dist/extension.js",
-  "extensionKind": ["workspace"],
-  "activationEvents": ["onStartupFinished"],
+  "extensionKind": [
+    "workspace"
+  ],
+  "activationEvents": [
+    "onStartupFinished"
+  ],
   "capabilities": {
     "untrustedWorkspaces": {
       "supported": "limited",
@@ -27,5 +38,18 @@
   },
   "dependencies": {
     "@codemcp/protocol": "workspace:*"
+  },
+  "contributes": {
+    "configuration": {
+      "title": "CodeMCP Workspace",
+      "properties": {
+        "codemcp.agents.codexPath": {
+          "type": "string",
+          "default": "",
+          "scope": "machine",
+          "description": "Absolute path of the codex program used by CodeMCP agents. Empty uses codex from PATH."
+        }
+      }
+    }
   }
 }

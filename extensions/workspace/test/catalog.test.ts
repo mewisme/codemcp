@@ -19,7 +19,7 @@ const open: OpenDocs = new Map();
 const editor = fakeEditor(open);
 const files = nodeFileAccess(open);
 const ac = new AbortController();
-const ctx = (): ToolCtx => ({ files, editor, roots, signal: ac.signal, memory: () => undefined, context: new ContextCache(), home: undefined });
+const ctx = (): ToolCtx => ({ files, editor, roots, signal: ac.signal, memory: () => undefined, context: new ContextCache(), agents: () => undefined, home: undefined });
 const env = (tool: string, category: ExecutionEnvelope["category"], args: Record<string, unknown>): ExecutionEnvelope => ({ requestId: "r", operationId: "o", callerId: "c", windowInstanceId: "w", workspaceIdentity: "ws", activationGeneration: 1, tool, category, args, deadlineUnixMs: Date.now() + 60_000 });
 const run = (tool: string, args: Record<string, unknown>) => CATALOG[tool]!.run(args, ctx(), env(tool, CATALOG[tool]!.category, args));
 const sc = (r: Awaited<ReturnType<typeof run>>) => r.structuredContent;
@@ -200,7 +200,9 @@ describe("catalogue parity", () => {
   it("the host implements exactly the tools the gateway advertises (and vice versa)", () => {
     const rs = readFileSync(join(__dirname, "../../../crates/gateway/src/tools.rs"), "utf8");
     const advertised = [...rs.matchAll(/^\s+name: "([a-z_]+)",/gm)].map((m) => m[1]!);
-    const implemented = ["workspace_info", ...Object.keys(CATALOG)];
+    // agent_task_* are internal operations the gateway routes for the Tasks extension; they are not advertised tools
+    const internal = ["agent_task_get", "agent_task_update", "agent_task_cancel"];
+    const implemented = ["workspace_info", ...Object.keys(CATALOG).filter((n) => !internal.includes(n))];
     expect(implemented.sort()).toEqual(advertised.sort());
     const categories = [...rs.matchAll(/name: "([a-z_]+)",[\s\S]*?category: Category::(\w+),/g)].map((m) => [m[1]!, m[2]!.toLowerCase()] as const);
     for (const [name, cat] of categories) if (name !== "workspace_info") expect(CATALOG[name]!.category, name).toBe(cat);

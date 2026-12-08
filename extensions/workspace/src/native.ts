@@ -9,7 +9,17 @@ export interface NativeApi {
   nativeInfo(): { version: string; protocolVersion: number; target: string };
   validateEnvelope(raw: string): string;
   echoAsync(value: string): Promise<string>;
+  AgentEngine: new (path: string, identity: string, scratch: string, codexPath?: string | null) => AgentEngineHandle;
   MemoryStore: new (path: string, identity: string) => { call(method: string, argsJson: string, principal: string): string; close(): void };
+}
+
+/** One workspace's agent engine (the NAPI AgentEngine). */
+export interface AgentEngineHandle {
+  call(method: string, argsJson: string, principal: string): string;
+  bind(generation: number, rootsJson: string): void;
+  fenceAll(): void;
+  readiness(): string;
+  close(): void;
 }
 
 export interface NativeLoadResult {

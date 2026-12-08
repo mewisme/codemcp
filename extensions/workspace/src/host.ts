@@ -5,6 +5,7 @@ import {
   type WorkspaceRoot,
 } from "@codemcp/protocol";
 import { CATALOG, type MemoryHandle } from "./catalog.js";
+import type { AgentEngineHandle } from "./native.js";
 import { ContextCache, buildContext, type SourceId } from "./context.js";
 import { discoverSkills } from "./skills.js";
 import { fileURLToPath } from "node:url";
@@ -38,6 +39,8 @@ export interface HostDeps {
   editor: EditorApi;
   /** Opens a workspace's memory database; undefined when the native module is unavailable. */
   memory(identity: string): MemoryHandle | undefined;
+  /** Agent engines per workspace identity. `fenceAll` stops every running agent (lease change or deactivation). */
+  agents: { open(identity: string): AgentEngineHandle | undefined; fenceAll(): void };
   /** Home directory of this host (personal skills). */
   home: string | undefined;
   now(): number;
@@ -128,6 +131,8 @@ export class WorkspaceHost {
           return await this.exec(req);
         case "memory.call":
           return this.reply(okResponse(req, this.id(), this.memoryCall(req.payload)));
+        case "agents.monitor":
+          return this.reply(okResponse(req, this.id(), this.agentsMonitor(req.payload)));
         case "skills.list":
           return this.reply(okResponse(req, this.id(), await this.skillsList()));
         case "context.build":
@@ -173,6 +178,27 @@ export class WorkspaceHost {
         if (inner instanceof ProtocolError) throw inner;
       }
       throw new ProtocolError("Internal", "memory operation failed");
+    }
+  }
+
+  /** The editor user's view of every agent (all controllers) and the right to cancel any of them. */
+  private agentsMonitor(p: Record<string, unknown>): Record<string, unknown> {
+    const identity = p["identity"];
+    if (typeof identity !== "string") throw new ProtocolError("InvalidRequest", "invalid agents request");
+    const h = this.deps.agents.open(identity);
+    if (!h) throw new ProtocolError("UnsupportedCapability", "agents need the native module, which is unavailable");
+    const cancel = p["cancel"];
+    try {
+      if (typeof cancel === "string") h.call("monitor_cancel", JSON.stringify({ agentId: cancel }), "editor-user");
+      return JSON.parse(h.call("monitor", "{}", "editor-user")) as Record<string, unknown>;
+    } catch (e) {
+      try {
+        const parsed = JSON.parse(e instanceof Error ? e.message : "") as { code?: string; message?: string };
+        if (typeof parsed.code === "string" && typeof parsed.message === "string") throw new ProtocolError(parsed.code as ProtocolError["code"], parsed.message);
+      } catch (inner) {
+        if (inner instanceof ProtocolError) throw inner;
+      }
+      throw new ProtocolError("Internal", "agent operation failed");
     }
   }
 
@@ -237,7 +263,7 @@ export class WorkspaceHost {
     try {
       result = entry === undefined
         ? this.workspaceInfo(env)
-        : await entry.run(env.args as Record<string, unknown>, { files: this.deps.files, editor: this.deps.editor, roots: this.deps.facts.workspaceRoots(), signal: ac.signal, memory: (id) => this.deps.memory(id), context: this.cache, home: this.deps.home }, env);
+        : await entry.run(env.args as Record<string, unknown>, { files: this.deps.files, editor: this.deps.editor, roots: this.deps.facts.workspaceRoots(), signal: ac.signal, memory: (id) => this.deps.memory(id), agents: (id) => this.deps.agents.open(id), context: this.cache, home: this.deps.home }, env);
     } finally {
       clearTimeout(timer);
       this.running.delete(ac);
@@ -285,6 +311,7 @@ export class WorkspaceHost {
   private abortRunning(): void {
     for (const ac of this.running) ac.abort();
     this.cache.clear(); // cached context belongs to the workspace that was active
+    this.deps.agents.fenceAll(); // agents belong to the generation that created them
   }
 
   dispose(): void {

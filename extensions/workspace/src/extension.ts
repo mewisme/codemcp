@@ -6,6 +6,7 @@ import * as vscode from "vscode";
 import { BRIDGE_COMMANDS } from "@codemcp/protocol";
 import { IDENTITY } from "./build.js";
 import type { MemoryHandle } from "./catalog.js";
+import type { AgentEngineHandle } from "./native.js";
 import { WorkspaceHost } from "./host.js";
 import { vscodeEditor } from "./editor.js";
 import { nodeFileAccess } from "./files-node.js";
@@ -59,6 +60,26 @@ export function activate(context: vscode.ExtensionContext): void {
     }
     return h;
   };
+  // One agent engine per workspace identity (its own database, scratch space and background runtime).
+  const engines = new Map<string, AgentEngineHandle>();
+  const agents = {
+    open: (identity: string): AgentEngineHandle | undefined => {
+      const api = native.api;
+      if (!api || !/^[A-Za-z0-9:_-]{1,128}$/.test(identity)) return undefined;
+      let h = engines.get(identity);
+      if (!h) {
+        const dir = path.join(context.globalStorageUri.fsPath, "agents");
+        mkdirSync(dir, { recursive: true });
+        const codex = vscode.workspace.getConfiguration("codemcp").get<string>("agents.codexPath", "").trim();
+        h = new api.AgentEngine(path.join(dir, `${identity.replace(/:/g, "_")}.sqlite`), identity, path.join(dir, "scratch"), codex === "" ? null : codex);
+        engines.set(identity, h);
+      }
+      return h;
+    },
+    fenceAll: (): void => {
+      for (const h of engines.values()) h.fenceAll();
+    },
+  };
   const host = new WorkspaceHost({
     identity: IDENTITY,
     native,
@@ -66,6 +87,7 @@ export function activate(context: vscode.ExtensionContext): void {
     files: vscodeFileAccess(),
     editor: vscodeEditor(),
     home: os.homedir(),
+    agents,
     memory: (identity) => openMemory(identity),
     facts: {
       remoteName: vscode.env.remoteName ?? null,
@@ -81,7 +103,7 @@ export function activate(context: vscode.ExtensionContext): void {
   context.subscriptions.push(
     vscode.commands.registerCommand(BRIDGE_COMMANDS.hello, (frame: unknown) => host.handle(frame)),
     vscode.commands.registerCommand(BRIDGE_COMMANDS.call, (frame: unknown) => host.handle(frame)),
-    { dispose: () => { host.unbind(); host.dispose(); for (const h of memoryHandles.values()) h.close(); memoryHandles.clear(); } },
+    { dispose: () => { host.unbind(); host.dispose(); for (const h of memoryHandles.values()) h.close(); memoryHandles.clear(); for (const h of engines.values()) h.close(); engines.clear(); } },
   );
 }
 

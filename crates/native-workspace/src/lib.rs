@@ -96,6 +96,133 @@ impl MemoryStore {
     }
 }
 
+/// Agent engine of one workspace: owns a small runtime that runs agent programs in the background. Calls are JSON in,
+/// JSON out and never block on an agent (long waits are polled by the caller).
+#[napi]
+pub struct AgentEngine {
+    engine: std::sync::Mutex<Option<codemcp_agents::Engine>>,
+    runtime: std::sync::Mutex<Option<tokio::runtime::Runtime>>,
+}
+
+fn agent_err(e: &codemcp_agents::AgentError) -> Error {
+    Error::new(
+        Status::InvalidArg,
+        serde_json::json!({"code": e.code(), "message": e.to_string()}).to_string(),
+    )
+}
+
+#[napi]
+impl AgentEngine {
+    /// Opens the engine. `codex_path` overrides the `codex` program (absolute path).
+    #[napi(constructor)]
+    pub fn new(
+        path: String,
+        identity: String,
+        scratch: String,
+        codex_path: Option<String>,
+    ) -> Result<Self> {
+        let runtime = tokio::runtime::Builder::new_multi_thread()
+            .worker_threads(2)
+            .enable_all()
+            .build()
+            .map_err(|e| Error::from_reason(e.to_string()))?;
+        let backend = codemcp_agents::CodexBackend::new(codex_path.map(std::path::PathBuf::from));
+        let cfg = codemcp_agents::Config::new(
+            vec![std::sync::Arc::new(backend)],
+            std::path::PathBuf::from(scratch),
+        );
+        let engine = codemcp_agents::Engine::open(
+            std::path::Path::new(&path),
+            &identity,
+            cfg,
+            runtime.handle().clone(),
+        )
+        .map_err(|e| agent_err(&e))?;
+        Ok(Self {
+            engine: std::sync::Mutex::new(Some(engine)),
+            runtime: std::sync::Mutex::new(Some(runtime)),
+        })
+    }
+
+    fn with<T>(&self, f: impl FnOnce(&codemcp_agents::Engine) -> T) -> Result<T> {
+        let g = self
+            .engine
+            .lock()
+            .map_err(|_| Error::from_reason("engine poisoned"))?;
+        g.as_ref()
+            .map(f)
+            .ok_or_else(|| Error::from_reason("engine closed"))
+    }
+
+    /// Runs one engine method.
+    #[napi]
+    pub fn call(&self, method: String, args_json: String, principal: String) -> Result<String> {
+        let args: serde_json::Value = serde_json::from_str(&args_json).map_err(|_| {
+            agent_err(&codemcp_agents::AgentError::Invalid(
+                "arguments are not valid JSON".into(),
+            ))
+        })?;
+        self.with(|e| codemcp_agents::dispatch(e, &method, &args, &principal))?
+            .map(|v| v.to_string())
+            .map_err(|e| agent_err(&e))
+    }
+
+    /// Binds the engine to the active generation and workspace roots (file system paths); agents of any other
+    /// generation are interrupted.
+    #[napi]
+    pub fn bind(&self, generation: i64, roots_json: String) -> Result<()> {
+        let roots: Vec<String> = serde_json::from_str(&roots_json)
+            .map_err(|_| Error::from_reason("roots must be a JSON list"))?;
+        self.with(|e| {
+            e.bind(
+                generation,
+                roots.into_iter().map(std::path::PathBuf::from).collect(),
+            )
+        })
+    }
+
+    /// The workspace was deactivated: stop everything.
+    #[napi]
+    pub fn fence_all(&self) -> Result<()> {
+        self.with(codemcp_agents::Engine::fence_all)
+    }
+
+    /// Whether the agent program is installed and answers.
+    #[napi]
+    pub fn readiness(&self) -> Result<String> {
+        let rt = self
+            .runtime
+            .lock()
+            .map_err(|_| Error::from_reason("runtime poisoned"))?;
+        let rt = rt
+            .as_ref()
+            .ok_or_else(|| Error::from_reason("engine closed"))?;
+        let g = self
+            .engine
+            .lock()
+            .map_err(|_| Error::from_reason("engine poisoned"))?;
+        let e = g
+            .as_ref()
+            .ok_or_else(|| Error::from_reason("engine closed"))?;
+        Ok(rt.block_on(e.readiness()).to_string())
+    }
+
+    /// Stops all agents and releases the database and the runtime.
+    #[napi]
+    pub fn close(&self) {
+        if let Ok(mut g) = self.engine.lock()
+            && let Some(e) = g.take()
+        {
+            e.shutdown();
+        }
+        if let Ok(mut r) = self.runtime.lock()
+            && let Some(rt) = r.take()
+        {
+            rt.shutdown_timeout(std::time::Duration::from_secs(5));
+        }
+    }
+}
+
 /// Async proof that work runs off the extension host's JavaScript thread.
 #[napi]
 pub async fn echo_async(value: String) -> Result<String> {

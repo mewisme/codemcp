@@ -10,7 +10,7 @@ const FACTS = { remoteName: null, platform: "win32", arch: "x64", isTrusted: () 
 
 describe("WorkspaceHost", () => {
   it("serves status in an untrusted workspace with zero folders and says so", async () => {
-    const host = new WorkspaceHost({ identity: ID, native: { state: { state: "unavailable", reason: "r" } }, facts: FACTS, files: nodeFileAccess(), editor: fakeEditor(new Map()), memory: () => undefined, home: undefined, now: () => 0 });
+    const host = new WorkspaceHost({ identity: ID, native: { state: { state: "unavailable", reason: "r" } }, facts: FACTS, files: nodeFileAccess(), editor: fakeEditor(new Map()), memory: () => undefined, agents: { open: () => undefined, fenceAll: () => undefined }, home: undefined, now: () => 0 });
     await host.handle(encodeEnvelope(makeRequest("h", "hello", {}, { windowInstanceId: "w" })));
     const r = parseEnvelope((await host.handle(encodeEnvelope(makeRequest("s", "status", {}, { windowInstanceId: "w" })))).frame);
     expect(r.payload).toMatchObject({ trusted: false, workspaceFolders: 0, native: { state: "unavailable" } });
@@ -22,8 +22,9 @@ describe("WorkspaceHost", () => {
       validateEnvelope: () => { throw new Error('{"code":"PayloadTooLarge","message":"frame exceeds the size limit"}'); },
       echoAsync: async (v) => v,
       MemoryStore: class { call(): string { return "{}"; } close(): void {} } as unknown as NativeApi["MemoryStore"],
+      AgentEngine: class {} as unknown as NativeApi["AgentEngine"],
     };
-    const host = new WorkspaceHost({ identity: ID, native: { state: { state: "loaded", version: "0.1.0" }, api: native }, facts: FACTS, files: nodeFileAccess(), editor: fakeEditor(new Map()), memory: () => undefined, home: undefined, now: () => 0 });
+    const host = new WorkspaceHost({ identity: ID, native: { state: { state: "loaded", version: "0.1.0" }, api: native }, facts: FACTS, files: nodeFileAccess(), editor: fakeEditor(new Map()), memory: () => undefined, agents: { open: () => undefined, fenceAll: () => undefined }, home: undefined, now: () => 0 });
     expect(parseEnvelope((await host.handle("anything")).frame).error).toMatchObject({ code: "PayloadTooLarge" });
   });
 
@@ -33,15 +34,16 @@ describe("WorkspaceHost", () => {
       validateEnvelope: () => { throw new Error("C:\\Users\\someone\\secret.txt exploded"); },
       echoAsync: async (v) => v,
       MemoryStore: class { call(): string { return "{}"; } close(): void {} } as unknown as NativeApi["MemoryStore"],
+      AgentEngine: class {} as unknown as NativeApi["AgentEngine"],
     };
-    const host = new WorkspaceHost({ identity: ID, native: { state: { state: "loaded" }, api: native }, facts: FACTS, files: nodeFileAccess(), editor: fakeEditor(new Map()), memory: () => undefined, home: undefined, now: () => 0 });
+    const host = new WorkspaceHost({ identity: ID, native: { state: { state: "loaded" }, api: native }, facts: FACTS, files: nodeFileAccess(), editor: fakeEditor(new Map()), memory: () => undefined, agents: { open: () => undefined, fenceAll: () => undefined }, home: undefined, now: () => 0 });
     const e = parseEnvelope((await host.handle("x")).frame).error;
     expect(e?.code).toBe("Internal");
     expect(e?.message).not.toMatch(/someone|secret/);
   });
 
   it("unbind refuses later requests until a new hello", async () => {
-    const host = new WorkspaceHost({ identity: ID, native: { state: { state: "loaded" } }, facts: FACTS, files: nodeFileAccess(), editor: fakeEditor(new Map()), memory: () => undefined, home: undefined, now: () => 0 });
+    const host = new WorkspaceHost({ identity: ID, native: { state: { state: "loaded" } }, facts: FACTS, files: nodeFileAccess(), editor: fakeEditor(new Map()), memory: () => undefined, agents: { open: () => undefined, fenceAll: () => undefined }, home: undefined, now: () => 0 });
     await host.handle(encodeEnvelope(makeRequest("h", "hello", {}, { windowInstanceId: "w" })));
     host.unbind();
     const r = parseEnvelope((await host.handle(encodeEnvelope(makeRequest("p", "ping", {}, { windowInstanceId: "w" })))).frame);
@@ -53,7 +55,7 @@ describe("WorkspaceHost final-execution fence", () => {
   const roots = [{ name: "proj", uri: "file:///work/proj", scheme: "file", authority: "", index: 0 }];
   const mk = () => new WorkspaceHost({
     identity: ID, native: { state: { state: "loaded", version: "0.1.0" } },
-    facts: { ...FACTS, isTrusted: () => true, workspaceFolderCount: () => 1, workspaceRoots: () => roots }, now: () => Date.now(), files: nodeFileAccess(), editor: fakeEditor(new Map()), memory: () => undefined, home: undefined,
+    facts: { ...FACTS, isTrusted: () => true, workspaceFolderCount: () => 1, workspaceRoots: () => roots }, now: () => Date.now(), files: nodeFileAccess(), editor: fakeEditor(new Map()), memory: () => undefined, agents: { open: () => undefined, fenceAll: () => undefined }, home: undefined,
   });
   const send = async (h: WorkspaceHost, id: string, method: string, payload: Record<string, unknown>) =>
     parseEnvelope((await h.handle(encodeEnvelope(makeRequest(id, method, payload, { windowInstanceId: "w1" })))).frame);
