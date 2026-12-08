@@ -20,3 +20,7 @@ Severity: P0 blocks the foundation milestone; P1 blocks a later milestone; P2 de
 | R14 | Not an OS sandbox: shell can reach beyond workspace | P0 (disclosure) | design | documented honestly; approvals + trust gate; no sandbox claim | 6/11 |
 | R15 | Clock non-monotonic breaks lease logic | P1 | S5 | never fence on wall clock | 2 |
 | R16 | Windsurf/VSCodium/ARM/macOS untested | P2 | env | unverified cells, CI-only builds | 11 |
+
+## Resolution at the release candidate
+
+Evidence for every risk rated P0 is in [../traceability.md](../traceability.md#risk-register-resolution-foundation-risks-rated-p0). Remaining open items: R5 (Remote-SSH), R8 (real OpenAI and Cloudflare Named Tunnel runs), R16 (macOS, ARM64, Windsurf, VSCodium) are environment-blocked and listed in [../support-matrix.md](../support-matrix.md).
