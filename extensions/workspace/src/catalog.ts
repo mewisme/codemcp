@@ -2,6 +2,7 @@ import { fileURLToPath } from "node:url";
 import { ProtocolError, type ExecutionEnvelope, type WorkspaceRoot } from "@codemcp/protocol";
 import { resolveCwd, rootFsPath } from "./cwd.js";
 import { gitCommitApply, gitCommitPlan, gitConflicts, gitHunks, gitResolvePreview, gitShow, type CommitPlanStore, type VcsApi } from "./gitops.js";
+import { reviewAssist, reviewImport, reviewStart, reviewStatus, type ReviewStore } from "./review.js";
 import { resourceList, resourceRead } from "./resources.js";
 import { integrateAgent } from "./agent-integrate.js";
 import { astGrammarInstall, astGrammars, type GrammarFetch } from "./grammars.js";
@@ -48,6 +49,8 @@ export interface ToolCtx {
   grammarFetch?: (() => GrammarFetch | undefined) | undefined;
   /** Diff reading and commit rules (native module); undefined when it is unavailable. */
   vcs?: VcsApi | undefined;
+  /** Reviews started by review_diff, review_commit and review_branch. */
+  reviews: ReviewStore;
   /** Commit plans created by git_commit_plan and consumed by git_commit_apply. */
   commitPlans: CommitPlanStore;
   /** Edit proposals created by previews and consumed by edit_apply. */
@@ -513,6 +516,12 @@ export const CATALOG: Record<string, CatalogEntry> = {
   agent_wait: { category: "read", run: agentWait },
   agent_send: { category: "control", run: agentSimple("send") },
   resource_read: { category: "read", run: (a, c, env) => resourceRead(a, c, env, (tool, args) => CATALOG[tool]!.run(args, c, { ...env, tool, category: CATALOG[tool]!.category, args })) },
+  review_diff: { category: "read", run: reviewStart("diff") },
+  review_commit: { category: "read", run: reviewStart("commit") },
+  review_branch: { category: "read", run: reviewStart("branch") },
+  review_assist: { category: "control", run: (a, c, env) => reviewAssist(a, c, env, (tool, args) => CATALOG[tool]!.run(args, c, { ...env, tool, category: CATALOG[tool]!.category, args })) },
+  review_import: { category: "read", run: reviewImport },
+  review_status: { category: "read", run: (a, c, env) => reviewStatus(a, c, env, (tool, args) => CATALOG[tool]!.run(args, c, { ...env, tool, category: CATALOG[tool]!.category, args })) },
   resource_list: { category: "read", run: async () => resourceList() },
   agent_cancel: { category: "control", run: agentSimple("cancel") },
   agent_revive: { category: "control", run: agentSimple("revive") },

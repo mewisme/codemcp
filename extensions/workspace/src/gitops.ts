@@ -122,6 +122,23 @@ async function diffAgainst(c: ToolCtx, cwd: string, against: "head" | "index" | 
   return text(r);
 }
 
+const REV = /^[A-Za-z0-9._/~^@{}+-]{1,100}$/;
+
+/** What a review looks at. */
+export type DiffSource = { kind: "worktree"; against: "head" | "index" | "staged"; paths: string[] } | { kind: "commit"; rev: string } | { kind: "branch"; base: string };
+
+/** The unified diff of a review source plus the repository snapshot it was taken from. */
+export async function diffOf(c: ToolCtx, cwd: string, s: DiffSource): Promise<{ text: string; head: string | null; description: string }> {
+  const snap = await snapshot(c, cwd);
+  if (s.kind === "worktree") return { text: await diffAgainst(c, cwd, s.against, s.paths), head: snap.head, description: `working tree against ${s.against}` };
+  const rev = s.kind === "commit" ? s.rev : s.base;
+  if (!REV.test(rev) || rev.startsWith("-")) throw new ProtocolError("InvalidRequest", "the revision is not a plain revision");
+  const args = s.kind === "commit" ? ["show", "--format=", "--no-color", "--no-ext-diff", "--no-textconv", "--no-renames", "--patch", rev, "--"] : [...DIFF, `${rev}...HEAD`, "--"];
+  const r = await git(c, cwd, args, { maxBytes: MAX_DIFF });
+  if (r.truncated) throw new ProtocolError("InvalidRequest", "the diff is larger than 2 MB");
+  return { text: text(r), head: snap.head, description: s.kind === "commit" ? `commit ${rev}` : `branch against ${rev}` };
+}
+
 async function userStaged(c: ToolCtx, cwd: string): Promise<string[]> {
   const r = await git(c, cwd, ["diff", "--cached", "--name-only", "-z", "--no-renames"]);
   return text(r).split("\0").filter(Boolean);
@@ -152,7 +169,6 @@ export async function gitHunks(a: Args, c: ToolCtx): Promise<ToolResult> {
   return result({ against, base: snap, files: out, untracked: (await untracked(c, cwd)).slice(0, 500), userStaged: await userStaged(c, cwd) }, `${out.length} changed file(s), ${out.reduce((n, f) => n + f.hunks.length, 0)} hunk(s) against ${against}.`);
 }
 
-const REV = /^[A-Za-z0-9._/~^@{}+-]{1,100}$/;
 
 /** `git_show`: one commit's metadata and bounded patch. */
 export async function gitShow(a: Args, c: ToolCtx): Promise<ToolResult> {

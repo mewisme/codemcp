@@ -12,6 +12,7 @@ import { ContextCache } from "../src/context.js";
 import { DebugRegistry } from "../src/debug.js";
 import { ProposalStore } from "../src/edit.js";
 import { CommitPlanStore } from "../src/gitops.js";
+import { ReviewStore } from "../src/review.js";
 import { nodeFileAccess } from "../src/files-node.js";
 import { nodeGrammarFetch } from "../src/grammars.js";
 import { loadNative } from "../src/native.js";
@@ -37,7 +38,7 @@ describe.skipIf(!net)("pinned grammar assets over the real network", () => {
   let roots: WorkspaceRoot[];
   const open = new Map<string, { text: string; dirty: boolean; version: number }>();
   const editor = fakeEditor(open);
-  const ctxFor = (native: ReturnType<typeof loadNative>["api"]): ToolCtx => ({ files: nodeFileAccess(open), editor, roots, signal: new AbortController().signal, memory: () => undefined, context: new ContextCache(), agents: () => undefined, home: undefined, proposals: new ProposalStore(), commitPlans: new CommitPlanStore(), processes: new ProcessSupervisor(), debug: new DebugRegistry(editor.debug), ast: astOf(native), grammarFetch: () => nodeGrammarFetch() });
+  const ctxFor = (native: ReturnType<typeof loadNative>["api"]): ToolCtx => ({ files: nodeFileAccess(open), editor, roots, signal: new AbortController().signal, memory: () => undefined, context: new ContextCache(), agents: () => undefined, home: undefined, proposals: new ProposalStore(), commitPlans: new CommitPlanStore(), reviews: new ReviewStore(), processes: new ProcessSupervisor(), debug: new DebugRegistry(editor.debug), ast: astOf(native), grammarFetch: () => nodeGrammarFetch() });
   const env = (tool: string): ExecutionEnvelope => ({ requestId: "r", operationId: "o", callerId: "c", windowInstanceId: "w", workspaceIdentity: "ws", activationGeneration: 1, tool, category: CATALOG[tool]!.category, args: {}, deadlineUnixMs: Date.now() + 120_000 });
 
   beforeAll(() => {
