@@ -43,13 +43,27 @@ different scheme, and an unknown `Host` is refused (403) before any router sees 
    guards, scopes and challenges; do **not** put an Access application in front of this hostname (OAuth clients cannot
    present an Access JWT). If OAuth is switched off or its host changes, the route answers 403 immediately while the
    tunnel stays up. The OAuth origin's own loopback listener is OAuth's, not the tunnel's, and is not required by it.
-5. Status (`tunnel.cloudflare.status`, the Connections page) distinguishes `connecting`, `waiting_for_remote_config`
+5. Status (`tunnel.cloudflare.status`, Control Center → Connections → Cloudflare Named) distinguishes `connecting`, `waiting_for_remote_config`
    (registered with the Edge but the Dashboard has not sent a usable route: requests get 503), `ready`, `retrying`,
    `auth_failed` (the Edge refused the connector permanently: wrong or revoked token), `failed` (gave up) and
    `stopped`. A hostname is only usable in `ready`.
 
 Reconfiguring starts the replacement connector first and retires the old one afterwards (the Edge load-balances the
 connectors of one tunnel). If the Edge refuses the replacement the old tunnel keeps serving and the error is returned.
+
+### In the editor (Control Center → Connections → Cloudflare Named)
+
+Token, hostname, mode and the Access fields are edited in one form (no sequence of native prompts). The token is kept in SecretStorage
+under the same key as before; the page shows only *Stored* / *Not stored*, and a blank token box never changes or deletes it. Access is
+the default; the form never switches a hostname to OAuth by itself, and turning the tunnel on is refused on the fields until the token,
+hostname and (in Access mode) team domain, audience, at least one allowed caller and one tool category are set. Turning it on asks first.
+The page names what is true: *Configured*, *Connecting*, *Waiting for remote configuration*, *Ready*, *Auth failed*, *Unavailable*. **Ready**
+means the connector is registered and Cloudflare sent its routes; it does not mean the public hostname was tried end to end. If the
+gateway serves a different hostname than the setting, the page says so.
+
+Once a hostname is saved, the page shows the Dashboard route to create: the hostname (with Copy) and `http://127.0.0.1:53138` as a
+**Dashboard compatibility hint only**. The connector answers requests inside the gateway and never contacts that address; nothing listens on it,
+and the deprecated `named.originPort` stays ignored and is not shown as a control.
 
 ## Quick Tunnel (development only)
 

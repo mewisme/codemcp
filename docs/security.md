@@ -74,6 +74,29 @@ off by default and documented as against OpenAI's terms as written (`docs/provid
 | Browser profile | One persistent profile (absolute, never the personal profile of Chrome, Edge, Brave, Chromium, Vivaldi or Opera, snap and flatpak included), one owner (attach or `profile_in_use`, never a competitor), explicit loopback debugging port, no `--headless`/`--enable-automation` on the real profile, tabs closed without closing the browser, profile never deleted; cookies and storage are never read or logged | `managed_profile.rs`, `managed_config.rs` (`every_chromium_family_personal_profile_is_refused`) |
 | Residual | The live ChatGPT page is not verified by tests (selectors tuned by hand, may break); an owner who enables this accepts the account and terms risk | `docs/support-matrix.md` |
 
+## Control Center forms
+
+The Control Center page is an untrusted renderer. Besides the allowlisted `ready`, `navigate`, `action` and `filter` messages it can send
+`form.submit` and `form.cancel`. Both are decoded field by field in `extensions/codemcp/src/ui/forms/decode.ts`: the form id must be in the registry, every
+field id must belong to that form, values must have the declared kind and bounds, objects must be plain, and anything else drops the whole message
+(counted, never answered). The page cannot name a setting key, a secret key, a command, a gateway method, a path or a URL: the registry
+(`src/ui/forms/registry.ts`) maps field ids to a user-level setting, a secret, or a managed-agents key, and `FormHost` is the only code that writes them.
+
+| Threat | Control |
+| --- | --- |
+| A forged or oversized form message | strict decode, 64 KiB cap, unknown ids/keys/prototype keys dropped; a deprecated field or a secret sent as a plain value is refused |
+| A page that guesses values | the host re-validates every value (hostname, origins, ranges, key shape) and cross-field rules (a Named Tunnel cannot be enabled without token, hostname and Access fields) before any write |
+| Overwriting a change made elsewhere | each field carries the revision it was loaded with; a mismatch refuses the save (secrets included) unless the person chose "save only the others" |
+| Secret in transit | a typed secret crosses the page-to-host message once, for a declared secret field only, as an explicit replace; it is never in a state message, result, log, error, saved page state or the DOM after the save. A blank box sends nothing |
+| Deleting a secret by accident | only an explicit delete operation, after a native confirmation with Cancel as the default |
+| Silent exposure | turning the Named Tunnel on, allowing an installed browser and choosing its program ask first, with the same text as the commands |
+| Workspace override or wrong level | writes are user-level only; the value is read back and a workspace value that overrides it is reported as a failure |
+| Untrusted workspace | every save is refused while Workspace Trust is off |
+| Partial writes reported as success | the result lists applied and failed fields; "Saved" only when every field was written and read back |
+
+Nothing about OAuth, the gateway's authentication, tunnels or managed-agent execution changed: managed agent settings go through the existing
+`managed.configure`, and saving them starts, stops and restarts nothing.
+
 ## Threat model
 
 | Attack | Defence | Evidence | Status |

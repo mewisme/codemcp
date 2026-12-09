@@ -57,3 +57,4 @@ what ran is in [audit/verification.md](audit/verification.md) and the measuremen
 | R3 two active leases / gateway owners | SQLite compare-and-set plus OS lock; cross-process and 100+ randomized race tests |
 | R4 stale request executes in another workspace | Binding at admission and dispatch, host fence; `gateway/tests/{ipc,governance}.rs`, handoff e2e |
 | R14 not an OS sandbox | Stated in README, `docs/security.md`, UI text; no sandbox claim anywhere |
+| Control Center forms, Authentication and Settings pages | `extensions/codemcp/src/ui/forms/*`, `webview/forms.ts`, `presentation/{connections,settings}-page.ts`, ADR-0041 | `forms.test.ts`, `oauth-presentation.test.ts`, host suite (form messages), `integration-tests/visual/forms.mjs` (real window) | verified; real cloud / OAuth client authorization not run |

@@ -27,13 +27,13 @@ and none of those credentials is accepted on it (nor is an OAuth token accepted 
      in front of this hostname would block the OAuth clients.
    * Reverse proxy: forward `Host: mcp.example.com` unchanged to `localOriginUrl`. The gateway compares the `Host` header
      with the configured name and never reads `X-Forwarded-*`.
-3. Run **Test** (`oauth.test`). From the gateway it fetches the public metadata documents, checks that the advertised
+3. Run **Run discovery check** (`oauth.test`; it checks CodeMCP's own metadata and endpoints and does not prove that a client can sign in). From the gateway it fetches the public metadata documents, checks that the advertised
    resource and issuer equal your configuration, that `S256` is offered and that `/mcp` without a token answers `401` with
    the `resource_metadata` challenge.
 4. Copy the **MCP URL** into the client. The client discovers the authorization server itself.
 5. The first connection opens a browser page ("Waiting for approval in VS Code") and a prompt in the active window. It
    names the client, how it identified itself, where the result will be sent and the scopes. Approve once; the grant is then
-   listed under *Connections*.
+   listed under *Authentication → Authorized clients*.
 6. **Revoke** one connection or all of them at any time. Revocation is immediate: the very next request is refused.
 
 ## Scopes
@@ -106,7 +106,7 @@ the bearer token. It is never reachable through the OAuth origin, which always r
 
 ## In the editor
 
-OAuth is operated from the CodeMCP Control Center (**Connections → MCP clients (OAuth)**) and a few commands; there is no
+OAuth is operated from the CodeMCP Control Center (**Authentication**) and a few commands; there is no
 separate tool. The steps:
 
 1. **Enable OAuth.** Choose *OAuth (recommended for remote clients)*, or run *CodeMCP: Enable OAuth…*. If no stable HTTPS URL is

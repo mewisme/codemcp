@@ -55,7 +55,7 @@ You need **Visual Studio Code 1.147 or newer** (Stable or Insiders). No Rust too
    SSH or Dev Container window VS Code installs it on the remote host, which needs the package for the remote platform.
 3. Trust the workspace. Open the **CodeMCP** view and use **Activate Here**.
 4. For a local MCP client, open the **Control Center** (the button in the Workspace view, or the status bar item), go to
-   **Connections**, turn on **Local MCP HTTP** (setting `codemcp.localHttp.enabled`; it is off by default, so nothing listens
+   **Connections → Local MCP**, turn on **Local MCP HTTP** (setting `codemcp.localHttp.enabled`; it is off by default, so nothing listens
    until you do), then choose **Copy connection…** and paste it into your MCP client (streamable HTTP with a bearer token on
    a loopback address).
 

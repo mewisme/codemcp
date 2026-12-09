@@ -25,9 +25,10 @@ with the reason; `Gateway unavailable` instead of any provider state when the ga
 
 ## Control Center (`CodeMCP: Open Control Center`, or the status bar item)
 
-One tab per window; opening it again reveals it; reloading restores the section only. The navigation has three groups:
-**Core** (Overview, Operations, Permissions, Connections), **Integrations** (Chat Tasks, Managed Agents, Providers, Browser) and **Advanced** (Tools & Data,
-Diagnostics). Vocabulary: *CodeMCP* is the extension and its runtime, an *MCP client* is a caller, a *provider* is an external
+One tab per window; opening it again reveals it. Reloading the window, or switching away from the tab, restores the section and any
+**non-secret** edits that were not saved yet (a typed secret is never kept). The navigation has three groups: **Core** (Overview,
+Operations, Permissions, Connections, Authentication), **Integrations** (Chat Tasks, Managed Agents, Providers, Browser) and **Advanced** (Settings,
+Tools & Data, Diagnostics). The status chips above the page truncate instead of widening it, and the page has no horizontal scroll down to a very narrow editor group. Vocabulary: *CodeMCP* is the extension and its runtime, an *MCP client* is a caller, a *provider* is an external
 chat service, a *chat task* is the workflow you carry out by hand, a *browser* is a runtime adapter.
 
 | Destination | Shows | Actions |
@@ -39,7 +40,9 @@ chat service, a *chat task* is the workflow you carry out by hand, a *browser* i
 | Managed Agents | the setup (honest status: Not enabled, Not ready with the first failing check in words, or Ready; the five-item readiness checklist; connector, browser, Chrome profile folder and agents at once), the tree of managed agents with a state word and meaning each, and for the chosen agent its progress, journal, the canonical result and, separately and folded, the last visible ChatGPT reply | Enable…, Disable…, Check readiness, Set connector…, Choose browser…, Chrome profile folder…, Agents at once…, Cancel agent…, Copy result, Open in Operations |
 | Providers | each provider's state, when it was last verified, the privacy mode its chats use, and what Log in / Done signing in / Check sign-in / Disconnect / Forget mean | the same verbs as the sidebar |
 | Browser | Integrated Browser as the default, the installed-browser opt-in, each adapter's real state, open sessions | Choose backend, Test, Choose installed browser, Rescan, Turn installed browsers off, Close all sessions |
-| Connections | the four ways in, each with its own label and state (OAuth connection, OpenAI Secure Tunnel, Cloudflare ingress, chat providers under Providers); **MCP clients (OAuth)** with the authentication mode, the HTTPS URL, the MCP URL, the local address to route a tunnel to and the self-test; **Authorized clients**; Local MCP (off by default; turning it on or off never touches the other connections), OpenAI Secure Tunnel, Cloudflare Named (truthful states: off, connecting, waiting for route, ready, token refused, failed), Cloudflare Quick (development only): absent, off, retrying and rejected are different states; how each is authenticated (folded) | Turn Local MCP on/off, Copy connection (only while Local MCP is on), Set/Update key or token, Turn on/off, Test, Reconnect, Start/Stop Quick; Enable/Disable OAuth, Set or Change HTTPS URL, Copy MCP URL, Test connection, Review pending connection, Revoke, Revoke all |
+| Connections | how a client or a hosted service reaches CodeMCP: one row per transport (OpenAI Secure Tunnel, Cloudflare Named, Cloudflare Quick, Local MCP) with its real state and one **Configure** action; each opens its own screen with the form that edits it (see Forms) | Test connection, Reconnect, Start/Stop Quick, Copy connection (asks first) |
+| Authentication | OAuth for MCP clients, separate from the transports: **Overview**, **Authorized clients**, **Configuration** and **Diagnostics** as sections of one page (see below) | Enable/Disable, Copy MCP URL, Run discovery check, Review pending connection…, Revoke…, Set HTTPS URL… |
+| Settings | every editable `codemcp.*` setting in one searchable page, grouped; each shows its default, where its value comes from and what saving does; the three deprecated keys are listed read-only | Save, Cancel, Reset to default per field |
 | Diagnostics | every check with its state, expected fallbacks, versions, protocol, bind address (loopback), tool count, recent requests | Copy diagnostics, Refresh, Settings, Restart gateway… |
 | Tools & Data | Activity & Approvals (queue, decisions, filterable tool-call table), Reviews & Experiments, Skills, Memory | Manage memory…, Open the audit log |
 
@@ -63,13 +66,33 @@ that shows it is visible, at its own cadence (agents 3 s, the rest 5–15 s), an
 that is still attached is applied. A view redraws only when what it would show changed, so selection, expansion and focus
 survive. Measured in a real window: `docs/audit/ui-refactor.md`.
 
+## Forms
+
+Routine configuration is edited on the page, not through a chain of Input Boxes. A form is described by the host (the registry in
+`src/ui/forms/registry.ts`); the page draws it from text nodes and can answer only with field ids the host listed.
+
+- **Where forms are**: Connections → OpenAI, Cloudflare Named and Local MCP; Browser; Providers (sign-in checks); Managed Agents (connector,
+  app id, browser, profile folder, agents at once); Settings (all 18 active settings, searchable).
+- **Draft rules**: nothing is saved while typing. A field edited and not saved is marked *(edited)*; a refresh from the editor, the
+  gateway or `settings.json` updates untouched fields and never replaces what you are typing, the focus or the caret (it waits while an
+  input method is composing). **Save** sends only the edited fields and shows *Saved* only after the host has written and read each
+  value back; **Cancel** drops the edits; **Reset to default** is per field. Enter saves from a text field.
+- **A change made elsewhere** while a form is open (for example in `settings.json`, another window, or after a secret changed) is flagged on the field with
+  *Use the new value* / *Keep mine*, and Save refuses rather than overwriting; *Save only the fields that did not change elsewhere* saves the rest.
+- **Secrets** (OpenAI API key, Named Tunnel token) show only *Stored* / *Not stored*. Typing a new value replaces the stored one on Save;
+  an empty box keeps it; **Remove…** asks first. The typed value exists only in the page's memory until Save, Cancel, leaving the section or closing the page; it is not part of the saved page state and is never drawn back.
+- **Asked first**: turning the Named Tunnel on, allowing an installed browser, choosing its program, removing a secret. These use the same native confirmation (Cancel is the default) as before.
+- **Not atomic**: settings and secrets are separate stores, so a save applies secrets first and `enabled` switches last, stops at the first failure and says which fields were applied and which were not.
+- **Not forms** (kept, with their own confirmations): permission modes, turning managed agents on or off, Quick Tunnel, copying a connection or token, revoking grants, the OS file pickers and the installed-browser chooser.
+- **Native fallback**: `CodeMCP: Cloudflare: Set Named Tunnel Token` and `CodeMCP: OpenAI Tunnel: Set ID and API Key` open the form; the native password box is used only if the Control Center cannot open.
+
 ## OAuth connections (MCP clients)
 
 OAuth is one more way an MCP client reaches CodeMCP, on its own HTTPS origin. The editor is where you turn it on and where you
 approve each client once; the server side is described in `docs/oauth.md`. Nothing here starts a tunnel: choosing OAuth only
 configures CodeMCP, and the page shows the local address your own tunnel or proxy must route to.
 
-**Control Center → Connections → MCP clients (OAuth).**
+**Control Center → Authentication.** Sections: *Overview*, *Authorized clients*, *Configuration* (mode, HTTPS URL), *Diagnostics* (discovery checks, advanced facts, troubleshooting). The overview keeps two facts apart: **discovery** (CodeMCP's own self-test of its metadata and endpoints) and **client authorization** (a real client that signed in and was approved). It reads *Discovery checks passed · Client authorization not verified* until a client has been approved, and a failure the gateway reports (for example `invalid_client`) stays visible as that failure.
 
 - *Status badge*: Ready, Not configured, Needs an HTTPS URL, Off, Starting…, Unreachable, awaiting approval, Error, or Unknown
   when the gateway has not said. **Ready** appears only when the gateway reports `ready` and the last self-test, if there was
@@ -77,10 +100,10 @@ configures CodeMCP, and the page shows the local address your own tunnel or prox
 - *Authentication mode* (radio group): **OAuth (recommended for remote clients)**, **Bearer token (local)**, **No authentication
   (local dev only — loopback only)**. No authentication asks for an explicit confirmation that states the risk, is refused by
   the gateway while a tunnel or OAuth origin is configured, lasts only until the gateway restarts, and shows a warning banner on
-  the page and a **Connections** row in the sidebar while it is active. Switching back to a bearer token needs no confirmation.
+  the page and an **Authentication** row in the sidebar while it is active. Switching back to a bearer token needs no confirmation.
 - *Buttons*: **Enable** / **Disable**, **Set HTTPS URL…** / **Change HTTPS URL…** (an Input Box; an https origin only, checked
   like the gateway), **Copy MCP URL** (disabled, with the reason as text, until the state is Ready or awaiting approval; it
-  copies the public MCP URL and nothing secret), **Test connection** (each check as Passed or Failed, never raw JSON), **Review
+  copies the public MCP URL and nothing secret), **Run discovery check** (each check as Passed or Failed, never raw JSON; it does not prove a client can sign in), **Review
   pending connection…** when a request waits. Changing the HTTPS URL says first that every authorized client stops working.
 - *Advanced*: local port, permissions offered, the development origin and a diagnostics line; *Troubleshooting*: the common
   causes in plain words (URL mismatch, metadata not reachable, unsupported registration, a failed PKCE step, refused
@@ -155,7 +178,7 @@ the block is escaped like the rest of the page, and the decision rules are uncha
 | Local MCP | `codemcp.localHttp.enabled` (machine scope, default off: no socket, token or `mcp-endpoint.json` while off) |
 | Browser & providers | `codemcp.browser.backend`, `codemcp.browser.external.enabled`, `codemcp.browser.external.executablePath`, `codemcp.browser.headless`, `codemcp.providers.verifyInContext` |
 
-The Control Center is a friendly way to reach them; it keeps no settings of its own.
+The Control Center → Settings page edits all 18 active settings at the user level (never at workspace level; a workspace value that would override one is reported, not ignored) and lists the three deprecated keys read-only with their reason. It keeps no settings of its own; `CodeMCP: Open Settings` still opens the editor's Settings UI.
 
 ## Approvals
 
