@@ -62,6 +62,7 @@
   "command.oauth.enable.title": "Enable OAuth…",
   "command.oauth.disable.title": "Disable OAuth…",
   "command.oauth.setPublicUrl.title": "Set OAuth Public URL…",
+  "command.oauth.switchIngress.title": "Switch OAuth Address (Named / Quick Tunnel)…",
   "command.oauth.test.title": "Test OAuth Connection",
   "command.oauth.setMode.title": "Choose How MCP Clients Authenticate…",
   "command.oauth.revoke.title": "Revoke Authorized MCP Client…",

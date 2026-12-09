@@ -27,6 +27,8 @@ export type OAuthIngress = (typeof OAUTH_INGRESS)[number];
 export interface OAuthStatus {
   enabled: boolean;
   ingress: OAuthIngress;
+  /** The tunnels OAuth could be published through right now (a Named Tunnel in OAuth mode, a Quick Tunnel). */
+  available: ("named" | "quick")[];
   /** State of the tunnel that carries the origin (named or quick ingress). */
   tunnel?: { state: string; lastError?: string };
   state: OAuthState;
@@ -154,6 +156,7 @@ export function parseOAuthStatus(raw: unknown): OAuthStatus | undefined {
     const status: OAuthStatus = {
       enabled: bool(field(o, "enabled"), "enabled"),
       ingress: ((): OAuthIngress => { const v = field(o, "ingress"); return v === undefined ? "manual" : oneOf(v, OAUTH_INGRESS, "ingress"); })(),
+      available: ((): ("named" | "quick")[] => { const v = field(o, "available"); return Array.isArray(v) ? v.filter((x): x is "named" | "quick" => x === "named" || x === "quick") : []; })(),
       state: oneOf(field(o, "state"), OAUTH_STATES, "state"),
       issuer: safeUrl(field(o, "issuer"), "issuer"),
       mcpUrl: safeUrl(field(o, "mcpUrl"), "mcpUrl"),
@@ -294,9 +297,18 @@ export function identityLabel(identity: ClientIdentity, host: string): string {
 }
 
 export const MODE_LABELS: Record<AuthMode, { label: string; text: string }> = {
-  oauth: { label: "OAuth (recommended for remote clients)", text: "Remote MCP clients connect through a public HTTPS address and you approve each client once in the editor. CodeMCP publishes it for you: through your Named Tunnel when one is set up in OAuth mode, otherwise through a Quick Tunnel it starts when needed (development: the address changes whenever it restarts)." },
-  bearer: { label: "Bearer token (local)", text: "Clients on this machine send the random token CodeMCP creates. It changes whenever the gateway restarts." },
-  none: { label: "No authentication (local dev only — loopback only)", text: "Any program on this machine can call CodeMCP without a token. Only for local development. The gateway refuses it while a tunnel or OAuth origin is configured." },
+  oauth: {
+    get label() { return tr("OAuth (recommended for remote clients)"); },
+    get text() { return tr("Remote MCP clients connect through a public HTTPS address and you approve each client once in the editor. CodeMCP publishes it for you: through your Named Tunnel when one is set up in OAuth mode, otherwise through a Quick Tunnel it starts when needed (development: the address changes whenever it restarts)."); },
+  },
+  bearer: {
+    get label() { return tr("Bearer token (all connections)"); },
+    get text() { return tr("Every connection that uses a token (clients on this machine and the Quick Tunnel) sends the random token CodeMCP creates. It changes whenever the gateway restarts."); },
+  },
+  none: {
+    get label() { return tr("No authentication (local dev only — loopback only)"); },
+    get text() { return tr("Any program on this machine can call CodeMCP without a token. Only for local development. The gateway refuses it while a tunnel or OAuth origin is configured."); },
+  },
 };
 
 export const noAuthRisk = (): string => tr("Any program or web page that can reach 127.0.0.1 on this machine can use the active workspace's tools without a token. Writes and commands still follow the permission mode, but nothing proves who is asking. This lasts until the gateway restarts, is refused while a tunnel or OAuth origin is configured, and never applies to remote clients.");

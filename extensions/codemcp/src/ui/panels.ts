@@ -5,7 +5,7 @@ import type { Approvals } from "./approvals.js";
 import { cancelAgent, checkReadiness, chooseBrowser, configureConnector, copyResult, disableManaged, enableManaged, setMaxAgents, setProfileFolder, showAgents, type ManagedFlowDeps } from "./managed-flow.js";
 import { isManagedAgentId, type ManagedConfig } from "./managed.js";
 import { vscodeManagedFlowUi } from "./managed-vscode.js";
-import { copyUrl, disableOAuth, enableOAuth, reviewPending, revokeAll, revokeGrant, setMode as setAuthMode, setPublicUrl, showClients, testConnection, type OAuthFlowDeps } from "./oauth-flow.js";
+import { copyUrl, disableOAuth, enableOAuth, reviewPending, revokeAll, revokeGrant, setMode as setAuthMode, setPublicUrl, showClients, switchIngress, testConnection, type OAuthFlowDeps } from "./oauth-flow.js";
 import type { OAuthConsent } from "./oauth-consent.js";
 import { AUTH_MODES, GRANT_ID, isAuthMode, MODE_LABELS, type AuthMode } from "./oauth.js";
 import { vscodeOAuthFlowUi } from "./oauth-vscode.js";
@@ -304,6 +304,7 @@ export function registerPanels(context: vscode.ExtensionContext, d: PanelDeps): 
     vscode.commands.registerCommand("codemcp.oauth.copyUrl", guard(tr("copy the OAuth MCP URL"), () => copyUrl(oauthFlow))),
     vscode.commands.registerCommand("codemcp.oauth.enable", guard(tr("turn OAuth on"), () => enableOAuth(oauthFlow))),
     vscode.commands.registerCommand("codemcp.oauth.disable", guard(tr("turn OAuth off"), async () => { await disableOAuth(oauthFlow); })),
+    vscode.commands.registerCommand("codemcp.oauth.switchIngress", guard(tr("switch the OAuth address"), () => switchIngress(oauthFlow))),
     vscode.commands.registerCommand("codemcp.oauth.setPublicUrl", guard(tr("set the OAuth public URL"), () => setPublicUrl(oauthFlow))),
     vscode.commands.registerCommand("codemcp.oauth.test", guard(tr("test OAuth"), () => testConnection(oauthFlow))),
     vscode.commands.registerCommand("codemcp.oauth.setMode", (arg?: unknown) => guard(tr("change how MCP clients authenticate"), async () => {

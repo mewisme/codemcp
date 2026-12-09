@@ -94,6 +94,21 @@ export async function enableOAuth(d: OAuthFlowDeps): Promise<void> {
   }
 }
 
+/** Moves OAuth between the Named Tunnel and a Quick Tunnel. The public address changes, so this says so and asks first. */
+export async function switchIngress(d: OAuthFlowDeps): Promise<void> {
+  const status = await statusOf(d);
+  if (status?.enabled !== true) { d.ui.warn(tr("Turn OAuth on before switching its address.")); return; }
+  if ((status.ingress !== "named" && status.ingress !== "quick") || !status.available.includes("named")) { d.ui.info(tr("There is nothing to switch to: the Named Tunnel must be set up in OAuth mode first.")); return; }
+  const target = status.ingress === "named" ? "quick" : "named";
+  const where = target === "named" ? tr("your Named Tunnel") : tr("a Quick Tunnel");
+  const has = status.grants.total > 0 ? ` ${tr("{0} authorized client(s) will stop working.", status.grants.total)}` : "";
+  if (!(await d.ui.confirm(tr("Switch the OAuth address?"), `${tr("OAuth will move to {0}. The public address changes, so every authorized client stops working and must connect again; you approve each one again.", where)}${has}`, tr("Switch address")))) return;
+  await d.gateway("oauth.configure", { enabled: true, ingress: target, confirmIssuerChange: true });
+  await d.refresh();
+  const after = d.state().oauth;
+  d.ui.info(tr("OAuth now uses {0}{1}.", where, after?.issuer ? `: ${after.issuer}` : ""));
+}
+
 export async function setPublicUrl(d: OAuthFlowDeps): Promise<void> {
   const status = await statusOf(d);
   const origin = await askUrl(d, status?.issuer ?? "");

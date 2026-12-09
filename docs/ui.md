@@ -97,7 +97,7 @@ configures CodeMCP, and the page shows the local address your own tunnel or prox
 - *Status badge*: Ready, Not configured, Needs an HTTPS URL, Off, Starting…, Unreachable, awaiting approval, Error, or Unknown
   when the gateway has not said. **Ready** appears only when the gateway reports `ready` and the last self-test, if there was
   one, passed; otherwise the badge says the test failed.
-- *Authentication mode* (radio group): **OAuth (recommended for remote clients)**, **Bearer token (local)**, **No authentication
+- *Authentication mode* (radio group): **OAuth (recommended for remote clients)**, **Bearer token (all connections)**, **No authentication
   (local dev only — loopback only)**. No authentication asks for an explicit confirmation that states the risk, is refused by
   the gateway while a tunnel or OAuth origin is configured, lasts only until the gateway restarts, and shows a warning banner on
   the page and an **Authentication** row in the sidebar while it is active. Switching back to a bearer token needs no confirmation.

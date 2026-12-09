@@ -67,6 +67,7 @@ export const ACTIONS = {
   "oauth.enable": cmd("codemcp.oauth.enable"),
   "oauth.disable": cmd("codemcp.oauth.disable"),
   "oauth.setPublicUrl": cmd("codemcp.oauth.setPublicUrl"),
+  "oauth.switchIngress": cmd("codemcp.oauth.switchIngress"),
   "oauth.copyUrl": cmd("codemcp.oauth.copyUrl"),
   "oauth.test": cmd("codemcp.oauth.test"),
   "oauth.reviewPending": cmd("codemcp.oauth.reviewPending"),

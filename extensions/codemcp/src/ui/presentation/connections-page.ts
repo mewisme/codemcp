@@ -103,6 +103,8 @@ function named(st: UiState, forms: Forms): Block[] {
   }
   if (form) blocks.push({ t: "form", form });
   blocks.push({ t: "buttons", label: tr("Named tunnel actions"), items: [{ label: tr("Reconnect"), icon: "debug-restart", action: "cloudflare.named.reconnect", ...(c?.namedEnabled === true ? {} : { disabledReason: tr("Turn the Named Tunnel on and save first.") }) }] });
+  // Always visible: this is the Service URL the Cloudflare Dashboard route asks for. It is the OAuth loopback origin when the gateway has one.
+  blocks.push({ t: "copy", label: tr("Service URL for the Cloudflare Dashboard route"), text: st.oauth?.localOriginUrl !== undefined && st.oauth.localOriginUrl !== "" ? st.oauth.localOriginUrl : DASHBOARD_SERVICE_HINT });
   blocks.push({ t: "text", small: true, text: tr("Ready means the connector is registered and Cloudflare sent its routes. It does not prove that your public hostname answers end to end; try it from a client.") });
   const guide: Block[] = configured === ""
     ? [{ t: "text", text: tr("Enter and save the public hostname to see the Dashboard route to create.") }]

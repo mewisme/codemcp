@@ -100,7 +100,7 @@ describe("Authentication page", () => {
     expect(button(on, "Run discovery check")?.disabledReason).toBeUndefined();
     const radios = page(on, "configuration").blocks.find((b) => b.t === "radios");
     expect(radios && radios.t === "radios" ? radios.items.map((i) => [i.id, i.label, i.checked]) : []).toEqual([
-      ["oauth", "OAuth (recommended for remote clients)", true], ["bearer", "Bearer token (local)", false], ["none", "No authentication (local dev only — loopback only)", false],
+      ["oauth", "OAuth (recommended for remote clients)", true], ["bearer", "Bearer token (all connections)", false], ["none", "No authentication (local dev only — loopback only)", false],
     ]);
   });
   it("selects Bearer token when OAuth is off and the gateway says so, and none while the gateway has not said", () => {
@@ -209,7 +209,7 @@ describe("what a page button can reach", () => {
   });
   it("maps every OAuth action onto a contributed command and nothing else", () => {
     const ids = Object.keys(ACTIONS).filter((k) => k.startsWith("oauth."));
-    expect(ids.sort()).toEqual(["oauth.copyUrl", "oauth.disable", "oauth.enable", "oauth.reviewPending", "oauth.revoke", "oauth.revokeAll", "oauth.setMode", "oauth.setPublicUrl", "oauth.test"]);
+    expect(ids.sort()).toEqual(["oauth.copyUrl", "oauth.disable", "oauth.enable", "oauth.reviewPending", "oauth.revoke", "oauth.revokeAll", "oauth.setMode", "oauth.setPublicUrl", "oauth.switchIngress", "oauth.test"]);
     for (const id of ids) { const spec = ACTIONS[id as keyof typeof ACTIONS]; expect(spec.kind === "command" && titles.has(spec.command), id).toBe(true); }
   });
   it("accepts only known modes and listed grants as targets, and the page can name no other thing", () => {

@@ -379,6 +379,12 @@
         "icon": "$(globe)"
       },
       {
+        "command": "codemcp.oauth.switchIngress",
+        "title": "%command.oauth.switchIngress.title%",
+        "category": "%command.category%",
+        "icon": "$(arrow-swap)"
+      },
+      {
         "command": "codemcp.oauth.test",
         "title": "%command.oauth.test.title%",
         "category": "%command.category%",

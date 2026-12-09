@@ -1,7 +1,7 @@
 import { describe, expect, it } from "vitest";
 import { ProtocolError } from "@codemcp/protocol";
 import type { UiState } from "../src/ui/models.js";
-import { copyUrl, disableOAuth, enableOAuth, reviewPending, revokeAll, revokeGrant, setMode, setPublicUrl, showClients, testConnection, type OAuthFlowDeps, type OAuthFlowUi } from "../src/ui/oauth-flow.js";
+import { copyUrl, disableOAuth, enableOAuth, reviewPending, revokeAll, revokeGrant, setMode, setPublicUrl, showClients, switchIngress, testConnection, type OAuthFlowDeps, type OAuthFlowUi } from "../src/ui/oauth-flow.js";
 import { parseGrantPage, parseOAuthStatus, type LocalAuth, type OAuthStatus } from "../src/ui/oauth.js";
 import { GRANT, STATUS } from "./support/oauth.js";
 import { info, snap, state } from "./support/ui-state.js";
@@ -112,6 +112,31 @@ describe("enable and URL", () => {
     const r = rig({ status: { ...STATUS, enabled: false, state: "not_configured" } });
     r.script.gatewayError = () => new ProtocolError("InvalidRequest", "port in use");
     await expect(enableOAuth(r.d)).rejects.toThrow(/port in use/);
+  });
+});
+
+describe("switching the OAuth address", () => {
+  const both = { ...STATUS, ingress: "named", available: ["named", "quick"] };
+  it("says the address changes, and moves to the other tunnel only after Yes", async () => {
+    const r = rig({ status: both });
+    r.script.confirm = false;
+    await switchIngress(r.d);
+    expect(r.calls).toEqual([]);
+    expect(r.asked.find((a) => a.kind === "confirm")!.detail).toMatch(/every authorized client stops working/);
+    r.script.confirm = true;
+    await switchIngress(r.d);
+    expect(r.calls).toEqual([["oauth.configure", { enabled: true, ingress: "quick", confirmIssuerChange: true }]]);
+    const back = rig({ status: { ...both, ingress: "quick" } });
+    await switchIngress(back.d);
+    expect(back.calls).toEqual([["oauth.configure", { enabled: true, ingress: "named", confirmIssuerChange: true }]]);
+  });
+  it("does nothing when there is no Named Tunnel in OAuth mode to switch to, or OAuth is off", async () => {
+    const one = rig({ status: { ...STATUS, ingress: "quick", available: ["quick"] } });
+    await switchIngress(one.d);
+    expect(one.calls).toEqual([]);
+    const off = rig({ status: { ...both, enabled: false } });
+    await switchIngress(off.d);
+    expect(off.calls).toEqual([]);
   });
 });
 

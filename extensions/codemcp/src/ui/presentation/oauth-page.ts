@@ -221,8 +221,12 @@ function configurationTab(st: UiState, v: OAuthView): Block[] {
     { k: tr("Published through"), v: ingressText(s) },
     ...(s.ingress === "manual" ? [{ k: tr("Route your tunnel or proxy to"), v: s.localOriginUrl !== "" ? plain(s.localOriginUrl, 200) : tr("Not available yet") }] : []),
   ] });
-  blocks.push({ t: "buttons", label: "OAuth configuration", items: [{ label: s?.ingress === "manual" ? "Change my own HTTPS URL…" : "Use my own HTTPS URL…", icon: "link", action: "oauth.setPublicUrl" }] });
-  blocks.push({ t: "text", small: true, text: "CodeMCP publishes OAuth for you: through the Named Tunnel when one is set up in OAuth mode, otherwise through a Quick Tunnel it starts when needed. A Quick Tunnel is for development: its address changes whenever it restarts. Use your own HTTPS URL only if you publish CodeMCP yourself; leave it empty to go back to automatic." });
+  const switchable = s !== undefined && s.enabled && (s.ingress === "named" || s.ingress === "quick") && s.available.includes("named");
+  blocks.push({ t: "buttons", label: tr("OAuth configuration"), items: [
+    ...(switchable ? [{ label: s.ingress === "named" ? tr("Switch to the Quick Tunnel") : tr("Switch to the Named Tunnel"), icon: "arrow-swap", action: "oauth.switchIngress" as const }] : []),
+    { label: s?.ingress === "manual" ? tr("Change my own HTTPS URL…") : tr("Use my own HTTPS URL…"), icon: "link", action: "oauth.setPublicUrl" },
+  ] });
+  blocks.push({ t: "text", small: true, text: tr("CodeMCP publishes OAuth for you: through the Named Tunnel when one is set up in OAuth mode, otherwise through a Quick Tunnel it starts when needed. A Quick Tunnel is for development: its address changes whenever it restarts. Use your own HTTPS URL only if you publish CodeMCP yourself; leave it empty to go back to automatic.") });
   return blocks;
 }
 
