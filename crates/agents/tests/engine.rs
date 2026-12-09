@@ -509,6 +509,8 @@ async fn idempotency_keys_make_retries_safe_and_failures_and_timeouts_are_report
         .unwrap();
     assert_ne!(other["agentId"], first["agentId"], "keys are per principal");
     wait_state(&r, "alice", &id_of(&first), "idle").await;
+    // Both tasks run the backend independently; count its log only after bob's turn has finished too.
+    wait_state(&r, "bob", &id_of(&other), "idle").await;
     assert_eq!(
         r.backend
             .log
