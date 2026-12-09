@@ -39,4 +39,14 @@ incorporated:
     license: MIT (each compiled grammar carries its own notice)
     license_file: crates/ast/UPSTREAM-LICENSE
     changes: "per-asset file name, size and SHA-256 pinned in wasm_grammars.rs; downloaded only by an explicit approved request into the extension's private storage"
+  - upstream: cloudflare/cloudflared
+    release: "2026.9.1 (commit f11dea9cb7079e90a982c1a2d5548ab40847fdcf), as reduced by mewisme/cf-tunnel at commit 77e0e1c3d982c0c641fd5ad8321c20fcd19e3eb2 with its 2026.10.x selective backports"
+    paths:
+      - crates/cf-tunnel/schema/tunnelrpc.capnp
+      - crates/cf-tunnel/schema/quic_metadata_protocol.capnp
+      - crates/cf-tunnel/cloudflare-edge-roots.pem
+    codemcp_path: crates/cf-tunnel/
+    license: Apache-2.0
+    license_file: crates/cf-tunnel/UPSTREAM-LICENSE
+    changes: "the Cap'n Proto schemas are copied with the Go annotations removed (generated Rust code committed under src/schema); the tunnel trust-anchor bundle is copied; the registration, stream and ingress protocol behaviour (stream signatures and framing, the registerConnection and updateConfiguration RPCs, ingress rule semantics, the Quick Tunnel provisioning endpoint) is reimplemented in Rust rather than translated line by line; the Go supervisor, proxy, datagram/ICMP/UDP, SOCKS, bastion and HTTP/2 transports are not carried over"
 ```

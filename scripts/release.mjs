@@ -42,7 +42,7 @@ writeFileSync(join(out, "SBOM.cdx.json"), JSON.stringify({
   bomFormat: "CycloneDX", specVersion: "1.5", version: 1,
   metadata: { component: { type: "application", name: "codemcp", version: pkg.version }, tools: [{ name: "scripts/release.mjs" }] },
   components,
-  notes: "JavaScript is bundled with esbuild from first-party sources only (no third-party runtime npm packages). cloudflared and the browser are never bundled.",
+  notes: "JavaScript is bundled with esbuild from first-party sources only (no third-party runtime npm packages). No external tunnel binary or browser is bundled: the gateway connects to Cloudflare itself.",
 }, null, 2));
 
 writeFileSync(join(out, "release-manifest.json"), JSON.stringify({

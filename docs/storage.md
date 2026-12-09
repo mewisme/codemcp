@@ -39,9 +39,9 @@ CodeMCP never writes its own state into your project. Everything lives in per-us
 ## New installation and recovery
 
 1. Install both packages and trust the workspace; nothing else is needed for local tools.
-2. Tunnels: run `OpenAI Tunnel: Set ID and API Key…` or `Cloudflare: Set Named Tunnel Token…`; set
-   `codemcp.cloudflare.cloudflaredPath` to a `cloudflared` you installed yourself. On a new machine these secrets must be
-   entered again; they are not synced.
+2. Tunnels: run `OpenAI Tunnel: Set ID and API Key…` or `Cloudflare: Set Named Tunnel Token…` (nothing else to install:
+   the Cloudflare connector is built in). The local MCP HTTP endpoint is off until `codemcp.localHttp.enabled` is set. On a
+   new machine these secrets must be entered again; they are not synced.
 3. Lost or stale state: delete the state directory while the editor is closed. You lose nothing but the activation
    history. Deleting memory or agents files loses those entries only.
 4. Revoking access: remove a credential with its `Remove…` command, disable the tunnel, or close all browser sessions; the

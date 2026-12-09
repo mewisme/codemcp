@@ -39,7 +39,7 @@ chat service, a *chat task* is the workflow you carry out by hand, a *browser* i
 | Managed Agents | the setup (honest status: Not enabled, Not ready with the first failing check in words, or Ready; the five-item readiness checklist; connector, browser, Chrome profile folder and agents at once), the tree of managed agents with a state word and meaning each, and for the chosen agent its progress, journal, the canonical result and, separately and folded, the last visible ChatGPT reply | Enable…, Disable…, Check readiness, Set connector…, Choose browser…, Chrome profile folder…, Agents at once…, Cancel agent…, Copy result, Open in Operations |
 | Providers | each provider's state, when it was last verified, the privacy mode its chats use, and what Log in / Done signing in / Check sign-in / Disconnect / Forget mean | the same verbs as the sidebar |
 | Browser | Integrated Browser as the default, the installed-browser opt-in, each adapter's real state, open sessions | Choose backend, Test, Choose installed browser, Rescan, Turn installed browsers off, Close all sessions |
-| Connections | the four ways in, each with its own label and state (OAuth connection, OpenAI Secure Tunnel, Cloudflare ingress, chat providers under Providers); **MCP clients (OAuth)** with the authentication mode, the HTTPS URL, the MCP URL, the local address to route a tunnel to and the self-test; **Authorized clients**; Local MCP, OpenAI Secure Tunnel, Cloudflare Named, Cloudflare Quick (development only): absent, off, retrying and rejected are different states; how each is authenticated (folded) | Copy connection, Set/Update key or token, Turn on/off, Test, Reconnect, Start/Stop Quick; Enable/Disable OAuth, Set or Change HTTPS URL, Copy MCP URL, Test connection, Review pending connection, Revoke, Revoke all |
+| Connections | the four ways in, each with its own label and state (OAuth connection, OpenAI Secure Tunnel, Cloudflare ingress, chat providers under Providers); **MCP clients (OAuth)** with the authentication mode, the HTTPS URL, the MCP URL, the local address to route a tunnel to and the self-test; **Authorized clients**; Local MCP (off by default; turning it on or off never touches the other connections), OpenAI Secure Tunnel, Cloudflare Named (truthful states: off, connecting, waiting for route, ready, token refused, failed), Cloudflare Quick (development only): absent, off, retrying and rejected are different states; how each is authenticated (folded) | Turn Local MCP on/off, Copy connection (only while Local MCP is on), Set/Update key or token, Turn on/off, Test, Reconnect, Start/Stop Quick; Enable/Disable OAuth, Set or Change HTTPS URL, Copy MCP URL, Test connection, Review pending connection, Revoke, Revoke all |
 | Diagnostics | every check with its state, expected fallbacks, versions, protocol, bind address (loopback), tool count, recent requests | Copy diagnostics, Refresh, Settings, Restart gateway… |
 | Tools & Data | Activity & Approvals (queue, decisions, filterable tool-call table), Reviews & Experiments, Skills, Memory | Manage memory…, Open the audit log |
 
@@ -151,7 +151,8 @@ the block is escaped like the rest of the page, and the decision rules are uncha
 | Category | Settings |
 | --- | --- |
 | MCP & Security | `codemcp.approvals.timeoutSeconds` (applies when the gateway next starts) |
-| Tunnels | `codemcp.openai.*`, `codemcp.cloudflare.*` (secrets are never settings) |
+| Tunnels | `codemcp.openai.*`, `codemcp.cloudflare.*` (secrets are never settings; `cloudflaredPath`, `cloudflaredSha256` and `named.originPort` are deprecated and ignored; `named.authMode` is `access` or `oauth`) |
+| Local MCP | `codemcp.localHttp.enabled` (machine scope, default off: no socket, token or `mcp-endpoint.json` while off) |
 | Browser & providers | `codemcp.browser.backend`, `codemcp.browser.external.enabled`, `codemcp.browser.external.executablePath`, `codemcp.browser.headless`, `codemcp.providers.verifyInContext` |
 
 The Control Center is a friendly way to reach them; it keeps no settings of its own.
@@ -197,7 +198,7 @@ All commands below remain; the view they used to live in is replaced by the Cont
 `docs/audit/ui-refactor.md`.
 
 `codemcp.controlCenter.open`, `activateHere`, `deactivate`, `pickWorkspace`, `reconcile`, `restartGateway` (asks first),
-`showStatus`, `showAuditLog`, `mcp.copyConnection`, `views.refresh`, `diagnostics.copy`, `settings.open`,
+`showStatus`, `showAuditLog`, `mcp.copyConnection`, `localHttp.{enable,disable}`, `views.refresh`, `diagnostics.copy`, `settings.open`,
 `agent.{openChat,copyPrompt,pasteReply,viewResult,cancel,revive}`, `agents.monitor`, `provider.{login,done,verify,disconnect,forget}`,
 `browser.{closeAll,chooseBackend,chooseInstalled,rescan,test,disableInstalled}`, `memory.manage`, `skills.list`, `context.debug`,
 `openai.{setCredential,removeCredential,enable,disable,reconnect,test}`,

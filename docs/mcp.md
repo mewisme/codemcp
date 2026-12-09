@@ -1,8 +1,18 @@
 # MCP surface
 
-The gateway serves MCP at `http://127.0.0.1:<port>/mcp` (Streamable HTTP, POST only). The port is random unless
-`CODEMCP_MCP_PORT` is set. Connection details are written to `mcp-endpoint.json` in the state directory (owner-only on
-Unix; the directory is per-user on Windows) and removed on shutdown.
+The optional **local HTTP endpoint** serves MCP at `http://127.0.0.1:<port>/mcp` (Streamable HTTP, POST only). It is
+**off by default**: while off there is no listening socket, no bearer token and no `mcp-endpoint.json`. Turn it on with the
+machine-scoped setting `codemcp.localHttp.enabled` (or **CodeMCP: Turn On Local MCP HTTP**); the extension applies the
+setting to the gateway whenever it attaches and whenever it changes, so several windows agree. The port is random unless
+`CODEMCP_MCP_PORT` is set. Enabling binds loopback, creates a fresh random bearer token and writes the connection details
+to `mcp-endpoint.json` in the state directory atomically (owner-only on Unix; the directory is per-user on Windows).
+Disabling deletes that file, closes the listener (requests on connections that outlive it are refused with 503), revokes
+the token and the sessions it authenticated; enabling again always issues a new token. If the port cannot be bound or the
+file cannot be written nothing is left running and the status carries the reason. Toggling it never touches gateway IPC,
+the OpenAI tunnel, the Cloudflare tunnels or the OAuth origin. A leftover `mcp-endpoint.json` from a crashed gateway is
+deleted at start. For tests and CI the gateway honours `CODEMCP_LOCAL_HTTP=1` as its initial state; `localhttp.configure
+{enabled}` and `localhttp.status` are the IPC methods, and `gateway.info` reports `localHttp`, `bindAddress` (null while
+off) and `transports`.
 
 ## Protocol versions
 
@@ -14,12 +24,12 @@ Unix; the directory is per-user on Windows) and removed on shutdown.
 Unsupported versions answer `-32022`; header/body mismatches answer `-32020`. Tasks, prompts, resource subscriptions
 and completion are not advertised and answer method-not-found.
 
-## Local listener security
+## Local listener security (when enabled)
 
 * Loopback only; `Host` and `Origin` must be loopback names on the listener port (DNS-rebinding defence, 403).
 * `Authorization: Bearer <token>` is required (401 with `WWW-Authenticate`); the token is per gateway run.
 * `Content-Type: application/json`, request bodies up to 1 MiB, `GET` answers 405.
-* A second, optional ingress serves the same dispatcher behind OAuth 2.1 on its own loopback origin (`docs/oauth.md`): per-grant principals, category scopes, `401`/`403` challenges with `resource_metadata`, no CORS. It shares nothing with the local bearer token.
+* A second, optional ingress serves the same dispatcher behind OAuth 2.1 on its own loopback origin (`docs/oauth.md`): per-grant principals, category scopes, `401`/`403` challenges with `resource_metadata`, no CORS. It shares nothing with the local bearer token. The Cloudflare tunnels serve their routers in memory with their own authentication (`docs/cloudflare.md`); they do not use this listener.
 
 ## Tools and resources
 

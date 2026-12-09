@@ -8,8 +8,9 @@ and none of those credentials is accepted on it (nor is an OAuth token accepted 
 ## What you need
 
 * A **stable public HTTPS origin** that you control, for example `https://mcp.example.com`. It is the OAuth *issuer*; the
-  MCP URL is `<origin>/mcp`. The gateway does not terminate TLS: a Cloudflare Named Tunnel route or any reverse proxy
-  forwards that hostname to the gateway's loopback OAuth origin.
+  MCP URL is `<origin>/mcp`. The gateway does not terminate TLS: either a Cloudflare Named Tunnel configured with
+  `authMode: oauth` serves the OAuth routes in memory (no port), or a reverse proxy or other tunnel forwards that hostname
+  to the gateway's loopback OAuth origin.
 * One VS Code window with an **active workspace**. Approvals are shown in that window, and every connection is bound to
   the workspace that was active when you approved it.
 
@@ -19,8 +20,10 @@ and none of those credentials is accepted on it (nor is an OAuth token accepted 
    address, credentials, path other than an optional `/mcp`, query or fragment) and picks a fixed loopback port once; it is
    shown as `localOriginUrl` (`http://127.0.0.1:<port>`) and stays the same across restarts.
 2. Route your hostname to `localOriginUrl`:
-   * Cloudflare Named Tunnel: add a public hostname whose service is `localOriginUrl`. Use a hostname (or path) separate
-     from the Access-protected one (`docs/cloudflare.md`); Access JWTs never authorize OAuth requests and an Access policy
+   * Embedded Cloudflare Named Tunnel: set `codemcp.cloudflare.named.authMode` to `oauth` and `hostname` to the OAuth
+     public host, and add a public hostname route for it in the Dashboard (its service value is never contacted). The
+     tunnel hands requests straight to the OAuth handlers in memory; `localOriginUrl` is not used. Use a hostname separate
+     from any Access-protected one (`docs/cloudflare.md`); Access JWTs never authorize OAuth requests and an Access policy
      in front of this hostname would block the OAuth clients.
    * Reverse proxy: forward `Host: mcp.example.com` unchanged to `localOriginUrl`. The gateway compares the `Host` header
      with the configured name and never reads `X-Forwarded-*`.
@@ -97,8 +100,9 @@ the bearer token. It is never reachable through the OAuth origin, which always r
   that local name in `Host`; leave it off in production.
 * Not supported: client secrets, the implicit and password grants, OpenID Connect ID tokens, per-client scope policies.
 * Verification status: the server, the consent path and the ingress rules are tested end to end against a real gateway with
-  a test window double (`crates/gateway/tests/oauth_http.rs`). **Not verified**: a real public HTTPS origin, a real Cloudflare
-  route, and the real ChatGPT or Claude connectors (no public hostname or accounts were available here).
+  a test window double (`crates/gateway/tests/oauth_http.rs`), and the same flow through the embedded tunnel against a mock
+  Edge (`crates/gateway/tests/oauth_tunnel.rs`). **Not verified**: a real public HTTPS origin, a real Cloudflare route, and the
+  real ChatGPT or Claude connectors (no public hostname or accounts were available here).
 
 ## In the editor
 

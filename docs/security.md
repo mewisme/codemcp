@@ -75,6 +75,10 @@ off by default and documented as against OpenAI's terms as written (`docs/provid
 | Attack | Defence | Evidence | Status |
 | --- | --- | --- | --- |
 | Access JWT bypass (alg confusion, `none`, wrong audience/issuer, expiry, unknown key id) | RS256 pinned, `kid` required, `exp`/`iss`/`aud` required, fail-closed key cache, JWKS only from `*.cloudflareaccess.com` over HTTPS, mandatory caller allow-list, Host and Origin checks | `crates/cloudflare/tests/access.rs`, `crates/gateway/tests/cloudflare.rs`; independent code audit | holds |
+| Reaching the tunnel origin from the local machine | There is no origin: tunnel requests are served in memory from the Edge connection, no TCP/Unix listener exists for the tunnel (source scan test, process socket test) | `crates/cf-tunnel/tests/mock_edge.rs`, `crates/gateway/tests/{cloudflare,process}.rs` | holds |
+| Connector token used as caller identity | The token only registers the connector with Cloudflare; every route authenticates callers itself (Access / OAuth / Quick bearer), selected by a host-keyed table, never by request content; no fallback between schemes | `crates/gateway/tests/{cloudflare,oauth_tunnel}.rs` | holds |
+| Malicious Dashboard configuration (TCP/SSH/RDP/Unix/private routes, loops, huge or stale rules, path confusion) | Non-HTTP services reject the whole configuration atomically (last good stays), 503 before the first valid one, bounded size and rule count, stale versions ignored, services never dialled, encoded dot segments refused, WebSocket and raw TCP refused | `crates/cf-tunnel/src/{ingress,stream}.rs` tests, `tests/mock_edge.rs` | holds (mock Edge) |
+| Local MCP endpoint left reachable | Off by default; enable binds loopback with a fresh bearer; disable deletes the descriptor, closes the port, refuses requests on lingering connections and revokes sessions; re-enable rotates the token | `crates/gateway/tests/local_http.rs` | holds |
 | Spoofed IPC peer | Windows pipe DACL for the user's SID, Unix `0600` socket in a `0700` directory with a peer UID check, token on the first frame (constant-time), envelopes bound to the authenticated window id, a connected window id cannot be taken over | `crates/gateway/tests/ipc.rs` | holds; same-user caveat below |
 | Forged editor commands | `_codemcp.*` test hooks exist only when the extension is not in Production mode; there are no bridge commands (the UI and the workspace runtime are one extension; ADR-0029) and the in-process envelope still carries a pairing proof | `extensions/codemcp/test/host.test.ts`; the host suite asserts that no `codemcp.ws.*` command exists in VS Code 1.93 and stable | fixed (audit F1, and the command surface was removed) |
 | Stale generation / handoff races | Fencing at admission, dispatch, UI and host; unknown fate of a dispatched write blocks the lease instead of re-running it | `crates/gateway/tests/{ipc,governance,detach}.rs`, randomized race suites (112 and 96 rounds) | holds |
@@ -122,14 +126,14 @@ on it).
   (packaging tool, not shipped).
 - Shipped JavaScript is bundled from first-party sources only (no third-party runtime npm packages). The SBOM
   (`dist-vsix/SBOM.cdx.json`) lists the Rust crates in the shipped binaries with versions and licences.
-- `cloudflared` and the browser are never bundled or downloaded: the user installs `cloudflared` (optionally pinned by
-  SHA-256) and a browser. Platform binaries are covered by SHA-256 checksums of the VSIX files; **packages are not signed**
+- The browser is never bundled or downloaded: the user installs one. There is no `cloudflared`: the Cloudflare connector is
+  built into the gateway (ADR-0040) and no executable is installed, downloaded or spawned for it. Platform binaries are covered by SHA-256 checksums of the VSIX files; **packages are not signed**
   (no signing key was available).
 
 ## Secrets and private data
 
-- Credentials: OpenAI key in SecretStorage and an HTTP header only; Cloudflare tunnel token in SecretStorage and the child
-  environment only (`TUNNEL_TOKEN`, never argv); MCP bearer tokens in a user-only state file. None is written to settings,
+- Credentials: OpenAI key in SecretStorage and an HTTP header only; Cloudflare tunnel token in SecretStorage and gateway memory
+  only (never argv, a child environment, settings or logs); MCP bearer tokens in a user-only state file. None is written to settings,
   logs, audit records, diagnostics or error messages. There is no telemetry (ADR-0011).
 - `scripts/verify-vsix.mjs` scans every file of every VSIX, binaries included, for developer paths, user directories,
   API-key, private-key, JWT patterns and private plan references; release builds remap build paths. It passes for the

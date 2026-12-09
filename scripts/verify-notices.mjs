@@ -22,7 +22,12 @@ else {
       if (!/^[0-9a-f]{40}$/.test(e.commit ?? "") && !e.release) fail(`${e.upstream}: neither a full commit nor a release`);
       if (!e.codemcp_path || !existsSync(join(root, e.codemcp_path))) fail(`${e.upstream}: codemcp_path ${e.codemcp_path} does not exist`);
       if (!e.license_file || !existsSync(join(root, e.license_file))) fail(`${e.upstream}: license_file ${e.license_file} does not exist`);
-      else if (!readFileSync(join(root, e.license_file), "utf8").includes("Permission is hereby granted")) fail(`${e.license_file} is not a licence text`);
+      else {
+        const text = readFileSync(join(root, e.license_file), "utf8");
+        const mit = text.includes("Permission is hereby granted");
+        const apache = text.includes("Apache License") && text.includes("Version 2.0");
+        if (!mit && !apache) fail(`${e.license_file} is not a recognised licence text`);
+      }
       if (!e.changes) fail(`${e.upstream}: changes are not described`);
       for (const p of Array.isArray(e.paths) ? e.paths : []) if (!String(p).includes(" ") && !existsSync(join(root, String(p).replace(/^crates\//, "crates/")))) fail(`${e.upstream}: path ${p} does not exist in this tree`);
     }

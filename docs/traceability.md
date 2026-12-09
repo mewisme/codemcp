@@ -22,7 +22,8 @@ what ran is in [audit/verification.md](audit/verification.md) and the measuremen
 | --- | --- | --- | --- |
 | Modern and legacy MCP, Tasks extension | `crates/mcp`, ADR-0014 | `crates/mcp/tests`, `crates/gateway/tests/{mcp_http,agents_http}.rs`, SDK and `rmcp` clients | verified |
 | OpenAI Secure MCP Tunnel | `crates/openai-tunnel`, gateway `tunnel` | contract tests, gateway tests, host suite with a control-plane double | partial: real service not run |
-| Cloudflare Named/Quick tunnels, Access JWT | `crates/cloudflare`, gateway `cloudflare`/`origin` | access, process and gateway tests; real Quick Tunnel | partial: real Named Tunnel/Access not run |
+| Cloudflare Named/Quick tunnels (embedded connector), Access JWT, OAuth route | `crates/cf-tunnel`, `crates/cloudflare`, gateway `cloudflare`/`origin`/`tunnel_http`, ADR-0040 | cf-tunnel unit + mock-Edge tests, access and gateway tests (`cloudflare`, `oauth_tunnel`) | partial: real Edge (Quick and Named) not run |
+| Local MCP HTTP (default off, hot toggle) | gateway `local_http`, ADR-0040 | `crates/gateway/tests/{local_http,process}.rs` | verified |
 | Scopes, rate limits, approvals, audit | `gateway/src/governance.rs`, UI `approvals.ts` | `crates/gateway/tests/{governance,detach}.rs`, UI tests | verified (modal click not automated) |
 
 ## Tools and intelligence

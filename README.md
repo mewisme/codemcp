@@ -54,8 +54,10 @@ You need **Visual Studio Code 1.147 or newer** (Stable or Insiders). No Rust too
 2. Install `codemcp-<version>-<platform>.vsix` (`Extensions: Install from VSIX…`). It is the only extension; in a WSL,
    SSH or Dev Container window VS Code installs it on the remote host, which needs the package for the remote platform.
 3. Trust the workspace. Open the **CodeMCP** view and use **Activate Here**.
-4. Open the **Control Center** (the button in the Workspace view, or the status bar item). Under **Connections**, choose
-   **Copy connection…** and paste it into your MCP client (streamable HTTP with a bearer token on a loopback address).
+4. For a local MCP client, open the **Control Center** (the button in the Workspace view, or the status bar item), go to
+   **Connections**, turn on **Local MCP HTTP** (setting `codemcp.localHttp.enabled`; it is off by default, so nothing listens
+   until you do), then choose **Copy connection…** and paste it into your MCP client (streamable HTTP with a bearer token on
+   a loopback address).
 
 Supported package platforms: `win32-x64`, `linux-x64`. Other platforms are not built or tested yet.
 
@@ -64,8 +66,10 @@ Supported package platforms: `win32-x64`, `linux-x64`. Other platforms are not b
 | | Direction | Authentication | Use |
 | --- | --- | --- | --- |
 | OpenAI Secure MCP Tunnel | outbound only | your API key (secret storage) | OpenAI clients |
-| Cloudflare Named Tunnel | public hostname | Cloudflare Access JWT checked by the gateway + caller allow-list | your own clients |
+| Cloudflare Named Tunnel | public hostname | Cloudflare Access JWT checked by the gateway + caller allow-list, or the OAuth server (`authMode: oauth`) | your own clients |
 | Cloudflare Quick Tunnel | random public URL | bearer token only | development only |
+
+The Cloudflare tunnels are built into the gateway: nothing to install, no process and no local port (`docs/cloudflare.md`).
 
 Secrets are entered through native prompts and stored in the editor's secret storage; they never appear in settings, logs
 or diagnostics. Nothing is exposed until you enable it. Read [docs/security.md](docs/security.md): approvals and trust are
@@ -99,8 +103,9 @@ tools keep working. See Diagnostics.
 
 ## Known limitations
 
-- Tunnels were verified against local doubles and a real Cloudflare Quick Tunnel; a real OpenAI service run and a real
-  Cloudflare Named Tunnel with Access were not possible (no credentials).
+- Tunnels were verified against local doubles; the embedded Cloudflare connector also ran once against the real Edge as a
+  Quick Tunnel (Windows). A real OpenAI service run and a real Named Tunnel with Access (Edge-pushed routes) are still open
+  (see `docs/cloudflare.md` for the exact procedure).
 - Chat tasks are person-mediated: unattended provider automation is blocked by the providers' terms, and the live provider sites' selectors are not verified.
 - The gateway and the single active workspace are per host machine: a local window and a WSL window each have their own.
 - The Integrated Browser works through VS Code's public `editor-browser` debug type (verified on VS Code 1.147.0, Stable 1.149.1 and Insiders 1.150); a VS Code without it reports Unavailable.

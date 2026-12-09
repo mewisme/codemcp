@@ -5,6 +5,14 @@ This changelog covers the `vscode` branch only; the Go product on `main` keeps i
 ## Unreleased (version stays 0.1.0; internal candidate, not published)
 
 ### Changed
+- Cloudflare Named and Quick Tunnels now run inside the gateway as an embedded Rust connector (`crates/cf-tunnel`): no
+  `cloudflared` to install, no child process, no origin port (requests are served in memory). The settings
+  `codemcp.cloudflare.cloudflaredPath`, `cloudflaredSha256` and `named.originPort` are deprecated and ignored; the stored
+  Named token keeps working. Named gains `authMode` (`access` or `oauth`, which publishes the OAuth origin in memory) and
+  the status distinguishes "registered" from "route ready". QUIC only: with UDP blocked the tunnel stays `retrying`.
+- The local MCP HTTP endpoint is now **off by default** and toggled at runtime with `codemcp.localHttp.enabled`: while off there
+  is no listening socket, token or `mcp-endpoint.json`; enabling rotates the bearer token and disabling revokes it and its
+  sessions. Existing users who relied on it must turn it on once.
 - One extension (`mewisme.codemcp`, `extensionKind: ["workspace","ui"]`) and one VSIX per platform replace the UI and workspace
   extensions and the command bridge. The gateway and the single active workspace are per host machine.
 - Browser tools use exactly two backends and never fall back from one to the other: the editor's Integrated Browser (default,
