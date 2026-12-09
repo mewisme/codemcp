@@ -68,6 +68,16 @@ After **any Rust change** rebuild native (`build-native.mjs --debug`) before vit
 ## Runtime/Tooling Preferences
 Node ≥ 22 with **pnpm 12.23** (`packageManager`), TypeScript ~6.0, Rust **1.100.0** (pinned), esbuild bundles (cjs, node20, `vscode` external), `engines.vscode ^1.147.0` (the oldest VS Code whose built-in browser the Integrated Browser backend drives), `@types/vscode` pinned to 1.93.0. Use only public stable VS Code APIs; a proposed API is never required and anything newer than the types is feature-detected inside try/catch (members may throw). There is no editor-brand detection and no fork workaround. Install scripts are allow-listed in `pnpm-workspace.yaml` (`esbuild`, `@vscode/vsce-sign`). Platform packages exist for `win32-x64` and `linux-x64`; release builds remap build paths (`scripts/build-native.mjs`: RUSTFLAGS remap, CFLAGS `/d1trimfile` on Windows). Extension and gateway versions and protocol must match exactly (UI shows `incompatible`).
 
+## Development browser (Chrome) and provider logins
+- **Google Chrome is the default browser for development and live CDP tests.** The VS Code Integrated Browser stays a supported production target, but live provider work uses Chrome until that CDP path is verified.
+- **One persistent profile: `<repo>/.local/chrome/`** (resolved from the repository root, never an absolute machine path; `--user-data-dir=<root>/.local/chrome --profile-directory=Default`). ChatGPT and Claude share it and keep their own website sessions. It is gitignored and sensitive.
+- Tests and tools that touch `chatgpt.com` or `claude.ai` reuse that profile: no disposable, random or per-test user-data dirs, no re-login per run, and never reset, delete, recreate, clean or overwrite it. Contract tests against LOCAL fixture pages (never a provider) may use a throwaway profile under the OS temp dir.
+- Exactly one Chrome instance owns the profile: attach to or reuse the running one instead of launching a second. Never attach automation to a personal Chrome profile.
+- CDP is loopback only (`--remote-debugging-address=127.0.0.1`, ephemeral port); never expose it to the LAN/internet.
+- Never read, print, log, export, commit or clear cookies, tokens or storage. Probes return booleans and short non-sensitive reasons.
+- Interactive login is human-only (no passwords, passkeys, CAPTCHA, MFA or challenges by script): `node scripts/dev-chrome.mjs login` opens both sites visibly with no automation client attached, waits until the person closes Chrome, then reopens the same profile and verifies each provider; `verify` only verifies.
+- Live browser tests must prove authentication (valid server session AND the composer present), not an open page, a title, a cookie or an HTTP 200; report `authenticated`, `not_authenticated` or `unverified` with a reason per provider.
+
 ## Testing & QA
 - **Layers:** Rust `cargo test --workspace` (per-crate `tests/`) · vitest (`packages/*/test`, `extensions/*/test`, `integration-tests/test`) · real VS Code host suites (`integration-tests/host/suite-*.cjs`, versions `1.147.0,stable,insiders`) · smoke and WSL remote runs.
 - **Prerequisites:** staged gateway + `.node` (`build-native.mjs`) and bundles (`build:ts`); otherwise vitest fails in `beforeAll` ("native module missing"), and host runs fail with "missing build output".

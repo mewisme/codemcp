@@ -14,3 +14,6 @@ extensions/codemcp/native/
 dist-vsix/
 spikes/topology/gen/
 extensions/codemcp/media/codicons/
+
+# persistent development Chrome profile (ChatGPT/Claude sessions): sensitive, never commit
+.local/chrome/
