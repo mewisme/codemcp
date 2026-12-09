@@ -297,6 +297,31 @@
         "title": "Copy Local MCP Connection",
         "category": "CodeMCP",
         "icon": "$(link)"
+      },
+      {
+        "command": "codemcp.browser.chooseBackend",
+        "title": "Browser: Choose Backend…",
+        "category": "CodeMCP"
+      },
+      {
+        "command": "codemcp.browser.chooseInstalled",
+        "title": "Browser: Choose Installed Browser…",
+        "category": "CodeMCP"
+      },
+      {
+        "command": "codemcp.browser.rescan",
+        "title": "Browser: Rescan Installed Browsers",
+        "category": "CodeMCP"
+      },
+      {
+        "command": "codemcp.browser.test",
+        "title": "Browser: Test the Chosen Backend",
+        "category": "CodeMCP"
+      },
+      {
+        "command": "codemcp.browser.disableInstalled",
+        "title": "Browser: Turn Installed Browsers Off",
+        "category": "CodeMCP"
       }
     ],
     "configuration": [

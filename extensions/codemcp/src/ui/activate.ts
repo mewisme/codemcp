@@ -18,6 +18,7 @@ import { registerManagement } from "./manage.js";
 import { OpenAiTunnel, validateKey, validateTunnelId } from "./tunnel.js";
 import { registerPanels } from "./panels.js";
 import { StatusBar } from "./view.js";
+import { chooseBackend, chooseInstalledBrowser, disableInstalled, rescan, testBackend, type BrowserSettingsDeps } from "./browser-settings.js";
 import { IntegratedBrowser, type BrowserDebugApi, type BrowserDebugSession } from "./integrated-browser.js";
 
 let runtime: Runtime | undefined;
@@ -203,6 +204,21 @@ export async function activateUi(context: vscode.ExtensionContext, workspace: Wo
     void cloudflare.sync().catch((err: unknown) => log(`cloudflare sync failed: ${problem(err)}`));
   };
 
+  const browserSettings: BrowserSettingsDeps = {
+    gateway: (method, payload) => coordination.request(method, payload),
+    setting: <T>(key: string) => cfg().get<T>(key),
+    update: (key, value) => Promise.resolve(cfg().update(key, value, vscode.ConfigurationTarget.Global)),
+    ui: {
+      pick: async (items, placeholder) => {
+        const shown: (vscode.QuickPickItem & { key: string })[] = items.map((i) => ({ label: i.label, key: i.key, ...(i.description !== undefined ? { description: i.description } : {}), ...(i.detail !== undefined ? { detail: i.detail } : {}) }));
+        return (await vscode.window.showQuickPick(shown, { placeHolder: placeholder, matchOnDescription: true }))?.key;
+      },
+      confirm: async (message, detail, button) => (await vscode.window.showWarningMessage(message, { modal: true, detail }, button)) === button,
+      info: (m) => void vscode.window.showInformationMessage(`CodeMCP: ${m}`),
+      warn: (m) => void vscode.window.showWarningMessage(`CodeMCP: ${m}`),
+    },
+  };
+
   /** Tells the gateway which backend to use and whether (and which) installed browser the user turned on. */
   let browserSyncedFor = "";
   const syncBrowser = (force = false): void => {
@@ -368,6 +384,11 @@ export async function activateUi(context: vscode.ExtensionContext, workspace: Wo
       await cfg().update("openai.enabled", true, vscode.ConfigurationTarget.Global);
       await run("store the tunnel key", async () => { await tunnel.setCredential(key); return {}; });
     }),
+    vscode.commands.registerCommand("codemcp.browser.chooseBackend", () => run("choose the browser backend", async () => { await chooseBackend(browserSettings); return {}; })),
+    vscode.commands.registerCommand("codemcp.browser.chooseInstalled", () => run("choose an installed browser", async () => { await chooseInstalledBrowser(browserSettings); return {}; })),
+    vscode.commands.registerCommand("codemcp.browser.rescan", () => run("scan for installed browsers", async () => { const list = await rescan(browserSettings); void vscode.window.showInformationMessage(`CodeMCP: found ${list.length} installed browser(s): ${list.map((c) => c.name).join(", ") || "none"}`); return {}; })),
+    vscode.commands.registerCommand("codemcp.browser.test", () => run("test the browser", async () => { await testBackend(browserSettings); return {}; })),
+    vscode.commands.registerCommand("codemcp.browser.disableInstalled", () => run("turn installed browsers off", async () => { await disableInstalled(browserSettings); return {}; })),
     vscode.commands.registerCommand("codemcp.openai.removeCredential", () => run("remove the tunnel key", async () => { await tunnel.removeCredential(); return {}; })),
     vscode.commands.registerCommand("codemcp.mcp.copyConnection", async () => {
       await run("copy the local MCP connection", async () => {

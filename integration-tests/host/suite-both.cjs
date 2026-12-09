@@ -169,6 +169,52 @@ exports.run = async function run() {
     }
   }
 
+  // The installed-browser backend end to end: the user's settings (written like the user would) reach the gateway and the
+  // chosen program is the one that runs. Only when the harness found a system-installed browser.
+  if (!vscode.env.remoteName && process.env.CODEMCP_TEST_BROWSER) {
+    const fs = require("node:fs");
+    const path = require("node:path");
+    const http = require("node:http");
+    const ep = JSON.parse(fs.readFileSync(path.join(process.env.CODEMCP_STATE_DIR, "mcp-endpoint.json"), "utf8"));
+    const call = async (name, args) => {
+      const r = await fetch(ep.url, { method: "POST", headers: { "content-type": "application/json", accept: "application/json, text/event-stream", authorization: "Bearer " + ep.token, "mcp-protocol-version": "2026-07-28", "mcp-method": "tools/call", "mcp-name": name },
+        body: JSON.stringify({ jsonrpc: "2.0", id: 1, method: "tools/call", params: { name, arguments: args, _meta: { "io.modelcontextprotocol/protocolVersion": "2026-07-28" } } }) });
+      return (await r.json()).result;
+    };
+    const cfg = vscode.workspace.getConfiguration("codemcp");
+    const G = vscode.ConfigurationTarget.Global;
+    const server = http.createServer((req, res) => { res.setHeader("content-type", "text/html"); res.end("<title>Ext</title><p>installed browser page</p>"); });
+    await new Promise((r) => server.listen(0, "127.0.0.1", r));
+    const base = "http://127.0.0.1:" + server.address().port;
+    try {
+      await vscode.commands.executeCommand("_codemcp.testApprovalDecision", "allowOnce");
+      // off by default: choosing it in settings alone starts nothing
+      await cfg.update("browser.backend", "external", G);
+      await new Promise((r) => setTimeout(r, 1500));
+      const off = await call("browser_open", { url: base + "/" });
+      assert.equal(off.structuredContent.error.code, "UnsupportedCapability", JSON.stringify(off));
+      assert.match(off.structuredContent.error.message, /turned off/);
+      await cfg.update("browser.headless", true, G);
+      await cfg.update("browser.external.executablePath", process.env.CODEMCP_TEST_BROWSER, G);
+      await cfg.update("browser.external.enabled", true, G);
+      let listed;
+      for (let i = 0; i < 40; i++) { listed = await call("browser_list", {}); if (listed.structuredContent.available) break; await new Promise((r) => setTimeout(r, 250)); }
+      assert.equal(listed.structuredContent.backend, "external", JSON.stringify(listed.structuredContent));
+      assert.equal(listed.structuredContent.available, true, JSON.stringify(listed.structuredContent));
+      const opened = await call("browser_open", { url: base + "/" });
+      assert.equal(opened.isError, false, JSON.stringify(opened));
+      const snap = await call("browser_snapshot", { sessionId: opened.structuredContent.sessionId });
+      assert.match(snap.content[0].text, /installed browser page/);
+      assert.equal((await call("browser_close", { sessionId: opened.structuredContent.sessionId })).isError, false);
+      globalThis.__cmExternalRan = true;
+    } finally {
+      await vscode.commands.executeCommand("_codemcp.testApprovalDecision", undefined);
+      await cfg.update("browser.external.enabled", false, G);
+      await cfg.update("browser.backend", "integrated", G);
+      server.close();
+    }
+  }
+
   // The real editor adapter: every tool, executed on the workspace host through the lease-fenced bridge. (Policy and
   // approval live in the gateway and are covered by its tests; these calls start at the host's final fence.)
   {
@@ -543,5 +589,5 @@ exports.run = async function run() {
   if (typeof vscode.window.openBrowserTab === "function") {
     try { await vscode.window.openBrowserTab("about:blank"); integratedBrowserCall = "UNEXPECTEDLY-ALLOWED"; } catch (e) { integratedBrowserCall = String(e && e.message || e).slice(0, 80); }
   }
-  record("both")({ noBridgeCommands: globalThis.__cmNoBridge === true, browserBackend: globalThis.__cmBrowserBackend ?? null, viewsChecked: globalThis.__cmViews === true, integratedBrowserCall, browserRan: globalThis.__cmBrowserRan === true, integratedBrowserApi: typeof vscode.window.openBrowserTab, gatewayPid: after.link.pid, remoteName: s.companion.hello.remoteName, platform: s.companion.hello.platform });
+  record("both")({ noBridgeCommands: globalThis.__cmNoBridge === true, browserBackend: globalThis.__cmBrowserBackend ?? null, externalRan: globalThis.__cmExternalRan === true, viewsChecked: globalThis.__cmViews === true, integratedBrowserCall, browserRan: globalThis.__cmBrowserRan === true, integratedBrowserApi: typeof vscode.window.openBrowserTab, gatewayPid: after.link.pid, remoteName: s.companion.hello.remoteName, platform: s.companion.hello.platform });
 };
