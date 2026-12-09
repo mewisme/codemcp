@@ -75,7 +75,7 @@ Node ≥ 22 with **pnpm 12.23** (`packageManager`), TypeScript ~6.0, Rust **1.10
 - Exactly one Chrome instance owns the profile: attach to or reuse the running one instead of launching a second. Never attach automation to a personal Chrome profile.
 - CDP is loopback only (`--remote-debugging-address=127.0.0.1`, ephemeral port); never expose it to the LAN/internet.
 - Never read, print, log, export, commit or clear cookies, tokens or storage. Probes return booleans and short non-sensitive reasons.
-- Interactive login is human-only (no passwords, passkeys, CAPTCHA, MFA or challenges by script): `node scripts/dev-chrome.mjs login` opens both sites visibly with no automation client attached, waits until the person closes Chrome, then reopens the same profile and verifies each provider; `verify` only verifies.
+- Interactive login is human-only (no passwords, passkeys, CAPTCHA, MFA or challenges by script): `node scripts/dev-chrome.mjs login` opens both sites visibly with NO remote-debugging flag at all (an enabled CDP endpoint triggers CAPTCHA/bot checks at login), waits until the person closes Chrome, then reopens the same profile and verifies each provider; `verify` only verifies.
 - Live browser tests must prove authentication (valid server session AND the composer present), not an open page, a title, a cookie or an HTTP 200; report `authenticated`, `not_authenticated` or `unverified` with a reason per provider.
 
 ## Testing & QA

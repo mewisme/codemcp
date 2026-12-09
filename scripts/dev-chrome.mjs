@@ -32,11 +32,12 @@ const baseArgs = [
   "--no-default-browser-check",
 ];
 
-function launch(urls) {
+function launch(urls, { cdp = true } = {}) {
   mkdirSync(userDataDir, { recursive: true });
   // A stale port file from an earlier run must not be mistaken for this run's endpoint.
   rmSync(portFile, { force: true });
-  const child = spawn(chrome, [...baseArgs, ...urls], { stdio: "ignore", windowsHide: false });
+  const args = cdp ? baseArgs : baseArgs.filter((a) => !a.startsWith("--remote-debugging"));
+  const child = spawn(chrome, [...args, ...urls], { stdio: "ignore", windowsHide: false });
   const exited = new Promise((r) => child.once("exit", (code) => r(code)));
   return { child, exited };
 }
@@ -171,9 +172,9 @@ const mode = process.argv[2] ?? "login";
 console.log(`chrome=${chrome}`);
 console.log(`profile=${userDataDir.replace(root, "<repo>")} (profile-directory=Default)`);
 if (mode === "login") {
-  const { child, exited } = launch(["https://chatgpt.com/", "https://claude.ai/"]);
-  const ws = await endpoint();
-  console.log(`LOGIN_BROWSER_OPEN pid=${child.pid} cdp=${ws.replace(/\/devtools.*/, "")} (loopback, no client attached)`);
+  // No remote-debugging flag at all while the person signs in: an enabled CDP endpoint makes Claude/ChatGPT raise bot checks.
+  const { child, exited } = launch(["https://chatgpt.com/", "https://claude.ai/"], { cdp: false });
+  console.log(`LOGIN_BROWSER_OPEN pid=${child.pid} (no CDP endpoint)`);
   const code = await exited;
   console.log(`LOGIN_BROWSER_CLOSED exit=${code}`);
   await sleep(2500); // let Chrome release the profile lock
