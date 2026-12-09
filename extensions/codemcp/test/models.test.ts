@@ -52,8 +52,8 @@ describe("health words are never healthier than reality", () => {
 });
 describe("diagnostics", () => {
   it("lists host location, ipc, gateway, native, mcp, tunnels, trust and API detection", () => {
-    const names = diagnosticsChecks(state({ features: { remoteName: "wsl", appName: "Cursor", uiKind: "desktop", trusted: false, api: { integratedBrowser: "absent", languageModelTools: "present" } } })).map((c) => c.name);
-    for (const n of ["Editor", "Workspace host", "Native module", "Gateway IPC", "MCP endpoint", "Active workspace", "Workspace trust", "OpenAI tunnel", "Cloudflare Named Tunnel", "Browser tools", "Editor API: integratedBrowser", "Editor API: languageModelTools"]) expect(names, n).toContain(n);
+    const names = diagnosticsChecks(state({ features: { remoteName: "wsl", appName: "Visual Studio Code", uiKind: "desktop", trusted: false, api: { integratedBrowser: "absent" } } })).map((c) => c.name);
+    for (const n of ["Editor", "Workspace host", "Native module", "Gateway IPC", "MCP endpoint", "Active workspace", "Workspace trust", "OpenAI tunnel", "Cloudflare Named Tunnel", "Browser tools", "Editor API: integratedBrowser"]) expect(names, n).toContain(n);
     const trust = diagnosticsChecks(state({ features: { remoteName: undefined, appName: "x", uiKind: "desktop", trusted: false, api: {} } })).find((c) => c.name === "Workspace trust")!;
     expect(trust.health).toBe("blocked");
   });
@@ -62,7 +62,8 @@ describe("diagnostics", () => {
     const fb = fallbacks(diagnosticsChecks(bad));
     expect(fb.join(" ")).toContain("memory and chat tasks");
     expect(fb.join(" ")).toContain("browser tools return an explicit error");
-    expect(fallbacks(diagnosticsChecks(state()))).toEqual([expect.stringContaining("Integrated Browser is reached through the editor")]);
+    expect(fallbacks(diagnosticsChecks(state({ features: { remoteName: undefined, appName: "Visual Studio Code", uiKind: "desktop", trusted: true, api: { integratedBrowser: "present" } } })))).toEqual([]);
+    expect(fallbacks(diagnosticsChecks(state()))).toEqual([expect.stringContaining("Integrated Browser is reached through VS Code")]);
   });
   it("the copied report keeps its lines but never carries paths, URL queries or token-like strings", () => {
     const st = state({ snapshot: snap({ link: { state: "failed", reason: "cannot start C:\\Users\\mew\\AppData\\codemcp\\gateway.exe token=abcdefghijklmnopqrstuvwxyz0123456789ABCDEF at https://x.example.com/p?secret=1#frag" } }) });

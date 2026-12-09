@@ -1,8 +1,8 @@
 /**
- * The editor side of the Integrated Browser backend.
+ * The VS Code side of the Integrated Browser backend.
  *
- * Only the extension can start the editor's own browser debug session (`editor-browser`, a public debug type contributed
- * by the editor's JavaScript debugger) and ask its child session for a loopback DevTools proxy. The gateway then talks
+ * Only the extension can start VS Code's own browser debug session (`editor-browser`, a public debug type contributed
+ * by VS Code's built-in JavaScript debugger) and ask its child session for a loopback DevTools proxy. The gateway then talks
  * DevTools to that proxy itself and owns authorization; this module only returns the endpoint.
  *
  * `requestCDPProxy` is an internal request of the editor's debug adapter, not a public API contract: every use is
@@ -90,7 +90,7 @@ export class IntegratedBrowser {
   /** Cheap, side-effect free: no tab is opened. `verified` stays false until a real handshake succeeded. */
   probe(): IntegratedProbeResult {
     if (!this.api.hasDebugType(DEBUG_TYPE)) {
-      return { supported: false, verified: false, reason: `this editor has no "${DEBUG_TYPE}" debug type (the Integrated Browser debug route); it needs a VS Code that ships the Integrated Browser` };
+      return { supported: false, verified: false, reason: `this VS Code has no "${DEBUG_TYPE}" debug type (the built-in browser's debug route); it needs VS Code 1.147 or newer with the built-in browser enabled` };
     }
     return {
       supported: true,
@@ -107,7 +107,7 @@ export class IntegratedBrowser {
   }
 
   private async doAcquire(): Promise<string> {
-    if (!this.api.hasDebugType(DEBUG_TYPE)) throw new Error(`this editor has no "${DEBUG_TYPE}" debug type`);
+    if (!this.api.hasDebugType(DEBUG_TYPE)) throw new Error(`this VS Code has no "${DEBUG_TYPE}" debug type`);
     const root = await this.ensureRoot();
     const child = await this.waitFor(() => [...this.sessions.values()].find((s) => s.parentId === root.id), "the editor's browser started no page session");
     const reply = await withTimeout(child.customRequest(REQUEST), 8000, "the editor's browser", (ms) => this.api.sleep(ms)).catch((e: unknown) => {

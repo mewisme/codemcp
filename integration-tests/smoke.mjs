@@ -1,5 +1,5 @@
 // Clean-install smoke test of the release-candidate VSIX files in real VS Code builds, with no Rust toolchain on PATH.
-// usage: node smoke.mjs [--versions 1.93.0,stable]   (run `pnpm package` for this platform first)
+// usage: node smoke.mjs [--versions 1.147.0,stable,insiders]   (run `pnpm package` for this platform first)
 import { downloadAndUnzipVSCode, resolveCliArgsFromVSCodeExecutablePath, runTests } from "@vscode/test-electron";
 import { spawnSync } from "node:child_process";
 import { cpSync, existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync } from "node:fs";
@@ -13,7 +13,7 @@ const target = `${process.platform}-${process.arch}`;
 const version = JSON.parse(readFileSync(join(root, "package.json"), "utf8")).version;
 const vsix = [join(root, "dist-vsix", `codemcp-${version}-${target}.vsix`)];
 for (const f of vsix) if (!existsSync(f)) throw new Error(`missing ${f.replace(root, ".")}; run \`pnpm package\``);
-const versions = (process.argv.includes("--versions") ? process.argv[process.argv.indexOf("--versions") + 1] : "1.93.0,stable").split(",");
+const versions = (process.argv.includes("--versions") ? process.argv[process.argv.indexOf("--versions") + 1] : "1.147.0,stable,insiders").split(",");
 // No Rust toolchain: drop every PATH entry that mentions cargo or rustup
 const cleanPath = (process.env.PATH ?? "").split(delimiter).filter((p) => !/cargo|rustup/i.test(p)).join(delimiter);
 let failed = 0;

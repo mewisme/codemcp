@@ -20,7 +20,7 @@ import { registerPanels } from "./panels.js";
 import { StatusBar } from "./view.js";
 import { watchVisualFixture } from "./presentation/fixture.js";
 import { chooseBackend, chooseInstalledBrowser, disableInstalled, rescan, testBackend, type BrowserSettingsDeps } from "./browser-settings.js";
-import { IntegratedBrowser, type BrowserDebugApi, type BrowserDebugSession } from "./integrated-browser.js";
+import { DEBUG_TYPE, IntegratedBrowser, type BrowserDebugApi, type BrowserDebugSession } from "./integrated-browser.js";
 
 let runtime: Runtime | undefined;
 let auditChannel: vscode.OutputChannel | undefined;
@@ -259,11 +259,8 @@ export async function activateUi(context: vscode.ExtensionContext, workspace: Wo
       appName: vscode.env.appName,
       uiKind: vscode.env.uiKind === vscode.UIKind.Web ? "web" : "desktop",
       trusted: vscode.workspace.isTrusted,
-      api: {
-        integratedBrowser: typeof (vscode.window as unknown as Record<string, unknown>)["openBrowserTab"] === "function" ? "proposed-only (refused to published extensions)" : "absent",
-        languageModelTools: typeof (vscode as unknown as { lm?: { invokeTool?: unknown } }).lm?.invokeTool === "function" ? "present" : "absent",
-        terminalShellIntegration: typeof vscode.window.onDidEndTerminalShellExecution === "function" ? "present" : "absent",
-      },
+      // The one capability that varies by build: the built-in browser's public debug type (see integrated-browser.ts).
+      api: { integratedBrowser: browserDebug.hasDebugType(DEBUG_TYPE) ? "present" : "absent" },
     }),
   });
   if (context.extensionMode !== vscode.ExtensionMode.Production && process.env["CODEMCP_VISUAL_FIXTURE"]) context.subscriptions.push(watchVisualFixture(process.env["CODEMCP_VISUAL_FIXTURE"], panels.force, panels.stats, log));

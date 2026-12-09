@@ -275,7 +275,7 @@ export function fallbacks(checks: Check[]): string[] {
   for (const k of checks) {
     if (k.name === "Native module" && k.health !== "connected") out.push("Without the native module, memory and chat tasks are unavailable; file, search, editing, git and command tools still work.");
     if (k.name === "Browser tools" && k.health === "unsupported") out.push("Without a usable browser backend, browser tools return an explicit error; there is no automatic fallback and nothing else is affected.");
-    if (k.name === "Editor API: integratedBrowser") out.push("The Integrated Browser is reached through the editor's debug API; an editor without it reports Unavailable and an installed browser is only used when you choose one in Settings.");
+    if (k.name === "Editor API: integratedBrowser" && k.health !== "connected") out.push("The Integrated Browser is reached through VS Code's public browser debug type; when it is missing (the built-in feature is disabled by policy or this VS Code is too old) the adapter reports Unavailable and an installed browser is only used when you choose one in Settings.");
   }
   return [...new Set(out)];
 }

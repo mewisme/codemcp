@@ -618,9 +618,6 @@ exports.run = async function run() {
     await vscode.commands.executeCommand("codemcp.cloudflare.stopQuick");
     await waitForStatus((x) => x.cloudflare && !x.cloudflare.quick.configured, 20000, "quick tunnel stopped");
   }
-  let integratedBrowserCall = "absent";
-  if (typeof vscode.window.openBrowserTab === "function") {
-    try { await vscode.window.openBrowserTab("about:blank"); integratedBrowserCall = "UNEXPECTEDLY-ALLOWED"; } catch (e) { integratedBrowserCall = String(e && e.message || e).slice(0, 80); }
-  }
-  record("both")({ noBridgeCommands: globalThis.__cmNoBridge === true, browserBackend: globalThis.__cmBrowserBackend ?? null, externalRan: globalThis.__cmExternalRan === true, viewsChecked: globalThis.__cmViews === true, integratedBrowserCall, browserRan: globalThis.__cmBrowserRan === true, integratedBrowserApi: typeof vscode.window.openBrowserTab, gatewayPid: after.link.pid, remoteName: s.companion.hello.remoteName, platform: s.companion.hello.platform });
+  const integratedBrowserType = (await vscode.commands.executeCommand("_codemcp.viewModel", "diagnostics")).blocks.some((blk) => blk.t === "table" && blk.rows.some((r) => r[0] === "Editor API: integratedBrowser" && r[1] === "connected")) ? "present" : "absent";
+  record("both")({ noBridgeCommands: globalThis.__cmNoBridge === true, browserBackend: globalThis.__cmBrowserBackend ?? null, externalRan: globalThis.__cmExternalRan === true, viewsChecked: globalThis.__cmViews === true, integratedBrowserType, browserRan: globalThis.__cmBrowserRan === true, gatewayPid: after.link.pid, remoteName: s.companion.hello.remoteName, platform: s.companion.hello.platform });
 };
