@@ -50,7 +50,6 @@ pub struct HttpIngress {
 }
 
 impl HttpIngress {
-    /// Stops accepting connections.
     pub fn stop(&self) {
         self.task.abort();
     }
@@ -89,7 +88,6 @@ pub async fn serve(
     let task = tokio::spawn(async move {
         let _ = axum::serve(listener, app).await;
     });
-    Ok(HttpIngress { addr, task })
 }
 
 pub(crate) fn json_error(status: StatusCode, code: i64, message: &str) -> Response {

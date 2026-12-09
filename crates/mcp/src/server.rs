@@ -226,6 +226,11 @@ impl McpServer {
         self.sessions.end(id, caller)
     }
 
+    /// Ends every session of one principal (for example when the transport that authenticated it is switched off).
+    pub fn end_sessions_for(&self, caller: &str) -> usize {
+        self.sessions.end_all_for(caller)
+    }
+
     fn capabilities(&self) -> Value {
         let mut c = Map::new();
         if self.registry.has_tools() {

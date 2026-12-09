@@ -3,8 +3,7 @@
 use crate::backend::HubBackend;
 use crate::config::Config;
 use crate::conn::{accept_loop, bind};
-use crate::endpoint::{EndpointFile, random_token, write_endpoint, write_json_private};
-use crate::http::{HttpIngress, serve as serve_http};
+use crate::endpoint::{EndpointFile, random_token, write_endpoint};
 use crate::hub::Hub;
 use crate::tools;
 use codemcp_coordinator::{CoordError, Coordinator, LockOutcome, OwnerLock, State, try_owner_lock};
@@ -35,8 +34,8 @@ pub struct Running {
     pub hub: Arc<Hub>,
     /// The MCP dispatcher shared by every ingress.
     pub mcp: Arc<McpServer>,
-    /// Local loopback MCP listener.
-    pub http: HttpIngress,
+    /// Optional local loopback MCP listener (off unless enabled).
+    pub local_http: Arc<crate::local_http::LocalHttpService>,
     /// Pipe name or socket path clients connect to.
     pub endpoint: String,
     /// Configuration in force.
@@ -80,6 +79,8 @@ fn open_db(cfg: &Config) -> Result<(Coordinator, bool), StartError> {
 pub struct StartOptions {
     /// Seams of the managed agent runtime.
     pub managed: crate::managed::Seams,
+    /// Seams of the native Cloudflare tunnels (a mock Edge, a fake Quick API, fixed Access keys).
+    pub cloudflare: crate::cloudflare::CloudflareSeams,
 }
 
 /// Becomes the owner and starts serving. Must run inside a Tokio runtime.
@@ -161,6 +162,8 @@ pub async fn start_with(cfg: Config, options: StartOptions) -> Result<Running, S
     hub.set_tunnels(Arc::clone(&tunnels));
     hub.set_cloudflare(Arc::new(crate::cloudflare::CloudflareManager::new(
         Arc::clone(&mcp),
+        Arc::downgrade(&hub),
+        options.cloudflare,
     )));
     let oauth = Arc::new(crate::oauth_manager::OAuthManager::new(
         Arc::downgrade(&hub),
@@ -169,28 +172,30 @@ pub async fn start_with(cfg: Config, options: StartOptions) -> Result<Running, S
     ));
     hub.set_oauth(Arc::clone(&oauth));
     oauth.autostart().await;
-    let mcp_token = random_token()?;
-    let http = serve_http(
+    // The local HTTP endpoint starts off: no socket, no token, no descriptor. A descriptor left behind by a crashed
+    // gateway holds a dead token and is removed here (this process owns the state directory).
+    let _ = std::fs::remove_file(cfg.mcp_endpoint_path());
+    let local_http = Arc::new(crate::local_http::LocalHttpService::new(
         Arc::clone(&mcp),
-        mcp_token.clone(),
+        cfg.mcp_endpoint_path(),
         cfg.mcp_port,
         Arc::clone(&hub.local_none),
-    )
-    .await?;
+    ));
+    hub.set_local_http(Arc::clone(&local_http));
     hub.set_info(serde_json::json!({
         "mcpVersions": mcp.supported_versions(),
-        "transports": ["streamable-http (loopback)"],
-        "bindAddress": http.url().trim_start_matches("http://").split('/').next().unwrap_or(""),
         "toolCount": mcp.registry().tools().count(),
     }));
-    write_json_private(
-        &cfg.mcp_endpoint_path(),
-        &serde_json::json!({"url": http.url(), "token": mcp_token, "pid": std::process::id()}),
-    )?;
+    if cfg.local_http_enabled {
+        local_http
+            .set_enabled(true)
+            .await
+            .map_err(|e| StartError::Io(std::io::Error::other(e.to_string())))?;
+    }
     Ok(Running {
         hub,
         mcp,
-        http,
+        local_http,
         endpoint,
         cfg,
         accept,
@@ -205,7 +210,7 @@ impl Running {
     pub async fn shutdown(self) {
         self.accept.abort();
         self.sweeper.abort();
-        self.http.stop();
+        self.local_http.shutdown().await;
         if let Some(m) = self.hub.managed() {
             m.shutdown().await;
         }

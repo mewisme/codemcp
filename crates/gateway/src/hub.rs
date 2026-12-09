@@ -56,6 +56,7 @@ pub struct Hub {
     seq: AtomicU64,
     tunnels: std::sync::OnceLock<Arc<crate::tunnel::TunnelManager>>,
     cloudflare: std::sync::OnceLock<Arc<crate::cloudflare::CloudflareManager>>,
+    local_http: std::sync::OnceLock<Arc<crate::local_http::LocalHttpService>>,
     pub(crate) oauth: std::sync::OnceLock<Arc<crate::oauth_manager::OAuthManager>>,
     pub(crate) managed: std::sync::OnceLock<Arc<crate::managed::ManagedRuntime>>,
     /// Runtime-only: the loopback endpoint accepts requests without a bearer token (never persisted).
@@ -203,6 +204,7 @@ impl Hub {
             seq: AtomicU64::new(0),
             tunnels: std::sync::OnceLock::new(),
             cloudflare: std::sync::OnceLock::new(),
+            local_http: std::sync::OnceLock::new(),
             oauth: std::sync::OnceLock::new(),
             managed: std::sync::OnceLock::new(),
             local_none: Arc::new(std::sync::atomic::AtomicBool::new(false)),
@@ -339,6 +341,8 @@ impl Hub {
             "tunnel.openai.configure" => self.tunnel_configure(&req.payload),
             "tunnel.openai.clear" => self.tunnels().map(|t| t.clear()),
             "tunnel.openai.status" => self.tunnels().map(|t| t.status()),
+            "localhttp.configure" => self.local_http_configure(&req.payload).await,
+            "localhttp.status" => self.local_http().map(|l| l.status()),
             m if m.starts_with("tunnel.cloudflare.") => self.cloudflare_call(m, &req.payload).await,
             m if m.starts_with("oauth.") => self.oauth_call(m, &req.payload).await,
             "ingress.setLocalAuth" => self.set_local_auth(&req.payload).await,
@@ -641,6 +645,16 @@ impl Hub {
             json!(u64::try_from(self.started.elapsed().as_millis()).unwrap_or(u64::MAX));
         v["metrics"] = self.audit.metrics();
         v["localAuth"] = json!(self.local_auth_mode());
+        let local = self.local_http.get();
+        v["localHttp"] = local.map_or_else(|| json!({"enabled": false}), |l| l.status());
+        v["bindAddress"] = local
+            .and_then(|l| l.bind_address())
+            .map_or(Value::Null, Value::String);
+        v["transports"] = json!(if local.is_some_and(|l| l.is_enabled()) {
+            vec!["streamable-http (loopback)"]
+        } else {
+            Vec::<&str>::new()
+        });
         v["browser"] = json!({"backend": st.backend.as_str(), "external": ext.to_json(), "sessions": self.browser.count()});
         v
     }
@@ -648,6 +662,33 @@ impl Hub {
     /// Installs the tunnel manager (once, at startup).
     pub fn set_tunnels(&self, t: Arc<crate::tunnel::TunnelManager>) {
         let _ = self.tunnels.set(t);
+    }
+
+    /// Installs the local HTTP service (once, at startup).
+    pub fn set_local_http(&self, l: Arc<crate::local_http::LocalHttpService>) {
+        let _ = self.local_http.set(l);
+    }
+
+    /// The local HTTP service, when installed.
+    pub fn local_http_service(&self) -> Option<&Arc<crate::local_http::LocalHttpService>> {
+        self.local_http.get()
+    }
+
+    fn local_http(&self) -> Result<&Arc<crate::local_http::LocalHttpService>, ProtocolError> {
+        self.local_http.get().ok_or_else(|| {
+            ProtocolError::new(
+                ErrorCode::UnsupportedCapability,
+                "the local HTTP endpoint is not available",
+            )
+        })
+    }
+
+    async fn local_http_configure(&self, p: &Value) -> Result<Value, ProtocolError> {
+        let enabled = p
+            .get("enabled")
+            .and_then(Value::as_bool)
+            .ok_or_else(|| ProtocolError::new(ErrorCode::InvalidRequest, "enabled is required"))?;
+        self.local_http()?.set_enabled(enabled).await
     }
 
     /// Installs the Cloudflare manager (once, at startup).

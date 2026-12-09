@@ -113,9 +113,16 @@ pub struct OAuthOrigin {
     pub addr: SocketAddr,
     alive: Arc<AtomicBool>,
     task: JoinHandle<()>,
+    router: Router,
 }
 
 impl OAuthOrigin {
+    /// The origin's request handling as an in-memory service, for transports that carry requests without a socket
+    /// (the native Cloudflare tunnel). It shares the origin's state and stops answering when the origin is stopped.
+    pub fn router(&self) -> Router {
+        self.router.clone()
+    }
+
     /// Stops the listener; requests on connections that are still open are refused from now on.
     pub async fn stop(self) {
         self.alive.store(false, Ordering::SeqCst);
@@ -168,6 +175,7 @@ pub async fn serve(p: OriginParams, port: u16) -> std::io::Result<OAuthOrigin> {
     let app = app
         .layer(middleware::from_fn_with_state(Arc::clone(&st), guard))
         .with_state(st);
+    let router = app.clone();
     let task = tokio::spawn(async move {
         let _ = axum::serve(
             listener,
@@ -175,7 +183,12 @@ pub async fn serve(p: OriginParams, port: u16) -> std::io::Result<OAuthOrigin> {
         )
         .await;
     });
-    Ok(OAuthOrigin { addr, alive, task })
+    Ok(OAuthOrigin {
+        addr,
+        alive,
+        task,
+        router,
+    })
 }
 
 fn split_host(h: &str) -> (String, Option<u16>) {

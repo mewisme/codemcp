@@ -34,6 +34,7 @@ pub fn cfg(dir: &std::path::Path) -> Config {
         transfer_deadline: Duration::from_millis(600),
         holder_grace: Duration::from_millis(400),
         mcp_port: 0,
+        local_http_enabled: true,
         approval_timeout: Duration::from_millis(600),
         openai_base_url: "https://api.openai.com".to_owned(),
         browser_path: None,

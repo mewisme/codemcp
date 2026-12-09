@@ -330,6 +330,25 @@ async fn legacy_calls_work_after_initialized_and_not_before() {
 }
 
 #[tokio::test]
+async fn ending_every_session_of_a_principal_leaves_other_principals_alone() {
+    let (s, _) = server();
+    let (alice, _) = legacy_session(&s, "2025-11-25").await;
+    let (alice2, _) = legacy_session(&s, "2025-11-25").await;
+    assert_eq!(s.end_sessions_for("alice"), 2);
+    for sid in [&alice, &alice2] {
+        assert_eq!(
+            s.handle(&ing(Some(sid)), &legacy("tools/list", json!({})))
+                .await
+                .status,
+            404,
+            "the revoked principal's sessions are gone"
+        );
+    }
+    assert_eq!(s.end_sessions_for("alice"), 0);
+    assert_eq!(s.end_sessions_for("nobody"), 0);
+}
+
+#[tokio::test]
 async fn sessions_are_bound_to_their_principal_and_can_be_ended() {
     let (s, _) = server();
     let (sid, _) = legacy_session(&s, "2025-11-25").await;

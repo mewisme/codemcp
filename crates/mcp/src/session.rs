@@ -71,6 +71,14 @@ impl SessionStore {
         id
     }
 
+    /// Ends every session owned by `owner`; returns how many existed.
+    pub fn end_all_for(&self, owner: &str) -> usize {
+        let mut g = self.lock();
+        let before = g.len();
+        g.retain(|_, e| e.owner != owner);
+        before - g.len()
+    }
+
     /// Marks the session initialized (`notifications/initialized`).
     pub fn mark_initialized(&self, id: &str, owner: &str) -> Result<(), SessionError> {
         let mut g = self.lock();

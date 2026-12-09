@@ -14,6 +14,9 @@ pub struct Config {
     pub holder_grace: Duration,
     /// Loopback port of the local MCP endpoint (0 = pick a free port).
     pub mcp_port: u16,
+    /// Start the optional local HTTP endpoint at startup (`CODEMCP_LOCAL_HTTP=1`; CI and tests). Product runs leave
+    /// it off and the extension applies the owner's `codemcp.localHttp.enabled` setting after connecting.
+    pub local_http_enabled: bool,
     /// How long an approval prompt may stay unanswered before it counts as a denial.
     pub approval_timeout: Duration,
     /// OpenAI API origin used by the tunnel (override only for tests).
@@ -40,7 +43,7 @@ fn env_ms(key: &str, default_ms: u64) -> Duration {
 }
 
 impl Config {
-    /// Builds the configuration from `CODEMCP_STATE_DIR`, `CODEMCP_TRANSFER_DEADLINE_MS`, `CODEMCP_HOLDER_GRACE_MS`, `CODEMCP_MCP_PORT`, `CODEMCP_APPROVAL_TIMEOUT_MS`.
+    /// Builds the configuration from `CODEMCP_STATE_DIR`, `CODEMCP_TRANSFER_DEADLINE_MS`, `CODEMCP_HOLDER_GRACE_MS`, `CODEMCP_MCP_PORT`, `CODEMCP_LOCAL_HTTP`, `CODEMCP_APPROVAL_TIMEOUT_MS`.
     pub fn from_env() -> std::io::Result<Self> {
         let state_dir = match std::env::var_os("CODEMCP_STATE_DIR") {
             Some(d) if !d.is_empty() => PathBuf::from(d),
@@ -54,6 +57,10 @@ impl Config {
                 .ok()
                 .and_then(|v| v.parse().ok())
                 .unwrap_or(0),
+            local_http_enabled: matches!(
+                std::env::var("CODEMCP_LOCAL_HTTP").as_deref(),
+                Ok("1" | "true")
+            ),
             approval_timeout: env_ms("CODEMCP_APPROVAL_TIMEOUT_MS", 120_000),
             openai_base_url: std::env::var("CODEMCP_OPENAI_BASE_URL")
                 .unwrap_or_else(|_| "https://api.openai.com".to_owned()),

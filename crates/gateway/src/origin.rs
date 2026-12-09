@@ -16,10 +16,7 @@ use axum::{Router, extract::DefaultBodyLimit};
 use codemcp_cloudflare::{AccessError, AccessVerifier};
 use codemcp_mcp::{MAX_REQUEST_BYTES, McpServer};
 use codemcp_protocol::Category;
-use std::net::SocketAddr;
 use std::sync::Arc;
-use tokio::net::TcpListener;
-use tokio::task::JoinHandle;
 
 /// How callers prove who they are.
 pub enum OriginAuth {
@@ -30,8 +27,6 @@ pub enum OriginAuth {
         /// Public hostname routed to this origin.
         hostname: String,
     },
-    /// Quick Tunnel: a per-run bearer token; the hostname is any `*.trycloudflare.com` name.
-    QuickToken(String),
 }
 
 /// Listener settings.
@@ -51,44 +46,9 @@ struct State_ {
     cfg: OriginConfig,
 }
 
-/// A bound origin listener.
-pub struct Origin {
-    /// Loopback address `cloudflared` must forward to.
-    pub addr: SocketAddr,
-    task: JoinHandle<()>,
-}
-
-impl Origin {
-    /// Stops accepting connections.
-    pub fn stop(&self) {
-        self.task.abort();
-    }
-}
-
-impl Drop for Origin {
-    fn drop(&mut self) {
-        self.task.abort();
-    }
-}
-
-/// Binds `127.0.0.1:port` (0 = ephemeral). A busy fixed port is an error, never silently replaced: a Named Tunnel's
-/// dashboard route points at that port.
-pub async fn serve(
-    server: Arc<McpServer>,
-    cfg: OriginConfig,
-    port: u16,
-) -> std::io::Result<Origin> {
-    let listener = TcpListener::bind(SocketAddr::from(([127, 0, 0, 1], port))).await?;
-    let addr = listener.local_addr()?;
     let st = Arc::new(State_ { server, cfg });
-    let app = Router::new()
         .route("/mcp", post(handle))
         .layer(DefaultBodyLimit::max(MAX_REQUEST_BYTES))
-        .with_state(st);
-    let task = tokio::spawn(async move {
-        let _ = axum::serve(listener, app).await;
-    });
-    Ok(Origin { addr, task })
 }
 
 fn host_only(h: &str) -> &str {
@@ -101,9 +61,6 @@ fn host_ok(auth: &OriginAuth, host: &str) -> bool {
     let h = host_only(host).to_ascii_lowercase();
     match auth {
         OriginAuth::Access { hostname, .. } => h == hostname.to_ascii_lowercase(),
-        OriginAuth::QuickToken(_) => h
-            .strip_suffix(".trycloudflare.com")
-            .is_some_and(|l| !l.is_empty() && !l.contains('.')),
     }
 }
 
@@ -150,7 +107,6 @@ async fn handle(State(st): State<Arc<State_>>, headers: HeaderMap, body: Bytes) 
                 Err(_) => return unauthorized("authentication required"),
             }
         }
-        OriginAuth::QuickToken(expected) => {
             let presented = hdr(&headers, "authorization").and_then(|v| v.strip_prefix("Bearer "));
             if !presented.is_some_and(|p| tokens_equal(p, expected)) {
                 return unauthorized("authentication required");

@@ -1324,28 +1324,33 @@ async fn tokens_do_not_cross_ingresses_or_gateways() {
         .mcp_at(&local_url, &[], Some(&t.access), "tools/list", json!({}))
         .await;
     assert_eq!(r.status(), 401);
-    // nor does a Cloudflare Quick origin
-    let quick = codemcp_gateway::origin::serve(
+    // nor does a Cloudflare Quick route (served in memory by the tunnel, here called directly)
+    let assigned = Arc::new(std::sync::OnceLock::new());
+    let _ = assigned.set("abc.trycloudflare.com".to_owned());
+    let quick = codemcp_gateway::origin::router(
         Arc::clone(&e.g.mcp),
         OriginConfig {
-            auth: OriginAuth::QuickToken("quick-secret".to_owned()),
+            auth: OriginAuth::QuickToken {
+                token: "quick-secret".to_owned(),
+                hostname: assigned,
+            },
             scopes: vec![Category::Read],
             allowed_origins: Vec::new(),
             transport: "cloudflare-quick",
         },
-        0,
-    )
-    .await
-    .unwrap();
-    let r = e
-        .mcp_at(
-            &format!("http://{}/mcp", quick.addr),
-            &[("host", "abc.trycloudflare.com")],
-            Some(&t.access),
-            "tools/list",
-            json!({}),
-        )
-        .await;
+    );
+    let body = json!({"jsonrpc": "2.0", "id": 1, "method": "tools/list", "params": {"_meta": {"io.modelcontextprotocol/protocolVersion": "2026-07-28"}}});
+    let req = http::Request::builder()
+        .method("POST")
+        .uri("/mcp")
+        .header("host", "abc.trycloudflare.com")
+        .header("content-type", "application/json")
+        .header("mcp-method", "tools/list")
+        .header("mcp-protocol-version", "2026-07-28")
+        .header("authorization", format!("Bearer {}", t.access))
+        .body(bytes::Bytes::from(body.to_string()))
+        .unwrap();
+    let r = codemcp_gateway::tunnel_http::call(quick, req).await;
     assert_eq!(r.status(), 401);
     // and a token minted by another gateway (another issuer and resource) is unknown here
     let other = env("oauth-cross-other", &["read"], Act::Approve(vec!["read"])).await;
@@ -1365,7 +1370,6 @@ async fn tokens_do_not_cross_ingresses_or_gateways() {
         401
     );
     other.g.shutdown().await;
-    quick.stop();
     e.g.shutdown().await;
 }
 

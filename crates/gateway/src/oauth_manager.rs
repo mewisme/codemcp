@@ -265,6 +265,17 @@ impl OAuthManager {
         self.st().cfg.enabled
     }
 
+    /// The live origin as an in-memory route for the native tunnel: `(public host, router)`. `None` while OAuth is
+    /// off or its origin is not running, so a tunnel never serves OAuth routes the owner has not enabled. Only an
+    /// https public URL is eligible: a plain-http loopback issuer is never published through a tunnel.
+    pub fn tunnel_route(&self) -> Option<(String, axum::Router)> {
+        let st = self.st();
+        let live = st.live.as_ref()?;
+        live.urls
+            .secure
+            .then(|| (live.urls.host.clone(), live.origin.router()))
+    }
+
     /// Workspace identity the grant behind `principal` was approved for.
     pub fn grant_workspace(&self, principal: &str) -> Option<String> {
         self.bindings.get(principal)

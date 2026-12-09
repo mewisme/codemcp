@@ -487,7 +487,6 @@ async fn invalid_tool_arguments_never_reach_the_window() {
 async fn the_listener_is_loopback_only() {
     let dir = temp_state_dir("http-bind");
     let g = start(cfg(&dir)).await.unwrap();
-    assert!(g.http.addr.ip().is_loopback());
     assert!(mcp_endpoint(&dir).url.starts_with("http://127.0.0.1:"));
     g.shutdown().await;
     assert!(

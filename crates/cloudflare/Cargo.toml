@@ -1,6 +1,6 @@
 [package]
 name = "codemcp-cloudflare"
-description = "Cloudflare Access verification and managed cloudflared lifecycle for CodeMCP"
+description = "Cloudflare Access assertion verification for CodeMCP (plus a kill-on-close job guard for child processes)"
 version.workspace = true
 edition.workspace = true
 license.workspace = true
@@ -10,10 +10,9 @@ rust-version.workspace = true
 [dependencies]
 serde.workspace = true
 serde_json.workspace = true
-tokio = { version = "1", features = ["rt", "macros", "time", "sync", "process", "io-util", "fs"] }
+tokio = { version = "1", features = ["rt", "macros", "time", "sync", "process"] }
 reqwest = { version = "0.13", default-features = false, features = ["json", "rustls"] }
 jsonwebtoken = { version = "12", default-features = false, features = ["rust_crypto"] }
-sha2 = "0.11"
 
 [target.'cfg(windows)'.dependencies]
 windows-sys = { version = "0.101", features = ["Win32_Foundation", "Win32_Security", "Win32_System_JobObjects", "Win32_System_Threading"] }
@@ -27,15 +26,3 @@ axum = { version = "0.8", default-features = false, features = ["http1", "tokio"
 
 [lints]
 workspace = true
-
-# Test double standing in for the real `cloudflared` binary in lifecycle tests (never shipped or run in production).
-[[bin]]
-name = "fake-cloudflared"
-path = "tests/support/fake_cloudflared.rs"
-test = false
-
-# Stand-in for the gateway process in the "child dies with its parent" test.
-[[bin]]
-name = "supervisor-host"
-path = "tests/support/supervisor_host.rs"
-test = false
