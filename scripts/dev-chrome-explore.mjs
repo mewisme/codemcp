@@ -12,15 +12,18 @@ const dir = join(root, ".local", "chrome");
 const name = process.argv[2] ?? "PC";
 const chrome = "C:\\Program Files\\Google\\Chrome\\Application\\chrome.exe";
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
-const port = await new Promise((res) => {
-  const s = createServer();
-  s.listen(0, "127.0.0.1", () => {
-    const p = s.address().port;
-    s.close(() => res(p));
-  });
-});
-const child = spawn(chrome, [`--user-data-dir=${dir}`, "--profile-directory=Default", `--remote-debugging-port=${port}`, "--remote-debugging-address=127.0.0.1", "--no-first-run", "--no-default-browser-check", "about:blank"], { stdio: "ignore" });
-const exited = new Promise((r) => child.once("exit", r));
+const attach = Number(process.env["CDP_PORT"] ?? 0);
+const port =
+  attach ||
+  (await new Promise((res) => {
+    const s = createServer();
+    s.listen(0, "127.0.0.1", () => {
+      const p = s.address().port;
+      s.close(() => res(p));
+    });
+  }));
+const child = attach ? null : spawn(chrome, [`--user-data-dir=${dir}`, "--profile-directory=Default", `--remote-debugging-port=${port}`, "--remote-debugging-address=127.0.0.1", "--no-first-run", "--no-default-browser-check", "about:blank"], { stdio: "ignore" });
+const exited = child ? new Promise((r) => child.once("exit", r)) : Promise.resolve();
 let ws;
 for (let i = 0; i < 100 && !ws; i++) {
   try {
@@ -61,7 +64,7 @@ const shape = `(()=>{const attrs=(e)=>Object.fromEntries([...e.attributes].filte
  return {composerText:(c?.innerText||'').slice(0,80),composerHtml:(c?.innerHTML||'').slice(0,600),menu,chips};})()`;
 const popup = `(()=>{const attrs=(e)=>Object.fromEntries([...e.attributes].filter(a=>!/^(style|class|src|href)$/.test(a.name)).map(a=>[a.name,a.value.slice(0,60)]));
  const c=document.querySelector(${JSON.stringify(SEL)});
- const hits=[...document.querySelectorAll('body *')].filter(e=>{if(c&&c.contains(e))return false;const r=e.getBoundingClientRect();if(!(r.width>0&&r.height>0&&r.height<120))return false;const t=(e.innerText||'').trim();return /^PC(\\s|$)/.test(t)&&e.children.length<=6});
+ const hits=[...document.querySelectorAll('body *')].filter(e=>{if(c&&c.contains(e))return false;const r=e.getBoundingClientRect();if(!(r.width>0&&r.height>0&&r.height<120))return false;const t=(e.innerText||'').trim();return e.matches("button[data-list-navigation-item]")});
  return hits.slice(0,3).map(e=>{const chain=[];for(let n=e,i=0;n&&i<7;n=n.parentElement,i++)chain.push({tag:n.tagName,attrs:attrs(n),pos:getComputedStyle(n).position});return {text:(e.innerText||'').slice(0,60),chain}})})()`;
 const out = { title: await ev("document.title"), composer: await ev(`Boolean(document.querySelector(${JSON.stringify(SEL)}))`) };
 await ev(`document.querySelector(${JSON.stringify(SEL)})?.focus()`);
@@ -69,8 +72,11 @@ await call("Input.insertText", { text: `@${name}` }, sessionId);
 await sleep(1500);
 out.afterTyping = await ev(shape);
 out.popup = await ev(popup);
+out.highlighted = (out.popup ?? []).map((p) => ({ text: p.text, id: p.chain[0].attrs["data-plugin-impression-id"], current: p.chain[0].attrs["aria-current"] }));
+if (out.popup?.some((p) => p.chain[0].attrs["aria-current"] === "true" && p.text.split("\n")[0] === name)) {
 await call("Input.dispatchKeyEvent", { type: "keyDown", key: "Enter", code: "Enter", windowsVirtualKeyCode: 13 }, sessionId);
 await call("Input.dispatchKeyEvent", { type: "keyUp", key: "Enter", code: "Enter", windowsVirtualKeyCode: 13 }, sessionId);
+}
 await sleep(1200);
 out.afterEnter = await ev(shape);
 out.sendControlsVisible = await ev(`[...document.querySelectorAll('[data-testid="send-button"]')].length`);
@@ -79,6 +85,9 @@ await ev(`(()=>{const c=document.querySelector(${JSON.stringify(SEL)});c.focus()
 await sleep(500);
 out.cleared = await ev(`(document.querySelector(${JSON.stringify(SEL)})?.innerText||'').trim()===''`);
 console.log("EXPLORE " + JSON.stringify(out, null, 1));
+process.exitCode = 0;
 await call("Target.closeTarget", { targetId }).catch(() => {});
-await call("Browser.close").catch(() => {});
+if (!attach) await call("Browser.close").catch(() => {});
 await Promise.race([exited, sleep(8000)]);
+sock.close();
+process.exit(0);

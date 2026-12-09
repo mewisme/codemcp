@@ -437,6 +437,12 @@ async fn preflight_never_sends() {
         "{r:?}"
     );
     assert_eq!(r.connector, ConnectorStatus::Verified, "{r:?}");
+    // The owner may type the app id with or without the `app://` prefix.
+    e.reset().await;
+    let mut bare = opts();
+    bare.connector_app_id = Some("asdk_app_test".to_owned());
+    let r2 = preflight_with(e.tab.as_ref(), "CodeMCP", &bare).await;
+    assert_eq!(r2.connector, ConnectorStatus::Verified, "{r2:?}");
     assert_eq!(r.account.as_ref().unwrap().email, "test@example.com");
     let attrs = &r.mention_attrs[0];
     assert!(
