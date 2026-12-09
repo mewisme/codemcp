@@ -120,6 +120,20 @@ exports.run = async function run() {
       return (await r.json()).result;
     };
     const listed = await call("browser_list", {});
+    assert.equal(listed.structuredContent.backend, "integrated", "the Integrated Browser is the default backend");
+    const [integrated, installed] = listed.structuredContent.adapters;
+    assert.equal(installed.state, "disabled", "installed browsers are off by default");
+    globalThis.__cmBrowserBackend = listed.structuredContent.available ? "integrated" : "unavailable:" + integrated.state;
+    if (!listed.structuredContent.available) {
+      // An editor without the Integrated Browser debug route says so and nothing else is started in its place.
+      assert.equal(integrated.state, "unsupported", JSON.stringify(integrated));
+      assert.match(integrated.reason, /editor-browser/);
+      await vscode.commands.executeCommand("_codemcp.testApprovalDecision", "allowOnce");
+      const refused = await call("browser_open", { url: "http://127.0.0.1:9/" });
+      await vscode.commands.executeCommand("_codemcp.testApprovalDecision", undefined);
+      assert.equal(refused.structuredContent.error.code, "UnsupportedCapability", JSON.stringify(refused));
+      assert.deepEqual((await call("browser_list", {})).structuredContent.sessions, []);
+    }
     if (listed.structuredContent.available) {
       const server = http.createServer((req, res) => { res.setHeader("content-type", "text/html"); res.end(req.url.startsWith("/two") ? "<title>Two</title>second" : "<title>One</title><a href=\"/two\">next</a>"); });
       await new Promise((r) => server.listen(0, "127.0.0.1", r));
@@ -529,5 +543,5 @@ exports.run = async function run() {
   if (typeof vscode.window.openBrowserTab === "function") {
     try { await vscode.window.openBrowserTab("about:blank"); integratedBrowserCall = "UNEXPECTEDLY-ALLOWED"; } catch (e) { integratedBrowserCall = String(e && e.message || e).slice(0, 80); }
   }
-  record("both")({ noBridgeCommands: globalThis.__cmNoBridge === true, viewsChecked: globalThis.__cmViews === true, integratedBrowserCall, browserRan: globalThis.__cmBrowserRan === true, integratedBrowserApi: typeof vscode.window.openBrowserTab, gatewayPid: after.link.pid, remoteName: s.companion.hello.remoteName, platform: s.companion.hello.platform });
+  record("both")({ noBridgeCommands: globalThis.__cmNoBridge === true, browserBackend: globalThis.__cmBrowserBackend ?? null, viewsChecked: globalThis.__cmViews === true, integratedBrowserCall, browserRan: globalThis.__cmBrowserRan === true, integratedBrowserApi: typeof vscode.window.openBrowserTab, gatewayPid: after.link.pid, remoteName: s.companion.hello.remoteName, platform: s.companion.hello.platform });
 };

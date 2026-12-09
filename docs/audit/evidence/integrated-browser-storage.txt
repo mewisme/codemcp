@@ -1,0 +1,7 @@
+Integrated Browser data storage spike: spikes/integrated-browser/run-storage.mjs (VS Code 1.149.1 stable, two editor runs on one user-data-dir,
+default settings, no proposed API). A cookie with Max-Age was set by a local server through a tab opened over the debug proxy.
+phase 1: setting workbench.browser.dataStorage is registered, default value "default"; cookie sent on a NEW tab after the first tab closed: sid=PERSISTED
+phase 2 (editor restarted): cookie sent on a new tab: sid=PERSISTED
+Conclusion: login state of the Integrated Browser survives tab close and editor restart under the default storage scope. The jar belongs to the
+editor (shared by all editor browser tabs and providers, separated by origin only), not to CodeMCP; CodeMCP does not change the setting.
+Also measured (same harness family): the proxy forwards no DevTools events (Page.loadEventFired never arrives), so completion is polled from the page.

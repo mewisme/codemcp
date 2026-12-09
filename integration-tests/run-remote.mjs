@@ -4,7 +4,7 @@
 // that its gateway and native module work on the remote host, and that exactly one CodeMCP extension is installed.
 // usage: node run-remote.mjs <editor-exe> <wsl-distro> [cursor|code]     (run `node scripts/package.mjs --target linux-x64` first)
 import { execFileSync, spawn } from "node:child_process";
-import { cpSync, existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { cpSync, existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
@@ -47,6 +47,8 @@ if (res) {
   ok = r.ok;
   console.log(r.ok ? `PASS remote workspace host (suite-smoke, installed ${flavour} server extension)` : `FAIL ${r.error}`);
 } else console.log("FAIL timeout waiting for the remote window");
-try { wsl(`rm -f /tmp/codemcp-it-trigger.json; ${server} --uninstall-extension mewisme.codemcp 2>&1 | tail -1; ${server} --uninstall-extension codemcp-test.codemcp-test-helper 2>&1 | tail -1; rm -rf ${remoteRoot}`); } catch { /* best effort */ }
+// The server's uninstall command does not find VSIX installs reliably; remove exactly the two directories this run installed.
+const extDir = `~/.${flavour === "cursor" ? "cursor" : "vscode"}-server/extensions`;
+try { wsl(`rm -f /tmp/codemcp-it-trigger.json; rm -rf ${extDir}/mewisme.codemcp-* ${extDir}/codemcp-test.codemcp-test-helper-* ${remoteRoot}`); } catch { /* best effort */ }
 rmSync(work, { recursive: true, force: true });
 process.exit(ok ? 0 : 1);

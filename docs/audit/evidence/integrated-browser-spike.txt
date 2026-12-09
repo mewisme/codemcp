@@ -483,3 +483,8 @@ stable {
     }
   ]
 }
+
+Cursor 1.147.0 (Windows, local window), spikes/integrated-browser/run-cursor.mjs: debugger types contributed by the editor are
+pwa-node, pwa-extensionHost, pwa-chrome, chrome, pwa-msedge, msedge. There is NO "editor-browser" type; startDebugging returned false.
+vscode.window.openBrowserTab: undefined. Result: the Integrated Browser backend is "unsupported" in this Cursor build.
+Cursor Remote-WSL window: the probe extension never activated in the window opened by the harness (no record in 120 s); inconclusive, treated as not verified.

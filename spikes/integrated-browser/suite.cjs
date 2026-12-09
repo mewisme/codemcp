@@ -12,7 +12,8 @@ function cdpProbe(url) {
     const send = (method, params, sessionId) => new Promise((ok) => { const i = ++id; pending.set(i, ok); ws.send(JSON.stringify({ id: i, method, params, sessionId })); });
     const t = setTimeout(() => { try { ws.close(); } catch {} reject(new Error("timeout " + JSON.stringify(res))); }, 15000);
     ws.onerror = (e) => { clearTimeout(t); reject(new Error("ws error")); };
-    ws.onmessage = (m) => { const d = JSON.parse(String(m.data)); if (d.id && pending.has(d.id)) { pending.get(d.id)(d); pending.delete(d.id); } };
+    const events = []; res.events = events;
+    ws.onmessage = (m) => { const d = JSON.parse(String(m.data)); if (d.id && pending.has(d.id)) { pending.get(d.id)(d); pending.delete(d.id); } else if (d.method) events.push(d.method + (d.sessionId ? "@session" : "")); };
     ws.onopen = async () => {
       try {
         const targets = await send("Target.getTargets", {}); res.targets = (targets.result?.targetInfos ?? []).map((x) => ({ type: x.type, url: x.url.slice(0, 60), attached: x.attached })); res.getTargetsError = targets.error?.message;
@@ -22,8 +23,9 @@ function cdpProbe(url) {
           const sid = att.result?.sessionId;
           if (sid) {
             const ev = await send("Runtime.evaluate", { expression: "1+1" }, sid); res.evaluate = ev.error ? ev.error.message : ev.result?.result?.value;
+            const en = await send("Page.enable", {}, sid); res.pageEnable = en.error ? en.error.message : "ok";
             const nav = await send("Page.navigate", { url: "data:text/html,<title>hi</title><input id=a>" }, sid); res.navigate = nav.error ? nav.error.message : "ok";
-            await new Promise((r2) => setTimeout(r2, 800));
+            await new Promise((r2) => setTimeout(r2, 2500));
             const shot = await send("Page.captureScreenshot", { format: "png" }, sid); res.screenshot = shot.error ? shot.error.message : (shot.result?.data?.length ?? 0);
             const ev2 = await send("Runtime.evaluate", { expression: "document.title" }, sid); res.title = ev2.result?.result?.value;
           }
