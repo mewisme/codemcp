@@ -45,12 +45,18 @@ describe("native module (real Rust)", () => {
     expect(loadNative(extPath, storage(), { ...ID, componentVersion: "9.9.9" }, deps).state.state).toBe("unavailable");
   });
 
-  it("degrades on a corrupt copy of the binary without crashing the process", () => {
+  it("never maps a truncated binary: it is rejected against its integrity record before anything is loaded", () => {
+    // Loading a truncated shared library can kill the process (SIGBUS on Linux), so the check happens first.
+    const file = `${process.platform}-${process.arch}.node`;
     const root = mkdtempSync(join(tmpdir(), "cm-corrupt-"));
     mkdirSync(join(root, "native"), { recursive: true });
-    writeFileSync(join(root, "native", `${process.platform}-${process.arch}.node`), readFileSync(join(extPath, "native", `${process.platform}-${process.arch}.node`)).subarray(0, 2048));
-    const r = loadNative(root, storage(), ID, deps);
+    writeFileSync(join(root, "native", file), readFileSync(join(extPath, "native", file)).subarray(0, 2048));
+    writeFileSync(join(root, "native", `${file}.sha256`), readFileSync(join(extPath, "native", `${file}.sha256`)));
+    let loads = 0;
+    const r = loadNative(root, storage(), ID, { ...deps, load: (f) => { loads++; return deps.load(f); } });
     expect(r.state.state).toBe("unavailable");
+    expect(r.state.reason).toContain("integrity record");
     expect(r.state.reason).not.toMatch(/[A-Za-z]:\\|\/tmp\//);
+    expect(loads, "the damaged file was never handed to the loader").toBe(0);
   });
 });

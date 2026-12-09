@@ -1,9 +1,11 @@
 // Builds the Rust gateway + NAPI module for the HOST platform and stages them inside the extension:
 //   extensions/codemcp/bin/codemcp-gateway[.exe]
 //   extensions/codemcp/native/<platform>-<arch>.node
+//   extensions/codemcp/native/<platform>-<arch>.node.sha256   (integrity record checked before the module is loaded)
 // usage: node scripts/build-native.mjs [--debug]
 import { execFileSync } from "node:child_process";
-import { copyFileSync, mkdirSync } from "node:fs";
+import { createHash } from "node:crypto";
+import { copyFileSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 
@@ -34,5 +36,7 @@ copyFileSync(join(outDir, `codemcp-gateway${exe}`), join(root, "extensions/codem
 const lib = { win32: "codemcp_native_workspace.dll", linux: "libcodemcp_native_workspace.so", darwin: "libcodemcp_native_workspace.dylib" }[process.platform];
 if (!lib) throw new Error(`unsupported host platform ${process.platform}`);
 mkdirSync(join(root, "extensions/codemcp/native"), { recursive: true });
-copyFileSync(join(outDir, lib), join(root, "extensions/codemcp/native", `${process.platform}-${process.arch}.node`));
+const nodeFile = join(root, "extensions/codemcp/native", `${process.platform}-${process.arch}.node`);
+copyFileSync(join(outDir, lib), nodeFile);
+writeFileSync(`${nodeFile}.sha256`, `${createHash("sha256").update(readFileSync(nodeFile)).digest("hex")}\n`);
 console.log(`staged ${profile} artifacts for ${process.platform}-${process.arch}`);

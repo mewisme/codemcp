@@ -4,6 +4,7 @@
 //  - no developer paths (this checkout, home directory, user name) and no credential-looking strings in ANY file,
 //    including the native binaries.
 // usage: node scripts/verify-vsix.mjs [dir]
+import { createHash } from "node:crypto";
 import { readFileSync, readdirSync } from "node:fs";
 import { basename, dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
@@ -55,6 +56,14 @@ for (const f of files) {
   if (mf.scripts || mf.private) fail(f, "scripts/private left in the manifest");
   if (JSON.stringify(mf.dependencies ?? {}).includes("workspace:")) fail(f, "workspace: specifier in dependencies");
   if (!names.some((n) => /^extension\/LICENSE/i.test(n))) fail(f, "no LICENSE");
+  // every native module ships with an integrity record that matches it (the extension refuses to load it otherwise)
+  for (const n of names.filter((x) => /^extension\/native\/.+\.node$/.test(x))) {
+    const rec = zip.file(`${n}.sha256`);
+    if (!rec) { fail(f, `${n} has no integrity record`); continue; }
+    const want = (await rec.async("string")).trim();
+    const have = createHash("sha256").update(await zip.files[n].async("nodebuffer")).digest("hex");
+    if (want !== have) fail(f, `${n} does not match its integrity record`);
+  }
   for (const n of names) {
     if (forbidden.test(n)) fail(f, `forbidden file ${n}`);
     const buf = await zip.files[n].async("nodebuffer");

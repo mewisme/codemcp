@@ -16,7 +16,7 @@ const out = join(root, "dist-vsix");
 mkdirSync(out, { recursive: true });
 const exe = plat === "win32" ? ".exe" : "";
 
-const specs = [{ name: "codemcp", keep: [["bin", `codemcp-gateway${exe}`], ["native", `${plat}-${arch}.node`]] }];
+const specs = [{ name: "codemcp", keep: [["bin", `codemcp-gateway${exe}`], ["native", `${plat}-${arch}.node`], ["native", `${plat}-${arch}.node.sha256`]] }];
 const results = [];
 for (const s of specs) {
   const src = join(root, "extensions", s.name);

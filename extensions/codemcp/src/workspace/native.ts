@@ -1,4 +1,4 @@
-import { copyFileSync, existsSync, mkdirSync, readdirSync, statSync, unlinkSync } from "node:fs";
+import { existsSync, mkdirSync, readdirSync, renameSync, statSync, unlinkSync, writeFileSync } from "node:fs";
 import { createHash } from "node:crypto";
 import { readFileSync } from "node:fs";
 import { join } from "node:path";
@@ -70,9 +70,20 @@ export function loadNative(extensionPath: string, storageDir: string, identity: 
   let target: string;
   try {
     mkdirSync(storageDir, { recursive: true });
-    const hash = createHash("sha256").update(readFileSync(source)).digest("hex").slice(0, 16);
+    const bytes = readFileSync(source);
+    const digest = createHash("sha256").update(bytes).digest("hex");
+    // A truncated or damaged library can crash the process when it is mapped (SIGBUS), so nothing is loaded that does not
+    // match the record written when it was built. Packaged builds always carry the record.
+    const recordFile = `${source}.sha256`;
+    if (existsSync(recordFile) && readFileSync(recordFile, "utf8").trim() !== digest) return unavailable("native module does not match its integrity record");
+    const hash = digest.slice(0, 16);
     target = join(storageDir, `codemcp-native-${hash}.node`);
-    if (!existsSync(target)) copyFileSync(source, target);
+    // Staged through a unique temporary name and renamed, so another window never maps a half-written copy.
+    if (!existsSync(target)) {
+      const part = `${target}.${process.pid}.${Date.now().toString(36)}.part`;
+      writeFileSync(part, bytes);
+      try { renameSync(part, target); } catch (e) { try { unlinkSync(part); } catch { /* gone */ } if (!existsSync(target)) throw e; }
+    }
     pruneOldCopies(storageDir, target);
   } catch (e) {
     return unavailable(`cannot stage native module: ${e instanceof Error ? e.message : "error"}`);
