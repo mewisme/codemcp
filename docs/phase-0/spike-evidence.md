@@ -1,5 +1,7 @@
 # Spike evidence
 
+> Historical record (phase 0). It mentions other editors because early research compared them; CodeMCP supports Microsoft Visual Studio Code only (ADR-0034), and the evidence files recorded on other editors were removed from `spikes/ext/evidence/`.
+
 All prototypes live under `spikes/` and are **removable**; Phase 1 supersedes them. Paths below are repo-relative.
 Raw JSON results (home paths scrubbed) are under `spikes/ext/evidence/`.
 

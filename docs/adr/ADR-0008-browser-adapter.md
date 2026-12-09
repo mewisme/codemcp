@@ -2,6 +2,8 @@
 
 Status: accepted. Evidence: S7.
 
+Update: CodeMCP now supports Microsoft Visual Studio Code only (ADR-0034); mentions of other editors below explain the decision at the time and do not describe supported products.
+
 Update: the backend choice and profile model are refined by ADR-0030 (two backends) and ADR-0032 (provider profiles); the policy and ownership rules below still apply.
 
 **Decision.** The Integrated Browser extension API is a **proposed** API (cannot be used by Marketplace

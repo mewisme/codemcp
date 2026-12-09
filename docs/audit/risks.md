@@ -28,8 +28,8 @@ Development databases from earlier snapshots are recreated.
 ## Unexecuted checks
 
 Real ChatGPT and Claude logins and chats (UNVERIFIED, human-only), the GitHub CI run at this commit, Remote-SSH, Dev Containers, macOS,
-ARM64, Windsurf, VSCodium, VS Code Insiders, the Integrated Browser on Cursor Remote, the real OpenAI service, a real Cloudflare Named
-Tunnel, simultaneous VS Code and Cursor windows, editor crash and WSL-stop fault injection, signing and publishing. These remain
+ARM64, the Integrated Browser through a remote host, the real OpenAI service, a real Cloudflare Named
+Tunnel, editor crash and WSL-stop fault injection, signing and publishing. These remain
 `environment_blocked` or `not_run` and are excluded from support claims.
 
 ## Baseline

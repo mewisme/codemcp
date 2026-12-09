@@ -1,39 +1,61 @@
 # Editor UI
 
-CodeMCP is operated entirely from the editor: native views, Quick Picks, modal prompts, the status bar and Settings.
-There is no CLI, TUI, admin website or Webview (so there is no Webview CSP surface).
+CodeMCP is operated from the editor: three native sidebar views, the **Control Center** (one editor tab), Quick Picks,
+native modal prompts, the status bar and Settings. There is no CLI, TUI or admin website. The decision and its threat model:
+`docs/adr/ADR-0033-presentation-sidebar-and-control-center.md`, `docs/security.md`. Evidence of what was looked at in a real
+editor: `docs/audit/ui-refactor.md`.
 
-## Views (Activity Bar → CodeMCP)
+**What a person does, always.** CodeMCP never sends a message to ChatGPT Web or Claude Chat. For each chat task you open the
+provider's chat, send the prompt yourself and paste the reply back; every surface that mentions chat tasks says so, and
+nothing is labelled automatic.
 
-| View | Shows | Actions |
+## Sidebar (Activity Bar → CodeMCP): three views
+
+| View | Rows | What you can do |
 | --- | --- | --- |
-| Active Workspace | which window is active (radio-style ●/○), local/remote identity of every window, host connection, blocked-handoff reason | Activate Here, Deactivate, Pick Workspace, Reconcile (only when blocked) |
-| MCP & Gateway | gateway health, native module, bind address (loopback only), MCP versions, transports, effective tool count, request/error counts and uptime, browser backend and sessions | Copy Local MCP Connection (URL + bearer token, after a warning), Restart Gateway, Close All Browser Sessions |
-| Tunnels | OpenAI Secure Tunnel, Cloudflare Named, Cloudflare Quick (separate), each with credential status (never the secret), health, origin-authentication posture, safe URLs | enable/disable, set/remove secret (native input + SecretStorage), reconnect, test, start/stop Quick (modal warning first) |
-| Browser & Providers | the browser backend (Integrated Browser by default, an installed browser only if you chose one) with each backend's real state, and each provider (ChatGPT Web, Claude Chat) with its verified status and the time it was last verified | Choose backend, Choose/Rescan/Test installed browser (Settings commands), Log in, Done signing in, Check, Disconnect, Forget (each asks first and says what happens) |
-| Agent Tasks | parent/child tree of all chat tasks (any controller): provider, state (who must act), attempt, privacy mode, elapsed time | Open private chat, Copy prompt, Paste reply (the guided flow: you send and paste), Cancel (confirmation), Start again as a new conversation |
-| Reviews & Experiments | review snapshots with P0–P3 counts and honest mode (static-only or model-assisted); experiments with label states, measured count, median and variation | read-only overview; the findings and comparisons come from `review_status` and `experiment_compare` |
-| Activity & Approvals | approval queue (waiting), recent approvals in this window, tool-call feed (caller, tool, outcome, duration, cause) | Filter by caller/tool/category/approval/outcome, Show Audit Log |
-| Skills | inventory with scope, shadowing, load problems | List/inspect |
-| Memory | memories with verified/unverified provenance | Manage (add, edit, verify, delete, export/import) |
-| Diagnostics | the former `doctor`: editor and host location, workspace host, native module, gateway IPC, MCP endpoint, active workspace, trust, tunnels, browser, editor API feature detection, expected fallbacks | Copy Diagnostics |
+| Workspace | the workspace and whether it is active here, in another window or not at all; the gateway (`Ready`, `Ready, limited`, `Starting…`, `Reconnecting…`, `Unavailable`, `Stopped`); **Open Control Center** | title bar: Activate Here / Deactivate, Reconcile (only when blocked), Control Center; menu: Choose Workspace, Copy Diagnostics, Settings; gateway row menu: Copy Local MCP Connection, Restart Gateway… |
+| Chat Agents | one row per chat task: its purpose (sanitized, truncated), what it waits for, provider; tasks that need you come first and show the next step as a verb row under them | Open chat, Paste reply, Log in (when sign-in is needed), Copy prompt, Cancel…, Start again…, Show reply |
+| Providers | ChatGPT Web and Claude Chat with one short state; the browser row; a verb row (`Log in`, `Done signing in`, `Check sign-in`, `Log in again`) while a step is open | Log in, Done signing in, Check sign-in, Disconnect, Forget sign-in data…; browser row menu: Choose backend, Test, installed-browser commands, Close all sessions |
 
-Inactive windows run only the lightweight status bar and views; nothing activates automatically on focus, reload or
-restore. Data for a view is fetched only while it is visible (3 s refresh) except Skills and Memory (on show and on
-Refresh).
+Clicking a status row **only opens the matching Control Center page**. No row restarts, cancels, disconnects, forgets,
+signs in or deletes; those are verbs with their own confirmation.
 
-## Honest states
+Empty and failed states say why and what to do (`No chat tasks yet` with a link to how they work; `Chat tasks unavailable`
+with the reason; `Gateway unavailable` instead of any provider state when the gateway is not attached).
 
-Every component is exactly one of `connected`, `degraded`, `blocked`, `inactive`, `unsupported`, `not configured`
-(`src/models.ts`, unit-tested). The word is always in the text, never colour alone. Examples: a missing native module is
-*degraded* (and says what still works); no installed browser is *unsupported*; a tunnel with no key is *not
-configured*; a rejected key or blocked lease is *blocked*; another window being active is *inactive*.
+## Control Center (`CodeMCP: Open Control Center`, or the status bar item)
 
-## Approvals
+One tab per window; opening it again reveals it; reloading restores the section only.
 
-Approval prompts are native modal dialogs in the active window's UI host (so for Remote-SSH/WSL/Containers they open in
-the **local** editor) and are queued one at a time. Pending and recent decisions are listed under Activity & Approvals.
-Decisions are in-memory metadata only.
+| Destination | Shows | Actions |
+| --- | --- | --- |
+| Overview | a readiness sentence, what needs attention (the same summaries as the sidebar), the workspace and other windows, links to every other page | Activate here / Deactivate, Choose workspace, Open chat agents |
+| Chat Agents | the manual-workflow note first, filters (All, Needs you, In progress, Blocked or failed, Finished), the task list, and for the chosen task its status, provider, chat mode, attempt, parent, whether a reply is stored (never its text), and the four steps of a chat task | Open chat, Copy prompt, Paste reply, Log in, Cancel…, Start again…, Show reply (opens it as untrusted text in an editor) |
+| Providers | each provider's state, when it was last verified, the privacy mode its chats use, and what Log in / Done signing in / Check sign-in / Disconnect / Forget mean | the same verbs as the sidebar |
+| Browser | Integrated Browser as the default, the installed-browser opt-in, each adapter's real state, open sessions | Choose backend, Test, Choose installed browser, Rescan, Turn installed browsers off, Close all sessions |
+| Connections | Local MCP, OpenAI Secure Tunnel, Cloudflare Named, Cloudflare Quick (development only): absent, off, retrying and rejected are different states; how each is authenticated (folded) | Copy connection, Set/Update key or token, Turn on/off, Test, Reconnect, Start/Stop Quick |
+| Diagnostics | every check with its state, expected fallbacks, versions, protocol, bind address (loopback), tool count, recent requests | Copy diagnostics, Refresh, Settings, Restart gateway… |
+| Tools & Data | Activity & Approvals (queue, decisions, filterable tool-call table), Reviews & Experiments, Skills, Memory | Manage memory…, Open the audit log |
+
+Opening the Control Center never starts a browser, a sign-in or a network request. A page fetches only the facts it shows.
+
+## Honest states and wording
+
+State words are written once (`src/ui/presentation/copy.ts`) and derived once (`selectors.ts`):
+
+- A missing answer is *unknown*, never *connected*. When the gateway detaches, everything fetched from it disappears.
+- A sign-in is `Connected` only while a check inside the person's own browser is within its lifetime; older is
+  `Sign-in needs checking`; never checked is `Not connected` or `Not verified`.
+- Provider rules: unattended use is blocked by the providers' terms (`docs/provider-terms.md`); the person logs in.
+- Labels stay short; long text lives in tooltips and detail pages. External text (task prompts, provider messages,
+  failure reasons) is flattened, bounded and stripped of paths, URL queries and token-like strings before it is shown.
+
+## Refresh and cost
+
+A fact (agents, providers and browser, gateway facts, audit, reviews, skills, memory) is fetched only while a view or page
+that shows it is visible, at its own cadence (agents 3 s, the rest 5–15 s), and only the newest answer from the gateway
+that is still attached is applied. A view redraws only when what it would show changed, so selection, expansion and focus
+survive. Measured in a real window: `docs/audit/ui-refactor.md`.
 
 ## Settings (Settings → CodeMCP)
 
@@ -43,31 +65,38 @@ Decisions are in-memory metadata only.
 | Tunnels | `codemcp.openai.*`, `codemcp.cloudflare.*` (secrets are never settings) |
 | Browser & providers | `codemcp.browser.backend`, `codemcp.browser.external.enabled`, `codemcp.browser.external.executablePath`, `codemcp.browser.headless`, `codemcp.providers.verifyInContext` |
 
-Skills, memory, performance and privacy have no options today (memory is private to the workspace and never stored in
-the project; audit records are metadata only), so no placeholder settings were added.
+The Control Center is a friendly way to reach them; it keeps no settings of its own.
+
+## Approvals
+
+Approval prompts are native modal dialogs in the active window's UI host (so for Remote-SSH/WSL/Containers they open in the
+**local** editor) and are queued one at a time. The Control Center can start a flow that asks, but it cannot approve
+anything itself. Pending and recent decisions are listed under Tools & Data → Activity & Approvals.
+
+Approval details for host-side objects: an approval for `edit_apply` or `git_commit_apply` names a stored proposal or plan the
+gateway cannot see. The prompt asks the workspace host (user-only `inspect.subject` call) for the diffs or the plan's groups
+in order, re-checked against the files and repository as they are now, and puts a `STALE` line first when they moved.
 
 ## Accessibility and theming
 
-Tree items carry accessibility labels, use codicons and **theme colour tokens only** (`testing.iconPassed`,
-`list.warningForeground`, `list.errorForeground`), so light, dark and high-contrast themes apply. Everything is reachable
-from the keyboard (tree navigation, Command Palette, view title and inline actions); narrow panels truncate descriptions
-and keep full text in tooltips. These properties are enforced by unit tests on the view models (labels, icons, token-only
-colours, unique ids, state words); contrast and screen-reader behaviour in a running editor were **not** measured.
+Sidebar rows carry accessibility labels, codicons and theme colour tokens only. The page uses the editor's theme variables
+and codicons, real buttons and links, one `h1` per page, landmarks (`header`, `nav`, `main`), `aria-current` on the current
+page, `aria-pressed` on filters, a live region for notices, focus moved to the page heading after navigation, a visible focus
+ring and a narrow layout (navigation above the page below 720 px). State is always a word and an icon, never colour alone.
+These were checked in a real editor (screenshots in dark, light and both high-contrast themes; a scripted keyboard and
+landmark audit): `docs/audit/ui-refactor.md`. A screen reader itself was not run.
 
 ## Commands
 
-`codemcp.activateHere`, `deactivate`, `pickWorkspace`, `reconcile`, `restartGateway`, `showStatus`, `showAuditLog`,
-`mcp.copyConnection`, `views.refresh`, `activity.filter`, `activity.clearFilter`, `diagnostics.copy`, `settings.open`, `agent.cancel`,
-`agent.cancelItem`, `agents.monitor`, `browser.closeAll`, `memory.manage`, `skills.list`, `context.debug`,
+All commands below remain; the view they used to live in is replaced by the Control Center page named in
+`docs/audit/ui-refactor.md`.
+
+`codemcp.controlCenter.open`, `activateHere`, `deactivate`, `pickWorkspace`, `reconcile`, `restartGateway` (asks first),
+`showStatus`, `showAuditLog`, `mcp.copyConnection`, `views.refresh`, `diagnostics.copy`, `settings.open`,
+`agent.{openChat,copyPrompt,pasteReply,viewResult,cancel,revive}`, `agents.monitor`, `provider.{login,done,verify,disconnect,forget}`,
+`browser.{closeAll,chooseBackend,chooseInstalled,rescan,test,disableInstalled}`, `memory.manage`, `skills.list`, `context.debug`,
 `openai.{setCredential,removeCredential,enable,disable,reconnect,test}`,
 `cloudflare.{setNamedToken,removeNamedToken,named.enable,named.disable,named.reconnect,startQuick,stopQuick}`.
 
-## Not covered
-
-No screenshots were captured, and the real approval-modal click, Cursor/Windsurf visual checks, slow-SSH latency and
-panel rendering at narrow widths are not automated; the view models and the real data paths are tested (unit tests and
-the VS Code 1.93/stable host suites), including multi-window selection in the coordination suites.
-
-## Approval details for host-side objects
-
-An approval for `edit_apply` or `git_commit_apply` names a stored proposal or plan the gateway cannot see. The prompt therefore asks the workspace host (user-only `inspect.subject` call) for the proposal's diffs or the plan's groups in order, re-checked against the files and repository as they are now, and puts a `STALE` line first when they moved. A host that cannot answer, or an object that expired, is said so in the prompt; the user can still decide.
+Commands about a task or provider work from the Command Palette too: with no row selected they use the only task that fits,
+or ask which one.

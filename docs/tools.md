@@ -97,7 +97,7 @@ replayed. On Windows the whole tree is killed with `taskkill /T`; on Unix the pr
 * `find_references` always includes the declaration (the provider command offers no switch).
 * The approval modal is verified by unit tests and the gateway policy tests with a window double; clicking the real modal is
   not automated.
-* Remote-SSH was not available for verification; Remote-WSL (Cursor + Debian) ran every tool through the bridge and passed.
+* Remote-SSH was not available for verification; Remote-WSL (VS Code + Debian) ran every tool through the bridge and passed.
 
 Debug tools use only `vscode.debug` and `DebugSession.customRequest`; there is no route through editor internals. Sessions CodeMCP started end when the active workspace changes; the user's own sessions are never stopped by that. Adapter support differs by language: the extension-host suite proves launch, breakpoint, stack, variables, evaluate, stepping, adoption and termination against a Debug Adapter Protocol fixture, not against every real adapter.
 

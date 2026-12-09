@@ -1,7 +1,7 @@
 # Repository Guidelines
 
 ## Project Overview
-CodeMCP for VS Code exposes the **one active workspace** of a VS Code-compatible editor to MCP clients (local HTTP, OpenAI Secure MCP Tunnel, Cloudflare tunnels). It is an *extension*, not a standalone program: a managed Rust gateway, a UI extension half (local machine) and a workspace extension half (where the project lives: local, SSH, WSL, container) with a NAPI native module. Both halves ship in one extension (`extensions/codemcp`, `extensionKind: ["workspace","ui"]`). Branch `vscode` is an independent history; `main` is an unrelated Go product and must not be touched.
+CodeMCP for VS Code exposes the **one active workspace** of **Microsoft Visual Studio Code** (Stable and Insiders; no forks: not Cursor, Windsurf, VSCodium or other derivatives) to MCP clients (local HTTP, OpenAI Secure MCP Tunnel, Cloudflare tunnels). It is an *extension*, not a standalone program: a managed Rust gateway, a UI extension half (local machine) and a workspace extension half (where the project lives: local, SSH, WSL, container) with a NAPI native module. Both halves ship in one extension (`extensions/codemcp`, `extensionKind: ["workspace","ui"]`). Branch `vscode` is an independent history; `main` is an unrelated Go product and must not be touched.
 
 ## Architecture & Data Flow
 ```
@@ -37,9 +37,9 @@ pnpm build:ts                   # tsc -b + esbuild bundle (host suites read dist
 pnpm lint                       # eslint + cargo fmt --check + clippy -D warnings
 pnpm typecheck                  # tsc -b
 pnpm test                       # vitest + cargo test --workspace
-pnpm test:host                  # real VS Code 1.93.0 + stable (integration-tests/run.mjs)
+pnpm test:host                  # real VS Code 1.147.0 (oldest supported) + Stable + Insiders (integration-tests/run.mjs)
 node integration-tests/smoke.mjs        # clean install of dist-vsix/*.vsix, no Rust on PATH
-node integration-tests/run-remote.mjs <editor-exe> <wsl-distro> [cursor|code]   # UI local, host in WSL; needs `node scripts/package.mjs --target linux-x64`
+node integration-tests/run-remote.mjs <wsl-distro> [stable|insiders|x.y.z]   # official VS Code, UI local, host in WSL (Remote - WSL); needs the linux-x64 VSIX
 pnpm package && pnpm verify:vsix && pnpm release:manifest   # nothing is published or signed
 pnpm audit                      # pnpm audit --prod + cargo deny check
 pnpm versions:set 0.2.0         # one version everywhere (versions:check in CI)
@@ -66,10 +66,10 @@ After **any Rust change** rebuild native (`build-native.mjs --debug`) before vit
 - Scripts: `scripts/{build-native,bundle,package,verify-vsix,release,sync-versions}.mjs`.
 
 ## Runtime/Tooling Preferences
-Node ≥ 22 with **pnpm 12.23** (`packageManager`), TypeScript ~6.0, Rust **1.100.0** (pinned), esbuild bundles (cjs, node20, `vscode` external), `@types/vscode` pinned to 1.93.0. Use only public stable VS Code APIs; feature-detect newer ones inside try/catch (members may throw). Install scripts are allow-listed in `pnpm-workspace.yaml` (`esbuild`, `@vscode/vsce-sign`). Platform packages exist for `win32-x64` and `linux-x64`; release builds remap build paths (`scripts/build-native.mjs`: RUSTFLAGS remap, CFLAGS `/d1trimfile` on Windows). Extension and gateway versions and protocol must match exactly (UI shows `incompatible`).
+Node ≥ 22 with **pnpm 12.23** (`packageManager`), TypeScript ~6.0, Rust **1.100.0** (pinned), esbuild bundles (cjs, node20, `vscode` external), `engines.vscode ^1.147.0` (the oldest VS Code whose built-in browser the Integrated Browser backend drives), `@types/vscode` pinned to 1.93.0. Use only public stable VS Code APIs; a proposed API is never required and anything newer than the types is feature-detected inside try/catch (members may throw). There is no editor-brand detection and no fork workaround. Install scripts are allow-listed in `pnpm-workspace.yaml` (`esbuild`, `@vscode/vsce-sign`). Platform packages exist for `win32-x64` and `linux-x64`; release builds remap build paths (`scripts/build-native.mjs`: RUSTFLAGS remap, CFLAGS `/d1trimfile` on Windows). Extension and gateway versions and protocol must match exactly (UI shows `incompatible`).
 
 ## Testing & QA
-- **Layers:** Rust `cargo test --workspace` (per-crate `tests/`) · vitest (`packages/*/test`, `extensions/*/test`, `integration-tests/test`) · real VS Code host suites (`integration-tests/host/suite-*.cjs`, versions `1.93.0,stable`) · smoke and WSL remote runs.
+- **Layers:** Rust `cargo test --workspace` (per-crate `tests/`) · vitest (`packages/*/test`, `extensions/*/test`, `integration-tests/test`) · real VS Code host suites (`integration-tests/host/suite-*.cjs`, versions `1.147.0,stable,insiders`) · smoke and WSL remote runs.
 - **Prerequisites:** staged gateway + `.node` (`build-native.mjs`) and bundles (`build:ts`); otherwise vitest fails in `beforeAll` ("native module missing"), and host runs fail with "missing build output".
 - **Labelled doubles only:** `fake-browser`, `fake-cloudflared`, `supervisor-host` (bins with `test = false`), `fake-editor` (`extensions/codemcp/test/support`), gateway `common/mod.rs` IPC client + window responders, scripted backends. Never mock success in product code. Use `ENV_LOCK` (tokio mutex, e.g. `crates/cloudflare/tests/process.rs`) when a test mutates env for a spawned fake. E2E tests isolate state with `CODEMCP_STATE_DIR` and shorten `CODEMCP_TRANSFER_DEADLINE_MS`/`CODEMCP_HOLDER_GRACE_MS`.
 - **Opt-in real runs (silently pass or print SKIPPED when unset — check output):** `CODEMCP_REAL_CLOUDFLARED=<path>`, `CODEMCP_NET_TESTS=1` (grammar downloads; `cargo test -p codemcp-ast --test registry -- --ignored`), `CODEMCP_BENCH=1`; browser tests skip without Chrome/Edge/Chromium. Symlink and file-mode tests skip on Windows.

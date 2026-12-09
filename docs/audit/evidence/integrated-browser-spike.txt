@@ -484,7 +484,8 @@ stable {
   ]
 }
 
-Cursor 1.147.0 (Windows, local window), spikes/integrated-browser/run-cursor.mjs: debugger types contributed by the editor are
-pwa-node, pwa-extensionHost, pwa-chrome, chrome, pwa-msedge, msedge. There is NO "editor-browser" type; startDebugging returned false.
-vscode.window.openBrowserTab: undefined. Result: the Integrated Browser backend is "unsupported" in this Cursor build.
-Cursor Remote-WSL window: the probe extension never activated in the window opened by the harness (no record in 120 s); inconclusive, treated as not verified.
+VS Code Insiders 1.150.0 and VS Code 1.147.0 / 1.149.0 / 1.149.1 (Windows, local window): the full host suite creates, navigates, clicks,
+screenshots and closes a tab in the Integrated Browser through real MCP calls ("browser block ran: true via integrated").
+VS Code 1.100.0: the "editor-browser" debug type is refused; the backend reports "unsupported" and nothing else is started.
+Bisect with the same suite over 1.101.0 to 1.148.0: it first passes on 1.147.0; 1.145.0 and 1.146.0 reach the browser but a link click
+does not complete the navigation the adapter waits for. Hence engines.vscode ^1.147.0 (ADR-0034).

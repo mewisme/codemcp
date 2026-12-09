@@ -5,7 +5,7 @@ Status: accepted. Supersedes ADR-0002 (two companions and a command bridge). Evi
 ## Context
 The product shipped as two extensions (`codemcp-ui`, `codemcp-workspace`) tied by `extensionPack` and a command bridge. The
 intended product is one installed extension. VS Code runs an extension id in exactly one host per window; `extensionKind`
-only orders the preference (measured on Cursor with Remote-WSL, see the evidence file). So one extension cannot be a local
+only orders the preference (measured with Remote-WSL, see the evidence file; re-measured on official VS Code 1.149.1). So one extension cannot be a local
 gateway and a remote workspace runtime at once.
 
 ## Decision

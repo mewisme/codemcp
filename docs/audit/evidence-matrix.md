@@ -8,11 +8,11 @@ totals are in `verification.md`; the commit under test and the VSIX checksums ar
 
 | Case | Status | Evidence |
 | --- | --- | --- |
-| S01 one extension manifest, one installed CodeMCP extension | passed | `integration-tests/host/suite-smoke.cjs` asserts exactly `["mewisme.codemcp"]` on clean profiles of 1.93.0 and stable, and in the Cursor server in WSL |
+| S01 one extension manifest, one installed CodeMCP extension | passed | `integration-tests/host/suite-smoke.cjs` asserts exactly `["mewisme.codemcp"]` on clean profiles of VS Code 1.147.0, Stable and Insiders, and in the VS Code server in WSL |
 | S02 one VSIX per target, no `extensionPack` | passed | `scripts/verify-vsix.mjs` (one file per target, no `extensionPack`/`extensionDependencies`), `exclusions.test.ts` |
 | S03 gateway modes, OpenAI and Cloudflare untouched | passed | `crates/gateway/tests`, `crates/openai-tunnel/tests`, `crates/cloudflare/tests`; real Cloudflare Quick Tunnel; OpenAI against a local double |
 | S04 one active workspace across windows, transfer fences in-flight calls | passed | `crates/coordinator/tests`, gateway IPC suites incl. randomized races, `integration-tests/test/agents-e2e.test.ts` (handoff interrupts tasks) |
-| S05 remote filesystem, commands and native module reachable | partial | Cursor + WSL Debian run (`run-remote.mjs`); SSH and Dev Containers environment_blocked |
+| S05 remote filesystem, commands and native module reachable | partial | VS Code + WSL Debian run (`run-remote.mjs`, 1.147.0, Stable, Insiders); SSH and Dev Containers environment_blocked |
 | S06 restart, executable disappearance, reload fail closed | partial | supervisor and runtime tests; gateway restart in the host suite; editor crash not injected |
 | S07 untrusted workspace never executes disallowed tools | passed | `extensions/codemcp/test/host.test.ts`, host suites run with trust enabled and disabled where applicable |
 | S08 version `0.1.0` coherent | passed | `pnpm run versions:check` (manifests, `Cargo.toml`, `Cargo.lock` first-party crates), `release-manifest.json` |
@@ -21,8 +21,8 @@ totals are in `verification.md`; the commit under test and the VSIX checksums ar
 
 | Case | Status | Evidence |
 | --- | --- | --- |
-| B01 Integrated Browser through `editor-browser` where supported | passed on VS Code stable 1.149.1; Unavailable (correctly reported) on 1.93.0 and Cursor 1.147 local | host suite on both editors, `docs/audit/evidence/integrated-browser-spike.txt`; Insiders and Cursor Remote not_run / inconclusive |
-| B02 CDP proxy handshake conditional, Unavailable when missing | passed | `crates/gateway/tests/browser_http.rs`, `extensions/codemcp/test/integrated-browser.test.ts`, 1.93.0 host run |
+| B01 Integrated Browser through `editor-browser` where supported | passed on VS Code 1.147.0, Stable 1.149.1 and Insiders; Unavailable (correctly reported) on 1.100.0, below the supported baseline | host suites on 1.100.0, 1.147.0, Stable and Insiders, `docs/audit/evidence/integrated-browser-spike.txt`; a browser session through a remote host not_run |
+| B02 CDP proxy handshake conditional, Unavailable when missing | passed | `crates/gateway/tests/browser_http.rs`, `extensions/codemcp/test/integrated-browser.test.ts`, the 1.100.0 host run (below the baseline) |
 | B03 owned tabs only, no adoption of existing tabs | passed | `crates/browser/tests/real_browser.rs::the_integrated_backend_owns_only_the_tab_it_opened_and_never_adopts_existing_ones` |
 | B04 default Integrated, no silent external launch | passed | `browser_http.rs::by_default_the_integrated_browser_is_used_and_nothing_else_is_ever_started` |
 | B05 no embedded renderer or Webview browser in source or VSIX | passed | `exclusions.test.ts` (source), `verify-vsix` pattern scan of every packaged file |

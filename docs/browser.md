@@ -17,15 +17,15 @@ browser is never started because the Integrated Browser failed; the tools say wh
 
 Evidence: `docs/audit/evidence/integrated-browser-spike.txt`, `integrated-browser-storage.txt`, `topology-spike.md`.
 
-| Editor | Integrated Browser | Notes |
+| VS Code | Integrated Browser | Notes |
 | --- | --- | --- |
-| VS Code stable 1.149.1 (local) | **works** with no proposed API: create target, evaluate, navigate, screenshot, close | Cookies persist across tab close and editor restart (shared editor storage, origin-separated). |
-| VS Code 1.93.0 | **refused** ("Configured debug type 'editor-browser' is not supported") | Reported as Unavailable; choose an installed browser if you want browser tools. |
-| Cursor 1.147 (local) | **not available** (no `editor-browser` debug type) | Same. |
-| Cursor Remote-WSL | **inconclusive** (the probe could not run in that harness) | Not claimed. |
-| Other remotes (SSH, Dev Containers), macOS, arm64 | **not tested** | Not claimed. |
+| Stable 1.149.1, Insiders 1.150, 1.147.0 (Windows, local) | **works** with no proposed API: create target, evaluate, navigate, click, screenshot, close (the whole host suite runs it through real MCP calls) | Cookies persist across tab close and editor restart (shared editor storage, origin-separated). |
+| 1.100.0 | **refused** ("Configured debug type 'editor-browser' is not supported") | Reported as Unavailable. |
+| 1.101.0 to 1.146.0 | not supported: bisected with the host suite, which first passes on 1.147.0 (1.145.0 and 1.146.0 open a browser but a link click does not complete the navigation the adapter waits for; the others in between were not inspected one by one) | Hence `engines.vscode ^1.147.0`. |
+| Remote-WSL (Stable 1.149.1, Insiders, 1.147.0) | the browser belongs to the local window, the extension to the WSL host; the remote suite checks activation and the gateway, not a browser session | Browser sessions through a remote host are **not tested**. |
+| SSH, Dev Containers, macOS, arm64 | **not tested** | Not claimed. |
 
-The `vscode.window.openBrowserTab` proposed API is never used (it is refused to published extensions).
+The built-in browser's debug route is `editor-browser` plus the debug adapter's `requestCDPProxy` request. The debug type is public; the request is an internal contract of VS Code's debug adapter, so every use is feature-detected, time-bounded and validated, and a failure is reported as Unavailable (never worked around). No proposed API (`vscode.window.openBrowserTab`) is used or required.
 
 ## Settings
 
@@ -77,5 +77,5 @@ a Remote-WSL window each have their own gateway and their own browser sessions.
 Real Chrome against a local site through the Manager (navigate/read/click/type/screenshot, cleanup, two principals
 sharing nothing, password refusal, URL policy, limits, generation fencing, crash handling); the real gateway (approvals,
 NotActive, handoff closing sessions, Unavailable without a backend); discovery and probing of installed browsers with a
-labelled fake browser; the Integrated Browser end to end through real MCP calls on VS Code stable 1.149.1, and the
-Unavailable result on 1.93.0. **Not run:** Cursor browser runs, SSH/Dev Containers, macOS, a real provider site.
+labelled fake browser; the Integrated Browser end to end through real MCP calls on VS Code 1.147.0, Stable 1.149.1 and Insiders, and the
+Unavailable result on 1.100.0. **Not run:** browser sessions through a remote host, SSH/Dev Containers, macOS, a real provider site.

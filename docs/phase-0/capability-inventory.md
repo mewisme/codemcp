@@ -1,5 +1,7 @@
 # Capability inventory and requirements disposition
 
+> Historical record (phase 0). It mentions other editors because early research compared them; CodeMCP supports Microsoft Visual Studio Code only (ADR-0034), and the evidence files recorded on other editors were removed from `spikes/ext/evidence/`.
+
 Anchored to `main` @ `e281ae16` (read-only behavioural reference; nothing here is a required parity list) and to the
 master plan. Evidence for `main` behaviour: `git show main:<path>` on the paths cited.
 

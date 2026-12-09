@@ -1,9 +1,10 @@
-# CodeMCP for VS Code
+# CodeMCP for Visual Studio Code
 
-CodeMCP makes the workspace you have open in VS Code (or a compatible editor) available to MCP clients: read, search,
-edit and run commands through the editor's own APIs, with your approval for anything that changes state. It is an
+CodeMCP makes the workspace you have open in **Microsoft Visual Studio Code** (Stable or Insiders) available to MCP
+clients: read, search, edit and run commands through VS Code's own APIs, with your approval for anything that changes
+state. It supports **VS Code only**: not Cursor, Windsurf, VSCodium or other editors built from its source. It is an
 **extension**, not a standalone program: ONE extension (`mewisme.codemcp`) that runs in the extension host where the
-project lives (local, WSL, SSH or a dev container) and manages a Rust gateway process next to it.
+project lives (local, WSL, SSH or a Dev Container) and manages a Rust gateway process next to it.
 
 > Status: **internal candidate** (version `0.1.0`), awaiting the owner's release approval. It has not been published to any
 > marketplace and nothing here is a release. See
@@ -43,14 +44,14 @@ flowchart LR
 
 ## Install
 
-You need VS Code 1.93 or newer (or Cursor). No Rust toolchain is required: the platform packages carry the binaries.
+You need **Visual Studio Code 1.147 or newer** (Stable or Insiders). No Rust toolchain is required: the platform packages carry the binaries.
 
 1. Download the `.vsix` for your platform from a release (or build it, below) and verify `SHA256SUMS.txt`.
-2. Install `codemcp-<version>-<platform>.vsix` (`Extensions: Install from VSIX…`). It is the only extension; in an SSH, WSL
-   or container window the editor installs it on the remote host, which needs the package for the remote platform.
+2. Install `codemcp-<version>-<platform>.vsix` (`Extensions: Install from VSIX…`). It is the only extension; in a WSL,
+   SSH or Dev Container window VS Code installs it on the remote host, which needs the package for the remote platform.
 3. Trust the workspace. Open the **CodeMCP** view and use **Activate Here**.
-4. In **MCP & Gateway**, run **Copy Local MCP Connection** and paste it into your MCP client (streamable HTTP with a
-   bearer token on a loopback address).
+4. Open the **Control Center** (the button in the Workspace view, or the status bar item). Under **Connections**, choose
+   **Copy connection…** and paste it into your MCP client (streamable HTTP with a bearer token on a loopback address).
 
 Supported package platforms: `win32-x64`, `linux-x64`. Other platforms are not built or tested yet.
 
@@ -85,12 +86,12 @@ long commands or edit sets, and avoid control or bidirectional text characters.
 
 **Why can't a client read `.env`?** Credential files are never returned by read and search tools; open them yourself.
 
-**Browser tools say unavailable.** The Integrated Browser needs an editor that provides it (VS Code stable 1.149 does; 1.93 and Cursor 1.147 do not). Choose an installed browser in Settings (*CodeMCP: Choose Installed Browser*); it is never used automatically.
+**Browser tools say unavailable.** The Integrated Browser is VS Code's own built-in browser, reached through its public `editor-browser` debug type (VS Code 1.147 and newer). If it is disabled by policy or missing, choose an installed browser (Control Center → Browser, or *CodeMCP: Browser: Choose Installed Browser…*); it is never used automatically.
 
 **Memory or chat tasks are unavailable.** The native module did not load on that host; file, search, editing, git and command
 tools keep working. See Diagnostics.
 
-**Why do chat tasks wait for me?** ChatGPT and Claude forbid unattended use of their consumer chat; CodeMCP therefore never sends a prompt or reads a reply by itself. Open the task in *Agent Tasks*, copy the prompt, send it in a private chat and paste the reply back.
+**Why do chat tasks wait for me?** ChatGPT and Claude forbid unattended use of their consumer chat; CodeMCP therefore never sends a prompt or reads a reply by itself. Open the task in *Chat Agents*, copy the prompt, send it in a private chat and paste the reply back.
 
 ## Known limitations
 
@@ -98,8 +99,8 @@ tools keep working. See Diagnostics.
   Cloudflare Named Tunnel with Access were not possible (no credentials).
 - Chat tasks are person-mediated: unattended provider automation is blocked by the providers' terms, and the live provider sites' selectors are not verified.
 - The gateway and the single active workspace are per host machine: a local window and a WSL window each have their own.
-- The Integrated Browser works through the public `editor-browser` debug session where the editor ships it (VS Code stable 1.149.1: verified); VS Code 1.93 and Cursor 1.147 (local) do not provide it and report Unavailable.
-- Packages are unsigned. macOS, ARM64, Windsurf, VSCodium, Remote-SSH and Dev Containers were not tested.
+- The Integrated Browser works through VS Code's public `editor-browser` debug type (verified on VS Code 1.147.0, Stable 1.149.1 and Insiders 1.150); a VS Code without it reports Unavailable.
+- Packages are unsigned. macOS, ARM64, Remote-SSH and Dev Containers were not tested; Remote-WSL was.
 
 ## Build
 
@@ -111,7 +112,7 @@ pnpm build            # Rust (release, build paths removed) + TypeScript bundles
 pnpm lint             # eslint, rustfmt, clippy -D warnings
 pnpm typecheck
 pnpm test             # vitest + cargo test
-pnpm test:host        # real VS Code 1.93.0 and stable extension hosts
+pnpm test:host        # real VS Code extension hosts: 1.147.0 (the oldest supported), Stable and Insiders
 pnpm package          # per-platform VSIX files into dist-vsix/
 pnpm verify:vsix      # scan the packages for paths, credentials and private references
 pnpm release:manifest # SHA256SUMS.txt, CycloneDX SBOM, release-manifest.json (nothing is published)

@@ -14,7 +14,7 @@ Baseline: `82cb5c7f4e3a593cd05da1718fdb41e8e4869843` (clean tree, branch `vscode
 | Spike | Result | Evidence |
 | --- | --- | --- |
 | Single-extension topology | One id runs in exactly one host per window; `extensionKind` is only an order | `evidence/topology-spike.md`; ADR-0029 |
-| Integrated Browser via `editor-browser` | VS Code 1.149.1 stable: works without proposed APIs. 1.93.0: refused. Cursor: not yet probed | `evidence/integrated-browser-spike.txt`; ADR-0030 |
+| Integrated Browser via `editor-browser` | VS Code 1.147.0 to Insiders: works without proposed APIs. 1.100.0: refused (ADR-0034 sets the baseline) | `evidence/integrated-browser-spike.txt`; ADR-0030 |
 | Embedded Chromium renderer | Excluded (recorded NO-GO), not prototyped | `EMBEDDED_BROWSER_FEASIBILITY` (owner document) |
 | External CDP detection | Baseline picks the first Chrome/Edge it finds and does not probe; discovery and probing are new work | `crates/browser/src/detect.rs` |
 | Provider terms | Both providers forbid unattended automation; user-mediated flows only | `docs/provider-terms.md`; ADR-0032 |

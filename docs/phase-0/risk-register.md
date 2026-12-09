@@ -1,5 +1,7 @@
 # Risk register (Phase 0)
 
+> Historical record (phase 0). It mentions other editors because early research compared them; CodeMCP supports Microsoft Visual Studio Code only (ADR-0034), and the evidence files recorded on other editors were removed from `spikes/ext/evidence/`.
+
 Severity: P0 blocks the foundation milestone; P1 blocks a later milestone; P2 degrades.
 
 | ID | Risk | Sev | Detection | Mitigation / status | Owner phase |

@@ -13,8 +13,9 @@ published and nothing here gives permission to do so. Items marked "decide" need
    change.
 3. **In-context verification.** The Check action reads four yes/no facts from the person's own open tab (composer, login form,
    challenge, host); no text, cookies or tokens. Keep `codemcp.providers.verifyInContext` on by default, or off.
-4. **Integrated Browser coverage.** Verified on VS Code stable 1.149.1 only. 1.93.0 and Cursor 1.147 (local) report Unavailable;
-   Cursor Remote-WSL is inconclusive. Accept this coverage or commission more editor runs.
+4. **Integrated Browser coverage.** Verified on VS Code 1.147.0, Stable 1.149.1 and Insiders (local windows); `engines.vscode` is
+   `^1.147.0` because earlier versions fail the suite. Browser sessions through a remote host were not tested. Accept this coverage
+   or commission more runs.
 5. **CI.** Push the `vscode` branch (or open a pull request) so the three-platform workflow can run at the exact commit.
    The baseline failures were fixed by root cause but their green status on GitHub is unproven.
 
@@ -23,7 +24,7 @@ published and nothing here gives permission to do so. Items marked "decide" need
 - Real ChatGPT or Claude login, Temporary Chat / Incognito selectors, reply handling on the live sites: **UNVERIFIED** (a person must
   try them; automation must not).
 - Unattended or autonomous provider agents: not available, by terms.
-- macOS, arm64, Remote-SSH, Dev Containers, Windsurf, VSCodium, VS Code Insiders: not tested.
+- macOS, arm64, Remote-SSH, Dev Containers: not tested. Other editors are out of scope (ADR-0034).
 - Real OpenAI tunnel service and Cloudflare Named Tunnel: not run.
 - Signed packages: none.
 

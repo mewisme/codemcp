@@ -13,7 +13,7 @@ what ran is in [audit/verification.md](audit/verification.md) and the measuremen
 | --- | --- | --- | --- |
 | Capability inventory, API compatibility, feasibility spikes | `docs/phase-0/*`, `spikes/`, `docs/adr/` | spike evidence files, matrices | verified |
 | Monorepo, versioned protocol shared by TS and Rust, CI, per-platform VSIX | `Cargo.toml`, `packages/protocol`, `crates/protocol`, `scripts/`, `.github/workflows/vscode-ci.yml` | codec parity fixtures, `pnpm lint/typecheck/test`, package verification | verified |
-| One extension with UI and workspace sides, in-process typed envelope | `extensions/codemcp`, ADR-0029 (supersedes ADR-0002) | single-extension checks in `verify-vsix`, `smoke.mjs`, host suites on 1.93.0 and stable, Remote-WSL run | verified |
+| One extension with UI and workspace sides, in-process typed envelope | `extensions/codemcp`, ADR-0029 (supersedes ADR-0002) | single-extension checks in `verify-vsix`, `smoke.mjs`, host suites on 1.147.0, Stable and Insiders, Remote-WSL run | verified |
 | Single active workspace per machine, generation-bound requests, no re-routing of stale requests | `crates/coordinator`, `crates/gateway` (`hub`, `conn`, `backend`) | coordinator/gateway/e2e suites incl. 100+ randomized races | verified |
 
 ## MCP and ingress
@@ -43,9 +43,9 @@ what ran is in [audit/verification.md](audit/verification.md) and the measuremen
 | Dependency and supply-chain checks | `deny.toml`, `pnpm audit`, SBOM | `cargo deny check` clean (one documented dev-only exception) | verified |
 | No secrets or developer paths in artifacts | `scripts/verify-vsix.mjs`, build path remapping | passes for all packages | verified |
 | Storage isolation, schema upgrades, backup/export, recovery | `docs/storage.md`, store code | upgrade/damage/contention tests | verified (memory damaged-file case untested) |
-| Clean-install smoke without a Rust toolchain | `integration-tests/smoke.mjs` | passes on VS Code 1.93.0 and stable (win32-x64); Remote-WSL run with the Linux packages | verified |
+| Clean-install smoke without a Rust toolchain | `integration-tests/smoke.mjs` | passes on VS Code 1.147.0, Stable and Insiders (win32-x64); Remote-WSL run with the Linux packages | verified |
 | Checksums, SBOM, manifest; no publication | `scripts/release.mjs`, `docs/release.md` | generated for the candidate | verified; **unsigned, unpublished** |
-| Cross-platform builds (macOS, ARM64), Windsurf, VSCodium, Remote-SSH, Dev Containers | — | — | deferred: environment-blocked |
+| Cross-platform builds (macOS, ARM64), Remote-SSH, Dev Containers | — | — | deferred: environment-blocked |
 
 ## Risk register resolution (foundation risks rated P0)
 

@@ -20,7 +20,8 @@ VS Code SecretStorage on the local UI host and reach the gateway over local IPC;
 
 ## Compatibility rules
 
-* `engines.vscode` is `^1.93.0`. Optional newer APIs are feature-detected inside a guard; they may throw, not just be undefined.
-* Both extensions, the protocol package, the integration tests and the Cargo workspace share one version
+* CodeMCP supports **Microsoft Visual Studio Code only** (Stable and Insiders). Do not add code, tests or documentation for Cursor, Windsurf, VSCodium or other derived editors, and do not add editor-brand detection.
+* `engines.vscode` is `^1.147.0`. A proposed API is never required; anything newer than the pinned `@types/vscode` is feature-detected inside a guard (members may throw, not just be undefined).
+* The extension, the protocol package, the integration tests and the Cargo workspace share one version
   (`pnpm versions:check`, `pnpm versions:set <x.y.z>`); components refuse to talk across versions at runtime.
-* Command ids are versioned (`codemcp.ws.v1.*`); never reuse an id for a new contract.
+* There are no extension commands between the UI side and the workspace side (they are one extension); hidden test hooks `_codemcp.*` exist only outside Production mode.

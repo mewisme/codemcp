@@ -478,7 +478,7 @@ Baseline facts that shape every row:
   local_status: partial
   existing_code: [scripts/package.mjs, scripts/release.mjs, scripts/verify-vsix.mjs, .github/workflows/vscode-ci.yml]
   existing_tests: [integration-tests/run.mjs, integration-tests/smoke.mjs]
-  verified_evidence: ["win32-x64 and linux-x64 VSIX built, verified, installed in clean hosts; Cursor over WSL Debian passed"]
+  verified_evidence: ["win32-x64 and linux-x64 VSIX built, verified, installed in clean hosts; official VS Code with Remote - WSL (Debian) passed"]
   upstream_reference: {project: codemcp-main, pinned_commit: e629cc47a131b781def2b90b52c7d531c5c5477c, path: docs/native-execution-release-compatibility.md}
   needed_delta: "privacy scan of repository and VSIX; schemas edited in place with unchanged identifiers"
   impact: [privacy]

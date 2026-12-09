@@ -1,5 +1,7 @@
 # API compatibility matrix
 
+> Historical record (phase 0). It mentions other editors because early research compared them; CodeMCP supports Microsoft Visual Studio Code only (ADR-0034), and the evidence files recorded on other editors were removed from `spikes/ext/evidence/`.
+
 Legend: ✅ verified by an executed spike (evidence file in `spikes/ext/evidence/`), ❌ verified absent/blocked,
 ◻ unverified (not run), ◐ partial / caveat. Cells are **never** inferred from release notes.
 
