@@ -29,12 +29,21 @@ struct AppState {
     token: Arc<String>,
     port: u16,
     no_auth: Arc<AtomicBool>,
+    /// Cleared when the listener is stopped: connections that outlive it (keep-alive) are refused from then on.
+    alive: Arc<AtomicBool>,
 }
 
 impl AppState {
     /// Who the request is: the token holder, or (only in no-auth mode and only without any credential) the
     /// anonymous local caller.
     fn principal(&self, headers: &HeaderMap) -> Result<&'static str, Response> {
+        if !self.alive.load(Ordering::SeqCst) {
+            return Err(json_error(
+                StatusCode::SERVICE_UNAVAILABLE,
+                -32603,
+                "unavailable",
+            ));
+        }
         if self.no_auth.load(Ordering::SeqCst) && !headers.contains_key(header::AUTHORIZATION) {
             return Ok(LOCAL_NONE_PRINCIPAL);
         }
@@ -46,12 +55,22 @@ impl AppState {
 pub struct HttpIngress {
     /// Address actually bound (always loopback).
     pub addr: SocketAddr,
+    alive: Arc<AtomicBool>,
     task: JoinHandle<()>,
 }
 
 impl HttpIngress {
+    /// Stops accepting connections and refuses requests on connections that are still open.
     pub fn stop(&self) {
+        self.alive.store(false, Ordering::SeqCst);
         self.task.abort();
+    }
+
+    /// Stops and waits until the listener socket is closed.
+    pub async fn stop_and_wait(self) {
+        self.alive.store(false, Ordering::SeqCst);
+        self.task.abort();
+        let _ = self.task.await;
     }
 
     /// URL of the MCP endpoint.
@@ -70,11 +89,13 @@ pub async fn serve(
 ) -> std::io::Result<HttpIngress> {
     let listener = TcpListener::bind(SocketAddr::from(([127, 0, 0, 1], port))).await?;
     let addr = listener.local_addr()?;
+    let alive = Arc::new(AtomicBool::new(true));
     let state = AppState {
         server,
         token: Arc::new(token),
         port: addr.port(),
         no_auth,
+        alive: Arc::clone(&alive),
     };
     let app = Router::new()
         .route(
@@ -88,6 +109,7 @@ pub async fn serve(
     let task = tokio::spawn(async move {
         let _ = axum::serve(listener, app).await;
     });
+    Ok(HttpIngress { addr, alive, task })
 }
 
 pub(crate) fn json_error(status: StatusCode, code: i64, message: &str) -> Response {

@@ -10,6 +10,20 @@ use std::process::{Child, Command, Stdio};
 use std::time::{Duration, Instant};
 
 fn spawn(dir: &std::path::Path) -> (Child, std::io::Lines<BufReader<std::process::ChildStdout>>) {
+    spawn_with(dir, false)
+}
+
+fn spawn_with(
+    dir: &std::path::Path,
+    local_http: bool,
+) -> (Child, std::io::Lines<BufReader<std::process::ChildStdout>>) {
+    let mut cmd = Command::new(env!("CARGO_BIN_EXE_codemcp-gateway"));
+    if local_http {
+        cmd.env("CODEMCP_LOCAL_HTTP", "1");
+    } else {
+        cmd.env_remove("CODEMCP_LOCAL_HTTP");
+    }
+    let mut child = cmd
         .env("CODEMCP_STATE_DIR", dir)
         .stdin(Stdio::piped())
         .stdout(Stdio::piped())
@@ -107,6 +121,33 @@ async fn control_channel_answers_ping_and_status() {
     wait_exit(&mut g, Duration::from_secs(5)).unwrap();
 }
 
+/// TCP listening sockets of one process (`pid`), as `host:port` strings.
+fn tcp_listeners(pid: &str) -> Vec<String> {
+    #[cfg(windows)]
+    {
+        let net = Command::new("netstat")
+            .args(["-ano", "-p", "TCP"])
+            .output()
+            .unwrap();
+        let text = String::from_utf8_lossy(&net.stdout).into_owned();
+        text.lines()
+            .filter(|l| l.contains("LISTENING") && l.trim_end().ends_with(pid))
+            .filter_map(|l| l.split_whitespace().nth(1).map(str::to_owned))
+            .collect()
+    }
+    #[cfg(unix)]
+    {
+        let ss = Command::new("ss").args(["-ltnp"]).output().unwrap();
+        let out = String::from_utf8_lossy(&ss.stdout).into_owned();
+        out.lines()
+            .filter(|l| l.contains(&format!("pid={pid},")))
+            .filter_map(|l| l.split_whitespace().nth(3).map(str::to_owned))
+            .collect()
+    }
+}
+
+/// With the local HTTP endpoint off (the default) the gateway has no TCP listener at all; with it on, the only one is
+/// loopback. The IPC endpoint is reachable by the owner only.
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn endpoint_is_user_only_and_tcp_listener_is_loopback_only() {
     let dir = temp_state_dir("sec");
@@ -156,6 +197,37 @@ async fn endpoint_is_user_only_and_tcp_listener_is_loopback_only() {
             0o600
         );
     }
+    assert_eq!(
+        tcp_listeners(&pid),
+        Vec::<String>::new(),
+        "local HTTP is off: no TCP listener"
+    );
+    assert!(
+        !dir.join("mcp-endpoint.json").exists(),
+        "and no token-bearing descriptor"
+    );
     drop(g.stdin.take());
     wait_exit(&mut g, Duration::from_secs(5)).unwrap();
+}
+
+/// The same gateway with the endpoint explicitly on: exactly one loopback listener and a private descriptor.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn enabled_local_http_listens_on_loopback_only() {
+    let dir = temp_state_dir("sec-on");
+    let (mut g, mut out) = spawn_with(&dir, true);
+    let _ready = first_event(&mut out);
+    let pid = g.id().to_string();
+    let listeners = tcp_listeners(&pid);
+    assert!(!listeners.is_empty(), "the loopback MCP listener exists");
+    assert!(
+        listeners.iter().all(|a| a.starts_with("127.0.0.1:")),
+        "every TCP listener is loopback-only: {listeners:?}"
+    );
+    assert!(dir.join("mcp-endpoint.json").exists());
+    drop(g.stdin.take());
+    wait_exit(&mut g, Duration::from_secs(5)).unwrap();
+    assert!(
+        !dir.join("mcp-endpoint.json").exists(),
+        "descriptor removed on shutdown"
+    );
 }

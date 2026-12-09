@@ -1,13 +1,16 @@
-//! Cloudflare ingress: the origin listener behind a tunnel authenticates each request itself, scopes what the caller
-//! may use and calls the same dispatcher. The tunnel process is covered separately (codemcp-cloudflare); the optional
-//! real Quick Tunnel test runs only when CODEMCP_REAL_CLOUDFLARED points at an installed cloudflared.
+//! Cloudflare ingress through the embedded connector. Requests arrive in memory from a MOCK Edge (see
+//! `codemcp_cf_tunnel::mock_edge`: self-consistency, not evidence of compatibility with the real Edge); the gateway
+//! authenticates every request itself, scopes it and hands it to the same dispatcher. The live Quick Tunnel test
+//! runs only with CODEMCP_LIVE_QUICK_TUNNEL=1.
 #![allow(missing_docs)]
 
 mod common;
 
-use codemcp_cloudflare::{AccessConfig, AccessVerifier, Jwk, JwksSource};
-use codemcp_gateway::origin::{OriginAuth, OriginConfig, serve};
-use codemcp_gateway::run::start;
+use base64::Engine;
+use codemcp_cf_tunnel::mock_edge::{MockEdge, MockEdgeOptions, MockRequest};
+use codemcp_cloudflare::{Jwk, JwksSource};
+use codemcp_gateway::cloudflare::CloudflareSeams;
+use codemcp_gateway::run::{StartOptions, start, start_with};
 use codemcp_protocol::Category;
 use common::*;
 use jsonwebtoken::{Algorithm, EncodingKey, Header, encode};
@@ -18,6 +21,7 @@ use serde_json::{Value, json};
 use std::future::Future;
 use std::pin::Pin;
 use std::sync::Arc;
+use std::time::Duration;
 use std::time::{SystemTime, UNIX_EPOCH};
 
 const TEAM: &str = "acme.cloudflareaccess.com";
@@ -90,81 +94,146 @@ fn echo() -> Responder {
     })
 }
 
-fn verifier() -> Arc<AccessVerifier> {
-    Arc::new(
-        AccessVerifier::new(
-            AccessConfig::new(TEAM, AUD, vec!["alice@example.com".into()]),
-            Box::new(Static(keys().jwk.clone())),
-        )
-        .unwrap(),
-    )
+const TUNNEL_ID: &str = "aaaaaaaa-bbbb-cccc-dddd-eeeeeeeeeeee";
+const CONNECTOR_SECRET: &[u8] = b"connector-secret";
+const LIVE: Duration = Duration::from_secs(20);
+
+/// A connector token for the mock Edge. It authenticates the connector only.
+fn connector_token() -> String {
+    let e = base64::engine::general_purpose::STANDARD;
+    e.encode(format!(
+        r#"{{"a":"acct","s":"{}","t":"{TUNNEL_ID}"}}"#,
+        e.encode(CONNECTOR_SECRET)
+    ))
+}
+
+fn edge_options() -> MockEdgeOptions {
+    MockEdgeOptions::new("acct", CONNECTOR_SECRET, TUNNEL_ID.parse().unwrap())
+}
+
+/// Dashboard rules that send every host to the tunnel's handler, so the gateway's own host policy is what is tested.
+const ANY_HOST: &str = r#"{"ingress":[{"service":"http://localhost:1"}]}"#;
+
+async fn start_gateway(
+    dir: &std::path::Path,
+    edge: &MockEdge,
+    quick_api: Option<String>,
+) -> codemcp_gateway::run::Running {
+    let o = StartOptions {
+        cloudflare: CloudflareSeams {
+            edge: Some(edge.edge_override()),
+            quick_service: quick_api,
+            jwks: Some(Arc::new(|| Box::new(Static(keys().jwk.clone())))),
+            ready_wait: Some(Duration::from_secs(10)),
+        },
+        ..StartOptions::default()
+    };
+    start_with(cfg(dir), o).await.unwrap()
+}
+
+struct Resp {
+    status: u16,
+    body: Vec<u8>,
+}
+
+impl Resp {
+    fn status(&self) -> u16 {
+        self.status
+    }
+    async fn json(self) -> Result<Value, serde_json::Error> {
+        serde_json::from_slice(&self.body)
+    }
+}
+
+async fn send(edge: &MockEdge, req: MockRequest) -> Resp {
+    let r = edge.request(req).await.unwrap();
+    Resp {
+        status: r.status,
+        body: r.body,
+    }
 }
 
 async fn rpc(
-    url: &str,
+    edge: &MockEdge,
     host: &str,
     headers: &[(&str, String)],
     method: &str,
     params: Value,
-) -> reqwest::Response {
+) -> Resp {
     let mut params = params;
     params["_meta"] = json!({"io.modelcontextprotocol/protocolVersion": "2026-07-28"});
-    let mut r = reqwest::Client::new()
-        .post(url)
-        .header("host", host)
-        .header("content-type", "application/json")
+    let body = json!({"jsonrpc": "2.0", "id": 1, "method": method, "params": params}).to_string();
+    let mut r = MockRequest::post_json(host, "/mcp", &body)
         .header("mcp-method", method)
         .header("mcp-protocol-version", "2026-07-28");
     for (k, v) in headers {
-        r = r.header(*k, v.as_str());
+        r = r.header(k, v);
     }
-    r.body(json!({"jsonrpc": "2.0", "id": 1, "method": method, "params": params}).to_string())
-        .send()
-        .await
-        .unwrap()
+    send(edge, r).await
 }
 
-async fn named_origin(
+fn named_params(over: Value) -> Value {
+    let mut p = json!({"token": connector_token(), "hostname": HOST, "teamDomain": TEAM, "audience": AUD, "allowed": ["alice@example.com"], "allowedOrigins": ["https://chat.example.com"]});
+    for (k, v) in over.as_object().unwrap() {
+        if v.is_null() {
+            p.as_object_mut().unwrap().remove(k);
+        } else {
+            p[k] = v.clone();
+        }
+    }
+    p
+}
+
+async fn named_tunnel(
     dir: &std::path::Path,
     scopes: Vec<Category>,
-) -> (
-    codemcp_gateway::run::Running,
-    codemcp_gateway::origin::Origin,
-    String,
-    Client,
-) {
-    let g = start(cfg(dir)).await.unwrap();
+) -> (codemcp_gateway::run::Running, MockEdge, Client) {
+    let edge = MockEdge::start(edge_options()).await;
+    let g = start_gateway(dir, &edge, None).await;
     let w = Client::connect(dir, "wa", echo()).await;
     w.register("/proj/a").await;
     w.activate().await;
-    let origin = serve(
-        Arc::clone(&g.mcp),
-        OriginConfig {
-            auth: OriginAuth::Access {
-                verifier: verifier(),
-                hostname: HOST.into(),
-            },
-            scopes,
-            allowed_origins: vec!["https://chat.example.com".into()],
-            transport: "cloudflare-named",
-        },
-        0,
-    )
-    .await
-    .unwrap();
-    let url = format!("http://{}/mcp", origin.addr);
-    (g, origin, url, w)
+    let scopes: Vec<&str> = scopes.iter().map(|c| c.as_str()).collect();
+    let r = w
+        .request(
+            "tunnel.cloudflare.configure",
+            named_params(json!({"scopes": scopes})),
+        )
+        .await;
+    assert!(r.error.is_none(), "{r:?}");
+    assert!(
+        edge.wait_registrations(1, LIVE).await,
+        "connector never registered"
+    );
+    assert_eq!(edge.push_config(1, ANY_HOST).await.unwrap(), (1, None));
+    wait_named_ready(&w).await;
+    (g, edge, w)
+}
+
+async fn wait_named_ready(w: &Client) {
+    for _ in 0..200 {
+        let s = w
+            .request("tunnel.cloudflare.status", json!({}))
+            .await
+            .payload;
+        if s["named"]["state"] == "ready" {
+            return;
+        }
+        tokio::time::sleep(Duration::from_millis(50)).await;
+    }
+    panic!("named tunnel never became ready");
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
-async fn named_origin_requires_a_valid_authorized_access_assertion() {
+async fn named_tunnel_requires_a_valid_authorized_access_assertion() {
     let dir = temp_state_dir("cf-named");
-    let (g, _o, url, w) = named_origin(&dir, vec![Category::Read]).await;
+    let (g, edge, w) = named_tunnel(&dir, vec![Category::Read]).await;
     let call = json!({"name": "workspace_info", "arguments": {}});
     let hdr = |t: String| vec![("cf-access-jwt-assertion", t)];
 
+    // The connector token authenticated the connector; it grants callers nothing.
     assert_eq!(
-        rpc(&url, HOST, &[], "tools/call", call.clone())
+        rpc(&edge, HOST, &[], "tools/call", call.clone())
             .await
             .status(),
         401,
@@ -172,7 +241,7 @@ async fn named_origin_requires_a_valid_authorized_access_assertion() {
     );
     assert_eq!(
         rpc(
-            &url,
+            &edge,
             HOST,
             &hdr(token(json!({"aud": ["other"]}))),
             "tools/call",
@@ -185,7 +254,7 @@ async fn named_origin_requires_a_valid_authorized_access_assertion() {
     );
     assert_eq!(
         rpc(
-            &url,
+            &edge,
             HOST,
             &hdr(token(json!({"iss": "https://evil.cloudflareaccess.com"}))),
             "tools/call",
@@ -198,7 +267,7 @@ async fn named_origin_requires_a_valid_authorized_access_assertion() {
     );
     assert_eq!(
         rpc(
-            &url,
+            &edge,
             HOST,
             &hdr(token(json!({"exp": 1}))),
             "tools/call",
@@ -210,15 +279,21 @@ async fn named_origin_requires_a_valid_authorized_access_assertion() {
         "expired"
     );
     assert_eq!(
-        rpc(&url, HOST, &hdr("a.b.c".into()), "tools/call", call.clone())
-            .await
-            .status(),
+        rpc(
+            &edge,
+            HOST,
+            &hdr("a.b.c".into()),
+            "tools/call",
+            call.clone()
+        )
+        .await
+        .status(),
         401,
         "garbage"
     );
     assert_eq!(
         rpc(
-            &url,
+            &edge,
             HOST,
             &hdr(token(json!({"email": "mallory@example.com", "sub": "m"}))),
             "tools/call",
@@ -235,7 +310,7 @@ async fn named_origin_requires_a_valid_authorized_access_assertion() {
         "nothing reached the workspace"
     );
 
-    let ok = rpc(&url, HOST, &hdr(token(json!({}))), "tools/call", call).await;
+    let ok = rpc(&edge, HOST, &hdr(token(json!({}))), "tools/call", call).await;
     assert_eq!(ok.status(), 200);
     let body: Value = ok.json().await.unwrap();
     assert_eq!(
@@ -243,23 +318,24 @@ async fn named_origin_requires_a_valid_authorized_access_assertion() {
         "principal comes from the verified assertion (id-safe form)"
     );
     g.shutdown().await;
+    edge.shutdown();
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
 async fn host_and_origin_must_match_the_tunnel() {
     let dir = temp_state_dir("cf-host");
-    let (g, _o, url, _w) = named_origin(&dir, vec![Category::Read]).await;
+    let (g, edge, _w) = named_tunnel(&dir, vec![Category::Read]).await;
     let auth = vec![("cf-access-jwt-assertion", token(json!({})))];
     let call = json!({"name": "workspace_info", "arguments": {}});
     assert_eq!(
-        rpc(&url, "evil.example.net", &auth, "tools/call", call.clone())
+        rpc(&edge, "evil.example.net", &auth, "tools/call", call.clone())
             .await
             .status(),
         403,
         "foreign Host"
     );
     assert_eq!(
-        rpc(&url, "127.0.0.1:1234", &auth, "tools/call", call.clone())
+        rpc(&edge, "127.0.0.1:1234", &auth, "tools/call", call.clone())
             .await
             .status(),
         403,
@@ -267,7 +343,7 @@ async fn host_and_origin_must_match_the_tunnel() {
     );
     assert_eq!(
         rpc(
-            &url,
+            &edge,
             &HOST.to_uppercase(),
             &auth,
             "tools/call",
@@ -281,7 +357,7 @@ async fn host_and_origin_must_match_the_tunnel() {
     let mut with_origin = auth.clone();
     with_origin.push(("origin", "https://evil.example.net".into()));
     assert_eq!(
-        rpc(&url, HOST, &with_origin, "tools/call", call.clone())
+        rpc(&edge, HOST, &with_origin, "tools/call", call.clone())
             .await
             .status(),
         403
@@ -289,98 +365,151 @@ async fn host_and_origin_must_match_the_tunnel() {
     let mut ok_origin = auth.clone();
     ok_origin.push(("origin", "https://chat.example.com".into()));
     assert_eq!(
-        rpc(&url, HOST, &ok_origin, "tools/call", call.clone())
+        rpc(&edge, HOST, &ok_origin, "tools/call", call.clone())
             .await
             .status(),
         200,
         "allow-listed browser origin"
     );
-    let r = reqwest::Client::new()
-        .get(&url)
-        .header("host", HOST)
-        .send()
-        .await
-        .unwrap();
-    assert_eq!(r.status(), 405);
+    assert_eq!(
+        send(&edge, MockRequest::get(HOST, "/mcp")).await.status(),
+        405
+    );
+    // OAuth and discovery routes are not part of an Access route.
+    for path in [
+        "/.well-known/oauth-protected-resource",
+        "/authorize",
+        "/token",
+        "/register",
+    ] {
+        assert_eq!(
+            send(&edge, MockRequest::get(HOST, path)).await.status(),
+            404,
+            "{path}"
+        );
+    }
     g.shutdown().await;
+    edge.shutdown();
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
 async fn scopes_apply_independently_of_tunnel_access() {
     let dir = temp_state_dir("cf-scopes");
-    let (g, _o, url, w) = named_origin(&dir, vec![]).await; // authenticated caller with no tool scopes at all
+    // An authenticated caller scoped to read only.
+    let (g, edge, w) = named_tunnel(&dir, vec![Category::Read]).await;
     let auth = vec![("cf-access-jwt-assertion", token(json!({})))];
-    let list: Value = rpc(&url, HOST, &auth, "tools/list", json!({}))
+    let list: Value = rpc(&edge, HOST, &auth, "tools/list", json!({}))
         .await
         .json()
         .await
         .unwrap();
-    assert_eq!(list["result"]["tools"].as_array().unwrap().len(), 0);
-    let call: Value = rpc(
-        &url,
+    let names: Vec<&str> = list["result"]["tools"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|t| t["name"].as_str().unwrap())
+        .collect();
+    assert!(
+        names.contains(&"read_file") && !names.contains(&"write_file"),
+        "{names:?}"
+    );
+    let denied: Value = rpc(
+        &edge,
         HOST,
         &auth,
         "tools/call",
-        json!({"name": "read_file", "arguments": {"path": "a.txt"}}),
+        json!({"name": "write_file", "arguments": {"path": "a.txt", "content": "x"}}),
     )
     .await
     .json()
     .await
     .unwrap();
     assert_eq!(
-        call["result"]["structuredContent"]["error"]["code"],
+        denied["result"]["structuredContent"]["error"]["code"],
         "Forbidden"
     );
     assert_eq!(w.exec_seen.load(std::sync::atomic::Ordering::Relaxed), 0);
     g.shutdown().await;
+    edge.shutdown();
+}
+
+/// Minimal fake of the public Quick Tunnel API.
+async fn fake_quick_api(hostname: &str) -> (String, tokio::task::JoinHandle<()>) {
+    use tokio::io::{AsyncReadExt, AsyncWriteExt};
+    let l = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let url = format!("http://{}", l.local_addr().unwrap());
+    let e = base64::engine::general_purpose::STANDARD;
+    let body = format!(
+        r#"{{"success":true,"result":{{"id":"{TUNNEL_ID}","hostname":"{hostname}","account_tag":"acct","secret":"{}"}},"errors":[]}}"#,
+        e.encode(CONNECTOR_SECRET)
+    );
+    let t = tokio::spawn(async move {
+        while let Ok((mut s, _)) = l.accept().await {
+            let mut buf = [0u8; 2048];
+            let _ = s.read(&mut buf).await;
+            let resp = format!(
+                "HTTP/1.1 200 OK\r\ncontent-type: application/json\r\ncontent-length: {}\r\nconnection: close\r\n\r\n{body}",
+                body.len()
+            );
+            let _ = s.write_all(resp.as_bytes()).await;
+        }
+    });
+    (url, t)
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
-async fn quick_origin_needs_the_bearer_token_and_a_trycloudflare_host() {
+async fn quick_tunnel_needs_the_bearer_token_and_its_assigned_host() {
     let dir = temp_state_dir("cf-quick");
-    let g = start(cfg(&dir)).await.unwrap();
+    let host = "quiet-fake-tunnel.trycloudflare.com";
+    let mut o = edge_options();
+    o.remotely_managed = false;
+    let edge = MockEdge::start(o).await;
+    let (api, api_task) = fake_quick_api(host).await;
+    let g = start_gateway(&dir, &edge, Some(api)).await;
     let w = Client::connect(&dir, "wa", echo()).await;
     w.register("/p").await;
     w.activate().await;
-    let o = serve(
-        Arc::clone(&g.mcp),
-        OriginConfig {
-            auth: OriginAuth::QuickToken("quick-secret-token".into()),
-            scopes: vec![Category::Read],
-            allowed_origins: vec![],
-            transport: "cloudflare-quick",
-        },
-        0,
-    )
-    .await
-    .unwrap();
-    let url = format!("http://{}/mcp", o.addr);
+    let started = w
+        .request(
+            "tunnel.cloudflare.quick.start",
+            json!({"acknowledge": true}),
+        )
+        .await;
+    assert!(started.error.is_none(), "{started:?}");
+    let token = started.payload["quick"]["token"]
+        .as_str()
+        .expect("token is returned once")
+        .to_owned();
+    assert_eq!(started.payload["quick"]["url"], format!("https://{host}"));
+    let st = w
+        .request("tunnel.cloudflare.status", json!({}))
+        .await
+        .payload;
+    assert!(
+        st["quick"].get("token").is_none(),
+        "status never carries the token"
+    );
+    assert!(!st.to_string().contains(&token));
+    let bearer = |t: &str| vec![("authorization", format!("Bearer {t}"))];
     let call = json!({"name": "workspace_info", "arguments": {}});
-    let host = "quiet-fake-tunnel.trycloudflare.com";
     assert_eq!(
-        rpc(&url, host, &[], "tools/call", call.clone())
+        rpc(&edge, host, &[], "tools/call", call.clone())
             .await
             .status(),
         401,
         "knowing the URL alone is not enough"
     );
     assert_eq!(
-        rpc(
-            &url,
-            host,
-            &[("authorization", "Bearer wrong".into())],
-            "tools/call",
-            call.clone()
-        )
-        .await
-        .status(),
+        rpc(&edge, host, &bearer("wrong"), "tools/call", call.clone())
+            .await
+            .status(),
         401
     );
     assert_eq!(
         rpc(
-            &url,
+            &edge,
             "evil.example.com",
-            &[("authorization", "Bearer quick-secret-token".into())],
+            &bearer(&token),
             "tools/call",
             call.clone()
         )
@@ -390,66 +519,84 @@ async fn quick_origin_needs_the_bearer_token_and_a_trycloudflare_host() {
     );
     assert_eq!(
         rpc(
-            &url,
-            "a.b.trycloudflare.com",
-            &[("authorization", "Bearer quick-secret-token".into())],
+            &edge,
+            "other-name.trycloudflare.com",
+            &bearer(&token),
             "tools/call",
             call.clone()
         )
         .await
         .status(),
-        403
+        403,
+        "only the assigned name is served"
     );
+    let ok = rpc(&edge, host, &bearer(&token), "tools/call", call).await;
+    assert_eq!(ok.status(), 200);
     assert_eq!(
-        rpc(
-            &url,
-            host,
-            &[("authorization", "Bearer quick-secret-token".into())],
-            "tools/call",
-            call
-        )
-        .await
-        .status(),
-        200
+        ok.json().await.unwrap()["result"]["structuredContent"]["caller"],
+        "quick-tunnel"
     );
+    // Read only by construction.
+    let denied: Value = rpc(
+        &edge,
+        host,
+        &bearer(&token),
+        "tools/call",
+        json!({"name": "run_command", "arguments": {"command": "echo hi"}}),
+    )
+    .await
+    .json()
+    .await
+    .unwrap();
+    assert_eq!(
+        denied["result"]["structuredContent"]["error"]["code"],
+        "Forbidden"
+    );
+    // Stopping ends the tunnel.
+    let stopped = w
+        .request("tunnel.cloudflare.stop", json!({"mode": "quick"}))
+        .await;
+    assert_eq!(stopped.payload["quick"], json!({"configured": false}));
+    assert!(edge.unregistered());
     g.shutdown().await;
+    api_task.abort();
+    edge.shutdown();
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
 async fn ipc_refuses_unsafe_cloudflare_configuration_and_reports_sanitized_status() {
     let dir = temp_state_dir("cf-ipc");
-    let g = start(cfg(&dir)).await.unwrap();
+    let edge = MockEdge::start(edge_options()).await;
+    let g = start_gateway(&dir, &edge, None).await;
     let a = Client::connect(&dir, "wa", echo()).await;
-    let named = |over: Value| {
-        let mut p = json!({"mode": "named", "binary": "C:/nope/cloudflared.exe", "token": "TUNNEL-TOKEN-SECRET", "hostname": "mcp.example.com", "teamDomain": TEAM, "audience": AUD, "allowed": ["alice@example.com"], "originPort": 8788});
-        for (k, v) in over.as_object().unwrap() {
-            if v.is_null() {
-                p.as_object_mut().unwrap().remove(k);
-            } else {
-                p[k] = v.clone();
-            }
-        }
-        p
-    };
     for (name, bad) in [
-        ("no allowed callers", named(json!({"allowed": []}))),
+        ("no allowed callers", named_params(json!({"allowed": []}))),
         (
             "hostname with scheme",
-            named(json!({"hostname": "https://mcp.example.com"})),
+            named_params(json!({"hostname": "https://mcp.example.com"})),
         ),
         (
             "hostname with port",
-            named(json!({"hostname": "mcp.example.com:443"})),
+            named_params(json!({"hostname": "mcp.example.com:443"})),
         ),
         (
             "wrong team domain",
-            named(json!({"teamDomain": "evil.com"})),
+            named_params(json!({"teamDomain": "evil.com"})),
         ),
-        ("no audience", named(json!({"audience": null}))),
-        ("privileged port", named(json!({"originPort": 80}))),
-        ("unknown scope", named(json!({"scopes": ["root"]}))),
-        ("relative binary", named(json!({"binary": "cloudflared"}))),
-        ("missing binary file", named(json!({}))),
+        ("no audience", named_params(json!({"audience": null}))),
+        ("unknown scope", named_params(json!({"scopes": ["root"]}))),
+        (
+            "unknown auth mode",
+            named_params(json!({"authMode": "none"})),
+        ),
+        (
+            "oauth mode without a running OAuth origin",
+            named_params(json!({"authMode": "oauth"})),
+        ),
+        (
+            "malformed connector token",
+            named_params(json!({"token": "TUNNEL-TOKEN-SECRET"})),
+        ),
     ] {
         let r = a.request("tunnel.cloudflare.configure", bad).await;
         assert!(r.error.is_some(), "{name} must be refused");
@@ -460,12 +607,7 @@ async fn ipc_refuses_unsafe_cloudflare_configuration_and_reports_sanitized_statu
             "{name}: error leaks the token"
         );
     }
-    let quick = a
-        .request(
-            "tunnel.cloudflare.quick.start",
-            json!({"binary": "C:/x/cloudflared.exe"}),
-        )
-        .await;
+    let quick = a.request("tunnel.cloudflare.quick.start", json!({})).await;
     assert!(
         quick.error.is_some(),
         "Quick Tunnel needs explicit acknowledgement"
@@ -478,93 +620,121 @@ async fn ipc_refuses_unsafe_cloudflare_configuration_and_reports_sanitized_statu
         st,
         json!({"named": {"configured": false}, "quick": {"configured": false}})
     );
+    assert_eq!(
+        edge.registrations(),
+        0,
+        "nothing connected for refused configurations"
+    );
     g.shutdown().await;
+    edge.shutdown();
 }
 
-/// Real Quick Tunnel through Cloudflare's edge. Opt-in: needs network and an installed cloudflared.
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
-async fn real_quick_tunnel_end_to_end() {
-    let Ok(bin) = std::env::var("CODEMCP_REAL_CLOUDFLARED") else {
-        eprintln!(
-            "skipped: set CODEMCP_REAL_CLOUDFLARED to an installed cloudflared to run this test"
-        );
-        return;
-    };
-    let dir = temp_state_dir("cf-real");
-    let g = start(cfg(&dir)).await.unwrap();
-    let w = Client::connect(&dir, "wa", echo()).await;
-    w.register("/proj/real").await;
-    w.activate().await;
-    let started = w
+async fn legacy_binary_and_origin_port_settings_are_ignored() {
+    let dir = temp_state_dir("cf-legacy");
+    let edge = MockEdge::start(edge_options()).await;
+    let g = start_gateway(&dir, &edge, None).await;
+    let a = Client::connect(&dir, "wa", echo()).await;
+    let r = a
         .request(
-            "tunnel.cloudflare.quick.start",
-            json!({"binary": bin, "acknowledge": true}),
+            "tunnel.cloudflare.configure",
+            named_params(
+                json!({"binary": "C:/nope/cloudflared.exe", "sha256": "zz", "originPort": 8788}),
+            ),
         )
         .await;
-    let token = started.payload["quick"]["token"]
-        .as_str()
-        .expect("quick token returned once")
-        .to_owned();
-    let mut url = String::new();
-    for _ in 0..120 {
-        let s = w
-            .request("tunnel.cloudflare.status", json!({}))
-            .await
-            .payload;
-        assert!(
-            s["quick"].get("token").is_none(),
-            "status never carries the token"
-        );
-        if let Some(u) = s["quick"]["url"].as_str() {
-            url = u.to_owned();
-            break;
-        }
-        tokio::time::sleep(std::time::Duration::from_millis(500)).await;
-    }
-    assert!(
-        url.starts_with("https://") && url.ends_with(".trycloudflare.com"),
-        "no tunnel URL: {url}"
-    );
-    let client = reqwest::Client::new();
-    // the edge may need a moment before the hostname resolves/routes
-    let mut ok = None;
-    for _ in 0..60 {
-        let r = client.post(format!("{url}/mcp")).bearer_auth(&token).header("content-type", "application/json").header("mcp-method", "tools/call").header("mcp-protocol-version", "2026-07-28").header("mcp-name", "workspace_info")
-            .body(json!({"jsonrpc": "2.0", "id": 1, "method": "tools/call", "params": {"name": "workspace_info", "arguments": {}, "_meta": {"io.modelcontextprotocol/protocolVersion": "2026-07-28"}}}).to_string()).send().await;
-        if let Ok(r) = r
-            && r.status() == 200
-        {
-            ok = Some(r.json::<Value>().await.unwrap());
-            break;
-        }
-        tokio::time::sleep(std::time::Duration::from_secs(1)).await;
-    }
-    let ok = ok.expect("tool call through the real tunnel");
-    assert_eq!(ok["result"]["structuredContent"]["caller"], "quick-tunnel");
-    let denied = client
-        .post(format!("{url}/mcp"))
-        .header("content-type", "application/json")
-        .body("{}")
-        .send()
-        .await
-        .unwrap();
-    assert_eq!(denied.status(), 401);
-    w.request("tunnel.cloudflare.stop", json!({"mode": "quick"}))
-        .await;
-    assert_eq!(
-        w.request("tunnel.cloudflare.status", json!({}))
-            .await
-            .payload["quick"],
-        json!({"configured": false})
-    );
+    assert!(r.error.is_none(), "{r:?}");
+    assert!(edge.wait_registrations(1, LIVE).await);
+    assert!(!r.payload.to_string().contains("8788"));
     g.shutdown().await;
+    edge.shutdown();
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn named_status_tells_edge_registration_from_route_readiness() {
+    let dir = temp_state_dir("cf-status");
+    let edge = MockEdge::start(edge_options()).await;
+    let g = start_gateway(&dir, &edge, None).await;
+    let a = Client::connect(&dir, "wa", echo()).await;
+    let r = a
+        .request("tunnel.cloudflare.configure", named_params(json!({})))
+        .await;
+    assert!(r.error.is_none(), "{r:?}");
+    let s = a
+        .request("tunnel.cloudflare.status", json!({}))
+        .await
+        .payload;
+    assert_eq!(s["named"]["state"], "waiting_for_remote_config", "{s}");
+    assert_eq!(s["named"]["routesReady"], false);
+    assert_eq!(s["named"]["edgeLocation"], "TST");
+    assert!(!s.to_string().contains(&connector_token()));
+    // Edge-registered but no routes: requests are answered 503 before the handler is involved.
+    assert_eq!(
+        send(&edge, MockRequest::get(HOST, "/mcp")).await.status(),
+        503
+    );
+    edge.push_config(2, ANY_HOST).await.unwrap();
+    wait_named_ready(&a).await;
+    let s = a
+        .request("tunnel.cloudflare.status", json!({}))
+        .await
+        .payload;
+    assert_eq!(s["named"]["routesReady"], true);
+    assert_eq!(s["named"]["configVersion"], 2);
+    assert_eq!(s["named"]["routes"][0]["service"], "in-memory");
+    // Stop: unregistered, nothing configured.
+    let stopped = a
+        .request("tunnel.cloudflare.stop", json!({"mode": "named"}))
+        .await;
+    assert_eq!(stopped.payload["named"], json!({"configured": false}));
+    assert!(edge.unregistered());
+    g.shutdown().await;
+    edge.shutdown();
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn a_failed_replacement_keeps_the_running_tunnel_and_a_good_one_replaces_it() {
+    let dir = temp_state_dir("cf-replace");
+    let (g, edge, w) = named_tunnel(&dir, vec![Category::Read]).await;
+    // A replacement the Edge refuses for good is an error and the old connector keeps serving.
+    let wrong = base64::engine::general_purpose::STANDARD.encode(format!(
+        r#"{{"a":"acct","s":"{}","t":"{TUNNEL_ID}"}}"#,
+        base64::engine::general_purpose::STANDARD.encode(b"revoked-secret")
+    ));
+    let r = w
+        .request(
+            "tunnel.cloudflare.configure",
+            named_params(json!({"token": wrong})),
+        )
+        .await;
+    assert!(r.error.is_some(), "{r:?}");
+    let auth = vec![("cf-access-jwt-assertion", token(json!({})))];
+    let call = json!({"name": "workspace_info", "arguments": {}});
+    assert_eq!(
+        rpc(&edge, HOST, &auth, "tools/call", call.clone())
+            .await
+            .status(),
+        200,
+        "old tunnel still serves"
+    );
+    // A good replacement registers a second connector, then the first one is retired.
+    let r = w
+        .request(
+            "tunnel.cloudflare.configure",
+            named_params(json!({"scopes": ["read"]})),
+        )
+        .await;
+    assert!(r.error.is_none(), "{r:?}");
+    assert!(edge.wait_registrations(2, LIVE).await);
+    g.shutdown().await;
+    edge.shutdown();
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
 async fn full_control_never_widens_what_a_tunnel_may_call() {
     let dir = temp_state_dir("cf-fullcontrol");
-    // A read-only Named Tunnel caller, and a Quick Tunnel (read only by construction).
-    let (g, _o, url, w) = named_origin(&dir, vec![Category::Read]).await;
+    // A read-only Named Tunnel caller.
+    let (g, edge, w) = named_tunnel(&dir, vec![Category::Read]).await;
     let set = w
         .request(
             "policy.set",
@@ -573,7 +743,7 @@ async fn full_control_never_widens_what_a_tunnel_may_call() {
         .await;
     assert_eq!(set.payload["mode"], "full_control", "{set:?}");
     let auth = vec![("cf-access-jwt-assertion", token(json!({})))];
-    let tools: Value = rpc(&url, HOST, &auth, "tools/list", json!({}))
+    let tools: Value = rpc(&edge, HOST, &auth, "tools/list", json!({}))
         .await
         .json()
         .await
@@ -594,7 +764,7 @@ async fn full_control_never_widens_what_a_tunnel_may_call() {
         ("browser_open", json!({"url": "https://example.com/"})),
     ] {
         let r: Value = rpc(
-            &url,
+            &edge,
             HOST,
             &auth,
             "tools/call",
@@ -613,6 +783,125 @@ async fn full_control_never_widens_what_a_tunnel_may_call() {
         w.exec_seen.load(std::sync::atomic::Ordering::Relaxed),
         0,
         "nothing reached the workspace"
+    );
+    g.shutdown().await;
+    edge.shutdown();
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn tunnels_open_no_listener_and_no_process() {
+    // With local HTTP off, an active Named and Quick tunnel leave the gateway with no TCP listener of its own.
+    let dir = temp_state_dir("cf-nolisten");
+    let mut o = edge_options();
+    o.remotely_managed = true;
+    let edge = MockEdge::start(o).await;
+    let mut c = cfg(&dir);
+    c.local_http_enabled = false;
+    let so = StartOptions {
+        cloudflare: CloudflareSeams {
+            edge: Some(edge.edge_override()),
+            jwks: Some(Arc::new(|| Box::new(Static(keys().jwk.clone())))),
+            ..CloudflareSeams::default()
+        },
+        ..StartOptions::default()
+    };
+    let g = start_with(c, so).await.unwrap();
+    let a = Client::connect(&dir, "wa", echo()).await;
+    let r = a
+        .request("tunnel.cloudflare.configure", named_params(json!({})))
+        .await;
+    assert!(r.error.is_none(), "{r:?}");
+    assert!(edge.wait_registrations(1, LIVE).await);
+    assert!(!dir.join("mcp-endpoint.json").exists());
+    assert!(g.local_http.url().is_none());
+    // The state directory holds no origin descriptor; the connector reached the Edge purely outbound.
+    let st = a
+        .request("tunnel.cloudflare.status", json!({}))
+        .await
+        .payload;
+    assert!(!st.to_string().contains("originPort"));
+    g.shutdown().await;
+    edge.shutdown();
+}
+
+/// Real Quick Tunnel through Cloudflare's Edge. Opt-in: needs network and creates a short-lived, bearer-protected,
+/// read-only public URL.
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn live_quick_tunnel_end_to_end() {
+    if std::env::var("CODEMCP_LIVE_QUICK_TUNNEL").as_deref() != Ok("1") {
+        eprintln!(
+            "SKIPPED: set CODEMCP_LIVE_QUICK_TUNNEL=1 to run the live Quick Tunnel test against Cloudflare"
+        );
+        return;
+    }
+    let dir = temp_state_dir("cf-live");
+    let g = start(cfg(&dir)).await.unwrap();
+    let w = Client::connect(&dir, "wa", echo()).await;
+    w.register("/proj/live").await;
+    w.activate().await;
+    let started = w
+        .request(
+            "tunnel.cloudflare.quick.start",
+            json!({"acknowledge": true}),
+        )
+        .await;
+    assert!(started.error.is_none(), "{started:?}");
+    let token = started.payload["quick"]["token"]
+        .as_str()
+        .expect("quick token returned once")
+        .to_owned();
+    let url = started.payload["quick"]["url"]
+        .as_str()
+        .expect("quick url")
+        .to_owned();
+    assert!(
+        url.starts_with("https://") && url.ends_with(".trycloudflare.com"),
+        "no tunnel URL: {url}"
+    );
+    let client = reqwest::Client::new();
+    let mut ok = None;
+    let mut last_line: Option<String> = None;
+    for _ in 0..60 {
+        let r = client.post(format!("{url}/mcp")).bearer_auth(&token).header("content-type", "application/json").header("mcp-method", "tools/call").header("mcp-protocol-version", "2026-07-28").header("mcp-name", "workspace_info")
+            .body(json!({"jsonrpc": "2.0", "id": 1, "method": "tools/call", "params": {"name": "workspace_info", "arguments": {}, "_meta": {"io.modelcontextprotocol/protocolVersion": "2026-07-28"}}}).to_string()).send().await;
+        if let Ok(r) = r
+            && r.status() == 200
+        {
+            ok = Some(r.json::<Value>().await.unwrap());
+            break;
+        }
+        let st = w
+            .request("tunnel.cloudflare.status", json!({}))
+            .await
+            .payload["quick"]
+            .clone();
+        let line = format!(
+            "live quick: state={} location={} failures={} lastError={}",
+            st["state"], st["edgeLocation"], st["consecutiveFailures"], st["lastError"]
+        );
+        if last_line.as_deref() != Some(line.as_str()) {
+            eprintln!("{line}");
+            last_line = Some(line);
+        }
+        tokio::time::sleep(Duration::from_secs(2)).await;
+    }
+    let ok = ok.expect("tool call through the real tunnel");
+    assert_eq!(ok["result"]["structuredContent"]["caller"], "quick-tunnel");
+    let denied = client
+        .post(format!("{url}/mcp"))
+        .header("content-type", "application/json")
+        .body("{}")
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(denied.status(), 401);
+    w.request("tunnel.cloudflare.stop", json!({"mode": "quick"}))
+        .await;
+    assert_eq!(
+        w.request("tunnel.cloudflare.status", json!({}))
+            .await
+            .payload["quick"],
+        json!({"configured": false})
     );
     g.shutdown().await;
 }

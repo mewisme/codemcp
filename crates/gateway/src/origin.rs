@@ -1,9 +1,10 @@
-//! Origin listener behind a Cloudflare tunnel. It speaks the same MCP over HTTP as the local listener and calls the
-//! same dispatcher; what differs is only how the caller is authenticated and which tool categories it may use.
+//! Request policy of a Cloudflare tunnel: how a request that arrived through the tunnel is authenticated and which
+//! tool categories it may use. It speaks the same MCP over HTTP as the local listener and calls the same dispatcher.
 //!
-//! Defence in depth: `cloudflared` connects from loopback, so network position proves nothing. Every request must
-//! carry its own proof (a verified Cloudflare Access assertion, or the Quick Tunnel bearer token), the `Host` must be
-//! the tunnel's public name (misrouted or rebinding traffic is refused) and a browser `Origin` must be allow-listed.
+//! The router is served *in memory* by the tunnel (no socket, no port): the connector token only authenticates the
+//! tunnel to Cloudflare, so network position proves nothing. Every request must carry its own proof (a verified
+//! Cloudflare Access assertion, or the Quick Tunnel bearer token), the `Host` must be the tunnel's public name
+//! (misrouted or rebinding traffic is refused) and a browser `Origin` must be allow-listed.
 
 use crate::endpoint::tokens_equal;
 use crate::http::{Principal, dispatch, hdr, json_error};
@@ -27,6 +28,14 @@ pub enum OriginAuth {
         /// Public hostname routed to this origin.
         hostname: String,
     },
+    /// Quick Tunnel: a per-run bearer token; `hostname` is the `*.trycloudflare.com` name the tunnel was assigned
+    /// (set once provisioning returns; requests arriving before that are refused).
+    QuickToken {
+        /// Per-run bearer token.
+        token: String,
+        /// The assigned public name, filled in after provisioning.
+        hostname: Arc<std::sync::OnceLock<String>>,
+    },
 }
 
 /// Listener settings.
@@ -46,9 +55,13 @@ struct State_ {
     cfg: OriginConfig,
 }
 
+/// Builds the in-memory router for one tunnel route. Nothing is bound or spawned.
+pub fn router(server: Arc<McpServer>, cfg: OriginConfig) -> Router {
     let st = Arc::new(State_ { server, cfg });
+    Router::new()
         .route("/mcp", post(handle))
         .layer(DefaultBodyLimit::max(MAX_REQUEST_BYTES))
+        .with_state(st)
 }
 
 fn host_only(h: &str) -> &str {
@@ -61,6 +74,9 @@ fn host_ok(auth: &OriginAuth, host: &str) -> bool {
     let h = host_only(host).to_ascii_lowercase();
     match auth {
         OriginAuth::Access { hostname, .. } => h == hostname.to_ascii_lowercase(),
+        OriginAuth::QuickToken { hostname, .. } => hostname
+            .get()
+            .is_some_and(|assigned| h == assigned.to_ascii_lowercase()),
     }
 }
 
@@ -107,6 +123,9 @@ async fn handle(State(st): State<Arc<State_>>, headers: HeaderMap, body: Bytes) 
                 Err(_) => return unauthorized("authentication required"),
             }
         }
+        OriginAuth::QuickToken {
+            token: expected, ..
+        } => {
             let presented = hdr(&headers, "authorization").and_then(|v| v.strip_prefix("Bearer "));
             if !presented.is_some_and(|p| tokens_equal(p, expected)) {
                 return unauthorized("authentication required");

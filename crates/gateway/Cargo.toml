@@ -23,6 +23,10 @@ codemcp-browser = { path = "../browser" }
 codemcp-mcp = { path = "../mcp" }
 codemcp-openai-tunnel = { path = "../openai-tunnel" }
 codemcp-cloudflare = { path = "../cloudflare" }
+codemcp-cf-tunnel = { path = "../cf-tunnel" }
+tower = { version = "0.5", default-features = false, features = ["util"] }
+bytes = "1"
+http = "1"
 codemcp-oauth = { path = "../oauth" }
 codemcp-agents = { path = "../agents" }
 axum = { version = "0.8", default-features = false, features = ["http1", "tokio"] }
@@ -40,6 +44,7 @@ widestring = "1"
 windows-sys = { version = "0.101", features = ["Win32_Foundation", "Win32_Security", "Win32_Security_Authorization", "Win32_System_Threading", "Win32_Storage_FileSystem", "Win32_System_IO"] }
 
 [dev-dependencies]
+codemcp-cf-tunnel = { path = "../cf-tunnel", features = ["mock-edge"] }
 rsa = { version = "0.9", features = ["pem", "sha2"] }
 jsonwebtoken = { version = "12", default-features = false, features = ["rust_crypto", "use_pem"] }
 rand08 = { package = "rand", version = "0.8" }
@@ -47,6 +52,7 @@ axum = { version = "0.8", default-features = false, features = ["http1", "tokio"
 rand = "0.10"
 reqwest = { version = "0.13", default-features = false, features = ["json"] }
 rmcp = { version = "3.12.1", default-features = false, features = ["client", "transport-streamable-http-client-reqwest", "reqwest"] }
+base64 = "0.23.1"
 
 [lints]
 workspace = true

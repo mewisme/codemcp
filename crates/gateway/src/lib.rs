@@ -13,6 +13,7 @@ pub mod frames;
 pub mod governance;
 pub mod http;
 pub mod hub;
+pub mod local_http;
 pub mod managed;
 pub mod managed_authority;
 pub mod managed_config;
@@ -27,6 +28,7 @@ pub mod providers;
 pub mod run;
 pub mod tools;
 pub mod tunnel;
+pub mod tunnel_http;
 #[cfg(windows)]
 pub mod winsec;
 

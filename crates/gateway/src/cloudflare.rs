@@ -6,9 +6,12 @@
 //! token only authenticates the connector to Cloudflare and never authorizes an MCP caller. Credentials live in
 //! memory only; status never contains them.
 
-use crate::origin::{Origin, OriginAuth, OriginConfig, serve};
-use codemcp_cloudflare::{
-    AccessConfig, AccessVerifier, Cloudflared, CloudflaredConfig, Mode, ProcessState,
+use crate::hub::Hub;
+use crate::origin::{OriginAuth, OriginConfig, router};
+use crate::tunnel_http::{HostRoutes, RouteSource};
+use codemcp_cf_tunnel::{
+    EdgeOverride, RouteService, SecretString, TunnelClient, TunnelConfig, TunnelHandle,
+    TunnelHttpHandler, TunnelStatus, WaitError, parse_token,
 };
 use codemcp_cloudflare::{AccessConfig, AccessVerifier, JwksSource};
 use codemcp_mcp::{MAX_REQUEST_BYTES, McpServer};
@@ -119,6 +122,74 @@ fn start_error(e: &codemcp_cf_tunnel::TunnelError) -> ProtocolError {
     ProtocolError::new(ErrorCode::InvalidRequest, e.to_string())
 }
 
+/// Starts a tunnel and waits briefly for the connector to register. A definitive failure (the Edge refused the
+/// connector for good) is an error and leaves nothing running; a slow connection is reported through status.
+async fn start_and_wait(
+    config: TunnelConfig,
+    handler: Arc<dyn TunnelHttpHandler>,
+    wait: Duration,
+) -> Result<TunnelHandle, ProtocolError> {
+    let handle = TunnelClient::connect(config, handler)
+        .await
+        .map_err(|e| start_error(&e))?;
+    match handle.wait_ready(wait).await {
+        Ok(()) | Err(WaitError::Timeout) => Ok(handle),
+        Err(WaitError::Ended(_)) => {
+            let reason = handle
+                .status()
+                .last_error
+                .unwrap_or_else(|| "the tunnel could not connect".to_owned());
+            handle.shutdown().await;
+            Err(ProtocolError::new(ErrorCode::InvalidRequest, reason))
+        }
+    }
+}
+
+fn status_json(handle: &TunnelHandle, detail: &Value, quick: bool) -> Value {
+    let s: TunnelStatus = handle.status();
+    let routes = handle.routes_snapshot();
+    let mut v = json!({
+        "configured": true,
+        "state": s.state.as_str(),
+        "edgeLocation": s.edge_location,
+        "configVersion": s.config_version,
+        "routesReady": routes.is_some() || quick,
+        "consecutiveFailures": s.consecutive_failures,
+        "sessions": s.sessions,
+        "lastError": s.last_error,
+        "counters": {
+            "requests": s.requests,
+            "answeredLocally": s.answered_locally,
+            "rejectedUnsupported": s.rejected_unsupported,
+            "rejectedMalformed": s.rejected_malformed,
+            "abandoned": s.abandoned,
+            "configsRejected": s.configs_rejected,
+        },
+        "detail": detail,
+    });
+    if !quick {
+        v["tunnelId"] = handle
+            .tunnel_id()
+            .map_or(Value::Null, |id| json!(id.to_string()));
+        v["routes"] = routes.map_or(Value::Null, |r| {
+            json!(
+                r.routes
+                    .iter()
+                    .map(|route| json!({
+                        "hostname": route.hostname,
+                        "path": route.path,
+                        "service": match &route.service {
+                            RouteService::Handler(_) => "in-memory".to_owned(),
+                            RouteService::Status(c) => format!("http_status:{c}"),
+                        },
+                    }))
+                    .collect::<Vec<_>>()
+            )
+        });
+    }
+    v
+}
+
 impl CloudflareManager {
     /// Creates a manager serving `mcp`; `hub` resolves the OAuth origin for OAuth-mode Named Tunnels.
     pub fn new(mcp: Arc<McpServer>, hub: Weak<Hub>, seams: CloudflareSeams) -> Self {
@@ -163,62 +234,78 @@ impl CloudflareManager {
             .ok_or_else(|| {
                 bad("hostname must be the tunnel's public DNS name (no scheme, port or path)")
             })?;
-        let team = text(p, "teamDomain", 253)
-            .ok_or_else(|| bad("Cloudflare Access team domain is required"))?;
-        let audience = text(p, "audience", 128)
-            .ok_or_else(|| bad("Access application audience tag is required"))?;
-        let allowed = list(p, "allowed")?;
-        if allowed.is_empty() {
-            return Err(bad(
-                "at least one allowed caller (email or service-token client id) is required; Access alone is not authorization",
-            ));
-        }
-        let port = p
-            .get("originPort")
-            .and_then(Value::as_u64)
-            .and_then(|v| u16::try_from(v).ok())
-            .filter(|v| *v >= 1024)
-            .ok_or_else(|| {
-                bad("originPort (1024-65535) is required: the tunnel route must point at it")
-            })?;
-        let (bin, sha) = binary(p)?;
-        let scopes = scopes(p)?;
-        let verifier =
-            AccessVerifier::with_http(AccessConfig::new(team, audience, allowed.clone()))
-                .map_err(|e| bad(&e.to_string()))?;
-
-        let mut slot = self.named.lock().await;
-        if let Some(old) = slot.take() {
-            old.origin.stop();
-            old.process.stop().await;
-        }
-        let origin = serve(
-            Arc::clone(&self.mcp),
-            OriginConfig { auth: OriginAuth::Access { verifier: Arc::new(verifier), hostname: hostname.clone() }, scopes: scopes.clone(), allowed_origins: list(p, "allowedOrigins")?, transport: "cloudflare-named" },
-            port,
-        )
-        .await
-        .map_err(|_| bad("origin port is not available; choose another port and update the tunnel's service URL"))?;
-        let process = match Cloudflared::start(CloudflaredConfig {
-            binary: bin,
-            origin_port: port,
-            mode: Mode::Named {
-                token: token.to_owned(),
-            },
-            expected_sha256: sha,
-        })
-        .await
-        {
-            Ok(p) => p,
-            Err(e) => {
-                origin.stop();
-                return Err(process_err(&e));
+        let mode = p
+            .get("authMode")
+            .and_then(Value::as_str)
+            .unwrap_or("access");
+        let (source, detail) = match mode {
+            "access" => {
+                let team = text(p, "teamDomain", 253)
+                    .ok_or_else(|| bad("Cloudflare Access team domain is required"))?;
+                let audience = text(p, "audience", 128)
+                    .ok_or_else(|| bad("Access application audience tag is required"))?;
+                let allowed = list(p, "allowed")?;
+                if allowed.is_empty() {
+                    return Err(bad(
+                        "at least one allowed caller (email or service-token client id) is required; Access alone is not authorization",
+                    ));
+                }
+                let scopes = scopes(p)?;
+                let verifier = self.access_verifier(team, audience, allowed.clone())?;
+                let r = router(
+                    Arc::clone(&self.mcp),
+                    OriginConfig {
+                        auth: OriginAuth::Access {
+                            verifier: Arc::new(verifier),
+                            hostname: hostname.clone(),
+                        },
+                        scopes: scopes.clone(),
+                        allowed_origins: list(p, "allowedOrigins")?,
+                        transport: "cloudflare-named",
+                    },
+                );
+                (
+                    RouteSource::Fixed(r),
+                    json!({"hostname": hostname, "authMode": "access", "scopes": scopes.iter().map(|c| c.as_str()).collect::<Vec<_>>(), "allowedCallers": allowed.len()}),
+                )
             }
+            "oauth" => {
+                let hub = self
+                    .hub
+                    .upgrade()
+                    .ok_or_else(|| bad("the gateway is shutting down"))?;
+                let live = hub.oauth_manager().and_then(|o| o.tunnel_route());
+                match live {
+                    Some((host, _)) if host == hostname => {}
+                    Some(_) => {
+                        return Err(bad(
+                            "hostname must equal the OAuth public host: OAuth is published on exactly one name",
+                        ));
+                    }
+                    None => {
+                        return Err(bad(
+                            "OAuth must be enabled and running with an https public URL before it can be published through a tunnel",
+                        ));
+                    }
+                }
+                (
+                    RouteSource::OAuth(self.hub.clone()),
+                    json!({"hostname": hostname, "authMode": "oauth"}),
+                )
+            }
+            _ => return Err(bad("authMode must be access or oauth")),
         };
-        *slot = Some(Slot {
-            origin,
-            process,
-            detail: json!({"hostname": hostname, "originPort": port, "scopes": scopes.iter().map(|c| c.as_str()).collect::<Vec<_>>(), "allowedCallers": allowed.len()}),
+        let handler: Arc<dyn TunnelHttpHandler> =
+            Arc::new(HostRoutes::new(vec![(hostname, source)]));
+        let config = tunnel_config(TunnelConfig::managed(SecretString::new(token)), &self.seams);
+        let mut detail = detail;
+        detail["accountTag"] = json!(info.account_id);
+        // Bring the replacement up before retiring the old connector (the Edge load-balances connectors of one
+        // tunnel), so a reconfiguration is not an outage. A failed replacement leaves the old one running.
+        let new = start_and_wait(config, handler, self.ready_wait(DEFAULT_READY_WAIT)).await?;
+        let old = self.named.lock().await.replace(Slot {
+            handle: new,
+            detail,
         });
         if let Some(old) = old {
             old.handle.shutdown().await;
