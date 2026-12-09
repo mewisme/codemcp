@@ -1,0 +1,51 @@
+[
+  {
+    "name": "Overview names the workspace, the permission mode, running operations and waiting approvals",
+    "pass": true,
+    "evidence": {
+      "overview": "Overview\nReady: this workspace is active\n\nMCP clients can use this workspace. Permission mode: Ask for Approval. Reads run. Every change, command, web action and control asks you first.\n\nAt a glance\nA"
+    }
+  },
+  {
+    "name": "a real long-running process shows up in Operations, linked to its call, with no command line",
+    "pass": true,
+    "evidence": {
+      "listed": true
+    }
+  },
+  {
+    "name": "Stop asks in a Quick Pick, says requested, and the process really ends",
+    "pass": true,
+    "evidence": {
+      "after": "Operations\nNothing is running\n\nNothing blocks Deactivate.\n\nStop eligible & Deactivate…\nNothing blocks Deactivate; use Deactivate.\nRefresh\nAll kinds (1)\nTool call (0)\nProcess (1)\nTest run (0)\nDebug ses"
+    }
+  },
+  {
+    "name": "Permissions: five modes, a matrix with words, Auto Execute applies at once, Full Control asks and Cancel keeps the mode",
+    "pass": true,
+    "evidence": {
+      "kept": "auto_execute"
+    }
+  },
+  {
+    "name": "under Auto Execute a command runs with no prompt, a write still asks",
+    "pass": true,
+    "evidence": {
+      "denied": true
+    }
+  },
+  {
+    "name": "a commit plan opens the complete-detail approval; forged page messages do nothing; Deny denies",
+    "pass": true,
+    "evidence": {
+      "surface": "panel"
+    }
+  },
+  {
+    "name": "Deactivate lists what blocks it and Stop eligible & Deactivate releases the workspace after the process ended",
+    "pass": true,
+    "evidence": {
+      "released": true
+    }
+  }
+]

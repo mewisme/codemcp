@@ -1,6 +1,6 @@
 [
   {
-    "name": "a click on the gateway status row only navigates (no restart, no dialog, same endpoint token)",
+    "name": "a click on the gateway status row only navigates (no restart, no prompt, same endpoint token)",
     "pass": true,
     "evidence": {
       "page": "Connections"
@@ -44,19 +44,19 @@
     "evidence": {
       "order": [
         "chip:Gateway|GatewayReady",
+        "chip:Mode|ModeAsk for Approval",
+        "chip:Operations|Operations1 running",
         "chip:Providers|ProvidersNot connected",
         "nav:overview|Overview",
-        "nav:agents|Chat Agents1",
+        "nav:operations|Operations",
+        "nav:permissions|Permissions",
+        "nav:connections|Connections",
+        "nav:agents|Chat Tasks1, 1 needs you",
         "nav:providers|Providers",
         "nav:browser|Browser",
-        "nav:connections|Connections",
+        "nav:tools.activity|Tools & Data",
         "nav:diagnostics|Diagnostics",
-        "nav:tools.activity|Activity & Approvals",
-        "nav:tools.reviews|Reviews & Experiments",
-        "nav:tools.skills|Skills",
-        "nav:tools.memory|Memory",
-        "ui.agent.filter:all|All (1)",
-        "ui.agent.filter:needs|Needs you (1)"
+        "ui.agent.filter:all|All (1)"
       ],
       "focusAfterNavigate": "page-title"
     }
@@ -65,7 +65,7 @@
     "name": "Control Center page: strict CSP, no eval, no inline script, no network, only local resources",
     "pass": true,
     "evidence": {
-      "csp": "default-src 'none'; style-src 'self' https://*.vscode-cdn.net; font-src 'self' https://*.vscode-cdn.net; script-src 'nonce-Yd6My4L9HOhIopL1zz9Mgg=='; img-src 'self' https://*.vscode-cdn.net; form-action 'none'; base-uri 'none'",
+      "csp": "default-src 'none'; style-src 'self' https://*.vscode-cdn.net; font-src 'self' https://*.vscode-cdn.net; script-src 'nonce-KIEdNsA8urMGhD11jD1hBw=='; img-src 'self' https://*.vscode-cdn.net; form-action 'none'; base-uri 'none'",
       "eval": "blocked",
       "inline": "blocked",
       "fetch": "blocked",
@@ -83,7 +83,7 @@
     }
   },
   {
-    "name": "a task's Cancel button reaches the native confirmation and the real host (webview -> allowlist -> command -> modal)",
+    "name": "a task's Cancel button reaches the native confirmation and the real host (webview -> allowlist -> command -> Quick Pick)",
     "pass": true,
     "evidence": {
       "state": "cancelled"
@@ -93,8 +93,8 @@
     "name": "idle refresh: 60 s with the sidebar visible causes no redraw churn and starts no browser",
     "pass": true,
     "evidence": {
-      "fetches": 32,
-      "changes": 0,
+      "fetches": 68,
+      "changes": 40,
       "redraws": 0,
       "seconds": 60
     }
