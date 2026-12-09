@@ -1,12 +1,18 @@
 // Real process tests: spawns the actual Rust gateway built by `pnpm build:rust`.
-import { existsSync } from "node:fs";
+import { existsSync, mkdtempSync, rmSync } from "node:fs";
+import { tmpdir } from "node:os";
 import { dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
-import { beforeAll, describe, expect, it } from "vitest";
+import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { GatewayProcess } from "../src/ui/gateway.js";
 
 const here = dirname(fileURLToPath(import.meta.url));
 const BIN = resolve(here, "../bin", process.platform === "win32" ? "codemcp-gateway.exe" : "codemcp-gateway");
+
+// Each run owns its state directory: a gateway of the person's own editor holds the default one (one gateway per directory).
+const stateDir = mkdtempSync(join(tmpdir(), "codemcp-gw-test-"));
+const env: NodeJS.ProcessEnv = { ...process.env, CODEMCP_STATE_DIR: stateDir };
+afterAll(() => rmSync(stateDir, { recursive: true, force: true }));
 
 beforeAll(() => {
   if (!existsSync(BIN)) throw new Error("gateway binary missing: run `pnpm build:rust` (or `node scripts/build-native.mjs --debug`) first");
@@ -14,7 +20,7 @@ beforeAll(() => {
 
 describe("GatewayProcess (real Rust gateway)", () => {
   it("starts, answers typed requests, and stops by closing stdin", async () => {
-    const g = new GatewayProcess(BIN);
+    const g = new GatewayProcess(BIN, () => undefined, env);
     const s = await g.start();
     expect(s.state).toBe("ready");
     expect(await g.request("ping", { n: 1 })).toEqual({ pong: true, echo: { n: 1 } });
@@ -28,7 +34,7 @@ describe("GatewayProcess (real Rust gateway)", () => {
   });
 
   it("reports a crashed child as failed and rejects in-flight requests", async () => {
-    const g = new GatewayProcess(BIN);
+    const g = new GatewayProcess(BIN, () => undefined, env);
     await g.start();
     const pid = (g.state as { pid: number }).pid;
     const inflight = g.request("ping", {}, 3000);
@@ -41,15 +47,15 @@ describe("GatewayProcess (real Rust gateway)", () => {
   });
 
   it("fails cleanly when the binary is missing", async () => {
-    const g = new GatewayProcess(join(here, "does-not-exist"));
+    const g = new GatewayProcess(join(here, "does-not-exist"), () => undefined, env);
     const s = await g.start();
     expect(s).toMatchObject({ state: "failed", reason: expect.stringContaining("not found") });
     expect(JSON.stringify(s)).not.toContain(here);
   });
 
   it("two instances are independent children and neither outlives stop()", async () => {
-    const a = new GatewayProcess(BIN);
-    const b = new GatewayProcess(BIN);
+    const a = new GatewayProcess(BIN, () => undefined, env);
+    const b = new GatewayProcess(BIN, () => undefined, env);
     await Promise.all([a.start(), b.start()]);
     const pids = [a, b].map((g) => (g.state as { pid: number }).pid);
     expect(new Set(pids).size).toBe(2);
