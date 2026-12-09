@@ -1,6 +1,7 @@
 // Rows of the three native views. Short on purpose: a name, a few words of state and, where something is waiting for the
 // person, one visible next step. Everything else is a click away in the Control Center. Rows come from the shared summaries;
 // clicking a status row only navigates, it never changes anything.
+import { tr } from "../../i18n.js";
 import { ERR, OK, WARN, type UiState } from "../models.js";
 import { agentSummaries, agentsAvailability, approvalsWaiting, browserSummary, gatewaySummary, modeWords, operationsView, policyView, providerSummaries, workspaceSummary, type AgentSummary, type Summary } from "./selectors.js";
 import type { Button, Route } from "./actions.js";
@@ -47,28 +48,29 @@ export function workspaceRows(st: UiState): Node[] {
   rows.push(tint({ id: "ws.workspace", label: w.title, description: w.status, tooltip: `${w.title}: ${w.status}${w.detail ? `\n${w.detail}` : ""}`, icon: w.icon, context: st.snapshot.coordination.role === "holder" ? "ws.holder" : "ws.other", command: open("overview") }, w.tone));
   rows.push(tint({ id: "ws.gateway", label: g.title, description: g.status, tooltip: `${g.title}: ${g.status}${g.detail ? `\n${g.detail}` : ""}`, icon: g.icon, context: "gateway", command: open(g.health === "connected" ? "connections" : "diagnostics") }, g.tone));
   const oa = oauthRow(st);
-  if (oa) rows.push(tint({ id: "ws.connections", label: "Authentication", description: oa.description, tooltip: oa.tooltip, icon: oa.icon, context: "ws.connections", command: open("authentication") }, oa.tone));
+  if (oa) rows.push(tint({ id: "ws.connections", label: tr("Authentication"), description: oa.description, tooltip: oa.tooltip, icon: oa.icon, context: "ws.connections", command: open("authentication") }, oa.tone));
   const mr = managedRow(st);
-  if (mr) rows.push(tint({ id: "ws.managed", label: "Managed agents", description: mr.description, tooltip: mr.tooltip, icon: mr.icon, context: "ws.managed", command: open("managed") }, mr.tone));
+  if (mr) rows.push(tint({ id: "ws.managed", label: tr("Managed agents"), description: mr.description, tooltip: mr.tooltip, icon: mr.icon, context: "ws.managed", command: open("managed") }, mr.tone));
   const pv = policyView(st);
-  rows.push(tint({ id: "ws.mode", label: "Permissions", description: modeWords(pv), tooltip: pv.state === "ready" ? `Permission mode: ${pv.label}\n${pv.meaning}` : `Permission mode: ${modeWords(pv)}${pv.state === "unavailable" ? `\n${pv.reason}` : ""}`, icon: pv.state === "ready" && pv.fullControl ? "warning" : "shield", context: "ws.mode", command: open("permissions") }, pv.state === "ready" && pv.fullControl ? "warn" : "neutral"));
+  rows.push(tint({ id: "ws.mode", label: tr("Permissions"), description: modeWords(pv), tooltip: pv.state === "ready" ? `${tr("Permission mode: {0}", pv.label)}\n${pv.meaning}` : `${tr("Permission mode: {0}", modeWords(pv))}${pv.state === "unavailable" ? `\n${pv.reason}` : ""}`, icon: pv.state === "ready" && pv.fullControl ? "warning" : "shield", context: "ws.mode", command: open("permissions") }, pv.state === "ready" && pv.fullControl ? "warn" : "neutral"));
   const ops = operationsView(st);
   const waiting = approvalsWaiting(st);
-  const plural = (n: number, one: string, many: string): string => `${n} ${n === 1 ? one : many}`;
   // One row for both: what is running and what is waiting for an answer (a second row would push the Control Center link out of the short view).
   if (ops.state === "ready") {
-    const bits = [ops.running === 0 ? "Nothing running" : `${ops.running} running`];
-    if (ops.unknown > 0) bits.push(plural(ops.unknown, "unknown outcome", "unknown outcomes"));
-    else if (ops.blocking > 0) bits.push(`${ops.blocking} block Deactivate`);
-    if (waiting > 0) bits.push(plural(waiting, "approval waiting", "approvals waiting"));
-    const tip = [`${plural(ops.running, "operation is", "operations are")} running; ${ops.blocking} block${ops.blocking === 1 ? "s" : ""} Deactivate.`, ops.unknown > 0 ? `${plural(ops.unknown, "operation has", "operations have")} an unknown outcome.` : "", waiting > 0 ? "A request is waiting for your answer in the editor. It is denied if it is not answered in time." : "Nothing is waiting for your answer."].filter(Boolean).join(" ");
-    rows.push(tint({ id: "ws.operations", label: "Operations", description: bits.join(" · "), tooltip: tip, icon: waiting > 0 ? "bell" : ops.unknown > 0 ? "question" : "pulse", context: "ws.operations", command: open("operations") }, ops.unknown > 0 ? "error" : waiting > 0 || ops.blocking > 0 ? "warn" : "neutral"));
+    const bits = [ops.running === 0 ? tr("Nothing running") : tr("{0} running", ops.running)];
+    if (ops.unknown > 0) bits.push(ops.unknown === 1 ? tr("1 unknown outcome") : tr("{0} unknown outcomes", ops.unknown));
+    else if (ops.blocking > 0) bits.push(tr("{0} block Deactivate", ops.blocking));
+    if (waiting > 0) bits.push(waiting === 1 ? tr("1 approval waiting") : tr("{0} approvals waiting", waiting));
+    const runningPart = ops.running === 1 ? tr("1 operation is") : tr("{0} operations are", ops.running);
+    const blockPart = ops.blocking === 1 ? tr("1 blocks") : tr("{0} block", ops.blocking);
+    const tip = [tr("{0} running; {1} Deactivate.", runningPart, blockPart), ops.unknown > 0 ? (ops.unknown === 1 ? tr("1 operation has an unknown outcome.") : tr("{0} operations have an unknown outcome.", ops.unknown)) : "", waiting > 0 ? tr("A request is waiting for your answer in the editor. It is denied if it is not answered in time.") : tr("Nothing is waiting for your answer.")].filter(Boolean).join(" ");
+    rows.push(tint({ id: "ws.operations", label: tr("Operations"), description: bits.join(" · "), tooltip: tip, icon: waiting > 0 ? "bell" : ops.unknown > 0 ? "question" : "pulse", context: "ws.operations", command: open("operations") }, ops.unknown > 0 ? "error" : waiting > 0 || ops.blocking > 0 ? "warn" : "neutral"));
   } else {
-    const why = ops.state === "unavailable" ? ops.reason : "Waiting for the gateway.";
-    const base = ops.state === "loading" ? "Checking…" : "Not available";
-    rows.push(tint({ id: "ws.operations", label: "Operations", description: waiting > 0 ? `${base} · ${plural(waiting, "approval waiting", "approvals waiting")}` : base, tooltip: why, icon: waiting > 0 ? "bell" : "pulse", context: "ws.operations", command: open("operations") }, waiting > 0 ? "warn" : "neutral"));
+    const why = ops.state === "unavailable" ? ops.reason : tr("Waiting for the gateway.");
+    const base = ops.state === "loading" ? tr("Checking…") : tr("Not available");
+    rows.push(tint({ id: "ws.operations", label: tr("Operations"), description: waiting > 0 ? `${base} · ${waiting === 1 ? tr("1 approval waiting") : tr("{0} approvals waiting", waiting)}` : base, tooltip: why, icon: waiting > 0 ? "bell" : "pulse", context: "ws.operations", command: open("operations") }, waiting > 0 ? "warn" : "neutral"));
   }
-  rows.push(actionRow("ws.open", { label: "Open Control Center", icon: "layout" }, open("overview")));
+  rows.push(actionRow("ws.open", { label: tr("Open Control Center"), icon: "layout" }, open("overview")));
   return rows;
 }
 
@@ -78,7 +80,7 @@ const taskRow = (a: AgentSummary): Node => {
     id: a.id,
     label: truncate(a.purpose, 26),
     description: `${a.status} · ${a.providerName}`,
-    tooltip: `${a.purpose}\n${a.status} · ${a.providerName}${a.attempt > 1 ? ` · attempt ${a.attempt}` : ""}${a.mode ? ` · ${a.mode}` : ""}${a.detail ? `\n${a.detail}` : ""}`,
+    tooltip: `${a.purpose}\n${a.status} · ${a.providerName}${a.attempt > 1 ? ` · ${tr("attempt {0}", a.attempt)}` : ""}${a.mode ? ` · ${a.mode}` : ""}${a.detail ? `\n${a.detail}` : ""}`,
     icon: a.icon,
     context: `agent agent.${a.group}${a.actions.some((x) => x.action === "agent.cancel") ? " agent.cancellable" : ""}${a.actions.some((x) => x.action === "agent.revive") ? " agent.revivable" : ""}${a.actions.some((x) => x.action === "agent.pasteReply") ? " agent.reply" : ""}${a.actions.some((x) => x.action === "agent.openChat") ? " agent.open" : ""}${a.hasResult ? " agent.hasresult" : ""}`,
     ref: a.agentId,
@@ -104,16 +106,16 @@ function commandOf(action: string): string {
 
 export function agentRows(st: UiState): Node[] {
   const av = agentsAvailability(st);
-  if (av.state === "unavailable") return [{ id: "ag.unavailable", label: "Chat tasks unavailable", description: plain(av.reason ?? "", 60), tooltip: av.reason ?? "", icon: "warning", color: WARN, command: open("agents") }];
+  if (av.state === "unavailable") return [{ id: "ag.unavailable", label: tr("Chat tasks unavailable"), description: plain(av.reason ?? "", 60), tooltip: av.reason ?? "", icon: "warning", color: WARN, command: open("agents") }];
   if (av.state === "empty" || !st.agents) {
     return [
-      { id: "ag.empty", label: "No chat tasks yet", description: "Your MCP client creates them", tooltip: "When an MCP client starts a chat task it appears here and waits for you. CodeMCP never sends a message for you.", icon: "info" },
-      actionRow("ag.how", { label: "How chat tasks work", icon: "question" }, open("agents")),
+      { id: "ag.empty", label: tr("No chat tasks yet"), description: tr("Your MCP client creates them"), tooltip: tr("When an MCP client starts a chat task it appears here and waits for you. CodeMCP never sends a message for you."), icon: "info" },
+      actionRow("ag.how", { label: tr("How chat tasks work"), icon: "question" }, open("agents")),
     ];
   }
   const all = agentSummaries(st.agents, st.now);
   const rows = all.slice(0, MAX_TASK_ROWS).map(taskRow);
-  if (all.length > MAX_TASK_ROWS) rows.push(actionRow("ag.more", { label: `${all.length - MAX_TASK_ROWS} more in the Control Center`, icon: "ellipsis" }, open("agents")));
+  if (all.length > MAX_TASK_ROWS) rows.push(actionRow("ag.more", { label: tr("{0} more in the Control Center", all.length - MAX_TASK_ROWS), icon: "ellipsis" }, open("agents")));
   return rows;
 }
 
@@ -125,7 +127,7 @@ const providerRow = (p: Summary): Node => {
     description: p.status,
     tooltip: `${p.title}: ${p.status}${p.detail ? `\n${p.detail}` : ""}`,
     icon: p.icon,
-    context: `pv pv.${p.health}${p.actions.some((a) => a.action === "provider.done") ? " pv.tab" : ""}${p.health === "notConfigured" ? "" : p.health === "degraded" && p.status.startsWith("Gateway") ? "" : " pv.known"}`,
+    context: `pv pv.${p.health}${p.actions.some((a) => a.action === "provider.done") ? " pv.tab" : ""}${p.health === "notConfigured" ? "" : p.health === "degraded" && p.status === tr("Gateway unavailable") ? "" : " pv.known"}`,
     ref: id,
     command: open("providers", id),
   };

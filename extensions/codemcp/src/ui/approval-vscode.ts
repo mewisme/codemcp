@@ -4,6 +4,7 @@ import * as vscode from "vscode";
 import type { ApprovalUi, DetailModel, QuickPickSpec } from "./approval-detail.js";
 import { detailHtml } from "./approval-detail.js";
 import type { Decision } from "./approvals.js";
+import { tr } from "../i18n.js";
 
 export const APPROVAL_DETAIL_TYPE = "codemcp.approvalDetail";
 
@@ -18,7 +19,7 @@ export function vscodeApprovalUi(extensionUri: vscode.Uri): ApprovalUi {
       return new Promise((resolve) => {
         const qp = vscode.window.createQuickPick<vscode.QuickPickItem & { choice?: Decision }>();
         qp.title = spec.title;
-        qp.placeholder = spec.placeholder.length > 0 ? spec.placeholder : "Choose how to answer";
+        qp.placeholder = spec.placeholder.length > 0 ? spec.placeholder : tr("Choose how to answer");
         qp.ignoreFocusOut = true; // a stray click must not decide; only an explicit dismissal (Escape) denies
         qp.matchOnDetail = false;
         qp.items = [
@@ -46,7 +47,7 @@ export function vscodeApprovalUi(extensionUri: vscode.Uri): ApprovalUi {
 
     openDetail(model: DetailModel, onMessage, signal) {
       const before = vscode.window.activeTextEditor;
-      const panel = vscode.window.createWebviewPanel(APPROVAL_DETAIL_TYPE, "CodeMCP approval", { viewColumn: vscode.ViewColumn.Active, preserveFocus: false }, {
+      const panel = vscode.window.createWebviewPanel(APPROVAL_DETAIL_TYPE, tr("CodeMCP approval"), { viewColumn: vscode.ViewColumn.Active, preserveFocus: false }, {
         enableScripts: true,
         enableCommandUris: false,
         enableForms: false,
@@ -59,6 +60,7 @@ export function vscodeApprovalUi(extensionUri: vscode.Uri): ApprovalUi {
         css: panel.webview.asWebviewUri(vscode.Uri.joinPath(extensionUri, "media", "approval-detail.css")).toString(),
         js: panel.webview.asWebviewUri(vscode.Uri.joinPath(extensionUri, "dist", "webview", "approval-detail.js")).toString(),
         nonce: randomBytes(16).toString("base64"),
+        lang: vscode.env.language,
       }, model);
       const token = {};
       const closed = new Promise<void>((resolve) => {

@@ -5,6 +5,8 @@
 import { randomBytes } from "node:crypto";
 import * as vscode from "vscode";
 import { sanitizeDiagnostic } from "@codemcp/protocol";
+import { bundleJson, tr } from "../i18n.js";
+import { escapeHtml } from "./approval-detail.js";
 import { isManagedAgentId } from "./managed.js";
 import { ACTIONS, isRoute, type ActionId, type Route } from "./presentation/actions.js";
 import type { HostMessage } from "./presentation/blocks.js";
@@ -31,15 +33,16 @@ export interface ControlCenterDeps {
   forms: FormHost;
 }
 
-export function pageHtml(webview: Pick<vscode.Webview, "cspSource" | "asWebviewUri">, uri: (...p: string[]) => vscode.Uri, nonce: string): string {
+export function pageHtml(webview: Pick<vscode.Webview, "cspSource" | "asWebviewUri">, uri: (...p: string[]) => vscode.Uri, nonce: string, lang = "en"): string {
   const css = webview.asWebviewUri(uri("media", "control-center.css"));
   const icons = webview.asWebviewUri(uri("media", "codicons", "codicon.css"));
   const js = webview.asWebviewUri(uri("dist", "webview", "control-center.js"));
   const csp = [`default-src 'none'`, `style-src ${webview.cspSource}`, `font-src ${webview.cspSource}`, `script-src 'nonce-${nonce}'`, `img-src ${webview.cspSource}`, `form-action 'none'`, `base-uri 'none'`].join("; ");
   return `<!doctype html>
-<html lang="en"><head><meta charset="utf-8"><meta http-equiv="Content-Security-Policy" content="${csp}"><meta name="viewport" content="width=device-width, initial-scale=1">
-<title>CodeMCP Control Center</title><link rel="stylesheet" href="${icons}"><link rel="stylesheet" href="${css}"></head>
-<body><div id="app" aria-busy="true"><p style="padding:16px">Loading…</p></div><div id="live" class="live" role="status" aria-live="polite"></div>
+<html lang="${escapeHtml(lang)}"><head><meta charset="utf-8"><meta http-equiv="Content-Security-Policy" content="${csp}"><meta name="viewport" content="width=device-width, initial-scale=1">
+<title>${escapeHtml(tr("CodeMCP Control Center"))}</title><link rel="stylesheet" href="${icons}"><link rel="stylesheet" href="${css}"></head>
+<body><div id="app" aria-busy="true"><p style="padding:16px">${escapeHtml(tr("Loading…"))}</p></div><div id="live" class="live" role="status" aria-live="polite"></div>
+<script nonce="${nonce}" type="application/json" id="l10n">${bundleJson()}</script>
 <script nonce="${nonce}" src="${js}"></script></body></html>`;
 }
 
@@ -96,7 +99,7 @@ export class ControlCenter implements vscode.Disposable, vscode.WebviewPanelSeri
       light: vscode.Uri.joinPath(this.d.extensionUri, "media", "codemcp-tab-light.svg"),
       dark: vscode.Uri.joinPath(this.d.extensionUri, "media", "codemcp-tab-dark.svg"),
     };
-    panel.webview.html = pageHtml(panel.webview, (...p) => vscode.Uri.joinPath(this.d.extensionUri, ...p), randomBytes(16).toString("base64"));
+    panel.webview.html = pageHtml(panel.webview, (...p) => vscode.Uri.joinPath(this.d.extensionUri, ...p), randomBytes(16).toString("base64"), vscode.env.language);
     this.watch = this.d.store.watch(panel.visible ? topicsFor(this.route) : []);
     this.subs.push(
       panel.webview.onDidReceiveMessage((raw: unknown) => { void this.onMessage(raw); }),
@@ -226,18 +229,18 @@ export class ControlCenter implements vscode.Disposable, vscode.WebviewPanelSeri
         if (spec.ui === "oauth-page") { this.d.store.setOAuthOffset(next.oauthOffset); await this.d.store.fetch(["oauthGrants"]).catch(() => undefined); }
         this.post(true);
       }
-      else this.notice("error", "That item is no longer available.");
+      else this.notice("error", tr("That item is no longer available."));
       return;
     }
     let arg: string | undefined;
     if ("target" in spec) {
-      if (!target || !knownTarget(spec.target, spec.command, target, st)) { this.notice("error", "That item is no longer available. The view was refreshed."); void this.d.store.fetch(topicsFor(this.route)); return; }
+      if (!target || !knownTarget(spec.target, spec.command, target, st)) { this.notice("error", tr("That item is no longer available. The view was refreshed.")); void this.d.store.fetch(topicsFor(this.route)); return; }
       arg = target;
     }
     try {
       await (arg === undefined ? this.d.run(spec.command) : this.d.run(spec.command, arg));
     } catch (e) {
-      this.notice("error", `Could not complete that: ${e instanceof Error ? e.message : "request failed"}`);
+      this.notice("error", tr("Could not complete that: {0}", e instanceof Error ? e.message : tr("request failed")));
     }
     await this.d.store.fetch(topicsFor(this.route)).catch(() => undefined);
     this.post(true);

@@ -2,6 +2,7 @@ import {
   BRIDGE_COMMANDS, ProtocolError, checkCompatibility, encodeEnvelope, makeRequest, parseEnvelope, unwrapResponse,
   type BuildIdentity, type HelloResult,
 } from "@codemcp/protocol";
+import { tr } from "../i18n.js";
 
 export interface BridgeDeps {
   executeCommand(command: string, ...args: unknown[]): PromiseLike<unknown>;
@@ -50,7 +51,7 @@ export class BridgeClient {
       this.assertLive();
       if ((await this.deps.getCommands()).includes(BRIDGE_COMMANDS.hello)) break;
       if (this.deps.now() >= end) {
-        throw new ProtocolError("TransportUnavailable", "workspace companion is not installed or did not activate");
+        throw new ProtocolError("TransportUnavailable", tr("workspace companion is not installed or did not activate"));
       }
       await this.deps.sleep(250);
     }
@@ -65,7 +66,7 @@ export class BridgeClient {
   }
 
   async call(method: string, payload: Record<string, unknown> = {}, timeoutMs = 10_000): Promise<Record<string, unknown>> {
-    if (this.nonce === undefined) throw new ProtocolError("TransportUnavailable", "bridge is not connected");
+    if (this.nonce === undefined) throw new ProtocolError("TransportUnavailable", tr("bridge is not connected"));
     return this.roundTrip(BRIDGE_COMMANDS.call, method, payload, timeoutMs, false);
   }
 
@@ -76,26 +77,26 @@ export class BridgeClient {
     const frame = encodeEnvelope(makeRequest(id, method, payload, { windowInstanceId: this.windowInstanceId, deadlineUnixMs: deadline, proof: this.proof }));
     let timer: ReturnType<typeof setTimeout> | undefined;
     const timeout = new Promise<never>((_, reject) => {
-      timer = setTimeout(() => reject(new ProtocolError("DeadlineExceeded", "workspace host did not answer in time")), timeoutMs);
+      timer = setTimeout(() => reject(new ProtocolError("DeadlineExceeded", tr("workspace host did not answer in time"))), timeoutMs);
     });
     let raw: unknown;
     try {
       raw = await Promise.race([Promise.resolve(this.deps.executeCommand(command, frame)), timeout]);
     } catch (e) {
       if (e instanceof ProtocolError) throw e;
-      throw new ProtocolError("TransportUnavailable", "workspace command failed");
+      throw new ProtocolError("TransportUnavailable", tr("workspace command failed"));
     } finally {
       if (timer !== undefined) clearTimeout(timer);
     }
     this.assertLive();
-    if (!isReply(raw)) throw new ProtocolError("InvalidRequest", "workspace reply has an unexpected shape");
+    if (!isReply(raw)) throw new ProtocolError("InvalidRequest", tr("workspace reply has an unexpected shape"));
     if (adoptNonce) this.nonce = raw.instanceNonce;
     else if (raw.instanceNonce !== this.nonce) {
-      throw new ProtocolError("WorkspaceChanged", "reply came from a different workspace host instance");
+      throw new ProtocolError("WorkspaceChanged", tr("reply came from a different workspace host instance"));
     }
     const response = parseEnvelope(raw.frame);
     if (response.windowInstanceId !== undefined && response.windowInstanceId !== this.windowInstanceId) {
-      throw new ProtocolError("WorkspaceChanged", "reply is bound to another window");
+      throw new ProtocolError("WorkspaceChanged", tr("reply is bound to another window"));
     }
     return unwrapResponse(response, id);
   }

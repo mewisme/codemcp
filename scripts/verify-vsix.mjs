@@ -59,7 +59,7 @@ for (const f of files) {
   if (mf.scripts || mf.private) fail(f, "scripts/private left in the manifest");
   if (JSON.stringify(mf.dependencies ?? {}).includes("workspace:")) fail(f, "workspace: specifier in dependencies");
   // The Control Center page: local assets only, and its script must not be able to inject markup, evaluate strings or reach the network.
-  for (const need of ["extension/dist/webview/control-center.js", "extension/media/control-center.css", "extension/dist/webview/approval-detail.js", "extension/media/approval-detail.css", "extension/media/codicons/codicon.css", "extension/media/codicons/codicon.ttf", "extension/media/codicons/LICENSE"]) if (!names.includes(need)) fail(f, `missing ${need}`);
+  for (const need of ["extension/package.nls.json", "extension/package.nls.vi.json", "extension/l10n/bundle.l10n.vi.json", "extension/dist/webview/control-center.js", "extension/media/control-center.css", "extension/dist/webview/approval-detail.js", "extension/media/approval-detail.css", "extension/media/codicons/codicon.css", "extension/media/codicons/codicon.ttf", "extension/media/codicons/LICENSE"]) if (!names.includes(need)) fail(f, `missing ${need}`);
   const page = zip.file("extension/dist/webview/control-center.js");
   if (page) {
     const js = await page.async("string");

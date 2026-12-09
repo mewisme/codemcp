@@ -2,6 +2,7 @@
 import * as vscode from "vscode";
 import { answerOf, choiceLines, confirmLines, type PickLine } from "./confirm-pick.js";
 import type { Choice, FlowUi } from "./operations-flow.js";
+import { tr } from "../i18n.js";
 
 export function vscodeFlowUi(): FlowUi {
   return {
@@ -14,8 +15,8 @@ export function vscodeFlowUi(): FlowUi {
       const pick = await vscode.window.showQuickPick(lines, { title, placeHolder: placeholder, ignoreFocusOut: true });
       return pick?.choice?.value;
     },
-    info: (message) => { void vscode.window.showInformationMessage(`CodeMCP: ${message}`); },
-    warn: (message) => { void vscode.window.showWarningMessage(`CodeMCP: ${message}`); },
+    info: (message) => { void vscode.window.showInformationMessage(tr("CodeMCP: {0}", message)); },
+    warn: (message) => { void vscode.window.showWarningMessage(tr("CodeMCP: {0}", message)); },
   };
 }
 
@@ -24,7 +25,7 @@ function ask(title: string, lines: PickLine[]): Promise<string | undefined> {
   return new Promise((resolve) => {
     const qp = vscode.window.createQuickPick<vscode.QuickPickItem & { value?: string }>();
     qp.title = title;
-    qp.placeholder = "Choose an answer, or press Escape to do nothing";
+    qp.placeholder = tr("Choose an answer, or press Escape to do nothing");
     qp.ignoreFocusOut = true; // a stray click must not decide anything
     qp.matchOnDetail = false;
     qp.items = lines.map((l) => (l.separator === true

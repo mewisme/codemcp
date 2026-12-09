@@ -13,6 +13,7 @@ import { PresentationStore, type StoreDeps } from "../src/ui/presentation/store.
 import { applyUi, knownTarget } from "../src/ui/presentation/targets.js";
 import { AGENT, CONFIG, OFF, READY_ITEMS, RESULT, STATUS, agent } from "./support/managed.js";
 import { NOW, snap, state } from "./support/ui-state.js";
+import { manifestText } from "./support/manifest.js";
 
 const here = dirname(fileURLToPath(import.meta.url));
 const status = (over: Record<string, unknown> = {}): ManagedStatus => parseManagedStatus({ ...STATUS, ...over })!;
@@ -279,7 +280,7 @@ describe("selection, targets and forged messages", () => {
 });
 
 describe("the commands", () => {
-  const manifest = JSON.parse(readFileSync(join(here, "..", "package.json"), "utf8")) as { contributes: { commands: { command: string; title: string }[]; menus: Record<string, { command: string; when?: string }[]> } };
+  const manifest = JSON.parse(manifestText(join(here, "..", "package.json"))) as { contributes: { commands: { command: string; title: string }[]; menus: Record<string, { command: string; when?: string }[]> } };
   const contributed = new Map(manifest.contributes.commands.map((c) => [c.command, c.title]));
   it("contributes the six managed-agent commands with plain titles, plus the settings the page buttons reach", () => {
     for (const c of ["enable", "disable", "check", "showAgents", "cancel", "configureConnector"]) expect(contributed.has(`codemcp.managed.${c}`), c).toBe(true);

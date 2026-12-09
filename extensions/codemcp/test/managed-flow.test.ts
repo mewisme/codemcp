@@ -2,7 +2,7 @@ import { describe, expect, it } from "vitest";
 import {
   agentChoice, cancelAgent, checkReadiness, chooseBrowser, configureConnector, copyResult, disableManaged, enableManaged, setMaxAgents, setProfileFolder, showAgents, validateAppId, validateConnectorName, type ManagedFlowDeps, type ManagedFlowUi,
 } from "../src/ui/managed-flow.js";
-import { MANAGED_TERMS, parseManagedAgent, parseManagedStatus, type ManagedStatus } from "../src/ui/managed.js";
+import { managedTerms, parseManagedAgent, parseManagedStatus, type ManagedStatus } from "../src/ui/managed.js";
 import { AGENT, OFF, RESULT, STATUS, agent } from "./support/managed.js";
 import { info, snap, state } from "./support/ui-state.js";
 
@@ -55,9 +55,9 @@ describe("enabling managed agents", () => {
     const r = rig({ status: off });
     await enableManaged(r.d);
     const confirm = r.asked.find((a) => a.kind === "confirm")!;
-    expect(confirm.detail).toContain(MANAGED_TERMS);
+    expect(confirm.detail).toContain(managedTerms());
     expect(confirm.detail).toMatch(/\[I understand, enable\]$/);
-    expect(MANAGED_TERMS).toBe("Managed agents automate chatgpt.com in a browser. OpenAI's Terms of Use do not permit automated use of ChatGPT. This is your decision and your risk; it can stop working whenever ChatGPT's page changes. CodeMCP never signs in for you and never automates CAPTCHA, MFA or passkeys.");
+    expect(managedTerms()).toBe("Managed agents automate chatgpt.com in a browser. OpenAI's Terms of Use do not permit automated use of ChatGPT. This is your decision and your risk; it can stop working whenever ChatGPT's page changes. CodeMCP never signs in for you and never automates CAPTCHA, MFA or passkeys.");
     expect(r.calls).toEqual([["managed.configure", { enabled: true, acknowledgeTerms: true }]]);
     expect(r.said[0]).toMatch(/Managed agents are on/);
     expect(r.said[0]).toMatch(/Nothing was opened or sent/);

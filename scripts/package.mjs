@@ -24,6 +24,9 @@ for (const s of specs) {
   rmSync(stage, { recursive: true, force: true });
   mkdirSync(stage, { recursive: true });
   for (const f of ["package.json", "README.md"]) cpSync(join(src, f), join(stage, f));
+  // Translations: manifest strings (package.nls*.json) and runtime messages (l10n/).
+  for (const f of readdirSync(src).filter((f) => /^package\.nls(\.[\w-]+)?\.json$/.test(f))) cpSync(join(src, f), join(stage, f));
+  cpSync(join(src, "l10n"), join(stage, "l10n"), { recursive: true });
   cpSync(join(root, "LICENSE"), join(stage, "LICENSE"));
   cpSync(join(root, "THIRD_PARTY_NOTICES.md"), join(stage, "THIRD_PARTY_NOTICES.md"));
   cpSync(join(src, "dist", "extension.js"), join(stage, "dist", "extension.js"));

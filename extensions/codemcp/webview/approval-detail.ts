@@ -1,6 +1,7 @@
 // The only script of the approval detail page and the OAuth consent page: buttons, Escape and (consent only) the permission
 // checkboxes and the countdown. The approval page posts exactly `{type:"decide", choice}`; the consent page posts exactly
 // `{type:"decide", choice, scopes}`. The extension host decides whether a message counts. The page holds no data of its own.
+import { tr } from "./i18n.js";
 type Choice = "allowOnce" | "allowSession" | "deny" | "approve";
 declare function acquireVsCodeApi(): { postMessage(m: { type: "decide"; choice: Choice; scopes?: string[] }): void };
 const api = acquireVsCodeApi();
@@ -48,7 +49,7 @@ if (consent) {
   const until = Number(countdown?.dataset["expires"] ?? "0");
   const tick = (): void => {
     const s = Math.max(0, Math.ceil((until - Date.now()) / 1000));
-    if (countdown) countdown.textContent = s === 0 ? "0 s (expired)" : s >= 60 ? `${Math.floor(s / 60)} min ${String(s % 60).padStart(2, "0")} s` : `${s} s`;
+    if (countdown) countdown.textContent = s === 0 ? tr("0 s (expired)") : s >= 60 ? tr("{0} min {1} s", Math.floor(s / 60), String(s % 60).padStart(2, "0")) : tr("{0} s", s);
     if (s === 0) { expired = true; syncApprove(); clearInterval(timer); }
   };
   const timer = setInterval(tick, 1000);

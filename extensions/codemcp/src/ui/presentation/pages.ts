@@ -2,15 +2,16 @@
 // summaries as the sidebar. Only the facts of the page being shown are included (the host fetches nothing else), and no token,
 // key, cookie, URL query or local path is ever put in a block.
 import { diagnosticsChecks, elapsed, fallbacks, healthWord, redactReport, type Health, type UiState } from "../models.js";
+import { tr } from "../../i18n.js";
 import type { Button, Route } from "./actions.js";
-import { LOGIN_EXPLAINER, MANUAL_CHAT_NOTE, MANUAL_CHAT_STEPS, MODE_WORDS, VOCABULARY, plain, ago, truncate } from "./copy.js";
+import { devOnlySuffix, loginExplainer, manualChatNote, manualChatSteps, modeWord, vocabulary, plain, ago, truncate } from "./copy.js";
 import type { Badge, Block, Forms, Item, NavGroup, Page, Shell, Tone } from "./blocks.js";
 import { operationsPage, permissionsPage } from "./pages-core.js";
 import { managedBlocks } from "./managed-page.js";
 import { authenticationBlocks, oauthView, type AuthTab } from "./oauth-page.js";
 import { connectionsBlocks, type ConnTab } from "./connections-page.js";
 import { settingsBlocks } from "./settings-page.js";
-import { agentSummaries, approvalsWaiting, browserSummary, connectionSummaries, gatewaySummary, GROUP_LABELS, modeWords, nextAction, operationsView, policyView, providerSummaries, readiness, workspaceSummary, type AgentGroup, type AgentSummary, type Summary } from "./selectors.js";
+import { agentSummaries, approvalsWaiting, browserSummary, connectionSummaries, gatewaySummary, groupLabel, modeWords, nextAction, operationsView, policyView, providerSummaries, readiness, workspaceSummary, type AgentGroup, type AgentSummary, type Summary } from "./selectors.js";
 import type { Topic } from "./store.js";
 
 export interface ViewState {
@@ -34,11 +35,25 @@ export interface ViewState {
 }
 export const freshView = (): ViewState => ({ agentFilter: "all", activityFilter: "", opKind: "all", opState: "all", oauthOffset: 0, authTab: "overview", connTab: "overview", settingsQuery: "" });
 
-export const TITLES: Record<Route, string> = {
-  overview: "Overview", operations: "Operations", permissions: "Permissions", connections: "Connections", authentication: "Authentication", settings: "Settings",
-  agents: "Chat Tasks", managed: "Managed Agents", providers: "Providers", browser: "Browser", diagnostics: "Diagnostics",
-  "tools.activity": "Activity & Approvals", "tools.reviews": "Reviews & Experiments", "tools.skills": "Skills", "tools.memory": "Memory",
-};
+export function titleOf(route: Route): string {
+  switch (route) {
+    case "overview": return tr("Overview");
+    case "operations": return tr("Operations");
+    case "permissions": return tr("Permissions");
+    case "connections": return tr("Connections");
+    case "authentication": return tr("Authentication");
+    case "settings": return tr("Settings");
+    case "agents": return tr("Chat Tasks");
+    case "managed": return tr("Managed Agents");
+    case "providers": return tr("Providers");
+    case "browser": return tr("Browser");
+    case "diagnostics": return tr("Diagnostics");
+    case "tools.activity": return tr("Activity & Approvals");
+    case "tools.reviews": return tr("Reviews & Experiments");
+    case "tools.skills": return tr("Skills");
+    case "tools.memory": return tr("Memory");
+  }
+}
 /** The sections of "Tools & Data": one nav entry opens the first, tabs on each page switch between them. */
 const MORE: { route: Route; icon: string }[] = [
   { route: "tools.activity", icon: "history" }, { route: "tools.reviews", icon: "checklist" }, { route: "tools.skills", icon: "book" }, { route: "tools.memory", icon: "database" },
@@ -55,10 +70,10 @@ function itemOf(s: Summary, extra: Partial<Item> = {}): Item {
 /** "3 running" / "Nothing running", the same words wherever operations are summarised. */
 function operationsStatus(st: UiState): { status: string; tone: Tone; icon: string } {
   const o = operationsView(st);
-  if (o.state === "unavailable") return { status: "Unavailable", tone: "neutral", icon: "warning" };
-  if (o.state === "loading") return { status: "Checking…", tone: "neutral", icon: "sync" };
-  if (o.unknown > 0) return { status: `${o.unknown} unknown outcome${o.unknown === 1 ? "" : "s"}`, tone: "error", icon: "question" };
-  return o.running > 0 ? { status: `${o.running} running`, tone: o.blocking > 0 ? "warn" : "neutral", icon: "sync" } : { status: "Nothing running", tone: "ok", icon: "pass" };
+  if (o.state === "unavailable") return { status: tr("Unavailable"), tone: "neutral", icon: "warning" };
+  if (o.state === "loading") return { status: tr("Checking…"), tone: "neutral", icon: "sync" };
+  if (o.unknown > 0) return { status: o.unknown === 1 ? tr("1 unknown outcome") : tr("{0} unknown outcomes", o.unknown), tone: "error", icon: "question" };
+  return o.running > 0 ? { status: tr("{0} running", o.running), tone: o.blocking > 0 ? "warn" : "neutral", icon: "sync" } : { status: tr("Nothing running"), tone: "ok", icon: "pass" };
 }
 
 export function shellOf(st: UiState, route: Route): Shell {
@@ -72,21 +87,21 @@ export function shellOf(st: UiState, route: Route): Shell {
   const pv = policyView(st);
   const ops = operationsStatus(st);
   const waiting = approvalsWaiting(st);
-  const item = (to: Route, icon: string, badge?: number, badgeLabel?: string): NavGroup["items"][number] => ({ route: to, label: to === "tools.activity" ? "Tools & Data" : TITLES[to], icon, active: to === route || (to === "tools.activity" && isTools(route)), ...(badge ? { badge, ...(badgeLabel ? { badgeLabel } : {}) } : {}) });
+  const item = (to: Route, icon: string, badge?: number, badgeLabel?: string): NavGroup["items"][number] => ({ route: to, label: to === "tools.activity" ? tr("Tools & Data") : titleOf(to), icon, active: to === route || (to === "tools.activity" && isTools(route)), ...(badge ? { badge, ...(badgeLabel ? { badgeLabel } : {}) } : {}) });
   return {
     headline: r.headline,
     tone: r.tone,
     chips: [
-      { label: "Workspace", status: w.status, tone: w.tone, icon: w.icon, route: "overview" },
-      { label: "Gateway", status: g.status, tone: g.tone, icon: g.icon, route: g.health === "connected" ? "connections" : "diagnostics" },
-      { label: "Mode", status: modeWords(pv), tone: pv.state === "ready" && pv.fullControl ? "warn" : "neutral", icon: pv.state === "ready" && pv.fullControl ? "warning" : "shield", route: "permissions" },
-      { label: "Operations", status: ops.status, tone: ops.tone, icon: ops.icon, route: "operations" },
-      { label: "Providers", status: providers.every((x) => x.health === "connected") ? "Connected" : p.status, tone: p.tone, icon: p.icon, route: "providers" },
+      { label: tr("Workspace"), status: w.status, tone: w.tone, icon: w.icon, route: "overview" },
+      { label: tr("Gateway"), status: g.status, tone: g.tone, icon: g.icon, route: g.health === "connected" ? "connections" : "diagnostics" },
+      { label: tr("Mode"), status: modeWords(pv), tone: pv.state === "ready" && pv.fullControl ? "warn" : "neutral", icon: pv.state === "ready" && pv.fullControl ? "warning" : "shield", route: "permissions" },
+      { label: tr("Operations"), status: ops.status, tone: ops.tone, icon: ops.icon, route: "operations" },
+      { label: tr("Providers"), status: providers.every((x) => x.health === "connected") ? tr("Connected") : p.status, tone: p.tone, icon: p.icon, route: "providers" },
     ],
     nav: [
-      { label: "Core", items: [item("overview", "home"), item("operations", "pulse", waiting, `${waiting} approval${waiting === 1 ? "" : "s"} waiting`), item("permissions", "shield"), item("connections", "plug"), item("authentication", "key", oauthView(st).pending, `${oauthView(st).pending} OAuth connection${oauthView(st).pending === 1 ? "" : "s"} awaiting approval`)] },
-      { label: "Integrations", items: [item("agents", "comment-discussion", needs, `${needs} need${needs === 1 ? "s" : ""} you`), item("managed", "robot"), item("providers", "account"), item("browser", "browser")] },
-      { label: "Advanced", items: [item("settings", "settings-gear"), item("tools.activity", "tools"), item("diagnostics", "debug-alt")] },
+      { label: tr("Core"), items: [item("overview", "home"), item("operations", "pulse", waiting, waiting === 1 ? tr("1 approval waiting") : tr("{0} approvals waiting", waiting)), item("permissions", "shield"), item("connections", "plug"), item("authentication", "key", oauthView(st).pending, oauthView(st).pending === 1 ? tr("1 OAuth connection awaiting approval") : tr("{0} OAuth connections awaiting approval", oauthView(st).pending))] },
+      { label: tr("Integrations"), items: [item("agents", "comment-discussion", needs, needs === 1 ? tr("1 needs you") : tr("{0} need you", needs)), item("managed", "robot"), item("providers", "account"), item("browser", "browser")] },
+      { label: tr("Advanced"), items: [item("settings", "settings-gear"), item("tools.activity", "tools"), item("diagnostics", "debug-alt")] },
     ],
   };
 }
@@ -103,94 +118,94 @@ function overview(st: UiState): Block[] {
   const waiting = approvalsWaiting(st);
   const conn = connectionSummaries(st.snapshot);
   const connected = conn.filter((c) => c.health === "connected").length;
-  blocks.push({ t: "heading", text: "At a glance", level: 2 });
+  blocks.push({ t: "heading", text: tr("At a glance"), level: 2 });
   blocks.push({ t: "facts", items: [
-    { k: "Active workspace", v: `${w.title}: ${w.status}` },
-    { k: "Gateway", v: g.status },
-    { k: "Permission mode", v: pv.state === "ready" ? `${pv.label}: ${pv.meaning}` : pv.state === "loading" ? "Checking…" : "Unknown (the gateway has not said)" },
-    { k: "Operations", v: ops.state === "ready" ? `${ops.running} running, ${ops.blocking} blocking Deactivate${ops.unknown > 0 ? `, ${ops.unknown} with an unknown outcome` : ""}` : ops.state === "loading" ? "Checking…" : "Unknown (the gateway has not said)" },
-    { k: "Approvals waiting", v: String(waiting) },
-    { k: "Connections", v: `${connected} of ${conn.length} ready: ${conn.map((c) => `${c.title.replace(" (development only)", "")} ${c.status.toLowerCase()}`).slice(0, 2).join(", ")}` },
+    { k: tr("Active workspace"), v: `${w.title}: ${w.status}` },
+    { k: tr("Gateway"), v: g.status },
+    { k: tr("Permission mode"), v: pv.state === "ready" ? `${pv.label}: ${pv.meaning}` : pv.state === "loading" ? tr("Checking…") : tr("Unknown (the gateway has not said)") },
+    { k: tr("Operations"), v: ops.state === "ready" ? (ops.unknown > 0 ? tr("{0} running, {1} blocking Deactivate, {2} with an unknown outcome", ops.running, ops.blocking, ops.unknown) : tr("{0} running, {1} blocking Deactivate", ops.running, ops.blocking)) : ops.state === "loading" ? tr("Checking…") : tr("Unknown (the gateway has not said)") },
+    { k: tr("Approvals waiting"), v: String(waiting) },
+    { k: tr("Connections"), v: tr("{0} of {1} ready: {2}", connected, conn.length, conn.map((c) => `${c.title.replace(devOnlySuffix(), "")} ${c.status.toLowerCase()}`).slice(0, 2).join(", ")) },
   ] });
   const next = nextAction(st);
-  blocks.push({ t: "heading", text: "Next step", level: 2 });
-  blocks.push(next ? { t: "buttons", label: "Next step", items: [{ ...next, primary: true }] } : { t: "text", text: "Nothing needs you right now." });
-  const choose: Button = { label: "Choose workspace…", icon: "list-selection", action: "workspace.pick" };
+  blocks.push({ t: "heading", text: tr("Next step"), level: 2 });
+  blocks.push(next ? { t: "buttons", label: tr("Next step"), items: [{ ...next, primary: true }] } : { t: "text", text: tr("Nothing needs you right now.") });
+  const choose: Button = { label: tr("Choose workspace…"), icon: "list-selection", action: "workspace.pick" };
   const wsListed = r.attention.some((a) => a.id === "workspace");
-  if (r.attention.length) blocks.push({ t: "heading", text: "Needs your attention", level: 2 }, { t: "list", label: "Needs your attention", items: r.attention.map((a) => itemOf(a, a.id === "workspace" ? { actions: [...a.actions, choose] } : {})) });
-  if (!wsListed) blocks.push({ t: "heading", text: "This workspace", level: 2 }, { t: "list", label: "Workspace", items: [itemOf(w, { actions: [...w.actions, choose] })] });
+  if (r.attention.length) blocks.push({ t: "heading", text: tr("Needs your attention"), level: 2 }, { t: "list", label: tr("Needs your attention"), items: r.attention.map((a) => itemOf(a, a.id === "workspace" ? { actions: [...a.actions, choose] } : {})) });
+  if (!wsListed) blocks.push({ t: "heading", text: tr("This workspace"), level: 2 }, { t: "list", label: tr("Workspace"), items: [itemOf(w, { actions: [...w.actions, choose] })] });
   const others = st.snapshot.coordination.windows.filter((x) => x.windowId !== st.snapshot.coordination.youId);
-  if (others.length) blocks.push({ t: "facts", items: others.map((o) => ({ k: plain(o.label, 40), v: `${o.isHolder ? "Active" : "Not active"} · ${plain(o.environment, 30)}${o.hostConnected ? "" : " · workspace host disconnected"}` })) });
+  if (others.length) blocks.push({ t: "facts", items: others.map((o) => ({ k: plain(o.label, 40), v: `${o.isHolder ? tr("Active") : tr("Not active")} · ${plain(o.environment, 30)}${o.hostConnected ? "" : ` · ${tr("workspace host disconnected")}`}` })) });
   const agents = st.agents ? agentSummaries(st.agents, st.now) : undefined;
   const needs = agents?.filter((a) => a.group === "needs").length ?? 0;
   const providers = providerSummaries(st);
   const browser = browserSummary(st);
   const issues = diagnosticsChecks(st).filter((c) => c.health === "blocked" || c.health === "degraded").length;
   const opsStatus = operationsStatus(st);
-  blocks.push({ t: "heading", text: "Core", level: 2 });
-  blocks.push({ t: "cards", label: "Core", items: [
-    { title: "Operations", route: "operations", icon: "pulse", status: opsStatus.status, tone: opsStatus.tone, text: "What MCP clients are running, and how to stop it." },
-    { title: "Permissions", route: "permissions", icon: "shield", status: modeWords(pv), tone: pv.state === "ready" && pv.fullControl ? "warn" : "neutral", text: "What may run without asking you first." },
-    { title: "Connections", route: "connections", icon: "plug", status: conn.map((c) => `${c.title.replace(" (development only)", "")}: ${c.status}`).slice(0, 2).join(" · "), tone: conn.some((c) => c.tone === "error") ? "error" : "neutral", text: "Local MCP, OpenAI Secure Tunnel and Cloudflare tunnels: how MCP clients reach CodeMCP." },
+  blocks.push({ t: "heading", text: tr("Core"), level: 2 });
+  blocks.push({ t: "cards", label: tr("Core"), items: [
+    { title: tr("Operations"), route: "operations", icon: "pulse", status: opsStatus.status, tone: opsStatus.tone, text: tr("What MCP clients are running, and how to stop it.") },
+    { title: tr("Permissions"), route: "permissions", icon: "shield", status: modeWords(pv), tone: pv.state === "ready" && pv.fullControl ? "warn" : "neutral", text: tr("What may run without asking you first.") },
+    { title: tr("Connections"), route: "connections", icon: "plug", status: conn.map((c) => `${c.title.replace(devOnlySuffix(), "")}: ${c.status}`).slice(0, 2).join(" · "), tone: conn.some((c) => c.tone === "error") ? "error" : "neutral", text: tr("Local MCP, OpenAI Secure Tunnel and Cloudflare tunnels: how MCP clients reach CodeMCP.") },
   ] });
-  blocks.push({ t: "heading", text: "Integrations", level: 2 });
-  blocks.push({ t: "cards", label: "Integrations", items: [
-    { title: "Chat Tasks", route: "agents", icon: "comment-discussion", status: !agents ? "Not loaded yet" : agents.length === 0 ? "No chat tasks yet" : needs > 0 ? `${needs} need${needs === 1 ? "s" : ""} you` : "Nothing waiting for you", tone: needs > 0 ? "warn" : "neutral", text: "Workflows your MCP clients start. You send each prompt yourself." },
-    { title: "Providers", route: "providers", icon: "account", status: new Set(providers.map((p) => p.status)).size === 1 ? `${providers.map((p) => p.title).join(" and ")}: ${providers[0]!.status}` : providers.map((p) => `${p.title}: ${p.status}`).join(" · "), tone: providers.some((p) => p.tone === "error") ? "error" : providers.some((p) => p.tone === "warn") ? "warn" : "neutral", text: "Sign in to ChatGPT Web or Claude Chat." },
-    { title: "Browser", route: "browser", icon: "browser", status: `${browser.title}: ${browser.status}`, tone: browser.tone, text: "Integrated Browser by default; an installed browser only if you turn it on." },
+  blocks.push({ t: "heading", text: tr("Integrations"), level: 2 });
+  blocks.push({ t: "cards", label: tr("Integrations"), items: [
+    { title: tr("Chat Tasks"), route: "agents", icon: "comment-discussion", status: !agents ? tr("Not loaded yet") : agents.length === 0 ? tr("No chat tasks yet") : needs > 0 ? (needs === 1 ? tr("1 needs you") : tr("{0} need you", needs)) : tr("Nothing waiting for you"), tone: needs > 0 ? "warn" : "neutral", text: tr("Workflows your MCP clients start. You send each prompt yourself.") },
+    { title: tr("Providers"), route: "providers", icon: "account", status: new Set(providers.map((p) => p.status)).size === 1 ? `${providers.map((p) => p.title).join(tr(" and "))}: ${providers[0]!.status}` : providers.map((p) => `${p.title}: ${p.status}`).join(" · "), tone: providers.some((p) => p.tone === "error") ? "error" : providers.some((p) => p.tone === "warn") ? "warn" : "neutral", text: tr("Sign in to ChatGPT Web or Claude Chat.") },
+    { title: tr("Browser"), route: "browser", icon: "browser", status: `${browser.title}: ${browser.status}`, tone: browser.tone, text: tr("Integrated Browser by default; an installed browser only if you turn it on.") },
   ] });
-  blocks.push({ t: "heading", text: "Advanced", level: 2 });
-  blocks.push({ t: "cards", label: "Advanced", items: [
-    { title: "Tools & Data", route: "tools.activity", icon: "tools", status: "Activity, reviews, skills, memory", tone: "neutral", text: "Everything that used to have its own list in the sidebar." },
-    { title: "Diagnostics", route: "diagnostics", icon: "debug-alt", status: issues === 0 ? "No problems found" : `${issues} to look at`, tone: issues === 0 ? "ok" : "warn", text: "Versions, protocol, native module and recent requests." },
+  blocks.push({ t: "heading", text: tr("Advanced"), level: 2 });
+  blocks.push({ t: "cards", label: tr("Advanced"), items: [
+    { title: tr("Tools & Data"), route: "tools.activity", icon: "tools", status: tr("Activity, reviews, skills, memory"), tone: "neutral", text: tr("Everything that used to have its own list in the sidebar.") },
+    { title: tr("Diagnostics"), route: "diagnostics", icon: "debug-alt", status: issues === 0 ? tr("No problems found") : tr("{0} to look at", issues), tone: issues === 0 ? "ok" : "warn", text: tr("Versions, protocol, native module and recent requests.") },
   ] });
-  blocks.push({ t: "disclosure", summary: "Words used in CodeMCP", open: false, blocks: [{ t: "terms", items: VOCABULARY }] });
+  blocks.push({ t: "disclosure", summary: tr("Words used in CodeMCP"), open: false, blocks: [{ t: "terms", items: vocabulary() }] });
   return blocks;
 }
 
 // ------------------------------------------------------------------------------------------------ agents
 
 const FILTERS: (AgentGroup | "all")[] = ["all", "needs", "active", "blocked", "finished"];
-const filterLabel = (f: AgentGroup | "all"): string => (f === "all" ? "All" : GROUP_LABELS[f]);
+const filterLabel = (f: AgentGroup | "all"): string => (f === "all" ? tr("All") : groupLabel(f));
 
 function agentDetail(a: AgentSummary): Block[] {
   const b: Block[] = [{ t: "heading", text: a.purpose, level: 3 }];
   b.push({ t: "banner", tone: a.tone, icon: a.icon, title: a.status, ...(a.detail ? { text: a.detail } : {}) });
   b.push({ t: "facts", items: [
-    { k: "Provider", v: a.providerName },
-    { k: "Chat mode", v: a.mode ?? "No chat opened yet" },
-    { k: "Attempt", v: String(a.attempt) },
-    ...(a.updated ? [{ k: "Updated", v: a.updated }] : []),
-    { k: "Task id", v: plain(a.agentId, 40) },
-    ...(a.parentId ? [{ k: "Subtask of", v: plain(a.parentId, 40) }] : []),
-    { k: "Reply", v: a.hasResult ? "Stored as untrusted text (it cannot run tools, edit files or commit)" : "None yet" },
+    { k: tr("Provider"), v: a.providerName },
+    { k: tr("Chat mode"), v: a.mode ?? tr("No chat opened yet") },
+    { k: tr("Attempt"), v: String(a.attempt) },
+    ...(a.updated ? [{ k: tr("Updated"), v: a.updated }] : []),
+    { k: tr("Task id"), v: plain(a.agentId, 40) },
+    ...(a.parentId ? [{ k: tr("Subtask of"), v: plain(a.parentId, 40) }] : []),
+    { k: tr("Reply"), v: a.hasResult ? tr("Stored as untrusted text (it cannot run tools, edit files or commit)") : tr("None yet") },
   ] });
-  if (a.actions.length || a.hasResult) b.push({ t: "buttons", label: "Task actions", items: [...a.actions.filter((x) => x.action !== undefined && x.action !== "ui.agent.select"), ...(a.hasResult ? [{ label: "View reply", icon: "eye", action: "agent.viewResult" as const, target: a.agentId }] : [])] });
-  b.push({ t: "steps", label: "How a chat task works", items: MANUAL_CHAT_STEPS });
+  if (a.actions.length || a.hasResult) b.push({ t: "buttons", label: tr("Task actions"), items: [...a.actions.filter((x) => x.action !== undefined && x.action !== "ui.agent.select"), ...(a.hasResult ? [{ label: tr("View reply"), icon: "eye", action: "agent.viewResult" as const, target: a.agentId }] : [])] });
+  b.push({ t: "steps", label: tr("How a chat task works"), items: manualChatSteps() });
   return b;
 }
 
 function agents(st: UiState, v: ViewState): Block[] {
-  const blocks: Block[] = [{ t: "banner", tone: "neutral", icon: "info", title: "You send the messages", text: MANUAL_CHAT_NOTE }];
+  const blocks: Block[] = [{ t: "banner", tone: "neutral", icon: "info", title: tr("You send the messages"), text: manualChatNote() }];
   if (!st.agents) {
-    blocks.push({ t: "banner", tone: "warn", icon: "warning", title: "Chat tasks are unavailable", text: st.agentsError ? plain(redactReport(st.agentsError), 200) : "The workspace host has not answered yet.", actions: [{ label: "Open diagnostics", icon: "pulse", route: "diagnostics" }] });
+    blocks.push({ t: "banner", tone: "warn", icon: "warning", title: tr("Chat tasks are unavailable"), text: st.agentsError ? plain(redactReport(st.agentsError), 200) : tr("The workspace host has not answered yet."), actions: [{ label: tr("Open diagnostics"), icon: "pulse", route: "diagnostics" }] });
     return blocks;
   }
   const all = agentSummaries(st.agents, st.now);
   if (all.length === 0) {
-    blocks.push({ t: "list", label: "Chat tasks", items: [], empty: { title: "No chat tasks yet", text: "When an MCP client starts a chat task it appears here and waits for you. Nothing is sent to ChatGPT or Claude unless you send it yourself.", actions: [{ label: "Set up a provider", icon: "account", route: "providers" }] } });
+    blocks.push({ t: "list", label: tr("Chat tasks"), items: [], empty: { title: tr("No chat tasks yet"), text: tr("When an MCP client starts a chat task it appears here and waits for you. Nothing is sent to ChatGPT or Claude unless you send it yourself."), actions: [{ label: tr("Set up a provider"), icon: "account", route: "providers" }] } });
     return blocks;
   }
   const count = (f: AgentGroup | "all"): number => (f === "all" ? all.length : all.filter((a) => a.group === f).length);
-  blocks.push({ t: "filters", label: "Show", items: FILTERS.map((f) => ({ label: filterLabel(f), count: count(f), action: "ui.agent.filter" as const, target: f, active: v.agentFilter === f })) });
+  blocks.push({ t: "filters", label: tr("Show"), items: FILTERS.map((f) => ({ label: filterLabel(f), count: count(f), action: "ui.agent.filter" as const, target: f, active: v.agentFilter === f })) });
   const shown = all.filter((a) => v.agentFilter === "all" || a.group === v.agentFilter);
   const selected = all.find((a) => a.agentId === v.selectedAgent);
   blocks.push({
-    t: "list", label: "Chat tasks",
-    items: shown.slice(0, MAX_ROWS).map((a): Item => ({ id: a.id, title: a.purpose, subtitle: `${a.providerName}${a.updated ? ` · ${a.updated}` : ""}`, status: badge(a), selected: a.agentId === selected?.agentId, select: { label: "Details", action: "ui.agent.select", target: a.agentId }, ...(a.actions[0]?.primary === true ? { actions: [a.actions[0]] } : {}) })),
-    empty: { title: "Nothing in this group", text: "Choose another group above." },
+    t: "list", label: tr("Chat tasks"),
+    items: shown.slice(0, MAX_ROWS).map((a): Item => ({ id: a.id, title: a.purpose, subtitle: `${a.providerName}${a.updated ? ` · ${a.updated}` : ""}`, status: badge(a), selected: a.agentId === selected?.agentId, select: { label: tr("Details"), action: "ui.agent.select", target: a.agentId }, ...(a.actions[0]?.primary === true ? { actions: [a.actions[0]] } : {}) })),
+    empty: { title: tr("Nothing in this group"), text: tr("Choose another group above.") },
   });
-  if (shown.length > MAX_ROWS) blocks.push({ t: "text", small: true, text: `Showing ${MAX_ROWS} of ${shown.length}.` });
+  if (shown.length > MAX_ROWS) blocks.push({ t: "text", small: true, text: tr("Showing {0} of {1}.", MAX_ROWS, shown.length) });
   if (selected) blocks.push(...agentDetail(selected));
   return blocks;
 }
@@ -198,20 +213,20 @@ function agents(st: UiState, v: ViewState): Block[] {
 // ------------------------------------------------------------------------------------------------ providers and browser
 
 function providers(st: UiState, forms: Forms): Block[] {
-  const blocks: Block[] = [{ t: "banner", tone: "neutral", icon: "info", title: "You sign in yourself", text: "CodeMCP opens the provider's sign-in page; you log in, including any code or passkey. It never reads cookies, passwords or page text. Until a check succeeds the state stays not verified." }];
+  const blocks: Block[] = [{ t: "banner", tone: "neutral", icon: "info", title: tr("You sign in yourself"), text: tr("CodeMCP opens the provider's sign-in page; you log in, including any code or passkey. It never reads cookies, passwords or page text. Until a check succeeds the state stays not verified.") }];
   const list = providerSummaries(st);
   blocks.push({
-    t: "list", label: "Providers",
+    t: "list", label: tr("Providers"),
     items: list.map((p): Item => {
       const row = st.providers?.find((r) => `provider.${r.id}` === p.id);
       const known = row !== undefined && row.status !== "not_connected";
-      const mode = row?.privacyMode ? (MODE_WORDS[row.privacyMode] ?? plain(row.privacyMode, 40)) : undefined;
+      const mode = row?.privacyMode ? (modeWord(row.privacyMode) ?? plain(row.privacyMode, 40)) : undefined;
       const id = p.id.slice("provider.".length);
-      const extra: Button[] = known && st.providers ? [{ label: "Disconnect", icon: "debug-disconnect", action: "provider.disconnect", target: id }, { label: "Forget sign-in data…", icon: "trash", action: "provider.forget", target: id, danger: true }] : [];
-      return itemOf(p, { meta: [...(row ? [`Chats open in ${mode ?? "a private chat"}`, "Unattended use is blocked by the provider's terms; you send each prompt"] : [])], actions: [...p.actions, ...extra] });
+      const extra: Button[] = known && st.providers ? [{ label: tr("Disconnect"), icon: "debug-disconnect", action: "provider.disconnect", target: id }, { label: tr("Forget sign-in data…"), icon: "trash", action: "provider.forget", target: id, danger: true }] : [];
+      return itemOf(p, { meta: [...(row ? [tr("Chats open in {0}", mode ?? tr("a private chat")), tr("Unattended use is blocked by the provider's terms; you send each prompt")] : [])], actions: [...p.actions, ...extra] });
     }),
   });
-  blocks.push({ t: "disclosure", summary: "What do these buttons do?", open: true, blocks: [{ t: "terms", items: LOGIN_EXPLAINER }] });
+  blocks.push({ t: "disclosure", summary: tr("What do these buttons do?"), open: true, blocks: [{ t: "terms", items: loginExplainer() }] });
   const form = forms.get("settings.providers");
   if (form) blocks.push({ t: "form", form });
   return blocks;
@@ -221,25 +236,25 @@ function browser(st: UiState, forms: Forms): Block[] {
   const s = browserSummary(st);
   const b = st.browser;
   const blocks: Block[] = [{ t: "banner", tone: s.tone, icon: s.icon, title: `${s.title}: ${s.status}`, ...(s.detail ? { text: s.detail } : {}) }];
-  blocks.push({ t: "text", text: "The Integrated Browser (the editor's own browser tab) is the default. An installed Chrome, Edge or other Chromium browser is used only after you turn it on, choose it and it passes a connection test. It is never a fallback: if the chosen one cannot be used, browser tools say so." });
+  blocks.push({ t: "text", text: tr("The Integrated Browser (the editor's own browser tab) is the default. An installed Chrome, Edge or other Chromium browser is used only after you turn it on, choose it and it passes a connection test. It is never a fallback: if the chosen one cannot be used, browser tools say so.") });
   if (b) {
     blocks.push({ t: "facts", items: [
-      { k: "Backend", v: b.backend === "external" ? "Installed browser (you chose it)" : "Integrated Browser (default)" },
-      ...b.adapters.map((a) => ({ k: a.adapter === "integrated" ? "Integrated Browser" : "Installed browser", v: `${a.state.replace(/_/g, " ")}${a.reason ? `: ${plain(a.reason, 120)}` : ""}` })),
-      { k: "Open sessions", v: String(b.sessions.length) },
+      { k: tr("Backend"), v: b.backend === "external" ? tr("Installed browser (you chose it)") : tr("Integrated Browser (default)") },
+      ...b.adapters.map((a) => ({ k: a.adapter === "integrated" ? tr("Integrated Browser") : tr("Installed browser"), v: `${a.state.replace(/_/g, " ")}${a.reason ? `: ${plain(a.reason, 120)}` : ""}` })),
+      { k: tr("Open sessions"), v: String(b.sessions.length) },
     ] });
   }
   const acts: Button[] = [
-    { label: "Choose backend…", icon: "settings-gear", action: "browser.chooseBackend", primary: true },
-    { label: "Test", icon: "beaker", action: "browser.test" },
-    { label: "Choose installed browser…", icon: "folder-opened", action: "browser.chooseInstalled" },
-    { label: "Rescan installed browsers", icon: "refresh", action: "browser.rescan" },
-    { label: "Turn installed browsers off", icon: "circle-slash", action: "browser.disableInstalled" },
-    ...(b && b.sessions.length > 0 ? [{ label: "Close all sessions…", icon: "close-all", action: "browser.closeAll" as const, danger: true }] : []),
+    { label: tr("Choose backend…"), icon: "settings-gear", action: "browser.chooseBackend", primary: true },
+    { label: tr("Test"), icon: "beaker", action: "browser.test" },
+    { label: tr("Choose installed browser…"), icon: "folder-opened", action: "browser.chooseInstalled" },
+    { label: tr("Rescan installed browsers"), icon: "refresh", action: "browser.rescan" },
+    { label: tr("Turn installed browsers off"), icon: "circle-slash", action: "browser.disableInstalled" },
+    ...(b && b.sessions.length > 0 ? [{ label: tr("Close all sessions…"), icon: "close-all", action: "browser.closeAll" as const, danger: true }] : []),
   ];
-  blocks.push({ t: "buttons", label: "Browser actions", items: acts });
+  blocks.push({ t: "buttons", label: tr("Browser actions"), items: acts });
   const form = forms.get("settings.browser");
-  if (form) blocks.push({ t: "heading", text: "Settings", level: 2 }, { t: "form", form });
+  if (form) blocks.push({ t: "heading", text: tr("Settings"), level: 2 }, { t: "form", form });
   return blocks;
 }
 
@@ -248,86 +263,86 @@ function browser(st: UiState, forms: Forms): Block[] {
 function diagnostics(st: UiState): Block[] {
   const checks = diagnosticsChecks(st);
   const bad = checks.filter((c) => c.health === "blocked" || c.health === "degraded");
-  const blocks: Block[] = [{ t: "banner", tone: bad.some((c) => c.health === "blocked") ? "error" : bad.length ? "warn" : "ok", icon: bad.length ? "warning" : "pass-filled", title: bad.length === 0 ? "No problems found" : `${bad.length} to look at`, text: bad.length ? bad.map((c) => c.name).join(", ") : "Every check below passed or is intentionally off." }];
-  blocks.push({ t: "table", label: "Checks", head: ["Check", "State", "Detail"], rows: checks.map((c) => [c.name, healthWord(c.health), plain(redactReport(c.detail), 240)]) });
+  const blocks: Block[] = [{ t: "banner", tone: bad.some((c) => c.health === "blocked") ? "error" : bad.length ? "warn" : "ok", icon: bad.length ? "warning" : "pass-filled", title: bad.length === 0 ? tr("No problems found") : tr("{0} to look at", bad.length), text: bad.length ? bad.map((c) => c.name).join(", ") : tr("Every check below passed or is intentionally off.") }];
+  blocks.push({ t: "table", label: tr("Checks"), head: [tr("Check"), tr("State"), tr("Detail")], rows: checks.map((c) => [c.name, healthWord(c.health), plain(redactReport(c.detail), 240)]) });
   const fb = fallbacks(checks);
-  if (fb.length) blocks.push({ t: "heading", text: "Expected fallbacks", level: 2 }, { t: "steps", label: "Fallbacks", items: fb });
+  if (fb.length) blocks.push({ t: "heading", text: tr("Expected fallbacks"), level: 2 }, { t: "steps", label: tr("Fallbacks"), items: fb });
   const i = st.info;
   if (i) {
-    blocks.push({ t: "heading", text: "Gateway", level: 2 }, { t: "facts", items: [
-      { k: "Version", v: `${i.version} (protocol ${i.protocolVersion})` },
-      { k: "Local MCP HTTP", v: i.bindAddress === null ? "Off (no listening socket)" : `${plain(i.bindAddress, 40)} (loopback only)` },
-      { k: "MCP versions", v: i.mcpVersions.join(", ") },
-      { k: "Transports", v: i.transports.join(", ") },
-      { k: "Tools", v: String(i.toolCount) },
-      { k: "Recent requests", v: `${i.metrics.total} (${i.metrics.errors} not ok)` },
-      { k: "Uptime", v: elapsed(i.uptimeMs) },
+    blocks.push({ t: "heading", text: tr("Gateway"), level: 2 }, { t: "facts", items: [
+      { k: tr("Version"), v: tr("{0} (protocol {1})", i.version, i.protocolVersion) },
+      { k: tr("Local MCP HTTP"), v: i.bindAddress === null ? tr("Off (no listening socket)") : tr("{0} (loopback only)", plain(i.bindAddress, 40)) },
+      { k: tr("MCP versions"), v: i.mcpVersions.join(", ") },
+      { k: tr("Transports"), v: i.transports.join(", ") },
+      { k: tr("Tools"), v: String(i.toolCount) },
+      { k: tr("Recent requests"), v: tr("{0} ({1} not ok)", i.metrics.total, i.metrics.errors) },
+      { k: tr("Uptime"), v: elapsed(i.uptimeMs) },
     ] });
   }
-  blocks.push({ t: "buttons", label: "Diagnostics actions", items: [
-    { label: "Copy diagnostics", icon: "copy", action: "diagnostics.copy", primary: true },
-    { label: "Refresh", icon: "refresh", action: "data.refresh" },
-    { label: "Open settings", icon: "gear", action: "settings.open" },
-    { label: "Restart gateway…", icon: "debug-restart", action: "gateway.restart", danger: true },
+  blocks.push({ t: "buttons", label: tr("Diagnostics actions"), items: [
+    { label: tr("Copy diagnostics"), icon: "copy", action: "diagnostics.copy", primary: true },
+    { label: tr("Refresh"), icon: "refresh", action: "data.refresh" },
+    { label: tr("Open settings"), icon: "gear", action: "settings.open" },
+    { label: tr("Restart gateway…"), icon: "debug-restart", action: "gateway.restart", danger: true },
   ] });
   return blocks;
 }
 
 // ------------------------------------------------------------------------------------------------ tools and data
 
-const tabs = (route: Route): Block => ({ t: "tabs", label: "Tools and data", items: MORE.map((m) => ({ label: TITLES[m.route], route: m.route, active: m.route === route })) });
-const unavailable = (what: string, why: string | undefined): Block => ({ t: "banner", tone: "warn", icon: "warning", title: `${what} unavailable`, text: why ? plain(redactReport(why), 200) : "The host has not answered yet." });
+const tabs = (route: Route): Block => ({ t: "tabs", label: tr("Tools and data"), items: MORE.map((m) => ({ label: titleOf(m.route), route: m.route, active: m.route === route })) });
+const unavailable = (what: string, why: string | undefined): Block => ({ t: "banner", tone: "warn", icon: "warning", title: tr("{0} unavailable", what), text: why ? plain(redactReport(why), 200) : tr("The host has not answered yet.") });
 
 function activity(st: UiState, v: ViewState): Block[] {
   const blocks: Block[] = [tabs("tools.activity")];
   const pend = st.approvals.pending;
-  blocks.push({ t: "heading", text: "Approval queue", level: 2 });
-  blocks.push({ t: "list", label: "Approval queue", items: pend.map((p, i): Item => ({ id: `pending.${i}`, title: plain(p.tool, 60), subtitle: `${plain(p.principal, 40)} · waiting ${elapsed(st.now - p.sinceUnixMs)}`, status: { label: "Waiting for you", tone: "warn", icon: "bell" } })), empty: { title: "Nothing waiting", text: "What asks first depends on the permission mode. A request that asks opens in the editor and is listed here until you answer." } });
-  blocks.push({ t: "heading", text: "Recent decisions in this window", level: 2 });
-  blocks.push({ t: "table", label: "Recent approvals", head: ["Tool", "Decision", "Caller", "Time"], rows: st.approvals.history.slice(0, 30).map((h) => [plain(h.tool, 40), h.result, plain(h.principal, 40), new Date(h.atUnixMs).toLocaleTimeString()]) });
-  blocks.push({ t: "heading", text: "Tool calls", level: 2 });
-  blocks.push({ t: "search", label: "Filter tool calls (tool, caller, category, outcome)", value: v.activityFilter });
-  if (!st.audit) { blocks.push(unavailable("Activity", "The gateway has not answered yet.")); return blocks; }
+  blocks.push({ t: "heading", text: tr("Approval queue"), level: 2 });
+  blocks.push({ t: "list", label: tr("Approval queue"), items: pend.map((p, i): Item => ({ id: `pending.${i}`, title: plain(p.tool, 60), subtitle: tr("{0} · waiting {1}", plain(p.principal, 40), elapsed(st.now - p.sinceUnixMs)), status: { label: tr("Waiting for you"), tone: "warn", icon: "bell" } })), empty: { title: tr("Nothing waiting"), text: tr("What asks first depends on the permission mode. A request that asks opens in the editor and is listed here until you answer.") } });
+  blocks.push({ t: "heading", text: tr("Recent decisions in this window"), level: 2 });
+  blocks.push({ t: "table", label: tr("Recent approvals"), head: [tr("Tool"), tr("Decision"), tr("Caller"), tr("Time")], rows: st.approvals.history.slice(0, 30).map((h) => [plain(h.tool, 40), h.result, plain(h.principal, 40), new Date(h.atUnixMs).toLocaleTimeString()]) });
+  blocks.push({ t: "heading", text: tr("Tool calls"), level: 2 });
+  blocks.push({ t: "search", label: tr("Filter tool calls (tool, caller, category, outcome)"), value: v.activityFilter });
+  if (!st.audit) { blocks.push(unavailable(tr("Activity"), tr("The gateway has not answered yet."))); return blocks; }
   const t = v.activityFilter.trim().toLowerCase();
   const rows = st.audit.filter((e) => t === "" || [e.tool, e.principal, e.category, e.outcome, e.approval, e.operationId ?? ""].some((x) => x.toLowerCase().includes(t)));
-  blocks.push({ t: "table", label: "Tool calls", head: ["Tool", "Caller", "Approval", "Outcome", "Duration"], rows: rows.slice(0, MAX_ROWS).map((e) => [plain(e.tool, 40), plain(e.principal, 40), e.approval, e.outcome, `${e.durationMs} ms`]) });
-  blocks.push({ t: "text", small: true, text: rows.length === 0 ? (st.audit.length ? "No call matches the filter." : "No tool calls yet.") : `Showing ${Math.min(rows.length, MAX_ROWS)} of ${rows.length}. Metadata only: arguments, file contents and output are never recorded.` });
-  blocks.push({ t: "buttons", label: "Activity actions", items: [{ label: "Open the audit log", icon: "output", action: "audit.open" }] });
+  blocks.push({ t: "table", label: tr("Tool calls"), head: [tr("Tool"), tr("Caller"), tr("Approval"), tr("Outcome"), tr("Duration")], rows: rows.slice(0, MAX_ROWS).map((e) => [plain(e.tool, 40), plain(e.principal, 40), e.approval, e.outcome, tr("{0} ms", e.durationMs)]) });
+  blocks.push({ t: "text", small: true, text: rows.length === 0 ? (st.audit.length ? tr("No call matches the filter.") : tr("No tool calls yet.")) : tr("Showing {0} of {1}. Metadata only: arguments, file contents and output are never recorded.", Math.min(rows.length, MAX_ROWS), rows.length) });
+  blocks.push({ t: "buttons", label: tr("Activity actions"), items: [{ label: tr("Open the audit log"), icon: "output", action: "audit.open" }] });
   return blocks;
 }
 
 function reviews(st: UiState): Block[] {
   const blocks: Block[] = [tabs("tools.reviews")];
   const w = st.work;
-  if (!w) return [...blocks, unavailable("Reviews and experiments", st.workError)];
+  if (!w) return [...blocks, unavailable(tr("Reviews and experiments"), st.workError)];
   const items: Item[] = [];
   for (const r of w.reviews) {
     const blocking = (r.counts["P0"] ?? 0) + (r.counts["P1"] ?? 0) > 0;
-    items.push({ id: `review.${r.id}`, title: `Review ${plain(r.id, 30)}`, subtitle: plain(r.description, 120), status: { label: blocking ? "Has blocking findings" : "No blocking findings", tone: blocking ? "error" : "ok", icon: blocking ? "error" : "pass" }, meta: [r.mode === "static-only" ? "Static checks only: no model reviewed this change" : `Reviewer agents: ${r.reviewers.started} started, ${r.reviewers.collected} collected, ${r.reviewers.failed} failed`, ["P0", "P1", "P2", "P3"].map((s) => `${s}: ${r.counts[s] ?? 0}`).join("  ")] });
+    items.push({ id: `review.${r.id}`, title: tr("Review {0}", plain(r.id, 30)), subtitle: plain(r.description, 120), status: { label: blocking ? tr("Has blocking findings") : tr("No blocking findings"), tone: blocking ? "error" : "ok", icon: blocking ? "error" : "pass" }, meta: [r.mode === "static-only" ? tr("Static checks only: no model reviewed this change") : tr("Reviewer agents: {0} started, {1} collected, {2} failed", r.reviewers.started, r.reviewers.collected, r.reviewers.failed), ["P0", "P1", "P2", "P3"].map((s) => `${s}: ${r.counts[s] ?? 0}`).join("  ")] });
   }
   for (const e of w.experiments) {
-    items.push({ id: `experiment.${e.id}`, title: `${plain(e.name, 40)} (${plain(e.id, 20)})`, subtitle: `${plain(e.metric.name, 40)}, ${e.metric.direction === "min" ? "lower" : "higher"} is better`, status: { label: "Experiment", tone: "neutral", icon: "beaker" }, meta: e.labels.map((l) => `${plain(l.label, 30)}: ${l.state}, ${l.measured}/${l.expected} measured${l.median !== null ? `, median ${Number(l.median.toPrecision(4))}` : ""}`) });
+    items.push({ id: `experiment.${e.id}`, title: `${plain(e.name, 40)} (${plain(e.id, 20)})`, subtitle: e.metric.direction === "min" ? tr("{0}, lower is better", plain(e.metric.name, 40)) : tr("{0}, higher is better", plain(e.metric.name, 40)), status: { label: tr("Experiment"), tone: "neutral", icon: "beaker" }, meta: e.labels.map((l) => (l.median !== null ? tr("{0}: {1}, {2}/{3} measured, median {4}", plain(l.label, 30), l.state, l.measured, l.expected, Number(l.median.toPrecision(4))) : tr("{0}: {1}, {2}/{3} measured", plain(l.label, 30), l.state, l.measured, l.expected))) });
   }
-  blocks.push({ t: "list", label: "Reviews and experiments", items, empty: { title: "No reviews or experiments", text: "MCP clients start them; they are kept in memory for this workspace session." } });
+  blocks.push({ t: "list", label: tr("Reviews and experiments"), items, empty: { title: tr("No reviews or experiments"), text: tr("MCP clients start them; they are kept in memory for this workspace session.") } });
   return blocks;
 }
 
 function skills(st: UiState): Block[] {
   const blocks: Block[] = [tabs("tools.skills")];
-  if (!st.skills) return [...blocks, unavailable("Skills", st.skillsError)];
-  blocks.push({ t: "list", label: "Skills", items: [
-    ...st.skills.list.slice(0, MAX_ROWS).map((s): Item => ({ id: `skill.${s.scope}.${s.name}`, title: plain(s.name, 60), subtitle: truncate(plain(s.description, 200), 160), status: { label: s.scope, tone: "neutral", icon: "book" }, meta: [...(s.shadows.length ? [`Hides: ${s.shadows.map((x) => plain(x, 30)).join(", ")}`] : []), ...(s.userInvocable ? [] : ["Hidden from the / menu"]), ...(s.disableModelInvocation ? ["Manual only"] : [])] })),
-    ...st.skills.problems.map((p, i): Item => ({ id: `skill.bad.${i}`, title: "A skill was not loaded", subtitle: plain(redactReport(p.reason), 200), status: { label: "Problem", tone: "warn", icon: "warning" } })),
-  ], empty: { title: "No skills found", text: "CodeMCP looks in .github/skills, .claude/skills, .agents/skills and the personal equivalents." } });
+  if (!st.skills) return [...blocks, unavailable(tr("Skills"), st.skillsError)];
+  blocks.push({ t: "list", label: tr("Skills"), items: [
+    ...st.skills.list.slice(0, MAX_ROWS).map((s): Item => ({ id: `skill.${s.scope}.${s.name}`, title: plain(s.name, 60), subtitle: truncate(plain(s.description, 200), 160), status: { label: s.scope, tone: "neutral", icon: "book" }, meta: [...(s.shadows.length ? [tr("Hides: {0}", s.shadows.map((x) => plain(x, 30)).join(", "))] : []), ...(s.userInvocable ? [] : [tr("Hidden from the / menu")]), ...(s.disableModelInvocation ? [tr("Manual only")] : [])] })),
+    ...st.skills.problems.map((p, i): Item => ({ id: `skill.bad.${i}`, title: tr("A skill was not loaded"), subtitle: plain(redactReport(p.reason), 200), status: { label: tr("Problem"), tone: "warn", icon: "warning" } })),
+  ], empty: { title: tr("No skills found"), text: tr("CodeMCP looks in .github/skills, .claude/skills, .agents/skills and the personal equivalents.") } });
   return blocks;
 }
 
 function memory(st: UiState): Block[] {
   const blocks: Block[] = [tabs("tools.memory")];
-  if (!st.memory) return [...blocks, unavailable("Memory", st.memoryError ?? "Memory needs the native module."), { t: "buttons", label: "Memory actions", items: [{ label: "Open diagnostics", icon: "pulse", route: "diagnostics" }] }];
-  blocks.push({ t: "text", small: true, text: "Memory is private to this workspace and never stored in the project. Entries from an MCP client stay unverified until you verify them." });
-  blocks.push({ t: "buttons", label: "Memory actions", items: [{ label: "Manage memory…", icon: "edit", action: "memory.manage", primary: true }] });
-  blocks.push({ t: "list", label: "Memories", items: st.memory.slice(0, MAX_ROWS).map((m): Item => ({ id: `memory.${m.id}`, title: truncate(plain(m.text, 200), 120), subtitle: `${plain(m.kind, 30)} · ${ago(st.now - m.createdAtUnixMs)}`, status: m.verified ? { label: "Verified by you", tone: "ok", icon: "verified" } : { label: `Unverified claim from ${plain(m.source, 30)}`, tone: "warn", icon: "question" } })), empty: { title: "No memories", text: "Nothing is remembered for this workspace yet." } });
+  if (!st.memory) return [...blocks, unavailable(tr("Memory"), st.memoryError ?? tr("Memory needs the native module.")), { t: "buttons", label: tr("Memory actions"), items: [{ label: tr("Open diagnostics"), icon: "pulse", route: "diagnostics" }] }];
+  blocks.push({ t: "text", small: true, text: tr("Memory is private to this workspace and never stored in the project. Entries from an MCP client stay unverified until you verify them.") });
+  blocks.push({ t: "buttons", label: tr("Memory actions"), items: [{ label: tr("Manage memory…"), icon: "edit", action: "memory.manage", primary: true }] });
+  blocks.push({ t: "list", label: tr("Memories"), items: st.memory.slice(0, MAX_ROWS).map((m): Item => ({ id: `memory.${m.id}`, title: truncate(plain(m.text, 200), 120), subtitle: `${plain(m.kind, 30)} · ${ago(st.now - m.createdAtUnixMs)}`, status: m.verified ? { label: tr("Verified by you"), tone: "ok", icon: "verified" } : { label: tr("Unverified claim from {0}", plain(m.source, 30)), tone: "warn", icon: "question" } })), empty: { title: tr("No memories"), text: tr("Nothing is remembered for this workspace yet.") } });
   return blocks;
 }
 
@@ -351,7 +366,7 @@ export function pageOf(route: Route, st: UiState, v: ViewState, forms: Forms = n
       case "tools.memory": return memory(st);
     }
   })();
-  return { route, title: TITLES[route], blocks };
+  return { route, title: titleOf(route), blocks };
 }
 
 /** Which remote facts a page needs: the host fetches only these while it is shown. */

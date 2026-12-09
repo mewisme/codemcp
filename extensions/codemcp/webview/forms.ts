@@ -8,6 +8,7 @@
 // lives only in this page's memory (never in the saved page state, never drawn back as text) and is dropped on save, cancel,
 // leaving the section and closing the page.
 import { h, icon } from "./dom.js";
+import { tr } from "./i18n.js";
 import type { FieldValue, FormResult, FormSubmit, ResolvedField, ResolvedForm } from "../src/ui/forms/types.js";
 
 export interface FormsEnv {
@@ -145,7 +146,7 @@ function save(formId: string, mode: "all" | "nonConflicting"): void {
   const form = d?.server;
   if (!d || !form || d.pending || !form.canSave) return;
   const shown = form.fields.filter((f) => visible(d, form, f));
-  if (shown.some((f) => d.bad.has(f.id))) { d.formError = "Fix the marked fields first."; env?.redraw(); return; }
+  if (shown.some((f) => d.bad.has(f.id))) { d.formError = tr("Fix the marked fields first."); env?.redraw(); return; }
   const changes: FormSubmit["changes"] = {};
   const secrets: FormSubmit["secrets"] = {};
   for (const f of shown) {
@@ -187,8 +188,8 @@ function setValue(formId: string, f: ResolvedField, v: FieldValue, raw?: string)
 }
 
 const text = (v: FieldValue | undefined): string => (typeof v === "string" ? v : typeof v === "number" ? String(v) : Array.isArray(v) ? v.join("\n") : "");
-const shownValue = (v: FieldValue | undefined): string => (v === undefined || v === "" || (Array.isArray(v) && v.length === 0) ? "none" : typeof v === "boolean" ? (v ? "on" : "off") : Array.isArray(v) ? v.join(", ") : String(v));
-const IMPACT: Record<ResolvedField["impact"], string> = { live: "Applies at once", reconnect: "Reconnects the connection", restart: "Applies when the gateway next starts" };
+const shownValue = (v: FieldValue | undefined): string => (v === undefined || v === "" || (Array.isArray(v) && v.length === 0) ? tr("none") : typeof v === "boolean" ? (v ? tr("on") : tr("off")) : Array.isArray(v) ? v.join(", ") : String(v));
+const impactText = (i: ResolvedField["impact"]): string => (i === "live" ? tr("Applies at once") : i === "reconnect" ? tr("Reconnects the connection") : tr("Applies when the gateway next starts"));
 
 function describedBy(ids: (string | undefined)[]): string | undefined {
   const kept = ids.filter((x): x is string => x !== undefined);
@@ -237,7 +238,7 @@ function control(form: ResolvedForm, d: Draft, f: ResolvedField, id: string, des
       el.addEventListener("input", () => {
         const was = dirtyField(d, formId, f);
         const n = el.valueAsNumber;
-        if (el.value.trim() === "" || !Number.isFinite(n)) { d.raw[f.id] = el.value; delete d.values[f.id]; d.bad.add(f.id); d.errors[f.id] = "Enter a number."; env?.changed(); }
+        if (el.value.trim() === "" || !Number.isFinite(n)) { d.raw[f.id] = el.value; delete d.values[f.id]; d.bad.add(f.id); d.errors[f.id] = tr("Enter a number."); env?.changed(); }
         else setValue(formId, f, n, el.value);
         if (dirtyField(d, formId, f) !== was) env?.redraw();
       });
@@ -251,14 +252,14 @@ function control(form: ResolvedForm, d: Draft, f: ResolvedField, id: string, des
         const was = dirtyField(d, formId, f);
         const items = el.value.split(/\r?\n/).map((s) => s.trim()).filter((s) => s !== "");
         if (f.kind === "textarea") setValue(formId, f, el.value, el.value);
-        else if (items.length > (f.maxItems ?? 100)) { d.raw[f.id] = el.value; d.bad.add(f.id); d.errors[f.id] = `At most ${f.maxItems ?? 100} entries.`; env?.changed(); }
+        else if (items.length > (f.maxItems ?? 100)) { d.raw[f.id] = el.value; d.bad.add(f.id); d.errors[f.id] = tr("At most {0} entries.", f.maxItems ?? 100); env?.changed(); }
         else setValue(formId, f, items, el.value);
         if (dirtyField(d, formId, f) !== was) env?.redraw();
       });
       return el;
     }
     case "secret": {
-      const el = h("input", { ...common, type: "password", autocomplete: "new-password", spellcheck: "false", placeholder: f.secret?.configured === true ? "Enter a new value to replace the stored one" : "Enter the value to store", ...(f.maxLength !== undefined ? { maxlength: String(f.maxLength) } : {}) });
+      const el = h("input", { ...common, type: "password", autocomplete: "new-password", spellcheck: "false", placeholder: f.secret?.configured === true ? tr("Enter a new value to replace the stored one") : tr("Enter the value to store"), ...(f.maxLength !== undefined ? { maxlength: String(f.maxLength) } : {}) });
       el.value = secretText.get(skey(formId, f.id)) ?? "";
       el.addEventListener("input", () => {
         const was = dirtyField(d, formId, f);
@@ -269,7 +270,7 @@ function control(form: ResolvedForm, d: Draft, f: ResolvedField, id: string, des
       el.addEventListener("keydown", (e) => { if (e.key === "Enter") { e.preventDefault(); onSave(); } });
       return el;
     }
-    case "readonly": return h("span", { class: "readonly-value", id }, text(f.value) === "" ? "Not set" : text(f.value));
+    case "readonly": return h("span", { class: "readonly-value", id }, text(f.value) === "" ? tr("Not set") : text(f.value));
     case "text": case "url": {
       const el = h("input", { ...common, type: f.kind === "url" ? "url" : "text", autocomplete: "off", spellcheck: "false", ...(f.placeholder !== undefined ? { placeholder: f.placeholder } : {}), ...(f.maxLength !== undefined ? { maxlength: String(f.maxLength) } : {}) });
       el.value = d.raw[f.id] ?? text(current);
@@ -301,15 +302,15 @@ function fieldNode(form: ResolvedForm, d: Draft, f: ResolvedField): HTMLElement 
   } else if (f.kind === "multiselect") {
     row.append(h("div", { class: "field-label", id: `${id}-label` }, f.label), control(form, d, f, id, desc, onSave));
   } else {
-    row.append(h("label", { for: f.kind === "readonly" ? undefined : id, id: `${id}-label` }, f.label, dirty ? h("span", { class: "dirty-mark" }, " (edited)") : undefined), control(form, d, f, id, desc, onSave));
+    row.append(h("label", { for: f.kind === "readonly" ? undefined : id, id: `${id}-label` }, f.label, dirty ? h("span", { class: "dirty-mark" }, ` ${tr("(edited)")}`) : undefined), control(form, d, f, id, desc, onSave));
   }
   if (f.kind === "secret") {
     const configured = f.secret?.configured === true;
     const pendingRemove = d.removeSecret.has(f.id);
-    const line = h("div", { class: "secret-line" }, h("span", { class: `badge ${configured ? "ok" : "neutral"}` }, icon(configured ? "pass" : "circle-outline"), h("span", {}, configured ? "Stored" : "Not stored")));
-    if (pendingRemove) line.append(h("span", { class: "text small" }, "It will be removed when you save."));
+    const line = h("div", { class: "secret-line" }, h("span", { class: `badge ${configured ? "ok" : "neutral"}` }, icon(configured ? "pass" : "circle-outline"), h("span", {}, configured ? tr("Stored") : tr("Not stored"))));
+    if (pendingRemove) line.append(h("span", { class: "text small" }, tr("It will be removed when you save.")));
     if (configured && !d.pending) {
-      const b = h("button", { type: "button", class: "btn danger", "data-key": `secret-remove:${formId}:${f.id}` }, icon(pendingRemove ? "discard" : "trash"), h("span", {}, pendingRemove ? "Keep the stored value" : "Remove…"));
+      const b = h("button", { type: "button", class: "btn danger", "data-key": `secret-remove:${formId}:${f.id}` }, icon(pendingRemove ? "discard" : "trash"), h("span", {}, pendingRemove ? tr("Keep the stored value") : tr("Remove…")));
       b.addEventListener("click", () => { if (pendingRemove) d.removeSecret.delete(f.id); else { d.removeSecret.add(f.id); secretText.delete(skey(formId, f.id)); } d.status = undefined; env?.changed(); env?.redraw(); });
       line.append(b);
     }
@@ -317,25 +318,25 @@ function fieldNode(form: ResolvedForm, d: Draft, f: ResolvedField): HTMLElement 
   }
   if (f.help !== undefined) row.append(h("p", { class: "field-help", id: helpId }, f.help));
   const meta: string[] = [];
-  if (f.kind !== "readonly" && f.kind !== "secret" && f.defaultValue !== undefined) meta.push(`Default: ${shownValue(f.defaultValue)}`);
-  if (f.origin !== undefined && f.kind !== "secret") meta.push(`Set in: ${f.origin}`);
-  if (f.kind !== "readonly") meta.push(IMPACT[f.impact]);
+  if (f.kind !== "readonly" && f.kind !== "secret" && f.defaultValue !== undefined) meta.push(tr("Default: {0}", shownValue(f.defaultValue)));
+  if (f.origin !== undefined && f.kind !== "secret") meta.push(tr("Set in: {0}", f.origin));
+  if (f.kind !== "readonly") meta.push(impactText(f.impact));
   row.append(h("p", { class: "field-meta", id: metaId }, meta.join(" · ")));
   if (f.invalid !== undefined) row.append(h("p", { class: "field-error", role: "alert" }, f.invalid));
   if (f.readonlyReason !== undefined) row.append(h("p", { class: "field-note" }, f.readonlyReason));
   if (err !== undefined) row.append(h("p", { class: "field-error", id: errId, role: "alert" }, icon("error"), h("span", {}, err)));
   if (d.conflicts.has(f.id)) {
     const secret = f.kind === "secret";
-    const box = h("div", { class: "conflict", role: "group", "aria-label": `${f.label} changed elsewhere` },
-      h("p", { class: "field-error" }, icon("warning"), h("span", {}, secret ? "The stored value changed elsewhere since you opened this." : `This changed elsewhere. Now: ${shownValue(f.value)}`)));
-    const useNew = h("button", { type: "button", class: "btn", "data-key": `conflict-new:${formId}:${f.id}` }, secret ? "Discard my change" : "Use the new value");
+    const box = h("div", { class: "conflict", role: "group", "aria-label": tr("{0} changed elsewhere", f.label) },
+      h("p", { class: "field-error" }, icon("warning"), h("span", {}, secret ? tr("The stored value changed elsewhere since you opened this.") : tr("This changed elsewhere. Now: {0}", shownValue(f.value)))));
+    const useNew = h("button", { type: "button", class: "btn", "data-key": `conflict-new:${formId}:${f.id}` }, secret ? tr("Discard my change") : tr("Use the new value"));
     useNew.addEventListener("click", () => { delete d.values[f.id]; delete d.raw[f.id]; d.bad.delete(f.id); d.removeSecret.delete(f.id); secretText.delete(skey(formId, f.id)); d.base[f.id] = f.rev; d.conflicts.delete(f.id); env?.changed(); env?.redraw(); });
-    const keep = h("button", { type: "button", class: "btn", "data-key": `conflict-keep:${formId}:${f.id}` }, "Keep mine");
+    const keep = h("button", { type: "button", class: "btn", "data-key": `conflict-keep:${formId}:${f.id}` }, tr("Keep mine"));
     keep.addEventListener("click", () => { d.base[f.id] = f.rev; d.conflicts.delete(f.id); env?.redraw(); });
     box.append(h("div", { class: "actions" }, useNew, keep));
     row.append(box);
   } else if (f.kind !== "readonly" && f.kind !== "secret" && f.readonlyReason === undefined && f.defaultValue !== undefined && !eq(d.values[f.id] ?? f.value, f.defaultValue) && !d.pending) {
-    const reset = h("button", { type: "button", class: "btn link-btn", "data-key": `reset:${formId}:${f.id}` }, icon("discard"), h("span", {}, "Reset to default"));
+    const reset = h("button", { type: "button", class: "btn link-btn", "data-key": `reset:${formId}:${f.id}` }, icon("discard"), h("span", {}, tr("Reset to default")));
     reset.addEventListener("click", () => { delete d.raw[f.id]; d.bad.delete(f.id); const dv = f.defaultValue as FieldValue; setValue(formId, f, dv); env?.redraw(); });
     row.append(reset);
   }
@@ -357,18 +358,18 @@ export function renderForm(form: ResolvedForm): HTMLElement {
   if (editable) {
     if (d.formError !== undefined) root.append(h("p", { class: "field-error", role: "alert" }, icon("error"), h("span", {}, d.formError)));
     const canSave = form.canSave && dirty && !d.pending;
-    const saveBtn = h("button", { type: "button", class: "btn primary", "data-key": `save:${form.formId}`, "aria-disabled": canSave ? undefined : "true" }, icon(d.pending ? "sync" : "save"), h("span", {}, d.pending ? "Saving…" : "Save changes"));
+    const saveBtn = h("button", { type: "button", class: "btn primary", "data-key": `save:${form.formId}`, "aria-disabled": canSave ? undefined : "true" }, icon(d.pending ? "sync" : "save"), h("span", {}, d.pending ? tr("Saving…") : tr("Save changes")));
     saveBtn.addEventListener("click", () => { if (canSave) save(form.formId, "all"); });
-    const cancelBtn = h("button", { type: "button", class: "btn", "data-key": `cancel:${form.formId}`, "aria-disabled": dirty && !d.pending ? undefined : "true" }, h("span", {}, "Cancel"));
+    const cancelBtn = h("button", { type: "button", class: "btn", "data-key": `cancel:${form.formId}`, "aria-disabled": dirty && !d.pending ? undefined : "true" }, h("span", {}, tr("Cancel")));
     cancelBtn.addEventListener("click", () => { if (dirty && !d.pending) cancel(form.formId); });
     const actions = h("div", { class: "actions form-actions" }, saveBtn, cancelBtn);
     if (d.conflicts.size > 0 && canSave) {
-      const some = h("button", { type: "button", class: "btn", "data-key": `save-some:${form.formId}` }, h("span", {}, "Save only the fields that did not change elsewhere"));
+      const some = h("button", { type: "button", class: "btn", "data-key": `save-some:${form.formId}` }, h("span", {}, tr("Save only the fields that did not change elsewhere")));
       some.addEventListener("click", () => save(form.formId, "nonConflicting"));
       actions.append(some);
     }
     root.append(actions);
-    if (!dirty && !d.pending && d.status === undefined && form.canSave) root.append(h("p", { class: "text small" }, "No unsaved changes."));
+    if (!dirty && !d.pending && d.status === undefined && form.canSave) root.append(h("p", { class: "text small" }, tr("No unsaved changes.")));
   }
   if (d.status !== undefined) root.append(h("p", { class: `form-status ${d.status.ok ? "ok" : "error"}`, role: "status" }, icon(d.status.ok ? "pass" : "error"), h("span", {}, d.status.text)));
   return root;

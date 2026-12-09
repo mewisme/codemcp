@@ -1,4 +1,3 @@
-import { readFileSync } from "node:fs";
 import { dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import { describe, expect, it } from "vitest";
@@ -7,8 +6,9 @@ import { FormHost, type ConfigReading, type FormPorts, type ManagedSettings, typ
 import { FIELDS, FIELD_BY_ID, FORMS, configKeyOf, type SecretId } from "../src/ui/forms/registry.js";
 import type { FieldValue, FormResult, FormSubmit } from "../src/ui/forms/types.js";
 import { decodeWebviewMessage } from "../src/ui/presentation/protocol.js";
+import { manifestText } from "./support/manifest.js";
 
-const manifest = JSON.parse(readFileSync(join(resolve(dirname(fileURLToPath(import.meta.url)), ".."), "package.json"), "utf8")) as {
+const manifest = JSON.parse(manifestText(join(resolve(dirname(fileURLToPath(import.meta.url)), ".."), "package.json"))) as {
   contributes: { configuration: { properties: Record<string, { default: unknown; scope?: string; deprecationMessage?: string }> } | { properties: Record<string, { default: unknown; scope?: string; deprecationMessage?: string }> }[] };
 };
 const props = Object.assign({}, ...(Array.isArray(manifest.contributes.configuration) ? manifest.contributes.configuration : [manifest.contributes.configuration]).map((c) => c.properties)) as Record<string, { default: unknown; scope?: string; deprecationMessage?: string }>;

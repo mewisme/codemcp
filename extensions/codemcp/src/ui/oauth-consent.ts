@@ -10,7 +10,8 @@
 //     a notification, only of the answer the gateway receives.
 import { sanitizeDiagnostic } from "@codemcp/protocol";
 import { escapeHtml, visible, type DetailSession, type PageContext } from "./approval-detail.js";
-import { parseConsentRequest, identityLabel, scopeInfo, OAUTH_NOT_A_SIGN_IN, type ConsentAnswer, type ConsentRequest } from "./oauth.js";
+import { parseConsentRequest, identityLabel, scopeInfo, type ConsentAnswer, type ConsentRequest } from "./oauth.js";
+import { bundleJson, tr } from "../i18n.js";
 
 /** The most scopes the page may carry and the gate accepts. */
 const MAX_SCOPES = 16;
@@ -48,7 +49,7 @@ export function offeredScopes(req: ConsentRequest): string[] {
 
 export function remaining(ms: number): string {
   const s = Math.max(0, Math.ceil(ms / 1000));
-  return s >= 60 ? `${Math.floor(s / 60)} min ${String(s % 60).padStart(2, "0")} s` : `${s} s`;
+  return s >= 60 ? tr("{0} min {1} s", Math.floor(s / 60), String(s % 60).padStart(2, "0")) : tr("{0} s", s);
 }
 
 export function consentModel(req: ConsentRequest, where: Where, now: number): ConsentModel {
@@ -60,7 +61,7 @@ export function consentModel(req: ConsentRequest, where: Where, now: number): Co
   });
   const name = shown(req.client.display, 80);
   return {
-    title: `${name} wants to connect to this workspace`,
+    title: tr("{0} wants to connect to this workspace", name),
     client: name,
     identity: shown(identityLabel(req.client.identity, shown(req.client.host, 100)), 160),
     clientId: shown(req.client.id, 300),
@@ -80,32 +81,34 @@ export function consentModel(req: ConsentRequest, where: Where, now: number): Co
 export function consentHtml(ctx: PageContext, m: ConsentModel): string {
   const csp = [`default-src 'none'`, `style-src ${ctx.cspSource}`, `script-src 'nonce-${ctx.nonce}'`, `form-action 'none'`, `base-uri 'none'`].join("; ");
   const e = (s: string): string => escapeHtml(visible(s));
-  const facts: [string, string][] = [
-    ["Client", m.client],
-    ["Who it says it is", m.identity + (m.dynamic ? ". Anyone can register under any name: check the redirect address below." : "")],
-    ["Client ID", m.clientId],
-    ["Redirect address", m.redirectUri],
-    ["Redirect host", m.redirectHost === "" ? "(none)" : m.redirectHost],
-    ["Workspace", m.workspace],
-    ...(m.resource !== "" ? [["MCP resource", m.resource] as [string, string]] : []),
+  const facts: [string, string, boolean][] = [
+    [tr("Client"), m.client, false],
+    [tr("Who it says it is"), m.identity + (m.dynamic ? `. ${tr("Anyone can register under any name: check the redirect address below.")}` : ""), false],
+    [tr("Client ID"), m.clientId, false],
+    [tr("Redirect address"), m.redirectUri, true],
+    [tr("Redirect host"), m.redirectHost === "" ? tr("(none)") : m.redirectHost, true],
+    [tr("Workspace"), m.workspace, false],
+    ...(m.resource !== "" ? [[tr("MCP resource"), m.resource, false] as [string, string, boolean]] : []),
   ];
-  const dl = facts.map(([k, v]) => `<dt>${e(k)}</dt><dd>${k === "Redirect address" || k === "Redirect host" ? `<strong>${e(v)}</strong>` : e(v)}</dd>`).join("");
-  const loop = m.loopback ? `<p class="warn" role="alert">The response goes to an address on this machine (${e(m.redirectHost)}). A program running on this machine can receive it.</p>` : "";
+  const dl = facts.map(([k, v, strong]) => `<dt>${e(k)}</dt><dd>${strong ? `<strong>${e(v)}</strong>` : e(v)}</dd>`).join("");
+  const loop = m.loopback ? `<p class="warn" role="alert">${e(tr("The response goes to an address on this machine ({0}). A program running on this machine can receive it.", m.redirectHost))}</p>` : "";
   const boxes = m.scopes.map((s, i) => {
     const id = `scope-${i}`;
     const state = s.offered ? (s.checked ? " checked" : "") : " disabled";
-    const flag = s.high ? ` <span class="high">High risk</span>` : "";
-    const note = s.requested ? ` <span class="scope">Asked for by the client</span>` : "";
+    const flag = s.high ? ` <span class="high">${e(tr("High risk"))}</span>` : "";
+    const note = s.requested ? ` <span class="scope">${e(tr("Asked for by the client"))}</span>` : "";
     return `<div class="scope-row"><input type="checkbox" id="${id}" data-scope="${escapeHtml(s.scope)}"${state}><label for="${id}"><strong>${e(s.word)}</strong>${flag} — ${e(s.help)}${note}</label></div>`;
   }).join("");
-  const scopes = m.scopes.length > 0 ? `<fieldset><legend>Permissions to grant</legend>${boxes}<p class="hint">Tick what this client may do. Choosing Control grants everything and locks the other boxes.</p></fieldset>` : `<p class="warn" role="alert">This server offers no permission, so it cannot be approved.</p>`;
+  const scopes = m.scopes.length > 0 ? `<fieldset><legend>${e(tr("Permissions to grant"))}</legend>${boxes}<p class="hint">${e(tr("Tick what this client may do. Choosing Control grants everything and locks the other boxes."))}</p></fieldset>` : `<p class="warn" role="alert">${e(tr("This server offers no permission, so it cannot be approved."))}</p>`;
+  const [before, after = ""] = tr("Expires in {0}. After that this request is denied.", "{0}").split("{0}");
   return `<!doctype html>
-<html lang="en"><head><meta charset="utf-8"><meta http-equiv="Content-Security-Policy" content="${csp}"><meta name="viewport" content="width=device-width, initial-scale=1">
+<html lang="${escapeHtml(ctx.lang ?? "en")}"><head><meta charset="utf-8"><meta http-equiv="Content-Security-Policy" content="${csp}"><meta name="viewport" content="width=device-width, initial-scale=1">
 <title>${e(m.title)}</title><link rel="stylesheet" href="${ctx.css}"></head>
-<body data-page="oauth-consent"><main><h1>${e(m.title)}</h1><p class="lead">${escapeHtml(OAUTH_NOT_A_SIGN_IN)}</p>${loop}<dl>${dl}</dl>${scopes}
-<p class="hint">Expires in <span id="countdown" data-expires="${Math.trunc(m.expiresAtUnixMs)}">${e(m.remainingText)}</span>. After that this request is denied.</p>
-<div class="actions"><button type="button" data-choice="approve" id="approve">Approve</button><button type="button" class="secondary" data-choice="deny" autofocus>Deny</button></div>
-<p class="hint">Closing this tab, pressing Escape or letting the request expire denies it.</p></main>
+<body data-page="oauth-consent"><main><h1>${e(m.title)}</h1><p class="lead">${e(tr("This allows an MCP client to use CodeMCP tools in this workspace. It does not sign you in to any website."))}</p>${loop}<dl>${dl}</dl>${scopes}
+<p class="hint">${e(before ?? "")}<span id="countdown" data-expires="${Math.trunc(m.expiresAtUnixMs)}">${e(m.remainingText)}</span>${e(after)}</p>
+<div class="actions"><button type="button" data-choice="approve" id="approve">${e(tr("Approve"))}</button><button type="button" class="secondary" data-choice="deny" autofocus>${e(tr("Deny"))}</button></div>
+<p class="hint">${e(tr("Closing this tab, pressing Escape or letting the request expire denies it."))}</p></main>
+<script nonce="${ctx.nonce}" type="application/json" id="l10n">${bundleJson()}</script>
 <script nonce="${ctx.nonce}" src="${ctx.js}"></script></body></html>`;
 }
 
@@ -170,20 +173,20 @@ export async function nativeReview(ask: NativeAsk, m: ConsentModel): Promise<{ a
   const words = (rows: ScopeRow[]): string => rows.map((r) => r.word.toLowerCase()).join(", ");
   const readOnly = m.scopes.filter((s) => s.scope === "read" && s.offered);
   const facts = [
-    `Client: ${m.client} (${m.identity})`,
-    `Redirect address: ${m.redirectUri}`,
-    ...(m.loopback ? ["Warning: the response goes to this machine; a local program can receive it."] : []),
-    `Workspace: ${m.workspace}`,
-    `Permissions: ${m.scopes.map((s) => `${s.word}${s.high ? " (high risk)" : ""}${s.offered ? "" : " (not allowed)"}`).join(", ")}`,
-    OAUTH_NOT_A_SIGN_IN,
+    tr("Client: {0} ({1})", m.client, m.identity),
+    tr("Redirect address: {0}", m.redirectUri),
+    ...(m.loopback ? [tr("Warning: the response goes to this machine; a local program can receive it.")] : []),
+    tr("Workspace: {0}", m.workspace),
+    tr("Permissions: {0}", m.scopes.map((s) => { let t = s.word; if (s.high) t = tr("{0} (high risk)", t); if (!s.offered) t = tr("{0} (not allowed)", t); return t; }).join(", ")),
+    tr("This allows an MCP client to use CodeMCP tools in this workspace. It does not sign you in to any website."),
   ].join("\n");
-  const approve = `Approve ${words(defaults)}`;
-  const readOnlyLabel = "Approve read only";
-  const buttons = ["Deny", approve, ...(readOnly.length === 1 && defaults.length > 1 ? [readOnlyLabel] : [])];
+  const approve = tr("Approve {0}", words(defaults));
+  const readOnlyLabel = tr("Approve read only");
+  const buttons = [tr("Deny"), approve, ...(readOnly.length === 1 && defaults.length > 1 ? [readOnlyLabel] : [])];
   const choice = await ask.choose(m.title, facts, buttons);
   if (choice !== approve && choice !== readOnlyLabel) return undefined;
   const chosen = choice === approve ? defaults : readOnly;
-  if (!(await ask.confirm(`Approve ${m.client}?`, `${m.client} gets: ${words(chosen)}. You can revoke it later under Show Authorized MCP Clients.`, "Approve"))) return undefined;
+  if (!(await ask.confirm(tr("Approve {0}?", m.client), tr("{0} gets: {1}. You can revoke it later under Show Authorized MCP Clients.", m.client, words(chosen)), tr("Approve")))) return undefined;
   return { approve: true, scopes: chosen.map((r) => r.scope) };
 }
 
@@ -259,8 +262,8 @@ export class OAuthConsent {
         this.entries.delete(req.consentId);
         ac.abort();
         this.d.log(`oauth consent ${id} ${a.approve ? "approved" : "denied"}: ${why}`);
-        if (a.reason === "workspace") note(`${shown(req.client.display, 60)} was denied: the active workspace changed before you approved. Start the connection again from the client.`);
-        else if (a.reason === "expired") note(`${shown(req.client.display, 60)} was denied: the request expired. Start the connection again from the client.`);
+        if (a.reason === "workspace") note(tr("{0} was denied: the active workspace changed before you approved. Start the connection again from the client.", shown(req.client.display, 60)));
+        else if (a.reason === "expired") note(tr("{0} was denied: the request expired. Start the connection again from the client.", shown(req.client.display, 60)));
         resolve(answer(a.approve, a.scopes));
         this.emit();
       };
@@ -292,7 +295,7 @@ export class OAuthConsent {
       };
       this.entries.set(req.consentId, { req, model, review });
       this.emit();
-      this.d.ui.notify(`${shown(req.client.display, 60)} wants to connect to this workspace`).then((choice) => {
+      this.d.ui.notify(tr("{0} wants to connect to this workspace", shown(req.client.display, 60))).then((choice) => {
         if (choice === "review") review();
         else if (!reviewing) deny(choice === "deny" ? "denied in the notification" : "notification dismissed");
       }, () => { if (!reviewing) deny("notification failed"); });

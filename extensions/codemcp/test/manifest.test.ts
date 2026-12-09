@@ -8,7 +8,10 @@ import { agentRows, providerRows, workspaceRows, type Node } from "../src/ui/pre
 import { state, task } from "./support/ui-state.js";
 
 const root = resolve(dirname(fileURLToPath(import.meta.url)), "..");
-const manifest = JSON.parse(readFileSync(join(root, "package.json"), "utf8")) as {
+const nls = JSON.parse(readFileSync(join(root, "package.nls.json"), "utf8")) as Record<string, string>;
+// Manifest strings are `%key%` references; the tests below speak English, so resolve them through package.nls.json.
+const resolveNls = (raw: string): string => raw.replace(/"%([^%"]+)%"/g, (_m, k: string) => JSON.stringify(nls[k] ?? k));
+const manifest = JSON.parse(resolveNls(readFileSync(join(root, "package.json"), "utf8"))) as {
   contributes: { configuration: { properties: Record<string, { default?: unknown; scope?: string; enum?: string[]; deprecationMessage?: string }> }[]; views: Record<string, { id: string; name: string }[]>; commands: { command: string; title: string }[]; menus: Record<string, { command: string; when?: string }[]> };
 };
 const settings = Object.assign({}, ...manifest.contributes.configuration.map((c) => c.properties)) as Record<string, { default?: unknown; scope?: string; enum?: string[]; deprecationMessage?: string }>;

@@ -2,6 +2,7 @@ import { ProtocolError, sanitizeDiagnostic, type BuildIdentity } from "@codemcp/
 import { GatewayProcess } from "./gateway.js";
 import { readEndpoint, type EndpointInfo } from "./endpoint.js";
 import { IpcClient } from "./ipc-client.js";
+import { tr } from "../i18n.js";
 
 export type Link =
   | { state: "connecting" }
@@ -100,10 +101,10 @@ export class GatewaySupervisor {
         this.settleFirst();
         await new Promise<void>((resolve) => client.onClose(resolve));
         this.client = undefined;
-        reason = "gateway connection lost";
-        this.o.log?.(reason);
+        reason = tr("gateway connection lost");
+        this.o.log?.("gateway connection lost");
       } catch (e) {
-        reason = sanitizeDiagnostic(e instanceof Error ? e.message : "attach failed");
+        reason = sanitizeDiagnostic(e instanceof Error ? e.message : tr("attach failed"));
         if (e instanceof ProtocolError && e.code === "ProtocolMismatch") {
           this.setLink({ state: "failed", reason });
           this.settleFirst();
@@ -111,7 +112,7 @@ export class GatewaySupervisor {
         }
         attempt += 1;
         if (attempt > max) {
-          this.setLink({ state: "failed", reason: `gave up after ${max} attempts: ${reason}` });
+          this.setLink({ state: "failed", reason: tr("gave up after {0} attempts: {1}", max, reason) });
           this.settleFirst();
           return;
         }
@@ -158,7 +159,7 @@ export class GatewaySupervisor {
     const st = await this.child.start();
     if (st.state === "ready") {
       const ep = readEndpoint(dir);
-      if (!ep) throw new ProtocolError("TransportUnavailable", "gateway started without an endpoint");
+      if (!ep) throw new ProtocolError("TransportUnavailable", tr("gateway started without an endpoint"));
       return this.connectTo(ep);
     }
     if (st.state === "busy") {
@@ -171,9 +172,9 @@ export class GatewaySupervisor {
         }
         await this.sleep(100);
       }
-      throw new ProtocolError("TransportUnavailable", "the gateway owner did not publish a usable endpoint");
+      throw new ProtocolError("TransportUnavailable", tr("the gateway owner did not publish a usable endpoint"));
     }
-    throw new ProtocolError("TransportUnavailable", st.state === "failed" ? st.reason : "gateway did not start");
+    throw new ProtocolError("TransportUnavailable", st.state === "failed" ? st.reason : tr("gateway did not start"));
   }
 
   /** Restarts the owned gateway child (no effect when attached to another window's gateway). */

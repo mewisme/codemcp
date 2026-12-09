@@ -7,9 +7,10 @@ import type { UiState } from "./models.js";
 import type { Choice } from "./operations-flow.js";
 import { shown, type PendingConsent } from "./oauth-consent.js";
 import {
-  GRANT_ID, identityLabel, ISSUER_CHANGE_WARNING, issuerWouldChange, NO_AUTH_RISK, parseGrantPage, parseOAuthTest, scopeInfo, validatePublicUrl, type AuthMode, type OAuthGrant, type OAuthStatus, type OAuthTestResult,
+  GRANT_ID, identityLabel, issuerChangeWarning, issuerWouldChange, noAuthRisk, parseGrantPage, parseOAuthTest, scopeInfo, validatePublicUrl, type AuthMode, type OAuthGrant, type OAuthStatus, type OAuthTestResult,
 } from "./oauth.js";
 import { activeWorkspaceIdentity, copyBlockedReason, localAuthOf } from "./presentation/oauth-page.js";
+import { tr } from "../i18n.js";
 
 export interface OAuthFlowUi {
   choose<T>(title: string, placeholder: string, items: Choice<T>[]): Promise<T | undefined>;
@@ -44,8 +45,8 @@ const statusOf = async (d: OAuthFlowDeps): Promise<OAuthStatus | undefined> => {
 /** The own-URL question. Resolves the validated origin, `null` for "let CodeMCP choose", or `undefined` when dismissed. */
 async function askUrl(d: OAuthFlowDeps, current: string): Promise<string | null | undefined> {
   const text = await d.ui.input({
-    title: "CodeMCP: your own HTTPS URL for OAuth",
-    prompt: "Only if you publish CodeMCP yourself: the https:// address MCP clients will use (origin only, for example https://mcp.example.com); you route your own tunnel or proxy to the local address shown in the Control Center. Leave it empty to let CodeMCP choose (Named Tunnel, otherwise a Quick Tunnel).",
+    title: tr("CodeMCP: your own HTTPS URL for OAuth"),
+    prompt: tr("Only if you publish CodeMCP yourself: the https:// address MCP clients will use (origin only, for example https://mcp.example.com); you route your own tunnel or proxy to the local address shown in the Control Center. Leave it empty to let CodeMCP choose (Named Tunnel, otherwise a Quick Tunnel)."),
     ...(current !== "" ? { value: current } : {}),
     validate: (v) => { if (v.trim() === "") return undefined; const r = validatePublicUrl(v); return r.ok ? undefined : r.reason; },
   });
@@ -60,7 +61,7 @@ async function configure(d: OAuthFlowDeps, status: OAuthStatus | undefined, enab
   let confirmed = false;
   if (typeof origin === "string" && status !== undefined && issuerWouldChange(status.issuer, origin)) {
     const has = status.grants.total > 0;
-    if (!(await d.ui.confirm("Change the OAuth public URL?", `${ISSUER_CHANGE_WARNING}${has ? ` ${status.grants.total} authorized client${status.grants.total === 1 ? "" : "s"} will stop working.` : ""}`, "Change URL"))) return false;
+    if (!(await d.ui.confirm(tr("Change the OAuth public URL?"), `${issuerChangeWarning()}${has ? ` ${status.grants.total === 1 ? tr("{0} authorized client will stop working.", status.grants.total) : tr("{0} authorized clients will stop working.", status.grants.total)}` : ""}`, tr("Change URL")))) return false;
     confirmed = true;
   }
   const payload = (): Record<string, unknown> => ({ enabled, ...(origin !== undefined ? { publicUrl: origin } : {}), ...(confirmed ? { confirmIssuerChange: true } : {}) });
@@ -69,7 +70,7 @@ async function configure(d: OAuthFlowDeps, status: OAuthStatus | undefined, enab
   } catch (e) {
     const why = e instanceof Error ? e.message : "";
     if (confirmed || !/issuer/i.test(why)) throw e;
-    if (!(await d.ui.confirm("Change the OAuth public URL?", ISSUER_CHANGE_WARNING, "Change URL"))) return false;
+    if (!(await d.ui.confirm(tr("Change the OAuth public URL?"), issuerChangeWarning(), tr("Change URL")))) return false;
     confirmed = true;
     await d.gateway("oauth.configure", payload());
   }
@@ -84,12 +85,12 @@ export async function enableOAuth(d: OAuthFlowDeps): Promise<void> {
   if (!(await configure(d, status, true, undefined))) return;
   await d.refresh();
   const after = d.state().oauth;
-  const where = after?.issuer ? ` at ${after.issuer}` : "";
+  const where = after?.issuer ? tr(" at {0}", after.issuer) : "";
   switch (after?.ingress) {
-    case "named": d.ui.info(`OAuth is on through your Named Tunnel${where}. Use Copy OAuth MCP URL.`); break;
-    case "quick": d.ui.info(`OAuth is on through a temporary Quick Tunnel${where}. Its address changes whenever it restarts and clients must then be added again; set up a Named Tunnel in OAuth mode for a stable address. A new address can take about half a minute to start answering. Use Copy OAuth MCP URL.`); break;
-    case "manual": d.ui.info(`OAuth is on at your own URL${where}. CodeMCP did not publish it: route your tunnel or proxy to ${after.localOriginUrl !== "" ? after.localOriginUrl : "the local address in the Control Center"}. Then use Copy OAuth MCP URL.`); break;
-    default: d.ui.info("OAuth is on. The address is being prepared; use Copy OAuth MCP URL when the state is Ready.");
+    case "named": d.ui.info(tr("OAuth is on through your Named Tunnel{0}. Use Copy OAuth MCP URL.", where)); break;
+    case "quick": d.ui.info(tr("OAuth is on through a temporary Quick Tunnel{0}. Its address changes whenever it restarts and clients must then be added again; set up a Named Tunnel in OAuth mode for a stable address. A new address can take about half a minute to start answering. Use Copy OAuth MCP URL.", where)); break;
+    case "manual": d.ui.info(tr("OAuth is on at your own URL{0}. CodeMCP did not publish it: route your tunnel or proxy to {1}. Then use Copy OAuth MCP URL.", where, after.localOriginUrl !== "" ? after.localOriginUrl : tr("the local address in the Control Center"))); break;
+    default: d.ui.info(tr("OAuth is on. The address is being prepared; use Copy OAuth MCP URL when the state is Ready."));
   }
 }
 
@@ -98,17 +99,17 @@ export async function setPublicUrl(d: OAuthFlowDeps): Promise<void> {
   const origin = await askUrl(d, status?.issuer ?? "");
   if (origin === undefined) return;
   if (!(await configure(d, status, status?.enabled === true, origin))) return;
-  if (origin === null) { d.ui.info("CodeMCP now chooses the OAuth address: your Named Tunnel in OAuth mode, otherwise a Quick Tunnel."); return; }
-  d.ui.info(status?.enabled === true ? "The OAuth public URL was updated." : "The OAuth public URL was saved. OAuth is still off: turn it on when you are ready.");
+  if (origin === null) { d.ui.info(tr("CodeMCP now chooses the OAuth address: your Named Tunnel in OAuth mode, otherwise a Quick Tunnel.")); return; }
+  d.ui.info(status?.enabled === true ? tr("The OAuth public URL was updated.") : tr("The OAuth public URL was saved. OAuth is still off: turn it on when you are ready."));
 }
 
 export async function disableOAuth(d: OAuthFlowDeps): Promise<boolean> {
   const status = await statusOf(d);
-  if (status?.enabled !== true) { d.ui.info("OAuth is already off."); return true; }
-  if (!(await d.ui.confirm("Turn OAuth off?", "Clients that connect through OAuth can no longer reach CodeMCP until you turn it on again. Turning it off never switches to a bearer token or to no authentication for them. Authorized clients are kept unless you revoke them.", "Turn OAuth off"))) return false;
+  if (status?.enabled !== true) { d.ui.info(tr("OAuth is already off.")); return true; }
+  if (!(await d.ui.confirm(tr("Turn OAuth off?"), tr("Clients that connect through OAuth can no longer reach CodeMCP until you turn it on again. Turning it off never switches to a bearer token or to no authentication for them. Authorized clients are kept unless you revoke them."), tr("Turn OAuth off")))) return false;
   await d.gateway("oauth.configure", { enabled: false });
   await d.refresh();
-  d.ui.info("OAuth is off.");
+  d.ui.info(tr("OAuth is off."));
   return true;
 }
 
@@ -116,48 +117,48 @@ export async function setMode(d: OAuthFlowDeps, mode: AuthMode): Promise<void> {
   const st = d.state();
   const local = localAuthOf(st);
   if (mode === "oauth") {
-    if (st.oauth?.enabled === true) { d.ui.info("OAuth is already on."); return; }
+    if (st.oauth?.enabled === true) { d.ui.info(tr("OAuth is already on.")); return; }
     await enableOAuth(d);
     return;
   }
   if (mode === "bearer") {
     if (local === "none") {
       await d.gateway("ingress.setLocalAuth", { mode: "bearer" });
-      d.ui.info("The local MCP endpoint uses a bearer token again.");
+      d.ui.info(tr("The local MCP endpoint uses a bearer token again."));
     }
     if (st.oauth?.enabled === true && !(await disableOAuth(d))) { await d.refresh(); return; }
     await d.refresh();
     return;
   }
-  if (local === "none") { d.ui.info("The local MCP endpoint already needs no authentication."); return; }
+  if (local === "none") { d.ui.info(tr("The local MCP endpoint already needs no authentication.")); return; }
   if (st.oauth?.enabled === true) {
-    d.ui.warn("Turn OAuth off first: no authentication is refused while an OAuth origin is configured.");
+    d.ui.warn(tr("Turn OAuth off first: no authentication is refused while an OAuth origin is configured."));
     return;
   }
-  if (!(await d.ui.confirm("Turn off authentication for the local MCP endpoint?", NO_AUTH_RISK, "Turn off authentication"))) return;
+  if (!(await d.ui.confirm(tr("Turn off authentication for the local MCP endpoint?"), noAuthRisk(), tr("Turn off authentication")))) return;
   await d.gateway("ingress.setLocalAuth", { mode: "none", acknowledge: true });
   await d.refresh();
-  d.ui.warn("The local MCP endpoint needs no token until the gateway restarts or you choose Bearer token. Use this for local development only.");
+  d.ui.warn(tr("The local MCP endpoint needs no token until the gateway restarts or you choose Bearer token. Use this for local development only."));
 }
 
 export async function copyUrl(d: OAuthFlowDeps): Promise<void> {
   const status = await statusOf(d);
   const blocked = copyBlockedReason(status);
-  if (blocked !== undefined || status === undefined) { d.ui.warn(`The OAuth MCP URL cannot be copied yet. ${blocked ?? ""}`.trim()); return; }
+  if (blocked !== undefined || status === undefined) { d.ui.warn(tr("The OAuth MCP URL cannot be copied yet. {0}", blocked ?? "").trim()); return; }
   await d.ui.copy(status.mcpUrl);
-  d.ui.info("Copied the OAuth MCP URL. It is a public address and holds no token: add it to the client and approve the connection here.");
+  d.ui.info(tr("Copied the OAuth MCP URL. It is a public address and holds no token: add it to the client and approve the connection here."));
 }
 
 export async function testConnection(d: OAuthFlowDeps): Promise<void> {
   const status = await statusOf(d);
-  if (status?.enabled !== true) { d.ui.warn("Turn OAuth on before testing it."); return; }
+  if (status?.enabled !== true) { d.ui.warn(tr("Turn OAuth on before testing it.")); return; }
   const result = parseOAuthTest(await d.gateway("oauth.test", {}));
   if (!result) throw new ProtocolError("InvalidRequest", "the gateway sent a test result this editor could not read");
   d.setTest(result);
   await d.refresh();
   const failed = result.checks.filter((c) => !c.ok).map((c) => c.id.replace(/[._:-]+/g, " "));
-  if (result.ok && failed.length === 0) d.ui.info(`OAuth test passed (${result.checks.length} check${result.checks.length === 1 ? "" : "s"}).`);
-  else d.ui.warn(`OAuth test failed${failed.length ? `: ${failed.slice(0, 4).join(", ")}` : ""}. Open the Control Center → Connections for each check.`);
+  if (result.ok && failed.length === 0) d.ui.info(result.checks.length === 1 ? tr("OAuth test passed ({0} check).", result.checks.length) : tr("OAuth test passed ({0} checks).", result.checks.length));
+  else d.ui.warn(failed.length ? tr("OAuth test failed: {0}. Open the Control Center → Connections for each check.", failed.slice(0, 4).join(", ")) : tr("OAuth test failed. Open the Control Center → Connections for each check."));
 }
 
 // ------------------------------------------------------------------------------------------------ authorized clients
@@ -165,8 +166,9 @@ export async function testConnection(d: OAuthFlowDeps): Promise<void> {
 const when = (ms: number | null, now: number, never: string): string => {
   if (ms === null) return never;
   const s = Math.floor(Math.abs(now - ms) / 1000);
-  const t = s < 60 ? "just now" : s < 3600 ? `${Math.floor(s / 60)} min` : s < 86400 ? `${Math.floor(s / 3600)} h` : `${Math.floor(s / 86400)} d`;
-  return t === "just now" ? t : now >= ms ? `${t} ago` : `in ${t}`;
+  if (s < 60) return tr("just now");
+  const t = s < 3600 ? tr("{0} min", Math.floor(s / 60)) : s < 86400 ? tr("{0} h", Math.floor(s / 3600)) : tr("{0} d", Math.floor(s / 86400));
+  return now >= ms ? tr("{0} ago", t) : tr("in {0}", t);
 };
 
 function hostOf(g: OAuthGrant): string {
@@ -176,11 +178,11 @@ function hostOf(g: OAuthGrant): string {
 
 export function grantChoice(g: OAuthGrant, now: number, here: string | undefined): Choice<string> {
   const other = g.workspace !== undefined && here !== undefined && g.workspace.identity !== here;
-  const scopes = g.scopes.map((s) => `${scopeInfo(s).word}${scopeInfo(s).high ? "!" : ""}`).join(", ") || "no permissions";
+  const scopes = g.scopes.map((s) => `${scopeInfo(s).word}${scopeInfo(s).high ? "!" : ""}`).join(", ") || tr("no permissions");
   return {
     label: shown(g.clientDisplay, 60),
-    description: `${g.status}${other ? " · denied: approved for another workspace" : ""} · ${scopes}`,
-    detail: `${shown(identityLabel(g.identity, hostOf(g)), 100)} · connected ${when(g.createdMs, now, "never")} · last used ${when(g.lastUsedMs, now, "never")} · expires ${when(g.expiresMs, now, "never")}`,
+    description: `${g.status}${other ? ` · ${tr("denied: approved for another workspace")}` : ""} · ${scopes}`,
+    detail: `${shown(identityLabel(g.identity, hostOf(g)), 100)} · ${tr("connected {0}", when(g.createdMs, now, tr("never")))} · ${tr("last used {0}", when(g.lastUsedMs, now, tr("never")))} · ${tr("expires {0}", when(g.expiresMs, now, tr("never")))}`,
     value: g.id,
   };
 }
@@ -196,49 +198,49 @@ async function grantList(d: OAuthFlowDeps): Promise<OAuthGrant[]> {
 export async function revokeGrant(d: OAuthFlowDeps, grantId: string): Promise<void> {
   if (!GRANT_ID.test(grantId)) throw new ProtocolError("InvalidRequest", "that is not a client id");
   const g = (await grantList(d)).find((x) => x.id === grantId);
-  if (!g) { d.ui.warn("That client is no longer in the list."); await d.refresh(); return; }
-  if (!(await d.ui.confirm(`Revoke ${shown(g.clientDisplay, 60)}?`, `${shown(g.clientDisplay, 60)} stops working immediately and its tokens are refused. To use it again the client must run its connect flow and you approve it once more.`, "Revoke client"))) return;
+  if (!g) { d.ui.warn(tr("That client is no longer in the list.")); await d.refresh(); return; }
+  if (!(await d.ui.confirm(tr("Revoke {0}?", shown(g.clientDisplay, 60)), tr("{0} stops working immediately and its tokens are refused. To use it again the client must run its connect flow and you approve it once more.", shown(g.clientDisplay, 60)), tr("Revoke client")))) return;
   await d.gateway("oauth.revoke", { grantId: g.id });
   await d.refresh();
-  d.ui.info(`Revoked ${shown(g.clientDisplay, 60)}.`);
+  d.ui.info(tr("Revoked {0}.", shown(g.clientDisplay, 60)));
 }
 
 export async function revokeAll(d: OAuthFlowDeps): Promise<void> {
   const status = await statusOf(d);
   const n = status?.grants.active ?? 0;
-  if (n === 0) { d.ui.info("No authorized client is active."); return; }
-  if (!(await d.ui.confirm("Revoke every authorized MCP client?", `${n} client${n === 1 ? " stops" : "s stop"} working immediately. Each must run its own connect flow again and you approve it once more.`, "Revoke all clients"))) return;
+  if (n === 0) { d.ui.info(tr("No authorized client is active.")); return; }
+  if (!(await d.ui.confirm(tr("Revoke every authorized MCP client?"), n === 1 ? tr("{0} client stops working immediately. Each must run its own connect flow again and you approve it once more.", n) : tr("{0} clients stop working immediately. Each must run its own connect flow again and you approve it once more.", n), tr("Revoke all clients")))) return;
   await d.gateway("oauth.revokeAll", {});
   await d.refresh();
-  d.ui.info("Revoked every authorized client.");
+  d.ui.info(tr("Revoked every authorized client."));
 }
 
 /** The Quick Pick list: one line per client, choosing an active one asks to revoke it. */
 export async function showClients(d: OAuthFlowDeps): Promise<void> {
   const grants = await grantList(d);
-  if (grants.length === 0) { d.ui.info("No MCP client is authorized. When one connects through OAuth you approve it once in the editor."); return; }
+  if (grants.length === 0) { d.ui.info(tr("No MCP client is authorized. When one connects through OAuth you approve it once in the editor.")); return; }
   const here = activeWorkspaceIdentity(d.state());
   const active = grants.filter((g) => g.status === "active");
   const items: Choice<string>[] = [
-    { label: `${active.length} active of ${grants.length} shown`, description: "Choose an active client to revoke it", separator: true },
+    { label: tr("{0} active of {1} shown", active.length, grants.length), description: tr("Choose an active client to revoke it"), separator: true },
     ...grants.map((g) => grantChoice(g, d.now(), here)),
-    ...(active.length > 0 ? [{ label: "Revoke all…", description: "Every active client", detail: "You are asked to confirm.", value: "*" }] : []),
+    ...(active.length > 0 ? [{ label: tr("Revoke all…"), description: tr("Every active client"), detail: tr("You are asked to confirm."), value: "*" }] : []),
   ];
-  const id = await d.ui.choose<string>("CodeMCP: authorized MCP clients", "Choose a client to revoke it (Escape does nothing)", items);
+  const id = await d.ui.choose<string>(tr("CodeMCP: authorized MCP clients"), tr("Choose a client to revoke it (Escape does nothing)"), items);
   if (id === undefined) return;
   if (id === "*") { await revokeAll(d); return; }
   const g = grants.find((x) => x.id === id);
-  if (g?.status !== "active") { d.ui.info(`${g ? shown(g.clientDisplay, 60) : "That client"} is ${g?.status ?? "no longer listed"}. ${g ? "Run its connect flow again to reconnect it." : ""}`.trim()); return; }
+  if (g?.status !== "active") { d.ui.info(g ? tr("{0} is {1}. Run its connect flow again to reconnect it.", shown(g.clientDisplay, 60), g.status) : tr("That client is no longer listed.")); return; }
   await revokeGrant(d, id);
 }
 
 /** Opens the review of the consent that is waiting (asks which when several are). */
 export async function reviewPending(d: OAuthFlowDeps): Promise<void> {
   const waiting = d.consents.pending();
-  if (waiting.length === 0) { d.ui.info("No OAuth connection is waiting for your approval."); return; }
+  if (waiting.length === 0) { d.ui.info(tr("No OAuth connection is waiting for your approval.")); return; }
   let id = waiting[0]?.consentId;
   if (waiting.length > 1) {
-    id = await d.ui.choose<string>("CodeMCP: pending OAuth connections", "Choose one to review", waiting.map((w): Choice<string> => ({ label: w.client, description: `expires in ${w.remainingText}`, value: w.consentId })));
+    id = await d.ui.choose<string>(tr("CodeMCP: pending OAuth connections"), tr("Choose one to review"), waiting.map((w): Choice<string> => ({ label: w.client, description: tr("expires in {0}", w.remainingText), value: w.consentId })));
   }
-  if (id !== undefined && !d.consents.review(id)) d.ui.info("That request is no longer waiting.");
+  if (id !== undefined && !d.consents.review(id)) d.ui.info(tr("That request is no longer waiting."));
 }

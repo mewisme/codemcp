@@ -1,7 +1,7 @@
 {
   "name": "codemcp",
-  "displayName": "CodeMCP",
-  "description": "CodeMCP for Microsoft Visual Studio Code: MCP-first, Rust-powered, editor-native. One extension that runs where your project lives.",
+  "displayName": "%extension.displayName%",
+  "description": "%extension.description%",
   "icon": "media/icon.png",
   "version": "0.1.0",
   "publisher": "mewisme",
@@ -18,6 +18,7 @@
     "Other"
   ],
   "main": "./dist/extension.js",
+  "l10n": "./l10n",
   "extensionKind": [
     "workspace",
     "ui"
@@ -28,11 +29,11 @@
   "capabilities": {
     "untrustedWorkspaces": {
       "supported": "limited",
-      "description": "Shows status only in an untrusted workspace; file, search, edit and execution tools stay disabled until the workspace is trusted."
+      "description": "%capabilities.untrusted%"
     },
     "virtualWorkspaces": {
       "supported": false,
-      "description": "Requires a real filesystem on the workspace host."
+      "description": "%capabilities.virtual%"
     }
   },
   "contributes": {
@@ -40,7 +41,7 @@
       "activitybar": [
         {
           "id": "codemcp",
-          "title": "CodeMCP",
+          "title": "%viewsContainer.codemcp%",
           "icon": "media/codemcp.svg"
         }
       ]
@@ -49,17 +50,17 @@
       "codemcp": [
         {
           "id": "codemcp.workspace",
-          "name": "Workspace",
+          "name": "%view.codemcp.workspace%",
           "initialSize": 1
         },
         {
           "id": "codemcp.agents",
-          "name": "Chat Tasks",
+          "name": "%view.codemcp.agents%",
           "initialSize": 3
         },
         {
           "id": "codemcp.providers",
-          "name": "Providers",
+          "name": "%view.codemcp.providers%",
           "initialSize": 2
         }
       ]
@@ -67,434 +68,434 @@
     "commands": [
       {
         "command": "codemcp.showStatus",
-        "title": "Show Status",
-        "category": "CodeMCP"
+        "title": "%command.showStatus.title%",
+        "category": "%command.category%"
       },
       {
         "command": "codemcp.controlCenter.open",
-        "title": "Open Control Center",
-        "category": "CodeMCP",
+        "title": "%command.controlCenter.open.title%",
+        "category": "%command.category%",
         "icon": "$(layout)"
       },
       {
         "command": "codemcp.pickWorkspace",
-        "title": "Choose Active Workspace…",
-        "category": "CodeMCP",
+        "title": "%command.pickWorkspace.title%",
+        "category": "%command.category%",
         "icon": "$(list-selection)"
       },
       {
         "command": "codemcp.activateHere",
-        "title": "Activate Here",
-        "category": "CodeMCP",
+        "title": "%command.activateHere.title%",
+        "category": "%command.category%",
         "icon": "$(circle-large-filled)"
       },
       {
         "command": "codemcp.deactivate",
-        "title": "Deactivate",
-        "category": "CodeMCP",
+        "title": "%command.deactivate.title%",
+        "category": "%command.category%",
         "icon": "$(circle-slash)",
         "enablement": "codemcp.holdsLease"
       },
       {
         "command": "codemcp.reconcile",
-        "title": "Reconcile Blocked Workspace…",
-        "category": "CodeMCP",
+        "title": "%command.reconcile.title%",
+        "category": "%command.category%",
         "enablement": "codemcp.blocked"
       },
       {
         "command": "codemcp.operations.show",
-        "title": "Show Operations",
-        "category": "CodeMCP",
+        "title": "%command.operations.show.title%",
+        "category": "%command.category%",
         "icon": "$(pulse)"
       },
       {
         "command": "codemcp.operations.stop",
-        "title": "Stop Operation…",
-        "category": "CodeMCP",
+        "title": "%command.operations.stop.title%",
+        "category": "%command.category%",
         "icon": "$(stop-circle)"
       },
       {
         "command": "codemcp.operations.stopEligibleAndDeactivate",
-        "title": "Stop Eligible Operations and Deactivate…",
-        "category": "CodeMCP",
+        "title": "%command.operations.stopEligibleAndDeactivate.title%",
+        "category": "%command.category%",
         "icon": "$(circle-slash)",
         "enablement": "codemcp.holdsLease"
       },
       {
         "command": "codemcp.permissions.setMode",
-        "title": "Set Permission Mode…",
-        "category": "CodeMCP",
+        "title": "%command.permissions.setMode.title%",
+        "category": "%command.category%",
         "icon": "$(shield)"
       },
       {
         "command": "codemcp.permissions.reset",
-        "title": "Reset Permission Mode to Ask for Approval",
-        "category": "CodeMCP"
+        "title": "%command.permissions.reset.title%",
+        "category": "%command.category%"
       },
       {
         "command": "codemcp.restartGateway",
-        "title": "Restart Gateway…",
-        "category": "CodeMCP",
+        "title": "%command.restartGateway.title%",
+        "category": "%command.category%",
         "icon": "$(debug-restart)"
       },
       {
         "command": "codemcp.openai.setCredential",
-        "title": "OpenAI Tunnel: Set ID and API Key…",
-        "category": "CodeMCP"
+        "title": "%command.openai.setCredential.title%",
+        "category": "%command.category%"
       },
       {
         "command": "codemcp.openai.removeCredential",
-        "title": "OpenAI Tunnel: Remove API Key",
-        "category": "CodeMCP"
+        "title": "%command.openai.removeCredential.title%",
+        "category": "%command.category%"
       },
       {
         "command": "codemcp.openai.enable",
-        "title": "OpenAI Tunnel: Enable",
-        "category": "CodeMCP"
+        "title": "%command.openai.enable.title%",
+        "category": "%command.category%"
       },
       {
         "command": "codemcp.openai.disable",
-        "title": "OpenAI Tunnel: Disable",
-        "category": "CodeMCP"
+        "title": "%command.openai.disable.title%",
+        "category": "%command.category%"
       },
       {
         "command": "codemcp.openai.test",
-        "title": "OpenAI Tunnel: Test Connection",
-        "category": "CodeMCP"
+        "title": "%command.openai.test.title%",
+        "category": "%command.category%"
       },
       {
         "command": "codemcp.cloudflare.setNamedToken",
-        "title": "Cloudflare: Set Named Tunnel Token…",
-        "category": "CodeMCP"
+        "title": "%command.cloudflare.setNamedToken.title%",
+        "category": "%command.category%"
       },
       {
         "command": "codemcp.cloudflare.removeNamedToken",
-        "title": "Cloudflare: Remove Named Tunnel Token",
-        "category": "CodeMCP"
+        "title": "%command.cloudflare.removeNamedToken.title%",
+        "category": "%command.category%"
       },
       {
         "command": "codemcp.cloudflare.startQuick",
-        "title": "Cloudflare: Start Quick Tunnel (development only)…",
-        "category": "CodeMCP"
+        "title": "%command.cloudflare.startQuick.title%",
+        "category": "%command.category%"
       },
       {
         "command": "codemcp.cloudflare.stopQuick",
-        "title": "Cloudflare: Stop Quick Tunnel",
-        "category": "CodeMCP"
+        "title": "%command.cloudflare.stopQuick.title%",
+        "category": "%command.category%"
       },
       {
         "command": "codemcp.showAuditLog",
-        "title": "Show Audit Log",
-        "category": "CodeMCP"
+        "title": "%command.showAuditLog.title%",
+        "category": "%command.category%"
       },
       {
         "command": "codemcp.memory.manage",
-        "title": "Manage Memory…",
-        "category": "CodeMCP",
+        "title": "%command.memory.manage.title%",
+        "category": "%command.category%",
         "icon": "$(edit)"
       },
       {
         "command": "codemcp.agents.monitor",
-        "title": "Show Chat Tasks…",
-        "category": "CodeMCP"
+        "title": "%command.agents.monitor.title%",
+        "category": "%command.category%"
       },
       {
         "command": "codemcp.skills.list",
-        "title": "List Skills",
-        "category": "CodeMCP",
+        "title": "%command.skills.list.title%",
+        "category": "%command.category%",
         "icon": "$(list-flat)"
       },
       {
         "command": "codemcp.context.debug",
-        "title": "Show Context Preview",
-        "category": "CodeMCP"
+        "title": "%command.context.debug.title%",
+        "category": "%command.category%"
       },
       {
         "command": "codemcp.views.refresh",
-        "title": "Refresh Views",
-        "category": "CodeMCP",
+        "title": "%command.views.refresh.title%",
+        "category": "%command.category%",
         "icon": "$(refresh)"
       },
       {
         "command": "codemcp.diagnostics.copy",
-        "title": "Copy Diagnostics",
-        "category": "CodeMCP",
+        "title": "%command.diagnostics.copy.title%",
+        "category": "%command.category%",
         "icon": "$(copy)"
       },
       {
         "command": "codemcp.settings.open",
-        "title": "Open CodeMCP Settings",
-        "category": "CodeMCP",
+        "title": "%command.settings.open.title%",
+        "category": "%command.category%",
         "icon": "$(gear)"
       },
       {
         "command": "codemcp.agent.cancel",
-        "title": "Cancel Chat Task…",
-        "category": "CodeMCP",
+        "title": "%command.agent.cancel.title%",
+        "category": "%command.category%",
         "icon": "$(stop-circle)"
       },
       {
         "command": "codemcp.agent.revive",
-        "title": "Start Chat Task Again as a New Conversation",
-        "category": "CodeMCP",
+        "title": "%command.agent.revive.title%",
+        "category": "%command.category%",
         "icon": "$(debug-restart)"
       },
       {
         "command": "codemcp.agent.openChat",
-        "title": "Open Private Chat and Copy Prompt",
-        "category": "CodeMCP",
+        "title": "%command.agent.openChat.title%",
+        "category": "%command.category%",
         "icon": "$(comment-discussion)"
       },
       {
         "command": "codemcp.agent.copyPrompt",
-        "title": "Copy Prompt to Send",
-        "category": "CodeMCP",
+        "title": "%command.agent.copyPrompt.title%",
+        "category": "%command.category%",
         "icon": "$(copy)"
       },
       {
         "command": "codemcp.agent.pasteReply",
-        "title": "Paste Reply from Chat",
-        "category": "CodeMCP",
+        "title": "%command.agent.pasteReply.title%",
+        "category": "%command.category%",
         "icon": "$(arrow-down)"
       },
       {
         "command": "codemcp.agent.viewResult",
-        "title": "Show Chat Task Reply",
-        "category": "CodeMCP",
+        "title": "%command.agent.viewResult.title%",
+        "category": "%command.category%",
         "icon": "$(eye)"
       },
       {
         "command": "codemcp.provider.login",
-        "title": "Log in to Provider",
-        "category": "CodeMCP",
+        "title": "%command.provider.login.title%",
+        "category": "%command.category%",
         "icon": "$(sign-in)"
       },
       {
         "command": "codemcp.provider.done",
-        "title": "Done Signing In",
-        "category": "CodeMCP",
+        "title": "%command.provider.done.title%",
+        "category": "%command.category%",
         "icon": "$(check)"
       },
       {
         "command": "codemcp.provider.verify",
-        "title": "Check Provider Sign-in",
-        "category": "CodeMCP",
+        "title": "%command.provider.verify.title%",
+        "category": "%command.category%",
         "icon": "$(verified)"
       },
       {
         "command": "codemcp.provider.disconnect",
-        "title": "Disconnect Provider",
-        "category": "CodeMCP",
+        "title": "%command.provider.disconnect.title%",
+        "category": "%command.category%",
         "icon": "$(debug-disconnect)"
       },
       {
         "command": "codemcp.provider.forget",
-        "title": "Forget Provider Sign-in Data",
-        "category": "CodeMCP",
+        "title": "%command.provider.forget.title%",
+        "category": "%command.category%",
         "icon": "$(trash)"
       },
       {
         "command": "codemcp.browser.closeAll",
-        "title": "Close All Browser Sessions",
-        "category": "CodeMCP",
+        "title": "%command.browser.closeAll.title%",
+        "category": "%command.category%",
         "icon": "$(close-all)"
       },
       {
         "command": "codemcp.openai.reconnect",
-        "title": "Reconnect OpenAI Tunnel",
-        "category": "CodeMCP",
+        "title": "%command.openai.reconnect.title%",
+        "category": "%command.category%",
         "icon": "$(debug-restart)"
       },
       {
         "command": "codemcp.cloudflare.named.enable",
-        "title": "Enable Cloudflare Named Tunnel",
-        "category": "CodeMCP",
+        "title": "%command.cloudflare.named.enable.title%",
+        "category": "%command.category%",
         "icon": "$(play)"
       },
       {
         "command": "codemcp.cloudflare.named.disable",
-        "title": "Disable Cloudflare Named Tunnel",
-        "category": "CodeMCP",
+        "title": "%command.cloudflare.named.disable.title%",
+        "category": "%command.category%",
         "icon": "$(debug-stop)"
       },
       {
         "command": "codemcp.cloudflare.named.reconnect",
-        "title": "Reconnect Cloudflare Named Tunnel",
-        "category": "CodeMCP",
+        "title": "%command.cloudflare.named.reconnect.title%",
+        "category": "%command.category%",
         "icon": "$(debug-restart)"
       },
       {
         "command": "codemcp.localHttp.enable",
-        "title": "Turn On Local MCP HTTP",
-        "category": "CodeMCP",
+        "title": "%command.localHttp.enable.title%",
+        "category": "%command.category%",
         "icon": "$(play)"
       },
       {
         "command": "codemcp.localHttp.disable",
-        "title": "Turn Off Local MCP HTTP",
-        "category": "CodeMCP",
+        "title": "%command.localHttp.disable.title%",
+        "category": "%command.category%",
         "icon": "$(debug-stop)"
       },
       {
         "command": "codemcp.mcp.copyConnection",
-        "title": "Copy Local MCP Connection",
-        "category": "CodeMCP",
+        "title": "%command.mcp.copyConnection.title%",
+        "category": "%command.category%",
         "icon": "$(link)"
       },
       {
         "command": "codemcp.oauth.reviewPending",
-        "title": "Review Pending OAuth Connection…",
-        "category": "CodeMCP",
+        "title": "%command.oauth.reviewPending.title%",
+        "category": "%command.category%",
         "icon": "$(bell)"
       },
       {
         "command": "codemcp.oauth.showClients",
-        "title": "Show Authorized MCP Clients…",
-        "category": "CodeMCP",
+        "title": "%command.oauth.showClients.title%",
+        "category": "%command.category%",
         "icon": "$(verified)"
       },
       {
         "command": "codemcp.oauth.copyUrl",
-        "title": "Copy OAuth MCP URL",
-        "category": "CodeMCP",
+        "title": "%command.oauth.copyUrl.title%",
+        "category": "%command.category%",
         "icon": "$(link)"
       },
       {
         "command": "codemcp.oauth.enable",
-        "title": "Enable OAuth…",
-        "category": "CodeMCP",
+        "title": "%command.oauth.enable.title%",
+        "category": "%command.category%",
         "icon": "$(play)"
       },
       {
         "command": "codemcp.oauth.disable",
-        "title": "Disable OAuth…",
-        "category": "CodeMCP",
+        "title": "%command.oauth.disable.title%",
+        "category": "%command.category%",
         "icon": "$(debug-stop)"
       },
       {
         "command": "codemcp.oauth.setPublicUrl",
-        "title": "Set OAuth Public URL…",
-        "category": "CodeMCP",
+        "title": "%command.oauth.setPublicUrl.title%",
+        "category": "%command.category%",
         "icon": "$(globe)"
       },
       {
         "command": "codemcp.oauth.test",
-        "title": "Test OAuth Connection",
-        "category": "CodeMCP",
+        "title": "%command.oauth.test.title%",
+        "category": "%command.category%",
         "icon": "$(beaker)"
       },
       {
         "command": "codemcp.oauth.setMode",
-        "title": "Choose How MCP Clients Authenticate…",
-        "category": "CodeMCP",
+        "title": "%command.oauth.setMode.title%",
+        "category": "%command.category%",
         "icon": "$(shield)"
       },
       {
         "command": "codemcp.oauth.revoke",
-        "title": "Revoke Authorized MCP Client…",
-        "category": "CodeMCP",
+        "title": "%command.oauth.revoke.title%",
+        "category": "%command.category%",
         "icon": "$(trash)"
       },
       {
         "command": "codemcp.oauth.revokeAll",
-        "title": "Revoke All Authorized MCP Clients…",
-        "category": "CodeMCP",
+        "title": "%command.oauth.revokeAll.title%",
+        "category": "%command.category%",
         "icon": "$(trash)"
       },
       {
         "command": "codemcp.managed.enable",
-        "title": "Enable Managed Agents…",
-        "category": "CodeMCP",
+        "title": "%command.managed.enable.title%",
+        "category": "%command.category%",
         "icon": "$(play)"
       },
       {
         "command": "codemcp.managed.disable",
-        "title": "Disable Managed Agents…",
-        "category": "CodeMCP",
+        "title": "%command.managed.disable.title%",
+        "category": "%command.category%",
         "icon": "$(debug-stop)"
       },
       {
         "command": "codemcp.managed.check",
-        "title": "Check Managed Agents Readiness",
-        "category": "CodeMCP",
+        "title": "%command.managed.check.title%",
+        "category": "%command.category%",
         "icon": "$(beaker)"
       },
       {
         "command": "codemcp.managed.showAgents",
-        "title": "Show Managed Agents…",
-        "category": "CodeMCP",
+        "title": "%command.managed.showAgents.title%",
+        "category": "%command.category%",
         "icon": "$(robot)"
       },
       {
         "command": "codemcp.managed.cancel",
-        "title": "Cancel Managed Agent…",
-        "category": "CodeMCP",
+        "title": "%command.managed.cancel.title%",
+        "category": "%command.category%",
         "icon": "$(stop-circle)"
       },
       {
         "command": "codemcp.managed.configureConnector",
-        "title": "Set Managed Agents Connector…",
-        "category": "CodeMCP",
+        "title": "%command.managed.configureConnector.title%",
+        "category": "%command.category%",
         "icon": "$(plug)"
       },
       {
         "command": "codemcp.managed.chooseBrowser",
-        "title": "Choose Browser for Managed Agents…",
-        "category": "CodeMCP",
+        "title": "%command.managed.chooseBrowser.title%",
+        "category": "%command.category%",
         "icon": "$(browser)"
       },
       {
         "command": "codemcp.managed.setProfile",
-        "title": "Set Chrome Profile Folder for Managed Agents…",
-        "category": "CodeMCP",
+        "title": "%command.managed.setProfile.title%",
+        "category": "%command.category%",
         "icon": "$(folder-opened)"
       },
       {
         "command": "codemcp.managed.setMaxAgents",
-        "title": "Set How Many Managed Agents Run at Once…",
-        "category": "CodeMCP",
+        "title": "%command.managed.setMaxAgents.title%",
+        "category": "%command.category%",
         "icon": "$(list-ordered)"
       },
       {
         "command": "codemcp.managed.copyResult",
-        "title": "Copy Managed Agent Result…",
-        "category": "CodeMCP",
+        "title": "%command.managed.copyResult.title%",
+        "category": "%command.category%",
         "icon": "$(copy)"
       },
       {
         "command": "codemcp.browser.chooseBackend",
-        "title": "Browser: Choose Backend…",
-        "category": "CodeMCP",
+        "title": "%command.browser.chooseBackend.title%",
+        "category": "%command.category%",
         "icon": "$(settings-gear)"
       },
       {
         "command": "codemcp.browser.chooseInstalled",
-        "title": "Browser: Choose Installed Browser…",
-        "category": "CodeMCP",
+        "title": "%command.browser.chooseInstalled.title%",
+        "category": "%command.category%",
         "icon": "$(folder-opened)"
       },
       {
         "command": "codemcp.browser.rescan",
-        "title": "Browser: Rescan Installed Browsers",
-        "category": "CodeMCP",
+        "title": "%command.browser.rescan.title%",
+        "category": "%command.category%",
         "icon": "$(refresh)"
       },
       {
         "command": "codemcp.browser.test",
-        "title": "Browser: Test the Chosen Backend",
-        "category": "CodeMCP",
+        "title": "%command.browser.test.title%",
+        "category": "%command.category%",
         "icon": "$(beaker)"
       },
       {
         "command": "codemcp.browser.disableInstalled",
-        "title": "Browser: Turn Installed Browsers Off",
-        "category": "CodeMCP",
+        "title": "%command.browser.disableInstalled.title%",
+        "category": "%command.category%",
         "icon": "$(circle-slash)"
       }
     ],
     "configuration": [
       {
-        "title": "CodeMCP: MCP & Security",
+        "title": "%config.section.0.title%",
         "order": 2,
         "properties": {
           "codemcp.approvals.timeoutSeconds": {
@@ -503,58 +504,58 @@
             "minimum": 10,
             "maximum": 600,
             "scope": "machine",
-            "description": "How long an approval prompt may stay unanswered before it counts as a denial. Applies when the gateway next starts."
+            "description": "%config.approvals.timeoutSeconds.description%"
           }
         }
       },
       {
-        "title": "CodeMCP: Tunnels",
+        "title": "%config.section.1.title%",
         "order": 3,
         "properties": {
           "codemcp.openai.enabled": {
             "type": "boolean",
             "default": false,
-            "description": "Connect this machine's CodeMCP gateway to your OpenAI Secure MCP Tunnel. Needs the tunnel ID and an API key stored with 'CodeMCP: OpenAI Tunnel: Set ID and API Key'."
+            "description": "%config.openai.enabled.description%"
           },
           "codemcp.localHttp.enabled": {
             "type": "boolean",
             "default": false,
             "scope": "machine",
-            "description": "Loopback-only, bearer-protected MCP endpoint for local clients. Off means no listening socket and no token. The OpenAI tunnel, Cloudflare tunnels and OAuth do not need it."
+            "description": "%config.localHttp.enabled.description%"
           },
           "codemcp.openai.tunnelId": {
             "type": "string",
             "default": "",
             "scope": "machine",
-            "description": "Tunnel ID of your OpenAI Secure MCP Tunnel (not secret). The API key is kept in secret storage, never here."
+            "description": "%config.openai.tunnelId.description%"
           },
           "codemcp.cloudflare.cloudflaredPath": {
             "type": "string",
             "default": "",
             "scope": "machine",
-            "description": "Deprecated and ignored. No longer used: CodeMCP connects to Cloudflare itself; nothing to install and no port to open.",
-            "deprecationMessage": "No longer used: CodeMCP connects to Cloudflare itself; nothing to install and no port to open.",
-            "markdownDeprecationMessage": "No longer used: CodeMCP connects to Cloudflare itself; nothing to install and no port to open."
+            "description": "%config.cloudflare.cloudflaredPath.description%",
+            "deprecationMessage": "%config.cloudflare.cloudflaredPath.deprecationMessage%",
+            "markdownDeprecationMessage": "%config.cloudflare.cloudflaredPath.markdownDeprecationMessage%"
           },
           "codemcp.cloudflare.cloudflaredSha256": {
             "type": "string",
             "default": "",
             "scope": "machine",
-            "description": "Deprecated and ignored. No longer used: CodeMCP connects to Cloudflare itself; nothing to install and no port to open.",
-            "deprecationMessage": "No longer used: CodeMCP connects to Cloudflare itself; nothing to install and no port to open.",
-            "markdownDeprecationMessage": "No longer used: CodeMCP connects to Cloudflare itself; nothing to install and no port to open."
+            "description": "%config.cloudflare.cloudflaredSha256.description%",
+            "deprecationMessage": "%config.cloudflare.cloudflaredSha256.deprecationMessage%",
+            "markdownDeprecationMessage": "%config.cloudflare.cloudflaredSha256.markdownDeprecationMessage%"
           },
           "codemcp.cloudflare.named.enabled": {
             "type": "boolean",
             "default": false,
             "scope": "machine",
-            "description": "Connect this machine's CodeMCP gateway to Cloudflare as your Named Tunnel (the gateway does this itself; no cloudflared and no local port). Needs the tunnel token and hostname, and in Access mode the Access settings below."
+            "description": "%config.cloudflare.named.enabled.description%"
           },
           "codemcp.cloudflare.named.hostname": {
             "type": "string",
             "default": "",
             "scope": "machine",
-            "description": "Public hostname of the Named Tunnel route (for example mcp.example.com). In the Cloudflare Dashboard add a public hostname route for this tunnel with exactly this hostname; its service can be any HTTP value such as http://localhost:80 (it is accepted and never contacted)."
+            "description": "%config.cloudflare.named.hostname.description%"
           },
           "codemcp.cloudflare.named.authMode": {
             "type": "string",
@@ -565,30 +566,30 @@
             "default": "access",
             "scope": "machine",
             "enumDescriptions": [
-              "Cloudflare Access: every request must carry a valid Access token for the team domain and audience below, from an allowed caller.",
-              "OAuth: publish CodeMCP's OAuth origin on the hostname. OAuth must be turned on with an https public URL on exactly this hostname."
+              "%config.cloudflare.named.authMode.enum.0%",
+              "%config.cloudflare.named.authMode.enum.1%"
             ],
-            "description": "Who may call through the Named Tunnel. OAuth mode needs OAuth enabled and running, and the same hostname as the OAuth public URL; it ignores the Access team domain, audience, allowed callers and scopes."
+            "description": "%config.cloudflare.named.authMode.description%"
           },
           "codemcp.cloudflare.named.originPort": {
             "type": "number",
             "default": 8788,
             "scope": "machine",
-            "description": "Deprecated and ignored. No longer used: CodeMCP connects to Cloudflare itself; nothing to install and no port to open.",
-            "deprecationMessage": "No longer used: CodeMCP connects to Cloudflare itself; nothing to install and no port to open.",
-            "markdownDeprecationMessage": "No longer used: CodeMCP connects to Cloudflare itself; nothing to install and no port to open."
+            "description": "%config.cloudflare.named.originPort.description%",
+            "deprecationMessage": "%config.cloudflare.named.originPort.deprecationMessage%",
+            "markdownDeprecationMessage": "%config.cloudflare.named.originPort.markdownDeprecationMessage%"
           },
           "codemcp.cloudflare.named.teamDomain": {
             "type": "string",
             "default": "",
             "scope": "machine",
-            "description": "Cloudflare Access team domain, <team>.cloudflareaccess.com."
+            "description": "%config.cloudflare.named.teamDomain.description%"
           },
           "codemcp.cloudflare.named.audience": {
             "type": "string",
             "default": "",
             "scope": "machine",
-            "description": "Audience (AUD) tag of the Access application protecting the hostname."
+            "description": "%config.cloudflare.named.audience.description%"
           },
           "codemcp.cloudflare.named.allowedCallers": {
             "type": "array",
@@ -597,7 +598,7 @@
             },
             "default": [],
             "scope": "machine",
-            "description": "Emails or service-token client IDs allowed to call tools. Access alone is not authorization: an empty list denies everyone."
+            "description": "%config.cloudflare.named.allowedCallers.description%"
           },
           "codemcp.cloudflare.named.scopes": {
             "type": "array",
@@ -615,7 +616,7 @@
               "read"
             ],
             "scope": "machine",
-            "description": "Tool categories exposed through the Named Tunnel."
+            "description": "%config.cloudflare.named.scopes.description%"
           },
           "codemcp.cloudflare.named.allowedOrigins": {
             "type": "array",
@@ -624,12 +625,12 @@
             },
             "default": [],
             "scope": "machine",
-            "description": "Browser origins (https://…) allowed to call the tunnel, besides its own hostname."
+            "description": "%config.cloudflare.named.allowedOrigins.description%"
           }
         }
       },
       {
-        "title": "CodeMCP: Browser",
+        "title": "%config.section.2.title%",
         "order": 4,
         "properties": {
           "codemcp.browser.backend": {
@@ -641,45 +642,45 @@
             "default": "integrated",
             "scope": "machine",
             "enumDescriptions": [
-              "The editor's Integrated Browser (default). Needs a VS Code that ships it; nothing else is started if it is missing.",
-              "An installed Chromium-based browser. Only used after you turn it on below and choose one; it is never started because the Integrated Browser failed."
+              "%config.browser.backend.enum.0%",
+              "%config.browser.backend.enum.1%"
             ],
-            "description": "Which browser CodeMCP browser tools and provider sign-in use. There is no automatic fallback between the two."
+            "description": "%config.browser.backend.description%"
           },
           "codemcp.browser.external.enabled": {
             "type": "boolean",
             "default": false,
             "scope": "machine",
-            "description": "Allow CodeMCP to start an installed browser that you choose below. Off by default; nothing is started while this is off."
+            "description": "%config.browser.external.enabled.description%"
           },
           "codemcp.browser.external.executablePath": {
             "type": "string",
             "default": "",
             "scope": "machine",
-            "description": "The installed browser program CodeMCP may start (use \"CodeMCP: Choose Installed Browser…\" to pick one that passed a DevTools probe, or enter a path)."
+            "description": "%config.browser.external.executablePath.description%"
           },
           "codemcp.browser.headless": {
             "type": "boolean",
             "default": false,
             "scope": "machine",
-            "description": "Run the installed browser without a visible window (tests, servers). Interactive sign-in needs a visible window."
+            "description": "%config.browser.headless.description%"
           },
           "codemcp.providers.verifyInContext": {
             "type": "boolean",
             "default": true,
             "scope": "machine",
-            "description": "Let \"Check\" read, inside your own open sign-in tab, only whether the signed-in chat composer is visible (four yes/no facts: no page text, no cookies, no tokens). Turn off to treat every provider as unverified until you decide."
+            "description": "%config.providers.verifyInContext.description%"
           }
         }
       },
       {
-        "title": "CodeMCP: Chat tasks",
+        "title": "%config.section.3.title%",
         "properties": {
           "codemcp.ast.downloadGrammars": {
             "type": "boolean",
             "default": true,
             "scope": "machine",
-            "description": "Allow structural-search grammars for less common languages to be downloaded from the pinned stencil-hq/wasm-grammars release when an agent asks and you approve. Only the module is requested; no project data is sent. Turn off to stay offline."
+            "description": "%config.ast.downloadGrammars.description%"
           }
         },
         "order": 5

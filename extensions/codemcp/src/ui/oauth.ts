@@ -4,6 +4,7 @@
 // claim secret is ever part of what the editor parses for display (the decision token of a consent request lives in the
 // consent flow's closure only, see oauth-consent.ts).
 import { ProtocolError } from "@codemcp/protocol";
+import { tr } from "../i18n.js";
 
 export const OAUTH_STATES = ["not_configured", "starting", "ready", "unreachable", "awaiting_approval", "error"] as const;
 export type OAuthState = (typeof OAUTH_STATES)[number];
@@ -270,25 +271,25 @@ export function parseConsentRequest(raw: unknown): ConsentRequest {
 
 // ------------------------------------------------------------------------------------------------ words
 
-export const OAUTH_NOT_A_SIGN_IN = "This allows an MCP client to use CodeMCP tools in this workspace. It does not sign you in to any website.";
+export const oauthNotASignIn = (): string => tr("This allows an MCP client to use CodeMCP tools in this workspace. It does not sign you in to any website.");
 
-/** What a scope lets a client do, in words; `high` scopes are flagged on the consent page and in the lists. */
+/** What a scope lets a client do, in words; `high` scopes are flagged on the consent page and in the lists. Words are looked up on access, so they follow the display language. */
 export const SCOPE_INFO: Record<string, { word: string; help: string; high: boolean }> = {
-  read: { word: "Read", help: "Read and search files, Git state and diagnostics.", high: false },
-  write: { word: "Write", help: "Edit, create, rename or delete files; commit.", high: false },
-  execute: { word: "Execute", help: "Run commands, tests and debug sessions.", high: true },
-  network: { word: "Network", help: "Use the web and the browser.", high: false },
-  control: { word: "Control", help: "Change CodeMCP's own state, such as starting chat tasks.", high: true },
+  read: { get word() { return tr("Read"); }, get help() { return tr("Read and search files, Git state and diagnostics."); }, high: false },
+  write: { get word() { return tr("Write"); }, get help() { return tr("Edit, create, rename or delete files; commit."); }, high: false },
+  execute: { get word() { return tr("Execute"); }, get help() { return tr("Run commands, tests and debug sessions."); }, high: true },
+  network: { get word() { return tr("Network"); }, get help() { return tr("Use the web and the browser."); }, high: false },
+  control: { get word() { return tr("Control"); }, get help() { return tr("Change CodeMCP's own state, such as starting chat tasks."); }, high: true },
 };
 export const scopeInfo = (scope: string): { word: string; help: string; high: boolean } =>
-  SCOPE_INFO[scope] ?? { word: scope, help: "A permission this editor does not know. Treat it as sensitive.", high: true };
+  SCOPE_INFO[scope] ?? { word: scope, help: tr("A permission this editor does not know. Treat it as sensitive."), high: true };
 
 /** How sure the editor is who the client is. A client name is never verified identity; this says how far the gateway could check. */
 export function identityLabel(identity: ClientIdentity, host: string): string {
   switch (identity) {
-    case "cimd": return host !== "" ? `Verified document at ${host}` : "Verified document (no host was given)";
-    case "dynamic": return "Unverified (dynamic registration)";
-    case "known": return "Known client";
+    case "cimd": return host !== "" ? tr("Verified document at {0}", host) : tr("Verified document (no host was given)");
+    case "dynamic": return tr("Unverified (dynamic registration)");
+    case "known": return tr("Known client");
   }
 }
 
@@ -298,35 +299,35 @@ export const MODE_LABELS: Record<AuthMode, { label: string; text: string }> = {
   none: { label: "No authentication (local dev only — loopback only)", text: "Any program on this machine can call CodeMCP without a token. Only for local development. The gateway refuses it while a tunnel or OAuth origin is configured." },
 };
 
-export const NO_AUTH_RISK = "Any program or web page that can reach 127.0.0.1 on this machine can use the active workspace's tools without a token. Writes and commands still follow the permission mode, but nothing proves who is asking. This lasts until the gateway restarts, is refused while a tunnel or OAuth origin is configured, and never applies to remote clients.";
+export const noAuthRisk = (): string => tr("Any program or web page that can reach 127.0.0.1 on this machine can use the active workspace's tools without a token. Writes and commands still follow the permission mode, but nothing proves who is asking. This lasts until the gateway restarts, is refused while a tunnel or OAuth origin is configured, and never applies to remote clients.");
 
-export const ISSUER_CHANGE_WARNING = "Changing the public URL changes the address every connected client was approved for. Every authorized client stops working and must connect again, and you approve each one again.";
+export const issuerChangeWarning = (): string => tr("Changing the public URL changes the address every connected client was approved for. Every authorized client stops working and must connect again, and you approve each one again.");
 
-export const OAUTH_TROUBLESHOOTING = [
-  "The HTTPS URL does not match (your own URL only): the address you route to CodeMCP must be exactly the URL entered here, with no path.",
-  "A Quick Tunnel address changed: every restart gets a new address, so clients added earlier stop working. Set up a Named Tunnel in OAuth mode for a stable address.",
-  "A Named Tunnel in Access mode cannot carry OAuth: switch it to OAuth mode, or turn it off so a Quick Tunnel is used.",
-  "Metadata is not reachable: open the MCP URL's host from outside your network; the tunnel or proxy must forward the OAuth discovery paths and the MCP path to the local address.",
-  "The client does not support the registration CodeMCP offers (client ID metadata documents or dynamic registration): use a client that does, or Bearer token for local use.",
-  "The sign-in step failed (PKCE): the client must send the code challenge it used to start. Start the connection again from the client.",
-  "Authorization was refused: you denied the consent, it expired, or the workspace changed before you approved. Start the connection again from the client.",
-  "A refresh token expired: the client lost access after sitting unused. Reconnect from the client; no change is needed here.",
+export const oauthTroubleshooting = (): string[] => [
+  tr("The HTTPS URL does not match (your own URL only): the address you route to CodeMCP must be exactly the URL entered here, with no path."),
+  tr("A Quick Tunnel address changed: every restart gets a new address, so clients added earlier stop working. Set up a Named Tunnel in OAuth mode for a stable address."),
+  tr("A Named Tunnel in Access mode cannot carry OAuth: switch it to OAuth mode, or turn it off so a Quick Tunnel is used."),
+  tr("Metadata is not reachable: open the MCP URL's host from outside your network; the tunnel or proxy must forward the OAuth discovery paths and the MCP path to the local address."),
+  tr("The client does not support the registration CodeMCP offers (client ID metadata documents or dynamic registration): use a client that does, or Bearer token for local use."),
+  tr("The sign-in step failed (PKCE): the client must send the code challenge it used to start. Start the connection again from the client."),
+  tr("Authorization was refused: you denied the consent, it expired, or the workspace changed before you approved. Start the connection again from the client."),
+  tr("A refresh token expired: the client lost access after sitting unused. Reconnect from the client; no change is needed here."),
 ];
 
-export const RECONNECT_GUIDANCE = "To reconnect a client that was revoked or expired, run its own connect flow again; CodeMCP asks you to approve it once more.";
+export const reconnectGuidance = (): string => tr("To reconnect a client that was revoked or expired, run its own connect flow again; CodeMCP asks you to approve it once more.");
 
 /** Validates the stable public URL like the gateway: an https origin only (host and optional port; no credentials, path, query or fragment). Returns the origin or a reason. */
 export function validatePublicUrl(input: string): { ok: true; origin: string } | { ok: false; reason: string } {
   const s = input.trim();
-  if (s === "") return { ok: false, reason: "Enter the stable HTTPS URL clients will use." };
-  if (s.length > 2048) return { ok: false, reason: "That URL is too long." };
+  if (s === "") return { ok: false, reason: tr("Enter the stable HTTPS URL clients will use.") };
+  if (s.length > 2048) return { ok: false, reason: tr("That URL is too long.") };
   let u: URL;
-  try { u = new URL(s); } catch { return { ok: false, reason: "That is not a URL. Example: https://mcp.example.com" }; }
-  if (u.protocol !== "https:") return { ok: false, reason: "Use an https:// URL." };
-  if (u.username !== "" || u.password !== "") return { ok: false, reason: "Remove the user name or password from the URL." };
-  if (u.search !== "" || u.hash !== "") return { ok: false, reason: "Remove the query or fragment: only the origin is used." };
-  if (u.pathname !== "/" && u.pathname !== "") return { ok: false, reason: "Remove the path: only the origin (https://host) is used." };
-  if (u.hostname === "") return { ok: false, reason: "The URL has no host." };
+  try { u = new URL(s); } catch { return { ok: false, reason: tr("That is not a URL. Example: https://mcp.example.com") }; }
+  if (u.protocol !== "https:") return { ok: false, reason: tr("Use an https:// URL.") };
+  if (u.username !== "" || u.password !== "") return { ok: false, reason: tr("Remove the user name or password from the URL.") };
+  if (u.search !== "" || u.hash !== "") return { ok: false, reason: tr("Remove the query or fragment: only the origin is used.") };
+  if (u.pathname !== "/" && u.pathname !== "") return { ok: false, reason: tr("Remove the path: only the origin (https://host) is used.") };
+  if (u.hostname === "") return { ok: false, reason: tr("The URL has no host.") };
   return { ok: true, origin: u.origin };
 }
 

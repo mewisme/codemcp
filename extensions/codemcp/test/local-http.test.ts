@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { LocalHttp, LOCAL_HTTP_OFF, type LocalDescriptor } from "../src/ui/local-http.js";
+import { LocalHttp, type LocalDescriptor } from "../src/ui/local-http.js";
 
 function harness(initial = false) {
   const st = {
@@ -70,7 +70,7 @@ describe("LocalHttp", () => {
     expect(h.t.view().enabled).toBe(true);
     expect(h.t.view().actual).toMatchObject({ enabled: false });
     expect(h.t.view().actual?.error).not.toContain("mew");
-    await expect(h.t.copyConnection(async () => true, async () => undefined)).rejects.toThrow(LOCAL_HTTP_OFF);
+    await expect(h.t.copyConnection(async () => true, async () => undefined)).rejects.toThrow("Turn on Local MCP HTTP first.");
   });
 
   it("keeps the last known view when the gateway cannot be asked, and retries the push", async () => {
@@ -126,6 +126,6 @@ describe("LocalHttp", () => {
     const h = harness(true);
     await h.t.sync();
     await h.t.setEnabled(false);
-    await expect(h.t.copyConnection(async () => true, async () => undefined)).rejects.toThrow(LOCAL_HTTP_OFF);
+    await expect(h.t.copyConnection(async () => true, async () => undefined)).rejects.toThrow("Turn on Local MCP HTTP first.");
   });
 });

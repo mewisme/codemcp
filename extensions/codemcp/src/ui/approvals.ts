@@ -1,5 +1,6 @@
 import { ProtocolError } from "@codemcp/protocol";
 import { isManagedAgentId } from "./managed.js";
+import { tr } from "../i18n.js";
 
 export interface ApprovalRequest {
   approvalId: string;
@@ -166,14 +167,14 @@ export class Approvals {
 /** Text of the native prompt: everything the user needs to judge the action. */
 export function describe(req: ApprovalRequest, where: { workspace: string; remote: string }, subjectText?: string): { title: string; detail: string } {
   const detail = [
-    `Action: ${req.tool} (${req.category})`,
-    `Requested by: ${req.principal} via ${req.transport}`,
-    `Workspace: ${where.workspace} — ${where.remote}`,
+    tr("Action: {0} ({1})", req.tool, req.category),
+    tr("Requested by: {0} via {1}", req.principal, req.transport),
+    tr("Workspace: {0} — {1}", where.workspace, where.remote),
     "",
     ...req.summary,
     ...(subjectText !== undefined ? ["", subjectText.slice(0, 6000)] : []),
     "",
-    `Request ID: ${req.fingerprint.slice(0, 12)}`,
+    tr("Request ID: {0}", req.fingerprint.slice(0, 12)),
   ].join("\n");
-  return { title: `CodeMCP wants to ${req.category === "execute" ? "run a command" : "change files"}`, detail };
+  return { title: req.category === "execute" ? tr("CodeMCP wants to run a command") : tr("CodeMCP wants to change files"), detail };
 }

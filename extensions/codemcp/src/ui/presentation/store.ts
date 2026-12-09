@@ -2,6 +2,7 @@
 // result is applied only if nothing newer was asked for and the gateway is still the one it was asked of; listeners hear about
 // a topic only when its content really changed. When the gateway detaches, everything fetched from it is dropped at once, so no
 // view can keep showing a state that is no longer true.
+import { tr } from "../../i18n.js";
 import { sanitizeDiagnostic } from "@codemcp/protocol";
 import { redactReport } from "../models.js";
 import { PAGE_LIMIT, parseManagedAgent, parseManagedAgentPage, parseManagedStatus } from "../managed.js";
@@ -27,7 +28,7 @@ export interface StoreDeps {
   log(line: string): void;
 }
 
-const err = (e: unknown): string => redactReport(sanitizeDiagnostic(e instanceof Error ? e.message : "request failed"));
+const err = (e: unknown): string => redactReport(sanitizeDiagnostic(e instanceof Error ? e.message : tr("request failed")));
 
 type Data = {
   info?: GatewayInfo; infoError?: string;

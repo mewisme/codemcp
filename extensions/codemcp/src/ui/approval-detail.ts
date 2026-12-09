@@ -8,7 +8,8 @@
 //   - dismissing, closing, Escape, expiry, a handoff and a host disconnect are all Deny.
 import { sanitizeDiagnostic } from "@codemcp/protocol";
 import type { ApprovalRequest, Decision } from "./approvals.js";
-import { APPROVAL_BY_CHILD, type ManagedApprovalInfo } from "./managed.js";
+import type { ManagedApprovalInfo } from "./managed.js";
+import { bundleJson, tr } from "../i18n.js";
 
 /** Largest subject (proposal diff or plan) the page will show. Anything bigger is refused: the user must be able to read all of it. */
 export const MAX_SUBJECT_BYTES = 512 * 1024;
@@ -32,19 +33,19 @@ export class SubjectRefused extends Error {}
 /** Checks what the workspace host answered to `inspect.subject` against the request; anything unexpected refuses. */
 export function validateSubject(req: ApprovalRequest, r: unknown): SubjectDetail {
   const want = req.subject;
-  if (want === null) throw new SubjectRefused("the request does not identify what it applies to");
-  if (typeof r !== "object" || r === null) throw new SubjectRefused("the workspace host sent no details");
+  if (want === null) throw new SubjectRefused(tr("the request does not identify what it applies to"));
+  if (typeof r !== "object" || r === null) throw new SubjectRefused(tr("the workspace host sent no details"));
   const kind: unknown = Reflect.get(r, "kind");
   const id: unknown = Reflect.get(r, "id");
   const text: unknown = Reflect.get(r, "text");
   const stale: unknown = Reflect.get(r, "stale");
   const truncated: unknown = Reflect.get(r, "truncated");
-  if (kind !== want.kind || id !== want.id) throw new SubjectRefused("the details belong to a different request");
-  if (typeof text !== "string" || text.length === 0) throw new SubjectRefused("the workspace host sent empty details");
-  if (typeof stale !== "boolean") throw new SubjectRefused("the details are malformed");
-  if (truncated === true || SHORTENED.test(text)) throw new SubjectRefused("the details were shortened and cannot be shown completely");
+  if (kind !== want.kind || id !== want.id) throw new SubjectRefused(tr("the details belong to a different request"));
+  if (typeof text !== "string" || text.length === 0) throw new SubjectRefused(tr("the workspace host sent empty details"));
+  if (typeof stale !== "boolean") throw new SubjectRefused(tr("the details are malformed"));
+  if (truncated === true || SHORTENED.test(text)) throw new SubjectRefused(tr("the details were shortened and cannot be shown completely"));
   const bytes = Buffer.byteLength(text, "utf8");
-  if (bytes > MAX_SUBJECT_BYTES) throw new SubjectRefused(`the details are ${Math.ceil(bytes / 1024)} KiB, more than the ${MAX_SUBJECT_BYTES / 1024} KiB that can be shown completely`);
+  if (bytes > MAX_SUBJECT_BYTES) throw new SubjectRefused(tr("the details are {0} KiB, more than the {1} KiB that can be shown completely", Math.ceil(bytes / 1024), MAX_SUBJECT_BYTES / 1024));
   return { kind: want.kind, id: want.id, text, stale };
 }
 
@@ -73,17 +74,18 @@ export interface DetailModel {
   sessionScope: string | null;
 }
 
-export const verbOf = (req: ApprovalRequest): string => (req.category === "execute" ? "run a command" : req.category === "network" ? "use the network" : req.category === "control" ? "change CodeMCP state" : "change files");
+export const titleOf = (req: ApprovalRequest): string =>
+  req.category === "execute" ? tr("CodeMCP wants to run a command") : req.category === "network" ? tr("CodeMCP wants to use the network") : req.category === "control" ? tr("CodeMCP wants to change CodeMCP state") : tr("CodeMCP wants to change files");
 
 export function detailModel(req: ApprovalRequest, where: Where, subject: SubjectDetail | undefined, managed?: ManagedApprovalInfo): DetailModel {
   return {
     ...(req.managed !== undefined ? { managed: { agentId: req.managed.agentId, attempt: req.managed.attempt, known: managed !== undefined, summary: managed?.summary ?? "", claimedVia: managed?.claimedVia ?? "", scopes: managed?.scopes ?? [] } } : {}),
-    title: `CodeMCP wants to ${verbOf(req)}`,
+    title: titleOf(req),
     facts: [
-      { label: "Action", value: `${req.tool} (${req.category})` },
-      { label: "Requested by", value: `${req.principal} via ${req.transport}` },
-      { label: "Workspace", value: `${where.workspace} — ${where.remote}` },
-      { label: "Request ID", value: req.fingerprint.slice(0, 12) },
+      { label: tr("Action"), value: `${req.tool} (${req.category})` },
+      { label: tr("Requested by"), value: tr("{0} via {1}", req.principal, req.transport) },
+      { label: tr("Workspace"), value: `${where.workspace} — ${where.remote}` },
+      { label: tr("Request ID"), value: req.fingerprint.slice(0, 12) },
     ],
     summary: req.summary,
     subject,
@@ -96,6 +98,8 @@ export interface PageContext {
   css: string;
   js: string;
   nonce: string;
+  /** Display language of the editor (`vscode.env.language`). */
+  lang?: string;
 }
 
 /** The detail page. Nothing is interpolated unescaped; the CSP forbids everything except our one nonce script and local styles. */
@@ -107,19 +111,20 @@ export function detailHtml(ctx: PageContext, m: DetailModel): string {
   const facts = m.facts.map((f) => `<dt>${e(f.label)}</dt><dd>${e(f.value)}</dd>`).join("");
   const mg = m.managed;
   const managed = mg !== undefined
-    ? `<section class="managed" aria-labelledby="managed-h"><h2 id="managed-h">Managed agent</h2><p class="warn">This was ${APPROVAL_BY_CHILD}.</p><dl><dt>Agent</dt><dd>${e(mg.agentId)}</dd><dt>Attempt</dt><dd>${mg.attempt === null ? "not reported" : String(mg.attempt)}</dd><dt>Task</dt><dd>${mg.summary !== "" ? e(mg.summary) : "not known to the gateway"}</dd><dt>Connected through</dt><dd>${mg.claimedVia !== "" ? e(mg.claimedVia) : "not reported"}</dd><dt>Permissions</dt><dd>${mg.known ? (mg.scopes.length > 0 ? e(mg.scopes.join(", ")) : "none") : "not known"}</dd></dl></section>`
+    ? `<section class="managed" aria-labelledby="managed-h"><h2 id="managed-h">${e(tr("Managed agent"))}</h2><p class="warn">${e(tr("This was requested by an autonomous ChatGPT child agent, not by you or a connected client directly."))}</p><dl><dt>${e(tr("Agent"))}</dt><dd>${e(mg.agentId)}</dd><dt>${e(tr("Attempt"))}</dt><dd>${mg.attempt === null ? e(tr("not reported")) : String(mg.attempt)}</dd><dt>${e(tr("Task"))}</dt><dd>${mg.summary !== "" ? e(mg.summary) : e(tr("not known to the gateway"))}</dd><dt>${e(tr("Connected through"))}</dt><dd>${mg.claimedVia !== "" ? e(mg.claimedVia) : e(tr("not reported"))}</dd><dt>${e(tr("Permissions"))}</dt><dd>${mg.known ? (mg.scopes.length > 0 ? e(mg.scopes.join(", ")) : e(tr("none"))) : e(tr("not known"))}</dd></dl></section>`
     : "";
-  const summary = m.summary.length > 0 ? `<h2>Arguments</h2><pre class="body" tabindex="0">${e(m.summary.join("\n"))}</pre>` : "";
+  const summary = m.summary.length > 0 ? `<h2>${e(tr("Arguments"))}</h2><pre class="body" tabindex="0">${e(m.summary.join("\n"))}</pre>` : "";
   const subject = m.subject
-    ? `<h2>${m.subject.kind === "proposal" ? "Edit proposal" : "Commit plan"} ${e(m.subject.id)}</h2>${m.subject.stale ? `<p class="warn" role="alert">This is out of date: applying it will be refused.</p>` : ""}<pre class="body" tabindex="0">${diff(m.subject.text)}</pre>`
+    ? `<h2>${m.subject.kind === "proposal" ? e(tr("Edit proposal {0}", m.subject.id)) : e(tr("Commit plan {0}", m.subject.id))}</h2>${m.subject.stale ? `<p class="warn" role="alert">${e(tr("This is out of date: applying it will be refused."))}</p>` : ""}<pre class="body" tabindex="0">${diff(m.subject.text)}</pre>`
     : "";
-  const session = m.sessionScope !== null ? `<button type="button" class="secondary" data-choice="allowSession">Allow for this session</button><span class="scope">${e(m.sessionScope)}</span>` : "";
+  const session = m.sessionScope !== null ? `<button type="button" class="secondary" data-choice="allowSession">${e(tr("Allow for this session"))}</button><span class="scope">${e(m.sessionScope)}</span>` : "";
   return `<!doctype html>
-<html lang="en"><head><meta charset="utf-8"><meta http-equiv="Content-Security-Policy" content="${csp}"><meta name="viewport" content="width=device-width, initial-scale=1">
+<html lang="${escapeHtml(ctx.lang ?? "en")}"><head><meta charset="utf-8"><meta http-equiv="Content-Security-Policy" content="${csp}"><meta name="viewport" content="width=device-width, initial-scale=1">
 <title>${e(m.title)}</title><link rel="stylesheet" href="${ctx.css}"></head>
 <body><main><h1>${e(m.title)}</h1><dl>${facts}</dl>${managed}${summary}${subject}
-<div class="actions"><button type="button" data-choice="allowOnce">Allow once</button>${session}<button type="button" class="secondary" data-choice="deny" autofocus>Deny</button></div>
-<p class="hint">Closing this tab, pressing Escape or letting the request expire denies it.</p></main>
+<div class="actions"><button type="button" data-choice="allowOnce">${e(tr("Allow once"))}</button>${session}<button type="button" class="secondary" data-choice="deny" autofocus>${e(tr("Deny"))}</button></div>
+<p class="hint">${e(tr("Closing this tab, pressing Escape or letting the request expire denies it."))}</p></main>
+<script nonce="${ctx.nonce}" type="application/json" id="l10n">${bundleJson()}</script>
 <script nonce="${ctx.nonce}" src="${ctx.js}"></script></body></html>`;
 }
 
@@ -208,11 +213,11 @@ export interface PromptDeps {
 }
 
 export function quickPickSpec(req: ApprovalRequest, where: Where): QuickPickSpec {
-  const detail = `${req.tool} · ${req.principal} via ${req.transport} · ${where.workspace} (${where.remote})`;
-  const items: QuickPickItemSpec[] = [{ choice: "allowOnce", label: "Allow once", detail }];
-  if (req.sessionScope !== null) items.push({ choice: "allowSession", label: "Allow for this session", description: req.sessionScope, detail });
-  items.push({ choice: "deny", label: "Deny", detail });
-  return { title: `CodeMCP wants to ${verbOf(req)}`, placeholder: req.summary.join(" ⏎ "), context: req.summary, items };
+  const detail = `${req.tool} · ${tr("{0} via {1}", req.principal, req.transport)} · ${where.workspace} (${where.remote})`;
+  const items: QuickPickItemSpec[] = [{ choice: "allowOnce", label: tr("Allow once"), detail }];
+  if (req.sessionScope !== null) items.push({ choice: "allowSession", label: tr("Allow for this session"), description: req.sessionScope, detail });
+  items.push({ choice: "deny", label: tr("Deny"), detail });
+  return { title: titleOf(req), placeholder: req.summary.join(" ⏎ "), context: req.summary, items };
 }
 
 export const needsDetailPage = (req: ApprovalRequest): boolean =>
@@ -222,7 +227,7 @@ export const needsDetailPage = (req: ApprovalRequest): boolean =>
 export function createApprovalPrompt(d: PromptDeps): (req: ApprovalRequest, signal: AbortSignal) => Promise<Decision> {
   const refuse = (req: ApprovalRequest, reason: string): Decision => {
     d.log(`approval ${req.approvalId.slice(0, 8)} denied: ${reason}`);
-    d.ui.notify(`CodeMCP denied ${req.tool}: ${sanitizeDiagnostic(reason)}`);
+    d.ui.notify(tr("CodeMCP denied {0}: {1}", req.tool, sanitizeDiagnostic(reason)));
     return "deny";
   };
   return async (req, signal) => {
@@ -233,10 +238,10 @@ export function createApprovalPrompt(d: PromptDeps): (req: ApprovalRequest, sign
     let subject: SubjectDetail | undefined;
     if (req.subject !== null || SUBJECT_TOOLS.has(req.tool)) {
       try {
-        if (req.subject === null) throw new SubjectRefused("the request does not identify what it applies to");
+        if (req.subject === null) throw new SubjectRefused(tr("the request does not identify what it applies to"));
         subject = validateSubject(req, await d.fetchSubject(req.subject.kind, req.subject.id));
       } catch (e) {
-        return refuse(req, e instanceof SubjectRefused ? e.message : `the details could not be read from the workspace host (${e instanceof Error ? e.message : "error"})`);
+        return refuse(req, e instanceof SubjectRefused ? e.message : tr("the details could not be read from the workspace host ({0})", e instanceof Error ? e.message : "error"));
       }
       if (signal.aborted || d.now() >= req.expiresAtUnixMs || !d.current(req)) return "deny";
     }

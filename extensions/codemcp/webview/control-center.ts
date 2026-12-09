@@ -4,6 +4,7 @@
 import type { Block, Cell, HostMessage, Item, NavItem, Page, Shell, Tone, WebviewMessage } from "../src/ui/presentation/blocks.js";
 import type { Button } from "../src/ui/presentation/actions.js";
 import { h, icon } from "./dom.js";
+import { tr } from "./i18n.js";
 import { applyResult, configureForms, hasUnsavedEdits, purgeSecrets, renderForm, restoreDrafts, snapshotDrafts } from "./forms.js";
 
 declare function acquireVsCodeApi(): { postMessage(m: WebviewMessage): void; getState(): unknown; setState(s: unknown): void };
@@ -67,7 +68,7 @@ function cellOf(c: Cell): HTMLElement {
 function grid(b: Extract<Block, { t: "grid" }>): Node {
   if (b.rows.length === 0 && b.empty) return h("section", { class: "empty" }, h("div", { class: "title" }, b.empty.title), h("p", { class: "text" }, b.empty.text));
   const withActions = b.rows.some((r) => (r.actions?.length ?? 0) > 0);
-  const head = h("tr", {}, ...b.head.map((c, i) => h("th", { scope: "col", class: b.highlightCol === i ? "current" : undefined }, c)), withActions ? h("th", { scope: "col" }, "Actions") : undefined);
+  const head = h("tr", {}, ...b.head.map((c, i) => h("th", { scope: "col", class: b.highlightCol === i ? "current" : undefined }, c)), withActions ? h("th", { scope: "col" }, tr("Actions")) : undefined);
   const rows = b.rows.map((r) => {
     const first = r.cells[0];
     const rowHeader = h("th", { scope: "row" }, r.select !== undefined
@@ -95,15 +96,15 @@ function radios(b: Extract<Block, { t: "radios" }>): Node {
 
 /** A short non-secret value with a Copy button. The host decided what the text is; it is only ever drawn as text. */
 function copyRow(b: Extract<Block, { t: "copy" }>): Node {
-  const btn = h("button", { type: "button", class: "btn", "data-key": `copy:${b.label}` }, icon("copy"), h("span", {}, "Copy"));
+  const btn = h("button", { type: "button", class: "btn", "data-key": `copy:${b.label}` }, icon("copy"), h("span", {}, tr("Copy")));
   btn.addEventListener("click", () => {
-    const done = (): void => notice("info", `Copied: ${b.label}`);
+    const done = (): void => notice("info", tr("Copied: {0}", b.label));
     const fallback = (): void => {
       const t = h("textarea", { "aria-hidden": "true", style: "position:fixed;opacity:0" });
       t.value = b.text;
       document.body.append(t);
       t.select();
-      try { document.execCommand("copy"); done(); } catch { notice("error", "Could not copy. Select the text and copy it yourself."); }
+      try { document.execCommand("copy"); done(); } catch { notice("error", tr("Could not copy. Select the text and copy it yourself.")); }
       t.remove();
       btn.focus();
     };
@@ -193,12 +194,12 @@ function draw(state: { shell: Shell; page: Page }): void {
   const { shell, page } = state;
   const header = h("header", { class: "top" },
     h("p", { class: "brand" }, icon("plug"), "CodeMCP"),
-    h("ul", { class: "chips", "aria-label": "Status" }, ...shell.chips.map((c) => {
+    h("ul", { class: "chips", "aria-label": tr("Status") }, ...shell.chips.map((c) => {
       const el = h("button", { type: "button", class: `chip-status ${tone(c.tone)}`, "data-key": `chip:${c.label}`, title: `${c.label}: ${c.status}` }, icon(c.icon), h("span", { class: "k" }, c.label), h("span", { class: "v" }, c.status));
       el.addEventListener("click", () => press({ label: c.label, route: c.route }));
       return h("li", {}, el);
     })));
-  const nav = h("nav", { class: "nav", "aria-label": "Control Center sections" },
+  const nav = h("nav", { class: "nav", "aria-label": tr("Control Center sections") },
     ...shell.nav.map((g, i) => h("div", { class: "nav-section" },
       h("p", { class: "nav-group", id: `nav-group-${i}` }, g.label),
       h("ul", { "aria-labelledby": `nav-group-${i}` }, ...g.items.map(navButton)))));

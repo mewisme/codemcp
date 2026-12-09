@@ -1,4 +1,5 @@
 import { ProtocolError, sanitizeDiagnostic } from "@codemcp/protocol";
+import { tr } from "../i18n.js";
 
 /** What the UI shows about the OpenAI tunnel. Never contains the key. */
 export interface TunnelView {
@@ -28,12 +29,12 @@ export interface TunnelDeps {
 const ID_RE = /^[A-Za-z0-9_-]{1,128}$/;
 
 export function validateTunnelId(id: string): string | undefined {
-  return ID_RE.test(id) ? undefined : "Tunnel ID must be 1-128 letters, digits, '_' or '-'.";
+  return ID_RE.test(id) ? undefined : tr("Tunnel ID must be 1-128 letters, digits, '_' or '-'.");
 }
 
 export function validateKey(key: string): string | undefined {
   // eslint-disable-next-line no-control-regex
-  if (key.length < 8 || key.length > 4096 || /[\s\u0000-\u001f\u007f]/.test(key)) return "That does not look like an API key (no spaces or control characters, at least 8 characters).";
+  if (key.length < 8 || key.length > 4096 || /[\s\u0000-\u001f\u007f]/.test(key)) return tr("That does not look like an API key (no spaces or control characters, at least 8 characters).");
   return undefined;
 }
 
@@ -86,7 +87,7 @@ export class OpenAiTunnel {
     try {
       status = await this.d.request("tunnel.openai.status", {});
     } catch (e) {
-      this.set({ ...b, hasCredential, blocker: "not attached to the gateway" });
+      this.set({ ...b, hasCredential, blocker: tr("not attached to the gateway") });
       this.d.log(`tunnel status unavailable: ${sanitizeDiagnostic(e instanceof Error ? e.message : "error")}`);
       return;
     }
@@ -94,7 +95,7 @@ export class OpenAiTunnel {
     const want = b.enabled && hasCredential && validateTunnelId(b.tunnelId) === undefined;
     if (!want) {
       if (configured) status = await this.d.request("tunnel.openai.clear", {});
-      const blocker = !b.enabled ? undefined : b.tunnelId === "" ? "set the tunnel ID" : validateTunnelId(b.tunnelId) ?? (!hasCredential ? "store the tunnel API key" : undefined);
+      const blocker = !b.enabled ? undefined : b.tunnelId === "" ? tr("set the tunnel ID") : validateTunnelId(b.tunnelId) ?? (!hasCredential ? tr("store the tunnel API key") : undefined);
       this.set({ ...b, hasCredential, ...fromStatus(status), blocker });
       return;
     }
@@ -121,7 +122,7 @@ export class OpenAiTunnel {
       try {
         this.set({ ...b, hasCredential, ...fromStatus(await this.d.request("tunnel.openai.status", {})) });
       } catch {
-        this.set({ ...b, hasCredential, blocker: "not attached to the gateway" });
+        this.set({ ...b, hasCredential, blocker: tr("not attached to the gateway") });
       }
     });
   }

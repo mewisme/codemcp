@@ -3,6 +3,7 @@ import type { BridgeClient } from "./bridge.js";
 import type { Coordination } from "./coordination.js";
 import type { GatewaySupervisor } from "./supervisor.js";
 import type { CompanionState, Snapshot } from "./status.js";
+import { tr } from "../i18n.js";
 
 export interface RuntimeDeps {
   bridge: BridgeClient;
@@ -75,7 +76,7 @@ export class Runtime {
     } catch (e) {
       if (this.disposed) return;
       const code = e instanceof ProtocolError ? e.code : "Internal";
-      const reason = sanitizeDiagnostic(e instanceof Error ? e.message : "connection failed");
+      const reason = sanitizeDiagnostic(e instanceof Error ? e.message : tr("connection failed"));
       this.set(code === "ProtocolMismatch" ? { state: "incompatible", reason } : { state: "missing", reason });
     }
   }
@@ -95,7 +96,7 @@ export class Runtime {
           await this.deps.bridge.call("ping", {}, 3000);
         } catch (e: unknown) {
           if (this.disposed) return;
-          const reason = sanitizeDiagnostic(e instanceof Error ? e.message : "ping failed");
+          const reason = sanitizeDiagnostic(e instanceof Error ? e.message : tr("ping failed"));
           this.deps.log(`workspace host unreachable: ${reason}`);
           this.set({ state: "disconnected", reason });
           void this.deps.coordination.setHostConnected(false);

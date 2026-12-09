@@ -1,4 +1,3 @@
-import { readFileSync } from "node:fs";
 import { dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import { describe, expect, it } from "vitest";
@@ -13,6 +12,7 @@ import { workspaceRows } from "../src/ui/presentation/sidebar.js";
 import { applyUi, knownTarget } from "../src/ui/presentation/targets.js";
 import { GRANT, STATUS } from "./support/oauth.js";
 import { coord, info, snap, state } from "./support/ui-state.js";
+import { manifestText } from "./support/manifest.js";
 
 const status = (over: Record<string, unknown> = {}): OAuthStatus => parseOAuthStatus({ ...STATUS, ...over })!;
 const grants = (rows: unknown[], total = rows.length, offset = 0): GrantPage => parseGrantPage({ grants: rows, total }, offset)!;
@@ -199,7 +199,7 @@ describe("authorized clients", () => {
 });
 
 describe("what a page button can reach", () => {
-  const manifest = JSON.parse(readFileSync(join(resolve(dirname(fileURLToPath(import.meta.url)), ".."), "package.json"), "utf8")) as { contributes: { commands: { command: string; title: string; category: string }[] } };
+  const manifest = JSON.parse(manifestText(join(resolve(dirname(fileURLToPath(import.meta.url)), ".."), "package.json"))) as { contributes: { commands: { command: string; title: string; category: string }[] } };
   const titles = new Map(manifest.contributes.commands.map((c) => [c.command, c]));
 
   it("contributes the three commands the product asks for, with their exact titles", () => {

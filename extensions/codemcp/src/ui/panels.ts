@@ -1,5 +1,6 @@
 import * as vscode from "vscode";
 import { sanitizeDiagnostic } from "@codemcp/protocol";
+import { tr } from "../i18n.js";
 import type { Approvals } from "./approvals.js";
 import { cancelAgent, checkReadiness, chooseBrowser, configureConnector, copyResult, disableManaged, enableManaged, setMaxAgents, setProfileFolder, showAgents, type ManagedFlowDeps } from "./managed-flow.js";
 import { isManagedAgentId, type ManagedConfig } from "./managed.js";
@@ -85,12 +86,12 @@ export class NodeTree implements vscode.TreeDataProvider<Node>, vscode.Disposabl
   }
 }
 
-const MODE_CHOICES: Choice<AuthMode>[] = AUTH_MODES.map((m) => ({ label: MODE_LABELS[m].label, detail: MODE_LABELS[m].text, value: m }));
+const modeChoices = (): Choice<AuthMode>[] => AUTH_MODES.map((m) => ({ label: MODE_LABELS[m].label, detail: MODE_LABELS[m].text, value: m }));
 
 /** Tasks whose chat tab was already closed after they ended. */
 const closedChats = new Set<string>();
 
-const err = (e: unknown): string => sanitizeDiagnostic(e instanceof Error ? e.message : "request failed");
+const err = (e: unknown): string => sanitizeDiagnostic(e instanceof Error ? e.message : tr("request failed"));
 
 /** An id passed by a sidebar row (a node), a button (a string) or nobody (a Command Palette run). */
 function idOf(arg: unknown): string | undefined {
@@ -143,7 +144,7 @@ export function registerPanels(context: vscode.ExtensionContext, d: PanelDeps): 
   let policyFor = "";
 
   const guard = (what: string, fn: () => Promise<void>) => async (): Promise<void> => {
-    try { await fn(); } catch (e) { void vscode.window.showErrorMessage(`CodeMCP: could not ${what}: ${err(e)}`); }
+    try { await fn(); } catch (e) { void vscode.window.showErrorMessage(tr("CodeMCP: could not {0}: {1}", what, err(e))); }
   };
   const flow: FlowDeps = {
     gateway: d.gateway,
@@ -166,14 +167,14 @@ export function registerPanels(context: vscode.ExtensionContext, d: PanelDeps): 
     const id = idOf(arg) ?? (arg === undefined ? views.agents.selection[0]?.ref : undefined);
     if (id !== undefined) {
       const row = rows.find((r) => r.agentId === id);
-      if (!row) throw new Error("that chat task no longer exists");
+      if (!row) throw new Error(tr("that chat task no longer exists"));
       return row;
     }
     const eligible = rows.filter(fits);
-    if (eligible.length === 0) { void vscode.window.showInformationMessage("CodeMCP: no chat task needs that right now."); return undefined; }
+    if (eligible.length === 0) { void vscode.window.showInformationMessage(tr("CodeMCP: no chat task needs that right now.")); return undefined; }
     if (eligible.length === 1) return eligible[0];
     const now = Date.now();
-    const pick = await vscode.window.showQuickPick(eligible.map((r) => { const s = agentSummary(r, now); return { label: s.purpose, description: `${s.status} · ${s.providerName}`, row: r }; }), { title, placeHolder: "Choose a chat task" });
+    const pick = await vscode.window.showQuickPick(eligible.map((r) => { const s = agentSummary(r, now); return { label: s.purpose, description: `${s.status} · ${s.providerName}`, row: r }; }), { title, placeHolder: tr("Choose a chat task") });
     return pick?.row;
   };
   const taskRef = (r: AgentRow): TaskRef => ({ agentId: r.agentId, provider: r.provider, attempt: r.attempt ?? 1 });
@@ -185,8 +186,8 @@ export function registerPanels(context: vscode.ExtensionContext, d: PanelDeps): 
       const row = rows.find((r) => r.id === id);
       return row ? { id: row.id, name: row.name } : undefined;
     }
-    if (rows.length === 0) throw new Error("the gateway has not reported any provider yet");
-    const pick = await vscode.window.showQuickPick(rows.map((r) => ({ label: providerName(r.id), description: r.status.replace(/_/g, " "), ref: { id: r.id, name: r.name } })), { title, placeHolder: "Choose a provider" });
+    if (rows.length === 0) throw new Error(tr("the gateway has not reported any provider yet"));
+    const pick = await vscode.window.showQuickPick(rows.map((r) => ({ label: providerName(r.id), description: r.status.replace(/_/g, " "), ref: { id: r.id, name: r.name } })), { title, placeHolder: tr("Choose a provider") });
     return pick?.ref;
   };
   const oauthFlow: OAuthFlowDeps = {
@@ -211,7 +212,7 @@ export function registerPanels(context: vscode.ExtensionContext, d: PanelDeps): 
   const after = (t: Topic[]) => async (): Promise<void> => { await store.fetch(t); };
 
   const confirmCancel = async (row: AgentRow): Promise<void> => {
-    const ok = await confirmPick(`Cancel the chat task “${taskTitle(row)}”?`, "It stops waiting for you and its chat tab is closed. Nothing was sent by CodeMCP and nothing is undone in the provider's chat.", "Cancel task");
+    const ok = await confirmPick(tr("Cancel the chat task “{0}”?", taskTitle(row)), tr("It stops waiting for you and its chat tab is closed. Nothing was sent by CodeMCP and nothing is undone in the provider's chat."), tr("Cancel task"));
     const identity = d.identity();
     if (ok && identity) {
       await d.host("agents.monitor", { identity, cancel: row.agentId });
@@ -230,48 +231,48 @@ export function registerPanels(context: vscode.ExtensionContext, d: PanelDeps): 
     ...Object.values(views),
     ...Object.values(views).map((v) => v.onDidChangeVisibility(() => { syncWatch(); for (const t of Object.values(trees)) t.refresh(); })),
     vscode.commands.registerCommand("codemcp.controlCenter.open", (route?: unknown, target?: unknown) => center.open(route, target)),
-    vscode.commands.registerCommand("codemcp.views.refresh", guard("refresh", async () => { await store.fetch([...store.watchedTopics()]); for (const t of Object.values(trees)) t.refresh(); })),
-    vscode.commands.registerCommand("codemcp.diagnostics.copy", guard("copy diagnostics", async () => {
+    vscode.commands.registerCommand("codemcp.views.refresh", guard(tr("refresh"), async () => { await store.fetch([...store.watchedTopics()]); for (const t of Object.values(trees)) t.refresh(); })),
+    vscode.commands.registerCommand("codemcp.diagnostics.copy", guard(tr("copy diagnostics"), async () => {
       await store.fetch(["info", "providers"]);
       await vscode.env.clipboard.writeText(diagnosticsText(store.state()));
-      void vscode.window.showInformationMessage("CodeMCP: diagnostics copied (no tokens, keys, URLs' queries or local paths).");
+      void vscode.window.showInformationMessage(tr("CodeMCP: diagnostics copied (no tokens, keys, URLs' queries or local paths)."));
     })),
     vscode.commands.registerCommand("codemcp.settings.open", () => vscode.commands.executeCommand("workbench.action.openSettings", "@ext:mewisme.codemcp")),
-    vscode.commands.registerCommand("codemcp.agent.cancel", (arg?: unknown) => guard("cancel the chat task", async () => { const r = await pickTask(arg, active, "Cancel a chat task"); if (r) await confirmCancel(r); })()),
-    vscode.commands.registerCommand("codemcp.agent.revive", (arg?: unknown) => guard("start the chat task again", async () => {
+    vscode.commands.registerCommand("codemcp.agent.cancel", (arg?: unknown) => guard(tr("cancel the chat task"), async () => { const r = await pickTask(arg, active, tr("Cancel a chat task")); if (r) await confirmCancel(r); })()),
+    vscode.commands.registerCommand("codemcp.agent.revive", (arg?: unknown) => guard(tr("start the chat task again"), async () => {
       const identity = d.identity();
-      const r = await pickTask(arg, (x) => x.resumable === true, "Start a chat task again");
+      const r = await pickTask(arg, (x) => x.resumable === true, tr("Start a chat task again"));
       if (!r || !identity) return;
-      const message = await vscode.window.showInputBox({ title: `Start “${taskTitle(r)}” again as a new conversation`, prompt: "A new attempt opens a NEW private chat and starts from this message. The earlier chat cannot be resumed and its prompt is not resubmitted.", ignoreFocusOut: true });
+      const message = await vscode.window.showInputBox({ title: tr("Start “{0}” again as a new conversation", taskTitle(r)), prompt: tr("A new attempt opens a NEW private chat and starts from this message. The earlier chat cannot be resumed and its prompt is not resubmitted."), ignoreFocusOut: true });
       if (message === undefined || message.trim() === "") return;
       await d.host("agents.monitor", { identity, revive: r.agentId, message });
       await after(["agents"])();
     })()),
-    vscode.commands.registerCommand("codemcp.agent.openChat", (arg?: unknown) => guard("open the chat", async () => {
-      const r = await pickTask(arg, (x) => x.state === "needs_user_action" || x.state === "awaiting_login", "Open the chat of a task");
+    vscode.commands.registerCommand("codemcp.agent.openChat", (arg?: unknown) => guard(tr("open the chat"), async () => {
+      const r = await pickTask(arg, (x) => x.state === "needs_user_action" || x.state === "awaiting_login", tr("Open the chat of a task"));
       if (r) { const t = taskRef(r); if (await openPrivateChat(flow, t)) await copyPrompt(flow, t); await after(["agents"])(); }
     })()),
-    vscode.commands.registerCommand("codemcp.agent.copyPrompt", (arg?: unknown) => guard("copy the prompt", async () => { const r = await pickTask(arg, (x) => x.state === "needs_user_action", "Copy the prompt of a task"); if (r) await copyPrompt(flow, taskRef(r)); })()),
-    vscode.commands.registerCommand("codemcp.agent.pasteReply", (arg?: unknown) => guard("hand back the reply", async () => { const r = await pickTask(arg, (x) => x.state === "needs_user_action" || x.state === "idle", "Hand back the reply of a task"); if (r) { await pasteReply(flow, taskRef(r)); await after(["agents"])(); } })()),
-    vscode.commands.registerCommand("codemcp.agent.viewResult", (arg?: unknown) => guard("show the reply", async () => {
-      const r = await pickTask(arg, (x) => x.result !== undefined && x.result !== null, "Show the reply of a task");
+    vscode.commands.registerCommand("codemcp.agent.copyPrompt", (arg?: unknown) => guard(tr("copy the prompt"), async () => { const r = await pickTask(arg, (x) => x.state === "needs_user_action", tr("Copy the prompt of a task")); if (r) await copyPrompt(flow, taskRef(r)); })()),
+    vscode.commands.registerCommand("codemcp.agent.pasteReply", (arg?: unknown) => guard(tr("hand back the reply"), async () => { const r = await pickTask(arg, (x) => x.state === "needs_user_action" || x.state === "idle", tr("Hand back the reply of a task")); if (r) { await pasteReply(flow, taskRef(r)); await after(["agents"])(); } })()),
+    vscode.commands.registerCommand("codemcp.agent.viewResult", (arg?: unknown) => guard(tr("show the reply"), async () => {
+      const r = await pickTask(arg, (x) => x.result !== undefined && x.result !== null, tr("Show the reply of a task"));
       if (!r) return;
       const body = r.resultJson !== undefined && r.resultJson !== null ? JSON.stringify(r.resultJson, null, 2) : (r.result ?? "");
-      if (body === "") { void vscode.window.showInformationMessage("CodeMCP: this task has no stored reply."); return; }
-      const doc = await vscode.workspace.openTextDocument({ content: `<!-- Reply you handed back for “${taskTitle(r)}”. Untrusted text: it cannot run tools, edit files or commit. -->\n\n${body}`, language: "markdown" });
+      if (body === "") { void vscode.window.showInformationMessage(tr("CodeMCP: this task has no stored reply.")); return; }
+      const doc = await vscode.workspace.openTextDocument({ content: `<!-- ${tr("Reply you handed back for “{0}”. Untrusted text: it cannot run tools, edit files or commit.", taskTitle(r))} -->\n\n${body}`, language: "markdown" });
       await vscode.window.showTextDocument(doc, { preview: true });
     })()),
-    vscode.commands.registerCommand("codemcp.provider.login", (arg?: unknown) => guard("open the sign-in tab", async () => { const r = await pickProvider(arg, "Log in to a provider"); if (r) { await providerLogin(flow, r); await after(["providers"])(); } })()),
-    vscode.commands.registerCommand("codemcp.provider.done", (arg?: unknown) => guard("finish signing in", async () => { const r = await pickProvider(arg, "Finish signing in"); if (r) { const s = await providerDone(flow, r); void vscode.window.showInformationMessage(`CodeMCP: ${r.name}: ${s}`); await after(["providers"])(); } })()),
-    vscode.commands.registerCommand("codemcp.provider.verify", (arg?: unknown) => guard("check the sign-in", async () => { const r = await pickProvider(arg, "Check a sign-in"); if (r) { const s = await providerVerify(flow, r); void vscode.window.showInformationMessage(`CodeMCP: ${r.name}: ${s}`); await after(["providers"])(); } })()),
-    vscode.commands.registerCommand("codemcp.provider.disconnect", (arg?: unknown) => guard("disconnect", async () => { const r = await pickProvider(arg, "Disconnect a provider"); if (r) { await providerDisconnect(flow, r); await after(["providers"])(); } })()),
-    vscode.commands.registerCommand("codemcp.provider.forget", (arg?: unknown) => guard("forget the sign-in data", async () => { const r = await pickProvider(arg, "Forget a provider's sign-in data"); if (r) { await providerForget(flow, r); await after(["providers"])(); } })()),
-    vscode.commands.registerCommand("codemcp.browser.closeAll", guard("close browser sessions", async () => {
-      const ok = await confirmPick("Close every CodeMCP browser session?", "Open pages are discarded. Nothing is signed out in your own browser.", "Close sessions");
+    vscode.commands.registerCommand("codemcp.provider.login", (arg?: unknown) => guard(tr("open the sign-in tab"), async () => { const r = await pickProvider(arg, tr("Log in to a provider")); if (r) { await providerLogin(flow, r); await after(["providers"])(); } })()),
+    vscode.commands.registerCommand("codemcp.provider.done", (arg?: unknown) => guard(tr("finish signing in"), async () => { const r = await pickProvider(arg, tr("Finish signing in")); if (r) { const s = await providerDone(flow, r); void vscode.window.showInformationMessage(tr("CodeMCP: {0}: {1}", r.name, s)); await after(["providers"])(); } })()),
+    vscode.commands.registerCommand("codemcp.provider.verify", (arg?: unknown) => guard(tr("check the sign-in"), async () => { const r = await pickProvider(arg, tr("Check a sign-in")); if (r) { const s = await providerVerify(flow, r); void vscode.window.showInformationMessage(tr("CodeMCP: {0}: {1}", r.name, s)); await after(["providers"])(); } })()),
+    vscode.commands.registerCommand("codemcp.provider.disconnect", (arg?: unknown) => guard(tr("disconnect"), async () => { const r = await pickProvider(arg, tr("Disconnect a provider")); if (r) { await providerDisconnect(flow, r); await after(["providers"])(); } })()),
+    vscode.commands.registerCommand("codemcp.provider.forget", (arg?: unknown) => guard(tr("forget the sign-in data"), async () => { const r = await pickProvider(arg, tr("Forget a provider's sign-in data")); if (r) { await providerForget(flow, r); await after(["providers"])(); } })()),
+    vscode.commands.registerCommand("codemcp.browser.closeAll", guard(tr("close browser sessions"), async () => {
+      const ok = await confirmPick(tr("Close every CodeMCP browser session?"), tr("Open pages are discarded. Nothing is signed out in your own browser."), tr("Close sessions"));
       if (ok) { await d.gateway("browser.closeAll", {}); await after(["providers"])(); }
     })),
     // Operations: the Stop button, the sidebar and the Command Palette all end up here; the gateway is asked only after the Quick Pick confirmation.
-    vscode.commands.registerCommand("codemcp.operations.stop", (arg?: unknown) => guard("stop the operation", async () => {
+    vscode.commands.registerCommand("codemcp.operations.stop", (arg?: unknown) => guard(tr("stop the operation"), async () => {
       await store.fetch(["operations"]);
       const facts = store.state().operations;
       const all = [...(facts?.items ?? []), ...(facts?.blockers ?? [])];
@@ -279,53 +280,53 @@ export function registerPanels(context: vscode.ExtensionContext, d: PanelDeps): 
       let op: OperationView | undefined;
       if (id !== undefined) {
         op = all.find((o) => o.id === id);
-        if (!op) throw new Error("that operation no longer exists");
+        if (!op) throw new Error(tr("that operation no longer exists"));
       } else {
         const stoppable = (facts?.items ?? []).filter((o) => operationRow(o, Date.now()).canStop);
-        if (stoppable.length === 0) { void vscode.window.showInformationMessage("CodeMCP: no running operation can be stopped by CodeMCP right now."); return; }
-        const chosen = await ops.ui.choose<string>("Stop an operation", "Choose what to stop. You are asked to confirm next.", stoppable.map((o) => { const r = operationRow(o, Date.now()); return { label: `${r.kindLabel}: ${r.title}`, description: `caller ${r.caller} · running ${r.duration}`, value: o.id }; }));
+        if (stoppable.length === 0) { void vscode.window.showInformationMessage(tr("CodeMCP: no running operation can be stopped by CodeMCP right now.")); return; }
+        const chosen = await ops.ui.choose<string>(tr("Stop an operation"), tr("Choose what to stop. You are asked to confirm next."), stoppable.map((o) => { const r = operationRow(o, Date.now()); return { label: `${r.kindLabel}: ${r.title}`, description: tr("caller {0} · running {1}", r.caller, r.duration), value: o.id }; }));
         op = stoppable.find((o) => o.id === chosen);
       }
       if (op) await stopOperation(ops, op);
     })()),
     vscode.commands.registerCommand("codemcp.operations.show", () => center.open("operations")),
-    vscode.commands.registerCommand("codemcp.permissions.setMode", (arg?: unknown) => guard("change the permission mode", async () => {
-      if (arg !== undefined && !isModeId(arg)) throw new Error("that is not a permission mode");
+    vscode.commands.registerCommand("codemcp.permissions.setMode", (arg?: unknown) => guard(tr("change the permission mode"), async () => {
+      if (arg !== undefined && !isModeId(arg)) throw new Error(tr("that is not a permission mode"));
       let mode: ModeId | undefined = arg;
       if (mode === undefined) { await store.fetch(["policy"]); mode = await chooseMode(ops, store.state().policy?.mode); }
       if (mode !== undefined) await setMode(ops, mode);
     })()),
-    vscode.commands.registerCommand("codemcp.permissions.reset", guard("reset the permission mode", async () => { await setMode(ops, "ask"); })),
+    vscode.commands.registerCommand("codemcp.permissions.reset", guard(tr("reset the permission mode"), async () => { await setMode(ops, "ask"); })),
     // OAuth: every question is a native Quick Pick or Input Box; the gateway is called after an explicit answer (see oauth-flow.ts).
     d.oauthConsent.onDidChange(() => { void store.fetch(["oauth"]).catch(() => undefined); }),
-    vscode.commands.registerCommand("codemcp.oauth.reviewPending", guard("review the pending connection", () => reviewPending(oauthFlow))),
-    vscode.commands.registerCommand("codemcp.oauth.showClients", guard("list the authorized clients", () => showClients(oauthFlow))),
-    vscode.commands.registerCommand("codemcp.oauth.copyUrl", guard("copy the OAuth MCP URL", () => copyUrl(oauthFlow))),
-    vscode.commands.registerCommand("codemcp.oauth.enable", guard("turn OAuth on", () => enableOAuth(oauthFlow))),
-    vscode.commands.registerCommand("codemcp.oauth.disable", guard("turn OAuth off", async () => { await disableOAuth(oauthFlow); })),
-    vscode.commands.registerCommand("codemcp.oauth.setPublicUrl", guard("set the OAuth public URL", () => setPublicUrl(oauthFlow))),
-    vscode.commands.registerCommand("codemcp.oauth.test", guard("test OAuth", () => testConnection(oauthFlow))),
-    vscode.commands.registerCommand("codemcp.oauth.setMode", (arg?: unknown) => guard("change how MCP clients authenticate", async () => {
-      if (arg !== undefined && !isAuthMode(arg)) throw new Error("that is not an authentication mode");
-      const mode = arg ?? (await oauthFlow.ui.choose("CodeMCP: how MCP clients authenticate", "Choose a mode. You are asked to confirm when it exposes more.", MODE_CHOICES));
+    vscode.commands.registerCommand("codemcp.oauth.reviewPending", guard(tr("review the pending connection"), () => reviewPending(oauthFlow))),
+    vscode.commands.registerCommand("codemcp.oauth.showClients", guard(tr("list the authorized clients"), () => showClients(oauthFlow))),
+    vscode.commands.registerCommand("codemcp.oauth.copyUrl", guard(tr("copy the OAuth MCP URL"), () => copyUrl(oauthFlow))),
+    vscode.commands.registerCommand("codemcp.oauth.enable", guard(tr("turn OAuth on"), () => enableOAuth(oauthFlow))),
+    vscode.commands.registerCommand("codemcp.oauth.disable", guard(tr("turn OAuth off"), async () => { await disableOAuth(oauthFlow); })),
+    vscode.commands.registerCommand("codemcp.oauth.setPublicUrl", guard(tr("set the OAuth public URL"), () => setPublicUrl(oauthFlow))),
+    vscode.commands.registerCommand("codemcp.oauth.test", guard(tr("test OAuth"), () => testConnection(oauthFlow))),
+    vscode.commands.registerCommand("codemcp.oauth.setMode", (arg?: unknown) => guard(tr("change how MCP clients authenticate"), async () => {
+      if (arg !== undefined && !isAuthMode(arg)) throw new Error(tr("that is not an authentication mode"));
+      const mode = arg ?? (await oauthFlow.ui.choose(tr("CodeMCP: how MCP clients authenticate"), tr("Choose a mode. You are asked to confirm when it exposes more."), modeChoices()));
       if (mode !== undefined) await setAuthMode(oauthFlow, mode);
     })()),
-    vscode.commands.registerCommand("codemcp.oauth.revoke", (arg?: unknown) => guard("revoke the client", async () => {
+    vscode.commands.registerCommand("codemcp.oauth.revoke", (arg?: unknown) => guard(tr("revoke the client"), async () => {
       if (typeof arg === "string" && GRANT_ID.test(arg)) await revokeGrant(oauthFlow, arg);
       else await showClients(oauthFlow);
     })()),
-    vscode.commands.registerCommand("codemcp.oauth.revokeAll", guard("revoke the clients", () => revokeAll(oauthFlow))),
+    vscode.commands.registerCommand("codemcp.oauth.revokeAll", guard(tr("revoke the clients"), () => revokeAll(oauthFlow))),
     // Managed agents: native Quick Picks and Input Boxes; the gateway is called only after an explicit answer (see managed-flow.ts).
-    vscode.commands.registerCommand("codemcp.managed.enable", guard("turn managed agents on", () => enableManaged(managedFlow))),
-    vscode.commands.registerCommand("codemcp.managed.disable", guard("turn managed agents off", async () => { await disableManaged(managedFlow); })),
-    vscode.commands.registerCommand("codemcp.managed.check", guard("check managed agents", () => checkReadiness(managedFlow))),
-    vscode.commands.registerCommand("codemcp.managed.configureConnector", guard("set the managed agents connector", () => configureConnector(managedFlow))),
-    vscode.commands.registerCommand("codemcp.managed.chooseBrowser", guard("choose the managed agents browser", () => chooseBrowser(managedFlow))),
-    vscode.commands.registerCommand("codemcp.managed.setProfile", guard("set the managed agents Chrome profile folder", () => setProfileFolder(managedFlow))),
-    vscode.commands.registerCommand("codemcp.managed.setMaxAgents", guard("set how many managed agents run at once", () => setMaxAgents(managedFlow))),
-    vscode.commands.registerCommand("codemcp.managed.showAgents", guard("list the managed agents", () => showAgents(managedFlow))),
-    vscode.commands.registerCommand("codemcp.managed.cancel", (arg?: unknown) => guard("cancel the managed agent", () => cancelAgent(managedFlow, managedId(arg)))()),
-    vscode.commands.registerCommand("codemcp.managed.copyResult", (arg?: unknown) => guard("copy the managed agent's result", () => copyResult(managedFlow, managedId(arg)))()),
+    vscode.commands.registerCommand("codemcp.managed.enable", guard(tr("turn managed agents on"), () => enableManaged(managedFlow))),
+    vscode.commands.registerCommand("codemcp.managed.disable", guard(tr("turn managed agents off"), async () => { await disableManaged(managedFlow); })),
+    vscode.commands.registerCommand("codemcp.managed.check", guard(tr("check managed agents"), () => checkReadiness(managedFlow))),
+    vscode.commands.registerCommand("codemcp.managed.configureConnector", guard(tr("set the managed agents connector"), () => configureConnector(managedFlow))),
+    vscode.commands.registerCommand("codemcp.managed.chooseBrowser", guard(tr("choose the managed agents browser"), () => chooseBrowser(managedFlow))),
+    vscode.commands.registerCommand("codemcp.managed.setProfile", guard(tr("set the managed agents Chrome profile folder"), () => setProfileFolder(managedFlow))),
+    vscode.commands.registerCommand("codemcp.managed.setMaxAgents", guard(tr("set how many managed agents run at once"), () => setMaxAgents(managedFlow))),
+    vscode.commands.registerCommand("codemcp.managed.showAgents", guard(tr("list the managed agents"), () => showAgents(managedFlow))),
+    vscode.commands.registerCommand("codemcp.managed.cancel", (arg?: unknown) => guard(tr("cancel the managed agent"), () => cancelAgent(managedFlow, managedId(arg)))()),
+    vscode.commands.registerCommand("codemcp.managed.copyResult", (arg?: unknown) => guard(tr("copy the managed agent's result"), () => copyResult(managedFlow, managedId(arg)))()),
   );
   syncWatch();
   return {
@@ -356,7 +357,7 @@ export function registerPanels(context: vscode.ExtensionContext, d: PanelDeps): 
       const pv = policyView(s);
       const ov = operationsView(s);
       const waiting = approvalsWaiting(s);
-      return [`Permission mode: ${modeWords(pv)}`, ...(ov.state === "ready" ? [`${ov.running} running operation${ov.running === 1 ? "" : "s"}`] : []), ...(waiting > 0 ? [`${waiting} approval${waiting === 1 ? "" : "s"} waiting`] : [])];
+      return [tr("Permission mode: {0}", modeWords(pv)), ...(ov.state === "ready" ? [ov.running === 1 ? tr("1 running operation") : tr("{0} running operations", ov.running)] : []), ...(waiting > 0 ? [waiting === 1 ? tr("1 approval waiting") : tr("{0} approvals waiting", waiting)] : [])];
     },
   };
 }

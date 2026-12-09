@@ -4,6 +4,7 @@
 // prompt or claim token; `lastVisibleReply` is text read from a web page and `result` is what the child agent itself reported:
 // both are data to show as plain text, never markup and never a fact CodeMCP vouches for.
 import { ProtocolError } from "@codemcp/protocol";
+import { tr } from "../i18n.js";
 import { ingressLabel } from "./presentation/copy.js";
 
 export const MANAGED_STATES = ["queued", "starting", "working", "completion_pending", "idle", "fencing", "backoff", "completed", "partial", "blocked", "cancelled", "failed", "interrupted", "unknown"] as const;
@@ -286,36 +287,37 @@ export function parseManagedCancel(raw: unknown): ManagedCancel | undefined {
 }
 
 /** Throws the error the flows and the store report when an answer was unreadable. */
-export const unreadable = (what: string): ProtocolError => new ProtocolError("InvalidRequest", `the gateway sent ${what} this editor could not read`);
+export const unreadable = (what: string): ProtocolError => new ProtocolError("InvalidRequest", tr("the gateway sent {0} this editor could not read", what));
 
 // ------------------------------------------------------------------------------------------------ words
 
-export const MANAGED_TERMS = "Managed agents automate chatgpt.com in a browser. OpenAI's Terms of Use do not permit automated use of ChatGPT. This is your decision and your risk; it can stop working whenever ChatGPT's page changes. CodeMCP never signs in for you and never automates CAPTCHA, MFA or passkeys.";
-export const MANAGED_EXPLAINER = "A managed agent is a real ChatGPT Temporary Chat in a browser tab that CodeMCP types into by script. Its model calls CodeMCP tools through your own connector, on its own, without you sending anything. It is separate from Chat Tasks, where you send each prompt yourself and paste the reply back.";
-export const CHILD_ATTESTED = "Reported by the child agent through agent_complete. CodeMCP has not verified it.";
-export const UNTRUSTED_REPLY_NOTE = "Read from the ChatGPT page. It is diagnostic text only: it is not the result, it completes nothing and it is never acted on.";
-export const APPROVAL_BY_CHILD = "requested by an autonomous ChatGPT child agent, not by you or a connected client directly";
+export const managedTerms = (): string => tr("Managed agents automate chatgpt.com in a browser. OpenAI's Terms of Use do not permit automated use of ChatGPT. This is your decision and your risk; it can stop working whenever ChatGPT's page changes. CodeMCP never signs in for you and never automates CAPTCHA, MFA or passkeys.");
+export const managedExplainer = (): string => tr("A managed agent is a real ChatGPT Temporary Chat in a browser tab that CodeMCP types into by script. Its model calls CodeMCP tools through your own connector, on its own, without you sending anything. It is separate from Chat Tasks, where you send each prompt yourself and paste the reply back.");
+export const childAttested = (): string => tr("Reported by the child agent through agent_complete. CodeMCP has not verified it.");
+export const untrustedReplyNote = (): string => tr("Read from the ChatGPT page. It is diagnostic text only: it is not the result, it completes nothing and it is never acted on.");
+export const approvalByChild = (): string => tr("requested by an autonomous ChatGPT child agent, not by you or a connected client directly");
 
-export const BROWSER_LABELS: Record<Adapter, { label: string; detail: string }> = {
-  installed: { label: "Chrome profile (installed browser)", detail: "A separate Chrome profile folder you sign in to ChatGPT in once. Pages open in that browser." },
-  integrated: { label: "VS Code Integrated Browser", detail: "The editor's own browser tab. Sign in to ChatGPT there once." },
-};
+export function browserLabel(a: Adapter): { label: string; detail: string } {
+  return a === "installed"
+    ? { label: tr("Chrome profile (installed browser)"), detail: tr("A separate Chrome profile folder you sign in to ChatGPT in once. Pages open in that browser.") }
+    : { label: tr("VS Code Integrated Browser"), detail: tr("The editor's own browser tab. Sign in to ChatGPT there once.") };
+}
 
 export const READINESS_LABELS = (config: ManagedConfig): Record<ReadinessId, string> => ({
-  enabled: "Managed agents enabled",
-  browser: config.adapter === "installed" ? "Browser (Chrome profile)" : "Browser (VS Code Integrated Browser)",
-  signedIn: "Signed in to ChatGPT",
-  connector: config.connectorName !== "" ? `Connector “${config.connectorName}” verified` : "Connector verified",
-  storage: "Storage",
+  enabled: tr("Managed agents enabled"),
+  browser: config.adapter === "installed" ? tr("Browser (Chrome profile)") : tr("Browser (VS Code Integrated Browser)"),
+  signedIn: tr("Signed in to ChatGPT"),
+  connector: config.connectorName !== "" ? tr("Connector “{0}” verified", config.connectorName) : tr("Connector verified"),
+  storage: tr("Storage"),
 });
 export const READINESS_ORDER: readonly ReadinessId[] = READINESS_IDS;
 
 const PROBLEM_WORDS = (config: ManagedConfig): Record<ReadinessId, string> => ({
-  enabled: "managed agents are off",
-  browser: config.adapter === "installed" ? "the Chrome profile browser is not available" : "the Integrated Browser is not available",
-  signedIn: "you are not signed in to ChatGPT",
-  connector: config.connectorName !== "" ? `connector “${config.connectorName}” is not verified` : "no connector is set",
-  storage: "managed agent storage has a problem",
+  enabled: tr("managed agents are off"),
+  browser: config.adapter === "installed" ? tr("the Chrome profile browser is not available") : tr("the Integrated Browser is not available"),
+  signedIn: tr("you are not signed in to ChatGPT"),
+  connector: config.connectorName !== "" ? tr("connector “{0}” is not verified", config.connectorName) : tr("no connector is set"),
+  storage: tr("managed agent storage has a problem"),
 });
 
 /** The first failing readiness item in words, or undefined when none fails (an item the gateway did not report counts as failing). */
@@ -332,20 +334,20 @@ export interface StateInfo { label: string; meaning: string; tone: "ok" | "warn"
 
 /** One entry per state. `needs your action` never appears: a managed agent never waits for you, only for the gateway or ChatGPT. */
 export const STATE_INFO: Record<ManagedState, StateInfo> = {
-  queued: { label: "Queued", meaning: "Waiting for a free slot; only a few managed agents run at once.", tone: "neutral", icon: "clock", running: false, terminal: false },
-  starting: { label: "Starting", meaning: "Opening its ChatGPT Temporary Chat; it has not connected to CodeMCP yet.", tone: "neutral", icon: "sync", running: true, terminal: false },
-  working: { label: "Working", meaning: "Running on its own in ChatGPT and calling CodeMCP tools.", tone: "neutral", icon: "sync", running: true, terminal: false },
-  completion_pending: { label: "Finishing", meaning: "It reported a result; its last operations are finishing.", tone: "neutral", icon: "sync", running: true, terminal: false },
-  idle: { label: "Idle", meaning: "A turn is done; the parent can send a follow-up until it expires.", tone: "neutral", icon: "circle-outline", running: false, terminal: false },
-  fencing: { label: "Recovering: stopping the old attempt", meaning: "The old attempt's access was withdrawn and CodeMCP is closing its chat tab before it starts again.", tone: "warn", icon: "debug-restart", running: true, terminal: false },
-  backoff: { label: "Recovering: waiting to retry", meaning: "The attempt ended without a result; a new attempt starts after a short wait.", tone: "warn", icon: "debug-restart", running: true, terminal: false },
-  completed: { label: "Completed", meaning: "The child agent reported it finished the work.", tone: "ok", icon: "pass", running: false, terminal: true },
-  partial: { label: "Partly done", meaning: "The child agent reported only part of the work.", tone: "warn", icon: "warning", running: false, terminal: true },
-  blocked: { label: "Blocked", meaning: "The child agent reported it could not continue.", tone: "warn", icon: "stop-circle", running: false, terminal: true },
-  cancelled: { label: "Cancelled", meaning: "Cancelled; CodeMCP confirmed the attempt ended.", tone: "neutral", icon: "circle-slash", running: false, terminal: true },
-  failed: { label: "Failed", meaning: "It ended without a usable result.", tone: "error", icon: "error", running: false, terminal: true },
-  interrupted: { label: "Interrupted", meaning: "A restart or a change of workspace ended it.", tone: "warn", icon: "debug-disconnect", running: false, terminal: true },
-  unknown: { label: "Outcome unknown", meaning: "CodeMCP could not verify how the attempt ended; check the browser tab and Operations.", tone: "error", icon: "question", running: false, terminal: true },
+  queued: { get label() { return tr("Queued"); }, get meaning() { return tr("Waiting for a free slot; only a few managed agents run at once."); }, tone: "neutral", icon: "clock", running: false, terminal: false },
+  starting: { get label() { return tr("Starting"); }, get meaning() { return tr("Opening its ChatGPT Temporary Chat; it has not connected to CodeMCP yet."); }, tone: "neutral", icon: "sync", running: true, terminal: false },
+  working: { get label() { return tr("Working"); }, get meaning() { return tr("Running on its own in ChatGPT and calling CodeMCP tools."); }, tone: "neutral", icon: "sync", running: true, terminal: false },
+  completion_pending: { get label() { return tr("Finishing"); }, get meaning() { return tr("It reported a result; its last operations are finishing."); }, tone: "neutral", icon: "sync", running: true, terminal: false },
+  idle: { get label() { return tr("Idle"); }, get meaning() { return tr("A turn is done; the parent can send a follow-up until it expires."); }, tone: "neutral", icon: "circle-outline", running: false, terminal: false },
+  fencing: { get label() { return tr("Recovering: stopping the old attempt"); }, get meaning() { return tr("The old attempt's access was withdrawn and CodeMCP is closing its chat tab before it starts again."); }, tone: "warn", icon: "debug-restart", running: true, terminal: false },
+  backoff: { get label() { return tr("Recovering: waiting to retry"); }, get meaning() { return tr("The attempt ended without a result; a new attempt starts after a short wait."); }, tone: "warn", icon: "debug-restart", running: true, terminal: false },
+  completed: { get label() { return tr("Completed"); }, get meaning() { return tr("The child agent reported it finished the work."); }, tone: "ok", icon: "pass", running: false, terminal: true },
+  partial: { get label() { return tr("Partly done"); }, get meaning() { return tr("The child agent reported only part of the work."); }, tone: "warn", icon: "warning", running: false, terminal: true },
+  blocked: { get label() { return tr("Blocked"); }, get meaning() { return tr("The child agent reported it could not continue."); }, tone: "warn", icon: "stop-circle", running: false, terminal: true },
+  cancelled: { get label() { return tr("Cancelled"); }, get meaning() { return tr("Cancelled; CodeMCP confirmed the attempt ended."); }, tone: "neutral", icon: "circle-slash", running: false, terminal: true },
+  failed: { get label() { return tr("Failed"); }, get meaning() { return tr("It ended without a usable result."); }, tone: "error", icon: "error", running: false, terminal: true },
+  interrupted: { get label() { return tr("Interrupted"); }, get meaning() { return tr("A restart or a change of workspace ended it."); }, tone: "warn", icon: "debug-disconnect", running: false, terminal: true },
+  unknown: { get label() { return tr("Outcome unknown"); }, get meaning() { return tr("CodeMCP could not verify how the attempt ended; check the browser tab and Operations."); }, tone: "error", icon: "question", running: false, terminal: true },
 };
 
 export const isRunning = (s: ManagedState): boolean => STATE_INFO[s].running;
@@ -353,15 +355,24 @@ export const isTerminal = (s: ManagedState): boolean => STATE_INFO[s].terminal;
 /** Cancel is offered for every state that is not already over. */
 export const canCancel = (s: ManagedState): boolean => !STATE_INFO[s].terminal;
 
-export const RESULT_STATUS_WORDS: Record<string, string> = { completed: "Completed", partial: "Partly done", blocked: "Blocked", cancelled: "Cancelled", failed: "Failed" };
+export function resultStatusWord(status: string): string | undefined {
+  switch (status) {
+    case "completed": return tr("Completed");
+    case "partial": return tr("Partly done");
+    case "blocked": return tr("Blocked");
+    case "cancelled": return tr("Cancelled");
+    case "failed": return tr("Failed");
+    default: return undefined;
+  }
+}
 
 /** What happened after Cancel, as the gateway reported it. "Stopped" is only ever said for a confirmed `cancelled`. */
 export function cancelOutcome(c: ManagedCancel): { text: string; confirmed: boolean } {
-  if (c.state === "cancelled" && c.confirmed) return { text: "Cancelled: CodeMCP confirmed the agent ended and its chat tab is closed.", confirmed: true };
-  if (c.state === "fencing") return { text: "Cancel requested, not confirmed yet: the agent's access was withdrawn and CodeMCP is still closing its chat tab.", confirmed: false };
-  if (c.state === "unknown") return { text: "Cancel requested, but the outcome is unknown: CodeMCP could not confirm the agent ended. Check Operations and the browser tab.", confirmed: false };
-  if (isTerminal(c.state)) return { text: `Nothing to cancel: the agent had already ended (${STATE_INFO[c.state].label.toLowerCase()}).`, confirmed: false };
-  return { text: `Cancel requested, not confirmed: the agent is now “${STATE_INFO[c.state].label.toLowerCase()}”.`, confirmed: false };
+  if (c.state === "cancelled" && c.confirmed) return { text: tr("Cancelled: CodeMCP confirmed the agent ended and its chat tab is closed."), confirmed: true };
+  if (c.state === "fencing") return { text: tr("Cancel requested, not confirmed yet: the agent's access was withdrawn and CodeMCP is still closing its chat tab."), confirmed: false };
+  if (c.state === "unknown") return { text: tr("Cancel requested, but the outcome is unknown: CodeMCP could not confirm the agent ended. Check Operations and the browser tab."), confirmed: false };
+  if (isTerminal(c.state)) return { text: tr("Nothing to cancel: the agent had already ended ({0}).", STATE_INFO[c.state].label.toLowerCase()), confirmed: false };
+  return { text: tr("Cancel requested, not confirmed: the agent is now “{0}”.", STATE_INFO[c.state].label.toLowerCase()), confirmed: false };
 }
 
 /** The approval "Managed agent" facts the editor learned about a child, by its id. */

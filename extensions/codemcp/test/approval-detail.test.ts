@@ -305,7 +305,7 @@ describe("detail page markup", () => {
     expect(html).toContain("⟦U+202E⟧");
     expect(html).toContain("⟦U+0000⟧");
     expect(html).toContain("out of date");
-    expect(html.match(/<script/g)).toHaveLength(1);
+    expect(html.match(/<script(?![^>]*application\/json)/g)).toHaveLength(1); // the only executable script; the translation table is inert JSON data
     expect(html).toContain('data-choice="allowOnce"');
     expect(html).toContain('data-choice="deny"');
     expect(html).not.toContain('data-choice="allowSession"');

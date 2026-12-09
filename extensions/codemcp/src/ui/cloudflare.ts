@@ -1,4 +1,5 @@
 import { sanitizeDiagnostic } from "@codemcp/protocol";
+import { tr } from "../i18n.js";
 
 /** States of an embedded Cloudflare tunnel as the gateway reports them. Only `ready` means requests can arrive. */
 export type CfState = "connecting" | "waiting_for_remote_config" | "ready" | "retrying" | "auth_failed" | "failed" | "stopping" | "stopped";
@@ -52,12 +53,12 @@ export interface CloudflareDeps {
 
 /** What is missing before a Named Tunnel can start, in the order the user should fix it. */
 export function namedBlocker(s: NamedSettings, hasToken: boolean): string | undefined {
-  if (!hasToken) return "store the tunnel token (CodeMCP: Cloudflare: Set Named Tunnel Token)";
-  if (s.hostname.trim() === "") return "set codemcp.cloudflare.named.hostname";
+  if (!hasToken) return tr("store the tunnel token (CodeMCP: Cloudflare: Set Named Tunnel Token)");
+  if (s.hostname.trim() === "") return tr("set codemcp.cloudflare.named.hostname");
   if (s.authMode === "oauth") return undefined;
-  if (s.teamDomain.trim() === "") return "set codemcp.cloudflare.named.teamDomain";
-  if (s.audience.trim() === "") return "set codemcp.cloudflare.named.audience";
-  if (s.allowedCallers.length === 0) return "list at least one allowed caller (Access alone is not authorization)";
+  if (s.teamDomain.trim() === "") return tr("set codemcp.cloudflare.named.teamDomain");
+  if (s.audience.trim() === "") return tr("set codemcp.cloudflare.named.audience");
+  if (s.allowedCallers.length === 0) return tr("list at least one allowed caller (Access alone is not authorization)");
   return undefined;
 }
 
@@ -122,7 +123,7 @@ export class CloudflareTunnels {
     try {
       status = await this.d.request("tunnel.cloudflare.status", {});
     } catch (e) {
-      this.set({ ...this.current, namedEnabled: s.enabled, hasNamedToken, blocker: "not attached to the gateway", stale: true });
+      this.set({ ...this.current, namedEnabled: s.enabled, hasNamedToken, blocker: tr("not attached to the gateway"), stale: true });
       this.d.log(`cloudflare status unavailable: ${sanitizeDiagnostic(e instanceof Error ? e.message : "error")}`);
       return;
     }
@@ -155,7 +156,7 @@ export class CloudflareTunnels {
       } catch (e) {
         const why = sanitizeDiagnostic(e instanceof Error ? e.message : "error");
         this.d.log(`cloudflare configure refused: ${why}`);
-        this.set({ namedEnabled: true, hasNamedToken, named: slot(named), quick: slot(status["quick"]), blocker: `the gateway refused the configuration: ${why}` });
+        this.set({ namedEnabled: true, hasNamedToken, named: slot(named), quick: slot(status["quick"]), blocker: tr("the gateway refused the configuration: {0}", why) });
         return;
       }
     }

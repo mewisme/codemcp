@@ -3,6 +3,7 @@ import { chmodSync, existsSync } from "node:fs";
 import {
   MAX_FRAME_BYTES, ProtocolError, encodeEnvelope, makeRequest, parseEnvelope, unwrapResponse, type Envelope,
 } from "@codemcp/protocol";
+import { tr } from "../i18n.js";
 
 export type GatewayState =
   | { state: "stopped" }
@@ -55,7 +56,7 @@ export class GatewayProcess {
   start(readyTimeoutMs = 10_000): Promise<GatewayState> {
     if (this.child) return Promise.resolve(this.current);
     if (!existsSync(this.binary)) {
-      this.set({ state: "failed", reason: "gateway binary not found for this platform" });
+      this.set({ state: "failed", reason: tr("gateway binary not found for this platform") });
       return Promise.resolve(this.current);
     }
     // VSIX archives do not reliably preserve the executable bit on Linux/macOS.
@@ -67,7 +68,7 @@ export class GatewayProcess {
     try {
       child = spawn(this.binary, [], { stdio: ["pipe", "pipe", "pipe"], windowsHide: true, env: this.env });
     } catch {
-      this.set({ state: "failed", reason: "gateway could not be spawned" });
+      this.set({ state: "failed", reason: tr("gateway could not be spawned") });
       return Promise.resolve(this.current);
     }
     this.child = child;
@@ -75,15 +76,15 @@ export class GatewayProcess {
     child.stdout.on("data", (chunk: string) => this.onData(chunk));
     // stderr is drained and never forwarded raw (it could contain paths or secrets); only its size is logged.
     child.stderr.on("data", (d: Buffer) => this.log(`gateway stderr: ${d.length} bytes`));
-    child.on("error", () => this.onExit("gateway process error"));
+    child.on("error", () => this.onExit(tr("gateway process error")));
     child.on("exit", (code) => {
       this.lastExitCode = code;
-      this.onExit(`gateway exited (${code ?? "signal"})`);
+      this.onExit(tr("gateway exited ({0})", code ?? "signal"));
     });
     return new Promise((resolve) => {
       const timer = setTimeout(() => {
         if (this.current.state === "starting") {
-          this.set({ state: "failed", reason: "gateway did not become ready" });
+          this.set({ state: "failed", reason: tr("gateway did not become ready") });
           this.kill();
         }
         sub.dispose();

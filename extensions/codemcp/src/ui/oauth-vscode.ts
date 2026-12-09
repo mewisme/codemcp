@@ -7,18 +7,21 @@ import { choosePick, confirmPick, vscodeFlowUi } from "./flow-vscode.js";
 import { restoreFocus } from "./approval-vscode.js";
 import { consentHtml, type ConsentUi } from "./oauth-consent.js";
 import type { OAuthFlowUi } from "./oauth-flow.js";
+import { tr } from "../i18n.js";
 
 export const OAUTH_CONSENT_TYPE = "codemcp.oauthConsent";
 
 export function vscodeConsentUi(extensionUri: vscode.Uri): ConsentUi {
   return {
     async notify(text) {
-      const pick = await vscode.window.showInformationMessage(`CodeMCP: ${text}`, "Review", "Deny");
-      return pick === "Review" ? "review" : pick === "Deny" ? "deny" : undefined;
+      const review = tr("Review");
+      const deny = tr("Deny");
+      const pick = await vscode.window.showInformationMessage(tr("CodeMCP: {0}", text), review, deny);
+      return pick === review ? "review" : pick === deny ? "deny" : undefined;
     },
     openDetail(model, onMessage, signal) {
       const before = vscode.window.activeTextEditor;
-      const panel = vscode.window.createWebviewPanel(OAUTH_CONSENT_TYPE, "CodeMCP OAuth connection", { viewColumn: vscode.ViewColumn.Active, preserveFocus: false }, {
+      const panel = vscode.window.createWebviewPanel(OAUTH_CONSENT_TYPE, tr("CodeMCP OAuth connection"), { viewColumn: vscode.ViewColumn.Active, preserveFocus: false }, {
         enableScripts: true,
         enableCommandUris: false,
         enableForms: false,
@@ -31,6 +34,7 @@ export function vscodeConsentUi(extensionUri: vscode.Uri): ConsentUi {
         css: panel.webview.asWebviewUri(vscode.Uri.joinPath(extensionUri, "media", "approval-detail.css")).toString(),
         js: panel.webview.asWebviewUri(vscode.Uri.joinPath(extensionUri, "dist", "webview", "approval-detail.js")).toString(),
         nonce: randomBytes(16).toString("base64"),
+        lang: vscode.env.language,
       }, model);
       const token = {};
       const closed = new Promise<void>((resolve) => {
@@ -48,7 +52,7 @@ export function vscodeConsentUi(extensionUri: vscode.Uri): ConsentUi {
       return { panel: token, closed };
     },
     ask: { choose: (title, detail, buttons) => choosePick(title, detail, buttons), confirm: (title, detail, button) => confirmPick(title, detail, button) },
-    inform(text) { void vscode.window.showWarningMessage(`CodeMCP: ${text}`); },
+    inform(text) { void vscode.window.showWarningMessage(tr("CodeMCP: {0}", text)); },
   };
 }
 

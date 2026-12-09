@@ -275,7 +275,7 @@ describe("consent page", () => {
     expect(html).toContain(`default-src 'none'`);
     expect(html).toContain(`script-src 'nonce-NONCE123'`);
     expect(html).not.toContain("unsafe-inline");
-    expect(html.match(/<script/g)).toHaveLength(1);
+    expect(html.match(/<script(?![^>]*application\/json)/g)).toHaveLength(1); // the only executable script; the translation table is inert JSON data
     expect(html).toContain(`<script nonce="NONCE123" src="x.js"></script>`);
     expect(html).not.toMatch(/\son[a-z]+\s*=/i);
     expect(html).not.toMatch(/\sstyle\s*=/i);
