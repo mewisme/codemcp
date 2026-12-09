@@ -1,42 +1,38 @@
-# ADR-0036: Managed subagents run in the gateway on an eligible local agent runtime
+# ADR-0036: Managed subagents are ChatGPT Web Temporary Chat sessions driven by a managed browser
 
-Status: accepted. Supersedes the "no program is ever started" part of ADR-0031 for one new, explicit capability;
-interactive chat tasks (ADR-0031) and the provider-terms gate (ADR-0032) are unchanged.
+Status: accepted (owner directive 2026-12, replaces an earlier draft that used a local CLI agent). Interactive chat tasks
+(ADR-0031) stay as a separate, explicitly named capability.
 
 ## Context
-`vscode` had human-mediated chat tasks only (`automation: "unattended"` is refused). `main` has an AgentManager with
-single-use claims, bounded checkpoints, canonical completion, retries and a ChatGPT Temporary Chat browser driver.
-Verified on 2026-12 (see `docs/audit/managed-oauth/PROGRESS.md`, provider ledger):
-- OpenAI Terms of Use forbid to "automatically or programmatically extract data or Output"; Anthropic Consumer Terms
-  forbid access "through automated or non-human means, whether through a bot, script, or otherwise" outside an API key.
-  Driving ChatGPT Temporary Chat or claude.ai by script is therefore **policy-blocked**, whatever `main` does.
-- The vendors' own CLIs are documented for headless use: `codex exec` (saved CLI login or API key, MCP servers over
-  streamable HTTP with `bearer_token_env_var`). Anthropic's own wording about subscription OAuth in other products is
-  unclear, and no Claude login is available to verify, so no Claude backend ships.
+`main` (Go) implements managed subagents as real ChatGPT Web Temporary Chat sessions: the Rust-equivalent manager issues
+a one-time claim, a browser driver opens a fresh Temporary Chat in an isolated tab, selects the user's CodeMCP
+connector, submits a bootstrap + task prompt, and ChatGPT calls CodeMCP tools through the connector; the child claims
+with `agent_claim`, reports with `agent_reasoning`/`agent_checkpoint` and ends with `agent_complete`, which is the only
+authoritative result. The owner of this repository requires the same behaviour on `vscode`.
 
 ## Decision
-- A **managed agent** is a delegated execution with its own id, one-time claim, bounded MCP authority, progress,
-  checkpoint, one canonical completion per turn and bounded retry. It is not a chat tab.
-- Authority and lifecycle live in `crates/agents::managed` (sans-IO domain, SQLite in the gateway state dir); the
-  gateway (`managed.rs`) drives it: it owns the loopback MCP listener the child must reach, the principal mapping and
-  the policy engine, and it works for remote workspaces because the child talks to the gateway and the gateway talks
-  to the workspace host as for any client. The interactive engine stays on the workspace host.
-- The only backend is `codex`: the official Codex CLI started headless with the owner's own saved login, in an empty
-  scratch directory, with user config and rules ignored, a read-only sandbox, and every built-in tool that could reach
-  files, shell, web or apps disabled, so its only tools are CodeMCP's (which pass the normal governance). It is
-  advertised only after a readiness probe (installed, logged in, flags accepted); otherwise `UnsupportedCapability`.
-- `claude`/ChatGPT/Claude consumer chats stay `interactive_chat`. `automation: "unattended"` for them stays refused.
-  Temporary Chat parity with `main` is **not implemented / policy-blocked**.
-- Interactive and managed are separate backend kinds in the contract (`kind`, `interactive`, `can_run_unattended`,
-  `supports_followup`, `requires_login`, `capacity`, `last_verified`, `failure_reason`); a test backend can never be
-  advertised as available.
+- A managed agent = a real ChatGPT Web Temporary Chat in a managed browser tab (installed-browser backend with a
+  CodeMCP-owned profile, or the Integrated Browser), with the user's already connected CodeMCP connector. No CLI agent
+  (`codex`, Claude Code, shell) is ever started as a subagent.
+- Authority is Rust-owned (`crates/agents::managed`, gateway runtime): stable `AgentID`, attempt generations,
+  single-use claim credentials, claims bound to the trusted `(principal, MCP session id)` of the connector session,
+  workspace/generation fencing, progress, bounded checkpoint, ONE canonical completion per turn from `agent_complete`,
+  watchdog, retry, recovery. A DOM answer is diagnostic only and can never complete an agent.
+- The driver fails closed: missing sign-in, missing/ambiguous connector, onboarding/UI drift, rate limit, challenge,
+  ambiguous Send (never resent), ambiguous completion. It never automates CAPTCHA, MFA or passkeys and never reads cookies.
+- Readiness is explicit: browser backend usable, ChatGPT signed in (provider profile), connector verified by a
+  non-sending preflight; each missing prerequisite returns an actionable error.
+- Interactive chat tasks remain person-mediated and are never shown as autonomous.
+
+## Terms-of-service risk (recorded, owner decision)
+OpenAI's Terms of Use (2026-01-01) forbid to "automatically or programmatically extract data or Output" and to
+circumvent restrictions; no Temporary-Chat-specific exception was found. Driving the consumer web UI is therefore
+against those terms as written. The owner has directed this feature. It ships **off by default**, enabled only by an
+explicit owner setting that states the risk, is documented as unsupported by OpenAI, and can break whenever
+ChatGPT's UI changes. `docs/provider-terms.md` keeps the grade `blocked_by_terms` for the interactive path and records
+this exception.
 
 ## Consequences
-Autonomy needs the owner's Codex login and consumes their Codex quota; the UI says so. Retried attempts re-send the
-original task plus a bounded checkpoint and never resume hidden model state. External effects of a dead attempt are
-reported unknown, never replayed.
-
-## Alternatives rejected
-Scripting ChatGPT/Claude web (terms). A Claude CLI backend (unverifiable here, terms unclear). A model API wrapper
-(extra credentials and product identity change). Running children inside the workspace host (cannot reach the
-loopback ingress when the workspace is remote).
+Real autonomy needs the owner's ChatGPT login and connector; Claude Chat is not supported as a managed backend.
+Retried attempts open a NEW Temporary Chat with the original task plus a bounded checkpoint; they never resume hidden
+model state and never replay commands. Live verification needs a signed-in ChatGPT and a reachable connector.
