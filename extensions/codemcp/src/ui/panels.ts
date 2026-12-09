@@ -191,7 +191,7 @@ export function registerPanels(context: vscode.ExtensionContext, d: PanelDeps): 
       await vscode.env.clipboard.writeText(diagnosticsText(state()));
       void vscode.window.showInformationMessage("CodeMCP: diagnostics copied (no tokens, keys, URLs' queries or local paths).");
     })),
-    vscode.commands.registerCommand("codemcp.settings.open", () => vscode.commands.executeCommand("workbench.action.openSettings", "@ext:mewisme.codemcp-ui")),
+    vscode.commands.registerCommand("codemcp.settings.open", () => vscode.commands.executeCommand("workbench.action.openSettings", "@ext:mewisme.codemcp")),
     vscode.commands.registerCommand("codemcp.agent.cancel", guard("cancel the agent", async () => {
       const el = views.agents.selection[0];
       if (el?.id.startsWith("ag.")) await confirmCancel(el.id.slice(3));

@@ -35,6 +35,7 @@ jobs:
       - uses: Swatinem/rust-cache@v2
       - run: pnpm install --frozen-lockfile
       - run: pnpm run versions:check
+      - run: pnpm run verify:notices
       - run: pnpm run build
       - run: pnpm run lint
       - run: pnpm run typecheck

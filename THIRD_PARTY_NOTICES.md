@@ -44,4 +44,4 @@ grammar carries its own upstream notice.
 ## Dependencies
 
 Rust crate and npm dependency licences are checked by `cargo deny check` and `pnpm audit`; the full dependency list with
-versions is in the SBOM produced with each build (`dist-vsix/sbom.json`).
+versions is in the SBOM produced with each build (`dist-vsix/SBOM.cdx.json`).
