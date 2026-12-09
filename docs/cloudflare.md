@@ -37,8 +37,9 @@ different scheme, and an unknown `Host` is refused (403) before any router sees 
      authorization), and `scopes` limit which tool categories are listed and callable.
    Failures answer 401 (no or invalid assertion), 403 (valid but not allowed, wrong host/origin) or 503 (keys
    unavailable) without reaching the workspace. Only `POST /mcp` exists on this route.
-4. `authMode: oauth` publishes the gateway's OAuth origin (`docs/oauth.md`) on `hostname`, which must equal the OAuth
-   public host; OAuth must be enabled and running with an https public URL. Discovery, registration, authorization with
+4. `authMode: oauth` publishes the gateway's OAuth origin (`docs/oauth.md`) on `hostname`. OAuth follows it: when OAuth is
+   on and the owner entered no URL of their own, OAuth's public address is this hostname (otherwise `hostname` must equal the
+   owner's URL host). Discovery, registration, authorization with
    in-editor consent, token, revocation and `/mcp` run through the existing OAuth handlers in memory, with their own
    guards, scopes and challenges; do **not** put an Access application in front of this hostname (OAuth clients cannot
    present an Access JWT). If OAuth is switched off or its host changes, the route answers 403 immediately while the
@@ -69,7 +70,8 @@ and the deprecated `named.originPort` stays ignored and is not shown as a contro
 
 **CodeMCP: Cloudflare: Start Quick Tunnel…** asks in a Quick Pick that states the public exposure, then provisions a
 `*.trycloudflare.com` tunnel (one POST to Cloudflare's Quick Tunnel API; the response is size-capped, redirects are not
-followed and the returned hostname must be a single `trycloudflare.com` label). It is never started implicitly. Anyone
+followed and the returned hostname must be a single `trycloudflare.com` label). This bearer Quick Tunnel is never started
+implicitly (OAuth starts a separate Quick Tunnel of its own when no Named Tunnel carries it, see `docs/oauth.md`). Anyone
 who has the URL can reach the tunnel, so the route additionally requires a per-run bearer token (shown once, with a copy
 button) and exposes **read-only** tools, only on the hostname the API assigned. It never reuses a Named identity and does
 not serve OAuth. Known limits: no uptime guarantee, no Server-Sent Events, the hostname changes on every start. Stopping

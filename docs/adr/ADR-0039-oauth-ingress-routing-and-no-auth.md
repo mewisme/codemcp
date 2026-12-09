@@ -17,3 +17,13 @@ Status: accepted.
   before JSON-RPC parsing. Disabling OAuth never falls back to a bearer or to no authentication.
 - A Quick Tunnel URL is not a stable issuer: changing the issuer invalidates grants and the UI says so.
 - Loopback `http://127.0.0.1` issuers exist for local clients and tests only (explicit dev flag, loopback host).
+
+## Addendum: the gateway chooses the public address
+
+An owner no longer has to type an https URL. When none is entered, OAuth's public address is chosen by the gateway: the
+hostname of a Named Tunnel set up in `oauth` mode, otherwise a Quick Tunnel started on demand for OAuth alone (served in
+memory, only on the assigned name; separate from the read-only bearer Quick Tunnel, which still never starts implicitly).
+A Named Tunnel in `access` mode is never reused for OAuth. An owner-entered URL stays supported and is not published by
+CodeMCP. A Quick Tunnel address is new on every start, so the grants of the previous address are replaced without a
+prompt; a Named hostname keeps them. Because the editor pushes the Named Tunnel settings after the gateway starts, OAuth
+with a chosen address starts when the editor asks (`oauth.ensure`) and on every Named Tunnel change, never at gateway start.

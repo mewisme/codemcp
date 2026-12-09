@@ -90,11 +90,28 @@ impl Hub {
         Ok(json!({"mode": self.local_auth_mode()}))
     }
 
+    /// `oauth.status` plus the state of the tunnel that carries the origin (`named` or `quick` ingress).
+    async fn oauth_status(&self, o: &OAuthManager) -> Value {
+        let mut v = o.status();
+        if let Some(cf) = self.cloudflare_manager() {
+            let s = cf.status().await;
+            let slot = match v["ingress"].as_str() {
+                Some("named") => Some(&s["named"]),
+                Some("quick") => Some(&s["oauthQuick"]),
+                _ => None,
+            };
+            if let Some(slot) = slot {
+                v["tunnel"] = json!({"state": slot["state"], "lastError": slot["lastError"]});
+            }
+        }
+        v
+    }
+
     /// Dispatches the `oauth.*` methods.
     pub(crate) async fn oauth_call(&self, method: &str, p: &Value) -> Result<Value, ProtocolError> {
         let o = self.oauth()?;
         match method {
-            "oauth.status" => Ok(o.status()),
+            "oauth.status" => Ok(self.oauth_status(o).await),
             "oauth.configure" => {
                 if p.get("enabled").and_then(Value::as_bool) == Some(true) {
                     self.refuse_while_local_none("the OAuth origin")?;
@@ -102,6 +119,10 @@ impl Hub {
                 o.configure(p).await
             }
             "oauth.test" => o.test().await,
+            "oauth.ensure" => {
+                o.ensure().await;
+                Ok(self.oauth_status(o).await)
+            }
             "oauth.grants" => o.grants(p),
             "oauth.revoke" => o.revoke(p),
             "oauth.revokeAll" => o.revoke_all(),

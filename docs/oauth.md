@@ -84,12 +84,31 @@ apply). Any program on the machine can then use your workspace tools, so it is r
 the OpenAI tunnel is configured, those cannot be started while it is on, and it is never persisted: a restart returns to
 the bearer token. It is never reachable through the OAuth origin, which always requires an OAuth token.
 
+## Where OAuth is published
+
+When you do not enter your own URL, the gateway chooses the public address:
+
+1. **A Named Tunnel set up in `oauth` authMode** (`docs/cloudflare.md`): OAuth uses its hostname. It follows the Named Tunnel
+   when it is set up, changed or stopped; a stable hostname keeps its grants.
+2. **Otherwise a Quick Tunnel**, started on demand when OAuth is enabled and stopped when OAuth is turned off. It serves only the
+   OAuth origin, on the one name Cloudflare assigned; any other host is refused. It is for development: the address is new on every
+   start, so grants made for the old address are replaced (clients must be added again). It is separate from the read-only
+   bearer Quick Tunnel of *Start Quick Tunnel…*.
+
+A Named Tunnel in `access` authMode is never reused: its hostname is protected by Cloudflare Access, which OAuth clients cannot
+satisfy. OAuth then reports that it needs the Named Tunnel switched to OAuth mode or turned off. An address you enter yourself
+(*Use my own HTTPS URL…*) is left alone and nothing is published for it; a saved `*.trycloudflare.com` address is never kept as
+one. The editor asks the gateway to start OAuth after it has pushed the Named Tunnel settings, so a Quick Tunnel is not started
+and torn down at every launch.
+
 ## Limits and troubleshooting
 
 * **No CORS.** Browser-based clients that call the endpoints from a web page cannot work; hosted clients call from their
   servers.
-* ChatGPT and Claude on the web need a public https origin. A Cloudflare **Quick Tunnel** URL changes on every start and
-  therefore makes a poor issuer; use a Named Tunnel or your own domain.
+* ChatGPT and Claude on the web need a public https origin. CodeMCP publishes one for you (see *Where OAuth is published*). A
+  Cloudflare **Quick Tunnel** address changes on every start and therefore makes a poor issuer: each new address revokes the
+  grants of the old one. Use a Named Tunnel in OAuth mode or your own domain for anything lasting.
+* A new Quick Tunnel hostname can take about half a minute to answer from outside. *Test connection* may fail until then.
 * `403` on every request: the `Host` header does not equal the configured public name (check the proxy preserves it).
 * `401` with `invalid_token`: the token was revoked, expired, belongs to another issuer or is not an OAuth access token.
 * "Waiting for approval" never completes: no window with an active workspace, or the prompt was dismissed. The request is
@@ -109,10 +128,10 @@ the bearer token. It is never reachable through the OAuth origin, which always r
 OAuth is operated from the CodeMCP Control Center (**Authentication**) and a few commands; there is no
 separate tool. The steps:
 
-1. **Enable OAuth.** Choose *OAuth (recommended for remote clients)*, or run *CodeMCP: Enable OAuth…*. If no stable HTTPS URL is
-   set yet you are asked for it (an https origin such as `https://mcp.example.com`, no path). This does not publish anything.
-2. **Route your tunnel or proxy** to the local address the page shows under *Route your tunnel or proxy to*. CodeMCP never starts
-   a tunnel for OAuth.
+1. **Enable OAuth.** Choose *OAuth (recommended for remote clients)*, or run *CodeMCP: Enable OAuth…*. No address is asked for:
+   CodeMCP publishes OAuth itself (next section). *Use my own HTTPS URL…* is only for a tunnel or proxy you run yourself.
+2. **Nothing to route** unless you chose your own URL: then route it to the local address the page shows under *Route your tunnel
+   or proxy to*.
 3. **Copy the MCP URL** (*Copy MCP URL*, or *CodeMCP: Copy OAuth MCP URL*). The button is disabled, with the reason beside it,
    until the state is **Ready** (or awaiting approval). *Test connection* lists each check as Passed or Failed.
 4. **Connect in the client** by adding the MCP URL. The client registers itself and sends you to CodeMCP.

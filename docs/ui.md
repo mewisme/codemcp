@@ -101,8 +101,8 @@ configures CodeMCP, and the page shows the local address your own tunnel or prox
   (local dev only — loopback only)**. No authentication asks for an explicit confirmation that states the risk, is refused by
   the gateway while a tunnel or OAuth origin is configured, lasts only until the gateway restarts, and shows a warning banner on
   the page and an **Authentication** row in the sidebar while it is active. Switching back to a bearer token needs no confirmation.
-- *Buttons*: **Enable** / **Disable**, **Set HTTPS URL…** / **Change HTTPS URL…** (an Input Box; an https origin only, checked
-  like the gateway), **Copy MCP URL** (disabled, with the reason as text, until the state is Ready or awaiting approval; it
+- *Buttons*: **Enable** / **Disable**, **Use my own HTTPS URL…** / **Change my own HTTPS URL…** (an Input Box; an https origin only, checked
+  like the gateway; empty hands the address back to CodeMCP, which uses the Named Tunnel in OAuth mode or a Quick Tunnel), **Copy MCP URL** (disabled, with the reason as text, until the state is Ready or awaiting approval; it
   copies the public MCP URL and nothing secret), **Run discovery check** (each check as Passed or Failed, never raw JSON; it does not prove a client can sign in), **Review
   pending connection…** when a request waits. Changing the HTTPS URL says first that every authorized client stops working.
 - *Advanced*: local port, permissions offered, the development origin and a diagnostics line; *Troubleshooting*: the common

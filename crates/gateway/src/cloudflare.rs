@@ -51,6 +51,8 @@ pub struct CloudflareManager {
     seams: CloudflareSeams,
     named: Mutex<Option<Slot>>,
     quick: Mutex<Option<Slot>>,
+    /// The Quick Tunnel that publishes the OAuth origin when no Named Tunnel is set up (started on demand).
+    oauth_quick: Mutex<Option<Slot>>,
 }
 
 fn bad(m: &str) -> ProtocolError {
@@ -199,6 +201,7 @@ impl CloudflareManager {
             seams,
             named: Mutex::new(None),
             quick: Mutex::new(None),
+            oauth_quick: Mutex::new(None),
         }
     }
 
@@ -274,19 +277,16 @@ impl CloudflareManager {
                     .hub
                     .upgrade()
                     .ok_or_else(|| bad("the gateway is shutting down"))?;
-                let live = hub.oauth_manager().and_then(|o| o.tunnel_route());
-                match live {
-                    Some((host, _)) if host == hostname => {}
-                    Some(_) => {
-                        return Err(bad(
-                            "hostname must equal the OAuth public host: OAuth is published on exactly one name",
-                        ));
-                    }
-                    None => {
-                        return Err(bad(
-                            "OAuth must be enabled and running with an https public URL before it can be published through a tunnel",
-                        ));
-                    }
+                // OAuth follows this tunnel on its own (see `OAuthManager`); only an owner-chosen public URL on another
+                // host conflicts. While OAuth is off the route answers 403 and nothing is published.
+                if hub
+                    .oauth_manager()
+                    .and_then(|o| o.manual_public_host())
+                    .is_some_and(|h| h != hostname)
+                {
+                    return Err(bad(
+                        "hostname must equal the OAuth public host: OAuth is published on exactly one name",
+                    ));
                 }
                 (
                     RouteSource::OAuth(self.hub.clone()),
@@ -369,6 +369,54 @@ impl CloudflareManager {
         Ok(s)
     }
 
+    /// The Named Tunnel's hostname and `authMode`, when one is set up.
+    pub async fn named_plan(&self) -> Option<(String, String)> {
+        let g = self.named.lock().await;
+        let d = &g.as_ref()?.detail;
+        Some((
+            d["hostname"].as_str()?.to_owned(),
+            d["authMode"].as_str().unwrap_or("access").to_owned(),
+        ))
+    }
+
+    /// The URL of the Quick Tunnel that publishes the OAuth origin, started when it is not running. The route
+    /// answers OAuth only, on the assigned name; nothing else is served through it.
+    pub async fn ensure_oauth_quick(&self) -> Result<String, ProtocolError> {
+        let mut slot = self.oauth_quick.lock().await;
+        if let Some(s) = slot.as_ref()
+            && let Some(q) = s.handle.quick()
+            && !matches!(
+                s.handle.status().state.as_str(),
+                "failed" | "stopped" | "stopping" | "auth_failed"
+            )
+        {
+            return Ok(q.url.clone());
+        }
+        if let Some(old) = slot.take() {
+            old.handle.shutdown().await;
+        }
+        let handler: Arc<dyn TunnelHttpHandler> = Arc::new(HostRoutes::oauth_any(self.hub.clone()));
+        let config = tunnel_config(TunnelConfig::quick(), &self.seams);
+        let handle = start_and_wait(config, handler, self.ready_wait(QUICK_READY_WAIT)).await?;
+        let url = handle
+            .quick()
+            .map(|q| q.url.clone())
+            .ok_or_else(|| bad("the Quick Tunnel was not assigned an address"))?;
+        *slot = Some(Slot {
+            handle,
+            detail: json!({"oauth": true, "development": true}),
+        });
+        Ok(url)
+    }
+
+    /// Stops the OAuth Quick Tunnel, if any.
+    pub async fn stop_oauth_quick(&self) {
+        let old = self.oauth_quick.lock().await.take();
+        if let Some(old) = old {
+            old.handle.shutdown().await;
+        }
+    }
+
     /// Stops one tunnel (`named` or `quick`).
     pub async fn stop(&self, which: &str) -> Result<Value, ProtocolError> {
         let slot = match which {
@@ -399,12 +447,16 @@ impl CloudflareManager {
             }
             v
         }
-        json!({"named": one(&self.named, false).await, "quick": one(&self.quick, true).await})
+        json!({
+            "named": one(&self.named, false).await,
+            "quick": one(&self.quick, true).await,
+            "oauthQuick": one(&self.oauth_quick, true).await,
+        })
     }
 
     /// Stops everything (gateway shutdown).
     pub async fn shutdown(&self) {
-        for s in [&self.named, &self.quick] {
+        for s in [&self.named, &self.quick, &self.oauth_quick] {
             let old = s.lock().await.take();
             if let Some(old) = old {
                 old.handle.shutdown().await;

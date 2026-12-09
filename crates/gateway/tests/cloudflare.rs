@@ -590,10 +590,6 @@ async fn ipc_refuses_unsafe_cloudflare_configuration_and_reports_sanitized_statu
             named_params(json!({"authMode": "none"})),
         ),
         (
-            "oauth mode without a running OAuth origin",
-            named_params(json!({"authMode": "oauth"})),
-        ),
-        (
             "malformed connector token",
             named_params(json!({"token": "TUNNEL-TOKEN-SECRET"})),
         ),
@@ -618,7 +614,7 @@ async fn ipc_refuses_unsafe_cloudflare_configuration_and_reports_sanitized_statu
         .payload;
     assert_eq!(
         st,
-        json!({"named": {"configured": false}, "quick": {"configured": false}})
+        json!({"named": {"configured": false}, "quick": {"configured": false}, "oauthQuick": {"configured": false}})
     );
     assert_eq!(
         edge.registrations(),

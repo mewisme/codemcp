@@ -154,7 +154,29 @@ fn resolve(cfg: &Persisted) -> Result<Urls, String> {
     })
 }
 
+/// Where the OAuth origin is published.
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Ingress {
+    /// The owner's own https URL; they route a tunnel or proxy to the local origin themselves.
+    Manual,
+    /// The Named Tunnel's hostname, served in memory.
+    Named,
+    /// A Quick Tunnel started for it (development; the address changes on every start).
+    Quick,
+}
+
+impl Ingress {
+    fn as_str(self) -> &'static str {
+        match self {
+            Self::Manual => "manual",
+            Self::Named => "named",
+            Self::Quick => "quick",
+        }
+    }
+}
+
 struct Live {
+    ingress: Ingress,
     server: Arc<OAuthServer>,
     origin: OAuthOrigin,
     sweeper: JoinHandle<()>,
@@ -241,6 +263,18 @@ impl OAuthManager {
             .ok()
             .and_then(|b| serde_json::from_slice::<Persisted>(&b).ok())
             .unwrap_or_default();
+        // A throwaway trycloudflare.com address saved by hand is never kept as an owner-chosen URL: those die
+        // with their tunnel, and CodeMCP now publishes OAuth itself.
+        let mut cfg = cfg;
+        if cfg
+            .public_url
+            .as_deref()
+            .and_then(|u| Url::parse(u).ok())
+            .and_then(|u| u.host_str().map(str::to_ascii_lowercase))
+            .is_some_and(|h| h.ends_with(".trycloudflare.com"))
+        {
+            cfg.public_url = None;
+        }
         Self {
             hub,
             mcp,
@@ -281,21 +315,137 @@ impl OAuthManager {
         self.bindings.get(principal)
     }
 
-    /// Starts the origin when the persisted settings enable it. A failure is reported through the status.
+    /// True when the public address is chosen by CodeMCP (the Named Tunnel, else a Quick Tunnel) rather than typed in.
+    fn automatic(cfg: &Persisted) -> bool {
+        cfg.public_url.is_none() && !cfg.dev_loopback
+    }
+
+    /// The host of an owner-chosen public URL while the origin runs on it.
+    pub fn manual_public_host(&self) -> Option<String> {
+        let st = self.st();
+        let live = st.live.as_ref()?;
+        (live.ingress == Ingress::Manual).then(|| live.urls.host.clone())
+    }
+
+    /// Starts the origin when the persisted settings enable it and the owner chose the address. A failure is reported
+    /// through the status. An automatic address waits for [`Self::ensure`]: the editor pushes the Named Tunnel
+    /// settings after the gateway starts, and starting a Quick Tunnel first would only be torn down again.
     pub async fn autostart(&self) {
+        let cfg = self.st().cfg.clone();
+        if cfg.enabled && !Self::automatic(&cfg) {
+            self.ensure().await;
+        }
+    }
+
+    /// Starts the origin when OAuth is enabled and it is not running (idempotent).
+    pub async fn ensure(&self) {
         let _gate = self.gate.lock().await;
         let cfg = self.st().cfg.clone();
-        if !cfg.enabled {
+        if !cfg.enabled || self.st().live.is_some() {
             return;
         }
-        self.st().starting = true;
-        let r = self.start_live(&cfg, false).await;
+        {
+            let mut st = self.st();
+            st.starting = true;
+            st.error = None;
+        }
+        let r = self.start_planned(&cfg, false).await;
         let mut st = self.st();
         st.starting = false;
         match r {
             Ok(live) => st.live = Some(live),
             Err(m) => st.error = Some(("start_failed".to_owned(), m)),
         }
+    }
+
+    /// Re-chooses the automatic address after the Named Tunnel was set up, changed or stopped: a Named Tunnel in
+    /// OAuth mode wins, otherwise a Quick Tunnel carries OAuth. The address is not changed when it is already right.
+    pub async fn refresh_ingress(&self) {
+        let _gate = self.gate.lock().await;
+        let cfg = self.st().cfg.clone();
+        if !cfg.enabled || !Self::automatic(&cfg) {
+            return;
+        }
+        let planned = self.plan(&cfg).await;
+        let same = match &planned {
+            Ok((eff, ingress)) => {
+                let want = resolve(eff).ok().map(|u| u.issuer);
+                let st = self.st();
+                st.live
+                    .as_ref()
+                    .is_some_and(|l| l.ingress == *ingress && Some(&l.urls.issuer) == want.as_ref())
+            }
+            Err(_) => false,
+        };
+        if same {
+            return;
+        }
+        let previous = {
+            let mut st = self.st();
+            st.starting = true;
+            st.error = None;
+            st.live.take()
+        };
+        if let Some(live) = previous {
+            live.stop().await;
+        }
+        let r = match planned {
+            Ok((eff, ingress)) => self.start_live(&eff, true).await.map(|mut l| {
+                l.ingress = ingress;
+                l
+            }),
+            Err(m) => Err(m),
+        };
+        let mut st = self.st();
+        st.starting = false;
+        st.self_test = None;
+        match r {
+            Ok(live) => st.live = Some(live),
+            Err(m) => st.error = Some(("start_failed".to_owned(), m)),
+        }
+    }
+
+    /// Chooses where the origin is published. An owner-chosen URL (or development loopback) is left alone. Otherwise
+    /// the Named Tunnel carries OAuth when one is set up in OAuth mode, and a Quick Tunnel is started when none is.
+    /// A Named Tunnel in Access mode is never reused: its hostname is protected by Access, which OAuth clients
+    /// cannot satisfy.
+    async fn plan(&self, cfg: &Persisted) -> Result<(Persisted, Ingress), String> {
+        let hub = self.hub.upgrade();
+        let cf = hub.as_ref().and_then(|h| h.cloudflare_manager());
+        if !Self::automatic(cfg) {
+            if let Some(cf) = cf {
+                cf.stop_oauth_quick().await;
+            }
+            return Ok((cfg.clone(), Ingress::Manual));
+        }
+        let cf = cf.ok_or_else(|| "Cloudflare tunnels are not available".to_owned())?;
+        let mut eff = cfg.clone();
+        match cf.named_plan().await {
+            Some((host, mode)) if mode == "oauth" => {
+                cf.stop_oauth_quick().await;
+                eff.public_url = Some(format!("https://{host}"));
+                Ok((eff, Ingress::Named))
+            }
+            Some((host, _)) => Err(format!(
+                "The Named Tunnel for {host} is protected by Cloudflare Access, which OAuth clients cannot use. Switch the Named Tunnel to OAuth mode, or turn it off so a Quick Tunnel carries OAuth."
+            )),
+            None => {
+                let url = cf.ensure_oauth_quick().await.map_err(|e| e.message)?;
+                eff.public_url = Some(url);
+                Ok((eff, Ingress::Quick))
+            }
+        }
+    }
+
+    /// Plans the address and starts the origin on it. A Quick Tunnel address is new on every start, so its previous
+    /// grants (which belonged to the old address) are replaced without asking.
+    async fn start_planned(&self, cfg: &Persisted, confirm: bool) -> Result<Live, String> {
+        let (eff, ingress) = self.plan(cfg).await?;
+        let mut live = self
+            .start_live(&eff, confirm || ingress == Ingress::Quick)
+            .await?;
+        live.ingress = ingress;
+        Ok(live)
     }
 
     async fn start_live(
@@ -366,6 +516,7 @@ impl OAuthManager {
             })
         };
         Ok(Live {
+            ingress: Ingress::Manual,
             server,
             origin,
             sweeper,
@@ -427,9 +578,11 @@ impl OAuthManager {
                     .map_or_else(free_port, Ok)
                     .map_err(|_| ProtocolError::new(ErrorCode::Internal, "no free port"))?;
             }
-            let urls = resolve(&new).map_err(|m| bad(&m))?;
-            if new.public_url.is_some() {
-                new.public_url = Some(urls.issuer);
+            if !Self::automatic(&new) {
+                let urls = resolve(&new).map_err(|m| bad(&m))?;
+                if new.public_url.is_some() {
+                    new.public_url = Some(urls.issuer);
+                }
             }
         }
         let previous = {
@@ -442,7 +595,7 @@ impl OAuthManager {
             live.stop().await;
         }
         if enabled {
-            match self.start_live(&new, confirm).await {
+            match self.start_planned(&new, confirm).await {
                 Ok(live) => {
                     let mut st = self.st();
                     st.live = Some(live);
@@ -452,7 +605,7 @@ impl OAuthManager {
                 }
                 Err(m) => {
                     let restored = if old.enabled {
-                        self.start_live(&old, false).await.ok()
+                        self.start_planned(&old, false).await.ok()
                     } else {
                         None
                     };
@@ -463,6 +616,13 @@ impl OAuthManager {
                 }
             }
         } else {
+            if let Some(cf) = self
+                .hub
+                .upgrade()
+                .and_then(|h| h.cloudflare_manager().cloned())
+            {
+                cf.stop_oauth_quick().await;
+            }
             let mut st = self.st();
             st.cfg = new.clone();
             st.starting = false;
@@ -499,7 +659,11 @@ impl OAuthManager {
         } else if st.starting {
             "starting"
         } else if st.live.is_none() {
-            "error"
+            if st.error.is_none() && Self::automatic(cfg) {
+                "starting"
+            } else {
+                "error"
+            }
         } else if pending > 0 {
             "awaiting_approval"
         } else if st.self_test.is_some_and(|(_, ok)| !ok) {
@@ -524,6 +688,10 @@ impl OAuthManager {
             "localOriginUrl": local_port.map(|p| format!("http://127.0.0.1:{p}")),
             "port": local_port,
             "devLoopback": cfg.dev_loopback,
+            "ingress": st.live.as_ref().map_or_else(
+                || if Self::automatic(cfg) { "auto" } else { "manual" },
+                |l| l.ingress.as_str(),
+            ),
             "scopesOffered": cfg.scopes,
             "pendingConsents": pending,
             "grants": {"active": active, "total": total},

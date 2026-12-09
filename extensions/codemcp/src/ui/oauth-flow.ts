@@ -41,23 +41,24 @@ export interface OAuthFlowDeps {
 
 const statusOf = async (d: OAuthFlowDeps): Promise<OAuthStatus | undefined> => { await d.refresh(); return d.state().oauth; };
 
-/** The public URL question; resolves the validated origin, or `undefined` when dismissed. */
-async function askUrl(d: OAuthFlowDeps, current: string): Promise<string | undefined> {
+/** The own-URL question. Resolves the validated origin, `null` for "let CodeMCP choose", or `undefined` when dismissed. */
+async function askUrl(d: OAuthFlowDeps, current: string): Promise<string | null | undefined> {
   const text = await d.ui.input({
-    title: "CodeMCP: stable HTTPS URL for OAuth",
-    prompt: "The https:// address MCP clients will use (origin only, for example https://mcp.example.com). CodeMCP does not publish it: you route your own tunnel or proxy to the local address shown in the Control Center.",
+    title: "CodeMCP: your own HTTPS URL for OAuth",
+    prompt: "Only if you publish CodeMCP yourself: the https:// address MCP clients will use (origin only, for example https://mcp.example.com); you route your own tunnel or proxy to the local address shown in the Control Center. Leave it empty to let CodeMCP choose (Named Tunnel, otherwise a Quick Tunnel).",
     ...(current !== "" ? { value: current } : {}),
-    validate: (v) => { const r = validatePublicUrl(v); return r.ok ? undefined : r.reason; },
+    validate: (v) => { if (v.trim() === "") return undefined; const r = validatePublicUrl(v); return r.ok ? undefined : r.reason; },
   });
   if (text === undefined) return undefined;
+  if (text.trim() === "") return null;
   const r = validatePublicUrl(text);
   return r.ok ? r.origin : undefined;
 }
 
 /** Sends `oauth.configure`. A changed issuer is said out loud and confirmed first; a gateway that asks for the confirmation is answered the same way. */
-async function configure(d: OAuthFlowDeps, status: OAuthStatus | undefined, enabled: boolean, origin: string | undefined): Promise<boolean> {
+async function configure(d: OAuthFlowDeps, status: OAuthStatus | undefined, enabled: boolean, origin: string | null | undefined): Promise<boolean> {
   let confirmed = false;
-  if (origin !== undefined && status !== undefined && issuerWouldChange(status.issuer, origin)) {
+  if (typeof origin === "string" && status !== undefined && issuerWouldChange(status.issuer, origin)) {
     const has = status.grants.total > 0;
     if (!(await d.ui.confirm("Change the OAuth public URL?", `${ISSUER_CHANGE_WARNING}${has ? ` ${status.grants.total} authorized client${status.grants.total === 1 ? "" : "s"} will stop working.` : ""}`, "Change URL"))) return false;
     confirmed = true;
@@ -76,27 +77,28 @@ async function configure(d: OAuthFlowDeps, status: OAuthStatus | undefined, enab
   return true;
 }
 
+/** Turns OAuth on. No address is asked for: the gateway uses the Named Tunnel when one is set up in OAuth mode, otherwise it starts a Quick Tunnel. */
 export async function enableOAuth(d: OAuthFlowDeps): Promise<void> {
   const status = await statusOf(d);
-  let origin: string | undefined;
-  if (status === undefined || status.issuer === "") {
-    origin = await askUrl(d, "");
-    if (origin === undefined) return;
-  }
   if (localAuthOf(d.state()) === "none") await d.gateway("ingress.setLocalAuth", { mode: "bearer" });
-  if (!(await configure(d, status, true, origin))) return;
+  if (!(await configure(d, status, true, undefined))) return;
+  await d.refresh();
   const after = d.state().oauth;
-  const route = after?.localOriginUrl ? ` Route your tunnel or proxy for ${plainUrl(after.issuer, origin)} to ${plainUrl(after.localOriginUrl, undefined)}.` : "";
-  d.ui.info(`OAuth is on. This did not publish a tunnel.${route} Then use Copy OAuth MCP URL.`);
+  const where = after?.issuer ? ` at ${after.issuer}` : "";
+  switch (after?.ingress) {
+    case "named": d.ui.info(`OAuth is on through your Named Tunnel${where}. Use Copy OAuth MCP URL.`); break;
+    case "quick": d.ui.info(`OAuth is on through a temporary Quick Tunnel${where}. Its address changes whenever it restarts and clients must then be added again; set up a Named Tunnel in OAuth mode for a stable address. A new address can take about half a minute to start answering. Use Copy OAuth MCP URL.`); break;
+    case "manual": d.ui.info(`OAuth is on at your own URL${where}. CodeMCP did not publish it: route your tunnel or proxy to ${after.localOriginUrl !== "" ? after.localOriginUrl : "the local address in the Control Center"}. Then use Copy OAuth MCP URL.`); break;
+    default: d.ui.info("OAuth is on. The address is being prepared; use Copy OAuth MCP URL when the state is Ready.");
+  }
 }
-
-const plainUrl = (url: string, fallback: string | undefined): string => (url !== "" ? url : (fallback ?? "your URL"));
 
 export async function setPublicUrl(d: OAuthFlowDeps): Promise<void> {
   const status = await statusOf(d);
   const origin = await askUrl(d, status?.issuer ?? "");
   if (origin === undefined) return;
   if (!(await configure(d, status, status?.enabled === true, origin))) return;
+  if (origin === null) { d.ui.info("CodeMCP now chooses the OAuth address: your Named Tunnel in OAuth mode, otherwise a Quick Tunnel."); return; }
   d.ui.info(status?.enabled === true ? "The OAuth public URL was updated." : "The OAuth public URL was saved. OAuth is still off: turn it on when you are ready.");
 }
 

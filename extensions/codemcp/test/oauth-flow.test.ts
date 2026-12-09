@@ -53,19 +53,15 @@ function rig(over: { status?: Record<string, unknown> | undefined; localAuth?: L
 }
 
 describe("enable and URL", () => {
-  it("asks for the HTTPS URL when none is set, sends only the validated origin, and says it did not publish a tunnel", async () => {
-    const r = rig({ status: { ...STATUS, enabled: false, state: "not_configured", issuer: null, mcpUrl: null, localOriginUrl: "http://127.0.0.1:8790" } });
-    r.script.input = "https://mcp.example.com/";
+  it("turns OAuth on without asking for an address and says how it is published", async () => {
+    const quick = { ...STATUS, enabled: true, ingress: "quick", issuer: "https://odd-name.trycloudflare.com", mcpUrl: "https://odd-name.trycloudflare.com/mcp" };
+    const r = rig({ status: { ...quick, enabled: false, state: "not_configured", ingress: "auto", issuer: null, mcpUrl: null } });
     await enableOAuth(r.d);
-    expect(r.calls).toEqual([["oauth.configure", { enabled: true, publicUrl: "https://mcp.example.com" }]]);
-    expect(r.said.join(" ")).toMatch(/did not publish a tunnel/);
-  });
-  it("does nothing when the URL question is dismissed or the answer is not an https origin", async () => {
-    const r = rig({ status: { ...STATUS, enabled: false, state: "not_configured", issuer: null, mcpUrl: null } });
-    await enableOAuth(r.d);
-    r.script.input = "http://mcp.example.com";
-    await enableOAuth(r.d);
-    expect(r.calls).toEqual([]);
+    expect(r.calls).toEqual([["oauth.configure", { enabled: true }]]);
+    expect(r.asked.filter((a) => a.kind === "input")).toEqual([]);
+    const m = rig({ status: { ...STATUS, enabled: false, state: "not_configured", ingress: "named" } });
+    await enableOAuth(m.d);
+    expect(m.said.join(" ")).toMatch(/Named Tunnel/);
   });
   it("turns OAuth on without asking again when a URL is already configured", async () => {
     const r = rig({ status: { ...STATUS, enabled: false, state: "not_configured" } });
@@ -91,6 +87,13 @@ describe("enable and URL", () => {
     await setPublicUrl(r.d);
     expect(r.calls).toEqual([["oauth.configure", { enabled: true, publicUrl: "https://other.example.com", confirmIssuerChange: true }]]);
   });
+  it("an empty answer hands the address back to CodeMCP", async () => {
+    const r = rig();
+    r.script.input = "";
+    await setPublicUrl(r.d);
+    expect(r.calls).toEqual([["oauth.configure", { enabled: true, publicUrl: null }]]);
+    expect(r.said.join(" ")).toMatch(/chooses the OAuth address/);
+  });
   it("does not ask for confirmation when the origin did not change", async () => {
     const r = rig();
     r.script.input = "https://mcp.example.com";
@@ -100,11 +103,10 @@ describe("enable and URL", () => {
   });
   it("answers a gateway that asks for the issuer confirmation itself, once", async () => {
     const r = rig({ status: { ...STATUS, enabled: false, state: "not_configured", issuer: null, mcpUrl: null } });
-    r.script.input = "https://mcp.example.com";
     let n = 0;
     r.script.gatewayError = (m, p) => (m === "oauth.configure" && p["confirmIssuerChange"] !== true && n++ === 0 ? new ProtocolError("InvalidRequest", "the issuer changed: confirmIssuerChange is required") : undefined);
     await enableOAuth(r.d);
-    expect(r.calls.map((c) => c[1])).toEqual([{ enabled: true, publicUrl: "https://mcp.example.com" }, { enabled: true, publicUrl: "https://mcp.example.com", confirmIssuerChange: true }]);
+    expect(r.calls.map((c) => c[1])).toEqual([{ enabled: true }, { enabled: true, confirmIssuerChange: true }]);
   });
   it("surfaces any other gateway failure instead of hiding it", async () => {
     const r = rig({ status: { ...STATUS, enabled: false, state: "not_configured" } });

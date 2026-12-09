@@ -35,14 +35,25 @@ export function oauthBadge(s: OAuthStatus): Badge {
     case "starting": return fixed("Starting…", "warn", "sync");
     case "unreachable": return fixed("Unreachable", "error", "error");
     case "error": return fixed("Error", "error", "error");
-    case "not_configured": return s.enabled ? fixed("Needs an HTTPS URL", "warn", "gear") : fixed(s.publicHost !== "" ? "Off" : "Not configured", "neutral", s.publicHost !== "" ? "circle-outline" : "gear");
+    case "not_configured": return s.enabled ? fixed("Starting…", "warn", "sync") : fixed(s.publicHost !== "" ? "Off" : "Not configured", "neutral", s.publicHost !== "" ? "circle-outline" : "gear");
+  }
+}
+
+/** Which way the origin is published, in words. */
+export function ingressText(s: OAuthStatus): string {
+  const t = s.tunnel !== undefined ? ` (tunnel ${plain(s.tunnel.state.replace(/_/g, " "), 40)})` : "";
+  switch (s.ingress) {
+    case "named": return `Your Named Tunnel${t}`;
+    case "quick": return `A Quick Tunnel started for OAuth${t}: development only, the address changes on every restart`;
+    case "manual": return "Your own HTTPS URL (you route it yourself)";
+    case "auto": return "Chosen automatically: your Named Tunnel in OAuth mode, otherwise a Quick Tunnel";
   }
 }
 
 export function copyBlockedReason(s: OAuthStatus | undefined): string | undefined {
   if (!s) return "The gateway has not reported the OAuth state yet.";
   if (!s.enabled) return "Turn OAuth on first.";
-  if (s.state !== "ready" && s.state !== "awaiting_approval") return s.state === "not_configured" ? "Set the stable HTTPS URL first." : "Available when the state is Ready.";
+  if (s.state !== "ready" && s.state !== "awaiting_approval") return "Available when the state is Ready.";
   if (s.mcpUrl === "") return "The gateway has no MCP URL yet.";
   return undefined;
 }
@@ -181,7 +192,8 @@ function overviewTab(st: UiState, v: OAuthView): Block[] {
   if (v.pending > 0) blocks.push({ t: "banner", tone: "warn", icon: "bell", title: `${v.pending} connection${v.pending === 1 ? "" : "s"} awaiting your approval`, text: "A client asked to connect. You decide in the editor; nothing is approved without you.", actions: [{ label: "Review pending connection…", icon: "bell", action: "oauth.reviewPending", primary: true }] });
   if (s) {
     blocks.push({ t: "facts", items: [
-      { k: "Stable HTTPS URL", v: s.issuer !== "" ? plain(s.issuer, 200) : "Not set" },
+      { k: "Public HTTPS address", v: s.issuer !== "" ? plain(s.issuer, 200) : "Chosen when OAuth is turned on" },
+      { k: "Published through", v: ingressText(s) },
       { k: "MCP URL (give this to the client)", v: s.mcpUrl !== "" ? plain(s.mcpUrl, 240) : "Not available yet" },
       { k: "Permissions offered", v: s.scopesOffered.length > 0 ? s.scopesOffered.map((x) => `${scopeInfo(x).word}${scopeInfo(x).high ? " (high risk)" : ""}`).join(", ") : "Not reported" },
       { k: "Authorized clients", v: `${s.grants.active} active of ${s.grants.total}` },
@@ -204,11 +216,12 @@ function configurationTab(st: UiState, v: OAuthView): Block[] {
   const blocks: Block[] = [{ t: "text", text: "OAuth lets a remote MCP client connect through a stable HTTPS URL that you own. The client signs in at CodeMCP, you approve it once in the editor, and you can revoke it any time. Choosing OAuth does not publish a tunnel: route your own tunnel or proxy to the local address shown below." }];
   blocks.push({ t: "radios", label: "How MCP clients authenticate", hint: "Choosing a mode asks for confirmation when it exposes more or turns something off.", action: "oauth.setMode", items: (["oauth", "bearer", "none"] as const).map((m) => ({ id: m, label: MODE_LABELS[m].label, text: MODE_LABELS[m].text, checked: mode === m })) });
   if (s) blocks.push({ t: "facts", items: [
-    { k: "Stable HTTPS URL", v: s.issuer !== "" ? plain(s.issuer, 200) : "Not set" },
-    { k: "Route your tunnel or proxy to", v: s.localOriginUrl !== "" ? plain(s.localOriginUrl, 200) : "Not available yet" },
+    { k: "Public HTTPS address", v: s.issuer !== "" ? plain(s.issuer, 200) : "Chosen when OAuth is turned on" },
+    { k: "Published through", v: ingressText(s) },
+    ...(s.ingress === "manual" ? [{ k: "Route your tunnel or proxy to", v: s.localOriginUrl !== "" ? plain(s.localOriginUrl, 200) : "Not available yet" }] : []),
   ] });
-  blocks.push({ t: "buttons", label: "OAuth configuration", items: [{ label: s?.issuer ? "Change HTTPS URL…" : "Set HTTPS URL…", icon: "link", action: "oauth.setPublicUrl" }] });
-  blocks.push({ t: "text", small: true, text: "The HTTPS URL, the local port and the permissions offered are decided by the gateway and the existing commands; this page does not change them on its own." });
+  blocks.push({ t: "buttons", label: "OAuth configuration", items: [{ label: s?.ingress === "manual" ? "Change my own HTTPS URL…" : "Use my own HTTPS URL…", icon: "link", action: "oauth.setPublicUrl" }] });
+  blocks.push({ t: "text", small: true, text: "CodeMCP publishes OAuth for you: through the Named Tunnel when one is set up in OAuth mode, otherwise through a Quick Tunnel it starts when needed. A Quick Tunnel is for development: its address changes whenever it restarts. Use your own HTTPS URL only if you publish CodeMCP yourself; leave it empty to go back to automatic." });
   return blocks;
 }
 

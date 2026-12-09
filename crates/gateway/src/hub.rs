@@ -705,11 +705,23 @@ impl Hub {
         }
         let cf = self.cloudflare()?;
         match method {
-            "tunnel.cloudflare.configure" => cf.configure_named(p).await,
+            "tunnel.cloudflare.configure" => {
+                let r = cf.configure_named(p).await;
+                // OAuth follows the Named Tunnel: it moves onto (or off) it as soon as it is set up or changed.
+                if let Some(o) = self.oauth_manager() {
+                    o.refresh_ingress().await;
+                }
+                r
+            }
             "tunnel.cloudflare.quick.start" => cf.start_quick(p).await,
             "tunnel.cloudflare.stop" => {
-                cf.stop(p.get("mode").and_then(Value::as_str).unwrap_or(""))
-                    .await
+                let r = cf
+                    .stop(p.get("mode").and_then(Value::as_str).unwrap_or(""))
+                    .await;
+                if let Some(o) = self.oauth_manager() {
+                    o.refresh_ingress().await;
+                }
+                r
             }
             "tunnel.cloudflare.status" => Ok(cf.status().await),
             _ => Err(ProtocolError::new(

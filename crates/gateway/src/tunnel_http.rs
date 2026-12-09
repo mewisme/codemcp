@@ -34,6 +34,8 @@ pub struct HostRoutes {
     routes: Vec<(String, RouteSource)>,
     /// Quick Tunnels: one router answers every host (it checks the assigned name itself).
     any: Option<Router>,
+    /// Quick Tunnel serving the OAuth origin: any host that equals the live OAuth public host.
+    any_oauth: Option<Weak<Hub>>,
 }
 
 impl HostRoutes {
@@ -45,6 +47,16 @@ impl HostRoutes {
                 .map(|(h, s)| (h.to_ascii_lowercase(), s))
                 .collect(),
             any: None,
+            any_oauth: None,
+        }
+    }
+
+    /// The OAuth origin on whatever name a Quick Tunnel was assigned (it must equal the OAuth public host).
+    pub fn oauth_any(hub: Weak<Hub>) -> Self {
+        Self {
+            routes: Vec::new(),
+            any: None,
+            any_oauth: Some(hub),
         }
     }
 
@@ -53,12 +65,17 @@ impl HostRoutes {
         Self {
             routes: Vec::new(),
             any: Some(router),
+            any_oauth: None,
         }
     }
 
     fn resolve(&self, host: &str) -> Option<Router> {
         if let Some(r) = &self.any {
             return Some(r.clone());
+        }
+        if let Some(hub) = &self.any_oauth {
+            let (oauth_host, router) = hub.upgrade()?.oauth_manager()?.tunnel_route()?;
+            return (oauth_host == host).then_some(router);
         }
         let (_, source) = self.routes.iter().find(|(h, _)| h == host)?;
         match source {

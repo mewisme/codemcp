@@ -240,7 +240,12 @@ export async function activateUi(context: vscode.ExtensionContext, workspace: Wo
   const snapshot = (): Snapshot => ({ ...rt.snapshot(), openai: tunnel.view(), cloudflare: cloudflare.view(), localHttp: localHttp.view(), pendingApprovals: approvals.current?.pending ?? 0 });
   const syncTunnel = (): void => {
     void tunnel.sync().catch((err: unknown) => log(`tunnel sync failed: ${problem(err)}`));
-    void cloudflare.sync().catch((err: unknown) => log(`cloudflare sync failed: ${problem(err)}`));
+    // OAuth waits for the Named Tunnel settings: it uses the Named Tunnel when one is set up in OAuth mode and starts a Quick Tunnel
+    // only otherwise, so it is asked to start (idempotent) after the Named Tunnel sync, never before.
+    void cloudflare.sync()
+      .catch((err: unknown) => log(`cloudflare sync failed: ${problem(err)}`))
+      .then(() => coordination.request("oauth.ensure", {}))
+      .catch((err: unknown) => log(`oauth start failed: ${problem(err)}`));
   };
 
   const browserSettings: BrowserSettingsDeps = {

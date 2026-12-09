@@ -423,7 +423,7 @@ async fn oauth_flow_works_end_to_end_through_the_tunnel_and_stops_with_oauth() {
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
-async fn oauth_mode_is_refused_for_the_wrong_host_and_without_oauth() {
+async fn oauth_mode_is_refused_for_another_host_than_the_owners_own_url() {
     let e = boot("oauth-tunnel-refuse").await;
     let r =
         e.w.request(
@@ -433,18 +433,154 @@ async fn oauth_mode_is_refused_for_the_wrong_host_and_without_oauth() {
         .await;
     assert!(
         r.error.is_some(),
-        "OAuth is published on exactly its own public host"
+        "an owner-chosen OAuth URL is published on exactly its own host"
     );
+    assert_eq!(e.edge.registrations(), 0);
+    e.g.shutdown().await;
+    e.edge.shutdown();
+}
+
+/// Minimal fake of the public Quick Tunnel API.
+async fn fake_quick_api(hostname: &str) -> (String, tokio::task::JoinHandle<()>) {
+    use tokio::io::{AsyncReadExt, AsyncWriteExt};
+    let l = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let url = format!("http://{}", l.local_addr().unwrap());
+    let e = base64::engine::general_purpose::STANDARD;
+    let body = format!(
+        r#"{{"success":true,"result":{{"id":"{TUNNEL_ID}","hostname":"{hostname}","account_tag":"acct","secret":"{}"}},"errors":[]}}"#,
+        e.encode(SECRET)
+    );
+    let t = tokio::spawn(async move {
+        while let Ok((mut s, _)) = l.accept().await {
+            let mut buf = [0u8; 2048];
+            let _ = s.read(&mut buf).await;
+            let resp = format!(
+                "HTTP/1.1 200 OK\r\ncontent-type: application/json\r\ncontent-length: {}\r\nconnection: close\r\n\r\n{body}",
+                body.len()
+            );
+            let _ = s.write_all(resp.as_bytes()).await;
+        }
+    });
+    (url, t)
+}
+
+async fn boot_auto(name: &str, quick_api: Option<String>, managed: bool) -> Env {
+    let dir = temp_state_dir(name);
+    let mut o = MockEdgeOptions::new("acct", SECRET, TUNNEL_ID.parse().unwrap());
+    o.remotely_managed = managed;
+    let edge = MockEdge::start(o).await;
+    let so = StartOptions {
+        cloudflare: CloudflareSeams {
+            edge: Some(edge.edge_override()),
+            quick_service: quick_api,
+            ready_wait: Some(Duration::from_secs(10)),
+            ..CloudflareSeams::default()
+        },
+        ..StartOptions::default()
+    };
+    let g = start_with(cfg(&dir), so).await.unwrap();
+    let w = Client::connect(&dir, "wa", window()).await;
+    w.register("/proj/a").await;
+    assert!(w.activate().await.error.is_none());
+    Env { g, edge, w }
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn without_a_named_tunnel_oauth_starts_a_quick_tunnel_and_serves_oauth_on_its_name() {
+    let host = "quiet-fake-tunnel.trycloudflare.com";
+    let (api, api_task) = fake_quick_api(host).await;
+    let e = boot_auto("oauth-auto-quick", Some(api), false).await;
+    let r =
+        e.w.request("oauth.configure", json!({"enabled": true}))
+            .await;
+    assert!(r.error.is_none(), "no URL is asked for: {r:?}");
+    let st = e.w.request("oauth.status", json!({})).await.payload;
+    assert_eq!(st["ingress"], "quick");
+    assert_eq!(st["issuer"], format!("https://{host}"));
+    assert_eq!(st["mcpUrl"], format!("https://{host}/mcp"));
+    assert!(st["tunnel"]["state"].is_string(), "{st}");
+    let ts =
+        e.w.request("tunnel.cloudflare.status", json!({}))
+            .await
+            .payload;
+    assert_eq!(ts["oauthQuick"]["configured"], true);
+    assert_eq!(
+        ts["quick"],
+        json!({"configured": false}),
+        "the bearer Quick Tunnel is separate"
+    );
+
+    let prm = send(
+        &e,
+        MockRequest::get(host, "/.well-known/oauth-protected-resource/mcp"),
+    )
+    .await;
+    assert_eq!(prm.status, 200, "{prm:?}");
+    assert_eq!(json_of(&prm)["resource"], format!("https://{host}/mcp"));
+    let r = send(&e, mcp_call(host, None, "tools/list", json!({}))).await;
+    assert_eq!(
+        r.status, 401,
+        "OAuth challenges; no bearer scheme exists here"
+    );
+    let other = send(
+        &e,
+        MockRequest::get(
+            "other.trycloudflare.com",
+            "/.well-known/oauth-protected-resource/mcp",
+        ),
+    )
+    .await;
+    assert_eq!(other.status, 403, "only the assigned name is served");
+
+    // Asking again keeps the same address (nothing restarts).
+    let again = e.w.request("oauth.ensure", json!({})).await.payload;
+    assert_eq!(again["issuer"], format!("https://{host}"));
+    assert_eq!(e.edge.registrations(), 1);
+
+    // Turning OAuth off takes the tunnel down with it.
     e.w.request("oauth.configure", json!({"enabled": false}))
         .await;
+    let ts =
+        e.w.request("tunnel.cloudflare.status", json!({}))
+            .await
+            .payload;
+    assert_eq!(ts["oauthQuick"], json!({"configured": false}));
+    e.g.shutdown().await;
+    e.edge.shutdown();
+    api_task.abort();
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn with_a_named_tunnel_in_oauth_mode_oauth_uses_its_hostname_and_never_a_quick_tunnel() {
+    // No Quick API is configured: a Quick Tunnel attempt would fail the test.
+    let e = boot_auto("oauth-auto-named", None, true).await;
     let r =
         e.w.request(
             "tunnel.cloudflare.configure",
             json!({"token": token(), "hostname": HOST, "authMode": "oauth"}),
         )
         .await;
-    assert!(r.error.is_some(), "OAuth must be running");
-    assert_eq!(e.edge.registrations(), 0);
+    assert!(r.error.is_none(), "allowed before OAuth is on: {r:?}");
+    assert!(e.edge.wait_registrations(1, LIVE).await);
+    let r =
+        e.w.request("oauth.configure", json!({"enabled": true}))
+            .await;
+    assert!(r.error.is_none(), "{r:?}");
+    let st = e.w.request("oauth.status", json!({})).await.payload;
+    assert_eq!(st["ingress"], "named");
+    assert_eq!(st["issuer"], format!("https://{HOST}"));
+    let ts =
+        e.w.request("tunnel.cloudflare.status", json!({}))
+            .await
+            .payload;
+    assert_eq!(ts["oauthQuick"], json!({"configured": false}));
+
+    // Stopping the Named Tunnel moves OAuth to a Quick Tunnel only when one can be started; here it cannot, and OAuth
+    // reports that instead of silently serving nothing.
+    e.w.request("tunnel.cloudflare.stop", json!({"mode": "named"}))
+        .await;
+    let st = e.w.request("oauth.status", json!({})).await.payload;
+    assert_eq!(st["state"], "error", "{st}");
     e.g.shutdown().await;
     e.edge.shutdown();
 }

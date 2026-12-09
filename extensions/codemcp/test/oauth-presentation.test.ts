@@ -32,7 +32,7 @@ describe("the OAuth badge never claims more than the gateway said", () => {
     [{ state: "awaiting_approval", pendingConsents: 2 }, "2 awaiting approval", "warn"],
     [{ enabled: false, state: "not_configured", publicHost: "" }, "Not configured", "neutral"],
     [{ enabled: false, state: "not_configured", publicHost: "mcp.example.com" }, "Off", "neutral"],
-    [{ enabled: true, state: "not_configured" }, "Needs an HTTPS URL", "warn"],
+    [{ enabled: true, state: "not_configured" }, "Starting…", "warn"],
   ])("%j → %s", (over, label, tone) => {
     expect(oauthBadge(status(over))).toMatchObject({ label, tone });
   });
@@ -89,14 +89,14 @@ describe("Authentication page", () => {
     for (const over of [{ state: "starting" }, { state: "unreachable" }, { state: "error" }, { enabled: false, state: "not_configured" }]) expect(button(state({ oauth: status(over) }), "Copy MCP URL")?.disabledReason, JSON.stringify(over)).toBeTruthy();
     expect(button(state(), "Copy MCP URL")?.disabledReason).toBeTruthy();
   });
-  it("offers Enable when off and Disable when on, Set or Change URL, a discovery check that needs OAuth on, and the three modes", () => {
-    const off = state({ oauth: status({ enabled: false, state: "not_configured", issuer: null, mcpUrl: null }), info: info({ localAuth: "bearer" }) });
+  it("offers Enable when off and Disable when on, own-URL button, a discovery check that needs OAuth on, and the three modes", () => {
+    const off = state({ oauth: status({ enabled: false, state: "not_configured", ingress: "auto", issuer: null, mcpUrl: null }), info: info({ localAuth: "bearer" }) });
     expect(button(off, "Enable")?.primary).toBe(true);
-    expect(button(off, "Set HTTPS URL…", "configuration")).toBeDefined();
+    expect(button(off, "Use my own HTTPS URL…", "configuration")).toBeDefined();
     expect(button(off, "Run discovery check")?.disabledReason).toBeTruthy();
     const on = state({ oauth: status(), info: info({ localAuth: "bearer" }) });
     expect(button(on, "Disable")).toBeDefined();
-    expect(button(on, "Change HTTPS URL…", "configuration")).toBeDefined();
+    expect(button(on, "Change my own HTTPS URL…", "configuration")).toBeDefined();
     expect(button(on, "Run discovery check")?.disabledReason).toBeUndefined();
     const radios = page(on, "configuration").blocks.find((b) => b.t === "radios");
     expect(radios && radios.t === "radios" ? radios.items.map((i) => [i.id, i.label, i.checked]) : []).toEqual([
