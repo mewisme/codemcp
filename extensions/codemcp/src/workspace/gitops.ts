@@ -127,6 +127,11 @@ function branchOf(gitDir: string): string | null {
   }
 }
 
+/** Digest of the user's index alone (one process): what refreshing it has to compare. */
+async function indexDigestOf(c: ToolCtx, cwd: string): Promise<string> {
+  return createHash("sha256").update((await git(c, cwd, ["ls-files", "-s", "-z"])).stdout).digest("hex");
+}
+
 async function snapshot(c: ToolCtx, cwd: string): Promise<Snapshot> {
   const gitDir = await gitDirOf(c, cwd);
   const [head, index] = await Promise.all([runGitRaw(["rev-parse", "--verify", "-q", "HEAD"], cwd, c.signal), git(c, cwd, ["ls-files", "-s", "-z"])]);
@@ -609,7 +614,7 @@ async function refreshUserIndex(c: ToolCtx, cwd: string, own: string[], newHead:
   let renamed = false;
   const tmp = mkdtempSync(join(tmpdir(), "codemcp-uidx-"));
   try {
-    if ((await snapshot(c, cwd)).indexDigest !== expectedDigest) return { ok: false, reason: "the index was changed by someone else" };
+    if ((await indexDigestOf(c, cwd)) !== expectedDigest) return { ok: false, reason: "the index was changed by someone else" };
     const tmpIndex = join(tmp, "index");
     if (existsSync(indexPath)) copyFileSync(indexPath, tmpIndex);
     const tree = parseEntries((await git(c, cwd, ["ls-tree", "-r", "-z", newHead, "--", ...own], { env: LITERAL })).stdout, true);
@@ -621,7 +626,7 @@ async function refreshUserIndex(c: ToolCtx, cwd: string, own: string[], newHead:
     fd = -1;
     renameSync(lockPath, indexPath);
     renamed = true;
-    return { ok: true, digest: (await snapshot(c, cwd)).indexDigest };
+    return { ok: true, digest: await indexDigestOf(c, cwd) };
   } catch (e) {
     return { ok: false, reason: e instanceof ProtocolError ? e.message : "the index could not be updated" };
   } finally {
