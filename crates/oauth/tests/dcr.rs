@@ -340,6 +340,8 @@ fn cimd_documents_are_validated() {
             ),
         ),
         with("grant_types", json!(["implicit"])),
+        with("grant_types", json!(["refresh_token"])),
+        with("grant_types", json!(["authorization_code", 5])),
         with("response_types", json!(["token"])),
         with("logo_uri", json!(5)),
         json!([1, 2]),
@@ -353,6 +355,16 @@ fn cimd_documents_are_validated() {
     assert_eq!(parse_cimd_document(id, &d).unwrap().name, "bBold/b");
     d.as_object_mut().unwrap().remove("client_name");
     assert_eq!(parse_cimd_document(id, &d).unwrap().name, "client.example");
+    let mut d = good();
+    d["grant_types"] = json!([
+        "authorization_code",
+        "refresh_token",
+        "urn:ietf:params:oauth:grant-type:jwt-bearer"
+    ]);
+    assert!(
+        parse_cimd_document(id, &d).is_ok(),
+        "unused extra grant types are ignored"
+    );
     let mut d = good();
     d["jwks"] = json!({"keys": [{"kty": "RSA", "n": "x", "e": "AQAB"}]});
     assert!(

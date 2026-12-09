@@ -95,9 +95,11 @@ pub fn parse_cimd_document(url: &str, doc: &Value) -> Result<ClientMeta, Resolve
         _ => return Err(bad("only token_endpoint_auth_method none is supported")),
     }
     if let Some(g) = doc.get("grant_types") {
+        // Grant types this server does not issue (for example jwt-bearer, which Claude lists)
+        // are simply never used; the client must still declare the authorization code grant.
         let ok = g.as_array().is_some_and(|a| {
-            a.iter()
-                .all(|x| matches!(x.as_str(), Some("authorization_code" | "refresh_token")))
+            a.iter().all(Value::is_string)
+                && a.iter().any(|x| x.as_str() == Some("authorization_code"))
         });
         if !ok {
             return Err(bad("unsupported grant_types"));
