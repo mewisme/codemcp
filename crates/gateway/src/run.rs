@@ -134,8 +134,21 @@ pub async fn start(cfg: Config) -> Result<Running, StartError> {
     hub.set_cloudflare(Arc::new(crate::cloudflare::CloudflareManager::new(
         Arc::clone(&mcp),
     )));
+    let oauth = Arc::new(crate::oauth_manager::OAuthManager::new(
+        Arc::downgrade(&hub),
+        Arc::clone(&mcp),
+        &cfg.state_dir,
+    ));
+    hub.set_oauth(Arc::clone(&oauth));
+    oauth.autostart().await;
     let mcp_token = random_token()?;
-    let http = serve_http(Arc::clone(&mcp), mcp_token.clone(), cfg.mcp_port).await?;
+    let http = serve_http(
+        Arc::clone(&mcp),
+        mcp_token.clone(),
+        cfg.mcp_port,
+        Arc::clone(&hub.local_none),
+    )
+    .await?;
     hub.set_info(serde_json::json!({
         "mcpVersions": mcp.supported_versions(),
         "transports": ["streamable-http (loopback)"],
@@ -170,6 +183,9 @@ impl Running {
         }
         if let Some(c) = self.hub.cloudflare_manager() {
             c.shutdown().await;
+        }
+        if let Some(o) = self.hub.oauth_manager() {
+            o.shutdown().await;
         }
         let _ = std::fs::remove_file(self.cfg.endpoint_path());
         let _ = std::fs::remove_file(self.cfg.mcp_endpoint_path());

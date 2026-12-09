@@ -23,8 +23,11 @@ codemcp-browser = { path = "../browser" }
 codemcp-mcp = { path = "../mcp" }
 codemcp-openai-tunnel = { path = "../openai-tunnel" }
 codemcp-cloudflare = { path = "../cloudflare" }
+codemcp-oauth = { path = "../oauth" }
 axum = { version = "0.8", default-features = false, features = ["http1", "tokio"] }
 getrandom = "0.4"
+reqwest = { version = "0.13", default-features = false, features = ["rustls"] }
+url = "2"
 interprocess = { version = "2.4", features = ["tokio"] }
 serde.workspace = true
 serde_json.workspace = true

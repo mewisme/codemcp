@@ -75,6 +75,9 @@ impl HubBackend {
             };
             return Err(ProtocolError::new(ErrorCode::NotActive, msg));
         };
+        if ctx.transport == "oauth" {
+            self.hub.check_oauth_workspace(&ctx.caller, &workspace)?;
+        }
         let now = now_ms();
         let mut args = args;
         let idempotency_key = take_meta(&mut args, "idempotencyKey")?;

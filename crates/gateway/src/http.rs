@@ -13,17 +13,33 @@ use axum::{Router, extract::DefaultBodyLimit};
 use codemcp_mcp::{HeaderView, Ingress, MAX_REQUEST_BYTES, McpServer};
 use std::net::SocketAddr;
 use std::sync::Arc;
+use std::sync::atomic::{AtomicBool, Ordering};
 use tokio::net::TcpListener;
 use tokio::task::JoinHandle;
 
 /// Principal id of the holder of the local MCP token.
 pub const LOCAL_PRINCIPAL: &str = "local-token";
 
+/// Principal id of an unauthenticated loopback caller while the owner has switched the local endpoint to no-auth.
+pub const LOCAL_NONE_PRINCIPAL: &str = "local-none";
+
 #[derive(Clone)]
 struct AppState {
     server: Arc<McpServer>,
     token: Arc<String>,
     port: u16,
+    no_auth: Arc<AtomicBool>,
+}
+
+impl AppState {
+    /// Who the request is: the token holder, or (only in no-auth mode and only without any credential) the
+    /// anonymous local caller.
+    fn principal(&self, headers: &HeaderMap) -> Result<&'static str, Response> {
+        if self.no_auth.load(Ordering::SeqCst) && !headers.contains_key(header::AUTHORIZATION) {
+            return Ok(LOCAL_NONE_PRINCIPAL);
+        }
+        authenticate(headers, &self.token).map(|()| LOCAL_PRINCIPAL)
+    }
 }
 
 /// A running listener.
@@ -45,11 +61,13 @@ impl HttpIngress {
     }
 }
 
-/// Binds `127.0.0.1:port` (0 = ephemeral) and serves `/mcp`.
+/// Binds `127.0.0.1:port` (0 = ephemeral) and serves `/mcp`. While `no_auth` is set (the owner's explicit,
+/// runtime-only choice) a request without any `Authorization` header is accepted as [`LOCAL_NONE_PRINCIPAL`].
 pub async fn serve(
     server: Arc<McpServer>,
     token: String,
     port: u16,
+    no_auth: Arc<AtomicBool>,
 ) -> std::io::Result<HttpIngress> {
     let listener = TcpListener::bind(SocketAddr::from(([127, 0, 0, 1], port))).await?;
     let addr = listener.local_addr()?;
@@ -57,6 +75,7 @@ pub async fn serve(
         server,
         token: Arc::new(token),
         port: addr.port(),
+        no_auth,
     };
     let app = Router::new()
         .route(
@@ -144,28 +163,26 @@ async fn method_not_allowed() -> Response {
 }
 
 async fn delete_session(State(st): State<AppState>, headers: HeaderMap) -> Response {
-    if let Err(r) = guard_origin(&headers, st.port).and_then(|()| authenticate(&headers, &st.token))
-    {
-        return r;
-    }
+    let principal = match guard_origin(&headers, st.port).and_then(|()| st.principal(&headers)) {
+        Ok(p) => p,
+        Err(r) => return r,
+    };
     match hdr(&headers, "mcp-session-id") {
-        Some(id) if st.server.end_session(id, LOCAL_PRINCIPAL) => {
-            StatusCode::NO_CONTENT.into_response()
-        }
+        Some(id) if st.server.end_session(id, principal) => StatusCode::NO_CONTENT.into_response(),
         _ => json_error(StatusCode::NOT_FOUND, -32001, "unknown session"),
     }
 }
 
 async fn post_mcp(State(st): State<AppState>, headers: HeaderMap, body: Bytes) -> Response {
     // Origin first (cheap, unauthenticated), then the bearer token, then anything that parses the body.
-    if let Err(r) = guard_origin(&headers, st.port).and_then(|()| authenticate(&headers, &st.token))
-    {
-        return r;
-    }
+    let principal = match guard_origin(&headers, st.port).and_then(|()| st.principal(&headers)) {
+        Ok(p) => p,
+        Err(r) => return r,
+    };
     dispatch(
         &st.server,
         &Principal {
-            id: LOCAL_PRINCIPAL,
+            id: principal,
             transport: "local-http",
             scopes: None,
         },

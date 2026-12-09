@@ -1,0 +1,832 @@
+//! Gateway-owned OAuth: persisted (non-secret) settings, the grant database, the loopback origin, the owner-consent
+//! pump and the public-URL self test. Secrets (tokens, decision tokens) never appear in settings, status or logs.
+
+use crate::endpoint::write_json_private;
+use crate::hub::Hub;
+use crate::oauth_origin::{Bindings, OAuthOrigin, OriginParams, serve};
+use codemcp_mcp::McpServer;
+use codemcp_oauth::{
+    ClientIdentity, Decision, GrantStatus, GrantView, HttpClientResolver, IssuerConfig,
+    OAuthServer, Page, PendingConsent, PendingView, Store, StoreError, SystemClock,
+    WorkspaceBinding,
+};
+use codemcp_protocol::{ErrorCode, ProtocolError};
+use serde::{Deserialize, Serialize};
+use serde_json::{Value, json};
+use std::path::{Path, PathBuf};
+use std::sync::{Arc, Mutex, MutexGuard, Weak};
+use std::time::Duration;
+use tokio::task::JoinHandle;
+use url::{Host, Url};
+
+/// Category scopes an owner may offer over OAuth.
+const ALLOWED_SCOPES: [&str; 5] = ["read", "write", "execute", "network", "control"];
+/// Largest self-test response body.
+const MAX_TEST_BODY: usize = 64 * 1024;
+/// Pages of grants walked when counting (200 per page).
+const MAX_GRANT_PAGES: usize = 50;
+
+fn bad(m: &str) -> ProtocolError {
+    ProtocolError::new(ErrorCode::InvalidRequest, m)
+}
+
+fn now_ms() -> i64 {
+    std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map_or(0, |d| i64::try_from(d.as_millis()).unwrap_or(i64::MAX))
+}
+
+/// Settings persisted in `oauth/config.json`.
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase", default)]
+struct Persisted {
+    enabled: bool,
+    public_url: Option<String>,
+    port: u16,
+    dev_loopback: bool,
+    scopes: Vec<String>,
+}
+
+impl Default for Persisted {
+    fn default() -> Self {
+        Self {
+            enabled: false,
+            public_url: None,
+            port: 0,
+            dev_loopback: false,
+            scopes: vec!["read".to_owned()],
+        }
+    }
+}
+
+/// The URLs derived from the settings.
+struct Urls {
+    issuer: String,
+    resource: String,
+    host: String,
+    port: Option<u16>,
+    secure: bool,
+}
+
+fn dns_name_ok(h: &str) -> bool {
+    h.len() <= 253
+        && h.contains('.')
+        && h.split('.').all(|l| {
+            !l.is_empty()
+                && l.len() <= 63
+                && l.bytes().all(|b| b.is_ascii_alphanumeric() || b == b'-')
+                && !l.starts_with('-')
+                && !l.ends_with('-')
+        })
+        && !h
+            .rsplit('.')
+            .next()
+            .is_some_and(|t| t.bytes().all(|b| b.is_ascii_digit()))
+}
+
+/// Validates the public URL: an https origin on a DNS name (optionally spelled with `/mcp`), or, in development
+/// loopback mode, `http://127.0.0.1:<port>` / `http://localhost:<port>`.
+fn resolve(cfg: &Persisted) -> Result<Urls, String> {
+    let raw = match (&cfg.public_url, cfg.dev_loopback) {
+        (Some(u), _) => u.clone(),
+        (None, true) if cfg.port != 0 => format!("http://127.0.0.1:{}", cfg.port),
+        (None, true) => return Err("a port is required for a loopback origin".to_owned()),
+        (None, false) => return Err("publicUrl is required".to_owned()),
+    };
+    let mut s = raw.trim();
+    s = s.strip_suffix('/').unwrap_or(s);
+    s = s.strip_suffix("/mcp").unwrap_or(s);
+    s = s.strip_suffix('/').unwrap_or(s);
+    let u = Url::parse(s).map_err(|_| "publicUrl is not a valid URL".to_owned())?;
+    if !u.username().is_empty() || u.password().is_some() {
+        return Err("publicUrl must not contain credentials".to_owned());
+    }
+    if u.query().is_some() || u.fragment().is_some() || u.path() != "/" {
+        return Err(
+            "publicUrl must be an origin (scheme and host), optionally ending in /mcp".to_owned(),
+        );
+    }
+    let host = u.host().ok_or("publicUrl needs a host")?;
+    let secure = match u.scheme() {
+        "https" => {
+            let Host::Domain(d) = &host else {
+                return Err("publicUrl must use a DNS name, not an IP address".to_owned());
+            };
+            if !dns_name_ok(d) {
+                return Err("publicUrl must use a public DNS name".to_owned());
+            }
+            true
+        }
+        "http" => {
+            if !cfg.dev_loopback {
+                return Err("publicUrl must be https".to_owned());
+            }
+            let loopback = match &host {
+                Host::Ipv4(a) => a.octets() == [127, 0, 0, 1],
+                Host::Domain(d) => d.eq_ignore_ascii_case("localhost"),
+                Host::Ipv6(_) => false,
+            };
+            if !loopback {
+                return Err(
+                    "http is only allowed for 127.0.0.1 or localhost in development loopback mode"
+                        .to_owned(),
+                );
+            }
+            let Some(port) = u.port() else {
+                return Err("a loopback publicUrl needs an explicit port".to_owned());
+            };
+            if cfg.port != 0 && cfg.port != port {
+                return Err(
+                    "the port of a loopback publicUrl must equal the origin port".to_owned(),
+                );
+            }
+            false
+        }
+        _ => return Err("publicUrl must be https".to_owned()),
+    };
+    let issuer = u.origin().ascii_serialization();
+    Ok(Urls {
+        resource: format!("{issuer}/mcp"),
+        host: u.host_str().unwrap_or("").to_ascii_lowercase(),
+        port: u.port(),
+        secure,
+        issuer,
+    })
+}
+
+struct Live {
+    server: Arc<OAuthServer>,
+    origin: OAuthOrigin,
+    sweeper: JoinHandle<()>,
+    urls: Urls,
+    storage_reset: bool,
+}
+
+impl Live {
+    async fn stop(self) {
+        self.sweeper.abort();
+        self.origin.stop().await;
+    }
+}
+
+#[derive(Default)]
+struct Mstate {
+    cfg: Persisted,
+    live: Option<Live>,
+    starting: bool,
+    error: Option<(String, String)>,
+    self_test: Option<(i64, bool)>,
+}
+
+/// Owns the OAuth origin and its database.
+pub struct OAuthManager {
+    hub: Weak<Hub>,
+    mcp: Arc<McpServer>,
+    dir: PathBuf,
+    bindings: Bindings,
+    gate: tokio::sync::Mutex<()>,
+    st: Mutex<Mstate>,
+}
+
+fn open_store(dir: &Path) -> Result<(Store, bool), String> {
+    let path = dir.join("oauth.db");
+    match Store::open(&path) {
+        Ok(s) => Ok((s, false)),
+        Err(StoreError::Corrupt) => {
+            let stamp = now_ms();
+            std::fs::rename(&path, dir.join(format!("oauth.db.corrupt-{stamp}"))).map_err(
+                |_| "the OAuth database is damaged and could not be set aside".to_owned(),
+            )?;
+            for ext in ["-wal", "-shm"] {
+                let _ = std::fs::remove_file(dir.join(format!("oauth.db{ext}")));
+            }
+            Store::open(&path)
+                .map(|s| (s, true))
+                .map_err(|_| "the OAuth database could not be recreated".to_owned())
+        }
+        Err(StoreError::TooNew { .. }) => {
+            Err("the OAuth database was written by a newer version".to_owned())
+        }
+        Err(_) => Err("the OAuth database could not be opened".to_owned()),
+    }
+}
+
+fn free_port() -> std::io::Result<u16> {
+    Ok(std::net::TcpListener::bind(("127.0.0.1", 0))?
+        .local_addr()?
+        .port())
+}
+
+fn all_grants(server: &OAuthServer) -> Vec<GrantView> {
+    let mut out = Vec::new();
+    for page in 0..MAX_GRANT_PAGES {
+        let rows = server.list_grants(Page {
+            offset: page * 200,
+            limit: 200,
+        });
+        let n = rows.len();
+        out.extend(rows);
+        if n < 200 {
+            break;
+        }
+    }
+    out
+}
+
+impl OAuthManager {
+    /// Creates a manager; settings are read from `<state_dir>/oauth/config.json`.
+    pub fn new(hub: Weak<Hub>, mcp: Arc<McpServer>, state_dir: &Path) -> Self {
+        let dir = state_dir.join("oauth");
+        let cfg = std::fs::read(dir.join("config.json"))
+            .ok()
+            .and_then(|b| serde_json::from_slice::<Persisted>(&b).ok())
+            .unwrap_or_default();
+        Self {
+            hub,
+            mcp,
+            dir,
+            bindings: Bindings::default(),
+            gate: tokio::sync::Mutex::new(()),
+            st: Mutex::new(Mstate {
+                cfg,
+                ..Mstate::default()
+            }),
+        }
+    }
+
+    fn st(&self) -> MutexGuard<'_, Mstate> {
+        self.st
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+    }
+
+    /// True when the owner enabled OAuth (whether or not the origin is currently up).
+    pub fn enabled(&self) -> bool {
+        self.st().cfg.enabled
+    }
+
+    /// Workspace identity the grant behind `principal` was approved for.
+    pub fn grant_workspace(&self, principal: &str) -> Option<String> {
+        self.bindings.get(principal)
+    }
+
+    /// Starts the origin when the persisted settings enable it. A failure is reported through the status.
+    pub async fn autostart(&self) {
+        let _gate = self.gate.lock().await;
+        let cfg = self.st().cfg.clone();
+        if !cfg.enabled {
+            return;
+        }
+        self.st().starting = true;
+        let r = self.start_live(&cfg, false).await;
+        let mut st = self.st();
+        st.starting = false;
+        match r {
+            Ok(live) => st.live = Some(live),
+            Err(m) => st.error = Some(("start_failed".to_owned(), m)),
+        }
+    }
+
+    async fn start_live(
+        &self,
+        cfg: &Persisted,
+        confirm_issuer_change: bool,
+    ) -> Result<Live, String> {
+        let urls = resolve(cfg)?;
+        let mut icfg = IssuerConfig::new(&urls.issuer, &urls.resource);
+        icfg.scopes_supported.clone_from(&cfg.scopes);
+        icfg.allow_loopback_http = !urls.secure;
+        icfg.validate().map_err(|e| e.to_string())?;
+        std::fs::create_dir_all(&self.dir)
+            .map_err(|_| "the OAuth state directory could not be created".to_owned())?;
+        let (store, storage_reset) = open_store(&self.dir)?;
+        let clock = Arc::new(SystemClock);
+        let resolver = Arc::new(HttpClientResolver::new(&icfg, clock.clone()));
+        let server =
+            Arc::new(OAuthServer::new(icfg, store, clock, resolver).map_err(|e| e.to_string())?);
+        if server.store().issuer_changed() {
+            if !confirm_issuer_change {
+                return Err("the public URL changed: every existing grant belongs to the previous issuer and would stop working. Repeat the change with confirmIssuerChange to revoke them and continue".to_owned());
+            }
+            server.invalidate_all_for_issuer_change();
+            self.bindings.clear();
+        }
+        let origin = serve(
+            OriginParams {
+                server: Arc::clone(&server),
+                mcp: Arc::clone(&self.mcp),
+                hub: self.hub.clone(),
+                public_host: urls.host.clone(),
+                public_port: urls.port,
+                dev_loopback: cfg.dev_loopback,
+                secure: urls.secure,
+                bindings: self.bindings.clone(),
+            },
+            cfg.port,
+        )
+        .await
+        .map_err(|_| {
+            "the origin port is not available; choose another port and update the tunnel's service URL"
+                .to_owned()
+        })?;
+        let sweeper = {
+            let s = Arc::clone(&server);
+            tokio::spawn(async move {
+                let mut tick = tokio::time::interval(Duration::from_secs(60));
+                loop {
+                    tick.tick().await;
+                    s.sweep();
+                }
+            })
+        };
+        Ok(Live {
+            server,
+            origin,
+            sweeper,
+            urls,
+            storage_reset,
+        })
+    }
+
+    fn persist(&self, cfg: &Persisted) -> Result<(), ProtocolError> {
+        std::fs::create_dir_all(&self.dir)
+            .and_then(|()| write_json_private(&self.dir.join("config.json"), cfg))
+            .map_err(|_| {
+                ProtocolError::new(ErrorCode::Internal, "OAuth settings could not be saved")
+            })
+    }
+
+    /// `oauth.configure`.
+    pub async fn configure(&self, p: &Value) -> Result<Value, ProtocolError> {
+        let _gate = self.gate.lock().await;
+        let enabled = p
+            .get("enabled")
+            .and_then(Value::as_bool)
+            .ok_or_else(|| bad("enabled is required"))?;
+        let confirm = p.get("confirmIssuerChange").and_then(Value::as_bool) == Some(true);
+        let old = self.st().cfg.clone();
+        let mut new = Persisted {
+            enabled,
+            ..old.clone()
+        };
+        match p.get("publicUrl") {
+            None => {}
+            Some(Value::Null) => new.public_url = None,
+            Some(Value::String(s)) if s.len() <= 512 => new.public_url = Some(s.trim().to_owned()),
+            Some(_) => return Err(bad("publicUrl must be a string")),
+        }
+        if let Some(v) = p.get("port") {
+            new.port = v
+                .as_u64()
+                .and_then(|v| u16::try_from(v).ok())
+                .filter(|v| *v >= 1024)
+                .ok_or_else(|| bad("port must be 1024-65535"))?;
+        }
+        if let Some(v) = p.get("devLoopback") {
+            new.dev_loopback = v
+                .as_bool()
+                .ok_or_else(|| bad("devLoopback must be true or false"))?;
+        }
+        if let Some(v) = p.get("scopes") {
+            new.scopes = parse_scopes(v)?;
+        }
+        if enabled {
+            if new.port == 0 {
+                new.port = new
+                    .public_url
+                    .as_deref()
+                    .filter(|u| u.starts_with("http://"))
+                    .and_then(|u| Url::parse(u).ok())
+                    .and_then(|u| u.port())
+                    .map_or_else(free_port, Ok)
+                    .map_err(|_| ProtocolError::new(ErrorCode::Internal, "no free port"))?;
+            }
+            let urls = resolve(&new).map_err(|m| bad(&m))?;
+            if new.public_url.is_some() {
+                new.public_url = Some(urls.issuer);
+            }
+        }
+        let previous = {
+            let mut st = self.st();
+            st.starting = true;
+            st.error = None;
+            st.live.take()
+        };
+        if let Some(live) = previous {
+            live.stop().await;
+        }
+        if enabled {
+            match self.start_live(&new, confirm).await {
+                Ok(live) => {
+                    let mut st = self.st();
+                    st.live = Some(live);
+                    st.cfg = new.clone();
+                    st.starting = false;
+                    st.self_test = None;
+                }
+                Err(m) => {
+                    let restored = if old.enabled {
+                        self.start_live(&old, false).await.ok()
+                    } else {
+                        None
+                    };
+                    let mut st = self.st();
+                    st.live = restored;
+                    st.starting = false;
+                    return Err(bad(&m));
+                }
+            }
+        } else {
+            let mut st = self.st();
+            st.cfg = new.clone();
+            st.starting = false;
+            st.self_test = None;
+        }
+        self.persist(&new)?;
+        Ok(self.status())
+    }
+
+    /// `oauth.status`: never contains a secret.
+    pub fn status(&self) -> Value {
+        let st = self.st();
+        let cfg = &st.cfg;
+        let derived = resolve(cfg).ok();
+        let urls = st.live.as_ref().map(|l| &l.urls).or(derived.as_ref());
+        let (pending, active, total) = st.live.as_ref().map_or((0, 0, 0), |l| {
+            let g = all_grants(&l.server);
+            (
+                l.server.pending().len(),
+                g.iter().filter(|g| g.status == GrantStatus::Active).count(),
+                g.len(),
+            )
+        });
+        let mut error = st.error.clone();
+        if error.is_none() && st.live.as_ref().is_some_and(|l| l.storage_reset) {
+            error = Some((
+                "storage_reset".to_owned(),
+                "The OAuth database was damaged and has been replaced; earlier grants were lost."
+                    .to_owned(),
+            ));
+        }
+        let state = if !cfg.enabled {
+            "not_configured"
+        } else if st.starting {
+            "starting"
+        } else if st.live.is_none() {
+            "error"
+        } else if pending > 0 {
+            "awaiting_approval"
+        } else if st.self_test.is_some_and(|(_, ok)| !ok) {
+            "unreachable"
+        } else {
+            "ready"
+        };
+        let local_port = st
+            .live
+            .as_ref()
+            .map(|l| l.origin.addr.port())
+            .or_else(|| (cfg.port != 0).then_some(cfg.port));
+        json!({
+            "enabled": cfg.enabled,
+            "state": state,
+            "issuer": urls.map(|u| u.issuer.clone()),
+            "mcpUrl": urls.map(|u| u.resource.clone()),
+            "publicHost": urls.map(|u| match u.port {
+                Some(p) => format!("{}:{p}", u.host),
+                None => u.host.clone(),
+            }),
+            "localOriginUrl": local_port.map(|p| format!("http://127.0.0.1:{p}")),
+            "port": local_port,
+            "devLoopback": cfg.dev_loopback,
+            "scopesOffered": cfg.scopes,
+            "pendingConsents": pending,
+            "grants": {"active": active, "total": total},
+            "issuerChanged": st.live.as_ref().is_some_and(|l| l.server.store().issuer_changed()),
+            "error": error.map(|(code, message)| json!({"code": code, "message": message})),
+            "lastSelfTest": st.self_test.map(|(at, ok)| json!({"at": at, "ok": ok})),
+        })
+    }
+
+    fn server(&self) -> Result<Arc<OAuthServer>, ProtocolError> {
+        self.st()
+            .live
+            .as_ref()
+            .map(|l| Arc::clone(&l.server))
+            .ok_or_else(|| {
+                ProtocolError::new(ErrorCode::UnsupportedCapability, "OAuth is not running")
+            })
+    }
+
+    /// `oauth.grants`.
+    pub fn grants(&self, p: &Value) -> Result<Value, ProtocolError> {
+        let server = self.server()?;
+        let n = |k: &str| {
+            p.get(k)
+                .and_then(Value::as_u64)
+                .map(|v| usize::try_from(v).unwrap_or(usize::MAX))
+        };
+        let all = all_grants(&server);
+        let offset = n("offset").unwrap_or(0);
+        let limit = n("limit").unwrap_or(50).min(200);
+        let grants: Vec<&GrantView> = all.iter().skip(offset).take(limit).collect();
+        Ok(json!({"grants": grants, "total": all.len()}))
+    }
+
+    /// `oauth.revoke`.
+    pub fn revoke(&self, p: &Value) -> Result<Value, ProtocolError> {
+        let server = self.server()?;
+        let id = p
+            .get("grantId")
+            .and_then(Value::as_str)
+            .filter(|s| !s.is_empty() && s.len() <= 128)
+            .ok_or_else(|| bad("grantId is required"))?;
+        let grant = all_grants(&server).into_iter().find(|g| g.id == id);
+        let revoked = server.revoke_grant(id);
+        if revoked && let Some(g) = grant {
+            let principal = server.principal_id(&g.client_id, &g.id);
+            self.bindings.forget(&principal);
+            if let Some(hub) = self.hub.upgrade() {
+                hub.on_principal_revoked(&principal);
+            }
+        }
+        Ok(json!({"revoked": revoked}))
+    }
+
+    /// `oauth.revokeAll`.
+    pub fn revoke_all(&self) -> Result<Value, ProtocolError> {
+        let server = self.server()?;
+        let n = server.revoke_all();
+        self.bindings.clear();
+        if let Some(hub) = self.hub.upgrade() {
+            hub.on_principal_revoked("oauth:");
+        }
+        Ok(json!({"revoked": n}))
+    }
+
+    /// `oauth.test`: checks the public URL from this machine the way a remote client would.
+    pub async fn test(&self) -> Result<Value, ProtocolError> {
+        let (server, issuer, mcp_url, dev) = {
+            let st = self.st();
+            let live = st.live.as_ref().ok_or_else(|| {
+                ProtocolError::new(ErrorCode::UnsupportedCapability, "OAuth is not running")
+            })?;
+            (
+                Arc::clone(&live.server),
+                live.urls.issuer.clone(),
+                live.urls.resource.clone(),
+                st.cfg.dev_loopback,
+            )
+        };
+        let mut checks: Vec<Value> = Vec::new();
+        let mut add = |id: &str, ok: bool, detail: &str| {
+            checks.push(json!({"id": id, "ok": ok, "detail": detail}));
+            ok
+        };
+        if !issuer.starts_with("https://") && !dev {
+            add("https", false, "the public URL is not https");
+        } else {
+            let client = reqwest::Client::builder()
+                .redirect(reqwest::redirect::Policy::none())
+                .timeout(Duration::from_secs(5))
+                .build()
+                .map_err(|_| ProtocolError::new(ErrorCode::Internal, "http client unavailable"))?;
+            let prm_url = format!("{issuer}{}", server.prm_paths().remove(0));
+            let as_url = format!("{issuer}{}", server.as_metadata_paths().remove(0));
+            let prm = fetch_json(client.get(&prm_url)).await;
+            let reachable = add(
+                "reachable",
+                prm.is_ok(),
+                prm.as_ref()
+                    .err()
+                    .map_or("protected resource metadata fetched", String::as_str),
+            );
+            if let Ok(prm) = &prm {
+                add(
+                    "resource",
+                    prm["resource"] == json!(mcp_url),
+                    "resource equals the MCP URL",
+                );
+                add(
+                    "authorizationServer",
+                    prm["authorization_servers"][0] == json!(issuer),
+                    "authorization_servers[0] equals the issuer",
+                );
+            }
+            if reachable {
+                let meta = fetch_json(client.get(&as_url)).await;
+                match &meta {
+                    Ok(m) => {
+                        add(
+                            "issuer",
+                            m["issuer"] == json!(issuer),
+                            "metadata issuer equals the issuer",
+                        );
+                        add(
+                            "pkce",
+                            m["code_challenge_methods_supported"]
+                                .as_array()
+                                .is_some_and(|a| a.iter().any(|v| v == "S256")),
+                            "S256 is advertised",
+                        );
+                    }
+                    Err(e) => {
+                        add("issuer", false, e);
+                    }
+                }
+                let r = client
+                    .post(&mcp_url)
+                    .header("content-type", "application/json")
+                    .body("{}")
+                    .send()
+                    .await;
+                match r {
+                    Ok(r) => {
+                        let challenge = r
+                            .headers()
+                            .get("www-authenticate")
+                            .and_then(|v| v.to_str().ok())
+                            .unwrap_or("");
+                        let ok = r.status().as_u16() == 401
+                            && challenge
+                                .contains(&format!("resource_metadata=\"{}\"", server.prm_url()));
+                        add(
+                            "unauthenticated",
+                            ok,
+                            "/mcp without a token answers 401 with the resource metadata challenge",
+                        );
+                    }
+                    Err(_) => {
+                        add("unauthenticated", false, "connection failed");
+                    }
+                }
+            }
+        }
+        let ok = checks.iter().all(|c| c["ok"] == json!(true));
+        self.st().self_test = Some((now_ms(), ok));
+        Ok(json!({"ok": ok, "checks": checks}))
+    }
+
+    /// Stops the origin (gateway shutdown).
+    pub async fn shutdown(&self) {
+        let _gate = self.gate.lock().await;
+        let live = self.st().live.take();
+        if let Some(l) = live {
+            l.stop().await;
+        }
+    }
+}
+
+fn parse_scopes(v: &Value) -> Result<Vec<String>, ProtocolError> {
+    let arr = v.as_array().ok_or_else(|| bad("scopes must be a list"))?;
+    let mut out: Vec<String> = Vec::new();
+    for s in arr {
+        let s = s
+            .as_str()
+            .filter(|s| ALLOWED_SCOPES.contains(s))
+            .ok_or_else(|| bad("unknown scope"))?;
+        if !out.iter().any(|x| x == s) {
+            out.push(s.to_owned());
+        }
+    }
+    if out.is_empty() {
+        return Err(bad("at least one scope must be offered"));
+    }
+    Ok(out)
+}
+
+async fn fetch_json(req: reqwest::RequestBuilder) -> Result<Value, String> {
+    let mut r = req
+        .send()
+        .await
+        .map_err(|_| "connection failed".to_owned())?;
+    let status = r.status().as_u16();
+    let mut body: Vec<u8> = Vec::new();
+    while let Some(c) = r
+        .chunk()
+        .await
+        .map_err(|_| "connection failed".to_owned())?
+    {
+        if body.len() + c.len() > MAX_TEST_BODY {
+            return Err("response too large".to_owned());
+        }
+        body.extend_from_slice(&c);
+    }
+    if status != 200 {
+        return Err(format!("HTTP {status}"));
+    }
+    serde_json::from_slice(&body).map_err(|_| "response is not JSON".to_owned())
+}
+
+// ---- owner consent -------------------------------------------------------------------------------------------
+
+/// Hands a pending consent to the owner through the active window. Every failure path ends in a denial.
+pub(crate) fn spawn_consent(hub: Weak<Hub>, server: Arc<OAuthServer>, pending: PendingConsent) {
+    tokio::spawn(async move {
+        let deny = |server: &OAuthServer| {
+            let _ = server.decide(
+                &pending.id,
+                &pending.decision_token,
+                Decision {
+                    approve: false,
+                    scopes_granted: Vec::new(),
+                    workspace: None,
+                },
+            );
+        };
+        if !consent(&hub, &server, &pending).await {
+            deny(&server);
+        }
+    });
+}
+
+fn client_json(v: &PendingView) -> Value {
+    let (identity, host) = match &v.identity {
+        ClientIdentity::CimdVerifiedDocument { host } => ("cimd", Some(host.clone())),
+        ClientIdentity::DynamicUnverified => ("dynamic", None),
+        ClientIdentity::Known(_) => ("known", None),
+    };
+    json!({"display": v.client_display, "id": v.client_id, "identity": identity, "host": host})
+}
+
+/// Returns true once a decision (approval) was recorded; false means "deny".
+async fn consent(hub: &Weak<Hub>, server: &OAuthServer, p: &PendingConsent) -> bool {
+    let Some(hub) = hub.upgrade() else {
+        return false;
+    };
+    let Some(view) = server.pending().into_iter().find(|v| v.id == p.id) else {
+        return false;
+    };
+    let active = |hub: &Hub| {
+        let lease = hub.lease().ok()?;
+        match (lease.state, lease.window_id, lease.workspace_identity) {
+            (codemcp_coordinator::State::Active, Some(w), Some(i)) => {
+                Some((w, i, lease.generation))
+            }
+            _ => None,
+        }
+    };
+    let Some((window, identity, generation)) = active(&hub) else {
+        return false;
+    };
+    let ttl_ms = (p.expires_ms - now_ms()).clamp(1, 600_000);
+    let payload = json!({
+        "consentId": p.id,
+        "decisionToken": p.decision_token,
+        "client": client_json(&view),
+        "redirectUri": view.redirect_uri,
+        "redirectHost": view.redirect_host,
+        "redirectLoopback": view.redirect_loopback,
+        "scopesRequested": view.scopes_requested,
+        "scopesAllowed": view.scopes_allowed,
+        "resource": view.resource,
+        "issuer": view.issuer,
+        "workspaceIdentity": identity,
+        "generation": generation,
+        "expiresAtUnixMs": p.expires_ms,
+    });
+    let Ok(answer) = hub
+        .request_window(
+            &window,
+            "ui.oauth.consent",
+            payload,
+            Duration::from_millis(u64::try_from(ttl_ms).unwrap_or(1)),
+        )
+        .await
+    else {
+        return false;
+    };
+    let ids_match =
+        answer["consentId"] == json!(p.id) && answer["decisionToken"] == json!(p.decision_token);
+    if !ids_match || answer["approve"] != json!(true) {
+        return false;
+    }
+    let scopes: Vec<String> = answer["scopes"]
+        .as_array()
+        .map(|a| {
+            a.iter()
+                .filter_map(|s| s.as_str().map(str::to_owned))
+                .collect()
+        })
+        .unwrap_or_default();
+    // The workspace may have changed while the owner looked at the prompt: that approval was for another one.
+    let Some((_, now_identity, now_generation)) = active(&hub) else {
+        return false;
+    };
+    if now_identity != identity {
+        return false;
+    }
+    server
+        .decide(
+            &p.id,
+            &p.decision_token,
+            Decision {
+                approve: true,
+                scopes_granted: scopes,
+                workspace: Some(WorkspaceBinding {
+                    identity: now_identity,
+                    generation: u64::try_from(now_generation).unwrap_or(0),
+                }),
+            },
+        )
+        .is_ok()
+}

@@ -1,0 +1,137 @@
+//! Hub entry points of the OAuth feature: the `oauth.*` IPC methods, the no-auth switch of the local endpoint and the
+//! per-grant workspace rule. The heavy lifting lives in [`crate::oauth_manager`].
+
+use crate::hub::Hub;
+use crate::oauth_manager::OAuthManager;
+use codemcp_protocol::{ErrorCode, ProtocolError};
+use serde_json::{Value, json};
+use std::sync::Arc;
+use std::sync::atomic::Ordering;
+
+fn bad(m: &str) -> ProtocolError {
+    ProtocolError::new(ErrorCode::InvalidRequest, m)
+}
+
+impl Hub {
+    /// Installs the OAuth manager (once, at startup).
+    pub fn set_oauth(&self, m: Arc<OAuthManager>) {
+        let _ = self.oauth.set(m);
+    }
+
+    /// The OAuth manager, when installed.
+    pub fn oauth_manager(&self) -> Option<&Arc<OAuthManager>> {
+        self.oauth.get()
+    }
+
+    fn oauth(&self) -> Result<&Arc<OAuthManager>, ProtocolError> {
+        self.oauth_manager().ok_or_else(|| {
+            ProtocolError::new(ErrorCode::UnsupportedCapability, "OAuth is not available")
+        })
+    }
+
+    /// `"bearer"` (default) or `"none"` (runtime-only, loopback `/mcp` without a token).
+    pub fn local_auth_mode(&self) -> &'static str {
+        if self.local_none.load(Ordering::SeqCst) {
+            "none"
+        } else {
+            "bearer"
+        }
+    }
+
+    /// Public ingresses and the no-auth loopback endpoint exclude each other.
+    pub(crate) fn refuse_while_local_none(&self, what: &str) -> Result<(), ProtocolError> {
+        if self.local_none.load(Ordering::SeqCst) {
+            return Err(bad(&format!(
+                "{what} cannot be started while the local endpoint accepts requests without a token; switch it back to token authentication first"
+            )));
+        }
+        Ok(())
+    }
+
+    /// `ingress.setLocalAuth {mode, acknowledge?}`.
+    pub(crate) async fn set_local_auth(&self, p: &Value) -> Result<Value, ProtocolError> {
+        match p.get("mode").and_then(Value::as_str) {
+            Some("bearer") => {
+                self.local_none.store(false, Ordering::SeqCst);
+            }
+            Some("none") => {
+                if p.get("acknowledge").and_then(Value::as_bool) != Some(true) {
+                    return Err(bad(
+                        "acknowledge is required: any program on this machine could then use your workspace tools without a token",
+                    ));
+                }
+                if self
+                    .tunnel_manager()
+                    .is_some_and(|t| t.status()["configured"] == json!(true))
+                {
+                    return Err(bad(
+                        "refused: an OpenAI tunnel is configured; remove it before disabling local authentication",
+                    ));
+                }
+                if let Some(cf) = self.cloudflare_manager() {
+                    let s = cf.status().await;
+                    if s["named"]["configured"] == json!(true)
+                        || s["quick"]["configured"] == json!(true)
+                    {
+                        return Err(bad(
+                            "refused: a Cloudflare tunnel is configured; stop it before disabling local authentication",
+                        ));
+                    }
+                }
+                if self.oauth_manager().is_some_and(|o| o.enabled()) {
+                    return Err(bad(
+                        "refused: the OAuth origin is enabled; disable it before disabling local authentication",
+                    ));
+                }
+                self.local_none.store(true, Ordering::SeqCst);
+            }
+            _ => return Err(bad("mode must be bearer or none")),
+        }
+        Ok(json!({"mode": self.local_auth_mode()}))
+    }
+
+    /// Dispatches the `oauth.*` methods.
+    pub(crate) async fn oauth_call(&self, method: &str, p: &Value) -> Result<Value, ProtocolError> {
+        let o = self.oauth()?;
+        match method {
+            "oauth.status" => Ok(o.status()),
+            "oauth.configure" => {
+                if p.get("enabled").and_then(Value::as_bool) == Some(true) {
+                    self.refuse_while_local_none("the OAuth origin")?;
+                }
+                o.configure(p).await
+            }
+            "oauth.test" => o.test().await,
+            "oauth.grants" => o.grants(p),
+            "oauth.revoke" => o.revoke(p),
+            "oauth.revokeAll" => o.revoke_all(),
+            _ => Err(ProtocolError::new(
+                ErrorCode::UnknownMethod,
+                "unknown method",
+            )),
+        }
+    }
+
+    /// Called after OAuth grants were revoked: everything owned by principals starting with `principal_prefix`
+    /// (`oauth:` for all grants, the full id for one) must not outlive them.
+    pub fn on_principal_revoked(&self, _principal_prefix: &str) {}
+
+    /// A grant is valid for the workspace it was approved for only; the call must be bound to that workspace.
+    pub(crate) fn check_oauth_workspace(
+        &self,
+        principal: &str,
+        workspace: &str,
+    ) -> Result<(), ProtocolError> {
+        let bound = self
+            .oauth_manager()
+            .and_then(|m| m.grant_workspace(principal));
+        if bound.as_deref() == Some(workspace) {
+            Ok(())
+        } else {
+            Err(ProtocolError::new(
+                ErrorCode::WorkspaceChanged,
+                "this connection was approved for another workspace; reconnect it from the client",
+            ))
+        }
+    }
+}

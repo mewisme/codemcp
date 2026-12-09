@@ -19,6 +19,7 @@ and completion are not advertised and answer method-not-found.
 * Loopback only; `Host` and `Origin` must be loopback names on the listener port (DNS-rebinding defence, 403).
 * `Authorization: Bearer <token>` is required (401 with `WWW-Authenticate`); the token is per gateway run.
 * `Content-Type: application/json`, request bodies up to 1 MiB, `GET` answers 405.
+* A second, optional ingress serves the same dispatcher behind OAuth 2.1 on its own loopback origin (`docs/oauth.md`): per-grant principals, category scopes, `401`/`403` challenges with `resource_metadata`, no CORS. It shares nothing with the local bearer token.
 
 ## Tools and resources
 

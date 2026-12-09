@@ -56,6 +56,9 @@ pub struct Hub {
     seq: AtomicU64,
     tunnels: std::sync::OnceLock<Arc<crate::tunnel::TunnelManager>>,
     cloudflare: std::sync::OnceLock<Arc<crate::cloudflare::CloudflareManager>>,
+    pub(crate) oauth: std::sync::OnceLock<Arc<crate::oauth_manager::OAuthManager>>,
+    /// Runtime-only: the loopback endpoint accepts requests without a bearer token (never persisted).
+    pub(crate) local_none: Arc<std::sync::atomic::AtomicBool>,
 }
 
 /// The editor side of the Integrated Browser: the gateway asks the window that owns the request.
@@ -197,6 +200,8 @@ impl Hub {
             seq: AtomicU64::new(0),
             tunnels: std::sync::OnceLock::new(),
             cloudflare: std::sync::OnceLock::new(),
+            oauth: std::sync::OnceLock::new(),
+            local_none: Arc::new(std::sync::atomic::AtomicBool::new(false)),
         })
     }
 
@@ -331,6 +336,8 @@ impl Hub {
             "tunnel.openai.clear" => self.tunnels().map(|t| t.clear()),
             "tunnel.openai.status" => self.tunnels().map(|t| t.status()),
             m if m.starts_with("tunnel.cloudflare.") => self.cloudflare_call(m, &req.payload).await,
+            m if m.starts_with("oauth.") => self.oauth_call(m, &req.payload).await,
+            "ingress.setLocalAuth" => self.set_local_auth(&req.payload).await,
             _ => Err(ProtocolError::new(
                 ErrorCode::UnknownMethod,
                 "unknown method",
@@ -626,6 +633,7 @@ impl Hub {
         v["uptimeMs"] =
             json!(u64::try_from(self.started.elapsed().as_millis()).unwrap_or(u64::MAX));
         v["metrics"] = self.audit.metrics();
+        v["localAuth"] = json!(self.local_auth_mode());
         v["browser"] = json!({"backend": st.backend.as_str(), "external": ext.to_json(), "sessions": self.browser.count()});
         v
     }
@@ -641,6 +649,12 @@ impl Hub {
     }
 
     async fn cloudflare_call(&self, method: &str, p: &Value) -> Result<Value, ProtocolError> {
+        if matches!(
+            method,
+            "tunnel.cloudflare.configure" | "tunnel.cloudflare.quick.start"
+        ) {
+            self.refuse_while_local_none("Cloudflare tunnels")?;
+        }
         let cf = self.cloudflare()?;
         match method {
             "tunnel.cloudflare.configure" => cf.configure_named(p).await,
@@ -686,6 +700,7 @@ impl Hub {
     }
 
     fn tunnel_configure(&self, p: &Value) -> Result<Value, ProtocolError> {
+        self.refuse_while_local_none("the OpenAI tunnel")?;
         let s = |k: &str| {
             p.get(k)
                 .and_then(Value::as_str)

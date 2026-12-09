@@ -35,6 +35,13 @@ never argv; child output is parsed for state only and is not stored or logged.
    Failures answer 401 (no or invalid assertion), 403 (valid but not allowed, wrong host/origin) or 503 (keys
    unavailable) without reaching the workspace.
 
+## OAuth origin
+
+The OAuth ingress (`docs/oauth.md`) is a separate loopback origin (`localOriginUrl`). To publish it through a Named Tunnel,
+add another public hostname (or path) whose service URL is that origin. Do not put it behind the Access application of the
+Named Tunnel above: OAuth clients cannot present an Access JWT, and an Access JWT never authorizes an OAuth request, just as
+an OAuth token never authorizes the Access-protected origin. The tunnel must preserve the `Host` header.
+
 ## Quick Tunnel (development only)
 
 **CodeMCP: Cloudflare: Start Quick Tunnel…** asks in a Quick Pick that states the public exposure, then starts a `*.trycloudflare.com` tunnel.

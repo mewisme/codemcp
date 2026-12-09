@@ -951,10 +951,7 @@ impl OAuthServer {
                 needed: need.to_owned(),
             });
         }
-        let principal = format!(
-            "oauth:{}",
-            &sha256_hex(&format!("{}|{}|{}", self.cfg.issuer, g.client_id, g.id))[..16]
-        );
+        let principal = self.principal_id(&g.client_id, &g.id);
         Ok(VerifiedToken {
             grant_id: g.id.clone(),
             client_id: g.client_id.clone(),
@@ -965,6 +962,14 @@ impl OAuthServer {
             workspace: g.workspace.clone(),
             principal,
         })
+    }
+
+    /// The principal id of a grant: `oauth:` + 16 hex of sha256(issuer|client_id|grant_id).
+    pub fn principal_id(&self, client_id: &str, grant_id: &str) -> String {
+        format!(
+            "oauth:{}",
+            &sha256_hex(&format!("{}|{client_id}|{grant_id}", self.cfg.issuer))[..16]
+        )
     }
 
     // ---- administration ---------------------------------------------------------------------

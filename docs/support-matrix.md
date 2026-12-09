@@ -59,6 +59,7 @@ Packages are **unsigned**; integrity is by SHA-256 (`SHA256SUMS.txt`) and the Cy
 | OpenAI Secure MCP Tunnel | **partial** | wire protocol and client verified against a local control-plane double; **real OpenAI service not run** |
 | Cloudflare Quick Tunnel | **passed** | a real Quick Tunnel through Cloudflare's edge |
 | Cloudflare Named Tunnel + Access | **partial** | JWT verification, supervisor and origin checks tested; **real Named Tunnel not run** |
+| OAuth server for hosted MCP clients (CIMD and dynamic registration, consent in the editor, scoped grants, revocation) | **partial** | authorization server, resource server, consent path and ingress-mode rules tested end to end against a real gateway with a test window double (`crates/oauth`, `crates/gateway/tests/oauth_http.rs`); **real public HTTPS origin and real ChatGPT/Claude connectors not run** |
 | Skills, project context, memory | **passed** | real SQLite/FTS5, real files and editors |
 | Native code intelligence, verified edits, debug and test tools | **passed** / **partial** as in the previous candidate; the edit paths now check canonical containment at apply and report per-file save results | vitest with the real native module and a fake editor; host suites |
 | Git planning and atomic commits | **passed** | real `git`: approved content bound by blob ids and trees, user index refreshed under the lock, hooks, concurrent staging, stale evidence; Windows and Debian |

@@ -32,6 +32,9 @@ pub struct CallCtx {
     pub request_id: String,
     /// Categories this caller may use (`None` = all).
     pub scopes: Option<Vec<Category>>,
+    /// The MCP session id the transport proved (`Mcp-Session-Id`, legacy era only); `None` for stateless requests. It is
+    /// minted by this server and tied to the authenticated caller, so it is usable as a binding key together with `caller`.
+    pub session: Option<String>,
     /// The request declared the `io.modelcontextprotocol/tasks` extension (modern era only). Task handles are returned
     /// only when this is true.
     pub tasks: bool,
@@ -345,6 +348,7 @@ impl McpServer {
                 other => other.to_string(),
             },
             scopes: ing.scopes.map(<[Category]>::to_vec),
+            session: if era == Era::Legacy { ing.session.map(str::to_owned) } else { None },
             tasks: era == Era::Modern && declares_tasks(meta),
         };
         let not_found = |id: Value| {
