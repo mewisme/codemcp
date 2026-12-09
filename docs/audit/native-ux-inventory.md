@@ -67,3 +67,15 @@ Legend: **Kept** = non-modal notification; **QP** = converted to a Quick Pick co
 | Flow `info` / `warn` | notification | no | outcome | Kept |
 | Approval question (`createQuickPick`, only for `ui.approve`, i.e. policy `ask`) | Quick Pick | allows an effect | summary; full detail in the approval detail tab | Native; Escape denies; auto decisions never open it |
 | Approval refusal notice (`showWarningMessage`) | notification | no | why a request was refused | Kept |
+
+## `src/ui/oauth-vscode.ts`
+
+| Purpose | Kind | Destructive | User is told | Decision |
+| --- | --- | --- | --- | --- |
+| OAuth connection request (`showInformationMessage` with Review / Deny) | notification | grants access only after the review | which client wants to connect to this workspace; Deny and dismissal both deny | Kept (a request, never a decision by itself) |
+| Why a connection was denied (workspace changed, expired) | notification | no | the reason and to start again from the client | Kept |
+| Consent fallback when the page cannot open (`choosePick` then `confirmPick`) | Quick Pick | grants access | the same facts as the page; Deny first, a confirm step, Escape denies | QP |
+| Public URL (`showInputBox`) | Input Box | no | an https origin only, nothing is published | Input |
+| Turn OAuth off, change the public URL, No authentication, Revoke, Revoke all (`confirmPick`) | Quick Pick | yes (clients lose access, or the endpoint loses its token) | what stops working and what does not; Cancel is the default | QP |
+| Authorized clients list, pending connection list, authentication mode (`flow.choose`) | Quick Pick | revoke is a chosen action followed by a confirmation | one line per client with identity, scopes and times | Native |
+| OAuth outcome and refusal messages (`flow.info` / `flow.warn`) | notification | no | outcome | Kept |

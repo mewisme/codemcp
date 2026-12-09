@@ -317,3 +317,45 @@ describe("the operations, policy and approvals topics", () => {
     expect(f.gateway).not.toHaveBeenCalled();
   });
 });
+
+describe("the OAuth topics", () => {
+  const STATUS_OK = { enabled: true, state: "ready", issuer: "https://mcp.example.com", mcpUrl: "https://mcp.example.com/mcp", publicHost: "mcp.example.com", localOriginUrl: "http://127.0.0.1:8790", port: 8790, devLoopback: false, scopesOffered: ["read"], pendingConsents: 0, grants: { active: 0, total: 0 }, issuerChanged: false };
+  const oauthGateway = (over: Record<string, unknown> = {}): StoreDeps["gateway"] => async (m, p) => (m === "oauth.status" ? { ...STATUS_OK, ...over } : m === "oauth.grants" ? { grants: [], total: 0, ...p } : { events: [] });
+
+  it("parses what the gateway says and reports an unreadable answer as an error, never as a state", async () => {
+    const f = fixture({ gateway: oauthGateway() });
+    await f.store.fetch(["oauth"]);
+    expect(f.store.state().oauth).toMatchObject({ state: "ready", mcpUrl: "https://mcp.example.com/mcp" });
+    const bad = fixture({ gateway: oauthGateway({ state: "wonderful" }) });
+    await bad.store.fetch(["oauth"]);
+    expect(bad.store.state().oauth).toBeUndefined();
+    expect(bad.store.state().oauthError).toMatch(/could not read/);
+  });
+  it("asks for the page the person is on, and steps back when that page is gone", async () => {
+    const asked: Record<string, unknown>[] = [];
+    const f = fixture({ gateway: async (m, p) => { if (m !== "oauth.grants") return {}; asked.push(p); return p["offset"] === 40 ? { grants: [], total: 25 } : { grants: [{ id: "g-1", clientId: "c", clientDisplay: "A", identity: "known", scopes: ["read"], createdMs: 1, lastUsedMs: null, expiresMs: null, status: "active" }], total: 25 }; } });
+    f.store.setOAuthOffset(40);
+    await f.store.fetch(["oauthGrants"]);
+    expect(asked.map((p) => p["offset"])).toEqual([40, 20]);
+    expect(f.store.state().oauthGrants).toMatchObject({ offset: 20, total: 25 });
+  });
+  it("keeps the last test result with the facts and drops everything when the gateway detaches", async () => {
+    const f = fixture({ gateway: oauthGateway() });
+    f.store.noteSnapshot();
+    await f.store.fetch(["oauth"]);
+    f.store.setOAuthTest({ ok: true, checks: [] });
+    expect(f.store.state().oauthTest).toEqual({ ok: true, checks: [] });
+    f.setLink(snap({ link: { state: "stopped" } }));
+    f.store.noteSnapshot();
+    expect(f.store.state().oauth).toBeUndefined();
+    expect(f.store.state().oauthTest).toBeUndefined();
+  });
+  it("sanitises how the gateway says the local endpoint authenticates", async () => {
+    const f = fixture({ gateway: async (m) => (m === "gateway.info" ? { version: "0.1.0", localAuth: "none" } : {}) });
+    await f.store.fetch(["info"]);
+    expect(f.store.state().info?.localAuth).toBe("none");
+    const g = fixture({ gateway: async (m) => (m === "gateway.info" ? { version: "0.1.0", localAuth: "<script>" } : {}) });
+    await g.store.fetch(["info"]);
+    expect(g.store.state().info?.localAuth).toBeUndefined();
+  });
+});

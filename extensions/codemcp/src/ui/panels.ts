@@ -1,6 +1,10 @@
 import * as vscode from "vscode";
 import { sanitizeDiagnostic } from "@codemcp/protocol";
 import type { Approvals } from "./approvals.js";
+import { copyUrl, disableOAuth, enableOAuth, reviewPending, revokeAll, revokeGrant, setMode as setAuthMode, setPublicUrl, showClients, testConnection, type OAuthFlowDeps } from "./oauth-flow.js";
+import type { OAuthConsent } from "./oauth-consent.js";
+import { AUTH_MODES, GRANT_ID, isAuthMode, MODE_LABELS, type AuthMode } from "./oauth.js";
+import { vscodeOAuthFlowUi } from "./oauth-vscode.js";
 import { ControlCenter, CONTROL_CENTER_TYPE } from "./control-center.js";
 import { diagnosticsText, type AgentRow, type Features, type OperationView, type ProviderRow } from "./models.js";
 import { pageOf, freshView, topicsFor } from "./presentation/pages.js";
@@ -9,7 +13,7 @@ import { agentSummary, approvalsWaiting, modeWords, operationRow, operationsView
 import { agentRows, providerRows, workspaceRows, type Node } from "./presentation/sidebar.js";
 import { providerName } from "./presentation/copy.js";
 import { PresentationStore, TOPICS, type Topic } from "./presentation/store.js";
-import { chooseMode, setMode, stopOperation, type FlowDeps as OpsFlowDeps } from "./operations-flow.js";
+import { chooseMode, setMode, stopOperation, type Choice, type FlowDeps as OpsFlowDeps } from "./operations-flow.js";
 import { choosePick, confirmPick, vscodeFlowUi } from "./flow-vscode.js";
 import type { Snapshot } from "./status.js";
 import { closeFinishedChats, copyPrompt, openPrivateChat, pasteReply, providerDisconnect, providerDone, providerForget, providerLogin, providerVerify, type FlowDeps, type ProviderRef, type TaskRef } from "./task-flow.js";
@@ -22,6 +26,8 @@ export interface PanelDeps {
   host(method: string, payload: Record<string, unknown>): Promise<Record<string, unknown>>;
   identity(): string | undefined;
   approvals(): Approvals | undefined;
+  /** The consent requests waiting in this window. */
+  oauthConsent: OAuthConsent;
   features(): Features;
   log(line: string): void;
   extensionUri: vscode.Uri;
@@ -73,6 +79,8 @@ export class NodeTree implements vscode.TreeDataProvider<Node>, vscode.Disposabl
   }
 }
 
+const MODE_CHOICES: Choice<AuthMode>[] = AUTH_MODES.map((m) => ({ label: MODE_LABELS[m].label, detail: MODE_LABELS[m].text, value: m }));
+
 /** Tasks whose chat tab was already closed after they ended. */
 const closedChats = new Set<string>();
 
@@ -109,7 +117,7 @@ export function registerPanels(context: vscode.ExtensionContext, d: PanelDeps): 
   } as const;
   type Name = keyof typeof trees;
   const views = Object.fromEntries(Object.entries(trees).map(([k, t]) => [k, vscode.window.createTreeView(`codemcp.${k}`, { treeDataProvider: t })])) as Record<Name, vscode.TreeView<Node>>;
-  const SHOWS: Record<Name, Topic[]> = { workspace: ["operations", "policy", "approvals"], agents: ["agents"], providers: ["providers"] };
+  const SHOWS: Record<Name, Topic[]> = { workspace: ["operations", "policy", "approvals", "info", "oauth"], agents: ["agents"], providers: ["providers"] };
   const watch = store.watch([]);
   const syncWatch = (): void => { watch.set((Object.keys(trees) as Name[]).filter((n) => views[n].visible).flatMap((n) => SHOWS[n])); };
 
@@ -174,6 +182,15 @@ export function registerPanels(context: vscode.ExtensionContext, d: PanelDeps): 
     if (rows.length === 0) throw new Error("the gateway has not reported any provider yet");
     const pick = await vscode.window.showQuickPick(rows.map((r) => ({ label: providerName(r.id), description: r.status.replace(/_/g, " "), ref: { id: r.id, name: r.name } })), { title, placeHolder: "Choose a provider" });
     return pick?.ref;
+  };
+  const oauthFlow: OAuthFlowDeps = {
+    gateway: d.gateway,
+    ui: vscodeOAuthFlowUi(),
+    state: () => store.state(),
+    refresh: () => store.fetch(["oauth", "oauthGrants", "info"]),
+    setTest: (r) => store.setOAuthTest(r),
+    consents: d.oauthConsent,
+    now: () => Date.now(),
   };
   const after = (t: Topic[]) => async (): Promise<void> => { await store.fetch(t); };
 
@@ -263,6 +280,25 @@ export function registerPanels(context: vscode.ExtensionContext, d: PanelDeps): 
       if (mode !== undefined) await setMode(ops, mode);
     })()),
     vscode.commands.registerCommand("codemcp.permissions.reset", guard("reset the permission mode", async () => { await setMode(ops, "ask"); })),
+    // OAuth: every question is a native Quick Pick or Input Box; the gateway is called after an explicit answer (see oauth-flow.ts).
+    d.oauthConsent.onDidChange(() => { void store.fetch(["oauth"]).catch(() => undefined); }),
+    vscode.commands.registerCommand("codemcp.oauth.reviewPending", guard("review the pending connection", () => reviewPending(oauthFlow))),
+    vscode.commands.registerCommand("codemcp.oauth.showClients", guard("list the authorized clients", () => showClients(oauthFlow))),
+    vscode.commands.registerCommand("codemcp.oauth.copyUrl", guard("copy the OAuth MCP URL", () => copyUrl(oauthFlow))),
+    vscode.commands.registerCommand("codemcp.oauth.enable", guard("turn OAuth on", () => enableOAuth(oauthFlow))),
+    vscode.commands.registerCommand("codemcp.oauth.disable", guard("turn OAuth off", async () => { await disableOAuth(oauthFlow); })),
+    vscode.commands.registerCommand("codemcp.oauth.setPublicUrl", guard("set the OAuth public URL", () => setPublicUrl(oauthFlow))),
+    vscode.commands.registerCommand("codemcp.oauth.test", guard("test OAuth", () => testConnection(oauthFlow))),
+    vscode.commands.registerCommand("codemcp.oauth.setMode", (arg?: unknown) => guard("change how MCP clients authenticate", async () => {
+      if (arg !== undefined && !isAuthMode(arg)) throw new Error("that is not an authentication mode");
+      const mode = arg ?? (await oauthFlow.ui.choose("CodeMCP: how MCP clients authenticate", "Choose a mode. You are asked to confirm when it exposes more.", MODE_CHOICES));
+      if (mode !== undefined) await setAuthMode(oauthFlow, mode);
+    })()),
+    vscode.commands.registerCommand("codemcp.oauth.revoke", (arg?: unknown) => guard("revoke the client", async () => {
+      if (typeof arg === "string" && GRANT_ID.test(arg)) await revokeGrant(oauthFlow, arg);
+      else await showClients(oauthFlow);
+    })()),
+    vscode.commands.registerCommand("codemcp.oauth.revokeAll", guard("revoke the clients", () => revokeAll(oauthFlow))),
   );
   syncWatch();
   return {

@@ -170,7 +170,12 @@ export class ControlCenter implements vscode.Disposable, vscode.WebviewPanelSeri
     const st = this.d.store.state();
     if (spec.kind === "ui") {
       const next = applyUi(spec.ui, target, st, this.view);
-      if (next) { this.view = next; if (spec.ui === "select-agent") this.route = "agents"; this.post(true); }
+      if (next) {
+        this.view = next;
+        if (spec.ui === "select-agent") this.route = "agents";
+        if (spec.ui === "oauth-page") { this.d.store.setOAuthOffset(next.oauthOffset); await this.d.store.fetch(["oauthGrants"]).catch(() => undefined); }
+        this.post(true);
+      }
       else this.notice("error", "That item is no longer available.");
       return;
     }

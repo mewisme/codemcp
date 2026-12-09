@@ -9,6 +9,8 @@ import { confirmPick } from "./flow-vscode.js";
 import { Approvals } from "./approvals.js";
 import { createApprovalPrompt } from "./approval-detail.js";
 import { vscodeApprovalUi } from "./approval-vscode.js";
+import { OAuthConsent } from "./oauth-consent.js";
+import { vscodeConsentUi } from "./oauth-vscode.js";
 import { deactivateFlow, reconcileFlow, stopEligibleAndDeactivate } from "./operations-flow.js";
 import { BridgeClient } from "./bridge.js";
 import { IDENTITY } from "./build.js";
@@ -128,6 +130,7 @@ export async function activateUi(context: vscode.ExtensionContext, workspace: Wo
   let testDecision: "allowOnce" | "deny" | undefined; // set only through the non-production test hook below
   const approvals: { current?: Approvals } = {};
   const hooks: { facts?: () => void } = {};
+  const oauth: { consent?: OAuthConsent } = {};
   const coordination = new Coordination({
     windowInstanceId,
     editor: vscode.env.appName,
@@ -137,6 +140,17 @@ export async function activateUi(context: vscode.ExtensionContext, workspace: Wo
     bridgeCall: (method, payload, timeoutMs) => bridge.call(method, payload, timeoutMs),
     browser: integrated,
     approve: (payload) => (approvals.current ? approvals.current.handle(payload) : Promise.reject(new ProtocolError("ApprovalDenied", "approvals are not ready"))),
+    oauthConsent: async (payload) => {
+      if (!oauth.consent) throw new ProtocolError("ApprovalDenied", "OAuth consent is not ready");
+      return { ...(await oauth.consent.present(payload)) };
+    },
+    log,
+  });
+  oauth.consent = new OAuthConsent({
+    now: () => Date.now(),
+    ui: vscodeConsentUi(context.extensionUri),
+    current: (req) => { const l = coordination.heldLease(); return l !== undefined && l.generation === req.generation && l.workspaceIdentity === req.workspaceIdentity; },
+    where: () => ({ workspace: vscode.workspace.name ?? "(no folder)", remote: vscode.env.remoteName ? `remote: ${vscode.env.remoteName}` : "local" }),
     log,
   });
   approvals.current = new Approvals({
@@ -256,6 +270,7 @@ export async function activateUi(context: vscode.ExtensionContext, workspace: Wo
     host: (method, payload) => bridge.call(method, payload),
     identity: () => coordination.view().windows.find((w) => w.windowId === windowInstanceId)?.workspaceIdentity ?? undefined,
     approvals: () => approvals.current,
+    oauthConsent: oauth.consent,
     log,
     onFacts: () => hooks.facts?.(),
     features: () => ({

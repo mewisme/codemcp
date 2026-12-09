@@ -2,6 +2,7 @@
 // derived from real state (nothing is assumed healthy), and unit-tested.
 import type { Snapshot } from "./status.js";
 import { computeOverall } from "./status.js";
+import type { GrantPage, LocalAuth, OAuthStatus, OAuthTestResult } from "./oauth.js";
 
 /** What a component can honestly be. `unsupported` = cannot work here; `notConfigured` = never set up. */
 export type Health = "connected" | "degraded" | "blocked" | "inactive" | "unsupported" | "notConfigured";
@@ -16,6 +17,8 @@ export interface GatewayInfo {
   toolCount: number;
   metrics: { total: number; errors: number; byOutcome: Record<string, number> };
   browser: { backend: string; external: { state: string; reason?: string | null }; sessions: number };
+  /** How the local listener authenticates (`ingress.setLocalAuth`); absent when the gateway did not say. */
+  localAuth?: LocalAuth;
 }
 
 export interface AgentRow {
@@ -186,6 +189,14 @@ export interface UiState {
   /** `approvals.pending` from the gateway; `approvals` below is this window's own queue and history. */
   gatewayApprovals?: GatewayApproval[] | undefined;
   gatewayApprovalsError?: string | undefined;
+  /** `oauth.status`; the error is why it could not be read (never a token). */
+  oauth?: OAuthStatus | undefined;
+  oauthError?: string | undefined;
+  /** The page of authorized clients that was asked for. */
+  oauthGrants?: GrantPage | undefined;
+  oauthGrantsError?: string | undefined;
+  /** The last Test connection result of this editor session; dropped when the gateway detaches. */
+  oauthTest?: OAuthTestResult | undefined;
   approvals: { pending: Pending[]; history: ApprovalRecord[] };
   features: Features;
   now: number;

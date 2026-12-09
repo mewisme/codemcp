@@ -256,7 +256,7 @@ describe("every Control Center page is built from state, never from demo content
     });
     for (const route of ROUTES) {
       const json = JSON.stringify(pageOf(route, st, freshView()));
-      expect(json, route).not.toMatch(/mew|AppData|secret=|abcdefghijklmnopqrstuvwxyz|Bearer |sk-[A-Za-z0-9]/);
+      expect(json, route).not.toMatch(/mew|AppData|secret=|abcdefghijklmnopqrstuvwxyz|Bearer [A-Za-z0-9._~+/=-]{16,}|sk-[A-Za-z0-9]/);
     }
   });
   it("hostile task and provider text stays text: it is plain, bounded and carries no markup the page could run", () => {

@@ -1,6 +1,7 @@
 // Checks of what a page asked for, against live state, before anything runs. A button carries an id; the host acts on it only
 // if that thing still exists right now, so a stale page can never reach something that is gone or something it never listed.
 import type { UiState } from "../models.js";
+import { GRANT_ID, isAuthMode, PAGE_SIZE } from "../oauth.js";
 import { isModeId, type ActionSpec, type TargetKind } from "./actions.js";
 import { OP_KIND_FILTERS, OP_STATE_FILTERS } from "./pages-core.js";
 import type { ViewState } from "./pages.js";
@@ -14,6 +15,8 @@ export function knownTarget(kind: TargetKind, command: string, target: string, s
     case "provider": return st.providers?.some((p) => p.id === target) === true || (command === "codemcp.provider.login" && st.agents?.some((a) => a.provider === target) === true);
     case "operation": return [...(st.operations?.items ?? []), ...(st.operations?.blockers ?? [])].some((o) => o.id === target);
     case "mode": return isModeId(target);
+    case "authMode": return isAuthMode(target);
+    case "grant": return GRANT_ID.test(target) && st.oauthGrants?.grants.some((g) => g.id === target) === true;
   }
 }
 
@@ -26,6 +29,12 @@ export function applyUi(ui: Extract<ActionSpec, { kind: "ui" }>["ui"], target: s
     case "select-operation": return st.operations?.items.some((o) => o.id === target) ? { ...view, selectedOperation: view.selectedOperation === target ? undefined : target } : undefined;
     case "filter-operation-kind": return (OP_KIND_FILTERS as readonly string[]).includes(target) ? { ...view, opKind: target } : undefined;
     case "filter-operation-state": return (OP_STATE_FILTERS as readonly string[]).includes(target) ? { ...view, opState: target as ViewState["opState"] } : undefined;
+    case "oauth-page": {
+      const page = st.oauthGrants;
+      if (!page || (target !== "next" && target !== "prev")) return undefined;
+      const offset = target === "next" ? page.offset + PAGE_SIZE : Math.max(0, page.offset - PAGE_SIZE);
+      return (target === "next" ? offset < page.total : page.offset > 0) ? { ...view, oauthOffset: offset } : undefined;
+    }
     case "filter-activity": return undefined;
   }
 }

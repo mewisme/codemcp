@@ -6,6 +6,7 @@ import type { Button, Route } from "./actions.js";
 import { LOGIN_EXPLAINER, MANUAL_CHAT_NOTE, MANUAL_CHAT_STEPS, MODE_WORDS, VOCABULARY, plain, ago, truncate } from "./copy.js";
 import type { Badge, Block, Item, NavGroup, Page, Shell, Tone } from "./blocks.js";
 import { operationsPage, permissionsPage } from "./pages-core.js";
+import { noAuthBanner, oauthBlocks, oauthView, waysIn } from "./oauth-page.js";
 import { agentSummaries, approvalsWaiting, browserSummary, connectionSummaries, gatewaySummary, GROUP_LABELS, modeWords, nextAction, operationsView, policyView, providerSummaries, readiness, workspaceSummary, type AgentGroup, type AgentSummary, type Summary } from "./selectors.js";
 import type { Topic } from "./store.js";
 
@@ -17,8 +18,10 @@ export interface ViewState {
   opKind: string;
   opState: "all" | "active" | "ended" | "unknown";
   selectedOperation?: string | undefined;
+  /** Connections page: the first row of the authorized-clients page being shown. */
+  oauthOffset: number;
 }
-export const freshView = (): ViewState => ({ agentFilter: "all", activityFilter: "", opKind: "all", opState: "all" });
+export const freshView = (): ViewState => ({ agentFilter: "all", activityFilter: "", opKind: "all", opState: "all", oauthOffset: 0 });
 
 export const TITLES: Record<Route, string> = {
   overview: "Overview", operations: "Operations", permissions: "Permissions", connections: "Connections",
@@ -70,7 +73,7 @@ export function shellOf(st: UiState, route: Route): Shell {
       { label: "Providers", status: providers.every((x) => x.health === "connected") ? "Connected" : p.status, tone: p.tone, icon: p.icon, route: "providers" },
     ],
     nav: [
-      { label: "Core", items: [item("overview", "home"), item("operations", "pulse", waiting, `${waiting} approval${waiting === 1 ? "" : "s"} waiting`), item("permissions", "shield"), item("connections", "plug")] },
+      { label: "Core", items: [item("overview", "home"), item("operations", "pulse", waiting, `${waiting} approval${waiting === 1 ? "" : "s"} waiting`), item("permissions", "shield"), item("connections", "plug", oauthView(st).pending, `${oauthView(st).pending} OAuth connection${oauthView(st).pending === 1 ? "" : "s"} awaiting approval`)] },
       { label: "Integrations", items: [item("agents", "comment-discussion", needs, `${needs} need${needs === 1 ? "s" : ""} you`), item("providers", "account"), item("browser", "browser")] },
       { label: "Advanced", items: [item("tools.activity", "tools"), item("diagnostics", "debug-alt")] },
     ],
@@ -226,13 +229,28 @@ function browser(st: UiState): Block[] {
 }
 
 function connections(st: UiState): Block[] {
-  const blocks: Block[] = [{ t: "text", text: "These are the ways an MCP client (the caller of CodeMCP's tools) reaches CodeMCP. CodeMCP listens on this machine only; a tunnel makes it reachable from a hosted client, and each one asks for confirmation before it publishes anything. Chat providers (ChatGPT Web, Claude Chat) are under Providers, and the runtime browser adapter is under Browser." }];
-  blocks.push({ t: "list", label: "Connections", items: connectionSummaries(st.snapshot).map((c) => itemOf(c)) });
+  const blocks: Block[] = [];
+  const ban = noAuthBanner(st);
+  if (ban) blocks.push(ban);
+  const conn = connectionSummaries(st.snapshot);
+  const word = (id: string): string => conn.find((c) => c.id === id)?.status ?? "Not reported";
+  const prov = providerSummaries(st);
+  blocks.push({ t: "heading", text: "Ways in, each on its own", level: 2 });
+  blocks.push(waysIn(st, {
+    openai: word("openai"),
+    cloudflare: `Named: ${word("cloudflare-named")} · Quick: ${word("cloudflare-quick")}`,
+    providers: prov.length === 0 ? "Not reported" : prov.every((p) => p.status === prov[0]!.status) ? prov[0]!.status : prov.map((p) => `${p.title}: ${p.status}`).join(", "),
+  }));
+  blocks.push(...oauthBlocks(st));
+  blocks.push({ t: "heading", text: "Local MCP and tunnels", level: 2 });
+  blocks.push({ t: "text", text: "These are the ways an MCP client (the caller of CodeMCP's tools) reaches CodeMCP. CodeMCP listens on this machine only; a tunnel makes it reachable from a hosted client, and each one asks for confirmation before it publishes anything. Chat providers (ChatGPT Web, Claude Chat) are under Providers, and the runtime browser adapter is under Browser." });
+  blocks.push({ t: "list", label: "Connections", items: conn.map((c) => itemOf(c)) });
   blocks.push({ t: "disclosure", summary: "Advanced: how each connection is authenticated", blocks: [{ t: "terms", items: [
     { term: "Local MCP", text: "Loopback only, protected by a random bearer token that changes whenever the gateway restarts. The token is never shown here; Copy connection asks first." },
     { term: "OpenAI Secure Tunnel", text: "Outbound only: nothing listens for inbound connections. OpenAI authenticates with your API key, which lives in the editor's secret storage." },
     { term: "Cloudflare Named Tunnel", text: "A public hostname behind Cloudflare Access. Every request must carry a valid Access token for your team and audience." },
     { term: "Cloudflare Quick Tunnel", text: "A random public URL protected only by a bearer token. For development, never for a sensitive workspace." },
+    { term: "OAuth", text: "Its own HTTPS origin served by CodeMCP. A client signs in there and you approve it once in the editor; access can be revoked. It is separate from the tunnels above and never falls back to a bearer token or to no authentication." },
   ] }] });
   blocks.push({ t: "buttons", label: "More", items: [{ label: "Open settings", icon: "gear", action: "settings.open" }] });
   return blocks;
@@ -355,7 +373,7 @@ export function topicsFor(route: Route): Topic[] {
     case "agents": return ["agents", "providers"];
     case "providers": return ["providers"];
     case "browser": return ["providers"];
-    case "connections": return ["info"];
+    case "connections": return ["info", "oauth", "oauthGrants"];
     case "diagnostics": return ["info", "providers"];
     case "tools.activity": return ["audit"];
     case "tools.reviews": return ["work"];

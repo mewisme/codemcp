@@ -99,3 +99,35 @@ the bearer token. It is never reachable through the OAuth origin, which always r
 * Verification status: the server, the consent path and the ingress rules are tested end to end against a real gateway with
   a test window double (`crates/gateway/tests/oauth_http.rs`). **Not verified**: a real public HTTPS origin, a real Cloudflare
   route, and the real ChatGPT or Claude connectors (no public hostname or accounts were available here).
+
+## In the editor
+
+OAuth is operated from the CodeMCP Control Center (**Connections → MCP clients (OAuth)**) and a few commands; there is no
+separate tool. The steps:
+
+1. **Enable OAuth.** Choose *OAuth (recommended for remote clients)*, or run *CodeMCP: Enable OAuth…*. If no stable HTTPS URL is
+   set yet you are asked for it (an https origin such as `https://mcp.example.com`, no path). This does not publish anything.
+2. **Route your tunnel or proxy** to the local address the page shows under *Route your tunnel or proxy to*. CodeMCP never starts
+   a tunnel for OAuth.
+3. **Copy the MCP URL** (*Copy MCP URL*, or *CodeMCP: Copy OAuth MCP URL*). The button is disabled, with the reason beside it,
+   until the state is **Ready** (or awaiting approval). *Test connection* lists each check as Passed or Failed.
+4. **Connect in the client** by adding the MCP URL. The client registers itself and sends you to CodeMCP.
+5. **Approve once in VS Code.** The window that holds the active workspace shows *"<client> wants to connect to this
+   workspace"* with **Review** and **Deny**. Review opens a page with who the client says it is and how that was checked
+   (*Verified document at <host>*, *Unverified (dynamic registration)* or *Known client*), the redirect address and host, the
+   permissions asked for with a checkbox each (**Control** starts unchecked; **Execute** and **Control** are high risk), the
+   workspace and a countdown. **Deny** is the default; closing the page, Escape, expiry and a changed workspace deny. If you
+   dismissed the notification, run *CodeMCP: Review Pending OAuth Connection…*.
+6. **Manage and revoke.** *CodeMCP: Show Authorized MCP Clients…* lists clients with their permissions and times and revokes
+   one; the Control Center lists them 20 per page with **Revoke…** and **Revoke all…**. A client approved for another
+   workspace shows `Denied: approved for another workspace`. To reconnect a revoked or expired client, run its own connect
+   flow again and approve it again.
+
+The authentication mode on the same page chooses how clients reach CodeMCP: **OAuth**, **Bearer token (local)**, or **No
+authentication (local dev only — loopback only)**. No authentication needs a confirmation that states the risk, is refused
+while a tunnel or OAuth origin is configured, ends when the gateway restarts, and shows a warning on the page and in the sidebar
+while it is on. Changing the HTTPS URL changes the address every client was approved for: you are told first that every
+authorized client stops working.
+
+The editor never shows, stores or logs an access token, a refresh token, an authorization code, a decision token or a claim
+secret, and the page that asks for your approval holds none of them. More about the editor surfaces: `docs/ui.md`.

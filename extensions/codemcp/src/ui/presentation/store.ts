@@ -4,13 +4,14 @@
 // view can keep showing a state that is no longer true.
 import { sanitizeDiagnostic } from "@codemcp/protocol";
 import { redactReport } from "../models.js";
+import { parseGrantPage, parseOAuthStatus, PAGE_SIZE, type OAuthTestResult } from "../oauth.js";
 import type { AgentRow, AuditRow, BrowserStatus, Features, GatewayApproval, GatewayInfo, MemoryRow, OperationView, OperationsFacts, PolicyFacts, ProviderRow, SkillRow, UiState, WorkOverview, ApprovalRecord, Pending } from "../models.js";
 import type { Snapshot } from "../status.js";
 
-export type Topic = "info" | "providers" | "agents" | "work" | "audit" | "skills" | "memory" | "operations" | "policy" | "approvals";
-export const TOPICS: readonly Topic[] = ["info", "providers", "agents", "work", "audit", "skills", "memory", "operations", "policy", "approvals"];
+export type Topic = "info" | "providers" | "agents" | "work" | "audit" | "skills" | "memory" | "operations" | "policy" | "approvals" | "oauth" | "oauthGrants";
+export const TOPICS: readonly Topic[] = ["info", "providers", "agents", "work", "audit", "skills", "memory", "operations", "policy", "approvals", "oauth", "oauthGrants"];
 /** How often a visible topic is asked again (milliseconds). Nothing is polled while nothing shows it. */
-export const CADENCE: Record<Topic, number> = { agents: 3000, providers: 5000, info: 5000, work: 5000, audit: 5000, skills: 15000, memory: 15000, operations: 3000, policy: 15000, approvals: 5000 };
+export const CADENCE: Record<Topic, number> = { agents: 3000, providers: 5000, info: 5000, work: 5000, audit: 5000, skills: 15000, memory: 15000, operations: 3000, policy: 15000, approvals: 5000, oauth: 5000, oauthGrants: 5000 };
 
 export interface StoreDeps {
   snapshot(): Snapshot;
@@ -38,6 +39,9 @@ type Data = {
   operations?: OperationsFacts; operationsError?: string;
   policy?: PolicyFacts; policyError?: string;
   gatewayApprovals?: GatewayApproval[]; gatewayApprovalsError?: string;
+  oauth?: UiState["oauth"]; oauthError?: string;
+  oauthGrants?: UiState["oauthGrants"]; oauthGrantsError?: string;
+  oauthTest?: OAuthTestResult;
 };
 
 export class PresentationStore {
@@ -49,6 +53,7 @@ export class PresentationStore {
   private readonly watchers = new Map<symbol, Set<Topic>>();
   private timer: unknown;
   private epoch = "";
+  private oauthOffset = 0;
   private forced: (Partial<Omit<UiState, "snapshot">> & { snapshot?: Partial<Snapshot> }) | undefined;
   /** Counters for tests and the idle-refresh measurement. */
   readonly stats = { fetches: 0, changes: 0, byTopic: {} as Record<string, number> };
@@ -117,6 +122,18 @@ export class PresentationStore {
     };
   }
 
+  /** The first row of the authorized-clients page; the next fetch of `oauthGrants` asks for it. */
+  setOAuthOffset(offset: number): void {
+    this.oauthOffset = Math.max(0, Math.trunc(offset));
+  }
+
+  /** Keeps the answer of Test connection with the facts until the gateway detaches. */
+  setOAuthTest(result: OAuthTestResult | undefined): void {
+    if (result) this.data.oauthTest = result;
+    else delete this.data.oauthTest;
+    this.emit(new Set<Topic | "snapshot">(["oauth"]));
+  }
+
   /** The topics something visible is showing right now. */
   watchedTopics(): Set<Topic> {
     const all = new Set<Topic>();
@@ -150,7 +167,7 @@ export class PresentationStore {
     this.ticket.set(topic, t);
     this.lastAsked.set(topic, this.d.now());
     const epoch = this.key();
-    const needsGateway = topic === "info" || topic === "providers" || topic === "audit" || topic === "operations" || topic === "policy" || topic === "approvals";
+    const needsGateway = topic === "info" || topic === "providers" || topic === "audit" || topic === "operations" || topic === "policy" || topic === "approvals" || topic === "oauth" || topic === "oauthGrants";
     if ((needsGateway && !attached) || (!needsGateway && !identity)) return;
     this.stats.fetches++;
     this.stats.byTopic[topic] = (this.stats.byTopic[topic] ?? 0) + 1;
@@ -183,6 +200,8 @@ export class PresentationStore {
       case "operations": return ["operations", "operationsError"];
       case "policy": return ["policy", "policyError"];
       case "approvals": return ["gatewayApprovals", "gatewayApprovalsError"];
+      case "oauth": return ["oauth", "oauthError"];
+      case "oauthGrants": return ["oauthGrants", "oauthGrantsError"];
     }
   }
 
@@ -198,12 +217,18 @@ export class PresentationStore {
       case "operations": return { operationsError: why };
       case "policy": return { policyError: why };
       case "approvals": return { gatewayApprovalsError: why };
+      case "oauth": return { oauthError: why };
+      case "oauthGrants": return { oauthGrantsError: why };
     }
   }
 
   private async ask(topic: Topic, identity: string): Promise<Data> {
     switch (topic) {
-      case "info": return { info: (await this.d.gateway("gateway.info", {})) as unknown as GatewayInfo };
+      case "info": {
+        const info = { ...((await this.d.gateway("gateway.info", {})) as unknown as GatewayInfo) };
+        if (info.localAuth !== "bearer" && info.localAuth !== "none") delete info.localAuth;
+        return { info };
+      }
       case "providers": {
         const [b, l] = await Promise.all([this.d.gateway("browser.status", {}), this.d.gateway("providers.list", {})]);
         return { browser: b as unknown as BrowserStatus, providers: (l["providers"] as ProviderRow[] | undefined) ?? [] };
@@ -234,6 +259,21 @@ export class PresentationStore {
       }
       case "policy": return { policy: (await this.d.gateway("policy.get", {})) as unknown as PolicyFacts };
       case "approvals": return { gatewayApprovals: ((await this.d.gateway("approvals.pending", {}))["pending"] as GatewayApproval[] | undefined) ?? [] };
+      case "oauth": {
+        const status = parseOAuthStatus(await this.d.gateway("oauth.status", {}));
+        return status ? { oauth: status } : { oauthError: "the gateway sent an OAuth status this editor could not read" };
+      }
+      case "oauthGrants": {
+        let offset = this.oauthOffset;
+        let page = parseGrantPage(await this.d.gateway("oauth.grants", { offset, limit: PAGE_SIZE }), offset);
+        if (page && page.grants.length === 0 && page.total > 0 && offset > 0) {
+          // The page the person was on no longer exists (clients were revoked): show the last one.
+          offset = Math.floor((page.total - 1) / PAGE_SIZE) * PAGE_SIZE;
+          this.oauthOffset = offset;
+          page = parseGrantPage(await this.d.gateway("oauth.grants", { offset, limit: PAGE_SIZE }), offset);
+        }
+        return page ? { oauthGrants: page } : { oauthGrantsError: "the gateway sent a list of authorized clients this editor could not read" };
+      }
     }
   }
 

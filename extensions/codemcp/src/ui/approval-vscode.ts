@@ -8,7 +8,7 @@ import type { Decision } from "./approvals.js";
 export const APPROVAL_DETAIL_TYPE = "codemcp.approvalDetail";
 
 /** Puts the user back where they were typing; the editor does this itself for a Quick Pick, not for a tab we opened. */
-function restoreFocus(editor: vscode.TextEditor | undefined): void {
+export function restoreFocus(editor: vscode.TextEditor | undefined): void {
   if (editor) void vscode.window.showTextDocument(editor.document, { ...(editor.viewColumn !== undefined ? { viewColumn: editor.viewColumn } : {}), selection: editor.selection, preserveFocus: false });
 }
 

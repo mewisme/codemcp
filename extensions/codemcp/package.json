@@ -330,6 +330,66 @@
         "icon": "$(link)"
       },
       {
+        "command": "codemcp.oauth.reviewPending",
+        "title": "Review Pending OAuth Connection…",
+        "category": "CodeMCP",
+        "icon": "$(bell)"
+      },
+      {
+        "command": "codemcp.oauth.showClients",
+        "title": "Show Authorized MCP Clients…",
+        "category": "CodeMCP",
+        "icon": "$(verified)"
+      },
+      {
+        "command": "codemcp.oauth.copyUrl",
+        "title": "Copy OAuth MCP URL",
+        "category": "CodeMCP",
+        "icon": "$(link)"
+      },
+      {
+        "command": "codemcp.oauth.enable",
+        "title": "Enable OAuth…",
+        "category": "CodeMCP",
+        "icon": "$(play)"
+      },
+      {
+        "command": "codemcp.oauth.disable",
+        "title": "Disable OAuth…",
+        "category": "CodeMCP",
+        "icon": "$(debug-stop)"
+      },
+      {
+        "command": "codemcp.oauth.setPublicUrl",
+        "title": "Set OAuth Public URL…",
+        "category": "CodeMCP",
+        "icon": "$(globe)"
+      },
+      {
+        "command": "codemcp.oauth.test",
+        "title": "Test OAuth Connection",
+        "category": "CodeMCP",
+        "icon": "$(beaker)"
+      },
+      {
+        "command": "codemcp.oauth.setMode",
+        "title": "Choose How MCP Clients Authenticate…",
+        "category": "CodeMCP",
+        "icon": "$(shield)"
+      },
+      {
+        "command": "codemcp.oauth.revoke",
+        "title": "Revoke Authorized MCP Client…",
+        "category": "CodeMCP",
+        "icon": "$(trash)"
+      },
+      {
+        "command": "codemcp.oauth.revokeAll",
+        "title": "Revoke All Authorized MCP Clients…",
+        "category": "CodeMCP",
+        "icon": "$(trash)"
+      },
+      {
         "command": "codemcp.browser.chooseBackend",
         "title": "Browser: Choose Backend…",
         "category": "CodeMCP",
@@ -682,6 +742,21 @@
           "command": "codemcp.mcp.copyConnection",
           "when": "view == codemcp.workspace && viewItem == gateway",
           "group": "1_connection@1"
+        },
+        {
+          "command": "codemcp.oauth.reviewPending",
+          "when": "view == codemcp.workspace && viewItem == ws.connections",
+          "group": "1_oauth@1"
+        },
+        {
+          "command": "codemcp.oauth.showClients",
+          "when": "view == codemcp.workspace && viewItem == ws.connections",
+          "group": "1_oauth@2"
+        },
+        {
+          "command": "codemcp.oauth.copyUrl",
+          "when": "view == codemcp.workspace && viewItem == ws.connections",
+          "group": "1_oauth@3"
         },
         {
           "command": "codemcp.restartGateway",

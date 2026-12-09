@@ -6,14 +6,14 @@ export const ROUTES = ["overview", "operations", "permissions", "connections", "
 export type Route = (typeof ROUTES)[number];
 export const isRoute = (v: unknown): v is Route => typeof v === "string" && (ROUTES as readonly string[]).includes(v);
 
-export type TargetKind = "agent" | "provider" | "operation" | "mode";
+export type TargetKind = "agent" | "provider" | "operation" | "mode" | "authMode" | "grant";
 /** The permission presets the gateway knows (`policy.get` lists the same ids); a button may name only one of these. */
 export const MODE_IDS = ["read_only", "ask", "auto_execute", "trusted_workspace", "full_control"] as const;
 export type ModeId = (typeof MODE_IDS)[number];
 export const isModeId = (v: unknown): v is ModeId => typeof v === "string" && (MODE_IDS as readonly string[]).includes(v);
 export type ActionSpec =
   | { kind: "command"; command: string; target?: TargetKind }
-  | { kind: "ui"; ui: "select-agent" | "filter-agents" | "filter-activity" | "select-operation" | "filter-operation-kind" | "filter-operation-state" };
+  | { kind: "ui"; ui: "select-agent" | "filter-agents" | "filter-activity" | "select-operation" | "filter-operation-kind" | "filter-operation-state" | "oauth-page" };
 
 const cmd = (command: string, target?: TargetKind): ActionSpec => (target ? { kind: "command", command, target } : { kind: "command", command });
 
@@ -61,6 +61,15 @@ export const ACTIONS = {
   "cloudflare.named.reconnect": cmd("codemcp.cloudflare.named.reconnect"),
   "cloudflare.startQuick": cmd("codemcp.cloudflare.startQuick"),
   "cloudflare.stopQuick": cmd("codemcp.cloudflare.stopQuick"),
+  "oauth.setMode": cmd("codemcp.oauth.setMode", "authMode"),
+  "oauth.enable": cmd("codemcp.oauth.enable"),
+  "oauth.disable": cmd("codemcp.oauth.disable"),
+  "oauth.setPublicUrl": cmd("codemcp.oauth.setPublicUrl"),
+  "oauth.copyUrl": cmd("codemcp.oauth.copyUrl"),
+  "oauth.test": cmd("codemcp.oauth.test"),
+  "oauth.reviewPending": cmd("codemcp.oauth.reviewPending"),
+  "oauth.revoke": cmd("codemcp.oauth.revoke", "grant"),
+  "oauth.revokeAll": cmd("codemcp.oauth.revokeAll"),
   "memory.manage": cmd("codemcp.memory.manage"),
   "context.debug": cmd("codemcp.context.debug"),
   "audit.open": cmd("codemcp.showAuditLog"),
@@ -71,6 +80,7 @@ export const ACTIONS = {
   "ui.operation.select": { kind: "ui", ui: "select-operation" },
   "ui.operation.filterKind": { kind: "ui", ui: "filter-operation-kind" },
   "ui.operation.filterState": { kind: "ui", ui: "filter-operation-state" },
+  "ui.oauth.page": { kind: "ui", ui: "oauth-page" },
 } as const satisfies Record<string, ActionSpec>;
 
 export type ActionId = keyof typeof ACTIONS;
