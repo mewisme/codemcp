@@ -59,11 +59,16 @@ const shape = `(()=>{const attrs=(e)=>Object.fromEntries([...e.attributes].filte
  const c=document.querySelector(${JSON.stringify(SEL)});
  const chips=c?[...c.querySelectorAll('*')].filter(e=>e.attributes.length&&/mention|plugin|keyword|data-id/.test(e.outerHTML.slice(0,300))).slice(0,6).map(e=>({tag:e.tagName,attrs:attrs(e),text:(e.innerText||'').slice(0,40)})):[];
  return {composerText:(c?.innerText||'').slice(0,80),composerHtml:(c?.innerHTML||'').slice(0,600),menu,chips};})()`;
+const popup = `(()=>{const attrs=(e)=>Object.fromEntries([...e.attributes].filter(a=>!/^(style|class|src|href)$/.test(a.name)).map(a=>[a.name,a.value.slice(0,60)]));
+ const c=document.querySelector(${JSON.stringify(SEL)});
+ const hits=[...document.querySelectorAll('body *')].filter(e=>{if(c&&c.contains(e))return false;const r=e.getBoundingClientRect();if(!(r.width>0&&r.height>0&&r.height<120))return false;const t=(e.innerText||'').trim();return /^PC(\\s|$)/.test(t)&&e.children.length<=6});
+ return hits.slice(0,3).map(e=>{const chain=[];for(let n=e,i=0;n&&i<7;n=n.parentElement,i++)chain.push({tag:n.tagName,attrs:attrs(n),pos:getComputedStyle(n).position});return {text:(e.innerText||'').slice(0,60),chain}})})()`;
 const out = { title: await ev("document.title"), composer: await ev(`Boolean(document.querySelector(${JSON.stringify(SEL)}))`) };
 await ev(`document.querySelector(${JSON.stringify(SEL)})?.focus()`);
 await call("Input.insertText", { text: `@${name}` }, sessionId);
 await sleep(1500);
 out.afterTyping = await ev(shape);
+out.popup = await ev(popup);
 await call("Input.dispatchKeyEvent", { type: "keyDown", key: "Enter", code: "Enter", windowsVirtualKeyCode: 13 }, sessionId);
 await call("Input.dispatchKeyEvent", { type: "keyUp", key: "Enter", code: "Enter", windowsVirtualKeyCode: 13 }, sessionId);
 await sleep(1200);
