@@ -58,6 +58,10 @@ fn mock_provider() -> String {
                 };
                 let body = if path.starts_with("/challenge") {
                     "<title>Just a moment...</title><p>checking</p>"
+                } else if authed && path.starts_with("/account") {
+                    "<title>Settings</title><button data-testid=\"profile-button\">Me</button>"
+                } else if authed && path.starts_with("/empty") {
+                    "<title>Loading</title><p>one moment</p>"
                 } else if authed {
                     chat.as_str()
                 } else {
@@ -503,7 +507,12 @@ async fn an_expired_sign_in_is_found_when_a_chat_opens_and_a_handoff_closes_the_
         .navigate("~editor-user", None, &id, &format!("{}/logout", r.base))
         .await
         .unwrap();
-    r.call("providers.finish", "chatgpt-web").await;
+    // Done on a page that shows a login screen is not a sign-in: the tab stays open for the person to finish.
+    let pending = r.call("providers.finish", "chatgpt-web").await;
+    assert_eq!(pending["status"], "login_in_progress", "{pending}");
+    assert_eq!(pending["loginTabOpen"], true, "{pending}");
+    // The person gives up and closes the tab.
+    r.hub().browser.close("~editor-user", &id).await;
     let c = chat(&r, "agent-2", 1, false).await;
     assert!(
         c["error"].as_str().unwrap().starts_with("awaiting_login"),
@@ -541,5 +550,35 @@ async fn an_expired_sign_in_is_found_when_a_chat_opens_and_a_handoff_closes_the_
         "connected_verified",
         "the sign-in survives the handoff"
     );
+    r.g.shutdown().await;
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn a_signed_in_page_without_a_message_box_counts_but_a_bare_page_does_not() {
+    let Some(r) = rig("prov-account", Duration::from_secs(3600)).await else {
+        return;
+    };
+    r.call("providers.login", "chatgpt-web").await;
+    r.human_signs_in("chatgpt-web").await;
+    let id = r.hub().browser.provider_sessions("chatgpt-web")[0].clone();
+    // A bare page on the provider's host proves nothing; the answer names what was missing and the tab stays open.
+    r.hub()
+        .browser
+        .navigate(USER_OWNER, None, &id, &format!("{}/empty", r.base))
+        .await
+        .unwrap();
+    let bare = r.call("providers.finish", "chatgpt-web").await;
+    assert_eq!(bare["status"], "login_in_progress", "{bare}");
+    assert_eq!(bare["lastErrorCode"], "no_composer", "{bare}");
+    assert_eq!(bare["loginTabOpen"], true, "{bare}");
+    // The account menu of a signed-in page is evidence even where the message box is not on the page.
+    r.hub()
+        .browser
+        .navigate(USER_OWNER, None, &id, &format!("{}/account", r.base))
+        .await
+        .unwrap();
+    let ok = r.call("providers.finish", "chatgpt-web").await;
+    assert_eq!(ok["status"], "connected_verified", "{ok}");
+    assert_eq!(ok["loginTabOpen"], false);
     r.g.shutdown().await;
 }

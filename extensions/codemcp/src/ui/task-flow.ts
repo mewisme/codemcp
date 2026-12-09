@@ -144,14 +144,28 @@ export async function providerLogin(d: FlowDeps, p: ProviderRef): Promise<void> 
 }
 
 /** The check reads whether the signed-in composer is visible in your open tab. It reads no page text or cookies. */
+/** What the check saw, in words. The reason is one of a fixed set of codes the gateway derives from four booleans. */
+const SEEN: Record<string, string> = {
+  off_provider_host: "the tab is not on the provider's site yet",
+  challenge: "the page is showing a bot check; finish it in the tab",
+  login_screen: "the page still shows a sign-in screen",
+  no_composer: "the page does not show a signed-in screen yet",
+};
+
+function outcome(r: Record<string, unknown>): string {
+  if (text(r, "status") === "connected_verified") return "signed in";
+  const why = SEEN[text(r, "lastErrorCode")];
+  return why ? `not signed in yet: ${why}. The sign-in tab stays open; finish there, then choose Done again.` : text(r, "status").replace(/_/g, " ");
+}
+
 export async function providerVerify(d: FlowDeps, p: ProviderRef): Promise<string> {
   const r = await d.gateway("providers.verify", { provider: p.id });
-  return text(r, "status");
+  return outcome(r);
 }
 
 export async function providerDone(d: FlowDeps, p: ProviderRef): Promise<string> {
   const r = await d.gateway("providers.finish", { provider: p.id });
-  return text(r, "status");
+  return outcome(r);
 }
 
 export async function providerDisconnect(d: FlowDeps, p: ProviderRef): Promise<void> {

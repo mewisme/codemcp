@@ -12,6 +12,7 @@ use std::collections::{BTreeMap, HashMap};
 use std::path::PathBuf;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex};
+use std::time::Duration;
 
 /// Principal that owns login contexts: the person at the editor, not an MCP caller (`~` cannot appear in a caller id).
 pub const USER_OWNER: &str = "~editor-user";
@@ -241,7 +242,9 @@ impl Evidence {
 /// Read-only: four booleans, nothing else leaves the page.
 const CHATGPT_SCRIPT: &str = r#"(() => {
   const q = (s) => !!document.querySelector(s);
-  const composer = q('#prompt-textarea') || q('[data-testid="composer"]') || q('textarea[placeholder*="Message"]');
+  // Signed-in UI: the message box, or the account menu / chat list the signed-in page always has (the box itself is
+  // missing on some pages, for example while the page is still loading or on a settings page).
+  const composer = q('#prompt-textarea') || q('[data-testid="composer"]') || q('textarea[placeholder*="Message"]') || q('div.ProseMirror[contenteditable="true"]') || q('form[data-type="unified-composer"]') || q('[data-testid="send-button"]') || q('[data-testid="profile-button"]') || q('[data-testid="accounts-profile-button"]') || q('[data-testid="create-new-chat-button"]') || q('nav[aria-label*="history" i]') || q('[aria-label*="profile menu" i]');
   const login = q('[data-testid="login-button"]') || q('a[href*="/auth/login"]') || Array.from(document.querySelectorAll('button,a')).some((e) => /^(log in|sign up for free|continue with)/i.test((e.innerText || '').trim()));
   const challenge = /just a moment|verify you are human|attention required/i.test(document.title) || q('#challenge-form') || q('iframe[src*="challenges"]');
   return JSON.stringify({ composer: !!composer, login: !!login, challenge: !!challenge, host: location.host });
@@ -249,7 +252,7 @@ const CHATGPT_SCRIPT: &str = r#"(() => {
 
 const CLAUDE_SCRIPT: &str = r#"(() => {
   const q = (s) => !!document.querySelector(s);
-  const composer = q('[data-testid="chat-input"]') || q('div.ProseMirror[contenteditable="true"]') || q('#prompt-textarea');
+  const composer = q('[data-testid="chat-input"]') || q('div.ProseMirror[contenteditable="true"]') || q('#prompt-textarea') || q('[data-testid="user-menu-button"]') || q('fieldset div[contenteditable="true"]') || q('nav[aria-label*="sidebar" i]');
   const login = q('a[href*="/login"]') || q('[data-testid="login-with-google"]') || Array.from(document.querySelectorAll('button,a')).some((e) => /^(continue with|log in|sign up)/i.test((e.innerText || '').trim()));
   const challenge = /just a moment|verify you are human|attention required/i.test(document.title) || q('#challenge-form') || q('iframe[src*="challenges"]');
   return JSON.stringify({ composer: !!composer, login: !!login, challenge: !!challenge, host: location.host });
@@ -465,7 +468,17 @@ impl Providers {
 
     /// Drops login tabs the person closed and settles their records.
     async fn sweep(&self, m: &Manager) {
-        for gone in m.reap_dead().await {
+        let mut dead = m.reap_dead().await;
+        // A tab that is no longer there for any other reason ends its sign-in the same way.
+        dead.extend(
+            self.logins
+                .lock()
+                .unwrap_or_else(std::sync::PoisonError::into_inner)
+                .values()
+                .filter(|s| !m.is_alive(s))
+                .cloned(),
+        );
+        for gone in dead {
             let provider = {
                 let mut l = self
                     .logins
@@ -605,22 +618,30 @@ impl Providers {
         let script = script_for(p.id).ok_or(ProviderError::Unknown)?;
         let before = self.record(p.id).status;
         self.update(p.id, |r| r.status = Status::Verifying)?;
-        let seen = m.observe(USER_OWNER, None, &session, script).await;
-        let value = match seen {
-            Ok(v) => v,
-            Err(e) => {
-                let _ = self.update(p.id, |r| {
-                    r.status = before;
-                    r.last_error_code = Some(e.kind().to_owned());
-                });
-                return Err(ProviderError::Browser(e));
+        // A page that has just loaded may not show its signed-in controls yet: look a few times before saying so.
+        let mut attempt = 0;
+        let ev = loop {
+            attempt += 1;
+            let value = match m.observe(USER_OWNER, None, &session, script).await {
+                Ok(v) => v,
+                Err(e) => {
+                    let _ = self.update(p.id, |r| {
+                        r.status = before;
+                        r.last_error_code = Some(e.kind().to_owned());
+                    });
+                    return Err(ProviderError::Browser(e));
+                }
+            };
+            let ev = Evidence {
+                composer: value["composer"].as_bool() == Some(true),
+                login: value["login"].as_bool() == Some(true),
+                challenge: value["challenge"].as_bool() == Some(true),
+                on_provider_host: value["host"].as_str() == Some(host_of(&self.origin(p))),
+            };
+            if ev.authenticated() || ev.reason() != "no_composer" || attempt >= 4 {
+                break ev;
             }
-        };
-        let ev = Evidence {
-            composer: value["composer"].as_bool() == Some(true),
-            login: value["login"].as_bool() == Some(true),
-            challenge: value["challenge"].as_bool() == Some(true),
-            on_provider_host: value["host"].as_str() == Some(host_of(&self.origin(p))),
+            tokio::time::sleep(Duration::from_millis(1000)).await;
         };
         let now = now_ms();
         self.update(p.id, |r| {
@@ -644,24 +665,22 @@ impl Providers {
         let gate = self.gate(id);
         let _g = gate.lock().await;
         let verified = self.verify_locked(m, p).await;
-        let session = self
-            .logins
-            .lock()
-            .unwrap_or_else(std::sync::PoisonError::into_inner)
-            .remove(id);
-        if let Some(s) = session {
-            m.close(USER_OWNER, &s).await;
-        }
-        self.update(id, |r| {
-            if r.status == Status::LoginInProgress || r.status == Status::Verifying {
-                r.status = if r.last_verified_at.is_some() {
-                    Status::ConnectedVerified
-                } else {
-                    Status::NotConnected
-                };
+        // The answer describes the moment of the check, not the moment the tab finished closing.
+        let checked_at = now_ms();
+        // Only a verified sign-in ends the tab. If the page did not show a signed-in UI, the person's tab stays open so they
+        // can finish (a captcha, a code, a consent page) and choose Done again.
+        let done = self.record(id).status == Status::ConnectedVerified;
+        if done {
+            let session = self
+                .logins
+                .lock()
+                .unwrap_or_else(std::sync::PoisonError::into_inner)
+                .remove(id);
+            if let Some(s) = session {
+                m.close(USER_OWNER, &s).await;
             }
-        })?;
-        verified.map(|_| self.describe(m, p, now_ms()))
+        }
+        verified.map(|_| self.describe(m, p, checked_at))
     }
 
     /// Ends every CodeMCP use of the provider (tabs, chat sessions) and forgets the verification. The profile and the
