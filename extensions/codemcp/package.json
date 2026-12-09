@@ -2,6 +2,7 @@
   "name": "codemcp",
   "displayName": "CodeMCP",
   "description": "CodeMCP for Microsoft Visual Studio Code: MCP-first, Rust-powered, editor-native. One extension that runs where your project lives.",
+  "icon": "media/icon.png",
   "version": "0.1.0",
   "publisher": "mewisme",
   "private": true,
