@@ -260,13 +260,19 @@ export async function setFixture(ed, patch) {
 }
 
 /** The Control Center frame as its own DevTools session, for measuring what the page really laid out. */
-export async function pageSession(ed) {
+export async function pageSession(ed, match) {
   const list = await (await fetch(`http://127.0.0.1:${ed.port}/json/list`)).json();
-  const t = list.find((x) => x.type === "iframe" && /vscode-webview/.test(x.url));
-  if (!t) return undefined;
-  const cdp = await Cdp.open(t.webSocketDebuggerUrl);
-  await cdp.send("Runtime.enable");
-  return { cdp, eval: async (expr) => { const r = await cdp.send("Runtime.evaluate", { expression: `(() => { const D = (document.querySelector("iframe")?.contentDocument) ?? document; const W = (document.querySelector("iframe")?.contentWindow) ?? window; return (function (document, window) { return (${expr}); })(D, W); })()`, returnByValue: true, awaitPromise: true }); if (r.exceptionDetails) throw new Error(r.exceptionDetails.exception?.description ?? r.exceptionDetails.text); return r.result.value; }, close: () => cdp.close() };
+  for (const t of list.filter((x) => x.type === "iframe" && /vscode-webview/.test(x.url))) {
+    const cdp = await Cdp.open(t.webSocketDebuggerUrl);
+    await cdp.send("Runtime.enable");
+    const session = { cdp, eval: async (expr) => { const r = await cdp.send("Runtime.evaluate", { expression: `(() => { const D = (document.querySelector("iframe")?.contentDocument) ?? document; const W = (document.querySelector("iframe")?.contentWindow) ?? window; return (function (document, window) { return (${expr}); })(D, W); })()`, returnByValue: true, awaitPromise: true }); if (r.exceptionDetails) throw new Error(r.exceptionDetails.exception?.description ?? r.exceptionDetails.text); return r.result.value; }, close: () => cdp.close() };
+    // With `match` (a regular expression source) only the webview whose text matches is returned: several can be open.
+    if (match === undefined) return session;
+    const text = await session.eval("document.body ? document.body.innerText : ''").catch(() => "");
+    if (new RegExp(match).test(text)) return session;
+    session.close();
+  }
+  return undefined;
 }
 
 /** Clicks a row of a sidebar tree by the start of its accessible label, like a user pointing at it. */
