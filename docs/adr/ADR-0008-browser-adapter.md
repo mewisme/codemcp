@@ -2,6 +2,8 @@
 
 Status: accepted. Evidence: S7.
 
+Update: the backend choice and profile model are refined by ADR-0030 (two backends) and ADR-0032 (provider profiles); the policy and ownership rules below still apply.
+
 **Decision.** The Integrated Browser extension API is a **proposed** API (cannot be used by Marketplace
 extensions); no native adapter ships. `lm.invokeTool` on editor-harness browser tools is classified
 `experimental / editor-specific` (names/schemas are not a versioned contract, needs user confirmation, absent in

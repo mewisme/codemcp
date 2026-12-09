@@ -1,6 +1,6 @@
 # ADR-0002 — UI/Workspace companion split and command bridge
 
-Status: accepted. Evidence: S1 (local, WSL, 4 editor versions).
+Status: superseded by ADR-0029 (one extension; the command bridge is removed). Kept for history.
 
 **Decision.** Two extensions: UI companion (`extensionKind: ["ui"]`) and Workspace companion (`["workspace"]`).
 UI→workspace uses `commands.executeCommand` with: unique versioned command ids; a bind handshake carrying

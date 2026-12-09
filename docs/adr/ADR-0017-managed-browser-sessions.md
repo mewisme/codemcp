@@ -2,6 +2,8 @@
 
 Status: accepted
 
+Update: the backend choice and profile model are refined by ADR-0030 (two backends) and ADR-0032 (provider profiles); the policy and ownership rules below still apply.
+
 ## Context
 The VS Code Integrated Browser has no public extension API (proposed only; `openBrowserTab` is refused). Cursor's
 automation is private. Using private commands, `webContents`, profile or cookie extraction is out of bounds.

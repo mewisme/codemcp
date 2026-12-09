@@ -1,6 +1,6 @@
 # ADR-0016: Agent backend is the codex CLI behind a trait; claude is not shipped
 
-Status: accepted
+Status: superseded by ADR-0031 (agents are browser chat conversations). Kept for history.
 
 ## Context
 Sub-agents need a real agent program. Two CLIs were candidates. Only `codex` could be exercised here (logged in,
