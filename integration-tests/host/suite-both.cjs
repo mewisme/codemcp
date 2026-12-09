@@ -231,6 +231,87 @@ exports.run = async function run() {
     }
   }
 
+  // Permission modes and operations in a real window: real gateway, real extension host, real child processes. Local
+  // windows only (the gateway and its MCP endpoint are local).
+  if (!vscode.env.remoteName) {
+    const fs = require("node:fs");
+    const path = require("node:path");
+    const ep = JSON.parse(fs.readFileSync(path.join(process.env.CODEMCP_STATE_DIR, "mcp-endpoint.json"), "utf8"));
+    const call = async (name, args) => {
+      const r = await fetch(ep.url, { method: "POST", headers: { "content-type": "application/json", accept: "application/json, text/event-stream", authorization: "Bearer " + ep.token, "mcp-protocol-version": "2026-07-28", "mcp-method": "tools/call", "mcp-name": name },
+        body: JSON.stringify({ jsonrpc: "2.0", id: 1, method: "tools/call", params: { name, arguments: args, _meta: { "io.modelcontextprotocol/protocolVersion": "2026-07-28" } } }) });
+      return (await r.json()).result;
+    };
+    const gw = (m, p) => vscode.commands.executeCommand("_codemcp.gatewayRequest", m, p ?? {});
+    const decide = (d) => vscode.commands.executeCommand("_codemcp.testApprovalDecision", d);
+    const errCode = (r) => r?.structuredContent?.error?.code;
+    const alive = (pid) => { try { process.kill(pid, 0); return true; } catch { return false; } };
+    const sleepMs = (ms) => new Promise((r) => setTimeout(r, ms));
+    const until = async (f, what, ms = 15000) => { const end = Date.now() + ms; for (;;) { const v = await f(); if (v) return v; if (Date.now() > end) assert.fail("timed out waiting for " + what); await sleepMs(150); } };
+    const LONG = 'node -e "setTimeout(function(){},120000)"';
+    try {
+      // default: asks; the answer comes from the (non-production) test hook
+      assert.equal((await gw("policy.get")).mode, "ask", "a fresh workspace asks for approval");
+      await decide("allowOnce");
+      const asked = await call("run_command", { command: "echo ask-mode" });
+      assert.equal(asked.isError, false, JSON.stringify(asked));
+      // read only: refused before any prompt, reads still work
+      await decide("allowOnce");
+      assert.equal((await gw("policy.set", { mode: "read_only" })).mode, "read_only");
+      const denied = await call("write_file", { path: "ops-denied.txt", content: "x" });
+      assert.equal(errCode(denied), "ApprovalDenied", JSON.stringify(denied));
+      assert.ok(!fs.existsSync(path.join(vscode.workspace.workspaceFolders[0].uri.fsPath, "ops-denied.txt")), "nothing was written");
+      assert.equal((await call("read_file", { path: "a.txt" })).isError, false);
+      // auto execute: a command runs without any prompt even though a prompt would be denied; a write still asks (and is denied here)
+      await decide("deny");
+      assert.equal((await gw("policy.set", { mode: "auto_execute" })).mode, "auto_execute");
+      assert.equal((await call("run_command", { command: "echo auto-mode" })).isError, false, "auto execute does not ask");
+      assert.equal(errCode(await call("write_file", { path: "ops-denied.txt", content: "x" })), "ApprovalDenied", "writes still ask");
+      // Full Control needs the person's confirmation on the wire
+      await assert.rejects(() => gw("policy.set", { mode: "full_control" }), /confirm/i);
+      assert.equal((await gw("policy.set", { mode: "full_control", confirmed: true })).mode, "full_control");
+      assert.equal((await call("run_command", { command: "echo full-mode" })).isError, false);
+      const audit = (await gw("audit.list", { limit: 20 })).events;
+      assert.ok(audit.some((e) => e.tool === "run_command" && e.approval === "auto" && e.mode === "full_control"), "the audit says it was automatic and under which mode");
+      assert.ok(!JSON.stringify(audit).includes("full-mode"), "no command text in the audit");
+
+      // operations: a real long-running process is listed, blocks deactivation, is stopped and confirmed
+      const started = await call("process_start", { command: LONG });
+      assert.equal(started.isError, false, JSON.stringify(started));
+      const procId = started.structuredContent.processId;
+      const pid = (await call("process_status", { processId: procId })).structuredContent.pid;
+      assert.ok(pid && alive(pid), "the process runs");
+      const listed = await until(async () => (await gw("operations.list", {})).items.find((i) => i.id === procId), "the process in the operation list " + procId + " " + JSON.stringify(await gw("operations.list", {})));
+      assert.equal(listed.kind, "process");
+      assert.equal(listed.state, "running");
+      assert.ok(listed.parentId, "linked to the call that started it");
+      assert.ok(!JSON.stringify(listed).includes("120000"), "no command line in the operation view");
+      const gen = (await vscode.commands.executeCommand("_codemcp.getStatus")).coordination.generation;
+      await assert.rejects(() => gw("coordinator.deactivate", { generation: gen }), /operation|busy|running/i);
+      assert.ok((await gw("operations.blockers")).blockers.some((b) => b.id === procId));
+      const stop = await gw("operations.stop", { id: procId });
+      assert.ok(["cancelled", "terminating", "cancel_requested", "completed", "failed"].includes(stop.operation.state), JSON.stringify(stop));
+      await until(async () => !alive(pid), "the process tree to end");
+      await until(async () => (await gw("operations.list", { kind: "process" })).items.find((i) => i.id === procId)?.confirmed === true, "the stop to be confirmed");
+      assert.equal((await gw("operations.blockers")).canDeactivate, true);
+
+      // Stop eligible & Deactivate: quiesces, stops, confirms, releases
+      const second = await call("process_start", { command: LONG });
+      const pid2 = (await call("process_status", { processId: second.structuredContent.processId })).structuredContent.pid;
+      await gw("coordinator.deactivate", { generation: gen, stopEligible: true });
+      await until(async () => !alive(pid2), "the second process to be stopped by deactivation");
+      await waitForStatus((x) => x.coordination.state === "none", 15000, "the workspace to be released");
+      assert.equal(errCode(await call("run_command", { command: "echo after" })), "NotActive", "nothing runs on a released workspace");
+      await vscode.commands.executeCommand("_codemcp.activate");
+      await waitForStatus((x) => x.coordination.role === "holder", 20000, "this window to become active again");
+      assert.equal((await gw("policy.get")).mode, "full_control", "the mode belongs to the workspace and survives deactivation");
+    } finally {
+      await gw("policy.set", { mode: "ask" }).catch(() => undefined);
+      await decide(undefined);
+    }
+    globalThis.__cmOps = true;
+  }
+
   // The real editor adapter: every tool, executed on the workspace host through the lease-fenced bridge. (Policy and
   // approval live in the gateway and are covered by its tests; these calls start at the host's final fence.)
   {
@@ -619,5 +700,5 @@ exports.run = async function run() {
     await waitForStatus((x) => x.cloudflare && !x.cloudflare.quick.configured, 20000, "quick tunnel stopped");
   }
   const integratedBrowserType = (await vscode.commands.executeCommand("_codemcp.viewModel", "diagnostics")).blocks.some((blk) => blk.t === "table" && blk.rows.some((r) => r[0] === "Editor API: integratedBrowser" && r[1] === "connected")) ? "present" : "absent";
-  record("both")({ noBridgeCommands: globalThis.__cmNoBridge === true, browserBackend: globalThis.__cmBrowserBackend ?? null, externalRan: globalThis.__cmExternalRan === true, viewsChecked: globalThis.__cmViews === true, integratedBrowserType, browserRan: globalThis.__cmBrowserRan === true, gatewayPid: after.link.pid, remoteName: s.companion.hello.remoteName, platform: s.companion.hello.platform });
+  record("both")({ noBridgeCommands: globalThis.__cmNoBridge === true, browserBackend: globalThis.__cmBrowserBackend ?? null, externalRan: globalThis.__cmExternalRan === true, viewsChecked: globalThis.__cmViews === true, operationsRan: globalThis.__cmOps === true, integratedBrowserType, browserRan: globalThis.__cmBrowserRan === true, gatewayPid: after.link.pid, remoteName: s.companion.hello.remoteName, platform: s.companion.hello.platform });
 };

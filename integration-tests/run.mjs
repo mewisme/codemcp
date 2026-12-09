@@ -51,7 +51,7 @@ for (const version of versions) {
       let gone = false;
       for (let i = 0; i < 40 && !gone; i++) { gone = !alive(rec.gatewayPid); if (!gone) await sleep(250); }
       if (!gone) throw new Error(`gateway pid ${rec.gatewayPid} outlived the extension host`);
-      console.log(`PASS (no bridge commands: ${rec.noBridgeCommands}; views checked: ${rec.viewsChecked}; browser block ran: ${rec.browserRan} via ${rec.browserBackend}; installed browser: ${rec.externalRan}; Integrated Browser debug type: ${rec.integratedBrowserType})`);
+      console.log(`PASS (no bridge commands: ${rec.noBridgeCommands}; views checked: ${rec.viewsChecked}; permission modes and operations: ${rec.operationsRan}; browser block ran: ${rec.browserRan} via ${rec.browserBackend}; installed browser: ${rec.externalRan}; Integrated Browser debug type: ${rec.integratedBrowserType})`);
     } catch (e) {
       failed++;
       console.log(`FAIL\n${String(e?.message ?? e).split("\n").slice(0, 6).join("\n")}`);
