@@ -43,6 +43,8 @@ pub struct Hub {
     pub audit: crate::governance::Audit,
     /// Managed browser sessions (local to the gateway's machine; closed whenever the workspace generation changes).
     pub browser: codemcp_browser::Manager,
+    /// Provider sign-in records and the user-led sign-in flow.
+    pub providers: crate::providers::Providers,
     info: std::sync::OnceLock<Value>,
     started: std::time::Instant,
     seq: AtomicU64,
@@ -140,6 +142,9 @@ impl Hub {
             cfg.browser_path.clone(),
             cfg.browser_headless,
         );
+        let provider_store = cfg.state_dir.join("providers.json");
+        let provider_ttl = u64::try_from(cfg.provider_ttl.as_millis()).unwrap_or(u64::MAX);
+        let provider_origins = cfg.provider_origins.clone();
         Arc::new_cyclic(|weak: &std::sync::Weak<Hub>| Self {
             inner: Mutex::new(Inner {
                 coord,
@@ -172,6 +177,11 @@ impl Hub {
                     Some(Arc::new(WindowBrowser { hub: weak.clone() })),
                 )
             },
+            providers: crate::providers::Providers::open(
+                provider_store,
+                provider_ttl,
+                provider_origins,
+            ),
             info: std::sync::OnceLock::new(),
             started: std::time::Instant::now(),
             seq: AtomicU64::new(0),
@@ -297,6 +307,7 @@ impl Hub {
             "browser.status" => Ok(self.browser_status(window).await),
             "browser.test" => self.browser_test(window, &req.payload).await,
             "browser.detect" => self.browser_detect().await,
+            m if m.starts_with("providers.") => self.providers_call(window, m, &req.payload).await,
             "browser.probe" => self.browser_probe(&req.payload).await,
             "tunnel.openai.configure" => self.tunnel_configure(&req.payload),
             "tunnel.openai.clear" => self.tunnels().map(|t| t.clear()),
@@ -405,6 +416,70 @@ impl Hub {
         v["trust"] = json!(candidate.trust);
         v["path"] = json!(candidate.path.to_string_lossy());
         Ok(v)
+    }
+
+    /// The person's provider sign-in operations (an editor user action, never an MCP tool).
+    async fn providers_call(
+        &self,
+        window: &str,
+        method: &str,
+        p: &Value,
+    ) -> Result<Value, ProtocolError> {
+        use crate::providers::ProviderError;
+        let id = p.get("provider").and_then(Value::as_str).unwrap_or("");
+        let fail = |e: ProviderError| match e {
+            ProviderError::Unknown => {
+                ProtocolError::new(ErrorCode::InvalidRequest, "unknown provider")
+            }
+            ProviderError::NeedsUser(m) => ProtocolError::new(ErrorCode::UnsupportedCapability, m),
+            ProviderError::Browser(b) => ProtocolError::new(
+                match b {
+                    codemcp_browser::BrowserError::Unavailable(_) => {
+                        ErrorCode::UnsupportedCapability
+                    }
+                    codemcp_browser::BrowserError::Capacity(_) => ErrorCode::RateLimited,
+                    _ => ErrorCode::Internal,
+                },
+                b.to_string(),
+            ),
+            ProviderError::Store => {
+                ProtocolError::new(ErrorCode::Internal, "the sign-in record could not be saved")
+            }
+        };
+        match method {
+            "providers.list" => Ok(self.providers.list(&self.browser).await),
+            "providers.login" => self
+                .providers
+                .login(&self.browser, window, id)
+                .await
+                .map_err(fail),
+            "providers.verify" => self.providers.verify(&self.browser, id).await.map_err(fail),
+            "providers.finish" => self.providers.finish(&self.browser, id).await.map_err(fail),
+            "providers.disconnect" => self
+                .providers
+                .disconnect(&self.browser, id)
+                .await
+                .map_err(fail),
+            "providers.forget" => self
+                .providers
+                .forget(
+                    &self.browser,
+                    &self.cfg.state_dir.join("browser-profiles"),
+                    id,
+                )
+                .await
+                .map_err(fail),
+            "providers.configure" => {
+                if let Some(on) = p.get("verifyInContext").and_then(Value::as_bool) {
+                    self.providers.set_verify_in_context(on);
+                }
+                Ok(json!({}))
+            }
+            _ => Err(ProtocolError::new(
+                ErrorCode::UnknownMethod,
+                "unknown method",
+            )),
+        }
     }
 
     /// The user's "Test" action: opens and closes one throw-away connection on the chosen backend.

@@ -108,7 +108,7 @@ impl T {
             .open(OpenSpec {
                 owner,
                 workspace: "ws1:test",
-                generation,
+                generation: Some(generation),
                 window_id: "w1",
                 adapter: AdapterId::External,
                 provider: None,
@@ -192,42 +192,42 @@ async fn a_session_navigates_reads_clicks_types_and_screenshots_then_cleans_up()
     let s = m.open("alice", 1, Some(&format!("{base}/"))).await.unwrap();
     assert_eq!(s.title, "Home page");
     let pid = m.process_id("alice", &s.id).unwrap();
-    let snap = m.snapshot("alice", 1, &s.id).await.unwrap();
+    let snap = m.snapshot("alice", Some(1), &s.id).await.unwrap();
     assert!(snap["text"].as_str().unwrap().contains("Welcome"));
     let link = ref_of(&snap, "Go next");
-    let after = m.click("alice", 1, &s.id, &link).await.unwrap();
+    let after = m.click("alice", Some(1), &s.id, &link).await.unwrap();
     assert_eq!(after.title, "Next page");
     assert!(
         !after.url.contains("token") && !after.url.contains("frag"),
         "query and fragment never leave the crate: {}",
         after.url
     );
-    m.navigate("alice", 1, &s.id, &format!("{base}/"))
+    m.navigate("alice", Some(1), &s.id, &format!("{base}/"))
         .await
         .unwrap();
-    let snap = m.snapshot("alice", 1, &s.id).await.unwrap();
+    let snap = m.snapshot("alice", Some(1), &s.id).await.unwrap();
     let name = ref_of(&snap, "Your name");
-    m.type_text("alice", 1, &s.id, &name, "Ada", false)
+    m.type_text("alice", Some(1), &s.id, &name, "Ada", false)
         .await
         .unwrap();
-    m.click("alice", 1, &s.id, &ref_of(&snap, "Greet"))
+    m.click("alice", Some(1), &s.id, &ref_of(&snap, "Greet"))
         .await
         .unwrap();
-    let snap = m.snapshot("alice", 1, &s.id).await.unwrap();
+    let snap = m.snapshot("alice", Some(1), &s.id).await.unwrap();
     assert!(
         snap["text"].as_str().unwrap().contains("Hello Ada"),
         "{}",
         snap["text"]
     );
-    let shot = m.screenshot("alice", 1, &s.id).await.unwrap();
+    let shot = m.screenshot("alice", Some(1), &s.id).await.unwrap();
     assert!(shot.starts_with("iVBOR"), "a PNG");
     // stale and malformed references are errors, never guesses
     assert!(matches!(
-        m.click("alice", 1, &s.id, "e999").await,
+        m.click("alice", Some(1), &s.id, "e999").await,
         Err(BrowserError::InvalidRequest(_))
     ));
     assert!(matches!(
-        m.click("alice", 1, &s.id, "a[href]").await,
+        m.click("alice", Some(1), &s.id, "a[href]").await,
         Err(BrowserError::InvalidRequest(_))
     ));
     let profile = root.join(&s.id);
@@ -260,27 +260,31 @@ async fn sessions_share_nothing_and_belong_to_their_owner() {
         .await
         .unwrap();
     for (owner, id) in [("alice", &a2.id), ("bob", &b.id)] {
-        let t = m.snapshot(owner, 1, id).await.unwrap();
+        let t = m.snapshot(owner, Some(1), id).await.unwrap();
         assert!(
             t["text"].as_str().unwrap().contains("cookies: [none]"),
             "{owner}: {}",
             t["text"]
         );
     }
-    m.navigate("alice", 1, &a.id, &format!("{base}/who"))
+    m.navigate("alice", Some(1), &a.id, &format!("{base}/who"))
         .await
         .unwrap();
     assert!(
-        m.snapshot("alice", 1, &a.id).await.unwrap()["text"]
+        m.snapshot("alice", Some(1), &a.id).await.unwrap()["text"]
             .as_str()
             .unwrap()
             .contains("ALICE-SECRET")
     );
     // another principal cannot see, use or close it; the error is the same as for a missing id
-    let steal = m.snapshot("bob", 1, &a.id).await.unwrap_err().to_string();
+    let steal = m
+        .snapshot("bob", Some(1), &a.id)
+        .await
+        .unwrap_err()
+        .to_string();
     assert_eq!(
         steal,
-        m.snapshot("bob", 1, "br-00000000")
+        m.snapshot("bob", Some(1), "br-00000000")
             .await
             .unwrap_err()
             .to_string()
@@ -315,7 +319,7 @@ async fn passwords_urls_limits_generations_and_crashes_are_handled() {
     }
     assert_eq!(m.count(), 0);
     let s = m.open("alice", 1, Some(&format!("{base}/"))).await.unwrap();
-    let snap = m.snapshot("alice", 1, &s.id).await.unwrap();
+    let snap = m.snapshot("alice", Some(1), &s.id).await.unwrap();
     let pw = snap["elements"]
         .as_array()
         .unwrap()
@@ -327,7 +331,7 @@ async fn passwords_urls_limits_generations_and_crashes_are_handled() {
     let refused = m
         .type_text(
             "alice",
-            1,
+            Some(1),
             &s.id,
             pw["ref"].as_str().unwrap(),
             "hunter2",
@@ -352,7 +356,7 @@ async fn passwords_urls_limits_generations_and_crashes_are_handled() {
     // a new workspace generation closes the session; it is never reused
     let pid = m.process_id("alice", &s.id).unwrap();
     assert!(matches!(
-        m.snapshot("alice", 2, &s.id).await,
+        m.snapshot("alice", Some(2), &s.id).await,
         Err(BrowserError::Stale)
     ));
     assert!(gone(pid).await);
@@ -376,7 +380,7 @@ async fn passwords_urls_limits_generations_and_crashes_are_handled() {
         .output();
     let mut crashed = false;
     for _ in 0..40 {
-        match m.snapshot("bob", 2, &cur.id).await {
+        match m.snapshot("bob", Some(2), &cur.id).await {
             Err(BrowserError::Crashed) => {
                 crashed = true;
                 break;
@@ -397,7 +401,7 @@ async fn installed_browsers_are_off_until_the_user_turns_them_on_and_picks_one()
     let spec = |adapter| OpenSpec {
         owner: "alice",
         workspace: "ws1:test",
-        generation: 1,
+        generation: Some(1),
         window_id: "w1",
         adapter,
         provider: None,
@@ -443,7 +447,7 @@ fn spec<'a>(adapter: AdapterId, url: Option<&'a str>) -> OpenSpec<'a> {
     OpenSpec {
         owner: "alice",
         workspace: "ws1:test",
-        generation: 1,
+        generation: Some(1),
         window_id: "w1",
         adapter,
         provider: None,
@@ -475,7 +479,7 @@ async fn a_session_with_allowed_origins_cannot_leave_them_by_address_or_redirect
     let ok = m.m.open(s).await.unwrap();
     // navigating to another origin is refused before anything is sent
     assert!(matches!(
-        m.navigate("alice", 1, &ok.id, &elsewhere).await,
+        m.navigate("alice", Some(1), &ok.id, &elsewhere).await,
         Err(BrowserError::Denied(_))
     ));
     assert_eq!(
@@ -486,7 +490,7 @@ async fn a_session_with_allowed_origins_cannot_leave_them_by_address_or_redirect
     // a redirect the server performs ends outside the policy: the session is closed
     let pid = m.process_id("alice", &ok.id).unwrap();
     let bounced = m
-        .navigate("alice", 1, &ok.id, &format!("{base}/bounce"))
+        .navigate("alice", Some(1), &ok.id, &format!("{base}/bounce"))
         .await;
     assert!(
         matches!(bounced, Err(BrowserError::Denied(_))),
@@ -503,13 +507,13 @@ async fn a_handoff_stops_the_very_next_effect_even_with_a_matching_generation_ar
     };
     let base = site();
     let s = m.open("alice", 1, Some(&format!("{base}/"))).await.unwrap();
-    let snap = m.snapshot("alice", 1, &s.id).await.unwrap();
+    let snap = m.snapshot("alice", Some(1), &s.id).await.unwrap();
     let greet = ref_of(&snap, "Greet");
     let pid = m.process_id("alice", &s.id).unwrap();
     // the active generation moves on while the caller still holds generation 1
     m.cur.store(2, Ordering::SeqCst);
     assert!(matches!(
-        m.click("alice", 1, &s.id, &greet).await,
+        m.click("alice", Some(1), &s.id, &greet).await,
         Err(BrowserError::Stale)
     ));
     assert_eq!(m.count(), 0);
@@ -518,7 +522,7 @@ async fn a_handoff_stops_the_very_next_effect_even_with_a_matching_generation_ar
     let t = m.open("alice", 3, None).await.unwrap();
     m.cur.store(0, Ordering::SeqCst);
     assert!(matches!(
-        m.screenshot("alice", 3, &t.id).await,
+        m.screenshot("alice", Some(3), &t.id).await,
         Err(BrowserError::Stale)
     ));
 }
@@ -532,10 +536,10 @@ async fn closing_a_session_cancels_the_operations_waiting_on_it() {
     let s = m.open("alice", 1, Some(&format!("{base}/"))).await.unwrap();
     let m = Arc::new(m);
     let (m1, id1, url) = (m.clone(), s.id.clone(), format!("{base}/slow"));
-    let running = tokio::spawn(async move { m1.navigate("alice", 1, &id1, &url).await });
+    let running = tokio::spawn(async move { m1.navigate("alice", Some(1), &id1, &url).await });
     tokio::time::sleep(std::time::Duration::from_millis(500)).await;
     let (m2, id2) = (m.clone(), s.id.clone());
-    let queued = tokio::spawn(async move { m2.snapshot("alice", 1, &id2).await });
+    let queued = tokio::spawn(async move { m2.snapshot("alice", Some(1), &id2).await });
     tokio::time::sleep(std::time::Duration::from_millis(300)).await;
     m.close("alice", &s.id).await;
     let q = queued.await.unwrap();
@@ -580,7 +584,7 @@ async fn a_provider_profile_persists_across_sessions_is_exclusive_and_not_shared
         "closing a session keeps the provider profile"
     );
     let again = with_profile("one", format!("{base}/who")).await.unwrap();
-    let text = m.snapshot("alice", 1, &again.id).await.unwrap()["text"]
+    let text = m.snapshot("alice", Some(1), &again.id).await.unwrap()["text"]
         .as_str()
         .unwrap()
         .to_owned();
@@ -591,7 +595,7 @@ async fn a_provider_profile_persists_across_sessions_is_exclusive_and_not_shared
     m.close("alice", &again.id).await;
     // another provider's profile never sees it
     let other = with_profile("two", format!("{base}/who")).await.unwrap();
-    let text = m.snapshot("alice", 1, &other.id).await.unwrap()["text"]
+    let text = m.snapshot("alice", Some(1), &other.id).await.unwrap()["text"]
         .as_str()
         .unwrap()
         .to_owned();
@@ -740,7 +744,7 @@ async fn the_integrated_backend_owns_only_the_tab_it_opened_and_never_adopts_exi
         "no process of its own to manage"
     );
     assert_eq!(pages(&port), 2, "one new tab, the user's tab untouched");
-    let snap = m.snapshot("alice", 1, &s.id).await.unwrap();
+    let snap = m.snapshot("alice", Some(1), &s.id).await.unwrap();
     assert!(snap["text"].as_str().unwrap().contains("Welcome"));
     m.close("alice", &s.id).await;
     assert_eq!(

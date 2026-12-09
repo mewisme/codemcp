@@ -75,8 +75,9 @@ pub struct OpenSpec<'a> {
     pub owner: &'a str,
     /// Workspace identity of the activation the session is bound to.
     pub workspace: &'a str,
-    /// Activation generation the session is bound to.
-    pub generation: u64,
+    /// Activation generation the session is bound to. `None` is a login-owned context that belongs to the user, not to
+    /// a workspace activation: a handoff does not close it and it carries no tool authority (only its owner reaches it).
+    pub generation: Option<u64>,
     /// The editor window that supplies the Integrated Browser.
     pub window_id: &'a str,
     /// The backend to use (the caller resolves the default; there is no fallback).
@@ -117,8 +118,8 @@ pub struct SessionSummary {
     pub owner: String,
     /// Workspace identity.
     pub workspace: String,
-    /// Bound generation.
-    pub generation: u64,
+    /// Bound generation (`None` for a login-owned context).
+    pub generation: Option<u64>,
     /// Editor window supplying the Integrated Browser.
     pub window_id: String,
     /// Backend.
@@ -148,7 +149,7 @@ struct Session {
     id: String,
     owner: String,
     workspace: String,
-    generation: u64,
+    generation: Option<u64>,
     window_id: String,
     adapter: AdapterId,
     provider: Option<String>,
@@ -370,7 +371,7 @@ impl Manager {
         let spec = OpenSpec {
             owner: "settings-test",
             workspace: "",
-            generation: 0,
+            generation: None,
             window_id,
             adapter,
             provider: None,
@@ -546,7 +547,9 @@ impl Manager {
         if *s.closing.borrow() {
             return Err(BrowserError::Cancelled);
         }
-        if (self.inner.current)() != Some(s.generation) {
+        if let Some(g) = s.generation
+            && (self.inner.current)() != Some(g)
+        {
             return Err(BrowserError::Stale);
         }
         if s.conn.cdp.is_closed() {
@@ -575,7 +578,7 @@ impl Manager {
     async fn session(
         &self,
         owner: &str,
-        generation: u64,
+        generation: Option<u64>,
         id: &str,
     ) -> Result<Arc<Session>, BrowserError> {
         let s = lock(&self.inner.sessions).get(id).cloned();
@@ -679,7 +682,7 @@ impl Manager {
     pub async fn navigate(
         &self,
         owner: &str,
-        generation: u64,
+        generation: Option<u64>,
         id: &str,
         url: &str,
     ) -> Result<SessionInfo, BrowserError> {
@@ -731,7 +734,7 @@ impl Manager {
     pub async fn snapshot(
         &self,
         owner: &str,
-        generation: u64,
+        generation: Option<u64>,
         id: &str,
     ) -> Result<Snapshot, BrowserError> {
         let s = self.session(owner, generation, id).await?;
@@ -776,7 +779,7 @@ impl Manager {
     pub async fn click(
         &self,
         owner: &str,
-        generation: u64,
+        generation: Option<u64>,
         id: &str,
         reference: &str,
     ) -> Result<SessionInfo, BrowserError> {
@@ -803,7 +806,7 @@ impl Manager {
     pub async fn type_text(
         &self,
         owner: &str,
-        generation: u64,
+        generation: Option<u64>,
         id: &str,
         reference: &str,
         text: &str,
@@ -873,7 +876,7 @@ impl Manager {
     pub async fn screenshot(
         &self,
         owner: &str,
-        generation: u64,
+        generation: Option<u64>,
         id: &str,
     ) -> Result<String, BrowserError> {
         let s = self.session(owner, generation, id).await?;
@@ -979,13 +982,14 @@ impl Manager {
         }
     }
 
-    /// Closes every session whose generation differs from `current` (all of them when `None`).
+    /// Closes every workspace-bound session whose generation differs from `current` (all of them when `None`). Login-owned
+    /// contexts belong to the user and stay.
     pub async fn fence(&self, current: Option<u64>) {
         let stale: Vec<Arc<Session>> = {
             let mut m = lock(&self.inner.sessions);
             let ids: Vec<String> = m
                 .values()
-                .filter(|s| Some(s.generation) != current)
+                .filter(|s| s.generation.is_some_and(|g| Some(g) != current))
                 .map(|s| s.id.clone())
                 .collect();
             ids.iter().filter_map(|i| m.remove(i)).collect()
@@ -995,8 +999,108 @@ impl Manager {
         }
     }
 
-    /// Closes everything.
+    /// Closes everything, login-owned contexts included (the gateway is going away).
     pub async fn shutdown(&self) {
-        self.fence(None).await;
+        let all: Vec<Arc<Session>> = lock(&self.inner.sessions).drain().map(|(_, s)| s).collect();
+        for s in all {
+            self.shut(&s).await;
+        }
+    }
+
+    /// Reads one fixed, read-only script's JSON answer from a session's page. Only a compile-time string can be run (no
+    /// caller-supplied script), the answer is bounded, and the session's owner and scope apply as for every operation.
+    pub async fn observe(
+        &self,
+        owner: &str,
+        generation: Option<u64>,
+        id: &str,
+        script: &'static str,
+    ) -> Result<Value, BrowserError> {
+        let s = self.session(owner, generation, id).await?;
+        let _g = self.lock_op(&s).await?;
+        let raw = self.eval(&s, script).await?;
+        if raw.len() > 2048 {
+            return Err(BrowserError::Failed(
+                "the page answer was too large".to_owned(),
+            ));
+        }
+        serde_json::from_str(&raw)
+            .map_err(|_| BrowserError::Failed("unreadable page answer".to_owned()))
+    }
+
+    /// Ids of the sessions that talk to `provider` (any owner), for the user's own views and for revocation.
+    pub fn provider_sessions(&self, provider: &str) -> Vec<String> {
+        let mut v: Vec<String> = lock(&self.inner.sessions)
+            .values()
+            .filter(|s| s.provider.as_deref() == Some(provider))
+            .map(|s| s.id.clone())
+            .collect();
+        v.sort();
+        v
+    }
+
+    /// Closes every session that talks to `provider` (sign-out of the product, not of the website).
+    pub async fn close_provider(&self, provider: &str) {
+        let gone: Vec<Arc<Session>> = {
+            let mut m = lock(&self.inner.sessions);
+            let ids: Vec<String> = m
+                .values()
+                .filter(|s| s.provider.as_deref() == Some(provider))
+                .map(|s| s.id.clone())
+                .collect();
+            ids.iter().filter_map(|i| m.remove(i)).collect()
+        };
+        for s in gone {
+            self.shut(&s).await;
+        }
+    }
+
+    /// Whether a session exists and is still alive (closing the tab or the browser by hand ends it).
+    pub fn is_alive(&self, id: &str) -> bool {
+        lock(&self.inner.sessions)
+            .get(id)
+            .is_some_and(|s| !s.conn.cdp.is_closed() && !*s.closing.borrow())
+    }
+
+    /// Whether the session's page still exists: a closed browser ends its connection; a closed editor tab only removes
+    /// the target, so the Integrated Browser is asked whether the tab is still there.
+    async fn page_exists(&self, s: &Session) -> bool {
+        if s.conn.cdp.is_closed() {
+            return false;
+        }
+        if s.adapter != AdapterId::Integrated {
+            return true;
+        }
+        match s
+            .conn
+            .cdp
+            .call("Target.getTargets", json!({}), None, Duration::from_secs(5))
+            .await
+        {
+            Ok(v) => v["targetInfos"].as_array().is_some_and(|a| {
+                a.iter()
+                    .any(|t| t["targetId"].as_str() == Some(s.conn.target.as_str()))
+            }),
+            Err(_) => !s.conn.cdp.is_closed(),
+        }
+    }
+
+    /// Removes sessions whose browser or tab has gone away (the user closed it) and returns their ids.
+    pub async fn reap_dead(&self) -> Vec<String> {
+        let all: Vec<Arc<Session>> = lock(&self.inner.sessions).values().cloned().collect();
+        let mut dead = Vec::new();
+        for s in all {
+            if !self.page_exists(&s).await {
+                dead.push(s);
+            }
+        }
+        let mut ids = Vec::new();
+        for s in dead {
+            if lock(&self.inner.sessions).remove(&s.id).is_some() {
+                ids.push(s.id.clone());
+                self.shut(&s).await;
+            }
+        }
+        ids
     }
 }

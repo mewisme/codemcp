@@ -14,6 +14,7 @@ pub mod governance;
 pub mod http;
 pub mod hub;
 pub mod origin;
+pub mod providers;
 pub mod run;
 pub mod tools;
 pub mod tunnel;
