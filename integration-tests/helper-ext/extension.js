@@ -1,6 +1,6 @@
 "use strict";
 // Test-only extension used to drive the real product from an ALREADY RUNNING editor session (e.g. a Remote-WSL
-// window in the user's logged-in Cursor), where an extension-tests path is not available. It consumes a one-shot
+// window of VS Code), where an extension-tests path is not available. It consumes a one-shot
 // trigger file, runs the same suite as the automated host tests and writes `<out>.result`.
 const fs = require("node:fs");
 const os = require("node:os");

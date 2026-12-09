@@ -1,5 +1,5 @@
 // Takes the screenshots that the presentation is judged by, from a real VS Code window running the real extension.
-// usage: node integration-tests/visual/capture.mjs --out <dir> [--version 1.149.1] [--only <name-prefix>]
+// usage: node integration-tests/visual/capture.mjs --out <dir> [--version 1.149.1|insiders] [--only <name-prefix>]
 // Real: the editor, the extension, the gateway, the workspace host, the real workspace activation and a real chat task started
 // through the real MCP endpoint. Fixtures (labelled "fx" in the file name) replace parts of the shown state for states that
 // cannot be reached on demand without an account or a failing machine; they go through the same rendering code.
@@ -39,6 +39,7 @@ try {
   await sleep(2000);
   // ---- first run, real
   await shot("01-first-run-dark-1440x900");
+  {
   // ---- activate the workspace for real, start a real chat task through the real MCP endpoint
   await runCommand(ed, "CodeMCP: Activate Here");
   await waitFor(ed, `document.body.innerText.includes('Active in this window')`, 20000, "activation").catch(() => note("activation text not seen"));
@@ -117,6 +118,7 @@ try {
   await navTo("overview");
   await shot("41-cc-overview-narrow-window760-fx-dark");
   note(`narrow: page width ${await ccWidth()}`);
+  }
 } finally {
   writeFileSync(join(out, "capture-log.txt"), `${log.join("\n")}\n`);
   await close(ed);

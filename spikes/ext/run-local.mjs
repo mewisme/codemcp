@@ -1,5 +1,5 @@
 // Launches an editor with both spike extensions as development extensions in ONE local window, collects results.
-// usage: node run-local.mjs --vscode 1.149.0 | --exe <path-to-Cursor.exe> [--untrusted] [--label name]
+// usage: node run-local.mjs --vscode 1.149.0 | --exe <path-to-Code.exe> [--untrusted] [--label name]
 import { downloadAndUnzipVSCode } from '@vscode/test-electron';
 import { spawn, execFileSync } from 'node:child_process';
 import fs from 'node:fs'; import os from 'node:os'; import path from 'node:path';

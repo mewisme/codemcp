@@ -76,7 +76,7 @@ export async function launch(o) {
   };
   writeFileSync(join(user, "User", "settings.json"), JSON.stringify(settings, null, 2));
   const base = [`--user-data-dir=${user}`, `--extensions-dir=${ext}`, "--disable-workspace-trust", "--skip-welcome", "--skip-release-notes", "--disable-telemetry"];
-  const cli = join(dirname(o.vscodeExe), "bin", process.platform === "win32" ? "code.cmd" : "code");
+  const cli = join(dirname(o.vscodeExe), "bin", /Insiders/.test(o.vscodeExe) ? "code-insiders.cmd" : "code.cmd");
   if (o.vsix) {
     await new Promise((ok, fail) => {
       const p = spawn(cli, [...base, "--install-extension", o.vsix], { shell: process.platform === "win32", stdio: "ignore" });
@@ -202,10 +202,12 @@ export async function close(ed) {
 }
 
 export const vscodeExePath = (version = "1.149.1") => {
-  const p = join(root, "integration-tests/.vscode-test", `vscode-win32-x64-archive-${version}`, "Code.exe");
-  if (!existsSync(p)) throw new Error(`download it first: ${p}`);
+  const dir = join(root, "integration-tests/.vscode-test", `vscode-win32-x64-archive-${version}`);
+  const p = join(dir, version === "insiders" ? "Code - Insiders.exe" : "Code.exe");
+  if (!existsSync(p)) throw new Error(`download it first (node integration-tests/run.mjs --versions ${version}): ${p}`);
   return p;
 };
+
 
 /** Opens an Activity Bar container the way a user does: clicking its icon. */
 export async function openActivity(ed, label) {

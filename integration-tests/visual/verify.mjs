@@ -1,7 +1,9 @@
 // Checks of the presentation that only a running editor can answer, with the real extension, gateway and workspace host:
 // a status click never acts, restart needs its own confirmation, idle refresh load, the page's CSP and focus behaviour, hostile
 // text, and a real chat task going through the page's buttons to the native prompts. Writes a JSON report and exits non-zero on
-// a failed check. usage: node integration-tests/visual/verify.mjs --out <dir> [--version 1.149.1]
+// a failed check. usage: node integration-tests/visual/verify.mjs --out <dir> [--version 1.149.1|insiders] [--vsix <file>]
+// With --vsix the extension under test is the installed package instead of this checkout, and the checks that need the development
+// build (fixtures, counters) are skipped.
 import { mkdirSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { answerDialog, clickRow, click, close, dialogText, endpointToken, evaluate, key, launch, mcp, openActivity, pageSession, root, runCommand, screenshot, setFixture, sleep, stats, vscodeExePath, waitFor } from "./harness.mjs";
@@ -9,6 +11,7 @@ import { answerDialog, clickRow, click, close, dialogText, endpointToken, evalua
 const arg = (n, d) => (process.argv.includes(n) ? process.argv[process.argv.indexOf(n) + 1] : d);
 const out = arg("--out");
 const version = arg("--version", "1.149.1");
+const vsix = arg("--vsix", undefined);
 if (!out) throw new Error("--out <dir> is required");
 mkdirSync(out, { recursive: true });
 const report = [];
@@ -18,7 +21,7 @@ const check = async (name, fn) => {
 };
 const assert = (c, m) => { if (!c) throw new Error(m); };
 
-const ed = await launch({ vscodeExe: vscodeExePath(version), extensionDevelopmentPath: join(root, "extensions/codemcp"), width: 1440, height: 900, theme: "dark" });
+const ed = await launch({ vscodeExe: vscodeExePath(version), ...(vsix ? { vsix } : { extensionDevelopmentPath: join(root, "extensions/codemcp") }), width: 1440, height: 900, theme: "dark" });
 const page = async () => { for (let i = 0; i < 40; i++) { const p = await pageSession(ed).catch(() => undefined); if (p) { const ok = await p.eval("!!document.querySelector('#page-title')").catch(() => false); if (ok) return p; p.close(); } await sleep(300); } throw new Error("the Control Center page did not render"); };
 const title = async () => { const p = await page(); try { return await p.eval("document.querySelector('#page-title').textContent"); } finally { p.close(); } };
 try {
@@ -124,7 +127,7 @@ try {
     } finally { p.close(); }
   });
 
-  await check("hostile task and provider text is shown as text and runs nothing", async () => {
+  if (!vsix) await check("hostile task and provider text is shown as text and runs nothing", async () => {
     const evil = `<img src=x onerror="window.__pwned=1"><script>window.__pwned=1</script>[click](command:workbench.action.reloadWindow)`;
     await setFixture(ed, { agents: [{ agentId: "evil-1", state: "needs_user_action", provider: "chatgpt-web", promptPreview: evil, statusMessage: evil, createdAtUnixMs: Date.now(), updatedAtUnixMs: Date.now() }] });
     const p = await page();
@@ -156,7 +159,7 @@ try {
     } finally { p.close(); }
   });
 
-  await check("idle refresh: 60 s with the sidebar visible causes no redraw churn and starts no browser", async () => {
+  if (!vsix) await check("idle refresh: 60 s with the sidebar visible causes no redraw churn and starts no browser", async () => {
     await sleep(2500);
     const a = stats(ed);
     assert(a, "the extension reported its counters");
@@ -169,6 +172,20 @@ try {
     assert(r.structuredContent.sessions.length === 0, "no browser session was started");
     return d;
   });
+  if (!vsix) await check("nothing is fetched while nothing shows it: Control Center closed and the sidebar on another view", async () => {
+    await runCommand(ed, "View: Close Editor");
+    await openActivity(ed, "Explorer");
+    await sleep(4000);
+    const a = stats(ed);
+    await sleep(12_000);
+    const b = stats(ed);
+    assert(b.fetches === a.fetches, `fetches while hidden: ${b.fetches - a.fetches}`);
+    await openActivity(ed, "CodeMCP");
+    await sleep(2500);
+    assert(stats(ed).fetches > b.fetches, "fetching resumes when a view is shown again");
+    return { hiddenFetches: b.fetches - a.fetches };
+  });
+
   await check("Restart Gateway is an explicit verb: it asks first, Cancel keeps the gateway, Restart replaces it", async () => {
     const t0 = endpointToken(ed);
     await runCommand(ed, "CodeMCP: Restart Gateway");
