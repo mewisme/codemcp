@@ -596,3 +596,222 @@ fn a_storage_failure_while_admitting_changes_neither_the_lease_nor_the_holder() 
     assert_eq!((lease.state, lease.generation), (State::Active, g));
     assert_eq!(lease.window_id.as_deref(), Some("A"));
 }
+
+fn jmeta<'a>(caller: &'a str, ingress: &'a str, summary: &'a str) -> OpMeta<'a> {
+    OpMeta {
+        caller,
+        ingress: Some(ingress),
+        summary: Some(summary),
+        ..OpMeta::default()
+    }
+}
+
+#[test]
+fn the_journal_is_listed_newest_first_in_pages_without_overlap_and_records_who_and_how() {
+    let mut c = two_windows("journal");
+    let g = grant(c.activate("A").unwrap());
+    let a = adm("A", "ws-a", g);
+    for i in 0..7 {
+        c.begin_operation_as(
+            &a,
+            &format!("op-{i}"),
+            Category::Write,
+            "edit_file",
+            &jmeta(
+                if i % 2 == 0 { "alice" } else { "bob" },
+                "local-http",
+                "edit_file",
+            ),
+        )
+        .unwrap();
+        c.finish_operation(&format!("op-{i}"), Outcome::Completed)
+            .unwrap();
+    }
+    let f = |before, caller| OpFilter {
+        before,
+        caller,
+        limit: 3,
+        ..OpFilter::default()
+    };
+    let p1 = c.list_operations(&f(None, None)).unwrap();
+    assert_eq!(
+        p1.iter().map(|r| r.op_id.as_str()).collect::<Vec<_>>(),
+        ["op-6", "op-5", "op-4"]
+    );
+    let p2 = c.list_operations(&f(Some(p1[2].seq), None)).unwrap();
+    assert_eq!(
+        p2.iter().map(|r| r.op_id.as_str()).collect::<Vec<_>>(),
+        ["op-3", "op-2", "op-1"]
+    );
+    let p3 = c.list_operations(&f(Some(p2[2].seq), None)).unwrap();
+    assert_eq!(p3.len(), 1);
+    let alice = c.list_operations(&f(None, Some("alice"))).unwrap();
+    assert!(alice.iter().all(|r| r.caller.as_deref() == Some("alice")));
+    let one = c.get_operation("op-6").unwrap().unwrap();
+    assert_eq!(
+        (
+            one.ingress.as_deref(),
+            one.summary.as_deref(),
+            one.state.as_str(),
+            one.cancel_requested
+        ),
+        (Some("local-http"), Some("edit_file"), "completed", false)
+    );
+    assert!(one.started_ms.is_some() && one.updated_ms >= one.started_ms);
+    assert!(c.get_operation("nope").unwrap().is_none());
+}
+
+#[test]
+fn a_requested_stop_is_not_a_finished_operation_and_unknown_ones_stay_open() {
+    let mut c = two_windows("cancelreq");
+    let g = grant(c.activate("A").unwrap());
+    let a = adm("A", "ws-a", g);
+    c.begin_operation_as(
+        &a,
+        "op-run",
+        Category::Execute,
+        "run_command",
+        &jmeta("alice", "local-http", "run_command"),
+    )
+    .unwrap();
+    assert!(c.set_cancel_requested("op-run").unwrap());
+    assert!(c.set_cancel_requested("op-run").unwrap(), "idempotent");
+    let row = c.get_operation("op-run").unwrap().unwrap();
+    assert_eq!(
+        (row.state.as_str(), row.cancel_requested),
+        ("dispatched", true)
+    );
+    assert_eq!(
+        c.open_effectful(g).unwrap(),
+        1,
+        "still blocks until it really ends"
+    );
+    c.finish_operation("op-run", Outcome::Cancelled).unwrap();
+    assert_eq!(c.open_effectful(g).unwrap(), 0);
+    assert!(
+        !c.set_cancel_requested("op-run").unwrap(),
+        "a finished operation is not stopped again"
+    );
+    c.finish_operation("op-run", Outcome::Completed).unwrap();
+    assert_eq!(
+        c.get_operation("op-run").unwrap().unwrap().state,
+        "cancelled",
+        "a late completion never rewrites a terminal state"
+    );
+    // An operation of unknown fate is open and blocking, and a request to stop it does not clear it.
+    c.begin_operation_as(
+        &a,
+        "op-lost",
+        Category::Write,
+        "edit_file",
+        &jmeta("alice", "local-http", "edit_file"),
+    )
+    .unwrap();
+    c.finish_operation("op-lost", Outcome::Unknown).unwrap();
+    assert_eq!(c.open_effectful(g).unwrap(), 1);
+    let open = c
+        .list_operations(&OpFilter {
+            blocking_only: true,
+            limit: 10,
+            ..OpFilter::default()
+        })
+        .unwrap();
+    assert_eq!(
+        open.iter().map(|r| r.op_id.as_str()).collect::<Vec<_>>(),
+        ["op-lost"]
+    );
+}
+
+#[test]
+fn old_rows_are_pruned_but_open_and_unknown_rows_never_are() {
+    let mut c = two_windows("prune");
+    let g = grant(c.activate("A").unwrap());
+    let a = adm("A", "ws-a", g);
+    c.begin_operation_as(
+        &a,
+        "op-keep-unknown",
+        Category::Write,
+        "edit_file",
+        &jmeta("alice", "x", "s"),
+    )
+    .unwrap();
+    c.finish_operation("op-keep-unknown", Outcome::Unknown)
+        .unwrap();
+    for i in 0..2100 {
+        let id = format!("op-{i}");
+        c.begin_operation_as(
+            &a,
+            &id,
+            Category::Read,
+            "read_file",
+            &jmeta("alice", "x", "s"),
+        )
+        .unwrap();
+        c.finish_operation(&id, Outcome::Completed).unwrap();
+    }
+    let all = c
+        .list_operations(&OpFilter {
+            limit: 500,
+            ..OpFilter::default()
+        })
+        .unwrap();
+    assert_eq!(all.len(), 500);
+    assert!(
+        c.get_operation("op-keep-unknown").unwrap().is_some(),
+        "an unknown outcome is never forgotten"
+    );
+    assert!(
+        c.get_operation("op-0").unwrap().is_none(),
+        "the oldest finished rows are gone"
+    );
+    assert!(c.get_operation("op-2099").unwrap().is_some());
+}
+
+#[test]
+fn a_database_from_before_the_journal_columns_is_migrated_in_place() {
+    let dir = tmp("migrate");
+    let path = dir.join("c.db");
+    {
+        let conn = rusqlite::Connection::open(&path).unwrap();
+        conn.execute_batch(
+            "CREATE TABLE lease(id INTEGER PRIMARY KEY CHECK(id = 1), state TEXT NOT NULL, window_id TEXT, workspace TEXT, generation INTEGER NOT NULL, pending_target TEXT, blocked_reason TEXT);
+             CREATE TABLE grants(generation INTEGER PRIMARY KEY, window_id TEXT NOT NULL, workspace TEXT NOT NULL, ended INTEGER NOT NULL DEFAULT 0, end_reason TEXT);
+             CREATE TABLE operations(op_id TEXT PRIMARY KEY, generation INTEGER NOT NULL, category TEXT NOT NULL, tool TEXT NOT NULL, state TEXT NOT NULL, caller TEXT, idempotency_key TEXT, intent TEXT, agent_id TEXT, attempt INTEGER, source_revision TEXT, execution_workspace TEXT);
+             INSERT INTO lease(id,state,generation) VALUES(1,'none',4);
+             INSERT INTO operations(op_id,generation,category,tool,state,caller) VALUES('old-1',3,'write','edit_file','completed','alice');
+             PRAGMA user_version = 1;",
+        )
+        .unwrap();
+    }
+    let mut c = Coordinator::open(&path).unwrap();
+    let old = c.get_operation("old-1").unwrap().unwrap();
+    assert_eq!(
+        (old.state.as_str(), old.started_ms, old.ingress),
+        ("completed", None, None)
+    );
+    assert_eq!(
+        c.lease().unwrap().generation,
+        4,
+        "the generation counter is untouched"
+    );
+    let g = {
+        c.register_window(win("A", Some("ws-a"))).unwrap();
+        grant(c.activate("A").unwrap())
+    };
+    assert!(g > 4);
+    c.begin_operation_as(
+        &adm("A", "ws-a", g),
+        "new-1",
+        Category::Write,
+        "edit_file",
+        &jmeta("bob", "local-http", "s"),
+    )
+    .unwrap();
+    assert!(
+        c.get_operation("new-1")
+            .unwrap()
+            .unwrap()
+            .started_ms
+            .is_some()
+    );
+}

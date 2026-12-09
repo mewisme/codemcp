@@ -394,3 +394,203 @@ async fn a_used_idempotency_key_is_refused_before_prompting_and_intent_reaches_t
     assert_eq!(w.exec_seen.load(Relaxed), before);
     g.shutdown().await;
 }
+
+async fn set_mode(w: &Client, mode: &str) -> codemcp_protocol::Envelope {
+    w.request("policy.set", json!({"mode": mode, "confirmed": true}))
+        .await
+}
+
+/// One representative tool per category. Network and control tools reach no real browser or debug session in this
+/// rig; what is checked is the decision taken before them.
+fn sample(category: &str) -> (&'static str, Value) {
+    match category {
+        "read" => ("read_file", json!({"path": "a.txt"})),
+        "write" => ("edit_file", EDIT()),
+        "execute" => ("run_command", json!({"command": "echo hi"})),
+        "network" => ("browser_open", json!({"url": "http://127.0.0.1:9/"})),
+        _ => (
+            "debug_control",
+            json!({"sessionId": "s1", "action": "pause"}),
+        ),
+    }
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn each_permission_mode_decides_each_category_and_nothing_else() {
+    // The documented table, written out independently of the code under test.
+    let table: [(&str, [&str; 5]); 5] = [
+        ("read_only", ["allow", "deny", "deny", "deny", "deny"]),
+        ("ask", ["allow", "ask", "ask", "ask", "ask"]),
+        ("auto_execute", ["allow", "ask", "auto", "ask", "ask"]),
+        ("trusted_workspace", ["allow", "auto", "auto", "ask", "ask"]),
+        ("full_control", ["allow", "auto", "auto", "auto", "auto"]),
+    ];
+    let (g, dir, w, _p, count) = setup("gov-modes", Ui::Allow("allowOnce")).await;
+    let m = mcp(&dir);
+    for (mode, row) in table {
+        let set = set_mode(&w, mode).await;
+        assert_eq!(set.payload["mode"], mode, "{set:?}");
+        for (cat, verdict) in ["read", "write", "execute", "network", "control"]
+            .into_iter()
+            .zip(row)
+        {
+            let (tool, args) = sample(cat);
+            // Rate limits apply in every mode: pace the calls so the bucket (burst 10, 2 per second) never decides.
+            tokio::time::sleep(Duration::from_millis(520)).await;
+            let (prompts, execs) = (count.load(Relaxed), w.exec_seen.load(Relaxed));
+            let r = call(&m, tool, args).await;
+            let asked = count.load(Relaxed) - prompts;
+            let reached = w.exec_seen.load(Relaxed) - execs;
+            match verdict {
+                "deny" => {
+                    assert_eq!(code(&r), "ApprovalDenied", "{mode}/{cat}: {r}");
+                    assert!(
+                        r["structuredContent"]["error"]["message"]
+                            .as_str()
+                            .unwrap()
+                            .contains("permission mode"),
+                        "{mode}/{cat}: {r}"
+                    );
+                    assert_eq!(
+                        (asked, reached),
+                        (0, 0),
+                        "{mode}/{cat}: nothing is asked or run"
+                    );
+                }
+                "ask" => assert_eq!(asked, 1, "{mode}/{cat}: the person is asked: {r}"),
+                "auto" => {
+                    assert_eq!(asked, 0, "{mode}/{cat}: no prompt");
+                    assert_ne!(code(&r), "ApprovalDenied", "{mode}/{cat}: {r}");
+                }
+                _ => {
+                    assert_eq!(
+                        (asked, r["isError"].clone()),
+                        (0, json!(false)),
+                        "{mode}/{cat}: {r}"
+                    );
+                }
+            }
+        }
+    }
+    g.shutdown().await;
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn full_control_still_applies_review_audit_and_the_stop_exemptions() {
+    let (g, dir, w, _p, count) = setup("gov-full", Ui::Deny).await;
+    let m = mcp(&dir);
+    assert_eq!(
+        w.request("policy.set", json!({"mode": "full_control"}))
+            .await
+            .error
+            .unwrap()
+            .code,
+        codemcp_protocol::ErrorCode::InvalidRequest,
+        "Full Control needs the person's confirmation"
+    );
+    set_mode(&w, "full_control").await;
+    // Automatic does not mean unchecked: a command too long to ever be shown is still refused before it runs.
+    let long = "x".repeat(2000);
+    let r = call(&m, "run_command", json!({"command": long})).await;
+    assert_eq!(code(&r), "InvalidRequest", "{r}");
+    assert_eq!(w.exec_seen.load(Relaxed), 0);
+    // A normal command runs without a prompt even though this window would deny every prompt.
+    let r = call(&m, "run_command", json!({"command": "echo hi"})).await;
+    assert_eq!(r["isError"], false, "{r}");
+    assert_eq!(count.load(Relaxed), 0);
+    // The audit trail says it was automatic, under which mode, and holds no arguments.
+    let audit = w.request("audit.list", json!({"limit": 10})).await.payload;
+    let ev = audit["events"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|e| e["tool"] == "run_command" && e["outcome"] == "ok")
+        .unwrap();
+    assert_eq!(
+        (ev["approval"].as_str(), ev["mode"].as_str()),
+        (Some("auto"), Some("full_control"))
+    );
+    assert!(!audit.to_string().contains("echo hi"));
+    // Read Only refuses effects but never the stop of one's own work.
+    set_mode(&w, "read_only").await;
+    let r = call(&m, "process_cancel", json!({"processId": "p1"})).await;
+    assert_ne!(code(&r), "ApprovalDenied", "{r}");
+    g.shutdown().await;
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn a_mode_change_ends_session_grants_and_survives_a_restart_of_the_gateway() {
+    let (g, dir, w, _p, count) = setup("gov-grants", Ui::Allow("allowSession")).await;
+    let m = mcp(&dir);
+    assert_eq!(call(&m, "edit_file", EDIT()).await["isError"], false);
+    assert_eq!(call(&m, "edit_file", EDIT()).await["isError"], false);
+    assert_eq!(
+        count.load(Relaxed),
+        1,
+        "the session grant covers the repeat"
+    );
+    // Moving to another mode and back must not keep the old grant alive.
+    set_mode(&w, "auto_execute").await;
+    set_mode(&w, "ask").await;
+    assert_eq!(call(&m, "edit_file", EDIT()).await["isError"], false);
+    assert_eq!(
+        count.load(Relaxed),
+        2,
+        "the earlier grant ended with the mode change"
+    );
+    // The mode is stored for the workspace and read back; another gateway start sees it.
+    set_mode(&w, "trusted_workspace").await;
+    let got = w.request("policy.get", json!({})).await.payload;
+    assert_eq!(got["mode"], "trusted_workspace");
+    assert_eq!(got["effective"]["write"], "auto");
+    assert_eq!(got["effective"]["network"], "ask");
+    assert!(got["restrictions"].as_array().unwrap().len() >= 3);
+    w.close();
+    g.shutdown().await;
+    let g2 = start(cfg(&dir)).await.unwrap();
+    let (r, _p2, _c2) = window(Ui::Deny);
+    let w2 = Client::connect(&dir, "wa", r).await;
+    w2.register("/proj/a").await;
+    w2.activate().await;
+    assert_eq!(
+        w2.request("policy.get", json!({})).await.payload["mode"],
+        "trusted_workspace"
+    );
+    g2.shutdown().await;
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn a_mode_that_now_refuses_wins_over_a_prompt_that_was_open() {
+    let (g, dir, w, _p, _count) = setup("gov-race", Ui::Delayed(600, "allowOnce")).await;
+    let m = mcp(&dir);
+    let pending = tokio::spawn({
+        let url = m.url.clone();
+        let token = m.token.clone();
+        async move {
+            call(
+                &Mcp { url, token },
+                "run_command",
+                json!({"command": "echo hi"}),
+            )
+            .await
+        }
+    });
+    // The prompt window is busy answering; the person's other window changes the mode.
+    let other = Client::connect(&dir, "wb", ok_responder()).await;
+    tokio::time::sleep(Duration::from_millis(200)).await;
+    let list = other.request("approvals.pending", json!({})).await.payload;
+    assert_eq!(list["pending"].as_array().unwrap().len(), 1, "{list}");
+    assert!(list["pending"][0].get("args").is_none());
+    assert_eq!(
+        set_mode(&other, "read_only").await.payload["mode"],
+        "read_only"
+    );
+    let r = pending.await.unwrap();
+    assert_eq!(code(&r), "ApprovalDenied", "{r}");
+    assert_eq!(
+        w.exec_seen.load(Relaxed),
+        0,
+        "the old answer did not run anything"
+    );
+    g.shutdown().await;
+}

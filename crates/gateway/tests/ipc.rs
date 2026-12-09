@@ -399,6 +399,16 @@ async fn handoff_waits_for_an_effectful_call_and_blocks_when_its_fate_is_unknown
     )
     .await;
     assert_eq!(b.activate().await.error.unwrap().code, ErrorCode::NotActive);
+    // reconciliation is explicit and informed: without the acknowledgement nothing is cleared
+    assert_eq!(
+        b.request("coordinator.reconcile", json!({}))
+            .await
+            .error
+            .unwrap()
+            .code,
+        ErrorCode::InvalidRequest
+    );
+    assert_eq!(b.activate().await.error.unwrap().code, ErrorCode::NotActive);
     // explicit operator reconciliation frees the slot
     assert_eq!(
         b.request("coordinator.reconcile", json!({"acknowledged": true}))

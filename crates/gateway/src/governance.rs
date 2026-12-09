@@ -17,9 +17,9 @@ pub const GRANT_TTL: Duration = Duration::from_secs(3600);
 pub fn needs_approval(category: Category, tool: &str) -> bool {
     !is_own_stop(tool)
         && matches!(
-        category,
-        Category::Write | Category::Execute | Category::Network | Category::Control
-    )
+            category,
+            Category::Write | Category::Execute | Category::Network | Category::Control
+        )
 }
 
 /// Stopping one's own agent, browser session, process, test or experiment: starts nothing, so it never asks and no

@@ -834,6 +834,96 @@ impl Hub {
         Ok(json!({"reconciled": did}))
     }
 
+    fn policy_workspace(&self) -> Option<String> {
+        self.lease()
+            .ok()
+            .filter(|l| l.state == State::Active)
+            .and_then(|l| l.workspace_identity)
+    }
+
+    /// `policy.get`
+    fn policy_get(&self) -> Result<Value, ProtocolError> {
+        Ok(self.policy.describe(self.policy_workspace().as_deref()))
+    }
+
+    /// `policy.set`: changes the mode of the active workspace. Full Control needs `confirmed:true`. Grants made under the
+    /// old mode end; prompts already on screen keep asking (a change never approves a request retroactively).
+    fn policy_set(&self, p: &Value) -> Result<Value, ProtocolError> {
+        let bad = |m: &str| ProtocolError::new(ErrorCode::InvalidRequest, m);
+        let mode = p
+            .get("mode")
+            .and_then(Value::as_str)
+            .and_then(crate::policy::Mode::parse)
+            .ok_or_else(|| bad("unknown permission mode"))?;
+        if mode == crate::policy::Mode::FullControl
+            && p.get("confirmed").and_then(Value::as_bool) != Some(true)
+        {
+            return Err(bad("Full Control must be confirmed"));
+        }
+        let ws = self
+            .policy_workspace()
+            .ok_or_else(|| ProtocolError::new(ErrorCode::NotActive, "no workspace is active"))?;
+        let before = self.policy.mode(&ws);
+        self.policy.set(&ws, mode).map_err(|_| {
+            ProtocolError::new(
+                ErrorCode::Internal,
+                "the permission mode could not be saved",
+            )
+        })?;
+        if before != mode {
+            self.grants.clear();
+        }
+        self.broadcast();
+        Ok(self.policy.describe(Some(&ws)))
+    }
+
+    /// Runs one internal tool of the workspace host on behalf of the local UI (never an MCP caller). It is journalled
+    /// and fenced like any other call.
+    pub async fn internal_call(
+        self: &Arc<Self>,
+        tool: &str,
+        category: codemcp_protocol::Category,
+        args: Value,
+        deadline_ms: u64,
+    ) -> Result<Value, ProtocolError> {
+        let lease = self.lock().coord.lease().map_err(perr)?;
+        let (Some(window), Some(ws), State::Active) = (
+            lease.window_id.clone(),
+            lease.workspace_identity.clone(),
+            lease.state,
+        ) else {
+            return Err(ProtocolError::new(
+                ErrorCode::NotActive,
+                "no workspace is active",
+            ));
+        };
+        let env = ExecutionEnvelope {
+            request_id: self.next_id("req-"),
+            operation_id: self.next_id(&format!("op-{}-", now_ms())),
+            caller_id: crate::operations::UI_CALLER.into(),
+            window_instance_id: window,
+            workspace_identity: ws,
+            activation_generation: u64::try_from(lease.generation).unwrap_or(0),
+            task_id: None,
+            tool: tool.to_owned(),
+            category,
+            args,
+            deadline_unix_ms: now_ms() + deadline_ms,
+            cancellation_id: None,
+            agent_id: None,
+            attempt_generation: None,
+            execution_workspace_id: None,
+            source_revision: None,
+            intent: None,
+            idempotency_key: None,
+        };
+        let payload = self.execute(env).await?;
+        Ok(payload
+            .get("structuredContent")
+            .cloned()
+            .unwrap_or(Value::Null))
+    }
+
     /// After operations finish, a pending handoff may be able to complete.
     fn maybe_settle(&self) {
         let mut g = self.lock();

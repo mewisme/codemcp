@@ -1,0 +1,799 @@
+//! The operation registry: one read model over everything CodeMCP is running or has just run for the active workspace.
+//!
+//! There are two different things behind the word "operation", and they are never merged into one row:
+//! a **call** is one MCP tool request (short, bounded by a deadline, journalled in the coordinator's SQLite table), and a
+//! **resource** is something a call created and that outlives it: a process, a test run, a debug session (workspace host),
+//! a browser session (this gateway) or a chat task (agents engine). Each resource stays in the registry that owns it; a
+//! resource row links to the call that created it with `parentId`. Nothing here is a second source of truth: every view
+//! is built from those registries when asked, and every stop goes back to the owner of the resource.
+//!
+//! Requested is not confirmed: a stop is reported `cancel_requested`/`terminating` until the owner observed the end.
+//! An operation whose outcome is unknown is listed as such and is never cleared by stopping others.
+
+use crate::hub::Hub;
+use codemcp_browser::SessionSummary;
+use codemcp_coordinator::{OpFilter, OpRow, State};
+use codemcp_protocol::{Category, ErrorCode, ProtocolError};
+use serde_json::{Value, json};
+use std::collections::{BTreeMap, HashMap};
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::{Arc, Mutex};
+use std::time::{Duration, Instant};
+use tokio::sync::Notify;
+
+/// Caller id of the gateway's own requests on behalf of the local UI. It is never a credential.
+pub const UI_CALLER: &str = "~operations";
+
+/// How long "stop eligible" waits for the owners to confirm.
+const CONFIRM_WAIT: Duration = Duration::from_secs(10);
+const PAGE_DEFAULT: usize = 50;
+const PAGE_MAX: usize = 200;
+
+/// A pending approval prompt (metadata only: no arguments, no paths).
+#[derive(Debug, Clone)]
+pub struct PendingApproval {
+    /// Tool.
+    pub tool: String,
+    /// Caller.
+    pub principal: String,
+    /// Ingress.
+    pub ingress: String,
+    /// Created, ms since the epoch.
+    pub created_ms: u64,
+    /// Expires, ms since the epoch.
+    pub expires_ms: u64,
+}
+
+/// In-memory side of the registry: quiescing, stop signals of gateway-local calls, call annotations, pending approvals.
+#[derive(Default)]
+pub struct Operations {
+    quiescing: AtomicBool,
+    cancels: Mutex<HashMap<String, Arc<Notify>>>,
+    notes: Mutex<HashMap<String, (String, String)>>,
+    approvals: Mutex<BTreeMap<String, PendingApproval>>,
+}
+
+/// Ends quiescing when dropped, whatever the path out.
+pub struct QuiesceGuard<'a>(&'a Operations);
+
+impl Drop for QuiesceGuard<'_> {
+    fn drop(&mut self) {
+        self.0.quiescing.store(false, Ordering::SeqCst);
+    }
+}
+
+fn lock<T>(m: &Mutex<T>) -> std::sync::MutexGuard<'_, T> {
+    m.lock().unwrap_or_else(std::sync::PoisonError::into_inner)
+}
+
+impl Operations {
+    /// No new effectful call is admitted while the workspace is being emptied for deactivation.
+    pub fn quiescing(&self) -> bool {
+        self.quiescing.load(Ordering::SeqCst)
+    }
+
+    /// Starts quiescing.
+    pub fn quiesce(&self) -> QuiesceGuard<'_> {
+        self.quiescing.store(true, Ordering::SeqCst);
+        QuiesceGuard(self)
+    }
+
+    /// Registers the stop signal of a call that runs inside the gateway.
+    pub fn register_cancel(&self, op: &str) -> Arc<Notify> {
+        let n = Arc::new(Notify::new());
+        lock(&self.cancels).insert(op.to_owned(), Arc::clone(&n));
+        n
+    }
+
+    /// Forgets it.
+    pub fn unregister_cancel(&self, op: &str) {
+        lock(&self.cancels).remove(op);
+    }
+
+    /// Signals a gateway-local call to stop. False when no such call runs here.
+    pub fn cancel_local(&self, op: &str) -> bool {
+        lock(&self.cancels).get(op).is_some_and(|n| {
+            n.notify_one();
+            true
+        })
+    }
+
+    /// Remembers ingress and a safe one-line summary for the journal row the admission is about to write.
+    pub fn annotate(&self, op: &str, ingress: &str, summary: &str) {
+        lock(&self.notes).insert(op.to_owned(), (ingress.to_owned(), summary.to_owned()));
+    }
+
+    /// Takes them (once).
+    pub fn take_note(&self, op: &str) -> Option<(String, String)> {
+        lock(&self.notes).remove(op)
+    }
+
+    /// Records a pending approval; it is removed when the guard drops.
+    pub fn pending(&self, id: &str, p: PendingApproval) -> PendingGuard<'_> {
+        lock(&self.approvals).insert(id.to_owned(), p);
+        PendingGuard {
+            ops: self,
+            id: id.to_owned(),
+        }
+    }
+
+    /// `approvals.pending` answer.
+    pub fn pending_json(&self) -> Value {
+        json!({"pending": lock(&self.approvals).iter().map(|(id, p)| json!({
+            "approvalId": id, "tool": p.tool, "principal": p.principal, "ingress": p.ingress,
+            "createdAt": p.created_ms, "expiresAt": p.expires_ms,
+        })).collect::<Vec<_>>()})
+    }
+
+    /// Number of prompts waiting for the person.
+    pub fn pending_count(&self) -> usize {
+        lock(&self.approvals).len()
+    }
+}
+
+/// Removes a pending approval when dropped.
+pub struct PendingGuard<'a> {
+    ops: &'a Operations,
+    id: String,
+}
+
+impl Drop for PendingGuard<'_> {
+    fn drop(&mut self) {
+        lock(&self.ops.approvals).remove(&self.id);
+    }
+}
+
+/// A one-line description that is safe to keep and show: the tool, and for commands only the program's name.
+/// Arguments, paths and output never go into it.
+pub fn safe_summary(tool: &str, args: &Value) -> String {
+    let program = match tool {
+        "run_command" | "process_start" | "test_run" => args
+            .get("command")
+            .and_then(Value::as_str)
+            .and_then(|c| c.split_whitespace().next())
+            .map(|p| p.rsplit(['/', '\\']).next().unwrap_or(p))
+            .filter(|p| !p.contains('=') && p.len() <= 40 && p.chars().all(|c| !c.is_control())),
+        _ => None,
+    };
+    match program {
+        Some(p) => format!("{tool}: {p} …"),
+        None => tool.to_owned(),
+    }
+}
+
+fn ingress_label(raw: Option<&str>) -> &'static str {
+    match raw {
+        Some("local-http") => "http",
+        Some("openai-tunnel") => "openai-tunnel",
+        Some("cloudflare-named") => "cloudflare-named",
+        Some("cloudflare-quick") => "cloudflare-quick",
+        Some("local") => "local",
+        _ => "unknown",
+    }
+}
+
+fn clean(s: &str, n: usize) -> String {
+    s.chars()
+        .filter(|c| !c.is_control())
+        .take(n)
+        .collect::<String>()
+}
+
+fn now_ms() -> u64 {
+    std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map_or(0, |d| u64::try_from(d.as_millis()).unwrap_or(u64::MAX))
+}
+
+fn short_workspace(id: &str) -> String {
+    // Identity strings are `ws1:<hash>`: the hash tail is enough to tell workspaces apart and says nothing about paths.
+    let tail: String = id
+        .chars()
+        .rev()
+        .take(8)
+        .collect::<Vec<_>>()
+        .into_iter()
+        .rev()
+        .collect();
+    format!("workspace …{tail}")
+}
+
+/// Everything the views need about the lease at the moment they are built.
+struct Scope {
+    generation: i64,
+    active: bool,
+    workspace: String,
+    window: Option<String>,
+}
+
+fn call_view(r: &OpRow, s: &Scope) -> Value {
+    let current = s.active && r.generation == s.generation;
+    let open = matches!(r.state.as_str(), "dispatched" | "unknown");
+    let effectful = r.category != "read";
+    let state = match (r.state.as_str(), r.cancel_requested) {
+        ("dispatched", true) => "cancel_requested",
+        ("dispatched", false) => "running",
+        (other, _) => other,
+    };
+    let (cancellable, why) = if r.state == "dispatched" && current && !r.cancel_requested {
+        (true, None)
+    } else if r.state == "unknown" {
+        (
+            false,
+            Some(
+                "Its outcome is unknown. Check the result yourself, then reconcile the workspace.",
+            ),
+        )
+    } else if r.cancel_requested && r.state == "dispatched" {
+        (
+            false,
+            Some("A stop was already requested; waiting for the tool to end."),
+        )
+    } else if open {
+        (false, Some("It belongs to an earlier activation."))
+    } else {
+        (false, Some("It has ended."))
+    };
+    let started = u64::try_from(r.started_ms.unwrap_or(0)).unwrap_or(0);
+    let updated = u64::try_from(r.updated_ms.unwrap_or(0)).unwrap_or(0);
+    let end = if open { now_ms() } else { updated };
+    json!({
+        "id": r.op_id,
+        "kind": "call",
+        "tool": r.tool,
+        "summary": clean(r.summary.as_deref().unwrap_or(&r.tool), 120),
+        "principal": clean(r.caller.as_deref().unwrap_or(""), 64),
+        "ingress": ingress_label(r.ingress.as_deref()),
+        "workspace": if current { s.workspace.clone() } else { "an earlier activation".to_owned() },
+        "generation": r.generation,
+        "startedAt": started,
+        "updatedAt": updated,
+        "durationMs": end.saturating_sub(started),
+        "state": state,
+        "effectful": effectful,
+        "blocking": effectful && open && r.generation == s.generation,
+        "cancellable": cancellable,
+        "terminable": false,
+        "stopDisabledReason": why,
+        "owner": "mcp",
+        "outcome": match r.state.as_str() { "completed" | "failed" | "cancelled" | "unknown" | "reconciled" => Some(r.state.clone()), _ => None },
+        "confirmed": if matches!(r.state.as_str(), "completed" | "failed" | "cancelled") { Some(true) } else { None },
+    })
+}
+
+fn host_view(r: &Value, s: &Scope) -> Option<Value> {
+    let kind = r.get("kind")?.as_str()?;
+    if !matches!(kind, "process" | "test" | "debug" | "chat_task") {
+        return None;
+    }
+    let state = r.get("state")?.as_str()?;
+    let started = r.get("startedAt").and_then(Value::as_u64).unwrap_or(0);
+    let updated = r
+        .get("updatedAt")
+        .and_then(Value::as_u64)
+        .unwrap_or(started);
+    let live = matches!(
+        state,
+        "pending" | "running" | "cancel_requested" | "terminating"
+    );
+    let owner = if r.get("owner").and_then(Value::as_str) == Some("user") {
+        "user"
+    } else {
+        "mcp"
+    };
+    let terminable = r.get("terminable").and_then(Value::as_bool) == Some(true) && live;
+    let cancellable = r.get("cancellable").and_then(Value::as_bool) == Some(true) && live;
+    let why = if terminable || cancellable {
+        None
+    } else {
+        r.get("stopDisabledReason")
+            .and_then(Value::as_str)
+            .map(|x| clean(x, 160))
+            .or_else(|| {
+                Some(
+                    if live {
+                        "A stop was already requested; waiting for it to end."
+                    } else {
+                        "It has ended."
+                    }
+                    .to_owned(),
+                )
+            })
+    };
+    Some(json!({
+        "id": clean(r.get("id")?.as_str()?, 96),
+        "kind": kind,
+        "tool": clean(r.get("tool").and_then(Value::as_str).unwrap_or(kind), 48),
+        "summary": clean(r.get("summary").and_then(Value::as_str).unwrap_or(kind), 120),
+        "principal": clean(r.get("principal").and_then(Value::as_str).unwrap_or(""), 64),
+        "ingress": "unknown",
+        "workspace": s.workspace,
+        "generation": s.generation,
+        "parentId": r.get("parentId").and_then(Value::as_str).map(|p| clean(p, 96)),
+        "startedAt": started,
+        "updatedAt": updated,
+        "durationMs": (if live { now_ms() } else { updated }).saturating_sub(started),
+        "state": state,
+        "effectful": true,
+        "blocking": live && owner == "mcp",
+        "cancellable": cancellable,
+        "terminable": terminable,
+        "stopDisabledReason": why,
+        "owner": owner,
+        "outcome": match state { "completed" | "failed" | "cancelled" | "unknown" => Some(state), _ => None },
+        "confirmed": match (state, r.get("cancel").and_then(Value::as_str)) {
+            ("completed" | "failed" | "cancelled", _) | (_, Some("confirmed")) => Some(true),
+            _ => None,
+        },
+    }))
+}
+
+fn browser_view(b: &SessionSummary, s: &Scope) -> Value {
+    json!({
+        "id": b.id,
+        "kind": "browser",
+        "tool": "browser",
+        "summary": format!("{} browser session", b.adapter.as_str()),
+        "principal": clean(&b.owner, 64),
+        "ingress": "unknown",
+        "workspace": s.workspace,
+        "generation": b.generation,
+        "startedAt": b.created_ms,
+        "updatedAt": b.last_used_ms,
+        "durationMs": now_ms().saturating_sub(b.created_ms),
+        "state": if b.status == "closing" { "terminating" } else { "running" },
+        "effectful": true,
+        "blocking": b.status != "closing",
+        "cancellable": false,
+        "terminable": b.status != "closing",
+        "stopDisabledReason": if b.status == "closing" { Some("It is already closing.") } else { None },
+        "owner": "mcp",
+    })
+}
+
+fn is_internal(r: &OpRow) -> bool {
+    r.caller.as_deref() == Some(UI_CALLER) || r.tool.starts_with("operations_")
+}
+
+fn bad(m: &str) -> ProtocolError {
+    ProtocolError::new(ErrorCode::InvalidRequest, m)
+}
+
+fn filter_str<'a>(p: &'a Value, k: &str) -> Option<&'a str> {
+    p.get(k).and_then(Value::as_str).filter(|s| !s.is_empty())
+}
+
+impl Hub {
+    fn scope(&self) -> Result<Scope, ProtocolError> {
+        let lease = self
+            .lease()
+            .map_err(|_| ProtocolError::new(ErrorCode::Internal, "coordination storage error"))?;
+        Ok(Scope {
+            generation: lease.generation,
+            active: lease.state == State::Active,
+            workspace: lease
+                .workspace_identity
+                .as_deref()
+                .map_or_else(|| "no workspace".to_owned(), short_workspace),
+            window: lease.window_id,
+        })
+    }
+
+    /// The scope of the active workspace, for a request from the window that holds it. Stopping work is the holder's
+    /// say, never another window's.
+    fn holder_scope(&self, window: &str) -> Result<Scope, ProtocolError> {
+        let s = self.scope()?;
+        if !s.active {
+            return Err(ProtocolError::new(
+                ErrorCode::NotActive,
+                "no workspace is active",
+            ));
+        }
+        if s.window.as_deref() != Some(window) {
+            return Err(ProtocolError::new(
+                ErrorCode::NotActive,
+                "this window does not hold the active workspace",
+            ));
+        }
+        Ok(s)
+    }
+
+    /// Resources of the workspace host. `None` when no workspace is active or the host does not answer (the list then
+    /// says so rather than pretending nothing runs).
+    async fn host_resources(self: &Arc<Self>, s: &Scope) -> Option<Vec<Value>> {
+        if !s.active {
+            return None;
+        }
+        let v = self
+            .internal_call("operations_snapshot", Category::Read, json!({}), 8_000)
+            .await
+            .ok()?;
+        Some(
+            v.get("resources")
+                .and_then(Value::as_array)
+                .cloned()
+                .unwrap_or_default(),
+        )
+    }
+
+    fn browser_views(&self, s: &Scope) -> Vec<Value> {
+        self.browser
+            .summaries()
+            .iter()
+            // Provider sign-in tabs belong to the person (Providers page); they are not work CodeMCP started.
+            .filter(|b| b.generation.is_some() && b.generation == u64::try_from(s.generation).ok())
+            .map(|b| browser_view(b, s))
+            .collect()
+    }
+
+    async fn all_views(
+        self: &Arc<Self>,
+        s: &Scope,
+        include_calls: bool,
+    ) -> Result<(Vec<Value>, bool), ProtocolError> {
+        let rows = self
+            .lock()
+            .coord
+            .list_operations(&OpFilter {
+                limit: 500,
+                ..OpFilter::default()
+            })
+            .map_err(|_| ProtocolError::new(ErrorCode::Internal, "coordination storage error"))?;
+        let host = self.host_resources(s).await;
+        let host_known = host.is_some();
+        let mut items: Vec<Value> = Vec::new();
+        let resource_parents: std::collections::HashSet<String> = host
+            .iter()
+            .flatten()
+            .filter_map(|r| r.get("parentId").and_then(Value::as_str).map(str::to_owned))
+            .collect();
+        for r in rows.iter().filter(|r| !is_internal(r)) {
+            let open = matches!(r.state.as_str(), "dispatched" | "unknown");
+            // A finished call that started a resource is represented by that resource: no duplicate row.
+            if !include_calls && !open && resource_parents.contains(&r.op_id) {
+                continue;
+            }
+            if !include_calls && !open && r.category == "read" {
+                continue;
+            }
+            if !include_calls && !open && matches!(r.state.as_str(), "completed") {
+                continue;
+            }
+            items.push(call_view(r, s));
+        }
+        for r in host.iter().flatten() {
+            if let Some(v) = host_view(r, s) {
+                items.push(v);
+            }
+        }
+        items.extend(self.browser_views(s));
+        items.sort_by(|a, b| {
+            let (x, y) = (
+                a["startedAt"].as_u64().unwrap_or(0),
+                b["startedAt"].as_u64().unwrap_or(0),
+            );
+            y.cmp(&x)
+                .then_with(|| a["id"].as_str().cmp(&b["id"].as_str()))
+        });
+        Ok((items, host_known))
+    }
+
+    /// `operations.list`
+    pub async fn operations_list(self: &Arc<Self>, p: &Value) -> Result<Value, ProtocolError> {
+        let s = self.scope()?;
+        let limit = p
+            .get("limit")
+            .and_then(Value::as_u64)
+            .map_or(PAGE_DEFAULT, |l| usize::try_from(l).unwrap_or(PAGE_DEFAULT))
+            .clamp(1, PAGE_MAX);
+        let offset = match p.get("cursor") {
+            None | Some(Value::Null) => 0,
+            Some(c) => c
+                .as_str()
+                .and_then(|c| c.parse::<usize>().ok())
+                .ok_or_else(|| bad("cursor is not one this list returned"))?,
+        };
+        let kind = filter_str(p, "kind");
+        if let Some(k) = kind
+            && !matches!(
+                k,
+                "call" | "process" | "test" | "debug" | "browser" | "chat_task"
+            )
+        {
+            return Err(bad("unknown kind"));
+        }
+        let state = filter_str(p, "state");
+        let principal = filter_str(p, "principal");
+        let blocking_only = p.get("blockingOnly").and_then(Value::as_bool) == Some(true);
+        let include_calls =
+            kind == Some("call") || p.get("includeCalls").and_then(Value::as_bool) == Some(true);
+        let (all, host_known) = self.all_views(&s, include_calls).await?;
+        let counts = json!({
+            "running": all.iter().filter(|v| matches!(v["state"].as_str(), Some("running" | "pending" | "cancel_requested" | "terminating"))).count(),
+            "blocking": all.iter().filter(|v| v["blocking"] == true).count(),
+            "unknown": all.iter().filter(|v| v["state"] == "unknown").count(),
+            "total": all.len(),
+        });
+        let filtered: Vec<&Value> = all
+            .iter()
+            .filter(|v| kind.is_none_or(|k| v["kind"] == k))
+            .filter(|v| state.is_none_or(|x| v["state"] == x))
+            .filter(|v| principal.is_none_or(|x| v["principal"] == x))
+            .filter(|v| !blocking_only || v["blocking"] == true)
+            .collect();
+        let page: Vec<Value> = filtered
+            .iter()
+            .skip(offset)
+            .take(limit)
+            .map(|v| (*v).clone())
+            .collect();
+        let next =
+            (offset + page.len() < filtered.len()).then(|| (offset + page.len()).to_string());
+        Ok(json!({
+            "items": page,
+            "nextCursor": next,
+            "counts": counts,
+            "quiescing": self.ops.quiescing(),
+            "hostAnswered": host_known,
+        }))
+    }
+
+    /// `operations.get`
+    pub async fn operations_get(self: &Arc<Self>, p: &Value) -> Result<Value, ProtocolError> {
+        let id = filter_str(p, "id").ok_or_else(|| bad("id required"))?;
+        let s = self.scope()?;
+        let (all, _) = self.all_views(&s, true).await?;
+        let op = all
+            .iter()
+            .find(|v| v["id"] == id)
+            .cloned()
+            .ok_or_else(|| bad("no such operation (it may have been removed)"))?;
+        let children: Vec<Value> = all
+            .iter()
+            .filter(|v| v["parentId"] == id)
+            .cloned()
+            .collect();
+        Ok(json!({"operation": op, "children": children}))
+    }
+
+    /// What stops a deactivation right now.
+    async fn blocker_views(
+        self: &Arc<Self>,
+        s: &Scope,
+    ) -> Result<(Vec<Value>, bool), ProtocolError> {
+        let (all, known) = self.all_views(s, false).await?;
+        Ok((
+            all.into_iter().filter(|v| v["blocking"] == true).collect(),
+            known,
+        ))
+    }
+
+    /// `operations.blockers`
+    pub async fn operations_blockers(self: &Arc<Self>) -> Result<Value, ProtocolError> {
+        let s = self.scope()?;
+        let (blockers, known) = self.blocker_views(&s).await?;
+        Ok(json!({
+            "blockers": blockers,
+            "canDeactivate": blockers.is_empty(),
+            "generation": s.generation,
+            "quiescing": self.ops.quiescing(),
+            "hostAnswered": known,
+        }))
+    }
+
+    /// Requests the stop of one operation and says how far it got. Never touches anything that is not CodeMCP's own
+    /// work for the current activation.
+    async fn stop_one(self: &Arc<Self>, s: &Scope, view: &Value) -> Result<Value, ProtocolError> {
+        let id = view["id"].as_str().unwrap_or_default().to_owned();
+        let kind = view["kind"].as_str().unwrap_or_default();
+        if view["owner"] == "user" {
+            return Err(bad(
+                "this belongs to you, not to CodeMCP; CodeMCP does not stop it",
+            ));
+        }
+        if view["cancellable"] != true && view["terminable"] != true {
+            let why = view["stopDisabledReason"]
+                .as_str()
+                .unwrap_or("it cannot be stopped");
+            return Err(bad(why));
+        }
+        match kind {
+            "call" => {
+                let tool = view["tool"].as_str().unwrap_or_default();
+                let marked = self.lock().coord.set_cancel_requested(&id).map_err(|_| {
+                    ProtocolError::new(ErrorCode::Internal, "coordination storage error")
+                })?;
+                if !marked {
+                    return Err(bad("it is no longer running"));
+                }
+                if tool.starts_with("browser_") {
+                    self.ops.cancel_local(&id);
+                } else if let Some(w) = &s.window {
+                    let _ = self
+                        .request_window(
+                            w,
+                            "host.cancel",
+                            json!({"operationId": id, "generation": s.generation}),
+                            Duration::from_secs(5),
+                        )
+                        .await;
+                }
+                Ok(json!({"state": "cancel_requested", "confirmed": false}))
+            }
+            "browser" => {
+                let owner = self
+                    .browser
+                    .summaries()
+                    .into_iter()
+                    .find(|b| b.id == id)
+                    .map(|b| b.owner)
+                    .ok_or_else(|| bad("no such browser session"))?;
+                self.browser.close(&owner, &id).await;
+                Ok(json!({"state": "cancelled", "confirmed": !self.browser.is_alive(&id)}))
+            }
+            "process" | "test" | "debug" | "chat_task" => {
+                let r = self
+                    .internal_call(
+                        "operations_stop",
+                        Category::Control,
+                        json!({"kind": kind, "id": id}),
+                        15_000,
+                    )
+                    .await?;
+                Ok(json!({
+                    "state": r.get("state").cloned().unwrap_or(json!("terminating")),
+                    "confirmed": r.get("confirmed").and_then(Value::as_bool) == Some(true),
+                }))
+            }
+            _ => Err(bad("unknown kind")),
+        }
+    }
+
+    /// `operations.stop`
+    pub async fn operations_stop(
+        self: &Arc<Self>,
+        window: &str,
+        p: &Value,
+    ) -> Result<Value, ProtocolError> {
+        let id = filter_str(p, "id").ok_or_else(|| bad("id required"))?;
+        let s = self.holder_scope(window)?;
+        let (all, _) = self.all_views(&s, true).await?;
+        let view = all
+            .iter()
+            .find(|v| v["id"] == id)
+            .cloned()
+            .ok_or_else(|| bad("no such operation (it may have ended already)"))?;
+        let r = self.stop_one(&s, &view).await?;
+        let (after, _) = self.all_views(&s, true).await?;
+        let operation = after.into_iter().find(|v| v["id"] == id).unwrap_or(view);
+        Ok(json!({"operation": operation, "state": r["state"], "confirmed": r["confirmed"]}))
+    }
+
+    /// `operations.stopEligible`: asks every blocker that can be stopped to stop, then waits (bounded) for the owners to
+    /// confirm. What cannot be stopped, and what did not confirm, stays in `blockers`.
+    pub async fn operations_stop_eligible(
+        self: &Arc<Self>,
+        window: &str,
+    ) -> Result<Value, ProtocolError> {
+        let s = self.holder_scope(window)?;
+        self.stop_eligible_in(&s).await
+    }
+
+    async fn stop_eligible_in(self: &Arc<Self>, s: &Scope) -> Result<Value, ProtocolError> {
+        let (blockers, _) = self.blocker_views(s).await?;
+        let mut results = Vec::new();
+        for v in blockers
+            .iter()
+            .filter(|v| v["cancellable"] == true || v["terminable"] == true)
+        {
+            let id = v["id"].clone();
+            match self.stop_one(s, v).await {
+                Ok(r) => results
+                    .push(json!({"id": id, "state": r["state"], "confirmed": r["confirmed"]})),
+                Err(e) => results.push(
+                    json!({"id": id, "state": v["state"], "confirmed": false, "error": e.message}),
+                ),
+            }
+        }
+        let deadline = Instant::now() + CONFIRM_WAIT;
+        let remaining = loop {
+            let (left, _) = self.blocker_views(s).await?;
+            let pending = left.iter().any(|v| {
+                matches!(
+                    v["state"].as_str(),
+                    Some("cancel_requested" | "terminating")
+                ) || v["cancellable"] == true
+                    || v["terminable"] == true
+            });
+            if !pending || Instant::now() >= deadline {
+                break left;
+            }
+            tokio::time::sleep(Duration::from_millis(150)).await;
+        };
+        Ok(json!({"results": results, "blockers": remaining}))
+    }
+
+    /// `coordinator.deactivate`: with `stopEligible` the workspace is quiesced (no new effectful call is admitted), the
+    /// eligible work is stopped and confirmed, and only then is the lease released. Without it, running work refuses
+    /// the deactivation instead of being killed behind the person's back.
+    pub async fn deactivate_checked(
+        self: &Arc<Self>,
+        window: &str,
+        p: &Value,
+    ) -> Result<Value, ProtocolError> {
+        let stop = p.get("stopEligible").and_then(Value::as_bool) == Some(true);
+        let guard = stop.then(|| self.ops.quiesce());
+        if stop {
+            let s = self.holder_scope(window)?;
+            self.stop_eligible_in(&s).await?;
+        } else {
+            let s = self.scope()?;
+            if s.active && s.window.as_deref() == Some(window) {
+                let (resources, _) = self.blocker_views(&s).await?;
+                let running = resources.iter().filter(|v| v["kind"] != "call").count();
+                if running > 0 {
+                    return Err(crate::hub::perr(
+                        codemcp_coordinator::Denied::Busy(running).into(),
+                    ));
+                }
+            }
+        }
+        let out = self.deactivate(window, p);
+        drop(guard);
+        out
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn summaries_name_the_program_and_never_the_arguments() {
+        assert_eq!(
+            safe_summary(
+                "run_command",
+                &json!({"command": "C:\\tools\\npm.cmd install --token abc"})
+            ),
+            "run_command: npm.cmd …"
+        );
+        assert_eq!(
+            safe_summary("process_start", &json!({"command": "TOKEN=abc make"})),
+            "process_start"
+        );
+        assert_eq!(
+            safe_summary("edit_file", &json!({"path": "secret/place.txt"})),
+            "edit_file"
+        );
+    }
+
+    #[test]
+    fn pending_approvals_are_listed_until_their_guard_ends() {
+        let o = Operations::default();
+        {
+            let _g = o.pending(
+                "apr-1",
+                PendingApproval {
+                    tool: "run_command".into(),
+                    principal: "alice".into(),
+                    ingress: "http".into(),
+                    created_ms: 1,
+                    expires_ms: 2,
+                },
+            );
+            assert_eq!(o.pending_count(), 1);
+            assert_eq!(o.pending_json()["pending"][0]["approvalId"], "apr-1");
+        }
+        assert_eq!(o.pending_count(), 0);
+    }
+
+    #[test]
+    fn quiescing_ends_with_its_guard() {
+        let o = Operations::default();
+        {
+            let _g = o.quiesce();
+            assert!(o.quiescing());
+        }
+        assert!(!o.quiescing());
+    }
+}
