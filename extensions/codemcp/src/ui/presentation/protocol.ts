@@ -1,7 +1,8 @@
 // The messages between the extension host and the Control Center page. The page is a renderer: the host sends it ready-made
-// blocks of already sanitized text, and it can answer with four kinds of message only. Everything the page sends is decoded
+// blocks of already sanitized text, and it can answer with a few kinds of message only (the last two carry form values, decoded in forms/decode.ts). Everything the page sends is decoded
 // here, field by field; anything else is dropped. It cannot name a command, a gateway method, a path or a URL.
 import { ACTIONS, isActionId, isRoute } from "./actions.js";
+import { decodeFormCancel, decodeFormSubmit } from "../forms/decode.js";
 import type { WebviewMessage } from "./blocks.js";
 
 const TARGET = /^[A-Za-z0-9._:-]{1,80}$/;
@@ -30,6 +31,8 @@ export function decodeWebviewMessage(raw: unknown): WebviewMessage | undefined {
       const value: unknown = Reflect.get(raw, "value");
       return only(raw, ["type", "value"]) && typeof value === "string" && value.length <= 64 ? { type, value } : undefined;
     }
+    case "form.submit": return decodeFormSubmit(raw);
+    case "form.cancel": return decodeFormCancel(raw);
     default:
       return undefined;
   }

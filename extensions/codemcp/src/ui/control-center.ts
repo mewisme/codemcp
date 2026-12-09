@@ -1,5 +1,5 @@
 // The Control Center: one editor tab that shows the same facts as the sidebar, in more room. The page is only a renderer. It is
-// created with local assets, a strict CSP and a per-load nonce, it can send four kinds of message (decoded strictly), and every
+// created with local assets, a strict CSP and a per-load nonce, it can send a few kinds of message (decoded strictly), and every
 // button maps through the allowlist in presentation/actions.ts to an existing extension command, which asks for its own
 // confirmation. Nothing here approves, signs in, restarts or deletes by itself.
 import { randomBytes } from "node:crypto";
@@ -12,6 +12,11 @@ import { freshView, pageOf, shellOf, topicsFor, type ViewState } from "./present
 import { decodeWebviewMessage } from "./presentation/protocol.js";
 import type { PresentationStore } from "./presentation/store.js";
 import { applyUi, knownTarget } from "./presentation/targets.js";
+import { FORM_OF_TAB, isConnTab } from "./presentation/connections-page.js";
+import { isAuthTab } from "./presentation/oauth-page.js";
+import { SETTINGS_FORMS } from "./presentation/settings-page.js";
+import type { FormHost } from "./forms/host.js";
+import type { FormSubmit, ResolvedForm } from "./forms/types.js";
 
 export const CONTROL_CENTER_TYPE = "codemcp.controlCenter";
 const TARGET = /^[A-Za-z0-9._:-]{1,80}$/;
@@ -22,6 +27,8 @@ export interface ControlCenterDeps {
   log(line: string): void;
   /** Runs an extension command by id (the same ones the sidebar and the Command Palette use). */
   run(command: string, ...args: unknown[]): Thenable<unknown>;
+  /** Resolves forms and applies saves; the page never reaches settings or secrets any other way. */
+  forms: FormHost;
 }
 
 export function pageHtml(webview: Pick<vscode.Webview, "cspSource" | "asWebviewUri">, uri: (...p: string[]) => vscode.Uri, nonce: string): string {
@@ -47,6 +54,8 @@ export class ControlCenter implements vscode.Disposable, vscode.WebviewPanelSeri
   private pending: ReturnType<typeof setTimeout> | undefined;
   private dropped = 0;
   private handled = 0;
+  /** Posts run one at a time: a form is resolved asynchronously, and two redraws must never cross. */
+  private chain: Promise<void> = Promise.resolve();
 
   constructor(private readonly d: ControlCenterDeps) {}
 
@@ -55,6 +64,8 @@ export class ControlCenter implements vscode.Disposable, vscode.WebviewPanelSeri
     if (isRoute(route)) this.route = route;
     if (this.route === "agents" && typeof target === "string") this.selectAgent(target);
     if (this.route === "managed" && typeof target === "string") this.selectManaged(target);
+    if (this.route === "connections" && isConnTab(target)) this.view = { ...this.view, connTab: target };
+    if (this.route === "authentication" && isAuthTab(target)) this.view = { ...this.view, authTab: target };
     if (this.panel) {
       this.panel.reveal(undefined, false);
       this.show();
@@ -119,16 +130,35 @@ export class ControlCenter implements vscode.Disposable, vscode.WebviewPanelSeri
   }
 
   private post(force: boolean): void {
+    this.chain = this.chain.then(() => this.send(force)).catch((e: unknown) => { this.d.log(`control center: redraw failed: ${sanitizeDiagnostic(e instanceof Error ? e.message : "error")}`); });
+  }
+
+  /** The forms the current page shows, resolved now (values, origins, whether a secret is stored; never a secret value). */
+  private async formsFor(route: Route, view: ViewState): Promise<Map<string, ResolvedForm>> {
+    const ids: string[] = route === "connections" ? [FORM_OF_TAB[view.connTab]].flatMap((x) => (x ? [x] : [])) : route === "settings" ? [...SETTINGS_FORMS] : route === "browser" ? ["settings.browser"] : route === "managed" ? ["managed.config"] : route === "providers" ? ["settings.providers"] : [];
+    const out = new Map<string, ResolvedForm>();
+    for (const id of ids) { const f = await this.d.forms.resolve(id, route === "settings" ? view.settingsQuery : ""); if (f) out.set(id, f); }
+    return out;
+  }
+
+  private async send(force: boolean): Promise<void> {
+    if (!this.panel?.visible) return;
+    const route = this.route;
+    const view = this.view;
+    const forms = await this.formsFor(route, view);
     const panel = this.panel;
     if (!panel?.visible) return;
     const st = this.d.store.state();
-    const shell = shellOf(st, this.route);
-    const page = pageOf(this.route, st, this.view);
+    const shell = shellOf(st, route);
+    const page = pageOf(route, st, view, forms);
     const sig = JSON.stringify([shell, page]);
     if (!force && sig === this.lastSig) return;
     this.lastSig = sig;
     void panel.webview.postMessage({ type: "state", seq: ++this.seq, shell, page } satisfies HostMessage);
   }
+
+  /** A setting or a secret changed outside this page: forms are re-read on the next redraw (an edited field is never overwritten there). */
+  formsChanged(): void { this.schedule(); }
 
   private notice(level: "info" | "error", text: string): void {
     void this.panel?.webview.postMessage({ type: "notice", level, text: sanitizeDiagnostic(text).slice(0, 300) } satisfies HostMessage);
@@ -169,9 +199,19 @@ export class ControlCenter implements vscode.Disposable, vscode.WebviewPanelSeri
     switch (m.type) {
       case "ready": this.show(); return;
       case "navigate": this.navigate(m.route); return;
-      case "filter": this.view = { ...this.view, activityFilter: m.value }; this.post(false); return;
+      case "filter": this.view = this.route === "settings" ? { ...this.view, settingsQuery: m.value } : { ...this.view, activityFilter: m.value }; this.post(false); return;
+      case "form.submit": await this.submit(m); return;
+      case "form.cancel": this.post(true); return;
       case "action": await this.act(m.action, m.target); return;
     }
+  }
+
+  private async submit(m: FormSubmit): Promise<void> {
+    const result = await this.d.forms.submit(m);
+    // The result goes first, so the page settles its draft before the fresh values arrive.
+    void this.panel?.webview.postMessage(result satisfies HostMessage);
+    await this.d.store.fetch(topicsFor(this.route)).catch(() => undefined);
+    this.post(true);
   }
 
   private async act(action: ActionId, target: string | undefined): Promise<void> {

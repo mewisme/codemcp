@@ -1,6 +1,10 @@
 // The shapes the host and the Control Center page exchange. Types only, no imports of runtime code, so the page bundle and
 // the host share one definition.
+import type { FormResult, FormCancel, FormSubmit, ResolvedForm } from "../forms/types.js";
 import type { ActionId, Button, Route } from "./actions.js";
+
+/** The forms a page shows, by form id, as the host resolved them just before the page was built. */
+export type Forms = ReadonlyMap<string, ResolvedForm>;
 
 export type Tone = "ok" | "warn" | "error" | "neutral";
 
@@ -51,6 +55,10 @@ export type Block =
   | { t: "grid"; label: string; head: string[]; rows: GridRow[]; /** Index of the column to emphasise (the current one). */ highlightCol?: number; empty?: { title: string; text: string } }
   | { t: "radios"; label: string; hint?: string; action: ActionId; items: { id: string; label: string; text: string; checked: boolean }[] }
   | { t: "search"; label: string; value: string }
+  /** An editable form the host described (values, constraints, where each value comes from); never carries a secret value. */
+  | { t: "form"; form: ResolvedForm }
+  /** A short non-secret value with a Copy button (a hostname, an example address). */
+  | { t: "copy"; label: string; text: string }
   | { t: "tabs"; label: string; items: { label: string; route: Route; active: boolean }[] };
 
 export interface NavItem { route: Route; label: string; icon: string; active: boolean; badge?: number; badgeLabel?: string }
@@ -69,10 +77,13 @@ export interface Shell {
 
 export type HostMessage =
   | { type: "state"; seq: number; shell: Shell; page: Page }
-  | { type: "notice"; level: "info" | "error"; text: string };
+  | { type: "notice"; level: "info" | "error"; text: string }
+  | FormResult;
 
 export type WebviewMessage =
   | { type: "ready" }
   | { type: "navigate"; route: Route }
   | { type: "action"; action: ActionId; target?: string }
-  | { type: "filter"; value: string };
+  | { type: "filter"; value: string }
+  | FormSubmit
+  | FormCancel;

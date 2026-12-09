@@ -223,7 +223,8 @@ describe("every Control Center page is built from state, never from demo content
       expect(p.route).toBe(route);
       expect(p.blocks.length, route).toBeGreaterThan(0);
       expect(JSON.parse(JSON.stringify(p))).toEqual(p);
-      expect(topicsFor(route).length, route).toBeGreaterThan(0);
+      // Settings is built from the editor's own settings, not from gateway facts, so it asks the gateway for nothing.
+      if (route !== "settings") expect(topicsFor(route).length, route).toBeGreaterThan(0);
     }
     expect(JSON.stringify(pageOf("overview", healthy, freshView()))).toContain("Ready: this workspace is active");
     expect(JSON.stringify(pageOf("overview", broken, freshView()))).toContain("CodeMCP needs attention");
@@ -303,11 +304,11 @@ describe("every Control Center page is built from state, never from demo content
     for (const route of ROUTES) {
       const shell = shellOf(state(), route);
       expect(shell.nav.map((g) => [g.label, g.items.map((n) => n.route)])).toEqual([
-        ["Core", ["overview", "operations", "permissions", "connections"]],
+        ["Core", ["overview", "operations", "permissions", "connections", "authentication"]],
         ["Integrations", ["agents", "managed", "providers", "browser"]],
-        ["Advanced", ["tools.activity", "diagnostics"]],
+        ["Advanced", ["settings", "tools.activity", "diagnostics"]],
       ]);
-      expect(shell.nav.map((g) => g.items.map((n) => n.label))).toEqual([["Overview", "Operations", "Permissions", "Connections"], ["Chat Tasks", "Managed Agents", "Providers", "Browser"], ["Tools & Data", "Diagnostics"]]);
+      expect(shell.nav.map((g) => g.items.map((n) => n.label))).toEqual([["Overview", "Operations", "Permissions", "Connections", "Authentication"], ["Chat Tasks", "Managed Agents", "Providers", "Browser"], ["Settings", "Tools & Data", "Diagnostics"]]);
       const current = shell.nav.flatMap((g) => g.items).filter((n) => n.active);
       expect(current, route).toHaveLength(1);
       expect(current[0]!.route).toBe(route.startsWith("tools.") ? "tools.activity" : route);

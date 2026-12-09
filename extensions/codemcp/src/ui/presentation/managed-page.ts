@@ -4,12 +4,12 @@
 // ready and every readiness item passed. The canonical result (what the child reported) and the last visible ChatGPT reply
 // (untrusted page text) are separate blocks, and neither is ever interpreted: everything here is neutralised plain text.
 import { visible } from "../approval-detail.js";
-import { isTerminal, canCancel, BROWSER_LABELS, CHILD_ATTESTED, MANAGED_EXPLAINER, MANAGED_TERMS, PAGE_LIMIT, READINESS_LABELS, READINESS_ORDER, RESULT_STATUS_WORDS, STATE_INFO, UNTRUSTED_REPLY_NOTE, firstProblem, type ManagedAgent, type ManagedStatus } from "../managed.js";
+import { isTerminal, canCancel, CHILD_ATTESTED, MANAGED_EXPLAINER, MANAGED_TERMS, PAGE_LIMIT, READINESS_LABELS, READINESS_ORDER, RESULT_STATUS_WORDS, STATE_INFO, UNTRUSTED_REPLY_NOTE, firstProblem, type ManagedAgent, type ManagedStatus } from "../managed.js";
 import type { UiState } from "../models.js";
 import { shown } from "../oauth-consent.js";
 import { scopeInfo } from "../oauth.js";
 import type { Button } from "./actions.js";
-import type { Badge, Block, Item, Tone } from "./blocks.js";
+import type { Badge, Block, Forms, Item, Tone } from "./blocks.js";
 import { ago, ingressLabel, plain } from "./copy.js";
 
 const attached = (st: UiState): boolean => st.snapshot.companion.state === "connected" && st.snapshot.link.state === "attached";
@@ -68,7 +68,7 @@ export function managedRow(st: UiState): { description: string; tooltip: string;
 
 // ------------------------------------------------------------------------------------------------ setup
 
-function setup(st: UiState, s: ManagedStatus): Block[] {
+function setup(st: UiState, s: ManagedStatus, forms: Forms): Block[] {
   const v = managedView(st);
   const blocks: Block[] = [{ t: "heading", text: "Setup", level: 2 }];
   blocks.push({ t: "banner", tone: v.badge.tone, icon: v.badge.icon, title: `Managed agents: ${v.badge.label}`, ...(s.enabled ? {} : { text: "Off. Nothing is automated until you turn it on and accept the terms." }) });
@@ -81,22 +81,12 @@ function setup(st: UiState, s: ManagedStatus): Block[] {
     return { id: `readiness.${id}`, title: plain(labels[id], 120), status, ...(item !== undefined && item.detail !== "" ? { text: plain(item.detail, 300) } : {}) };
   }) });
   blocks.push({ t: "text", small: true, text: s.lastCheckedMs === null ? "The sign-in and connector checks have not run yet. Check readiness opens a Temporary Chat without sending a message." : `Last checked ${ago(st.now - s.lastCheckedMs)}. Check readiness opens a Temporary Chat without sending a message and can take about 30 seconds.` });
-  const c = s.config;
-  blocks.push({ t: "facts", items: [
-    { k: "Connector", v: c.connectorName !== "" ? shown(c.connectorName, 80) : "Not set" },
-    ...(c.connectorAppId !== "" ? [{ k: "Connector app id", v: shown(c.connectorAppId, 128) }] : []),
-    { k: "Browser", v: BROWSER_LABELS[c.adapter].label },
-    ...(c.adapter === "installed" ? [{ k: "Chrome profile folder", v: c.userDataDir !== "" ? shown(c.userDataDir, 300) : "Chosen by CodeMCP" }] : []),
-    { k: "Agents at once", v: String(c.maxAgents) },
-  ] });
+  const form = forms.get("managed.config");
+  if (form) blocks.push({ t: "form", form });
   const check: Button = { label: "Check readiness", icon: "beaker", action: "managed.check", ...(s.enabled ? { primary: !s.ready } : { disabledReason: "Turn managed agents on first." }) };
   blocks.push({ t: "buttons", label: "Managed agents setup", items: [
     s.enabled ? { label: "Disable…", icon: "debug-stop", action: "managed.disable" } : { label: "Enable…", icon: "play", action: "managed.enable", primary: true },
     check,
-    { label: "Set connector…", icon: "plug", action: "managed.configureConnector" },
-    { label: "Choose browser…", icon: "browser", action: "managed.chooseBrowser" },
-    { label: "Chrome profile folder…", icon: "folder-opened", action: "managed.setProfile" },
-    { label: "Agents at once…", icon: "list-ordered", action: "managed.setMaxAgents" },
   ] });
   if (!s.enabled) blocks.push({ t: "banner", tone: "warn", icon: "warning", title: "Before you turn it on", text: MANAGED_TERMS });
   return blocks;
@@ -226,7 +216,7 @@ function detail(a: ManagedAgent, st: UiState): Block[] {
   return b;
 }
 
-export function managedBlocks(st: UiState, selected: string | undefined): Block[] {
+export function managedBlocks(st: UiState, selected: string | undefined, forms: Forms = new Map()): Block[] {
   const blocks: Block[] = [{ t: "banner", tone: "neutral", icon: "info", title: "Managed agents work on their own", text: MANAGED_EXPLAINER }];
   const v = managedView(st);
   const s = v.status;
@@ -234,7 +224,7 @@ export function managedBlocks(st: UiState, selected: string | undefined): Block[
     blocks.push({ t: "banner", tone: v.badge.tone, icon: v.badge.icon, title: `Managed agents: ${v.badge.label}`, ...(st.managedError ? { text: plain(st.managedError, 240) } : {}), actions: [{ label: "Open diagnostics", icon: "pulse", route: "diagnostics" }] });
     return blocks;
   }
-  blocks.push(...setup(st, s));
+  blocks.push(...setup(st, s, forms));
   blocks.push(...agentsSection(st, s, selected));
   const list = st.managedAgents?.agents ?? [];
   const chosen = selected === undefined ? undefined : (st.managedDetail?.id === selected ? st.managedDetail : list.find((a) => a.id === selected));

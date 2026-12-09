@@ -4,6 +4,8 @@ import type { UiState } from "../models.js";
 import { isManagedAgentId } from "../managed.js";
 import { GRANT_ID, isAuthMode, PAGE_SIZE } from "../oauth.js";
 import { isModeId, type ActionSpec, type TargetKind } from "./actions.js";
+import { isConnTab } from "./connections-page.js";
+import { isAuthTab } from "./oauth-page.js";
 import { OP_KIND_FILTERS, OP_STATE_FILTERS } from "./pages-core.js";
 import type { ViewState } from "./pages.js";
 
@@ -38,6 +40,8 @@ export function applyUi(ui: Extract<ActionSpec, { kind: "ui" }>["ui"], target: s
       return (target === "next" ? offset < page.total : page.offset > 0) ? { ...view, oauthOffset: offset } : undefined;
     }
     case "select-managed": return isManagedAgentId(target) && st.managedAgents?.agents.some((a) => a.id === target) === true ? { ...view, selectedManaged: view.selectedManaged === target ? undefined : target } : undefined;
+    case "auth-tab": return isAuthTab(target) ? { ...view, authTab: target } : undefined;
+    case "connections-tab": return isConnTab(target) ? { ...view, connTab: target } : undefined;
     case "filter-activity": return undefined;
   }
 }

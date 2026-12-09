@@ -9,7 +9,7 @@ import { confirmPick } from "./flow-vscode.js";
 import { Approvals } from "./approvals.js";
 import { createApprovalPrompt } from "./approval-detail.js";
 import { vscodeApprovalUi } from "./approval-vscode.js";
-import { approvalInfo, parseManagedAgent } from "./managed.js";
+import { approvalInfo, parseManagedAgent, type ManagedConfig } from "./managed.js";
 import { OAuthConsent } from "./oauth-consent.js";
 import { vscodeConsentUi } from "./oauth-vscode.js";
 import { deactivateFlow, reconcileFlow, stopEligibleAndDeactivate } from "./operations-flow.js";
@@ -26,6 +26,7 @@ import { registerManagement } from "./manage.js";
 import { OpenAiTunnel, validateKey, validateTunnelId } from "./tunnel.js";
 import { registerPanels } from "./panels.js";
 import { StatusBar } from "./view.js";
+import { FormHost } from "./forms/host.js";
 import { watchVisualFixture } from "./presentation/fixture.js";
 import { chooseBackend, chooseInstalledBrowser, disableInstalled, rescan, testBackend, type BrowserSettingsDeps } from "./browser-settings.js";
 import { DEBUG_TYPE, IntegratedBrowser, type BrowserDebugApi, type BrowserDebugSession } from "./integrated-browser.js";
@@ -283,8 +284,30 @@ export async function activateUi(context: vscode.ExtensionContext, workspace: Wo
     identity: () => coordination.view().windows.find((w) => w.windowId === windowInstanceId)?.workspaceIdentity ?? undefined,
   });
 
+  // The editable forms: the only ways a form reaches a setting (user level) or a secret (the same SecretStorage keys as before).
+  /** Late-bound: the presentation store (which knows the managed settings the gateway reported) is created with the panels below. */
+  const managedRef: { settings?: () => ManagedConfig | undefined; refresh?: () => Promise<void> } = {};
+  const forms = new FormHost({
+    config: {
+      inspect: (key) => { const i = cfg().inspect(key); return { default: i?.defaultValue, global: i?.globalValue, workspace: i?.workspaceValue, folder: i?.workspaceFolderValue, effective: cfg().get(key) }; },
+      update: (key, value) => Promise.resolve(cfg().update(key, value, vscode.ConfigurationTarget.Global)),
+    },
+    secrets: {
+      "openai.apiKey": { configured: async () => ((await context.secrets.get(OPENAI_KEY_SECRET)) ?? "").length > 0, replace: (v) => tunnel.setCredential(v), remove: () => tunnel.removeCredential() },
+      "cloudflare.named.token": { configured: async () => ((await context.secrets.get(CF_TOKEN_SECRET)) ?? "").length > 0, replace: (v) => cloudflare.setNamedToken(v), remove: () => cloudflare.removeNamedToken() },
+    },
+    managed: {
+      read: () => { const c = managedRef.settings?.(); return c === undefined ? undefined : { connectorName: c.connectorName, connectorAppId: c.connectorAppId, adapter: c.adapter, userDataDir: c.userDataDir, maxAgents: c.maxAgents }; },
+      apply: async (patch) => { await coordination.request("managed.configure", patch); await managedRef.refresh?.(); },
+    },
+    trusted: () => vscode.workspace.isTrusted,
+    confirm: (title, detail, button) => confirmPick(title, detail, button),
+    log,
+  });
+
   const panels = registerPanels(context, {
     extensionUri: context.extensionUri,
+    forms,
     snapshot,
     gateway: (method, payload) => coordination.request(method, payload),
     host: (method, payload) => bridge.call(method, payload),
@@ -302,6 +325,8 @@ export async function activateUi(context: vscode.ExtensionContext, workspace: Wo
       api: { integratedBrowser: browserDebug.hasDebugType(DEBUG_TYPE) ? "present" : "absent" },
     }),
   });
+  managedRef.settings = panels.managedSettings;
+  managedRef.refresh = panels.refreshManaged;
   if (context.extensionMode !== vscode.ExtensionMode.Production && process.env["CODEMCP_VISUAL_FIXTURE"]) context.subscriptions.push(watchVisualFixture(process.env["CODEMCP_VISUAL_FIXTURE"], panels.force, panels.stats, log));
   const bar = new StatusBar();
   const refresh = (): void => {
@@ -335,6 +360,9 @@ export async function activateUi(context: vscode.ExtensionContext, workspace: Wo
     }
   };
   const flowDeps = panels.ops;
+  const openInCenter = async (route: string, tab: string): Promise<boolean> => {
+    try { await vscode.commands.executeCommand("codemcp.controlCenter.open", route, tab); return true; } catch { return false; }
+  };
 
   const pick = async (): Promise<void> => {
     const v = coordination.view();
@@ -398,8 +426,13 @@ export async function activateUi(context: vscode.ExtensionContext, workspace: Wo
       const h = setInterval(() => { if (rt.snapshot().link.state !== "attached") return; if (tunnel.view().enabled) void tunnel.refresh().catch(() => undefined); if (cloudflare.view().namedEnabled || cloudflare.view().quick.configured) void cloudflare.refresh(); void localHttp.refresh(); }, 2000);
       return { dispose: () => clearInterval(h) };
     })(),
-    context.secrets.onDidChange((ev) => { if (ev.key === OPENAI_KEY_SECRET || ev.key === CF_TOKEN_SECRET) syncTunnel(); }),
+    context.secrets.onDidChange((ev) => {
+      if (ev.key === OPENAI_KEY_SECRET) forms.secretChanged("openai.apiKey");
+      if (ev.key === CF_TOKEN_SECRET) forms.secretChanged("cloudflare.named.token");
+      if (ev.key === OPENAI_KEY_SECRET || ev.key === CF_TOKEN_SECRET) { syncTunnel(); panels.formsChanged(); }
+    }),
     vscode.workspace.onDidChangeConfiguration((ev) => {
+      if (ev.affectsConfiguration("codemcp")) panels.formsChanged();
       if (ev.affectsConfiguration("codemcp.openai") || ev.affectsConfiguration("codemcp.cloudflare")) syncTunnel();
       if (ev.affectsConfiguration("codemcp.localHttp")) syncLocalHttp();
       if (ev.affectsConfiguration("codemcp.browser") || ev.affectsConfiguration("codemcp.providers")) syncBrowser();
@@ -408,6 +441,8 @@ export async function activateUi(context: vscode.ExtensionContext, workspace: Wo
     rt.onDidChange(() => { syncBrowser(); syncLocalHttp(); }),
     rt.onDidChange(() => { if (rt.snapshot().link.state === "attached" && (tunnel.view().blocker === "not attached to the gateway" || cloudflare.view().blocker === "not attached to the gateway")) syncTunnel(); }),
     vscode.commands.registerCommand("codemcp.cloudflare.setNamedToken", async () => {
+      // The Control Center form is the primary path; the secure input box below stays as the fallback when the page cannot open.
+      if (await openInCenter("connections", "named")) return;
       const t = await vscode.window.showInputBox({ title: "CodeMCP: Cloudflare Named Tunnel token", prompt: "The run token of your Named Tunnel. Stored in secret storage; sent only to the local CodeMCP gateway, which connects to Cloudflare itself.", password: true, ignoreFocusOut: true, validateInput: (v) => (v.trim().length < 20 ? "That does not look like a tunnel token." : undefined) });
       if (!t) return;
       await run("store the tunnel token", async () => { await cloudflare.setNamedToken(t); return {}; });
@@ -429,6 +464,7 @@ export async function activateUi(context: vscode.ExtensionContext, workspace: Wo
     }),
     vscode.commands.registerCommand("codemcp.cloudflare.stopQuick", () => run("stop the Quick Tunnel", async () => { await cloudflare.stopQuick(); return {}; })),
     vscode.commands.registerCommand("codemcp.openai.setCredential", async () => {
+      if (await openInCenter("connections", "openai")) return;
       let id = cfg().get<string>("openai.tunnelId", "").trim();
       if (validateTunnelId(id)) {
         const entered = await vscode.window.showInputBox({ title: "CodeMCP: OpenAI tunnel ID", prompt: "The tunnel ID from your OpenAI Secure MCP Tunnel setup", validateInput: (v) => validateTunnelId(v.trim()) });
@@ -480,6 +516,7 @@ export async function activateUi(context: vscode.ExtensionContext, workspace: Wo
       vscode.commands.registerCommand("_codemcp.viewModel", (name: string) => panels.model(name)),
       vscode.commands.registerCommand("_codemcp.presentationStats", () => panels.stats()),
       vscode.commands.registerCommand("_codemcp.controlCenterMessage", (raw: unknown) => panels.message(raw)),
+      vscode.commands.registerCommand("_codemcp.formResolve", (id: string) => forms.resolve(id)),
       vscode.commands.registerCommand("_codemcp.restartGateway", () => rt.restartGateway()),
       vscode.commands.registerCommand("_codemcp.testApprovalDecision", (d?: "allowOnce" | "deny") => { testDecision = d; }),
       vscode.commands.registerCommand("_codemcp.openaiSetKey", (k: string) => tunnel.setCredential(k)),

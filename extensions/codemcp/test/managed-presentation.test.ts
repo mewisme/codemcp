@@ -84,10 +84,14 @@ describe("the Managed agents page: setup", () => {
     expect(buttons(running.blocks).find((b) => b.label === "Enable…")).toBeUndefined();
     expect(buttons(running.blocks).find((b) => b.label === "Check readiness")?.disabledReason).toBeUndefined();
   });
-  it("shows the settings as given: connector, app id, browser, profile folder only for the installed browser, agents at once", () => {
-    const facts = (st: ReturnType<typeof state>) => { const f = flat(page(st).blocks).find((b) => b.t === "facts" && b.items.some((i) => i.k === "Connector")); return f && f.t === "facts" ? Object.fromEntries(f.items.map((i) => [i.k, i.v])) : {}; };
-    expect(facts(on())).toEqual({ Connector: "CodeMCP", Browser: "VS Code Integrated Browser", "Agents at once": "2" });
-    expect(facts(on({ config: { ...CONFIG, adapter: "installed", userDataDir: "C:\\Users\\me\\Chrome Profile", connectorAppId: "app_1" } }))).toEqual({ Connector: "CodeMCP", "Connector app id": "app_1", Browser: "Chrome profile (installed browser)", "Chrome profile folder": "C:\\Users\\me\\Chrome Profile", "Agents at once": "2" });
+  it("shows the settings as one editable form (not as facts plus four native prompts), and keeps Enable and Check readiness as they were", () => {
+    const form = { formId: "managed.config", schemaVersion: 1, title: "Managed agents settings", revision: "r", canSave: true, fields: [] };
+    const withForm = pageOf("managed", on(), freshView(), new Map([["managed.config", form]]));
+    expect(withForm.blocks.some((b) => b.t === "form" && b.form.formId === "managed.config")).toBe(true);
+    expect(flat(withForm.blocks).some((b) => b.t === "facts" && b.items.some((i) => i.k === "Connector"))).toBe(false);
+    const labels = buttons(withForm.blocks).map((b) => b.label);
+    expect(labels).toEqual(expect.arrayContaining(["Disable…", "Check readiness"]));
+    for (const gone of ["Set connector…", "Choose browser…", "Chrome profile folder…", "Agents at once…"]) expect(labels).not.toContain(gone);
   });
   it("surfaces a storage error and a storage reset as banners", () => {
     const text = allText(page(on({ storageError: "disk full", storageReset: "moved aside" })).blocks);

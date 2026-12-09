@@ -3,25 +3,20 @@
 // beyond which sections are folded open.
 import type { Block, Cell, HostMessage, Item, NavItem, Page, Shell, Tone, WebviewMessage } from "../src/ui/presentation/blocks.js";
 import type { Button } from "../src/ui/presentation/actions.js";
+import { h, icon } from "./dom.js";
+import { applyResult, configureForms, hasUnsavedEdits, purgeSecrets, renderForm, restoreDrafts, snapshotDrafts } from "./forms.js";
 
 declare function acquireVsCodeApi(): { postMessage(m: WebviewMessage): void; getState(): unknown; setState(s: unknown): void };
 const api = acquireVsCodeApi();
 
 const TONES: readonly string[] = ["ok", "warn", "error", "neutral"];
 const tone = (t: Tone | undefined): string => (t !== undefined && TONES.includes(t) ? t : "neutral");
-const ICON = /^[a-z0-9-]{1,40}$/;
-
-type Attrs = Record<string, string | undefined>;
-function h<K extends keyof HTMLElementTagNameMap>(tag: K, attrs: Attrs = {}, ...kids: (Node | string | undefined)[]): HTMLElementTagNameMap[K] {
-  const el = document.createElement(tag);
-  for (const [k, v] of Object.entries(attrs)) if (v !== undefined) el.setAttribute(k, v);
-  for (const k of kids) if (k !== undefined) el.append(k);
-  return el;
-}
-const icon = (name: string | undefined): HTMLElement => h("span", { class: `codicon codicon-${name !== undefined && ICON.test(name) ? name : "circle-small"}`, "aria-hidden": "true" });
 const send = (m: WebviewMessage): void => api.postMessage(m);
 
 let current: { shell: Shell; page: Page } | undefined;
+let composing = false;
+let deferredDraw = false;
+let lastRoute: string | undefined;
 const folded = new Set<string>();
 let moveFocus = false;
 let lastClick = 0;
@@ -98,6 +93,25 @@ function radios(b: Extract<Block, { t: "radios" }>): Node {
   return set;
 }
 
+/** A short non-secret value with a Copy button. The host decided what the text is; it is only ever drawn as text. */
+function copyRow(b: Extract<Block, { t: "copy" }>): Node {
+  const btn = h("button", { type: "button", class: "btn", "data-key": `copy:${b.label}` }, icon("copy"), h("span", {}, "Copy"));
+  btn.addEventListener("click", () => {
+    const done = (): void => notice("info", `Copied: ${b.label}`);
+    const fallback = (): void => {
+      const t = h("textarea", { "aria-hidden": "true", style: "position:fixed;opacity:0" });
+      t.value = b.text;
+      document.body.append(t);
+      t.select();
+      try { document.execCommand("copy"); done(); } catch { notice("error", "Could not copy. Select the text and copy it yourself."); }
+      t.remove();
+      btn.focus();
+    };
+    if (navigator.clipboard) navigator.clipboard.writeText(b.text).then(done, fallback); else fallback();
+  });
+  return h("div", { class: "copyrow" }, h("span", { class: "copy-label" }, b.label), h("code", { class: "copy-text" }, b.text), btn);
+}
+
 function render(b: Block): Node {
   switch (b.t) {
     case "heading": return h(b.level === 2 ? "h2" : "h3", {}, b.text);
@@ -140,6 +154,8 @@ function render(b: Block): Node {
     case "table":
       return h("div", { class: "table-wrap" }, h("table", {}, h("caption", { class: "sr-only" }, b.label), h("thead", {}, h("tr", {}, ...b.head.map((c) => h("th", { scope: "col" }, c)))), h("tbody", {}, ...b.rows.map((r) => h("tr", {}, ...r.map((c) => h("td", {}, c)))))));
     case "grid": return grid(b);
+    case "form": return renderForm(b.form);
+    case "copy": return copyRow(b);
     case "radios": return radios(b);
     case "search": {
       const input = h("input", { type: "search", id: "filter", class: "search", value: b.value, "data-key": "search", autocomplete: "off", spellcheck: "false" });
@@ -169,7 +185,9 @@ function draw(state: { shell: Shell; page: Page }): void {
   if (!root) return;
   const active = document.activeElement instanceof HTMLElement ? document.activeElement : undefined;
   const key = active?.getAttribute("data-key") ?? undefined;
-  const caret = active instanceof HTMLInputElement ? active.selectionStart : null;
+  const typing = active instanceof HTMLInputElement || active instanceof HTMLTextAreaElement;
+  const caret = typing ? active.selectionStart : null;
+  const caretEnd = typing ? active.selectionEnd : null;
   const scroller = document.scrollingElement;
   const top = scroller?.scrollTop ?? 0;
   const { shell, page } = state;
@@ -191,10 +209,35 @@ function draw(state: { shell: Shell; page: Page }): void {
   if (moveFocus) { moveFocus = false; title.focus({ preventScroll: false }); }
   else if (key !== undefined) {
     const again = [...document.querySelectorAll<HTMLElement>("[data-key]")].find((e) => e.getAttribute("data-key") === key);
-    if (again) { again.focus({ preventScroll: true }); if (again instanceof HTMLInputElement && caret !== null) again.setSelectionRange(caret, caret); }
+    if (again) { again.focus({ preventScroll: true }); if ((again instanceof HTMLInputElement || again instanceof HTMLTextAreaElement) && caret !== null && again.type !== "number" && again.type !== "checkbox") { try { again.setSelectionRange(caret, caretEnd ?? caret); } catch { /* a control without a selection */ } } }
   }
-  api.setState({ route: page.route });
+  // Typed secrets do not follow the person to another section.
+  if (lastRoute !== undefined && lastRoute !== page.route) purgeSecrets();
+  lastRoute = page.route;
+  persist();
 }
+
+let persistTimer: number | undefined;
+/** The page's saved state: the section and the non-secret drafts. A typed secret is never part of it. */
+function persist(): void {
+  if (persistTimer !== undefined) clearTimeout(persistTimer);
+  persistTimer = window.setTimeout(() => { persistTimer = undefined; if (current) api.setState({ route: current.page.route, drafts: snapshotDrafts() }); }, 150);
+}
+
+/** Draws again unless an input method is composing text (a redraw would cut the composition). */
+function requestDraw(): void {
+  if (!current) return;
+  if (composing) { deferredDraw = true; return; }
+  draw(current);
+}
+
+window.addEventListener("compositionstart", () => { composing = true; }, true);
+window.addEventListener("compositionend", () => { composing = false; if (deferredDraw) { deferredDraw = false; requestDraw(); } }, true);
+window.addEventListener("pagehide", () => purgeSecrets());
+window.addEventListener("beforeunload", () => { if (hasUnsavedEdits()) persist(); });
+
+configureForms({ send, redraw: requestDraw, announce: (level, text) => notice(level, text), changed: persist });
+restoreDrafts((() => { const saved: unknown = api.getState(); return typeof saved === "object" && saved !== null ? Reflect.get(saved, "drafts") : undefined; })());
 
 function notice(level: "info" | "error", text: string): void {
   const live = document.getElementById("live");
@@ -212,7 +255,8 @@ window.addEventListener("message", (ev: MessageEvent<unknown>) => {
     if (m.seq <= lastSeq) return;
     lastSeq = m.seq;
     current = { shell: m.shell, page: m.page };
-    draw(current);
+    requestDraw();
   } else if (m.type === "notice") notice(m.level, m.text);
+  else if (m.type === "form.result") applyResult(m);
 });
 send({ type: "ready" });

@@ -2,7 +2,7 @@
 // the host maps the id to an extension command here. The page can never name a command, a gateway method or a path, and every
 // command it reaches asks for the same confirmations as when started from the sidebar or the Command Palette.
 
-export const ROUTES = ["overview", "operations", "permissions", "connections", "agents", "managed", "providers", "browser", "diagnostics", "tools.activity", "tools.reviews", "tools.skills", "tools.memory"] as const;
+export const ROUTES = ["overview", "operations", "permissions", "connections", "authentication", "agents", "managed", "providers", "browser", "diagnostics", "settings", "tools.activity", "tools.reviews", "tools.skills", "tools.memory"] as const;
 export type Route = (typeof ROUTES)[number];
 export const isRoute = (v: unknown): v is Route => typeof v === "string" && (ROUTES as readonly string[]).includes(v);
 
@@ -13,7 +13,7 @@ export type ModeId = (typeof MODE_IDS)[number];
 export const isModeId = (v: unknown): v is ModeId => typeof v === "string" && (MODE_IDS as readonly string[]).includes(v);
 export type ActionSpec =
   | { kind: "command"; command: string; target?: TargetKind }
-  | { kind: "ui"; ui: "select-agent" | "filter-agents" | "filter-activity" | "select-operation" | "filter-operation-kind" | "filter-operation-state" | "oauth-page" | "select-managed" };
+  | { kind: "ui"; ui: "select-agent" | "filter-agents" | "filter-activity" | "select-operation" | "filter-operation-kind" | "filter-operation-state" | "oauth-page" | "select-managed" | "auth-tab" | "connections-tab" };
 
 const cmd = (command: string, target?: TargetKind): ActionSpec => (target ? { kind: "command", command, target } : { kind: "command", command });
 
@@ -93,6 +93,8 @@ export const ACTIONS = {
   "ui.operation.filterState": { kind: "ui", ui: "filter-operation-state" },
   "ui.oauth.page": { kind: "ui", ui: "oauth-page" },
   "ui.managed.select": { kind: "ui", ui: "select-managed" },
+  "ui.auth.tab": { kind: "ui", ui: "auth-tab" },
+  "ui.connections.tab": { kind: "ui", ui: "connections-tab" },
 } as const satisfies Record<string, ActionSpec>;
 
 export type ActionId = keyof typeof ACTIONS;

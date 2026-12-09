@@ -4,10 +4,12 @@
 import { diagnosticsChecks, elapsed, fallbacks, healthWord, redactReport, type Health, type UiState } from "../models.js";
 import type { Button, Route } from "./actions.js";
 import { LOGIN_EXPLAINER, MANUAL_CHAT_NOTE, MANUAL_CHAT_STEPS, MODE_WORDS, VOCABULARY, plain, ago, truncate } from "./copy.js";
-import type { Badge, Block, Item, NavGroup, Page, Shell, Tone } from "./blocks.js";
+import type { Badge, Block, Forms, Item, NavGroup, Page, Shell, Tone } from "./blocks.js";
 import { operationsPage, permissionsPage } from "./pages-core.js";
 import { managedBlocks } from "./managed-page.js";
-import { noAuthBanner, oauthBlocks, oauthView, waysIn } from "./oauth-page.js";
+import { authenticationBlocks, oauthView, type AuthTab } from "./oauth-page.js";
+import { connectionsBlocks, type ConnTab } from "./connections-page.js";
+import { settingsBlocks } from "./settings-page.js";
 import { agentSummaries, approvalsWaiting, browserSummary, connectionSummaries, gatewaySummary, GROUP_LABELS, modeWords, nextAction, operationsView, policyView, providerSummaries, readiness, workspaceSummary, type AgentGroup, type AgentSummary, type Summary } from "./selectors.js";
 import type { Topic } from "./store.js";
 
@@ -23,11 +25,17 @@ export interface ViewState {
   oauthOffset: number;
   /** Managed agents page: the agent whose details are open. */
   selectedManaged?: string | undefined;
+  /** Authentication page: the section being shown. */
+  authTab: AuthTab;
+  /** Connections page: the transport being shown. */
+  connTab: ConnTab;
+  /** Settings page: the search words. */
+  settingsQuery: string;
 }
-export const freshView = (): ViewState => ({ agentFilter: "all", activityFilter: "", opKind: "all", opState: "all", oauthOffset: 0 });
+export const freshView = (): ViewState => ({ agentFilter: "all", activityFilter: "", opKind: "all", opState: "all", oauthOffset: 0, authTab: "overview", connTab: "overview", settingsQuery: "" });
 
 export const TITLES: Record<Route, string> = {
-  overview: "Overview", operations: "Operations", permissions: "Permissions", connections: "Connections",
+  overview: "Overview", operations: "Operations", permissions: "Permissions", connections: "Connections", authentication: "Authentication", settings: "Settings",
   agents: "Chat Tasks", managed: "Managed Agents", providers: "Providers", browser: "Browser", diagnostics: "Diagnostics",
   "tools.activity": "Activity & Approvals", "tools.reviews": "Reviews & Experiments", "tools.skills": "Skills", "tools.memory": "Memory",
 };
@@ -76,9 +84,9 @@ export function shellOf(st: UiState, route: Route): Shell {
       { label: "Providers", status: providers.every((x) => x.health === "connected") ? "Connected" : p.status, tone: p.tone, icon: p.icon, route: "providers" },
     ],
     nav: [
-      { label: "Core", items: [item("overview", "home"), item("operations", "pulse", waiting, `${waiting} approval${waiting === 1 ? "" : "s"} waiting`), item("permissions", "shield"), item("connections", "plug", oauthView(st).pending, `${oauthView(st).pending} OAuth connection${oauthView(st).pending === 1 ? "" : "s"} awaiting approval`)] },
+      { label: "Core", items: [item("overview", "home"), item("operations", "pulse", waiting, `${waiting} approval${waiting === 1 ? "" : "s"} waiting`), item("permissions", "shield"), item("connections", "plug"), item("authentication", "key", oauthView(st).pending, `${oauthView(st).pending} OAuth connection${oauthView(st).pending === 1 ? "" : "s"} awaiting approval`)] },
       { label: "Integrations", items: [item("agents", "comment-discussion", needs, `${needs} need${needs === 1 ? "s" : ""} you`), item("managed", "robot"), item("providers", "account"), item("browser", "browser")] },
-      { label: "Advanced", items: [item("tools.activity", "tools"), item("diagnostics", "debug-alt")] },
+      { label: "Advanced", items: [item("settings", "settings-gear"), item("tools.activity", "tools"), item("diagnostics", "debug-alt")] },
     ],
   };
 }
@@ -189,7 +197,7 @@ function agents(st: UiState, v: ViewState): Block[] {
 
 // ------------------------------------------------------------------------------------------------ providers and browser
 
-function providers(st: UiState): Block[] {
+function providers(st: UiState, forms: Forms): Block[] {
   const blocks: Block[] = [{ t: "banner", tone: "neutral", icon: "info", title: "You sign in yourself", text: "CodeMCP opens the provider's sign-in page; you log in, including any code or passkey. It never reads cookies, passwords or page text. Until a check succeeds the state stays not verified." }];
   const list = providerSummaries(st);
   blocks.push({
@@ -204,10 +212,12 @@ function providers(st: UiState): Block[] {
     }),
   });
   blocks.push({ t: "disclosure", summary: "What do these buttons do?", open: true, blocks: [{ t: "terms", items: LOGIN_EXPLAINER }] });
+  const form = forms.get("settings.providers");
+  if (form) blocks.push({ t: "form", form });
   return blocks;
 }
 
-function browser(st: UiState): Block[] {
+function browser(st: UiState, forms: Forms): Block[] {
   const s = browserSummary(st);
   const b = st.browser;
   const blocks: Block[] = [{ t: "banner", tone: s.tone, icon: s.icon, title: `${s.title}: ${s.status}`, ...(s.detail ? { text: s.detail } : {}) }];
@@ -228,34 +238,8 @@ function browser(st: UiState): Block[] {
     ...(b && b.sessions.length > 0 ? [{ label: "Close all sessions…", icon: "close-all", action: "browser.closeAll" as const, danger: true }] : []),
   ];
   blocks.push({ t: "buttons", label: "Browser actions", items: acts });
-  return blocks;
-}
-
-function connections(st: UiState): Block[] {
-  const blocks: Block[] = [];
-  const ban = noAuthBanner(st);
-  if (ban) blocks.push(ban);
-  const conn = connectionSummaries(st.snapshot);
-  const word = (id: string): string => conn.find((c) => c.id === id)?.status ?? "Not reported";
-  const prov = providerSummaries(st);
-  blocks.push({ t: "heading", text: "Ways in, each on its own", level: 2 });
-  blocks.push(waysIn(st, {
-    openai: word("openai"),
-    cloudflare: `Named: ${word("cloudflare-named")} · Quick: ${word("cloudflare-quick")}`,
-    providers: prov.length === 0 ? "Not reported" : prov.every((p) => p.status === prov[0]!.status) ? prov[0]!.status : prov.map((p) => `${p.title}: ${p.status}`).join(", "),
-  }));
-  blocks.push(...oauthBlocks(st));
-  blocks.push({ t: "heading", text: "Local MCP and tunnels", level: 2 });
-  blocks.push({ t: "text", text: "These are the ways an MCP client (the caller of CodeMCP's tools) reaches CodeMCP. Local MCP, when you turn it on, listens on this machine only; a tunnel makes it reachable from a hosted client, and each one asks for confirmation before it publishes anything. Chat providers (ChatGPT Web, Claude Chat) are under Providers, and the runtime browser adapter is under Browser." });
-  blocks.push({ t: "list", label: "Connections", items: conn.map((c) => itemOf(c)) });
-  blocks.push({ t: "disclosure", summary: "Advanced: how each connection is authenticated", blocks: [{ t: "terms", items: [
-    { term: "Local MCP", text: "Off by default. While on it listens on loopback only, protected by a random bearer token that changes each time it is turned on or the gateway restarts. While off there is no socket and no token. The token is never shown here; Copy connection asks first." },
-    { term: "OpenAI Secure Tunnel", text: "Outbound only: nothing listens for inbound connections. OpenAI authenticates with your API key, which lives in the editor's secret storage." },
-    { term: "Cloudflare Named Tunnel", text: "A public hostname behind Cloudflare Access. Every request must carry a valid Access token for your team and audience." },
-    { term: "Cloudflare Quick Tunnel", text: "A random public URL protected only by a bearer token. For development, never for a sensitive workspace." },
-    { term: "OAuth", text: "Its own HTTPS origin served by CodeMCP. A client signs in there and you approve it once in the editor; access can be revoked. It is separate from the tunnels above and never falls back to a bearer token or to no authentication." },
-  ] }] });
-  blocks.push({ t: "buttons", label: "More", items: [{ label: "Open settings", icon: "gear", action: "settings.open" }] });
+  const form = forms.get("settings.browser");
+  if (form) blocks.push({ t: "heading", text: "Settings", level: 2 }, { t: "form", form });
   return blocks;
 }
 
@@ -347,17 +331,19 @@ function memory(st: UiState): Block[] {
   return blocks;
 }
 
-export function pageOf(route: Route, st: UiState, v: ViewState): Page {
+export function pageOf(route: Route, st: UiState, v: ViewState, forms: Forms = new Map()): Page {
   const blocks: Block[] = (() => {
     switch (route) {
       case "overview": return overview(st);
       case "operations": return operationsPage(st, v);
       case "permissions": return permissionsPage(st);
       case "agents": return agents(st, v);
-      case "managed": return managedBlocks(st, v.selectedManaged);
-      case "providers": return providers(st);
-      case "browser": return browser(st);
-      case "connections": return connections(st);
+      case "managed": return managedBlocks(st, v.selectedManaged, forms);
+      case "providers": return providers(st, forms);
+      case "browser": return browser(st, forms);
+      case "connections": return connectionsBlocks(st, v.connTab, forms);
+      case "authentication": return authenticationBlocks(st, v.authTab);
+      case "settings": return settingsBlocks(v.settingsQuery, forms);
       case "diagnostics": return diagnostics(st);
       case "tools.activity": return activity(st, v);
       case "tools.reviews": return reviews(st);
@@ -378,7 +364,9 @@ export function topicsFor(route: Route): Topic[] {
     case "managed": return ["managed", "managedDetail"];
     case "providers": return ["providers"];
     case "browser": return ["providers"];
-    case "connections": return ["info", "oauth", "oauthGrants"];
+    case "connections": return ["info"];
+    case "authentication": return ["info", "oauth", "oauthGrants"];
+    case "settings": return [];
     case "diagnostics": return ["info", "providers"];
     case "tools.activity": return ["audit"];
     case "tools.reviews": return ["work"];

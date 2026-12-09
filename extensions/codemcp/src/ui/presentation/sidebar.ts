@@ -47,7 +47,7 @@ export function workspaceRows(st: UiState): Node[] {
   rows.push(tint({ id: "ws.workspace", label: w.title, description: w.status, tooltip: `${w.title}: ${w.status}${w.detail ? `\n${w.detail}` : ""}`, icon: w.icon, context: st.snapshot.coordination.role === "holder" ? "ws.holder" : "ws.other", command: open("overview") }, w.tone));
   rows.push(tint({ id: "ws.gateway", label: g.title, description: g.status, tooltip: `${g.title}: ${g.status}${g.detail ? `\n${g.detail}` : ""}`, icon: g.icon, context: "gateway", command: open(g.health === "connected" ? "connections" : "diagnostics") }, g.tone));
   const oa = oauthRow(st);
-  if (oa) rows.push(tint({ id: "ws.connections", label: "Connections", description: oa.description, tooltip: oa.tooltip, icon: oa.icon, context: "ws.connections", command: open("connections") }, oa.tone));
+  if (oa) rows.push(tint({ id: "ws.connections", label: "Authentication", description: oa.description, tooltip: oa.tooltip, icon: oa.icon, context: "ws.connections", command: open("authentication") }, oa.tone));
   const mr = managedRow(st);
   if (mr) rows.push(tint({ id: "ws.managed", label: "Managed agents", description: mr.description, tooltip: mr.tooltip, icon: mr.icon, context: "ws.managed", command: open("managed") }, mr.tone));
   const pv = policyView(st);

@@ -2,13 +2,14 @@ import * as vscode from "vscode";
 import { sanitizeDiagnostic } from "@codemcp/protocol";
 import type { Approvals } from "./approvals.js";
 import { cancelAgent, checkReadiness, chooseBrowser, configureConnector, copyResult, disableManaged, enableManaged, setMaxAgents, setProfileFolder, showAgents, type ManagedFlowDeps } from "./managed-flow.js";
-import { isManagedAgentId } from "./managed.js";
+import { isManagedAgentId, type ManagedConfig } from "./managed.js";
 import { vscodeManagedFlowUi } from "./managed-vscode.js";
 import { copyUrl, disableOAuth, enableOAuth, reviewPending, revokeAll, revokeGrant, setMode as setAuthMode, setPublicUrl, showClients, testConnection, type OAuthFlowDeps } from "./oauth-flow.js";
 import type { OAuthConsent } from "./oauth-consent.js";
 import { AUTH_MODES, GRANT_ID, isAuthMode, MODE_LABELS, type AuthMode } from "./oauth.js";
 import { vscodeOAuthFlowUi } from "./oauth-vscode.js";
 import { ControlCenter, CONTROL_CENTER_TYPE } from "./control-center.js";
+import type { FormHost } from "./forms/host.js";
 import { diagnosticsText, type AgentRow, type Features, type OperationView, type ProviderRow } from "./models.js";
 import { pageOf, freshView, topicsFor } from "./presentation/pages.js";
 import { isModeId, ROUTES, type ModeId } from "./presentation/actions.js";
@@ -34,6 +35,8 @@ export interface PanelDeps {
   features(): Features;
   log(line: string): void;
   extensionUri: vscode.Uri;
+  /** The editable forms of the Control Center (settings and secrets behind trusted ports). */
+  forms: FormHost;
   /** Called when a fact the status bar shows (mode, operations, approvals) may have changed. */
   onFacts?(): void;
 }
@@ -100,7 +103,7 @@ function idOf(arg: unknown): string | undefined {
 }
 
 /** Registers the three sidebar views, the Control Center and the commands behind both. */
-export function registerPanels(context: vscode.ExtensionContext, d: PanelDeps): { refresh(): void; model(name: string): Promise<unknown>; stats(): Record<string, number>; message(raw: unknown): Promise<unknown>; force: PresentationStore["force"]; ops: OpsFlowDeps; statusLines(): string[] } {
+export function registerPanels(context: vscode.ExtensionContext, d: PanelDeps): { refresh(): void; model(name: string): Promise<unknown>; stats(): Record<string, number>; message(raw: unknown): Promise<unknown>; force: PresentationStore["force"]; ops: OpsFlowDeps; statusLines(): string[]; formsChanged(): void; managedSettings(): ManagedConfig | undefined; refreshManaged(): Promise<void> } {
   const store = new PresentationStore({
     snapshot: d.snapshot,
     gateway: d.gateway,
@@ -124,7 +127,7 @@ export function registerPanels(context: vscode.ExtensionContext, d: PanelDeps): 
   const watch = store.watch([]);
   const syncWatch = (): void => { watch.set((Object.keys(trees) as Name[]).filter((n) => views[n].visible).flatMap((n) => SHOWS[n])); };
 
-  const center = new ControlCenter({ store, extensionUri: d.extensionUri, log: d.log, run: (command, ...args) => vscode.commands.executeCommand(command, ...args) });
+  const center = new ControlCenter({ store, extensionUri: d.extensionUri, log: d.log, forms: d.forms, run: (command, ...args) => vscode.commands.executeCommand(command, ...args) });
   const redraw = (changed: ReadonlySet<Topic | "snapshot">): void => {
     for (const n of Object.keys(trees) as Name[]) if (changed.has("snapshot") || SHOWS[n].some((t) => changed.has(t))) trees[n].refresh();
     if (changed.has("agents")) { const rows = store.state().agents; if (rows) void closeFinishedChats({ gateway: d.gateway }, rows, closedChats); }
@@ -343,6 +346,9 @@ export function registerPanels(context: vscode.ExtensionContext, d: PanelDeps): 
     },
     stats: () => ({ watched: store.watchedTopics().size, ...Object.fromEntries(Object.entries(store.stats.byTopic).map(([k, v]) => [`fetched_${k}`, v])), fetches: store.stats.fetches, changes: store.stats.changes, redraws: Object.values(trees).reduce((n, t) => n + t.redraws, 0), topics: TOPICS.length, ...center.counters() }),
     message: (raw: unknown) => center.receive(raw),
+    formsChanged: () => center.formsChanged(),
+    managedSettings: () => store.state().managed?.config,
+    refreshManaged: () => store.fetch(["managed"]),
     force: (patch) => store.force(patch),
     ops,
     statusLines: () => {

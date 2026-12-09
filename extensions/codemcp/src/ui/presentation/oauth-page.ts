@@ -1,4 +1,4 @@
-// What the Connections page and the sidebar say about OAuth, as plain data derived from the gateway's `oauth.*` answers. It is
+// What the Authentication page and the sidebar say about OAuth, as plain data derived from the gateway's `oauth.*` answers. It is
 // one more way an MCP client reaches CodeMCP and is never merged with the tunnels or the chat providers: each has its own
 // label. Nothing is "ready" unless the gateway said `ready` and the last self-test (when there was one) passed. No token, code
 // or secret exists in this data; client names are neutralised text.
@@ -116,7 +116,7 @@ export function grantItem(g: OAuthGrant, st: UiState): Item {
   return { id: `grant.${g.id}`, title: shown(g.clientDisplay, 80), subtitle: shown(identityLabel(g.identity, hostOf(g)), 120), status, meta, ...(actions.length ? { actions } : {}) };
 }
 
-function authorizedClients(st: UiState): Block[] {
+export function authorizedClients(st: UiState): Block[] {
   const blocks: Block[] = [{ t: "heading", text: "Authorized clients", level: 2 }];
   const page = st.oauthGrants;
   if (!page) {
@@ -149,61 +149,98 @@ export function noAuthBanner(st: UiState): Block | undefined {
     : undefined;
 }
 
-/** The four ways in and out that people confuse, one line each with its own label and state (never merged). */
-export function waysIn(st: UiState, others: { openai: string; cloudflare: string; providers: string }): Block {
-  const v = oauthView(st);
-  return { t: "facts", items: [
-    { k: "OAuth connection (MCP clients)", v: v.badge.label },
-    { k: "OpenAI Secure Tunnel", v: others.openai },
-    { k: "Cloudflare ingress", v: others.cloudflare },
-    { k: "Chat providers (ChatGPT Web, Claude Chat)", v: `${others.providers} — managed under Providers` },
-  ] };
+export const AUTH_TABS = ["overview", "clients", "configuration", "diagnostics"] as const;
+export type AuthTab = (typeof AUTH_TABS)[number];
+export const isAuthTab = (v: unknown): v is AuthTab => typeof v === "string" && (AUTH_TABS as readonly string[]).includes(v);
+const AUTH_TAB_LABELS: Record<AuthTab, string> = { overview: "Overview", clients: "Authorized clients", configuration: "Configuration", diagnostics: "Diagnostics" };
+
+/**
+ * What is known about the two different things people mix up. Discovery: the gateway's own self-test of its metadata and
+ * endpoints. Client authorization: a real client that signed in and was approved here. A passing discovery test never says the
+ * second one happened, and a failure the gateway reported (for example invalid_client) stays visible as the failure it is.
+ */
+export function authenticationVerdict(st: UiState): { discovery: string; clients: string } {
+  const s = st.oauth;
+  if (!s) return { discovery: "Discovery checks: not reported", clients: "Client authorization: not reported" };
+  const t = s.lastSelfTest;
+  const discovery = t === undefined ? "Discovery checks not run yet" : t.ok ? "Discovery checks passed" : "Discovery checks failed";
+  const clients = s.grants.active > 0 ? `${s.grants.active} client${s.grants.active === 1 ? "" : "s"} authorized` : "Client authorization not verified (no client has signed in and been approved)";
+  return { discovery, clients };
 }
 
-export function oauthSection(st: UiState): Block[] {
-  const v = oauthView(st);
+function tabs(tab: AuthTab, v: OAuthView): Block {
+  return { t: "filters", label: "Authentication sections", items: AUTH_TABS.map((id) => ({ label: AUTH_TAB_LABELS[id], ...(id === "clients" && v.status ? { count: v.status.grants.active } : {}), action: "ui.auth.tab" as const, target: id, active: id === tab })) };
+}
+
+function overviewTab(st: UiState, v: OAuthView): Block[] {
   const s = v.status;
-  const blocks: Block[] = [{ t: "heading", text: "MCP clients (OAuth)", level: 2 }];
-  blocks.push({ t: "text", text: "OAuth lets a remote MCP client connect through a stable HTTPS URL that you own. The client signs in at CodeMCP, you approve it once here in the editor, and you can revoke it any time. Choosing OAuth does not publish a tunnel: you route your own tunnel or proxy to the local address shown below." });
+  const verdict = authenticationVerdict(st);
+  const blocks: Block[] = [];
   const errorText = s?.error ? plain(`${s.error.code}: ${s.error.message}`, 240) : undefined;
-  blocks.push({ t: "banner", tone: v.badge.tone, icon: v.badge.icon, title: `OAuth: ${v.badge.label}`, ...(errorText ? { text: errorText } : st.oauthError && !s ? { text: plain(st.oauthError, 240) } : {}) });
-  const mode = currentMode(st);
-  blocks.push({ t: "radios", label: "How MCP clients authenticate", hint: "Choosing a mode asks for confirmation when it exposes more or turns something off.", action: "oauth.setMode", items: (["oauth", "bearer", "none"] as const).map((m) => ({ id: m, label: MODE_LABELS[m].label, text: MODE_LABELS[m].text, checked: mode === m })) });
+  blocks.push({ t: "banner", tone: v.badge.tone, icon: v.badge.icon, title: `OAuth: ${v.badge.label}`, text: errorText ?? (s ? `${verdict.discovery} · ${verdict.clients}` : plain(st.oauthError ?? "The gateway has not reported the OAuth state yet.", 240)) });
+  if (v.pending > 0) blocks.push({ t: "banner", tone: "warn", icon: "bell", title: `${v.pending} connection${v.pending === 1 ? "" : "s"} awaiting your approval`, text: "A client asked to connect. You decide in the editor; nothing is approved without you.", actions: [{ label: "Review pending connection…", icon: "bell", action: "oauth.reviewPending", primary: true }] });
   if (s) {
     blocks.push({ t: "facts", items: [
       { k: "Stable HTTPS URL", v: s.issuer !== "" ? plain(s.issuer, 200) : "Not set" },
       { k: "MCP URL (give this to the client)", v: s.mcpUrl !== "" ? plain(s.mcpUrl, 240) : "Not available yet" },
-      { k: "Route your tunnel or proxy to", v: s.localOriginUrl !== "" ? plain(s.localOriginUrl, 200) : "Not available yet" },
-      { k: "Last test", v: s.lastSelfTest ? `${s.lastSelfTest.ok ? "Passed" : "Failed"} ${ago(st.now - s.lastSelfTest.at)}` : "Not run yet" },
+      { k: "Permissions offered", v: s.scopesOffered.length > 0 ? s.scopesOffered.map((x) => `${scopeInfo(x).word}${scopeInfo(x).high ? " (high risk)" : ""}`).join(", ") : "Not reported" },
       { k: "Authorized clients", v: `${s.grants.active} active of ${s.grants.total}` },
     ] });
     if (s.issuerChanged) blocks.push({ t: "banner", tone: "warn", icon: "warning", title: "The public URL changed", text: "Clients approved for the earlier URL stop working until they connect again." });
   }
-  const copy: Button = { label: "Copy MCP URL", icon: "copy", action: "oauth.copyUrl", ...(v.copyBlocked !== undefined ? { disabledReason: v.copyBlocked } : { primary: true }) };
   const toggle: Button = s?.enabled === true ? { label: "Disable", icon: "debug-stop", action: "oauth.disable" } : { label: "Enable", icon: "play", action: "oauth.enable", primary: true };
   blocks.push({ t: "buttons", label: "OAuth actions", items: [
     toggle,
-    { label: s?.issuer ? "Change HTTPS URL…" : "Set HTTPS URL…", icon: "link", action: "oauth.setPublicUrl" },
-    copy,
-    { label: "Test connection", icon: "beaker", action: "oauth.test", ...(s?.enabled === true ? {} : { disabledReason: "Turn OAuth on first." }) },
-    ...(v.pending > 0 ? [{ label: "Review pending connection…", icon: "bell", action: "oauth.reviewPending" as const, primary: true }] : []),
+    { label: "Copy MCP URL", icon: "copy", action: "oauth.copyUrl", ...(v.copyBlocked !== undefined ? { disabledReason: v.copyBlocked } : { primary: true }) },
+    { label: "Run discovery check", icon: "beaker", action: "oauth.test", ...(s?.enabled === true ? {} : { disabledReason: "Turn OAuth on first." }) },
+  ] });
+  blocks.push({ t: "text", small: true, text: "A discovery check only proves CodeMCP's own metadata and endpoints answer. It does not prove that a client such as ChatGPT can sign in; that is shown under Authorized clients once a client has been approved." });
+  return blocks;
+}
+
+function configurationTab(st: UiState, v: OAuthView): Block[] {
+  const s = v.status;
+  const mode = currentMode(st);
+  const blocks: Block[] = [{ t: "text", text: "OAuth lets a remote MCP client connect through a stable HTTPS URL that you own. The client signs in at CodeMCP, you approve it once in the editor, and you can revoke it any time. Choosing OAuth does not publish a tunnel: route your own tunnel or proxy to the local address shown below." }];
+  blocks.push({ t: "radios", label: "How MCP clients authenticate", hint: "Choosing a mode asks for confirmation when it exposes more or turns something off.", action: "oauth.setMode", items: (["oauth", "bearer", "none"] as const).map((m) => ({ id: m, label: MODE_LABELS[m].label, text: MODE_LABELS[m].text, checked: mode === m })) });
+  if (s) blocks.push({ t: "facts", items: [
+    { k: "Stable HTTPS URL", v: s.issuer !== "" ? plain(s.issuer, 200) : "Not set" },
+    { k: "Route your tunnel or proxy to", v: s.localOriginUrl !== "" ? plain(s.localOriginUrl, 200) : "Not available yet" },
+  ] });
+  blocks.push({ t: "buttons", label: "OAuth configuration", items: [{ label: s?.issuer ? "Change HTTPS URL…" : "Set HTTPS URL…", icon: "link", action: "oauth.setPublicUrl" }] });
+  blocks.push({ t: "text", small: true, text: "The HTTPS URL, the local port and the permissions offered are decided by the gateway and the existing commands; this page does not change them on its own." });
+  return blocks;
+}
+
+function diagnosticsTab(st: UiState, v: OAuthView): Block[] {
+  const s = v.status;
+  const blocks: Block[] = [{ t: "text", small: true, text: "Discovery health: whether CodeMCP's own metadata and endpoints answer. It says nothing about whether a client has authorized." }];
+  if (s?.error) blocks.push({ t: "banner", tone: "error", icon: "error", title: "The gateway reported a problem", text: plain(`${s.error.code}: ${s.error.message}`, 240) });
+  blocks.push({ t: "facts", items: [
+    { k: "Last discovery check", v: s?.lastSelfTest ? `${s.lastSelfTest.ok ? "Passed" : "Failed"} ${ago(st.now - s.lastSelfTest.at)}` : "Not run yet" },
+    { k: "State", v: s ? `${s.state}${s.error ? `, ${plain(s.error.code, 60)}` : ""}` : "No OAuth state from the gateway" },
+    { k: "Local port", v: s !== undefined && s.port !== null ? String(s.port) : "Chosen by the gateway" },
+    { k: "Local development origin (http://127.0.0.1)", v: s ? (s.devLoopback ? "On: for local clients and tests only" : "Off") : "Not reported" },
   ] });
   if (st.oauthTest) {
-    blocks.push({ t: "list", label: "Connection test", items: st.oauthTest.checks.map((c): Item => ({ id: `check.${c.id}`, title: plain(c.id.replace(/[._:-]+/g, " "), 60), ...(c.detail !== "" ? { subtitle: plain(c.detail, 200) } : {}), status: c.ok ? fixed("Passed", "ok", "pass") : fixed("Failed", "error", "error") })), empty: { title: "No checks", text: "The gateway reported no checks." } });
+    blocks.push({ t: "list", label: "Discovery checks", items: st.oauthTest.checks.map((c): Item => ({ id: `check.${c.id}`, title: plain(c.id.replace(/[._:-]+/g, " "), 60), ...(c.detail !== "" ? { subtitle: plain(c.detail, 200) } : {}), status: c.ok ? fixed("Passed", "ok", "pass") : fixed("Failed", "error", "error") })), empty: { title: "No checks", text: "The gateway reported no checks." } });
   }
-  blocks.push({ t: "disclosure", summary: "Advanced", blocks: [
-    { t: "facts", items: [
-      { k: "Local port", v: s !== undefined && s.port !== null ? String(s.port) : "Chosen by the gateway" },
-      { k: "Permissions offered", v: s && s.scopesOffered.length > 0 ? s.scopesOffered.map((x) => `${scopeInfo(x).word}${scopeInfo(x).high ? " (high risk)" : ""}`).join(", ") : "Not reported" },
-      { k: "Local development origin (http://127.0.0.1)", v: s ? (s.devLoopback ? "On: for local clients and tests only" : "Off") : "Not reported" },
-      { k: "Diagnostics", v: s ? `State ${s.state}${s.error ? `, ${plain(s.error.code, 60)}` : ""}${s.lastSelfTest ? `, last test ${s.lastSelfTest.ok ? "passed" : "failed"}` : ""}` : "No OAuth state from the gateway" },
-    ] },
-    { t: "text", small: true, text: "The port, offered permissions and the development origin are decided by the gateway; they are shown here so a problem can be described without any token or secret." },
-  ] });
   blocks.push({ t: "disclosure", summary: "Troubleshooting", blocks: [{ t: "steps", label: "Troubleshooting", items: OAUTH_TROUBLESHOOTING, bullets: true }] });
   return blocks;
 }
 
-export function oauthBlocks(st: UiState): Block[] {
-  return [...oauthSection(st), ...authorizedClients(st)];
+/** The Authentication page: one short screen per section, so status, clients, configuration and diagnostics are not stacked. */
+export function authenticationBlocks(st: UiState, tab: AuthTab): Block[] {
+  const v = oauthView(st);
+  const blocks: Block[] = [];
+  const ban = noAuthBanner(st);
+  if (ban) blocks.push(ban);
+  blocks.push(tabs(tab, v));
+  switch (tab) {
+    case "overview": blocks.push(...overviewTab(st, v)); break;
+    case "clients": blocks.push(...authorizedClients(st)); break;
+    case "configuration": blocks.push(...configurationTab(st, v)); break;
+    case "diagnostics": blocks.push(...diagnosticsTab(st, v)); break;
+  }
+  return blocks;
 }

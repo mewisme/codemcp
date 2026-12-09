@@ -189,3 +189,57 @@ tr.selected > th, tr.selected > td { background: var(--vscode-list-inactiveSelec
 .vscode-high-contrast th.current, .vscode-high-contrast td.current, .vscode-high-contrast .radio:has(input:checked) { background: transparent; outline: 2px solid var(--vscode-contrastActiveBorder, var(--vscode-focusBorder)); outline-offset: -2px; }
 .vscode-high-contrast .btn.disabled { opacity: 1; border-style: dashed; }
 @media (forced-colors: active) { th.current, td.current { forced-color-adjust: none; background: Highlight; color: HighlightText; } .btn.disabled { opacity: 1; border-style: dashed; } }
+
+/* editable forms */
+.form { margin: 14px 0; padding: 12px 14px; border: 1px solid var(--vscode-panel-border, var(--vscode-widget-border, transparent)); border-radius: 3px; max-width: 640px; }
+.form h3 { margin-top: 0; }
+.field { display: flex; flex-direction: column; gap: 3px; margin: 14px 0; min-width: 0; }
+.field > label, .field-label { font-weight: 600; }
+.field input[type="text"], .field input[type="url"], .field input[type="number"], .field input[type="password"], .field textarea, .field select {
+  font: inherit; width: 100%; max-width: 100%; padding: 4px 8px; color: var(--vscode-input-foreground); background: var(--vscode-input-background);
+  border: 1px solid var(--vscode-input-border, var(--vscode-contrastBorder, var(--vscode-panel-border, currentColor))); border-radius: 2px;
+}
+.field select { color: var(--vscode-dropdown-foreground, var(--vscode-input-foreground)); background: var(--vscode-dropdown-background, var(--vscode-input-background)); }
+.field textarea { resize: vertical; font-family: var(--vscode-editor-font-family, monospace); }
+.field input:focus-visible, .field textarea:focus-visible, .field select:focus-visible, .switch input:focus-visible, .check input:focus-visible { outline: 1px solid var(--vscode-focusBorder); outline-offset: 1px; }
+.field[aria-hidden] { display: none; }
+.field.dirty { border-left: 3px solid var(--vscode-focusBorder, currentColor); padding-left: 10px; margin-left: -13px; }
+.field.invalid input, .field.invalid textarea, .field.invalid select { border-color: var(--vscode-inputValidation-errorBorder, var(--vscode-errorForeground)); }
+.dirty-mark { font-weight: 400; color: var(--vscode-descriptionForeground); }
+.switch { display: flex; align-items: center; gap: 8px; }
+.switch label { font-weight: 600; cursor: pointer; }
+.switch input, .check input { flex: none; margin: 0; accent-color: var(--vscode-focusBorder, auto); }
+.checks { display: flex; flex-wrap: wrap; gap: 6px 16px; }
+.check { display: inline-flex; align-items: center; gap: 6px; }
+.field-help, .field-meta, .field-note { margin: 0; font-size: .92em; color: var(--vscode-descriptionForeground); overflow-wrap: anywhere; }
+.field-meta { font-size: .86em; }
+.field-error { display: flex; gap: 6px; align-items: flex-start; margin: 2px 0; color: var(--vscode-errorForeground); overflow-wrap: anywhere; }
+.readonly-value { font-family: var(--vscode-editor-font-family, monospace); overflow-wrap: anywhere; }
+.secret-line { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; }
+.conflict { padding: 8px 10px; border: 1px solid var(--vscode-editorWarning-foreground, currentColor); border-radius: 3px; }
+.conflict .actions { margin: 6px 0 0; }
+.link-btn { align-self: flex-start; background: transparent; border-color: transparent; color: var(--vscode-textLink-foreground); padding-left: 0; }
+.form-actions { position: sticky; bottom: 0; padding: 8px 0; margin-top: 16px; background: var(--vscode-editor-background); }
+.form-status { display: flex; gap: 6px; align-items: flex-start; margin: 6px 0 0; overflow-wrap: anywhere; }
+.form-status.ok .codicon { color: var(--vscode-testing-iconPassed, currentColor); }
+.form-status.error { color: var(--vscode-errorForeground); }
+.banner.inline { padding: 6px 10px; }
+.btn[aria-disabled="true"] { opacity: .6; cursor: not-allowed; }
+.btn[aria-disabled="true"]:hover { filter: none; }
+.copyrow { display: flex; flex-wrap: wrap; align-items: center; gap: 6px 10px; margin: 6px 0; }
+.copy-label { color: var(--vscode-descriptionForeground); flex: 1 1 100%; font-size: .92em; }
+.copy-text { flex: 1 1 200px; min-width: 0; overflow-wrap: anywhere; padding: 3px 8px; background: var(--vscode-textCodeBlock-background); border-radius: 2px; }
+.vscode-high-contrast .field input, .vscode-high-contrast .field textarea, .vscode-high-contrast .field select, .vscode-high-contrast .form { border: 1px solid var(--vscode-contrastBorder, currentColor); }
+.vscode-high-contrast .btn[aria-disabled="true"] { opacity: 1; border-style: dashed; }
+.vscode-high-contrast .field.dirty { border-left-width: 4px; border-left-color: var(--vscode-contrastActiveBorder, var(--vscode-focusBorder)); }
+@media (forced-colors: active) { .field.dirty { border-left-color: Highlight; } .btn[aria-disabled="true"] { opacity: 1; border-style: dashed; } }
+@media (max-width: 400px) {
+  .form { padding: 10px; }
+  .field.dirty { margin-left: -10px; padding-left: 7px; }
+}
+
+/* the status chips shrink and truncate instead of pushing the page wider than a very narrow editor group */
+.chips > li { min-width: 0; max-width: 100%; }
+.chip-status { min-width: 0; }
+.chip-status .k { flex: none; }
+.chip-status .v { min-width: 0; }

@@ -124,6 +124,36 @@ exports.run = async function run() {
     assert.ok(report.startsWith("CodeMCP diagnostics") && report.includes("Native module") && report.includes("Gateway IPC"), report);
     const home = require("node:os").homedir();
     assert.ok(!report.includes(home) && !/[A-Za-z0-9_-]{32,}/.test(report), "no local path or token-like string in the copied diagnostics");
+    // Forms: a hostile form message is dropped and changes nothing; a valid one changes the real user setting and is read back; a
+    // stale one is refused; a stored secret is never part of what a form shows.
+    const settingsKey = "ast.downloadGrammars";
+    const cfg = () => vscode.workspace.getConfiguration("codemcp");
+    const fstats0 = await vscode.commands.executeCommand("_codemcp.presentationStats");
+    const good = { type: "form.submit", formId: "settings.general", schemaVersion: 1, revision: "r", mode: "all", changes: { [settingsKey]: { base: "0123456789abcdef", value: false } }, secrets: {} };
+    for (const bad of [{ ...good, formId: "settings.nothing" }, { ...good, changes: { "codemcp.ast.downloadGrammars": good.changes[settingsKey] } }, { ...good, changes: { [settingsKey]: { base: "0123456789abcdef", value: "no" } } }, { ...good, command: "workbench.action.reloadWindow" }, { ...good, secrets: { [settingsKey]: { op: "delete", base: "0123456789abcdef" } } }, { ...good, revision: undefined }]) await vscode.commands.executeCommand("_codemcp.controlCenterMessage", bad);
+    const fstats1 = await vscode.commands.executeCommand("_codemcp.presentationStats");
+    assert.equal(fstats1.ccDropped - fstats0.ccDropped, 6, "every hostile form message is dropped");
+    assert.equal(cfg().get(settingsKey), true, "a dropped form message changed nothing");
+    const form0 = await vscode.commands.executeCommand("_codemcp.formResolve", "settings.general");
+    const rev0 = form0.fields.find((f) => f.id === settingsKey).rev;
+    await vscode.commands.executeCommand("_codemcp.controlCenterMessage", { ...good, revision: form0.revision, changes: { [settingsKey]: { base: rev0, value: false } } });
+    for (let i = 0; i < 50 && cfg().get(settingsKey) !== false; i++) await new Promise((r) => setTimeout(r, 100));
+    assert.equal(cfg().get(settingsKey), false, "a valid form message wrote the setting");
+    assert.equal(cfg().inspect(settingsKey).globalValue, false, "at the user level");
+    assert.equal(cfg().inspect(settingsKey).workspaceValue, undefined, "never at the workspace level");
+    await vscode.commands.executeCommand("_codemcp.controlCenterMessage", { ...good, revision: form0.revision, changes: { [settingsKey]: { base: rev0, value: true } } });
+    await new Promise((r) => setTimeout(r, 800));
+    assert.equal(cfg().get(settingsKey), false, "a save made from a stale view is refused, not applied");
+    await cfg().update(settingsKey, undefined, vscode.ConfigurationTarget.Global);
+    const fakeKey = "sk-fake-form-key-0123456789";
+    const openai0 = await vscode.commands.executeCommand("_codemcp.formResolve", "connection.openai");
+    const keyRev = openai0.fields.find((f) => f.id === "openai.apiKey").rev;
+    await vscode.commands.executeCommand("_codemcp.controlCenterMessage", { type: "form.submit", formId: "connection.openai", schemaVersion: 1, revision: openai0.revision, mode: "all", changes: {}, secrets: { "openai.apiKey": { op: "replace", value: fakeKey, base: keyRev } } });
+    let openai1;
+    for (let i = 0; i < 50; i++) { openai1 = await vscode.commands.executeCommand("_codemcp.formResolve", "connection.openai"); if (openai1.fields.find((f) => f.id === "openai.apiKey").secret.configured) break; await new Promise((r) => setTimeout(r, 100)); }
+    assert.equal(openai1.fields.find((f) => f.id === "openai.apiKey").secret.configured, true, "the key was stored through the form");
+    assert.ok(!JSON.stringify(openai1).includes(fakeKey), "a form never carries a stored secret");
+    await vscode.commands.executeCommand("codemcp.openai.removeCredential");
     globalThis.__cmViews = true;
   }
 
