@@ -42,7 +42,7 @@ user-writable program needs your confirmation naming the file. Installed browser
 - **Sessions.** At most 3 at once, 2 per caller. A session belongs to the principal that opened it; any other principal
   gets "no such browser session". It is bound to the workspace activation that created it and is closed when the lease
   changes or ends (every 0.5 s and on every call). An Integrated Browser session is a NEW tab that CodeMCP created;
-  your own tabs are never attached to or adopted. An installed browser uses a throw-away profile (deleted on close),
+  your own tabs are never attached to or adopted. One exception avoids an empty tab: when the editor's browser is not running yet and a person's sign-in tab is the first thing to open, the extension starts the editor's browser on the sign-in address and the session uses that one page (the editor's own start page) instead of leaving an empty `about:blank` tab beside it. An installed browser uses a throw-away profile (deleted on close),
   except for provider sign-in, which uses a persistent profile under the gateway's state directory
   (`browser-profiles/auth/<provider>`, removed by Forget).
 - **Where it runs.** The gateway drives the browser (CDP, auth, journal, fencing); for the Integrated Browser the
@@ -54,7 +54,7 @@ user-writable program needs your confirmation naming the file. Installed browser
 - **URL policy.** Only `http` and `https` URLs without embedded credentials. `file:`, `chrome:`, `devtools:`,
   `javascript:`, `data:` and `view-source:` are refused before any browser is touched. Provider tabs also stay within
   the provider's origin.
-- **Login.** The person signs in by hand. Typing into a password field is refused and password values are never read.
+- **Login.** The person signs in by hand. Choosing Done checks the open tab for a signed-in page (the message box, the account menu or the chat list, and no sign-in controls); if it does not see one the tab stays open and the message says what was seen. Typing into a password field is refused and password values are never read.
   No MFA, CAPTCHA, passkey or bot-check automation; no cookie import or export; no reading of cookies or storage.
 - **Untrusted content.** Snapshots and screenshots are marked `[UNTRUSTED WEB CONTENT ...]`; structured results carry
   `untrusted: true`. Prompt injection from pages is mitigated by marking and by approvals, not prevented.

@@ -443,11 +443,19 @@ impl Manager {
             closing,
         });
         lock(&self.inner.sessions).insert(id.clone(), session.clone());
-        if let Some(u) = spec.url
-            && let Err(e) = self.navigate(spec.owner, spec.generation, &id, u).await
-        {
-            self.close(spec.owner, &id).await;
-            return Err(e);
+        if let Some(u) = spec.url {
+            let loaded = if session.conn.adopted {
+                // The editor opened the page itself: wait for it to arrive instead of navigating it again.
+                self.await_adopted(&session).await
+            } else {
+                self.navigate(spec.owner, spec.generation, &id, u)
+                    .await
+                    .map(|_| ())
+            };
+            if let Err(e) = loaded {
+                self.close(spec.owner, &id).await;
+                return Err(e);
+            }
         }
         self.describe(&session).await
     }
@@ -495,9 +503,13 @@ impl Manager {
                             .to_owned(),
                     )
                 })?;
-                let ws = tokio::time::timeout(
+                // A person's sign-in tab is what the editor's browser opens on when it is not running yet.
+                let start = (spec.generation.is_none() && spec.provider.is_some())
+                    .then_some(spec.url)
+                    .flatten();
+                let got = tokio::time::timeout(
                     Duration::from_secs(20),
-                    provider.acquire(spec.window_id),
+                    provider.acquire(spec.window_id, start),
                 )
                 .await
                 .map_err(|_| {
@@ -508,7 +520,7 @@ impl Manager {
                         "{e}. The Integrated Browser needs a recent VS Code with its browser debug route; no other browser is started in its place."
                     ))
                 })?;
-                connect_integrated(&ws).await
+                connect_integrated(&got.ws, got.adopt && start.is_some()).await
             }
             AdapterId::External => {
                 let st = self.settings();
@@ -716,6 +728,28 @@ impl Manager {
         // The editor's DevTools proxy does not forward protocol events, so completion is read from the page itself.
         self.wait_loaded(&s).await?;
         self.describe(&s).await
+    }
+
+    /// The editor started its browser on the session's address: wait until that page is no longer the empty start page
+    /// (at most 15 s), then give it a few seconds to finish loading. The editor's own page may report `loading` for as
+    /// long as it is open, so the session does not insist on `complete`: the person sees the page either way.
+    async fn await_adopted(&self, s: &Session) -> Result<(), BrowserError> {
+        let deadline = Instant::now() + Duration::from_secs(15);
+        loop {
+            let href = self.eval(s, "location.href").await?;
+            if href != "about:blank" || Instant::now() >= deadline {
+                break;
+            }
+            tokio::time::sleep(Duration::from_millis(100)).await;
+        }
+        let settle = Instant::now() + Duration::from_secs(5);
+        while Instant::now() < settle {
+            if self.eval(s, "document.readyState").await? == "complete" {
+                break;
+            }
+            tokio::time::sleep(Duration::from_millis(100)).await;
+        }
+        Ok(())
     }
 
     /// Waits (at most 30 s) until the document that `Page.navigate` committed has finished loading.
@@ -971,7 +1005,16 @@ impl Manager {
 
     async fn shut(&self, s: &Session) {
         let _ = s.closing.send(true);
-        s.conn.shut().await;
+        let others = s.adapter == AdapterId::Integrated
+            && lock(&self.inner.sessions)
+                .values()
+                .any(|x| x.adapter == AdapterId::Integrated && x.window_id == s.window_id);
+        if s.conn.adopted && others {
+            // The editor's start page is also what keeps its browser connection alive: leave it for the others.
+            s.conn.leave();
+        } else {
+            s.conn.shut().await;
+        }
         if s.adapter == AdapterId::Integrated
             && let Some(p) = &self.inner.integrated
             && !lock(&self.inner.sessions)

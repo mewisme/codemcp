@@ -1,7 +1,7 @@
 //! The hub: coordinator state, authenticated window connections, and gateway→window request routing.
 
 use crate::config::Config;
-use codemcp_browser::{AdapterId, BoxFut, IntegratedProbe, IntegratedProvider};
+use codemcp_browser::{Acquired, AdapterId, BoxFut, IntegratedProbe, IntegratedProvider};
 use codemcp_coordinator::{
     Admission, CoordError, Coordinator, FolderUri, Lease, OpMeta, Outcome, State, Transfer,
     WindowInfo, workspace_identity,
@@ -58,9 +58,15 @@ struct WindowBrowser {
 }
 
 impl WindowBrowser {
-    async fn ask(&self, window: &str, method: &str, timeout: Duration) -> Result<Value, String> {
+    async fn ask(
+        &self,
+        window: &str,
+        method: &str,
+        payload: Value,
+        timeout: Duration,
+    ) -> Result<Value, String> {
         let hub = self.hub.upgrade().ok_or("the gateway is shutting down")?;
-        hub.request_window(window, method, json!({}), timeout)
+        hub.request_window(window, method, payload, timeout)
             .await
             .map_err(|e| e.message)
     }
@@ -80,19 +86,29 @@ impl IntegratedProvider for WindowBrowser {
         })
     }
 
-    fn acquire<'a>(&'a self, window: &'a str) -> BoxFut<'a, Result<String, String>> {
+    fn acquire<'a>(
+        &'a self,
+        window: &'a str,
+        start_url: Option<&'a str>,
+    ) -> BoxFut<'a, Result<Acquired, String>> {
         Box::pin(async move {
+            let payload = start_url.map_or_else(|| json!({}), |u| json!({"url": u}));
             let v = self
                 .ask(
                     window,
                     "browser.integrated.acquire",
+                    payload,
                     Duration::from_secs(15),
                 )
                 .await?;
-            v["wsUrl"]
+            let ws = v["wsUrl"]
                 .as_str()
                 .map(str::to_owned)
-                .ok_or_else(|| "the editor returned no browser endpoint".to_owned())
+                .ok_or_else(|| "the editor returned no browser endpoint".to_owned())?;
+            Ok(Acquired {
+                ws,
+                adopt: v["adopt"].as_bool() == Some(true),
+            })
         })
     }
 

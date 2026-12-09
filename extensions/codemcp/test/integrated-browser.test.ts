@@ -5,12 +5,13 @@ import { IntegratedBrowser, proxyUrl, type BrowserDebugApi, type BrowserDebugSes
 function fakeEditor(opts: { debugType?: boolean; reply?: unknown; hang?: boolean; startOk?: boolean } = {}) {
   const startListeners = new Set<(s: BrowserDebugSession) => void>();
   const endListeners = new Set<(s: BrowserDebugSession) => void>();
-  const log = { started: 0, stopped: [] as string[], requests: 0 };
+  const log = { started: 0, stopped: [] as string[], requests: 0, urls: [] as unknown[] };
   let n = 0;
   const reply = opts.reply ?? { host: "127.0.0.1", port: 4242, path: "/abc" };
   const api: BrowserDebugApi = {
     hasDebugType: () => opts.debugType !== false,
-    startDebugging: async () => {
+    startDebugging: async (config) => {
+      log.urls.push(config["url"]);
       if (opts.startOk === false) return false;
       log.started += 1;
       const root: BrowserDebugSession = { id: `root${++n}`, type: "pwa-editor-browser", name: "CodeMCP browser", parentId: undefined, customRequest: async () => ({}) };
@@ -74,6 +75,25 @@ describe("IntegratedBrowser", () => {
     expect(log.stopped).toEqual(["root1"]);
     await b.acquire();
     expect(log.started).toBe(2);
+  });
+
+  it("starts the editor's browser on the sign-in address so no empty page is left beside it, and only then says to adopt", async () => {
+    const { api, log } = fakeEditor();
+    const b = new IntegratedBrowser(api, () => undefined);
+    expect(await b.acquireWithPage("https://chatgpt.com/auth/login")).toEqual({ url: "ws://127.0.0.1:4242/abc", adopt: true });
+    expect(log.urls).toEqual(["https://chatgpt.com/auth/login"]);
+    // the browser is already running: the next caller gets a tab of its own
+    expect((await b.acquireWithPage("https://claude.ai/login")).adopt).toBe(false);
+    expect(log.started).toBe(1);
+  });
+
+  it("never starts the browser on an address that is not http(s)", async () => {
+    for (const bad of ["javascript:alert(1)", "file:///etc/passwd", "not a url", `https://x.test/${"a".repeat(3000)}`]) {
+      const { api, log } = fakeEditor();
+      const got = await new IntegratedBrowser(api, () => undefined).acquireWithPage(bad);
+      expect(got.adopt).toBe(false);
+      expect(log.urls).toEqual(["about:blank"]);
+    }
   });
 
   it("refuses a proxy that is not on this machine or is malformed", () => {

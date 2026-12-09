@@ -142,13 +142,28 @@ pub struct IntegratedProbe {
     pub reason: Option<String>,
 }
 
+/// A DevTools endpoint handed out by the editor.
+#[derive(Debug, Clone)]
+pub struct Acquired {
+    /// Loopback `ws://` endpoint.
+    pub ws: String,
+    /// The editor just started its browser on the requested address: the one page it has is the caller's.
+    pub adopt: bool,
+}
+
 /// The editor side of the Integrated Browser: only the extension can start the editor's debug session and ask it
 /// for a loopback DevTools proxy, so the gateway asks the window that owns the request.
 pub trait IntegratedProvider: Send + Sync {
     /// Whether the editor in `window_id` can provide an Integrated Browser connection.
     fn probe<'a>(&'a self, window_id: &'a str) -> BoxFut<'a, Result<IntegratedProbe, String>>;
-    /// A loopback `ws://` DevTools endpoint to a fresh Integrated Browser connection.
-    fn acquire<'a>(&'a self, window_id: &'a str) -> BoxFut<'a, Result<String, String>>;
+    /// A loopback `ws://` DevTools endpoint to a fresh Integrated Browser connection. `start_url` is the address the
+    /// caller is about to open: if the editor's browser is not running yet it starts on that address (instead of an empty
+    /// page) and the reply says so with `adopt`.
+    fn acquire<'a>(
+        &'a self,
+        window_id: &'a str,
+        start_url: Option<&'a str>,
+    ) -> BoxFut<'a, Result<Acquired, String>>;
     /// The gateway no longer needs the connection of that window (the editor may end its debug session).
     fn release<'a>(&'a self, window_id: &'a str) -> BoxFut<'a, ()>;
 }
