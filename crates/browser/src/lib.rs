@@ -15,7 +15,8 @@ mod page;
 mod policy;
 
 pub use adapter::{
-    AdapterId, AdapterStatus, BoxFut, Cap, Capabilities, IntegratedProbe, IntegratedProvider,
+    Acquired, AdapterId, AdapterStatus, BoxFut, Cap, Capabilities, IntegratedProbe,
+    IntegratedProvider,
 };
 pub use cdp::is_loopback_ws;
 pub use detect::{

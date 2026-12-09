@@ -76,7 +76,12 @@ impl IntegratedProvider for WindowBrowser {
     fn probe<'a>(&'a self, window: &'a str) -> BoxFut<'a, Result<IntegratedProbe, String>> {
         Box::pin(async move {
             let v = self
-                .ask(window, "browser.integrated.probe", Duration::from_secs(8))
+                .ask(
+                    window,
+                    "browser.integrated.probe",
+                    json!({}),
+                    Duration::from_secs(8),
+                )
                 .await?;
             Ok(IntegratedProbe {
                 supported: v["supported"].as_bool() == Some(true),
@@ -115,7 +120,12 @@ impl IntegratedProvider for WindowBrowser {
     fn release<'a>(&'a self, window: &'a str) -> BoxFut<'a, ()> {
         Box::pin(async move {
             let _ = self
-                .ask(window, "browser.integrated.release", Duration::from_secs(5))
+                .ask(
+                    window,
+                    "browser.integrated.release",
+                    json!({}),
+                    Duration::from_secs(5),
+                )
                 .await;
         })
     }
