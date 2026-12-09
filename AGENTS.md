@@ -75,3 +75,14 @@ Node ≥ 22 with **pnpm 12.23** (`packageManager`), TypeScript ~6.0, Rust **1.10
 - **Opt-in real runs (silently pass or print SKIPPED when unset — check output):** `CODEMCP_REAL_CLOUDFLARED=<path>`, `CODEMCP_NET_TESTS=1` (grammar downloads; `cargo test -p codemcp-ast --test registry -- --ignored`), `CODEMCP_BENCH=1`; browser tests skip without Chrome/Edge/Chromium. Symlink and file-mode tests skip on Windows.
 - **Before committing:** `pnpm lint && pnpm typecheck && pnpm test` (+ `pnpm test:host` for extension/gateway changes). A change to returned output requires updating callers' tests. Run timing-sensitive tests repeatedly; assert real properties (e.g. FIFO of the first N, not exact order of concurrent starts).
 - **Release gate:** `verify:vsix` scans every packaged file (binaries too) for developer paths, credentials and private references; keep it green.
+
+<!-- CODEGRAPH_START -->
+## CodeGraph
+
+In repositories indexed by CodeGraph (a `.codegraph/` directory exists at the repo root), reach for it BEFORE grep/find or reading files when you need to understand or locate code:
+
+- **MCP tool** (when available): `codegraph_explore` answers most code questions in one call — the relevant symbols' verbatim source plus the call paths between them, including dynamic-dispatch hops grep can't follow. Name a file or symbol in the query to read its current line-numbered source. If it's listed but deferred, load it by name via tool search.
+- **Shell** (always works): `codegraph explore "<symbol names or question>"` prints the same output.
+
+If there is no `.codegraph/` directory, skip CodeGraph entirely — indexing is the user's decision.
+<!-- CODEGRAPH_END -->
