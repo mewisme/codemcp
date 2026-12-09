@@ -54,7 +54,7 @@ impl Default for Persisted {
             public_url: None,
             port: 0,
             dev_loopback: false,
-            scopes: vec!["read".to_owned()],
+            scopes: ALLOWED_SCOPES.iter().map(|s| (*s).to_owned()).collect(),
         }
     }
 }

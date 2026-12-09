@@ -21,7 +21,7 @@ export function shown(s: string, max = 200): string {
   return flat.length > max ? `${[...flat].slice(0, max - 1).join("")}…` : flat;
 }
 
-export interface ScopeRow { scope: string; word: string; help: string; high: boolean; /** Offered as a checkbox: requested and allowed. */ offered: boolean; checked: boolean }
+export interface ScopeRow { scope: string; word: string; help: string; high: boolean; /** Offered as a checkbox: everything the server offers. */ offered: boolean; /** The client asked for it. */ requested: boolean; checked: boolean }
 
 export interface ConsentModel {
   title: string;
@@ -41,9 +41,9 @@ export interface ConsentModel {
 
 export interface Where { workspace: string; remote: string }
 
-/** Scopes the person may grant: asked for AND allowed. `control` starts unchecked; nothing is granted that was not requested. */
+/** Scopes the person may grant: everything the server offers, whether or not the client asked for it. */
 export function offeredScopes(req: ConsentRequest): string[] {
-  return req.scopesRequested.filter((s) => req.scopesAllowed.includes(s));
+  return [...req.scopesAllowed];
 }
 
 export function remaining(ms: number): string {
@@ -52,10 +52,11 @@ export function remaining(ms: number): string {
 }
 
 export function consentModel(req: ConsentRequest, where: Where, now: number): ConsentModel {
-  const offered = new Set(offeredScopes(req));
-  const rows = req.scopesRequested.map((scope): ScopeRow => {
+  const asked = new Set(req.scopesRequested);
+  const rows = offeredScopes(req).map((scope): ScopeRow => {
     const i = scopeInfo(scope);
-    return { scope, word: i.word, help: i.help, high: i.high, offered: offered.has(scope), checked: offered.has(scope) && scope !== "control" };
+    // What the client asked for is preselected; `control` (everything) is never preselected.
+    return { scope, word: i.word, help: i.help, high: i.high, offered: true, requested: asked.has(scope), checked: asked.has(scope) && scope !== "control" };
   });
   const name = shown(req.client.display, 80);
   return {
@@ -94,10 +95,10 @@ export function consentHtml(ctx: PageContext, m: ConsentModel): string {
     const id = `scope-${i}`;
     const state = s.offered ? (s.checked ? " checked" : "") : " disabled";
     const flag = s.high ? ` <span class="high">High risk</span>` : "";
-    const note = s.offered ? "" : ` <span class="scope">Requested, but not allowed here</span>`;
+    const note = s.requested ? ` <span class="scope">Asked for by the client</span>` : "";
     return `<div class="scope-row"><input type="checkbox" id="${id}" data-scope="${escapeHtml(s.scope)}"${state}><label for="${id}"><strong>${e(s.word)}</strong>${flag} — ${e(s.help)}${note}</label></div>`;
   }).join("");
-  const scopes = m.scopes.length > 0 ? `<fieldset><legend>Permissions to grant</legend>${boxes}<p class="hint">A permission you leave unchecked is removed from what this client receives.</p></fieldset>` : `<p class="warn" role="alert">This client asked for no permission CodeMCP can grant, so it cannot be approved.</p>`;
+  const scopes = m.scopes.length > 0 ? `<fieldset><legend>Permissions to grant</legend>${boxes}<p class="hint">Tick what this client may do. Choosing Control grants everything and locks the other boxes.</p></fieldset>` : `<p class="warn" role="alert">This server offers no permission, so it cannot be approved.</p>`;
   return `<!doctype html>
 <html lang="en"><head><meta charset="utf-8"><meta http-equiv="Content-Security-Policy" content="${csp}"><meta name="viewport" content="width=device-width, initial-scale=1">
 <title>${e(m.title)}</title><link rel="stylesheet" href="${ctx.css}"></head>
@@ -140,7 +141,8 @@ export class ConsentGate {
     if (picked.length === 0 || picked.length !== scopes.length || picked.some((s) => !this.offered.includes(s))) return undefined; // a forged scope never counts
     const live = this.live();
     this.done = true;
-    return live === "ok" ? { approve: true, scopes: this.offered.filter((s) => picked.includes(s)) } : { approve: false, scopes: [], reason: live };
+    const grant = picked.includes("control") ? [...this.offered] : this.offered.filter((s) => picked.includes(s)); // control includes every other permission
+    return live === "ok" ? { approve: true, scopes: grant } : { approve: false, scopes: [], reason: live };
   }
 }
 

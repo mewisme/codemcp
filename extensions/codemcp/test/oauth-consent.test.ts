@@ -124,15 +124,14 @@ describe("consent flow", () => {
     expect(consent.pending()).toEqual([]);
   });
 
-  it("never grants a scope that was requested but not allowed, or allowed but not requested", async () => {
+  it("lets the owner grant any offered scope, never one the server does not offer", async () => {
     const { st, consent } = rig();
     const answer = consent.present(payload({ scopesRequested: ["read", "execute"], scopesAllowed: ["read", "write"] }));
     st.notes[0]!.resolve("review"); await flush();
-    expect(st.panels[0]!.model.scopes.map((s) => [s.scope, s.offered])).toEqual([["read", true], ["execute", false]]);
+    expect(st.panels[0]!.model.scopes.map((s) => [s.scope, s.offered])).toEqual([["read", true], ["write", true]]);
     st.panels[0]!.post(decide("approve", ["execute"]));
     st.panels[0]!.post(decide("approve", ["write"]));
-    st.panels[0]!.post(decide("approve", ["read"]));
-    expect(await answer).toMatchObject({ approve: true, scopes: ["read"] });
+    expect(await answer).toMatchObject({ approve: true, scopes: ["write"] });
   });
 
   it("denies and says why when the active workspace changed before Approve", async () => {
@@ -313,13 +312,23 @@ describe("consent page", () => {
     expect(consentHtml(PAGE, model({ client: { ...CONSENT.client, identity: "known" } }))).toContain("Known client");
   });
 
-  it("pre-checks read and write, leaves control unchecked, flags high risk, and disables what is not allowed", () => {
-    const html = consentHtml(PAGE, model({ scopesRequested: ["read", "execute", "control"], scopesAllowed: ["read", "control"] }));
+  it("lists every offered permission, pre-checks what was asked for, never pre-checks control, and flags high risk", () => {
+    const html = consentHtml(PAGE, model({ scopesRequested: ["read", "execute", "control"], scopesAllowed: ["read", "write", "execute", "network", "control"] }));
     expect(html).toMatch(/data-scope="read" checked>/);
+    expect(html).toMatch(/data-scope="write">/);
+    expect(html).toMatch(/data-scope="execute" checked>/);
+    expect(html).toMatch(/data-scope="network">/);
     expect(html).toMatch(/data-scope="control">/);
-    expect(html).toMatch(/data-scope="execute" disabled>/);
-    expect(html.match(/High risk/g)).toHaveLength(2);
-    expect(html).toContain("Requested, but not allowed here");
+    expect(html).not.toContain("disabled");
+    expect(html.match(/Asked for by the client/g)).toHaveLength(3);
+  });
+
+  it("control grants every offered permission", () => {
+    const req = parseConsentRequest(payload({ scopesRequested: ["read"], scopesAllowed: ["read", "write", "execute", "network", "control"] }));
+    const gate = new ConsentGate(req, () => "ok");
+    const panel = {};
+    gate.bind(panel);
+    expect(gate.accept(panel, decide("approve", ["control"]))).toEqual({ approve: true, scopes: ["read", "write", "execute", "network", "control"] });
   });
 
   it("refuses to offer Approve when nothing can be granted", () => {

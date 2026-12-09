@@ -921,7 +921,7 @@ async fn forged_wrong_or_denied_consents_never_produce_a_grant() {
     for act in [
         Act::WrongId,
         Act::WrongToken,
-        Act::Approve(vec!["write"]), // more than was requested
+        Act::Approve(vec!["admin"]), // not offered by this server
         Act::Approve(vec![]),
     ] {
         e.script.set(act);

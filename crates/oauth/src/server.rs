@@ -565,7 +565,8 @@ impl OAuthServer {
             redirect_uri: redirect_uri.to_owned(),
             redirect_host: parsed.host_str().unwrap_or_default().to_owned(),
             redirect_loopback: is_loopback_redirect(&parsed),
-            scopes_allowed: requested.clone(),
+            // The owner picks from everything this server offers; what the client asked for is only the preselection.
+            scopes_allowed: self.cfg.scopes_supported.clone(),
             scopes_requested: requested,
             resource: self.cfg.resource.clone(),
             resource_omitted: req.resource.is_none(),

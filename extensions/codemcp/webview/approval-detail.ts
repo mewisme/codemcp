@@ -30,7 +30,14 @@ for (const b of document.querySelectorAll<HTMLButtonElement>("button[data-choice
     if (c === "allowOnce" || c === "allowSession" || c === "deny" || c === "approve") decide(c);
   });
 }
-for (const b of boxes) b.addEventListener("change", syncApprove);
+// Control grants everything: while it is ticked every other box is ticked and locked.
+const control = boxes.find((b) => b.dataset["scope"] === "control");
+function syncControl(): void {
+  if (!control) return;
+  for (const b of boxes) if (b !== control) { if (control.checked) b.checked = true; b.disabled = control.checked; }
+}
+for (const b of boxes) b.addEventListener("change", () => { syncControl(); syncApprove(); });
+syncControl();
 document.addEventListener("keydown", (e) => {
   if (e.key === "Escape") decide("deny");
 });

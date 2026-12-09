@@ -187,16 +187,13 @@ async fn consent_decisions_are_guarded() {
     assert!(h.server.decide(&pc.id, &pc.id, ok_d()).is_err());
     // escalation and emptiness do not consume the consent
     assert!(matches!(
-        h.server.decide(
-            &pc.id,
-            &pc.decision_token,
-            approve_all(&["read", "execute"])
-        ),
+        h.server
+            .decide(&pc.id, &pc.decision_token, approve_all(&["read", "bogus"])),
         Err(OAuthError::InvalidScope)
     ));
     assert!(matches!(
         h.server
-            .decide(&pc.id, &pc.decision_token, approve_all(&["control"])),
+            .decide(&pc.id, &pc.decision_token, approve_all(&["admin"])),
         Err(OAuthError::InvalidScope)
     ));
     assert!(matches!(
