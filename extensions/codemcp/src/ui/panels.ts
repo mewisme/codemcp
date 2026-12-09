@@ -10,7 +10,7 @@ import { agentRows, providerRows, workspaceRows, type Node } from "./presentatio
 import { providerName } from "./presentation/copy.js";
 import { PresentationStore, TOPICS, type Topic } from "./presentation/store.js";
 import { chooseMode, setMode, stopOperation, type FlowDeps as OpsFlowDeps } from "./operations-flow.js";
-import { vscodeFlowUi } from "./flow-vscode.js";
+import { choosePick, confirmPick, vscodeFlowUi } from "./flow-vscode.js";
 import type { Snapshot } from "./status.js";
 import { closeFinishedChats, copyPrompt, openPrivateChat, pasteReply, providerDisconnect, providerDone, providerForget, providerLogin, providerVerify, type FlowDeps, type ProviderRef, type TaskRef } from "./task-flow.js";
 
@@ -136,8 +136,8 @@ export function registerPanels(context: vscode.ExtensionContext, d: PanelDeps): 
     host: d.host,
     identity: d.identity,
     ui: {
-      confirm: async (message, detail, button) => (await vscode.window.showWarningMessage(message, { modal: true, detail }, button)) === button,
-      choose: (message, detail, buttons) => Promise.resolve(vscode.window.showWarningMessage(message, { modal: true, detail }, ...buttons)),
+      confirm: (message, detail, button) => confirmPick(message, detail, button),
+      choose: (message, detail, buttons) => choosePick(message, detail, buttons),
       paste: (title, prompt) => Promise.resolve(vscode.window.showInputBox({ title, prompt, ignoreFocusOut: true })),
       copy: (text) => Promise.resolve(vscode.env.clipboard.writeText(text)),
       info: (m) => { void vscode.window.showInformationMessage(m); },
@@ -178,9 +178,9 @@ export function registerPanels(context: vscode.ExtensionContext, d: PanelDeps): 
   const after = (t: Topic[]) => async (): Promise<void> => { await store.fetch(t); };
 
   const confirmCancel = async (row: AgentRow): Promise<void> => {
-    const ok = await vscode.window.showWarningMessage(`Cancel the chat task “${taskTitle(row)}”? It stops waiting for you and its chat tab is closed. Nothing was sent by CodeMCP and nothing is undone in the provider's chat.`, { modal: true }, "Cancel task");
+    const ok = await confirmPick(`Cancel the chat task “${taskTitle(row)}”?`, "It stops waiting for you and its chat tab is closed. Nothing was sent by CodeMCP and nothing is undone in the provider's chat.", "Cancel task");
     const identity = d.identity();
-    if (ok === "Cancel task" && identity) {
+    if (ok && identity) {
       await d.host("agents.monitor", { identity, cancel: row.agentId });
       await after(["agents"])();
     }
@@ -234,8 +234,8 @@ export function registerPanels(context: vscode.ExtensionContext, d: PanelDeps): 
     vscode.commands.registerCommand("codemcp.provider.disconnect", (arg?: unknown) => guard("disconnect", async () => { const r = await pickProvider(arg, "Disconnect a provider"); if (r) { await providerDisconnect(flow, r); await after(["providers"])(); } })()),
     vscode.commands.registerCommand("codemcp.provider.forget", (arg?: unknown) => guard("forget the sign-in data", async () => { const r = await pickProvider(arg, "Forget a provider's sign-in data"); if (r) { await providerForget(flow, r); await after(["providers"])(); } })()),
     vscode.commands.registerCommand("codemcp.browser.closeAll", guard("close browser sessions", async () => {
-      const ok = await vscode.window.showWarningMessage("Close every CodeMCP browser session? Open pages are discarded.", { modal: true }, "Close sessions");
-      if (ok === "Close sessions") { await d.gateway("browser.closeAll", {}); await after(["providers"])(); }
+      const ok = await confirmPick("Close every CodeMCP browser session?", "Open pages are discarded. Nothing is signed out in your own browser.", "Close sessions");
+      if (ok) { await d.gateway("browser.closeAll", {}); await after(["providers"])(); }
     })),
     // Operations: the Stop button, the sidebar and the Command Palette all end up here; the gateway is asked only after the Quick Pick confirmation.
     vscode.commands.registerCommand("codemcp.operations.stop", (arg?: unknown) => guard("stop the operation", async () => {

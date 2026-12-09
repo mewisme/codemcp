@@ -1,5 +1,6 @@
 import * as vscode from "vscode";
 import { sanitizeDiagnostic } from "@codemcp/protocol";
+import { confirmPick } from "./flow-vscode.js";
 
 export interface ManageDeps {
   /** Calls the workspace host (bound to this window). */
@@ -55,8 +56,8 @@ export function registerManagement(context: vscode.ExtensionContext, d: ManageDe
       const bytes = await vscode.workspace.fs.readFile(file);
       if (bytes.byteLength > 8 * 1024 * 1024) throw new Error("the file is too large to be a memory export");
       const doc = JSON.parse(new TextDecoder().decode(bytes)) as unknown;
-      const ok = await vscode.window.showWarningMessage("Import memories into this workspace? Entries are re-checked (credentials are skipped), added as unverified imports, and nothing existing changes.", { modal: true }, "Import");
-      if (ok === "Import") {
+      const ok = await confirmPick("Import memories into this workspace?", "Entries are re-checked (credentials are skipped), added as unverified imports, and nothing existing changes.", "Import");
+      if (ok) {
         const r = await mem("import", { document: doc });
         void vscode.window.showInformationMessage(`CodeMCP: imported ${String(r["added"])} memories, skipped ${String(r["skipped"])}.`);
       }
@@ -64,8 +65,8 @@ export function registerManagement(context: vscode.ExtensionContext, d: ManageDe
       const picked = await vscode.window.showOpenDialog({ title: "Memory database of the previous workspace (memory.sqlite)", canSelectMany: false, openLabel: "Adopt" });
       const file = picked?.[0];
       if (!file) return;
-      const ok = await vscode.window.showWarningMessage("Copy durable memories from that database into this workspace? The other database is only read.", { modal: true }, "Adopt");
-      if (ok === "Adopt") {
+      const ok = await confirmPick("Copy durable memories from that database into this workspace?", "The other database is only read.", "Adopt");
+      if (ok) {
         const r = await mem("adopt", { path: file.fsPath });
         void vscode.window.showInformationMessage(`CodeMCP: adopted ${String(r["added"])} memories, skipped ${String(r["skipped"])}.`);
       }
@@ -103,8 +104,8 @@ export function registerManagement(context: vscode.ExtensionContext, d: ManageDe
     }));
     const pick = await vscode.window.showQuickPick(items, { title: "CodeMCP chat tasks (every task of this workspace, whoever created it)", placeHolder: items.length ? "Select an unfinished task to cancel it (open its chat from the Agent Tasks view)" : "No chat tasks yet" });
     if (!pick || !active(pick.a)) return;
-    const ok = await vscode.window.showWarningMessage(`Cancel task ${pick.a.agentId}? It stops waiting for you; nothing was sent by CodeMCP.`, { modal: true }, "Cancel task");
-    if (ok === "Cancel task") await d.call("agents.monitor", { identity, cancel: pick.a.agentId });
+    const ok = await confirmPick(`Cancel task ${pick.a.agentId}?`, "It stops waiting for you; nothing was sent by CodeMCP.", "Cancel task");
+    if (ok) await d.call("agents.monitor", { identity, cancel: pick.a.agentId });
   };
 
   let channel: vscode.OutputChannel | undefined;

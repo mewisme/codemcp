@@ -225,15 +225,23 @@ export async function mcp(ed, name, args = {}) {
   return (await r.json()).result;
 }
 
-/** Presses a button of the editor's modal dialog (the native approval and confirmation prompts) like a user would. */
-export async function answerDialog(ed, label, ms = 15000) {
-  await waitFor(ed, `[...document.querySelectorAll('.monaco-dialog-box .dialog-buttons .monaco-button')].some((b) => b.textContent.trim() === ${JSON.stringify(label)})`, ms, `a dialog with "${label}"`);
-  const r = await evaluate(ed, `(() => { const b = [...document.querySelectorAll('.monaco-dialog-box .dialog-buttons .monaco-button')].find((x) => x.textContent.trim() === ${JSON.stringify(label)}); const r = b.getBoundingClientRect(); return { x: r.x + r.width / 2, y: r.y + r.height / 2 }; })()`);
+const PICK_VISIBLE = `(() => { const w = document.querySelector('.quick-input-widget'); return !!w && w.style.display !== 'none' && w.offsetParent !== null; })()`;
+const ROWS = `[...document.querySelectorAll('.quick-input-widget .quick-input-list .monaco-list-row')]`;
+const rowByLabel = (label) => `${ROWS}.find((r) => [...r.querySelectorAll('.label-name')].some((n) => n.textContent.trim() === ${JSON.stringify(label)}))`;
+
+/** True while a Quick Pick (the native confirmations and approvals) is open. */
+export const pickOpen = (ed) => evaluate(ed, PICK_VISIBLE);
+
+/** Chooses a line of the open Quick Pick by its label like a user would: click the line, which accepts it. */
+export async function answerPick(ed, label, ms = 15000) {
+  await waitFor(ed, `${PICK_VISIBLE} && !!(${rowByLabel(label)})`, ms, `a Quick Pick with "${label}"`);
+  const r = await evaluate(ed, `(() => { const b = ${rowByLabel(label)}; const r = b.getBoundingClientRect(); return { x: r.x + r.width / 2, y: r.y + r.height / 2 }; })()`);
   await click(ed, r.x, r.y);
   await sleep(500);
 }
 
-export const dialogText = (ed) => evaluate(ed, `(() => { const d = document.querySelector('.monaco-dialog-box'); return d ? d.innerText : null; })()`);
+/** The text of the open Quick Pick (title, information lines, choices), or null when none is open. */
+export const pickText = (ed) => evaluate(ed, `(() => { const w = document.querySelector('.quick-input-widget'); return w && w.style.display !== 'none' && w.offsetParent !== null ? w.innerText : null; })()`);
 
 /** Switches the color theme of the running window by editing its settings; the editor applies it live. */
 export async function setTheme(ed, theme) {

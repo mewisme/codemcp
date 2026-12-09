@@ -5,6 +5,7 @@ import { readFile } from "node:fs/promises";
 import { join } from "node:path";
 import * as vscode from "vscode";
 import { ProtocolError, sanitizeDiagnostic, type FolderUri } from "@codemcp/protocol";
+import { confirmPick } from "./flow-vscode.js";
 import { Approvals } from "./approvals.js";
 import { createApprovalPrompt } from "./approval-detail.js";
 import { vscodeApprovalUi } from "./approval-vscode.js";
@@ -216,7 +217,7 @@ export async function activateUi(context: vscode.ExtensionContext, workspace: Wo
         const shown: (vscode.QuickPickItem & { key: string })[] = items.map((i) => ({ label: i.label, key: i.key, ...(i.description !== undefined ? { description: i.description } : {}), ...(i.detail !== undefined ? { detail: i.detail } : {}) }));
         return (await vscode.window.showQuickPick(shown, { placeHolder: placeholder, matchOnDescription: true }))?.key;
       },
-      confirm: async (message, detail, button) => (await vscode.window.showWarningMessage(message, { modal: true, detail }, button)) === button,
+      confirm: (message, detail, button) => confirmPick(message, detail, button),
       info: (m) => void vscode.window.showInformationMessage(`CodeMCP: ${m}`),
       warn: (m) => void vscode.window.showWarningMessage(`CodeMCP: ${m}`),
     },
@@ -336,8 +337,8 @@ export async function activateUi(context: vscode.ExtensionContext, workspace: Wo
     vscode.commands.registerCommand("codemcp.pickWorkspace", pick),
     vscode.commands.registerCommand("codemcp.restartGateway", async () => {
       // Restarting is an explicit verb with its own confirmation: it is never reachable by selecting a status row.
-      const ok = await vscode.window.showWarningMessage("Restart the CodeMCP gateway?", { modal: true, detail: "Requests that are running are interrupted, chat tasks that are open are marked interrupted (you can start them again), tunnels reconnect, and the local MCP token changes, so MCP clients that use the old connection must be configured again. Your workspace stays as it is." }, "Restart gateway");
-      if (ok === "Restart gateway") await run("restart the gateway", async () => { await rt.restartGateway(); return {}; });
+      const ok = await confirmPick("Restart the CodeMCP gateway?", "Requests that are running are interrupted, chat tasks that are open are marked interrupted (you can start them again), tunnels reconnect, and the local MCP token changes, so MCP clients that use the old connection must be configured again. Your workspace stays as it is.", "Restart gateway");
+      if (ok) await run("restart the gateway", async () => { await rt.restartGateway(); return {}; });
     }),
     approvals.current.onDidChange(refresh),
     vscode.commands.registerCommand("codemcp.showAuditLog", async () => {
@@ -375,12 +376,12 @@ export async function activateUi(context: vscode.ExtensionContext, workspace: Wo
     }),
     vscode.commands.registerCommand("codemcp.cloudflare.removeNamedToken", () => run("remove the tunnel token", async () => { await cloudflare.removeNamedToken(); return {}; })),
     vscode.commands.registerCommand("codemcp.cloudflare.startQuick", async () => {
-      const ok = await vscode.window.showWarningMessage(
+      const ok = await confirmPick(
+        "Start a public Quick Tunnel?",
         "A Quick Tunnel publishes this machine's CodeMCP endpoint on a public trycloudflare.com URL for development only. Anyone who has the URL AND the access token can read files of the active workspace. It has no uptime guarantee, no streaming support, and stops when you stop it or close the last editor window.",
-        { modal: true },
         "Start Quick Tunnel",
       );
-      if (ok !== "Start Quick Tunnel") return;
+      if (!ok) return;
       const c = cfg();
       const path = c.get<string>("cloudflare.cloudflaredPath", "");
       if (path.trim() === "") { void vscode.window.showErrorMessage("CodeMCP: set codemcp.cloudflare.cloudflaredPath to your installed cloudflared first."); return; }
@@ -421,15 +422,15 @@ export async function activateUi(context: vscode.ExtensionContext, workspace: Wo
           throw new Error("the gateway has not published its local endpoint yet");
         }
         if (typeof ep.url !== "string" || typeof ep.token !== "string") throw new Error("the local endpoint file is not valid");
-        const ok = await vscode.window.showWarningMessage("The connection settings include a bearer token. Anyone who has it and can reach this machine can use the active workspace's tools (writes and commands still ask you first). Copy it only into your own MCP client configuration; it changes whenever the gateway restarts.", { modal: true }, "Copy connection");
-        if (ok === "Copy connection") await vscode.env.clipboard.writeText(JSON.stringify({ type: "http", url: ep.url, headers: { Authorization: `Bearer ${ep.token}` } }, null, 2));
+        const ok = await confirmPick("Copy the local MCP connection?", "The connection settings include a bearer token. Anyone who has it and can reach this machine can use the active workspace's tools (writes and commands still ask you first). Copy it only into your own MCP client configuration; it changes whenever the gateway restarts.", "Copy connection");
+        if (ok) await vscode.env.clipboard.writeText(JSON.stringify({ type: "http", url: ep.url, headers: { Authorization: `Bearer ${ep.token}` } }, null, 2));
         return {};
       });
     }),
     vscode.commands.registerCommand("codemcp.openai.reconnect", () => run("reconnect the OpenAI tunnel", async () => { await tunnel.sync(true); return {}; })),
     vscode.commands.registerCommand("codemcp.cloudflare.named.enable", async () => {
-      const ok = await vscode.window.showWarningMessage("A Cloudflare Named Tunnel publishes this machine's CodeMCP endpoint on your public hostname. Only requests carrying a valid Cloudflare Access token for your team and audience are served; read and write tools may be reachable by every caller you allow. Make sure the Access policy is what you intend.", { modal: true }, "Enable Named Tunnel");
-      if (ok === "Enable Named Tunnel") await cfg().update("cloudflare.named.enabled", true, vscode.ConfigurationTarget.Global);
+      const ok = await confirmPick("Enable the Cloudflare Named Tunnel?", "A Cloudflare Named Tunnel publishes this machine's CodeMCP endpoint on your public hostname. Only requests carrying a valid Cloudflare Access token for your team and audience are served; read and write tools may be reachable by every caller you allow. Make sure the Access policy is what you intend.", "Enable Named Tunnel");
+      if (ok) await cfg().update("cloudflare.named.enabled", true, vscode.ConfigurationTarget.Global);
     }),
     vscode.commands.registerCommand("codemcp.cloudflare.named.disable", async () => { await cfg().update("cloudflare.named.enabled", false, vscode.ConfigurationTarget.Global); }),
     vscode.commands.registerCommand("codemcp.cloudflare.named.reconnect", () => run("reconnect the Named Tunnel", async () => { await cloudflare.sync(); return {}; })),
@@ -457,6 +458,7 @@ export async function activateUi(context: vscode.ExtensionContext, workspace: Wo
       vscode.commands.registerCommand("_codemcp.deactivate", () => coordination.deactivate()),
       vscode.commands.registerCommand("_codemcp.reconcile", (acknowledged?: boolean) => coordination.reconcile(acknowledged === true)),
       vscode.commands.registerCommand("_codemcp.workspaceInfo", () => coordination.workspaceInfo()),
+      vscode.commands.registerCommand("_codemcp.gatewayRequest", (method: string, payload?: Record<string, unknown>) => coordination.request(method, payload ?? {})),
       ]
       : []),
     { dispose: () => void rt.dispose() },

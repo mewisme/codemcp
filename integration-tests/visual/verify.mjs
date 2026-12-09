@@ -6,7 +6,7 @@
 // build (fixtures, counters) are skipped.
 import { mkdirSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
-import { answerDialog, clickRow, click, close, dialogText, endpointToken, evaluate, key, launch, mcp, openActivity, pageSession, root, runCommand, screenshot, setFixture, sleep, stats, vscodeExePath, waitFor } from "./harness.mjs";
+import { answerPick, clickRow, click, close, endpointToken, evaluate, key, launch, mcp, openActivity, pageSession, pickOpen, pickText, root, runCommand, screenshot, setFixture, sleep, stats, vscodeExePath, waitFor } from "./harness.mjs";
 
 const arg = (n, d) => (process.argv.includes(n) ? process.argv[process.argv.indexOf(n) + 1] : d);
 const out = arg("--out");
@@ -30,16 +30,16 @@ try {
   await runCommand(ed, "CodeMCP: Activate Here");
   await waitFor(ed, `document.body.innerText.includes('Active in this window')`, 20000, "activation");
   const spawn = mcp(ed, "agent_spawn", { provider: "chatgpt-web", prompt: "Summarise the open pull requests in this repository." });
-  await answerDialog(ed, "Allow once", 20000);
+  await answerPick(ed, "Allow once", 20000);
   const task = (await spawn).structuredContent;
   assert(task?.agentId, "a real chat task was created");
   await sleep(4000);
 
-  await check("a click on the gateway status row only navigates (no restart, no dialog, same endpoint token)", async () => {
+  await check("a click on the gateway status row only navigates (no restart, no prompt, same endpoint token)", async () => {
     const before = endpointToken(ed);
     await clickRow(ed, "MCP Gateway");
     await sleep(1500);
-    assert((await dialogText(ed)) === null, "no dialog appeared");
+    assert(!(await pickOpen(ed)), "no prompt appeared");
     assert(endpointToken(ed) === before, "the gateway was not restarted (its endpoint token is unchanged)");
     const t = await title();
     assert(t === "Connections", `the Control Center opened on Connections (saw ${t})`);
@@ -48,7 +48,7 @@ try {
 
   await check("clicking any status row (workspace, provider, browser, task) never opens a confirmation or changes state", async () => {
     const before = endpointToken(ed);
-    for (const label of ["demo-project", "ChatGPT Web", "Integrated Browser", "Summarise"]) { await clickRow(ed, label); assert((await dialogText(ed)) === null, `${label}: no dialog`); }
+    for (const label of ["demo-project", "ChatGPT Web", "Integrated Browser", "Summarise"]) { await clickRow(ed, label); assert(!(await pickOpen(ed)), `${label}: no prompt`); }
     assert(endpointToken(ed) === before, "the gateway is untouched");
     const r = await mcp(ed, "browser_list", {});
     assert(r.structuredContent.sessions.length === 0, "opening pages of the Control Center started no browser session");
@@ -141,17 +141,17 @@ try {
     } finally { p.close(); await setFixture(ed, undefined); }
   });
 
-  await check("a task's Cancel button reaches the native confirmation and the real host (webview -> allowlist -> command -> modal)", async () => {
+  await check("a task's Cancel button reaches the native confirmation and the real host (webview -> allowlist -> command -> Quick Pick)", async () => {
     const p = await page();
     try {
       await p.eval(`[...document.querySelectorAll('.nav-item')].find((e) => e.textContent.includes('Chat Tasks')).click()`);
       await sleep(2000);
       const got = await p.eval(`(() => { const b = [...document.querySelectorAll('main .btn')].find((e) => /Cancel task/.test(e.textContent)); if (!b) return null; b.click(); return true; })()`);
       if (!got) { await p.eval(`document.querySelector('main .link').click()`); await sleep(1200); await p.eval(`[...document.querySelectorAll('main .btn')].find((e) => /Cancel task/.test(e.textContent)).click()`); }
-      await waitFor(ed, `document.querySelector('.monaco-dialog-box')`, 10000, "the cancel confirmation");
-      const text = await dialogText(ed);
+      await waitFor(ed, `!!document.querySelector('.quick-input-widget') && document.querySelector('.quick-input-widget').offsetParent !== null`, 10000, "the cancel confirmation");
+      const text = await pickText(ed);
       assert(/Cancel the chat task/.test(text) && /Nothing was sent by CodeMCP/.test(text), text.slice(0, 200));
-      await answerDialog(ed, "Cancel task");
+      await answerPick(ed, "Cancel task");
       let state;
       for (let i = 0; i < 40; i++) { state = (await mcp(ed, "agent_get", { agentId: task.agentId })).structuredContent?.state; if (state === "cancelled") break; await sleep(300); }
       assert(state === "cancelled", `the task is cancelled (state ${state})`);
@@ -193,14 +193,14 @@ try {
   await check("Restart Gateway is an explicit verb: it asks first, Cancel keeps the gateway, Restart replaces it", async () => {
     const t0 = endpointToken(ed);
     await runCommand(ed, "CodeMCP: Restart Gateway");
-    await waitFor(ed, `document.querySelector('.monaco-dialog-box')`, 10000, "the restart confirmation");
-    const text = await dialogText(ed);
-    assert(/Restart the CodeMCP gateway/.test(text) && /token changes/.test(text) && /marked interrupted/.test(text), `the dialog says what happens: ${text.slice(0, 160)}`);
-    await answerDialog(ed, "Cancel");
+    await waitFor(ed, `!!document.querySelector('.quick-input-widget') && document.querySelector('.quick-input-widget').offsetParent !== null`, 10000, "the restart confirmation");
+    const text = await pickText(ed);
+    assert(/Restart the CodeMCP gateway/.test(text) && /token changes/.test(text) && /marked interrupted/.test(text), `the prompt says what happens: ${text.slice(0, 160)}`);
+    await answerPick(ed, "Cancel");
     await sleep(2500);
     assert(endpointToken(ed) === t0, "Cancel left the gateway alone");
     await runCommand(ed, "CodeMCP: Restart Gateway");
-    await answerDialog(ed, "Restart gateway");
+    await answerPick(ed, "Restart gateway");
     await waitFor(ed, `true`, 1000);
     let t1 = t0;
     for (let i = 0; i < 60 && t1 === t0; i++) { await sleep(500); t1 = endpointToken(ed); }

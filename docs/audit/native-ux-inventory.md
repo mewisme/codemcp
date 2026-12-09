@@ -1,0 +1,69 @@
+# Native UX inventory
+
+Every call of `showWarningMessage`, `showInformationMessage`, `showErrorMessage`, `showQuickPick` and `showInputBox` in
+`extensions/codemcp/src`, and what was decided for it. Rule: a question that changes something or exposes something is a
+Quick Pick confirmation (`confirmPick` / `choosePick` in `src/ui/flow-vscode.ts`, lines in `src/ui/confirm-pick.ts`): the title
+is the question, the detail says what happens and what does not, Cancel is the first and default line for yes/no,
+Escape or dismissal does nothing, and `ignoreFocusOut` is on so a stray click decides nothing. A message that only reports an
+outcome stays a non-modal notification. No call uses `{ modal: true }`; `test/native-ux.test.ts` fails when one appears.
+
+Legend: **Kept** = non-modal notification; **QP** = converted to a Quick Pick confirmation; **Input** = Input Box (already native, not modal); **Native** = already a Quick Pick.
+
+## `src/ui/activate.ts`
+
+| Purpose | Kind | Destructive | User is told | Decision |
+| --- | --- | --- | --- | --- |
+| Browser settings: choose a browser/backend (`ui.pick`) | Quick Pick | no | the candidates with state | Native |
+| Browser opt-in / consent / unsafe-location confirmations (`ui.confirm`) | was modal | starts a program | what will be started and where its profile lives | QP (`confirmPick`) |
+| Browser settings `info` / `warn` | notification | no | outcome | Kept |
+| Reconcile / waiting for the active window (`showInformationMessage`) | notification | no | why nothing happened yet | Kept |
+| `run` / `attempt` failures (`showErrorMessage`) | notification | no | `could not <verb>: reason` | Kept |
+| Choose workspace (`showQuickPick`) | Quick Pick | no (switch happens only after the flow's confirmation Quick Pick) | one line per window | Native |
+| Only the active window can deactivate itself | notification | no | outcome | Kept |
+| Status row detail (`showInformationMessage`) | notification | no | explains a state | Kept |
+| Restart gateway | was modal | yes (interrupts requests, token changes) | tasks marked interrupted, token changes, workspace unchanged | QP: Cancel default, `Restart gateway` |
+| Named Tunnel token (`showInputBox`, password) | Input Box | no | what is stored where | Input |
+| Quick Tunnel start | was modal | exposes the endpoint publicly | public URL, token, who can read files, no uptime guarantee | QP: states the risk at action time |
+| Missing `cloudflaredPath` (`showErrorMessage`) | notification | no | what to set | Kept |
+| Quick Tunnel started, Copy Token (`showInformationMessage`) | notification | no | URL and how to use the token | Kept |
+| OpenAI tunnel ID / API key (`showInputBox`) | Input Box | no | what is stored where, validated | Input |
+| Browser rescan result | notification | no | outcome | Kept |
+| Copy local MCP connection | was modal | exposes a bearer token | who can use it, it changes on restart | QP |
+| Enable Named Tunnel | was modal | exposes the endpoint publicly | Access policy requirement | QP |
+| Generic outcome notification (`showInformationMessage`) | notification | no | outcome | Kept |
+
+## `src/ui/panels.ts`
+
+| Purpose | Kind | Destructive | User is told | Decision |
+| --- | --- | --- | --- | --- |
+| Command failure (`guard`) | notification | no | `could not <verb>: reason` | Kept |
+| Provider flows `ui.confirm` (open sign-in tab, Disconnect, Forget, copy prompt, paste reply, start again, ordinary chat) | was modal | Disconnect/Forget delete data | each flow's reviewed text (Forget names what is deleted) | QP (`confirmPick`) |
+| Provider flows `ui.choose` (Re-check / use ordinary chat) | was modal | no | what to do next | QP (`choosePick`, Cancel last) |
+| Provider flows `ui.paste` (`showInputBox`) | Input Box | no | what to paste | Input |
+| Provider flows `info` / `warn` | notification | no | outcome | Kept |
+| Pick a task / provider (`showQuickPick`) | Quick Pick | no | list | Native |
+| "no chat task needs that" / diagnostics copied / no stored reply / provider status / no stoppable operation | notification | no | outcome | Kept |
+| Cancel a chat task | was modal | yes (stops the task) | tab closed, nothing was sent, nothing undone in the provider | QP |
+| Start again message (`showInputBox`) | Input Box | no | a new chat is opened, old one cannot be resumed | Input |
+| Close all browser sessions | was modal | pages discarded | open pages are discarded | QP |
+
+## `src/ui/manage.ts`
+
+| Purpose | Kind | Destructive | User is told | Decision |
+| --- | --- | --- | --- | --- |
+| Command failure | notification | no | reason | Kept |
+| Memory list / actions / skills list / task list | Quick Pick | delete is a chosen action | list | Native |
+| Add / edit memory (`showInputBox`) | Input Box | no | credentials refused / edit verifies | Input |
+| Import memories | was modal | adds entries | re-checked, unverified, nothing existing changes | QP |
+| Adopt memories | was modal | adds entries | other database only read | QP |
+| Import / adopt result | notification | no | counts | Kept |
+| Cancel task from the task list | was modal | yes | stops waiting, nothing was sent | QP |
+
+## `src/ui/flow-vscode.ts` and `src/ui/approval-vscode.ts`
+
+| Purpose | Kind | Destructive | User is told | Decision |
+| --- | --- | --- | --- | --- |
+| Operations flows (`choose`, with Cancel as the default) | Quick Pick | stop/deactivate | per flow | Native |
+| Flow `info` / `warn` | notification | no | outcome | Kept |
+| Approval question (`createQuickPick`, only for `ui.approve`, i.e. policy `ask`) | Quick Pick | allows an effect | summary; full detail in the approval detail tab | Native; Escape denies; auto decisions never open it |
+| Approval refusal notice (`showWarningMessage`) | notification | no | why a request was refused | Kept |

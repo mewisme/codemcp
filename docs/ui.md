@@ -1,7 +1,7 @@
 # Editor UI
 
 CodeMCP is operated from the editor: three native sidebar views, the **Control Center** (one editor tab), Quick Picks,
-native modal prompts, the status bar and Settings. There is no CLI, TUI or admin website. The decision and its threat model:
+Quick Pick confirmations, the status bar and Settings. There is no CLI, TUI or admin website. The decision and its threat model:
 `docs/adr/ADR-0033-presentation-sidebar-and-control-center.md`, `docs/security.md`. Evidence of what was looked at in a real
 editor: `docs/audit/ui-refactor.md`.
 
@@ -69,13 +69,28 @@ The Control Center is a friendly way to reach them; it keeps no settings of its 
 
 ## Approvals
 
-Approval prompts are native modal dialogs in the active window's UI host (so for Remote-SSH/WSL/Containers they open in the
-**local** editor) and are queued one at a time. The Control Center can start a flow that asks, but it cannot approve
+Approval prompts are native Quick Picks (with a detail tab for the complete request) in the active window's UI host (so for
+Remote-SSH/WSL/Containers they open in the **local** editor) and are queued one at a time. Only the policy `ask` produces a
+prompt: decisions made without asking (auto mode, deny) never open any UI. The Control Center can start a flow that asks, but it cannot approve
 anything itself. Pending and recent decisions are listed under Tools & Data → Activity & Approvals.
 
 Approval details for host-side objects: an approval for `edit_apply` or `git_commit_apply` names a stored proposal or plan the
 gateway cannot see. The prompt asks the workspace host (user-only `inspect.subject` call) for the diffs or the plan's groups
 in order, re-checked against the files and repository as they are now, and puts a `STALE` line first when they moved.
+
+## Interaction conventions
+
+- **Questions are Quick Pick confirmations, never OS-style modal dialogs.** Restart gateway, Disconnect, Forget sign-in data,
+  Open sign-in tab, Cancel a chat task, Close browser sessions, Import/Adopt memories, Copy connection, and the Quick Tunnel and
+  Named Tunnel warnings all use one shared adapter (`confirmPick` / `choosePick`). The title is the question, information
+  lines state what will happen and what will not (Quick Tunnel states its public exposure, Restart states that tasks are marked
+  interrupted and the token changes, Forget states what is deleted), **Cancel is the first and default line**, and the
+  confirming line is never preselected. Escape and Cancel do nothing; clicking elsewhere does not decide (`ignoreFocusOut`).
+- **Complete approvals** use the approval Quick Pick for the decision and a detail tab for the full request (diffs, plan
+  groups, a `STALE` line when things moved).
+- **Notifications report outcomes** (a copy happened, a count, a failure with its reason) and never ask anything.
+- **Input Boxes** collect text only (a memory, a pasted reply, a token) and say where it goes.
+- Every call site is listed with its decision in `docs/audit/native-ux-inventory.md`; a test fails when `{ modal: true }` appears.
 
 ## Accessibility and theming
 

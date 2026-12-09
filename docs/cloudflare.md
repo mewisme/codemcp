@@ -37,7 +37,7 @@ never argv; child output is parsed for state only and is not stored or logged.
 
 ## Quick Tunnel (development only)
 
-**CodeMCP: Cloudflare: Start Quick Tunnel…** shows a modal warning and starts a `*.trycloudflare.com` tunnel.
+**CodeMCP: Cloudflare: Start Quick Tunnel…** asks in a Quick Pick that states the public exposure, then starts a `*.trycloudflare.com` tunnel.
 It is never started implicitly (not by enabling OpenAI or Named). Anyone who has the URL can reach the origin, so it
 additionally requires a per-run bearer token (shown once, with a copy button) and exposes **read-only** tools. Known
 limits: no uptime guarantee, no Server-Sent Events, the hostname changes on every start. Stopping it (or the gateway

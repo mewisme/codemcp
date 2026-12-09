@@ -9,7 +9,7 @@ import { sanitizeDiagnostic } from "@codemcp/protocol";
 export interface BrowserSettingsUi {
   /** Shows a list; resolves to the chosen item's key, or undefined when dismissed. */
   pick(items: { key: string; label: string; description?: string; detail?: string }[], placeholder: string): Promise<string | undefined>;
-  /** A modal question with one confirming button; true only when the user confirmed. */
+  /** A yes/no Quick Pick with one confirming button (Cancel is the default); true only when the user confirmed. */
   confirm(message: string, detail: string, button: string): Promise<boolean>;
   info(message: string): void;
   warn(message: string): void;

@@ -8,9 +8,9 @@
 import { sanitizeDiagnostic } from "@codemcp/protocol";
 
 export interface FlowUi {
-  /** A modal question with one confirming button; true only when the user confirmed. */
+  /** A yes/no Quick Pick with one confirming button (Cancel is the default); true only when the user confirmed. */
   confirm(message: string, detail: string, button: string): Promise<boolean>;
-  /** A modal with several buttons; resolves to the chosen button, or undefined when dismissed. */
+  /** A Quick Pick with several buttons (Cancel is always last); resolves to the chosen button, or undefined when dismissed. */
   choose(message: string, detail: string, buttons: string[]): Promise<string | undefined>;
   /** Asks for the reply text (multi-line paste); undefined when cancelled. */
   paste(title: string, prompt: string): Promise<string | undefined>;
