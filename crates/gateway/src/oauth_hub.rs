@@ -104,6 +104,18 @@ impl Hub {
                 v["tunnel"] = json!({"state": slot["state"], "lastError": slot["lastError"]});
             }
         }
+        // The tunnels OAuth could use now: a Named Tunnel in OAuth mode, and a Quick Tunnel (started when chosen).
+        if let Some(cf) = self.cloudflare_manager() {
+            let named = cf
+                .named_plan()
+                .await
+                .is_some_and(|(_, mode)| mode == "oauth");
+            v["available"] = if named {
+                json!(["named", "quick"])
+            } else {
+                json!(["quick"])
+            };
+        }
         v
     }
 

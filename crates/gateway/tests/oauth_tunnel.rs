@@ -611,3 +611,63 @@ async fn a_named_tunnel_in_access_mode_is_not_used_for_oauth_a_quick_tunnel_is()
     e.edge.shutdown();
     api_task.abort();
 }
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn the_owner_can_switch_oauth_between_the_named_and_the_quick_tunnel() {
+    let host = "quiet-fake-tunnel.trycloudflare.com";
+    let (api, api_task) = fake_quick_api(host).await;
+    let e = boot_auto("oauth-switch-ingress", Some(api), true).await;
+    let r =
+        e.w.request(
+            "tunnel.cloudflare.configure",
+            json!({"token": token(), "hostname": HOST, "authMode": "oauth"}),
+        )
+        .await;
+    assert!(r.error.is_none(), "{r:?}");
+    let r =
+        e.w.request("oauth.configure", json!({"enabled": true}))
+            .await;
+    assert!(r.error.is_none(), "{r:?}");
+    let st = e.w.request("oauth.status", json!({})).await.payload;
+    assert_eq!(st["ingress"], "named", "{st}");
+    assert_eq!(st["available"], json!(["named", "quick"]));
+
+    // To the Quick Tunnel: the address changes and the Named Tunnel keeps running.
+    let r =
+        e.w.request(
+            "oauth.configure",
+            json!({"enabled": true, "ingress": "quick", "confirmIssuerChange": true}),
+        )
+        .await;
+    assert!(r.error.is_none(), "{r:?}");
+    let st = e.w.request("oauth.status", json!({})).await.payload;
+    assert_eq!(st["ingress"], "quick", "{st}");
+    assert_eq!(st["issuer"], format!("https://{host}"));
+    assert_eq!(st["prefer"], "quick");
+    let ts =
+        e.w.request("tunnel.cloudflare.status", json!({}))
+            .await
+            .payload;
+    assert_eq!(ts["named"]["configured"], true);
+    assert_eq!(ts["oauthQuick"]["configured"], true);
+
+    // Back to the Named Tunnel: the Quick Tunnel for OAuth is stopped.
+    let r =
+        e.w.request(
+            "oauth.configure",
+            json!({"enabled": true, "ingress": "named", "confirmIssuerChange": true}),
+        )
+        .await;
+    assert!(r.error.is_none(), "{r:?}");
+    let st = e.w.request("oauth.status", json!({})).await.payload;
+    assert_eq!(st["ingress"], "named", "{st}");
+    assert_eq!(st["issuer"], format!("https://{HOST}"));
+    let ts =
+        e.w.request("tunnel.cloudflare.status", json!({}))
+            .await
+            .payload;
+    assert_eq!(ts["oauthQuick"], json!({"configured": false}));
+    e.g.shutdown().await;
+    e.edge.shutdown();
+    api_task.abort();
+}
