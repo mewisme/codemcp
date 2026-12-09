@@ -1,0 +1,94 @@
+<!doctype html>
+<!-- TEST DOUBLE: a minimal imitation of the ChatGPT Web DOM contract used by the driver's selectors. -->
+<html><head><meta charset="utf-8"><title id="t">ChatGPT (mock)</title>
+<style>.hidden{display:none}#thread div[data-testid]{border:1px solid #ccc;margin:4px;padding:4px}
+[contenteditable]{white-space:pre-wrap;min-height:40px;border:1px solid #888;padding:4px;margin:4px}</style></head>
+<body>
+<main id="app">
+<div id="thread"></div>
+<div id="alerts"></div>
+<form id="composer-form" onsubmit="return false">
+  <div id="prompt-textarea" data-testid="prompt-textarea" contenteditable="true" role="textbox"></div>
+  <button type="button" data-testid="stop-button" id="stop" class="hidden" aria-label="Stop">Stop</button>
+  <button type="button" data-testid="send-button" id="send">Send</button>
+</form>
+</main>
+<script>
+(function(){
+  let S = null;
+  for (let i = 0; i < 20 && !S; i++) {
+    try { const x = new XMLHttpRequest(); x.open('GET','/__script?'+Math.random(),false); x.send(); S = JSON.parse(x.responseText); } catch (e) {}
+  }
+  if (!S) { document.title = 'MOCK-SCRIPT-ERROR'; throw new Error('mock: /__script unavailable'); }
+  const $ = (id)=>document.getElementById(id);
+  const post = (path, body)=>{ const r=new XMLHttpRequest(); r.open('POST',path,false); r.send(JSON.stringify(body||{})); };
+  if (S.challenge) { document.title='Just a moment...'; document.body.innerHTML='<p>Checking if the site connection is secure</p>'; return; }
+  if (S.off_site) { location.replace('http://localhost:'+location.port+'/'); return; }
+  const form = $('composer-form');
+  const composer = $('prompt-textarea');
+  const send = $('send'), stop = $('stop'), thread=$('thread');
+  if (S.two_composers) {
+    const c2 = document.createElement('div'); c2.setAttribute('data-testid','prompt-textarea'); c2.contentEditable='true'; c2.id='second'; form.insertBefore(c2, send);
+  }
+  if (S.alert === 'expired') $('alerts').innerHTML='<div role="alert">Your session has expired. Please log in again.</div>';
+  if (S.alert === 'rate') $('alerts').innerHTML='<div role="alert">Too many requests. You are making requests too quickly.</div>';
+  if (S.onboarding) {
+    const d = document.createElement('div'); d.setAttribute('role','dialog');
+    d.innerHTML='<p>Temporary Chat</p><ul><li>Not in history</li><li>No model training</li><li>Memory off</li></ul><button id="cont">Continue</button>';
+    document.body.appendChild(d);
+    d.querySelector('button').onclick=()=>d.remove();
+  }
+  let turnNo = 0;
+  const addTurn = (role, html)=>{ turnNo++; const t=document.createElement('div'); t.setAttribute('data-testid','conversation-turn-'+turnNo); t.setAttribute('data-turn',role); t.innerHTML=html; thread.appendChild(t); return t; };
+  if (S.preexisting) { addTurn('user','<div>old question</div>'); addTurn('assistant','<div class="markdown">old answer</div>'); }
+  // Connector mention: a chip is created when the composer text starts with "@<name> " and the connector is connected.
+  composer.addEventListener('input', ()=>setTimeout(()=>{
+    if (composer.querySelector('[app-mention-display-name]')) return;
+    const text = composer.innerText.replace(/\u00a0/g,' ');
+    const m = /^@(\S+) /.exec(text);
+    if (!m || !S.connected || m[1] !== S.connector) return;
+    const rest = text.slice(m[0].length);
+    composer.textContent='';
+    const chip = document.createElement('span');
+    chip.setAttribute('app-mention-display-name', S.connector);
+    chip.setAttribute('data-keyword', S.connector);
+    chip.setAttribute('data-id','plugin:'+(S.app_id||'x'));
+    chip.contentEditable='false';
+    chip.textContent='@'+S.connector;
+    composer.appendChild(chip);
+    composer.appendChild(document.createTextNode(' '+rest));
+    if (S.double_chip) { composer.appendChild(chip.cloneNode(true)); }
+    const range = document.createRange(); range.selectNodeContents(composer); range.collapse(false);
+    const sel = getSelection(); sel.removeAllRanges(); sel.addRange(range);
+  }, 0));
+  let generating = false;
+  stop.addEventListener('click', ()=>{ post('/__stop'); generating=false; stop.classList.add('hidden'); const a=document.querySelector('.assistant-live'); if(a) a.remove(); });
+  send.addEventListener('click', ()=>{
+    post('/__click');
+    if (S.ignore_send) return;
+    const text = composer.innerText.replace(/\u00a0/g,' ');
+    if (!text.trim()) return;
+    const chip = composer.querySelectorAll('[app-mention-display-name]').length;
+    post('/__send', { text, chips: chip });
+    composer.textContent='';
+    addTurn('user','<div data-message-author-role="user">'+text.replace(/[<&]/g,'')+'</div>');
+    const a = addTurn('assistant','<div class="markdown"></div>');
+    a.classList.add('assistant-live');
+    generating = true; stop.classList.remove('hidden');
+    const gen = S.gen_ms ?? 400;
+    const finish = ()=>{
+      if (!generating) return;
+      generating=false; stop.classList.add('hidden'); a.classList.remove('assistant-live');
+      if (S.upstream_error) { const b=document.createElement('button'); b.setAttribute('data-testid','regenerate-thread-error-button'); b.textContent='Retry'; document.body.appendChild(b); return; }
+      a.querySelector('.markdown').textContent = (S.answer || 'mock answer') + ' #' + turnNo;
+      if (!S.no_completion) { const c=document.createElement('button'); c.setAttribute('data-testid','copy-turn-action-button'); c.textContent='Copy'; a.appendChild(c); }
+    };
+    if (S.forever) return;
+    if (S.tool) {
+      setTimeout(()=>{ const tl=document.createElement('div'); tl.setAttribute('data-testid','tool-call'); tl.textContent='Using connector'; a.appendChild(tl);
+        setTimeout(()=>{ tl.remove(); finish(); }, S.tool_ms ?? 400); }, gen);
+    } else setTimeout(finish, gen);
+  });
+})();
+</script>
+</body></html>

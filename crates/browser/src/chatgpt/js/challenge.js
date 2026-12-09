@@ -1,0 +1,5 @@
+/*codemcp:challenge*/(()=>{__PRELUDE__
+const title=(document.title||'');const text=((document.body&&document.body.innerText)||'').slice(0,4000);
+const challenge=/just a moment|attention required|verify you are human|are you a robot/i.test(title)||Boolean(document.querySelector('iframe[src*="challenges.cloudflare.com"],iframe[src*="recaptcha"],iframe[src*="hcaptcha"],#challenge-form,#challenge-running,#cf-challenge-running,.g-recaptcha,.h-captcha,[data-testid="captcha"]'))||/verify you are human|unusual activity|checking (if|whether) the site connection is secure/i.test(text);
+const login=/^\/(auth|login|log-in)(\/|$)/.test(location.pathname)||[...document.querySelectorAll('input[type="password"],input[type="email"][name="username"]')].some(visible)||[...document.querySelectorAll('[data-testid="login-button"],button,a')].filter(visible).some(el=>/^(log in|sign up|continue with (google|microsoft|apple))$/i.test((el.innerText||el.textContent||'').trim()))&&[...document.querySelectorAll(__COMPOSER__)].filter(visible).length===0;
+return {challenge:Boolean(challenge),login:Boolean(login)};})()

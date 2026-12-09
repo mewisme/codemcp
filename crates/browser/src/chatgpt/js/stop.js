@@ -1,0 +1,1 @@
+/*codemcp:stop*/(()=>{__PRELUDE__const stops=[...document.querySelectorAll(__STOP__)].filter(visible);if(stops.length>1)throw new Error('stop control is ambiguous');if(stops.length===1){stops[0].click();return {stopped:true};}return {stopped:false};})()

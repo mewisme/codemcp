@@ -67,6 +67,37 @@ ChatGPT Web and Claude Chat are used only through the person: the provider tab i
 from a page is limited to a few yes/no facts (composer visible, login form visible, challenge visible, host) to show the
 privacy mode and the sign-in status. See [agents.md](agents.md) and [provider-terms.md](provider-terms.md).
 
+## ChatGPT Web managed driver
+
+A managed subagent can be a real ChatGPT Web **Temporary Chat** in a managed browser tab (`codemcp_browser::chatgpt`).
+The owner's opt-in is handled elsewhere; this section describes what the driver does once it is asked to.
+
+- **Flow.** Open `https://chatgpt.com/?temporary-chat=true`, dismiss the Temporary Chat onboarding dialog, and wait for a
+  *fresh* surface: the server confirms a signed-in session (`/api/auth/session`), exactly one visible composer, the exact
+  Temporary Chat address and zero existing turns. Then, per turn: optional model/effort selection (verified), type
+  `@<Connector> ` plus the prompt into the composer, verify that exactly one structured connector mention exists and that
+  the remaining text equals the prompt, click Send once, prove that ChatGPT accepted it, and wait for a stable final
+  answer (the answer stays unchanged for 1.5 s and a completion action is visible). Follow-ups reuse the same chat.
+  Every wait is configurable; cancelling stops generation and closes the tab.
+- **Readiness preflight.** `preflight` opens Temporary Chat, reads sign-in and the account name/email (for the immediate
+  answer only; never stored), types only `@<Connector> `, reports whether the connector mention appeared
+  (`Verified`, `NotFound`, `Ambiguous`, `Unknown`) with the attribute *names* of the matched elements, then clears the
+  composer. It never presses Send, so it backs a "Check connector" action safely.
+- **Fails closed** on: a challenge or CAPTCHA page, a login page or expired session, a redirect off `chatgpt.com`, a rate
+  limit, an unexpected number of composers, existing turns in a "fresh" chat, a connector mention that is missing,
+  duplicated or dropped (nothing is sent), a prompt that changed in the composer, and a Send whose activation or
+  acceptance cannot be proven (`SubmissionAmbiguous`: the prompt is never resent). A tab closed by the user is an
+  upstream failure.
+- **Never done:** solving or bypassing challenges, entering credentials, MFA or passkeys, reading cookies, tokens or
+  storage, or copying browser state. Prompts and answers are not logged. The answer text read from the page is advisory
+  diagnostics; the authoritative result of a managed agent is its own completion call.
+- **Selectors may break.** All selectors and page scripts live in `crates/browser/src/chatgpt/{selectors.rs,dom.rs,js/}`
+  and were tuned against the live site; a ChatGPT interface change can break the composer, Send/Stop, turn, completion
+  action or connector-mention matching. A broken contract surfaces as `ui_contract`, `connector_mismatch` or
+  `completion_ambiguous`, never as a guessed success.
+- **Tests.** The driver runs against a labelled local fixture site (`tests/fixtures/chatgpt_mock.html`) in the machine's
+  own headless Chrome/Edge; the origin override exists for tests only. **Not run:** the real chatgpt.com.
+
 ## Limits of the single gateway
 
 The gateway, the Integrated Browser connection and the single active workspace are per host machine. A local window and

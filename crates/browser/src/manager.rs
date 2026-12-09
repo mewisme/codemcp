@@ -697,6 +697,12 @@ impl Manager {
         }
         let _g = self.lock_op(&s).await?;
         self.fence_effect(&s).await?;
+        // Mark the current document: the new one will not carry the mark, which tells "the new page is loaded" apart
+        // from "the old page is still the one reporting `complete`" (a same-URL navigation or a not-yet-committed one).
+        let marked = self
+            .eval(&s, "(() => { window.__cmNav = 1; return 'ok'; })()")
+            .await
+            .is_ok();
         let r = s
             .conn
             .cdp
@@ -714,15 +720,21 @@ impl Manager {
             ));
         }
         // The editor's DevTools proxy does not forward protocol events, so completion is read from the page itself.
-        self.wait_loaded(&s).await?;
+        let cross_document = marked && r.get("loaderId").is_some();
+        self.wait_loaded(&s, cross_document).await?;
         self.describe(&s).await
     }
 
     /// Waits (at most 30 s) until the document that `Page.navigate` committed has finished loading.
-    async fn wait_loaded(&self, s: &Session) -> Result<(), BrowserError> {
+    async fn wait_loaded(&self, s: &Session, new_document: bool) -> Result<(), BrowserError> {
         let deadline = Instant::now() + Duration::from_secs(30);
+        let probe = if new_document {
+            "window.__cmNav ? 'stale' : document.readyState"
+        } else {
+            "document.readyState"
+        };
         loop {
-            let state = self.eval(s, "document.readyState").await?;
+            let state = self.eval(s, probe).await?;
             if state == "complete" || Instant::now() >= deadline {
                 return Ok(());
             }
@@ -1026,6 +1038,49 @@ impl Manager {
         }
         serde_json::from_str(&raw)
             .map_err(|_| BrowserError::Failed("unreadable page answer".to_owned()))
+    }
+
+    /// Runs a script in a session's page and returns its JSON value (a returned promise is awaited). Crate-internal on
+    /// purpose: only the in-process ChatGPT driver (`crate::chatgpt`) uses it, with scripts it composes itself; no
+    /// MCP-reachable path takes a caller-supplied script. Owner, generation and liveness are re-checked exactly as for
+    /// every other operation, the answer is bounded by `max_bytes`, and a timeout is `Uncertain` because the script may
+    /// have clicked something.
+    pub(crate) async fn evaluate_value(
+        &self,
+        owner: &str,
+        generation: Option<u64>,
+        id: &str,
+        expression: &str,
+        timeout: Duration,
+        max_bytes: usize,
+    ) -> Result<Value, BrowserError> {
+        let s = self.session(owner, generation, id).await?;
+        let _g = self.lock_op(&s).await?;
+        let r = s
+            .conn
+            .cdp
+            .call(
+                "Runtime.evaluate",
+                json!({"expression": expression, "returnByValue": true, "awaitPromise": true}),
+                Some(&s.conn.page),
+                timeout,
+            )
+            .await
+            .map_err(|e| self.failed(&s, &e, true))?;
+        if let Some(ex) = r.get("exceptionDetails") {
+            let text = ex["exception"]["description"]
+                .as_str()
+                .or_else(|| ex["text"].as_str())
+                .unwrap_or("the page rejected the operation");
+            return Err(BrowserError::Failed(text.chars().take(300).collect()));
+        }
+        let v = r["result"]["value"].clone();
+        if v.to_string().len() > max_bytes {
+            return Err(BrowserError::Failed(
+                "the page answer was too large".to_owned(),
+            ));
+        }
+        Ok(v)
     }
 
     /// Ids of the sessions that talk to `provider` (any owner), for the user's own views and for revocation.

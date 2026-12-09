@@ -1,0 +1,12 @@
+/*codemcp:attach*/(async()=>{__PRELUDE__
+const norm=s=>(s||'').replace(/\r\n/g,'\n').trim();const canon=s=>(s||'').replace(/\s+/g,' ').trim().replace(/^@/,'').toLocaleLowerCase();const connector=__CONNECTOR__;const target=canon(connector);const appId=__APP_ID__;const route=__ROUTE__;const composers=[...document.querySelectorAll(__COMPOSER__)].filter(visible);if(composers.length!==1)throw new Error('expected one visible composer');const c=composers[0];
+c.focus();document.execCommand('selectAll',false);document.execCommand('delete',false);const value=route+__PROMPT__;if(value!==''&&!document.execCommand('insertText',false,value)){c.append(document.createTextNode(value));c.dispatchEvent(new InputEvent('input',{bubbles:true,inputType:'insertText',data:value}));}
+const sleep=ms=>new Promise(r=>setTimeout(r,ms));
+const collect=()=>{const pool=[...c.querySelectorAll(__MENTION__)];if(appId!==''){for(const el of c.querySelectorAll('[data-id]')){if(!pool.includes(el))pool.push(el);}}return pool;};
+const matchedOn=el=>{const on=[];for(const name of ['app-mention-display-name','data-keyword','aria-label']){if(target!==''&&canon(el.getAttribute(name))===target)on.push(name);}if(appId!==''&&(el.getAttribute('data-id')||'').includes(appId))on.push('data-id');return on;};
+if(connector!==''){for(let i=0;i<30&&!collect().some(el=>matchedOn(el).length>0);i++){await sleep(50);}await sleep(60);}
+const pool=collect();
+const chosen=pool.filter(el=>matchedOn(el).length>0);
+const attrNames=el=>[...el.attributes].map(a=>a.name.slice(0,48)).slice(0,24);
+const mentionAttrs=(chosen.length?chosen:pool).slice(0,5).map(el=>({tag:el.tagName.toLowerCase(),attributes:attrNames(el),matched_on:matchedOn(el)}));
+const raw=(c.innerText||c.textContent||'').replace(/\u00a0/g,' ');let text=raw,count=0;if(connector!==''){let prefixes=[];if(chosen.length===1){const display=norm((chosen[0].innerText||chosen[0].textContent||chosen[0].getAttribute('app-mention-display-name')||connector).replace(/\u00a0/g,' ')).replace(/^@/,'');prefixes=[route,'@'+display+' ',display+' '];}else{prefixes=[route];}const prefix=prefixes.find(value=>raw.startsWith(value));if(prefix){text=raw.slice(prefix.length);count=chosen.length===1?1:0;}}return {text:norm(text),connector_count:count,mention_count:chosen.length,mention_attrs:mentionAttrs};})()
