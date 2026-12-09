@@ -2,7 +2,6 @@
 //! rest, atomic replacement, retention and the journal.
 #![allow(missing_docs)]
 
-use codemcp_agents::managed::store::SCHEMA_V1;
 use codemcp_agents::managed::*;
 use codemcp_protocol::Category;
 use rusqlite::Connection;
@@ -226,70 +225,11 @@ fn recovery_revokes_the_sessions_of_a_previous_run() {
 }
 
 #[test]
-fn schema_versions_migrate_in_place_and_newer_ones_fail_closed() {
+fn the_schema_is_created_at_version_one_and_newer_ones_fail_closed() {
     let d = dir();
     let clock = Arc::new(ManualClock::new(1));
 
-    // a v1 database written by the previous library version opens, migrates and works
-    let v1 = d.join("v1.sqlite");
-    {
-        let c = Connection::open(&v1).unwrap();
-        c.execute_batch(SCHEMA_V1).unwrap();
-        c.pragma_update(None, "user_version", 1).unwrap();
-        let backend_json = serde_json::to_string(&backend(false)).unwrap();
-        c.execute(
-            "INSERT INTO agents (id, root_id, depth, controller, backend_id, backend_json,
-                workspace_identity, generation, scopes, task_prompt_hash, task_prompt, summary,
-                state, revision, attempt, max_attempts, turn, turn_first_attempt, created_ms,
-                updated_ms, state_since_ms, last_activity_ms)
-             VALUES ('magent-0000000000000001', 'magent-0000000000000001', 0, 'ctrl:owner', 'b',
-                ?1, 'ws:A', 1, 'read', 'h', 'old task', 'old task', 'working', 1, 1, 3, 1, 1, 1,
-                1, 1, 1)",
-            [&backend_json],
-        )
-        .unwrap();
-        c.execute(
-            "INSERT INTO attempts (agent_id, attempt, transport_hash, claim_hash,
-                claim_expires_ms, claimed_session, claimed_ms, state, started_ms)
-             VALUES ('magent-0000000000000001', 1, 'th', 'ch', 100, 'label', 5, 'claimed', 1)",
-            [],
-        )
-        .unwrap();
-    }
-    let m = open(&v1, &clock, Limits::default());
-    let old = m.owner_get("magent-0000000000000001").unwrap();
-    assert_eq!(old["state"], "working");
-    assert_eq!(old["summary"], "old task");
-    // the previous run's work is interrupted by recovery as usual, and new work starts
-    m.recover().unwrap();
-    assert_eq!(
-        m.owner_get("magent-0000000000000001").unwrap()["state"],
-        "interrupted"
-    );
-    let sp = launch(&m, "task", false);
-    assert!(m.authority(&sp.t).is_ok());
-    drop(m);
-    let c = Connection::open(&v1).unwrap();
-    let version: i64 = c
-        .query_row("PRAGMA user_version", [], |r| r.get(0))
-        .unwrap();
-    assert_eq!(version, 2);
-    let columns = |table: &str| -> Vec<String> {
-        c.prepare(&format!("SELECT name FROM pragma_table_info('{table}')"))
-            .unwrap()
-            .query_map([], |r| r.get(0))
-            .unwrap()
-            .map(Result::unwrap)
-            .collect()
-    };
-    let attempts = columns("attempts");
-    assert!(attempts.contains(&"session_hash".to_string()));
-    assert!(!attempts.contains(&"transport_hash".to_string()));
-    assert!(!attempts.contains(&"claimed_session".to_string()));
-    assert!(columns("agents").contains(&"parent_session_hash".to_string()));
-    drop(c);
-
-    // a fresh file is created at the current version; reopening is idempotent and keeps data
+    // a fresh file is created at version 1; reopening is idempotent and keeps data
     let fresh = d.join("fresh.sqlite");
     for _ in 0..3 {
         drop(open(&fresh, &clock, Limits::default()));
@@ -303,11 +243,24 @@ fn schema_versions_migrate_in_place_and_newer_ones_fail_closed() {
             .len(),
         1
     );
-    let version: i64 = Connection::open(&fresh)
-        .unwrap()
+    let c = Connection::open(&fresh).unwrap();
+    let version: i64 = c
         .query_row("PRAGMA user_version", [], |r| r.get(0))
         .unwrap();
-    assert_eq!(version, 2);
+    assert_eq!(version, 1);
+    let columns = |table: &str| -> Vec<String> {
+        c.prepare(&format!("SELECT name FROM pragma_table_info('{table}')"))
+            .unwrap()
+            .query_map([], |r| r.get(0))
+            .unwrap()
+            .map(Result::unwrap)
+            .collect()
+    };
+    let attempts = columns("attempts");
+    assert!(attempts.contains(&"session_hash".to_string()));
+    assert!(!attempts.contains(&"transport_hash".to_string()));
+    assert!(columns("agents").contains(&"parent_session_hash".to_string()));
+    drop(c);
 
     // newer: refused and not rewritten
     let newer = d.join("newer.sqlite");

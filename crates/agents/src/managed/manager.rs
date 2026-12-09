@@ -110,6 +110,20 @@ pub enum Effect {
         /// Depth in the agent tree (0 for a root).
         depth: i64,
     },
+    /// Continue the SAME provider chat of a bound attempt with a follow-up message. The attempt,
+    /// its session binding and claim stay; only the turn changed.
+    FollowUp {
+        /// Agent.
+        agent_id: String,
+        /// The (unchanged) attempt whose chat continues.
+        attempt: i64,
+        /// The new turn.
+        turn: i64,
+        /// What to say (<= 16 KiB).
+        message: String,
+        /// Backend id.
+        backend: String,
+    },
     /// Kill the physical attempt, then report `attempt_exited`.
     KillAttempt {
         /// Agent.
@@ -147,6 +161,20 @@ impl std::fmt::Debug for Effect {
                 .field("parent_id", parent_id)
                 .field("depth", depth)
                 .field("claim_secret", &"<redacted>")
+                .finish(),
+            Effect::FollowUp {
+                agent_id,
+                attempt,
+                turn,
+                message,
+                backend,
+            } => f
+                .debug_struct("FollowUp")
+                .field("agent_id", agent_id)
+                .field("attempt", attempt)
+                .field("turn", turn)
+                .field("backend", backend)
+                .field("message_len", &message.len())
                 .finish(),
             Effect::KillAttempt {
                 agent_id,
@@ -453,6 +481,7 @@ impl Ctx<'_> {
             _ => None,
         };
         if let Some(m) = &follow_up {
+            a.archive_completion();
             a.turn += 1;
             a.turn_message = Some(m.clone());
         }
@@ -598,7 +627,8 @@ impl Ctx<'_> {
                 let silent_since = att
                     .claimed_ms
                     .unwrap_or(att.started_ms)
-                    .max(a.last_completed_response_ms.unwrap_or(0));
+                    .max(a.last_completed_response_ms.unwrap_or(0))
+                    .max(a.state_since_ms);
                 if now >= silent_since + RecoveryPolicy::ms(self.policy.absolute_ceiling) {
                     self.kill_effect(a, "ceiling")?;
                     return self.transition(a, AgentState::Failed, Some("ceiling"));
@@ -742,6 +772,7 @@ fn view(a: &AgentRow, owner: bool) -> Value {
         "lastCompletedResponseMs": a.last_completed_response_ms,
         "statusReason": a.status_reason,
         "result": a.completion.as_ref().map(completion_json),
+        "resultHistory": a.completion_history.iter().map(completion_json).collect::<Vec<_>>(),
         "createdMs": a.created_ms,
         "updatedMs": a.updated_ms,
         "lastActivityMs": a.last_activity_ms,
@@ -991,6 +1022,7 @@ impl Manager {
                 backoff_until_ms: None,
                 fence_next: None,
                 parent_session_hash: req.parent_session.as_ref().map(|k| k.hash().to_string()),
+                completion_history: Vec::new(),
             };
             insert_agent(c.tx, &a)?;
             record_event(c.tx, &a.id, c.now, "state", "admitted")?;
@@ -1041,7 +1073,29 @@ impl Manager {
             if !c.has_capacity(&a.backend)? {
                 return Err(ManagedError::Limit("capacity".into()));
             }
-            c.start_attempt(&mut a, Some(message.to_string()))
+            let bound = a.backend.supports_followup
+                && load_attempt(c.conn(), &a.id, a.attempt)?
+                    .is_some_and(|att| att.state == "claimed");
+            if !bound {
+                return c.start_attempt(&mut a, Some(message.to_string()));
+            }
+            // The chat and its MCP session live on: same attempt, same binding, next turn.
+            a.archive_completion();
+            a.turn += 1;
+            a.turn_message = Some(message.to_string());
+            a.turn_first_attempt = a.attempt;
+            a.last_activity_ms = c.now;
+            c.mem.hints.remove(&a.id);
+            record_event(c.tx, &a.id, c.now, "followup", &format!("turn {}", a.turn))?;
+            c.transition(&mut a, AgentState::Working, None)?;
+            c.effects.push(Effect::FollowUp {
+                agent_id: a.id.clone(),
+                attempt: a.attempt,
+                turn: a.turn,
+                message: message.to_string(),
+                backend: a.backend.id.clone(),
+            });
+            Ok(())
         })?;
         Ok(effects)
     }
@@ -1551,6 +1605,16 @@ impl Manager {
                 } else {
                     Err(conflict("completion_exists"))
                 };
+            }
+            if a.completion.is_none()
+                && a.completion_history.last().is_some_and(|prev| {
+                    prev.status == status
+                        && prev.summary == input.summary
+                        && prev.result_markdown == input.result_markdown
+                })
+            {
+                // verbatim repeat of the previous turn's answer for a turn that has none
+                return Err(conflict("stale_completion"));
             }
             if a.state != AgentState::Working {
                 return Err(ManagedError::Unauthorized);

@@ -204,6 +204,7 @@ fn state_table_is_exactly_the_documented_one() {
             Idle,
             vec![
                 Starting,
+                Working,
                 Completed,
                 Partial,
                 Blocked,
@@ -1251,7 +1252,7 @@ fn workspace_fence_interrupts_without_retry() {
 }
 
 #[test]
-fn followups_resume_an_idle_agent_with_the_backends_session() {
+fn followups_continue_the_same_chat_and_session() {
     let r = rig();
     let b = backend("b", 4, true);
     let c = launch(&r.m, req(CTRL, &b, "first task"));
@@ -1264,7 +1265,7 @@ fn followups_resume_an_idle_agent_with_the_backends_session() {
     r.m.complete(&c.t, done("partial")).unwrap();
     assert!(
         r.m.finish_completion(&c.id, 1).unwrap().is_empty(),
-        "idle keeps the session"
+        "idle keeps the chat"
     );
     assert_eq!(state(&r.m, &c.id), "idle");
     assert_eq!(
@@ -1274,6 +1275,10 @@ fn followups_resume_an_idle_agent_with_the_backends_session() {
     assert_eq!(
         r.m.checkpoint(&c.t, "x", None),
         Err(ManagedError::Unauthorized)
+    );
+    assert!(
+        r.m.session_binding(&c.t).unwrap().active,
+        "bound while idle"
     );
 
     assert_eq!(
@@ -1292,52 +1297,203 @@ fn followups_resume_an_idle_agent_with_the_backends_session() {
         r.m.send(CTRL, &c.id, "hi", Some(1)),
         Err(ManagedError::Conflict("stale_revision".into()))
     );
+    assert_eq!(state(&r.m, &c.id), "idle", "refusals changed nothing");
     let rev = r.m.get(CTRL, &c.id).unwrap()["revision"].as_i64().unwrap();
     let effects =
         r.m.send(CTRL, &c.id, "now the second part", Some(rev))
             .unwrap();
-    let sp = spawns(&effects).pop().unwrap();
-    assert_eq!((sp.attempt, sp.turn), (2, 2));
-    assert_eq!(sp.prompt, "now the second part");
-    assert_eq!(sp.hint, Some(json!({"session": "s-1"})));
+    assert!(spawns(&effects).is_empty(), "no new attempt");
+    let [
+        Effect::FollowUp {
+            agent_id,
+            attempt,
+            turn,
+            message,
+            backend: be,
+        },
+    ] = effects.as_slice()
+    else {
+        panic!("exactly one FollowUp effect, got {effects:?}");
+    };
     assert_eq!(
-        r.m.authority(&c.t),
-        Err(AuthError::Revoked),
-        "turn 1 session is dead"
+        (
+            agent_id.as_str(),
+            *attempt,
+            *turn,
+            message.as_str(),
+            be.as_str()
+        ),
+        (c.id.as_str(), 1, 2, "now the second part", "b")
+    );
+    let shown = format!("{:?}", effects[0]);
+    assert!(!shown.contains("second part") && shown.contains("message_len"));
+
+    // same attempt, same binding, authority is back, the new turn has no result yet
+    let v = r.m.get(CTRL, &c.id).unwrap();
+    assert_eq!(
+        (
+            v["state"].as_str(),
+            v["attempt"].as_i64(),
+            v["turn"].as_i64()
+        ),
+        (Some("working"), Some(1), Some(2))
+    );
+    assert!(v["result"].is_null());
+    assert_eq!(v["resultHistory"].as_array().unwrap().len(), 1);
+    assert_eq!(v["resultHistory"][0]["turn"], 1);
+    assert_eq!(r.m.authority(&c.t).unwrap().turn, 2);
+    assert_eq!(
+        r.m.session_binding(&c.t),
+        Some(SessionBindingInfo {
+            agent_id: c.id.clone(),
+            attempt: 1,
+            active: true
+        })
     );
     assert_eq!(
         r.m.send(CTRL, &c.id, "again", None),
-        Err(ManagedError::Conflict("state_starting".into()))
+        Err(ManagedError::Conflict("state_working".into()))
     );
+    // the bound session still cannot claim another agent
+    let other = spawn_only(&r.m, req(CTRL, &b, "other"));
+    let f =
+        r.m.claim_diagnosed(&c.t, &other.agent, &other.claim)
+            .unwrap_err();
+    assert_eq!(f.reason, ClaimReason::SessionBound);
 
-    let t2 = sp.key.clone();
-    r.m.claim(&t2, &c.id, &sp.claim).unwrap();
-    let second = r.m.complete(&t2, done("completed")).unwrap();
-    assert_eq!((second.turn, second.attempt), (2, 2));
-    r.m.finish_completion(&c.id, 2).unwrap();
+    // one canonical completion for turn 2; turn 1's answer cannot be replayed over it
+    let second = r.m.complete(&c.t, done("completed")).unwrap();
+    assert_eq!((second.turn, second.attempt), (2, 1));
+    assert_eq!(
+        r.m.complete(&c.t, done("partial")),
+        Err(ManagedError::Conflict("completion_exists".into()))
+    );
+    assert_eq!(r.m.complete(&c.t, done("completed")).unwrap(), second);
+    assert_eq!(
+        r.m.authority(&c.t),
+        Err(AuthError::NotWorking(AgentState::CompletionPending))
+    );
+    assert!(r.m.drain_authority(&c.t).is_ok());
+    r.m.finish_completion(&c.id, 1).unwrap();
     assert_eq!(state(&r.m, &c.id), "idle");
+    assert_eq!(
+        r.m.authority(&c.t),
+        Err(AuthError::NotWorking(AgentState::Idle))
+    );
     // idle expires into the status of the canonical completion
     r.clock.advance_secs(599);
-    assert!(r.m.tick().unwrap().is_empty());
+    assert!(!kills(&r.m.tick().unwrap()).iter().any(|k| k.0 == c.id));
     r.clock.advance_secs(1);
-    assert_eq!(kills(&r.m.tick().unwrap()).len(), 1);
+    assert_eq!(
+        kills(&r.m.tick().unwrap())
+            .iter()
+            .filter(|k| k.0 == c.id)
+            .count(),
+        1
+    );
     assert_eq!(state(&r.m, &c.id), "completed");
     assert_eq!(reason(&r.m, &c.id).as_deref(), Some("idle_ttl"));
 }
 
 #[test]
-fn followup_without_a_session_resends_the_task_and_notes() {
+fn a_followup_turn_is_a_working_turn_that_can_be_cancelled_and_resets_timers() {
+    let r = rig();
+    let b = backend("b", 4, true);
+    let c = launch(&r.m, req(CTRL, &b, "task"));
+    r.m.complete(&c.t, done("completed")).unwrap();
+    r.m.finish_completion(&c.id, 1).unwrap();
+    // a long idle must not eat the new turn's ceiling or inactivity budget
+    r.clock.advance_secs(500);
+    r.m.send(CTRL, &c.id, "more", None).unwrap();
+    r.clock.advance_secs(599);
+    assert!(r.m.tick().unwrap().is_empty());
+    // a verbatim repeat of the previous answer is not this turn's completion
+    assert_eq!(
+        r.m.complete(&c.t, done("completed")),
+        Err(ManagedError::Conflict("stale_completion".into()))
+    );
+    assert_eq!(state(&r.m, &c.id), "working");
+
+    let out = r.m.cancel(CTRL, &c.id).unwrap();
+    assert_eq!(out.state, AgentState::Fencing);
+    assert_eq!(
+        kills(&out.effects),
+        vec![(c.id.clone(), 1, "cancelled_by_owner".into())]
+    );
+    assert_eq!(r.m.authority(&c.t), Err(AuthError::Revoked));
+    assert_eq!(
+        r.m.complete(&c.t, done("blocked")),
+        Err(ManagedError::Unauthorized)
+    );
+    r.m.attempt_exited(&c.id, 1, exit(0)).unwrap();
+    assert_eq!(state(&r.m, &c.id), "cancelled");
+    assert_eq!(
+        r.m.get(CTRL, &c.id).unwrap()["resultHistory"]
+            .as_array()
+            .unwrap()
+            .len(),
+        1
+    );
+}
+
+#[test]
+fn a_followup_turn_that_exhausts_retries_fails_but_keeps_the_earlier_result() {
+    let r = rig();
+    let b = backend("b", 4, true);
+    let c = launch(&r.m, req(CTRL, &b, "task"));
+    r.m.complete(&c.t, done("completed")).unwrap();
+    r.m.finish_completion(&c.id, 1).unwrap();
+    r.m.send(CTRL, &c.id, "more", None).unwrap();
+    r.m.attempt_exited(&c.id, 1, exit(1)).unwrap();
+    assert_eq!(state(&r.m, &c.id), "backoff");
+    for attempt in 2..=3 {
+        r.clock.advance_secs(10);
+        let sp = spawns(&r.m.tick().unwrap()).pop().unwrap();
+        assert_eq!(sp.attempt, attempt);
+        r.m.claim(&sp.key, &sp.agent, &sp.claim).unwrap();
+        r.m.attempt_exited(&c.id, attempt, exit(1)).unwrap();
+    }
+    assert_eq!(state(&r.m, &c.id), "failed");
+    let v = r.m.get(CTRL, &c.id).unwrap();
+    assert!(v["result"].is_null());
+    assert_eq!(v["resultHistory"][0]["turn"], 1);
+    assert_eq!(v["resultHistory"][0]["summary"], "all done");
+}
+
+#[test]
+fn a_followup_after_the_attempt_ended_starts_a_new_attempt() {
     let r = rig();
     let b = backend("b", 4, true);
     let c = launch(&r.m, req(CTRL, &b, "first task"));
+    r.m.attempt_started(&c.id, 1, json!({"session": "s-1"}))
+        .unwrap();
+    r.m.complete(&c.t, done("completed")).unwrap();
+    r.m.finish_completion(&c.id, 1).unwrap();
+    // the provider session is gone while the agent idles
+    r.m.attempt_exited(&c.id, 1, exit(0)).unwrap();
+    assert_eq!(state(&r.m, &c.id), "idle");
+    let sp = spawns(&r.m.send(CTRL, &c.id, "and also this", None).unwrap())
+        .pop()
+        .unwrap();
+    assert_eq!((sp.attempt, sp.turn), (2, 2));
+    assert_eq!(sp.prompt, "and also this");
+    assert_eq!(sp.hint, Some(json!({"session": "s-1"})));
+    assert_eq!(r.m.authority(&c.t), Err(AuthError::Revoked));
+    r.m.claim(&sp.key, &c.id, &sp.claim).unwrap();
+    let second = r.m.complete(&sp.key, done("blocked")).unwrap();
+    assert_eq!((second.turn, second.attempt), (2, 2));
+
+    // without a resume token the task and the notes are resent
+    let c = launch(&r.m, req(CTRL, &b, "other task"));
     r.m.checkpoint(&c.t, "turn one notes", None).unwrap();
     r.m.complete(&c.t, done("completed")).unwrap();
     r.m.finish_completion(&c.id, 1).unwrap();
+    r.m.attempt_exited(&c.id, 1, exit(0)).unwrap();
     let sp = spawns(&r.m.send(CTRL, &c.id, "and also this", None).unwrap())
         .pop()
         .unwrap();
     assert!(sp.hint.is_none());
-    assert!(sp.prompt.starts_with("first task"));
+    assert!(sp.prompt.starts_with("other task"));
     assert!(sp.prompt.contains("and also this"));
     assert!(sp.prompt.contains("turn one notes"));
     assert!(!sp.prompt.contains("did not finish"));

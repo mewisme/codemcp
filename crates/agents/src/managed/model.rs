@@ -301,7 +301,7 @@ pub fn allowed_transition(from: AgentState, to: AgentState) -> bool {
         ),
         Idle => matches!(
             to,
-            Starting | Completed | Partial | Blocked | Cancelled | Fencing | Interrupted
+            Starting | Working | Completed | Partial | Blocked | Cancelled | Fencing | Interrupted
         ),
         Fencing => matches!(to, Backoff | Failed | Cancelled | Interrupted | Unknown),
         Backoff => matches!(to, Starting | Cancelled | Interrupted),

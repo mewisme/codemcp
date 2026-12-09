@@ -7,7 +7,7 @@ use rusqlite::{Connection, OptionalExtension, Row, Transaction, named_params, pa
 use std::path::Path;
 
 /// Highest schema version this build understands.
-pub const SCHEMA_VERSION: i64 = 2;
+pub const SCHEMA_VERSION: i64 = 1;
 /// Terminal agents kept.
 pub const KEEP_TERMINAL: usize = 200;
 /// Longest retention of a terminal agent.
@@ -15,7 +15,7 @@ pub const KEEP_MS: i64 = 7 * 24 * 3600 * 1000;
 /// Events kept per agent.
 pub const EVENTS_PER_AGENT: i64 = 200;
 
-/// Version 1 of the schema (applied by migration 1; public so an old database can be rebuilt).
+/// The schema (version 1; it has never shipped in another shape, so it changes in place).
 pub const SCHEMA_V1: &str = "
 CREATE TABLE agents (
     id TEXT PRIMARY KEY,
@@ -50,7 +50,9 @@ CREATE TABLE agents (
     checkpoint_rev INTEGER NOT NULL DEFAULT 0,
     reasoning_json TEXT NOT NULL DEFAULT '[]',
     backoff_until_ms INTEGER,
-    fence_next TEXT
+    fence_next TEXT,
+    parent_session_hash TEXT,
+    completion_history_json TEXT NOT NULL DEFAULT '[]'
 );
 CREATE UNIQUE INDEX agents_idem ON agents(controller, idempotency_key)
     WHERE idempotency_key IS NOT NULL;
@@ -59,11 +61,10 @@ CREATE INDEX agents_parent ON agents(parent_id);
 CREATE TABLE attempts (
     agent_id TEXT NOT NULL REFERENCES agents(id) ON DELETE CASCADE,
     attempt INTEGER NOT NULL,
-    transport_hash TEXT NOT NULL,
     claim_hash TEXT NOT NULL,
     claim_expires_ms INTEGER NOT NULL,
-    claimed_session TEXT,
     claimed_ms INTEGER,
+    session_hash TEXT,
     state TEXT NOT NULL,
     started_ms INTEGER NOT NULL,
     fenced_ms INTEGER,
@@ -72,7 +73,7 @@ CREATE TABLE attempts (
     exit_json TEXT,
     PRIMARY KEY (agent_id, attempt)
 );
-CREATE UNIQUE INDEX attempts_transport ON attempts(transport_hash);
+CREATE UNIQUE INDEX attempts_session ON attempts(session_hash) WHERE session_hash IS NOT NULL;
 CREATE TABLE events (
     id INTEGER PRIMARY KEY AUTOINCREMENT,
     agent_id TEXT NOT NULL REFERENCES agents(id) ON DELETE CASCADE,
@@ -92,20 +93,8 @@ CREATE TABLE journal (
 CREATE INDEX journal_agent ON journal(agent_id, id);
 ";
 
-/// Version 2: managed sessions replace the per-attempt transport credential. The transport hash and
-/// the free-form claim label are dropped; the session an attempt was claimed from (a hash) is kept
-/// for good, and unique, so a session can never be bound twice.
-pub const SCHEMA_V2_UPGRADE: &str = "
-DROP INDEX attempts_transport;
-ALTER TABLE attempts DROP COLUMN transport_hash;
-ALTER TABLE attempts DROP COLUMN claimed_session;
-ALTER TABLE attempts ADD COLUMN session_hash TEXT;
-ALTER TABLE agents ADD COLUMN parent_session_hash TEXT;
-CREATE UNIQUE INDEX attempts_session ON attempts(session_hash) WHERE session_hash IS NOT NULL;
-";
-
 /// Migration `n` (1-based) upgrades a database from version `n-1`.
-const MIGRATIONS: [&str; 2] = [SCHEMA_V1, SCHEMA_V2_UPGRADE];
+const MIGRATIONS: [&str; 1] = [SCHEMA_V1];
 
 /// Why the store could not be opened or used.
 #[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]
@@ -213,6 +202,7 @@ pub(crate) struct AgentRow {
     pub backoff_until_ms: Option<i64>,
     pub fence_next: Option<String>,
     pub parent_session_hash: Option<String>,
+    pub completion_history: Vec<Completion>,
 }
 
 /// A persisted attempt.
@@ -233,7 +223,7 @@ const AGENT_COLS: &str = "id, parent_id, root_id, depth, controller, backend_jso
     state, revision, attempt, max_attempts, turn, turn_first_attempt, created_ms, updated_ms, \
     state_since_ms, last_activity_ms, last_completed_response_ms, status_reason, idempotency_key, \
     completion_json, checkpoint, checkpoint_rev, reasoning_json, backoff_until_ms, fence_next, \
-    parent_session_hash";
+    parent_session_hash, completion_history_json";
 
 const ATTEMPT_COLS: &str = "agent_id, attempt, claim_hash, claim_expires_ms, claimed_ms, state, \
     started_ms, resource_json";
@@ -248,6 +238,7 @@ fn agent_from_row(r: &Row<'_>) -> rusqlite::Result<AgentRow> {
     let state: String = r.get(13)?;
     let completion_json: Option<String> = r.get(26)?;
     let reasoning_json: String = r.get(29)?;
+    let history_json: String = r.get(33)?;
     Ok(AgentRow {
         id: r.get(0)?,
         parent_id: r.get(1)?,
@@ -285,6 +276,7 @@ fn agent_from_row(r: &Row<'_>) -> rusqlite::Result<AgentRow> {
         backoff_until_ms: r.get(30)?,
         fence_next: r.get(31)?,
         parent_session_hash: r.get(32)?,
+        completion_history: serde_json::from_str(&history_json).map_err(|_| bad())?,
     })
 }
 
@@ -356,13 +348,15 @@ pub(crate) fn save_agent(tx: &Transaction<'_>, a: &mut AgentRow, now: i64) -> ru
         None => None,
     };
     let reasoning = serde_json::to_string(&a.reasoning).map_err(|_| bad())?;
+    let history = serde_json::to_string(&a.completion_history).map_err(|_| bad())?;
     tx.execute(
         "UPDATE agents SET turn_message = :turn_message, state = :state, revision = :revision,
             attempt = :attempt, turn = :turn, turn_first_attempt = :turn_first,
             updated_ms = :updated, state_since_ms = :since, last_activity_ms = :activity,
             last_completed_response_ms = :last_resp, status_reason = :reason,
             completion_json = :completion, checkpoint = :checkpoint, checkpoint_rev = :cp_rev,
-            reasoning_json = :reasoning, backoff_until_ms = :backoff, fence_next = :fence_next
+            reasoning_json = :reasoning, backoff_until_ms = :backoff, fence_next = :fence_next,
+            completion_history_json = :history
          WHERE id = :id",
         named_params! {
             ":id": a.id, ":turn_message": a.turn_message, ":state": a.state.as_str(),
@@ -372,7 +366,7 @@ pub(crate) fn save_agent(tx: &Transaction<'_>, a: &mut AgentRow, now: i64) -> ru
             ":last_resp": a.last_completed_response_ms, ":reason": a.status_reason,
             ":completion": completion, ":checkpoint": a.checkpoint, ":cp_rev": a.checkpoint_rev,
             ":reasoning": reasoning, ":backoff": a.backoff_until_ms,
-            ":fence_next": a.fence_next,
+            ":fence_next": a.fence_next, ":history": history,
         },
     )?;
     Ok(())
@@ -516,4 +510,20 @@ pub(crate) fn prune(tx: &Transaction<'_>, now: i64) -> rusqlite::Result<()> {
         [KEEP_TERMINAL as i64],
     )?;
     Ok(())
+}
+
+/// Completions of earlier turns kept per agent.
+const HISTORY_KEPT: usize = 20;
+
+impl AgentRow {
+    /// A new turn begins: the finished turn's completion moves into the bounded history.
+    pub(crate) fn archive_completion(&mut self) {
+        if let Some(done) = self.completion.take() {
+            self.completion_history.push(done);
+            if self.completion_history.len() > HISTORY_KEPT {
+                let drop = self.completion_history.len() - HISTORY_KEPT;
+                self.completion_history.drain(..drop);
+            }
+        }
+    }
 }
