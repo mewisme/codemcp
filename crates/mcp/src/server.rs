@@ -353,8 +353,16 @@ impl McpServer {
                 other => other.to_string(),
             },
             scopes: ing.scopes.map(<[Category]>::to_vec),
-            session: if era == Era::Legacy {
+            session: if era == Era::Legacy && ing.session.is_some() {
                 ing.session.map(str::to_owned)
+            } else if ing.transport == "openai-tunnel" {
+                // Everything on the OpenAI tunnel is authenticated by the owner's API key, and ChatGPT (not the model)
+                // stamps each tool call with an opaque conversation id. It stands in for the MCP session on that ingress.
+                meta.and_then(|m| m.get("openai/session"))
+                    .and_then(Value::as_str)
+                    .map(str::trim)
+                    .filter(|v| !v.is_empty() && v.len() <= 256)
+                    .map(|v| format!("openai:{v}"))
             } else {
                 None
             },

@@ -26,7 +26,7 @@ impl Backend for TestBackend {
                 "echo" => Ok(ToolOutput {
                     content: vec![json!({"type": "text", "text": args["text"]})],
                     structured: Some(
-                        json!({"caller": ctx.caller, "transport": ctx.transport, "era": format!("{:?}", ctx.era)}),
+                        json!({"caller": ctx.caller, "transport": ctx.transport, "era": format!("{:?}", ctx.era), "session": ctx.session}),
                     ),
                     task: None,
                 }),
@@ -815,5 +815,37 @@ async fn the_extension_is_advertised_only_when_tasks_really_exist() {
         .await["error"]["code"],
         -32601,
         "no backend support: the method does not exist"
+    );
+}
+
+#[tokio::test]
+async fn only_the_openai_tunnel_may_stand_a_chatgpt_conversation_id_in_for_the_session() {
+    let (server, _) = server();
+    let call = |transport: &'static str| {
+        let ing = Ingress {
+            transport,
+            ..ing(None)
+        };
+        let body = modern(
+            "tools/call",
+            json!({"name": "echo", "arguments": {"text": "x"}}),
+        );
+        // the conversation id sits in the request metadata, where ChatGPT (not the model) puts it
+        let mut v: Value = serde_json::from_slice(&body).unwrap();
+        v["params"]["_meta"]["openai/session"] = json!("conv-123");
+        let raw = serde_json::to_vec(&v).unwrap();
+        let server = &server;
+        async move { server.handle(&ing, &raw).await }
+    };
+    let via_tunnel = call("openai-tunnel").await;
+    assert_eq!(
+        via_tunnel.body.unwrap()["result"]["structuredContent"]["session"],
+        json!("openai:conv-123")
+    );
+    // any other ingress ignores the metadata: a client cannot choose its own session binding
+    let via_local = call("local-http").await;
+    assert_eq!(
+        via_local.body.unwrap()["result"]["structuredContent"]["session"],
+        Value::Null
     );
 }

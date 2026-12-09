@@ -536,7 +536,7 @@ impl ManagedRuntime {
         let generic = || invalid("claim rejected");
         let Some(key) = Self::key(ctx) else {
             return Err(invalid(
-                "this connection has no MCP session, so a managed child cannot be bound",
+                "this connection carries no MCP session or ChatGPT conversation id, so a managed child cannot be bound",
             ));
         };
         let m = self.manager_or_err().map_err(|_| generic())?;

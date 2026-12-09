@@ -16,3 +16,10 @@ Status: accepted.
 - Fencing (cancel, retry, workspace change, restart) revokes the old attempt's binding first; only then may a
   replacement attempt start in a NEW Temporary Chat. A fenced session never regains authority.
 - Pasting the token into a chat grants nothing by itself; `agent_complete` from an unbound/fenced session is refused.
+
+## Addendum: the OpenAI tunnel carries no `Mcp-Session-Id`
+Verified live: ChatGPT's connector calls arrive stateless over the OpenAI Secure MCP Tunnel. As on branch `main`
+(`openai/session` as the trusted controller hint), the tunnel ingress, which only the owner's API key can reach, uses the
+opaque conversation id that ChatGPT stamps into `params._meta["openai/session"]` as the session of the binding
+(`openai:<id>`, hashed with the principal like any other session). No other ingress honours that metadata, so a client
+cannot choose its own binding, and the model cannot set request metadata.
