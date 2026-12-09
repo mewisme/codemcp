@@ -454,7 +454,11 @@ fn claim_succeeds_once_and_moves_to_working() {
     let sp = spawn_only(&r.m, req(CTRL, &b, "task"));
     assert_eq!(state(&r.m, &sp.agent), "starting");
     let t = sp.key.clone();
-    assert_eq!(r.m.session_binding(&t), None, "not bound before the claim");
+    assert_eq!(
+        r.m.session_binding(&t).unwrap(),
+        None,
+        "not bound before the claim"
+    );
     let auth = r.m.claim(&t, &sp.agent, &sp.claim).unwrap();
     assert_eq!(auth.agent_id, sp.agent);
     assert_eq!(auth.attempt, 1);
@@ -464,7 +468,7 @@ fn claim_succeeds_once_and_moves_to_working() {
     assert_eq!(auth.scopes, vec![Category::Read, Category::Write]);
     assert_eq!(state(&r.m, &sp.agent), "working");
     assert_eq!(
-        r.m.session_binding(&t),
+        r.m.session_binding(&t).unwrap(),
         Some(SessionBindingInfo {
             agent_id: sp.agent.clone(),
             attempt: 1,
@@ -480,7 +484,7 @@ fn claim_succeeds_once_and_moves_to_working() {
         r.m.claim_diagnosed(&other, &sp.agent, &sp.claim)
             .unwrap_err();
     assert_eq!(diag.reason, ClaimReason::Reused);
-    assert_eq!(r.m.session_binding(&other), None);
+    assert_eq!(r.m.session_binding(&other).unwrap(), None);
 }
 
 #[test]
@@ -548,7 +552,7 @@ fn rejected_claims_say_nothing_and_change_nothing() {
         (ClaimError::Rejected, ClaimReason::WrongSecret)
     );
     assert_eq!(r.m.get(CTRL, &sp.agent).unwrap(), before);
-    assert_eq!(r.m.session_binding(&t), None);
+    assert_eq!(r.m.session_binding(&t).unwrap(), None);
     assert!(r.m.claim(&t, &sp.agent, &sp.claim).is_ok());
 
     // a session already bound to one agent cannot claim another
@@ -587,7 +591,7 @@ fn rejected_claims_say_nothing_and_change_nothing() {
     r.m.cancel(CTRL, &c.agent).unwrap();
     let f = r.m.claim_diagnosed(&c.key, &c.agent, &c.claim).unwrap_err();
     assert_eq!(f.reason, ClaimReason::Fenced);
-    assert_eq!(r.m.session_binding(&c.key), None);
+    assert_eq!(r.m.session_binding(&c.key).unwrap(), None);
     assert_eq!(state(&r.m, &c.agent), "fencing");
 }
 
@@ -604,7 +608,7 @@ fn the_parent_session_can_never_claim_its_child() {
             .unwrap_err();
     assert_eq!(f.reason, ClaimReason::ParentSession);
     assert_eq!(state(&r.m, &sp.agent), "starting");
-    assert_eq!(r.m.session_binding(&parent_key), None);
+    assert_eq!(r.m.session_binding(&parent_key).unwrap(), None);
     // the same principal with another session still needs (and may use) the secret
     assert!(r.m.claim(&sp.key, &sp.agent, &sp.claim).is_ok());
     // a different principal with the parent's session id is a different session
@@ -623,7 +627,7 @@ fn a_session_with_a_wrong_principal_has_no_authority() {
     let spoof = SessionKey::new("ingress:evil", &format!("sess-{}-1", c.id)).unwrap();
     assert_ne!(spoof, c.t);
     assert_eq!(r.m.authority(&spoof), Err(AuthError::Revoked));
-    assert_eq!(r.m.session_binding(&spoof), None);
+    assert_eq!(r.m.session_binding(&spoof).unwrap(), None);
     assert_eq!(
         r.m.checkpoint(&spoof, "x", None),
         Err(ManagedError::Unauthorized)
@@ -648,7 +652,7 @@ fn a_fenced_session_can_never_claim_again() {
     let second = spawns(&r.m.tick().unwrap()).pop().unwrap();
     assert_eq!(second.attempt, 2);
     assert_eq!(
-        r.m.session_binding(&c.t),
+        r.m.session_binding(&c.t).unwrap(),
         Some(SessionBindingInfo {
             agent_id: c.id.clone(),
             attempt: 1,
@@ -711,7 +715,10 @@ fn authority_is_derived_per_call_and_revoked() {
     let effects = r.m.finish_completion(&c.id, 1).unwrap();
     assert_eq!(kills(&effects).len(), 1, "the finished child is reaped");
     assert_eq!(r.m.authority(&c.t), Err(AuthError::Revoked));
-    assert_eq!(r.m.session_binding(&c.t).map(|b| b.active), Some(false));
+    assert_eq!(
+        r.m.session_binding(&c.t).unwrap().map(|b| b.active),
+        Some(false)
+    );
 
     // cancel revokes at once
     let c = launch(&r.m, req(CTRL, &b, "task"));
@@ -1277,7 +1284,7 @@ fn followups_continue_the_same_chat_and_session() {
         Err(ManagedError::Unauthorized)
     );
     assert!(
-        r.m.session_binding(&c.t).unwrap().active,
+        r.m.session_binding(&c.t).unwrap().unwrap().active,
         "bound while idle"
     );
 
@@ -1343,7 +1350,7 @@ fn followups_continue_the_same_chat_and_session() {
     assert_eq!(v["resultHistory"][0]["turn"], 1);
     assert_eq!(r.m.authority(&c.t).unwrap().turn, 2);
     assert_eq!(
-        r.m.session_binding(&c.t),
+        r.m.session_binding(&c.t).unwrap(),
         Some(SessionBindingInfo {
             agent_id: c.id.clone(),
             attempt: 1,
@@ -2098,4 +2105,49 @@ fn an_empty_report_is_not_a_completion() {
         r.m.complete(&c.t, partial).unwrap().status,
         CompletionStatus::Partial
     );
+}
+
+#[test]
+fn a_claim_from_another_workspace_is_rejected_without_consuming_the_secret() {
+    let r = rig();
+    let b = backend("b", 4, false);
+    let sp = spawn_only(&r.m, req(CTRL, &b, "task"));
+    let diag =
+        r.m.claim_checked(&sp.key, &sp.agent, &sp.claim, Some(("ws:B", 1)))
+            .unwrap_err();
+    assert_eq!(diag.reason, ClaimReason::WorkspaceChanged);
+    let diag =
+        r.m.claim_checked(&sp.key, &sp.agent, &sp.claim, Some(("ws:A", 2)))
+            .unwrap_err();
+    assert_eq!(diag.reason, ClaimReason::WorkspaceChanged);
+    assert_eq!(state(&r.m, &sp.agent), "starting", "nothing was consumed");
+    assert_eq!(r.m.session_binding(&sp.key).unwrap(), None);
+    r.m.claim_checked(&sp.key, &sp.agent, &sp.claim, Some(("ws:A", 1)))
+        .expect("the right workspace still claims");
+    assert_eq!(state(&r.m, &sp.agent), "working");
+}
+
+#[test]
+fn calls_of_the_child_never_move_the_absolute_ceiling() {
+    let r = rig();
+    let b = backend("b", 4, false);
+    let c = launch(&r.m, req(CTRL, &b, "task"));
+    // a child that keeps calling every 500 s never trips the inactivity limit ...
+    for i in 0..3 {
+        r.clock.advance_secs(500);
+        let op = format!("op{i}");
+        r.m.call_started(&c.t, &op).unwrap();
+        r.m.call_finished(&c.t, &op, CallOutcome::Completed)
+            .unwrap();
+        assert!(r.m.tick().unwrap().is_empty());
+    }
+    // ... but the 1800 s ceiling runs from the claim
+    r.clock.advance_secs(299);
+    assert!(r.m.tick().unwrap().is_empty());
+    r.clock.advance_secs(1);
+    assert_eq!(
+        kills(&r.m.tick().unwrap()),
+        vec![(c.id.clone(), 1, "ceiling".into())]
+    );
+    assert_eq!(reason(&r.m, &c.id).as_deref(), Some("ceiling"));
 }

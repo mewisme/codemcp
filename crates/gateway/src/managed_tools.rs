@@ -252,13 +252,34 @@ impl ManagedRuntime {
         SessionKey::new(&ctx.caller, ctx.session.as_deref()?)
     }
 
+    /// MCP Tasks belong to the connector owner's own session: a session that is, or ever was, bound to a managed child
+    /// (active, fenced or ended) gets "unknown task" for every task method, as does any call while the managed store
+    /// cannot say who is calling.
+    pub fn deny_task_to_child(&self, ctx: &CallCtx) -> Result<(), ProtocolError> {
+        match self.caller_kind(ctx) {
+            Ok(Caller::Normal) => Ok(()),
+            _ => Err(invalid("unknown task")),
+        }
+    }
+
     /// Derives, from stored state, what a call from this session may do. A session that was ever bound to a child
-    /// never reverts to the rights of the connector owner.
+    /// never reverts to the rights of the connector owner. Fail-closed: while the managed store is in an error state
+    /// or a binding lookup fails, every call is refused (the gateway cannot tell an owner session from a child's).
     pub fn caller_kind(&self, ctx: &CallCtx) -> Result<Caller, ProtocolError> {
-        let (Some(m), Some(key)) = (self.manager(), Self::key(ctx)) else {
+        let Some(m) = self.manager() else {
+            return Err(invalid(
+                "managed agent storage is unavailable, so the gateway cannot tell which sessions are managed agents; every call is refused until it recovers",
+            ));
+        };
+        let Some(key) = Self::key(ctx) else {
             return Ok(Caller::Normal);
         };
-        let Some(binding) = m.session_binding(&key) else {
+        let binding = m.session_binding(&key).map_err(|_| {
+            invalid(
+                "managed agent storage failed, so the gateway cannot tell whether this session is a managed agent; the call is refused",
+            )
+        })?;
+        let Some(binding) = binding else {
             return Ok(Caller::Normal);
         };
         let ended = || {
@@ -442,7 +463,9 @@ impl ManagedRuntime {
         .filter(|c| ctx.allows(*c))
         .collect();
         let scopes = match a.get("scopes") {
-            None => ceiling.clone(),
+            // Delegation is opt-in per scope: execute and network equal the owner's own rights for those tools.
+            None if ceiling.contains(&Category::Read) => vec![Category::Read],
+            None => return Err(invalid("a requested scope is outside your own scopes")),
             Some(v) => {
                 let list = v
                     .as_array()
@@ -559,16 +582,16 @@ impl ManagedRuntime {
                 outcome: format!("claim_rejected:{why}"),
                 duration_ms: 0,
                 args_fingerprint: String::new(),
+                agent_id: None,
+                attempt: None,
             });
         };
-        match m.claim_diagnosed(&key, id, token) {
+        let expect = (
+            env.workspace_identity.as_str(),
+            i64::try_from(env.activation_generation).unwrap_or(-1),
+        );
+        match m.claim_checked(&key, id, token, Some(expect)) {
             Ok(auth) => {
-                if auth.workspace_identity != env.workspace_identity
-                    || u64::try_from(auth.generation).ok() != Some(env.activation_generation)
-                {
-                    private("workspace_changed");
-                    return Err(generic());
-                }
                 self.note_binding(id, &ctx.caller, &ctx.transport, auth.attempt);
                 let scopes: Vec<&str> = auth.scopes.iter().map(|c| c.as_str()).collect();
                 Ok(reply(
@@ -836,6 +859,7 @@ impl ManagedRuntime {
         workspace: &str,
     ) -> Result<Value, ProtocolError> {
         let unknown = || invalid("unknown task");
+        self.deny_task_to_child(ctx)?;
         let m = self.manager_or_err()?;
         let (agent_id, turn) = parse_task_id(id).ok_or_else(unknown)?;
         let v = m.get(&ctx.caller, agent_id).ok_or_else(unknown)?;

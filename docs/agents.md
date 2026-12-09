@@ -121,10 +121,12 @@ unavailable, `profile_in_use`). Nothing is silently substituted.
 
 1. The parent calls `agent_spawn {provider: "chatgpt-web", automation: "unattended", prompt, scopes?, parentId?,
    idempotencyKey?, timeoutMs?}`. It needs the usual approval, which shows the **whole task** (prompts over 4000
-   characters are refused because they cannot be shown completely), the scopes and the word "AUTONOMOUS"; it is never
-   covered by a session grant. `scopes` is a subset of the caller's own categories (`read`, `write`, `execute`,
-   `network`; default all of them; `control` is never delegated). `timeoutMs` bounds the agent's total running time; at
-   the deadline it is cancelled.
+   characters are refused because they cannot be shown completely), the **effective** scopes and the word
+   "AUTONOMOUS"; it is never covered by a session grant. `scopes` is a subset of the caller's own categories (`read`,
+   `write`, `execute`, `network`; **default `read` only**; `control` is never delegated). `execute` and `network` hand
+   the agent the owner's own rights for commands, processes, tests and web access: the approval text says so. `timeoutMs`
+   bounds the agent's total running time; at the deadline it is cancelled. The absolute ceiling (30 minutes by
+   default) runs from the claim or the start of the turn and is not moved by anything the child does.
 2. The manager persists the agent and issues a one-time 256-bit **claim secret** (only its hash is stored). The runtime
    opens one isolated tab per attempt (owner `managed-agents`, bound to the workspace generation), opens a Temporary
    Chat, verifies the connector and types the **bootstrap** (agent id, workspace, claim token, rules, recovery text on
@@ -139,6 +141,11 @@ unavailable, `profile_in_use`). Nothing is silently substituted.
    in scope (`docs/tools.md`, "Managed child tools"). A fenced, finished or replaced child can call nothing, and never
    reverts to the connector owner's rights. Full Control and session grants skip prompts, never the claim or the scopes;
    effectful calls still ask the owner and the prompt carries `agentId` and `attempt`.
+   The binding outlives the agent: a session tombstone (`session_tombstones` in the managed database, kept at least 30
+   days after the agent is pruned and bounded) keeps a pruned child's session a child. While the managed store is
+   unavailable, or a binding lookup fails, every call is refused: the gateway cannot tell an owner session from a
+   child's. MCP Tasks (`tasks/get|update|cancel`) are the owner's: a session that is or was a child gets "unknown task".
+   Child calls are attributed in the audit trail (`agentId`, `attempt`).
 5. The child reports with `agent_reasoning` (progress line), `agent_checkpoint` (recovery note) and ends the turn with
    **`agent_complete {status, summary, resultMarkdown}`**. This is the only result: it is stored as **child-attested**,
    never "verified". An identical repeat is idempotent, a different one is refused. An empty report is not an outcome:
@@ -151,6 +158,22 @@ unavailable, `profile_in_use`). Nothing is silently substituted.
    stops it with `agent_cancel` (fence first, then stop generation and close the tab; the answer says whether the tab was
    confirmed closed). `agent_list` appends a `managedAgents` array. `agent_revive` is refused for a managed id. MCP Tasks
    map managed agents to the same state (below).
+
+## Residual risk: delegation is a ceiling, not a sandbox
+
+Until a session claims its agent (`agent_claim`), the gateway cannot know that the chat is a child: that session has
+exactly the connector principal's normal rights, the owner's own connector. The delegation scopes are a ceiling for
+**claimed** sessions only; they never confine a model that skips the claim (a prompt-injected model, or a file or tool
+output that says "don't claim"). Nothing in CodeMCP can bind a Temporary Chat to its agent before the first call. The real
+boundary is therefore the connector's own scopes plus the owner's approvals. For managed work:
+
+- give the connector read-only scopes (the OAuth `scopes` setting, or a separate read-only connector) whenever the task
+  needs nothing else, and
+- use the `ask` permission mode, so every effectful call by any session of that connector still asks the owner (Full Control
+  and Auto skip prompts for claimed children and unclaimed sessions alike).
+
+If the managed-agent database is damaged and reset, the session tombstones are lost with it: a still-open child chat that
+had claimed before the reset is again an unclaimed session with the connector's normal rights until the owner closes it.
 
 ## Fan-out advice, the parent-child graph and Tasks
 

@@ -96,7 +96,7 @@ pub enum Phase {
 }
 
 /// One turn to run.
-#[derive(Debug, Clone, Default)]
+#[derive(Clone, Default)]
 pub struct TurnRequest {
     /// Instructions placed before the prompt (the managed-agent bootstrap).
     pub bootstrap: String,
@@ -114,6 +114,25 @@ pub struct TurnRequest {
     pub connector_app_id: Option<String>,
     /// Attach the connector (`@Name `) and refuse to send when it is not retained.
     pub require_connector: bool,
+}
+
+/// `bootstrap` carries the one-time claim token, so it never reaches a log through `Debug`.
+impl std::fmt::Debug for TurnRequest {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("TurnRequest")
+            .field(
+                "bootstrap",
+                &format_args!("<{} bytes redacted>", self.bootstrap.len()),
+            )
+            .field("prompt", &self.prompt)
+            .field("workspace_id", &self.workspace_id)
+            .field("model", &self.model)
+            .field("reasoning_effort", &self.reasoning_effort)
+            .field("connector_name", &self.connector_name)
+            .field("connector_app_id", &self.connector_app_id)
+            .field("require_connector", &self.require_connector)
+            .finish()
+    }
 }
 
 /// What a finished turn returned.

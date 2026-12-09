@@ -14,9 +14,28 @@ pub const KEEP_TERMINAL: usize = 200;
 pub const KEEP_MS: i64 = 7 * 24 * 3600 * 1000;
 /// Events kept per agent.
 pub const EVENTS_PER_AGENT: i64 = 200;
+/// Shortest time a tombstone of a pruned agent is kept.
+pub const TOMBSTONE_KEEP_MS: i64 = 30 * 24 * 3600 * 1000;
+/// Most tombstones of pruned agents kept (the oldest go first, and only beyond [`TOMBSTONE_KEEP_MS`]).
+pub const TOMBSTONE_MAX: i64 = 100_000;
+
+/// Session tombstones: one row per session ever bound to a managed child. They outlive the agent and its attempts, so a
+/// pruned child's session never becomes an owner session. `IF NOT EXISTS` because the table is also created on
+/// databases opened before it existed (the schema has not shipped).
+macro_rules! tombstones_sql {
+    () => {
+        "CREATE TABLE IF NOT EXISTS session_tombstones (
+    session_hash TEXT PRIMARY KEY,
+    agent_id TEXT NOT NULL,
+    ended_ms INTEGER NOT NULL
+);
+"
+    };
+}
 
 /// The schema (version 1; it has never shipped in another shape, so it changes in place).
-pub const SCHEMA_V1: &str = "
+pub const SCHEMA_V1: &str = concat!(
+    "
 CREATE TABLE agents (
     id TEXT PRIMARY KEY,
     parent_id TEXT,
@@ -91,7 +110,9 @@ CREATE TABLE journal (
     text TEXT NOT NULL
 );
 CREATE INDEX journal_agent ON journal(agent_id, id);
-";
+",
+    tombstones_sql!()
+);
 
 /// Migration `n` (1-based) upgrades a database from version `n-1`.
 const MIGRATIONS: [&str; 1] = [SCHEMA_V1];
@@ -162,6 +183,7 @@ impl Store {
                 .map_err(map_open)?;
             tx.commit().map_err(map_open)?;
         }
+        conn.execute_batch(tombstones_sql!()).map_err(map_open)?;
         Ok(Store { conn })
     }
 }
@@ -493,23 +515,56 @@ pub(crate) fn load_facts(conn: &Connection, agent_id: &str) -> rusqlite::Result<
     rows.collect()
 }
 
-/// Delete terminal agents past the retention age or beyond the newest [`KEEP_TERMINAL`].
+/// Delete terminal agents past the retention age or beyond the newest [`KEEP_TERMINAL`]. The sessions that were bound
+/// to a deleted agent stay as tombstones (their clock restarts now); tombstones of agents that no longer exist are
+/// dropped once older than [`TOMBSTONE_KEEP_MS`] and beyond the newest [`TOMBSTONE_MAX`].
 pub(crate) fn prune(tx: &Transaction<'_>, now: i64) -> rusqlite::Result<()> {
     const TERMINAL: &str =
         "('completed','partial','blocked','cancelled','failed','interrupted','unknown')";
+    let victims: Vec<String> = {
+        let mut stmt = tx.prepare(&format!(
+            "SELECT id FROM agents WHERE state IN {TERMINAL} AND (updated_ms < ?1 OR id NOT IN (
+                SELECT id FROM agents WHERE state IN {TERMINAL}
+                ORDER BY updated_ms DESC, rowid DESC LIMIT ?2))"
+        ))?;
+        stmt.query_map(params![now - KEEP_MS, KEEP_TERMINAL as i64], |r| r.get(0))?
+            .collect::<rusqlite::Result<_>>()?
+    };
+    for id in &victims {
+        tx.execute(
+            "INSERT INTO session_tombstones (session_hash, agent_id, ended_ms)
+             SELECT session_hash, agent_id, ?2 FROM attempts
+             WHERE agent_id = ?1 AND session_hash IS NOT NULL
+             ON CONFLICT(session_hash) DO UPDATE SET ended_ms = excluded.ended_ms",
+            params![id, now],
+        )?;
+        tx.execute("DELETE FROM agents WHERE id = ?1", [id])?;
+    }
     tx.execute(
-        &format!("DELETE FROM agents WHERE state IN {TERMINAL} AND updated_ms < ?1"),
-        [now - KEEP_MS],
+        "DELETE FROM session_tombstones
+         WHERE ended_ms < ?1 AND agent_id NOT IN (SELECT id FROM agents)",
+        [now - TOMBSTONE_KEEP_MS],
     )?;
     tx.execute(
-        &format!(
-            "DELETE FROM agents WHERE state IN {TERMINAL} AND id NOT IN (
-                SELECT id FROM agents WHERE state IN {TERMINAL}
-                ORDER BY updated_ms DESC, rowid DESC LIMIT ?1)"
-        ),
-        [KEEP_TERMINAL as i64],
+        "DELETE FROM session_tombstones
+         WHERE agent_id NOT IN (SELECT id FROM agents) AND ended_ms < ?1 AND session_hash NOT IN (
+            SELECT session_hash FROM session_tombstones ORDER BY ended_ms DESC, rowid DESC LIMIT ?2)",
+        params![now - TOMBSTONE_KEEP_MS, TOMBSTONE_MAX],
     )?;
     Ok(())
+}
+
+/// The agent a session was ever bound to, if any (survives pruning of the agent).
+pub(crate) fn find_tombstone(
+    conn: &Connection,
+    session_hash: &str,
+) -> rusqlite::Result<Option<String>> {
+    conn.query_row(
+        "SELECT agent_id FROM session_tombstones WHERE session_hash = ?1",
+        [session_hash],
+        |r| r.get(0),
+    )
+    .optional()
 }
 
 /// Completions of earlier turns kept per agent.

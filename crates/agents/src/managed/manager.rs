@@ -13,9 +13,9 @@ use super::model::{
 };
 use super::policy::{Limits, RecoveryPolicy};
 use super::store::{
-    AgentRow, AttemptRow, Store, fence_live_attempts, find_attempt_by_session, insert_agent,
-    insert_attempt, load_agent, load_agents, load_attempt, load_attempts, load_facts, prune,
-    push_fact, record_event, save_agent,
+    AgentRow, AttemptRow, Store, fence_live_attempts, find_attempt_by_session, find_tombstone,
+    insert_agent, insert_attempt, load_agent, load_agents, load_attempt, load_attempts, load_facts,
+    prune, push_fact, record_event, save_agent,
 };
 use codemcp_protocol::Category;
 use rusqlite::{Connection, OptionalExtension, Transaction, TransactionBehavior, params};
@@ -685,15 +685,16 @@ impl Ctx<'_> {
                 let Some(att) = load_attempt(self.conn(), &a.id, a.attempt)? else {
                     return Ok(());
                 };
-                let silent_since = att
+                // The absolute ceiling runs from the claim / start of the turn; no call of the child moves it.
+                let turn_start = att
                     .claimed_ms
                     .unwrap_or(att.started_ms)
-                    .max(a.last_completed_response_ms.unwrap_or(0))
                     .max(a.state_since_ms);
-                if now >= silent_since + RecoveryPolicy::ms(self.policy.absolute_ceiling) {
+                if now >= turn_start + RecoveryPolicy::ms(self.policy.absolute_ceiling) {
                     self.kill_effect(a, "ceiling")?;
                     return self.transition(a, AgentState::Failed, Some("ceiling"));
                 }
+                let silent_since = turn_start.max(a.last_completed_response_ms.unwrap_or(0));
                 let busy = self
                     .mem
                     .inflight
@@ -1452,15 +1453,29 @@ impl Manager {
     // ---- child side ------------------------------------------------------------------------
 
     /// The managed child a session is bound to (from a claim), whether the binding is still
-    /// active or was fenced. A session that never claimed is unknown here. The gateway uses this
-    /// to apply child restrictions to such a session at all times.
-    pub fn session_binding(&self, key: &SessionKey) -> Option<SessionBindingInfo> {
+    /// active, was fenced, or its agent has since been pruned (a tombstone remembers the session).
+    /// A session that never claimed is `Ok(None)`. A storage failure is an error, never `None`: the
+    /// gateway must deny the call then, because it cannot tell an owner session from a child's.
+    pub fn session_binding(
+        &self,
+        key: &SessionKey,
+    ) -> Result<Option<SessionBindingInfo>, ManagedError> {
         self.read(|conn, _| {
             let Some(att) = find_attempt_by_session(conn, key.hash())? else {
-                return Ok(None);
+                return Ok(
+                    find_tombstone(conn, key.hash())?.map(|agent_id| SessionBindingInfo {
+                        agent_id,
+                        attempt: 0,
+                        active: false,
+                    }),
+                );
             };
             let Some(a) = load_agent(conn, &att.agent_id)? else {
-                return Ok(None);
+                return Ok(Some(SessionBindingInfo {
+                    agent_id: att.agent_id,
+                    attempt: att.attempt,
+                    active: false,
+                }));
             };
             let active =
                 att.state == "claimed" && a.attempt == att.attempt && !a.state.is_terminal();
@@ -1470,8 +1485,6 @@ impl Manager {
                 active,
             }))
         })
-        .ok()
-        .flatten()
     }
 
     /// Consume the one-time claim for the session that presents it. Atomic compare-and-consume;
@@ -1493,6 +1506,19 @@ impl Manager {
         agent_id: &str,
         claim_secret: &str,
     ) -> Result<ChildAuthority, ClaimFailure> {
+        self.claim_checked(key, agent_id, claim_secret, None)
+    }
+
+    /// [`Manager::claim_diagnosed`] for a claim that must come from one workspace: `expect` is the
+    /// (workspace identity, generation) the claiming call runs in. A claim from anywhere else is
+    /// rejected before the claim is consumed, inside the same transaction.
+    pub fn claim_checked(
+        &self,
+        key: &SessionKey,
+        agent_id: &str,
+        claim_secret: &str,
+        expect: Option<(&str, i64)>,
+    ) -> Result<ChildAuthority, ClaimFailure> {
         let reject = |reason| ClaimFailure {
             error: ClaimError::Rejected,
             reason,
@@ -1504,6 +1530,11 @@ impl Manager {
             else {
                 return Err(reject(ClaimReason::UnknownAgent));
             };
+            if let Some((workspace, generation)) = expect
+                && (a.workspace_identity != workspace || a.generation != generation)
+            {
+                return Err(reject(ClaimReason::WorkspaceChanged));
+            }
             if a.parent_session_hash.as_deref() == Some(key.hash()) {
                 return Err(reject(ClaimReason::ParentSession));
             }
@@ -1523,6 +1554,12 @@ impl Manager {
                 } else {
                     ClaimReason::SessionBound
                 }));
+            }
+            if find_tombstone(c.conn(), key.hash())
+                .map_err(|_| reject(ClaimReason::Storage))?
+                .is_some()
+            {
+                return Err(reject(ClaimReason::SessionBound));
             }
             let n =
                 c.tx.execute(
@@ -1550,6 +1587,12 @@ impl Manager {
                 };
                 return Err(reject(reason));
             }
+            c.tx.execute(
+                "INSERT OR REPLACE INTO session_tombstones (session_hash, agent_id, ended_ms)
+                 VALUES (?1, ?2, ?3)",
+                params![key.hash(), agent_id, c.now],
+            )
+            .map_err(|_| reject(ClaimReason::Storage))?;
             a.last_activity_ms = c.now;
             c.transition(&mut a, AgentState::Working, None)
                 .map_err(|_| reject(ClaimReason::Storage))?;
@@ -1569,12 +1612,16 @@ impl Manager {
         Ok(authority_of(&a))
     }
 
-    /// Like [`Manager::authority`] but also valid while a completed turn drains
-    /// (`completion_pending`), so operations already in flight can finish.
+    /// Like [`Manager::authority`] but also valid while a completed turn drains (`completion_pending`), so operations
+    /// already in flight can finish, and while the finished turn waits for a follow-up (`idle`), so an identical
+    /// `agent_complete` retry that lands after the drain is still answered idempotently. The caller restricts what such a
+    /// session may do to `agent_complete`.
     pub fn drain_authority(&self, key: &SessionKey) -> Result<ChildAuthority, AuthError> {
         let guard = lock(&self.inner);
         let (a, _) = child_rows(&guard.store.conn, key)?;
-        if !matches!(a.state, AgentState::Working | AgentState::CompletionPending) {
+        let finished_turn = a.state == AgentState::Idle && a.completion.is_some();
+        if !matches!(a.state, AgentState::Working | AgentState::CompletionPending) && !finished_turn
+        {
             return Err(AuthError::NotWorking(a.state));
         }
         Ok(authority_of(&a))

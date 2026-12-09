@@ -206,7 +206,7 @@ fn recovery_revokes_the_sessions_of_a_previous_run() {
     );
     m.recover().unwrap();
     assert_eq!(m.authority(&live.t), Err(AuthError::Revoked));
-    let binding = m.session_binding(&live.t).unwrap();
+    let binding = m.session_binding(&live.t).unwrap().unwrap();
     assert!(!binding.active, "known as a child, no longer active");
     // the dead session can never claim anything again
     let next = m.spawn(req("fresh", false)).unwrap();
@@ -595,4 +595,62 @@ fn events_are_bounded() {
     let events = m.events(&live.id).unwrap();
     assert_eq!(events.len(), 200);
     assert!(events.last().unwrap().1.contains("idle -> working"));
+}
+
+#[test]
+fn a_pruned_childs_session_stays_a_child_for_thirty_days_and_cannot_claim_again() {
+    let d = dir();
+    let path = d.join("managed.sqlite");
+    let clock = Arc::new(ManualClock::new(10_000_000_000));
+    let m = open(&path, &clock, Limits::default());
+    let live = launch(&m, "task", false);
+    m.complete(&live.t, done("completed")).unwrap();
+    m.finish_completion(&live.id, 1).unwrap();
+    assert_eq!(state(&m, &live.id), "completed");
+
+    // past the retention age the agent and its attempt rows are gone ...
+    clock.advance(std::time::Duration::from_secs(8 * 24 * 3600));
+    m.tick().unwrap();
+    assert!(m.owner_get(&live.id).is_none());
+    // ... but the session is still a (finished) child, never an owner session
+    let binding = m.session_binding(&live.t).unwrap().expect("a tombstone");
+    assert!(!binding.active);
+    assert_eq!(binding.agent_id, live.id);
+    // and it cannot be bound again
+    let next = m.spawn(req("fresh", false)).unwrap();
+    let Some(Effect::SpawnAttempt {
+        agent_id,
+        claim_secret,
+        ..
+    }) = next.effects.into_iter().next()
+    else {
+        panic!("agent did not start");
+    };
+    assert_eq!(
+        m.claim(&live.t, &agent_id, &claim_secret),
+        Err(ClaimError::Rejected)
+    );
+
+    // the tombstone is kept at least thirty days from the pruning, then dropped
+    clock.advance(std::time::Duration::from_secs(29 * 24 * 3600));
+    m.tick().unwrap();
+    assert!(m.session_binding(&live.t).unwrap().is_some());
+    clock.advance(std::time::Duration::from_secs(2 * 24 * 3600));
+    m.tick().unwrap();
+    assert!(m.session_binding(&live.t).unwrap().is_none());
+}
+
+#[test]
+fn a_storage_failure_is_an_error_for_the_binding_lookup_not_an_owner_session() {
+    let d = dir();
+    let path = d.join("managed.sqlite");
+    let clock = Arc::new(ManualClock::new(1));
+    let m = open(&path, &clock, Limits::default());
+    let live = launch(&m, "task", false);
+    assert!(m.session_binding(&live.t).unwrap().is_some());
+    Connection::open(&path)
+        .unwrap()
+        .execute_batch("DROP TABLE attempts")
+        .unwrap();
+    assert!(m.session_binding(&live.t).is_err());
 }

@@ -277,9 +277,12 @@ async fn expired_consent_cannot_be_approved() {
 #[tokio::test]
 async fn pending_consents_are_bounded() {
     let h = harness();
-    for _ in 0..8 {
+    // one waiting consent per client, so the table is filled by eight different clients
+    for i in 0..8 {
+        let id = format!("https://client.example/c{i}.json");
+        h.resolver.put(meta(&id, &[CB]));
         h.server
-            .begin_authorization(params(CIMD, CB), binding())
+            .begin_authorization(params(&id, CB), binding())
             .await
             .unwrap();
     }
@@ -315,10 +318,13 @@ async fn authorization_requests_are_rate_limited_per_client() {
         Arc::new(ManualClock::new(1)),
     );
     for _ in 0..3 {
-        h.server
+        let pc = h
+            .server
             .begin_authorization(params(CIMD, CB), binding())
             .await
             .unwrap();
+        // a client has at most one waiting consent: answer it so the next request is judged by the rate limit
+        h.server.decide(&pc.id, &pc.decision_token, deny()).unwrap();
     }
     match h
         .server
@@ -674,7 +680,7 @@ async fn tokens_of_another_issuer_never_verify() {
         ("refresh_token", &rt),
     ]);
     assert_eq!(err(h.server.token(&r)).1, "invalid_grant");
-    assert_eq!(h.server.invalidate_all_for_issuer_change(), 1);
+    assert_eq!(h.server.invalidate_all_for_issuer_change().len(), 1);
     assert!(!h.store.issuer_changed());
     assert_eq!(
         h.server.verify_access_token(&at, None),
@@ -821,6 +827,7 @@ async fn garbage_input_never_panics() {
             scope: rng.opt(),
             resource: rng.opt(),
             request_origin: rng.opt(),
+            remote: None,
         };
         let _ = h
             .server

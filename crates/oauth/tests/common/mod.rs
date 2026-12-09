@@ -67,7 +67,10 @@ pub struct Harness {
 }
 
 pub fn cfg() -> IssuerConfig {
-    IssuerConfig::new(ISSUER, RESOURCE)
+    let mut c = IssuerConfig::new(ISSUER, RESOURCE);
+    // Most tests start many authorizations back to back; the global limit has its own test.
+    c.authorize_global_per_minute = 100_000;
+    c
 }
 
 pub fn harness() -> Harness {
@@ -102,6 +105,7 @@ pub fn params(client: &str, redirect: &str) -> AuthorizeParams {
         scope: Some("read write".into()),
         resource: Some(RESOURCE.into()),
         request_origin: None,
+        remote: None,
     }
 }
 
@@ -183,4 +187,12 @@ pub fn temp_db(name: &str) -> std::path::PathBuf {
     let dir = std::env::temp_dir().join(format!("codemcp-oauth-{}-{name}", std::process::id()));
     std::fs::create_dir_all(&dir).unwrap();
     dir.join("oauth.sqlite")
+}
+
+pub fn deny() -> Decision {
+    Decision {
+        approve: false,
+        scopes_granted: vec![],
+        workspace: None,
+    }
 }

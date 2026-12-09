@@ -113,11 +113,13 @@ pub fn sanitize_display(s: &str, max_chars: usize) -> String {
     out.chars().take(max_chars).collect()
 }
 
-/// In-memory sliding-window rate limiter keyed by string.
+/// In-memory sliding-window rate limiter keyed by string. A full table makes room for a new key by evicting the keys
+/// whose newest attempt is oldest, so a flood of distinct keys can never lock new keys out.
 #[derive(Debug)]
 pub(crate) struct RateLimiter {
     max: usize,
     window_ms: i64,
+    keys: usize,
     map: Mutex<HashMap<String, VecDeque<i64>>>,
 }
 
@@ -125,9 +127,14 @@ const MAX_LIMITER_KEYS: usize = 4096;
 
 impl RateLimiter {
     pub(crate) fn new(max: u32, window_ms: i64) -> Self {
+        Self::with_keys(max, window_ms, MAX_LIMITER_KEYS)
+    }
+
+    pub(crate) fn with_keys(max: u32, window_ms: i64, keys: usize) -> Self {
         Self {
             max: max as usize,
             window_ms,
+            keys: keys.max(1),
             map: Mutex::new(HashMap::new()),
         }
     }
@@ -135,11 +142,19 @@ impl RateLimiter {
     /// Records an attempt; false when the key is over its limit.
     pub(crate) fn allow(&self, key: &str, now: i64) -> bool {
         let mut m = self.map.lock().unwrap_or_else(PoisonError::into_inner);
-        if m.len() >= MAX_LIMITER_KEYS && !m.contains_key(key) {
+        if m.len() >= self.keys && !m.contains_key(key) {
             let w = self.window_ms;
             m.retain(|_, q| q.back().is_some_and(|t| now - *t < w));
-            if m.len() >= MAX_LIMITER_KEYS {
-                return false;
+            if m.len() >= self.keys {
+                // Still full of live keys: drop the oldest sixteenth (at least one) in one pass.
+                let mut by_age: Vec<(i64, String)> = m
+                    .iter()
+                    .map(|(k, q)| (q.back().copied().unwrap_or(i64::MIN), k.clone()))
+                    .collect();
+                by_age.sort_unstable();
+                for (_, k) in by_age.into_iter().take((self.keys / 16).max(1)) {
+                    m.remove(&k);
+                }
             }
         }
         let q = m.entry(key.to_owned()).or_default();
@@ -157,5 +172,51 @@ impl RateLimiter {
         let w = self.window_ms;
         let mut m = self.map.lock().unwrap_or_else(PoisonError::into_inner);
         m.retain(|_, q| q.back().is_some_and(|t| now - *t < w));
+    }
+}
+
+/// The limiter key of a remote address: an IPv6 address counts as its /64 (one subscriber owns a whole /64 and can
+/// rotate inside it freely), an IPv4-mapped one as the IPv4 address; anything unparsable is used as given, bounded.
+pub(crate) fn remote_key(remote: &str) -> String {
+    use std::net::{IpAddr, Ipv6Addr};
+    match remote.parse::<IpAddr>() {
+        Ok(IpAddr::V6(v6)) => match v6.to_ipv4_mapped() {
+            Some(v4) => v4.to_string(),
+            None => {
+                let s = v6.segments();
+                format!("{}/64", Ipv6Addr::new(s[0], s[1], s[2], s[3], 0, 0, 0, 0))
+            }
+        },
+        Ok(IpAddr::V4(v4)) => v4.to_string(),
+        Err(_) => remote.chars().take(128).collect(),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_full_table_evicts_the_oldest_keys_instead_of_locking_new_ones_out() {
+        let l = RateLimiter::with_keys(2, 60_000, 32);
+        for i in 0..200 {
+            assert!(l.allow(&format!("flood{i}"), 1000 + i), "key {i}");
+        }
+        // a brand-new key is always admitted, and its own limit still holds
+        assert!(l.allow("honest", 2000));
+        assert!(l.allow("honest", 2000));
+        assert!(!l.allow("honest", 2000));
+        assert!(l.map.lock().unwrap().len() <= 32);
+    }
+
+    #[test]
+    fn ipv6_remotes_share_their_slash_64() {
+        assert_eq!(
+            remote_key("2001:db8:1:2:aaaa:bbbb:cccc:dddd"),
+            remote_key("2001:db8:1:2::1")
+        );
+        assert_ne!(remote_key("2001:db8:1:2::1"), remote_key("2001:db8:1:3::1"));
+        assert_eq!(remote_key("::ffff:10.0.0.1"), "10.0.0.1");
+        assert_eq!(remote_key("127.0.0.1"), "127.0.0.1");
     }
 }

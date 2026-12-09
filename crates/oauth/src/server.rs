@@ -12,21 +12,24 @@ use crate::error::{ConfigError, OAuthError};
 use crate::redirect::{
     is_loopback_redirect, redirect_matches, validate_cimd_id, validate_redirect_uri,
 };
-use crate::store::{ClientRow, GrantSeed, NewTokens, RotateOutcome, RotateReq, Store};
+use crate::store::{ClientRow, GrantSeed, NewTokens, RevokedRow, RotateOutcome, RotateReq, Store};
 use crate::types::{
     AuthorizeError, AuthorizeParams, BrowserBinding, BrowserPoll, ClientIdentity, Decision,
-    GrantView, Page, PendingConsent, PendingView, TokenResult, VerifiedToken, VerifyError,
+    GrantView, Page, PendingConsent, PendingView, RevokedGrant, TokenResult, VerifiedToken,
+    VerifyError,
 };
 use crate::util::{
-    RateLimiter, b64url, ct_eq, enc, hex, pkce_challenge, rand_bytes, sanitize_display, sha256_hex,
-    valid_pkce_string,
+    RateLimiter, b64url, ct_eq, enc, hex, pkce_challenge, rand_bytes, remote_key, sanitize_display,
+    sha256_hex, valid_pkce_string,
 };
 
 const MAX_PENDING: usize = 8;
+
+type RevocationHook = Arc<dyn Fn(&RevokedGrant) + Send + Sync>;
 const MAX_DCR_CLIENTS: usize = 200;
 const DCR_BODY_LIMIT: usize = 8 * 1024;
 const DCR_MAX_REDIRECTS: usize = 5;
-const DCR_UNUSED_TTL_MS: i64 = 24 * 3_600_000;
+const DCR_UNUSED_TTL_MS: i64 = 3_600_000;
 const USED_CODE_RETENTION_MS: i64 = 10 * 60_000;
 const MAX_STATE_LEN: usize = 512;
 const SUBJECT: &str = "owner";
@@ -63,7 +66,7 @@ struct CodeEntry {
 struct State {
     pending: HashMap<String, Pending>,
     codes: HashMap<String, CodeEntry>,
-    used: HashMap<String, (String, i64)>,
+    used: HashMap<String, (String, String, i64)>,
 }
 
 struct Resolved {
@@ -84,7 +87,11 @@ pub struct OAuthServer {
     state: Mutex<State>,
     dcr_limit: RateLimiter,
     token_limit: RateLimiter,
+    token_remote_limit: RateLimiter,
     authz_limit: RateLimiter,
+    authz_remote_limit: RateLimiter,
+    authz_global_limit: RateLimiter,
+    revoked_hook: Mutex<Option<RevocationHook>>,
 }
 
 fn page(error: &str, description: &str) -> AuthorizeError {
@@ -163,7 +170,11 @@ impl OAuthServer {
         Ok(Self {
             dcr_limit: RateLimiter::new(cfg.dcr_rate_per_hour, 3_600_000),
             token_limit: RateLimiter::new(cfg.token_rate_per_minute, 60_000),
+            token_remote_limit: RateLimiter::new(cfg.token_rate_per_minute, 60_000),
             authz_limit: RateLimiter::new(cfg.authorize_rate_per_minute, 60_000),
+            authz_remote_limit: RateLimiter::new(cfg.authorize_rate_per_minute, 60_000),
+            authz_global_limit: RateLimiter::new(cfg.authorize_global_per_minute, 60_000),
+            revoked_hook: Mutex::new(None),
             cfg,
             store,
             clock,
@@ -291,10 +302,7 @@ impl OAuthServer {
             return Err(OAuthError::Disabled);
         }
         let now = self.clock.now_ms();
-        if !self
-            .dcr_limit
-            .allow(&remote.chars().take(128).collect::<String>(), now)
-        {
+        if !self.dcr_limit.allow(&remote_key(remote), now) {
             return Err(OAuthError::RateLimited);
         }
         let meta_err = |m: &str| OAuthError::InvalidClientMetadata(m.to_owned());
@@ -463,7 +471,9 @@ impl OAuthServer {
             .as_deref()
             .filter(|c| !c.is_empty() && c.len() <= 2048)
             .ok_or_else(|| page("invalid_request", "client_id is required"))?;
-        if !self.authz_limit.allow(client_id, now) {
+        let rkey = remote_key(req.remote.as_deref().unwrap_or(""));
+        let ckey = format!("{rkey}|{}", client_id.chars().take(256).collect::<String>());
+        if !self.authz_remote_limit.allow(&rkey, now) || !self.authz_limit.allow(&ckey, now) {
             return Err(page(
                 "temporarily_unavailable",
                 "too many authorization requests",
@@ -579,6 +589,24 @@ impl OAuthServer {
             return Err(fail(
                 "temporarily_unavailable",
                 "too many pending authorizations",
+            ));
+        }
+        if st
+            .pending
+            .values()
+            .any(|p| matches!(p.status, PStatus::Waiting) && p.view.client_id == client_id)
+        {
+            drop(st);
+            return Err(fail(
+                "temporarily_unavailable",
+                "an authorization for this client is already waiting for the owner",
+            ));
+        }
+        if !self.authz_global_limit.allow("", now) {
+            drop(st);
+            return Err(fail(
+                "temporarily_unavailable",
+                "too many authorization requests; try again in a minute",
             ));
         }
         st.pending.insert(
@@ -755,12 +783,14 @@ impl OAuthServer {
         let Some(client_id) = client_id.filter(|c| !c.is_empty() && c.len() <= 2048) else {
             return bad("client_id is required");
         };
+        // The remote address limit comes first (it cannot be dodged with fresh client ids), then the client's own.
+        let rkey = remote_key(remote);
         let key = format!(
             "{}|{}",
-            client_id.chars().take(256).collect::<String>(),
-            remote
+            rkey,
+            client_id.chars().take(256).collect::<String>()
         );
-        if !self.token_limit.allow(&key, now) {
+        if !self.token_remote_limit.allow(&rkey, now) || !self.token_limit.allow(&key, now) {
             return token_err(429, "slow_down", "too many requests");
         }
         match grant_type {
@@ -818,10 +848,14 @@ impl OAuthServer {
         // The codes lock is held through minting: redemption is atomic, and a concurrent second
         // redemption sees the tombstone and revokes the grant (code reuse).
         let mut st = self.st();
-        st.used.retain(|_, (_, until)| *until > now);
-        if let Some((grant_id, _)) = st.used.get(&hash) {
-            let gid = grant_id.clone();
-            let _ = self.store.revoke_grant(&gid, now);
+        st.used.retain(|_, (_, _, until)| *until > now);
+        if let Some((grant_id, grant_client, _)) = st.used.get(&hash) {
+            let (gid, gclient) = (grant_id.clone(), grant_client.clone());
+            let revoked = self.store.revoke_grant(&gid, now).unwrap_or(false);
+            drop(st);
+            if revoked {
+                self.notify_revoked((gid, gclient, self.cfg.issuer.clone()));
+            }
             return invalid_grant();
         }
         let Some(entry) = st.codes.remove(&hash) else {
@@ -831,6 +865,7 @@ impl OAuthServer {
             hash,
             (
                 entry.seed.id.clone(),
+                entry.client_id.clone(),
                 entry.expires_ms + USED_CODE_RETENTION_MS,
             ),
         );
@@ -879,12 +914,17 @@ impl OAuthServer {
             resource: &self.cfg.resource,
             requested_resource: resource,
             requested_scopes: requested.as_deref(),
+            offered: &self.cfg.scopes_supported,
             new: &tokens,
             now,
         };
         match self.store.rotate(&req) {
             Ok(RotateOutcome::Ok(scopes)) => self.token_body(&access, &refresh, &scopes),
             Ok(RotateOutcome::InvalidGrant) => {
+                token_err(400, "invalid_grant", "the refresh token is invalid")
+            }
+            Ok(RotateOutcome::Replayed(row)) => {
+                self.notify_revoked(row);
                 token_err(400, "invalid_grant", "the refresh token is invalid")
             }
             Ok(RotateOutcome::InvalidTarget) => {
@@ -897,8 +937,9 @@ impl OAuthServer {
         }
     }
 
-    /// RFC 7009 revocation. Unknown tokens are not an error.
-    pub fn revoke(&self, form: &[(String, String)]) -> Result<(), OAuthError> {
+    /// RFC 7009 revocation. Unknown tokens are not an error. Returns the grant that was revoked (a refresh token
+    /// revokes its whole grant), so the caller can fence what it controlled.
+    pub fn revoke(&self, form: &[(String, String)]) -> Result<Option<RevokedGrant>, OAuthError> {
         let now = self.clock.now_ms();
         let invalid = || OAuthError::InvalidRequest("token is required".to_owned());
         let token = form_get(form, "token")
@@ -907,8 +948,11 @@ impl OAuthServer {
             .filter(|t| !t.is_empty() && t.len() <= 256)
             .ok_or_else(invalid)?;
         let client = form_get(form, "client_id").map_err(|()| invalid())?;
-        self.store.revoke_token(&sha256_hex(token), client, now)?;
-        Ok(())
+        let revoked = self.store.revoke_token(&sha256_hex(token), client, now)?;
+        Ok(self
+            .revoked_grants(revoked.into_iter().collect())
+            .into_iter()
+            .next())
     }
 
     // ---- resource server --------------------------------------------------------------------
@@ -944,8 +988,18 @@ impl OAuthServer {
         if row.expires_ms <= now || g.expires_ms <= now {
             return Err(VerifyError::Expired);
         }
+        // A grant never keeps a scope the owner has stopped offering.
+        let scopes: Vec<String> = row
+            .scopes
+            .iter()
+            .filter(|s| self.cfg.scopes_supported.contains(s))
+            .cloned()
+            .collect();
+        if scopes.is_empty() {
+            return Err(VerifyError::Invalid);
+        }
         if let Some(need) = required_scope
-            && !row.scopes.iter().any(|s| s == need)
+            && !scopes.iter().any(|s| s == need)
         {
             return Err(VerifyError::InsufficientScope {
                 needed: need.to_owned(),
@@ -956,7 +1010,7 @@ impl OAuthServer {
             grant_id: g.id.clone(),
             client_id: g.client_id.clone(),
             subject: g.subject.clone(),
-            scopes: row.scopes.clone(),
+            scopes,
             resource: g.resource.clone(),
             expires_ms: row.expires_ms,
             workspace: g.workspace.clone(),
@@ -966,10 +1020,7 @@ impl OAuthServer {
 
     /// The principal id of a grant: `oauth:` + 16 hex of sha256(issuer|client_id|grant_id).
     pub fn principal_id(&self, client_id: &str, grant_id: &str) -> String {
-        format!(
-            "oauth:{}",
-            &sha256_hex(&format!("{}|{client_id}|{grant_id}", self.cfg.issuer))[..16]
-        )
+        principal_for(&self.cfg.issuer, client_id, grant_id)
     }
 
     // ---- administration ---------------------------------------------------------------------
@@ -992,20 +1043,57 @@ impl OAuthServer {
 
     /// Revokes every grant and drops all unredeemed codes; returns grants revoked.
     pub fn revoke_all(&self) -> usize {
-        let n = self.store.revoke_all(self.clock.now_ms()).unwrap_or(0);
+        let n = self
+            .store
+            .revoke_all(self.clock.now_ms())
+            .map_or(0, |v| v.len());
         self.st().codes.clear();
         n
     }
 
     /// After an issuer change (see [`Store::issuer_changed`]): revokes everything and adopts the
-    /// configured issuer. Returns grants revoked.
-    pub fn invalidate_all_for_issuer_change(&self) -> usize {
-        let n = self
+    /// configured issuer. Returns the grants revoked, so the caller can fence what they controlled.
+    pub fn invalidate_all_for_issuer_change(&self) -> Vec<RevokedGrant> {
+        let revoked = self
             .store
             .adopt_issuer(&self.cfg.issuer, self.clock.now_ms())
-            .unwrap_or(0);
+            .unwrap_or_default();
         self.st().codes.clear();
-        n
+        self.revoked_grants(revoked)
+    }
+
+    fn revoked_grants(&self, rows: Vec<RevokedRow>) -> Vec<RevokedGrant> {
+        rows.into_iter()
+            .map(|(grant_id, client_id, issuer)| RevokedGrant {
+                principal: principal_for(&issuer, &client_id, &grant_id),
+                grant_id,
+                client_id,
+            })
+            .collect()
+    }
+
+    /// Registers the function called when the server itself revokes a grant after detecting theft (a replayed
+    /// authorization code or refresh token). Revocations the caller asked for are reported by their return values.
+    pub fn on_grant_revoked(&self, hook: impl Fn(&RevokedGrant) + Send + Sync + 'static) {
+        *self
+            .revoked_hook
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner) = Some(Arc::new(hook));
+    }
+
+    fn notify_revoked(&self, (grant_id, client_id, issuer): RevokedRow) {
+        let hook = self
+            .revoked_hook
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .clone();
+        if let Some(hook) = hook {
+            hook(&RevokedGrant {
+                principal: principal_for(&issuer, &client_id, &grant_id),
+                grant_id,
+                client_id,
+            });
+        }
     }
 
     /// Drops expired in-memory state and (bounded) expired persistent rows.
@@ -1015,15 +1103,26 @@ impl OAuthServer {
             let mut st = self.st();
             st.pending.retain(|_, p| now < p.deadline);
             st.codes.retain(|_, c| c.expires_ms > now);
-            st.used.retain(|_, (_, until)| *until > now);
+            st.used.retain(|_, (_, _, until)| *until > now);
         }
         self.dcr_limit.prune(now);
         self.token_limit.prune(now);
         self.authz_limit.prune(now);
+        self.token_remote_limit.prune(now);
+        self.authz_remote_limit.prune(now);
+        self.authz_global_limit.prune(now);
         let _ = self.store.sweep(now);
     }
 }
 
 fn token_shape_ok_code(c: &str) -> bool {
     token_shape_ok(c, "cm_ac_")
+}
+
+/// `oauth:` + 16 hex of sha256(issuer|client_id|grant_id): the principal id of a grant issued under `issuer`.
+fn principal_for(issuer: &str, client_id: &str, grant_id: &str) -> String {
+    format!(
+        "oauth:{}",
+        &sha256_hex(&format!("{issuer}|{client_id}|{grant_id}"))[..16]
+    )
 }

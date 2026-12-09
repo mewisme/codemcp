@@ -25,7 +25,7 @@ pub use server::OAuthServer;
 pub use store::{SCHEMA_VERSION, Store};
 pub use types::{
     AuthorizeError, AuthorizeParams, BrowserBinding, BrowserPoll, ClientIdentity, Decision,
-    GrantStatus, GrantView, Page, PendingConsent, PendingView, TokenResult, VerifiedToken,
-    VerifyError, WorkspaceBinding,
+    GrantStatus, GrantView, Page, PendingConsent, PendingView, RevokedGrant, TokenResult,
+    VerifiedToken, VerifyError, WorkspaceBinding,
 };
 pub use util::{pkce_challenge, sanitize_display};

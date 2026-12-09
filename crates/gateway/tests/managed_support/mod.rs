@@ -251,6 +251,8 @@ pub struct Mcp {
     url: String,
     bearer: Option<String>,
     pub session: Option<String>,
+    /// Conversation id stamped on every modern-era request as `_meta["openai/session"]` (OpenAI tunnel only).
+    pub openai_session: Option<String>,
     http: reqwest::Client,
     next: AtomicU64,
 }
@@ -261,8 +263,21 @@ impl Mcp {
             url: url.to_owned(),
             bearer,
             session: None,
+            openai_session: None,
             http: reqwest::Client::new(),
             next: AtomicU64::new(1),
+        }
+    }
+
+    /// Stamps every later modern-era request with this OpenAI conversation id (the session of the OpenAI tunnel).
+    pub fn with_openai_session(mut self, id: &str) -> Self {
+        self.openai_session = Some(id.to_owned());
+        self
+    }
+
+    fn stamp(&self, params: &mut Value) {
+        if let Some(s) = &self.openai_session {
+            params["_meta"]["openai/session"] = json!(s);
         }
     }
 
@@ -324,6 +339,7 @@ impl Mcp {
         let modern = self.session.is_none();
         if modern {
             params["_meta"] = json!({"io.modelcontextprotocol/protocolVersion": "2026-07-28", "io.modelcontextprotocol/clientCapabilities": {}});
+            self.stamp(&mut params);
         }
         let r = self
             .post(
@@ -580,7 +596,8 @@ impl Mcp {
     /// A Tasks-extension request (modern era) for `taskId`.
     pub async fn task_get(&self, task_id: &str) -> Value {
         let id = self.next.fetch_add(1, Ordering::Relaxed) + 1;
-        let params = json!({"taskId": task_id, "_meta": {"io.modelcontextprotocol/protocolVersion": "2026-07-28", "io.modelcontextprotocol/clientCapabilities": {"extensions": {"io.modelcontextprotocol/tasks": {}}}}});
+        let mut params = json!({"taskId": task_id, "_meta": {"io.modelcontextprotocol/protocolVersion": "2026-07-28", "io.modelcontextprotocol/clientCapabilities": {"extensions": {"io.modelcontextprotocol/tasks": {}}}}});
+        self.stamp(&mut params);
         self.post(
             json!({"jsonrpc": "2.0", "id": id, "method": "tasks/get", "params": params}),
             None,
@@ -626,13 +643,34 @@ pub async fn spawn_and_claim(
     Child { id, launch, mcp }
 }
 
+/// [`spawn_and_claim`] with the child's own MCP client (for example one that shares the parent's principal).
+pub async fn spawn_and_claim_with(
+    seam: &ScriptedSeam,
+    parent: &Mcp,
+    mcp: Mcp,
+    n: usize,
+    extra: Value,
+) -> Child {
+    let (r, id) = spawn_agent(parent, "Summarise the module", extra).await;
+    assert!(!is_error(&r), "spawn failed: {}", text(&r));
+    let launch = seam.launch(n).await;
+    let (bid, token) = launch.credentials();
+    assert_eq!(bid, id, "the bootstrap names the agent");
+    let c = mcp
+        .call("agent_claim", json!({"agentId": id, "claimToken": token}))
+        .await;
+    assert!(!is_error(&c), "claim failed: {}", text(&c));
+    Child { id, launch, mcp }
+}
+
 const TASKS_CAPS: &str = "io.modelcontextprotocol/tasks";
 
 impl Mcp {
     /// `tools/call` of a client that declared the Tasks extension (modern era, stateless).
     pub async fn call_with_tasks(&self, tool: &str, args: Value) -> Value {
         let id = self.next.fetch_add(1, Ordering::Relaxed) + 1;
-        let params = json!({"name": tool, "arguments": args, "_meta": {"io.modelcontextprotocol/protocolVersion": "2026-07-28", "io.modelcontextprotocol/clientCapabilities": {"extensions": {TASKS_CAPS: {}}}}});
+        let mut params = json!({"name": tool, "arguments": args, "_meta": {"io.modelcontextprotocol/protocolVersion": "2026-07-28", "io.modelcontextprotocol/clientCapabilities": {"extensions": {TASKS_CAPS: {}}}}});
+        self.stamp(&mut params);
         self.post(
             json!({"jsonrpc": "2.0", "id": id, "method": "tools/call", "params": params}),
             None,
@@ -647,7 +685,8 @@ impl Mcp {
     /// `tasks/get`, `tasks/update` or `tasks/cancel` for `task_id`.
     pub async fn task_call(&self, method: &str, task_id: &str) -> Value {
         let id = self.next.fetch_add(1, Ordering::Relaxed) + 1;
-        let params = json!({"taskId": task_id, "_meta": {"io.modelcontextprotocol/protocolVersion": "2026-07-28", "io.modelcontextprotocol/clientCapabilities": {"extensions": {TASKS_CAPS: {}}}}});
+        let mut params = json!({"taskId": task_id, "_meta": {"io.modelcontextprotocol/protocolVersion": "2026-07-28", "io.modelcontextprotocol/clientCapabilities": {"extensions": {TASKS_CAPS: {}}}}});
+        self.stamp(&mut params);
         self.post(
             json!({"jsonrpc": "2.0", "id": id, "method": method, "params": params}),
             None,

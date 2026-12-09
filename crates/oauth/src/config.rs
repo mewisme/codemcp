@@ -35,10 +35,12 @@ pub struct IssuerConfig {
     pub enable_cimd: bool,
     /// Dynamic registrations allowed per remote address and hour (default 10).
     pub dcr_rate_per_hour: u32,
-    /// Token endpoint requests per client and remote address per minute (default 60).
+    /// Token endpoint requests per remote address, and per client and remote address, per minute (default 60).
     pub token_rate_per_minute: u32,
-    /// Authorization requests per client per minute (default 20).
+    /// Authorization requests per remote address, and per client and remote address, per minute (default 20).
     pub authorize_rate_per_minute: u32,
+    /// Authorization requests that reach the owner per minute across all clients (default 6).
+    pub authorize_global_per_minute: u32,
 }
 
 impl IssuerConfig {
@@ -60,6 +62,7 @@ impl IssuerConfig {
             dcr_rate_per_hour: 10,
             token_rate_per_minute: 60,
             authorize_rate_per_minute: 20,
+            authorize_global_per_minute: 6,
         }
     }
 
@@ -107,6 +110,7 @@ impl IssuerConfig {
         if self.dcr_rate_per_hour == 0
             || self.token_rate_per_minute == 0
             || self.authorize_rate_per_minute == 0
+            || self.authorize_global_per_minute == 0
         {
             return Err(ConfigError::Invalid("rate limits must be positive"));
         }

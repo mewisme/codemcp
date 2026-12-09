@@ -72,6 +72,8 @@
     entries = !S.connected ? [] : S.wrong_first ? [other, mine] : [mine];
     if (!S.wrong_first) entries = entries.filter((e) => e.name.toLowerCase().startsWith(m[1].toLowerCase()));
     if (!entries.length) { hideMenu(); return; }
+    // generic_popup: a floating element that merely starts with the connector name, with none of the site's mention-list markup.
+    if (S.generic_popup) { menu.innerHTML = '<div><span>' + entries[0].name + '</span> connector</div>'; menu.style.display = 'block'; return; }
     menu.innerHTML = '<div data-mention-list-scroll-area><div data-mention-section-id="exact-matches"><div data-mention-section-items="true">' +
       entries.map((e, i) => '<button type="button" data-list-navigation-item="true"' + (i === 0 ? ' aria-current="true"' : '') +
         ' data-plugin-impression-id="' + e.path.replace('app://','') + '"><span>' + e.name + '</span><br><span>' + e.name + '</span></button>').join('') +

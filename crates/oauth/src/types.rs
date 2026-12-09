@@ -62,6 +62,8 @@ pub struct AuthorizeParams {
     pub resource: Option<String>,
     /// Origin the browser request came from, shown to the owner as untrusted text.
     pub request_origin: Option<String>,
+    /// Remote address of the request (for rate limits; empty or `None` when unknown).
+    pub remote: Option<String>,
 }
 
 impl AuthorizeParams {
@@ -307,4 +309,16 @@ impl Default for Page {
             limit: 50,
         }
     }
+}
+
+/// A grant that was revoked, with the principal id its tokens authenticate as (so the gateway can fence what it
+/// controlled).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct RevokedGrant {
+    /// Grant id.
+    pub grant_id: String,
+    /// Client id.
+    pub client_id: String,
+    /// `oauth:` principal id of the grant.
+    pub principal: String,
 }

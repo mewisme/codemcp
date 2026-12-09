@@ -550,10 +550,10 @@ fn summary_raw(tool: &str, args: &Value) -> Vec<String> {
                 .and_then(Value::as_array)
                 .map(|a| a.iter().filter_map(Value::as_str).collect::<Vec<_>>().join(", "))
                 .filter(|s| !s.is_empty())
-                .unwrap_or_else(|| "all of yours except control".to_owned());
+                .unwrap_or_else(|| "read".to_owned());
             vec![
                 format!(
-                    "Start an AUTONOMOUS managed agent on chatgpt-web. It works without a person at the keyboard. Tool scopes: {scopes}."
+                    "Start an AUTONOMOUS managed agent on chatgpt-web. It works without a person at the keyboard. Tool scopes: {scopes}. Execute and network scopes give it your own rights for those tools (commands, processes, tests, web access)."
                 ),
                 format!("Task (sent to ChatGPT):\n{}", s("prompt")),
                 "CodeMCP types this prompt into a real ChatGPT Temporary Chat by script and the agent then uses your CodeMCP tools through your connector; every write, command or other effectful call it makes still asks you. This automates chatgpt.com, which OpenAI's terms do not permit; it is your decision.".to_owned(),
@@ -785,6 +785,10 @@ pub struct AuditEvent {
     pub duration_ms: u64,
     /// First bytes of the argument hash, to correlate retries without storing arguments.
     pub args_fingerprint: String,
+    /// Managed agent the call was made by (a claimed child session), when it was one.
+    pub agent_id: Option<String>,
+    /// Attempt of that managed agent.
+    pub attempt: Option<u64>,
 }
 
 /// Bounded in-memory audit trail.
@@ -839,7 +843,7 @@ impl Audit {
             .iter()
             .rev()
             .take(limit)
-            .map(|e| json!({"seq": e.seq, "atUnixMs": e.at_unix_ms, "tool": e.tool, "category": e.category, "principal": e.principal, "operationId": e.operation_id, "generation": e.generation, "approval": e.approval, "mode": e.mode, "outcome": e.outcome, "durationMs": e.duration_ms, "argsFingerprint": e.args_fingerprint}))
+            .map(|e| json!({"seq": e.seq, "atUnixMs": e.at_unix_ms, "tool": e.tool, "category": e.category, "principal": e.principal, "operationId": e.operation_id, "generation": e.generation, "approval": e.approval, "mode": e.mode, "outcome": e.outcome, "durationMs": e.duration_ms, "argsFingerprint": e.args_fingerprint, "agentId": e.agent_id, "attempt": e.attempt}))
             .collect();
         json!({"events": events})
     }
@@ -1046,6 +1050,8 @@ mod tests {
                 outcome: "ok".into(),
                 duration_ms: 1,
                 args_fingerprint: audit_args_fingerprint(&json!({"secret": "x"})),
+                agent_id: None,
+                attempt: None,
             });
         }
         let l = a.list(5000);

@@ -199,6 +199,7 @@ impl HubBackend {
         let mut generation = 0;
         let mut policy_mode = "";
         let mut recorded = false;
+        let mut agent: Option<(String, i64)> = None;
         let result = async {
             self.limiter.check(&ctx.caller, tool.category)?;
             if tool.category.is_effectful()
@@ -215,6 +216,11 @@ impl HubBackend {
                 Some(rt) => rt.caller_kind(ctx)?,
                 None => crate::managed_tools::Caller::Normal,
             };
+            if let crate::managed_tools::Caller::Child(a) | crate::managed_tools::Caller::Draining(a) =
+                &caller_kind
+            {
+                agent = Some((a.agent_id.clone(), a.attempt));
+            }
             let route = crate::managed_tools::route(tool.name, &args)?;
             match &caller_kind {
                 crate::managed_tools::Caller::Child(a) => {
@@ -301,6 +307,7 @@ impl HubBackend {
                 }
                 _ => None,
             };
+            let agent_audit = agent.clone();
             let (name, category, principal, op, generation, approval, fp) = (
                 tool.name,
                 tool.category.as_str(),
@@ -359,6 +366,8 @@ impl HubBackend {
                     },
                     duration_ms: u64::try_from(started.elapsed().as_millis()).unwrap_or(u64::MAX),
                     args_fingerprint: fp,
+                    agent_id: agent_audit.as_ref().map(|a| a.0.clone()),
+                    attempt: agent_audit.as_ref().and_then(|a| u64::try_from(a.1).ok()),
                 });
                 r
             });
@@ -388,6 +397,8 @@ impl HubBackend {
                 outcome,
                 duration_ms: u64::try_from(started.elapsed().as_millis()).unwrap_or(u64::MAX),
                 args_fingerprint: fp,
+                agent_id: agent.as_ref().map(|a| a.0.clone()),
+                attempt: agent.as_ref().and_then(|a| u64::try_from(a.1).ok()),
             });
         }
         result
@@ -690,6 +701,10 @@ impl Backend for HubBackend {
                         ErrorCode::InvalidRequest,
                         "unknown task",
                     ));
+                }
+                // The managed child gate comes first: a session that is or was a managed child owns no task.
+                if let Some(rt) = self.hub.managed() {
+                    rt.deny_task_to_child(ctx)?;
                 }
                 self.limiter
                     .check(&ctx.caller, codemcp_protocol::Category::Read)?;

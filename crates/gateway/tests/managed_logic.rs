@@ -58,7 +58,8 @@ async fn a_full_turn_claims_works_completes_and_follows_up_in_the_same_chat() {
     let r = c.mcp.call("agent_complete", done.clone()).await;
     assert!(!is_error(&r), "{}", text(&r));
     // An identical repeat is idempotent; a different one is a conflict.
-    assert!(!is_error(&c.mcp.call("agent_complete", done.clone()).await));
+    let again = c.mcp.call("agent_complete", done.clone()).await;
+    assert!(!is_error(&again), "{}", text(&again));
     let other = json!({"status": "completed", "summary": "module summarised", "resultMarkdown": "different"});
     assert!(is_error(&c.mcp.call("agent_complete", other).await));
     // A final answer on the page after the completion changes nothing.
@@ -75,6 +76,12 @@ async fn a_full_turn_claims_works_completes_and_follows_up_in_the_same_chat() {
     assert_eq!(s["result"]["provenance"], "child-attested");
     assert!(text(&w).contains("CHILD-ATTESTED"));
     let v = h.wait_state(&c.id, &["idle"]).await;
+    // an identical agent_complete retry that lands after the drain is still answered idempotently
+    let late = c.mcp.call("agent_complete", done.clone()).await;
+    assert!(!is_error(&late), "{}", text(&late));
+    assert!(is_error(
+        &c.mcp.call("read_file", json!({"path": "src/a.rs"})).await
+    ));
     assert_eq!(v["progress"]["hasCheckpoint"], true);
     assert!(
         v["claimedVia"]["via"]
@@ -164,7 +171,11 @@ async fn claims_that_are_not_the_one_child_session_fail_with_one_generic_message
     let ok = child.call("agent_claim", args(&id, &token)).await;
     assert!(!is_error(&ok), "{}", text(&ok));
     assert_eq!(structured(&ok)["agentId"], id.as_str());
-    assert!(structured(&ok)["scopes"].as_array().unwrap().len() >= 2);
+    assert_eq!(
+        structured(&ok)["scopes"],
+        json!(["read"]),
+        "the default delegation is read only"
+    );
     let replay_other_session = h
         .ingress_as("tunnel:child", "openai-tunnel")
         .await
@@ -671,5 +682,138 @@ async fn revoking_a_principal_fences_its_children_and_cancel_by_the_owner_works(
     seam.launch(1).await;
     let r = h.ipc("agents.managed.cancel", json!({"agentId": id})).await;
     assert_eq!(r["confirmed"], true);
+    h.shutdown().await;
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn a_child_session_owns_no_task_even_when_it_shares_the_parents_principal() {
+    let seam = ScriptedSeam::new();
+    let h = harness(Opts::new("m-tasks-gate", seam.seams(fast_policy()))).await;
+    // ChatGPT is one principal for the whole connector: parent chat and child chat differ only by conversation id.
+    let shared = "tunnel:shared";
+    let parent = h
+        .ingress_as(shared, "openai-tunnel")
+        .await
+        .with_openai_session("parent-chat");
+    let child_mcp = h
+        .ingress_as(shared, "openai-tunnel")
+        .await
+        .with_openai_session("child-chat");
+    let c = spawn_and_claim_with(&seam, &parent, child_mcp, 0, json!({})).await;
+    let task = format!("{}.1", c.id);
+
+    // the owner session sees its task; the child session gets "unknown task" for every task method
+    let own = parent.task_call("tasks/get", &task).await;
+    assert!(own.get("error").is_none(), "{own}");
+    for method in ["tasks/get", "tasks/update", "tasks/cancel"] {
+        let r = c.mcp.task_call(method, &task).await;
+        assert!(
+            r.to_string().contains("unknown task"),
+            "{method} must be unknown to the child: {r}"
+        );
+    }
+    assert_eq!(
+        h.managed_get(&c.id).await["state"],
+        "working",
+        "the child could not cancel itself or its parent"
+    );
+
+    // after its authority ended (fenced, then ended) the session is still not an owner session
+    let r = h
+        .ipc("agents.managed.cancel", json!({"agentId": c.id}))
+        .await;
+    assert_eq!(r["confirmed"], true);
+    for method in ["tasks/get", "tasks/cancel"] {
+        let r = c.mcp.task_call(method, &task).await;
+        assert!(r.to_string().contains("unknown task"), "{method}: {r}");
+    }
+    let own = parent.task_call("tasks/get", &task).await;
+    assert!(own.get("error").is_none(), "{own}");
+    h.shutdown().await;
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn delegation_defaults_to_read_and_the_prompt_states_what_execute_means() {
+    let (h, seam, parent) = setup("m-default-scope").await;
+    h.log.prompts.lock().unwrap().clear();
+    let c = spawn_and_claim(&h, &seam, &parent, 0, json!({})).await;
+    let prompts = h.log.prompts.lock().unwrap().clone();
+    let shown = prompts
+        .iter()
+        .find(|p| p.to_string().contains("AUTONOMOUS"))
+        .unwrap_or_else(|| panic!("no spawn prompt in {prompts:?}"))
+        .to_string();
+    assert!(shown.contains("Tool scopes: read."), "{shown}");
+    assert!(
+        shown.contains("Execute and network scopes give it your own rights"),
+        "{shown}"
+    );
+    assert!(!is_error(
+        &c.mcp.call("read_file", json!({"path": "a.rs"})).await
+    ));
+    for (tool, args) in [
+        ("write_file", json!({"path": "x.rs", "content": "x"})),
+        ("run_command", json!({"command": "ls"})),
+    ] {
+        assert!(
+            is_error(&c.mcp.call(tool, args).await),
+            "{tool} was never delegated"
+        );
+    }
+    // asking for more is explicit, and the approval text shows it
+    h.log.prompts.lock().unwrap().clear();
+    let (r, _) = spawn_agent(&parent, "more", json!({"scopes": ["read", "execute"]})).await;
+    assert!(!is_error(&r), "{}", text(&r));
+    let shown = h.log.prompts.lock().unwrap().clone();
+    assert!(
+        shown
+            .iter()
+            .any(|p| p.to_string().contains("Tool scopes: read, execute.")),
+        "{shown:?}"
+    );
+    h.shutdown().await;
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn an_unavailable_managed_store_refuses_every_call_instead_of_trusting_sessions() {
+    let dir = temp_state_dir("m-store-down");
+    // a directory where the database file belongs: it can be neither opened nor moved aside
+    std::fs::create_dir_all(dir.join("managed-agents.db")).unwrap();
+    let seam = ScriptedSeam::new();
+    let h = harness_in(dir, Opts::new("m-store-down", seam.seams(fast_policy()))).await;
+    let owner = h.local_mcp().init().await;
+    let r = owner.call("workspace_info", json!({})).await;
+    assert!(is_error(&r), "{}", text(&r));
+    assert!(text(&r).contains("managed agent storage"), "{}", text(&r));
+    let stranger = h.ingress_as("tunnel:x", "openai-tunnel").await.init().await;
+    assert!(is_error(
+        &stranger.call("read_file", json!({"path": "a.rs"})).await
+    ));
+    assert_eq!(h.log.count("read_file"), 0, "nothing reached the host");
+    h.shutdown().await;
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn the_audit_trail_names_the_managed_agent_behind_a_child_call() {
+    let (h, seam, parent) = setup("m-audit-agent").await;
+    let c = spawn_and_claim(&h, &seam, &parent, 0, json!({})).await;
+    assert!(!is_error(
+        &c.mcp.call("read_file", json!({"path": "a.rs"})).await
+    ));
+    assert!(!is_error(&parent.call("workspace_info", json!({})).await));
+    let audit = h.ipc("audit.list", json!({"limit": 100})).await;
+    let events = audit["events"].as_array().unwrap().clone();
+    let child_read = events
+        .iter()
+        .find(|e| e["tool"] == "read_file" && e["principal"] == "tunnel:child")
+        .unwrap_or_else(|| panic!("no child read in {events:?}"));
+    assert_eq!(child_read["agentId"], c.id.as_str());
+    assert_eq!(child_read["attempt"], 1);
+    let owner_call = events
+        .iter()
+        .find(|e| e["tool"] == "workspace_info" && e["principal"] != "tunnel:child")
+        .unwrap();
+    assert!(owner_call["agentId"].is_null(), "{owner_call}");
+    assert!(!audit.to_string().contains("claimToken"));
     h.shutdown().await;
 }

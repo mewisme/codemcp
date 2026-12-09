@@ -496,7 +496,12 @@ fn request_origin(headers: &HeaderMap) -> Option<String> {
     from("origin").or_else(|| from("referer"))
 }
 
-async fn authorize_get(State(st): State<Arc<State_>>, headers: HeaderMap, uri: Uri) -> Response {
+async fn authorize_get(
+    State(st): State<Arc<State_>>,
+    ConnectInfo(peer): ConnectInfo<SocketAddr>,
+    headers: HeaderMap,
+    uri: Uri,
+) -> Response {
     if uri.query().is_some_and(|q| q.len() > MAX_QUERY) {
         return error_page(StatusCode::URI_TOO_LONG, "The request is too large.");
     }
@@ -505,6 +510,7 @@ async fn authorize_get(State(st): State<Arc<State_>>, headers: HeaderMap, uri: U
         Err(e) => return authorize_error(&e),
     };
     params.request_origin = request_origin(&headers);
+    params.remote = Some(peer.ip().to_string());
     let Some(secret) = random_hex() else {
         return error_page(StatusCode::INTERNAL_SERVER_ERROR, "Please try again.");
     };
@@ -635,7 +641,16 @@ async fn revoke_post(State(st): State<Arc<State_>>, req: Request) -> Response {
         Err(r) => return r,
     };
     match st.p.server.revoke(&form) {
-        Ok(()) => no_store(StatusCode::OK.into_response()),
+        Ok(revoked) => {
+            // A refresh token revokes its whole grant: what that grant's principal controls must not outlive it.
+            if let Some(g) = revoked {
+                st.p.bindings.forget(&g.principal);
+                if let Some(hub) = st.p.hub.upgrade() {
+                    hub.on_principal_revoked(&g.principal);
+                }
+            }
+            no_store(StatusCode::OK.into_response())
+        }
         Err(e) => json_body(e.status(), &e.body()),
     }
 }

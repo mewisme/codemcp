@@ -250,18 +250,113 @@ fn now_ack_ms() -> u64 {
         .map_or(0, |d| u64::try_from(d.as_millis()).unwrap_or(0))
 }
 
-/// The browser profile directories of a person's own Chrome, which automation must never use.
-fn personal_chrome_dirs() -> Vec<PathBuf> {
+/// The profile roots of a person's own Chromium-family browsers (Chrome stable/beta/dev/canary, Edge, Brave, Chromium,
+/// Vivaldi, Opera) on Windows, macOS and Linux, including snap and flatpak installs. Automation must never use them
+/// or anything below them. Each base is optional; names for every platform are produced for each base that exists.
+pub fn personal_browser_dirs(
+    local_appdata: Option<&Path>,
+    roaming_appdata: Option<&Path>,
+    home: Option<&Path>,
+    xdg_config: Option<&Path>,
+) -> Vec<PathBuf> {
     let mut v = Vec::new();
-    if let Some(local) = std::env::var_os("LOCALAPPDATA") {
-        v.push(PathBuf::from(local).join("Google/Chrome/User Data"));
+    if let Some(local) = local_appdata {
+        for d in [
+            "Google/Chrome",
+            "Google/Chrome Beta",
+            "Google/Chrome Dev",
+            "Google/Chrome SxS",
+            "Microsoft/Edge",
+            "Microsoft/Edge Beta",
+            "Microsoft/Edge Dev",
+            "Microsoft/Edge SxS",
+            "BraveSoftware",
+            "Chromium",
+            "Vivaldi",
+            "Opera Software",
+        ] {
+            v.push(local.join(d));
+        }
     }
-    if let Some(home) = std::env::var_os("HOME").or_else(|| std::env::var_os("USERPROFILE")) {
-        let home = PathBuf::from(home);
-        v.push(home.join(".config/google-chrome"));
-        v.push(home.join("Library/Application Support/Google/Chrome"));
+    if let Some(roaming) = roaming_appdata {
+        v.push(roaming.join("Opera Software"));
+    }
+    if let Some(home) = home {
+        for d in [
+            // macOS
+            "Library/Application Support/Google/Chrome",
+            "Library/Application Support/Google/Chrome Beta",
+            "Library/Application Support/Google/Chrome Dev",
+            "Library/Application Support/Google/Chrome Canary",
+            "Library/Application Support/Microsoft Edge",
+            "Library/Application Support/Microsoft Edge Beta",
+            "Library/Application Support/Microsoft Edge Dev",
+            "Library/Application Support/Microsoft Edge Canary",
+            "Library/Application Support/BraveSoftware",
+            "Library/Application Support/Chromium",
+            "Library/Application Support/Vivaldi",
+            "Library/Application Support/com.operasoftware.Opera",
+            // Linux, snap and flatpak
+            ".config/google-chrome",
+            ".config/google-chrome-beta",
+            ".config/google-chrome-unstable",
+            ".config/microsoft-edge",
+            ".config/microsoft-edge-beta",
+            ".config/microsoft-edge-dev",
+            ".config/BraveSoftware",
+            ".config/chromium",
+            ".config/vivaldi",
+            ".config/vivaldi-snapshot",
+            ".config/opera",
+            ".config/opera-beta",
+            ".config/opera-developer",
+            "snap/chromium",
+            "snap/brave",
+            "snap/opera",
+            "snap/vivaldi",
+            "snap/microsoft-edge",
+            ".var/app/com.google.Chrome",
+            ".var/app/com.google.ChromeDev",
+            ".var/app/org.chromium.Chromium",
+            ".var/app/com.brave.Browser",
+            ".var/app/com.microsoft.Edge",
+            ".var/app/com.vivaldi.Vivaldi",
+            ".var/app/com.opera.Opera",
+        ] {
+            v.push(home.join(d));
+        }
+    }
+    if let Some(xdg) = xdg_config {
+        for d in [
+            "google-chrome",
+            "google-chrome-beta",
+            "google-chrome-unstable",
+            "microsoft-edge",
+            "microsoft-edge-beta",
+            "microsoft-edge-dev",
+            "BraveSoftware",
+            "chromium",
+            "vivaldi",
+            "vivaldi-snapshot",
+            "opera",
+            "opera-beta",
+            "opera-developer",
+        ] {
+            v.push(xdg.join(d));
+        }
     }
     v
+}
+
+fn personal_browser_dirs_from_env() -> Vec<PathBuf> {
+    let env = |k: &str| std::env::var_os(k).map(PathBuf::from);
+    let home = env("HOME").or_else(|| env("USERPROFILE"));
+    personal_browser_dirs(
+        env("LOCALAPPDATA").as_deref(),
+        env("APPDATA").as_deref(),
+        home.as_deref(),
+        env("XDG_CONFIG_HOME").as_deref(),
+    )
 }
 
 fn normalized(p: &Path) -> String {
@@ -274,7 +369,8 @@ fn normalized(p: &Path) -> String {
         .to_lowercase()
 }
 
-/// An absolute directory that exists or can be created, with no `..`, that is not the personal Chrome profile.
+/// An absolute directory that exists or can be created, with no `..`, that is not the personal profile of any
+/// installed Chromium-family browser.
 pub fn validate_user_data_dir(path: &Path) -> Result<(), ConfigError> {
     let text = path.to_string_lossy();
     if text.contains('\0') || !path.is_absolute() {
@@ -283,15 +379,24 @@ pub fn validate_user_data_dir(path: &Path) -> Result<(), ConfigError> {
     if path.components().any(|c| matches!(c, Component::ParentDir)) {
         return bad("userDataDir must not contain ..");
     }
+    refuse_personal_profile(path, &personal_browser_dirs_from_env())?;
+    validate_user_data_dir_exists(path)
+}
+
+fn refuse_personal_profile(path: &Path, personal: &[PathBuf]) -> Result<(), ConfigError> {
     let me = normalized(path);
-    if personal_chrome_dirs()
+    if personal
         .iter()
         .any(|p| normalized(p) == me || me.starts_with(&format!("{}/", normalized(p))))
     {
         return bad(
-            "userDataDir must not be your personal Chrome profile; use a separate directory",
+            "userDataDir must not be a personal browser profile (Chrome, Edge, Brave, Chromium, Vivaldi, Opera); use a separate directory",
         );
     }
+    Ok(())
+}
+
+fn validate_user_data_dir_exists(path: &Path) -> Result<(), ConfigError> {
     if path.exists() {
         if !path.is_dir() {
             return bad("userDataDir exists and is not a directory");
@@ -348,6 +453,30 @@ mod tests {
         let _ = std::fs::remove_dir_all(&dir);
     }
 
+    #[test]
+    fn every_chromium_family_personal_profile_is_refused() {
+        let base = std::env::temp_dir().join("cm-personal-home");
+        let (local, roaming, home) = (base.join("Local"), base.join("Roaming"), base.join("home"));
+        let list = personal_browser_dirs(Some(&local), Some(&roaming), Some(&home), None);
+        for p in [
+            local.join("Google/Chrome Beta/User Data"),
+            local.join("Google/Chrome SxS/User Data/Default"),
+            local.join("Microsoft/Edge/User Data"),
+            local.join("BraveSoftware/Brave-Browser/User Data"),
+            local.join("Chromium/User Data"),
+            local.join("Vivaldi/User Data"),
+            roaming.join("Opera Software/Opera Stable"),
+            home.join("Library/Application Support/Microsoft Edge/Default"),
+            home.join("Library/Application Support/com.operasoftware.Opera"),
+            home.join(".config/chromium"),
+            home.join(".config/BraveSoftware/Brave-Browser"),
+            home.join("snap/chromium/common/chromium"),
+            home.join(".var/app/com.brave.Browser/config/BraveSoftware"),
+        ] {
+            assert!(refuse_personal_profile(&p, &list).is_err(), "{p:?}");
+        }
+        assert!(refuse_personal_profile(&base.join("Local/CodeMCP/profile"), &list).is_ok());
+    }
     #[test]
     fn the_profile_directory_is_validated() {
         assert!(validate_user_data_dir(Path::new("relative/dir")).is_err());

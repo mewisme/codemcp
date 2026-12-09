@@ -80,6 +80,8 @@ pub enum ClaimReason {
     Fenced,
     /// The agent is not waiting for a claim.
     State,
+    /// The claim came from another workspace or activation than the agent's.
+    WorkspaceChanged,
     /// Storage failed.
     Storage,
 }
@@ -97,6 +99,7 @@ impl ClaimReason {
             ClaimReason::WrongSecret => "wrong_secret",
             ClaimReason::Fenced => "fenced",
             ClaimReason::State => "state",
+            ClaimReason::WorkspaceChanged => "workspace_changed",
             ClaimReason::Storage => "storage",
         }
     }

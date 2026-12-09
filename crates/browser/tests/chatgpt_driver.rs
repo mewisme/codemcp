@@ -523,3 +523,35 @@ fn error_codes_carry_actionable_messages() {
         "{e}"
     );
 }
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_floating_element_that_merely_starts_with_the_connector_name_never_gets_enter() {
+    let Some(e) = env("genericpopup").await else {
+        return;
+    };
+    e.fx.set(json!({"generic_popup": true}));
+    let before = e.fx.menu_enters();
+    assert_eq!(
+        code(e.restart().await.start(request()).await),
+        ErrorCode::ConnectorMismatch
+    );
+    assert_eq!(
+        e.fx.menu_enters(),
+        before,
+        "Enter needs a verified highlighted [data-mention-section-id] entry"
+    );
+    assert_eq!(e.fx.unsafe_enters(), 0);
+    assert_eq!((e.fx.clicks(), e.fx.sends().len()), (0, 0));
+}
+
+#[test]
+fn the_turn_request_debug_output_never_contains_the_bootstrap() {
+    let r = TurnRequest {
+        bootstrap: "claim token SECRET-CLAIM-1234".to_owned(),
+        prompt: "task".to_owned(),
+        ..TurnRequest::default()
+    };
+    let shown = format!("{r:?}");
+    assert!(!shown.contains("SECRET-CLAIM-1234"), "{shown}");
+    assert!(shown.contains("task"));
+}

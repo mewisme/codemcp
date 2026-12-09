@@ -208,13 +208,50 @@ async fn registration_is_rate_limited_per_remote_and_capped() {
             .await
             .unwrap();
     }
-    assert!(matches!(
-        h.server.register_client(doc(), "x").await,
-        Err(OAuthError::Capacity)
-    ));
-    // unused registrations expire after 24 h, freeing capacity
-    h.clock.advance(24 * 3_600_000 + 1);
+    // a full table never refuses: the oldest unused registration makes room
     h.server.register_client(doc(), "x").await.unwrap();
+    // unused registrations expire after 1 h
+    h.clock.advance(3_600_000 + 1);
+    h.server.register_client(doc(), "y").await.unwrap();
+}
+
+#[tokio::test]
+async fn a_full_registration_table_evicts_the_oldest_unused_client_not_a_used_one() {
+    let mut c = cfg();
+    c.dcr_rate_per_hour = 100_000;
+    let h = harness_with(
+        c,
+        Store::open_in_memory().unwrap(),
+        Arc::new(ManualClock::new(1_000_000)),
+    );
+    let redirect = "https://claude.example/callback";
+    let mut ids = Vec::new();
+    for i in 0..200 {
+        let r = h
+            .server
+            .register_client(doc(), &format!("r{i}"))
+            .await
+            .unwrap();
+        ids.push(r["client_id"].as_str().unwrap().to_owned());
+        h.clock.advance(1);
+    }
+    // the first registration gets used, the second stays unused
+    let code = get_code(&h, params(&ids[0], redirect), &["read"]).await;
+    ok(h.server.token(&code_form(&ids[0], &code, redirect)));
+    let fresh = h.server.register_client(doc(), "new").await.unwrap();
+    let fresh_id = fresh["client_id"].as_str().unwrap().to_owned();
+    assert!(matches!(
+        h.server
+            .begin_authorization(params(&ids[1], redirect), binding())
+            .await,
+        Err(AuthorizeError::Page { .. })
+    ));
+    for id in [&ids[0], &fresh_id, &ids[2]] {
+        h.server
+            .begin_authorization(params(id, redirect), binding())
+            .await
+            .unwrap_or_else(|e| panic!("{id}: {e:?}"));
+    }
 }
 
 #[tokio::test]

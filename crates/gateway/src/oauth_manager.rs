@@ -315,12 +315,27 @@ impl OAuthManager {
         let resolver = Arc::new(HttpClientResolver::new(&icfg, clock.clone()));
         let server =
             Arc::new(OAuthServer::new(icfg, store, clock, resolver).map_err(|e| e.to_string())?);
+        {
+            // The server revokes a grant itself when it sees a replayed code or refresh token.
+            let (hub, bindings) = (self.hub.clone(), self.bindings.clone());
+            server.on_grant_revoked(move |g| {
+                bindings.forget(&g.principal);
+                if let Some(hub) = hub.upgrade() {
+                    hub.on_principal_revoked(&g.principal);
+                }
+            });
+        }
         if server.store().issuer_changed() {
             if !confirm_issuer_change {
                 return Err("the public URL changed: every existing grant belongs to the previous issuer and would stop working. Repeat the change with confirmIssuerChange to revoke them and continue".to_owned());
             }
-            server.invalidate_all_for_issuer_change();
+            let revoked = server.invalidate_all_for_issuer_change();
             self.bindings.clear();
+            if let Some(hub) = self.hub.upgrade() {
+                for g in &revoked {
+                    hub.on_principal_revoked(&g.principal);
+                }
+            }
         }
         let origin = serve(
             OriginParams {
@@ -551,10 +566,17 @@ impl OAuthManager {
             .and_then(Value::as_str)
             .filter(|s| !s.is_empty() && s.len() <= 128)
             .ok_or_else(|| bad("grantId is required"))?;
-        let grant = all_grants(&server).into_iter().find(|g| g.id == id);
+        let principal = all_grants(&server)
+            .into_iter()
+            .find(|g| g.id == id)
+            .map(|g| server.principal_id(&g.client_id, &g.id));
+        // Forget the cached workspace binding BEFORE the database revoke: a request that was verified just before
+        // the revoke can then no longer re-populate a binding that outlives the grant.
+        if let Some(principal) = &principal {
+            self.bindings.forget(principal);
+        }
         let revoked = server.revoke_grant(id);
-        if revoked && let Some(g) = grant {
-            let principal = server.principal_id(&g.client_id, &g.id);
+        if revoked && let Some(principal) = principal {
             self.bindings.forget(&principal);
             if let Some(hub) = self.hub.upgrade() {
                 hub.on_principal_revoked(&principal);

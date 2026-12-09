@@ -4,12 +4,13 @@
 #![allow(missing_docs)]
 
 mod common;
+mod managed_support;
 
 use axum::Router;
 use axum::routing::get;
 use codemcp_gateway::config::Config;
 use codemcp_gateway::origin::{OriginAuth, OriginConfig};
-use codemcp_gateway::run::{Running, start};
+use codemcp_gateway::run::{Running, StartOptions, start, start_with};
 use codemcp_protocol::Category;
 use common::*;
 use serde_json::{Value, json};
@@ -1845,4 +1846,151 @@ impl Env {
         .await
         .unwrap()
     }
+}
+
+// ---- managed agents controlled through an OAuth grant -------------------------------------------------------
+
+const ALL_SCOPES: [&str; 5] = ["read", "write", "execute", "network", "control"];
+
+/// A gateway with the managed-agent runtime (its "driver + tab" is a labelled double) and an OAuth origin; the window
+/// double answers consent, approvals and `host.exec`.
+async fn managed_env(name: &str) -> (Env, managed_support::ScriptedSeam) {
+    let dir = temp_state_dir(name);
+    let seam = managed_support::ScriptedSeam::new();
+    let mut c = cfg(&dir);
+    c.browser_headless = true;
+    let g = start_with(
+        c,
+        StartOptions {
+            managed: seam.seams(managed_support::fast_policy()),
+            ..StartOptions::default()
+        },
+    )
+    .await
+    .unwrap();
+    let script = Script::new(Act::Approve(ALL_SCOPES.to_vec()));
+    let (managed_window, _log) =
+        managed_support::window(Arc::new(std::sync::atomic::AtomicBool::new(true)));
+    let oauth_window = window(script.clone());
+    let both: Responder = Arc::new(move |e| match e.method.as_deref() {
+        Some("ui.oauth.consent") => oauth_window(e),
+        _ => managed_window(e),
+    });
+    let w = Client::connect(&dir, "wa", both).await;
+    w.register("/proj/a").await;
+    let a = w.activate().await;
+    assert!(a.error.is_none(), "{:?}", a.error);
+    let r = w
+        .request("managed.configure", managed_support::base_config())
+        .await;
+    assert!(r.error.is_none(), "{:?}", r.error);
+    let r = w.request("oauth.configure", dev(&ALL_SCOPES)).await;
+    assert!(r.error.is_none(), "{:?}", r.error);
+    let st = w.request("oauth.status", json!({})).await.payload;
+    let env = Env {
+        g,
+        dir,
+        w,
+        script,
+        http: http_client(),
+        base: st["localOriginUrl"].as_str().unwrap_or("").to_owned(),
+        issuer: st["issuer"].as_str().unwrap_or("").to_owned(),
+        mcp_url: st["mcpUrl"].as_str().unwrap_or("").to_owned(),
+    };
+    (env, seam)
+}
+
+/// Spawns an unattended managed agent through the OAuth grant and returns its id once its attempt has started.
+async fn spawn_through_grant(
+    e: &Env,
+    seam: &managed_support::ScriptedSeam,
+    access: &str,
+    n: usize,
+) -> String {
+    let r = e
+        .call(
+            access,
+            "agent_spawn",
+            json!({"provider": "chatgpt-web", "automation": "unattended", "prompt": "Review src"}),
+        )
+        .await;
+    assert_eq!(r.status(), 200);
+    let v: Value = r.json().await.unwrap();
+    let id = v["result"]["structuredContent"]["agentId"]
+        .as_str()
+        .unwrap_or_else(|| panic!("no agent in {v}"))
+        .to_owned();
+    seam.launch(n).await;
+    id
+}
+
+async fn agent_state(e: &Env, id: &str) -> String {
+    e.w.request("agents.managed.get", json!({"agentId": id}))
+        .await
+        .payload["state"]
+        .as_str()
+        .unwrap_or("")
+        .to_owned()
+}
+
+async fn wait_cancelled(e: &Env, id: &str) {
+    for _ in 0..400 {
+        if agent_state(e, id).await == "cancelled" {
+            return;
+        }
+        tokio::time::sleep(Duration::from_millis(25)).await;
+    }
+    panic!("agent {id} was never fenced: {}", agent_state(e, id).await);
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn a_client_revoking_its_refresh_token_fences_the_managed_agents_its_grant_controls() {
+    let (e, seam) = managed_env("oauth-managed-revoke").await;
+    let t = connect_client(&e, "Controller", "read write execute network control").await;
+    let id = spawn_through_grant(&e, &seam, &t.access, 0).await;
+    assert_eq!(agent_state(&e, &id).await, "starting");
+    let r = e
+        .post_form(
+            "/revoke",
+            &[("token", &t.refresh), ("client_id", &t.reg.client_id)],
+        )
+        .await;
+    assert_eq!(r.status(), 200);
+    wait_cancelled(&e, &id).await;
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn an_issuer_change_fences_the_managed_agents_of_every_revoked_grant() {
+    let (e, seam) = managed_env("oauth-managed-issuer").await;
+    let t = connect_client(&e, "Controller", "read write execute network control").await;
+    let id = spawn_through_grant(&e, &seam, &t.access, 0).await;
+    assert_eq!(agent_state(&e, &id).await, "starting");
+    let r = e
+        .w
+        .request(
+            "oauth.configure",
+            json!({"enabled": true, "publicUrl": "https://mcp.example.com", "devLoopback": false, "confirmIssuerChange": true}),
+        )
+        .await;
+    assert!(r.error.is_none(), "{:?}", r.error);
+    wait_cancelled(&e, &id).await;
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn a_replayed_refresh_token_fences_the_managed_agents_its_grant_controls() {
+    let (e, seam) = managed_env("oauth-managed-replay").await;
+    let t = connect_client(&e, "Controller", "read write execute network control").await;
+    let id = spawn_through_grant(&e, &seam, &t.access, 0).await;
+    let form = [
+        ("grant_type", "refresh_token"),
+        ("client_id", t.reg.client_id.as_str()),
+        ("refresh_token", t.refresh.as_str()),
+    ];
+    assert_eq!(e.post_form("/token", &form).await.status(), 200);
+    assert_eq!(
+        e.post_form("/token", &form).await.status(),
+        400,
+        "the replay is refused and takes the grant down"
+    );
+    wait_cancelled(&e, &id).await;
 }

@@ -148,12 +148,17 @@ pub(crate) struct TokenRow {
     pub grant: GrantRow,
 }
 
+/// A revoked grant: `(grant id, client id, issuer it was issued under)`.
+pub(crate) type RevokedRow = (String, String, String);
+
 /// Result of a refresh-token rotation attempt.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) enum RotateOutcome {
     /// New pair stored; carries the scopes of the new access token.
     Ok(Vec<String>),
     InvalidGrant,
+    /// A rotated or revoked refresh token was replayed: the live grant was revoked.
+    Replayed(RevokedRow),
     InvalidTarget,
     InvalidScope,
 }
@@ -166,6 +171,8 @@ pub(crate) struct RotateReq<'a> {
     pub resource: &'a str,
     pub requested_resource: Option<&'a str>,
     pub requested_scopes: Option<&'a [String]>,
+    /// The scopes the owner currently offers (`scopes_supported`).
+    pub offered: &'a [String],
     pub new: &'a NewTokens,
     pub now: i64,
 }
@@ -313,11 +320,16 @@ impl Store {
         Ok(())
     }
 
-    /// Revokes every grant and adopts `issuer` as the store's issuer. Returns grants revoked.
-    pub(crate) fn adopt_issuer(&self, issuer: &str, now: i64) -> Result<usize, StoreError> {
+    /// Revokes every grant and adopts `issuer` as the store's issuer. Returns `(grant id, client id)` of the grants
+    /// revoked.
+    pub(crate) fn adopt_issuer(
+        &self,
+        issuer: &str,
+        now: i64,
+    ) -> Result<Vec<RevokedRow>, StoreError> {
         let mut conn = self.lock();
         let tx = conn.transaction_with_behavior(TransactionBehavior::Immediate)?;
-        let n = revoke_all_tx(&tx, now)?;
+        let revoked = revoke_all_tx(&tx, now)?;
         tx.execute(
             "INSERT INTO meta(key, value) VALUES('issuer', ?1) \
              ON CONFLICT(key) DO UPDATE SET value = excluded.value",
@@ -325,10 +337,11 @@ impl Store {
         )?;
         tx.commit()?;
         self.inner.issuer_changed.store(false, Ordering::SeqCst);
-        Ok(n)
+        Ok(revoked)
     }
 
-    /// Stores a dynamic client unless `cap` live registrations already exist.
+    /// Stores a dynamic client. When `cap` live registrations already exist, the oldest registration that was never
+    /// used is evicted to make room; only when every live client has been used is the registration refused.
     pub(crate) fn insert_client(
         &self,
         c: &ClientRow,
@@ -344,7 +357,15 @@ impl Store {
             |r| r.get(0),
         )?;
         if usize::try_from(live).unwrap_or(usize::MAX) >= cap {
-            return Ok(false);
+            let evicted = tx.execute(
+                "DELETE FROM clients WHERE client_id = (
+                    SELECT client_id FROM clients WHERE used = 0 AND expires_ms > ?1
+                    ORDER BY created_ms ASC, client_id ASC LIMIT 1)",
+                [now],
+            )?;
+            if evicted == 0 {
+                return Ok(false);
+            }
         }
         let uris = serde_json::to_string(&c.redirect_uris)
             .map_err(|e| StoreError::Sqlite(e.to_string()))?;
@@ -467,9 +488,13 @@ impl Store {
         }
         if revoked || rotated_to.is_some() {
             // A rotated or revoked refresh token came back: assume theft, kill the family.
-            revoke_grant_tx(&tx, &grant.id, q.now)?;
+            let newly = revoke_grant_tx(&tx, &grant.id, q.now)?;
             tx.commit()?;
-            return Ok(RotateOutcome::InvalidGrant);
+            return Ok(if newly {
+                RotateOutcome::Replayed((grant.id, grant.client_id, grant.issuer))
+            } else {
+                RotateOutcome::InvalidGrant
+            });
         }
         if grant.revoked_ms.is_some()
             || exp <= q.now
@@ -482,6 +507,14 @@ impl Store {
         }
         if q.requested_resource.is_some_and(|r| r != grant.resource) {
             return Ok(RotateOutcome::InvalidTarget);
+        }
+        // Only scopes the owner still offers survive a rotation (a grant never keeps what is no longer offered).
+        let scopes: Vec<String> = scopes
+            .into_iter()
+            .filter(|s| q.offered.contains(s))
+            .collect();
+        if scopes.is_empty() {
+            return Ok(RotateOutcome::InvalidScope);
         }
         let access_scopes = match q.requested_scopes {
             None => scopes.clone(),
@@ -562,27 +595,28 @@ impl Store {
         Ok(n)
     }
 
-    /// Revokes every grant; returns how many were newly revoked.
-    pub(crate) fn revoke_all(&self, now: i64) -> Result<usize, StoreError> {
+    /// Revokes every grant; returns `(grant id, client id)` of the newly revoked ones.
+    pub(crate) fn revoke_all(&self, now: i64) -> Result<Vec<RevokedRow>, StoreError> {
         let mut conn = self.lock();
         let tx = conn.transaction_with_behavior(TransactionBehavior::Immediate)?;
-        let n = revoke_all_tx(&tx, now)?;
+        let revoked = revoke_all_tx(&tx, now)?;
         tx.commit()?;
-        Ok(n)
+        Ok(revoked)
     }
 
-    /// RFC 7009 revocation: a refresh token revokes its whole grant, an access token only itself.
+    /// RFC 7009 revocation: a refresh token revokes its whole grant, an access token only itself. Returns
+    /// `(grant id, client id)` when a live grant was revoked.
     pub(crate) fn revoke_token(
         &self,
         hash: &str,
         client_id: Option<&str>,
         now: i64,
-    ) -> Result<(), StoreError> {
+    ) -> Result<Option<RevokedRow>, StoreError> {
         let mut conn = self.lock();
         let tx = conn.transaction_with_behavior(TransactionBehavior::Immediate)?;
         let found = tx
             .query_row(
-                "SELECT t.kind, t.grant_id, g.client_id FROM tokens t \
+                "SELECT t.kind, t.grant_id, g.client_id, g.issuer FROM tokens t \
                  JOIN grants g ON g.id = t.grant_id WHERE t.hash = ?1",
                 [hash],
                 |r| {
@@ -590,21 +624,25 @@ impl Store {
                         r.get::<_, String>(0)?,
                         r.get::<_, String>(1)?,
                         r.get::<_, String>(2)?,
+                        r.get::<_, String>(3)?,
                     ))
                 },
             )
             .optional()?;
-        if let Some((kind, grant_id, owner)) = found
+        let mut revoked_grant = None;
+        if let Some((kind, grant_id, owner, issuer)) = found
             && client_id.is_none_or(|c| c == owner)
         {
             if kind == "refresh" {
-                revoke_grant_tx(&tx, &grant_id, now)?;
+                if revoke_grant_tx(&tx, &grant_id, now)? {
+                    revoked_grant = Some((grant_id, owner, issuer));
+                }
             } else {
                 tx.execute("UPDATE tokens SET revoked = 1 WHERE hash = ?1", [hash])?;
             }
         }
         tx.commit()?;
-        Ok(())
+        Ok(revoked_grant)
     }
 
     /// Lists grants, newest first.
@@ -662,13 +700,20 @@ impl Store {
     }
 }
 
-fn revoke_all_tx(tx: &Transaction<'_>, now: i64) -> rusqlite::Result<usize> {
-    let n = tx.execute(
+/// Revokes every live grant; returns `(grant id, client id)` of the newly revoked ones.
+fn revoke_all_tx(tx: &Transaction<'_>, now: i64) -> rusqlite::Result<Vec<RevokedRow>> {
+    let live: Vec<RevokedRow> = {
+        let mut stmt =
+            tx.prepare("SELECT id, client_id, issuer FROM grants WHERE revoked_ms IS NULL")?;
+        stmt.query_map([], |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)))?
+            .collect::<rusqlite::Result<_>>()?
+    };
+    tx.execute(
         "UPDATE grants SET revoked_ms = ?1 WHERE revoked_ms IS NULL",
         [now],
     )?;
     tx.execute("UPDATE tokens SET revoked = 1 WHERE revoked = 0", [])?;
-    Ok(n)
+    Ok(live)
 }
 
 #[cfg(unix)]
