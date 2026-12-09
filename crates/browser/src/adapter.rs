@@ -134,8 +134,10 @@ pub type BoxFut<'a, T> = Pin<Box<dyn Future<Output = T> + Send + 'a>>;
 /// Result of asking the editor whether its Integrated Browser can be driven.
 #[derive(Debug, Clone)]
 pub struct IntegratedProbe {
-    /// The editor exposes the debug route and a proxy answered.
+    /// The editor exposes the debug route.
     pub supported: bool,
+    /// A real proxy handshake already succeeded in that window; until then capabilities are only `Unknown`.
+    pub verified: bool,
     /// Why not (or a remark).
     pub reason: Option<String>,
 }

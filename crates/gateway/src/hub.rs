@@ -72,6 +72,7 @@ impl IntegratedProvider for WindowBrowser {
                 .await?;
             Ok(IntegratedProbe {
                 supported: v["supported"].as_bool() == Some(true),
+                verified: v["verified"].as_bool() == Some(true),
                 reason: v["reason"].as_str().map(str::to_owned),
             })
         })
@@ -294,6 +295,7 @@ impl Hub {
             }
             "browser.configure" => self.browser_configure(&req.payload),
             "browser.status" => Ok(self.browser_status(window).await),
+            "browser.test" => self.browser_test(window, &req.payload).await,
             "tunnel.openai.configure" => self.tunnel_configure(&req.payload),
             "tunnel.openai.clear" => self.tunnels().map(|t| t.clear()),
             "tunnel.openai.status" => self.tunnels().map(|t| t.status()),
@@ -340,6 +342,20 @@ impl Hub {
                 .unwrap_or(cur.headless),
         });
         Ok(json!({"backend": backend.as_str()}))
+    }
+
+    /// The user's "Test" action: opens and closes one throw-away connection on the chosen backend.
+    async fn browser_test(&self, window: &str, p: &Value) -> Result<Value, ProtocolError> {
+        let adapter = match p.get("adapter").and_then(Value::as_str) {
+            None => self.browser.settings().backend,
+            Some(a) => AdapterId::parse(a).ok_or_else(|| {
+                ProtocolError::new(ErrorCode::InvalidRequest, "adapter must be integrated or external")
+            })?,
+        };
+        Ok(match self.browser.probe_adapter(adapter, window).await {
+            Ok(()) => json!({"adapter": adapter.as_str(), "ok": true}),
+            Err(e) => json!({"adapter": adapter.as_str(), "ok": false, "kind": e.kind(), "message": e.to_string()}),
+        })
     }
 
     /// Both backends' state, the settings in force and the registry (for the editor user; contains no page content).

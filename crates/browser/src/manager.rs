@@ -263,7 +263,7 @@ impl Manager {
                 adapter: AdapterId::Integrated,
                 state: "available",
                 reason: p.reason,
-                capabilities: integrated_capabilities(Cap::Yes),
+                capabilities: integrated_capabilities(if p.verified { Cap::Yes } else { Cap::Unknown }),
             },
             Ok(Ok(p)) => unavailable(
                 "unsupported",
@@ -310,6 +310,43 @@ impl Manager {
                 capabilities: external_capabilities(Cap::Yes),
             },
         }
+    }
+
+    /// Opens and closes one throw-away connection on `adapter` to prove it works (a user's "Test" action). Uses exactly
+    /// the rules of a real session: an installed browser is only started when it is enabled and selected.
+    pub async fn probe_adapter(
+        &self,
+        adapter: AdapterId,
+        window_id: &str,
+    ) -> Result<(), BrowserError> {
+        let spec = OpenSpec {
+            owner: "settings-test",
+            workspace: "",
+            generation: 0,
+            window_id,
+            adapter,
+            provider: None,
+            auth_profile: None,
+            task_id: None,
+            allowed_origins: None,
+            url: None,
+        };
+        self.admit(&spec)?;
+        let id = self.new_id();
+        self.inner.launching.fetch_add(1, Ordering::SeqCst);
+        let made = self.connect(&spec, &id).await;
+        self.inner.launching.fetch_sub(1, Ordering::SeqCst);
+        let conn = made?;
+        conn.shut().await;
+        if adapter == AdapterId::Integrated
+            && let Some(p) = &self.inner.integrated
+            && !lock(&self.inner.sessions)
+                .values()
+                .any(|x| x.adapter == AdapterId::Integrated && x.window_id == window_id)
+        {
+            p.release(window_id).await;
+        }
+        Ok(())
     }
 
     /// Starts a session for `spec.owner` bound to `spec.generation`, optionally navigating to `spec.url`.
@@ -607,7 +644,6 @@ impl Manager {
             ));
         }
         let _g = self.lock_op(&s).await?;
-        let mut events = s.conn.cdp.subscribe();
         self.fence_effect(&s).await?;
         let r = s
             .conn
@@ -625,18 +661,21 @@ impl Manager {
                 "the page could not be loaded".to_owned(),
             ));
         }
-        let deadline = Instant::now() + Duration::from_secs(30);
-        while let Ok(Ok(ev)) = tokio::time::timeout(
-            deadline.saturating_duration_since(Instant::now()),
-            events.recv(),
-        )
-        .await
-        {
-            if ev["method"] == "Page.loadEventFired" && ev["sessionId"] == s.conn.page.as_str() {
-                break;
-            }
-        }
+        // The editor's DevTools proxy does not forward protocol events, so completion is read from the page itself.
+        self.wait_loaded(&s).await?;
         self.describe(&s).await
+    }
+
+    /// Waits (at most 30 s) until the document that `Page.navigate` committed has finished loading.
+    async fn wait_loaded(&self, s: &Session) -> Result<(), BrowserError> {
+        let deadline = Instant::now() + Duration::from_secs(30);
+        loop {
+            let state = self.eval(s, "document.readyState").await?;
+            if state == "complete" || Instant::now() >= deadline {
+                return Ok(());
+            }
+            tokio::time::sleep(Duration::from_millis(100)).await;
+        }
     }
 
     /// Text and interactive elements of the page. The content is UNTRUSTED input from the web.

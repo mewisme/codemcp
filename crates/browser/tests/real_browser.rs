@@ -636,6 +636,7 @@ impl codemcp_browser::IntegratedProvider for FakeEditor {
         Box::pin(async {
             Ok(codemcp_browser::IntegratedProbe {
                 supported: true,
+                verified: true,
                 reason: None,
             })
         })
