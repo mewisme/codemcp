@@ -103,13 +103,11 @@ Debug tools use only `vscode.debug` and `DebugSession.customRequest`; there is n
 
 Commit tools use the repository's own `git` with argument vectors (never a shell string) and the same safeguards as the read-only tools (absolute git, no filter drivers, no prompts). Hooks are the user's: `git commit` runs them as configured, `--no-verify` is never passed, and a hook that changes the commit or the files is detected by the post-commit verification. `independentlyTested` is always false in results: a linked test run is evidence about the working tree, not proof that each commit passes alone.
 
-## Agents: typed results, revival and isolated working copies
+## Chat tasks: typed results and revival
 
-- `agent_spawn` accepts `outputSchema` (a JSON Schema; the agent is told to answer with only a JSON value, a wrong answer fails the agent and keeps the raw text, a valid one is returned as `resultJson`) and `isolation: "worktree"` (write agents only).
-- An isolated agent runs in a detached Git worktree under the extension's private storage, started from HEAD plus the live tracked changes and the untracked, non-ignored files (links, files over 1 MiB and sets over 500 files / 20 MiB are not copied and the `worktree.changes.notes` say so). The user's index, branches and files are not touched; the repository's `.git/worktrees` metadata gains an entry while the copy exists. The workspace root must be the top level of the repository, without unresolved conflicts.
-- `agent_integrate` turns a finished isolated agent's changes into an `edit_apply` proposal. Only modified text files whose workspace content still equals what the agent started from are included; added, deleted, binary, credential and conflicting files are listed for manual handling. The copy is removed once a proposal that covers everything is applied with `save: true`; otherwise it is kept.
-- A copy whose agent was interrupted, failed or was cancelled is kept as `uncertain` across restarts and history pruning and cannot be integrated. `agent_discard` removes a copy; unintegrated work needs `force` and an approval that says so.
-- `agent_revive` continues a failed or interrupted agent that had a finished turn as a new attempt in the current activation. The session is resumed with the caller's message plus a note that the earlier effects are unknown; the original prompt is never replayed, and a superseded attempt can no longer change the agent's state.
+- `agent_spawn` creates a browser chat task for a provider (`chatgpt-web` or `claude-chat`). It accepts `outputSchema` (a JSON Schema; the person is shown that the reply must be only a JSON value, a wrong reply fails the task and keeps the raw text, a valid one is returned as `resultJson`). `automation: "unattended"` is refused (`provider_blocked`). Replies are untrusted text with no authority. See [agents.md](agents.md).
+- `agent_revive` starts a failed, interrupted or uncertain task again as a NEW conversation in the current activation; the original prompt is never replayed, and a superseded attempt can no longer change the task's state.
+- `review_assist` takes a `provider` and creates chat tasks whose prompt is the masked diff: the person sends it in a private chat and hands the findings back; nothing is sent by CodeMCP.
 
 ## Revisions, incremental context and resource references
 

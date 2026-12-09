@@ -8,9 +8,10 @@ There is no CLI, TUI, admin website or Webview (so there is no Webview CSP surfa
 | View | Shows | Actions |
 | --- | --- | --- |
 | Active Workspace | which window is active (radio-style ●/○), local/remote identity of every window, host connection, blocked-handoff reason | Activate Here, Deactivate, Pick Workspace, Reconcile (only when blocked) |
-| MCP & Gateway | gateway health, native module, bind address (loopback only), MCP versions, transports, effective tool count, request/error counts and uptime, browser availability | Copy Local MCP Connection (URL + bearer token, after a warning), Restart Gateway, Close All Browser Sessions |
+| MCP & Gateway | gateway health, native module, bind address (loopback only), MCP versions, transports, effective tool count, request/error counts and uptime, browser backend and sessions | Copy Local MCP Connection (URL + bearer token, after a warning), Restart Gateway, Close All Browser Sessions |
 | Tunnels | OpenAI Secure Tunnel, Cloudflare Named, Cloudflare Quick (separate), each with credential status (never the secret), health, origin-authentication posture, safe URLs | enable/disable, set/remove secret (native input + SecretStorage), reconnect, test, start/stop Quick (modal warning first) |
-| Agent Tasks | parent/child tree of all agents (any controller), backend, mode, state, attempt number, isolated-copy state and change count, elapsed time, claims | Cancel (confirmation); Revive as a new attempt (only where the agent has a resumable session and its backend can resume); View copy changes (native diff against what the agent started from); Discard copy (modal, says unintegrated changes are lost) |
+| Browser & Providers | the browser backend (Integrated Browser by default, an installed browser only if you chose one) with each backend's real state, and each provider (ChatGPT Web, Claude Chat) with its verified status and the time it was last verified | Choose backend, Choose/Rescan/Test installed browser (Settings commands), Log in, Done signing in, Check, Disconnect, Forget (each asks first and says what happens) |
+| Agent Tasks | parent/child tree of all chat tasks (any controller): provider, state (who must act), attempt, privacy mode, elapsed time | Open private chat, Copy prompt, Paste reply (the guided flow: you send and paste), Cancel (confirmation), Start again as a new conversation |
 | Reviews & Experiments | review snapshots with P0–P3 counts and honest mode (static-only or model-assisted); experiments with label states, measured count, median and variation | read-only overview; the findings and comparisons come from `review_status` and `experiment_compare` |
 | Activity & Approvals | approval queue (waiting), recent approvals in this window, tool-call feed (caller, tool, outcome, duration, cause) | Filter by caller/tool/category/approval/outcome, Show Audit Log |
 | Skills | inventory with scope, shadowing, load problems | List/inspect |
@@ -40,8 +41,7 @@ Decisions are in-memory metadata only.
 | --- | --- |
 | MCP & Security | `codemcp.approvals.timeoutSeconds` (applies when the gateway next starts) |
 | Tunnels | `codemcp.openai.*`, `codemcp.cloudflare.*` (secrets are never settings) |
-| Browser | `codemcp.browser.executablePath`, `codemcp.browser.headless` |
-| Agents | `codemcp.agents.codexPath` |
+| Browser & providers | `codemcp.browser.backend`, `codemcp.browser.external.enabled`, `codemcp.browser.external.executablePath`, `codemcp.browser.headless`, `codemcp.providers.verifyInContext` |
 
 Skills, memory, performance and privacy have no options today (memory is private to the workspace and never stored in
 the project; audit records are metadata only), so no placeholder settings were added.

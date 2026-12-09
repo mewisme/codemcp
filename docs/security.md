@@ -6,8 +6,7 @@ production-facing execution surface. This document is the threat model, the audi
 ## What this is not
 
 **VS Code Workspace Trust, path containment and approvals are policy, not an OS sandbox.** Once the user approves a shell
-command, that command runs with the user's full privileges and can read, write or send anything the user can. Agents run in
-their program's own sandbox (`codex --sandbox`), which is that program's guarantee and not CodeMCP's. Nothing here claims
+command, that command runs with the user's full privileges and can read, write or send anything the user can. Browser chat tasks start no program and have no filesystem authority: a provider's reply is untrusted text. Nothing here claims
 that processes on a remote host can be reliably terminated when the connection to it is lost.
 
 ## Route and trust boundaries

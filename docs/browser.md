@@ -1,71 +1,81 @@
 # Browser tools
 
-CodeMCP gives MCP clients a small set of browser tools backed by **managed, isolated browser sessions**. They never
-touch the user's own browser, profile or cookies, and nothing signs in on the user's behalf.
+CodeMCP gives MCP clients a small set of browser tools (`browser_open`, `browser_navigate`, `browser_snapshot`,
+`browser_screenshot`, `browser_click`, `browser_type`, `browser_list`, `browser_close`) and uses the same browser for
+the person's provider sign-in and chat tabs. There are exactly **two** backends and **no fallback between them**
+(ADR-0030). If neither is usable the tools return a truthful `Unavailable` and nothing else is affected.
 
-## Capability matrix (VS Code Integrated Browser and alternatives)
+| Backend | What it is | When it is used |
+| --- | --- | --- |
+| **Integrated Browser** (default) | The editor's own browser tab, driven through the public `editor-browser` debug session and its loopback CDP proxy. Needs an editor that ships it. | Always, unless you chose the other backend. |
+| **Installed browser** (explicit opt-in) | A Chromium-based browser already installed on this machine that **you** chose in Settings. | Only when `codemcp.browser.backend` is `external`, `codemcp.browser.external.enabled` is on and a browser was chosen. |
 
-Provenance: Phase 0 API audit (commit-anchored, `docs/phase-0/api-compatibility-matrix.md`) re-checked by the host suite
-on VS Code 1.93.0 and 1.149.0 and on Cursor 1.147.0.
+There is no embedded Webview renderer, no screencast, no downloaded browser and no silent fallback. An installed
+browser is never started because the Integrated Browser failed; the tools say what is wrong instead.
 
-| Capability | VS Code 1.93 | VS Code 1.149 (stable) | Cursor 1.147 | Status | Used? |
-| --- | --- | --- | --- | --- | --- |
-| Integrated Browser, open/navigate/DOM/click/screenshot for a third-party extension | no API | `vscode.window.openBrowserTab` exists but every call fails with `Extension ... CANNOT use API proposal: browser` | no public API | **unsupported** (proposed API only; not available to published extensions) | no |
-| Browser tools via `vscode.lm.invokeTool` | no | experimental, owned by the editor's own agent harness, awaits UI confirmation | no | **experimental / editor-specific** | no |
-| Cursor browser automation | n/a | n/a | private `cursor.*` commands | **editor-specific, private** | no |
-| Playwright/CDP into the Integrated Browser, `webContents`, debug-port or profile/cookie extraction | no | no | no | **forbidden**: not used anywhere | no |
-| **Managed Chromium/CDP sessions** (this feature) | yes | yes | yes | **supported** on Windows (tested with Edge), Linux/macOS code paths present | yes |
+## Where each backend works (measured)
 
-The Integrated Browser is therefore **not** used. `openBrowserTab` is probed by the host suite only to record that it
-is still refused; a future stable API can be adopted behind the same tools without changing them.
+Evidence: `docs/audit/evidence/integrated-browser-spike.txt`, `integrated-browser-storage.txt`, `topology-spike.md`.
+
+| Editor | Integrated Browser | Notes |
+| --- | --- | --- |
+| VS Code stable 1.149.1 (local) | **works** with no proposed API: create target, evaluate, navigate, screenshot, close | Cookies persist across tab close and editor restart (shared editor storage, origin-separated). |
+| VS Code 1.93.0 | **refused** ("Configured debug type 'editor-browser' is not supported") | Reported as Unavailable; choose an installed browser if you want browser tools. |
+| Cursor 1.147 (local) | **not available** (no `editor-browser` debug type) | Same. |
+| Cursor Remote-WSL | **inconclusive** (the probe could not run in that harness) | Not claimed. |
+| Other remotes (SSH, Dev Containers), macOS, arm64 | **not tested** | Not claimed. |
+
+The `vscode.window.openBrowserTab` proposed API is never used (it is refused to published extensions).
+
+## Settings
+
+`codemcp.browser.backend` (`integrated` default | `external`), `codemcp.browser.external.enabled` (default off),
+`codemcp.browser.external.executablePath`, `codemcp.browser.headless`, `codemcp.providers.verifyInContext`. Commands:
+*CodeMCP: Choose Browser Backend*, *Choose Installed Browser*, *Rescan Installed Browsers*, *Test Browser*, *Turn
+Installed Browsers Off*. Nothing starts a browser by itself: scanning reads the file system, and probing a
+user-writable program needs your confirmation naming the file. Installed browsers found in system locations
+(Program Files, `/usr/bin`, `/Applications`, Snap, Flatpak) are trusted vendors; anything else needs consent.
+`CODEMCP_BROWSER_PATH` is an explicit test/CI opt-in that behaves like choosing that browser.
 
 ## What is implemented
 
-Tools: `browser_open`, `browser_navigate`, `browser_snapshot`, `browser_screenshot`, `browser_click`, `browser_type`,
-`browser_list`, `browser_close` (`crates/browser`, wired into the gateway).
-
-- **Isolation.** Each session is its own Chrome/Edge/Chromium process with its own throw-away profile directory
-  (deleted on close): no shared cookies, storage or tabs between sessions, callers or workspaces. Sessions belong to the
-  principal that opened them; any other principal gets the same "no such browser session" as for a missing id.
-- **Lifecycle.** At most 3 sessions at once (2 per caller). A session is bound to the workspace activation that created
-  it: when the lease changes or ends (checked every 0.5 s and on every call) it is closed and its process tree killed.
-  Closing, gateway shutdown and a crashed browser all clean up processes and profiles. On Windows browser processes also
-  join a kill-on-close job object, so they die if the gateway is killed.
-- **Where it runs.** In the gateway, i.e. on the user's **local desktop**, whatever the workspace location. A remote
-  (SSH/WSL/container) workspace never spawns a browser remotely; its window only supplies the approval prompt.
+- **Sessions.** At most 3 at once, 2 per caller. A session belongs to the principal that opened it; any other principal
+  gets "no such browser session". It is bound to the workspace activation that created it and is closed when the lease
+  changes or ends (every 0.5 s and on every call). An Integrated Browser session is a NEW tab that CodeMCP created;
+  your own tabs are never attached to or adopted. An installed browser uses a throw-away profile (deleted on close),
+  except for provider sign-in, which uses a persistent profile under the gateway's state directory
+  (`browser-profiles/auth/<provider>`, removed by Forget).
+- **Where it runs.** The gateway drives the browser (CDP, auth, journal, fencing); for the Integrated Browser the
+  extension acquires the loopback proxy URL through the public debug API and hands it over. The CDP client is
+  loopback-only, 24 MiB per message, at most 64 pending requests, and uses no events (the editor's proxy forwards none),
+  so page loads are detected by polling `document.readyState`.
 - **Approvals.** `browser_open`/`browser_navigate` (network) and `browser_click`/`browser_type` (control) need user
   approval and name the URL/element; reading a snapshot or screenshot and closing a session do not.
-- **URL policy.** Only `http` and `https` URLs without embedded credentials; `file:`, `chrome:`, `devtools:`,
-  `javascript:`, `data:` and `view-source:` are refused before any browser starts. Links the page itself follows are the
-  browser's normal behaviour.
-- **Login.** Sessions are headful by default so the user can sign in interactively in the visible window. Typing into a
-  password field is refused and password values are never read. There is no MFA, CAPTCHA, passkey or bot-check
-  automation and no cookie import or export. Profiles are ephemeral, so logins do not persist between sessions.
+- **URL policy.** Only `http` and `https` URLs without embedded credentials. `file:`, `chrome:`, `devtools:`,
+  `javascript:`, `data:` and `view-source:` are refused before any browser is touched. Provider tabs also stay within
+  the provider's origin.
+- **Login.** The person signs in by hand. Typing into a password field is refused and password values are never read.
+  No MFA, CAPTCHA, passkey or bot-check automation; no cookie import or export; no reading of cookies or storage.
 - **Untrusted content.** Snapshots and screenshots are marked `[UNTRUSTED WEB CONTENT ...]`; structured results carry
-  `untrusted: true`. Prompt injection from pages is mitigated by marking and by approvals on every action, not
-  prevented.
-- **Telemetry.** URLs reported by the tools drop query and fragment; audit records hold only argument fingerprints;
+  `untrusted: true`. Prompt injection from pages is mitigated by marking and by approvals, not prevented.
+- **Telemetry.** URLs reported by the tools drop query and fragment; audit records hold argument fingerprints only;
   errors contain no page content, URLs or local paths.
-- **DevTools endpoint.** Chrome's own `--remote-debugging-port=0` bound to 127.0.0.1 of that private process, discovered
-  through its profile's `DevToolsActivePort`; it is never attached to a browser the user already runs.
 
-## Availability and fallback
+## Providers
 
-If no browser is installed (or `CODEMCP_BROWSER_PATH` / `codemcp.browser.executablePath` points nowhere), browser tools
-return `UnsupportedCapability` stating why and listing alternatives; every other tool and every tunnel is unaffected.
-Settings: `codemcp.browser.executablePath`, `codemcp.browser.headless` (machine scope; applied when the gateway next
-starts). Gateway environment: `CODEMCP_BROWSER_PATH`, `CODEMCP_BROWSER_HEADLESS=1`.
+ChatGPT Web and Claude Chat are used only through the person: the provider tab is opened for them, and what is read
+from a page is limited to a few yes/no facts (composer visible, login form visible, challenge visible, host) to show the
+privacy mode and the sign-in status. See [agents.md](agents.md) and [provider-terms.md](provider-terms.md).
 
-## Browser-backed agents
+## Limits of the single gateway
 
-A ChatGPT-Web-style agent backend (driving a logged-in chat page) is **not implemented**: it would be a fragile
-integration over a third party's DOM and needs an interactive login and an account that were not available. The
-`AgentBackend` trait remains the single place a browser-backed backend would plug in, using these sessions.
+The gateway, the Integrated Browser connection and the single active workspace are per host machine. A local window and
+a Remote-WSL window each have their own gateway and their own browser sessions.
 
 ## Tested
 
-Real headless Edge against a local site: navigate/read/click/type/screenshot, cleanup of process and profile, two
-sessions and two principals sharing nothing (cookie probe), password refusal, URL policy, limits, generation fencing,
-crash handling; the same through the real gateway (approvals, NotActive, handoff closing sessions, no-browser fallback)
-and through the real extension on VS Code 1.93.0 and stable. On Debian the no-browser fallback was verified; a real
-Linux/macOS browser run, Cursor browser runs and a visible-window sign-in were **not** run.
+Real Chrome against a local site through the Manager (navigate/read/click/type/screenshot, cleanup, two principals
+sharing nothing, password refusal, URL policy, limits, generation fencing, crash handling); the real gateway (approvals,
+NotActive, handoff closing sessions, Unavailable without a backend); discovery and probing of installed browsers with a
+labelled fake browser; the Integrated Browser end to end through real MCP calls on VS Code stable 1.149.1, and the
+Unavailable result on 1.93.0. **Not run:** Cursor browser runs, SSH/Dev Containers, macOS, a real provider site.

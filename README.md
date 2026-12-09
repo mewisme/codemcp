@@ -31,9 +31,11 @@ flowchart LR
   a visible terminal for commands.
 - **Approvals** are native modal prompts in the editor window (the local one, also for remote workspaces). Writes,
   commands, network and control actions always ask; calls that could not be shown completely are refused.
-- **Agents** start background sub-agents (the `codex` CLI) with their own tasks, claims and cancellation; MCP clients that
-  support the Tasks extension can poll them as tasks.
-- **Browser tools** drive isolated Chrome/Edge/Chromium sessions on your desktop; you sign in yourself.
+- **Chat tasks** are conversations in ChatGPT Web or Claude Chat that **you** carry out in a private chat (you send the
+  prompt and paste the reply back; both providers' terms forbid unattended use). Replies are untrusted text. MCP clients
+  that support the Tasks extension can poll them as tasks.
+- **Browser tools** drive the editor's Integrated Browser (default) or, only if you choose one, an installed
+  Chromium-based browser; there is no fallback between them and you sign in yourself.
 - **Skills, project context and memory** are served read-only from the workspace and private extension storage.
 
 ## Install
@@ -91,7 +93,7 @@ tools keep working. See Diagnostics.
 
 - Tunnels were verified against local doubles and a real Cloudflare Quick Tunnel; a real OpenAI service run and a real
   Cloudflare Named Tunnel with Access were not possible (no credentials).
-- Only the `codex` agent backend exists; the `claude` CLI backend is not implemented. Write-agent claims are advisory.
+- Chat tasks are person-mediated: unattended provider automation is blocked by the providers' terms, and the live provider sites' selectors are not verified.
 - The editor's Integrated Browser has no stable extension API, so managed browser sessions are used instead.
 - Packages are unsigned. macOS, ARM64, Windsurf, VSCodium and Remote-SSH were not tested.
 

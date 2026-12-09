@@ -453,29 +453,42 @@ exports.run = async function run() {
     await vscode.commands.executeCommand("workbench.action.revertAndCloseActiveEditor");
     await sc("delete_path", { path: ".github", recursive: true });
 
-    // Agents: the real extension, real native engine and real child processes; the agent program is the labelled
-    // test double fake-codex, configured through the real codemcp.agents.codexPath setting (skipped where it is absent).
-    if (process.env.CODEMCP_FAKE_CODEX) {
-      const sp = await sc("agent_spawn", { prompt: "report on a.txt" });
+    // Chat tasks: the real extension and real native engine. No program is started: a task waits for the person, who is
+    // played through the extension's user-only workspace channel.
+    {
+      const sp = await sc("agent_spawn", { provider: "chatgpt-web", prompt: "report on a.txt" });
       assert.ok(sp._task && sp._task.taskId === sp.agentId, JSON.stringify(sp));
-      const w = await sc("agent_wait", { agentId: sp.agentId, timeoutMs: 30000 });
-      assert.equal(w.state, "idle", JSON.stringify(w));
-      assert.equal(w.result, "fake answer to: report on a.txt");
-      const long = await sc("agent_spawn", { prompt: "sleep:30000 long" });
+      let w;
+      for (let i = 0; i < 100; i++) { w = await sc("agent_wait", { agentId: sp.agentId, timeoutMs: 1000 }); if (w.state === "needs_user_action") break; await new Promise((r) => setTimeout(r, 50)); }
+      assert.equal(w.state, "needs_user_action", JSON.stringify(w));
+      assert.equal(w.waitingForPerson, true);
+      const shown = await vscode.commands.executeCommand("_codemcp.bridgeCall", "agents.monitor", { identity: me.workspaceIdentity, prompt: sp.agentId });
+      assert.equal(shown.prompt.prompt, "report on a.txt");
+      await vscode.commands.executeCommand("_codemcp.bridgeCall", "agents.monitor", { identity: me.workspaceIdentity, deliver: sp.agentId, text: "reply pasted by the person", chatMode: "temporary-chat-unpersonalized" });
+      const done = await sc("agent_get", { agentId: sp.agentId });
+      assert.equal(done.state, "idle", JSON.stringify(done));
+      assert.equal(done.result, "reply pasted by the person");
+      assert.equal(done.untrusted, true);
+      const blocked = await sc("agent_spawn", { provider: "claude-chat", prompt: "alone", automation: "unattended" });
+      assert.equal(blocked.state, "provider_blocked", JSON.stringify(blocked));
+      const long = await sc("agent_spawn", { provider: "claude-chat", prompt: "will be cancelled" });
       const seen = await vscode.commands.executeCommand("_codemcp.bridgeCall", "agents.monitor", { identity: me.workspaceIdentity });
-      assert.ok(seen.agents.some((a) => a.agentId === long.agentId), "the editor user sees every agent");
+      assert.ok(seen.agents.some((a) => a.agentId === long.agentId), "the editor user sees every task");
       await vscode.commands.executeCommand("_codemcp.bridgeCall", "agents.monitor", { identity: me.workspaceIdentity, cancel: long.agentId });
       let g;
       for (let i = 0; i < 100; i++) { g = await sc("agent_get", { agentId: long.agentId }); if (g.state === "cancelled") break; await new Promise((r) => setTimeout(r, 100)); }
-      assert.equal(g.state, "cancelled", "the user can cancel any agent: " + JSON.stringify(g));
+      assert.equal(g.state, "cancelled", "the user can cancel any task: " + JSON.stringify(g));
       assert.ok((await vscode.commands.getCommands(true)).includes("codemcp.agents.monitor"), "the monitor command is contributed");
       await vscode.commands.executeCommand("codemcp.views.refresh");
       const agentNodes = await vscode.commands.executeCommand("_codemcp.viewModel", "agents");
-      assert.ok(agentNodes.some((x) => x.id === "ag." + sp.agentId), "agents appear in the Agent Tasks view");
+      assert.ok(agentNodes.some((x) => x.id === "ag." + sp.agentId), "tasks appear in the Agent Tasks view");
       assert.equal(agentNodes.find((x) => x.id === "ag." + long.agentId).label, long.agentId);
-      await sc("agent_spawn", { prompt: "sleep:30000 fenced" });
+      let bp;
+      for (let i = 0; i < 40; i++) { await vscode.commands.executeCommand("codemcp.views.refresh"); bp = await vscode.commands.executeCommand("_codemcp.viewModel", "providers"); if (bp.some((x) => x.id === "bp.provider.chatgpt-web")) break; await new Promise((r) => setTimeout(r, 100)); }
+      assert.ok(bp.some((x) => x.id === "bp.backend") && bp.some((x) => x.id === "bp.provider.claude-chat"), "Browser & Providers lists the backend and both providers: " + JSON.stringify(bp.map((x) => x.id)));
+      assert.match(bp.find((x) => x.id === "bp.provider.chatgpt-web").description, /not connected · never verified/);
       const entries2 = await vscode.workspace.fs.readDirectory(folder);
-      assert.ok(!entries2.some(([n]) => /agent|sqlite/i.test(n)), "agent state lives outside the project");
+      assert.ok(!entries2.some(([n]) => /agent|sqlite/i.test(n)), "task state lives outside the project");
     }
 
     // Git (the suite itself runs on the local machine, so it can only prepare a repository for local windows)

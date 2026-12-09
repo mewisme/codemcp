@@ -34,7 +34,7 @@ node scripts/build-native.mjs --debug   # fast Rust build; stages gateway + .nod
 pnpm build:ts                   # tsc -b + esbuild bundles (host suites read dist/)
 pnpm lint                       # eslint + cargo fmt --check + clippy -D warnings
 pnpm typecheck                  # tsc -b
-pnpm test                       # vitest (builds fake-codex first) + cargo test --workspace
+pnpm test                       # vitest + cargo test --workspace
 pnpm test:host                  # real VS Code 1.93.0 + stable (integration-tests/run.mjs)
 node integration-tests/smoke.mjs        # clean install of dist-vsix/*.vsix, no Rust on PATH
 node integration-tests/run-remote.mjs <editor-exe> <wsl-distro>   # UI local, workspace host in WSL
@@ -66,8 +66,8 @@ Node ≥ 22 with **pnpm 12.23** (`packageManager`), Rust **1.100.0** (pinned), e
 
 ## Testing & QA
 - **Layers:** Rust `cargo test --workspace` (per-crate `tests/`) · vitest (`packages/*/test`, `extensions/*/test`, `integration-tests/test`) · real VS Code host suites (`integration-tests/host/suite-*.cjs`) · smoke and WSL remote runs.
-- **Labelled doubles only** in tests: `fake-codex`, `fake-cloudflared`, `supervisor-host` (bins with `test = false`), scripted backends, window responders. Never mock success in product code. Use `ENV_LOCK` when a test mutates env for a spawned fake.
-- **Prerequisites:** staged gateway + `.node` (`build-native.mjs`), `cargo build -p codemcp-agents --bin fake-codex` (vitest agents tests), bundles (`build:ts`).
-- **Opt-in real runs (silently pass when unset — check output):** `CODEMCP_REAL_CODEX=1`, `CODEMCP_REAL_CLOUDFLARED=<path>`; browser tests print `SKIPPED` without Chrome/Edge/Chromium.
+- **Labelled doubles only** in tests: `fake-browser`, `fake-cloudflared`, `supervisor-host` (bins with `test = false`), scripted backends, window responders. Never mock success in product code. Use `ENV_LOCK` when a test mutates env for a spawned fake.
+- **Prerequisites:** staged gateway + `.node` (`build-native.mjs`), bundles (`build:ts`).
+- **Opt-in real runs (silently pass when unset — check output):** `CODEMCP_REAL_CLOUDFLARED=<path>`; browser tests print `SKIPPED` without Chrome/Edge/Chromium.
 - **Before committing:** `pnpm lint && pnpm typecheck && pnpm test` (+ `pnpm test:host` for extension/gateway changes). A change to returned output requires updating callers' tests. Run timing-sensitive tests repeatedly; assert real properties (e.g. FIFO of the first N, not exact order of concurrent starts).
 - **Release gate:** `verify:vsix` scans every packaged file (binaries too) for developer paths, credentials and private references; keep it green.

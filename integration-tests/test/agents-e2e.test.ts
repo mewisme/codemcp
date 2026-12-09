@@ -1,7 +1,7 @@
 /* eslint-disable @typescript-eslint/no-explicit-any -- JSON-RPC replies are inspected structurally in these tests */
-// MCP clients → real gateway binary → real coordination → real WorkspaceHost → REAL native agent engine → real child
-// process. Substituted pieces: the VS Code command transport, the approval modal (auto-allows once) and the agent
-// program, which is the labelled test double `fake-codex`.
+// MCP clients → real gateway binary → real coordination → real WorkspaceHost → REAL native conversation-task engine.
+// Substituted pieces: the VS Code command transport, the approval modal (auto-allows once) and the PERSON who sends a
+// chat prompt and hands the reply back (played through the engine's user-only editor method). No program is started.
 const PAIR = "0123456789abcdef".repeat(4);
 import { existsSync, mkdtempSync, readFileSync, rmSync } from "node:fs";
 import { createRequire } from "node:module";
@@ -23,7 +23,6 @@ import { WorkspaceHost } from "../../extensions/codemcp/src/workspace/host.js";
 const here = dirname(fileURLToPath(import.meta.url));
 const exe = process.platform === "win32" ? ".exe" : "";
 const BIN = resolve(here, "../../extensions/codemcp/bin", `codemcp-gateway${exe}`);
-const FAKE = resolve(here, "../../target/debug", `fake-codex${exe}`);
 const WS_EXT = resolve(here, "../../extensions/codemcp");
 const ID: BuildIdentity = { componentVersion: (JSON.parse(readFileSync(resolve(here, "../../package.json"), "utf8")) as { version: string }).version, protocolVersion: PROTOCOL_VERSION };
 const sleep = (ms: number): Promise<void> => new Promise<void>((r) => setTimeout(r, ms));
@@ -32,7 +31,7 @@ const TASKS = "io.modelcontextprotocol/tasks";
 const req = createRequire(import.meta.url);
 
 beforeAll(() => {
-  for (const f of [BIN, FAKE]) if (!existsSync(f)) throw new Error(`${f} missing: build the native artifacts and \`cargo build -p codemcp-agents --bin fake-codex\``);
+  if (!existsSync(BIN)) throw new Error(`${BIN} missing: build the native artifacts`);
 });
 
 async function until(f: () => boolean, what: string, ms = 20_000): Promise<void> {
@@ -44,7 +43,7 @@ async function until(f: () => boolean, what: string, ms = 20_000): Promise<void>
 const cleanup: (() => Promise<void> | void)[] = [];
 afterEach(async () => { for (const f of cleanup.splice(0).reverse()) await f(); });
 
-async function window(name: string, env: NodeJS.ProcessEnv, program: string | null = FAKE) {
+async function window(name: string, env: NodeJS.ProcessEnv) {
   const dir = mkdtempSync(join(tmpdir(), `cm-ag-${name}-`));
   const store = mkdtempSync(join(tmpdir(), `cm-ag-store-${name}-`));
   cleanup.push(() => rmSync(dir, { recursive: true, force: true }));
@@ -59,7 +58,7 @@ async function window(name: string, env: NodeJS.ProcessEnv, program: string | nu
     agents: {
       open: (identity) => {
         let h = engines.get(identity);
-        if (!h) { h = new api.AgentEngine(join(store, `${identity.replace(/:/g, "_")}.sqlite`), identity, join(store, "scratch"), program); engines.set(identity, h); }
+        if (!h) { h = new api.AgentEngine(join(store, `${identity.replace(/:/g, "_")}.sqlite`), identity); engines.set(identity, h); }
         return h;
       },
       fenceAll: () => { for (const h of engines.values()) h.fenceAll(); },
@@ -84,7 +83,13 @@ async function window(name: string, env: NodeJS.ProcessEnv, program: string | nu
   await co.setHostConnected(true);
   await until(() => co.view().state !== "unknown", "initial snapshot");
   cleanup.push(() => sup.stop());
-  return { co, host, dir };
+  /** The person at this window: hands the reply of a task back (user-only engine method). */
+  const handBack = (agentId: string, text: string): void => {
+    const h = [...engines.values()][0];
+    if (!h) throw new Error("no engine");
+    h.call("monitor_deliver", JSON.stringify({ agentId, text, chatMode: "temporary-chat-unpersonalized" }), "editor-user");
+  };
+  return { co, host, dir, handBack };
 }
 
 function setup(): { env: NodeJS.ProcessEnv; state: string } {
@@ -104,59 +109,48 @@ async function rpc(ep: { url: string; token: string }, method: string, params: R
   return (await res.json()) as Record<string, any>;
 }
 
-describe.skipIf(process.env["CODEMCP_REAL_CODEX"] !== "1")("real codex through MCP (opt-in: CODEMCP_REAL_CODEX=1, needs a logged-in codex)", () => {
-  it("spawns a real codex agent over the gateway and returns its answer", async () => {
-    const { env, state } = setup();
-    const a = await window("alpha", env, null);
-    await a.co.activate();
-    await until(() => a.co.view().role === "holder", "alpha active");
-    const ep = endpoint(state);
-    const sp = await rpc(ep, "tools/call", { name: "agent_spawn", arguments: { prompt: "Reply with exactly the single word ZEBRACORN-7 and nothing else." } }, false);
-    const agentId = sp["result"].structuredContent.agentId as string;
-    let w: Record<string, any> = {};
-    for (let i = 0; i < 8; i++) {
-      w = (await rpc(ep, "tools/call", { name: "agent_wait", arguments: { agentId, timeoutMs: 30000 } }, false))["result"].structuredContent;
-      if (w["state"] !== "working" && w["state"] !== "starting" && w["state"] !== "queued") break;
-    }
-    expect(w["state"], JSON.stringify(w)).toBe("idle");
-    expect(String(w["result"])).toContain("ZEBRACORN-7");
-  }, 300_000);
-});
-
-describe("agents through the whole chain", () => {
-  it("a Tasks client polls a real background agent to completion; a plain client gets a normal result", async () => {
+describe("browser chat tasks through the whole chain", () => {
+  it("a Tasks client sees a task that waits for the person, then completes it once the person hands the reply back; a plain client gets a normal result", async () => {
     const { env, state } = setup();
     const a = await window("alpha", env);
     await a.co.activate();
     await until(() => a.co.view().role === "holder", "alpha active");
     const ep = endpoint(state);
 
-    const started = await rpc(ep, "tools/call", { name: "agent_spawn", arguments: { prompt: "summarise the repo" } }, true);
+    const started = await rpc(ep, "tools/call", { name: "agent_spawn", arguments: { provider: "chatgpt-web", prompt: "summarise the repo" } }, true);
     expect(started["result"].resultType).toBe("task");
     const taskId = started["result"].taskId as string;
-    expect(started["result"].status).toBe("working");
     let last: Record<string, any>;
     const end = Date.now() + 20_000;
     for (;;) {
       last = (await rpc(ep, "tasks/get", { taskId }, true))["result"];
-      if (last["status"] !== "working") break;
+      if (last["status"] === "input_required") break;
+      if (Date.now() > end) throw new Error(`task never waited for the person: ${JSON.stringify(last)}`);
+      await sleep(50);
+    }
+    a.handBack(taskId, "the person's pasted reply");
+    for (;;) {
+      last = (await rpc(ep, "tasks/get", { taskId }, true))["result"];
+      if (last["status"] !== "input_required" && last["status"] !== "working") break;
       if (Date.now() > end) throw new Error(`task never settled: ${JSON.stringify(last)}`);
-      await sleep(100);
+      await sleep(50);
     }
     expect(last).toMatchObject({ resultType: "complete", taskId });
-    // an idle agent whose turn answered is reported as completed work of this task
     expect(["completed", "working"]).toContain(last["status"]);
 
-    const plain = await rpc(ep, "tools/call", { name: "agent_spawn", arguments: { prompt: "second" } }, false);
+    const plain = await rpc(ep, "tools/call", { name: "agent_spawn", arguments: { provider: "claude-chat", prompt: "second" } }, false);
     expect(plain["result"].resultType).toBe("complete");
     const agentId = plain["result"].structuredContent.agentId as string;
     expect(plain["result"].structuredContent._task).toBeUndefined();
+    const waiting = await rpc(ep, "tools/call", { name: "agent_wait", arguments: { agentId, timeoutMs: 20000 } }, false);
+    expect(waiting["result"].structuredContent).toMatchObject({ state: "needs_user_action", waitingForPerson: true });
+    a.handBack(agentId, "second reply");
     const waited = await rpc(ep, "tools/call", { name: "agent_wait", arguments: { agentId, timeoutMs: 20000 } }, false);
-    expect(waited["result"].structuredContent).toMatchObject({ state: "idle", result: "fake answer to: second" });
-    expect(waited["result"].content[0].text).toContain("fake answer to: second");
+    expect(waited["result"].structuredContent).toMatchObject({ state: "idle", result: "second reply", untrusted: true });
+    expect(waited["result"].content[0].text).toContain("UNTRUSTED CHAT REPLY");
   }, 90_000);
 
-  it("the official SDK (legacy) runs agent_spawn/agent_wait/agent_cancel; cancel kills the real process", async () => {
+  it("the official SDK (legacy) creates, waits on and cancels a task; unattended use is blocked by the provider's terms", async () => {
     const { env, state } = setup();
     const a = await window("alpha", env);
     await a.co.activate();
@@ -165,28 +159,33 @@ describe("agents through the whole chain", () => {
     const client = new Client({ name: "sdk-e2e", version: "1.0.0" });
     await client.connect(new StreamableHTTPClientTransport(new URL(ep.url), { requestInit: { headers: { authorization: `Bearer ${ep.token}` } } }));
     cleanup.push(() => client.close());
-    expect((await client.listTools()).tools.map((t) => t.name)).toEqual(expect.arrayContaining(["agent_spawn", "agent_wait", "agent_cancel", "agent_send"]));
-    const sp = await client.callTool({ name: "agent_spawn", arguments: { prompt: "sleep:30000 never finishes" } });
+    const names = (await client.listTools()).tools.map((t) => t.name);
+    expect(names).toEqual(expect.arrayContaining(["agent_spawn", "agent_wait", "agent_cancel", "agent_send"]));
+    expect(names).not.toContain("agent_integrate");
+    expect(names).not.toContain("agent_discard");
+    const sp = await client.callTool({ name: "agent_spawn", arguments: { provider: "chatgpt-web", prompt: "needs a human" } });
     expect(sp.isError).toBe(false);
     const agentId = (sp.structuredContent as any).agentId as string;
-    const waiting = await client.callTool({ name: "agent_wait", arguments: { agentId, timeoutMs: 1000 } });
-    expect(waiting.structuredContent).toMatchObject({ state: "working", timedOut: true });
+    const waiting = await client.callTool({ name: "agent_wait", arguments: { agentId, timeoutMs: 5000 } });
+    expect(waiting.structuredContent).toMatchObject({ state: "needs_user_action", waitingForPerson: true });
     const c = await client.callTool({ name: "agent_cancel", arguments: { agentId } });
     expect(c.isError).toBe(false);
     const done = await client.callTool({ name: "agent_wait", arguments: { agentId, timeoutMs: 15000 } });
     expect((done.structuredContent as any).state).toBe("cancelled");
+    const blocked = await client.callTool({ name: "agent_spawn", arguments: { provider: "claude-chat", prompt: "alone", automation: "unattended" } });
+    expect((blocked.structuredContent as any)).toMatchObject({ state: "provider_blocked", error: "blocked_by_terms" });
     const none = await client.callTool({ name: "agent_get", arguments: { agentId: "agent-doesnotexist" } });
     expect(none.isError).toBe(true);
   }, 90_000);
 
-  it("handing the workspace to another window interrupts agents and hides their tasks", async () => {
+  it("handing the workspace to another window interrupts tasks and hides them", async () => {
     const { env, state } = setup();
     const a = await window("alpha", env);
     const b = await window("beta", env);
     await a.co.activate();
     await until(() => a.co.view().role === "holder", "alpha active");
     const ep = endpoint(state);
-    const sp = await rpc(ep, "tools/call", { name: "agent_spawn", arguments: { prompt: "sleep:30000 long" } }, true);
+    const sp = await rpc(ep, "tools/call", { name: "agent_spawn", arguments: { provider: "chatgpt-web", prompt: "waiting" } }, true);
     const taskId = sp["result"].taskId as string;
     await b.co.activate();
     await until(() => b.co.view().role === "holder", "beta active");
@@ -199,7 +198,7 @@ describe("agents through the whole chain", () => {
     const stop = Date.now() + 10_000;
     do {
       t = (await rpc(ep, "tasks/get", { taskId }, true))["result"];
-      if (t["status"] !== "working") break;
+      if (t["status"] === "failed") break;
       await sleep(100);
     } while (Date.now() < stop);
     expect(t["status"], JSON.stringify(t)).toBe("failed");

@@ -18,7 +18,7 @@
     "build": "pnpm run build:rust && pnpm run build:ts",
     "typecheck": "tsc -b",
     "lint": "eslint . && cargo fmt --all --check && cargo clippy --workspace --all-targets -- -D warnings",
-    "test:ts": "cargo build -p codemcp-agents --bin fake-codex && vitest run",
+    "test:ts": "vitest run",
     "test:rust": "cargo test --workspace",
     "test:host": "pnpm --filter codemcp-integration-tests run test",
     "test": "pnpm run test:ts && pnpm run test:rust",

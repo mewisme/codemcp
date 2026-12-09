@@ -1,73 +1,90 @@
-# Agents
+# Chat tasks (browser conversation agents)
 
-CodeMCP lets an MCP client start background sub-agents inside the active workspace, follow them, message them and
-cancel them. The engine is Rust (`crates/agents`), runs on the workspace host through the native module, and keeps one
-SQLite database per workspace identity in the extension's private storage (never inside the project).
+CodeMCP lets an MCP client create **chat tasks**: a task is a conversation in a provider's own web chat, **ChatGPT Web**
+(`chatgpt.com`) or **Claude Chat** (`claude.ai`). It is not Claude Code on the web, not a CLI or TUI, not `codex exec`
+and not a model API; no program is ever started for a task. The engine is Rust (`crates/agents`), runs on the
+workspace host through the native module and keeps one SQLite database per workspace identity in the extension's
+private storage (never inside the project). Decisions: ADR-0031 (browser-chat agents), ADR-0032 (provider policy).
 
-## Backends
+## What a task can and cannot do
 
-| Backend | Status |
-| --- | --- |
-| `codex` | Implemented against the real `codex` CLI (`codex exec --json`, `codex exec resume`). Verified here with a logged-in CLI: spawn, result, resumed follow-up and cancel. |
-| `claude` | **Not implemented.** The CLI could not be used in the test environment (expired login), so no adapter was written rather than shipping an unverified one. |
-
-The program is found on `PATH`, or set `codemcp.agents.codexPath` (machine scope). The agent program gets a scrubbed
-environment (an allow-list; none of CodeMCP's tokens or your other secrets) and receives the prompt on stdin.
+- **The person sends and pastes.** Both providers' terms forbid automated use of the consumer chat (see
+  [provider-terms.md](provider-terms.md)). So a task waits (`needs_user_action`, MCP status `input_required`) until the
+  person opens a private chat from the **Agent Tasks** view, sends the prompt in the provider's page and pastes the
+  reply back. CodeMCP never types into the chat and never reads a reply from a page.
+- **`automation: "unattended"` is refused.** The task is recorded as `provider_blocked` (error `blocked_by_terms`) and
+  nothing runs. There is no flag, setting or fallback that changes this; autonomous web subagents are not available for
+  either provider.
+- **The chat has no authority.** A reply is untrusted text: results carry `untrusted: true` and a `resultProvenance`
+  (source, provider, privacy mode, "authority: none"). It cannot run tools, edit files, commit or approve anything, and
+  the browser chat has no filesystem access. Whatever it suggests goes through the normal approved tools.
+- **Privacy mode before the first message.** The chat tab is opened for the person and the page is read (visibility
+  facts only) to see whether Temporary Chat (ChatGPT) or Incognito (Claude) is on. "Copy prompt" is offered only once it
+  is confirmed. An ordinary chat needs an explicit second confirmation and is recorded on the task (`chatMode`).
+- **Sign-in is the person's.** Provider cards in **Browser & Providers** offer Log in, Done signing in, Check, Disconnect
+  and Forget, with the last verified time. A task that finds a signed-out page reports `awaiting_login`. Selectors for
+  the live sites are **not** verified against the real providers (real-site login is human-only), so the page checks
+  report only what they can see and say `unknown` otherwise.
+- **The prompt may leave the machine only if the person sends it.** `agent_spawn` needs approval and shows the provider
+  and the prompt (head and tail when long); do not put secrets or code you have no right to share in a prompt.
 
 ## Tools
 
 | Tool | Category | Approval |
 | --- | --- | --- |
-| `agent_spawn` | control | yes (shows mode, backend, claims) |
-| `agent_send` | control | yes |
-| `agent_cancel` | control | no (it only stops work you approved) |
+| `agent_spawn` (`provider`, `prompt`, `automation`, `outputSchema`, `timeoutMs`, `parentId`, `idempotencyKey`) | control | yes (shows provider and prompt; grantable per provider for the session) |
+| `agent_send` | control | yes (queued for the person to send in the same chat) |
+| `agent_revive` | control | yes, every time (a NEW conversation; the old prompt is not resubmitted) |
+| `agent_cancel` | control | no (it only stops waiting; the editor closes the chat tab) |
 | `agent_list`, `agent_get`, `agent_wait` | read | no |
 
-- `agent_spawn` returns promptly. `agent_wait` waits up to `timeoutMs` (default 20 s, max 60 s) and can be repeated.
-- Agents are read-only by default (`--sandbox read-only`). `mode: "write"` requires `claims` (paths the agent may
-  change), runs in the program's `workspace-write` sandbox and serializes against agents with overlapping claims.
-  **Claims are advisory**: the program's sandbox cannot restrict an agent to the claimed paths. Write agents may also
-  run commands inside that sandbox; this is the program's sandbox, not a CodeMCP security guarantee.
-- Limits: 4 agents at once (2 per backend), 16 queued, one child level (`parentId`), 15 min per turn by default,
-  100 finished agents kept. `idempotencyKey` makes a retried spawn return the same agent.
-- Ownership: an agent belongs to the principal that started it. Other principals get "unknown agent" for every
-  operation, indistinguishable from a missing id. The editor user can see and cancel every agent through
-  **CodeMCP: Show Agents…**.
+- `agent_spawn` returns promptly. `agent_wait` returns as soon as the task has a reply or ends, and returns a task that
+  waits for the person at once with `waitingForPerson: true` (a human is not waited out inside a tool call).
+- `outputSchema` (JSON Schema): the person is shown that the reply must be only a JSON value; a wrong reply fails the
+  task and keeps the raw text, a valid one is returned as `resultJson`.
+- Limits: 2 tasks running at once (1 per provider), 16 queued, one child level (`parentId`), 30 minutes per turn by
+  default, 100 finished tasks kept. `idempotencyKey` makes a retried spawn return the same task.
+- Ownership: a task belongs to the principal that created it. Other principals get "unknown agent" for every
+  operation. The editor user sees and can cancel every task through the **Agent Tasks** view or **CodeMCP: Show Chat Tasks…**.
+- `review_assist` (see [tools.md](tools.md)) is built on these tasks: the masked diff is the prompt the person sends.
 
 ## States
 
-`queued`, `starting`, `working`, `idle` (turn finished, follow-ups allowed), `completed`, `failed`, `cancelled`,
-`interrupted`. Task status maps `working` for the first three, `completed` for `idle` and `completed`, `failed` for
-`failed` and `interrupted`, `cancelled` for `cancelled`.
+`queued`, `starting`, `working`, `awaiting_login`, `needs_user_action`, `idle` (reply received, follow-ups allowed),
+`completed`, `failed`, `cancelled`, `interrupted`, `provider_blocked`, `uncertain`. MCP task status: `working` for the
+first three, `input_required` for the two waiting states, `completed` for `idle` and `completed`, `cancelled`, and
+`failed` for the rest.
+
+## The person's flow (Agent Tasks view)
+
+1. **Open private chat** (a waiting task): a new tab opens in the browser backend you chose; the page is checked for the
+   privacy mode; you re-check after switching it, or explicitly choose an ordinary chat.
+2. **Copy prompt**: confirms and copies. You paste and send it yourself.
+3. **Paste reply**: the reply is stored as untrusted text and the task becomes `idle` (or `completed`/`failed` against an
+   `outputSchema`). Chat tabs of ended tasks are closed by the editor.
+4. **Start again as a new conversation** for interrupted, failed and uncertain tasks.
 
 ## Tasks (MCP extension `io.modelcontextprotocol/tasks`)
 
-Modern-era clients that declare the extension in their per-request capabilities receive a `CreateTaskResult`
-(`resultType: "task"`, `taskId` = the agent id) from `agent_spawn`, and use `tasks/get`, `tasks/update` and
-`tasks/cancel`. Everyone else (legacy clients, modern clients without the extension) gets an ordinary tool result and
-uses `agent_wait` / `agent_get`. Task methods without the declaration fail with `-32021`; unknown and foreign tasks
-fail with `-32602`. The `Mcp-Name` header must equal `taskId`. `tasks/get` and `tasks/cancel` never prompt. The
-gateway routes them to the currently active window only, so a task of another workspace is simply unknown.
-`subscriptions/listen` is not implemented; clients poll.
+Modern-era clients that declare the extension receive a `CreateTaskResult` (`resultType: "task"`, `taskId` = the task
+id) from `agent_spawn` and use `tasks/get`, `tasks/update`, `tasks/cancel`; everyone else gets an ordinary result and
+uses `agent_wait` / `agent_get`. Task methods without the declaration fail with `-32021`; unknown and foreign tasks fail
+with `-32602`. `tasks/get` and `tasks/cancel` never prompt and go to the active window only. Clients poll;
+`subscriptions/listen` is not implemented.
 
-## Lifecycle and cancellation
+## Lifecycle
 
-- Every call is bound to the workspace generation. When the lease is cleared or changes (window closed, handoff),
-  running agents are **interrupted** (their process tree is killed) and are never moved to another workspace.
-- After an extension-host restart, agents that were queued, starting or working are marked `interrupted` and are
-  **never replayed or resumed automatically**. Starting new work requires a new approved `agent_spawn`.
-- Cancel and timeouts kill the whole process tree (`taskkill /T` on Windows, a process-group kill elsewhere). A kill of
-  the editor itself can leave orphaned agent processes; CodeMCP makes no claim about terminating processes on a remote
-  host that is already gone.
-- Interruption is asynchronous: a `tasks/get` immediately after a handoff may still show `working` for a moment.
+- Every call is bound to the workspace generation. When the lease changes or is cleared (window closed, handoff), live
+  tasks are **interrupted** and their chat tabs are closed; they are never moved to another workspace.
+- After an extension-host restart, tasks that were queued, starting, working or waiting become `interrupted` and are
+  never replayed automatically. A temporary or incognito chat cannot be resumed once its tab is gone, so reviving is a
+  new conversation.
+- Interruption is asynchronous: a `tasks/get` right after a handoff may still show the old status for a moment.
 
 ## Tested
 
-Engine behaviour (a labelled scripted backend), real process handling (labelled `fake-codex` program: environment
-filtering, stdin prompts, sandbox flags, resume, tree kill), the gateway (negotiation, approvals, routing), the whole
-chain over HTTP with the real native engine, VS Code 1.93 and stable host suites, and an opt-in test against the real
-`codex` (`CODEMCP_REAL_CODEX=1 cargo test -p codemcp-agents --test real_codex`).
-
-## Typed results, revival and isolated copies
-
-`outputSchema`, `isolation`, `agent_revive`, `agent_integrate` and `agent_discard` are described in [tools.md](tools.md#agents-typed-results-revival-and-isolated-working-copies). The editor view shows each agent's attempt and copy state and offers Revive, View copy changes and Discard copy as user actions (ownership is not required there: the user sees every agent of the workspace).
+Engine behaviour (states, ownership, attempt fencing, schema validation, untrusted labelling, a static scan proving no
+program is started), the gateway (negotiation, approvals, routing), the whole chain over HTTP with the real native
+engine, the person's flow with a stubbed UI, a mock provider page for the chat adapter, and the VS Code 1.93 and stable
+host suites. **Not tested:** the real provider sites (login and privacy-mode selectors are unverified there) and any
+unattended use, which is blocked by the providers' terms.
