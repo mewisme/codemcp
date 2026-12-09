@@ -27,6 +27,9 @@ const patterns = [
   [/\bAKIA[0-9A-Z]{16}\b/g, "AWS key"],
   [/eyJ[A-Za-z0-9_-]{20,}\.[A-Za-z0-9_-]{20,}\.[A-Za-z0-9_-]{10,}/g, "JWT"],
   [/MASTER_PLAN|AGENT_START_PROMPT|CodeMCP-VSCode-Implementation-Blueprint/g, "private plan reference"],
+  [/Page\.startScreencast|Page\.screencastFrame|createWebviewPanel\([^)]*chromium/gi, "embedded screencast or webview browser renderer (an excluded backend)"],
+  [/chrome-for-testing|googlechromelabs\.github\.io|@puppeteer\/browsers/gi, "browser runtime downloader (an excluded backend)"],
+  [/codemcp\.agents\.codexPath|codex exec --json|fake-codex/g, "agent CLI backend (removed)"],
 ];
 const forbidden = /(^|\/)(\.env[^/]*|.*\.map|.*\.pem|.*\.key|\.local\/.*|.*\.sqlite|.*\.log)$/i;
 
