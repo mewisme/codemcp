@@ -95,6 +95,11 @@ When you do not enter your own URL, the gateway chooses the public address:
    start, so grants made for the old address are replaced (clients must be added again). It is separate from the read-only
    bearer Quick Tunnel of *Start Quick Tunnel…*.
 
+When a Named Tunnel in OAuth mode is available, **Authentication → Configuration** (or *CodeMCP: Switch OAuth Address (Named / Quick
+Tunnel)…*) shows **Switch to the Quick Tunnel** / **Switch to the Named Tunnel**. It asks first, because the public address changes
+and every authorized client must connect again. The choice is kept (`ingress`: `auto`, `named` or `quick` in `oauth.configure`;
+`oauth.status` reports `ingress`, `prefer` and `available`); switching to the Named Tunnel stops the Quick Tunnel.
+
 A Named Tunnel in `access` authMode is never used for OAuth: its hostname is protected by Cloudflare Access, which OAuth clients
 cannot satisfy. OAuth uses a Quick Tunnel instead, and moves onto the Named Tunnel as soon as it is in OAuth mode. An address you enter yourself
 (*Use my own HTTPS URL…*) is left alone and nothing is published for it; a saved `*.trycloudflare.com` address is never kept as

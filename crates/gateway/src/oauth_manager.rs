@@ -45,6 +45,9 @@ struct Persisted {
     port: u16,
     dev_loopback: bool,
     scopes: Vec<String>,
+    /// Which tunnel carries an automatically published origin when both are possible: `named` or `quick`
+    /// (`None`: the Named Tunnel when it is in OAuth mode, otherwise a Quick Tunnel).
+    prefer: Option<String>,
 }
 
 impl Default for Persisted {
@@ -55,6 +58,7 @@ impl Default for Persisted {
             port: 0,
             dev_loopback: false,
             scopes: ALLOWED_SCOPES.iter().map(|s| (*s).to_owned()).collect(),
+            prefer: None,
         }
     }
 }
@@ -421,13 +425,13 @@ impl OAuthManager {
         let cf = cf.ok_or_else(|| "Cloudflare tunnels are not available".to_owned())?;
         let mut eff = cfg.clone();
         match cf.named_plan().await {
-            Some((host, mode)) if mode == "oauth" => {
+            Some((host, mode)) if mode == "oauth" && cfg.prefer.as_deref() != Some("quick") => {
                 cf.stop_oauth_quick().await;
                 eff.public_url = Some(format!("https://{host}"));
                 Ok((eff, Ingress::Named))
             }
-            // No Named Tunnel, or one in Access mode: its hostname is protected by Access, which OAuth clients cannot
-            // satisfy, so a Quick Tunnel carries OAuth instead (switching back as soon as the Named Tunnel is in OAuth mode).
+            // No Named Tunnel, one in Access mode (its hostname is protected by Access, which OAuth clients cannot
+            // satisfy), or the owner chose the Quick Tunnel: a Quick Tunnel carries OAuth.
             _ => {
                 let url = cf.ensure_oauth_quick().await.map_err(|e| e.message)?;
                 eff.public_url = Some(url);
@@ -566,6 +570,12 @@ impl OAuthManager {
         if let Some(v) = p.get("scopes") {
             new.scopes = parse_scopes(v)?;
         }
+        match p.get("ingress").and_then(Value::as_str) {
+            None => {}
+            Some("auto") => new.prefer = None,
+            Some(i @ ("named" | "quick")) => new.prefer = Some(i.to_owned()),
+            Some(_) => return Err(bad("ingress must be auto, named or quick")),
+        }
         if enabled {
             if new.port == 0 {
                 new.port = new
@@ -691,6 +701,7 @@ impl OAuthManager {
                 || if Self::automatic(cfg) { "auto" } else { "manual" },
                 |l| l.ingress.as_str(),
             ),
+            "prefer": cfg.prefer,
             "scopesOffered": cfg.scopes,
             "pendingConsents": pending,
             "grants": {"active": active, "total": total},
