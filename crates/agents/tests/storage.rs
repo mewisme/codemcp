@@ -1,11 +1,10 @@
 //! Storage upgrade and damage handling of the agent database. The backend is never run here.
 #![allow(missing_docs)]
 
-use codemcp_agents::{AgentError, CodexBackend, Config, Engine};
-use std::sync::Arc;
+use codemcp_agents::{AgentError, Config, Engine};
 
-fn cfg(dir: &std::path::Path) -> Config {
-    Config::new(vec![Arc::new(CodexBackend::new(None))], dir.join("scratch"))
+fn cfg(_dir: &std::path::Path) -> Config {
+    Config::chat()
 }
 
 #[tokio::test]

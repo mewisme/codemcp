@@ -1,6 +1,6 @@
 [package]
 name = "codemcp-agents"
-description = "Agent orchestration engine (one task/agent model, pluggable real backends) for CodeMCP"
+description = "Conversation agent engine for CodeMCP: tasks that are web chats with ChatGPT Web or Claude Chat, handed back by a person"
 version.workspace = true
 edition.workspace = true
 license.workspace = true
@@ -18,9 +18,3 @@ tokio = { version = "1", features = ["rt-multi-thread", "macros", "time", "sync"
 
 [lints]
 workspace = true
-
-# Stand-in for the external `codex` program in process-level tests (never shipped or run in production).
-[[bin]]
-name = "fake-codex"
-path = "tests/support/fake_codex.rs"
-test = false

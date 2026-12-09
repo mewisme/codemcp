@@ -454,8 +454,8 @@ impl RegexSearch {
     }
 }
 
-/// Agent engine of one workspace: owns a small runtime that runs agent programs in the background. Calls are JSON in,
-/// JSON out and never block on an agent (long waits are polled by the caller).
+/// Agent engine of one workspace: owns a small runtime that schedules conversation tasks (web chats a person completes).
+/// Calls are JSON in, JSON out and never block on a task (long waits are polled by the caller).
 #[napi]
 pub struct AgentEngine {
     engine: std::sync::Mutex<Option<codemcp_agents::Engine>>,
@@ -471,28 +471,18 @@ fn agent_err(e: &codemcp_agents::AgentError) -> Error {
 
 #[napi]
 impl AgentEngine {
-    /// Opens the engine. `codex_path` overrides the `codex` program (absolute path).
+    /// Opens the engine.
     #[napi(constructor)]
-    pub fn new(
-        path: String,
-        identity: String,
-        scratch: String,
-        codex_path: Option<String>,
-    ) -> Result<Self> {
+    pub fn new(path: String, identity: String) -> Result<Self> {
         let runtime = tokio::runtime::Builder::new_multi_thread()
             .worker_threads(2)
             .enable_all()
             .build()
             .map_err(|e| Error::from_reason(e.to_string()))?;
-        let backend = codemcp_agents::CodexBackend::new(codex_path.map(std::path::PathBuf::from));
-        let cfg = codemcp_agents::Config::new(
-            vec![std::sync::Arc::new(backend)],
-            std::path::PathBuf::from(scratch),
-        );
         let engine = codemcp_agents::Engine::open(
             std::path::Path::new(&path),
             &identity,
-            cfg,
+            codemcp_agents::Config::chat(),
             runtime.handle().clone(),
         )
         .map_err(|e| agent_err(&e))?;
@@ -525,18 +515,10 @@ impl AgentEngine {
             .map_err(|e| agent_err(&e))
     }
 
-    /// Binds the engine to the active generation and workspace roots (file system paths); agents of any other
-    /// generation are interrupted.
+    /// Binds the engine to the active generation; agents of any other generation are interrupted.
     #[napi]
-    pub fn bind(&self, generation: i64, roots_json: String) -> Result<()> {
-        let roots: Vec<String> = serde_json::from_str(&roots_json)
-            .map_err(|_| Error::from_reason("roots must be a JSON list"))?;
-        self.with(|e| {
-            e.bind(
-                generation,
-                roots.into_iter().map(std::path::PathBuf::from).collect(),
-            )
-        })
+    pub fn bind(&self, generation: i64) -> Result<()> {
+        self.with(|e| e.bind(generation))
     }
 
     /// The workspace was deactivated: stop everything.
@@ -545,7 +527,7 @@ impl AgentEngine {
         self.with(codemcp_agents::Engine::fence_all)
     }
 
-    /// Whether the agent program is installed and answers.
+    /// Which providers the engine can serve, and how (interactive, and why unattended use is blocked).
     #[napi]
     pub fn readiness(&self) -> Result<String> {
         let rt = self

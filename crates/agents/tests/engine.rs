@@ -1,5 +1,5 @@
-//! Engine behaviour with a SCRIPTED BACKEND (a labelled test double whose behaviour is chosen by the prompt). The real
-//! backend is exercised by `tests/real_codex.rs` (opt-in, needs an installed and logged-in `codex`).
+//! Engine behaviour with a SCRIPTED BACKEND (a labelled test double whose behaviour is chosen by the prompt) and with the
+//! real person-mediated chat backend. No program is ever started by the engine.
 #![allow(missing_docs)]
 
 use codemcp_agents::*;
@@ -31,9 +31,12 @@ impl Scripted {
 
 struct Handle(Arc<Scripted>);
 
-impl AgentBackend for Handle {
+impl ConversationBackend for Handle {
     fn id(&self) -> &'static str {
-        "codex"
+        "chatgpt-web"
+    }
+    fn interactive(&self) -> bool {
+        false
     }
     fn ready(&self) -> BoxFuture<Readiness> {
         Box::pin(async {
@@ -96,25 +99,20 @@ struct Rig {
     engine: Engine,
     backend: Arc<Scripted>,
     path: PathBuf,
-    dir: PathBuf,
 }
 
 fn rig_with(name: &str, tweak: impl FnOnce(&mut Config)) -> Rig {
     let d = dir(name);
     let backend = Scripted::new();
-    let mut cfg = Config::new(
-        vec![Arc::new(Handle(Arc::clone(&backend)))],
-        d.join("scratch"),
-    );
+    let mut cfg = Config::new(vec![Arc::new(Handle(Arc::clone(&backend)))]);
     tweak(&mut cfg);
     let path = d.join("agents.sqlite");
     let engine = Engine::open(&path, "ws1:AAA", cfg, tokio::runtime::Handle::current()).unwrap();
-    engine.bind(1, vec![d.join("root")]);
+    engine.bind(1);
     Rig {
         engine,
         backend,
         path,
-        dir: d,
     }
 }
 fn rig(name: &str) -> Rig {
@@ -152,7 +150,11 @@ fn id_of(v: &Value) -> String {
     v["agentId"].as_str().unwrap().to_owned()
 }
 fn spawn(r: &Rig, p: &str, prompt: &str) -> String {
-    id_of(&r.engine.spawn(p, &json!({"prompt": prompt})).unwrap())
+    id_of(
+        &r.engine
+            .spawn(p, &json!({"provider": "chatgpt-web", "prompt": prompt}))
+            .unwrap(),
+    )
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
@@ -241,7 +243,10 @@ async fn other_principals_cannot_see_message_or_cancel_an_agent() {
     );
     assert!(
         r.engine
-            .spawn("mallory", &json!({"prompt": "child", "parentId": a}))
+            .spawn(
+                "mallory",
+                &json!({"provider": "chatgpt-web", "prompt": "child", "parentId": a})
+            )
             .is_err(),
         "cannot attach to another principal's agent"
     );
@@ -292,7 +297,8 @@ async fn parallelism_queue_and_backend_limits_hold_under_load() {
     spawn(&q, "alice", "q2");
     assert!(
         matches!(
-            q.engine.spawn("alice", &json!({"prompt": "q3"})),
+            q.engine
+                .spawn("alice", &json!({"provider": "chatgpt-web", "prompt": "q3"})),
             Err(AgentError::Conflict(_))
         ),
         "the queue is bounded"
@@ -346,78 +352,24 @@ async fn cancel_is_observable_for_queued_starting_and_running_agents() {
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
-async fn write_agents_need_claims_and_overlapping_claims_are_serialized() {
-    let r = rig("claims");
-    let w = |prompt: &str, claims: Value| {
-        r.engine.spawn(
-            "alice",
-            &json!({"prompt": prompt, "mode": "write", "claims": claims}),
-        )
-    };
-    assert!(
-        r.engine
-            .spawn("alice", &json!({"prompt": "x", "mode": "write"}))
-            .is_err(),
-        "write without claims"
-    );
-    assert!(
-        r.engine
-            .spawn(
-                "alice",
-                &json!({"prompt": "x", "mode": "read", "claims": ["a"]})
-            )
-            .is_err(),
-        "read agents do not claim"
-    );
-    for bad in [
-        json!(["/etc"]),
-        json!(["../x"]),
-        json!(["a\\b"]),
-        json!(["C:/x"]),
-        json!([""]),
-        json!(["a/../b"]),
-    ] {
-        assert!(w("x", bad.clone()).is_err(), "{bad}");
-    }
-    let a = id_of(&w("sleep:300 writer-a", json!(["src/a"])).unwrap());
-    let b = id_of(&w("writer-b-overlap", json!(["src"])).unwrap());
-    let c = id_of(&w("writer-c-disjoint", json!(["docs"])).unwrap());
-    let reader = spawn(&r, "alice", "reader");
-    wait_state(&r, "alice", &c, "idle").await;
-    wait_state(&r, "alice", &reader, "idle").await;
-    assert_eq!(
-        state(&r, "alice", &b),
-        "queued",
-        "src overlaps src/a: it waits for the other writer"
-    );
-    wait_state(&r, "alice", &a, "idle").await;
-    wait_state(&r, "alice", &b, "idle").await;
-    let order: Vec<String> = r
-        .backend
-        .log
-        .lock()
-        .unwrap()
-        .iter()
-        .map(|(p, _)| p.clone())
-        .collect();
-    let pos = |s: &str| order.iter().position(|p| p.contains(s)).unwrap();
-    assert!(pos("writer-b-overlap") > pos("writer-a"), "{order:?}");
-}
-
-#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
 async fn depth_is_bounded_and_children_belong_to_the_same_principal() {
     let r = rig("depth");
     let root = spawn(&r, "alice", "root");
     let child = id_of(
         &r.engine
-            .spawn("alice", &json!({"prompt": "child", "parentId": root}))
+            .spawn(
+                "alice",
+                &json!({"provider": "chatgpt-web", "prompt": "child", "parentId": root}),
+            )
             .unwrap(),
     );
     assert_eq!(r.engine.get("alice", &child, false).unwrap()["depth"], 1);
     assert!(
         matches!(
-            r.engine
-                .spawn("alice", &json!({"prompt": "grandchild", "parentId": child})),
+            r.engine.spawn(
+                "alice",
+                &json!({"provider": "chatgpt-web", "prompt": "grandchild", "parentId": child})
+            ),
             Err(AgentError::Conflict(_))
         ),
         "one child level"
@@ -436,7 +388,7 @@ async fn a_generation_change_interrupts_running_agents_and_never_starts_stale_on
     let running = spawn(&r, "alice", "sleep:5000 long");
     let waiting = spawn(&r, "alice", "waiting");
     until(|| state(&r, "alice", &running) == "working", "running").await;
-    r.engine.bind(2, vec![r.dir.join("other-root")]); // the workspace was re-activated: new generation
+    r.engine.bind(2); // the workspace was re-activated: new generation
     wait_state(&r, "alice", &running, "interrupted").await;
     wait_state(&r, "alice", &waiting, "interrupted").await;
     assert_eq!(
@@ -456,22 +408,25 @@ async fn a_generation_change_interrupts_running_agents_and_never_starts_stale_on
         "interrupted is not leaked as a protocol state"
     );
     // an idle agent of the old generation cannot be continued either
-    r.engine.bind(2, vec![r.dir.join("root")]);
+    r.engine.bind(2);
     let idle = spawn(&r, "alice", "gen2");
     wait_state(&r, "alice", &idle, "idle").await;
-    r.engine.bind(3, vec![r.dir.join("root")]);
+    r.engine.bind(3);
     assert!(
         matches!(r.engine.send("alice", &idle, "more", None), Err(AgentError::Conflict(m)) if m.contains("earlier activation"))
     );
     // deactivation stops everything
-    r.engine.bind(3, vec![r.dir.join("root")]);
+    r.engine.bind(3);
     let live = spawn(&r, "alice", "sleep:5000 live");
     until(|| state(&r, "alice", &live) == "working", "live").await;
     r.engine.fence_all();
     wait_state(&r, "alice", &live, "interrupted").await;
     assert!(
         r.engine
-            .spawn("alice", &json!({"prompt": "after deactivation"}))
+            .spawn(
+                "alice",
+                &json!({"provider": "chatgpt-web", "prompt": "after deactivation"})
+            )
             .is_err(),
         "no spawns without an active workspace"
     );
@@ -489,12 +444,9 @@ async fn a_restart_marks_running_work_interrupted_and_never_replays_it() {
     let before = r.backend.calls.load(Ordering::SeqCst);
     // "crash": the process stops without any cleanup; a new engine opens the same database file
     let backend2 = Scripted::new();
-    let cfg = Config::new(
-        vec![Arc::new(Handle(Arc::clone(&backend2)))],
-        r.dir.join("scratch2"),
-    );
+    let cfg = Config::new(vec![Arc::new(Handle(Arc::clone(&backend2)))]);
     let e2 = Engine::open(&r.path, "ws1:AAA", cfg, tokio::runtime::Handle::current()).unwrap();
-    e2.bind(1, vec![r.dir.join("root")]);
+    e2.bind(1);
     for id in [&running, &queued] {
         let a = e2.get("alice", id, false).unwrap();
         assert_eq!(a["state"], "interrupted", "{id}");
@@ -502,7 +454,7 @@ async fn a_restart_marks_running_work_interrupted_and_never_replays_it() {
             a["statusMessage"]
                 .as_str()
                 .unwrap()
-                .contains("effects are unknown")
+                .contains("was not restarted")
         );
         assert!(
             matches!(
@@ -520,10 +472,7 @@ async fn a_restart_marks_running_work_interrupted_and_never_replays_it() {
     );
     assert!(before >= 1);
     // a database belongs to one workspace
-    let cfg3 = Config::new(
-        vec![Arc::new(Handle(Arc::clone(&backend2)))],
-        r.dir.join("scratch3"),
-    );
+    let cfg3 = Config::new(vec![Arc::new(Handle(Arc::clone(&backend2)))]);
     assert!(matches!(
         Engine::open(&r.path, "ws1:BBB", cfg3, tokio::runtime::Handle::current()),
         Err(AgentError::Invalid(_))
@@ -535,11 +484,17 @@ async fn idempotency_keys_make_retries_safe_and_failures_and_timeouts_are_report
     let r = rig("idem");
     let first = r
         .engine
-        .spawn("alice", &json!({"prompt": "once", "idempotencyKey": "k1"}))
+        .spawn(
+            "alice",
+            &json!({"provider": "chatgpt-web", "prompt": "once", "idempotencyKey": "k1"}),
+        )
         .unwrap();
     let again = r
         .engine
-        .spawn("alice", &json!({"prompt": "once", "idempotencyKey": "k1"}))
+        .spawn(
+            "alice",
+            &json!({"provider": "chatgpt-web", "prompt": "once", "idempotencyKey": "k1"}),
+        )
         .unwrap();
     assert_eq!(
         (again["agentId"].clone(), again["deduplicated"].as_bool()),
@@ -547,7 +502,10 @@ async fn idempotency_keys_make_retries_safe_and_failures_and_timeouts_are_report
     );
     let other = r
         .engine
-        .spawn("bob", &json!({"prompt": "once", "idempotencyKey": "k1"}))
+        .spawn(
+            "bob",
+            &json!({"provider": "chatgpt-web", "prompt": "once", "idempotencyKey": "k1"}),
+        )
         .unwrap();
     assert_ne!(other["agentId"], first["agentId"], "keys are per principal");
     wait_state(&r, "alice", &id_of(&first), "idle").await;
@@ -572,7 +530,7 @@ async fn idempotency_keys_make_retries_safe_and_failures_and_timeouts_are_report
         .engine
         .spawn(
             "alice",
-            &json!({"prompt": "sleep:5000 slow", "timeoutMs": 1000}),
+            &json!({"provider": "chatgpt-web", "prompt": "sleep:5000 slow", "timeoutMs": 1000}),
         )
         .unwrap();
     wait_state(&r, "alice", &id_of(&slow), "failed").await;
@@ -580,7 +538,7 @@ async fn idempotency_keys_make_retries_safe_and_failures_and_timeouts_are_report
         r.engine.get("alice", &id_of(&slow), false).unwrap()["statusMessage"]
             .as_str()
             .unwrap()
-            .contains("time limit")
+            .contains("No reply arrived")
     );
 }
 
@@ -608,7 +566,12 @@ async fn task_views_follow_the_extension_shape_and_hide_internal_states() {
     wait_state(&r, "alice", &a, "idle").await;
     let done = dispatch(&r.engine, "task_get", &json!({"taskId": a}), "alice").unwrap();
     assert_eq!(done["status"], "completed");
-    assert_eq!(done["result"]["content"][0]["text"], "done: sleep:300 work");
+    assert!(
+        done["result"]["content"][0]["text"]
+            .as_str()
+            .unwrap()
+            .ends_with("done: sleep:300 work")
+    );
     assert_eq!(done["result"]["isError"], false);
     assert_eq!(
         dispatch(
@@ -657,12 +620,12 @@ async fn history_and_activity_are_bounded_and_input_is_validated() {
     );
     for bad in [
         json!({}),
-        json!({"prompt": ""}),
-        json!({"prompt": "x", "backend": "nope"}),
-        json!({"prompt": "x", "mode": "root"}),
-        json!({"prompt": "x", "timeoutMs": 5}),
-        json!({"prompt": "x".repeat(20_000)}),
-        json!({"prompt": "x", "root": 9}),
+        json!({"provider": "chatgpt-web", "prompt": ""}),
+        json!({"prompt": "x"}),
+        json!({"provider": "nope", "prompt": "x"}),
+        json!({"provider": "chatgpt-web", "prompt": "x", "automation": "magic"}),
+        json!({"provider": "chatgpt-web", "prompt": "x", "timeoutMs": 5}),
+        json!({"provider": "chatgpt-web", "prompt": "x".repeat(20_000)}),
     ] {
         assert!(r.engine.spawn("alice", &bad).is_err(), "{bad}");
     }
