@@ -95,6 +95,7 @@ export class Coordination {
     this.client = client;
     this.hostLease = undefined; // unknown after a reconnect: re-established from the next snapshot
     client.handle("host.exec", (p) => this.execute(p));
+    client.handle("host.cancel", (p) => this.d.bridgeCall("cancel", { operationId: p["operationId"], generation: p["generation"] }, 5000));
     client.handle("ui.approve", (p) => this.d.approve(p));
     const browser = this.d.browser;
     if (browser) {
@@ -169,14 +170,20 @@ export class Coordination {
     return this.req("coordinator.activate");
   }
 
-  deactivate(): Promise<Record<string, unknown>> {
+  /** `stopEligible` asks the gateway to stop what CodeMCP can stop first; the gateway answers Busy-style when work remains. */
+  deactivate(opts: { stopEligible?: boolean } = {}): Promise<Record<string, unknown>> {
     const l = this.snapshot?.lease;
     if (!this.holds() || !l) return Promise.reject(new ProtocolError("NotActive", "this window is not the active workspace"));
-    return this.req("coordinator.deactivate", { generation: l.generation });
+    return this.req("coordinator.deactivate", opts.stopEligible === true ? { generation: l.generation, stopEligible: true } : { generation: l.generation });
   }
 
-  reconcile(): Promise<Record<string, unknown>> {
-    return this.req("coordinator.reconcile");
+  /**
+   * Clears a blocked lease. `acknowledged` is the person's statement that they checked, outside CodeMCP, that nothing the
+   * unknown operations did is still going on; it is never defaulted, and a caller passes true only after asking them.
+   */
+  reconcile(acknowledged: boolean): Promise<Record<string, unknown>> {
+    if (!acknowledged) return Promise.reject(new ProtocolError("InvalidRequest", "reconciling needs the person's confirmation"));
+    return this.req("coordinator.reconcile", { acknowledged: true });
   }
 
   /** Asks the gateway to route `workspace_info` to the active window (the same path MCP tools will use). */

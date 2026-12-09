@@ -105,6 +105,64 @@ export interface Features {
   api: Record<string, string>;
 }
 
+/** One thing CodeMCP is doing or did, as `operations.list` reports it to the trusted local UI (sanitized by the gateway). */
+export interface OperationView {
+  id: string;
+  kind: string;
+  tool: string;
+  summary: string;
+  principal: string;
+  ingress: string;
+  workspace?: string;
+  generation: number;
+  parentId?: string | null;
+  startedAt: number;
+  updatedAt: number;
+  durationMs: number;
+  state: string;
+  effectful: boolean;
+  blocking: boolean;
+  cancellable: boolean;
+  terminable: boolean;
+  stopDisabledReason?: string | null;
+  owner: string;
+  outcome?: string | null;
+  confirmed?: boolean | null;
+}
+
+export interface OperationsFacts {
+  items: OperationView[];
+  counts: { running: number; blocking: number; unknown: number; total: number };
+  quiescing: boolean;
+  /** False when the workspace host did not answer, so its processes, tests, debug sessions and chat tasks may be missing. */
+  hostAnswered: boolean;
+  /** What would block Deactivate right now (`operations.blockers`); absent when that request failed. */
+  blockers?: OperationView[] | undefined;
+  canDeactivate?: boolean | undefined;
+}
+
+/** The permission mode of the active workspace as `policy.get` reports it. */
+export interface PolicyFacts {
+  mode: string;
+  label: string;
+  default: string;
+  modes: { id: string; label: string; description: string }[];
+  matrix: Record<string, Record<string, string>>;
+  effective: Record<string, string>;
+  restrictions: string[];
+  workspace?: string;
+}
+
+/** An approval waiting for the person, as the gateway knows it (metadata only). */
+export interface GatewayApproval {
+  approvalId: string;
+  tool: string;
+  principal: string;
+  ingress: string;
+  createdAt: number;
+  expiresAt: number;
+}
+
 export interface UiState {
   snapshot: Snapshot;
   info?: GatewayInfo | undefined;
@@ -121,6 +179,13 @@ export interface UiState {
   skillsError?: string | undefined;
   memory?: MemoryRow[] | undefined;
   memoryError?: string | undefined;
+  operations?: OperationsFacts | undefined;
+  operationsError?: string | undefined;
+  policy?: PolicyFacts | undefined;
+  policyError?: string | undefined;
+  /** `approvals.pending` from the gateway; `approvals` below is this window's own queue and history. */
+  gatewayApprovals?: GatewayApproval[] | undefined;
+  gatewayApprovalsError?: string | undefined;
   approvals: { pending: Pending[]; history: ApprovalRecord[] };
   features: Features;
   now: number;

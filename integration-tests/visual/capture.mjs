@@ -74,11 +74,13 @@ try {
   await setFixture(ed, { ...fx, audit, memory: [{ id: "m1", scope: "workspace", kind: "fact", text: "The build uses pnpm and Rust 1.100; run the host suite before committing.", source: "user", principal: "u", confidence: 1, verified: true, createdAtUnixMs: NOW - 86_400_000 }, { id: "m2", scope: "workspace", kind: "preference", text: "Prefers small commits with a scope", source: "chatgpt-connector", principal: "p", confidence: 0.6, verified: false, createdAtUnixMs: NOW - 3_600_000 }], skills: { list: [{ name: "release-notes", description: "Writes release notes from the changelog and merged pull requests", scope: "project", location: "x", shadows: ["personal"], userInvocable: true, disableModelInvocation: false }, { name: "triage", description: "Sorts incoming issues by severity", scope: "personal", location: "y", shadows: [], userInvocable: false, disableModelInvocation: true }], problems: [{ location: "z", reason: "no frontmatter in SKILL.md" }] }, work: { reviews: [{ id: "review-1", description: "working tree against HEAD", head: "abc1234", mode: "static-only", counts: { P0: 0, P1: 1, P2: 2, P3: 0 }, reviewers: { started: 0, collected: 0, failed: 0 } }], experiments: [{ id: "exp-1", name: "parser speed", metric: { name: "ms", direction: "min" }, baseSha: "abc1234", environment: {}, labels: [{ label: "baseline", state: "complete", measured: 5, expected: 5, median: 102.3, cv: 0.02, patchFiles: 0 }] }] } });
   const navTo = async (route) => {
     // the way a user does: press the matching button in the page's navigation
-    const label = { overview: "Overview", agents: "Chat Agents", providers: "Providers", browser: "Browser", connections: "Connections", diagnostics: "Diagnostics", "tools.activity": "Activity & Approvals", "tools.reviews": "Reviews & Experiments", "tools.skills": "Skills", "tools.memory": "Memory" }[route];
+    const label = { overview: "Overview", agents: "Chat Tasks", providers: "Providers", browser: "Browser", connections: "Connections", diagnostics: "Diagnostics", "tools.activity": "Tools & Data", "tools.reviews": "Reviews & Experiments", "tools.skills": "Skills", "tools.memory": "Memory" }[route];
+    // "Tools & Data" is one entry in the navigation; its sections are the tabs on each of its pages.
+    const selector = route.startsWith("tools.") && route !== "tools.activity" ? ".tab" : ".nav-item";
     const p = await pageSession(ed);
     if (!p) throw new Error("no Control Center page session");
     try {
-      await p.eval(`(() => { const b = [...document.querySelectorAll('.nav-item')].find((x) => x.textContent.trim().startsWith(${JSON.stringify(label)})); if (!b) throw new Error('no nav item ${label}'); b.click(); })()`);
+      await p.eval(`(() => { const b = [...document.querySelectorAll(${JSON.stringify(selector)})].find((x) => x.textContent.trim().startsWith(${JSON.stringify(label)})); if (!b) throw new Error('no nav item ${label}'); b.click(); })()`);
     } finally { p.close(); }
     await sleep(1200);
   };

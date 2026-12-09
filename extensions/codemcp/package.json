@@ -53,7 +53,7 @@
         },
         {
           "id": "codemcp.agents",
-          "name": "Chat Agents",
+          "name": "Chat Tasks",
           "initialSize": 3
         },
         {
@@ -99,6 +99,36 @@
         "title": "Reconcile Blocked Workspace…",
         "category": "CodeMCP",
         "enablement": "codemcp.blocked"
+      },
+      {
+        "command": "codemcp.operations.show",
+        "title": "Show Operations",
+        "category": "CodeMCP",
+        "icon": "$(pulse)"
+      },
+      {
+        "command": "codemcp.operations.stop",
+        "title": "Stop Operation…",
+        "category": "CodeMCP",
+        "icon": "$(stop-circle)"
+      },
+      {
+        "command": "codemcp.operations.stopEligibleAndDeactivate",
+        "title": "Stop Eligible Operations and Deactivate…",
+        "category": "CodeMCP",
+        "icon": "$(circle-slash)",
+        "enablement": "codemcp.holdsLease"
+      },
+      {
+        "command": "codemcp.permissions.setMode",
+        "title": "Set Permission Mode…",
+        "category": "CodeMCP",
+        "icon": "$(shield)"
+      },
+      {
+        "command": "codemcp.permissions.reset",
+        "title": "Reset Permission Mode to Ask for Approval",
+        "category": "CodeMCP"
       },
       {
         "command": "codemcp.restartGateway",
@@ -519,6 +549,21 @@
           "command": "codemcp.reconcile",
           "when": "view == codemcp.workspace && codemcp.blocked",
           "group": "navigation@2"
+        },
+        {
+          "command": "codemcp.operations.show",
+          "when": "view == codemcp.workspace",
+          "group": "overflow@0"
+        },
+        {
+          "command": "codemcp.operations.stopEligibleAndDeactivate",
+          "when": "view == codemcp.workspace && codemcp.holdsLease",
+          "group": "overflow@4"
+        },
+        {
+          "command": "codemcp.permissions.setMode",
+          "when": "view == codemcp.workspace",
+          "group": "overflow@5"
         },
         {
           "command": "codemcp.pickWorkspace",

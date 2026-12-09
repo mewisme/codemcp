@@ -2,13 +2,15 @@ import * as vscode from "vscode";
 import { sanitizeDiagnostic } from "@codemcp/protocol";
 import type { Approvals } from "./approvals.js";
 import { ControlCenter, CONTROL_CENTER_TYPE } from "./control-center.js";
-import { diagnosticsText, type AgentRow, type Features, type ProviderRow } from "./models.js";
+import { diagnosticsText, type AgentRow, type Features, type OperationView, type ProviderRow } from "./models.js";
 import { pageOf, freshView, topicsFor } from "./presentation/pages.js";
-import { ROUTES } from "./presentation/actions.js";
-import { agentSummary, taskTitle } from "./presentation/selectors.js";
+import { isModeId, ROUTES, type ModeId } from "./presentation/actions.js";
+import { agentSummary, approvalsWaiting, modeWords, operationRow, operationsView, policyView, taskTitle } from "./presentation/selectors.js";
 import { agentRows, providerRows, workspaceRows, type Node } from "./presentation/sidebar.js";
 import { providerName } from "./presentation/copy.js";
 import { PresentationStore, TOPICS, type Topic } from "./presentation/store.js";
+import { chooseMode, setMode, stopOperation, type FlowDeps as OpsFlowDeps } from "./operations-flow.js";
+import { vscodeFlowUi } from "./flow-vscode.js";
 import type { Snapshot } from "./status.js";
 import { closeFinishedChats, copyPrompt, openPrivateChat, pasteReply, providerDisconnect, providerDone, providerForget, providerLogin, providerVerify, type FlowDeps, type ProviderRef, type TaskRef } from "./task-flow.js";
 
@@ -23,6 +25,8 @@ export interface PanelDeps {
   features(): Features;
   log(line: string): void;
   extensionUri: vscode.Uri;
+  /** Called when a fact the status bar shows (mode, operations, approvals) may have changed. */
+  onFacts?(): void;
 }
 
 /** Tree over view-model nodes. Items carry accessibility labels and theme-token colors only. */
@@ -85,7 +89,7 @@ function idOf(arg: unknown): string | undefined {
 }
 
 /** Registers the three sidebar views, the Control Center and the commands behind both. */
-export function registerPanels(context: vscode.ExtensionContext, d: PanelDeps): { refresh(): void; model(name: string): Promise<unknown>; stats(): Record<string, number>; message(raw: unknown): Promise<unknown>; force: PresentationStore["force"] } {
+export function registerPanels(context: vscode.ExtensionContext, d: PanelDeps): { refresh(): void; model(name: string): Promise<unknown>; stats(): Record<string, number>; message(raw: unknown): Promise<unknown>; force: PresentationStore["force"]; ops: OpsFlowDeps; statusLines(): string[] } {
   const store = new PresentationStore({
     snapshot: d.snapshot,
     gateway: d.gateway,
@@ -105,7 +109,7 @@ export function registerPanels(context: vscode.ExtensionContext, d: PanelDeps): 
   } as const;
   type Name = keyof typeof trees;
   const views = Object.fromEntries(Object.entries(trees).map(([k, t]) => [k, vscode.window.createTreeView(`codemcp.${k}`, { treeDataProvider: t })])) as Record<Name, vscode.TreeView<Node>>;
-  const SHOWS: Record<Name, Topic[]> = { workspace: [], agents: ["agents"], providers: ["providers"] };
+  const SHOWS: Record<Name, Topic[]> = { workspace: ["operations", "policy", "approvals"], agents: ["agents"], providers: ["providers"] };
   const watch = store.watch([]);
   const syncWatch = (): void => { watch.set((Object.keys(trees) as Name[]).filter((n) => views[n].visible).flatMap((n) => SHOWS[n])); };
 
@@ -113,7 +117,16 @@ export function registerPanels(context: vscode.ExtensionContext, d: PanelDeps): 
   const redraw = (changed: ReadonlySet<Topic | "snapshot">): void => {
     for (const n of Object.keys(trees) as Name[]) if (changed.has("snapshot") || SHOWS[n].some((t) => changed.has(t))) trees[n].refresh();
     if (changed.has("agents")) { const rows = store.state().agents; if (rows) void closeFinishedChats({ gateway: d.gateway }, rows, closedChats); }
+    if (changed.has("snapshot") || changed.has("policy") || changed.has("operations") || changed.has("approvals")) d.onFacts?.();
   };
+  const ops: OpsFlowDeps = {
+    gateway: d.gateway,
+    ui: vscodeFlowUi(),
+    now: () => Date.now(),
+    openOperations: () => center.open("operations"),
+    refresh: () => store.fetch(["operations", "approvals", "policy"]),
+  };
+  let policyFor = "";
 
   const guard = (what: string, fn: () => Promise<void>) => async (): Promise<void> => {
     try { await fn(); } catch (e) { void vscode.window.showErrorMessage(`CodeMCP: could not ${what}: ${err(e)}`); }
@@ -224,10 +237,42 @@ export function registerPanels(context: vscode.ExtensionContext, d: PanelDeps): 
       const ok = await vscode.window.showWarningMessage("Close every CodeMCP browser session? Open pages are discarded.", { modal: true }, "Close sessions");
       if (ok === "Close sessions") { await d.gateway("browser.closeAll", {}); await after(["providers"])(); }
     })),
+    // Operations: the Stop button, the sidebar and the Command Palette all end up here; the gateway is asked only after the Quick Pick confirmation.
+    vscode.commands.registerCommand("codemcp.operations.stop", (arg?: unknown) => guard("stop the operation", async () => {
+      await store.fetch(["operations"]);
+      const facts = store.state().operations;
+      const all = [...(facts?.items ?? []), ...(facts?.blockers ?? [])];
+      const id = idOf(arg);
+      let op: OperationView | undefined;
+      if (id !== undefined) {
+        op = all.find((o) => o.id === id);
+        if (!op) throw new Error("that operation no longer exists");
+      } else {
+        const stoppable = (facts?.items ?? []).filter((o) => operationRow(o, Date.now()).canStop);
+        if (stoppable.length === 0) { void vscode.window.showInformationMessage("CodeMCP: no running operation can be stopped by CodeMCP right now."); return; }
+        const chosen = await ops.ui.choose<string>("Stop an operation", "Choose what to stop. You are asked to confirm next.", stoppable.map((o) => { const r = operationRow(o, Date.now()); return { label: `${r.kindLabel}: ${r.title}`, description: `caller ${r.caller} · running ${r.duration}`, value: o.id }; }));
+        op = stoppable.find((o) => o.id === chosen);
+      }
+      if (op) await stopOperation(ops, op);
+    })()),
+    vscode.commands.registerCommand("codemcp.operations.show", () => center.open("operations")),
+    vscode.commands.registerCommand("codemcp.permissions.setMode", (arg?: unknown) => guard("change the permission mode", async () => {
+      if (arg !== undefined && !isModeId(arg)) throw new Error("that is not a permission mode");
+      let mode: ModeId | undefined = arg;
+      if (mode === undefined) { await store.fetch(["policy"]); mode = await chooseMode(ops, store.state().policy?.mode); }
+      if (mode !== undefined) await setMode(ops, mode);
+    })()),
+    vscode.commands.registerCommand("codemcp.permissions.reset", guard("reset the permission mode", async () => { await setMode(ops, "ask"); })),
   );
   syncWatch();
   return {
-    refresh: () => store.noteSnapshot(),
+    refresh: () => {
+      store.noteSnapshot();
+      // The status bar names the permission mode even while no view is open: ask once per gateway, never poll.
+      const s = d.snapshot();
+      const key = s.companion.state === "connected" && s.link.state === "attached" ? String(s.link.pid) : "";
+      if (key !== policyFor) { policyFor = key; if (key !== "") void store.fetch(["policy"]).catch(() => undefined); }
+    },
     // Test hooks (non-production only): what a view or page would show, after asking for exactly the facts it needs.
     model: async (name: string): Promise<unknown> => {
       if (name in trees) { await store.fetch(SHOWS[name as Name]); return trees[name as Name].current(); }
@@ -239,5 +284,13 @@ export function registerPanels(context: vscode.ExtensionContext, d: PanelDeps): 
     stats: () => ({ watched: store.watchedTopics().size, ...Object.fromEntries(Object.entries(store.stats.byTopic).map(([k, v]) => [`fetched_${k}`, v])), fetches: store.stats.fetches, changes: store.stats.changes, redraws: Object.values(trees).reduce((n, t) => n + t.redraws, 0), topics: TOPICS.length, ...center.counters() }),
     message: (raw: unknown) => center.receive(raw),
     force: (patch) => store.force(patch),
+    ops,
+    statusLines: () => {
+      const s = store.state();
+      const pv = policyView(s);
+      const ov = operationsView(s);
+      const waiting = approvalsWaiting(s);
+      return [`Permission mode: ${modeWords(pv)}`, ...(ov.state === "ready" ? [`${ov.running} running operation${ov.running === 1 ? "" : "s"}`] : []), ...(waiting > 0 ? [`${waiting} approval${waiting === 1 ? "" : "s"} waiting`] : [])];
+    },
   };
 }

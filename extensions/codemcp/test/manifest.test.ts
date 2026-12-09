@@ -15,9 +15,22 @@ const commands = new Set(manifest.contributes.commands.map((c) => c.command));
 const flat = (n: Node[]): Node[] => n.flatMap((x) => [x, ...flat(x.children ?? [])]);
 
 describe("manifest contract", () => {
-  it("shows exactly three native views, Workspace, Chat Agents and Providers, in the CodeMCP container", () => {
+  it("shows exactly three native views, Workspace, Chat Tasks and Providers, in the CodeMCP container", () => {
     expect(Object.keys(manifest.contributes.views)).toEqual(["codemcp"]);
-    expect(manifest.contributes.views["codemcp"]!.map((v) => [v.id, v.name])).toEqual([["codemcp.workspace", "Workspace"], ["codemcp.agents", "Chat Agents"], ["codemcp.providers", "Providers"]]);
+    expect(manifest.contributes.views["codemcp"]!.map((v) => [v.id, v.name])).toEqual([["codemcp.workspace", "Workspace"], ["codemcp.agents", "Chat Tasks"], ["codemcp.providers", "Providers"]]);
+  });
+  it("contributes the operations and permission commands the Control Center and the sidebar reach", () => {
+    for (const c of ["codemcp.operations.stop", "codemcp.operations.stopEligibleAndDeactivate", "codemcp.operations.show", "codemcp.permissions.setMode", "codemcp.permissions.reset", "codemcp.deactivate", "codemcp.reconcile"]) expect(commands.has(c), c).toBe(true);
+    // The new action ids map only onto those contributed commands.
+    expect(ACTIONS["operation.stop"]).toEqual({ kind: "command", command: "codemcp.operations.stop", target: "operation" });
+    expect(ACTIONS["operations.stopEligibleAndDeactivate"]).toEqual({ kind: "command", command: "codemcp.operations.stopEligibleAndDeactivate" });
+    expect(ACTIONS["permissions.setMode"]).toEqual({ kind: "command", command: "codemcp.permissions.setMode", target: "mode" });
+    expect(ACTIONS["permissions.reset"]).toEqual({ kind: "command", command: "codemcp.permissions.reset" });
+  });
+  it("the sidebar's mode, operations and approvals rows only navigate (they never run a command that changes anything)", () => {
+    const rows = flat(workspaceRows(state())).filter((n) => ["ws.mode", "ws.operations", "ws.approvals"].includes(n.id));
+    expect(rows.map((n) => n.id)).toEqual(["ws.mode", "ws.operations", "ws.approvals"]);
+    expect(rows.map((n) => [n.command?.command, n.command?.args])).toEqual([["codemcp.controlCenter.open", ["permissions"]], ["codemcp.controlCenter.open", ["operations"]], ["codemcp.controlCenter.open", ["operations"]]]);
   });
   it("every menu entry names a contributed command and a view that exists", () => {
     const views = new Set(manifest.contributes.views["codemcp"]!.map((v) => v.id));

@@ -132,7 +132,7 @@ try {
     await setFixture(ed, { agents: [{ agentId: "evil-1", state: "needs_user_action", provider: "chatgpt-web", promptPreview: evil, statusMessage: evil, createdAtUnixMs: Date.now(), updatedAtUnixMs: Date.now() }] });
     const p = await page();
     try {
-      await p.eval(`[...document.querySelectorAll('.nav-item')].find((e) => e.textContent.includes('Chat Agents')).click()`);
+      await p.eval(`[...document.querySelectorAll('.nav-item')].find((e) => e.textContent.includes('Chat Tasks')).click()`);
       await sleep(1500);
       const r = await p.eval(`({ pwned: window.__pwned ?? null, img: document.querySelectorAll('img').length, scripts: [...document.querySelectorAll('main script')].length, text: document.querySelector('main').innerText.includes('<img src=x') })`);
       assert(r.pwned === null && r.img === 0 && r.scripts === 0, JSON.stringify(r));
@@ -144,7 +144,7 @@ try {
   await check("a task's Cancel button reaches the native confirmation and the real host (webview -> allowlist -> command -> modal)", async () => {
     const p = await page();
     try {
-      await p.eval(`[...document.querySelectorAll('.nav-item')].find((e) => e.textContent.includes('Chat Agents')).click()`);
+      await p.eval(`[...document.querySelectorAll('.nav-item')].find((e) => e.textContent.includes('Chat Tasks')).click()`);
       await sleep(2000);
       const got = await p.eval(`(() => { const b = [...document.querySelectorAll('main .btn')].find((e) => /Cancel task/.test(e.textContent)); if (!b) return null; b.click(); return true; })()`);
       if (!got) { await p.eval(`document.querySelector('main .link').click()`); await sleep(1200); await p.eval(`[...document.querySelectorAll('main .btn')].find((e) => /Cancel task/.test(e.textContent)).click()`); }

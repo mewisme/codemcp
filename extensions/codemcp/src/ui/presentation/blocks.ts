@@ -21,6 +21,18 @@ export interface Item {
   selected?: boolean;
 }
 
+/** A table cell: words always, an icon and a tone only as extra cues. */
+export interface Cell { text: string; icon?: string; tone?: Tone; strong?: boolean }
+
+export interface GridRow {
+  id: string;
+  cells: Cell[];
+  /** Opens the details of this row (an in-page action, never a command). Drawn on the first cell. */
+  select?: Button;
+  selected?: boolean;
+  actions?: Button[];
+}
+
 export type Block =
   | { t: "heading"; text: string; level: 2 | 3 }
   | { t: "text"; text: string; tone?: Tone; small?: boolean }
@@ -31,11 +43,16 @@ export type Block =
   | { t: "buttons"; label: string; items: Button[] }
   | { t: "disclosure"; summary: string; blocks: Block[]; open?: boolean }
   | { t: "filters"; label: string; items: { label: string; count?: number; action: ActionId; target: string; active: boolean }[] }
-  | { t: "steps"; label: string; items: string[] }
+  | { t: "steps"; label: string; items: string[]; bullets?: boolean }
   | { t: "terms"; items: { term: string; text: string }[] }
   | { t: "table"; label: string; head: string[]; rows: string[][] }
+  | { t: "grid"; label: string; head: string[]; rows: GridRow[]; /** Index of the column to emphasise (the current one). */ highlightCol?: number; empty?: { title: string; text: string } }
+  | { t: "radios"; label: string; hint?: string; action: ActionId; items: { id: string; label: string; text: string; checked: boolean }[] }
   | { t: "search"; label: string; value: string }
   | { t: "tabs"; label: string; items: { label: string; route: Route; active: boolean }[] };
+
+export interface NavItem { route: Route; label: string; icon: string; active: boolean; badge?: number; badgeLabel?: string }
+export interface NavGroup { label: string; items: NavItem[] }
 
 export interface Page { route: Route; title: string; blocks: Block[] }
 
@@ -44,8 +61,8 @@ export interface Shell {
   tone: Tone;
   /** One chip per entity in the header; the same summaries the sidebar shows. */
   chips: { label: string; status: string; tone: Tone; icon: string; route: Route }[];
-  nav: { route: Route; label: string; icon: string; active: boolean; badge?: number }[];
-  more: { route: Route; label: string; icon: string; active: boolean }[];
+  /** Grouped destinations (Core, Integrations, Advanced); exactly one item is current. */
+  nav: NavGroup[];
 }
 
 export type HostMessage =

@@ -2,7 +2,7 @@
 // person, one visible next step. Everything else is a click away in the Control Center. Rows come from the shared summaries;
 // clicking a status row only navigates, it never changes anything.
 import { ERR, OK, WARN, type UiState } from "../models.js";
-import { agentSummaries, agentsAvailability, browserSummary, gatewaySummary, providerSummaries, workspaceSummary, type AgentSummary, type Summary } from "./selectors.js";
+import { agentSummaries, agentsAvailability, approvalsWaiting, browserSummary, gatewaySummary, modeWords, operationsView, policyView, providerSummaries, workspaceSummary, type AgentSummary, type Summary } from "./selectors.js";
 import type { Button, Route } from "./actions.js";
 import type { Tone } from "./blocks.js";
 import { plain, truncate } from "./copy.js";
@@ -44,6 +44,19 @@ export function workspaceRows(st: UiState): Node[] {
   const rows: Node[] = [];
   rows.push(tint({ id: "ws.workspace", label: w.title, description: w.status, tooltip: `${w.title}: ${w.status}${w.detail ? `\n${w.detail}` : ""}`, icon: w.icon, context: st.snapshot.coordination.role === "holder" ? "ws.holder" : "ws.other", command: open("overview") }, w.tone));
   rows.push(tint({ id: "ws.gateway", label: g.title, description: g.status, tooltip: `${g.title}: ${g.status}${g.detail ? `\n${g.detail}` : ""}`, icon: g.icon, context: "gateway", command: open(g.health === "connected" ? "connections" : "diagnostics") }, g.tone));
+  const pv = policyView(st);
+  rows.push(tint({ id: "ws.mode", label: "Permissions", description: modeWords(pv), tooltip: pv.state === "ready" ? `Permission mode: ${pv.label}\n${pv.meaning}` : `Permission mode: ${modeWords(pv)}${pv.state === "unavailable" ? `\n${pv.reason}` : ""}`, icon: pv.state === "ready" && pv.fullControl ? "warning" : "shield", context: "ws.mode", command: open("permissions") }, pv.state === "ready" && pv.fullControl ? "warn" : "neutral"));
+  const ops = operationsView(st);
+  const plural = (n: number, one: string, many: string): string => `${n} ${n === 1 ? one : many}`;
+  if (ops.state === "ready") {
+    const desc = ops.unknown > 0 ? plural(ops.unknown, "unknown outcome", "unknown outcomes") : ops.blocking > 0 ? `${ops.blocking} block Deactivate` : undefined;
+    rows.push(tint({ id: "ws.operations", label: ops.running === 0 ? "No running operations" : plural(ops.running, "running operation", "running operations"), ...(desc ? { description: desc } : {}), tooltip: `${plural(ops.running, "operation is", "operations are")} running; ${ops.blocking} block${ops.blocking === 1 ? "s" : ""} Deactivate.${ops.unknown > 0 ? ` ${plural(ops.unknown, "operation has", "operations have")} an unknown outcome.` : ""}`, icon: ops.unknown > 0 ? "question" : "pulse", context: "ws.operations", command: open("operations") }, ops.unknown > 0 ? "error" : ops.blocking > 0 ? "warn" : "neutral"));
+  } else {
+    const why = ops.state === "unavailable" ? ops.reason : "Waiting for the gateway.";
+    rows.push({ id: "ws.operations", label: "Operations", description: ops.state === "loading" ? "Checking…" : "Not available", tooltip: why, icon: "pulse", context: "ws.operations", command: open("operations") });
+  }
+  const waiting = approvalsWaiting(st);
+  rows.push(tint({ id: "ws.approvals", label: waiting === 0 ? "No approvals waiting" : plural(waiting, "approval waiting", "approvals waiting"), tooltip: waiting === 0 ? "Nothing is waiting for your answer." : "A request is waiting for your answer in the editor. It is denied if it is not answered in time.", icon: waiting > 0 ? "bell" : "bell-slash", context: "ws.approvals", command: open("operations") }, waiting > 0 ? "warn" : "neutral"));
   rows.push(actionRow("ws.open", { label: "Open Control Center", icon: "layout" }, open("overview")));
   return rows;
 }

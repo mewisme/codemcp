@@ -2,14 +2,18 @@
 // the host maps the id to an extension command here. The page can never name a command, a gateway method or a path, and every
 // command it reaches asks for the same confirmations as when started from the sidebar or the Command Palette.
 
-export const ROUTES = ["overview", "agents", "providers", "browser", "connections", "diagnostics", "tools.activity", "tools.reviews", "tools.skills", "tools.memory"] as const;
+export const ROUTES = ["overview", "operations", "permissions", "connections", "agents", "providers", "browser", "diagnostics", "tools.activity", "tools.reviews", "tools.skills", "tools.memory"] as const;
 export type Route = (typeof ROUTES)[number];
 export const isRoute = (v: unknown): v is Route => typeof v === "string" && (ROUTES as readonly string[]).includes(v);
 
-export type TargetKind = "agent" | "provider";
+export type TargetKind = "agent" | "provider" | "operation" | "mode";
+/** The permission presets the gateway knows (`policy.get` lists the same ids); a button may name only one of these. */
+export const MODE_IDS = ["read_only", "ask", "auto_execute", "trusted_workspace", "full_control"] as const;
+export type ModeId = (typeof MODE_IDS)[number];
+export const isModeId = (v: unknown): v is ModeId => typeof v === "string" && (MODE_IDS as readonly string[]).includes(v);
 export type ActionSpec =
   | { kind: "command"; command: string; target?: TargetKind }
-  | { kind: "ui"; ui: "select-agent" | "filter-agents" | "filter-activity" };
+  | { kind: "ui"; ui: "select-agent" | "filter-agents" | "filter-activity" | "select-operation" | "filter-operation-kind" | "filter-operation-state" };
 
 const cmd = (command: string, target?: TargetKind): ActionSpec => (target ? { kind: "command", command, target } : { kind: "command", command });
 
@@ -18,6 +22,10 @@ export const ACTIONS = {
   "workspace.deactivate": cmd("codemcp.deactivate"),
   "workspace.pick": cmd("codemcp.pickWorkspace"),
   "workspace.reconcile": cmd("codemcp.reconcile"),
+  "operation.stop": cmd("codemcp.operations.stop", "operation"),
+  "operations.stopEligibleAndDeactivate": cmd("codemcp.operations.stopEligibleAndDeactivate"),
+  "permissions.setMode": cmd("codemcp.permissions.setMode", "mode"),
+  "permissions.reset": cmd("codemcp.permissions.reset"),
   "gateway.restart": cmd("codemcp.restartGateway"),
   "gateway.copyConnection": cmd("codemcp.mcp.copyConnection"),
   "diagnostics.copy": cmd("codemcp.diagnostics.copy"),
@@ -60,6 +68,9 @@ export const ACTIONS = {
   "ui.agent.select": { kind: "ui", ui: "select-agent" },
   "ui.agent.filter": { kind: "ui", ui: "filter-agents" },
   "ui.activity.filter": { kind: "ui", ui: "filter-activity" },
+  "ui.operation.select": { kind: "ui", ui: "select-operation" },
+  "ui.operation.filterKind": { kind: "ui", ui: "filter-operation-kind" },
+  "ui.operation.filterState": { kind: "ui", ui: "filter-operation-state" },
 } as const satisfies Record<string, ActionSpec>;
 
 export type ActionId = keyof typeof ACTIONS;
@@ -78,4 +89,6 @@ export interface Button {
   primary?: boolean;
   /** An effect that is hard to undo; styled apart and always behind the command's own confirmation. */
   danger?: boolean;
+  /** Why the button cannot be used right now. The button stays visible, does nothing, and the reason is shown as text next to it. */
+  disabledReason?: string;
 }

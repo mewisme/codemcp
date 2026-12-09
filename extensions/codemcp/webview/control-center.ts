@@ -1,7 +1,7 @@
 // The Control Center page: a renderer. It draws the blocks the extension host sends (text only, never markup), reports clicks
 // as one of four message kinds, and keeps focus and scroll steady across refreshes. It holds no secrets and no state of its own
 // beyond which sections are folded open.
-import type { Block, HostMessage, Item, Page, Shell, Tone, WebviewMessage } from "../src/ui/presentation/blocks.js";
+import type { Block, Cell, HostMessage, Item, NavItem, Page, Shell, Tone, WebviewMessage } from "../src/ui/presentation/blocks.js";
 import type { Button } from "../src/ui/presentation/actions.js";
 
 declare function acquireVsCodeApi(): { postMessage(m: WebviewMessage): void; getState(): unknown; setState(s: unknown): void };
@@ -30,15 +30,21 @@ function press(b: Button): void {
   const now = Date.now();
   if (now - lastClick < 350) return;
   lastClick = now;
+  if (b.disabledReason !== undefined) return;
   if (b.action !== undefined) { moveFocus = b.action === "ui.agent.select"; send(b.target !== undefined ? { type: "action", action: b.action, target: b.target } : { type: "action", action: b.action }); }
   else if (b.route !== undefined) { moveFocus = true; send({ type: "navigate", route: b.route }); }
 }
 const keyOf = (b: Button): string => `${b.action ?? "go"}:${b.route ?? ""}:${b.target ?? ""}:${b.label}`;
 
-function button(b: Button): HTMLButtonElement {
-  const el = h("button", { type: "button", class: `btn${b.primary === true ? " primary" : ""}${b.danger === true ? " danger" : ""}`, "data-key": keyOf(b) }, icon(b.icon), h("span", {}, b.label));
+let reasonSeq = 0;
+
+function button(b: Button): HTMLElement {
+  const reason = b.disabledReason;
+  const id = reason !== undefined ? `reason-${++reasonSeq}` : undefined;
+  const el = h("button", { type: "button", class: `btn${b.primary === true ? " primary" : ""}${b.danger === true ? " danger" : ""}${reason !== undefined ? " disabled" : ""}`, "data-key": keyOf(b), "aria-disabled": reason !== undefined ? "true" : undefined, "aria-describedby": id }, icon(b.icon), h("span", {}, b.label));
   el.addEventListener("click", () => press(b));
-  return el;
+  // The reason is real text next to the button, so it is read and seen without hovering; a disabled button never disappears.
+  return reason !== undefined ? h("span", { class: "btn-wrap" }, el, h("span", { class: "reason", id }, reason)) : el;
 }
 
 function status(s: { label: string; tone: Tone; icon: string }): HTMLElement {
@@ -56,6 +62,40 @@ function item(i: Item): HTMLElement {
   const row = h("li", { class: `row${i.selected === true ? " selected" : ""}`, "data-id": i.id }, main);
   if (i.actions?.length) row.append(h("div", { class: "actions" }, ...i.actions.map(button)));
   return row;
+}
+
+function cellOf(c: Cell): HTMLElement {
+  return h("span", { class: `cell ${tone(c.tone)}${c.strong === true ? " strong" : ""}` }, c.icon !== undefined ? icon(c.icon) : undefined, h("span", {}, c.text));
+}
+
+/** A data table: the row header is the first cell (a link when the row can be opened), the current column is marked in words and style, and a row's controls come last. */
+function grid(b: Extract<Block, { t: "grid" }>): Node {
+  if (b.rows.length === 0 && b.empty) return h("section", { class: "empty" }, h("div", { class: "title" }, b.empty.title), h("p", { class: "text" }, b.empty.text));
+  const withActions = b.rows.some((r) => (r.actions?.length ?? 0) > 0);
+  const head = h("tr", {}, ...b.head.map((c, i) => h("th", { scope: "col", class: b.highlightCol === i ? "current" : undefined }, c)), withActions ? h("th", { scope: "col" }, "Actions") : undefined);
+  const rows = b.rows.map((r) => {
+    const first = r.cells[0];
+    const rowHeader = h("th", { scope: "row" }, r.select !== undefined
+      ? (() => { const sel = r.select; const l = h("button", { type: "button", class: "link", "data-key": keyOf(sel), "aria-current": r.selected === true ? "true" : undefined }, first?.text ?? sel.label); l.addEventListener("click", () => press(sel)); return l; })()
+      : first ? cellOf(first) : undefined);
+    const cells = r.cells.slice(1).map((c, i) => h("td", { class: b.highlightCol === i + 1 ? "current" : undefined }, cellOf(c)));
+    return h("tr", { class: r.selected === true ? "selected" : undefined, "data-id": r.id }, rowHeader, ...cells, withActions ? h("td", { class: "cell-actions" }, ...(r.actions ?? []).map(button)) : undefined);
+  });
+  return h("div", { class: "table-wrap", role: "region", tabindex: "0", "aria-label": b.label }, h("table", {}, h("caption", { class: "sr-only" }, b.label), h("thead", {}, head), h("tbody", {}, ...rows)));
+}
+
+/** Real radio buttons in a fieldset: arrow keys move and select, Tab leaves the group. A choice is sent at once (it is not debounced like a button). */
+function radios(b: Extract<Block, { t: "radios" }>): Node {
+  const set = h("fieldset", { class: "radios" }, h("legend", {}, b.label));
+  if (b.hint !== undefined) set.append(h("p", { class: "text small", id: "radios-hint" }, b.hint));
+  for (const it of b.items) {
+    const id = `radio-${it.id}`;
+    const input = h("input", { type: "radio", name: "radios", id, value: it.id, "data-key": `radio:${it.id}`, "aria-describedby": `${id}-text` });
+    input.checked = it.checked;
+    input.addEventListener("change", () => { if (input.checked) send({ type: "action", action: b.action, target: it.id }); });
+    set.append(h("div", { class: "radio" }, input, h("label", { for: id }, h("span", { class: "radio-label" }, it.label), h("span", { class: "radio-text", id: `${id}-text` }, it.text))));
+  }
+  return set;
 }
 
 function render(b: Block): Node {
@@ -94,10 +134,12 @@ function render(b: Block): Node {
         el.addEventListener("click", () => press({ label: f.label, action: f.action, target: f.target }));
         return el;
       }));
-    case "steps": return h("ol", { class: "steps", "aria-label": b.label }, ...b.items.map((s) => h("li", {}, s)));
+    case "steps": return h(b.bullets === true ? "ul" : "ol", { class: "steps", "aria-label": b.label }, ...b.items.map((s) => h("li", {}, s)));
     case "terms": return h("dl", { class: "terms" }, ...b.items.flatMap((t) => [h("dt", {}, t.term), h("dd", {}, t.text)]));
     case "table":
       return h("div", { class: "table-wrap" }, h("table", {}, h("caption", { class: "sr-only" }, b.label), h("thead", {}, h("tr", {}, ...b.head.map((c) => h("th", { scope: "col" }, c)))), h("tbody", {}, ...b.rows.map((r) => h("tr", {}, ...r.map((c) => h("td", {}, c)))))));
+    case "grid": return grid(b);
+    case "radios": return radios(b);
     case "search": {
       const input = h("input", { type: "search", id: "filter", class: "search", value: b.value, "data-key": "search", autocomplete: "off", spellcheck: "false" });
       let t: number | undefined;
@@ -113,9 +155,11 @@ function render(b: Block): Node {
   }
 }
 
-function navButton(n: { route: Button["route"]; label: string; icon: string; active: boolean; badge?: number }): HTMLElement {
-  const el = h("button", { type: "button", class: "nav-item", "aria-current": n.active ? "page" : undefined, "data-key": `nav:${n.route ?? ""}` }, icon(n.icon), h("span", { class: "label" }, n.label), n.badge ? h("span", { class: "count", "aria-label": `${n.badge} need you` }, String(n.badge)) : undefined);
-  el.addEventListener("click", () => press({ label: n.label, ...(n.route ? { route: n.route } : {}) }));
+function navButton(n: NavItem): HTMLElement {
+  const el = h("button", { type: "button", class: "nav-item", "aria-current": n.active ? "page" : undefined, "data-key": `nav:${n.route}` }, icon(n.icon), h("span", { class: "label" }, n.label),
+    n.badge ? h("span", { class: "count", "aria-hidden": "true" }, String(n.badge)) : undefined,
+    n.badge ? h("span", { class: "sr-only" }, `, ${n.badgeLabel ?? String(n.badge)}`) : undefined);
+  el.addEventListener("click", () => press({ label: n.label, route: n.route }));
   return h("li", {}, el);
 }
 
@@ -136,9 +180,9 @@ function draw(state: { shell: Shell; page: Page }): void {
       return h("li", {}, el);
     })));
   const nav = h("nav", { class: "nav", "aria-label": "Control Center sections" },
-    h("ul", {}, ...shell.nav.map(navButton)),
-    h("p", { class: "nav-group", id: "more-label" }, "Tools & Data"),
-    h("ul", { "aria-labelledby": "more-label" }, ...shell.more.map(navButton)));
+    ...shell.nav.map((g, i) => h("div", { class: "nav-section" },
+      h("p", { class: "nav-group", id: `nav-group-${i}` }, g.label),
+      h("ul", { "aria-labelledby": `nav-group-${i}` }, ...g.items.map(navButton)))));
   const title = h("h1", { id: "page-title", tabindex: "-1" }, page.title);
   const main = h("main", { id: "main", "aria-labelledby": "page-title" }, title, ...page.blocks.map(render));
   root.replaceChildren(header, h("div", { class: "layout" }, nav, main));

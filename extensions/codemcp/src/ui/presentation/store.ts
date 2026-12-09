@@ -4,13 +4,13 @@
 // view can keep showing a state that is no longer true.
 import { sanitizeDiagnostic } from "@codemcp/protocol";
 import { redactReport } from "../models.js";
-import type { AgentRow, AuditRow, BrowserStatus, Features, GatewayInfo, MemoryRow, ProviderRow, SkillRow, UiState, WorkOverview, ApprovalRecord, Pending } from "../models.js";
+import type { AgentRow, AuditRow, BrowserStatus, Features, GatewayApproval, GatewayInfo, MemoryRow, OperationView, OperationsFacts, PolicyFacts, ProviderRow, SkillRow, UiState, WorkOverview, ApprovalRecord, Pending } from "../models.js";
 import type { Snapshot } from "../status.js";
 
-export type Topic = "info" | "providers" | "agents" | "work" | "audit" | "skills" | "memory";
-export const TOPICS: readonly Topic[] = ["info", "providers", "agents", "work", "audit", "skills", "memory"];
+export type Topic = "info" | "providers" | "agents" | "work" | "audit" | "skills" | "memory" | "operations" | "policy" | "approvals";
+export const TOPICS: readonly Topic[] = ["info", "providers", "agents", "work", "audit", "skills", "memory", "operations", "policy", "approvals"];
 /** How often a visible topic is asked again (milliseconds). Nothing is polled while nothing shows it. */
-export const CADENCE: Record<Topic, number> = { agents: 3000, providers: 5000, info: 5000, work: 5000, audit: 5000, skills: 15000, memory: 15000 };
+export const CADENCE: Record<Topic, number> = { agents: 3000, providers: 5000, info: 5000, work: 5000, audit: 5000, skills: 15000, memory: 15000, operations: 3000, policy: 15000, approvals: 5000 };
 
 export interface StoreDeps {
   snapshot(): Snapshot;
@@ -25,6 +25,8 @@ export interface StoreDeps {
   log(line: string): void;
 }
 
+const err = (e: unknown): string => redactReport(sanitizeDiagnostic(e instanceof Error ? e.message : "request failed"));
+
 type Data = {
   info?: GatewayInfo; infoError?: string;
   browser?: BrowserStatus; providers?: ProviderRow[]; providersError?: string;
@@ -33,9 +35,10 @@ type Data = {
   audit?: AuditRow[];
   skills?: { list: SkillRow[]; problems: { location: string; reason: string }[] }; skillsError?: string;
   memory?: MemoryRow[]; memoryError?: string;
+  operations?: OperationsFacts; operationsError?: string;
+  policy?: PolicyFacts; policyError?: string;
+  gatewayApprovals?: GatewayApproval[]; gatewayApprovalsError?: string;
 };
-
-const err = (e: unknown): string => redactReport(sanitizeDiagnostic(e instanceof Error ? e.message : "request failed"));
 
 export class PresentationStore {
   private data: Data = {};
@@ -147,7 +150,7 @@ export class PresentationStore {
     this.ticket.set(topic, t);
     this.lastAsked.set(topic, this.d.now());
     const epoch = this.key();
-    const needsGateway = topic === "info" || topic === "providers" || topic === "audit";
+    const needsGateway = topic === "info" || topic === "providers" || topic === "audit" || topic === "operations" || topic === "policy" || topic === "approvals";
     if ((needsGateway && !attached) || (!needsGateway && !identity)) return;
     this.stats.fetches++;
     this.stats.byTopic[topic] = (this.stats.byTopic[topic] ?? 0) + 1;
@@ -161,7 +164,10 @@ export class PresentationStore {
     if (this.ticket.get(topic) !== t || this.key() !== epoch) return;
     for (const k of this.keys(topic)) delete (this.data as Record<string, unknown>)[k];
     Object.assign(this.data, patch);
-    const next = JSON.stringify(this.keys(topic).map((k) => (this.data as Record<string, unknown>)[k] ?? null));
+    // A running operation's duration and last-update time move on every poll; they are not a change worth redrawing for
+    // (the pages show ages coarsely and derive them from the start time).
+    const quiet = topic === "operations" ? (k: string, v: unknown): unknown => (k === "durationMs" || k === "updatedAt" ? undefined : v) : undefined;
+    const next = JSON.stringify(this.keys(topic).map((k) => (this.data as Record<string, unknown>)[k] ?? null), quiet);
     if (this.sig.get(topic) !== next) { this.sig.set(topic, next); changed.add(topic); }
   }
 
@@ -174,6 +180,9 @@ export class PresentationStore {
       case "audit": return ["audit"];
       case "skills": return ["skills", "skillsError"];
       case "memory": return ["memory", "memoryError"];
+      case "operations": return ["operations", "operationsError"];
+      case "policy": return ["policy", "policyError"];
+      case "approvals": return ["gatewayApprovals", "gatewayApprovalsError"];
     }
   }
 
@@ -186,6 +195,9 @@ export class PresentationStore {
       case "audit": return {};
       case "skills": return { skillsError: why };
       case "memory": return { memoryError: why };
+      case "operations": return { operationsError: why };
+      case "policy": return { policyError: why };
+      case "approvals": return { gatewayApprovalsError: why };
     }
   }
 
@@ -204,6 +216,24 @@ export class PresentationStore {
         return { skills: { list: (r["skills"] as SkillRow[] | undefined) ?? [], problems: (r["problems"] as { location: string; reason: string }[] | undefined) ?? [] } };
       }
       case "memory": return { memory: (await this.d.host("memory.call", { identity, method: "list", args: { limit: 100 } }))["memories"] as MemoryRow[] };
+      case "operations": {
+        // The blockers answer is only an enrichment: the list alone is still an honest page.
+        const [list, blockers] = await Promise.all([this.d.gateway("operations.list", { limit: 100 }), this.d.gateway("operations.blockers", {}).catch(() => undefined)]);
+        const counts = (list["counts"] ?? {}) as Partial<OperationsFacts["counts"]>;
+        const items = Array.isArray(list["items"]) ? (list["items"] as OperationView[]) : [];
+        return {
+          operations: {
+            items,
+            counts: { running: counts.running ?? 0, blocking: counts.blocking ?? 0, unknown: counts.unknown ?? 0, total: counts.total ?? items.length },
+            quiescing: list["quiescing"] === true,
+            hostAnswered: list["hostAnswered"] !== false,
+            blockers: blockers && Array.isArray(blockers["blockers"]) ? (blockers["blockers"] as OperationView[]) : undefined,
+            canDeactivate: blockers && typeof blockers["canDeactivate"] === "boolean" ? blockers["canDeactivate"] : undefined,
+          },
+        };
+      }
+      case "policy": return { policy: (await this.d.gateway("policy.get", {})) as unknown as PolicyFacts };
+      case "approvals": return { gatewayApprovals: ((await this.d.gateway("approvals.pending", {}))["pending"] as GatewayApproval[] | undefined) ?? [] };
     }
   }
 

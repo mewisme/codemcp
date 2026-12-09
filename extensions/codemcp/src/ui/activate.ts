@@ -5,7 +5,10 @@ import { readFile } from "node:fs/promises";
 import { join } from "node:path";
 import * as vscode from "vscode";
 import { ProtocolError, sanitizeDiagnostic, type FolderUri } from "@codemcp/protocol";
-import { Approvals, describe as describeApproval } from "./approvals.js";
+import { Approvals } from "./approvals.js";
+import { createApprovalPrompt } from "./approval-detail.js";
+import { vscodeApprovalUi } from "./approval-vscode.js";
+import { deactivateFlow, reconcileFlow, stopEligibleAndDeactivate } from "./operations-flow.js";
 import { BridgeClient } from "./bridge.js";
 import { IDENTITY } from "./build.js";
 import { Coordination } from "./coordination.js";
@@ -123,6 +126,7 @@ export async function activateUi(context: vscode.ExtensionContext, workspace: Wo
   const integrated = new IntegratedBrowser(browserDebug, log);
   let testDecision: "allowOnce" | "deny" | undefined; // set only through the non-production test hook below
   const approvals: { current?: Approvals } = {};
+  const hooks: { facts?: () => void } = {};
   const coordination = new Coordination({
     windowInstanceId,
     editor: vscode.env.appName,
@@ -139,18 +143,16 @@ export async function activateUi(context: vscode.ExtensionContext, workspace: Wo
     trusted: async () => (await bridge.call("status", {}, 5000))["trusted"] === true,
     lease: () => coordination.heldLease(),
     log,
-    prompt: async (req) => {
-      if (testDecision) return testDecision;
-      // The gateway cannot see host-side proposals and plans, so the prompt asks the workspace host what it is about.
-      let subjectText: string | undefined;
-      if (req.subject) {
-        subjectText = await bridge.call("inspect.subject", { kind: req.subject.kind, id: req.subject.id }, 8000).then((r) => (typeof r["text"] === "string" ? r["text"] : "(no details)"), (e: unknown) => `(details could not be read from the workspace host: ${sanitizeDiagnostic(e instanceof Error ? e.message : "error")})`);
-      }
-      const { title, detail } = describeApproval(req, { workspace: vscode.workspace.name ?? "(no folder)", remote: vscode.env.remoteName ? `remote: ${vscode.env.remoteName}` : "local" }, subjectText);
-      const session = req.sessionScope;
-      const pick = await vscode.window.showWarningMessage(title, { modal: true, detail }, "Allow once", ...(session ? [session] : []));
-      return pick === "Allow once" ? "allowOnce" : session && pick === session ? "allowSession" : "deny";
-    },
+    prompt: createApprovalPrompt({
+      now: () => Date.now(),
+      ui: vscodeApprovalUi(context.extensionUri),
+      // The gateway cannot see host-side proposals and plans, so the prompt asks the workspace host what a request is about.
+      fetchSubject: (kind, id) => bridge.call("inspect.subject", { kind, id }, 8000),
+      current: (req) => { const l = coordination.heldLease(); return l !== undefined && l.generation === req.generation && l.workspaceIdentity === req.workspaceIdentity; },
+      where: () => ({ workspace: vscode.workspace.name ?? "(no folder)", remote: vscode.env.remoteName ? `remote: ${vscode.env.remoteName}` : "local" }),
+      testDecision: () => testDecision,
+      log,
+    }),
   });
   const rt = new Runtime({
     bridge,
@@ -254,6 +256,7 @@ export async function activateUi(context: vscode.ExtensionContext, workspace: Wo
     identity: () => coordination.view().windows.find((w) => w.windowId === windowInstanceId)?.workspaceIdentity ?? undefined,
     approvals: () => approvals.current,
     log,
+    onFacts: () => hooks.facts?.(),
     features: () => ({
       remoteName: vscode.env.remoteName,
       appName: vscode.env.appName,
@@ -267,10 +270,13 @@ export async function activateUi(context: vscode.ExtensionContext, workspace: Wo
   const bar = new StatusBar();
   const refresh = (): void => {
     panels.refresh();
-    bar.update(snapshot());
+    bar.update(snapshot(), panels.statusLines());
+    // Nothing may stay open on screen for a host or a lease that is gone: the queue answers every pending request Deny.
+    if (rt.snapshot().companion.state !== "connected" || !coordination.heldLease()) approvals.current?.cancelAll();
     void vscode.commands.executeCommand("setContext", "codemcp.holdsLease", coordination.view().role === "holder");
     void vscode.commands.executeCommand("setContext", "codemcp.blocked", coordination.view().state === "blocked");
   };
+  hooks.facts = () => bar.update(snapshot(), panels.statusLines());
   refresh();
 
   const run = async (what: string, fn: () => Promise<Record<string, unknown>>): Promise<void> => {
@@ -283,6 +289,15 @@ export async function activateUi(context: vscode.ExtensionContext, workspace: Wo
       void vscode.window.showErrorMessage(`CodeMCP: could not ${what}: ${problem(e)}`);
     }
   };
+
+  const attempt = async (what: string, fn: () => Promise<unknown>): Promise<void> => {
+    try {
+      await fn();
+    } catch (e) {
+      void vscode.window.showErrorMessage(`CodeMCP: could not ${what}: ${problem(e)}`);
+    }
+  };
+  const flowDeps = panels.ops;
 
   const pick = async (): Promise<void> => {
     const v = coordination.view();
@@ -298,11 +313,10 @@ export async function activateUi(context: vscode.ExtensionContext, workspace: Wo
     if (!chosen) return;
     if (chosen.action === "here") await run("activate this window", () => coordination.activate());
     else if (chosen.action === "none") {
-      if (v.role === "holder") await run("deactivate", () => coordination.deactivate());
+      if (v.role === "holder") await attempt("deactivate", () => deactivateFlow(flowDeps, coordination));
       else void vscode.window.showInformationMessage("CodeMCP: only the active window can deactivate itself.");
     } else if (chosen.action === "reconcile") {
-      const ok = await vscode.window.showWarningMessage("Reconcile only after confirming no interrupted command is still running. CodeMCP cannot verify this for you.", { modal: true }, "Reconcile");
-      if (ok === "Reconcile") await run("reconcile", () => coordination.reconcile());
+      await attempt("reconcile", () => reconcileFlow(flowDeps, coordination));
     }
   };
 
@@ -316,8 +330,9 @@ export async function activateUi(context: vscode.ExtensionContext, workspace: Wo
       await vscode.window.showInformationMessage(`CodeMCP: ${o.label}. ${o.detail}`);
     }),
     vscode.commands.registerCommand("codemcp.activateHere", () => run("activate this window", () => coordination.activate())),
-    vscode.commands.registerCommand("codemcp.deactivate", () => run("deactivate", () => coordination.deactivate())),
-    vscode.commands.registerCommand("codemcp.reconcile", pick),
+    vscode.commands.registerCommand("codemcp.deactivate", () => attempt("deactivate", () => deactivateFlow(flowDeps, coordination))),
+    vscode.commands.registerCommand("codemcp.operations.stopEligibleAndDeactivate", () => attempt("stop what can be stopped and deactivate", () => stopEligibleAndDeactivate(flowDeps, coordination))),
+    vscode.commands.registerCommand("codemcp.reconcile", () => attempt("reconcile", () => reconcileFlow(flowDeps, coordination))),
     vscode.commands.registerCommand("codemcp.pickWorkspace", pick),
     vscode.commands.registerCommand("codemcp.restartGateway", async () => {
       // Restarting is an explicit verb with its own confirmation: it is never reachable by selecting a status row.
@@ -440,7 +455,7 @@ export async function activateUi(context: vscode.ExtensionContext, workspace: Wo
       vscode.commands.registerCommand("_codemcp.bridgeCall", (method: string, payload?: Record<string, unknown>) => bridge.call(method, payload ?? {})),
       vscode.commands.registerCommand("_codemcp.activate", () => coordination.activate()),
       vscode.commands.registerCommand("_codemcp.deactivate", () => coordination.deactivate()),
-      vscode.commands.registerCommand("_codemcp.reconcile", () => coordination.reconcile()),
+      vscode.commands.registerCommand("_codemcp.reconcile", (acknowledged?: boolean) => coordination.reconcile(acknowledged === true)),
       vscode.commands.registerCommand("_codemcp.workspaceInfo", () => coordination.workspaceInfo()),
       ]
       : []),

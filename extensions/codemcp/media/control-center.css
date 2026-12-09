@@ -42,8 +42,10 @@ p { margin: 6px 0; }
 @media (max-width: 719px) {
   .layout { grid-template-columns: minmax(0, 1fr); }
   .nav { border-right: 0; border-bottom: 1px solid var(--vscode-panel-border, var(--vscode-widget-border, transparent)); padding: 8px 12px; }
+  .nav { display: flex; flex-wrap: wrap; gap: 4px 16px; }
+  .nav-section { display: flex; flex-wrap: wrap; align-items: center; gap: 4px; margin: 0; }
   .nav ul { display: flex; flex-wrap: wrap; gap: 4px; }
-  .nav-group { display: none; }
+  .nav-group { margin: 0 4px 0 0; }
   .nav .nav-item { width: auto; }
   main { padding: 4px 14px 32px; }
   .top { padding: 8px 14px; }
@@ -132,3 +134,56 @@ th { font-weight: 600; color: var(--vscode-descriptionForeground); }
 .card.ok, .card.warn, .card.error, .card.neutral { color: var(--vscode-foreground); }
 /* High contrast: filled chips and badges would put tone icons on a dark fill; keep them outlined instead. */
 .vscode-high-contrast .chip-status, .vscode-high-contrast .nav-item .count, .vscode-high-contrast .chip[aria-pressed="true"], .vscode-high-contrast .tab[aria-current="page"] { background: transparent; color: var(--vscode-foreground); }
+
+/* grouped navigation: Core, Integrations, Advanced */
+.nav-section + .nav-section { margin-top: 4px; }
+
+/* operations and permissions tables */
+.table-wrap:focus-visible { outline: 1px solid var(--vscode-focusBorder); outline-offset: 2px; }
+td, th[scope="row"] { font-weight: normal; }
+th[scope="row"] { color: var(--vscode-foreground); }
+td .cell, th .cell { display: inline-flex; align-items: center; gap: 4px; }
+.cell.strong { font-weight: 600; }
+.cell.ok { color: var(--vscode-testing-iconPassed, inherit); }
+.cell.warn { color: var(--vscode-editorWarning-foreground, inherit); }
+.cell.error { color: var(--vscode-errorForeground, inherit); }
+th.current, td.current { background: var(--vscode-list-inactiveSelectionBackground); box-shadow: inset 0 -2px 0 var(--vscode-focusBorder, currentColor); }
+tr.selected > th, tr.selected > td { background: var(--vscode-list-inactiveSelectionBackground); }
+.cell-actions { min-width: 150px; }
+.cell-actions .btn-wrap { margin: 2px 0; }
+
+/* a button that cannot be used now: still there, with the reason as text next to it */
+.btn.disabled { opacity: .6; cursor: not-allowed; }
+.btn.disabled:hover { filter: none; }
+.btn-wrap { display: inline-flex; flex-direction: column; align-items: flex-start; gap: 2px; max-width: 100%; }
+.reason { font-size: .9em; color: var(--vscode-descriptionForeground); overflow-wrap: anywhere; }
+
+/* permission presets as real radio buttons */
+.radios { border: 0; margin: 12px 0; padding: 0; min-width: 0; }
+.radios legend { font-weight: 600; padding: 0; margin-bottom: 4px; }
+.radio { display: flex; align-items: flex-start; gap: 8px; margin: 6px 0; padding: 8px 10px; border: 1px solid var(--vscode-panel-border, var(--vscode-widget-border, transparent)); border-radius: 3px; }
+.radio:has(input:checked) { background: var(--vscode-list-inactiveSelectionBackground); border-color: var(--vscode-focusBorder, currentColor); }
+.radio input { margin: 3px 0 0; flex: none; accent-color: var(--vscode-focusBorder, auto); }
+.radio input:focus-visible { outline: 1px solid var(--vscode-focusBorder); outline-offset: 2px; }
+.radio label { display: flex; flex-direction: column; cursor: pointer; min-width: 0; }
+.radio-label { font-weight: 600; }
+.radio-text { color: var(--vscode-descriptionForeground); overflow-wrap: anywhere; }
+
+/* very narrow editor groups (400px and below): one column, no fixed widths, tables scroll inside their own region */
+@media (max-width: 400px) {
+  .top { gap: 6px; }
+  .chips { width: 100%; }
+  .chip-status { width: 100%; }
+  .row .main { flex-basis: 100%; }
+  .row .actions { justify-content: flex-start; }
+  .facts, .terms { grid-template-columns: minmax(0, 1fr); gap: 0 0; }
+  .facts dd, .terms dd { margin-bottom: 6px; }
+  .cards { grid-template-columns: minmax(0, 1fr); }
+  .btn, .btn-wrap { max-width: 100%; }
+  .cell-actions { min-width: 0; }
+  .live { left: 8px; right: 8px; }
+}
+.vscode-high-contrast .radio, .vscode-high-contrast th.current, .vscode-high-contrast td.current { border: 1px solid var(--vscode-contrastBorder, currentColor); }
+.vscode-high-contrast th.current, .vscode-high-contrast td.current, .vscode-high-contrast .radio:has(input:checked) { background: transparent; outline: 2px solid var(--vscode-contrastActiveBorder, var(--vscode-focusBorder)); outline-offset: -2px; }
+.vscode-high-contrast .btn.disabled { opacity: 1; border-style: dashed; }
+@media (forced-colors: active) { th.current, td.current { forced-color-adjust: none; background: Highlight; color: HighlightText; } .btn.disabled { opacity: 1; border-style: dashed; } }

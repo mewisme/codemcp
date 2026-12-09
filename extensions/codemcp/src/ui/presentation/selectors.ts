@@ -1,12 +1,12 @@
 // One place that turns real state into short, honest summaries. The native sidebar and the Control Center both read these, so
 // they cannot disagree. Nothing here is assumed healthy: a missing answer is "unknown", and cached facts are dropped as soon as
 // the gateway is no longer attached.
-import type { AgentRow, BrowserStatus, Health, ProviderRow, UiState } from "../models.js";
+import type { AgentRow, BrowserStatus, Health, OperationView, PolicyFacts, ProviderRow, UiState } from "../models.js";
 import { cloudflareNamedHealth, cloudflareQuickHealth, nativeHealth, openaiHealth, redactReport } from "../models.js";
 import { computeOverall, type Snapshot } from "../status.js";
 import type { Button } from "./actions.js";
 import type { Tone } from "./blocks.js";
-import { MODE_WORDS, PROVIDER_NAMES, ago, plain, providerName } from "./copy.js";
+import { MODE_FALLBACK, MODE_WORDS, PROVIDER_NAMES, ago, ingressLabel, kindLabel, plain, providerName, span, stateLabel } from "./copy.js";
 
 
 export interface Summary {
@@ -264,19 +264,151 @@ export function readiness(st: UiState): Readiness {
   const gw = gatewaySummary(s);
   if (gw.health !== "connected") attention.push(gw);
   if (!(s.coordination.state === "active" && s.coordination.role === "holder")) attention.push(ws);
+  const waiting = approvalsWaiting(st);
+  if (waiting > 0) attention.push({ id: "approvals-waiting", title: waiting === 1 ? "1 approval is waiting for you" : `${waiting} approvals are waiting for you`, status: "Waiting for you", detail: "Answer the prompt in the editor. A request that is not answered in time is denied.", tone: "warn", health: "degraded", icon: "bell", actions: [{ label: "Review operations", icon: "pulse", route: "operations", primary: true }] });
+  const ops = operationsView(st);
+  if (ops.state === "ready" && ops.unknown > 0) attention.push({ id: "operations-unknown", title: ops.unknown === 1 ? "1 operation has an unknown outcome" : `${ops.unknown} operations have an unknown outcome`, status: "Needs your check", detail: "CodeMCP lost track of how these ended. Check them yourself, then reconcile the workspace.", tone: "error", health: "blocked", icon: "question", actions: [{ label: "Review operations", icon: "pulse", route: "operations", primary: true }] });
   const tasks = st.agents ? agentSummaries(st.agents, st.now).filter((a) => a.group === "needs") : [];
   if (tasks.length > 0) {
-    attention.push({ id: "tasks-need-you", title: tasks.length === 1 ? "1 chat task needs you" : `${tasks.length} chat tasks need you`, status: "Waiting for you", detail: "CodeMCP never sends a message for you; each task waits until you act.", tone: "warn", health: "degraded", icon: "account", actions: [{ label: "Open chat agents", icon: "comment-discussion", route: "agents", primary: true }] });
+    attention.push({ id: "tasks-need-you", title: tasks.length === 1 ? "1 chat task needs you" : `${tasks.length} chat tasks need you`, status: "Waiting for you", detail: "CodeMCP never sends a message for you; each task waits until you act.", tone: "warn", health: "degraded", icon: "account", actions: [{ label: "Open chat tasks", icon: "comment-discussion", route: "agents", primary: true }] });
   }
   const tone: Tone = o.severity === "error" ? "error" : o.severity === "ok" ? (attention.length === 0 ? "ok" : "warn") : "warn";
   let headline: string;
   let detail: string;
   if (o.severity === "error") { headline = "CodeMCP needs attention"; detail = safe(o.detail, 240); }
   else if (o.severity === "pending" || o.severity === "warn") { headline = o.label.charAt(0).toUpperCase() + o.label.slice(1); detail = safe(o.detail, 240); }
-  else if (s.coordination.state === "active" && s.coordination.role === "holder") { headline = "Ready: this workspace is active"; detail = "MCP clients can use this workspace; writes and commands still ask you first."; }
+  else if (s.coordination.state === "active" && s.coordination.role === "holder") { headline = "Ready: this workspace is active"; const pv = policyView(st); detail = pv.state === "ready" ? `MCP clients can use this workspace. Permission mode: ${pv.label}. ${pv.meaning}` : "MCP clients can use this workspace; what still asks you first depends on the permission mode."; }
   else if (s.coordination.state === "active") { headline = "Ready, but another window is active"; detail = safe(o.detail, 240); }
   else { headline = "Ready, but no workspace is active"; detail = safe(o.detail, 240); }
   return { headline, tone, detail, attention };
+}
+
+// ------------------------------------------------------------------------------------------------ operations
+
+export interface OperationRow {
+  id: string;
+  kind: string;
+  kindLabel: string;
+  /** Tool and sanitized summary. */
+  title: string;
+  caller: string;
+  ingress: string;
+  state: string;
+  stateLabel: string;
+  tone: Tone;
+  icon: string;
+  /** Running work is coarse ("3 min"), finished work exact. */
+  duration: string;
+  /** What was asked of it and how far that got. */
+  cancellation: string;
+  /** Whether an end was actually observed: requested is not confirmed. */
+  confirmation: string;
+  confirmed: boolean;
+  canStop: boolean;
+  /** Why the Stop button is off; always present when `canStop` is false. */
+  stopReason?: string;
+  terminal: boolean;
+  unknown: boolean;
+  blocking: boolean;
+  owner: string;
+  generation: number;
+  parentId?: string;
+  outcome?: string;
+}
+
+export type OperationsView =
+  | { state: "unavailable"; reason: string }
+  | { state: "loading" }
+  | { state: "ready"; rows: OperationRow[]; running: number; blocking: number; unknown: number; total: number; quiescing: boolean; hostAnswered: boolean; blockers: OperationRow[] | undefined; eligible: number };
+
+const TERMINAL = new Set(["completed", "failed", "cancelled", "reconciled"]);
+const STATE_LOOK: Record<string, { tone: Tone; icon: string }> = {
+  pending: { tone: "warn", icon: "clock" }, running: { tone: "neutral", icon: "sync" }, cancel_requested: { tone: "warn", icon: "stop-circle" }, terminating: { tone: "warn", icon: "sync" },
+  completed: { tone: "ok", icon: "pass" }, failed: { tone: "error", icon: "error" }, cancelled: { tone: "neutral", icon: "circle-slash" }, unknown: { tone: "error", icon: "question" }, reconciled: { tone: "neutral", icon: "pass" },
+};
+
+export function operationRow(o: OperationView, now: number): OperationRow {
+  const terminal = TERMINAL.has(o.state);
+  const unknown = o.state === "unknown";
+  const look = STATE_LOOK[o.state] ?? { tone: "neutral" as Tone, icon: "circle-outline" };
+  const requested = o.state === "cancel_requested" || o.state === "terminating";
+  const confirmed = o.confirmed === true;
+  const canStop = (o.cancellable || o.terminable) && o.owner !== "user" && !terminal && !unknown;
+  const stopReason = canStop ? undefined
+    : unknown ? "The outcome is unknown. CodeMCP cannot stop it; check it yourself, then reconcile the workspace."
+    : o.owner === "user" ? "This is your own session. CodeMCP only noticed it and never stops it."
+    : o.stopDisabledReason ? safe(o.stopDisabledReason, 160)
+    : "CodeMCP cannot stop this.";
+  const tool = plain(o.tool, 40);
+  const summary = plain(redactReport(o.summary), 100);
+  const row: OperationRow = {
+    id: plain(o.id, 80),
+    kind: o.kind,
+    kindLabel: kindLabel(o.kind),
+    title: summary !== "" && summary !== tool ? `${tool}: ${summary}` : tool,
+    caller: safe(o.principal, 40) || "unknown",
+    ingress: ingressLabel(o.ingress),
+    state: o.state,
+    stateLabel: stateLabel(o.state),
+    tone: look.tone,
+    icon: look.icon,
+    duration: span(terminal ? o.durationMs : Math.max(o.durationMs, now - o.startedAt), !terminal),
+    cancellation: requested ? (o.state === "terminating" ? "Stopping, not yet confirmed" : "Stop requested, not yet confirmed")
+      : o.state === "cancelled" ? (confirmed ? "Stopped, confirmed" : "Stopped, not confirmed")
+      : unknown ? "Not confirmed: check it yourself"
+      : terminal ? "Not needed" : "None requested",
+    confirmation: confirmed ? "Confirmed" : requested ? "Requested only" : unknown || (terminal && o.state !== "reconciled") ? "Unconfirmed" : o.state === "reconciled" ? "Reconciled by you" : "Not applicable",
+    confirmed,
+    canStop,
+    terminal,
+    unknown,
+    blocking: o.blocking,
+    owner: o.owner,
+    generation: o.generation,
+  };
+  if (stopReason) row.stopReason = stopReason;
+  if (o.parentId) row.parentId = plain(o.parentId, 80);
+  if (o.outcome) row.outcome = stateLabel(o.outcome);
+  return row;
+}
+
+/** What the Operations page, the Overview and the sidebar all read for operations. */
+export function operationsView(st: UiState): OperationsView {
+  if (!attached(st.snapshot)) return { state: "unavailable", reason: "This window is not attached to the gateway, so operations cannot be listed. Nothing is assumed to be idle." };
+  const o = st.operations;
+  if (!o) return st.operationsError ? { state: "unavailable", reason: safe(st.operationsError, 200) } : { state: "loading" };
+  const rows = o.items.map((i) => operationRow(i, st.now));
+  const blockers = o.blockers?.map((i) => operationRow(i, st.now));
+  return {
+    state: "ready", rows, running: o.counts.running, blocking: o.counts.blocking, unknown: o.counts.unknown, total: o.counts.total, quiescing: o.quiescing, hostAnswered: o.hostAnswered, blockers,
+    eligible: (blockers ?? rows.filter((r) => r.blocking)).filter((r) => r.canStop).length,
+  };
+}
+
+export function approvalsWaiting(st: UiState): number {
+  return st.gatewayApprovals?.length ?? st.approvals.pending.length;
+}
+
+// ------------------------------------------------------------------------------------------------ permissions
+
+export type PolicyView =
+  | { state: "unavailable"; reason: string }
+  | { state: "loading" }
+  | { state: "ready"; mode: string; label: string; meaning: string; isDefault: boolean; fullControl: boolean; policy: PolicyFacts };
+
+export function policyView(st: UiState): PolicyView {
+  if (!attached(st.snapshot)) return { state: "unavailable", reason: "This window is not attached to the gateway, so the permission mode is not known. Nothing is assumed." };
+  const p = st.policy;
+  if (!p) return st.policyError ? { state: "unavailable", reason: safe(st.policyError, 200) } : { state: "loading" };
+  const meaning = p.modes.find((m) => m.id === p.mode)?.description ?? MODE_FALLBACK[p.mode]?.text ?? "";
+  return { state: "ready", mode: p.mode, label: plain(p.label, 40), meaning: plain(meaning, 200), isDefault: p.mode === p.default, fullControl: p.mode === "full_control", policy: p };
+}
+
+/** The mode in a few words, for rows and tooltips. */
+export const modeWords = (v: PolicyView): string => (v.state === "ready" ? v.label : v.state === "loading" ? "Checking…" : "Unknown");
+
+export function nextAction(st: UiState): Button | undefined {
+  return readiness(st).attention[0]?.actions[0];
 }
 
 export { PROVIDER_NAMES };

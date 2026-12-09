@@ -11,11 +11,12 @@ export class StatusBar implements vscode.Disposable {
     this.item.show();
   }
 
-  update(s: Snapshot): void {
+  /** `lines` are extra facts for the tooltip (permission mode, running operations, approvals waiting). */
+  update(s: Snapshot, lines: readonly string[] = []): void {
     const o = computeOverall(s);
     const icon = o.severity === "ok" ? "$(plug)" : o.severity === "pending" ? "$(sync~spin)" : o.severity === "warn" ? "$(warning)" : "$(error)";
     this.item.text = `${icon} CodeMCP: ${o.label}`;
-    this.item.tooltip = o.detail;
+    this.item.tooltip = [o.detail, ...lines].join("\n");
     this.item.backgroundColor =
       o.severity === "error" ? new vscode.ThemeColor("statusBarItem.errorBackground")
       : o.severity === "warn" ? new vscode.ThemeColor("statusBarItem.warningBackground")

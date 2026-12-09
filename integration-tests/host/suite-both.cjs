@@ -498,7 +498,7 @@ exports.run = async function run() {
       await vscode.commands.executeCommand("codemcp.views.refresh");
       const agentNodes = await vscode.commands.executeCommand("_codemcp.viewModel", "agents");
       const flatNodes = (n) => n.flatMap((x) => [x, ...flatNodes(x.children ?? [])]);
-      assert.ok(agentNodes.some((x) => x.ref === sp.agentId), "tasks appear in the Chat Agents view");
+      assert.ok(agentNodes.some((x) => x.ref === sp.agentId), "tasks appear in the Chat Tasks view");
       const longRow = agentNodes.find((x) => x.ref === long.agentId);
       assert.ok(longRow.label.length > 0 && /Cancelled|Waiting|Queued|In progress|Starting/.test(longRow.description), "a task row says its state in words: " + JSON.stringify(longRow));
       assert.ok(flatNodes(agentNodes).every((x) => !x.command || /^codemcp\.(controlCenter\.open|agent\.|provider\.)/.test(x.command.command)));

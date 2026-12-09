@@ -10,10 +10,10 @@ import type { HostMessage } from "./presentation/blocks.js";
 import { freshView, pageOf, shellOf, topicsFor, type ViewState } from "./presentation/pages.js";
 import { decodeWebviewMessage } from "./presentation/protocol.js";
 import type { PresentationStore } from "./presentation/store.js";
+import { applyUi, knownTarget } from "./presentation/targets.js";
 
 export const CONTROL_CENTER_TYPE = "codemcp.controlCenter";
 const TARGET = /^[A-Za-z0-9._:-]{1,80}$/;
-const AGENT_FILTERS = ["all", "needs", "active", "blocked", "finished"] as const;
 
 export interface ControlCenterDeps {
   store: PresentationStore;
@@ -169,15 +169,14 @@ export class ControlCenter implements vscode.Disposable, vscode.WebviewPanelSeri
     const spec = ACTIONS[action];
     const st = this.d.store.state();
     if (spec.kind === "ui") {
-      if (spec.ui === "select-agent" && target && st.agents?.some((a) => a.agentId === target)) { this.selectAgent(target); this.post(true); }
-      else if (spec.ui === "filter-agents" && target && (AGENT_FILTERS as readonly string[]).includes(target)) { this.view = { ...this.view, agentFilter: target as ViewState["agentFilter"] }; this.post(true); }
+      const next = applyUi(spec.ui, target, st, this.view);
+      if (next) { this.view = next; if (spec.ui === "select-agent") this.route = "agents"; this.post(true); }
       else this.notice("error", "That item is no longer available.");
       return;
     }
     let arg: string | undefined;
     if ("target" in spec) {
-      const known = spec.target === "agent" ? st.agents?.some((a) => a.agentId === target) : st.providers?.some((p) => p.id === target) || (spec.command === "codemcp.provider.login" && st.agents?.some((a) => a.provider === target));
-      if (!target || !known) { this.notice("error", "That item is no longer available. The view was refreshed."); void this.d.store.fetch(topicsFor(this.route)); return; }
+      if (!target || !knownTarget(spec.target, spec.command, target, st)) { this.notice("error", "That item is no longer available. The view was refreshed."); void this.d.store.fetch(topicsFor(this.route)); return; }
       arg = target;
     }
     try {

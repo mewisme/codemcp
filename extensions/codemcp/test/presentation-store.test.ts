@@ -3,7 +3,7 @@ import { ACTIONS, ACTION_IDS, ROUTES } from "../src/ui/presentation/actions.js";
 import { decodeWebviewMessage } from "../src/ui/presentation/protocol.js";
 import { CADENCE, PresentationStore, type StoreDeps } from "../src/ui/presentation/store.js";
 import type { Snapshot } from "../src/ui/status.js";
-import { NOW, provider, snap, task } from "./support/ui-state.js";
+import { NOW, operation, policy, provider, snap, task } from "./support/ui-state.js";
 
 describe("webview messages are decoded strictly", () => {
   it("accepts exactly the four message kinds in their exact shape", () => {
@@ -200,5 +200,120 @@ describe("the presentation store", () => {
     f.setLink(snap({ link: { state: "failed", reason: "x" } }));
     f.store.noteSnapshot();
     expect(heard).not.toHaveBeenCalled();
+  });
+});
+
+describe("the operations, policy and approvals topics", () => {
+  const answers = (over: Record<string, () => Record<string, unknown> | Promise<Record<string, unknown>>> = {}): StoreDeps["gateway"] => async (m) => {
+    const h = over[m];
+    if (h) return h();
+    if (m === "operations.list") return { items: [operation()], counts: { running: 1, blocking: 1, unknown: 0, total: 1 }, quiescing: false, hostAnswered: true };
+    if (m === "operations.blockers") return { blockers: [operation()], canDeactivate: false, generation: 1, quiescing: false, hostAnswered: true };
+    if (m === "policy.get") return policy("ask") as unknown as Record<string, unknown>;
+    if (m === "approvals.pending") return { pending: [{ approvalId: "a1", tool: "run_command", principal: "alice", ingress: "http", createdAt: NOW, expiresAt: NOW + 60_000 }] };
+    return {};
+  };
+
+  it("asks nothing and polls nothing while no view that shows them is visible", async () => {
+    const f = fixture({ gateway: answers() });
+    f.store.noteSnapshot();
+    const hidden = f.store.watch(["agents"]);
+    await settle();
+    await f.advance(60_000);
+    expect(f.gateway.mock.calls.filter(([m]) => /^(operations|policy|approvals)\./.test(m as string))).toHaveLength(0);
+    hidden.dispose();
+  });
+
+  it("polls the list and the blockers together about every 3 s, only while watched, and stops when the watcher goes", async () => {
+    expect(CADENCE.operations).toBeLessThanOrEqual(3000);
+    const f = fixture({ gateway: answers() });
+    f.store.noteSnapshot();
+    const w = f.store.watch(["operations"]);
+    await settle();
+    expect(f.gateway.mock.calls.map(([m]) => m).sort()).toEqual(["operations.blockers", "operations.list"]);
+    expect(f.gateway.mock.calls.find(([m]) => m === "operations.list")![1]).toEqual({ limit: 100 });
+    await f.advance(CADENCE.operations * 3 + 500);
+    expect(f.gateway.mock.calls.filter(([m]) => m === "operations.list").length).toBeGreaterThanOrEqual(3);
+    expect(f.store.state().operations?.items).toHaveLength(1);
+    expect(f.gateway.mock.calls.some(([m]) => m === "policy.get" || m === "approvals.pending")).toBe(false);
+    const before = f.gateway.mock.calls.length;
+    w.dispose();
+    expect(f.timers).toHaveLength(0);
+    await f.advance(60_000);
+    expect(f.gateway.mock.calls.length).toBe(before);
+  });
+
+  it("a running operation's growing duration alone is not a change, a state change is", async () => {
+    let n = 0;
+    let state = "running";
+    const f = fixture({ gateway: answers({ "operations.list": () => ({ items: [operation({ durationMs: 1000 * ++n, updatedAt: NOW + n, state })], counts: { running: 1, blocking: 1, unknown: 0, total: 1 }, quiescing: false, hostAnswered: true }) }) });
+    f.store.noteSnapshot();
+    const heard: string[][] = [];
+    f.store.onDidChange((c) => heard.push([...c]));
+    f.store.watch(["operations"]);
+    await settle();
+    const first = heard.length;
+    await f.advance(30_000);
+    await settle();
+    expect(f.store.stats.byTopic["operations"]).toBeGreaterThan(5);
+    expect(heard.length, "only the duration moved").toBe(first);
+    state = "cancel_requested";
+    await f.advance(CADENCE.operations + 100);
+    await settle();
+    expect(heard.length).toBeGreaterThan(first);
+    expect(f.store.state().operations?.items[0]?.state).toBe("cancel_requested");
+  });
+
+  it("keeps hostAnswered=false and the counts; a failing blockers request does not hide the list", async () => {
+    const f = fixture({ gateway: answers({ "operations.list": () => ({ items: [operation({ state: "unknown", blocking: false })], counts: { running: 0, blocking: 0, unknown: 1, total: 1 }, quiescing: true, hostAnswered: false }), "operations.blockers": () => { throw new Error("nope"); } }) });
+    f.store.noteSnapshot();
+    await f.store.fetch(["operations"]);
+    const o = f.store.state().operations!;
+    expect(o.hostAnswered).toBe(false);
+    expect(o.quiescing).toBe(true);
+    expect(o.counts.unknown).toBe(1);
+    expect(o.blockers).toBeUndefined();
+    expect(f.store.state().operationsError).toBeUndefined();
+  });
+
+  it("an error is kept as an error (sanitized), and the next good answer clears it", async () => {
+    let fail = true;
+    const f = fixture({ gateway: answers({ "policy.get": () => { if (fail) throw new Error("denied at C:\\Users\\mew\\secret\\x.json"); return policy("full_control") as unknown as Record<string, unknown>; } }) });
+    f.store.noteSnapshot();
+    await f.store.fetch(["policy"]);
+    expect(f.store.state().policy).toBeUndefined();
+    expect(f.store.state().policyError).toBeDefined();
+    expect(f.store.state().policyError).not.toContain("mew");
+    fail = false;
+    await f.store.fetch(["policy"]);
+    expect(f.store.state().policy?.mode).toBe("full_control");
+    expect(f.store.state().policyError).toBeUndefined();
+  });
+
+  it("approvals.pending is kept apart from this window's own queue", async () => {
+    const f = fixture({ gateway: answers() });
+    f.store.noteSnapshot();
+    await f.store.fetch(["approvals"]);
+    expect(f.store.state().gatewayApprovals).toHaveLength(1);
+    expect(f.store.state().approvals.pending).toEqual([]);
+  });
+
+  it("drops operations, policy and approvals the moment the gateway detaches", async () => {
+    const f = fixture({ gateway: answers() });
+    f.store.noteSnapshot();
+    await f.store.fetch(["operations", "policy", "approvals"]);
+    expect(f.store.state().operations && f.store.state().policy && f.store.state().gatewayApprovals).toBeTruthy();
+    f.setLink(snap({ link: { state: "reconnecting", attempt: 1, reason: "gone" } }));
+    f.store.noteSnapshot();
+    const s = f.store.state();
+    expect([s.operations, s.policy, s.gatewayApprovals]).toEqual([undefined, undefined, undefined]);
+  });
+
+  it("does not ask the gateway while it is not attached", async () => {
+    const f = fixture({ gateway: answers() });
+    f.setLink(snap({ link: { state: "stopped" } }));
+    f.store.noteSnapshot();
+    await f.store.fetch(["operations", "policy", "approvals"]);
+    expect(f.gateway).not.toHaveBeenCalled();
   });
 });

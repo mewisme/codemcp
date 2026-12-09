@@ -14,6 +14,7 @@ const buttonsIn = (blocks: Block[]): Button[] => blocks.flatMap((b): Button[] =>
     case "buttons": return b.items;
     case "list": return [...b.items.flatMap((i) => [...(i.actions ?? []), ...(i.select ? [i.select] : [])]), ...(b.empty?.actions ?? [])];
     case "disclosure": return buttonsIn(b.blocks);
+    case "grid": return b.rows.flatMap((r) => [...(r.actions ?? []), ...(r.select ? [r.select] : [])]);
     default: return [];
   }
 });
@@ -136,7 +137,7 @@ describe("the sidebar is short, readable and never acts on a click", () => {
   it("exactly the information of the three views; no technical facts", () => {
     const text = JSON.stringify(rows(state({ agents: [task()] })));
     for (const banned of ["127.0.0.1", "streamable-http", "mcpVersions", "Bind address", "Native module", "Effective tools", "Transports", "loopback"]) expect(text, banned).not.toContain(banned);
-    expect(workspaceRows(state()).map((n) => n.label)).toEqual(["demo", "MCP Gateway", "Open Control Center"]);
+    expect(workspaceRows(state()).map((n) => n.label)).toEqual(["demo", "MCP Gateway", "Permissions", "Operations", "No approvals waiting", "Open Control Center"]);
     expect(providerRows(state()).map((n) => n.label)).toEqual(["ChatGPT Web", "Claude Chat", "Integrated Browser"]);
   });
   it("selecting a status row only navigates: no row's command can restart, cancel, disconnect, forget, delete or sign in", () => {
@@ -188,7 +189,7 @@ describe("the sidebar is short, readable and never acts on a click", () => {
     const shell = shellOf(st, "overview");
     expect(shell.chips[0]).toMatchObject({ label: "Workspace", status: workspaceRows(st)[0]!.description });
     expect(shell.chips[1]!.status).toBe(workspaceRows(st)[1]!.description);
-    expect(shell.nav.find((n) => n.route === "agents")!.badge).toBe(1);
+    expect(shell.nav.flatMap((g) => g.items).find((n) => n.route === "agents")!.badge).toBe(1);
     expect(readiness(st).attention.map((a) => a.id)).toEqual(["workspace", "tasks-need-you"]);
   });
 });
@@ -278,12 +279,18 @@ describe("every Control Center page is built from state, never from demo content
     expect(JSON.stringify(pageOf("tools.memory", state({ memory: undefined }), freshView()))).toContain("Memory unavailable");
     expect(JSON.stringify(pageOf("tools.skills", state({ skills: undefined, skillsError: "host gone" }), freshView()))).toContain("host gone");
   });
-  it("every page opens with the destinations in the same order and exactly one is current", () => {
+  it("every page opens with the destinations in the same groups and order, and exactly one is current", () => {
     for (const route of ROUTES) {
       const shell = shellOf(state(), route);
-      expect(shell.nav.map((n) => n.route)).toEqual(["overview", "agents", "providers", "browser", "connections", "diagnostics"]);
-      expect(shell.more.map((n) => n.route)).toEqual(["tools.activity", "tools.reviews", "tools.skills", "tools.memory"]);
-      expect([...shell.nav, ...shell.more].filter((n) => n.active)).toHaveLength(1);
+      expect(shell.nav.map((g) => [g.label, g.items.map((n) => n.route)])).toEqual([
+        ["Core", ["overview", "operations", "permissions", "connections"]],
+        ["Integrations", ["agents", "providers", "browser"]],
+        ["Advanced", ["tools.activity", "diagnostics"]],
+      ]);
+      expect(shell.nav.map((g) => g.items.map((n) => n.label))).toEqual([["Overview", "Operations", "Permissions", "Connections"], ["Chat Tasks", "Providers", "Browser"], ["Tools & Data", "Diagnostics"]]);
+      const current = shell.nav.flatMap((g) => g.items).filter((n) => n.active);
+      expect(current, route).toHaveLength(1);
+      expect(current[0]!.route).toBe(route.startsWith("tools.") ? "tools.activity" : route);
     }
   });
 });
