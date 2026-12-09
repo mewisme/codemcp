@@ -47,7 +47,7 @@ writeFileSync(join(out, "SBOM.cdx.json"), JSON.stringify({
 
 writeFileSync(join(out, "release-manifest.json"), JSON.stringify({
   version: pkg.version, candidate: "rc.2", commit, dirtyWorktree: dirty, publishedTo: [], signed: false,
-  engines: JSON.parse(readFileSync(join(root, "extensions/ui/package.json"), "utf8")).engines,
+  engines: JSON.parse(readFileSync(join(root, "extensions/codemcp/package.json"), "utf8")).engines,
   artifacts: files, rustCrates: rust.length,
 }, null, 2));
 console.log(`wrote SHA256SUMS.txt, SBOM.cdx.json (${rust.length} Rust crates) and release-manifest.json for ${files.length} files; dirty worktree: ${dirty}`);

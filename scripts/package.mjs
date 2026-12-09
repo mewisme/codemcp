@@ -1,6 +1,6 @@
-// Packages platform-specific VSIX files for the host (or a named target) into dist-vsix/.
-// The UI package carries the gateway binary; the workspace package carries the native module. Each stage
-// contains ONLY artifacts for its target, so a VSIX never ships another platform's binaries.
+// Packages the platform-specific VSIX for the host (or a named target) into dist-vsix/: exactly one extension and one
+// file per target. The stage contains ONLY artifacts for its target (gateway binary and native module), so a VSIX never
+// ships another platform's binaries.
 // usage: node scripts/package.mjs [--target win32-x64|linux-x64|...]   (artifacts must already be built)
 import { execFileSync } from "node:child_process";
 import { cpSync, existsSync, mkdirSync, readFileSync, readdirSync, rmSync, statSync, writeFileSync } from "node:fs";
@@ -16,10 +16,7 @@ const out = join(root, "dist-vsix");
 mkdirSync(out, { recursive: true });
 const exe = plat === "win32" ? ".exe" : "";
 
-const specs = [
-  { name: "ui", keep: [["bin", `codemcp-gateway${exe}`]] },
-  { name: "workspace", keep: [["native", `${plat}-${arch}.node`]] },
-];
+const specs = [{ name: "codemcp", keep: [["bin", `codemcp-gateway${exe}`], ["native", `${plat}-${arch}.node`]] }];
 const results = [];
 for (const s of specs) {
   const src = join(root, "extensions", s.name);
@@ -36,11 +33,11 @@ for (const s of specs) {
     mkdirSync(join(stage, dir), { recursive: true });
     cpSync(from, join(stage, dir, file));
   }
-  // workspace: pnpm "workspace:*" specifiers must not leak into the published manifest (bundled, so no runtime deps)
+  // pnpm "workspace:*" specifiers must not leak into the published manifest (bundled, so no runtime deps)
   const pkg = JSON.parse(readFileSync(join(stage, "package.json"), "utf8"));
   delete pkg.dependencies; delete pkg.scripts; delete pkg.private;
   writeFileSync(join(stage, "package.json"), `${JSON.stringify(pkg, null, 2)}\n`);
-  const vsix = join(out, `codemcp-${s.name}-${pkg.version}-${target}.vsix`);
+  const vsix = join(out, `codemcp-${pkg.version}-${target}.vsix`);
   execFileSync(process.execPath, [join(root, "node_modules/@vscode/vsce/vsce"), "package", "--target", target, "--no-dependencies", "--allow-missing-repository", "-o", vsix], { cwd: stage, stdio: "inherit" });
   results.push(vsix);
 }
@@ -48,7 +45,7 @@ for (const s of specs) {
 // Leak scan: no developer paths, no source maps, no secrets-looking files inside the packages.
 let bad = 0;
 for (const v of results) {
-  const listing = execFileSync(process.execPath, [join(root, "node_modules/@vscode/vsce/vsce"), "ls", "--tree"], { cwd: join(out, `stage-${v.includes("-ui-") ? "ui" : "workspace"}-${target}`), encoding: "utf8" });
+  const listing = execFileSync(process.execPath, [join(root, "node_modules/@vscode/vsce/vsce"), "ls", "--tree"], { cwd: join(out, `stage-codemcp-${target}`), encoding: "utf8" });
   if (/\.map\b|\.env|secret|\.pem/i.test(listing)) { console.error(`unexpected file in ${v}`); bad++; }
 }
 const needles = [root.replace(/\\/g, "/"), root, process.env.USERPROFILE ?? "\0", process.env.HOME ?? "\0"].filter((n) => n.length > 3);

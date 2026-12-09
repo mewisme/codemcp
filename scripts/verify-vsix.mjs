@@ -32,6 +32,11 @@ const forbidden = /(^|\/)(\.env[^/]*|.*\.map|.*\.pem|.*\.key|\.local\/.*|.*\.sql
 const files = readdirSync(dir).filter((f) => f.endsWith(".vsix")).sort();
 if (files.length === 0) throw new Error(`no VSIX in ${dir}`);
 let problems = 0;
+// One extension, one file per target platform.
+const perTarget = new Map();
+for (const f of files) { const t = /-(\d+\.\d+\.\d+[^-]*)-(.+)\.vsix$/.exec(f)?.[2] ?? f; perTarget.set(t, (perTarget.get(t) ?? 0) + 1); }
+for (const [t, n] of perTarget) if (n !== 1) { problems++; console.error(`FAIL ${t}: ${n} VSIX files for one target`); }
+for (const f of files) if (!f.startsWith("codemcp-") || /codemcp-(ui|workspace)-/.test(f)) { problems++; console.error(`FAIL ${f}: not the single CodeMCP extension file name`); }
 const fail = (f, m) => { problems++; console.error(`FAIL ${f}: ${m}`); };
 
 for (const f of files) {
@@ -43,6 +48,10 @@ for (const f of files) {
   if (mf.version !== version) fail(f, `version ${mf.version} != root ${version}`);
   if (mf.publisher !== "mewisme") fail(f, "unexpected publisher");
   if (!mf.engines?.vscode) fail(f, "no engines.vscode");
+  if (mf.name !== "codemcp") fail(f, `unexpected extension name ${mf.name}`);
+  if (mf.extensionPack || mf.extensionDependencies) fail(f, "the extension must not depend on or bundle another extension");
+  if (JSON.stringify(mf.extensionKind) !== JSON.stringify(["workspace", "ui"])) fail(f, "unexpected extensionKind");
+  if (mf.enabledApiProposals) fail(f, "proposed APIs must not be required");
   if (mf.scripts || mf.private) fail(f, "scripts/private left in the manifest");
   if (JSON.stringify(mf.dependencies ?? {}).includes("workspace:")) fail(f, "workspace: specifier in dependencies");
   if (!names.some((n) => /^extension\/LICENSE/i.test(n))) fail(f, "no LICENSE");
