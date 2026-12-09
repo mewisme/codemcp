@@ -83,3 +83,82 @@ They are written with each phase and listed in its section below.
 
 ADR-0036 managed agents and eligible backend; ADR-0037 child claim and session binding; ADR-0038 embedded OAuth AS;
 ADR-0039 ingress routing and no-auth. Rejected alternatives are recorded in each.
+
+## Course correction (owner directive, same day)
+
+An early design used a local CLI agent (`codex exec`) as the child. The owner required branch `main`'s model instead: a
+managed subagent is a real ChatGPT Web Temporary Chat. No CLI backend was ever merged; ADR-0036/0037 were rewritten and
+the library was changed from a per-attempt transport secret to a claim made by the trusted MCP session. The owner also
+fixed these constraints: no version or schema bumps (the new SQLite columns went into the existing v1 schema in place),
+Google Chrome with one persistent profile `.local/chrome` for live tests (`AGENTS.md`), and testing in the owner's real
+VS Code Stable without touching settings, secrets, the tunnel or the profile.
+
+## Phases 01-11 - status and evidence
+
+| Phase | Status | Evidence |
+| --- | --- | --- |
+| 01 contracts, schemas | passed | tool schemas in `crates/gateway/src/tools.rs` (`agent_spawn` scopes, `agent_claim/checkpoint/reasoning/complete`, `agent_fanout`); managed DB stays `user_version` 1 (in place); `Effect`/`SessionKey` contracts; TS parity test excludes only the gateway-local names; no protocol/version change |
+| 02 claims and delegation | passed | `crates/agents/tests/managed_lifecycle.rs` (45+ tests: race, replay, parent session, fenced session, ambiguous exit), `crates/gateway/tests/managed_logic.rs`/`managed_flow.rs` through the real MCP path, delegable table in `managed_authority.rs` (test: every tool classified) |
+| 03 lifecycle and recovery | passed | state table test, retry/backoff/inactivity/ceiling/idle TTL with a manual clock, restart recovery keeps completions, tombstones survive pruning, cancel is fence-first |
+| 04 real backend | **passed live** | ChatGPT Web Temporary Chat via Chrome profile `.local/chrome`, connector `PC1`, OpenAI tunnel: see Live run. Claude Chat is not a managed backend. Terms risk recorded in ADR-0036; feature is off by default and needs the owner's acknowledgement |
+| 05 fanout, Tasks | passed (fixtures) | `crates/gateway/tests/managed_fanout.rs` (9), `agent_fanout`, tree view, turn-scoped task handles; a live two-child fanout was not run |
+| 06 OAuth contract | passed | ADR-0038/0039, `docs/oauth.md`, `docs/security.md` rows |
+| 07 authorization server | passed (library) | `crates/oauth` tests (CIMD/DCR, PKCE, consent, code reuse, refresh rotation, SSRF classifier and pinned fetch against local servers) |
+| 08 resource server, ingress | partial | `crates/gateway/tests/oauth_http.rs` (real HTTP on a loopback dev origin: 401/403 challenges, revoke immediacy, workspace binding, Host injection, none-mode refusals). **Public HTTPS origin and a real OAuth client (ChatGPT, Claude, Codex) were not exercised: environment-blocked** (the owner's ChatGPT connects through the OpenAI tunnel; a Quick Tunnel would be an unstable issuer) |
+| 09 OAuth UI | partial | vitest (consent state machine, forged messages, view models, commands); the real-window consent and the Connections section were not exercised by the author |
+| 10 managed agents UI | partial | vitest and the owner's real window showed the Setup card and readiness; list/details/cancel exercised through the IPC and MCP paths, not by clicking |
+| 11 audit, docs, release candidate | passed with exceptions | two independent read-only audits, every accepted finding fixed with a test (table in the commit message of `fix(security)` and below); VSIX built and verified; no push |
+
+### Live run (2026-12-10, Windows 11, VS Code Stable 1.149 with the real profile)
+
+Prerequisites verified at run time: Chrome 158 on `.local/chrome` (ChatGPT and Claude both `authenticated`: valid server
+session AND composer present; Claude is verified only, not used as a backend), managed readiness all five checks passed,
+connector `PC1` (the old `PC` was replaced by ChatGPT when its tool list was refreshed; the app id differed).
+Findings that needed code: Chrome with `--remote-debugging-port=0` sets `navigator.webdriver` and chatgpt.com shows a
+captcha (fixed: explicit loopback port; interactive sign-in has no debugging flag at all); the composer only creates the
+connector chip from real input events plus Enter on the highlighted entry (fixed: CDP `Input.insertText` +
+`Input.dispatchKeyEvent`, verified by app id); an app id typed without `app://` (fixed: both accepted); ChatGPT keeps the
+tool list it cached from the old CodeMCP until the connector is refreshed (owner action); the OpenAI tunnel carries no
+`Mcp-Session-Id`, so, as `main` does, the tunnel ingress takes ChatGPT's `openai/session` request metadata as the session.
+
+Sequence observed: `agent_spawn` (owner approval) -> fresh Temporary Chat in a managed tab -> chip `PC1` verified ->
+bootstrap submitted once (screenshot of the user-turn) -> `agent_claim` accepted (session bound, attempt 1) ->
+`workspace_info`, `project_context`, `memory_search`, `read_file` (README lines 1-5) -> `agent_reasoning` ("Claim
+successful; loaded canonical workspace context and read README.md lines 1-5...") -> `agent_complete` (status `completed`,
+`resultMarkdown` 714 bytes, provenance `child-attested`) -> `agent_get`/`agent_wait` returned it; state `idle` ->
+`agent_send` follow-up turn 2 in the same chat (same attempt, no new claim) -> second canonical result, `resultHistory`
+holds turn 1 -> `agent_cancel` -> `cancelled` confirmed, the managed tab closed (browser left with `about:blank`), the
+result stays readable. After an extension upgrade and window reload the same smoke passed again (read-only, one
+`agent_spawn` approval); the tunnel, settings, secrets and Chrome profile were never recreated. Not captured: the tunnel
+request log itself (the claim's arrival over the tunnel is shown by the transport-bound session and the accepted claim).
+
+### Verification results (after the last code change)
+
+| Check | Result |
+| --- | --- |
+| `cargo test --workspace` | 542 passed, 0 failed |
+| `cargo clippy --workspace --all-targets -D warnings` | clean |
+| `cargo fmt` | clean for every crate of this work; `crates/cf-tunnel` (someone else's untracked work) is not formatted |
+| `pnpm typecheck`, `eslint .` | clean |
+| vitest | 818 passed, 5 skipped |
+| host suite, VS Code Stable (`integration-tests/run.mjs --versions stable`) | PASS |
+| VSIX `win32-x64` | built, `verify-vsix` ok, sha256 `cf59b508f5bd513b8036059ec885fd0f224a7eba4eed2c87accfa5488b404c4c` |
+| Not run | Insiders/1.147 host suites, Remote-WSL, macOS, arm64, Remote-SSH, Dev Containers, GitHub CI (needs a push), live OAuth |
+
+### Audit summary
+
+No P0. P1 fixed: child gate on MCP Tasks, default delegation `[read]`, fail-closed bindings after prune/storage error
+(tombstones), revocation fencing on every revoke path. P2 fixed: OAuth limiter lock-out, scope drift, consent flooding,
+ceiling reset, claim-before-check, personal browser profile list, menu Enter guard, audit attribution. **Accepted residual
+risks:** (1) until a session calls `agent_claim` it has the connector principal's normal rights, so delegation scopes are
+a ceiling for claimed sessions, not a sandbox (documented; use read-only connector scopes and the asking permission
+mode); (2) the CDP port is not proven to belong to the launched Chrome (a local process could race the port);
+(3) crash orphans of managed tabs are not reaped; (4) `kill_tree` after exit can hit a reused pid; (5) on Windows the OAuth
+files rely on the default `%LOCALAPPDATA%` ACL.
+
+### Manual setup (owner)
+
+ChatGPT: sign in on Chrome once (`node scripts/dev-chrome.mjs login`), connect the CodeMCP connector over the OpenAI
+tunnel, refresh its tools whenever CodeMCP's tool list changes, then Control Center > Managed Agents > Enable (terms),
+connector name (and app id), Chrome profile folder, Check readiness. OAuth public HTTPS: see `docs/oauth.md` (stable
+HTTPS origin routed to the local origin port).
