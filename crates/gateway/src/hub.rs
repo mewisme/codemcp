@@ -469,6 +469,9 @@ impl Hub {
                 )
                 .await
                 .map_err(fail),
+            m if m.starts_with("providers.chat.") => {
+                self.chat_call(window, m, p).await.map_err(fail)
+            }
             "providers.configure" => {
                 if let Some(on) = p.get("verifyInContext").and_then(Value::as_bool) {
                     self.providers.set_verify_in_context(on);
@@ -478,6 +481,79 @@ impl Hub {
             _ => Err(ProtocolError::new(
                 ErrorCode::UnknownMethod,
                 "unknown method",
+            )),
+        }
+    }
+
+    /// Chat tabs of tasks: opened for the person (never by an MCP tool), bound to the lease of the window that asks.
+    async fn chat_call(
+        &self,
+        window: &str,
+        method: &str,
+        p: &Value,
+    ) -> Result<Value, crate::providers::ProviderError> {
+        use crate::providers::{ChatSpec, ProviderError};
+        let s = |k: &str| p.get(k).and_then(Value::as_str).unwrap_or("");
+        let attempt = p.get("attempt").and_then(Value::as_i64).unwrap_or(1);
+        match method {
+            "providers.chat.open" => {
+                let lease = self.lease().map_err(|_| {
+                    ProviderError::NeedsUser("coordination is unavailable".to_owned())
+                })?;
+                let (State::Active, Some(w), Some(ws)) = (
+                    lease.state,
+                    lease.window_id.as_deref(),
+                    lease.workspace_identity.as_deref(),
+                ) else {
+                    return Err(ProviderError::NeedsUser(
+                        "no workspace is active".to_owned(),
+                    ));
+                };
+                if w != window {
+                    return Err(ProviderError::NeedsUser(
+                        "only the window that holds the active workspace can open a task chat"
+                            .to_owned(),
+                    ));
+                }
+                self.providers
+                    .chat_open(
+                        &self.browser,
+                        window,
+                        ChatSpec {
+                            provider: s("provider"),
+                            agent_id: s("agentId"),
+                            attempt,
+                            workspace: ws,
+                            generation: u64::try_from(lease.generation).unwrap_or(0),
+                            allow_regular: p.get("allowRegular").and_then(Value::as_bool)
+                                == Some(true),
+                        },
+                    )
+                    .await
+            }
+            "providers.chat.recheck" => {
+                self.providers
+                    .chat_recheck(
+                        &self.browser,
+                        s("agentId"),
+                        attempt,
+                        p.get("allowRegular").and_then(Value::as_bool) == Some(true),
+                    )
+                    .await
+            }
+            "providers.chat.close" => Ok(self
+                .providers
+                .chat_close(&self.browser, s("agentId"), attempt)
+                .await),
+            "providers.chat.closeTask" => {
+                self.providers
+                    .chat_close_task(&self.browser, s("agentId"))
+                    .await;
+                Ok(json!({}))
+            }
+            "providers.chat.list" => Ok(self.providers.chat_list(&self.browser).await),
+            _ => Err(ProviderError::NeedsUser(
+                "unknown chat operation".to_owned(),
             )),
         }
     }

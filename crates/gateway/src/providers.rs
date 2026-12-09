@@ -40,6 +40,10 @@ pub struct ProviderDef {
     pub terms_source: &'static str,
     /// Privacy mode CodeMCP asks for before anything is sent.
     pub privacy_mode: &'static str,
+    /// Where a new chat starts.
+    pub chat_url: &'static str,
+    /// Name of the privacy mode as the provider's own UI shows it.
+    pub privacy_label: &'static str,
 }
 
 /// The two providers. Claude Chat is NOT Claude Code on the web.
@@ -54,6 +58,8 @@ pub const PROVIDERS: [ProviderDef; 2] = [
         terms_reviewed: "2026-12-09",
         terms_source: "OpenAI Terms of Use, effective 2026-01-01",
         privacy_mode: "temporary-chat-unpersonalized",
+        chat_url: "https://chatgpt.com/",
+        privacy_label: "Temporary Chat",
     },
     ProviderDef {
         id: "claude-chat",
@@ -65,6 +71,8 @@ pub const PROVIDERS: [ProviderDef; 2] = [
         terms_reviewed: "2026-12-09",
         terms_source: "Anthropic Consumer Terms, effective 2025-10-08",
         privacy_mode: "incognito-chat",
+        chat_url: "https://claude.ai/new",
+        privacy_label: "Incognito chat",
     },
 ];
 
@@ -86,6 +94,8 @@ pub enum Status {
     ConnectedVerified,
     /// Verified once, but not recently and no tab is open to renew it.
     UnknownStale,
+    /// A login screen was seen where an authenticated page was expected.
+    Expired,
 }
 
 impl Status {
@@ -96,6 +106,7 @@ impl Status {
             Self::Verifying => "verifying",
             Self::ConnectedVerified => "connected_verified",
             Self::UnknownStale => "unknown_stale",
+            Self::Expired => "expired",
         }
     }
 
@@ -105,6 +116,7 @@ impl Status {
             "verifying" => Self::Verifying,
             "connected_verified" => Self::ConnectedVerified,
             "unknown_stale" => Self::UnknownStale,
+            "expired" => Self::Expired,
             _ => Self::NotConnected,
         }
     }
@@ -243,6 +255,34 @@ const CLAUDE_SCRIPT: &str = r#"(() => {
   return JSON.stringify({ composer: !!composer, login: !!login, challenge: !!challenge, host: location.host });
 })()"#;
 
+/// Read-only: whether the provider's privacy mode is showing. Booleans and one enum only; no page text leaves the page.
+const CHATGPT_MODE_SCRIPT: &str = r#"(() => {
+  const text = (document.body ? document.body.innerText : '').slice(0, 4000);
+  const q = (s) => !!document.querySelector(s);
+  const composer = q('#prompt-textarea') || q('[data-testid="composer"]') || q('textarea[placeholder*="Message"]');
+  const login = q('[data-testid="login-button"]') || q('a[href*="/auth/login"]');
+  const privacy = /temporary chat/i.test(text);
+  const personalization = /unpersonalized/i.test(text) ? 'unpersonalized' : (/personalized/i.test(text) ? 'personalized' : 'unknown');
+  return JSON.stringify({ composer: !!composer, login: !!login, privacy, personalization, host: location.host });
+})()"#;
+
+const CLAUDE_MODE_SCRIPT: &str = r#"(() => {
+  const text = (document.body ? document.body.innerText : '').slice(0, 4000);
+  const q = (s) => !!document.querySelector(s);
+  const composer = q('[data-testid="chat-input"]') || q('div.ProseMirror[contenteditable="true"]') || q('#prompt-textarea');
+  const login = q('a[href*="/login"]') || q('[data-testid="login-with-google"]');
+  const privacy = /incognito chat/i.test(text);
+  return JSON.stringify({ composer: !!composer, login: !!login, privacy, personalization: 'not_applicable', host: location.host });
+})()"#;
+
+fn mode_script_for(id: &str) -> Option<&'static str> {
+    match id {
+        "chatgpt-web" => Some(CHATGPT_MODE_SCRIPT),
+        "claude-chat" => Some(CLAUDE_MODE_SCRIPT),
+        _ => None,
+    }
+}
+
 fn script_for(id: &str) -> Option<&'static str> {
     match id {
         "chatgpt-web" => Some(CHATGPT_SCRIPT),
@@ -251,8 +291,45 @@ fn script_for(id: &str) -> Option<&'static str> {
     }
 }
 
+/// What this provider's adapter can do, stated from the reviewed terms and from what was actually tested: nothing here is
+/// inferred from a mock page. Unattended sending and reading is not offered for either provider.
+pub fn chat_capabilities(p: &ProviderDef) -> Value {
+    json!({
+        "domains": [host_of(p.origin)],
+        "operations": {
+            "openChat": "allowed", "verifyPrivacyMode": "allowed", "verifySignIn": "allowed",
+            "sendPrompt": "person", "readReply": "person", "detectCompletion": "not_available", "attachments": "not_available",
+        },
+        "privacyMode": {"id": p.privacy_mode, "label": p.privacy_label, "supported": true, "verifiedBeforeFirstMessage": true},
+        "grade": p.grade,
+        "unattendedGrade": p.unattended_grade,
+        "terms": {"reviewed": p.terms_reviewed, "source": p.terms_source, "verdict": "unattended automation and output extraction are not permitted"},
+        "rateLimits": "not applicable: nothing is sent by CodeMCP",
+        "testedUiVersions": [],
+        "accountTypes": "not established",
+        "selectorsVerifiedOnLiveSite": false,
+    })
+}
+
 fn host_of(origin: &str) -> &str {
     origin.split_once("://").map_or(origin, |(_, r)| r)
+}
+
+/// One chat tab of one task attempt (the contract's ProviderChatSession; only the states a person-mediated chat reaches).
+#[derive(Debug, Clone)]
+struct Chat {
+    session: String,
+    provider: &'static str,
+    agent_id: String,
+    attempt: i64,
+    workspace: String,
+    generation: u64,
+    mode_requested: &'static str,
+    mode_verified: bool,
+    regular_consent: bool,
+    personalization: String,
+    opened_at: u64,
+    last_activity_at: u64,
 }
 
 /// The providers' records and the operations on them.
@@ -261,6 +338,8 @@ pub struct Providers {
     records: Mutex<BTreeMap<String, AuthRecord>>,
     /// Login sessions this process opened (never persisted: a restart has no open tabs).
     logins: Mutex<HashMap<String, String>>,
+    /// Chat tabs by task attempt (`agent:attempt`): tab, privacy mode as requested and as verified, consent.
+    chats: Mutex<HashMap<String, Chat>>,
     gates: Mutex<HashMap<String, Arc<tokio::sync::Mutex<()>>>>,
     ttl_ms: u64,
     verify_in_context: AtomicBool,
@@ -285,6 +364,7 @@ impl Providers {
             path,
             records: Mutex::new(records),
             logins: Mutex::default(),
+            chats: Mutex::default(),
             gates: Mutex::default(),
             ttl_ms,
             verify_in_context: AtomicBool::new(true),
@@ -437,6 +517,7 @@ impl Providers {
         v["privacyMode"] = json!(p.privacy_mode);
         v["loginTabOpen"] = json!(tab);
         v["ttlMs"] = json!(self.ttl_ms);
+        v["capabilities"] = chat_capabilities(p);
         v
     }
 
@@ -635,6 +716,282 @@ impl Providers {
             "The Integrated Browser's data belongs to the editor; sign out on the website or clear browser data in the editor to remove it."
         );
         Ok(v)
+    }
+}
+
+/// What to open a chat for.
+pub struct ChatSpec<'a> {
+    /// Provider id.
+    pub provider: &'a str,
+    /// Task the chat serves.
+    pub agent_id: &'a str,
+    /// Attempt of the task (a new attempt is a NEW conversation).
+    pub attempt: i64,
+    /// Workspace identity of the activation the chat is bound to.
+    pub workspace: &'a str,
+    /// Activation generation the chat is bound to.
+    pub generation: u64,
+    /// The person agreed to use an ordinary, history-keeping chat when the privacy mode cannot be shown.
+    pub allow_regular: bool,
+}
+
+fn chat_key(agent: &str, attempt: i64) -> String {
+    format!("{agent}:{attempt}")
+}
+
+fn mode_evidence(v: &Value) -> (bool, bool, bool, String) {
+    (
+        v["composer"].as_bool() == Some(true),
+        v["login"].as_bool() == Some(true),
+        v["privacy"].as_bool() == Some(true),
+        v["personalization"]
+            .as_str()
+            .unwrap_or("unknown")
+            .to_owned(),
+    )
+}
+
+impl Providers {
+    fn chat_json(&self, c: &Chat, alive: bool) -> Value {
+        let ready = alive && (c.mode_verified || c.regular_consent);
+        json!({
+            "provider": c.provider, "browserSessionId": c.session, "conversationId": Value::Null, "agentId": c.agent_id,
+            "attempt": c.attempt, "workspaceIdentity": c.workspace, "generation": c.generation,
+            "modeRequested": c.mode_requested,
+            "modeVerified": if c.mode_verified { json!(c.mode_requested) } else { json!(null) },
+            "modeUsed": if c.mode_verified { c.mode_requested } else if c.regular_consent { "regular" } else { "none" },
+            "regularChatConsent": c.regular_consent, "personalization": c.personalization,
+            "state": if alive { "requires_user_action" } else { "interrupted" },
+            "readyToSend": ready,
+            "needs": if !alive { "the chat tab was closed" } else if ready { "send the prompt yourself in the tab, then paste the reply into CodeMCP" } else { "switch the chat to its privacy mode in the tab, or choose to use an ordinary chat" },
+            "createdAt": c.opened_at, "lastActivityAt": c.last_activity_at,
+        })
+    }
+
+    /// Opens a NEW chat tab for one task attempt and shows whether the privacy mode is on BEFORE anything can be sent.
+    /// CodeMCP never sends the prompt: the person does. Without the mode, nothing is allowed unless the person says so.
+    pub async fn chat_open(
+        &self,
+        m: &Manager,
+        window: &str,
+        spec: ChatSpec<'_>,
+    ) -> Result<Value, ProviderError> {
+        let p = provider(spec.provider).ok_or(ProviderError::Unknown)?;
+        let gate = self.gate(p.id);
+        let _g = gate.lock().await;
+        self.sweep(m).await;
+        let key = chat_key(spec.agent_id, spec.attempt);
+        let existing = self
+            .chats
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .get(&key)
+            .cloned();
+        if let Some(c) = existing {
+            if m.is_alive(&c.session) {
+                return Ok(self.chat_json(&c, true));
+            }
+            self.chats
+                .lock()
+                .unwrap_or_else(std::sync::PoisonError::into_inner)
+                .remove(&key);
+        }
+        let rec = self.record(p.id);
+        let tab = self.login_session(m, p.id).is_some();
+        match self.effective(&rec, tab, now_ms()) {
+            Status::ConnectedVerified | Status::UnknownStale => {}
+            _ => {
+                return Err(ProviderError::NeedsUser(
+                    "awaiting_login: sign in to this provider first (Settings, Providers); a chat is only opened for a signed-in profile".to_owned(),
+                ));
+            }
+        }
+        if tab && m.settings().backend == AdapterId::External {
+            return Err(ProviderError::NeedsUser(
+                "the sign-in tab still uses this provider's profile; finish it (Done) before a chat can open".to_owned(),
+            ));
+        }
+        let adapter = m.settings().backend;
+        let session = m
+            .open(OpenSpec {
+                owner: USER_OWNER,
+                workspace: spec.workspace,
+                generation: Some(spec.generation),
+                window_id: window,
+                adapter,
+                provider: Some(p.id),
+                auth_profile: (adapter == AdapterId::External).then_some(p.id),
+                task_id: Some(spec.agent_id),
+                allowed_origins: Some(vec![self.origin(p)]),
+                url: Some(&self.chat_start(p)),
+            })
+            .await
+            .map_err(ProviderError::Browser)?;
+        let script = mode_script_for(p.id).ok_or(ProviderError::Unknown)?;
+        let seen = match m
+            .observe(USER_OWNER, Some(spec.generation), &session.id, script)
+            .await
+        {
+            Ok(v) => v,
+            Err(e) => {
+                m.close(USER_OWNER, &session.id).await;
+                return Err(ProviderError::Browser(e));
+            }
+        };
+        let (composer, login, privacy, personalization) = mode_evidence(&seen);
+        let on_host = seen["host"].as_str() == Some(host_of(&self.origin(p)));
+        if login || !composer || !on_host {
+            // A normal chat open is where an old verification gets tested again: the login screen means it is over.
+            m.close(USER_OWNER, &session.id).await;
+            let _ = self.update(p.id, |r| {
+                if login {
+                    r.status = Status::Expired;
+                }
+                r.last_error_code =
+                    Some(if login { "login_screen" } else { "no_composer" }.to_owned());
+            });
+            return Err(ProviderError::NeedsUser(
+                "awaiting_login: the provider shows its sign-in page; sign in again (Settings, Providers)".to_owned(),
+            ));
+        }
+        let now = now_ms();
+        let _ = self.update(p.id, |r| {
+            r.status = Status::ConnectedVerified;
+            r.last_verified_at = Some(now);
+            r.verification_method = Some("in-context-ui".to_owned());
+            r.last_error_code = None;
+        });
+        let chat = Chat {
+            session: session.id,
+            provider: p.id,
+            agent_id: spec.agent_id.to_owned(),
+            attempt: spec.attempt,
+            workspace: spec.workspace.to_owned(),
+            generation: spec.generation,
+            mode_requested: p.privacy_mode,
+            mode_verified: privacy,
+            regular_consent: !privacy && spec.allow_regular,
+            personalization,
+            opened_at: now,
+            last_activity_at: now,
+        };
+        self.chats
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .insert(key, chat.clone());
+        Ok(self.chat_json(&chat, true))
+    }
+
+    /// Looks at the open chat tab again (the person may have switched the privacy mode on) and reports where it stands.
+    pub async fn chat_recheck(
+        &self,
+        m: &Manager,
+        agent_id: &str,
+        attempt: i64,
+        allow_regular: bool,
+    ) -> Result<Value, ProviderError> {
+        let key = chat_key(agent_id, attempt);
+        let chat = self
+            .chats
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .get(&key)
+            .cloned();
+        let Some(mut c) = chat else {
+            return Err(ProviderError::NeedsUser(
+                "there is no chat tab for this task attempt".to_owned(),
+            ));
+        };
+        let p = provider(c.provider).ok_or(ProviderError::Unknown)?;
+        if !m.is_alive(&c.session) {
+            self.chats
+                .lock()
+                .unwrap_or_else(std::sync::PoisonError::into_inner)
+                .remove(&key);
+            return Ok(self.chat_json(&c, false));
+        }
+        let script = mode_script_for(p.id).ok_or(ProviderError::Unknown)?;
+        let seen = m
+            .observe(USER_OWNER, Some(c.generation), &c.session, script)
+            .await
+            .map_err(ProviderError::Browser)?;
+        let (_, login, privacy, personalization) = mode_evidence(&seen);
+        if login {
+            return Err(ProviderError::NeedsUser(
+                "awaiting_login: the provider shows its sign-in page".to_owned(),
+            ));
+        }
+        c.mode_verified = privacy;
+        c.regular_consent = !privacy && (allow_regular || c.regular_consent);
+        c.personalization = personalization;
+        c.last_activity_at = now_ms();
+        self.chats
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .insert(key, c.clone());
+        Ok(self.chat_json(&c, true))
+    }
+
+    /// Closes the chat tab of one attempt (the profile and the sign-in stay).
+    pub async fn chat_close(&self, m: &Manager, agent_id: &str, attempt: i64) -> Value {
+        let c = self
+            .chats
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .remove(&chat_key(agent_id, attempt));
+        if let Some(c) = &c {
+            m.close(USER_OWNER, &c.session).await;
+        }
+        json!({"closed": c.is_some()})
+    }
+
+    /// Closes the chat tabs of every attempt of a task.
+    pub async fn chat_close_task(&self, m: &Manager, agent_id: &str) {
+        let keys: Vec<(String, String)> = self
+            .chats
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .iter()
+            .filter(|(_, c)| c.agent_id == agent_id)
+            .map(|(k, c)| (k.clone(), c.session.clone()))
+            .collect();
+        for (k, s) in keys {
+            self.chats
+                .lock()
+                .unwrap_or_else(std::sync::PoisonError::into_inner)
+                .remove(&k);
+            m.close(USER_OWNER, &s).await;
+        }
+    }
+
+    /// The chats that are open now (a closed tab or a handoff makes a chat disappear).
+    pub async fn chat_list(&self, m: &Manager) -> Value {
+        self.sweep(m).await;
+        let all: Vec<Chat> = self
+            .chats
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .values()
+            .cloned()
+            .collect();
+        let mut alive = Vec::new();
+        for c in all {
+            if m.is_alive(&c.session) {
+                alive.push(self.chat_json(&c, true));
+            } else {
+                self.chats
+                    .lock()
+                    .unwrap_or_else(std::sync::PoisonError::into_inner)
+                    .remove(&chat_key(&c.agent_id, c.attempt));
+            }
+        }
+        json!({"chats": alive})
+    }
+
+    fn chat_start(&self, p: &ProviderDef) -> String {
+        self.overrides
+            .get(p.id)
+            .map_or_else(|| p.chat_url.to_owned(), |o| format!("{}/", o.0))
     }
 }
 

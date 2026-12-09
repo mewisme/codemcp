@@ -27,7 +27,23 @@ fn mock_provider() -> String {
                 let n = s.read(&mut b).unwrap_or(0);
                 let req = String::from_utf8_lossy(&b[..n]).to_string();
                 let path = req.split_whitespace().nth(1).unwrap_or("/").to_owned();
-                let authed = req.to_lowercase().contains("auth=1");
+                let lower = req.to_lowercase();
+                let authed = lower.contains("auth=1");
+                let temp = lower.contains("temp=1");
+                if path.starts_with("/toggle-temp") {
+                    let _ = write!(
+                        s,
+                        "HTTP/1.1 302 Found\r\nSet-Cookie: temp=1; Path=/\r\nLocation: /\r\nContent-Length: 0\r\nConnection: close\r\n\r\n"
+                    );
+                    return;
+                }
+                if path.starts_with("/logout") {
+                    let _ = write!(
+                        s,
+                        "HTTP/1.1 302 Found\r\nSet-Cookie: auth=0; Path=/; Max-Age=0\r\nLocation: /\r\nContent-Length: 0\r\nConnection: close\r\n\r\n"
+                    );
+                    return;
+                }
                 if path.starts_with("/do-login") {
                     let _ = write!(
                         s,
@@ -35,10 +51,15 @@ fn mock_provider() -> String {
                     );
                     return;
                 }
+                let chat = if temp {
+                    "<title>Chat</title><p>Temporary Chat</p><textarea id=\"prompt-textarea\"></textarea>".to_owned()
+                } else {
+                    "<title>Chat</title><textarea id=\"prompt-textarea\"></textarea>".to_owned()
+                };
                 let body = if path.starts_with("/challenge") {
                     "<title>Just a moment...</title><p>checking</p>"
                 } else if authed {
-                    "<title>Chat</title><textarea id=\"prompt-textarea\"></textarea>"
+                    chat.as_str()
                 } else {
                     "<title>Welcome</title><a href=\"/auth/login\" data-testid=\"login-button\">Log in</a>"
                 };
@@ -127,7 +148,7 @@ impl Rig {
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
 async fn sign_in_is_verified_in_context_survives_the_tab_and_ages_without_opening_a_browser() {
-    let Some(r) = rig("prov-life", Duration::from_millis(700)).await else {
+    let Some(r) = rig("prov-life", Duration::from_millis(3000)).await else {
         return;
     };
     // Before anything: not connected, and listing the status opens nothing.
@@ -176,7 +197,7 @@ async fn sign_in_is_verified_in_context_survives_the_tab_and_ages_without_openin
     assert!(r.dir.join("browser-profiles/auth/chatgpt-web").exists());
 
     // With no tab to renew it, the verification ages into "unknown", never into a fresh "connected"; nothing was launched.
-    tokio::time::sleep(Duration::from_millis(900)).await;
+    tokio::time::sleep(Duration::from_millis(3300)).await;
     let aged = r.status("chatgpt-web").await;
     assert_eq!(aged["status"], "unknown_stale", "{aged}");
     assert_eq!(aged["storedStatus"], "connected_verified");
@@ -359,6 +380,166 @@ async fn reading_the_page_can_be_switched_off_and_then_nothing_is_read() {
         r.status("chatgpt-web").await["status"],
         "login_in_progress",
         "no evidence means no connected state"
+    );
+    r.g.shutdown().await;
+}
+
+async fn signed_in(r: &Rig, provider: &str) {
+    r.call("providers.login", provider).await;
+    r.human_signs_in(provider).await;
+    assert_eq!(
+        r.call("providers.finish", provider).await["status"],
+        "connected_verified"
+    );
+}
+
+async fn chat(r: &Rig, agent: &str, attempt: i64, allow_regular: bool) -> Value {
+    let x = r
+        .w
+        .request(
+            "providers.chat.open",
+            json!({"provider": "chatgpt-web", "agentId": agent, "attempt": attempt, "allowRegular": allow_regular}),
+        )
+        .await;
+    x.error.map_or(x.payload, |e| json!({"error": e.message}))
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn a_task_chat_needs_a_signed_in_profile_and_shows_the_privacy_mode_before_anything_can_be_sent()
+ {
+    let Some(r) = rig("prov-chat", Duration::from_secs(3600)).await else {
+        return;
+    };
+    // Not signed in: no tab is opened at all.
+    let early = chat(&r, "agent-1", 1, false).await;
+    assert!(
+        early["error"]
+            .as_str()
+            .unwrap()
+            .starts_with("awaiting_login"),
+        "{early}"
+    );
+    assert_eq!(r.hub().browser.count(), 0);
+
+    signed_in(&r, "chatgpt-web").await;
+    // The chat opens in an owned tab, but the privacy mode is NOT on: nothing may be sent yet.
+    let c = chat(&r, "agent-1", 1, false).await;
+    assert_eq!(c["readyToSend"], false, "{c}");
+    assert_eq!(c["modeVerified"], Value::Null);
+    assert_eq!(c["modeUsed"], "none");
+    assert_eq!(c["modeRequested"], "temporary-chat-unpersonalized");
+    assert!(c["needs"].as_str().unwrap().contains("privacy mode"));
+    assert_eq!(c["regularChatConsent"], false);
+    assert_eq!(r.hub().browser.count(), 1);
+    let summary = r.hub().browser.summaries();
+    assert!(
+        summary[0].generation.is_some(),
+        "a chat tab is bound to the workspace activation"
+    );
+    assert_eq!(summary[0].task_id.as_deref(), Some("agent-1"));
+    // Re-opening for the same attempt reuses the tab (no duplicate chat).
+    assert_eq!(
+        chat(&r, "agent-1", 1, false).await["browserSessionId"],
+        c["browserSessionId"]
+    );
+    assert_eq!(r.hub().browser.count(), 1);
+
+    // The person switches the mode on in the tab; a re-check shows it, still without sending anything.
+    let id = c["browserSessionId"].as_str().unwrap().to_owned();
+    let generation = summary[0].generation;
+    r.hub()
+        .browser
+        .navigate(
+            "~editor-user",
+            generation,
+            &id,
+            &format!("{}/toggle-temp", r.base),
+        )
+        .await
+        .unwrap();
+    let ok =
+        r.w.request(
+            "providers.chat.recheck",
+            json!({"agentId": "agent-1", "attempt": 1}),
+        )
+        .await
+        .payload;
+    assert_eq!(ok["readyToSend"], true, "{ok}");
+    assert_eq!(ok["modeVerified"], "temporary-chat-unpersonalized");
+    assert_eq!(ok["modeUsed"], "temporary-chat-unpersonalized");
+    assert_eq!(ok["regularChatConsent"], false);
+    assert_eq!(
+        ok["personalization"], "unknown",
+        "an unpersonalized setting that is not shown is not claimed"
+    );
+
+    // A new attempt is a NEW conversation; an ordinary chat needs the person's explicit say-so and says so.
+    r.w.request(
+        "providers.chat.close",
+        json!({"agentId": "agent-1", "attempt": 1}),
+    )
+    .await;
+    assert_eq!(r.hub().browser.count(), 0);
+    let regular = chat(&r, "agent-1", 2, true).await;
+    assert_eq!(regular["readyToSend"], true, "{regular}");
+    assert_eq!(regular["modeUsed"], "regular");
+    assert_eq!(regular["regularChatConsent"], true);
+    assert_eq!(regular["modeVerified"], Value::Null);
+    assert_ne!(regular["browserSessionId"], c["browserSessionId"]);
+    r.g.shutdown().await;
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn an_expired_sign_in_is_found_when_a_chat_opens_and_a_handoff_closes_the_chat() {
+    let Some(r) = rig("prov-expire", Duration::from_secs(3600)).await else {
+        return;
+    };
+    signed_in(&r, "chatgpt-web").await;
+    // The provider signs the profile out behind our back (the person did it on the website).
+    r.call("providers.login", "chatgpt-web").await;
+    let id = r.hub().browser.provider_sessions("chatgpt-web")[0].clone();
+    r.hub()
+        .browser
+        .navigate("~editor-user", None, &id, &format!("{}/logout", r.base))
+        .await
+        .unwrap();
+    r.call("providers.finish", "chatgpt-web").await;
+    let c = chat(&r, "agent-2", 1, false).await;
+    assert!(
+        c["error"].as_str().unwrap().starts_with("awaiting_login"),
+        "{c}"
+    );
+    let s = r.status("chatgpt-web").await;
+    assert_eq!(
+        s["status"], "expired",
+        "a login screen where a chat should be ends the verification: {s}"
+    );
+    assert_eq!(r.hub().browser.count(), 0, "the chat tab was closed again");
+
+    // Sign in again; open a chat; a handoff to another window closes it (chat tabs belong to a workspace activation).
+    signed_in(&r, "chatgpt-web").await;
+    assert_eq!(chat(&r, "agent-2", 2, false).await["readyToSend"], false);
+    assert_eq!(r.hub().browser.count(), 1);
+    let b = Client::connect(&r.dir, "wb", window()).await;
+    b.register("/proj/b").await;
+    assert_eq!(b.activate().await.payload["result"], "completed");
+    let mut open = 1;
+    for _ in 0..30 {
+        open = r.w.request("providers.chat.list", json!({})).await.payload["chats"]
+            .as_array()
+            .unwrap()
+            .len();
+        if open == 0 {
+            break;
+        }
+        tokio::time::sleep(Duration::from_millis(100)).await;
+    }
+    assert_eq!(open, 0, "the chat of the old activation is gone");
+    assert_eq!(r.hub().browser.count(), 0);
+    assert_eq!(
+        r.status("chatgpt-web").await["status"],
+        "connected_verified",
+        "the sign-in survives the handoff"
     );
     r.g.shutdown().await;
 }
