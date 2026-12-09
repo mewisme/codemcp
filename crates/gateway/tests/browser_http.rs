@@ -280,3 +280,94 @@ async fn by_default_the_integrated_browser_is_used_and_nothing_else_is_ever_star
     );
     g.shutdown().await;
 }
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn the_user_discovers_probes_enables_and_selects_an_installed_browser() {
+    if !have_browser() {
+        return;
+    }
+    let dir = temp_state_dir("browser-http5");
+    let g = start(cfg(&dir)).await.unwrap();
+    let (r, _) = window(true);
+    let w = Client::connect(&dir, "wa", r).await;
+    w.register("/proj/a").await;
+    w.activate().await;
+    let m = endpoint_of(&dir);
+
+    let found = w.request("browser.detect", json!({})).await.payload["candidates"]
+        .as_array()
+        .unwrap()
+        .clone();
+    let system = found
+        .iter()
+        .find(|c| c["trust"] == "system")
+        .unwrap()
+        .clone();
+    assert_eq!(system["probe"]["state"], "unprobed");
+    assert_eq!(system["selected"], false);
+
+    // Everything is off until the user turns it on: nothing is started, and nothing is picked automatically.
+    let st = w.request("browser.status", json!({})).await.payload;
+    assert_eq!(st["backend"], "integrated");
+    assert_eq!(st["externalEnabled"], false);
+    assert_eq!(st["adapters"][1]["state"], "disabled");
+
+    // Probing starts the program once in a private profile and tells the truth about it.
+    let probe = w
+        .request("browser.probe", json!({"id": system["id"]}))
+        .await
+        .payload;
+    assert_eq!(probe["ok"], true, "{probe}");
+    assert!(probe["product"].as_str().unwrap().contains('/'));
+
+    // Bad configuration is refused; a good one selects the browser and the backend.
+    let bad = w
+        .request("browser.configure", json!({"backend": "embedded"}))
+        .await;
+    assert_eq!(
+        bad.error.unwrap().code,
+        codemcp_protocol::ErrorCode::InvalidRequest
+    );
+    let bad = w
+        .request("browser.probe", json!({"path": "relative/chrome"}))
+        .await;
+    assert_eq!(
+        bad.error.unwrap().code,
+        codemcp_protocol::ErrorCode::InvalidRequest
+    );
+    let ok = w
+        .request(
+            "browser.configure",
+            json!({"backend": "external", "externalEnabled": true, "externalExecutable": probe["path"], "headless": true}),
+        )
+        .await;
+    assert!(ok.error.is_none(), "{ok:?}");
+    let st = w.request("browser.status", json!({})).await.payload;
+    assert_eq!(st["adapters"][1]["state"], "available");
+    let found = w.request("browser.detect", json!({})).await.payload["candidates"]
+        .as_array()
+        .unwrap()
+        .clone();
+    let chosen = found.iter().find(|c| c["id"] == system["id"]).unwrap();
+    assert_eq!(chosen["selected"], true);
+    assert_eq!(chosen["probe"]["state"], "ok");
+
+    // The tools now use the chosen browser (the approval is answered by the test window).
+    let base = site();
+    let opened = tool(&m, "browser_open", json!({"url": format!("{base}/")})).await;
+    assert_eq!(opened["isError"], false, "{opened}");
+    let sid = opened["structuredContent"]["sessionId"]
+        .as_str()
+        .unwrap()
+        .to_owned();
+    let listed = w.request("browser.status", json!({})).await.payload;
+    assert_eq!(listed["sessions"][0]["adapter"], "external");
+    tool(&m, "browser_close", json!({"sessionId": sid})).await;
+
+    // Turning it off again stops new sessions from starting.
+    w.request("browser.configure", json!({"externalEnabled": false}))
+        .await;
+    let r = tool(&m, "browser_open", json!({"url": format!("{base}/")})).await;
+    assert_eq!(code(&r), "UnsupportedCapability", "{r}");
+    g.shutdown().await;
+}

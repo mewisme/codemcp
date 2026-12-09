@@ -9,7 +9,7 @@ use crate::adapter::{
     AdapterId, AdapterStatus, Cap, Capabilities, IntegratedProvider, external_capabilities,
     integrated_capabilities,
 };
-use crate::detect::detect_executable;
+use crate::detect::{ProbeOutcome, detect_executable, probe_executable};
 use crate::error::BrowserError;
 use crate::launch::{CALL, Connection, ExternalLaunch, connect_integrated, launch_external};
 use crate::page::{SNAPSHOT_JS, focus_js, locate_js, valid_ref};
@@ -168,6 +168,8 @@ struct Inner {
     current: CurrentGeneration,
     integrated: Option<Arc<dyn IntegratedProvider>>,
     sessions: Mutex<HashMap<String, Arc<Session>>>,
+    /// Latest DevTools probe result per canonical program path (a probe is always an explicit user action).
+    probes: Mutex<HashMap<PathBuf, ProbeOutcome>>,
     seq: AtomicU64,
     launching: AtomicU64,
 }
@@ -213,6 +215,7 @@ impl Manager {
                 current,
                 integrated,
                 sessions: Mutex::default(),
+                probes: Mutex::default(),
                 seq: AtomicU64::new(1),
                 launching: AtomicU64::new(0),
             }),
@@ -263,7 +266,11 @@ impl Manager {
                 adapter: AdapterId::Integrated,
                 state: "available",
                 reason: p.reason,
-                capabilities: integrated_capabilities(if p.verified { Cap::Yes } else { Cap::Unknown }),
+                capabilities: integrated_capabilities(if p.verified {
+                    Cap::Yes
+                } else {
+                    Cap::Unknown
+                }),
             },
             Ok(Ok(p)) => unavailable(
                 "unsupported",
@@ -303,13 +310,54 @@ impl Manager {
                 "the selected browser program no longer exists",
                 Cap::No,
             ),
-            Some(_) => AdapterStatus {
-                adapter: AdapterId::External,
-                state: "available",
-                reason: None,
-                capabilities: external_capabilities(Cap::Yes),
+            Some(p) => match self.probe_result(p) {
+                Some(r) if r.ok => AdapterStatus {
+                    adapter: AdapterId::External,
+                    state: "available",
+                    reason: None,
+                    capabilities: external_capabilities(Cap::Yes),
+                },
+                Some(r) => st(
+                    "unavailable",
+                    r.reason.as_deref().unwrap_or("the DevTools probe failed"),
+                    Cap::No,
+                ),
+                None => st(
+                    "available",
+                    "selected but not probed yet; use Test to prove it can be driven",
+                    Cap::Unknown,
+                ),
             },
         }
+    }
+
+    /// Latest probe result for a program (looked up by canonical path).
+    pub fn probe_result(&self, path: &std::path::Path) -> Option<ProbeOutcome> {
+        let key = std::fs::canonicalize(path).ok()?;
+        lock(&self.inner.probes).get(&key).cloned()
+    }
+
+    /// The user's "probe this browser" action: starts the program once in a private profile and remembers the result.
+    pub async fn probe(&self, path: &std::path::Path, consent: bool) -> ProbeOutcome {
+        let outcome = probe_executable(
+            path,
+            &self.inner.cfg.profile_root,
+            consent,
+            Duration::from_secs(25),
+        )
+        .await;
+        // A refusal for lack of consent is not a verdict on the browser.
+        if (outcome.ok
+            || !outcome
+                .reason
+                .as_deref()
+                .unwrap_or("")
+                .starts_with("needs consent"))
+            && let Ok(key) = std::fs::canonicalize(path)
+        {
+            lock(&self.inner.probes).insert(key, outcome.clone());
+        }
+        outcome
     }
 
     /// Opens and closes one throw-away connection on `adapter` to prove it works (a user's "Test" action). Uses exactly
@@ -487,6 +535,7 @@ impl Manager {
                     dir,
                     keep_dir: keep,
                     headless: st.headless,
+                    startup: Duration::from_secs(25),
                 })
                 .await
             }

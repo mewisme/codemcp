@@ -42,6 +42,8 @@ pub(crate) struct ExternalLaunch<'a> {
     pub dir: PathBuf,
     pub keep_dir: bool,
     pub headless: bool,
+    /// How long the browser may take to publish its DevTools endpoint.
+    pub startup: Duration,
 }
 
 pub(crate) async fn launch_external(spec: ExternalLaunch<'_>) -> Result<Connection, BrowserError> {
@@ -85,7 +87,7 @@ pub(crate) async fn launch_external(spec: ExternalLaunch<'_>) -> Result<Connecti
         keep_dir: spec.keep_dir,
         pid,
     };
-    let ws = match wait_for_endpoint(&spec.dir, &mut raw).await {
+    let ws = match wait_for_endpoint(&spec.dir, &mut raw, spec.startup).await {
         Ok(u) => u,
         Err(e) => {
             raw.abandon().await;
@@ -275,9 +277,13 @@ pub(crate) async fn kill_tree(pid: u32) {
         .await;
 }
 
-async fn wait_for_endpoint(dir: &Path, launch: &mut RawLaunch) -> Result<String, BrowserError> {
+async fn wait_for_endpoint(
+    dir: &Path,
+    launch: &mut RawLaunch,
+    startup: Duration,
+) -> Result<String, BrowserError> {
     let file = dir.join("DevToolsActivePort");
-    let end = Instant::now() + Duration::from_secs(25);
+    let end = Instant::now() + startup;
     loop {
         if let Ok(text) = tokio::fs::read_to_string(&file).await {
             let mut l = text.lines();

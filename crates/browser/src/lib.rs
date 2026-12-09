@@ -18,7 +18,10 @@ pub use adapter::{
     AdapterId, AdapterStatus, BoxFut, Cap, Capabilities, IntegratedProbe, IntegratedProvider,
 };
 pub use cdp::is_loopback_ws;
-pub use detect::detect_executable;
+pub use detect::{
+    Candidate, ProbeOutcome, Source, build_candidates, candidate_for_path, detect_executable,
+    discover, is_system_location, probe_executable,
+};
 pub use error::BrowserError;
 pub use manager::{
     Config, CurrentGeneration, Manager, OpenSpec, SessionInfo, SessionSummary, Settings, Snapshot,

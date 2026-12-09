@@ -17,3 +17,8 @@ tokio-tungstenite = "0.30"
 
 [lints]
 workspace = true
+
+[[bin]]
+name = "fake-browser"
+path = "tests/support/fake_browser.rs"
+test = false

@@ -296,6 +296,8 @@ impl Hub {
             "browser.configure" => self.browser_configure(&req.payload),
             "browser.status" => Ok(self.browser_status(window).await),
             "browser.test" => self.browser_test(window, &req.payload).await,
+            "browser.detect" => self.browser_detect().await,
+            "browser.probe" => self.browser_probe(&req.payload).await,
             "tunnel.openai.configure" => self.tunnel_configure(&req.payload),
             "tunnel.openai.clear" => self.tunnels().map(|t| t.clear()),
             "tunnel.openai.status" => self.tunnels().map(|t| t.status()),
@@ -344,17 +346,83 @@ impl Hub {
         Ok(json!({"backend": backend.as_str()}))
     }
 
+    /// Installed browsers found on this machine with what is known about each (nothing is started).
+    async fn browser_detect(&self) -> Result<Value, ProtocolError> {
+        let mut found = tokio::task::spawn_blocking(codemcp_browser::discover)
+            .await
+            .map_err(|_| ProtocolError::new(ErrorCode::Internal, "browser discovery failed"))?;
+        let selected = self.browser.settings().external_executable;
+        let selected = selected.and_then(|p| std::fs::canonicalize(p).ok());
+        if let Some(sel) = &selected
+            && !found.iter().any(|c| &c.path == sel)
+            && let Some(extra) = codemcp_browser::candidate_for_path(sel)
+        {
+            found.push(extra);
+        }
+        let list: Vec<Value> = found
+            .iter()
+            .map(|c| {
+                let probe = self.browser.probe_result(&c.path);
+                json!({
+                    "id": c.id, "vendor": c.vendor, "name": c.name, "source": c.source.as_str(),
+                    "trust": c.trust, "version": c.version,
+                    "selected": selected.as_ref() == Some(&c.path),
+                    "probe": probe.map_or(json!({"state": "unprobed"}), |p| {
+                        let mut v = p.to_json();
+                        v["state"] = json!(if p.ok { "ok" } else { "failed" });
+                        v
+                    }),
+                })
+            })
+            .collect();
+        Ok(json!({"candidates": list}))
+    }
+
+    /// Probes one browser (by discovered id or by an absolute path the user typed). Starts it once in a private profile.
+    async fn browser_probe(&self, p: &Value) -> Result<Value, ProtocolError> {
+        let bad = |m: &str| ProtocolError::new(ErrorCode::InvalidRequest, m);
+        let consent = p.get("consent").and_then(Value::as_bool) == Some(true);
+        let candidate = if let Some(id) = p.get("id").and_then(Value::as_str) {
+            tokio::task::spawn_blocking(codemcp_browser::discover)
+                .await
+                .map_err(|_| ProtocolError::new(ErrorCode::Internal, "browser discovery failed"))?
+                .into_iter()
+                .find(|c| c.id == id)
+                .ok_or_else(|| bad("no such browser; rescan"))?
+        } else if let Some(path) = p.get("path").and_then(Value::as_str) {
+            let path = std::path::Path::new(path);
+            if !path.is_absolute() {
+                return Err(bad("the browser path must be absolute"));
+            }
+            codemcp_browser::candidate_for_path(path)
+                .ok_or_else(|| bad("that path is not a program"))?
+        } else {
+            return Err(bad("name a browser by id or path"));
+        };
+        let out = self.browser.probe(&candidate.path, consent).await;
+        let mut v = out.to_json();
+        v["id"] = json!(candidate.id);
+        v["trust"] = json!(candidate.trust);
+        v["path"] = json!(candidate.path.to_string_lossy());
+        Ok(v)
+    }
+
     /// The user's "Test" action: opens and closes one throw-away connection on the chosen backend.
     async fn browser_test(&self, window: &str, p: &Value) -> Result<Value, ProtocolError> {
         let adapter = match p.get("adapter").and_then(Value::as_str) {
             None => self.browser.settings().backend,
             Some(a) => AdapterId::parse(a).ok_or_else(|| {
-                ProtocolError::new(ErrorCode::InvalidRequest, "adapter must be integrated or external")
+                ProtocolError::new(
+                    ErrorCode::InvalidRequest,
+                    "adapter must be integrated or external",
+                )
             })?,
         };
         Ok(match self.browser.probe_adapter(adapter, window).await {
             Ok(()) => json!({"adapter": adapter.as_str(), "ok": true}),
-            Err(e) => json!({"adapter": adapter.as_str(), "ok": false, "kind": e.kind(), "message": e.to_string()}),
+            Err(e) => {
+                json!({"adapter": adapter.as_str(), "ok": false, "kind": e.kind(), "message": e.to_string()})
+            }
         })
     }
 

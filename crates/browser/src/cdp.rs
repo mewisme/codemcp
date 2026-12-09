@@ -6,7 +6,7 @@ use std::collections::HashMap;
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
-use tokio::sync::{broadcast, mpsc, oneshot};
+use tokio::sync::{mpsc, oneshot};
 use tokio_tungstenite::tungstenite::Message;
 
 type Pending = Arc<Mutex<HashMap<u64, oneshot::Sender<Result<Value, String>>>>>;
@@ -34,7 +34,6 @@ pub fn is_loopback_ws(url: &str) -> bool {
 pub struct Cdp {
     out: mpsc::UnboundedSender<Message>,
     pending: Pending,
-    events: broadcast::Sender<Value>,
     next: AtomicU64,
     closed: Arc<AtomicBool>,
 }
@@ -58,7 +57,6 @@ impl Cdp {
         let (mut sink, mut stream) = ws.split();
         let (out, mut rx) = mpsc::unbounded_channel::<Message>();
         let pending: Pending = Arc::default();
-        let (events, _) = broadcast::channel(256);
         let closed = Arc::new(AtomicBool::new(false));
         tokio::spawn(async move {
             while let Some(m) = rx.recv().await {
@@ -67,7 +65,7 @@ impl Cdp {
                 }
             }
         });
-        let (p, ev, cl) = (pending.clone(), events.clone(), closed.clone());
+        let (p, cl) = (pending.clone(), closed.clone());
         tokio::spawn(async move {
             while let Some(Ok(msg)) = stream.next().await {
                 let Message::Text(t) = msg else { continue };
@@ -85,8 +83,6 @@ impl Cdp {
                         };
                         let _ = tx.send(r);
                     }
-                } else {
-                    let _ = ev.send(v);
                 }
             }
             cl.store(true, Ordering::SeqCst);
@@ -100,7 +96,6 @@ impl Cdp {
         Ok(Self {
             out,
             pending,
-            events,
             next: AtomicU64::new(1),
             closed,
         })
@@ -109,11 +104,6 @@ impl Cdp {
     /// Whether the connection ended (browser exited or crashed).
     pub fn is_closed(&self) -> bool {
         self.closed.load(Ordering::SeqCst)
-    }
-
-    /// Event stream (messages without an id).
-    pub fn subscribe(&self) -> broadcast::Receiver<Value> {
-        self.events.subscribe()
     }
 
     /// Closes the connection without touching the browser.
