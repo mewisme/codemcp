@@ -89,22 +89,22 @@ export function registerManagement(context: vscode.ExtensionContext, d: ManageDe
     await vscode.window.showQuickPick(items, { title: "CodeMCP skills (project overrides personal; the same list MCP clients see)", placeHolder: items.length ? "Skills found" : "No skills found in .github/skills, .claude/skills, .agents/skills or the personal equivalents" });
   };
 
-  type Agent = { agentId: string; state: string; mode: string; backend: string; statusMessage?: string; parentId?: string; controller?: string; claims?: string[]; turnCount?: number };
+  type Agent = { agentId: string; state: string; provider: string; statusMessage?: string; parentId?: string; controller?: string; turnCount?: number; attempt?: number };
   const agents = async (): Promise<void> => {
     const identity = d.identity();
     if (!identity) throw new Error("this window is not attached to the gateway yet");
     const list = (await d.call("agents.monitor", { identity }))["agents"] as Agent[];
-    const active = (a: Agent): boolean => ["queued", "starting", "working"].includes(a.state);
+    const active = (a: Agent): boolean => ["queued", "starting", "working", "awaiting_login", "needs_user_action"].includes(a.state);
     const items = list.map((a) => ({
-      label: `${active(a) ? "$(sync~spin)" : a.state === "failed" || a.state === "interrupted" ? "$(error)" : "$(check)"} ${a.agentId}`,
-      description: `${a.state} · ${a.backend} · ${a.mode}${a.parentId ? ` · child of ${a.parentId}` : ""}`,
-      detail: `${a.statusMessage ?? ""}${a.claims?.length ? ` · claims: ${a.claims.join(", ")}` : ""} · started by ${a.controller ?? "unknown"}`,
+      label: `${active(a) ? "$(sync~spin)" : a.state === "failed" || a.state === "interrupted" || a.state === "provider_blocked" ? "$(error)" : "$(check)"} ${a.agentId}`,
+      description: `${a.state} · ${a.provider}${a.parentId ? ` · child of ${a.parentId}` : ""}`,
+      detail: `${a.statusMessage ?? ""} · started by ${a.controller ?? "unknown"}`,
       a,
     }));
-    const pick = await vscode.window.showQuickPick(items, { title: "CodeMCP agents (every agent of this workspace, whoever started it)", placeHolder: items.length ? "Select a running agent to cancel it" : "No agents yet" });
+    const pick = await vscode.window.showQuickPick(items, { title: "CodeMCP chat tasks (every task of this workspace, whoever created it)", placeHolder: items.length ? "Select an unfinished task to cancel it (open its chat from the Agent Tasks view)" : "No chat tasks yet" });
     if (!pick || !active(pick.a)) return;
-    const ok = await vscode.window.showWarningMessage(`Cancel agent ${pick.a.agentId}? Its whole process tree is killed; changes it already made are not undone.`, { modal: true }, "Cancel agent");
-    if (ok === "Cancel agent") await d.call("agents.monitor", { identity, cancel: pick.a.agentId });
+    const ok = await vscode.window.showWarningMessage(`Cancel task ${pick.a.agentId}? It stops waiting for you; nothing was sent by CodeMCP.`, { modal: true }, "Cancel task");
+    if (ok === "Cancel task") await d.call("agents.monitor", { identity, cancel: pick.a.agentId });
   };
 
   let channel: vscode.OutputChannel | undefined;

@@ -1,12 +1,9 @@
 import * as vscode from "vscode";
 import { sanitizeDiagnostic } from "@codemcp/protocol";
 import type { Approvals } from "./approvals.js";
-import { activityNodes, agentNodes, workNodes, diagnosticsNodes, diagnosticsText, memoryNodes, mcpNodes, skillNodes, tunnelNodes, workspaceNodes, type ActivityFilter, type AgentRow, type WorkOverview, type AuditRow, type Features, type GatewayInfo, type MemoryRow, type Node, type SkillRow, type UiState } from "./models.js";
+import { activityNodes, agentNodes, browserProviderNodes, workNodes, diagnosticsNodes, diagnosticsText, memoryNodes, mcpNodes, skillNodes, tunnelNodes, workspaceNodes, type ActivityFilter, type AgentRow, type BrowserStatus, type ProviderRow, type WorkOverview, type AuditRow, type Features, type GatewayInfo, type MemoryRow, type Node, type SkillRow, type UiState } from "./models.js";
 import type { Snapshot } from "./status.js";
-
-const DIFF_SCHEME = "codemcp-agent-diff";
-/** Text of the files shown in agent diffs; bounded by the host (1 MiB per side) and kept only while the window lives. */
-const diffDocs = new Map<string, string>();
+import { closeFinishedChats, copyPrompt, openPrivateChat, pasteReply, providerDisconnect, providerDone, providerForget, providerLogin, providerVerify, type FlowDeps, type ProviderRef, type TaskRef } from "./task-flow.js";
 
 export interface PanelDeps {
   snapshot(): Snapshot;
@@ -57,11 +54,13 @@ export class NodeTree implements vscode.TreeDataProvider<Node>, vscode.Disposabl
 }
 
 const POLL_MS = 3000;
+/** Tasks whose chat tab was already closed after they ended. */
+const closedChats = new Set<string>();
 
 
 /** Registers the management views, their data refresh, and their commands. */
 export function registerPanels(context: vscode.ExtensionContext, d: PanelDeps): { refresh(): void; model(name: string): Node[] } {
-  const data: { work?: WorkOverview; workError?: string; info?: GatewayInfo; infoError?: string; agents?: AgentRow[]; agentsError?: string; audit?: AuditRow[]; skills?: { list: SkillRow[]; problems: { location: string; reason: string }[] }; skillsError?: string; memory?: MemoryRow[]; memoryError?: string } = {};
+  const data: { work?: WorkOverview; workError?: string; info?: GatewayInfo; infoError?: string; agents?: AgentRow[]; agentsError?: string; browser?: BrowserStatus; providers?: ProviderRow[]; providersError?: string; audit?: AuditRow[]; skills?: { list: SkillRow[]; problems: { location: string; reason: string }[] }; skillsError?: string; memory?: MemoryRow[]; memoryError?: string } = {};
   let filter: ActivityFilter = { text: "" };
   const state = (): UiState => {
     const ap = d.approvals();
@@ -71,6 +70,7 @@ export function registerPanels(context: vscode.ExtensionContext, d: PanelDeps): 
     workspace: new NodeTree(() => workspaceNodes(d.snapshot())),
     mcp: new NodeTree(() => mcpNodes(d.snapshot(), data.info, data.infoError)),
     tunnels: new NodeTree(() => tunnelNodes(d.snapshot())),
+    providers: new NodeTree(() => browserProviderNodes(data.browser, data.providers, Date.now(), data.providersError), true),
     agents: new NodeTree(() => agentNodes(data.agents, Date.now(), data.agentsError), true),
     work: new NodeTree(() => workNodes(data.work, data.workError), true),
     activity: new NodeTree(() => activityNodes(data.audit, state().approvals, filter, Date.now())),
@@ -92,9 +92,12 @@ export function registerPanels(context: vscode.ExtensionContext, d: PanelDeps): 
     if (attached() && (force || visible("activity"))) {
       jobs.push(d.gateway("audit.list", { limit: 200 }).then((r) => { data.audit = (r["events"] as AuditRow[] | undefined) ?? []; }, () => { delete data.audit; }));
     }
+    if (attached() && (force || visible("providers"))) {
+      jobs.push(Promise.all([d.gateway("browser.status", {}), d.gateway("providers.list", {})]).then(([b, l]) => { data.browser = b as unknown as BrowserStatus; data.providers = (l["providers"] as ProviderRow[] | undefined) ?? []; delete data.providersError; }, (e: unknown) => { delete data.browser; delete data.providers; data.providersError = err(e); }));
+    }
     const identity = d.identity();
     if (identity && (force || visible("agents"))) {
-      jobs.push(d.host("agents.monitor", { identity }).then((r) => { data.agents = (r["agents"] as AgentRow[] | undefined) ?? []; delete data.agentsError; }, (e: unknown) => { delete data.agents; data.agentsError = err(e); }));
+      jobs.push(d.host("agents.monitor", { identity }).then((r) => { data.agents = (r["agents"] as AgentRow[] | undefined) ?? []; delete data.agentsError; void closeFinishedChats({ gateway: d.gateway }, data.agents, closedChats); }, (e: unknown) => { delete data.agents; data.agentsError = err(e); }));
     }
     if (identity && (force || visible("work"))) {
       jobs.push(d.host("inspect.work", {}).then((r) => { data.work = r as unknown as WorkOverview; delete data.workError; }, (e: unknown) => { delete data.work; data.workError = err(e); }));
@@ -132,15 +135,37 @@ export function registerPanels(context: vscode.ExtensionContext, d: PanelDeps): 
   };
   const timer = setInterval(() => void pull().catch((e: unknown) => d.log(`view refresh failed: ${err(e)}`)), POLL_MS);
   const confirmCancel = async (id: string): Promise<void> => {
-    const ok = await vscode.window.showWarningMessage(`Cancel agent ${id}? Its whole process tree is killed; changes it already made are not undone.`, { modal: true }, "Cancel agent");
+    const ok = await vscode.window.showWarningMessage(`Cancel task ${id}? It stops waiting for you and its chat tab is closed. Nothing was sent by CodeMCP and nothing is undone in the provider's chat.`, { modal: true }, "Cancel task");
     const identity = d.identity();
-    if (ok === "Cancel agent" && identity) {
+    if (ok === "Cancel task" && identity) {
       await d.host("agents.monitor", { identity, cancel: id });
       await pull();
     }
   };
   const guard = (what: string, fn: () => Promise<void>) => async (): Promise<void> => {
     try { await fn(); } catch (e) { void vscode.window.showErrorMessage(`CodeMCP: could not ${what}: ${err(e)}`); }
+  };
+
+  const flow: FlowDeps = {
+    gateway: d.gateway,
+    host: d.host,
+    identity: d.identity,
+    ui: {
+      confirm: async (message, detail, button) => (await vscode.window.showWarningMessage(message, { modal: true, detail }, button)) === button,
+      choose: (message, detail, buttons) => Promise.resolve(vscode.window.showWarningMessage(message, { modal: true, detail }, ...buttons)),
+      paste: (title, prompt) => Promise.resolve(vscode.window.showInputBox({ title, prompt, ignoreFocusOut: true })),
+      copy: (text) => Promise.resolve(vscode.env.clipboard.writeText(text)),
+      info: (m) => { void vscode.window.showInformationMessage(m); },
+      warn: (m) => { void vscode.window.showWarningMessage(m); },
+    },
+  };
+  const taskOf = (n?: Node): TaskRef | undefined => {
+    const row = n?.id.startsWith("ag.") ? data.agents?.find((r) => r.agentId === n.id.slice(3)) : undefined;
+    return row ? { agentId: row.agentId, provider: row.provider, attempt: row.attempt ?? 1 } : undefined;
+  };
+  const providerOf = (n?: Node): ProviderRef | undefined => {
+    const row = n?.id.startsWith("bp.provider.") ? data.providers?.find((r) => r.id === n.id.slice(12)) : undefined;
+    return row ? { id: row.id, name: row.name } : undefined;
   };
 
   context.subscriptions.push(
@@ -150,6 +175,7 @@ export function registerPanels(context: vscode.ExtensionContext, d: PanelDeps): 
     views.skills.onDidChangeVisibility((e) => { if (e.visible) void loadSkills(); }),
     views.memory.onDidChangeVisibility((e) => { if (e.visible) void loadMemory(); }),
     views.agents.onDidChangeVisibility((e) => { if (e.visible) void pull(); }),
+    views.providers.onDidChangeVisibility((e) => { if (e.visible) void pull(); }),
     views.work.onDidChangeVisibility((e) => { if (e.visible) void pull(); }),
     views.activity.onDidChangeVisibility((e) => { if (e.visible) void pull(); }),
     views.mcp.onDidChangeVisibility((e) => { if (e.visible) void pull(); }),
@@ -174,34 +200,19 @@ export function registerPanels(context: vscode.ExtensionContext, d: PanelDeps): 
     vscode.commands.registerCommand("codemcp.agent.revive", (n?: Node) => guard("revive the agent", async () => {
       const identity = d.identity();
       if (!n?.id.startsWith("ag.") || !identity) return;
-      const message = await vscode.window.showInputBox({ title: `Revive ${n.id.slice(3)}`, prompt: "A new attempt resumes the agent's session with this message. The earlier attempt's effects are unknown and are not repeated; the agent is told to inspect the files first.", ignoreFocusOut: true });
+      const message = await vscode.window.showInputBox({ title: `Start ${n.id.slice(3)} again as a new conversation`, prompt: "A new attempt opens a NEW private chat and starts from this message. The earlier chat cannot be resumed and its prompt is not resubmitted.", ignoreFocusOut: true });
       if (message === undefined || message.trim() === "") return;
       await d.host("agents.monitor", { identity, revive: n.id.slice(3), message });
       await pull();
     })()),
-    vscode.commands.registerCommand("codemcp.agent.viewCopy", (n?: Node) => guard("show the agent's changes", async () => {
-      const identity = d.identity();
-      if (!n?.id.startsWith("ag.") || !identity) return;
-      const agentId = n.id.slice(3);
-      const list = await d.host("agents.worktree", { identity, agentId });
-      const files = (list["files"] as { path: string; status: string; binary: boolean }[] | undefined) ?? [];
-      const pick = await vscode.window.showQuickPick(files.map((f) => ({ label: f.path, description: f.binary ? "binary (cannot be shown)" : f.status === "A" ? "added" : f.status === "D" ? "deleted" : "modified" })), { title: `Changes in the isolated copy of ${agentId} (${String(list["state"])})`, placeHolder: files.length ? "Open a file's diff against what the agent started from" : "The agent has not changed anything" });
-      if (!pick) return;
-      const f = await d.host("agents.worktree", { identity, agentId, path: pick.label });
-      const key = `${agentId}/${pick.label}`;
-      diffDocs.set(`b/${key}`, String(f["before"] ?? ""));
-      diffDocs.set(`a/${key}`, String(f["after"] ?? ""));
-      await vscode.commands.executeCommand("vscode.diff", vscode.Uri.from({ scheme: DIFF_SCHEME, path: `/b/${key}` }), vscode.Uri.from({ scheme: DIFF_SCHEME, path: `/a/${key}` }), `${pick.label} (baseline ↔ ${agentId})`);
-    })()),
-    vscode.commands.registerCommand("codemcp.agent.discardCopy", (n?: Node) => guard("discard the isolated copy", async () => {
-      const identity = d.identity();
-      if (!n?.id.startsWith("ag.") || !identity) return;
-      const ok = await vscode.window.showWarningMessage(`Delete the isolated copy of ${n.id.slice(3)}? Changes in it that were not integrated into your workspace are lost.`, { modal: true }, "Delete copy");
-      if (ok !== "Delete copy") return;
-      await d.host("agents.monitor", { identity, discard: n.id.slice(3), force: true });
-      await pull();
-    })()),
-    vscode.workspace.registerTextDocumentContentProvider(DIFF_SCHEME, { provideTextDocumentContent: (uri) => diffDocs.get(uri.path.slice(1)) ?? "" }),
+    vscode.commands.registerCommand("codemcp.agent.openChat", (n?: Node) => guard("open the chat", async () => { const t = taskOf(n); if (t && await openPrivateChat(flow, t)) await copyPrompt(flow, t); await pull(); })()),
+    vscode.commands.registerCommand("codemcp.agent.copyPrompt", (n?: Node) => guard("copy the prompt", async () => { const t = taskOf(n); if (t) await copyPrompt(flow, t); })()),
+    vscode.commands.registerCommand("codemcp.agent.pasteReply", (n?: Node) => guard("hand back the reply", async () => { const t = taskOf(n); if (t) { await pasteReply(flow, t); await pull(); } })()),
+    vscode.commands.registerCommand("codemcp.provider.login", (n?: Node) => guard("open the sign-in tab", async () => { const r = providerOf(n); if (r) { await providerLogin(flow, r); await pull(true); } })()),
+    vscode.commands.registerCommand("codemcp.provider.done", (n?: Node) => guard("finish signing in", async () => { const r = providerOf(n); if (r) { const s = await providerDone(flow, r); void vscode.window.showInformationMessage(`CodeMCP: ${r.name}: ${s}`); await pull(true); } })()),
+    vscode.commands.registerCommand("codemcp.provider.verify", (n?: Node) => guard("check the sign-in", async () => { const r = providerOf(n); if (r) { const s = await providerVerify(flow, r); void vscode.window.showInformationMessage(`CodeMCP: ${r.name}: ${s.replace(/_/g, " ")}`); await pull(true); } })()),
+    vscode.commands.registerCommand("codemcp.provider.disconnect", (n?: Node) => guard("disconnect", async () => { const r = providerOf(n); if (r) { await providerDisconnect(flow, r); await pull(true); } })()),
+    vscode.commands.registerCommand("codemcp.provider.forget", (n?: Node) => guard("forget the sign-in data", async () => { const r = providerOf(n); if (r) { await providerForget(flow, r); await pull(true); } })()),
     vscode.commands.registerCommand("codemcp.browser.closeAll", guard("close browser sessions", async () => {
       const ok = await vscode.window.showWarningMessage("Close every CodeMCP browser session? Open pages are discarded.", { modal: true }, "Close sessions");
       if (ok === "Close sessions") { await d.gateway("browser.closeAll", {}); await pull(); }

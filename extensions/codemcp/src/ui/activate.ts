@@ -231,11 +231,13 @@ export async function activateUi(context: vscode.ExtensionContext, workspace: Wo
       externalEnabled: c.get<boolean>("browser.external.enabled", false),
       externalExecutable: exe === "" ? null : exe,
       headless: c.get<boolean>("browser.headless", false),
+      verifyInContext: c.get<boolean>("providers.verifyInContext", true),
     };
     const key = `${link.pid}:${JSON.stringify(payload)}`;
     if (!force && key === browserSyncedFor) return;
     browserSyncedFor = key;
-    void coordination.request("browser.configure", payload).catch((err: unknown) => { browserSyncedFor = ""; log(`browser settings were not applied: ${problem(err)}`); });
+    void coordination.request("providers.configure", { verifyInContext: payload.verifyInContext }).catch((err: unknown) => { browserSyncedFor = ""; log(`provider settings were not applied: ${problem(err)}`); });
+    void coordination.request("browser.configure", { backend: payload.backend, externalEnabled: payload.externalEnabled, externalExecutable: payload.externalExecutable, headless: payload.headless }).catch((err: unknown) => { browserSyncedFor = ""; log(`browser settings were not applied: ${problem(err)}`); });
   };
 
   registerManagement(context, {
@@ -342,7 +344,7 @@ export async function activateUi(context: vscode.ExtensionContext, workspace: Wo
     context.secrets.onDidChange((ev) => { if (ev.key === OPENAI_KEY_SECRET || ev.key === CF_TOKEN_SECRET) syncTunnel(); }),
     vscode.workspace.onDidChangeConfiguration((ev) => {
       if (ev.affectsConfiguration("codemcp.openai") || ev.affectsConfiguration("codemcp.cloudflare")) syncTunnel();
-      if (ev.affectsConfiguration("codemcp.browser")) syncBrowser();
+      if (ev.affectsConfiguration("codemcp.browser") || ev.affectsConfiguration("codemcp.providers")) syncBrowser();
     }),
     { dispose: () => { integrated.dispose(); browserDebug.dispose(); } },
     rt.onDidChange(() => { syncBrowser(); }),

@@ -62,6 +62,11 @@
           "visibility": "visible"
         },
         {
+          "id": "codemcp.providers",
+          "name": "Browser & Providers",
+          "visibility": "visible"
+        },
+        {
           "id": "codemcp.agents",
           "name": "Agent Tasks",
           "visibility": "visible"
@@ -188,7 +193,7 @@
       },
       {
         "command": "codemcp.agents.monitor",
-        "title": "Show Agents…",
+        "title": "Show Chat Tasks…",
         "category": "CodeMCP"
       },
       {
@@ -234,31 +239,67 @@
       },
       {
         "command": "codemcp.agent.cancel",
-        "title": "Cancel Selected Agent",
+        "title": "Cancel Selected Chat Task",
         "category": "CodeMCP",
         "icon": "$(stop-circle)"
       },
       {
         "command": "codemcp.agent.cancelItem",
-        "title": "Cancel Agent",
+        "title": "Cancel Chat Task",
         "category": "CodeMCP",
         "icon": "$(stop-circle)"
       },
       {
         "command": "codemcp.agent.revive",
-        "title": "Revive Agent as a New Attempt",
+        "title": "Start Chat Task Again as a New Conversation",
         "category": "CodeMCP",
         "icon": "$(debug-restart)"
       },
       {
-        "command": "codemcp.agent.viewCopy",
-        "title": "View Agent's Isolated Copy Changes",
+        "command": "codemcp.agent.openChat",
+        "title": "Open Private Chat and Copy Prompt",
         "category": "CodeMCP",
-        "icon": "$(diff)"
+        "icon": "$(comment-discussion)"
       },
       {
-        "command": "codemcp.agent.discardCopy",
-        "title": "Discard Agent's Isolated Copy",
+        "command": "codemcp.agent.copyPrompt",
+        "title": "Copy Prompt to Send",
+        "category": "CodeMCP",
+        "icon": "$(copy)"
+      },
+      {
+        "command": "codemcp.agent.pasteReply",
+        "title": "Paste Reply from Chat",
+        "category": "CodeMCP",
+        "icon": "$(arrow-down)"
+      },
+      {
+        "command": "codemcp.provider.login",
+        "title": "Log in to Provider",
+        "category": "CodeMCP",
+        "icon": "$(sign-in)"
+      },
+      {
+        "command": "codemcp.provider.done",
+        "title": "Done Signing In",
+        "category": "CodeMCP",
+        "icon": "$(check)"
+      },
+      {
+        "command": "codemcp.provider.verify",
+        "title": "Check Provider Sign-in",
+        "category": "CodeMCP",
+        "icon": "$(verified)"
+      },
+      {
+        "command": "codemcp.provider.disconnect",
+        "title": "Disconnect Provider",
+        "category": "CodeMCP",
+        "icon": "$(debug-disconnect)"
+      },
+      {
+        "command": "codemcp.provider.forget",
+        "title": "Forget Provider Sign-in Data",
         "category": "CodeMCP",
         "icon": "$(trash)"
       },
@@ -471,18 +512,18 @@
             "default": false,
             "scope": "machine",
             "description": "Run the installed browser without a visible window (tests, servers). Interactive sign-in needs a visible window."
+          },
+          "codemcp.providers.verifyInContext": {
+            "type": "boolean",
+            "default": true,
+            "scope": "machine",
+            "description": "Let \"Check\" read, inside your own open sign-in tab, only whether the signed-in chat composer is visible (four yes/no facts: no page text, no cookies, no tokens). Turn off to treat every provider as unverified until you decide."
           }
         }
       },
       {
-        "title": "CodeMCP: Agents",
+        "title": "CodeMCP: Chat tasks",
         "properties": {
-          "codemcp.agents.codexPath": {
-            "type": "string",
-            "default": "",
-            "scope": "machine",
-            "description": "Absolute path of the codex program used by CodeMCP agents. Empty uses codex from PATH."
-          },
           "codemcp.ast.downloadGrammars": {
             "type": "boolean",
             "default": true,
@@ -522,7 +563,7 @@
         },
         {
           "command": "codemcp.views.refresh",
-          "when": "view == codemcp.mcp || view == codemcp.tunnels || view == codemcp.agents || view == codemcp.work || view == codemcp.activity || view == codemcp.skills || view == codemcp.memory || view == codemcp.diagnostics",
+          "when": "view == codemcp.mcp || view == codemcp.tunnels || view == codemcp.providers || view == codemcp.agents || view == codemcp.work || view == codemcp.activity || view == codemcp.skills || view == codemcp.memory || view == codemcp.diagnostics",
           "group": "navigation@9"
         },
         {
@@ -574,7 +615,7 @@
       "view/item/context": [
         {
           "command": "codemcp.agent.cancelItem",
-          "when": "view == codemcp.agents && viewItem == agent.active",
+          "when": "view == codemcp.agents && viewItem =~ /agent\\.(active|waiting)/",
           "group": "inline@1"
         },
         {
@@ -583,13 +624,43 @@
           "group": "inline@1"
         },
         {
-          "command": "codemcp.agent.viewCopy",
-          "when": "view == codemcp.agents && viewItem =~ /agent\\.copy/",
-          "group": "inline@2"
+          "command": "codemcp.agent.openChat",
+          "when": "view == codemcp.agents && viewItem =~ /agent\\.waiting/",
+          "group": "inline@0"
         },
         {
-          "command": "codemcp.agent.discardCopy",
-          "when": "view == codemcp.agents && viewItem =~ /agent\\.copy/",
+          "command": "codemcp.agent.copyPrompt",
+          "when": "view == codemcp.agents && viewItem =~ /agent\\.waiting/",
+          "group": "1_chat@2"
+        },
+        {
+          "command": "codemcp.agent.pasteReply",
+          "when": "view == codemcp.agents && viewItem =~ /agent\\.(waiting|reply)/",
+          "group": "inline@1"
+        },
+        {
+          "command": "codemcp.provider.login",
+          "when": "view == codemcp.providers && viewItem =~ /bp\\.provider\\.idle/",
+          "group": "inline@0"
+        },
+        {
+          "command": "codemcp.provider.done",
+          "when": "view == codemcp.providers && viewItem =~ /bp\\.provider\\.tab/",
+          "group": "inline@0"
+        },
+        {
+          "command": "codemcp.provider.verify",
+          "when": "view == codemcp.providers && viewItem =~ /bp\\.provider\\./",
+          "group": "inline@1"
+        },
+        {
+          "command": "codemcp.provider.disconnect",
+          "when": "view == codemcp.providers && viewItem =~ /bp\\.provider\\.known/",
+          "group": "9_cleanup"
+        },
+        {
+          "command": "codemcp.provider.forget",
+          "when": "view == codemcp.providers && viewItem =~ /bp\\.provider\\.known/",
           "group": "9_cleanup"
         },
         {

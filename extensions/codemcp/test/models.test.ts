@@ -2,7 +2,7 @@ import { describe, expect, it } from "vitest";
 import type { HelloResult } from "@codemcp/protocol";
 import type { CoordinationView } from "../src/ui/coordination.js";
 import type { Snapshot } from "../src/ui/status.js";
-import { workNodes, agentNodes, activityNodes, browserHealth, cloudflareNamedHealth, diagnosticsChecks, diagnosticsNodes, diagnosticsText, fallbacks, gatewayHealth, healthWord, mcpNodes, memoryNodes, nativeHealth, openaiHealth, redactReport, skillNodes, tunnelNodes, workspaceHealth, workspaceNodes, type AgentRow, type AuditRow, type GatewayInfo, type Node, type UiState } from "../src/ui/models.js";
+import { workNodes, agentNodes, browserProviderNodes, activityNodes, browserHealth, cloudflareNamedHealth, diagnosticsChecks, diagnosticsNodes, diagnosticsText, fallbacks, gatewayHealth, healthWord, mcpNodes, memoryNodes, nativeHealth, openaiHealth, redactReport, skillNodes, tunnelNodes, workspaceHealth, workspaceNodes, type AgentRow, type AuditRow, type GatewayInfo, type Node, type UiState } from "../src/ui/models.js";
 
 const hello = (native: HelloResult["native"]): HelloResult => ({ componentVersion: "0.1.0", protocolVersion: 1, remoteName: null, platform: "win32", arch: "x64", native });
 const view = (over: Partial<CoordinationView> = {}): CoordinationView => ({ state: "none", role: "nobody", holderLabel: null, generation: 0, blockedReason: null, windows: [], youId: "me", ...over });
@@ -12,7 +12,7 @@ const snap = (over: Partial<Snapshot> = {}): Snapshot => ({
   link: { state: "attached", owner: true, gatewayVersion: "0.1.0", pid: 1 }, coordination: view(),
   openai: { enabled: false, tunnelId: "", hasCredential: false }, cloudflare: { namedEnabled: false, hasNamedToken: false, named: { configured: false }, quick: { configured: false } }, ...over,
 });
-const info = (over: Partial<GatewayInfo> = {}): GatewayInfo => ({ version: "0.1.0", protocolVersion: 1, uptimeMs: 65_000, mcpVersions: ["2026-07-28", "2025-11-25"], transports: ["streamable-http (loopback)"], bindAddress: "127.0.0.1:5000", toolCount: 33, metrics: { total: 10, errors: 2, byOutcome: { ok: 8, NotActive: 2 } }, browser: { available: true, browser: "msedge.exe", sessions: 1 }, ...over });
+const info = (over: Partial<GatewayInfo> = {}): GatewayInfo => ({ version: "0.1.0", protocolVersion: 1, uptimeMs: 65_000, mcpVersions: ["2026-07-28", "2025-11-25"], transports: ["streamable-http (loopback)"], bindAddress: "127.0.0.1:5000", toolCount: 33, metrics: { total: 10, errors: 2, byOutcome: { ok: 8, NotActive: 2 } }, browser: { backend: "integrated", external: { state: "disabled" }, sessions: 1 }, ...over });
 const state = (over: Partial<UiState> = {}): UiState => ({ snapshot: snap(), info: info(), approvals: { pending: [], history: [] }, features: { remoteName: undefined, appName: "Visual Studio Code", uiKind: "desktop", trusted: true, api: { integratedBrowser: "absent" } }, now: 1_000_000, ...over });
 const flat = (n: Node[]): Node[] => n.flatMap((x) => [x, ...flat(x.children ?? [])]);
 
@@ -23,7 +23,8 @@ describe("health words are never healthier than reality", () => {
     expect(gatewayHealth(snap({ link: { state: "stopped" } })).health).toBe("inactive");
     expect(gatewayHealth(snap()).health).toBe("connected");
     expect(openaiHealth({ enabled: false, tunnelId: "", hasCredential: false }).health).toBe("notConfigured");
-    expect(browserHealth(info({ browser: { available: false, sessions: 0 } })).health).toBe("unsupported");
+    expect(browserHealth(info({ browser: { backend: "external", external: { state: "unavailable", reason: "none" }, sessions: 0 } })).health).toBe("unsupported");
+    expect(browserHealth(info({ browser: { backend: "integrated", external: { state: "disabled" }, sessions: 0 } })).health).toBe("inactive");
     expect(new Set(["connected", "degraded", "blocked", "inactive", "unsupported", "notConfigured"].map((h) => healthWord(h as never))).size).toBe(6);
   });
   it("workspace: holder connected, other inactive, blocked blocked, unknown degraded", () => {
@@ -71,7 +72,7 @@ describe("tree models", () => {
     expect(n.find((x) => x.id === "mcp.bind")!.description).toContain("127.0.0.1:5000");
     expect(n.find((x) => x.id === "mcp.tools")!.description).toBe("33");
     expect(n.find((x) => x.id === "mcp.metrics")!.description).toContain("2 not ok");
-    expect(n.find((x) => x.id === "mcp.browser")!.health).toBe("connected");
+    expect(n.find((x) => x.id === "mcp.browser")!.health).toBe("inactive");
     const none = mcpNodes(snap(), undefined, "timed out");
     expect(none.find((x) => x.id === "mcp.info")!.description).toContain("timed out");
   });
@@ -87,9 +88,9 @@ describe("tree models", () => {
   });
   it("agents form a parent/child tree with elapsed time and a cancel context only while active", () => {
     const rows: AgentRow[] = [
-      { agentId: "agent-a", state: "working", mode: "read", backend: "codex", createdAtUnixMs: 1_000_000 - 90_000 },
-      { agentId: "agent-b", state: "completed", mode: "write", backend: "codex", parentId: "agent-a", createdAtUnixMs: 1_000_000 - 60_000, updatedAtUnixMs: 1_000_000 - 30_000, claims: ["src/x.ts"] },
-      { agentId: "agent-c", state: "interrupted", mode: "read", backend: "codex", parentId: "gone" },
+      { agentId: "agent-a", state: "working", provider: "chatgpt-web", createdAtUnixMs: 1_000_000 - 90_000 },
+      { agentId: "agent-b", state: "completed", provider: "chatgpt-web", parentId: "agent-a", createdAtUnixMs: 1_000_000 - 60_000, updatedAtUnixMs: 1_000_000 - 30_000 },
+      { agentId: "agent-c", state: "interrupted", provider: "chatgpt-web", parentId: "gone" },
     ];
     const n = agentNodes(rows, 1_000_000);
     expect(n.map((x) => x.label)).toEqual(["agent-a", "agent-c"]);
@@ -98,27 +99,48 @@ describe("tree models", () => {
     expect(n[0]!.children![0]!.description).toContain("30s");
     expect(n[0]!.children![0]!.context).toBe("agent.done");
     expect(n[1]!.health).toBe("blocked");
-    expect(agentNodes([], 0)[0]!.label).toBe("No agents");
+    expect(agentNodes([], 0)[0]!.label).toBe("No chat tasks");
     expect(agentNodes(undefined, 0, "no host")[0]!.description).toContain("no host");
   });
-  it("agents show their attempt and isolated copy, and offer revival and copy actions only where they can work", () => {
+  it("chat tasks say who must act, show the privacy mode and the attempt, and offer revival only where a new conversation can start", () => {
     const rows: AgentRow[] = [
-      { agentId: "agent-r", state: "interrupted", mode: "write", backend: "codex", attempt: 2, resumable: true, isolation: "worktree", worktree: { state: "uncertain", changes: { total: 3 } } },
-      { agentId: "agent-n", state: "failed", mode: "read", backend: "codex", resumable: false },
-      { agentId: "agent-i", state: "idle", mode: "write", backend: "codex", isolation: "worktree", worktree: { state: "ready", changes: { total: 1 } } },
-      { agentId: "agent-d", state: "completed", mode: "write", backend: "codex", isolation: "worktree", worktree: { state: "integrated" } },
+      { agentId: "t-wait", state: "needs_user_action", provider: "claude-chat", chatMode: "incognito-chat" },
+      { agentId: "t-login", state: "awaiting_login", provider: "chatgpt-web" },
+      { agentId: "t-reply", state: "idle", provider: "chatgpt-web", chatMode: "regular", attempt: 2 },
+      { agentId: "t-int", state: "interrupted", provider: "chatgpt-web", resumable: true },
+      { agentId: "t-blocked", state: "provider_blocked", provider: "claude-chat", resumable: false, statusMessage: "blocked" },
+      { agentId: "t-done", state: "completed", provider: "chatgpt-web" },
     ];
     const n = agentNodes(rows, 10);
     const by = (id: string) => n.find((x) => x.label === id)!;
-    expect(by("agent-r").description).toContain("attempt 2");
-    expect(by("agent-r").description).toContain("copy uncertain (3 changed)");
-    expect(by("agent-r").context).toBe("agent.done agent.revivable agent.copy");
-    expect(by("agent-r").tooltip).toContain("cannot be integrated");
-    expect(by("agent-n").context).toBe("agent.done");
-    expect(by("agent-n").tooltip).toContain("Cannot be revived");
-    expect(by("agent-i").context).toBe("agent.done agent.copy");
-    expect(by("agent-d").context).toBe("agent.done");
-    expect(by("agent-d").description).not.toContain("attempt");
+    expect(by("t-wait").description).toContain("waiting for you");
+    expect(by("t-wait").description).toContain("Incognito");
+    expect(by("t-wait").context).toBe("agent.waiting");
+    expect(by("t-login").context).toBe("agent.waiting agent.login");
+    expect(by("t-reply").description).toContain("ORDINARY chat");
+    expect(by("t-reply").description).toContain("attempt 2");
+    expect(by("t-reply").context).toBe("agent.reply");
+    expect(by("t-int").context).toBe("agent.done agent.revivable");
+    expect(by("t-blocked").context).toBe("agent.done");
+    expect(by("t-blocked").tooltip).toContain("nothing was started");
+    expect(by("t-blocked").health).toBe("blocked");
+    expect(by("t-done").description).not.toContain("attempt");
+  });
+  it("browser and providers show backend states, honest provider status and when it was last verified", () => {
+    const browser = { backend: "integrated", externalEnabled: false, adapters: [{ adapter: "integrated", state: "available" }, { adapter: "external", state: "disabled", reason: "off until you choose a browser" }], sessions: [] };
+    const providers = [
+      { id: "chatgpt-web", name: "ChatGPT Web", status: "connected_verified", lastVerifiedAt: 1_000_000 - 60_000 },
+      { id: "claude-chat", name: "Claude Chat", status: "unknown_stale", lastVerifiedAt: null, loginTabOpen: true },
+    ];
+    const n = browserProviderNodes(browser, providers, 1_000_000);
+    expect(n[0]!.children!.map((c) => c.description)).toEqual(["connected · available", "inactive · disabled: off until you choose a browser"]);
+    expect(n[1]!.description).toContain("connected (verified)");
+    expect(n[1]!.description).toContain("last verified 1m");
+    expect(n[1]!.context).toContain("bp.provider.idle");
+    expect(n[2]!.description).toContain("never verified");
+    expect(n[2]!.context).toContain("bp.provider.tab");
+    expect(n[2]!.health).toBe("degraded");
+    expect(browserProviderNodes(undefined, undefined, 0, "no gateway")[0]!.description).toContain("no gateway");
   });
   it("reviews and experiments show verdict inputs, honest modes and measured labels", () => {
     expect(workNodes(undefined, "no host")[0]!.description).toContain("no host");
@@ -173,11 +195,11 @@ describe("diagnostics", () => {
     expect(trust.health).toBe("blocked");
   });
   it("explains fallbacks only for what is actually degraded", () => {
-    const bad = state({ snapshot: snap({ companion: { state: "connected", hello: hello({ state: "unavailable", reason: "x" }) } }), info: info({ browser: { available: false, sessions: 0, reason: "none" } }) });
+    const bad = state({ snapshot: snap({ companion: { state: "connected", hello: hello({ state: "unavailable", reason: "x" }) } }), info: info({ browser: { backend: "external", external: { state: "unavailable", reason: "none" }, sessions: 0 } }) });
     const fb = fallbacks(diagnosticsChecks(bad));
-    expect(fb.join(" ")).toContain("memory and agents");
+    expect(fb.join(" ")).toContain("memory and chat tasks");
     expect(fb.join(" ")).toContain("browser tools return an explicit error");
-    expect(fallbacks(diagnosticsChecks(state()))).toEqual(["The editor's Integrated Browser has no stable extension API; CodeMCP uses its own managed browser sessions."]);
+    expect(fallbacks(diagnosticsChecks(state()))).toEqual([expect.stringContaining("Integrated Browser is reached through the editor")]);
     expect(diagnosticsNodes(bad).some((x) => x.id === "dx.fallbacks")).toBe(true);
   });
   it("the copied report keeps its lines but never carries paths, URL queries or token-like strings", () => {
@@ -198,7 +220,7 @@ describe("accessibility and theming of every node", () => {
       ...workspaceNodes(snap({ coordination: view({ state: "active", role: "holder", windows: [{ windowId: "me", label: "a", editor: "e", environment: "local", workspaceIdentity: "w", isHolder: true, hostConnected: true }] }) })),
       ...mcpNodes(snap(), info()),
       ...tunnelNodes(snap({ openai: { enabled: true, tunnelId: "t", hasCredential: true, state: "reconnecting" } })),
-      ...agentNodes([{ agentId: "a", state: "working", mode: "read", backend: "codex" }], 1),
+      ...agentNodes([{ agentId: "a", state: "working", provider: "chatgpt-web" }], 1),
       ...activityNodes([{ seq: 1, atUnixMs: 1, tool: "x", category: "read", principal: "p", generation: 1, approval: "none", outcome: "NotActive", durationMs: 1 }], { pending: [{ tool: "t", principal: "p", sinceUnixMs: 1 }], history: [] }, { text: "" }, 2),
       ...skillNodes([]), ...memoryNodes([]), ...diagnosticsNodes(state()),
     ];

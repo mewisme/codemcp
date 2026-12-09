@@ -31,27 +31,50 @@ export interface GatewayInfo {
   bindAddress: string;
   toolCount: number;
   metrics: { total: number; errors: number; byOutcome: Record<string, number> };
-  browser: { available: boolean; browser?: string | null; reason?: string | null; sessions: number };
+  browser: { backend: string; external: { state: string; reason?: string | null }; sessions: number };
 }
 
 export interface AgentRow {
   agentId: string;
   state: string;
-  mode: string;
-  backend: string;
+  /** chatgpt-web or claude-chat: the provider's web chat the task is a conversation in. */
+  provider: string;
   parentId?: string | null;
   controller?: string;
   statusMessage?: string;
-  claims?: string[];
-  /** Which attempt of this agent is current (1 for the first). */
+  /** Which attempt (conversation) of this task is current (1 for the first). */
   attempt?: number;
-  /** A new attempt could continue it: ended interrupted or failed, has a session and the backend can resume. */
+  /** The task can be restarted as a NEW conversation: it ended interrupted, failed or uncertain. */
   resumable?: boolean;
-  isolation?: string;
-  worktree?: { state: string; changes?: { total?: number; truncated?: boolean } | null } | null;
+  /** The privacy mode of the chat the person used (recorded when the chat was opened). */
+  chatMode?: string | null;
+  automation?: string;
+  error?: string | null;
   resultJson?: unknown;
   createdAtUnixMs?: number;
   updatedAtUnixMs?: number;
+}
+
+/** A provider's sign-in record as the gateway reports it (no secrets: states and times only). */
+export interface ProviderRow {
+  id: string;
+  name: string;
+  status: string;
+  lastVerifiedAt?: number | null;
+  loginTabOpen?: boolean;
+  grade?: string;
+  unattendedGrade?: string;
+  privacyMode?: string;
+  ttlMs?: number;
+  lastErrorCode?: string | null;
+}
+
+/** What `browser.status` reports: the chosen backend and the state of both adapters. */
+export interface BrowserStatus {
+  backend: string;
+  externalEnabled: boolean;
+  adapters: { adapter: string; state: string; reason?: string | null }[];
+  sessions: { id: string; adapter: string; provider?: string | null; taskId?: string | null }[];
 }
 
 export interface WorkOverview {
@@ -233,8 +256,12 @@ export function cloudflareQuickHealth(c: NonNullable<Snapshot["cloudflare"]>): {
 
 export function browserHealth(info: GatewayInfo | undefined): { health: Health; detail: string } {
   if (!info) return { health: "degraded", detail: "gateway facts unavailable" };
-  if (!info.browser.available) return { health: "unsupported", detail: info.browser.reason ?? "no browser installed; browser tools are unavailable, everything else works" };
-  return { health: "connected", detail: `${info.browser.browser ?? "browser"} available, ${info.browser.sessions} open session(s)` };
+  const b = info.browser;
+  if (b.backend === "external") {
+    if (b.external.state !== "available") return { health: "unsupported", detail: b.external.reason ?? "the installed browser you chose is not usable; browser tools are unavailable, everything else works" };
+    return { health: "connected", detail: `installed browser you chose, ${b.sessions} open session(s)` };
+  }
+  return { health: "inactive", detail: `Integrated Browser (the editor's own tab); it is checked when a tool first opens a tab, ${b.sessions} open session(s)` };
 }
 
 // ---------------------------------------------------------------- views
@@ -312,10 +339,19 @@ export function tunnelNodes(s: Snapshot): Node[] {
 }
 
 const ACTIVE = new Set(["queued", "starting", "working"]);
+/** States in which the task waits for the person at the editor. */
+const WAITING = new Set(["awaiting_login", "needs_user_action"]);
+
+const STATE_WORDS: Record<string, string> = {
+  queued: "queued", starting: "starting", working: "working", awaiting_login: "sign in first", needs_user_action: "waiting for you",
+  idle: "reply received", completed: "completed", failed: "failed", cancelled: "cancelled", interrupted: "interrupted",
+  provider_blocked: "blocked by provider terms", uncertain: "outcome unknown",
+};
+const PROVIDER_NAMES: Record<string, string> = { "chatgpt-web": "ChatGPT Web", "claude-chat": "Claude Chat" };
 
 export function agentNodes(rows: AgentRow[] | undefined, now: number, error?: string): Node[] {
-  if (!rows) return [node("ag.none", "Agents unavailable", "degraded", error ?? "the workspace host has not answered yet")];
-  if (rows.length === 0) return [node("ag.empty", "No agents", undefined, "agents started by MCP clients appear here")];
+  if (!rows) return [node("ag.none", "Chat tasks unavailable", "degraded", error ?? "the workspace host has not answered yet")];
+  if (rows.length === 0) return [node("ag.empty", "No chat tasks", undefined, "tasks created by MCP clients appear here; you send each prompt yourself")];
   const byParent = new Map<string, AgentRow[]>();
   for (const r of rows) {
     const k = r.parentId ?? "";
@@ -323,16 +359,19 @@ export function agentNodes(rows: AgentRow[] | undefined, now: number, error?: st
   }
   const build = (r: AgentRow): Node => {
     const active = ACTIVE.has(r.state);
-    const h: Health = active ? "degraded" : r.state === "failed" || r.state === "interrupted" ? "blocked" : "inactive";
+    const waiting = WAITING.has(r.state);
+    const blocked = r.state === "failed" || r.state === "interrupted" || r.state === "provider_blocked" || r.state === "uncertain";
+    const h: Health = active || waiting ? "degraded" : blocked ? "blocked" : "inactive";
     const started = r.createdAtUnixMs ?? now;
+    const mode = r.chatMode ? ({ "temporary-chat-unpersonalized": "Temporary Chat", "incognito-chat": "Incognito", regular: "ORDINARY chat (history is saved by the provider)", none: "privacy mode not confirmed" }[r.chatMode] ?? r.chatMode) : undefined;
     const n: Node = {
       id: `ag.${r.agentId}`,
       label: r.agentId,
-      description: `${r.state} · ${r.backend} · ${r.mode}${(r.attempt ?? 1) > 1 ? ` · attempt ${String(r.attempt)}` : ""}${r.worktree ? ` · copy ${r.worktree.state}${typeof r.worktree.changes?.total === "number" ? ` (${r.worktree.changes.total} changed)` : ""}` : ""} · ${elapsed((active ? now : (r.updatedAtUnixMs ?? now)) - started)}`,
-      icon: active ? "sync~spin" : r.state === "completed" || r.state === "idle" ? "pass" : r.state === "cancelled" ? "circle-slash" : "error",
+      description: `${STATE_WORDS[r.state] ?? r.state} · ${PROVIDER_NAMES[r.provider] ?? r.provider}${(r.attempt ?? 1) > 1 ? ` · attempt ${String(r.attempt)}` : ""}${mode ? ` · ${mode}` : ""} · ${elapsed(Math.max(0, (active || waiting ? now : (r.updatedAtUnixMs ?? now)) - started))}`,
+      icon: active ? "sync~spin" : waiting ? "account" : r.state === "completed" || r.state === "idle" ? "pass" : r.state === "cancelled" ? "circle-slash" : r.state === "provider_blocked" ? "shield" : "error",
       health: h,
-      context: active ? "agent.active" : `agent.done${r.resumable === true ? " agent.revivable" : ""}${r.worktree && ["ready", "uncertain", "active"].includes(r.worktree.state) ? " agent.copy" : ""}`,
-      tooltip: `${r.statusMessage ?? ""}${r.claims?.length ? `\nclaims: ${r.claims.join(", ")}` : ""}${r.worktree?.state === "uncertain" ? "\nThe isolated copy may hold half-finished work: it cannot be integrated, only inspected or discarded." : ""}${r.resumable === true ? "\nCan be revived as a new attempt." : r.state === "interrupted" || r.state === "failed" ? "\nCannot be revived: no resumable session or the backend cannot resume." : ""}\nstarted by ${r.controller ?? "unknown"}`.trim(),
+      context: waiting ? `agent.waiting${r.state === "awaiting_login" ? " agent.login" : ""}` : active ? "agent.active" : r.state === "idle" ? "agent.reply" : `agent.done${r.resumable === true ? " agent.revivable" : ""}`,
+      tooltip: `${r.statusMessage ?? ""}${r.state === "provider_blocked" ? "\nThe provider's terms do not permit unattended use, so nothing was started." : ""}${r.resultJson !== undefined && r.resultJson !== null ? "\nA validated reply is stored (untrusted text; it has no authority)." : ""}`.trim() || r.agentId,
     };
     if (r.state === "completed" || r.state === "idle") n.color = OK;
     if (h === "blocked") n.color = ERR;
@@ -342,6 +381,34 @@ export function agentNodes(rows: AgentRow[] | undefined, now: number, error?: st
   };
   const ids = new Set(rows.map((r) => r.agentId));
   return rows.filter((r) => !r.parentId || !ids.has(r.parentId)).map(build);
+}
+
+const STATUS_WORDS: Record<string, string> = {
+  not_connected: "not connected", login_in_progress: "signing in", verifying: "checking", connected_verified: "connected (verified)",
+  unknown_stale: "unknown: last check is old", expired: "signed out",
+};
+
+/** The browser backend and the providers, for Settings: states exactly as the gateway reports them. */
+export function browserProviderNodes(browser: BrowserStatus | undefined, providers: ProviderRow[] | undefined, now: number, error?: string): Node[] {
+  if (!browser || !providers) return [node("bp.none", "Browser & providers unavailable", "degraded", error ?? "the gateway has not answered yet")];
+  const out: Node[] = [];
+  const be = node("bp.backend", "Browser backend", undefined, browser.backend === "external" ? "installed browser (you chose it)" : "Integrated Browser (default)", { icon: "browser" });
+  be.children = browser.adapters.map((a) => {
+    const state = a.state === "available" ? "connected" : a.state === "disabled" ? "inactive" : a.state === "requires_user_action" ? "degraded" : "unsupported";
+    return node(`bp.adapter.${a.adapter}`, a.adapter === "integrated" ? "Integrated Browser" : "Installed browser", state, `${a.state}${a.reason ? `: ${a.reason}` : ""}`, { context: `bp.adapter.${a.adapter}` });
+  });
+  out.push(be);
+  for (const p of providers) {
+    const health: Health = p.status === "connected_verified" ? "connected" : p.status === "login_in_progress" || p.status === "verifying" || p.status === "unknown_stale" ? "degraded" : p.status === "expired" ? "blocked" : "notConfigured";
+    const last = typeof p.lastVerifiedAt === "number" && p.lastVerifiedAt > 0 ? `last verified ${elapsed(Math.max(0, now - p.lastVerifiedAt))} ago` : "never verified";
+    const n = node(`bp.provider.${p.id}`, p.name, health, `${STATUS_WORDS[p.status] ?? p.status} · ${last}`, {
+      context: `bp.provider ${p.loginTabOpen === true ? "bp.provider.tab" : "bp.provider.idle"}${p.status === "not_connected" ? "" : " bp.provider.known"}`,
+      icon: p.status === "connected_verified" ? "verified" : "account",
+    });
+    n.tooltip = `${p.name}: ${STATUS_WORDS[p.status] ?? p.status}. Only a check inside your own signed-in browser proves this, and it reads no page text or cookies. Unattended use is blocked by the provider's terms (${p.unattendedGrade ?? "blocked_by_terms"}); you send each prompt yourself in a ${p.privacyMode ?? "private chat"}.`;
+    out.push(n);
+  }
+  return out;
 }
 
 export interface ActivityFilter {
@@ -439,9 +506,9 @@ export function diagnosticsChecks(st: UiState): Check[] {
 export function fallbacks(checks: Check[]): string[] {
   const out: string[] = [];
   for (const k of checks) {
-    if (k.name === "Native module" && k.health !== "connected") out.push("Without the native module, memory and agents are unavailable; file, search, editing, git and command tools still work.");
-    if (k.name === "Browser tools" && k.health === "unsupported") out.push("Without a local Chrome/Edge/Chromium, browser tools return an explicit error; nothing else is affected.");
-    if (k.name === "Editor API: integratedBrowser") out.push("The editor's Integrated Browser has no stable extension API; CodeMCP uses its own managed browser sessions.");
+    if (k.name === "Native module" && k.health !== "connected") out.push("Without the native module, memory and chat tasks are unavailable; file, search, editing, git and command tools still work.");
+    if (k.name === "Browser tools" && k.health === "unsupported") out.push("Without a usable browser backend, browser tools return an explicit error; there is no automatic fallback and nothing else is affected.");
+    if (k.name === "Editor API: integratedBrowser") out.push("The Integrated Browser is reached through the editor's debug API; an editor without it reports Unavailable and an installed browser is only used when you choose one in Settings.");
   }
   return [...new Set(out)];
 }
