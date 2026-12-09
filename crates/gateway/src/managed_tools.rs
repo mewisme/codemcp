@@ -7,8 +7,8 @@ use crate::managed::{BACKEND_ID, ManagedRuntime};
 use crate::managed_authority::is_child_tool;
 use codemcp_agents::managed::model::parse_category;
 use codemcp_agents::managed::{
-    AuthError, ChildAuthority, CompleteInput, Fact, FactKind, ListFilter, ManagedError, SessionKey,
-    SpawnRequest,
+    AuthError, ChildAuthority, CompleteInput, Fact, FactKind, FanoutMode, Limits, ListFilter,
+    ManagedError, SessionKey, SpawnRequest, TaskSketch, advise,
 };
 use codemcp_mcp::CallCtx;
 use codemcp_protocol::{Category, ErrorCode, ExecutionEnvelope, ProtocolError};
@@ -39,6 +39,8 @@ pub enum Route {
     Cancel,
     /// `agent_revive` of a managed agent (refused).
     Revive,
+    /// `agent_fanout`: advisory capacity and split advice; starts nothing.
+    Fanout,
 }
 
 /// Decides where a call goes from the tool and its (schema-validated) arguments.
@@ -69,6 +71,7 @@ pub fn route(tool: &str, args: &Value) -> Result<Route, ProtocolError> {
         "agent_cancel" if managed_id => Route::Cancel,
         "agent_revive" if managed_id => Route::Revive,
         "agent_list" => Route::List,
+        "agent_fanout" => Route::Fanout,
         _ => Route::Host,
     })
 }
@@ -146,7 +149,7 @@ pub fn task_view(v: &Value) -> Value {
         _ => "failed",
     };
     let mut t = json!({
-        "taskId": v["id"],
+        "taskId": format!("{}.{}", v["id"].as_str().unwrap_or(""), v["turn"].as_i64().unwrap_or(1)),
         "status": status,
         "createdAt": iso(v["createdMs"].as_i64().unwrap_or(0)),
         "lastUpdatedAt": iso(v["updatedMs"].as_i64().unwrap_or(0)),
@@ -196,6 +199,21 @@ pub fn agent_text(v: &Value) -> String {
             r.get("summary").and_then(Value::as_str).unwrap_or(""),
             r.get("resultMarkdown").and_then(Value::as_str).unwrap_or("")
         ));
+    }
+    let kids: Vec<String> = v["children"]
+        .as_array()
+        .into_iter()
+        .flatten()
+        .map(|c| {
+            format!(
+                "{} {}",
+                c["id"].as_str().unwrap_or(""),
+                c["state"].as_str().unwrap_or("")
+            )
+        })
+        .collect();
+    if !kids.is_empty() {
+        out.push_str(&format!("\nChildren: {}", kids.join(", ")));
     }
     out
 }
@@ -324,9 +342,13 @@ impl ManagedRuntime {
                     .map_err(managed_error)?;
                 self.execute(effects);
                 let v = self.parent_view(ctx, s("agentId"))?;
+                let mut st = agent_structured(&v);
+                // The follow-up is a new turn, and a new turn is a new task: the handle of the earlier turn stays
+                // read-only and can no longer cancel it.
+                st["_task"] = task_view(&v);
                 Ok(reply(
                     format!("Follow-up sent to {}. {}", s("agentId"), agent_text(&v)),
-                    agent_structured(&v),
+                    st,
                 ))
             }
             Route::Cancel => {
@@ -354,6 +376,7 @@ impl ManagedRuntime {
                     st,
                 ))
             }
+            Route::Fanout => self.fanout(ctx, env),
             Route::Revive => Err(invalid(
                 "a managed agent cannot be revived; start a new one with agent_spawn",
             )),
@@ -364,6 +387,7 @@ impl ManagedRuntime {
         }
     }
 
+    /// One of the caller's agents with its place in the graph: its parent and a summary of every child.
     fn parent_view(&self, ctx: &CallCtx, id: &str) -> Result<Value, ProtocolError> {
         let m = self.manager_or_err()?;
         let mut v = m
@@ -372,6 +396,18 @@ impl ManagedRuntime {
         if let Some((at, t)) = self.visible_reply(id) {
             v["lastVisibleReply"] = json!({"text": t, "atMs": at, "untrusted": true, "note": "Read from the chat page; it is not the result."});
         }
+        v["parent"] = v["parentId"]
+            .as_str()
+            .and_then(|p| m.get(&ctx.caller, p))
+            .map_or(Value::Null, |p| tree_node(&p));
+        let children = m.list(
+            &ctx.caller,
+            &ListFilter {
+                parent_id: Some(id.to_owned()),
+                ..ListFilter::default()
+            },
+        );
+        v["children"] = json!(children.iter().map(tree_node).collect::<Vec<_>>());
         Ok(v)
     }
 
@@ -732,17 +768,27 @@ impl ManagedRuntime {
         views.reverse();
         views.truncate(limit);
         let managed: Vec<Value> = views.iter().map(agent_structured).collect();
-        let lines: Vec<String> = managed
-            .iter()
-            .map(|v| {
-                format!(
-                    "{} [managed, chatgpt-web] {} - {}",
-                    v["id"].as_str().unwrap_or(""),
-                    v["state"].as_str().unwrap_or(""),
-                    v["summary"].as_str().unwrap_or("")
-                )
-            })
-            .collect();
+        let tree = args.get("tree").and_then(Value::as_bool) == Some(true);
+        let nested = if tree { nest(&views) } else { Vec::new() };
+        let lines: Vec<String> = if tree {
+            let mut out = Vec::new();
+            for node in &nested {
+                tree_lines(node, &mut out);
+            }
+            out
+        } else {
+            managed
+                .iter()
+                .map(|v| {
+                    format!(
+                        "{} [managed, chatgpt-web] {} - {}",
+                        v["id"].as_str().unwrap_or(""),
+                        v["state"].as_str().unwrap_or(""),
+                        v["summary"].as_str().unwrap_or("")
+                    )
+                })
+                .collect()
+        };
         match host {
             Ok(mut p) => {
                 if !lines.is_empty()
@@ -754,6 +800,9 @@ impl ManagedRuntime {
                     p["structuredContent"] = json!({});
                 }
                 p["structuredContent"]["managedAgents"] = json!(managed);
+                if tree {
+                    p["structuredContent"]["managedTree"] = json!(nested);
+                }
                 Ok(p)
             }
             Err(_) => Ok(reply(
@@ -762,15 +811,23 @@ impl ManagedRuntime {
                 } else {
                     format!("Managed agents:\n{}", lines.join("\n"))
                 },
-                json!({"agents": [], "managedAgents": managed}),
+                {
+                    let mut st = json!({"agents": [], "managedAgents": managed});
+                    if tree {
+                        st["managedTree"] = json!(nested);
+                    }
+                    st
+                },
             )),
         }
     }
 
     // ---- MCP Tasks -----------------------------------------------------------------------------------------------
 
-    /// A Tasks operation on a `magent-` id. A foreign agent, an unknown one and one of another workspace are all
-    /// "unknown task".
+    /// A Tasks operation on a managed task. A task id is the agent id, optionally followed by `.<turn>`: the handle
+    /// of one turn. A handle of an earlier turn can still be read (it shows that turn's recorded outcome) but can
+    /// neither be updated nor cancel the newer turn; a bare agent id means the current turn. A foreign agent, an
+    /// unknown one, one of another workspace and a stale handle are all "unknown task".
     pub async fn task_op(
         self: &Arc<Self>,
         ctx: &CallCtx,
@@ -780,23 +837,264 @@ impl ManagedRuntime {
     ) -> Result<Value, ProtocolError> {
         let unknown = || invalid("unknown task");
         let m = self.manager_or_err()?;
-        let v = m.get(&ctx.caller, id).ok_or_else(unknown)?;
-        if m.owner_get(id)
+        let (agent_id, turn) = parse_task_id(id).ok_or_else(unknown)?;
+        let v = m.get(&ctx.caller, agent_id).ok_or_else(unknown)?;
+        if m.owner_get(agent_id)
             .and_then(|o| o["workspaceIdentity"].as_str().map(str::to_owned))
             != Some(workspace.to_owned())
         {
             return Err(unknown());
         }
+        let stale = turn.is_some_and(|t| Some(t) != v["turn"].as_i64());
         match op {
-            codemcp_mcp::TaskOp::Get => Ok(task_view(&v)),
+            codemcp_mcp::TaskOp::Get if !stale => Ok(task_view(&v)),
+            codemcp_mcp::TaskOp::Get => archived_task(&v, turn.unwrap_or(0)).ok_or_else(unknown),
+            _ if stale => Err(unknown()),
             codemcp_mcp::TaskOp::Update => Ok(json!({})),
             codemcp_mcp::TaskOp::Cancel => {
-                let out = m.cancel(&ctx.caller, id).map_err(managed_error)?;
+                // The same fence-first cancel as agent_cancel; the turn is checked inside its transaction.
+                let out = m
+                    .cancel_turn(&ctx.caller, agent_id, turn)
+                    .map_err(|e| match e {
+                        ManagedError::Conflict(c) if c == "stale_turn" => unknown(),
+                        other => managed_error(other),
+                    })?;
                 self.execute(out.effects);
                 Ok(json!({}))
             }
         }
     }
+
+    // ---- fan-out advice ------------------------------------------------------------------------------------------
+
+    /// `agent_fanout`: the mode in force, the effective capacity and, for `tasks`, the advice. Starts nothing, widens
+    /// no scope and never suggests a grandchild. The override it can set is transient and private to (caller,
+    /// workspace).
+    fn fanout(&self, ctx: &CallCtx, env: &ExecutionEnvelope) -> Result<Value, ProtocolError> {
+        let a = &env.args;
+        let workspace = env.workspace_identity.as_str();
+        let sketches = parse_sketches(a.get("tasks"))?;
+        match a.get("mode").and_then(Value::as_str) {
+            None => {}
+            Some("reset") => self.set_fanout_override(&ctx.caller, workspace, None),
+            Some(text) => {
+                let mode = FanoutMode::parse(text).ok_or_else(|| invalid("unknown fanout mode"))?;
+                self.set_fanout_override(&ctx.caller, workspace, Some(mode));
+            }
+        }
+        let cfg = self.config();
+        let overridden = self.fanout_override(&ctx.caller, workspace);
+        let mode = overridden.unwrap_or(cfg.fanout_mode);
+        let limits = self
+            .manager()
+            .map(|m| m.limits().clone())
+            .unwrap_or_default();
+        let (running, queued) = self.occupancy();
+        let cached = self.cached_readiness();
+        let mut why_not: Vec<&str> = Vec::new();
+        if !cfg.enabled {
+            why_not.push("managed agents are off");
+        }
+        if self.manager().is_none() {
+            why_not.push("managed agent storage is unavailable");
+        }
+        if cfg.missing().is_some() {
+            why_not.push("no connector is configured");
+        }
+        if cached.is_some_and(|(ok, _)| !ok) {
+            why_not.push("the last readiness check failed");
+        }
+        let available = why_not.is_empty();
+        let capacity = Limits {
+            max_total: limits.max_total.min(cfg.max_agents),
+            ..limits.clone()
+        };
+        let parallel = capacity.max_total.min(capacity.max_children_per_parent);
+        let free = capacity
+            .max_total
+            .saturating_sub(usize::try_from(running).unwrap_or(usize::MAX));
+        let mut out = json!({
+            "mode": mode.as_str(),
+            "source": if overridden.is_some() { "override" } else { "config" },
+            "configuredMode": cfg.fanout_mode.as_str(),
+            "override": overridden.map(FanoutMode::as_str),
+            "proactiveGuidance": mode != FanoutMode::Off,
+            "advisoryOnly": true,
+            "capacity": {
+                "available": available,
+                "unavailableBecause": why_not,
+                "backend": {
+                    "id": BACKEND_ID,
+                    "enabled": cfg.enabled,
+                    "readiness": match cached {
+                        Some((true, _)) => "ready",
+                        Some((false, _)) => "not_ready",
+                        None => "unchecked",
+                    },
+                    "checkedMs": cached.map(|(_, at)| at),
+                    "maxAgents": cfg.max_agents,
+                },
+                "global": {"maxTotal": limits.max_total, "running": running, "queued": queued},
+                "perParent": {"maxChildren": limits.max_children_per_parent},
+                "depth": {
+                    "max": limits.max_depth,
+                    "childrenAllowed": limits.max_depth >= 1,
+                    "grandchildrenAllowed": limits.max_depth >= 2,
+                },
+                "effectiveParallel": if available { parallel } else { 0 },
+                "freeNow": if available { free.min(parallel) } else { 0 },
+            },
+        });
+        let mut text_out = format!(
+            "Fan-out mode: {} ({}). Advisory only: nothing is started.",
+            mode.as_str(),
+            if overridden.is_some() {
+                "your transient override"
+            } else {
+                "configured"
+            }
+        );
+        if !available {
+            text_out.push_str(&format!(
+                " Managed children are unavailable: {}.",
+                why_not.join(", ")
+            ));
+        }
+        if let Some(tasks) = sketches {
+            let advice = advise(mode, &tasks, &capacity, available);
+            text_out.push_str(&format!(
+                "\nAdvice: {} - {}",
+                if advice.should_split {
+                    format!("split into batches {:?}", advice.batches)
+                } else {
+                    "do not split".to_owned()
+                },
+                advice.reasons.join("; ")
+            ));
+            out["advice"] = json!({
+                "shouldSplit": advice.should_split,
+                "maxChildren": advice.max_children,
+                "batches": advice.batches,
+                "conflicts": advice
+                    .conflicts
+                    .iter()
+                    .map(|c| json!({"a": c.a, "b": c.b, "paths": c.paths}))
+                    .collect::<Vec<_>>(),
+                "reasons": advice.reasons,
+            });
+        }
+        Ok(reply(text_out, out))
+    }
+}
+
+/// Splits a task id into the agent id and the optional turn of the handle.
+fn parse_task_id(id: &str) -> Option<(&str, Option<i64>)> {
+    match id.split_once('.') {
+        None => id.starts_with("magent-").then_some((id, None)),
+        Some((agent, turn)) => {
+            let turn: i64 = turn.parse().ok().filter(|n| *n >= 1)?;
+            agent.starts_with("magent-").then_some((agent, Some(turn)))
+        }
+    }
+}
+
+/// The read-only task of an earlier turn, from the outcome recorded for it.
+fn archived_task(v: &Value, turn: i64) -> Option<Value> {
+    let r = v["resultHistory"]
+        .as_array()?
+        .iter()
+        .find(|r| r["turn"].as_i64() == Some(turn))?;
+    let snapshot = json!({
+        "id": v["id"], "turn": turn, "state": r["status"], "attempt": r["attempt"],
+        "createdMs": v["createdMs"], "updatedMs": r["at"], "result": r, "progress": {},
+    });
+    Some(task_view(&snapshot))
+}
+
+/// One agent in the parent-child graph: lifecycle, progress, revision and the provenance of its result.
+fn tree_node(v: &Value) -> Value {
+    json!({
+        "id": v["id"], "parentId": v["parentId"], "rootId": v["rootId"], "depth": v["depth"],
+        "backend": v["backend"], "attempt": v["attempt"], "turn": v["turn"],
+        "lifecycle": v["state"], "state": v["state"], "revision": v["revision"],
+        "summary": v["summary"], "statusReason": v["statusReason"], "progress": v["progress"],
+        "result": v["result"].as_object().map(|r| json!({
+            "status": r.get("status"), "summary": r.get("summary"), "provenance": r.get("provenance"),
+            "turn": r.get("turn"), "attempt": r.get("attempt"), "atMs": r.get("at"),
+        })),
+    })
+}
+
+/// The agents as a forest: an agent whose parent is not in the set is a root of its own.
+fn nest(views: &[Value]) -> Vec<Value> {
+    fn build(i: usize, views: &[Value]) -> Value {
+        let mut node = tree_node(&views[i]);
+        let id = views[i]["id"].as_str();
+        let kids: Vec<Value> = views
+            .iter()
+            .enumerate()
+            .filter(|(j, v)| {
+                *j != i && v["parentId"].as_str().is_some() && v["parentId"].as_str() == id
+            })
+            .map(|(j, _)| build(j, views))
+            .collect();
+        node["children"] = json!(kids);
+        node
+    }
+    views
+        .iter()
+        .enumerate()
+        .filter(|(_, v)| {
+            v["parentId"]
+                .as_str()
+                .is_none_or(|p| !views.iter().any(|o| o["id"].as_str() == Some(p)))
+        })
+        .map(|(i, _)| build(i, views))
+        .collect()
+}
+
+fn tree_lines(node: &Value, out: &mut Vec<String>) {
+    let depth = usize::try_from(node["depth"].as_i64().unwrap_or(0)).unwrap_or(0);
+    out.push(format!(
+        "{}{} [managed, chatgpt-web] {} (attempt {}) - {}",
+        "  ".repeat(depth),
+        node["id"].as_str().unwrap_or(""),
+        node["state"].as_str().unwrap_or(""),
+        node["attempt"],
+        node["summary"].as_str().unwrap_or("")
+    ));
+    for child in node["children"].as_array().into_iter().flatten() {
+        tree_lines(child, out);
+    }
+}
+
+/// The `tasks` of `agent_fanout`: ids must be unique.
+fn parse_sketches(tasks: Option<&Value>) -> Result<Option<Vec<TaskSketch>>, ProtocolError> {
+    let Some(list) = tasks.and_then(Value::as_array) else {
+        return Ok(None);
+    };
+    let paths = |v: &Value, key: &str| -> Vec<String> {
+        v[key]
+            .as_array()
+            .into_iter()
+            .flatten()
+            .filter_map(|p| p.as_str().map(str::to_owned))
+            .collect()
+    };
+    let mut out: Vec<TaskSketch> = Vec::new();
+    for t in list {
+        let id = t["id"].as_str().unwrap_or("").to_owned();
+        if id.is_empty() || out.iter().any(|o| o.id == id) {
+            return Err(invalid("task ids must be non-empty and unique"));
+        }
+        out.push(TaskSketch {
+            title: t["title"].as_str().unwrap_or("").to_owned(),
+            reads: paths(t, "reads"),
+            writes: paths(t, "writes"),
+            id,
+        });
+    }
+    Ok(Some(out))
 }
 
 fn crate_now() -> i64 {

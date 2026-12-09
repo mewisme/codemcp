@@ -80,7 +80,7 @@ export const VOCABULARY = [
   { term: "Browser", text: "A runtime adapter CodeMCP drives for browser tools: the editor's Integrated Browser, or an installed browser you turned on." },
 ];
 
-export const OPERATION_KINDS: Record<string, string> = { call: "Tool call", process: "Process", test: "Test run", debug: "Debug session", browser: "Browser session", chat_task: "Chat task" };
+export const OPERATION_KINDS: Record<string, string> = { call: "Tool call", process: "Process", test: "Test run", debug: "Debug session", browser: "Browser session", chat_task: "Chat task", managed_agent: "Managed agent" };
 export const kindLabel = (k: string): string => OPERATION_KINDS[k] ?? plain(k, 24);
 
 export const OPERATION_STATES: Record<string, string> = {

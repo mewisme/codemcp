@@ -139,12 +139,21 @@ the gateway (not on the workspace host) and are for the child session only:
 | `agent_claim` (`agentId`, `claimToken`) | read | no | binds THIS MCP session to the agent in one atomic compare-and-consume; needs an MCP session (stateless requests are refused); every failure is the same `claim rejected` |
 | `agent_checkpoint` (`text` <= 8192 B, `ifRevision?`) | read | no | child only; replaces the recovery checkpoint (advisory hint for a replacement attempt) |
 | `agent_reasoning` (`text` <= 512 B) | read | no | child only; one progress line, secrets redacted |
-| `agent_complete` (`status` completed/partial/blocked/cancelled, `summary` <= 1024 B, `resultMarkdown` <= 64 KiB; `result_markdown` accepted as an alias) | read | no | child only; the ONE canonical, child-attested result of the turn; identical repeat idempotent, different one refused |
+| `agent_complete` (`status` completed/partial/blocked/cancelled, `summary` <= 1024 B, `resultMarkdown` <= 64 KiB; `result_markdown` accepted as an alias) | read | no | child only; the ONE canonical, child-attested result of the turn; identical repeat idempotent, different one refused; a blank `summary`, or `completed` without a `resultMarkdown`, is refused and records nothing |
 
 Parent tools route by id: `agent_get`, `agent_wait`, `agent_send`, `agent_cancel` with a `magent-` id go to the managed
-manager (everything else to the chat-task engine); `agent_list` appends `managedAgents`; `agent_revive` is refused for a
-managed id. Results carry `status`, `summary`, `resultMarkdown`, `provenance: "child-attested"` and `resultHistory`
-(one entry per earlier turn); `lastVisibleReply` is untrusted page text and never a result.
+manager (everything else to the chat-task engine); `agent_list` appends `managedAgents` (and, with `tree: true`,
+`managedTree`); `agent_revive` is refused for a managed id. `agent_get` also returns `parent` and a `children` summary.
+Results carry `status`, `summary`, `resultMarkdown`, `provenance: "child-attested"` and `resultHistory` (one entry per
+earlier turn); `lastVisibleReply` is untrusted page text and never a result.
+
+`agent_spawn` and `agent_send` replies carry an MCP Tasks handle for clients that declared the extension: the task id is
+`<agentId>.<turn>`, `tasks/cancel` is the same fence-first cancel as `agent_cancel`, and a handle of an earlier turn can
+only be read (see [agents.md](agents.md), "Fan-out advice, the parent-child graph and Tasks").
+
+| Tool | Category | Approval | Notes |
+| --- | --- | --- | --- |
+| `agent_fanout` (`mode?` off/auto/conservative/aggressive/reset, `tasks?` up to 16 of `{id, title?, reads?[], writes?[]}`) | read | no | parent only (a managed child is refused); advisory: returns the mode in force (`source` config or your transient override), the effective capacity and, for `tasks`, the advice (`batches`, `conflicts`, `reasons`); never spawns, widens a scope or allows a grandchild. The override is per principal and workspace, never saved, gone after a restart; `off` silences guidance only and leaves every `agent_*` tool registered |
 
 ### What a bound child may call
 

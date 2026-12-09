@@ -6,6 +6,7 @@ import { agentSummaries, agentsAvailability, approvalsWaiting, browserSummary, g
 import type { Button, Route } from "./actions.js";
 import type { Tone } from "./blocks.js";
 import { plain, truncate } from "./copy.js";
+import { managedRow } from "./managed-page.js";
 import { oauthRow } from "./oauth-page.js";
 
 export interface Node {
@@ -47,6 +48,8 @@ export function workspaceRows(st: UiState): Node[] {
   rows.push(tint({ id: "ws.gateway", label: g.title, description: g.status, tooltip: `${g.title}: ${g.status}${g.detail ? `\n${g.detail}` : ""}`, icon: g.icon, context: "gateway", command: open(g.health === "connected" ? "connections" : "diagnostics") }, g.tone));
   const oa = oauthRow(st);
   if (oa) rows.push(tint({ id: "ws.connections", label: "Connections", description: oa.description, tooltip: oa.tooltip, icon: oa.icon, context: "ws.connections", command: open("connections") }, oa.tone));
+  const mr = managedRow(st);
+  if (mr) rows.push(tint({ id: "ws.managed", label: "Managed agents", description: mr.description, tooltip: mr.tooltip, icon: mr.icon, context: "ws.managed", command: open("managed") }, mr.tone));
   const pv = policyView(st);
   rows.push(tint({ id: "ws.mode", label: "Permissions", description: modeWords(pv), tooltip: pv.state === "ready" ? `Permission mode: ${pv.label}\n${pv.meaning}` : `Permission mode: ${modeWords(pv)}${pv.state === "unavailable" ? `\n${pv.reason}` : ""}`, icon: pv.state === "ready" && pv.fullControl ? "warning" : "shield", context: "ws.mode", command: open("permissions") }, pv.state === "ready" && pv.fullControl ? "warn" : "neutral"));
   const ops = operationsView(st);

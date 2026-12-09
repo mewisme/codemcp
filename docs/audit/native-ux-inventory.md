@@ -79,3 +79,16 @@ Legend: **Kept** = non-modal notification; **QP** = converted to a Quick Pick co
 | Turn OAuth off, change the public URL, No authentication, Revoke, Revoke all (`confirmPick`) | Quick Pick | yes (clients lose access, or the endpoint loses its token) | what stops working and what does not; Cancel is the default | QP |
 | Authorized clients list, pending connection list, authentication mode (`flow.choose`) | Quick Pick | revoke is a chosen action followed by a confirmation | one line per client with identity, scopes and times | Native |
 | OAuth outcome and refusal messages (`flow.info` / `flow.warn`) | notification | no | outcome | Kept |
+
+## `src/ui/managed-vscode.ts`
+
+Reuses the OAuth Input Box, Quick Pick and notification helpers and adds one progress notification; it has no modal and no webview.
+
+| Purpose | Kind | Destructive | User is told | Decision |
+| --- | --- | --- | --- | --- |
+| Turn on managed agents (`confirmPick`, the terms) | Quick Pick | yes (automates chatgpt.com against OpenAI's terms) | the exact terms text; Cancel is the default; only "I understand, enable" sends the acknowledgement | QP |
+| Turn off managed agents, Cancel a managed agent (`confirmPick`) | Quick Pick | yes (running agents are not stopped by turning off; cancel closes the tab) | what stops and what does not; the outcome afterwards is the gateway's, never "stopped" unless confirmed | QP |
+| Connector name and app id, Chrome profile folder (`showInputBox`) | Input Box | no | what each value is for; empty clears the optional ones | Input |
+| Browser, agents at once, agent lists (`flow.choose`) | Quick Pick | no | one line per choice or agent with state and attempt | Native |
+| Check readiness (`withProgress`) | notification with progress | no (opens a Temporary Chat, sends nothing) | that no message is sent and it takes about 30 seconds | Native |
+| Managed agent outcome and refusal messages (`flow.info` / `flow.warn`) | notification | no | outcome | Kept |

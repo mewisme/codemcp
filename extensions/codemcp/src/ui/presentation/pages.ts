@@ -6,6 +6,7 @@ import type { Button, Route } from "./actions.js";
 import { LOGIN_EXPLAINER, MANUAL_CHAT_NOTE, MANUAL_CHAT_STEPS, MODE_WORDS, VOCABULARY, plain, ago, truncate } from "./copy.js";
 import type { Badge, Block, Item, NavGroup, Page, Shell, Tone } from "./blocks.js";
 import { operationsPage, permissionsPage } from "./pages-core.js";
+import { managedBlocks } from "./managed-page.js";
 import { noAuthBanner, oauthBlocks, oauthView, waysIn } from "./oauth-page.js";
 import { agentSummaries, approvalsWaiting, browserSummary, connectionSummaries, gatewaySummary, GROUP_LABELS, modeWords, nextAction, operationsView, policyView, providerSummaries, readiness, workspaceSummary, type AgentGroup, type AgentSummary, type Summary } from "./selectors.js";
 import type { Topic } from "./store.js";
@@ -20,12 +21,14 @@ export interface ViewState {
   selectedOperation?: string | undefined;
   /** Connections page: the first row of the authorized-clients page being shown. */
   oauthOffset: number;
+  /** Managed agents page: the agent whose details are open. */
+  selectedManaged?: string | undefined;
 }
 export const freshView = (): ViewState => ({ agentFilter: "all", activityFilter: "", opKind: "all", opState: "all", oauthOffset: 0 });
 
 export const TITLES: Record<Route, string> = {
   overview: "Overview", operations: "Operations", permissions: "Permissions", connections: "Connections",
-  agents: "Chat Tasks", providers: "Providers", browser: "Browser", diagnostics: "Diagnostics",
+  agents: "Chat Tasks", managed: "Managed Agents", providers: "Providers", browser: "Browser", diagnostics: "Diagnostics",
   "tools.activity": "Activity & Approvals", "tools.reviews": "Reviews & Experiments", "tools.skills": "Skills", "tools.memory": "Memory",
 };
 /** The sections of "Tools & Data": one nav entry opens the first, tabs on each page switch between them. */
@@ -74,7 +77,7 @@ export function shellOf(st: UiState, route: Route): Shell {
     ],
     nav: [
       { label: "Core", items: [item("overview", "home"), item("operations", "pulse", waiting, `${waiting} approval${waiting === 1 ? "" : "s"} waiting`), item("permissions", "shield"), item("connections", "plug", oauthView(st).pending, `${oauthView(st).pending} OAuth connection${oauthView(st).pending === 1 ? "" : "s"} awaiting approval`)] },
-      { label: "Integrations", items: [item("agents", "comment-discussion", needs, `${needs} need${needs === 1 ? "s" : ""} you`), item("providers", "account"), item("browser", "browser")] },
+      { label: "Integrations", items: [item("agents", "comment-discussion", needs, `${needs} need${needs === 1 ? "s" : ""} you`), item("managed", "robot"), item("providers", "account"), item("browser", "browser")] },
       { label: "Advanced", items: [item("tools.activity", "tools"), item("diagnostics", "debug-alt")] },
     ],
   };
@@ -351,6 +354,7 @@ export function pageOf(route: Route, st: UiState, v: ViewState): Page {
       case "operations": return operationsPage(st, v);
       case "permissions": return permissionsPage(st);
       case "agents": return agents(st, v);
+      case "managed": return managedBlocks(st, v.selectedManaged);
       case "providers": return providers(st);
       case "browser": return browser(st);
       case "connections": return connections(st);
@@ -371,6 +375,7 @@ export function topicsFor(route: Route): Topic[] {
     case "operations": return ["operations", "approvals"];
     case "permissions": return ["policy"];
     case "agents": return ["agents", "providers"];
+    case "managed": return ["managed", "managedDetail"];
     case "providers": return ["providers"];
     case "browser": return ["providers"];
     case "connections": return ["info", "oauth", "oauthGrants"];

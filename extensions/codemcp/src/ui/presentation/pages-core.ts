@@ -11,7 +11,7 @@ import { operationsView, policyView, type OperationRow } from "./selectors.js";
 const MAX_ROWS = 100;
 const diagnostics: Button = { label: "Open diagnostics", icon: "pulse", route: "diagnostics" };
 
-export const OP_KIND_FILTERS = ["all", "call", "process", "test", "debug", "browser", "chat_task"] as const;
+export const OP_KIND_FILTERS = ["all", "call", "process", "test", "debug", "browser", "chat_task", "managed_agent"] as const;
 export const OP_STATE_FILTERS = ["all", "active", "ended", "unknown"] as const;
 const STATE_FILTER_LABELS: Record<string, string> = { all: "All", active: "Running or stopping", ended: "Ended", unknown: "Outcome unknown" };
 const groupOf = (r: OperationRow): "active" | "ended" | "unknown" => (r.unknown ? "unknown" : r.terminal ? "ended" : "active");

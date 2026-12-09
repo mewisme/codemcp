@@ -13,7 +13,7 @@ nothing is labelled automatic.
 
 | View | Rows | What you can do |
 | --- | --- | --- |
-| Workspace | the workspace and whether it is active here, in another window or not at all; the gateway (`Ready`, `Ready, limited`, `Starting…`, `Reconnecting…`, `Unavailable`, `Stopped`); **Permissions** (the current mode); **Operations** (what is running and how many approvals wait); **Open Control Center** | title bar: Activate Here / Deactivate, Reconcile (only when blocked), Control Center; menu: Choose Workspace, Copy Diagnostics, Settings; gateway row menu: Copy Local MCP Connection, Restart Gateway… |
+| Workspace | the workspace and whether it is active here, in another window or not at all; the gateway (`Ready`, `Ready, limited`, `Starting…`, `Reconnecting…`, `Unavailable`, `Stopped`); **Managed agents** (once the gateway has reported: its state and how many run); **Permissions** (the current mode); **Operations** (what is running and how many approvals wait); **Open Control Center** | title bar: Activate Here / Deactivate, Reconcile (only when blocked), Control Center; menu: Choose Workspace, Copy Diagnostics, Settings; gateway row menu: Copy Local MCP Connection, Restart Gateway… |
 | Chat Tasks | one row per chat task: its purpose (sanitized, truncated), what it waits for, provider; tasks that need you come first and show the next step as a verb row under them | Open chat, Paste reply, Log in (when sign-in is needed), Copy prompt, Cancel…, Start again…, Show reply |
 | Providers | ChatGPT Web and Claude Chat with one short state; the browser row; a verb row (`Log in`, `Done signing in`, `Check sign-in`, `Log in again`) while a step is open | Log in, Done signing in, Check sign-in, Disconnect, Forget sign-in data…; browser row menu: Choose backend, Test, installed-browser commands, Close all sessions |
 
@@ -26,7 +26,7 @@ with the reason; `Gateway unavailable` instead of any provider state when the ga
 ## Control Center (`CodeMCP: Open Control Center`, or the status bar item)
 
 One tab per window; opening it again reveals it; reloading restores the section only. The navigation has three groups:
-**Core** (Overview, Operations, Permissions, Connections), **Integrations** (Chat Tasks, Providers, Browser) and **Advanced** (Tools & Data,
+**Core** (Overview, Operations, Permissions, Connections), **Integrations** (Chat Tasks, Managed Agents, Providers, Browser) and **Advanced** (Tools & Data,
 Diagnostics). Vocabulary: *CodeMCP* is the extension and its runtime, an *MCP client* is a caller, a *provider* is an external
 chat service, a *chat task* is the workflow you carry out by hand, a *browser* is a runtime adapter.
 
@@ -36,6 +36,7 @@ chat service, a *chat task* is the workflow you carry out by hand, a *browser* i
 | Operations | a table of everything CodeMCP runs for this workspace (tool calls, processes, test runs, debug sessions, browser sessions, chat tasks): caller, how it arrived, state, duration, whether a stop was requested or confirmed; filters by kind and state; what blocks Deactivate; approvals waiting (metadata only) | Stop… (per row; a disabled Stop says why), Stop eligible & Deactivate…, Reconcile workspace… (unknown outcomes only) |
 | Permissions | the five modes as a radio group, a matrix of what each mode does per category (words, not colour), what no mode changes, the current mode's meaning | choose a mode (Full Control asks you to confirm), Reset to Ask for Approval |
 | Chat Tasks | the manual-workflow note first, filters (All, Needs you, In progress, Blocked or failed, Finished), the task list, and for the chosen task its status, provider, chat mode, attempt, parent, whether a reply is stored (never its text), and the four steps of a chat task | Open chat, Copy prompt, Paste reply, Log in, Cancel…, Start again…, Show reply (opens it as untrusted text in an editor) |
+| Managed Agents | the setup (honest status: Not enabled, Not ready with the first failing check in words, or Ready; the five-item readiness checklist; connector, browser, Chrome profile folder and agents at once), the tree of managed agents with a state word and meaning each, and for the chosen agent its progress, journal, the canonical result and, separately and folded, the last visible ChatGPT reply | Enable…, Disable…, Check readiness, Set connector…, Choose browser…, Chrome profile folder…, Agents at once…, Cancel agent…, Copy result, Open in Operations |
 | Providers | each provider's state, when it was last verified, the privacy mode its chats use, and what Log in / Done signing in / Check sign-in / Disconnect / Forget mean | the same verbs as the sidebar |
 | Browser | Integrated Browser as the default, the installed-browser opt-in, each adapter's real state, open sessions | Choose backend, Test, Choose installed browser, Rescan, Turn installed browsers off, Close all sessions |
 | Connections | the four ways in, each with its own label and state (OAuth connection, OpenAI Secure Tunnel, Cloudflare ingress, chat providers under Providers); **MCP clients (OAuth)** with the authentication mode, the HTTPS URL, the MCP URL, the local address to route a tunnel to and the self-test; **Authorized clients**; Local MCP, OpenAI Secure Tunnel, Cloudflare Named, Cloudflare Quick (development only): absent, off, retrying and rejected are different states; how each is authenticated (folded) | Copy connection, Set/Update key or token, Turn on/off, Test, Reconnect, Start/Stop Quick; Enable/Disable OAuth, Set or Change HTTPS URL, Copy MCP URL, Test connection, Review pending connection, Revoke, Revoke all |
@@ -101,6 +102,50 @@ workspace. It does not sign you in to any website."* **Deny** is the focused def
 appear in a Quick Pick with a confirm step. If the active workspace changed before you pressed Approve, the answer is Deny and
 you are told why. The decision token of a request stays in the extension host; it is not in the page, a message, a setting or a log.
 
+## Managed agents (autonomous ChatGPT children)
+
+A managed agent is a different thing from a chat task. It is a real ChatGPT Temporary Chat in a managed browser tab, typed into by
+script, whose model calls CodeMCP tools through your own connector without you sending anything (decisions: ADR-0036, ADR-0037;
+the gateway side: `docs/agents.md`). It is off by default, every surface labels it **managed (autonomous)**, and it is never merged
+with Chat Tasks: the page and the sidebar keep a separate pointer to Chat Tasks ("you send and paste").
+
+**Control Center → Managed Agents.**
+
+- *Setup.* The status is one of **Not enabled**, **Not ready: <the first failing check in words>** (for example *you are not
+  signed in to ChatGPT*) or **Ready**. Ready needs the gateway to say ready, every check to pass and storage to have no error; a
+  check the gateway did not report counts as not passed. The checklist shows **Managed agents enabled**, **Browser (Chrome profile
+  / VS Code Integrated Browser)**, **Signed in to ChatGPT**, **Connector "<name>" verified** and **Storage** as Passed, Failed or
+  Not reported, with the gateway's detail. *Check readiness* shows a progress notification (about 30 s: it opens a Temporary
+  Chat in a fresh tab and sends no message). The settings are shown as given: connector name and optional app id, the browser
+  (**Chrome profile (installed browser)** or **VS Code Integrated Browser**), the Chrome profile folder and 1 to 4 agents at once.
+  CodeMCP never signs in for you and never reads or shows a secret.
+- *Enable….* Opens a Quick Pick with the terms: "Managed agents automate chatgpt.com in a browser. OpenAI's Terms of Use do not
+  permit automated use of ChatGPT. This is your decision and your risk; it can stop working whenever ChatGPT's page changes.
+  CodeMCP never signs in for you and never automates CAPTCHA, MFA or passkeys." **Cancel** is the first and default line; only
+  **I understand, enable** sends `managed.configure` with `acknowledgeTerms`. If no connector name is set it is asked first
+  (nothing is sent before the terms are accepted). A refusal from the gateway is shown as it said it and nothing changes.
+  *Disable…* asks first and says running agents are not stopped by it.
+- *Agents.* A tree (parent, then its subagents) with the state as a word and an icon, its one-line meaning, attempt and turn, the
+  last completed response, the retry reason and how the child connected. States: Queued, Starting, Working, Finishing, Idle,
+  **Recovering: stopping the old attempt**, **Recovering: waiting to retry**, Completed, Partly done, Blocked, Cancelled,
+  Failed, Interrupted, **Outcome unknown**. "Needs your action" is never used: a managed agent never waits for you.
+- *Details.* Progress lines the agent reported (bounded), checkpoint, journal and events; the **result**: its status and
+  summary and the full text as plain text, worded "Reported by the child agent through agent_complete. CodeMCP has not verified
+  it"; and, separately and collapsed by default, **Last visible ChatGPT reply (untrusted, not the result)**, text read from the page
+  that is diagnostic only. The reply never appears in the result block and nothing in either is drawn as markup: control and
+  bidirectional characters are shown as `⟦U+XXXX⟧` and the page renderer only ever sets text. Actions appear only when valid:
+  **Cancel agent…** while the agent is not over, **Copy result** only when a result exists (it copies the result, never the reply),
+  **Open in Operations** (managed agents are also listed there as *Managed agent*; stopping them from there is unchanged).
+- *Cancel is honest.* After the confirmation the message is what the gateway reported: *Cancelled: CodeMCP confirmed the agent
+  ended* only for a confirmed `cancelled`; `fencing` is *not confirmed yet: still closing its chat tab* and `unknown` is *the
+  outcome is unknown*. Nothing is called stopped otherwise.
+
+**Approvals.** A request from a bound managed child arrives as an ordinary approval with `agentId` (`magent-…`) and `attempt`.
+It always opens the approval detail page (never only a Quick Pick), which adds a **Managed agent** block: *"This was requested by
+an autonomous ChatGPT child agent, not by you or a connected client directly."*, the agent id, the attempt, its task, how it
+connected and its permissions, looked up from the gateway (and said to be unknown if the gateway cannot describe it). Everything in
+the block is escaped like the rest of the page, and the decision rules are unchanged.
+
 ## Settings (Settings → CodeMCP)
 
 | Category | Settings |
@@ -159,7 +204,11 @@ All commands below remain; the view they used to live in is replaced by the Cont
 `cloudflare.{setNamedToken,removeNamedToken,named.enable,named.disable,named.reconnect,startQuick,stopQuick}`,
 `oauth.{reviewPending,showClients,copyUrl,enable,disable,setPublicUrl,test,setMode,revoke,revokeAll}` (titles: *Review Pending OAuth
 Connection…*, *Show Authorized MCP Clients…*, *Copy OAuth MCP URL*, *Enable OAuth…*, *Disable OAuth…*, *Set OAuth Public URL…*,
-*Test OAuth Connection*, *Choose How MCP Clients Authenticate…*, *Revoke Authorized MCP Client…*, *Revoke All Authorized MCP Clients…*).
+*Test OAuth Connection*, *Choose How MCP Clients Authenticate…*, *Revoke Authorized MCP Client…*, *Revoke All Authorized MCP Clients…*),
+`managed.{enable,disable,check,showAgents,cancel,configureConnector,chooseBrowser,setProfile,setMaxAgents,copyResult}` (titles:
+*Enable Managed Agents…*, *Disable Managed Agents…*, *Check Managed Agents Readiness*, *Show Managed Agents…*, *Cancel Managed Agent…*,
+*Set Managed Agents Connector…*, *Choose Browser for Managed Agents…*, *Set Chrome Profile Folder for Managed Agents…*,
+*Set How Many Managed Agents Run at Once…*, *Copy Managed Agent Result…*).
 
 Commands about a task or provider work from the Command Palette too: with no row selected they use the only task that fits,
 or ask which one.

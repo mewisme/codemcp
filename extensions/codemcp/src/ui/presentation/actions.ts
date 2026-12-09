@@ -2,18 +2,18 @@
 // the host maps the id to an extension command here. The page can never name a command, a gateway method or a path, and every
 // command it reaches asks for the same confirmations as when started from the sidebar or the Command Palette.
 
-export const ROUTES = ["overview", "operations", "permissions", "connections", "agents", "providers", "browser", "diagnostics", "tools.activity", "tools.reviews", "tools.skills", "tools.memory"] as const;
+export const ROUTES = ["overview", "operations", "permissions", "connections", "agents", "managed", "providers", "browser", "diagnostics", "tools.activity", "tools.reviews", "tools.skills", "tools.memory"] as const;
 export type Route = (typeof ROUTES)[number];
 export const isRoute = (v: unknown): v is Route => typeof v === "string" && (ROUTES as readonly string[]).includes(v);
 
-export type TargetKind = "agent" | "provider" | "operation" | "mode" | "authMode" | "grant";
+export type TargetKind = "agent" | "provider" | "operation" | "mode" | "authMode" | "grant" | "managedAgent";
 /** The permission presets the gateway knows (`policy.get` lists the same ids); a button may name only one of these. */
 export const MODE_IDS = ["read_only", "ask", "auto_execute", "trusted_workspace", "full_control"] as const;
 export type ModeId = (typeof MODE_IDS)[number];
 export const isModeId = (v: unknown): v is ModeId => typeof v === "string" && (MODE_IDS as readonly string[]).includes(v);
 export type ActionSpec =
   | { kind: "command"; command: string; target?: TargetKind }
-  | { kind: "ui"; ui: "select-agent" | "filter-agents" | "filter-activity" | "select-operation" | "filter-operation-kind" | "filter-operation-state" | "oauth-page" };
+  | { kind: "ui"; ui: "select-agent" | "filter-agents" | "filter-activity" | "select-operation" | "filter-operation-kind" | "filter-operation-state" | "oauth-page" | "select-managed" };
 
 const cmd = (command: string, target?: TargetKind): ActionSpec => (target ? { kind: "command", command, target } : { kind: "command", command });
 
@@ -70,6 +70,15 @@ export const ACTIONS = {
   "oauth.reviewPending": cmd("codemcp.oauth.reviewPending"),
   "oauth.revoke": cmd("codemcp.oauth.revoke", "grant"),
   "oauth.revokeAll": cmd("codemcp.oauth.revokeAll"),
+  "managed.enable": cmd("codemcp.managed.enable"),
+  "managed.disable": cmd("codemcp.managed.disable"),
+  "managed.check": cmd("codemcp.managed.check"),
+  "managed.configureConnector": cmd("codemcp.managed.configureConnector"),
+  "managed.chooseBrowser": cmd("codemcp.managed.chooseBrowser"),
+  "managed.setProfile": cmd("codemcp.managed.setProfile"),
+  "managed.setMaxAgents": cmd("codemcp.managed.setMaxAgents"),
+  "managed.cancel": cmd("codemcp.managed.cancel", "managedAgent"),
+  "managed.copyResult": cmd("codemcp.managed.copyResult", "managedAgent"),
   "memory.manage": cmd("codemcp.memory.manage"),
   "context.debug": cmd("codemcp.context.debug"),
   "audit.open": cmd("codemcp.showAuditLog"),
@@ -81,6 +90,7 @@ export const ACTIONS = {
   "ui.operation.filterKind": { kind: "ui", ui: "filter-operation-kind" },
   "ui.operation.filterState": { kind: "ui", ui: "filter-operation-state" },
   "ui.oauth.page": { kind: "ui", ui: "oauth-page" },
+  "ui.managed.select": { kind: "ui", ui: "select-managed" },
 } as const satisfies Record<string, ActionSpec>;
 
 export type ActionId = keyof typeof ACTIONS;

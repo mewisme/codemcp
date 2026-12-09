@@ -369,3 +369,73 @@ describe("validateSubject", () => {
     expect(validateSubject(EDIT(), GOOD)).toEqual(GOOD);
   });
 });
+
+describe("a request from a managed child agent", () => {
+  const MANAGED = (over: Partial<ApprovalRequest> = {}): ApprovalRequest => REQ({ principal: "child:magent-0001", managed: { agentId: "magent-0001", attempt: 2 }, ...over });
+  const INFO = { summary: "Audit the <b>build</b> scripts", claimedVia: "OpenAI tunnel", scopes: ["read", "execute"] };
+  const ctx = { cspSource: "vscode-resource:", css: "a.css", js: "a.js", nonce: "abc" };
+
+  it("parses the agent id and attempt only when the id is a managed id, and ignores everything else", () => {
+    const wire = (extra: Record<string, unknown>): unknown => ({ ...REQ(), ...extra });
+    expect(parseRequest(wire({ agentId: "magent-0001", attempt: 3 })).managed).toEqual({ agentId: "magent-0001", attempt: 3 });
+    expect(parseRequest(wire({ agentId: "magent-0001" })).managed).toEqual({ agentId: "magent-0001", attempt: null });
+    expect(parseRequest(wire({ agentId: "magent-0001", attempt: -1 })).managed).toEqual({ agentId: "magent-0001", attempt: null });
+    for (const agentId of ["agent-1", "", null, 5, "magent-", "magent-a b", "magent-<script>"]) expect(parseRequest(wire({ agentId, attempt: 1 })).managed, String(agentId)).toBeUndefined();
+    expect(parseRequest(wire({})).managed).toBeUndefined();
+  });
+
+  it("always opens the detail page (never a bare Quick Pick) and says who is asking", async () => {
+    const a = fake({ managedAgent: async () => INFO });
+    const p = a.prompt(MANAGED(), signal());
+    await flush();
+    expect(a.st.quick).toHaveLength(0);
+    expect(a.st.panels).toHaveLength(1);
+    expect(a.st.panels[0]!.model.managed).toEqual({ agentId: "magent-0001", attempt: 2, known: true, summary: INFO.summary, claimedVia: "OpenAI tunnel", scopes: ["read", "execute"] });
+    a.st.panels[0]!.close();
+    expect(await p).toBe("deny");
+  });
+
+  it("renders the Managed agent block with the requested-by wording and escapes everything the gateway or the child supplied", () => {
+    const m = detailModel(MANAGED({ principal: "child:<script>x</script>" }), { workspace: "p", remote: "local" }, undefined, INFO);
+    const html = detailHtml(ctx, m);
+    expect(html).toContain("<h2 id=\"managed-h\">Managed agent</h2>");
+    expect(html).toContain("This was requested by an autonomous ChatGPT child agent, not by you or a connected client directly.");
+    expect(html).toContain("<dt>Agent</dt><dd>magent-0001</dd>");
+    expect(html).toContain("<dt>Attempt</dt><dd>2</dd>");
+    expect(html).toContain("Audit the &lt;b&gt;build&lt;/b&gt; scripts");
+    expect(html).toContain("<dt>Connected through</dt><dd>OpenAI tunnel</dd>");
+    expect(html).toContain("<dt>Permissions</dt><dd>read, execute</dd>");
+    expect(html).not.toContain("<b>build</b>");
+    expect(html).not.toContain("<script>x</script>");
+    expect(html).toContain("script-src 'nonce-abc'");
+  });
+
+  it("still says who asks when the gateway cannot describe the agent", async () => {
+    const a = fake({ managedAgent: async () => { throw new Error("gateway busy"); } });
+    const p = a.prompt(MANAGED(), signal());
+    await flush();
+    const model = a.st.panels[0]!.model;
+    expect(model.managed).toMatchObject({ agentId: "magent-0001", known: false });
+    const html = detailHtml(ctx, model);
+    expect(html).toContain("not known to the gateway");
+    expect(html).toContain("<dt>Permissions</dt><dd>not known</dd>");
+    a.st.panels[0]!.close();
+    expect(await p).toBe("deny");
+  });
+
+  it("changes nothing for an ordinary request: no block and the Quick Pick as before", async () => {
+    const a = fake({ managedAgent: async () => INFO });
+    a.st.pick = () => "allowOnce";
+    expect(await a.prompt(REQ(), signal())).toBe("allowOnce");
+    expect(a.st.panels).toHaveLength(0);
+    expect(detailHtml(ctx, detailModel(REQ(), { workspace: "p", remote: "local" }, undefined))).not.toContain("Managed agent");
+  });
+
+  it("denies a managed request that is stale without looking the agent up", async () => {
+    let asked = 0;
+    const a = fake({ managedAgent: async () => { asked++; return INFO; } });
+    a.st.current = false;
+    expect(await a.prompt(MANAGED(), signal())).toBe("deny");
+    expect(asked).toBe(0);
+  });
+});

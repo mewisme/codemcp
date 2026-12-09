@@ -9,6 +9,7 @@ import { confirmPick } from "./flow-vscode.js";
 import { Approvals } from "./approvals.js";
 import { createApprovalPrompt } from "./approval-detail.js";
 import { vscodeApprovalUi } from "./approval-vscode.js";
+import { approvalInfo, parseManagedAgent } from "./managed.js";
 import { OAuthConsent } from "./oauth-consent.js";
 import { vscodeConsentUi } from "./oauth-vscode.js";
 import { deactivateFlow, reconcileFlow, stopEligibleAndDeactivate } from "./operations-flow.js";
@@ -163,6 +164,8 @@ export async function activateUi(context: vscode.ExtensionContext, workspace: Wo
       ui: vscodeApprovalUi(context.extensionUri),
       // The gateway cannot see host-side proposals and plans, so the prompt asks the workspace host what a request is about.
       fetchSubject: (kind, id) => bridge.call("inspect.subject", { kind, id }, 8000),
+      // A bound managed child asks through the same prompt: the page says who it is from what the gateway knows of it.
+      managedAgent: async (agentId) => approvalInfo(parseManagedAgent(await coordination.request("agents.managed.get", { agentId }))),
       current: (req) => { const l = coordination.heldLease(); return l !== undefined && l.generation === req.generation && l.workspaceIdentity === req.workspaceIdentity; },
       where: () => ({ workspace: vscode.workspace.name ?? "(no folder)", remote: vscode.env.remoteName ? `remote: ${vscode.env.remoteName}` : "local" }),
       testDecision: () => testDecision,

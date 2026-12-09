@@ -5,6 +5,7 @@
 import { randomBytes } from "node:crypto";
 import * as vscode from "vscode";
 import { sanitizeDiagnostic } from "@codemcp/protocol";
+import { isManagedAgentId } from "./managed.js";
 import { ACTIONS, isRoute, type ActionId, type Route } from "./presentation/actions.js";
 import type { HostMessage } from "./presentation/blocks.js";
 import { freshView, pageOf, shellOf, topicsFor, type ViewState } from "./presentation/pages.js";
@@ -53,6 +54,7 @@ export class ControlCenter implements vscode.Disposable, vscode.WebviewPanelSeri
   open(route?: unknown, target?: unknown): void {
     if (isRoute(route)) this.route = route;
     if (this.route === "agents" && typeof target === "string") this.selectAgent(target);
+    if (this.route === "managed" && typeof target === "string") this.selectManaged(target);
     if (this.panel) {
       this.panel.reveal(undefined, false);
       this.show();
@@ -143,6 +145,13 @@ export class ControlCenter implements vscode.Disposable, vscode.WebviewPanelSeri
     this.view = { ...this.view, selectedAgent: id };
   }
 
+  private selectManaged(id: string): void {
+    if (!isManagedAgentId(id)) return;
+    this.route = "managed";
+    this.view = { ...this.view, selectedManaged: id };
+    this.d.store.setManagedSelected(id);
+  }
+
   /** How many page messages were refused and how many were acted on (for tests and diagnostics). */
   counters(): { ccDropped: number; ccHandled: number; ccOpen: number } {
     return { ccDropped: this.dropped, ccHandled: this.handled, ccOpen: this.panel ? 1 : 0 };
@@ -173,6 +182,7 @@ export class ControlCenter implements vscode.Disposable, vscode.WebviewPanelSeri
       if (next) {
         this.view = next;
         if (spec.ui === "select-agent") this.route = "agents";
+        if (spec.ui === "select-managed") { this.d.store.setManagedSelected(next.selectedManaged); await this.d.store.fetch(["managedDetail"]).catch(() => undefined); }
         if (spec.ui === "oauth-page") { this.d.store.setOAuthOffset(next.oauthOffset); await this.d.store.fetch(["oauthGrants"]).catch(() => undefined); }
         this.post(true);
       }

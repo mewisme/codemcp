@@ -125,7 +125,7 @@ describe("the Operations page", () => {
   it("filters by kind and state with counts, keeps the selection, and shows safe details", () => {
     const st = state({ operations: operations([operation({ id: "p1" }), operation({ id: "t1", kind: "test", parentId: "call-9", generation: 3 }), operation({ id: "c1", kind: "call", state: "completed", outcome: "completed", confirmed: true, blocking: false })]) });
     const kinds = pageOf("operations", st, freshView()).blocks.filter((b) => b.t === "filters");
-    expect(kinds[0]!.t === "filters" && kinds[0]!.items.map((i) => `${i.label}:${i.count}:${i.active}`)).toEqual(["All kinds:3:true", "Tool call:1:false", "Process:1:false", "Test run:1:false", "Debug session:0:false", "Browser session:0:false", "Chat task:0:false"]);
+    expect(kinds[0]!.t === "filters" && kinds[0]!.items.map((i) => `${i.label}:${i.count}:${i.active}`)).toEqual(["All kinds:3:true", "Tool call:1:false", "Process:1:false", "Test run:1:false", "Debug session:0:false", "Browser session:0:false", "Chat task:0:false", "Managed agent:0:false"]);
     expect(kinds[1]!.t === "filters" && kinds[1]!.items.map((i) => `${i.label}:${i.count}`)).toEqual(["All:3", "Running or stopping:2", "Ended:1", "Outcome unknown:0"]);
     expect(grid(page(st, { opKind: "test" }), "Operations").rows.map((r) => r.id)).toEqual(["t1"]);
     expect(grid(page(st, { opState: "ended" }), "Operations").rows.map((r) => r.id)).toEqual(["c1"]);

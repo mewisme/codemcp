@@ -1953,3 +1953,149 @@ fn authority_is_revoked_by_fence_complete_cancel_and_retry() {
         Err(ManagedError::Unauthorized)
     );
 }
+
+fn child_of(parent: &str, b: &BackendInfo, prompt: &str) -> SpawnRequest {
+    SpawnRequest {
+        parent_id: Some(parent.into()),
+        ..req(CTRL, b, prompt)
+    }
+}
+
+#[test]
+fn cancelling_a_parent_fences_its_live_children_in_the_same_step() {
+    let r = rig();
+    let b = backend("b", 8, false);
+    let parent = launch(&r.m, req(CTRL, &b, "parent"));
+    let first = launch(&r.m, child_of(&parent.id, &b, "child one"));
+    let second = launch(&r.m, child_of(&parent.id, &b, "child two"));
+    // an unrelated agent of the same owner is untouched
+    let other = launch(&r.m, req(CTRL, &b, "unrelated"));
+    let queued = r.m.spawn(child_of(&parent.id, &b, "child three")).unwrap();
+    assert_eq!(queued.state, AgentState::Queued);
+
+    let out = r.m.cancel(CTRL, &parent.id).unwrap();
+    let mut killed: Vec<String> = kills(&out.effects).into_iter().map(|k| k.0).collect();
+    killed.sort();
+    let mut expect = vec![parent.id.clone(), first.id.clone(), second.id.clone()];
+    expect.sort();
+    assert_eq!(killed, expect, "every live attempt of the tree is killed");
+    for c in [&parent, &first, &second] {
+        assert_eq!(state(&r.m, &c.id), "fencing");
+        assert_eq!(r.m.authority(&c.t), Err(AuthError::Revoked), "no authority");
+        assert_eq!(
+            r.m.complete(&c.t, done("completed")),
+            Err(ManagedError::Unauthorized)
+        );
+    }
+    assert_eq!(
+        reason(&r.m, &first.id).as_deref(),
+        Some("cancelled_with_parent")
+    );
+    assert_eq!(state(&r.m, &other.id), "working");
+    assert!(r.m.authority(&other.t).is_ok());
+    // the queued child never started
+    assert_eq!(state(&r.m, &queued.agent_id), "cancelled");
+    for c in [&parent, &first, &second] {
+        r.m.attempt_exited(&c.id, 1, exit(0)).unwrap();
+        assert_eq!(state(&r.m, &c.id), "cancelled");
+    }
+}
+
+#[test]
+fn a_child_whose_parent_ended_is_fenced_on_the_next_tick() {
+    let r = rig();
+    let b = backend("b", 8, false);
+    let parent = launch(&r.m, req(CTRL, &b, "parent"));
+    let child = launch(&r.m, child_of(&parent.id, &b, "child"));
+    r.m.attempt_exited(
+        &parent.id,
+        1,
+        ExitInfo {
+            retryable: false,
+            reason: Some("page_broke".into()),
+            ..ExitInfo::default()
+        },
+    )
+    .unwrap();
+    assert_eq!(state(&r.m, &parent.id), "failed");
+    assert!(r.m.authority(&child.t).is_ok(), "nothing fenced it yet");
+    let effects = r.m.tick().unwrap();
+    assert_eq!(
+        kills(&effects),
+        vec![(child.id.clone(), 1, "parent_ended".to_string())]
+    );
+    assert_eq!(r.m.authority(&child.t), Err(AuthError::Revoked));
+    r.m.attempt_exited(&child.id, 1, exit(0)).unwrap();
+    assert_eq!(state(&r.m, &child.id), "cancelled");
+}
+
+#[test]
+fn a_stale_turn_handle_cannot_cancel_a_newer_turn() {
+    let r = rig();
+    let b = backend("b", 4, true);
+    let c = launch(&r.m, req(CTRL, &b, "task"));
+    r.m.complete(&c.t, done("completed")).unwrap();
+    r.m.finish_completion(&c.id, 1).unwrap();
+    assert_eq!(state(&r.m, &c.id), "idle");
+    r.m.send(CTRL, &c.id, "second question", None).unwrap();
+    assert_eq!(r.m.get(CTRL, &c.id).unwrap()["turn"], 2);
+
+    assert_eq!(
+        r.m.cancel_turn(CTRL, &c.id, Some(1)).unwrap_err(),
+        ManagedError::Conflict("stale_turn".into())
+    );
+    assert_eq!(
+        state(&r.m, &c.id),
+        "working",
+        "the stale handle changed nothing"
+    );
+    assert!(r.m.authority(&c.t).is_ok());
+    // a foreign controller learns nothing from the turn check
+    assert_eq!(
+        r.m.cancel_turn("ctrl:other", &c.id, Some(1)).unwrap_err(),
+        ManagedError::NotFound
+    );
+    let out = r.m.cancel_turn(CTRL, &c.id, Some(2)).unwrap();
+    assert_eq!(out.state, AgentState::Fencing);
+}
+
+#[test]
+fn an_empty_report_is_not_a_completion() {
+    let r = rig();
+    let b = backend("b", 4, false);
+    let c = launch(&r.m, req(CTRL, &b, "task"));
+    for bad in [
+        CompleteInput {
+            summary: "  \n".into(),
+            ..done("completed")
+        },
+        CompleteInput {
+            summary: String::new(),
+            ..done("partial")
+        },
+        CompleteInput {
+            result_markdown: " \t".into(),
+            ..done("completed")
+        },
+        CompleteInput {
+            result_markdown: String::new(),
+            ..done("completed")
+        },
+    ] {
+        assert!(matches!(
+            r.m.complete(&c.t, bad),
+            Err(ManagedError::Invalid(_))
+        ));
+    }
+    assert_eq!(state(&r.m, &c.id), "working", "nothing was recorded");
+    assert!(r.m.get(CTRL, &c.id).unwrap()["result"].is_null());
+    // a partial or blocked outcome may explain itself in the summary alone
+    let partial = CompleteInput {
+        result_markdown: String::new(),
+        ..done("partial")
+    };
+    assert_eq!(
+        r.m.complete(&c.t, partial).unwrap().status,
+        CompletionStatus::Partial
+    );
+}

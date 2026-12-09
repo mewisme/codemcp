@@ -141,13 +141,73 @@ unavailable, `profile_in_use`). Nothing is silently substituted.
    effectful calls still ask the owner and the prompt carries `agentId` and `attempt`.
 5. The child reports with `agent_reasoning` (progress line), `agent_checkpoint` (recovery note) and ends the turn with
    **`agent_complete {status, summary, resultMarkdown}`**. This is the only result: it is stored as **child-attested**,
-   never "verified". An identical repeat is idempotent, a different one is refused. The text on the page is never the
-   result; it is kept as a bounded, untrusted diagnostic (`lastVisibleReply`, owner view and `agent_get`).
+   never "verified". An identical repeat is idempotent, a different one is refused. An empty report is not an outcome:
+   a blank `summary` is refused, and so is `status: "completed"` without a `resultMarkdown` (a `partial`, `blocked` or
+   `cancelled` outcome may be the summary alone); a refused call changes nothing and the agent keeps working. The text on
+   the page is never the result; it is kept as a bounded, untrusted diagnostic (`lastVisibleReply`, owner view and
+   `agent_get`).
 6. The parent reads it with `agent_get` / `agent_wait` (long poll, `timeoutMs` 1-60 s; `working` is never completion),
    continues with `agent_send` (a follow-up typed into the **same chat**: same attempt, same session, no new claim) and
    stops it with `agent_cancel` (fence first, then stop generation and close the tab; the answer says whether the tab was
    confirmed closed). `agent_list` appends a `managedAgents` array. `agent_revive` is refused for a managed id. MCP Tasks
-   map `magent-` task ids to the same state.
+   map managed agents to the same state (below).
+
+## Fan-out advice, the parent-child graph and Tasks
+
+**`agent_fanout {mode?, tasks?}`** (read category, no approval, never starts anything). It answers with the mode in
+force, the effective capacity for managed children and, when `tasks: [{id, title?, reads?[], writes?[]}]` are given, the
+advice: `batches` that may run in parallel (batches run one after another), the write `conflicts` that forced tasks into
+different batches (two paths conflict when one contains the other) and plain-words `reasons`. It never spawns an agent,
+never widens a scope and never allows a grandchild; the caller still decides, and each child still needs its own
+`agent_spawn` and approval.
+
+| Mode | Advice |
+| --- | --- |
+| `auto` (default) | up to `min(capacity, 4)` children, writers on disjoint paths |
+| `conservative` | at most 2 children, read/review tasks only |
+| `aggressive` | up to the full capacity |
+| `off` | no split is advised and proactive guidance is silent; every `agent_*` tool stays registered and usable |
+
+The mode is stored in the managed config (`fanoutMode`, non-secret, changed in place with `managed.configure`). `mode`
+in the tool call sets a **transient override for the calling principal in the active workspace**: it is never written to
+disk, other principals and other workspaces do not see it, and a gateway restart forgets it; `mode: "reset"` removes it.
+`capacity` reports `backend` (id, enabled, `readiness` from the last check: `ready`, `not_ready` or `unchecked`, and
+`maxAgents`), `global` (limit, running, queued), `perParent`, `depth` (children allowed, grandchildren never) and the
+resulting `effectiveParallel` and `freeNow`; managed children that cannot run (off, no connector, failed check) give
+capacity 0 with the reasons. The server instructions and the `agent_spawn`/`agent_list` descriptions each carry one short
+sentence pointing at it (the instruction sentence is left out when the configured mode is `off`).
+
+**The graph.** `agent_spawn {parentId}` makes a child of one of your managed agents (one level: a grandchild is refused,
+a child can start nothing, and a `parentId` of somebody else's agent is indistinguishable from an unknown one).
+`agent_list {tree: true}` adds `managedTree` next to the flat `managedAgents`: each node has `id`, `parentId`, `depth`,
+`backend`, `attempt`, `turn`, `lifecycle`, `revision`, `progress` and `result` (`status`, `summary`, `provenance`,
+`turn`, `attempt`; never the report itself) and its `children`. `agent_get` adds `parent` and a `children` summary for the
+agent. Only the controlling principal sees any of it. Cancelling an agent (`agent_cancel`, a Tasks cancel, the deadline,
+an OAuth revocation) fences and cancels its live children in the same step (`cancelled_with_parent`), and a child whose
+parent ended some other way is fenced on the next timer pass (`parent_ended`): no child keeps authority without a parent.
+
+**Tasks.** A client that declared the MCP Tasks extension gets a handle in the `agent_spawn` and `agent_send` replies
+(everyone else gets the ordinary result). The handle exists before the reply because the agent is persisted first. The
+task id is `<agentId>.<turn>`: a task is one turn of an agent. `tasks/get` returns the manager state (`working`,
+`completed` with the child-attested result, `cancelled`, `failed`); `tasks/cancel` is the same fence-first cancel as
+`agent_cancel`, checked against the turn inside the manager's transaction; `tasks/update` only acknowledges. A handle of
+an earlier turn (a stale snapshot) still reads as the outcome recorded for that turn, but can neither update nor cancel
+the newer turn; a handle with a future turn, a foreign or unknown agent, another workspace's agent or a malformed id is
+one and the same "unknown task". A bare agent id is accepted and means the current turn. A retry inside a turn is the
+same task: the agent, not the attempt, is what the parent holds.
+
+**Vetted workflow: two independent reviews.**
+
+1. `agent_fanout {tasks: [{id: "api", reads: ["src/api"]}, {id: "ui", reads: ["src/ui"]}]}`: both read-only, so one batch
+   of two.
+2. Two `agent_spawn` calls (`scopes: ["read"]`, a prompt that asks for findings with file and line, each approved by the
+   owner). Each child gets its own Temporary Chat and claims with its own MCP session; neither can see or complete the
+   other.
+3. `agent_wait` on each. The result is that child's own attested report (`provenance: "child-attested"`); a `working`
+   agent has no result, and the page text is not one.
+4. The parent opens the cited files itself to verify what it will rely on, then writes the summary in its own words.
+5. Nothing writes automatically: tasks that write overlapping paths are serialised by the advice, and a fix is made by
+   the parent (or a later, separately approved agent), never by two reviewers at once.
 
 ## Recovery semantics
 

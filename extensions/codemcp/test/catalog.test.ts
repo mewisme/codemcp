@@ -593,8 +593,9 @@ describe("catalogue parity", () => {
   it("the host implements exactly the tools the gateway advertises (and vice versa)", () => {
     const rs = readFileSync(join(__dirname, "../../../crates/gateway/src/tools.rs"), "utf8");
     // browser_* tools run inside the gateway (the browser is on the local desktop), so the workspace host never implements them
-    // agent_claim, agent_checkpoint, agent_reasoning and agent_complete are the managed child lifecycle tools: they run inside the gateway too
-    const gatewayLocal = (n: string): boolean => n.startsWith("browser_") || ["agent_claim", "agent_checkpoint", "agent_reasoning", "agent_complete"].includes(n);
+    // agent_claim, agent_checkpoint, agent_reasoning and agent_complete are the managed child lifecycle tools, and agent_fanout is the advisory
+    // capacity tool: they run inside the gateway too
+    const gatewayLocal = (n: string): boolean => n.startsWith("browser_") || ["agent_claim", "agent_checkpoint", "agent_reasoning", "agent_complete", "agent_fanout"].includes(n);
     const advertised = [...rs.matchAll(/^\s+name: "([a-z_]+)",/gm)].map((m) => m[1]!).filter((n) => !gatewayLocal(n));
     // agent_task_* are internal operations the gateway routes for the Tasks extension; they are not advertised tools
     const internal = ["agent_task_get", "agent_task_update", "agent_task_cancel", "operations_snapshot", "operations_stop"];

@@ -1,3 +1,4 @@
+/* global fetch */
 // Development Chrome with ONE persistent profile (<repo>/.local/chrome) for live provider tests.
 //   node scripts/dev-chrome.mjs login    open Chrome visibly on chatgpt.com + claude.ai, wait until the person
 //                                        closes it, then verify both sign-ins in a controlled session
@@ -6,7 +7,7 @@
 // storage value is read or printed: probes return booleans and short non-sensitive reasons.
 import { spawn } from "node:child_process";
 import { createServer } from "node:net";
-import { existsSync, mkdirSync, readFileSync, rmSync } from "node:fs";
+import { existsSync, mkdirSync, rmSync } from "node:fs";
 import { dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 
@@ -63,7 +64,9 @@ async function endpoint() {
       const r = await fetch(`http://127.0.0.1:${debugPort}/json/version`);
       const v = await r.json();
       if (v.webSocketDebuggerUrl) return v.webSocketDebuggerUrl;
-    } catch {}
+    } catch {
+      // not listening yet
+    }
     await sleep(150);
   }
   throw new Error("Chrome did not publish its DevTools endpoint");
@@ -83,7 +86,8 @@ class Cdp {
       const p = v.id && this.pending.get(v.id);
       if (p) {
         this.pending.delete(v.id);
-        v.error ? p.rej(new Error(v.error.message)) : p.res(v.result);
+        if (v.error) p.rej(new Error(v.error.message));
+        else p.res(v.result);
       }
     };
   }
@@ -172,7 +176,8 @@ async function verify() {
     const g = await probeOne(cdp, "https://chatgpt.com/?temporary-chat=true", chatgptProbe);
     const c = await probeOne(cdp, "https://claude.ai/new", claudeProbe);
     if (process.env["CODEMCP_DEV_CHROME_DEBUG"]) console.log("PROBES " + JSON.stringify({ chatgpt: g, claude: c }));
-    results.push(judge("chatgpt", g), judge("claude", c));
+    const [chatgptName, claudeName] = ["chatgpt", "claude"];
+    results.push(judge(chatgptName, g), judge(claudeName, c));
   } finally {
     // Close only the browser this script started; the profile directory stays intact.
     await cdp.call("Browser.close").catch(() => {});

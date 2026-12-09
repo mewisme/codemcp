@@ -619,3 +619,37 @@ pub async fn spawn_and_claim(
     assert!(!is_error(&c), "claim failed: {}", text(&c));
     Child { id, launch, mcp }
 }
+
+const TASKS_CAPS: &str = "io.modelcontextprotocol/tasks";
+
+impl Mcp {
+    /// `tools/call` of a client that declared the Tasks extension (modern era, stateless).
+    pub async fn call_with_tasks(&self, tool: &str, args: Value) -> Value {
+        let id = self.next.fetch_add(1, Ordering::Relaxed) + 1;
+        let params = json!({"name": tool, "arguments": args, "_meta": {"io.modelcontextprotocol/protocolVersion": "2026-07-28", "io.modelcontextprotocol/clientCapabilities": {"extensions": {TASKS_CAPS: {}}}}});
+        self.post(
+            json!({"jsonrpc": "2.0", "id": id, "method": "tools/call", "params": params}),
+            None,
+            true,
+        )
+        .await
+        .json::<Value>()
+        .await
+        .unwrap()
+    }
+
+    /// `tasks/get`, `tasks/update` or `tasks/cancel` for `task_id`.
+    pub async fn task_call(&self, method: &str, task_id: &str) -> Value {
+        let id = self.next.fetch_add(1, Ordering::Relaxed) + 1;
+        let params = json!({"taskId": task_id, "_meta": {"io.modelcontextprotocol/protocolVersion": "2026-07-28", "io.modelcontextprotocol/clientCapabilities": {"extensions": {TASKS_CAPS: {}}}}});
+        self.post(
+            json!({"jsonrpc": "2.0", "id": id, "method": method, "params": params}),
+            None,
+            true,
+        )
+        .await
+        .json::<Value>()
+        .await
+        .unwrap()
+    }
+}

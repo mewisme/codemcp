@@ -141,12 +141,18 @@ pub async fn start_with(cfg: Config, options: StartOptions) -> Result<Running, S
     };
     let registry =
         Registry::new(tools::tools(), tools::resources()).map_err(StartError::Storage)?;
+    // One short sentence about the advisory fan-out tool, left out when the owner configured fan-out `off`.
+    let instructions = if managed.config().fanout_mode == codemcp_agents::managed::FanoutMode::Off {
+        "CodeMCP exposes the single active VS Code workspace. Tools fail with NotActive until the user activates a window in the editor.".to_owned()
+    } else {
+        "CodeMCP exposes the single active VS Code workspace. Tools fail with NotActive until the user activates a window in the editor. To split work across managed agents, agent_fanout gives advice and starts nothing.".to_owned()
+    };
     let mcp = Arc::new(McpServer::new(
         registry,
         Arc::new(HubBackend::new(Arc::clone(&hub))),
         "codemcp",
         crate::VERSION,
-        "CodeMCP exposes the single active VS Code workspace. Tools fail with NotActive until the user activates a window in the editor.",
+        &instructions,
     ));
     let tunnels = Arc::new(crate::tunnel::TunnelManager::new(
         Arc::clone(&mcp),

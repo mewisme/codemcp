@@ -1,5 +1,6 @@
 //! Owner configuration of managed ChatGPT Web agents: non-secret, atomically written, validated on every change.
 
+use codemcp_agents::managed::FanoutMode;
 use serde_json::{Value, json};
 use std::path::{Component, Path, PathBuf};
 
@@ -33,6 +34,8 @@ pub struct ManagedConfig {
     pub user_data_dir: Option<String>,
     /// Absolute path of the browser program (installed adapter only; default: the first installed browser).
     pub chrome_path: Option<String>,
+    /// How eagerly the advisory `agent_fanout` tool suggests splitting work across children.
+    pub fanout_mode: FanoutMode,
 }
 
 impl Default for ManagedConfig {
@@ -48,6 +51,7 @@ impl Default for ManagedConfig {
             no_completion_grace_ms: DEFAULT_NO_COMPLETION_GRACE_MS,
             user_data_dir: None,
             chrome_path: None,
+            fanout_mode: FanoutMode::Auto,
         }
     }
 }
@@ -74,6 +78,7 @@ impl ManagedConfig {
             "noCompletionGraceMs": self.no_completion_grace_ms,
             "userDataDir": self.user_data_dir,
             "chromePath": self.chrome_path,
+            "fanoutMode": self.fanout_mode.as_str(),
         })
     }
 
@@ -131,8 +136,15 @@ impl ManagedConfig {
                     | "noCompletionGraceMs"
                     | "userDataDir"
                     | "chromePath"
+                    | "fanoutMode"
             ) {
                 return bad("unknown setting");
+            }
+        }
+        if let Some(v) = p.get("fanoutMode") {
+            match v.as_str().and_then(FanoutMode::parse) {
+                Some(m) => c.fanout_mode = m,
+                None => return bad("fanoutMode must be off, auto, conservative or aggressive"),
             }
         }
         if let Some(v) = p.get("connectorName") {

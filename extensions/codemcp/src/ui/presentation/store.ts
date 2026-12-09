@@ -4,14 +4,15 @@
 // view can keep showing a state that is no longer true.
 import { sanitizeDiagnostic } from "@codemcp/protocol";
 import { redactReport } from "../models.js";
+import { PAGE_LIMIT, parseManagedAgent, parseManagedAgentPage, parseManagedStatus } from "../managed.js";
 import { parseGrantPage, parseOAuthStatus, PAGE_SIZE, type OAuthTestResult } from "../oauth.js";
 import type { AgentRow, AuditRow, BrowserStatus, Features, GatewayApproval, GatewayInfo, MemoryRow, OperationView, OperationsFacts, PolicyFacts, ProviderRow, SkillRow, UiState, WorkOverview, ApprovalRecord, Pending } from "../models.js";
 import type { Snapshot } from "../status.js";
 
-export type Topic = "info" | "providers" | "agents" | "work" | "audit" | "skills" | "memory" | "operations" | "policy" | "approvals" | "oauth" | "oauthGrants";
-export const TOPICS: readonly Topic[] = ["info", "providers", "agents", "work", "audit", "skills", "memory", "operations", "policy", "approvals", "oauth", "oauthGrants"];
+export type Topic = "info" | "providers" | "agents" | "work" | "audit" | "skills" | "memory" | "operations" | "policy" | "approvals" | "oauth" | "oauthGrants" | "managed" | "managedDetail";
+export const TOPICS: readonly Topic[] = ["info", "providers", "agents", "work", "audit", "skills", "memory", "operations", "policy", "approvals", "oauth", "oauthGrants", "managed", "managedDetail"];
 /** How often a visible topic is asked again (milliseconds). Nothing is polled while nothing shows it. */
-export const CADENCE: Record<Topic, number> = { agents: 3000, providers: 5000, info: 5000, work: 5000, audit: 5000, skills: 15000, memory: 15000, operations: 3000, policy: 15000, approvals: 5000, oauth: 5000, oauthGrants: 5000 };
+export const CADENCE: Record<Topic, number> = { agents: 3000, providers: 5000, info: 5000, work: 5000, audit: 5000, skills: 15000, memory: 15000, operations: 3000, policy: 15000, approvals: 5000, oauth: 5000, oauthGrants: 5000, managed: 5000, managedDetail: 3000 };
 
 export interface StoreDeps {
   snapshot(): Snapshot;
@@ -42,6 +43,9 @@ type Data = {
   oauth?: UiState["oauth"]; oauthError?: string;
   oauthGrants?: UiState["oauthGrants"]; oauthGrantsError?: string;
   oauthTest?: OAuthTestResult;
+  managed?: UiState["managed"]; managedError?: string;
+  managedAgents?: UiState["managedAgents"]; managedAgentsError?: string;
+  managedDetail?: UiState["managedDetail"]; managedDetailError?: string;
 };
 
 export class PresentationStore {
@@ -54,6 +58,7 @@ export class PresentationStore {
   private timer: unknown;
   private epoch = "";
   private oauthOffset = 0;
+  private managedSelected: string | undefined;
   private forced: (Partial<Omit<UiState, "snapshot">> & { snapshot?: Partial<Snapshot> }) | undefined;
   /** Counters for tests and the idle-refresh measurement. */
   readonly stats = { fetches: 0, changes: 0, byTopic: {} as Record<string, number> };
@@ -127,6 +132,11 @@ export class PresentationStore {
     this.oauthOffset = Math.max(0, Math.trunc(offset));
   }
 
+  /** The managed agent whose details are open; the next fetch of `managedDetail` asks for it. */
+  setManagedSelected(id: string | undefined): void {
+    this.managedSelected = id;
+  }
+
   /** Keeps the answer of Test connection with the facts until the gateway detaches. */
   setOAuthTest(result: OAuthTestResult | undefined): void {
     if (result) this.data.oauthTest = result;
@@ -167,7 +177,7 @@ export class PresentationStore {
     this.ticket.set(topic, t);
     this.lastAsked.set(topic, this.d.now());
     const epoch = this.key();
-    const needsGateway = topic === "info" || topic === "providers" || topic === "audit" || topic === "operations" || topic === "policy" || topic === "approvals" || topic === "oauth" || topic === "oauthGrants";
+    const needsGateway = topic === "info" || topic === "providers" || topic === "audit" || topic === "operations" || topic === "policy" || topic === "approvals" || topic === "oauth" || topic === "oauthGrants" || topic === "managed" || topic === "managedDetail";
     if ((needsGateway && !attached) || (!needsGateway && !identity)) return;
     this.stats.fetches++;
     this.stats.byTopic[topic] = (this.stats.byTopic[topic] ?? 0) + 1;
@@ -202,6 +212,8 @@ export class PresentationStore {
       case "approvals": return ["gatewayApprovals", "gatewayApprovalsError"];
       case "oauth": return ["oauth", "oauthError"];
       case "oauthGrants": return ["oauthGrants", "oauthGrantsError"];
+      case "managed": return ["managed", "managedError", "managedAgents", "managedAgentsError"];
+      case "managedDetail": return ["managedDetail", "managedDetailError"];
     }
   }
 
@@ -219,6 +231,8 @@ export class PresentationStore {
       case "approvals": return { gatewayApprovalsError: why };
       case "oauth": return { oauthError: why };
       case "oauthGrants": return { oauthGrantsError: why };
+      case "managed": return { managedError: why };
+      case "managedDetail": return { managedDetailError: why };
     }
   }
 
@@ -273,6 +287,24 @@ export class PresentationStore {
           page = parseGrantPage(await this.d.gateway("oauth.grants", { offset, limit: PAGE_SIZE }), offset);
         }
         return page ? { oauthGrants: page } : { oauthGrantsError: "the gateway sent a list of authorized clients this editor could not read" };
+      }
+      case "managed": {
+        const status = parseManagedStatus(await this.d.gateway("managed.status", {}));
+        if (!status) return { managedError: "the gateway sent a managed agents state this editor could not read" };
+        // The list is only asked while managed agents are on; a list that fails does not hide the setup.
+        if (!status.enabled) return { managed: status };
+        try {
+          const page = parseManagedAgentPage(await this.d.gateway("agents.managed.list", { offset: 0, limit: PAGE_LIMIT }));
+          return page ? { managed: status, managedAgents: page } : { managed: status, managedAgentsError: "the gateway sent a list of managed agents this editor could not read" };
+        } catch (e) {
+          return { managed: status, managedAgentsError: err(e) };
+        }
+      }
+      case "managedDetail": {
+        const id = this.managedSelected;
+        if (id === undefined) return {};
+        const agent = parseManagedAgent(await this.d.gateway("agents.managed.get", { agentId: id }));
+        return agent ? { managedDetail: agent } : { managedDetailError: "the gateway sent a managed agent this editor could not read" };
       }
     }
   }

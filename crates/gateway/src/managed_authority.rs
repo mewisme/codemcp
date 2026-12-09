@@ -91,6 +91,7 @@ pub const TABLE: &[(&str, Delegation)] = &[
     ("agent_wait", Delegation::Denied),
     ("agent_send", Delegation::Denied),
     ("agent_cancel", Delegation::Denied),
+    ("agent_fanout", Delegation::Denied),
     ("agent_claim", Delegation::Denied),
     ("agent_checkpoint", Delegation::Child),
     ("agent_reasoning", Delegation::Child),

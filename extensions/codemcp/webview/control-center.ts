@@ -134,6 +134,7 @@ function render(b: Block): Node {
         el.addEventListener("click", () => press({ label: f.label, action: f.action, target: f.target }));
         return el;
       }));
+    case "pre": return h("pre", { class: "pre", tabindex: "0", role: "region", "aria-label": b.label }, b.text);
     case "steps": return h(b.bullets === true ? "ul" : "ol", { class: "steps", "aria-label": b.label }, ...b.items.map((s) => h("li", {}, s)));
     case "terms": return h("dl", { class: "terms" }, ...b.items.flatMap((t) => [h("dt", {}, t.term), h("dd", {}, t.text)]));
     case "table":

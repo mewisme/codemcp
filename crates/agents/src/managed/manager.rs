@@ -406,6 +406,62 @@ impl Ctx<'_> {
         load_agent(self.conn(), id)?.ok_or(ManagedError::NotFound)
     }
 
+    /// Cancel one agent: fence a live attempt first (the agent is `cancelled` once the runtime
+    /// confirms the exit), cancel at once when nothing runs, and leave a terminal agent alone.
+    fn cancel_row(&mut self, a: &mut AgentRow, why: &str) -> Result<(), ManagedError> {
+        match a.state {
+            s if s.is_terminal() => {}
+            AgentState::Queued | AgentState::Backoff => {
+                self.transition(a, AgentState::Cancelled, Some(why))?;
+            }
+            AgentState::Fencing => {
+                a.fence_next = Some("cancelled".into());
+                a.status_reason = Some(why.into());
+                save_agent(self.tx, a, self.now)?;
+            }
+            _ => {
+                let live = load_attempt(self.conn(), &a.id, a.attempt)?
+                    .is_some_and(|att| att.state != "ended");
+                if live {
+                    self.begin_fence(a, why, "cancelled")?;
+                } else {
+                    self.transition(a, AgentState::Cancelled, Some(why))?;
+                }
+            }
+        }
+        Ok(())
+    }
+
+    /// Cancel every non-terminal child of `parent_id`.
+    fn cancel_children(&mut self, parent_id: &str, why: &str) -> Result<(), ManagedError> {
+        let children = load_agents(
+            self.conn(),
+            &format!("WHERE parent_id = ?1 AND state NOT IN {TERMINAL_SQL} ORDER BY rowid"),
+            &[&parent_id as &dyn rusqlite::ToSql],
+        )?;
+        for mut child in children {
+            self.cancel_row(&mut child, why)?;
+        }
+        Ok(())
+    }
+
+    /// A child whose parent already ended has no one to report to: fence and cancel it.
+    fn sweep_orphans(&mut self) -> Result<(), ManagedError> {
+        let orphans = load_agents(
+            self.conn(),
+            &format!(
+                "WHERE parent_id IS NOT NULL AND state NOT IN {TERMINAL_SQL}
+                 AND parent_id IN (SELECT id FROM agents WHERE state IN {TERMINAL_SQL})
+                 ORDER BY rowid"
+            ),
+            &[],
+        )?;
+        for mut child in orphans {
+            self.cancel_row(&mut child, "parent_ended")?;
+        }
+        Ok(())
+    }
+
     /// The only way a state changes: checked against the table, journaled, persisted.
     fn transition(
         &mut self,
@@ -580,7 +636,12 @@ impl Ctx<'_> {
                 }
             }
             Some("cancelled") => {
-                self.transition(a, AgentState::Cancelled, Some("cancelled_by_owner"))
+                // A child fenced because its parent ended keeps saying so.
+                let why = match a.status_reason.as_deref() {
+                    Some(r @ ("cancelled_with_parent" | "parent_ended")) => r.to_owned(),
+                    _ => "cancelled_by_owner".to_owned(),
+                };
+                self.transition(a, AgentState::Cancelled, Some(&why))
             }
             Some("interrupted") => self.transition(a, AgentState::Interrupted, None),
             _ => self.transition(a, AgentState::Failed, None),
@@ -1102,33 +1163,30 @@ impl Manager {
 
     /// Owner cancels. A running attempt is fenced first and the agent only becomes `cancelled`
     /// once the runtime confirms the exit; past `cleanup_deadline` it becomes `unknown`.
+    /// Live children of the agent are fenced and cancelled in the same transaction, so a
+    /// cancelled parent never leaves a child with authority.
     pub fn cancel(&self, controller: &str, agent_id: &str) -> Result<CancelOutcome, ManagedError> {
+        self.cancel_turn(controller, agent_id, None)
+    }
+
+    /// [`Manager::cancel`] that only applies to one turn of the agent: a holder of a stale
+    /// handle (an earlier turn) is refused with `stale_turn` and nothing changes.
+    pub fn cancel_turn(
+        &self,
+        controller: &str,
+        agent_id: &str,
+        expect_turn: Option<i64>,
+    ) -> Result<CancelOutcome, ManagedError> {
         let (state, effects) = self.run(true, |c| {
             let mut a = c.load(agent_id)?;
             if a.controller != controller {
                 return Err(ManagedError::NotFound);
             }
-            const WHY: &str = "cancelled_by_owner";
-            match a.state {
-                s if s.is_terminal() => {}
-                AgentState::Queued | AgentState::Backoff => {
-                    c.transition(&mut a, AgentState::Cancelled, Some(WHY))?;
-                }
-                AgentState::Fencing => {
-                    a.fence_next = Some("cancelled".into());
-                    a.status_reason = Some(WHY.into());
-                    save_agent(c.tx, &mut a, c.now)?;
-                }
-                _ => {
-                    let live = load_attempt(c.conn(), &a.id, a.attempt)?
-                        .is_some_and(|att| att.state != "ended");
-                    if live {
-                        c.begin_fence(&mut a, WHY, "cancelled")?;
-                    } else {
-                        c.transition(&mut a, AgentState::Cancelled, Some(WHY))?;
-                    }
-                }
+            if expect_turn.is_some_and(|t| t != a.turn) {
+                return Err(conflict("stale_turn"));
             }
+            c.cancel_row(&mut a, "cancelled_by_owner")?;
+            c.cancel_children(&a.id, "cancelled_with_parent")?;
             Ok::<_, ManagedError>(a.state)
         })?;
         Ok(CancelOutcome { state, effects })
@@ -1316,6 +1374,7 @@ impl Manager {
             for mut a in live {
                 c.tick_agent(&mut a)?;
             }
+            c.sweep_orphans()?;
             prune(c.tx, c.now)?;
             Ok::<_, ManagedError>(())
         })?;
@@ -1590,6 +1649,17 @@ impl Manager {
         }
         if input.result_markdown.len() > MAX_COMPLETION_BODY_BYTES {
             return Err(ManagedError::Invalid("result is too large".into()));
+        }
+        // An empty report is not an outcome: the summary is always needed, and a `completed` turn
+        // must carry the report itself (the other statuses may explain themselves in the summary).
+        if input.summary.trim().is_empty() {
+            return Err(ManagedError::Invalid("a completion needs a summary".into()));
+        }
+        if status == CompletionStatus::Completed && input.result_markdown.trim().is_empty() {
+            return Err(ManagedError::Invalid(
+                "a completed report needs resultMarkdown; use partial or blocked when there is none"
+                    .into(),
+            ));
         }
         let (done, _) = self.run(false, |c| {
             let (mut a, _) = child_rows(c.conn(), key)?;

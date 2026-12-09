@@ -44,6 +44,8 @@ export type Block =
   | { t: "disclosure"; summary: string; blocks: Block[]; open?: boolean }
   | { t: "filters"; label: string; items: { label: string; count?: number; action: ActionId; target: string; active: boolean }[] }
   | { t: "steps"; label: string; items: string[]; bullets?: boolean }
+  /** Preformatted plain text (a result, a reply): drawn as text, never as markup; the host has already neutralised control characters. */
+  | { t: "pre"; label: string; text: string }
   | { t: "terms"; items: { term: string; text: string }[] }
   | { t: "table"; label: string; head: string[]; rows: string[][] }
   | { t: "grid"; label: string; head: string[]; rows: GridRow[]; /** Index of the column to emphasise (the current one). */ highlightCol?: number; empty?: { title: string; text: string } }

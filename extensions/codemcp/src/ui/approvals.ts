@@ -1,4 +1,5 @@
 import { ProtocolError } from "@codemcp/protocol";
+import { isManagedAgentId } from "./managed.js";
 
 export interface ApprovalRequest {
   approvalId: string;
@@ -16,6 +17,8 @@ export interface ApprovalRequest {
   sessionScope: string | null;
   /** The stored proposal or plan the request is about; the prompt shows it, fetched from the workspace host. */
   subject: { kind: "proposal" | "plan"; id: string } | null;
+  /** Set when the request comes from a bound managed child agent (an id that starts with `magent-`); `attempt` is null when the gateway did not say. */
+  managed?: { agentId: string; attempt: number | null };
 }
 
 export type Decision = "allowOnce" | "allowSession" | "deny";
@@ -43,6 +46,13 @@ function parseSubject(v: unknown): ApprovalRequest["subject"] {
   return { kind: o["kind"], id: o["id"] };
 }
 
+function parseManaged(o: Record<string, unknown>): ApprovalRequest["managed"] | undefined {
+  const id = o["agentId"];
+  if (!isManagedAgentId(id)) return undefined;
+  const attempt = o["attempt"];
+  return { agentId: id, attempt: typeof attempt === "number" && Number.isSafeInteger(attempt) && attempt >= 0 ? attempt : null };
+}
+
 /** Strict parse of the gateway's `ui.approve` payload (untrusted input as far as the UI is concerned). */
 export function parseRequest(p: unknown): ApprovalRequest {
   if (typeof p !== "object" || p === null) throw new ProtocolError("InvalidRequest", "malformed approval request");
@@ -52,7 +62,9 @@ export function parseRequest(p: unknown): ApprovalRequest {
   const gen = o["generation"];
   const exp = o["expiresAtUnixMs"];
   if (typeof gen !== "number" || !Number.isSafeInteger(gen) || gen < 0 || typeof exp !== "number" || !Number.isFinite(exp)) throw new ProtocolError("InvalidRequest", "malformed approval request");
+  const managed = parseManaged(o);
   return {
+    ...(managed !== undefined ? { managed } : {}),
     approvalId: str(o["approvalId"], 128), fingerprint: str(o["fingerprint"], 128), expiresAtUnixMs: exp, tool: str(o["tool"], 64), category: str(o["category"], 16),
     principal: str(o["principal"], 256), transport: str(o["transport"], 64), workspaceIdentity: str(o["workspaceIdentity"], 128), generation: gen, operationId: str(o["operationId"], 128),
     summary: summary as string[],

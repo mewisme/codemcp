@@ -1,6 +1,9 @@
 import * as vscode from "vscode";
 import { sanitizeDiagnostic } from "@codemcp/protocol";
 import type { Approvals } from "./approvals.js";
+import { cancelAgent, checkReadiness, chooseBrowser, configureConnector, copyResult, disableManaged, enableManaged, setMaxAgents, setProfileFolder, showAgents, type ManagedFlowDeps } from "./managed-flow.js";
+import { isManagedAgentId } from "./managed.js";
+import { vscodeManagedFlowUi } from "./managed-vscode.js";
 import { copyUrl, disableOAuth, enableOAuth, reviewPending, revokeAll, revokeGrant, setMode as setAuthMode, setPublicUrl, showClients, testConnection, type OAuthFlowDeps } from "./oauth-flow.js";
 import type { OAuthConsent } from "./oauth-consent.js";
 import { AUTH_MODES, GRANT_ID, isAuthMode, MODE_LABELS, type AuthMode } from "./oauth.js";
@@ -117,7 +120,7 @@ export function registerPanels(context: vscode.ExtensionContext, d: PanelDeps): 
   } as const;
   type Name = keyof typeof trees;
   const views = Object.fromEntries(Object.entries(trees).map(([k, t]) => [k, vscode.window.createTreeView(`codemcp.${k}`, { treeDataProvider: t })])) as Record<Name, vscode.TreeView<Node>>;
-  const SHOWS: Record<Name, Topic[]> = { workspace: ["operations", "policy", "approvals", "info", "oauth"], agents: ["agents"], providers: ["providers"] };
+  const SHOWS: Record<Name, Topic[]> = { workspace: ["operations", "policy", "approvals", "info", "oauth", "managed"], agents: ["agents"], providers: ["providers"] };
   const watch = store.watch([]);
   const syncWatch = (): void => { watch.set((Object.keys(trees) as Name[]).filter((n) => views[n].visible).flatMap((n) => SHOWS[n])); };
 
@@ -192,6 +195,16 @@ export function registerPanels(context: vscode.ExtensionContext, d: PanelDeps): 
     consents: d.oauthConsent,
     now: () => Date.now(),
   };
+  const managedFlow: ManagedFlowDeps = {
+    gateway: d.gateway,
+    ui: vscodeManagedFlowUi(),
+    state: () => store.state(),
+    refresh: () => store.fetch(["managed", "managedDetail"]),
+    openAgent: (id) => center.open("managed", id),
+    now: () => Date.now(),
+  };
+  /** The agent id a command was run with: a Control Center button's target, a sidebar row's ref, or nothing (a Command Palette run). */
+  const managedId = (arg: unknown): string | undefined => { const id = idOf(arg); return id !== undefined && isManagedAgentId(id) ? id : undefined; };
   const after = (t: Topic[]) => async (): Promise<void> => { await store.fetch(t); };
 
   const confirmCancel = async (row: AgentRow): Promise<void> => {
@@ -299,6 +312,17 @@ export function registerPanels(context: vscode.ExtensionContext, d: PanelDeps): 
       else await showClients(oauthFlow);
     })()),
     vscode.commands.registerCommand("codemcp.oauth.revokeAll", guard("revoke the clients", () => revokeAll(oauthFlow))),
+    // Managed agents: native Quick Picks and Input Boxes; the gateway is called only after an explicit answer (see managed-flow.ts).
+    vscode.commands.registerCommand("codemcp.managed.enable", guard("turn managed agents on", () => enableManaged(managedFlow))),
+    vscode.commands.registerCommand("codemcp.managed.disable", guard("turn managed agents off", async () => { await disableManaged(managedFlow); })),
+    vscode.commands.registerCommand("codemcp.managed.check", guard("check managed agents", () => checkReadiness(managedFlow))),
+    vscode.commands.registerCommand("codemcp.managed.configureConnector", guard("set the managed agents connector", () => configureConnector(managedFlow))),
+    vscode.commands.registerCommand("codemcp.managed.chooseBrowser", guard("choose the managed agents browser", () => chooseBrowser(managedFlow))),
+    vscode.commands.registerCommand("codemcp.managed.setProfile", guard("set the managed agents Chrome profile folder", () => setProfileFolder(managedFlow))),
+    vscode.commands.registerCommand("codemcp.managed.setMaxAgents", guard("set how many managed agents run at once", () => setMaxAgents(managedFlow))),
+    vscode.commands.registerCommand("codemcp.managed.showAgents", guard("list the managed agents", () => showAgents(managedFlow))),
+    vscode.commands.registerCommand("codemcp.managed.cancel", (arg?: unknown) => guard("cancel the managed agent", () => cancelAgent(managedFlow, managedId(arg)))()),
+    vscode.commands.registerCommand("codemcp.managed.copyResult", (arg?: unknown) => guard("copy the managed agent's result", () => copyResult(managedFlow, managedId(arg)))()),
   );
   syncWatch();
   return {

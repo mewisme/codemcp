@@ -390,6 +390,66 @@
         "icon": "$(trash)"
       },
       {
+        "command": "codemcp.managed.enable",
+        "title": "Enable Managed Agents…",
+        "category": "CodeMCP",
+        "icon": "$(play)"
+      },
+      {
+        "command": "codemcp.managed.disable",
+        "title": "Disable Managed Agents…",
+        "category": "CodeMCP",
+        "icon": "$(debug-stop)"
+      },
+      {
+        "command": "codemcp.managed.check",
+        "title": "Check Managed Agents Readiness",
+        "category": "CodeMCP",
+        "icon": "$(beaker)"
+      },
+      {
+        "command": "codemcp.managed.showAgents",
+        "title": "Show Managed Agents…",
+        "category": "CodeMCP",
+        "icon": "$(robot)"
+      },
+      {
+        "command": "codemcp.managed.cancel",
+        "title": "Cancel Managed Agent…",
+        "category": "CodeMCP",
+        "icon": "$(stop-circle)"
+      },
+      {
+        "command": "codemcp.managed.configureConnector",
+        "title": "Set Managed Agents Connector…",
+        "category": "CodeMCP",
+        "icon": "$(plug)"
+      },
+      {
+        "command": "codemcp.managed.chooseBrowser",
+        "title": "Choose Browser for Managed Agents…",
+        "category": "CodeMCP",
+        "icon": "$(browser)"
+      },
+      {
+        "command": "codemcp.managed.setProfile",
+        "title": "Set Chrome Profile Folder for Managed Agents…",
+        "category": "CodeMCP",
+        "icon": "$(folder-opened)"
+      },
+      {
+        "command": "codemcp.managed.setMaxAgents",
+        "title": "Set How Many Managed Agents Run at Once…",
+        "category": "CodeMCP",
+        "icon": "$(list-ordered)"
+      },
+      {
+        "command": "codemcp.managed.copyResult",
+        "title": "Copy Managed Agent Result…",
+        "category": "CodeMCP",
+        "icon": "$(copy)"
+      },
+      {
         "command": "codemcp.browser.chooseBackend",
         "title": "Browser: Choose Backend…",
         "category": "CodeMCP",
@@ -757,6 +817,16 @@
           "command": "codemcp.oauth.copyUrl",
           "when": "view == codemcp.workspace && viewItem == ws.connections",
           "group": "1_oauth@3"
+        },
+        {
+          "command": "codemcp.managed.showAgents",
+          "when": "view == codemcp.workspace && viewItem == ws.managed",
+          "group": "1_managed@1"
+        },
+        {
+          "command": "codemcp.managed.check",
+          "when": "view == codemcp.workspace && viewItem == ws.managed",
+          "group": "1_managed@2"
         },
         {
           "command": "codemcp.restartGateway",

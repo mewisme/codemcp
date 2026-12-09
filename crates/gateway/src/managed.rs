@@ -8,6 +8,7 @@
 
 use crate::hub::Hub;
 use crate::managed_config::ManagedConfig;
+use codemcp_agents::managed::FanoutMode;
 use codemcp_agents::managed::{
     AttemptPhase, BackendInfo, BackendKind, Clock, Effect, ExitInfo, Limits, ListFilter, Manager,
     RecoveryPolicy, Store, StoreError, SystemClock, redact_secrets,
@@ -144,6 +145,7 @@ pub struct ManagedRuntime {
     visible: Mutex<HashMap<String, (i64, String)>>,
     deadlines: Mutex<HashMap<String, i64>>,
     principals: Mutex<HashMap<String, String>>,
+    fanout_overrides: Mutex<HashMap<(String, String), FanoutMode>>,
     shutting: AtomicBool,
 }
 
@@ -223,6 +225,7 @@ impl ManagedRuntime {
             visible: Mutex::default(),
             deadlines: Mutex::default(),
             principals: Mutex::default(),
+            fanout_overrides: Mutex::default(),
             shutting: AtomicBool::new(false),
         })
     }
@@ -834,6 +837,41 @@ impl ManagedRuntime {
 
     fn invalidate(&self) {
         *lock(&self.ready) = None;
+    }
+
+    /// The transient fan-out mode of (controller, workspace), when one was set. Memory only: a restart forgets it.
+    pub fn fanout_override(&self, controller: &str, workspace: &str) -> Option<FanoutMode> {
+        lock(&self.fanout_overrides)
+            .get(&(controller.to_owned(), workspace.to_owned()))
+            .copied()
+    }
+
+    /// Sets (`Some`) or clears (`None`) the transient fan-out mode of (controller, workspace).
+    pub fn set_fanout_override(&self, controller: &str, workspace: &str, mode: Option<FanoutMode>) {
+        let key = (controller.to_owned(), workspace.to_owned());
+        let mut map = lock(&self.fanout_overrides);
+        match mode {
+            Some(m) => {
+                map.insert(key, m);
+            }
+            None => {
+                map.remove(&key);
+            }
+        }
+    }
+
+    /// The result of the last readiness check (`ok`, when), without running one.
+    pub fn cached_readiness(&self) -> Option<(bool, i64)> {
+        lock(&self.ready).as_ref().map(|r| (r.ok, r.at_ms))
+    }
+
+    /// Agents running and queued right now.
+    pub fn occupancy(&self) -> (u64, u64) {
+        let c = self.counts();
+        (
+            c["running"].as_u64().unwrap_or(0),
+            c["queued"].as_u64().unwrap_or(0),
+        )
     }
 
     async fn check_browser_side(

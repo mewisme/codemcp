@@ -2,6 +2,7 @@
 // derived from real state (nothing is assumed healthy), and unit-tested.
 import type { Snapshot } from "./status.js";
 import { computeOverall } from "./status.js";
+import type { ManagedAgent, ManagedAgentPage, ManagedStatus } from "./managed.js";
 import type { GrantPage, LocalAuth, OAuthStatus, OAuthTestResult } from "./oauth.js";
 
 /** What a component can honestly be. `unsupported` = cannot work here; `notConfigured` = never set up. */
@@ -197,6 +198,15 @@ export interface UiState {
   oauthGrantsError?: string | undefined;
   /** The last Test connection result of this editor session; dropped when the gateway detaches. */
   oauthTest?: OAuthTestResult | undefined;
+  /** `managed.status`; the error is why it could not be read. */
+  managed?: ManagedStatus | undefined;
+  managedError?: string | undefined;
+  /** `agents.managed.list`, asked only while managed agents are on. */
+  managedAgents?: ManagedAgentPage | undefined;
+  managedAgentsError?: string | undefined;
+  /** `agents.managed.get` of the agent whose details are open. */
+  managedDetail?: ManagedAgent | undefined;
+  managedDetailError?: string | undefined;
   approvals: { pending: Pending[]; history: ApprovalRecord[] };
   features: Features;
   now: number;

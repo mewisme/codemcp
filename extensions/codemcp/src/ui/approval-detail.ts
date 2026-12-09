@@ -8,6 +8,7 @@
 //   - dismissing, closing, Escape, expiry, a handoff and a host disconnect are all Deny.
 import { sanitizeDiagnostic } from "@codemcp/protocol";
 import type { ApprovalRequest, Decision } from "./approvals.js";
+import { APPROVAL_BY_CHILD, type ManagedApprovalInfo } from "./managed.js";
 
 /** Largest subject (proposal diff or plan) the page will show. Anything bigger is refused: the user must be able to read all of it. */
 export const MAX_SUBJECT_BYTES = 512 * 1024;
@@ -60,9 +61,13 @@ export interface Where {
   remote: string;
 }
 
+/** What the detail page says about a managed child that asks. `known` is false when the gateway could not describe the agent. */
+export interface ManagedDetail { agentId: string; attempt: number | null; known: boolean; summary: string; claimedVia: string; scopes: string[] }
+
 export interface DetailModel {
   title: string;
   facts: { label: string; value: string }[];
+  managed?: ManagedDetail;
   summary: string[];
   subject: SubjectDetail | undefined;
   sessionScope: string | null;
@@ -70,8 +75,9 @@ export interface DetailModel {
 
 export const verbOf = (req: ApprovalRequest): string => (req.category === "execute" ? "run a command" : req.category === "network" ? "use the network" : req.category === "control" ? "change CodeMCP state" : "change files");
 
-export function detailModel(req: ApprovalRequest, where: Where, subject: SubjectDetail | undefined): DetailModel {
+export function detailModel(req: ApprovalRequest, where: Where, subject: SubjectDetail | undefined, managed?: ManagedApprovalInfo): DetailModel {
   return {
+    ...(req.managed !== undefined ? { managed: { agentId: req.managed.agentId, attempt: req.managed.attempt, known: managed !== undefined, summary: managed?.summary ?? "", claimedVia: managed?.claimedVia ?? "", scopes: managed?.scopes ?? [] } } : {}),
     title: `CodeMCP wants to ${verbOf(req)}`,
     facts: [
       { label: "Action", value: `${req.tool} (${req.category})` },
@@ -99,6 +105,10 @@ export function detailHtml(ctx: PageContext, m: DetailModel): string {
   const diff = (t: string): string =>
     t.split("\n").map((l) => `<span class="${l.startsWith("+") && !l.startsWith("+++") ? "add" : l.startsWith("-") && !l.startsWith("---") ? "del" : ""}">${e(l)}</span>`).join("\n");
   const facts = m.facts.map((f) => `<dt>${e(f.label)}</dt><dd>${e(f.value)}</dd>`).join("");
+  const mg = m.managed;
+  const managed = mg !== undefined
+    ? `<section class="managed" aria-labelledby="managed-h"><h2 id="managed-h">Managed agent</h2><p class="warn">This was ${APPROVAL_BY_CHILD}.</p><dl><dt>Agent</dt><dd>${e(mg.agentId)}</dd><dt>Attempt</dt><dd>${mg.attempt === null ? "not reported" : String(mg.attempt)}</dd><dt>Task</dt><dd>${mg.summary !== "" ? e(mg.summary) : "not known to the gateway"}</dd><dt>Connected through</dt><dd>${mg.claimedVia !== "" ? e(mg.claimedVia) : "not reported"}</dd><dt>Permissions</dt><dd>${mg.known ? (mg.scopes.length > 0 ? e(mg.scopes.join(", ")) : "none") : "not known"}</dd></dl></section>`
+    : "";
   const summary = m.summary.length > 0 ? `<h2>Arguments</h2><pre class="body" tabindex="0">${e(m.summary.join("\n"))}</pre>` : "";
   const subject = m.subject
     ? `<h2>${m.subject.kind === "proposal" ? "Edit proposal" : "Commit plan"} ${e(m.subject.id)}</h2>${m.subject.stale ? `<p class="warn" role="alert">This is out of date: applying it will be refused.</p>` : ""}<pre class="body" tabindex="0">${diff(m.subject.text)}</pre>`
@@ -107,7 +117,7 @@ export function detailHtml(ctx: PageContext, m: DetailModel): string {
   return `<!doctype html>
 <html lang="en"><head><meta charset="utf-8"><meta http-equiv="Content-Security-Policy" content="${csp}"><meta name="viewport" content="width=device-width, initial-scale=1">
 <title>${e(m.title)}</title><link rel="stylesheet" href="${ctx.css}"></head>
-<body><main><h1>${e(m.title)}</h1><dl>${facts}</dl>${summary}${subject}
+<body><main><h1>${e(m.title)}</h1><dl>${facts}</dl>${managed}${summary}${subject}
 <div class="actions"><button type="button" data-choice="allowOnce">Allow once</button>${session}<button type="button" class="secondary" data-choice="deny" autofocus>Deny</button></div>
 <p class="hint">Closing this tab, pressing Escape or letting the request expire denies it.</p></main>
 <script nonce="${ctx.nonce}" src="${ctx.js}"></script></body></html>`;
@@ -187,6 +197,8 @@ export interface PromptDeps {
   ui: ApprovalUi;
   /** Asks the workspace host for the stored proposal or plan (`inspect.subject`). */
   fetchSubject(kind: "proposal" | "plan", id: string): Promise<unknown>;
+  /** What the gateway knows about a managed child agent that asks (its task, how it connected, its permissions); undefined when it cannot say. */
+  managedAgent?(agentId: string): Promise<ManagedApprovalInfo | undefined>;
   /** Whether the request still belongs to the lease this window holds. */
   current(req: Readonly<ApprovalRequest>): boolean;
   where(): Where;
@@ -204,7 +216,7 @@ export function quickPickSpec(req: ApprovalRequest, where: Where): QuickPickSpec
 }
 
 export const needsDetailPage = (req: ApprovalRequest): boolean =>
-  req.subject !== null || SUBJECT_TOOLS.has(req.tool) || req.summary.length > MAX_QUICK_SUMMARY_LINES || req.summary.reduce((n, l) => n + l.length, 0) > MAX_QUICK_SUMMARY_CHARS;
+  req.managed !== undefined || req.subject !== null || SUBJECT_TOOLS.has(req.tool) || req.summary.length > MAX_QUICK_SUMMARY_LINES || req.summary.reduce((n, l) => n + l.length, 0) > MAX_QUICK_SUMMARY_CHARS;
 
 /** Builds the `prompt` the {@link Approvals} queue calls, one request at a time. */
 export function createApprovalPrompt(d: PromptDeps): (req: ApprovalRequest, signal: AbortSignal) => Promise<Decision> {
@@ -229,6 +241,13 @@ export function createApprovalPrompt(d: PromptDeps): (req: ApprovalRequest, sign
       if (signal.aborted || d.now() >= req.expiresAtUnixMs || !d.current(req)) return "deny";
     }
 
+    // A managed child is described by what the gateway knows of it; if it cannot say, the page still says who asks.
+    let managed: ManagedApprovalInfo | undefined;
+    if (req.managed !== undefined && d.managedAgent !== undefined) {
+      managed = await d.managedAgent(req.managed.agentId).catch(() => undefined);
+      if (signal.aborted || d.now() >= req.expiresAtUnixMs || !d.current(req)) return "deny";
+    }
+
     // One controller closes the surface for every reason: the queue's signal, expiry, or the answer itself.
     const ac = new AbortController();
     const onAbort = (): void => ac.abort();
@@ -243,7 +262,7 @@ export function createApprovalPrompt(d: PromptDeps): (req: ApprovalRequest, sign
       }
       const gate = new DecisionGate(req, (r) => !ac.signal.aborted && d.now() < r.expiresAtUnixMs && d.current(r));
       let decision: Decision = "deny";
-      const session = d.ui.openDetail(detailModel(req, where, subject), (from, raw) => {
+      const session = d.ui.openDetail(detailModel(req, where, subject, managed), (from, raw) => {
         const c = gate.accept(from, raw);
         if (c !== undefined) { decision = c; ac.abort(); }
       }, ac.signal);
