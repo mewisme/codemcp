@@ -5,6 +5,7 @@
 // The profile is never deleted or recreated. CDP is loopback-only on an ephemeral port. No cookie, token or
 // storage value is read or printed: probes return booleans and short non-sensitive reasons.
 import { spawn } from "node:child_process";
+import { createServer } from "node:net";
 import { existsSync, mkdirSync, readFileSync, rmSync } from "node:fs";
 import { dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
@@ -23,20 +24,34 @@ const chrome = candidates.find((p) => existsSync(p));
 if (!chrome) throw new Error("Google Chrome was not found (set CODEMCP_CHROME_PATH)");
 
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
+// Chrome sets navigator.webdriver when it is asked for debugging port 0 (a signal ChatGPT's bot check reads), so an
+// explicit free loopback port is reserved first (same approach as branch main).
+function freePort() {
+  return new Promise((res, rej) => {
+    const s = createServer();
+    s.listen(0, "127.0.0.1", () => {
+      const p = s.address().port;
+      s.close(() => res(p));
+    });
+    s.on("error", rej);
+  });
+}
+let debugPort = 0;
 const baseArgs = [
   `--user-data-dir=${userDataDir}`,
   "--profile-directory=Default",
-  "--remote-debugging-port=0",
+  "--remote-debugging-port=__PORT__",
   "--remote-debugging-address=127.0.0.1",
   "--no-first-run",
   "--no-default-browser-check",
 ];
 
-function launch(urls, { cdp = true } = {}) {
+async function launch(urls, { cdp = true } = {}) {
+  if (cdp) debugPort = await freePort();
   mkdirSync(userDataDir, { recursive: true });
   // A stale port file from an earlier run must not be mistaken for this run's endpoint.
   rmSync(portFile, { force: true });
-  const args = cdp ? baseArgs : baseArgs.filter((a) => !a.startsWith("--remote-debugging"));
+  const args = cdp ? baseArgs.map((a) => a.replace("__PORT__", String(debugPort))) : baseArgs.filter((a) => !a.startsWith("--remote-debugging"));
   const child = spawn(chrome, [...args, ...urls], { stdio: "ignore", windowsHide: false });
   const exited = new Promise((r) => child.once("exit", (code) => r(code)));
   return { child, exited };
@@ -44,10 +59,11 @@ function launch(urls, { cdp = true } = {}) {
 
 async function endpoint() {
   for (let i = 0; i < 100; i++) {
-    if (existsSync(portFile)) {
-      const [port, path] = readFileSync(portFile, "utf8").split(/\r?\n/);
-      if (port && path) return `ws://127.0.0.1:${port}${path}`;
-    }
+    try {
+      const r = await fetch(`http://127.0.0.1:${debugPort}/json/version`);
+      const v = await r.json();
+      if (v.webSocketDebuggerUrl) return v.webSocketDebuggerUrl;
+    } catch {}
     await sleep(150);
   }
   throw new Error("Chrome did not publish its DevTools endpoint");
@@ -91,7 +107,7 @@ const chatgptProbe = `(async()=>{
       authenticated=Boolean(u&&typeof u==='object'&&Object.keys(u).length>0&&!p.error&&exp);}
     out.sessionHttp=r.status;}catch(e){out.sessionError=String(e&&e.name||'error').slice(0,40);}
   out.sessionAuthenticated=authenticated;
-  out.composer=Boolean(document.querySelector('#prompt-textarea,[data-testid="prompt-textarea"],[contenteditable="true"][data-lexical-editor="true"]'));
+  out.composer=Boolean(document.querySelector('[data-testid="prompt-textarea"], #prompt-textarea, [contenteditable="true"][data-lexical-editor="true"], form[data-chatgpt-composer] [data-composer-markdown][contenteditable="true"][role="textbox"], form textarea, [contenteditable="true"][role="textbox"]'));out.temporary=location.search.includes('temporary-chat=true');
   out.challenge=/just a moment|verify you are human|security verification/i.test(document.title+' '+(document.body?.innerText||'').slice(0,400));
   out.loginPrompt=[...document.querySelectorAll('a,button')].some(e=>/^(log in|sign up|sign in)$/i.test((e.innerText||'').trim()));
   return out;})()`;
@@ -123,25 +139,23 @@ function judge(name, o) {
 }
 
 async function probeOne(cdp, url, expr) {
-  const { targetId } = await cdp.call("Target.createTarget", { url: "about:blank" });
+  // Open the page with NO client attached (an attached debugger during the first load makes Cloudflare show its
+  // bot check), give the page time to settle, and only then attach for read-only evaluation (no Page/Runtime.enable).
+  const { targetId } = await cdp.call("Target.createTarget", { url });
+  await sleep(Number(process.env["CODEMCP_DEV_CHROME_SETTLE_MS"] ?? 8000));
   const { sessionId } = await cdp.call("Target.attachToTarget", { targetId, flatten: true });
   try {
-    await cdp.call("Page.enable", {}, sessionId);
-    await cdp.call("Page.navigate", { url }, sessionId);
     let last = null;
     for (let i = 0; i < 40; i++) {
-      await sleep(750);
       try {
-        const r = await cdp.call("Runtime.evaluate", { expression: "document.readyState", returnByValue: true }, sessionId);
-        if (r.result?.value === "complete") {
-          await sleep(2500); // let single-page apps render their composer
-          const e = await cdp.call("Runtime.evaluate", { expression: expr, awaitPromise: true, returnByValue: true }, sessionId);
-          last = e.result?.value ?? { error: "no value" };
-          break;
-        }
+        const e = await cdp.call("Runtime.evaluate", { expression: expr, awaitPromise: true, returnByValue: true }, sessionId);
+        last = e.result?.value ?? { error: "no value" };
+        const settled = !last.challenge && (last.composer || last.loginPrompt || last.sessionHttp === 401 || last.orgHttp === 401);
+        if (settled) break;
       } catch (e) {
         last = { error: String(e.message).slice(0, 80) };
       }
+      await sleep(1500);
     }
     return last ?? { error: "page did not finish loading" };
   } finally {
@@ -150,13 +164,15 @@ async function probeOne(cdp, url, expr) {
 }
 
 async function verify() {
-  const { child, exited } = launch(["about:blank"]);
+  const { child, exited } = await launch(["about:blank"]);
   const cdp = new Cdp(await endpoint());
   await cdp.ready;
   const results = [];
   try {
-    results.push(judge("chatgpt", await probeOne(cdp, "https://chatgpt.com/?temporary-chat=true", chatgptProbe)));
-    results.push(judge("claude", await probeOne(cdp, "https://claude.ai/new", claudeProbe)));
+    const g = await probeOne(cdp, "https://chatgpt.com/?temporary-chat=true", chatgptProbe);
+    const c = await probeOne(cdp, "https://claude.ai/new", claudeProbe);
+    if (process.env["CODEMCP_DEV_CHROME_DEBUG"]) console.log("PROBES " + JSON.stringify({ chatgpt: g, claude: c }));
+    results.push(judge("chatgpt", g), judge("claude", c));
   } finally {
     // Close only the browser this script started; the profile directory stays intact.
     await cdp.call("Browser.close").catch(() => {});
@@ -173,7 +189,7 @@ console.log(`chrome=${chrome}`);
 console.log(`profile=${userDataDir.replace(root, "<repo>")} (profile-directory=Default)`);
 if (mode === "login") {
   // No remote-debugging flag at all while the person signs in: an enabled CDP endpoint makes Claude/ChatGPT raise bot checks.
-  const { child, exited } = launch(["https://chatgpt.com/", "https://claude.ai/"], { cdp: false });
+  const { child, exited } = await launch(["https://chatgpt.com/", "https://claude.ai/"], { cdp: false });
   console.log(`LOGIN_BROWSER_OPEN pid=${child.pid} (no CDP endpoint)`);
   const code = await exited;
   console.log(`LOGIN_BROWSER_CLOSED exit=${code}`);
