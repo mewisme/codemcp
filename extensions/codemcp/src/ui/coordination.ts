@@ -14,6 +14,12 @@ export interface CoordinationDeps {
   bridgeCall(method: string, payload: Record<string, unknown>, timeoutMs: number): Promise<Record<string, unknown>>;
   /** Answers a gateway approval prompt (`ui.approve`). */
   approve(payload: unknown): Promise<Record<string, unknown>>;
+  /** The editor's Integrated Browser, for gateway requests (`browser.integrated.*`). */
+  browser?: {
+    probe(): { supported: boolean; verified: boolean; reason?: string };
+    acquire(): Promise<string>;
+    release(): Promise<void>;
+  };
   log(line: string): void;
 }
 
@@ -89,6 +95,14 @@ export class Coordination {
     this.hostLease = undefined; // unknown after a reconnect: re-established from the next snapshot
     client.handle("host.exec", (p) => this.execute(p));
     client.handle("ui.approve", (p) => this.d.approve(p));
+    const browser = this.d.browser;
+    if (browser) {
+      // The gateway asks the window that owns a request for the editor's browser. Failures keep their (sanitized) reason.
+      const unavailable = (e: unknown): ProtocolError => new ProtocolError("UnsupportedCapability", sanitizeDiagnostic(e instanceof Error ? e.message : "the Integrated Browser is not available"));
+      client.handle("browser.integrated.probe", () => Promise.resolve({ ...browser.probe() }));
+      client.handle("browser.integrated.acquire", async () => ({ wsUrl: await browser.acquire().catch((e: unknown) => { throw unavailable(e); }) }));
+      client.handle("browser.integrated.release", async () => { await browser.release(); return {}; });
+    }
     client.onEvent((method, payload) => {
       if (method === "state.changed") this.setSnapshot(payload["snapshot"]);
     });

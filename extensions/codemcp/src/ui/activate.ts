@@ -18,6 +18,7 @@ import { registerManagement } from "./manage.js";
 import { OpenAiTunnel, validateKey, validateTunnelId } from "./tunnel.js";
 import { registerPanels } from "./panels.js";
 import { StatusBar } from "./view.js";
+import { IntegratedBrowser, type BrowserDebugApi, type BrowserDebugSession } from "./integrated-browser.js";
 
 let runtime: Runtime | undefined;
 let auditChannel: vscode.OutputChannel | undefined;
@@ -35,6 +36,34 @@ function folders(): FolderUri[] {
 function environmentId(): string {
   const first = vscode.workspace.workspaceFolders?.[0]?.uri;
   return first && first.scheme !== "file" && first.authority ? first.authority : "local";
+}
+
+/** Whether an extension manifest contributes a debugger of this type (runtime narrowing; manifests are untrusted shapes). */
+function contributesDebugType(manifest: unknown, type: string): boolean {
+  if (typeof manifest !== "object" || manifest === null) return false;
+  const contributes: unknown = Reflect.get(manifest, "contributes");
+  if (typeof contributes !== "object" || contributes === null) return false;
+  const debuggers: unknown = Reflect.get(contributes, "debuggers");
+  return Array.isArray(debuggers) && debuggers.some((d: unknown) => typeof d === "object" && d !== null && Reflect.get(d, "type") === type);
+}
+
+/** The public VS Code debug API behind the narrow interface the Integrated Browser module needs. */
+function vscodeBrowserDebug(): BrowserDebugApi & { dispose(): void } {
+  const raw = new Map<string, vscode.DebugSession>();
+  const wrap = (s: vscode.DebugSession): BrowserDebugSession => {
+    raw.set(s.id, s);
+    return { id: s.id, type: s.type, name: s.name, parentId: s.parentSession?.id, customRequest: (command, args) => s.customRequest(command, args) };
+  };
+  const subs: vscode.Disposable[] = [];
+  return {
+    hasDebugType: (type) => vscode.extensions.all.some((e) => contributesDebugType(e.packageJSON, type)),
+    startDebugging: (config) => vscode.debug.startDebugging(undefined, { type: String(config["type"]), request: String(config["request"]), name: String(config["name"]), ...config }),
+    stopDebugging: async (s) => { const r = raw.get(s.id); if (r) await vscode.debug.stopDebugging(r); },
+    onDidStart: (fn) => { const d = vscode.debug.onDidStartDebugSession((s) => fn(wrap(s))); subs.push(d); return d; },
+    onDidTerminate: (fn) => { const d = vscode.debug.onDidTerminateDebugSession((s) => { fn(wrap(s)); raw.delete(s.id); }); subs.push(d); return d; },
+    sleep: (ms) => new Promise((resolve) => setTimeout(resolve, ms)),
+    dispose: () => { for (const d of subs) d.dispose(); },
+  };
 }
 
 function problem(e: unknown): string {
@@ -84,11 +113,12 @@ export async function activateUi(context: vscode.ExtensionContext, workspace: Wo
     log,
     env: () => {
       const c = vscode.workspace.getConfiguration("codemcp");
-      const path = c.get<string>("browser.executablePath", "").trim();
       const approvalMs = Math.round(Math.min(600, Math.max(10, c.get<number>("approvals.timeoutSeconds", 120))) * 1000);
-      return { ...process.env, CODEMCP_APPROVAL_TIMEOUT_MS: String(approvalMs), ...(path ? { CODEMCP_BROWSER_PATH: path } : {}), ...(c.get<boolean>("browser.headless", false) ? { CODEMCP_BROWSER_HEADLESS: "1" } : {}) };
+      return { ...process.env, CODEMCP_APPROVAL_TIMEOUT_MS: String(approvalMs) };
     },
   });
+  const browserDebug = vscodeBrowserDebug();
+  const integrated = new IntegratedBrowser(browserDebug, log);
   let testDecision: "allowOnce" | "deny" | undefined; // set only through the non-production test hook below
   const approvals: { current?: Approvals } = {};
   const coordination = new Coordination({
@@ -98,6 +128,7 @@ export async function activateUi(context: vscode.ExtensionContext, workspace: Wo
     label: () => vscode.workspace.name ?? "(no folder)",
     folders,
     bridgeCall: (method, payload, timeoutMs) => bridge.call(method, payload, timeoutMs),
+    browser: integrated,
     approve: (payload) => (approvals.current ? approvals.current.handle(payload) : Promise.reject(new ProtocolError("ApprovalDenied", "approvals are not ready"))),
     log,
   });
@@ -170,6 +201,25 @@ export async function activateUi(context: vscode.ExtensionContext, workspace: Wo
   const syncTunnel = (): void => {
     void tunnel.sync().catch((err: unknown) => log(`tunnel sync failed: ${problem(err)}`));
     void cloudflare.sync().catch((err: unknown) => log(`cloudflare sync failed: ${problem(err)}`));
+  };
+
+  /** Tells the gateway which backend to use and whether (and which) installed browser the user turned on. */
+  let browserSyncedFor = "";
+  const syncBrowser = (force = false): void => {
+    const link = rt.snapshot().link;
+    if (link.state !== "attached") { browserSyncedFor = ""; return; }
+    const c = cfg();
+    const exe = c.get<string>("browser.external.executablePath", "").trim();
+    const payload = {
+      backend: c.get<string>("browser.backend", "integrated"),
+      externalEnabled: c.get<boolean>("browser.external.enabled", false),
+      externalExecutable: exe === "" ? null : exe,
+      headless: c.get<boolean>("browser.headless", false),
+    };
+    const key = `${link.pid}:${JSON.stringify(payload)}`;
+    if (!force && key === browserSyncedFor) return;
+    browserSyncedFor = key;
+    void coordination.request("browser.configure", payload).catch((err: unknown) => { browserSyncedFor = ""; log(`browser settings were not applied: ${problem(err)}`); });
   };
 
   registerManagement(context, {
@@ -274,7 +324,12 @@ export async function activateUi(context: vscode.ExtensionContext, workspace: Wo
       return { dispose: () => clearInterval(h) };
     })(),
     context.secrets.onDidChange((ev) => { if (ev.key === OPENAI_KEY_SECRET || ev.key === CF_TOKEN_SECRET) syncTunnel(); }),
-    vscode.workspace.onDidChangeConfiguration((ev) => { if (ev.affectsConfiguration("codemcp.openai") || ev.affectsConfiguration("codemcp.cloudflare")) syncTunnel(); }),
+    vscode.workspace.onDidChangeConfiguration((ev) => {
+      if (ev.affectsConfiguration("codemcp.openai") || ev.affectsConfiguration("codemcp.cloudflare")) syncTunnel();
+      if (ev.affectsConfiguration("codemcp.browser")) syncBrowser();
+    }),
+    { dispose: () => { integrated.dispose(); browserDebug.dispose(); } },
+    rt.onDidChange(() => { syncBrowser(); }),
     rt.onDidChange(() => { if (rt.snapshot().link.state === "attached" && (tunnel.view().blocker === "not attached to the gateway" || cloudflare.view().blocker === "not attached to the gateway")) syncTunnel(); }),
     vscode.commands.registerCommand("codemcp.cloudflare.setNamedToken", async () => {
       const t = await vscode.window.showInputBox({ title: "CodeMCP: Cloudflare Named Tunnel token", prompt: "The run token of your Named Tunnel. Stored in secret storage; passed to cloudflared through its environment only.", password: true, ignoreFocusOut: true, validateInput: (v) => (v.trim().length < 20 ? "That does not look like a tunnel token." : undefined) });

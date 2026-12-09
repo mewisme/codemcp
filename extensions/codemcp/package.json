@@ -415,17 +415,37 @@
         "title": "CodeMCP: Browser",
         "order": 4,
         "properties": {
-          "codemcp.browser.executablePath": {
+          "codemcp.browser.backend": {
+            "type": "string",
+            "enum": [
+              "integrated",
+              "external"
+            ],
+            "default": "integrated",
+            "scope": "machine",
+            "enumDescriptions": [
+              "The editor's Integrated Browser (default). Needs a VS Code that ships it; nothing else is started if it is missing.",
+              "An installed Chromium-based browser. Only used after you turn it on below and choose one; it is never started because the Integrated Browser failed."
+            ],
+            "description": "Which browser CodeMCP browser tools and provider sign-in use. There is no automatic fallback between the two."
+          },
+          "codemcp.browser.external.enabled": {
+            "type": "boolean",
+            "default": false,
+            "scope": "machine",
+            "description": "Allow CodeMCP to start an installed browser that you choose below. Off by default; nothing is started while this is off."
+          },
+          "codemcp.browser.external.executablePath": {
             "type": "string",
             "default": "",
             "scope": "machine",
-            "description": "Absolute path of the Chrome, Edge or Chromium program used by CodeMCP browser tools. Empty auto-detects. Applies when the gateway next starts."
+            "description": "The installed browser program CodeMCP may start (use \"CodeMCP: Choose Installed Browser…\" to pick one that passed a DevTools probe, or enter a path)."
           },
           "codemcp.browser.headless": {
             "type": "boolean",
             "default": false,
             "scope": "machine",
-            "description": "Run browser sessions without a visible window. Interactive sign-in needs a visible window. Applies when the gateway next starts."
+            "description": "Run the installed browser without a visible window (tests, servers). Interactive sign-in needs a visible window."
           }
         }
       },

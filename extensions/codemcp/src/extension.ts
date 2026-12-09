@@ -1,4 +1,4 @@
-import * as vscode from "vscode";
+import type * as vscode from "vscode";
 import { activateUi, deactivateUi } from "./ui/activate.js";
 import { createWorkspaceRuntime } from "./workspace/activate.js";
 
