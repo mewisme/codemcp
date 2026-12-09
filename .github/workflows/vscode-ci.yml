@@ -40,16 +40,23 @@ jobs:
       - run: pnpm run lint
       - run: pnpm run typecheck
       - run: pnpm run test
-      - name: Extension host tests (Linux, virtual display)
+      # Official Microsoft Visual Studio Code only: 1.147.0 (the oldest supported), Stable and Insiders (see integration-tests/run.mjs).
+      - name: Extension host tests on VS Code 1.147.0, Stable and Insiders (Linux, virtual display)
         if: runner.os == 'Linux'
         run: xvfb-run -a pnpm run test:host
-      - name: Extension host tests
+      - name: Extension host tests on VS Code 1.147.0, Stable and Insiders
         if: runner.os != 'Linux'
         run: pnpm run test:host
       - name: Package VSIX
         run: pnpm run package
       - name: Verify packages (no developer paths, credentials or private references)
         run: pnpm run verify:vsix
+      - name: Clean install of the package into VS Code 1.147.0, Stable and Insiders (Linux, virtual display)
+        if: runner.os == 'Linux'
+        run: xvfb-run -a node integration-tests/smoke.mjs
+      - name: Clean install of the package into VS Code 1.147.0, Stable and Insiders
+        if: runner.os == 'Windows'
+        run: node integration-tests/smoke.mjs
       - name: Checksums, SBOM and manifest (nothing is published)
         run: pnpm run release:manifest
       - uses: actions/upload-artifact@v4
