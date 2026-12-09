@@ -1,9 +1,9 @@
 // Conversation-task tools through the host with the REAL native engine. A task is a web chat a PERSON completes: no
 // program is ever started, and the person's side is played through the engine's user-only editor methods.
-import { mkdirSync, mkdtempSync, rmSync } from "node:fs";
+import { existsSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { createRequire } from "node:module";
 import { tmpdir } from "node:os";
-import { dirname, join, resolve } from "node:path";
+import { delimiter, dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { PROTOCOL_VERSION, type ExecutionEnvelope, type WorkspaceRoot } from "@codemcp/protocol";
@@ -159,6 +159,29 @@ describe("chat task tools", () => {
     const g = await settle(id, "interrupted", "alice", 5, "ws1:FENCE");
     expect(String(g["statusMessage"])).toContain("deactivated or changed");
   }, 60_000);
+
+  it("runs no agent program at all: decoy codex and claude programs on PATH are never started", async () => {
+    const decoys = join(base, "decoys");
+    mkdirSync(decoys, { recursive: true });
+    const marker = join(base, "decoy-ran.txt");
+    for (const name of ["codex", "claude"]) {
+      writeFileSync(join(decoys, `${name}.cmd`), `@echo ${name} >> "${marker}"\r\n`);
+      writeFileSync(join(decoys, name), `#!/bin/sh\necho ${name} >> "${marker}"\n`, { mode: 0o755 });
+    }
+    const oldPath = process.env["PATH"];
+    process.env["PATH"] = `${decoys}${delimiter}${oldPath ?? ""}`;
+    try {
+      const id = sc(await run("agent_spawn", { provider: "chatgpt-web", prompt: "trap" }, "alice", 1, "ws1:TRAP"))["agentId"] as string;
+      await settle(id, "needs_user_action", "alice", 1, "ws1:TRAP");
+      person("ws1:TRAP").reply(id, "answer");
+      await settle(id, "idle", "alice", 1, "ws1:TRAP");
+      await run("agent_spawn", { provider: "claude-chat", prompt: "alone", automation: "unattended" }, "alice", 1, "ws1:TRAP");
+      await new Promise((r) => setTimeout(r, 300));
+      expect(existsSync(marker), "a decoy agent program was started").toBe(false);
+    } finally {
+      if (oldPath === undefined) delete process.env["PATH"]; else process.env["PATH"] = oldPath;
+    }
+  }, 30_000);
 
   it("the catalogue has no tool that touches an isolated agent copy and no tool names a program or an API as a provider", () => {
     for (const gone of ["agent_integrate", "agent_discard"]) expect(CATALOG[gone]).toBeUndefined();
