@@ -21,6 +21,9 @@ import type { EditorApi } from "./editor-api.js";
 import type { FileAccess, ToolResult } from "./files.js";
 import type { NativeApi } from "./native.js";
 
+/** Largest subject the approval page shows completely (mirrors the UI limit). */
+const MAX_SUBJECT_BYTES = 512 * 1024;
+
 export { BRIDGE_COMMANDS };
 
 export interface HostFacts {
@@ -81,7 +84,7 @@ export class WorkspaceHost {
    * Calls currently executing. A lease change or unbind aborts them: an operation started for the previous
    * workspace must not keep running (or finish writing) after the active workspace changed.
    */
-  private readonly running = new Set<AbortController>();
+  private readonly running = new Map<string, AbortController>();
   private readonly cache = new ContextCache();
   private readonly proposals = new ProposalStore();
   private readonly processes = new ProcessSupervisor();
@@ -151,6 +154,8 @@ export class WorkspaceHost {
           return this.reply(okResponse(req, this.id(), {}));
         case "exec":
           return await this.exec(req);
+        case "cancel":
+          return this.reply(okResponse(req, this.id(), this.cancelCall(req.payload)));
         case "memory.call":
           return this.reply(okResponse(req, this.id(), this.memoryCall(req.payload)));
         case "agents.monitor":
@@ -256,8 +261,11 @@ export class WorkspaceHost {
     const timer = setTimeout(() => ac.abort(), 10_000);
     try {
       const c = this.toolCtx(ac.signal);
+      if ((kind === "proposal" ? c.proposals.peek(id) : c.commitPlans.peek(id)) === undefined) throw new ProtocolError("InvalidRequest", `no such ${kind} (it may have expired or the workspace changed)`);
       const d = kind === "proposal" ? await proposalDetail(c, id) : await planDetail(c, id);
-      return { kind, id, text: d.text, stale: d.stale };
+      // The approval needs the complete text; only a subject beyond the display limit is cut, and then it says so.
+      if (Buffer.byteLength(d.text, "utf8") <= MAX_SUBJECT_BYTES) return { kind, id, text: d.text, stale: d.stale, truncated: false };
+      return { kind, id, text: Buffer.from(d.text, "utf8").subarray(0, MAX_SUBJECT_BYTES).toString("utf8").replace(/\ufffd+$/, ""), stale: d.stale, truncated: true };
     } finally {
       clearTimeout(timer);
     }
@@ -325,7 +333,7 @@ export class WorkspaceHost {
     if (env.tool !== "workspace_info" && !this.deps.facts.isTrusted()) throw new ProtocolError("UntrustedWorkspace", "this workspace is not trusted; file, search, Git and command tools are disabled");
     const ac = new AbortController();
     const timer = setTimeout(() => ac.abort(), Math.max(1, env.deadlineUnixMs - this.deps.now()));
-    this.running.add(ac);
+    this.running.set(env.operationId, ac);
     let result: ToolResult;
     try {
       result = entry === undefined
@@ -333,7 +341,7 @@ export class WorkspaceHost {
         : await entry.run(env.args as Record<string, unknown>, this.toolCtx(ac.signal), env);
     } finally {
       clearTimeout(timer);
-      this.running.delete(ac);
+      if (this.running.get(env.operationId) === ac) this.running.delete(env.operationId);
     }
     return this.reply(okResponse(req, this.id(), { content: result.content, structuredContent: result.structuredContent }));
   }
@@ -400,8 +408,22 @@ export class WorkspaceHost {
     this.abortRunning();
   }
 
+  /**
+   * Aborts one running call (gateway-initiated cancellation). Unknown ids, finished calls and a stale generation all answer
+   * `false` the same way, so the answer never reveals whether another principal's call exists.
+   */
+  private cancelCall(p: Record<string, unknown>): Record<string, unknown> {
+    const id = p["operationId"];
+    const g = p["generation"];
+    if (typeof id !== "string" || typeof g !== "number") throw new ProtocolError("InvalidRequest", "invalid cancel request");
+    const ac = this.running.get(id);
+    if (ac === undefined || this.lease?.generation !== g || ac.signal.aborted) return { cancelRequested: false };
+    ac.abort();
+    return { cancelRequested: true };
+  }
+
   private abortRunning(): void {
-    for (const ac of this.running) ac.abort();
+    for (const ac of this.running.values()) ac.abort();
     this.cache.clear(); // cached context belongs to the workspace that was active
     this.proposals.clear();
     this.commitPlans.clear();

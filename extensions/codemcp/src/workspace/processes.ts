@@ -10,6 +10,8 @@ export interface ProcessRecord {
   id: string;
   caller: string;
   generation: number;
+  /** The call (operationId) that created this process. */
+  parentId: string;
   kind: "process" | "test";
   command: string;
   cwd: string;
@@ -82,6 +84,7 @@ export class ProcessSupervisor {
     const record: ProcessRecord = {
       id: `proc-${this.now().toString(36)}-${(++this.seq).toString(36)}`,
       caller: env.callerId,
+      parentId: env.operationId,
       generation: env.activationGeneration,
       kind: o.kind,
       command: o.command,
@@ -141,6 +144,11 @@ export class ProcessSupervisor {
     return [...this.live.values()].map((l) => l.record).filter((r) => r.caller === env.callerId && r.generation === env.activationGeneration);
   }
 
+  /** Every caller's records of one activation generation (the trusted operations view). */
+  listAll(generation: number): ProcessRecord[] {
+    return [...this.live.values()].map((l) => l.record).filter((r) => r.generation === generation);
+  }
+
   /** Resolves when the process has ended (for callers that wait). */
   async finished(env: ExecutionEnvelope, id: string, timeoutMs: number): Promise<ProcessRecord> {
     const record = this.get(env, id);
@@ -154,9 +162,19 @@ export class ProcessSupervisor {
    * process has exited, or `unknown` when it still seems alive after a grace period.
    */
   async cancel(env: ExecutionEnvelope, id: string): Promise<ProcessRecord> {
-    const record = this.get(env, id);
+    return this.stopRecord(this.get(env, id));
+  }
+
+  /** Like `cancel` for the trusted operations view: any caller's process of the given generation. */
+  async stopAny(generation: number, id: string): Promise<ProcessRecord> {
+    const l = this.live.get(id);
+    if (!l || l.record.generation !== generation) throw new ProtocolError("InvalidRequest", "no such process (it may have expired, or belong to another workspace activation)");
+    return this.stopRecord(l.record);
+  }
+
+  private async stopRecord(record: ProcessRecord): Promise<ProcessRecord> {
     if (record.state !== "running") return record;
-    const l = this.live.get(id)!;
+    const l = this.live.get(record.id)!;
     record.cancel = "requested";
     l.abort.abort(); // the runner issues the tree kill synchronously from the abort handler
     record.cancel = "signal_sent";

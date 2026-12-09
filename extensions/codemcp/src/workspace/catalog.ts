@@ -9,6 +9,7 @@ import { astGrammarInstall, astGrammars, type GrammarFetch } from "./grammars.js
 import { astSearch, outlineOf, type AstApi } from "./ast.js";
 import { debugAdopt, debugBreakpointAdd, debugBreakpointRemove, debugBreakpoints, debugControl, debugEvaluate, debugInspect, debugLaunch, debugSessions, type DebugRegistry } from "./debug.js";
 import { processCancel, processList, processOutput, processStart, processStatus, testCancel, testDiscover, testFailures, testRun, testStatus } from "./exec-tools.js";
+import { operationsSnapshot, operationsStop } from "./operations.js";
 import type { ProcessSupervisor } from "./processes.js";
 import { astRewrite, editApply, editLines, lspRename, type EditApi, type ProposalStore } from "./edit.js";
 import type { AgentEngineHandle } from "./native.js";
@@ -547,6 +548,9 @@ export const CATALOG: Record<string, CatalogEntry> = {
   agent_task_get: { category: "read", run: agentTask("task_get") },
   agent_task_update: { category: "read", run: agentTask("task_update") },
   agent_task_cancel: { category: "control", run: agentTask("task_cancel") },
+  // Internal: the trusted local UI's view of all long-lived resources (callerId "~operations" only). Not advertised.
+  operations_snapshot: { category: "read", run: operationsSnapshot },
+  operations_stop: { category: "control", run: operationsStop },
   memory_search: { category: "read", run: memoryCall("search", ["query", "scope", "limit", "session"], memList) },
   memory_list: { category: "read", run: memoryCall("list", ["scope", "limit", "beforeSeq", "session"], memList) },
   memory_save: { category: "write", run: memoryCall("save", ["text", "kind", "scope", "tags", "confidence", "session"], (v) => `Saved ${memLine(v)}`) },

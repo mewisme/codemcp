@@ -16,7 +16,24 @@ interface Control {
   caller: string;
   generation: number;
   origin: Origin;
+  /** The call that launched or adopted the session. */
+  operationId: string;
+  startedAt: number;
 }
+
+/** A debug session as the trusted operations view sees it. */
+export interface OwnedSession {
+  session: DebugSessionInfo;
+  origin: Origin;
+  caller: string;
+  parentId: string | undefined;
+  startedAt: number;
+  stopping: boolean;
+  terminable: boolean;
+  stopDisabledReason: string | undefined;
+}
+
+export const USER_SESSION_REASON = "This is your own debug session; CodeMCP can only stop sessions it started.";
 
 const MAX_ITEMS = 200;
 const MAX_TEXT = 4000;
@@ -28,8 +45,12 @@ const MAX_TEXT = 4000;
  */
 export class DebugRegistry {
   private readonly controlled = new Map<string, Control>();
+  private readonly firstSeen = new Map<string, number>();
+  private readonly stopping = new Set<string>();
+  /** Sessions whose termination was observed after a stop: id -> generation (so a repeated stop stays idempotent). */
+  private readonly ended = new Map<string, number>();
 
-  constructor(private readonly api: DebugApi) {}
+  constructor(private readonly api: DebugApi, private readonly confirmMs = 3000) {}
 
   private mine(env: ExecutionEnvelope, id: string): Control | undefined {
     const c = this.controlled.get(id);
@@ -44,7 +65,7 @@ export class DebugRegistry {
 
   async launch(env: ExecutionEnvelope, config: string | DebugConfig, folderUri: string, noDebug: boolean): Promise<DebugSessionInfo> {
     const s = await this.api.launch(config, folderUri, noDebug);
-    this.controlled.set(s.id, { caller: env.callerId, generation: env.activationGeneration, origin: "codemcp" });
+    this.controlled.set(s.id, { caller: env.callerId, generation: env.activationGeneration, origin: "codemcp", operationId: env.operationId, startedAt: Date.now() });
     return s;
   }
 
@@ -53,7 +74,7 @@ export class DebugRegistry {
     if (!s) throw new ProtocolError("InvalidRequest", "no such debug session");
     const existing = this.controlled.get(id);
     if (existing && existing.origin === "codemcp" && existing.caller !== env.callerId) throw new ProtocolError("InvalidRequest", "this session belongs to another caller");
-    this.controlled.set(id, { caller: env.callerId, generation: env.activationGeneration, origin: existing?.origin ?? "user" });
+    this.controlled.set(id, { caller: env.callerId, generation: env.activationGeneration, origin: existing?.origin ?? "user", operationId: env.operationId, startedAt: existing?.startedAt ?? Date.now() });
     return s;
   }
 
@@ -102,6 +123,60 @@ export class DebugRegistry {
 
   stop(id: string): Promise<void> {
     return this.api.stop(id);
+  }
+
+  /** Every session CodeMCP started in `generation` plus the user's own (never stoppable), for all callers. */
+  listAllOwned(generation: number): OwnedSession[] {
+    const live = this.api.sessions();
+    for (const id of this.controlled.keys()) if (!live.some((s) => s.id === id)) this.controlled.delete(id);
+    for (const id of this.stopping) if (!live.some((s) => s.id === id)) this.stopping.delete(id);
+    for (const id of this.firstSeen.keys()) if (!live.some((s) => s.id === id)) this.firstSeen.delete(id);
+    const out: OwnedSession[] = [];
+    for (const session of live) {
+      const c = this.controlled.get(session.id);
+      if (c !== undefined && c.origin === "codemcp") {
+        if (c.generation !== generation) continue;
+        out.push({ session, origin: "codemcp", caller: c.caller, parentId: c.operationId, startedAt: c.startedAt, stopping: this.stopping.has(session.id), terminable: true, stopDisabledReason: undefined });
+      } else {
+        if (!this.firstSeen.has(session.id)) this.firstSeen.set(session.id, Date.now());
+        out.push({ session, origin: "user", caller: "user", parentId: undefined, startedAt: this.firstSeen.get(session.id)!, stopping: false, terminable: false, stopDisabledReason: USER_SESSION_REASON });
+      }
+    }
+    return out;
+  }
+
+  /**
+   * Stops a session CodeMCP started (any caller, current generation). Only that session id is stopped; the editor ends its
+   * child sessions itself. Reports `confirmed` only once the session is gone from the editor's list.
+   */
+  async stopOwned(generation: number, id: string): Promise<{ confirmed: boolean }> {
+    if (this.ended.get(id) === generation) return { confirmed: true };
+    const live = this.api.sessions();
+    const c = this.controlled.get(id);
+    if (!live.some((s) => s.id === id)) {
+      if (c !== undefined && c.origin === "codemcp" && c.generation === generation) {
+        this.controlled.delete(id);
+        this.stopping.delete(id);
+        this.ended.set(id, generation);
+        return { confirmed: true };
+      }
+      throw new ProtocolError("InvalidRequest", "no such debug session (it may have ended)");
+    }
+    if (c === undefined || c.origin !== "codemcp") throw new ProtocolError("InvalidRequest", USER_SESSION_REASON);
+    if (c.generation !== generation) throw new ProtocolError("InvalidRequest", "no such debug session (it belongs to another workspace activation)");
+    this.stopping.add(id);
+    await this.api.stop(id);
+    const end = Date.now() + this.confirmMs;
+    for (;;) {
+      if (!this.api.sessions().some((s) => s.id === id)) {
+        this.controlled.delete(id);
+        this.stopping.delete(id);
+        this.ended.set(id, generation);
+        return { confirmed: true };
+      }
+      if (Date.now() >= end) return { confirmed: false };
+      await new Promise<void>((r) => setTimeout(r, 25).unref());
+    }
   }
 
   /** Ends the sessions CodeMCP started (the workspace changed). Sessions of the user are left alone. */
