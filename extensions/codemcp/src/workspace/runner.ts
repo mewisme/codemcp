@@ -1,6 +1,6 @@
 import { spawn, execFile } from "node:child_process";
 import { ProtocolError } from "@codemcp/protocol";
-import { maskSecrets, safeEnv, secretValues } from "./redact.js";
+import { StreamMasker, maskSecrets, safeEnv, secretValues } from "./redact.js";
 
 export interface RunOptions {
   command: string;
@@ -63,6 +63,8 @@ export function runCommand(o: RunOptions): Promise<RunResult> {
     let total = 0;
     let timedOut = false;
     let cancelled = false;
+    // Live output is masked by a stream masker that holds back partial lines, so a secret split across chunks is masked too.
+    const masker = new StreamMasker(secrets);
     // Decode per chunk with a streaming decoder so multi-byte characters split across chunks survive.
     const dec = new TextDecoder("utf-8", { fatal: false });
     const feed = (b: Buffer): void => {
@@ -75,10 +77,8 @@ export function runCommand(o: RunOptions): Promise<RunResult> {
       } else {
         tail = Buffer.concat([tail, b]).subarray(-TAIL);
       }
-      if (o.onData) o.onData(maskSplit(dec.decode(b, { stream: true })));
+      if (o.onData) { const out = masker.push(dec.decode(b, { stream: true })); if (out !== "") o.onData(out); }
     };
-    // Masking must see whole tokens; for live display mask per chunk (best effort), for the result mask the whole text.
-    const maskSplit = (t: string): string => maskSecrets(t, secrets);
     child.stdout.on("data", feed);
     child.stderr.on("data", feed);
     const kill = (): void => {
@@ -102,6 +102,7 @@ export function runCommand(o: RunOptions): Promise<RunResult> {
       clearTimeout(timer);
       o.signal.removeEventListener("abort", onAbort);
       if (cancelled) return reject(new ProtocolError("Cancelled", "the command was cancelled and its process tree was killed"));
+      if (o.onData) { const rest = masker.flush(); if (rest !== "") o.onData(rest); }
       const truncated = total > HEAD + TAIL || total > headBytes + tail.length;
       const omitted = Math.max(0, total - headBytes - tail.length);
       const text = Buffer.concat(head).toString("utf8") + (omitted > 0 ? `\n…[${omitted} bytes omitted]…\n` : "") + tail.toString("utf8");

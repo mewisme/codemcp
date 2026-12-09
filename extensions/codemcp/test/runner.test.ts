@@ -7,6 +7,18 @@ const node = (code: string): string => `"${process.execPath}" -e "${code.replace
 const base = { cwd: tmpdir(), timeoutMs: 20_000, signal: new AbortController().signal };
 
 describe("runCommand", () => {
+  it("masks a secret that the program writes in two pieces, in the live output and in the result", async () => {
+    const seen: string[] = [];
+    const prog = "process.stdout.write('start sk-abcdefghijkl'); setTimeout(() => process.stdout.write('mnopqrstuvwx end\\nnext\\n'), 150)";
+    const r = await runCommand({ ...base, command: node(prog), onData: (c) => seen.push(c) });
+    const live = seen.join("");
+    expect(live).not.toContain("abcdefghijkl");
+    expect(live).not.toContain("mnopqrstuvwx");
+    expect(live).toContain("start ***");
+    expect(live).toContain("next");
+    expect(r.output).not.toContain("mnopqrstuvwx");
+  });
+
   it("reports the real exit code and captured output", async () => {
     const ok = await runCommand({ ...base, command: node("console.log('out'); console.error('err')") });
     expect(ok).toMatchObject({ exitCode: 0, timedOut: false, truncated: false });

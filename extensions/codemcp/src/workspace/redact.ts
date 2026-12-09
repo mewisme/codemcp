@@ -42,3 +42,52 @@ export function maskSecrets(text: string, secrets: string[]): string {
   for (const p of TOKEN_PATTERNS) out = out.replace(p, (_m, g1: string | undefined) => (typeof g1 === "string" ? `${g1}***` : "***"));
   return out;
 }
+
+/**
+ * Masks a stream of output chunks so that a secret split across chunk boundaries is still masked. Text is released
+ * only up to the last line break (a partial line is held back), a private-key block is held until its end, and a very
+ * long line is released at a whitespace boundary far enough from its end that no token can straddle the cut.
+ * `flush()` releases whatever is held when the stream ends.
+ */
+export class StreamMasker {
+  private carry = "";
+  private readonly overlap: number;
+
+  constructor(private readonly secrets: string[], private readonly cap = 64 * 1024) {
+    this.overlap = Math.max(512, ...secrets.map((s) => s.length + 64));
+  }
+
+  push(text: string): string {
+    const data = this.carry + text;
+    const open = data.lastIndexOf("-----BEGIN");
+    // The block is finished only once its footer is followed by more text: a footer at the very end may be cut short.
+    const footer = open >= 0 ? /-----END [A-Z ]*PRIVATE KEY-----/.exec(data.slice(open)) : null;
+    const pemOpen = open >= 0 && (footer === null || open + footer.index + footer[0].length >= data.length);
+    let cut: number;
+    if (pemOpen) {
+      cut = open;
+      if (data.length - open > this.cap) {
+        // a key block that never ends within the cap: never let any of it out
+        this.carry = "";
+        return `${maskSecrets(data.slice(0, open), this.secrets)}***`;
+      }
+    } else {
+      cut = Math.max(data.lastIndexOf("\n"), data.lastIndexOf("\r")) + 1;
+      const partial = data.length - cut;
+      if (partial > this.cap || partial > this.overlap * 4) {
+        const limit = data.length - this.overlap;
+        const ws = Math.max(data.lastIndexOf(" ", limit), data.lastIndexOf("\t", limit));
+        if (ws >= cut) cut = ws + 1;
+        else if (partial > this.cap) cut = limit;
+      }
+    }
+    this.carry = data.slice(cut);
+    return maskSecrets(data.slice(0, cut), this.secrets);
+  }
+
+  flush(): string {
+    const rest = maskSecrets(this.carry, this.secrets);
+    this.carry = "";
+    return rest;
+  }
+}
