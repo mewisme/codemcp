@@ -17,14 +17,27 @@ flowchart LR
   I --> P[Principal + scopes]
   P --> B[Workspace/generation binding]
   B --> A[Approval + rate limit + audit]
-  A -->|IPC: pipe/socket, token, window id| U[UI extension host]
-  U -->|paired bridge command| W[Workspace extension host]
+  A -->|IPC: pipe/socket, token, window id| U[CodeMCP extension: UI side]
+  U -->|in-process typed envelope| W[CodeMCP extension: workspace side]
   W --> T[Tool / process / native engine]
 ```
 
 Every hop re-checks: ingress authenticates and maps a principal; the binding captures the lease (window, workspace,
 generation) at admission and the coordinator re-admits right before dispatch; the UI re-checks the lease; the workspace
 host fences again and aborts running work on a lease change. A stale request fails, it is never re-routed.
+
+## Browser, provider and chat-task security
+
+| Concern | What holds | Where it is enforced / tested |
+| --- | --- | --- |
+| CDP exposure | The DevTools endpoint is never public: the Integrated Browser proxy and an installed browser's debug port are loopback-only, bound to that process, and the CDP client refuses any other address, 24 MiB messages and more than 64 pending requests | `crates/browser/src/cdp.rs`; `crates/browser/tests/real_browser.rs` |
+| Session hijacking | A session belongs to the principal and workspace generation that opened it; another principal gets "no such session"; every effect re-checks the generation (a handoff stops the very next effect) and closing a session cancels operations waiting on it | `real_browser.rs` (handoff, close-cancels-queued), `browser_http.rs` |
+| Malicious page | Snapshots and screenshots are marked untrusted; every action that changes state asks; allowed origins stop navigation and redirects at the origin; password fields are never typed into or read | `real_browser.rs` (origins by address and by redirect, passwords) |
+| Credentials and profiles | No cookie, storage or token is read, logged, returned to MCP clients or copied between profiles; provider sign-in uses the editor's own browser storage or one persistent profile per provider under the gateway's state directory, removed by Forget | `providers_http.rs`, `real_browser.rs` (profile persists, exclusive, not shared) |
+| Installed browsers | Off by default; scanning reads the file system only; a user-writable program is probed only after consent naming the file; never started because the Integrated Browser failed | `crates/browser/tests/discovery.rs`, `browser_http.rs` |
+| Chat output | A provider reply is untrusted text with `authority: none`: it is stored and returned with provenance and cannot run tools, edit files, commit or approve; no program or model API is used | `crates/agents/tests/conversation.rs`, `extensions/codemcp/test/exclusions.test.ts`, the decoy-program trap in `agents.test.ts` |
+| Provider terms | Unattended use of ChatGPT Web and Claude Chat is blocked by their terms (reviewed 2026-12-09, `docs/provider-terms.md`); tasks wait for the person | `conversation.rs`, `agents.test.ts` |
+| Git and edits | Commits contain exactly the approved content; edited URIs are canonical and re-checked at apply; saves are observed per file | `gitops.test.ts`, `catalog.test.ts` |
 
 ## Threat model
 

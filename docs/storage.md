@@ -6,7 +6,7 @@ CodeMCP never writes its own state into your project. Everything lives in per-us
 | --- | --- | --- |
 | Coordination database, gateway endpoint files | per-user state directory: Windows `%LOCALAPPDATA%\CodeMCP\coordination`, macOS `~/Library/Application Support/CodeMCP/coordination`, Linux `$XDG_STATE_HOME/codemcp` (or `~/.local/state/codemcp`) | local disk only; owner-only permissions; `endpoint.json` (IPC token) and `mcp-endpoint.json` (local MCP URL and bearer token) are rewritten on every gateway start |
 | Memory | workspace extension storage (`globalStorage/.../memory/<workspace identity>.sqlite`) on the host where the project lives | one database per workspace identity |
-| Agents | workspace extension storage (`.../agents/<workspace identity>.sqlite`, scratch under `.../agents/scratch`) | history of agents and their activity |
+| Chat tasks | extension storage on the workspace host (`.../agents/<workspace identity>.sqlite`) | history of chat tasks (prompt preview, state, untrusted reply text, privacy mode, attempts) |
 | Browser profiles | `browser-profiles/` under the state directory | one throw-away profile per session, deleted when the session closes |
 | Secrets (OpenAI key, Cloudflare tunnel token) | the editor's secret storage on the local UI host | never in settings, files or logs |
 | Settings | the editor's settings (`codemcp.*`), machine scope for anything that is a path or credential reference | |

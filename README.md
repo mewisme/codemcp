@@ -2,10 +2,11 @@
 
 CodeMCP makes the workspace you have open in VS Code (or a compatible editor) available to MCP clients: read, search,
 edit and run commands through the editor's own APIs, with your approval for anything that changes state. It is an
-**extension**, not a standalone program: a managed Rust gateway process, a UI extension and a workspace extension that
-run where they belong (including SSH, WSL and dev-container hosts).
+**extension**, not a standalone program: ONE extension (`mewisme.codemcp`) that runs in the extension host where the
+project lives (local, WSL, SSH or a dev container) and manages a Rust gateway process next to it.
 
-> Status: **release candidate** (`0.1.0-rc.1`). It has not been published to any marketplace. See
+> Status: **internal candidate** (version `0.1.0`), awaiting the owner's release approval. It has not been published to any
+> marketplace and nothing here is a release. See
 > [the support matrix](docs/support-matrix.md) for what was actually tested and what was not, and
 > [the security model](docs/security.md) before exposing anything to a network. The Go product on `main` is unrelated.
 
@@ -13,15 +14,17 @@ run where they belong (including SSH, WSL and dev-container hosts).
 
 ```mermaid
 flowchart LR
-  subgraph Local machine
-    C1[Local MCP client] --> G
-    UI[UI extension\nstatus, approvals, tunnels] <-->|IPC| G[Rust gateway\nMCP, policy, tunnels, browser]
-  end
+  C1[Local MCP client] --> G
   C2[OpenAI / Cloudflare] -->|tunnel| G
-  UI <-->|paired bridge| WS
-  subgraph Where the project lives: local, SSH, WSL, container
-    WS[Workspace extension\nVS Code APIs + native module:\nmemory, agents, regex]
+  subgraph Host where the project lives: local, WSL, SSH, container
+    E[CodeMCP extension\nUI side + workspace side\nin one extension host]
+    G[Rust gateway\nMCP, policy, tunnels, browser, providers]
+    N[Native module\nedit, AST, Git, memory, chat tasks]
+    E <-->|IPC| G
+    E --- N
   end
+  E -->|public debug API| B[Integrated Browser]
+  E -.->|only if you choose one| X[Installed browser]
 ```
 
 - **Single active workspace per machine.** Windows and editors announce their folders; you choose which one MCP tools
@@ -82,20 +85,21 @@ long commands or edit sets, and avoid control or bidirectional text characters.
 
 **Why can't a client read `.env`?** Credential files are never returned by read and search tools; open them yourself.
 
-**Browser tools say unsupported.** No Chrome, Edge or Chromium was found; set `codemcp.browser.executablePath`.
+**Browser tools say unavailable.** The Integrated Browser needs an editor that provides it (VS Code stable 1.149 does; 1.93 and Cursor 1.147 do not). Choose an installed browser in Settings (*CodeMCP: Choose Installed Browser*); it is never used automatically.
 
-**Memory or agents are unavailable.** The native module did not load on that host; file, search, editing, git and command
+**Memory or chat tasks are unavailable.** The native module did not load on that host; file, search, editing, git and command
 tools keep working. See Diagnostics.
 
-**“The bridge is claimed by another caller”.** Reload the window; the editor restarted extensions asymmetrically.
+**Why do chat tasks wait for me?** ChatGPT and Claude forbid unattended use of their consumer chat; CodeMCP therefore never sends a prompt or reads a reply by itself. Open the task in *Agent Tasks*, copy the prompt, send it in a private chat and paste the reply back.
 
 ## Known limitations
 
 - Tunnels were verified against local doubles and a real Cloudflare Quick Tunnel; a real OpenAI service run and a real
   Cloudflare Named Tunnel with Access were not possible (no credentials).
 - Chat tasks are person-mediated: unattended provider automation is blocked by the providers' terms, and the live provider sites' selectors are not verified.
-- The editor's Integrated Browser has no stable extension API, so managed browser sessions are used instead.
-- Packages are unsigned. macOS, ARM64, Windsurf, VSCodium and Remote-SSH were not tested.
+- The gateway and the single active workspace are per host machine: a local window and a WSL window each have their own.
+- The Integrated Browser works through the public `editor-browser` debug session where the editor ships it (VS Code stable 1.149.1: verified); VS Code 1.93 and Cursor 1.147 (local) do not provide it and report Unavailable.
+- Packages are unsigned. macOS, ARM64, Windsurf, VSCodium, Remote-SSH and Dev Containers were not tested.
 
 ## Build
 
