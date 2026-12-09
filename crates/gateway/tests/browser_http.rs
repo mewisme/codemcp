@@ -371,3 +371,81 @@ async fn the_user_discovers_probes_enables_and_selects_an_installed_browser() {
     assert_eq!(code(&r), "UnsupportedCapability", "{r}");
     g.shutdown().await;
 }
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn an_open_browser_session_is_listed_blocks_deactivation_and_is_stopped_from_the_holders_window()
+ {
+    if !have_browser() {
+        return;
+    }
+    let dir = temp_state_dir("browser-ops");
+    let mut c = cfg(&dir);
+    c.browser_path = codemcp_browser::detect_executable(None);
+    let g = start(c).await.unwrap();
+    let (r, _) = window(true);
+    let w = Client::connect(&dir, "wa", r).await;
+    let (r2, _) = window(true);
+    let other = Client::connect(&dir, "wb", r2).await;
+    w.register("/proj/a").await;
+    w.activate().await;
+    let m = endpoint_of(&dir);
+    let base = site();
+    let opened = tool(&m, "browser_open", json!({"url": format!("{base}/")})).await;
+    assert_eq!(opened["isError"], false, "{opened}");
+    let sid = opened["structuredContent"]["sessionId"]
+        .as_str()
+        .unwrap()
+        .to_owned();
+    let list = w
+        .request("operations.list", json!({"kind": "browser"}))
+        .await
+        .payload;
+    let row = list["items"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|x| x["id"] == sid.as_str())
+        .unwrap_or_else(|| panic!("the session is listed: {list}"));
+    assert_eq!(
+        (
+            row["kind"].as_str(),
+            row["terminable"].clone(),
+            row["blocking"].clone()
+        ),
+        (Some("browser"), json!(true), json!(true))
+    );
+    assert!(
+        !row.to_string().contains(&base),
+        "no address in the operation view"
+    );
+    let gen_id = w.request("coordinator.getState", json!({})).await.payload["lease"]["generation"]
+        .as_i64()
+        .unwrap();
+    assert!(
+        w.request("coordinator.deactivate", json!({"generation": gen_id}))
+            .await
+            .error
+            .is_some()
+    );
+    assert!(
+        other
+            .request("operations.stop", json!({"id": sid}))
+            .await
+            .error
+            .is_some(),
+        "only the holder stops work"
+    );
+    let stop = w.request("operations.stop", json!({"id": sid})).await;
+    assert_eq!(stop.payload["confirmed"], true, "{stop:?}");
+    assert_eq!(
+        tool(&m, "browser_list", json!({})).await["structuredContent"]["sessions"],
+        json!([])
+    );
+    assert!(
+        w.request("coordinator.deactivate", json!({"generation": gen_id}))
+            .await
+            .error
+            .is_none()
+    );
+    g.shutdown().await;
+}
