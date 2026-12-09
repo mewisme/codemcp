@@ -11,7 +11,7 @@ const here = dirname(fileURLToPath(import.meta.url));
 const root = resolve(here, "..");
 const target = `${process.platform}-${process.arch}`;
 const version = JSON.parse(readFileSync(join(root, "package.json"), "utf8")).version;
-const vsix = ["ui", "workspace"].map((n) => join(root, "dist-vsix", `codemcp-${n}-${version}-${target}.vsix`));
+const vsix = [join(root, "dist-vsix", `codemcp-${version}-${target}.vsix`)];
 for (const f of vsix) if (!existsSync(f)) throw new Error(`missing ${f.replace(root, ".")}; run \`pnpm package\``);
 const versions = (process.argv.includes("--versions") ? process.argv[process.argv.indexOf("--versions") + 1] : "1.93.0,stable").split(",");
 // No Rust toolchain: drop every PATH entry that mentions cargo or rustup
@@ -29,7 +29,7 @@ for (const v of versions) {
   const inst = spawnSync(cli, [...cliArgs, "--extensions-dir", extDir, "--user-data-dir", userData, ...vsix.flatMap((f) => ["--install-extension", f])], { encoding: "utf8", env: { ...process.env, PATH: cleanPath }, shell: process.platform === "win32" });
   const installed = readdirSync(extDir).filter((d) => d.startsWith("mewisme."));
   process.stdout.write(`[${v}] clean install of ${installed.join(", ") || "nothing"} ... `);
-  if (installed.length !== 2) { failed++; console.log(`FAIL\n${(inst.stdout + inst.stderr).slice(0, 600)}`); continue; }
+  if (installed.length !== 1) { failed++; console.log(`FAIL\n${(inst.stdout + inst.stderr).slice(0, 600)}`); continue; }
   try {
     await runTests({
       vscodeExecutablePath: exe,

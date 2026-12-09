@@ -1,19 +1,20 @@
 "use strict";
 /* global fetch, TextDecoder */
-// Both companions loaded in one window (local). Real extension host, real Rust gateway, real NAPI module.
+// The one CodeMCP extension in a real window. Real extension host, real Rust gateway, real NAPI module.
 const { assert, vscode, waitForStatus, record } = require("./common.cjs");
 const fs = require("node:fs");
 
 exports.run = async function run() {
-  const ui = vscode.extensions.getExtension("mewisme.codemcp-ui");
-  assert.ok(ui, "UI companion is installed");
+  const ui = vscode.extensions.getExtension("mewisme.codemcp");
+  assert.ok(ui, "the CodeMCP extension is installed");
+  assert.equal(vscode.extensions.all.filter((e) => /^mewisme\./.test(e.id)).length, 1, "exactly one CodeMCP extension");
   await ui.activate();
   assert.ok(ui.isActive);
 
   const s = await waitForStatus((x) => x.companion.state !== "connecting" && x.link.state === "attached", 60000, "bridge + gateway link");
   assert.equal(s.companion.state, "connected", JSON.stringify(s.companion));
   assert.equal(s.companion.hello.native.state, "loaded", "native module loads in the real extension host");
-  assert.equal(s.companion.hello.componentVersion, s.componentVersion, "components are version-synced");
+  assert.equal(s.companion.hello.componentVersion, s.componentVersion, "gateway, extension and native module are version-synced");
   assert.equal(s.link.owner, true, "the only window owns the gateway");
   assert.equal(s.coordination.state, "none", "nothing is active until the user activates a window");
 
@@ -70,24 +71,14 @@ exports.run = async function run() {
     await vscode.commands.executeCommand("workbench.action.revertAndCloseActiveEditor");
   }
 
-  // Another extension in the same host calls the public bridge command directly (no pairing proof, or a wrong one): every
-  // attempt is refused, and the legitimate UI link keeps working afterwards.
+  // The workspace runtime and the UI live in one extension: no command exists that another extension could call or
+  // impersonate to reach workspace operations.
   {
-    const st0 = await vscode.commands.executeCommand("_codemcp.getStatus");
-    const attack = async (method, payload, proof) => {
-      const frame = JSON.stringify({ v: 1, kind: "request", id: "atk-" + method, windowInstanceId: st0.windowInstanceId, method, ...(proof ? { proof } : {}), payload });
-      const reply = await vscode.commands.executeCommand("codemcp.ws.v1." + (method === "hello" ? "hello" : "call"), frame);
-      return JSON.parse(reply.frame);
-    };
-    for (const [method, payload] of [["hello", {}], ["status", {}], ["lease.set", { generation: 999, workspaceIdentity: "ws1:evil" }], ["memory.call", { identity: "ws1:evil", method: "list", args: {} }], ["agents.monitor", { identity: "ws1:evil", cancel: "agent-1" }]]) {
-      for (const proof of [undefined, "e".repeat(64)]) {
-        const r = await attack(method, payload, proof);
-        assert.ok(r.error && /claimed by another caller/.test(r.error.message), method + " must be refused: " + JSON.stringify(r));
-      }
-    }
+    const cmds = await vscode.commands.getCommands(true);
+    assert.deepEqual(cmds.filter((c) => /^codemcp\.ws\./.test(c)), [], "no workspace bridge command is registered");
     const still = await vscode.commands.executeCommand("_codemcp.bridgeCall", "status", {});
-    assert.equal(still.trusted, true, "the paired UI link is unaffected by the refused attempts");
-    globalThis.__cmPairing = true;
+    assert.equal(still.trusted, true, "the in-process workspace link answers");
+    globalThis.__cmNoBridge = true;
   }
 
   // The management views: real view models built from real gateway, host and coordination state.
@@ -538,5 +529,5 @@ exports.run = async function run() {
   if (typeof vscode.window.openBrowserTab === "function") {
     try { await vscode.window.openBrowserTab("about:blank"); integratedBrowserCall = "UNEXPECTEDLY-ALLOWED"; } catch (e) { integratedBrowserCall = String(e && e.message || e).slice(0, 80); }
   }
-  record("both")({ pairingChecked: globalThis.__cmPairing === true, viewsChecked: globalThis.__cmViews === true, integratedBrowserCall, browserRan: globalThis.__cmBrowserRan === true, integratedBrowserApi: typeof vscode.window.openBrowserTab, gatewayPid: after.link.pid, remoteName: s.companion.hello.remoteName, platform: s.companion.hello.platform });
+  record("both")({ noBridgeCommands: globalThis.__cmNoBridge === true, viewsChecked: globalThis.__cmViews === true, integratedBrowserCall, browserRan: globalThis.__cmBrowserRan === true, integratedBrowserApi: typeof vscode.window.openBrowserTab, gatewayPid: after.link.pid, remoteName: s.companion.hello.remoteName, platform: s.companion.hello.platform });
 };

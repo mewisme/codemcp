@@ -3,10 +3,10 @@
 const PAIR = `secret-${"0123456789abcdef".repeat(4)}`;
 import { describe, expect, it } from "vitest";
 import { BRIDGE_COMMANDS, PROTOCOL_VERSION, ProtocolError, encodeEnvelope, makeRequest, parseEnvelope, type BuildIdentity } from "@codemcp/protocol";
-import { WorkspaceHost } from "../../extensions/workspace/src/host.js";
-import { nodeFileAccess } from "../../extensions/workspace/src/files-node.js";
-import { fakeEditor } from "../../extensions/workspace/test/support/fake-editor.js";
-import { BridgeClient, type BridgeDeps } from "../../extensions/ui/src/bridge.js";
+import { WorkspaceHost } from "../../extensions/codemcp/src/workspace/host.js";
+import { nodeFileAccess } from "../../extensions/codemcp/src/workspace/files-node.js";
+import { fakeEditor } from "../../extensions/codemcp/test/support/fake-editor.js";
+import { BridgeClient, type BridgeDeps } from "../../extensions/codemcp/src/ui/bridge.js";
 
 const ID: BuildIdentity = { componentVersion: "0.1.0", protocolVersion: PROTOCOL_VERSION };
 const FACTS = { remoteName: "wsl", platform: "linux", arch: "x64", isTrusted: () => true, workspaceFolderCount: () => 1, workspaceRoots: () => [] };

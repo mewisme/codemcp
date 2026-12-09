@@ -1,24 +1,24 @@
 "use strict";
 /* global fetch */
-// Clean-install smoke test: the extensions come from the INSTALLED release-candidate VSIX files (Production mode, so no
+// Clean-install smoke test: the extension comes from the INSTALLED release-candidate VSIX file (Production mode, so no
 // test hooks exist), and no Rust toolchain is on PATH. It uses only public commands and the public MCP endpoint.
 const { assert, vscode, sleep, record } = require("./common.cjs");
 const fs = require("node:fs");
 const path = require("node:path");
 
 exports.run = async function run() {
-  const ui = vscode.extensions.getExtension("mewisme.codemcp-ui");
-  const ws = vscode.extensions.getExtension("mewisme.codemcp-workspace");
-  assert.ok(ui && ws, "both extensions are installed from the VSIX files");
-  assert.notEqual(ui.extensionPath, ws.extensionPath);
+  const ui = vscode.extensions.getExtension("mewisme.codemcp");
+  assert.ok(ui, "the extension is installed from the VSIX file");
+  assert.deepEqual(vscode.extensions.all.filter((e) => /^mewisme\./.test(e.id)).map((e) => e.id), ["mewisme.codemcp"], "exactly one CodeMCP extension");
   assert.ok(!ui.extensionPath.includes("extensionDevelopment"), "running the installed copy, not a development path");
   await ui.activate();
-  await ws.activate();
   const hooks = await vscode.commands.getCommands(true);
   assert.ok(!hooks.some((c) => c.startsWith("_codemcp.")), "no test hooks exist in a Production install");
   for (const c of ["codemcp.activateHere", "codemcp.diagnostics.copy", "codemcp.mcp.copyConnection", "codemcp.agents.monitor"]) assert.ok(hooks.includes(c), `command ${c}`);
 
-  const stateDir = process.env.CODEMCP_STATE_DIR;
+  // A local run pins the state directory through the environment; in a remote host the helper cannot set it before the
+  // extension starts its gateway, so ask the installed gateway where it keeps state (the one definition of that path).
+  const stateDir = process.env.CODEMCP_STATE_DIR || require("node:child_process").execFileSync(path.join(ui.extensionPath, "bin", process.platform === "win32" ? "codemcp-gateway.exe" : "codemcp-gateway"), ["--state-dir"], { encoding: "utf8" }).trim();
   const epFile = path.join(stateDir, "mcp-endpoint.json");
   for (let i = 0; i < 120 && !fs.existsSync(epFile); i++) await sleep(250);
   assert.ok(fs.existsSync(epFile), "the gateway published its local endpoint");

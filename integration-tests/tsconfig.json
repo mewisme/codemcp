@@ -18,10 +18,7 @@
       "path": "../packages/protocol"
     },
     {
-      "path": "../extensions/ui"
-    },
-    {
-      "path": "../extensions/workspace"
+      "path": "../extensions/codemcp"
     }
   ]
 }

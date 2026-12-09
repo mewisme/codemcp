@@ -17,7 +17,8 @@ exports.activate = () => {
   setTimeout(async () => {
     let result;
     try {
-      await require(path.join(__dirname, "..", "host", cfg.suite ?? "suite-both.cjs")).run();
+      const hostDir = fs.existsSync(path.join(__dirname, "host")) ? path.join(__dirname, "host") : path.join(__dirname, "..", "host");
+      await require(path.join(hostDir, cfg.suite ?? "suite-both.cjs")).run();
       result = { ok: true };
     } catch (e) {
       result = { ok: false, error: String(e && e.message || e).slice(0, 2000) };

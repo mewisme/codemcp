@@ -7,15 +7,15 @@ import { dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import { afterEach, beforeAll, describe, expect, it } from "vitest";
 import { PROTOCOL_VERSION, encodeEnvelope, makeRequest, parseEnvelope, type BuildIdentity } from "@codemcp/protocol";
-import { nodeFileAccess } from "../../extensions/workspace/src/files-node.js";
-import { fakeEditor } from "../../extensions/workspace/test/support/fake-editor.js";
-import { WorkspaceHost } from "../../extensions/workspace/src/host.js";
-import { Coordination } from "../../extensions/ui/src/coordination.js";
-import { resolveStateDir } from "../../extensions/ui/src/endpoint.js";
-import { GatewaySupervisor } from "../../extensions/ui/src/supervisor.js";
+import { nodeFileAccess } from "../../extensions/codemcp/src/workspace/files-node.js";
+import { fakeEditor } from "../../extensions/codemcp/test/support/fake-editor.js";
+import { WorkspaceHost } from "../../extensions/codemcp/src/workspace/host.js";
+import { Coordination } from "../../extensions/codemcp/src/ui/coordination.js";
+import { resolveStateDir } from "../../extensions/codemcp/src/ui/endpoint.js";
+import { GatewaySupervisor } from "../../extensions/codemcp/src/ui/supervisor.js";
 
 const here = dirname(fileURLToPath(import.meta.url));
-const BIN = resolve(here, "../../extensions/ui/bin", process.platform === "win32" ? "codemcp-gateway.exe" : "codemcp-gateway");
+const BIN = resolve(here, "../../extensions/codemcp/bin", process.platform === "win32" ? "codemcp-gateway.exe" : "codemcp-gateway");
 const ID: BuildIdentity = { componentVersion: JSON.parse(await import("node:fs").then((f) => f.readFileSync(resolve(here, "../../package.json"), "utf8"))).version as string, protocolVersion: PROTOCOL_VERSION };
 
 beforeAll(() => {

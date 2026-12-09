@@ -1,43 +1,52 @@
-// Remote-WSL end-to-end: UI companion runs locally (dev extension), the workspace companion is INSTALLED as a
-// VSIX into the WSL server, and the real suite is driven through the user's logged-in editor session.
-// usage: node run-remote.mjs <editor-exe> <wsl-distro>      (run `node scripts/package.mjs --target linux-x64` first)
+// Remote end-to-end of the INSTALLED single extension: the Linux VSIX and a tiny test helper are installed into the
+// editor's server inside WSL, a Remote-WSL window is opened in the user's logged-in editor, and the clean-install smoke
+// suite runs INSIDE the remote extension host (where the extension itself runs). Proves where the extension activates,
+// that its gateway and native module work on the remote host, and that exactly one CodeMCP extension is installed.
+// usage: node run-remote.mjs <editor-exe> <wsl-distro> [cursor|code]     (run `node scripts/package.mjs --target linux-x64` first)
 import { execFileSync, spawn } from "node:child_process";
-import { existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { cpSync, existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 
 const here = dirname(fileURLToPath(import.meta.url));
 const root = resolve(here, "..");
-const [exe, distro] = process.argv.slice(2);
-if (!exe || !distro) throw new Error("usage: run-remote.mjs <editor-exe> <wsl-distro>");
+const [exe, distro, flavour = "cursor"] = process.argv.slice(2);
+if (!exe || !distro) throw new Error("usage: run-remote.mjs <editor-exe> <wsl-distro> [cursor|code]");
 const version = JSON.parse(readFileSync(join(root, "package.json"), "utf8")).version;
-const vsix = join(root, "dist-vsix", `codemcp-workspace-${version}-linux-x64.vsix`);
-if (!existsSync(vsix)) throw new Error("missing linux-x64 workspace VSIX; run `node scripts/package.mjs --target linux-x64`");
+const vsix = join(root, "dist-vsix", `codemcp-${version}-linux-x64.vsix`);
+if (!existsSync(vsix)) throw new Error("missing linux-x64 VSIX; run `node scripts/package.mjs --target linux-x64`");
 const wsl = (cmd) => execFileSync("wsl", ["-d", distro, "--", "bash", "-lc", cmd], { encoding: "utf8" });
-const remoteRoot = `/tmp/codemcp-it-${Date.now()}`;
-const wslVsix = wsl(`wslpath -a '${vsix.replace(/\\/g, "/")}'`).trim();
-const server = "~/.cursor-server/bin/*/bin/cursor-server";
-wsl(`mkdir -p ${remoteRoot}/workspace && printf 'hello\\n' > ${remoteRoot}/workspace/a.txt`);
-console.log(wsl(`${server} --install-extension '${wslVsix}' 2>&1 | tail -1`).trim());
-// Agents: build the labelled fake agent program inside the distro and point the machine-scoped setting at it.
-const fake = wsl(`cd '${wsl(`wslpath -a '${root.replace(/\\/g, "/")}'`).trim()}' && CARGO_TARGET_DIR=$HOME/.cache/cm-target cargo build -p codemcp-agents --bin fake-codex >&2 && echo $HOME/.cache/cm-target/debug/fake-codex`).trim();
-const settingsPath = "~/.cursor-server/data/Machine/settings.json";
-wsl(`mkdir -p ~/.cursor-server/data/Machine && printf '{"codemcp.agents.codexPath": "%s", "codemcp.browser.headless": true}' '${fake}' > ${settingsPath}`);
+const wslPath = (p) => wsl(`wslpath -a '${p.replace(/\\/g, "/")}'`).trim();
+const server = flavour === "cursor" ? "~/.cursor-server/bin/*/bin/cursor-server" : "~/.vscode-server/bin/*/bin/code-server";
+
+// Test helper VSIX (kind workspace-first so it runs beside the extension): the suite files travel inside it.
 const work = mkdtempSync(join(tmpdir(), "codemcp-it-remote-"));
-const out = join(work, "out.json");
-writeFileSync(join(tmpdir(), "codemcp-it-trigger.json"), JSON.stringify({ out, close: true, env: { CODEMCP_FAKE_CODEX: fake }, suite: "suite-both.cjs" }));
-spawn(exe, ["--remote", `wsl+${distro}`, `--extensionDevelopmentPath=${join(root, "extensions/ui")}`, `--extensionDevelopmentPath=${join(here, "helper-ext")}`, "--new-window", `${remoteRoot}/workspace`], { stdio: "ignore", detached: true }).unref();
+const stage = join(work, "helper");
+cpSync(join(here, "helper-ext"), stage, { recursive: true });
+cpSync(join(here, "host"), join(stage, "host"), { recursive: true });
+mkdirSync(join(stage, "host"), { recursive: true });
+const helperVsix = join(work, "helper.vsix");
+execFileSync(process.execPath, [join(root, "node_modules/@vscode/vsce/vsce"), "package", "--no-dependencies", "--allow-missing-repository", "--skip-license", "-o", helperVsix], { cwd: stage, stdio: "ignore" });
+
+const remoteRoot = `/tmp/codemcp-it-${Date.now()}`;
+const out = `${remoteRoot}/out.json`;
+wsl(`mkdir -p ${remoteRoot}/workspace ${remoteRoot}/state && printf 'hello\\n' > ${remoteRoot}/workspace/a.txt`);
+for (const f of [vsix, helperVsix]) console.log(wsl(`${server} --install-extension '${wslPath(f)}' 2>&1 | tail -1`).trim());
+const installed = wsl(`ls ~/.${flavour === "cursor" ? "cursor" : "vscode"}-server/extensions | grep -E '^(mewisme|codemcp-test)\\.' || true`).trim().split("\n");
+console.log("installed on the remote host:", installed.join(", "));
+wsl(`printf '%s' '${JSON.stringify({ out, close: true, env: {}, suite: "suite-smoke.cjs" })}' > /tmp/codemcp-it-trigger.json`);
+spawn(exe, ["--remote", `wsl+${distro}`, "--new-window", `${remoteRoot}/workspace`], { stdio: "ignore", detached: true }).unref();
 const end = Date.now() + 240_000;
-while (!existsSync(`${out}.result`) && Date.now() < end) await new Promise((r) => setTimeout(r, 1000));
-rmSync(join(tmpdir(), "codemcp-it-trigger.json"), { force: true });
+const probe = (f) => { try { return wsl(`cat ${f} 2>/dev/null`); } catch { return ""; } };
+while (!probe(`${out}.result`) && Date.now() < end) await new Promise((r) => setTimeout(r, 2000));
 let ok = false;
-if (existsSync(`${out}.result`)) {
-  const r = JSON.parse(readFileSync(`${out}.result`, "utf8"));
+const res = probe(`${out}.result`);
+if (res) {
+  const r = JSON.parse(res);
   ok = r.ok;
-  const rec = existsSync(out) ? JSON.parse(readFileSync(out, "utf8")) : {};
-  console.log(r.ok ? `PASS remote workspace host: remote=${rec.remoteName} platform=${rec.platform}` : `FAIL ${r.error}`);
+  console.log(r.ok ? `PASS remote workspace host (suite-smoke, installed ${flavour} server extension)` : `FAIL ${r.error}`);
 } else console.log("FAIL timeout waiting for the remote window");
-try { wsl(`rm -f ${settingsPath}; ${server} --uninstall-extension mewisme.codemcp-workspace 2>&1 | tail -1; rm -rf ${remoteRoot}`); } catch { /* best effort */ }
+try { wsl(`rm -f /tmp/codemcp-it-trigger.json; ${server} --uninstall-extension mewisme.codemcp 2>&1 | tail -1; ${server} --uninstall-extension codemcp-test.codemcp-test-helper 2>&1 | tail -1; rm -rf ${remoteRoot}`); } catch { /* best effort */ }
 rmSync(work, { recursive: true, force: true });
 process.exit(ok ? 0 : 1);
