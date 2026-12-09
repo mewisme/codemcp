@@ -1,7 +1,7 @@
 # Presentation refactor: evidence and mapping
 
 Scope: the presentation layer of the single extension (ADR-0033). Backend, MCP contracts, native tools, browser runtime, tunnels and the
-agent engine are unchanged (`git diff 58116a07..HEAD --stat -- crates` is empty). Editor scope: Microsoft Visual Studio Code
+agent engine are unchanged (`git diff 58116a07..HEAD --stat -- crates` shows one test-only change: a race in `crates/agents/tests/engine.rs`). Editor scope: Microsoft Visual Studio Code
 (ADR-0034). Screenshots are in `docs/audit/ui-evidence/`; the scripts that produce them and the in-editor checks are in
 `integration-tests/visual/` (they drive a real VS Code window over the DevTools port; nothing is a mock page).
 
@@ -150,7 +150,7 @@ tooltip and the page carry them); the contrast ratios were judged by eye, not me
 | PR-18 widths | passed | `06-*`, `40-*`, `41-*` |
 | PR-19 no unconditional 3 s rebuild | passed | `presentation-store.test.ts`, idle measurement above |
 | PR-20 remote authority and host preserved | **partial**: Remote-WSL smoke passes with the Control Center opening; SSH and Dev Containers not available | see the result column |
-| PR-21 no new backend requirement or browser automation | passed | no change under `crates/` |
+| PR-21 no new backend requirement or browser automation | passed | no product change under `crates/` (one test race fixed) |
 | PR-22 version `0.1.0` | passed | `pnpm run versions:check` |
 | PR-23 no release, push, tag, publication | passed | git history; nothing was pushed |
 | PR-24 real visual evidence on supported hosts | **partial**: Stable has the full set; Insiders and 1.147.0 have the scripted checks, not screenshots | see the result column |
