@@ -47,16 +47,21 @@ export function workspaceRows(st: UiState): Node[] {
   const pv = policyView(st);
   rows.push(tint({ id: "ws.mode", label: "Permissions", description: modeWords(pv), tooltip: pv.state === "ready" ? `Permission mode: ${pv.label}\n${pv.meaning}` : `Permission mode: ${modeWords(pv)}${pv.state === "unavailable" ? `\n${pv.reason}` : ""}`, icon: pv.state === "ready" && pv.fullControl ? "warning" : "shield", context: "ws.mode", command: open("permissions") }, pv.state === "ready" && pv.fullControl ? "warn" : "neutral"));
   const ops = operationsView(st);
+  const waiting = approvalsWaiting(st);
   const plural = (n: number, one: string, many: string): string => `${n} ${n === 1 ? one : many}`;
+  // One row for both: what is running and what is waiting for an answer (a second row would push the Control Center link out of the short view).
   if (ops.state === "ready") {
-    const desc = ops.unknown > 0 ? plural(ops.unknown, "unknown outcome", "unknown outcomes") : ops.blocking > 0 ? `${ops.blocking} block Deactivate` : undefined;
-    rows.push(tint({ id: "ws.operations", label: ops.running === 0 ? "No running operations" : plural(ops.running, "running operation", "running operations"), ...(desc ? { description: desc } : {}), tooltip: `${plural(ops.running, "operation is", "operations are")} running; ${ops.blocking} block${ops.blocking === 1 ? "s" : ""} Deactivate.${ops.unknown > 0 ? ` ${plural(ops.unknown, "operation has", "operations have")} an unknown outcome.` : ""}`, icon: ops.unknown > 0 ? "question" : "pulse", context: "ws.operations", command: open("operations") }, ops.unknown > 0 ? "error" : ops.blocking > 0 ? "warn" : "neutral"));
+    const bits = [ops.running === 0 ? "Nothing running" : `${ops.running} running`];
+    if (ops.unknown > 0) bits.push(plural(ops.unknown, "unknown outcome", "unknown outcomes"));
+    else if (ops.blocking > 0) bits.push(`${ops.blocking} block Deactivate`);
+    if (waiting > 0) bits.push(plural(waiting, "approval waiting", "approvals waiting"));
+    const tip = [`${plural(ops.running, "operation is", "operations are")} running; ${ops.blocking} block${ops.blocking === 1 ? "s" : ""} Deactivate.`, ops.unknown > 0 ? `${plural(ops.unknown, "operation has", "operations have")} an unknown outcome.` : "", waiting > 0 ? "A request is waiting for your answer in the editor. It is denied if it is not answered in time." : "Nothing is waiting for your answer."].filter(Boolean).join(" ");
+    rows.push(tint({ id: "ws.operations", label: "Operations", description: bits.join(" · "), tooltip: tip, icon: waiting > 0 ? "bell" : ops.unknown > 0 ? "question" : "pulse", context: "ws.operations", command: open("operations") }, ops.unknown > 0 ? "error" : waiting > 0 || ops.blocking > 0 ? "warn" : "neutral"));
   } else {
     const why = ops.state === "unavailable" ? ops.reason : "Waiting for the gateway.";
-    rows.push({ id: "ws.operations", label: "Operations", description: ops.state === "loading" ? "Checking…" : "Not available", tooltip: why, icon: "pulse", context: "ws.operations", command: open("operations") });
+    const base = ops.state === "loading" ? "Checking…" : "Not available";
+    rows.push(tint({ id: "ws.operations", label: "Operations", description: waiting > 0 ? `${base} · ${plural(waiting, "approval waiting", "approvals waiting")}` : base, tooltip: why, icon: waiting > 0 ? "bell" : "pulse", context: "ws.operations", command: open("operations") }, waiting > 0 ? "warn" : "neutral"));
   }
-  const waiting = approvalsWaiting(st);
-  rows.push(tint({ id: "ws.approvals", label: waiting === 0 ? "No approvals waiting" : plural(waiting, "approval waiting", "approvals waiting"), tooltip: waiting === 0 ? "Nothing is waiting for your answer." : "A request is waiting for your answer in the editor. It is denied if it is not answered in time.", icon: waiting > 0 ? "bell" : "bell-slash", context: "ws.approvals", command: open("operations") }, waiting > 0 ? "warn" : "neutral"));
   rows.push(actionRow("ws.open", { label: "Open Control Center", icon: "layout" }, open("overview")));
   return rows;
 }

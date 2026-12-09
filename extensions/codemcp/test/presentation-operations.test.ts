@@ -263,8 +263,8 @@ describe("the Overview and the sidebar share one set of summaries", () => {
     const st = state({ policy: policy("full_control"), operations: operations([operation(), operation({ id: "x", state: "unknown", blocking: false })]), gatewayApprovals: [] });
     const rows = workspaceRows(st);
     expect(rows.find((r) => r.id === "ws.mode")).toMatchObject({ label: "Permissions", description: "Full Control", icon: "warning", command: { args: ["permissions"] } });
-    expect(rows.find((r) => r.id === "ws.operations")).toMatchObject({ label: "1 running operation", description: "1 unknown outcome" });
-    expect(rows.find((r) => r.id === "ws.approvals")!.label).toBe("No approvals waiting");
+    expect(rows.find((r) => r.id === "ws.operations")).toMatchObject({ label: "Operations", description: "1 running · 1 unknown outcome" });
+    expect(rows.find((r) => r.id === "ws.approvals")).toBeUndefined();
     const chips = shellOf(st, "overview").chips;
     expect(chips.find((c) => c.label === "Mode")!.status).toBe("Full Control");
     expect(chips.find((c) => c.label === "Operations")!.status).toBe("1 unknown outcome");
@@ -278,7 +278,7 @@ describe("the Overview and the sidebar share one set of summaries", () => {
     expect(workspaceRows(state({ snapshot: snap({ link: { state: "stopped" } }) })).find((r) => r.id === "ws.operations")!.description).toBe("Not available");
     expect(approvalsWaiting(state({ gatewayApprovals: [], approvals: { pending: [{ tool: "t", principal: "p", sinceUnixMs: 1 }], history: [] } }))).toBe(0);
     expect(approvalsWaiting(state({ approvals: { pending: [{ tool: "t", principal: "p", sinceUnixMs: 1 }], history: [] } }))).toBe(1);
-    expect(workspaceRows(state({ policy: policy("ask"), gatewayApprovals: [{ approvalId: "a", tool: "t", principal: "p", ingress: "http", createdAt: 1, expiresAt: 2 }] })).find((r) => r.id === "ws.approvals")).toMatchObject({ label: "1 approval waiting", icon: "bell" });
+    expect(workspaceRows(state({ policy: policy("ask"), gatewayApprovals: [{ approvalId: "a", tool: "t", principal: "p", ingress: "http", createdAt: 1, expiresAt: 2 }] })).find((r) => r.id === "ws.operations")).toMatchObject({ label: "Operations", description: "Checking… · 1 approval waiting", icon: "bell" });
   });
   it("the status words never leak paths, tokens or secrets from operation text", () => {
     const st = state({ policy: policy("ask"), operations: operations([operation({ summary: "cat C:\\Users\\mew\\.ssh\\id_rsa", tool: "run_command", principal: "tok-abcdefghijklmnopqrstuvwxyz0123456789ABCDEF" })]) });

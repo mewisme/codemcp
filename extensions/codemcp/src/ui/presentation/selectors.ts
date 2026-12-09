@@ -345,7 +345,7 @@ export function operationRow(o: OperationView, now: number): OperationRow {
     id: plain(o.id, 80),
     kind: o.kind,
     kindLabel: kindLabel(o.kind),
-    title: summary !== "" && summary !== tool ? `${tool}: ${summary}` : tool,
+    title: summary === "" || summary === tool ? tool : summary.startsWith(tool) ? summary : `${tool}: ${summary}`,
     caller: safe(o.principal, 40) || "unknown",
     ingress: ingressLabel(o.ingress),
     state: o.state,

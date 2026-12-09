@@ -27,10 +27,10 @@ describe("manifest contract", () => {
     expect(ACTIONS["permissions.setMode"]).toEqual({ kind: "command", command: "codemcp.permissions.setMode", target: "mode" });
     expect(ACTIONS["permissions.reset"]).toEqual({ kind: "command", command: "codemcp.permissions.reset" });
   });
-  it("the sidebar's mode, operations and approvals rows only navigate (they never run a command that changes anything)", () => {
-    const rows = flat(workspaceRows(state())).filter((n) => ["ws.mode", "ws.operations", "ws.approvals"].includes(n.id));
-    expect(rows.map((n) => n.id)).toEqual(["ws.mode", "ws.operations", "ws.approvals"]);
-    expect(rows.map((n) => [n.command?.command, n.command?.args])).toEqual([["codemcp.controlCenter.open", ["permissions"]], ["codemcp.controlCenter.open", ["operations"]], ["codemcp.controlCenter.open", ["operations"]]]);
+  it("the sidebar's mode and operations rows only navigate (they never run a command that changes anything)", () => {
+    const rows = flat(workspaceRows(state())).filter((n) => ["ws.mode", "ws.operations"].includes(n.id));
+    expect(rows.map((n) => n.id)).toEqual(["ws.mode", "ws.operations"]);
+    expect(rows.map((n) => [n.command?.command, n.command?.args])).toEqual([["codemcp.controlCenter.open", ["permissions"]], ["codemcp.controlCenter.open", ["operations"]]]);
   });
   it("every menu entry names a contributed command and a view that exists", () => {
     const views = new Set(manifest.contributes.views["codemcp"]!.map((v) => v.id));

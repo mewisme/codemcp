@@ -137,7 +137,7 @@ describe("the sidebar is short, readable and never acts on a click", () => {
   it("exactly the information of the three views; no technical facts", () => {
     const text = JSON.stringify(rows(state({ agents: [task()] })));
     for (const banned of ["127.0.0.1", "streamable-http", "mcpVersions", "Bind address", "Native module", "Effective tools", "Transports", "loopback"]) expect(text, banned).not.toContain(banned);
-    expect(workspaceRows(state()).map((n) => n.label)).toEqual(["demo", "MCP Gateway", "Permissions", "Operations", "No approvals waiting", "Open Control Center"]);
+    expect(workspaceRows(state()).map((n) => n.label)).toEqual(["demo", "MCP Gateway", "Permissions", "Operations", "Open Control Center"]);
     expect(providerRows(state()).map((n) => n.label)).toEqual(["ChatGPT Web", "Claude Chat", "Integrated Browser"]);
   });
   it("selecting a status row only navigates: no row's command can restart, cancel, disconnect, forget, delete or sign in", () => {
