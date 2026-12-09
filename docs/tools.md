@@ -100,7 +100,7 @@ When the answer is *ask*:
 ## Command execution
 
 `run_command` runs the command in a managed child process whose I/O is mirrored into a visible Pseudoterminal. Shell
-Integration is not used: Phase 0 showed PowerShell integration reports exit code 1 for every failure, and `sendText` proves
+Integration is not used: early spike measurements ([spike evidence](phase-0/spike-evidence.md)) showed PowerShell integration reports exit code 1 for every failure, and `sendText` proves
 nothing, whereas the managed process gives the true exit status, captured output and a killable process tree on every
 platform. The environment is an allow-list (credentials such as `*_KEY`/`*_TOKEN` are not inherited) and output is masked for
 known token shapes and for the values of secret-looking variables of the editor process. Output keeps the first 224 KiB and last

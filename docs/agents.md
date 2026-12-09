@@ -10,7 +10,7 @@ private storage (never inside the project). Decisions: ADR-0031 (browser-chat ag
 
 - **The person sends and pastes.** Both providers' terms forbid automated use of the consumer chat (see
   [provider-terms.md](provider-terms.md)). So a task waits (`needs_user_action`, MCP status `input_required`) until the
-  person opens a private chat from the **Agent Tasks** view, sends the prompt in the provider's page and pastes the
+  person opens a private chat from the **Chat Tasks** view, sends the prompt in the provider's page and pastes the
   reply back. CodeMCP never types into the chat and never reads a reply from a page.
 - **Chat tasks never run unattended.** `automation: "unattended"` for `claude-chat` is recorded as `provider_blocked`
   (error `blocked_by_terms`) and nothing runs. For `chatgpt-web` it selects the separate, opt-in **managed agent**
@@ -22,7 +22,7 @@ private storage (never inside the project). Decisions: ADR-0031 (browser-chat ag
 - **Privacy mode before the first message.** The chat tab is opened for the person and the page is read (visibility
   facts only) to see whether Temporary Chat (ChatGPT) or Incognito (Claude) is on. "Copy prompt" is offered only once it
   is confirmed. An ordinary chat needs an explicit second confirmation and is recorded on the task (`chatMode`).
-- **Sign-in is the person's.** Provider cards in **Browser & Providers** offer Log in, Done signing in, Check, Disconnect
+- **Sign-in is the person's.** Provider cards in the **Providers** view or Control Center page offer Log in, Done signing in, Check, Disconnect
   and Forget, with the last verified time. A task that finds a signed-out page reports `awaiting_login`. Selectors for
   the live sites are **not** verified against the real providers (real-site login is human-only), so the page checks
   report only what they can see and say `unknown` otherwise.
@@ -46,7 +46,7 @@ private storage (never inside the project). Decisions: ADR-0031 (browser-chat ag
 - Limits: 2 tasks running at once (1 per provider), 16 queued, one child level (`parentId`), 30 minutes per turn by
   default, 100 finished tasks kept. `idempotencyKey` makes a retried spawn return the same task.
 - Ownership: a task belongs to the principal that created it. Other principals get "unknown agent" for every
-  operation. The editor user sees and can cancel every task through the **Agent Tasks** view or **CodeMCP: Show Chat Tasks…**.
+  operation. The editor user sees and can cancel every task through the **Chat Tasks** view or **CodeMCP: Show Chat Tasks…**.
 - `review_assist` (see [tools.md](tools.md)) is built on these tasks: the masked diff is the prompt the person sends.
 
 ## States
@@ -56,7 +56,7 @@ private storage (never inside the project). Decisions: ADR-0031 (browser-chat ag
 first three, `input_required` for the two waiting states, `completed` for `idle` and `completed`, `cancelled`, and
 `failed` for the rest.
 
-## The person's flow (Agent Tasks view)
+## The person's flow (Chat Tasks view)
 
 1. **Open private chat** (a waiting task): a new tab opens in the browser backend you chose; the page is checked for the
    privacy mode; you re-check after switching it, or explicitly choose an ordinary chat.

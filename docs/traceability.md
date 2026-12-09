@@ -30,7 +30,7 @@ what ran is in [audit/verification.md](audit/verification.md) and the measuremen
 
 | Capability | Implementation | Verification | Status |
 | --- | --- | --- | --- |
-| Editor-native read/search/diagnostics/symbols/git/edit/write/delete/rename/run | `extensions/workspace/src` | workspace unit tests, real-editor suites | verified |
+| Editor-native read/search/diagnostics/symbols/git/edit/write/delete/rename/run | `extensions/codemcp/src/workspace` | workspace unit tests, real-editor suites | verified |
 | Skills, project context, memory (SQLite/FTS5) | `crates/memory`, `skills.ts`, `context.ts` | memory crate and workspace tests, real hosts | verified (no embeddings, no installer by design) |
 | Chat tasks (ChatGPT Web, Claude Chat) with tasks, cancel, monitor, person-mediated | `crates/agents`, native `AgentEngine`, host tools, ADR-0031/0032 | engine tests, chain tests, host suites; real provider sites not tested | verified for the mechanics; provider sites unverified |
 | Browser sessions (Integrated Browser, opt-in installed browser) and provider sign-in | `crates/browser`, `crates/gateway/src/providers.rs`, `extensions/codemcp/src/ui/integrated-browser.ts`, ADR-0030 | real Chrome, mock provider, host suites | partial: see support matrix for the editor matrix |
@@ -39,7 +39,7 @@ what ran is in [audit/verification.md](audit/verification.md) and the measuremen
 
 | Capability | Implementation | Verification | Status |
 | --- | --- | --- | --- |
-| Native management views, diagnostics, settings | `extensions/codemcp/src/ui/{models,panels}.ts`, `docs/ui.md` | unit tests, real-editor view-model checks | partial: no screenshots/contrast/screen-reader measurement; no Webviews |
+| Sidebar views, Control Center, diagnostics, settings | `extensions/codemcp/src/ui/{models,panels}.ts`, `extensions/codemcp/src/ui/presentation/`, `docs/ui.md` | unit tests, view-model tests, real VS Code Stable window screenshots ([ui-refactor.md](audit/ui-refactor.md)) | verified; no screen reader was run |
 | Security audit, threat model, fixes | `docs/security.md` | independent audit, regression tests per finding, host-level impostor test | verified; residuals documented |
 | Dependency and supply-chain checks | `deny.toml`, `pnpm audit`, SBOM | `cargo deny check` clean (one documented dev-only exception) | verified |
 | No secrets or developer paths in artifacts | `scripts/verify-vsix.mjs`, build path remapping | passes for all packages | verified |

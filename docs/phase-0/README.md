@@ -1,6 +1,6 @@
 # Phase 0 — Research, audit and feasibility (evidence index)
 
-Status: **verified with documented environment gaps** (see [risk register](risk-register.md) and the
+Status: **archived**. Findings were verified with documented environment gaps (see [risk register](risk-register.md) and the
 [environment matrix](api-compatibility-matrix.md#environment-availability)).
 
 ## Repository audit (taken before the first write)
@@ -26,19 +26,22 @@ forbids cross-branch integration, so no `main` history is inherited.
 | [protocol-feasibility.md](protocol-feasibility.md) | MCP 2026-07-28 / Tasks / `rmcp`, OpenAI tunnel wire protocol, Cloudflare |
 | [spike-evidence.md](spike-evidence.md) | Exact spike commands, outcomes, and what each does and does not prove |
 | [risk-register.md](risk-register.md) | Severity, detection, mitigation, owning phase |
-| [../adr/](../adr/) | ADR-0001 … ADR-0013 |
+| [../adr/](../adr/) | The decision records (ADR-0001 onwards; later ADRs supersede some early ones) |
 
-## Phase 1 bootstrap contract
+## Design assumptions that were superseded
 
-1. Monorepo: pnpm workspace + Cargo workspace, layout from the master plan, trimmed to modules with a real user
-   (initially: `crates/gateway`, `crates/native-workspace` (NAPI-RS), a shared `crates/protocol`/`crates/coordinator`
-   pair, `packages/protocol`, `extensions/ui`, `extensions/workspace`).
-2. `engines.vscode` baseline `^1.93.0` (shell integration is the floor); optional APIs feature-detected inside `try/catch`
-   because members can *throw* on older editors rather than being absent ([ADR-0013](../adr/ADR-0013-engine-baseline.md)).
-3. Companions are co-installed with an **`extensionPack`** from the UI companion; `extensionDependencies` across hosts is
-   not used ([ADR-0002](../adr/ADR-0002-ui-workspace-split-and-bridge.md)).
-4. The command bridge carries a bound-identity handshake and identity echo on every reply, a 1 MiB payload cap enforced
-   by the callee, and unique, versioned command ids.
-5. Both companions declare `capabilities.untrustedWorkspaces` explicitly (limited) or they are not activated in
-   untrusted workspaces.
-6. Gateway child is spawned by the UI host with piped stdin and exits on stdin EOF; owner exclusivity via an OS file lock.
+This folder is a **historical record** of the feasibility work done before implementation. It is kept because the spike
+evidence and risk analysis still back later decisions, but its bootstrap assumptions no longer describe the product:
+
+| Assumption recorded here | Current state |
+| --- | --- |
+| Two companion extensions (`extensions/ui`, `extensions/workspace`) co-installed through an `extensionPack`, joined by a command bridge | One extension, `extensions/codemcp` (`extensionKind: ["workspace","ui"]`), with an in-process typed envelope ([ADR-0029](../adr/ADR-0029-single-extension-workspace-host-runtime.md)) |
+| `engines.vscode` baseline `^1.93.0` | `^1.147.0`, the oldest VS Code whose built-in browser the Integrated Browser backend drives; `@types/vscode` stays at 1.93.0 ([ADR-0013](../adr/ADR-0013-engine-baseline.md), [support matrix](../support-matrix.md)) |
+| Any VS Code-derived editor as a possible target | Microsoft Visual Studio Code only ([ADR-0034](../adr/ADR-0034-visual-studio-code-only.md)) |
+| Cloudflare via a managed `cloudflared` process | Embedded Rust connector in the gateway ([ADR-0040](../adr/ADR-0040-native-cloudflare-tunnel-and-opt-in-local-http.md)) |
+
+Unchanged: the gateway child is spawned by the extension host with piped stdin and exits on stdin EOF, and an OS file lock gives
+one gateway per state directory.
+
+For the current design read [architecture.md](../architecture.md); for current verification status read the
+[support matrix](../support-matrix.md).

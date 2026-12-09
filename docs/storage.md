@@ -38,7 +38,7 @@ CodeMCP never writes its own state into your project. Everything lives in per-us
 
 ## New installation and recovery
 
-1. Install both packages and trust the workspace; nothing else is needed for local tools.
+1. Install the extension package and trust the workspace; nothing else is needed for local tools.
 2. Tunnels: run `OpenAI Tunnel: Set ID and API Key…` or `Cloudflare: Set Named Tunnel Token…` (nothing else to install:
    the Cloudflare connector is built in). The local MCP HTTP endpoint is off until `codemcp.localHttp.enabled` is set. On a
    new machine these secrets must be entered again; they are not synced.

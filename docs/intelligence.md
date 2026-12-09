@@ -50,7 +50,7 @@ Storage: one SQLite database per workspace identity under the workspace extensio
 data crosses workspaces only through the explicit **adopt** or **import** actions. Schema version 1 (`PRAGMA user_version`),
 migrated idempotently; a database written by a newer version is reported and left untouched.
 
-```
+```text
 memories(rowid, id, scope session|workspace|user, session, kind fact|observation|preference|instruction, text, tags,
          source user|assistant|tool|import, principal, confidence 0..1, verified, created_at, updated_at)
 memories_fts  -- FTS5 over text and tags (porter + unicode61), kept in sync by triggers

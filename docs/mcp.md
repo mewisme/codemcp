@@ -21,8 +21,10 @@ off) and `transports`.
 | Modern | `2026-07-28` | stateless; `server/discover`; `MCP-Protocol-Version`, `Mcp-Method`, `Mcp-Name` headers must mirror the body |
 | Legacy | `2024-11-05` … `2025-11-25` | `initialize` → `notifications/initialized` → `Mcp-Session-Id`, bound to the caller |
 
-Unsupported versions answer `-32022`; header/body mismatches answer `-32020`. Tasks, prompts, resource subscriptions
-and completion are not advertised and answer method-not-found.
+Unsupported versions answer `-32022`; header/body mismatches answer `-32020`. Prompts, resource subscriptions
+and completion are not advertised and answer method-not-found. The Tasks extension (`io.modelcontextprotocol/tasks`) is not a server
+capability: a modern-era client that declares it gets a task handle from `agent_spawn` and `agent_send`; task methods without the
+declaration fail with `-32021` ([agents.md](agents.md#tasks-mcp-extension-iomodelcontextprotocoltasks)).
 
 ## Local listener security (when enabled)
 

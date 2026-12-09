@@ -9,7 +9,7 @@ upstream commits and a description of every change, is `docs/audit/upstream-sour
 Used in `crates/diff` (the diff primitives) and `crates/ast` (the language registry and the symbol outline extractor),
 forked from commit `9fb37e220c7933149cbd452816ec70d8acda9265` with changes listed in the inventory.
 
-```
+```text
 MIT License
 
 Copyright (c) 2025 Mario Zechner
