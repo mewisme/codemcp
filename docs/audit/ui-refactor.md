@@ -1,5 +1,10 @@
 # Presentation refactor: evidence and mapping
 
+> Later change (ADR-0035): the Control Center navigation is now grouped (Core: Overview, Operations, Permissions, Connections;
+> Integrations: Chat Tasks, Providers, Browser; Advanced: Tools & Data, Diagnostics), the Chat Agents view is called Chat Tasks,
+> and routine confirmations are Quick Picks. The mapping and findings below describe the first redesign; for the current
+> screens see [operations-evidence.md](operations-evidence.md) and `ui-evidence/operations/`.
+
 Scope: the presentation layer of the single extension (ADR-0033). Backend, MCP contracts, native tools, browser runtime, tunnels and the
 agent engine are unchanged (`git diff 58116a07..HEAD --stat -- crates` shows one test-only change: a race in `crates/agents/tests/engine.rs`). Editor scope: Microsoft Visual Studio Code
 (ADR-0034). Screenshots are in `docs/audit/ui-evidence/`; the scripts that produce them and the in-editor checks are in

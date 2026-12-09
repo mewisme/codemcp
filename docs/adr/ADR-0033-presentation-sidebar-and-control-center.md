@@ -44,3 +44,5 @@ gateway. Nothing told a new user where to log in, and nothing said that a person
 - A Webview sidebar: rejected; native trees keep keyboard, theming and accessibility for free.
 - Keeping ten views and shortening text: rejected; the structure was the problem.
 - A UI framework in the page: rejected; about 300 lines of rendering do not justify the dependency or its supply chain.
+
+Update (ADR-0035): the Control Center navigation is grouped as Core (Overview, Operations, Permissions, Connections), Integrations (Chat Tasks, Providers, Browser) and Advanced (Tools & Data, Diagnostics); the Chat Agents view is called Chat Tasks; the Workspace view gains one row for the permission mode and one for operations and waiting approvals. Confirmations are Quick Picks, not modal dialogs.

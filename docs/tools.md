@@ -112,8 +112,9 @@ replayed. On Windows the whole tree is killed with `taskkill /T`; on Unix the pr
 * Symlink check and use are separate steps; a link swapped in between is a residual race.
 * No OS sandbox: an approved command has the user's privileges.
 * `find_references` always includes the declaration (the provider command offers no switch).
-* The approval prompt is verified by unit tests and the gateway policy tests with a window double; clicking the real prompt is
-  not automated.
+* The approval prompt is verified by unit tests and the gateway policy tests with a window double, and in a real editor the
+  Quick Pick and the detail tab are clicked by `integration-tests/visual/operations.mjs` (Deny, and a forged page message that
+  decides nothing); the production host suites answer through a non-production hook.
 * Remote-SSH was not available for verification; Remote-WSL (VS Code + Debian) ran every tool through the bridge and passed.
 
 Debug tools use only `vscode.debug` and `DebugSession.customRequest`; there is no route through editor internals. Sessions CodeMCP started end when the active workspace changes; the user's own sessions are never stopped by that. Adapter support differs by language: the extension-host suite proves launch, breakpoint, stack, variables, evaluate, stepping, adoption and termination against a Debug Adapter Protocol fixture, not against every real adapter.

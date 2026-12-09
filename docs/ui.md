@@ -13,8 +13,8 @@ nothing is labelled automatic.
 
 | View | Rows | What you can do |
 | --- | --- | --- |
-| Workspace | the workspace and whether it is active here, in another window or not at all; the gateway (`Ready`, `Ready, limited`, `Starting…`, `Reconnecting…`, `Unavailable`, `Stopped`); **Open Control Center** | title bar: Activate Here / Deactivate, Reconcile (only when blocked), Control Center; menu: Choose Workspace, Copy Diagnostics, Settings; gateway row menu: Copy Local MCP Connection, Restart Gateway… |
-| Chat Agents | one row per chat task: its purpose (sanitized, truncated), what it waits for, provider; tasks that need you come first and show the next step as a verb row under them | Open chat, Paste reply, Log in (when sign-in is needed), Copy prompt, Cancel…, Start again…, Show reply |
+| Workspace | the workspace and whether it is active here, in another window or not at all; the gateway (`Ready`, `Ready, limited`, `Starting…`, `Reconnecting…`, `Unavailable`, `Stopped`); **Permissions** (the current mode); **Operations** (what is running and how many approvals wait); **Open Control Center** | title bar: Activate Here / Deactivate, Reconcile (only when blocked), Control Center; menu: Choose Workspace, Copy Diagnostics, Settings; gateway row menu: Copy Local MCP Connection, Restart Gateway… |
+| Chat Tasks | one row per chat task: its purpose (sanitized, truncated), what it waits for, provider; tasks that need you come first and show the next step as a verb row under them | Open chat, Paste reply, Log in (when sign-in is needed), Copy prompt, Cancel…, Start again…, Show reply |
 | Providers | ChatGPT Web and Claude Chat with one short state; the browser row; a verb row (`Log in`, `Done signing in`, `Check sign-in`, `Log in again`) while a step is open | Log in, Done signing in, Check sign-in, Disconnect, Forget sign-in data…; browser row menu: Choose backend, Test, installed-browser commands, Close all sessions |
 
 Clicking a status row **only opens the matching Control Center page**. No row restarts, cancels, disconnects, forgets,
@@ -25,12 +25,17 @@ with the reason; `Gateway unavailable` instead of any provider state when the ga
 
 ## Control Center (`CodeMCP: Open Control Center`, or the status bar item)
 
-One tab per window; opening it again reveals it; reloading restores the section only.
+One tab per window; opening it again reveals it; reloading restores the section only. The navigation has three groups:
+**Core** (Overview, Operations, Permissions, Connections), **Integrations** (Chat Tasks, Providers, Browser) and **Advanced** (Tools & Data,
+Diagnostics). Vocabulary: *CodeMCP* is the extension and its runtime, an *MCP client* is a caller, a *provider* is an external
+chat service, a *chat task* is the workflow you carry out by hand, a *browser* is a runtime adapter.
 
 | Destination | Shows | Actions |
 | --- | --- | --- |
-| Overview | a readiness sentence, what needs attention (the same summaries as the sidebar), the workspace and other windows, links to every other page | Activate here / Deactivate, Choose workspace, Open chat agents |
-| Chat Agents | the manual-workflow note first, filters (All, Needs you, In progress, Blocked or failed, Finished), the task list, and for the chosen task its status, provider, chat mode, attempt, parent, whether a reply is stored (never its text), and the four steps of a chat task | Open chat, Copy prompt, Paste reply, Log in, Cancel…, Start again…, Show reply (opens it as untrusted text in an editor) |
+| Overview | the workspace, the gateway, the permission mode, running and blocking operations, approvals waiting, connection health, one next step, and links to every other page | Activate here / Deactivate, Choose workspace, Open chat tasks |
+| Operations | a table of everything CodeMCP runs for this workspace (tool calls, processes, test runs, debug sessions, browser sessions, chat tasks): caller, how it arrived, state, duration, whether a stop was requested or confirmed; filters by kind and state; what blocks Deactivate; approvals waiting (metadata only) | Stop… (per row; a disabled Stop says why), Stop eligible & Deactivate…, Reconcile workspace… (unknown outcomes only) |
+| Permissions | the five modes as a radio group, a matrix of what each mode does per category (words, not colour), what no mode changes, the current mode's meaning | choose a mode (Full Control asks you to confirm), Reset to Ask for Approval |
+| Chat Tasks | the manual-workflow note first, filters (All, Needs you, In progress, Blocked or failed, Finished), the task list, and for the chosen task its status, provider, chat mode, attempt, parent, whether a reply is stored (never its text), and the four steps of a chat task | Open chat, Copy prompt, Paste reply, Log in, Cancel…, Start again…, Show reply (opens it as untrusted text in an editor) |
 | Providers | each provider's state, when it was last verified, the privacy mode its chats use, and what Log in / Done signing in / Check sign-in / Disconnect / Forget mean | the same verbs as the sidebar |
 | Browser | Integrated Browser as the default, the installed-browser opt-in, each adapter's real state, open sessions | Choose backend, Test, Choose installed browser, Rescan, Turn installed browsers off, Close all sessions |
 | Connections | Local MCP, OpenAI Secure Tunnel, Cloudflare Named, Cloudflare Quick (development only): absent, off, retrying and rejected are different states; how each is authenticated (folded) | Copy connection, Set/Update key or token, Turn on/off, Test, Reconnect, Start/Stop Quick |

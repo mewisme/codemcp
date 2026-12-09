@@ -51,7 +51,8 @@ Packages are **unsigned**; integrity is by SHA-256 (`SHA256SUMS.txt`) and the Cy
 | --- | --- | --- |
 | Single active workspace, generation fencing, handoff and blocked states | **passed** | coordinator, gateway IPC and end-to-end suites incl. randomized races; real hosts |
 | Modern MCP (`2026-07-28`) and legacy revisions, Tasks extension | **passed** | own conformance tests plus the official TypeScript SDK and `rmcp` as independent clients |
-| Editor-native tools, approvals, `run_command` terminal | **passed** | real editors; the real approval modal click is not automated (a non-production hook answers it in suites) |
+| Editor-native tools, approvals, `run_command` terminal | **passed** | real editors; the host suites answer approvals through a non-production hook, and `visual/operations.mjs` clicks the real Quick Pick and detail tab |
+| Permission modes, operations list/stop, Stop eligible & Deactivate | **passed** (Windows local; Stable, 1.147.0, Insiders) | host suite (real gateway, real child process, real PID checked), `visual/operations.mjs`; not run on Remote-SSH, Dev Containers or macOS |
 | Chat tasks (ChatGPT Web, Claude Chat), person-mediated | **passed** for the mechanics | engine, gateway, chain and host suites with a mock provider page; unattended use is `provider_blocked` by the providers' terms; **real provider sites UNVERIFIED** (login, privacy-mode selectors) |
 | Provider sign-in (log in, verify, disconnect, forget, last verified) | **partial** | real browser against a mock provider; no real login; a status check never opens a browser |
 | Browser tools | **partial** | see the backend table above |
