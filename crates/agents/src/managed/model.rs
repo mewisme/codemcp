@@ -62,18 +62,112 @@ pub(crate) fn random_secret() -> Result<String, super::error::ManagedError> {
     Ok(hex(&b))
 }
 
-/// Kind of a backend; only autonomous managed execution exists here.
+/// Kind of a backend.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 pub enum BackendKind {
     /// A process that runs unattended and talks MCP to the gateway.
     #[serde(rename = "managed-autonomous")]
     ManagedAutonomous,
+    /// A real provider web session (a temporary chat) driven by a managed browser; its model
+    /// calls the gateway through the user's connector.
+    #[serde(rename = "managed-browser")]
+    ManagedBrowser,
 }
 
 impl BackendKind {
     /// Stable name.
     pub fn as_str(self) -> &'static str {
-        "managed-autonomous"
+        match self {
+            BackendKind::ManagedAutonomous => "managed-autonomous",
+            BackendKind::ManagedBrowser => "managed-browser",
+        }
+    }
+}
+
+/// Longest principal or session id a [`SessionKey`] accepts, in bytes.
+pub const MAX_SESSION_PART_BYTES: usize = 256;
+
+/// Identity of an MCP session as the gateway vouches for it: the authenticated principal and the
+/// server-minted session id. Only `sha256(principal NUL session)` is kept; nothing raw is stored
+/// here or in the database. Two keys are equal only when both parts matched exactly.
+#[derive(Clone, PartialEq, Eq, Hash)]
+pub struct SessionKey {
+    hash: String,
+}
+
+impl SessionKey {
+    /// `None` unless both parts are 1..=256 bytes without a NUL.
+    pub fn new(principal: &str, session: &str) -> Option<SessionKey> {
+        let ok = |s: &str| !s.is_empty() && s.len() <= MAX_SESSION_PART_BYTES && !s.contains('\0');
+        if !ok(principal) || !ok(session) {
+            return None;
+        }
+        Some(SessionKey {
+            hash: sha256_hex(&format!("{principal}\0{session}")),
+        })
+    }
+
+    pub(crate) fn hash(&self) -> &str {
+        &self.hash
+    }
+}
+
+impl std::fmt::Debug for SessionKey {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str("SessionKey(<hashed>)")
+    }
+}
+
+/// How far the provider session of an attempt got, as the runtime reports it.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+pub enum AttemptPhase {
+    /// Getting a provider surface (page, tab).
+    Acquiring,
+    /// The surface is open and usable.
+    SurfaceReady,
+    /// The connector the model will call the gateway through was verified.
+    ConnectorVerified,
+    /// The prompt was submitted.
+    Submitted,
+    /// The provider is streaming a reply.
+    Generating,
+    /// A tool call of the provider session is running.
+    ToolActive,
+    /// A final answer was seen on the page (it completes nothing by itself).
+    FinalObserved,
+}
+
+impl AttemptPhase {
+    /// Stable name.
+    pub fn as_str(self) -> &'static str {
+        match self {
+            AttemptPhase::Acquiring => "acquiring",
+            AttemptPhase::SurfaceReady => "surface_ready",
+            AttemptPhase::ConnectorVerified => "connector_verified",
+            AttemptPhase::Submitted => "submitted",
+            AttemptPhase::Generating => "generating",
+            AttemptPhase::ToolActive => "tool_active",
+            AttemptPhase::FinalObserved => "final_observed",
+        }
+    }
+
+    /// Parse a stable name.
+    pub fn parse(text: &str) -> Option<AttemptPhase> {
+        Some(match text {
+            "acquiring" => AttemptPhase::Acquiring,
+            "surface_ready" => AttemptPhase::SurfaceReady,
+            "connector_verified" => AttemptPhase::ConnectorVerified,
+            "submitted" => AttemptPhase::Submitted,
+            "generating" => AttemptPhase::Generating,
+            "tool_active" => AttemptPhase::ToolActive,
+            "final_observed" => AttemptPhase::FinalObserved,
+            _ => return None,
+        })
+    }
+
+    /// The phase shows the provider is alive and working.
+    pub fn is_activity(self) -> bool {
+        matches!(self, AttemptPhase::Generating | AttemptPhase::ToolActive)
     }
 }
 

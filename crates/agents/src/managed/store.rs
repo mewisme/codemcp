@@ -7,7 +7,7 @@ use rusqlite::{Connection, OptionalExtension, Row, Transaction, named_params, pa
 use std::path::Path;
 
 /// Highest schema version this build understands.
-pub const SCHEMA_VERSION: i64 = 1;
+pub const SCHEMA_VERSION: i64 = 2;
 /// Terminal agents kept.
 pub const KEEP_TERMINAL: usize = 200;
 /// Longest retention of a terminal agent.
@@ -92,8 +92,20 @@ CREATE TABLE journal (
 CREATE INDEX journal_agent ON journal(agent_id, id);
 ";
 
+/// Version 2: managed sessions replace the per-attempt transport credential. The transport hash and
+/// the free-form claim label are dropped; the session an attempt was claimed from (a hash) is kept
+/// for good, and unique, so a session can never be bound twice.
+pub const SCHEMA_V2_UPGRADE: &str = "
+DROP INDEX attempts_transport;
+ALTER TABLE attempts DROP COLUMN transport_hash;
+ALTER TABLE attempts DROP COLUMN claimed_session;
+ALTER TABLE attempts ADD COLUMN session_hash TEXT;
+ALTER TABLE agents ADD COLUMN parent_session_hash TEXT;
+CREATE UNIQUE INDEX attempts_session ON attempts(session_hash) WHERE session_hash IS NOT NULL;
+";
+
 /// Migration `n` (1-based) upgrades a database from version `n-1`.
-const MIGRATIONS: [&str; 1] = [SCHEMA_V1];
+const MIGRATIONS: [&str; 2] = [SCHEMA_V1, SCHEMA_V2_UPGRADE];
 
 /// Why the store could not be opened or used.
 #[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]
@@ -200,6 +212,7 @@ pub(crate) struct AgentRow {
     pub reasoning: Vec<ReasoningEntry>,
     pub backoff_until_ms: Option<i64>,
     pub fence_next: Option<String>,
+    pub parent_session_hash: Option<String>,
 }
 
 /// A persisted attempt.
@@ -219,7 +232,8 @@ const AGENT_COLS: &str = "id, parent_id, root_id, depth, controller, backend_jso
     workspace_identity, generation, scopes, task_prompt_hash, task_prompt, turn_message, summary, \
     state, revision, attempt, max_attempts, turn, turn_first_attempt, created_ms, updated_ms, \
     state_since_ms, last_activity_ms, last_completed_response_ms, status_reason, idempotency_key, \
-    completion_json, checkpoint, checkpoint_rev, reasoning_json, backoff_until_ms, fence_next";
+    completion_json, checkpoint, checkpoint_rev, reasoning_json, backoff_until_ms, fence_next, \
+    parent_session_hash";
 
 const ATTEMPT_COLS: &str = "agent_id, attempt, claim_hash, claim_expires_ms, claimed_ms, state, \
     started_ms, resource_json";
@@ -270,6 +284,7 @@ fn agent_from_row(r: &Row<'_>) -> rusqlite::Result<AgentRow> {
         reasoning: serde_json::from_str(&reasoning_json).map_err(|_| bad())?,
         backoff_until_ms: r.get(30)?,
         fence_next: r.get(31)?,
+        parent_session_hash: r.get(32)?,
     })
 }
 
@@ -311,11 +326,11 @@ pub(crate) fn insert_agent(tx: &Transaction<'_>, a: &AgentRow) -> rusqlite::Resu
         "INSERT INTO agents (id, parent_id, root_id, depth, controller, backend_id, backend_json,
             workspace_identity, generation, scopes, task_prompt_hash, task_prompt, turn_message,
             summary, state, revision, attempt, max_attempts, turn, turn_first_attempt, created_ms,
-            updated_ms, state_since_ms, last_activity_ms, idempotency_key)
+            updated_ms, state_since_ms, last_activity_ms, idempotency_key, parent_session_hash)
          VALUES (:id, :parent_id, :root_id, :depth, :controller, :backend_id, :backend_json,
             :workspace, :generation, :scopes, :hash, :prompt, :turn_message, :summary, :state,
             :revision, :attempt, :max_attempts, :turn, :turn_first, :created, :updated, :since,
-            :activity, :idem)",
+            :activity, :idem, :parent_session)",
         named_params! {
             ":id": a.id, ":parent_id": a.parent_id, ":root_id": a.root_id, ":depth": a.depth,
             ":controller": a.controller, ":backend_id": a.backend.id, ":backend_json": backend_json,
@@ -326,6 +341,7 @@ pub(crate) fn insert_agent(tx: &Transaction<'_>, a: &AgentRow) -> rusqlite::Resu
             ":max_attempts": a.max_attempts, ":turn": a.turn, ":turn_first": a.turn_first_attempt,
             ":created": a.created_ms, ":updated": a.updated_ms, ":since": a.state_since_ms,
             ":activity": a.last_activity_ms, ":idem": a.idempotency_key,
+            ":parent_session": a.parent_session_hash,
         },
     )?;
     Ok(())
@@ -386,13 +402,14 @@ pub(crate) fn load_attempts(
     rows.collect()
 }
 
-pub(crate) fn find_attempt_by_transport(
+/// The attempt a session was bound to, if any (live, fenced or ended).
+pub(crate) fn find_attempt_by_session(
     conn: &Connection,
-    transport_hash: &str,
+    session_hash: &str,
 ) -> rusqlite::Result<Option<AttemptRow>> {
     conn.query_row(
-        &format!("SELECT {ATTEMPT_COLS} FROM attempts WHERE transport_hash = ?1"),
-        [transport_hash],
+        &format!("SELECT {ATTEMPT_COLS} FROM attempts WHERE session_hash = ?1"),
+        [session_hash],
         attempt_from_row,
     )
     .optional()
@@ -402,22 +419,14 @@ pub(crate) fn insert_attempt(
     tx: &Transaction<'_>,
     agent_id: &str,
     attempt: i64,
-    transport_hash: &str,
     claim_hash: &str,
     claim_expires_ms: i64,
     started_ms: i64,
 ) -> rusqlite::Result<()> {
     tx.execute(
-        "INSERT INTO attempts (agent_id, attempt, transport_hash, claim_hash, claim_expires_ms,
-            state, started_ms) VALUES (?1, ?2, ?3, ?4, ?5, 'issued', ?6)",
-        params![
-            agent_id,
-            attempt,
-            transport_hash,
-            claim_hash,
-            claim_expires_ms,
-            started_ms
-        ],
+        "INSERT INTO attempts (agent_id, attempt, claim_hash, claim_expires_ms, state, started_ms)
+         VALUES (?1, ?2, ?3, ?4, 'issued', ?5)",
+        params![agent_id, attempt, claim_hash, claim_expires_ms, started_ms],
     )?;
     Ok(())
 }

@@ -54,6 +54,7 @@ fn req(controller: &str, b: &BackendInfo, prompt: &str) -> SpawnRequest {
         workspace_identity: "ws:A".into(),
         generation: 1,
         parent_id: None,
+        parent_session: None,
         backend: b.clone(),
         scopes: vec![Category::Read, Category::Write],
         task_prompt: prompt.into(),
@@ -61,12 +62,17 @@ fn req(controller: &str, b: &BackendInfo, prompt: &str) -> SpawnRequest {
     }
 }
 
+/// The MCP session of the (browser-driven) child of one attempt, as the gateway would vouch for it.
+fn key_of(agent: &str, attempt: i64) -> SessionKey {
+    SessionKey::new("ingress:chatgpt", &format!("sess-{agent}-{attempt}")).unwrap()
+}
+
 #[derive(Clone, Debug)]
 struct Sp {
     agent: String,
     attempt: i64,
     turn: i64,
-    transport: String,
+    key: SessionKey,
     claim: String,
     prompt: String,
     hint: Option<Value>,
@@ -81,7 +87,6 @@ fn spawns(effects: &[Effect]) -> Vec<Sp> {
                 attempt,
                 turn,
                 task_prompt,
-                transport_secret,
                 claim_secret,
                 session_hint,
                 ..
@@ -89,7 +94,7 @@ fn spawns(effects: &[Effect]) -> Vec<Sp> {
                 agent: agent_id.clone(),
                 attempt: *attempt,
                 turn: *turn,
-                transport: transport_secret.clone(),
+                key: key_of(agent_id, *attempt),
                 claim: claim_secret.clone(),
                 prompt: task_prompt.clone(),
                 hint: session_hint.clone(),
@@ -129,11 +134,11 @@ fn reason(m: &Manager, id: &str) -> Option<String> {
 
 struct Child {
     id: String,
-    t: ChildTransport,
+    t: SessionKey,
     sp: Sp,
 }
 
-/// Admit an agent that starts at once, then act as its child: authenticate and claim.
+/// Admit an agent that starts at once, then act as its child: claim from its own session.
 fn launch(m: &Manager, r: SpawnRequest) -> Child {
     let out = m.spawn(r).unwrap();
     assert_eq!(out.state, AgentState::Starting);
@@ -141,9 +146,7 @@ fn launch(m: &Manager, r: SpawnRequest) -> Child {
         .into_iter()
         .find(|s| s.agent == out.agent_id)
         .expect("a SpawnAttempt effect");
-    let t = m
-        .authenticate_transport(&sp.transport)
-        .expect("transport authenticates");
+    let t = sp.key.clone();
     m.claim(&t, &sp.agent, &sp.claim).expect("claim");
     Child {
         id: out.agent_id,
@@ -171,8 +174,7 @@ fn done(status: &str) -> CompleteInput {
 fn exit(code: i32) -> ExitInfo {
     ExitInfo {
         code: Some(code),
-        killed: false,
-        detail: None,
+        ..ExitInfo::default()
     }
 }
 
@@ -450,8 +452,8 @@ fn claim_succeeds_once_and_moves_to_working() {
     let b = backend("b", 4, false);
     let sp = spawn_only(&r.m, req(CTRL, &b, "task"));
     assert_eq!(state(&r.m, &sp.agent), "starting");
-    let t = r.m.authenticate_transport(&sp.transport).unwrap();
-    assert_eq!((t.agent_id(), t.attempt()), (sp.agent.as_str(), 1));
+    let t = sp.key.clone();
+    assert_eq!(r.m.session_binding(&t), None, "not bound before the claim");
     let auth = r.m.claim(&t, &sp.agent, &sp.claim).unwrap();
     assert_eq!(auth.agent_id, sp.agent);
     assert_eq!(auth.attempt, 1);
@@ -460,11 +462,42 @@ fn claim_succeeds_once_and_moves_to_working() {
     assert_eq!(auth.generation, 1);
     assert_eq!(auth.scopes, vec![Category::Read, Category::Write]);
     assert_eq!(state(&r.m, &sp.agent), "working");
-    let diag =
-        r.m.claim_diagnosed(&t, &sp.agent, &sp.claim, None)
-            .unwrap_err();
+    assert_eq!(
+        r.m.session_binding(&t),
+        Some(SessionBindingInfo {
+            agent_id: sp.agent.clone(),
+            attempt: 1,
+            active: true
+        })
+    );
+    let diag = r.m.claim_diagnosed(&t, &sp.agent, &sp.claim).unwrap_err();
     assert_eq!(diag.error, ClaimError::Rejected);
     assert_eq!(diag.reason, ClaimReason::Reused);
+    // another session with the right secret cannot take a consumed claim either
+    let other = SessionKey::new("ingress:chatgpt", "intruder").unwrap();
+    let diag =
+        r.m.claim_diagnosed(&other, &sp.agent, &sp.claim)
+            .unwrap_err();
+    assert_eq!(diag.reason, ClaimReason::Reused);
+    assert_eq!(r.m.session_binding(&other), None);
+}
+
+#[test]
+fn session_keys_are_bounded_and_match_exactly() {
+    assert!(SessionKey::new("", "s").is_none());
+    assert!(SessionKey::new("p", "").is_none());
+    assert!(SessionKey::new(&"p".repeat(257), "s").is_none());
+    assert!(SessionKey::new("p", &"s".repeat(257)).is_none());
+    assert!(SessionKey::new(&"p".repeat(256), &"s".repeat(256)).is_some());
+    assert!(SessionKey::new("a\0b", "c").is_none());
+    assert_eq!(SessionKey::new("p", "s"), SessionKey::new("p", "s"));
+    assert_ne!(SessionKey::new("p", "s"), SessionKey::new("q", "s"));
+    // the split between the parts is part of the identity
+    assert_ne!(SessionKey::new("ab", "c"), SessionKey::new("a", "bc"));
+    assert!(
+        !format!("{:?}", SessionKey::new("principal-x", "session-y").unwrap())
+            .contains("session-y")
+    );
 }
 
 #[test]
@@ -473,19 +506,21 @@ fn parallel_claims_have_exactly_one_winner() {
         let r = rig();
         let b = backend("b", 4, false);
         let sp = spawn_only(&r.m, req(CTRL, &b, "task"));
-        let t = r.m.authenticate_transport(&sp.transport).unwrap();
         let handles: Vec<_> = (0..16)
-            .map(|_| {
-                let (m, t, sp) = (r.m.clone(), t.clone(), sp.clone());
-                std::thread::spawn(move || m.claim(&t, &sp.agent, &sp.claim).is_ok())
+            .map(|i| {
+                let (m, sp) = (r.m.clone(), sp.clone());
+                std::thread::spawn(move || {
+                    let key = SessionKey::new("ingress:chatgpt", &format!("racer-{i}")).unwrap();
+                    m.claim(&key, &sp.agent, &sp.claim).is_ok().then_some(key)
+                })
             })
             .collect();
-        let wins = handles
+        let winners: Vec<_> = handles
             .into_iter()
-            .map(|h| h.join().unwrap())
-            .filter(|w| *w)
-            .count();
-        assert_eq!(wins, 1);
+            .filter_map(|h| h.join().unwrap())
+            .collect();
+        assert_eq!(winners.len(), 1);
+        assert!(r.m.authority(&winners[0]).is_ok());
     }
 }
 
@@ -502,58 +537,130 @@ fn rejected_claims_say_nothing_and_change_nothing() {
 
     // wrong secret does not burn the real claim
     let sp = spawn_only(&r.m, req(CTRL, &b, "one"));
-    let t = r.m.authenticate_transport(&sp.transport).unwrap();
+    let t = sp.key.clone();
     let before = r.m.get(CTRL, &sp.agent).unwrap();
     let f =
-        r.m.claim_diagnosed(&t, &sp.agent, "not-the-secret", None)
+        r.m.claim_diagnosed(&t, &sp.agent, "not-the-secret")
             .unwrap_err();
     assert_eq!(
         (f.error, f.reason),
         (ClaimError::Rejected, ClaimReason::WrongSecret)
     );
     assert_eq!(r.m.get(CTRL, &sp.agent).unwrap(), before);
+    assert_eq!(r.m.session_binding(&t), None);
     assert!(r.m.claim(&t, &sp.agent, &sp.claim).is_ok());
 
-    // a transport of another agent cannot claim for this one
-    let a = spawn_only(&r.m, req(CTRL, &b, "a"));
+    // a session already bound to one agent cannot claim another
+    let a = launch(&r.m, req(CTRL, &b, "a"));
     let other = spawn_only(&r.m, req(CTRL, &b, "b"));
-    let ta = r.m.authenticate_transport(&a.transport).unwrap();
     let before = r.m.get(CTRL, &other.agent).unwrap();
     let f =
-        r.m.claim_diagnosed(&ta, &other.agent, &other.claim, None)
+        r.m.claim_diagnosed(&a.t, &other.agent, &other.claim)
             .unwrap_err();
-    assert_eq!(f.reason, ClaimReason::WrongTransport);
+    assert_eq!(f.reason, ClaimReason::SessionBound);
     assert_eq!(
-        r.m.claim(&ta, "magent-ffffffffffffffff", &a.claim),
+        r.m.claim(&a.t, "magent-ffffffffffffffff", &a.sp.claim),
         Err(ClaimError::Rejected)
     );
     assert_eq!(r.m.get(CTRL, &other.agent).unwrap(), before);
+    assert_eq!(state(&r.m, &other.agent), "starting");
 
-    // the parent's principal string and the claim secret never authenticate a transport
-    assert!(r.m.authenticate_transport(CTRL).is_none());
-    assert!(r.m.authenticate_transport(&a.claim).is_none());
-    assert!(r.m.authenticate_transport("").is_none());
+    // the claim secret of one agent never works for another
+    let victim = spawn_only(&r.m, req(CTRL, &b, "victim"));
+    let f =
+        r.m.claim_diagnosed(&victim.key, &victim.agent, &a.sp.claim)
+            .unwrap_err();
+    assert_eq!(f.reason, ClaimReason::WrongSecret);
 
     // expired
     let late = spawn_only(&r.m, req(CTRL, &b, "late"));
-    let tl = r.m.authenticate_transport(&late.transport).unwrap();
     r.clock.advance_secs(121);
     let f =
-        r.m.claim_diagnosed(&tl, &late.agent, &late.claim, None)
+        r.m.claim_diagnosed(&late.key, &late.agent, &late.claim)
             .unwrap_err();
     assert_eq!(f.reason, ClaimReason::Expired);
     assert_eq!(state(&r.m, &late.agent), "starting");
 
     // after cancel
     let c = spawn_only(&r.m, req(CTRL, &b, "cancel"));
-    let tc = r.m.authenticate_transport(&c.transport).unwrap();
     r.m.cancel(CTRL, &c.agent).unwrap();
-    let f =
-        r.m.claim_diagnosed(&tc, &c.agent, &c.claim, None)
-            .unwrap_err();
+    let f = r.m.claim_diagnosed(&c.key, &c.agent, &c.claim).unwrap_err();
     assert_eq!(f.reason, ClaimReason::Fenced);
-    assert!(r.m.authenticate_transport(&c.transport).is_none());
+    assert_eq!(r.m.session_binding(&c.key), None);
     assert_eq!(state(&r.m, &c.agent), "fencing");
+}
+
+#[test]
+fn the_parent_session_can_never_claim_its_child() {
+    let r = rig();
+    let b = backend("b", 4, false);
+    let parent_key = SessionKey::new("ingress:chatgpt", "parent-session").unwrap();
+    let mut rq = req(CTRL, &b, "task");
+    rq.parent_session = Some(parent_key.clone());
+    let sp = spawn_only(&r.m, rq);
+    let f =
+        r.m.claim_diagnosed(&parent_key, &sp.agent, &sp.claim)
+            .unwrap_err();
+    assert_eq!(f.reason, ClaimReason::ParentSession);
+    assert_eq!(state(&r.m, &sp.agent), "starting");
+    assert_eq!(r.m.session_binding(&parent_key), None);
+    // the same principal with another session still needs (and may use) the secret
+    assert!(r.m.claim(&sp.key, &sp.agent, &sp.claim).is_ok());
+    // a different principal with the parent's session id is a different session
+    let mut rq = req(CTRL, &b, "task 2");
+    rq.parent_session = Some(parent_key);
+    let sp2 = spawn_only(&r.m, rq);
+    let lookalike = SessionKey::new("ingress:other", "parent-session").unwrap();
+    assert!(r.m.claim(&lookalike, &sp2.agent, &sp2.claim).is_ok());
+}
+
+#[test]
+fn a_session_with_a_wrong_principal_has_no_authority() {
+    let r = rig();
+    let b = backend("b", 4, false);
+    let c = launch(&r.m, req(CTRL, &b, "task"));
+    let spoof = SessionKey::new("ingress:evil", &format!("sess-{}-1", c.id)).unwrap();
+    assert_ne!(spoof, c.t);
+    assert_eq!(r.m.authority(&spoof), Err(AuthError::Revoked));
+    assert_eq!(r.m.session_binding(&spoof), None);
+    assert_eq!(
+        r.m.checkpoint(&spoof, "x", None),
+        Err(ManagedError::Unauthorized)
+    );
+    assert_eq!(
+        r.m.complete(&spoof, done("completed")),
+        Err(ManagedError::Unauthorized)
+    );
+    assert!(r.m.authority(&c.t).is_ok());
+}
+
+#[test]
+fn a_fenced_session_can_never_claim_again() {
+    let r = rig();
+    let b = backend("b", 4, false);
+    let c = launch(&r.m, req(CTRL, &b, "task"));
+    // silent child: fenced for inactivity, then a second attempt starts
+    r.clock.advance_secs(600);
+    r.m.tick().unwrap();
+    r.m.attempt_exited(&c.id, 1, exit(1)).unwrap();
+    r.clock.advance_secs(2);
+    let second = spawns(&r.m.tick().unwrap()).pop().unwrap();
+    assert_eq!(second.attempt, 2);
+    assert_eq!(
+        r.m.session_binding(&c.t),
+        Some(SessionBindingInfo {
+            agent_id: c.id.clone(),
+            attempt: 1,
+            active: false
+        }),
+        "the old session stays known as a child, inactive"
+    );
+    // the old session is dead even with the NEW attempt's right secret
+    let f = r.m.claim_diagnosed(&c.t, &c.id, &second.claim).unwrap_err();
+    assert_eq!(f.reason, ClaimReason::SessionBound);
+    assert_eq!(state(&r.m, &c.id), "starting");
+    assert_eq!(r.m.authority(&c.t), Err(AuthError::Revoked));
+    assert!(r.m.claim(&second.key, &second.agent, &second.claim).is_ok());
 }
 
 #[test]
@@ -561,22 +668,20 @@ fn claim_of_a_replaced_attempt_is_rejected() {
     let r = rig();
     let b = backend("b", 4, false);
     let first = spawn_only(&r.m, req(CTRL, &b, "task"));
-    let t1 = r.m.authenticate_transport(&first.transport).unwrap();
     r.clock.advance_secs(121);
     r.m.tick().unwrap();
     r.m.attempt_exited(&first.agent, 1, exit(1)).unwrap();
     r.clock.advance_secs(2);
     let second = spawns(&r.m.tick().unwrap()).pop().unwrap();
     assert_eq!(second.attempt, 2);
-    // the old transport is dead for everything, even for the new claim secret
-    assert!(r.m.authenticate_transport(&first.transport).is_none());
+    assert_ne!(first.claim, second.claim, "a retry gets a NEW claim secret");
+    // the old claim secret is dead, from any session
     let f =
-        r.m.claim_diagnosed(&t1, &first.agent, &second.claim, None)
+        r.m.claim_diagnosed(&first.key, &first.agent, &first.claim)
             .unwrap_err();
-    assert_eq!(f.reason, ClaimReason::WrongAttempt);
+    assert_eq!(f.reason, ClaimReason::WrongSecret);
     assert_eq!(state(&r.m, &first.agent), "starting");
-    let t2 = r.m.authenticate_transport(&second.transport).unwrap();
-    assert!(r.m.claim(&t2, &second.agent, &second.claim).is_ok());
+    assert!(r.m.claim(&second.key, &second.agent, &second.claim).is_ok());
 }
 
 #[test]
@@ -605,7 +710,7 @@ fn authority_is_derived_per_call_and_revoked() {
     let effects = r.m.finish_completion(&c.id, 1).unwrap();
     assert_eq!(kills(&effects).len(), 1, "the finished child is reaped");
     assert_eq!(r.m.authority(&c.t), Err(AuthError::Revoked));
-    assert!(r.m.authenticate_transport(&c.sp.transport).is_none());
+    assert_eq!(r.m.session_binding(&c.t).map(|b| b.active), Some(false));
 
     // cancel revokes at once
     let c = launch(&r.m, req(CTRL, &b, "task"));
@@ -844,8 +949,9 @@ fn claim_deadline_retries_three_times_with_exponential_backoff_then_fails() {
             vec![(first.agent.clone(), attempt, "claim_timeout".into())]
         );
         assert_eq!(state(&r.m, &first.agent), "fencing");
-        assert!(
-            r.m.authenticate_transport(&sp.transport).is_none(),
+        assert_eq!(
+            r.m.claim(&sp.key, &sp.agent, &sp.claim),
+            Err(ClaimError::Rejected),
             "fenced"
         );
         assert!(
@@ -861,12 +967,8 @@ fn claim_deadline_retries_three_times_with_exponential_backoff_then_fails() {
         assert_eq!(started.len(), 1);
         sp = started[0].clone();
         assert_eq!(sp.attempt, attempt + 1);
-        // every replacement has brand-new secrets, and the old ones are dead
-        assert!(
-            seen.iter()
-                .all(|s| s.transport != sp.transport && s.claim != sp.claim)
-        );
-        assert!(r.m.authenticate_transport(&sp.transport).is_some());
+        // every replacement has brand-new secrets and its own session, and the old ones are dead
+        assert!(seen.iter().all(|s| s.key != sp.key && s.claim != sp.claim));
         assert!(sp.prompt.starts_with("build the thing"));
         seen.push(sp.clone());
         assert_eq!(state(&r.m, &first.agent), "starting");
@@ -993,8 +1095,8 @@ fn a_replaced_attempt_can_do_nothing() {
     r.m.attempt_exited(&old.id, 1, exit(1)).unwrap();
     r.clock.advance_secs(2);
     let second = spawns(&r.m.tick().unwrap()).pop().unwrap();
-    let t2 = r.m.authenticate_transport(&second.transport).unwrap();
-    r.m.claim(&t2, &second.agent, &second.claim).unwrap();
+    r.m.claim(&second.key, &second.agent, &second.claim)
+        .unwrap();
 
     assert_eq!(r.m.authority(&old.t), Err(AuthError::Revoked));
     assert_eq!(
@@ -1020,7 +1122,7 @@ fn a_replaced_attempt_can_do_nothing() {
     // the late exit report of the old attempt is a no-op for the agent
     assert!(r.m.attempt_exited(&old.id, 1, exit(0)).unwrap().is_empty());
     assert_eq!(state(&r.m, &old.id), "working");
-    assert!(r.m.authority(&t2).is_ok());
+    assert!(r.m.authority(&second.key).is_ok());
 }
 
 #[test]
@@ -1055,6 +1157,7 @@ fn cancel_fences_first_and_only_confirmed_exit_means_cancelled() {
             code: None,
             killed: true,
             detail: Some("sigkill".into()),
+            ..ExitInfo::default()
         },
     )
     .unwrap();
@@ -1197,16 +1300,17 @@ fn followups_resume_an_idle_agent_with_the_backends_session() {
     assert_eq!((sp.attempt, sp.turn), (2, 2));
     assert_eq!(sp.prompt, "now the second part");
     assert_eq!(sp.hint, Some(json!({"session": "s-1"})));
-    assert!(
-        r.m.authenticate_transport(&c.sp.transport).is_none(),
-        "turn 1 transport is dead"
+    assert_eq!(
+        r.m.authority(&c.t),
+        Err(AuthError::Revoked),
+        "turn 1 session is dead"
     );
     assert_eq!(
         r.m.send(CTRL, &c.id, "again", None),
         Err(ManagedError::Conflict("state_starting".into()))
     );
 
-    let t2 = r.m.authenticate_transport(&sp.transport).unwrap();
+    let t2 = sp.key.clone();
     r.m.claim(&t2, &c.id, &sp.claim).unwrap();
     let second = r.m.complete(&t2, done("completed")).unwrap();
     assert_eq!((second.turn, second.attempt), (2, 2));
@@ -1293,7 +1397,7 @@ fn views_never_leak_secrets_hashes_or_the_task_prompt() {
     let r = rig();
     let b = backend("b", 4, false);
     let sp = spawn_only(&r.m, req(CTRL, &b, "Do the thing\nPRIVATEBODY of the task"));
-    let t = r.m.authenticate_transport(&sp.transport).unwrap();
+    let t = sp.key.clone();
     r.m.claim(&t, &sp.agent, &sp.claim).unwrap();
     r.m.checkpoint(&t, "notes", None).unwrap();
     let mut texts = vec![
@@ -1305,9 +1409,8 @@ fn views_never_leak_secrets_hashes_or_the_task_prompt() {
     texts.push(format!("{:?}", spawn_effects_debug(&r.m)));
     for text in &texts {
         for needle in [
-            sp.transport.clone(),
             sp.claim.clone(),
-            sha256_hex(&sp.transport),
+            sha256_hex(&format!("ingress:chatgpt\0sess-{}-1", sp.agent)),
             sha256_hex(&sp.claim),
             "PRIVATEBODY".into(),
         ] {
@@ -1325,13 +1428,8 @@ fn spawn_effects_debug(m: &Manager) -> Vec<String> {
         .iter()
         .map(|e| {
             let s = format!("{e:?}");
-            if let Effect::SpawnAttempt {
-                transport_secret,
-                claim_secret,
-                ..
-            } = e
-            {
-                assert!(!s.contains(transport_secret) && !s.contains(claim_secret));
+            if let Effect::SpawnAttempt { claim_secret, .. } = e {
+                assert!(!s.contains(claim_secret));
             }
             s
         })
@@ -1388,5 +1486,314 @@ fn state_changes_are_journaled_in_order() {
             "working -> fencing (cancelled_by_owner)",
             "fencing -> cancelled (cancelled_by_owner)",
         ]
+    );
+}
+
+#[test]
+fn an_ambiguous_submission_is_never_retried() {
+    let r = rig();
+    let b = backend("b", 4, false);
+    let sp = spawn_only(&r.m, req(CTRL, &b, "task"));
+    let effects =
+        r.m.attempt_exited(
+            &sp.agent,
+            1,
+            ExitInfo {
+                ambiguous_submission: true,
+                reason: Some("browser_lost".into()),
+                ..ExitInfo::default()
+            },
+        )
+        .unwrap();
+    assert!(spawns(&effects).is_empty());
+    assert_eq!(state(&r.m, &sp.agent), "failed");
+    assert_eq!(
+        reason(&r.m, &sp.agent).as_deref(),
+        Some("submission_ambiguous")
+    );
+    r.clock.advance_secs(3600);
+    assert!(
+        spawns(&r.m.tick().unwrap()).is_empty(),
+        "no new attempt, ever"
+    );
+    assert_eq!(r.m.get(CTRL, &sp.agent).unwrap()["attempt"], 1);
+
+    // also after the child claimed and worked
+    let c = launch(&r.m, req(CTRL, &b, "task 2"));
+    r.m.attempt_exited(
+        &c.id,
+        1,
+        ExitInfo {
+            ambiguous_submission: true,
+            ..ExitInfo::default()
+        },
+    )
+    .unwrap();
+    assert_eq!(reason(&r.m, &c.id).as_deref(), Some("submission_ambiguous"));
+    assert_eq!(r.m.authority(&c.t), Err(AuthError::Revoked));
+
+    // a fence that was heading for a retry (claim timeout) is overridden too
+    let t = spawn_only(&r.m, req(CTRL, &b, "task 3"));
+    r.clock.advance_secs(121);
+    r.m.tick().unwrap();
+    assert_eq!(state(&r.m, &t.agent), "fencing");
+    r.m.attempt_exited(
+        &t.agent,
+        1,
+        ExitInfo {
+            ambiguous_submission: true,
+            ..ExitInfo::default()
+        },
+    )
+    .unwrap();
+    assert_eq!(
+        reason(&r.m, &t.agent).as_deref(),
+        Some("submission_ambiguous")
+    );
+    // but a cancel in progress still ends as cancelled
+    let u = spawn_only(&r.m, req(CTRL, &b, "task 4"));
+    r.m.cancel(CTRL, &u.agent).unwrap();
+    r.m.attempt_exited(
+        &u.agent,
+        1,
+        ExitInfo {
+            ambiguous_submission: true,
+            ..ExitInfo::default()
+        },
+    )
+    .unwrap();
+    assert_eq!(state(&r.m, &u.agent), "cancelled");
+}
+
+#[test]
+fn non_retryable_exits_fail_with_a_sanitized_reason() {
+    let r = rig();
+    let b = backend("b", 4, false);
+    let c = launch(&r.m, req(CTRL, &b, "task"));
+    r.m.attempt_exited(
+        &c.id,
+        1,
+        ExitInfo {
+            retryable: false,
+            reason: Some("Login Required!!".into()),
+            ..ExitInfo::default()
+        },
+    )
+    .unwrap();
+    assert_eq!(state(&r.m, &c.id), "failed");
+    assert_eq!(reason(&r.m, &c.id).as_deref(), Some("login_required__"));
+    r.clock.advance_secs(3600);
+    assert!(spawns(&r.m.tick().unwrap()).is_empty());
+
+    let c = launch(&r.m, req(CTRL, &b, "task"));
+    r.m.attempt_exited(
+        &c.id,
+        1,
+        ExitInfo {
+            retryable: false,
+            reason: Some("x".repeat(100)),
+            ..ExitInfo::default()
+        },
+    )
+    .unwrap();
+    assert_eq!(reason(&r.m, &c.id).unwrap().len(), 40);
+    let c = launch(&r.m, req(CTRL, &b, "task"));
+    r.m.attempt_exited(
+        &c.id,
+        1,
+        ExitInfo {
+            retryable: false,
+            ..ExitInfo::default()
+        },
+    )
+    .unwrap();
+    assert_eq!(reason(&r.m, &c.id).as_deref(), Some("not_retryable"));
+}
+
+#[test]
+fn a_retryable_exit_retries_with_a_new_attempt_secret_and_session() {
+    let r = rig();
+    let b = backend("b", 4, false);
+    let c = launch(&r.m, req(CTRL, &b, "task"));
+    r.m.attempt_exited(
+        &c.id,
+        1,
+        ExitInfo {
+            retryable: true,
+            reason: Some("surface_lost".into()),
+            ..ExitInfo::default()
+        },
+    )
+    .unwrap();
+    assert_eq!(state(&r.m, &c.id), "backoff");
+    assert_eq!(r.m.authority(&c.t), Err(AuthError::Revoked));
+    r.clock.advance_secs(2);
+    let second = spawns(&r.m.tick().unwrap()).pop().unwrap();
+    assert_eq!(second.attempt, 2);
+    assert_ne!(second.claim, c.sp.claim);
+    assert!(r.m.claim(&second.key, &second.agent, &second.claim).is_ok());
+}
+
+#[test]
+fn a_final_answer_without_an_accepted_completion_never_completes() {
+    let r = rig();
+    let b = backend("b", 4, false);
+    let c = launch(&r.m, req(CTRL, &b, "task"));
+    for phase in [
+        AttemptPhase::Submitted,
+        AttemptPhase::Generating,
+        AttemptPhase::FinalObserved,
+    ] {
+        r.m.attempt_progress(&c.id, 1, phase).unwrap();
+    }
+    assert_eq!(state(&r.m, &c.id), "working");
+    assert!(r.m.get(CTRL, &c.id).unwrap()["result"].is_null());
+    // the runtime's grace elapsed: it reports the exit, and the retry policy applies
+    r.m.attempt_exited(
+        &c.id,
+        1,
+        ExitInfo {
+            reason: Some("no_completion".into()),
+            ..ExitInfo::default()
+        },
+    )
+    .unwrap();
+    assert_eq!(state(&r.m, &c.id), "backoff");
+    assert!(r.m.get(CTRL, &c.id).unwrap()["result"].is_null());
+    for attempt in 2..=3 {
+        r.clock.advance_secs(10);
+        let sp = spawns(&r.m.tick().unwrap()).pop().unwrap();
+        assert_eq!(sp.attempt, attempt);
+        r.m.claim(&sp.key, &sp.agent, &sp.claim).unwrap();
+        r.m.attempt_exited(
+            &c.id,
+            attempt,
+            ExitInfo {
+                reason: Some("no_completion".into()),
+                ..ExitInfo::default()
+            },
+        )
+        .unwrap();
+    }
+    assert_eq!(state(&r.m, &c.id), "failed");
+    assert_eq!(reason(&r.m, &c.id).as_deref(), Some("no_completion"));
+    assert!(r.m.get(CTRL, &c.id).unwrap()["result"].is_null());
+}
+
+#[test]
+fn attempt_progress_is_bounded_validated_and_only_hints_activity() {
+    let r = rig();
+    let b = backend("b", 4, false);
+    let c = launch(&r.m, req(CTRL, &b, "task"));
+    for i in 0..1000 {
+        let phase = if i % 2 == 0 {
+            AttemptPhase::Generating
+        } else {
+            AttemptPhase::ToolActive
+        };
+        r.m.attempt_progress(&c.id, 1, phase).unwrap();
+    }
+    assert!(r.m.events(&c.id).unwrap().len() <= 200);
+    // a repeated phase is not recorded again
+    let n = r.m.events(&c.id).unwrap().len();
+    r.m.attempt_progress(&c.id, 1, AttemptPhase::ToolActive)
+        .unwrap();
+    r.m.attempt_progress(&c.id, 1, AttemptPhase::ToolActive)
+        .unwrap();
+    assert!(r.m.events(&c.id).unwrap().len() <= n + 1);
+    // stale attempt and unknown agent
+    assert_eq!(
+        r.m.attempt_progress(&c.id, 2, AttemptPhase::Submitted),
+        Err(ManagedError::Conflict("stale_attempt".into()))
+    );
+    assert_eq!(
+        r.m.attempt_progress("magent-0000000000000000", 1, AttemptPhase::Submitted),
+        Err(ManagedError::NotFound)
+    );
+    assert_eq!(
+        AttemptPhase::parse("generating"),
+        Some(AttemptPhase::Generating)
+    );
+    assert_eq!(AttemptPhase::parse("nope"), None);
+
+    // activity phases defer inactivity like a provider hint (fresh rig: no other agent is silent)
+    let r = rig();
+    let c = launch(&r.m, req(CTRL, &b, "task"));
+    r.clock.advance_secs(500);
+    r.m.attempt_progress(&c.id, 1, AttemptPhase::Generating)
+        .unwrap();
+    r.clock.advance_secs(100);
+    assert!(r.m.tick().unwrap().is_empty(), "deferred past 600 s");
+    // a non-activity phase does not defer, and is not a completed MCP response
+    let r = rig();
+    let c = launch(&r.m, req(CTRL, &b, "task"));
+    r.clock.advance_secs(500);
+    r.m.attempt_progress(&c.id, 1, AttemptPhase::Submitted)
+        .unwrap();
+    r.clock.advance_secs(100);
+    assert_eq!(kills(&r.m.tick().unwrap()).len(), 1);
+    assert!(r.m.get(CTRL, &c.id).unwrap()["lastCompletedResponseMs"].is_null());
+}
+
+#[test]
+fn the_spawn_effect_carries_the_bootstrap_context_and_hides_the_claim_secret() {
+    let r = rig();
+    let b = backend("b", 4, false);
+    let parent = r.m.spawn(req(CTRL, &b, "parent")).unwrap().agent_id;
+    let mut child = req(CTRL, &b, "child");
+    child.parent_id = Some(parent.clone());
+    let out = r.m.spawn(child).unwrap();
+    let Some(Effect::SpawnAttempt {
+        claim_secret,
+        workspace_identity,
+        parent_id,
+        depth,
+        ..
+    }) = out.effects.first()
+    else {
+        panic!("a SpawnAttempt effect");
+    };
+    assert_eq!(workspace_identity, "ws:A");
+    assert_eq!(parent_id.as_deref(), Some(parent.as_str()));
+    assert_eq!(*depth, 1);
+    let shown = format!("{:?}", out.effects[0]);
+    assert!(!shown.contains(claim_secret.as_str()));
+    assert!(shown.contains("redacted"));
+}
+
+#[test]
+fn authority_is_revoked_by_fence_complete_cancel_and_retry() {
+    let r = rig();
+    let b = backend("b", 4, false);
+    // fence by inactivity
+    let c = launch(&r.m, req(CTRL, &b, "task"));
+    r.clock.advance_secs(600);
+    r.m.tick().unwrap();
+    assert_eq!(r.m.authority(&c.t), Err(AuthError::Revoked));
+    assert_eq!(r.m.drain_authority(&c.t), Err(AuthError::Revoked));
+    // a late completion from the fenced attempt's session is refused and changes nothing
+    assert_eq!(
+        r.m.complete(&c.t, done("completed")),
+        Err(ManagedError::Unauthorized)
+    );
+    r.m.attempt_exited(&c.id, 1, exit(1)).unwrap();
+    assert!(r.m.get(CTRL, &c.id).unwrap()["result"].is_null());
+    // retry: the old session stays dead after the new attempt started
+    r.clock.advance_secs(2);
+    let second = spawns(&r.m.tick().unwrap()).pop().unwrap();
+    r.m.claim(&second.key, &second.agent, &second.claim)
+        .unwrap();
+    assert_eq!(r.m.authority(&c.t), Err(AuthError::Revoked));
+    assert_eq!(
+        r.m.complete(&c.t, done("completed")),
+        Err(ManagedError::Unauthorized)
+    );
+    assert!(r.m.authority(&second.key).is_ok());
+    // cancel
+    r.m.cancel(CTRL, &c.id).unwrap();
+    assert_eq!(r.m.authority(&second.key), Err(AuthError::Revoked));
+    assert_eq!(
+        r.m.complete(&second.key, done("completed")),
+        Err(ManagedError::Unauthorized)
     );
 }

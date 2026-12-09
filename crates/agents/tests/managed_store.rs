@@ -55,6 +55,7 @@ fn req(prompt: &str, followup: bool) -> SpawnRequest {
         workspace_identity: "ws:A".into(),
         generation: 1,
         parent_id: None,
+        parent_session: None,
         backend: backend(followup),
         scopes: vec![Category::Read],
         task_prompt: prompt.into(),
@@ -62,10 +63,13 @@ fn req(prompt: &str, followup: bool) -> SpawnRequest {
     }
 }
 
+fn key_of(agent: &str, attempt: i64) -> SessionKey {
+    SessionKey::new("ingress:chatgpt", &format!("sess-{agent}-{attempt}")).unwrap()
+}
+
 struct Live {
     id: String,
-    t: ChildTransport,
-    transport: String,
+    t: SessionKey,
     claim: String,
 }
 
@@ -73,19 +77,18 @@ fn launch(m: &Manager, prompt: &str, followup: bool) -> Live {
     let out = m.spawn(req(prompt, followup)).unwrap();
     let Some(Effect::SpawnAttempt {
         agent_id,
-        transport_secret,
+        attempt,
         claim_secret,
         ..
     }) = out.effects.into_iter().next()
     else {
         panic!("agent did not start");
     };
-    let t = m.authenticate_transport(&transport_secret).unwrap();
+    let t = key_of(&agent_id, attempt);
     m.claim(&t, &agent_id, &claim_secret).unwrap();
     Live {
         id: agent_id,
         t,
-        transport: transport_secret,
         claim: claim_secret,
     }
 }
@@ -188,22 +191,38 @@ fn recover_interrupts_the_living_and_keeps_what_was_committed() {
 }
 
 #[test]
-fn recovery_rejects_the_transports_of_a_previous_run() {
+fn recovery_revokes_the_sessions_of_a_previous_run() {
     let d = dir();
     let path = d.join("managed.sqlite");
     let clock = Arc::new(ManualClock::new(1));
-    let secret;
+    let live;
     {
         let m = open(&path, &clock, Limits::default());
-        secret = launch(&m, "task", false).transport;
+        live = launch(&m, "task", false);
     }
     let m = open(&path, &clock, Limits::default());
     assert!(
-        m.authenticate_transport(&secret).is_some(),
+        m.authority(&live.t).is_ok(),
         "before recover the row is still live"
     );
     m.recover().unwrap();
-    assert!(m.authenticate_transport(&secret).is_none());
+    assert_eq!(m.authority(&live.t), Err(AuthError::Revoked));
+    let binding = m.session_binding(&live.t).unwrap();
+    assert!(!binding.active, "known as a child, no longer active");
+    // the dead session can never claim anything again
+    let next = m.spawn(req("fresh", false)).unwrap();
+    let Some(Effect::SpawnAttempt {
+        agent_id,
+        claim_secret,
+        ..
+    }) = next.effects.into_iter().next()
+    else {
+        panic!("agent did not start");
+    };
+    assert_eq!(
+        m.claim(&live.t, &agent_id, &claim_secret),
+        Err(ClaimError::Rejected)
+    );
 }
 
 #[test]
@@ -211,26 +230,66 @@ fn schema_versions_migrate_in_place_and_newer_ones_fail_closed() {
     let d = dir();
     let clock = Arc::new(ManualClock::new(1));
 
-    // a v1 database built by hand opens and works
+    // a v1 database written by the previous library version opens, migrates and works
     let v1 = d.join("v1.sqlite");
     {
         let c = Connection::open(&v1).unwrap();
         c.execute_batch(SCHEMA_V1).unwrap();
         c.pragma_update(None, "user_version", 1).unwrap();
+        let backend_json = serde_json::to_string(&backend(false)).unwrap();
+        c.execute(
+            "INSERT INTO agents (id, root_id, depth, controller, backend_id, backend_json,
+                workspace_identity, generation, scopes, task_prompt_hash, task_prompt, summary,
+                state, revision, attempt, max_attempts, turn, turn_first_attempt, created_ms,
+                updated_ms, state_since_ms, last_activity_ms)
+             VALUES ('magent-0000000000000001', 'magent-0000000000000001', 0, 'ctrl:owner', 'b',
+                ?1, 'ws:A', 1, 'read', 'h', 'old task', 'old task', 'working', 1, 1, 3, 1, 1, 1,
+                1, 1, 1)",
+            [&backend_json],
+        )
+        .unwrap();
+        c.execute(
+            "INSERT INTO attempts (agent_id, attempt, transport_hash, claim_hash,
+                claim_expires_ms, claimed_session, claimed_ms, state, started_ms)
+             VALUES ('magent-0000000000000001', 1, 'th', 'ch', 100, 'label', 5, 'claimed', 1)",
+            [],
+        )
+        .unwrap();
     }
     let m = open(&v1, &clock, Limits::default());
+    let old = m.owner_get("magent-0000000000000001").unwrap();
+    assert_eq!(old["state"], "working");
+    assert_eq!(old["summary"], "old task");
+    // the previous run's work is interrupted by recovery as usual, and new work starts
+    m.recover().unwrap();
     assert_eq!(
-        m.spawn(req("task", false)).unwrap().state,
-        AgentState::Starting
+        m.owner_get("magent-0000000000000001").unwrap()["state"],
+        "interrupted"
     );
+    let sp = launch(&m, "task", false);
+    assert!(m.authority(&sp.t).is_ok());
     drop(m);
-    let version: i64 = Connection::open(&v1)
-        .unwrap()
+    let c = Connection::open(&v1).unwrap();
+    let version: i64 = c
         .query_row("PRAGMA user_version", [], |r| r.get(0))
         .unwrap();
-    assert_eq!(version, 1);
+    assert_eq!(version, 2);
+    let columns = |table: &str| -> Vec<String> {
+        c.prepare(&format!("SELECT name FROM pragma_table_info('{table}')"))
+            .unwrap()
+            .query_map([], |r| r.get(0))
+            .unwrap()
+            .map(Result::unwrap)
+            .collect()
+    };
+    let attempts = columns("attempts");
+    assert!(attempts.contains(&"session_hash".to_string()));
+    assert!(!attempts.contains(&"transport_hash".to_string()));
+    assert!(!attempts.contains(&"claimed_session".to_string()));
+    assert!(columns("agents").contains(&"parent_session_hash".to_string()));
+    drop(c);
 
-    // a fresh file is created at v1; reopening is idempotent and keeps data
+    // a fresh file is created at the current version; reopening is idempotent and keeps data
     let fresh = d.join("fresh.sqlite");
     for _ in 0..3 {
         drop(open(&fresh, &clock, Limits::default()));
@@ -244,6 +303,11 @@ fn schema_versions_migrate_in_place_and_newer_ones_fail_closed() {
             .len(),
         1
     );
+    let version: i64 = Connection::open(&fresh)
+        .unwrap()
+        .query_row("PRAGMA user_version", [], |r| r.get(0))
+        .unwrap();
+    assert_eq!(version, 2);
 
     // newer: refused and not rewritten
     let newer = d.join("newer.sqlite");
@@ -277,7 +341,7 @@ fn a_damaged_file_is_reported_not_papered_over() {
 }
 
 #[test]
-fn raw_secrets_never_reach_the_database_file() {
+fn raw_secrets_and_sessions_never_reach_the_database_file() {
     let d = dir();
     let path = d.join("managed.sqlite");
     let clock = Arc::new(ManualClock::new(1));
@@ -287,9 +351,7 @@ fn raw_secrets_never_reach_the_database_file() {
     m.complete(&live.t, done("completed")).unwrap();
     m.finish_completion(&live.id, 1).unwrap();
     let Some(Effect::SpawnAttempt {
-        transport_secret: t2,
-        claim_secret: c2,
-        ..
+        claim_secret: c2, ..
     }) = m
         .send(CTRL, &live.id, "again", None)
         .unwrap()
@@ -298,26 +360,36 @@ fn raw_secrets_never_reach_the_database_file() {
     else {
         panic!("follow-up did not start");
     };
+    let mut with_parent = req("with a parent session", false);
+    with_parent.parent_session = SessionKey::new("ingress:parent", "parent-raw-session-id");
+    m.spawn(with_parent).unwrap();
+    let raw_session = format!("sess-{}-1", live.id);
     let scan = |label: &str| {
         let mut bytes = std::fs::read(&path).unwrap();
         if let Ok(wal) = std::fs::read(path.with_extension("sqlite-wal")) {
             bytes.extend(wal);
         }
-        for secret in [&live.transport, &live.claim, &t2, &c2] {
+        for raw in [
+            live.claim.as_str(),
+            c2.as_str(),
+            raw_session.as_str(),
+            "parent-raw-session-id",
+            "ingress:parent",
+        ] {
             assert!(
-                !contains(&bytes, secret),
-                "raw secret in the database ({label})"
+                !contains(&bytes, raw),
+                "raw value in the database ({label})"
             );
         }
         // the scan is meaningful: the hashes are there
-        assert!(
-            contains(&bytes, &sha256_hex(&live.transport)),
-            "hash expected ({label})"
-        );
-        assert!(
-            contains(&bytes, &sha256_hex(&c2)),
-            "hash expected ({label})"
-        );
+        for hash in [
+            sha256_hex(&live.claim),
+            sha256_hex(&c2),
+            sha256_hex(&format!("ingress:chatgpt\0{raw_session}")),
+            sha256_hex("ingress:parent\0parent-raw-session-id"),
+        ] {
+            assert!(contains(&bytes, &hash), "hash expected ({label})");
+        }
     };
     scan("live");
     drop(m);
@@ -370,9 +442,7 @@ fn replacing_an_attempt_is_atomic() {
     assert_eq!(rows, vec![(1, "claimed".to_string())]);
 
     saboteur.execute_batch("DROP TRIGGER boom").unwrap();
-    let Some(Effect::SpawnAttempt {
-        transport_secret, ..
-    }) = m
+    let Some(Effect::SpawnAttempt { claim_secret, .. }) = m
         .send(CTRL, &live.id, "again", None)
         .unwrap()
         .into_iter()
@@ -391,8 +461,11 @@ fn replacing_an_attempt_is_atomic() {
         rows,
         vec![(1, "fenced".to_string()), (2, "issued".to_string())]
     );
-    assert!(m.authenticate_transport(&live.transport).is_none());
-    assert!(m.authenticate_transport(&transport_secret).is_some());
+    assert_eq!(m.authority(&live.t), Err(AuthError::Revoked));
+    assert!(
+        m.claim(&key_of(&live.id, 2), &live.id, &claim_secret)
+            .is_ok()
+    );
 }
 
 #[test]
@@ -568,7 +641,7 @@ fn events_are_bounded() {
         m.complete(&t, done("completed")).unwrap();
         m.finish_completion(&live.id, turn).unwrap();
         let Some(Effect::SpawnAttempt {
-            transport_secret,
+            attempt,
             claim_secret,
             ..
         }) = m
@@ -579,7 +652,7 @@ fn events_are_bounded() {
         else {
             panic!("no follow-up");
         };
-        t = m.authenticate_transport(&transport_secret).unwrap();
+        t = key_of(&live.id, attempt);
         m.claim(&t, &live.id, &claim_secret).unwrap();
     }
     let events = m.events(&live.id).unwrap();

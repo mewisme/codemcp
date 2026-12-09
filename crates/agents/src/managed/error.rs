@@ -70,8 +70,10 @@ pub enum ClaimReason {
     Expired,
     /// The claim was already consumed.
     Reused,
-    /// The transport belongs to another agent.
-    WrongTransport,
+    /// The session is already bound to an attempt (this or another), or its binding ended.
+    SessionBound,
+    /// The session is the parent that spawned the agent.
+    ParentSession,
     /// The claim secret does not match.
     WrongSecret,
     /// The attempt was fenced or ended.
@@ -90,7 +92,8 @@ impl ClaimReason {
             ClaimReason::WrongAttempt => "wrong_attempt",
             ClaimReason::Expired => "expired",
             ClaimReason::Reused => "reused",
-            ClaimReason::WrongTransport => "wrong_transport",
+            ClaimReason::SessionBound => "session_bound",
+            ClaimReason::ParentSession => "parent_session",
             ClaimReason::WrongSecret => "wrong_secret",
             ClaimReason::Fenced => "fenced",
             ClaimReason::State => "state",

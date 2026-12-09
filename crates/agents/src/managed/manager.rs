@@ -6,19 +6,19 @@ use super::journal::{
     Fact, JournalEntry, clip_bytes, continuation_text, redact_secrets, sanitize_line,
 };
 use super::model::{
-    AgentId, AgentState, BackendInfo, CompleteInput, Completion, CompletionStatus,
+    AgentId, AgentState, AttemptPhase, BackendInfo, CompleteInput, Completion, CompletionStatus,
     MAX_CHECKPOINT_BYTES, MAX_COMPLETION_BODY_BYTES, MAX_COMPLETION_SUMMARY_BYTES,
     MAX_PROMPT_BYTES, MAX_REASONING_BYTES, MAX_SUMMARY_CHARS, PROVENANCE, REASONING_RING,
-    ReasoningEntry, allowed_transition, normalize_scopes, random_secret, sha256_hex,
+    ReasoningEntry, SessionKey, allowed_transition, normalize_scopes, random_secret, sha256_hex,
 };
 use super::policy::{Limits, RecoveryPolicy};
 use super::store::{
-    AgentRow, AttemptRow, Store, fence_live_attempts, find_attempt_by_transport, insert_agent,
+    AgentRow, AttemptRow, Store, fence_live_attempts, find_attempt_by_session, insert_agent,
     insert_attempt, load_agent, load_agents, load_attempt, load_attempts, load_facts, prune,
     push_fact, record_event, save_agent,
 };
 use codemcp_protocol::Category;
-use rusqlite::{Connection, Transaction, TransactionBehavior, params};
+use rusqlite::{Connection, OptionalExtension, Transaction, TransactionBehavior, params};
 use serde_json::{Value, json};
 use std::collections::{HashMap, HashSet};
 use std::sync::atomic::{AtomicI64, Ordering};
@@ -84,11 +84,11 @@ impl Clock for ManualClock {
 /// Something the caller must do after the manager committed a change.
 #[derive(Clone, PartialEq)]
 pub enum Effect {
-    /// Start a child process for this attempt. The only place raw secrets exist.
+    /// Start the provider session of this attempt. The only place the claim secret exists.
     SpawnAttempt {
         /// Agent.
         agent_id: String,
-        /// Attempt number (the transport and claim secrets belong to it alone).
+        /// Attempt number (the claim secret belongs to it alone).
         attempt: i64,
         /// Turn it serves.
         turn: i64,
@@ -96,14 +96,19 @@ pub enum Effect {
         backend: String,
         /// What to tell the child (the original task, plus hints on a retry).
         task_prompt: String,
-        /// Bearer secret the child's MCP transport authenticates with.
-        transport_secret: String,
-        /// One-time secret the child consumes with its first claim.
+        /// One-time secret the child consumes with `agent_claim`, from the MCP session its
+        /// connector opened.
         claim_secret: String,
         /// Claim deadline (epoch ms).
         deadline_ms: i64,
         /// The backend's resume token of the previous attempt, for a follow-up.
         session_hint: Option<Value>,
+        /// Workspace the agent is bound to.
+        workspace_identity: String,
+        /// Managed parent, when there is one.
+        parent_id: Option<String>,
+        /// Depth in the agent tree (0 for a root).
+        depth: i64,
     },
     /// Kill the physical attempt, then report `attempt_exited`.
     KillAttempt {
@@ -127,6 +132,9 @@ impl std::fmt::Debug for Effect {
                 turn,
                 backend,
                 deadline_ms,
+                workspace_identity,
+                parent_id,
+                depth,
                 ..
             } => f
                 .debug_struct("SpawnAttempt")
@@ -135,7 +143,10 @@ impl std::fmt::Debug for Effect {
                 .field("turn", turn)
                 .field("backend", backend)
                 .field("deadline_ms", deadline_ms)
-                .field("secrets", &"<redacted>")
+                .field("workspace_identity", workspace_identity)
+                .field("parent_id", parent_id)
+                .field("depth", depth)
+                .field("claim_secret", &"<redacted>")
                 .finish(),
             Effect::KillAttempt {
                 agent_id,
@@ -152,25 +163,15 @@ impl std::fmt::Debug for Effect {
     }
 }
 
-/// Proof that a bearer secret belongs to an attempt in `issued|claimed` of a live agent. It is
-/// not authority: every call re-derives that from stored state. Only `authenticate_transport`
-/// creates one.
+/// The managed child a session belongs to, active or fenced.
 #[derive(Debug, Clone, PartialEq, Eq)]
-pub struct ChildTransport {
-    agent_id: String,
-    attempt: i64,
-}
-
-impl ChildTransport {
-    /// Agent the transport belongs to.
-    pub fn agent_id(&self) -> &str {
-        &self.agent_id
-    }
-
-    /// Attempt the transport belongs to.
-    pub fn attempt(&self) -> i64 {
-        self.attempt
-    }
+pub struct SessionBindingInfo {
+    /// Agent the session was claimed for.
+    pub agent_id: String,
+    /// Attempt it was claimed for.
+    pub attempt: i64,
+    /// The binding still carries authority (claimed, current attempt, agent not finished).
+    pub active: bool,
 }
 
 /// What a child may do right now, derived from stored state.
@@ -205,6 +206,9 @@ pub struct SpawnRequest {
     pub generation: i64,
     /// Managed parent, when this is a child of one.
     pub parent_id: Option<String>,
+    /// The MCP session of the caller that spawns the agent. A claim from exactly this session
+    /// is rejected: a parent can never become its own child.
+    pub parent_session: Option<SessionKey>,
     /// Backend to run on.
     pub backend: BackendInfo,
     /// Authority ceiling of the child.
@@ -237,8 +241,8 @@ pub struct CancelOutcome {
     pub effects: Vec<Effect>,
 }
 
-/// How an attempt's process ended, as the runtime saw it.
-#[derive(Debug, Clone, Default, PartialEq, Eq)]
+/// How an attempt's provider session ended, as the runtime saw it.
+#[derive(Debug, Clone, PartialEq, Eq)]
 pub struct ExitInfo {
     /// Exit code, when there was one.
     pub code: Option<i32>,
@@ -246,6 +250,39 @@ pub struct ExitInfo {
     pub killed: bool,
     /// Short sanitized note.
     pub detail: Option<String>,
+    /// Another attempt may be started. When false the agent fails with `reason`.
+    pub retryable: bool,
+    /// The prompt may already have been accepted by the provider. Never retried: the agent
+    /// fails with `submission_ambiguous`, because a resubmission could repeat side effects.
+    pub ambiguous_submission: bool,
+    /// Stable lowercase reason code (sanitized to `[a-z_]{1,40}`), for example `no_completion`.
+    pub reason: Option<String>,
+}
+
+impl Default for ExitInfo {
+    fn default() -> Self {
+        ExitInfo {
+            code: None,
+            killed: false,
+            detail: None,
+            retryable: true,
+            ambiguous_submission: false,
+            reason: None,
+        }
+    }
+}
+
+fn sanitize_reason(raw: &str) -> Option<String> {
+    let s: String = raw
+        .chars()
+        .take(40)
+        .map(|c| match c {
+            'a'..='z' | '_' => c,
+            'A'..='Z' => c.to_ascii_lowercase(),
+            _ => '_',
+        })
+        .collect();
+    (!s.is_empty()).then_some(s)
 }
 
 /// A backend resource that may outlive a gateway restart.
@@ -423,14 +460,12 @@ impl Ctx<'_> {
         if follow_up.is_some() || a.attempt == 1 {
             a.turn_first_attempt = a.attempt;
         }
-        let transport_secret = random_secret()?;
         let claim_secret = random_secret()?;
         let deadline = self.now + RecoveryPolicy::ms(self.policy.claim_deadline);
         insert_attempt(
             self.tx,
             &a.id,
             a.attempt,
-            &sha256_hex(&transport_secret),
             &sha256_hex(&claim_secret),
             deadline,
             self.now,
@@ -462,10 +497,12 @@ impl Ctx<'_> {
             turn: a.turn,
             backend: a.backend.id.clone(),
             task_prompt,
-            transport_secret,
             claim_secret,
             deadline_ms: deadline,
             session_hint,
+            workspace_identity: a.workspace_identity.clone(),
+            parent_id: a.parent_id.clone(),
+            depth: a.depth,
         });
         Ok(())
     }
@@ -634,17 +671,14 @@ impl Ctx<'_> {
     }
 }
 
-fn child_rows(conn: &Connection, t: &ChildTransport) -> Result<(AgentRow, AttemptRow), AuthError> {
-    let a = load_agent(conn, &t.agent_id)
+fn child_rows(conn: &Connection, key: &SessionKey) -> Result<(AgentRow, AttemptRow), AuthError> {
+    let att = find_attempt_by_session(conn, key.hash())
         .map_err(|_| AuthError::Storage)?
         .ok_or(AuthError::Revoked)?;
-    if a.state.is_terminal() || a.attempt != t.attempt {
-        return Err(AuthError::Revoked);
-    }
-    let att = load_attempt(conn, &t.agent_id, t.attempt)
+    let a = load_agent(conn, &att.agent_id)
         .map_err(|_| AuthError::Storage)?
         .ok_or(AuthError::Revoked)?;
-    if att.state != "claimed" {
+    if a.state.is_terminal() || a.attempt != att.attempt || att.state != "claimed" {
         return Err(AuthError::Revoked);
     }
     Ok((a, att))
@@ -956,6 +990,7 @@ impl Manager {
                 reasoning: Vec::new(),
                 backoff_until_ms: None,
                 fence_next: None,
+                parent_session_hash: req.parent_session.as_ref().map(|k| k.hash().to_string()),
             };
             insert_agent(c.tx, &a)?;
             record_event(c.tx, &a.id, c.now, "state", "admitted")?;
@@ -1083,10 +1118,14 @@ impl Manager {
         attempt: i64,
         info: ExitInfo,
     ) -> Result<Vec<Effect>, ManagedError> {
+        let reason = info.reason.as_deref().and_then(sanitize_reason);
         let exit = json!({
             "code": info.code,
             "killed": info.killed,
             "detail": info.detail.as_deref().map(|d| sanitize_line(d, 256)),
+            "retryable": info.retryable,
+            "ambiguousSubmission": info.ambiguous_submission,
+            "reason": reason,
         })
         .to_string();
         let (_, effects) = self.run(true, |c| {
@@ -1111,13 +1150,32 @@ impl Manager {
                 return Ok(());
             }
             c.mem.forget(&a.id);
+            // The prompt may have been accepted: never resubmit. Otherwise a non-retryable exit
+            // fails with its own reason. Only a retry-bound fence is overridden; a cancel or an
+            // interruption in progress still ends as asked.
+            let fail_reason = if info.ambiguous_submission {
+                Some("submission_ambiguous".to_string())
+            } else if !info.retryable {
+                Some(reason.clone().unwrap_or_else(|| "not_retryable".into()))
+            } else {
+                None
+            };
             match a.state {
                 AgentState::Starting | AgentState::Working => {
+                    let why = reason.as_deref().unwrap_or("backend_exit");
                     a.fence_next = Some("retry".into());
-                    c.transition(&mut a, AgentState::Fencing, Some("backend_exit"))?;
-                    c.resolve_fence(&mut a)
+                    c.transition(&mut a, AgentState::Fencing, Some(why))?;
+                    match fail_reason {
+                        Some(r) => c.transition(&mut a, AgentState::Failed, Some(&r)),
+                        None => c.resolve_fence(&mut a),
+                    }
                 }
-                AgentState::Fencing => c.resolve_fence(&mut a),
+                AgentState::Fencing => match fail_reason {
+                    Some(r) if a.fence_next.as_deref() == Some("retry") => {
+                        c.transition(&mut a, AgentState::Failed, Some(&r))
+                    }
+                    _ => c.resolve_fence(&mut a),
+                },
                 AgentState::CompletionPending => c.finish_completion(&mut a),
                 _ => Ok(()),
             }
@@ -1242,93 +1300,129 @@ impl Manager {
             .insert(agent_id.to_string(), (attempt, now));
     }
 
+    /// The runtime reports how far the provider session of an attempt got. Recorded as one event
+    /// line (a repeat of the previous phase is not recorded again, so the bounded event ring is
+    /// not flooded). `generating` and `tool_active` are provider-activity hints that defer the
+    /// inactivity timer; no phase ever counts as a completed MCP response or as a completion.
+    pub fn attempt_progress(
+        &self,
+        agent_id: &str,
+        attempt: i64,
+        phase: AttemptPhase,
+    ) -> Result<(), ManagedError> {
+        self.run(false, |c| {
+            let a = c.load(agent_id)?;
+            if a.state.is_terminal() || a.attempt != attempt {
+                return Err(conflict("stale_attempt"));
+            }
+            let note = format!("attempt {attempt}: {}", phase.as_str());
+            let last: Option<String> = c
+                .conn()
+                .query_row(
+                    "SELECT note FROM events WHERE agent_id = ?1 AND kind = 'progress'
+                     ORDER BY id DESC LIMIT 1",
+                    [agent_id],
+                    |r| r.get(0),
+                )
+                .optional()?;
+            if last.as_deref() != Some(note.as_str()) {
+                record_event(c.tx, agent_id, c.now, "progress", &note)?;
+            }
+            if phase.is_activity() {
+                c.mem.hints.insert(agent_id.to_string(), (attempt, c.now));
+            }
+            Ok::<_, ManagedError>(())
+        })
+        .map(|_| ())
+    }
+
     // ---- child side ------------------------------------------------------------------------
 
-    /// Identify a child by its transport bearer secret. Only the hash is looked up, and only
-    /// attempts that are `issued|claimed` of a live agent authenticate: a fenced or ended attempt
-    /// never does.
-    pub fn authenticate_transport(&self, bearer: &str) -> Option<ChildTransport> {
-        let hash = sha256_hex(bearer);
+    /// The managed child a session is bound to (from a claim), whether the binding is still
+    /// active or was fenced. A session that never claimed is unknown here. The gateway uses this
+    /// to apply child restrictions to such a session at all times.
+    pub fn session_binding(&self, key: &SessionKey) -> Option<SessionBindingInfo> {
         self.read(|conn, _| {
-            let Some(att) = find_attempt_by_transport(conn, &hash)? else {
+            let Some(att) = find_attempt_by_session(conn, key.hash())? else {
                 return Ok(None);
             };
-            if att.state != "issued" && att.state != "claimed" {
-                return Ok(None);
-            }
             let Some(a) = load_agent(conn, &att.agent_id)? else {
                 return Ok(None);
             };
-            let live = matches!(
-                a.state,
-                AgentState::Starting
-                    | AgentState::Working
-                    | AgentState::CompletionPending
-                    | AgentState::Idle
-            );
-            Ok((live && a.attempt == att.attempt).then(|| ChildTransport {
-                agent_id: att.agent_id.clone(),
+            let active =
+                att.state == "claimed" && a.attempt == att.attempt && !a.state.is_terminal();
+            Ok(Some(SessionBindingInfo {
+                agent_id: att.agent_id,
                 attempt: att.attempt,
+                active,
             }))
         })
         .ok()
         .flatten()
     }
 
-    /// Consume the one-time claim. Atomic compare-and-consume; exactly one caller wins.
+    /// Consume the one-time claim for the session that presents it. Atomic compare-and-consume;
+    /// exactly one caller wins, and a session is bound at most once, ever.
     pub fn claim(
         &self,
-        transport: &ChildTransport,
+        key: &SessionKey,
         agent_id: &str,
         claim_secret: &str,
     ) -> Result<ChildAuthority, ClaimError> {
-        self.claim_diagnosed(transport, agent_id, claim_secret, None)
+        self.claim_diagnosed(key, agent_id, claim_secret)
             .map_err(|f| f.error)
     }
 
-    /// [`Manager::claim`] with the private reason of a rejection and an optional session label
-    /// for the audit trail. The reason is for privileged diagnostics only.
+    /// [`Manager::claim`] with the private reason of a rejection, for privileged diagnostics only.
     pub fn claim_diagnosed(
         &self,
-        transport: &ChildTransport,
+        key: &SessionKey,
         agent_id: &str,
         claim_secret: &str,
-        session: Option<&str>,
     ) -> Result<ChildAuthority, ClaimFailure> {
         let reject = |reason| ClaimFailure {
             error: ClaimError::Rejected,
             reason,
         };
-        if transport.agent_id != agent_id {
-            return Err(reject(ClaimReason::WrongTransport));
-        }
         let hash = sha256_hex(claim_secret);
-        let session = session.map(|s| sanitize_line(s, 128));
         let (auth, _) = self.run::<_, ClaimFailure>(false, |c| {
             let Some(mut a) =
                 load_agent(c.conn(), agent_id).map_err(|_| reject(ClaimReason::Storage))?
             else {
                 return Err(reject(ClaimReason::UnknownAgent));
             };
-            let Some(att) = load_attempt(c.conn(), agent_id, transport.attempt)
+            if a.parent_session_hash.as_deref() == Some(key.hash()) {
+                return Err(reject(ClaimReason::ParentSession));
+            }
+            let Some(att) = load_attempt(c.conn(), agent_id, a.attempt)
                 .map_err(|_| reject(ClaimReason::Storage))?
             else {
                 return Err(reject(ClaimReason::WrongAttempt));
             };
+            if let Some(bound) = find_attempt_by_session(c.conn(), key.hash())
+                .map_err(|_| reject(ClaimReason::Storage))?
+            {
+                let same = bound.agent_id == agent_id
+                    && bound.attempt == a.attempt
+                    && bound.state == "claimed";
+                return Err(reject(if same {
+                    ClaimReason::Reused
+                } else {
+                    ClaimReason::SessionBound
+                }));
+            }
             let n =
                 c.tx.execute(
-                    "UPDATE attempts SET state = 'claimed', claimed_ms = ?3, claimed_session = ?4
+                    "UPDATE attempts SET state = 'claimed', claimed_ms = ?3, session_hash = ?4
                      WHERE agent_id = ?1 AND attempt = ?2 AND state = 'issued'
                        AND claim_hash = ?5 AND claim_expires_ms >= ?3
                        AND EXISTS (SELECT 1 FROM agents
                                    WHERE id = ?1 AND state = 'starting' AND attempt = ?2)",
-                    params![agent_id, transport.attempt, c.now, session, hash],
+                    params![agent_id, a.attempt, c.now, key.hash(), hash],
                 )
                 .map_err(|_| reject(ClaimReason::Storage))?;
             if n != 1 {
-                let reason = if a.attempt != transport.attempt {
-                    ClaimReason::WrongAttempt
-                } else if att.state == "claimed" {
+                let reason = if att.state == "claimed" {
                     ClaimReason::Reused
                 } else if att.state != "issued" {
                     ClaimReason::Fenced
@@ -1352,10 +1446,10 @@ impl Manager {
     }
 
     /// Authority of a child to make new calls, derived from stored state on every call: the
-    /// attempt must be claimed and current and the agent `working`.
-    pub fn authority(&self, t: &ChildTransport) -> Result<ChildAuthority, AuthError> {
+    /// session must be bound to the current claimed attempt and the agent `working`.
+    pub fn authority(&self, key: &SessionKey) -> Result<ChildAuthority, AuthError> {
         let guard = lock(&self.inner);
-        let (a, _) = child_rows(&guard.store.conn, t)?;
+        let (a, _) = child_rows(&guard.store.conn, key)?;
         if a.state != AgentState::Working {
             return Err(AuthError::NotWorking(a.state));
         }
@@ -1364,9 +1458,9 @@ impl Manager {
 
     /// Like [`Manager::authority`] but also valid while a completed turn drains
     /// (`completion_pending`), so operations already in flight can finish.
-    pub fn drain_authority(&self, t: &ChildTransport) -> Result<ChildAuthority, AuthError> {
+    pub fn drain_authority(&self, key: &SessionKey) -> Result<ChildAuthority, AuthError> {
         let guard = lock(&self.inner);
-        let (a, _) = child_rows(&guard.store.conn, t)?;
+        let (a, _) = child_rows(&guard.store.conn, key)?;
         if !matches!(a.state, AgentState::Working | AgentState::CompletionPending) {
             return Err(AuthError::NotWorking(a.state));
         }
@@ -1377,7 +1471,7 @@ impl Manager {
     /// last saw. Returns the new checkpoint revision.
     pub fn checkpoint(
         &self,
-        t: &ChildTransport,
+        key: &SessionKey,
         text: &str,
         if_revision: Option<i64>,
     ) -> Result<i64, ManagedError> {
@@ -1385,7 +1479,7 @@ impl Manager {
             return Err(ManagedError::Invalid("checkpoint is too large".into()));
         }
         let (rev, _) = self.run(false, |c| {
-            let (mut a, _) = child_rows(c.conn(), t)?;
+            let (mut a, _) = child_rows(c.conn(), key)?;
             if a.state != AgentState::Working {
                 return Err(ManagedError::Unauthorized);
             }
@@ -1402,13 +1496,13 @@ impl Manager {
     }
 
     /// Append a user-facing progress line (sanitized, secrets redacted, ring of 50).
-    pub fn reasoning(&self, t: &ChildTransport, text: &str) -> Result<(), ManagedError> {
+    pub fn reasoning(&self, key: &SessionKey, text: &str) -> Result<(), ManagedError> {
         let clean = sanitize_line(text, MAX_REASONING_BYTES);
         if clean.is_empty() {
             return Err(ManagedError::Invalid("progress line is empty".into()));
         }
         self.run(false, |c| {
-            let (mut a, _) = child_rows(c.conn(), t)?;
+            let (mut a, _) = child_rows(c.conn(), key)?;
             if a.state != AgentState::Working {
                 return Err(ManagedError::Unauthorized);
             }
@@ -1427,12 +1521,12 @@ impl Manager {
         .map(|_| ())
     }
 
-    /// The one canonical completion of this turn. Committed with the move to
-    /// `completion_pending`; an identical repeat returns the stored completion, a different one
-    /// conflicts.
+    /// The one canonical completion of this turn, accepted only from the claimed session of the
+    /// current attempt. Committed with the move to `completion_pending`; an identical repeat
+    /// returns the stored completion, a different one conflicts.
     pub fn complete(
         &self,
-        t: &ChildTransport,
+        key: &SessionKey,
         input: CompleteInput,
     ) -> Result<Completion, ManagedError> {
         let status = CompletionStatus::parse(&input.status)
@@ -1444,10 +1538,10 @@ impl Manager {
             return Err(ManagedError::Invalid("result is too large".into()));
         }
         let (done, _) = self.run(false, |c| {
-            let (mut a, _) = child_rows(c.conn(), t)?;
+            let (mut a, _) = child_rows(c.conn(), key)?;
             if let Some(existing) = &a.completion
                 && existing.turn == a.turn
-                && existing.attempt == t.attempt
+                && existing.attempt == a.attempt
             {
                 let same = existing.status == status
                     && existing.summary == input.summary
@@ -1467,7 +1561,7 @@ impl Manager {
                 summary: input.summary.clone(),
                 result_markdown: input.result_markdown.clone(),
                 provenance: PROVENANCE.to_string(),
-                attempt: t.attempt,
+                attempt: a.attempt,
                 at: c.now,
             };
             a.completion = Some(done.clone());
@@ -1479,19 +1573,19 @@ impl Manager {
     }
 
     /// A child's MCP call starts. Needs current (`working`) authority.
-    pub fn call_started(&self, t: &ChildTransport, op_id: &str) -> Result<(), ManagedError> {
+    pub fn call_started(&self, key: &SessionKey, op_id: &str) -> Result<(), ManagedError> {
         if op_id.is_empty() || op_id.len() > 64 {
             return Err(ManagedError::Invalid(
                 "operation id must be 1..=64 bytes".into(),
             ));
         }
         self.read(|conn, mem| {
-            let (a, _) = child_rows(conn, t)?;
+            let (a, _) = child_rows(conn, key)?;
             if a.state != AgentState::Working {
                 return Err(ManagedError::Unauthorized);
             }
             mem.inflight
-                .entry((t.agent_id.clone(), t.attempt))
+                .entry((a.id, a.attempt))
                 .or_default()
                 .insert(op_id.to_string());
             Ok(())
@@ -1502,19 +1596,20 @@ impl Manager {
     /// completed turn drains.
     pub fn call_finished(
         &self,
-        t: &ChildTransport,
+        key: &SessionKey,
         op_id: &str,
         _outcome: CallOutcome,
     ) -> Result<(), ManagedError> {
         self.run(false, |c| {
-            let (mut a, _) = child_rows(c.conn(), t)?;
+            let (mut a, _) = child_rows(c.conn(), key)?;
             if !matches!(a.state, AgentState::Working | AgentState::CompletionPending) {
                 return Err(ManagedError::Unauthorized);
             }
-            if let Some(ops) = c.mem.inflight.get_mut(&(t.agent_id.clone(), t.attempt)) {
+            let slot = (a.id.clone(), a.attempt);
+            if let Some(ops) = c.mem.inflight.get_mut(&slot) {
                 ops.remove(op_id);
                 if ops.is_empty() {
-                    c.mem.inflight.remove(&(t.agent_id.clone(), t.attempt));
+                    c.mem.inflight.remove(&slot);
                 }
             }
             a.last_completed_response_ms = Some(c.now);
@@ -1525,13 +1620,13 @@ impl Manager {
         .map(|_| ())
     }
 
-    /// Calls of this attempt that started and have not finished.
-    pub fn in_flight(&self, t: &ChildTransport) -> usize {
-        lock(&self.inner)
-            .mem
-            .inflight
-            .get(&(t.agent_id.clone(), t.attempt))
-            .map_or(0, HashSet::len)
+    /// Calls of this session's attempt that started and have not finished.
+    pub fn in_flight(&self, key: &SessionKey) -> usize {
+        self.read(|conn, mem| {
+            let (a, _) = child_rows(conn, key)?;
+            Ok(mem.inflight.get(&(a.id, a.attempt)).map_or(0, HashSet::len))
+        })
+        .unwrap_or(0)
     }
 
     // ---- journal ---------------------------------------------------------------------------
