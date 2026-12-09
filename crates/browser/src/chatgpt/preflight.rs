@@ -2,16 +2,15 @@
 //! sending anything. It types only the `@<Connector> ` route prefix into the composer, looks for the structured
 //! mention, and clears the composer again. Send is never activated.
 
+use super::compose::{self, ChipTiming};
 use super::dom::{
-    self, AccountSummary, AttachResult, AuthEvidence, ChallengeProbe, ClearResult, MentionAttrs,
-    Snapshot,
+    self, AccountSummary, AuthEvidence, ChallengeProbe, ClearResult, MentionAttrs, Snapshot,
 };
 use super::driver::{
     CHATGPT_ORIGIN, DEFAULT_CONTROL_TIMEOUT, DEFAULT_POLL_INTERVAL, DEFAULT_SURFACE_TIMEOUT,
 };
-use super::tab::{Tab, TabError};
+use super::tab::Tab;
 use serde::Serialize;
-use serde::de::DeserializeOwned;
 use std::time::Duration;
 use tokio::time::Instant;
 
@@ -63,6 +62,10 @@ pub struct PreflightOptions {
     pub control_timeout: Duration,
     /// Poll interval.
     pub poll_interval: Duration,
+    /// Wait after typing `@Connector` for the floating menu.
+    pub mention_menu_wait: Duration,
+    /// Press Enter only after the connector's menu entry was seen.
+    pub require_menu_probe: bool,
 }
 
 impl Default for PreflightOptions {
@@ -73,6 +76,8 @@ impl Default for PreflightOptions {
             surface_timeout: DEFAULT_SURFACE_TIMEOUT,
             control_timeout: DEFAULT_CONTROL_TIMEOUT,
             poll_interval: DEFAULT_POLL_INTERVAL,
+            mention_menu_wait: super::driver::DEFAULT_MENTION_MENU_WAIT,
+            require_menu_probe: true,
         }
     }
 }
@@ -93,17 +98,7 @@ pub async fn preflight(tab: &dyn Tab, connector_name: &str) -> PreflightReport {
     preflight_with(tab, connector_name, &PreflightOptions::default()).await
 }
 
-async fn eval<T: DeserializeOwned>(
-    tab: &dyn Tab,
-    js: &str,
-    timeout: Duration,
-) -> Result<T, TabError> {
-    let v = tokio::time::timeout(timeout, tab.evaluate(js))
-        .await
-        .map_err(|_| TabError::Timeout)??;
-    serde_json::from_value(v)
-        .map_err(|_| TabError::Failed("the page returned an unexpected answer".to_owned()))
-}
+use compose::eval;
 
 /// Opens Temporary Chat in `tab`, checks sign-in and the connector, clears the composer. Never sends.
 pub async fn preflight_with(
@@ -212,20 +207,25 @@ pub async fn preflight_with(
         return r;
     }
     let app_id = opts.connector_app_id.as_deref().unwrap_or("");
-    // Only the route prefix is typed: an empty prompt. Send is never part of this function.
-    let attached = eval::<AttachResult>(tab, &dom::attach_js("", name, app_id), to).await;
+    // Only the `@Connector` mention is requested (an empty prompt body). Send is never part of this function.
+    let timing = ChipTiming {
+        menu_wait: opts.mention_menu_wait,
+        require_menu: opts.require_menu_probe,
+    };
+    let attached = compose::attach_connector(tab, name, app_id, timing, to).await;
     match attached {
         Ok(a) => {
             r.mention_attrs = a.mention_attrs;
-            r.connector = match a.mention_count {
-                1 => ConnectorStatus::Verified,
-                0 => ConnectorStatus::NotFound,
+            r.connector = match (a.connector_count, a.mention_count) {
+                (1, 1) => ConnectorStatus::Verified,
+                (_, 0) => ConnectorStatus::NotFound,
+                (_, 1) => ConnectorStatus::NotFound,
                 _ => ConnectorStatus::Ambiguous,
             };
             r.detail = match r.connector {
                 ConnectorStatus::Verified => "the connector mention was recognised".to_owned(),
-                ConnectorStatus::NotFound => "the connector was not found in the composer; connect it in ChatGPT (Settings > Connectors) with the same name as set in CodeMCP".to_owned(),
-                _ => "more than one composer element matched the connector".to_owned(),
+                ConnectorStatus::NotFound => "the connector was not found in the composer (no chip, or a chip of another connector); connect it in ChatGPT (Settings > Connectors) with the same name as set in CodeMCP".to_owned(),
+                _ => "more than one mention chip appeared in the composer".to_owned(),
             };
         }
         Err(e) => r.detail = format!("the composer could not be checked: {e}"),

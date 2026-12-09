@@ -41,26 +41,65 @@
   let turnNo = 0;
   const addTurn = (role, html)=>{ turnNo++; const t=document.createElement('div'); t.setAttribute('data-testid','conversation-turn-'+turnNo); t.setAttribute('data-turn',role); t.innerHTML=html; thread.appendChild(t); return t; };
   if (S.preexisting) { addTurn('user','<div>old question</div>'); addTurn('assistant','<div class="markdown">old answer</div>'); }
-  // Connector mention: a chip is created when the composer text starts with "@<name> " and the connector is connected.
-  composer.addEventListener('input', ()=>setTimeout(()=>{
-    if (composer.querySelector('[app-mention-display-name]')) return;
-    const text = composer.innerText.replace(/\u00a0/g,' ');
-    const m = /^@(\S+) /.exec(text);
-    if (!m || !S.connected || m[1] !== S.connector) return;
-    const rest = text.slice(m[0].length);
-    composer.textContent='';
+  // Connector mention, like the live site: typing "@Name" (real input events) opens a floating menu; the chip is
+  // created ONLY when Enter chooses the highlighted menu entry. Script-synthesised insertion (execCommand) never makes one.
+  const menu = document.createElement('div');
+  menu.id = 'mention-menu';
+  menu.setAttribute('data-composer-overlay-floating-ui','true');
+  menu.style.cssText = 'position:fixed;left:20px;top:200px;border:1px solid #666;background:#fff;display:none';
+  document.body.appendChild(menu);
+  let entries = [];
+  const chipFor = (e) => {
     const chip = document.createElement('span');
-    chip.setAttribute('app-mention-display-name', S.connector);
-    chip.setAttribute('data-keyword', S.connector);
-    chip.setAttribute('data-id','plugin:'+(S.app_id||'x'));
-    chip.contentEditable='false';
-    chip.textContent='@'+S.connector;
-    composer.appendChild(chip);
-    composer.appendChild(document.createTextNode(' '+rest));
-    if (S.double_chip) { composer.appendChild(chip.cloneNode(true)); }
-    const range = document.createRange(); range.selectNodeContents(composer); range.collapse(false);
-    const sel = getSelection(); sel.removeAllRanges(); sel.addRange(range);
-  }, 0));
+    chip.setAttribute('app-mention-name', e.name.toLowerCase());
+    chip.setAttribute('app-mention-display-name', e.name);
+    chip.setAttribute('app-mention-path', e.path);
+    chip.setAttribute('data-prompt-link-href', e.path);
+    chip.setAttribute('data-appearance', 'inline-mention');
+    chip.contentEditable = 'false';
+    chip.textContent = e.name;
+    return chip;
+  };
+  const hideMenu = () => { menu.style.display = 'none'; menu.innerHTML = ''; entries = []; };
+  composer.addEventListener('input', (ev) => {
+    if (!ev.isTrusted) return;
+    const chip = composer.querySelector('[app-mention-display-name]');
+    if (chip && S.chip_dropped && composer.innerText.replace(/\u00a0/g,' ').length > chip.textContent.length + 2) { chip.remove(); return; }
+    const m = /(?:^|\s)@(\S*)$/.exec(composer.innerText.replace(/\u00a0/g,' '));
+    if (!m) { hideMenu(); return; }
+    const mine = { name: S.connector, path: 'app://' + S.app_id };
+    const other = { name: 'Other skill', path: 'app://other' };
+    entries = !S.connected ? [] : S.wrong_first ? [other, mine] : [mine];
+    if (!S.wrong_first) entries = entries.filter((e) => e.name.toLowerCase().startsWith(m[1].toLowerCase()));
+    if (!entries.length) { hideMenu(); return; }
+    menu.innerHTML = '<div data-mention-list-scroll-area><div data-mention-section-id="exact-matches"><div data-mention-section-items="true">' +
+      entries.map((e, i) => '<button type="button" data-list-navigation-item="true"' + (i === 0 ? ' aria-current="true"' : '') +
+        ' data-plugin-impression-id="' + e.path.replace('app://','') + '"><span>' + e.name + '</span><br><span>' + e.name + '</span></button>').join('') +
+      '</div></div></div>';
+    menu.style.display = 'block';
+  });
+  composer.addEventListener('keydown', (ev) => {
+    if (ev.key !== 'Enter') return;
+    if (entries.length) {
+      ev.preventDefault();
+      post('/__enter_menu');
+      const e = entries[0];
+      const text = composer.innerText.replace(/\u00a0/g,' ');
+      const before = text.replace(/@\S*$/, '');
+      composer.textContent = '';
+      if (before) composer.appendChild(document.createTextNode(before));
+      composer.appendChild(chipFor(e));
+      composer.appendChild(document.createTextNode(' '));
+      if (S.double_chip) { composer.appendChild(chipFor(e)); }
+      hideMenu();
+      const range = document.createRange(); range.selectNodeContents(composer); range.collapse(false);
+      const sel = getSelection(); sel.removeAllRanges(); sel.addRange(range);
+    } else {
+      // Enter with no menu would send the message on the live site: record it as an unsafe press.
+      ev.preventDefault();
+      post('/__enter_unsafe');
+    }
+  });
   let generating = false;
   stop.addEventListener('click', ()=>{ post('/__stop'); generating=false; stop.classList.add('hidden'); const a=document.querySelector('.assistant-live'); if(a) a.remove(); });
   send.addEventListener('click', ()=>{

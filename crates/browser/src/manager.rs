@@ -1217,6 +1217,62 @@ impl Manager {
         Ok(v)
     }
 
+    /// Types `text` into the focused element with real input events (`Input.insertText`). Crate-internal like
+    /// [`Self::evaluate_value`]: only the in-process ChatGPT driver composes what is typed. Fenced like every effect.
+    pub(crate) async fn insert_text_value(
+        &self,
+        owner: &str,
+        generation: Option<u64>,
+        id: &str,
+        text: &str,
+    ) -> Result<(), BrowserError> {
+        if text.len() > 256 * 1024 {
+            return Err(BrowserError::InvalidRequest(
+                "text is limited to 256 KiB".to_owned(),
+            ));
+        }
+        let s = self.session(owner, generation, id).await?;
+        let _g = self.lock_op(&s).await?;
+        self.fence_effect(&s).await?;
+        s.conn
+            .cdp
+            .call(
+                "Input.insertText",
+                json!({"text": text}),
+                Some(&s.conn.page),
+                CALL,
+            )
+            .await
+            .map(|_| ())
+            .map_err(|e| self.failed(&s, &e, true))
+    }
+
+    /// Presses and releases Enter in the focused element with real key events. Crate-internal (see
+    /// [`Self::insert_text_value`]).
+    pub(crate) async fn press_enter(
+        &self,
+        owner: &str,
+        generation: Option<u64>,
+        id: &str,
+    ) -> Result<(), BrowserError> {
+        let s = self.session(owner, generation, id).await?;
+        let _g = self.lock_op(&s).await?;
+        for kind in ["keyDown", "keyUp"] {
+            let mut p =
+                json!({"type": kind, "key": "Enter", "code": "Enter", "windowsVirtualKeyCode": 13});
+            if kind == "keyDown" {
+                p["text"] = json!("\r");
+            }
+            self.fence_effect(&s).await?;
+            s.conn
+                .cdp
+                .call("Input.dispatchKeyEvent", p, Some(&s.conn.page), CALL)
+                .await
+                .map_err(|e| self.failed(&s, &e, true))?;
+        }
+        Ok(())
+    }
+
     /// Ids of the sessions that talk to `provider` (any owner), for the user's own views and for revocation.
     pub fn provider_sessions(&self, provider: &str) -> Vec<String> {
         let mut v: Vec<String> = lock(&self.inner.sessions)

@@ -35,12 +35,23 @@ impl From<BrowserError> for TabError {
     }
 }
 
+/// Keys the driver may press.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Key {
+    /// Enter: chooses the highlighted entry of the connector menu.
+    Enter,
+}
+
 /// One browser tab as the ChatGPT driver sees it. Implementations must be safe to call from several tasks.
 pub trait Tab: Send + Sync {
     /// Loads `url` and waits for the document to finish loading.
     fn navigate<'a>(&'a self, url: &'a str) -> BoxFut<'a, Result<(), TabError>>;
     /// Runs a script in the page (a returned promise is awaited) and returns its JSON value.
     fn evaluate<'a>(&'a self, expression: &'a str) -> BoxFut<'a, Result<Value, TabError>>;
+    /// Types `text` into the focused element with real input events (not script-synthesised ones).
+    fn insert_text<'a>(&'a self, text: &'a str) -> BoxFut<'a, Result<(), TabError>>;
+    /// Presses and releases `key` with real key events.
+    fn press_key(&self, key: Key) -> BoxFut<'_, Result<(), TabError>>;
     /// Whether the tab is gone.
     fn closed(&self) -> bool;
     /// Resolves once the tab is gone.
@@ -111,6 +122,27 @@ impl Tab for SessionTab {
                 )
                 .await
                 .map_err(|e| self.map_err(e))
+        })
+    }
+
+    fn insert_text<'a>(&'a self, text: &'a str) -> BoxFut<'a, Result<(), TabError>> {
+        Box::pin(async move {
+            self.manager
+                .insert_text_value(&self.owner, self.generation, &self.id, text)
+                .await
+                .map_err(|e| self.map_err(e))
+        })
+    }
+
+    fn press_key(&self, key: Key) -> BoxFut<'_, Result<(), TabError>> {
+        Box::pin(async move {
+            match key {
+                Key::Enter => self
+                    .manager
+                    .press_enter(&self.owner, self.generation, &self.id)
+                    .await
+                    .map_err(|e| self.map_err(e)),
+            }
         })
     }
 

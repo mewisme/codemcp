@@ -10,7 +10,8 @@ const PRELUDE: &str = r#"const visible=(el)=>{if(!el||!el.isConnected)return fal
 
 const SURFACE: &str = include_str!("js/surface.js");
 const CONTROLS: &str = include_str!("js/controls.js");
-const ATTACH: &str = include_str!("js/attach.js");
+const MENTIONS: &str = include_str!("js/mentions.js");
+const MENU: &str = include_str!("js/menu.js");
 const SEND: &str = include_str!("js/send.js");
 const STOP: &str = include_str!("js/stop.js");
 const ONBOARDING: &str = include_str!("js/onboarding.js");
@@ -136,14 +137,23 @@ pub struct MentionAttrs {
     pub matched_on: Vec<String>,
 }
 
-/// Result of typing a prompt (or just the route prefix) into the composer.
+/// What the composer holds: its text without the connector chip, and the chips it contains.
 #[derive(Debug, Clone, Default, Deserialize)]
 #[serde(default)]
-pub(crate) struct AttachResult {
+pub(crate) struct MentionState {
     pub text: String,
-    pub connector_count: usize,
+    /// Structured mention chips of any connector.
     pub mention_count: usize,
+    /// 1 when there is exactly one chip and it is the configured connector (name, and app id when given).
+    pub connector_count: usize,
     pub mention_attrs: Vec<MentionAttrs>,
+}
+
+/// Whether the connector's floating menu entry is showing.
+#[derive(Debug, Clone, Default, Deserialize)]
+#[serde(default)]
+pub(crate) struct MenuProbe {
+    pub menu_visible: bool,
 }
 
 /// Result of clearing the composer.
@@ -160,7 +170,8 @@ pub(crate) struct SendResult {
     pub activated: bool,
 }
 
-/// `@Connector ` route prefix that makes ChatGPT attach the connector, or empty when there is none.
+/// The `@Connector ` text the composed prompt is accounted as for the size bound (the chip itself is created by
+/// typing `@Connector` and pressing Enter, see `compose.rs`).
 pub fn connector_route_prefix(connector: &str) -> String {
     let c = connector.trim();
     if c.is_empty() {
@@ -243,18 +254,29 @@ pub(crate) fn controls_js(model: &str, effort_index: i32, effort_label: &str) ->
     )
 }
 
-/// Types the route prefix plus `prompt` into the composer and reports what the composer then holds.
-pub(crate) fn attach_js(prompt: &str, connector: &str, app_id: &str) -> String {
+/// Reads the composer's chips and text (read-only).
+pub(crate) fn mentions_js(connector: &str, app_id: &str) -> String {
     render(
-        ATTACH,
+        MENTIONS,
         &[
             prelude(),
             ("CONNECTOR", js(connector)),
             ("APP_ID", js(app_id)),
-            ("ROUTE", js(&connector_route_prefix(connector))),
             ("COMPOSER", js(sel::COMPOSER)),
-            ("PROMPT", js(prompt)),
             ("MENTION", js(sel::CONNECTOR_MENTION)),
+        ],
+    )
+}
+
+/// Whether the floating menu's HIGHLIGHTED entry is `connector` (and `app_id` when given); read-only.
+pub(crate) fn menu_js(connector: &str, app_id: &str) -> String {
+    render(
+        MENU,
+        &[
+            prelude(),
+            ("CONNECTOR", js(connector)),
+            ("APP_ID", js(app_id)),
+            ("COMPOSER", js(sel::COMPOSER)),
         ],
     )
 }
@@ -306,7 +328,8 @@ mod tests {
             auth_js("https://chatgpt.com"),
             challenge_js(),
             controls_js("gpt", 2, "High"),
-            attach_js("p", "PC", "app://x"),
+            mentions_js("PC", "app://x"),
+            menu_js("PC", "app://x"),
             clear_js(),
             send_js(),
             stop_js(),
@@ -321,8 +344,8 @@ mod tests {
     }
 
     #[test]
-    fn prompt_text_is_never_scanned_for_placeholders() {
-        let s = attach_js("__COMPOSER__ __SEND__ \"quote\" \\ back", "PC", "");
+    fn substituted_text_is_never_scanned_for_placeholders() {
+        let s = mentions_js("__COMPOSER__ __SEND__ \"quote\" \\ back", "");
         assert!(s.contains(r#"__COMPOSER__ __SEND__ \"quote\" \\ back"#));
     }
 

@@ -74,13 +74,16 @@ The owner's opt-in is handled elsewhere; this section describes what the driver 
 
 - **Flow.** Open `https://chatgpt.com/?temporary-chat=true`, dismiss the Temporary Chat onboarding dialog, and wait for a
   *fresh* surface: the server confirms a signed-in session (`/api/auth/session`), exactly one visible composer, the exact
-  Temporary Chat address and zero existing turns. Then, per turn: optional model/effort selection (verified), type
-  `@<Connector> ` plus the prompt into the composer, verify that exactly one structured connector mention exists and that
-  the remaining text equals the prompt, click Send once, prove that ChatGPT accepted it, and wait for a stable final
+  Temporary Chat address and zero existing turns. Then, per turn: optional model/effort selection (verified), clear the composer, type
+  `@<Connector>` with real input events, wait for the floating menu and press Enter (script-synthesised insertion does not
+  create the chip on the live site; Enter is only pressed when the connector's menu entry was seen, because Enter without
+  a menu would send the text), verify that exactly one structured mention chip exists and that it is the configured
+  connector (display name, and the app id when configured), type the prompt after it and verify the remaining text equals
+  the prompt, click Send once, prove that ChatGPT accepted it, and wait for a stable final
   answer (the answer stays unchanged for 1.5 s and a completion action is visible). Follow-ups reuse the same chat.
   Every wait is configurable; cancelling stops generation and closes the tab.
 - **Readiness preflight.** `preflight` opens Temporary Chat, reads sign-in and the account name/email (for the immediate
-  answer only; never stored), types only `@<Connector> `, reports whether the connector mention appeared
+  answer only; never stored), types only `@<Connector>` and chooses the menu entry, reports whether the connector mention appeared
   (`Verified`, `NotFound`, `Ambiguous`, `Unknown`) with the attribute *names* of the matched elements, then clears the
   composer. It never presses Send, so it backs a "Check connector" action safely.
 - **Fails closed** on: a challenge or CAPTCHA page, a login page or expired session, a redirect off `chatgpt.com`, a rate

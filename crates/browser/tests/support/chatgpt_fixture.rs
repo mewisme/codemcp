@@ -14,6 +14,8 @@ struct State {
     script: serde_json::Map<String, Value>,
     clicks: usize,
     stops: usize,
+    unsafe_enters: usize,
+    menu_enters: usize,
     sends: Vec<Value>,
 }
 
@@ -64,6 +66,13 @@ impl Fixture {
 
     pub fn clicks(&self) -> usize {
         self.state.lock().unwrap().clicks
+    }
+    pub fn unsafe_enters(&self) -> usize {
+        self.state.lock().unwrap().unsafe_enters
+    }
+    /// Enter presses that chose a menu entry.
+    pub fn menu_enters(&self) -> usize {
+        self.state.lock().unwrap().menu_enters
     }
     pub fn stops(&self) -> usize {
         self.state.lock().unwrap().stops
@@ -130,6 +139,14 @@ fn serve(mut s: TcpStream, st: &Mutex<State>, port: u16) {
             }
             ("POST", "/__click") => {
                 g.clicks += 1;
+                ("200 OK", "text/plain", String::new())
+            }
+            ("POST", "/__enter_unsafe") => {
+                g.unsafe_enters += 1;
+                ("200 OK", "text/plain", String::new())
+            }
+            ("POST", "/__enter_menu") => {
+                g.menu_enters += 1;
                 ("200 OK", "text/plain", String::new())
             }
             ("POST", "/__stop") => {

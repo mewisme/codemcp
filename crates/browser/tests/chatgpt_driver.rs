@@ -6,10 +6,12 @@
 mod fixture;
 
 use codemcp_browser::chatgpt::{
-    ConnectorStatus, Driver, DriverError, DriverOptions, ErrorCode, Phase, PreflightOptions,
-    SessionTab, Tab, TurnRequest, TurnState, preflight_with,
+    ConnectorStatus, Driver, DriverError, DriverOptions, ErrorCode, Key, Phase, PreflightOptions,
+    SessionTab, Tab, TabError, TurnRequest, TurnState, preflight_with,
 };
-use codemcp_browser::{AdapterId, Config, CurrentGeneration, Manager, OpenSpec, detect_executable};
+use codemcp_browser::{
+    AdapterId, BoxFut, Config, CurrentGeneration, Manager, OpenSpec, detect_executable,
+};
 use fixture::Fixture;
 use serde_json::json;
 use std::sync::atomic::{AtomicU64, Ordering};
@@ -82,6 +84,7 @@ impl Env {
         o.completion_proof_timeout = Duration::from_secs(2);
         o.stable_final_for = Duration::from_millis(300);
         o.poll_interval = Duration::from_millis(50);
+        o.mention_menu_wait = Duration::from_millis(250);
         o.turn_timeout = Duration::from_secs(30);
         o
     }
@@ -115,6 +118,7 @@ fn request() -> TurnRequest {
         prompt: "Do the delegated task.\n\nWith two paragraphs.".to_owned(),
         workspace_id: "ws1:test".to_owned(),
         connector_name: "CodeMCP".to_owned(),
+        connector_app_id: Some("app://asdk_app_test".to_owned()),
         require_connector: true,
         ..TurnRequest::default()
     }
@@ -156,7 +160,11 @@ async fn normal_turn_with_tool_then_follow_up() {
     assert_eq!(sends.len(), 1);
     let text = sends[0]["text"].as_str().unwrap();
     assert_eq!(text.matches(TOKEN).count(), 1, "{text}");
-    assert!(text.starts_with("@CodeMCP "), "{text}");
+    assert!(text.starts_with("CodeMCP "), "{text}");
+    assert!(
+        !text.contains('@'),
+        "the chip shows the display name without @: {text}"
+    );
     assert!(text.contains("With two paragraphs."));
     assert_eq!(sends[0]["chips"], 1, "exactly one connector mention chip");
 
@@ -183,12 +191,102 @@ async fn missing_connector_blocks_the_send() {
     assert_eq!(err.code, ErrorCode::ConnectorMismatch);
     assert!(err.to_string().contains("Settings > Connectors"), "{err}");
     assert_eq!((e.fx.sends().len(), e.fx.clicks()), (0, 0));
-    e.fx.set(json!({"double_chip": true}));
+    assert_eq!(
+        e.fx.unsafe_enters(),
+        0,
+        "Enter must not be pressed without a menu entry"
+    );
+    for flag in ["double_chip", "chip_dropped"] {
+        e.fx.set(json!({ flag: true }));
+        assert_eq!(
+            code(e.restart().await.start(request()).await),
+            ErrorCode::ConnectorMismatch,
+            "{flag}"
+        );
+        assert_eq!((e.fx.clicks(), e.fx.sends().len()), (0, 0), "{flag}");
+    }
+    // A highlighted entry that is not the configured connector never gets Enter; neither does a wrong app id.
+    e.fx.set(json!({"wrong_first": true}));
+    let before = e.fx.menu_enters();
     assert_eq!(
         code(e.restart().await.start(request()).await),
         ErrorCode::ConnectorMismatch
     );
-    assert_eq!(e.fx.clicks(), 0);
+    assert_eq!(
+        e.fx.menu_enters(),
+        before,
+        "Enter must not choose a wrong highlighted entry"
+    );
+    e.fx.set(json!({}));
+    let mut wrong_id = request();
+    wrong_id.connector_app_id = Some("app://asdk_app_other".to_owned());
+    let before = e.fx.menu_enters();
+    e.reset().await;
+    assert_eq!(
+        code(e.driver().start(wrong_id).await),
+        ErrorCode::ConnectorMismatch
+    );
+    assert_eq!(
+        e.fx.menu_enters(),
+        before,
+        "Enter must not choose an entry with another app id"
+    );
+    assert_eq!((e.fx.clicks(), e.fx.sends().len()), (0, 0));
+    // The composer is left empty after a refusal.
+    let left = e
+        .tab
+        .evaluate("document.getElementById('prompt-textarea').textContent")
+        .await
+        .unwrap();
+    assert_eq!(left, json!(""));
+    e.done().await;
+}
+
+/// A tab that types the old way: script-synthesised insertion and no real key press. The live site does not create
+/// the connector chip that way, so the driver must refuse and send nothing.
+struct LegacyTab(Arc<SessionTab>);
+
+impl Tab for LegacyTab {
+    fn navigate<'a>(&'a self, url: &'a str) -> BoxFut<'a, Result<(), TabError>> {
+        self.0.navigate(url)
+    }
+    fn evaluate<'a>(
+        &'a self,
+        expression: &'a str,
+    ) -> BoxFut<'a, Result<serde_json::Value, TabError>> {
+        self.0.evaluate(expression)
+    }
+    fn insert_text<'a>(&'a self, text: &'a str) -> BoxFut<'a, Result<(), TabError>> {
+        Box::pin(async move {
+            let js = format!(
+                "document.execCommand('insertText', false, {})",
+                serde_json::to_string(text).unwrap()
+            );
+            self.0.evaluate(&js).await.map(|_| ())
+        })
+    }
+    fn press_key(&self, _key: Key) -> BoxFut<'_, Result<(), TabError>> {
+        Box::pin(async { Ok(()) })
+    }
+    fn closed(&self) -> bool {
+        self.0.closed()
+    }
+    fn wait_closed(&self) -> BoxFut<'_, ()> {
+        self.0.wait_closed()
+    }
+    fn close(&self) -> BoxFut<'_, ()> {
+        self.0.close()
+    }
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn plain_text_insertion_never_counts_as_a_connector() {
+    let Some(e) = env("legacy").await else { return };
+    let mut o = e.options();
+    o.require_menu_probe = false;
+    let d = Driver::new(Arc::new(LegacyTab(e.tab.clone())), o).unwrap();
+    assert_eq!(code(d.start(request()).await), ErrorCode::ConnectorMismatch);
+    assert_eq!((e.fx.clicks(), e.fx.sends().len()), (0, 0));
     e.done().await;
 }
 
@@ -328,7 +426,8 @@ async fn preflight_never_sends() {
         let mut o = PreflightOptions::for_test_origin(&e.fx.origin);
         o.surface_timeout = Duration::from_secs(4);
         o.poll_interval = Duration::from_millis(50);
-        o.connector_app_id = Some("asdk_app_test".to_owned());
+        o.connector_app_id = Some("app://asdk_app_test".to_owned());
+        o.mention_menu_wait = Duration::from_millis(250);
         o
     };
     e.reset().await;
@@ -346,7 +445,10 @@ async fn preflight_never_sends() {
             .iter()
             .any(|a| a == "app-mention-display-name")
     );
-    assert!(attrs.matched_on.iter().any(|a| a == "data-id"), "{attrs:?}");
+    assert!(
+        attrs.matched_on.iter().any(|a| a == "app-mention-path"),
+        "{attrs:?}"
+    );
     // the composer was cleared again
     let left = e
         .tab
@@ -360,6 +462,18 @@ async fn preflight_never_sends() {
     let r = preflight_with(e.tab.as_ref(), "CodeMCP", &opts()).await;
     assert_eq!(r.connector, ConnectorStatus::NotFound, "{r:?}");
     assert!(r.authenticated);
+    assert_eq!(e.fx.unsafe_enters(), 0);
+
+    e.fx.set(json!({"wrong_first": true}));
+    e.reset().await;
+    let before = e.fx.menu_enters();
+    let r = preflight_with(e.tab.as_ref(), "CodeMCP", &opts()).await;
+    assert_eq!(r.connector, ConnectorStatus::NotFound, "{r:?}");
+    assert_eq!(
+        e.fx.menu_enters(),
+        before,
+        "Enter must not choose a wrong highlighted entry"
+    );
 
     e.fx.set(json!({"auth": false}));
     e.reset().await;

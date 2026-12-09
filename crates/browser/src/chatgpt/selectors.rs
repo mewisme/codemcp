@@ -23,6 +23,7 @@ pub const COMPLETION_ACTION: &str = r#"button[data-testid="copy-turn-action-butt
 pub const ASSISTANT_TURN: &str = r#"[data-testid^="conversation-turn-"][data-turn="assistant"]:not([data-turn-key] *), [data-testid^="conversation-turn-"][data-message-author-role="assistant"]:not([data-turn-key] *), [data-testid^="conversation-turn-"]:has([data-message-author-role="assistant"]):not([data-turn-key] *), [data-turn-key]:has([data-conversation-role="assistant"], [data-chatgpt-agent-turn-start])"#;
 /// User turn containers.
 pub const USER_TURN: &str = r#"[data-testid^="conversation-turn-"][data-turn="user"]:not([data-turn-key] *), [data-testid^="conversation-turn-"][data-message-author-role="user"]:not([data-turn-key] *), [data-testid^="conversation-turn-"]:has([data-message-author-role="user"]):not([data-turn-key] *), [data-turn-key]:has([data-user-message-bubble])"#;
-/// A structured connector mention (chip) inside the composer.
+/// A structured connector mention (chip) inside the composer: the live site renders
+/// `<span app-mention-display-name app-mention-path data-prompt-link-href ...>`.
 pub const CONNECTOR_MENTION: &str =
-    r#"[data-id^="plugin:"][data-keyword], [app-mention-display-name]"#;
+    "[app-mention-display-name], [app-mention-path], [data-prompt-link-href]";

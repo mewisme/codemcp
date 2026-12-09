@@ -6,9 +6,10 @@
 //! stable final answer. Every uncertain step fails closed; the prompt is never resent. The answer text read from the
 //! DOM is advisory: the authoritative result of a managed agent arrives through its own MCP completion call.
 
+use super::compose::{self, ChipTiming};
 use super::dom::{
-    self, AttachResult, AuthEvidence, ChallengeProbe, ClearResult, ControlResult, SendResult,
-    Snapshot, connector_route_prefix, normalize_effort, normalize_for_integrity, normalize_prompt,
+    self, AuthEvidence, ChallengeProbe, ClearResult, ControlResult, SendResult, Snapshot,
+    connector_route_prefix, normalize_effort, normalize_for_integrity, normalize_prompt,
 };
 use super::error::{DriverError, ErrorCode, OptionsError};
 use super::tab::{Tab, TabError};
@@ -41,6 +42,8 @@ pub const DEFAULT_COMPLETION_PROOF_TIMEOUT: Duration = Duration::from_secs(60);
 pub const DEFAULT_STABLE_FINAL_FOR: Duration = Duration::from_millis(1500);
 /// Default poll interval.
 pub const DEFAULT_POLL_INTERVAL: Duration = Duration::from_millis(150);
+/// Default wait for the connector menu after typing `@Connector`.
+pub const DEFAULT_MENTION_MENU_WAIT: Duration = Duration::from_millis(1000);
 /// Default bound of cancel's stop-and-close.
 pub const DEFAULT_CLOSE_TIMEOUT: Duration = Duration::from_secs(3);
 
@@ -153,6 +156,11 @@ pub struct DriverOptions {
     pub stable_final_for: Duration,
     /// Poll interval.
     pub poll_interval: Duration,
+    /// Wait after typing `@Connector` for the floating menu before Enter chooses its first entry.
+    pub mention_menu_wait: Duration,
+    /// Press Enter only after the connector's menu entry was seen (otherwise Enter would send the typed text). Turn
+    /// off only if live tuning shows the menu probe cannot recognise the site's menu.
+    pub require_menu_probe: bool,
     /// Bound of cancel's stop-and-close.
     pub close_timeout: Duration,
     /// Progress callback.
@@ -171,6 +179,8 @@ impl Default for DriverOptions {
             completion_proof_timeout: DEFAULT_COMPLETION_PROOF_TIMEOUT,
             stable_final_for: DEFAULT_STABLE_FINAL_FOR,
             poll_interval: DEFAULT_POLL_INTERVAL,
+            mention_menu_wait: DEFAULT_MENTION_MENU_WAIT,
+            require_menu_probe: true,
             close_timeout: DEFAULT_CLOSE_TIMEOUT,
             on_phase: None,
         }
@@ -206,6 +216,7 @@ impl DriverOptions {
             ("completion proof timeout", self.completion_proof_timeout),
             ("stable final duration", self.stable_final_for),
             ("poll interval", self.poll_interval),
+            ("mention menu wait", self.mention_menu_wait),
             ("close timeout", self.close_timeout),
         ] {
             if v.is_zero() {
@@ -788,29 +799,61 @@ impl Driver {
             ""
         };
         let app_id = request.connector_app_id.as_deref().unwrap_or("");
-        let attach_js = dom::attach_js(prompt, connector, app_id);
-        let attached: AttachResult = self
-            .eval(&attach_js, self.opts.control_timeout)
+        let timing = ChipTiming {
+            menu_wait: self.opts.mention_menu_wait,
+            require_menu: self.opts.require_menu_probe,
+        };
+        let compose_to =
+            self.opts.control_timeout + self.opts.mention_menu_wait + Duration::from_secs(6);
+        if request.require_connector {
+            let chip = self
+                .guard(
+                    compose_to,
+                    compose::attach_connector(
+                        self.tab.as_ref(),
+                        connector,
+                        app_id,
+                        timing,
+                        self.opts.control_timeout,
+                    ),
+                )
+                .await
+                .map_err(|f| {
+                    Self::fail(
+                        "composer",
+                        "the connector mention could not be created",
+                        f,
+                        Some(deadline),
+                    )
+                })?;
+            if chip.connector_count != 1 {
+                return Err(self.connector_mismatch(connector, chip.mention_count).await);
+            }
+        }
+        let attached = self
+            .guard(
+                compose_to,
+                compose::type_body(
+                    self.tab.as_ref(),
+                    prompt,
+                    connector,
+                    app_id,
+                    self.opts.control_timeout,
+                ),
+            )
             .await
             .map_err(|f| {
                 Self::fail(
                     "composer",
-                    "the prompt could not be attached without altering connector state",
+                    "the prompt could not be typed without altering connector state",
                     f,
                     Some(deadline),
                 )
             })?;
         if request.require_connector && attached.connector_count != 1 {
-            self.clear_composer().await;
-            return Err(DriverError::new(
-                ErrorCode::ConnectorMismatch,
-                "connector",
-                format!(
-                    "the connector route @{connector} was not retained as a structured mention before submission ({} found); nothing was sent. {}",
-                    attached.mention_count,
-                    ErrorCode::ConnectorMismatch.advice()
-                ),
-            ));
+            return Err(self
+                .connector_mismatch(connector, attached.mention_count)
+                .await);
         }
         if request.require_connector {
             self.phase(Phase::ConnectorVerified);
@@ -864,6 +907,35 @@ impl Driver {
         }
         result.connector = connector.to_owned();
         Ok(result)
+    }
+
+    /// Runs `fut` bounded by `timeout` and interruptible by cancellation.
+    async fn guard<T>(
+        &self,
+        timeout: Duration,
+        fut: impl std::future::Future<Output = Result<T, TabError>>,
+    ) -> Result<T, Fail> {
+        tokio::select! {
+            biased;
+            () = self.cancelled() => Err(Fail::Cancelled),
+            r = tokio::time::timeout(timeout, fut) => match r {
+                Err(_) => Err(Fail::Timeout),
+                Ok(Err(e)) => Err(Fail::Tab(e)),
+                Ok(Ok(v)) => Ok(v),
+            },
+        }
+    }
+
+    async fn connector_mismatch(&self, connector: &str, found: usize) -> DriverError {
+        self.clear_composer().await;
+        DriverError::new(
+            ErrorCode::ConnectorMismatch,
+            "connector",
+            format!(
+                "the connector @{connector} was not retained as exactly one structured mention before submission ({found} mention(s) found); nothing was sent. {}",
+                ErrorCode::ConnectorMismatch.advice()
+            ),
+        )
     }
 
     async fn clear_composer(&self) {
