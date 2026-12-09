@@ -9,7 +9,9 @@ rust-version.workspace = true
 
 [dependencies]
 rusqlite = { version = "0.43", features = ["bundled"] }
+serde.workspace = true
 serde_json.workspace = true
+codemcp-protocol = { path = "../protocol" }
 sha2 = "0.11"
 jsonschema = { version = "0.65", default-features = false }
 thiserror.workspace = true

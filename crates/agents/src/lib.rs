@@ -14,6 +14,7 @@
 mod backend;
 mod engine;
 pub mod isolation;
+pub mod managed;
 
 pub use backend::{
     ActivitySink, BoxFuture, ChatBackend, ConversationBackend, Readiness, ReplyInbox, TurnOutcome,
