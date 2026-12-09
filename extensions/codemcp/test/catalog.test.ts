@@ -389,7 +389,7 @@ describe("edit containment and what the editor really did", () => {
     try {
       await expect(apply(p["proposalId"] as string)).rejects.toMatchObject({ code: "Conflict" });
       expect(readFileSync(join(outside, "f.ts"), "utf8")).toBe("const v = 1;\n");
-    } finally { rmSync(join(a, "swap")); }
+    } finally { rmSync(join(a, "swap")); rmSync(join(outside, "f.ts"), { force: true }); }
   });
 
   it("reports each file's save on its own and never calls a refused or rewritten save a success", async () => {
