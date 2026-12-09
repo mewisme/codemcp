@@ -5,7 +5,10 @@ use std::collections::BTreeMap;
 use std::path::Path;
 use std::time::Duration;
 
-const SCHEMA_VERSION: i64 = 1;
+const SCHEMA_VERSION: i64 = 2;
+
+/// Most operation rows kept. Older finished rows are dropped; open and unknown rows are never dropped.
+const RETAIN_ROWS: i64 = 2000;
 
 /// Lease state.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
@@ -79,6 +82,64 @@ pub struct OpMeta<'a> {
     pub source_revision: Option<&'a str>,
     /// Isolated execution workspace.
     pub execution_workspace: Option<&'a str>,
+    /// Ingress the call arrived on (metadata only, never a privilege).
+    pub ingress: Option<&'a str>,
+    /// Sanitized one-line description (no output, no file contents).
+    pub summary: Option<&'a str>,
+}
+
+/// Filter of [`Coordinator::list_operations`].
+#[derive(Debug, Clone, Default)]
+pub struct OpFilter<'a> {
+    /// Only this activation generation.
+    pub generation: Option<i64>,
+    /// Only this caller.
+    pub caller: Option<&'a str>,
+    /// Only operations that have not ended.
+    pub open_only: bool,
+    /// Only effectful operations that block deactivation.
+    pub blocking_only: bool,
+    /// Rows older than this `seq`.
+    pub before: Option<i64>,
+    /// Page size (1..=500).
+    pub limit: usize,
+}
+
+/// One row of the operation journal.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct OpRow {
+    /// Journal sequence (newest is largest).
+    pub seq: i64,
+    /// Operation id.
+    pub op_id: String,
+    /// Activation generation.
+    pub generation: i64,
+    /// Privilege category.
+    pub category: String,
+    /// Tool.
+    pub tool: String,
+    /// `dispatched`, `completed`, `failed`, `cancelled`, `unknown` or `reconciled`.
+    pub state: String,
+    /// Authenticated caller.
+    pub caller: Option<String>,
+    /// Logical agent.
+    pub agent_id: Option<String>,
+    /// Ingress (metadata).
+    pub ingress: Option<String>,
+    /// Start, ms since the epoch (absent for rows from before this was recorded).
+    pub started_ms: Option<i64>,
+    /// Last change, ms since the epoch.
+    pub updated_ms: Option<i64>,
+    /// Sanitized description.
+    pub summary: Option<String>,
+    /// A stop was requested and has not been confirmed.
+    pub cancel_requested: bool,
+}
+
+fn now_ms() -> i64 {
+    std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map_or(0, |d| i64::try_from(d.as_millis()).unwrap_or(i64::MAX))
 }
 
 /// How an operation ended.
@@ -357,6 +418,19 @@ impl Coordinator {
             conn.execute(
                 "INSERT OR IGNORE INTO lease(id,state,generation) VALUES(1,'none',?1)",
                 params![seed],
+            )?;
+        }
+        if version < 2 {
+            // Rows that predate these columns keep NULLs (shown without a start time).
+            conn.execute_batch(
+                "BEGIN IMMEDIATE;
+                 ALTER TABLE operations ADD COLUMN ingress TEXT;
+                 ALTER TABLE operations ADD COLUMN started_ms INTEGER;
+                 ALTER TABLE operations ADD COLUMN updated_ms INTEGER;
+                 ALTER TABLE operations ADD COLUMN summary TEXT;
+                 ALTER TABLE operations ADD COLUMN cancel_requested INTEGER NOT NULL DEFAULT 0;
+                 PRAGMA user_version = 2;
+                 COMMIT;",
             )?;
         }
         conn.execute_batch(
@@ -803,8 +877,8 @@ impl Coordinator {
             }
         }
         let inserted = tx.execute(
-            "INSERT OR IGNORE INTO operations(op_id,generation,category,tool,state,caller,idempotency_key,intent,agent_id,attempt,source_revision,execution_workspace)
-             VALUES(?1,?2,?3,?4,'dispatched',?5,?6,?7,?8,?9,?10,?11)",
+            "INSERT OR IGNORE INTO operations(op_id,generation,category,tool,state,caller,idempotency_key,intent,agent_id,attempt,source_revision,execution_workspace,ingress,started_ms,updated_ms,summary)
+             VALUES(?1,?2,?3,?4,'dispatched',?5,?6,?7,?8,?9,?10,?11,?12,?13,?13,?14)",
             params![
                 op_id,
                 a.generation,
@@ -816,12 +890,16 @@ impl Coordinator {
                 meta.agent_id,
                 meta.attempt.and_then(|n| i64::try_from(n).ok()),
                 meta.source_revision,
-                meta.execution_workspace
+                meta.execution_workspace,
+                meta.ingress,
+                now_ms(),
+                meta.summary
             ],
         )?;
         if inserted == 0 {
             return Err(Denied::Duplicate.into());
         }
+        Self::prune(&tx)?;
         tx.commit()?;
         Ok(())
     }
@@ -832,10 +910,89 @@ impl Coordinator {
             .conn
             .transaction_with_behavior(TransactionBehavior::Immediate)?;
         tx.execute(
-            "UPDATE operations SET state=?2 WHERE op_id=?1 AND state IN ('dispatched','unknown')",
-            params![op_id, outcome.as_str()],
+            "UPDATE operations SET state=?2, updated_ms=?3 WHERE op_id=?1 AND state IN ('dispatched','unknown')",
+            params![op_id, outcome.as_str(), now_ms()],
         )?;
         tx.commit()?;
+        Ok(())
+    }
+
+    /// Notes that a stop was requested for an open operation. Idempotent; the operation stays open until it really ends
+    /// (a requested stop is not a confirmed one). Returns false when the operation is not open.
+    pub fn set_cancel_requested(&mut self, op_id: &str) -> Result<bool, CoordError> {
+        let n = self.conn.execute(
+            "UPDATE operations SET cancel_requested=1, updated_ms=?2 WHERE op_id=?1 AND state IN ('dispatched','unknown')",
+            params![op_id, now_ms()],
+        )?;
+        Ok(n > 0)
+    }
+
+    /// One page of the operation journal, newest first. `before` is the `seq` of the last row of the previous page.
+    pub fn list_operations(&mut self, f: &OpFilter<'_>) -> Result<Vec<OpRow>, CoordError> {
+        let mut sql = String::from(
+            "SELECT rowid,op_id,generation,category,tool,state,caller,agent_id,ingress,started_ms,updated_ms,summary,cancel_requested FROM operations WHERE 1=1",
+        );
+        let mut args: Vec<rusqlite::types::Value> = Vec::new();
+        if let Some(g) = f.generation {
+            args.push(g.into());
+            sql += &format!(" AND generation=?{}", args.len());
+        }
+        if let Some(c) = f.caller {
+            args.push(c.to_owned().into());
+            sql += &format!(" AND caller=?{}", args.len());
+        }
+        if f.open_only {
+            sql += " AND state IN ('dispatched','unknown')";
+        }
+        if f.blocking_only {
+            sql += " AND category<>'read' AND state IN ('dispatched','unknown')";
+        }
+        if let Some(b) = f.before {
+            args.push(b.into());
+            sql += &format!(" AND rowid<?{}", args.len());
+        }
+        args.push(i64::try_from(f.limit.clamp(1, 500)).unwrap_or(50).into());
+        sql += &format!(" ORDER BY rowid DESC LIMIT ?{}", args.len());
+        let mut stmt = self.conn.prepare(&sql)?;
+        let rows = stmt
+            .query_map(rusqlite::params_from_iter(args.iter()), Self::op_row)?
+            .collect::<Result<Vec<_>, _>>()?;
+        Ok(rows)
+    }
+
+    /// One operation by id.
+    pub fn get_operation(&mut self, op_id: &str) -> Result<Option<OpRow>, CoordError> {
+        let mut stmt = self.conn.prepare(
+            "SELECT rowid,op_id,generation,category,tool,state,caller,agent_id,ingress,started_ms,updated_ms,summary,cancel_requested FROM operations WHERE op_id=?1",
+        )?;
+        let mut rows = stmt.query_map(params![op_id], Self::op_row)?;
+        Ok(rows.next().transpose()?)
+    }
+
+    fn op_row(r: &rusqlite::Row<'_>) -> rusqlite::Result<OpRow> {
+        Ok(OpRow {
+            seq: r.get(0)?,
+            op_id: r.get(1)?,
+            generation: r.get(2)?,
+            category: r.get(3)?,
+            tool: r.get(4)?,
+            state: r.get(5)?,
+            caller: r.get(6)?,
+            agent_id: r.get(7)?,
+            ingress: r.get(8)?,
+            started_ms: r.get(9)?,
+            updated_ms: r.get(10)?,
+            summary: r.get(11)?,
+            cancel_requested: r.get::<_, i64>(12)? != 0,
+        })
+    }
+
+    /// Drops the oldest finished rows beyond the retention limit. Open and unknown rows are never dropped.
+    fn prune(tx: &Transaction) -> Result<(), CoordError> {
+        tx.execute(
+            "DELETE FROM operations WHERE state NOT IN ('dispatched','unknown') AND rowid <= (SELECT COALESCE(MAX(rowid),0) FROM operations) - ?1",
+            params![RETAIN_ROWS],
+        )?;
         Ok(())
     }
 
