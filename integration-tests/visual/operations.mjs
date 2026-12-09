@@ -1,3 +1,4 @@
+/* global fetch */
 // Operations, Permissions, deactivation and the complete-detail approval, in a real VS Code window with the real extension, gateway,
 // workspace host and real child processes: screenshots plus the checks that only a running editor can answer.
 // usage: node integration-tests/visual/operations.mjs --out <dir> [--version stable|insiders|x.y.z]
@@ -5,7 +6,7 @@
 import { execFileSync } from "node:child_process";
 import { cpSync, existsSync, mkdirSync, readdirSync, statSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
-import { answerPick, close, evaluate, launch, mcp, openActivity, pageSession, pickText, root, runCommand, screenshot, setTheme, sleep, vscodeExePath, waitFor, resize } from "./harness.mjs";
+import { answerPick, clickRow, close, evaluate, launch, mcp, openActivity, pageSession, pickText, root, runCommand, screenshot, setTheme, sleep, vscodeExePath, waitFor, resize } from "./harness.mjs";
 
 const arg = (n, d) => (process.argv.includes(n) ? process.argv[process.argv.indexOf(n) + 1] : d);
 const out = arg("--out");
@@ -168,6 +169,29 @@ try {
     await sleep(1500);
     await shot("10-released-dark-1440");
     return { released: true };
+  });
+
+  await check("the sign-in page opened for a provider is alive: it finishes loading and runs its scripts, so the person can use it", async () => {
+    await openActivity(ed, "CodeMCP");
+    await clickRow(ed, "ChatGPT Web"); await sleep(1500);
+    await clickRow(ed, "Log in");
+    await answerPick(ed, "Open sign-in tab", 15000);
+    await sleep(10000);
+    const list = await (await fetch(`http://127.0.0.1:${ed.port}/json/list`)).json();
+    const tgt = list.find((x) => x.type === "page" && x.url.startsWith("https://chatgpt.com"));
+    assert(tgt, "the sign-in page is open");
+    const ws = new WebSocket(tgt.webSocketDebuggerUrl);
+    await new Promise((r) => ws.addEventListener("open", r));
+    let n = 0; const pend = new Map();
+    ws.addEventListener("message", (m) => { const d = JSON.parse(m.data); if (d.id && pend.has(d.id)) { pend.get(d.id)(d); pend.delete(d.id); } });
+    const ev = (expression) => new Promise((res) => { const i = ++n; pend.set(i, res); ws.send(JSON.stringify({ id: i, method: "Runtime.evaluate", params: { expression, returnByValue: true, awaitPromise: true } })); setTimeout(() => res({}), 8000); }).then((d) => d.result?.result?.value);
+    try {
+      const state = await ev("document.readyState");
+      const ran = await ev("new Promise((r) => setTimeout(() => r('ran'), 300))");
+      assert(state === "complete", `the page finished loading (it is ${state}; a page still waiting for a debugger never does)`);
+      assert(ran === "ran", "the page runs its scripts");
+      return { state, ran };
+    } finally { ws.close(); }
   });
 
   // layout checks of the new pages in the other themes and a narrow editor
