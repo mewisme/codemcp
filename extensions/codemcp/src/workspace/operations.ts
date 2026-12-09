@@ -5,7 +5,7 @@ import type { ProcessRecord } from "./processes.js";
 import { maskSecrets, secretValues } from "./redact.js";
 
 /** The caller id of the trusted local UI; the gateway uses it for these internal tools and for nothing else. */
-export const OPERATIONS_CALLER = "~operations";
+export const OPERATIONS_CALLER = "ui-operations";
 
 type Args = Record<string, unknown>;
 type ResourceKind = "process" | "test" | "debug" | "chat_task";

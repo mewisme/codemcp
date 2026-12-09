@@ -22,7 +22,7 @@ use std::time::{Duration, Instant};
 use tokio::sync::Notify;
 
 /// Caller id of the gateway's own requests on behalf of the local UI. It is never a credential.
-pub const UI_CALLER: &str = "~operations";
+pub const UI_CALLER: &str = "ui-operations";
 
 /// How long "stop eligible" waits for the owners to confirm.
 const CONFIRM_WAIT: Duration = Duration::from_secs(10);
@@ -261,6 +261,16 @@ fn call_view(r: &OpRow, s: &Scope) -> Value {
     })
 }
 
+/// What the person sees for a resource: for commands only the program's name (the host's own summary may begin with
+/// paths or arguments); for the others the host's short, already-neutral description.
+fn resource_summary(kind: &str, tool: &str, host: &str) -> String {
+    if matches!(kind, "process" | "test") {
+        let args = json!({"command": host});
+        return safe_summary(if kind == "test" { "test_run" } else { tool }, &args);
+    }
+    clean(host, 120)
+}
+
 fn host_view(r: &Value, s: &Scope) -> Option<Value> {
     let kind = r.get("kind")?.as_str()?;
     if !matches!(kind, "process" | "test" | "debug" | "chat_task") {
@@ -304,7 +314,7 @@ fn host_view(r: &Value, s: &Scope) -> Option<Value> {
         "id": clean(r.get("id")?.as_str()?, 96),
         "kind": kind,
         "tool": clean(r.get("tool").and_then(Value::as_str).unwrap_or(kind), 48),
-        "summary": clean(r.get("summary").and_then(Value::as_str).unwrap_or(kind), 120),
+        "summary": resource_summary(kind, r.get("tool").and_then(Value::as_str).unwrap_or(kind), r.get("summary").and_then(Value::as_str).unwrap_or(kind)),
         "principal": clean(r.get("principal").and_then(Value::as_str).unwrap_or(""), 64),
         "ingress": "unknown",
         "workspace": s.workspace,

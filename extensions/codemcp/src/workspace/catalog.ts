@@ -548,7 +548,7 @@ export const CATALOG: Record<string, CatalogEntry> = {
   agent_task_get: { category: "read", run: agentTask("task_get") },
   agent_task_update: { category: "read", run: agentTask("task_update") },
   agent_task_cancel: { category: "control", run: agentTask("task_cancel") },
-  // Internal: the trusted local UI's view of all long-lived resources (callerId "~operations" only). Not advertised.
+  // Internal: the trusted local UI's view of all long-lived resources (callerId "ui-operations" only). Not advertised.
   operations_snapshot: { category: "read", run: operationsSnapshot },
   operations_stop: { category: "control", run: operationsStop },
   memory_search: { category: "read", run: memoryCall("search", ["query", "scope", "limit", "session"], memList) },

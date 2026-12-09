@@ -49,10 +49,10 @@ const engine: AgentEngineHandle = {
   close() {},
 };
 const ctx = (): ToolCtx => ({ files: nodeFileAccess(open), editor, roots: [], signal: new AbortController().signal, memory: () => undefined, context: new ContextCache(), agents: () => engine, home: undefined, proposals: new ProposalStore(), commitPlans: new CommitPlanStore(), reviews: new ReviewStore(), experiments: new ExperimentStore(), processes, debug });
-const env = (tool: string, args: Record<string, unknown>, caller = "~operations", generation = 1, operationId = "op-1"): ExecutionEnvelope => ({ requestId: "r", operationId, callerId: caller, windowInstanceId: "w", workspaceIdentity: "ws", activationGeneration: generation, tool, category: CATALOG[tool]!.category, args, deadlineUnixMs: Date.now() + 60_000 });
-const run = (tool: string, args: Record<string, unknown>, caller = "~operations", generation = 1) => CATALOG[tool]!.run(args, ctx(), env(tool, args, caller, generation));
-const snapshot = async (generation = 1): Promise<Res[]> => (await run("operations_snapshot", {}, "~operations", generation)).structuredContent["resources"] as Res[];
-const stop = async (kind: string, id: string, generation = 1) => (await run("operations_stop", { kind, id }, "~operations", generation)).structuredContent;
+const env = (tool: string, args: Record<string, unknown>, caller = "ui-operations", generation = 1, operationId = "op-1"): ExecutionEnvelope => ({ requestId: "r", operationId, callerId: caller, windowInstanceId: "w", workspaceIdentity: "ws", activationGeneration: generation, tool, category: CATALOG[tool]!.category, args, deadlineUnixMs: Date.now() + 60_000 });
+const run = (tool: string, args: Record<string, unknown>, caller = "ui-operations", generation = 1) => CATALOG[tool]!.run(args, ctx(), env(tool, args, caller, generation));
+const snapshot = async (generation = 1): Promise<Res[]> => (await run("operations_snapshot", {}, "ui-operations", generation)).structuredContent["resources"] as Res[];
+const stop = async (kind: string, id: string, generation = 1) => (await run("operations_stop", { kind, id }, "ui-operations", generation)).structuredContent;
 
 const alive = (pid: number): boolean => {
   try { process.kill(pid, 0); return true; } catch { return false; }
