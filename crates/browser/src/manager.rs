@@ -11,7 +11,10 @@ use crate::adapter::{
 };
 use crate::detect::{ProbeOutcome, detect_executable, probe_executable};
 use crate::error::BrowserError;
-use crate::launch::{CALL, Connection, ExternalLaunch, connect_integrated, launch_external};
+use crate::launch::{
+    CALL, Connection, ExternalLaunch, SharedBrowser, connect_integrated, launch_external,
+    open_shared, record_name,
+};
 use crate::page::{SNAPSHOT_JS, focus_js, locate_js, valid_ref};
 use crate::policy::{check_url, within_origins};
 use serde_json::{Value, json};
@@ -94,6 +97,19 @@ pub struct OpenSpec<'a> {
     pub url: Option<&'a str>,
 }
 
+/// An installed browser an owner-level runtime chose explicitly for its own sessions (independent of the user's
+/// interactive browser settings). With `user_data_dir` every session is a new tab of the ONE browser that owns that
+/// profile (reused when already running, never a second owner); without it each session gets a throw-away browser.
+#[derive(Debug, Clone)]
+pub struct ManagedBrowser {
+    /// The program to start when no browser owns the profile yet (`None` = the first installed browser).
+    pub exe: Option<PathBuf>,
+    /// The persistent profile directory (never deleted or recreated by this crate).
+    pub user_data_dir: Option<PathBuf>,
+    /// Run without a window (tests and servers). A person's persistent profile is always started visibly: the gateway never sets this together with `user_data_dir`.
+    pub headless: bool,
+}
+
 /// Public description of a session.
 #[derive(Debug, Clone)]
 pub struct SessionInfo {
@@ -173,6 +189,8 @@ struct Inner {
     probes: Mutex<HashMap<PathBuf, ProbeOutcome>>,
     seq: AtomicU64,
     launching: AtomicU64,
+    /// Browsers that own a persistent profile directory, one per directory.
+    shared: tokio::sync::Mutex<HashMap<PathBuf, SharedBrowser>>,
 }
 
 /// Owns every browser session of one gateway.
@@ -219,6 +237,7 @@ impl Manager {
                 probes: Mutex::default(),
                 seq: AtomicU64::new(1),
                 launching: AtomicU64::new(0),
+                shared: tokio::sync::Mutex::new(HashMap::new()),
             }),
         }
     }
@@ -380,10 +399,10 @@ impl Manager {
             allowed_origins: None,
             url: None,
         };
-        self.admit(&spec)?;
+        self.admit(&spec, false)?;
         let id = self.new_id();
         self.inner.launching.fetch_add(1, Ordering::SeqCst);
-        let made = self.connect(&spec, &id).await;
+        let made = self.connect(&spec, &id, None).await;
         self.inner.launching.fetch_sub(1, Ordering::SeqCst);
         let conn = made?;
         conn.shut().await;
@@ -400,6 +419,30 @@ impl Manager {
 
     /// Starts a session for `spec.owner` bound to `spec.generation`, optionally navigating to `spec.url`.
     pub async fn open(&self, spec: OpenSpec<'_>) -> Result<SessionInfo, BrowserError> {
+        self.open_inner(spec, None).await
+    }
+
+    /// Starts a session on an installed browser the CALLER chose (`browser`), not the user's interactive browser
+    /// settings. The per-owner session cap does not apply (the caller enforces its own); the total cap does. With a
+    /// persistent profile the session is one more tab of the browser that owns it, and closing it closes only that tab.
+    pub async fn open_managed(
+        &self,
+        spec: OpenSpec<'_>,
+        browser: &ManagedBrowser,
+    ) -> Result<SessionInfo, BrowserError> {
+        if spec.adapter != AdapterId::External {
+            return Err(BrowserError::InvalidRequest(
+                "a managed browser is an installed browser".to_owned(),
+            ));
+        }
+        self.open_inner(spec, Some(browser)).await
+    }
+
+    async fn open_inner(
+        &self,
+        spec: OpenSpec<'_>,
+        managed: Option<&ManagedBrowser>,
+    ) -> Result<SessionInfo, BrowserError> {
         if let Some(u) = spec.url {
             check_url(u)?;
             if let Some(o) = &spec.allowed_origins
@@ -418,10 +461,10 @@ impl Manager {
                     .to_owned(),
             ));
         }
-        self.admit(&spec)?;
+        self.admit(&spec, managed.is_some())?;
         let id = self.new_id();
         self.inner.launching.fetch_add(1, Ordering::SeqCst);
-        let made = self.connect(&spec, &id).await;
+        let made = self.connect(&spec, &id, managed).await;
         self.inner.launching.fetch_sub(1, Ordering::SeqCst);
         let conn = made?;
         let (closing, _) = watch::channel(false);
@@ -460,7 +503,7 @@ impl Manager {
     }
 
     /// Limits, and one browser per persistent profile (Chromium locks a profile directory).
-    fn admit(&self, spec: &OpenSpec<'_>) -> Result<(), BrowserError> {
+    fn admit(&self, spec: &OpenSpec<'_>, skip_owner_cap: bool) -> Result<(), BrowserError> {
         let s = lock(&self.inner.sessions);
         let launching = usize::try_from(self.inner.launching.load(Ordering::SeqCst)).unwrap_or(0);
         if s.len() + launching >= self.inner.cfg.max_sessions {
@@ -469,7 +512,9 @@ impl Manager {
                 self.inner.cfg.max_sessions
             )));
         }
-        if s.values().filter(|x| x.owner == spec.owner).count() >= self.inner.cfg.max_per_owner {
+        if !skip_owner_cap
+            && s.values().filter(|x| x.owner == spec.owner).count() >= self.inner.cfg.max_per_owner
+        {
             return Err(BrowserError::Capacity(format!(
                 "you already have {} browser sessions open; close one first",
                 self.inner.cfg.max_per_owner
@@ -486,7 +531,80 @@ impl Manager {
         Ok(())
     }
 
-    async fn connect(&self, spec: &OpenSpec<'_>, id: &str) -> Result<Connection, BrowserError> {
+    /// The tab of a managed session: a new tab of the browser that owns the persistent profile, or a throw-away browser.
+    async fn connect_managed(
+        &self,
+        browser: &ManagedBrowser,
+        id: &str,
+    ) -> Result<Connection, BrowserError> {
+        let exe = browser
+            .exe
+            .as_deref()
+            .and_then(|p| detect_executable(Some(p)))
+            .or_else(|| {
+                if browser.exe.is_none() {
+                    detect_executable(None)
+                } else {
+                    None
+                }
+            });
+        let Some(dir) = browser.user_data_dir.clone() else {
+            let exe = exe.ok_or_else(|| {
+                BrowserError::Unavailable("no usable installed browser was found".to_owned())
+            })?;
+            return launch_external(ExternalLaunch {
+                exe: &exe,
+                dir: self.inner.cfg.profile_root.join(id),
+                keep_dir: false,
+                headless: browser.headless,
+                startup: Duration::from_secs(25),
+            })
+            .await;
+        };
+        // The directory exists before it is keyed, so every call computes the same canonical key.
+        tokio::fs::create_dir_all(&dir).await.map_err(|_| {
+            BrowserError::Failed("could not create the browser profile directory".to_owned())
+        })?;
+        let key = std::fs::canonicalize(&dir).unwrap_or_else(|_| dir.clone());
+        let ws = {
+            let mut g = self.inner.shared.lock().await;
+            let alive = match g.get(&key) {
+                Some(b) => b.reachable().await,
+                None => false,
+            };
+            if !alive {
+                // Drop a dead entry (its process is already gone) before attaching to or starting the profile's owner.
+                g.remove(&key);
+                let record = self
+                    .inner
+                    .cfg
+                    .profile_root
+                    .join("endpoints")
+                    .join(record_name(&key));
+                let b = open_shared(
+                    exe.as_deref(),
+                    &dir,
+                    &record,
+                    browser.headless,
+                    Duration::from_secs(30),
+                )
+                .await?;
+                g.insert(key.clone(), b);
+            }
+            g.get(&key).map(|b| b.ws.clone()).unwrap_or_default()
+        };
+        connect_integrated(&ws).await
+    }
+
+    async fn connect(
+        &self,
+        spec: &OpenSpec<'_>,
+        id: &str,
+        managed: Option<&ManagedBrowser>,
+    ) -> Result<Connection, BrowserError> {
+        if let Some(b) = managed {
+            return self.connect_managed(b, id).await;
+        }
         match spec.adapter {
             AdapterId::Integrated => {
                 let provider = self.inner.integrated.as_ref().ok_or_else(|| {
@@ -1019,6 +1137,22 @@ impl Manager {
         }
     }
 
+    /// Stops persistent-profile browsers THIS process launched (the gateway is going away). A browser that was only
+    /// attached to is left running.
+    pub async fn stop_shared(&self) {
+        let all: Vec<SharedBrowser> = self
+            .inner
+            .shared
+            .lock()
+            .await
+            .drain()
+            .map(|(_, b)| b)
+            .collect();
+        for b in all {
+            b.stop().await;
+        }
+    }
+
     /// Reads one fixed, read-only script's JSON answer from a session's page. Only a compile-time string can be run (no
     /// caller-supplied script), the answer is bounded, and the session's owner and scope apply as for every operation.
     pub async fn observe(
@@ -1123,7 +1257,7 @@ impl Manager {
         if s.conn.cdp.is_closed() {
             return false;
         }
-        if s.adapter != AdapterId::Integrated {
+        if s.adapter != AdapterId::Integrated && s.conn.pid().is_some() {
             return true;
         }
         match s

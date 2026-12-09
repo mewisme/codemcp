@@ -22,3 +22,14 @@ What the extension does under these terms:
 - No API-key mode, CLI or model API substitutes for the browser conversation (see ADR-0031).
 - Autonomous web subagents are therefore **not** available for either provider, and the agent engine reports
   `provider_blocked` instead of pretending.
+
+## Dated exception: managed ChatGPT Web agents (owner decision, 2026-12-09)
+
+The owner of this repository directed (ADR-0036) an opt-in **managed agent** that types into a ChatGPT Temporary Chat by
+script and reads tool calls made through the owner's own connector. OpenAI's Terms of Use (effective 2026-01-01) forbid to
+"automatically or programmatically extract data or Output" and to circumvent restrictions, and no Temporary-Chat-specific
+exception was found, so this is **against those terms as written**. It is unsupported by OpenAI, off by default, enabled only
+by an explicit owner setting that repeats this statement (`acknowledgeTerms`), and can break whenever the page changes. It
+does not change the grades above: `interactive_chat` stays the grade of the chat-task path, which still never sends or
+reads by script, and `blocked_by_terms` stays the grade for unattended use of Claude Chat (not supported). Claude Chat is
+not a managed backend. See [agents.md](agents.md), "Managed ChatGPT Web agents".

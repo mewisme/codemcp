@@ -46,30 +46,85 @@ pub(crate) struct ExternalLaunch<'a> {
     pub startup: Duration,
 }
 
-pub(crate) async fn launch_external(spec: ExternalLaunch<'_>) -> Result<Connection, BrowserError> {
-    tokio::fs::create_dir_all(&spec.dir).await.map_err(|_| {
+/// Reserves a free loopback port for the DevTools endpoint. An explicit port (not `0`) keeps the browser's
+/// page-visible automation state the same as a manually started one; the endpoint is read back over HTTP.
+pub(crate) fn reserve_port() -> Result<u16, BrowserError> {
+    let l = std::net::TcpListener::bind(("127.0.0.1", 0))
+        .map_err(|_| BrowserError::Failed("no free loopback port for the browser".to_owned()))?;
+    l.local_addr()
+        .map(|a| a.port())
+        .map_err(|_| BrowserError::Failed("no free loopback port for the browser".to_owned()))
+}
+
+/// One plain `GET` to the loopback DevTools HTTP endpoint (bounded, no redirects, body only).
+async fn http_get(port: u16, path: &str) -> Option<String> {
+    use tokio::io::{AsyncReadExt, AsyncWriteExt};
+    let work = async {
+        let mut s = tokio::net::TcpStream::connect(("127.0.0.1", port))
+            .await
+            .ok()?;
+        let req =
+            format!("GET {path} HTTP/1.1\r\nHost: 127.0.0.1:{port}\r\nConnection: close\r\n\r\n");
+        s.write_all(req.as_bytes()).await.ok()?;
+        let mut buf: Vec<u8> = Vec::new();
+        let mut chunk = [0u8; 8192];
+        // The browser may keep the connection open: stop at the end of the declared body.
+        let (head, body) = loop {
+            let n = s.read(&mut chunk).await.ok()?;
+            buf.extend_from_slice(&chunk[..n]);
+            let text = String::from_utf8_lossy(&buf).into_owned();
+            if let Some((head, body)) = text.split_once("\r\n\r\n") {
+                let want = head
+                    .lines()
+                    .find_map(|l| {
+                        l.to_ascii_lowercase()
+                            .strip_prefix("content-length:")
+                            .and_then(|v| v.trim().parse::<usize>().ok())
+                    })
+                    .unwrap_or(0);
+                if n == 0 || body.len() >= want {
+                    break (head.to_owned(), body.to_owned());
+                }
+            } else if n == 0 || buf.len() > 256 * 1024 {
+                return None;
+            }
+        };
+        head.contains(" 200 ").then_some(body)
+    };
+    tokio::time::timeout(Duration::from_secs(2), work)
+        .await
+        .ok()
+        .flatten()
+}
+
+/// The browser-level DevTools WebSocket published at `port`, when something there answers like a browser.
+pub(crate) async fn ws_from_port(port: u16) -> Option<String> {
+    let body = http_get(port, "/json/version").await?;
+    let v: serde_json::Value = serde_json::from_str(body.trim()).ok()?;
+    let ws = v["webSocketDebuggerUrl"].as_str()?.to_owned();
+    crate::cdp::is_loopback_ws(&ws).then_some(ws)
+}
+
+async fn spawn_raw(
+    exe: &Path,
+    dir: &Path,
+    keep_dir: bool,
+    extra: &[&str],
+    startup: Duration,
+) -> Result<(String, RawLaunch, u16), BrowserError> {
+    tokio::fs::create_dir_all(dir).await.map_err(|_| {
         BrowserError::Failed("could not create a browser profile directory".to_owned())
     })?;
     // A stale endpoint file from an earlier run of a persistent profile would point at a dead process.
-    let _ = tokio::fs::remove_file(spec.dir.join("DevToolsActivePort")).await;
-    let mut cmd = Command::new(spec.exe);
-    cmd.arg(format!("--user-data-dir={}", spec.dir.display()))
-        .args([
-            "--remote-debugging-port=0",
-            "--remote-debugging-address=127.0.0.1",
-            "--no-first-run",
-            "--no-default-browser-check",
-            "--disable-extensions",
-            "--disable-sync",
-            "--disable-background-networking",
-            "--disable-component-update",
-            "--password-store=basic",
-            "--window-size=1280,900",
-        ]);
-    if spec.headless {
-        cmd.arg("--headless=new");
-    }
-    cmd.arg("about:blank")
+    let _ = tokio::fs::remove_file(dir.join("DevToolsActivePort")).await;
+    let port = reserve_port()?;
+    let mut cmd = Command::new(exe);
+    cmd.arg(format!("--user-data-dir={}", dir.display()))
+        .arg(format!("--remote-debugging-port={port}"))
+        .args(["--remote-debugging-address=127.0.0.1", "--no-first-run"])
+        .arg("--no-default-browser-check")
+        .args(extra)
+        .arg("about:blank")
         .stdin(Stdio::null())
         .stdout(Stdio::null())
         .stderr(Stdio::null())
@@ -83,17 +138,34 @@ pub(crate) async fn launch_external(spec: ExternalLaunch<'_>) -> Result<Connecti
     let pid = child.id();
     let mut raw = RawLaunch {
         child: Some(child),
-        dir: spec.dir.clone(),
-        keep_dir: spec.keep_dir,
+        dir: dir.to_path_buf(),
+        keep_dir,
         pid,
     };
-    let ws = match wait_for_endpoint(&spec.dir, &mut raw, spec.startup).await {
-        Ok(u) => u,
+    match wait_for_endpoint(port, &mut raw, startup).await {
+        Ok(ws) => Ok((ws, raw, port)),
         Err(e) => {
             raw.abandon().await;
-            return Err(e);
+            Err(e)
         }
-    };
+    }
+}
+
+pub(crate) async fn launch_external(spec: ExternalLaunch<'_>) -> Result<Connection, BrowserError> {
+    let mut extra = vec![
+        "--disable-extensions",
+        "--disable-sync",
+        "--disable-background-networking",
+        "--disable-component-update",
+        "--password-store=basic",
+        "--window-size=1280,900",
+    ];
+    if spec.headless {
+        extra.push("--headless=new");
+    }
+    let (ws, mut raw, _) =
+        spawn_raw(spec.exe, &spec.dir, spec.keep_dir, &extra, spec.startup).await?;
+    let pid = raw.pid;
     let cdp = match Cdp::connect(&ws).await {
         Ok(c) => c,
         Err(e) => {
@@ -278,20 +350,14 @@ pub(crate) async fn kill_tree(pid: u32) {
 }
 
 async fn wait_for_endpoint(
-    dir: &Path,
+    port: u16,
     launch: &mut RawLaunch,
     startup: Duration,
 ) -> Result<String, BrowserError> {
-    let file = dir.join("DevToolsActivePort");
     let end = Instant::now() + startup;
     loop {
-        if let Ok(text) = tokio::fs::read_to_string(&file).await {
-            let mut l = text.lines();
-            if let (Some(port), Some(path)) = (l.next(), l.next())
-                && port.parse::<u16>().is_ok()
-            {
-                return Ok(format!("ws://127.0.0.1:{port}{path}"));
-            }
+        if let Some(ws) = ws_from_port(port).await {
+            return Ok(ws);
         }
         if let Some(c) = launch.child.as_mut()
             && matches!(c.try_wait(), Ok(Some(_)))
@@ -307,6 +373,171 @@ async fn wait_for_endpoint(
         }
         tokio::time::sleep(Duration::from_millis(100)).await;
     }
+}
+
+/// A browser that owns ONE persistent profile directory and serves several tabs (one per managed session).
+/// Either this process launched it, or it attached to the instance that already owned the profile.
+pub(crate) struct SharedBrowser {
+    /// Browser-level DevTools WebSocket (loopback).
+    pub ws: String,
+    raw: Option<RawLaunch>,
+    /// The endpoint record this process wrote (only for a browser it launched).
+    record: Option<PathBuf>,
+}
+
+impl SharedBrowser {
+    /// The browser still answers.
+    pub(crate) async fn reachable(&self) -> bool {
+        match Cdp::connect(&self.ws).await {
+            Ok(c) => {
+                let ok = c
+                    .call(
+                        "Browser.getVersion",
+                        json!({}),
+                        None,
+                        Duration::from_secs(3),
+                    )
+                    .await
+                    .is_ok();
+                c.disconnect();
+                ok
+            }
+            Err(_) => false,
+        }
+    }
+
+    /// Closes a browser this process launched (never an attached one).
+    pub(crate) async fn stop(self) {
+        if let Some(r) = &self.record {
+            let _ = tokio::fs::remove_file(r).await;
+        }
+        let Some(mut raw) = self.raw else { return };
+        if let Ok(c) = Cdp::connect(&self.ws).await {
+            let _ = c
+                .call("Browser.close", json!({}), None, Duration::from_secs(2))
+                .await;
+            c.disconnect();
+        }
+        if let Some(mut child) = raw.child.take() {
+            if tokio::time::timeout(Duration::from_secs(3), child.wait())
+                .await
+                .is_err()
+                && let Some(p) = raw.pid
+            {
+                kill_tree(p).await;
+                let _ = child.wait().await;
+            }
+            if let Some(p) = raw.pid {
+                kill_tree(p).await;
+            }
+        }
+    }
+}
+
+/// Whether a running browser holds `dir` (its singleton lock is taken). Used only to refuse launching a second
+/// owner of a profile that no endpoint of ours reaches.
+pub(crate) fn profile_held(dir: &Path) -> bool {
+    #[cfg(windows)]
+    {
+        let lock = dir.join("lockfile");
+        lock.exists() && std::fs::OpenOptions::new().write(true).open(&lock).is_err()
+    }
+    #[cfg(not(windows))]
+    {
+        let lock = dir.join("SingletonLock");
+        let Ok(target) = std::fs::read_link(&lock) else {
+            return false;
+        };
+        let pid = target
+            .to_string_lossy()
+            .rsplit('-')
+            .next()
+            .and_then(|p| p.parse::<u32>().ok());
+        match pid {
+            Some(p) if cfg!(target_os = "linux") => Path::new(&format!("/proc/{p}")).exists(),
+            _ => true,
+        }
+    }
+}
+
+/// FNV-1a of a directory path: the name of its endpoint record.
+pub(crate) fn record_name(dir: &Path) -> String {
+    let mut h: u64 = 0xcbf2_9ce4_8422_2325;
+    for b in dir.to_string_lossy().to_lowercase().bytes() {
+        h ^= u64::from(b);
+        h = h.wrapping_mul(0x0100_0000_01b3);
+    }
+    format!("{h:016x}.json")
+}
+
+async fn recorded_port(record: &Path, dir: &Path) -> Option<u16> {
+    let text = tokio::fs::read_to_string(record).await.ok()?;
+    let v: serde_json::Value = serde_json::from_str(&text).ok()?;
+    // A record is only believed while a browser still holds the profile.
+    if !profile_held(dir) {
+        return None;
+    }
+    u16::try_from(v["port"].as_u64()?).ok()
+}
+
+/// Attaches to the browser that owns `dir` through the endpoint that was recorded when it was started with a
+/// DevTools port (`record`, kept outside the profile) or that it published itself (`DevToolsActivePort`), or starts
+/// one when nothing holds the profile. A profile held by a browser we cannot reach is `profile_in_use`: no
+/// competitor is launched and the running browser is not touched. The profile directory is never deleted or
+/// recreated, and the browser is started with no flag that marks it as automated.
+pub(crate) async fn open_shared(
+    exe: Option<&Path>,
+    dir: &Path,
+    record: &Path,
+    headless: bool,
+    startup: Duration,
+) -> Result<SharedBrowser, BrowserError> {
+    let mut ports = Vec::new();
+    if let Some(p) = recorded_port(record, dir).await {
+        ports.push(p);
+    }
+    if let Ok(text) = tokio::fs::read_to_string(dir.join("DevToolsActivePort")).await
+        && let Some(p) = text
+            .lines()
+            .next()
+            .and_then(|l| l.trim().parse::<u16>().ok())
+    {
+        ports.push(p);
+    }
+    for port in ports {
+        if let Some(ws) = ws_from_port(port).await {
+            let shared = SharedBrowser {
+                ws,
+                raw: None,
+                record: None,
+            };
+            if shared.reachable().await {
+                return Ok(shared);
+            }
+        }
+    }
+    if profile_held(dir) {
+        return Err(BrowserError::Unavailable(
+            "profile_in_use: a browser that CodeMCP cannot reach already has this profile open; close it, or reopen it with CodeMCP's debugging port, then try again".to_owned(),
+        ));
+    }
+    let exe = exe.ok_or_else(|| {
+        BrowserError::Unavailable("no installed browser was found or chosen".to_owned())
+    })?;
+    let mut extra = vec!["--profile-directory=Default"];
+    if headless {
+        extra.push("--headless=new");
+    }
+    let (ws, raw, port) = spawn_raw(exe, dir, true, &extra, startup).await?;
+    if let Some(parent) = record.parent() {
+        let _ = tokio::fs::create_dir_all(parent).await;
+    }
+    let _ = tokio::fs::write(record, json!({"port": port, "pid": raw.pid}).to_string()).await;
+    Ok(SharedBrowser {
+        ws,
+        raw: Some(raw),
+        record: Some(record.to_path_buf()),
+    })
 }
 
 async fn attach(cdp: &Cdp, target: &str) -> Result<String, String> {

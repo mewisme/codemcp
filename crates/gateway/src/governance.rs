@@ -249,6 +249,10 @@ pub fn review(tool: &str, args: &Value) -> Result<(), String> {
             Ok(())
         }
         "experiment_run" => fits("the patch", s("patch"), 6000),
+        "agent_spawn" if s("automation") == "unattended" && s("provider") == "chatgpt-web" => {
+            // An autonomous agent's whole task is shown to the owner, so it must fit the prompt completely.
+            fits("the task prompt", s("prompt"), 4000)
+        }
         "agent_spawn" => Ok(()),
         _ => Ok(()),
     }
@@ -294,6 +298,9 @@ pub fn grant_label(tool: &str, args: &Value) -> Option<&'static str> {
         }
         "rename_path" if code_bearing_path(path("from")) || code_bearing_path(path("to")) => None,
         "rename_path" => Some("Allow this rename for the session"),
+        "agent_spawn" if args.get("automation").and_then(Value::as_str) == Some("unattended") => {
+            None
+        }
         "agent_spawn" => Some("Allow chat tasks for this provider for the session"),
         "agent_send" => Some("Allow messages to this task for the session"),
         "agent_revive" | "review_assist" | "experiment_prepare" | "experiment_run" => None,
@@ -537,6 +544,21 @@ fn summary_raw(tool: &str, args: &Value) -> Vec<String> {
             ),
         ],
         "memory_delete" => vec![format!("Delete memory {}", s("id"))],
+        "agent_spawn" if s("automation") == "unattended" && s("provider") == "chatgpt-web" => {
+            let scopes = args
+                .get("scopes")
+                .and_then(Value::as_array)
+                .map(|a| a.iter().filter_map(Value::as_str).collect::<Vec<_>>().join(", "))
+                .filter(|s| !s.is_empty())
+                .unwrap_or_else(|| "all of yours except control".to_owned());
+            vec![
+                format!(
+                    "Start an AUTONOMOUS managed agent on chatgpt-web. It works without a person at the keyboard. Tool scopes: {scopes}."
+                ),
+                format!("Task (sent to ChatGPT):\n{}", s("prompt")),
+                "CodeMCP types this prompt into a real ChatGPT Temporary Chat by script and the agent then uses your CodeMCP tools through your connector; every write, command or other effectful call it makes still asks you. This automates chatgpt.com, which OpenAI's terms do not permit; it is your decision.".to_owned(),
+            ]
+        }
         "agent_spawn" => vec![
             format!(
                 "Create a chat task for {} ({}): {}",

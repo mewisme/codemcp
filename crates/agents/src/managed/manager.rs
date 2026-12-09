@@ -1815,4 +1815,40 @@ impl Manager {
             Ok(rows.collect::<Result<Vec<_>, _>>()?)
         })
     }
+
+    /// Record an owner-visible note for an agent (for example how its child connected). `kind` is a
+    /// short lowercase code; the text is sanitized and clipped. Only the runtime calls this, never a child.
+    pub fn record_note(&self, agent_id: &str, kind: &str, note: &str) -> Result<(), ManagedError> {
+        let kind_ok = !kind.is_empty()
+            && kind.len() <= 24
+            && kind.bytes().all(|b| b.is_ascii_lowercase() || b == b'_');
+        if !kind_ok {
+            return Err(ManagedError::Invalid("note kind is not valid".into()));
+        }
+        let text = sanitize_line(note, 256);
+        self.run(false, |c| {
+            c.load(agent_id)?;
+            record_event(c.tx, agent_id, c.now, kind, &text)?;
+            Ok::<_, ManagedError>(())
+        })
+        .map(|_| ())
+    }
+
+    /// The newest journal line of `kind` for an agent, with its time.
+    pub fn latest_event(
+        &self,
+        agent_id: &str,
+        kind: &str,
+    ) -> Result<Option<(i64, String)>, ManagedError> {
+        self.read(|conn, _| {
+            Ok(conn
+                .query_row(
+                    "SELECT at_ms, note FROM events WHERE agent_id = ?1 AND kind = ?2
+                     ORDER BY id DESC LIMIT 1",
+                    params![agent_id, kind],
+                    |r| Ok((r.get(0)?, r.get(1)?)),
+                )
+                .optional()?)
+        })
+    }
 }

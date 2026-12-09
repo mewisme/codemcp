@@ -57,6 +57,7 @@ pub struct Hub {
     tunnels: std::sync::OnceLock<Arc<crate::tunnel::TunnelManager>>,
     cloudflare: std::sync::OnceLock<Arc<crate::cloudflare::CloudflareManager>>,
     pub(crate) oauth: std::sync::OnceLock<Arc<crate::oauth_manager::OAuthManager>>,
+    pub(crate) managed: std::sync::OnceLock<Arc<crate::managed::ManagedRuntime>>,
     /// Runtime-only: the loopback endpoint accepts requests without a bearer token (never persisted).
     pub(crate) local_none: Arc<std::sync::atomic::AtomicBool>,
 }
@@ -167,6 +168,8 @@ impl Hub {
             audit: crate::governance::Audit::default(),
             browser: {
                 let mut b = codemcp_browser::Config::new(cfg_profiles);
+                // Room for the person's own sessions next to up to four managed agent tabs.
+                b.max_sessions = 8;
                 b.settings.headless = cfg_headless;
                 if cfg_browser.is_some() {
                     b.settings.backend = AdapterId::External;
@@ -201,6 +204,7 @@ impl Hub {
             tunnels: std::sync::OnceLock::new(),
             cloudflare: std::sync::OnceLock::new(),
             oauth: std::sync::OnceLock::new(),
+            managed: std::sync::OnceLock::new(),
             local_none: Arc::new(std::sync::atomic::AtomicBool::new(false)),
         })
     }
@@ -338,6 +342,9 @@ impl Hub {
             m if m.starts_with("tunnel.cloudflare.") => self.cloudflare_call(m, &req.payload).await,
             m if m.starts_with("oauth.") => self.oauth_call(m, &req.payload).await,
             "ingress.setLocalAuth" => self.set_local_auth(&req.payload).await,
+            m if m.starts_with("managed.") || m.starts_with("agents.managed.") => {
+                self.managed_call(window, m, &req.payload).await
+            }
             _ => Err(ProtocolError::new(
                 ErrorCode::UnknownMethod,
                 "unknown method",

@@ -1,0 +1,230 @@
+//! Managed ChatGPT Web agents end to end with the REAL driver and a REAL headless browser against a local fixture page
+//! (a labelled test double imitating the ChatGPT DOM contract). The gateway, MCP dispatcher, HubBackend, manager,
+//! runtime and driver are the production code; the scripted "model" reads the message the driver typed into the page
+//! and makes real MCP calls through a second ingress. SKIPPED (and passing) when no Chrome/Edge/Chromium is installed.
+#![allow(missing_docs, clippy::await_holding_lock)]
+
+mod common;
+mod managed_support;
+
+#[path = "../../browser/tests/support/chatgpt_fixture.rs"]
+mod fixture;
+
+use codemcp_browser::chatgpt::DriverOptions;
+use fixture::Fixture;
+use managed_support::*;
+use serde_json::json;
+use std::time::Duration;
+
+async fn flow(
+    name: &'static str,
+    script: serde_json::Value,
+    extra: serde_json::Value,
+) -> Option<(Harness, Fixture, Mcp)> {
+    if codemcp_browser::detect_executable(None).is_none() {
+        println!("SKIPPED: no Chrome/Edge/Chromium installed");
+        return None;
+    }
+    let fx = Fixture::start();
+    let mut script = script;
+    script["connector"] = json!("PC");
+    fx.set(script);
+    let mut opts = DriverOptions::for_test_origin(&fx.origin);
+    opts.surface_timeout = Duration::from_secs(8);
+    opts.submit_timeout = Duration::from_secs(3);
+    let seams = codemcp_gateway::managed::Seams {
+        driver_origin: Some(fx.origin.clone()),
+        driver_options: Some(opts),
+        policy: Some(fast_policy()),
+        ..Default::default()
+    };
+    let mut configure = json!({"adapter": "installed"});
+    if let (Some(c), Some(e)) = (configure.as_object_mut(), extra.as_object()) {
+        c.extend(e.clone());
+    }
+    let mut o = Opts::new(name, seams);
+    o.configure = configure;
+    let h = harness(o).await;
+    let parent = h.local_mcp().init().await;
+    Some((h, fx, parent))
+}
+
+async fn typed(fx: &Fixture, n: usize) -> String {
+    for _ in 0..800 {
+        let s = fx.sends();
+        if s.len() >= n {
+            return s[n - 1]["text"].as_str().unwrap_or("").to_owned();
+        }
+        tokio::time::sleep(Duration::from_millis(25)).await;
+    }
+    panic!("the page never received message {n}");
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn the_real_driver_runs_a_managed_agent_end_to_end_and_the_tab_is_released() {
+    let Some((h, fx, parent)) = flow("mf-happy", json!({"gen_ms": 6000}), json!({})).await else {
+        return;
+    };
+    let (r, id) = spawn_agent(&parent, "Summarise the module", json!({"scopes": ["read"]})).await;
+    assert!(!is_error(&r), "{}", text(&r));
+    // The Temporary Chat received exactly one message: connector chip, bootstrap, task.
+    let message = typed(&fx, 1).await;
+    assert_eq!(fx.sends().len(), 1);
+    assert_eq!(
+        fx.sends()[0]["chips"],
+        1,
+        "the connector mention was retained"
+    );
+    let (bid, token) = read_bootstrap(&message);
+    assert_eq!(bid, id);
+    assert!(message.contains("Summarise the module"));
+    assert_eq!(h.running.hub.browser.count(), 1, "one tab for the attempt");
+
+    let child = h
+        .ingress_as("tunnel:child", "openai-tunnel")
+        .await
+        .init()
+        .await;
+    let c = child
+        .call("agent_claim", json!({"agentId": id, "claimToken": token}))
+        .await;
+    assert!(!is_error(&c), "{}", text(&c));
+    assert!(!is_error(&child.call("workspace_info", json!({})).await));
+    assert!(!is_error(
+        &child.call("read_file", json!({"path": "src/lib.rs"})).await
+    ));
+    let read = h
+        .log
+        .exec
+        .lock()
+        .unwrap()
+        .iter()
+        .find(|p| p["tool"] == "read_file")
+        .cloned()
+        .unwrap();
+    assert_eq!(read["agentId"], id.as_str());
+    assert_eq!(read["attemptGeneration"], 1);
+    assert!(!is_error(
+        &child
+            .call("agent_reasoning", json!({"text": "reading"}))
+            .await
+    ));
+    assert!(!is_error(
+        &child
+            .call("agent_checkpoint", json!({"text": "read lib.rs"}))
+            .await
+    ));
+    let body = "# Done\nthe full report ".repeat(200);
+    let r = child
+        .call(
+            "agent_complete",
+            json!({"status": "completed", "summary": "ok", "resultMarkdown": body}),
+        )
+        .await;
+    assert!(!is_error(&r), "{}", text(&r));
+
+    // The parent gets the child-attested report in full; the page's own words are not the result.
+    let w = parent
+        .call("agent_wait", json!({"agentId": id, "timeoutMs": 20000}))
+        .await;
+    assert_eq!(structured(&w)["resultMarkdown"], body);
+    assert_eq!(structured(&w)["provenance"], "child-attested");
+    let v = h.wait_state(&id, &["idle"]).await;
+    assert_eq!(
+        v["claimedVia"]["via"].as_str().unwrap().split(',').next(),
+        Some("openai-tunnel")
+    );
+    assert_eq!(fx.sends().len(), 1, "never resent");
+
+    // Releasing the agent closes its tab and only its tab.
+    let r = parent.call("agent_cancel", json!({"agentId": id})).await;
+    assert_eq!(structured(&r)["attemptExited"], true, "{}", text(&r));
+    until(|| h.running.hub.browser.count() == 0, "the tab is released").await;
+    h.shutdown().await;
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn nothing_is_sent_without_a_sign_in_or_the_connector() {
+    for (name, script, config, needle) in [
+        (
+            "mf-signin",
+            json!({"auth": false}),
+            json!({}),
+            "not signed in",
+        ),
+        (
+            "mf-noconn",
+            json!({"connected": false}),
+            json!({}),
+            "connector \"PC\" was not found",
+        ),
+        (
+            "mf-wrongname",
+            json!({}),
+            json!({"connectorName": "Elsewhere"}),
+            "connector \"Elsewhere\" was not found",
+        ),
+    ] {
+        let Some((h, fx, parent)) = flow(name, script, config).await else {
+            return;
+        };
+        let (r, _) = spawn_agent(&parent, "never sent", json!({})).await;
+        assert!(is_error(&r), "{name}");
+        assert!(text(&r).contains(needle), "{name}: {}", text(&r));
+        assert!(fx.sends().is_empty(), "{name}: nothing was typed or sent");
+        assert_eq!(fx.clicks(), 0);
+        until(
+            || h.running.hub.browser.count() == 0,
+            "the preflight tab is closed",
+        )
+        .await;
+        h.shutdown().await;
+    }
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn an_ambiguous_send_is_never_resent_and_a_page_answer_alone_completes_nothing() {
+    let Some((h, fx, parent)) = flow("mf-ambiguous", json!({"ignore_send": true}), json!({})).await
+    else {
+        return;
+    };
+    let (_, id) = spawn_agent(&parent, "does not send", json!({})).await;
+    let v = h.wait_state(&id, &["failed"]).await;
+    assert_eq!(v["statusReason"], "submission_ambiguous");
+    assert_eq!(fx.clicks(), 1, "Send was activated once and never again");
+    until(|| h.running.hub.browser.count() == 0, "the tab is released").await;
+    h.shutdown().await;
+
+    let Some((h, fx, parent)) = flow(
+        "mf-nocomp",
+        json!({"gen_ms": 300, "answer": "All done, trust me"}),
+        json!({}),
+    )
+    .await
+    else {
+        return;
+    };
+    let (_, id) = spawn_agent(&parent, "answers but never completes", json!({})).await;
+    let v = h.wait_state(&id, &["failed"]).await;
+    assert_eq!(v["result"], serde_json::Value::Null);
+    assert_eq!(v["lastVisibleReply"]["untrusted"], true);
+    assert!(
+        v["lastVisibleReply"]["text"]
+            .as_str()
+            .unwrap()
+            .contains("trust me")
+    );
+    assert_eq!(
+        fx.sends().len(),
+        2,
+        "retried once in a NEW Temporary Chat, then failed"
+    );
+    let second = typed(&fx, 2).await;
+    assert!(second.contains("unknown"), "recovery text: {second}");
+    until(
+        || h.running.hub.browser.count() == 0,
+        "every tab is released",
+    )
+    .await;
+    h.shutdown().await;
+}

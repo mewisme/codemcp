@@ -1,0 +1,351 @@
+//! Owner configuration of managed ChatGPT Web agents: non-secret, atomically written, validated on every change.
+
+use serde_json::{Value, json};
+use std::path::{Component, Path, PathBuf};
+
+/// Hard ceiling of agents running at once.
+pub const MAX_AGENTS_LIMIT: usize = 4;
+/// Default time the runtime keeps the tab after a completion, so the model's final message can finish rendering.
+pub const DEFAULT_RESPONSE_GRACE_MS: u64 = 8_000;
+/// Default time a final answer without `agent_complete` is given before the attempt counts as ended without one.
+pub const DEFAULT_NO_COMPLETION_GRACE_MS: u64 = 30_000;
+
+/// The settings. `connector_name` is the name of the owner's connector as ChatGPT shows it; it has no default.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ManagedConfig {
+    /// Managed ChatGPT Web agents are on (the owner acknowledged the terms-of-service risk).
+    pub enabled: bool,
+    /// When the owner acknowledged the risk, epoch ms.
+    pub terms_acknowledged_ms: Option<u64>,
+    /// Name of the connector in the ChatGPT composer. Empty means not configured.
+    pub connector_name: String,
+    /// Optional app id of the connector, used as an extra way to recognise its mention chip.
+    pub connector_app_id: Option<String>,
+    /// `integrated` (the editor's Integrated Browser, default) or `installed` (an installed Chrome).
+    pub adapter: String,
+    /// Agents that may run at once (1..=4).
+    pub max_agents: usize,
+    /// Time the tab stays after a completion.
+    pub response_grace_ms: u64,
+    /// Time a final answer without a completion waits for a late `agent_complete`.
+    pub no_completion_grace_ms: u64,
+    /// Absolute path of the ONE persistent browser profile (installed adapter only).
+    pub user_data_dir: Option<String>,
+    /// Absolute path of the browser program (installed adapter only; default: the first installed browser).
+    pub chrome_path: Option<String>,
+}
+
+impl Default for ManagedConfig {
+    fn default() -> Self {
+        Self {
+            enabled: false,
+            terms_acknowledged_ms: None,
+            connector_name: String::new(),
+            connector_app_id: None,
+            adapter: "integrated".to_owned(),
+            max_agents: 2,
+            response_grace_ms: DEFAULT_RESPONSE_GRACE_MS,
+            no_completion_grace_ms: DEFAULT_NO_COMPLETION_GRACE_MS,
+            user_data_dir: None,
+            chrome_path: None,
+        }
+    }
+}
+
+/// A rejected setting, in words for the owner.
+#[derive(Debug, PartialEq, Eq)]
+pub struct ConfigError(pub String);
+
+fn bad<T>(m: &str) -> Result<T, ConfigError> {
+    Err(ConfigError(m.to_owned()))
+}
+
+impl ManagedConfig {
+    /// The file shape (camelCase, no secrets).
+    pub fn to_json(&self) -> Value {
+        json!({
+            "enabled": self.enabled,
+            "termsAcknowledgedMs": self.terms_acknowledged_ms,
+            "connectorName": self.connector_name,
+            "connectorAppId": self.connector_app_id,
+            "adapter": self.adapter,
+            "maxAgents": self.max_agents,
+            "responseGraceMs": self.response_grace_ms,
+            "noCompletionGraceMs": self.no_completion_grace_ms,
+            "userDataDir": self.user_data_dir,
+            "chromePath": self.chrome_path,
+        })
+    }
+
+    /// Reads the file; a missing or unreadable file is the default (managed agents off). Stored values that no longer
+    /// validate fall back to the defaults of their field rather than being trusted.
+    pub fn load(path: &Path) -> Self {
+        let mut c = Self::default();
+        let Ok(text) = std::fs::read_to_string(path) else {
+            return c;
+        };
+        let Ok(v) = serde_json::from_str::<Value>(&text) else {
+            return c;
+        };
+        let mut patch = v.clone();
+        if let Some(o) = patch.as_object_mut() {
+            o.remove("enabled");
+            o.remove("termsAcknowledgedMs");
+        }
+        if let Ok(valid) = c.apply(&patch) {
+            c = valid;
+        }
+        if v["enabled"].as_bool() == Some(true) && v["termsAcknowledgedMs"].as_u64().is_some() {
+            c.enabled = true;
+            c.terms_acknowledged_ms = v["termsAcknowledgedMs"].as_u64();
+        }
+        c
+    }
+
+    /// Writes the file atomically (temporary file, then rename).
+    pub fn save(&self, path: &Path) -> std::io::Result<()> {
+        if let Some(dir) = path.parent() {
+            std::fs::create_dir_all(dir)?;
+        }
+        let tmp = path.with_extension("json.tmp");
+        std::fs::write(&tmp, serde_json::to_string_pretty(&self.to_json())?)?;
+        std::fs::rename(&tmp, path)
+    }
+
+    /// A copy with the fields of `patch` applied and validated. Enabling needs `acknowledgeTerms: true`.
+    pub fn apply(&self, patch: &Value) -> Result<Self, ConfigError> {
+        let Some(p) = patch.as_object() else {
+            return bad("the settings must be an object");
+        };
+        let mut c = self.clone();
+        for k in p.keys() {
+            if !matches!(
+                k.as_str(),
+                "enabled"
+                    | "connectorName"
+                    | "connectorAppId"
+                    | "adapter"
+                    | "maxAgents"
+                    | "acknowledgeTerms"
+                    | "responseGraceMs"
+                    | "noCompletionGraceMs"
+                    | "userDataDir"
+                    | "chromePath"
+            ) {
+                return bad("unknown setting");
+            }
+        }
+        if let Some(v) = p.get("connectorName") {
+            let name = v.as_str().map(str::trim).unwrap_or("\0");
+            if name.len() > 64 || name.contains(['\0', '\n', '\r']) {
+                return bad("connectorName must be text of at most 64 characters");
+            }
+            c.connector_name = name.to_owned();
+        }
+        match p.get("connectorAppId") {
+            None => {}
+            Some(Value::Null) => c.connector_app_id = None,
+            Some(Value::String(s)) if s.trim().is_empty() => c.connector_app_id = None,
+            Some(Value::String(s))
+                if s.len() <= 128
+                    && s.chars().all(|ch| {
+                        ch.is_ascii_alphanumeric() || matches!(ch, '_' | '-' | ':' | '/' | '.')
+                    }) =>
+            {
+                c.connector_app_id = Some(s.trim().to_owned());
+            }
+            Some(_) => return bad("connectorAppId must be a plain identifier or null"),
+        }
+        if let Some(v) = p.get("adapter") {
+            match v.as_str() {
+                Some(a @ ("integrated" | "installed")) => c.adapter = a.to_owned(),
+                _ => return bad("adapter must be integrated or installed"),
+            }
+        }
+        if let Some(v) = p.get("maxAgents") {
+            match v.as_u64().and_then(|n| usize::try_from(n).ok()) {
+                Some(n) if (1..=MAX_AGENTS_LIMIT).contains(&n) => c.max_agents = n,
+                _ => return bad("maxAgents must be between 1 and 4"),
+            }
+        }
+        if let Some(v) = p.get("responseGraceMs") {
+            match v.as_u64() {
+                Some(n) if n <= 60_000 => c.response_grace_ms = n,
+                _ => return bad("responseGraceMs must be at most 60000"),
+            }
+        }
+        if let Some(v) = p.get("noCompletionGraceMs") {
+            match v.as_u64() {
+                Some(n) if n <= 300_000 => c.no_completion_grace_ms = n,
+                _ => return bad("noCompletionGraceMs must be at most 300000"),
+            }
+        }
+        match p.get("userDataDir") {
+            None => {}
+            Some(Value::Null) => c.user_data_dir = None,
+            Some(Value::String(s)) if s.is_empty() => c.user_data_dir = None,
+            Some(Value::String(s)) => {
+                validate_user_data_dir(Path::new(s))?;
+                c.user_data_dir = Some(s.clone());
+            }
+            Some(_) => return bad("userDataDir must be an absolute path or null"),
+        }
+        match p.get("chromePath") {
+            None => {}
+            Some(Value::Null) => c.chrome_path = None,
+            Some(Value::String(s)) if s.is_empty() => c.chrome_path = None,
+            Some(Value::String(s)) => {
+                let path = Path::new(s);
+                if !path.is_absolute() || s.contains('\0') || !path.is_file() {
+                    return bad("chromePath must be the absolute path of an existing program");
+                }
+                c.chrome_path = Some(s.clone());
+            }
+            Some(_) => return bad("chromePath must be an absolute path or null"),
+        }
+        if let Some(v) = p.get("enabled") {
+            let Some(on) = v.as_bool() else {
+                return bad("enabled must be true or false");
+            };
+            if on && !self.enabled {
+                if p.get("acknowledgeTerms").and_then(Value::as_bool) != Some(true) {
+                    return bad(
+                        "enabling needs acknowledgeTerms:true: managed ChatGPT Web agents automate chatgpt.com, which OpenAI's terms do not permit; this is your decision and your risk",
+                    );
+                }
+                c.terms_acknowledged_ms = Some(now_ack_ms());
+            }
+            c.enabled = on;
+        }
+        Ok(c)
+    }
+
+    /// Why the configuration cannot run an agent, when it cannot.
+    pub fn missing(&self) -> Option<String> {
+        if self.connector_name.trim().is_empty() {
+            return Some(
+                "no connector name is configured: set the name of your CodeMCP connector as ChatGPT shows it (Settings > Managed agents)"
+                    .to_owned(),
+            );
+        }
+        None
+    }
+}
+
+fn now_ack_ms() -> u64 {
+    std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map_or(0, |d| u64::try_from(d.as_millis()).unwrap_or(0))
+}
+
+/// The browser profile directories of a person's own Chrome, which automation must never use.
+fn personal_chrome_dirs() -> Vec<PathBuf> {
+    let mut v = Vec::new();
+    if let Some(local) = std::env::var_os("LOCALAPPDATA") {
+        v.push(PathBuf::from(local).join("Google/Chrome/User Data"));
+    }
+    if let Some(home) = std::env::var_os("HOME").or_else(|| std::env::var_os("USERPROFILE")) {
+        let home = PathBuf::from(home);
+        v.push(home.join(".config/google-chrome"));
+        v.push(home.join("Library/Application Support/Google/Chrome"));
+    }
+    v
+}
+
+fn normalized(p: &Path) -> String {
+    std::fs::canonicalize(p)
+        .unwrap_or_else(|_| p.to_path_buf())
+        .to_string_lossy()
+        .trim_start_matches(r"\\?\")
+        .replace('\\', "/")
+        .trim_end_matches('/')
+        .to_lowercase()
+}
+
+/// An absolute directory that exists or can be created, with no `..`, that is not the personal Chrome profile.
+pub fn validate_user_data_dir(path: &Path) -> Result<(), ConfigError> {
+    let text = path.to_string_lossy();
+    if text.contains('\0') || !path.is_absolute() {
+        return bad("userDataDir must be an absolute path");
+    }
+    if path.components().any(|c| matches!(c, Component::ParentDir)) {
+        return bad("userDataDir must not contain ..");
+    }
+    let me = normalized(path);
+    if personal_chrome_dirs()
+        .iter()
+        .any(|p| normalized(p) == me || me.starts_with(&format!("{}/", normalized(p))))
+    {
+        return bad(
+            "userDataDir must not be your personal Chrome profile; use a separate directory",
+        );
+    }
+    if path.exists() {
+        if !path.is_dir() {
+            return bad("userDataDir exists and is not a directory");
+        }
+        return Ok(());
+    }
+    let mut up = path.parent();
+    while let Some(p) = up {
+        if p.exists() {
+            return if p.is_dir() {
+                Ok(())
+            } else {
+                bad("userDataDir cannot be created there")
+            };
+        }
+        up = p.parent();
+    }
+    bad("userDataDir cannot be created there")
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn enabling_needs_the_acknowledgement_and_unknown_keys_are_refused() {
+        let c = ManagedConfig::default();
+        assert!(c.apply(&json!({"enabled": true})).is_err());
+        let on = c
+            .apply(&json!({"enabled": true, "acknowledgeTerms": true}))
+            .unwrap();
+        assert!(on.enabled && on.terms_acknowledged_ms.is_some());
+        assert!(c.apply(&json!({"bogus": 1})).is_err());
+        assert!(c.apply(&json!({"maxAgents": 5})).is_err());
+        assert!(c.apply(&json!({"maxAgents": 0})).is_err());
+        assert_eq!(c.apply(&json!({"maxAgents": 4})).unwrap().max_agents, 4);
+        assert!(c.apply(&json!({"adapter": "firefox"})).is_err());
+    }
+
+    #[test]
+    fn a_stored_enabled_flag_without_an_acknowledgement_is_not_trusted() {
+        let dir = std::env::temp_dir().join(format!("cm-mcfg-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        let file = dir.join("config.json");
+        let mut c = ManagedConfig {
+            enabled: true,
+            ..ManagedConfig::default()
+        };
+        c.save(&file).unwrap();
+        assert!(!ManagedConfig::load(&file).enabled);
+        c.terms_acknowledged_ms = Some(5);
+        c.save(&file).unwrap();
+        assert!(ManagedConfig::load(&file).enabled);
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn the_profile_directory_is_validated() {
+        assert!(validate_user_data_dir(Path::new("relative/dir")).is_err());
+        let tmp = std::env::temp_dir();
+        assert!(validate_user_data_dir(&tmp.join("a/../b")).is_err());
+        assert!(validate_user_data_dir(&tmp.join("cm-new-profile-dir")).is_ok());
+        if let Some(local) = std::env::var_os("LOCALAPPDATA") {
+            let personal = PathBuf::from(local).join("Google/Chrome/User Data");
+            assert!(validate_user_data_dir(&personal).is_err());
+            assert!(validate_user_data_dir(&personal.join("Default")).is_err());
+        }
+    }
+}

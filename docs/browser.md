@@ -110,3 +110,18 @@ sharing nothing, password refusal, URL policy, limits, generation fencing, crash
 NotActive, handoff closing sessions, Unavailable without a backend); discovery and probing of installed browsers with a
 labelled fake browser; the Integrated Browser end to end through real MCP calls on VS Code 1.147.0, Stable 1.149.1 and Insiders, and the
 Unavailable result on 1.100.0. **Not run:** browser sessions through a remote host, SSH/Dev Containers, macOS, a real provider site.
+
+## Managed agent tabs
+
+Managed ChatGPT Web agents ([agents.md](agents.md), "Managed ChatGPT Web agents") open one isolated tab per attempt under
+the system owner `managed-agents`, bound to the workspace generation, on the backend the owner configured: the Integrated
+Browser (default) or an installed Chrome. For the installed backend the owner may set an absolute `userDataDir` (never the
+personal Chrome profile, no `..`) and a `chromePath`. With a profile directory all attempts are tabs of the ONE Chrome that
+owns it: an instance that already runs with CodeMCP's debugging port is attached to through the endpoint recorded outside
+the profile (or the `DevToolsActivePort` file it published); otherwise Chrome is started visibly on a reserved loopback port
+(`--remote-debugging-port=<n>`, never `0`, which marks the page as automated and triggers Cloudflare challenges; no
+`--headless`, no `--enable-automation`). A Chrome that holds the profile without a reachable endpoint (opened for sign-in with
+no debugging flag, `node scripts/dev-chrome.mjs login`) is `profile_in_use`: it is left untouched and no second owner is
+launched. Closing a managed tab closes that tab only; the profile directory is never deleted or recreated, and a browser
+this gateway started is stopped only when the gateway shuts down. The same explicit-port launch is used for every installed
+browser session.

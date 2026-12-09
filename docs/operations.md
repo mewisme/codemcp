@@ -114,3 +114,16 @@ now refuses wins over an answer that arrives afterwards. Choosing Full Control n
 | host side | `extensions/codemcp/src/workspace/{operations,processes,debug,host}.ts` (`operations_snapshot`, `operations_stop`, `host.cancel`) |
 | approvals | `extensions/codemcp/src/ui/{approvals,approval-detail,approval-vscode}.ts`, `webview/approval-detail.ts` |
 | Control Center | `extensions/codemcp/src/ui/presentation/*`, `control-center.ts`, `panels.ts` |
+
+## Managed agents
+
+A managed ChatGPT Web agent ([agents.md](agents.md)) is MCP-owned work in a managed browser tab. In `operations.list` it
+is a row of kind `managed_agent` (filterable with `kind`); its tab is not listed separately. While it is `starting`,
+`working`, `completion_pending`, `fencing` or `backoff` (and while an `unknown` end is unconfirmed) it **blocks
+deactivation**; an `idle` or `queued` agent does not, but ends with the workspace anyway. **Stop eligible & Deactivate**
+and `operations.stop` cancel it like the owner would: the attempt is fenced first, generation and claim authority end,
+then the chat's generation is stopped and the tab closed, and the answer says whether that was confirmed (`confirmed`). A workspace
+change or deactivation (the 500 ms sweeper) interrupts every managed agent with reason `workspace_changed`; a gateway
+restart marks live ones `interrupted` and never resumes them. Revoking an OAuth grant cancels the agents of that
+principal and those whose child connected through it. Owner IPC: `managed.status`, `managed.configure`, `managed.check`,
+`agents.managed.list|get|cancel` (never an MCP tool).

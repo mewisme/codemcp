@@ -24,6 +24,7 @@ codemcp-mcp = { path = "../mcp" }
 codemcp-openai-tunnel = { path = "../openai-tunnel" }
 codemcp-cloudflare = { path = "../cloudflare" }
 codemcp-oauth = { path = "../oauth" }
+codemcp-agents = { path = "../agents" }
 axum = { version = "0.8", default-features = false, features = ["http1", "tokio"] }
 getrandom = "0.4"
 reqwest = { version = "0.13", default-features = false, features = ["rustls"] }

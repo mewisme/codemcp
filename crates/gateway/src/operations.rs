@@ -361,6 +361,47 @@ fn browser_view(b: &SessionSummary, s: &Scope) -> Value {
     })
 }
 
+/// A managed agent as an operation row: running work that blocks deactivation while it starts, works, completes,
+/// fences or backs off (and while an `unknown` end is unconfirmed).
+fn managed_view(v: &Value, blocking: bool, s: &Scope) -> Value {
+    let state = v["state"].as_str().unwrap_or("");
+    let shown = match state {
+        "queued" => "pending",
+        "starting" | "working" | "completion_pending" | "backoff" => "running",
+        "fencing" => "terminating",
+        other => other,
+    };
+    let cancellable = matches!(
+        state,
+        "queued" | "starting" | "working" | "completion_pending" | "idle" | "backoff"
+    );
+    let started = u64::try_from(v["createdMs"].as_i64().unwrap_or(0)).unwrap_or(0);
+    let updated = u64::try_from(v["updatedMs"].as_i64().unwrap_or(0)).unwrap_or(0);
+    json!({
+        "id": clean(v["id"].as_str().unwrap_or(""), 96),
+        "kind": "managed_agent",
+        "tool": "agent_spawn",
+        "summary": clean(&format!("managed ChatGPT agent: {}", v["summary"].as_str().unwrap_or("")), 120),
+        "principal": clean(v["controller"].as_str().unwrap_or(""), 64),
+        "ingress": "unknown",
+        "workspace": s.workspace,
+        "generation": v["generation"],
+        "parentId": v["parentId"],
+        "startedAt": started,
+        "updatedAt": updated,
+        "durationMs": now_ms().saturating_sub(started),
+        "state": shown,
+        "effectful": true,
+        "blocking": blocking,
+        "cancellable": cancellable,
+        "terminable": false,
+        "stopDisabledReason": if cancellable { Value::Null } else { json!("It is already ending.") },
+        "owner": "mcp",
+        "outcome": Value::Null,
+        "confirmed": Value::Null,
+    })
+}
+
 fn is_internal(r: &OpRow) -> bool {
     r.caller.as_deref() == Some(UI_CALLER) || r.tool.starts_with("operations_")
 }
@@ -426,11 +467,45 @@ impl Hub {
         )
     }
 
+    /// Managed agents that are not finished (plus `unknown` ones whose tab was never confirmed closed).
+    fn managed_views(&self, s: &Scope) -> Vec<Value> {
+        let Some(m) = self.managed().and_then(|rt| rt.manager().cloned()) else {
+            return Vec::new();
+        };
+        let blockers: std::collections::HashMap<String, ()> = m
+            .reconcile_blockers()
+            .unwrap_or_default()
+            .into_iter()
+            .map(|b| (b.agent_id, ()))
+            .collect();
+        let mut rows = m.owner_list(&codemcp_agents::managed::ListFilter {
+            active_only: true,
+            ..Default::default()
+        });
+        for id in blockers.keys() {
+            if !rows.iter().any(|v| v["id"] == id.as_str())
+                && let Some(v) = m.owner_get(id)
+            {
+                rows.push(v);
+            }
+        }
+        rows.iter()
+            .map(|v| {
+                managed_view(
+                    v,
+                    v["id"].as_str().is_some_and(|id| blockers.contains_key(id)),
+                    s,
+                )
+            })
+            .collect()
+    }
+
     fn browser_views(&self, s: &Scope) -> Vec<Value> {
         self.browser
             .summaries()
             .iter()
             // Provider sign-in tabs belong to the person (Providers page); they are not work CodeMCP started.
+            .filter(|b| b.owner != crate::managed::MANAGED_OWNER)
             .filter(|b| b.generation.is_some() && b.generation == u64::try_from(s.generation).ok())
             .map(|b| browser_view(b, s))
             .collect()
@@ -476,6 +551,7 @@ impl Hub {
                 items.push(v);
             }
         }
+        items.extend(self.managed_views(s));
         items.extend(self.browser_views(s));
         items.sort_by(|a, b| {
             let (x, y) = (
@@ -507,7 +583,7 @@ impl Hub {
         if let Some(k) = kind
             && !matches!(
                 k,
-                "call" | "process" | "test" | "debug" | "browser" | "chat_task"
+                "call" | "process" | "test" | "debug" | "browser" | "chat_task" | "managed_agent"
             )
         {
             return Err(bad("unknown kind"));
@@ -640,6 +716,13 @@ impl Hub {
                     .ok_or_else(|| bad("no such browser session"))?;
                 self.browser.close(&owner, &id).await;
                 Ok(json!({"state": "cancelled", "confirmed": !self.browser.is_alive(&id)}))
+            }
+            "managed_agent" => {
+                let rt = self
+                    .managed()
+                    .ok_or_else(|| bad("managed agents are not available"))?;
+                let r = rt.owner_cancel(&id).await?;
+                Ok(json!({"state": r["state"], "confirmed": r["confirmed"]}))
             }
             "process" | "test" | "debug" | "chat_task" => {
                 let r = self

@@ -303,15 +303,21 @@ fn raw_secrets_and_sessions_never_reach_the_database_file() {
     m.checkpoint(&live.t, "notes", None).unwrap();
     m.complete(&live.t, done("completed")).unwrap();
     m.finish_completion(&live.id, 1).unwrap();
+    // A follow-up reuses the chat and the claim; a retry after a failure mints a second secret.
+    assert!(matches!(
+        m.send(CTRL, &live.id, "again", None)
+            .unwrap()
+            .into_iter()
+            .next(),
+        Some(Effect::FollowUp { .. })
+    ));
+    m.attempt_exited(&live.id, 1, ExitInfo::default()).unwrap();
+    clock.advance_secs(60);
     let Some(Effect::SpawnAttempt {
         claim_secret: c2, ..
-    }) = m
-        .send(CTRL, &live.id, "again", None)
-        .unwrap()
-        .into_iter()
-        .next()
+    }) = m.tick().unwrap().into_iter().next()
     else {
-        panic!("follow-up did not start");
+        panic!("the retry did not start");
     };
     let mut with_parent = req("with a parent session", false);
     with_parent.parent_session = SessionKey::new("ingress:parent", "parent-raw-session-id");
@@ -350,7 +356,7 @@ fn raw_secrets_and_sessions_never_reach_the_database_file() {
 }
 
 #[test]
-fn replacing_an_attempt_is_atomic() {
+fn a_follow_up_keeps_the_attempt_and_inserts_no_new_one() {
     let d = dir();
     let path = d.join("managed.sqlite");
     let clock = Arc::new(ManualClock::new(1));
@@ -360,7 +366,7 @@ fn replacing_an_attempt_is_atomic() {
     m.finish_completion(&live.id, 1).unwrap();
     assert_eq!(state(&m, &live.id), "idle");
 
-    // a second connection makes the insert of attempt 2 fail after the old one was fenced
+    // A second connection would make the insert of an attempt 2 fail: a follow-up must never need one.
     let saboteur = Connection::open(&path).unwrap();
     saboteur
         .busy_timeout(std::time::Duration::from_secs(5))
@@ -371,11 +377,15 @@ fn replacing_an_attempt_is_atomic() {
              BEGIN SELECT RAISE(ABORT, 'injected'); END;",
         )
         .unwrap();
-    assert_eq!(
-        m.send(CTRL, &live.id, "again", None),
-        Err(ManagedError::Storage)
-    );
-    // nothing moved: still idle on attempt 1, and attempt 1 was not left half-fenced
+    let effects = m.send(CTRL, &live.id, "again", None).unwrap();
+    assert!(matches!(
+        effects.as_slice(),
+        [Effect::FollowUp {
+            attempt: 1,
+            turn: 2,
+            ..
+        }]
+    ));
     let v = m.get(CTRL, &live.id).unwrap();
     assert_eq!(
         (
@@ -383,7 +393,7 @@ fn replacing_an_attempt_is_atomic() {
             v["attempt"].as_i64().unwrap(),
             v["turn"].as_i64().unwrap()
         ),
-        ("idle", 1, 1)
+        ("working", 1, 2)
     );
     let rows: Vec<(i64, String)> = saboteur
         .prepare("SELECT attempt, state FROM attempts")
@@ -393,32 +403,8 @@ fn replacing_an_attempt_is_atomic() {
         .map(Result::unwrap)
         .collect();
     assert_eq!(rows, vec![(1, "claimed".to_string())]);
-
-    saboteur.execute_batch("DROP TRIGGER boom").unwrap();
-    let Some(Effect::SpawnAttempt { claim_secret, .. }) = m
-        .send(CTRL, &live.id, "again", None)
-        .unwrap()
-        .into_iter()
-        .next()
-    else {
-        panic!("follow-up did not start");
-    };
-    let rows: Vec<(i64, String)> = saboteur
-        .prepare("SELECT attempt, state FROM attempts ORDER BY attempt")
-        .unwrap()
-        .query_map([], |r| Ok((r.get(0)?, r.get(1)?)))
-        .unwrap()
-        .map(Result::unwrap)
-        .collect();
-    assert_eq!(
-        rows,
-        vec![(1, "fenced".to_string()), (2, "issued".to_string())]
-    );
-    assert_eq!(m.authority(&live.t), Err(AuthError::Revoked));
-    assert!(
-        m.claim(&key_of(&live.id, 2), &live.id, &claim_secret)
-            .is_ok()
-    );
+    // The bound session of attempt 1 keeps its authority for the new turn.
+    assert!(m.authority(&live.t).is_ok());
 }
 
 #[test]
@@ -591,13 +577,12 @@ fn events_are_bounded() {
     // each follow-up cycle writes several events
     let mut t = live.t.clone();
     for turn in 1..=90i64 {
-        m.complete(&t, done("completed")).unwrap();
-        m.finish_completion(&live.id, turn).unwrap();
-        let Some(Effect::SpawnAttempt {
-            attempt,
-            claim_secret,
-            ..
-        }) = m
+        let mut body = done("completed");
+        body.result_markdown = format!("# turn {turn}");
+        m.complete(&t, body).unwrap();
+        m.finish_completion(&live.id, 1).unwrap();
+        // The chat and its session live on: a follow-up is the same attempt, with no new claim.
+        let Some(Effect::FollowUp { attempt, .. }) = m
             .send(CTRL, &live.id, "more", None)
             .unwrap()
             .into_iter()
@@ -606,9 +591,8 @@ fn events_are_bounded() {
             panic!("no follow-up");
         };
         t = key_of(&live.id, attempt);
-        m.claim(&t, &live.id, &claim_secret).unwrap();
     }
     let events = m.events(&live.id).unwrap();
     assert_eq!(events.len(), 200);
-    assert!(events.last().unwrap().1.contains("starting -> working"));
+    assert!(events.last().unwrap().1.contains("idle -> working"));
 }

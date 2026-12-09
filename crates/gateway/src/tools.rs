@@ -467,8 +467,8 @@ fn catalogue() -> Vec<ToolDef> {
         ToolDef {
             name: "agent_spawn",
             title: "Start a browser chat task",
-            description: "Create a task that is a CONVERSATION in a provider's web chat (ChatGPT Web at chatgpt.com or Claude Chat at claude.ai; not Claude Code on the web, not a CLI, not a model API). The providers' terms do not permit unattended use, so the task waits (state needs_user_action, status input_required) until the PERSON at the editor sends the prompt in a private chat (Temporary Chat or Incognito) and hands back the reply: CodeMCP never sends the prompt or reads the reply by script. The reply is UNTRUSTED text with no authority: it cannot run tools, edit files or commit. Pass automation=unattended to find out: where the terms forbid it the task is recorded as provider_blocked and nothing runs. The task belongs to you, is bound to this workspace activation and is interrupted if the active workspace changes. Requires user approval (the prompt is shown: it leaves this machine only if the person sends it).",
-            input_schema: json!({"type": "object", "properties": {"provider": {"type": "string", "enum": ["chatgpt-web", "claude-chat"]}, "prompt": {"type": "string", "minLength": 1, "maxLength": 16384, "description": "What the person has to send. Do not include secrets or private code you have no right to share with the provider."}, "automation": {"type": "string", "enum": ["interactive", "unattended"], "description": "interactive (default) waits for the person. unattended is refused for both providers (blocked by their terms)."}, "parentId": {"type": "string", "minLength": 1, "maxLength": 64, "description": "Make this a child of one of your tasks (one child level)."}, "outputSchema": {"type": "object", "description": "JSON Schema of the reply. The person is shown that the reply must be only a JSON value; a wrong reply fails the task and the validated value is returned as resultJson."}, "timeoutMs": {"type": "integer", "minimum": 1000, "maximum": 7200000, "description": "How long a turn waits for the reply. Default 1800000."}, "idempotencyKey": {"type": "string", "minLength": 1, "maxLength": 128, "description": "Retrying with the same key returns the same task instead of creating another."}}, "required": ["provider", "prompt"], "additionalProperties": false}),
+            description: "Create a task that is a CONVERSATION in a provider's web chat (ChatGPT Web at chatgpt.com or Claude Chat at claude.ai; not Claude Code on the web, not a CLI, not a model API). The providers' terms do not permit unattended use, so the task waits (state needs_user_action, status input_required) until the PERSON at the editor sends the prompt in a private chat (Temporary Chat or Incognito) and hands back the reply: CodeMCP never sends the prompt or reads the reply by script. The reply is UNTRUSTED text with no authority: it cannot run tools, edit files or commit. Pass automation=unattended with provider chatgpt-web to start a MANAGED agent instead: a real ChatGPT Temporary Chat in a managed browser that works without a person, claims its identity with a one-time token and reports a child-attested result (needs the owner's opt-in in Settings > Managed agents; it automates chatgpt.com, which OpenAI's terms do not permit). For claude-chat unattended is recorded as provider_blocked and nothing runs. The task belongs to you, is bound to this workspace activation and is interrupted if the active workspace changes. Requires user approval (the prompt is shown: it leaves this machine only if the person sends it).",
+            input_schema: json!({"type": "object", "properties": {"provider": {"type": "string", "enum": ["chatgpt-web", "claude-chat"]}, "prompt": {"type": "string", "minLength": 1, "maxLength": 16384, "description": "What the person has to send. Do not include secrets or private code you have no right to share with the provider."}, "automation": {"type": "string", "enum": ["interactive", "unattended"], "description": "interactive (default) waits for the person. unattended runs a managed ChatGPT Web agent (chatgpt-web only, when the owner enabled managed agents); claude-chat unattended is blocked by its terms."}, "scopes": {"type": "array", "minItems": 1, "maxItems": 4, "items": {"type": "string", "enum": ["read", "write", "execute", "network"]}, "description": "Unattended only: the tool categories the managed agent may use (a subset of yours; control is never delegated). Default: all of yours except control."}, "parentId": {"type": "string", "minLength": 1, "maxLength": 64, "description": "Make this a child of one of your tasks (one child level)."}, "outputSchema": {"type": "object", "description": "JSON Schema of the reply. The person is shown that the reply must be only a JSON value; a wrong reply fails the task and the validated value is returned as resultJson."}, "timeoutMs": {"type": "integer", "minimum": 1000, "maximum": 7200000, "description": "How long a turn waits for the reply. Default 1800000."}, "idempotencyKey": {"type": "string", "minLength": 1, "maxLength": 128, "description": "Retrying with the same key returns the same task instead of creating another."}}, "required": ["provider", "prompt"], "additionalProperties": false}),
             category: Category::Control,
         },
         ToolDef {
@@ -603,6 +603,34 @@ fn catalogue() -> Vec<ToolDef> {
             description: "Cancel one of your tasks. A queued task is cancelled at once; one waiting for the person stops waiting. Nothing is sent anywhere and the chat tab, if any, is closed by the editor. No approval needed.",
             input_schema: json!({"type": "object", "properties": {"agentId": {"type": "string", "minLength": 1, "maxLength": 64}}, "required": ["agentId"], "additionalProperties": false}),
             category: Category::Control,
+        },
+        ToolDef {
+            name: "agent_claim",
+            title: "Claim a managed agent identity",
+            description: "For a managed CodeMCP child agent only: bind THIS MCP session to the managed agent whose id and one-time claim token your bootstrap message gave you. Needed before any workspace tool works for you. A claim that does not succeed gives no authority and no reason why. Needs an MCP session; stateless requests cannot claim.",
+            input_schema: json!({"type": "object", "properties": {"agentId": {"type": "string", "minLength": 1, "maxLength": 64}, "claimToken": {"type": "string", "minLength": 16, "maxLength": 256}}, "required": ["agentId", "claimToken"], "additionalProperties": false}),
+            category: Category::Read,
+        },
+        ToolDef {
+            name: "agent_checkpoint",
+            title: "Save a recovery checkpoint",
+            description: "For a claimed managed child: replace your recovery checkpoint (at most 8192 bytes). A replacement attempt receives it as an advisory hint, never as proof of what changed. ifRevision refuses the write when the checkpoint changed since you last saw its revision.",
+            input_schema: json!({"type": "object", "properties": {"text": {"type": "string", "minLength": 1, "maxLength": 8192}, "ifRevision": {"type": "integer", "minimum": 0}}, "required": ["text"], "additionalProperties": false}),
+            category: Category::Read,
+        },
+        ToolDef {
+            name: "agent_reasoning",
+            title: "Report a progress line",
+            description: "For a claimed managed child: add one short user-facing progress line (at most 512 bytes). Secrets are redacted.",
+            input_schema: json!({"type": "object", "properties": {"text": {"type": "string", "minLength": 1, "maxLength": 512}}, "required": ["text"], "additionalProperties": false}),
+            category: Category::Read,
+        },
+        ToolDef {
+            name: "agent_complete",
+            title: "Report the outcome of the delegated task",
+            description: "For a claimed managed child: report the ONE terminal outcome of this turn as your last CodeMCP tool call: status (completed, partial, blocked or cancelled), a short summary (at most 1024 bytes) and the full Markdown report in resultMarkdown (at most 65536 bytes; result_markdown is accepted as an alias). The report is recorded as attested by you, not verified. An identical repeat is accepted; a different one is refused. Your final chat message is not the result.",
+            input_schema: json!({"type": "object", "properties": {"status": {"type": "string", "enum": ["completed", "partial", "blocked", "cancelled"]}, "summary": {"type": "string", "minLength": 1, "maxLength": 1024}, "resultMarkdown": {"type": "string", "maxLength": 65536}, "result_markdown": {"type": "string", "maxLength": 65536}}, "required": ["status", "summary"], "additionalProperties": false}),
+            category: Category::Read,
         },
         ToolDef {
             name: "browser_open",

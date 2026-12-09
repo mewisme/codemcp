@@ -25,6 +25,7 @@ pub use detect::{
 };
 pub use error::BrowserError;
 pub use manager::{
-    Config, CurrentGeneration, Manager, OpenSpec, SessionInfo, SessionSummary, Settings, Snapshot,
+    Config, CurrentGeneration, ManagedBrowser, Manager, OpenSpec, SessionInfo, SessionSummary,
+    Settings, Snapshot,
 };
 pub use policy::{check_url, origin_of, within_origins};

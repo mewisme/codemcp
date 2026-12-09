@@ -114,7 +114,9 @@ impl Hub {
 
     /// Called after OAuth grants were revoked: everything owned by principals starting with `principal_prefix`
     /// (`oauth:` for all grants, the full id for one) must not outlive them.
-    pub fn on_principal_revoked(&self, _principal_prefix: &str) {}
+    pub fn on_principal_revoked(&self, principal_prefix: &str) {
+        self.managed_principal_revoked(principal_prefix);
+    }
 
     /// A grant is valid for the workspace it was approved for only; the call must be bound to that workspace.
     pub(crate) fn check_oauth_workspace(

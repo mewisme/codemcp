@@ -123,9 +123,40 @@ Commit tools use the repository's own `git` with argument vectors (never a shell
 
 ## Chat tasks: typed results and revival
 
-- `agent_spawn` creates a browser chat task for a provider (`chatgpt-web` or `claude-chat`). It accepts `outputSchema` (a JSON Schema; the person is shown that the reply must be only a JSON value, a wrong reply fails the task and keeps the raw text, a valid one is returned as `resultJson`). `automation: "unattended"` is refused (`provider_blocked`). Replies are untrusted text with no authority. See [agents.md](agents.md).
+- `agent_spawn` creates a browser chat task for a provider (`chatgpt-web` or `claude-chat`). It accepts `outputSchema` (a JSON Schema; the person is shown that the reply must be only a JSON value, a wrong reply fails the task and keeps the raw text, a valid one is returned as `resultJson`). `automation: "unattended"` is refused for `claude-chat` (`provider_blocked`) and starts the opt-in managed agent for `chatgpt-web` (below). Replies are untrusted text with no authority. See [agents.md](agents.md).
 - `agent_revive` starts a failed, interrupted or uncertain task again as a NEW conversation in the current activation; the original prompt is never replayed, and a superseded attempt can no longer change the task's state.
 - `review_assist` takes a `provider` and creates chat tasks whose prompt is the masked diff: the person sends it in a private chat and hands the findings back; nothing is sent by CodeMCP.
+
+## Managed child tools and managed agent parent tools
+
+A managed ChatGPT Web agent ([agents.md](agents.md), "Managed ChatGPT Web agents") is started with
+`agent_spawn {provider: "chatgpt-web", automation: "unattended", prompt, scopes?, ...}` (control, approval shows the whole
+task and "AUTONOMOUS", never grantable) and needs the owner's opt-in in Settings > Managed agents. These four tools run in
+the gateway (not on the workspace host) and are for the child session only:
+
+| Tool | Category | Approval | Notes |
+| --- | --- | --- | --- |
+| `agent_claim` (`agentId`, `claimToken`) | read | no | binds THIS MCP session to the agent in one atomic compare-and-consume; needs an MCP session (stateless requests are refused); every failure is the same `claim rejected` |
+| `agent_checkpoint` (`text` <= 8192 B, `ifRevision?`) | read | no | child only; replaces the recovery checkpoint (advisory hint for a replacement attempt) |
+| `agent_reasoning` (`text` <= 512 B) | read | no | child only; one progress line, secrets redacted |
+| `agent_complete` (`status` completed/partial/blocked/cancelled, `summary` <= 1024 B, `resultMarkdown` <= 64 KiB; `result_markdown` accepted as an alias) | read | no | child only; the ONE canonical, child-attested result of the turn; identical repeat idempotent, different one refused |
+
+Parent tools route by id: `agent_get`, `agent_wait`, `agent_send`, `agent_cancel` with a `magent-` id go to the managed
+manager (everything else to the chat-task engine); `agent_list` appends `managedAgents`; `agent_revive` is refused for a
+managed id. Results carry `status`, `summary`, `resultMarkdown`, `provenance: "child-attested"` and `resultHistory`
+(one entry per earlier turn); `lastVisibleReply` is untrusted page text and never a result.
+
+### What a bound child may call
+
+Authoritative, checked on every call in the gateway (`crates/gateway/src/managed_authority.rs`: one table, a unit test
+proves every registered tool is classified). A session that was ever bound and is no longer active can call nothing.
+
+| Allowed when the tool's category is within the child's scopes | Never delegated |
+| --- | --- |
+| `workspace_info`, `read_file`, `list_files`, `search_text`, `get_diagnostics`, `find_symbols`, `go_to_definition`, `find_references`, `find_implementations`, `document_symbols`, `hover`, `code_actions`, `ast_search`, `ast_grammars`, `git_status`, `git_diff`, `git_log`, `git_hunks`, `git_show`, `git_conflicts`, `git_resolve_preview`, `edit_file`, `edit_lines`, `edit_apply`, `lsp_rename`, `ast_rewrite`, `write_file`, `delete_path`, `rename_path`, `run_command`, `process_start`, `process_status`, `process_output`, `process_list`, `test_discover`, `test_run`, `test_status`, `test_failures`, `skill_list`, `skill_read`, `project_context`, `memory_search`, `memory_list`, `resource_read` (not `codemcp://agents/...`), `resource_list`, `review_diff`, `review_commit`, `review_branch`, `review_status` | every other `agent_*`, `browser_*`, `review_assist`, `review_import`, `memory_save/update/delete`, `git_commit_plan/apply`, `debug_*`, `experiment_*`, `ast_grammar_install`, `process_cancel`, `test_cancel`, and anything in the `control` category |
+
+Before dispatch the call is also refused when the lease's workspace or generation is not the agent's. The execution
+envelope carries `agentId` and `attemptGeneration`; effectful calls ask the owner as usual and the prompt shows them.
 
 ## Revisions, incremental context and resource references
 

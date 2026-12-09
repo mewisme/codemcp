@@ -12,9 +12,10 @@ private storage (never inside the project). Decisions: ADR-0031 (browser-chat ag
   [provider-terms.md](provider-terms.md)). So a task waits (`needs_user_action`, MCP status `input_required`) until the
   person opens a private chat from the **Agent Tasks** view, sends the prompt in the provider's page and pastes the
   reply back. CodeMCP never types into the chat and never reads a reply from a page.
-- **`automation: "unattended"` is refused.** The task is recorded as `provider_blocked` (error `blocked_by_terms`) and
-  nothing runs. There is no flag, setting or fallback that changes this; autonomous web subagents are not available for
-  either provider.
+- **Chat tasks never run unattended.** `automation: "unattended"` for `claude-chat` is recorded as `provider_blocked`
+  (error `blocked_by_terms`) and nothing runs. For `chatgpt-web` it selects the separate, opt-in **managed agent**
+  described at the end of this page (off by default, against OpenAI's terms as written); the interactive task above
+  stays person-mediated and is never shown as autonomous.
 - **The chat has no authority.** A reply is untrusted text: results carry `untrusted: true` and a `resultProvenance`
   (source, provider, privacy mode, "authority: none"). It cannot run tools, edit files, commit or approve anything, and
   the browser chat has no filesystem access. Whatever it suggests goes through the normal approved tools.
@@ -88,3 +89,108 @@ program is started), the gateway (negotiation, approvals, routing), the whole ch
 engine, the person's flow with a stubbed UI, a mock provider page for the chat adapter, and the VS Code 1.147, Stable and
 Insiders host suites. **Not tested:** the real provider sites (login and privacy-mode selectors are unverified there) and any
 unattended use, which is blocked by the providers' terms.
+
+# Managed ChatGPT Web agents (autonomous, opt-in)
+
+A **managed agent** is a *different* capability from the chat tasks above (decisions: ADR-0036, ADR-0037). It is a real
+ChatGPT **Temporary Chat** in a managed browser tab, typed into by script, whose model then calls CodeMCP tools through
+**your own ChatGPT connector**. Nothing waits for a person. It only exists when the owner turned it on.
+
+## Risk statement and opt-in
+
+Driving the consumer ChatGPT page by script is **against OpenAI's Terms of Use as written** (see
+[provider-terms.md](provider-terms.md)): it may stop working, may get the account restricted, and breaks whenever
+ChatGPT's page changes. It is **off by default**. Turning it on (`managed.configure` with `enabled: true`) requires
+`acknowledgeTerms: true`; the acknowledgement time is stored. Claude Chat is not a managed backend (an unattended
+`claude-chat` spawn is still recorded `provider_blocked` by the chat-task engine). No CLI agent is ever started.
+
+## Prerequisites (checked, cached 60 s, forced by `managed.check`)
+
+| Id | Meaning |
+| --- | --- |
+| `enabled` | The owner opted in. |
+| `storage` | `state_dir/managed-agents.db` opened (a damaged file is moved aside as `*.corrupt-<stamp>`; a newer schema leaves it untouched and managed agents off). |
+| `browser` | A browser tab can be opened: the Integrated Browser (default) or an installed Chrome (`adapter: "installed"`, optional `chromePath`, optional `userDataDir`). |
+| `signedIn` | ChatGPT is signed in, proven by the page's own session check plus the composer (never by a cookie read). A challenge is reported, never solved. |
+| `connector` | The non-sending **preflight**: a fresh Temporary Chat, the connector's `@name` typed (not sent), a structured mention recognised, the composer cleared. `connectorName` is configuration (no default; empty means not ready); `connectorAppId` is optional. |
+
+Each failure is an error naming the missing prerequisite (not signed in, connector "X" not found, challenge, browser
+unavailable, `profile_in_use`). Nothing is silently substituted.
+
+## Flow
+
+1. The parent calls `agent_spawn {provider: "chatgpt-web", automation: "unattended", prompt, scopes?, parentId?,
+   idempotencyKey?, timeoutMs?}`. It needs the usual approval, which shows the **whole task** (prompts over 4000
+   characters are refused because they cannot be shown completely), the scopes and the word "AUTONOMOUS"; it is never
+   covered by a session grant. `scopes` is a subset of the caller's own categories (`read`, `write`, `execute`,
+   `network`; default all of them; `control` is never delegated). `timeoutMs` bounds the agent's total running time; at
+   the deadline it is cancelled.
+2. The manager persists the agent and issues a one-time 256-bit **claim secret** (only its hash is stored). The runtime
+   opens one isolated tab per attempt (owner `managed-agents`, bound to the workspace generation), opens a Temporary
+   Chat, verifies the connector and types the **bootstrap** (agent id, workspace, claim token, rules, recovery text on
+   a retry) plus the task, and presses Send exactly once.
+3. The model calls **`agent_claim {agentId, claimToken}`** through your connector (tunnel, OAuth or bearer). It needs an
+   MCP session: the claim binds `(principal, session)` to the attempt in one atomic compare-and-consume. Every failure
+   (forged, expired, replayed, from the parent's own session, wrong attempt, fenced, stateless, session already bound)
+   returns the same `claim rejected`; the private reason is only in the audit trail. The owner view shows how the child
+   connected (`claimedVia`).
+4. A bound session is a *child*. On every call its authority is re-derived from stored state: the session must be bound to
+   the current claimed attempt, the agent `working`, the workspace and generation unchanged and the tool delegable and
+   in scope (`docs/tools.md`, "Managed child tools"). A fenced, finished or replaced child can call nothing, and never
+   reverts to the connector owner's rights. Full Control and session grants skip prompts, never the claim or the scopes;
+   effectful calls still ask the owner and the prompt carries `agentId` and `attempt`.
+5. The child reports with `agent_reasoning` (progress line), `agent_checkpoint` (recovery note) and ends the turn with
+   **`agent_complete {status, summary, resultMarkdown}`**. This is the only result: it is stored as **child-attested**,
+   never "verified". An identical repeat is idempotent, a different one is refused. The text on the page is never the
+   result; it is kept as a bounded, untrusted diagnostic (`lastVisibleReply`, owner view and `agent_get`).
+6. The parent reads it with `agent_get` / `agent_wait` (long poll, `timeoutMs` 1-60 s; `working` is never completion),
+   continues with `agent_send` (a follow-up typed into the **same chat**: same attempt, same session, no new claim) and
+   stops it with `agent_cancel` (fence first, then stop generation and close the tab; the answer says whether the tab was
+   confirmed closed). `agent_list` appends a `managedAgents` array. `agent_revive` is refused for a managed id. MCP Tasks
+   map `magent-` task ids to the same state.
+
+## Recovery semantics
+
+- **No completion.** A final answer on the page without an accepted `agent_complete` waits the grace
+  (`noCompletionGraceMs`, default 30 s) for a late call, then ends the attempt as `no_completion` and follows the normal
+  retry policy. After the retries the agent is `failed`; it is never completed from page text.
+- **Retry** opens a NEW Temporary Chat with the original task, the checkpoint and the server-observed journal (changed
+  paths, operation ids and outcomes: advisory hints, never proof) and a notice that earlier effects are unknown. The old
+  attempt is fenced first and its session can never act again. Commands are never replayed.
+- **Ambiguous Send** (`submission_ambiguous`) is never resent: the agent fails. Authentication, connector mismatch,
+  challenge, model/effort mismatch, UI contract and rate-limit errors fail without a retry (the reason is the code);
+  upstream errors and an unprovable completion retry.
+- **Timers** (policy defaults): claim deadline 2 min, inactivity 10 min since the last *completed* child response,
+  absolute ceiling 30 min, 3 attempts per turn with 2-30 s backoff, idle TTL 10 min, 15 s to confirm a killed tab
+  (otherwise the agent is `unknown`). The tab of a finished turn stays for follow-ups until the idle TTL, then closes
+  after `responseGraceMs` (default 8 s).
+- **Workspace change, deactivation, restart.** A generation change interrupts every managed agent and closes its tab;
+  they are blockers for deactivation (`managed_agent` operations, Stop-eligible); a gateway restart marks live agents
+  `interrupted` (never resumed; committed results stay readable); OAuth revocation cancels that principal's agents and
+  the agents whose child connected through it.
+
+## Limits and owner surface
+
+Up to `maxAgents` (1-4, default 2) at once, 16 queued, one child level, 16 live per principal, 7 days / 200 finished
+agents kept. IPC (owner only, never an MCP tool): `managed.status`, `managed.configure`, `managed.check`,
+`agents.managed.list|get|cancel`. The owner view never contains a secret, a hash, a prompt or a claim token.
+
+## Browser choice and the persistent profile
+
+`adapter: "integrated"` (default) uses the editor's Integrated Browser. `adapter: "installed"` uses Google Chrome:
+without `userDataDir` every attempt gets a throw-away browser (useful only against local fixtures); with `userDataDir` (an
+absolute path, never your personal Chrome profile, no `..`) every attempt is one more tab of the ONE Chrome that owns that
+profile. That Chrome is reused or attached to when it already runs with CodeMCP's debugging port, started visibly (no
+`--headless`, no automation flag) on a reserved loopback port otherwise, and never competes with another owner: a Chrome
+that holds the profile without a reachable endpoint (for example one opened for sign-in with no debugging flag) is reported
+as `profile_in_use` and left alone. Closing an attempt closes only its tab; the browser stops only when the gateway that
+started it shuts down.
+
+## Tested
+
+Gateway end to end with the real driver and a real headless browser against a local fixture page (a labelled test double
+of the ChatGPT DOM): spawn, preflight, one Send, claim through a second ingress, tools reaching the host with agent and
+attempt, completion, follow-up, cancel and tab release; missing sign-in and connector; ambiguous Send; page answer without
+completion. Logic cases (claims, scopes, handoff, retry, recovery, restart, isolation, deactivation, revocation) run the
+real gateway with a scripted "driver + tab" double. **Not verified:** the live ChatGPT site, a real connector over a real
+tunnel or OAuth, and the Integrated Browser for managed tabs (see [support-matrix.md](support-matrix.md)).

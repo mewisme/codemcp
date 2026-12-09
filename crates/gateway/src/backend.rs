@@ -210,7 +210,48 @@ impl HubBackend {
                     "the workspace is being released; no new work is accepted",
                 ));
             }
+            let managed_rt = self.hub.managed();
+            let caller_kind = match &managed_rt {
+                Some(rt) => rt.caller_kind(ctx)?,
+                None => crate::managed_tools::Caller::Normal,
+            };
+            let route = crate::managed_tools::route(tool.name, &args)?;
+            match &caller_kind {
+                crate::managed_tools::Caller::Child(a) => {
+                    crate::managed_authority::authorize(tool.name, tool.category, &args, a)?;
+                }
+                crate::managed_tools::Caller::Draining(_) => {
+                    if tool.name != "agent_complete" {
+                        return Err(ProtocolError::new(
+                            ErrorCode::InvalidRequest,
+                            "this managed agent already reported its completion",
+                        ));
+                    }
+                }
+                crate::managed_tools::Caller::Normal => {
+                    if crate::managed_authority::is_child_tool(tool.name) {
+                        return Err(ProtocolError::new(
+                            ErrorCode::InvalidRequest,
+                            "this tool is only available to a managed agent after agent_claim",
+                        ));
+                    }
+                }
+            }
             let mut env = self.bind(ctx, tool, args)?;
+            if let crate::managed_tools::Caller::Child(a) | crate::managed_tools::Caller::Draining(a) =
+                &caller_kind
+            {
+                if env.workspace_identity != a.workspace_identity
+                    || u64::try_from(a.generation).ok() != Some(env.activation_generation)
+                {
+                    return Err(ProtocolError::new(
+                        ErrorCode::WorkspaceChanged,
+                        "the workspace changed after this managed agent was started; its authority ended",
+                    ));
+                }
+                env.agent_id = Some(a.agent_id.clone());
+                env.attempt_generation = u64::try_from(a.attempt).ok();
+            }
             operation.clone_from(&env.operation_id);
             generation = env.activation_generation;
             self.hub.ops.annotate(
@@ -246,6 +287,20 @@ impl HubBackend {
             recorded = true;
             let hub = Arc::clone(&self.hub);
             let browser = tool.name.starts_with("browser_");
+            let managed = self.hub.managed();
+            let managed_route = !matches!(
+                route,
+                crate::managed_tools::Route::Host | crate::managed_tools::Route::List
+            );
+            let (ctx_task, list_args, env_keep) =
+                (ctx.clone(), env.args.clone(), env.clone());
+            let child_call = match (&caller_kind, &managed) {
+                (crate::managed_tools::Caller::Child(a), Some(rt)) => {
+                    rt.begin_child_call(ctx, &env.operation_id)?;
+                    Some(a.clone())
+                }
+                _ => None,
+            };
             let (name, category, principal, op, generation, approval, fp) = (
                 tool.name,
                 tool.category.as_str(),
@@ -262,9 +317,32 @@ impl HubBackend {
                         browser_exec(&runner.browser, &env).await
                     })
                     .await
+                } else if managed_route {
+                    match managed.clone() {
+                        Some(rt) => {
+                            let (hub2, ctx2) = (Arc::clone(&hub), ctx_task.clone());
+                            hub.execute_local(env, move |env| async move {
+                                rt.dispatch(&hub2, &ctx2, &env, route).await
+                            })
+                            .await
+                        }
+                        None => Err(ProtocolError::new(
+                            ErrorCode::UnsupportedCapability,
+                            "managed agents are not available",
+                        )),
+                    }
+                } else if route == crate::managed_tools::Route::List {
+                    let host = hub.execute(env).await;
+                    match &managed {
+                        Some(rt) => rt.merge_list(&ctx_task, &list_args, host),
+                        None => host,
+                    }
                 } else {
                     hub.execute(env).await
                 };
+                if let (Some(a), Some(rt)) = (&child_call, &managed) {
+                    rt.end_child_call(&ctx_task, &op, a, &env_keep, &r);
+                }
                 hub.audit.record(AuditEvent {
                     seq: 0,
                     at_unix_ms: now_ms(),
@@ -616,6 +694,15 @@ impl Backend for HubBackend {
                 self.limiter
                     .check(&ctx.caller, codemcp_protocol::Category::Read)?;
                 let env = self.bind_named(ctx, name, cat, json!({"taskId": task_id}))?;
+                if task_id.starts_with("magent-") {
+                    let rt = self.hub.managed().ok_or_else(|| {
+                        ProtocolError::new(ErrorCode::InvalidRequest, "unknown task")
+                    })?;
+                    let v = rt
+                        .task_op(ctx, op, task_id, &env.workspace_identity)
+                        .await?;
+                    return Ok(json!({"structuredContent": v}));
+                }
                 self.hub.execute(env).await
             }
             .await

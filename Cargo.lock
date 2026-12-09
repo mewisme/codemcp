@@ -402,6 +402,7 @@ name = "codemcp-gateway"
 version = "0.1.0"
 dependencies = [
  "axum",
+ "codemcp-agents",
  "codemcp-browser",
  "codemcp-cloudflare",
  "codemcp-coordinator",

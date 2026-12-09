@@ -43,6 +43,7 @@ pub struct Running {
     pub cfg: Config,
     accept: JoinHandle<()>,
     sweeper: JoinHandle<()>,
+    ticker: JoinHandle<()>,
     _lock: OwnerLock,
 }
 
@@ -73,8 +74,22 @@ fn open_db(cfg: &Config) -> Result<(Coordinator, bool), StartError> {
     }
 }
 
+/// Test hooks for [`start_with`]. Empty in production.
+#[doc(hidden)]
+#[derive(Default, Clone)]
+pub struct StartOptions {
+    /// Seams of the managed agent runtime.
+    pub managed: crate::managed::Seams,
+}
+
 /// Becomes the owner and starts serving. Must run inside a Tokio runtime.
 pub async fn start(cfg: Config) -> Result<Running, StartError> {
+    start_with(cfg, StartOptions::default()).await
+}
+
+/// [`start`] with test hooks.
+#[doc(hidden)]
+pub async fn start_with(cfg: Config, options: StartOptions) -> Result<Running, StartError> {
     cfg.ensure_state_dir()?;
     let lock = match try_owner_lock(&cfg.lock_path())? {
         LockOutcome::Acquired(l) => l,
@@ -101,6 +116,10 @@ pub async fn start(cfg: Config) -> Result<Running, StartError> {
     if held {
         hub.start_holder_grace();
     }
+    let managed =
+        crate::managed::ManagedRuntime::open(Arc::downgrade(&hub), &cfg.state_dir, options.managed);
+    hub.set_managed(Arc::clone(&managed));
+    let ticker = managed.start();
     let accept = tokio::spawn(accept_loop(Arc::clone(&hub), listener));
     // Browser sessions belong to one workspace generation: when the lease changes or ends they are closed.
     let sweeper = {
@@ -113,6 +132,9 @@ pub async fn start(cfg: Config) -> Result<Running, StartError> {
                     .ok()
                     .filter(|l| l.state == State::Active)
                     .and_then(|l| u64::try_from(l.generation).ok());
+                if let Some(m) = hub.managed() {
+                    m.fence_workspace(current.and_then(|g| i64::try_from(g).ok()));
+                }
                 hub.browser.fence(current).await;
             }
         })
@@ -167,6 +189,7 @@ pub async fn start(cfg: Config) -> Result<Running, StartError> {
         cfg,
         accept,
         sweeper,
+        ticker,
         _lock: lock,
     })
 }
@@ -177,7 +200,12 @@ impl Running {
         self.accept.abort();
         self.sweeper.abort();
         self.http.stop();
+        if let Some(m) = self.hub.managed() {
+            m.shutdown().await;
+        }
+        self.ticker.abort();
         self.hub.browser.shutdown().await;
+        self.hub.browser.stop_shared().await;
         if let Some(t) = self.hub.tunnel_manager() {
             t.shutdown().await;
         }

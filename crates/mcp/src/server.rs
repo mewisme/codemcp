@@ -348,7 +348,11 @@ impl McpServer {
                 other => other.to_string(),
             },
             scopes: ing.scopes.map(<[Category]>::to_vec),
-            session: if era == Era::Legacy { ing.session.map(str::to_owned) } else { None },
+            session: if era == Era::Legacy {
+                ing.session.map(str::to_owned)
+            } else {
+                None
+            },
             tasks: era == Era::Modern && declares_tasks(meta),
         };
         let not_found = |id: Value| {

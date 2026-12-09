@@ -46,8 +46,29 @@ host fences again and aborts running work on a lease change. A stale request fai
 | Credentials and profiles | No cookie, storage or token is read, logged, returned to MCP clients or copied between profiles; provider sign-in uses the editor's own browser storage or one persistent profile per provider under the gateway's state directory, removed by Forget | `providers_http.rs`, `real_browser.rs` (profile persists, exclusive, not shared) |
 | Installed browsers | Off by default; scanning reads the file system only; a user-writable program is probed only after consent naming the file; never started because the Integrated Browser failed | `crates/browser/tests/discovery.rs`, `browser_http.rs` |
 | Chat output | A provider reply is untrusted text with `authority: none`: it is stored and returned with provenance and cannot run tools, edit files, commit or approve; no program or model API is used | `crates/agents/tests/conversation.rs`, `extensions/codemcp/test/exclusions.test.ts`, the decoy-program trap in `agents.test.ts` |
-| Provider terms | Unattended use of ChatGPT Web and Claude Chat is blocked by their terms (reviewed 2026-12-09, `docs/provider-terms.md`); tasks wait for the person | `conversation.rs`, `agents.test.ts` |
+| Provider terms | Unattended use of ChatGPT Web and Claude Chat is blocked by their terms; the opt-in managed ChatGPT Web agent below is a documented, owner-directed exception (reviewed 2026-12-09, `docs/provider-terms.md`); tasks wait for the person | `conversation.rs`, `agents.test.ts` |
 | Git and edits | Commits contain exactly the approved content; edited URIs are canonical and re-checked at apply; saves are observed per file | `gitops.test.ts`, `catalog.test.ts` |
+
+## Managed agent security (opt-in, autonomous)
+
+Managed ChatGPT Web agents (`docs/agents.md`) are the one place where CodeMCP drives a consumer web UI by script. They are
+off by default and documented as against OpenAI's terms as written (`docs/provider-terms.md`). Tests: `crates/gateway/tests/managed_logic.rs`
+(real gateway, scripted "driver + tab" double), `managed_flow.rs` (real driver and headless browser against a local fixture),
+`crates/browser/tests/managed_profile.rs` (persistent profile), `crates/agents/tests/managed_*.rs` (manager).
+
+| Concern | What holds | Where it is enforced / tested |
+| --- | --- | --- |
+| Opt-in and terms risk | Off by default; enabling needs `acknowledgeTerms: true`; a stored `enabled` without the acknowledgement time is not trusted; spawn while off is an actionable `UnsupportedCapability` | `managed_config.rs` tests; `spawn_is_gated_by_the_opt_in_the_readiness_and_the_provider` |
+| Claim forgery, replay, oracle | 256-bit one-time secret (hash only), atomic compare-and-consume, one `(principal, session)` per attempt, one generic `claim rejected` for every failure, private reason only in the audit trail; stateless requests, the parent's own session and a session bound elsewhere cannot claim; the secret appears only in the typed bootstrap | `claims_that_are_not_the_one_child_session_fail_with_one_generic_message`, `an_expired_claim_is_rejected_and_a_stalled_claim_is_retried_in_a_new_chat`, manager tests |
+| Child over-reach | Authority re-derived from stored state on every call; delegable-tool table (`managed_authority.rs`, every tool classified), scopes subset of the parent's, never `control`; workspace and generation re-checked before dispatch; a fenced or finished child can call nothing and never regains the connector owner's rights; Full Control and session grants skip prompts only | `a_child_can_only_do_what_its_scopes_and_the_table_allow_and_only_in_its_workspace`, `effectful_child_calls_ask_the_owner_with_the_agent_on_the_prompt` |
+| Page text as authority | Only an accepted `agent_complete` completes a turn and it is labelled child-attested; page text is a bounded untrusted `lastVisibleReply`; a final answer without a completion is retried then failed | `a_page_that_says_done_completes_nothing_and_is_retried_then_failed`, `an_ambiguous_send_is_never_resent_and_a_page_answer_alone_completes_nothing` |
+| Double submission | An ambiguous Send is never resent; retries open a new Temporary Chat only after the old attempt was fenced and its tab confirmed closed | `driver_failures_map_to_retry_or_failure_and_an_ambiguous_send_is_never_resent` |
+| Replay after a crash or retry | The checkpoint and the server-observed journal are advisory hints with an "effects unknown" notice; nothing is replayed; a restart interrupts live agents and keeps committed results | `a_replacement_attempt_gets_the_checkpoint_and_the_journal_as_hints_and_nothing_is_replayed`, `terminal_results_survive_a_restart_and_running_agents_are_interrupted_not_resumed` |
+| Cross-principal access | Ownership by principal; foreign ids are indistinguishable from unknown ones, also for MCP Tasks | `agents_belong_to_their_principal` |
+| Stale authority | Workspace change, deactivation and OAuth revocation fence agents first, then close their tabs; managed agents block deactivation and are Stop-eligible | `the_owner_sees_agents_without_secrets_and_a_running_agent_blocks_deactivation`, `revoking_a_principal_fences_its_children_and_cancel_by_the_owner_works` |
+| Secrets in views | The owner view and the parent view contain no claim token, hash or prompt text | same tests |
+| Browser profile | One persistent profile (absolute, never the personal Chrome profile), one owner (attach or `profile_in_use`, never a competitor), explicit loopback debugging port, no `--headless`/`--enable-automation` on the real profile, tabs closed without closing the browser, profile never deleted; cookies and storage are never read or logged | `managed_profile.rs`, `managed_config.rs` |
+| Residual | The live ChatGPT page is not verified by tests (selectors tuned by hand, may break); an owner who enables this accepts the account and terms risk | `docs/support-matrix.md` |
 
 ## Threat model
 
