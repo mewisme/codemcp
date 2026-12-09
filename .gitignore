@@ -12,3 +12,4 @@ dist-types/
 extensions/ui/bin/
 extensions/workspace/native/
 dist-vsix/
+spikes/topology/gen/
