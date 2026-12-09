@@ -62,8 +62,8 @@ The page names what is true: *Configured*, *Connecting*, *Waiting for remote con
 means the connector is registered and Cloudflare sent its routes; it does not mean the public hostname was tried end to end. If the
 gateway serves a different hostname than the setting, the page says so.
 
-Once a hostname is saved, the page shows the Dashboard route to create: the hostname (with Copy) and `http://127.0.0.1:53138` as a
-**Dashboard compatibility hint only**. The connector answers requests inside the gateway and never contacts that address; nothing listens on it,
+The page always shows the **Service URL** the Dashboard route asks for, with Copy (the OAuth loopback origin when the gateway has one,
+otherwise `http://127.0.0.1:53138`), and once a hostname is saved the hostname to create; the Service URL is a **Dashboard compatibility hint only**. The connector answers requests inside the gateway and never contacts that address; nothing listens on it,
 and the deprecated `named.originPort` stays ignored and is not shown as a control.
 
 ## Quick Tunnel (development only)
