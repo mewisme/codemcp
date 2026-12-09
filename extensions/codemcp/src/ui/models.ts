@@ -392,7 +392,7 @@ const STATUS_WORDS: Record<string, string> = {
 export function browserProviderNodes(browser: BrowserStatus | undefined, providers: ProviderRow[] | undefined, now: number, error?: string): Node[] {
   if (!browser || !providers) return [node("bp.none", "Browser & providers unavailable", "degraded", error ?? "the gateway has not answered yet")];
   const out: Node[] = [];
-  const be = node("bp.backend", "Browser backend", undefined, browser.backend === "external" ? "installed browser (you chose it)" : "Integrated Browser (default)", { icon: "browser" });
+  const be = node("bp.backend", "Browser backend", undefined, browser.backend === "external" ? "installed browser (you chose it)" : "Integrated Browser (default)", { icon: "browser", context: "bp.backend" });
   be.children = browser.adapters.map((a) => {
     const state = a.state === "available" ? "connected" : a.state === "disabled" ? "inactive" : a.state === "requires_user_action" ? "degraded" : "unsupported";
     return node(`bp.adapter.${a.adapter}`, a.adapter === "integrated" ? "Integrated Browser" : "Installed browser", state, `${a.state}${a.reason ? `: ${a.reason}` : ""}`, { context: `bp.adapter.${a.adapter}` });

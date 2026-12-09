@@ -342,27 +342,32 @@
       {
         "command": "codemcp.browser.chooseBackend",
         "title": "Browser: Choose Backend…",
-        "category": "CodeMCP"
+        "category": "CodeMCP",
+        "icon": "$(settings-gear)"
       },
       {
         "command": "codemcp.browser.chooseInstalled",
         "title": "Browser: Choose Installed Browser…",
-        "category": "CodeMCP"
+        "category": "CodeMCP",
+        "icon": "$(folder-opened)"
       },
       {
         "command": "codemcp.browser.rescan",
         "title": "Browser: Rescan Installed Browsers",
-        "category": "CodeMCP"
+        "category": "CodeMCP",
+        "icon": "$(refresh)"
       },
       {
         "command": "codemcp.browser.test",
         "title": "Browser: Test the Chosen Backend",
-        "category": "CodeMCP"
+        "category": "CodeMCP",
+        "icon": "$(beaker)"
       },
       {
         "command": "codemcp.browser.disableInstalled",
         "title": "Browser: Turn Installed Browsers Off",
-        "category": "CodeMCP"
+        "category": "CodeMCP",
+        "icon": "$(circle-slash)"
       }
     ],
     "configuration": [
@@ -727,6 +732,31 @@
           "command": "codemcp.cloudflare.stopQuick",
           "when": "view == codemcp.tunnels && viewItem == tun.cfquick.on",
           "group": "inline@1"
+        },
+        {
+          "command": "codemcp.browser.chooseBackend",
+          "when": "view == codemcp.providers && viewItem == bp.backend",
+          "group": "inline@0"
+        },
+        {
+          "command": "codemcp.browser.test",
+          "when": "view == codemcp.providers && viewItem == bp.backend",
+          "group": "inline@1"
+        },
+        {
+          "command": "codemcp.browser.chooseInstalled",
+          "when": "view == codemcp.providers && viewItem == bp.backend",
+          "group": "1_installed@1"
+        },
+        {
+          "command": "codemcp.browser.rescan",
+          "when": "view == codemcp.providers && viewItem == bp.backend",
+          "group": "1_installed@2"
+        },
+        {
+          "command": "codemcp.browser.disableInstalled",
+          "when": "view == codemcp.providers && viewItem == bp.backend",
+          "group": "9_cleanup"
         }
       ]
     }
