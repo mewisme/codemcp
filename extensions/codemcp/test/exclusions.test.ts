@@ -18,7 +18,7 @@ function walk(dir: string, out: string[] = []): string[] {
 }
 
 const sources = [...walk(join(root, "crates")), ...walk(join(root, "extensions")), ...walk(join(root, "scripts")), ...walk(join(root, "packages")), join(root, "package.json")]
-  .filter((p) => !/(crates[\\/]agents[\\/]tests[\\/]conversation\.rs|extensions[\\/]codemcp[\\/]test[\\/]agents\.test\.ts)$/.test(p)); // these tests name the programs on purpose: one scans for them, one plants decoys
+  .filter((p) => !/(crates[\\/]agents[\\/]tests[\\/]conversation\.rs|extensions[\\/]codemcp[\\/]test[\\/]agents\.test\.ts|scripts[\\/]verify-vsix\.mjs)$/.test(p)); // these name the excluded things on purpose: one scans for them, one plants decoys, one is the packaging check that fails on them
 const grep = (re: RegExp): string[] => sources.filter((p) => re.test(readFileSync(p, "utf8"))).map((p) => relative(root, p).replace(/\\/g, "/"));
 
 describe("excluded designs stay excluded", () => {

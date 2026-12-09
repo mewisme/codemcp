@@ -29,6 +29,13 @@ mkdirSync(join(stage, "host"), { recursive: true });
 const helperVsix = join(work, "helper.vsix");
 execFileSync(process.execPath, [join(root, "node_modules/@vscode/vsce/vsce"), "package", "--no-dependencies", "--allow-missing-repository", "--skip-license", "-o", helperVsix], { cwd: stage, stdio: "ignore" });
 
+const extDir = `~/.${flavour === "cursor" ? "cursor" : "vscode"}-server/extensions`;
+// Removing the directories is not enough: the server also keeps a registry (extensions.json) and an obsolete list, and it refuses to
+// reinstall a version it still lists ("restart before reinstalling"). Drop exactly the entries of the two extensions this test installs.
+const forgetInstalled = () => wsl(`cd ${extDir} 2>/dev/null && node -e 'const fs=require("fs");const mine=(s)=>/^(mewisme\\.codemcp|codemcp-test\\.codemcp-test-helper)(-|$)/.test(s);try{const j=JSON.parse(fs.readFileSync("extensions.json","utf8")).filter((e)=>!mine(e.identifier.id));fs.writeFileSync("extensions.json",JSON.stringify(j))}catch{}try{const o=JSON.parse(fs.readFileSync(".obsolete","utf8"));for(const k of Object.keys(o))if(mine(k))delete o[k];fs.writeFileSync(".obsolete",JSON.stringify(o))}catch{}' || true`);
+{
+  try { wsl(`rm -rf ${extDir}/mewisme.codemcp-* ${extDir}/codemcp-test.codemcp-test-helper-*`); forgetInstalled(); } catch { /* nothing installed yet */ }
+}
 const remoteRoot = `/tmp/codemcp-it-${Date.now()}`;
 const out = `${remoteRoot}/out.json`;
 wsl(`mkdir -p ${remoteRoot}/workspace ${remoteRoot}/state && printf 'hello\\n' > ${remoteRoot}/workspace/a.txt`);
@@ -48,7 +55,6 @@ if (res) {
   console.log(r.ok ? `PASS remote workspace host (suite-smoke, installed ${flavour} server extension)` : `FAIL ${r.error}`);
 } else console.log("FAIL timeout waiting for the remote window");
 // The server's uninstall command does not find VSIX installs reliably; remove exactly the two directories this run installed.
-const extDir = `~/.${flavour === "cursor" ? "cursor" : "vscode"}-server/extensions`;
-try { wsl(`rm -f /tmp/codemcp-it-trigger.json; rm -rf ${extDir}/mewisme.codemcp-* ${extDir}/codemcp-test.codemcp-test-helper-* ${remoteRoot}`); } catch { /* best effort */ }
+try { wsl(`rm -f /tmp/codemcp-it-trigger.json; rm -rf ${extDir}/mewisme.codemcp-* ${extDir}/codemcp-test.codemcp-test-helper-* ${remoteRoot}`); forgetInstalled(); } catch { /* best effort */ }
 rmSync(work, { recursive: true, force: true });
 process.exit(ok ? 0 : 1);
