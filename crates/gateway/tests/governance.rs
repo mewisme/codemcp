@@ -594,3 +594,35 @@ async fn a_mode_that_now_refuses_wins_over_a_prompt_that_was_open() {
     );
     g.shutdown().await;
 }
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn an_untrusted_workspace_refuses_in_every_mode_and_reads_are_not_special() {
+    // The workspace host answers UntrustedWorkspace to everything but workspace_info (as the real host does).
+    let dir = temp_state_dir("gov-untrusted");
+    let g = start(cfg(&dir)).await.unwrap();
+    let r: Responder = Arc::new(|e| match e.method.as_deref() {
+        Some("ui.approve") => Some(Ok(json!({
+            "approvalId": e.payload["approvalId"], "fingerprint": e.payload["fingerprint"], "decision": "allowOnce"
+        }))),
+        Some("host.exec") if e.payload["tool"] != "workspace_info" => Some(Err((
+            codemcp_protocol::ErrorCode::UntrustedWorkspace,
+            "this workspace is not trusted".into(),
+        ))),
+        _ => Some(Ok(
+            json!({"content": [{"type": "text", "text": "ok"}], "structuredContent": {}}),
+        )),
+    });
+    let w = Client::connect(&dir, "wa", r).await;
+    w.register("/proj/a").await;
+    w.activate().await;
+    let m = mcp(&dir);
+    for mode in ["ask", "trusted_workspace", "full_control"] {
+        set_mode(&w, mode).await;
+        tokio::time::sleep(Duration::from_millis(520)).await;
+        for (tool, args) in [sample("write"), sample("execute")] {
+            let res = call(&m, tool, args).await;
+            assert_eq!(code(&res), "UntrustedWorkspace", "{mode}/{tool}: {res}");
+        }
+    }
+    g.shutdown().await;
+}

@@ -559,3 +559,60 @@ async fn real_quick_tunnel_end_to_end() {
     );
     g.shutdown().await;
 }
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn full_control_never_widens_what_a_tunnel_may_call() {
+    let dir = temp_state_dir("cf-fullcontrol");
+    // A read-only Named Tunnel caller, and a Quick Tunnel (read only by construction).
+    let (g, _o, url, w) = named_origin(&dir, vec![Category::Read]).await;
+    let set = w
+        .request(
+            "policy.set",
+            json!({"mode": "full_control", "confirmed": true}),
+        )
+        .await;
+    assert_eq!(set.payload["mode"], "full_control", "{set:?}");
+    let auth = vec![("cf-access-jwt-assertion", token(json!({})))];
+    let tools: Value = rpc(&url, HOST, &auth, "tools/list", json!({}))
+        .await
+        .json()
+        .await
+        .unwrap();
+    let names: Vec<&str> = tools["result"]["tools"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|t| t["name"].as_str().unwrap())
+        .collect();
+    assert!(
+        !names.contains(&"run_command") && !names.contains(&"write_file"),
+        "{names:?}"
+    );
+    for (tool, args) in [
+        ("run_command", json!({"command": "echo hi"})),
+        ("write_file", json!({"path": "a.txt", "content": "x"})),
+        ("browser_open", json!({"url": "https://example.com/"})),
+    ] {
+        let r: Value = rpc(
+            &url,
+            HOST,
+            &auth,
+            "tools/call",
+            json!({"name": tool, "arguments": args}),
+        )
+        .await
+        .json()
+        .await
+        .unwrap();
+        assert_eq!(
+            r["result"]["structuredContent"]["error"]["code"], "Forbidden",
+            "{tool}: Full Control does not widen the scopes of the connection: {r}"
+        );
+    }
+    assert_eq!(
+        w.exec_seen.load(std::sync::atomic::Ordering::Relaxed),
+        0,
+        "nothing reached the workspace"
+    );
+    g.shutdown().await;
+}
