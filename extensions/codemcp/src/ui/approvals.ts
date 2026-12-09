@@ -26,8 +26,8 @@ export interface ApprovalDeps {
   trusted(): Promise<boolean>;
   /** The lease this window currently holds, if any. */
   lease(): { generation: number; workspaceIdentity: string } | undefined;
-  /** Shows the native prompt and returns the user's choice; any dismissal must resolve to `deny`. */
-  prompt(req: ApprovalRequest): Promise<Decision>;
+  /** Shows the prompt and returns the user's choice; any dismissal must resolve to `deny`, and the surface must close when `signal` aborts. */
+  prompt(req: ApprovalRequest, signal: AbortSignal): Promise<Decision>;
   log(line: string): void;
 }
 
@@ -70,6 +70,7 @@ export class Approvals {
   private chain: Promise<unknown> = Promise.resolve();
   private count = 0;
   private seq = 0;
+  private readonly live = new Set<AbortController>();
   private readonly waiting = new Map<number, { tool: string; principal: string; sinceUnixMs: number }>();
   /** Most recent decisions first (this window only; kept in memory, never persisted). */
   readonly history: { atUnixMs: number; tool: string; category: string; principal: string; result: "allowOnce" | "allowSession" | "deny" | "expired" | "refused" }[] = [];
@@ -101,19 +102,27 @@ export class Approvals {
     for (const l of this.listeners) l();
   }
 
+  /** Denies every request still pending (queued or on screen), e.g. when the workspace host disconnects or the lease is lost. */
+  cancelAll(): void {
+    for (const c of this.live) c.abort();
+  }
+
   handle(payload: unknown): Promise<Record<string, unknown>> {
     const req = parseRequest(payload);
     const key = ++this.seq;
+    const ac = new AbortController();
+    this.live.add(ac);
     this.waiting.set(key, { tool: req.tool, principal: req.principal, sinceUnixMs: this.d.now() });
     this.bump(1);
-    const run = this.chain.then(() => this.ask(req), () => this.ask(req));
+    const run = this.chain.then(() => this.ask(req, ac.signal), () => this.ask(req, ac.signal));
+
     this.chain = run.catch(() => undefined);
     return run
       .then(
         (r) => { this.record(req, r["decision"] as "allowOnce" | "allowSession" | "deny"); return r; },
         (e: unknown) => { this.record(req, e instanceof Error && /expired/.test(e.message) ? "expired" : "refused"); throw e; },
       )
-      .finally(() => { this.waiting.delete(key); this.bump(-1); });
+      .finally(() => { this.live.delete(ac); this.waiting.delete(key); this.bump(-1); });
   }
 
   private check(req: ApprovalRequest): void {
@@ -123,11 +132,15 @@ export class Approvals {
     if (!l || l.generation !== req.generation || l.workspaceIdentity !== req.workspaceIdentity) throw denied("the request belongs to a workspace that is no longer active in this window");
   }
 
-  private async ask(req: ApprovalRequest): Promise<Record<string, unknown>> {
+  private async ask(req: ApprovalRequest, signal: AbortSignal): Promise<Record<string, unknown>> {
+    const cancelled = (): ProtocolError => new ProtocolError("ApprovalDenied", "the approval request was cancelled");
+    if (signal.aborted) throw cancelled();
     this.check(req);
     if (!(await this.d.trusted())) throw new ProtocolError("UntrustedWorkspace", "this workspace is not trusted; commands and edits are disabled");
+    if (signal.aborted) throw cancelled();
     this.check(req); // the queue may have made us wait
-    const decision = await this.d.prompt(req);
+    const decision = await this.d.prompt(req, signal);
+    if (signal.aborted) throw cancelled(); // the host disconnected or the lease was lost while the surface was open
     try {
       this.check(req); // expiry or a handoff while the dialog was open invalidates the answer
     } catch (e) {

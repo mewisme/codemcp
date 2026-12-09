@@ -36,6 +36,19 @@ await build({
   legalComments: "none",
   logLevel: "info",
 });
+// The approval detail page: three buttons and Escape, nothing else.
+await build({
+  entryPoints: [join(dir, "webview", "approval-detail.ts")],
+  outfile: join(dir, "dist", "webview", "approval-detail.js"),
+  bundle: true,
+  platform: "browser",
+  format: "iife",
+  target: "es2022",
+  sourcemap: false,
+  minify: false,
+  legalComments: "none",
+  logLevel: "info",
+});
 const codicons = join(root, "node_modules", "@vscode", "codicons");
 mkdirSync(join(dir, "media", "codicons"), { recursive: true });
 for (const f of ["dist/codicon.css", "dist/codicon.ttf", "LICENSE"]) cpSync(join(codicons, f), join(dir, "media", "codicons", f.split("/").pop()));
