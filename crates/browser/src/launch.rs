@@ -147,6 +147,16 @@ pub(crate) async fn connect_integrated(ws: &str, adopt: bool) -> Result<Connecti
             });
         if let Some(target) = only {
             let page = attach(&cdp, &target).await.map_err(BrowserError::Failed)?;
+            // The editor starts its own page waiting for a debugger; until some client resumes it the page never finishes
+            // loading and its scripts do not run, so the person could not use it. Resuming is harmless when it is not waiting.
+            let _ = cdp
+                .call(
+                    "Runtime.runIfWaitingForDebugger",
+                    json!({}),
+                    Some(&page),
+                    CALL,
+                )
+                .await;
             return Ok(Connection {
                 cdp,
                 page,
