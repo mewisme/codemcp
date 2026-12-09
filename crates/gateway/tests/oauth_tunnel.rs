@@ -584,3 +584,30 @@ async fn with_a_named_tunnel_in_oauth_mode_oauth_uses_its_hostname_and_never_a_q
     e.g.shutdown().await;
     e.edge.shutdown();
 }
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn a_named_tunnel_in_access_mode_is_not_used_for_oauth_a_quick_tunnel_is() {
+    let host = "quiet-fake-tunnel.trycloudflare.com";
+    let (api, api_task) = fake_quick_api(host).await;
+    let e = boot_auto("oauth-auto-access", Some(api), true).await;
+    let r =
+        e.w.request(
+            "tunnel.cloudflare.configure",
+            json!({
+                "token": token(), "hostname": HOST, "authMode": "access",
+                "teamDomain": "acme.cloudflareaccess.com", "audience": "aud", "allowed": ["a@example.com"],
+            }),
+        )
+        .await;
+    assert!(r.error.is_none(), "{r:?}");
+    let r =
+        e.w.request("oauth.configure", json!({"enabled": true}))
+            .await;
+    assert!(r.error.is_none(), "{r:?}");
+    let st = e.w.request("oauth.status", json!({})).await.payload;
+    assert_eq!(st["ingress"], "quick", "{st}");
+    assert_eq!(st["issuer"], format!("https://{host}"));
+    e.g.shutdown().await;
+    e.edge.shutdown();
+    api_task.abort();
+}

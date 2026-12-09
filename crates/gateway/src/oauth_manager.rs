@@ -426,10 +426,9 @@ impl OAuthManager {
                 eff.public_url = Some(format!("https://{host}"));
                 Ok((eff, Ingress::Named))
             }
-            Some((host, _)) => Err(format!(
-                "The Named Tunnel for {host} is protected by Cloudflare Access, which OAuth clients cannot use. Switch the Named Tunnel to OAuth mode, or turn it off so a Quick Tunnel carries OAuth."
-            )),
-            None => {
+            // No Named Tunnel, or one in Access mode: its hostname is protected by Access, which OAuth clients cannot
+            // satisfy, so a Quick Tunnel carries OAuth instead (switching back as soon as the Named Tunnel is in OAuth mode).
+            _ => {
                 let url = cf.ensure_oauth_quick().await.map_err(|e| e.message)?;
                 eff.public_url = Some(url);
                 Ok((eff, Ingress::Quick))

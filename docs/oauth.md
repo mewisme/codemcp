@@ -95,8 +95,8 @@ When you do not enter your own URL, the gateway chooses the public address:
    start, so grants made for the old address are replaced (clients must be added again). It is separate from the read-only
    bearer Quick Tunnel of *Start Quick Tunnel…*.
 
-A Named Tunnel in `access` authMode is never reused: its hostname is protected by Cloudflare Access, which OAuth clients cannot
-satisfy. OAuth then reports that it needs the Named Tunnel switched to OAuth mode or turned off. An address you enter yourself
+A Named Tunnel in `access` authMode is never used for OAuth: its hostname is protected by Cloudflare Access, which OAuth clients
+cannot satisfy. OAuth uses a Quick Tunnel instead, and moves onto the Named Tunnel as soon as it is in OAuth mode. An address you enter yourself
 (*Use my own HTTPS URL…*) is left alone and nothing is published for it; a saved `*.trycloudflare.com` address is never kept as
 one. The editor asks the gateway to start OAuth after it has pushed the Named Tunnel settings, so a Quick Tunnel is not started
 and torn down at every launch.
@@ -146,7 +146,7 @@ separate tool. The steps:
    workspace shows `Denied: approved for another workspace`. To reconnect a revoked or expired client, run its own connect
    flow again and approve it again.
 
-The authentication mode on the same page chooses how clients reach CodeMCP: **OAuth**, **Bearer token (local)**, or **No
+The authentication mode on the same page chooses how clients reach CodeMCP: **OAuth**, **Bearer token (all connections)**, or **No
 authentication (local dev only — loopback only)**. No authentication needs a confirmation that states the risk, is refused
 while a tunnel or OAuth origin is configured, ends when the gateway restarts, and shows a warning on the page and in the sidebar
 while it is on. Changing the HTTPS URL changes the address every client was approved for: you are told first that every
