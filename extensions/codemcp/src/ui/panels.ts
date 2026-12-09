@@ -1,7 +1,14 @@
 import * as vscode from "vscode";
 import { sanitizeDiagnostic } from "@codemcp/protocol";
 import type { Approvals } from "./approvals.js";
-import { activityNodes, agentNodes, browserProviderNodes, workNodes, diagnosticsNodes, diagnosticsText, memoryNodes, mcpNodes, skillNodes, tunnelNodes, workspaceNodes, type ActivityFilter, type AgentRow, type BrowserStatus, type ProviderRow, type WorkOverview, type AuditRow, type Features, type GatewayInfo, type MemoryRow, type Node, type SkillRow, type UiState } from "./models.js";
+import { ControlCenter, CONTROL_CENTER_TYPE } from "./control-center.js";
+import { diagnosticsText, type AgentRow, type Features, type ProviderRow } from "./models.js";
+import { pageOf, freshView, topicsFor } from "./presentation/pages.js";
+import { ROUTES } from "./presentation/actions.js";
+import { agentSummary, taskTitle } from "./presentation/selectors.js";
+import { agentRows, providerRows, workspaceRows, type Node } from "./presentation/sidebar.js";
+import { providerName } from "./presentation/copy.js";
+import { PresentationStore, TOPICS, type Topic } from "./presentation/store.js";
 import type { Snapshot } from "./status.js";
 import { closeFinishedChats, copyPrompt, openPrivateChat, pasteReply, providerDisconnect, providerDone, providerForget, providerLogin, providerVerify, type FlowDeps, type ProviderRef, type TaskRef } from "./task-flow.js";
 
@@ -15,15 +22,24 @@ export interface PanelDeps {
   approvals(): Approvals | undefined;
   features(): Features;
   log(line: string): void;
+  extensionUri: vscode.Uri;
 }
 
 /** Tree over view-model nodes. Items carry accessibility labels and theme-token colors only. */
 export class NodeTree implements vscode.TreeDataProvider<Node>, vscode.Disposable {
   private readonly emitter = new vscode.EventEmitter<Node | undefined>();
   readonly onDidChangeTreeData = this.emitter.event;
-  constructor(private readonly build: () => Node[], private readonly expand = false) {}
+  private shown = "";
+  /** Redraws counted for the idle-refresh measurement. */
+  redraws = 0;
+  constructor(private readonly build: () => Node[]) {}
 
+  /** Redraws only when what would be drawn differs from what is: expansion, selection and focus survive refreshes. */
   refresh(): void {
+    const next = JSON.stringify(this.build());
+    if (next === this.shown) return;
+    this.shown = next;
+    this.redraws++;
     this.emitter.fire(undefined);
   }
 
@@ -36,7 +52,7 @@ export class NodeTree implements vscode.TreeDataProvider<Node>, vscode.Disposabl
   }
 
   getTreeItem(n: Node): vscode.TreeItem {
-    const state = n.children?.length ? (this.expand ? vscode.TreeItemCollapsibleState.Expanded : vscode.TreeItemCollapsibleState.Collapsed) : vscode.TreeItemCollapsibleState.None;
+    const state = n.children?.length ? (n.expanded === true ? vscode.TreeItemCollapsibleState.Expanded : vscode.TreeItemCollapsibleState.Collapsed) : vscode.TreeItemCollapsibleState.None;
     const item = new vscode.TreeItem(n.label, state);
     item.id = n.id;
     if (n.description) item.description = n.description;
@@ -53,99 +69,55 @@ export class NodeTree implements vscode.TreeDataProvider<Node>, vscode.Disposabl
   }
 }
 
-const POLL_MS = 3000;
 /** Tasks whose chat tab was already closed after they ended. */
 const closedChats = new Set<string>();
 
+const err = (e: unknown): string => sanitizeDiagnostic(e instanceof Error ? e.message : "request failed");
 
-/** Registers the management views, their data refresh, and their commands. */
-export function registerPanels(context: vscode.ExtensionContext, d: PanelDeps): { refresh(): void; model(name: string): Node[] } {
-  const data: { work?: WorkOverview; workError?: string; info?: GatewayInfo; infoError?: string; agents?: AgentRow[]; agentsError?: string; browser?: BrowserStatus; providers?: ProviderRow[]; providersError?: string; audit?: AuditRow[]; skills?: { list: SkillRow[]; problems: { location: string; reason: string }[] }; skillsError?: string; memory?: MemoryRow[]; memoryError?: string } = {};
-  let filter: ActivityFilter = { text: "" };
-  const state = (): UiState => {
-    const ap = d.approvals();
-    return { snapshot: d.snapshot(), info: data.info, infoError: data.infoError, agents: data.agents, agentsError: data.agentsError, audit: data.audit, approvals: { pending: ap?.pendingList() ?? [], history: ap?.history ?? [] }, features: d.features(), now: Date.now() };
-  };
+/** An id passed by a sidebar row (a node), a button (a string) or nobody (a Command Palette run). */
+function idOf(arg: unknown): string | undefined {
+  if (typeof arg === "string") return arg;
+  if (typeof arg === "object" && arg !== null) {
+    const ref: unknown = Reflect.get(arg, "ref");
+    if (typeof ref === "string") return ref;
+  }
+  return undefined;
+}
+
+/** Registers the three sidebar views, the Control Center and the commands behind both. */
+export function registerPanels(context: vscode.ExtensionContext, d: PanelDeps): { refresh(): void; model(name: string): Promise<unknown>; stats(): Record<string, number>; message(raw: unknown): Promise<unknown>; force: PresentationStore["force"] } {
+  const store = new PresentationStore({
+    snapshot: d.snapshot,
+    gateway: d.gateway,
+    host: d.host,
+    identity: d.identity,
+    approvals: () => ({ pending: d.approvals()?.pendingList() ?? [], history: d.approvals()?.history ?? [] }),
+    features: d.features,
+    now: () => Date.now(),
+    setTimeout: (fn, ms) => setTimeout(fn, ms),
+    clearTimeout: (h) => clearTimeout(h as ReturnType<typeof setTimeout>),
+    log: d.log,
+  });
   const trees = {
-    workspace: new NodeTree(() => workspaceNodes(d.snapshot())),
-    mcp: new NodeTree(() => mcpNodes(d.snapshot(), data.info, data.infoError)),
-    tunnels: new NodeTree(() => tunnelNodes(d.snapshot())),
-    providers: new NodeTree(() => browserProviderNodes(data.browser, data.providers, Date.now(), data.providersError), true),
-    agents: new NodeTree(() => agentNodes(data.agents, Date.now(), data.agentsError), true),
-    work: new NodeTree(() => workNodes(data.work, data.workError), true),
-    activity: new NodeTree(() => activityNodes(data.audit, state().approvals, filter, Date.now())),
-    skills: new NodeTree(() => skillNodes(data.skills?.list, data.skills?.problems, data.skillsError)),
-    memory: new NodeTree(() => memoryNodes(data.memory, data.memoryError)),
-    diagnostics: new NodeTree(() => diagnosticsNodes(state())),
+    workspace: new NodeTree(() => workspaceRows(store.state())),
+    agents: new NodeTree(() => agentRows(store.state())),
+    providers: new NodeTree(() => providerRows(store.state())),
   } as const;
   type Name = keyof typeof trees;
-  const views = Object.fromEntries(Object.entries(trees).map(([k, t]) => [k, vscode.window.createTreeView(`codemcp.${k}`, { treeDataProvider: t, showCollapseAll: k !== "workspace" })])) as Record<Name, vscode.TreeView<Node>>;
-  const visible = (n: Name): boolean => views[n].visible;
-  const attached = (): boolean => d.snapshot().link.state === "attached";
-  const err = (e: unknown): string => sanitizeDiagnostic(e instanceof Error ? e.message : "request failed");
+  const views = Object.fromEntries(Object.entries(trees).map(([k, t]) => [k, vscode.window.createTreeView(`codemcp.${k}`, { treeDataProvider: t })])) as Record<Name, vscode.TreeView<Node>>;
+  const SHOWS: Record<Name, Topic[]> = { workspace: [], agents: ["agents"], providers: ["providers"] };
+  const watch = store.watch([]);
+  const syncWatch = (): void => { watch.set((Object.keys(trees) as Name[]).filter((n) => views[n].visible).flatMap((n) => SHOWS[n])); };
 
-  const pull = async (force = false): Promise<void> => {
-    const jobs: Promise<void>[] = [];
-    if (attached() && (force || visible("mcp") || visible("diagnostics"))) {
-      jobs.push(d.gateway("gateway.info", {}).then((r) => { data.info = r as unknown as GatewayInfo; delete data.infoError; }, (e: unknown) => { delete data.info; data.infoError = err(e); }));
-    }
-    if (attached() && (force || visible("activity"))) {
-      jobs.push(d.gateway("audit.list", { limit: 200 }).then((r) => { data.audit = (r["events"] as AuditRow[] | undefined) ?? []; }, () => { delete data.audit; }));
-    }
-    if (attached() && (force || visible("providers"))) {
-      jobs.push(Promise.all([d.gateway("browser.status", {}), d.gateway("providers.list", {})]).then(([b, l]) => { data.browser = b as unknown as BrowserStatus; data.providers = (l["providers"] as ProviderRow[] | undefined) ?? []; delete data.providersError; }, (e: unknown) => { delete data.browser; delete data.providers; data.providersError = err(e); }));
-    }
-    const identity = d.identity();
-    if (identity && (force || visible("agents"))) {
-      jobs.push(d.host("agents.monitor", { identity }).then((r) => { data.agents = (r["agents"] as AgentRow[] | undefined) ?? []; delete data.agentsError; void closeFinishedChats({ gateway: d.gateway }, data.agents, closedChats); }, (e: unknown) => { delete data.agents; data.agentsError = err(e); }));
-    }
-    if (identity && (force || visible("work"))) {
-      jobs.push(d.host("inspect.work", {}).then((r) => { data.work = r as unknown as WorkOverview; delete data.workError; }, (e: unknown) => { delete data.work; data.workError = err(e); }));
-    }
-    await Promise.all(jobs);
-    for (const t of Object.values(trees)) t.refresh();
-  };
-  const loadSkills = async (): Promise<void> => {
-    try {
-      const r = await d.host("skills.list", {});
-      data.skills = { list: (r["skills"] as SkillRow[] | undefined) ?? [], problems: (r["problems"] as { location: string; reason: string }[] | undefined) ?? [] };
-      delete data.skillsError;
-    } catch (e) {
-      delete data.skills;
-      data.skillsError = err(e);
-    }
-    trees.skills.refresh();
-  };
-  const loadMemory = async (): Promise<void> => {
-    const identity = d.identity();
-    try {
-      if (!identity) throw new Error("this window is not attached to the gateway yet");
-      data.memory = (await d.host("memory.call", { identity, method: "list", args: { limit: 100 } }))["memories"] as MemoryRow[];
-      delete data.memoryError;
-    } catch (e) {
-      delete data.memory;
-      data.memoryError = err(e);
-    }
-    trees.memory.refresh();
+  const center = new ControlCenter({ store, extensionUri: d.extensionUri, log: d.log, run: (command, ...args) => vscode.commands.executeCommand(command, ...args) });
+  const redraw = (changed: ReadonlySet<Topic | "snapshot">): void => {
+    for (const n of Object.keys(trees) as Name[]) if (changed.has("snapshot") || SHOWS[n].some((t) => changed.has(t))) trees[n].refresh();
+    if (changed.has("agents")) { const rows = store.state().agents; if (rows) void closeFinishedChats({ gateway: d.gateway }, rows, closedChats); }
   };
 
-  const refreshAll = (): void => {
-    for (const t of Object.values(trees)) t.refresh();
-    void pull().catch((e: unknown) => d.log(`view refresh failed: ${err(e)}`));
-  };
-  const timer = setInterval(() => void pull().catch((e: unknown) => d.log(`view refresh failed: ${err(e)}`)), POLL_MS);
-  const confirmCancel = async (id: string): Promise<void> => {
-    const ok = await vscode.window.showWarningMessage(`Cancel task ${id}? It stops waiting for you and its chat tab is closed. Nothing was sent by CodeMCP and nothing is undone in the provider's chat.`, { modal: true }, "Cancel task");
-    const identity = d.identity();
-    if (ok === "Cancel task" && identity) {
-      await d.host("agents.monitor", { identity, cancel: id });
-      await pull();
-    }
-  };
   const guard = (what: string, fn: () => Promise<void>) => async (): Promise<void> => {
     try { await fn(); } catch (e) { void vscode.window.showErrorMessage(`CodeMCP: could not ${what}: ${err(e)}`); }
   };
-
   const flow: FlowDeps = {
     gateway: d.gateway,
     host: d.host,
@@ -159,70 +131,113 @@ export function registerPanels(context: vscode.ExtensionContext, d: PanelDeps): 
       warn: (m) => { void vscode.window.showWarningMessage(m); },
     },
   };
-  const taskOf = (n?: Node): TaskRef | undefined => {
-    const row = n?.id.startsWith("ag.") ? data.agents?.find((r) => r.agentId === n.id.slice(3)) : undefined;
-    return row ? { agentId: row.agentId, provider: row.provider, attempt: row.attempt ?? 1 } : undefined;
+
+  /** The task a command is about: the argument, or (from the Command Palette) the one that fits, or the user's pick. */
+  const pickTask = async (arg: unknown, fits: (r: AgentRow) => boolean, title: string): Promise<AgentRow | undefined> => {
+    await store.fetch(["agents"]);
+    const rows = store.state().agents ?? [];
+    const id = idOf(arg) ?? (arg === undefined ? views.agents.selection[0]?.ref : undefined);
+    if (id !== undefined) {
+      const row = rows.find((r) => r.agentId === id);
+      if (!row) throw new Error("that chat task no longer exists");
+      return row;
+    }
+    const eligible = rows.filter(fits);
+    if (eligible.length === 0) { void vscode.window.showInformationMessage("CodeMCP: no chat task needs that right now."); return undefined; }
+    if (eligible.length === 1) return eligible[0];
+    const now = Date.now();
+    const pick = await vscode.window.showQuickPick(eligible.map((r) => { const s = agentSummary(r, now); return { label: s.purpose, description: `${s.status} · ${s.providerName}`, row: r }; }), { title, placeHolder: "Choose a chat task" });
+    return pick?.row;
   };
-  const providerOf = (n?: Node): ProviderRef | undefined => {
-    const row = n?.id.startsWith("bp.provider.") ? data.providers?.find((r) => r.id === n.id.slice(12)) : undefined;
-    return row ? { id: row.id, name: row.name } : undefined;
+  const taskRef = (r: AgentRow): TaskRef => ({ agentId: r.agentId, provider: r.provider, attempt: r.attempt ?? 1 });
+  const pickProvider = async (arg: unknown, title: string): Promise<ProviderRef | undefined> => {
+    await store.fetch(["providers"]);
+    const rows: ProviderRow[] = store.state().providers ?? [];
+    const id = idOf(arg);
+    if (id !== undefined) {
+      const row = rows.find((r) => r.id === id);
+      return row ? { id: row.id, name: row.name } : undefined;
+    }
+    if (rows.length === 0) throw new Error("the gateway has not reported any provider yet");
+    const pick = await vscode.window.showQuickPick(rows.map((r) => ({ label: providerName(r.id), description: r.status.replace(/_/g, " "), ref: { id: r.id, name: r.name } })), { title, placeHolder: "Choose a provider" });
+    return pick?.ref;
   };
+  const after = (t: Topic[]) => async (): Promise<void> => { await store.fetch(t); };
+
+  const confirmCancel = async (row: AgentRow): Promise<void> => {
+    const ok = await vscode.window.showWarningMessage(`Cancel the chat task “${taskTitle(row)}”? It stops waiting for you and its chat tab is closed. Nothing was sent by CodeMCP and nothing is undone in the provider's chat.`, { modal: true }, "Cancel task");
+    const identity = d.identity();
+    if (ok === "Cancel task" && identity) {
+      await d.host("agents.monitor", { identity, cancel: row.agentId });
+      await after(["agents"])();
+    }
+  };
+  const active = (r: AgentRow): boolean => ["queued", "starting", "working", "awaiting_login", "needs_user_action"].includes(r.state);
 
   context.subscriptions.push(
-    { dispose: () => clearInterval(timer) },
+    store,
+    watch,
+    store.onDidChange(redraw),
+    center,
+    vscode.window.registerWebviewPanelSerializer(CONTROL_CENTER_TYPE, center),
     ...Object.values(trees),
     ...Object.values(views),
-    views.skills.onDidChangeVisibility((e) => { if (e.visible) void loadSkills(); }),
-    views.memory.onDidChangeVisibility((e) => { if (e.visible) void loadMemory(); }),
-    views.agents.onDidChangeVisibility((e) => { if (e.visible) void pull(); }),
-    views.providers.onDidChangeVisibility((e) => { if (e.visible) void pull(); }),
-    views.work.onDidChangeVisibility((e) => { if (e.visible) void pull(); }),
-    views.activity.onDidChangeVisibility((e) => { if (e.visible) void pull(); }),
-    views.mcp.onDidChangeVisibility((e) => { if (e.visible) void pull(); }),
-    views.diagnostics.onDidChangeVisibility((e) => { if (e.visible) void pull(); }),
-    vscode.commands.registerCommand("codemcp.views.refresh", guard("refresh", async () => { await Promise.all([pull(true), loadSkills(), loadMemory()]); })),
-    vscode.commands.registerCommand("codemcp.activity.filter", async () => {
-      const t = await vscode.window.showInputBox({ title: "Filter CodeMCP activity", prompt: "Matches tool, caller, category, approval and outcome. Empty clears the filter.", value: filter.text });
-      if (t !== undefined) { filter = { text: t }; trees.activity.refresh(); }
-    }),
-    vscode.commands.registerCommand("codemcp.activity.clearFilter", () => { filter = { text: "" }; trees.activity.refresh(); }),
+    ...Object.values(views).map((v) => v.onDidChangeVisibility(() => { syncWatch(); for (const t of Object.values(trees)) t.refresh(); })),
+    vscode.commands.registerCommand("codemcp.controlCenter.open", (route?: unknown, target?: unknown) => center.open(route, target)),
+    vscode.commands.registerCommand("codemcp.views.refresh", guard("refresh", async () => { await store.fetch([...store.watchedTopics()]); for (const t of Object.values(trees)) t.refresh(); })),
     vscode.commands.registerCommand("codemcp.diagnostics.copy", guard("copy diagnostics", async () => {
-      await pull(true);
-      await vscode.env.clipboard.writeText(diagnosticsText(state()));
+      await store.fetch(["info", "providers"]);
+      await vscode.env.clipboard.writeText(diagnosticsText(store.state()));
       void vscode.window.showInformationMessage("CodeMCP: diagnostics copied (no tokens, keys, URLs' queries or local paths).");
     })),
     vscode.commands.registerCommand("codemcp.settings.open", () => vscode.commands.executeCommand("workbench.action.openSettings", "@ext:mewisme.codemcp")),
-    vscode.commands.registerCommand("codemcp.agent.cancel", guard("cancel the agent", async () => {
-      const el = views.agents.selection[0];
-      if (el?.id.startsWith("ag.")) await confirmCancel(el.id.slice(3));
-    })),
-    vscode.commands.registerCommand("codemcp.agent.cancelItem", (n?: Node) => guard("cancel the agent", async () => { if (n?.id.startsWith("ag.")) await confirmCancel(n.id.slice(3)); })()),
-    vscode.commands.registerCommand("codemcp.agent.revive", (n?: Node) => guard("revive the agent", async () => {
+    vscode.commands.registerCommand("codemcp.agent.cancel", (arg?: unknown) => guard("cancel the chat task", async () => { const r = await pickTask(arg, active, "Cancel a chat task"); if (r) await confirmCancel(r); })()),
+    vscode.commands.registerCommand("codemcp.agent.revive", (arg?: unknown) => guard("start the chat task again", async () => {
       const identity = d.identity();
-      if (!n?.id.startsWith("ag.") || !identity) return;
-      const message = await vscode.window.showInputBox({ title: `Start ${n.id.slice(3)} again as a new conversation`, prompt: "A new attempt opens a NEW private chat and starts from this message. The earlier chat cannot be resumed and its prompt is not resubmitted.", ignoreFocusOut: true });
+      const r = await pickTask(arg, (x) => x.resumable === true, "Start a chat task again");
+      if (!r || !identity) return;
+      const message = await vscode.window.showInputBox({ title: `Start “${taskTitle(r)}” again as a new conversation`, prompt: "A new attempt opens a NEW private chat and starts from this message. The earlier chat cannot be resumed and its prompt is not resubmitted.", ignoreFocusOut: true });
       if (message === undefined || message.trim() === "") return;
-      await d.host("agents.monitor", { identity, revive: n.id.slice(3), message });
-      await pull();
+      await d.host("agents.monitor", { identity, revive: r.agentId, message });
+      await after(["agents"])();
     })()),
-    vscode.commands.registerCommand("codemcp.agent.openChat", (n?: Node) => guard("open the chat", async () => { const t = taskOf(n); if (t && await openPrivateChat(flow, t)) await copyPrompt(flow, t); await pull(); })()),
-    vscode.commands.registerCommand("codemcp.agent.copyPrompt", (n?: Node) => guard("copy the prompt", async () => { const t = taskOf(n); if (t) await copyPrompt(flow, t); })()),
-    vscode.commands.registerCommand("codemcp.agent.pasteReply", (n?: Node) => guard("hand back the reply", async () => { const t = taskOf(n); if (t) { await pasteReply(flow, t); await pull(); } })()),
-    vscode.commands.registerCommand("codemcp.provider.login", (n?: Node) => guard("open the sign-in tab", async () => { const r = providerOf(n); if (r) { await providerLogin(flow, r); await pull(true); } })()),
-    vscode.commands.registerCommand("codemcp.provider.done", (n?: Node) => guard("finish signing in", async () => { const r = providerOf(n); if (r) { const s = await providerDone(flow, r); void vscode.window.showInformationMessage(`CodeMCP: ${r.name}: ${s}`); await pull(true); } })()),
-    vscode.commands.registerCommand("codemcp.provider.verify", (n?: Node) => guard("check the sign-in", async () => { const r = providerOf(n); if (r) { const s = await providerVerify(flow, r); void vscode.window.showInformationMessage(`CodeMCP: ${r.name}: ${s.replace(/_/g, " ")}`); await pull(true); } })()),
-    vscode.commands.registerCommand("codemcp.provider.disconnect", (n?: Node) => guard("disconnect", async () => { const r = providerOf(n); if (r) { await providerDisconnect(flow, r); await pull(true); } })()),
-    vscode.commands.registerCommand("codemcp.provider.forget", (n?: Node) => guard("forget the sign-in data", async () => { const r = providerOf(n); if (r) { await providerForget(flow, r); await pull(true); } })()),
+    vscode.commands.registerCommand("codemcp.agent.openChat", (arg?: unknown) => guard("open the chat", async () => {
+      const r = await pickTask(arg, (x) => x.state === "needs_user_action" || x.state === "awaiting_login", "Open the chat of a task");
+      if (r) { const t = taskRef(r); if (await openPrivateChat(flow, t)) await copyPrompt(flow, t); await after(["agents"])(); }
+    })()),
+    vscode.commands.registerCommand("codemcp.agent.copyPrompt", (arg?: unknown) => guard("copy the prompt", async () => { const r = await pickTask(arg, (x) => x.state === "needs_user_action", "Copy the prompt of a task"); if (r) await copyPrompt(flow, taskRef(r)); })()),
+    vscode.commands.registerCommand("codemcp.agent.pasteReply", (arg?: unknown) => guard("hand back the reply", async () => { const r = await pickTask(arg, (x) => x.state === "needs_user_action" || x.state === "idle", "Hand back the reply of a task"); if (r) { await pasteReply(flow, taskRef(r)); await after(["agents"])(); } })()),
+    vscode.commands.registerCommand("codemcp.agent.viewResult", (arg?: unknown) => guard("show the reply", async () => {
+      const r = await pickTask(arg, (x) => x.result !== undefined && x.result !== null, "Show the reply of a task");
+      if (!r) return;
+      const body = r.resultJson !== undefined && r.resultJson !== null ? JSON.stringify(r.resultJson, null, 2) : (r.result ?? "");
+      if (body === "") { void vscode.window.showInformationMessage("CodeMCP: this task has no stored reply."); return; }
+      const doc = await vscode.workspace.openTextDocument({ content: `<!-- Reply you handed back for “${taskTitle(r)}”. Untrusted text: it cannot run tools, edit files or commit. -->\n\n${body}`, language: "markdown" });
+      await vscode.window.showTextDocument(doc, { preview: true });
+    })()),
+    vscode.commands.registerCommand("codemcp.provider.login", (arg?: unknown) => guard("open the sign-in tab", async () => { const r = await pickProvider(arg, "Log in to a provider"); if (r) { await providerLogin(flow, r); await after(["providers"])(); } })()),
+    vscode.commands.registerCommand("codemcp.provider.done", (arg?: unknown) => guard("finish signing in", async () => { const r = await pickProvider(arg, "Finish signing in"); if (r) { const s = await providerDone(flow, r); void vscode.window.showInformationMessage(`CodeMCP: ${r.name}: ${s}`); await after(["providers"])(); } })()),
+    vscode.commands.registerCommand("codemcp.provider.verify", (arg?: unknown) => guard("check the sign-in", async () => { const r = await pickProvider(arg, "Check a sign-in"); if (r) { const s = await providerVerify(flow, r); void vscode.window.showInformationMessage(`CodeMCP: ${r.name}: ${s.replace(/_/g, " ")}`); await after(["providers"])(); } })()),
+    vscode.commands.registerCommand("codemcp.provider.disconnect", (arg?: unknown) => guard("disconnect", async () => { const r = await pickProvider(arg, "Disconnect a provider"); if (r) { await providerDisconnect(flow, r); await after(["providers"])(); } })()),
+    vscode.commands.registerCommand("codemcp.provider.forget", (arg?: unknown) => guard("forget the sign-in data", async () => { const r = await pickProvider(arg, "Forget a provider's sign-in data"); if (r) { await providerForget(flow, r); await after(["providers"])(); } })()),
     vscode.commands.registerCommand("codemcp.browser.closeAll", guard("close browser sessions", async () => {
       const ok = await vscode.window.showWarningMessage("Close every CodeMCP browser session? Open pages are discarded.", { modal: true }, "Close sessions");
-      if (ok === "Close sessions") { await d.gateway("browser.closeAll", {}); await pull(); }
+      if (ok === "Close sessions") { await d.gateway("browser.closeAll", {}); await after(["providers"])(); }
     })),
   );
-  void loadSkills();
-  void loadMemory();
+  syncWatch();
   return {
-    refresh: refreshAll,
-    model: (name: string): Node[] => (name in trees ? trees[name as Name].current() : []),
+    refresh: () => store.noteSnapshot(),
+    // Test hooks (non-production only): what a view or page would show, after asking for exactly the facts it needs.
+    model: async (name: string): Promise<unknown> => {
+      if (name in trees) { await store.fetch(SHOWS[name as Name]); return trees[name as Name].current(); }
+      const route = (ROUTES as readonly string[]).includes(name) ? (name as (typeof ROUTES)[number]) : undefined;
+      if (!route) return [];
+      await store.fetch(topicsFor(route));
+      return pageOf(route, store.state(), freshView());
+    },
+    stats: () => ({ fetches: store.stats.fetches, changes: store.stats.changes, redraws: Object.values(trees).reduce((n, t) => n + t.redraws, 0), topics: TOPICS.length, ...center.counters() }),
+    message: (raw: unknown) => center.receive(raw),
+    force: (patch) => store.force(patch),
   };
 }
-

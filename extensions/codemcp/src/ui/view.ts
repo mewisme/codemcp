@@ -7,7 +7,7 @@ export class StatusBar implements vscode.Disposable {
 
   constructor() {
     this.item.name = "CodeMCP";
-    this.item.command = "codemcp.showStatus";
+    this.item.command = "codemcp.controlCenter.open";
     this.item.show();
   }
 

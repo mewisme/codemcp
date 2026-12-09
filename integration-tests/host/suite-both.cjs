@@ -84,21 +84,35 @@ exports.run = async function run() {
   // The management views: real view models built from real gateway, host and coordination state.
   {
     const cmds = await vscode.commands.getCommands(true);
-    for (const c of ["codemcp.views.refresh", "codemcp.activity.filter", "codemcp.diagnostics.copy", "codemcp.settings.open", "codemcp.agent.cancelItem", "codemcp.browser.closeAll", "codemcp.openai.reconnect", "codemcp.cloudflare.named.enable", "codemcp.agents.monitor", "codemcp.memory.manage", "codemcp.skills.list", "codemcp.mcp.copyConnection"]) assert.ok(cmds.includes(c), "command " + c);
+    for (const c of ["codemcp.views.refresh", "codemcp.controlCenter.open", "codemcp.agent.viewResult", "codemcp.agent.cancel", "codemcp.diagnostics.copy", "codemcp.settings.open", "codemcp.browser.closeAll", "codemcp.openai.reconnect", "codemcp.cloudflare.named.enable", "codemcp.agents.monitor", "codemcp.memory.manage", "codemcp.skills.list", "codemcp.mcp.copyConnection"]) assert.ok(cmds.includes(c), "command " + c);
     await vscode.commands.executeCommand("codemcp.views.refresh");
     const flat = (n) => n.flatMap((x) => [x, ...flat(x.children ?? [])]);
     const model = async (name) => flat(await vscode.commands.executeCommand("_codemcp.viewModel", name));
     const ws = await model("workspace");
-    assert.equal(ws[0].health, "connected", JSON.stringify(ws[0]));
-    assert.ok(ws.some((x) => x.label.includes("(this window)") && x.health === "connected"), JSON.stringify(ws));
-    const mcp = await model("mcp");
-    const bind = mcp.find((x) => x.id === "mcp.bind");
-    assert.ok(bind && bind.description.includes("127.0.0.1:"), "real bind address: " + JSON.stringify(mcp.map((x) => x.id + ":" + x.description)));
-    assert.ok(Number(mcp.find((x) => x.id === "mcp.tools").description) >= 30, "effective tool count");
-    assert.equal(mcp.find((x) => x.id === "mcp.native").health, "connected");
-    const tun = await model("tunnels");
-    for (const id of ["tun.openai", "tun.cfnamed", "tun.cfquick"]) assert.ok(tun.some((x) => x.id === id), id);
-    assert.equal(tun.find((x) => x.id === "tun.openai").health, "notConfigured", "nothing is configured in the suite: no fake health");
+    assert.equal(ws[0].description, "Active in this window", JSON.stringify(ws[0]));
+    assert.equal(ws.find((x) => x.id === "ws.gateway").description, "Ready", "the real gateway is ready: " + JSON.stringify(ws));
+    for (const n of ws) if (n.command) assert.equal(n.command.command, "codemcp.controlCenter.open", "a status row only navigates: " + n.id);
+    assert.deepEqual((await vscode.commands.executeCommand("_codemcp.viewModel", "providers")).slice(-1).map((x) => x.id), ["browser"], "the Providers view ends with the browser row");
+    const diag = JSON.stringify(await vscode.commands.executeCommand("_codemcp.viewModel", "diagnostics"));
+    assert.ok(diag.includes("127.0.0.1:"), "real bind address in diagnostics: " + diag.slice(0, 300));
+    assert.ok(!/bearer|token=/i.test(diag), "diagnostics carry no token");
+    const conn = JSON.stringify(await vscode.commands.executeCommand("_codemcp.viewModel", "connections"));
+    for (const id of ["Local MCP", "OpenAI Secure Tunnel", "Cloudflare Named Tunnel", "Cloudflare Quick Tunnel"]) assert.ok(conn.includes(id), id);
+    assert.ok(conn.includes("Not set up"), "nothing is configured in the suite: no fake health");
+    // The Control Center opens as ONE editor tab, and the page can only ask for allowlisted things.
+    await vscode.commands.executeCommand("codemcp.controlCenter.open", "providers");
+    await vscode.commands.executeCommand("codemcp.controlCenter.open", "diagnostics");
+    const ccTabs = () => vscode.window.tabGroups.all.flatMap((g) => g.tabs).filter((tab) => tab.input instanceof vscode.TabInputWebview && /codemcp\.controlCenter$/.test(tab.input.viewType));
+    for (let i = 0; i < 50 && ccTabs().length === 0; i++) await new Promise((r) => setTimeout(r, 100));
+    assert.equal(ccTabs().length, 1, "opening twice reveals the same tab: " + JSON.stringify(vscode.window.tabGroups.all.flatMap((g) => g.tabs).map((tab) => [tab.label, tab.input && tab.input.viewType])));
+    const st0 = await vscode.commands.executeCommand("_codemcp.presentationStats");
+    for (const bad of [{ type: "command", command: "workbench.action.reloadWindow" }, { type: "action", action: "workbench.action.reloadWindow" }, { type: "action", action: "codemcp.restartGateway" }, { type: "navigate", route: "file:///etc/passwd" }, "ready", null, { type: "action", action: "provider.login", target: "../x" }]) await vscode.commands.executeCommand("_codemcp.controlCenterMessage", bad);
+    const st1 = await vscode.commands.executeCommand("_codemcp.presentationStats");
+    assert.equal(st1.ccDropped - st0.ccDropped, 7, "every malformed or non-allowlisted page message is dropped: " + JSON.stringify([st0, st1]));
+    assert.equal((await vscode.commands.executeCommand("_codemcp.getStatus")).link.state, "attached", "nothing the page sent changed the gateway");
+    await vscode.commands.executeCommand("_codemcp.controlCenterMessage", { type: "navigate", route: "tools.skills" });
+    await vscode.commands.executeCommand("_codemcp.controlCenterMessage", { type: "action", action: "provider.verify", target: "no-such-provider" });
+    assert.equal(ccTabs().length, 1);
     await vscode.commands.executeCommand("codemcp.diagnostics.copy");
     const report = await vscode.env.clipboard.readText();
     assert.ok(report.startsWith("CodeMCP diagnostics") && report.includes("Native module") && report.includes("Gateway IPC"), report);
@@ -157,10 +171,12 @@ exports.run = async function run() {
         assert.deepEqual((await call("browser_list", {})).structuredContent.sessions, []);
         globalThis.__cmBrowserRan = true;
         await vscode.commands.executeCommand("codemcp.views.refresh");
-        const act = (await vscode.commands.executeCommand("_codemcp.viewModel", "activity")).filter((x) => /^act\.\d+$/.test(x.id));
-        assert.ok(act.some((x) => x.label === "read_file" && x.health === "connected"), "completed calls appear in the activity feed: " + JSON.stringify((await vscode.commands.executeCommand("_codemcp.viewModel", "activity")).slice(2).map((x) => x.id + ":" + x.label)));
-        const refused = act.find((x) => x.label === "browser_open" && x.health === "blocked");
-        assert.ok(refused && refused.description.includes("ApprovalDenied"), "the denied open is shown with its cause: " + JSON.stringify(act.slice(0, 4)));
+        const page = await vscode.commands.executeCommand("_codemcp.viewModel", "tools.activity");
+        const calls = page.blocks.filter((b) => b.t === "table" && b.label === "Tool calls")[0].rows;
+        assert.ok(calls.some((r) => r[0] === "read_file" && r[3] === "ok"), "completed calls appear in the activity page: " + JSON.stringify(calls.slice(0, 6)));
+        const refused = calls.find((r) => r[0] === "browser_open" && /ApprovalDenied/.test(r[3]));
+        assert.ok(refused, "the denied open is shown with its cause: " + JSON.stringify(calls.slice(0, 6)));
+        const act = calls;
         assert.ok(!JSON.stringify(act).includes(base), "activity never carries URLs or arguments");
       } finally {
         await vscode.commands.executeCommand("_codemcp.testApprovalDecision", undefined);
@@ -481,12 +497,16 @@ exports.run = async function run() {
       assert.ok((await vscode.commands.getCommands(true)).includes("codemcp.agents.monitor"), "the monitor command is contributed");
       await vscode.commands.executeCommand("codemcp.views.refresh");
       const agentNodes = await vscode.commands.executeCommand("_codemcp.viewModel", "agents");
-      assert.ok(agentNodes.some((x) => x.id === "ag." + sp.agentId), "tasks appear in the Agent Tasks view");
-      assert.equal(agentNodes.find((x) => x.id === "ag." + long.agentId).label, long.agentId);
+      const flatNodes = (n) => n.flatMap((x) => [x, ...flatNodes(x.children ?? [])]);
+      assert.ok(agentNodes.some((x) => x.ref === sp.agentId), "tasks appear in the Chat Agents view");
+      const longRow = agentNodes.find((x) => x.ref === long.agentId);
+      assert.ok(longRow.label.length > 0 && /Cancelled|Waiting|Queued|In progress|Starting/.test(longRow.description), "a task row says its state in words: " + JSON.stringify(longRow));
+      assert.ok(flatNodes(agentNodes).every((x) => !x.command || /^codemcp\.(controlCenter\.open|agent\.|provider\.)/.test(x.command.command)));
       let bp;
-      for (let i = 0; i < 40; i++) { await vscode.commands.executeCommand("codemcp.views.refresh"); bp = await vscode.commands.executeCommand("_codemcp.viewModel", "providers"); if (bp.some((x) => x.id === "bp.provider.chatgpt-web")) break; await new Promise((r) => setTimeout(r, 100)); }
-      assert.ok(bp.some((x) => x.id === "bp.backend") && bp.some((x) => x.id === "bp.provider.claude-chat"), "Browser & Providers lists the backend and both providers: " + JSON.stringify(bp.map((x) => x.id)));
-      assert.match(bp.find((x) => x.id === "bp.provider.chatgpt-web").description, /not connected · never verified/);
+      for (let i = 0; i < 40; i++) { bp = await vscode.commands.executeCommand("_codemcp.viewModel", "providers"); if (bp.some((x) => x.ref === "chatgpt-web" && x.description === "Not connected")) break; await new Promise((r) => setTimeout(r, 100)); }
+      assert.ok(bp.some((x) => x.id === "browser") && bp.some((x) => x.ref === "claude-chat"), "Providers lists both providers and the browser: " + JSON.stringify(bp.map((x) => x.id)));
+      assert.equal(bp.find((x) => x.ref === "chatgpt-web").description, "Not connected", "never verified is not shown as connected");
+      assert.equal(bp.find((x) => x.ref === "chatgpt-web").children[0].label, "Log in", "the next step is a visible row");
       const entries2 = await vscode.workspace.fs.readDirectory(folder);
       assert.ok(!entries2.some(([n]) => /agent|sqlite/i.test(n)), "task state lives outside the project");
     }
@@ -518,7 +538,7 @@ exports.run = async function run() {
 
   // restarting the owned gateway re-elects, reattaches and keeps the extension healthy
   const before = s.link.pid;
-  await vscode.commands.executeCommand("codemcp.restartGateway");
+  await vscode.commands.executeCommand("_codemcp.restartGateway");
   const after = await waitForStatus((x) => x.link.state === "attached" && x.link.pid !== before, 30000, "gateway restart");
   assert.equal(after.companion.state, "connected");
   // OpenAI tunnel against a local control-plane double: settings + SecretStorage + gateway + workspace host, in this editor.
@@ -546,7 +566,7 @@ exports.run = async function run() {
     process.env.CODEMCP_OPENAI_BASE_URL = "http://127.0.0.1:" + server.address().port;
     try {
       const before2 = (await waitForStatus((x) => x.link.state === "attached", 30000, "gateway")).link.pid;
-      await vscode.commands.executeCommand("codemcp.restartGateway"); // the new gateway inherits the control-plane URL
+      await vscode.commands.executeCommand("_codemcp.restartGateway"); // the new gateway inherits the control-plane URL
       await waitForStatus((x) => x.link.state === "attached" && x.link.pid !== before2, 30000, "gateway restart #2");
       await vscode.commands.executeCommand("_codemcp.activate");
       await waitForStatus((x) => x.coordination.role === "holder", 20000, "re-activation");

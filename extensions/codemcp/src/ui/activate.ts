@@ -18,6 +18,7 @@ import { registerManagement } from "./manage.js";
 import { OpenAiTunnel, validateKey, validateTunnelId } from "./tunnel.js";
 import { registerPanels } from "./panels.js";
 import { StatusBar } from "./view.js";
+import { watchVisualFixture } from "./presentation/fixture.js";
 import { chooseBackend, chooseInstalledBrowser, disableInstalled, rescan, testBackend, type BrowserSettingsDeps } from "./browser-settings.js";
 import { IntegratedBrowser, type BrowserDebugApi, type BrowserDebugSession } from "./integrated-browser.js";
 
@@ -246,6 +247,7 @@ export async function activateUi(context: vscode.ExtensionContext, workspace: Wo
   });
 
   const panels = registerPanels(context, {
+    extensionUri: context.extensionUri,
     snapshot,
     gateway: (method, payload) => coordination.request(method, payload),
     host: (method, payload) => bridge.call(method, payload),
@@ -264,6 +266,7 @@ export async function activateUi(context: vscode.ExtensionContext, workspace: Wo
       },
     }),
   });
+  if (context.extensionMode !== vscode.ExtensionMode.Production && process.env["CODEMCP_VISUAL_FIXTURE"]) context.subscriptions.push(watchVisualFixture(process.env["CODEMCP_VISUAL_FIXTURE"], panels.force, panels.stats, log));
   const bar = new StatusBar();
   const refresh = (): void => {
     panels.refresh();
@@ -319,7 +322,11 @@ export async function activateUi(context: vscode.ExtensionContext, workspace: Wo
     vscode.commands.registerCommand("codemcp.deactivate", () => run("deactivate", () => coordination.deactivate())),
     vscode.commands.registerCommand("codemcp.reconcile", pick),
     vscode.commands.registerCommand("codemcp.pickWorkspace", pick),
-    vscode.commands.registerCommand("codemcp.restartGateway", () => rt.restartGateway()),
+    vscode.commands.registerCommand("codemcp.restartGateway", async () => {
+      // Restarting is an explicit verb with its own confirmation: it is never reachable by selecting a status row.
+      const ok = await vscode.window.showWarningMessage("Restart the CodeMCP gateway?", { modal: true, detail: "Requests that are running are interrupted, chat tasks that are open are marked interrupted (you can start them again), tunnels reconnect, and the local MCP token changes, so MCP clients that use the old connection must be configured again. Your workspace stays as it is." }, "Restart gateway");
+      if (ok === "Restart gateway") await run("restart the gateway", async () => { await rt.restartGateway(); return {}; });
+    }),
     approvals.current.onDidChange(refresh),
     vscode.commands.registerCommand("codemcp.showAuditLog", async () => {
       await run("read the audit log", async () => {
@@ -426,6 +433,9 @@ export async function activateUi(context: vscode.ExtensionContext, workspace: Wo
       ? [
       vscode.commands.registerCommand("_codemcp.getStatus", () => snapshot()),
       vscode.commands.registerCommand("_codemcp.viewModel", (name: string) => panels.model(name)),
+      vscode.commands.registerCommand("_codemcp.presentationStats", () => panels.stats()),
+      vscode.commands.registerCommand("_codemcp.controlCenterMessage", (raw: unknown) => panels.message(raw)),
+      vscode.commands.registerCommand("_codemcp.restartGateway", () => rt.restartGateway()),
       vscode.commands.registerCommand("_codemcp.testApprovalDecision", (d?: "allowOnce" | "deny") => { testDecision = d; }),
       vscode.commands.registerCommand("_codemcp.openaiSetKey", (k: string) => tunnel.setCredential(k)),
       vscode.commands.registerCommand("_codemcp.openaiSync", () => tunnel.sync(true)),
