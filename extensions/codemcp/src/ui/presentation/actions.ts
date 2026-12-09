@@ -28,6 +28,8 @@ export const ACTIONS = {
   "permissions.reset": cmd("codemcp.permissions.reset"),
   "gateway.restart": cmd("codemcp.restartGateway"),
   "gateway.copyConnection": cmd("codemcp.mcp.copyConnection"),
+  "localHttp.enable": cmd("codemcp.localHttp.enable"),
+  "localHttp.disable": cmd("codemcp.localHttp.disable"),
   "diagnostics.copy": cmd("codemcp.diagnostics.copy"),
   "settings.open": cmd("codemcp.settings.open"),
   "data.refresh": cmd("codemcp.views.refresh"),

@@ -95,7 +95,7 @@ async function window(name: string, env: NodeJS.ProcessEnv) {
 function setup(): { env: NodeJS.ProcessEnv; state: string } {
   const state = mkdtempSync(join(tmpdir(), "cm-ag-state-"));
   cleanup.push(() => rmSync(state, { recursive: true, force: true }));
-  return { state, env: { ...process.env, CODEMCP_STATE_DIR: state, CODEMCP_TRANSFER_DEADLINE_MS: "800" } };
+  return { state, env: { ...process.env, CODEMCP_STATE_DIR: state, CODEMCP_LOCAL_HTTP: "1", CODEMCP_TRANSFER_DEADLINE_MS: "800" } };
 }
 const endpoint = (state: string): { url: string; token: string } => JSON.parse(readFileSync(join(state, "mcp-endpoint.json"), "utf8")) as { url: string; token: string };
 

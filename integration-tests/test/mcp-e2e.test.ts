@@ -41,7 +41,7 @@ afterEach(async () => { for (const f of cleanup.splice(0).reverse()) await f(); 
 function setup(): { env: NodeJS.ProcessEnv; state: string } {
   const state = mkdtempSync(join(tmpdir(), "cm-mcp-state-"));
   cleanup.push(() => rmSync(state, { recursive: true, force: true }));
-  return { state, env: { ...process.env, CODEMCP_STATE_DIR: state, CODEMCP_TRANSFER_DEADLINE_MS: "800" } };
+  return { state, env: { ...process.env, CODEMCP_STATE_DIR: state, CODEMCP_LOCAL_HTTP: "1", CODEMCP_TRANSFER_DEADLINE_MS: "800" } };
 }
 
 async function window(name: string, env: NodeJS.ProcessEnv, files: Record<string, string>): Promise<Win> {

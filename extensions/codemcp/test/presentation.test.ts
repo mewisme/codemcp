@@ -118,7 +118,7 @@ describe("connections tell absent, off, retrying and rejected apart", () => {
   });
   it("cloudflare named and quick; quick is flagged as development only and public while running", () => {
     expect(by(snap(), "cloudflare-named").status).toBe("Not set up");
-    const running = snap({ cloudflare: { namedEnabled: false, hasNamedToken: true, named: { configured: false }, quick: { configured: true, state: "running", url: "https://x.trycloudflare.com/?token=SECRETSECRETSECRETSECRETSECRET" } } });
+    const running = snap({ cloudflare: { namedEnabled: false, hasNamedToken: true, named: { configured: false }, quick: { configured: true, state: "ready", routesReady: true, url: "https://x.trycloudflare.com/?token=SECRETSECRETSECRETSECRETSECRET" } } });
     expect(by(running, "cloudflare-named").status).toBe("Off");
     const q = by(running, "cloudflare-quick");
     expect(q.title).toContain("development only");
@@ -126,9 +126,29 @@ describe("connections tell absent, off, retrying and rejected apart", () => {
     expect(q.tone).toBe("warn");
     expect(by(snap(), "cloudflare-quick").actions[0]).toMatchObject({ action: "cloudflare.startQuick" });
   });
-  it("local MCP offers the guarded copy only while the gateway is ready", () => {
-    expect(by(snap(), "local").actions[0]).toMatchObject({ action: "gateway.copyConnection" });
-    expect(by(snap({ link: { state: "failed", reason: "x" } }), "local").actions.some((a) => a.action === "gateway.copyConnection")).toBe(false);
+  it("cloudflare named tells waiting for the route, connecting, error and ready apart", () => {
+    const named = (n: object, extra: object = {}) => snap({ cloudflare: { namedEnabled: true, hasNamedToken: true, named: { configured: true, hostname: "mcp.example.com", ...n }, quick: { configured: false }, ...extra } });
+    expect(by(named({ state: "ready", routesReady: true }), "cloudflare-named")).toMatchObject({ status: "Ready", health: "connected" });
+    expect(by(named({ state: "waiting_for_remote_config" }), "cloudflare-named")).toMatchObject({ status: "Waiting for route", health: "degraded" });
+    expect(by(named({ state: "connecting" }), "cloudflare-named")).toMatchObject({ status: "Connecting…", health: "degraded" });
+    expect(by(named({ state: "retrying" }), "cloudflare-named")).toMatchObject({ status: "Reconnecting…", health: "degraded" });
+    expect(by(named({ state: "auth_failed", lastError: "refused" }), "cloudflare-named")).toMatchObject({ status: "Token refused", health: "blocked", actions: [{ action: "cloudflare.setNamedToken" }, { action: "cloudflare.named.disable" }] });
+    expect(by(named({ state: "failed" }), "cloudflare-named")).toMatchObject({ status: "Failed", health: "blocked" });
+    expect(by(named({}, { blocker: "set codemcp.cloudflare.named.hostname" }), "cloudflare-named")).toMatchObject({ status: "Needs attention", health: "blocked" });
+  });
+  it("local MCP is Off by default and can be turned on; its copy is disabled with a reason", () => {
+    const off = by(snap(), "local");
+    expect(off).toMatchObject({ status: "Off", health: "inactive", actions: [{ action: "localHttp.enable", primary: true }, { action: "gateway.copyConnection", disabledReason: "Turn on Local MCP HTTP first." }] });
+    expect(off.tone).toBe("neutral");
+  });
+  it("local MCP offers the guarded copy only while it is on and the gateway is ready", () => {
+    const on = snap({ localHttp: { enabled: true, actual: { enabled: true, url: "http://127.0.0.1:5000/mcp", error: null }, descriptorPresent: true } });
+    expect(by(on, "local")).toMatchObject({ status: "On (this machine only)", health: "connected", actions: [{ action: "gateway.copyConnection", primary: true }, { action: "localHttp.disable" }] });
+    expect(by(on, "local").actions[0]!.disabledReason).toBeUndefined();
+    expect(by(snap({ localHttp: { enabled: true, actual: { enabled: true, url: "u", error: null }, descriptorPresent: false } }), "local").actions[0]!.disabledReason).toBeTruthy();
+    expect(by(snap({ localHttp: { enabled: true, actual: { enabled: false, url: null, error: "port busy" } } }), "local")).toMatchObject({ status: "Could not turn on", health: "blocked" });
+    expect(by(snap({ localHttp: { enabled: true } }), "local")).toMatchObject({ status: "Turning on…" });
+    expect(by({ ...on, link: { state: "failed", reason: "x" } }, "local").actions.some((a) => a.action === "gateway.copyConnection")).toBe(false);
   });
 });
 
@@ -251,7 +271,7 @@ describe("every Control Center page is built from state, never from demo content
   });
   it("no page carries a token, key, URL query, bearer string or local path", () => {
     const st = state({
-      snapshot: snap({ link: { state: "failed", reason: "cannot start C:\\Users\\mew\\AppData\\x\\gateway.exe token=abcdefghijklmnopqrstuvwxyz0123456789ABCDEF https://x.example.com/p?secret=1" }, openai: { enabled: true, tunnelId: "tun_1", hasCredential: true, state: "connected" }, cloudflare: { namedEnabled: false, hasNamedToken: true, named: { configured: false }, quick: { configured: true, state: "running", url: "https://x.trycloudflare.com/?t=abcdefghijklmnopqrstuvwxyz0123456789ABCDEF" } } }),
+      snapshot: snap({ link: { state: "failed", reason: "cannot start C:\\Users\\mew\\AppData\\x\\gateway.exe token=abcdefghijklmnopqrstuvwxyz0123456789ABCDEF https://x.example.com/p?secret=1" }, openai: { enabled: true, tunnelId: "tun_1", hasCredential: true, state: "connected" }, cloudflare: { namedEnabled: false, hasNamedToken: true, named: { configured: false }, quick: { configured: true, state: "ready", routesReady: true, url: "https://x.trycloudflare.com/?t=abcdefghijklmnopqrstuvwxyz0123456789ABCDEF" } } }),
       skills: { list: [{ name: "s", description: "d", scope: "personal", location: "C:\\Users\\mew\\skills\\s", shadows: [], userInvocable: true, disableModelInvocation: false }], problems: [{ location: "C:\\Users\\mew\\bad", reason: "cannot read C:\\Users\\mew\\bad\\SKILL.md" }] },
     });
     for (const route of ROUTES) {

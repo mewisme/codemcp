@@ -21,6 +21,7 @@ import { Runtime } from "./runtime.js";
 import { computeOverall, type Snapshot } from "./status.js";
 import { GatewaySupervisor } from "./supervisor.js";
 import { CloudflareTunnels, type NamedSettings } from "./cloudflare.js";
+import { LocalHttp, type LocalDescriptor } from "./local-http.js";
 import { registerManagement } from "./manage.js";
 import { OpenAiTunnel, validateKey, validateTunnelId } from "./tunnel.js";
 import { registerPanels } from "./panels.js";
@@ -200,13 +201,11 @@ export async function activateUi(context: vscode.ExtensionContext, workspace: Wo
   const namedSettings = (): NamedSettings => ({
     enabled: cfg().get<boolean>("cloudflare.named.enabled", false),
     hostname: cfg().get<string>("cloudflare.named.hostname", ""),
+    authMode: cfg().get<string>("cloudflare.named.authMode", "access") === "oauth" ? "oauth" : "access",
     teamDomain: cfg().get<string>("cloudflare.named.teamDomain", ""),
     audience: cfg().get<string>("cloudflare.named.audience", ""),
     allowedCallers: cfg().get<string[]>("cloudflare.named.allowedCallers", []),
     scopes: cfg().get<string[]>("cloudflare.named.scopes", ["read"]),
-    originPort: cfg().get<number>("cloudflare.named.originPort", 8788),
-    cloudflaredPath: cfg().get<string>("cloudflare.cloudflaredPath", ""),
-    cloudflaredSha256: cfg().get<string>("cloudflare.cloudflaredSha256", ""),
     allowedOrigins: cfg().get<string[]>("cloudflare.named.allowedOrigins", []),
   });
   const cloudflare = new CloudflareTunnels({
@@ -219,7 +218,25 @@ export async function activateUi(context: vscode.ExtensionContext, workspace: Wo
     request: (method, payload) => coordination.request(method, payload),
     log,
   });
-  const snapshot = (): Snapshot => ({ ...rt.snapshot(), openai: tunnel.view(), cloudflare: cloudflare.view(), pendingApprovals: approvals.current?.pending ?? 0 });
+  /** The private descriptor the gateway publishes only while Local MCP HTTP is on. */
+  const readDescriptor = async (): Promise<LocalDescriptor | undefined> => {
+    try {
+      const ep = JSON.parse(await readFile(join(await resolveStateDir(binary), "mcp-endpoint.json"), "utf8")) as { url?: unknown; token?: unknown };
+      return typeof ep.url === "string" && typeof ep.token === "string" ? { url: ep.url, token: ep.token } : undefined;
+    } catch {
+      return undefined;
+    }
+  };
+  const localHttp = new LocalHttp({
+    setting: () => cfg().get<boolean>("localHttp.enabled", false),
+    update: async (enabled) => cfg().update("localHttp.enabled", enabled, vscode.ConfigurationTarget.Global),
+    attachment: () => { const l = rt.snapshot().link; return l.state === "attached" ? String(l.pid) : undefined; },
+    request: (method, payload) => coordination.request(method, payload),
+    descriptor: readDescriptor,
+    log,
+  });
+  const syncLocalHttp = (force = false): void => { void localHttp.sync(force).catch((err: unknown) => log(`local MCP HTTP sync failed: ${problem(err)}`)); };
+  const snapshot = (): Snapshot => ({ ...rt.snapshot(), openai: tunnel.view(), cloudflare: cloudflare.view(), localHttp: localHttp.view(), pendingApprovals: approvals.current?.pending ?? 0 });
   const syncTunnel = (): void => {
     void tunnel.sync().catch((err: unknown) => log(`tunnel sync failed: ${problem(err)}`));
     void cloudflare.sync().catch((err: unknown) => log(`cloudflare sync failed: ${problem(err)}`));
@@ -294,6 +311,7 @@ export async function activateUi(context: vscode.ExtensionContext, workspace: Wo
     if (rt.snapshot().companion.state !== "connected" || !coordination.heldLease()) approvals.current?.cancelAll();
     void vscode.commands.executeCommand("setContext", "codemcp.holdsLease", coordination.view().role === "holder");
     void vscode.commands.executeCommand("setContext", "codemcp.blocked", coordination.view().state === "blocked");
+    void vscode.commands.executeCommand("setContext", "codemcp.localHttpOn", localHttp.view().enabled);
   };
   hooks.facts = () => bar.update(snapshot(), panels.statusLines());
   refresh();
@@ -374,21 +392,23 @@ export async function activateUi(context: vscode.ExtensionContext, workspace: Wo
     }),
     tunnel.onDidChange(refresh),
     cloudflare.onDidChange(refresh),
+    localHttp.onDidChange(refresh),
     // The gateway owns the connection; poll its sanitized status so the UI reflects reconnects and rejections.
     ((): { dispose(): void } => {
-      const h = setInterval(() => { if (rt.snapshot().link.state !== "attached") return; if (tunnel.view().enabled) void tunnel.refresh().catch(() => undefined); if (cloudflare.view().namedEnabled || cloudflare.view().quick.configured) void cloudflare.refresh(); }, 2000);
+      const h = setInterval(() => { if (rt.snapshot().link.state !== "attached") return; if (tunnel.view().enabled) void tunnel.refresh().catch(() => undefined); if (cloudflare.view().namedEnabled || cloudflare.view().quick.configured) void cloudflare.refresh(); void localHttp.refresh(); }, 2000);
       return { dispose: () => clearInterval(h) };
     })(),
     context.secrets.onDidChange((ev) => { if (ev.key === OPENAI_KEY_SECRET || ev.key === CF_TOKEN_SECRET) syncTunnel(); }),
     vscode.workspace.onDidChangeConfiguration((ev) => {
       if (ev.affectsConfiguration("codemcp.openai") || ev.affectsConfiguration("codemcp.cloudflare")) syncTunnel();
+      if (ev.affectsConfiguration("codemcp.localHttp")) syncLocalHttp();
       if (ev.affectsConfiguration("codemcp.browser") || ev.affectsConfiguration("codemcp.providers")) syncBrowser();
     }),
     { dispose: () => { integrated.dispose(); browserDebug.dispose(); } },
-    rt.onDidChange(() => { syncBrowser(); }),
+    rt.onDidChange(() => { syncBrowser(); syncLocalHttp(); }),
     rt.onDidChange(() => { if (rt.snapshot().link.state === "attached" && (tunnel.view().blocker === "not attached to the gateway" || cloudflare.view().blocker === "not attached to the gateway")) syncTunnel(); }),
     vscode.commands.registerCommand("codemcp.cloudflare.setNamedToken", async () => {
-      const t = await vscode.window.showInputBox({ title: "CodeMCP: Cloudflare Named Tunnel token", prompt: "The run token of your Named Tunnel. Stored in secret storage; passed to cloudflared through its environment only.", password: true, ignoreFocusOut: true, validateInput: (v) => (v.trim().length < 20 ? "That does not look like a tunnel token." : undefined) });
+      const t = await vscode.window.showInputBox({ title: "CodeMCP: Cloudflare Named Tunnel token", prompt: "The run token of your Named Tunnel. Stored in secret storage; sent only to the local CodeMCP gateway, which connects to Cloudflare itself.", password: true, ignoreFocusOut: true, validateInput: (v) => (v.trim().length < 20 ? "That does not look like a tunnel token." : undefined) });
       if (!t) return;
       await run("store the tunnel token", async () => { await cloudflare.setNamedToken(t); return {}; });
     }),
@@ -396,15 +416,12 @@ export async function activateUi(context: vscode.ExtensionContext, workspace: Wo
     vscode.commands.registerCommand("codemcp.cloudflare.startQuick", async () => {
       const ok = await confirmPick(
         "Start a public Quick Tunnel?",
-        "A Quick Tunnel publishes this machine's CodeMCP endpoint on a public trycloudflare.com URL for development only. Anyone who has the URL AND the access token can read files of the active workspace. It has no uptime guarantee, no streaming support, and stops when you stop it or close the last editor window.",
+        "A Quick Tunnel publishes CodeMCP on a public trycloudflare.com URL for development only. CodeMCP connects to Cloudflare itself; nothing is installed. Anyone who has the URL AND the access token can read files of the active workspace. It has no uptime guarantee, no streaming support, and stops when you stop it or close the last editor window.",
         "Start Quick Tunnel",
       );
       if (!ok) return;
-      const c = cfg();
-      const path = c.get<string>("cloudflare.cloudflaredPath", "");
-      if (path.trim() === "") { void vscode.window.showErrorMessage("CodeMCP: set codemcp.cloudflare.cloudflaredPath to your installed cloudflared first."); return; }
       await run("start the Quick Tunnel", async () => {
-        const r = await cloudflare.startQuick(path, c.get<string>("cloudflare.cloudflaredSha256", ""));
+        const r = await cloudflare.startQuick();
         const pick = await vscode.window.showInformationMessage(`CodeMCP Quick Tunnel is starting${r.url ? ` at ${r.url}` : ""}. Send the token as "Authorization: Bearer <token>". It is shown only now.`, "Copy Token");
         if (pick === "Copy Token") await vscode.env.clipboard.writeText(r.token);
         return {};
@@ -432,19 +449,16 @@ export async function activateUi(context: vscode.ExtensionContext, workspace: Wo
     vscode.commands.registerCommand("codemcp.openai.removeCredential", () => run("remove the tunnel key", async () => { await tunnel.removeCredential(); return {}; })),
     vscode.commands.registerCommand("codemcp.mcp.copyConnection", async () => {
       await run("copy the local MCP connection", async () => {
-        const dir = await resolveStateDir(binary);
-        let ep: { url?: unknown; token?: unknown };
-        try {
-          ep = JSON.parse(await readFile(join(dir, "mcp-endpoint.json"), "utf8")) as typeof ep;
-        } catch {
-          throw new Error("the gateway has not published its local endpoint yet");
-        }
-        if (typeof ep.url !== "string" || typeof ep.token !== "string") throw new Error("the local endpoint file is not valid");
-        const ok = await confirmPick("Copy the local MCP connection?", "The connection settings include a bearer token. Anyone who has it and can reach this machine can use the active workspace's tools (writes and commands still ask you first). Copy it only into your own MCP client configuration; it changes whenever the gateway restarts.", "Copy connection");
-        if (ok) await vscode.env.clipboard.writeText(JSON.stringify({ type: "http", url: ep.url, headers: { Authorization: `Bearer ${ep.token}` } }, null, 2));
+        await localHttp.sync();
+        await localHttp.copyConnection(
+          () => confirmPick("Copy the local MCP connection?", "The connection settings include a bearer token. Anyone who has it and can reach this machine can use the active workspace's tools (writes and commands still ask you first). Copy it only into your own MCP client configuration; it changes whenever Local MCP HTTP is turned on again or the gateway restarts.", "Copy connection"),
+          (text) => Promise.resolve(vscode.env.clipboard.writeText(text)),
+        );
         return {};
       });
     }),
+    vscode.commands.registerCommand("codemcp.localHttp.enable", () => run("turn on Local MCP HTTP", async () => { await localHttp.setEnabled(true); return {}; })),
+    vscode.commands.registerCommand("codemcp.localHttp.disable", () => run("turn off Local MCP HTTP", async () => { await localHttp.setEnabled(false); return {}; })),
     vscode.commands.registerCommand("codemcp.openai.reconnect", () => run("reconnect the OpenAI tunnel", async () => { await tunnel.sync(true); return {}; })),
     vscode.commands.registerCommand("codemcp.cloudflare.named.enable", async () => {
       const ok = await confirmPick("Enable the Cloudflare Named Tunnel?", "A Cloudflare Named Tunnel publishes this machine's CodeMCP endpoint on your public hostname. Only requests carrying a valid Cloudflare Access token for your team and audience are served; read and write tools may be reachable by every caller you allow. Make sure the Access policy is what you intend.", "Enable Named Tunnel");
@@ -470,7 +484,7 @@ export async function activateUi(context: vscode.ExtensionContext, workspace: Wo
       vscode.commands.registerCommand("_codemcp.testApprovalDecision", (d?: "allowOnce" | "deny") => { testDecision = d; }),
       vscode.commands.registerCommand("_codemcp.openaiSetKey", (k: string) => tunnel.setCredential(k)),
       vscode.commands.registerCommand("_codemcp.openaiSync", () => tunnel.sync(true)),
-      vscode.commands.registerCommand("_codemcp.cloudflareQuick", (binary: string) => cloudflare.startQuick(binary, "")),
+      vscode.commands.registerCommand("_codemcp.cloudflareQuick", () => cloudflare.startQuick()),
       vscode.commands.registerCommand("_codemcp.bridgeCall", (method: string, payload?: Record<string, unknown>) => bridge.call(method, payload ?? {})),
       vscode.commands.registerCommand("_codemcp.activate", () => coordination.activate()),
       vscode.commands.registerCommand("_codemcp.deactivate", () => coordination.deactivate()),
@@ -482,7 +496,7 @@ export async function activateUi(context: vscode.ExtensionContext, workspace: Wo
     { dispose: () => void rt.dispose() },
   );
   // Never block activation on the (bounded) companion wait and the gateway election.
-  void rt.start().then(refresh).then(() => syncTunnel());
+  void rt.start().then(refresh).then(() => { syncLocalHttp(); syncTunnel(); });
 }
 
 export async function deactivateUi(): Promise<void> {

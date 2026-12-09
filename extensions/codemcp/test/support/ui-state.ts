@@ -15,7 +15,8 @@ export const snap = (over: Partial<Snapshot> = {}): Snapshot => ({
   companion: { state: "connected", hello: hello() },
   link: { state: "attached", owner: true, gatewayVersion: "0.1.0", pid: 7 }, coordination: coord(),
   openai: { enabled: false, tunnelId: "", hasCredential: false },
-  cloudflare: { namedEnabled: false, hasNamedToken: false, named: { configured: false }, quick: { configured: false } }, ...over,
+  cloudflare: { namedEnabled: false, hasNamedToken: false, named: { configured: false }, quick: { configured: false } },
+  localHttp: { enabled: false, actual: { enabled: false, url: null, error: null } }, ...over,
 });
 export const info = (over: Partial<GatewayInfo> = {}): GatewayInfo => ({ version: "0.1.0", protocolVersion: 1, uptimeMs: 65_000, mcpVersions: ["2026-07-28"], transports: ["streamable-http (loopback)"], bindAddress: "127.0.0.1:5000", toolCount: 33, metrics: { total: 10, errors: 2, byOutcome: { ok: 8, NotActive: 2 } }, browser: { backend: "integrated", external: { state: "disabled" }, sessions: 0 }, ...over });
 export const provider = (over: Partial<ProviderRow> = {}): ProviderRow => ({ id: "chatgpt-web", name: "ChatGPT Web", status: "not_connected", lastVerifiedAt: null, privacyMode: "temporary-chat-unpersonalized", ttlMs: 3_600_000, ...over });

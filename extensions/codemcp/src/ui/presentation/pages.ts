@@ -246,10 +246,10 @@ function connections(st: UiState): Block[] {
   }));
   blocks.push(...oauthBlocks(st));
   blocks.push({ t: "heading", text: "Local MCP and tunnels", level: 2 });
-  blocks.push({ t: "text", text: "These are the ways an MCP client (the caller of CodeMCP's tools) reaches CodeMCP. CodeMCP listens on this machine only; a tunnel makes it reachable from a hosted client, and each one asks for confirmation before it publishes anything. Chat providers (ChatGPT Web, Claude Chat) are under Providers, and the runtime browser adapter is under Browser." });
+  blocks.push({ t: "text", text: "These are the ways an MCP client (the caller of CodeMCP's tools) reaches CodeMCP. Local MCP, when you turn it on, listens on this machine only; a tunnel makes it reachable from a hosted client, and each one asks for confirmation before it publishes anything. Chat providers (ChatGPT Web, Claude Chat) are under Providers, and the runtime browser adapter is under Browser." });
   blocks.push({ t: "list", label: "Connections", items: conn.map((c) => itemOf(c)) });
   blocks.push({ t: "disclosure", summary: "Advanced: how each connection is authenticated", blocks: [{ t: "terms", items: [
-    { term: "Local MCP", text: "Loopback only, protected by a random bearer token that changes whenever the gateway restarts. The token is never shown here; Copy connection asks first." },
+    { term: "Local MCP", text: "Off by default. While on it listens on loopback only, protected by a random bearer token that changes each time it is turned on or the gateway restarts. While off there is no socket and no token. The token is never shown here; Copy connection asks first." },
     { term: "OpenAI Secure Tunnel", text: "Outbound only: nothing listens for inbound connections. OpenAI authenticates with your API key, which lives in the editor's secret storage." },
     { term: "Cloudflare Named Tunnel", text: "A public hostname behind Cloudflare Access. Every request must carry a valid Access token for your team and audience." },
     { term: "Cloudflare Quick Tunnel", text: "A random public URL protected only by a bearer token. For development, never for a sensitive workspace." },
@@ -272,7 +272,7 @@ function diagnostics(st: UiState): Block[] {
   if (i) {
     blocks.push({ t: "heading", text: "Gateway", level: 2 }, { t: "facts", items: [
       { k: "Version", v: `${i.version} (protocol ${i.protocolVersion})` },
-      { k: "Listening on", v: `${plain(i.bindAddress, 40)} (loopback only)` },
+      { k: "Local MCP HTTP", v: i.bindAddress === null ? "Off (no listening socket)" : `${plain(i.bindAddress, 40)} (loopback only)` },
       { k: "MCP versions", v: i.mcpVersions.join(", ") },
       { k: "Transports", v: i.transports.join(", ") },
       { k: "Tools", v: String(i.toolCount) },

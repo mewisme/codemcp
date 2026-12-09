@@ -324,6 +324,18 @@
         "icon": "$(debug-restart)"
       },
       {
+        "command": "codemcp.localHttp.enable",
+        "title": "Turn On Local MCP HTTP",
+        "category": "CodeMCP",
+        "icon": "$(play)"
+      },
+      {
+        "command": "codemcp.localHttp.disable",
+        "title": "Turn Off Local MCP HTTP",
+        "category": "CodeMCP",
+        "icon": "$(debug-stop)"
+      },
+      {
         "command": "codemcp.mcp.copyConnection",
         "title": "Copy Local MCP Connection",
         "category": "CodeMCP",
@@ -504,6 +516,12 @@
             "default": false,
             "description": "Connect this machine's CodeMCP gateway to your OpenAI Secure MCP Tunnel. Needs the tunnel ID and an API key stored with 'CodeMCP: OpenAI Tunnel: Set ID and API Key'."
           },
+          "codemcp.localHttp.enabled": {
+            "type": "boolean",
+            "default": false,
+            "scope": "machine",
+            "description": "Loopback-only, bearer-protected MCP endpoint for local clients. Off means no listening socket and no token. The OpenAI tunnel, Cloudflare tunnels and OAuth do not need it."
+          },
           "codemcp.openai.tunnelId": {
             "type": "string",
             "default": "",
@@ -514,33 +532,51 @@
             "type": "string",
             "default": "",
             "scope": "machine",
-            "description": "Absolute path to an official cloudflared you installed. CodeMCP never downloads it."
+            "description": "Deprecated and ignored. No longer used: CodeMCP connects to Cloudflare itself; nothing to install and no port to open.",
+            "deprecationMessage": "No longer used: CodeMCP connects to Cloudflare itself; nothing to install and no port to open.",
+            "markdownDeprecationMessage": "No longer used: CodeMCP connects to Cloudflare itself; nothing to install and no port to open."
           },
           "codemcp.cloudflare.cloudflaredSha256": {
             "type": "string",
             "default": "",
             "scope": "machine",
-            "description": "Optional SHA-256 (hex) the cloudflared binary must match before it is run."
+            "description": "Deprecated and ignored. No longer used: CodeMCP connects to Cloudflare itself; nothing to install and no port to open.",
+            "deprecationMessage": "No longer used: CodeMCP connects to Cloudflare itself; nothing to install and no port to open.",
+            "markdownDeprecationMessage": "No longer used: CodeMCP connects to Cloudflare itself; nothing to install and no port to open."
           },
           "codemcp.cloudflare.named.enabled": {
             "type": "boolean",
             "default": false,
             "scope": "machine",
-            "description": "Run a Cloudflare Named Tunnel to this machine's CodeMCP gateway. Needs the token, hostname and Access settings below."
+            "description": "Connect this machine's CodeMCP gateway to Cloudflare as your Named Tunnel (the gateway does this itself; no cloudflared and no local port). Needs the tunnel token and hostname, and in Access mode the Access settings below."
           },
           "codemcp.cloudflare.named.hostname": {
             "type": "string",
             "default": "",
             "scope": "machine",
-            "description": "Public hostname of the Named Tunnel route (for example mcp.example.com). Its service URL in Cloudflare must be http://127.0.0.1:<originPort>."
+            "description": "Public hostname of the Named Tunnel route (for example mcp.example.com). In the Cloudflare Dashboard add a public hostname route for this tunnel with exactly this hostname; its service can be any HTTP value such as http://localhost:80 (it is accepted and never contacted)."
+          },
+          "codemcp.cloudflare.named.authMode": {
+            "type": "string",
+            "enum": [
+              "access",
+              "oauth"
+            ],
+            "default": "access",
+            "scope": "machine",
+            "enumDescriptions": [
+              "Cloudflare Access: every request must carry a valid Access token for the team domain and audience below, from an allowed caller.",
+              "OAuth: publish CodeMCP's OAuth origin on the hostname. OAuth must be turned on with an https public URL on exactly this hostname."
+            ],
+            "description": "Who may call through the Named Tunnel. OAuth mode needs OAuth enabled and running, and the same hostname as the OAuth public URL; it ignores the Access team domain, audience, allowed callers and scopes."
           },
           "codemcp.cloudflare.named.originPort": {
             "type": "number",
             "default": 8788,
-            "minimum": 1024,
-            "maximum": 65535,
             "scope": "machine",
-            "description": "Fixed loopback port the tunnel forwards to (must be free)."
+            "description": "Deprecated and ignored. No longer used: CodeMCP connects to Cloudflare itself; nothing to install and no port to open.",
+            "deprecationMessage": "No longer used: CodeMCP connects to Cloudflare itself; nothing to install and no port to open.",
+            "markdownDeprecationMessage": "No longer used: CodeMCP connects to Cloudflare itself; nothing to install and no port to open."
           },
           "codemcp.cloudflare.named.teamDomain": {
             "type": "string",
@@ -799,9 +835,19 @@
           "group": "9_cleanup@2"
         },
         {
-          "command": "codemcp.mcp.copyConnection",
-          "when": "view == codemcp.workspace && viewItem == gateway",
+          "command": "codemcp.localHttp.enable",
+          "when": "view == codemcp.workspace && viewItem == gateway && !codemcp.localHttpOn",
           "group": "1_connection@1"
+        },
+        {
+          "command": "codemcp.localHttp.disable",
+          "when": "view == codemcp.workspace && viewItem == gateway && codemcp.localHttpOn",
+          "group": "1_connection@1"
+        },
+        {
+          "command": "codemcp.mcp.copyConnection",
+          "when": "view == codemcp.workspace && viewItem == gateway && codemcp.localHttpOn",
+          "group": "1_connection@2"
         },
         {
           "command": "codemcp.oauth.reviewPending",

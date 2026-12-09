@@ -1,14 +1,24 @@
 import { sanitizeDiagnostic } from "@codemcp/protocol";
 
-export type CfState = "starting" | "running" | "restarting" | "stopped";
+/** States of an embedded Cloudflare tunnel as the gateway reports them. Only `ready` means requests can arrive. */
+export type CfState = "connecting" | "waiting_for_remote_config" | "ready" | "retrying" | "auth_failed" | "failed" | "stopping" | "stopped";
+const CF_STATES: readonly string[] = ["connecting", "waiting_for_remote_config", "ready", "retrying", "auth_failed", "failed", "stopping", "stopped"];
+
+export type NamedAuthMode = "access" | "oauth";
 
 export interface CfSlotView {
   configured: boolean;
   state?: CfState | undefined;
-  restarts?: number | undefined;
+  /** Cloudflare data center the connector is registered with. */
+  edgeLocation?: string | undefined;
+  /** The Edge has sent a valid route configuration: until then a registered tunnel is not usable. */
+  routesReady?: boolean | undefined;
+  /** Sanitized last failure (never carries a token). */
+  lastError?: string | undefined;
   /** Quick Tunnel public URL (never carries the token). */
   url?: string | undefined;
   hostname?: string | undefined;
+  authMode?: string | undefined;
 }
 
 export interface CloudflareView {
@@ -18,18 +28,18 @@ export interface CloudflareView {
   quick: CfSlotView;
   /** Why the Named Tunnel is not running although enabled. */
   blocker?: string | undefined;
+  /** The gateway could not be asked: `named` and `quick` are the last known answer. */
+  stale?: boolean | undefined;
 }
 
 export interface NamedSettings {
   enabled: boolean;
   hostname: string;
+  authMode: NamedAuthMode;
   teamDomain: string;
   audience: string;
   allowedCallers: string[];
   scopes: string[];
-  originPort: number;
-  cloudflaredPath: string;
-  cloudflaredSha256: string;
   allowedOrigins: string[];
 }
 
@@ -42,9 +52,9 @@ export interface CloudflareDeps {
 
 /** What is missing before a Named Tunnel can start, in the order the user should fix it. */
 export function namedBlocker(s: NamedSettings, hasToken: boolean): string | undefined {
-  if (s.cloudflaredPath.trim() === "") return "set codemcp.cloudflare.cloudflaredPath to your installed cloudflared";
   if (!hasToken) return "store the tunnel token (CodeMCP: Cloudflare: Set Named Tunnel Token)";
   if (s.hostname.trim() === "") return "set codemcp.cloudflare.named.hostname";
+  if (s.authMode === "oauth") return undefined;
   if (s.teamDomain.trim() === "") return "set codemcp.cloudflare.named.teamDomain";
   if (s.audience.trim() === "") return "set codemcp.cloudflare.named.audience";
   if (s.allowedCallers.length === 0) return "list at least one allowed caller (Access alone is not authorization)";
@@ -59,12 +69,16 @@ function slot(v: unknown): CfSlotView {
   if (o["configured"] !== true) return { configured: false };
   const st = o["state"];
   const detail = asSlot(o["detail"]);
+  const err = o["lastError"];
   return {
     configured: true,
-    state: st === "starting" || st === "running" || st === "restarting" || st === "stopped" ? st : undefined,
-    restarts: typeof o["restarts"] === "number" ? o["restarts"] : undefined,
+    state: typeof st === "string" && CF_STATES.includes(st) ? (st as CfState) : undefined,
+    edgeLocation: typeof o["edgeLocation"] === "string" ? o["edgeLocation"] : undefined,
+    routesReady: typeof o["routesReady"] === "boolean" ? o["routesReady"] : undefined,
+    lastError: typeof err === "string" && err !== "" ? sanitizeDiagnostic(err) : undefined,
     url: typeof o["url"] === "string" ? o["url"] : undefined,
     hostname: typeof detail["hostname"] === "string" ? detail["hostname"] : undefined,
+    authMode: typeof detail["authMode"] === "string" ? detail["authMode"] : undefined,
   };
 }
 
@@ -108,7 +122,7 @@ export class CloudflareTunnels {
     try {
       status = await this.d.request("tunnel.cloudflare.status", {});
     } catch (e) {
-      this.set({ ...this.current, namedEnabled: s.enabled, hasNamedToken, blocker: "not attached to the gateway" });
+      this.set({ ...this.current, namedEnabled: s.enabled, hasNamedToken, blocker: "not attached to the gateway", stale: true });
       this.d.log(`cloudflare status unavailable: ${sanitizeDiagnostic(e instanceof Error ? e.message : "error")}`);
       return;
     }
@@ -116,24 +130,34 @@ export class CloudflareTunnels {
     const blocker = s.enabled ? namedBlocker(s, hasNamedToken) : undefined;
     if (!s.enabled || blocker) {
       if (named["configured"] === true) status = await this.d.request("tunnel.cloudflare.stop", { mode: "named" });
-      this.set({ namedEnabled: s.enabled, hasNamedToken, named: slot(status["named"]), quick: slot(status["quick"]), blocker });
+      this.set({ namedEnabled: s.enabled, hasNamedToken, named: slot(status["named"]), quick: slot(status["quick"]), ...(blocker !== undefined ? { blocker } : {}) });
       return;
     }
     const detail = asSlot(named["detail"]);
-    const same = named["configured"] === true && detail["hostname"] === s.hostname.trim().toLowerCase() && detail["originPort"] === s.originPort && JSON.stringify(detail["scopes"]) === JSON.stringify(s.scopes.length ? s.scopes : ["read"]) && detail["allowedCallers"] === s.allowedCallers.length;
+    const oauth = s.authMode === "oauth";
+    const same =
+      named["configured"] === true &&
+      detail["hostname"] === s.hostname.trim().toLowerCase() &&
+      detail["authMode"] === s.authMode &&
+      (oauth || (JSON.stringify(detail["scopes"]) === JSON.stringify(s.scopes.length ? s.scopes : ["read"]) && detail["allowedCallers"] === s.allowedCallers.length));
     if (force || !same) {
-      status = await this.d.request("tunnel.cloudflare.configure", {
-        token,
-        hostname: s.hostname.trim(),
-        teamDomain: s.teamDomain.trim(),
-        audience: s.audience.trim(),
-        allowed: s.allowedCallers,
-        scopes: s.scopes,
-        originPort: s.originPort,
-        binary: s.cloudflaredPath.trim(),
-        sha256: s.cloudflaredSha256.trim(),
-        allowedOrigins: s.allowedOrigins,
-      });
+      try {
+        status = await this.d.request("tunnel.cloudflare.configure", {
+          token,
+          hostname: s.hostname.trim(),
+          authMode: s.authMode,
+          teamDomain: oauth ? "" : s.teamDomain.trim(),
+          audience: oauth ? "" : s.audience.trim(),
+          allowed: oauth ? [] : s.allowedCallers,
+          scopes: oauth ? [] : s.scopes,
+          allowedOrigins: s.allowedOrigins,
+        });
+      } catch (e) {
+        const why = sanitizeDiagnostic(e instanceof Error ? e.message : "error");
+        this.d.log(`cloudflare configure refused: ${why}`);
+        this.set({ namedEnabled: true, hasNamedToken, named: slot(named), quick: slot(status["quick"]), blocker: `the gateway refused the configuration: ${why}` });
+        return;
+      }
     }
     this.set({ namedEnabled: true, hasNamedToken, named: slot(status["named"]), quick: slot(status["quick"]) });
   }
@@ -142,9 +166,10 @@ export class CloudflareTunnels {
     return this.serial(async () => {
       try {
         const st = await this.d.request("tunnel.cloudflare.status", {});
-        this.set({ ...this.current, named: slot(st["named"]), quick: slot(st["quick"]) });
+        this.set({ ...this.current, named: slot(st["named"]), quick: slot(st["quick"]), stale: false });
       } catch {
-        /* keep the last known view */
+        // Keep the last known view, and say that it is last known.
+        if (this.current.stale !== true) this.set({ ...this.current, stale: true });
       }
     });
   }
@@ -160,8 +185,8 @@ export class CloudflareTunnels {
   }
 
   /** Starts a Quick Tunnel. The caller must have shown the "anyone with the URL" warning; the token is returned once. */
-  async startQuick(binary: string, sha256: string): Promise<{ url: string | undefined; token: string }> {
-    const r = await this.d.request("tunnel.cloudflare.quick.start", { binary: binary.trim(), sha256: sha256.trim(), acknowledge: true });
+  async startQuick(): Promise<{ url: string | undefined; token: string }> {
+    const r = await this.d.request("tunnel.cloudflare.quick.start", { acknowledge: true });
     const q = asSlot(r["quick"]);
     const token = typeof q["token"] === "string" ? q["token"] : "";
     this.set({ ...this.current, named: slot(r["named"]), quick: slot(q) });

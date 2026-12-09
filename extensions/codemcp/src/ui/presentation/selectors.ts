@@ -213,10 +213,31 @@ export function agentsAvailability(st: UiState): { state: "unavailable" | "empty
 
 // ------------------------------------------------------------------------------------------------ connections
 
+/** The opt-in loopback endpoint: Off is a normal state; the connection can be copied only while it is on and published. */
+export function localSummary(s: Snapshot, g: Summary = gatewaySummary(s)): Summary {
+  const base = { id: "local", title: "Local MCP" };
+  if (!attached(s)) return { ...base, status: g.status, ...(g.detail ? { detail: g.detail } : {}), tone: g.tone, health: g.health, icon: "plug", actions: g.actions };
+  const lh = s.localHttp;
+  const actual = lh?.actual;
+  const stale = lh?.stale === true ? " Last known: the gateway did not answer." : "";
+  const turnOn: Button = { label: "Turn on", icon: "play", action: "localHttp.enable", primary: true };
+  const turnOff: Button = { label: "Turn off", icon: "debug-stop", action: "localHttp.disable" };
+  const copy = (reason: string | undefined): Button => ({ label: "Copy connection…", icon: "link", action: "gateway.copyConnection", ...(reason !== undefined ? { disabledReason: reason } : { primary: true }) });
+  if (actual?.enabled === true) {
+    if (lh && !lh.enabled) return { ...base, status: "Turning off…", detail: `The setting is off; the gateway is closing the endpoint.${stale}`, tone: "warn", health: "degraded", icon: "sync", actions: [copy("Turn on Local MCP HTTP first.")] };
+    return { ...base, status: "On (this machine only)", detail: `Loopback only, protected by a random bearer token that changes each time it is turned on.${stale}`, tone: "ok", health: "connected", icon: "pass-filled", actions: [copy(lh?.descriptorPresent === false ? "The gateway has not published its endpoint yet." : undefined), turnOff] };
+  }
+  if (lh?.enabled === true) {
+    if (actual?.error) return { ...base, status: "Could not turn on", detail: safe(actual.error, 200), tone: "error", health: "blocked", icon: "error", actions: [{ label: "Open diagnostics", icon: "pulse", route: "diagnostics", primary: true }, turnOff] };
+    return { ...base, status: "Turning on…", detail: `Waiting for the gateway to open the endpoint.${stale}`, tone: "warn", health: "degraded", icon: "sync", actions: [turnOff] };
+  }
+  return { ...base, status: "Off", detail: `No listening socket and no token. Turn it on for local MCP clients; the tunnels and OAuth do not need it.${stale}`, tone: "neutral", health: "inactive", icon: "circle-outline", actions: [turnOn, copy("Turn on Local MCP HTTP first.")] };
+}
+
 export function connectionSummaries(s: Snapshot): Summary[] {
   const out: Summary[] = [];
   const g = gatewaySummary(s);
-  out.push({ id: "local", title: "Local MCP", status: g.status === "Ready" ? "Ready (this machine only)" : g.status, ...(g.detail ? { detail: g.detail } : {}), tone: g.tone, health: g.health, icon: "plug", actions: g.health === "connected" ? [{ label: "Copy connection…", icon: "link", action: "gateway.copyConnection", primary: true }] : g.actions });
+  out.push(localSummary(s, g));
   if (s.openai) {
     const o = s.openai;
     const h = openaiHealth(o);
@@ -235,12 +256,20 @@ export function connectionSummaries(s: Snapshot): Summary[] {
     if (!c.namedEnabled && !c.hasNamedToken) out.push({ ...n0, status: "Not set up", tone: "neutral", health: "notConfigured", icon: "gear", actions: [{ label: "Set tunnel token…", icon: "key", action: "cloudflare.setNamedToken", primary: true }] });
     else if (!c.namedEnabled) out.push({ ...n0, status: "Off", tone: "neutral", health: "inactive", icon: "circle-outline", actions: [{ label: "Turn on…", icon: "play", action: "cloudflare.named.enable", primary: true }, { label: "Remove token", icon: "trash", action: "cloudflare.removeNamedToken", danger: true }] });
     else if (c.blocker) out.push({ ...n0, status: "Needs attention", tone: "error", health: "blocked", icon: "error", actions: [{ label: "Set tunnel token…", icon: "key", action: "cloudflare.setNamedToken", primary: true }, { label: "Open settings", icon: "gear", action: "settings.open" }, { label: "Turn off", icon: "debug-stop", action: "cloudflare.named.disable" }] });
-    else if (nh.health === "connected") out.push({ ...n0, status: "Connected", tone: "ok", health: "connected", icon: "pass-filled", actions: [{ label: "Reconnect", icon: "debug-restart", action: "cloudflare.named.reconnect" }, { label: "Turn off", icon: "debug-stop", action: "cloudflare.named.disable" }] });
-    else out.push({ ...n0, status: "Starting or reconnecting…", tone: "warn", health: "degraded", icon: "sync", actions: [{ label: "Reconnect", icon: "debug-restart", action: "cloudflare.named.reconnect" }, { label: "Turn off", icon: "debug-stop", action: "cloudflare.named.disable" }] });
+    else {
+      const reconnect: Button = { label: "Reconnect", icon: "debug-restart", action: "cloudflare.named.reconnect" };
+      const off: Button = { label: "Turn off", icon: "debug-stop", action: "cloudflare.named.disable" };
+      const st = c.named.state;
+      if (nh.health === "connected") out.push({ ...n0, status: "Ready", tone: "ok", health: "connected", icon: "pass-filled", actions: [reconnect, off] });
+      else if (st === "auth_failed") out.push({ ...n0, status: "Token refused", tone: "error", health: "blocked", icon: "error", actions: [{ label: "Set tunnel token…", icon: "key", action: "cloudflare.setNamedToken", primary: true }, off] });
+      else if (st === "failed") out.push({ ...n0, status: "Failed", tone: "error", health: "blocked", icon: "error", actions: [{ ...reconnect, primary: true }, off] });
+      else if (st === "waiting_for_remote_config" || st === "ready") out.push({ ...n0, status: "Waiting for route", tone: "warn", health: "degraded", icon: "sync", actions: [reconnect, off] });
+      else out.push({ ...n0, status: st === "retrying" ? "Reconnecting…" : "Connecting…", tone: "warn", health: "degraded", icon: "sync", actions: [reconnect, off] });
+    }
     const qh = cloudflareQuickHealth(c);
     const q0: Omit<Summary, "status" | "tone" | "health" | "icon" | "actions"> = { id: "cloudflare-quick", title: "Cloudflare Quick Tunnel (development only)", detail: safe(qh.detail, 200) };
     out.push(c.quick.configured
-      ? { ...q0, status: qh.health === "connected" ? "Running (public URL)" : "Starting…", tone: qh.health === "connected" ? "warn" : "warn", health: qh.health, icon: "globe", actions: [{ label: "Stop", icon: "debug-stop", action: "cloudflare.stopQuick", primary: true }] }
+      ? { ...q0, status: qh.health === "connected" ? "Running (public URL)" : qh.health === "blocked" ? "Error" : "Starting…", tone: qh.health === "blocked" ? "error" : "warn", health: qh.health, icon: "globe", actions: [{ label: "Stop", icon: "debug-stop", action: "cloudflare.stopQuick", primary: true }] }
       : { ...q0, status: "Not running", tone: "neutral", health: "inactive", icon: "circle-outline", actions: [{ label: "Start…", icon: "play", action: "cloudflare.startQuick" }] });
   }
   return out;

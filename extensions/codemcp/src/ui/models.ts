@@ -14,7 +14,10 @@ export interface GatewayInfo {
   uptimeMs: number;
   mcpVersions: string[];
   transports: string[];
-  bindAddress: string;
+  /** `host:port` of the loopback endpoint; null while Local MCP HTTP is off. */
+  bindAddress: string | null;
+  /** The gateway's own account of the opt-in loopback endpoint (never the token). */
+  localHttp?: { enabled: boolean; url: string | null; error: string | null };
   toolCount: number;
   metrics: { total: number; errors: number; byOutcome: Record<string, number> };
   browser: { backend: string; external: { state: string; reason?: string | null }; sessions: number };
@@ -275,29 +278,59 @@ export function openaiHealth(t: NonNullable<Snapshot["openai"]>): { health: Heal
   }
 }
 
+const STALE = " (last known: the gateway did not answer)";
+const why = (n: { lastError?: string | undefined }): string => (n.lastError ? `: ${n.lastError}` : "");
+
 export function cloudflareNamedHealth(c: NonNullable<Snapshot["cloudflare"]>): { health: Health; detail: string } {
   if (!c.namedEnabled) return c.hasNamedToken ? { health: "inactive", detail: "configured but disabled" } : { health: "notConfigured", detail: "no tunnel token" };
   if (c.blocker) return { health: "blocked", detail: c.blocker };
   const n = c.named;
   if (!n.configured) return { health: "degraded", detail: "starting" };
   const where = n.hostname ? ` (${n.hostname})` : "";
+  const edge = n.edgeLocation ? `, edge ${n.edgeLocation}` : "";
+  const stale = c.stale === true ? STALE : "";
   switch (n.state) {
-    case "running": return { health: "connected", detail: `running${where}${n.restarts ? `, restarted ${n.restarts}x` : ""}` };
-    case "stopped": return { health: "inactive", detail: "stopped" };
-    case "restarting": return { health: "degraded", detail: `restarting${where}${n.restarts ? ` (${n.restarts}x)` : ""}` };
-    default: return { health: "degraded", detail: `${n.state ?? "unknown"}${where}` };
+    case "ready": return n.routesReady === false
+      ? { health: "degraded", detail: `registered, waiting for the route${where}${stale}` }
+      : { health: "connected", detail: `ready${where}${edge}${stale}` };
+    case "waiting_for_remote_config": return { health: "degraded", detail: `waiting for route${where}: the Cloudflare Dashboard needs a public hostname route for this tunnel (any HTTP service value is accepted; it is never contacted)${stale}` };
+    case "connecting": return { health: "degraded", detail: `connecting${where}${stale}` };
+    case "retrying": return { health: "degraded", detail: `retrying${where}${why(n)}${stale}` };
+    case "auth_failed": return { health: "blocked", detail: `Cloudflare refused the tunnel token${where}${why(n)}: replace it${stale}` };
+    case "failed": return { health: "blocked", detail: `failed${where}${why(n)}${stale}` };
+    case "stopping": return { health: "degraded", detail: `stopping${where}${stale}` };
+    case "stopped": return { health: "inactive", detail: `stopped${stale}` };
+    default: return { health: "degraded", detail: `${n.state ?? "unknown"}${where}${stale}` };
   }
 }
 
 export function cloudflareQuickHealth(c: NonNullable<Snapshot["cloudflare"]>): { health: Health; detail: string } {
   const q = c.quick;
   if (!q.configured) return { health: "inactive", detail: "not running" };
+  const stale = c.stale === true ? STALE : "";
   switch (q.state) {
-    case "running": return { health: "connected", detail: q.url ? `${q.url} — anyone with the URL and token can read` : "running" };
-    case "restarting": return { health: "degraded", detail: "restarting" };
+    case "ready": return q.routesReady === false
+      ? { health: "degraded", detail: `registered, waiting for the route${stale}` }
+      : { health: "connected", detail: (q.url ? `${q.url} — anyone with the URL and token can read` : "ready") + stale };
+    case "retrying": return { health: "degraded", detail: `retrying${why(q)}${stale}` };
+    case "auth_failed": return { health: "blocked", detail: `Cloudflare refused the connector${why(q)}${stale}` };
+    case "failed": return { health: "blocked", detail: `failed${why(q)}${stale}` };
     case "stopped": return { health: "inactive", detail: "stopped" };
-    default: return { health: "degraded", detail: q.state ?? "starting" };
+    default: return { health: "degraded", detail: `${(q.state ?? "starting").replace(/_/g, " ")}${stale}` };
   }
+}
+
+/** Local MCP HTTP: off is a normal state, never an error. */
+export function localHttpHealth(s: Snapshot, info: GatewayInfo | undefined): { health: Health; detail: string } {
+  const lh = s.localHttp;
+  const actual = lh?.actual ?? info?.localHttp;
+  if (lh && !lh.enabled && actual?.enabled !== true) return { health: "inactive", detail: "Off (turn it on with codemcp.localHttp.enabled): no listening socket and no token" };
+  if (lh && lh.enabled && actual?.error) return { health: "blocked", detail: `could not turn on: ${actual.error}` };
+  if (lh && lh.enabled && actual?.enabled !== true) return { health: "degraded", detail: lh.stale === true ? `not applied yet${STALE}` : "turning on" };
+  if (!lh && info && info.localHttp?.enabled !== true && info.bindAddress === null) return { health: "inactive", detail: "Off: no listening socket and no token" };
+  if (info) return { health: "connected", detail: `${info.bindAddress ?? actual?.url ?? "loopback"}; versions ${info.mcpVersions.join(", ")}; ${info.toolCount} tools; ${info.metrics.errors}/${info.metrics.total} recent calls not ok${lh?.stale === true ? STALE : ""}` };
+  if (actual?.enabled === true) return { health: "connected", detail: `on${lh?.stale === true ? STALE : ""}` };
+  return { health: "degraded", detail: "no facts from the gateway" };
 }
 
 export function browserHealth(info: GatewayInfo | undefined): { health: Health; detail: string } {
@@ -337,8 +370,8 @@ export function diagnosticsChecks(st: UiState): Check[] {
   const g = gatewayHealth(s);
   c.push({ name: "Gateway IPC", ...g });
   c.push({ name: "Overall", health: computeOverall(s).severity === "ok" ? "connected" : computeOverall(s).severity === "error" ? "blocked" : "degraded", detail: computeOverall(s).label });
-  c.push(st.info
-    ? { name: "MCP endpoint", health: "connected", detail: `${st.info.bindAddress}; versions ${st.info.mcpVersions.join(", ")}; ${st.info.toolCount} tools; ${st.info.metrics.errors}/${st.info.metrics.total} recent calls not ok` }
+  c.push(st.info || s.localHttp
+    ? { name: "MCP endpoint", ...localHttpHealth(s, st.info) }
     : { name: "MCP endpoint", health: g.health === "connected" ? "degraded" : "inactive", detail: st.infoError ?? "no facts from the gateway" });
   const w = workspaceHealth(s);
   c.push({ name: "Active workspace", ...w });

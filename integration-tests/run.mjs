@@ -33,7 +33,7 @@ for (const version of versions) {
     const work = mkdtempSync(join(tmpdir(), "codemcp-it-"));
     const userData = join(work, "user");
     mkdirSync(join(userData, "User"), { recursive: true });
-    writeFileSync(join(userData, "User", "settings.json"), JSON.stringify({ "codemcp.browser.headless": true, "security.workspace.trust.enabled": false, "telemetry.telemetryLevel": "off", "update.mode": "none" }));
+    writeFileSync(join(userData, "User", "settings.json"), JSON.stringify({ "codemcp.browser.headless": true, "codemcp.localHttp.enabled": true, "security.workspace.trust.enabled": false, "telemetry.telemetryLevel": "off", "update.mode": "none" }));
     const folder = join(work, "workspace");
     cpSync(join(here, "fixtures/workspace"), folder, { recursive: true });
     const out = join(work, "out.json");

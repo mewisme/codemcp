@@ -3,6 +3,7 @@ import type { CoordinationView } from "./coordination.js";
 import type { Link } from "./supervisor.js";
 import type { CloudflareView } from "./cloudflare.js";
 import type { TunnelView } from "./tunnel.js";
+import type { LocalHttpView } from "./local-http.js";
 
 export type Severity = "ok" | "warn" | "error" | "pending";
 
@@ -22,6 +23,8 @@ export interface Snapshot {
   coordination: CoordinationView;
   openai?: TunnelView | undefined;
   cloudflare?: CloudflareView | undefined;
+  /** The opt-in loopback MCP endpoint: requested (setting) and actual (gateway). */
+  localHttp?: LocalHttpView | undefined;
   pendingApprovals?: number | undefined;
 }
 

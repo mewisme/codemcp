@@ -26,6 +26,9 @@ exports.run = async function run() {
   // extension starts its gateway, so ask the installed gateway where it keeps state (the one definition of that path).
   const stateDir = process.env.CODEMCP_STATE_DIR || require("node:child_process").execFileSync(path.join(ui.extensionPath, "bin", process.platform === "win32" ? "codemcp-gateway.exe" : "codemcp-gateway"), ["--state-dir"], { encoding: "utf8" }).trim();
   const epFile = path.join(stateDir, "mcp-endpoint.json");
+  // Off by default: a user turns it on (here through the public command, which also works in a remote window).
+  assert.equal(vscode.workspace.getConfiguration("codemcp").get("localHttp.enabled"), false, "Local MCP HTTP is off by default");
+  await vscode.commands.executeCommand("codemcp.localHttp.enable");
   for (let i = 0; i < 120 && !fs.existsSync(epFile); i++) await sleep(250);
   assert.ok(fs.existsSync(epFile), "the gateway published its local endpoint");
   const ep = JSON.parse(fs.readFileSync(epFile, "utf8"));

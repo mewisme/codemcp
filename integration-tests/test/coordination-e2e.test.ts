@@ -47,7 +47,7 @@ afterEach(async () => {
 function stateEnv(): { env: NodeJS.ProcessEnv; dir: string } {
   const dir = mkdtempSync(join(tmpdir(), "cm-e2e-"));
   dirs.push(dir);
-  return { dir, env: { ...process.env, CODEMCP_STATE_DIR: dir, CODEMCP_TRANSFER_DEADLINE_MS: "800", CODEMCP_HOLDER_GRACE_MS: "800" } };
+  return { dir, env: { ...process.env, CODEMCP_STATE_DIR: dir, CODEMCP_LOCAL_HTTP: "1", CODEMCP_TRANSFER_DEADLINE_MS: "800", CODEMCP_HOLDER_GRACE_MS: "800" } };
 }
 
 async function window(name: string, env: NodeJS.ProcessEnv, folder: string): Promise<Win> {

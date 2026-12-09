@@ -4,6 +4,14 @@
 const { assert, vscode, waitForStatus, record } = require("./common.cjs");
 const fs = require("node:fs");
 
+/** The private descriptor the gateway publishes once Local MCP HTTP is on (the test user settings turn it on; it is off by default). */
+async function endpoint() {
+  const file = require("node:path").join(process.env.CODEMCP_STATE_DIR, "mcp-endpoint.json");
+  for (let i = 0; i < 120 && !fs.existsSync(file); i++) await new Promise((r) => setTimeout(r, 250));
+  assert.ok(fs.existsSync(file), "the gateway published its local endpoint (codemcp.localHttp.enabled is on in the test settings)");
+  return JSON.parse(fs.readFileSync(file, "utf8"));
+}
+
 exports.run = async function run() {
   const ui = vscode.extensions.getExtension("mewisme.codemcp");
   assert.ok(ui, "the CodeMCP extension is installed");
@@ -38,9 +46,7 @@ exports.run = async function run() {
 
   // The same chain over the real HTTP MCP endpoint (gateway runs in this host only for local windows).
   if (!vscode.env.remoteName) {
-    const fs = require("node:fs");
-    const path = require("node:path");
-    const ep = JSON.parse(fs.readFileSync(path.join(process.env.CODEMCP_STATE_DIR, "mcp-endpoint.json"), "utf8"));
+    const ep = await endpoint();
     const V = "2026-07-28";
     const call = async (name, args) => {
       const r = await fetch(ep.url, {
@@ -124,10 +130,8 @@ exports.run = async function run() {
   // Browser tools over the real MCP endpoint: a real (headless) browser, the real gateway, the real extension. The approval
   // modal is replaced by the non-production test hook; local windows only (the gateway and the browser are local).
   if (!vscode.env.remoteName) {
-    const fs = require("node:fs");
-    const path = require("node:path");
     const http = require("node:http");
-    const ep = JSON.parse(fs.readFileSync(path.join(process.env.CODEMCP_STATE_DIR, "mcp-endpoint.json"), "utf8"));
+    const ep = await endpoint();
     const call = async (name, args) => {
       const r = await fetch(ep.url, { method: "POST", headers: { "content-type": "application/json", accept: "application/json, text/event-stream", authorization: "Bearer " + ep.token, "mcp-protocol-version": "2026-07-28", "mcp-method": "tools/call", "mcp-name": name },
         body: JSON.stringify({ jsonrpc: "2.0", id: 1, method: "tools/call", params: { name, arguments: args, _meta: { "io.modelcontextprotocol/protocolVersion": "2026-07-28" } } }) });
@@ -188,10 +192,8 @@ exports.run = async function run() {
   // The installed-browser backend end to end: the user's settings (written like the user would) reach the gateway and the
   // chosen program is the one that runs. Only when the harness found a system-installed browser.
   if (!vscode.env.remoteName && process.env.CODEMCP_TEST_BROWSER) {
-    const fs = require("node:fs");
-    const path = require("node:path");
     const http = require("node:http");
-    const ep = JSON.parse(fs.readFileSync(path.join(process.env.CODEMCP_STATE_DIR, "mcp-endpoint.json"), "utf8"));
+    const ep = await endpoint();
     const call = async (name, args) => {
       const r = await fetch(ep.url, { method: "POST", headers: { "content-type": "application/json", accept: "application/json, text/event-stream", authorization: "Bearer " + ep.token, "mcp-protocol-version": "2026-07-28", "mcp-method": "tools/call", "mcp-name": name },
         body: JSON.stringify({ jsonrpc: "2.0", id: 1, method: "tools/call", params: { name, arguments: args, _meta: { "io.modelcontextprotocol/protocolVersion": "2026-07-28" } } }) });
@@ -236,7 +238,7 @@ exports.run = async function run() {
   if (!vscode.env.remoteName) {
     const fs = require("node:fs");
     const path = require("node:path");
-    const ep = JSON.parse(fs.readFileSync(path.join(process.env.CODEMCP_STATE_DIR, "mcp-endpoint.json"), "utf8"));
+    const ep = await endpoint();
     const call = async (name, args) => {
       const r = await fetch(ep.url, { method: "POST", headers: { "content-type": "application/json", accept: "application/json, text/event-stream", authorization: "Bearer " + ep.token, "mcp-protocol-version": "2026-07-28", "mcp-method": "tools/call", "mcp-name": name },
         body: JSON.stringify({ jsonrpc: "2.0", id: 1, method: "tools/call", params: { name, arguments: args, _meta: { "io.modelcontextprotocol/protocolVersion": "2026-07-28" } } }) });
@@ -678,11 +680,11 @@ exports.run = async function run() {
       await new Promise((r) => server.close(r));
     }
   }
-  // Real Quick Tunnel through Cloudflare's edge, driven through the extension (opt-in: needs network and cloudflared).
-  if (!vscode.env.remoteName && process.env.CODEMCP_REAL_CLOUDFLARED) {
-    const q = await vscode.commands.executeCommand("_codemcp.cloudflareQuick", process.env.CODEMCP_REAL_CLOUDFLARED);
+  // Real Quick Tunnel through Cloudflare's edge, driven through the extension (opt-in: needs network; the gateway connects to Cloudflare itself).
+  if (!vscode.env.remoteName && process.env.CODEMCP_LIVE_QUICK_TUNNEL === "1") {
+    const q = await vscode.commands.executeCommand("_codemcp.cloudflareQuick");
     assert.ok(q.token && q.token.length >= 32);
-    const st = await waitForStatus((x) => x.cloudflare && x.cloudflare.quick.state === "running" && x.cloudflare.quick.url, 90000, "quick tunnel URL");
+    const st = await waitForStatus((x) => x.cloudflare && x.cloudflare.quick.state === "ready" && x.cloudflare.quick.routesReady && x.cloudflare.quick.url, 90000, "quick tunnel URL");
     assert.ok(!JSON.stringify(st).includes(q.token), "status never carries the quick token");
     const url = st.cloudflare.quick.url;
     let body;
@@ -698,6 +700,20 @@ exports.run = async function run() {
     assert.equal(denied.status, 401);
     await vscode.commands.executeCommand("codemcp.cloudflare.stopQuick");
     await waitForStatus((x) => x.cloudflare && !x.cloudflare.quick.configured, 20000, "quick tunnel stopped");
+  }
+  // Local MCP HTTP is a runtime toggle: turning it off closes the endpoint and removes the descriptor; turning it on again rotates the token.
+  if (!vscode.env.remoteName) {
+    const before = await endpoint();
+    const file = require("node:path").join(process.env.CODEMCP_STATE_DIR, "mcp-endpoint.json");
+    await vscode.commands.executeCommand("codemcp.localHttp.disable");
+    for (let i = 0; i < 120 && fs.existsSync(file); i++) await new Promise((r) => setTimeout(r, 250));
+    assert.ok(!fs.existsSync(file), "turning Local MCP HTTP off removes the descriptor");
+    const off = await waitForStatus((x) => x.localHttp && x.localHttp.enabled === false && x.localHttp.actual && x.localHttp.actual.enabled === false, 20000, "Local MCP HTTP off");
+    assert.equal(off.localHttp.actual.url, null);
+    await assert.rejects(() => fetch(before.url, { method: "POST", headers: { "content-type": "application/json" }, body: "{}" }), "the closed endpoint accepts no connection");
+    await vscode.commands.executeCommand("codemcp.localHttp.enable");
+    const again = await endpoint();
+    assert.notEqual(again.token, before.token, "turning it on again rotates the token");
   }
   const integratedBrowserType = (await vscode.commands.executeCommand("_codemcp.viewModel", "diagnostics")).blocks.some((blk) => blk.t === "table" && blk.rows.some((r) => r[0] === "Editor API: integratedBrowser" && r[1] === "connected")) ? "present" : "absent";
   record("both")({ noBridgeCommands: globalThis.__cmNoBridge === true, browserBackend: globalThis.__cmBrowserBackend ?? null, externalRan: globalThis.__cmExternalRan === true, viewsChecked: globalThis.__cmViews === true, operationsRan: globalThis.__cmOps === true, integratedBrowserType, browserRan: globalThis.__cmBrowserRan === true, gatewayPid: after.link.pid, remoteName: s.companion.hello.remoteName, platform: s.companion.hello.platform });

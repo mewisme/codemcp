@@ -72,6 +72,8 @@ export async function launch(o) {
     "window.dialogStyle": "custom",
     "window.restoreWindows": "none",
     "codemcp.browser.headless": true,
+    // Local MCP HTTP is off by default; the harness drives the real endpoint, so it asks for it like a user would.
+    "codemcp.localHttp.enabled": true,
     ...(o.settings ?? {}),
   };
   writeFileSync(join(user, "User", "settings.json"), JSON.stringify(settings, null, 2));

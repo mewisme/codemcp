@@ -9,8 +9,9 @@ import { state, task } from "./support/ui-state.js";
 
 const root = resolve(dirname(fileURLToPath(import.meta.url)), "..");
 const manifest = JSON.parse(readFileSync(join(root, "package.json"), "utf8")) as {
-  contributes: { views: Record<string, { id: string; name: string }[]>; commands: { command: string; title: string }[]; menus: Record<string, { command: string; when?: string }[]> };
+  contributes: { configuration: { properties: Record<string, { default?: unknown; scope?: string; enum?: string[]; deprecationMessage?: string }> }[]; views: Record<string, { id: string; name: string }[]>; commands: { command: string; title: string }[]; menus: Record<string, { command: string; when?: string }[]> };
 };
+const settings = Object.assign({}, ...manifest.contributes.configuration.map((c) => c.properties)) as Record<string, { default?: unknown; scope?: string; enum?: string[]; deprecationMessage?: string }>;
 const commands = new Set(manifest.contributes.commands.map((c) => c.command));
 const flat = (n: Node[]): Node[] => n.flatMap((x) => [x, ...flat(x.children ?? [])]);
 
@@ -61,5 +62,20 @@ describe("manifest contract", () => {
     expect(inline[0]!.when).toContain("viewItem == gateway");
     const titles = manifest.contributes.menus["view/title"]!.filter((m) => m.command === "codemcp.restartGateway");
     expect(titles).toEqual([]);
+  });
+  it("Local MCP HTTP is a machine-scoped setting that defaults to off, with commands, a menu entry for each state and a copy that needs it on", () => {
+    expect(settings["codemcp.localHttp.enabled"]).toMatchObject({ default: false, scope: "machine" });
+    for (const c of ["codemcp.localHttp.enable", "codemcp.localHttp.disable"]) expect(commands.has(c), c).toBe(true);
+    expect(ACTIONS["localHttp.enable"]).toEqual({ kind: "command", command: "codemcp.localHttp.enable" });
+    expect(ACTIONS["localHttp.disable"]).toEqual({ kind: "command", command: "codemcp.localHttp.disable" });
+    const menu = manifest.contributes.menus["view/item/context"]!;
+    expect(menu.find((m) => m.command === "codemcp.mcp.copyConnection")!.when).toContain("codemcp.localHttpOn");
+    expect(menu.find((m) => m.command === "codemcp.localHttp.enable")!.when).toContain("!codemcp.localHttpOn");
+  });
+  it("Named Tunnel auth mode is access or oauth; the cloudflared and port settings are inert and say so", () => {
+    expect(settings["codemcp.cloudflare.named.authMode"]).toMatchObject({ default: "access", scope: "machine", enum: ["access", "oauth"] });
+    for (const k of ["codemcp.cloudflare.cloudflaredPath", "codemcp.cloudflare.cloudflaredSha256", "codemcp.cloudflare.named.originPort"]) {
+      expect(settings[k]!.deprecationMessage, k).toBe("No longer used: CodeMCP connects to Cloudflare itself; nothing to install and no port to open.");
+    }
   });
 });

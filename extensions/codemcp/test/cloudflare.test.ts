@@ -1,21 +1,33 @@
 import { describe, expect, it } from "vitest";
 import { CloudflareTunnels, namedBlocker, type NamedSettings } from "../src/ui/cloudflare.js";
 
-const GOOD: NamedSettings = { enabled: true, hostname: "MCP.example.com", teamDomain: "acme.cloudflareaccess.com", audience: "aud", allowedCallers: ["alice@example.com"], scopes: [], originPort: 8788, cloudflaredPath: "C:/cf/cloudflared.exe", cloudflaredSha256: "", allowedOrigins: [] };
+const GOOD: NamedSettings = { enabled: true, hostname: "MCP.example.com", authMode: "access", teamDomain: "acme.cloudflareaccess.com", audience: "aud", allowedCallers: ["alice@example.com"], scopes: [], allowedOrigins: [] };
+const SLOT = { edgeLocation: "FRA", routesReady: false, consecutiveFailures: 0, sessions: 0, lastError: null, counters: {} };
 
 function harness(over: Partial<NamedSettings> = {}, token: string | undefined = "TUNNEL-TOKEN-SECRET") {
-  const st = { settings: { ...GOOD, ...over }, token: token as string | undefined, calls: [] as { method: string; payload: Record<string, unknown> }[], gw: { named: { configured: false }, quick: { configured: false } } as Record<string, unknown>, logs: [] as string[] };
+  const st = {
+    settings: { ...GOOD, ...over },
+    token: token as string | undefined,
+    calls: [] as { method: string; payload: Record<string, unknown> }[],
+    gw: { named: { configured: false }, quick: { configured: false } } as Record<string, unknown>,
+    logs: [] as string[],
+    down: false,
+    refuse: undefined as string | undefined,
+  };
   const t = new CloudflareTunnels({
     secrets: { get: async () => st.token, store: async (v) => void (st.token = v), delete: async () => void (st.token = undefined) },
     settings: () => st.settings,
     request: async (method, payload) => {
       st.calls.push({ method, payload });
+      if (st.down) throw new Error("gateway unreachable");
       if (method === "tunnel.cloudflare.configure") {
-        st.gw = { ...st.gw, named: { configured: true, state: "starting", restarts: 0, detail: { hostname: String(payload["hostname"]).toLowerCase(), originPort: payload["originPort"], scopes: (payload["scopes"] as string[]).length ? payload["scopes"] : ["read"], allowedCallers: (payload["allowed"] as string[]).length } } };
+        if (st.refuse) throw new Error(st.refuse);
+        const oauth = payload["authMode"] === "oauth";
+        st.gw = { ...st.gw, named: { configured: true, state: "connecting", ...SLOT, detail: oauth ? { hostname: String(payload["hostname"]).toLowerCase(), authMode: "oauth" } : { hostname: String(payload["hostname"]).toLowerCase(), authMode: "access", scopes: (payload["scopes"] as string[]).length ? payload["scopes"] : ["read"], allowedCallers: (payload["allowed"] as string[]).length } } };
       } else if (method === "tunnel.cloudflare.stop") {
         st.gw = { ...st.gw, [payload["mode"] as string]: { configured: false } };
       } else if (method === "tunnel.cloudflare.quick.start") {
-        st.gw = { ...st.gw, quick: { configured: true, state: "running", url: "https://x.trycloudflare.com", token: "QUICK-TOKEN" } };
+        st.gw = { ...st.gw, quick: { configured: true, state: "ready", ...SLOT, routesReady: true, detail: {}, url: "https://x.trycloudflare.com", token: "QUICK-TOKEN" } };
       }
       return st.gw;
     },
@@ -24,40 +36,70 @@ function harness(over: Partial<NamedSettings> = {}, token: string | undefined = 
   return { st, t };
 }
 const m = (st: { calls: { method: string }[] }) => st.calls.map((c) => c.method.replace("tunnel.cloudflare.", ""));
+const gw = (h: ReturnType<typeof harness>, named: Record<string, unknown>): void => void (h.st.gw = { ...h.st.gw, named: { configured: true, ...SLOT, detail: {}, ...named } });
 
 describe("CloudflareTunnels", () => {
-  it("names the first missing requirement and does not start anything", async () => {
-    expect(namedBlocker({ ...GOOD, cloudflaredPath: "" }, true)).toContain("cloudflaredPath");
+  it("names the first missing requirement (never cloudflared) and does not start anything", async () => {
     expect(namedBlocker(GOOD, false)).toContain("token");
+    expect(namedBlocker({ ...GOOD, hostname: " " }, true)).toContain("hostname");
     expect(namedBlocker({ ...GOOD, allowedCallers: [] }, true)).toContain("allowed caller");
+    expect(namedBlocker(GOOD, true)).toBeUndefined();
+    for (const s of [GOOD, { ...GOOD, teamDomain: "" }, { ...GOOD, audience: "" }, { ...GOOD, allowedCallers: [] }]) expect(namedBlocker(s, false) ?? "").not.toContain("cloudflared");
     const h = harness({ allowedCallers: [] });
     await h.t.sync();
     expect(m(h.st)).toEqual(["status"]);
     expect(h.t.view().blocker).toContain("allowed caller");
   });
 
-  it("sends the stored token only to the gateway, once, and stays idempotent", async () => {
+  it("OAuth mode needs no team domain, audience, callers or scopes and sends none of them", async () => {
+    const o = { authMode: "oauth" as const, teamDomain: "", audience: "", allowedCallers: [] };
+    expect(namedBlocker({ ...GOOD, ...o }, true)).toBeUndefined();
+    expect(namedBlocker({ ...GOOD, ...o, hostname: "" }, true)).toContain("hostname");
+    const h = harness({ ...o, scopes: ["write"] });
+    await h.t.sync();
+    const cfg = h.st.calls.find((c) => c.method.endsWith("configure"))!;
+    expect(cfg.payload).toEqual({ token: "TUNNEL-TOKEN-SECRET", hostname: "MCP.example.com", authMode: "oauth", teamDomain: "", audience: "", allowed: [], scopes: [], allowedOrigins: [] });
+    expect(h.t.view().named).toMatchObject({ configured: true, authMode: "oauth", hostname: "mcp.example.com" });
+    h.st.calls.length = 0;
+    await h.t.sync();
+    expect(m(h.st)).toEqual(["status"]);
+  });
+
+  it("sends the stored token only to the gateway, once, with exactly the new payload, and stays idempotent", async () => {
     const h = harness();
     await h.t.sync();
     const cfg = h.st.calls.find((c) => c.method.endsWith("configure"))!;
     expect(cfg.payload["token"]).toBe("TUNNEL-TOKEN-SECRET");
     expect(cfg.payload["hostname"]).toBe("MCP.example.com");
+    expect(Object.keys(cfg.payload).sort()).toEqual(["allowed", "allowedOrigins", "audience", "authMode", "hostname", "scopes", "teamDomain", "token"]);
+    expect(cfg.payload["authMode"]).toBe("access");
     expect(JSON.stringify(h.t.view())).not.toContain("TUNNEL-TOKEN");
     expect(h.st.logs.join()).not.toContain("TUNNEL-TOKEN");
     h.st.calls.length = 0;
     await h.t.sync();
     await h.t.sync();
     expect(m(h.st)).toEqual(["status", "status"]);
-    expect(h.t.view().named).toMatchObject({ configured: true, hostname: "mcp.example.com" });
+    expect(h.t.view().named).toMatchObject({ configured: true, hostname: "mcp.example.com", authMode: "access" });
+  });
+
+  it("ignores the removed settings: nothing about a binary or an origin port reaches the gateway", async () => {
+    const legacy = { cloudflaredPath: "C:/cf/cloudflared.exe", cloudflaredSha256: "ab", originPort: 9000 };
+    const h = harness({ ...(legacy as unknown as Partial<NamedSettings>) });
+    await h.t.sync();
+    const text = JSON.stringify(h.st.calls);
+    for (const k of ["binary", "sha256", "originPort", "cloudflared"]) expect(text, k).not.toContain(k);
   });
 
   it("reconfigures when a setting changes and stops when disabled or the token is removed", async () => {
     const h = harness();
     await h.t.sync();
-    h.st.settings = { ...h.st.settings, originPort: 9000 };
+    h.st.settings = { ...h.st.settings, scopes: ["read", "write"] };
     await h.t.sync();
     expect(h.st.calls.filter((c) => c.method.endsWith("configure"))).toHaveLength(2);
-    h.st.settings = { ...h.st.settings, enabled: false };
+    h.st.settings = { ...h.st.settings, authMode: "oauth" };
+    await h.t.sync();
+    expect(h.st.calls.filter((c) => c.method.endsWith("configure"))).toHaveLength(3);
+    h.st.settings = { ...h.st.settings, authMode: "access", enabled: false };
     await h.t.sync();
     expect(h.t.view().named.configured).toBe(false);
     h.st.settings = { ...h.st.settings, enabled: true };
@@ -67,13 +109,48 @@ describe("CloudflareTunnels", () => {
     expect(h.t.view().blocker).toContain("token");
   });
 
-  it("Quick Tunnel requires the gateway acknowledgement and returns its token only from the start call", async () => {
+  it("reports a refused configuration as a blocker instead of throwing, and keeps the token out of it", async () => {
     const h = harness();
-    const r = await h.t.startQuick(" C:/cf/cloudflared.exe ", "");
+    h.st.refuse = "OAuth must be enabled and running before it can be published";
+    await h.t.sync();
+    expect(h.t.view().blocker).toContain("OAuth must be enabled");
+    expect(h.t.view().blocker).not.toContain("TUNNEL-TOKEN");
+  });
+
+  it.each([
+    ["connecting", undefined],
+    ["waiting_for_remote_config", undefined],
+    ["ready", undefined],
+    ["retrying", "dial failed"],
+    ["auth_failed", "token refused"],
+    ["failed", "gave up"],
+    ["stopping", undefined],
+    ["stopped", undefined],
+  ] as const)("maps the gateway state %s", async (state, lastError) => {
+    const h = harness();
+    await h.t.sync();
+    gw(h, { state, lastError: lastError ?? null, routesReady: state === "ready", edgeLocation: "FRA", detail: { hostname: "mcp.example.com", authMode: "access", scopes: ["read"], allowedCallers: 1 } });
+    await h.t.refresh();
+    expect(h.t.view().named).toMatchObject({ configured: true, state, edgeLocation: "FRA", routesReady: state === "ready" });
+    expect(h.t.view().named.lastError).toBe(lastError);
+  });
+
+  it("an unknown state is not shown as healthy, and a long error is sanitized", async () => {
+    const h = harness();
+    await h.t.sync();
+    gw(h, { state: "running", lastError: "bad C:\\Users\\mew\\secret\\x token=abcdefghijklmnopqrstuvwxyz0123456789ABCDEF" });
+    await h.t.refresh();
+    expect(h.t.view().named.state).toBeUndefined();
+    expect(h.t.view().named.lastError).not.toContain("mew");
+  });
+
+  it("Quick Tunnel sends exactly the acknowledgement and returns its token only from the start call", async () => {
+    const h = harness();
+    const r = await h.t.startQuick();
     expect(r.token).toBe("QUICK-TOKEN");
-    expect(h.st.calls[0]!.payload).toMatchObject({ acknowledge: true, binary: "C:/cf/cloudflared.exe" });
+    expect(h.st.calls[0]).toEqual({ method: "tunnel.cloudflare.quick.start", payload: { acknowledge: true } });
     expect(JSON.stringify(h.t.view())).not.toContain("QUICK-TOKEN");
-    expect(h.t.view().quick).toMatchObject({ configured: true, url: "https://x.trycloudflare.com" });
+    expect(h.t.view().quick).toMatchObject({ configured: true, state: "ready", url: "https://x.trycloudflare.com" });
     await h.t.stopQuick();
     expect(h.t.view().quick.configured).toBe(false);
   });
@@ -82,5 +159,24 @@ describe("CloudflareTunnels", () => {
     const h = harness();
     await h.t.sync();
     expect(h.st.calls.some((c) => c.method.includes("quick"))).toBe(false);
+  });
+
+  it("serializes overlapping syncs: a double click configures once", async () => {
+    const h = harness();
+    await Promise.all([h.t.sync(), h.t.sync(), h.t.sync()]);
+    expect(h.st.calls.filter((c) => c.method.endsWith("configure"))).toHaveLength(1);
+  });
+
+  it("keeps the last known view when the gateway is unreachable and says so, then recovers", async () => {
+    const h = harness();
+    await h.t.sync();
+    h.st.down = true;
+    await h.t.refresh();
+    expect(h.t.view()).toMatchObject({ stale: true, named: { configured: true, hostname: "mcp.example.com" } });
+    await h.t.sync();
+    expect(h.t.view()).toMatchObject({ stale: true, blocker: "not attached to the gateway", named: { configured: true } });
+    h.st.down = false;
+    await h.t.refresh();
+    expect(h.t.view().stale).toBe(false);
   });
 });
