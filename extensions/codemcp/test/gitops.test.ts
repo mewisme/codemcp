@@ -1,12 +1,12 @@
 // Commit planning and application on real git repositories with the real native module. Nothing is mocked: the index,
 // HEAD, hooks and working tree are Git's own.
 import { execFileSync } from "node:child_process";
-import { chmodSync, existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { chmodSync, cpSync, existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { createRequire } from "node:module";
 import { tmpdir } from "node:os";
 import { dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
-import { afterAll, beforeAll, beforeEach, describe, expect, it } from "vitest";
+import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
 import { PROTOCOL_VERSION, type ExecutionEnvelope, type WorkspaceRoot } from "@codemcp/protocol";
 import { CATALOG, type ToolCtx } from "../src/workspace/catalog.js";
 import { ContextCache } from "../src/workspace/context.js";
@@ -20,11 +20,16 @@ import { loadNative } from "../src/workspace/native.js";
 import { ProcessSupervisor } from "../src/workspace/processes.js";
 import { fakeEditor, uriOf } from "./support/fake-editor.js";
 
+// Every test starts real Git processes (a commit apply starts dozens); on a slow runner process start-up dominates, so the
+// per-test limit is generous. The cost itself was cut at the source: the seeded repository is copied, not rebuilt.
+vi.setConfig({ testTimeout: 60_000, hookTimeout: 60_000 });
+
 const here = dirname(fileURLToPath(import.meta.url));
 const native = loadNative(resolve(here, ".."), join(tmpdir(), "cm-git-native-stage"), { componentVersion: "0.1.0", protocolVersion: PROTOCOL_VERSION }, { load: (f) => createRequire(import.meta.url)(f) as unknown, platform: process.platform, arch: process.arch }).api;
 
 let base: string;
 let repo: string;
+let template: string;
 let roots: WorkspaceRoot[];
 const open = new Map<string, { text: string; dirty: boolean; version: number }>();
 const editor = fakeEditor(open);
@@ -46,24 +51,25 @@ const hunksOf = async (path: string): Promise<{ id: string; header: string }[]> 
 beforeAll(() => {
   base = mkdtempSync(join(tmpdir(), "cm-gitops-"));
   repo = join(base, "repo");
+  template = join(base, "template");
+  mkdirSync(template);
+  const tg = (...a: string[]): string => execFileSync("git", a, { cwd: template, encoding: "utf8" });
+  tg("init", "-q", "-b", "main", "--template=");
+  tg("config", "user.email", "t@example.com");
+  tg("config", "user.name", "Tester");
+  tg("config", "core.autocrlf", "false");
+  for (const [p, s] of [["src/a.rs", lines(30)], ["src/b.rs", lines(5)], ["docs/guide.md", "# Guide\n"], ["tests/a.test.ts", "test\n"]] as const) { mkdirSync(dirname(join(template, p)), { recursive: true }); writeFileSync(join(template, p), s); }
+  tg("add", ".");
+  tg("commit", "-q", "-m", "chore: seed");
   mkdirSync(repo);
   roots = [{ name: "r0", uri: uriOf(repo), scheme: "file", authority: "", index: 0 }];
 });
 afterAll(() => { try { rmSync(base, { recursive: true, force: true }); } catch { /* the native module may still hold files */ } });
 
 beforeEach(() => {
-  rmSync(repo, { recursive: true, force: true });
-  mkdirSync(repo);
-  g("init", "-q", "-b", "main");
-  g("config", "user.email", "t@example.com");
-  g("config", "user.name", "Tester");
-  g("config", "core.autocrlf", "false");
-  write("src/a.rs", lines(30));
-  write("src/b.rs", lines(5));
-  write("docs/guide.md", "# Guide\n");
-  write("tests/a.test.ts", "test\n");
-  g("add", ".");
-  g("commit", "-q", "-m", "chore: seed");
+  // A seeded repository is built once and copied: Git process starts dominate on slow runners, and the copy is one fs call.
+  rmSync(repo, { recursive: true, force: true, maxRetries: 8, retryDelay: 100 });
+  cpSync(template, repo, { recursive: true });
   plans.clear();
 });
 
@@ -277,6 +283,90 @@ describe("applying", () => {
     const bad = sc(await run("git_commit_plan", { groups: [{ message: "feat(src): five", files: [{ path: "src/a.rs" }], evidence: ["proc-bogus"] }] }));
     expect((bad["problems"] as { code: string }[]).map((x) => x.code)).toContain("evidence");
   }, 30_000);
+
+  it("refuses content that changed after the plan although HEAD and the index did not: whole files, new files and modes", async () => {
+    write("src/a.rs", lines(30).replace("line 3\n", "THREE\n"));
+    write("fresh.txt", "approved\n");
+    const p = await plan([{ message: "feat(src): change line three", files: [{ path: "src/a.rs" }, { path: "fresh.txt" }] }]);
+    const head = g("rev-parse", "HEAD");
+    write("fresh.txt", "swapped after approval\n");
+    await expect(run("git_commit_apply", p)).rejects.toMatchObject({ code: "Conflict", message: expect.stringContaining("files changed after the plan was approved: fresh.txt") });
+    expect(g("rev-parse", "HEAD")).toBe(head);
+    expect(g("diff", "--cached", "--name-only")).toBe("");
+    // the same edit, undone, makes an equal plan applicable again
+    write("fresh.txt", "approved\n");
+    write("src/a.rs", lines(30).replace("line 3\n", "THREE\n"));
+    const again = await plan([{ message: "feat(src): change line three", files: [{ path: "src/a.rs" }, { path: "fresh.txt" }] }]);
+    const done = sc(await run("git_commit_apply", again));
+    expect(done["applied"]).toBe(true);
+    expect(g("show", "HEAD:fresh.txt")).toBe("approved\n");
+  });
+
+  it.skipIf(process.platform === "win32")("refuses a mode change after the plan", async () => {
+    write("src/b.rs", lines(5) + "more\n");
+    const p = await plan([{ message: "feat(src): extend b", files: [{ path: "src/b.rs" }] }]);
+    chmodSync(join(repo, "src/b.rs"), 0o755);
+    await expect(run("git_commit_apply", p)).rejects.toMatchObject({ code: "Conflict", message: expect.stringContaining("src/b.rs") });
+  });
+
+  it("detects a hook that changes what is committed", async () => {
+    write("src/a.rs", lines(30).replace("line 3\n", "THREE\n"));
+    mkdirSync(join(repo, ".git/hooks"), { recursive: true });
+    writeFileSync(join(repo, ".git/hooks/pre-commit"), "#!/bin/sh\necho injected >> src/a.rs\ngit add src/a.rs\n");
+    chmodSync(join(repo, ".git/hooks/pre-commit"), 0o755);
+    const p = await plan([{ message: "feat(src): change line three", files: [{ path: "src/a.rs" }] }]);
+    await expect(run("git_commit_apply", p)).rejects.toMatchObject({ code: "Conflict", message: expect.stringContaining("does not match the approved plan") });
+  });
+
+  it("never overwrites a change another Git client made to the index during the apply", async () => {
+    write("src/a.rs", lines(30).replace("line 3\n", "THREE\n"));
+    write("src/b.rs", lines(5) + "concurrent\n");
+    mkdirSync(join(repo, ".git/hooks"), { recursive: true });
+    // another Git client stages src/b.rs in the user's real index while the commit runs
+    writeFileSync(join(repo, ".git/hooks/pre-commit"), "#!/bin/sh\nunset GIT_INDEX_FILE\ngit add src/b.rs\n");
+    chmodSync(join(repo, ".git/hooks/pre-commit"), 0o755);
+    const p = await plan([{ message: "feat(src): change line three", files: [{ path: "src/a.rs" }] }]);
+    const r = sc(await run("git_commit_apply", p));
+    expect(r["userIndexRefreshed"]).toBe(false);
+    expect(String(r["userIndexNote"])).toContain("changed by someone else");
+    expect(g("diff", "--cached", "--name-only").split("\n")).toContain("src/b.rs");
+    expect(g("show", "HEAD:src/b.rs")).toBe(lines(5));
+  });
+
+  it("leaves the index alone while another process holds its lock and says so", async () => {
+    write("src/a.rs", lines(30).replace("line 3\n", "THREE\n"));
+    mkdirSync(join(repo, ".git/hooks"), { recursive: true });
+    writeFileSync(join(repo, ".git/hooks/pre-commit"), "#!/bin/sh\ntouch .git/index.lock\n");
+    chmodSync(join(repo, ".git/hooks/pre-commit"), 0o755);
+    const p = await plan([{ message: "feat(src): change line three", files: [{ path: "src/a.rs" }] }]);
+    const r = sc(await run("git_commit_apply", p));
+    expect(r["userIndexRefreshed"]).toBe(false);
+    expect(String(r["userIndexNote"])).toContain("lock");
+    expect(existsSync(join(repo, ".git/index.lock"))).toBe(true);
+    rmSync(join(repo, ".git/index.lock"));
+  });
+
+  it("accepts only finished, passing test runs of the content being committed", async () => {
+    write("src/a.rs", lines(30).replace("line 3\n", "THREE\n"));
+    const node = (js: string): string => `"${process.execPath}" -e "${js}"`;
+    const run1 = async (command: string, wait = true): Promise<string> => sc(await CATALOG["test_run"]!.run({ command, wait }, ctx(), { ...env("test_run"), args: {} }))["runId"] as string;
+    const codes = async (evidence: string[]): Promise<string[]> => ((sc(await run("git_commit_plan", { groups: [{ message: "feat(src): change line three", files: [{ path: "src/a.rs" }], evidence }] }))["problems"] as { code: string }[] | undefined) ?? []).map((x) => x.code);
+    const failed = await run1(node("process.exit(1)"));
+    expect(await codes([failed])).toEqual(["evidence-failed"]);
+    const running = await run1(node("setTimeout(()=>{},30000)"), false);
+    expect(await codes([running])).toEqual(["evidence-running"]);
+    await CATALOG["test_cancel"]!.run({ runId: running }, ctx(), { ...env("test_cancel"), args: {} });
+    const passing = await run1(node("process.exit(0)"));
+    expect(await codes([passing])).toEqual([]);
+    // the tree moved on after the run: the pass says nothing about what would now be committed
+    write("tests/a.test.ts", "test\nedited after the run\n");
+    expect(await codes([passing])).toEqual(["evidence-stale"]);
+    // and a plan whose tree moves after approval is refused at apply
+    const fresh = await run1(node("process.exit(0)"));
+    const p = await plan([{ message: "feat(src): change line three", files: [{ path: "src/a.rs" }], evidence: [fresh] }]);
+    write("docs/guide.md", "# Guide\nedited after the plan\n");
+    await expect(run("git_commit_apply", p)).rejects.toMatchObject({ code: "Conflict", message: expect.stringContaining("linked test runs no longer describe it") });
+  }, 60_000);
 });
 
 describe("conflict resolution", () => {

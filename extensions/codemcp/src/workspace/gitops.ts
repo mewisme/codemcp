@@ -1,5 +1,5 @@
 import { createHash } from "node:crypto";
-import { existsSync, mkdtempSync, rmSync } from "node:fs";
+import { closeSync, copyFileSync, existsSync, mkdtempSync, openSync, readFileSync, renameSync, rmSync, unlinkSync, writeSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { ProtocolError, type ExecutionEnvelope } from "@codemcp/protocol";
@@ -103,13 +103,35 @@ async function git(c: ToolCtx, cwd: string, args: string[], o: Parameters<typeof
   return r;
 }
 
+const gitDirs = new Map<string, string>();
+
+/** The absolute git directory of `cwd` (cached: it does not move while a workspace is active). */
+async function gitDirOf(c: ToolCtx, cwd: string): Promise<string> {
+  let d = gitDirs.get(cwd);
+  if (d === undefined) {
+    d = text(await git(c, cwd, ["rev-parse", "--absolute-git-dir"])).trim();
+    gitDirs.set(cwd, d);
+  }
+  return d;
+}
+
+/** The branch HEAD points at, read from the HEAD file (no process); null when detached or unreadable. */
+function branchOf(gitDir: string): string | null {
+  try {
+    const head = readFileSync(join(gitDir, "HEAD"), "utf8").trim();
+    if (!head.startsWith("ref: ")) return null;
+    const ref = head.slice(5);
+    return ref.startsWith("refs/heads/") ? ref.slice(11) : ref.replace(/^refs\//, "");
+  } catch {
+    return null;
+  }
+}
+
 async function snapshot(c: ToolCtx, cwd: string): Promise<Snapshot> {
-  const head = await runGitRaw(["rev-parse", "--verify", "-q", "HEAD"], cwd, c.signal);
-  const branch = await runGitRaw(["symbolic-ref", "-q", "--short", "HEAD"], cwd, c.signal);
-  const index = await git(c, cwd, ["ls-files", "-s", "-z"]);
-  const gitDir = text(await git(c, cwd, ["rev-parse", "--absolute-git-dir"])).trim();
+  const gitDir = await gitDirOf(c, cwd);
+  const [head, index] = await Promise.all([runGitRaw(["rev-parse", "--verify", "-q", "HEAD"], cwd, c.signal), git(c, cwd, ["ls-files", "-s", "-z"])]);
   const marker = [["MERGE_HEAD", "merge"], ["CHERRY_PICK_HEAD", "cherry-pick"], ["REVERT_HEAD", "revert"], ["rebase-merge", "rebase"], ["rebase-apply", "rebase"]].find(([f]) => existsSync(join(gitDir, f!)));
-  return { head: head.code === 0 ? text(head).trim() : null, branch: branch.code === 0 ? text(branch).trim() : null, indexDigest: createHash("sha256").update(index.stdout).digest("hex"), inProgress: marker?.[1] ?? null };
+  return { head: head.code === 0 ? text(head).trim() : null, branch: branchOf(gitDir), indexDigest: createHash("sha256").update(index.stdout).digest("hex"), inProgress: marker?.[1] ?? null };
 }
 
 const DIFF = ["diff", "--no-color", "--no-ext-diff", "--no-textconv", "--no-renames", "--submodule=short"];
@@ -293,6 +315,9 @@ interface PlanGroup {
   evidence: string[];
 }
 
+/** Mode and blob id of a path as `git add` would stage it from the working tree; null when the path is absent. */
+export type Entry = { mode: string; oid: string } | null;
+
 interface CommitPlan {
   id: string;
   digest: string;
@@ -304,6 +329,10 @@ interface CommitPlan {
   order: number[];
   createdAt: number;
   includeStaged: boolean;
+  /** The approved content: the working-tree entry of every planned path at plan time. Apply refuses when any differs. */
+  contents: Record<string, Entry>;
+  /** Tree id of the whole working tree at plan time when test evidence is linked, else null. */
+  sourceTree: string | null;
 }
 
 const PLAN_TTL_MS = 15 * 60_000;
@@ -327,7 +356,7 @@ export async function planDetail(c: ToolCtx, id: string): Promise<{ text: string
 /** Full text of a stored commit plan for resource reads. */
 export function planText(store: CommitPlanStore, env: ExecutionEnvelope, id: string): { text: string; expiresInMs: number } {
   const p = store.get(env, id);
-  const body = { planId: p.id, planDigest: p.digest, base: p.base, includeStaged: p.includeStaged, order: p.order, groups: p.groups };
+  const body = { planId: p.id, planDigest: p.digest, base: p.base, includeStaged: p.includeStaged, order: p.order, groups: p.groups, contents: p.contents, sourceTree: p.sourceTree };
   return { text: JSON.stringify(body, null, 2), expiresInMs: Math.max(0, p.createdAt + PLAN_TTL_MS - store.clock()) };
 }
 
@@ -352,7 +381,7 @@ export class CommitPlanStore {
     this.prune();
     while (this.items.size >= MAX_PLANS) this.items.delete(this.items.keys().next().value as string);
     const id = `plan-${this.now().toString(36)}-${(++this.seq).toString(36)}`;
-    const digest = createHash("sha256").update(JSON.stringify([plan.base, plan.groups, plan.order])).digest("hex").slice(0, 16);
+    const digest = createHash("sha256").update(JSON.stringify([plan.base, plan.groups, plan.order, plan.contents, plan.sourceTree])).digest("hex").slice(0, 16);
     const full: CommitPlan = { ...plan, id, digest, caller: env.callerId, generation: env.activationGeneration, createdAt: this.now() };
     this.items.set(id, full);
     return full;
@@ -459,18 +488,30 @@ export async function gitCommitPlan(a: Args, c: ToolCtx, env: ExecutionEnvelope)
   const ordered = vcs.orderGroups(groups.map((g) => g.dependsOn));
   if ("violation" in ordered) problem(null, ordered.violation.code, ordered.violation.message);
 
-  // test evidence must be the caller's own finished, passing runs
-  groups.forEach((g, gi) => {
-    for (const rid of g.evidence) {
-      const rec = (() => { try { return c.processes.get(env, rid); } catch { return undefined; } })();
-      if (!rec || rec.kind !== "test") problem(gi + 1, "evidence", `${rid} is not one of your test runs`);
+  // Test evidence must be the caller's own FINISHED, PASSING runs of THIS working tree: a run that is still going, failed,
+  // timed out or started on different content proves nothing about what is about to be committed.
+  let sourceTree: string | null = null;
+  if (groups.some((g) => g.evidence.length > 0)) {
+    sourceTree = await worktreeRevision(c, cwd, snap.head).catch(() => null);
+    for (const [gi, g] of groups.entries()) {
+      for (const rid of g.evidence) {
+        const rec = (() => { try { return c.processes.get(env, rid); } catch { return undefined; } })();
+        if (!rec || rec.kind !== "test") { problem(gi + 1, "evidence", `${rid} is not one of your test runs`); continue; }
+        if (rec.state === "running") { problem(gi + 1, "evidence-running", `${rid} is still running`); continue; }
+        if (rec.state !== "exited" || rec.exitCode !== 0) { problem(gi + 1, "evidence-failed", `${rid} did not pass (state ${rec.state}, exit code ${String(rec.exitCode)})`); continue; }
+        const at = rec.meta["sourceTree"];
+        if (typeof at !== "string" || rec.meta["root"] !== idx) problem(gi + 1, "evidence-unbound", `${rid} was not bound to a source revision of this repository`);
+        else if (sourceTree === null || at !== sourceTree) problem(gi + 1, "evidence-stale", `${rid} ran on a different working tree than the one being committed; run the tests again`);
+      }
     }
-  });
+  }
 
   if (problems.length > 0 || !("order" in ordered)) {
     return result({ valid: false, problems, base: snap }, `The plan has ${problems.length} problem(s); fix them and plan again.\n${problems.slice(0, 20).map((p) => `- ${p.group ? `group ${p.group}: ` : ""}${p.message}`).join("\n")}`);
   }
-  const plan = c.commitPlans.create(env, { root: idx, base: snap, groups, order: ordered.order, includeStaged });
+  const paths = [...new Set(groups.flatMap((g) => g.files.map((f) => f.path)))];
+  const contents = Object.fromEntries(await worktreeEntries(c, cwd, paths, snap.head));
+  const plan = c.commitPlans.create(env, { root: idx, base: snap, groups, order: ordered.order, includeStaged, contents, sourceTree });
   return result({ valid: true, planId: plan.id, planDigest: plan.digest, order: ordered.order.map((i) => i + 1), groups: groups.map((g, i) => ({ index: i + 1, message: g.message.split("\n")[0], files: g.files.length, dependsOn: g.dependsOn.map((x) => x + 1), evidence: g.evidence })), base: snap, expiresInMs: PLAN_TTL_MS, apply: "git_commit_apply" }, `Plan ${plan.id} (${groups.length} commit(s)) is valid. Nothing was staged or committed; apply it with git_commit_apply.`);
 }
 
@@ -478,15 +519,115 @@ export async function gitCommitPlan(a: Args, c: ToolCtx, env: ExecutionEnvelope)
 
 const fail = (msg: string): ProtocolError => new ProtocolError("Conflict", msg);
 
-async function withAltIndex<T>(c: ToolCtx, cwd: string, f: (alt: string) => Promise<T>): Promise<T> {
+const LITERAL = { GIT_LITERAL_PATHSPECS: "1" };
+
+/** Runs `f` with a throw-away index that starts at `head` (or empty): the user's index can never be part of it. */
+async function withAltIndex<T>(c: ToolCtx, cwd: string, head: string | null, f: (alt: string) => Promise<T>): Promise<T> {
   const dir = mkdtempSync(join(tmpdir(), "codemcp-index-"));
   const alt = join(dir, "index");
   try {
-    // The alternate index starts from HEAD, not from the user's index: their staged work can never join the commit.
-    await git(c, cwd, ["read-tree", "HEAD"], { env: { GIT_INDEX_FILE: alt } });
+    await git(c, cwd, head === null ? ["read-tree", "--empty"] : ["read-tree", head], { env: { GIT_INDEX_FILE: alt } });
     return await f(alt);
   } finally {
-    rmSync(dir, { recursive: true, force: true });
+    rmSync(dir, { recursive: true, force: true, maxRetries: 5, retryDelay: 50 });
+  }
+}
+
+const same = (a: Entry | undefined, b: Entry | undefined): boolean => {
+  const x = a ?? null;
+  const y = b ?? null;
+  return x === y || (x !== null && y !== null && x.mode === y.mode && x.oid === y.oid);
+};
+
+/** Parses `ls-files -s -z` (mode oid stage) or, with `tree`, `ls-tree -z` (mode type oid) records into path entries. */
+function parseEntries(out: Buffer, tree = false): Map<string, Entry> {
+  const m = new Map<string, Entry>();
+  for (const rec of out.toString("utf8").split("\0").filter(Boolean)) {
+    const tab = rec.indexOf("\t");
+    const parts = rec.slice(0, tab).split(" ");
+    const mode = parts[0];
+    const oid = tree ? parts[2] : parts[1];
+    if (mode && oid) m.set(rec.slice(tab + 1), { mode, oid });
+  }
+  return m;
+}
+
+/** The working-tree state of `paths` exactly as `git add` would stage it (filters, symlinks and modes included). */
+async function worktreeEntries(c: ToolCtx, cwd: string, paths: string[], head: string | null): Promise<Map<string, Entry>> {
+  return withAltIndex(c, cwd, head, async (alt) => {
+    const env = { GIT_INDEX_FILE: alt, ...LITERAL };
+    for (let i = 0; i < paths.length; i += 100) {
+      const chunk = paths.slice(i, i + 100);
+      try {
+        await git(c, cwd, ["add", "--force", "--", ...chunk], { env });
+      } catch {
+        // a path that is neither in HEAD nor on disk (already removed by an earlier commit) is simply absent
+        for (const p of chunk) await git(c, cwd, ["add", "--force", "--", p], { env }).catch(() => undefined);
+      }
+    }
+    const found = parseEntries((await git(c, cwd, ["ls-files", "-s", "-z", "--", ...paths], { env })).stdout);
+    return new Map(paths.map((p) => [p, found.get(p) ?? null]));
+  });
+}
+
+/** One tree id for the whole working tree (tracked and untracked, not ignored): the revision test runs are bound to. */
+export async function worktreeRevision(c: ToolCtx, cwd: string, head: string | null): Promise<string> {
+  return withAltIndex(c, cwd, head, async (alt) => {
+    const env = { GIT_INDEX_FILE: alt, ...LITERAL };
+    await git(c, cwd, ["add", "-A"], { env });
+    return text(await git(c, cwd, ["write-tree"], { env })).trim();
+  });
+}
+
+/** Revision of the repository at `cwd` for a test run's record; undefined when it is not a usable git repository. */
+export async function sourceRevisionOf(c: ToolCtx, cwd: string): Promise<string | undefined> {
+  try {
+    const head = await runGitRaw(["rev-parse", "--verify", "-q", "HEAD"], cwd, c.signal);
+    return await worktreeRevision(c, cwd, head.code === 0 ? text(head).trim() : null);
+  } catch {
+    return undefined;
+  }
+}
+
+/**
+ * Brings the user's real index in line with a new commit for `own` (paths the user had NOT staged), under Git's own
+ * lock protocol: the lock file is created exclusively, the index is checked to be exactly what we last saw, the new
+ * index is written to the lock file and renamed over the index. Another Git client either fails on the lock or has
+ * its change noticed; nothing is reset by path and nothing the user staged is touched.
+ */
+async function refreshUserIndex(c: ToolCtx, cwd: string, own: string[], newHead: string, expectedDigest: string): Promise<{ ok: true; digest: string } | { ok: false; reason: string }> {
+  if (own.length === 0) return { ok: true, digest: expectedDigest };
+  const gitDir = await gitDirOf(c, cwd);
+  const indexPath = join(gitDir, "index");
+  const lockPath = `${indexPath}.lock`;
+  let fd: number;
+  try {
+    fd = openSync(lockPath, "wx");
+  } catch {
+    return { ok: false, reason: "another Git process holds the index lock" };
+  }
+  let renamed = false;
+  const tmp = mkdtempSync(join(tmpdir(), "codemcp-uidx-"));
+  try {
+    if ((await snapshot(c, cwd)).indexDigest !== expectedDigest) return { ok: false, reason: "the index was changed by someone else" };
+    const tmpIndex = join(tmp, "index");
+    if (existsSync(indexPath)) copyFileSync(indexPath, tmpIndex);
+    const tree = parseEntries((await git(c, cwd, ["ls-tree", "-r", "-z", newHead, "--", ...own], { env: LITERAL })).stdout, true);
+    const zero = "0".repeat(newHead.length);
+    const info = own.map((p) => { const e = tree.get(p); return e ? `${e.mode} ${e.oid}\t${p}\0` : `0 ${zero}\t${p}\0`; }).join("");
+    await git(c, cwd, ["update-index", "-z", "--index-info"], { env: { GIT_INDEX_FILE: tmpIndex }, stdin: info });
+    writeSync(fd, readFileSync(tmpIndex));
+    closeSync(fd);
+    fd = -1;
+    renameSync(lockPath, indexPath);
+    renamed = true;
+    return { ok: true, digest: (await snapshot(c, cwd)).indexDigest };
+  } catch (e) {
+    return { ok: false, reason: e instanceof ProtocolError ? e.message : "the index could not be updated" };
+  } finally {
+    if (fd >= 0) try { closeSync(fd); } catch { /* already closed */ }
+    if (!renamed) try { unlinkSync(lockPath); } catch { /* gone */ }
+    rmSync(tmp, { recursive: true, force: true, maxRetries: 5, retryDelay: 50 });
   }
 }
 
@@ -516,8 +657,11 @@ async function stageGroup(c: ToolCtx, vcs: VcsApi, cwd: string, alt: string, g: 
 
 /**
  * `git_commit_apply`: creates the planned commits from an alternate index that starts at HEAD, so what the user staged
- * never enters a commit and their index is left as it was. Preconditions are checked again immediately before each
- * effect; any mismatch stops the run, and a run that stops after some commits reports exactly which exist.
+ * never enters a commit and their index is left as it was. What gets committed is exactly what was approved: the
+ * working-tree content of every planned path is compared with the entries recorded at plan time (blob ids and modes)
+ * before anything happens and again for each group after it is staged, and every created commit must carry exactly the
+ * tree that was staged. Preconditions are checked again immediately before each effect; any mismatch stops the run,
+ * and a run that stops after some commits reports exactly which exist.
  */
 export async function gitCommitApply(a: Args, c: ToolCtx, env: ExecutionEnvelope): Promise<ToolResult> {
   const vcs = need(c);
@@ -531,10 +675,24 @@ export async function gitCommitApply(a: Args, c: ToolCtx, env: ExecutionEnvelope
   }
   if (before.inProgress) throw fail(`a ${before.inProgress} is in progress; nothing was committed`);
   if (before.branch === null) throw fail("HEAD is detached; nothing was committed");
+  // The approved content is immutable: a file edited, replaced or relinked after the plan is never committed as if approved.
+  const planned = Object.keys(plan.contents);
+  const now = await worktreeEntries(c, cwd, planned, before.head);
+  const edited = planned.filter((p) => !same(now.get(p), plan.contents[p]));
+  if (edited.length > 0) {
+    c.commitPlans.discard(plan.id);
+    throw fail(`files changed after the plan was approved: ${edited.slice(0, 10).join(", ")}${edited.length > 10 ? ", …" : ""}; nothing was committed. Plan again.`);
+  }
+  if (plan.sourceTree !== null && (await worktreeRevision(c, cwd, before.head)) !== plan.sourceTree) {
+    c.commitPlans.discard(plan.id);
+    throw fail("the working tree changed since the plan, so the linked test runs no longer describe it; nothing was committed. Run the tests and plan again.");
+  }
 
-  const created: { group: number; commit: string; paths: string[]; verified: boolean }[] = [];
+  const created: { group: number; commit: string; tree: string; paths: string[]; verified: boolean }[] = [];
   let head = before.head;
+  let expectedDigest = before.indexDigest;
   let userIndexOnly = await userStaged(c, cwd);
+  let indexNote: string | undefined;
   for (const gi of plan.order) {
     const g = plan.groups[gi]!;
     const step = `commit ${created.length + 1} of ${plan.order.length} (group ${gi + 1})`;
@@ -546,34 +704,44 @@ export async function gitCommitApply(a: Args, c: ToolCtx, env: ExecutionEnvelope
       throw new ProtocolError("Conflict", `${step} failed: ${why}. Commits created before the failure: ${done}. Nothing was amended, reset or retried; inspect the repository.`);
     };
     try {
-      const now = await snapshot(c, cwd);
-      if (now.head !== head || now.branch !== before.branch) throw fail("HEAD moved while the plan was being applied");
-      if (created.length === 0 && now.indexDigest !== plan.base.indexDigest) throw fail("the index changed while the plan was being applied");
-      const staged = await withAltIndex(c, cwd, async (alt) => {
+      const cur = await snapshot(c, cwd);
+      if (cur.head !== head || cur.branch !== before.branch) throw fail("HEAD moved while the plan was being applied");
+      if (cur.indexDigest !== expectedDigest) throw fail("the index changed while the plan was being applied");
+      const wholePaths = g.files.filter((f) => !f.hunks).map((f) => f.path);
+      const staged = await withAltIndex(c, cwd, head, async (alt) => {
+        const aenv = { GIT_INDEX_FILE: alt, ...LITERAL };
         const touched = await stageGroup(c, vcs, cwd, alt, g);
         // exactly the group's paths differ from HEAD in the alternate index
-        const diff = text(await git(c, cwd, ["diff", "--cached", "--name-only", "-z", "--no-renames"], { env: { GIT_INDEX_FILE: alt } })).split("\0").filter(Boolean).sort();
+        const diff = text(await git(c, cwd, ["diff", "--cached", "--name-only", "-z", "--no-renames"], { env: aenv })).split("\0").filter(Boolean).sort();
         const expected = [...new Set(touched)].sort();
         if (diff.length === 0) throw fail("the group stages no change (it may already be committed)");
         if (diff.some((p) => !expected.includes(p))) throw fail("the staged set contains paths outside the group");
+        // a whole file is staged with exactly the approved blob and mode
+        if (wholePaths.length > 0) {
+          const got = parseEntries((await git(c, cwd, ["ls-files", "-s", "-z", "--", ...wholePaths], { env: aenv })).stdout);
+          const off = wholePaths.filter((p) => !same(got.get(p), plan.contents[p]));
+          if (off.length > 0) throw fail(`${off.join(", ")} changed after the plan was approved`);
+        }
         const msg = vcs.validateMessage(g.message, diff);
         if (msg.length > 0) throw fail(`the message no longer fits the staged change: ${msg[0]!.message}`);
+        const tree = text(await git(c, cwd, ["write-tree"], { env: aenv })).trim();
         const commit = await runGitRaw([...HOOKED_BASE, "commit", "-q", "-F", "-", "--allow-empty-message"], cwd, c.signal, { env: { GIT_INDEX_FILE: alt }, stdin: g.message + "\n", timeoutMs: 180_000 });
         if (commit.code !== 0) throw fail(`git commit refused: ${(commit.stderr.split("\n").find((l) => l.trim() !== "") ?? "no reason given").trim()}`.slice(0, 300));
-        return diff;
+        return { diff, tree };
       });
-      // verify what was created
-      const newHead = text(await git(c, cwd, ["rev-parse", "HEAD"])).trim();
-      const parents = text(await git(c, cwd, ["rev-list", "--parents", "-n", "1", newHead])).trim().split(" ").slice(1);
-      const changed = text(await git(c, cwd, ["diff-tree", "--no-commit-id", "--name-only", "-r", "-z", "--no-renames", newHead])).split("\0").filter(Boolean).sort();
-      const verified = parents.length === 1 && parents[0] === head && changed.join("\0") === [...staged].sort().join("\0");
-      if (!verified) throw new ProtocolError("Conflict", `the commit ${newHead.slice(0, 10)} was created but does not match the plan (a hook may have changed it); inspect it`);
-      // bring the user's index in line with the new HEAD for the committed paths only (they were not staged by the user)
-      const own = staged.filter((p) => !userIndexOnly.includes(p));
-      if (own.length > 0) await git(c, cwd, ["reset", "-q", "--", ...own]);
-      created.push({ group: gi + 1, commit: newHead, paths: staged, verified });
+      // verify what was created: its parent, and that its tree is exactly the staged one (a hook cannot have changed it)
+      const ids = text(await git(c, cwd, ["rev-parse", "HEAD", "HEAD^{tree}", "HEAD^@"])).trim().split("\n");
+      const newHead = ids[0] ?? "";
+      const verified = ids[1] === staged.tree && ids.length === 3 && ids[2] === head;
+      if (!verified) throw new ProtocolError("Conflict", `the commit ${newHead.slice(0, 10)} was created but does not match the approved plan (a hook may have changed it, or HEAD moved); inspect it`);
+      // bring the user's index in line with the new HEAD for the committed paths the user had not staged (lock protocol)
+      const own = staged.diff.filter((p) => !userIndexOnly.includes(p));
+      const refreshed = await refreshUserIndex(c, cwd, own, newHead, expectedDigest);
+      if (refreshed.ok) expectedDigest = refreshed.digest;
+      else indexNote = refreshed.reason;
+      created.push({ group: gi + 1, commit: newHead, tree: staged.tree, paths: staged.diff, verified });
       head = newHead;
-      userIndexOnly = userIndexOnly.filter((p) => !staged.includes(p));
+      userIndexOnly = userIndexOnly.filter((p) => !staged.diff.includes(p));
     } catch (e) {
       stop(e);
     }
@@ -582,16 +750,21 @@ export async function gitCommitApply(a: Args, c: ToolCtx, env: ExecutionEnvelope
   // the user's own staged entries must be exactly what they were
   const stagedAfter = await userStaged(c, cwd);
   const preserved = userIndexOnly.every((p) => stagedAfter.includes(p));
+  const finalNow = await worktreeEntries(c, cwd, planned, after.head);
+  const sourceUnchanged = planned.every((p) => same(finalNow.get(p), plan.contents[p]) || created.some((x) => x.paths.includes(p)));
   c.commitPlans.discard(plan.id);
   return result(
     {
       applied: true,
-      commits: created.map((x) => ({ ...x, subject: plan.groups[x.group - 1]!.message.split("\n")[0], independentlyTested: false, evidence: plan.groups[x.group - 1]!.evidence.map((rid) => { try { const r = c.processes.get(env, rid); return { runId: rid, state: r.state, exitCode: r.exitCode }; } catch { return { runId: rid, state: "unknown" }; } }) })),
+      commits: created.map((x) => ({ ...x, subject: plan.groups[x.group - 1]!.message.split("\n")[0], independentlyTested: false, evidence: plan.groups[x.group - 1]!.evidence.map((rid) => { try { const r = c.processes.get(env, rid); return { runId: rid, state: r.state, exitCode: r.exitCode, boundToSource: plan.sourceTree !== null }; } catch { return { runId: rid, state: "unknown", boundToSource: false }; } }) })),
       head: after.head,
       branch: after.branch,
       userStagedPreserved: preserved,
-      remainingUncommitted: (await untracked(c, cwd)).length + (await userStaged(c, cwd)).length,
+      userIndexRefreshed: indexNote === undefined,
+      ...(indexNote ? { userIndexNote: `The commits exist, but your index was not refreshed (${indexNote}); the committed paths may show as staged reversals until you run \`git status\` or reset them yourself.` } : {}),
+      sourceUnchangedDuringApply: sourceUnchanged,
+      remainingUncommitted: (await untracked(c, cwd)).length + stagedAfter.length,
     },
-    `Created ${created.length} commit(s) on ${String(after.branch)}: ${created.map((x) => x.commit.slice(0, 10)).join(", ")}. Nothing was pushed.`,
+    `Created ${created.length} commit(s) on ${String(after.branch)}: ${created.map((x) => x.commit.slice(0, 10)).join(", ")}. Nothing was pushed.${indexNote ? ` Your index was not refreshed: ${indexNote}.` : ""}`,
   );
 }

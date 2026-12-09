@@ -1,6 +1,7 @@
 import { ProtocolError, type ExecutionEnvelope } from "@codemcp/protocol";
 import type { ToolCtx } from "./catalog.js";
-import { resolveCwd } from "./cwd.js";
+import { resolveCwd, rootFsPath } from "./cwd.js";
+import { sourceRevisionOf } from "./gitops.js";
 import { resolveTarget, type ToolResult } from "./files.js";
 import { isSensitivePath, splitRelative } from "./fsguard.js";
 import { describeProcess, type ProcessRecord } from "./processes.js";
@@ -175,6 +176,9 @@ export async function testRun(a: Args, c: ToolCtx, env: ExecutionEnvelope): Prom
     supervisor(c).get(env, a["rerunOf"]); // must be this caller's run in this activation
     meta["rerunOf"] = a["rerunOf"];
   }
+  // Bind the run to the working tree it starts on, so commit evidence can tell a passing run of THIS content from a stale one.
+  const sourceTree = await sourceRevisionOf(c, rootFsPath(c.roots, idx));
+  if (sourceTree !== undefined) meta["sourceTree"] = sourceTree;
   const r = await start(a, c, env, "test", meta);
   if (a["wait"] === false) return result({ runId: r.id, state: "running" }, `Started test run ${r.id}. Poll test_status.`);
   const budget = Math.min(MAX_WAIT_MS, Math.max(1000, env.deadlineUnixMs - Date.now() - 3000));
