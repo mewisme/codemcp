@@ -248,20 +248,25 @@ function chunks(diff: string): string[] {
   return out.slice(0, MAX_REVIEWERS);
 }
 
-/** `review_assist`: starts read-only reviewer agents over the snapshot. Never invents a review when no agent can run. */
+/**
+ * `review_assist`: creates browser chat tasks that ask a provider to review the snapshot. The masked diff is the text the
+ * PERSON sends in a private chat and the person hands the reply back; nothing is sent by this code. Never invents a review.
+ */
 export async function reviewAssist(a: Args, c: ToolCtx, env: ExecutionEnvelope, call: CallTool): Promise<ToolResult> {
   const r = c.reviews.get(env, typeof a["reviewId"] === "string" ? a["reviewId"] : "");
   if (r.assist.length > 0) throw new ProtocolError("Conflict", "reviewer agents were already started for this review");
+  const provider = typeof a["provider"] === "string" ? a["provider"] : "";
+  if (provider === "") throw new ProtocolError("InvalidRequest", "provider is required (chatgpt-web or claude-chat)");
   const focus = typeof a["focus"] === "string" ? a["focus"].trim().slice(0, 500) : "";
   for (const part of chunks(maskSecrets(r.diffText, []))) {
     // The focus (the caller's own words) is the last paragraph; everything before it is fixed instructions and data.
     const prompt = `${INSTRUCTIONS}\n\n${part}\n\n${focus !== "" ? focus : "Answer with the findings JSON only."}`;
     try {
-      const spawned = (await call("agent_spawn", { prompt, mode: "read", outputSchema: FINDING_SCHEMA, root: r.root })).structuredContent;
+      const spawned = (await call("agent_spawn", { provider, prompt, outputSchema: FINDING_SCHEMA })).structuredContent;
       r.assist.push({ agentId: String(spawned["agentId"]), collected: false });
     } catch (e) {
       if (r.assist.length === 0) throw e;
-      r.problems.push(`a reviewer agent could not be started: ${e instanceof Error ? e.message.slice(0, 160) : "error"}`);
+      r.problems.push(`a reviewer task could not be created: ${e instanceof Error ? e.message.slice(0, 160) : "error"}`);
       break;
     }
   }
@@ -337,7 +342,7 @@ async function collect(r: Review, call: CallTool): Promise<void> {
       continue;
     }
     const state = String(a["state"]);
-    if (["queued", "starting", "working"].includes(state)) continue;
+    if (["queued", "starting", "working", "awaiting_login", "needs_user_action"].includes(state)) continue;
     ag.collected = true;
     const parsed = typeof a["resultJson"] === "object" && a["resultJson"] !== null ? (a["resultJson"] as { findings?: unknown[] }).findings : undefined;
     if (!Array.isArray(parsed)) {

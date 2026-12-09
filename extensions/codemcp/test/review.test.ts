@@ -1,6 +1,7 @@
-// Reviews on real git repositories; reviewer agents are the real engine driving the labelled test double fake-codex.
+// Reviews on real git repositories; reviewer tasks are browser chat tasks of the real engine, and the person who sends
+// the prompt and hands the reply back is played through the engine's user-only editor method.
 import { execFileSync } from "node:child_process";
-import { existsSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { createRequire } from "node:module";
 import { tmpdir } from "node:os";
 import { dirname, join, resolve } from "node:path";
@@ -21,7 +22,6 @@ import { fakeEditor, uriOf } from "./support/fake-editor.js";
 
 const here = dirname(fileURLToPath(import.meta.url));
 const req = createRequire(import.meta.url);
-const FAKE = resolve(here, "../../../target/debug", `fake-codex${process.platform === "win32" ? ".exe" : ""}`);
 
 let base: string;
 let repo: string;
@@ -42,7 +42,6 @@ type F = { severity: string; title: string; path: string; line: number; stale: b
 const findings = (r: Awaited<ReturnType<typeof run>>): F[] => sc(r)["findings"] as F[];
 
 beforeAll(() => {
-  if (!existsSync(FAKE)) throw new Error("fake-codex missing: run `cargo build -p codemcp-agents --bin fake-codex`");
   base = mkdtempSync(join(tmpdir(), "cm-review-"));
   repo = join(base, "repo");
   roots = [{ name: "r", uri: uriOf(repo), scheme: "file", authority: "", index: 0 }];
@@ -57,7 +56,7 @@ beforeEach(() => {
   rmSync(repo, { recursive: true, force: true });
   mkdirSync(repo);
   rmSync(join(base, "agents.sqlite"), { force: true });
-  engine = new native!.AgentEngine(join(base, "agents.sqlite"), "ws1:AAA", join(base, "scratch"), FAKE);
+  engine = new native!.AgentEngine(join(base, "agents.sqlite"), "ws1:AAA");
   withEngine = true;
   editor.diagnosticsList = [];
   g("init", "-q", "-b", "main");
@@ -68,6 +67,17 @@ beforeEach(() => {
   g("add", ".");
   g("commit", "-q", "-m", "seed");
 });
+
+/** The person sends the reviewer prompt in a private chat and hands the reply back. */
+const handBack = async (started: Awaited<ReturnType<typeof run>>, text: string): Promise<void> => {
+  const agentId = (sc(started)["reviewers"] as { agentId: string }[])[0]!.agentId;
+  for (let i = 0; i < 200; i++) {
+    const g = JSON.parse(engine!.call("get", JSON.stringify({ agentId }), "alice")) as { state: string };
+    if (g.state === "needs_user_action") break;
+    await new Promise((x) => setTimeout(x, 20));
+  }
+  engine!.call("monitor_deliver", JSON.stringify({ agentId, text, chatMode: "temporary-chat-unpersonalized" }), "editor-user");
+};
 
 const finishAgents = async (id: string): Promise<Awaited<ReturnType<typeof run>>> => {
   for (let i = 0; i < 100; i++) {
@@ -184,8 +194,10 @@ describe("reviewer agents", () => {
       { severity: "P0", title: "Invented problem", path: "app.ts", line: 1, confidence: 0.99, evidence: "line 1 was not changed" },
       { severity: "P2", title: "Ambiguous fix", path: "app.ts", line: 2, confidence: 0.5, evidence: "x", fix: { oldText: "a", newText: "z" } },
     ] };
-    const started = await run("review_assist", { reviewId: id, focus: `json:${JSON.stringify(answer)}` });
+    const started = await run("review_assist", { reviewId: id, provider: "chatgpt-web" });
     expect(sc(started)["reviewers"]).toHaveLength(1);
+    expect(sc(await run("review_status", { reviewId: id }))["verdict"]).toBe("pending");
+    await handBack(started, JSON.stringify(answer));
     const done = await finishAgents(id);
     expect(sc(done)).toMatchObject({ mode: "model-assisted", verdict: "blocking" });
     const f = findings(done);
@@ -198,17 +210,19 @@ describe("reviewer agents", () => {
     expect(execFileSync("git", ["diff", "--stat"], { cwd: repo, encoding: "utf8" })).toContain("app.ts");
     const proposalDiff = await run("resource_read", { uri: `codemcp://proposals/${f[0]!.fixProposalId}` });
     expect(String(proposalDiff.content[0]!["text"])).toContain("+  return a + b;");
-    await expect(run("review_assist", { reviewId: id })).rejects.toMatchObject({ code: "Conflict" });
+    await expect(run("review_assist", { reviewId: id, provider: "chatgpt-web" })).rejects.toMatchObject({ code: "Conflict" });
+    await expect(run("review_assist", { reviewId: "x" })).rejects.toBeDefined();
   }, 60_000);
 
   it("never fabricates a review: no engine means an error, a reviewer that fails means incomplete", async () => {
     changed();
     const id = sc(await run("review_diff", {}))["reviewId"] as string;
     withEngine = false;
-    await expect(run("review_assist", { reviewId: id })).rejects.toMatchObject({ code: "UnsupportedCapability" });
+    await expect(run("review_assist", { reviewId: id, provider: "claude-chat" })).rejects.toMatchObject({ code: "UnsupportedCapability" });
     expect(sc(await run("review_status", { reviewId: id }))["mode"]).toBe("static-only");
     withEngine = true;
-    await run("review_assist", { reviewId: id, focus: "json:this is prose, not the findings document" });
+    const started = await run("review_assist", { reviewId: id, provider: "claude-chat" });
+    await handBack(started, "this is prose, not the findings document");
     const done = await finishAgents(id);
     expect(sc(done)["verdict"]).toBe("incomplete");
     expect((sc(done)["reviewers"] as { error?: string }[])[0]!.error).toContain("without a valid findings document");

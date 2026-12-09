@@ -31,14 +31,14 @@ export interface NativeApi {
   editDiff(path: string, oldText: string, newText: string): string;
   editApplyAnchored(text: string, editsJson: string): string;
   RegexSearch: new (pattern: string, caseInsensitive: boolean) => { scan(text: string, max: number): string };
-  AgentEngine: new (path: string, identity: string, scratch: string, codexPath?: string | null) => AgentEngineHandle;
+  AgentEngine: new (path: string, identity: string) => AgentEngineHandle;
   MemoryStore: new (path: string, identity: string) => { call(method: string, argsJson: string, principal: string): string; close(): void };
 }
 
-/** One workspace's agent engine (the NAPI AgentEngine). */
+/** One workspace's conversation-task engine (the NAPI AgentEngine). */
 export interface AgentEngineHandle {
   call(method: string, argsJson: string, principal: string): string;
-  bind(generation: number, rootsJson: string): void;
+  bind(generation: number): void;
   fenceAll(): void;
   readiness(): string;
   close(): void;

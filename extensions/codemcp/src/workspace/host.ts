@@ -9,9 +9,6 @@ import type { AgentEngineHandle } from "./native.js";
 import { ContextCache, buildContext, type SourceId } from "./context.js";
 import { discoverSkills } from "./skills.js";
 import { fileURLToPath } from "node:url";
-import { readFile as readFileBytes } from "node:fs/promises";
-import { resolve as resolvePath, sep } from "node:path";
-import { runGitRaw } from "./git.js";
 import { astOf } from "./ast.js";
 import type { GrammarFetch } from "./grammars.js";
 import { editOf, ProposalStore, proposalDetail } from "./edit.js";
@@ -162,8 +159,6 @@ export class WorkspaceHost {
           return this.reply(okResponse(req, this.id(), await this.inspectSubject(req.payload)));
         case "inspect.work":
           return this.reply(okResponse(req, this.id(), this.inspectWork()));
-        case "agents.worktree":
-          return this.reply(okResponse(req, this.id(), await this.agentsWorktree(req.payload)));
         case "skills.list":
           return this.reply(okResponse(req, this.id(), await this.skillsList()));
         case "context.build":
@@ -212,18 +207,31 @@ export class WorkspaceHost {
     }
   }
 
-  /** The editor user's view of every agent (all controllers) and the right to cancel any of them. */
+  /**
+   * The editor user's view of every task (all controllers) and the user-only operations on them: cancel, revive as a new
+   * conversation, read what has to be sent, hand back the reply, report where the person is. None of these is an MCP path.
+   */
   private agentsMonitor(p: Record<string, unknown>): Record<string, unknown> {
     const identity = p["identity"];
     if (typeof identity !== "string") throw new ProtocolError("InvalidRequest", "invalid agents request");
     const h = this.deps.agents.open(identity);
     if (!h) throw new ProtocolError("UnsupportedCapability", "agents need the native module, which is unavailable");
-    const cancel = p["cancel"];
+    const user = "editor-user";
+    const str = (k: string): string | undefined => (typeof p[k] === "string" ? p[k] : undefined);
     try {
-      if (typeof cancel === "string") h.call("monitor_cancel", JSON.stringify({ agentId: cancel }), "editor-user");
-      if (typeof p["revive"] === "string") h.call("monitor_revive", JSON.stringify({ agentId: p["revive"], message: p["message"] }), "editor-user");
-      if (typeof p["discard"] === "string") h.call("monitor_discard", JSON.stringify({ agentId: p["discard"], force: p["force"] === true }), "editor-user");
-      return JSON.parse(h.call("monitor", "{}", "editor-user")) as Record<string, unknown>;
+      if (typeof p["generation"] === "number") h.bind(p["generation"]);
+      const cancel = str("cancel");
+      if (cancel) h.call("monitor_cancel", JSON.stringify({ agentId: cancel }), user);
+      const revive = str("revive");
+      if (revive) h.call("monitor_revive", JSON.stringify({ agentId: revive, message: p["message"] }), user);
+      const report = str("report");
+      if (report) h.call("monitor_report", JSON.stringify({ agentId: report, kind: p["kind"], chatMode: p["chatMode"] }), user);
+      const deliver = str("deliver");
+      if (deliver) h.call("monitor_deliver", JSON.stringify({ agentId: deliver, text: p["text"], chatMode: p["chatMode"] }), user);
+      const out = JSON.parse(h.call("monitor", "{}", user)) as Record<string, unknown>;
+      const prompt = str("prompt");
+      if (prompt) out["prompt"] = JSON.parse(h.call("monitor_prompt", JSON.stringify({ agentId: prompt }), user));
+      return out;
     } catch (e) {
       try {
         const parsed = JSON.parse(e instanceof Error ? e.message : "") as { code?: string; message?: string };
@@ -233,47 +241,6 @@ export class WorkspaceHost {
       }
       throw new ProtocolError("Internal", "agent operation failed");
     }
-  }
-
-  /**
-   * The files an isolated agent changed and, for one of them, the text before (baseline) and after, for the editor's
-   * diff view. Text files up to 1 MiB only; this is the user's own view and never an MCP path.
-   */
-  private async agentsWorktree(p: Record<string, unknown>): Promise<Record<string, unknown>> {
-    const identity = p["identity"];
-    const agentId = p["agentId"];
-    if (typeof identity !== "string" || typeof agentId !== "string") throw new ProtocolError("InvalidRequest", "invalid agents request");
-    const h = this.deps.agents.open(identity);
-    if (!h) throw new ProtocolError("UnsupportedCapability", "agents need the native module, which is unavailable");
-    let info: { path: string; baselineTree: string; changes: { files: { path: string; status: string; binary: boolean }[] }; state: string };
-    try {
-      info = JSON.parse(h.call("monitor_worktree", JSON.stringify({ agentId }), "editor-user")) as typeof info;
-    } catch (e) {
-      try {
-        const parsed = JSON.parse(e instanceof Error ? e.message : "") as { code?: string; message?: string };
-        if (typeof parsed.code === "string" && typeof parsed.message === "string") throw new ProtocolError(parsed.code as ProtocolError["code"], parsed.message);
-      } catch (inner) {
-        if (inner instanceof ProtocolError) throw inner;
-      }
-      throw new ProtocolError("Internal", "agent operation failed");
-    }
-    const path = p["path"];
-    if (path === undefined) return { state: info.state, files: info.changes.files };
-    const file = info.changes.files.find((f) => f.path === path);
-    if (typeof path !== "string" || !file) throw new ProtocolError("InvalidRequest", "that file is not among the agent's changes");
-    if (file.binary) throw new ProtocolError("UnsupportedCapability", "binary files cannot be shown as text");
-    const ac = new AbortController();
-    const before = file.status === "A" ? { code: 0, stdout: Buffer.alloc(0) } : await runGitRaw(["show", `${info.baselineTree}:${path}`], info.path, ac.signal, { maxBytes: 1_048_576 });
-    if (before.code !== 0) throw new ProtocolError("Internal", "the baseline of the file could not be read");
-    let after: Buffer = Buffer.alloc(0);
-    if (file.status !== "D") {
-      const abs = resolvePath(info.path, ...path.split("/"));
-      if (!abs.startsWith(resolvePath(info.path) + sep)) throw new ProtocolError("InvalidRequest", "that file is not among the agent's changes");
-      after = await readFileBytes(abs).catch(() => Buffer.alloc(0));
-    }
-    if (after.length > 1_048_576 || before.stdout.length > 1_048_576) throw new ProtocolError("InvalidRequest", "the file is larger than 1 MiB");
-    if (before.stdout.includes(0) || after.includes(0)) throw new ProtocolError("UnsupportedCapability", "binary files cannot be shown as text");
-    return { path, status: file.status, before: before.stdout.toString("utf8"), after: after.toString("utf8") };
   }
 
   /**

@@ -63,7 +63,7 @@ export function createWorkspaceRuntime(context: vscode.ExtensionContext): Worksp
     }
     return h;
   };
-  // One agent engine per workspace identity (its own database, scratch space and background runtime).
+  // One conversation-task engine per workspace identity (its own database and background runtime).
   const engines = new Map<string, AgentEngineHandle>();
   const agents = {
     open: (identity: string): AgentEngineHandle | undefined => {
@@ -73,8 +73,7 @@ export function createWorkspaceRuntime(context: vscode.ExtensionContext): Worksp
       if (!h) {
         const dir = path.join(context.globalStorageUri.fsPath, "agents");
         mkdirSync(dir, { recursive: true });
-        const codex = vscode.workspace.getConfiguration("codemcp").get<string>("agents.codexPath", "").trim();
-        h = new api.AgentEngine(path.join(dir, `${identity.replace(/:/g, "_")}.sqlite`), identity, path.join(dir, "scratch"), codex === "" ? null : codex);
+        h = new api.AgentEngine(path.join(dir, `${identity.replace(/:/g, "_")}.sqlite`), identity);
         engines.set(identity, h);
       }
       return h;
