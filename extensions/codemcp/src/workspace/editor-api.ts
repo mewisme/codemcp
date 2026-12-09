@@ -98,6 +98,18 @@ export interface TerminalSink {
   finish(statusLine: string): void;
 }
 
+/**
+ * What the editor actually reports for one changed document, observed after the change rather than assumed.
+ * `verified`: the document text equals the intended result right after the edit (before any save-time formatting).
+ * `saved`: only set when a save was requested; true only when `save()` returned true AND the document is clean.
+ */
+export interface DocOutcome {
+  version: number;
+  dirty: boolean;
+  verified: boolean;
+  saved?: boolean;
+}
+
 export interface ActiveContext {
   /** URI of the active text editor, if any. */
   activeFile?: string | undefined;
@@ -127,11 +139,11 @@ export interface EditorApi {
   /** The language server's rename as per-file replacements. `unsupported` is set when the edit also renames or creates files. */
   renameEdits(uri: string, line: number, column: number, newName: string): Promise<{ files: FileEdit[]; unsupported?: string | undefined }>;
   /** Applies edits to several documents as ONE all-or-nothing, undoable change. */
-  applyWorkspaceEdit(files: FileEdit[], opts: { save: boolean }): Promise<{ versions: Record<string, number> }>;
+  applyWorkspaceEdit(files: FileEdit[], opts: { save: boolean }): Promise<{ docs: Record<string, DocOutcome> }>;
   /** Applies replacements (UTF-16 offsets into the current document text) as one undoable edit. */
-  applyTextEdits(uri: string, edits: { start: number; end: number; newText: string }[], opts: { expectedVersion?: number | undefined; save: boolean }): Promise<{ version: number; dirty: boolean }>;
+  applyTextEdits(uri: string, edits: { start: number; end: number; newText: string }[], opts: { expectedVersion?: number | undefined; save: boolean }): Promise<DocOutcome>;
   /** Creates (or, with `overwrite`, replaces) a file with `content`. For an open document honours `expectedVersion`. */
-  writeFile(uri: string, content: string, opts: { overwrite: boolean; expectedVersion?: number | undefined }): Promise<{ version: number | null }>;
+  writeFile(uri: string, content: string, opts: { overwrite: boolean; expectedVersion?: number | undefined }): Promise<{ version: number | null; saved: boolean }>;
   deletePath(uri: string, recursive: boolean): Promise<void>;
   renamePath(from: string, to: string): Promise<void>;
   /** Debug sessions and breakpoints (public Debug API). */

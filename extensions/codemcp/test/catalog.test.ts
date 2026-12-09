@@ -358,6 +358,87 @@ describe("edit proposals: lsp_rename and ast_rewrite with edit_apply", () => {
   });
 });
 
+describe("edit containment and what the editor really did", () => {
+  const as = (caller = "c", generation = 1): ExecutionEnvelope => ({ ...env("edit_apply", "write", {}), callerId: caller, activationGeneration: generation });
+  const apply = (id: string, save = false) => CATALOG["edit_apply"]!.run({ proposalId: id, save }, ctx(), { ...as(), args: { proposalId: id, save } });
+  const rename = (files: { uri: string; edits: { start: number; end: number; newText: string }[] }[]) => {
+    editor.rename = { files };
+    return CATALOG["lsp_rename"]!.run({ path: "src/main.ts", line: 1, column: 14, newName: "x" }, ctx(), { ...as(), tool: "lsp_rename", category: "read" });
+  };
+  const e1 = [{ start: 0, end: 1, newText: "X" }];
+  afterAll(() => { editor.rename = { files: [] }; });
+
+  it("never accepts a URI from a language server by its prefix alone: traversal, encoded dots, query strings and sibling roots", async () => {
+    for (const bad of [`${uriOf(a)}/src/../../outside/secret.txt`, `${uriOf(a)}/%2e%2e/outside/secret.txt`, `${uriOf(a)}/src/%2e%2e/%2e%2e/outside/secret.txt`, `${uriOf(a)}/src/main.ts?x=1`, `${uriOf(a)}/src/main.ts#frag`, `${uriOf(a)}x/src/main.ts`, `${uriOf(a)}/src%5Cmain.ts`]) {
+      await expect(rename([{ uri: bad, edits: e1 }]), bad).rejects.toMatchObject({ code: "InvalidRequest" });
+    }
+    expect(readFileSync(join(outside, "secret.txt"), "utf8")).toBe("SECRET");
+  });
+
+  it.skipIf(process.platform === "win32")("refuses a symlink that leads out of the workspace, also when it is swapped in after the preview", async () => {
+    symlinkSync(outside, join(a, "escape"));
+    try {
+      await expect(rename([{ uri: `${uriOf(a)}/escape/secret.txt`, edits: e1 }])).rejects.toMatchObject({ code: "InvalidRequest", message: expect.stringContaining("outside") });
+    } finally { rmSync(join(a, "escape")); }
+    mkdirSync(join(a, "swap"), { recursive: true });
+    writeFileSync(join(a, "swap", "f.ts"), "const v = 1;\n");
+    writeFileSync(join(outside, "f.ts"), "const v = 1;\n");
+    const p = sc(await rename([{ uri: `${uriOf(a)}/swap/f.ts`, edits: [{ start: 6, end: 7, newText: "w" }] }]));
+    rmSync(join(a, "swap"), { recursive: true });
+    symlinkSync(outside, join(a, "swap"));
+    try {
+      await expect(apply(p["proposalId"] as string)).rejects.toMatchObject({ code: "Conflict" });
+      expect(readFileSync(join(outside, "f.ts"), "utf8")).toBe("const v = 1;\n");
+    } finally { rmSync(join(a, "swap")); }
+  });
+
+  it("reports each file's save on its own and never calls a refused or rewritten save a success", async () => {
+    const mk = (n: string): string => { writeFileSync(join(a, n), "const v = 1;\n"); const u = `${uriOf(a)}/${n}`; open.set(u, { text: "const v = 1;\n", dirty: false, version: 1 }); return u; };
+    const u1 = mk("sv1.ts");
+    const u2 = mk("sv2.ts");
+    const edits = [{ start: 6, end: 7, newText: "w" }];
+    try {
+      const p = sc(await rename([{ uri: u1, edits }, { uri: u2, edits }]));
+      editor.refuseSave.add(u2);
+      const r = sc(await apply(p["proposalId"] as string, true));
+      expect(r).toMatchObject({ status: "applied_partially_saved", saved: false, notSaved: ["sv2.ts"] });
+      expect((r["files"] as { path: string; saved: boolean; dirty: boolean }[]).map((f) => [f.path, f.saved, f.dirty])).toEqual([["sv1.ts", true, false], ["sv2.ts", false, true]]);
+      expect(readFileSync(join(a, "sv1.ts"), "utf8")).toBe("const w = 1;\n");
+      expect(readFileSync(join(a, "sv2.ts"), "utf8")).toBe("const v = 1;\n");
+      // nothing saved at all
+      open.set(u1, { text: "const v = 1;\n", dirty: false, version: 1 });
+      open.set(u2, { text: "const v = 1;\n", dirty: false, version: 1 });
+      editor.refuseSave.add(u1);
+      const p2 = sc(await rename([{ uri: u1, edits }, { uri: u2, edits }]));
+      expect(sc(await apply(p2["proposalId"] as string, true))).toMatchObject({ status: "applied_not_saved", saved: false });
+      // a provider rewrote the text right after the edit: applied, but not verified
+      editor.refuseSave.clear();
+      open.set(u1, { text: "const v = 1;\n", dirty: false, version: 1 });
+      editor.diverge.add(u1);
+      const p3 = sc(await rename([{ uri: u1, edits }]));
+      const out = await apply(p3["proposalId"] as string, true);
+      expect(sc(out)).toMatchObject({ status: "applied_unverified", unverified: ["sv1.ts"] });
+      expect(String(out.content[0]!["text"])).toContain("differs from the intended result");
+    } finally {
+      editor.refuseSave.clear();
+      editor.diverge.clear();
+      open.delete(u1);
+      open.delete(u2);
+    }
+  });
+
+  it("edit_file reports a refused save instead of claiming it", async () => {
+    writeFileSync(join(a, "sv3.ts"), "let n = 1;\n");
+    const u = `${uriOf(a)}/sv3.ts`;
+    open.set(u, { text: "let n = 1;\n", dirty: false, version: 1 });
+    editor.refuseSave.add(u);
+    try {
+      const r = sc(await run("edit_file", { path: "sv3.ts", edits: [{ oldText: "let n = 1;", newText: "let n = 2;" }], save: true }));
+      expect(r).toMatchObject({ saved: false, saveFailed: true, dirty: true });
+    } finally { editor.refuseSave.clear(); open.delete(u); }
+  });
+});
+
 describe("grammar delivery for the 57-language registry", () => {
   const sc2 = (r: Awaited<ReturnType<typeof run>>) => r.structuredContent;
 

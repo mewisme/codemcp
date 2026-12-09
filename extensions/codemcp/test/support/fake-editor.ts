@@ -5,7 +5,7 @@ import { promises as fsp } from "node:fs";
 import { join, relative, sep } from "node:path";
 import { fileURLToPath, pathToFileURL } from "node:url";
 import { ProtocolError } from "@codemcp/protocol";
-import type { BreakpointInfo, DebugSessionInfo, ActiveContext, CodeActionItem, DiagnosticItem, EditorApi, FileEdit, Loc, OutlineItem, SymbolItem } from "../../src/workspace/editor-api.js";
+import type { BreakpointInfo, DebugSessionInfo, ActiveContext, CodeActionItem, DiagnosticItem, EditorApi, DocOutcome, FileEdit, Loc, OutlineItem, SymbolItem } from "../../src/workspace/editor-api.js";
 import { applyPlan } from "../../src/workspace/textedit.js";
 
 export type OpenDocs = Map<string, { text: string; dirty: boolean; version: number }>;
@@ -57,6 +57,10 @@ export interface FakeEditor extends EditorApi {
   /** Answers DAP requests of every fake session (throws to simulate an adapter refusing). */
   adapter: (command: string, args: Record<string, unknown>) => Record<string, unknown>;
   stopped: string[];
+  /** Documents whose save() is refused (the document stays dirty, like a read-only or failing save). */
+  refuseSave: Set<string>;
+  /** Documents whose text differs from the intended result right after an edit (a provider rewrote it). */
+  diverge: Set<string>;
 }
 
 export function fakeEditor(open: OpenDocs): FakeEditor {
@@ -81,6 +85,8 @@ export function fakeEditor(open: OpenDocs): FakeEditor {
     debugSessions: [],
     adapter: () => ({}),
     stopped: [],
+    refuseSave: new Set(),
+    diverge: new Set(),
     async findFiles(root, glob, max) {
       const base = p(root.uri);
       const all: string[] = [];
@@ -135,23 +141,28 @@ export function fakeEditor(open: OpenDocs): FakeEditor {
         const doc = open.get(f.uri);
         if (doc && f.expectedVersion !== undefined && doc.version !== f.expectedVersion) throw new ProtocolError("Conflict", "document changed");
       }
-      const versions: Record<string, number> = {};
-      for (const f of files) versions[f.uri] = (await ed.applyTextEdits(f.uri, f.edits, { expectedVersion: f.expectedVersion, save: o.save })).version;
-      return { versions };
+      const docs: Record<string, DocOutcome> = {};
+      for (const f of files) docs[f.uri] = await ed.applyTextEdits(f.uri, f.edits, { expectedVersion: f.expectedVersion, save: o.save });
+      return { docs };
     },
     async applyTextEdits(uri, edits, o) {
       const doc = open.get(uri);
       if (doc) {
         if (o.expectedVersion !== undefined && doc.version !== o.expectedVersion) throw new ProtocolError("Conflict", "document changed");
-        doc.text = applyPlan(doc.text, edits);
+        const next = applyPlan(doc.text, edits);
+        doc.text = ed.diverge.has(uri) ? next + "\n/* changed by a format-on-type provider */" : next;
         doc.version += 1;
-        doc.dirty = !o.save;
-        if (o.save) await fsp.writeFile(p(uri), doc.text);
-        return { version: doc.version, dirty: doc.dirty };
+        doc.dirty = true;
+        const verified = doc.text === next;
+        if (!o.save) return { version: doc.version, dirty: true, verified };
+        // a refused save leaves the document dirty, exactly like the real editor's save() returning false
+        const saved = !ed.refuseSave.has(uri);
+        if (saved) { await fsp.writeFile(p(uri), doc.text); doc.dirty = false; }
+        return { version: doc.version, dirty: doc.dirty, verified, saved };
       }
       const text = await fsp.readFile(p(uri), "utf8");
       await fsp.writeFile(p(uri), applyPlan(text, edits));
-      return { version: 1, dirty: false };
+      return { version: 1, dirty: false, verified: true, ...(o.save ? { saved: true } : {}) };
     },
     async writeFile(uri, content, o) {
       const doc = open.get(uri);
@@ -159,7 +170,7 @@ export function fakeEditor(open: OpenDocs): FakeEditor {
       await fsp.mkdir(join(p(uri), ".."), { recursive: true });
       await fsp.writeFile(p(uri), content, { flag: o.overwrite ? "w" : "wx" });
       if (doc) { doc.text = content; doc.version += 1; doc.dirty = false; }
-      return { version: doc?.version ?? null };
+      return { version: doc?.version ?? null, saved: true };
     },
     deletePath: async (uri, recursive) => {
       await fsp.rm(p(uri), { recursive, force: false });

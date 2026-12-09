@@ -290,7 +290,8 @@ async function editFile(a: Args, c: ToolCtx): Promise<ToolResult> {
   }
   const plan = planEdits(cur.text, a["edits"] as TextEdit[]);
   const out = await c.editor.applyTextEdits(t.uri, plan, { expectedVersion: cur.version ?? undefined, save: bool(a, "save") });
-  return result({ path: t.rel, root: t.rootIndex, applied: plan.length, version: out.version, dirty: out.dirty, saved: bool(a, "save") }, `Edited ${t.rel}: ${plan.length} replacement(s); document version ${out.version}${out.dirty ? " (unsaved)" : ""}.`);
+  const saveFailed = bool(a, "save") && out.saved !== true;
+  return result({ path: t.rel, root: t.rootIndex, applied: plan.length, version: out.version, dirty: out.dirty, verified: out.verified, saved: bool(a, "save") && !saveFailed, ...(saveFailed ? { saveFailed: true } : {}) }, `Edited ${t.rel}: ${plan.length} replacement(s); document version ${out.version}${out.dirty ? " (unsaved)" : ""}.${saveFailed ? " The save did NOT succeed: the change is applied in the editor but not written." : ""}${out.verified ? "" : " The editor's text differs from the intended result; read the file again."}`);
 }
 
 async function writeFile(a: Args, c: ToolCtx): Promise<ToolResult> {
@@ -302,7 +303,7 @@ async function writeFile(a: Args, c: ToolCtx): Promise<ToolResult> {
   }
   const expected = typeof a["expectedVersion"] === "number" ? (a["expectedVersion"] as number) : undefined;
   const out = await c.editor.writeFile(t.uri, str(a, "content") ?? "", { overwrite: bool(a, "overwrite"), expectedVersion: expected });
-  return result({ path: t.rel, root: t.rootIndex, created: !t.exists, version: out.version }, `${t.exists ? "Replaced" : "Created"} ${t.rel}.`);
+  return result({ path: t.rel, root: t.rootIndex, created: !t.exists, version: out.version, saved: out.saved, ...(out.saved ? {} : { saveFailed: true }) }, `${t.exists ? "Replaced" : "Created"} ${t.rel}.${out.saved ? "" : " The write could NOT be confirmed: the change may be unsaved in the editor."}`);
 }
 
 async function deletePath(a: Args, c: ToolCtx): Promise<ToolResult> {

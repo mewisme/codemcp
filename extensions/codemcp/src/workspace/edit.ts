@@ -76,9 +76,10 @@ export async function editLines(a: Record<string, unknown>, c: ToolCtx): Promise
   const save = a["save"] === true;
   const out = await c.editor.applyTextEdits(t.uri, applied.replacements, { expectedVersion: before.version ?? undefined, save });
   const after = revisionOf(new TextEncoder().encode(applied.newText));
+  const saveFailed = save && out.saved !== true;
   return {
-    content: [{ type: "text", text: `Edited ${t.rel}: ${a["edits"] instanceof Array ? a["edits"].length : 0} anchored edit(s), +${applied.linesAdded} -${applied.linesRemoved} lines; document version ${out.version}${out.dirty ? " (unsaved)" : ""}.` }],
-    structuredContent: { path: t.rel, root: t.rootIndex, applied: applied.replacements.length, linesAdded: applied.linesAdded, linesRemoved: applied.linesRemoved, revisionBefore: before.revision, revisionAfter: after, version: out.version, dirty: out.dirty, saved: save },
+    content: [{ type: "text", text: `Edited ${t.rel}: ${a["edits"] instanceof Array ? a["edits"].length : 0} anchored edit(s), +${applied.linesAdded} -${applied.linesRemoved} lines; document version ${out.version}${out.dirty ? " (unsaved)" : ""}.${saveFailed ? " The save did NOT succeed: the change is applied in the editor but not written." : ""}${out.verified ? "" : " The editor's text differs from the intended result; read the file again."}` }],
+    structuredContent: { path: t.rel, root: t.rootIndex, applied: applied.replacements.length, linesAdded: applied.linesAdded, linesRemoved: applied.linesRemoved, revisionBefore: before.revision, revisionAfter: after, version: out.version, dirty: out.dirty, verified: out.verified, saved: save && !saveFailed, ...(saveFailed ? { saveFailed: true } : {}) },
   };
 }
 
@@ -182,16 +183,42 @@ function describe(p: Proposal): ToolResult {
   return { content: [{ type: "text", text: `Edit proposal ${p.id}: ${structured.editCount} edit(s) in ${files.length} file(s). Nothing has been changed; apply with edit_apply.\n\n${files.map((f) => f.diff).join("\n")}` }], structuredContent: structured };
 }
 
+/**
+ * Maps a URI that came from outside (a language server, an AST scan, a review fix) to a validated workspace target.
+ * The URI must lie under one of the real roots as a plain relative path (no traversal, no encoded tricks, no query or
+ * fragment, no reserved names), and its canonical location (symlinks and junctions resolved) must stay inside the
+ * canonical root. A prefix match alone is never authority. Called again at apply time.
+ */
+async function containedTarget(c: ToolCtx, uri: string): Promise<{ rel: string; root: number }> {
+  const base = c.roots.map((r) => ({ r, base: r.uri.replace(/\/+$/, "") + "/" })).find((x) => uri.startsWith(x.base));
+  if (!base) throw new ProtocolError("InvalidRequest", "the edit touches a file outside the workspace roots");
+  const tail = uri.slice(base.base.length);
+  // a real "?" or "#" in a file name is always percent-encoded in a URI; a raw one is a query or fragment, never a path
+  if (/[?#]/.test(tail)) throw new ProtocolError("InvalidRequest", "the edit touches a file outside the workspace roots (a URI with a query or fragment is not a path)");
+  let relPath: string;
+  try {
+    relPath = decodeURIComponent(tail);
+  } catch {
+    throw new ProtocolError("InvalidRequest", "the edit touches a file with an invalid path");
+  }
+  let t;
+  try {
+    t = await resolveTarget(c.files, c.roots, relPath, base.r.index, false);
+  } catch (e) {
+    if (e instanceof ProtocolError && e.code === "InvalidRequest") throw new ProtocolError("InvalidRequest", "the edit touches a file outside the workspace roots (or at a path that is not a plain relative path)");
+    throw e;
+  }
+  return { rel: t.rel, root: t.rootIndex };
+}
+
 async function toProposalFiles(c: ToolCtx, edit: EditApi, files: FileEdit[]): Promise<ProposalFile[]> {
   const out: ProposalFile[] = [];
   for (const f of files) {
-    const rel = c.roots.map((r) => ({ r, base: r.uri.replace(/\/+$/, "") + "/" })).find((x) => f.uri.startsWith(x.base));
-    if (!rel) throw new ProtocolError("InvalidRequest", "the edit touches a file outside the workspace roots");
-    const relPath = decodeURIComponent(f.uri.slice(rel.base.length));
+    const { rel: relPath, root } = await containedTarget(c, f.uri);
     if (isSensitivePath(splitRelative(relPath))) throw new ProtocolError("InvalidRequest", "the edit touches a credential file");
     const snap = await snapshot(c, f.uri);
     const newText = applyOffsets(snap.text, f.edits);
-    out.push({ ...f, expectedVersion: snap.version ?? f.expectedVersion, rel: relPath, root: rel.r.index, revision: snap.revision, diff: edit.diff(relPath, snap.text, newText), newRevision: revisionOf(new TextEncoder().encode(newText)) });
+    out.push({ ...f, expectedVersion: snap.version ?? f.expectedVersion, rel: relPath, root, revision: snap.revision, diff: edit.diff(relPath, snap.text, newText), newRevision: revisionOf(new TextEncoder().encode(newText)) });
   }
   return out;
 }
@@ -302,6 +329,7 @@ export async function editApply(a: Record<string, unknown>, c: ToolCtx, env: Exe
   for (const f of p.files) {
     let now: string;
     try {
+      await containedTarget(c, f.uri); // a link swapped in after the preview must not redirect the edit
       now = (await snapshot(c, f.uri)).revision;
     } catch {
       stale.push(f.rel);
@@ -316,7 +344,17 @@ export async function editApply(a: Record<string, unknown>, c: ToolCtx, env: Exe
   const save = a["save"] === true;
   const out = await c.editor.applyWorkspaceEdit(p.files.map((f) => ({ uri: f.uri, edits: f.edits, expectedVersion: f.expectedVersion })), { save });
   c.proposals.discard(p.id);
-  const note = p.onApplied?.(save);
-  const structured = { proposalId: p.id, kind: p.kind, applied: p.files.reduce((n, f) => n + f.edits.length, 0), files: p.files.map((f) => ({ path: f.rel, root: f.root, revisionBefore: f.revision, revisionAfter: f.newRevision, version: out.versions[f.uri] ?? null })), saved: save };
-  return { content: [{ type: "text", text: `Applied proposal ${p.id}: ${structured.applied} edit(s) in ${p.files.length} file(s)${save ? "" : " (unsaved)"}.${note ? ` ${note}` : ""}` }], structuredContent: structured };
+  // What the editor reported, file by file: an edit is applied, a save is a separate fact, and neither is assumed.
+  const rows = p.files.map((f) => {
+    const d = out.docs[f.uri];
+    return { path: f.rel, root: f.root, revisionBefore: f.revision, revisionAfter: f.newRevision, version: d?.version ?? null, dirty: d?.dirty ?? null, verified: d?.verified === true, saved: save ? d?.saved === true : false };
+  });
+  const unverified = rows.filter((r) => !r.verified).map((r) => r.path);
+  const notSaved = save ? rows.filter((r) => !r.saved).map((r) => r.path) : [];
+  const allSaved = save && notSaved.length === 0;
+  const note = p.onApplied?.(allSaved);
+  const status = unverified.length > 0 ? "applied_unverified" : save ? (notSaved.length === 0 ? "applied_saved" : notSaved.length === rows.length ? "applied_not_saved" : "applied_partially_saved") : "applied_unsaved";
+  const structured = { proposalId: p.id, kind: p.kind, status, applied: p.files.reduce((n, f) => n + f.edits.length, 0), files: rows, saved: allSaved, ...(notSaved.length > 0 ? { notSaved } : {}), ...(unverified.length > 0 ? { unverified } : {}) };
+  const warn = [notSaved.length > 0 ? `NOT SAVED (still unsaved in the editor): ${notSaved.join(", ")}.` : "", unverified.length > 0 ? `The editor's text differs from the intended result in: ${unverified.join(", ")}; check these files.` : ""].filter(Boolean).join(" ");
+  return { content: [{ type: "text", text: `Applied proposal ${p.id}: ${structured.applied} edit(s) in ${p.files.length} file(s)${save ? (allSaved ? ", saved" : "") : " (unsaved)"}.${warn ? ` ${warn}` : ""}${note ? ` ${note}` : ""}` }], structuredContent: structured };
 }

@@ -1,7 +1,7 @@
 import * as vscode from "vscode";
 import { ProtocolError } from "@codemcp/protocol";
 import { vscodeDebug } from "./debug-editor.js";
-import type { CodeActionItem, DiagnosticItem, EditorApi, FileEdit, Loc, OutlineItem, SymbolItem, TerminalSink } from "./editor-api.js";
+import type { CodeActionItem, DiagnosticItem, DocOutcome, EditorApi, FileEdit, Loc, OutlineItem, SymbolItem, TerminalSink } from "./editor-api.js";
 
 const SEVERITY: DiagnosticItem["severity"][] = ["error", "warning", "information", "hint"];
 
@@ -27,6 +27,26 @@ function toLoc(l: vscode.Location | vscode.LocationLink): Loc {
   const uri = "targetUri" in l ? l.targetUri : l.uri;
   const range = "targetUri" in l ? (l.targetSelectionRange ?? l.targetRange) : l.range;
   return { uri: uri.toString(), line: range.start.line + 1, column: range.start.character + 1 };
+}
+
+/** The text `edits` (UTF-16 offsets into `text`, non-overlapping) turn `text` into. */
+function applyReplacements(text: string, edits: { start: number; end: number; newText: string }[]): string {
+  let out = "";
+  let cursor = 0;
+  for (const e of [...edits].sort((x, y) => x.start - y.start)) {
+    out += text.slice(cursor, e.start) + e.newText;
+    cursor = e.end;
+  }
+  return out + text.slice(cursor);
+}
+
+/** Saves a document and reports what really happened: `save()` returning false or throwing is a failure, as is a document that stays dirty. */
+async function saveObserved(doc: vscode.TextDocument): Promise<boolean> {
+  try {
+    return (await doc.save()) && !doc.isDirty;
+  } catch {
+    return false;
+  }
 }
 
 function replaceAll(doc: vscode.TextDocument, text: string): vscode.Range {
@@ -149,16 +169,21 @@ export function vscodeEditor(subscriptions: vscode.Disposable[]): EditorApi {
     async applyWorkspaceEdit(files, o) {
       const we = new vscode.WorkspaceEdit();
       const docs: vscode.TextDocument[] = [];
+      const expected: string[] = [];
       for (const f of files) {
         const u = vscode.Uri.parse(f.uri);
         const doc = await openDoc(u);
         if (f.expectedVersion !== undefined && doc.version !== f.expectedVersion) throw new ProtocolError("Conflict", `a document is at version ${doc.version}, not ${f.expectedVersion}`);
         for (const e of f.edits) we.replace(u, new vscode.Range(doc.positionAt(e.start), doc.positionAt(e.end)), e.newText);
         docs.push(doc);
+        expected.push(applyReplacements(doc.getText(), f.edits));
       }
       await applyOrConflict(we);
-      if (o.save) for (const d of docs) await d.save();
-      return { versions: Object.fromEntries(docs.map((d) => [d.uri.toString(), d.version])) };
+      const out: Record<string, DocOutcome> = {};
+      for (const [i, d] of docs.entries()) out[d.uri.toString()] = { version: d.version, dirty: d.isDirty, verified: d.getText() === expected[i] };
+      // Every file is saved and reported on its own: one refusal never hides the others, and none is assumed saved.
+      if (o.save) for (const d of docs) { const saved = await saveObserved(d); const prev = out[d.uri.toString()]!; out[d.uri.toString()] = { ...prev, dirty: d.isDirty, saved }; }
+      return { docs: out };
     },
 
     async applyTextEdits(uri, edits, o) {
@@ -166,10 +191,12 @@ export function vscodeEditor(subscriptions: vscode.Disposable[]): EditorApi {
       const doc = await openDoc(u);
       if (o.expectedVersion !== undefined && doc.version !== o.expectedVersion) throw new ProtocolError("Conflict", `the document is at version ${doc.version}, not ${o.expectedVersion}`);
       const we = new vscode.WorkspaceEdit();
+      const expected = applyReplacements(doc.getText(), edits);
       for (const e of edits) we.replace(u, new vscode.Range(doc.positionAt(e.start), doc.positionAt(e.end)), e.newText);
       await applyOrConflict(we);
-      if (o.save) await doc.save();
-      return { version: doc.version, dirty: doc.isDirty };
+      const verified = doc.getText() === expected;
+      const saved = o.save ? await saveObserved(doc) : undefined;
+      return { version: doc.version, dirty: doc.isDirty, verified, ...(saved === undefined ? {} : { saved }) };
     },
 
     async writeFile(uri, content, o) {
@@ -182,15 +209,15 @@ export function vscodeEditor(subscriptions: vscode.Disposable[]): EditorApi {
         const we = new vscode.WorkspaceEdit();
         we.replace(u, replaceAll(doc, content), content);
         await applyOrConflict(we);
-        await doc.save();
-        return { version: doc.version };
+        const saved = await saveObserved(doc);
+        return { version: doc.version, saved };
       }
       const parent = vscode.Uri.joinPath(u, "..");
       await vscode.workspace.fs.createDirectory(parent);
       const we = new vscode.WorkspaceEdit();
       we.createFile(u, { ignoreIfExists: false, contents: new TextEncoder().encode(content) });
       await applyOrConflict(we);
-      return { version: null };
+      return { version: null, saved: await vscode.workspace.fs.stat(u).then(() => true, () => false) };
     },
 
     async deletePath(uri, recursive) {
