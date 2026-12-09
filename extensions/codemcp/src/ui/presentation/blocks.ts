@@ -1,0 +1,59 @@
+// The shapes the host and the Control Center page exchange. Types only, no imports of runtime code, so the page bundle and
+// the host share one definition.
+import type { ActionId, Button, Route } from "./actions.js";
+
+export type Tone = "ok" | "warn" | "error" | "neutral";
+
+export interface Badge { label: string; tone: Tone; icon: string }
+
+export interface Card { title: string; status: string; tone: Tone; icon: string; text?: string; route: Route }
+
+export interface Item {
+  id: string;
+  title: string;
+  subtitle?: string;
+  status?: Badge;
+  meta?: string[];
+  text?: string;
+  actions?: Button[];
+  /** Opens the details of this item (an in-page action, never a command). */
+  select?: Button;
+  selected?: boolean;
+}
+
+export type Block =
+  | { t: "heading"; text: string; level: 2 | 3 }
+  | { t: "text"; text: string; tone?: Tone; small?: boolean }
+  | { t: "banner"; tone: Tone; icon: string; title: string; text?: string; actions?: Button[] }
+  | { t: "cards"; label: string; items: Card[] }
+  | { t: "list"; label: string; items: Item[]; empty?: { title: string; text: string; actions?: Button[] } }
+  | { t: "facts"; items: { k: string; v: string }[] }
+  | { t: "buttons"; label: string; items: Button[] }
+  | { t: "disclosure"; summary: string; blocks: Block[]; open?: boolean }
+  | { t: "filters"; label: string; items: { label: string; count?: number; action: ActionId; target: string; active: boolean }[] }
+  | { t: "steps"; label: string; items: string[] }
+  | { t: "terms"; items: { term: string; text: string }[] }
+  | { t: "table"; label: string; head: string[]; rows: string[][] }
+  | { t: "search"; label: string; value: string }
+  | { t: "tabs"; label: string; items: { label: string; route: Route; active: boolean }[] };
+
+export interface Page { route: Route; title: string; blocks: Block[] }
+
+export interface Shell {
+  headline: string;
+  tone: Tone;
+  /** One chip per entity in the header; the same summaries the sidebar shows. */
+  chips: { label: string; status: string; tone: Tone; icon: string; route: Route }[];
+  nav: { route: Route; label: string; icon: string; active: boolean; badge?: number }[];
+  more: { route: Route; label: string; icon: string; active: boolean }[];
+}
+
+export type HostMessage =
+  | { type: "state"; seq: number; shell: Shell; page: Page }
+  | { type: "notice"; level: "info" | "error"; text: string };
+
+export type WebviewMessage =
+  | { type: "ready" }
+  | { type: "navigate"; route: Route }
+  | { type: "action"; action: ActionId; target?: string }
+  | { type: "filter"; value: string };

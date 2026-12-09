@@ -1,0 +1,215 @@
+// The facts every view shows, fetched once and shared. A topic is fetched only while something that shows it is visible; a
+// result is applied only if nothing newer was asked for and the gateway is still the one it was asked of; listeners hear about
+// a topic only when its content really changed. When the gateway detaches, everything fetched from it is dropped at once, so no
+// view can keep showing a state that is no longer true.
+import { sanitizeDiagnostic } from "@codemcp/protocol";
+import { redactReport } from "../models.js";
+import type { AgentRow, AuditRow, BrowserStatus, Features, GatewayInfo, MemoryRow, ProviderRow, SkillRow, UiState, WorkOverview, ApprovalRecord, Pending } from "../models.js";
+import type { Snapshot } from "../status.js";
+
+export type Topic = "info" | "providers" | "agents" | "work" | "audit" | "skills" | "memory";
+export const TOPICS: readonly Topic[] = ["info", "providers", "agents", "work", "audit", "skills", "memory"];
+/** How often a visible topic is asked again (milliseconds). Nothing is polled while nothing shows it. */
+export const CADENCE: Record<Topic, number> = { agents: 3000, providers: 5000, info: 5000, work: 5000, audit: 5000, skills: 15000, memory: 15000 };
+
+export interface StoreDeps {
+  snapshot(): Snapshot;
+  gateway(method: string, payload: Record<string, unknown>): Promise<Record<string, unknown>>;
+  host(method: string, payload: Record<string, unknown>): Promise<Record<string, unknown>>;
+  identity(): string | undefined;
+  approvals(): { pending: Pending[]; history: ApprovalRecord[] };
+  features(): Features;
+  now(): number;
+  setTimeout(fn: () => void, ms: number): unknown;
+  clearTimeout(h: unknown): void;
+  log(line: string): void;
+}
+
+type Data = {
+  info?: GatewayInfo; infoError?: string;
+  browser?: BrowserStatus; providers?: ProviderRow[]; providersError?: string;
+  agents?: AgentRow[]; agentsError?: string;
+  work?: WorkOverview; workError?: string;
+  audit?: AuditRow[];
+  skills?: { list: SkillRow[]; problems: { location: string; reason: string }[] }; skillsError?: string;
+  memory?: MemoryRow[]; memoryError?: string;
+};
+
+const err = (e: unknown): string => redactReport(sanitizeDiagnostic(e instanceof Error ? e.message : "request failed"));
+
+export class PresentationStore {
+  private data: Data = {};
+  private readonly sig = new Map<Topic, string>();
+  private readonly ticket = new Map<Topic, number>();
+  private readonly lastAsked = new Map<Topic, number>();
+  private readonly listeners = new Set<(changed: ReadonlySet<Topic | "snapshot">) => void>();
+  private readonly watchers = new Map<symbol, Set<Topic>>();
+  private timer: unknown;
+  private epoch = "";
+  private forced: (Partial<Omit<UiState, "snapshot">> & { snapshot?: Partial<Snapshot> }) | undefined;
+  /** Counters for tests and the idle-refresh measurement. */
+  readonly stats = { fetches: 0, changes: 0 };
+
+  constructor(private readonly d: StoreDeps) {}
+
+  /** The current facts. Remote facts exist only while the gateway they came from is attached. */
+  state(): UiState {
+    const base: UiState = { snapshot: this.d.snapshot(), ...this.data, approvals: this.d.approvals(), features: this.d.features(), now: this.d.now() };
+    const f = this.forced;
+    if (!f) return base;
+    const merged: Record<string, unknown> = { ...base, ...f, snapshot: { ...base.snapshot, ...f.snapshot } };
+    // A fixture cannot say "undefined" in JSON, so null clears a fact: "this was never fetched".
+    for (const [k, v] of Object.entries(f)) if (v === null) delete merged[k];
+    return merged as unknown as UiState;
+  }
+
+  /**
+   * Replaces parts of the state with a fixture. Only the non-production visual-QA hook calls this, to show states a machine
+   * cannot reach on demand (a verified sign-in, a rejected tunnel key); a shipped build never does.
+   */
+  force(patch: (Partial<Omit<UiState, "snapshot">> & { snapshot?: Partial<Snapshot> }) | undefined): void {
+    this.forced = patch;
+    this.emit(new Set<Topic | "snapshot">(["snapshot", ...TOPICS]));
+  }
+
+  onDidChange(fn: (changed: ReadonlySet<Topic | "snapshot">) => void): { dispose(): void } {
+    this.listeners.add(fn);
+    return { dispose: () => { this.listeners.delete(fn); } };
+  }
+
+  private emit(changed: Set<Topic | "snapshot">): void {
+    if (changed.size === 0) return;
+    this.stats.changes++;
+    for (const l of [...this.listeners]) l(changed);
+  }
+
+  private key(): string {
+    const s = this.d.snapshot();
+    return s.companion.state === "connected" && s.link.state === "attached" ? `${s.link.pid}:${this.d.identity() ?? ""}` : "";
+  }
+
+  /** Call whenever the editor-side snapshot changed: drops remote facts when the gateway they came from is gone. */
+  noteSnapshot(): void {
+    const now = this.key();
+    const changed = new Set<Topic | "snapshot">(["snapshot"]);
+    if (now !== this.epoch) {
+      this.epoch = now;
+      for (const t of TOPICS) { this.ticket.set(t, (this.ticket.get(t) ?? 0) + 1); this.lastAsked.delete(t); }
+      if (Object.keys(this.data).length > 0) for (const t of TOPICS) this.sig.delete(t);
+      this.data = {};
+      for (const t of TOPICS) changed.add(t);
+      this.kick();
+    }
+    this.emit(changed);
+  }
+
+  /** Something visible needs these topics now and while the returned handle lives. */
+  watch(topics: readonly Topic[]): { set(topics: readonly Topic[]): void; dispose(): void } {
+    const id = Symbol("watch");
+    this.watchers.set(id, new Set(topics));
+    this.kick();
+    return {
+      set: (next) => { this.watchers.set(id, new Set(next)); this.kick(); },
+      dispose: () => { this.watchers.delete(id); this.kick(); },
+    };
+  }
+
+  /** The topics something visible is showing right now. */
+  watchedTopics(): Set<Topic> {
+    const all = new Set<Topic>();
+    for (const w of this.watchers.values()) for (const t of w) all.add(t);
+    return all;
+  }
+
+  /** Fetches what is due and re-arms the timer only while something is watched. */
+  private kick(): void {
+    if (this.timer !== undefined) { this.d.clearTimeout(this.timer); this.timer = undefined; }
+    const topics = this.watchedTopics();
+    if (topics.size === 0) return;
+    const now = this.d.now();
+    const due = [...topics].filter((t) => now - (this.lastAsked.get(t) ?? -Infinity) >= CADENCE[t]);
+    if (due.length > 0) void this.fetch(due).catch((e: unknown) => this.d.log(`view refresh failed: ${err(e)}`));
+    this.timer = this.d.setTimeout(() => { this.timer = undefined; this.kick(); }, 1000);
+  }
+
+  /** Asks for these topics now (a command just changed something, or a page opened). */
+  async fetch(topics: readonly Topic[]): Promise<void> {
+    const changed = new Set<Topic | "snapshot">();
+    await Promise.all(topics.map((t) => this.one(t, changed)));
+    this.emit(changed);
+  }
+
+  private async one(topic: Topic, changed: Set<Topic | "snapshot">): Promise<void> {
+    const s = this.d.snapshot();
+    const attached = s.companion.state === "connected" && s.link.state === "attached";
+    const identity = this.d.identity();
+    const t = (this.ticket.get(topic) ?? 0) + 1;
+    this.ticket.set(topic, t);
+    this.lastAsked.set(topic, this.d.now());
+    const epoch = this.key();
+    const needsGateway = topic === "info" || topic === "providers" || topic === "audit";
+    if ((needsGateway && !attached) || (!needsGateway && !identity)) return;
+    this.stats.fetches++;
+    let patch: Data;
+    try {
+      patch = await this.ask(topic, identity ?? "");
+    } catch (e) {
+      patch = this.failure(topic, err(e));
+    }
+    // Newer request issued, or the gateway changed while we waited: this answer describes the past.
+    if (this.ticket.get(topic) !== t || this.key() !== epoch) return;
+    for (const k of this.keys(topic)) delete (this.data as Record<string, unknown>)[k];
+    Object.assign(this.data, patch);
+    const next = JSON.stringify(this.keys(topic).map((k) => (this.data as Record<string, unknown>)[k] ?? null));
+    if (this.sig.get(topic) !== next) { this.sig.set(topic, next); changed.add(topic); }
+  }
+
+  private keys(topic: Topic): (keyof Data)[] {
+    switch (topic) {
+      case "info": return ["info", "infoError"];
+      case "providers": return ["browser", "providers", "providersError"];
+      case "agents": return ["agents", "agentsError"];
+      case "work": return ["work", "workError"];
+      case "audit": return ["audit"];
+      case "skills": return ["skills", "skillsError"];
+      case "memory": return ["memory", "memoryError"];
+    }
+  }
+
+  private failure(topic: Topic, why: string): Data {
+    switch (topic) {
+      case "info": return { infoError: why };
+      case "providers": return { providersError: why };
+      case "agents": return { agentsError: why };
+      case "work": return { workError: why };
+      case "audit": return {};
+      case "skills": return { skillsError: why };
+      case "memory": return { memoryError: why };
+    }
+  }
+
+  private async ask(topic: Topic, identity: string): Promise<Data> {
+    switch (topic) {
+      case "info": return { info: (await this.d.gateway("gateway.info", {})) as unknown as GatewayInfo };
+      case "providers": {
+        const [b, l] = await Promise.all([this.d.gateway("browser.status", {}), this.d.gateway("providers.list", {})]);
+        return { browser: b as unknown as BrowserStatus, providers: (l["providers"] as ProviderRow[] | undefined) ?? [] };
+      }
+      case "agents": return { agents: ((await this.d.host("agents.monitor", { identity }))["agents"] as AgentRow[] | undefined) ?? [] };
+      case "work": return { work: (await this.d.host("inspect.work", {})) as unknown as WorkOverview };
+      case "audit": return { audit: ((await this.d.gateway("audit.list", { limit: 200 }))["events"] as AuditRow[] | undefined) ?? [] };
+      case "skills": {
+        const r = await this.d.host("skills.list", {});
+        return { skills: { list: (r["skills"] as SkillRow[] | undefined) ?? [], problems: (r["problems"] as { location: string; reason: string }[] | undefined) ?? [] } };
+      }
+      case "memory": return { memory: (await this.d.host("memory.call", { identity, method: "list", args: { limit: 100 } }))["memories"] as MemoryRow[] };
+    }
+  }
+
+  dispose(): void {
+    if (this.timer !== undefined) this.d.clearTimeout(this.timer);
+    this.timer = undefined;
+    this.watchers.clear();
+    this.listeners.clear();
+  }
+}
