@@ -58,7 +58,8 @@ wsl(`mkdir -p ${remoteRoot}/workspace ${remoteRoot}/state && printf 'hello\\n' >
 for (const f of [vsix, helperVsix]) console.log(wsl(`${serverDir}/bin/${serverBin} --install-extension '${wslPath(f)}' 2>&1 | tail -1`).trim());
 console.log("installed on the remote host:", wsl(`ls ${extDir} | grep -E '^(mewisme|codemcp-test)\\.' || true`).trim().split("\n").join(", "));
 wsl(`printf '%s' '${JSON.stringify({ out, close: true, env: {}, suite: "suite-smoke.cjs" })}' > /tmp/codemcp-it-trigger.json`);
-spawn(exe, [...profile, "--disable-workspace-trust", "--remote", `wsl+${distro}`, "--new-window", `${remoteRoot}/workspace`], { stdio: "ignore", detached: true }).unref();
+const editor = spawn(exe, [...profile, "--disable-workspace-trust", "--remote", `wsl+${distro}`, "--new-window", `${remoteRoot}/workspace`], { stdio: "ignore", detached: true });
+editor.unref();
 const end = Date.now() + 300_000;
 const probe = (f) => { try { return wsl(`cat ${f} 2>/dev/null`); } catch { return ""; } };
 while (!probe(`${out}.result`) && Date.now() < end) await new Promise((r) => setTimeout(r, 2000));
@@ -76,6 +77,8 @@ if (ok) {
   const pattern = `$HOME/${serverHome.slice(2)}/extensions/mewisme.codemcp-.*codemcp-gateway`;
   try { wsl(`pkill -f "${pattern}" || true`); } catch { /* none running */ }
 }
+// The helper closes the window; make sure no process of this run's editor lingers.
+if (process.platform === "win32" && editor.pid) { try { execFileSync("taskkill", ["/pid", String(editor.pid), "/T", "/F"], { stdio: "ignore" }); } catch { /* already gone */ } }
 clean(remoteRoot);
 await new Promise((r) => setTimeout(r, 4000));
 try { rmSync(work, { recursive: true, force: true, maxRetries: 5, retryDelay: 1000 }); } catch { /* the editor still holds its profile: it is a temp folder */ }
