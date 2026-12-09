@@ -194,6 +194,18 @@ try {
     } finally { ws.close(); }
   });
 
+  await check("a provider that runs a bot check still loads: the Claude sign-in page is not stuck on the security verification", async () => {
+    await runCommand(ed, "CodeMCP: Log in to Provider");
+    await sleep(1200);
+    await answerPick(ed, "Claude Chat", 10000);
+    await sleep(15000);
+    const list = await (await fetch(`http://127.0.0.1:${ed.port}/json/list`)).json();
+    const tgt = list.find((x) => x.type === "page" && x.url.startsWith("https://claude.ai"));
+    assert(tgt, "the Claude sign-in page is open");
+    assert(!/just a moment|security verification/i.test(tgt.title), `the page passed the bot check (its title is "${tgt.title}")`);
+    return { title: tgt.title };
+  });
+
   // layout checks of the new pages in the other themes and a narrow editor
   await runCommand(ed, "CodeMCP: Activate Here");
   await waitFor(ed, `document.body.innerText.includes('Active in this window')`, 20000, "activation").catch(() => undefined);

@@ -54,7 +54,7 @@ user-writable program needs your confirmation naming the file. Installed browser
 - **URL policy.** Only `http` and `https` URLs without embedded credentials. `file:`, `chrome:`, `devtools:`,
   `javascript:`, `data:` and `view-source:` are refused before any browser is touched. Provider tabs also stay within
   the provider's origin.
-- **Login.** The person signs in by hand. Choosing Done checks the open tab for a signed-in page (the message box, the account menu or the chat list, and no sign-in controls); if it does not see one the tab stays open and the message says what was seen. Typing into a password field is refused and password values are never read.
+- **Login.** The person signs in by hand. Typing into a password field is refused and password values are never read.
   No MFA, CAPTCHA, passkey or bot-check automation; no cookie import or export; no reading of cookies or storage.
 - **Untrusted content.** Snapshots and screenshots are marked `[UNTRUSTED WEB CONTENT ...]`; structured results carry
   `untrusted: true`. Prompt injection from pages is mitigated by marking and by approvals, not prevented.
