@@ -78,7 +78,11 @@ export class ControlCenter implements vscode.Disposable, vscode.WebviewPanelSeri
   private attach(panel: vscode.WebviewPanel): void {
     this.panel = panel;
     panel.title = "CodeMCP";
-    panel.iconPath = vscode.Uri.joinPath(this.d.extensionUri, "media", "codemcp.svg");
+    // A tab icon is drawn as a plain image (no currentColor), so each theme kind gets its own colour.
+    panel.iconPath = {
+      light: vscode.Uri.joinPath(this.d.extensionUri, "media", "codemcp-tab-light.svg"),
+      dark: vscode.Uri.joinPath(this.d.extensionUri, "media", "codemcp-tab-dark.svg"),
+    };
     panel.webview.html = pageHtml(panel.webview, (...p) => vscode.Uri.joinPath(this.d.extensionUri, ...p), randomBytes(16).toString("base64"));
     this.watch = this.d.store.watch(panel.visible ? topicsFor(this.route) : []);
     this.subs.push(
