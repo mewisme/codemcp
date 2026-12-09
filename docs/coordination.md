@@ -29,8 +29,18 @@ Read-only calls in flight are cancelled during a handoff; effectful calls (write
 ## Recovery
 
 `blocked` means a command may still be running somewhere. CodeMCP cannot verify or terminate remote processes. Check
-the workspace (terminal, running processes), then run **CodeMCP: Reconcile Blocked Workspace** and confirm. A corrupt
+the workspace (terminal, running processes), then run **CodeMCP: Reconcile Blocked Workspace**: it lists the operations whose
+outcome is unknown and asks you to confirm that you checked them (the gateway refuses without `acknowledged: true`). A corrupt
 coordination database is renamed `coordinator.db.corrupt-<time>` and a new one starts with higher generations.
+
+## Deactivation and stopping work
+
+Releasing a workspace does not kill work behind your back. `coordinator.deactivate` is refused while MCP-owned processes,
+tests, debug sessions, browser sessions, chat tasks or effectful calls are running; the Operations page (and the Deactivate
+command) lists them with caller, age, state and whether each can be stopped. **Stop eligible & Deactivate** stops what can
+be stopped, stops admitting new effectful calls while it does, waits for the owners to confirm and releases the lease only
+when nothing effectful is open. An outcome that is unknown is never cleared by this. Details, failure matrix and state
+machine: [operations.md](operations.md).
 
 ## Transport
 

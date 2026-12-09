@@ -19,6 +19,13 @@ Errors use one taxonomy (`NotActive`, `WorkspaceChanged`, `UntrustedWorkspace`, 
 `PayloadTooLarge`, `InvalidRequest`, `UnknownMethod`, `Internal`). The Rust crate, the TypeScript package and the NAPI
 module are all tested against `packages/protocol/fixtures/cases.json`.
 
+## Policy and operations (gateway)
+
+`backend.rs` runs every call through: rate limit, quiescing check, binding to the current lease, per-call review, the
+**permission mode** (`policy.rs`: deny / ask / auto per category), approval when the mode says ask, then a spawned dispatch
+and audit. `operations.rs` is the read model of what is running (journal calls, host resources, browser sessions) and the only
+path that stops it. Nothing here grants authority; see [operations.md](operations.md) and ADR-0035.
+
 ## Workspace-runtime guarantees (in-process envelope)
 
 * `hello` binds the workspace host to the caller's window id (latest hello wins; the previous id is fenced).

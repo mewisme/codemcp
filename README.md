@@ -33,8 +33,12 @@ flowchart LR
   they are never sent to the new project.
 - **Editor-native tools** use the open editor state: unsaved buffers, diagnostics, symbols, the Git extension, tasks and
   a visible terminal for commands.
-- **Approvals** are native modal prompts in the editor window (the local one, also for remote workspaces). Writes,
-  commands, network and control actions always ask; calls that could not be shown completely are refused.
+- **Approvals** are native prompts in the editor window (the local one, also for remote workspaces). Writes,
+  commands, network and control actions ask by default; a **permission mode** (Read Only, Ask for Approval, Auto Execute,
+  Trusted Workspace, Full Control) changes only whether they ask, run or are refused, never who may call. Calls that could not
+  be shown completely are refused in every mode.
+- **Operations** shows what is running (calls, processes, tests, debug sessions, browser sessions, chat tasks), stops it, and
+  lists what blocks releasing the workspace. Nothing is killed behind your back ([docs/operations.md](docs/operations.md)).
 - **Chat tasks** are conversations in ChatGPT Web or Claude Chat that **you** carry out in a private chat (you send the
   prompt and paste the reply back; both providers' terms forbid unattended use). Replies are untrusted text. MCP clients
   that support the Tasks extension can poll them as tasks.
@@ -72,7 +76,7 @@ or diagnostics. Nothing is exposed until you enable it. Read [docs/security.md](
 [Architecture](docs/architecture.md) · [Coordination](docs/coordination.md) · [MCP](docs/mcp.md) ·
 [Tools and approvals](docs/tools.md) · [Intelligence (skills, context, memory)](docs/intelligence.md) ·
 [Agents](docs/agents.md) · [Browser](docs/browser.md) · [OpenAI tunnel](docs/openai-tunnel.md) ·
-[Cloudflare](docs/cloudflare.md) · [UI](docs/ui.md) · [Storage and upgrades](docs/storage.md) ·
+[Cloudflare](docs/cloudflare.md) · [UI](docs/ui.md) · [Operations and permission modes](docs/operations.md) · [Storage and upgrades](docs/storage.md) ·
 [Security](docs/security.md) · [Support matrix](docs/support-matrix.md) · [Release](docs/release.md) ·
 [Requirements traceability](docs/traceability.md) · [Decisions](docs/adr/)
 

@@ -54,7 +54,21 @@ Deferred (not in the catalogue): task/agent tools, browser, network-category too
 
 ## Approval flow
 
-Write and execute tools are refused until the user answers a native modal in the window that holds the active workspace.
+Effectful tools (write, execute, network, control) follow the **permission mode** of the workspace (default: Ask for Approval;
+see [operations.md](operations.md)): *ask* shows the prompt below in the window that holds the active workspace, *auto* runs
+without a prompt, *deny* refuses before anything runs. Reads never ask. The mode decides only that step: sign-in, scopes,
+Workspace Trust, ownership, argument validation, the per-call review (a command or diff that cannot be shown completely is still
+refused), rate limits and the audit trail apply in every mode, and stopping one's own work never asks.
+
+| Mode | Read | Write | Execute | Network | Control |
+| --- | --- | --- | --- | --- | --- |
+| Read Only | allow | deny | deny | deny | deny |
+| Ask for Approval (default) | allow | ask | ask | ask | ask |
+| Auto Execute | allow | ask | auto | ask | ask |
+| Trusted Workspace | allow | auto | auto | ask | ask |
+| Full Control | allow | auto | auto | auto | auto |
+
+When the answer is *ask*:
 
 * The gateway builds the prompt: action, category, **principal and ingress** (`local-http`, `openai-tunnel`,
   `cloudflare-*`), workspace and remote host, the exact paths or command, and a request fingerprint
@@ -65,7 +79,10 @@ Write and execute tools are refused until the user answers a native modal in the
 * Fail closed: no UI, an unreachable window, a prompt unanswered for the timeout (default 120 s), a malformed answer, an
   untrusted workspace, a request that expired or whose generation changed while the dialog was open, all deny.
   A denied or late answer never reaches the host.
-* Prompts are queued one at a time per window and shown in the status tree as “Pending approvals”.
+* Simple prompts are a Quick Pick. A prompt with a diff, a plan or long arguments opens a detail panel (strict CSP, decided only
+  by the extension host) that shows the complete reviewed text; if that detail cannot be retrieved, is shortened or is larger
+  than 512 KiB, the approval is denied rather than offered. Prompts are queued one at a time per window; the sidebar and
+  Control Center count the ones waiting.
 * The final fence is unchanged: the host runs a call only for the window, workspace identity and generation it holds, and a
   lease change aborts running calls.
 
@@ -74,7 +91,7 @@ Write and execute tools are refused until the user answers a native modal in the
 * Scopes: each ingress credential carries the tool categories it may use (Named Tunnel `scopes`, Quick = read); out-of-scope
   tools are not listed and not callable.
 * Rate limit per principal: 60 burst / 30 s⁻¹ for reads, 10 burst / 2 s⁻¹ for write/execute.
-* Audit trail (`CodeMCP: Show Audit Log`): metadata only (tool, category, principal, approval outcome, result code, timing,
+* Audit trail (`CodeMCP: Show Audit Log`): metadata only (tool, category, principal, approval outcome incl. `auto`, permission mode, result code, timing,
   argument hash); no arguments, file contents or output.
 * Workspace Trust: everything except `workspace_info` is disabled in an untrusted workspace.
 * Paths: relative only; absolute paths, URIs, `..`, backslashes, encoded separators, control characters and Windows device
@@ -95,7 +112,7 @@ replayed. On Windows the whole tree is killed with `taskkill /T`; on Unix the pr
 * Symlink check and use are separate steps; a link swapped in between is a residual race.
 * No OS sandbox: an approved command has the user's privileges.
 * `find_references` always includes the declaration (the provider command offers no switch).
-* The approval modal is verified by unit tests and the gateway policy tests with a window double; clicking the real modal is
+* The approval prompt is verified by unit tests and the gateway policy tests with a window double; clicking the real prompt is
   not automated.
 * Remote-SSH was not available for verification; Remote-WSL (VS Code + Debian) ran every tool through the bridge and passed.
 

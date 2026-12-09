@@ -26,6 +26,16 @@ Every hop re-checks: ingress authenticates and maps a principal; the binding cap
 generation) at admission and the coordinator re-admits right before dispatch; the UI re-checks the lease; the workspace
 host fences again and aborts running work on a lease change. A stale request fails, it is never re-routed.
 
+## Permission modes and stopping work
+
+| Concern | What holds | Where it is enforced / tested |
+| --- | --- | --- |
+| A mode widening authority | A mode only chooses ask, auto or deny after sign-in, scopes, Workspace Trust, ownership, validation, review and rate limits. Full Control never widens a limited tunnel or key, never skips the per-call review, never un-protects credential files and is audited (`approval: auto`, the mode, no arguments) | `crates/gateway/src/policy.rs`, `tests/governance.rs` (every mode against every category, review under Full Control, audit) |
+| Inferred or stale permission | Default Ask for Approval; the mode is stored per workspace, never derived from grants; changing it ends session grants; an open prompt is neither approved nor kept alive against a mode that now refuses | `governance.rs` tests (mode change, restart, race) |
+| Stopping someone else's work | Stopping runs from the holder's window over the local IPC channel; a remote MCP client cannot do it; debug sessions the user started are never stopped; other activations' ids look unknown | `tests/operations.rs`, `extensions/codemcp/test/operations.test.ts` |
+| False success | Requested is not confirmed; an unknown outcome stays blocking until the person acknowledges a reconcile; stopping others never clears it | `tests/operations.rs`, coordinator journal tests |
+| Incomplete approval detail | A missing, shortened or oversized subject denies; the detail panel decides only from the extension host and ignores forged messages | `extensions/codemcp/test/approval-detail.test.ts` |
+
 ## Browser, provider and chat-task security
 
 | Concern | What holds | Where it is enforced / tested |
