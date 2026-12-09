@@ -9,7 +9,7 @@ spikes/ext/workspace/native/
 dist/
 dist-types/
 *.tsbuildinfo
-extensions/ui/bin/
-extensions/workspace/native/
+extensions/codemcp/bin/
+extensions/codemcp/native/
 dist-vsix/
 spikes/topology/gen/

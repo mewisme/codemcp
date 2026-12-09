@@ -1,6 +1,0 @@
-{
-  "extends": "../../tsconfig.base.json",
-  "compilerOptions": { "outDir": "dist-types", "rootDir": ".", "types": ["node", "vscode"], "noEmit": false, "emitDeclarationOnly": true },
-  "include": ["src", "test"],
-  "references": [{ "path": "../../packages/protocol" }]
-}

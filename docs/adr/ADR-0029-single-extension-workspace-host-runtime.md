@@ -13,8 +13,9 @@ gateway and a remote workspace runtime at once.
   which is the local host for a local window and the remote host for WSL, SSH and Dev Containers. VS Code installs the
   VSIX built for that host's platform, so one VSIX per target platform covers local and remote hosts.
 - UI, gateway supervision, native tools and the workspace host run in that one extension host. The command bridge, its
-  pairing proof and the `extensionPack` are removed: there is no longer a cross-extension surface to attack. The
-  gateway-to-workspace channel stays in-process behind the same typed host interface.
+  commands and the cross-extension discovery are removed: no other extension can call or impersonate a workspace entry
+  point. The UI reaches the workspace runtime in-process through the same typed envelope (window id, deadline, size caps,
+  pairing proof), so the interface and its contract tests are unchanged.
 - The Rust gateway, coordinator election, tunnels and approvals are unchanged. They run on the host machine of the window.
   Windows on one machine still share one gateway and one active workspace (OS lock election). Windows on different
   machines (local and WSL, or two SSH hosts) each have their own gateway: the single-active-workspace guarantee is per

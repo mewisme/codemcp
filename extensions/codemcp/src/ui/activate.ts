@@ -1,0 +1,371 @@
+import { randomBytes, randomUUID } from "node:crypto";
+import { BRIDGE_COMMANDS } from "@codemcp/protocol";
+import { chmodSync } from "node:fs";
+import { readFile } from "node:fs/promises";
+import { join } from "node:path";
+import * as vscode from "vscode";
+import { ProtocolError, sanitizeDiagnostic, type FolderUri } from "@codemcp/protocol";
+import { Approvals, describe as describeApproval } from "./approvals.js";
+import { BridgeClient } from "./bridge.js";
+import { IDENTITY } from "./build.js";
+import { Coordination } from "./coordination.js";
+import { resolveStateDir } from "./endpoint.js";
+import { Runtime } from "./runtime.js";
+import { computeOverall, type Snapshot } from "./status.js";
+import { GatewaySupervisor } from "./supervisor.js";
+import { CloudflareTunnels, type NamedSettings } from "./cloudflare.js";
+import { registerManagement } from "./manage.js";
+import { OpenAiTunnel, validateKey, validateTunnelId } from "./tunnel.js";
+import { registerPanels } from "./panels.js";
+import { StatusBar } from "./view.js";
+
+let runtime: Runtime | undefined;
+let auditChannel: vscode.OutputChannel | undefined;
+
+/** SecretStorage key of the OpenAI tunnel API key. */
+const OPENAI_KEY_SECRET = "codemcp.openai.tunnelKey";
+/** SecretStorage key of the Cloudflare Named Tunnel run token. */
+const CF_TOKEN_SECRET = "codemcp.cloudflare.namedToken";
+
+function folders(): FolderUri[] {
+  return (vscode.workspace.workspaceFolders ?? []).map((f) => ({ scheme: f.uri.scheme, authority: f.uri.authority, path: f.uri.path }));
+}
+
+/** `local`, or the remote authority (`wsl+Debian`, `ssh-remote+host`): part of the workspace identity. */
+function environmentId(): string {
+  const first = vscode.workspace.workspaceFolders?.[0]?.uri;
+  return first && first.scheme !== "file" && first.authority ? first.authority : "local";
+}
+
+function problem(e: unknown): string {
+  return sanitizeDiagnostic(e instanceof ProtocolError || e instanceof Error ? e.message : "request failed");
+}
+
+/** What the UI side needs from the workspace runtime that lives in the same extension host. */
+export interface WorkspaceEndpoint {
+  handle(frame: unknown): unknown;
+}
+
+/**
+ * UI side. Attaches to (or starts) this host's gateway, coordinates activation and shows status. The workspace runtime
+ * is in the same extension host, so the typed envelope goes to it directly: there is no command to discover or impersonate.
+ */
+export async function activateUi(context: vscode.ExtensionContext, workspace: WorkspaceEndpoint): Promise<void> {
+  const channel = vscode.window.createOutputChannel("CodeMCP", { log: true });
+  const log = (line: string): void => channel.info(sanitizeDiagnostic(line));
+  const windowInstanceId = randomUUID();
+
+  const bridge = new BridgeClient(
+    {
+      executeCommand: async (command, ...args) => {
+        if (command !== BRIDGE_COMMANDS.hello && command !== BRIDGE_COMMANDS.call) throw new ProtocolError("TransportUnavailable", "unknown workspace entry");
+        return workspace.handle(args[0]);
+      },
+      getCommands: async () => [BRIDGE_COMMANDS.hello, BRIDGE_COMMANDS.call],
+      now: () => Date.now(),
+      newId: () => randomUUID(),
+      newSecret: () => randomBytes(32).toString("hex"),
+      sleep: (ms) => new Promise((resolve) => setTimeout(resolve, ms)),
+    },
+    IDENTITY,
+    windowInstanceId,
+  );
+  const binary = join(context.extensionUri.fsPath, "bin", process.platform === "win32" ? "codemcp-gateway.exe" : "codemcp-gateway");
+  // VSIX archives do not reliably preserve the executable bit on Linux/macOS, and the state directory is asked of the binary itself.
+  if (process.platform !== "win32") {
+    try { chmodSync(binary, 0o755); } catch { /* read-only install: starting it will report the failure */ }
+  }
+  const supervisor = new GatewaySupervisor({
+    stateDir: () => resolveStateDir(binary),
+    gatewayBinary: binary,
+    identity: IDENTITY,
+    windowInstanceId,
+    editor: vscode.env.appName,
+    log,
+    env: () => {
+      const c = vscode.workspace.getConfiguration("codemcp");
+      const path = c.get<string>("browser.executablePath", "").trim();
+      const approvalMs = Math.round(Math.min(600, Math.max(10, c.get<number>("approvals.timeoutSeconds", 120))) * 1000);
+      return { ...process.env, CODEMCP_APPROVAL_TIMEOUT_MS: String(approvalMs), ...(path ? { CODEMCP_BROWSER_PATH: path } : {}), ...(c.get<boolean>("browser.headless", false) ? { CODEMCP_BROWSER_HEADLESS: "1" } : {}) };
+    },
+  });
+  let testDecision: "allowOnce" | "deny" | undefined; // set only through the non-production test hook below
+  const approvals: { current?: Approvals } = {};
+  const coordination = new Coordination({
+    windowInstanceId,
+    editor: vscode.env.appName,
+    environment: environmentId,
+    label: () => vscode.workspace.name ?? "(no folder)",
+    folders,
+    bridgeCall: (method, payload, timeoutMs) => bridge.call(method, payload, timeoutMs),
+    approve: (payload) => (approvals.current ? approvals.current.handle(payload) : Promise.reject(new ProtocolError("ApprovalDenied", "approvals are not ready"))),
+    log,
+  });
+  approvals.current = new Approvals({
+    now: () => Date.now(),
+    trusted: async () => (await bridge.call("status", {}, 5000))["trusted"] === true,
+    lease: () => coordination.heldLease(),
+    log,
+    prompt: async (req) => {
+      if (testDecision) return testDecision;
+      // The gateway cannot see host-side proposals and plans, so the prompt asks the workspace host what it is about.
+      let subjectText: string | undefined;
+      if (req.subject) {
+        subjectText = await bridge.call("inspect.subject", { kind: req.subject.kind, id: req.subject.id }, 8000).then((r) => (typeof r["text"] === "string" ? r["text"] : "(no details)"), (e: unknown) => `(details could not be read from the workspace host: ${sanitizeDiagnostic(e instanceof Error ? e.message : "error")})`);
+      }
+      const { title, detail } = describeApproval(req, { workspace: vscode.workspace.name ?? "(no folder)", remote: vscode.env.remoteName ? `remote: ${vscode.env.remoteName}` : "local" }, subjectText);
+      const session = req.sessionScope;
+      const pick = await vscode.window.showWarningMessage(title, { modal: true, detail }, "Allow once", ...(session ? [session] : []));
+      return pick === "Allow once" ? "allowOnce" : session && pick === session ? "allowSession" : "deny";
+    },
+  });
+  const rt = new Runtime({
+    bridge,
+    supervisor,
+    coordination,
+    identity: IDENTITY,
+    companionTimeoutMs: () => 5_000,
+    healthIntervalMs: 30_000,
+    setInterval: (fn, ms) => setInterval(fn, ms),
+    clearInterval: (h) => clearInterval(h as ReturnType<typeof setInterval>),
+    log,
+  });
+  runtime = rt;
+
+  const cfg = (): vscode.WorkspaceConfiguration => vscode.workspace.getConfiguration("codemcp");
+  const tunnel = new OpenAiTunnel({
+    secrets: {
+      get: async () => context.secrets.get(OPENAI_KEY_SECRET),
+      store: async (v) => context.secrets.store(OPENAI_KEY_SECRET, v),
+      delete: async () => context.secrets.delete(OPENAI_KEY_SECRET),
+    },
+    settings: { tunnelId: () => cfg().get<string>("openai.tunnelId", ""), enabled: () => cfg().get<boolean>("openai.enabled", false) },
+    request: (method, payload) => coordination.request(method, payload),
+    sleep: (ms) => new Promise((resolve) => setTimeout(resolve, ms)),
+    log,
+  });
+  const namedSettings = (): NamedSettings => ({
+    enabled: cfg().get<boolean>("cloudflare.named.enabled", false),
+    hostname: cfg().get<string>("cloudflare.named.hostname", ""),
+    teamDomain: cfg().get<string>("cloudflare.named.teamDomain", ""),
+    audience: cfg().get<string>("cloudflare.named.audience", ""),
+    allowedCallers: cfg().get<string[]>("cloudflare.named.allowedCallers", []),
+    scopes: cfg().get<string[]>("cloudflare.named.scopes", ["read"]),
+    originPort: cfg().get<number>("cloudflare.named.originPort", 8788),
+    cloudflaredPath: cfg().get<string>("cloudflare.cloudflaredPath", ""),
+    cloudflaredSha256: cfg().get<string>("cloudflare.cloudflaredSha256", ""),
+    allowedOrigins: cfg().get<string[]>("cloudflare.named.allowedOrigins", []),
+  });
+  const cloudflare = new CloudflareTunnels({
+    secrets: {
+      get: async () => context.secrets.get(CF_TOKEN_SECRET),
+      store: async (v) => context.secrets.store(CF_TOKEN_SECRET, v),
+      delete: async () => context.secrets.delete(CF_TOKEN_SECRET),
+    },
+    settings: namedSettings,
+    request: (method, payload) => coordination.request(method, payload),
+    log,
+  });
+  const snapshot = (): Snapshot => ({ ...rt.snapshot(), openai: tunnel.view(), cloudflare: cloudflare.view(), pendingApprovals: approvals.current?.pending ?? 0 });
+  const syncTunnel = (): void => {
+    void tunnel.sync().catch((err: unknown) => log(`tunnel sync failed: ${problem(err)}`));
+    void cloudflare.sync().catch((err: unknown) => log(`cloudflare sync failed: ${problem(err)}`));
+  };
+
+  registerManagement(context, {
+    call: (method, payload) => bridge.call(method, payload),
+    identity: () => coordination.view().windows.find((w) => w.windowId === windowInstanceId)?.workspaceIdentity ?? undefined,
+  });
+
+  const panels = registerPanels(context, {
+    snapshot,
+    gateway: (method, payload) => coordination.request(method, payload),
+    host: (method, payload) => bridge.call(method, payload),
+    identity: () => coordination.view().windows.find((w) => w.windowId === windowInstanceId)?.workspaceIdentity ?? undefined,
+    approvals: () => approvals.current,
+    log,
+    features: () => ({
+      remoteName: vscode.env.remoteName,
+      appName: vscode.env.appName,
+      uiKind: vscode.env.uiKind === vscode.UIKind.Web ? "web" : "desktop",
+      trusted: vscode.workspace.isTrusted,
+      api: {
+        integratedBrowser: typeof (vscode.window as unknown as Record<string, unknown>)["openBrowserTab"] === "function" ? "proposed-only (refused to published extensions)" : "absent",
+        languageModelTools: typeof (vscode as unknown as { lm?: { invokeTool?: unknown } }).lm?.invokeTool === "function" ? "present" : "absent",
+        terminalShellIntegration: typeof vscode.window.onDidEndTerminalShellExecution === "function" ? "present" : "absent",
+      },
+    }),
+  });
+  const bar = new StatusBar();
+  const refresh = (): void => {
+    panels.refresh();
+    bar.update(snapshot());
+    void vscode.commands.executeCommand("setContext", "codemcp.holdsLease", coordination.view().role === "holder");
+    void vscode.commands.executeCommand("setContext", "codemcp.blocked", coordination.view().state === "blocked");
+  };
+  refresh();
+
+  const run = async (what: string, fn: () => Promise<Record<string, unknown>>): Promise<void> => {
+    try {
+      const r = await fn();
+      if (r["result"] === "waiting") {
+        void vscode.window.showInformationMessage("CodeMCP: waiting for the active window to finish running operations before switching.");
+      }
+    } catch (e) {
+      void vscode.window.showErrorMessage(`CodeMCP: could not ${what}: ${problem(e)}`);
+    }
+  };
+
+  const pick = async (): Promise<void> => {
+    const v = coordination.view();
+    const items: (vscode.QuickPickItem & { action?: "here" | "none" | "reconcile" | "info" })[] = [
+      { label: `${v.role === "holder" ? "$(record)" : "$(circle-large-outline)"} This window`, description: vscode.workspace.name ?? "(no folder)", detail: v.role === "holder" ? "Active: MCP tools run in this workspace" : "Activate here", action: "here" },
+      { label: `${v.state === "none" ? "$(record)" : "$(circle-large-outline)"} None`, detail: "No workspace is active; MCP tools are rejected", action: "none" },
+    ];
+    for (const w of v.windows.filter((x) => x.windowId !== v.youId)) {
+      items.push({ label: `${w.isHolder ? "$(record)" : "$(circle-large-outline)"} ${w.label}`, description: `${w.environment} · ${w.editor}`, detail: "Another window: switch to it to activate it, or activate here to take over", action: "info" });
+    }
+    if (v.state === "blocked") items.unshift({ label: "$(debug-restart) Reconcile blocked workspace", detail: "Confirm that the interrupted operation is no longer running", action: "reconcile" });
+    const chosen = await vscode.window.showQuickPick(items, { title: "CodeMCP: active workspace", placeHolder: "Choose where MCP tools may run (one at a time)" });
+    if (!chosen) return;
+    if (chosen.action === "here") await run("activate this window", () => coordination.activate());
+    else if (chosen.action === "none") {
+      if (v.role === "holder") await run("deactivate", () => coordination.deactivate());
+      else void vscode.window.showInformationMessage("CodeMCP: only the active window can deactivate itself.");
+    } else if (chosen.action === "reconcile") {
+      const ok = await vscode.window.showWarningMessage("Reconcile only after confirming no interrupted command is still running. CodeMCP cannot verify this for you.", { modal: true }, "Reconcile");
+      if (ok === "Reconcile") await run("reconcile", () => coordination.reconcile());
+    }
+  };
+
+  context.subscriptions.push(
+    channel,
+    bar,
+    rt.onDidChange(refresh),
+    vscode.workspace.onDidChangeWorkspaceFolders(() => void coordination.update().catch((e: unknown) => log(`workspace update failed: ${problem(e)}`))),
+    vscode.commands.registerCommand("codemcp.showStatus", async () => {
+      const o = computeOverall(snapshot());
+      await vscode.window.showInformationMessage(`CodeMCP: ${o.label}. ${o.detail}`);
+    }),
+    vscode.commands.registerCommand("codemcp.activateHere", () => run("activate this window", () => coordination.activate())),
+    vscode.commands.registerCommand("codemcp.deactivate", () => run("deactivate", () => coordination.deactivate())),
+    vscode.commands.registerCommand("codemcp.reconcile", pick),
+    vscode.commands.registerCommand("codemcp.pickWorkspace", pick),
+    vscode.commands.registerCommand("codemcp.restartGateway", () => rt.restartGateway()),
+    approvals.current.onDidChange(refresh),
+    vscode.commands.registerCommand("codemcp.showAuditLog", async () => {
+      await run("read the audit log", async () => {
+        const r = await coordination.request("audit.list", { limit: 200 });
+        const ch = auditChannel ??= vscode.window.createOutputChannel("CodeMCP Audit");
+        ch.clear();
+        ch.appendLine("Most recent first. Metadata only: no arguments, file contents or command output are recorded.");
+        for (const ev of (r["events"] as Record<string, unknown>[]) ?? []) {
+          ch.appendLine(`#${String(ev["seq"])} ${new Date(Number(ev["atUnixMs"])).toISOString()} ${String(ev["tool"])} [${String(ev["category"])}] by ${String(ev["principal"])} gen ${String(ev["generation"])} approval=${String(ev["approval"])} -> ${String(ev["outcome"])} (${String(ev["durationMs"])} ms) args#${String(ev["argsFingerprint"])}`);
+        }
+        ch.show(true);
+        return {};
+      });
+    }),
+    tunnel.onDidChange(refresh),
+    cloudflare.onDidChange(refresh),
+    // The gateway owns the connection; poll its sanitized status so the UI reflects reconnects and rejections.
+    ((): { dispose(): void } => {
+      const h = setInterval(() => { if (rt.snapshot().link.state !== "attached") return; if (tunnel.view().enabled) void tunnel.refresh().catch(() => undefined); if (cloudflare.view().namedEnabled || cloudflare.view().quick.configured) void cloudflare.refresh(); }, 2000);
+      return { dispose: () => clearInterval(h) };
+    })(),
+    context.secrets.onDidChange((ev) => { if (ev.key === OPENAI_KEY_SECRET || ev.key === CF_TOKEN_SECRET) syncTunnel(); }),
+    vscode.workspace.onDidChangeConfiguration((ev) => { if (ev.affectsConfiguration("codemcp.openai") || ev.affectsConfiguration("codemcp.cloudflare")) syncTunnel(); }),
+    rt.onDidChange(() => { if (rt.snapshot().link.state === "attached" && (tunnel.view().blocker === "not attached to the gateway" || cloudflare.view().blocker === "not attached to the gateway")) syncTunnel(); }),
+    vscode.commands.registerCommand("codemcp.cloudflare.setNamedToken", async () => {
+      const t = await vscode.window.showInputBox({ title: "CodeMCP: Cloudflare Named Tunnel token", prompt: "The run token of your Named Tunnel. Stored in secret storage; passed to cloudflared through its environment only.", password: true, ignoreFocusOut: true, validateInput: (v) => (v.trim().length < 20 ? "That does not look like a tunnel token." : undefined) });
+      if (!t) return;
+      await run("store the tunnel token", async () => { await cloudflare.setNamedToken(t); return {}; });
+    }),
+    vscode.commands.registerCommand("codemcp.cloudflare.removeNamedToken", () => run("remove the tunnel token", async () => { await cloudflare.removeNamedToken(); return {}; })),
+    vscode.commands.registerCommand("codemcp.cloudflare.startQuick", async () => {
+      const ok = await vscode.window.showWarningMessage(
+        "A Quick Tunnel publishes this machine's CodeMCP endpoint on a public trycloudflare.com URL for development only. Anyone who has the URL AND the access token can read files of the active workspace. It has no uptime guarantee, no streaming support, and stops when you stop it or close the last editor window.",
+        { modal: true },
+        "Start Quick Tunnel",
+      );
+      if (ok !== "Start Quick Tunnel") return;
+      const c = cfg();
+      const path = c.get<string>("cloudflare.cloudflaredPath", "");
+      if (path.trim() === "") { void vscode.window.showErrorMessage("CodeMCP: set codemcp.cloudflare.cloudflaredPath to your installed cloudflared first."); return; }
+      await run("start the Quick Tunnel", async () => {
+        const r = await cloudflare.startQuick(path, c.get<string>("cloudflare.cloudflaredSha256", ""));
+        const pick = await vscode.window.showInformationMessage(`CodeMCP Quick Tunnel is starting${r.url ? ` at ${r.url}` : ""}. Send the token as "Authorization: Bearer <token>". It is shown only now.`, "Copy Token");
+        if (pick === "Copy Token") await vscode.env.clipboard.writeText(r.token);
+        return {};
+      });
+    }),
+    vscode.commands.registerCommand("codemcp.cloudflare.stopQuick", () => run("stop the Quick Tunnel", async () => { await cloudflare.stopQuick(); return {}; })),
+    vscode.commands.registerCommand("codemcp.openai.setCredential", async () => {
+      let id = cfg().get<string>("openai.tunnelId", "").trim();
+      if (validateTunnelId(id)) {
+        const entered = await vscode.window.showInputBox({ title: "CodeMCP: OpenAI tunnel ID", prompt: "The tunnel ID from your OpenAI Secure MCP Tunnel setup", validateInput: (v) => validateTunnelId(v.trim()) });
+        if (!entered) return;
+        id = entered.trim();
+        await cfg().update("openai.tunnelId", id, vscode.ConfigurationTarget.Global);
+      }
+      const key = await vscode.window.showInputBox({ title: "CodeMCP: OpenAI tunnel API key", prompt: "Stored in the editor's secret storage. It is never written to settings, files or logs.", password: true, ignoreFocusOut: true, validateInput: (v) => validateKey(v.trim()) });
+      if (!key) return;
+      await cfg().update("openai.enabled", true, vscode.ConfigurationTarget.Global);
+      await run("store the tunnel key", async () => { await tunnel.setCredential(key); return {}; });
+    }),
+    vscode.commands.registerCommand("codemcp.openai.removeCredential", () => run("remove the tunnel key", async () => { await tunnel.removeCredential(); return {}; })),
+    vscode.commands.registerCommand("codemcp.mcp.copyConnection", async () => {
+      await run("copy the local MCP connection", async () => {
+        const dir = await resolveStateDir(binary);
+        let ep: { url?: unknown; token?: unknown };
+        try {
+          ep = JSON.parse(await readFile(join(dir, "mcp-endpoint.json"), "utf8")) as typeof ep;
+        } catch {
+          throw new Error("the gateway has not published its local endpoint yet");
+        }
+        if (typeof ep.url !== "string" || typeof ep.token !== "string") throw new Error("the local endpoint file is not valid");
+        const ok = await vscode.window.showWarningMessage("The connection settings include a bearer token. Anyone who has it and can reach this machine can use the active workspace's tools (writes and commands still ask you first). Copy it only into your own MCP client configuration; it changes whenever the gateway restarts.", { modal: true }, "Copy connection");
+        if (ok === "Copy connection") await vscode.env.clipboard.writeText(JSON.stringify({ type: "http", url: ep.url, headers: { Authorization: `Bearer ${ep.token}` } }, null, 2));
+        return {};
+      });
+    }),
+    vscode.commands.registerCommand("codemcp.openai.reconnect", () => run("reconnect the OpenAI tunnel", async () => { await tunnel.sync(true); return {}; })),
+    vscode.commands.registerCommand("codemcp.cloudflare.named.enable", async () => {
+      const ok = await vscode.window.showWarningMessage("A Cloudflare Named Tunnel publishes this machine's CodeMCP endpoint on your public hostname. Only requests carrying a valid Cloudflare Access token for your team and audience are served; read and write tools may be reachable by every caller you allow. Make sure the Access policy is what you intend.", { modal: true }, "Enable Named Tunnel");
+      if (ok === "Enable Named Tunnel") await cfg().update("cloudflare.named.enabled", true, vscode.ConfigurationTarget.Global);
+    }),
+    vscode.commands.registerCommand("codemcp.cloudflare.named.disable", async () => { await cfg().update("cloudflare.named.enabled", false, vscode.ConfigurationTarget.Global); }),
+    vscode.commands.registerCommand("codemcp.cloudflare.named.reconnect", () => run("reconnect the Named Tunnel", async () => { await cloudflare.sync(); return {}; })),
+    vscode.commands.registerCommand("codemcp.openai.enable", async () => { await cfg().update("openai.enabled", true, vscode.ConfigurationTarget.Global); }),
+    vscode.commands.registerCommand("codemcp.openai.disable", async () => { await cfg().update("openai.enabled", false, vscode.ConfigurationTarget.Global); }),
+    vscode.commands.registerCommand("codemcp.openai.test", async () => {
+      const v = await tunnel.test();
+      const msg = v.blocker ? `not running: ${v.blocker}` : v.state === "connected" ? "connected to the OpenAI tunnel" : v.state === "authFailed" ? `credentials rejected (HTTP ${v.rejectedStatus ?? "?"})` : `state: ${v.state ?? "unknown"}${v.lastError ? ` (${v.lastError})` : ""}`;
+      void vscode.window.showInformationMessage(`CodeMCP: ${msg}`);
+    }),
+    // Test hooks: registered only for an extension under development or test (never ExtensionMode.Production). In a normal install these commands do not exist, so no other extension can drive activation or the workspace bridge through them.
+    ...(context.extensionMode !== vscode.ExtensionMode.Production
+      ? [
+      vscode.commands.registerCommand("_codemcp.getStatus", () => snapshot()),
+      vscode.commands.registerCommand("_codemcp.viewModel", (name: string) => panels.model(name)),
+      vscode.commands.registerCommand("_codemcp.testApprovalDecision", (d?: "allowOnce" | "deny") => { testDecision = d; }),
+      vscode.commands.registerCommand("_codemcp.openaiSetKey", (k: string) => tunnel.setCredential(k)),
+      vscode.commands.registerCommand("_codemcp.openaiSync", () => tunnel.sync(true)),
+      vscode.commands.registerCommand("_codemcp.cloudflareQuick", (binary: string) => cloudflare.startQuick(binary, "")),
+      vscode.commands.registerCommand("_codemcp.bridgeCall", (method: string, payload?: Record<string, unknown>) => bridge.call(method, payload ?? {})),
+      vscode.commands.registerCommand("_codemcp.activate", () => coordination.activate()),
+      vscode.commands.registerCommand("_codemcp.deactivate", () => coordination.deactivate()),
+      vscode.commands.registerCommand("_codemcp.reconcile", () => coordination.reconcile()),
+      vscode.commands.registerCommand("_codemcp.workspaceInfo", () => coordination.workspaceInfo()),
+      ]
+      : []),
+    { dispose: () => void rt.dispose() },
+  );
+  // Never block activation on the (bounded) companion wait and the gateway election.
+  void rt.start().then(refresh).then(() => syncTunnel());
+}
+
+export async function deactivateUi(): Promise<void> {
+  await runtime?.dispose();
+  runtime = undefined;
+}

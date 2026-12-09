@@ -219,13 +219,7 @@ importers:
         specifier: ^5.1.2
         version: 5.1.2(@types/node@22.20.7)(vite@8.4.1(@types/node@22.20.7)(esbuild@0.28.2))
 
-  extensions/ui:
-    dependencies:
-      '@codemcp/protocol':
-        specifier: workspace:*
-        version: link:../../packages/protocol
-
-  extensions/workspace:
+  extensions/codemcp:
     dependencies:
       '@codemcp/protocol':
         specifier: workspace:*

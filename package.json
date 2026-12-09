@@ -13,7 +13,7 @@
     "node": ">=22"
   },
   "scripts": {
-    "build:ts": "tsc -b && pnpm --filter codemcp-ui --filter codemcp-workspace run bundle",
+    "build:ts": "tsc -b && pnpm --filter codemcp run bundle",
     "build:rust": "node scripts/build-native.mjs",
     "build": "pnpm run build:rust && pnpm run build:ts",
     "typecheck": "tsc -b",
