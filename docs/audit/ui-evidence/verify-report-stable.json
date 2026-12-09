@@ -1,0 +1,116 @@
+[
+  {
+    "name": "a click on the gateway status row only navigates (no restart, no dialog, same endpoint token)",
+    "pass": true,
+    "evidence": {
+      "page": "Connections"
+    }
+  },
+  {
+    "name": "clicking any status row (workspace, provider, browser, task) never opens a confirmation or changes state",
+    "pass": true,
+    "evidence": {
+      "sessions": 0
+    }
+  },
+  {
+    "name": "a real task goes Open chat -> sign-in needed, through the sidebar row, with a clear next step",
+    "pass": true,
+    "evidence": {
+      "sidebar": [
+        "Summarise the open pull r…Sign in to ChatGPT Web first · ChatGPT Web",
+        "Log in",
+        "Log in",
+        "Log in"
+      ]
+    }
+  },
+  {
+    "name": "Control Center: one h1, landmarks, every control named, one current page",
+    "pass": true,
+    "evidence": {
+      "h1": 1,
+      "nav": 1,
+      "main": 1,
+      "header": 1,
+      "current": 1,
+      "unnamed": [],
+      "lang": "en"
+    }
+  },
+  {
+    "name": "Control Center keyboard: Tab reaches the navigation and the page, Enter activates, focus lands on the new heading",
+    "pass": true,
+    "evidence": {
+      "order": [
+        "chip:Gateway|GatewayReady",
+        "chip:Providers|ProvidersNot connected",
+        "nav:overview|Overview",
+        "nav:agents|Chat Agents1",
+        "nav:providers|Providers",
+        "nav:browser|Browser",
+        "nav:connections|Connections",
+        "nav:diagnostics|Diagnostics",
+        "nav:tools.activity|Activity & Approvals",
+        "nav:tools.reviews|Reviews & Experiments",
+        "nav:tools.skills|Skills",
+        "nav:tools.memory|Memory",
+        "ui.agent.filter:all|All (1)",
+        "ui.agent.filter:needs|Needs you (1)"
+      ],
+      "focusAfterNavigate": "page-title"
+    }
+  },
+  {
+    "name": "Control Center page: strict CSP, no eval, no inline script, no network, only local resources",
+    "pass": true,
+    "evidence": {
+      "csp": "default-src 'none'; style-src 'self' https://*.vscode-cdn.net; font-src 'self' https://*.vscode-cdn.net; script-src 'nonce-Yd6My4L9HOhIopL1zz9Mgg=='; img-src 'self' https://*.vscode-cdn.net; form-action 'none'; base-uri 'none'",
+      "eval": "blocked",
+      "inline": "blocked",
+      "fetch": "blocked",
+      "remote": []
+    }
+  },
+  {
+    "name": "hostile task and provider text is shown as text and runs nothing",
+    "pass": true,
+    "evidence": {
+      "pwned": null,
+      "img": 0,
+      "scripts": 0,
+      "text": true
+    }
+  },
+  {
+    "name": "a task's Cancel button reaches the native confirmation and the real host (webview -> allowlist -> command -> modal)",
+    "pass": true,
+    "evidence": {
+      "state": "cancelled"
+    }
+  },
+  {
+    "name": "idle refresh: 60 s with the sidebar visible causes no redraw churn and starts no browser",
+    "pass": true,
+    "evidence": {
+      "fetches": 32,
+      "changes": 0,
+      "redraws": 0,
+      "seconds": 60
+    }
+  },
+  {
+    "name": "nothing is fetched while nothing shows it: Control Center closed and the sidebar on another view",
+    "pass": true,
+    "evidence": {
+      "hiddenFetches": 0
+    }
+  },
+  {
+    "name": "Restart Gateway is an explicit verb: it asks first, Cancel keeps the gateway, Restart replaces it",
+    "pass": true,
+    "evidence": {
+      "replaced": true
+    }
+  }
+]
