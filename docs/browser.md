@@ -42,7 +42,7 @@ user-writable program needs your confirmation naming the file. Installed browser
 - **Sessions.** At most 3 at once, 2 per caller. A session belongs to the principal that opened it; any other principal
   gets "no such browser session". It is bound to the workspace activation that created it and is closed when the lease
   changes or ends (every 0.5 s and on every call). An Integrated Browser session is a NEW tab that CodeMCP created;
-  your own tabs are never attached to or adopted. One exception avoids an empty tab: when the editor's browser is not running yet and a person's sign-in tab is the first thing to open, the extension starts the editor's browser on the sign-in address and the session uses that one page (the editor's own start page) instead of leaving an empty `about:blank` tab beside it. An installed browser uses a throw-away profile (deleted on close),
+  your own tabs are never attached to or adopted. VS Code opens one empty `about:blank` page when its browser debug session starts and keeps it for as long as the session lives; CodeMCP leaves it alone. Using that page as the sign-in page was tried and rejected: it is the page VS Code's debugger drives, and sites that check for a debugger (claude.ai's bot check never finished) refuse to load in it, while a tab CodeMCP creates loads normally. An installed browser uses a throw-away profile (deleted on close),
   except for provider sign-in, which uses a persistent profile under the gateway's state directory
   (`browser-profiles/auth/<provider>`, removed by Forget).
 - **Where it runs.** The gateway drives the browser (CDP, auth, journal, fencing); for the Integrated Browser the

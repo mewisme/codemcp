@@ -62,16 +62,6 @@ export function proxyUrl(reply: unknown): string {
 
 const ROOT_NAME = "CodeMCP browser";
 
-function isWebUrl(s: string): boolean {
-  if (s.length > 2048) return false;
-  try {
-    const u = new URL(s);
-    return u.protocol === "https:" || u.protocol === "http:";
-  } catch {
-    return false;
-  }
-}
-
 export class IntegratedBrowser {
   private root: BrowserDebugSession | undefined;
   private verified = false;
@@ -110,37 +100,27 @@ export class IntegratedBrowser {
   }
 
   /** A fresh loopback DevTools endpoint to the editor's browser. Calls are serialized. */
-  async acquire(): Promise<string> {
-    return (await this.acquireWithPage()).url;
-  }
-
-  /**
-   * Like `acquire`. When the editor's browser is not running yet and `startUrl` is an http(s) address, the browser starts
-   * on that address instead of on an empty page, and `adopt` tells the gateway that its single page is the one to use
-   * (otherwise the empty start page would stay open next to the page it opens).
-   */
-  acquireWithPage(startUrl?: string): Promise<{ url: string; adopt: boolean }> {
-    const run = this.chain.then(() => this.doAcquire(startUrl));
+  acquire(): Promise<string> {
+    const run = this.chain.then(() => this.doAcquire());
     this.chain = run.catch(() => undefined);
     return run;
   }
 
-  private async doAcquire(startUrl: string | undefined): Promise<{ url: string; adopt: boolean }> {
+  private async doAcquire(): Promise<string> {
     if (!this.api.hasDebugType(DEBUG_TYPE)) throw new Error(`this VS Code has no "${DEBUG_TYPE}" debug type`);
-    const adopt = this.root === undefined && startUrl !== undefined && isWebUrl(startUrl);
-    const root = await this.ensureRoot(adopt ? startUrl : undefined);
+    const root = await this.ensureRoot();
     const child = await this.waitFor(() => [...this.sessions.values()].find((s) => s.parentId === root.id), "the editor's browser started no page session");
     const reply = await withTimeout(child.customRequest(REQUEST), 8000, "the editor's browser", (ms) => this.api.sleep(ms)).catch((e: unknown) => {
       throw new Error(`the editor does not provide a browser endpoint (${e instanceof Error ? e.message : "request failed"})`);
     });
     const url = proxyUrl(reply);
     this.verified = true;
-    return { url, adopt };
+    return url;
   }
 
-  private async ensureRoot(startUrl: string | undefined): Promise<BrowserDebugSession> {
+  private async ensureRoot(): Promise<BrowserDebugSession> {
     if (this.root) return this.root;
-    const ok = await this.api.startDebugging({ type: DEBUG_TYPE, request: "launch", name: ROOT_NAME, url: startUrl ?? "about:blank" });
+    const ok = await this.api.startDebugging({ type: DEBUG_TYPE, request: "launch", name: ROOT_NAME, url: "about:blank" });
     if (!ok) throw new Error("the editor refused to start its browser debug session");
     const root = await this.waitFor(() => [...this.sessions.values()].find((s) => s.parentId === undefined && s.name === ROOT_NAME), "the editor's browser session did not appear");
     this.root = root;

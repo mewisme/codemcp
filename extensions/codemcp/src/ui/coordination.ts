@@ -18,7 +18,6 @@ export interface CoordinationDeps {
   browser?: {
     probe(): { supported: boolean; verified: boolean; reason?: string };
     acquire(): Promise<string>;
-    acquireWithPage(startUrl?: string): Promise<{ url: string; adopt: boolean }>;
     release(): Promise<void>;
   };
   log(line: string): void;
@@ -102,11 +101,7 @@ export class Coordination {
       // The gateway asks the window that owns a request for the editor's browser. Failures keep their (sanitized) reason.
       const unavailable = (e: unknown): ProtocolError => new ProtocolError("UnsupportedCapability", sanitizeDiagnostic(e instanceof Error ? e.message : "the Integrated Browser is not available"));
       client.handle("browser.integrated.probe", () => Promise.resolve({ ...browser.probe() }));
-      client.handle("browser.integrated.acquire", async (p) => {
-        const startUrl = typeof p["url"] === "string" ? p["url"] : undefined;
-        const got = await browser.acquireWithPage(startUrl).catch((e: unknown) => { throw unavailable(e); });
-        return { wsUrl: got.url, adopt: got.adopt };
-      });
+      client.handle("browser.integrated.acquire", async () => ({ wsUrl: await browser.acquire().catch((e: unknown) => { throw unavailable(e); }) }));
       client.handle("browser.integrated.release", async () => { await browser.release(); return {}; });
     }
     client.onEvent((method, payload) => {

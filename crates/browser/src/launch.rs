@@ -34,9 +34,6 @@ pub(crate) struct Connection {
     /// Target id of the page.
     pub target: String,
     pub closer: Mutex<Option<Closer>>,
-    /// The page is the editor browser's own start page (the editor opened it on the address the session wanted) rather
-    /// than a tab this session created.
-    pub adopted: bool,
 }
 
 /// How to start an installed browser.
@@ -115,7 +112,6 @@ pub(crate) async fn launch_external(spec: ExternalLaunch<'_>) -> Result<Connecti
         cdp,
         page,
         target,
-        adopted: false,
         closer: Mutex::new(Some(Closer::Process(Box::new(ProcessCloser {
             child: raw.child.take(),
             pid,
@@ -125,47 +121,10 @@ pub(crate) async fn launch_external(spec: ExternalLaunch<'_>) -> Result<Connecti
     })
 }
 
-/// Connects to an Integrated Browser proxy. Normally it opens a NEW tab that only this session controls and never
-/// attaches to a tab the user already has. With `adopt` the editor has just started its browser on the address this
-/// session wants, so the browser has exactly one page, the editor's own start page, and the session takes it over
-/// (otherwise an empty page would stay open beside the real one).
-pub(crate) async fn connect_integrated(ws: &str, adopt: bool) -> Result<Connection, BrowserError> {
+/// Connects to an Integrated Browser proxy and opens a NEW tab that only this session controls. Tabs the user
+/// already has are never attached to.
+pub(crate) async fn connect_integrated(ws: &str) -> Result<Connection, BrowserError> {
     let cdp = Cdp::connect(ws).await.map_err(BrowserError::Failed)?;
-    if adopt {
-        let only = cdp
-            .call("Target.getTargets", json!({}), None, CALL)
-            .await
-            .ok()
-            .and_then(|t| {
-                let pages: Vec<String> = t["targetInfos"]
-                    .as_array()?
-                    .iter()
-                    .filter(|x| x["type"] == "page")
-                    .filter_map(|x| x["targetId"].as_str().map(str::to_owned))
-                    .collect();
-                (pages.len() == 1).then(|| pages[0].clone())
-            });
-        if let Some(target) = only {
-            let page = attach(&cdp, &target).await.map_err(BrowserError::Failed)?;
-            // The editor starts its own page waiting for a debugger; until some client resumes it the page never finishes
-            // loading and its scripts do not run, so the person could not use it. Resuming is harmless when it is not waiting.
-            let _ = cdp
-                .call(
-                    "Runtime.runIfWaitingForDebugger",
-                    json!({}),
-                    Some(&page),
-                    CALL,
-                )
-                .await;
-            return Ok(Connection {
-                cdp,
-                page,
-                target,
-                adopted: true,
-                closer: Mutex::new(Some(Closer::Tab)),
-            });
-        }
-    }
     let created = cdp
         .call(
             "Target.createTarget",
@@ -184,7 +143,6 @@ pub(crate) async fn connect_integrated(ws: &str, adopt: bool) -> Result<Connecti
             cdp,
             page,
             target,
-            adopted: false,
             closer: Mutex::new(Some(Closer::Tab)),
         }),
         Err(e) => {
@@ -202,15 +160,6 @@ pub(crate) async fn connect_integrated(ws: &str, adopt: bool) -> Result<Connecti
 }
 
 impl Connection {
-    /// Lets go of the page without closing it (another session still needs the editor's browser).
-    pub(crate) fn leave(&self) {
-        self.closer
-            .lock()
-            .unwrap_or_else(std::sync::PoisonError::into_inner)
-            .take();
-        self.cdp.disconnect();
-    }
-
     /// Closes what the session owns. The user's own tabs and the editor stay.
     pub(crate) async fn shut(&self) {
         let closer = self

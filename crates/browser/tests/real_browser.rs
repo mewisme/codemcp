@@ -628,7 +628,6 @@ impl Drop for KillOnDrop {
 
 struct FakeEditor {
     ws: String,
-    adopt: bool,
     acquired: std::sync::atomic::AtomicU64,
     released: std::sync::atomic::AtomicU64,
 }
@@ -646,15 +645,10 @@ impl codemcp_browser::IntegratedProvider for FakeEditor {
             })
         })
     }
-    fn acquire<'a>(
-        &'a self,
-        _w: &'a str,
-        _start: Option<&'a str>,
-    ) -> codemcp_browser::BoxFut<'a, Result<codemcp_browser::Acquired, String>> {
+    fn acquire<'a>(&'a self, _w: &'a str) -> codemcp_browser::BoxFut<'a, Result<String, String>> {
         self.acquired.fetch_add(1, Ordering::SeqCst);
         let ws = self.ws.clone();
-        let adopt = self.adopt;
-        Box::pin(async move { Ok(codemcp_browser::Acquired { ws, adopt }) })
+        Box::pin(async move { Ok(ws) })
     }
     fn release<'a>(&'a self, _w: &'a str) -> codemcp_browser::BoxFut<'a, ()> {
         self.released.fetch_add(1, Ordering::SeqCst);
@@ -725,7 +719,6 @@ async fn the_integrated_backend_owns_only_the_tab_it_opened_and_never_adopts_exi
         lines.next().unwrap().to_owned(),
     );
     let fake = Arc::new(FakeEditor {
-        adopt: false,
         ws: format!("ws://127.0.0.1:{port}{path}"),
         acquired: 0.into(),
         released: 0.into(),
@@ -767,7 +760,6 @@ async fn the_integrated_backend_owns_only_the_tab_it_opened_and_never_adopts_exi
     );
     // a non-loopback endpoint is refused before any connection is attempted
     let remote = Arc::new(FakeEditor {
-        adopt: false,
         ws: "ws://192.0.2.1:9222/x".to_owned(),
         acquired: 0.into(),
         released: 0.into(),
@@ -783,73 +775,6 @@ async fn the_integrated_backend_owns_only_the_tab_it_opened_and_never_adopts_exi
         .await
         .unwrap_err();
     assert!(e.to_string().contains("loopback"), "{e}");
-    drop(editor);
-    let _ = std::fs::remove_dir_all(&dir);
-}
-
-#[tokio::test(flavor = "multi_thread")]
-async fn a_sign_in_page_the_editor_opened_itself_is_used_instead_of_a_second_tab() {
-    let Some(exe) = detect_executable(None) else {
-        println!("SKIPPED: no Chrome/Edge/Chromium installed");
-        return;
-    };
-    let base = site();
-    // Stands in for the editor's browser that was just started on the sign-in address: one page, already on it.
-    let dir = std::env::temp_dir().join(format!("cm-browser-editor-adopt-{}", std::process::id()));
-    let editor = KillOnDrop(
-        std::process::Command::new(&exe)
-            .arg(format!("--user-data-dir={}", dir.display()))
-            .args([
-                "--remote-debugging-port=0",
-                "--remote-debugging-address=127.0.0.1",
-                "--headless=new",
-                "--no-first-run",
-                &format!("{base}/"),
-            ])
-            .stdout(std::process::Stdio::null())
-            .stderr(std::process::Stdio::null())
-            .spawn()
-            .unwrap(),
-    );
-    let mut port_file = String::new();
-    for _ in 0..100 {
-        if let Ok(t) = std::fs::read_to_string(dir.join("DevToolsActivePort"))
-            && t.lines().count() >= 2
-        {
-            port_file = t;
-            break;
-        }
-        std::thread::sleep(std::time::Duration::from_millis(100));
-    }
-    let mut lines = port_file.lines();
-    let (port, path) = (
-        lines.next().unwrap().to_owned(),
-        lines.next().unwrap().to_owned(),
-    );
-    let fake = Arc::new(FakeEditor {
-        adopt: true,
-        ws: format!("ws://127.0.0.1:{port}{path}"),
-        acquired: 0.into(),
-        released: 0.into(),
-    });
-    let cur: codemcp_browser::CurrentGeneration = Arc::new(|| Some(1));
-    let m = Manager::new(
-        Config::new(std::env::temp_dir().join("cm-browser-adopt")),
-        cur,
-        Some(fake.clone()),
-    );
-    assert_eq!(pages(&port), 1);
-    let url = format!("{base}/");
-    let mut sp = spec(AdapterId::Integrated, Some(&url));
-    sp.provider = Some("chatgpt-web");
-    sp.generation = None;
-    let s = m.open(sp).await.unwrap();
-    assert_eq!(s.title, "Home page");
-    assert_eq!(pages(&port), 1, "no second tab was opened");
-    let snap = m.snapshot("alice", None, &s.id).await.unwrap();
-    assert!(snap["text"].as_str().unwrap().contains("Welcome"));
-    m.close("alice", &s.id).await;
-    assert_eq!(fake.released.load(Ordering::SeqCst), 1);
     drop(editor);
     let _ = std::fs::remove_dir_all(&dir);
 }
