@@ -11,7 +11,7 @@ not run are listed under "Unexecuted" in `risks.md`.
 
 Baseline facts that shape every row:
 
-- 31 tools in the workspace catalog (`extensions/workspace/src/catalog.ts`) plus gateway-local `browser_*` and `agent_*`.
+- 31 tools in the workspace catalog (`extensions/codemcp/src/workspace/catalog.ts`) plus gateway-local `browser_*` and `agent_*`.
 - `edit_file` applies exact-text edits against the original text (`textedit.ts`); there is no content revision or anchor.
 - `search_text` scans files from `findFiles` (5000 files max) in JS or the native linear-time regex engine.
 - Execution envelope carries workspace generation but no agent attempt, source revision, intent or idempotency key
@@ -58,8 +58,8 @@ Baseline facts that shape every row:
 - capability_id: C04
   priority: P0
   local_status: partial
-  existing_code: [crates/gateway/src/governance.rs, extensions/ui/src/approvals.ts]
-  existing_tests: [crates/gateway/tests/governance.rs, extensions/ui/test/approvals.test.ts]
+  existing_code: [crates/gateway/src/governance.rs, extensions/codemcp/src/ui/approvals.ts]
+  existing_tests: [crates/gateway/tests/governance.rs, extensions/codemcp/test/approvals.test.ts]
   verified_evidence: ["approvals bind a fingerprint of tool and arguments plus narrow session grants"]
   upstream_reference: {project: oh-my-pi, pinned_commit: 9fb37e220c7933149cbd452816ec70d8acda9265, path: packages/coding-agent/src/tools}
   needed_delta: "bind approvals to caller, operation, source revision and attempt; reject replay after the bound revision changes"
@@ -69,8 +69,8 @@ Baseline facts that shape every row:
 - capability_id: C05
   priority: P0
   local_status: partial
-  existing_code: [extensions/workspace/src/redact.ts, extensions/workspace/src/runner.ts, crates/agents/src/backend.rs]
-  existing_tests: [extensions/workspace/test/redact.test.ts, extensions/workspace/test/runner.test.ts, crates/agents/tests/process_backend.rs]
+  existing_code: [extensions/codemcp/src/workspace/redact.ts, extensions/codemcp/src/workspace/runner.ts, crates/agents/src/backend.rs]
+  existing_tests: [extensions/codemcp/test/redact.test.ts, extensions/codemcp/test/runner.test.ts, crates/agents/tests/process_backend.rs]
   verified_evidence: ["run_command builds its environment with an allow-list (safeEnv)"]
   upstream_reference: {project: oh-my-pi, pinned_commit: 9fb37e220c7933149cbd452816ec70d8acda9265, path: packages/coding-agent/src/exec}
   needed_delta: "a regression test that a project .env and gateway secrets reach neither run_command nor agent backends; same rule for new process paths"
@@ -124,8 +124,8 @@ Baseline facts that shape every row:
 - capability_id: C10
   priority: P0
   local_status: partial
-  existing_code: [extensions/workspace/src/files.ts, extensions/workspace/src/context.ts]
-  existing_tests: [extensions/workspace/test/files.test.ts, extensions/workspace/test/intelligence.test.ts]
+  existing_code: [extensions/codemcp/src/workspace/files.ts, extensions/codemcp/src/workspace/context.ts]
+  existing_tests: [extensions/codemcp/test/files.test.ts, extensions/codemcp/test/intelligence.test.ts]
   verified_evidence: ["read_file takes offset and maxBytes, prefers dirty editor text, rejects symlink escapes"]
   upstream_reference: {project: oh-my-pi, pinned_commit: 9fb37e220c7933149cbd452816ec70d8acda9265, path: docs/tools/read.md}
   needed_delta: "line ranges, symbol outline, content revision in every result, stable pagination cursor, per-call output budget"
@@ -135,8 +135,8 @@ Baseline facts that shape every row:
 - capability_id: C11
   priority: P0
   local_status: partial
-  existing_code: [extensions/workspace/src/catalog.ts, extensions/workspace/src/editor.ts, extensions/workspace/src/editor-api.ts]
-  existing_tests: [extensions/workspace/test/catalog.test.ts, integration-tests/test]
+  existing_code: [extensions/codemcp/src/workspace/catalog.ts, extensions/codemcp/src/workspace/editor.ts, extensions/codemcp/src/workspace/editor-api.ts]
+  existing_tests: [extensions/codemcp/test/catalog.test.ts, integration-tests/test]
   verified_evidence: ["find_symbols, go_to_definition, find_references and get_diagnostics run through VS Code providers in the host suite"]
   upstream_reference: {project: oh-my-pi, pinned_commit: 9fb37e220c7933149cbd452816ec70d8acda9265, path: docs/tools/lsp.md}
   needed_delta: "hover, document symbols, implementations, code actions; provider capability probe in each result"
@@ -168,8 +168,8 @@ Baseline facts that shape every row:
 - capability_id: C14
   priority: P1
   local_status: partial
-  existing_code: [extensions/workspace/src/catalog.ts, crates/native-workspace/src/lib.rs]
-  existing_tests: [extensions/workspace/test/catalog.test.ts, extensions/workspace/test/native-real.test.ts]
+  existing_code: [extensions/codemcp/src/workspace/catalog.ts, crates/native-workspace/src/lib.rs]
+  existing_tests: [extensions/codemcp/test/catalog.test.ts, extensions/codemcp/test/native-real.test.ts]
   verified_evidence: ["search_text p50 36 ms over 400 files x 200 lines on Windows (benchmark below)"]
   upstream_reference: {project: oh-my-pi, pinned_commit: 9fb37e220c7933149cbd452816ec70d8acda9265, path: crates/natives}
   needed_delta: "adopt a native searcher only if a repeatable benchmark shows a win; otherwise keep editor findFiles"
@@ -179,8 +179,8 @@ Baseline facts that shape every row:
 - capability_id: C15
   priority: P0
   local_status: missing
-  existing_code: [extensions/workspace/src/textedit.ts]
-  existing_tests: [extensions/workspace/test/textedit.test.ts]
+  existing_code: [extensions/codemcp/src/workspace/textedit.ts]
+  existing_tests: [extensions/codemcp/test/textedit.test.ts]
   verified_evidence: ["only exact oldText edits exist; no line anchors or content hash"]
   upstream_reference: {project: oh-my-pi, pinned_commit: 9fb37e220c7933149cbd452816ec70d8acda9265, path: crates/edit}
   needed_delta: "line-hash anchors validated against a source snapshot; mismatch returns fresh anchors, never a guess"
@@ -190,8 +190,8 @@ Baseline facts that shape every row:
 - capability_id: C16
   priority: P0
   local_status: partial
-  existing_code: [extensions/workspace/src/editor.ts, extensions/workspace/src/textedit.ts]
-  existing_tests: [extensions/workspace/test/textedit.test.ts, extensions/workspace/test/catalog.test.ts]
+  existing_code: [extensions/codemcp/src/workspace/editor.ts, extensions/codemcp/src/workspace/textedit.ts]
+  existing_tests: [extensions/codemcp/test/textedit.test.ts, extensions/codemcp/test/catalog.test.ts]
   verified_evidence: ["multi-edit is atomic per file through WorkspaceEdit; dirty buffers are the base"]
   upstream_reference: {project: oh-my-pi, pinned_commit: 9fb37e220c7933149cbd452816ec70d8acda9265, path: crates/edit}
   needed_delta: "expected-revision check at apply, multi-file transaction with rollback evidence, applied/failed/uncertain result"
@@ -212,8 +212,8 @@ Baseline facts that shape every row:
 - capability_id: C18
   priority: P0
   local_status: partial
-  existing_code: [extensions/workspace/src/editor.ts]
-  existing_tests: [extensions/workspace/test/catalog.test.ts]
+  existing_code: [extensions/codemcp/src/workspace/editor.ts]
+  existing_tests: [extensions/codemcp/test/catalog.test.ts]
   verified_evidence: ["single-file edits go through the editor so dirty buffers are preserved"]
   upstream_reference: {project: oh-my-pi, pinned_commit: 9fb37e220c7933149cbd452816ec70d8acda9265, path: docs/tools/lsp.md}
   needed_delta: "multi-file WorkspaceEdit (rename, code action) with per-file revision guards"
@@ -234,8 +234,8 @@ Baseline facts that shape every row:
 - capability_id: C20
   priority: P0
   local_status: partial
-  existing_code: [extensions/workspace/src/runner.ts, extensions/workspace/src/catalog.ts]
-  existing_tests: [extensions/workspace/test/runner.test.ts]
+  existing_code: [extensions/codemcp/src/workspace/runner.ts, extensions/codemcp/src/workspace/catalog.ts]
+  existing_tests: [extensions/codemcp/test/runner.test.ts]
   verified_evidence: ["run_command reports the child's real exit status, never terminal text"]
   upstream_reference: {project: oh-my-pi, pinned_commit: 9fb37e220c7933149cbd452816ec70d8acda9265, path: docs/tools/debug.md}
   needed_delta: "test_discover/test_run/test_status with report parsing and provenance; no public API invokes other extensions' tests, so use configured commands"
@@ -245,8 +245,8 @@ Baseline facts that shape every row:
 - capability_id: C21
   priority: P0
   local_status: partial
-  existing_code: [extensions/workspace/src/runner.ts, crates/cloudflare/src/jobguard.rs]
-  existing_tests: [extensions/workspace/test/runner.test.ts, crates/cloudflare/tests/process.rs]
+  existing_code: [extensions/codemcp/src/workspace/runner.ts, crates/cloudflare/src/jobguard.rs]
+  existing_tests: [extensions/codemcp/test/runner.test.ts, crates/cloudflare/tests/process.rs]
   verified_evidence: ["tree kill uses taskkill /T on Windows and a process group on POSIX; timeout and cancel tested"]
   upstream_reference: {project: codemcp-main, pinned_commit: e629cc47a131b781def2b90b52c7d531c5c5477c, path: docs/native-execution-and-credential-boundaries.md}
   needed_delta: "cancellation state machine (requested, signal_sent, confirmed, unknown) and async status by process id"
@@ -256,8 +256,8 @@ Baseline facts that shape every row:
 - capability_id: C22
   priority: P0
   local_status: partial
-  existing_code: [extensions/workspace/src/git.ts]
-  existing_tests: [extensions/workspace/test/git.test.ts]
+  existing_code: [extensions/codemcp/src/workspace/git.ts]
+  existing_tests: [extensions/codemcp/test/git.test.ts]
   verified_evidence: ["status, diff and log exist and are read-only"]
   upstream_reference: {project: oh-my-pi, pinned_commit: 9fb37e220c7933149cbd452816ec70d8acda9265, path: crates/vcs}
   needed_delta: "per-file and hunk diff, show, conflicts, selective staging preview"
@@ -355,8 +355,8 @@ Baseline facts that shape every row:
 - capability_id: C31
   priority: P1
   local_status: partial
-  existing_code: [extensions/workspace/src/skills.ts]
-  existing_tests: [extensions/workspace/test/skills.test.ts]
+  existing_code: [extensions/codemcp/src/workspace/skills.ts]
+  existing_tests: [extensions/codemcp/test/skills.test.ts]
   verified_evidence: ["SKILL.md discovery with scope precedence and shadowing; lazy body read"]
   upstream_reference: {project: codemcp-main, pinned_commit: e629cc47a131b781def2b90b52c7d531c5c5477c, path: internal/tools/rules_bootstrap.go}
   needed_delta: "content digest and revision per skill and project rule, outdated-reference notice"
@@ -366,8 +366,8 @@ Baseline facts that shape every row:
 - capability_id: C32
   priority: P1
   local_status: partial
-  existing_code: [extensions/workspace/src/context.ts]
-  existing_tests: [extensions/workspace/test/intelligence.test.ts]
+  existing_code: [extensions/codemcp/src/workspace/context.ts]
+  existing_tests: [extensions/codemcp/test/intelligence.test.ts]
   verified_evidence: ["project_context with a cache bound to the workspace"]
   upstream_reference: {project: codemcp-main, pinned_commit: e629cc47a131b781def2b90b52c7d531c5c5477c, path: docs/skills.md}
   needed_delta: "manifest and delta modes with stable hashes bound to workspace generation"
@@ -454,8 +454,8 @@ Baseline facts that shape every row:
 - capability_id: C40
   priority: P1
   local_status: partial
-  existing_code: [extensions/ui/src/models.ts, extensions/ui/src/panels.ts, extensions/ui/src/extension.ts]
-  existing_tests: [extensions/ui/test/models.test.ts, integration-tests/test]
+  existing_code: [extensions/codemcp/src/ui/models.ts, extensions/codemcp/src/ui/panels.ts, extensions/codemcp/src/ui/extension.ts]
+  existing_tests: [extensions/codemcp/test/models.test.ts, integration-tests/test]
   verified_evidence: ["eight views including agents, approvals and activity; host suite passes"]
   upstream_reference: {project: oh-my-pi, pinned_commit: 9fb37e220c7933149cbd452816ec70d8acda9265, path: docs/agent-hub.md}
   needed_delta: "attempt history, worktree association, steer/cancel/revive actions gated by backend capability"
@@ -488,7 +488,7 @@ Baseline facts that shape every row:
 
 ## Baseline benchmark
 
-`CODEMCP_BENCH=1 pnpm exec vitest run extensions/workspace/test/bench.test.ts` on Windows 11, Node 26.13, fake editor,
+`CODEMCP_BENCH=1 pnpm exec vitest run extensions/codemcp/test/bench.test.ts` on Windows 11, Node 26.13, fake editor,
 400 files x 200 lines, warm cache:
 
 | measurement | p50 (ms) | p95 (ms) |

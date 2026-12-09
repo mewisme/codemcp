@@ -19,7 +19,7 @@ Baseline: `82cb5c7f4e3a593cd05da1718fdb41e8e4869843` (clean tree, branch `vscode
 | External CDP detection | Baseline picks the first Chrome/Edge it finds and does not probe; discovery and probing are new work | `crates/browser/src/detect.rs` |
 | Provider terms | Both providers forbid unattended automation; user-mediated flows only | `docs/provider-terms.md`; ADR-0032 |
 
-## Gap register (owner phase)
+## Gap register (all closed in this change set except where `evidence-matrix.md` says otherwise)
 | Gap | Phase |
 | --- | --- |
 | two extensions, `extensionPack`, command bridge | AC-01 |

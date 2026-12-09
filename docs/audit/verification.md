@@ -1,10 +1,11 @@
-# Verification record (release candidate rc.2)
+# Verification record (internal candidate, version 0.1.0)
 
-What was run, on what, and what came out. `passed`, `failed`, `not_run` and `environment_blocked` are kept apart; a row
-is `passed` only when the command ran against the commit named below and exited 0.
+What was run, on what, and what came out. `passed`, `failed`, `not_run` and `environment_blocked` are kept apart; a row is
+`passed` only when the command ran against this tree and exited 0. The commit and the VSIX checksums are in
+`dist-vsix/release-manifest.json` (generated, not committed). The per-case view is `evidence-matrix.md`.
 
-Machine: Windows 11 x64, 20 logical CPUs, 32 GB; WSL Debian 13 (git 2.47.3) for Linux. Editors: VS Code 1.93.0 (declared
-minimum) and stable 1.149.x downloaded by `@vscode/test-electron`.
+Machine: Windows 11 x64, WSL Debian 13 (git 2.47.3, Node 24, Rust 1.100.0) for Linux. Editors: VS Code 1.93.0 (declared minimum)
+and stable 1.149.1 downloaded by `@vscode/test-electron`; Cursor 1.147.0 for the Remote-WSL run.
 
 ## Results
 
@@ -12,37 +13,43 @@ minimum) and stable 1.149.x downloaded by `@vscode/test-electron`.
 | --- | --- | --- |
 | Rust format | `cargo fmt --all --check` | passed |
 | Rust lint | `cargo clippy --workspace --all-targets --locked -- -D warnings` | passed |
-| Rust tests, Windows | `cargo test --workspace --no-fail-fast` | passed: 56 test binaries, 251 tests (the real `codex` and network tests are opt-in and were not part of this run) |
-| Rust tests, Debian (Linux x64) | same command in WSL with `CARGO_TARGET_DIR` outside the Windows mount | passed after two test-only fixes the first Linux run exposed (a file-mode assumption in a vcs test and a scheduling race in an isolation test); the final run of `-p codemcp-vcs -p codemcp-agents` was repeated three times without failure; the full Linux workspace run was not repeated after those two fixes |
+| Rust tests, Windows | `cargo test --workspace --locked` | passed: 57 test binaries, 276 tests, 0 failed, 1 ignored (network, opt-in) |
+| Rust tests, Debian | same, in WSL with the target directory outside the Windows mount | passed: 57 binaries, 275 tests, 0 failed, 1 ignored |
 | TypeScript lint and types | `pnpm exec eslint .`, `pnpm exec tsc -b` | passed |
-| TypeScript tests | `pnpm exec vitest run` | passed: 357 tests, 4 skipped (opt-in network, real-CLI and benchmark tests). An intermittent unhandled rejection from a test helper that did not catch a rejected `attach` was found by repetition and fixed; eight consecutive full runs afterwards are recorded below |
-| Real VS Code 1.93.0 | `node integration-tests/run.mjs --versions 1.93.0` | passed (both scenarios) |
-| Real VS Code stable 1.149.x | `node integration-tests/run.mjs --versions stable` | passed on the second run; the first run on a freshly extracted editor build reported "workspace host did not answer in time" and was not investigated further (cold start of a new editor build) |
-| Clean install of the packages | `node integration-tests/smoke.mjs --versions 1.93.0,stable` | passed |
-| Package content | `node scripts/verify-vsix.mjs` | passed: 4 VSIX files (no developer paths, credentials, private references; manifests valid) |
-| Dependencies | `pnpm audit --prod`, `cargo deny check` | passed (no known vulnerabilities; advisories, bans, licenses, sources ok; unused license allowances are warnings) |
-| Naming scan | search for `omp-`, `omp_`, `pi_`, `PI_`, `@oh-my-pi` in manifests, source, schemas and package manifests outside `docs/audit`, ADRs, upstream licence files and citation comments | passed: only citation comments in the three forked crates |
-| Privacy scan | search of tracked files for user profile paths, token and key patterns | passed: only deliberate fake credentials inside redaction tests |
-| Cursor with a WSL workspace host | `node integration-tests/run-remote.mjs` | not_run for this candidate (needs the user's logged-in Cursor session); passed for the previous candidate |
-| Linux as the local UI host, TypeScript suites on Linux | n/a | not_run |
-| macOS, arm64, Remote-SSH, Dev Containers, Windsurf, VSCodium | n/a | environment_blocked |
-| Real `codex` CLI for the new agent options, real OpenAI tunnel service, real Cloudflare Named Tunnel | n/a | not_run |
+| TypeScript tests, Windows | `pnpm exec vitest run`, three consecutive runs | passed each time: 35 files, 397 tests, 5 skipped (opt-in network and benchmark tests, and POSIX-only symlink and mode tests) |
+| TypeScript tests, Debian | `pnpm install --frozen-lockfile`, `pnpm exec vitest run` in WSL | passed: 35 files, 399 tests, 3 skipped (the POSIX-only tests run here, including `native-real.test.ts` and `gitops.test.ts`) |
+| Real VS Code 1.93.0 | `node integration-tests/run.mjs --versions 1.93.0,stable` | passed; Integrated Browser **Unavailable** as designed; installed-browser path passed |
+| Real VS Code stable 1.149.1 | same command | passed; Integrated Browser ran end to end through real MCP calls |
+| Clean install of the packages | `node integration-tests/smoke.mjs --versions 1.93.0,stable` | passed: exactly one CodeMCP extension, installed from the VSIX, gateway exits with the window |
+| Remote-WSL | `node integration-tests/run-remote.mjs <Cursor> Debian cursor` | passed (twice in a row): the Linux VSIX in the Cursor server inside WSL, one CodeMCP extension, gateway and native module answer. A first attempt failed because the server's extension registry still listed a version the harness had deleted; the harness now clears that registry |
+| Package content | `node scripts/verify-vsix.mjs` | passed: 2 VSIX files (one per target; single extension; integrity record matches; notices present; no developer paths, credentials, private references; no embedded renderer, runtime downloader or agent CLI) |
+| Upstream inventory and notices | `pnpm run verify:notices` | passed |
+| Version lock | `pnpm run versions:check` | passed: `0.1.0` in every manifest, `Cargo.toml` and the first-party `Cargo.lock` entries |
+| Dependencies | `pnpm audit --prod`, `cargo deny check` | passed: no known vulnerabilities; advisories, bans, licenses, sources ok (one unused-licence-allowance warning) |
+| Release manifest | `pnpm run release:manifest` | passed: checksums, CycloneDX SBOM (389 Rust crates), manifest with `publishedTo: []`, `signed: false` |
+| Benchmarks | `CODEMCP_BENCH=1 vitest run extensions/codemcp/test/bench.test.ts`, Git start counts with a shim | see `performance.md` |
+| GitHub CI at the exact commit | `.github/workflows/vscode-ci.yml` | **not_run**: a push needs the owner's approval |
+| macOS, arm64, Remote-SSH, Dev Containers, Windsurf, VSCodium, Insiders | n/a | environment_blocked |
+| Real ChatGPT Web and Claude Chat login and chat | n/a | **UNVERIFIED** (human-only; never automated) |
+| Integrated Browser on Cursor Remote-WSL | n/a | inconclusive |
+| Real OpenAI tunnel service, real Cloudflare Named Tunnel | n/a | not_run |
+
+## Findings fixed while verifying
+
+- Packaging gained an integrity record for the native module, and the loader rejects a binary that does not match it before
+  mapping it (the Linux `SIGBUS`).
+- A Linux-only test left a file that a later test counted; the Remote-WSL harness did not clear the server's registry.
+- The settings command filtered on the id of the removed UI extension.
 
 ## Trust-boundary notes
 
-- Every new tool is in the gateway catalogue with a category; a tripwire test fails if a read tool hides an effect or an
-  effectful tool skips approval. Mutating tools run through approvals that bind tool, arguments, caller, workspace
-  generation, agent and attempt; stored proposals, plans, reviews, experiments and processes are bound to caller and
-  activation and refused otherwise.
-- Output that leaves the host is masked for credential-like text (reviews, diffs sent to reviewer agents, resources,
-  context). Agent results are labelled as untrusted agent output wherever they are shown as text.
-- Commit tools use the repository's own `git` with argument vectors, refuse filter drivers and option-like revisions, never
-  pass `--no-verify`, and never push, amend or reset.
-- Isolated copies and experiments live in private storage; the user's index, branches and files are not touched; integration
-  goes through an edit proposal that needs its own approval.
+- Every tool is in the gateway catalogue with a category; a tripwire test fails if a read tool hides an effect or an effectful
+  tool skips approval. Approvals bind tool, arguments, caller, workspace generation, agent and attempt; stored proposals, plans,
+  reviews, experiments and processes are bound to caller and activation and refused otherwise.
+- A provider reply is untrusted text with no authority; no program or model API is used for chat tasks.
+- Output that leaves the host is masked for credential-like text (also when a secret is split across chunks).
+- Commit tools use the repository's own `git` with argument vectors, never pass `--no-verify`, and never push, amend or reset.
 
 ## Known limitations carried into the candidate
 
-See `final-traceability.md` (status per capability) and `performance.md` (measurements). In short: experiments, reviews and
-proposals are in memory; agents do not call CodeMCP tools; persistent eval cells, OS automation and web search are not
-provided; the Git operations are slow on Windows because they start many `git` processes.
+See `final-traceability.md` (status per capability), `support-matrix.md`, `risks.md` and `owner-approval-checklist.md`.
