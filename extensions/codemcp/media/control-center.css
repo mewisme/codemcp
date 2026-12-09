@@ -55,7 +55,7 @@ p { margin: 6px 0; }
 .btn { display: inline-flex; align-items: center; gap: 6px; padding: 4px 12px; border-radius: 2px; cursor: pointer; border: 1px solid var(--vscode-button-border, transparent); background: var(--vscode-button-secondaryBackground); color: var(--vscode-button-secondaryForeground); }
 .btn.primary { background: var(--vscode-button-background); color: var(--vscode-button-foreground); }
 .btn.danger { background: transparent; color: var(--vscode-errorForeground); border-color: var(--vscode-errorForeground); }
-.buttons, .actions { display: flex; flex-wrap: wrap; gap: 8px; margin: 10px 0; }
+.buttons, .actions { display: flex; flex-wrap: wrap; align-items: flex-start; gap: 8px; margin: 10px 0; }
 .link { background: none; border: 0; padding: 0; color: var(--vscode-textLink-foreground); cursor: pointer; text-align: left; font-weight: 600; overflow-wrap: anywhere; }
 .link:hover { text-decoration: underline; }
 .link[aria-current="true"]::after { content: " (open)"; font-weight: 400; color: var(--vscode-descriptionForeground); }
