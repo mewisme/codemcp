@@ -8,8 +8,8 @@ CodeMCP for VS Code exposes the **one active workspace** of a VS Code-compatible
 MCP client / tunnel → crates/mcp (dispatcher, Backend trait)
   → crates/gateway HubBackend::run  (rate limit → bind to CURRENT lease → review → approval → spawned dispatch + audit)
   → Hub::execute → IPC (named pipe / 0600 unix socket, token auth, window id)
-  → extensions/ui  (IPC client, approvals modal, supervisor) → BridgeClient (VS Code commands codemcp.ws.v1.*, pairing proof)
-  → extensions/workspace WorkspaceHost.exec (lease fence) → CATALOG[tool].run(args, ToolCtx) → editor APIs / native module
+  → extensions/codemcp/src/ui  (IPC client, approvals modal, supervisor) → BridgeClient (in-process typed envelope, pairing proof)
+  → extensions/codemcp/src/workspace WorkspaceHost.exec (lease fence) → CATALOG[tool].run(args, ToolCtx) → editor APIs / native module
 ```
 - **Single active workspace; generation fencing.** Every call is bound to window + workspace identity + activation generation at admission, re-checked at dispatch (`crates/coordinator`), by the UI and by the host. Stale calls fail (`NotActive`/`WorkspaceChanged`); they are never re-routed. A dispatched write of unknown fate blocks the lease, never re-runs.
 - **Policy lives only in Rust** (`crates/gateway/src/governance.rs`): approvals (fingerprint over principal/tool/args/workspace/generation/operation), session grants (`grant_scope`/`grant_label`), `review()` (refuse calls the prompt cannot show completely), rate limits, metadata-only audit. TS extensions only display prompts and execute approved calls.
@@ -19,7 +19,7 @@ MCP client / tunnel → crates/mcp (dispatcher, Backend trait)
 
 ## Key Directories
 - `crates/{protocol,mcp,coordinator,gateway,native-workspace,openai-tunnel,cloudflare,memory,agents,browser}` — Rust workspace.
-- `extensions/ui`, `extensions/workspace` — VS Code extensions (bundled with esbuild to `dist/extension.js`).
+- `extensions/codemcp` — the one VS Code extension (`src/ui`, `src/workspace`; bundled with esbuild to `dist/extension.js`).
 - `packages/protocol` — TS twin of the protocol crate. `integration-tests` — real VS Code / WSL / smoke runners.
 - `scripts/` — build, bundle, package, verify, release tooling. `docs/` — per-feature docs; `docs/adr/` decisions; `docs/security.md` threat model.
 
@@ -50,14 +50,14 @@ After **any Rust change** rebuild native (`build-native.mjs --debug`) before vit
 - **Errors:** one taxonomy `ErrorCode` (`NotActive`, `WorkspaceChanged`, `ApprovalDenied`, `InvalidRequest`, `UnsupportedCapability`, …) mirrored in Rust/TS. Messages are sanitized (no secrets, no absolute paths; `sanitizeDiagnostic`). Convert native JSON errors with `fromNativeError`/`fromMemoryError`-style helpers. Fail closed.
 - **Async:** tokio tasks, `mpsc`/`oneshot` correlation, semaphores for caps; recover poisoned locks with `unwrap_or_else(PoisonError::into_inner)`; `OnceLock` for late-installed managers in `Hub`.
 - **DI:** TS code takes `*Deps` objects (`HostDeps`, `BridgeDeps`, `ToolCtx`); `extension.ts` only wires. Tools never import `vscode` directly, they use `ToolCtx.editor/files/memory/agents/regex`.
-- **Adding a tool:** `ToolDef` in `crates/gateway/src/tools.rs` (category decides approval) → summary/review/grant rules in `governance.rs` → implementation in `CATALOG` (`extensions/workspace/src/catalog.ts`, same category) → docs `docs/tools.md`. Gateway-local tools (`browser_*`) are excluded from the host parity test; internal ops (`agent_task_*`) are not advertised.
+- **Adding a tool:** `ToolDef` in `crates/gateway/src/tools.rs` (category decides approval) → summary/review/grant rules in `governance.rs` → implementation in `CATALOG` (`extensions/codemcp/src/workspace/catalog.ts`, same category) → docs `docs/tools.md`. Gateway-local tools (`browser_*`) are excluded from the host parity test; internal ops (`agent_task_*`) are not advertised.
 - **Naming:** tools `snake_case`; wire methods dotted lowercase (`lease.set`); bridge commands versioned `codemcp.ws.v1.*` (never reuse an id); hidden test hooks `_codemcp.*` exist only when `extensionMode !== Production`.
 - **Security rules:** secrets only in SecretStorage/env of the child (never argv, URLs, settings, logs); paths via `fsguard.splitRelative` + canonical containment; credential files are never returned by read/search; user regex runs in the native linear-time engine; untrusted content (browser, agent output, memory) is marked; no OS-sandbox claims (see `docs/security.md`).
 - **Commits:** Conventional Commits with component scope (`gateway`, `mcp`, `workspace`, `ui`, `agents`, `browser`, …); describe the actual diff; never mention phases/plans/roadmap; tests ship with code; never commit secrets, local paths, logs, `.local/` or `dist-vsix/`.
 - **Editing gotcha:** with JS `String.replace`, use a replacer function when the replacement contains `$` (`$'`, `$&` corrupt code). rustfmt reflows lines, so re-read before patching strings.
 
 ## Important Files
-- Entry points: `crates/gateway/src/{main,run}.rs`, `extensions/ui/src/extension.ts`, `extensions/workspace/src/extension.ts`.
+- Entry points: `crates/gateway/src/{main,run}.rs`, `extensions/codemcp/src/extension.ts`.
 - Core: `gateway/src/{backend,hub,conn,governance,tools,config}.rs`, `coordinator/src/store.rs`, `mcp/src/server.rs`, `workspace/src/{host,catalog,fsguard,files,git,runner}.ts`, `ui/src/{bridge,coordination,approvals,models,panels}.ts`.
 - Config: `Cargo.toml` (workspace lints), `rust-toolchain.toml` (1.100.0), `rustfmt.toml`, `tsconfig.base.json`, `eslint.config.mjs`, `deny.toml`, `pnpm-workspace.yaml`, `.github/workflows/vscode-ci.yml`, `extensions/*/package.json` (contributes, `engines.vscode ^1.93.0`, extensionKind).
 

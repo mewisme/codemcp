@@ -1,7 +1,7 @@
 # Tools, approvals and security model
 
 Names, schemas and categories are defined once, in `crates/gateway/src/tools.rs`. The workspace host
-(`extensions/workspace/src/catalog.ts`) implements exactly that list (a test fails on any drift). A tool that is not
+(`extensions/codemcp/src/workspace/catalog.ts`) implements exactly that list (a test fails on any drift). A tool that is not
 listed does not exist; nothing reports success without doing the work.
 
 ## Catalogue

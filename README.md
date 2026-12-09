@@ -40,10 +40,9 @@ flowchart LR
 
 You need VS Code 1.93 or newer (or Cursor). No Rust toolchain is required: the platform packages carry the binaries.
 
-1. Download the two `.vsix` files for your platform from a release (or build them, below) and verify `SHA256SUMS.txt`.
-2. Install `codemcp-ui-<version>-<platform>.vsix` (`Extensions: Install from VSIX…`). It carries the workspace extension as
-   an extension pack; for SSH/WSL/containers the editor installs `codemcp-workspace` on the remote host, which needs the
-   matching remote platform package.
+1. Download the `.vsix` for your platform from a release (or build it, below) and verify `SHA256SUMS.txt`.
+2. Install `codemcp-<version>-<platform>.vsix` (`Extensions: Install from VSIX…`). It is the only extension; in an SSH, WSL
+   or container window the editor installs it on the remote host, which needs the package for the remote platform.
 3. Trust the workspace. Open the **CodeMCP** view and use **Activate Here**.
 4. In **MCP & Gateway**, run **Copy Local MCP Connection** and paste it into your MCP client (streamable HTTP with a
    bearer token on a loopback address).

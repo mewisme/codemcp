@@ -38,7 +38,6 @@ Decisions are in-memory metadata only.
 
 | Category | Settings |
 | --- | --- |
-| Workspace | `codemcp.bridge.companionTimeoutMs` |
 | MCP & Security | `codemcp.approvals.timeoutSeconds` (applies when the gateway next starts) |
 | Tunnels | `codemcp.openai.*`, `codemcp.cloudflare.*` (secrets are never settings) |
 | Browser | `codemcp.browser.executablePath`, `codemcp.browser.headless` |

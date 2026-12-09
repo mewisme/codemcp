@@ -22,9 +22,9 @@ gateway are platform binaries.
 
 ## Compatibility between components
 
-The UI extension, the workspace extension, the protocol package, the gateway and the native module share one version and
-protocol revision. On a mismatch the bridge reports `incompatible` (UI and Diagnostics show it) and the gateway rejects the
-connection; nothing runs across versions. Command ids are versioned (`codemcp.ws.v1.*`).
+The extension, the protocol package, the gateway and the native module share one version and protocol revision. On a
+mismatch the UI reports `incompatible` (UI and Diagnostics show it) and the gateway rejects the connection; nothing runs
+across versions.
 
 ## Publishing (manual, not done)
 
@@ -32,11 +32,14 @@ connection; nothing runs across versions. Command ids are versioned (`codemcp.ws
    VSX token (`ovsx`). Neither is stored here.
 2. Sign if you have a signing key (`vsce package --sign-key`/`vsce publish` options); the candidates are unsigned.
 3. Verify the checksums of the files you publish against `SHA256SUMS.txt` and re-run `verify:vsix` on exactly those files.
-4. Publish each platform package for both extensions (`vsce publish --packagePath <file>`; `ovsx publish <file> -p <token>`).
-   Publish the workspace extension first so the UI extension pack can resolve it.
-5. Tag and release on the `vscode` branch only; never touch `main`, its tags or the Go release workflows.
+4. Publish each platform package (`vsce publish --packagePath <file>`; `ovsx publish <file> -p <token>`).
+   5. Tag and release on the `vscode` branch only; never touch `main`, its tags or the Go release workflows.
 
 ## Install a candidate by hand
 
-`code --install-extension codemcp-workspace-<version>-<platform>.vsix` then `codemcp-ui-...vsix` (for remote hosts the
-editor installs the workspace package on the remote; give it the matching remote-platform VSIX). Reload the window.
+`code --install-extension codemcp-<version>-<platform>.vsix` (for a remote host the editor installs it on the remote; give it the
+VSIX for the remote platform). Reload the window.
+
+If you installed the earlier two-extension development builds, uninstall `mewisme.codemcp-ui` and `mewisme.codemcp-workspace`
+yourself (Extensions view → Uninstall, locally and on each remote host). Nothing removes them for you and nothing deletes their
+private storage.

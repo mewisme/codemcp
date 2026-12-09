@@ -1,13 +1,12 @@
 # Architecture
 
 ```text
-MCP clients ──(local / tunnel)──> Rust gateway (local machine, child of the UI extension)
-                                        │ newline-delimited envelopes on stdio (local IPC arrives with coordination)
-                                  UI extension (local extension host)
-                                        │ versioned command bridge: codemcp.ws.v1.hello / .call
-                                  Workspace extension (local | SSH | WSL | container host)
+MCP clients ──(local / tunnel)──> Rust gateway (child of the extension host that owns the project)
+                                        │ newline-delimited envelopes (local IPC; stdio for supervision)
+                                  CodeMCP extension (one extension host: local | SSH | WSL | container)
+                                        │ UI side ⇄ workspace runtime: in-process typed envelope
                                         │ NAPI-RS
-                                  Rust native module (validation today; context/memory/agents later)
+                                  Rust native module (edit, AST, Git, memory, agent engine)
 ```
 
 ## Envelope
@@ -20,17 +19,18 @@ Errors use one taxonomy (`NotActive`, `WorkspaceChanged`, `UntrustedWorkspace`, 
 `PayloadTooLarge`, `InvalidRequest`, `UnknownMethod`, `Internal`). The Rust crate, the TypeScript package and the NAPI
 module are all tested against `packages/protocol/fixtures/cases.json`.
 
-## Bridge guarantees
+## Workspace-runtime guarantees (in-process envelope)
 
 * `hello` binds the workspace host to the caller's window id (latest hello wins; the previous id is fenced).
 * Every reply carries the callee's activation nonce; the UI rejects replies from a different instance.
 * Requests carry absolute deadlines; the host refuses expired ones before executing.
-* Components must match exactly in version and protocol version, or the UI reports a version mismatch.
+* The gateway, the extension and the native module must match exactly in version and protocol version, or the UI reports a version mismatch.
 * The native module loads from a content-addressed copy; any failure degrades to "native module unavailable" with a
   sanitized reason (no absolute paths) and never crashes the extension host.
 
-The command bridge is not an authentication boundary against a malicious co-hosted extension (VS Code gives extensions
-no isolation from each other); it defends against collisions, stale bindings and misrouting. See ADR-0002.
+The UI and the workspace runtime are one extension, so there is no command another extension could call or impersonate
+(the earlier command bridge is gone; see ADR-0029). The gateway runs where the extension runs, so windows on one host share
+it and windows on different hosts (local and WSL, two SSH hosts) each have their own.
 
 ## Lifecycle
 
