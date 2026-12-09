@@ -1,0 +1,28 @@
+[package]
+name = "codemcp-oauth"
+description = "Single-owner OAuth 2.1 authorization server and token verifier for the CodeMCP gateway"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+repository.workspace = true
+rust-version.workspace = true
+
+[dependencies]
+serde.workspace = true
+serde_json.workspace = true
+thiserror.workspace = true
+tokio = { version = "1", features = ["rt", "macros", "time", "sync", "net"] }
+rusqlite = { version = "0.43", features = ["bundled"] }
+sha2 = "0.11"
+getrandom = "0.4"
+subtle = "2"
+url = "2"
+percent-encoding = "2"
+reqwest = { version = "0.13", default-features = false, features = ["rustls"] }
+
+[dev-dependencies]
+tokio = { version = "1", features = ["rt-multi-thread", "macros", "time", "sync", "net"] }
+axum = { version = "0.8", default-features = false, features = ["http1", "tokio"] }
+
+[lints]
+workspace = true

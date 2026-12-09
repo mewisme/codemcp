@@ -1,6 +1,6 @@
 [workspace]
 resolver = "3"
-members = ["crates/protocol", "crates/mcp", "crates/coordinator", "crates/gateway", "crates/native-workspace", "crates/openai-tunnel", "crates/cloudflare", "crates/memory", "crates/agents", "crates/browser", "crates/ast", "crates/edit", "crates/diff", "crates/vcs"]
+members = ["crates/protocol", "crates/mcp", "crates/coordinator", "crates/gateway", "crates/native-workspace", "crates/openai-tunnel", "crates/cloudflare", "crates/memory", "crates/agents", "crates/browser", "crates/ast", "crates/edit", "crates/diff", "crates/vcs", "crates/oauth"]
 
 [workspace.package]
 version = "0.1.0"

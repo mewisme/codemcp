@@ -295,9 +295,11 @@ dependencies = [
 name = "codemcp-agents"
 version = "0.1.0"
 dependencies = [
+ "codemcp-protocol",
  "getrandom 0.4.4",
  "jsonschema",
  "rusqlite",
+ "serde",
  "serde_json",
  "sha2 0.11.3",
  "thiserror",
@@ -462,6 +464,24 @@ dependencies = [
  "regex",
  "serde_json",
  "tokio",
+]
+
+[[package]]
+name = "codemcp-oauth"
+version = "0.1.0"
+dependencies = [
+ "axum",
+ "getrandom 0.4.4",
+ "percent-encoding",
+ "reqwest",
+ "rusqlite",
+ "serde",
+ "serde_json",
+ "sha2 0.11.3",
+ "subtle",
+ "thiserror",
+ "tokio",
+ "url",
 ]
 
 [[package]]
