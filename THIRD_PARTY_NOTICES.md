@@ -1,0 +1,47 @@
+# Third-party notices
+
+CodeMCP is MIT licensed (`LICENSE`). Parts of it were derived from other projects; their licences and copyright
+notices are reproduced here and in the crate directories named below. The machine-readable inventory, with exact
+upstream commits and a description of every change, is `docs/audit/upstream-sources.md`.
+
+## Oh My Pi (`can1357/oh-my-pi`), MIT
+
+Used in `crates/diff` (the diff primitives) and `crates/ast` (the language registry and the symbol outline extractor),
+forked from commit `9fb37e220c7933149cbd452816ec70d8acda9265` with changes listed in the inventory.
+
+```
+MIT License
+
+Copyright (c) 2025 Mario Zechner
+Copyright (c) 2025-2026 Can Bölük
+Copyright (c) 2026 Stencil Labs, Inc.
+
+Permission is hereby granted, free of charge, to any person obtaining a copy
+of this software and associated documentation files (the "Software"), to deal
+in the Software without restriction, including without limitation the rights
+to use, copy, modify, merge, publish, distribute, sublicense, and/or sell
+copies of the Software, and to permit persons to whom the Software is
+furnished to do so, subject to the following conditions:
+
+The above copyright notice and this permission notice shall be included in all
+copies or substantial portions of the Software.
+
+THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
+IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
+FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
+AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
+LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
+OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
+SOFTWARE.
+```
+
+## stencil-hq/wasm-grammars (release v1), MIT
+
+Compiled tree-sitter grammars are **not bundled**. One module is downloaded only when the user approves an explicit
+request, and it is verified against the size and SHA-256 pinned in `crates/ast/src/language/wasm_grammars.rs`. Each
+grammar carries its own upstream notice.
+
+## Dependencies
+
+Rust crate and npm dependency licences are checked by `cargo deny check` and `pnpm audit`; the full dependency list with
+versions is in the SBOM produced with each build (`dist-vsix/sbom.json`).

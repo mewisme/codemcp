@@ -26,6 +26,7 @@
     "versions:set": "node scripts/sync-versions.mjs --set",
     "package": "node scripts/package.mjs",
     "audit": "pnpm audit --prod && cargo deny check",
+    "verify:notices": "node scripts/verify-notices.mjs",
     "verify:vsix": "node scripts/verify-vsix.mjs",
     "release:manifest": "node scripts/release.mjs"
   },
@@ -40,6 +41,7 @@
     "jszip": "^3.10.2",
     "typescript": "~6.0.3",
     "typescript-eslint": "^8.75.0",
-    "vitest": "^5.1.2"
+    "vitest": "^5.1.2",
+    "yaml": "^2.9.1"
   }
 }

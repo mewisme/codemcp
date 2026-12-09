@@ -56,6 +56,7 @@ for (const f of files) {
   if (mf.scripts || mf.private) fail(f, "scripts/private left in the manifest");
   if (JSON.stringify(mf.dependencies ?? {}).includes("workspace:")) fail(f, "workspace: specifier in dependencies");
   if (!names.some((n) => /^extension\/LICENSE/i.test(n))) fail(f, "no LICENSE");
+  if (!names.includes("extension/THIRD_PARTY_NOTICES.md")) fail(f, "no THIRD_PARTY_NOTICES.md");
   // every native module ships with an integrity record that matches it (the extension refuses to load it otherwise)
   for (const n of names.filter((x) => /^extension\/native\/.+\.node$/.test(x))) {
     const rec = zip.file(`${n}.sha256`);

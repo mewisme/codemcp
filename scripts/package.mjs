@@ -25,6 +25,7 @@ for (const s of specs) {
   mkdirSync(stage, { recursive: true });
   for (const f of ["package.json", "README.md"]) cpSync(join(src, f), join(stage, f));
   cpSync(join(root, "LICENSE"), join(stage, "LICENSE"));
+  cpSync(join(root, "THIRD_PARTY_NOTICES.md"), join(stage, "THIRD_PARTY_NOTICES.md"));
   cpSync(join(src, "dist", "extension.js"), join(stage, "dist", "extension.js"));
   if (existsSync(join(src, "media"))) cpSync(join(src, "media"), join(stage, "media"), { recursive: true });
   for (const [dir, file] of s.keep) {
