@@ -1,0 +1,275 @@
+/* global fetch */
+// Drives a REAL desktop VS Code window over the Chromium DevTools protocol (the editor's own --remote-debugging-port):
+// launches it with a throw-away profile and the extension, sets window size, theme and sidebar width, runs commands and takes
+// screenshots of what the editor actually renders. Nothing here is a mock: the pictures are the workbench, the Activity Bar views
+// and the Control Center webview as a user sees them.
+import { spawn } from "node:child_process";
+import { cpSync, existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { dirname, join, resolve } from "node:path";
+import { fileURLToPath } from "node:url";
+
+const here = dirname(fileURLToPath(import.meta.url));
+export const root = resolve(here, "../..");
+export const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
+
+export const THEMES = { dark: "Default Dark Modern", light: "Default Light Modern", hc: "Default High Contrast", hcLight: "Default High Contrast Light" };
+
+/** Minimal CDP session over a WebSocket. */
+class Cdp {
+  constructor(ws) {
+    this.ws = ws;
+    this.n = 0;
+    this.pending = new Map();
+    ws.addEventListener("message", (ev) => {
+      const m = JSON.parse(String(ev.data));
+      if (m.id && this.pending.has(m.id)) {
+        const { ok, fail } = this.pending.get(m.id);
+        this.pending.delete(m.id);
+        if (m.error) fail(new Error(`${m.error.message}`)); else ok(m.result);
+      }
+    });
+  }
+  static async open(url) {
+    const ws = new WebSocket(url);
+    await new Promise((ok, fail) => { ws.addEventListener("open", ok, { once: true }); ws.addEventListener("error", () => fail(new Error(`cannot connect to ${url}`)), { once: true }); });
+    return new Cdp(ws);
+  }
+  send(method, params = {}) {
+    const id = ++this.n;
+    this.ws.send(JSON.stringify({ id, method, params }));
+    return new Promise((ok, fail) => { this.pending.set(id, { ok, fail }); setTimeout(() => { if (this.pending.delete(id)) fail(new Error(`${method} timed out`)); }, 30000); });
+  }
+  close() { try { this.ws.close(); } catch { /* closed */ } }
+}
+
+/**
+ * Starts the editor. `vscodeExe`: the Code.exe of a @vscode/test-electron download; `extensionDevelopmentPath` or `vsix`
+ * (installed into the profile) selects what is under test.
+ */
+export async function launch(o) {
+  const port = o.port ?? 9400 + Math.floor(Math.random() * 400);
+  const work = mkdtempSync(join(tmpdir(), "codemcp-vis-"));
+  const user = join(work, "user");
+  const ext = join(work, "ext");
+  mkdirSync(join(user, "User"), { recursive: true });
+  const folder = o.folder ?? join(work, "demo-project");
+  if (!o.folder) cpSync(join(root, "integration-tests/fixtures/workspace"), folder, { recursive: true });
+  const settings = {
+    "workbench.colorTheme": THEMES[o.theme ?? "dark"],
+    "workbench.startupEditor": "none",
+    "workbench.tips.enabled": false,
+    "workbench.welcomePage.walkthroughs.openOnInstall": false,
+    "workbench.secondarySideBar.defaultVisibility": "hidden",
+    "chat.disableAIFeatures": true,
+    "chat.commandCenter.enabled": false,
+    "security.workspace.trust.enabled": false,
+    "telemetry.telemetryLevel": "off",
+    "update.mode": "none",
+    "extensions.autoUpdate": false,
+    "extensions.ignoreRecommendations": true,
+    "window.titleBarStyle": "custom",
+    "window.dialogStyle": "custom",
+    "window.restoreWindows": "none",
+    "codemcp.browser.headless": true,
+    ...(o.settings ?? {}),
+  };
+  writeFileSync(join(user, "User", "settings.json"), JSON.stringify(settings, null, 2));
+  const base = [`--user-data-dir=${user}`, `--extensions-dir=${ext}`, "--disable-workspace-trust", "--skip-welcome", "--skip-release-notes", "--disable-telemetry"];
+  const cli = join(dirname(o.vscodeExe), "bin", process.platform === "win32" ? "code.cmd" : "code");
+  if (o.vsix) {
+    await new Promise((ok, fail) => {
+      const p = spawn(cli, [...base, "--install-extension", o.vsix], { shell: process.platform === "win32", stdio: "ignore" });
+      p.on("exit", (c) => (c === 0 ? ok() : fail(new Error(`install exited ${c}`))));
+    });
+  }
+  const args = [...base, `--remote-debugging-port=${port}`, "--new-window", ...(o.extensionDevelopmentPath ? [`--extensionDevelopmentPath=${o.extensionDevelopmentPath}`] : []), "--disable-gpu", folder];
+  const proc = spawn(o.vscodeExe, args, { stdio: "ignore", env: { ...process.env, CODEMCP_STATE_DIR: join(work, "state"), CODEMCP_VISUAL_FIXTURE: join(work, "fixture.json"), ...(o.env ?? {}) } });
+  const ed = { port, work, proc, folder, closed: false, settingsPath: join(user, "User", "settings.json"), fixturePath: join(work, "fixture.json") };
+  // wait for the workbench page
+  let page;
+  for (let i = 0; i < 120 && !page; i++) {
+    await sleep(500);
+    try {
+      const list = await (await fetch(`http://127.0.0.1:${port}/json/list`)).json();
+      page = list.find((t) => t.type === "page" && /workbench/.test(t.url));
+    } catch { /* not up yet */ }
+  }
+  if (!page) { await close(ed); throw new Error("the workbench window did not appear"); }
+  ed.page = page;
+  ed.cdp = await Cdp.open(page.webSocketDebuggerUrl);
+  await ed.cdp.send("Page.enable");
+  await ed.cdp.send("Runtime.enable");
+  await waitFor(ed, () => `!!document.querySelector('.monaco-workbench .part.activitybar')`, 60000);
+  if (o.width) await resize(ed, o.width, o.height ?? 900);
+  return ed;
+}
+
+export async function evaluate(ed, expression) {
+  const r = await ed.cdp.send("Runtime.evaluate", { expression, returnByValue: true, awaitPromise: true });
+  if (r.exceptionDetails) throw new Error(`evaluate failed: ${r.exceptionDetails.text} ${r.exceptionDetails.exception?.description ?? ""}`);
+  return r.result.value;
+}
+
+export async function waitFor(ed, expr, ms = 15000, what = expr) {
+  const end = Date.now() + ms;
+  while (Date.now() < end) {
+    try { const v = await evaluate(ed, typeof expr === "function" ? expr() : expr); if (v) return v; } catch { /* retry */ }
+    await sleep(250);
+  }
+  throw new Error(`timed out waiting for ${typeof what === "function" ? what() : what}`);
+}
+
+/** Electron has no window-bounds API over CDP: an emulated viewport re-lays out the whole workbench at that size. */
+export async function resize(ed, width, height) {
+  await ed.cdp.send("Emulation.setDeviceMetricsOverride", { width, height, deviceScaleFactor: 1, mobile: false });
+  await sleep(600);
+}
+
+const mods = { ctrl: 2, shift: 8, alt: 1 };
+export async function key(ed, k, { ctrl, shift, alt, code, vk, text } = {}) {
+  const modifiers = (ctrl ? mods.ctrl : 0) | (shift ? mods.shift : 0) | (alt ? mods.alt : 0);
+  const base = { modifiers, key: k, code: code ?? k, windowsVirtualKeyCode: vk ?? 0 };
+  // Enter and Space activate a button on the character event, so they need `text`.
+  await ed.cdp.send("Input.dispatchKeyEvent", text ? { type: "keyDown", text, ...base } : { type: "rawKeyDown", ...base });
+  await ed.cdp.send("Input.dispatchKeyEvent", { type: "keyUp", ...base });
+}
+export const typeText = (ed, text) => ed.cdp.send("Input.insertText", { text });
+
+/** Runs a command through the Command Palette by its title (what a user would type). */
+export async function runCommand(ed, title) {
+  // A focused webview keeps the keystrokes; put the focus back on the workbench itself (an empty stretch of the status bar).
+  const sb = await rectOf(ed, ".part.statusbar");
+  if (sb) await click(ed, sb.x + sb.width * 0.62, sb.y + sb.height / 2);
+  await sleep(200);
+  await key(ed, "p", { ctrl: true, shift: true, code: "KeyP", vk: 80 });
+  await waitFor(ed, `!!document.querySelector('.quick-input-widget:not([style*="display: none"]) input')`, 8000, "the command palette");
+  await sleep(250);
+  await typeText(ed, `>${title}`);
+  await sleep(700);
+  await key(ed, "Enter", { code: "Enter", vk: 13 });
+  await sleep(900);
+}
+
+export async function click(ed, x, y) {
+  await ed.cdp.send("Input.dispatchMouseEvent", { type: "mouseMoved", x, y });
+  await ed.cdp.send("Input.dispatchMouseEvent", { type: "mousePressed", x, y, button: "left", clickCount: 1 });
+  await ed.cdp.send("Input.dispatchMouseEvent", { type: "mouseReleased", x, y, button: "left", clickCount: 1 });
+}
+
+export async function rectOf(ed, selector) {
+  return evaluate(ed, `(() => { const e = document.querySelector(${JSON.stringify(selector)}); if (!e) return null; const r = e.getBoundingClientRect(); return { x: r.x, y: r.y, width: r.width, height: r.height, right: r.right, bottom: r.bottom }; })()`);
+}
+
+/** Drags the sash at the sidebar's right edge. The editor clamps to its own minimum width. */
+export async function setSidebarWidth(ed, width) {
+  const r = await rectOf(ed, ".monaco-workbench .part.sidebar");
+  if (!r) throw new Error("no sidebar");
+  const y = r.y + r.height / 2;
+  const from = r.right;
+  const to = r.x + width;
+  await ed.cdp.send("Input.dispatchMouseEvent", { type: "mouseMoved", x: from, y });
+  await ed.cdp.send("Input.dispatchMouseEvent", { type: "mousePressed", x: from, y, button: "left", clickCount: 1 });
+  for (let i = 1; i <= 8; i++) await ed.cdp.send("Input.dispatchMouseEvent", { type: "mouseMoved", x: from + ((to - from) * i) / 8, y, buttons: 1 });
+  await ed.cdp.send("Input.dispatchMouseEvent", { type: "mouseReleased", x: to, y, button: "left", clickCount: 1 });
+  await sleep(500);
+  return (await rectOf(ed, ".monaco-workbench .part.sidebar")).width;
+}
+
+export async function screenshot(ed, file, clip) {
+  mkdirSync(dirname(file), { recursive: true });
+  const r = await ed.cdp.send("Page.captureScreenshot", { format: "png", ...(clip ? { clip: { ...clip, scale: 1 } } : {}) });
+  writeFileSync(file, Buffer.from(r.data, "base64"));
+  return file;
+}
+
+/** The webview frames the editor hosts (Control Center): each is its own DevTools target. */
+export async function webviewTargets(ed) {
+  const list = await (await fetch(`http://127.0.0.1:${ed.port}/json/list`)).json();
+  return list.filter((t) => t.type === "iframe" || t.type === "webview" || /vscode-webview/.test(t.url));
+}
+
+export async function close(ed) {
+  if (ed.closed) return;
+  ed.closed = true;
+  try { ed.cdp?.close(); } catch { /* gone */ }
+  await sleep(500);
+  if (ed.proc?.pid) {
+    await new Promise((ok) => { const p = spawn("taskkill", ["/pid", String(ed.proc.pid), "/T", "/F"], { stdio: "ignore" }); p.on("exit", ok); p.on("error", ok); });
+  }
+  await sleep(800);
+  try { rmSync(ed.work, { recursive: true, force: true }); } catch { /* still locked: temp */ }
+}
+
+export const vscodeExePath = (version = "1.149.1") => {
+  const p = join(root, "integration-tests/.vscode-test", `vscode-win32-x64-archive-${version}`, "Code.exe");
+  if (!existsSync(p)) throw new Error(`download it first: ${p}`);
+  return p;
+};
+
+/** Opens an Activity Bar container the way a user does: clicking its icon. */
+export async function openActivity(ed, label) {
+  const r = await evaluate(ed, `(() => { const e = [...document.querySelectorAll('.part.activitybar .action-item .action-label')].find((x) => (x.getAttribute('aria-label') || '').startsWith(${JSON.stringify(label)})); if (!e) return null; const b = e.getBoundingClientRect(); return { x: b.x + b.width / 2, y: b.y + b.height / 2, checked: e.closest('.action-item').classList.contains('checked') }; })()`);
+  if (!r) throw new Error(`no Activity Bar item "${label}"`);
+  if (!r.checked) await click(ed, r.x, r.y);
+  await sleep(1200);
+}
+
+/** Calls a tool of the real MCP endpoint of the running gateway (what an MCP client does). */
+export async function mcp(ed, name, args = {}) {
+  const { readFileSync } = await import("node:fs");
+  const ep = JSON.parse(readFileSync(join(ed.work, "state", "mcp-endpoint.json"), "utf8"));
+  const r = await fetch(ep.url, { method: "POST", headers: { "content-type": "application/json", accept: "application/json, text/event-stream", authorization: `Bearer ${ep.token}`, "mcp-protocol-version": "2026-07-28", "mcp-method": "tools/call", "mcp-name": name }, body: JSON.stringify({ jsonrpc: "2.0", id: 1, method: "tools/call", params: { name, arguments: args, _meta: { "io.modelcontextprotocol/protocolVersion": "2026-07-28" } } }) });
+  return (await r.json()).result;
+}
+
+/** Presses a button of the editor's modal dialog (the native approval and confirmation prompts) like a user would. */
+export async function answerDialog(ed, label, ms = 15000) {
+  await waitFor(ed, `[...document.querySelectorAll('.monaco-dialog-box .dialog-buttons .monaco-button')].some((b) => b.textContent.trim() === ${JSON.stringify(label)})`, ms, `a dialog with "${label}"`);
+  const r = await evaluate(ed, `(() => { const b = [...document.querySelectorAll('.monaco-dialog-box .dialog-buttons .monaco-button')].find((x) => x.textContent.trim() === ${JSON.stringify(label)}); const r = b.getBoundingClientRect(); return { x: r.x + r.width / 2, y: r.y + r.height / 2 }; })()`);
+  await click(ed, r.x, r.y);
+  await sleep(500);
+}
+
+export const dialogText = (ed) => evaluate(ed, `(() => { const d = document.querySelector('.monaco-dialog-box'); return d ? d.innerText : null; })()`);
+
+/** Switches the color theme of the running window by editing its settings; the editor applies it live. */
+export async function setTheme(ed, theme) {
+  const s = JSON.parse(readFileSync(ed.settingsPath, "utf8"));
+  s["workbench.colorTheme"] = THEMES[theme];
+  writeFileSync(ed.settingsPath, JSON.stringify(s, null, 2));
+  const cls = { dark: "vs-dark", light: "vs", hc: "hc-black", hcLight: "hc-light" }[theme];
+  await waitFor(ed, `document.querySelector('.monaco-workbench').classList.contains('${cls}')`, 20000, `theme ${theme}`);
+  await sleep(1200);
+}
+
+/** Replaces parts of the shown state with a fixture (development builds only; see src/ui/presentation/fixture.ts). */
+export async function setFixture(ed, patch) {
+  writeFileSync(ed.fixturePath, patch === undefined ? "" : JSON.stringify(patch));
+  await sleep(1400);
+}
+
+/** The Control Center frame as its own DevTools session, for measuring what the page really laid out. */
+export async function pageSession(ed) {
+  const list = await (await fetch(`http://127.0.0.1:${ed.port}/json/list`)).json();
+  const t = list.find((x) => x.type === "iframe" && /vscode-webview/.test(x.url));
+  if (!t) return undefined;
+  const cdp = await Cdp.open(t.webSocketDebuggerUrl);
+  await cdp.send("Runtime.enable");
+  return { cdp, eval: async (expr) => { const r = await cdp.send("Runtime.evaluate", { expression: `(() => { const D = (document.querySelector("iframe")?.contentDocument) ?? document; const W = (document.querySelector("iframe")?.contentWindow) ?? window; return (function (document, window) { return (${expr}); })(D, W); })()`, returnByValue: true, awaitPromise: true }); if (r.exceptionDetails) throw new Error(r.exceptionDetails.exception?.description ?? r.exceptionDetails.text); return r.result.value; }, close: () => cdp.close() };
+}
+
+/** Clicks a row of a sidebar tree by the start of its accessible label, like a user pointing at it. */
+export async function clickRow(ed, labelPrefix) {
+  const r = await evaluate(ed, `(() => { const row = [...document.querySelectorAll('.part.sidebar .monaco-list-row')].find((x) => (x.getAttribute('aria-label') || '').startsWith(${JSON.stringify(labelPrefix)})); if (!row) return null; const b = row.getBoundingClientRect(); return { x: b.x + Math.min(b.width / 2, 120), y: b.y + b.height / 2 }; })()`);
+  if (!r) throw new Error(`no sidebar row "${labelPrefix}"`);
+  await click(ed, r.x, r.y);
+  await sleep(900);
+}
+
+/** The counters the extension writes while a fixture is attached (fetches, change notifications, tree redraws). */
+export function stats(ed) {
+  try { return JSON.parse(readFileSync(`${ed.fixturePath}.stats.json`, "utf8")); } catch { return undefined; }
+}
+
+export const endpointToken = (ed) => { try { return JSON.parse(readFileSync(join(ed.work, "state", "mcp-endpoint.json"), "utf8")).token; } catch { return undefined; } };
