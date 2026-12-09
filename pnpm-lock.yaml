@@ -194,6 +194,9 @@ importers:
       '@types/vscode':
         specifier: 1.93.0
         version: 1.93.0
+      '@vscode/codicons':
+        specifier: 0.0.46-24
+        version: 0.0.46-24
       '@vscode/test-electron':
         specifier: ^3.1.0
         version: 3.1.0
@@ -862,6 +865,9 @@ packages:
 
   '@vitest/spy@5.1.2':
     resolution: {integrity: sha512-PQl0/3+p9GaY71+MHywN6oyHfLhVDD5kcbm7oNRldA2F0ExMU3S8RQdnpteJ9gFAdK5P6KCgE6LqCpUgy57KzA==}
+
+  '@vscode/codicons@0.0.46-24':
+    resolution: {integrity: sha512-KIDWUYxG6eh+DHRg+3G4bS487T+g1ZkLfB4HylOBbCcHsvLdfLMRM/m92DS1Ljhi8nglLr9ucwwWhHTEAC+DpA==}
 
   '@vscode/test-electron@3.1.0':
     resolution: {integrity: sha512-CRqv5u+YYoseuNVJ6Tyo4k0sF0mx4qnKMihRB0PjsUF8Dc0WKtCXo6CNL6nWWm5esfFQsQA/pejMj4ZbpJVLTw==}
@@ -2630,6 +2636,8 @@ snapshots:
       vite: 8.4.1(@types/node@22.20.7)(esbuild@0.28.2)(yaml@2.9.1)
 
   '@vitest/spy@5.1.2': {}
+
+  '@vscode/codicons@0.0.46-24': {}
 
   '@vscode/test-electron@3.1.0':
     dependencies:

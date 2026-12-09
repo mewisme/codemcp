@@ -1,0 +1,193 @@
+// The Control Center: one editor tab that shows the same facts as the sidebar, in more room. The page is only a renderer. It is
+// created with local assets, a strict CSP and a per-load nonce, it can send four kinds of message (decoded strictly), and every
+// button maps through the allowlist in presentation/actions.ts to an existing extension command, which asks for its own
+// confirmation. Nothing here approves, signs in, restarts or deletes by itself.
+import { randomBytes } from "node:crypto";
+import * as vscode from "vscode";
+import { sanitizeDiagnostic } from "@codemcp/protocol";
+import { ACTIONS, isRoute, type ActionId, type Route } from "./presentation/actions.js";
+import type { HostMessage } from "./presentation/blocks.js";
+import { freshView, pageOf, shellOf, topicsFor, type ViewState } from "./presentation/pages.js";
+import { decodeWebviewMessage } from "./presentation/protocol.js";
+import type { PresentationStore } from "./presentation/store.js";
+
+export const CONTROL_CENTER_TYPE = "codemcp.controlCenter";
+const TARGET = /^[A-Za-z0-9._:-]{1,80}$/;
+const AGENT_FILTERS = ["all", "needs", "active", "blocked", "finished"] as const;
+
+export interface ControlCenterDeps {
+  store: PresentationStore;
+  extensionUri: vscode.Uri;
+  log(line: string): void;
+  /** Runs an extension command by id (the same ones the sidebar and the Command Palette use). */
+  run(command: string, ...args: unknown[]): Thenable<unknown>;
+}
+
+export function pageHtml(webview: Pick<vscode.Webview, "cspSource" | "asWebviewUri">, uri: (...p: string[]) => vscode.Uri, nonce: string): string {
+  const css = webview.asWebviewUri(uri("media", "control-center.css"));
+  const icons = webview.asWebviewUri(uri("media", "codicons", "codicon.css"));
+  const js = webview.asWebviewUri(uri("dist", "webview", "control-center.js"));
+  const csp = [`default-src 'none'`, `style-src ${webview.cspSource}`, `font-src ${webview.cspSource}`, `script-src 'nonce-${nonce}'`, `img-src ${webview.cspSource}`, `form-action 'none'`, `base-uri 'none'`].join("; ");
+  return `<!doctype html>
+<html lang="en"><head><meta charset="utf-8"><meta http-equiv="Content-Security-Policy" content="${csp}"><meta name="viewport" content="width=device-width, initial-scale=1">
+<title>CodeMCP Control Center</title><link rel="stylesheet" href="${icons}"><link rel="stylesheet" href="${css}"></head>
+<body><div id="app" aria-busy="true"><p style="padding:16px">Loading…</p></div><div id="live" class="live" role="status" aria-live="polite"></div>
+<script nonce="${nonce}" src="${js}"></script></body></html>`;
+}
+
+export class ControlCenter implements vscode.Disposable, vscode.WebviewPanelSerializer {
+  private panel: vscode.WebviewPanel | undefined;
+  private route: Route = "overview";
+  private view: ViewState = freshView();
+  private seq = 0;
+  private lastSig = "";
+  private watch: { set(t: ReturnType<typeof topicsFor>): void; dispose(): void } | undefined;
+  private subs: vscode.Disposable[] = [];
+  private pending: ReturnType<typeof setTimeout> | undefined;
+  private dropped = 0;
+  private handled = 0;
+
+  constructor(private readonly d: ControlCenterDeps) {}
+
+  /** Opens or reveals the tab. `route` and `target` come from callers outside this class and are validated here. */
+  open(route?: unknown, target?: unknown): void {
+    if (isRoute(route)) this.route = route;
+    if (this.route === "agents" && typeof target === "string") this.selectAgent(target);
+    if (this.panel) {
+      this.panel.reveal(undefined, false);
+      this.show();
+      return;
+    }
+    this.attach(vscode.window.createWebviewPanel(CONTROL_CENTER_TYPE, "CodeMCP", { viewColumn: vscode.ViewColumn.Active, preserveFocus: false }, this.options()));
+  }
+
+  /** Restores the tab after a window reload: only the section is remembered, nothing else is stored in the page. */
+  deserializeWebviewPanel(panel: vscode.WebviewPanel, state: unknown): Thenable<void> {
+    const route: unknown = typeof state === "object" && state !== null ? Reflect.get(state, "route") : undefined;
+    if (isRoute(route)) this.route = route;
+    if (this.panel) { panel.dispose(); return Promise.resolve(); }
+    panel.webview.options = this.options();
+    this.attach(panel);
+    return Promise.resolve();
+  }
+
+  private options(): vscode.WebviewPanelOptions & vscode.WebviewOptions {
+    return { enableScripts: true, enableCommandUris: false, enableForms: false, retainContextWhenHidden: false, localResourceRoots: [vscode.Uri.joinPath(this.d.extensionUri, "media"), vscode.Uri.joinPath(this.d.extensionUri, "dist", "webview")] };
+  }
+
+  private attach(panel: vscode.WebviewPanel): void {
+    this.panel = panel;
+    panel.title = "CodeMCP";
+    panel.iconPath = vscode.Uri.joinPath(this.d.extensionUri, "media", "codemcp.svg");
+    panel.webview.html = pageHtml(panel.webview, (...p) => vscode.Uri.joinPath(this.d.extensionUri, ...p), randomBytes(16).toString("base64"));
+    this.watch = this.d.store.watch(panel.visible ? topicsFor(this.route) : []);
+    this.subs.push(
+      panel.webview.onDidReceiveMessage((raw: unknown) => { void this.onMessage(raw); }),
+      panel.onDidChangeViewState(() => { this.watch?.set(panel.visible ? topicsFor(this.route) : []); if (panel.visible) { void this.d.store.fetch(topicsFor(this.route)); this.post(true); } }),
+      panel.onDidDispose(() => this.release()),
+      this.d.store.onDidChange(() => this.schedule()),
+    );
+  }
+
+  private release(): void {
+    if (this.pending) clearTimeout(this.pending);
+    this.pending = undefined;
+    this.watch?.dispose();
+    this.watch = undefined;
+    for (const s of this.subs) s.dispose();
+    this.subs = [];
+    this.panel = undefined;
+    this.lastSig = "";
+  }
+
+  private show(): void {
+    this.watch?.set(topicsFor(this.route));
+    void this.d.store.fetch(topicsFor(this.route));
+    this.post(true);
+  }
+
+  /** Coalesces bursts of changes into one redraw. */
+  private schedule(): void {
+    if (!this.panel?.visible || this.pending) return;
+    this.pending = setTimeout(() => { this.pending = undefined; this.post(false); }, 80);
+  }
+
+  private post(force: boolean): void {
+    const panel = this.panel;
+    if (!panel?.visible) return;
+    const st = this.d.store.state();
+    const shell = shellOf(st, this.route);
+    const page = pageOf(this.route, st, this.view);
+    const sig = JSON.stringify([shell, page]);
+    if (!force && sig === this.lastSig) return;
+    this.lastSig = sig;
+    void panel.webview.postMessage({ type: "state", seq: ++this.seq, shell, page } satisfies HostMessage);
+  }
+
+  private notice(level: "info" | "error", text: string): void {
+    void this.panel?.webview.postMessage({ type: "notice", level, text: sanitizeDiagnostic(text).slice(0, 300) } satisfies HostMessage);
+  }
+
+  private navigate(route: Route): void {
+    this.route = route;
+    this.show();
+  }
+
+  private selectAgent(id: string): void {
+    if (!TARGET.test(id)) return;
+    this.route = "agents";
+    this.view = { ...this.view, selectedAgent: id };
+  }
+
+  /** How many page messages were refused and how many were acted on (for tests and diagnostics). */
+  counters(): { ccDropped: number; ccHandled: number; ccOpen: number } {
+    return { ccDropped: this.dropped, ccHandled: this.handled, ccOpen: this.panel ? 1 : 0 };
+  }
+
+  /** The one entry for everything the page sends. */
+  receive(raw: unknown): Promise<void> {
+    return this.onMessage(raw);
+  }
+
+  private async onMessage(raw: unknown): Promise<void> {
+    const m = decodeWebviewMessage(raw);
+    if (!m) { this.dropped++; this.d.log("control center: a malformed page message was dropped"); return; }
+    this.handled++;
+    switch (m.type) {
+      case "ready": this.show(); return;
+      case "navigate": this.navigate(m.route); return;
+      case "filter": this.view = { ...this.view, activityFilter: m.value }; this.post(false); return;
+      case "action": await this.act(m.action, m.target); return;
+    }
+  }
+
+  private async act(action: ActionId, target: string | undefined): Promise<void> {
+    const spec = ACTIONS[action];
+    const st = this.d.store.state();
+    if (spec.kind === "ui") {
+      if (spec.ui === "select-agent" && target && st.agents?.some((a) => a.agentId === target)) { this.selectAgent(target); this.post(true); }
+      else if (spec.ui === "filter-agents" && target && (AGENT_FILTERS as readonly string[]).includes(target)) { this.view = { ...this.view, agentFilter: target as ViewState["agentFilter"] }; this.post(true); }
+      else this.notice("error", "That item is no longer available.");
+      return;
+    }
+    let arg: string | undefined;
+    if ("target" in spec) {
+      const known = spec.target === "agent" ? st.agents?.some((a) => a.agentId === target) : st.providers?.some((p) => p.id === target) || (spec.command === "codemcp.provider.login" && st.agents?.some((a) => a.provider === target));
+      if (!target || !known) { this.notice("error", "That item is no longer available. The view was refreshed."); void this.d.store.fetch(topicsFor(this.route)); return; }
+      arg = target;
+    }
+    try {
+      await (arg === undefined ? this.d.run(spec.command) : this.d.run(spec.command, arg));
+    } catch (e) {
+      this.notice("error", `Could not complete that: ${e instanceof Error ? e.message : "request failed"}`);
+    }
+    await this.d.store.fetch(topicsFor(this.route)).catch(() => undefined);
+    this.post(true);
+  }
+
+  dispose(): void {
+    const p = this.panel;
+    this.release();
+    p?.dispose();
+  }
+}

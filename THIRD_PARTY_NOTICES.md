@@ -41,6 +41,13 @@ Compiled tree-sitter grammars are **not bundled**. One module is downloaded only
 request, and it is verified against the size and SHA-256 pinned in `crates/ast/src/language/wasm_grammars.rs`. Each
 grammar carries its own upstream notice.
 
+## @vscode/codicons, CC BY 4.0 (icons) and MIT (code)
+
+The Control Center page loads the editor's icon font from the extension itself (`media/codicons/codicon.ttf`, copied from the
+`@vscode/codicons` package at build time). Copyright (c) Microsoft Corporation. The icons are licensed under Creative Commons
+Attribution 4.0 International (https://creativecommons.org/licenses/by/4.0/); the licence text ships as `media/codicons/LICENSE`.
+The font is used unmodified.
+
 ## Dependencies
 
 Rust crate and npm dependency licences are checked by `cargo deny check` and `pnpm audit`; the full dependency list with

@@ -1,7 +1,7 @@
 // Bundles the extension with esbuild. The component version comes from the extension's own package.json so a
 // build can never disagree with its manifest (runtime compares it with the gateway and the native module).
 import { build } from "esbuild";
-import { readFileSync } from "node:fs";
+import { cpSync, mkdirSync, readFileSync } from "node:fs";
 import { dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 
@@ -22,3 +22,20 @@ await build({
   define: { __COMPONENT_VERSION__: JSON.stringify(pkg.version) },
   logLevel: "info",
 });
+
+// The Control Center page: a browser bundle (no Node, no network) plus the editor's icon font, both loaded from the extension itself.
+await build({
+  entryPoints: [join(dir, "webview", "control-center.ts")],
+  outfile: join(dir, "dist", "webview", "control-center.js"),
+  bundle: true,
+  platform: "browser",
+  format: "iife",
+  target: "es2022",
+  sourcemap: false,
+  minify: false,
+  legalComments: "none",
+  logLevel: "info",
+});
+const codicons = join(root, "node_modules", "@vscode", "codicons");
+mkdirSync(join(dir, "media", "codicons"), { recursive: true });
+for (const f of ["dist/codicon.css", "dist/codicon.ttf", "LICENSE"]) cpSync(join(codicons, f), join(dir, "media", "codicons", f.split("/").pop()));

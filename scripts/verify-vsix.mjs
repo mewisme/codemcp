@@ -58,6 +58,13 @@ for (const f of files) {
   if (mf.enabledApiProposals) fail(f, "proposed APIs must not be required");
   if (mf.scripts || mf.private) fail(f, "scripts/private left in the manifest");
   if (JSON.stringify(mf.dependencies ?? {}).includes("workspace:")) fail(f, "workspace: specifier in dependencies");
+  // The Control Center page: local assets only, and its script must not be able to inject markup, evaluate strings or reach the network.
+  for (const need of ["extension/dist/webview/control-center.js", "extension/media/control-center.css", "extension/media/codicons/codicon.css", "extension/media/codicons/codicon.ttf", "extension/media/codicons/LICENSE"]) if (!names.includes(need)) fail(f, `missing ${need}`);
+  const page = zip.file("extension/dist/webview/control-center.js");
+  if (page) {
+    const js = await page.async("string");
+    for (const [re, why] of [[/\binnerHTML\b|\bouterHTML\b|\binsertAdjacentHTML\b|\bdocument\.write\b/, "markup injection"], [/\beval\s*\(|new Function\s*\(/, "string evaluation"], [/\bfetch\s*\(|XMLHttpRequest|new WebSocket|importScripts|navigator\.sendBeacon/, "network access"], [/https?:\/\//, "a remote URL"]]) if (re.test(js)) fail(f, `the Control Center script contains ${why}`);
+  }
   if (!names.some((n) => /^extension\/LICENSE/i.test(n))) fail(f, "no LICENSE");
   if (!names.includes("extension/THIRD_PARTY_NOTICES.md")) fail(f, "no THIRD_PARTY_NOTICES.md");
   // every native module ships with an integrity record that matches it (the extension refuses to load it otherwise)

@@ -27,6 +27,7 @@ for (const s of specs) {
   cpSync(join(root, "LICENSE"), join(stage, "LICENSE"));
   cpSync(join(root, "THIRD_PARTY_NOTICES.md"), join(stage, "THIRD_PARTY_NOTICES.md"));
   cpSync(join(src, "dist", "extension.js"), join(stage, "dist", "extension.js"));
+  cpSync(join(src, "dist", "webview"), join(stage, "dist", "webview"), { recursive: true });
   if (existsSync(join(src, "media"))) cpSync(join(src, "media"), join(stage, "media"), { recursive: true });
   for (const [dir, file] of s.keep) {
     const from = join(src, dir, file);

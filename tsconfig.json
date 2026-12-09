@@ -1,8 +1,17 @@
 {
   "files": [],
   "references": [
-    { "path": "packages/protocol" },
-    { "path": "extensions/codemcp" },
-    { "path": "integration-tests" }
+    {
+      "path": "packages/protocol"
+    },
+    {
+      "path": "extensions/codemcp"
+    },
+    {
+      "path": "extensions/codemcp/webview"
+    },
+    {
+      "path": "integration-tests"
+    }
   ]
 }
