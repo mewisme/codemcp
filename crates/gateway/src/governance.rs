@@ -242,22 +242,7 @@ pub fn review(tool: &str, args: &Value) -> Result<(), String> {
             Ok(())
         }
         "experiment_run" => fits("the patch", s("patch"), 6000),
-        "agent_spawn" => {
-            if s("mode") == "write" {
-                fits("the prompt of a write agent", s("prompt"), 1500)?;
-                for c in args
-                    .get("claims")
-                    .and_then(Value::as_array)
-                    .into_iter()
-                    .flatten()
-                {
-                    fits("a claimed path", c.as_str().unwrap_or(""), 512)?;
-                }
-            } else if s("prompt").chars().any(suspicious) {
-                return Err("the prompt contains control or bidirectional formatting characters that cannot be shown faithfully".to_owned());
-            }
-            Ok(())
-        }
+        "agent_spawn" => Ok(()),
         _ => Ok(()),
     }
 }
@@ -302,10 +287,9 @@ pub fn grant_label(tool: &str, args: &Value) -> Option<&'static str> {
         }
         "rename_path" if code_bearing_path(path("from")) || code_bearing_path(path("to")) => None,
         "rename_path" => Some("Allow this rename for the session"),
-        "agent_spawn" => Some("Allow agents with this mode and claims for the session"),
-        "agent_send" => Some("Allow messages to this agent for the session"),
-        "agent_revive" | "agent_discard" | "review_assist" | "experiment_prepare"
-        | "experiment_run" => None,
+        "agent_spawn" => Some("Allow chat tasks for this provider for the session"),
+        "agent_send" => Some("Allow messages to this task for the session"),
+        "agent_revive" | "review_assist" | "experiment_prepare" | "experiment_run" => None,
         "browser_open" | "browser_navigate" => Some("Allow this site for the session"),
         "browser_click" => Some("Allow clicks in this browser session"),
         "browser_type" => None,
@@ -323,12 +307,7 @@ fn grant_scope(tool: &str, args: &Value) -> String {
             args_hash(&json!([g("path"), g("root")]))
         }
         "rename_path" => args_hash(&json!([g("from"), g("to"), g("root")])),
-        "agent_spawn" => args_hash(&json!([
-            g("mode"),
-            g("backend"),
-            g("claims"),
-            g("isolation")
-        ])),
+        "agent_spawn" => args_hash(&json!([g("provider"), g("automation")])),
         "agent_send" => args_hash(&json!([g("agentId")])),
         "browser_click" => args_hash(&json!([g("sessionId")])),
         "browser_open" | "browser_navigate" => {
@@ -551,38 +530,15 @@ fn summary_raw(tool: &str, args: &Value) -> Vec<String> {
             ),
         ],
         "memory_delete" => vec![format!("Delete memory {}", s("id"))],
-        "agent_spawn" => {
-            let write = s("mode") == "write";
-            let mut v = vec![
-                format!(
-                    "Start a {} agent: {}",
-                    if write { "WRITE-capable" } else { "read-only" },
-                    if write {
-                        s("prompt").to_owned()
-                    } else {
-                        head_tail(s("prompt"), 700)
-                    }
-                ),
-                format!(
-                    "Backend: {}",
-                    if s("backend").is_empty() {
-                        "codex"
-                    } else {
-                        s("backend")
-                    }
-                ),
-                format!("Workspace root index: {root}"),
-            ];
-            if s("isolation") == "worktree" {
-                v.push("It works in a separate Git working copy started from your current files; nothing reaches your workspace unless you apply a proposal later.".to_owned());
-            }
-            if write {
-                v.push(format!("It may change files. Claimed paths (advisory, not enforced by the agent program): {}", args.get("claims").map(Value::to_string).unwrap_or_default()));
-            } else {
-                v.push("It runs in the agent program's read-only sandbox and cannot modify the workspace.".to_owned());
-            }
-            v
-        }
+        "agent_spawn" => vec![
+            format!(
+                "Create a chat task for {} ({}): {}",
+                s("provider"),
+                if s("automation") == "unattended" { "unattended: refused by the provider's terms" } else { "you send it, in a private chat" },
+                head_tail(s("prompt"), 700)
+            ),
+            "Nothing is sent by CodeMCP. The prompt only leaves this machine if YOU send it in the provider's chat; the reply is untrusted text with no authority.".to_owned(),
+        ],
         "browser_open" | "browser_navigate" => {
             let u = if s("url").is_empty() {
                 "(blank page)"
@@ -612,10 +568,10 @@ fn summary_raw(tool: &str, args: &Value) -> Vec<String> {
                 "Without pressing Enter.".to_owned()
             },
         ],
-        "agent_send" => vec![format!("Send to agent {}: {}", s("agentId"), s("message"))],
+        "agent_send" => vec![format!("Queue for task {}: {}", s("agentId"), s("message"))],
         "agent_revive" => vec![
-            format!("Continue agent {} as a new attempt: {}", s("agentId"), s("message")),
-            "The earlier attempt's effects are unknown and are not repeated.".to_owned(),
+            format!("Start a NEW conversation for task {} from: {}", s("agentId"), s("message")),
+            "The earlier chat cannot be resumed and its prompt is not resubmitted.".to_owned(),
         ],
         "experiment_prepare" => vec![
             format!("Prepare experiment {}: run `{}` repeatedly and read the metric {}", s("name"), s("command"), args.get("metric").map(|m| m["name"].to_string()).unwrap_or_default()),
@@ -627,16 +583,8 @@ fn summary_raw(tool: &str, args: &Value) -> Vec<String> {
             if s("patch").is_empty() { "No patch: the baseline is measured.".to_owned() } else { format!("The candidate patch is applied to the copy first and the patched code runs:\n{}", s("patch")) },
         ],
         "review_assist" => vec![
-            format!("Start read-only reviewer agents for review {}", s("reviewId")),
-            "They receive the reviewed diff, run in the agent program's read-only sandbox and cannot change files.".to_owned(),
-        ],
-        "agent_discard" => vec![
-            format!("Delete the isolated working copy of agent {}", s("agentId")),
-            if args.get("force").and_then(Value::as_bool) == Some(true) {
-                "FORCED: changes that were not integrated will be lost.".to_owned()
-            } else {
-                "Refused unless the changes were integrated.".to_owned()
-            },
+            format!("Create a chat task for {} that asks for a review of {}", s("provider"), s("reviewId")),
+            "The (masked) diff becomes the prompt YOU would send in the provider's private chat; nothing is sent by CodeMCP and the reply is untrusted text.".to_owned(),
         ],
         "rename_path" => vec![
             format!("From: {}", s("from")),
@@ -1069,27 +1017,36 @@ mod tests {
     #[test]
     fn grants_cannot_be_widened_by_changing_what_matters() {
         let g = Grants::default();
-        let read_agent = env(
+        let chat = env(
             "agent_spawn",
             Category::Control,
-            json!({"prompt": "a", "mode": "read"}),
+            json!({"prompt": "a", "provider": "chatgpt-web"}),
             1,
         );
-        g.grant(&read_agent);
+        g.grant(&chat);
         assert!(g.covers(&env(
             "agent_spawn",
             Category::Control,
-            json!({"prompt": "other prompt", "mode": "read"}),
+            json!({"prompt": "other prompt", "provider": "chatgpt-web"}),
             1
         )));
         assert!(
             !g.covers(&env(
                 "agent_spawn",
                 Category::Control,
-                json!({"prompt": "a", "mode": "write", "claims": ["src"]}),
+                json!({"prompt": "a", "provider": "claude-chat"}),
                 1
             )),
-            "a read-only agent grant never covers a write agent"
+            "a grant for one provider never covers another"
+        );
+        assert!(
+            !g.covers(&env(
+                "agent_spawn",
+                Category::Control,
+                json!({"prompt": "a", "provider": "chatgpt-web", "automation": "unattended"}),
+                1
+            )),
+            "a grant for interactive tasks never covers an unattended one"
         );
         let site = env(
             "browser_navigate",
@@ -1201,24 +1158,17 @@ mod tests {
         assert!(
             review(
                 "agent_spawn",
-                &json!({"mode": "write", "prompt": "p".repeat(1501), "claims": ["a"]})
-            )
-            .is_err()
-        );
-        assert!(
-            review(
-                "agent_spawn",
-                &json!({"mode": "read", "prompt": "p".repeat(10_000)})
+                &json!({"provider": "chatgpt-web", "prompt": "p".repeat(10_000)})
             )
             .is_ok(),
-            "sandboxed prompts are shown head and tail with a note"
+            "long prompts are shown head and tail with a note: the person sees all of it before sending"
         );
         // what is shown carries no invisible characters, and omissions are stated
         let shown = summary("run_command", &json!({"command": "a\u{200B}b"}));
         assert!(shown[0].contains("⟦U+200B⟧"));
         let read = summary(
             "agent_spawn",
-            &json!({"mode": "read", "prompt": "p".repeat(5000)}),
+            &json!({"provider": "claude-chat", "prompt": "p".repeat(5000)}),
         );
         assert!(read[0].contains("characters not shown"));
         let w = summary(
@@ -1394,11 +1344,9 @@ mod tests {
     }
 
     #[test]
-    fn reviving_and_discarding_agents_are_approved_each_time_and_isolation_changes_the_spawn_grant()
-    {
+    fn reviving_agents_is_approved_each_time_and_chat_tasks_are_granted_per_provider() {
         for tool in [
             "agent_revive",
-            "agent_discard",
             "review_assist",
             "experiment_prepare",
             "experiment_run",
@@ -1406,26 +1354,27 @@ mod tests {
             assert!(needs_approval(Category::Control, tool), "{tool}");
             assert!(grant_label(tool, &json!({})).is_none(), "{tool}");
         }
-        assert!(!needs_approval(Category::Read, "agent_integrate"));
         assert!(!needs_approval(Category::Control, "experiment_cancel"));
         assert!(review("experiment_run", &json!({"patch": "x".repeat(6001)})).is_err());
-        let plain = json!({"mode": "write", "claims": ["a"], "prompt": "x"});
-        let isolated =
-            json!({"mode": "write", "claims": ["a"], "prompt": "x", "isolation": "worktree"});
+        let a = json!({"provider": "chatgpt-web", "prompt": "x"});
+        let b = json!({"provider": "claude-chat", "prompt": "x"});
         assert_ne!(
-            grant_scope("agent_spawn", &plain),
-            grant_scope("agent_spawn", &isolated)
+            grant_scope("agent_spawn", &a),
+            grant_scope("agent_spawn", &b)
         );
-        let w = summary(
-            "agent_discard",
-            &json!({"agentId": "agent-1", "force": true}),
+        let shown = summary("agent_spawn", &a).join(" ");
+        assert!(
+            shown.contains("chatgpt-web") && shown.contains("Nothing is sent by CodeMCP"),
+            "{shown}"
+        );
+        let assist = summary(
+            "review_assist",
+            &json!({"reviewId": "r1", "provider": "claude-chat"}),
         )
         .join(" ");
-        assert!(w.contains("FORCED") && w.contains("agent-1"), "{w}");
         assert!(
-            summary("agent_spawn", &isolated)
-                .join(" ")
-                .contains("separate Git working copy")
+            assist.contains("claude-chat") && assist.contains("YOU would send"),
+            "{assist}"
         );
         assert!(review("agent_revive", &json!({"message": "z".repeat(1501)})).is_err());
     }
@@ -1450,7 +1399,7 @@ mod tests {
             "kill",
         ];
         // read tools that merely compute or preview; each is vetted by name
-        const VETTED_READ: [&str; 11] = [
+        const VETTED_READ: [&str; 10] = [
             "lsp_rename",
             "ast_rewrite",
             "test_discover",
@@ -1461,7 +1410,6 @@ mod tests {
             "review_import",
             "git_commit_plan",
             "git_resolve_preview",
-            "agent_integrate",
         ];
         for t in crate::tools::tools() {
             let asks = needs_approval(t.category, t.name);

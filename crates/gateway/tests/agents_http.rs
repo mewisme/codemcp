@@ -115,10 +115,22 @@ async fn task_handles_go_only_to_declaring_clients_and_tasks_are_bound_to_the_ac
             .is_object()
     );
 
-    let with = tool(&m, "agent_spawn", json!({"prompt": "analyse"}), true).await;
+    let with = tool(
+        &m,
+        "agent_spawn",
+        json!({"provider": "chatgpt-web", "prompt": "analyse"}),
+        true,
+    )
+    .await;
     assert_eq!(with["result"]["resultType"], "task");
     assert_eq!(with["result"]["taskId"], "agent-1");
-    let without = tool(&m, "agent_spawn", json!({"prompt": "analyse"}), false).await;
+    let without = tool(
+        &m,
+        "agent_spawn",
+        json!({"provider": "chatgpt-web", "prompt": "analyse"}),
+        false,
+    )
+    .await;
     assert_eq!(without["result"]["resultType"], "complete");
     assert_eq!(without["result"]["structuredContent"]["agentId"], "agent-1");
     assert!(
@@ -223,7 +235,13 @@ async fn a_denied_spawn_never_reaches_the_host_and_tasks_follow_the_active_windo
     b.register("/proj/b").await;
     a.activate().await;
     let m = mcp(&dir);
-    let denied = tool(&m, "agent_spawn", json!({"prompt": "x"}), true).await;
+    let denied = tool(
+        &m,
+        "agent_spawn",
+        json!({"provider": "claude-chat", "prompt": "x"}),
+        true,
+    )
+    .await;
     assert_eq!(denied["result"]["isError"], true);
     assert_eq!(
         denied["result"]["structuredContent"]["error"]["code"],
