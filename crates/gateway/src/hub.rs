@@ -24,8 +24,8 @@ struct Pending {
     tx: oneshot::Sender<Result<Value, ProtocolError>>,
 }
 
-struct Inner {
-    coord: Coordinator,
+pub(crate) struct Inner {
+    pub(crate) coord: Coordinator,
     conns: HashMap<String, Conn>,
     pending: HashMap<String, Pending>,
 }
@@ -45,6 +45,12 @@ pub struct Hub {
     pub browser: codemcp_browser::Manager,
     /// Provider sign-in records and the user-led sign-in flow.
     pub providers: crate::providers::Providers,
+    /// Permission mode of each workspace.
+    pub policy: crate::policy::PolicyStore,
+    /// "Allow for this session" grants (ended by a change of permission mode).
+    pub grants: crate::governance::Grants,
+    /// Operation registry state: quiescing, stop signals, pending approvals.
+    pub ops: crate::operations::Operations,
     info: std::sync::OnceLock<Value>,
     started: std::time::Instant,
     seq: AtomicU64,
@@ -131,7 +137,7 @@ impl IntegratedProvider for WindowBrowser {
     }
 }
 
-fn perr(e: CoordError) -> ProtocolError {
+pub(crate) fn perr(e: CoordError) -> ProtocolError {
     match e {
         CoordError::Denied(d) => ProtocolError::new(d.code(), d.to_string()),
         CoordError::Storage(_) => {
@@ -169,6 +175,7 @@ impl Hub {
             cfg.browser_headless,
         );
         let provider_store = cfg.state_dir.join("providers.json");
+        let policy_store = cfg.state_dir.join("permissions.json");
         let provider_ttl = u64::try_from(cfg.provider_ttl.as_millis()).unwrap_or(u64::MAX);
         let provider_origins = cfg.provider_origins.clone();
         Arc::new_cyclic(|weak: &std::sync::Weak<Hub>| Self {
@@ -208,6 +215,9 @@ impl Hub {
                 provider_ttl,
                 provider_origins,
             ),
+            policy: crate::policy::PolicyStore::open(policy_store),
+            grants: crate::governance::Grants::default(),
+            ops: crate::operations::Operations::default(),
             info: std::sync::OnceLock::new(),
             started: std::time::Instant::now(),
             seq: AtomicU64::new(0),
@@ -216,7 +226,7 @@ impl Hub {
         })
     }
 
-    fn lock(&self) -> MutexGuard<'_, Inner> {
+    pub(crate) fn lock(&self) -> MutexGuard<'_, Inner> {
         // A poisoned lock means a handler panicked mid-update; the database is still transactionally consistent.
         self.inner
             .lock()
@@ -315,8 +325,16 @@ impl Hub {
             "workspace.hostState" => self.host_state(window, &req.payload),
             "coordinator.getState" => Ok(self.snapshot_json()),
             "coordinator.activate" => self.activate(window),
-            "coordinator.deactivate" => self.deactivate(window, &req.payload),
-            "coordinator.reconcile" => self.reconcile(),
+            "coordinator.deactivate" => self.deactivate_checked(window, &req.payload).await,
+            "coordinator.reconcile" => self.reconcile(&req.payload),
+            "operations.list" => self.operations_list(&req.payload).await,
+            "operations.get" => self.operations_get(&req.payload).await,
+            "operations.blockers" => self.operations_blockers().await,
+            "operations.stop" => self.operations_stop(window, &req.payload).await,
+            "operations.stopEligible" => self.operations_stop_eligible(window).await,
+            "approvals.pending" => Ok(self.ops.pending_json()),
+            "policy.get" => self.policy_get(),
+            "policy.set" => self.policy_set(&req.payload),
             "internal.workspaceInfo" => self.workspace_info().await,
             "audit.list" => Ok(self.audit.list(
                 req.payload
@@ -789,7 +807,7 @@ impl Hub {
         });
     }
 
-    fn deactivate(&self, window: &str, p: &Value) -> Result<Value, ProtocolError> {
+    pub(crate) fn deactivate(&self, window: &str, p: &Value) -> Result<Value, ProtocolError> {
         let generation = p
             .get("generation")
             .and_then(Value::as_i64)
@@ -802,7 +820,15 @@ impl Hub {
         Ok(json!({}))
     }
 
-    fn reconcile(&self) -> Result<Value, ProtocolError> {
+    /// `coordinator.reconcile`: forgets operations of unknown outcome and frees a blocked workspace. It is only done on
+    /// the person's explicit say-so, after they checked for themselves what those operations did.
+    fn reconcile(&self, p: &Value) -> Result<Value, ProtocolError> {
+        if p.get("acknowledged").and_then(Value::as_bool) != Some(true) {
+            return Err(ProtocolError::new(
+                ErrorCode::InvalidRequest,
+                "reconciling needs acknowledged:true after the outcome of the unknown operations was checked independently",
+            ));
+        }
         let did = self.lock().coord.reconcile().map_err(perr)?;
         self.broadcast();
         Ok(json!({"reconciled": did}))
@@ -926,13 +952,21 @@ impl Hub {
     {
         let remaining = self.admit(&env)?;
         let keep = env.clone();
-        let result = match tokio::time::timeout(Duration::from_millis(remaining), run(env)).await {
-            Ok(r) => r,
-            Err(_) => Err(ProtocolError::new(
-                ErrorCode::DeadlineExceeded,
-                "the operation did not finish in time and was abandoned",
+        let stop = self.ops.register_cancel(&keep.operation_id);
+        let result = tokio::select! {
+            r = tokio::time::timeout(Duration::from_millis(remaining), run(env)) => match r {
+                Ok(r) => r,
+                Err(_) => Err(ProtocolError::new(
+                    ErrorCode::DeadlineExceeded,
+                    "the operation did not finish in time and was abandoned",
+                )),
+            },
+            () = stop.notified() => Err(ProtocolError::new(
+                ErrorCode::Cancelled,
+                "stopped at the person's request",
             )),
         };
+        self.ops.unregister_cancel(&keep.operation_id);
         self.settle(&keep, &result, true);
         result
     }
@@ -954,6 +988,7 @@ impl Hub {
             workspace_identity: &env.workspace_identity,
             generation,
         };
+        let note = self.ops.take_note(&env.operation_id);
         self.lock()
             .coord
             .begin_operation_as(
@@ -969,6 +1004,8 @@ impl Hub {
                     attempt: env.attempt_generation,
                     source_revision: env.source_revision.as_deref(),
                     execution_workspace: env.execution_workspace_id.as_deref(),
+                    ingress: note.as_ref().map(|n| n.0.as_str()),
+                    summary: note.as_ref().map(|n| n.1.as_str()),
                 },
             )
             .map_err(perr)?;

@@ -15,12 +15,19 @@ pub const GRANT_TTL: Duration = Duration::from_secs(3600);
 /// Whether a tool needs the user's approval before it runs. Cancelling one's own agent, browser, process or test run is
 /// the only effectful kind that does not: it starts nothing and only stops work the user already approved.
 pub fn needs_approval(category: Category, tool: &str) -> bool {
-    !matches!(
-        tool,
-        "agent_cancel" | "browser_close" | "process_cancel" | "test_cancel" | "experiment_cancel"
-    ) && matches!(
+    !is_own_stop(tool)
+        && matches!(
         category,
         Category::Write | Category::Execute | Category::Network | Category::Control
+    )
+}
+
+/// Stopping one's own agent, browser session, process, test or experiment: starts nothing, so it never asks and no
+/// permission mode refuses it.
+pub fn is_own_stop(tool: &str) -> bool {
+    matches!(
+        tool,
+        "agent_cancel" | "browser_close" | "process_cancel" | "test_cancel" | "experiment_cancel"
     )
 }
 
@@ -669,6 +676,14 @@ impl Grants {
             .insert(Self::key(env), Instant::now());
     }
 
+    /// Ends every grant (the permission mode changed, so earlier decisions no longer apply).
+    pub fn clear(&self) {
+        self.map
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .clear();
+    }
+
     /// Number of live grants.
     pub fn len(&self) -> usize {
         self.map
@@ -738,8 +753,10 @@ pub struct AuditEvent {
     pub operation_id: String,
     /// Activation generation.
     pub generation: u64,
-    /// `none`, `grant`, `once`, `session`, `denied`, `timeout`.
+    /// `none`, `grant`, `once`, `session`, `auto`, `denied`, `timeout`.
     pub approval: &'static str,
+    /// Permission mode in force when the call asked for approval (empty when no approval step applied).
+    pub mode: &'static str,
     /// `ok` or the error code.
     pub outcome: String,
     /// Wall time of the call.
@@ -800,7 +817,7 @@ impl Audit {
             .iter()
             .rev()
             .take(limit)
-            .map(|e| json!({"seq": e.seq, "atUnixMs": e.at_unix_ms, "tool": e.tool, "category": e.category, "principal": e.principal, "operationId": e.operation_id, "generation": e.generation, "approval": e.approval, "outcome": e.outcome, "durationMs": e.duration_ms, "argsFingerprint": e.args_fingerprint}))
+            .map(|e| json!({"seq": e.seq, "atUnixMs": e.at_unix_ms, "tool": e.tool, "category": e.category, "principal": e.principal, "operationId": e.operation_id, "generation": e.generation, "approval": e.approval, "mode": e.mode, "outcome": e.outcome, "durationMs": e.duration_ms, "argsFingerprint": e.args_fingerprint}))
             .collect();
         json!({"events": events})
     }
@@ -1003,6 +1020,7 @@ mod tests {
                 operation_id: format!("o{i}"),
                 generation: 1,
                 approval: "once",
+                mode: "ask",
                 outcome: "ok".into(),
                 duration_ms: 1,
                 args_fingerprint: audit_args_fingerprint(&json!({"secret": "x"})),

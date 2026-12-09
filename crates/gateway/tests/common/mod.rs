@@ -169,22 +169,25 @@ impl Client {
                             if e.method.as_deref() == Some("host.exec") {
                                 exec_seen.fetch_add(1, Ordering::Relaxed);
                             }
-                            // Responders may block (they model a slow host): run them off the async workers.
-                            let (r, e2) = (responder.clone(), e.clone());
-                            let answer = tokio::task::spawn_blocking(move || r(&e2))
-                                .await
-                                .ok()
-                                .flatten();
-                            let resp = match answer {
-                                Some(Ok(p)) => Envelope::ok_response(&e, "c-resp", p),
-                                Some(Err((code, msg))) => Envelope::error_response(
-                                    Some(&e.id),
-                                    "c-resp",
-                                    codemcp_protocol::ProtocolError::new(code, msg),
-                                ),
-                                None => continue, // never answer: simulates a hung host
-                            };
-                            let _ = tx.send(resp.encode().unwrap());
+                            // Responders may block (they model a slow host): run them off the async workers, and answer
+                            // each request on its own task so a hung one does not stop the host from hearing the next.
+                            let (r, e2, tx2) = (responder.clone(), e.clone(), tx.clone());
+                            tokio::spawn(async move {
+                                let answer = tokio::task::spawn_blocking(move || r(&e2))
+                                    .await
+                                    .ok()
+                                    .flatten();
+                                let resp = match answer {
+                                    Some(Ok(p)) => Envelope::ok_response(&e, "c-resp", p),
+                                    Some(Err((code, msg))) => Envelope::error_response(
+                                        Some(&e.id),
+                                        "c-resp",
+                                        codemcp_protocol::ProtocolError::new(code, msg),
+                                    ),
+                                    None => return, // never answer: simulates a hung host
+                                };
+                                let _ = tx2.send(resp.encode().unwrap());
+                            });
                         }
                     }
                 }

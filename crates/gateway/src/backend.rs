@@ -23,7 +23,6 @@ const CALL_DEADLINE_MS: u64 = 30_000;
 pub struct HubBackend {
     hub: Arc<Hub>,
     seq: AtomicU64,
-    grants: Grants,
     limiter: RateLimiter,
 }
 
@@ -33,7 +32,6 @@ impl HubBackend {
         Self {
             hub,
             seq: AtomicU64::new(0),
-            grants: Grants::default(),
             limiter: RateLimiter::default(),
         }
     }
@@ -111,7 +109,7 @@ impl HubBackend {
         ctx: &CallCtx,
         env: &ExecutionEnvelope,
     ) -> Result<&'static str, ProtocolError> {
-        if self.grants.covers(env) {
+        if self.hub.grants.covers(env) {
             return Ok("grant");
         }
         let fp = fingerprint(env);
@@ -135,6 +133,17 @@ impl HubBackend {
             "sessionScope": grant_label(&env.tool, &env.args),
             "subject": approval_subject(&env.tool, &env.args),
         });
+        let _pending = self.hub.ops.pending(
+            &approval_id,
+            crate::operations::PendingApproval {
+                tool: env.tool.clone(),
+                principal: ctx.caller.clone(),
+                ingress: ctx.transport.clone(),
+                created_ms: now_ms(),
+                expires_ms: now_ms()
+                    + u64::try_from(self.hub.cfg.approval_timeout.as_millis()).unwrap_or(0),
+            },
+        );
         let denied = |m: &str| ProtocolError::new(ErrorCode::ApprovalDenied, m);
         let answer = match self
             .hub
@@ -153,10 +162,19 @@ impl HubBackend {
             }
             Err(_) => return Err(denied("no approval UI is available in the active window")),
         };
+        // The permission mode may have changed while the prompt was open: a mode that now refuses wins over an old
+        // "allow"; a mode that now asks or allows never turns an unanswered prompt into an approval.
+        let now_mode = self.hub.policy.mode(&env.workspace_identity);
+        if now_mode.verdict(env.category) == crate::policy::Verdict::Deny {
+            return Err(denied(&format!(
+                "denied by the permission mode ({}) that is now in force",
+                now_mode.id()
+            )));
+        }
         match parse_answer(&answer, &approval_id, &fp)? {
             Decision::AllowOnce => Ok("once"),
             Decision::AllowSession if grant_label(&env.tool, &env.args).is_some() => {
-                self.grants.grant(env);
+                self.hub.grants.grant(env);
                 Ok("session")
             }
             // A session grant was not on offer for this call (or the answer is forged): it counts as "once" only.
@@ -176,17 +194,46 @@ impl HubBackend {
         let mut approval = "none";
         let mut operation = String::new();
         let mut generation = 0;
+        let mut policy_mode = "";
         let mut recorded = false;
         let result = async {
             self.limiter.check(&ctx.caller, tool.category)?;
+            if tool.category.is_effectful()
+                && self.hub.ops.quiescing()
+                && !crate::governance::is_own_stop(tool.name)
+            {
+                return Err(ProtocolError::new(
+                    ErrorCode::NotActive,
+                    "the workspace is being released; no new work is accepted",
+                ));
+            }
             let mut env = self.bind(ctx, tool, args)?;
             operation.clone_from(&env.operation_id);
             generation = env.activation_generation;
+            self.hub.ops.annotate(
+                &env.operation_id,
+                &ctx.transport,
+                &crate::operations::safe_summary(tool.name, &env.args),
+            );
             if needs_approval(tool.category, tool.name) {
                 review(tool.name, &env.args)
                     .map_err(|m| ProtocolError::new(ErrorCode::InvalidRequest, m))?;
+                let mode = self.hub.policy.mode(&env.workspace_identity);
+                policy_mode = mode.id();
                 approval = "denied";
-                approval = self.approve(ctx, &env).await?;
+                approval = match mode.verdict(tool.category) {
+                    crate::policy::Verdict::Deny => {
+                        return Err(ProtocolError::new(
+                            ErrorCode::ApprovalDenied,
+                            format!("denied by the permission mode ({})", mode.id()),
+                        ));
+                    }
+                    // Skips the prompt only: review, admission, generation and audit all still apply.
+                    crate::policy::Verdict::Auto => "auto",
+                    crate::policy::Verdict::Ask | crate::policy::Verdict::Allow => {
+                        self.approve(ctx, &env).await?
+                    }
+                };
                 // The wait for the user must not eat the call's own time budget.
                 env.deadline_unix_ms = now_ms() + deadline_ms(tool.name, &env.args);
             }
@@ -224,6 +271,7 @@ impl HubBackend {
                     operation_id: op,
                     generation,
                     approval,
+                    mode: policy_mode,
                     outcome: match &r {
                         Ok(_) => "ok".to_owned(),
                         Err(e) => e.code.to_string(),
@@ -255,6 +303,7 @@ impl HubBackend {
                 operation_id: operation,
                 generation,
                 approval,
+                mode: policy_mode,
                 outcome,
                 duration_ms: u64::try_from(started.elapsed().as_millis()).unwrap_or(u64::MAX),
                 args_fingerprint: fp,
