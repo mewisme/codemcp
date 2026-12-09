@@ -69,6 +69,13 @@ if (res) {
   ok = r.ok;
   console.log(r.ok ? `PASS remote workspace host (suite-smoke, installed single extension, ${product.nameLong} ${product.version})` : `FAIL ${r.error}`);
 } else console.log("FAIL timeout waiting for the remote window");
+// VS Code keeps a remote extension host alive for a grace period after its window closes, so the gateway it started may still be
+// running. It belongs to the copy of the extension this run installed and is deleted next: stop it so it cannot hold the state
+// directory of the next run on this machine.
+if (ok) {
+  const pattern = `$HOME/${serverHome.slice(2)}/extensions/mewisme.codemcp-.*codemcp-gateway`;
+  try { wsl(`pkill -f "${pattern}" || true`); } catch { /* none running */ }
+}
 clean(remoteRoot);
 await new Promise((r) => setTimeout(r, 4000));
 try { rmSync(work, { recursive: true, force: true, maxRetries: 5, retryDelay: 1000 }); } catch { /* the editor still holds its profile: it is a temp folder */ }

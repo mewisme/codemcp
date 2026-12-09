@@ -14,7 +14,13 @@ exports.run = async function run() {
   await ui.activate();
   const hooks = await vscode.commands.getCommands(true);
   assert.ok(!hooks.some((c) => c.startsWith("_codemcp.")), "no test hooks exist in a Production install");
-  for (const c of ["codemcp.activateHere", "codemcp.diagnostics.copy", "codemcp.mcp.copyConnection", "codemcp.agents.monitor"]) assert.ok(hooks.includes(c), `command ${c}`);
+  for (const c of ["codemcp.activateHere", "codemcp.diagnostics.copy", "codemcp.mcp.copyConnection", "codemcp.agents.monitor", "codemcp.controlCenter.open"]) assert.ok(hooks.includes(c), `command ${c}`);
+  // The Control Center opens as ONE editor tab from the installed package (also in a remote window, where the extension runs on the remote host).
+  await vscode.commands.executeCommand("codemcp.controlCenter.open", "overview");
+  await vscode.commands.executeCommand("codemcp.controlCenter.open", "diagnostics");
+  const ccTabs = () => vscode.window.tabGroups.all.flatMap((g) => g.tabs).filter((tab) => tab.input instanceof vscode.TabInputWebview && /codemcp\.controlCenter$/.test(tab.input.viewType));
+  for (let i = 0; i < 50 && ccTabs().length === 0; i++) await sleep(100);
+  assert.equal(ccTabs().length, 1, "the Control Center is one reused editor tab");
 
   // A local run pins the state directory through the environment; in a remote host the helper cannot set it before the
   // extension starts its gateway, so ask the installed gateway where it keeps state (the one definition of that path).

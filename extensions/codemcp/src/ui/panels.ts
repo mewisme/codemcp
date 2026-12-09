@@ -236,7 +236,7 @@ export function registerPanels(context: vscode.ExtensionContext, d: PanelDeps): 
       await store.fetch(topicsFor(route));
       return pageOf(route, store.state(), freshView());
     },
-    stats: () => ({ fetches: store.stats.fetches, changes: store.stats.changes, redraws: Object.values(trees).reduce((n, t) => n + t.redraws, 0), topics: TOPICS.length, ...center.counters() }),
+    stats: () => ({ watched: store.watchedTopics().size, ...Object.fromEntries(Object.entries(store.stats.byTopic).map(([k, v]) => [`fetched_${k}`, v])), fetches: store.stats.fetches, changes: store.stats.changes, redraws: Object.values(trees).reduce((n, t) => n + t.redraws, 0), topics: TOPICS.length, ...center.counters() }),
     message: (raw: unknown) => center.receive(raw),
     force: (patch) => store.force(patch),
   };

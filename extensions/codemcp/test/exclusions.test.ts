@@ -17,7 +17,7 @@ function walk(dir: string, out: string[] = []): string[] {
   return out;
 }
 
-const sources = [...walk(join(root, "crates")), ...walk(join(root, "extensions")), ...walk(join(root, "scripts")), ...walk(join(root, "packages")), join(root, "package.json")]
+const sources = [...walk(join(root, "crates")), ...walk(join(root, "extensions")), ...walk(join(root, "scripts")), ...walk(join(root, "packages")), ...walk(join(root, "integration-tests")), join(root, "package.json")]
   .filter((p) => !/(crates[\\/]agents[\\/]tests[\\/]conversation\.rs|extensions[\\/]codemcp[\\/]test[\\/]agents\.test\.ts|scripts[\\/]verify-vsix\.mjs)$/.test(p)); // these name the excluded things on purpose: one scans for them, one plants decoys, one is the packaging check that fails on them
 const grep = (re: RegExp): string[] => sources.filter((p) => re.test(readFileSync(p, "utf8"))).map((p) => relative(root, p).replace(/\\/g, "/"));
 
@@ -47,5 +47,18 @@ describe("excluded designs stay excluded", () => {
     expect(m["extensionDependencies"]).toBeUndefined();
     expect(m["extensionKind"]).toEqual(["workspace", "ui"]);
     expect(readdirSync(join(root, "extensions"))).toEqual(["codemcp"]);
+  });
+
+  it("targets Microsoft Visual Studio Code only: no code, test or script names another editor or reads the editor's brand", () => {
+    expect(grep(/windsurf|vscodium|codium\b|code[ -]oss|cursor-server|Cursor\.exe|programs[\\/]cursor|["'`]cursor\.[a-z]+\.|open-?vsx|\bovsx\b/i)).toEqual([]);
+    // The application name may be shown as a fact (Diagnostics, the window list); nothing may branch on it.
+    expect(grep(/appName\s*(===|!==|==|!=)|appName\s*\.\s*(includes|match|startsWith|endsWith|toLowerCase|test)|\.test\(\s*[\w.]*appName/)).toEqual([]);
+  });
+
+  it("requires VS Code 1.147 or newer, needs no proposed API and reads no private editor API", () => {
+    const m = JSON.parse(readFileSync(join(root, "extensions/codemcp/package.json"), "utf8")) as { engines: { vscode: string }; enabledApiProposals?: unknown };
+    expect(m.engines.vscode).toBe("^1.147.0");
+    expect(m.enabledApiProposals).toBeUndefined();
+    expect(grep(/openBrowserTab|enabledApiProposals|webContents|--enable-proposed-api/)).toEqual([]);
   });
 });

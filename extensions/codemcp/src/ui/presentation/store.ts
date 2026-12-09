@@ -48,7 +48,7 @@ export class PresentationStore {
   private epoch = "";
   private forced: (Partial<Omit<UiState, "snapshot">> & { snapshot?: Partial<Snapshot> }) | undefined;
   /** Counters for tests and the idle-refresh measurement. */
-  readonly stats = { fetches: 0, changes: 0 };
+  readonly stats = { fetches: 0, changes: 0, byTopic: {} as Record<string, number> };
 
   constructor(private readonly d: StoreDeps) {}
 
@@ -150,6 +150,7 @@ export class PresentationStore {
     const needsGateway = topic === "info" || topic === "providers" || topic === "audit";
     if ((needsGateway && !attached) || (!needsGateway && !identity)) return;
     this.stats.fetches++;
+    this.stats.byTopic[topic] = (this.stats.byTopic[topic] ?? 0) + 1;
     let patch: Data;
     try {
       patch = await this.ask(topic, identity ?? "");

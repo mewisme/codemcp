@@ -175,11 +175,15 @@ try {
   if (!vsix) await check("nothing is fetched while nothing shows it: Control Center closed and the sidebar on another view", async () => {
     await runCommand(ed, "View: Close Editor");
     await openActivity(ed, "Explorer");
-    await sleep(4000);
+    // The property: with no view or page showing a fact, nothing watches it (and so nothing polls). Wait for the editor to say the views are hidden.
+    let w;
+    for (let i = 0; i < 40; i++) { w = stats(ed); if (w && w.watched === 0) break; await sleep(500); }
+    assert(w && w.watched === 0, `a watcher is still registered with nothing visible: ${JSON.stringify(w)}`);
+    await sleep(2500);
     const a = stats(ed);
     await sleep(12_000);
     const b = stats(ed);
-    assert(b.fetches === a.fetches, `fetches while hidden: ${b.fetches - a.fetches}`);
+    assert(b.fetches === a.fetches, `fetches while hidden: ${b.fetches - a.fetches} ${JSON.stringify(Object.fromEntries(Object.keys(b).filter((k) => k.startsWith("fetched_")).map((k) => [k, b[k] - (a[k] ?? 0)])))}`);
     await openActivity(ed, "CodeMCP");
     await sleep(2500);
     assert(stats(ed).fetches > b.fetches, "fetching resumes when a view is shown again");

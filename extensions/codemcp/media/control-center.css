@@ -130,3 +130,5 @@ th { font-weight: 600; color: var(--vscode-descriptionForeground); }
 .card.error .card-status { color: var(--vscode-errorForeground, inherit); }
 .card.neutral .card-status { color: var(--vscode-foreground); }
 .card.ok, .card.warn, .card.error, .card.neutral { color: var(--vscode-foreground); }
+/* High contrast: filled chips and badges would put tone icons on a dark fill; keep them outlined instead. */
+.vscode-high-contrast .chip-status, .vscode-high-contrast .nav-item .count, .vscode-high-contrast .chip[aria-pressed="true"], .vscode-high-contrast .tab[aria-current="page"] { background: transparent; color: var(--vscode-foreground); }
