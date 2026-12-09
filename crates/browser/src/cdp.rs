@@ -11,6 +11,25 @@ use tokio_tungstenite::tungstenite::Message;
 
 type Pending = Arc<Mutex<HashMap<u64, oneshot::Sender<Result<Value, String>>>>>;
 
+/// Largest DevTools message accepted (screenshots are the biggest legitimate payload).
+const MAX_MESSAGE: usize = 24 * 1024 * 1024;
+/// Requests that may be waiting for an answer at once.
+const MAX_PENDING: usize = 64;
+
+/// Only a loopback endpoint may be used: a DevTools socket is full control of the browser.
+pub fn is_loopback_ws(url: &str) -> bool {
+    let Some(rest) = url.strip_prefix("ws://") else {
+        return false;
+    };
+    let authority = rest.split(['/', '?', '#']).next().unwrap_or("");
+    let host = if let Some(v6) = authority.strip_prefix('[') {
+        v6.split(']').next().unwrap_or("")
+    } else {
+        authority.split(':').next().unwrap_or("")
+    };
+    host == "127.0.0.1" || host == "::1" || host.eq_ignore_ascii_case("localhost")
+}
+
 /// A connection to the browser's DevTools endpoint.
 pub struct Cdp {
     out: mpsc::UnboundedSender<Message>,
@@ -23,9 +42,15 @@ pub struct Cdp {
 impl Cdp {
     /// Connects to `ws://127.0.0.1:<port>/devtools/browser/<id>`.
     pub async fn connect(url: &str) -> Result<Self, String> {
+        if !is_loopback_ws(url) {
+            return Err("only a loopback DevTools endpoint may be used".to_owned());
+        }
+        let config = tokio_tungstenite::tungstenite::protocol::WebSocketConfig::default()
+            .max_message_size(Some(MAX_MESSAGE))
+            .max_frame_size(Some(MAX_MESSAGE));
         let (ws, _) = tokio::time::timeout(
             Duration::from_secs(10),
-            tokio_tungstenite::connect_async(url),
+            tokio_tungstenite::connect_async_with_config(url, Some(config), false),
         )
         .await
         .map_err(|_| "timed out connecting to the browser".to_owned())?
@@ -91,6 +116,11 @@ impl Cdp {
         self.events.subscribe()
     }
 
+    /// Closes the connection without touching the browser.
+    pub fn disconnect(&self) {
+        let _ = self.out.send(Message::Close(None));
+    }
+
     /// Calls a protocol method, optionally on an attached target session.
     pub async fn call(
         &self,
@@ -104,10 +134,16 @@ impl Cdp {
         }
         let id = self.next.fetch_add(1, Ordering::SeqCst);
         let (tx, rx) = oneshot::channel();
-        self.pending
-            .lock()
-            .map_err(|_| "client poisoned".to_owned())?
-            .insert(id, tx);
+        {
+            let mut pending = self
+                .pending
+                .lock()
+                .map_err(|_| "client poisoned".to_owned())?;
+            if pending.len() >= MAX_PENDING {
+                return Err("too many browser requests in flight".to_owned());
+            }
+            pending.insert(id, tx);
+        }
         let mut msg = json!({"id": id, "method": method, "params": params});
         if let Some(s) = session {
             msg["sessionId"] = json!(s);
@@ -124,6 +160,33 @@ impl Cdp {
                 }
                 Err(format!("{method} timed out"))
             }
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::is_loopback_ws;
+
+    #[test]
+    fn only_loopback_websocket_endpoints_are_accepted() {
+        for ok in [
+            "ws://127.0.0.1:9222/x",
+            "ws://localhost:1/x",
+            "ws://[::1]:5/x",
+        ] {
+            assert!(is_loopback_ws(ok), "{ok}");
+        }
+        for bad in [
+            "wss://127.0.0.1/x",
+            "ws://0.0.0.0:1/x",
+            "ws://192.168.1.2:1/x",
+            "ws://example.com/x",
+            "ws://127.0.0.1.evil.test/x",
+            "http://127.0.0.1/x",
+            "ws://user@evil.test/x",
+        ] {
+            assert!(!is_loopback_ws(bad), "{bad}");
         }
     }
 }

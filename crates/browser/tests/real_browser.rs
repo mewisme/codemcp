@@ -2,11 +2,15 @@
 //! (headless); when none is installed they print SKIPPED and pass, because there is nothing to test against.
 #![allow(missing_docs)]
 
-use codemcp_browser::{BrowserError, Config, Manager, detect_executable};
+use codemcp_browser::{
+    AdapterId, BrowserError, Config, Manager, OpenSpec, SessionInfo, detect_executable,
+};
 use serde_json::Value;
 use std::io::{Read, Write};
 use std::net::TcpListener;
 use std::path::PathBuf;
+use std::sync::Arc;
+use std::sync::atomic::{AtomicU64, Ordering};
 
 const HOME: &str = r#"<!doctype html><title>Home page</title><body>
 <h1>Welcome</h1><a href="/next?token=secret#frag">Go next</a>
@@ -39,6 +43,21 @@ fn site() -> String {
                         format!("Set-Cookie: sid={v}; Path=/\r\n"),
                         "<title>Cookie set</title>cookie set".to_owned(),
                     )
+                } else if path.starts_with("/persist") {
+                    let v = path.split("v=").nth(1).unwrap_or("x");
+                    (
+                        format!("Set-Cookie: sid={v}; Path=/; Max-Age=3600\r\n"),
+                        "<title>Persistent cookie set</title>set".to_owned(),
+                    )
+                } else if path.starts_with("/slow") {
+                    std::thread::sleep(std::time::Duration::from_secs(3));
+                    (String::new(), "<title>Slow</title>slow".to_owned())
+                } else if path.starts_with("/bounce") {
+                    let _ = write!(
+                        s,
+                        "HTTP/1.1 302 Found\r\nLocation: http://localhost:{port}/\r\nContent-Length: 0\r\nConnection: close\r\n\r\n"
+                    );
+                    return;
                 } else if path.starts_with("/who") {
                     (
                         String::new(),
@@ -63,16 +82,68 @@ fn site() -> String {
     format!("http://127.0.0.1:{port}")
 }
 
-fn manager(tag: &str, max: usize) -> Option<(Manager, PathBuf)> {
-    if detect_executable(None).is_none() {
-        println!("SKIPPED: no Chrome/Edge/Chromium installed");
-        return None;
+/// A manager plus the "active workspace generation" the tests move around (the gateway reads the real lease).
+struct T {
+    m: Manager,
+    cur: Arc<AtomicU64>,
+}
+
+impl std::ops::Deref for T {
+    type Target = Manager;
+    fn deref(&self) -> &Manager {
+        &self.m
     }
+}
+
+impl T {
+    /// Opens an installed-browser session; the generation it is bound to becomes the active one.
+    async fn open(
+        &self,
+        owner: &str,
+        generation: u64,
+        url: Option<&str>,
+    ) -> Result<SessionInfo, BrowserError> {
+        self.cur.store(generation, Ordering::SeqCst);
+        self.m
+            .open(OpenSpec {
+                owner,
+                workspace: "ws1:test",
+                generation,
+                window_id: "w1",
+                adapter: AdapterId::External,
+                provider: None,
+                auth_profile: None,
+                task_id: None,
+                allowed_origins: None,
+                url,
+            })
+            .await
+    }
+}
+
+fn manager(tag: &str, max: usize) -> Option<(T, PathBuf)> {
+    let exe = detect_executable(None).or_else(|| {
+        println!("SKIPPED: no Chrome/Edge/Chromium installed");
+        None
+    })?;
     let root = std::env::temp_dir().join(format!("cm-browser-{tag}-{}", std::process::id()));
     let mut cfg = Config::new(root.clone());
-    cfg.headless = true;
+    cfg.settings.backend = AdapterId::External;
+    cfg.settings.external_enabled = true;
+    cfg.settings.external_executable = Some(exe);
+    cfg.settings.headless = true;
     cfg.max_sessions = max;
-    Some((Manager::new(cfg), root))
+    let cur = Arc::new(AtomicU64::new(1));
+    let live = cur.clone();
+    let current: codemcp_browser::CurrentGeneration =
+        Arc::new(move || Some(live.load(Ordering::SeqCst)));
+    Some((
+        T {
+            m: Manager::new(cfg, current, None),
+            cur,
+        },
+        root,
+    ))
 }
 
 fn alive(pid: u32) -> bool {
@@ -320,18 +391,385 @@ async fn passwords_urls_limits_generations_and_crashes_are_handled() {
 }
 
 #[tokio::test]
-async fn without_a_browser_the_error_is_explicit_and_lists_alternatives() {
-    let mut cfg = Config::new(std::env::temp_dir().join("cm-browser-none"));
-    cfg.executable = Some(PathBuf::from("/definitely/not/a/browser"));
-    let m = Manager::new(cfg);
-    assert!(!m.availability().available);
-    let e = m.open("alice", 1, None).await.unwrap_err();
+async fn installed_browsers_are_off_until_the_user_turns_them_on_and_picks_one() {
+    let root = std::env::temp_dir().join("cm-browser-none");
+    let cur: codemcp_browser::CurrentGeneration = Arc::new(|| Some(1));
+    let spec = |adapter| OpenSpec {
+        owner: "alice",
+        workspace: "ws1:test",
+        generation: 1,
+        window_id: "w1",
+        adapter,
+        provider: None,
+        auth_profile: None,
+        task_id: None,
+        allowed_origins: None,
+        url: None,
+    };
+    // default settings: Integrated Browser, installed browsers off
+    let m = Manager::new(Config::new(root.clone()), cur.clone(), None);
+    assert_eq!(m.settings().backend, AdapterId::Integrated);
+    assert!(!m.settings().external_enabled);
+    let off = m.open(spec(AdapterId::External)).await.unwrap_err();
+    let BrowserError::Unavailable(msg) = &off else {
+        panic!("{off:?}")
+    };
+    assert!(msg.contains("turned off"), "{msg}");
+    // the Integrated Browser without an editor window is unavailable, and nothing else is started in its place
+    let none = m.open(spec(AdapterId::Integrated)).await.unwrap_err();
+    assert!(matches!(none, BrowserError::Unavailable(_)), "{none:?}");
+    assert_eq!(m.count(), 0);
+    let status = m.status(None).await;
+    assert_eq!(status[0].state, "requires_user_action");
+    assert_eq!(status[1].state, "disabled");
+    // enabled but pointing at nothing
+    let mut cfg = Config::new(root);
+    cfg.settings.external_enabled = true;
+    cfg.settings.external_executable = Some(PathBuf::from("/definitely/not/a/browser"));
+    let m = Manager::new(cfg, cur, None);
+    assert_eq!(m.external_status().state, "unavailable");
+    let e = m.open(spec(AdapterId::External)).await.unwrap_err();
     let BrowserError::Unavailable(msg) = &e else {
         panic!("{e:?}")
     };
-    assert!(
-        msg.contains("Alternatives") && msg.contains("other CodeMCP tools are unaffected"),
-        "{msg}"
-    );
     assert!(!msg.contains("definitely"), "no local path in the message");
+}
+
+fn origin(base: &str) -> Vec<String> {
+    vec![base.to_owned()]
+}
+
+fn spec<'a>(adapter: AdapterId, url: Option<&'a str>) -> OpenSpec<'a> {
+    OpenSpec {
+        owner: "alice",
+        workspace: "ws1:test",
+        generation: 1,
+        window_id: "w1",
+        adapter,
+        provider: None,
+        auth_profile: None,
+        task_id: None,
+        allowed_origins: None,
+        url,
+    }
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_session_with_allowed_origins_cannot_leave_them_by_address_or_redirect() {
+    let Some((m, _)) = manager("origin", 3) else {
+        return;
+    };
+    let base = site();
+    let port = base.rsplit(':').next().unwrap();
+    let elsewhere = format!("http://localhost:{port}/");
+    let mut s = spec(AdapterId::External, Some(&elsewhere));
+    s.allowed_origins = Some(origin(&base));
+    // a start address outside the policy never launches a browser
+    assert!(matches!(
+        m.m.open(s.clone()).await,
+        Err(BrowserError::Denied(_))
+    ));
+    assert_eq!(m.count(), 0);
+    let home = format!("{base}/");
+    s.url = Some(&home);
+    let ok = m.m.open(s).await.unwrap();
+    // navigating to another origin is refused before anything is sent
+    assert!(matches!(
+        m.navigate("alice", 1, &ok.id, &elsewhere).await,
+        Err(BrowserError::Denied(_))
+    ));
+    assert_eq!(
+        m.list("alice").len(),
+        1,
+        "a refused address leaves the session open"
+    );
+    // a redirect the server performs ends outside the policy: the session is closed
+    let pid = m.process_id("alice", &ok.id).unwrap();
+    let bounced = m
+        .navigate("alice", 1, &ok.id, &format!("{base}/bounce"))
+        .await;
+    assert!(
+        matches!(bounced, Err(BrowserError::Denied(_))),
+        "{bounced:?}"
+    );
+    assert_eq!(m.count(), 0);
+    assert!(gone(pid).await, "the browser of a denied session is gone");
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_handoff_stops_the_very_next_effect_even_with_a_matching_generation_argument() {
+    let Some((m, _)) = manager("fence", 3) else {
+        return;
+    };
+    let base = site();
+    let s = m.open("alice", 1, Some(&format!("{base}/"))).await.unwrap();
+    let snap = m.snapshot("alice", 1, &s.id).await.unwrap();
+    let greet = ref_of(&snap, "Greet");
+    let pid = m.process_id("alice", &s.id).unwrap();
+    // the active generation moves on while the caller still holds generation 1
+    m.cur.store(2, Ordering::SeqCst);
+    assert!(matches!(
+        m.click("alice", 1, &s.id, &greet).await,
+        Err(BrowserError::Stale)
+    ));
+    assert_eq!(m.count(), 0);
+    assert!(gone(pid).await);
+    // nothing active at all fences as well
+    let t = m.open("alice", 3, None).await.unwrap();
+    m.cur.store(0, Ordering::SeqCst);
+    assert!(matches!(
+        m.screenshot("alice", 3, &t.id).await,
+        Err(BrowserError::Stale)
+    ));
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn closing_a_session_cancels_the_operations_waiting_on_it() {
+    let Some((m, _)) = manager("cancel", 3) else {
+        return;
+    };
+    let base = site();
+    let s = m.open("alice", 1, Some(&format!("{base}/"))).await.unwrap();
+    let m = Arc::new(m);
+    let (m1, id1, url) = (m.clone(), s.id.clone(), format!("{base}/slow"));
+    let running = tokio::spawn(async move { m1.navigate("alice", 1, &id1, &url).await });
+    tokio::time::sleep(std::time::Duration::from_millis(500)).await;
+    let (m2, id2) = (m.clone(), s.id.clone());
+    let queued = tokio::spawn(async move { m2.snapshot("alice", 1, &id2).await });
+    tokio::time::sleep(std::time::Duration::from_millis(300)).await;
+    m.close("alice", &s.id).await;
+    let q = queued.await.unwrap();
+    assert!(matches!(q, Err(BrowserError::Cancelled)), "{q:?}");
+    let _ = running.await;
+    assert_eq!(m.count(), 0);
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_provider_profile_persists_across_sessions_is_exclusive_and_not_shared() {
+    let Some((m, root)) = manager("profile", 3) else {
+        return;
+    };
+    let base = site();
+    let with_profile = |name: &'static str, url: String| {
+        let m = &m;
+        async move {
+            m.cur.store(1, Ordering::SeqCst);
+            m.m.open(OpenSpec {
+                auth_profile: Some(name),
+                provider: Some("test-provider"),
+                url: Some(&url),
+                ..spec(AdapterId::External, None)
+            })
+            .await
+        }
+    };
+    let a = with_profile("one", format!("{base}/persist?v=PERSISTED"))
+        .await
+        .unwrap();
+    assert_eq!(a.provider.as_deref(), Some("test-provider"));
+    // one browser per profile: Chromium locks the directory
+    assert!(matches!(
+        with_profile("one", format!("{base}/who")).await,
+        Err(BrowserError::Capacity(_))
+    ));
+    let pid = m.process_id("alice", &a.id).unwrap();
+    m.close("alice", &a.id).await;
+    assert!(gone(pid).await);
+    assert!(
+        root.join("auth").join("one").exists(),
+        "closing a session keeps the provider profile"
+    );
+    let again = with_profile("one", format!("{base}/who")).await.unwrap();
+    let text = m.snapshot("alice", 1, &again.id).await.unwrap()["text"]
+        .as_str()
+        .unwrap()
+        .to_owned();
+    assert!(
+        text.contains("PERSISTED"),
+        "the login state survived closing the tab: {text}"
+    );
+    m.close("alice", &again.id).await;
+    // another provider's profile never sees it
+    let other = with_profile("two", format!("{base}/who")).await.unwrap();
+    let text = m.snapshot("alice", 1, &other.id).await.unwrap()["text"]
+        .as_str()
+        .unwrap()
+        .to_owned();
+    assert!(text.contains("cookies: [none]"), "{text}");
+    // names are plain identifiers, never paths
+    for bad in ["../x", "a/b", "A", "", "x y"] {
+        let r =
+            m.m.open(OpenSpec {
+                auth_profile: Some(bad),
+                ..spec(AdapterId::External, None)
+            })
+            .await;
+        assert!(
+            matches!(r, Err(BrowserError::InvalidRequest(_))),
+            "{bad:?}: {r:?}"
+        );
+    }
+    m.shutdown().await;
+}
+
+/// Kills the stand-in editor browser even when an assertion fails.
+struct KillOnDrop(std::process::Child);
+
+impl Drop for KillOnDrop {
+    fn drop(&mut self) {
+        let _ = self.0.kill();
+        let _ = self.0.wait();
+    }
+}
+
+struct FakeEditor {
+    ws: String,
+    acquired: std::sync::atomic::AtomicU64,
+    released: std::sync::atomic::AtomicU64,
+}
+
+impl codemcp_browser::IntegratedProvider for FakeEditor {
+    fn probe<'a>(
+        &'a self,
+        _w: &'a str,
+    ) -> codemcp_browser::BoxFut<'a, Result<codemcp_browser::IntegratedProbe, String>> {
+        Box::pin(async {
+            Ok(codemcp_browser::IntegratedProbe {
+                supported: true,
+                reason: None,
+            })
+        })
+    }
+    fn acquire<'a>(&'a self, _w: &'a str) -> codemcp_browser::BoxFut<'a, Result<String, String>> {
+        self.acquired.fetch_add(1, Ordering::SeqCst);
+        let ws = self.ws.clone();
+        Box::pin(async move { Ok(ws) })
+    }
+    fn release<'a>(&'a self, _w: &'a str) -> codemcp_browser::BoxFut<'a, ()> {
+        self.released.fetch_add(1, Ordering::SeqCst);
+        Box::pin(async {})
+    }
+}
+
+/// Number of page targets the browser behind `port` has, from its own HTTP endpoint.
+fn pages(port: &str) -> usize {
+    let mut s = std::net::TcpStream::connect(format!("127.0.0.1:{port}")).unwrap();
+    s.set_read_timeout(Some(std::time::Duration::from_secs(2)))
+        .unwrap();
+    write!(
+        s,
+        "GET /json/list HTTP/1.1\r\nHost: 127.0.0.1\r\nConnection: close\r\n\r\n"
+    )
+    .unwrap();
+    // The server may keep the connection open: read what arrives until it goes quiet.
+    let mut out = Vec::new();
+    let mut buf = [0u8; 4096];
+    while let Ok(n) = s.read(&mut buf) {
+        if n == 0 {
+            break;
+        }
+        out.extend_from_slice(&buf[..n]);
+    }
+    String::from_utf8_lossy(&out)
+        .matches("\"type\": \"page\"")
+        .count()
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn the_integrated_backend_owns_only_the_tab_it_opened_and_never_adopts_existing_ones() {
+    let Some(exe) = detect_executable(None) else {
+        println!("SKIPPED: no Chrome/Edge/Chromium installed");
+        return;
+    };
+    // A browser that stands in for the editor's Integrated Browser: it already has a tab of "the user".
+    let dir = std::env::temp_dir().join(format!("cm-browser-editor-{}", std::process::id()));
+    let editor = KillOnDrop(
+        std::process::Command::new(&exe)
+            .arg(format!("--user-data-dir={}", dir.display()))
+            .args([
+                "--remote-debugging-port=0",
+                "--remote-debugging-address=127.0.0.1",
+                "--headless=new",
+                "--no-first-run",
+                "about:blank",
+            ])
+            .stdout(std::process::Stdio::null())
+            .stderr(std::process::Stdio::null())
+            .spawn()
+            .unwrap(),
+    );
+    let mut port_file = String::new();
+    for _ in 0..100 {
+        if let Ok(t) = std::fs::read_to_string(dir.join("DevToolsActivePort"))
+            && t.lines().count() >= 2
+        {
+            port_file = t;
+            break;
+        }
+        std::thread::sleep(std::time::Duration::from_millis(100));
+    }
+    let mut lines = port_file.lines();
+    let (port, path) = (
+        lines.next().unwrap().to_owned(),
+        lines.next().unwrap().to_owned(),
+    );
+    let fake = Arc::new(FakeEditor {
+        ws: format!("ws://127.0.0.1:{port}{path}"),
+        acquired: 0.into(),
+        released: 0.into(),
+    });
+    let cur: codemcp_browser::CurrentGeneration = Arc::new(|| Some(1));
+    let m = Manager::new(
+        Config::new(std::env::temp_dir().join("cm-browser-int")),
+        cur,
+        Some(fake.clone()),
+    );
+    assert_eq!(m.status(Some("w1")).await[0].state, "available");
+    assert_eq!(pages(&port), 1, "the user's own tab");
+    let base = site();
+    let s = m
+        .open(spec(AdapterId::Integrated, Some(&format!("{base}/"))))
+        .await
+        .unwrap();
+    assert_eq!(s.adapter, AdapterId::Integrated);
+    assert_eq!(s.title, "Home page");
+    assert_eq!(
+        m.process_id("alice", &s.id),
+        None,
+        "no process of its own to manage"
+    );
+    assert_eq!(pages(&port), 2, "one new tab, the user's tab untouched");
+    let snap = m.snapshot("alice", 1, &s.id).await.unwrap();
+    assert!(snap["text"].as_str().unwrap().contains("Welcome"));
+    m.close("alice", &s.id).await;
+    assert_eq!(
+        pages(&port),
+        1,
+        "only the tab the session opened was closed"
+    );
+    assert_eq!(fake.acquired.load(Ordering::SeqCst), 1);
+    assert_eq!(
+        fake.released.load(Ordering::SeqCst),
+        1,
+        "the editor is told when its browser is no longer needed"
+    );
+    // a non-loopback endpoint is refused before any connection is attempted
+    let remote = Arc::new(FakeEditor {
+        ws: "ws://192.0.2.1:9222/x".to_owned(),
+        acquired: 0.into(),
+        released: 0.into(),
+    });
+    let cur: codemcp_browser::CurrentGeneration = Arc::new(|| Some(1));
+    let m2 = Manager::new(
+        Config::new(std::env::temp_dir().join("cm-browser-int2")),
+        cur,
+        Some(remote),
+    );
+    let e = m2
+        .open(spec(AdapterId::Integrated, None))
+        .await
+        .unwrap_err();
+    assert!(e.to_string().contains("loopback"), "{e}");
+    drop(editor);
+    let _ = std::fs::remove_dir_all(&dir);
 }

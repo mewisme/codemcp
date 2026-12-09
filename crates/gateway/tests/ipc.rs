@@ -625,3 +625,82 @@ async fn a_connected_window_cannot_be_taken_over_by_a_connection_that_only_knows
     );
     g.shutdown().await;
 }
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn a_gateway_local_operation_is_journalled_like_a_workspace_one() {
+    let (g, dir) = gateway("local-op").await;
+    let a = Client::connect(&dir, "wa", ok_responder()).await;
+    let b = Client::connect(&dir, "wb", ok_responder()).await;
+    let ws_a = a.register("/proj/a").await["workspaceIdentity"]
+        .as_str()
+        .unwrap()
+        .to_owned();
+    b.register("/proj/b").await;
+    let g1 = gen_of(&a.activate().await);
+    // while it runs, a takeover must wait for it, exactly as for a command on the host
+    let hub = g.hub.clone();
+    let ws = ws_a.clone();
+    let running = tokio::spawn(async move {
+        hub.execute_local(
+            exec_env("wa", &ws, g1, "op-local-slow", Category::Network),
+            |_| async {
+                tokio::time::sleep(Duration::from_millis(300)).await;
+                Ok(json!({"done": true}))
+            },
+        )
+        .await
+    });
+    eventually(
+        || g.hub.open_effectful(g1 as i64) == 1,
+        "the local operation to be journalled as in flight",
+    )
+    .await;
+    assert_eq!(b.activate().await.payload["result"], "waiting");
+    assert!(running.await.unwrap().is_ok());
+    eventually(
+        || g.hub.lease().unwrap().window_id.as_deref() == Some("wb"),
+        "the handoff to complete once the local operation finished",
+    )
+    .await;
+    // the old generation is refused at admission: nothing starts under a lease that moved
+    let late = g
+        .hub
+        .execute_local(
+            exec_env("wa", &ws_a, g1, "op-local-late", Category::Network),
+            |_| async { panic!("must not run") },
+        )
+        .await;
+    assert!(late.is_err());
+    g.shutdown().await;
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn an_abandoned_local_operation_is_settled_and_does_not_block_the_workspace() {
+    let (g, dir) = gateway("local-abandon").await;
+    let a = Client::connect(&dir, "wa", ok_responder()).await;
+    let b = Client::connect(&dir, "wb", ok_responder()).await;
+    let ws_a = a.register("/proj/a").await["workspaceIdentity"]
+        .as_str()
+        .unwrap()
+        .to_owned();
+    b.register("/proj/b").await;
+    let g1 = gen_of(&a.activate().await);
+    let mut env = exec_env("wa", &ws_a, g1, "op-local-hang", Category::Control);
+    env.deadline_unix_ms = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .unwrap()
+        .as_millis() as u64
+        + 400;
+    let r = g
+        .hub
+        .execute_local(env, |_| async {
+            tokio::time::sleep(Duration::from_secs(60)).await;
+            Ok(json!({}))
+        })
+        .await;
+    assert_eq!(r.unwrap_err().code, ErrorCode::DeadlineExceeded);
+    // the journal entry was finished: an effect in a browser is not an unknown write to the project
+    assert_eq!(g.hub.open_effectful(g1 as i64), 0);
+    assert_eq!(b.activate().await.payload["result"], "completed");
+    g.shutdown().await;
+}

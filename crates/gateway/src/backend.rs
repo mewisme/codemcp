@@ -7,7 +7,7 @@ use crate::governance::{
 };
 use crate::hub::Hub;
 use crate::tools::WORKSPACE_RESOURCE;
-use codemcp_browser::{BrowserError, Manager, SessionInfo};
+use codemcp_browser::{BrowserError, Manager, OpenSpec, SessionInfo};
 use codemcp_coordinator::State;
 use codemcp_mcp::{Backend, BoxFuture, CallCtx, TaskOp, ToolDef, ToolFailure, ToolOutput};
 use codemcp_protocol::{ErrorCode, ExecutionEnvelope, ProtocolError};
@@ -207,7 +207,11 @@ impl HubBackend {
             );
             let task = tokio::spawn(async move {
                 let r = if browser {
-                    browser_exec(&hub.browser, &env).await
+                    let runner = Arc::clone(&hub);
+                    hub.execute_local(env, move |env| async move {
+                        browser_exec(&runner.browser, &env).await
+                    })
+                    .await
                 } else {
                     hub.execute(env).await
                 };
@@ -262,13 +266,29 @@ impl HubBackend {
 
 fn browser_error(e: BrowserError) -> ProtocolError {
     let code = match &e {
-        BrowserError::Unavailable(_) => ErrorCode::UnsupportedCapability,
-        BrowserError::InvalidRequest(_) | BrowserError::Refused(_) => ErrorCode::InvalidRequest,
+        BrowserError::Unavailable(_)
+        | BrowserError::LoginRequired(_)
+        | BrowserError::BlockedByProvider(_) => ErrorCode::UnsupportedCapability,
+        BrowserError::InvalidRequest(_) | BrowserError::Refused(_) | BrowserError::Denied(_) => {
+            ErrorCode::InvalidRequest
+        }
         BrowserError::Capacity(_) => ErrorCode::RateLimited,
         BrowserError::Stale => ErrorCode::WorkspaceChanged,
-        BrowserError::Crashed | BrowserError::Failed(_) => ErrorCode::Internal,
+        BrowserError::Timeout(_) => ErrorCode::DeadlineExceeded,
+        BrowserError::Cancelled => ErrorCode::Cancelled,
+        BrowserError::Crashed | BrowserError::Uncertain(_) | BrowserError::Failed(_) => {
+            ErrorCode::Internal
+        }
     };
-    ProtocolError::new(code, e.to_string())
+    // The typed result is named in the message for the outcomes a caller must tell apart from a plain failure.
+    let message = match &e {
+        BrowserError::Timeout(_)
+        | BrowserError::Uncertain(_)
+        | BrowserError::LoginRequired(_)
+        | BrowserError::BlockedByProvider(_) => format!("{}: {e}", e.kind()),
+        _ => e.to_string(),
+    };
+    ProtocolError::new(code, message)
 }
 
 fn page_line(i: &SessionInfo) -> String {
@@ -300,8 +320,20 @@ async fn browser_exec(b: &Manager, env: &ExecutionEnvelope) -> Result<Value, Pro
     };
     match env.tool.as_str() {
         "browser_open" => {
+            let adapter = b.settings().backend;
             let i = b
-                .open(owner, generation, a.get("url").and_then(Value::as_str))
+                .open(OpenSpec {
+                    owner,
+                    workspace: &env.workspace_identity,
+                    generation,
+                    window_id: &env.window_instance_id,
+                    adapter,
+                    provider: None,
+                    auth_profile: None,
+                    task_id: env.task_id.as_deref(),
+                    allowed_origins: None,
+                    url: a.get("url").and_then(Value::as_str),
+                })
                 .await
                 .map_err(browser_error)?;
             Ok(session(&i, "Opened"))
@@ -379,11 +411,15 @@ async fn browser_exec(b: &Manager, env: &ExecutionEnvelope) -> Result<Value, Pro
             }))
         }
         "browser_list" => {
-            let avail = b.availability();
+            let backend = b.settings().backend;
+            let status = b.status(Some(&env.window_instance_id)).await;
+            let chosen = status.iter().find(|s| s.adapter == backend);
+            let available = chosen.is_some_and(|s| s.state == "available");
+            let reason = chosen.and_then(|s| s.reason.clone());
             let sessions = b.list(owner);
             Ok(json!({
-                "content": [{"type": "text", "text": format!("Browser available: {}. Open sessions: {}", avail.available, if sessions.is_empty() { "none".to_owned() } else { sessions.join(", ") })}],
-                "structuredContent": {"available": avail.available, "browser": avail.browser, "reason": avail.reason, "sessions": sessions}
+                "content": [{"type": "text", "text": format!("Browser backend: {}, available: {}{}. Open sessions: {}", backend.as_str(), available, reason.as_deref().map(|r| format!(" ({r})")).unwrap_or_default(), if sessions.is_empty() { "none".to_owned() } else { sessions.join(", ") })}],
+                "structuredContent": {"backend": backend.as_str(), "available": available, "reason": reason, "adapters": status.iter().map(codemcp_browser::AdapterStatus::to_json).collect::<Vec<_>>(), "sessions": sessions}
             }))
         }
         "browser_close" => {

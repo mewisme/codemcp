@@ -1,6 +1,7 @@
 //! The hub: coordinator state, authenticated window connections, and gateway→window request routing.
 
 use crate::config::Config;
+use codemcp_browser::{AdapterId, BoxFut, IntegratedProbe, IntegratedProvider};
 use codemcp_coordinator::{
     Admission, CoordError, Coordinator, FolderUri, Lease, OpMeta, Outcome, State, Transfer,
     WindowInfo, workspace_identity,
@@ -49,6 +50,58 @@ pub struct Hub {
     cloudflare: std::sync::OnceLock<Arc<crate::cloudflare::CloudflareManager>>,
 }
 
+/// The editor side of the Integrated Browser: the gateway asks the window that owns the request.
+struct WindowBrowser {
+    hub: std::sync::Weak<Hub>,
+}
+
+impl WindowBrowser {
+    async fn ask(&self, window: &str, method: &str, timeout: Duration) -> Result<Value, String> {
+        let hub = self.hub.upgrade().ok_or("the gateway is shutting down")?;
+        hub.request_window(window, method, json!({}), timeout)
+            .await
+            .map_err(|e| e.message)
+    }
+}
+
+impl IntegratedProvider for WindowBrowser {
+    fn probe<'a>(&'a self, window: &'a str) -> BoxFut<'a, Result<IntegratedProbe, String>> {
+        Box::pin(async move {
+            let v = self
+                .ask(window, "browser.integrated.probe", Duration::from_secs(8))
+                .await?;
+            Ok(IntegratedProbe {
+                supported: v["supported"].as_bool() == Some(true),
+                reason: v["reason"].as_str().map(str::to_owned),
+            })
+        })
+    }
+
+    fn acquire<'a>(&'a self, window: &'a str) -> BoxFut<'a, Result<String, String>> {
+        Box::pin(async move {
+            let v = self
+                .ask(
+                    window,
+                    "browser.integrated.acquire",
+                    Duration::from_secs(15),
+                )
+                .await?;
+            v["wsUrl"]
+                .as_str()
+                .map(str::to_owned)
+                .ok_or_else(|| "the editor returned no browser endpoint".to_owned())
+        })
+    }
+
+    fn release<'a>(&'a self, window: &'a str) -> BoxFut<'a, ()> {
+        Box::pin(async move {
+            let _ = self
+                .ask(window, "browser.integrated.release", Duration::from_secs(5))
+                .await;
+        })
+    }
+}
+
 fn perr(e: CoordError) -> ProtocolError {
     match e {
         CoordError::Denied(d) => ProtocolError::new(d.code(), d.to_string()),
@@ -86,7 +139,7 @@ impl Hub {
             cfg.browser_path.clone(),
             cfg.browser_headless,
         );
-        Arc::new(Self {
+        Arc::new_cyclic(|weak: &std::sync::Weak<Hub>| Self {
             inner: Mutex::new(Inner {
                 coord,
                 conns: HashMap::new(),
@@ -98,9 +151,25 @@ impl Hub {
             audit: crate::governance::Audit::default(),
             browser: {
                 let mut b = codemcp_browser::Config::new(cfg_profiles);
-                b.executable = cfg_browser;
-                b.headless = cfg_headless;
-                codemcp_browser::Manager::new(b)
+                b.settings.headless = cfg_headless;
+                if cfg_browser.is_some() {
+                    b.settings.backend = AdapterId::External;
+                    b.settings.external_enabled = true;
+                    b.settings.external_executable = cfg_browser;
+                }
+                let live = weak.clone();
+                let current: codemcp_browser::CurrentGeneration = Arc::new(move || {
+                    live.upgrade()?
+                        .lease()
+                        .ok()
+                        .filter(|l| l.state == State::Active)
+                        .and_then(|l| u64::try_from(l.generation).ok())
+                });
+                codemcp_browser::Manager::new(
+                    b,
+                    current,
+                    Some(Arc::new(WindowBrowser { hub: weak.clone() })),
+                )
             },
             info: std::sync::OnceLock::new(),
             started: std::time::Instant::now(),
@@ -223,6 +292,8 @@ impl Hub {
                 self.browser.shutdown().await;
                 Ok(json!({}))
             }
+            "browser.configure" => self.browser_configure(&req.payload),
+            "browser.status" => Ok(self.browser_status(window).await),
             "tunnel.openai.configure" => self.tunnel_configure(&req.payload),
             "tunnel.openai.clear" => self.tunnels().map(|t| t.clear()),
             "tunnel.openai.status" => self.tunnels().map(|t| t.status()),
@@ -238,6 +309,55 @@ impl Hub {
         }
     }
 
+    /// Applies the user's browser settings (backend, installed-browser opt-in and choice). New sessions use them.
+    fn browser_configure(&self, p: &Value) -> Result<Value, ProtocolError> {
+        let bad = |m: &str| ProtocolError::new(ErrorCode::InvalidRequest, m);
+        let backend = match p.get("backend").and_then(Value::as_str) {
+            None => self.browser.settings().backend,
+            Some(b) => {
+                AdapterId::parse(b).ok_or_else(|| bad("backend must be integrated or external"))?
+            }
+        };
+        let cur = self.browser.settings();
+        let executable = match p.get("externalExecutable") {
+            None => cur.external_executable,
+            Some(Value::Null) => None,
+            Some(Value::String(s)) if !s.is_empty() && s.len() < 4096 && !s.contains('\0') => {
+                Some(std::path::PathBuf::from(s))
+            }
+            Some(_) => return Err(bad("externalExecutable must be a path or null")),
+        };
+        self.browser.configure(codemcp_browser::Settings {
+            backend,
+            external_enabled: p
+                .get("externalEnabled")
+                .and_then(Value::as_bool)
+                .unwrap_or(cur.external_enabled),
+            external_executable: executable,
+            headless: p
+                .get("headless")
+                .and_then(Value::as_bool)
+                .unwrap_or(cur.headless),
+        });
+        Ok(json!({"backend": backend.as_str()}))
+    }
+
+    /// Both backends' state, the settings in force and the registry (for the editor user; contains no page content).
+    async fn browser_status(&self, window: &str) -> Value {
+        let status = self.browser.status(Some(window)).await;
+        let s = self.browser.settings();
+        json!({
+            "backend": s.backend.as_str(),
+            "externalEnabled": s.external_enabled,
+            "adapters": status.iter().map(codemcp_browser::AdapterStatus::to_json).collect::<Vec<_>>(),
+            "sessions": self.browser.summaries().iter().map(|x| json!({
+                "id": x.id, "adapter": x.adapter.as_str(), "provider": x.provider, "taskId": x.task_id,
+                "workspace": x.workspace, "generation": x.generation, "tabId": x.tab_id,
+                "createdMs": x.created_ms, "lastUsedMs": x.last_used_ms, "status": x.status,
+            })).collect::<Vec<_>>(),
+        })
+    }
+
     /// Records what the MCP endpoint offers (once, at startup): versions, transports, bind address and tool count.
     pub fn set_info(&self, v: Value) {
         let _ = self.info.set(v);
@@ -245,14 +365,15 @@ impl Hub {
 
     /// Health facts for the editor's management UI. Contains no tokens, credentials or arguments.
     fn gateway_info(&self) -> Value {
-        let avail = self.browser.availability();
+        let st = self.browser.settings();
+        let ext = self.browser.external_status();
         let mut v = self.info.get().cloned().unwrap_or_else(|| json!({}));
         v["version"] = json!(crate::VERSION);
         v["protocolVersion"] = json!(codemcp_protocol::PROTOCOL_VERSION);
         v["uptimeMs"] =
             json!(u64::try_from(self.started.elapsed().as_millis()).unwrap_or(u64::MAX));
         v["metrics"] = self.audit.metrics();
-        v["browser"] = json!({"available": avail.available, "browser": avail.browser, "reason": avail.reason, "sessions": self.browser.count()});
+        v["browser"] = json!({"backend": st.backend.as_str(), "external": ext.to_json(), "sessions": self.browser.count()});
         v
     }
 
@@ -510,6 +631,53 @@ impl Hub {
     /// workspace identity, generation), recorded as an operation, dispatched, and its outcome recorded. A stale
     /// call fails; it is never re-routed to whatever workspace is active now.
     pub async fn execute(self: &Arc<Self>, env: ExecutionEnvelope) -> Result<Value, ProtocolError> {
+        let remaining = self.admit(&env)?;
+        let payload = serde_json::to_value(&env)
+            .map_err(|_| ProtocolError::new(ErrorCode::Internal, "encode"));
+        let result = match payload {
+            Ok(payload) => {
+                self.request_window(
+                    &env.window_instance_id,
+                    "host.exec",
+                    payload,
+                    Duration::from_millis(remaining),
+                )
+                .await
+            }
+            Err(e) => Err(e),
+        };
+        self.settle(&env, &result, false);
+        result
+    }
+
+    /// Runs an operation that executes in the gateway itself (browser tools) under the SAME admission as a workspace
+    /// operation: it is journalled against the live lease before it starts and finished afterwards, whatever happens
+    /// to the caller. A deadline abandons the work and settles the journal; an effect of unknown fate is reported to
+    /// the caller as such but does not block the workspace (the effect is in a browser, not in the project).
+    pub async fn execute_local<F, Fut>(
+        self: &Arc<Self>,
+        env: ExecutionEnvelope,
+        run: F,
+    ) -> Result<Value, ProtocolError>
+    where
+        F: FnOnce(ExecutionEnvelope) -> Fut,
+        Fut: std::future::Future<Output = Result<Value, ProtocolError>>,
+    {
+        let remaining = self.admit(&env)?;
+        let keep = env.clone();
+        let result = match tokio::time::timeout(Duration::from_millis(remaining), run(env)).await {
+            Ok(r) => r,
+            Err(_) => Err(ProtocolError::new(
+                ErrorCode::DeadlineExceeded,
+                "the operation did not finish in time and was abandoned",
+            )),
+        };
+        self.settle(&keep, &result, true);
+        result
+    }
+
+    /// Journals the start of an operation against the current lease (refused when the lease moved).
+    fn admit(&self, env: &ExecutionEnvelope) -> Result<u64, ProtocolError> {
         let remaining = env.deadline_unix_ms.saturating_sub(now_ms());
         if remaining == 0 {
             return Err(ProtocolError::new(
@@ -520,51 +688,45 @@ impl Hub {
         let generation = i64::try_from(env.activation_generation).map_err(|_| {
             ProtocolError::new(ErrorCode::InvalidRequest, "generation out of range")
         })?;
-        {
-            let adm = Admission {
-                window_id: &env.window_instance_id,
-                workspace_identity: &env.workspace_identity,
-                generation,
-            };
-            self.lock()
-                .coord
-                .begin_operation_as(
-                    &adm,
-                    &env.operation_id,
-                    env.category,
-                    &env.tool,
-                    &OpMeta {
-                        caller: &env.caller_id,
-                        idempotency_key: env.idempotency_key.as_deref(),
-                        intent: env.intent.as_deref(),
-                        agent_id: env.agent_id.as_deref(),
-                        attempt: env.attempt_generation,
-                        source_revision: env.source_revision.as_deref(),
-                        execution_workspace: env.execution_workspace_id.as_deref(),
-                    },
-                )
-                .map_err(perr)?;
-        }
-        let payload = serde_json::to_value(&env)
-            .map_err(|_| ProtocolError::new(ErrorCode::Internal, "encode"))?;
-        let result = self
-            .request_window(
-                &env.window_instance_id,
-                "host.exec",
-                payload,
-                Duration::from_millis(remaining),
+        let adm = Admission {
+            window_id: &env.window_instance_id,
+            workspace_identity: &env.workspace_identity,
+            generation,
+        };
+        self.lock()
+            .coord
+            .begin_operation_as(
+                &adm,
+                &env.operation_id,
+                env.category,
+                &env.tool,
+                &OpMeta {
+                    caller: &env.caller_id,
+                    idempotency_key: env.idempotency_key.as_deref(),
+                    intent: env.intent.as_deref(),
+                    agent_id: env.agent_id.as_deref(),
+                    attempt: env.attempt_generation,
+                    source_revision: env.source_revision.as_deref(),
+                    execution_workspace: env.execution_workspace_id.as_deref(),
+                },
             )
-            .await;
-        let outcome = match &result {
+            .map_err(perr)?;
+        Ok(remaining)
+    }
+
+    /// Finishes the journal entry of an admitted operation. `local` operations never block the workspace.
+    fn settle(&self, env: &ExecutionEnvelope, result: &Result<Value, ProtocolError>, local: bool) {
+        let outcome = match result {
             Ok(_) => Outcome::Completed,
             Err(e) if e.code == ErrorCode::Cancelled => Outcome::Cancelled,
             Err(e)
-                if matches!(
-                    e.code,
-                    ErrorCode::TransportUnavailable
-                        | ErrorCode::DeadlineExceeded
-                        | ErrorCode::RemoteDisconnected
-                ) =>
+                if !local
+                    && matches!(
+                        e.code,
+                        ErrorCode::TransportUnavailable
+                            | ErrorCode::DeadlineExceeded
+                            | ErrorCode::RemoteDisconnected
+                    ) =>
             {
                 if env.category.is_effectful() {
                     Outcome::Unknown
@@ -580,7 +742,6 @@ impl Hub {
             .finish_operation(&env.operation_id, outcome);
         self.maybe_settle();
         self.broadcast();
-        result
     }
 
     async fn workspace_info(self: &Arc<Self>) -> Result<Value, ProtocolError> {

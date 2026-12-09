@@ -1,17 +1,26 @@
-//! Managed browser sessions for CodeMCP.
+//! Browser sessions for CodeMCP.
 //!
-//! Every session is its OWN Chromium-family process with its OWN throw-away profile directory, so two sessions share
-//! no cookies, storage or tabs. The browser is launched headful by default (the user can see it and sign in
-//! interactively) and is controlled over the DevTools protocol on a loopback port that belongs to that private
-//! process only. Nothing here touches the user's own browser, profile or cookies, and nothing here automates sign-in:
-//! typing into password fields is refused.
+//! Exactly two backends exist: the editor's Integrated Browser (default, reached through the editor's debug adapter) and
+//! an installed Chromium-family browser that the user enabled and selected. A session is one DevTools connection plus
+//! ONE page it owns; pages the user opened are never adopted and no backend is ever started because another failed.
+//! Nothing here automates sign-in: typing into password fields is refused.
 
+mod adapter;
 mod cdp;
 mod detect;
+mod error;
+mod launch;
 mod manager;
 mod page;
 mod policy;
 
-pub use detect::{Availability, detect_executable};
-pub use manager::{BrowserError, Config, Manager, SessionInfo, Snapshot};
-pub use policy::check_url;
+pub use adapter::{
+    AdapterId, AdapterStatus, BoxFut, Cap, Capabilities, IntegratedProbe, IntegratedProvider,
+};
+pub use cdp::is_loopback_ws;
+pub use detect::detect_executable;
+pub use error::BrowserError;
+pub use manager::{
+    Config, CurrentGeneration, Manager, OpenSpec, SessionInfo, SessionSummary, Settings, Snapshot,
+};
+pub use policy::{check_url, origin_of, within_origins};

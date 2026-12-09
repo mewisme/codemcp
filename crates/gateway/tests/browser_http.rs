@@ -105,7 +105,10 @@ async fn browser_tools_need_the_active_workspace_and_approval_and_never_return_u
         return;
     }
     let dir = temp_state_dir("browser-http");
-    let g = start(cfg(&dir)).await.unwrap();
+    let mut c = cfg(&dir);
+    // Using an installed browser is an explicit opt-in (the settings do it in the editor).
+    c.browser_path = codemcp_browser::detect_executable(None);
+    let g = start(c).await.unwrap();
     let (r, prompts) = window(true);
     let w = Client::connect(&dir, "wa", r).await;
     w.register("/proj/a").await;
@@ -178,7 +181,9 @@ async fn a_denied_open_starts_nothing_and_a_new_activation_closes_sessions() {
         return;
     }
     let dir = temp_state_dir("browser-http2");
-    let g = start(cfg(&dir)).await.unwrap();
+    let mut c = cfg(&dir);
+    c.browser_path = codemcp_browser::detect_executable(None);
+    let g = start(c).await.unwrap();
     let (ra, _) = window(false);
     let (rb, _) = window(true);
     let a = Client::connect(&dir, "wa", ra).await;
@@ -215,7 +220,7 @@ async fn a_denied_open_starts_nothing_and_a_new_activation_closes_sessions() {
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
-async fn without_a_browser_only_browser_tools_fail_and_say_why() {
+async fn without_a_usable_browser_only_browser_tools_fail_and_say_why() {
     let dir = temp_state_dir("browser-http3");
     let mut c = cfg(&dir);
     c.browser_path = Some(std::path::PathBuf::from("/definitely/not/a/browser"));
@@ -227,18 +232,51 @@ async fn without_a_browser_only_browser_tools_fail_and_say_why() {
     let m = endpoint_of(&dir);
     let r = tool(&m, "browser_open", json!({"url": "https://example.com"})).await;
     assert_eq!(code(&r), "UnsupportedCapability", "{r}");
-    assert!(
-        r["structuredContent"]["error"]["message"]
-            .as_str()
-            .unwrap()
-            .contains("Alternatives")
-    );
+    let msg = r["structuredContent"]["error"]["message"].as_str().unwrap();
+    assert!(msg.contains("no usable installed browser"), "{msg}");
+    assert!(!msg.contains("definitely"), "no local path in the message");
     let l = tool(&m, "browser_list", json!({})).await;
     assert_eq!(l["structuredContent"]["available"], false);
     assert_eq!(
         tool(&m, "list_files", json!({})).await["structuredContent"]["viaHost"],
         true,
         "basic tools are unaffected"
+    );
+    g.shutdown().await;
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn by_default_the_integrated_browser_is_used_and_nothing_else_is_ever_started() {
+    let dir = temp_state_dir("browser-http4");
+    // No installed browser is configured: the default backend is the editor's Integrated Browser. The test window
+    // (a double) cannot provide one, so the tool must say so instead of starting anything.
+    let g = start(cfg(&dir)).await.unwrap();
+    let (r, _) = window(true);
+    let w = Client::connect(&dir, "wa", r).await;
+    w.register("/proj/a").await;
+    w.activate().await;
+    let m = endpoint_of(&dir);
+    let r = tool(&m, "browser_open", json!({"url": "https://example.com"})).await;
+    assert_eq!(code(&r), "UnsupportedCapability", "{r}");
+    assert!(
+        r["structuredContent"]["error"]["message"]
+            .as_str()
+            .unwrap()
+            .contains("Integrated Browser"),
+        "{r}"
+    );
+    let l = tool(&m, "browser_list", json!({})).await;
+    assert_eq!(l["structuredContent"]["backend"], "integrated");
+    assert_eq!(l["structuredContent"]["available"], false);
+    let adapters = l["structuredContent"]["adapters"].as_array().unwrap();
+    assert_eq!(adapters[1]["adapter"], "external");
+    assert_eq!(
+        adapters[1]["state"], "disabled",
+        "installed browsers stay off by default"
+    );
+    assert_eq!(
+        tool(&m, "browser_list", json!({})).await["structuredContent"]["sessions"],
+        json!([])
     );
     g.shutdown().await;
 }

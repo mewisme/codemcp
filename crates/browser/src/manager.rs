@@ -1,72 +1,96 @@
-//! Session lifecycle: launch, ownership, generation fencing, operations, shutdown.
+//! Session registry and operations: ownership, workspace-generation fencing, cancellation, origin policy.
+//!
+//! The manager is backend-neutral: a session is one DevTools connection plus the single page it owns, whether the
+//! page lives in the editor's Integrated Browser or in an installed browser the user opted into. Admission into the
+//! coordinator's operation journal happens in the gateway before an operation reaches this module; here every side
+//! effect is fenced AGAIN against the live workspace generation, immediately before it is sent to the browser.
 
-use crate::cdp::Cdp;
-use crate::detect::{Availability, detect_executable};
+use crate::adapter::{
+    AdapterId, AdapterStatus, Cap, Capabilities, IntegratedProvider, external_capabilities,
+    integrated_capabilities,
+};
+use crate::detect::detect_executable;
+use crate::error::BrowserError;
+use crate::launch::{CALL, Connection, ExternalLaunch, connect_integrated, launch_external};
 use crate::page::{SNAPSHOT_JS, focus_js, locate_js, valid_ref};
-use crate::policy::check_url;
+use crate::policy::{check_url, within_origins};
 use serde_json::{Value, json};
 use std::collections::HashMap;
 use std::path::PathBuf;
-use std::process::Stdio;
 use std::sync::atomic::{AtomicU64, Ordering};
-use std::sync::{Arc, Mutex};
-use std::time::{Duration, Instant};
-use tokio::process::{Child, Command};
+use std::sync::{Arc, Mutex, RwLock};
+use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
+use tokio::sync::watch;
 
-const CALL: Duration = Duration::from_secs(20);
+/// The workspace generation that is active right now (`None` when nothing is active). Read before every side effect.
+pub type CurrentGeneration = Arc<dyn Fn() -> Option<u64> + Send + Sync>;
 
-/// Failures of browser operations. None of them carries page content, URLs or file paths.
-#[derive(Debug, thiserror::Error)]
-pub enum BrowserError {
-    /// No browser can be started here.
-    #[error("{0}")]
-    Unavailable(String),
-    /// Bad arguments, or a session that does not exist for this caller.
-    #[error("{0}")]
-    InvalidRequest(String),
-    /// Session limits reached.
-    #[error("{0}")]
-    Capacity(String),
-    /// The session belongs to an earlier workspace activation and was closed.
-    #[error("the session belonged to an earlier workspace activation and was closed")]
-    Stale,
-    /// The browser exited or crashed; the session was removed.
-    #[error("the browser session ended unexpectedly and was removed")]
-    Crashed,
-    /// A policy refusal (for example typing into a password field).
-    #[error("{0}")]
-    Refused(String),
-    /// Anything else the browser reported.
-    #[error("{0}")]
-    Failed(String),
+/// Which backend new sessions use and how the external one may be used. Changes apply to NEW sessions only.
+#[derive(Debug, Clone)]
+pub struct Settings {
+    /// The backend for sessions that do not name one. Never switches by itself.
+    pub backend: AdapterId,
+    /// The user turned the installed browser on.
+    pub external_enabled: bool,
+    /// The installed browser the user selected (a probed executable).
+    pub external_executable: Option<PathBuf>,
+    /// Run the installed browser without a window (tests, servers). Interactive sign-in needs `false`.
+    pub headless: bool,
 }
 
 /// Manager settings.
 #[derive(Debug, Clone)]
 pub struct Config {
-    /// Browser program; `None` auto-detects.
-    pub executable: Option<PathBuf>,
-    /// Run without a visible window (CI, servers). Interactive sign-in needs `false`.
-    pub headless: bool,
+    /// Backend selection.
+    pub settings: Settings,
     /// Sessions open at once.
     pub max_sessions: usize,
     /// Sessions one caller may have open.
     pub max_per_owner: usize,
-    /// Directory for throw-away profiles (outside any project).
+    /// Directory for throw-away and persistent provider profiles (outside any project).
     pub profile_root: PathBuf,
 }
 
 impl Config {
-    /// Conservative defaults: visible window, 3 sessions, 2 per caller.
+    /// Conservative defaults: Integrated Browser, installed browsers off, 3 sessions, 2 per caller.
     pub fn new(profile_root: PathBuf) -> Self {
         Self {
-            executable: None,
-            headless: false,
+            settings: Settings {
+                backend: AdapterId::Integrated,
+                external_enabled: false,
+                external_executable: None,
+                headless: false,
+            },
             max_sessions: 3,
             max_per_owner: 2,
             profile_root,
         }
     }
+}
+
+/// What to open.
+#[derive(Debug, Clone)]
+pub struct OpenSpec<'a> {
+    /// Calling principal; the session belongs to it.
+    pub owner: &'a str,
+    /// Workspace identity of the activation the session is bound to.
+    pub workspace: &'a str,
+    /// Activation generation the session is bound to.
+    pub generation: u64,
+    /// The editor window that supplies the Integrated Browser.
+    pub window_id: &'a str,
+    /// The backend to use (the caller resolves the default; there is no fallback).
+    pub adapter: AdapterId,
+    /// Provider this session talks to, when it is a provider session.
+    pub provider: Option<&'a str>,
+    /// Persistent provider profile (external backend only); `None` is a throw-away profile.
+    pub auth_profile: Option<&'a str>,
+    /// Task the session serves.
+    pub task_id: Option<&'a str>,
+    /// Origins automated operations may stay in (provider sessions); `None` for general sessions.
+    pub allowed_origins: Option<Vec<String>>,
+    /// First page to load.
+    pub url: Option<&'a str>,
 }
 
 /// Public description of a session.
@@ -78,6 +102,43 @@ pub struct SessionInfo {
     pub url: String,
     /// Page title.
     pub title: String,
+    /// Backend of the session.
+    pub adapter: AdapterId,
+    /// Provider, for provider sessions.
+    pub provider: Option<String>,
+}
+
+/// Registry row for diagnostics (no page content).
+#[derive(Debug, Clone)]
+pub struct SessionSummary {
+    /// Session id.
+    pub id: String,
+    /// Owning principal.
+    pub owner: String,
+    /// Workspace identity.
+    pub workspace: String,
+    /// Bound generation.
+    pub generation: u64,
+    /// Editor window supplying the Integrated Browser.
+    pub window_id: String,
+    /// Backend.
+    pub adapter: AdapterId,
+    /// Provider.
+    pub provider: Option<String>,
+    /// Persistent profile reference (opaque).
+    pub auth_profile: Option<String>,
+    /// Task the session serves.
+    pub task_id: Option<String>,
+    /// Tab (DevTools target) id.
+    pub tab_id: String,
+    /// Creation time.
+    pub created_ms: u64,
+    /// Last operation time.
+    pub last_used_ms: u64,
+    /// `ready` or `closing`.
+    pub status: &'static str,
+    /// Backend capabilities.
+    pub capabilities: Capabilities,
 }
 
 /// A page snapshot as JSON: `url`, `title`, `text`, `elements`.
@@ -86,17 +147,26 @@ pub type Snapshot = Value;
 struct Session {
     id: String,
     owner: String,
+    workspace: String,
     generation: u64,
-    pid: Option<u32>,
-    child: Mutex<Option<Child>>,
-    dir: PathBuf,
-    cdp: Cdp,
-    page: String,
+    window_id: String,
+    adapter: AdapterId,
+    provider: Option<String>,
+    auth_profile: Option<String>,
+    task_id: Option<String>,
+    allowed_origins: Option<Vec<String>>,
+    created_ms: u64,
+    last_used_ms: AtomicU64,
+    conn: Connection,
     op: tokio::sync::Mutex<()>,
+    closing: watch::Sender<bool>,
 }
 
 struct Inner {
     cfg: Config,
+    settings: RwLock<Settings>,
+    current: CurrentGeneration,
+    integrated: Option<Arc<dyn IntegratedProvider>>,
     sessions: Mutex<HashMap<String, Arc<Session>>>,
     seq: AtomicU64,
     launching: AtomicU64,
@@ -116,12 +186,32 @@ fn lock<T>(m: &Mutex<T>) -> std::sync::MutexGuard<'_, T> {
     m.lock().unwrap_or_else(std::sync::PoisonError::into_inner)
 }
 
+fn now_ms() -> u64 {
+    SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .map_or(0, |d| u64::try_from(d.as_millis()).unwrap_or(u64::MAX))
+}
+
+fn valid_ref_name(s: &str) -> bool {
+    !s.is_empty()
+        && s.len() <= 40
+        && s.bytes()
+            .all(|b| b.is_ascii_lowercase() || b.is_ascii_digit() || b == b'-')
+}
+
 impl Manager {
     /// Creates a manager; nothing is launched until a session is opened.
-    pub fn new(cfg: Config) -> Self {
+    pub fn new(
+        cfg: Config,
+        current: CurrentGeneration,
+        integrated: Option<Arc<dyn IntegratedProvider>>,
+    ) -> Self {
         Self {
             inner: Arc::new(Inner {
+                settings: RwLock::new(cfg.settings.clone()),
                 cfg,
+                current,
+                integrated,
                 sessions: Mutex::default(),
                 seq: AtomicU64::new(1),
                 launching: AtomicU64::new(0),
@@ -129,140 +219,270 @@ impl Manager {
         }
     }
 
-    /// Whether a browser is installed (checked live).
-    pub fn availability(&self) -> Availability {
-        let exe = detect_executable(self.inner.cfg.executable.as_deref());
-        Availability::of(exe.as_deref(), self.inner.cfg.executable.is_some())
+    /// The current backend settings.
+    pub fn settings(&self) -> Settings {
+        self.inner
+            .settings
+            .read()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .clone()
     }
 
-    /// Starts an isolated session for `owner` in `generation`, optionally navigating to `url`.
-    pub async fn open(
-        &self,
-        owner: &str,
-        generation: u64,
-        url: Option<&str>,
-    ) -> Result<SessionInfo, BrowserError> {
-        if let Some(u) = url {
+    /// Applies new settings; sessions that are already open keep their backend.
+    pub fn configure(&self, settings: Settings) {
+        *self
+            .inner
+            .settings
+            .write()
+            .unwrap_or_else(std::sync::PoisonError::into_inner) = settings;
+    }
+
+    /// State of both backends for Settings and diagnostics. The Integrated Browser is probed through the window.
+    pub async fn status(&self, window_id: Option<&str>) -> Vec<AdapterStatus> {
+        vec![
+            self.integrated_status(window_id).await,
+            self.external_status(),
+        ]
+    }
+
+    async fn integrated_status(&self, window_id: Option<&str>) -> AdapterStatus {
+        let unavailable = |state: &'static str, why: &str| AdapterStatus {
+            adapter: AdapterId::Integrated,
+            state,
+            reason: Some(why.to_owned()),
+            capabilities: integrated_capabilities(Cap::No),
+        };
+        let (Some(provider), Some(window)) = (self.inner.integrated.as_ref(), window_id) else {
+            return unavailable(
+                "requires_user_action",
+                "no editor window is connected to ask for the Integrated Browser",
+            );
+        };
+        match tokio::time::timeout(Duration::from_secs(10), provider.probe(window)).await {
+            Ok(Ok(p)) if p.supported => AdapterStatus {
+                adapter: AdapterId::Integrated,
+                state: "available",
+                reason: p.reason,
+                capabilities: integrated_capabilities(Cap::Yes),
+            },
+            Ok(Ok(p)) => unavailable(
+                "unsupported",
+                p.reason
+                    .as_deref()
+                    .unwrap_or("this editor does not expose the Integrated Browser debug route"),
+            ),
+            Ok(Err(e)) => unavailable("unavailable", &e),
+            Err(_) => unavailable("unavailable", "the editor did not answer in time"),
+        }
+    }
+
+    /// State of the installed-browser backend (no editor round trip).
+    pub fn external_status(&self) -> AdapterStatus {
+        let s = self.settings();
+        let st = |state: &'static str, why: &str, cap: Cap| AdapterStatus {
+            adapter: AdapterId::External,
+            state,
+            reason: Some(why.to_owned()),
+            capabilities: external_capabilities(cap),
+        };
+        if !s.external_enabled {
+            return st(
+                "disabled",
+                "installed browsers are off; turn them on and pick one in Settings",
+                Cap::No,
+            );
+        }
+        match s.external_executable.as_deref() {
+            None => st(
+                "requires_user_action",
+                "no installed browser is selected in Settings",
+                Cap::No,
+            ),
+            Some(p) if detect_executable(Some(p)).is_none() => st(
+                "unavailable",
+                "the selected browser program no longer exists",
+                Cap::No,
+            ),
+            Some(_) => AdapterStatus {
+                adapter: AdapterId::External,
+                state: "available",
+                reason: None,
+                capabilities: external_capabilities(Cap::Yes),
+            },
+        }
+    }
+
+    /// Starts a session for `spec.owner` bound to `spec.generation`, optionally navigating to `spec.url`.
+    pub async fn open(&self, spec: OpenSpec<'_>) -> Result<SessionInfo, BrowserError> {
+        if let Some(u) = spec.url {
             check_url(u)?;
+            if let Some(o) = &spec.allowed_origins
+                && !within_origins(u, o)
+            {
+                return Err(BrowserError::Denied(
+                    "that address is outside the origins this session may use".to_owned(),
+                ));
+            }
         }
-        let exe = detect_executable(self.inner.cfg.executable.as_deref()).ok_or_else(|| {
-            BrowserError::Unavailable(format!(
-                "{} Browser tools need a local Chrome, Edge or Chromium; all other CodeMCP tools are unaffected. \
-                 Alternatives: use a web-fetch capability of your MCP client, or set CODEMCP_BROWSER_PATH.",
-                self.availability().reason.unwrap_or_default()
-            ))
-        })?;
+        if let Some(p) = spec.auth_profile
+            && (!valid_ref_name(p) || spec.adapter != AdapterId::External)
         {
-            let s = lock(&self.inner.sessions);
-            let launching =
-                usize::try_from(self.inner.launching.load(Ordering::SeqCst)).unwrap_or(0);
-            if s.len() + launching >= self.inner.cfg.max_sessions {
-                return Err(BrowserError::Capacity(format!(
-                    "at most {} browser sessions may be open at once; close one first",
-                    self.inner.cfg.max_sessions
-                )));
-            }
-            if s.values().filter(|x| x.owner == owner).count() >= self.inner.cfg.max_per_owner {
-                return Err(BrowserError::Capacity(format!(
-                    "you already have {} browser sessions open; close one first",
-                    self.inner.cfg.max_per_owner
-                )));
-            }
+            return Err(BrowserError::InvalidRequest(
+                "a persistent profile needs the installed-browser backend and a plain profile name"
+                    .to_owned(),
+            ));
         }
+        self.admit(&spec)?;
+        let id = self.new_id();
         self.inner.launching.fetch_add(1, Ordering::SeqCst);
-        let made = self.launch(&exe, owner, generation).await;
+        let made = self.connect(&spec, &id).await;
         self.inner.launching.fetch_sub(1, Ordering::SeqCst);
-        let session = made?;
-        let id = session.id.clone();
+        let conn = made?;
+        let (closing, _) = watch::channel(false);
+        let session = Arc::new(Session {
+            id: id.clone(),
+            owner: spec.owner.to_owned(),
+            workspace: spec.workspace.to_owned(),
+            generation: spec.generation,
+            window_id: spec.window_id.to_owned(),
+            adapter: spec.adapter,
+            provider: spec.provider.map(str::to_owned),
+            auth_profile: spec.auth_profile.map(str::to_owned),
+            task_id: spec.task_id.map(str::to_owned),
+            allowed_origins: spec.allowed_origins.clone(),
+            created_ms: now_ms(),
+            last_used_ms: AtomicU64::new(now_ms()),
+            conn,
+            op: tokio::sync::Mutex::new(()),
+            closing,
+        });
         lock(&self.inner.sessions).insert(id.clone(), session.clone());
-        if let Some(u) = url
-            && let Err(e) = self.navigate(owner, generation, &id, u).await
+        if let Some(u) = spec.url
+            && let Err(e) = self.navigate(spec.owner, spec.generation, &id, u).await
         {
-            self.close(owner, &id).await;
+            self.close(spec.owner, &id).await;
             return Err(e);
         }
         self.describe(&session).await
     }
 
-    async fn launch(
-        &self,
-        exe: &std::path::Path,
-        owner: &str,
-        generation: u64,
-    ) -> Result<Arc<Session>, BrowserError> {
+    fn new_id(&self) -> String {
         let n = self.inner.seq.fetch_add(1, Ordering::SeqCst);
         let nonce =
             std::hash::BuildHasher::hash_one(&std::collections::hash_map::RandomState::new(), n);
-        let id = format!("br-{nonce:08x}");
-        let dir = self.inner.cfg.profile_root.join(&id);
-        tokio::fs::create_dir_all(&dir).await.map_err(|_| {
-            BrowserError::Failed("could not create a browser profile directory".to_owned())
-        })?;
-        let mut cmd = Command::new(exe);
-        cmd.arg(format!("--user-data-dir={}", dir.display())).args([
-            "--remote-debugging-port=0",
-            "--remote-debugging-address=127.0.0.1",
-            "--no-first-run",
-            "--no-default-browser-check",
-            "--disable-extensions",
-            "--disable-sync",
-            "--disable-background-networking",
-            "--disable-component-update",
-            "--password-store=basic",
-            "--window-size=1280,900",
-        ]);
-        if self.inner.cfg.headless {
-            cmd.arg("--headless=new");
+        format!("br-{nonce:08x}")
+    }
+
+    /// Limits, and one browser per persistent profile (Chromium locks a profile directory).
+    fn admit(&self, spec: &OpenSpec<'_>) -> Result<(), BrowserError> {
+        let s = lock(&self.inner.sessions);
+        let launching = usize::try_from(self.inner.launching.load(Ordering::SeqCst)).unwrap_or(0);
+        if s.len() + launching >= self.inner.cfg.max_sessions {
+            return Err(BrowserError::Capacity(format!(
+                "at most {} browser sessions may be open at once; close one first",
+                self.inner.cfg.max_sessions
+            )));
         }
-        cmd.arg("about:blank")
-            .stdin(Stdio::null())
-            .stdout(Stdio::null())
-            .stderr(Stdio::null())
-            .kill_on_drop(true);
-        #[cfg(unix)]
-        cmd.process_group(0);
-        let child = cmd
-            .spawn()
-            .map_err(|_| BrowserError::Failed("the browser could not be started".to_owned()))?;
-        codemcp_cloudflare::adopt_into_kill_on_close_job(&child);
-        let pid = child.id();
-        let mut session = RawLaunch {
-            child: Some(child),
-            dir: dir.clone(),
-            pid,
-        };
-        let ws = match wait_for_endpoint(&dir, &mut session).await {
-            Ok(u) => u,
-            Err(e) => {
-                session.abandon().await;
-                return Err(e);
+        if s.values().filter(|x| x.owner == spec.owner).count() >= self.inner.cfg.max_per_owner {
+            return Err(BrowserError::Capacity(format!(
+                "you already have {} browser sessions open; close one first",
+                self.inner.cfg.max_per_owner
+            )));
+        }
+        if let Some(p) = spec.auth_profile
+            && s.values()
+                .any(|x| x.auth_profile.as_deref() == Some(p) && x.adapter == spec.adapter)
+        {
+            return Err(BrowserError::Capacity(
+                "that provider profile is already open in another session".to_owned(),
+            ));
+        }
+        Ok(())
+    }
+
+    async fn connect(&self, spec: &OpenSpec<'_>, id: &str) -> Result<Connection, BrowserError> {
+        match spec.adapter {
+            AdapterId::Integrated => {
+                let provider = self.inner.integrated.as_ref().ok_or_else(|| {
+                    BrowserError::Unavailable(
+                        "the Integrated Browser needs an editor window; none is connected. Nothing else is started in its place."
+                            .to_owned(),
+                    )
+                })?;
+                let ws = tokio::time::timeout(
+                    Duration::from_secs(20),
+                    provider.acquire(spec.window_id),
+                )
+                .await
+                .map_err(|_| {
+                    BrowserError::Unavailable("the editor did not provide the Integrated Browser in time".to_owned())
+                })?
+                .map_err(|e| {
+                    BrowserError::Unavailable(format!(
+                        "{e}. The Integrated Browser needs a recent VS Code with its browser debug route; no other browser is started in its place."
+                    ))
+                })?;
+                connect_integrated(&ws).await
             }
-        };
-        let cdp = match Cdp::connect(&ws).await {
-            Ok(c) => c,
-            Err(e) => {
-                session.abandon().await;
-                return Err(BrowserError::Failed(e));
+            AdapterId::External => {
+                let st = self.settings();
+                if !st.external_enabled {
+                    return Err(BrowserError::Unavailable(
+                        "installed browsers are turned off. Turn them on and choose one in Settings; nothing is started without that."
+                            .to_owned(),
+                    ));
+                }
+                let exe = st
+                    .external_executable
+                    .as_deref()
+                    .and_then(|p| detect_executable(Some(p)))
+                    .ok_or_else(|| {
+                        BrowserError::Unavailable(
+                            "no usable installed browser is selected in Settings".to_owned(),
+                        )
+                    })?;
+                let (dir, keep) = match spec.auth_profile {
+                    Some(p) => (self.inner.cfg.profile_root.join("auth").join(p), true),
+                    None => (self.inner.cfg.profile_root.join(id), false),
+                };
+                launch_external(ExternalLaunch {
+                    exe: &exe,
+                    dir,
+                    keep_dir: keep,
+                    headless: st.headless,
+                })
+                .await
             }
-        };
-        let page = match attach_page(&cdp).await {
-            Ok(p) => p,
-            Err(e) => {
-                session.abandon().await;
-                return Err(BrowserError::Failed(e));
+        }
+    }
+
+    fn live(&self, s: &Session) -> Result<(), BrowserError> {
+        if *s.closing.borrow() {
+            return Err(BrowserError::Cancelled);
+        }
+        if (self.inner.current)() != Some(s.generation) {
+            return Err(BrowserError::Stale);
+        }
+        if s.conn.cdp.is_closed() {
+            return Err(BrowserError::Crashed);
+        }
+        Ok(())
+    }
+
+    /// The fence immediately before a side effect: the generation must STILL be the active one.
+    async fn fence_effect(&self, s: &Session) -> Result<(), BrowserError> {
+        match self.live(s) {
+            Ok(()) => {
+                s.last_used_ms.store(now_ms(), Ordering::Relaxed);
+                Ok(())
             }
-        };
-        Ok(Arc::new(Session {
-            id,
-            owner: owner.to_owned(),
-            generation,
-            pid,
-            child: Mutex::new(session.child.take()),
-            dir,
-            cdp,
-            page,
-            op: tokio::sync::Mutex::new(()),
-        }))
+            Err(e) => {
+                if matches!(e, BrowserError::Stale | BrowserError::Crashed) {
+                    self.close(&s.owner, &s.id).await;
+                }
+                Err(e)
+            }
+        }
     }
 
     /// Looks a session up for `owner`; other callers' sessions and unknown ids are indistinguishable.
@@ -279,24 +499,38 @@ impl Manager {
             self.close(owner, id).await;
             return Err(BrowserError::Stale);
         }
-        if s.cdp.is_closed() {
-            self.close(owner, id).await;
-            return Err(BrowserError::Crashed);
-        }
+        self.fence_effect(&s).await?;
         Ok(s)
+    }
+
+    async fn lock_op<'a>(
+        &self,
+        s: &'a Session,
+    ) -> Result<tokio::sync::MutexGuard<'a, ()>, BrowserError> {
+        let mut rx = s.closing.subscribe();
+        if *rx.borrow() {
+            return Err(BrowserError::Cancelled);
+        }
+        tokio::select! {
+            g = s.op.lock() => {
+                if *s.closing.borrow() { Err(BrowserError::Cancelled) } else { Ok(g) }
+            }
+            _ = rx.changed() => Err(BrowserError::Cancelled),
+        }
     }
 
     async fn eval(&self, s: &Session, expression: &str) -> Result<String, BrowserError> {
         let r = s
+            .conn
             .cdp
             .call(
                 "Runtime.evaluate",
                 json!({"expression": expression, "returnByValue": true, "awaitPromise": false}),
-                Some(&s.page),
+                Some(&s.conn.page),
                 CALL,
             )
             .await
-            .map_err(|e| self.failed(s, &e))?;
+            .map_err(|e| self.failed(s, &e, false))?;
         if r.get("exceptionDetails").is_some() {
             return Err(BrowserError::Failed(
                 "the page rejected the operation".to_owned(),
@@ -305,14 +539,25 @@ impl Manager {
         Ok(r["result"]["value"].as_str().unwrap_or_default().to_owned())
     }
 
-    fn failed(&self, s: &Session, e: &str) -> BrowserError {
-        if s.cdp.is_closed() {
+    /// Maps a DevTools failure. A timeout of an effectful step is `Uncertain`: it may have happened.
+    fn failed(&self, s: &Session, e: &str, effect: bool) -> BrowserError {
+        if s.conn.cdp.is_closed() {
             BrowserError::Crashed
+        } else if e.ends_with("timed out") {
+            if effect {
+                BrowserError::Uncertain(format!(
+                    "the browser did not confirm an action in time; it may or may not have happened ({e})"
+                ))
+            } else {
+                BrowserError::Timeout(e.to_owned())
+            }
         } else {
             BrowserError::Failed(e.to_owned())
         }
     }
 
+    /// Reads the page address and title, and enforces the session's origin policy: a provider session that ended up
+    /// outside its allowed origins (a redirect, a link) is closed and the operation is denied.
     async fn describe(&self, s: &Session) -> Result<SessionInfo, BrowserError> {
         let v = self
             .eval(
@@ -321,15 +566,26 @@ impl Manager {
             )
             .await?;
         let v: Value = serde_json::from_str(&v).unwrap_or_default();
+        let url = v["url"].as_str().unwrap_or("");
+        if let Some(allowed) = &s.allowed_origins
+            && !within_origins(url, allowed)
+        {
+            self.close(&s.owner, &s.id).await;
+            return Err(BrowserError::Denied(
+                "the page left the origins this session may use; the session was closed".to_owned(),
+            ));
+        }
         Ok(SessionInfo {
             id: s.id.clone(),
-            url: strip_query(v["url"].as_str().unwrap_or("")),
+            url: strip_query(url),
             title: v["title"]
                 .as_str()
                 .unwrap_or("")
                 .chars()
                 .take(200)
                 .collect(),
+            adapter: s.adapter,
+            provider: s.provider.clone(),
         })
     }
 
@@ -343,13 +599,27 @@ impl Manager {
     ) -> Result<SessionInfo, BrowserError> {
         check_url(url)?;
         let s = self.session(owner, generation, id).await?;
-        let _g = s.op.lock().await;
-        let mut events = s.cdp.subscribe();
+        if let Some(allowed) = &s.allowed_origins
+            && !within_origins(url, allowed)
+        {
+            return Err(BrowserError::Denied(
+                "that address is outside the origins this session may use".to_owned(),
+            ));
+        }
+        let _g = self.lock_op(&s).await?;
+        let mut events = s.conn.cdp.subscribe();
+        self.fence_effect(&s).await?;
         let r = s
+            .conn
             .cdp
-            .call("Page.navigate", json!({"url": url}), Some(&s.page), CALL)
+            .call(
+                "Page.navigate",
+                json!({"url": url}),
+                Some(&s.conn.page),
+                CALL,
+            )
             .await
-            .map_err(|e| self.failed(&s, &e))?;
+            .map_err(|e| self.failed(&s, &e, true))?;
         if r.get("errorText").is_some() {
             return Err(BrowserError::Failed(
                 "the page could not be loaded".to_owned(),
@@ -362,7 +632,7 @@ impl Manager {
         )
         .await
         {
-            if ev["method"] == "Page.loadEventFired" && ev["sessionId"] == s.page.as_str() {
+            if ev["method"] == "Page.loadEventFired" && ev["sessionId"] == s.conn.page.as_str() {
                 break;
             }
         }
@@ -377,7 +647,7 @@ impl Manager {
         id: &str,
     ) -> Result<Snapshot, BrowserError> {
         let s = self.session(owner, generation, id).await?;
-        let _g = s.op.lock().await;
+        let _g = self.lock_op(&s).await?;
         let raw = self.eval(&s, SNAPSHOT_JS).await?;
         let mut v: Value = serde_json::from_str(&raw)
             .map_err(|_| BrowserError::Failed("unreadable page snapshot".to_owned()))?;
@@ -405,11 +675,13 @@ impl Manager {
             p["button"] = json!("none");
             p["clickCount"] = json!(0);
         }
-        s.cdp
-            .call("Input.dispatchMouseEvent", p, Some(&s.page), CALL)
+        self.fence_effect(s).await?;
+        s.conn
+            .cdp
+            .call("Input.dispatchMouseEvent", p, Some(&s.conn.page), CALL)
             .await
             .map(|_| ())
-            .map_err(|e| self.failed(s, &e))
+            .map_err(|e| self.failed(s, &e, true))
     }
 
     /// Clicks an element of the latest snapshot with real mouse events.
@@ -421,7 +693,7 @@ impl Manager {
         reference: &str,
     ) -> Result<SessionInfo, BrowserError> {
         let s = self.session(owner, generation, id).await?;
-        let _g = s.op.lock().await;
+        let _g = self.lock_op(&s).await?;
         let at = self.locate(&s, reference).await?;
         if at["disabled"] == true {
             return Err(BrowserError::InvalidRequest(
@@ -455,7 +727,7 @@ impl Manager {
             ));
         }
         let s = self.session(owner, generation, id).await?;
-        let _g = s.op.lock().await;
+        let _g = self.lock_op(&s).await?;
         if valid_ref(reference) {
             let at = self.locate(&s, reference).await?;
             if at["password"] == true {
@@ -480,25 +752,29 @@ impl Manager {
             }
             None => {}
         }
-        s.cdp
+        self.fence_effect(&s).await?;
+        s.conn
+            .cdp
             .call(
                 "Input.insertText",
                 json!({"text": text}),
-                Some(&s.page),
+                Some(&s.conn.page),
                 CALL,
             )
             .await
-            .map_err(|e| self.failed(&s, &e))?;
+            .map_err(|e| self.failed(&s, &e, true))?;
         if submit {
             for kind in ["keyDown", "keyUp"] {
                 let mut p = json!({"type": kind, "key": "Enter", "code": "Enter", "windowsVirtualKeyCode": 13});
                 if kind == "keyDown" {
                     p["text"] = json!("\r");
                 }
-                s.cdp
-                    .call("Input.dispatchKeyEvent", p, Some(&s.page), CALL)
+                self.fence_effect(&s).await?;
+                s.conn
+                    .cdp
+                    .call("Input.dispatchKeyEvent", p, Some(&s.conn.page), CALL)
                     .await
-                    .map_err(|e| self.failed(&s, &e))?;
+                    .map_err(|e| self.failed(&s, &e, true))?;
             }
             tokio::time::sleep(Duration::from_millis(400)).await;
         }
@@ -513,29 +789,30 @@ impl Manager {
         id: &str,
     ) -> Result<String, BrowserError> {
         let s = self.session(owner, generation, id).await?;
-        let _g = s.op.lock().await;
+        let _g = self.lock_op(&s).await?;
         let r = s
+            .conn
             .cdp
             .call(
                 "Page.captureScreenshot",
                 json!({"format": "png"}),
-                Some(&s.page),
+                Some(&s.conn.page),
                 Duration::from_secs(30),
             )
             .await
-            .map_err(|e| self.failed(&s, &e))?;
+            .map_err(|e| self.failed(&s, &e, false))?;
         r["data"]
             .as_str()
             .map(str::to_owned)
             .ok_or_else(|| BrowserError::Failed("no screenshot data".to_owned()))
     }
 
-    /// OS process id of a session's browser (for health checks and tests).
+    /// OS process id of a session's browser (for health checks and tests); none for Integrated Browser tabs.
     pub fn process_id(&self, owner: &str, id: &str) -> Option<u32> {
         lock(&self.inner.sessions)
             .get(id)
             .filter(|s| s.owner == owner)
-            .and_then(|s| s.pid)
+            .and_then(|s| s.conn.pid())
     }
 
     /// The caller's open sessions.
@@ -554,7 +831,39 @@ impl Manager {
         lock(&self.inner.sessions).len()
     }
 
-    /// Closes a session of `owner`. Unknown ids are ignored.
+    /// Registry rows of everyone, for the editor user's diagnostics (never exposed to MCP callers).
+    pub fn summaries(&self) -> Vec<SessionSummary> {
+        let mut v: Vec<SessionSummary> = lock(&self.inner.sessions)
+            .values()
+            .map(|s| SessionSummary {
+                id: s.id.clone(),
+                owner: s.owner.clone(),
+                workspace: s.workspace.clone(),
+                generation: s.generation,
+                window_id: s.window_id.clone(),
+                adapter: s.adapter,
+                provider: s.provider.clone(),
+                auth_profile: s.auth_profile.clone(),
+                task_id: s.task_id.clone(),
+                tab_id: s.conn.target.clone(),
+                created_ms: s.created_ms,
+                last_used_ms: s.last_used_ms.load(Ordering::Relaxed),
+                status: if *s.closing.borrow() {
+                    "closing"
+                } else {
+                    "ready"
+                },
+                capabilities: match s.adapter {
+                    AdapterId::Integrated => integrated_capabilities(Cap::Yes),
+                    AdapterId::External => external_capabilities(Cap::Yes),
+                },
+            })
+            .collect();
+        v.sort_by(|a, b| a.id.cmp(&b.id));
+        v
+    }
+
+    /// Closes a session of `owner`. Unknown ids are ignored. Operations still waiting on it are cancelled.
     pub async fn close(&self, owner: &str, id: &str) {
         let s = {
             let mut m = lock(&self.inner.sessions);
@@ -565,7 +874,20 @@ impl Manager {
             }
         };
         if let Some(s) = s {
-            s.shut().await;
+            self.shut(&s).await;
+        }
+    }
+
+    async fn shut(&self, s: &Session) {
+        let _ = s.closing.send(true);
+        s.conn.shut().await;
+        if s.adapter == AdapterId::Integrated
+            && let Some(p) = &self.inner.integrated
+            && !lock(&self.inner.sessions)
+                .values()
+                .any(|x| x.adapter == AdapterId::Integrated && x.window_id == s.window_id)
+        {
+            p.release(&s.window_id).await;
         }
     }
 
@@ -581,7 +903,7 @@ impl Manager {
             ids.iter().filter_map(|i| m.remove(i)).collect()
         };
         for s in stale {
-            s.shut().await;
+            self.shut(&s).await;
         }
     }
 
@@ -589,146 +911,4 @@ impl Manager {
     pub async fn shutdown(&self) {
         self.fence(None).await;
     }
-}
-
-impl Session {
-    async fn shut(&self) {
-        let _ = self
-            .cdp
-            .call("Browser.close", json!({}), None, Duration::from_secs(2))
-            .await;
-        let child = lock(&self.child).take();
-        if let Some(mut c) = child {
-            if tokio::time::timeout(Duration::from_secs(3), c.wait())
-                .await
-                .is_err()
-                && let Some(p) = self.pid
-            {
-                kill_tree(p).await;
-                let _ = c.wait().await;
-            }
-            // The main process may exit while helper processes linger: sweep the tree once more.
-            if let Some(p) = self.pid {
-                kill_tree(p).await;
-            }
-        }
-        remove_dir(&self.dir).await;
-    }
-}
-
-struct RawLaunch {
-    child: Option<Child>,
-    dir: PathBuf,
-    pid: Option<u32>,
-}
-
-impl RawLaunch {
-    async fn abandon(&mut self) {
-        if let Some(p) = self.pid {
-            kill_tree(p).await;
-        }
-        if let Some(mut c) = self.child.take() {
-            let _ = c.wait().await;
-        }
-        remove_dir(&self.dir).await;
-    }
-}
-
-async fn remove_dir(dir: &std::path::Path) {
-    // Windows keeps files locked for a moment after the process exits.
-    for _ in 0..20 {
-        if tokio::fs::remove_dir_all(dir).await.is_ok() || !dir.exists() {
-            return;
-        }
-        tokio::time::sleep(Duration::from_millis(150)).await;
-    }
-}
-
-async fn kill_tree(pid: u32) {
-    #[cfg(windows)]
-    let (prog, args) = (
-        "taskkill",
-        vec![
-            "/pid".to_owned(),
-            pid.to_string(),
-            "/T".to_owned(),
-            "/F".to_owned(),
-        ],
-    );
-    #[cfg(not(windows))]
-    let (prog, args) = ("kill", vec!["-KILL".to_owned(), format!("-{pid}")]);
-    let _ = Command::new(prog)
-        .args(args)
-        .stdout(Stdio::null())
-        .stderr(Stdio::null())
-        .status()
-        .await;
-}
-
-async fn wait_for_endpoint(
-    dir: &std::path::Path,
-    launch: &mut RawLaunch,
-) -> Result<String, BrowserError> {
-    let file = dir.join("DevToolsActivePort");
-    let end = Instant::now() + Duration::from_secs(25);
-    loop {
-        if let Ok(text) = tokio::fs::read_to_string(&file).await {
-            let mut l = text.lines();
-            if let (Some(port), Some(path)) = (l.next(), l.next())
-                && port.parse::<u16>().is_ok()
-            {
-                return Ok(format!("ws://127.0.0.1:{port}{path}"));
-            }
-        }
-        if let Some(c) = launch.child.as_mut()
-            && matches!(c.try_wait(), Ok(Some(_)))
-        {
-            return Err(BrowserError::Failed(
-                "the browser exited during startup".to_owned(),
-            ));
-        }
-        if Instant::now() > end {
-            return Err(BrowserError::Failed(
-                "the browser did not become ready in time".to_owned(),
-            ));
-        }
-        tokio::time::sleep(Duration::from_millis(100)).await;
-    }
-}
-
-async fn attach_page(cdp: &Cdp) -> Result<String, String> {
-    let t = cdp.call("Target.getTargets", json!({}), None, CALL).await?;
-    let existing = t["targetInfos"]
-        .as_array()
-        .and_then(|a| a.iter().find(|x| x["type"] == "page"))
-        .and_then(|x| x["targetId"].as_str())
-        .map(str::to_owned);
-    let target = match existing {
-        Some(id) => id,
-        None => cdp
-            .call(
-                "Target.createTarget",
-                json!({"url": "about:blank"}),
-                None,
-                CALL,
-            )
-            .await?["targetId"]
-            .as_str()
-            .unwrap_or_default()
-            .to_owned(),
-    };
-    let a = cdp
-        .call(
-            "Target.attachToTarget",
-            json!({"targetId": target, "flatten": true}),
-            None,
-            CALL,
-        )
-        .await?;
-    let sid = a["sessionId"]
-        .as_str()
-        .ok_or("no target session")?
-        .to_owned();
-    cdp.call("Page.enable", json!({}), Some(&sid), CALL).await?;
-    Ok(sid)
 }

@@ -18,7 +18,9 @@ pub struct Config {
     pub approval_timeout: Duration,
     /// OpenAI API origin used by the tunnel (override only for tests).
     pub openai_base_url: String,
-    /// Browser program for browser tools (`None` auto-detects Chrome, Edge or Chromium).
+    /// Installed browser to use, from `CODEMCP_BROWSER_PATH`. Setting it is the explicit opt-in (tests, CI): it turns the
+    /// installed-browser backend on and selects it. Without it the Integrated Browser is the default and installed
+    /// browsers stay off until Settings turn them on.
     pub browser_path: Option<PathBuf>,
     /// Run browser sessions without a visible window.
     pub browser_headless: bool,
