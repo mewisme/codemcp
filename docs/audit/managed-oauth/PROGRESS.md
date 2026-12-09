@@ -104,8 +104,8 @@ VS Code Stable without touching settings, secrets, the tunnel or the profile.
 | 05 fanout, Tasks | passed (fixtures) | `crates/gateway/tests/managed_fanout.rs` (9), `agent_fanout`, tree view, turn-scoped task handles; a live two-child fanout was not run |
 | 06 OAuth contract | passed | ADR-0038/0039, `docs/oauth.md`, `docs/security.md` rows |
 | 07 authorization server | passed (library) | `crates/oauth` tests (CIMD/DCR, PKCE, consent, code reuse, refresh rotation, SSRF classifier and pinned fetch against local servers) |
-| 08 resource server, ingress | partial | `crates/gateway/tests/oauth_http.rs` (real HTTP on a loopback dev origin: 401/403 challenges, revoke immediacy, workspace binding, Host injection, none-mode refusals). **Public HTTPS origin and a real OAuth client (ChatGPT, Claude, Codex) were not exercised: environment-blocked** (the owner's ChatGPT connects through the OpenAI tunnel; a Quick Tunnel would be an unstable issuer) |
-| 09 OAuth UI | partial | vitest (consent state machine, forged messages, view models, commands); the real-window consent and the Connections section were not exercised by the author |
+| 08 resource server, ingress | passed live (generic client + Codex discovery), ChatGPT/Claude web not tried | `crates/gateway/tests/oauth_http.rs` (real HTTP on a loopback dev origin: 401/403 challenges, revoke immediacy, workspace binding, Host injection, none-mode refusals). live: see "OAuth live run" below; ChatGPT and Claude web as OAuth clients were not tried |
+| 09 OAuth UI | passed | vitest plus the owner's real VS Code window: Set HTTPS URL, Test connection (a failure screenshot led to diagnosing the route), consent Approve, Authorized clients, Revoke |
 | 10 managed agents UI | partial | vitest and the owner's real window showed the Setup card and readiness; list/details/cancel exercised through the IPC and MCP paths, not by clicking |
 | 11 audit, docs, release candidate | passed with exceptions | two independent read-only audits, every accepted finding fixed with a test (table in the commit message of `fix(security)` and below); VSIX built and verified; no push |
 
@@ -162,3 +162,18 @@ ChatGPT: sign in on Chrome once (`node scripts/dev-chrome.mjs login`), connect t
 tunnel, refresh its tools whenever CodeMCP's tool list changes, then Control Center > Managed Agents > Enable (terms),
 connector name (and app id), Chrome profile folder, Check readiness. OAuth public HTTPS: see `docs/oauth.md` (stable
 HTTPS origin routed to the local origin port).
+
+### OAuth live run (2026-12-10)
+
+A throwaway Cloudflare Quick Tunnel (`cloudflared` on this machine, stopped afterwards) routed a public `https://*.trycloudflare.com` host to the
+owner's OAuth origin; the owner set it as the HTTPS URL in the editor and **Test connection** passed. Real clients:
+- **Codex CLI 0.172 (isolated temporary CODEX_HOME)**: discovered the metadata, used its CIMD client id
+  `https://chatgpt.com/oauth/codex/client.json` (fetched by the gateway through the SSRF-safe resolver), got the loopback
+  callback after the owner approved, and reported "Successfully logged in".
+- **Generic standards client (`scripts/live-oauth.mjs`, DCR + PKCE S256)**: PRM and AS metadata exact (S256, `iss`, CIMD and
+  DCR advertised); unauthenticated `/mcp` -> 401 with `resource_metadata`; DCR returned no secret; `/authorize` showed the
+  waiting page with CSP; the owner approved in the editor; callback had `code`, matching `state` and `iss`; token response
+  `read` + refresh token; `tools/list` returned 58 read tools (no `write_file`); `workspace_info` and `read_file` (first line of
+  LICENSE) succeeded through the existing policy; `write_file` with the read token -> **403 insufficient_scope** before
+  dispatch (no file created); a bad token -> 401 `invalid_token`; after the owner pressed Revoke the very next request
+  -> **401**. Not tried: ChatGPT and Claude web as OAuth clients, refresh through a real client, Insiders/remote hosts.
