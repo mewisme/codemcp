@@ -1,4 +1,5 @@
-import { promises as fsp } from "node:fs";
+import { promises as fsp, realpath } from "node:fs";
+import { promisify } from "node:util";
 import { fileURLToPath } from "node:url";
 import { sep } from "node:path";
 import type { FileAccess } from "./files.js";
@@ -7,6 +8,9 @@ import type { FileAccess } from "./files.js";
  * FileAccess over plain Node filesystem calls for `file:` URIs. The extension uses it for canonical-path (symlink)
  * checks; tests use it end to end with real files and a map standing in for editor buffers.
  */
+/** The OS canonicalisation (resolves links, junctions, 8.3 short names and case), not the JS approximation. */
+const realpathNative = promisify(realpath.native);
+
 export function nodeFileAccess(openDocs: Map<string, { text: string; dirty: boolean; version: number }> = new Map()): FileAccess {
   const p = (uri: string): string => fileURLToPath(uri);
   return {
@@ -18,7 +22,7 @@ export function nodeFileAccess(openDocs: Map<string, { text: string; dirty: bool
     },
     realpath: async (uri) => {
       if (!uri.startsWith("file:")) return undefined;
-      return fsp.realpath(p(uri));
+      return realpathNative(p(uri));
     },
     list: async (uri) => (await fsp.readdir(p(uri), { withFileTypes: true })).map((d) => ({ name: d.name, kind: d.isFile() ? "file" : d.isDirectory() ? "directory" : "other" })),
     caseInsensitive: process.platform === "win32" || process.platform === "darwin",

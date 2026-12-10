@@ -2,8 +2,8 @@ import { ProtocolError, type WorkspaceRoot } from "@codemcp/protocol";
 import type { ToolCtx } from "./catalog.js";
 import type { OutlineItem } from "./editor-api.js";
 import type { NativeApi } from "./native.js";
-import { resolveTarget, type ToolResult } from "./files.js";
-import { isSensitivePath, splitRelative } from "./fsguard.js";
+import { isReadable, readBoundary, resolveTarget, type ToolResult } from "./files.js";
+import { splitRelative } from "./fsguard.js";
 
 /** Syntax-aware queries implemented by the native module (`crates/ast`). */
 export interface AstApi {
@@ -116,6 +116,7 @@ export async function astSearch(a: Record<string, unknown>, c: ToolCtx): Promise
     candidates = await c.editor.findFiles(root, glob, MAX_FILES);
   }
 
+  const boundary = await readBoundary(c.files, root);
   const matches: Record<string, unknown>[] = [];
   const unsupported = new Set<string>();
   const missing = new Set<string>();
@@ -130,7 +131,7 @@ export async function astSearch(a: Record<string, unknown>, c: ToolCtx): Promise
       skipped++;
       continue;
     }
-    if (isSensitivePath(splitRelative(rel))) { skipped++; continue; }
+    if (!(await isReadable(boundary, splitRelative(rel)))) { skipped++; continue; }
     const src = await sourceOf(c, fileUri(root, rel));
     if (src === undefined) { skipped++; continue; }
     let r: { matches: Record<string, unknown>[]; truncated: boolean; hasParseErrors: boolean };

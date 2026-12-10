@@ -62,6 +62,17 @@ export function joinUri(rootUri: string, segs: string[]): string {
   return `${rootUri.replace(/\/+$/, "")}/${segs.map((s) => encodeURIComponent(s)).join("/")}`;
 }
 
+/**
+ * Segments of `childReal` relative to `rootReal` (both canonical), or undefined when it is not inside. This is the
+ * location the protected-file rule must be applied to as well: an in-root link named `notes.txt` that resolves to
+ * `.env` is the credential file, whatever it is called.
+ */
+export function canonicalSegments(rootReal: string, childReal: string, caseInsensitive: boolean, sep: string): string[] | undefined {
+  if (!isInside(rootReal, childReal, caseInsensitive, sep)) return undefined;
+  const r = rootReal.replace(/[\\/]+$/, "");
+  return childReal.slice(r.length).split(/[\\/]+/).filter((s) => s !== "");
+}
+
 /** True when `child` is `root` or inside it, comparing canonical filesystem paths. */
 export function isInside(rootReal: string, childReal: string, caseInsensitive: boolean, sep: string): boolean {
   const norm = (p: string) => (caseInsensitive ? p.toLowerCase() : p);

@@ -15,8 +15,8 @@ import { astRewrite, editApply, editLines, lspRename, type EditApi, type Proposa
 import type { AgentEngineHandle } from "./native.js";
 import { ALL_SOURCES, buildContext, type ContextCache, type SourceId } from "./context.js";
 import type { EditorApi, Loc } from "./editor-api.js";
-import { readFile, resolveTarget, revisionOf, type FileAccess, type ReadFileArgs, type ToolResult } from "./files.js";
-import { isSensitivePath, splitRelative } from "./fsguard.js";
+import { isReadable, readBoundary, readFile, resolveTarget, revisionOf, type FileAccess, type ReadFileArgs, type ToolResult } from "./files.js";
+import { joinUri, splitRelative } from "./fsguard.js";
 import { gitArgs, parseStatus, runGit } from "./git.js";
 import { runCommand } from "./runner.js";
 import { discoverSkills, readSkill } from "./skills.js";
@@ -135,6 +135,7 @@ async function searchText(a: Args, c: ToolCtx): Promise<ToolResult> {
   }
   const max = num(a, "maxResults", 100);
   const files = await c.editor.findFiles(root, str(a, "glob") ?? "**/*", 5000);
+  const boundary = await readBoundary(c.files, root);
   const matches: { path: string; line: number; column: number; text: string }[] = [];
   let scanned = 0;
   let skipped = 0;
@@ -148,8 +149,9 @@ async function searchText(a: Args, c: ToolCtx): Promise<ToolResult> {
       skipped++;
       continue;
     }
-    if (isSensitivePath(segs)) { skipped++; continue; } // credential files are never searched or returned
-    const uri = `${root.uri.replace(/\/+$/, "")}/${segs.map(encodeURIComponent).join("/")}`;
+    // credential files, and links that lead to them or out of the root, are never searched or returned
+    if (!(await isReadable(boundary, segs))) { skipped++; continue; }
+    const uri = joinUri(root.uri, segs);
     let body: string;
     const open = c.files.openDocument(uri);
     if (open) body = open.text;

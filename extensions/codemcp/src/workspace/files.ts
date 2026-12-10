@@ -1,6 +1,6 @@
 import { createHash } from "node:crypto";
 import { ProtocolError, type WorkspaceRoot } from "@codemcp/protocol";
-import { SENSITIVE_MESSAGE, isInside, isSensitivePath, joinUri, splitRelative } from "./fsguard.js";
+import { SENSITIVE_MESSAGE, canonicalSegments, isInside, isSensitivePath, joinUri, splitRelative } from "./fsguard.js";
 
 /** Everything the file tools need from the editor, injected so the logic is testable against real files. */
 export interface FileAccess {
@@ -81,21 +81,70 @@ function alignUtf8(bytes: Uint8Array, startsMidFile: boolean, endsMidFile: boole
   return bytes.subarray(s, e);
 }
 
+export type PathVerdict = "ok" | "protected" | "outside";
+
+/**
+ * The one boundary every tool that returns or inspects workspace content goes through. A path is allowed only when
+ * (1) the requested name is not a credential file, (2) its canonical location (symlinks, junctions, short names
+ * resolved) is inside the canonical root, and (3) that canonical location is not a credential file either, so an
+ * in-root alias of `.env` is refused like `.env`. Schemes without canonical paths (virtual workspaces) only get the
+ * lexical rule. A missing target makes `check` throw the file system's own error. Check and use are separate calls,
+ * so a link swapped in between is a residual race (docs/security.md).
+ */
+export interface ReadBoundary {
+  check(segs: string[]): Promise<{ verdict: PathVerdict; uri: string; canonical: boolean }>;
+}
+
+export async function readBoundary(files: FileAccess, root: WorkspaceRoot): Promise<ReadBoundary> {
+  const rootReal = await files.realpath(root.uri);
+  return {
+    async check(segs) {
+      const uri = joinUri(root.uri, segs);
+      if (isSensitivePath(segs)) return { verdict: "protected", uri, canonical: rootReal !== undefined };
+      if (rootReal === undefined) return { verdict: "ok", uri, canonical: false };
+      const real = await files.realpath(uri);
+      if (real === undefined) return { verdict: "ok", uri, canonical: false };
+      const inside = canonicalSegments(rootReal, real, files.caseInsensitive, files.pathSep);
+      if (inside === undefined) return { verdict: "outside", uri, canonical: true };
+      return { verdict: isSensitivePath(inside) ? "protected" : "ok", uri, canonical: true };
+    },
+  };
+}
+
+/** Throws the sanitized denial for a verdict other than `ok`. */
+export function requireReadable(verdict: PathVerdict): void {
+  if (verdict === "protected") throw new ProtocolError("InvalidRequest", SENSITIVE_MESSAGE);
+  if (verdict === "outside") throw new ProtocolError("InvalidRequest", "path resolves outside the workspace root");
+}
+
+/** For listings: the paths that may be read. Anything protected, outside or unresolvable is skipped, never described. */
+export async function isReadable(boundary: ReadBoundary, segs: string[]): Promise<boolean> {
+  try {
+    return (await boundary.check(segs)).verdict === "ok";
+  } catch {
+    return false;
+  }
+}
+
 export async function readFile(files: FileAccess, roots: WorkspaceRoot[], args: ReadFileArgs, anchorView?: AnchorView): Promise<ToolResult> {
   const rootIndex = args.root ?? 0;
   const root = roots[rootIndex];
   if (!root) throw new ProtocolError("InvalidRequest", `no workspace root at index ${rootIndex}`);
   const segs = splitRelative(args.path);
-  if (isSensitivePath(segs)) throw new ProtocolError("InvalidRequest", SENSITIVE_MESSAGE);
   const uri = joinUri(root.uri, segs);
   const offset = args.offset ?? 0;
   const limit = Math.min(args.maxBytes ?? DEFAULT_MAX, HARD_MAX);
 
   // Canonical containment (defeats symlink / junction escapes). Virtual schemes only get the lexical check.
-  const [rootReal, real] = await Promise.all([files.realpath(root.uri), files.realpath(uri).catch((e: unknown) => { if (isMissing(e)) throw new ProtocolError("InvalidRequest", "file not found"); throw e; })]);
-  if (rootReal !== undefined && real !== undefined && !isInside(rootReal, real, files.caseInsensitive, files.pathSep)) {
-    throw new ProtocolError("InvalidRequest", "path resolves outside the workspace root");
+  const boundary = await readBoundary(files, root);
+  let verdict;
+  try {
+    verdict = await boundary.check(segs);
+  } catch (e) {
+    if (isMissing(e)) throw new ProtocolError("InvalidRequest", "file not found");
+    throw e;
   }
+  requireReadable(verdict.verdict);
   let st;
   try {
     st = await files.stat(uri);
@@ -135,7 +184,7 @@ export async function readFile(files: FileAccess, roots: WorkspaceRoot[], args: 
     revision: revisionOf(all),
     sizeBytes: total,
     lineCount: starts.length,
-    containment: rootReal === undefined ? "lexical" : "canonical",
+    containment: verdict.canonical ? "canonical" : "lexical",
   };
   const decode = (b: Uint8Array): string => new TextDecoder("utf-8", { fatal: false }).decode(b);
 
@@ -208,6 +257,8 @@ export async function resolveTarget(files: FileAccess, roots: WorkspaceRoot[], r
   if (!root) throw new ProtocolError("InvalidRequest", `no workspace root at index ${rootIndex}`);
   const segs = splitRelative(rel);
   const uri = joinUri(root.uri, segs);
+  // Credential files are never an operand of any path-based tool, by the requested name or by where a link really points.
+  if (isSensitivePath(segs)) throw new ProtocolError("InvalidRequest", SENSITIVE_MESSAGE);
   const rootReal = await files.realpath(root.uri);
   let exists = true;
   try {
@@ -230,6 +281,10 @@ export async function resolveTarget(files: FileAccess, roots: WorkspaceRoot[], r
       }
       if (real !== undefined && !isInside(rootReal, real, files.caseInsensitive, files.pathSep)) {
         throw new ProtocolError("InvalidRequest", "path resolves outside the workspace root");
+      }
+      if (real !== undefined && n === segs.length) {
+        const inside = canonicalSegments(rootReal, real, files.caseInsensitive, files.pathSep);
+        if (inside !== undefined && isSensitivePath(inside)) throw new ProtocolError("InvalidRequest", SENSITIVE_MESSAGE);
       }
       break;
     }

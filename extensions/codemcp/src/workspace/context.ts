@@ -1,7 +1,7 @@
 import { createHash } from "node:crypto";
 import { ProtocolError, type WorkspaceRoot } from "@codemcp/protocol";
 import type { EditorApi } from "./editor-api.js";
-import type { FileAccess } from "./files.js";
+import { isReadable, readBoundary, type FileAccess } from "./files.js";
 import { fileURLToPath } from "node:url";
 import { gitArgs, parseStatus, runGit } from "./git.js";
 import { maskSecrets } from "./redact.js";
@@ -120,7 +120,10 @@ type Producer = () => Promise<{ text: string; origin: string }>;
 async function instructions(d: ContextDeps): Promise<{ text: string; origin: string }> {
   const parts: string[] = [];
   for (const r of d.roots) {
+    const boundary = await readBoundary(d.files, r).catch(() => undefined);
     for (const f of INSTRUCTION_FILES) {
+      // An instruction file that is a link to a credential file, or out of the root, is not read.
+      if (boundary === undefined || !(await isReadable(boundary, f.split("/")))) continue;
       const uri = `${r.uri.replace(/\/+$/, "")}/${f}`;
       const open = d.files.openDocument(uri);
       let body: string | undefined = open?.text;

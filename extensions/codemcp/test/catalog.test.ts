@@ -81,6 +81,67 @@ describe("credential files are never handed to MCP clients", () => {
   });
 });
 
+describe("links never turn a credential file or an outside file into something readable", () => {
+  const SECRET = "alias-secret-token-4711";
+  let linked = true;
+  beforeAll(() => {
+    mkdirSync(join(a, ".ssh"), { recursive: true });
+    writeFileSync(join(a, ".env"), `TOKEN=${SECRET}`);
+    writeFileSync(join(a, ".ssh", "id_rsa"), SECRET);
+    mkdirSync(join(base, "outside2"), { recursive: true });
+    writeFileSync(join(base, "outside2", "alias-secret.txt"), SECRET);
+    try {
+      symlinkSync(join(a, ".env"), join(a, "alias.txt"), "file");
+      symlinkSync(join(a, "alias.txt"), join(a, "alias2.txt"), "file");
+      symlinkSync(join(a, ".ssh"), join(a, "keys"), "junction");
+      symlinkSync(join(base, "outside2", "alias-secret.txt"), join(a, "out.txt"), "file");
+      symlinkSync(join(a, "notes.md"), join(a, "plain-link.md"), "file");
+    } catch {
+      linked = false;
+    }
+  });
+  const ALIASES = ["alias.txt", "alias2.txt", "keys/id_rsa", "out.txt"];
+  const leak = (v: unknown) => expect(JSON.stringify(v)).not.toContain(SECRET);
+
+  it("read_file, document_symbols and ast_search refuse aliases of credential files and outside files, without echoing content", async (ctx2) => {
+    if (!linked) return ctx2.skip();
+    for (const path of ALIASES) {
+      for (const tool of ["read_file", "document_symbols"]) {
+        const e = await run(tool, { path }).then(() => undefined, (x: unknown) => x);
+        expect(e, `${tool} ${path}`).toMatchObject({ code: "InvalidRequest" });
+        leak((e as Error).message);
+      }
+    }
+    if (nativeApi) await expect(run("ast_search", { path: "alias.txt", pattern: "TOKEN" })).rejects.toMatchObject({ code: "InvalidRequest" });
+  });
+
+  it("search_text and ast_search skip them, and an ordinary in-root link still reads", async (ctx2) => {
+    if (!linked) return ctx2.skip();
+    const original = editor.findFiles;
+    editor.findFiles = async () => [...ALIASES, "plain-link.md", ".env"];
+    try {
+      const hits = sc(await run("search_text", { query: SECRET }));
+      expect(hits["matches"]).toEqual([]);
+      expect(hits["skippedFiles"]).toBeGreaterThanOrEqual(ALIASES.length);
+      leak(hits);
+      const ok = sc(await run("search_text", { query: "answer is here" }));
+      expect((ok["matches"] as { path: string }[]).map((m) => m.path)).toEqual(["plain-link.md"]);
+    } finally {
+      editor.findFiles = original;
+    }
+    expect(sc(await run("read_file", { path: "plain-link.md" }))).toBeDefined();
+  });
+
+  it("a differently cased or encoded alias name is the same refusal", async (ctx2) => {
+    if (!linked) return ctx2.skip();
+    for (const path of ["KEYS/ID_RSA", "%6beys/id_rsa"]) {
+      const e = await run("read_file", { path }).then(() => undefined, (x: unknown) => x);
+      if (e === undefined) expect(process.platform === "win32" || process.platform === "darwin", path).toBe(false);
+      else leak((e as Error).message);
+    }
+  });
+});
+
 describe("read tools", () => {
   it("list_files honours globs, excludes, limits and roots", async () => {
     expect(sc(await run("list_files", { pattern: "src/**/*.ts" }))["files"]).toEqual(["src/main.ts", "src/util.ts"]);
