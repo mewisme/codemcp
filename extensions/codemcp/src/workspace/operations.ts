@@ -40,6 +40,8 @@ function summarize(text: string): string {
 }
 
 function processState(r: ProcessRecord): string {
+  // A process the supervisor tried to stop but could not prove gone is never reported as finished.
+  if (r.state !== "running" && (r.cancel === "unknown" || (r.termination !== undefined && r.termination.outcome !== "gone"))) return "unknown";
   switch (r.state) {
     case "running": return r.cancel === "requested" || r.cancel === "signal_sent" || r.cancel === "unknown" ? "terminating" : "running";
     case "exited": return r.exitCode === 0 ? "completed" : "failed";

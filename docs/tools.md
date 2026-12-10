@@ -105,7 +105,7 @@ nothing, whereas the managed process gives the true exit status, captured output
 platform. The environment is an allow-list (credentials such as `*_KEY`/`*_TOKEN` are not inherited) and output is masked for
 known token shapes and for the values of secret-looking variables of the editor process. Output keeps the first 224 KiB and last
 32 KiB. After a remote disconnect the outcome of a running command is unknown and recorded as interrupted, never as success or
-replayed. On Windows the whole tree is killed with `taskkill /T`; on Unix the process group is sent `SIGKILL`.
+replayed. On Windows the whole tree is killed with `taskkill /T /F` and then verified (the tree is listed before the kill and every member, matched by pid and creation time, must be gone; survivors are killed again, never anything that is not a descendant); on Unix the process group is sent `SIGKILL` and probed until it no longer exists. The result says `termination.outcome`: `gone`, `survivors` or `unknown`, and a cancellation is `confirmed` only for `gone`.
 
 ## Known limits
 

@@ -47,7 +47,7 @@ States on the wire: `pending`, `running`, `cancel_requested`, `terminating`, `co
 | Kind | Stop does | Confirmed when | Never |
 | --- | --- | --- | --- |
 | call | `host.cancel` to the host (aborts that call only), or the stop signal of a gateway-local call | the call settles `cancelled` | stop another activation's call |
-| process, test | abort and kill the process tree | the exit is observed (else `unknown`) | |
+| process, test | abort and kill the process tree | the whole tree is verified gone (Unix: the process group no longer exists; Windows: the tree listed before the kill, matched by pid and creation time, is no longer running, survivors are retried); survivors or an uninspectable tree are `unknown` and stay on record, also after deactivation | |
 | debug | `stop` of a session CodeMCP started | the session disappears (else `terminating`) | stop a session the user started or adopted: it is listed as yours, not stoppable |
 | browser | close the session | the session is gone | touch a sign-in tab (that belongs to the person) |
 | chat task | the task's own cancel | the task reaches a final state | |

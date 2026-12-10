@@ -1,5 +1,6 @@
-import { spawn, execFile } from "node:child_process";
+import { spawn } from "node:child_process";
 import { ProtocolError } from "@codemcp/protocol";
+import { terminateTree, type Termination } from "./proctree.js";
 import { StreamMasker, maskSecrets, safeEnv, secretValues } from "./redact.js";
 
 export interface RunOptions {
@@ -12,6 +13,8 @@ export interface RunOptions {
   env?: NodeJS.ProcessEnv;
   /** Called once with the child's process id. */
   onSpawn?: (pid: number) => void;
+  /** Called once, before the run settles, when a timeout or cancellation tried to end the tree: what is known of it. */
+  onTermination?: (t: Termination) => void;
 }
 
 export interface RunResult {
@@ -23,27 +26,15 @@ export interface RunResult {
   output: string;
   truncated: boolean;
   totalBytes: number;
+  /** Present when a timeout ended the tree: whether it is demonstrably gone. */
+  termination?: Termination;
 }
 
 const HEAD = 224 * 1024;
 const TAIL = 32 * 1024;
 
-/** Kills the process and everything it started. */
-function killTree(pid: number): void {
-  if (process.platform === "win32") {
-    execFile("taskkill", ["/pid", String(pid), "/T", "/F"], { windowsHide: true }, () => undefined);
-  } else {
-    try {
-      process.kill(-pid, "SIGKILL");
-    } catch {
-      try {
-        process.kill(pid, "SIGKILL");
-      } catch {
-        /* already gone */
-      }
-    }
-  }
-}
+/** After a verified kill the pipes normally close at once; a descendant that kept them open must not hold the run forever. */
+const SETTLE_GRACE_MS = 750;
 
 /**
  * Runs `command` through the platform shell with an allow-listed environment. The exit status is the child's real
@@ -81,8 +72,21 @@ export function runCommand(o: RunOptions): Promise<RunResult> {
     };
     child.stdout.on("data", feed);
     child.stderr.on("data", feed);
+    let termination: Termination | undefined;
+    let killing = false;
+    let exit: { code: number | null; sig: string | null } | undefined;
+    let settled = false;
     const kill = (): void => {
-      if (child.pid !== undefined) killTree(child.pid);
+      if (child.pid === undefined || killing) return;
+      killing = true;
+      void terminateTree(child.pid).then((t) => {
+        termination = t;
+        o.onTermination?.(t);
+        maybeSettle();
+        // Normally the pipes closed with the tree. When a survivor keeps them open the run is settled anyway, with the
+        // outcome stated, instead of waiting for a process that was not stopped.
+        setTimeout(() => settle(exit?.code ?? null, exit?.sig ?? null), SETTLE_GRACE_MS).unref();
+      });
     };
     const timer = setTimeout(() => {
       timedOut = true;
@@ -98,15 +102,25 @@ export function runCommand(o: RunOptions): Promise<RunResult> {
       o.signal.removeEventListener("abort", onAbort);
       reject(new ProtocolError("Internal", "could not start the command"));
     });
-    child.on("close", (code, sig) => {
+    const settle = (code: number | null, sig: string | null): void => {
+      if (settled) return;
+      settled = true;
       clearTimeout(timer);
       o.signal.removeEventListener("abort", onAbort);
-      if (cancelled) return reject(new ProtocolError("Cancelled", "the command was cancelled and its process tree was killed"));
+      if (cancelled) return reject(new ProtocolError("Cancelled", "the command was cancelled"));
       if (o.onData) { const rest = masker.flush(); if (rest !== "") o.onData(rest); }
       const truncated = total > HEAD + TAIL || total > headBytes + tail.length;
       const omitted = Math.max(0, total - headBytes - tail.length);
       const text = Buffer.concat(head).toString("utf8") + (omitted > 0 ? `\n…[${omitted} bytes omitted]…\n` : "") + tail.toString("utf8");
-      resolve({ exitCode: code, signal: sig, timedOut, durationMs: Date.now() - started, output: maskSecrets(text, secrets), truncated, totalBytes: total });
+      resolve({ exitCode: code, signal: sig, timedOut, durationMs: Date.now() - started, output: maskSecrets(text, secrets), truncated, totalBytes: total, ...(termination ? { termination } : {}) });
+    };
+    // The run is over when the child has closed and, if a kill was started, its outcome is known.
+    const maybeSettle = (): void => {
+      if (exit && (!killing || termination !== undefined)) settle(exit.code, exit.sig);
+    };
+    child.on("close", (code, sig) => {
+      exit = { code, sig };
+      maybeSettle();
     });
   });
 }

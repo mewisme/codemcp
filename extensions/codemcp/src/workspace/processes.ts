@@ -1,8 +1,12 @@
 import { ProtocolError, type ExecutionEnvelope } from "@codemcp/protocol";
 import type { TerminalSink } from "./editor-api.js";
+import type { Termination } from "./proctree.js";
 import { runCommand } from "./runner.js";
 
-/** How a cancellation request has progressed. `confirmed` only after the process exited; `unknown` when it may still run. */
+/**
+ * How a cancellation request has progressed: `requested` (accepted), `signal_sent` (the kill of the tree was attempted),
+ * `confirmed` only when the whole tree is demonstrably gone, `unknown` when it may still run or could not be checked.
+ */
 export type CancelState = "none" | "requested" | "signal_sent" | "confirmed" | "unknown";
 export type ProcessState = "running" | "exited" | "timed_out" | "cancelled" | "unknown";
 
@@ -22,6 +26,8 @@ export interface ProcessRecord {
   signal: string | null;
   startedAt: number;
   endedAt: number | undefined;
+  /** What is known about the end of the process tree after a timeout or cancellation killed it. */
+  termination: Termination | undefined;
   /** Output kept for paging: the most recent MAX_OUTPUT characters. */
   output: string;
   /** Characters dropped from the front of `output` (so offsets are absolute). */
@@ -44,20 +50,11 @@ const MAX_OUTPUT = 512 * 1024;
 const MAX_RUNNING = 8;
 const MAX_RECORDS = 50;
 const RETAIN_MS = 60 * 60_000;
-/** How long a killed process may take to report its exit before cancellation is called `unknown`. */
-const CONFIRM_MS = 5000;
+/** How long a kill and its verification may take before cancellation is called `unknown` (the runner's own bound is shorter). */
+const CONFIRM_MS = 12_000;
 
 // Promise.withResolvers is not available in the Node of the oldest supported editor, so the executor form stays.
 const delay = (ms: number): Promise<void> => new Promise((r) => setTimeout(r, ms).unref());
-
-const alive = (pid: number): boolean => {
-  try {
-    process.kill(pid, 0);
-    return true;
-  } catch (e) {
-    return (e as NodeJS.ErrnoException).code === "EPERM";
-  }
-};
 
 interface Live {
   record: ProcessRecord;
@@ -74,7 +71,14 @@ export class ProcessSupervisor {
   private readonly live = new Map<string, Live>();
   private seq = 0;
 
-  constructor(private readonly now: () => number = Date.now) {}
+  constructor(
+    private readonly now: () => number = Date.now,
+    private readonly deps: { run?: typeof runCommand; confirmMs?: number } = {},
+  ) {}
+
+  private get confirmMs(): number {
+    return this.deps.confirmMs ?? CONFIRM_MS;
+  }
 
   start(env: ExecutionEnvelope, o: StartOptions): ProcessRecord {
     this.prune();
@@ -96,6 +100,7 @@ export class ProcessSupervisor {
       signal: null,
       startedAt: this.now(),
       endedAt: undefined,
+      termination: undefined,
       output: "",
       droppedChars: 0,
       totalChars: 0,
@@ -112,7 +117,8 @@ export class ProcessSupervisor {
       }
       o.terminal?.write(chunk.replace(/\r?\n/g, "\r\n"));
     };
-    const done = runCommand({ command: o.command, cwd: o.cwd, timeoutMs: o.timeoutMs, signal: abort.signal, onData, onSpawn: (pid) => { record.pid = pid; } }).then(
+    const run = this.deps.run ?? runCommand;
+    const done = run({ command: o.command, cwd: o.cwd, timeoutMs: o.timeoutMs, signal: abort.signal, onData, onSpawn: (pid) => { record.pid = pid; }, onTermination: (t) => { record.termination = t; } }).then(
       (r) => {
         record.exitCode = r.exitCode;
         record.signal = r.signal;
@@ -123,8 +129,9 @@ export class ProcessSupervisor {
       },
     ).finally(() => {
       record.endedAt = this.now();
-      // The process is gone (its pipes closed): a pending cancellation is now confirmed.
-      if (record.cancel === "requested" || record.cancel === "signal_sent") record.cancel = "confirmed";
+      // A pending cancellation is confirmed only when the tree is demonstrably gone. A process that ended by itself
+      // (no kill was needed) is gone too; one whose tree could not be verified or still has survivors stays unknown.
+      if (record.cancel === "requested" || record.cancel === "signal_sent") record.cancel = record.termination === undefined || record.termination.outcome === "gone" ? "confirmed" : "unknown";
       const status = record.state === "timed_out" ? "timed out" : record.state === "cancelled" ? "cancelled" : record.exitCode === null ? `terminated by ${record.signal ?? "signal"}` : `exit code ${record.exitCode}`;
       o.terminal?.finish(`\r\n[CodeMCP] ${status} in ${record.endedAt - record.startedAt} ms`);
     });
@@ -178,27 +185,47 @@ export class ProcessSupervisor {
     record.cancel = "requested";
     l.abort.abort(); // the runner issues the tree kill synchronously from the abort handler
     record.cancel = "signal_sent";
-    await Promise.race([l.done, delay(CONFIRM_MS)]);
-    if (record.state === "running") record.cancel = record.pid !== undefined && !alive(record.pid) ? "confirmed" : "unknown";
+    await Promise.race([l.done, delay(this.confirmMs)]);
+    // Not finished within the bound: never claim more than is known.
+    if (record.state === "running") record.cancel = "unknown";
     return record;
   }
 
-  /** Kills everything still running (the workspace changed or the host is closing) and forgets all records. */
-  async clear(): Promise<void> {
+  /**
+   * Kills everything still running (the workspace changed or the host is closing) and forgets the records that ended
+   * cleanly. A process whose tree is not demonstrably gone stays on record (state `running` or `unknown`, cancellation
+   * `unknown`) and is returned, so nothing that may still run is reported as finished. Waits are bounded.
+   */
+  async clear(): Promise<ProcessRecord[]> {
     const all = [...this.live.values()];
-    for (const l of all) if (l.record.state === "running") l.abort.abort();
-    await Promise.race([Promise.all(all.map((l) => l.done)), delay(CONFIRM_MS)]);
-    this.live.clear();
+    for (const l of all) {
+      if (l.record.state !== "running") continue;
+      l.record.cancel = "signal_sent";
+      l.abort.abort();
+    }
+    await Promise.race([Promise.all(all.map((l) => l.done)), delay(this.confirmMs)]);
+    const unresolved: ProcessRecord[] = [];
+    for (const l of all) {
+      const r = l.record;
+      if (r.state === "running" || r.cancel === "unknown" || (r.termination !== undefined && r.termination.outcome !== "gone")) {
+        if (r.state === "running") r.cancel = "unknown";
+        unresolved.push(r);
+      } else this.live.delete(r.id);
+    }
+    return unresolved;
   }
 
   private prune(): void {
     const cutoff = this.now() - RETAIN_MS;
-    const finished = [...this.live.values()].filter((l) => l.record.state !== "running");
+    const finished = [...this.live.values()].filter((l) => l.record.state !== "running" && !unresolved(l.record));
     for (const l of finished) if ((l.record.endedAt ?? 0) < cutoff) this.live.delete(l.record.id);
-    const left = [...this.live.values()].filter((l) => l.record.state !== "running");
+    const left = [...this.live.values()].filter((l) => l.record.state !== "running" && !unresolved(l.record));
     for (const l of left.slice(0, Math.max(0, left.length - MAX_RECORDS))) this.live.delete(l.record.id);
   }
 }
+
+/** True while nothing proves that the process tree behind a record is gone. */
+const unresolved = (r: ProcessRecord): boolean => r.cancel === "unknown" || (r.termination !== undefined && r.termination.outcome !== "gone");
 
 /** Bounded view of a record for tool results. */
 export function describeProcess(r: ProcessRecord): Record<string, unknown> {
@@ -208,6 +235,7 @@ export function describeProcess(r: ProcessRecord): Record<string, unknown> {
     command: r.command.length > 300 ? r.command.slice(0, 300) + "…" : r.command,
     state: r.state,
     cancel: r.cancel,
+    ...(r.termination ? { termination: { outcome: r.termination.outcome, survivors: r.termination.survivors } } : {}),
     pid: r.pid ?? null,
     exitCode: r.exitCode,
     signal: r.signal,
