@@ -117,5 +117,6 @@
   "config.browser.headless.description": "Chạy trình duyệt đã cài đặt mà không có cửa sổ hiển thị (kiểm thử, máy chủ). Đăng nhập tương tác cần cửa sổ hiển thị.",
   "config.providers.verifyInContext.description": "Cho phép \"Kiểm tra\" chỉ đọc, bên trong tab đăng nhập bạn đang mở, xem ô soạn thảo trò chuyện của tài khoản đã đăng nhập có hiển thị hay không (bốn dữ kiện có/không: không có nội dung trang, không cookie, không token). Tắt để coi mọi nhà cung cấp là chưa xác minh cho đến khi bạn quyết định.",
   "config.section.3.title": "CodeMCP: Tác vụ trò chuyện",
-  "config.ast.downloadGrammars.description": "Cho phép tải các ngữ pháp tìm kiếm cấu trúc cho các ngôn ngữ ít phổ biến từ bản phát hành stencil-hq/wasm-grammars đã được ghim, khi một tác nhân yêu cầu và bạn đồng ý. Chỉ yêu cầu mô-đun; không gửi dữ liệu dự án. Tắt để giữ chế độ ngoại tuyến."
+  "config.ast.downloadGrammars.description": "Cho phép tải các ngữ pháp tìm kiếm cấu trúc cho các ngôn ngữ ít phổ biến từ bản phát hành stencil-hq/wasm-grammars đã được ghim, khi một tác nhân yêu cầu và bạn đồng ý. Chỉ yêu cầu mô-đun; không gửi dữ liệu dự án. Tắt để giữ chế độ ngoại tuyến.",
+  "config.assets.autoDownload.description": "Tải về nền các chương trình thời gian chạy mà CodeMCP cần (hiện là Bun, từ bản phát hành oven-sh/bun chính thức trên GitHub) vào vùng lưu trữ riêng của tiện ích sau khi khởi động. Mỗi bản tải về được đối chiếu với SHA-256 mà GitHub công bố. Tắt để giữ chế độ ngoại tuyến; các phiên bản đã cài vẫn dùng được."
 }

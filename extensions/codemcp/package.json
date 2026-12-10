@@ -688,6 +688,12 @@
       {
         "title": "%config.section.3.title%",
         "properties": {
+          "codemcp.assets.autoDownload": {
+            "type": "boolean",
+            "default": true,
+            "scope": "machine",
+            "description": "%config.assets.autoDownload.description%"
+          },
           "codemcp.ast.downloadGrammars": {
             "type": "boolean",
             "default": true,

@@ -24,6 +24,10 @@ until the first publication; nothing has been published yet.
 - A change journal of edits applied through CodeMCP (per-line salted digests and authors, in memory only, no source text),
   `changes_list`, line attribution and agent-aware commit drafts (`git_draft`, `git_commit_plan` with `draftId`) that reuse the
   existing approval and alternate-index commit; a Changes page with the editor's own diff and a read-only Capabilities page.
+- Asset manager that provisions runtime programs (Bun first) after startup into private extension storage on the host that runs
+  them: official `oven-sh/bun` release resolved to a concrete stable tag, SHA-256 from GitHub verified against the streamed archive
+  (no digest, no install), safe extraction, smoke test before use, cross-window lock, last-known-good rollback and leases; the
+  VSIX never contains Bun. Setting `codemcp.assets.autoDownload` turns automatic downloads off.
 - Stored command output: `artifact_read` pages the complete masked output of a long command, process or test run.
 - A bounded parse cache with incremental reparse for structural search, outline and rewrite, identical in results to the uncached engine.
 - Sidebar views, the Control Center with settings forms, diagnostics, and English and Vietnamese localization.

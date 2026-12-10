@@ -30,6 +30,7 @@ Machine scope means the value is read from user (machine) settings and is not ta
 | `codemcp.browser.external.executablePath` | string | `""` | machine | The installed browser program (use **Choose Installed Browser…** to pick one that passed a DevTools probe) |
 | `codemcp.browser.headless` | boolean | `false` | machine | Run the installed browser without a window. Interactive sign-in needs a visible window |
 | `codemcp.providers.verifyInContext` | boolean | `true` | machine | Let **Check** read, inside your own sign-in tab, only whether the chat composer is visible (no page text, cookies or tokens) |
+| `codemcp.assets.autoDownload` | boolean | `true` | machine | Download runtime programs CodeMCP needs (Bun, from the official `oven-sh/bun` release) into private extension storage in the background after startup, each checked against the SHA-256 GitHub publishes for it. Off: nothing is downloaded automatically; installed versions keep working |
 | `codemcp.ast.downloadGrammars` | boolean | `true` | machine | Allow `ast_grammar_install` (after approval) to download a pinned WebAssembly grammar ([tools.md](tools.md)) |
 
 ### Deprecated and ignored

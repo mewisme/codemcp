@@ -117,5 +117,6 @@
   "config.browser.headless.description": "Run the installed browser without a visible window (tests, servers). Interactive sign-in needs a visible window.",
   "config.providers.verifyInContext.description": "Let \"Check\" read, inside your own open sign-in tab, only whether the signed-in chat composer is visible (four yes/no facts: no page text, no cookies, no tokens). Turn off to treat every provider as unverified until you decide.",
   "config.section.3.title": "CodeMCP: Chat tasks",
-  "config.ast.downloadGrammars.description": "Allow structural-search grammars for less common languages to be downloaded from the pinned stencil-hq/wasm-grammars release when an agent asks and you approve. Only the module is requested; no project data is sent. Turn off to stay offline."
+  "config.ast.downloadGrammars.description": "Allow structural-search grammars for less common languages to be downloaded from the pinned stencil-hq/wasm-grammars release when an agent asks and you approve. Only the module is requested; no project data is sent. Turn off to stay offline.",
+  "config.assets.autoDownload.description": "Download the runtime programs CodeMCP needs (currently Bun, from the official oven-sh/bun GitHub release) into private extension storage in the background after startup. Every download is checked against the SHA-256 that GitHub publishes for it. Turn off to stay offline; versions that are already installed keep working."
 }

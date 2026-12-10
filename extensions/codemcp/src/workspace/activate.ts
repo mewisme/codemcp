@@ -12,6 +12,7 @@ import { nodeGrammarFetch } from "./grammars.js";
 import { nodeFileAccess } from "./files-node.js";
 import type { FileAccess } from "./files.js";
 import { loadNative } from "./native.js";
+import { createAssetManager, setActiveAssetManager, startBackgroundProvisioning } from "./assets/index.js";
 
 /**
  * File access through VS Code APIs: open documents (including unsaved edits) first, `workspace.fs` for bytes so
@@ -82,6 +83,14 @@ export function createWorkspaceRuntime(context: vscode.ExtensionContext): Worksp
       for (const h of engines.values()) h.fenceAll();
     },
   };
+  // Runtime programs (Bun) are downloaded on this host into private storage, never bundled and never in the project.
+  const assets = createAssetManager({
+    root: path.join(context.globalStorageUri.fsPath, "assets"),
+    allowNetwork: () => vscode.workspace.getConfiguration("codemcp").get<boolean>("assets.autoDownload", true),
+  });
+  setActiveAssetManager(assets);
+  const provisioning = new AbortController();
+  startBackgroundProvisioning(assets, { signal: provisioning.signal });
   const host = new WorkspaceHost({
     identity: IDENTITY,
     grammarFetch: () => (vscode.workspace.getConfiguration("codemcp").get<boolean>("ast.downloadGrammars", true) ? grammarFetch : undefined),
@@ -104,7 +113,7 @@ export function createWorkspaceRuntime(context: vscode.ExtensionContext): Worksp
     },
   });
   context.subscriptions.push(
-    { dispose: () => { host.unbind(); host.dispose(); for (const h of memoryHandles.values()) h.close(); memoryHandles.clear(); for (const h of engines.values()) h.close(); engines.clear(); } },
+    { dispose: () => { provisioning.abort(); assets.dispose(); setActiveAssetManager(undefined); host.unbind(); host.dispose(); for (const h of memoryHandles.values()) h.close(); memoryHandles.clear(); for (const h of engines.values()) h.close(); engines.clear(); } },
   );
   return host;
 }
