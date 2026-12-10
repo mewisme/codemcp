@@ -246,6 +246,27 @@ fn is_final_for_wait(state: &str) -> bool {
 }
 
 impl ManagedRuntime {
+    /// True while one of the caller's managed agents is still working (not finished, cancelled or failed).
+    pub fn agent_is_running(&self, ctx: &CallCtx, id: &str) -> bool {
+        self.manager()
+            .and_then(|m| m.get(&ctx.caller, id))
+            .and_then(|v| v["state"].as_str().map(|s| !is_final_for_wait(s)))
+            .unwrap_or(false)
+    }
+
+    /// Cancels the managed agents an `eval` call started that are still working: an agent a cell started never outlives
+    /// the call. Their tabs are closed by the editor like after `agent_cancel`.
+    pub fn cancel_agents(self: &Arc<Self>, ctx: &CallCtx, ids: &[String]) {
+        let Some(m) = self.manager() else { return };
+        for id in ids {
+            if self.agent_is_running(ctx, id)
+                && let Ok(out) = m.cancel(&ctx.caller, id)
+            {
+                self.execute(out.effects);
+            }
+        }
+    }
+
     // ---- who is calling ------------------------------------------------------------------------------------------
 
     fn key(ctx: &CallCtx) -> Option<SessionKey> {

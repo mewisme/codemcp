@@ -42,6 +42,11 @@ pub fn is_bridge_refused(tool: &str) -> bool {
 pub const MAX_CHILDREN_IN_FLIGHT: usize = 8;
 /// Most nested calls one `eval` operation may make in total.
 pub const MAX_CHILDREN_TOTAL: u64 = 1000;
+/// Most managed agents one `eval` operation may start in total, and at most this many of them working at once. An agent a
+/// cell started never outlives the call: when the `eval` call ends, the ones still running are cancelled.
+pub const MAX_AGENTS_STARTED: u64 = 8;
+/// See [`MAX_AGENTS_STARTED`].
+pub const MAX_AGENTS_RUNNING: usize = 4;
 
 fn lock<T>(m: &Mutex<T>) -> std::sync::MutexGuard<'_, T> {
     m.lock().unwrap_or_else(std::sync::PoisonError::into_inner)
@@ -64,6 +69,8 @@ pub struct LiveEval {
     ended: watch::Sender<bool>,
     children: Mutex<HashMap<String, watch::Sender<bool>>>,
     total: AtomicU64,
+    agent_starts: AtomicU64,
+    agents: Mutex<Vec<String>>,
 }
 
 /// Waits until the flag turns true or its sender is gone (both mean: stop).
@@ -131,6 +138,30 @@ impl LiveEval {
             .is_some_and(|tx| tx.send(true).is_ok())
     }
 
+    /// Admits one more managed-agent start (a cell may start at most [`MAX_AGENTS_STARTED`] per `eval` call).
+    pub fn reserve_agent_start(&self) -> Result<(), ProtocolError> {
+        if self.agent_starts.fetch_add(1, Ordering::SeqCst) >= MAX_AGENTS_STARTED {
+            return Err(ProtocolError::new(
+                ErrorCode::RateLimited,
+                "this eval call has started too many managed agents",
+            ));
+        }
+        Ok(())
+    }
+
+    /// Remembers a managed agent this call started, so it can be ended with the call.
+    pub fn note_agent(&self, id: &str) {
+        let mut g = lock(&self.agents);
+        if !g.iter().any(|a| a == id) {
+            g.push(id.to_owned());
+        }
+    }
+
+    /// The managed agents this call started.
+    pub fn agents(&self) -> Vec<String> {
+        lock(&self.agents).clone()
+    }
+
     /// Children in flight.
     pub fn in_flight(&self) -> usize {
         lock(&self.children).len()
@@ -187,6 +218,8 @@ impl LiveEvals {
             ended,
             children: Mutex::new(HashMap::new()),
             total: AtomicU64::new(0),
+            agent_starts: AtomicU64::new(0),
+            agents: Mutex::new(Vec::new()),
         });
         lock(&self.map).insert(env.operation_id.clone(), live);
         EvalGuard {
@@ -219,6 +252,16 @@ impl LiveEvals {
 pub struct EvalGuard {
     registry: Arc<LiveEvals>,
     operation_id: String,
+}
+
+impl EvalGuard {
+    /// The managed agents the `eval` call started (for cleanup when it ends).
+    pub fn agents(&self) -> Vec<String> {
+        lock(&self.registry.map)
+            .get(&self.operation_id)
+            .map(|l| l.agents())
+            .unwrap_or_default()
+    }
 }
 
 impl Drop for EvalGuard {

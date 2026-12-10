@@ -427,6 +427,10 @@ impl HubBackend {
                 if let (Some(a), Some(rt)) = (&child_call, &managed) {
                     rt.end_child_call(&ctx_task, &op, a, &env_keep, &r);
                 }
+                // The managed agents the code of an `eval` call started end with it.
+                if let (Some(g), Some(rt)) = (&_live, &managed) {
+                    rt.cancel_agents(&ctx_task, &g.agents());
+                }
                 hub.audit.record(AuditEvent {
                     seq: 0,
                     at_unix_ms: now_ms(),
@@ -598,6 +602,25 @@ impl HubBackend {
             .validate(name, &args)
             .map_err(|m| bad(&format!("invalid arguments: {m}")))?;
         let child = parent.child(request_id)?;
+        let starts_agent = name == "agent_spawn";
+        if starts_agent {
+            // A cell starts a bounded number of agents, a bounded number of them at a time; the scopes and the opt-in are
+            // decided by the ordinary spawn path below, as for a direct call.
+            parent.reserve_agent_start()?;
+            if let Some(rt) = self.hub.managed() {
+                let running = parent
+                    .agents()
+                    .iter()
+                    .filter(|id| rt.agent_is_running(&parent.ctx, id))
+                    .count();
+                if running >= crate::nested::MAX_AGENTS_RUNNING {
+                    return Err(ProtocolError::new(
+                        ErrorCode::RateLimited,
+                        "this eval call already has the most managed agents it may run at once; wait for one to finish",
+                    ));
+                }
+            }
+        }
         let mut ctx = parent.ctx.clone();
         ctx.request_id = format!("{}.{request_id}", parent.operation_id);
         let remaining = parent.deadline_unix_ms.saturating_sub(now_ms());
@@ -625,6 +648,15 @@ impl HubBackend {
         let mut structured = payload.get("structuredContent").cloned();
         if let Some(o) = structured.as_mut().and_then(Value::as_object_mut) {
             o.remove("_task");
+        }
+        if starts_agent
+            && let Some(id) = structured
+                .as_ref()
+                .and_then(|s| s.get("agentId"))
+                .and_then(Value::as_str)
+            && id.starts_with("magent-")
+        {
+            parent.note_agent(id);
         }
         let out = json!({"content": content, "structuredContent": structured});
         // A frame over the limit would be dropped by the connection and leave the host waiting for nothing.

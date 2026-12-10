@@ -599,7 +599,7 @@ export class EvalManager {
     k.dir = await this.makeDir();
     const nonce = hex(16);
     const signal = anySignal(k.life.signal, call.signal, AbortSignal.timeout(this.limits.startTimeoutMs));
-    const handle = await backend.start({ runtime: k.runtime, cwd: k.cwd, dir: k.dir, env: kernelEnv(this.baseEnv), nonce, maxFrameBytes: this.limits.maxFrameBytes, ...(this.bridge ? { bridge: this.bridge.limits } : {}) }, signal);
+    const handle = await backend.start({ runtime: k.runtime, cwd: k.cwd, dir: k.dir, env: kernelEnv(this.baseEnv), nonce, maxFrameBytes: this.limits.maxFrameBytes, ...(this.bridge ? { bridge: { ...this.bridge.limits, agentDepth: k.owner.agentId === undefined ? 0 : 1 } } : {}) }, signal);
     if (k.state === "disposing" || this.disposed) {
       await handle.dispose().catch(noop);
       throw new ProtocolError("Cancelled", "the kernel was stopped while it started");

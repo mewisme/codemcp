@@ -117,12 +117,12 @@ const { z } = await import("zod");
 
 ## Helpers
 
-The worker defines `tool`, `ToolError`, `read`, `write`, `sh`, `output`, `display`, `log`, `phase`, `runtime`, `print`, `env` and `bun.install` as globals. `tool` is a
+The worker defines `tool`, `ToolError`, `read`, `write`, `sh`, `output`, `display`, `log`, `phase`, `runtime`, `print`, `env`, `bun.install`, `agent`, `wait`, `workpool`, `Agent` and `WorkPool` as globals (see [Managed agents, `wait` and `workpool`](eval.md#managed-agents-wait-and-workpool)). `tool` is a
 read-only proxy: `await tool.read_file({ path })` calls a CodeMCP tool, `await tool(fn, { name, parameters })` defines a tool of the
 kernel. Calls are `tool_request` frames with `bridge: true` and the kind `call`, `list`, `register` or `unregister`; the host's
 `tool_reply` carries the typed answer. The semantics are those of
 [Eval: calling CodeMCP tools from a cell](eval.md#calling-codemcp-tools-from-a-cell); a cell's own use of `Bun.spawn` or `node:fs`
-is not part of it.
+is not part of it. A wait that is abandoned (an aborted `signal`) sends a `tool_request` frame of kind `cancel` naming the request, and the host ends that nested call. A pool's jobs receive an `AbortSignal` and are cancelled at once when the pool is cancelled or the cell ends (a function that ignores the signal keeps running as any promise would, but the pool no longer counts it).
 
 ## Packaging and platforms
 

@@ -713,6 +713,7 @@ describe("what the Center page may see and do (overview, reset, stop a runtime)"
     await py1(m, env(), { set: ["secret_var", "SECRET-CODE-VALUE"] });
     await run(m, env({ callerId: "bob" }), { language: "py", code: cell({ out: "hi" }), sessionId: "bobs-private-session" });
     const hang = js1(m, env({ callerId: "carol" }), { hang: true });
+    const hung = hang.catch(() => undefined); // the fence below rejects it; it must be observed before that
     await busy(m);
     const list = m.overview(1);
     expect(list.map((k) => [k.runtime, k.cellRunning]).sort()).toEqual([["bun", true], ["python", false], ["python", false]]);
@@ -721,7 +722,7 @@ describe("what the Center page may see and do (overview, reset, stop a runtime)"
     expect(Object.keys(list[0]!).sort()).toEqual(["ageMs", "cellRunning", "idleMs", "kernelId", "persistent", "queued", "runtime", "state"]);
     expect(m.overview(2)).toEqual([]);
     await m.fence();
-    await hang.catch(() => undefined);
+    await hung;
   });
 
   it("resets one kernel by its listed id, whoever owns it, and refuses an id of another activation", async () => {

@@ -55,6 +55,8 @@ interface Run {
   settle(r: EvalCellResult): void;
   settled: boolean;
   installs: AbortController;
+  /** The bridge requests of the cell still waiting, by request id: the cell can abandon one (`kind: "cancel"`) without ending the others. */
+  requests: Map<string, AbortController>;
   interrupted: "cancelled" | "timedOut" | undefined;
   startedAt: number;
 }
@@ -359,7 +361,13 @@ export class BunKernel implements KernelHandle {
 
   /** A cell's request of the capability bridge (tool calls, the list of tools, kernel-defined tools). The answer is typed; one that comes after the cell ended is dropped. */
   private async bridgeRequest(run: Run, w: Worker, f: Frame, id: string): Promise<void> {
-    const signal = run.installs.signal;
+    if (f["kind"] === "cancel") {
+      run.requests.get(str(f["target"]) ?? "")?.abort();
+      return;
+    }
+    const own = new AbortController();
+    run.requests.set(id, own);
+    const signal = AbortSignal.any([run.installs.signal, own.signal]);
     const ev = run.events;
     const unsupported = (): never => {
       throw new ProtocolError("UnsupportedCapability", "calling CodeMCP tools from eval cells is not available in this host");
@@ -395,6 +403,8 @@ export class BunKernel implements KernelHandle {
       if (signal.aborted || run.settled || this.run !== run) return;
       const err = e instanceof ProtocolError ? e : new ProtocolError("Internal", "the tool call failed");
       this.send(w, "tool_reply", { id, ok: false, error: { code: err.code, message: err.message.slice(0, 2000) } });
+    } finally {
+      run.requests.delete(id);
     }
   }
 
@@ -464,6 +474,7 @@ export class BunKernel implements KernelHandle {
       truncated: false,
       settled: false,
       installs: new AbortController(),
+      requests: new Map(),
       interrupted: undefined,
       startedAt,
       settle: (r) => {

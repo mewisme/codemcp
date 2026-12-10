@@ -331,7 +331,7 @@ async fn a_denied_child_never_reaches_the_host_and_an_allowed_eval_covers_nothin
         "ok"
     );
     assert_eq!(
-        code(&tool_call(&r, &op, "c4", "write_file", WRITE()).await),
+        code(&tool_call(&r, &op, "c5", "write_file", WRITE()).await),
         "ok"
     );
     assert_eq!(

@@ -60,7 +60,7 @@ Not supported (fail with an explicit message): all other magics and cell magics,
 
 ## Helpers
 
-The kernel installs `tool`, `ToolError`, `read`, `write`, `sh`, `output`, `display`, `log`, `phase` and `runtime` as builtins.
+The kernel installs `tool`, `ToolError`, `read`, `write`, `sh`, `output`, `display`, `log`, `phase`, `runtime`, `agent`, `wait`, `workpool`, `Abort`, `Agent` and `WorkPool` as builtins (the last four are described in [Managed agents, `wait` and `workpool`](eval.md#managed-agents-wait-and-workpool); `wait` shadows nothing in the language, but a global of the same name in your own code hides it).
 `await tool.<name>(...)` returns an awaitable that can also be waited for with `.result()`; `read`, `write` and `sh` block until
 the call answers (a stop request ends the wait). They are described, with the approval semantics of every call, in
 [Eval: calling CodeMCP tools from a cell](eval.md#calling-codemcp-tools-from-a-cell). The kernel reaches the host through the
@@ -70,3 +70,5 @@ and the cell id; the reader thread delivers the answer to the waiting call). Wha
 ## Backend API
 
 `createPythonBackend(deps)` in `src/workspace/eval/python/index.ts` implements `EvalBackend`. `probe()` reports `ready` with the version or `unavailable` with a path-free reason; `start(spec)` resolves the interpreter for the spec's directory and returns a `KernelHandle`, or rejects with a `ProtocolError` (`UnsupportedCapability`). `resolve(cwd)` exposes the chosen interpreter and its source (`configured`, `active-env`, `project`, `system`) for the UI.
+
+An abandoned wait (a cancelled `await`, a `KeyboardInterrupt` while blocked, an abort) sends one `tool_request` frame of kind `cancel` with the id of the request, and the host ends that nested call. Work pools are cancelled when the cell ends: the runner runs the loop until their tasks are done before it reports `done`.

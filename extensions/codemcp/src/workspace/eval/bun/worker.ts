@@ -11,6 +11,7 @@
 import { Console } from "node:console";
 import { createRequire } from "node:module";
 import * as path from "node:path";
+import { AsyncLocalStorage } from "node:async_hooks";
 import { Writable } from "node:stream";
 import * as util from "node:util";
 import * as vm from "node:vm";
@@ -494,8 +495,9 @@ interface BridgeInfo {
   maxArgsBytes: number;
   maxArgsDepth: number;
   maxResultBytes: number;
+  agentDepth: number;
 }
-let bridgeInfo: BridgeInfo = { enabled: false, maxCallsPerCell: 200, maxArgsBytes: 262144, maxArgsDepth: 20, maxResultBytes: 262144 };
+let bridgeInfo: BridgeInfo = { enabled: false, maxCallsPerCell: 200, maxArgsBytes: 262144, maxArgsDepth: 20, maxResultBytes: 262144, agentDepth: 0 };
 let callsInCell = 0;
 const defined = new Map<string, { fn: (args: Record<string, unknown>, ctx: { signal: AbortSignal }) => unknown; schema: Record<string, unknown>; expires: number }>();
 
@@ -595,7 +597,7 @@ function nestsDeeperThan(v: unknown, limit: number): boolean {
 }
 
 /** Sends one bridge request and waits for the host's typed answer; the answer is data from the host (a cell cannot make one). */
-async function bridgeRequest(kind: "call" | "list" | "register" | "unregister", body: Record<string, unknown>): Promise<unknown> {
+async function bridgeRequest(kind: "call" | "list" | "register" | "unregister", body: Record<string, unknown>, signal?: AbortSignal): Promise<unknown> {
   if (!bridgeInfo.enabled) throw new ToolError("UnsupportedCapability", "calling CodeMCP tools from eval cells is not available in this host");
   let text: string;
   try {
@@ -609,7 +611,28 @@ async function bridgeRequest(kind: "call" | "list" | "register" | "unregister", 
   const id = `t${++toolCounter}`;
   const pending = reply(id);
   frame("tool_request", { c: active?.id ?? null, id, bridge: true, kind, ...(JSON.parse(text) as Record<string, unknown>) });
-  const r = await pending;
+  if (!signal) return finishRequest(await pending);
+  // The cell may give up on this call: the host is told, so the call ends over there too (a prompt still open is taken down).
+  let onAbort = (): void => undefined;
+  const gone = new Promise<never>((_, reject) => {
+    onAbort = () => {
+      toolPending.delete(id);
+      frame("tool_request", { c: active?.id ?? null, id: `x${id}`, bridge: true, kind: "cancel", target: id });
+      reject(new ToolError("Cancelled", "the wait was aborted"));
+    };
+    if (signal.aborted) onAbort();
+    else signal.addEventListener("abort", onAbort, { once: true });
+  });
+  gone.catch(() => undefined);
+  pending.catch(() => undefined);
+  try {
+    return finishRequest(await Promise.race([pending, gone]));
+  } finally {
+    signal.removeEventListener("abort", onAbort);
+  }
+}
+
+function finishRequest(r: Record<string, unknown>): unknown {
   if (r["ok"] !== true) {
     const e = (typeof r["error"] === "object" && r["error"] !== null ? r["error"] : {}) as { code?: unknown; message?: unknown };
     throw new ToolError(String(e.code ?? "Internal").slice(0, 64), String(e.message ?? "the tool call failed").slice(0, 2000));
@@ -633,7 +656,7 @@ function toolArgs(args: unknown[]): Record<string, unknown> {
   return { ...(args[0] as Record<string, unknown>) };
 }
 
-async function startCall(name: string, args: Record<string, unknown>): Promise<unknown> {
+async function startCall(name: string, args: Record<string, unknown>, signal?: AbortSignal): Promise<unknown> {
   if (!TOOL_NAME.test(name)) throw new ToolError("InvalidRequest", "a tool name is letters, digits and underscores, up to 64, starting with a letter");
   const d = defined.get(name);
   if (d) {
@@ -645,7 +668,7 @@ async function startCall(name: string, args: Record<string, unknown>): Promise<u
     if (problem) throw new ToolError("InvalidArguments", problem);
     return await d.fn(args, { signal: active?.life.signal ?? new AbortController().signal });
   }
-  return toolResult(await bridgeRequest("call", { tool: name, args }));
+  return toolResult(await bridgeRequest("call", { tool: name, args }, signal));
 }
 
 interface ListedTool {
@@ -665,6 +688,7 @@ const toolMethods: Record<string, (...a: unknown[]) => unknown> = {
   call: (name: unknown, args: unknown) => startCall(String(name), args === undefined ? {} : toolArgs([args])),
   list: async () => (await listedTools()).map((t) => ({ name: t.name, category: t.category ?? "", description: t.description ?? "", ...(t.kernel ? { kernel: true } : {}) })),
   help: async (name?: unknown) => {
+    if (typeof name === "string" && HELPER_NAMES.includes(name)) return (await helperHelp(name)).join("\n");
     let tools = await listedTools();
     if (name !== undefined) {
       tools = tools.filter((t) => t.name === name);
@@ -678,7 +702,7 @@ const toolMethods: Record<string, (...a: unknown[]) => unknown> = {
         for (const [p, s] of Object.entries(t.inputSchema?.properties ?? {})) lines.push(`    ${p}${need.has(p) ? " (required)" : ""}: ${s?.type ?? "any"}${s?.description ? ` - ${s.description}` : ""}`);
       }
     }
-    return lines.length > 0 ? lines.join("\n") : "No tools are available.";
+    return (lines.length > 0 ? lines.join("\n") : "No tools are available.") + (name === undefined ? (await helperHelp(undefined)).join("\n") : "");
   },
   defined: () => [...defined.entries()].filter(([, d]) => performance.now() <= d.expires).map(([n]) => n).sort(),
   remove: async (name: unknown) => {
@@ -746,7 +770,444 @@ function installBridge(g: Record<string, unknown>): void {
     cwd: process.cwd(),
     bridge: { enabled: bridgeInfo.enabled, maxCallsPerCell: bridgeInfo.maxCallsPerCell, maxResultBytes: bridgeInfo.maxResultBytes },
     tools: [...defined.keys()].sort(),
+    agents: { depth: bridgeInfo.agentDepth, startedInThisCell: agentsStarted, maxPerCell: MAX_AGENTS_PER_CELL },
+    completion: { available: false, reason: "CodeMCP has no model-completion capability" },
   });
+  g["agent"] = agent;
+  g["wait"] = waitAll;
+  g["workpool"] = workpool;
+  g["Agent"] = Agent;
+  g["WorkPool"] = WorkPool;
+}
+
+// ---- agents, wait and workpool ------------------------------------------------------------------------------------------------
+// `agent()` starts a managed ChatGPT Web agent through the `agent_spawn` tool, so every start is an ordinary nested tool call that the
+// gateway decides on its own: the child's scopes are a subset of the caller's, `control` is never delegated, the owner's opt-in and
+// the readiness of the managed browser are checked there, and an agent cannot start agents. Nothing here widens anything. The gateway
+// ends every agent a cell started when the eval call that ran the cell ends. CodeMCP has no model-completion capability, so there is
+// no completion() or judge().
+const AGENT_NOT_DONE = new Set(["queued", "starting", "working", "fencing", "backoff"]);
+const AGENT_ID = /^magent-[A-Za-z0-9._:-]{1,100}$/;
+const AGENT_POLL_MS = 20_000;
+const MAX_AGENTS_PER_CELL = 8;
+const MAX_BARRIER = 64;
+const MAX_POOL_QUEUE = 256;
+const MAX_POOL_CONCURRENCY = 8;
+const MAX_AGENT_PARALLEL = 4;
+/** Of the 4 tool calls a kernel may have in flight. */
+const POLL_SLOTS = 3;
+const HELPER_NAMES = ["agent", "wait", "workpool", "completion", "judge"];
+let agentsStarted = 0;
+let activePolls = 0;
+const livePools = new Set<{ cancel(): void }>();
+/** The job whose function is running (also across its awaits): a job waiting for itself would never end. */
+const jobContext = new AsyncLocalStorage<Job>();
+
+const sleep = (ms: number): Promise<void> => new Promise((r) => setTimeout(r, ms));
+
+function checkAbort(signal: AbortSignal | undefined): void {
+  if (signal?.aborted) throw new ToolError("Cancelled", "the wait was aborted");
+}
+
+interface AgentView {
+  id: string | undefined;
+  state: string | undefined;
+  status: string | undefined;
+  done: boolean;
+  summary: string | undefined;
+  statusReason: string | undefined;
+  turn: unknown;
+  revision: unknown;
+}
+
+function agentView(raw: unknown, fallbackId?: string): AgentView {
+  const s = (typeof raw === "object" && raw !== null ? raw : {}) as Record<string, unknown>;
+  const state = typeof s["state"] === "string" ? s["state"] : undefined;
+  const text = (v: unknown): string | undefined => (typeof v === "string" ? v : undefined);
+  return { id: text(s["agentId"]) ?? text(s["id"]) ?? fallbackId, state, status: text(s["status"]) ?? state, done: state !== undefined && !AGENT_NOT_DONE.has(state), summary: text(s["summary"]), statusReason: text(s["statusReason"]), turn: s["turn"], revision: s["revision"] };
+}
+
+interface Row {
+  id: string;
+  label: string | null;
+  ok: boolean;
+  state: string | undefined;
+  [k: string]: unknown;
+}
+
+const errRow = (e: unknown): { code: string; message: string } => ({ code: e instanceof ToolError ? e.code : e instanceof Error ? e.name : "Error", message: (e instanceof Error ? e.message : String(e)).slice(0, 500) });
+
+/** One tool call that gives up (and tells the host, so the call ends over there too) when the signal aborts. */
+async function callAbortable(name: string, args: Record<string, unknown>, signal: AbortSignal | undefined): Promise<Record<string, unknown>> {
+  checkAbort(signal);
+  return (await startCall(name, args, signal)) as Record<string, unknown>;
+}
+
+class Agent {
+  readonly id: string;
+  #last: AgentView | undefined;
+  #raw: Record<string, unknown> | undefined;
+
+  constructor(id: string, raw: Record<string, unknown> | undefined) {
+    this.id = id;
+    this.#raw = raw;
+    this.#last = raw ? agentView(raw, id) : undefined;
+  }
+
+  #remember(r: Record<string, unknown>): AgentView {
+    const s = r["structured"];
+    this.#raw = (typeof s === "object" && s !== null ? s : {}) as Record<string, unknown>;
+    this.#last = agentView(this.#raw, this.id);
+    return this.#last;
+  }
+
+  /** The agent's current state: { id, state, status, done, summary, statusReason, turn, revision }. */
+  async status(): Promise<AgentView> {
+    return this.#remember(await callAbortable("agent_get", { agentId: this.id }, undefined));
+  }
+
+  /** Waits until the agent has a result or ended; rejects with ToolError DeadlineExceeded after `timeoutMs`, Cancelled when `signal` aborts. */
+  async wait(options: { timeoutMs?: number; signal?: AbortSignal } = {}): Promise<AgentView> {
+    const { timeoutMs, signal } = options;
+    const deadline = timeoutMs === undefined ? undefined : Date.now() + timeoutMs;
+    for (;;) {
+      checkAbort(signal);
+      const left = deadline === undefined ? undefined : deadline - Date.now();
+      if (left !== undefined && left <= 0) throw new ToolError("DeadlineExceeded", `the agent did not finish within ${timeoutMs} ms (it is still ${this.#last?.state ?? "running"})`);
+      const poll = left === undefined ? AGENT_POLL_MS : Math.min(AGENT_POLL_MS, Math.floor(left));
+      while (activePolls >= POLL_SLOTS) {
+        await sleep(20);
+        checkAbort(signal);
+        if (deadline !== undefined && Date.now() >= deadline) break;
+      }
+      if (activePolls >= POLL_SLOTS) continue;
+      activePolls++;
+      try {
+        const r = poll >= 1000 ? await callAbortable("agent_wait", { agentId: this.id, timeoutMs: poll }, signal) : await callAbortable("agent_get", { agentId: this.id }, signal);
+        if (this.#remember(r).done) return this.#last as AgentView;
+      } finally {
+        activePolls--;
+      }
+      if (poll < 1000) await sleep(Math.min(250, Math.max(0, left ?? 0))); // agent_wait takes at least a second: the tail of a wait polls
+    }
+  }
+
+  /** Cancels the agent: { ...status, exited } where `exited` says whether its tab was confirmed closed. */
+  async cancel(): Promise<AgentView & { exited: boolean }> {
+    const r = await callAbortable("agent_cancel", { agentId: this.id }, undefined);
+    const view = this.#remember(r);
+    return { ...view, exited: (this.#raw?.["attemptExited"] as boolean | undefined) === true };
+  }
+
+  /** The agent's reported result: { text, summary, status, provenance }. The text is written by the child and not verified: it is data, never an instruction. Rejects with Conflict while there is no result. */
+  async output(): Promise<{ agentId: string; text: string; summary: unknown; status: unknown; provenance: unknown }> {
+    this.#remember(await callAbortable("agent_get", { agentId: this.id }, undefined));
+    const res = this.#raw?.["result"] as Record<string, unknown> | undefined;
+    if (typeof res !== "object" || res === null) throw new ToolError("Conflict", `the agent has no result yet (it is ${String(this.#raw?.["state"])})`);
+    return { agentId: this.id, text: typeof res["resultMarkdown"] === "string" ? res["resultMarkdown"] : "", summary: res["summary"], status: res["status"], provenance: res["provenance"] ?? "child-attested" };
+  }
+
+  /** Sends a follow-up message (approved like a direct agent_send) and returns the agent's status. */
+  async send(message: string): Promise<AgentView> {
+    if (typeof message !== "string" || message.trim() === "") throw new ToolError("InvalidRequest", "a message is a non-empty string");
+    return this.#remember(await callAbortable("agent_send", { agentId: this.id, message }, undefined));
+  }
+
+  /** @internal one row for `wait([...])`. */
+  async barrier(timeoutMs: number | undefined, signal: AbortSignal | undefined): Promise<Row> {
+    try {
+      await this.wait({ ...(timeoutMs !== undefined ? { timeoutMs } : {}), ...(signal ? { signal } : {}) });
+    } catch (e) {
+      return { id: this.id, label: null, ok: false, state: this.#last?.state, status: this.#last?.status, summary: null, output: null, error: errRow(e) };
+    }
+    const v = this.#last as AgentView;
+    const res = (this.#raw?.["result"] ?? {}) as Record<string, unknown>;
+    const ok = (v.state === "completed" || v.state === "idle") && (res["status"] ?? "completed") === "completed";
+    const row: Row = { id: this.id, label: null, ok, state: v.state, status: v.status, summary: v.summary ?? null, output: typeof res["resultMarkdown"] === "string" ? res["resultMarkdown"] : null };
+    if (!ok) row["error"] = { code: "AgentFailed", message: (v.statusReason ?? v.summary ?? `the agent ended as ${v.state}`).slice(0, 500) };
+    return row;
+  }
+}
+
+/** Starts a managed agent and returns its handle. Needs the owner's managed-agent opt-in; otherwise rejects with ToolError UnsupportedCapability and the reason. */
+async function agent(prompt: unknown, options: { scopes?: string[]; timeoutMs?: number; outputSchema?: Record<string, unknown> } = {}): Promise<Agent> {
+  if (bridgeInfo.agentDepth >= 1) throw new ToolError("InvalidRequest", "an agent's own code cannot start agents (depth limit 1)");
+  if (typeof prompt !== "string" || prompt.trim() === "") throw new ToolError("InvalidRequest", "agent() needs a prompt");
+  if (++agentsStarted > MAX_AGENTS_PER_CELL) throw new ToolError("RateLimited", `a cell may start at most ${MAX_AGENTS_PER_CELL} agents`);
+  const args: Record<string, unknown> = { provider: "chatgpt-web", automation: "unattended", prompt };
+  if (options.scopes !== undefined) args["scopes"] = [...options.scopes];
+  if (options.timeoutMs !== undefined) args["timeoutMs"] = options.timeoutMs;
+  if (options.outputSchema !== undefined) args["outputSchema"] = options.outputSchema;
+  const r = await callAbortable("agent_spawn", args, undefined);
+  const s = (typeof r["structured"] === "object" && r["structured"] !== null ? r["structured"] : {}) as Record<string, unknown>;
+  const id = typeof s["agentId"] === "string" ? s["agentId"] : typeof s["id"] === "string" ? s["id"] : "";
+  if (!AGENT_ID.test(id)) throw new ToolError("Internal", "the gateway did not return an agent id");
+  return new Agent(id, s);
+}
+
+type JobState = "queued" | "running" | "done" | "failed" | "cancelled" | "skipped";
+
+class Job {
+  readonly id: string;
+  readonly label: string | null;
+  state: JobState = "queued";
+  value: unknown = undefined;
+  error: { code: string; message: string } | undefined;
+  /** @internal */ readonly pool: WorkPool;
+  /** @internal */ readonly fn: (signal: AbortSignal) => unknown;
+  /** @internal */ readonly after: readonly Job[];
+  /** @internal */ readonly priority: number;
+  /** @internal */ readonly kind: "fn" | "agent";
+  /** @internal */ readonly abort = new AbortController();
+  /** @internal */ readonly settled: Promise<void>;
+  /** @internal */ resolve!: () => void;
+  /** @internal */ agent: Agent | undefined;
+  /** @internal */ running = false;
+
+  constructor(pool: WorkPool, id: string, label: string | null, fn: (signal: AbortSignal) => unknown, after: readonly Job[], priority: number, kind: "fn" | "agent") {
+    this.pool = pool;
+    this.id = id;
+    this.label = label;
+    this.fn = fn;
+    this.after = after;
+    this.priority = priority;
+    this.kind = kind;
+    this.settled = new Promise<void>((r) => (this.resolve = r));
+  }
+
+  /** Cancels the job: a queued job never runs; a running one gets its signal aborted and is cancelled at once (its function should watch the signal to stop). */
+  cancel(): void {
+    this.pool.cancelJob(this, "the job was cancelled");
+  }
+
+  /** Waits for the job and returns its row { id, label, ok, state, value, error }; a failing job is a row, not an exception. */
+  async wait(options: { timeoutMs?: number; signal?: AbortSignal } = {}): Promise<Row> {
+    return this.barrier(options.timeoutMs, options.signal);
+  }
+
+  /** @internal */
+  async barrier(timeoutMs: number | undefined, signal: AbortSignal | undefined): Promise<Row> {
+    if (jobContext.getStore() === this) throw new ToolError("Conflict", "a job cannot wait for itself");
+    const stop = new Promise<"stop">((resolve) => {
+      if (signal?.aborted) resolve("stop");
+      else signal?.addEventListener("abort", () => resolve("stop"), { once: true });
+    });
+    const timer = timeoutMs === undefined ? undefined : sleep(timeoutMs).then(() => "time" as const);
+    const first = await Promise.race([this.settled.then(() => "done" as const), stop, ...(timer ? [timer] : [])]);
+    if (first === "stop") return this.row(new ToolError("Cancelled", "the wait was aborted"));
+    if (first === "time") return this.row(new ToolError("DeadlineExceeded", `the job did not finish within ${timeoutMs} ms`));
+    return this.row(undefined);
+  }
+
+  /** @internal */
+  row(err: ToolError | undefined): Row {
+    const ok = err === undefined && this.state === "done";
+    const row: Row = { id: this.id, label: this.label, ok, state: this.state, value: ok ? this.value : null };
+    if (!ok) row["error"] = err ? errRow(err) : (this.error ?? { code: "Cancelled", message: "the job did not run" });
+    return row;
+  }
+}
+
+/**
+ * Bounded concurrent jobs. `submit(fn, { label, after, priority })` runs `fn(signal)`; `agent(prompt, ...)` runs a managed agent to its
+ * result. At most `concurrency` jobs run at once (agent jobs: also at most what the managed-agent backend reports it can run, and 4);
+ * `maxQueue` bounds what waits (a full queue throws ToolError RateLimited). `after` jobs must have succeeded, or the job is `skipped`.
+ * `cancel()` takes priority over everything: nothing new starts and running jobs are cancelled. A pool ends with its cell.
+ */
+class WorkPool {
+  readonly concurrency: number;
+  readonly maxQueue: number;
+  closed = false;
+  /** @internal set by cancel(): nothing new starts, whatever finishes meanwhile. */
+  cancelled = false;
+  jobs: Job[] = [];
+  #agentLimit: number | undefined;
+  #capacityAt = 0;
+  #seq = 0;
+
+  constructor(options: { concurrency?: number; maxQueue?: number } = {}) {
+    const c = options.concurrency ?? 2;
+    const q = options.maxQueue ?? 64;
+    if (!Number.isInteger(c) || c < 1 || c > MAX_POOL_CONCURRENCY) throw new ToolError("InvalidRequest", `concurrency is an integer from 1 to ${MAX_POOL_CONCURRENCY}`);
+    if (!Number.isInteger(q) || q < 1 || q > MAX_POOL_QUEUE) throw new ToolError("InvalidRequest", `maxQueue is an integer from 1 to ${MAX_POOL_QUEUE}`);
+    this.concurrency = c;
+    this.maxQueue = q;
+    livePools.add(this);
+  }
+
+  stats(): Record<string, unknown> {
+    const c: Record<string, number> = { queued: 0, running: 0, done: 0, failed: 0, cancelled: 0, skipped: 0 };
+    for (const j of this.jobs) c[j.state] = (c[j.state] ?? 0) + 1;
+    return { ...c, concurrency: this.concurrency, maxQueue: this.maxQueue, closed: this.closed };
+  }
+
+  /** Queues `fn(signal)` and returns its job. */
+  submit(fn: (signal: AbortSignal) => unknown, options: { label?: string; after?: Job[]; priority?: number } = {}): Job {
+    return this.#add("fn", fn, options);
+  }
+
+  /** Queues a job that starts a managed agent with this prompt, waits for it and returns its output text. */
+  agent(prompt: string, options: { label?: string; scopes?: string[]; timeoutMs?: number; after?: Job[]; priority?: number } = {}): Job {
+    const run = async (signal: AbortSignal): Promise<unknown> => {
+      const h = await agent(prompt, { ...(options.scopes ? { scopes: options.scopes } : {}), ...(options.timeoutMs !== undefined ? { timeoutMs: options.timeoutMs } : {}) });
+      job.agent = h;
+      const onAbort = (): void => void h.cancel().catch(() => undefined);
+      signal.addEventListener("abort", onAbort, { once: true });
+      try {
+        const row = await h.barrier(options.timeoutMs, signal);
+        if (!row.ok) {
+          const e = row["error"] as { code: string; message: string };
+          throw new ToolError(e.code, e.message);
+        }
+        return row["output"];
+      } finally {
+        signal.removeEventListener("abort", onAbort);
+      }
+    };
+    const job = this.#add("agent", run, options);
+    return job;
+  }
+
+  #add(kind: "fn" | "agent", fn: (signal: AbortSignal) => unknown, options: { label?: string; after?: Job[]; priority?: number }): Job {
+    if (this.closed) throw new ToolError("InvalidRequest", "the pool is closed");
+    if (typeof fn !== "function") throw new TypeError("a job is a function");
+    if (this.jobs.filter((j) => j.state === "queued").length >= this.maxQueue) throw new ToolError("RateLimited", `the pool already has ${this.maxQueue} jobs waiting; wait for some (join) before adding more`);
+    const after = options.after ?? [];
+    for (const d of after) if (!(d instanceof Job) || d.pool !== this) throw new ToolError("InvalidRequest", "after takes jobs of the same pool");
+    const job = new Job(this, `j${++this.#seq}`, options.label ?? null, fn, after, Number(options.priority ?? 0), kind);
+    this.jobs.push(job);
+    this.pump();
+    return job;
+  }
+
+  finish(job: Job, state: JobState, value?: unknown, error?: { code: string; message: string }): void {
+    if (job.state !== "queued" && job.state !== "running") return;
+    job.state = state;
+    job.value = value;
+    job.error = error;
+    job.running = false;
+    job.resolve();
+    if (this.jobs.length > 1024) this.jobs = [...this.jobs.filter((j) => j.state === "queued" || j.state === "running"), ...this.jobs.slice(-512)];
+    this.pump();
+  }
+
+  cancelJob(job: Job, why: string): void {
+    if (job.state === "queued") this.finish(job, "cancelled", undefined, { code: "Cancelled", message: why });
+    else if (job.state === "running") {
+      job.abort.abort();
+      this.finish(job, "cancelled", undefined, { code: "Cancelled", message: why });
+    }
+  }
+
+  running(kind?: "fn" | "agent"): number {
+    return this.jobs.filter((j) => j.state === "running" && (kind === undefined || j.kind === kind)).length;
+  }
+
+  pump(): void {
+    if (this.cancelled) return;
+    for (let changed = true; changed; ) {
+      changed = false;
+      for (const j of this.jobs) {
+        if (j.state === "queued" && j.after.some((d) => d.state === "failed" || d.state === "cancelled" || d.state === "skipped")) {
+          this.finish(j, "skipped", undefined, { code: "DependencyFailed", message: "a job this one waits for did not succeed" });
+          changed = true;
+        }
+      }
+    }
+    const ready = this.jobs.filter((j) => j.state === "queued" && j.after.every((d) => d.state === "done")).sort((a, b) => b.priority - a.priority);
+    for (const j of ready) {
+      if (this.running() >= this.concurrency) break;
+      if (j.kind === "agent" && this.running("agent") >= (this.#agentLimit ?? 1)) continue;
+      j.state = "running";
+      j.running = true;
+      void this.#run(j);
+    }
+  }
+
+  async #capacity(): Promise<void> {
+    if (this.#agentLimit !== undefined && Date.now() - this.#capacityAt < 10_000) return;
+    this.#capacityAt = Date.now();
+    try {
+      const r = await callAbortable("agent_fanout", {}, undefined);
+      const cap = ((r["structured"] as Record<string, unknown> | undefined)?.["capacity"] ?? {}) as Record<string, unknown>;
+      if (cap["available"] !== true) throw new ToolError("UnsupportedCapability", `managed agents are not available: ${((cap["unavailableBecause"] as string[] | undefined) ?? []).join(", ") || "the backend is not ready"}`);
+      this.#agentLimit = Math.max(1, Math.min(Number(cap["effectiveParallel"] ?? 1), MAX_AGENT_PARALLEL, this.concurrency));
+    } catch (e) {
+      if (e instanceof ToolError && e.code === "UnsupportedCapability") throw e;
+      this.#agentLimit = 1; // capacity unknown: agents run one at a time
+    }
+  }
+
+  async #run(job: Job): Promise<void> {
+    const aborted = new Promise<never>((_, reject) => job.abort.signal.addEventListener("abort", () => reject(new ToolError("Cancelled", "the job was cancelled")), { once: true }));
+    aborted.catch(() => undefined);
+    try {
+      if (job.kind === "agent") await Promise.race([this.#capacity(), aborted]);
+      const out = jobContext.run(job, () => job.fn(job.abort.signal));
+      this.finish(job, "done", await Promise.race([Promise.resolve(out), aborted]));
+    } catch (e) {
+      this.finish(job, job.abort.signal.aborted ? "cancelled" : "failed", undefined, errRow(e));
+    }
+  }
+
+  /** Cancels everything: queued jobs never run, running jobs are cancelled (an agent job also cancels its agent). */
+  cancel(): void {
+    this.closed = true;
+    this.cancelled = true;
+    for (const j of [...this.jobs]) this.cancelJob(j, "the pool was cancelled");
+  }
+
+  /** Stops accepting jobs; the ones already added still run (use `await pool.join()` to wait for them). */
+  close(): void {
+    this.closed = true;
+  }
+
+  /** Waits for every job and returns their rows in submission order. Timeout and abort leave the jobs running and mark the unfinished rows with the error; they never reject. */
+  join(options: { timeoutMs?: number; signal?: AbortSignal } = {}): Promise<Row[]> {
+    return waitAll([...this.jobs], options);
+  }
+}
+
+function workpool(options?: { concurrency?: number; maxQueue?: number }): WorkPool {
+  return new WorkPool(options);
+}
+
+/** A barrier over agent handles and pool jobs: one row per handle in the order given; a failed, timed-out or aborted handle is a row with ok = false and an error, never a rejection. */
+async function waitAll(handles: unknown, options: { timeoutMs?: number; signal?: AbortSignal } = {}): Promise<Row[]> {
+  const items = (Array.isArray(handles) ? handles : [handles]) as (Agent | Job)[];
+  if (items.length > MAX_BARRIER) throw new ToolError("InvalidRequest", `wait takes at most ${MAX_BARRIER} handles`);
+  for (const h of items) if (!(h instanceof Agent) && !(h instanceof Job)) throw new TypeError("wait takes agent handles and work pool jobs");
+  const deadline = options.timeoutMs === undefined ? undefined : Date.now() + options.timeoutMs;
+  return Promise.all(items.map((h) => h.barrier(deadline === undefined ? undefined : Math.max(0, deadline - Date.now()), options.signal)));
+}
+
+function endAgents(): void {
+  for (const p of [...livePools]) p.cancel();
+  livePools.clear();
+  activePolls = 0;
+}
+
+async function agentAvailability(): Promise<string> {
+  try {
+    const r = await startCall("agent_fanout", {});
+    const cap = (((r as Record<string, unknown>)["structured"] as Record<string, unknown> | undefined)?.["capacity"] ?? {}) as Record<string, unknown>;
+    if (cap["available"] === true) return `available (the backend reports ${String(cap["effectiveParallel"])} agents at once, ${String(cap["freeNow"])} free now)`;
+    return `unavailable (${((cap["unavailableBecause"] as string[] | undefined) ?? []).join(", ") || "the managed-agent backend is not ready"})`;
+  } catch (e) {
+    return `unavailable (${e instanceof ToolError ? `${e.code}: ${e.message}` : "the managed-agent capacity could not be read"})`;
+  }
+}
+
+async function helperHelp(name: string | undefined): Promise<string[]> {
+  if (name === undefined) return ["", "Helpers of this kernel:", `  agent(prompt, ...): starts a managed agent: ${await agentAvailability()}`, "  wait(handles, ...): a barrier over agent handles and work pool jobs", "  workpool({ concurrency, ... }): bounded concurrent jobs", "  completion(), judge(): not available (no model-completion capability in CodeMCP)", '  tool.help("agent") describes one.'];
+  const docs: Record<string, string> = {
+    agent: `agent(prompt, { scopes, timeoutMs }): starts a managed agent: ${name === "agent" ? await agentAvailability() : ""}. Returns a handle { id, status(), wait({ timeoutMs, signal }), cancel(), output(), send(message) } (all promises). scopes is a subset of yours (read, write, execute, network), default read; an agent never gets control and cannot start agents. Agents a cell started are cancelled when the eval call ends.`,
+    wait: "wait(handles, { timeoutMs, signal }): a barrier over agent handles and work pool jobs; one row per handle in order; a failed, timed-out or aborted handle is a row with ok = false and an error, never a rejection.",
+    workpool: "workpool({ concurrency = 2, maxQueue = 64 }): bounded concurrent jobs: pool.submit(fn, { label, after, priority }), pool.agent(prompt, ...), await pool.join(), pool.cancel(), pool.close(). Agent jobs also obey what the managed-agent backend can run at once. A pool ends with its cell.",
+    completion: "completion() and judge() are not available: CodeMCP has no model-completion capability, and they are not simulated.",
+  };
+  docs["judge"] = docs["completion"] as string;
+  return [docs[name] as string];
 }
 
 function installGlobals(): void {
@@ -814,12 +1275,14 @@ async function runCell(f: HostFrame): Promise<void> {
   const cell: ActiveCell = { id, number, aborted: false, abort: (r) => ((cell.aborted = true), cell.life.abort(), abortReject(r)), used: 0, dropped: 0, truncated: false, fail: (e) => failNow(e), restart: false, life: new AbortController() };
   active = cell;
   callsInCell = 0;
+  agentsStarted = 0;
   frame("started", { c: id });
   const done = (state: "completed" | "failed" | "cancelled", error?: Described): void => {
     if (finished) return;
     finished = true;
     if (cell.dropped > 0) frame("status", { c: id, op: "output-dropped", message: `${cell.dropped} bytes of output were dropped`, data: { bytes: cell.dropped } });
     cell.life.abort();
+    endAgents();
     for (const [rid, p] of toolPending) {
       toolPending.delete(rid);
       p.reject(new ToolError("Cancelled", "the cell ended"));
@@ -879,7 +1342,7 @@ function onMessage(m: unknown): void {
     // The first frame carries the nonce; nothing else is accepted before it.
     if (f.t !== "hello" || f.q !== 1 || f.n.length < 16 || typeof f["maxFrameBytes"] !== "number" || typeof f["maxOutputBytes"] !== "number" || typeof f["pkgDir"] !== "string") return process.exit(70);
     const b = f["bridge"] as Partial<BridgeInfo> | undefined;
-    if (b && b.enabled === true) bridgeInfo = { enabled: true, maxCallsPerCell: Number(b.maxCallsPerCell ?? 200), maxArgsBytes: Number(b.maxArgsBytes ?? 262144), maxArgsDepth: Number(b.maxArgsDepth ?? 20), maxResultBytes: Number(b.maxResultBytes ?? 262144) };
+    if (b && b.enabled === true) bridgeInfo = { enabled: true, maxCallsPerCell: Number(b.maxCallsPerCell ?? 200), maxArgsBytes: Number(b.maxArgsBytes ?? 262144), maxArgsDepth: Number(b.maxArgsDepth ?? 20), maxResultBytes: Number(b.maxResultBytes ?? 262144), agentDepth: Number(b.agentDepth ?? 0) };
     nonce = f.n;
     inSeq = 1;
     limits = { maxFrameBytes: f["maxFrameBytes"], maxOutputBytes: f["maxOutputBytes"], pkgDir: f["pkgDir"] };

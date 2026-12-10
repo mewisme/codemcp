@@ -174,6 +174,16 @@ impl Harness {
 
     /// A second ingress that authenticates every request as `principal` (a stand-in for a tunnel or OAuth principal).
     pub async fn ingress_as(&self, principal: &str, transport: &str) -> Mcp {
+        self.ingress_scoped(principal, transport, None).await
+    }
+
+    /// [`Harness::ingress_as`] whose credential may use only these tool categories (`None`: all).
+    pub async fn ingress_scoped(
+        &self,
+        principal: &str,
+        transport: &str,
+        scopes: Option<Vec<codemcp_protocol::Category>>,
+    ) -> Mcp {
         use axum::extract::State;
         use axum::http::HeaderMap;
         use axum::response::Response;
@@ -182,6 +192,7 @@ impl Harness {
             mcp: Arc<codemcp_mcp::McpServer>,
             principal: String,
             transport: String,
+            scopes: Option<Vec<codemcp_protocol::Category>>,
         }
         async fn handler(
             State(st): State<Arc<St>>,
@@ -193,7 +204,7 @@ impl Harness {
                 &Principal {
                     id: &st.principal,
                     transport: &st.transport,
-                    scopes: None,
+                    scopes: st.scopes.as_deref(),
                 },
                 &headers,
                 &body,
@@ -204,6 +215,7 @@ impl Harness {
             mcp: self.running.mcp.clone(),
             principal: principal.to_owned(),
             transport: transport.to_owned(),
+            scopes,
         });
         let app = axum::Router::new()
             .route("/mcp", post(handler))

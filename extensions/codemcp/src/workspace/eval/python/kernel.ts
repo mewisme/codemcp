@@ -101,6 +101,8 @@ interface Active {
   escalating: boolean;
   /** Aborted when the cell ends or is stopped: it ends the tool calls of the cell that are still waiting. */
   life: AbortController;
+  /** The tool requests of the cell still waiting, by request id: the cell can abandon one (`kind: "cancel"`) without ending the others. */
+  requests: Map<string, AbortController>;
   finish(r: EvalCellResult): void;
 }
 
@@ -260,6 +262,7 @@ export class PythonKernel implements KernelHandle {
     if (f.t === "tool_request") {
       // A request that no running cell owns (a thread of an earlier cell) is answered, so nothing waits for it forever.
       if (a === undefined || f["id"] !== a.id) this.replyTool(f, { ok: false, error: { code: "Cancelled", message: "no cell is running; the tool call was dropped" } });
+      else if (f["kind"] === "cancel") a.requests.get(str(f["target"], 64))?.abort();
       else void this.toolRequest(a, f);
       return;
     }
@@ -317,7 +320,10 @@ export class PythonKernel implements KernelHandle {
    * was stopped meanwhile gets nothing, and nothing is delivered to a later cell.
    */
   private async toolRequest(a: Active, f: Frame): Promise<void> {
-    const signal = a.life.signal;
+    const own = new AbortController();
+    const rid = str(f["rid"], 64);
+    a.requests.set(rid, own);
+    const signal = AbortSignal.any([a.life.signal, own.signal]);
     const ev = a.events;
     const unsupported = (): never => {
       throw new ProtocolError("UnsupportedCapability", "calling CodeMCP tools from eval cells is not available in this host");
@@ -353,6 +359,8 @@ export class PythonKernel implements KernelHandle {
       if (signal.aborted || this.active !== a) return;
       const err = e instanceof ProtocolError ? e : new ProtocolError("Internal", "the tool call failed");
       this.replyTool(f, { ok: false, error: { code: err.code, message: err.message.slice(0, 2000) } });
+    } finally {
+      a.requests.delete(rid);
     }
   }
 
@@ -426,6 +434,7 @@ export class PythonKernel implements KernelHandle {
         dropped: 0,
         escalating: false,
         life: new AbortController(),
+        requests: new Map(),
         finish: (r) => {
           if (this.active !== a) return;
           this.active = undefined;

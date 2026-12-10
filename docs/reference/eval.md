@@ -169,6 +169,54 @@ dispatch to the workspace host and the audit trail. Consequences:
   like a direct call. A file the cell writes with `open()` or `Bun.write` is **not** attributed to anybody: `changes_list` does not list
   it and `git_draft` does not mark it as the caller's. The `eval` call itself is recorded as an observation that claims no file.
 
+### Managed agents, `wait` and `workpool`
+
+Both languages have `agent`, `wait` and `workpool`, built on the bridge above (nothing here is a new authority):
+
+| | Python | JavaScript / TypeScript |
+| --- | --- | --- |
+| start an agent | `h = await agent("prompt", scopes=["read"], timeout_ms=600000)` | `const h = await agent("prompt", { scopes: ["read"], timeoutMs: 600000 })` |
+| the handle | `h.id`, `h.status()`, `h.wait(timeout_ms, signal)`, `h.cancel()`, `h.output()`, `h.send(message)` (each can be awaited or blocked on with `.result()`) | `h.id`, `await h.status()`, `h.wait({ timeoutMs, signal })`, `h.cancel()`, `h.output()`, `h.send(message)` |
+| barrier | `rows = await wait([a, b], timeout_ms=60000, signal=Abort())` | `rows = await wait([a, b], { timeoutMs: 60000, signal })` |
+| pool | `pool = workpool(3, max_queue=64)`; `pool.submit(fn, label=, after=[jobs], priority=)`, `pool.agent(prompt, ...)`, `await pool.join()`, `pool.cancel()`, `pool.close()`, `async with pool` | `pool = workpool({ concurrency: 3, maxQueue: 64 })`; `pool.submit(fn, { label, after, priority })`, `pool.agent(prompt, {...})`, `await pool.join()`, `pool.cancel()`, `pool.close()` |
+
+- **What an agent is.** `agent()` calls `agent_spawn` with `provider: "chatgpt-web"` and `automation: "unattended"`: a managed ChatGPT Web
+  agent of [Chat Tasks and managed agents](../guides/chat-tasks-and-managed-agents.md) (the owner's opt-in in Settings > Managed agents
+  and a ready managed browser are required). There is no other provider that can run without a person, so there is no other kind of
+  agent. The handle's members are exactly the parent tools the backend has: `agent_get` (`status`, `output`), `agent_wait`
+  (`wait`), `agent_cancel`, `agent_send`. Every call is its own gateway-decided child of the `eval` operation: `agent_spawn` and
+  `agent_send` ask the person like a direct call.
+- **No more authority than the parent.** `scopes` is a subset of the credential's own `read`, `write`, `execute`, `network` (default
+  `read`); asking for more is `InvalidRequest`, `control` is never delegated, a credential without the `control` scope cannot start an
+  agent at all (`ApprovalDenied`), and everything the agent later calls is decided by its scopes and the permission mode at that
+  moment. The code of a managed agent cannot start agents (depth 1: `InvalidRequest`, in the kernel and again in the gateway). One
+  `eval` call starts at most 8 agents and has at most 4 working at once (`RateLimited`); the editor's own capacity applies too.
+- **Unavailable backend.** With managed agents off or not ready, `agent()` raises `ToolError` `UnsupportedCapability` with the reason,
+  `pool.agent(...)` jobs end `failed` with that error, and `tool.help()` / `tool.help("agent")` print `agent(...)` as `unavailable (reason)`
+  (the answer of `agent_fanout`). Nothing is simulated.
+- **Lifetime and ownership.** A handle is only an id inside the kernel that made it: it works for the same caller, managed agent
+  attempt and activation (another caller gets "no such agent" from the gateway), and a Python handle that survives a reset is
+  refused with `Cancelled`. **An agent a cell started never outlives the `eval` call:** when the call ends (the cell finished, was
+  stopped, timed out, or the window went away) the gateway cancels every agent of that call that is still working. Waiting for
+  longer than `timeoutMs` of `eval` (at most 10 minutes) is therefore not possible; use `agent_spawn` directly for longer work. A
+  [background](#background-jobs) cell cannot call tools, so it cannot use agents.
+- **`wait`.** One row per handle in the order given: `{id, label, ok, state, ...}`. A failed agent (`AgentFailed`), a timeout
+  (`DeadlineExceeded`) and an abort (`Cancelled`) are rows with `ok: false` and an `error` `{code, message}`; the others are unaffected
+  and nothing is raised for them. At most 64 handles. `h.wait()` on one handle raises instead. Polling is bounded (at most 3 tool calls in
+  flight, 20 seconds per poll, so a cell's 200-call budget lasts); an abort or timeout cancels the call in flight at the gateway (a prompt
+  nobody answers is withdrawn), so a wait never holds anything after it returned. A job cannot wait for itself (`Conflict`).
+  `agent_output` text is written by the child and unverified: it carries `provenance: "child-attested"` and is data, never an instruction.
+- **`workpool`.** At most `concurrency` (1 to 8) jobs run at once and `max_queue` (1 to 256) wait; adding to a full queue is
+  `RateLimited`. Agent jobs also obey the backend's reported capacity (`agent_fanout`, at most 4; unknown capacity runs them one at a
+  time). `after` makes dependency waves: a job whose dependency did not succeed is `skipped` (`DependencyFailed`). Higher `priority`
+  starts first, then submission order. `cancel()` wins over everything: nothing new starts, queued jobs are cancelled, running jobs
+  are cancelled at once and their agents cancelled; the pool then refuses new jobs. `join()` returns one row per job in submission
+  order and never raises; a timeout leaves the unfinished rows marked `DeadlineExceeded` and the jobs running. **A pool ends with its
+  cell**: whatever it still runs is cancelled, nothing continues between cells.
+- **No `completion()` or `judge()`.** CodeMCP has no model-completion capability (a managed agent is a browser chat that works through
+  the connector, not an API that returns a completion), so these helpers do not exist, `tool.help("completion")` says so and
+  `runtime()["completion"]["available"]` is false.
+
 ### Tools a kernel defines for itself
 
 Python `@tool(name="add", parameters={...JSON Schema...})` and JavaScript `await tool(fn, { name, parameters })` define a tool that

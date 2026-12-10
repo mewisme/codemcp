@@ -236,6 +236,13 @@ same task: the agent, not the attempt, is what the parent holds.
 5. Nothing writes automatically: tasks that write overlapping paths are serialised by the advice, and a fix is made by
    the parent (or a later, separately approved agent), never by two reviewers at once.
 
+### Starting agents from code (`eval`)
+
+A cell of [`eval`](../reference/eval.md#managed-agents-wait-and-workpool) can start managed agents with `agent(...)`, wait for
+several with `wait([...])` and run them in a bounded `workpool(...)`. Each start is an ordinary `agent_spawn` of the caller (same
+opt-in, readiness, approval, scope ceiling and limits), at most 8 per `eval` call and 4 working at once, and an agent a cell started
+is cancelled when that `eval` call ends. An agent's own code cannot start agents.
+
 ### Recovery semantics
 
 - **No completion.** A final answer on the page without an accepted `agent_complete` waits the grace
