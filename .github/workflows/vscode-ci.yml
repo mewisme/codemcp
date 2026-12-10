@@ -40,7 +40,7 @@ jobs:
           bun-version: 1.4.5
       - uses: dtolnay/rust-toolchain@master
         with:
-          toolchain: 1.100.0
+          toolchain: 1.100.1
           components: rustfmt, clippy
       - uses: Swatinem/rust-cache@v2
       - run: pnpm install --frozen-lockfile
@@ -117,6 +117,6 @@ jobs:
       - run: pnpm audit --prod
       - uses: dtolnay/rust-toolchain@master
         with:
-          toolchain: 1.100.0
+          toolchain: 1.100.1
       - run: cargo install cargo-deny --locked
       - run: cargo deny check

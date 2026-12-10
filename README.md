@@ -36,7 +36,7 @@ Not provided: persistent eval cells, OS automation and web search.
 | Editor | Visual Studio Code **1.147.0 or newer** (Stable or Insiders) |
 | Platform packages | `win32-x64` and `linux-x64`. Other targets are not built |
 | Remote hosts | The package for the remote platform is installed on the remote host. Remote - WSL is tested; SSH and Dev Containers use the same mechanism but are not tested ([compatibility](docs/development/compatibility.md)) |
-| Building from source | Node 22+, pnpm, Rust 1.100.0 and CMake ([building and testing](docs/development/building-and-testing.md)) |
+| Building from source | Node 22+, pnpm, Rust 1.100.1 and CMake ([building and testing](docs/development/building-and-testing.md)) |
 
 ## Quick start
 

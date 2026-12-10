@@ -353,7 +353,10 @@ fn descriptions_still_route_the_model_to_the_right_neighbour() {
         ("test_run", "test_status"),
     ];
     for (from, to) in pairs {
-        assert!(p::tool_description(from).unwrap().contains(to), "`{from}` should point at `{to}`");
+        assert!(
+            p::tool_description(from).unwrap().contains(to),
+            "`{from}` should point at `{to}`"
+        );
         assert!(tool_names().contains(to));
     }
 }
@@ -379,11 +382,20 @@ fn critical_safety_statements_survive_pruning() {
     ];
     for (tool, needle) in must {
         let d = p::tool_description(tool).unwrap().to_lowercase();
-        assert!(d.contains(needle), "`{tool}` lost its statement about {needle:?}: {d}");
+        assert!(
+            d.contains(needle),
+            "`{tool}` lost its statement about {needle:?}: {d}"
+        );
     }
     // Every effectful tool that mentions approvals says it depends on the permission mode, never that it always asks.
     for t in tools().iter().filter(|t| t.category.is_effectful()) {
         let d = t.description.to_lowercase();
-        assert!(!d.contains("always asks") && !d.contains("always ask") && !d.contains("needs approval"), "{}: approval claims must go through the permission mode", t.name);
+        assert!(
+            !d.contains("always asks")
+                && !d.contains("always ask")
+                && !d.contains("needs approval"),
+            "{}: approval claims must go through the permission mode",
+            t.name
+        );
     }
 }

@@ -6,7 +6,7 @@
 | --- | --- | --- |
 | Node.js | 22 or newer | |
 | pnpm | the version in `packageManager` | |
-| Rust | 1.100.0 (`rust-toolchain.toml`) | edition 2024, MSRV 1.89 |
+| Rust | 1.100.1 (`rust-toolchain.toml`) | edition 2024, MSRV 1.100 |
 | CMake | any recent | on `PATH`; structural search loads WebAssembly grammars through wasmtime, whose C API is built with CMake. Without it `cargo build` fails with "failed to spawn `cmake`". The `wasm` feature of `codemcp-ast` can be turned off, after which languages whose grammar is not linked report their grammar as invalid |
 | VS Code | 1.147.0 or newer | only for host tests; they download the editors they need |
 
