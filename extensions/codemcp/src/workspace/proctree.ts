@@ -122,7 +122,41 @@ async function terminateWindows(pid: number, deadline: number): Promise<Terminat
   }
 }
 
+/** Pids that descend from `pid` (by parent links) right now, taken with `ps`; empty when the listing is unavailable. */
+function listPosixDescendants(pid: number): Promise<number[]> {
+  return new Promise((resolve) => {
+    execFile("ps", ["-Ao", "pid=,ppid="], { timeout: 3000, maxBuffer: 8 * 1024 * 1024 }, (err, stdout) => {
+      if (err) return resolve([]);
+      const children = new Map<number, number[]>();
+      for (const line of stdout.split("\n")) {
+        const m = /^\s*(\d+)\s+(\d+)\s*$/.exec(line);
+        if (m) children.set(Number(m[2]), [...(children.get(Number(m[2])) ?? []), Number(m[1])]);
+      }
+      const out: number[] = [];
+      const queue = [...(children.get(pid) ?? [])];
+      while (queue.length > 0 && out.length < 4096) {
+        const next = queue.shift() as number;
+        out.push(next);
+        queue.push(...(children.get(next) ?? []));
+      }
+      resolve(out);
+    });
+  });
+}
+
+const aliveNow = (p: number): boolean => {
+  try {
+    process.kill(p, 0);
+    return true;
+  } catch (e) {
+    return (e as NodeJS.ErrnoException).code === "EPERM";
+  }
+};
+
 async function terminatePosix(pid: number, deadline: number): Promise<Termination> {
+  // Programs that put themselves in their own session or group (the embedded shell's externals do) are not reached by
+  // the group signal, so the descendants are listed first and signalled by pid as well.
+  const known = await listPosixDescendants(pid);
   let group = true;
   try {
     process.kill(-pid, "SIGKILL");
@@ -135,7 +169,15 @@ async function terminatePosix(pid: number, deadline: number): Promise<Terminatio
       /* already gone */
     }
   }
+  for (const p of known) {
+    try {
+      process.kill(p, "SIGKILL");
+    } catch {
+      /* already gone */
+    }
+  }
   const probe = (): "alive" | "gone" | "unknown" => {
+    if (known.some(aliveNow)) return "alive";
     try {
       process.kill(group ? -pid : pid, 0);
       return "alive";

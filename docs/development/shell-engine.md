@@ -81,3 +81,10 @@ The optimizer's filters live in `extensions/codemcp/src/workspace/output-filters
 `THIRD_PARTY_NOTICES.md`; the BUSL-licensed RTK engine and proxy are not used. A run whose result the recognised lines do not
 explain is passed through. `outputMode`/`maxOutputTokens` apply to `run_command`, to `process_output` (default raw; only a
 finished process read whole is condensed) and, remembered from `test_run`, to the output tail of `test_failures`.
+
+## Process cleanup on Linux
+
+Externals the engine starts run in their own session, so a signal to the worker's process group does not reach them.
+Checked under WSL Debian: a cancel frame ends the worker and both external `sleep` processes; a hard kill of the worker alone
+left both running. `terminateTree` therefore lists a POSIX process's descendants before it signals the group and signals
+and probes them too (`proctree.ts`); the same scenario then ends with outcome `gone` and no survivors.
