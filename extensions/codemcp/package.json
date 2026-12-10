@@ -562,6 +562,18 @@
         "title": "%command.browser.disableInstalled.title%",
         "category": "%command.category%",
         "icon": "$(circle-slash)"
+      },
+      {
+        "command": "codemcp.terminals.open",
+        "title": "%command.terminals.open.title%",
+        "category": "%command.category%",
+        "icon": "$(terminal)"
+      },
+      {
+        "command": "codemcp.terminals.cleanup",
+        "title": "%command.terminals.cleanup.title%",
+        "category": "%command.category%",
+        "icon": "$(clear-all)"
       }
     ],
     "configuration": [
@@ -825,6 +837,66 @@
           }
         },
         "order": 5
+      },
+      {
+        "title": "%config.section.4.title%",
+        "properties": {
+          "codemcp.terminal.cleanup.enabled": {
+            "type": "boolean",
+            "default": true,
+            "scope": "machine",
+            "description": "%config.terminal.cleanup.enabled.description%"
+          },
+          "codemcp.terminal.cleanup.maxCompleted": {
+            "type": "integer",
+            "default": 5,
+            "minimum": 1,
+            "maximum": 100,
+            "scope": "machine",
+            "description": "%config.terminal.cleanup.maxCompleted.description%"
+          },
+          "codemcp.terminal.cleanup.successTtlMinutes": {
+            "type": "integer",
+            "default": 10,
+            "minimum": 1,
+            "maximum": 1440,
+            "scope": "machine",
+            "description": "%config.terminal.cleanup.successTtlMinutes.description%"
+          },
+          "codemcp.terminal.cleanup.failureTtlMinutes": {
+            "type": "integer",
+            "default": 30,
+            "minimum": 1,
+            "maximum": 10080,
+            "scope": "machine",
+            "description": "%config.terminal.cleanup.failureTtlMinutes.description%"
+          },
+          "codemcp.terminal.reveal": {
+            "type": "string",
+            "enum": [
+              "never",
+              "onError",
+              "first",
+              "always"
+            ],
+            "enumDescriptions": [
+              "%config.terminal.reveal.never%",
+              "%config.terminal.reveal.onError%",
+              "%config.terminal.reveal.first%",
+              "%config.terminal.reveal.always%"
+            ],
+            "default": "onError",
+            "scope": "machine",
+            "description": "%config.terminal.reveal.description%"
+          },
+          "codemcp.terminal.cleanup.onDeactivate": {
+            "type": "boolean",
+            "default": true,
+            "scope": "machine",
+            "description": "%config.terminal.cleanup.onDeactivate.description%"
+          }
+        },
+        "order": 6
       }
     ],
     "menus": {

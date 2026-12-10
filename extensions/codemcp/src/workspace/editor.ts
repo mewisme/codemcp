@@ -1,7 +1,8 @@
 import * as vscode from "vscode";
 import { ProtocolError } from "@codemcp/protocol";
 import { vscodeDebug } from "./debug-editor.js";
-import type { CodeActionItem, DiagnosticItem, DocOutcome, EditorApi, FileEdit, Loc, OutlineItem, SymbolItem, TerminalSink } from "./editor-api.js";
+import type { CodeActionItem, DiagnosticItem, DocOutcome, EditorApi, FileEdit, Loc, OutlineItem, SymbolItem } from "./editor-api.js";
+import { TerminalLifecycleManager, readTerminalSettings, type TerminalHandle, type TerminalHost } from "./terminal-manager.js";
 
 const SEVERITY: DiagnosticItem["severity"][] = ["error", "warning", "information", "hint"];
 
@@ -54,8 +55,36 @@ function replaceAll(doc: vscode.TextDocument, text: string): vscode.Range {
   return new vscode.Range(doc.positionAt(0), doc.positionAt(doc.getText().length));
 }
 
+/** The terminals this host created for command runs; undefined before the editor API is built. */
+let activeTerminals: TerminalLifecycleManager | undefined;
+export function terminalManager(): TerminalLifecycleManager | undefined {
+  return activeTerminals;
+}
+
+/** The manager's port to VS Code: pseudoterminals created without being shown, and the close and focus events. */
+function vscodeTerminalHost(): TerminalHost {
+  return {
+    create(name, hooks): TerminalHandle {
+      const emitter = new vscode.EventEmitter<string>();
+      const pty: vscode.Pseudoterminal = { onDidWrite: emitter.event, open: () => hooks.onOpen(), close: () => emitter.dispose() };
+      const terminal = vscode.window.createTerminal({ name, pty });
+      return { raw: terminal, show: (preserveFocus) => terminal.show(preserveFocus), dispose: () => { terminal.dispose(); emitter.dispose(); }, fire: (text) => emitter.fire(text) };
+    },
+    active: () => vscode.window.activeTerminal,
+    onClose: (l) => vscode.window.onDidCloseTerminal((t) => l(t)),
+    onActive: (l) => vscode.window.onDidChangeActiveTerminal(() => l()),
+  };
+}
+
 /** The VS Code implementation of {@link EditorApi}: public, stable APIs only. */
 export function vscodeEditor(subscriptions: vscode.Disposable[]): EditorApi {
+  const readTerminals = () => readTerminalSettings((key, fallback) => vscode.workspace.getConfiguration("codemcp").get(key, fallback)).settings;
+  const terminals = new TerminalLifecycleManager(vscodeTerminalHost(), { settings: readTerminals() });
+  activeTerminals = terminals;
+  subscriptions.push(
+    vscode.workspace.onDidChangeConfiguration((e) => { if (e.affectsConfiguration("codemcp.terminal")) terminals.configure(readTerminals()); }),
+    { dispose: () => { terminals.dispose(); if (activeTerminals === terminals) activeTerminals = undefined; } },
+  );
   const openDoc = async (uri: vscode.Uri): Promise<vscode.TextDocument> => {
     try {
       return await vscode.workspace.openTextDocument(uri);
@@ -248,22 +277,6 @@ export function vscodeEditor(subscriptions: vscode.Disposable[]): EditorApi {
       await applyOrConflict(we);
     },
 
-    openTerminal(title): TerminalSink {
-      const emitter = new vscode.EventEmitter<string>();
-      const buffer: string[] = [];
-      let opened = false;
-      const pty: vscode.Pseudoterminal = {
-        onDidWrite: emitter.event,
-        open: () => {
-          opened = true;
-          for (const b of buffer.splice(0)) emitter.fire(b);
-        },
-        close: () => undefined,
-      };
-      const terminal = vscode.window.createTerminal({ name: title, pty });
-      terminal.show(true);
-      const write = (t: string): void => (opened ? emitter.fire(t) : void buffer.push(t));
-      return { write, finish: (s) => write(s + "\r\n") };
-    },
+    openTerminal: (title, info) => terminals.open(title, info),
   };
 }

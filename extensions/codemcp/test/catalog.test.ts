@@ -637,6 +637,20 @@ describe("run_command", () => {
     expect(editor.terminals.at(-1)!.status).toContain("exit code 3");
   });
 
+  it("tells the terminal how the run ended, correlates it with the call", async () => {
+    const ok = await run("run_command", { command: `${node} -e "1"` });
+    expect(sc(ok)["exitCode"]).toBe(0);
+    expect(editor.terminals.at(-1)!).toMatchObject({ outcome: "success", info: { operationId: expect.any(String), callerId: expect.any(String) } });
+    await run("run_command", { command: `${node} -e "process.exit(2)"` });
+    expect(editor.terminals.at(-1)!.outcome).toBe("failure");
+  });
+
+  it("opens no terminal for a call it refuses before starting", async () => {
+    const before = editor.terminals.length;
+    await expect(run("run_command", { command: "echo x", shell: "embedded" })).rejects.toMatchObject({ code: "UnsupportedCapability" });
+    expect(editor.terminals.length).toBe(before);
+  });
+
   it("refuses a cwd outside the root or that is not a directory", async () => {
     for (const cwd of ["../outside", "link-out", "notes.md", "missing"]) await expect(run("run_command", { command: "echo x", cwd }), cwd).rejects.toMatchObject({ code: "InvalidRequest" });
   });

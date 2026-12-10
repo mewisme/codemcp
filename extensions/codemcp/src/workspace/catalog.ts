@@ -20,6 +20,8 @@ import { joinUri, splitRelative } from "./fsguard.js";
 import { gitArgs, parseStatus, runGit } from "./git.js";
 import { MIN_OPTIMIZE_BYTES, optimizeOutput, type OutputMode } from "./output-intel.js";
 import { runCommand, type RunOptions } from "./runner.js";
+import { displayCommand } from "./redact.js";
+import type { Termination } from "./proctree.js";
 import type { ShellSessionStore } from "./shell-sessions.js";
 import { artifactRead, type ArtifactStore } from "./artifacts.js";
 import { changesList, type ChangeJournal } from "./changes.js";
@@ -364,23 +366,24 @@ async function runCommandTool(a: Args, c: ToolCtx, env: ExecutionEnvelope): Prom
   const { cwd } = dir;
   const cwdRel = dir.rel === "." ? "" : dir.rel;
   const command = str(a, "command") ?? "";
-  const sink = c.editor.openTerminal(`CodeMCP: ${command.replace(/\s+/g, " ").slice(0, 40)}`);
-  sink.write(`$ ${command}\r\n`);
   const mode = outputModeOf(a);
   const backend = shellBackendOf(a);
   if (backend === "embedded" && !c.shellWorker) throw new ProtocolError("UnsupportedCapability", "the embedded shell is not available in this host; use shell: native");
   // Output that could be condensed is kept whole in a masked artifact first, so a condensed answer always has its original.
   const sessionName = typeof a["session"] === "string" ? a["session"] : undefined;
   if (sessionName !== undefined && (backend !== "embedded" || !c.shellSessions)) throw new ProtocolError("InvalidRequest", "session needs shell: embedded and a host that supports persistent sessions");
+  const sink = c.editor.openTerminal(`CodeMCP: ${displayCommand(command, 40)}`, { operationId: env.operationId, callerId: env.callerId, generation: env.activationGeneration });
+  sink.write(`$ ${command}\r\n`);
   // A session keeps one bash state per caller, activation, root and name; cells run one after the other.
   const run = (o: RunOptions): ReturnType<typeof runCommand> =>
     sessionName !== undefined && c.shellSessions && c.shellWorker
       ? c.shellSessions.run({ caller: env.callerId, generation: env.activationGeneration, root: idx, name: sessionName }, { command: o.command, cwd: o.cwd, timeoutMs: o.timeoutMs, signal: o.signal, workerBinary: c.shellWorker, ...(o.onData ? { onData: o.onData } : {}) }, { reset: a["resetSession"] === true })
       : runCommand(o);
+  let killed: Termination | undefined;
   const spill = c.artifacts?.writer(env, "command", mode === "raw" ? undefined : MIN_OPTIMIZE_BYTES);
   const remaining = Math.max(1000, env.deadlineUnixMs - Date.now() - 2000);
   try {
-    const r = await run({ command, cwd, backend, ...(c.shellWorker ? { workerBinary: c.shellWorker } : {}), timeoutMs: Math.min(num(a, "timeoutMs", 120_000), remaining), signal: c.signal, onData: (chunk) => { spill?.write(chunk); sink.write(chunk.replace(/\r?\n/g, "\r\n")); } });
+    const r = await run({ command, cwd, backend, ...(c.shellWorker ? { workerBinary: c.shellWorker } : {}), timeoutMs: Math.min(num(a, "timeoutMs", 120_000), remaining), signal: c.signal, onTermination: (t) => { killed = t; }, onData: (chunk) => { spill?.write(chunk); sink.write(chunk.replace(/\r?\n/g, "\r\n")); } });
     await spill?.end();
     const artifact = spill?.describe();
     const stored = artifact !== undefined && artifact.state === "ready" && artifact.complete && !artifact.capped;
@@ -388,13 +391,14 @@ async function runCommandTool(a: Args, c: ToolCtx, env: ExecutionEnvelope): Prom
     const condensed = shaped.applied === "optimized";
     const outputNote = condensed ? (shaped.rawMaskedArtifactId ? `\n[output condensed by ${shaped.filterName ?? "a filter"}: ${shaped.originalBytes} -> ${shaped.responseBytes} bytes; read the complete output with artifact_read ${shaped.rawMaskedArtifactId}]` : `\n[output condensed by ${shaped.filterName ?? "a filter"}: ${shaped.originalBytes} -> ${shaped.responseBytes} bytes; the complete output was not stored]`) : artifact ? (artifact.state === "failed" ? `\n[output truncated; the complete output could not be stored: ${artifact.note ?? "unavailable"}]` : `\n[output truncated; read the complete output with artifact_read ${artifact.id}${artifact.capped ? ` (stored up to ${artifact.bytes} bytes)` : ""}]`) : r.truncated ? "\n[output truncated; complete output is not stored in this host]" : "";
     const status = r.timedOut ? "timed out" : r.exitCode === null ? `terminated by ${r.signal ?? "signal"}` : `exit code ${r.exitCode}`;
-    sink.finish(`\r\n[CodeMCP] ${status} in ${r.durationMs} ms`);
+    sink.finish(`\r\n[CodeMCP] ${status} in ${r.durationMs} ms`, { outcome: r.termination !== undefined && r.termination.outcome !== "gone" ? "unverified" : !r.timedOut && r.exitCode === 0 ? "success" : "failure" });
     return {
       content: text(`${shaped.text}${shaped.text.endsWith("\n") || shaped.text === "" ? "" : "\n"}[${status}]${outputNote}`),
       structuredContent: { exitCode: r.exitCode, signal: r.signal, timedOut: r.timedOut, durationMs: r.durationMs, truncated: r.truncated, totalBytes: r.totalBytes, ...(artifact && (r.truncated || condensed || artifact.state === "failed") ? { artifact } : r.truncated ? { artifact: { state: "unavailable" } } : {}), output: { requested: shaped.requested, applied: shaped.applied, filterSource: shaped.filterSource, ...(shaped.filterName ? { filterName: shaped.filterName } : {}), ...(shaped.reason ? { reason: shaped.reason } : {}), lossy: shaped.lossy, complete: shaped.complete, originalBytes: shaped.originalBytes, responseBytes: shaped.responseBytes, estimatedTokensBefore: shaped.estimatedTokensBefore, estimatedTokensAfter: shaped.estimatedTokensAfter, ...(shaped.rawMaskedArtifactId ? { rawMaskedArtifactId: shaped.rawMaskedArtifactId } : {}) }, cwd: cwdRel === "" ? "." : cwdRel, root: idx, executionMode: "managed-process-terminal", shell: r.backend, ...(sessionName !== undefined ? { session: sessionName } : {}) },
     };
   } catch (e) {
-    sink.finish(`\r\n[CodeMCP] ${e instanceof ProtocolError ? e.code : "failed"}`);
+    // A run that ended without a trustworthy result, or whose killed tree is not shown to be gone, is never called finished.
+    sink.finish(`\r\n[CodeMCP] ${e instanceof ProtocolError ? e.code : "failed"}`, { outcome: (killed !== undefined && killed.outcome !== "gone") || (e instanceof ProtocolError && e.code === "Internal") ? "unverified" : "failure" });
     throw e;
   }
 }

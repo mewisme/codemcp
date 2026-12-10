@@ -4,6 +4,7 @@ import { resolveCwd, rootFsPath } from "./cwd.js";
 import { sourceRevisionOf } from "./gitops.js";
 import { resolveTarget, type ToolResult } from "./files.js";
 import { isSensitivePath, splitRelative } from "./fsguard.js";
+import { displayCommand } from "./redact.js";
 import { describeProcess, type ProcessRecord } from "./processes.js";
 import { optimizeOutput, type OutputMode } from "./output-intel.js";
 import { MAX_REPORT_BYTES, parseReport, type ParsedReport, type TestCase } from "./testreport.js";
@@ -40,12 +41,17 @@ async function start(a: Args, c: ToolCtx, env: ExecutionEnvelope, kind: "process
   const dir = await resolveCwd(c.files, c.roots, idx, str(a, "cwd"));
   const command = str(a, "command") ?? "";
   const remaining = Math.max(1000, env.deadlineUnixMs - Date.now() - 2000);
-  const sink = c.editor.openTerminal(`CodeMCP ${kind}: ${command.replace(/\s+/g, " ").slice(0, 36)}`);
   const timeoutMs = Math.min(num(a, "timeoutMs", DEFAULT_TIMEOUT_MS), 60 * 60_000);
   void remaining; // a background run outlives the call that started it; only a waiting call is bounded by the deadline
   const backend = shellBackendOf(a);
   if (backend === "embedded" && !c.shellWorker) throw new ProtocolError("UnsupportedCapability", "the embedded shell is not available in this host; use shell: native");
-  return supervisor(c).start(env, { kind, command, cwd: dir.cwd, timeoutMs, terminal: sink, spill: c.artifacts?.writer(env, kind), backend, workerBinary: c.shellWorker, meta: { ...meta, root: idx, cwdRel: dir.rel, backend } });
+  const sink = c.editor.openTerminal(`CodeMCP ${kind}: ${displayCommand(command, 36)}`, { operationId: env.operationId, callerId: env.callerId, generation: env.activationGeneration });
+  try {
+    return supervisor(c).start(env, { kind, command, cwd: dir.cwd, timeoutMs, terminal: sink, spill: c.artifacts?.writer(env, kind), backend, workerBinary: c.shellWorker, meta: { ...meta, root: idx, cwdRel: dir.rel, backend } });
+  } catch (e) {
+    sink.dispose(); // nothing started, so nothing will ever finish this terminal
+    throw e;
+  }
 }
 
 /** `process_start`: runs a command in the background and returns its id. */

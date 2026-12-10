@@ -143,7 +143,9 @@ export class ProcessSupervisor {
       // (no kill was needed) is gone too; one whose tree could not be verified or still has survivors stays unknown.
       if (record.cancel === "requested" || record.cancel === "signal_sent") record.cancel = record.termination === undefined || record.termination.outcome === "gone" ? "confirmed" : "unknown";
       const status = record.state === "timed_out" ? "timed out" : record.state === "cancelled" ? "cancelled" : record.exitCode === null ? `terminated by ${record.signal ?? "signal"}` : `exit code ${record.exitCode}`;
-      o.terminal?.finish(`\r\n[CodeMCP] ${status} in ${record.endedAt - record.startedAt} ms`);
+      // Never "success" or "failure" for an end that cannot be verified: a state or cancellation that is unknown, or a tree that is not demonstrably gone, is unverified.
+      const outcome = record.state === "unknown" || record.cancel === "unknown" || (record.termination !== undefined && record.termination.outcome !== "gone") ? "unverified" : record.state === "exited" && record.exitCode === 0 ? "success" : "failure";
+      o.terminal?.finish(`\r\n[CodeMCP] ${status} in ${record.endedAt - record.startedAt} ms`, { outcome });
     });
     o.terminal?.write(`$ ${o.command}\r\n`);
     this.live.set(record.id, { record, abort, done });

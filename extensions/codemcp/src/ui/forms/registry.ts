@@ -6,6 +6,7 @@ import { validateAppId, validateConnectorName, validateProfileFolder } from "../
 import { MAX_AGENTS_LIMIT } from "../managed.js";
 import { tr } from "../../i18n.js";
 import { BUN_CHANNELS, LIMITS, normalizeBunTag } from "../../workspace/runtime-settings.js";
+import { REVEAL_POLICIES, TERMINAL_LIMITS } from "../../workspace/terminal-manager.js";
 import type { FieldKind, FieldOption, FieldValue, Impact } from "./types.js";
 
 export const FORM_SCHEMA_VERSION = 1;
@@ -89,6 +90,13 @@ export const FIELDS: readonly FieldDef[] = [
   { id: "assets.updateCheckIntervalHours", kind: "number", get label() { return tr("Update check interval (hours)"); }, get help() { return tr("How long a looked-up latest release is trusted before GitHub is asked again."); }, storage: config("assets.updateCheckIntervalHours", LIMITS.updateCheckIntervalHours.default), impact: "live", min: LIMITS.updateCheckIntervalHours.min, max: LIMITS.updateCheckIntervalHours.max, integer: true },
   { id: "assets.maxCacheSizeMB", kind: "number", get label() { return tr("Largest download cache (MB)"); }, get help() { return tr("Older downloaded versions are removed beyond this size. The active and the previous version are always kept."); }, storage: config("assets.maxCacheSizeMB", LIMITS.maxCacheSizeMB.default), impact: "live", min: LIMITS.maxCacheSizeMB.min, max: LIMITS.maxCacheSizeMB.max, integer: true },
 
+  { id: "terminal.cleanup.enabled", kind: "boolean", get label() { return tr("Close finished terminals automatically"); }, get help() { return tr("Close the terminals of finished commands when there are more than the limit or they are older than the times below. A running command's terminal, the terminal you are looking at and a terminal whose end could not be verified are never closed."); }, storage: config("terminal.cleanup.enabled", true), impact: "live" },
+  { id: "terminal.cleanup.maxCompleted", kind: "number", get label() { return tr("Finished terminals to keep"); }, get help() { return tr("How many terminals of finished commands may stay open. The oldest closable ones go first; when none can be closed yet the limit is exceeded until the next check."); }, storage: config("terminal.cleanup.maxCompleted", TERMINAL_LIMITS.maxCompleted.default), impact: "live", min: TERMINAL_LIMITS.maxCompleted.min, max: TERMINAL_LIMITS.maxCompleted.max, integer: true, showWhen: { field: "terminal.cleanup.enabled", equals: true } },
+  { id: "terminal.cleanup.successTtlMinutes", kind: "number", get label() { return tr("Keep a successful terminal for (minutes)"); }, get help() { return tr("Minutes a terminal of a command that succeeded stays open after it ended."); }, storage: config("terminal.cleanup.successTtlMinutes", TERMINAL_LIMITS.successTtlMinutes.default), impact: "live", min: TERMINAL_LIMITS.successTtlMinutes.min, max: TERMINAL_LIMITS.successTtlMinutes.max, integer: true, showWhen: { field: "terminal.cleanup.enabled", equals: true } },
+  { id: "terminal.cleanup.failureTtlMinutes", kind: "number", get label() { return tr("Keep a failed terminal for (minutes)"); }, get help() { return tr("Minutes a terminal of a command that failed or timed out stays open after it ended. A terminal whose end could not be verified is never closed automatically."); }, storage: config("terminal.cleanup.failureTtlMinutes", TERMINAL_LIMITS.failureTtlMinutes.default), impact: "live", min: TERMINAL_LIMITS.failureTtlMinutes.min, max: TERMINAL_LIMITS.failureTtlMinutes.max, integer: true, showWhen: { field: "terminal.cleanup.enabled", equals: true } },
+  { id: "terminal.reveal", kind: "select", get label() { return tr("Show a command's terminal"); }, get help() { return tr("When the terminal of a command is shown. Showing a terminal never takes the keyboard focus. You can always open it from Operations."); }, storage: config("terminal.reveal", "onError"), impact: "live", options: REVEAL_POLICIES.map((c) => ({ value: c, get label() { return c === "never" ? tr("Never") : c === "onError" ? tr("Only when it failed") : c === "first" ? tr("Only the first command") : tr("Every command"); } })) },
+  { id: "terminal.cleanup.onDeactivate", kind: "boolean", get label() { return tr("Close finished terminals when CodeMCP deactivates"); }, get help() { return tr("Closes the terminals of finished commands when the extension deactivates. Running commands are not affected."); }, storage: config("terminal.cleanup.onDeactivate", true), impact: "live" },
+
   { id: "openai.enabled", kind: "boolean", get label() { return tr("Connect the OpenAI Secure MCP Tunnel"); }, get help() { return tr("Needs the tunnel ID and an API key. The connection is outbound only."); }, storage: config("openai.enabled", false, false), impact: "reconnect" },
   { id: "openai.tunnelId", kind: "text", get label() { return tr("Tunnel ID"); }, get help() { return tr("The ID of your OpenAI Secure MCP Tunnel. Not secret."); }, storage: config("openai.tunnelId", ""), impact: "reconnect", maxLength: 128, get placeholder() { return tr("tunnel id"); }, check: (v) => (asString(v) === "" || TUNNEL_ID.test(asString(v)) ? undefined : tr("Use 1-128 letters, digits, '_' or '-'.")) },
   { id: "openai.apiKey", kind: "secret", get label() { return tr("API key"); }, get help() { return tr("Kept in the editor's secret storage. It is never shown again, written to settings or logged. Leave empty to keep the stored key."); }, storage: { kind: "secret", secret: "openai.apiKey" }, impact: "reconnect", maxLength: 4096 },
@@ -141,6 +149,11 @@ export const FORMS: readonly FormDef[] = [
     id: "settings.runtimes", get title() { return tr("Runtimes and downloads"); }, confirms: [],
     get description() { return tr("What the eval tool runs on, and how the programs it needs are downloaded. Changes apply right away; the Runtimes & Assets page shows the result."); },
     fields: ["eval.bun.enabled", "eval.bun.releaseChannel", "eval.bun.version", "eval.python.enabled", "eval.python.interpreter", "assets.autoDownload", "assets.updateCheckIntervalHours", "assets.maxCacheSizeMB"],
+  },
+  {
+    id: "settings.terminal", get title() { return tr("Terminal management"); }, confirms: [],
+    get description() { return tr("Whether the terminal of a finished command is closed on its own, how many stay, how long, and when a terminal is shown. A terminal only shows a run: closing one never stops it."); },
+    fields: ["terminal.cleanup.enabled", "terminal.cleanup.maxCompleted", "terminal.cleanup.successTtlMinutes", "terminal.cleanup.failureTtlMinutes", "terminal.reveal", "terminal.cleanup.onDeactivate"],
   },
   {
     id: "settings.general", get title() { return tr("Security and tools"); }, fields: ["approvals.timeoutSeconds", "ast.downloadGrammars"], confirms: [],

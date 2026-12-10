@@ -142,5 +142,18 @@
   "config.eval.bun.releaseChannel.installed": "Never download; use the installed version only.",
   "config.eval.bun.version.description": "The exact Bun release to install on the pinned channel, for example 1.2.3 or bun-v1.2.3.",
   "config.eval.python.enabled.description": "Allow the eval tool to run Python in a kept kernel on a Python 3 you installed yourself. CodeMCP never installs Python. Turning this off stops Python kernels.",
-  "config.eval.python.interpreter.description": "Full path of the Python program to use. Empty finds one automatically (the active environment, the project's .venv, then the system Python). The path is checked when Python is used; the Runtimes & Assets page shows the result."
+  "config.eval.python.interpreter.description": "Full path of the Python program to use. Empty finds one automatically (the active environment, the project's .venv, then the system Python). The path is checked when Python is used; the Runtimes & Assets page shows the result.",
+  "command.terminals.open.title": "Open Operation Terminal",
+  "command.terminals.cleanup.title": "Clean Up Completed Terminals",
+  "config.section.4.title": "CodeMCP: Execution",
+  "config.terminal.cleanup.enabled.description": "Close the terminals of finished commands automatically, when there are more than the limit or they are older than the times below. A running command's terminal, the terminal you are looking at and a terminal whose end could not be verified are never closed.",
+  "config.terminal.cleanup.maxCompleted.description": "How many terminals of finished commands may stay open. The oldest closable ones are closed first; when none can be closed yet the limit is exceeded until the next check.",
+  "config.terminal.cleanup.successTtlMinutes.description": "Minutes a terminal of a command that succeeded stays open after it ended.",
+  "config.terminal.cleanup.failureTtlMinutes.description": "Minutes a terminal of a command that failed or timed out stays open after it ended.",
+  "config.terminal.reveal.description": "When the terminal of a command is shown. Showing a terminal never takes the keyboard focus.",
+  "config.terminal.reveal.never": "Never show it by itself; open it from Operations.",
+  "config.terminal.reveal.onError": "Show it when the command failed, timed out or could not be verified.",
+  "config.terminal.reveal.first": "Show only the first command's terminal of this session.",
+  "config.terminal.reveal.always": "Show the terminal of every command.",
+  "config.terminal.cleanup.onDeactivate.description": "Close the terminals of finished commands when CodeMCP deactivates. Running commands are not affected."
 }

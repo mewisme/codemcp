@@ -92,10 +92,24 @@ export interface DebugApi {
   removeBreakpoints(ids: string[]): number;
 }
 
+/** How a run ended, as far as it is known; decides how long its terminal is kept and whether it is revealed. `unverified`: the process tree could not be shown to be gone. */
+export interface TerminalFinish {
+  outcome: "success" | "failure" | "unverified";
+}
+
+/** Correlation of a terminal with the call that created it. Never shown to other callers. */
+export interface TerminalInfo {
+  operationId?: string | undefined;
+  callerId?: string | undefined;
+  generation?: number | undefined;
+}
+
 export interface TerminalSink {
   write(text: string): void;
-  /** Prints the final status line and leaves the terminal open for the user to read. */
-  finish(statusLine: string): void;
+  /** Prints the final status line; the terminal stays open until the lifecycle settings close it. Only the first call counts. `meta` absent counts as a failure. */
+  finish(statusLine: string, meta?: TerminalFinish): void;
+  /** Closes this terminal in the editor (once). The run it displayed is not affected. */
+  dispose(): void;
 }
 
 /**
@@ -148,6 +162,6 @@ export interface EditorApi {
   renamePath(from: string, to: string): Promise<void>;
   /** Debug sessions and breakpoints (public Debug API). */
   debug: DebugApi;
-  /** Opens a visible terminal for a command run. */
-  openTerminal(title: string): TerminalSink;
+  /** Creates a terminal for a command run. It is shown only when the reveal setting says so. */
+  openTerminal(title: string, info?: TerminalInfo): TerminalSink;
 }

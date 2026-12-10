@@ -142,5 +142,18 @@
   "config.eval.bun.releaseChannel.installed": "Không bao giờ tải; chỉ dùng phiên bản đã cài.",
   "config.eval.bun.version.description": "Bản phát hành Bun chính xác cần cài ở kênh được ghim, ví dụ 1.2.3 hoặc bun-v1.2.3.",
   "config.eval.python.enabled.description": "Cho phép công cụ eval chạy Python trong một kernel được giữ lại trên Python 3 do bạn tự cài. CodeMCP không bao giờ cài Python. Tắt mục này sẽ dừng các kernel Python.",
-  "config.eval.python.interpreter.description": "Đường dẫn đầy đủ của chương trình Python cần dùng. Để trống sẽ tự tìm (môi trường đang hoạt động, .venv của dự án, rồi Python của hệ thống). Đường dẫn được kiểm tra khi dùng Python; trang Runtimes & Assets hiển thị kết quả."
+  "config.eval.python.interpreter.description": "Đường dẫn đầy đủ của chương trình Python cần dùng. Để trống sẽ tự tìm (môi trường đang hoạt động, .venv của dự án, rồi Python của hệ thống). Đường dẫn được kiểm tra khi dùng Python; trang Runtimes & Assets hiển thị kết quả.",
+  "command.terminals.open.title": "Mở terminal của thao tác",
+  "command.terminals.cleanup.title": "Dọn các terminal đã hoàn tất",
+  "config.section.4.title": "CodeMCP: Thực thi",
+  "config.terminal.cleanup.enabled.description": "Tự động đóng terminal của các lệnh đã kết thúc khi có nhiều hơn giới hạn hoặc đã cũ hơn thời gian bên dưới. Terminal của lệnh đang chạy, terminal bạn đang xem và terminal mà việc kết thúc chưa được xác minh sẽ không bao giờ bị đóng.",
+  "config.terminal.cleanup.maxCompleted.description": "Số terminal của các lệnh đã kết thúc được phép giữ mở. Terminal cũ nhất có thể đóng sẽ được đóng trước; nếu chưa có terminal nào đóng được thì giới hạn bị vượt cho đến lần kiểm tra sau.",
+  "config.terminal.cleanup.successTtlMinutes.description": "Số phút terminal của lệnh thành công được giữ mở sau khi lệnh kết thúc.",
+  "config.terminal.cleanup.failureTtlMinutes.description": "Số phút terminal của lệnh thất bại hoặc hết thời gian được giữ mở sau khi lệnh kết thúc.",
+  "config.terminal.reveal.description": "Khi nào terminal của một lệnh được hiển thị. Hiển thị terminal không bao giờ chiếm tiêu điểm bàn phím.",
+  "config.terminal.reveal.never": "Không tự hiển thị; mở từ trang Thao tác.",
+  "config.terminal.reveal.onError": "Hiển thị khi lệnh thất bại, hết thời gian hoặc không xác minh được kết thúc.",
+  "config.terminal.reveal.first": "Chỉ hiển thị terminal của lệnh đầu tiên trong phiên này.",
+  "config.terminal.reveal.always": "Hiển thị terminal của mọi lệnh.",
+  "config.terminal.cleanup.onDeactivate.description": "Đóng terminal của các lệnh đã kết thúc khi CodeMCP ngừng kích hoạt. Các lệnh đang chạy không bị ảnh hưởng."
 }

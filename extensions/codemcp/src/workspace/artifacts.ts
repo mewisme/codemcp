@@ -111,7 +111,11 @@ export class ArtifactWriter {
     const e = this.store.create(this.env, this.kind);
     this.entry = e;
     if (e.state === "failed") {
+      // Nothing will be stored: say how much was lost instead of leaving the counters at zero.
+      e.dropped += this.bufferedBytes;
+      e.capped = true;
       this.buffered = [];
+      this.bufferedBytes = 0;
       return;
     }
     const first = this.buffered.join("");
@@ -129,7 +133,12 @@ export class ArtifactWriter {
 
   private append(chunk: string, n: number): void {
     const e = this.entry!;
-    if (e.state === "failed" || e.removed) return;
+    if (e.removed) return;
+    if (e.state === "failed") {
+      e.capped = true;
+      e.dropped += n;
+      return;
+    }
     if (this.shed) {
       e.capped = true;
       e.dropped += n;
@@ -160,6 +169,8 @@ export class ArtifactWriter {
     }
     if (!this.store.reserve(e, data.length)) {
       this.fail(e, new Error("storage budget exhausted"));
+      e.capped = true;
+      e.dropped += data.length;
       return;
     }
     this.pending += data.length;
@@ -190,7 +201,16 @@ export class ArtifactWriter {
         } catch (err) {
           this.fail(e, err);
         } finally {
-          this.store.release(e, bytes.length - done); // what never reached the file frees its share of the budget
+          // A write that stopped inside a character leaves that partial character out of the readable part: the stored text
+          // always ends on a character boundary, and everything after it is counted as dropped.
+          let kept = done;
+          while (kept > 0 && kept < bytes.length && (bytes[kept]! & 0xc0) === 0x80) kept--;
+          e.flushed -= done - kept;
+          if (kept < bytes.length) {
+            e.capped = true;
+            e.dropped += bytes.length - kept;
+          }
+          this.store.release(e, bytes.length - kept); // what never reached the file frees its share of the budget
           this.pending -= bytes.length;
         }
       }

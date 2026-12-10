@@ -1,7 +1,7 @@
 import { spawn } from "node:child_process";
 import { ProtocolError } from "@codemcp/protocol";
 import { terminateTree, type Termination } from "./proctree.js";
-import { StreamMasker, maskSecrets, safeEnv, secretValues } from "./redact.js";
+import { StreamMasker, safeEnv, secretValues } from "./redact.js";
 import { FrameReader, Kind, WorkerProtocolError, encodeFrame, newNonce, parseDone, type WorkerDone } from "./shell-worker.js";
 
 /** Which engine runs the command text: the platform shell (native) or the embedded bash engine in the shell worker. */
@@ -15,7 +15,7 @@ export interface RunOptions {
   cwd: string;
   timeoutMs: number;
   signal: AbortSignal;
-  /** Called with masked output as it arrives (for the visible terminal). */
+  /** Called with masked output as it arrives (for the visible terminal). stdout and stderr are masked separately, so lines of the two streams may interleave. */
   onData?: (masked: string) => void;
   env?: NodeJS.ProcessEnv;
   /** Called once with the child's process id. */
@@ -36,6 +36,7 @@ export interface RunResult {
   /** Masked output, bounded (head and tail kept). */
   output: string;
   truncated: boolean;
+  /** Bytes the command wrote, before masking. */
   totalBytes: number;
   /** Present when a timeout ended the tree: whether it is demonstrably gone. */
   termination?: Termination;
@@ -77,25 +78,55 @@ export function runCommand(o: RunOptions): Promise<RunResult> {
     if (child.pid !== undefined) o.onSpawn?.(child.pid);
     const head: Buffer[] = [];
     let headBytes = 0;
+    let headFull = false;
     let tail = Buffer.alloc(0);
+    /** Bytes the command wrote (before masking). */
     let total = 0;
+    /** Bytes of the masked text that was kept or dropped; truncation is judged on this. */
+    let maskedTotal = 0;
     let timedOut = false;
     let cancelled = false;
-    // Live output is masked by a stream masker that holds back partial lines, so a secret split across chunks is masked too.
-    const masker = new StreamMasker(secrets);
-    // Decode per chunk with a streaming decoder so multi-byte characters split across chunks survive.
-    const dec = new TextDecoder("utf-8", { fatal: false });
-    const feed = (b: Buffer): void => {
-      total += b.length;
-      if (headBytes < HEAD) {
-        const take = b.subarray(0, HEAD - headBytes);
-        head.push(take);
-        headBytes += take.length;
-        if (take.length < b.length) tail = Buffer.concat([tail, b.subarray(take.length)]).subarray(-TAIL);
-      } else {
-        tail = Buffer.concat([tail, b]).subarray(-TAIL);
+    // Each stream has its own decoder and its own masker. Native pipes interleave, so a character or a secret split across two
+    // chunks of one stream must never be completed with bytes of the other, and replacement characters from one stream's
+    // damaged text cannot leak into the other.
+    const streams = { out: { dec: new TextDecoder("utf-8", { fatal: false }), mask: new StreamMasker(secrets) }, err: { dec: new TextDecoder("utf-8", { fatal: false }), mask: new StreamMasker(secrets) } };
+    // The result keeps the head and the tail of the MASKED text, cut on character boundaries: a secret cut by the omission
+    // is already masked, and no character is split.
+    const keep = (text: string): void => {
+      if (text === "") return;
+      o.onData?.(text);
+      const b = Buffer.from(text, "utf8");
+      maskedTotal += b.length;
+      let rest = b;
+      if (!headFull) {
+        let n = Math.min(b.length, HEAD - headBytes);
+        if (n < b.length) {
+          headFull = true;
+          while (n > 0 && (b[n]! & 0xc0) === 0x80) n--;
+        }
+        head.push(b.subarray(0, n));
+        headBytes += n;
+        rest = b.subarray(n);
       }
-      if (o.onData) { const out = masker.push(dec.decode(b, { stream: true })); if (out !== "") o.onData(out); }
+      if (rest.length === 0) return;
+      tail = Buffer.concat([tail, rest]);
+      if (tail.length > TAIL) {
+        let cut = tail.length - TAIL;
+        while (cut < tail.length && (tail[cut]! & 0xc0) === 0x80) cut++;
+        tail = tail.subarray(cut);
+      }
+    };
+    const feed = (b: Buffer, stream: "out" | "err"): void => {
+      total += b.length;
+      const st = streams[stream];
+      keep(st.mask.push(st.dec.decode(b, { stream: true })));
+    };
+    /** The streams ended: the decoders release a half character and the maskers the held-back partial line. */
+    const endStreams = (): void => {
+      for (const st of [streams.out, streams.err]) {
+        keep(st.mask.push(st.dec.decode()));
+        keep(st.mask.flush());
+      }
     };
     // Embedded: the worker's stdout is the framed channel (script output arrives as data frames) and its own stderr is
     // diagnostics, not script output. Native: both pipes are the command's output.
@@ -115,7 +146,8 @@ export function runCommand(o: RunOptions): Promise<RunResult> {
         if (violation) return;
         try {
           for (const f of reader.push(b)) {
-            if (f.kind === Kind.Stdout || f.kind === Kind.Stderr) feed(f.payload);
+            if (f.kind === Kind.Stdout) feed(f.payload, "out");
+            else if (f.kind === Kind.Stderr) feed(f.payload, "err");
             else if (f.kind === Kind.Done) done = parseDone(f.payload);
             else if (f.kind === Kind.Error) violation = true;
           }
@@ -131,8 +163,8 @@ export function runCommand(o: RunOptions): Promise<RunResult> {
       // The worker's own deadline is a backstop behind the host's timer, which also cancels and verifies the tree.
       send(Kind.Execute, JSON.stringify({ requestId, command: o.command, cwd: o.cwd, env: safeEnv(env), timeoutMs: Math.min(3_600_000, Math.max(1000, Math.ceil(o.timeoutMs) + 5000)) }));
     } else {
-      child.stdout.on("data", feed);
-      child.stderr.on("data", feed);
+      child.stdout.on("data", (b: Buffer) => feed(b, "out"));
+      child.stderr.on("data", (b: Buffer) => feed(b, "err"));
     }
     let termination: Termination | undefined;
     let killing = false;
@@ -174,12 +206,12 @@ export function runCommand(o: RunOptions): Promise<RunResult> {
       o.signal.removeEventListener("abort", onAbort);
       if (cancelled) return reject(new ProtocolError("Cancelled", "the command was cancelled"));
       if (embedded && (violation || (done === undefined && !timedOut))) return reject(new ProtocolError("Internal", "the embedded shell ended without a trustworthy result; what the command did is unknown and it was not run again"));
-      if (o.onData) { const rest = masker.flush(); if (rest !== "") o.onData(rest); }
-      const truncated = total > HEAD + TAIL || total > headBytes + tail.length;
-      const omitted = Math.max(0, total - headBytes - tail.length);
+      endStreams();
+      const omitted = Math.max(0, maskedTotal - headBytes - tail.length);
+      const truncated = omitted > 0;
       const text = Buffer.concat(head).toString("utf8") + (omitted > 0 ? `\n…[${omitted} bytes omitted]…\n` : "") + tail.toString("utf8");
       const finalCode = embedded ? (done?.exitCode ?? null) : code;
-      resolve({ backend: embedded ? "embedded" : "native", exitCode: finalCode, signal: embedded ? null : sig, timedOut: timedOut || (done?.timedOut ?? false), durationMs: Date.now() - started, output: maskSecrets(text, secrets), truncated, totalBytes: total, ...(termination ? { termination } : {}) });
+      resolve({ backend: embedded ? "embedded" : "native", exitCode: finalCode, signal: embedded ? null : sig, timedOut: timedOut || (done?.timedOut ?? false), durationMs: Date.now() - started, output: text, truncated, totalBytes: total, ...(termination ? { termination } : {}) });
     };
     // The run is over when the child has closed and, if a kill was started, its outcome is known.
     const maybeSettle = (): void => {

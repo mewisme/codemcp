@@ -4,7 +4,7 @@
 import { tr } from "../../i18n.js";
 import type { Block, Forms } from "./blocks.js";
 
-export const SETTINGS_FORMS = ["settings.general", "settings.runtimes", "settings.connections", "settings.browser", "settings.legacy"] as const;
+export const SETTINGS_FORMS = ["settings.general", "settings.runtimes", "settings.terminal", "settings.connections", "settings.browser", "settings.legacy"] as const;
 
 export function settingsBlocks(query: string, forms: Forms): Block[] {
   const blocks: Block[] = [
@@ -17,6 +17,7 @@ export function settingsBlocks(query: string, forms: Forms): Block[] {
     if (!form || form.fields.length === 0) continue;
     shown += form.fields.length;
     if (id === "settings.legacy") blocks.push({ t: "disclosure", summary: form.title, open: query.trim() !== "", blocks: [{ t: "form", form }] });
+    else if (id === "settings.terminal") blocks.push({ t: "heading", text: tr("Execution"), level: 2 }, { t: "heading", text: form.title, level: 3 }, { t: "form", form });
     else blocks.push({ t: "heading", text: form.title, level: 2 }, { t: "form", form });
   }
   if (shown === 0) blocks.push({ t: "banner", tone: "neutral", icon: "search", title: tr("No setting matches"), text: tr("Try fewer or different words.") });

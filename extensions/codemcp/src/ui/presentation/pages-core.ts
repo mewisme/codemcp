@@ -23,6 +23,7 @@ function stateFilterLabel(s: string): string {
     default: return s;
   }
 }
+const hasTerminal = (r: OperationRow): boolean => r.kind === "process" || r.kind === "test" || (r.kind === "call" && r.title.startsWith("run_command"));
 const groupOf = (r: OperationRow): "active" | "ended" | "unknown" => (r.unknown ? "unknown" : r.terminal ? "ended" : "active");
 
 function stopButton(r: OperationRow): Button {
@@ -48,7 +49,11 @@ function detailBlocks(r: OperationRow): Block[] {
     { k: tr("Blocks Deactivate"), v: r.blocking ? tr("Yes") : tr("No") },
     ...(r.output ? [{ k: tr("Stored output"), v: r.output }] : []),
   ] });
-  if (!r.terminal) blocks.push({ t: "buttons", label: tr("Operation actions"), items: [stopButton(r)] });
+  const actions: Button[] = [];
+  if (!r.terminal) actions.push(stopButton(r));
+  // Only runs that have a terminal: a command call, a process or a test. Showing it never changes the run.
+  if (hasTerminal(r)) actions.push({ label: tr("Open terminal"), icon: "terminal", action: "terminal.open", target: r.id });
+  if (actions.length > 0) blocks.push({ t: "buttons", label: tr("Operation actions"), items: actions });
   if (r.unknown) blocks.push({ t: "text", tone: "error", text: tr("CodeMCP lost track of how this ended. Check it yourself, outside CodeMCP. Only then use Reconcile workspace…, which asks you to confirm.") });
   return blocks;
 }
@@ -76,7 +81,8 @@ export function operationsPage(st: UiState, v: ViewState): Block[] {
       : view.eligible === 0 ? tr("None of the {0} blocking operations can be stopped by CodeMCP.", view.blocking)
       : undefined;
     if (why) stopAll.disabledReason = why;
-    blocks.push({ t: "buttons", label: tr("Operations actions"), items: [stopAll, { label: tr("Refresh"), icon: "refresh", action: "data.refresh" }] });
+    blocks.push({ t: "buttons", label: tr("Operations actions"), items: [stopAll, { label: tr("Clean up completed terminals"), icon: "clear-all", action: "terminals.cleanup" }, { label: tr("Refresh"), icon: "refresh", action: "data.refresh" }] });
+    blocks.push({ t: "text", small: true, text: tr("Terminals only show a run. Cleaning them up closes finished ones that nothing needs; it never stops a run, and it keeps the one you are looking at, pinned ones, and any whose end is not verified.") });
 
     const kindCount = (k: string): number => (k === "all" ? view.rows.length : view.rows.filter((r) => r.kind === k).length);
     const stateCount = (s: string): number => (s === "all" ? view.rows.length : view.rows.filter((r) => groupOf(r) === s).length);

@@ -66,7 +66,8 @@ describe("run_command output", () => {
   });
 
   it("returns a bounded result plus an artifact whose pages rebuild the complete masked output, multi-byte characters included", async () => {
-    const script = "const line=String.fromCodePoint(233,128512)+' line '; for(let i=0;i<30000;i++) console.log(i+' '+line); console.log('TOKEN='+process.env.CODEMCP_TEST_API_KEY)";
+    // The child gets only an allow-listed environment, so the secret is a literal of the script; the host still knows it from its own env and masks it.
+    const script = "const line=String.fromCodePoint(233,128512)+' line '; for(let i=0;i<30000;i++) console.log(i+' '+line); console.log('TOKEN=s3cr3t-value-0123456789')";
     process.env["CODEMCP_TEST_API_KEY"] = "s3cr3t-value-0123456789";
     try {
       const r = await run("run_command", "alice", { command: node(script), timeoutMs: 60_000 });
@@ -92,7 +93,7 @@ describe("run_command output", () => {
     const secret = "straddle-secret-abcdef0123456789";
     process.env["CODEMCP_TEST_API_KEY"] = secret;
     try {
-      const script = `const s=process.env.CODEMCP_TEST_API_KEY; console.log('x'.repeat(300000)); const h=Math.floor(s.length/2); process.stdout.write('A'+s.slice(0,h)); setTimeout(()=>console.log(s.slice(h)),150)`;
+      const script = `const s=${JSON.stringify(secret)}; console.log('x'.repeat(300000)); const h=Math.floor(s.length/2); process.stdout.write('A'+s.slice(0,h)); setTimeout(()=>console.log(s.slice(h)),150)`;
       const r = await run("run_command", "alice", { command: node(script), timeoutMs: 60_000 });
       const id = (r.structuredContent as { artifact: { id: string } }).artifact.id;
       const { text } = await pages("alice", id, 1000);
@@ -107,7 +108,7 @@ describe("run_command output", () => {
     const failing = new ArtifactStore(join(base, "file-not-dir"));
     writeFileSync(join(base, "file-not-dir"), "x"); // a file where the directory must be: storage is unavailable
     store = failing;
-    const script = "for(let i=0;i<20000;i++) console.log('line '+i+' '+'y'.repeat(30)); process.exit(3)";
+    const script = "for(let i=0;i<20000;i++) console.log('line '+i+' '+'y'.repeat(30)); process.exitCode=3"; // not process.exit: on POSIX it drops output still queued in the pipe
     const r = await run("run_command", "alice", { command: node(script), timeoutMs: 60_000 });
     const sc = r.structuredContent as { exitCode: number; truncated: boolean; artifact: { state: string } };
     expect(sc.exitCode).toBe(3);

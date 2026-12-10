@@ -24,7 +24,7 @@ describe("manifest contract", () => {
     expect(manifest.contributes.views["codemcp"]!.map((v) => [v.id, v.name])).toEqual([["codemcp.workspace", "Workspace"], ["codemcp.agents", "Chat Tasks"], ["codemcp.providers", "Providers"]]);
   });
   it("contributes the operations and permission commands the Control Center and the sidebar reach", () => {
-    for (const c of ["codemcp.operations.stop", "codemcp.operations.stopEligibleAndDeactivate", "codemcp.operations.show", "codemcp.permissions.setMode", "codemcp.permissions.reset", "codemcp.deactivate", "codemcp.reconcile"]) expect(commands.has(c), c).toBe(true);
+    for (const c of ["codemcp.operations.stop", "codemcp.operations.stopEligibleAndDeactivate", "codemcp.operations.show", "codemcp.terminals.open", "codemcp.terminals.cleanup", "codemcp.permissions.setMode", "codemcp.permissions.reset", "codemcp.deactivate", "codemcp.reconcile"]) expect(commands.has(c), c).toBe(true);
     // The new action ids map only onto those contributed commands.
     expect(ACTIONS["operation.stop"]).toEqual({ kind: "command", command: "codemcp.operations.stop", target: "operation" });
     expect(ACTIONS["operations.stopEligibleAndDeactivate"]).toEqual({ kind: "command", command: "codemcp.operations.stopEligibleAndDeactivate" });

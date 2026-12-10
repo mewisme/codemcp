@@ -93,3 +93,62 @@ describe("artifact store under faults", () => {
     }
   });
 });
+
+interface FakeHandle { write(buf: Buffer, off: number, len: number): Promise<{ bytesWritten: number }>; close(): Promise<void> }
+const withHandle = (w: unknown, h: FakeHandle): void => { (w as { handle: FakeHandle | undefined }).handle = h; };
+/** Waits until the writer's chain has finished its first open: the fake handle is installed over the real one. */
+const settle = (ms = 80): Promise<void> => new Promise((r) => setTimeout(r, ms));
+
+describe("artifact accounting when storage fails part-way", () => {
+  it("counts everything after a failed write as dropped and never calls the stored part complete output", async () => {
+    const store = new ArtifactStore(fresh());
+    const w = store.writer(env(), "command");
+    w.write(big(300)); // outgrows the inline window: the file is opened and written
+    await settle();
+    await (w as unknown as { handle: FakeHandle }).handle.close(); // every further write fails
+    const later = 20 * 1024 + 7;
+    w.write("z".repeat(later));
+    w.write("z".repeat(later));
+    await w.end();
+    const d = w.describe()!;
+    expect(d.state).toBe("failed");
+    expect(d.capped, "a failed store is never presented as the whole output").toBe(true);
+    expect(d.bytes).toBe(300 * 1024);
+    expect(d.droppedBytes).toBe(2 * later);
+    expect(store.stats().reservedBytes).toBe(300 * 1024);
+  });
+
+  it("a short write that stops inside a character leaves a readable part that ends on a character boundary, and counts the rest as dropped", async () => {
+    const store = new ArtifactStore(fresh());
+    const w = store.writer(env(), "command", 1);
+    w.write("ab"); // outgrows the 1-byte inline window: stored for real
+    await settle();
+    const real = (w as unknown as { handle: FakeHandle }).handle;
+    let calls = 0;
+    withHandle(w, { write: async (_b, _o, len) => ({ bytesWritten: ++calls === 1 ? Math.min(len, 1000) : 0 }), close: async () => undefined });
+    const text = "\u20ac".repeat(400); // 3-byte characters, 1200 bytes
+    w.write(text); // the fake handle takes 1000 bytes (inside a character) and then nothing
+    await w.end();
+    await real.close();
+    const d = w.describe()!;
+    expect(d.state).toBe("failed");
+    expect(d.bytes, "1000 bytes is one byte into a character: the stored part is cut back to the boundary at 999").toBe(2 + 999);
+    expect(d.droppedBytes).toBe(1200 - 999);
+    expect(d.capped).toBe(true);
+    expect(store.stats().reservedBytes, "only what is stored stays reserved").toBe(d.bytes);
+  });
+
+  it("an artifact of another caller or activation is refused identically, and a stale generation cannot read what its predecessor stored", async () => {
+    const store = new ArtifactStore(fresh());
+    const w = store.writer(env("alice"), "command");
+    w.write(big(300));
+    await w.end();
+    const id = w.describe()!.id;
+    const refused = async (e: ExecutionEnvelope): Promise<string> => String(((await store.read(e, id, 0, 10).catch((x: unknown) => x)) as Error).message);
+    const other = await refused(env("bob"));
+    const stale = await refused({ ...env("alice"), activationGeneration: 2 });
+    await expect(store.read(env("alice"), id, 0, 10)).resolves.toMatchObject({ text: "qqqqqqqqqq" });
+    expect(other).toBe(stale);
+    expect(other).not.toContain(id);
+  });
+});

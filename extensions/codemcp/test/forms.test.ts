@@ -97,9 +97,9 @@ describe("form registry covers the manifest", () => {
     }
     expect(FIELDS.flatMap((f) => (configKeyOf(f) !== undefined ? [configKeyOf(f)!] : [])).sort()).toEqual(Object.keys(props).sort());
   });
-  it("counts 26 active and 3 deprecated keys against the current manifest", () => {
+  it("counts 32 active and 3 deprecated keys against the current manifest", () => {
     const all = Object.values(props);
-    expect([all.length, all.filter((p) => p.deprecationMessage === undefined).length, all.filter((p) => p.deprecationMessage !== undefined).length]).toEqual([29, 26, 3]);
+    expect([all.length, all.filter((p) => p.deprecationMessage === undefined).length, all.filter((p) => p.deprecationMessage !== undefined).length]).toEqual([35, 32, 3]);
   });
   it("lists secrets as secrets only, under the existing storage ids", () => {
     expect(FIELDS.filter((f) => f.kind === "secret").map((f) => [f.id, f.storage.kind === "secret" && f.storage.secret])).toEqual([["openai.apiKey", "openai.apiKey"], ["cloudflare.named.token", "cloudflare.named.token"]]);
@@ -396,5 +396,27 @@ describe("hostile page messages", () => {
   it("has a registry in which every select and multiselect value is a known option", () => {
     for (const f of FIELDS) if (f.kind === "select" || f.kind === "multiselect") expect((f.options ?? []).length).toBeGreaterThan(0);
     expect(FIELD_BY_ID.get("cloudflare.named.scopes")!.options!.map((o) => o.value)).toEqual(["read", "write", "execute", "network", "control"]);
+  });
+});
+
+describe("terminal management settings", () => {
+  it("the form edits exactly the keys the terminal manager reads, with the manager's defaults and limits, and the manifest agrees", async () => {
+    const { DEFAULT_TERMINAL_SETTINGS, REVEAL_POLICIES, TERMINAL_LIMITS, readTerminalSettings } = await import("../src/workspace/terminal-manager.js");
+    const form = FORMS.find((f) => f.id === "settings.terminal")!;
+    const fields = form.fields.map((id) => FIELD_BY_ID.get(id)!);
+    // Reading what the form stores by default gives the manager's defaults and no problem.
+    const defaults = new Map(fields.map((f) => [(f.storage as { key: string }).key, (f.storage as { default: unknown }).default]));
+    const read = readTerminalSettings(<T>(key: string, fallback: T): T => (defaults.has(key) ? (defaults.get(key) as T) : fallback));
+    expect(read.problems).toEqual([]);
+    expect(read.settings).toEqual(DEFAULT_TERMINAL_SETTINGS);
+    expect([...defaults.keys()].sort()).toEqual(["terminal.cleanup.enabled", "terminal.cleanup.failureTtlMinutes", "terminal.cleanup.maxCompleted", "terminal.cleanup.onDeactivate", "terminal.cleanup.successTtlMinutes", "terminal.reveal"]);
+    // The form bounds equal the manager's, so a value the form accepts is never ignored by the reader.
+    const num = (id: string) => FIELD_BY_ID.get(id)!;
+    expect([num("terminal.cleanup.maxCompleted").min, num("terminal.cleanup.maxCompleted").max]).toEqual([TERMINAL_LIMITS.maxCompleted.min, TERMINAL_LIMITS.maxCompleted.max]);
+    expect([num("terminal.cleanup.failureTtlMinutes").min, num("terminal.cleanup.failureTtlMinutes").max]).toEqual([TERMINAL_LIMITS.failureTtlMinutes.min, TERMINAL_LIMITS.failureTtlMinutes.max]);
+    expect(FIELD_BY_ID.get("terminal.reveal")!.options!.map((o) => o.value)).toEqual([...REVEAL_POLICIES]);
+    const m = props["codemcp.terminal.cleanup.maxCompleted"] as unknown as { minimum: number; maximum: number };
+    expect([m.minimum, m.maximum]).toEqual([TERMINAL_LIMITS.maxCompleted.min, TERMINAL_LIMITS.maxCompleted.max]);
+    expect((props["codemcp.terminal.reveal"] as unknown as { enum: string[] }).enum).toEqual([...REVEAL_POLICIES]);
   });
 });

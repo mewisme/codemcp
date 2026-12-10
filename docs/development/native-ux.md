@@ -46,6 +46,7 @@ Legend: **Kept** = non-modal notification; **QP** = converted to a Quick Pick co
 | Cancel a chat task | was modal | yes (stops the task) | tab closed, nothing was sent, nothing undone in the provider | QP |
 | Start again message (`showInputBox`) | Input Box | no | a new chat is opened, old one cannot be resumed | Input |
 | Close all browser sessions | was modal | pages discarded | open pages are discarded | QP |
+| Open operation terminal, Clean up completed terminals | notification | no (a terminal only shows a run; cleanup closes finished, verified, unpinned terminals that are not in view and never stops a run) | how many were closed and kept, or that the terminal is gone | Kept |
 
 ## Runtimes & Assets (`src/ui/runtimes-flow.ts`, commands in `src/ui/panels.ts`)
 

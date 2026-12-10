@@ -1,5 +1,6 @@
 import * as vscode from "vscode";
 import { openChangeDiff } from "./change-diff.js";
+import { terminalManager } from "../workspace/editor.js";
 import { sanitizeDiagnostic } from "@codemcp/protocol";
 import { tr } from "../i18n.js";
 import type { Approvals } from "./approvals.js";
@@ -311,6 +312,19 @@ export function registerPanels(context: vscode.ExtensionContext, d: PanelDeps): 
       if (op) await stopOperation(ops, op);
     })()),
     vscode.commands.registerCommand("codemcp.operations.show", () => center.open("operations")),
+    // Terminals are displays of runs. Showing or cleaning them never stops, cancels or changes a run, so neither asks first.
+    vscode.commands.registerCommand("codemcp.terminals.open", (arg?: unknown) => guard(tr("open the terminal"), async () => {
+      const id = idOf(arg);
+      if (id === undefined) { void vscode.window.showInformationMessage(tr("CodeMCP: choose an operation in the Operations page to open its terminal.")); return; }
+      await store.fetch(["operations"]);
+      const facts = store.state().operations;
+      const op = [...(facts?.items ?? []), ...(facts?.blockers ?? [])].find((o) => o.id === id);
+      if (!terminalManager()?.reveal(id, op?.parentId ?? undefined)) void vscode.window.showInformationMessage(tr("CodeMCP: no terminal is open for this operation. It may be closed or cleaned up; the operation itself is not affected."));
+    })()),
+    vscode.commands.registerCommand("codemcp.terminals.cleanup", guard(tr("clean up terminals"), async () => {
+      const r = terminalManager()?.cleanup() ?? { closed: 0, kept: 0 };
+      void vscode.window.showInformationMessage(r.closed === 0 && r.kept === 0 ? tr("CodeMCP: no finished terminal to clean up.") : tr("CodeMCP: closed {0} finished terminals; {1} kept (the one in view, pinned, or one whose end is not verified). No run was stopped.", r.closed, r.kept));
+    })),
     vscode.commands.registerCommand("codemcp.runtimes.retry", runtimesCommand("retry", "bun")),
     vscode.commands.registerCommand("codemcp.runtimes.reinstall", runtimesCommand("reinstall", "bun")),
     vscode.commands.registerCommand("codemcp.runtimes.rollback", runtimesCommand("rollback", "bun")),

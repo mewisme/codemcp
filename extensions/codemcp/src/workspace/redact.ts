@@ -91,3 +91,11 @@ export class StreamMasker {
     return rest;
   }
 }
+
+/**
+ * Command text as a short single line for a title or a label: secrets are masked first, then the text is cut, so a token is
+ * never cut in half and left unmasked. Presentation only: the command that is approved and run is never changed.
+ */
+export function displayCommand(command: string, max: number, env: NodeJS.ProcessEnv = process.env): string {
+  return maskSecrets(command, secretValues(env)).replace(/\s+/g, " ").trim().slice(0, max);
+}

@@ -42,7 +42,7 @@ async function walk(dir: string, base: string, out: string[], max: number): Prom
 export interface FakeEditor extends EditorApi {
   active: ActiveContext;
   fireChange(): void;
-  terminals: { title: string; output: string; status?: string }[];
+  terminals: { title: string; output: string; status?: string; outcome?: string | undefined; info?: { operationId?: string | undefined; callerId?: string | undefined; generation?: number | undefined } | undefined; disposed: number }[];
   diagnosticsList: DiagnosticItem[];
   symbolList: SymbolItem[];
   defs: Loc[];
@@ -179,10 +179,10 @@ export function fakeEditor(open: OpenDocs): FakeEditor {
       await fsp.mkdir(join(p(b), ".."), { recursive: true });
       await fsp.rename(p(a), p(b));
     },
-    openTerminal(title) {
-      const t: { title: string; output: string; status?: string } = { title, output: "" };
+    openTerminal(title, info) {
+      const t: (typeof ed.terminals)[number] = { title, output: "", info, disposed: 0 };
       ed.terminals.push(t);
-      return { write: (s) => void (t.output += s), finish: (s) => void (t.status = s) };
+      return { write: (s) => void (t.output += s), finish: (s, m) => { t.status = s; t.outcome = m?.outcome; }, dispose: () => void t.disposed++ };
     },
   };
   return ed;

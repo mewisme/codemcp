@@ -345,3 +345,31 @@ describe("the new actions pass the same strict gate", () => {
     expect(policyView(state({ policy: policy("ask") }))).toMatchObject({ state: "ready", mode: "ask", isDefault: true, fullControl: false });
   });
 });
+
+describe("terminals on the Operations page", () => {
+  it("offers Clean up completed terminals as a plain action (no stop, no confirmation) and says what it keeps", () => {
+    const blocks = page(state({ operations: operations([operation()]) }));
+    const clean = allButtons(blocks).find((b) => b.action === "terminals.cleanup");
+    expect(clean).toBeDefined();
+    expect(clean!.danger).toBeUndefined();
+    expect(clean!.label).not.toMatch(/stop|kill/i);
+    expect(ACTIONS["terminals.cleanup"]).toEqual({ kind: "command", command: "codemcp.terminals.cleanup" });
+    expect(ACTIONS["terminal.open"]).toEqual({ kind: "command", command: "codemcp.terminals.open", target: "operation" });
+  });
+
+  it("offers Open terminal for a selected process, test or command call, targeting that operation, and for nothing else", () => {
+    const sel = (o: ReturnType<typeof operation>) => allButtons(page(state({ operations: operations([o]) }), { selectedOperation: o.id })).filter((b) => b.action === "terminal.open");
+    expect(sel(operation({ id: "p1", kind: "process" }))).toMatchObject([{ action: "terminal.open", target: "p1" }]);
+    expect(sel(operation({ id: "t1", kind: "test", tool: "test_run", summary: "pytest" }))).toHaveLength(1);
+    expect(sel(operation({ id: "c1", kind: "call", tool: "run_command", summary: "ls" }))).toHaveLength(1);
+    expect(sel(operation({ id: "c2", kind: "call", tool: "file_read", summary: "a.txt" }))).toHaveLength(0);
+    expect(sel(operation({ id: "d1", kind: "debug", tool: "debug_launch", summary: "node" }))).toHaveLength(0);
+  });
+
+  it("keeps Open terminal after the run ended (the terminal outlives it) but Stop only while it runs", () => {
+    const ended = operation({ id: "p9", state: "completed", blocking: false, cancellable: false, terminable: false, outcome: "completed" });
+    const buttons = allButtons(page(state({ operations: operations([ended]) }), { selectedOperation: "p9" }));
+    expect(buttons.some((b) => b.action === "terminal.open")).toBe(true);
+    expect(buttons.filter((b) => b.action === "operation.stop").length).toBe(0);
+  });
+});

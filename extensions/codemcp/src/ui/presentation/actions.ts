@@ -24,6 +24,8 @@ export const ACTIONS = {
   "workspace.reconcile": cmd("codemcp.reconcile"),
   "operation.stop": cmd("codemcp.operations.stop", "operation"),
   "operations.stopEligibleAndDeactivate": cmd("codemcp.operations.stopEligibleAndDeactivate"),
+  "terminal.open": cmd("codemcp.terminals.open", "operation"),
+  "terminals.cleanup": cmd("codemcp.terminals.cleanup"),
   "change.diff": cmd("codemcp.changes.openDiff", "change"),
   "permissions.setMode": cmd("codemcp.permissions.setMode", "mode"),
   "permissions.reset": cmd("codemcp.permissions.reset"),
