@@ -1,6 +1,7 @@
 // Verifies every VSIX in dist-vsix/ before it can be called a release candidate:
 //  - manifest sanity (publisher, version match, engines, license, no pnpm workspace specifiers, no scripts)
 //  - no source maps, env files, keys, or plan/local documents inside
+//  - no downloaded runtime programs (Bun) or asset caches (scripts/vsix-policy.mjs)
 //  - no developer paths (this checkout, home directory, user name) and no credential-looking strings in ANY file,
 //    including the native binaries.
 // usage: node scripts/verify-vsix.mjs [dir]
@@ -9,6 +10,7 @@ import { readFileSync, readdirSync } from "node:fs";
 import { basename, dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import { createRequire } from "node:module";
+import { forbiddenRuntimeAsset } from "./vsix-policy.mjs";
 
 const root = resolve(dirname(fileURLToPath(import.meta.url)), "..");
 const dir = process.argv[2] ? resolve(process.argv[2]) : join(root, "dist-vsix");
@@ -77,6 +79,8 @@ for (const f of files) {
   }
   for (const n of names) {
     if (forbidden.test(n)) fail(f, `forbidden file ${n}`);
+    const runtimeAsset = forbiddenRuntimeAsset(n);
+    if (runtimeAsset) fail(f, `${n} is ${runtimeAsset}`);
     const buf = await zip.files[n].async("nodebuffer");
     const text = buf.toString("latin1");
     for (const lit of literal) if (text.includes(lit)) fail(f, `${n} contains a developer path (${lit.slice(0, 3)}…)`);
