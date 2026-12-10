@@ -172,6 +172,36 @@ impl<T: SimdElement, const N: usize> From<[T; N]> for Simd<T, N> {
 		Simd(a)
 	}
 }
+/// Lossless conversions between the scalar lanes and the NEON registers of the same size and element type.
+#[cfg(target_arch = "aarch64")]
+macro_rules! neon_convert {
+	($($t:ty, $n:literal => $v:ty),* $(,)?) => { $(
+		impl From<$v> for Simd<$t, $n> {
+			#[inline(always)]
+			fn from(v: $v) -> Self {
+				// SAFETY: a NEON register and `[$t; $n]` have the same size and every bit pattern is valid for both.
+				Simd(unsafe { core::mem::transmute::<$v, [$t; $n]>(v) })
+			}
+		}
+		impl From<Simd<$t, $n>> for $v {
+			#[inline(always)]
+			fn from(s: Simd<$t, $n>) -> Self {
+				// SAFETY: as above.
+				unsafe { core::mem::transmute::<[$t; $n], $v>(s.0) }
+			}
+		}
+	)* };
+}
+#[cfg(target_arch = "aarch64")]
+neon_convert!(
+	u8, 16 => core::arch::aarch64::uint8x16_t,
+	u8, 8 => core::arch::aarch64::uint8x8_t,
+	u16, 8 => core::arch::aarch64::uint16x8_t,
+	u16, 4 => core::arch::aarch64::uint16x4_t,
+	u32, 4 => core::arch::aarch64::uint32x4_t,
+	u32, 2 => core::arch::aarch64::uint32x2_t,
+	u64, 2 => core::arch::aarch64::uint64x2_t,
+);
 impl<T: SimdElement, const N: usize> From<Simd<T, N>> for [T; N] {
 	fn from(s: Simd<T, N>) -> Self {
 		s.0
