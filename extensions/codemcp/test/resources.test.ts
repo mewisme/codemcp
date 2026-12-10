@@ -308,6 +308,20 @@ describe("a reference is only a name", () => {
     for (const t of READ_DELEGATES) expect(CATALOG[t]!.category, t).toBe("read");
   });
 
+  it("lists eval kernels only when the host has eval, through eval_sessions only, and never another kernel", async () => {
+    const run = (tool: string): Promise<{ content: Record<string, unknown>[]; structuredContent: Record<string, unknown> }> => {
+      expect(tool).toBe("eval_sessions");
+      return Promise.resolve({ content: [{ type: "text", text: "x" }], structuredContent: { count: 1, sessions: [{ kernelId: "k-1", runtime: "python", state: "idle" }] } });
+    };
+    const { resourceRead } = await import("../src/workspace/resources.js");
+    const withEval = { ...ctx(), eval: {} as never };
+    await expect(resourceRead({ uri: "codemcp://eval/kernels" }, ctx(), env("resource_read"), run)).rejects.toMatchObject({ code: "UnsupportedCapability" });
+    expect(JSON.parse(String((await resourceRead({ uri: "codemcp://eval/kernels" }, withEval, env("resource_read"), run)).content[0]!["text"]))).toMatchObject({ count: 1 });
+    expect(JSON.parse(String((await resourceRead({ uri: "codemcp://eval/kernels/k-1" }, withEval, env("resource_read"), run)).content[0]!["text"]))).toMatchObject({ kernelId: "k-1" });
+    await expect(resourceRead({ uri: "codemcp://eval/kernels/k-2" }, withEval, env("resource_read"), run)).rejects.toMatchObject({ code: "InvalidRequest" });
+    await expect(resourceRead({ uri: "codemcp://eval/kernels/k-1/reset" }, withEval, env("resource_read"), run)).rejects.toMatchObject({ code: "InvalidRequest" });
+  });
+
   it("rejects ambiguous or duplicate registrations", async () => {
     const { compileTemplate, overlaps } = await import("../src/workspace/resource-uri.js");
     expect(overlaps(compileTemplate("codemcp://skills/{name}/{+path}"), compileTemplate("codemcp://skills/{name}"))).toBe(false);

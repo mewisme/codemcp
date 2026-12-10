@@ -196,6 +196,20 @@ pub const FAMILIES: &[Family] = &[
         "text/plain"
     ),
     family!(
+        "eval.kernels",
+        "codemcp://eval/kernels",
+        "Eval kernels",
+        "The code kernels (Python, Bun) of the caller: state and counters only, never code, variables or paths.",
+        "application/json"
+    ),
+    family!(
+        "eval.kernel",
+        "codemcp://eval/kernels/{kernelId}",
+        "Eval kernel",
+        "One kernel of the caller (state, queue, age); stopping it stays with eval_interrupt and eval_reset.",
+        "application/json"
+    ),
+    family!(
         "memory.item",
         "codemcp://memory/{id}",
         "Memory",

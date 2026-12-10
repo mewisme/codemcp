@@ -26,6 +26,7 @@ Two ways to read the same data:
 | `codemcp://proposals/<id>`, `codemcp://plans/<id>`, `codemcp://git/plans/<id>` | edit proposals (diffs) and commit plans | `text/plain`, `application/json` |
 | `codemcp://git/diff`, `/status`, `/commits/<sha>`, `/drafts/<id>` | Git state of the first workspace root, a commit, a commit draft | `text/x-diff`, `application/json` |
 | `codemcp://changes`, `codemcp://changes/<id>` | recorded changes with attribution (metadata only) | `application/json` |
+| `codemcp://eval/kernels`, `codemcp://eval/kernels/<kernelId>` | the caller's code kernels: state and counters only (listed only when the host has eval) | `application/json` |
 | `codemcp://artifacts/<id>` | a long command output kept for the caller | `text/plain` |
 | `codemcp://help/<id>` | built-in guides ([Prompts and help](prompts.md)) | `text/markdown` |
 
@@ -59,6 +60,6 @@ suggests ids of objects. Resource subscriptions and list-changed notifications a
 
 ## Not available
 
-Eval kernels, embedded-shell command tables, downloaded-runtime assets, operations, settings and external providers have no
-`codemcp://` resource; use their tools. Multi-root workspaces: Git references use the first root, other roots use the `git_*` tools
+Embedded-shell command tables, downloaded-runtime assets, operations, tool schemas, settings and external providers have no
+`codemcp://` resource; use their tools (`tools/list` is the tool catalogue). Multi-root workspaces: Git references use the first root, other roots use the `git_*` tools
 with `root`.

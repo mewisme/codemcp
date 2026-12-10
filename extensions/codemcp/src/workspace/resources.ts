@@ -14,7 +14,7 @@ export { parseResourceUri } from "./resource-uri.js";
  * closed: a URI cannot reach `process_cancel`, `agent_send`, `git_commit_apply`, `run_command` or anything that writes.
  * The catalog refuses any entry whose category is not `read` (see `delegate`).
  */
-export const READ_DELEGATES = ["skill_read", "agent_get", "agent_list", "process_status", "process_list", "process_output", "git_diff", "git_status", "git_show", "git_draft", "project_context", "artifact_read", "changes_list"] as const;
+export const READ_DELEGATES = ["skill_read", "agent_get", "agent_list", "process_status", "process_list", "process_output", "git_diff", "git_status", "git_show", "git_draft", "project_context", "artifact_read", "changes_list", "eval_sessions"] as const;
 export type ReadDelegate = (typeof READ_DELEGATES)[number];
 
 /** Runs one read-only backing tool with the caller's own envelope: the tool keeps its owner, root and activation checks. */
@@ -367,6 +367,33 @@ const HANDLERS: ResourceHandler[] = [
     lifecycle: "ephemeral",
     available: (c) => c.artifacts !== undefined,
     resolve: ({ artifactId }, x) => wholeArtifact(artifactId!, x.call),
+  },
+  {
+    id: "eval.kernels",
+    template: "codemcp://eval/kernels",
+    name: "Eval kernels",
+    description: "The code kernels (Python, Bun) of this caller: state and counters only, never code, variables or paths.",
+    mimeType: "application/json",
+    privacy: "principal",
+    lifecycle: "ephemeral",
+    available: (c) => c.eval !== undefined,
+    resolve: async (_p, x) => text(json((await x.call("eval_sessions", {})).structuredContent), "eval_sessions"),
+  },
+  {
+    id: "eval.kernel",
+    template: "codemcp://eval/kernels/{kernelId}",
+    name: "Eval kernel",
+    description: "One kernel of this caller (state, queue, age); stopping it stays with eval_interrupt and eval_reset.",
+    mimeType: "application/json",
+    privacy: "principal",
+    lifecycle: "ephemeral",
+    available: (c) => c.eval !== undefined,
+    resolve: async ({ kernelId }, x) => {
+      const sessions = (await x.call("eval_sessions", {})).structuredContent["sessions"];
+      const found = Array.isArray(sessions) ? (sessions as Record<string, unknown>[]).find((s) => s["kernelId"] === kernelId) : undefined;
+      if (found === undefined) throw bad("no such eval kernel (it may have ended, or belong to another caller or workspace activation)");
+      return text(json(found), "eval_sessions");
+    },
   },
   {
     id: "workspace.info",
