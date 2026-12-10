@@ -643,6 +643,22 @@ impl Engine {
                 );
                 break;
             }
+            // The text the person must send is registered BEFORE the task reports it is waiting, so a reader that sees
+            // `needs_user_action` can always fetch the prompt and a reply can always find the open turn.
+            let schema: Option<String> = lock(&self.inner.db)
+                .query_row("SELECT output_schema FROM agents WHERE id=?1", [&id], |r| {
+                    r.get(0)
+                })
+                .ok()
+                .flatten();
+            let typed_note = schema
+                .as_ref()
+                .map(|s| format!("Reply with ONLY a JSON value, no prose and no code fence, that matches this JSON Schema: {s}\n\n"))
+                .unwrap_or_default();
+            let full = format!("{typed_note}{prompt}");
+            let (tx, rx) = mpsc::unbounded_channel();
+            lock(&self.inner.replies).insert(id.clone(), tx);
+            lock(&self.inner.shown).insert(id.clone(), full.clone());
             let interactive = b.interactive();
             self.set_state_at(
                 attempt,
@@ -670,20 +686,6 @@ impl Engine {
             };
             let idc = id.clone();
             let sink: crate::backend::ActivitySink = Arc::new(move |k, t| me2.event(&idc, k, t));
-            let schema: Option<String> = lock(&self.inner.db)
-                .query_row("SELECT output_schema FROM agents WHERE id=?1", [&id], |r| {
-                    r.get(0)
-                })
-                .ok()
-                .flatten();
-            let typed_note = schema
-                .as_ref()
-                .map(|s| format!("Reply with ONLY a JSON value, no prose and no code fence, that matches this JSON Schema: {s}\n\n"))
-                .unwrap_or_default();
-            let full = format!("{typed_note}{prompt}");
-            let (tx, rx) = mpsc::unbounded_channel();
-            lock(&self.inner.replies).insert(id.clone(), tx);
-            lock(&self.inner.shown).insert(id.clone(), full.clone());
             let req = TurnRequest {
                 agent_id: id.clone(),
                 attempt,
