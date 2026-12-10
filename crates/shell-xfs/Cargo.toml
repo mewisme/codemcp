@@ -1,0 +1,66 @@
+[package]
+autotests = false
+autobenches = false
+autoexamples = false
+name = "codemcp-shell-xfs"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+authors = ["Mario Zechner", "oh-my-pi authors", "CodeMCP contributors"]
+repository.workspace = true
+
+[dependencies]
+flume = { version = "0.12" }
+futures = { version = "0.3" }
+grep-matcher = { version = "0.1" }
+hashbrown = { version = "0.17.2" }
+grep-regex = { version = "0.1" }
+grep-searcher = "0.1"
+memchr = "2.8.3"
+parking_lot = { version = "0.12.5" }
+pcre2-sys = { version = "0.2.10" }
+omp-vfs = { package = "codemcp-shell-vfs", path = "../shell-vfs" }
+regex = { version = "1" }
+serde = { version = "1.0", features = ["derive"] }
+serde_json = "1.0"
+tokio = { version = "1", features = ["full"] }
+xutf = "2.4.1"
+
+[target.'cfg(unix)'.dependencies]
+libc = { version = "0.2.191" }
+
+[target.'cfg(windows)'.dependencies]
+windows-sys = { version = "0.61", features = [
+	"Wdk_Foundation",
+	"Wdk_Storage_FileSystem",
+	"Win32_Foundation",
+	"Win32_Security",
+	"Win32_Storage_FileSystem",
+	"Win32_System_IO",
+	"Win32_System_Kernel",
+	"Win32_System_Threading",
+	"Win32_System_WindowsProgramming",
+] }
+
+[dev-dependencies]
+async-trait = { version = "0.1" }
+globset = { version = "0.4" }
+ignore = { version = "0.4" }
+tempfile = { version = "3.27.0" }
+
+[lib]
+name = "omp_xfs"
+test = false
+doctest = false
+[lints.rust]
+# Ported oh-my-pi code: CodeMCP's strict workspace lints (unsafe_code = deny, clippy -D warnings) are not applied to it.
+unsafe_code = "allow"
+mismatched_lifetime_syntaxes = "allow"
+unexpected_cfgs = "allow"
+missing_docs = "allow"
+unused_imports = "allow"
+dead_code = "allow"
+unused_variables = "allow"
+
+[lints.clippy]
+all = { level = "allow", priority = -1 }

@@ -1,0 +1,2 @@
+# Ported oh-my-pi code keeps its upstream formatting so it can be diffed against upstream.
+disable_all_formatting = true

@@ -1,0 +1,36 @@
+[package]
+autotests = false
+autobenches = false
+autoexamples = false
+name = "jaq-core"
+version = "3.1.2"
+authors = ["Michael Färber <michael.faerber@gedenkt.at>"]
+edition = "2021"
+license = "MIT"
+readme = "README.md"
+description = "Interpreter for the jaq language"
+repository = "https://github.com/01mf02/jaq"
+
+[lib]
+test = false
+doctest = false
+
+[features]
+default = ["std"]
+std = []
+
+[dependencies]
+typed-arena = { version = "2.0.2", default-features = false }
+
+[lints.rust]
+# Ported oh-my-pi code: CodeMCP's strict workspace lints (unsafe_code = deny, clippy -D warnings) are not applied to it.
+unsafe_code = "allow"
+mismatched_lifetime_syntaxes = "allow"
+unexpected_cfgs = "allow"
+missing_docs = "allow"
+unused_imports = "allow"
+dead_code = "allow"
+unused_variables = "allow"
+
+[lints.clippy]
+all = { level = "allow", priority = -1 }

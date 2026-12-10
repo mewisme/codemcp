@@ -1,0 +1,78 @@
+[package]
+autotests = false
+autobenches = false
+autoexamples = false
+name = "codemcp-shell-engine"
+description = "pi's embedded bash: the bash 5.3 engine, its OS and omp-vfs hosts, persistent sessions, and the shell API omp-natives exports"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+authors = ["Mario Zechner", "oh-my-pi authors", "CodeMCP contributors"]
+repository.workspace = true
+# Portions of the minimizer adapt MIT-licensed algorithms from rtk-ai/rtk.
+# See NOTICE at this crate root (packaged on publish).
+
+[lib]
+name = "omp_shell"
+test = false
+doctest = false
+[features]
+# Measurement only, never in a product build: obash counts every allocation
+# and, with `PI_SHELL_ALLOC_STATS=PATH`, appends the totals to PATH at exit
+# (`src/bin/obash/alloc_stats.rs`). Build it into its own target dir so
+# timing benches keep the plain allocator.
+alloc-stats = []
+# Measurement only (the `overhead` bench's second build): drops the per-op
+# control-word check, so cancel and pause latency break. Never for tests.
+no-safepoint-check = []
+
+[dependencies]
+anyhow = { version = "1.0" }
+async-trait = { version = "0.1" }
+base64 = { version = "0.23" }
+blake3 = { version = "=1.8.7", features = ["rayon"] }
+bstr = { version = "1.14.0", features = ["serde"] }
+bytes = { version = "1" }
+clap = { version = "4", features = ["derive", "env"] }
+encoding_rs = { version = "0.8.44" }
+flume = { version = "0.12" }
+hashbrown = { version = "0.17.2" }
+jiff = { version = "0.2.46", features = ["tzdb-bundle-platform"] }
+libm = { version = "0.2.16" }
+parking_lot = { version = "0.12.5" }
+# zsh/pcre (`pcre_compile`, `pcre_match`, `-pcre-match`).
+pcre2-sys = { version = "0.2.10" }
+omp-builtins = { package = "codemcp-shell-utils", path = "../shell-utils", default-features = false, features = ["util.awk", "util.basename", "util.bre", "util.cat", "util.chmod", "util.cmp", "util.comm", "util.cp", "util.cut", "util.date", "util.dirname", "util.env", "util.fd", "util.find", "util.fold", "util.grep", "util.head", "util.jq", "util.ln", "util.ls", "util.mkdir", "util.mktemp", "util.mv", "util.nl", "util.paste", "util.procs", "util.rg", "util.rm", "util.sed", "util.sleep", "util.sort", "util.stat", "util.tac", "util.tail", "util.tee", "util.touch", "util.tr", "util.uniq", "util.wc", "util.which", "util.xargs"] }
+omp-vfs = { package = "codemcp-shell-vfs", path = "../shell-vfs" }
+postcard = { version = "1.2.0", default-features = false, features = ["use-std"] }
+regex = { version = "1" }
+serde = { version = "1.0", features = ["derive", "rc"] }
+serde_json = "1.0"
+smallvec = { version = "1.16.6", features = ["serde", "write", "union", "const_new"] }
+strum = { version = "0.28.0", features = ["derive"] }
+thiserror = { version = "2" }
+tokio = { version = "1", features = ["full"] }
+tokio-util = { version = "0.7", features = ["full"] }
+toml = { version = "1.2" }
+xutf = "2.4.1"
+xxhash-rust = { version = "0.8", features = ["xxh64", "xxh32"] }
+
+[target.'cfg(unix)'.dependencies]
+libc = { version = "0.2.191" }
+
+[target.'cfg(windows)'.dependencies]
+windows-sys = { version = "0.61", features = ["Win32_Foundation", "Win32_Globalization", "Win32_Media_Audio", "Win32_Media_Multimedia", "Win32_Security", "Win32_Storage_FileSystem", "Win32_Storage_ProjectedFileSystem", "Win32_System_Com", "Win32_System_Console", "Win32_System_LibraryLoader", "Win32_System_IO", "Win32_System_Ioctl", "Win32_System_JobObjects", "Win32_System_Pipes", "Win32_System_ProcessStatus", "Win32_System_SystemInformation", "Win32_System_Threading"] }
+
+[lints.rust]
+# Ported oh-my-pi code: CodeMCP's strict workspace lints (unsafe_code = deny, clippy -D warnings) are not applied to it.
+unsafe_code = "allow"
+mismatched_lifetime_syntaxes = "allow"
+unexpected_cfgs = "allow"
+missing_docs = "allow"
+unused_imports = "allow"
+dead_code = "allow"
+unused_variables = "allow"
+
+[lints.clippy]
+all = { level = "allow", priority = -1 }

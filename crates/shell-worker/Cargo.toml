@@ -1,0 +1,24 @@
+[package]
+name = "codemcp-shell-worker"
+description = "Isolated worker process that runs one approved shell script with the embedded oh-my-pi bash engine"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+repository.workspace = true
+rust-version.workspace = true
+
+[lib]
+name = "codemcp_shell_worker"
+path = "src/lib.rs"
+
+[dependencies]
+omp-shell = { package = "codemcp-shell-engine", path = "../shell-engine" }
+serde.workspace = true
+serde_json.workspace = true
+thiserror.workspace = true
+tokio = { version = "1", features = ["rt-multi-thread", "macros", "time", "sync"] }
+flume = "0.12"
+bytes = "1"
+
+[lints]
+workspace = true

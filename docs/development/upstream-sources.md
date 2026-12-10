@@ -52,4 +52,28 @@ incorporated:
     license: Apache-2.0
     license_file: crates/cf-tunnel/UPSTREAM-LICENSE
     changes: "the Cap'n Proto schemas are copied with the Go annotations removed (generated Rust code committed under src/schema); the tunnel trust-anchor bundle is copied; the registration, stream and ingress protocol behaviour (stream signatures and framing, the registerConnection and updateConfiguration RPCs, ingress rule semantics, the Quick Tunnel provisioning endpoint) is reimplemented in Rust rather than translated line by line; the Go supervisor, proxy, datagram/ICMP/UDP, SOCKS, bastion and HTTP/2 transports are not carried over"
+  - upstream: can1357/oh-my-pi
+    commit: 0a7b644cc724bbedf7273f5e36fa2a56642b037b
+    paths:
+      - crates/shell-engine
+      - crates/shell-utils
+      - crates/shell-vfs
+      - crates/shell-xfs
+      - crates/shell-iso
+      - crates/shell-textdiff
+      - crates/shell-grep-searcher
+      - crates/shell-jaq-core
+      - crates/shell-jaq-json
+      - crates/shell-jaq-std
+    codemcp_path: crates/shell-engine/
+    license: MIT
+    license_file: crates/shell-engine/LICENSE-OMP
+    changes: "ported as the crates shell-engine, shell-utils, shell-vfs, shell-xfs, shell-iso, shell-textdiff and shell-{grep-searcher,jaq-core,jaq-json,jaq-std} with upstream headers and notices kept; builds on stable (setsid via pre_exec, one const fn relaxed); the in-process git layers and omp-vcs removed so git is always external; utilities limited to a curated set; see docs/development/shell-engine.md"
+  - upstream: can1357/xutf
+    release: "2.4.1"
+    paths: [crates/shell-xutf/src]
+    codemcp_path: crates/shell-xutf/
+    license: MIT
+    license_file: crates/shell-xutf/LICENSE
+    changes: "the nightly-only core::simd is replaced by a scalar stand-in (src/psimd.rs); the crate's own test suite passes on stable"
 ```

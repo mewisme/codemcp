@@ -19,6 +19,11 @@ fn main() {
         println!("{}", codemcp_gateway::tools::catalogue_json());
         return;
     }
+    if std::env::args().nth(1).as_deref() == Some("--shell-worker") {
+        // The isolated shell worker: handled before any gateway configuration, state or network is touched. It serves
+        // one run over its stdin and stdout and has no gateway authority.
+        std::process::exit(codemcp_shell_worker::run());
+    }
     let cfg = Config::from_env();
     if std::env::args().nth(1).as_deref() == Some("--state-dir") {
         // Single source of truth for the coordination directory: clients ask the binary instead of re-deriving it.

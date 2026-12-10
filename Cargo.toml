@@ -1,6 +1,6 @@
 [workspace]
 resolver = "3"
-members = ["crates/protocol", "crates/mcp", "crates/coordinator", "crates/gateway", "crates/native-workspace", "crates/openai-tunnel", "crates/cloudflare", "crates/memory", "crates/agents", "crates/browser", "crates/ast", "crates/edit", "crates/diff", "crates/vcs", "crates/oauth", "crates/cf-tunnel", "crates/prompts"]
+members = ["crates/protocol", "crates/mcp", "crates/coordinator", "crates/gateway", "crates/native-workspace", "crates/openai-tunnel", "crates/cloudflare", "crates/memory", "crates/agents", "crates/browser", "crates/ast", "crates/edit", "crates/diff", "crates/vcs", "crates/oauth", "crates/cf-tunnel", "crates/prompts", "crates/shell-worker", "crates/shell-engine", "crates/shell-utils", "crates/shell-vfs", "crates/shell-xfs", "crates/shell-iso", "crates/shell-textdiff", "crates/shell-xutf", "crates/shell-grep-searcher", "crates/shell-jaq-core", "crates/shell-jaq-json", "crates/shell-jaq-std"]
 
 [workspace.package]
 version = "0.1.0"
@@ -38,3 +38,11 @@ incremental = true
 
 [profile.dev.package."*"]
 debug = 0
+
+# Ported oh-my-pi crates that stand in for their crates.io namesakes (the other ported crates depend on them by name).
+[patch.crates-io]
+xutf = { path = "crates/shell-xutf" }
+grep-searcher = { path = "crates/shell-grep-searcher" }
+jaq-core = { path = "crates/shell-jaq-core" }
+jaq-json = { path = "crates/shell-jaq-json" }
+jaq-std = { path = "crates/shell-jaq-std" }

@@ -410,6 +410,7 @@ pub fn approval_preview(tool: &str, args: &Value) -> Option<Value> {
         "run_command" | "process_start" | "test_run" => {
             meta.insert("cwd".to_owned(), json!(s("cwd").unwrap_or("")));
             meta.insert("root".to_owned(), json!(root));
+            meta.insert("shell".to_owned(), json!(shell_label(args)));
             ("command", s("command")?.to_owned())
         }
         "experiment_prepare" => ("command", s("command")?.to_owned()),
@@ -540,6 +541,15 @@ pub fn summary(tool: &str, args: &Value) -> Vec<String> {
         .collect()
 }
 
+/// The engine a command runs on, as the approval prompt names it. `auto` is resolved here, before approval, so the
+/// decision binds the concrete engine; today it always selects the platform shell.
+fn shell_label(args: &Value) -> &'static str {
+    match args.get("shell").and_then(Value::as_str) {
+        Some("embedded") => "embedded bash engine (bundled; not a sandbox)",
+        _ => "platform shell",
+    }
+}
+
 fn summary_raw(tool: &str, args: &Value) -> Vec<String> {
     let s = |k: &str| args.get(k).and_then(Value::as_str).unwrap_or("");
     let root = args.get("root").and_then(Value::as_u64).unwrap_or(0);
@@ -569,6 +579,7 @@ fn summary_raw(tool: &str, args: &Value) -> Vec<String> {
                     .and_then(Value::as_u64)
                     .unwrap_or(120_000)
             ),
+            format!("Shell: {}", shell_label(args)),
         ],
         "edit_file" => {
             let edits = args
