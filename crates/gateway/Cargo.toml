@@ -21,6 +21,7 @@ codemcp-protocol = { path = "../protocol" }
 codemcp-coordinator = { path = "../coordinator" }
 codemcp-browser = { path = "../browser" }
 codemcp-mcp = { path = "../mcp" }
+codemcp-prompts = { path = "../prompts" }
 codemcp-openai-tunnel = { path = "../openai-tunnel" }
 codemcp-cloudflare = { path = "../cloudflare" }
 codemcp-cf-tunnel = { path = "../cf-tunnel" }

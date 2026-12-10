@@ -11,7 +11,7 @@ use crate::tools::WORKSPACE_RESOURCE;
 use codemcp_browser::{BrowserError, Manager, OpenSpec, SessionInfo};
 use codemcp_coordinator::State;
 use codemcp_mcp::{
-    Backend, BoxFuture, CallCtx, Registry, TaskOp, ToolDef, ToolFailure, ToolOutput,
+    Backend, BoxFuture, CallCtx, PromptOutput, Registry, TaskOp, ToolDef, ToolFailure, ToolOutput,
 };
 use codemcp_protocol::{ErrorCode, ExecutionEnvelope, ProtocolError};
 use serde_json::{Value, json};
@@ -1047,6 +1047,9 @@ impl Backend for HubBackend {
         uri: &'a str,
     ) -> BoxFuture<'a, Result<Vec<Value>, ToolFailure>> {
         Box::pin(async move {
+            if let Some(id) = codemcp_prompts::help_id(uri) {
+                return self.read_help(ctx, uri, id).await;
+            }
             if uri != WORKSPACE_RESOURCE {
                 return Err(ToolFailure {
                     code: ErrorCode::InvalidRequest.to_string(),
@@ -1070,5 +1073,85 @@ impl Backend for HubBackend {
                 json!({"uri": uri, "mimeType": "application/json", "text": text}),
             ])
         })
+    }
+
+    fn get_prompt<'a>(
+        &'a self,
+        ctx: &'a CallCtx,
+        prompt: &'a codemcp_mcp::PromptDef,
+        args: &'a serde_json::Map<String, Value>,
+    ) -> BoxFuture<'a, Result<PromptOutput, ToolFailure>> {
+        Box::pin(async move {
+            // Text only: nothing is read from the workspace and no tool runs. The rate limit is the only gate besides
+            // the Read scope the dispatcher already checked.
+            self.limiter
+                .check(&ctx.caller, codemcp_protocol::Category::Read)
+                .map_err(failure)?;
+            let Some(w) = codemcp_prompts::workflow(prompt.name) else {
+                return Err(ToolFailure {
+                    code: ErrorCode::InvalidRequest.to_string(),
+                    message: "unknown prompt".into(),
+                });
+            };
+            let values: std::collections::BTreeMap<String, String> = args
+                .iter()
+                .filter_map(|(k, v)| v.as_str().map(|s| (k.clone(), s.to_owned())))
+                .collect();
+            let text = codemcp_prompts::render_workflow(w, &values).map_err(|e| ToolFailure {
+                code: ErrorCode::Internal.to_string(),
+                message: e.to_string(),
+            })?;
+            Ok(PromptOutput {
+                description: w.description.to_owned(),
+                messages: vec![json!({"role": "user", "content": {"type": "text", "text": text}})],
+            })
+        })
+    }
+}
+
+impl HubBackend {
+    /// Reads a help guide for the native `resources/read`. A verbatim guide is embedded in the binary and needs no
+    /// workspace; a templated one (the status page) is rendered by the active workspace host from its own facts, so
+    /// it is bound to the current lease exactly like the `resource_read` tool.
+    async fn read_help(
+        &self,
+        ctx: &CallCtx,
+        uri: &str,
+        id: &str,
+    ) -> Result<Vec<Value>, ToolFailure> {
+        let Some(g) = codemcp_prompts::guide(id) else {
+            return Err(ToolFailure {
+                code: ErrorCode::InvalidRequest.to_string(),
+                message: "unknown resource".into(),
+            });
+        };
+        let text = if g.template {
+            let tool = crate::tools::tools()
+                .into_iter()
+                .find(|t| t.name == "resource_read")
+                .ok_or_else(|| ToolFailure {
+                    code: ErrorCode::Internal.to_string(),
+                    message: "resource_read is not registered".into(),
+                })?;
+            let payload = self
+                .run(ctx, &tool, json!({"uri": g.uri}))
+                .await
+                .map_err(failure)?;
+            payload
+                .get("content")
+                .and_then(|c| c.get(0))
+                .and_then(|c| c.get("text"))
+                .and_then(Value::as_str)
+                .unwrap_or_default()
+                .to_owned()
+        } else {
+            self.limiter
+                .check(&ctx.caller, codemcp_protocol::Category::Read)
+                .map_err(failure)?;
+            g.body.to_owned()
+        };
+        Ok(vec![
+            json!({"uri": uri, "mimeType": "text/markdown", "text": text}),
+        ])
     }
 }

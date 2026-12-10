@@ -14,6 +14,11 @@ fn main() {
         println!("{}", codemcp_gateway::VERSION);
         return;
     }
+    if std::env::args().nth(1).as_deref() == Some("--print-tools") {
+        // The canonical catalogue as JSON, for build-time tooling (prompt validation, token statistics).
+        println!("{}", codemcp_gateway::tools::catalogue_json());
+        return;
+    }
     let cfg = Config::from_env();
     if std::env::args().nth(1).as_deref() == Some("--state-dir") {
         // Single source of truth for the coordination directory: clients ask the binary instead of re-deriving it.
