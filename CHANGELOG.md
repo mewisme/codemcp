@@ -30,6 +30,9 @@ until the first publication; nothing has been published yet.
   them: official `oven-sh/bun` release resolved to a concrete stable tag, SHA-256 from GitHub verified against the streamed archive
   (no digest, no install), safe extraction, smoke test before use, cross-window lock, last-known-good rollback and leases; the
   VSIX never contains Bun. Setting `codemcp.assets.autoDownload` turns automatic downloads off.
+- **Runtimes & Assets** page in the Control Center: Bun's channel, installed release, size, verification exactly as recorded, last known good, download progress and speed and offline or rate-limit warnings, with Retry, Reinstall, Roll back, Clean up and Cancel download; the Python interpreter found (version and source, never a path); the grammar summary; the live eval kernels (runtime, idle or running, age; never code or owners) with Stop and Reset; what is unavailable and why; and the trust notes (eval is not a sandbox, where Bun comes from, Python is optional, remote hosts, offline). Every button is confirmed where it discards something and checked again by the workspace host.
+- Settings `codemcp.eval.bun.enabled`, `.releaseChannel` (`latest`, `pinned`, `installed`) and `.version`, `codemcp.eval.python.enabled` and `.interpreter`, `codemcp.assets.updateCheckIntervalHours` and `codemcp.assets.maxCacheSizeMB`, all applied without a reload; turning a runtime off stops its kernels.
+- Running program downloads are operations (*Program download*): listed on the Operations page, stoppable, and never a blocker of Deactivate; code kernels and cells have their own filters there.
 - Stored command output: `artifact_read` pages the complete masked output of a long command, process or test run.
 - A bounded parse cache with incremental reparse for structural search, outline and rewrite, identical in results to the uncached engine.
 - Sidebar views, the Control Center with settings forms, diagnostics, and English and Vietnamese localization.

@@ -31,6 +31,13 @@ Machine scope means the value is read from user (machine) settings and is not ta
 | `codemcp.browser.headless` | boolean | `false` | machine | Run the installed browser without a window. Interactive sign-in needs a visible window |
 | `codemcp.providers.verifyInContext` | boolean | `true` | machine | Let **Check** read, inside your own sign-in tab, only whether the chat composer is visible (no page text, cookies or tokens) |
 | `codemcp.assets.autoDownload` | boolean | `true` | machine | Download runtime programs CodeMCP needs (Bun, from the official `oven-sh/bun` release) into private extension storage in the background after startup, each checked against the SHA-256 GitHub publishes for it. Off: nothing is downloaded automatically; installed versions keep working |
+| `codemcp.assets.updateCheckIntervalHours` | integer 1–720 | `24` | machine | How many hours a looked-up latest release of a downloaded program is trusted before GitHub is asked again (latest channel only) |
+| `codemcp.assets.maxCacheSizeMB` | integer 100–20480 | `600` | machine | Largest total size of downloaded program versions kept; older unprotected versions beyond it are removed, the active and the previous one are always kept |
+| `codemcp.eval.bun.enabled` | boolean | `true` | machine | Allow `eval` to run JavaScript and TypeScript in a Bun kernel. Off stops Bun kernels and any Bun download ([runtimes-and-assets.md](../guides/runtimes-and-assets.md)) |
+| `codemcp.eval.bun.releaseChannel` | `latest` \| `pinned` \| `installed` | `latest` | machine | `latest`: the newest official release; `pinned`: exactly `codemcp.eval.bun.version`; `installed`: never download |
+| `codemcp.eval.bun.version` | string | `""` | machine | The exact Bun release for the pinned channel (`1.2.3`, `v1.2.3` or `bun-v1.2.3`) |
+| `codemcp.eval.python.enabled` | boolean | `true` | machine | Allow `eval` to run Python. Off stops Python kernels. CodeMCP never installs Python |
+| `codemcp.eval.python.interpreter` | string | `""` | machine | Full path of the Python to use; empty finds one automatically. When set it is the only candidate and is checked when Python is used |
 | `codemcp.ast.downloadGrammars` | boolean | `true` | machine | Allow `ast_grammar_install` (after approval) to download a pinned WebAssembly grammar ([tools.md](tools.md)) |
 
 ### Deprecated and ignored
@@ -73,6 +80,7 @@ Every command is prefixed `CodeMCP:` in the Command Palette. The identifiers are
 | --- | --- |
 | Status and workspace | `codemcp.showStatus`, `codemcp.controlCenter.open`, `codemcp.pickWorkspace`, `codemcp.activateHere`, `codemcp.deactivate`, `codemcp.reconcile`, `codemcp.restartGateway`, `codemcp.views.refresh`, `codemcp.diagnostics.copy`, `codemcp.settings.open` |
 | Operations and permissions | `codemcp.operations.show`, `codemcp.operations.stop`, `codemcp.operations.stopEligibleAndDeactivate`, `codemcp.permissions.setMode`, `codemcp.permissions.reset` |
+| Runtimes | `codemcp.runtimes.retry`, `.reinstall`, `.rollback`, `.cleanup`, `.cancelInstall`, `.stopKernel`, `.resetKernel` (the last two are reached from the Runtimes & Assets page only) |
 | Local MCP | `codemcp.localHttp.enable`, `codemcp.localHttp.disable`, `codemcp.mcp.copyConnection` |
 | OpenAI tunnel | `codemcp.openai.setCredential`, `.removeCredential`, `.enable`, `.disable`, `.test`, `.reconnect` |
 | Cloudflare | `codemcp.cloudflare.setNamedToken`, `.removeNamedToken`, `.startQuick`, `.stopQuick`, `.named.enable`, `.named.disable`, `.named.reconnect` |

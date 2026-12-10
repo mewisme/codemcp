@@ -8,7 +8,7 @@ permission mode does and does not change.
 | | call | resource |
 | --- | --- | --- |
 | What | one MCP tool request | something a call created that outlives it |
-| Examples | `edit_file`, `run_command` while it runs | process, test run, debug session, browser session, chat task |
+| Examples | `edit_file`, `run_command` while it runs | process, test run, debug session, browser session, chat task, code kernel and cell, program download |
 | Lives in | the coordinator's SQLite journal (`operations` table) | its owner: the workspace host (process, test, debug, chat task) or the gateway (browser) |
 | Ends | with the call's deadline or result | when the owner observes the end |
 | Link | none | `parentId` = the operation id of the call that created it |
@@ -51,6 +51,8 @@ States on the wire: `pending`, `running`, `cancel_requested`, `terminating`, `co
 | debug | `stop` of a session CodeMCP started | the session disappears (else `terminating`) | stop a session the user started or adopted: it is listed as yours, not stoppable |
 | browser | close the session | the session is gone | touch a sign-in tab (that belongs to the person) |
 | chat task | the task's own cancel | the task reaches a final state | |
+| code kernel, code cell | the cell is interrupted; a kernel is ended with its whole process tree | the tree is verified gone, else `unknown` | |
+| program download (Bun) | cancels the install; what was installed before is untouched | the install is no longer running (checked for up to three seconds, else `terminating`) | block Deactivate: it is CodeMCP's own work, not a workspace's, so it is listed and stoppable but never a blocker |
 
 Stopping runs from the person's window, over the local IPC channel, as the holder of the workspace. A remote MCP client
 needs no administrative authority for it and cannot do it.

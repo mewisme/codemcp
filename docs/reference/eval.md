@@ -59,9 +59,9 @@ is checked by both test suites).
 | `py` | CPython | The interpreter CodeMCP finds (never installed by CodeMCP) |
 | `js`, `ts` | Bun | The Bun release the Asset Manager downloads, verifies and keeps in private storage |
 
-`eval_status` reports each runtime as `ready`, `provisioning`, `unavailable` or `unsupported`, with a version and a short reason
+`eval_status` reports each runtime as `ready`, `provisioning`, `unavailable`, `unsupported` or `disabled` (turned off in `codemcp.eval.<runtime>.enabled`), with a version and a short reason
 that never contains a path. A runtime that is not ready makes `eval` fail with `UnsupportedCapability` and that reason; one runtime
-being unavailable never affects the other or any other tool.
+being unavailable never affects the other or any other tool. The person sees the same states, the downloaded Bun with its verification, the live kernels and the settings on the Control Center's [Runtimes & Assets](../guides/runtimes-and-assets.md) page.
 
 ## Sessions and state
 

@@ -27,13 +27,13 @@ with the reason; `Gateway unavailable` instead of any provider state when the ga
 One tab per window; opening it again reveals it. Reloading the window, or switching away from the tab, restores the section and any
 **non-secret** edits that were not saved yet (a typed secret is never kept). The navigation has three groups: **Core** (Overview,
 Operations, Permissions, Connections, Authentication), **Integrations** (Chat Tasks, Managed Agents, Providers, Browser) and **Advanced** (Settings,
-Tools & Data, Diagnostics). The status chips above the page truncate instead of widening it, and the page has no horizontal scroll down to a very narrow editor group. Vocabulary: *CodeMCP* is the extension and its runtime, an *MCP client* is a caller, a *provider* is an external
+Runtimes & Assets, Tools & Data, Diagnostics). The status chips above the page truncate instead of widening it, and the page has no horizontal scroll down to a very narrow editor group. Vocabulary: *CodeMCP* is the extension and its runtime, an *MCP client* is a caller, a *provider* is an external
 chat service, a *chat task* is the workflow you carry out by hand, a *browser* is a runtime adapter.
 
 | Destination | Shows | Actions |
 | --- | --- | --- |
 | Overview | the workspace, the gateway, the permission mode, running and blocking operations, approvals waiting, connection health, one next step, and links to every other page | Activate here / Deactivate, Choose workspace, Open chat tasks |
-| Operations | a table of everything CodeMCP runs for this workspace (tool calls, processes, test runs, debug sessions, browser sessions, chat tasks): caller, how it arrived, state, duration, whether a stop was requested or confirmed; filters by kind and state; what blocks Deactivate; approvals waiting (metadata only) | Stop… (per row; a disabled Stop says why), Stop eligible & Deactivate…, Reconcile workspace… (unknown outcomes only) |
+| Operations | a table of everything CodeMCP runs for this workspace (tool calls, processes, test runs, debug sessions, browser sessions, chat tasks, code kernels and cells, program downloads): caller, how it arrived, state, duration, whether a stop was requested or confirmed; filters by kind and state; what blocks Deactivate; approvals waiting (metadata only) | Stop… (per row; a disabled Stop says why), Stop eligible & Deactivate…, Reconcile workspace… (unknown outcomes only) |
 | Permissions | the five modes as a radio group, a matrix of what each mode does per category (words, not colour), what no mode changes, the current mode's meaning | choose a mode (Full Control asks you to confirm), Reset to Ask for Approval |
 | Chat Tasks | the manual-workflow note first, filters (All, Needs you, In progress, Blocked or failed, Finished), the task list, and for the chosen task its status, provider, chat mode, attempt, parent, whether a reply is stored (never its text), and the four steps of a chat task | Open chat, Copy prompt, Paste reply, Log in, Cancel…, Start again…, Show reply (opens it as untrusted text in an editor) |
 | Managed Agents | the setup (honest status: Not enabled, Not ready with the first failing check in words, or Ready; the five-item readiness checklist; connector, browser, Chrome profile folder and agents at once), the tree of managed agents with a state word and meaning each, and for the chosen agent its progress, journal, the canonical result and, separately and folded, the last visible ChatGPT reply | Enable…, Disable…, Check readiness, Set connector…, Choose browser…, Chrome profile folder…, Agents at once…, Cancel agent…, Copy result, Open in Operations |
@@ -41,6 +41,7 @@ chat service, a *chat task* is the workflow you carry out by hand, a *browser* i
 | Browser | Integrated Browser as the default, the installed-browser opt-in, each adapter's real state, open sessions | Choose backend, Test, Choose installed browser, Rescan, Turn installed browsers off, Close all sessions |
 | Connections | how a client or a hosted service reaches CodeMCP: one row per transport (OpenAI Secure Tunnel, Cloudflare Named, Cloudflare Quick, Local MCP) with its real state and one **Configure** action; each opens its own screen with the form that edits it (see Forms) | Test connection, Reconnect, Start/Stop Quick, Copy connection (asks first) |
 | Authentication | OAuth for MCP clients, separate from the transports: **Overview**, **Authorized clients**, **Configuration** and **Diagnostics** as sections of one page (see below) | Enable/Disable, Copy MCP URL, Run discovery check, Review pending connection…, Revoke…, Set HTTPS URL… |
+| Runtimes & Assets | what `eval` runs on: Bun (channel, installed release, size, verification as recorded, last known good, download progress, offline and rate-limit warnings), Python (version and source, no path), grammar summary, active kernels without code or owners, running downloads, what is unavailable and why, the runtime settings and the trust notes ([guide](runtimes-and-assets.md)) | Retry, Reinstall…, Roll back…, Clean up…, Cancel download, Stop… and Reset… per kernel |
 | Settings | every editable `codemcp.*` setting in one searchable page, grouped; each shows its default, where its value comes from and what saving does; the three deprecated keys are listed read-only | Save, Cancel, Reset to default per field |
 | Diagnostics | every check with its state, expected fallbacks, versions, protocol, bind address (loopback), tool count, recent requests | Copy diagnostics, Refresh, Settings, Restart gateway… |
 | Tools & Data | Activity & Approvals (queue, decisions, filterable tool-call table), Reviews & Experiments, **Changes** (recorded edits by caller with evidence, unsaved and untracked marks, and commit drafts with how many hunks are own, another caller's, to review or unattributed), **Capabilities** (a read-only inventory grouped as Connections, Authentication, Tools, Capabilities, Agents and Operations, each with its source and, when it is not fully available, why), Skills, Memory | Manage memory…, Open the audit log, Diff (opens the editor's own HEAD ↔ working tree comparison of a listed file) |
@@ -71,7 +72,7 @@ Routine configuration is edited on the page, not through a chain of Input Boxes.
 `src/ui/forms/registry.ts`); the page draws it from text nodes and can answer only with field ids the host listed.
 
 - **Where forms are**: Connections → OpenAI, Cloudflare Named and Local MCP; Browser; Providers (sign-in checks); Managed Agents (connector,
-  app id, browser, profile folder, agents at once); Settings (all 18 active settings, searchable).
+  app id, browser, profile folder, agents at once); Settings (all 26 active settings, searchable).
 - **Draft rules**: nothing is saved while typing. A field edited and not saved is marked *(edited)*; a refresh from the editor, the
   gateway or `settings.json` updates untouched fields and never replaces what you are typing, the focus or the caret (it waits while an
   input method is composing). **Save** sends only the edited fields and shows *Saved* only after the host has written and read each
@@ -176,9 +177,10 @@ the block is escaped like the rest of the page, and the decision rules are uncha
 | MCP & Security | `codemcp.approvals.timeoutSeconds` (applies when the gateway next starts) |
 | Tunnels | `codemcp.openai.*`, `codemcp.cloudflare.*` (secrets are never settings; `cloudflaredPath`, `cloudflaredSha256` and `named.originPort` are deprecated and ignored; `named.authMode` is `access` or `oauth`) |
 | Local MCP | `codemcp.localHttp.enabled` (machine scope, default off: no socket, token or `mcp-endpoint.json` while off) |
+| Runtimes & downloads | `codemcp.eval.bun.enabled`, `.releaseChannel`, `.version`; `codemcp.eval.python.enabled`, `.interpreter`; `codemcp.assets.autoDownload`, `.updateCheckIntervalHours`, `.maxCacheSizeMB` ([Runtimes & Assets](runtimes-and-assets.md)) |
 | Browser & providers | `codemcp.browser.backend`, `codemcp.browser.external.enabled`, `codemcp.browser.external.executablePath`, `codemcp.browser.headless`, `codemcp.providers.verifyInContext` |
 
-The Control Center → Settings page edits all 18 active settings at the user level (never at workspace level; a workspace value that would override one is reported, not ignored) and lists the three deprecated keys read-only with their reason. It keeps no settings of its own; `CodeMCP: Open Settings` still opens the editor's Settings UI.
+The Control Center → Settings page edits all 26 active settings at the user level (never at workspace level; a workspace value that would override one is reported, not ignored) and lists the three deprecated keys read-only with their reason. It keeps no settings of its own; `CodeMCP: Open Settings` still opens the editor's Settings UI.
 
 ## Approvals
 
@@ -187,7 +189,7 @@ Remote-SSH/WSL/Containers they open in the **local** editor) and are queued one 
 comes first, and a new request never replaces the one on screen. Only the policy `ask` produces a
 prompt: decisions made without asking (auto mode, deny) never open any UI. The Control Center can start a flow that asks, but it cannot approve
 anything itself. Pending and recent decisions are listed under Tools & Data → Activity & Approvals. OAuth connection requests are a different
-question (should this client connect at all) and use their own notification and page, described under OAuth connections.
+question (should this client connect at all) and use their own page (there is no notification or Quick Pick first), described under OAuth connections.
 
 **What the page shows.** The exact thing that would run or be written, not a summary: the whole command with the shell the
 workspace host really starts it with and its directory (`run_command`, `process_start`, `test_run`, `experiment_prepare`), a file's

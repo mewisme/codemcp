@@ -47,6 +47,18 @@ Legend: **Kept** = non-modal notification; **QP** = converted to a Quick Pick co
 | Start again message (`showInputBox`) | Input Box | no | a new chat is opened, old one cannot be resumed | Input |
 | Close all browser sessions | was modal | pages discarded | open pages are discarded | QP |
 
+## Runtimes & Assets (`src/ui/runtimes-flow.ts`, commands in `src/ui/panels.ts`)
+
+Reached from the Runtimes & Assets page and the Command Palette ([guide](../guides/runtimes-and-assets.md)); `runtimes-flow.ts` has no editor
+calls of its own, it uses the same `confirmPick` and notification helpers.
+
+| Purpose | Kind | Destructive | User is told | Decision |
+| --- | --- | --- | --- | --- |
+| Reinstall Bun, Roll back, Clean up (`confirmPick`) | Quick Pick | replaces the active version, switches it, deletes older versions | what is downloaded and checked, what is kept; Cancel is the default | QP |
+| Stop or Reset an eval kernel (`confirmPick`) | Quick Pick | yes (running cell interrupted, variables lost, processes ended) | what is lost and that no file is undone | QP |
+| Retry, Cancel download | none | no (starts or stops a download; what is installed is untouched) | outcome in a notification | Kept |
+| Outcome and refusal (`info` / `warn`) | notification | no | what the host did or why it refused; a stop is called confirmed only when the host confirmed it | Kept |
+
 ## `src/ui/manage.ts`
 
 | Purpose | Kind | Destructive | User is told | Decision |

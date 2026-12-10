@@ -7,7 +7,7 @@ production-facing execution surface. This document is the threat model: what is 
 
 **VS Code Workspace Trust, path containment and approvals are policy, not an OS sandbox.** Once the user approves a shell
 command, that command runs with the user's full privileges and can read, write or send anything the user can. Browser chat tasks start no program and have no filesystem authority: a provider's reply is untrusted text. Nothing here claims
-that processes on a remote host can be reliably terminated when the connection to it is lost.
+that processes on a remote host can be reliably terminated when the connection to it is lost. The same holds for the `eval` tool: a cell runs as you, with no sandbox (see [Eval and downloaded runtimes](#eval-and-downloaded-runtimes)).
 
 ## Route and trust boundaries
 
@@ -35,6 +35,27 @@ host fences again and aborts running work on a lease change. A stale request fai
 | Stopping someone else's work | Stopping runs from the holder's window over the local IPC channel; a remote MCP client cannot do it; debug sessions the user started are never stopped; other activations' ids look unknown | `tests/operations.rs`, `extensions/codemcp/test/operations.test.ts` |
 | False success | Requested is not confirmed; an unknown outcome stays blocking until the person acknowledges a reconcile; stopping others never clears it | `tests/operations.rs`, coordinator journal tests |
 | Incomplete approval detail | A missing, shortened or oversized subject denies; the detail panel decides only from the extension host and ignores forged messages | `extensions/codemcp/test/approval-detail.test.ts` |
+
+## Approval and consent surfaces
+
+A question that allows an effect or grants access is answered in a themed page (a tab with a strict CSP) that opens directly in the
+window's UI host: the approval of a tool call, and the consent of an OAuth client. No notification or Quick Pick comes first, and
+none of them can decide: notifications only report outcomes, and the Control Center can start a flow but never approves anything
+itself. A request that cannot be shown completely, or whose page cannot be opened, is denied. Details: [Editor UI](../guides/editor-ui.md#approvals),
+[OAuth](../connections/oauth.md), [native prompts](../development/native-ux.md).
+
+## Eval and downloaded runtimes
+
+| Concern | What holds | Where it is enforced / tested |
+| --- | --- | --- |
+| Arbitrary code | `eval` is category `execute`: a cell runs with the user's full rights, can read and write files and use the network. It is **not** a sandbox and the environment filter reduces accidental exposure only. Whether the user is asked follows the permission mode; the prompt shows the complete code and a cell that cannot be shown completely is refused | [eval.md](../reference/eval.md), `crates/gateway/tests`, `extensions/codemcp/test/eval-*.test.ts` |
+| Kernel isolation between callers | A kernel belongs to its owner (workspace identity and activation, caller, managed agent attempt, root, runtime, session); a foreign session looks like a missing one; every kernel and its process tree end with the activation | `eval-manager.test.ts` |
+| Bun download | The only program CodeMCP downloads. It comes from the official `oven-sh/bun` GitHub release, over HTTPS to GitHub hosts only; the asset name, archive layout and smoke test come from code, never from the network; it is installed only when GitHub's published SHA-256 equals the hash of the streamed bytes (no digest, no install). This proves the bytes are what GitHub serves for that release, **not** a signature by the publisher, and the page says so. It is stored privately, never in the VSIX or the project; extraction is bounded and refuses links and path escapes; a failed check keeps the previous version | `extensions/codemcp/test/assets-*.test.ts` |
+| Turning it off | `codemcp.assets.autoDownload` stops automatic downloads, `codemcp.eval.bun.enabled` stops Bun kernels and downloads, and the `installed` channel never touches the network | `assets-config.test.ts`, `runtimes.test.ts` |
+| Runtime page and actions | The Runtimes & Assets page shows owner-safe facts only (no code, session name, path or token); its buttons name an action and an id the host listed, ask first where something is discarded, and the host re-validates every request against live state | `runtimes-presentation.test.ts`, `runtimes.test.ts` |
+| Python | Optional; CodeMCP never installs it and starts only an interpreter that passed its version check; a workspace-scoped interpreter setting is honoured only in a trusted workspace | `eval-python-*.test.ts` |
+| Project packages | Installing packages from a cell runs their install code with the user's rights, in the kernel's own folder or, only when asked explicitly, in the project's environment | [eval-python.md](../reference/eval-python.md), [eval-bun.md](../reference/eval-bun.md) |
+| Remote hosts | Programs are downloaded and run on the host that owns the workspace (WSL, SSH, container), with that host's own platform build | `assets-manager.test.ts` |
 
 ## Browser, provider and chat-task security
 
@@ -160,6 +181,7 @@ Managed-agent settings saved from a form go through the existing `managed.config
 | Instruction files and skills | Skill bodies and instruction files such as `AGENTS.md` are workspace-controlled by design and are shown to clients | Treat an untrusted repository's instructions as untrusted |
 | Extension impersonation | An extension that registers command ids before CodeMCP could receive in-process pairing data only if a bridge command existed; there are none, but the pairing proof stays in the envelope | None required |
 | Listener hardening | The loopback and OAuth origin listeners have no connection cap or header timeout (the origin is reached only through the embedded connector); the named-pipe name is predictable, so a process that squats it before the gateway starts could receive a stale token (the endpoint file is written after the pipe is bound) | Keep the local endpoint off unless needed |
+| Eval code and Bun provenance | `eval` runs approved code with the user's rights, and the downloaded Bun is verified against GitHub's digest, not a publisher signature | Approve only code you understand; use the `installed` or `pinned` channel, or turn Bun off, if you do not accept the supply-chain decision |
 | Tool-argument validation | The workspace host does not re-validate tool arguments against the schema; the gateway does | None |
 | Check-then-use on links | Editor APIs read by URI, so a link swapped in between the canonical check and the read is not eliminated | Keep untrusted processes away from the workspace |
 
@@ -172,6 +194,7 @@ Managed-agent settings saved from a form go through the existing `managed.config
   (packaging tool, not shipped).
 - Shipped JavaScript is bundled from first-party sources only (no third-party runtime npm packages). The SBOM
   (`dist-vsix/SBOM.cdx.json`) lists the Rust crates in the shipped binaries with versions and licences.
+- Bun is the one program CodeMCP downloads, and only on the host that runs it: official `oven-sh/bun` release, GitHub's published SHA-256 checked against the streamed archive, private storage, never in the VSIX. It can be turned off (`codemcp.assets.autoDownload`, `codemcp.eval.bun.enabled`).
 - The browser is never bundled or downloaded: the user installs one. There is no `cloudflared`: the Cloudflare connector is
   built into the gateway and no executable is installed, downloaded or spawned for it. Platform binaries are covered by SHA-256 checksums of the VSIX files; **packages are not signed**.
 

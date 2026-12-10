@@ -15,6 +15,7 @@ The [project README](../README.md) explains what CodeMCP is and how to install i
 | --- | --- |
 | [Editor UI](guides/editor-ui.md) | Sidebar views, Control Center pages, status bar |
 | [Permissions and operations](guides/permissions-and-operations.md) | The five permission modes, approvals, what is running, stopping it |
+| [Runtimes & Assets](guides/runtimes-and-assets.md) | The Control Center page for eval's runtimes: Bun download and verification, Python, kernels, settings, actions |
 | [Browser](guides/browser.md) | Integrated Browser and installed-browser backends, provider sign-in |
 | [Chat tasks and managed agents](guides/chat-tasks-and-managed-agents.md) | Person-mediated chat tasks, opt-in managed agents, MCP Tasks |
 | [Memory and skills](guides/memory-and-skills.md) | Skills, project context, memory |
