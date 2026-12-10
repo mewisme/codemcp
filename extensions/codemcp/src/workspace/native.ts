@@ -30,9 +30,20 @@ export interface NativeApi {
   editRevision(text: string): string;
   editDiff(path: string, oldText: string, newText: string): string;
   editApplyAnchored(text: string, editsJson: string): string;
+  /** Bounded parse cache (absent in an older native module, which then parses every request afresh). */
+  AstCache?: new (maxEntries: number, maxBytes: number) => AstCacheHandle;
   RegexSearch: new (pattern: string, caseInsensitive: boolean) => { scan(text: string, max: number): string };
   AgentEngine: new (path: string, identity: string) => AgentEngineHandle;
   MemoryStore: new (path: string, identity: string) => { call(method: string, argsJson: string, principal: string): string; close(): void };
+}
+
+/** The NAPI AstCache: the same queries as the module functions, over a bounded parse cache. */
+export interface AstCacheHandle {
+  search(language: string, source: string, pattern: string, maxResults: number, maxSnippetChars: number, path?: string): string;
+  outline(language: string, source: string, maxResults: number, path?: string): string;
+  rewrite(language: string, source: string, pattern: string, replacement: string, maxResults: number, path?: string): string;
+  stats(): string;
+  reset(): void;
 }
 
 /** One workspace's conversation-task engine (the NAPI AgentEngine). */

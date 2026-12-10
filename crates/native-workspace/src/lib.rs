@@ -356,6 +356,135 @@ pub fn ast_outline(language: String, source: String, max_results: u32) -> Result
     serde_json::to_string(&r).map_err(|_| Error::new(Status::GenericFailure, "encode"))
 }
 
+/// Bounded cache of parsed documents for one workspace activation (see `codemcp_ast::cache`). Results are identical to the
+/// uncached functions; only repeated parses of the same text are saved. Dropped with the activation.
+#[napi]
+pub struct AstCache {
+    inner: codemcp_ast::ParseCache,
+    seq: std::sync::atomic::AtomicU64,
+}
+
+fn ast_lang(language: &str) -> Result<codemcp_ast::SupportLang> {
+    codemcp_ast::SupportLang::from_alias(language).ok_or_else(|| {
+        Error::new(
+            Status::InvalidArg,
+            r#"{"code":"UnsupportedCapability","message":"no grammar for this language"}"#,
+        )
+    })
+}
+
+#[napi]
+impl AstCache {
+    /// A cache holding at most `max_entries` parses and about `max_bytes` of estimated memory.
+    #[napi(constructor)]
+    pub fn new(max_entries: u32, max_bytes: u32) -> Self {
+        Self {
+            inner: codemcp_ast::ParseCache::new(codemcp_ast::CacheLimits {
+                max_entries: usize::try_from(max_entries).unwrap_or(64).max(1),
+                max_bytes: usize::try_from(max_bytes).unwrap_or(64 << 20).max(1 << 20),
+            }),
+            seq: std::sync::atomic::AtomicU64::new(0),
+        }
+    }
+
+    /// Orders requests for one path: a request that arrives later is newer.
+    fn version(&self) -> u64 {
+        self.seq.fetch_add(1, std::sync::atomic::Ordering::SeqCst) + 1
+    }
+
+    /// Structural search of `source` (JSON result); `path` only chooses a base for an incremental reparse.
+    #[napi]
+    pub fn search(
+        &self,
+        language: String,
+        source: String,
+        pattern: String,
+        max_results: u32,
+        max_snippet_chars: u32,
+        path: Option<String>,
+    ) -> Result<String> {
+        let lang = ast_lang(&language)?;
+        let hint = path.as_deref().map(|p| codemcp_ast::PathHint {
+            path: p,
+            version: self.version(),
+        });
+        let r = self
+            .inner
+            .search(
+                lang,
+                &source,
+                &pattern,
+                &ast_limits(max_results, max_snippet_chars),
+                hint,
+            )
+            .map_err(|e| ast_err(&e))?;
+        serde_json::to_string(&r).map_err(|_| Error::new(Status::GenericFailure, "encode"))
+    }
+
+    /// Declaration outline of `source` (JSON result).
+    #[napi]
+    pub fn outline(
+        &self,
+        language: String,
+        source: String,
+        max_results: u32,
+        path: Option<String>,
+    ) -> Result<String> {
+        let lang = ast_lang(&language)?;
+        let hint = path.as_deref().map(|p| codemcp_ast::PathHint {
+            path: p,
+            version: self.version(),
+        });
+        let r = self
+            .inner
+            .outline(lang, &source, &ast_limits(max_results, 300), hint)
+            .map_err(|e| ast_err(&e))?;
+        serde_json::to_string(&r).map_err(|_| Error::new(Status::GenericFailure, "encode"))
+    }
+
+    /// Structural rewrite of `source`: the edits and the rewritten text (JSON). Nothing is written.
+    #[napi]
+    pub fn rewrite(
+        &self,
+        language: String,
+        source: String,
+        pattern: String,
+        replacement: String,
+        max_results: u32,
+        path: Option<String>,
+    ) -> Result<String> {
+        let lang = ast_lang(&language)?;
+        let hint = path.as_deref().map(|p| codemcp_ast::PathHint {
+            path: p,
+            version: self.version(),
+        });
+        let r = self
+            .inner
+            .rewrite(
+                lang,
+                &source,
+                &pattern,
+                &replacement,
+                &ast_limits(max_results, 300),
+                hint,
+            )
+            .map_err(|e| ast_err(&e))?;
+        serde_json::to_string(&r).map_err(|_| Error::new(Status::GenericFailure, "encode"))
+    }
+
+    /// Counters (hits, misses, parses, evictions, entries, estimated bytes) as JSON; never source text.
+    #[napi]
+    pub fn stats(&self) -> String {
+        serde_json::to_string(&self.inner.stats()).unwrap_or_default()
+    }
+
+    /// Drops every cached parse.
+    #[napi]
+    pub fn reset(&self) {
+        self.inner.reset();
+    }
+}
+
 /// Private per-workspace memory database. One handle per workspace; calls are JSON in, JSON out so the TypeScript side
 /// stays a thin adapter and the rules (provenance, secrets, limits, search) live only in Rust.
 #[napi]

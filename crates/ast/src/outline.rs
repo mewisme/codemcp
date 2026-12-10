@@ -151,8 +151,17 @@ pub struct Member {
 
 /// The top-level items of `source`, each with its direct members.
 pub fn outline(source: &str, lang: SupportLang) -> Vec<Item> {
-    let root = lang.ast_grep(source);
-    let root = root.root().get_inner_node();
+    outline_of(&lang.ast_grep(source), source, lang)
+}
+
+/// The outline of an already parsed `source` (the parse must be of exactly this text).
+pub fn outline_of(
+    parsed: &ast_grep_core::AstGrep<ast_grep_core::tree_sitter::StrDoc<SupportLang>>,
+    source: &str,
+    lang: SupportLang,
+) -> Vec<Item> {
+    let root = parsed.root();
+    let root = root.get_inner_node();
     let bytes = source.as_bytes();
     let mut items = Vec::new();
     let mut cursor = root.walk();

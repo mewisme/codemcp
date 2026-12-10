@@ -9,11 +9,14 @@ use ast_grep_core::tree_sitter::LanguageExt;
 use language::grammar::LanguageGrammar;
 use serde::Serialize;
 use std::collections::BTreeMap;
+use std::sync::Arc;
 
+pub mod cache;
 pub mod install;
 pub mod language;
 pub mod outline;
 
+pub use cache::{CacheLimits, CacheStats, ParseCache, Parsed, PathHint};
 pub use language::SupportLang;
 pub use language::grammar::{GrammarError, GrammarSource, set_grammar_dir};
 
@@ -199,7 +202,7 @@ fn clip(s: &str, max: usize) -> String {
 }
 
 /// The grammar of `lang` is loaded (a WebAssembly one may still be missing); parsing a missing grammar would panic.
-fn ensure_grammar(lang: SupportLang) -> Result<(), AstError> {
+pub(crate) fn ensure_grammar(lang: SupportLang) -> Result<(), AstError> {
     lang.grammar().load().map(|_| ()).map_err(|e| match e {
         GrammarError::NotInstalled { language } => AstError::GrammarNotInstalled(language),
         GrammarError::Invalid { language, reason } => AstError::GrammarInvalid(language, reason),
@@ -220,6 +223,19 @@ pub fn search(
     pattern: &str,
     limits: &Limits,
 ) -> Result<SearchResult, AstError> {
+    search_with(lang, source, pattern, limits, || {
+        Ok(Arc::new(Parsed::new(lang.ast_grep(source))))
+    })
+}
+
+/// [`search`] over a parse obtained by `parse` (called once, after the pattern was checked).
+pub(crate) fn search_with(
+    lang: SupportLang,
+    source: &str,
+    pattern: &str,
+    limits: &Limits,
+    parse: impl FnOnce() -> Result<Arc<Parsed>, AstError>,
+) -> Result<SearchResult, AstError> {
     check_size(source, limits)?;
     ensure_grammar(lang)?;
     let pat =
@@ -228,8 +244,8 @@ pub fn search(
     if pat.has_error() {
         return Err(AstError::BadPattern(lang.canonical_name()));
     }
-    let grep = lang.ast_grep(source);
-    let root = grep.root();
+    let parsed = parse()?;
+    let root = parsed.grep().root();
     let pos = Positions::new(source);
     let mut matches = Vec::new();
     let mut truncated = false;
@@ -276,11 +292,11 @@ pub fn search(
     Ok(SearchResult {
         matches,
         truncated,
-        has_parse_errors: has_error(&root),
+        has_parse_errors: parsed.has_error(),
     })
 }
 
-fn has_error<D: ast_grep_core::Doc>(root: &ast_grep_core::Node<'_, D>) -> bool {
+pub(crate) fn has_error<D: ast_grep_core::Doc>(root: &ast_grep_core::Node<'_, D>) -> bool {
     root.dfs().any(|n| n.is_error() || n.is_missing())
 }
 
@@ -290,13 +306,26 @@ pub fn outline(
     source: &str,
     limits: &Limits,
 ) -> Result<OutlineResult, AstError> {
+    outline_with(lang, source, limits, || {
+        Ok(Arc::new(Parsed::new(lang.ast_grep(source))))
+    })
+}
+
+/// [`outline`] over a parse obtained by `parse`.
+pub(crate) fn outline_with(
+    lang: SupportLang,
+    source: &str,
+    limits: &Limits,
+    parse: impl FnOnce() -> Result<Arc<Parsed>, AstError>,
+) -> Result<OutlineResult, AstError> {
     check_size(source, limits)?;
     ensure_grammar(lang)?;
+    let parsed = parse()?;
     let pos = Positions::new(source);
     let mut budget = limits.max_results;
     let mut truncated = false;
     let mut symbols = Vec::new();
-    for item in outline::outline(source, lang)
+    for item in outline::outline_of(parsed.grep(), source, lang)
         .into_iter()
         .filter(|i| !i.is_import)
     {
@@ -319,7 +348,7 @@ pub fn outline(
     Ok(OutlineResult {
         symbols,
         truncated,
-        has_parse_errors: has_error(&lang.ast_grep(source).root()),
+        has_parse_errors: parsed.has_error(),
     })
 }
 
@@ -403,6 +432,20 @@ pub fn rewrite(
     replacement: &str,
     limits: &Limits,
 ) -> Result<RewriteResult, AstError> {
+    rewrite_with(lang, source, pattern, replacement, limits, || {
+        Ok(Arc::new(Parsed::new(lang.ast_grep(source))))
+    })
+}
+
+/// [`rewrite`] over a parse obtained by `parse`.
+pub(crate) fn rewrite_with(
+    lang: SupportLang,
+    source: &str,
+    pattern: &str,
+    replacement: &str,
+    limits: &Limits,
+    parse: impl FnOnce() -> Result<Arc<Parsed>, AstError>,
+) -> Result<RewriteResult, AstError> {
     check_size(source, limits)?;
     ensure_grammar(lang)?;
     let pat =
@@ -417,8 +460,8 @@ pub fn rewrite(
     {
         return Err(AstError::UnknownVariable(unknown));
     }
-    let grep = lang.ast_grep(source);
-    let root = grep.root();
+    let parsed = parse()?;
+    let root = parsed.grep().root();
     let pos = Positions::new(source);
     let mut edits: Vec<RewriteEdit> = Vec::new();
     let (mut skipped_nested, mut truncated) = (0, false);
@@ -450,7 +493,7 @@ pub fn rewrite(
         cursor = e.span.end_byte;
     }
     new_text.push_str(&source[cursor..]);
-    let had_errors = has_error(&root);
+    let had_errors = parsed.has_error();
     let introduces =
         !edits.is_empty() && !had_errors && has_error(&lang.ast_grep(new_text.as_str()).root());
     Ok(RewriteResult {

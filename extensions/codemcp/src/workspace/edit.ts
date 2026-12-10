@@ -295,7 +295,7 @@ export async function astRewrite(a: Record<string, unknown>, c: ToolCtx, env: Ex
     if (snap.text.length > 1_048_576) continue;
     let r: { edits: { startByte: number; endByte: number; newText: string }[]; skippedNested: number; hasParseErrors: boolean; introducesParseErrors: boolean; truncated: boolean };
     try {
-      r = JSON.parse(ast.rewrite(lang, snap.text, String(a["pattern"]), typeof a["replacement"] === "string" ? a["replacement"] : "", max - total + 1)) as typeof r;
+      r = JSON.parse(ast.rewrite(lang, snap.text, String(a["pattern"]), typeof a["replacement"] === "string" ? a["replacement"] : "", max - total + 1, uri)) as typeof r;
     } catch (e) {
       const err = nativeFailure(e);
       if (isMissingGrammar(err)) {

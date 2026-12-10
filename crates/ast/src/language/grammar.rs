@@ -143,6 +143,7 @@ thread_local! {
 /// Sets the directory wasm grammars are read from (`<dir>/<file>`).
 pub fn set_grammar_dir(dir: PathBuf) {
     *GRAMMAR_DIR.write().unwrap_or_else(PoisonError::into_inner) = Some(dir);
+    crate::cache::invalidate_grammars();
 }
 
 fn module_path(file: &str) -> Option<PathBuf> {

@@ -181,7 +181,9 @@ pub fn install(lang: SupportLang, compressed: &[u8]) -> Result<(), InstallError>
         return Err(InstallError::NotWasm(lang.canonical_name()));
     };
     let dir = WasmGrammar::dir().ok_or(InstallError::NoDirectory)?;
-    install_compressed(g, &dir, compressed)
+    let installed = install_compressed(g, &dir, compressed);
+    crate::cache::invalidate_grammars();
+    installed
 }
 
 /// Maps a grammar load failure to its stable status word.

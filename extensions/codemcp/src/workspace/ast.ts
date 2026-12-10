@@ -1,7 +1,7 @@
 import { ProtocolError, type WorkspaceRoot } from "@codemcp/protocol";
 import type { ToolCtx } from "./catalog.js";
 import type { OutlineItem } from "./editor-api.js";
-import type { NativeApi } from "./native.js";
+import type { AstCacheHandle, NativeApi } from "./native.js";
 import { isReadable, readBoundary, resolveTarget, type ToolResult } from "./files.js";
 import { splitRelative } from "./fsguard.js";
 
@@ -10,9 +10,10 @@ export interface AstApi {
   languageFor(path: string): string | null;
   /** Canonical language name for a name or alias. */
   resolveLanguage(alias: string): string | null;
-  search(language: string, source: string, pattern: string, maxResults: number, maxSnippetChars: number): string;
-  outline(language: string, source: string, maxResults: number): string;
-  rewrite(language: string, source: string, pattern: string, replacement: string, maxResults: number): string;
+  /** `path` (root index and relative path) only lets the parse cache start from the previous version of the same file. */
+  search(language: string, source: string, pattern: string, maxResults: number, maxSnippetChars: number, path?: string): string;
+  outline(language: string, source: string, maxResults: number, path?: string): string;
+  rewrite(language: string, source: string, pattern: string, replacement: string, maxResults: number, path?: string): string;
   grammarStatus(): GrammarReport;
   installGrammar(language: string, compressed: Uint8Array): GrammarState;
 }
@@ -34,14 +35,14 @@ export interface GrammarReport {
 }
 
 /** Adapts the native module to [`AstApi`]; undefined when the module is unavailable or too old to have it. */
-export function astOf(api: NativeApi | undefined): AstApi | undefined {
+export function astOf(api: NativeApi | undefined, cache?: AstCacheHandle): AstApi | undefined {
   if (!api || typeof api.astSearch !== "function") return undefined;
   return {
     languageFor: (path) => api.astLanguageForPath(path),
     resolveLanguage: (alias) => api.astResolveLanguage(alias),
-    search: (l, s, p, m, n) => api.astSearch(l, s, p, m, n),
-    outline: (l, s, m) => api.astOutline(l, s, m),
-    rewrite: (l, s, p, r, m) => api.astRewrite(l, s, p, r, m),
+    search: (l, s, p, m, n, path) => (cache ? cache.search(l, s, p, m, n, path) : api.astSearch(l, s, p, m, n)),
+    outline: (l, s, m, path) => (cache ? cache.outline(l, s, m, path) : api.astOutline(l, s, m)),
+    rewrite: (l, s, p, r, m, path) => (cache ? cache.rewrite(l, s, p, r, m, path) : api.astRewrite(l, s, p, r, m)),
     grammarStatus: () => JSON.parse(api.astGrammarStatus()) as GrammarReport,
     installGrammar(language, compressed) {
       try {
@@ -136,7 +137,7 @@ export async function astSearch(a: Record<string, unknown>, c: ToolCtx): Promise
     if (src === undefined) { skipped++; continue; }
     let r: { matches: Record<string, unknown>[]; truncated: boolean; hasParseErrors: boolean };
     try {
-      r = JSON.parse(ast.search(lang, src, pattern, max - matches.length + 1, 300)) as typeof r;
+      r = JSON.parse(ast.search(lang, src, pattern, max - matches.length + 1, 300, `${rootIdx}:${rel}`)) as typeof r;
     } catch (e) {
       const err = nativeError(e);
       if (isMissingGrammar(err)) {
@@ -170,7 +171,7 @@ export async function outlineOf(c: ToolCtx, uri: string, rel: string): Promise<{
     const src = await sourceOf(c, uri);
     if (src !== undefined) {
       try {
-        const r = JSON.parse(c.ast.outline(lang, src, 2000)) as { symbols: OutlineItem[]; hasParseErrors: boolean };
+        const r = JSON.parse(c.ast.outline(lang, src, 2000, uri)) as { symbols: OutlineItem[]; hasParseErrors: boolean };
         return { outline: r.symbols, source: `ast:${lang}`, hasParseErrors: r.hasParseErrors };
       } catch (e) {
         const err = nativeError(e);
