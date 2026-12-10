@@ -110,6 +110,8 @@ function knownKind(k: string): string | undefined {
     case "debug": return tr("Debug session");
     case "browser": return tr("Browser session");
     case "chat_task": return tr("Chat task");
+    case "eval_kernel": return tr("Code kernel");
+    case "eval_cell": return tr("Code cell");
     case "managed_agent": return tr("Managed agent");
     default: return undefined;
   }

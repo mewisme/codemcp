@@ -24,6 +24,8 @@ import { changesList, type ChangeJournal } from "./changes.js";
 import { gitDraft, type GitDraftStore } from "./drafts.js";
 import { discoverSkills, readSkill } from "./skills.js";
 import { planEdits, type TextEdit } from "./textedit.js";
+import { evalInterrupt, evalReset, evalRun, evalSessions, evalStatus } from "./eval/tools.js";
+import type { EvalManager } from "./eval/manager.js";
 
 /** One workspace's private memory database (the NAPI MemoryStore). */
 export interface MemoryHandle {
@@ -75,6 +77,10 @@ export interface ToolCtx {
   processes: ProcessSupervisor;
   /** Debug sessions CodeMCP started or adopted. */
   debug: DebugRegistry;
+  /** Retained code kernels (eval); undefined when the host runs without them. */
+  eval?: EvalManager | undefined;
+  /** Whether a call still belongs to the active workspace activation (checked by eval after every wait); absent: always. */
+  leaseIs?: ((env: ExecutionEnvelope) => boolean) | undefined;
 }
 
 type Args = Record<string, unknown>;
@@ -517,6 +523,11 @@ export const CATALOG: Record<string, CatalogEntry> = {
   delete_path: { category: "write", run: deletePath },
   rename_path: { category: "write", run: renamePath },
   run_command: { category: "execute", run: runCommandTool },
+  eval: { category: "execute", run: evalRun },
+  eval_sessions: { category: "read", run: evalSessions },
+  eval_status: { category: "read", run: evalStatus },
+  eval_interrupt: { category: "control", run: evalInterrupt },
+  eval_reset: { category: "control", run: evalReset },
   debug_sessions: { category: "read", run: debugSessions },
   debug_launch: { category: "execute", run: debugLaunch },
   debug_adopt: { category: "control", run: debugAdopt },

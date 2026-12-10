@@ -1,0 +1,52 @@
+// Eval: retained Python and Bun kernels behind one manager. `createEvalHost` is the single place that decides which backends exist.
+import { join } from "node:path";
+import type { AssetHandle, EnsureOptions } from "../assets/types.js";
+import { BUN_WORKER_RELATIVE_PATH, bunResolverFromAssets, createBunBackend } from "./bun/index.js";
+import { EvalManager, type EvalLimits, type ToolBridge } from "./manager.js";
+import { BUNDLED_RUNNER, createPythonBackend, type PythonBackendDeps } from "./python/index.js";
+import type { EvalBackend, EvalRuntime } from "./types.js";
+
+export { EvalManager, DEFAULT_LIMITS, scrubReason, type EvalCall, type EvalLimits, type EvalManagerDeps, type EvalOutput, type SessionInfo, type StopOutcome, type ToolBridge } from "./manager.js";
+export { FRAME_VERSION, FrameDecoder, FrameError, encodeFrame } from "./frames.js";
+export { parseEvalArgs, parseSelector, type EvalArgs, type Selector } from "./sessions.js";
+export { evalInterrupt, evalReset, evalRun, evalSessions, evalStatus } from "./tools.js";
+export type { BackendStatus, EvalBackend, EvalLanguage, EvalRuntime } from "./types.js";
+
+export interface EvalHostDeps {
+  /** Private storage of this host (the extension's global storage); kernels get subdirectories of it. */
+  storageDir: string | undefined;
+  /** The extension's own folder: the bundled Python runner and the Bun worker are looked up below it. */
+  extensionDir: string;
+  /** The Asset Manager that provisions Bun; without it the JavaScript runtime reports itself unavailable. */
+  assets?: { ensure(id: string, o?: EnsureOptions): Promise<AssetHandle> } | undefined;
+  workspaceRoots?: (() => readonly string[]) | undefined;
+  isTrusted?: (() => boolean) | undefined;
+  /** Extra options of the Python backend (a configured interpreter, limits). */
+  python?: Partial<PythonBackendDeps> | undefined;
+  /** Replaces the real backends: test doubles only. */
+  backends?: Partial<Record<EvalRuntime, EvalBackend>> | undefined;
+  limits?: Partial<EvalLimits> | undefined;
+  baseEnv?: NodeJS.ProcessEnv | undefined;
+  /** Where the prelude's tool calls plug in; unset until the capability bridge exists. */
+  toolBridge?: ToolBridge | undefined;
+  now?: (() => number) | undefined;
+}
+
+/**
+ * The Eval manager with both real backends registered. Runtime states for the Center page come from `runtimes(signal)` on the
+ * result (state, version and a path-free reason per runtime); nothing is advertised as ready until its backend's probe says so.
+ */
+export function createEvalHost(deps: EvalHostDeps): EvalManager {
+  const unavailable: Parameters<typeof createBunBackend>[0]["resolveBun"] = () => Promise.resolve({ ok: false, state: "unavailable", reason: "the runtime manager is not available", retryable: false });
+  const backends: Partial<Record<EvalRuntime, EvalBackend>> = deps.backends ?? {
+    python: createPythonBackend({
+      runnerPath: join(deps.extensionDir, BUNDLED_RUNNER),
+      ...(deps.baseEnv !== undefined ? { env: deps.baseEnv } : {}),
+      ...(deps.workspaceRoots !== undefined ? { workspaceRoots: deps.workspaceRoots } : {}),
+      ...(deps.isTrusted !== undefined ? { trustWorkspace: deps.isTrusted } : {}),
+      ...deps.python,
+    }),
+    bun: createBunBackend({ resolveBun: deps.assets ? bunResolverFromAssets(deps.assets) : unavailable, workerPath: join(deps.extensionDir, BUN_WORKER_RELATIVE_PATH) }),
+  };
+  return new EvalManager({ backends, storageDir: deps.storageDir, baseEnv: deps.baseEnv, limits: deps.limits, now: deps.now, toolBridge: deps.toolBridge });
+}

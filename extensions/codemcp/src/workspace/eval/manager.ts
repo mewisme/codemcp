@@ -1,0 +1,729 @@
+// The Eval manager: sessions, authorization by owner, queues, lifecycle, operations and output. It never runs user code itself; a
+// backend owns each kernel's process. Every await is followed by a check that the workspace activation is still the one the call
+// belongs to, and a kernel never outlives that activation.
+import { randomBytes } from "node:crypto";
+import { mkdir, mkdtemp, readdir, rm, stat } from "node:fs/promises";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { ProtocolError, type ExecutionEnvelope } from "@codemcp/protocol";
+import type { ArtifactInfo, ArtifactStore } from "../artifacts.js";
+import type { HostResource } from "../operations.js";
+import type { Termination } from "../proctree.js";
+import { maskSecrets, secretValues } from "../redact.js";
+import { kernelEnv } from "./env.js";
+import { LIMITS, OutputCollector, type Chunk, type OutDisplay } from "./output.js";
+import { KernelRegistry, RunSlots, type ActiveCell, type Kernel } from "./registry.js";
+import { Tombstones, ownerOf, sessionKey, type EvalArgs, type Owner, type Selector, type SessionRef } from "./sessions.js";
+import { runtimeOf, type BackendStatus, type CellState, type EvalBackend, type EvalCellResult, type EvalRuntime, type KernelEvents, type KernelHandle } from "./types.js";
+
+export interface EvalLimits {
+  maxKernelsPerOwner: number;
+  maxKernelsTotal: number;
+  /** Cells running at the same time across all kernels; more wait their turn in order. */
+  maxConcurrentRuns: number;
+  maxQueuedPerKernel: number;
+  /** A kernel nobody used for this long is stopped. */
+  idleMs: number;
+  /** After a cell is asked to stop, how long the backend has to end it before the kernel's process tree is killed. */
+  graceMs: number;
+  startTimeoutMs: number;
+  maxFrameBytes: number;
+  /** How long and how many finished kernels and cells stay listed with their outcome. */
+  retainEndedMs: number;
+  maxEnded: number;
+}
+
+export const DEFAULT_LIMITS: EvalLimits = { maxKernelsPerOwner: 8, maxKernelsTotal: 16, maxConcurrentRuns: 4, maxQueuedPerKernel: 8, idleMs: 30 * 60_000, graceMs: 3000, startTimeoutMs: 90_000, maxFrameBytes: 1024 * 1024, retainEndedMs: 10 * 60_000, maxEnded: 40 };
+
+/**
+ * The one place where the prelude's tool calls plug in: given the call that runs a cell, returns what the kernel's `tool.*`
+ * helpers call. Unset, a cell that asks for a tool gets a typed `UnsupportedCapability` error, never a result.
+ */
+export type ToolBridge = (call: { env: ExecutionEnvelope; kernelId: string; cellId: string }) => NonNullable<KernelEvents["toolCall"]>;
+
+export interface EvalManagerDeps {
+  backends: Partial<Record<EvalRuntime, EvalBackend>>;
+  /** Private directory of this host (extension storage); kernels get subdirectories of it. Undefined: the system temp directory. */
+  storageDir: string | undefined;
+  baseEnv?: NodeJS.ProcessEnv | undefined;
+  limits?: Partial<EvalLimits> | undefined;
+  now?: (() => number) | undefined;
+  toolBridge?: ToolBridge | undefined;
+}
+
+/** One call to `eval`, with everything the manager must not take from the caller's arguments. */
+export interface EvalCall {
+  env: ExecutionEnvelope;
+  args: EvalArgs;
+  /** Absolute directory of the requested workspace root, resolved by the host. */
+  cwd: string;
+  /** Lifetime of the call: the deadline, a cancellation or the end of the lease aborts it. */
+  signal: AbortSignal;
+  /** Whether the call still belongs to the active workspace activation. */
+  isCurrent(): boolean;
+  artifacts: ArtifactStore | undefined;
+}
+
+export type EvalState = CellState;
+
+export interface EvalOutput {
+  runtime: EvalRuntime;
+  language: string;
+  sessionId: string;
+  /** Opaque name of the kernel; it grants nothing. */
+  kernelId: string;
+  state: EvalState;
+  exitCode?: number | null;
+  elapsedMs: number;
+  /** The kernel's globals from before this cell are gone (it died, was killed or was started fresh in place of one that ended). */
+  stateLost: boolean;
+  error?: { name: string; message: string; traceback?: string };
+  stdout: string;
+  stderr: string;
+  stdoutChars: number;
+  stderrChars: number;
+  stdoutTruncated: boolean;
+  stderrTruncated: boolean;
+  displays: OutDisplay[];
+  /** The order in which stdout, stderr and displays arrived (stream runs by character count, displays by index). */
+  chunks: Chunk[];
+  chunksTruncated: boolean;
+  artifactId?: string;
+  artifact?: ArtifactInfo;
+  warnings: string[];
+  termination?: { outcome: Termination["outcome"]; survivors: number };
+}
+
+export interface SessionInfo {
+  sessionId: string;
+  runtime: EvalRuntime;
+  root: number;
+  kernelId: string;
+  state: Kernel["state"];
+  persistent: boolean;
+  queued: number;
+  cells: number;
+  ageMs: number;
+  idleMs: number;
+  running?: { cellId: string; elapsedMs: number; language: string };
+}
+
+export interface StopOutcome {
+  /** A cell was running and was asked to stop. */
+  stopped: boolean;
+  /** `confirmed` when its process tree is demonstrably gone or the backend ended the cell on its own, `unknown` when that could not be shown. */
+  outcome: "ended" | "killed" | "survivors" | "unknown";
+  termination?: { outcome: Termination["outcome"]; survivors: number };
+}
+
+const THROWAWAY = "throwaway";
+const TIMEOUT_SLACK_MS = 300;
+const hex = (n: number): string => randomBytes(n).toString("hex");
+const noop = (): void => undefined;
+const delay = (ms: number): Promise<void> => new Promise((r) => setTimeout(r, ms).unref());
+
+function anySignal(...signals: AbortSignal[]): AbortSignal {
+  const ac = new AbortController();
+  for (const s of signals) {
+    if (s.aborted) {
+      ac.abort();
+      break;
+    }
+    s.addEventListener("abort", () => ac.abort(), { once: true });
+  }
+  return ac.signal;
+}
+
+/** Text from a backend that may carry a path: kept short and without absolute locations. */
+export function scrubReason(text: string): string {
+  return text.replace(/[A-Za-z]:[\\/][^\s"'`)\]]*/g, "<path>").replace(/(^|[\s"'(=])\/(?:[\w.@~+-]+\/)+[\w.@~+-]*/g, "$1<path>").replace(/\\\\[^\s"']+/g, "<path>").slice(0, 240);
+}
+
+const termView = (t: Termination | undefined): { outcome: Termination["outcome"]; survivors: number } | undefined => (t ? { outcome: t.outcome, survivors: t.survivors } : undefined);
+
+function statusOf(p: Promise<BackendStatus>, runtime: EvalRuntime): Promise<BackendStatus> {
+  return p.then(
+    (s) => ({ ...s, ...(s.reason !== undefined ? { reason: scrubReason(s.reason) } : {}) }),
+    () => ({ runtime, state: "unavailable" as const, reason: "the runtime could not be checked", retryable: true }),
+  );
+}
+
+export class EvalManager {
+  readonly limits: EvalLimits;
+  private readonly registry: KernelRegistry;
+  private readonly slots: RunSlots;
+  private readonly tombstones = new Tombstones();
+  private readonly now: () => number;
+  private readonly baseEnv: NodeJS.ProcessEnv;
+  private readonly ended: { resource: HostResource; endedAt: number }[] = [];
+  private readonly probes = new Map<EvalRuntime, { at: number; status: BackendStatus }>();
+  private readonly sweeper: NodeJS.Timeout;
+  /** Bumped when the activation ends: calls that started earlier are refused from then on. */
+  private epoch = 0;
+  private baseDir: Promise<string> | undefined;
+  private disposed = false;
+  /** Highest attempt seen per (principal, agent) lineage: an older attempt never gets a kernel again. */
+  private readonly attempts = new Map<string, number>();
+
+  constructor(private readonly deps: EvalManagerDeps) {
+    this.limits = { ...DEFAULT_LIMITS, ...deps.limits };
+    this.registry = new KernelRegistry({ maxKernelsPerOwner: this.limits.maxKernelsPerOwner, maxKernelsTotal: this.limits.maxKernelsTotal, maxQueuedPerKernel: this.limits.maxQueuedPerKernel });
+    this.slots = new RunSlots(this.limits.maxConcurrentRuns);
+    this.now = deps.now ?? Date.now;
+    this.baseEnv = deps.baseEnv ?? process.env;
+    this.sweeper = setInterval(() => void this.sweepIdle(), Math.max(1000, Math.min(60_000, this.limits.idleMs / 2)));
+    this.sweeper.unref();
+  }
+
+  // ---- runtimes -------------------------------------------------------------------------------------------------------
+
+  /** State of every runtime as the backends report it (path-free); cached for a few seconds. */
+  async runtimes(signal: AbortSignal): Promise<BackendStatus[]> {
+    return Promise.all((["python", "bun"] as const).map((r) => this.probe(r, signal)));
+  }
+
+  private async probe(runtime: EvalRuntime, signal: AbortSignal): Promise<BackendStatus> {
+    const backend = this.deps.backends[runtime];
+    if (!backend) return { runtime, state: "unsupported", reason: "this runtime is not part of this build of the extension" };
+    const hit = this.probes.get(runtime);
+    if (hit && this.now() - hit.at < (hit.status.state === "ready" ? 5000 : 1000)) return hit.status;
+    const status = await statusOf(backend.probe(anySignal(signal, AbortSignal.timeout(10_000))), runtime);
+    this.probes.set(runtime, { at: this.now(), status });
+    return status;
+  }
+
+  // ---- running cells --------------------------------------------------------------------------------------------------
+
+  async run(call: EvalCall): Promise<EvalOutput> {
+    const { env, args } = call;
+    const runtime = runtimeOf(args.language);
+    const backend = this.deps.backends[runtime];
+    if (!backend) throw new ProtocolError("UnsupportedCapability", `the ${runtime} runtime is not available in this build`);
+    const live = this.guard(call);
+    live();
+    const owner = ownerOf(env);
+    await this.rollover(owner);
+    live();
+    const ref: SessionRef = { runtime, sessionId: args.persistent ? (args.sessionId as string) : `${THROWAWAY}-${hex(6)}`, root: args.root };
+    const kernel = await this.acquire(call, owner, ref, live);
+    if (kernel.queued >= this.limits.maxQueuedPerKernel) throw new ProtocolError("RateLimited", `this session already has ${this.limits.maxQueuedPerKernel} cells waiting; wait for them or interrupt the running one`);
+    kernel.queued++;
+    const epoch = kernel.epoch;
+    const turn = kernel.tail.then(() => this.turn(kernel, backend, call, epoch, live));
+    kernel.tail = turn.then(noop, noop);
+    try {
+      return await turn;
+    } finally {
+      // A throw-away kernel is gone with its cell; a kernel that never got to start (the call ended while it waited) is not kept.
+      if (!kernel.persistent || (kernel.state === "starting" && kernel.handle === undefined && kernel.starting === undefined && kernel.queued === 0 && kernel.current === undefined)) await this.disposeKernel(kernel, false);
+    }
+  }
+
+  /** Throws when the call no longer belongs to the live workspace activation. */
+  private guard(call: EvalCall): () => void {
+    const epoch = this.epoch;
+    return () => {
+      if (this.disposed || epoch !== this.epoch || !call.isCurrent()) throw new ProtocolError("WorkspaceChanged", "the workspace activation ended; the eval call was dropped");
+    };
+  }
+
+  private async rollover(owner: Owner): Promise<void> {
+    if (owner.agentId === undefined || owner.attempt === undefined) return;
+    const line = [owner.workspaceIdentity, owner.generation, owner.principal, owner.agentId].join("\u0000");
+    const seen = this.attempts.get(line) ?? -1;
+    if (owner.attempt < seen) throw new ProtocolError("Conflict", "a newer attempt of this managed agent is running; this one's eval kernels ended");
+    this.attempts.set(line, owner.attempt);
+    for (const k of this.registry.lineage(owner)) if ((k.owner.attempt ?? -1) < owner.attempt) await this.disposeKernel(k, false);
+  }
+
+  private async acquire(call: EvalCall, owner: Owner, ref: SessionRef, live: () => void): Promise<Kernel> {
+    for (;;) {
+      live();
+      const found = this.registry.find(owner, ref);
+      if (found && found.state !== "disposing" && found.state !== "dead") return found;
+      const victim = this.registry.room(owner);
+      if (victim) {
+        await this.disposeKernel(victim, victim.persistent ? "its kernel was stopped to make room for another one" : false);
+        continue;
+      }
+      const persistent = call.args.persistent;
+      const k: Kernel = {
+        id: `ek-${hex(8)}`,
+        owner,
+        runtime: ref.runtime,
+        session: ref,
+        key: sessionKey(owner, ref),
+        persistent,
+        state: "starting",
+        handle: undefined,
+        starting: undefined,
+        current: undefined,
+        queued: 0,
+        tail: Promise.resolve(),
+        epoch: 0,
+        cwd: call.cwd,
+        dir: "",
+        createdAt: this.now(),
+        lastUsed: this.now(),
+        cells: 0,
+        life: new AbortController(),
+        parentId: call.env.operationId,
+        disposing: undefined,
+      };
+      this.lost.set(k.id, persistent ? this.tombstones.take(k.key) : undefined);
+      this.registry.add(k);
+      return k;
+    }
+  }
+
+  /** Why a session's earlier kernel is gone, to be told with the first cell of its successor. */
+  private readonly lost = new Map<string, string | undefined>();
+
+  private async turn(k: Kernel, backend: EvalBackend, call: EvalCall, epoch: number, live: () => void): Promise<EvalOutput> {
+    k.queued--;
+    if (call.signal.aborted) throw new ProtocolError("Cancelled", "the call was cancelled before its cell started");
+    if (k.epoch !== epoch) throw new ProtocolError("Cancelled", "the session was reset before this cell started");
+    live();
+    if (k.state === "dead" || k.state === "disposing") throw new ProtocolError("Conflict", "the kernel of this session ended during an earlier cell and its state is lost; run the cell again to start a fresh kernel");
+    const release = await this.slots.acquire(call.signal);
+    try {
+      live();
+      return await this.execute(k, backend, call, live);
+    } finally {
+      release();
+    }
+  }
+
+  private async execute(k: Kernel, backend: EvalBackend, call: EvalCall, live: () => void): Promise<EvalOutput> {
+    const { env, args } = call;
+    const handle = await this.ensureStarted(k, backend, call, live);
+    live();
+    let warned: string | undefined;
+    const earlier = this.lost.get(k.id);
+    if (earlier !== undefined) {
+      warned = `the earlier kernel of this session ended (${earlier}); this cell ran in a new kernel, so earlier globals are gone`;
+      this.lost.set(k.id, undefined);
+    }
+    if (args.reset && k.cells > 0) {
+      try {
+        await handle.reset();
+      } catch {
+        await this.disposeKernel(k, false, "failed");
+        throw new ProtocolError("Internal", "the kernel could not be reset and was stopped; run the cell again to start a new one");
+      }
+    }
+    const cellId = `evc-${hex(8)}`;
+    const abort = new AbortController();
+    const started = this.now();
+    let settle: () => void = noop;
+    let force: (r: EvalCellResult) => void = noop;
+    const forced = new Promise<EvalCellResult>((resolve) => (force = resolve));
+    const cell: ActiveCell = { id: cellId, operationId: env.operationId, title: args.title, language: args.language, startedAt: started, abort, stopReason: undefined, settled: new Promise<void>((r) => (settle = r)), force, termination: undefined, killed: false, killing: undefined, escalating: false };
+    const secrets = secretValues(this.baseEnv);
+    const spill = call.artifacts?.writer(env, "eval", LIMITS.inlineBytes);
+    const collector = new OutputCollector(secrets, spill);
+    const events: KernelEvents = {
+      stdout: (t) => collector.stdout(t),
+      stderr: (t) => collector.stderr(t),
+      display: (d) => collector.display(d),
+      status: noop,
+      toolCall: this.deps.toolBridge ? this.deps.toolBridge({ env, kernelId: k.id, cellId }) : () => Promise.reject(new ProtocolError("UnsupportedCapability", "calling CodeMCP tools from eval cells is not available yet")),
+    };
+    k.current = cell;
+    k.state = "running";
+    k.cells++;
+    k.lastUsed = this.now();
+    const onCallAbort = (): void => void this.stopCell(k, cell, "call");
+    call.signal.addEventListener("abort", onCallAbort, { once: true });
+    const timer = setTimeout(() => void this.stopCell(k, cell, "timeout"), args.timeoutMs + TIMEOUT_SLACK_MS);
+    timer.unref();
+    void handle.exited.then(() => {
+      // A kernel that went away while a cell ran: the backend should say so; if it does not, the wait is ended here.
+      if (k.current === cell) void delay(1000).then(() => k.current === cell && cell.force({ state: "died", stateLost: true, elapsedMs: this.now() - started }));
+    });
+    let result: EvalCellResult;
+    let broken = false;
+    try {
+      const run = handle
+        .execute({ cellId, language: args.language, code: args.code, ...(args.title !== undefined ? { title: args.title } : {}), cwd: k.cwd, timeoutMs: args.timeoutMs }, events, abort.signal)
+        .catch((): EvalCellResult => {
+          broken = true;
+          return { state: "failed", error: { name: "KernelProtocolError", message: "the kernel broke the control protocol and was stopped" }, stateLost: true, elapsedMs: this.now() - started };
+        });
+      result = await Promise.race([run, forced]);
+      // A kill started by a stop or by the end of the activation is finished (and its outcome known) before the cell is settled.
+      if (cell.killing) cell.termination = await cell.killing;
+    } finally {
+      clearTimeout(timer);
+      call.signal.removeEventListener("abort", onCallAbort);
+      k.current = undefined;
+      settle();
+    }
+    if (broken) await this.disposeKernel(k, k.persistent ? "its kernel broke the control protocol and was stopped" : false, "failed");
+    const out = await this.finish(k, call, cell, result, collector, warned, secrets);
+    live();
+    return out;
+  }
+
+  private async finish(k: Kernel, call: EvalCall, cell: ActiveCell, raw: EvalCellResult, collector: OutputCollector, warned: string | undefined, secrets: string[]): Promise<EvalOutput> {
+    let state: CellState = raw.state;
+    if (cell.stopReason === "timeout" && state === "cancelled") state = "timedOut";
+    // The backend saw its kernel die because the kill that follows a stop took it: the stop is what happened.
+    if (cell.killed && state === "died" && cell.stopReason !== undefined && cell.stopReason !== "dispose") state = cell.stopReason === "timeout" ? "timedOut" : "cancelled";
+    let stateLost = raw.stateLost;
+    let termination = raw.termination ?? cell.termination;
+    // The kernel was killed (by this manager, the operations list or the end of the activation): its globals are gone.
+    const killed = cell.killed || k.state === "disposing";
+    if (state === "died" && !killed) {
+      // The process went away under the cell: nothing is replayed, the session starts empty next time.
+      termination ??= await this.disposeKernel(k, k.persistent ? "its kernel process ended during a cell" : false, "failed");
+    } else if (!killed) {
+      k.state = "ready";
+      k.lastUsed = this.now();
+    }
+    if (state === "died" || killed) stateLost = true;
+    const collected = await collector.finish();
+    const warnings = [...collected.warnings];
+    if (warned !== undefined) {
+      stateLost = true;
+      warnings.push(warned);
+    }
+    if (state === "cancelled" || state === "timedOut") warnings.push(stateLost ? "the cell was stopped and the kernel with it: its globals are gone" : "the cell was interrupted; globals it set before that remain");
+    if (state === "died") warnings.push("the kernel died while the cell ran; the cell was NOT run again and the session's globals are gone");
+    if (termination !== undefined && termination.outcome !== "gone") warnings.push(termination.outcome === "survivors" ? `stopping left ${termination.survivors} process(es) running` : "it could not be confirmed that every process of the kernel stopped");
+    this.recordEnded(this.cellResource(k, cell, state, termination));
+    const error = raw.error === undefined ? undefined : { name: maskSecrets(raw.error.name, secrets).slice(0, 200), message: maskSecrets(raw.error.message, secrets).slice(0, 4000), ...(raw.error.traceback !== undefined ? { traceback: maskSecrets(raw.error.traceback, secrets).slice(0, 16_000) } : {}) };
+    const artifact = collected.artifact;
+    const tv = termView(termination);
+    return {
+      runtime: k.runtime,
+      language: call.args.language,
+      sessionId: k.persistent ? k.session.sessionId : THROWAWAY,
+      kernelId: k.id,
+      state,
+      ...(raw.exitCode !== undefined ? { exitCode: raw.exitCode } : {}),
+      elapsedMs: raw.elapsedMs,
+      stateLost,
+      ...(error ? { error } : {}),
+      stdout: collected.stdout,
+      stderr: collected.stderr,
+      stdoutChars: collected.stdoutChars,
+      stderrChars: collected.stderrChars,
+      stdoutTruncated: collected.stdoutTruncated,
+      stderrTruncated: collected.stderrTruncated,
+      displays: collected.displays,
+      chunks: collected.chunks,
+      chunksTruncated: collected.chunksTruncated,
+      ...(artifact !== undefined && artifact.state !== "failed" ? { artifactId: artifact.id } : {}),
+      ...(artifact !== undefined ? { artifact } : {}),
+      warnings,
+      ...(tv ? { termination: tv } : {}),
+    };
+  }
+
+  private async ensureStarted(k: Kernel, backend: EvalBackend, call: EvalCall, live: () => void): Promise<KernelHandle> {
+    if (k.handle) return k.handle;
+    k.starting ??= this.start(k, backend, call, live);
+    try {
+      return await k.starting;
+    } catch (e) {
+      k.starting = undefined;
+      await this.disposeKernel(k, false);
+      throw e instanceof ProtocolError ? e : new ProtocolError("Internal", "the kernel could not be started");
+    }
+  }
+
+  private async start(k: Kernel, backend: EvalBackend, call: EvalCall, live: () => void): Promise<KernelHandle> {
+    const status = await this.probe(k.runtime, call.signal);
+    live();
+    if (status.state !== "ready") throw new ProtocolError("UnsupportedCapability", `the ${k.runtime} runtime is ${status.state}${status.reason ? `: ${status.reason}` : ""}${status.retryable ? " (try again later)" : ""}`);
+    k.dir = await this.makeDir();
+    const nonce = hex(16);
+    const signal = anySignal(k.life.signal, call.signal, AbortSignal.timeout(this.limits.startTimeoutMs));
+    const handle = await backend.start({ runtime: k.runtime, cwd: k.cwd, dir: k.dir, env: kernelEnv(this.baseEnv), nonce, maxFrameBytes: this.limits.maxFrameBytes }, signal);
+    if (k.state === "disposing" || this.disposed) {
+      await handle.dispose().catch(noop);
+      throw new ProtocolError("Cancelled", "the kernel was stopped while it started");
+    }
+    k.handle = handle;
+    k.starting = undefined;
+    void handle.exited.then(() => {
+      // A kernel that exits while idle is gone for good; the next cell says so and starts a new one.
+      if (k.handle === handle && k.current === undefined && k.state !== "disposing" && k.state !== "dead") void this.disposeKernel(k, k.persistent ? "its kernel process ended while idle" : false);
+    });
+    return handle;
+  }
+
+  private async baseDirectory(): Promise<string> {
+    this.baseDir ??= (async () => {
+      const root = this.deps.storageDir === undefined ? await mkdtemp(join(tmpdir(), "codemcp-eval-")) : join(this.deps.storageDir, "eval");
+      if (this.deps.storageDir !== undefined) {
+        await mkdir(root, { recursive: true, mode: 0o700 });
+        await sweepOld(root, this.now());
+      }
+      const mine = join(root, `host-${hex(8)}`);
+      await mkdir(mine, { recursive: true, mode: 0o700 });
+      return mine;
+    })();
+    return this.baseDir;
+  }
+
+  private async makeDir(): Promise<string> {
+    const dir = join(await this.baseDirectory(), `k-${hex(8)}`);
+    await mkdir(dir, { mode: 0o700 });
+    return dir;
+  }
+
+  // ---- stopping ---------------------------------------------------------------------------------------------------------
+
+  /** Asks the running cell to stop; when the backend does not end it within the grace period, kills the kernel's process tree. */
+  private stopCell(k: Kernel, cell: ActiveCell, reason: NonNullable<ActiveCell["stopReason"]>): Promise<void> {
+    if (k.current !== cell) return cell.settled;
+    cell.stopReason ??= reason;
+    if (k.state === "running") k.state = "interrupting";
+    cell.abort.abort();
+    if (!cell.escalating) {
+      cell.escalating = true;
+      const t = setTimeout(() => {
+        if (k.current !== cell) return;
+        void this.disposeKernel(k, k.persistent ? "it was killed because a cell did not stop in time" : false, "killed").then((term) => {
+          cell.termination = term;
+          cell.force({ state: cell.stopReason === "timeout" ? "timedOut" : "cancelled", stateLost: true, ...(term ? { termination: term } : {}), elapsedMs: this.now() - cell.startedAt });
+        });
+      }, this.limits.graceMs);
+      t.unref();
+      void cell.settled.then(() => clearTimeout(t));
+    }
+    return cell.settled;
+  }
+
+  /** Stops a kernel's running cell on behalf of its owner. */
+  private async stopOutcome(k: Kernel, reason: NonNullable<ActiveCell["stopReason"]>): Promise<StopOutcome> {
+    const cell = k.current;
+    if (!cell) return { stopped: false, outcome: "ended" };
+    await Promise.race([this.stopCell(k, cell, reason), delay(this.limits.graceMs + 20_000)]);
+    const t = cell.termination;
+    if (!t) return { stopped: true, outcome: k.current === cell || cell.killed ? "unknown" : "ended" };
+    return { stopped: true, outcome: t.outcome === "gone" ? "killed" : t.outcome, termination: termView(t)! };
+  }
+
+  /**
+   * Stops a kernel and its whole process tree and forgets it. `tombstone` is what the session's next cell is told (false: the
+   * session ended on purpose and nothing is said); `kind` says how the end is listed in operations. Safe to call twice; the
+   * second call waits for the first.
+   */
+  disposeKernel(k: Kernel, tombstone: string | false, kind: "normal" | "failed" | "killed" = "normal"): Promise<Termination | undefined> {
+    if (k.disposing) return k.disposing as Promise<Termination | undefined>;
+    const p = (async (): Promise<Termination | undefined> => {
+      k.state = "disposing";
+      k.life.abort();
+      // The session's next cell is told why, even when it arrives while the process is still being stopped.
+      if (tombstone !== false && !this.disposed) this.tombstones.set(k.key, tombstone);
+      if (k.current) {
+        k.current.stopReason ??= "dispose";
+        k.current.abort.abort();
+      }
+      let termination: Termination | undefined;
+      try {
+        const h = k.handle ?? (k.starting ? await Promise.race([k.starting.catch(() => undefined), delay(10_000).then(() => undefined)]) : undefined);
+        termination = await h?.dispose();
+      } catch {
+        termination = { outcome: "unknown", survivors: 0, method: process.platform === "win32" ? "taskkill" : "process-group" };
+      }
+      if (k.dir !== "") await rm(k.dir, { recursive: true, force: true, maxRetries: 3, retryDelay: 50 }).catch(noop);
+      this.registry.remove(k);
+      this.lost.delete(k.id);
+      if (k.cells > 0) this.recordEnded(this.endedKernel(k, termination, kind));
+      return termination;
+    })();
+    k.disposing = p;
+    if (k.current) {
+      k.current.killed = true;
+      k.current.killing = p;
+    }
+    return p;
+  }
+
+  private async sweepIdle(): Promise<void> {
+    const cutoff = this.now() - this.limits.idleMs;
+    for (const k of this.registry.all()) if (k.state === "ready" && k.current === undefined && k.queued === 0 && k.lastUsed <= cutoff) await this.disposeKernel(k, k.persistent ? "it was stopped after being idle" : false);
+  }
+
+  /** Runs the idle check now (also on a timer). */
+  sweep(): Promise<void> {
+    return this.sweepIdle();
+  }
+
+  /** The workspace activation ended (lease change, deactivation, window close): every kernel and its processes stop, and pending calls are refused. */
+  async fence(): Promise<void> {
+    this.epoch++;
+    this.tombstones.clear();
+    this.attempts.clear();
+    await Promise.all(this.registry.all().map((k) => this.disposeKernel(k, false)));
+    this.ended.length = 0;
+    this.probes.clear();
+  }
+
+  /** Disposes everything and the private directory; the manager is unusable afterwards. */
+  async dispose(): Promise<void> {
+    clearInterval(this.sweeper);
+    await this.fence();
+    this.disposed = true;
+    if (this.baseDir) await this.baseDir.then((d) => rm(d, { recursive: true, force: true, maxRetries: 3, retryDelay: 50 }), noop).catch(noop);
+  }
+
+  // ---- management by the owner --------------------------------------------------------------------------------------------
+
+  private info(k: Kernel): SessionInfo {
+    return {
+      sessionId: k.persistent ? k.session.sessionId : THROWAWAY,
+      runtime: k.runtime,
+      root: k.session.root,
+      kernelId: k.id,
+      state: k.state,
+      persistent: k.persistent,
+      queued: k.queued,
+      cells: k.cells,
+      ageMs: this.now() - k.createdAt,
+      idleMs: k.current ? 0 : this.now() - k.lastUsed,
+      ...(k.current ? { running: { cellId: k.current.id, elapsedMs: this.now() - k.current.startedAt, language: k.current.language } } : {}),
+    };
+  }
+
+  /** The caller's own kernels. */
+  sessions(env: ExecutionEnvelope): SessionInfo[] {
+    return this.registry.listOwned(ownerOf(env)).filter((k) => k.state !== "disposing").map((k) => this.info(k));
+  }
+
+  /** One of the caller's sessions, or undefined (also for another owner's: nothing says it exists). */
+  session(env: ExecutionEnvelope, sel: Selector): SessionInfo | undefined {
+    const k = sel.runtime === undefined ? undefined : this.registry.find(ownerOf(env), { runtime: sel.runtime, sessionId: sel.sessionId, root: sel.root });
+    return k && k.state !== "disposing" ? this.info(k) : undefined;
+  }
+
+  counts(): { kernels: number; runningCells: number; waitingForSlot: number } {
+    return { kernels: this.registry.live(), runningCells: this.slots.active, waitingForSlot: this.slots.waiting };
+  }
+
+  async interrupt(env: ExecutionEnvelope, sel: Selector & { runtime: EvalRuntime }): Promise<StopOutcome & { found: boolean }> {
+    const k = this.registry.find(ownerOf(env), { runtime: sel.runtime, sessionId: sel.sessionId, root: sel.root });
+    if (!k || k.state === "disposing") return { found: false, stopped: false, outcome: "ended" };
+    return { found: true, ...(await this.stopOutcome(k, "interrupted")) };
+  }
+
+  /** Fresh globals for one of the caller's sessions: the running cell stops, waiting cells are dropped, then the kernel restarts empty. */
+  async reset(env: ExecutionEnvelope, sel: Selector & { runtime: EvalRuntime }): Promise<StopOutcome & { found: boolean }> {
+    const owner = ownerOf(env);
+    const ref = { runtime: sel.runtime, sessionId: sel.sessionId, root: sel.root };
+    this.tombstones.take(sessionKey(owner, ref));
+    const k = this.registry.find(owner, ref);
+    if (!k || k.state === "disposing") return { found: false, stopped: false, outcome: "ended" };
+    k.epoch++;
+    const stop = await this.stopOutcome(k, "reset");
+    const p = k.tail.then(async () => {
+      if (k.handle && k.state !== "dead" && k.state !== "disposing") {
+        try {
+          await k.handle.reset();
+          this.lost.set(k.id, undefined);
+        } catch {
+          await this.disposeKernel(k, false);
+          throw new ProtocolError("Internal", "the kernel could not be reset and was stopped; the next cell starts a new one");
+        }
+      }
+    });
+    k.tail = p.then(noop, noop);
+    await p;
+    return { found: true, ...stop };
+  }
+
+  // ---- operations -------------------------------------------------------------------------------------------------------
+
+  private cellResource(k: Kernel, c: ActiveCell, state: CellState | "running", t: Termination | undefined): HostResource {
+    const live = state === "running";
+    const stopping = live && k.state === "interrupting";
+    const mapped = live ? (stopping ? "terminating" : "running") : state === "completed" ? "completed" : t !== undefined && t.outcome !== "gone" ? "unknown" : state === "cancelled" ? "cancelled" : "failed";
+    const cancel: HostResource["cancel"] = t ? (t.outcome === "gone" ? "confirmed" : "unknown") : c.stopReason === undefined ? "none" : live ? "requested" : "confirmed";
+    return {
+      kind: "eval_cell",
+      id: c.id,
+      tool: "eval",
+      principal: k.owner.principal,
+      generation: k.owner.generation,
+      state: mapped,
+      startedAt: c.startedAt,
+      updatedAt: this.now(),
+      cancel,
+      summary: `${k.runtime} cell${c.title ? `: ${c.title}` : ""}`.slice(0, 80),
+      parentId: c.operationId,
+      owner: "mcp",
+      cancellable: live && !stopping,
+      terminable: live,
+    };
+  }
+
+  private kernelResource(k: Kernel, state: string, cancel: HostResource["cancel"], live: boolean): HostResource {
+    return { kind: "eval_kernel", id: k.id, tool: "eval", principal: k.owner.principal, generation: k.owner.generation, state, startedAt: k.createdAt, updatedAt: this.now(), cancel, summary: `${k.runtime} kernel ${k.persistent ? k.session.sessionId : THROWAWAY}`.slice(0, 80), parentId: k.parentId, owner: "mcp", cancellable: false, terminable: live && state === "running" };
+  }
+
+  private endedKernel(k: Kernel, t: Termination | undefined, kind: "normal" | "failed" | "killed"): HostResource {
+    const unproven = t !== undefined && t.outcome !== "gone";
+    return this.kernelResource(k, unproven ? "unknown" : kind === "failed" ? "failed" : kind === "killed" ? "cancelled" : "completed", t === undefined ? "none" : unproven ? "unknown" : "confirmed", false);
+  }
+
+  private recordEnded(r: HostResource): void {
+    const cutoff = this.now() - this.limits.retainEndedMs;
+    while (this.ended.length > 0 && (this.ended[0]!.endedAt < cutoff || this.ended.length >= this.limits.maxEnded)) this.ended.shift();
+    this.ended.push({ resource: r, endedAt: this.now() });
+  }
+
+  /** Kernels and cells of one activation as long-lived resources: kernels are listed while they work, cells while they run, both with their outcome afterwards. */
+  resources(generation: number): HostResource[] {
+    const out: HostResource[] = [];
+    for (const k of this.registry.all()) {
+      if (k.owner.generation !== generation) continue;
+      if (k.current !== undefined || k.state === "starting") out.push(this.kernelResource(k, k.state === "interrupting" || k.state === "disposing" ? "terminating" : "running", k.state === "interrupting" ? "requested" : "none", true));
+      if (k.current) out.push(this.cellResource(k, k.current, "running", undefined));
+    }
+    const cutoff = this.now() - this.limits.retainEndedMs;
+    for (const e of this.ended) if (e.resource.generation === generation && e.endedAt >= cutoff) out.push(e.resource);
+    return out;
+  }
+
+  /** The trusted operations UI stops a kernel or a cell of any owner of this activation. Idempotent. */
+  async stopResource(generation: number, kind: "eval_kernel" | "eval_cell", id: string): Promise<{ state: string; cancel: string; confirmed: boolean }> {
+    const k = kind === "eval_kernel" ? this.registry.findAny(id) : this.registry.all().find((x) => x.current?.id === id);
+    if (k !== undefined && k.owner.generation === generation) {
+      if (kind === "eval_kernel") {
+        const had = k.handle !== undefined || k.starting !== undefined;
+        const t = await this.disposeKernel(k, k.persistent ? "it was stopped from the operations list" : false, "killed");
+        const proven = t === undefined ? !had : t.outcome === "gone";
+        return { state: proven ? "cancelled" : "unknown", cancel: proven ? "confirmed" : "unknown", confirmed: proven };
+      }
+      const s = await this.stopOutcome(k, "interrupted");
+      const confirmed = s.outcome === "ended" || s.outcome === "killed";
+      return { state: confirmed ? "cancelled" : s.outcome === "unknown" ? "terminating" : "unknown", cancel: confirmed ? "confirmed" : "unknown", confirmed };
+    }
+    const past = this.ended.find((e) => e.resource.id === id && e.resource.kind === kind && e.resource.generation === generation)?.resource;
+    if (past) return { state: past.state, cancel: past.cancel, confirmed: past.state !== "unknown" };
+    throw new ProtocolError("InvalidRequest", "no such eval resource");
+  }
+
+  /** Counts for tests and diagnostics. */
+  stats(): { kernels: number; ended: number; tombstones: number } {
+    return { kernels: this.registry.size, ended: this.ended.length, tombstones: this.tombstones.size };
+  }
+}
+
+/** Leftovers of hosts that crashed (older than a day) are removed; a live window keeps its own fresh directory. */
+async function sweepOld(root: string, now: number): Promise<void> {
+  try {
+    for (const name of await readdir(root)) {
+      if (!name.startsWith("host-")) continue;
+      const p = join(root, name);
+      if (now - (await stat(p)).mtimeMs > 24 * 60 * 60_000) await rm(p, { recursive: true, force: true });
+    }
+  } catch {
+    /* nothing to sweep */
+  }
+}
+

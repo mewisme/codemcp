@@ -296,6 +296,8 @@
   "Cloudflare refused the connector": "Cloudflare refused the connector",
   "Cloudflare refused the tunnel token": "Cloudflare refused the tunnel token",
   "Cloudflare region": "Cloudflare region",
+  "Code cell": "Code cell",
+  "Code kernel": "Code kernel",
   "CodeMCP": "CodeMCP",
   "CodeMCP Control Center": "CodeMCP Control Center",
   "CodeMCP OAuth connection": "CodeMCP OAuth connection",

@@ -41,6 +41,8 @@
   "Provider": "Nhà cung cấp",
   "An external chat service you sign in to yourself (ChatGPT Web, Claude Chat).": "Dịch vụ trò chuyện bên ngoài mà bạn tự đăng nhập (ChatGPT Web, Claude Chat).",
   "Chat task": "Tác vụ trò chuyện",
+  "Code kernel": "Kernel chạy mã",
+  "Code cell": "Ô mã đang chạy",
   "A workflow where a person sends each prompt in a provider's chat and hands the reply back.": "Quy trình trong đó một người tự gửi từng lời nhắc trong cuộc trò chuyện của nhà cung cấp rồi đưa câu trả lời trở lại.",
   "Browser": "Trình duyệt",
   "A runtime adapter CodeMCP drives for browser tools: the editor's Integrated Browser, or an installed browser you turned on.": "Bộ điều hợp mà CodeMCP điều khiển cho các công cụ trình duyệt: Trình duyệt tích hợp của trình soạn thảo hoặc một trình duyệt đã cài mà bạn đã bật.",

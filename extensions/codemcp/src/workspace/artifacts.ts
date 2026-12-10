@@ -86,7 +86,8 @@ export class ArtifactWriter {
   private pending = 0;
   private ended = false;
 
-  constructor(private readonly store: ArtifactStore, private readonly env: ExecutionEnvelope, private readonly kind: string) {}
+  /** `inlineBytes` overrides the store's window: output beyond it is stored instead of kept inline. */
+  constructor(private readonly store: ArtifactStore, private readonly env: ExecutionEnvelope, private readonly kind: string, private readonly inlineBytes: number = store.inlineBytes) {}
 
   write(chunk: string): void {
     if (this.ended || chunk.length === 0) return;
@@ -95,7 +96,7 @@ export class ArtifactWriter {
     if (this.entry === undefined) {
       this.buffered.push(chunk);
       this.bufferedBytes += n;
-      if (this.bufferedBytes > this.store.inlineBytes) this.spill();
+      if (this.bufferedBytes > this.inlineBytes) this.spill();
       return;
     }
     this.append(chunk, n);
@@ -236,8 +237,8 @@ export class ArtifactStore {
   }
 
   /** A writer for one run's output. */
-  writer(env: ExecutionEnvelope, kind: string): ArtifactWriter {
-    return new ArtifactWriter(this, env, kind);
+  writer(env: ExecutionEnvelope, kind: string, inlineBytes?: number): ArtifactWriter {
+    return new ArtifactWriter(this, env, kind, inlineBytes);
   }
 
   /** Called by a writer when its output outgrew the inline window. */

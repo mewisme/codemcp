@@ -13,6 +13,7 @@ import { nodeFileAccess } from "./files-node.js";
 import type { FileAccess } from "./files.js";
 import { loadNative } from "./native.js";
 import { createAssetManager, setActiveAssetManager, startBackgroundProvisioning } from "./assets/index.js";
+import { createEvalHost } from "./eval/index.js";
 
 /**
  * File access through VS Code APIs: open documents (including unsaved edits) first, `workspace.fs` for bytes so
@@ -91,7 +92,16 @@ export function createWorkspaceRuntime(context: vscode.ExtensionContext): Worksp
   setActiveAssetManager(assets);
   const provisioning = new AbortController();
   startBackgroundProvisioning(assets, { signal: provisioning.signal });
+  // Retained Python and Bun kernels; every kernel stops with the workspace activation and with this host.
+  const evalHost = createEvalHost({
+    storageDir: path.join(context.globalStorageUri.fsPath, "scratch"),
+    extensionDir: context.extensionUri.fsPath,
+    assets,
+    workspaceRoots: () => (vscode.workspace.workspaceFolders ?? []).filter((f) => f.uri.scheme === "file").map((f) => f.uri.fsPath),
+    isTrusted: () => vscode.workspace.isTrusted,
+  });
   const host = new WorkspaceHost({
+    eval: evalHost,
     identity: IDENTITY,
     grammarFetch: () => (vscode.workspace.getConfiguration("codemcp").get<boolean>("ast.downloadGrammars", true) ? grammarFetch : undefined),
     native,

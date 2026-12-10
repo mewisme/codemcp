@@ -27,6 +27,7 @@ import { ProcessSupervisor } from "./processes.js";
 import type { EditorApi } from "./editor-api.js";
 import type { FileAccess, ToolResult } from "./files.js";
 import type { NativeApi } from "./native.js";
+import type { EvalManager } from "./eval/manager.js";
 
 /** Largest subject the approval page shows completely (mirrors the UI limit). */
 const MAX_SUBJECT_BYTES = 512 * 1024;
@@ -65,6 +66,8 @@ export interface HostDeps {
   scratch?: string | undefined;
   /** Home directory of this host (personal skills). */
   home: string | undefined;
+  /** Retained code kernels (eval). Stopped whenever the workspace activation ends and when the host is disposed. */
+  eval?: EvalManager | undefined;
   now(): number;
 }
 
@@ -401,7 +404,7 @@ export class WorkspaceHost {
   private toolCtx(signal: AbortSignal, env?: ExecutionEnvelope): ToolCtx {
     const roots = this.deps.facts.workspaceRoots();
     const editor = env === undefined ? this.deps.editor : journalled(this.deps.editor, this.deps.files, roots, this.changes, env, () => this.leaseIs(env));
-    return { artifacts: this.artifacts, changes: this.changes, drafts: this.drafts, files: this.deps.files, editor, roots, signal, memory: (id) => this.deps.memory(id), agents: (id) => this.deps.agents.open(id), context: this.cache, home: this.deps.home, regex: this.deps.native.api ? (p, ci) => new this.deps.native.api!.RegexSearch(p, ci) : undefined, ast: astOf(this.deps.native.api, this.parseCache()), edit: editOf(this.deps.native.api), proposals: this.proposals, processes: this.processes, commitPlans: this.commitPlans, reviews: this.reviews, experiments: this.experiments, isolation: isolationOf(this.deps.native.api), scratch: this.deps.scratch, vcs: vcsOf(this.deps.native.api), grammarFetch: this.deps.grammarFetch, debug: this.debug };
+    return { artifacts: this.artifacts, changes: this.changes, drafts: this.drafts, files: this.deps.files, editor, roots, signal, memory: (id) => this.deps.memory(id), agents: (id) => this.deps.agents.open(id), context: this.cache, home: this.deps.home, regex: this.deps.native.api ? (p, ci) => new this.deps.native.api!.RegexSearch(p, ci) : undefined, ast: astOf(this.deps.native.api, this.parseCache()), edit: editOf(this.deps.native.api), proposals: this.proposals, processes: this.processes, commitPlans: this.commitPlans, reviews: this.reviews, experiments: this.experiments, isolation: isolationOf(this.deps.native.api), scratch: this.deps.scratch, vcs: vcsOf(this.deps.native.api), grammarFetch: this.deps.grammarFetch, debug: this.debug, eval: this.deps.eval, leaseIs: (e) => this.leaseIs(e) };
   }
 
   /** The activation's parse cache (created on first use; dropped with the activation). Never shared across activations. */
@@ -500,6 +503,7 @@ export class WorkspaceHost {
     this.experiments.clear();
     void this.processes.clear(); // processes belong to the activation that started them
     void this.debug.clear(); // debug sessions CodeMCP started end with the activation; the user's own are left alone
+    void this.deps.eval?.fence(); // kernels and their processes belong to the activation that started them
     this.deps.agents.fenceAll(); // agents belong to the generation that created them
   }
 
@@ -507,6 +511,7 @@ export class WorkspaceHost {
     this.cache.dispose();
     this.astCache?.reset();
     this.artifacts.dispose();
+    void this.deps.eval?.dispose();
   }
 }
 

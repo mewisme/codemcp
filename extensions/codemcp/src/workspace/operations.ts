@@ -8,7 +8,7 @@ import { maskSecrets, secretValues } from "./redact.js";
 export const OPERATIONS_CALLER = "ui-operations";
 
 type Args = Record<string, unknown>;
-type ResourceKind = "process" | "test" | "debug" | "chat_task";
+type ResourceKind = "process" | "test" | "debug" | "chat_task" | "eval_kernel" | "eval_cell";
 type CancelWire = "none" | "requested" | "signal_sent" | "confirmed" | "unknown";
 
 /** One long-lived thing a call created, as the gateway's operations registry consumes it. */
@@ -175,6 +175,7 @@ export async function operationsSnapshot(_a: Args, c: ToolCtx, env: ExecutionEnv
   for (const a of allAgents(c, env) ?? []) {
     if (a.generation === g && (AGENT_PENDING.has(a.state) || AGENT_RUNNING.has(a.state))) resources.push(chatResource(a));
   }
+  if (c.eval) resources.push(...c.eval.resources(g));
   return done({ resources });
 }
 
@@ -213,7 +214,12 @@ export async function operationsStop(a: Args, c: ToolCtx, env: ExecutionEnvelope
       const terminal = !(AGENT_PENDING.has(after.state) || AGENT_RUNNING.has(after.state));
       return done({ state: terminal ? chatState(after.state) : "terminating", cancel: terminal ? "confirmed" : "requested", confirmed: terminal });
     }
+    case "eval_kernel":
+    case "eval_cell": {
+      if (!c.eval) throw new ProtocolError("InvalidRequest", "no such eval resource");
+      return done({ ...(await c.eval.stopResource(g, kind, id)) });
+    }
     default:
-      throw new ProtocolError("InvalidRequest", "kind must be process, test, debug or chat_task");
+      throw new ProtocolError("InvalidRequest", "kind must be process, test, debug, chat_task, eval_kernel or eval_cell");
   }
 }
