@@ -101,10 +101,11 @@ for (const f of files) {
     for (const [re, what] of patterns) {
       re.lastIndex = 0;
       const m = re.exec(text);
+      let shown = 0;
       if (m) {
         fail(f, `${n} contains a ${what}`);
         // A hosted runner path is not private: show where it sits so the build can be fixed (never outside CI).
-        if (process.env.CI) console.error(`  near: ${text.slice(Math.max(0, m.index - 60), m.index + 80).replace(/[^\x20-\x7e]/g, "?")}`);
+        if (process.env.CI) for (const hit of text.matchAll(new RegExp(re.source, "g"))) { if (hit.index > m.index + 200000) break; console.error(`  near @${hit.index}: ${text.slice(Math.max(0, hit.index - 40), hit.index + 260).replace(/[^\x20-\x7e]/g, "?")}`); if (++shown >= 6) break; }
       }
     }
   }
