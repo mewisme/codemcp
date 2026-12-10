@@ -51,6 +51,9 @@ pub struct Hub {
     pub grants: crate::governance::Grants,
     /// Operation registry state: quiescing, stop signals, pending approvals.
     pub ops: crate::operations::Operations,
+    /// Running `eval` operations: what the calls made by their code are bound to.
+    pub nested: Arc<crate::nested::LiveEvals>,
+    backend: std::sync::OnceLock<std::sync::Weak<crate::backend::HubBackend>>,
     info: std::sync::OnceLock<Value>,
     started: std::time::Instant,
     seq: AtomicU64,
@@ -199,6 +202,8 @@ impl Hub {
             policy: crate::policy::PolicyStore::open(policy_store),
             grants: crate::governance::Grants::default(),
             ops: crate::operations::Operations::default(),
+            nested: Arc::new(crate::nested::LiveEvals::default()),
+            backend: std::sync::OnceLock::new(),
             info: std::sync::OnceLock::new(),
             started: std::time::Instant::now(),
             seq: AtomicU64::new(0),
@@ -317,6 +322,9 @@ impl Hub {
             "operations.blockers" => self.operations_blockers().await,
             "operations.stop" => self.operations_stop(window, &req.payload).await,
             "operations.stopEligible" => self.operations_stop_eligible(window).await,
+            "eval.toolCall" | "eval.toolCancel" | "eval.toolList" => {
+                self.eval_bridge(window, method, &req.payload).await
+            }
             "approvals.pending" => Ok(self.ops.pending_json()),
             "policy.get" => self.policy_get(),
             "policy.set" => self.policy_set(&req.payload),
@@ -357,6 +365,32 @@ impl Hub {
         match out {
             Ok(p) => Envelope::ok_response(req, &id, p),
             Err(e) => Envelope::error_response(Some(&req.id), &id, e),
+        }
+    }
+
+    /// Installs the backend that runs the calls of eval cells through the one tool pipeline (once, at startup).
+    pub fn set_backend(&self, b: std::sync::Weak<crate::backend::HubBackend>) {
+        let _ = self.backend.set(b);
+    }
+
+    /// `eval.toolCall`, `eval.toolCancel` and `eval.toolList`: the capability bridge of the eval cells of this window.
+    async fn eval_bridge(
+        self: &Arc<Self>,
+        window: &str,
+        method: &str,
+        p: &Value,
+    ) -> Result<Value, ProtocolError> {
+        let backend = self
+            .backend
+            .get()
+            .and_then(std::sync::Weak::upgrade)
+            .ok_or_else(|| {
+                ProtocolError::new(ErrorCode::TransportUnavailable, "the gateway is starting")
+            })?;
+        match method {
+            "eval.toolCall" => backend.nested_call(window, p).await,
+            "eval.toolCancel" => backend.nested_cancel(window, p),
+            _ => backend.nested_list(window, p),
         }
     }
 
@@ -966,6 +1000,7 @@ impl Hub {
             source_revision: None,
             intent: None,
             idempotency_key: None,
+            parent_operation_id: None,
         };
         let payload = self.execute(env).await?;
         Ok(payload
@@ -1146,6 +1181,7 @@ impl Hub {
                     execution_workspace: env.execution_workspace_id.as_deref(),
                     ingress: note.as_ref().map(|n| n.0.as_str()),
                     summary: note.as_ref().map(|n| n.1.as_str()),
+                    parent_operation: env.parent_operation_id.as_deref(),
                 },
             )
             .map_err(perr)?;
@@ -1213,6 +1249,7 @@ impl Hub {
             source_revision: None,
             intent: None,
             idempotency_key: None,
+            parent_operation_id: None,
         };
         let payload = self.execute(env).await?;
         Ok(payload

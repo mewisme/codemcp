@@ -283,6 +283,8 @@ export interface ExecutionEnvelope {
   intent?: string;
   /** Caller-chosen key; an effectful operation with a used key is refused, never re-run. */
   idempotencyKey?: string;
+  /** Operation of the `eval` call whose code made this call through the capability bridge (set by the gateway). */
+  parentOperationId?: string;
 }
 
 export const MAX_INTENT_CHARS = 200;
@@ -291,6 +293,7 @@ const EXEC_KEYS = new Set([
   "requestId", "operationId", "callerId", "windowInstanceId", "workspaceIdentity", "activationGeneration",
   "taskId", "tool", "category", "args", "deadlineUnixMs", "cancellationId",
   "agentId", "attemptGeneration", "executionWorkspaceId", "sourceRevision", "intent", "idempotencyKey",
+  "parentOperationId",
 ]);
 
 export function parseExecution(value: unknown): ExecutionEnvelope {
@@ -324,7 +327,7 @@ export function parseExecution(value: unknown): ExecutionEnvelope {
   };
   if (value["taskId"] !== undefined) env.taskId = str("taskId", MAX_ID_LEN);
   if (value["cancellationId"] !== undefined) env.cancellationId = str("cancellationId", MAX_ID_LEN);
-  for (const k of ["agentId", "executionWorkspaceId", "sourceRevision", "idempotencyKey"] as const) {
+  for (const k of ["agentId", "executionWorkspaceId", "sourceRevision", "idempotencyKey", "parentOperationId"] as const) {
     if (value[k] !== undefined) env[k] = str(k, MAX_ID_LEN);
   }
   const attempt = value["attemptGeneration"];

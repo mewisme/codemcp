@@ -52,6 +52,7 @@ pub fn fingerprint(env: &ExecutionEnvelope) -> String {
         "sourceRevision": env.source_revision,
         "intent": env.intent,
         "idempotencyKey": env.idempotency_key,
+        "parentOperation": env.parent_operation_id,
     });
     let bytes = serde_json::to_vec(&canon).unwrap_or_default();
     Sha256::digest(bytes)
@@ -981,6 +982,8 @@ pub struct AuditEvent {
     pub agent_id: Option<String>,
     /// Attempt of that managed agent.
     pub attempt: Option<u64>,
+    /// The `eval` operation whose code made this call through the capability bridge.
+    pub parent_operation_id: Option<String>,
 }
 
 /// Bounded in-memory audit trail.
@@ -1035,7 +1038,7 @@ impl Audit {
             .iter()
             .rev()
             .take(limit)
-            .map(|e| json!({"seq": e.seq, "atUnixMs": e.at_unix_ms, "tool": e.tool, "category": e.category, "principal": e.principal, "operationId": e.operation_id, "generation": e.generation, "approval": e.approval, "mode": e.mode, "outcome": e.outcome, "durationMs": e.duration_ms, "argsFingerprint": e.args_fingerprint, "agentId": e.agent_id, "attempt": e.attempt}))
+            .map(|e| json!({"seq": e.seq, "atUnixMs": e.at_unix_ms, "tool": e.tool, "category": e.category, "principal": e.principal, "operationId": e.operation_id, "generation": e.generation, "approval": e.approval, "mode": e.mode, "outcome": e.outcome, "durationMs": e.duration_ms, "argsFingerprint": e.args_fingerprint, "agentId": e.agent_id, "attempt": e.attempt, "parentOperationId": e.parent_operation_id}))
             .collect();
         json!({"events": events})
     }
@@ -1070,6 +1073,7 @@ mod tests {
             source_revision: None,
             intent: None,
             idempotency_key: None,
+            parent_operation_id: None,
         }
     }
 
@@ -1244,6 +1248,7 @@ mod tests {
                 args_fingerprint: audit_args_fingerprint(&json!({"secret": "x"})),
                 agent_id: None,
                 attempt: None,
+                parent_operation_id: None,
             });
         }
         let l = a.list(5000);

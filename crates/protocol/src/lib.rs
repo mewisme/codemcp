@@ -387,6 +387,10 @@ pub struct ExecutionEnvelope {
     /// Caller-chosen key; an effectful operation with a used key is refused, never re-run.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub idempotency_key: Option<String>,
+    /// Operation of the `eval` call whose code made this call through the capability bridge. The gateway sets it; a child
+    /// call is always decided on its own and is never covered by the approval of its parent.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub parent_operation_id: Option<String>,
 }
 
 /// Validates an execution envelope carried in a request payload.
@@ -415,6 +419,7 @@ pub fn parse_execution(payload: &Value) -> Result<ExecutionEnvelope, ProtocolErr
             &env.agent_id,
             &env.execution_workspace_id,
             &env.idempotency_key,
+            &env.parent_operation_id,
         ]
         .iter()
         .any(|o| o.as_deref().is_some_and(|s| !valid_ident(s, MAX_ID_LEN)))

@@ -5,7 +5,7 @@ use std::collections::BTreeMap;
 use std::path::Path;
 use std::time::Duration;
 
-const SCHEMA_VERSION: i64 = 2;
+const SCHEMA_VERSION: i64 = 3;
 
 /// Most operation rows kept. Older finished rows are dropped; open and unknown rows are never dropped.
 const RETAIN_ROWS: i64 = 2000;
@@ -86,6 +86,8 @@ pub struct OpMeta<'a> {
     pub ingress: Option<&'a str>,
     /// Sanitized one-line description (no output, no file contents).
     pub summary: Option<&'a str>,
+    /// The operation whose code made this call (an `eval` cell calling a tool through the capability bridge).
+    pub parent_operation: Option<&'a str>,
 }
 
 /// Filter of [`Coordinator::list_operations`].
@@ -134,6 +136,8 @@ pub struct OpRow {
     pub summary: Option<String>,
     /// A stop was requested and has not been confirmed.
     pub cancel_requested: bool,
+    /// The operation whose code made this call, when it is a nested call of an `eval` cell.
+    pub parent_op: Option<String>,
 }
 
 fn now_ms() -> i64 {
@@ -430,6 +434,15 @@ impl Coordinator {
                  ALTER TABLE operations ADD COLUMN summary TEXT;
                  ALTER TABLE operations ADD COLUMN cancel_requested INTEGER NOT NULL DEFAULT 0;
                  PRAGMA user_version = 2;
+                 COMMIT;",
+            )?;
+        }
+        if version < 3 {
+            // Calls made by the code of an `eval` cell name the operation that ran the cell.
+            conn.execute_batch(
+                "BEGIN IMMEDIATE;
+                 ALTER TABLE operations ADD COLUMN parent_op TEXT;
+                 PRAGMA user_version = 3;
                  COMMIT;",
             )?;
         }
@@ -877,8 +890,8 @@ impl Coordinator {
             }
         }
         let inserted = tx.execute(
-            "INSERT OR IGNORE INTO operations(op_id,generation,category,tool,state,caller,idempotency_key,intent,agent_id,attempt,source_revision,execution_workspace,ingress,started_ms,updated_ms,summary)
-             VALUES(?1,?2,?3,?4,'dispatched',?5,?6,?7,?8,?9,?10,?11,?12,?13,?13,?14)",
+            "INSERT OR IGNORE INTO operations(op_id,generation,category,tool,state,caller,idempotency_key,intent,agent_id,attempt,source_revision,execution_workspace,ingress,started_ms,updated_ms,summary,parent_op)
+             VALUES(?1,?2,?3,?4,'dispatched',?5,?6,?7,?8,?9,?10,?11,?12,?13,?13,?14,?15)",
             params![
                 op_id,
                 a.generation,
@@ -893,7 +906,8 @@ impl Coordinator {
                 meta.execution_workspace,
                 meta.ingress,
                 now_ms(),
-                meta.summary
+                meta.summary,
+                meta.parent_operation
             ],
         )?;
         if inserted == 0 {
@@ -930,7 +944,7 @@ impl Coordinator {
     /// One page of the operation journal, newest first. `before` is the `seq` of the last row of the previous page.
     pub fn list_operations(&mut self, f: &OpFilter<'_>) -> Result<Vec<OpRow>, CoordError> {
         let mut sql = String::from(
-            "SELECT rowid,op_id,generation,category,tool,state,caller,agent_id,ingress,started_ms,updated_ms,summary,cancel_requested FROM operations WHERE 1=1",
+            "SELECT rowid,op_id,generation,category,tool,state,caller,agent_id,ingress,started_ms,updated_ms,summary,cancel_requested,parent_op FROM operations WHERE 1=1",
         );
         let mut args: Vec<rusqlite::types::Value> = Vec::new();
         if let Some(g) = f.generation {
@@ -963,7 +977,7 @@ impl Coordinator {
     /// One operation by id.
     pub fn get_operation(&mut self, op_id: &str) -> Result<Option<OpRow>, CoordError> {
         let mut stmt = self.conn.prepare(
-            "SELECT rowid,op_id,generation,category,tool,state,caller,agent_id,ingress,started_ms,updated_ms,summary,cancel_requested FROM operations WHERE op_id=?1",
+            "SELECT rowid,op_id,generation,category,tool,state,caller,agent_id,ingress,started_ms,updated_ms,summary,cancel_requested,parent_op FROM operations WHERE op_id=?1",
         )?;
         let mut rows = stmt.query_map(params![op_id], Self::op_row)?;
         Ok(rows.next().transpose()?)
@@ -984,6 +998,7 @@ impl Coordinator {
             updated_ms: r.get(10)?,
             summary: r.get(11)?,
             cancel_requested: r.get::<_, i64>(12)? != 0,
+            parent_op: r.get(13)?,
         })
     }
 

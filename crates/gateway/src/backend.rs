@@ -6,10 +6,13 @@ use crate::governance::{
     fingerprint, grant_label, needs_approval, parse_answer, review, summary,
 };
 use crate::hub::Hub;
+use crate::nested::{LiveEval, is_bridge_refused, parent_gone};
 use crate::tools::WORKSPACE_RESOURCE;
 use codemcp_browser::{BrowserError, Manager, OpenSpec, SessionInfo};
 use codemcp_coordinator::State;
-use codemcp_mcp::{Backend, BoxFuture, CallCtx, TaskOp, ToolDef, ToolFailure, ToolOutput};
+use codemcp_mcp::{
+    Backend, BoxFuture, CallCtx, Registry, TaskOp, ToolDef, ToolFailure, ToolOutput,
+};
 use codemcp_protocol::{ErrorCode, ExecutionEnvelope, ProtocolError};
 use serde_json::{Value, json};
 use std::sync::Arc;
@@ -24,16 +27,19 @@ pub struct HubBackend {
     hub: Arc<Hub>,
     seq: AtomicU64,
     limiter: RateLimiter,
+    /// The advertised tools: what a call of an eval cell is validated against (the same schemas as a direct call).
+    registry: Registry,
 }
 
 impl HubBackend {
     /// Creates the backend.
-    pub fn new(hub: Arc<Hub>) -> Self {
-        Self {
+    pub fn new(hub: Arc<Hub>) -> Result<Self, String> {
+        Ok(Self {
             hub,
             seq: AtomicU64::new(0),
             limiter: RateLimiter::default(),
-        }
+            registry: Registry::new(crate::tools::tools(), Vec::new())?,
+        })
     }
 
     fn next(&self, prefix: &str) -> String {
@@ -102,6 +108,7 @@ impl HubBackend {
             source_revision: None,
             intent,
             idempotency_key,
+            parent_operation_id: None,
         })
     }
 
@@ -118,6 +125,18 @@ impl HubBackend {
         let grant_epoch = self.hub.grants.epoch();
         let fp = fingerprint(env);
         let approval_id = self.next("apr");
+        let mut lines = summary(&env.tool, &env.args);
+        if let Some(parent) = &env.parent_operation_id {
+            // The page shows what the person is deciding: this is a separate decision from the one that let the code
+            // run, and the code can never have it made for it.
+            lines.truncate(19);
+            lines.insert(
+                0,
+                format!(
+                    "Requested by code running in an eval cell (operation {parent}). Allowing that eval call did not allow this action; it needs its own decision."
+                ),
+            );
+        }
         let payload = json!({
             "approvalId": approval_id,
             "fingerprint": fp,
@@ -133,7 +152,8 @@ impl HubBackend {
             "attempt": env.attempt_generation,
             "sourceRevision": env.source_revision,
             "intent": env.intent,
-            "summary": summary(&env.tool, &env.args),
+            "summary": lines,
+            "parentOperationId": env.parent_operation_id,
             "sessionScope": grant_label(&env.tool, &env.args),
             "subject": approval_subject(&env.tool, &env.args),
             "preview": approval_preview(&env.tool, &env.args),
@@ -196,7 +216,21 @@ impl HubBackend {
         tool: &ToolDef,
         args: Value,
     ) -> Result<Value, ProtocolError> {
+        self.run_with(ctx, tool, args, None).await
+    }
+
+    /// The one pipeline every tool call goes through. `parent` is the running `eval` whose code makes the call (the
+    /// capability bridge): the call is then bound to that eval's window, workspace and generation, bounded by its
+    /// deadline and recorded as its child. Everything else is identical to a direct call.
+    async fn run_with(
+        &self,
+        ctx: &CallCtx,
+        tool: &ToolDef,
+        args: Value,
+        parent: Option<&Arc<LiveEval>>,
+    ) -> Result<Value, ProtocolError> {
         let started = Instant::now();
+        let parent_id = parent.map(|p| p.operation_id.clone());
         let fp = audit_args_fingerprint(&args);
         let mut approval = "none";
         let mut operation = String::new();
@@ -262,6 +296,22 @@ impl HubBackend {
                 env.agent_id = Some(a.agent_id.clone());
                 env.attempt_generation = u64::try_from(a.attempt).ok();
             }
+            if let Some(p) = parent {
+                if env.window_instance_id != p.window
+                    || env.workspace_identity != p.workspace
+                    || env.activation_generation != p.generation
+                {
+                    return Err(ProtocolError::new(
+                        ErrorCode::WorkspaceChanged,
+                        "the workspace changed after the eval call that made this request started",
+                    ));
+                }
+                if p.is_ended() {
+                    return Err(parent_gone());
+                }
+                env.parent_operation_id = Some(p.operation_id.clone());
+                env.deadline_unix_ms = env.deadline_unix_ms.min(p.deadline_unix_ms);
+            }
             operation.clone_from(&env.operation_id);
             generation = env.activation_generation;
             self.hub.ops.annotate(
@@ -290,6 +340,14 @@ impl HubBackend {
                 };
                 // The wait for the user must not eat the call's own time budget.
                 env.deadline_unix_ms = now_ms() + deadline_ms(tool.name, &env.args);
+                if let Some(p) = parent {
+                    // ...but a call of an eval cell never outlives the eval call, and a decision made after the eval ended
+                    // is not carried out.
+                    if p.is_ended() {
+                        return Err(parent_gone());
+                    }
+                    env.deadline_unix_ms = env.deadline_unix_ms.min(p.deadline_unix_ms);
+                }
             }
             // From here the call is dispatched. It is finished and audited by a task of its own, so a caller that
             // disconnects (or a tunnel deadline that drops this future) can neither leave the operation open in the
@@ -312,6 +370,11 @@ impl HubBackend {
                 _ => None,
             };
             let agent_audit = agent.clone();
+            // A running `eval` is what the calls of its cells are bound to; the registration ends with the call, whatever
+            // the way out.
+            let live = (tool.name == "eval" && parent.is_none())
+                .then(|| self.hub.nested.begin(&env, ctx));
+            let parent_audit = parent_id.clone();
             let (name, category, principal, op, generation, approval, fp) = (
                 tool.name,
                 tool.category.as_str(),
@@ -322,6 +385,7 @@ impl HubBackend {
                 fp.clone(),
             );
             let task = tokio::spawn(async move {
+                let _live = live;
                 let r = if browser {
                     let runner = Arc::clone(&hub);
                     hub.execute_local(env, move |env| async move {
@@ -372,6 +436,7 @@ impl HubBackend {
                     args_fingerprint: fp,
                     agent_id: agent_audit.as_ref().map(|a| a.0.clone()),
                     attempt: agent_audit.as_ref().and_then(|a| u64::try_from(a.1).ok()),
+                    parent_operation_id: parent_audit,
                 });
                 r
             });
@@ -403,9 +468,170 @@ impl HubBackend {
                 args_fingerprint: fp,
                 agent_id: agent.as_ref().map(|a| a.0.clone()),
                 attempt: agent.as_ref().and_then(|a| u64::try_from(a.1).ok()),
+                parent_operation_id: parent_id,
             });
         }
         result
+    }
+}
+
+/// Identifier the host picks for a request of a cell: bounded and made of the characters ids are made of.
+fn valid_request_id(s: &str) -> bool {
+    !s.is_empty()
+        && s.len() <= 100
+        && s.chars()
+            .all(|c| c.is_ascii_alphanumeric() || matches!(c, '.' | '_' | ':' | '-'))
+}
+
+impl HubBackend {
+    /// The running eval a request of a window names, checked against the lease as it is now. A parent that is unknown,
+    /// another window's or finished is "not running"; a lease that moved is a changed workspace.
+    fn nested_parent(&self, window: &str, p: &Value) -> Result<Arc<LiveEval>, ProtocolError> {
+        let id = p
+            .get("parentOperationId")
+            .and_then(Value::as_str)
+            .filter(|s| valid_request_id(s))
+            .ok_or_else(|| {
+                ProtocolError::new(ErrorCode::InvalidRequest, "parentOperationId is required")
+            })?;
+        let parent = self.hub.nested.find(id, window)?;
+        let lease = self
+            .hub
+            .lease()
+            .map_err(|_| ProtocolError::new(ErrorCode::Internal, "coordination storage error"))?;
+        let current = lease.state == State::Active
+            && lease.window_id.as_deref() == Some(window)
+            && lease.workspace_identity.as_deref() == Some(parent.workspace.as_str())
+            && u64::try_from(lease.generation).ok() == Some(parent.generation);
+        if !current {
+            return Err(ProtocolError::new(
+                ErrorCode::WorkspaceChanged,
+                "the workspace changed after the eval call that made this request started",
+            ));
+        }
+        Ok(parent)
+    }
+
+    /// `eval.toolCall`: one tool call made by the code of a running `eval` cell of `window`.
+    ///
+    /// The cell cannot choose who it is: the principal, managed-agent identity, workspace, generation and window are the
+    /// running eval's own. The call is then decided exactly like a direct one; an approval or session grant of the eval
+    /// call itself covers nothing here.
+    pub async fn nested_call(&self, window: &str, p: &Value) -> Result<Value, ProtocolError> {
+        let bad = |m: &str| ProtocolError::new(ErrorCode::InvalidRequest, m);
+        let parent = self.nested_parent(window, p)?;
+        let request_id = p
+            .get("requestId")
+            .and_then(Value::as_str)
+            .filter(|s| valid_request_id(s))
+            .ok_or_else(|| bad("requestId is required"))?;
+        let name = p
+            .get("tool")
+            .and_then(Value::as_str)
+            .ok_or_else(|| bad("tool is required"))?;
+        let args = p.get("args").cloned().unwrap_or_else(|| json!({}));
+        if !args.is_object() {
+            return Err(bad("args must be an object"));
+        }
+        if is_bridge_refused(name) {
+            return Err(bad(
+                "eval and the eval session tools cannot be called from code running in eval",
+            ));
+        }
+        let tool = self
+            .registry
+            .tool(name)
+            .ok_or_else(|| bad("unknown tool"))?;
+        if !parent.ctx.allows(tool.category) {
+            return Err(ProtocolError::new(
+                ErrorCode::ApprovalDenied,
+                format!(
+                    "this credential may not use {} tools",
+                    tool.category.as_str()
+                ),
+            ));
+        }
+        self.registry
+            .validate(name, &args)
+            .map_err(|m| bad(&format!("invalid arguments: {m}")))?;
+        let child = parent.child(request_id)?;
+        let mut ctx = parent.ctx.clone();
+        ctx.request_id = format!("{}.{request_id}", parent.operation_id);
+        let remaining = parent.deadline_unix_ms.saturating_sub(now_ms());
+        let payload = tokio::select! {
+            r = self.run_with(&ctx, tool, args, Some(&parent)) => r?,
+            () = child.cancelled() => {
+                return Err(ProtocolError::new(ErrorCode::Cancelled, "the cell gave up on this tool call"));
+            }
+            () = parent.parent_ended() => return Err(parent_gone()),
+            () = tokio::time::sleep(std::time::Duration::from_millis(remaining)) => {
+                return Err(ProtocolError::new(ErrorCode::DeadlineExceeded, "the eval call ran out of time"));
+            }
+        };
+        let content = payload
+            .get("content")
+            .and_then(Value::as_array)
+            .cloned()
+            .unwrap_or_default();
+        if content.iter().any(|c| !c.is_object()) {
+            return Err(ProtocolError::new(
+                ErrorCode::Internal,
+                "workspace host returned malformed content",
+            ));
+        }
+        let mut structured = payload.get("structuredContent").cloned();
+        if let Some(o) = structured.as_mut().and_then(Value::as_object_mut) {
+            o.remove("_task");
+        }
+        let out = json!({"content": content, "structuredContent": structured});
+        // A frame over the limit would be dropped by the connection and leave the host waiting for nothing.
+        if out.to_string().len() > codemcp_protocol::MAX_FRAME_BYTES - 8192 {
+            return Err(ProtocolError::new(
+                ErrorCode::PayloadTooLarge,
+                "the tool result is too large for a cell; ask for less of it",
+            ));
+        }
+        Ok(out)
+    }
+
+    /// `eval.toolCancel`: the cell gave up on one of its calls.
+    pub fn nested_cancel(&self, window: &str, p: &Value) -> Result<Value, ProtocolError> {
+        let Ok(parent) = self.nested_parent(window, p) else {
+            return Ok(json!({"cancelled": false}));
+        };
+        let id = p.get("requestId").and_then(Value::as_str).unwrap_or("");
+        Ok(json!({"cancelled": parent.cancel_child(id)}))
+    }
+
+    /// `eval.toolList`: the tools the cell's principal may call through the bridge (the advertised catalogue minus what
+    /// the credential's scopes forbid and the tools a bridge refuses). Calling one still decides it on its own.
+    pub fn nested_list(&self, window: &str, p: &Value) -> Result<Value, ProtocolError> {
+        let parent = self.nested_parent(window, p)?;
+        let normal = self.hub.managed().is_none_or(|rt| {
+            matches!(
+                rt.caller_kind(&parent.ctx),
+                Ok(crate::managed_tools::Caller::Normal)
+            )
+        });
+        let tools: Vec<Value> = self
+            .registry
+            .tools()
+            .filter(|t| {
+                parent.ctx.allows(t.category)
+                    && !is_bridge_refused(t.name)
+                    && !(normal && crate::managed_authority::is_child_tool(t.name))
+            })
+            .map(|t| {
+                json!({
+                    "name": t.name,
+                    "title": t.title,
+                    "description": t.description,
+                    "category": t.category.as_str(),
+                    "inputSchema": t.input_schema,
+                })
+            })
+            .collect();
+        Ok(json!({"tools": tools}))
     }
 }
 

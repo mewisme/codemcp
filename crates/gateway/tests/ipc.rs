@@ -42,6 +42,7 @@ fn exec_env(
         source_revision: None,
         intent: None,
         idempotency_key: None,
+        parent_operation_id: None,
     }
 }
 

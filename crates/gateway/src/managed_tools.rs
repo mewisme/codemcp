@@ -584,6 +584,7 @@ impl ManagedRuntime {
                 args_fingerprint: String::new(),
                 agent_id: None,
                 attempt: None,
+                parent_operation_id: None,
             });
         };
         let expect = (

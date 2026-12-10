@@ -148,9 +148,11 @@ pub async fn start_with(cfg: Config, options: StartOptions) -> Result<Running, S
     } else {
         "CodeMCP exposes the single active VS Code workspace. Tools fail with NotActive until the user activates a window in the editor. To split work across managed agents, agent_fanout gives advice and starts nothing.".to_owned()
     };
+    let backend = Arc::new(HubBackend::new(Arc::clone(&hub)).map_err(StartError::Storage)?);
+    hub.set_backend(Arc::downgrade(&backend));
     let mcp = Arc::new(McpServer::new(
         registry,
-        Arc::new(HubBackend::new(Arc::clone(&hub))),
+        backend,
         "codemcp",
         crate::VERSION,
         &instructions,

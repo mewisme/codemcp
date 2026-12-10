@@ -815,3 +815,38 @@ fn a_database_from_before_the_journal_columns_is_migrated_in_place() {
             .is_some()
     );
 }
+
+#[test]
+fn a_nested_operation_names_the_operation_whose_code_made_it() {
+    let mut c = two_windows("nested");
+    let g = grant(c.activate("A").unwrap());
+    let a = adm("A", "ws-a", g);
+    c.begin_operation_as(
+        &a,
+        "eval-1",
+        Category::Execute,
+        "eval",
+        &OpMeta {
+            caller: "alice",
+            ..OpMeta::default()
+        },
+    )
+    .unwrap();
+    c.begin_operation_as(
+        &a,
+        "child-1",
+        Category::Write,
+        "write_file",
+        &OpMeta {
+            caller: "alice",
+            parent_operation: Some("eval-1"),
+            ..OpMeta::default()
+        },
+    )
+    .unwrap();
+    assert_eq!(
+        c.get_operation("child-1").unwrap().unwrap().parent_op,
+        Some("eval-1".to_owned())
+    );
+    assert_eq!(c.get_operation("eval-1").unwrap().unwrap().parent_op, None);
+}

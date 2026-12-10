@@ -168,5 +168,20 @@
     "name": "source revision with a path separator",
     "raw": "{\"requestId\":\"r1\",\"operationId\":\"op1\",\"callerId\":\"caller-1\",\"windowInstanceId\":\"w1\",\"workspaceIdentity\":\"ws1:abcdef\",\"activationGeneration\":3,\"tool\":\"edit_file\",\"category\":\"write\",\"args\":{\"path\":\"a.txt\"},\"deadlineUnixMs\":1800000000000,\"sourceRevision\":\"a/b\"}",
     "expect": "InvalidRequest"
+  },
+  {
+    "name": "child of an eval operation",
+    "raw": "{\"requestId\":\"r1\",\"operationId\":\"op2\",\"callerId\":\"caller-1\",\"windowInstanceId\":\"w1\",\"workspaceIdentity\":\"ws1:abcdef\",\"activationGeneration\":3,\"tool\":\"read_file\",\"category\":\"read\",\"args\":{\"path\":\"a.txt\"},\"deadlineUnixMs\":1800000000000,\"parentOperationId\":\"op1\"}",
+    "expect": "ok"
+  },
+  {
+    "name": "parent operation id with a space",
+    "raw": "{\"requestId\":\"r1\",\"operationId\":\"op2\",\"callerId\":\"caller-1\",\"windowInstanceId\":\"w1\",\"workspaceIdentity\":\"ws1:abcdef\",\"activationGeneration\":3,\"tool\":\"read_file\",\"category\":\"read\",\"args\":{\"path\":\"a.txt\"},\"deadlineUnixMs\":1800000000000,\"parentOperationId\":\"op 1\"}",
+    "expect": "InvalidRequest"
+  },
+  {
+    "name": "parent operation id that is not a string",
+    "raw": "{\"requestId\":\"r1\",\"operationId\":\"op2\",\"callerId\":\"caller-1\",\"windowInstanceId\":\"w1\",\"workspaceIdentity\":\"ws1:abcdef\",\"activationGeneration\":3,\"tool\":\"read_file\",\"category\":\"read\",\"args\":{\"path\":\"a.txt\"},\"deadlineUnixMs\":1800000000000,\"parentOperationId\":7}",
+    "expect": "InvalidRequest"
   }
 ]
