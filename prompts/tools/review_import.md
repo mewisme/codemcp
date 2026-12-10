@@ -1,0 +1,1 @@
+Adds findings from a SARIF 2.1.0 report you supply to a review, marked imported and unverified; locations outside the workspace are dropped. Reads nothing from disk. Help: codemcp://help/review/overview.

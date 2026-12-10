@@ -1,0 +1,1 @@
+Edit by `LINE#HASH` anchors from `read_file anchors=true`. If any anchor is stale nothing is applied and fresh anchors are returned: retry from them. Without `save` the change stays unsaved. Subject to the permission mode. Help: codemcp://help/files/editing.

@@ -1,0 +1,1 @@
+Changed files with stable hunk ids (they follow the changed lines), against HEAD by default, plus untracked files, paths the user staged, a `sensitive` flag per file and the repository snapshot that commit plans are checked against. Renames show as delete plus add. Read-only. Help: codemcp://help/git/selective-commit.

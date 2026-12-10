@@ -1,0 +1,1 @@
+Search file contents for a literal or regex (regex needs the native module). Searches unsaved buffers; skips binary, large and credential files. For code shapes use `ast_search`, for declarations `find_symbols`. Help: codemcp://help/code/navigation.

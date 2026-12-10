@@ -1,0 +1,1 @@
+Reviews uncommitted changes: snapshots the diff and returns a `reviewId` with STATIC-ONLY findings (conflict markers, credential-like text, credential files, debugger statements, editor diagnostics) ranked P0-P3. No model reviewed it; `clean` means only these checks passed. Help: codemcp://help/review/overview.

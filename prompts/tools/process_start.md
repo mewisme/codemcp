@@ -1,0 +1,1 @@
+Start a shell command in the background; returns `processId` at once. For servers, watchers, long builds; use `run_command` for short ones. Poll `process_status`, read `process_output`, stop with `process_cancel`. Same masking as `run_command`; ends when the workspace changes. Subject to the permission mode.

@@ -1,0 +1,1 @@
+Apply a proposal from `lsp_rename` or `ast_rewrite` as one all-or-nothing change. Refused if any file changed since the preview or the proposal expired; then create a new one. Subject to the permission mode. Help: codemcp://help/files/editing.

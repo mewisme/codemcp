@@ -1,0 +1,1 @@
+Compares two complete labels (median, spread, percent change) with a cautious verdict: improved or regressed only when the change clears twice the noise with disjoint ranges, else inconclusive with reasons. Failed or running labels are refused. Help: codemcp://help/experiments/overview.

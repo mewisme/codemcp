@@ -1,0 +1,1 @@
+Saves a note in private storage (never the repository) as an unverified assistant claim; only the user can verify it. Credentials and secrets are refused: never save them. Subject to the permission mode. Help: codemcp://help/memory/provenance.

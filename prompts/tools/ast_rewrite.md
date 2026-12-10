@@ -1,0 +1,1 @@
+Rewrite every match of an `ast_search` pattern with a template using its metavariables. Changes nothing: returns a proposal with diffs; apply it with `edit_apply` (expires in 10 minutes). Nested matches are skipped (rerun); a rewrite that introduces syntax errors is refused. Help: codemcp://help/ast/search.

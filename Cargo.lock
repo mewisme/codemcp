@@ -516,6 +516,7 @@ dependencies = [
  "codemcp-mcp",
  "codemcp-oauth",
  "codemcp-openai-tunnel",
+ "codemcp-prompts",
  "codemcp-protocol",
  "getrandom 0.4.4",
  "http",
@@ -609,6 +610,14 @@ dependencies = [
  "serde_json",
  "tokio",
  "tokio-util",
+]
+
+[[package]]
+name = "codemcp-prompts"
+version = "0.1.0"
+dependencies = [
+ "serde_json",
+ "sha2 0.11.3",
 ]
 
 [[package]]

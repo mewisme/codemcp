@@ -1,0 +1,1 @@
+List your own eval kernels in this workspace: runtime, `sessionId`, root, `kernelId`, state, queued cells, age and idle time. Use it to see which sessions still hold globals. Never shows code or other callers' kernels.

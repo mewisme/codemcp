@@ -1,0 +1,1 @@
+Read a UTF-8 text file. Returns `revision`, `version` (null if not open) and `lineCount`; unsaved editor text is returned. Read before editing; `anchors=true` with a line range gives `LINE#HASH` anchors for `edit_lines`. Follow `nextStartLine`/`nextOffset` when truncated. Credential and binary files are refused. Help: codemcp://help/files/editing.

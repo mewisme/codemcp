@@ -1,0 +1,1 @@
+Discard one of your sessions' globals (given `language` and `sessionId`): a running cell is stopped, queued cells dropped, the kernel restarts empty. Other sessions are untouched. Ends only your own state.

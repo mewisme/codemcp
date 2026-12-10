@@ -1,0 +1,1 @@
+Defines a measured experiment and creates an isolated copy of the workspace (HEAD plus uncommitted changes); your branch, index and files are untouched. The command must print `METRIC <name>=<number>`. Nothing runs yet. Needs user approval. Help: codemcp://help/experiments/overview.

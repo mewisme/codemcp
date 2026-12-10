@@ -1,0 +1,1 @@
+Create a file, or replace one with `overwrite` true, through the editor. Overwriting discards old content: prefer `edit_lines` or `edit_file` for partial changes. Subject to the permission mode. Help: codemcp://help/files/editing.

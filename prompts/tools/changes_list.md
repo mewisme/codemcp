@@ -1,0 +1,1 @@
+Edits applied through CodeMCP tools by this caller since the window loaded: files, revisions, line counts, unsaved state and evidence (`verified` or `observed`). No source text. User, command and other callers' edits are absent. Help: codemcp://help/git/draft.

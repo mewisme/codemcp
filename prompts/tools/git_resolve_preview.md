@@ -1,0 +1,1 @@
+Resolves ONE conflict region (numbered from 1 by `git_conflicts`) as ours, theirs, both or base and returns an edit proposal. Nothing changes until `edit_apply`; the proposal goes stale if the file changes, and region numbers shift after each applied one. Does not stage or mark the file resolved. Help: codemcp://help/git/conflicts.

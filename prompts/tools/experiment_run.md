@@ -1,0 +1,1 @@
+Measures one label in the background: resets the copy, applies the optional unified-diff `patch` (permitted paths only, all or nothing), runs the command. No patch measures the baseline; measure that first. One label at a time; labels are not reusable. Poll `experiment_results`. Needs user approval each time. Help: codemcp://help/experiments/overview.

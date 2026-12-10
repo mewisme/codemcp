@@ -1,0 +1,1 @@
+Unmerged files during a merge, rebase or cherry-pick: conflict kind, which sides exist and every conflict region with its texts and marker lines. Read-only; resolve with `git_resolve_preview` then `edit_apply`. Help: codemcp://help/git/conflicts.

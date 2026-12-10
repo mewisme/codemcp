@@ -1,0 +1,1259 @@
+{
+  "schema": 1,
+  "digest": "40b6ee4b6b08f063b2b40c001e537af2ec8fc4ae646e6562d65bd227205e4ae5",
+  "tools": [
+    {
+      "name": "agent_cancel",
+      "revision": "bd4824f9dd35dcab44600e96768f062c1ec6ac1ea80db087aa7c8bf8ad381c2a",
+      "bytes": 162
+    },
+    {
+      "name": "agent_checkpoint",
+      "revision": "a25b9e55ae22c859a157c535b16aaa6f6f422c137d587901e341363709e2f71b",
+      "bytes": 147
+    },
+    {
+      "name": "agent_claim",
+      "revision": "c7d3eb5475a0f09a87b49c62d2074aa10af16e59ca6ac97d05c18e3ce3abc4e2",
+      "bytes": 259
+    },
+    {
+      "name": "agent_complete",
+      "revision": "fecee7ece85aadfc1df9dc8d2c29cac33064f24a7c84338771e54e01ae90b33d",
+      "bytes": 294
+    },
+    {
+      "name": "agent_fanout",
+      "revision": "53ae16d9d1d38ca0c5b28e164fe1335f9991afa6d63f121123faaa111a5eb7e5",
+      "bytes": 329
+    },
+    {
+      "name": "agent_get",
+      "revision": "18daac790916a20acbe514cdeae8924b0cd8830040d48ffbbd401f46adbe408c",
+      "bytes": 208
+    },
+    {
+      "name": "agent_list",
+      "revision": "3ce01d0b5ada2fa72ea580587b821a9ec188034c003c4efd3a2172628a8cd750",
+      "bytes": 169
+    },
+    {
+      "name": "agent_reasoning",
+      "revision": "202dec455ae4b32a9691624311f56d049ef9e5c099577859cb749b0f4128c229",
+      "bytes": 122
+    },
+    {
+      "name": "agent_revive",
+      "revision": "53fa8294a51d6731585ea6fcd237a2afe3af77e2eaeed0f0cb989d195ac713b5",
+      "bytes": 213
+    },
+    {
+      "name": "agent_send",
+      "revision": "44f97537b4c9f2e9fe28f0c3830985c866856eb637b0e45e3c73866f88efeb89",
+      "bytes": 207
+    },
+    {
+      "name": "agent_spawn",
+      "revision": "c50a57865b556a786a1d6036f0d9d0b88d3337276c1b8ef28ecbddf416ed1801",
+      "bytes": 758
+    },
+    {
+      "name": "agent_wait",
+      "revision": "3166e33c16154e65e509c0c79f3e6dbe94da4a774f6c56219ce67a4ee4f28744",
+      "bytes": 261
+    },
+    {
+      "name": "artifact_read",
+      "revision": "1cc5b97b43de3f41bc61e871deb5b20443f13f85565f752169f522e7ca92272e",
+      "bytes": 162
+    },
+    {
+      "name": "ast_grammar_install",
+      "revision": "a21b792efe0bbfbdf3b06060ba83dfa2cf07b1cfb48d79438d1389fb212d4bb0",
+      "bytes": 275
+    },
+    {
+      "name": "ast_grammars",
+      "revision": "623b7e103d9703214d9c0906a176a7cd1f448d1a962cb245e9a4fc94ac72e100",
+      "bytes": 104
+    },
+    {
+      "name": "ast_rewrite",
+      "revision": "9a3871d2091cdc2185c46ff5422fca191ae1e7b6e6d5954c907f17314cd452d2",
+      "bytes": 308
+    },
+    {
+      "name": "ast_search",
+      "revision": "c491645a4f542e7585122b63a820fb4e2299d00be48c02abd377f11c0c828032",
+      "bytes": 399
+    },
+    {
+      "name": "browser_click",
+      "revision": "8b9b3ec033068fa662a2e80f42a9a065f63aae61f31a97a2f1152b9617a6ad5b",
+      "bytes": 185
+    },
+    {
+      "name": "browser_close",
+      "revision": "16e855b3bb58d3c38a98d04cccd96f50f442826bf55e6daa7262aeb484566fff",
+      "bytes": 71
+    },
+    {
+      "name": "browser_list",
+      "revision": "57069b5bc2195fd6a0b06507931a3f0da7d0833386fe7fcf94f166a00bb2af1e",
+      "bytes": 71
+    },
+    {
+      "name": "browser_navigate",
+      "revision": "bf69fc838cb3794e2509e2350eb91b545336eac3be626ebe31f0a684d7f3040b",
+      "bytes": 159
+    },
+    {
+      "name": "browser_open",
+      "revision": "1e5346a8ab011ea63e5c4de27257aaafd19eea78ef4420d8bcf2824910a772ac",
+      "bytes": 392
+    },
+    {
+      "name": "browser_screenshot",
+      "revision": "c8747476d28c6fd507d8432e7b1a2e53465b8b79a81ee35d41521f1eed294085",
+      "bytes": 128
+    },
+    {
+      "name": "browser_snapshot",
+      "revision": "1d31030b19c5f0dfbef1a95e157f6bbf1d7727edfb1cdefaa8984627ddba85b2",
+      "bytes": 210
+    },
+    {
+      "name": "browser_type",
+      "revision": "0a506ae31b475fb6451ce47e94eaa7d2241c6f725754b3deb84227b0641528c0",
+      "bytes": 196
+    },
+    {
+      "name": "changes_list",
+      "revision": "04fb6dbd1bb474c682c437c62b3cfa7db6c265a434525fec9d1c50a62cc054e3",
+      "bytes": 260
+    },
+    {
+      "name": "code_actions",
+      "revision": "803fcd3137e374f561b590e501eb205f18da9b3e6b07c076e6e96cc3623bbc65",
+      "bytes": 168
+    },
+    {
+      "name": "debug_adopt",
+      "revision": "18c406ea25ebfd4ed94751559ceeb0bfc2fc22a5cea778a94205d3c2eae1b224",
+      "bytes": 94
+    },
+    {
+      "name": "debug_breakpoint_add",
+      "revision": "0696fd0bf744be0279ebcdf16f752467251018ea4ac90f17b332b502fccb89b4",
+      "bytes": 117
+    },
+    {
+      "name": "debug_breakpoint_remove",
+      "revision": "8a24a284ede18b81f39916fa9a6af7701b99d948d6d59b335ea2e5e8fbd903b9",
+      "bytes": 95
+    },
+    {
+      "name": "debug_breakpoints",
+      "revision": "529c0448446b90af822426e1ee6a1d3e9873c9303052581001cf1b8d53de4aac",
+      "bytes": 63
+    },
+    {
+      "name": "debug_control",
+      "revision": "89ea3efcdf24686543712b9ddcde7a71a4d168341fae6cb378e00bfd88977546",
+      "bytes": 154
+    },
+    {
+      "name": "debug_evaluate",
+      "revision": "fdb2792a5a1e4d98c4a2785015abe762edcebb4a22503e2b4818107ea6e63adb",
+      "bytes": 148
+    },
+    {
+      "name": "debug_inspect",
+      "revision": "87e31448b5b6471474c2bcd8485b1142bf3e9a16cceede2a87278e60208337eb",
+      "bytes": 190
+    },
+    {
+      "name": "debug_launch",
+      "revision": "e8e511a590b7444745905dbdbcafc0af57c28bf7eb410e10bd0596db7f323dd1",
+      "bytes": 225
+    },
+    {
+      "name": "debug_sessions",
+      "revision": "47a679c8ad3d34b1e8baf6d95664d8a72ac381c3efb41ba85f93dd996b86cc9f",
+      "bytes": 163
+    },
+    {
+      "name": "delete_path",
+      "revision": "1d9657514ab9d89dc6fca8fb2afd4111bf4adad985f09efdb5abc0e92b4d6e25",
+      "bytes": 122
+    },
+    {
+      "name": "document_symbols",
+      "revision": "1df6bc52539e969030703620b935787a8e504ae216024e1e5a0d0f7566f7d7b1",
+      "bytes": 204
+    },
+    {
+      "name": "edit_apply",
+      "revision": "3547ed96137be182c8e97b7bb4205c5111d3be89e28fe768609543578ef58b76",
+      "bytes": 243
+    },
+    {
+      "name": "edit_file",
+      "revision": "7ec02a5228a409f8c714e61b4e8271fbda4451a8f233ba6e29dde694cb068049",
+      "bytes": 268
+    },
+    {
+      "name": "edit_lines",
+      "revision": "6a1e08ec1b8997ead8c40b8ec2d78892cf2e479f5602d9b8d3419b00dec97ef7",
+      "bytes": 258
+    },
+    {
+      "name": "eval",
+      "revision": "2083d3c574b6c04521046f145793f7584e7a8ba683a37f811c865db154fd64cd",
+      "bytes": 824
+    },
+    {
+      "name": "eval_interrupt",
+      "revision": "018e3b2f27c8ed5354d70db41c6b4b1383d040ba9351c63c91f4b089f4cbf21a",
+      "bytes": 267
+    },
+    {
+      "name": "eval_reset",
+      "revision": "22aa1e31f371b9f928affccb825babebb0fed9d72273628ef18a978496095c0f",
+      "bytes": 205
+    },
+    {
+      "name": "eval_sessions",
+      "revision": "f889fe0c1fc6755fab752e5e2850bc09a4c3de342d2c761476b00b0ec665d447",
+      "bytes": 218
+    },
+    {
+      "name": "eval_status",
+      "revision": "99382536967defe7e8b51166403b578891e514e3775b01ad1de694344fb92ba6",
+      "bytes": 335
+    },
+    {
+      "name": "experiment_cancel",
+      "revision": "7b36126a9f7a22650e1d1c85490da9448e58b170e379291abf0ff48da989c412",
+      "bytes": 177
+    },
+    {
+      "name": "experiment_compare",
+      "revision": "ff30a384ba45027807bb714107153f2d2a747d50ce76092d0625b425b7e7e36b",
+      "bytes": 287
+    },
+    {
+      "name": "experiment_prepare",
+      "revision": "6daf4264f259d7675364e10afddeb2a2b848c64ed12c1a8da25a2b95ec245e91",
+      "bytes": 283
+    },
+    {
+      "name": "experiment_results",
+      "revision": "182101ffb3c52c9144f0b6433ac8e9a93cee070a0c8e820bb26df9628de0841e",
+      "bytes": 194
+    },
+    {
+      "name": "experiment_run",
+      "revision": "e39c7a1b6c0b50a60d915e118dbe7b999c545a7ea2df662c96a31c9e378be074",
+      "bytes": 353
+    },
+    {
+      "name": "find_implementations",
+      "revision": "4a04c11612546d796ec7c68892844c760280037fbcd405ec19601725b8ef254e",
+      "bytes": 141
+    },
+    {
+      "name": "find_references",
+      "revision": "f6a11bbfe501f40d945ce0525ecfb2f7f4df57ad652fee69d1902e786373ab10",
+      "bytes": 185
+    },
+    {
+      "name": "find_symbols",
+      "revision": "47ecd8d4f10b55ac10a27c1b0fc48c9a302b831b5fdb9f9feb661da16527d766",
+      "bytes": 232
+    },
+    {
+      "name": "get_diagnostics",
+      "revision": "6776a1619eb07c918e6b2deb83ee1c13582e84d46c7950f10b655826216cf39a",
+      "bytes": 178
+    },
+    {
+      "name": "git_commit_apply",
+      "revision": "c9f757e283239b08c50ba5cf70004e766fc017e0fca08b80ee2c7eeb4208d63d",
+      "bytes": 452
+    },
+    {
+      "name": "git_commit_plan",
+      "revision": "70daf2397cc9bd89d12b70dda7e7f563f6a77d4183e3c91f663ca7b813391afa",
+      "bytes": 527
+    },
+    {
+      "name": "git_conflicts",
+      "revision": "cc2602b88449fc41a5c82aa8bc0355bcf9d1738acfe7681816a6d89d9c1610a9",
+      "bytes": 246
+    },
+    {
+      "name": "git_diff",
+      "revision": "b73f8c05ddff502c3a4c16e6d0c7d62a947e1cf5317f9f05c63dd35de45e6538",
+      "bytes": 245
+    },
+    {
+      "name": "git_draft",
+      "revision": "11a5d20cc1f51bda8fdd6403ec39e2994ad84648dabfcc98e0f2423513cd3501",
+      "bytes": 577
+    },
+    {
+      "name": "git_hunks",
+      "revision": "1c868ff040d5bd9f573e6657980a60ada9314715c53a0134294211b89796b729",
+      "bytes": 319
+    },
+    {
+      "name": "git_log",
+      "revision": "6bb6d4a9eb89f8f385ee03ed818b728711f1f614d40924262e4c9f58ce68301c",
+      "bytes": 149
+    },
+    {
+      "name": "git_resolve_preview",
+      "revision": "b7c490747323b805e73907ce5d20617b35367f2dcddaa03662b41921aebaaf7c",
+      "bytes": 333
+    },
+    {
+      "name": "git_show",
+      "revision": "335625597fe850619d106351e855da386b90c02d0ad5282866842a7a1b218750",
+      "bytes": 158
+    },
+    {
+      "name": "git_status",
+      "revision": "90dd6940a0a15dc8c4dfc49883e256d836c4e7408e88b267296fc9e2546bd26c",
+      "bytes": 182
+    },
+    {
+      "name": "go_to_definition",
+      "revision": "00110ee4b948d1b596e4fedd480dcda6e7153a832fd48f460eb74653c87debb0",
+      "bytes": 168
+    },
+    {
+      "name": "hover",
+      "revision": "9a4a72230126b0f35a27fe84f6a653de7a25ff6b58f1ff211c9f9f5dbbf38ab4",
+      "bytes": 77
+    },
+    {
+      "name": "list_files",
+      "revision": "0ed926c756aeb9eecdebe3eb1426ee05e8560b8c47dbfb526578a5ed1a4177f1",
+      "bytes": 170
+    },
+    {
+      "name": "lsp_rename",
+      "revision": "f17bcca9a201a069945ad3b2b60a533389a988c5d62520751d20618b06b100b9",
+      "bytes": 185
+    },
+    {
+      "name": "memory_delete",
+      "revision": "8dfefadbb90aca398368cf0a64a682d74cfca61e674a1b1d0e95d0602236301c",
+      "bytes": 115
+    },
+    {
+      "name": "memory_list",
+      "revision": "f8aa00b68dfb258fc1a5fa0725a2cb42b383161d2b1267e5150ed43297112bfa",
+      "bytes": 203
+    },
+    {
+      "name": "memory_save",
+      "revision": "4ec834014b2d78babd0fda7a2193c759f5b868e43dbbe980034b9d64c02537fa",
+      "bytes": 243
+    },
+    {
+      "name": "memory_search",
+      "revision": "a068ea7fdf0ea4873c1d47af99dad5b9aff5e4919e95da2afa034bc638db3d4c",
+      "bytes": 254
+    },
+    {
+      "name": "memory_update",
+      "revision": "a6aca4db99841e4110e1166178542aea378796b8dfeae9549ad7b2a185e79e54",
+      "bytes": 186
+    },
+    {
+      "name": "process_cancel",
+      "revision": "dc9c4b94668a832075c40bd35cdcfad374d58fc128eb05a068b1f101d9f2f721",
+      "bytes": 174
+    },
+    {
+      "name": "process_list",
+      "revision": "220eb562ab7ba6d78c2e9c51d8950cbe3a99205470f275a37c7d89e31b42061d",
+      "bytes": 65
+    },
+    {
+      "name": "process_output",
+      "revision": "e5b8d5d9f4f97d8868d06ec66ceff032cb6c3006f410f7d2024afdbdac17dd91",
+      "bytes": 173
+    },
+    {
+      "name": "process_start",
+      "revision": "7cd755fc41ed9c81121f389588bfd8052db25cd4d4d8182a52d82d238953c2c7",
+      "bytes": 309
+    },
+    {
+      "name": "process_status",
+      "revision": "96fa2cb1332d2920e852ac17aaf42e201e8ee0e9f1cab50b5d8c449ccf342903",
+      "bytes": 153
+    },
+    {
+      "name": "project_context",
+      "revision": "c7bf676ac9f183d8ee3f3f41311003f243ea1cfaf48d1f654259a2abf74a50be",
+      "bytes": 394
+    },
+    {
+      "name": "read_file",
+      "revision": "fb92306740ef476fe51bba568c2e07c164265e510089b0946170dc16199fe5df",
+      "bytes": 349
+    },
+    {
+      "name": "rename_path",
+      "revision": "ae353119b792d25fdb0571121ed5ad1e48d6404a5cfdb94a6afb6d3264aa2861",
+      "bytes": 151
+    },
+    {
+      "name": "resource_list",
+      "revision": "6e6431cd54be8dc1e2332a870f75c6e78d32a9acbe69581c6c1db9f90bed5783",
+      "bytes": 113
+    },
+    {
+      "name": "resource_read",
+      "revision": "b5e96fa13f43a8afde2f5dc3297d845e80e8265b3e29d2d13be24542b6dcd20c",
+      "bytes": 456
+    },
+    {
+      "name": "review_assist",
+      "revision": "72bb3e49e11c0b356dba3546649766e4f7c399ae33157fbfaa898d1181d67680",
+      "bytes": 359
+    },
+    {
+      "name": "review_branch",
+      "revision": "a836bdf3349d1518cfd141e2d38cd262129d8ec1ef6a5aca425e48f345e8378e",
+      "bytes": 207
+    },
+    {
+      "name": "review_commit",
+      "revision": "871b826e5bea81caa52e46be572097f957afd0f00717fdfcb4164a23226b5225",
+      "bytes": 169
+    },
+    {
+      "name": "review_diff",
+      "revision": "434c51f9e78bbbd176ae4f51299d0532dbf9dafc6df1560d6830e65641eccba1",
+      "bytes": 312
+    },
+    {
+      "name": "review_import",
+      "revision": "5beddad256117e872db131b319dc1da1d4b02d63417fcd4c9b5aa2a7cd1ea4d0",
+      "bytes": 203
+    },
+    {
+      "name": "review_status",
+      "revision": "b3d2020dedba1cbf499acacce7f3aa419000945c9bbe09aebe6abb5c2404078d",
+      "bytes": 267
+    },
+    {
+      "name": "run_command",
+      "revision": "241ad46f5f0f2712c289bf07ba4f367c6ea49ca34e8a0bb81aec4a8230a3dd7c",
+      "bytes": 417
+    },
+    {
+      "name": "search_text",
+      "revision": "5cbc6e54e94f7e407aea69a76c886ac4a9afb3e0fb312e2a72507f153722f1b2",
+      "bytes": 249
+    },
+    {
+      "name": "skill_list",
+      "revision": "9a87a586e8b744d8007cb1fbc9ae45d852292186c09cb0c977db8e7e51c5ce8f",
+      "bytes": 245
+    },
+    {
+      "name": "skill_read",
+      "revision": "9147d91d8d93540cacad05ae2b6619dfc3786890376a4aa6f08db3393e4d4e01",
+      "bytes": 259
+    },
+    {
+      "name": "test_cancel",
+      "revision": "e935bde073536ce97be98347e22995ea4b45fc3880e878ee936dc88e08bcc970",
+      "bytes": 79
+    },
+    {
+      "name": "test_discover",
+      "revision": "417d0bc9e0f8c7b2b9b8b0db92519931ea49a1d1eada2fe3e2260b447cb01a5d",
+      "bytes": 143
+    },
+    {
+      "name": "test_failures",
+      "revision": "370a1caada16bda401c4c311fb35b2cf27955bff770117947e8ec2d672df91c6",
+      "bytes": 107
+    },
+    {
+      "name": "test_run",
+      "revision": "06f556778fcbed1bf1db4751d1dc3aac2068e142d1b97f2cea388f39a54860ef",
+      "bytes": 366
+    },
+    {
+      "name": "test_status",
+      "revision": "7b891904c3c0c12c4349a55e36fdd76fcfdb4701bef655d43c86d4f6e6f85ec3",
+      "bytes": 127
+    },
+    {
+      "name": "workspace_info",
+      "revision": "195e85a8f6373cec89494dfa0c0452eb44e239bdfbf39c3e7fc6c3d0c83f4525",
+      "bytes": 175
+    },
+    {
+      "name": "write_file",
+      "revision": "a1ce68004f4d630bf8f394cd1ab18d97d140636736e02a3975e981df08fcce17",
+      "bytes": 230
+    }
+  ],
+  "guides": [
+    {
+      "id": "agents/managed",
+      "uri": "codemcp://help/agents/managed",
+      "title": "Chat tasks and managed agents",
+      "summary": "agent_spawn, wait, send, cancel, revive, fanout, plus the child-side claim, checkpoint, reasoning and complete tools; providers, gates, limits and trust",
+      "tools": [
+        "agent_spawn",
+        "agent_revive",
+        "agent_list",
+        "agent_get",
+        "agent_wait",
+        "agent_send",
+        "agent_cancel",
+        "agent_fanout",
+        "agent_claim",
+        "agent_checkpoint",
+        "agent_reasoning",
+        "agent_complete",
+        "eval"
+      ],
+      "guides": [
+        "eval/tools"
+      ],
+      "template": false,
+      "revision": "96767196558222c5bfa2b5975df940ea874e24144b5b9d748215db802f4f304a",
+      "bytes": 10457
+    },
+    {
+      "id": "ast/search",
+      "uri": "codemcp://help/ast/search",
+      "title": "Structural search and rewrite",
+      "summary": "ast_search and ast_rewrite pattern syntax, built-in versus installable grammars, missingGrammars, parse errors, previewing a rewrite and downloading grammars",
+      "tools": [
+        "ast_search",
+        "ast_rewrite",
+        "ast_grammars",
+        "ast_grammar_install",
+        "edit_apply",
+        "document_symbols"
+      ],
+      "guides": [
+        "code/navigation",
+        "files/editing"
+      ],
+      "template": false,
+      "revision": "830bb6417709fe70b1cdc558c4bcf9147a1955ffd38bc063698c08f13d53b170",
+      "bytes": 5326
+    },
+    {
+      "id": "browser/safety",
+      "uri": "codemcp://help/browser/safety",
+      "title": "Browser tools and page safety",
+      "summary": "How the browser_* tools work, which backend they use, what pages may do to you, and the rules for typing and sign-in",
+      "tools": [
+        "browser_open",
+        "browser_navigate",
+        "browser_snapshot",
+        "browser_screenshot",
+        "browser_click",
+        "browser_type",
+        "browser_list",
+        "browser_close"
+      ],
+      "guides": [
+        "context/resources"
+      ],
+      "template": false,
+      "revision": "c564d61b5d1e48dd02661fd197ee86fcadf5530cf1e6c03fdb2b47019fab4437",
+      "bytes": 3877
+    },
+    {
+      "id": "code/navigation",
+      "uri": "codemcp://help/code/navigation",
+      "title": "Navigating code",
+      "summary": "Choosing between list_files, search_text, find_symbols, ast_search, the language-server tools and get_diagnostics; limits and result fields",
+      "tools": [
+        "list_files",
+        "search_text",
+        "find_symbols",
+        "ast_search",
+        "document_symbols",
+        "go_to_definition",
+        "find_references",
+        "find_implementations",
+        "hover",
+        "code_actions",
+        "get_diagnostics",
+        "read_file",
+        "workspace_info"
+      ],
+      "guides": [
+        "ast/search",
+        "files/editing"
+      ],
+      "template": false,
+      "revision": "9009683b1e2d4902cfcf6a0f77d5b94549d67632496208b3272b76a92f05854c",
+      "bytes": 4126
+    },
+    {
+      "id": "context/overview",
+      "uri": "codemcp://help/context/overview",
+      "title": "Project context",
+      "summary": "How project_context assembles orientation context, its modes, digests and budgets, and when to use it",
+      "tools": [
+        "project_context",
+        "resource_read",
+        "skill_read"
+      ],
+      "guides": [
+        "context/skills",
+        "context/resources"
+      ],
+      "template": false,
+      "revision": "c3754f58711dc5f9ef4e1446773e1fb4297c4cdf5a642c9edaed733187a2161b",
+      "bytes": 2786
+    },
+    {
+      "id": "context/resources",
+      "uri": "codemcp://help/context/resources",
+      "title": "Resources and help URIs",
+      "summary": "The codemcp:// reference families, paging, checksums and the rules for resource_read",
+      "tools": [
+        "resource_read",
+        "resource_list"
+      ],
+      "guides": [
+        "context/overview",
+        "context/skills",
+        "memory/provenance"
+      ],
+      "template": false,
+      "revision": "c98601e2d132f09f2da4d5c9456fd919dbae47579c52823162adbb860ae7acf7",
+      "bytes": 2799
+    },
+    {
+      "id": "context/skills",
+      "uri": "codemcp://help/context/skills",
+      "title": "Agent skills",
+      "summary": "Where skills come from, precedence, revisions, resource files and how far to trust skill text",
+      "tools": [
+        "skill_list",
+        "skill_read"
+      ],
+      "guides": [
+        "context/overview",
+        "context/resources"
+      ],
+      "template": false,
+      "revision": "3c22275117a175bef816707f25ee664b95f05e9851dc7cde9e3d433be23ea350",
+      "bytes": 2591
+    },
+    {
+      "id": "debug/overview",
+      "uri": "codemcp://help/debug/overview",
+      "title": "Debugging through the editor",
+      "summary": "Launching or adopting debug sessions, stepping, inspecting state, evaluating expressions and breakpoints",
+      "tools": [
+        "debug_sessions",
+        "debug_launch",
+        "debug_adopt",
+        "debug_control",
+        "debug_inspect",
+        "debug_evaluate",
+        "debug_breakpoints",
+        "debug_breakpoint_add",
+        "debug_breakpoint_remove"
+      ],
+      "guides": [
+        "operations/lifecycle",
+        "processes/commands"
+      ],
+      "template": false,
+      "revision": "5948fa4f9d2f487168e55887799e97b38a05ac92163775c3d07798424e608bb1",
+      "bytes": 5014
+    },
+    {
+      "id": "eval/bun",
+      "uri": "codemcp://help/eval/bun",
+      "title": "Eval JavaScript and TypeScript kernel",
+      "summary": "What js and ts cells can do on Bun, built-in helpers, packages and interrupt behavior",
+      "tools": [
+        "eval"
+      ],
+      "guides": [
+        "eval/overview",
+        "eval/tools",
+        "eval/jobs"
+      ],
+      "template": false,
+      "revision": "f5dc8fbb5f74ffc9bba47c73c4c0f8fdac374f94f954c1de26a78dc161e64069",
+      "bytes": 4158
+    },
+    {
+      "id": "eval/jobs",
+      "uri": "codemcp://help/eval/jobs",
+      "title": "Eval background jobs",
+      "summary": "Running long cells in the background with background and foregroundMs, reading them with eval_status and stopping them",
+      "tools": [
+        "eval",
+        "eval_status",
+        "eval_interrupt"
+      ],
+      "guides": [
+        "eval/overview",
+        "eval/tools"
+      ],
+      "template": false,
+      "revision": "a804ccda2b16088776093c22906a86d0b517ecdb44c9d7eb0466cb4e952862e7",
+      "bytes": 2491
+    },
+    {
+      "id": "eval/overview",
+      "uri": "codemcp://help/eval/overview",
+      "title": "Eval overview",
+      "summary": "Languages, runtime states, sessions, limits, interrupt, reset and what happens when a kernel dies",
+      "tools": [
+        "eval",
+        "eval_sessions",
+        "eval_status",
+        "eval_interrupt",
+        "eval_reset"
+      ],
+      "guides": [
+        "eval/python",
+        "eval/bun",
+        "eval/tools",
+        "eval/jobs"
+      ],
+      "template": false,
+      "revision": "84194ede139ed6e1916d543b79ba6560af3d0f513ad3be757251f360a08181a6",
+      "bytes": 6652
+    },
+    {
+      "id": "eval/python",
+      "uri": "codemcp://help/eval/python",
+      "title": "Eval Python kernel",
+      "summary": "What a py cell can do, its magics, built-in helpers, rich output and interrupt behavior",
+      "tools": [
+        "eval"
+      ],
+      "guides": [
+        "eval/overview",
+        "eval/tools",
+        "eval/jobs"
+      ],
+      "template": false,
+      "revision": "88e566f41307bc0ad2cdb5f45b48d19c3673e3dbaddc5820341b4fe53697928e",
+      "bytes": 5245
+    },
+    {
+      "id": "eval/tools",
+      "uri": "codemcp://help/eval/tools",
+      "title": "Calling CodeMCP tools from an eval cell",
+      "summary": "tool, read, write and sh helpers, how nested calls are approved, ToolError codes and which tools a cell cannot call",
+      "tools": [
+        "eval"
+      ],
+      "guides": [
+        "eval/overview",
+        "eval/python",
+        "eval/bun",
+        "eval/jobs"
+      ],
+      "template": false,
+      "revision": "578673c6bb838d92b86927c7ba507b081ba0751197edb60ef8f8b4fa46e3e7ab",
+      "bytes": 4036
+    },
+    {
+      "id": "experiments/overview",
+      "uri": "codemcp://help/experiments/overview",
+      "title": "Measured experiments",
+      "summary": "Isolated-copy benchmarking with experiment_prepare, experiment_run, experiment_results, experiment_compare and experiment_cancel",
+      "tools": [
+        "experiment_prepare",
+        "experiment_run",
+        "experiment_results",
+        "experiment_compare",
+        "experiment_cancel"
+      ],
+      "guides": [],
+      "template": false,
+      "revision": "9054870357f29899631e78b41aa8970ad8650af9c576587903855a608255c244",
+      "bytes": 3742
+    },
+    {
+      "id": "files/editing",
+      "uri": "codemcp://help/files/editing",
+      "title": "Editing files",
+      "summary": "Choosing between edit_lines, edit_file, write_file, lsp_rename, ast_rewrite and edit_apply; revisions, anchors, proposals, unsaved buffers, multi-root, deletion and renames",
+      "tools": [
+        "read_file",
+        "edit_lines",
+        "edit_file",
+        "write_file",
+        "lsp_rename",
+        "ast_rewrite",
+        "edit_apply",
+        "delete_path",
+        "rename_path"
+      ],
+      "guides": [
+        "code/navigation",
+        "ast/search"
+      ],
+      "template": false,
+      "revision": "c50032b1b1bbd6d5bc881a1050db2fb347d6cf326dbf6669bab36c38d642b903",
+      "bytes": 6136
+    },
+    {
+      "id": "git/conflicts",
+      "uri": "codemcp://help/git/conflicts",
+      "title": "Merge conflicts",
+      "summary": "Reading conflict regions with git_conflicts and resolving one region at a time with git_resolve_preview and edit_apply",
+      "tools": [
+        "git_conflicts",
+        "git_resolve_preview",
+        "edit_apply",
+        "git_status"
+      ],
+      "guides": [
+        "git/selective-commit"
+      ],
+      "template": false,
+      "revision": "2a6123c5f26652229c11292654cc52a58891185d460c276af544f635b263dc1e",
+      "bytes": 2464
+    },
+    {
+      "id": "git/draft",
+      "uri": "codemcp://help/git/draft",
+      "title": "Commit drafts and change provenance",
+      "summary": "How git_draft classes uncommitted hunks as own, other, review or unattributed from changes_list evidence, and when a draft goes stale",
+      "tools": [
+        "git_draft",
+        "changes_list",
+        "git_commit_plan",
+        "git_hunks"
+      ],
+      "guides": [
+        "git/selective-commit"
+      ],
+      "template": false,
+      "revision": "bf81ccac6e609973ac04c508cd634fb736eccea8184dcdae8f08f38f6d91c732",
+      "bytes": 4983
+    },
+    {
+      "id": "git/selective-commit",
+      "uri": "codemcp://help/git/selective-commit",
+      "title": "Selective commits with plans",
+      "summary": "The git_hunks, git_commit_plan and git_commit_apply flow, plan validation, expiry, alternate index, hooks and failure behaviour",
+      "tools": [
+        "git_hunks",
+        "git_status",
+        "git_diff",
+        "git_commit_plan",
+        "git_commit_apply",
+        "git_draft"
+      ],
+      "guides": [
+        "git/draft",
+        "git/conflicts"
+      ],
+      "template": false,
+      "revision": "ecfb22c0af608b2c9d03097eade8f0aaf3547c7f42df803e2d2f3eed2ea10952",
+      "bytes": 5713
+    },
+    {
+      "id": "index",
+      "uri": "codemcp://help/index",
+      "title": "CodeMCP help index",
+      "summary": "Where to find detailed help for each group of tools",
+      "tools": [
+        "resource_list",
+        "resource_read",
+        "workspace_info"
+      ],
+      "guides": [
+        "status"
+      ],
+      "template": false,
+      "revision": "9d758dc2da655163296e6c445d526d6cfddc20e51b02123332841b630525022b",
+      "bytes": 3591
+    },
+    {
+      "id": "memory/provenance",
+      "uri": "codemcp://help/memory/provenance",
+      "title": "Memory and provenance",
+      "summary": "What workspace memory is, who can write and verify entries, how search works, and what must never be stored",
+      "tools": [
+        "memory_search",
+        "memory_list",
+        "memory_save",
+        "memory_update",
+        "memory_delete"
+      ],
+      "guides": [
+        "context/resources"
+      ],
+      "template": false,
+      "revision": "a3819fbb5ad37910f0a8e7d80f182599aa4a24f77080a7a7ce8817a09be355f5",
+      "bytes": 3249
+    },
+    {
+      "id": "operations/lifecycle",
+      "uri": "codemcp://help/operations/lifecycle",
+      "title": "Long-running operations and what errors mean",
+      "summary": "Calls versus resources, ids, cancellation, workspace changes, unknown outcomes and the meaning of NotActive, WorkspaceChanged, DeadlineExceeded, RateLimited and related errors",
+      "tools": [
+        "run_command",
+        "process_start",
+        "process_status",
+        "process_cancel",
+        "test_run",
+        "test_status",
+        "test_cancel",
+        "debug_launch",
+        "artifact_read"
+      ],
+      "guides": [
+        "processes/commands",
+        "processes/tests",
+        "debug/overview"
+      ],
+      "template": false,
+      "revision": "ed04fd88868c247366a1ff89e0a87f4b03a1ba3722d4e83c6ffe78b273234c0f",
+      "bytes": 6991
+    },
+    {
+      "id": "processes/commands",
+      "uri": "codemcp://help/processes/commands",
+      "title": "Running commands and background processes",
+      "summary": "Choosing run_command or process_start, output masking, artifacts, timeouts, cancellation and process lifecycle",
+      "tools": [
+        "run_command",
+        "process_start",
+        "process_status",
+        "process_output",
+        "process_list",
+        "process_cancel",
+        "artifact_read"
+      ],
+      "guides": [
+        "processes/tests",
+        "operations/lifecycle"
+      ],
+      "template": false,
+      "revision": "f642d6b5bb2b0c936de06a1d7b9fd31e69fe2719d5e9ad4cceab815d8b42f391",
+      "bytes": 7013
+    },
+    {
+      "id": "processes/tests",
+      "uri": "codemcp://help/processes/tests",
+      "title": "Running tests and triaging failures",
+      "summary": "test_discover, test_run, status, reports (junit/tap), failures, reruns and cancellation",
+      "tools": [
+        "test_discover",
+        "test_run",
+        "test_status",
+        "test_failures",
+        "test_cancel"
+      ],
+      "guides": [
+        "processes/commands",
+        "operations/lifecycle"
+      ],
+      "template": false,
+      "revision": "bdc09f0290c4a1d101a09875c600dec8a1f760214fb676f52989a5d938c83fdb",
+      "bytes": 4583
+    },
+    {
+      "id": "review/overview",
+      "uri": "codemcp://help/review/overview",
+      "title": "Reviews",
+      "summary": "Static-only reviews of a diff, optional chat-provider review through review_assist, SARIF import, statuses and findings",
+      "tools": [
+        "review_diff",
+        "review_commit",
+        "review_branch",
+        "review_assist",
+        "review_import",
+        "review_status"
+      ],
+      "guides": [
+        "git/draft"
+      ],
+      "template": false,
+      "revision": "0ccfc573ff4432e7dc1a8be5892e8fc6821a8f964744ae64b469548ab4556602",
+      "bytes": 3329
+    },
+    {
+      "id": "status",
+      "uri": "codemcp://help/status",
+      "title": "Workspace status",
+      "summary": "What this workspace host can do right now (trust, native features, eval runtimes), rendered when read",
+      "tools": [
+        "workspace_info",
+        "eval_status"
+      ],
+      "guides": [
+        "index"
+      ],
+      "template": true,
+      "revision": "08f07d8ee85054390b4be43de56de7bc09da7ff60d3afe823c95f370abe65fd6",
+      "bytes": 1428
+    }
+  ],
+  "workflows": [
+    {
+      "name": "analyze_workspace",
+      "title": "Analyze workspace",
+      "description": "Orient in an unfamiliar workspace with a small number of targeted reads and summarise it",
+      "arguments": [
+        {
+          "name": "question",
+          "description": "Optional question to answer about the workspace",
+          "required": false
+        }
+      ],
+      "tools": [
+        "project_context",
+        "skill_list",
+        "skill_read",
+        "list_files",
+        "read_file",
+        "search_text"
+      ],
+      "revision": "59d2dcd1b25f1bce0b8b9b4eb4904c673e8f0abfd85c5119644baee66fb55fe8",
+      "bytes": 1626
+    },
+    {
+      "name": "audit_security",
+      "title": "Security review of the workspace",
+      "description": "Read-only review for common vulnerability classes, reported with file and line, without changing anything",
+      "arguments": [
+        {
+          "name": "focus",
+          "description": "Optional area or vulnerability class to concentrate on, for example src/api or injection",
+          "required": false
+        }
+      ],
+      "tools": [
+        "workspace_info",
+        "list_files",
+        "search_text",
+        "ast_search",
+        "read_file",
+        "get_diagnostics",
+        "ast_grammars"
+      ],
+      "revision": "f847a28cc57572d8cdf61ad9e1ed730372e897a684c92195b77ec4f20383976d",
+      "bytes": 2120
+    },
+    {
+      "name": "coordinate_review",
+      "title": "Coordinate independent reviews",
+      "description": "Plan and, if the person asks for it, start read-only managed agents to review parts of the code independently, then verify their findings yourself",
+      "arguments": [
+        {
+          "name": "scope",
+          "description": "Optional paths or area to review",
+          "required": false
+        }
+      ],
+      "tools": [
+        "agent_fanout",
+        "agent_spawn",
+        "agent_wait",
+        "agent_get",
+        "agent_list",
+        "agent_cancel",
+        "read_file"
+      ],
+      "revision": "e88dfb9114ddcefb8ca8edf452d1b5d3c47bf2f97cb53480a8000f1a87193cef",
+      "bytes": 1816
+    },
+    {
+      "name": "debug_issue",
+      "title": "Debug an issue with the editor debugger",
+      "description": "Reproduce a problem under the debugger, inspect program state at a breakpoint and report the cause",
+      "arguments": [
+        {
+          "name": "problem",
+          "description": "What goes wrong and what was expected",
+          "required": true
+        },
+        {
+          "name": "entry",
+          "description": "Optional launch.json configuration name, or file and line to start from",
+          "required": false
+        }
+      ],
+      "tools": [
+        "workspace_info",
+        "read_file",
+        "search_text",
+        "debug_sessions",
+        "debug_breakpoints",
+        "debug_breakpoint_add",
+        "debug_launch",
+        "debug_adopt",
+        "debug_control",
+        "debug_inspect",
+        "debug_evaluate",
+        "debug_breakpoint_remove"
+      ],
+      "revision": "5ff6b1370148ec204d14d230dd49f7e7f719a56179fcddb822747f96ef2f63e7",
+      "bytes": 2133
+    },
+    {
+      "name": "investigate_failure",
+      "title": "Investigate a failure",
+      "description": "Reproduce a failing command or test, find the cause with read-only evidence, and propose a fix without applying it unless asked",
+      "arguments": [
+        {
+          "name": "failure",
+          "description": "The failing command, test name or error message to investigate",
+          "required": true
+        },
+        {
+          "name": "area",
+          "description": "Optional file, directory or component to look at first",
+          "required": false
+        }
+      ],
+      "tools": [
+        "workspace_info",
+        "test_discover",
+        "test_run",
+        "test_status",
+        "test_failures",
+        "run_command",
+        "artifact_read",
+        "get_diagnostics",
+        "search_text",
+        "read_file",
+        "git_status",
+        "git_diff"
+      ],
+      "revision": "1704689bd43ce4995e9520eea358ca289e7eebb6056cc94d0707f79df535f6ba",
+      "bytes": 1983
+    },
+    {
+      "name": "investigate_symbol",
+      "title": "Investigate a symbol",
+      "description": "Find where a symbol is defined, how it is used and what depends on it, without changing anything",
+      "arguments": [
+        {
+          "name": "symbol",
+          "description": "Name of the function, class, type or variable to investigate",
+          "required": true
+        },
+        {
+          "name": "area",
+          "description": "Optional folder or glob to focus on, for example src/auth",
+          "required": false
+        }
+      ],
+      "tools": [
+        "find_symbols",
+        "go_to_definition",
+        "hover",
+        "find_references",
+        "find_implementations",
+        "document_symbols",
+        "search_text",
+        "ast_search",
+        "read_file",
+        "get_diagnostics"
+      ],
+      "revision": "16d3947b92e299365ccb077c45e1484363ead6aa71529a5355cdd6cdd0167c59",
+      "bytes": 1743
+    },
+    {
+      "name": "review_changes",
+      "title": "Review the current changes",
+      "description": "Review the uncommitted changes with static checks and report ranked findings without modifying anything",
+      "arguments": [
+        {
+          "name": "focus",
+          "description": "Optional area or concern to look at most closely",
+          "required": false
+        }
+      ],
+      "tools": [
+        "git_status",
+        "git_diff",
+        "review_diff",
+        "review_status",
+        "read_file",
+        "review_assist"
+      ],
+      "revision": "a9be9aeb6756bf965e40eae9e65fbb065d06013ceb1cf3a1b1016ff0eac6c770",
+      "bytes": 1868
+    },
+    {
+      "name": "run_analysis",
+      "title": "Analyze data in an eval cell",
+      "description": "Plan and run a step-by-step analysis in small eval cells, showing the person every cell",
+      "arguments": [
+        {
+          "name": "question",
+          "description": "The question the analysis should answer",
+          "required": true
+        },
+        {
+          "name": "data",
+          "description": "Optional files or data sources to use",
+          "required": false
+        }
+      ],
+      "tools": [
+        "eval",
+        "eval_status",
+        "eval_reset",
+        "read_file"
+      ],
+      "revision": "5261bafb4cb3d503fb9ee2b30ef60f5a4468bb26805a4ce1b805a6722e05452c",
+      "bytes": 1889
+    },
+    {
+      "name": "selective_commit",
+      "title": "Plan a selective commit",
+      "description": "Plan commits from the changes you made, show the plan to the person and commit only if they ask",
+      "arguments": [
+        {
+          "name": "message",
+          "description": "Optional guidance for the commit message",
+          "required": false
+        },
+        {
+          "name": "scope",
+          "description": "Optional paths or area to limit the commit to",
+          "required": false
+        }
+      ],
+      "tools": [
+        "git_status",
+        "git_hunks",
+        "git_draft",
+        "git_commit_plan",
+        "git_commit_apply",
+        "changes_list",
+        "git_log"
+      ],
+      "revision": "ef206bf5936e9e9c852abaf0726c44e5ddd700a2ea5a2ca23fd28d5cff1c2b09",
+      "bytes": 2614
+    }
+  ]
+}

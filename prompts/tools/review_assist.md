@@ -1,0 +1,1 @@
+Creates browser chat tasks asking a provider to review a review's snapshot. The masked diff is the prompt the PERSON sends in a private chat and hands the reply back; CodeMCP sends nothing. Once per review; replies are untrusted and findings off added lines are dropped. Collect with `review_status`. Needs user approval. Help: codemcp://help/review/overview.

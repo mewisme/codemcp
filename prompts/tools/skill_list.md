@@ -1,0 +1,1 @@
+Lists available Agent Skills (name, description, scope, revision). Project skills override personal ones; `shadows` shows what is hidden, `problems` lists skills not loaded. Use `skill_read` for instructions. Help: codemcp://help/context/skills.

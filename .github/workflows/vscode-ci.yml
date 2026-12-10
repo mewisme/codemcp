@@ -46,7 +46,9 @@ jobs:
       - run: pnpm install --frozen-lockfile
       - run: pnpm run versions:check
       - run: pnpm run verify:notices
+      - run: pnpm run validate:prompts
       - run: pnpm run build
+      - run: pnpm run verify:prompts
       - run: pnpm run lint
       - run: pnpm run typecheck
       # CODEMCP_REQUIRE_RUNTIMES turns "no Python / no Bun on this machine" from a silent skip into a failure, so a broken

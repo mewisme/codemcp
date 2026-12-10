@@ -1,0 +1,1 @@
+Managed child only: report the ONE outcome of this turn as your LAST CodeMCP call. `completed` needs `resultMarkdown`. A refused call records nothing; an identical repeat is accepted, a different one refused. Recorded as attested by you, not verified; your final chat message is not the result.

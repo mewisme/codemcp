@@ -1,0 +1,1 @@
+Search symbol names across the workspace via language servers. Empty can mean no provider answered. Searches names, not text: use `search_text` for content. Feed a result position to `go_to_definition`, `find_references` or `hover`.

@@ -1,0 +1,1 @@
+Run a test command; waits unless `wait=false` (then poll `test_status`). Pass `report` {junit|tap, path} for per-case results: it counts only if the command wrote it during this run, else the verdict is the exit status. If still `running`, poll; do not start again. Same masking as `run_command`; subject to the permission mode. Help: codemcp://help/processes/tests.

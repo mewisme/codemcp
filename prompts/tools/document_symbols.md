@@ -1,0 +1,1 @@
+Outline of one file with line ranges, from the language server or, if none answers, the bundled grammar (`source` says which; may be `unavailable`). Cheaper than reading a large file to see its structure.

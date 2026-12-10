@@ -1,0 +1,1 @@
+Replace exact text in a file through the editor (undoable, uses unsaved text). Each `oldText` must match once unless `replaceAll`; any failure applies nothing. Without `save` the change stays unsaved. Subject to the permission mode. Help: codemcp://help/files/editing.

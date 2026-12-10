@@ -28,6 +28,10 @@
     "audit": "pnpm audit --prod && cargo deny check",
     "verify:notices": "node scripts/verify-notices.mjs",
     "verify:vsix": "node scripts/verify-vsix.mjs",
+    "validate:prompts": "node scripts/prompts.mjs check",
+    "verify:prompts": "node scripts/prompts.mjs check --require-catalogue",
+    "generate:prompts": "node scripts/prompts.mjs generate",
+    "prompt-stats": "node scripts/prompts.mjs stats",
     "release:manifest": "node scripts/release.mjs"
   },
   "devDependencies": {

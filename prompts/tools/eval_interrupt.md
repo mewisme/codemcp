@@ -1,0 +1,1 @@
+Stop the cell your session is running, or with `jobId` a background job. If it does not end promptly the kernel's process tree is killed and the session loses its globals; the result says whether the stop is confirmed. Queued cells still run. Ends only your own work.

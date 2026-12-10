@@ -1,0 +1,1 @@
+Reviews what HEAD added since the merge base with `base`: snapshots the diff and returns a `reviewId` with STATIC-ONLY findings ranked P0-P3 (no model has looked at it). Help: codemcp://help/review/overview.

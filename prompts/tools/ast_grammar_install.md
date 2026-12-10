@@ -1,0 +1,1 @@
+Download and verify (pinned SHA-256) one language's grammar into CodeMCP storage; no project data is sent. Needs the `codemcp.ast.downloadGrammars` setting and is subject to the permission mode. Install only when the task needs that language. Help: codemcp://help/ast/search.

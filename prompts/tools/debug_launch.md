@@ -1,0 +1,1 @@
+Start a debug session from a `launch.json` name or inline configuration; the approved configuration runs the program with the user's privileges. You own the session until the workspace changes. Subject to the permission mode.
