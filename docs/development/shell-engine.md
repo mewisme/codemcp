@@ -94,3 +94,15 @@ and probes them too (`proctree.ts`); the same scenario then ends with outcome `g
 The engine is part of the approved arguments. A host-side setting that silently turned `native` into `embedded` after
 approval would run something other than what was approved, so the choice stays an explicit argument of each call and `auto`
 is resolved to `native` before approval. Rolling back means not passing `shell: "embedded"` (and `outputMode: "raw"`).
+
+## Command compatibility (measured)
+
+Differential smoke run on Linux x64 (WSL Debian, `LC_ALL=C`): 56 one-line scripts covering shell syntax (loops,
+arithmetic, arrays, functions, `case`, `set -e`, subshell status, process substitution), pipelines, redirects and the
+curated utilities (`cat sort uniq head tail wc grep sed awk cut tr tac paste nl fold comm jq rg find xargs tee cp mv rm
+mkdir touch ls stat env date basename dirname which test`) were run under GNU bash and in the embedded worker. stdout and
+exit status were identical for 55 of 56; the exception is `rg`, which this bash host does not have (127) while the
+embedded engine provides it. `git` resolves as the external executable (`type git`, `git --version`). This is a smoke
+corpus, not a conformance suite: flags outside it are untested, and no claim of full bash or GNU compatibility is made.
+Windows was exercised with the host tests (syntax, pipelines, `sort | uniq`, `yes | head`, `git`, precedence) but without a
+reference bash.
