@@ -569,6 +569,14 @@
         "title": "%config.section.0.title%",
         "order": 2,
         "properties": {
+          "codemcp.language": {
+            "type": "string",
+            "enum": ["auto", "en", "vi"],
+            "enumDescriptions": ["%config.language.auto%", "%config.language.en%", "%config.language.vi%"],
+            "default": "auto",
+            "scope": "application",
+            "description": "%config.language.description%"
+          },
           "codemcp.approvals.timeoutSeconds": {
             "type": "number",
             "default": 120,

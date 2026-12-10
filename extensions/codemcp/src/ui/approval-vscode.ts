@@ -7,6 +7,7 @@ import { detailHtml } from "./approval-detail.js";
 import { PREVIEW_SCHEME, type SnapshotRegistry } from "./approval-preview.js";
 import { showPreview } from "./approval-preview-vscode.js";
 import { tr } from "../i18n.js";
+import { displayLanguage } from "./language.js";
 
 export const APPROVAL_DETAIL_TYPE = "codemcp.approvalDetail";
 
@@ -60,7 +61,7 @@ export function openThemedPage(extensionUri: vscode.Uri, viewType: string, title
       css: panel.webview.asWebviewUri(vscode.Uri.joinPath(extensionUri, "media", "approval-detail.css")).toString(),
       js: panel.webview.asWebviewUri(vscode.Uri.joinPath(extensionUri, "dist", "webview", "approval-detail.js")).toString(),
       nonce: randomBytes(16).toString("base64"),
-      lang: vscode.env.language,
+      lang: displayLanguage(),
     });
   } catch (e) {
     panel.dispose();

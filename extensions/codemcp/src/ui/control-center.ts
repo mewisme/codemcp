@@ -6,6 +6,7 @@ import { randomBytes } from "node:crypto";
 import * as vscode from "vscode";
 import { sanitizeDiagnostic } from "@codemcp/protocol";
 import { bundleJson, tr } from "../i18n.js";
+import { displayLanguage } from "./language.js";
 import { escapeHtml } from "./approval-detail.js";
 import { isManagedAgentId } from "./managed.js";
 import { ACTIONS, isRoute, type ActionId, type Route } from "./presentation/actions.js";
@@ -99,7 +100,7 @@ export class ControlCenter implements vscode.Disposable, vscode.WebviewPanelSeri
       light: vscode.Uri.joinPath(this.d.extensionUri, "media", "codemcp-tab-light.svg"),
       dark: vscode.Uri.joinPath(this.d.extensionUri, "media", "codemcp-tab-dark.svg"),
     };
-    panel.webview.html = pageHtml(panel.webview, (...p) => vscode.Uri.joinPath(this.d.extensionUri, ...p), randomBytes(16).toString("base64"), vscode.env.language);
+    panel.webview.html = pageHtml(panel.webview, (...p) => vscode.Uri.joinPath(this.d.extensionUri, ...p), randomBytes(16).toString("base64"), displayLanguage());
     this.watch = this.d.store.watch(panel.visible ? topicsFor(this.route) : []);
     this.subs.push(
       panel.webview.onDidReceiveMessage((raw: unknown) => { void this.onMessage(raw); }),

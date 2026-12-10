@@ -29,7 +29,8 @@ import { registerManagement } from "./manage.js";
 import { OpenAiTunnel, validateKey, validateTunnelId } from "./tunnel.js";
 import { registerPanels } from "./panels.js";
 import { StatusBar } from "./view.js";
-import { installL10n, tr } from "../i18n.js";
+import { tr } from "../i18n.js";
+import { applyLanguage } from "./language.js";
 import type { GatewayLink } from "../workspace/eval/bridge.js";
 import { FormHost } from "./forms/host.js";
 import { watchVisualFixture } from "./presentation/fixture.js";
@@ -98,7 +99,7 @@ export interface WorkspaceEndpoint {
  * is in the same extension host, so the typed envelope goes to it directly: there is no command to discover or impersonate.
  */
 export async function activateUi(context: vscode.ExtensionContext, workspace: WorkspaceEndpoint): Promise<void> {
-  installL10n((m, ...a) => vscode.l10n.t(m, ...a), vscode.l10n.bundle);
+  applyLanguage(context.extensionPath);
   const channel = vscode.window.createOutputChannel("CodeMCP", { log: true });
   const log = (line: string): void => channel.info(sanitizeDiagnostic(line));
   const windowInstanceId = randomUUID();
@@ -454,6 +455,7 @@ export async function activateUi(context: vscode.ExtensionContext, workspace: Wo
       if (ev.key === OPENAI_KEY_SECRET || ev.key === CF_TOKEN_SECRET) { syncTunnel(); panels.formsChanged(); }
     }),
     vscode.workspace.onDidChangeConfiguration((ev) => {
+      if (ev.affectsConfiguration("codemcp.language")) applyLanguage(context.extensionPath);
       if (ev.affectsConfiguration("codemcp")) panels.formsChanged();
       if (ev.affectsConfiguration("codemcp.openai") || ev.affectsConfiguration("codemcp.cloudflare")) syncTunnel();
       if (ev.affectsConfiguration("codemcp.localHttp")) syncLocalHttp();
