@@ -1,5 +1,5 @@
 {
-  "extension.description": "CodeMCP cho Microsoft Visual Studio Code: ưu tiên MCP, chạy bằng Rust, tích hợp sẵn trong trình soạn thảo. Một tiện ích chạy ngay tại nơi dự án của bạn nằm.",
+  "extension.description": "Cho máy khách MCP đọc, sửa, chạy và gỡ lỗi workspace VS Code của bạn, có sự phê duyệt của bạn.",
   "extension.displayName": "CodeMCP",
   "capabilities.untrusted": "Chỉ hiển thị trạng thái trong không gian làm việc không tin cậy; các công cụ tệp, tìm kiếm, chỉnh sửa và thực thi bị tắt cho đến khi không gian làm việc được tin cậy.",
   "capabilities.virtual": "Cần hệ thống tệp thật trên máy chủ không gian làm việc.",

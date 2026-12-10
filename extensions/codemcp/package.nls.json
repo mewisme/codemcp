@@ -1,5 +1,5 @@
 {
-  "extension.description": "CodeMCP for Microsoft Visual Studio Code: MCP-first, Rust-powered, editor-native. One extension that runs where your project lives.",
+  "extension.description": "Let MCP clients read, edit, run and debug your VS Code workspace, with your approval.",
   "extension.displayName": "CodeMCP",
   "capabilities.untrusted": "Shows status only in an untrusted workspace; file, search, edit and execution tools stay disabled until the workspace is trusted.",
   "capabilities.virtual": "Requires a real filesystem on the workspace host.",
