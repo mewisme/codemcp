@@ -363,8 +363,19 @@ fn eval_summary(args: &Value) -> Vec<String> {
             "Timeout: {} ms",
             args.get("timeoutMs").and_then(Value::as_u64).unwrap_or(120_000)
         ),
-        format!("Code ({} bytes, sha256 {}…):\n{shown}", code.len(), short_hash(code)),
-    ]
+    ];
+    if args.get("background").and_then(Value::as_bool) == Some(true) {
+        lines.push(format!(
+            "BACKGROUND: after {} ms the call returns and this code KEEPS RUNNING in the background (visible and stoppable in Operations) until it ends or its timeout passes. It cannot call CodeMCP tools once it is in the background.",
+            args.get("foregroundMs").and_then(Value::as_u64).unwrap_or(5000)
+        ));
+    }
+    lines.push(format!(
+        "Code ({} bytes, sha256 {}…):\n{shown}",
+        code.len(),
+        short_hash(code)
+    ));
+    lines
 }
 
 /// The stored object an approval is about, so the editor can show it (host-side proposals and plans are invisible to the gateway).

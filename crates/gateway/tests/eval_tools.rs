@@ -254,5 +254,33 @@ async fn an_eval_call_asks_with_the_exact_code_and_a_cell_that_cannot_be_shown_i
         assert_eq!(r["isError"], false, "{tool}: {r}");
     }
     assert_eq!(w.asked.load(Relaxed), 1);
+
+    // A job is stopped or read by id alone and never asks; the id has a fixed shape, and a job id cannot be mixed with a session.
+    for (tool, args) in [
+        ("eval_interrupt", json!({"jobId": "evj-0123456789abcdef"})),
+        (
+            "eval_status",
+            json!({"jobId": "evj-0123456789abcdef", "waitMs": 100}),
+        ),
+    ] {
+        let r = call(&m, tool, args).await;
+        assert_eq!(r["isError"], false, "{tool}: {r}");
+    }
+    for (tool, args) in [
+        ("eval_status", json!({"jobId": "job-1"})),
+        (
+            "eval_interrupt",
+            json!({"jobId": "evj-0123456789abcdef", "waitMs": 1, "extra": 1}),
+        ),
+        (
+            "eval_status",
+            json!({"jobId": "evj-0123456789abcdef", "waitMs": 30001}),
+        ),
+    ] {
+        let r = call(&m, tool, args).await;
+        // A schema violation is a protocol error (no result); a combination the schema cannot express is a tool error.
+        assert!(r.is_null() || r["isError"] == true, "{tool}: {r}");
+    }
+    assert_eq!(w.asked.load(Relaxed), 1);
     g.shutdown().await;
 }
