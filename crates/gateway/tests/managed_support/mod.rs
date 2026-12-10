@@ -239,7 +239,8 @@ impl Harness {
     }
 
     pub async fn wait_state(&self, id: &str, states: &[&str]) -> Value {
-        for _ in 0..400 {
+        // 30 s: a loaded Windows runner needs several seconds just to start the fake browser process
+        for _ in 0..1200 {
             let v = self.managed_get(id).await;
             if states.contains(&v["state"].as_str().unwrap_or("")) {
                 return v;
