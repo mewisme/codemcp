@@ -284,6 +284,9 @@ impl ParseCache {
             return Ok(kept);
         }
         let bytes = cost(source);
+        if bytes > self.limits.max_bytes {
+            return Ok(parsed); // one parse bigger than the whole budget is never retained
+        }
         if let Some(old) = g.entries.insert(
             key.clone(),
             Slot {

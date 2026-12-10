@@ -155,6 +155,20 @@ fn incremental_reparse_gives_the_same_answers_as_a_full_parse_through_an_edit_se
 }
 
 #[test]
+fn a_parse_bigger_than_the_whole_budget_is_not_retained() {
+    let cache = ParseCache::new(CacheLimits {
+        max_entries: 8,
+        max_bytes: 1024,
+    });
+    let src = format!("fn f() {{ old(1); }}\n{}", "// padding\n".repeat(5000));
+    cache
+        .search(SupportLang::Rust, &src, "old($A)", &Limits::default(), None)
+        .unwrap();
+    let s = cache.stats();
+    assert_eq!((s.entries, s.retained_bytes), (0, 0), "{s:?}");
+}
+
+#[test]
 fn entry_count_and_memory_budgets_hold_under_churn() {
     let cache = ParseCache::new(CacheLimits {
         max_entries: 8,

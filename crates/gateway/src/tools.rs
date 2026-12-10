@@ -229,7 +229,7 @@ fn catalogue() -> Vec<ToolDef> {
         ToolDef {
             name: "git_commit_apply",
             title: "Apply commit plan",
-            description: "Create the commits of a plan. Each commit is built in an alternate index that starts at HEAD, so what the user staged never enters a commit and their index is left as it was; HEAD, branch and the index are checked again before every commit, and a changed repository stops the run. The user's own hooks run; --no-verify is never used. Nothing is pushed, amended, reset or retried; a run that stops reports the commits that exist. Requires user approval every time.",
+            description: "Create the commits of a plan. Each commit is built in an alternate index that starts at HEAD, so what the user staged never enters a commit and their index is left as it was; HEAD, branch and the index are checked again before every commit, and a changed repository stops the run. The user's own hooks run; --no-verify is never used. Nothing is pushed, amended, reset or retried; a run that stops reports the commits that exist. Follows the permission mode: the user is asked in Ask for Approval and Auto Execute, Write tools run without a prompt in Trusted Workspace and Full Control, and Read Only refuses.",
             input_schema: json!({"type": "object", "properties": {"planId": {"type": "string", "minLength": 1, "maxLength": 128}, "planDigest": {"type": "string", "pattern": "^[0-9a-f]{16}$"}}, "required": ["planId"], "additionalProperties": false}),
             category: Category::Write,
         },
