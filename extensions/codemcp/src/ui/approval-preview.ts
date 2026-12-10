@@ -152,9 +152,10 @@ export function planPreviews(req: ApprovalRequest, subject: { kind: "proposal" |
     const text = src.text;
     switch (src.kind) {
       case "command": {
-        const lang = languageForShell(host?.shell?.family);
+        // The bundled engine runs bash syntax whatever the platform shell is, so the document and the fact say so.
+        const lang = src.engine === "embedded" ? "shellscript" : languageForShell(host?.shell?.family);
         plan.exact = { heading: tr("Exact command"), text, languageId: lang };
-        plan.facts.push({ label: tr("Shell"), value: host?.shell?.name ?? tr("not reported by the workspace host") });
+        plan.facts.push({ label: tr("Shell"), value: src.engine === "embedded" ? tr("Embedded bash engine (bundled, not a sandbox)") : (host?.shell?.name ?? tr("not reported by the workspace host")) });
         plan.facts.push({ label: tr("Directory"), value: src.cwd !== undefined && src.cwd !== "" ? src.cwd : tr("(workspace root)") });
         plan.facts.push({ label: tr("Workspace root index"), value: String(src.root ?? 0) });
         plan.specs.push({ action: "open", label: tr("Open in Editor"), name: safeName(req.tool, lang), languageId: lang, text });

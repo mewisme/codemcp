@@ -21,6 +21,13 @@ describe("languages come from the verified source", () => {
     for (const [path, lang] of files) expect(languageForPath(path), path).toBe(lang);
   });
 
+  it("shows the embedded engine as bash, whatever the platform shell is", () => {
+    const plan = planPreviews(req("run_command", src("ls | wc -l", { engine: "embedded" })), undefined, { shell: { family: "cmd", name: "cmd.exe" } });
+    expect(plan.specs[0]).toMatchObject({ languageId: "shellscript", name: "run_command.sh" });
+    expect(plan.exact?.languageId).toBe("shellscript");
+    expect(plan.facts.find((f) => f.label === "Shell")?.value).toMatch(/Embedded bash engine/);
+  });
+
   it("never guesses a shell from the platform: an unreported shell is plain text", () => {
     const plan = planPreviews(req("run_command", src("echo hi", { cwd: "" })), undefined, undefined);
     expect(plan.specs[0]?.languageId).toBe("plaintext");

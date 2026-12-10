@@ -1770,6 +1770,7 @@
   "the subject is {0} KiB, more than can be shown completely, so it cannot be reviewed": "nội dung dài {0} KiB, vượt quá mức có thể hiển thị đầy đủ nên không thể xem xét",
   "Exact command": "Lệnh chính xác",
   "Shell": "Shell",
+  "Embedded bash engine (bundled, not a sandbox)": "Bộ máy bash tích hợp (đi kèm, không phải sandbox)",
   "not reported by the workspace host": "máy chủ không-gian-làm-việc không báo cáo",
   "Directory": "Thư mục",
   "(workspace root)": "(thư mục gốc không gian làm việc)",

@@ -1175,6 +1175,7 @@
   "Settings are stored at user level, so they follow you across workspaces. Each one shows its default and where its current value comes from. Tunnel tokens and API keys are on the Connections page; they are kept in secret storage and cannot be edited here.": "Settings are stored at user level, so they follow you across workspaces. Each one shows its default and where its current value comes from. Tunnel tokens and API keys are on the Connections page; they are kept in secret storage and cannot be edited here.",
   "Setup": "Setup",
   "Shell": "Shell",
+  "Embedded bash engine (bundled, not a sandbox)": "Embedded bash engine (bundled, not a sandbox)",
   "Show": "Show",
   "Show the reply of a task": "Show the reply of a task",
   "Showing the first {0} characters. Copy result copies all of it.": "Showing the first {0} characters. Copy result copies all of it.",
