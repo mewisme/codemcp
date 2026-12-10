@@ -1,4 +1,4 @@
-// PY-05: interrupt, timeout, escalation to killing the process tree, kernel loss and disposal, against a real interpreter.
+// interrupt, timeout, escalation to killing the process tree, kernel loss and disposal, against a real interpreter.
 import { afterEach, describe, expect, it } from "vitest";
 import { alive, run, sandbox, until, type Sandbox } from "./support/eval-python.js";
 

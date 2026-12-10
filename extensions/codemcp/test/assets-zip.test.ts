@@ -19,7 +19,7 @@ async function run(entries: ZipEntry[], limits: Partial<ExtractLimits> = {}, roo
 const rejects = (entries: ZipEntry[], limits?: Partial<ExtractLimits>, root?: string) => expect(run(entries, limits, root)).rejects.toMatchObject({ code: "unsafe_archive" });
 const file = (name: string, data = "x"): ZipEntry => ({ name, data: Buffer.from(data) });
 
-describe("safe zip extraction (ASM-06)", () => {
+describe("safe zip extraction", () => {
   it("extracts the expected layout, strips the root and sets explicit permissions", async () => {
     const r = await run([{ name: "r/", type: "dir" }, { name: "r/bin/", type: "dir" }, { ...file("r/bin/tool", "program"), mode: 0o777 }, file("r/readme.txt", "hi"), { name: "r/empty", data: Buffer.alloc(0), method: 0 }]);
     expect(r.files.sort()).toEqual(["bin/tool", "empty", "readme.txt"]);

@@ -1,7 +1,6 @@
 // Long output through the Eval manager on REAL kernels: a 100 MiB-class stream from Python and from Bun stays bounded in memory, is
 // kept in a private paged artifact under per-artifact and total quotas, and every shortfall is said truthfully (the kernel's own limit,
 // the stored copy cut, storage unavailable, expired or evicted artifacts). Ownership is by caller, managed agent and activation.
-// OUT-02, OUT-03.
 import { existsSync, readdirSync } from "node:fs";
 import { join } from "node:path";
 import { afterAll, describe, expect, it } from "vitest";

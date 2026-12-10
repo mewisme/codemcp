@@ -1,4 +1,4 @@
-// PY-03: the documented magics do real work (and the refused forms are refused) on a real interpreter.
+// the documented magics do real work (and the refused forms are refused) on a real interpreter.
 import { execFileSync } from "node:child_process";
 import { existsSync, mkdirSync, symlinkSync, writeFileSync } from "node:fs";
 import { dirname, join } from "node:path";

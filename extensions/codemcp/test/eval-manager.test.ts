@@ -79,7 +79,7 @@ afterEach(async () => {
   rmSync(base, { recursive: true, force: true });
 });
 
-describe("output (OUT-01..03)", () => {
+describe("output", () => {
   it("keeps stdout, stderr and displays in arrival order and records the interleaving", async () => {
     const m = manager();
     const r = await py1(m, env(), { out: "a\n" }, { err: "b\n" }, { display: { type: "text", data: "T" } }, { out: "c\n" });
@@ -184,7 +184,7 @@ describe("output (OUT-01..03)", () => {
   });
 });
 
-describe("owners and sessions (KER-02)", () => {
+describe("owners and sessions", () => {
   it("another principal never reaches a kernel: same session id, separate globals, no listing, no interrupt, no reset", async () => {
     const m = manager();
     const alice = env();
@@ -247,7 +247,7 @@ describe("owners and sessions (KER-02)", () => {
   });
 });
 
-describe("queues and limits (KER-03)", () => {
+describe("queues and limits", () => {
   it("runs the cells of one session one at a time, in submission order", async () => {
     const m = manager();
     const e = env();
@@ -327,7 +327,7 @@ describe("queues and limits (KER-03)", () => {
   });
 });
 
-describe("reset and dead kernels (KER-04)", () => {
+describe("reset and dead kernels", () => {
   it("resets only the selected runtime and session", async () => {
     const m = manager();
     const e = env();
@@ -413,7 +413,7 @@ describe("reset and dead kernels (KER-04)", () => {
   });
 });
 
-describe("timeout, interrupt and kill (KER-05)", () => {
+describe("timeout, interrupt and kill", () => {
   it("a cooperative timeout ends only the cell: the kernel and its globals stay", async () => {
     const m = manager();
     const e = env();
@@ -516,7 +516,7 @@ describe("timeout, interrupt and kill (KER-05)", () => {
   });
 });
 
-describe("activation, lease and disposal (KER-06)", () => {
+describe("activation, lease and disposal", () => {
   it("ending the activation stops every kernel and its private directory and fails the call that was running", async () => {
     const m = manager();
     const e = env();

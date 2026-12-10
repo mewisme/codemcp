@@ -1,4 +1,4 @@
-// The control-frame codec and the guarantee that user output can never be taken for a control frame (KER-01).
+// The control-frame codec and the guarantee that user output can never be taken for a control frame.
 import { spawn } from "node:child_process";
 import { describe, expect, it } from "vitest";
 import { FRAME_VERSION, FrameDecoder, FrameError, encodeFrame } from "../src/workspace/eval/frames.js";

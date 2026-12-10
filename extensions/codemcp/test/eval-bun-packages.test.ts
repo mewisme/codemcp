@@ -42,7 +42,7 @@ describe.skipIf(!BUN_PATH)("Bun managed packages (real Bun, no network)", () => 
     for (const s of servers) s.close();
   }, 60000);
 
-  it("installs a local package into the managed directory, imports it, and leaves the project untouched (BUN-03)", async () => {
+  it("installs a local package into the managed directory, imports it, and leaves the project untouched", async () => {
     const r = rig();
     writeFileSync(join(r.workspace, "keep.txt"), "mine\n");
     const before = listing(r.workspace);
@@ -110,7 +110,7 @@ describe.skipIf(!BUN_PATH)("Bun managed packages (real Bun, no network)", () => 
     expect(dir && existsSync(join(dir, "postinstall-ran.txt"))).toBe(true);
   }, 90000);
 
-  it("restarts the worker and says so when a package that may already be loaded changes (BUN-04)", async () => {
+  it("restarts the worker and says so when a package that may already be loaded changes", async () => {
     const r = rig();
     const v1 = makePackage(r.root, "cm-upd-pkg", "1.0.0");
     const v2 = makePackage(r.root, "cm-upd-pkg", "2.0.0");

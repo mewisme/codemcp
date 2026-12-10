@@ -32,7 +32,7 @@ describe.skipIf(!BUN_PATH)("Bun eval backend (real Bun)", () => {
     await Promise.all(rigs.map((r) => r.cleanup()));
   }, 60000);
 
-  it("runs without node on PATH (BUN-05)", async () => {
+  it("runs without node on PATH", async () => {
     expect(hasNodeOn(pathWithoutNode())).toBe(false);
     expect(hasNodeOn(kernelEnv()["PATH"] ?? "")).toBe(false);
     const r = rig();
@@ -42,7 +42,7 @@ describe.skipIf(!BUN_PATH)("Bun eval backend (real Bun)", () => {
     expect(out.stdout).toBe("string string\n");
   });
 
-  it("runs JS and TS with top-level await and echoes the last expression (BUN-01)", async () => {
+  it("runs JS and TS with top-level await and echoes the last expression", async () => {
     const r = rig();
     const k = await r.start();
     const js = await r.run(k, "const v = await Promise.resolve(21);\nv * 2");
@@ -60,7 +60,7 @@ describe.skipIf(!BUN_PATH)("Bun eval backend (real Bun)", () => {
     expect(img.out.displays).toMatchObject([{ type: "image", mime: "image/png", data: Buffer.from([137, 80, 78, 71]).toString("base64") }]);
   });
 
-  it("keeps variables, functions, classes and imports between cells and runs ESM and require (BUN-02)", async () => {
+  it("keeps variables, functions, classes and imports between cells and runs ESM and require", async () => {
     const r = rig();
     const k = await r.start();
     await r.run(k, "let counter = 0;\nfunction bump() { return ++counter }\nclass Box { constructor(public v: number) {} }\nimport * as path from 'node:path';\nconst { join } = path;", "ts");
@@ -78,7 +78,7 @@ describe.skipIf(!BUN_PATH)("Bun eval backend (real Bun)", () => {
     expect(dyn.out.displays[0]).toEqual({ type: "text", data: "function" });
   });
 
-  it("reset gives a fresh process and clean globals (BUN-02)", async () => {
+  it("reset gives a fresh process and clean globals", async () => {
     const r = rig();
     const k = await r.start();
     const first = k.pid;
@@ -294,7 +294,7 @@ describe("Bun eval backend status", () => {
   const spec = { runtime: "bun" as const, cwd: ".", dir: ".", env: {}, nonce: "n".repeat(24), maxFrameBytes: 65536 };
   const never = new AbortController().signal;
 
-  it("maps every non-ready runtime state to a status and never falls back to another runtime (BUN-05)", async () => {
+  it("maps every non-ready runtime state to a status and never falls back to another runtime", async () => {
     for (const [state, retryable] of [["provisioning", true], ["unavailable", true], ["unsupported", false], ["unavailable", false]] as const) {
       const backend = createBunBackend({ resolveBun: () => Promise.resolve({ ok: false, state, reason: `bun is ${state}`, retryable }), workerPath: "x" });
       await expect(backend.probe(never)).resolves.toEqual({ runtime: "bun", state, reason: `bun is ${state}`, retryable });

@@ -10,7 +10,7 @@ import { createAssetManager } from "../src/workspace/assets/index.js";
 import { fixtureSmoke, LINUX_GLIBC } from "./support/assets-env.js";
 import { FakeGithub, GOOD_BINARY, makeRelease } from "./support/assets-fixture.js";
 
-// ASM-07: several real processes (VS Code windows) provision the same asset against one storage directory.
+// several real processes (VS Code windows) provision the same asset against one storage directory.
 const here = dirname(fileURLToPath(import.meta.url));
 let dir: string;
 let bundle: string;
@@ -54,7 +54,7 @@ const child = (args: string[]): { proc: ChildProcess; out: Promise<{ code: numbe
   return { proc, out: new Promise((res) => proc.on("close", (code) => res({ code, stdout, stderr }))) };
 };
 
-describe("cross-process provisioning (ASM-07)", () => {
+describe("cross-process provisioning", () => {
   it("four processes starting together download and smoke-test once and agree on the executable", async () => {
     const root = join(dir, "shared", "assets");
     const log = join(dir, "smoke.log");

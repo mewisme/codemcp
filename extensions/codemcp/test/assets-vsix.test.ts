@@ -6,7 +6,7 @@ import { fileURLToPath, pathToFileURL } from "node:url";
 import { createRequire } from "node:module";
 import { describe, expect, it } from "vitest";
 
-// ASM-11: the VSIX carries only worker code; Bun and the asset cache are provisioned at run time.
+// the VSIX carries only worker code; Bun and the asset cache are provisioned at run time.
 const root = resolve(dirname(fileURLToPath(import.meta.url)), "..", "..", "..");
 const { forbiddenRuntimeAsset, isRuntimeBinary } = (await import(pathToFileURL(join(root, "scripts", "vsix-policy.mjs")).href)) as { forbiddenRuntimeAsset: (n: string) => string | undefined; isRuntimeBinary: (n: string) => boolean };
 const JSZip = createRequire(join(root, "package.json"))("jszip") as { new (): { file(n: string, d: Buffer | string): void; generateAsync(o: { type: "nodebuffer" }): Promise<Buffer> } };

@@ -1,5 +1,5 @@
 // The capability bridge with REAL Python and REAL Bun kernels, the real manager and the real broker. The gateway connection is a
-// labelled double (the gateway's own decisions are tested in crates/gateway/tests/eval_bridge.rs). BRG-01..BRG-04.
+// labelled double (the gateway's own decisions are tested in crates/gateway/tests/eval_bridge.rs).
 import { existsSync, readFileSync } from "node:fs";
 import { join } from "node:path";
 import { afterAll, describe, expect, it } from "vitest";
@@ -133,7 +133,7 @@ for (const L of LANGS) {
       await Promise.all(rigs.map((r) => r.cleanup()));
     }, T * 2);
 
-    it("sends tool.* to the gateway as a child of this eval operation, with only what the cell chose (BRG-01)", async () => {
+    it("sends tool.* to the gateway as a child of this eval operation, with only what the cell chose", async () => {
       const r = rig();
       const e = envelope();
       const out = await r.run(L.language, L.read, { env: e });
@@ -149,7 +149,7 @@ for (const L of LANGS) {
       expect(Object.keys(calls[0]!.payload).sort()).toEqual(["args", "parentOperationId", "requestId", "tool"]);
     }, T);
 
-    it("raises a typed error for a refused call and never reports success (BRG-02)", async () => {
+    it("raises a typed error for a refused call and never reports success", async () => {
       const r = rig();
       const out = await r.run(L.language, L.denied);
       expect(out.state).toBe("completed");
@@ -168,7 +168,7 @@ for (const L of LANGS) {
       expect(r.gw.calls().map((c) => c.payload["tool"])).toEqual(["read_file", "run_command", "write_file"]);
     }, T);
 
-    it("lists only the tools the gateway advertises, and writes help text from them (BRG-04)", async () => {
+    it("lists only the tools the gateway advertises, and writes help text from them", async () => {
       const r = rig();
       const out = await r.run(L.language, L.help);
       expect(out.state, out.error?.message).toBe("completed");
@@ -179,7 +179,7 @@ for (const L of LANGS) {
       expect(out.stdout).toMatch(/True python|true bun/);
     }, T);
 
-    it("refuses eval and badly formed requests inside the host, before anything reaches the gateway (BRG-04)", async () => {
+    it("refuses eval and badly formed requests inside the host, before anything reaches the gateway", async () => {
       const r = rig();
       const rec = await r.run(L.language, L.recursion);
       expect(rec.stdout).toContain("refused InvalidRequest");
@@ -206,7 +206,7 @@ for (const L of LANGS) {
       expect(many.stdout.match(/RateLimited/g)?.length).toBe(2);
     }, T);
 
-    it("cancels a tool call that waits when the cell is stopped, tells the gateway, drops a late answer and leaves no worker behind (BRG-03)", async () => {
+    it("cancels a tool call that waits when the cell is stopped, tells the gateway, drops a late answer and leaves no worker behind", async () => {
       const r = rig();
       let release: (() => void) | undefined;
       r.gw.handler = (method) => {
@@ -248,7 +248,7 @@ for (const L of LANGS) {
       expect(readFileSync(join(r.work, "result.txt"), "utf8")).toBe("WorkspaceChanged");
     }, T);
 
-    it("treats a forged control frame printed by the cell as plain output, and holds no bridge secret in any global (BRG-03)", async () => {
+    it("treats a forged control frame printed by the cell as plain output, and holds no bridge secret in any global", async () => {
       const r = rig();
       const out = await r.run(L.language, L.forged);
       expect(out.state, out.error?.message).toBe("completed");
@@ -263,7 +263,7 @@ for (const L of LANGS) {
       if (L.language === "js") expect(lines[1]).toContain("undefined");
     }, T);
 
-    it("hands over big results as an owner-scoped artifact and images as data (BRG-01)", async () => {
+    it("hands over big results as an owner-scoped artifact and images as data", async () => {
       const r = rig();
       r.gw.handler = (method, p) => {
         if (method !== "eval.toolCall") return Promise.resolve({ tools });
@@ -283,7 +283,7 @@ for (const L of LANGS) {
       await expect(r.artifacts.read(envelope({ callerId: "mallory" }), id!, 0, 100)).rejects.toMatchObject({ code: "InvalidRequest" });
     }, T);
 
-    it("keeps a kernel's own tools to itself: another session, another caller and the gateway never see them (BRG-04)", async () => {
+    it("keeps a kernel's own tools to itself: another session, another caller and the gateway never see them", async () => {
       const r = rig();
       const alice = envelope();
       const bob = envelope({ callerId: "bob" });
@@ -307,7 +307,7 @@ for (const L of LANGS) {
       expect(await r.m.interrupt(envelope({ callerId: "carol" }), { ...sel, runtime: sel.runtime! })).toMatchObject({ found: false });
     }, T);
 
-    it("revokes a kernel's tools on reset, on reset:true and when the kernel is stopped (BRG-04)", async () => {
+    it("revokes a kernel's tools on reset, on reset:true and when the kernel is stopped", async () => {
       const r = rig();
       const e = envelope();
       await r.run(L.language, L.define, { env: e, sessionId: "a" });
@@ -324,7 +324,7 @@ for (const L of LANGS) {
       expect(r.bridge.definedTools(kernel)).toHaveLength(0);
     }, T);
 
-    it("rejects hostile tool names and schemas with typed errors (BRG-04)", async () => {
+    it("rejects hostile tool names and schemas with typed errors", async () => {
       const r = rig();
       const out = await r.run(L.language, L.rejected(NAMES));
       expect(out.state, out.error?.message).toBe("completed");

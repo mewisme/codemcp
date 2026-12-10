@@ -1,4 +1,4 @@
-// PY-02: interpreter selection (configured, active env, project .venv, system), version window, honest status, and project-mode %pip.
+// interpreter selection (configured, active env, project .venv, system), version window, honest status, and project-mode %pip.
 import { execFileSync } from "node:child_process";
 import { existsSync, mkdirSync, mkdtempSync, realpathSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";

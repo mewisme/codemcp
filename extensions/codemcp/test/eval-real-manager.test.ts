@@ -1,7 +1,6 @@
 // The Eval manager with a REAL CPython and a REAL Bun behind it: the `eval` tool's path end to end below the gateway
 // (arguments, owner, session, queue, kernel, output pipeline). Persistent globals, reset, cancel with a descendant, ordered output,
 // per-session serialisation and a kernel that dies are checked on both runtimes with the same expectations.
-// KER-03, KER-04, KER-05, PY-01, BUN-01, BUN-02.
 import { readFileSync, existsSync } from "node:fs";
 import { join } from "node:path";
 import { afterAll, describe, expect, it } from "vitest";

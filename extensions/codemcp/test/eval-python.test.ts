@@ -1,4 +1,4 @@
-// PY-01 / PY-04: a real CPython kernel: persistent state, top-level await, tracebacks, output separation and bounds.
+// a real CPython kernel: persistent state, top-level await, tracebacks, output separation and bounds.
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { run, sandbox, type Sandbox } from "./support/eval-python.js";
 import type { KernelHandle } from "../src/workspace/eval/types.js";

@@ -21,7 +21,7 @@ const states = (): AssetStatus["state"][] => { const out: AssetStatus["state"][]
 const gate = () => { let open!: () => void; const p = new Promise<void>((r) => { open = r; }); return { p, open }; };
 const untilTrue = async (f: () => boolean): Promise<void> => { for (let i = 0; i < 400 && !f(); i++) await new Promise((r) => setTimeout(r, 5)); expect(f()).toBe(true); };
 
-describe("resolving and installing from GitHub releases (ASM-03)", () => {
+describe("resolving and installing from GitHub releases", () => {
   it("installs the latest stable release, bound to the resolved tag, release id and asset digest", async () => {
     const r = rel("1.4.5", 451031435);
     env.gh.add(r);
@@ -120,7 +120,7 @@ describe("resolving and installing from GitHub releases (ASM-03)", () => {
   });
 });
 
-describe("hostile network behaviour (ASM-04)", () => {
+describe("hostile network behaviour", () => {
   it("refuses a redirect to an unknown host without contacting it", async () => {
     env.gh.add(rel("1.4.5", 1));
     env.gh.behavior.intercept = (req) => new URL(req.url).hostname === "github.com" ? { status: 302, headers: { get: (n) => (n === "location" ? "https://evil.example/bun.zip" : null) }, body: null } : undefined;
@@ -192,7 +192,7 @@ describe("hostile network behaviour (ASM-04)", () => {
   });
 });
 
-describe("ETag, TTL, rate limits and offline behaviour (ASM-09, ASM-10)", () => {
+describe("ETag, TTL, rate limits and offline behaviour", () => {
   it("makes no GitHub request while the installed version is inside its check interval", async () => {
     env.gh.add(rel("1.4.5", 1));
     await env.mgr.ensure("bun");
@@ -317,7 +317,7 @@ describe("ETag, TTL, rate limits and offline behaviour (ASM-09, ASM-10)", () => 
   });
 });
 
-describe("targets (ASM-02)", () => {
+describe("targets", () => {
   // names of the non-profile assets published on oven-sh/bun v1.4.5, copied from the real release
   const PUBLISHED = new Set(["bun-darwin-aarch64.zip", "bun-darwin-x64-baseline.zip", "bun-darwin-x64.zip", "bun-linux-aarch64-musl.zip", "bun-linux-aarch64.zip", "bun-linux-x64-baseline.zip", "bun-linux-x64-musl-baseline.zip", "bun-linux-x64-musl.zip", "bun-linux-x64.zip", "bun-windows-aarch64.zip", "bun-windows-x64-baseline.zip", "bun-windows-x64.zip"]);
   const host = (platform: NodeJS.Platform, arch: string, extra: Partial<HostFacts> = {}): HostFacts => ({ platform, arch, ...extra });
@@ -389,7 +389,7 @@ describe("targets (ASM-02)", () => {
   });
 });
 
-describe("single flight, cancellation, recovery (ASM-07, ASM-08)", () => {
+describe("single flight, cancellation, recovery", () => {
   it("shares one download and one smoke test between concurrent callers", async () => {
     env.gh.add(rel("1.4.5", 1));
     env.gh.behavior.chunkSize = 64;

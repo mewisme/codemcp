@@ -1,6 +1,6 @@
 // Rich output on REAL kernels: pandas and polars tables, numpy arrays, matplotlib and PIL images, Bun records, bytes and Blobs, Markdown.
 // The optional Python libraries are installed once into a TEMPORARY directory with pip (never into the repository or the user's
-// environment) and put on the kernel's path by the cell; without them the same cells show the plain repr. OUT-01.
+// environment) and put on the kernel's path by the cell; without them the same cells show the plain repr..
 import { execFileSync } from "node:child_process";
 import { existsSync, mkdirSync } from "node:fs";
 import { tmpdir } from "node:os";

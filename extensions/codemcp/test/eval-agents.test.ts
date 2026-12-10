@@ -1,6 +1,6 @@
 // `agent()`, `wait()` and `workpool()` on REAL kernels (CPython and Bun) through the real bridge broker. The managed-agent backend is a
 // LABELLED DOUBLE (test/support/eval-agents.ts) that implements the real tool contract; the gateway's own rules (scopes, ownership,
-// caps, cleanup when the eval call ends) are tested in crates/gateway/tests/eval_bridge.rs. AGT-01, AGT-02, AGT-03.
+// caps, cleanup when the eval call ends) are tested in crates/gateway/tests/eval_bridge.rs.
 import { afterAll, describe, expect, it } from "vitest";
 import { fakeAgents, type FakeAgentsOptions } from "./support/eval-agents.js";
 import { BUN_PATH, envelope, realRig, until, type RealRig } from "./support/eval-real.js";

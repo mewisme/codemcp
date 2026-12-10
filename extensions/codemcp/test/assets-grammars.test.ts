@@ -1,4 +1,4 @@
-// ASM-12: the grammar installer keeps its pinned URL, size cap, SHA-256 install step and host policy after sharing the downloader.
+// the grammar installer keeps its pinned URL, size cap, SHA-256 install step and host policy after sharing the downloader.
 import { describe, expect, it } from "vitest";
 import type { ToolCtx } from "../src/workspace/catalog.js";
 import { astGrammarInstall, nodeGrammarFetch } from "../src/workspace/grammars.js";
