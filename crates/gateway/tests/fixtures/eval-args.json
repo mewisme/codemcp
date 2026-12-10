@@ -40,6 +40,15 @@
     {"name": "unknown argument", "args": {"language": "py", "code": "1", "cwd": "x"}, "valid": false},
     {"name": "throw-away with a session id", "args": {"language": "py", "code": "1", "persistent": false, "sessionId": "s"}, "valid": false},
     {"name": "throw-away with reset", "args": {"language": "py", "code": "1", "persistent": false, "reset": true}, "valid": false},
-    {"name": "persistent as text", "args": {"language": "py", "code": "1", "persistent": "no"}, "valid": false}
+    {"name": "persistent as text", "args": {"language": "py", "code": "1", "persistent": "no"}, "valid": false},
+    {"name": "background", "args": {"language": "py", "code": "1", "background": true}, "valid": true},
+    {"name": "background with a foreground wait", "args": {"language": "js", "code": "1", "background": true, "foregroundMs": 0}, "valid": true},
+    {"name": "background throw-away", "args": {"language": "py", "code": "1", "background": true, "persistent": false, "foregroundMs": 30000}, "valid": true},
+    {"name": "foreground wait without background", "args": {"language": "py", "code": "1", "foregroundMs": 1000}, "valid": false},
+    {"name": "foreground wait with background false", "args": {"language": "py", "code": "1", "background": false, "foregroundMs": 1000}, "valid": false},
+    {"name": "foreground wait over the limit", "args": {"language": "py", "code": "1", "background": true, "foregroundMs": 30001}, "valid": false},
+    {"name": "foreground wait negative", "args": {"language": "py", "code": "1", "background": true, "foregroundMs": -1}, "valid": false},
+    {"name": "foreground wait fractional", "args": {"language": "py", "code": "1", "background": true, "foregroundMs": 1.5}, "valid": false},
+    {"name": "background as text", "args": {"language": "py", "code": "1", "background": "yes"}, "valid": false}
   ]
 }

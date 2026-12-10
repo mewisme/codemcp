@@ -4,8 +4,8 @@ import { ProtocolError, type ExecutionEnvelope } from "@codemcp/protocol";
 import type { ToolCtx } from "../catalog.js";
 import { rootFsPath } from "../cwd.js";
 import type { ToolResult } from "../files.js";
-import type { EvalManager, EvalOutput } from "./manager.js";
-import { parseEvalArgs, parseSelector } from "./sessions.js";
+import type { EvalManager, EvalOutput, JobView } from "./manager.js";
+import { parseEvalArgs, parseJobOrSelector, parseSelector } from "./sessions.js";
 
 type Args = Record<string, unknown>;
 
@@ -18,6 +18,7 @@ const done = (structured: Record<string, unknown>, summary: string): ToolResult 
 
 /** The text a model reads: the ordered output, then what ended the cell. */
 function narrate(o: EvalOutput): string {
+  if (o.state === "background") return `[${o.runtime} session ${o.sessionId}: running in the background as job ${o.jobId} after ${o.elapsedMs} ms]\n${o.warnings.map((w) => `[warning: ${w}]`).join("\n")}`;
   const head = `[${o.runtime} session ${o.sessionId}: ${o.state}${o.exitCode !== undefined && o.exitCode !== null ? `, exit ${o.exitCode}` : ""} in ${o.elapsedMs} ms${o.stateLost ? ", session state lost" : ""}]`;
   const parts: string[] = [];
   if (o.stdout !== "") parts.push(o.stdout.endsWith("\n") ? o.stdout.slice(0, -1) : o.stdout);
@@ -50,15 +51,27 @@ export async function evalSessions(_a: Args, c: ToolCtx, env: ExecutionEnvelope)
   return done({ count: list.length, sessions: list }, list.length === 0 ? "No eval sessions." : list.map((s) => `${s.runtime}/${s.sessionId} (root ${s.root}): ${s.state}${s.queued > 0 ? `, ${s.queued} queued` : ""}`).join("\n"));
 }
 
-/** `eval_status`: runtime availability, limits, and optionally one session of the caller. */
+/** `eval_status`: runtime availability, limits, and optionally one session or one background job of the caller. */
 export async function evalStatus(a: Args, c: ToolCtx, env: ExecutionEnvelope): Promise<ToolResult> {
   const m = manager(c);
-  const sel = parseSelector(a, false);
+  const which = parseJobOrSelector(a, "eval_status");
+  if (which.jobId !== undefined) {
+    const job = await m.jobStatus(env, which.jobId, which.waitMs, c.signal);
+    if (!job) return done({ jobId: which.jobId, found: false }, "No such background job (it never existed, belongs to someone else, has expired or the workspace activation ended).");
+    return { content: [{ type: "text", text: narrateJob(job) }], structuredContent: { found: true, job } as unknown as Record<string, unknown> };
+  }
+  const sel = which.selector;
   const runtimes = (await m.runtimes(c.signal)).map((r) => ({ runtime: r.runtime, state: r.state, ...(r.version !== undefined ? { version: r.version } : {}), ...(r.reason !== undefined ? { reason: r.reason } : {}), ...(r.retryable !== undefined ? { retryable: r.retryable } : {}) }));
   const session = a["language"] !== undefined ? m.session(env, sel) : undefined;
   const mine = m.sessions(env).length;
-  const structured = { runtimes, limits: { kernelsPerCaller: m.limits.maxKernelsPerOwner, kernels: m.limits.maxKernelsTotal, concurrentCells: m.limits.maxConcurrentRuns, queuedPerSession: m.limits.maxQueuedPerKernel, idleMinutes: Math.round(m.limits.idleMs / 60_000) }, yourSessions: mine, ...(a["language"] !== undefined ? { session: session ?? null } : {}) };
+  const structured = { runtimes, limits: { kernelsPerCaller: m.limits.maxKernelsPerOwner, kernels: m.limits.maxKernelsTotal, concurrentCells: m.limits.maxConcurrentRuns, queuedPerSession: m.limits.maxQueuedPerKernel, idleMinutes: Math.round(m.limits.idleMs / 60_000), backgroundJobsPerCaller: m.limits.maxJobsPerOwner }, yourSessions: mine, ...(a["language"] !== undefined ? { session: session ?? null } : {}) };
   return done(structured, runtimes.map((r) => `${r.runtime}: ${r.state}${r.version ? ` ${r.version}` : ""}${r.reason ? ` (${r.reason})` : ""}`).join("\n"));
+}
+
+function narrateJob(j: JobView): string {
+  if (j.result) return `${narrate(j.result)}\n[job ${j.jobId}: ${j.state}]`;
+  if (j.error) return `[job ${j.jobId}: ${j.state} after ${j.elapsedMs} ms: ${j.error.code}: ${j.error.message}]`;
+  return `[job ${j.jobId}: ${j.state} for ${j.elapsedMs} ms; it is not finished, so there is no result yet]`;
 }
 
 function stopText(what: string, r: { found: boolean; stopped: boolean; outcome: string }): string {
@@ -69,8 +82,15 @@ function stopText(what: string, r: { found: boolean; stopped: boolean; outcome: 
 
 /** `eval_interrupt`: cancels the running cell of one of the caller's sessions. */
 export async function evalInterrupt(a: Args, c: ToolCtx, env: ExecutionEnvelope): Promise<ToolResult> {
-  const sel = parseSelector(a, true);
-  const r = await manager(c).interrupt(env, { ...sel, runtime: sel.runtime! });
+  const which = parseJobOrSelector(a, "eval_interrupt");
+  const m = manager(c);
+  if (which.jobId !== undefined) {
+    const r = await m.interruptJob(env, which.jobId);
+    if (!r.found) return done({ jobId: which.jobId, found: false }, "No such background job; nothing to interrupt.");
+    return done({ jobId: which.jobId, ...r }, r.stopped ? stopText("interrupt", r) : `The job is ${r.state}; it had no running cell to stop${r.state === "queued" ? " (it was still waiting and was dropped)" : ""}.`);
+  }
+  const sel = which.selector;
+  const r = await m.interrupt(env, { ...sel, runtime: sel.runtime! });
   return done({ runtime: sel.runtime, sessionId: sel.sessionId, ...r }, stopText("interrupt", r));
 }
 

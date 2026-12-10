@@ -116,6 +116,20 @@ fn the_prompt_names_the_runtime_shows_the_code_and_the_grant_covers_only_that_co
         .join(" ")
         .contains("fresh globals")
     );
+    // A cell that may keep running after the call says so, with the wait and the limits of what it can still do.
+    let shown = summary(
+        "eval",
+        &json!({"language": "py", "code": "1", "background": true, "foregroundMs": 1500}),
+    )
+    .join(" ");
+    assert!(shown.contains("KEEPS RUNNING in the background"), "{shown}");
+    assert!(shown.contains("after 1500 ms"), "{shown}");
+    assert!(shown.contains("cannot call CodeMCP tools"), "{shown}");
+    assert!(
+        !summary("eval", &json!({"language": "py", "code": "1"}))
+            .join(" ")
+            .contains("background")
+    );
 }
 
 struct Window {

@@ -61,6 +61,8 @@ export interface RunOpts {
   reset?: boolean;
   persistent?: boolean;
   title?: string;
+  background?: boolean;
+  foregroundMs?: number;
 }
 
 export interface RealRig {
@@ -95,7 +97,7 @@ export function realRig(o: { bridge?: Partial<typeof BRIDGE_LIMITS>; limits?: Pa
     root,
     work,
     run(language, code, r = {}) {
-      const args = parseEvalArgs({ language, code, ...(r.sessionId !== undefined ? { sessionId: r.sessionId } : {}), ...(r.timeoutMs !== undefined ? { timeoutMs: r.timeoutMs } : {}), ...(r.reset ? { reset: true } : {}), ...(r.persistent === false ? { persistent: false } : {}), ...(r.title !== undefined ? { title: r.title } : {}) });
+      const args = parseEvalArgs({ language, code, ...(r.sessionId !== undefined ? { sessionId: r.sessionId } : {}), ...(r.timeoutMs !== undefined ? { timeoutMs: r.timeoutMs } : {}), ...(r.reset ? { reset: true } : {}), ...(r.persistent === false ? { persistent: false } : {}), ...(r.title !== undefined ? { title: r.title } : {}), ...(r.background ? { background: true } : {}), ...(r.foregroundMs !== undefined ? { foregroundMs: r.foregroundMs } : {}) });
       return m.run({ env: r.env ?? envelope(), args, cwd: work, signal: r.signal ?? new AbortController().signal, isCurrent: r.isCurrent ?? (() => true), artifacts });
     },
     async cleanup() {

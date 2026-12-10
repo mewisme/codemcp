@@ -46,12 +46,19 @@ export interface EvalArgs {
   timeoutMs: number;
   reset: boolean;
   persistent: boolean;
+  /** The call may return a job reference when the cell is still running after `foregroundMs`. */
+  background: boolean;
+  foregroundMs: number;
 }
 
 const bad = (m: string): ProtocolError => new ProtocolError("InvalidRequest", m);
 const LANGUAGES: readonly string[] = ["py", "js", "ts"];
-const EVAL_KEYS = new Set(["language", "code", "title", "root", "sessionId", "timeoutMs", "reset", "persistent"]);
+const EVAL_KEYS = new Set(["language", "code", "title", "root", "sessionId", "timeoutMs", "reset", "persistent", "background", "foregroundMs"]);
 const SELECT_KEYS = new Set(["language", "sessionId", "root"]);
+const JOB_KEYS = new Set(["language", "sessionId", "root", "jobId", "waitMs"]);
+export const JOB_ID = /^evj-[0-9a-f]{16}$/;
+export const DEFAULT_FOREGROUND_MS = 5000;
+export const MAX_FOREGROUND_MS = 30_000;
 const count = (s: string): number => [...s].length;
 
 // Characters that would make the shown text differ from what runs: controls other than newline and tab, zero-width and
@@ -94,13 +101,16 @@ export function parseEvalArgs(a: Record<string, unknown>): EvalArgs {
   if (title !== undefined && (typeof title !== "string" || title.length === 0 || count(title) > MAX_TITLE_CHARS || CONTROL.test(title))) throw bad("title must be 1 to 120 characters without control characters");
   const timeout = a["timeoutMs"];
   if (timeout !== undefined && (typeof timeout !== "number" || !Number.isInteger(timeout) || timeout < 1 || timeout > MAX_TIMEOUT_MS)) throw bad(`timeoutMs must be an integer from 1 to ${MAX_TIMEOUT_MS}`);
-  for (const k of ["reset", "persistent"] as const) if (a[k] !== undefined && typeof a[k] !== "boolean") throw bad(`${k} must be a boolean`);
+  for (const k of ["reset", "persistent", "background"] as const) if (a[k] !== undefined && typeof a[k] !== "boolean") throw bad(`${k} must be a boolean`);
+  const foreground = a["foregroundMs"];
+  if (foreground !== undefined && (typeof foreground !== "number" || !Number.isInteger(foreground) || foreground < 0 || foreground > MAX_FOREGROUND_MS)) throw bad(`foregroundMs must be an integer from 0 to ${MAX_FOREGROUND_MS}`);
+  if (foreground !== undefined && a["background"] !== true) throw bad("foregroundMs only applies with background=true");
   const persistent = a["persistent"] !== false;
   const sessionId = sessionOf(a["sessionId"]);
   const reset = a["reset"] === true;
   if (!persistent && sessionId !== undefined) throw bad("sessionId cannot be combined with persistent=false: a throw-away kernel has no session");
   if (!persistent && reset) throw bad("reset cannot be combined with persistent=false: a throw-away kernel always starts fresh");
-  return { language, code, title: title as string | undefined, root: rootOf(a["root"]), sessionId: persistent ? (sessionId ?? DEFAULT_SESSION) : undefined, timeoutMs: (timeout as number | undefined) ?? DEFAULT_TIMEOUT_MS, reset, persistent };
+  return { language, code, title: title as string | undefined, root: rootOf(a["root"]), sessionId: persistent ? (sessionId ?? DEFAULT_SESSION) : undefined, timeoutMs: (timeout as number | undefined) ?? DEFAULT_TIMEOUT_MS, reset, persistent, background: a["background"] === true, foregroundMs: (foreground as number | undefined) ?? DEFAULT_FOREGROUND_MS };
 }
 
 /** The arguments of `eval_status`, `eval_interrupt` and `eval_reset`: a language (runtime), a session alias and a root. */
@@ -114,6 +124,23 @@ export function parseSelector(a: Record<string, unknown>, languageRequired: bool
   for (const k of Object.keys(a)) if (!SELECT_KEYS.has(k)) throw bad(`unknown argument ${k.slice(0, 40)}`);
   if (a["language"] === undefined && languageRequired) throw bad("language must be py, js or ts");
   return { runtime: a["language"] === undefined ? undefined : runtimeOf(languageOf(a["language"])), sessionId: sessionOf(a["sessionId"]) ?? DEFAULT_SESSION, root: rootOf(a["root"]) };
+}
+
+/** The arguments of `eval_status` and `eval_interrupt`: either a session selector or the id of a background job. */
+export type JobOrSelector = { jobId: string; waitMs: number } | { jobId?: undefined; selector: Selector };
+
+export function parseJobOrSelector(a: Record<string, unknown>, tool: "eval_status" | "eval_interrupt"): JobOrSelector {
+  for (const k of Object.keys(a)) if (!JOB_KEYS.has(k)) throw bad(`unknown argument ${k.slice(0, 40)}`);
+  const id = a["jobId"];
+  if (id === undefined) {
+    if (a["waitMs"] !== undefined) throw bad("waitMs only applies with jobId");
+    return { selector: parseSelector(a, tool === "eval_interrupt") };
+  }
+  if (typeof id !== "string" || !JOB_ID.test(id)) throw bad("jobId is the id a background eval returned");
+  if (a["language"] !== undefined || a["sessionId"] !== undefined || a["root"] !== undefined) throw bad("jobId cannot be combined with language, sessionId or root");
+  const wait = a["waitMs"];
+  if (wait !== undefined && (tool !== "eval_status" || typeof wait !== "number" || !Number.isInteger(wait) || wait < 0 || wait > MAX_FOREGROUND_MS)) throw bad(`waitMs must be an integer from 0 to ${MAX_FOREGROUND_MS} and only applies to eval_status`);
+  return { jobId: id, waitMs: (wait as number | undefined) ?? 0 };
 }
 
 /** What became of a session's kernel while nobody was running a cell in it: the next cell starts empty and says why. */

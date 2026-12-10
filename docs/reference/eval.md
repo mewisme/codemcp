@@ -29,8 +29,8 @@ filter below reduces accidental exposure only.
 | --- | --- | --- | --- |
 | `eval` | execute | per permission mode | run one cell |
 | `eval_sessions` | read | no | list the caller's own kernels |
-| `eval_status` | read | no | runtime states, versions, limits; optionally one session |
-| `eval_interrupt` | control | never | stop the running cell of one of the caller's sessions |
+| `eval_status` | read | no | runtime states, versions, limits; optionally one session, or one background job with its result |
+| `eval_interrupt` | control | never | stop the running cell of one of the caller's sessions, or one background job |
 | `eval_reset` | control | never | discard one session's globals |
 
 `eval_interrupt` and `eval_reset` end only the caller's own work and start nothing, so, like `process_cancel`, they never ask
@@ -49,6 +49,8 @@ call the control tools (it has `timeoutMs` and `reset` on `eval` itself).
 | `timeoutMs` | 1 to 600 000 (default 120 000). |
 | `reset` | Start the session with fresh globals before this cell. |
 | `persistent` | Default `true`. `false` runs the cell in a throw-away kernel; it cannot be combined with `sessionId` or `reset`. |
+| `background` | Default `false`. `true` lets a cell that is still running after `foregroundMs` continue as a [background job](#background-jobs). |
+| `foregroundMs` | 0 to 30 000 (default 5 000), only with `background: true`: how long the call waits for the cell. |
 
 The gateway validates these exactly as the workspace host does (a shared fixture, `crates/gateway/tests/fixtures/eval-args.json`,
 is checked by both test suites).
@@ -91,6 +93,29 @@ activation or another root never sees, reaches or resets the kernel; a foreign s
 - **Lifetime.** Every kernel and its process tree stop when the workspace activation ends (handoff, lease loss, deactivation,
   window close or remote disconnect). A kernel never moves to another workspace, and a call whose activation changed while it
   waited or ran gets `WorkspaceChanged` instead of a result.
+
+## Background jobs
+
+A call is synchronous by default: it returns when the cell ends, and a cell that outlives its call is stopped. A client that
+expects a long cell can opt in with `background: true`:
+
+- The call waits `foregroundMs` for the cell. If the cell ends in that time the result is the normal one (no job exists).
+- Otherwise the call returns `state: "background"` with a `jobId` (`evj-` and 16 hex digits) and **no output**: the cell keeps
+  running in its kernel. Nothing is reported as finished while it runs.
+- `eval_status {jobId}` returns the job: `queued` (still waiting behind another cell of the session), `running`, `stopping` (a
+  stop was asked and the process tree is not yet confirmed gone) or how the cell ended (`completed`, `failed`, `cancelled`,
+  `timedOut`, `died`) together with the complete result a foreground call would have returned. `waitMs` (0 to 30 000) waits that
+  long for it to finish. `eval_interrupt {jobId}` stops it exactly like an interrupt stops a cell (same grace period, same
+  `termination` outcome); a job still queued is dropped.
+- The original `timeoutMs` counts from the start of the cell and is **not** extended. The cell stays one `eval_cell` in the
+  operations list, can be stopped there, and ends with the activation (so does its job record: nothing survives a handoff).
+- A job belongs to the caller that started it (principal, managed agent and attempt, activation). Another caller sees a job id
+  exactly like an unknown one. At most 4 jobs per caller and 8 in the editor run at once (`RateLimited` beyond that); a finished
+  job's result stays readable for ten minutes (at most 40 finished jobs).
+- The approval of a `background` cell says that the code keeps running in the background.
+- Once the eval call has returned, the cell **can no longer call CodeMCP tools** (`ToolError` with code `UnsupportedCapability`):
+  the approval of the eval call covered its foreground, and the nested-call path needs the running eval call. Tool calls still in
+  flight at that moment are cancelled.
 
 ## Calling CodeMCP tools from a cell
 

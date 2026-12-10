@@ -266,8 +266,14 @@ pub fn review(tool: &str, args: &Value) -> Result<(), String> {
     }
 }
 
-/// Combinations of `eval` arguments the schema cannot express: a throw-away kernel has no session to name or reset.
+/// Combinations of `eval` arguments the schema cannot express: a throw-away kernel has no session to name or reset, and the
+/// foreground wait only means something for a background cell.
 pub fn eval_args_problem(args: &Value) -> Option<&'static str> {
+    if args.get("foregroundMs").is_some()
+        && args.get("background").and_then(Value::as_bool) != Some(true)
+    {
+        return Some("foregroundMs only applies with background=true");
+    }
     if args.get("persistent").and_then(Value::as_bool) != Some(false) {
         return None;
     }
@@ -349,7 +355,7 @@ fn eval_summary(args: &Value) -> Vec<String> {
             }
         )
     };
-    vec![
+    let mut lines = vec![
         format!("Run {lang} code on the {runtime} runtime in {kernel}"),
         "ARBITRARY CODE, NOT A SANDBOX: it runs with your user's rights and can read and write your files, start programs and use the network. Review the code below; the whole cell is in the preview.".to_owned(),
         format!("Workspace root index: {root}"),

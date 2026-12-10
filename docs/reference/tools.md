@@ -53,8 +53,8 @@ listed does not exist; nothing reports success without doing the work.
 | `memory_save`, `memory_update`, `memory_delete` | write | yes | MCP-written memory is an unverified assistant claim |
 | `run_command` | execute | yes | visible `CodeMCP:` terminal; real exit code; timeout/cancel kill the process tree |
 | `eval` | execute | yes | **arbitrary code, not a sandbox**: runs a Python (`py`) or Bun (`js`, `ts`) cell in a retained kernel started in a workspace root with an allow-list environment; the prompt shows the runtime and the complete code (a cell that cannot be shown completely is refused); globals persist per caller, root, runtime and `sessionId`; code in a cell can call other tools only through the capability bridge, where each call is a child of the `eval` operation that is approved separately (the `eval` approval never covers it) and `eval` itself cannot be called from a cell; see [Eval](eval.md#calling-codemcp-tools-from-a-cell) |
-| `eval_sessions`, `eval_status` | read | no | the caller's own kernels (no code, no paths) and the state, version and limits of each runtime |
-| `eval_interrupt`, `eval_reset` | control | no | stop the running cell of, or discard the globals of, one of the caller's own sessions; stopping one's own work never asks, and reports `ended`, `killed`, `survivors` or `unknown` |
+| `eval_sessions`, `eval_status` | read | no | the caller's own kernels (no code, no paths), the state, version and limits of each runtime, and with `jobId` one background job and its result |
+| `eval_interrupt`, `eval_reset` | control | no | stop the running cell of (or, with `jobId`, a background job of), or discard the globals of, one of the caller's own sessions; stopping one's own work never asks, and reports `ended`, `killed`, `survivors` or `unknown` |
 
 Deferred (not in the catalogue): task/agent tools, browser, network-category tools, skill installer.
 

@@ -14,7 +14,7 @@ import { kernelEnv } from "./env.js";
 import type { CellBridge, ToolBridge } from "./bridge.js";
 import { LIMITS, OutputCollector, type Chunk, type OutDisplay } from "./output.js";
 import { KernelRegistry, RunSlots, type ActiveCell, type Kernel } from "./registry.js";
-import { Tombstones, ownerOf, sessionKey, type EvalArgs, type Owner, type Selector, type SessionRef } from "./sessions.js";
+import { Tombstones, ownerKey, ownerOf, sessionKey, type EvalArgs, type Owner, type Selector, type SessionRef } from "./sessions.js";
 import { runtimeOf, type BackendStatus, type CellState, type EvalBackend, type EvalCellResult, type EvalRuntime, type KernelEvents, type KernelHandle } from "./types.js";
 
 export interface EvalLimits {
@@ -32,9 +32,12 @@ export interface EvalLimits {
   /** How long and how many finished kernels and cells stay listed with their outcome. */
   retainEndedMs: number;
   maxEnded: number;
+  /** Background jobs that may be running at once for one caller, and in the whole editor. */
+  maxJobsPerOwner: number;
+  maxJobs: number;
 }
 
-export const DEFAULT_LIMITS: EvalLimits = { maxKernelsPerOwner: 8, maxKernelsTotal: 16, maxConcurrentRuns: 4, maxQueuedPerKernel: 8, idleMs: 30 * 60_000, graceMs: 3000, startTimeoutMs: 90_000, maxFrameBytes: 1024 * 1024, retainEndedMs: 10 * 60_000, maxEnded: 40 };
+export const DEFAULT_LIMITS: EvalLimits = { maxKernelsPerOwner: 8, maxKernelsTotal: 16, maxConcurrentRuns: 4, maxQueuedPerKernel: 8, idleMs: 30 * 60_000, graceMs: 3000, startTimeoutMs: 90_000, maxFrameBytes: 1024 * 1024, retainEndedMs: 10 * 60_000, maxEnded: 40, maxJobsPerOwner: 4, maxJobs: 8 };
 
 export interface EvalManagerDeps {
   backends: Partial<Record<EvalRuntime, EvalBackend>>;
@@ -60,7 +63,8 @@ export interface EvalCall {
   artifacts: ArtifactStore | undefined;
 }
 
-export type EvalState = CellState;
+/** What a call to `eval` ends in: a cell state, or `background` when the cell keeps running and the call returns a job. */
+export type EvalState = CellState | "background";
 
 export interface EvalOutput {
   runtime: EvalRuntime;
@@ -90,6 +94,8 @@ export interface EvalOutput {
   /** `phase(...)` and `log(...)` messages of the cell, in order (bounded). */
   notes?: { op: "phase" | "log"; message: string }[];
   termination?: { outcome: Termination["outcome"]; survivors: number };
+  /** Set when the cell continues in the background: read it with `eval_status {jobId}`, stop it with `eval_interrupt {jobId}`. */
+  jobId?: string;
 }
 
 export interface SessionInfo {
@@ -125,6 +131,42 @@ export interface StopOutcome {
   outcome: "ended" | "killed" | "survivors" | "unknown";
   termination?: { outcome: Termination["outcome"]; survivors: number };
 }
+
+/** A background job as its owner may see it: running, or finished with the result the cell would have returned. */
+export interface JobView {
+  jobId: string;
+  runtime: EvalRuntime;
+  language: string;
+  title?: string;
+  /** `queued` (not started), `running`, `stopping` (a stop was asked, the process tree is not yet confirmed gone), or how the cell ended. */
+  state: "queued" | "running" | "stopping" | CellState;
+  elapsedMs: number;
+  result?: EvalOutput;
+  error?: { code: string; message: string };
+}
+
+interface Job {
+  id: string;
+  owner: Owner;
+  runtime: EvalRuntime;
+  language: string;
+  title: string | undefined;
+  startedAt: number;
+  /** Aborts the cell's call-level signal (a job still queued is dropped; a running cell is stopped through its kernel instead). */
+  link: AbortController;
+  /** Aborted when the eval call returns: tool calls of the cell still in flight end with it. */
+  fg: AbortController;
+  /** The eval call returned while the cell was still running. */
+  detached: boolean;
+  kernel: Kernel | undefined;
+  cell: ActiveCell | undefined;
+  result: EvalOutput | undefined;
+  error: { code: string; message: string } | undefined;
+  settledAt: number | undefined;
+  settled: Promise<void>;
+}
+
+const e2err = (e: unknown): { code: string; message: string } => (e instanceof ProtocolError ? { code: e.code, message: e.message.slice(0, 500) } : { code: "Internal", message: "the job failed" });
 
 const THROWAWAY = "throwaway";
 const TIMEOUT_SLACK_MS = 300;
@@ -177,6 +219,8 @@ export class EvalManager {
   private bridge: ToolBridge | undefined;
   /** Highest attempt seen per (principal, agent) lineage: an older attempt never gets a kernel again. */
   private readonly attempts = new Map<string, number>();
+  /** Background jobs by id (live and recently finished). Owner-checked on every access; emptied with the activation. */
+  private readonly jobs = new Map<string, Job>();
 
   constructor(private readonly deps: EvalManagerDeps) {
     this.limits = { ...DEFAULT_LIMITS, ...deps.limits };
@@ -214,6 +258,10 @@ export class EvalManager {
   // ---- running cells --------------------------------------------------------------------------------------------------
 
   async run(call: EvalCall): Promise<EvalOutput> {
+    return call.args.background ? this.runBackground(call) : this.runInner(call, undefined);
+  }
+
+  private async runInner(call: EvalCall, job: Job | undefined): Promise<EvalOutput> {
     const { env, args } = call;
     const runtime = runtimeOf(args.language);
     const backend = this.deps.backends[runtime];
@@ -225,16 +273,89 @@ export class EvalManager {
     live();
     const ref: SessionRef = { runtime, sessionId: args.persistent ? (args.sessionId as string) : `${THROWAWAY}-${hex(6)}`, root: args.root };
     const kernel = await this.acquire(call, owner, ref, live);
+    if (job) job.kernel = kernel;
     if (kernel.queued >= this.limits.maxQueuedPerKernel) throw new ProtocolError("RateLimited", `this session already has ${this.limits.maxQueuedPerKernel} cells waiting; wait for them or interrupt the running one`);
     kernel.queued++;
     const epoch = kernel.epoch;
-    const turn = kernel.tail.then(() => this.turn(kernel, backend, call, epoch, live));
+    const turn = kernel.tail.then(() => this.turn(kernel, backend, call, epoch, live, job));
     kernel.tail = turn.then(noop, noop);
     try {
       return await turn;
     } finally {
       // A throw-away kernel is gone with its cell; a kernel that never got to start (the call ended while it waited) is not kept.
       if (!kernel.persistent || (kernel.state === "starting" && kernel.handle === undefined && kernel.starting === undefined && kernel.queued === 0 && kernel.current === undefined)) await this.disposeKernel(kernel, false);
+    }
+  }
+
+  /**
+   * `background: true`: the cell runs as usual; when it is still running after the foreground period the call returns a job
+   * reference and the cell keeps running (same timeout, same operation in the operations list, same owner). Nothing is reported
+   * finished while the cell runs.
+   */
+  private async runBackground(call: EvalCall): Promise<EvalOutput> {
+    this.pruneJobs();
+    const owner = ownerOf(call.env);
+    const running = [...this.jobs.values()].filter((j) => j.settledAt === undefined);
+    if (running.filter((j) => ownerKey(j.owner) === ownerKey(owner)).length >= this.limits.maxJobsPerOwner) throw new ProtocolError("RateLimited", `you already have ${this.limits.maxJobsPerOwner} background jobs running; wait for one or stop it with eval_interrupt {jobId}`);
+    if (running.length >= this.limits.maxJobs) throw new ProtocolError("RateLimited", "too many background eval jobs are running in this editor; try again when one has finished");
+    const link = new AbortController();
+    const forward = (): void => link.abort();
+    if (call.signal.aborted) link.abort();
+    else call.signal.addEventListener("abort", forward, { once: true });
+    const job: Job = { id: `evj-${hex(8)}`, owner, runtime: runtimeOf(call.args.language), language: call.args.language, title: call.args.title, startedAt: this.now(), link, fg: new AbortController(), detached: false, kernel: undefined, cell: undefined, result: undefined, error: undefined, settledAt: undefined, settled: Promise.resolve() };
+    const outcome = this.runInner({ ...call, signal: link.signal }, job).then((v) => ({ v }), (e: unknown) => ({ e }));
+    job.settled = outcome.then((o) => {
+      job.settledAt = this.now();
+      if ("v" in o) job.result = o.v;
+      else job.error = e2err(o.e);
+    });
+    const first = await Promise.race([outcome, delay(call.args.foregroundMs).then(() => undefined)]);
+    if (first !== undefined) {
+      call.signal.removeEventListener("abort", forward);
+      if ("v" in first) return first.v;
+      throw first.e;
+    }
+    // Still running: from here the cell belongs to the job, not to this call.
+    call.signal.removeEventListener("abort", forward);
+    job.detached = true;
+    job.fg.abort(); // tool calls of the cell still in flight end: their parent call is about to return
+    this.jobs.set(job.id, job);
+    void job.settled.then(() => this.pruneJobs());
+    return this.detachedOutput(job, call);
+  }
+
+  private detachedOutput(job: Job, call: EvalCall): EvalOutput {
+    return {
+      runtime: job.runtime,
+      language: call.args.language,
+      sessionId: call.args.persistent ? (call.args.sessionId as string) : THROWAWAY,
+      kernelId: job.kernel?.id ?? "pending",
+      state: "background",
+      jobId: job.id,
+      elapsedMs: this.now() - job.startedAt,
+      stateLost: false,
+      stdout: "",
+      stderr: "",
+      stdoutChars: 0,
+      stderrChars: 0,
+      stdoutTruncated: false,
+      stderrTruncated: false,
+      displays: [],
+      chunks: [],
+      chunksTruncated: false,
+      warnings: [`the cell is still running in the background (job ${job.id}); its output is not returned yet. Read the result with eval_status {jobId}, stop it with eval_interrupt {jobId}. The original timeout of ${call.args.timeoutMs} ms still applies and the cell can no longer call CodeMCP tools.`],
+    };
+  }
+
+  private pruneJobs(): void {
+    const cutoff = this.now() - this.limits.retainEndedMs;
+    const done = [...this.jobs.values()].filter((j) => j.settledAt !== undefined).sort((a, b) => (a.settledAt ?? 0) - (b.settledAt ?? 0));
+    let keep = done.length;
+    for (const j of done) {
+      if ((j.settledAt ?? 0) < cutoff || keep > this.limits.maxEnded) {
+        this.jobs.delete(j.id);
+        keep--;
+      }
     }
   }
 
@@ -298,7 +419,7 @@ export class EvalManager {
   /** Why a session's earlier kernel is gone, to be told with the first cell of its successor. */
   private readonly lost = new Map<string, string | undefined>();
 
-  private async turn(k: Kernel, backend: EvalBackend, call: EvalCall, epoch: number, live: () => void): Promise<EvalOutput> {
+  private async turn(k: Kernel, backend: EvalBackend, call: EvalCall, epoch: number, live: () => void, job: Job | undefined): Promise<EvalOutput> {
     k.queued--;
     if (call.signal.aborted) throw new ProtocolError("Cancelled", "the call was cancelled before its cell started");
     if (k.epoch !== epoch) throw new ProtocolError("Cancelled", "the session was reset before this cell started");
@@ -307,13 +428,13 @@ export class EvalManager {
     const release = await this.slots.acquire(call.signal);
     try {
       live();
-      return await this.execute(k, backend, call, live);
+      return await this.execute(k, backend, call, live, job);
     } finally {
       release();
     }
   }
 
-  private async execute(k: Kernel, backend: EvalBackend, call: EvalCall, live: () => void): Promise<EvalOutput> {
+  private async execute(k: Kernel, backend: EvalBackend, call: EvalCall, live: () => void, job: Job | undefined): Promise<EvalOutput> {
     const { env, args } = call;
     const handle = await this.ensureStarted(k, backend, call, live);
     live();
@@ -352,7 +473,9 @@ export class EvalManager {
       }
     };
     const unsupported = (): Promise<never> => Promise.reject(new ProtocolError("UnsupportedCapability", "calling CodeMCP tools from eval cells is not available in this host"));
-    const bridge: CellBridge = this.bridge ? this.bridge.forCell({ env, kernelId: k.id, cellId, signal: call.signal, isCurrent: isLive, artifacts: call.artifacts }) : { toolCall: unsupported, toolList: unsupported, toolRegister: unsupported, toolUnregister: unsupported };
+    const refuseDetached = <A extends unknown[], R>(f: (...a: A) => Promise<R>) => (...a: A): Promise<R> => (job?.detached ? Promise.reject(new ProtocolError("UnsupportedCapability", "this cell continues in the background after its eval call returned; it can no longer call CodeMCP tools")) : f(...a));
+    const built: CellBridge = this.bridge ? this.bridge.forCell({ env, kernelId: k.id, cellId, signal: job ? anySignal(call.signal, job.fg.signal) : call.signal, isCurrent: isLive, artifacts: call.artifacts }) : { toolCall: unsupported, toolList: unsupported, toolRegister: unsupported, toolUnregister: unsupported };
+    const bridge: CellBridge = { toolCall: refuseDetached(built.toolCall), toolList: refuseDetached(built.toolList), toolRegister: refuseDetached(built.toolRegister), toolUnregister: refuseDetached(built.toolUnregister) };
     const events: KernelEvents = {
       stdout: (t) => collector.stdout(t),
       stderr: (t) => collector.stderr(t),
@@ -363,6 +486,7 @@ export class EvalManager {
       ...bridge,
     };
     k.current = cell;
+    if (job) job.cell = cell;
     k.state = "running";
     k.cells++;
     k.lastUsed = this.now();
@@ -592,6 +716,7 @@ export class EvalManager {
 
   /** The workspace activation ended (lease change, deactivation, window close): every kernel and its processes stop, and pending calls are refused. */
   async fence(): Promise<void> {
+    this.jobs.clear();
     this.epoch++;
     this.tombstones.clear();
     this.attempts.clear();
@@ -635,6 +760,50 @@ export class EvalManager {
   session(env: ExecutionEnvelope, sel: Selector): SessionInfo | undefined {
     const k = sel.runtime === undefined ? undefined : this.registry.find(ownerOf(env), { runtime: sel.runtime, sessionId: sel.sessionId, root: sel.root });
     return k && k.state !== "disposing" ? this.info(k) : undefined;
+  }
+
+  // ---- background jobs --------------------------------------------------------------------------------------------------
+
+  private jobOf(env: ExecutionEnvelope, id: string): Job | undefined {
+    const job = this.jobs.get(id);
+    return job !== undefined && ownerKey(job.owner) === ownerKey(ownerOf(env)) ? job : undefined;
+  }
+
+  private jobView(job: Job): JobView {
+    const k = job.kernel;
+    const state: JobView["state"] =
+      job.settledAt !== undefined ? (job.result ? (job.result.state as CellState) : (job.error?.code === "Cancelled" ? "cancelled" : "failed")) : job.cell !== undefined ? (k?.state === "interrupting" ? "stopping" : "running") : "queued";
+    return { jobId: job.id, runtime: job.runtime, language: job.language, ...(job.title !== undefined ? { title: job.title } : {}), state: state as JobView["state"], elapsedMs: (job.settledAt ?? this.now()) - job.startedAt, ...(job.result ? { result: job.result } : {}), ...(job.error ? { error: job.error } : {}) };
+  }
+
+  /** One of the caller's background jobs (a foreign or expired id looks exactly like a missing one); optionally waits a bounded time for it to finish. */
+  async jobStatus(env: ExecutionEnvelope, id: string, waitMs: number, signal: AbortSignal): Promise<JobView | undefined> {
+    let job = this.jobOf(env, id);
+    if (!job) return undefined;
+    if (waitMs > 0 && job.settledAt === undefined) {
+      const stop = new Promise<void>((r) => signal.addEventListener("abort", () => r(), { once: true }));
+      await Promise.race([job.settled, delay(waitMs), stop]);
+      job = this.jobOf(env, id);
+      if (!job) return undefined;
+    }
+    return this.jobView(job);
+  }
+
+  /** Stops one of the caller's background jobs the way an interrupt stops a cell; a job that is still queued is simply dropped. */
+  async interruptJob(env: ExecutionEnvelope, id: string): Promise<(StopOutcome & { found: true; state: JobView["state"] }) | { found: false }> {
+    const job = this.jobOf(env, id);
+    if (!job) return { found: false };
+    if (job.settledAt !== undefined) return { found: true, stopped: false, outcome: "ended", state: this.jobView(job).state };
+    const k = job.kernel;
+    let stop: StopOutcome;
+    if (k !== undefined && job.cell !== undefined && k.current === job.cell) stop = await this.stopOutcome(k, "interrupted");
+    else {
+      job.link.abort();
+      await Promise.race([job.settled, delay(this.limits.graceMs + 5000)]);
+      stop = { stopped: false, outcome: job.settledAt !== undefined ? "ended" : "unknown" };
+    }
+    await Promise.race([job.settled, delay(1000)]);
+    return { found: true, ...stop, state: this.jobView(job).state };
   }
 
   counts(): { kernels: number; runningCells: number; waitingForSlot: number } {
