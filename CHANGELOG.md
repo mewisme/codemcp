@@ -7,6 +7,11 @@ until the first publication; nothing has been published yet.
 
 ### Added
 
+- Model-facing text in one reviewed place (`prompts/`): every tool description is a Markdown file embedded at build time (tool names, schemas and
+  categories stay in Rust), detailed help guides are served read-only as `codemcp://help/<id>` through native `resources/read` and
+  `resource_read` (including a status page rendered from the workspace host's own facts), and nine workflow templates are
+  served through MCP `prompts/list` and `prompts/get` in both protocol eras (text only: they run nothing and grant nothing). The
+  modern era now also carries the required caching hints on list and read results. Tool descriptions went from 28 760 to 23 464 bytes.
 - Rust MCP gateway managed by the extension: modern (`2026-07-28`) and legacy MCP revisions, the Tasks extension, loopback
   streamable HTTP with bearer authentication and Origin/Host protection.
 - One active workspace per machine across windows, with generation fencing, handoff and reconcile of blocked workspaces.

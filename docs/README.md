@@ -45,6 +45,7 @@ The [project README](../README.md) explains what CodeMCP is and how to install i
 | --- | --- |
 | [Configuration](reference/configuration.md) | Settings, environment variables, commands |
 | [Tools](reference/tools.md) | Tool catalogue, categories, approval rules |
+| [Prompts and help](reference/prompts.md) | MCP workflow prompts, `codemcp://help/...` guides, what they are and are not |
 | [Eval](reference/eval.md) | Running Python and JavaScript/TypeScript cells in retained kernels: trust, state, limits, output |
 | [Storage](reference/storage.md) | Where state lives, schema handling, backup and export |
 
@@ -55,6 +56,7 @@ The [project README](../README.md) explains what CodeMCP is and how to install i
 | [Building and testing](development/building-and-testing.md) | Toolchain, scripts, test layers |
 | [Releasing](development/releasing.md) | Packaging, verification, manual publishing |
 | [Compatibility](development/compatibility.md) | Supported editors, hosts and platforms, and what is covered by tests |
+| [Writing prompts](development/prompts.md) | Authoring tool descriptions, guides and workflow prompts; the validator, token statistics and the tests that guard them |
 | [Native prompts](development/native-ux.md) | Which editor notifications, Quick Picks and Input Boxes exist and why (a test keeps this list complete) |
 | [Upstream sources](development/upstream-sources.md) | Third-party code incorporated into first-party crates |
 

@@ -59,6 +59,13 @@ calls of its own, it uses the same `confirmPick` and notification helpers.
 | Retry, Cancel download | none | no (starts or stops a download; what is installed is untouched) | outcome in a notification | Kept |
 | Outcome and refusal (`info` / `warn`) | notification | no | what the host did or why it refused; a stop is called confirmed only when the host confirmed it | Kept |
 
+## `src/ui/help-guides.ts`
+
+| Purpose | Kind | Destructive | User is told | Decision |
+| --- | --- | --- | --- | --- |
+| Open a help guide (`codemcp.help.openGuide`, `showQuickPick`) | Quick Pick | no | title, id and summary of each guide; reading grants nothing and writes nothing (a read-only `codemcp-help:` document) | Native |
+| Unknown guide id passed to the command | notification | no | that no guide has that id | Kept |
+
 ## `src/ui/manage.ts`
 
 | Purpose | Kind | Destructive | User is told | Decision |
