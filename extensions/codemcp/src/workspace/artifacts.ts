@@ -13,12 +13,12 @@ import type { ToolResult } from "./files.js";
  * What is stored is exactly what the live output path produced: secrets were already masked by the stream masker, which
  * also covers a secret split across chunks. A page is never masked again from raw data because raw data is never kept.
  * Nothing is stored for output that fits inline. An artifact id is unguessable but is only a name: every read checks the
- * principal and the workspace activation, and every unknown, foreign, expired or stale id answers identically.
+ * principal, the managed agent (when there is one) and the workspace activation, and every unknown, foreign, expired or stale id answers identically.
  */
 
 /** Output up to this many bytes is returned inline and never creates a file. */
 export const INLINE_BYTES = 256 * 1024;
-const DEFAULTS = { ttlMs: 60 * 60_000, maxArtifacts: 50, maxArtifactBytes: 8 * 1024 * 1024, maxTotalBytes: 64 * 1024 * 1024, maxPendingBytes: 4 * 1024 * 1024 };
+const DEFAULTS = { ttlMs: 60 * 60_000, maxArtifacts: 50, maxArtifactBytes: 8 * 1024 * 1024, maxTotalBytes: 64 * 1024 * 1024, maxPendingBytes: 16 * 1024 * 1024 };
 export const MAX_PAGE_BYTES = 64 * 1024;
 /** Leftover directories of other (crashed) hosts are removed only when this old; a live window keeps its own fresh. */
 const STALE_DIR_MS = 24 * 60 * 60_000;
@@ -85,6 +85,11 @@ export class ArtifactWriter {
   private chain: Promise<void> = Promise.resolve();
   private pending = 0;
   private ended = false;
+  /** Accepted output waiting for the file: written in as few, large writes as the disk allows. */
+  private batch: Buffer[] = [];
+  private flushing = false;
+  /** The disk fell too far behind: nothing more is accepted, so what is stored stays a contiguous prefix of the output. */
+  private shed = false;
 
   /** `inlineBytes` overrides the store's window: output beyond it is stored instead of kept inline. */
   constructor(private readonly store: ArtifactStore, private readonly env: ExecutionEnvelope, private readonly kind: string, private readonly inlineBytes: number = store.inlineBytes) {}
@@ -125,6 +130,11 @@ export class ArtifactWriter {
   private append(chunk: string, n: number): void {
     const e = this.entry!;
     if (e.state === "failed" || e.removed) return;
+    if (this.shed) {
+      e.capped = true;
+      e.dropped += n;
+      return;
+    }
     const room = this.store.maxArtifactBytes - (e.flushed + this.pending);
     if (room <= 0) {
       e.capped = true;
@@ -140,8 +150,12 @@ export class ArtifactWriter {
       data = data.subarray(0, cut);
     }
     if (data.length === 0) return;
-    if (this.pending + data.length > DEFAULTS.maxPendingBytes) {
-      this.fail(e, new Error("writer cannot keep up"));
+    if (this.pending + data.length > Math.min(this.store.maxArtifactBytes, DEFAULTS.maxPendingBytes)) {
+      // A producer faster than the disk must not grow memory without bound, and must not leave a hole: the stored output ends here,
+      // is marked cut and counts what was dropped. The result says so; the artifact stays readable.
+      this.shed = true;
+      e.capped = true;
+      e.dropped += data.length;
       return;
     }
     if (!this.store.reserve(e, data.length)) {
@@ -149,25 +163,40 @@ export class ArtifactWriter {
       return;
     }
     this.pending += data.length;
-    const bytes = data;
-    this.chain = this.chain.then(async () => {
-      let done = 0;
-      try {
-        if (e.state === "failed" || this.handle === undefined) return;
-        // A write may be partial: only what reached the file counts as stored.
-        while (done < bytes.length) {
-          const { bytesWritten } = await this.handle.write(bytes, done, bytes.length - done);
-          if (bytesWritten <= 0) throw new Error("short write");
-          done += bytesWritten;
-          e.flushed += bytesWritten;
+    this.batch.push(data);
+    if (!this.flushing) {
+      this.flushing = true;
+      this.chain = this.chain.then(() => this.flush(e));
+    }
+  }
+
+  /** Writes what has been accepted, a whole batch at a time, until nothing is waiting. */
+  private async flush(e: Entry): Promise<void> {
+    try {
+      while (this.batch.length > 0) {
+        const bytes = this.batch.length === 1 ? this.batch[0]! : Buffer.concat(this.batch);
+        this.batch = [];
+        let done = 0;
+        try {
+          if (e.state !== "failed" && this.handle !== undefined) {
+            // A write may be partial: only what reached the file counts as stored.
+            while (done < bytes.length) {
+              const { bytesWritten } = await this.handle.write(bytes, done, bytes.length - done);
+              if (bytesWritten <= 0) throw new Error("short write");
+              done += bytesWritten;
+              e.flushed += bytesWritten;
+            }
+          }
+        } catch (err) {
+          this.fail(e, err);
+        } finally {
+          this.store.release(e, bytes.length - done); // what never reached the file frees its share of the budget
+          this.pending -= bytes.length;
         }
-      } catch (err) {
-        this.fail(e, err);
-      } finally {
-        this.store.release(e, bytes.length - done); // what never reached the file frees its share of the budget
-        this.pending -= bytes.length;
       }
-    });
+    } finally {
+      this.flushing = false;
+    }
   }
 
   private fail(e: Entry, err: unknown): void {
@@ -291,7 +320,7 @@ export class ArtifactStore {
   get(env: ExecutionEnvelope, id: string): Entry {
     this.prune();
     const e = this.entries.get(id);
-    if (!e || e.caller !== env.callerId || e.generation !== env.activationGeneration) throw new ProtocolError("InvalidRequest", "no such artifact (it may have expired, or belong to another caller or workspace activation)");
+    if (!e || e.caller !== env.callerId || e.generation !== env.activationGeneration || e.agentId !== env.agentId) throw new ProtocolError("InvalidRequest", "no such artifact (it may have expired, or belong to another caller or workspace activation)");
     return e;
   }
 

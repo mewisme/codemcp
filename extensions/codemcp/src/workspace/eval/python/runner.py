@@ -25,6 +25,7 @@ import re
 import secrets
 import shlex
 import shutil
+import struct
 import signal
 import site
 import subprocess
@@ -42,6 +43,9 @@ _SELF = os.path.abspath(__file__)
 _PIP_STATUS_LINES = 4000
 _MAX_REPR = 100000
 _TABLE_ROWS = 200
+_TABLE_COLS = 50
+_ARRAY_ITEMS = 1000
+_IMAGE_SIDE = 2048
 _MARKER_PREFIX = b"\x00\x1eCMX:"
 _MARKER_SUFFIX = b"\x1e\x00"
 _RESULT = "__codemcp_result__"
@@ -265,6 +269,21 @@ def _depth_ok(obj, limit):
         elif isinstance(o, (list, tuple)):
             stack.extend((v, d + 1) for v in o)
     return True
+
+
+def _plain(v, depth=0):
+    """A JSON-safe copy of v: non-finite numbers become null, anything that is not plain data becomes its (short) text."""
+    if v is None or isinstance(v, (bool, str, int)):
+        return v
+    if isinstance(v, float):
+        return v if v - v == 0 else None
+    if depth > 8:
+        return str(v)[:200]
+    if isinstance(v, (list, tuple)):
+        return [_plain(x, depth + 1) for x in v]
+    if isinstance(v, dict):
+        return {str(k): _plain(x, depth + 1) for k, x in v.items()}
+    return str(v)[:200]
 
 
 def _clip(text, limit=_MAX_REPR):
@@ -560,24 +579,28 @@ class _Kernel:
         t = type(obj)
         root = (t.__module__ or "").split(".")[0]
         try:
+            if root == "pandas" and t.__name__ == "Series":
+                obj = obj.to_frame()
             if root == "pandas" and hasattr(obj, "to_json") and hasattr(obj, "columns"):
-                head = obj.head(_TABLE_ROWS)
+                n, m = int(obj.shape[0]), int(obj.shape[1])
+                head = obj.iloc[:_TABLE_ROWS, :_TABLE_COLS]
                 parsed = json.loads(head.to_json(orient="split", date_format="iso", default_handler=str))
-                return {"type": "table", "title": "DataFrame", "data": {"columns": [str(c) for c in parsed["columns"]], "rows": parsed["data"], "shape": [int(obj.shape[0]), int(obj.shape[1])], "truncated": int(obj.shape[0]) > _TABLE_ROWS}}
+                return self._table("pandas DataFrame", [str(c) for c in parsed["columns"]], parsed["data"], n, m)
+            if root == "polars" and t.__name__ == "Series":
+                obj = obj.to_frame()
+                t = type(obj)
             if root == "polars" and t.__name__ == "DataFrame":
-                head = obj.head(_TABLE_ROWS)
-                rows = json.loads(json.dumps([list(r) for r in head.rows()], default=str, allow_nan=False))
-                return {"type": "table", "title": "DataFrame", "data": {"columns": [str(c) for c in head.columns], "rows": rows, "shape": [int(obj.height), int(obj.width)], "truncated": int(obj.height) > _TABLE_ROWS}}
+                head = obj.head(_TABLE_ROWS).select(obj.columns[:_TABLE_COLS])
+                rows = [_plain(list(r)) for r in head.rows()]
+                return self._table("polars DataFrame", [str(c) for c in head.columns], rows, int(obj.height), int(obj.width))
+            if root == "numpy" and t.__name__ == "ndarray":
+                return self._ndarray(obj)
             if root == "PIL" and hasattr(obj, "save") and hasattr(obj, "mode") and hasattr(obj, "size"):
-                buf = io.BytesIO()
-                obj.save(buf, "PNG")
-                return self.image(buf.getvalue(), "image/png")
+                return self._image_display(lambda scale: self._pil_png(obj, scale), "PIL image %dx%d %s" % (obj.size[0], obj.size[1], obj.mode))
             if root == "matplotlib":
                 fig = obj if hasattr(obj, "savefig") else getattr(obj, "figure", None)
                 if fig is not None and hasattr(fig, "savefig"):
-                    buf = io.BytesIO()
-                    fig.savefig(buf, format="png", dpi=100, bbox_inches="tight")
-                    return self.image(buf.getvalue(), "image/png")
+                    return self.figure_display(fig)
         except Exception as e:
             return {"type": "text", "data": "[%s display failed: %s]\n%s" % (root, type(e).__name__, _clip(repr(obj), 2000))}
         if isinstance(obj, (dict, list)):
@@ -595,6 +618,54 @@ class _Kernel:
                 raise
             return {"type": "text", "data": "<%s: repr failed with %s>" % (type(obj).__name__, type(e).__name__)}
 
+    def _table(self, kind, columns, rows, n, m):
+        shown_rows, shown_cols = min(n, _TABLE_ROWS), min(m, _TABLE_COLS)
+        cut = n > shown_rows or m > shown_cols
+        summary = "%s: %d rows x %d columns%s" % (kind, n, m, " (first %d rows and %d columns shown)" % (shown_rows, shown_cols) if cut else "")
+        return {"type": "table", "title": kind, "summary": summary, "data": {"columns": columns, "rows": rows, "shape": [n, m], "truncated": cut}}
+
+    def _ndarray(self, a):
+        shape = [int(x) for x in a.shape]
+        size = int(a.size)
+        flat = size > _ARRAY_ITEMS
+        data = _plain(a.reshape(-1)[:_ARRAY_ITEMS].tolist() if flat else a.tolist())
+        summary = "numpy array of shape %s and dtype %s%s" % (tuple(shape), a.dtype, "; the first %d of %d elements, flattened" % (_ARRAY_ITEMS, size) if flat else "")
+        return {"type": "json", "summary": summary, "data": {"ndarray": True, "dtype": str(a.dtype), "shape": shape, "data": data, "truncated": flat, "flattened": flat}}
+
+    def _pil_png(self, im, scale):
+        side = max(im.size)
+        target = int(min(_IMAGE_SIDE, side) * scale)
+        if 0 < target < side:
+            im = im.copy()
+            im.thumbnail((target, target))
+        if im.mode not in ("1", "L", "LA", "P", "RGB", "RGBA"):
+            im = im.convert("RGBA")
+        buf = io.BytesIO()
+        im.save(buf, "PNG")
+        return buf.getvalue()
+
+    def _fig_png(self, fig, scale):
+        w, h = fig.get_size_inches()
+        dpi = max(20, int(min(100, _IMAGE_SIDE / max(w, h, 1.0)) * scale))
+        buf = io.BytesIO()
+        fig.savefig(buf, format="png", dpi=dpi, bbox_inches="tight")
+        return buf.getvalue()
+
+    def figure_display(self, fig):
+        return self._image_display(lambda scale: self._fig_png(fig, scale), "matplotlib figure")
+
+    def _image_display(self, render, what):
+        """A PNG of what was shown, made smaller until it fits one control frame; an image that cannot be made small enough is said to be left out."""
+        room = max(65536, self.ctl.max_frame - 8192) * 3 // 4
+        for scale in (1.0, 0.7, 0.5, 0.35, 0.25):
+            data = render(scale)
+            if len(data) <= room:
+                w, h = struct.unpack(">II", data[16:24])
+                d = self.image(data, "image/png")
+                d["summary"] = "%s as a %dx%d PNG of %d bytes" % (what, w, h, len(data))
+                return d
+        return {"type": "text", "data": "[%s: the picture is larger than one control frame even when scaled down; it was left out]" % what}
+
     def image(self, data, mime):
         b64 = base64.b64encode(data).decode("ascii")
         return {"type": "image", "mime": mime, "data": b64}
@@ -605,9 +676,7 @@ class _Kernel:
             return
         for num in list(plt.get_fignums()):
             fig = plt.figure(num)
-            buf = io.BytesIO()
-            fig.savefig(buf, format="png", dpi=100, bbox_inches="tight")
-            self.emit_display(self.image(buf.getvalue(), "image/png"))
+            self.emit_display(self.figure_display(fig))
         plt.close("all")
 
     # ---- magics --------------------------------------------------------------------------------------------------
@@ -944,6 +1013,25 @@ def _helpers(kernel):
     def display_markdown(text):
         kernel.emit_display({"type": "markdown", "data": str(text)})
 
+    def display_table(obj, title=None):
+        """Shows a DataFrame, or a list of dicts, as a table (bounded rows and columns, with its shape)."""
+        if isinstance(obj, (list, tuple)) and obj and all(isinstance(r, dict) for r in obj):
+            columns = []
+            for r in obj[:_TABLE_ROWS]:
+                for k in r:
+                    if str(k) not in columns:
+                        columns.append(str(k))
+            columns = columns[:_TABLE_COLS]
+            rows = [[_plain(r.get(c)) for c in columns] for r in ([{str(k): v for k, v in r.items()} for r in obj[:_TABLE_ROWS]])]
+            d = kernel._table("records", columns, rows, len(obj), len(columns))
+        else:
+            d = kernel.classify(obj)
+            if d is None or d.get("type") != "table":
+                raise TypeError("display_table needs a DataFrame or a list of dicts")
+        if title is not None:
+            d["title"] = str(title)[:120]
+        kernel.emit_display(d)
+
     def display_json(obj):
         text = json.dumps(obj, allow_nan=False, ensure_ascii=False)
         if not _depth_ok(obj, 20):
@@ -960,6 +1048,7 @@ def _helpers(kernel):
     builtins.display = display
     builtins.display_markdown = display_markdown
     builtins.display_json = display_json
+    builtins.display_table = display_table
     builtins.display_image = display_image
     builtins.__codemcp_magic__ = kernel.magic
     _install_bridge(kernel)

@@ -48,6 +48,7 @@ interface Display {
   data?: unknown;
   mime?: string;
   title?: string;
+  summary?: string;
 }
 
 interface Limits {
@@ -222,17 +223,47 @@ function bytesText(v: Uint8Array | ArrayBuffer): string {
   return `${v.constructor.name}(${b.byteLength}) ${head}${b.byteLength > 32 ? " ..." : ""}`;
 }
 
+const TABLE_ROWS = 200;
+const TABLE_COLS = 50;
+
+/** The mime type of image bytes by their magic number (png, jpeg, gif, webp), or undefined. */
+function sniffImage(b: Uint8Array): string | undefined {
+  const at = (i: number, ...v: number[]): boolean => v.every((x, k) => b[i + k] === x);
+  if (b.length >= 8 && at(0, 0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a)) return "image/png";
+  if (b.length >= 3 && at(0, 0xff, 0xd8, 0xff)) return "image/jpeg";
+  if (b.length >= 6 && (at(0, 0x47, 0x49, 0x46, 0x38, 0x37, 0x61) || at(0, 0x47, 0x49, 0x46, 0x38, 0x39, 0x61))) return "image/gif";
+  if (b.length >= 12 && at(0, 0x52, 0x49, 0x46, 0x46) && at(8, 0x57, 0x45, 0x42, 0x50)) return "image/webp";
+  return undefined;
+}
+
+function imageDisplay(b: Uint8Array, mime: string, title?: string): Display {
+  return { type: "image", mime, data: Buffer.from(b.buffer, b.byteOffset, b.byteLength).toString("base64"), summary: `${mime.slice(6)} image of ${b.byteLength} bytes`, ...(title ? { title } : {}) };
+}
+
+/** An array of records as a table of at most TABLE_ROWS rows and TABLE_COLS columns with its full shape; undefined when it is not one. */
+function recordsTable(v: unknown): Display | undefined {
+  if (!Array.isArray(v) || v.length === 0 || !v.every((r) => isPlain(r) && Object.values(r).every(scalar))) return undefined;
+  const records = v as Record<string, unknown>[];
+  const all = new Set<string>();
+  for (const r of records) for (const k of Object.keys(r)) all.add(k);
+  if (all.size === 0) return undefined;
+  const columns = [...all].slice(0, TABLE_COLS);
+  const rows = records.slice(0, TABLE_ROWS).map((r) => columns.map((c) => (typeof r[c] === "bigint" ? `${String(r[c])}n` : (r[c] ?? null))));
+  const cut = records.length > rows.length || all.size > columns.length;
+  return { type: "table", title: "records", summary: `${records.length} rows x ${all.size} columns${cut ? ` (first ${rows.length} rows and ${columns.length} columns shown)` : ""}`, data: { columns, rows, shape: [records.length, all.size], truncated: cut } };
+}
+
+/** How a value is shown: strings as text, image bytes as images, records as a table, plain data as JSON, anything else as its inspection. */
 function toDisplay(v: unknown): Display | undefined {
   if (v === undefined) return undefined;
   if (typeof v === "string") return { type: "text", data: v };
-  if (v instanceof Uint8Array || v instanceof ArrayBuffer) return { type: "text", data: bytesText(v) };
-  if (Array.isArray(v) && v.length > 0 && v.length <= 1000 && v.every((r) => isPlain(r) && Object.values(r).every(scalar))) {
-    const columns: string[] = [];
-    for (const r of v as Record<string, unknown>[]) for (const k of Object.keys(r)) if (!columns.includes(k)) columns.push(k);
-    if (columns.length > 0 && columns.length <= 64) {
-      return { type: "table", data: { columns, rows: (v as Record<string, unknown>[]).map((r) => columns.map((c) => (typeof r[c] === "bigint" ? `${String(r[c])}n` : (r[c] ?? null)))) } };
-    }
+  if (v instanceof Uint8Array || v instanceof ArrayBuffer) {
+    const b = v instanceof ArrayBuffer ? new Uint8Array(v) : v;
+    const mime = sniffImage(b);
+    return mime ? imageDisplay(b, mime) : { type: "text", data: bytesText(v) };
   }
+  const table = recordsTable(v);
+  if (table) return table;
   if (Array.isArray(v) || isPlain(v)) {
     try {
       return { type: "json", data: jsonSafe(v, 0, { n: 0 }, new Set()) };
@@ -243,11 +274,24 @@ function toDisplay(v: unknown): Display | undefined {
   return { type: "text", data: util.inspect(v, { depth: 4, maxArrayLength: 100, maxStringLength: 10000, breakLength: 100 }) };
 }
 
+/** `toDisplay`, and a Blob with an image type (its bytes are read first). */
+async function toDisplayAsync(v: unknown): Promise<Display | undefined> {
+  if (typeof Blob !== "undefined" && v instanceof Blob) {
+    const b = new Uint8Array(await v.arrayBuffer());
+    const type = v.type.toLowerCase();
+    const mime = /^image\/(png|jpeg|gif|webp|svg\+xml)$/.test(type) ? type : sniffImage(b);
+    return mime ? imageDisplay(b, mime) : { type: "text", data: `Blob(${b.byteLength}${type ? `, ${type}` : ""})` };
+  }
+  return toDisplay(v);
+}
+
 function sendDisplay(d: Display): void {
   const cell = active;
   const text = JSON.stringify({ c: cell?.id ?? null, d });
-  if (limits && text.length > limits.maxFrameBytes / 2) {
-    emit("stderr", `[display of type ${d.type} dropped: ${text.length} bytes exceeds the ${Math.floor(limits.maxFrameBytes / 2)} byte limit; write it to a file instead]\n`);
+  // An image may use nearly a whole frame (the host stores what does not fit inline as an artifact); other displays are cut by the host long before that.
+  const room = limits ? (d.type === "image" ? limits.maxFrameBytes - 8192 : limits.maxFrameBytes / 2) : Infinity;
+  if (text.length > room) {
+    emit("stderr", `[display of type ${d.type} dropped: ${text.length} bytes exceeds the ${Math.floor(room)} byte limit; write it to a file instead]\n`);
     return;
   }
   frame("display", { c: cell?.id ?? null, d });
@@ -266,18 +310,13 @@ const display = {
     sendDisplay({ type: "json", data: safe, ...(title ? { title } : {}) });
   },
   table: (rows: unknown, title?: string): void => {
-    const d = Array.isArray(rows) ? toDisplay(rows) : undefined;
-    if (d?.type !== "table") throw new TypeError("display.table needs a non-empty array of flat objects");
+    const d = recordsTable(rows);
+    if (!d) throw new TypeError("display.table needs a non-empty array of flat objects");
     sendDisplay({ ...d, ...(title ? { title } : {}) });
   },
   image: (data: Uint8Array | ArrayBuffer | string, mime = "image/png", title?: string): void => {
-    let b64: string;
-    if (typeof data === "string") b64 = data;
-    else {
-      const b = data instanceof ArrayBuffer ? new Uint8Array(data) : data;
-      b64 = Buffer.from(b.buffer, b.byteOffset, b.byteLength).toString("base64");
-    }
-    sendDisplay({ type: "image", mime, data: b64, ...(title ? { title } : {}) });
+    if (typeof data === "string") return sendDisplay({ type: "image", mime, data, summary: `${mime.slice(6)} image`, ...(title ? { title } : {}) });
+    sendDisplay(imageDisplay(data instanceof ArrayBuffer ? new Uint8Array(data) : data, mime, title));
   },
 };
 
@@ -758,9 +797,12 @@ function installBridge(g: Record<string, unknown>): void {
   g["read"] = async (path: unknown, options?: unknown): Promise<string> => ((await startCall("read_file", { path, ...(options as object) })) as { text: string }).text;
   g["write"] = (path: unknown, content: unknown, options?: unknown): Promise<unknown> => startCall("write_file", { path, content, ...(options as object) });
   g["sh"] = (command: unknown, options?: unknown): Promise<unknown> => startCall("run_command", { command, ...(options as object) });
-  g["output"] = (value: unknown): void => {
+  g["output"] = (value: unknown): void | Promise<void> => {
+    // A Blob has to be read first: `await output(blob)` (everything else is shown at once, in order).
+    if (typeof Blob !== "undefined" && value instanceof Blob) return toDisplayAsync(value).then((d) => (d ? sendDisplay(d) : undefined));
     const d = toDisplay(value);
     if (d) sendDisplay(d);
+    return undefined;
   };
   g["runtime"] = (): unknown => ({
     runtime: "bun",
@@ -1309,7 +1351,7 @@ async function runCell(f: HostFrame): Promise<void> {
     const result = vm.runInThisContext(outText, { filename, importModuleDynamically: vm.constants.USE_MAIN_CONTEXT_DEFAULT_LOADER }) as unknown;
     const wrapped = (await Promise.race([Promise.resolve(result), aborted, failed])) as { value?: unknown } | undefined;
     if (finished) return;
-    const shown = toDisplay(wrapped?.value);
+    const shown = await toDisplayAsync(wrapped?.value);
     if (shown) sendDisplay(shown);
     done("completed");
   } catch (e) {

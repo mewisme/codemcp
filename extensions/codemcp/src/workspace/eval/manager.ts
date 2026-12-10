@@ -462,7 +462,7 @@ export class EvalManager {
     const cell: ActiveCell = { id: cellId, operationId: env.operationId, title: args.title, language: args.language, startedAt: started, abort, stopReason: undefined, settled: new Promise<void>((r) => (settle = r)), force, termination: undefined, killed: false, killing: undefined, escalating: false };
     const secrets = secretValues(this.baseEnv);
     const spill = call.artifacts?.writer(env, "eval", LIMITS.inlineBytes);
-    const collector = new OutputCollector(secrets, spill);
+    const collector = new OutputCollector(secrets, spill, call.artifacts ? () => call.artifacts!.writer(env, "eval-image", 0) : undefined);
     const notes: NonNullable<EvalOutput["notes"]> = [];
     const isLive = (): boolean => {
       try {
@@ -481,6 +481,8 @@ export class EvalManager {
       stderr: (t) => collector.stderr(t),
       display: (d) => collector.display(d),
       status: (s) => {
+        // A kernel that dropped output beyond its own per-cell limit says so; the result must not look complete.
+        if (s.op === "output_truncated" || s.op === "output-truncated" || s.op === "output-dropped") collector.warn(maskSecrets(s.message ?? "the kernel dropped output beyond its limit", secrets).slice(0, MAX_NOTE_CHARS));
         if ((s.op === "phase" || s.op === "log") && notes.length < MAX_NOTES) notes.push({ op: s.op, message: maskSecrets(s.message ?? "", secrets).slice(0, MAX_NOTE_CHARS) });
       },
       ...bridge,

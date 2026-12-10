@@ -16,22 +16,47 @@ function manager(c: ToolCtx): EvalManager {
 
 const done = (structured: Record<string, unknown>, summary: string): ToolResult => ({ content: [{ type: "text", text: summary }], structuredContent: structured });
 
+type View = EvalOutput["displays"][number];
+const PREVIEW_ROWS = 8;
+const PREVIEW_CELL = 40;
+
+/**
+ * What a model reads about one display, kept short and separate from the structured view (which still carries the whole table,
+ * image or value for a client that shows it): a table is its shape and the first rows, an image is its type and size.
+ */
+function viewText(d: View): string {
+  const s = d.summary !== undefined ? `: ${d.summary}` : "";
+  if (d.omitted !== undefined) return `[${d.type} display left out (${d.omitted})${s}]`;
+  if (d.type === "image") return `[image display ${d.mime ?? ""}${d.bytes !== undefined ? `, ${d.bytes} bytes` : ""}${s}; the picture is in the structured display]`;
+  if (d.type === "artifact") {
+    const meta = [d.mime, d.bytes !== undefined ? `${d.bytes} bytes` : undefined].filter((x) => x !== undefined).join(", ");
+    return `[artifact ${d.artifactId ?? ""}${meta !== "" ? ` (${meta})` : ""}${s}; read it with artifact_read]`;
+  }
+  if (d.type === "table") {
+    const t = (typeof d.data === "object" && d.data !== null ? d.data : {}) as { columns?: unknown[]; rows?: unknown[][]; shape?: number[]; truncated?: boolean };
+    const rows = Array.isArray(t.rows) ? t.rows : [];
+    const cols = Array.isArray(t.columns) ? t.columns : [];
+    const shape = Array.isArray(t.shape) ? `${t.shape[0]} rows x ${t.shape[1]} columns` : `${rows.length} rows x ${cols.length} columns`;
+    const cell = (c: unknown): string => (typeof c === "string" ? c : JSON.stringify(c) ?? "").slice(0, PREVIEW_CELL).replace(/[\t\r\n]+/g, " ");
+    const lines = [cols.map(cell).join("\t"), ...rows.slice(0, PREVIEW_ROWS).map((r) => (Array.isArray(r) ? r.map(cell).join("\t") : cell(r)))];
+    return `[table display: ${d.summary ?? shape}${d.truncated === true || rows.length > PREVIEW_ROWS ? `; first ${Math.min(rows.length, PREVIEW_ROWS)} rows shown here, the structured display has ${rows.length}${t.truncated ? " (cut)" : ""}` : ""}]\n${lines.join("\n")}`;
+  }
+  return `[${d.type} display${d.truncated ? ", cut" : ""}${s}]\n${typeof d.data === "string" ? d.data : JSON.stringify(d.data)}`;
+}
+
 /** The text a model reads: the ordered output, then what ended the cell. */
-function narrate(o: EvalOutput): string {
+export function narrate(o: EvalOutput): string {
   if (o.state === "background") return `[${o.runtime} session ${o.sessionId}: running in the background as job ${o.jobId} after ${o.elapsedMs} ms]\n${o.warnings.map((w) => `[warning: ${w}]`).join("\n")}`;
   const head = `[${o.runtime} session ${o.sessionId}: ${o.state}${o.exitCode !== undefined && o.exitCode !== null ? `, exit ${o.exitCode}` : ""} in ${o.elapsedMs} ms${o.stateLost ? ", session state lost" : ""}]`;
   const parts: string[] = [];
   if (o.stdout !== "") parts.push(o.stdout.endsWith("\n") ? o.stdout.slice(0, -1) : o.stdout);
   if (o.stderr !== "") parts.push(`[stderr]\n${o.stderr.endsWith("\n") ? o.stderr.slice(0, -1) : o.stderr}`);
-  for (const d of o.displays) {
-    if (d.omitted !== undefined) parts.push(`[${d.type} display left out: ${d.omitted}]`);
-    else if (d.type === "image") parts.push(`[image display ${d.mime ?? ""}]`);
-    else if (d.type === "artifact") parts.push(`[artifact ${d.artifactId ?? ""}]`);
-    else parts.push(`[${d.type} display${d.truncated ? ", cut" : ""}]\n${typeof d.data === "string" ? d.data : JSON.stringify(d.data)}`);
-  }
+  for (const d of o.displays) parts.push(viewText(d));
   for (const n of o.notes ?? []) parts.push(`[${n.op}] ${n.message}`);
   if (o.error) parts.push(`${o.error.name}: ${o.error.message}${o.error.traceback ? `\n${o.error.traceback}` : ""}`);
-  if (o.artifactId) parts.push(`[output is longer than shown; read the complete output with artifact_read ${o.artifactId}]`);
+  if (o.artifact?.state === "failed" || (o.artifactId === undefined && o.artifact !== undefined)) parts.push(`[artifact unavailable: the complete output could not be stored${o.artifact?.note ? ` (${o.artifact.note})` : ""}]`);
+  else if (o.artifactId) parts.push(`[output is longer than shown; read the complete output with artifact_read ${o.artifactId}]`);
+  if (o.artifact?.capped) parts.push(`[incomplete: the stored copy of the output was cut at ${o.artifact.bytes} bytes; ${o.artifact.droppedBytes} bytes more are not kept]`);
   for (const w of o.warnings) parts.push(`[warning: ${w}]`);
   return `${parts.length > 0 ? `${parts.join("\n")}\n` : ""}${head}`;
 }

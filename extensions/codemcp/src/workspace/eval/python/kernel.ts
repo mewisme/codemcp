@@ -283,6 +283,7 @@ export class PythonKernel implements KernelHandle {
           if ("data" in d) display.data = d["data"];
           if (typeof d["mime"] === "string") display.mime = d["mime"];
           if (typeof d["title"] === "string") display.title = d["title"];
+          if (typeof d["summary"] === "string") display.summary = d["summary"].slice(0, 300);
           a.events.display(display);
         }
         return;

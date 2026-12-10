@@ -6,7 +6,7 @@ import { mkdirSync, mkdtempSync, realpathSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import type { ExecutionEnvelope } from "@codemcp/protocol";
-import { ArtifactStore } from "../../src/workspace/artifacts.js";
+import { ArtifactStore, type ArtifactOptions } from "../../src/workspace/artifacts.js";
 import { createToolBridge, type BRIDGE_LIMITS, type GatewayLink, type ToolBridge } from "../../src/workspace/eval/bridge.js";
 import { createBunBackend } from "../../src/workspace/eval/bun/index.js";
 import { EvalManager, type EvalLimits, type EvalOutput } from "../../src/workspace/eval/manager.js";
@@ -76,13 +76,13 @@ export interface RealRig {
   cleanup(): Promise<void>;
 }
 
-export function realRig(o: { bridge?: Partial<typeof BRIDGE_LIMITS>; limits?: Partial<EvalLimits>; runtimes?: EvalRuntime[] } = {}): RealRig {
+export function realRig(o: { bridge?: Partial<typeof BRIDGE_LIMITS>; limits?: Partial<EvalLimits>; runtimes?: EvalRuntime[]; artifacts?: ArtifactOptions; /** No private storage: output that does not fit inline cannot be kept. */ noArtifactStorage?: boolean } = {}): RealRig {
   const root = realpathSync(mkdtempSync(join(tmpdir(), "cm-real-")));
   const work = join(root, "work");
   mkdirSync(work);
   const gw = gatewayDouble();
   const bridge = createToolBridge({ link: () => gw.link, limits: o.bridge });
-  const artifacts = new ArtifactStore(join(root, "artifacts"));
+  const artifacts = new ArtifactStore(o.noArtifactStorage ? undefined : join(root, "artifacts"), o.artifacts);
   const want = o.runtimes ?? ["python", "bun"];
   const backends: Partial<Record<EvalRuntime, EvalBackend>> = {};
   if (want.includes("python")) backends.python = createPythonBackend({ runnerPath: RUNNER, workspaceRoots: () => [work], interruptGraceMs: 1000 });

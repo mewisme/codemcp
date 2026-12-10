@@ -51,13 +51,13 @@ describe.skipIf(!BUN_PATH)("Bun eval backend (real Bun)", () => {
     const ts = await r.run(k, "interface P { n: number }\nconst p: P = { n: await Promise.resolve(7) };\nconsole.log(`n=${p.n}`);\n[p]", "ts");
     expect(ts.result.state).toBe("completed");
     expect(ts.out.stdout).toBe("n=7\n");
-    expect(ts.out.displays).toEqual([{ type: "table", data: { columns: ["n"], rows: [[7]] } }]);
+    expect(ts.out.displays).toMatchObject([{ type: "table", summary: "1 rows x 1 columns", data: { columns: ["n"], rows: [[7]], shape: [1, 1], truncated: false } }]);
     const mixed = await r.run(k, "({ a: [1, { b: 2n }], c: 'x' })");
     expect(mixed.out.displays[0]).toEqual({ type: "json", data: { a: [1, { b: "2n" }], c: "x" } });
     const bytes = await r.run(k, "new Uint8Array([1, 2, 255])");
     expect(bytes.out.displays[0]).toEqual({ type: "text", data: "Uint8Array(3) 01 02 ff" });
     const img = await r.run(k, "display.image(new Uint8Array([137, 80, 78, 71]), 'image/png'); print('ok')");
-    expect(img.out.displays).toEqual([{ type: "image", mime: "image/png", data: Buffer.from([137, 80, 78, 71]).toString("base64") }]);
+    expect(img.out.displays).toMatchObject([{ type: "image", mime: "image/png", data: Buffer.from([137, 80, 78, 71]).toString("base64") }]);
   });
 
   it("keeps variables, functions, classes and imports between cells and runs ESM and require (BUN-02)", async () => {

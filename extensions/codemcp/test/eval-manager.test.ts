@@ -164,9 +164,10 @@ describe("output (OUT-01..03)", () => {
     expect(r.displays[0]).toMatchObject({ type: "markdown", truncated: true, bytes: 20_000 });
     expect((r.displays[0]!.data as string).length).toBe(16 * 1024);
     expect(r.displays.find((d) => d.mime === "text/html")).toBeUndefined();
-    expect(r.displays.find((d) => d.omitted === "too large")).toMatchObject({ type: "image", bytes: 225_000 });
+    // An image over the inline limit is kept as an artifact when it fits the store.
+    expect(r.displays.find((d) => d.type === "artifact")).toMatchObject({ mime: "image/png", bytes: 225_000 });
     expect(r.displays.find((d) => d.mime === "image/png" && d.data === "iVBORw0KGgo=")).toBeDefined();
-    expect(r.displays.find((d) => d.type === "table")?.data).toEqual({ columns: ["a"], rows: [[1]] });
+    expect(r.displays.find((d) => d.type === "table")?.data).toMatchObject({ columns: ["a"], rows: [[1]] });
     expect(r.displays.length).toBeLessThanOrEqual(50);
     expect(r.warnings.join("\n")).toMatch(/not a base64/);
     expect(r.warnings.join("\n")).toMatch(/left out/);

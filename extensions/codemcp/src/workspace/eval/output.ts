@@ -12,8 +12,12 @@ export const LIMITS = {
   streamTail: 8 * 1024,
   /** One text-like display (text, markdown, json, table) as returned inline, in characters. */
   displayChars: 16 * 1024,
-  /** One image, as base64 characters; a larger one is left out and said so. */
+  /** One image, as base64 characters, returned inline; a larger one is stored as an artifact (up to the artifact limit) and shown as an `artifact` display. */
   imageChars: 256 * 1024,
+  /** The largest image that is stored as an artifact, in base64 characters (the artifact store's own per-artifact limit still applies). */
+  imageSpillChars: 8 * 1024 * 1024,
+  /** Images stored as artifacts by one cell. */
+  imageArtifacts: 4,
   /** Everything displays put into one result, in characters. */
   displayTotalChars: 512 * 1024,
   displays: 50,
@@ -120,7 +124,10 @@ export class OutputCollector {
   private endsWithNewline = true;
   private closed = false;
 
-  constructor(private readonly secrets: string[], private readonly spill: ArtifactWriter | undefined) {
+  private readonly spilledImages: { index: number; writer: ArtifactWriter; mime: string; bytes: number }[] = [];
+
+  /** `images` makes a writer for an image that does not fit inline (undefined: no artifact store, such an image is left out and said so). */
+  constructor(private readonly secrets: string[], private readonly spill: ArtifactWriter | undefined, private readonly images?: (() => ArtifactWriter) | undefined) {
     this.maskOut = new StreamMasker(secrets);
     this.maskErr = new StreamMasker(secrets);
   }
@@ -162,6 +169,12 @@ export class OutputCollector {
     this.transcript(stream, masked);
   }
 
+  /** A fact about the output that the result must say (for example that the kernel dropped output beyond its limit). */
+  warn(message: string): void {
+    if (this.closed || this.warnings.length >= 20 || this.warnings.includes(message)) return;
+    this.warnings.push(message);
+  }
+
   stdout(text: string): void {
     if (this.closed) return;
     this.text("stdout", this.maskOut.push(text));
@@ -180,7 +193,8 @@ export class OutputCollector {
     }
     const seq = this.seq++;
     const title = d.title === undefined ? undefined : maskSecrets(d.title, this.secrets).slice(0, 120);
-    const base = { seq, ...(title !== undefined ? { title } : {}) };
+    const summary = typeof d.summary === "string" ? maskSecrets(d.summary, this.secrets).slice(0, 300) : undefined;
+    const base = { seq, ...(title !== undefined ? { title } : {}), ...(summary !== undefined ? { summary } : {}) };
     if (d.type === "image") {
       const data = typeof d.data === "string" ? d.data : "";
       const mime = d.mime ?? "";
@@ -189,15 +203,34 @@ export class OutputCollector {
         this.omittedDisplays++;
         return;
       }
-      if (data.length > LIMITS.imageChars || this.displayChars + data.length > LIMITS.displayTotalChars) {
-        this.warnings.push(`an image display of ${data.length} base64 characters was left out: it exceeds the image or total display limit`);
-        this.displays.push({ type: "image", mime, omitted: "too large", bytes: Math.floor((data.length * 3) / 4), ...base });
+      const pad = data.endsWith("==") ? 2 : data.endsWith("=") ? 1 : 0;
+      const bytes = data.length % 4 === 0 ? (data.length / 4) * 3 - pad : Math.floor((data.length * 3) / 4);
+      if (data.length > LIMITS.imageChars) {
+        // Too large to return inline: stored whole as a private artifact (base64 text, read with artifact_read) when there is room.
+        if (this.images !== undefined && data.length <= LIMITS.imageSpillChars && this.spilledImages.length < LIMITS.imageArtifacts) {
+          const writer = this.images();
+          writer.write(data);
+          this.displays.push({ type: "image", mime, omitted: "stored as an artifact", bytes, ...base });
+          this.spilledImages.push({ index: this.displays.length - 1, writer, mime, bytes });
+          this.record({ display: this.displays.length - 1 });
+          this.transcript("display", `[image ${mime}, ${bytes} bytes, stored as an artifact]\n`, " image");
+          return;
+        }
+        this.warnings.push(`an image display of ${bytes} bytes was left out: it exceeds the inline limit and ${this.images === undefined ? "no artifact store is available" : "the image artifact limit"} (${LIMITS.imageSpillChars} base64 characters, ${LIMITS.imageArtifacts} per cell)`);
+        this.displays.push({ type: "image", mime, omitted: "too large", bytes, ...base });
+        this.record({ display: this.displays.length - 1 });
+        return;
+      }
+      if (this.displayChars + data.length > LIMITS.displayTotalChars) {
+        this.warnings.push(`an image display of ${bytes} bytes was left out: the displays of this cell exceed ${LIMITS.displayTotalChars} characters`);
+        this.displays.push({ type: "image", mime, omitted: "too large", bytes, ...base });
+        this.record({ display: this.displays.length - 1 });
         return;
       }
       this.displayChars += data.length;
-      this.displays.push({ type: "image", mime, data, ...base });
+      this.displays.push({ type: "image", mime, data, bytes, ...base });
       this.record({ display: this.displays.length - 1 });
-      this.transcript("display", `[image ${mime}, ${Math.floor((data.length * 3) / 4)} bytes]\n`, " image");
+      this.transcript("display", `[image ${mime}, ${bytes} bytes]\n`, " image");
       return;
     }
     if (d.type === "artifact") {
@@ -207,10 +240,23 @@ export class OutputCollector {
       return;
     }
     let text: string;
+    let shown = d.data;
+    if (d.type === "table") {
+      // A table stays a valid table: rows are dropped (and said so) until it fits, never the end of its JSON.
+      const t = d.data as { rows?: unknown[] } | null;
+      if (typeof t === "object" && t !== null && Array.isArray(t.rows)) {
+        let rows = t.rows;
+        while (rows.length > 1 && JSON.stringify({ ...t, rows }).length > LIMITS.displayChars) rows = rows.slice(0, Math.ceil(rows.length / 2));
+        if (rows.length < t.rows.length) {
+          shown = { ...t, rows, truncated: true };
+          this.warnings.push(`a table display was cut to ${rows.length} of ${t.rows.length} rows`);
+        }
+      }
+    }
     if (d.type === "text" || d.type === "markdown") text = typeof d.data === "string" ? d.data : String(d.data);
     else {
       try {
-        text = JSON.stringify(d.data ?? null);
+        text = JSON.stringify(shown ?? null);
       } catch {
         this.warnings.push("a display was left out: it is not JSON-serializable");
         this.omittedDisplays++;
@@ -250,6 +296,18 @@ export class OutputCollector {
       this.closed = true;
     }
     await this.spill?.end();
+    for (const s of this.spilledImages) {
+      await s.writer.end();
+      const info = s.writer.describe();
+      const shown = this.displays[s.index]!;
+      if (info !== undefined && info.state !== "failed" && !info.capped) {
+        this.displays[s.index] = { type: "artifact", artifactId: info.id, mime: s.mime, bytes: s.bytes, seq: shown.seq, ...(shown.title !== undefined ? { title: shown.title } : {}), ...(shown.summary !== undefined ? { summary: shown.summary } : {}) };
+        this.warnings.push(`an image of ${s.bytes} bytes (${s.mime}) is stored as artifact ${info.id}: base64 text, read it with artifact_read`);
+      } else {
+        shown.omitted = "could not be stored";
+        this.warnings.push(`an image display of ${s.bytes} bytes was left out: it could not be stored completely`);
+      }
+    }
     if (this.omittedDisplays > 0) this.warnings.push(`${this.omittedDisplays} display(s) were left out (limit ${LIMITS.displays} per cell or invalid)`);
     const artifact = this.spill?.describe();
     const unavailable = this.spill?.unavailable === true || artifact?.state === "failed";

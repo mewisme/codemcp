@@ -16,6 +16,8 @@ export interface EvalDisplay {
   mime?: string;
   artifactId?: string;
   title?: string;
+  /** A short sentence for a model-readable result (shape of a table, size of an image); the structured view carries the data. */
+  summary?: string;
 }
 
 export interface EvalCell {
