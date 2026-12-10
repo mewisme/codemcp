@@ -39,3 +39,27 @@ Upstream builds with a nightly compiler; CodeMCP builds with the pinned stable (
 Pin a new upstream commit, diff the listed crates against the previous pin, re-apply the changes above, then run the
 workspace gates (`cargo test -p codemcp-shell-worker`, `cargo deny check`, `pnpm run verify:notices`). Never track
 upstream `main` in CI.
+
+## Using it
+
+`run_command`, `process_start` and `test_run` take `shell: "embedded"`. The approval prompt names the engine and the
+choice is part of the approved arguments. `native` stays the default and `auto` selects `native`. A host without the
+worker binary answers `UnsupportedCapability`; nothing falls back silently, and a run that started is never repeated
+on the other engine.
+
+Protocol: the host writes frames to the worker's stdin and reads frames from its stdout (`crates/shell-worker/src/frame.rs`,
+`extensions/codemcp/src/workspace/shell-worker.ts`). Every frame carries the run's random nonce and a sequence number;
+script stdout and stderr travel as data frames, so a script that prints something that looks like a frame only produces
+output. Bytes that are not a valid frame of the run end it as unknown. A script that reads its own stdin (`/dev/stdin`) can
+consume the cancel frame; the host then terminates the process tree after a short grace period.
+
+Utilities compiled in (see the feature list in `crates/shell-engine/Cargo.toml`): awk, basename, cat, chmod, cmp, comm,
+cp, cut, date, dirname, env, fd, find, fold, grep, head, jq, ln, ls, mkdir, mktemp, mv, nl, paste, rg, rm, sed, sleep,
+sort, stat, tac, tail, tee, touch, tr, uniq, wc, which, xargs. Everything else is looked up on `PATH` as an ordinary program.
+
+## Verified so far
+
+Windows x64 (worker tests, host tests against the real binary, release build, VSIX verification) and Linux x64 under
+WSL (worker tests). macOS, Windows arm64, Linux arm64 and Remote SSH have not been run. Release build size against the
+build before the engine: gateway 14.8 MB to 36.1 MB, VSIX 15.5 MB to 24.6 MB. The worker starts and rejects a missing
+handshake in a few milliseconds. The engine's own differential suite against bash is not run in CodeMCP.
