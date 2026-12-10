@@ -1,6 +1,6 @@
 {
   "schema": 1,
-  "digest": "a37790a64d4e605268d9275e7e1d58aeb523997a4b8c1eb5b948890058cfffbc",
+  "digest": "75ba4d08302c3a5d92e0425e087a20c8dcf105716a5232f11c544943dd4c01d1",
   "tools": [
     {
       "name": "agent_cancel",
@@ -384,8 +384,8 @@
     },
     {
       "name": "process_output",
-      "revision": "e5b8d5d9f4f97d8868d06ec66ceff032cb6c3006f410f7d2024afdbdac17dd91",
-      "bytes": 173
+      "revision": "f802fe0eba59dc637c6a3c76ed0d84f34da97e1ae0d014e98b1c6611220fb6f4",
+      "bytes": 313
     },
     {
       "name": "process_start",
@@ -484,13 +484,13 @@
     },
     {
       "name": "test_failures",
-      "revision": "370a1caada16bda401c4c311fb35b2cf27955bff770117947e8ec2d672df91c6",
-      "bytes": 107
+      "revision": "7bed14cdd1599d1cf7bff35c40206659cdc9855e382feb8ca1c56c245f265576",
+      "bytes": 189
     },
     {
       "name": "test_run",
-      "revision": "06f556778fcbed1bf1db4751d1dc3aac2068e142d1b97f2cea388f39a54860ef",
-      "bytes": 366
+      "revision": "3018418caa7e8ac817b1da6888202a451aa815cdd10525cb19e2b659de7d6136",
+      "bytes": 464
     },
     {
       "name": "test_status",

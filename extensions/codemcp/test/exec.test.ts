@@ -196,3 +196,36 @@ describe("report parsers", () => {
     expect(parseTap("hello")).toBeUndefined();
   });
 });
+
+describe("outputMode on process_output", () => {
+  it("is raw by default, condenses a finished process read whole on request, and never reshapes a later page", async () => {
+    const { execFileSync } = await import("node:child_process");
+    const repo = join(base, "w", "repo");
+    mkdirSync(repo, { recursive: true });
+    execFileSync("git", ["init", "-q"], { cwd: repo });
+    for (let i = 0; i < 90; i++) writeFileSync(join(repo, `untracked-file-number-${i}.txt`), "x");
+    const s = sc(await run("process_start", { command: "git status", cwd: "repo" }));
+    const id = s["processId"] as string;
+    await until(async () => sc(await run("process_status", { processId: id }))["state"] === "exited");
+    const raw = await run("process_output", { processId: id });
+    expect(raw.content[0]?.text).toContain('(use "git add');
+    expect(sc(raw)["output"]).toBeUndefined();
+    const opt = await run("process_output", { processId: id, outputMode: "optimized" });
+    expect(opt.content[0]?.text).not.toContain('(use "git add <file>');
+    expect(opt.content[0]?.text).toContain("untracked-file-number-89.txt");
+    expect(sc(opt)["output"]).toMatchObject({ applied: "optimized", filterName: "git-status", lossy: true });
+    const page = await run("process_output", { processId: id, offset: 5, outputMode: "optimized" });
+    expect(sc(page)["output"]).toBeUndefined();
+  }, 30_000);
+
+  it("is remembered from test_run and shapes only the output tail of test_failures", async () => {
+    const r = sc(await run("test_run", { command: "git status", cwd: "repo", outputMode: "optimized" }));
+    const runId = r["runId"] as string;
+    const tail = sc(await run("test_failures", { runId }));
+    expect(tail["outputCondensedBy"]).toBe("git-status");
+    expect(String(tail["outputTail"])).not.toContain('(use "git add <file>');
+    const rawTail = sc(await run("test_failures", { runId, outputMode: "raw" }));
+    expect(rawTail["outputCondensedBy"]).toBeUndefined();
+    expect(String(rawTail["outputTail"])).toContain('(use "git add');
+  }, 30_000);
+});

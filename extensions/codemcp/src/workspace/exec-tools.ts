@@ -5,6 +5,7 @@ import { sourceRevisionOf } from "./gitops.js";
 import { resolveTarget, type ToolResult } from "./files.js";
 import { isSensitivePath, splitRelative } from "./fsguard.js";
 import { describeProcess, type ProcessRecord } from "./processes.js";
+import { optimizeOutput, type OutputMode } from "./output-intel.js";
 import { MAX_REPORT_BYTES, parseReport, type ParsedReport, type TestCase } from "./testreport.js";
 
 type Args = Record<string, unknown>;
@@ -19,6 +20,16 @@ export function shellBackendOf(a: Args): "native" | "embedded" {
 
 const DEFAULT_TIMEOUT_MS = 120_000;
 const MAX_WAIT_MS = 10 * 60_000;
+
+/** Process pages stay raw unless the caller asks; `auto` and `optimized` are opt-in here. */
+function outputModeOf(a: Args, fallback: OutputMode): OutputMode {
+  const m = a["outputMode"];
+  return m === "auto" || m === "raw" || m === "optimized" ? m : fallback;
+}
+
+function budgetOf(a: Args): { maxOutputTokens?: number } {
+  return typeof a["maxOutputTokens"] === "number" ? { maxOutputTokens: a["maxOutputTokens"] } : {};
+}
 
 function supervisor(c: ToolCtx): NonNullable<ToolCtx["processes"]> {
   return c.processes;
@@ -62,7 +73,12 @@ export async function processOutput(a: Args, c: ToolCtx, env: ExecutionEnvelope)
   const from = Math.max(offset, r.droppedChars);
   const text = r.output.slice(from - r.droppedChars, from - r.droppedChars + max);
   const next = from + text.length;
-  return result({ processId: r.id, offset: from, nextOffset: next, requestedOffsetDropped: offset < r.droppedChars, done: r.state !== "running" && next >= r.totalChars, state: r.state, totalChars: r.totalChars, droppedChars: r.droppedChars }, text);
+  const mode = outputModeOf(a, "raw");
+  // Only a finished process read whole (from the first kept character to the end) is condensed; pages stay raw and offset-based.
+  const whole = r.state !== "running" && from === r.droppedChars && next >= r.totalChars && r.droppedChars === 0;
+  const shaped = mode !== "raw" && whole ? optimizeOutput({ command: r.command, exitCode: r.exitCode, text, sourceComplete: true, outputMode: mode, rawReadable: true, ...budgetOf(a) }) : undefined;
+  const condensed = shaped?.applied === "optimized" ? shaped : undefined;
+  return result({ processId: r.id, offset: from, nextOffset: next, requestedOffsetDropped: offset < r.droppedChars, done: r.state !== "running" && next >= r.totalChars, state: r.state, totalChars: r.totalChars, droppedChars: r.droppedChars, ...(shaped ? { output: { requested: shaped.requested, applied: shaped.applied, filterSource: shaped.filterSource, ...(shaped.filterName ? { filterName: shaped.filterName } : {}), ...(shaped.reason ? { reason: shaped.reason } : {}), lossy: shaped.lossy, complete: shaped.complete, originalBytes: shaped.originalBytes, responseBytes: shaped.responseBytes } } : {}) }, condensed ? `${condensed.text}\n[output condensed by ${condensed.filterName ?? "a filter"}: ${condensed.originalBytes} -> ${condensed.responseBytes} bytes; read it raw with outputMode raw]` : text);
 }
 
 /** `process_cancel`: requests termination; `cancel` reports requested, signal_sent, confirmed or unknown. */
@@ -186,6 +202,8 @@ export async function testRun(a: Args, c: ToolCtx, env: ExecutionEnvelope): Prom
   // Bind the run to the working tree it starts on, so commit evidence can tell a passing run of THIS content from a stale one.
   const sourceTree = await sourceRevisionOf(c, rootFsPath(c.roots, idx));
   if (sourceTree !== undefined) meta["sourceTree"] = sourceTree;
+  if (a["outputMode"] === "auto" || a["outputMode"] === "raw" || a["outputMode"] === "optimized") meta["outputMode"] = a["outputMode"];
+  if (typeof a["maxOutputTokens"] === "number") meta["maxOutputTokens"] = a["maxOutputTokens"];
   const r = await start(a, c, env, "test", meta);
   if (a["wait"] === false) return result({ runId: r.id, state: "running" }, `Started test run ${r.id}. Poll test_status.`);
   const budget = Math.min(MAX_WAIT_MS, Math.max(1000, env.deadlineUnixMs - Date.now() - 3000));
@@ -204,8 +222,14 @@ export async function testFailures(a: Args, c: ToolCtx, env: ExecutionEnvelope):
   const f = await finalize(c, r);
   const max = Math.min(num(a, "maxResults", 50), 500);
   if (!f.report) {
-    const tail = r.output.slice(-4000);
-    return result({ runId: r.id, itemized: false, reportStatus: f.status, failures: [], outputTail: tail, exitCode: r.exitCode }, `No report: failures cannot be itemized (${f.status}). Last output:\n${tail}`);
+    // The tail is the last 4000 characters, so it is never the whole output: only a requested budget or `optimized` may shape it.
+    const stored = r.meta["outputMode"];
+    const mode = outputModeOf(a, stored === "auto" || stored === "raw" || stored === "optimized" ? stored : "raw");
+    const budget = typeof a["maxOutputTokens"] === "number" ? { maxOutputTokens: a["maxOutputTokens"] } : typeof r.meta["maxOutputTokens"] === "number" ? { maxOutputTokens: r.meta["maxOutputTokens"] } : {};
+    const whole = r.droppedChars === 0 && r.output.length <= 512 * 1024;
+    const shaped = mode !== "raw" && whole ? optimizeOutput({ command: r.command, exitCode: r.exitCode, text: r.output, sourceComplete: true, outputMode: mode, rawReadable: true, ...budget }) : undefined;
+    const tail = shaped?.applied === "optimized" ? shaped.text : r.output.slice(-4000);
+    return result({ runId: r.id, itemized: false, reportStatus: f.status, failures: [], outputTail: tail, exitCode: r.exitCode, ...(shaped?.applied === "optimized" ? { outputCondensedBy: shaped.filterName } : {}) }, `No report: failures cannot be itemized (${f.status}). ${shaped?.applied === "optimized" ? "Condensed output" : "Last output"}:\n${tail}`);
   }
   const bad: TestCase[] = f.report.cases.filter((x) => x.status === "failed" || x.status === "error");
   const items = bad.slice(0, max);

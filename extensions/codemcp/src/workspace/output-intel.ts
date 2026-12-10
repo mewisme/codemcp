@@ -25,6 +25,8 @@ export interface OutputRequest {
   maxOutputTokens?: number;
   /** Id of the stored masked copy of the complete output, only when one really exists. */
   rawMaskedArtifactId?: string;
+  /** The complete masked output stays readable by another call (for example `process_output` in raw mode). */
+  rawReadable?: boolean;
 }
 
 export interface OutputResponse {
@@ -227,7 +229,7 @@ export function optimizeOutput(req: OutputRequest): OutputResponse {
   if (!req.sourceComplete) return pass(req, "passthrough", "truncated");
   if (original < MIN_OPTIMIZE_BYTES && !mustBudget && req.outputMode === "auto") return pass(req, "passthrough", "short");
   // A lossy result is only offered when the complete masked output stays reachable, unless the caller insisted.
-  if (req.rawMaskedArtifactId === undefined && req.outputMode === "auto") return pass(req, "passthrough", "no_original");
+  if (req.rawMaskedArtifactId === undefined && req.rawReadable !== true && req.outputMode === "auto") return pass(req, "passthrough", "no_original");
   const fmt = sniffFormat(req.text);
   if (fmt === "binary") return pass(req, "passthrough", "binary");
   if (fmt !== "text") return pass(req, "passthrough", "structured");

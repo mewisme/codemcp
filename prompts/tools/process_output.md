@@ -1,1 +1,1 @@
-Page of a background process's masked output by absolute offset; follow `nextOffset`. Only the newest 512 KiB is kept; the full output is the `artifact` in `process_status`.
+Page of a background process's masked output by absolute offset; follow `nextOffset`. Only the newest 512 KiB is kept; the full output is the `artifact` in `process_status`. `outputMode` is `raw` unless you ask: `auto`/`optimized` condense only a finished process read whole, with the same rules as `run_command`.
