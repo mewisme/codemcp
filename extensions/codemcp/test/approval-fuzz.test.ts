@@ -2,7 +2,7 @@
 // prototype-polluting messages, hostile document paths and file names. Every case is checked against an oracle written from
 // the contract (exact message shapes only; ids only the registry issued; paths only in the one accepted form), not from the code.
 import { describe, expect, it } from "vitest";
-import { DecisionGate } from "../src/ui/approval-detail.js";
+import { DecisionGate, detailHtml, detailModel } from "../src/ui/approval-detail.js";
 import type { ApprovalRequest } from "../src/ui/approvals.js";
 import { ConsentGate } from "../src/ui/oauth-consent.js";
 import { parseConsentRequest } from "../src/ui/oauth.js";
@@ -195,5 +195,25 @@ describe("fuzz: the codemcp-approval: document paths", () => {
     expect(registry.text(snapshot)).toBeUndefined();
     expect(registry.item("a", a.previewId)).toBeUndefined();
     expect(registry.item("b", b.previewId)).toBeDefined();
+  });
+});
+
+describe("fuzz: what the page shows of hostile text", () => {
+  const ctx = { cspSource: "vscode-webview://x", css: "vscode-webview://x/a.css", js: "vscode-webview://x/a.js", nonce: "N0NCE" };
+
+  it("no control, escape, bidirectional or invisible character, and no markup, reaches the page raw, whatever the subject or a summary line says", () => {
+    const hostile: number[] = [];
+    for (let c = 0; c < 0xa0; c++) if ((c < 0x20 || c >= 0x7f) && c !== 0x0a && c !== 0x09 && c !== 0x0d) hostile.push(c); // newline, tab and carriage return are plain whitespace in HTML // C0 (including ESC for ANSI sequences and NUL) and C1
+    hostile.push(0x200b, 0x200e, 0x200f, 0x202a, 0x202b, 0x202c, 0x202d, 0x202e, 0x2066, 0x2067, 0x2068, 0x2069, 0xfeff);
+    const text = hostile.map((c) => `a${String.fromCodePoint(c)}b`).join("|") + "\n\u001b[31mred\u001b[0m <script>alert(1)</script> \"quoted\" 'single' javascript:alert(1) data:text/html,<b>x</b> https://evil.example/login";
+    const req = { ...REQ, tool: "edit_apply", category: "write", summary: [text, "<img src=x onerror=alert(1)>"] } as ApprovalRequest;
+    const html = detailHtml(ctx, detailModel(req, { workspace: text, remote: text }, { kind: "proposal", id: "prop-1", text, stale: false }));
+    for (const c of hostile) expect(html.includes(String.fromCodePoint(c)), `U+${c.toString(16)} is shown raw`).toBe(false);
+    expect(html).not.toContain("<script>alert");
+    expect(html).not.toContain("<img");
+    expect(html).not.toContain("<b>x</b>");
+    expect(html.match(/<script(?![^>]*application\/json)/g)).toHaveLength(1);
+    expect(html).not.toMatch(/<(a|img|iframe|object|embed|form|input|svg|style)[\s>]/);
+    expect(html).toContain("⟦U+001B⟧");
   });
 });

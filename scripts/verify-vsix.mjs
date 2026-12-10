@@ -43,10 +43,14 @@ const perTarget = new Map();
 for (const f of files) { const t = /-(\d+\.\d+\.\d+[^-]*)-(.+)\.vsix$/.exec(f)?.[2] ?? f; perTarget.set(t, (perTarget.get(t) ?? 0) + 1); }
 for (const [t, n] of perTarget) if (n !== 1) { problems++; console.error(`FAIL ${t}: ${n} VSIX files for one target`); }
 for (const f of files) if (!f.startsWith("codemcp-") || /codemcp-(ui|workspace)-/.test(f)) { problems++; console.error(`FAIL ${f}: not the single CodeMCP extension file name`); }
+const MAX_VSIX_BYTES = 30 * 1024 * 1024;
 const fail = (f, m) => { problems++; console.error(`FAIL ${f}: ${m}`); };
 
 for (const f of files) {
-  const zip = await JSZip.loadAsync(readFileSync(join(dir, f)));
+  const bytes = readFileSync(join(dir, f));
+  // Baseline: about 15 MB per platform. A Bun archive alone is 30-40 MB and the binary over 100 MB, so growth past this ceiling means a runtime or cache slipped in.
+  if (bytes.length > MAX_VSIX_BYTES) fail(f, `${(bytes.length / 1048576).toFixed(1)} MB exceeds the ${MAX_VSIX_BYTES / 1048576} MB ceiling (baseline about 15 MB)`);
+  const zip = await JSZip.loadAsync(bytes);
   const names = Object.keys(zip.files).filter((n) => !zip.files[n].dir);
   const mfEntry = zip.file("extension/package.json");
   if (!mfEntry) { fail(f, "no extension/package.json"); continue; }

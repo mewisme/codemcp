@@ -53,6 +53,7 @@ After any Rust change rebuild the native pieces before running vitest or the hos
 | TypeScript | `vitest` over `packages/*/test`, `extensions/*/test`, `integration-tests/test` | needs the staged gateway and `.node` file and the bundles, otherwise `beforeAll` fails |
 | Host | `integration-tests/host/suite-*.cjs` through `pnpm test:host` | runs inside real VS Code |
 | Smoke and remote | `integration-tests/smoke.mjs`, `run-remote.mjs` | clean install; Remote - WSL |
+| Real window | `integration-tests/visual/{approvals,oauth,eval}.mjs --out <dir>` | a real desktop VS Code on Windows driven over DevTools: approval and consent pages, previews, nested eval approvals, kernels and the Runtimes & Assets page; not run in CI |
 
 Rules for tests:
 
@@ -62,7 +63,10 @@ Rules for tests:
   (`CODEMCP_LOCAL_HTTP=1` for spawned binaries).
 - Doubles are labelled: `fake-browser`, the `mock-edge` Cloudflare Edge (proves self-consistency, not compatibility with
   the real Edge), `fake-editor`, scripted backends. Product code never mocks success.
-- Opt-in real runs print `SKIPPED` or pass silently when unset: `CODEMCP_NET_TESTS=1` (grammar downloads),
+- The eval tests run real kernels: Python from the machine and a Bun binary found through `CODEMCP_TEST_BUN` or `PATH` (the
+  product itself never reads `PATH`; it provisions Bun through the Asset Manager). Without them those tests skip, unless
+  `CODEMCP_REQUIRE_RUNTIMES=1` is set, which CI does so a missing runtime fails instead.
+- Opt-in real runs print `SKIPPED` or pass silently when unset: `CODEMCP_NET_TESTS=1` (grammar downloads and the real Bun release),
   `CODEMCP_BENCH=1` (benchmarks), `CODEMCP_LIVE_QUICK_TUNNEL=1` (a real Cloudflare Quick Tunnel). Browser tests skip without
   Chrome, Edge or Chromium; symlink and file-mode tests skip where the platform cannot create them.
 - Run timing-sensitive tests repeatedly and assert real properties, not exact ordering of concurrent starts.
