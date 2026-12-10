@@ -264,6 +264,9 @@ export class BunKernel implements KernelHandle {
       if (run && run.worker === w) {
         run.settle({ state: "died", error: { name: "ProtocolViolation", message: `the kernel was stopped: ${message}` }, stateLost: true, ...(termination ? { termination } : {}), elapsedMs: Date.now() - run.startedAt });
       }
+      // The worker is gone for good and its exit was not reported as unexpected (it was expected from here on), so the kernel
+      // ends here too: otherwise `exited` never settles and whoever waits for the kernel's end waits forever.
+      if (w.ready) this.markDead(w);
     })();
   }
 

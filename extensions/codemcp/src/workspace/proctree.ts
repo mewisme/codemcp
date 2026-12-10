@@ -1,4 +1,5 @@
-import { execFile } from "node:child_process";
+import { execFile, spawn, type ChildProcess } from "node:child_process";
+import type { Socket } from "node:net";
 
 /**
  * What is known about the end of a process tree that CodeMCP started and then tried to stop.
@@ -49,19 +50,107 @@ export function descendantsOf(root: number, procs: readonly Proc[], known: Reado
 
 const LIST_SCRIPT = "Get-CimInstance Win32_Process | Where-Object { $_.CreationDate } | ForEach-Object { '{0} {1} {2}' -f $_.ProcessId, $_.ParentProcessId, ([DateTimeOffset]$_.CreationDate).ToUnixTimeMilliseconds() }";
 
-/** Every process on this Windows machine (pid, parent, creation time), or undefined when it cannot be listed. */
-function listWindows(timeoutMs: number): Promise<Proc[] | undefined> {
+function parseListing(stdout: string): Proc[] | undefined {
+  const out: Proc[] = [];
+  for (const line of stdout.split(/\r?\n/)) {
+    const m = /^(\d+) (\d+) (\d+)$/.exec(line.trim());
+    if (m) out.push({ pid: Number(m[1]), ppid: Number(m[2]), start: Number(m[3]) });
+  }
+  return out.length > 0 ? out : undefined;
+}
+
+/** One cold PowerShell per listing (about a second of start-up each); the fallback when the resident lister is unusable. */
+function listWindowsOnce(timeoutMs: number): Promise<Proc[] | undefined> {
   return new Promise((resolve) => {
-    execFile("powershell.exe", ["-NoProfile", "-NonInteractive", "-Command", LIST_SCRIPT], { windowsHide: true, timeout: timeoutMs, maxBuffer: 16 * 1024 * 1024 }, (err, stdout) => {
-      if (err) return resolve(undefined);
-      const out: Proc[] = [];
-      for (const line of stdout.split(/\r?\n/)) {
-        const m = /^(\d+) (\d+) (\d+)$/.exec(line.trim());
-        if (m) out.push({ pid: Number(m[1]), ppid: Number(m[2]), start: Number(m[3]) });
-      }
-      resolve(out.length > 0 ? out : undefined);
+    execFile("powershell.exe", ["-NoProfile", "-NonInteractive", "-Command", LIST_SCRIPT], { windowsHide: true, timeout: timeoutMs, maxBuffer: 16 * 1024 * 1024 }, (err, stdout) => resolve(err ? undefined : parseListing(stdout)));
+  });
+}
+
+/**
+ * A resident PowerShell that answers one listing per request line. Its start-up is paid once; a warm listing takes about a
+ * fifth of a cold one, which keeps a termination (list, kill, list) inside its deadline when many run together. It is closed
+ * after {@link LISTER_IDLE_MS} without use and never keeps the host alive.
+ */
+const LISTER_IDLE_MS = 20_000;
+const LISTER_LOOP = "$ErrorActionPreference='SilentlyContinue';while($null -ne ($l=[Console]::In.ReadLine())){Get-CimInstance Win32_Process -Property ProcessId,ParentProcessId,CreationDate|ForEach-Object{if($_.CreationDate){[Console]::Out.WriteLine($_.ProcessId.ToString()+' '+$_.ParentProcessId+' '+[DateTimeOffset]::new($_.CreationDate).ToUnixTimeMilliseconds())}};[Console]::Out.WriteLine('END '+$l)}";
+
+interface Lister {
+  child: ChildProcess;
+  idle: NodeJS.Timeout | undefined;
+  /** The single request in flight (requests are serialised by {@link listWindowsBatched}). */
+  pending: { id: number; text: string; settle: (r: Proc[] | undefined) => void } | undefined;
+  nextId: number;
+}
+
+let lister: Lister | undefined;
+
+function closeLister(l: Lister): void {
+  if (lister === l) lister = undefined;
+  clearTimeout(l.idle);
+  const p = l.pending;
+  l.pending = undefined;
+  p?.settle(undefined);
+  l.child.stdin?.destroy();
+  l.child.kill();
+}
+
+function startLister(): Lister | undefined {
+  let child: ChildProcess;
+  try {
+    child = spawn("powershell.exe", ["-NoLogo", "-NoProfile", "-NonInteractive", "-Command", LISTER_LOOP], { windowsHide: true, stdio: ["pipe", "pipe", "ignore"] });
+  } catch {
+    return undefined;
+  }
+  const l: Lister = { child, idle: undefined, pending: undefined, nextId: 1 };
+  child.unref();
+  (child.stdout as Socket | null)?.unref();
+  (child.stdin as Socket | null)?.unref();
+  child.stdout?.setEncoding("utf8");
+  child.stdout?.on("data", (chunk: string) => {
+    const p = l.pending;
+    if (!p) return;
+    p.text += chunk;
+    const m = new RegExp(`^END ${p.id}\\r?\\n`, "m").exec(p.text);
+    if (!m) return;
+    l.pending = undefined;
+    p.settle(parseListing(p.text.slice(0, m.index)));
+  });
+  child.stdin?.on("error", () => undefined);
+  child.on("error", () => closeLister(l));
+  child.on("close", () => closeLister(l));
+  return l;
+}
+
+/** A listing from the resident lister, or undefined when it failed or timed out (it is then discarded, never reused half-read). */
+function listWindowsResident(timeoutMs: number): Promise<Proc[] | undefined> {
+  return new Promise((resolve) => {
+    const l = (lister ??= startLister());
+    if (!l?.child.stdin?.writable) return resolve(undefined);
+    clearTimeout(l.idle);
+    const id = l.nextId++;
+    const timer = setTimeout(() => closeLister(l), timeoutMs);
+    l.pending = {
+      id,
+      text: "",
+      settle: (r) => {
+        clearTimeout(timer);
+        if (lister === l) l.idle = setTimeout(() => closeLister(l), LISTER_IDLE_MS).unref();
+        resolve(r);
+      },
+    };
+    l.child.stdin.write(`${id}\n`, (e) => {
+      if (e) closeLister(l);
     });
   });
+}
+
+/** Every process on this Windows machine (pid, parent, creation time), or undefined when it cannot be listed. */
+async function listWindows(timeoutMs: number): Promise<Proc[] | undefined> {
+  const t0 = Date.now();
+  const r = await listWindowsResident(timeoutMs);
+  if (r) return r;
+  const left = timeoutMs - (Date.now() - t0);
+  return left >= 1500 ? listWindowsOnce(left) : undefined;
 }
 
 let listRunning: Promise<unknown> | undefined;

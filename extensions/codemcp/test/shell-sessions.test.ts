@@ -1,6 +1,6 @@
 // Real worker process (staged by `node scripts/build-native.mjs --debug`).
 import { describe, expect, it } from "vitest";
-import { existsSync, mkdtempSync, rmSync } from "node:fs";
+import { existsSync, mkdtempSync, readFileSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { ShellSessionStore, type SessionKey } from "../src/workspace/shell-sessions.js";
@@ -69,6 +69,106 @@ describe.skipIf(!existsSync(bin))("persistent embedded shell sessions", () => {
     try {
       for (let i = 0; i < 4; i++) await store.run(key({ name: `s${i}` }), cell("true", dir));
       await expect(store.run(key({ name: "s4" }), cell("true", dir))).rejects.toMatchObject({ code: "RateLimited" });
+    } finally {
+      await store.closeAll();
+      rmSync(dir, { recursive: true, force: true });
+    }
+  }, 60_000);
+});
+
+const alive = (pid: number): boolean => {
+  try {
+    process.kill(pid, 0);
+    return true;
+  } catch (e) {
+    return (e as NodeJS.ErrnoException).code === "EPERM";
+  }
+};
+
+describe.skipIf(!existsSync(bin))("session lifecycle", () => {
+  it("counts the quota per structured owner: another generation or caller whose key shares a text prefix is not charged", async () => {
+    const dir = mkdtempSync(join(tmpdir(), "cm-sess-"));
+    const store = new ShellSessionStore();
+    try {
+      for (let i = 0; i < 4; i++) await store.run(key({ generation: 1, name: `s${i}` }), cell("true", dir));
+      // The serialised owner of generation 1 is a text prefix of the keys of generation 10, 11, ...
+      for (const generation of [10, 11, 100]) await expect(store.run(key({ generation }), cell("echo ok", dir))).resolves.toMatchObject({ exitCode: 0 });
+      await expect(store.run(key({ generation: 1, name: "s4" }), cell("true", dir))).rejects.toMatchObject({ code: "RateLimited" });
+    } finally {
+      await store.closeAll();
+      rmSync(dir, { recursive: true, force: true });
+    }
+  }, 60_000);
+
+  it("settles the running cell and every queued cell exactly once when the session is closed, and the worker is gone afterwards", async () => {
+    const dir = mkdtempSync(join(tmpdir(), "cm-sess-"));
+    const store = new ShellSessionStore();
+    try {
+      let pid = 0;
+      const outcomes: string[] = [];
+      const track = (p: Promise<unknown>, name: string) => p.then(() => outcomes.push(`${name}:ok`), (e: { code?: string }) => outcomes.push(`${name}:${e.code}`));
+      const running = track(store.run(key(), { ...cell("sleep 30", dir), onSpawn: (p) => (pid = p) }), "running");
+      await new Promise((r) => setTimeout(r, 800));
+      const queued = [track(store.run(key(), cell("echo never-1", dir)), "q1"), track(store.run(key(), cell("echo never-2", dir)), "q2")];
+      const t0 = Date.now();
+      await store.closeAll();
+      await Promise.all([running, ...queued]);
+      expect(Date.now() - t0).toBeLessThan(15_000);
+      expect([...outcomes].sort()).toEqual(["q1:Internal", "q2:Internal", "running:Internal"]);
+      expect(pid).toBeGreaterThan(0);
+      expect(alive(pid)).toBe(false);
+      expect(store.size).toBe(0);
+    } finally {
+      await store.closeAll();
+      rmSync(dir, { recursive: true, force: true });
+    }
+  }, 60_000);
+
+  it("never has two workers of one key at once across concurrent resets, and never replays a cell", async () => {
+    const dir = mkdtempSync(join(tmpdir(), "cm-sess-"));
+    const store = new ShellSessionStore();
+    try {
+      const pids: number[] = [];
+      const overlaps: number[] = [];
+      const spawnCell = (command: string) => ({
+        ...cell(command, dir),
+        onSpawn: (p: number) => {
+          if (pids.includes(p)) return;
+          overlaps.push(...pids.filter(alive));
+          pids.push(p);
+        },
+      });
+      await store.run(key(), spawnCell("echo first >> log.txt"));
+      const long = store.run(key(), spawnCell("sleep 30")).catch((e: { code?: string }) => e.code);
+      await new Promise((r) => setTimeout(r, 600));
+      const resets = await Promise.all([1, 2, 3].map((i) => store.run(key(), spawnCell(`echo reset-${i} >> log.txt`), { reset: true }).then((r) => r.exitCode, (e: { code?: string }) => e.code)));
+      expect(await long).toBe("Internal");
+      expect(resets.filter((r) => r === 0).length).toBeGreaterThanOrEqual(1);
+      expect(overlaps).toEqual([]);
+      const lines = readFileSync(join(dir, "log.txt"), "utf8").replace(/\r\n/g, "\n").trim().split("\n");
+      expect(lines.filter((l) => l === "first")).toHaveLength(1);
+      for (const i of [1, 2, 3]) expect(lines.filter((l) => l === `reset-${i}`).length).toBeLessThanOrEqual(1);
+    } finally {
+      await store.closeAll();
+      rmSync(dir, { recursive: true, force: true });
+    }
+  }, 90_000);
+
+  it("rejects a queued cell as soon as its signal aborts, without running it", async () => {
+    const dir = mkdtempSync(join(tmpdir(), "cm-sess-"));
+    const store = new ShellSessionStore();
+    try {
+      const ac = new AbortController();
+      const first = store.run(key(), cell("sleep 3", dir)).catch(() => undefined);
+      await new Promise((r) => setTimeout(r, 500));
+      const queued = store.run(key(), cell("echo queued >> ran.txt", dir, ac.signal));
+      const t0 = Date.now();
+      setTimeout(() => ac.abort(), 100);
+      await expect(queued).rejects.toMatchObject({ code: "Cancelled" });
+      expect(Date.now() - t0).toBeLessThan(2500);
+      await first;
+      await store.run(key(), cell("true", dir));
+      expect(existsSync(join(dir, "ran.txt"))).toBe(false);
     } finally {
       await store.closeAll();
       rmSync(dir, { recursive: true, force: true });

@@ -2,12 +2,17 @@
 import { describe, expect, it } from "vitest";
 import { existsSync, mkdtempSync, readFileSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
+import { spawnSync } from "node:child_process";
 import { join } from "node:path";
 import { FrameReader, Kind, WorkerProtocolError, encodeFrame, newNonce } from "../src/workspace/shell-worker.js";
 import { runCommand } from "../src/workspace/runner.js";
 
 const bin = join(__dirname, "..", "bin", process.platform === "win32" ? "codemcp-gateway.exe" : "codemcp-gateway");
 const base = { cwd: tmpdir(), timeoutMs: 30_000, signal: new AbortController().signal, backend: "embedded" as const, workerBinary: bin };
+
+// `yes` is not part of Windows; fall back to a node one-liner with the same behaviour (repeat an argument forever) when it is not on PATH.
+const hasYes = spawnSync(process.platform === "win32" ? "where" : "which", ["yes"], { stdio: "ignore" }).status === 0;
+const yes = (arg = "y"): string => (hasYes ? `yes ${arg}` : `"${process.execPath.replace(/\\/g, "/")}" -e "const l=process.argv[1]+String.fromCharCode(10);const w=()=>{while(process.stdout.write(l.repeat(4096)));};process.stdout.on('drain',w);process.stdout.on('error',()=>process.exit(0));w()" ${arg}`);
 
 describe("frames", () => {
   it("accept only frames of this run, in order", () => {
@@ -62,7 +67,9 @@ describe.skipIf(!existsSync(bin))("embedded shell backend", () => {
     const r = await runCommand({ ...base, timeoutMs: 1500, command: "sleep 30" });
     expect(r.timedOut).toBe(true);
     expect(r.termination === undefined || r.termination.outcome === "gone").toBe(true);
-  });
+    // A stop costs the timeout (1.5 s) + the worker's cancel grace (1.5 s) + listing and killing the tree (about 0.7 s warm, 1.7 s with
+    // the lister's cold start): over 3 s measured, so the default 5 s test timeout leaves no room under load. Bounded by the kill deadline.
+  }, 20_000);
 
   it("is cancelled through the signal and the worker process ends", async () => {
     const ac = new AbortController();
@@ -78,11 +85,11 @@ describe.skipIf(!existsSync(bin))("embedded shell backend", () => {
 
 describe.skipIf(!existsSync(bin))("embedded shell pipelines and supervision", () => {
   it("does not hang on an early-closing consumer and keeps memory bounded on a large pipe", async () => {
-    const early = await runCommand({ ...base, command: "yes | head -n 1" });
+    const early = await runCommand({ ...base, command: `${yes()} | head -n 1` });
     expect(early.exitCode).toBe(0);
     expect(early.output.trim()).toBe("y");
     // 40 MiB through three stages: output is bounded by the runner, the run still ends with the real status.
-    const big = await runCommand({ ...base, timeoutMs: 120_000, command: "yes 0123456789abcdef | head -c 41943040 | wc -c" });
+    const big = await runCommand({ ...base, timeoutMs: 120_000, command: `${yes("0123456789abcdef")} | head -c 41943040 | wc -c` });
     expect(big.exitCode).toBe(0);
     expect(big.output.trim()).toBe("41943040");
   });

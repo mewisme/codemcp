@@ -6,7 +6,9 @@ const cargoOk = (n: number): string => Array.from({ length: n }, (_, i) => `   C
 
 describe("classifyCommand", () => {
   it("accepts a simple command and strips env assignments and exe suffixes", () => {
-    expect(classifyCommand("CI=1 C:\\bin\\cargo.exe test -p x")).toEqual({ kind: "simple", program: "cargo", args: ["test", "-p", "x"] });
+    // A backslash is a path separator on Windows and an escape character in POSIX shell text.
+    const exe = process.platform === "win32" ? "C:\\bin\\cargo.exe" : "/usr/bin/cargo.exe";
+    expect(classifyCommand(`CI=1 ${exe} test -p x`)).toEqual({ kind: "simple", program: "cargo", args: ["test", "-p", "x"] });
   });
   it.each([
     ["cargo test | tee out.txt", "piped"],

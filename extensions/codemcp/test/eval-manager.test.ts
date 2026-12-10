@@ -2,7 +2,7 @@
 // operations and output. The manager, registry, output pipeline and operations code are the real ones.
 import { existsSync, mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
-import { join } from "node:path";
+import { join, dirname } from "node:path";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import type { ExecutionEnvelope } from "@codemcp/protocol";
 import { ArtifactStore } from "../src/workspace/artifacts.js";
@@ -175,11 +175,14 @@ describe("output", () => {
 
   it("never puts the nonce, a control channel or a private path in a result", async () => {
     const m = manager();
-    const r = await py1(m, env(), { spec: true });
+    // The workspace directory the caller chose is the caller's own and may be echoed; the storage and kernel directories under `base` are private.
+    const r = await run(m, env(), { language: "py", code: cell({ spec: true }) }, { cwd: join(dirname(base), "cm-workspace-elsewhere") });
     const spec = JSON.parse(r.stdout.trim()) as { nl: number };
     expect(spec.nl).toBe(32);
     const text = JSON.stringify(r);
-    expect(text).not.toContain(base.replace(/\\/g, "\\\\"));
+    // Checked in the raw, the JSON-escaped and the twice-escaped spelling (the stdout is itself JSON inside the result JSON).
+    const once = JSON.stringify(base).slice(1, -1);
+    for (const spelling of [base, once, JSON.stringify(once).slice(1, -1)]) expect(text).not.toContain(spelling);
     expect(text).not.toMatch(/nonce|fd3|control/i);
   });
 });
