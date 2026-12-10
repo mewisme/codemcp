@@ -21,6 +21,8 @@ export type Op =
   | { tool: string }
   | { spec: true }
   | { exitKernel: true }
+  /** The kernel dies and the backend itself already swept and verified its tree (Python on POSIX), so the result carries a termination. */
+  | { crashSwept: true }
   | { repeat: [string, number] }
   | { bulk: { type: "text" | "markdown" | "image"; mime?: string; ch: string; count: number } };
 
@@ -82,6 +84,9 @@ export class FakeKernel implements KernelHandle {
         else if ("crash" in op) {
           this.die(137);
           return done({ state: "died", stateLost: true, exitCode: null });
+        } else if ("crashSwept" in op) {
+          this.die(137);
+          return done({ state: "died", stateLost: true, exitCode: null, termination: { outcome: "gone", survivors: 0, method: "process-group" } });
         } else if ("fail" in op) return done({ state: "failed", exitCode: 1, error: { name: "Error", message: op.fail, traceback: `Traceback: ${op.fail}` } });
         else if ("tool" in op) {
           try {

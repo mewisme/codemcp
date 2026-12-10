@@ -130,7 +130,13 @@ for (const L of LANGS) {
       const r = rig({ limits: { graceMs: 700 } });
       const e = envelope();
       const out = await r.run(L.language, L.spin, { env: e, background: true, foregroundMs: 200, timeoutMs: 60_000 });
-      const cell = r.m.resources(1).find((x) => x.kind === "eval_cell")!;
+      // Under load the kernel can still be starting when the foreground period ends: wait for the cell to be listed.
+      let cell = r.m.resources(1).find((x) => x.kind === "eval_cell");
+      for (let i = 0; i < 200 && !cell; i++) {
+        await new Promise((res) => setTimeout(res, 50));
+        cell = r.m.resources(1).find((x) => x.kind === "eval_cell");
+      }
+      if (!cell) throw new Error("the background cell never appeared in the operations list");
       const res = await r.m.stopResource(1, "eval_cell", cell.id);
       expect(res.confirmed).toBe(true);
       expect((await r.m.jobStatus(e, out.jobId!, 10_000, new AbortController().signal))?.state).toBe("cancelled");

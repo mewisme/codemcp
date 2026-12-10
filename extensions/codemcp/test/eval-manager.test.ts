@@ -396,6 +396,18 @@ describe("reset and dead kernels", () => {
     expect((await py1(m, e, { out: "again" })).stateLost).toBe(false);
   });
 
+  it("removes a kernel that died during a cell even when its backend already swept the tree and reported the termination", async () => {
+    const m = manager();
+    const e = env();
+    const died = await py1(m, e, { out: "before\n" }, { crashSwept: true });
+    expect(died).toMatchObject({ state: "died", stateLost: true, termination: { outcome: "gone" } });
+    expect(m.sessions(e)).toEqual([]);
+    const next = await py1(m, e, { get: "x" });
+    expect(next, JSON.stringify(next)).toMatchObject({ state: "completed", stateLost: true });
+    expect(py.kernels.length).toBe(2);
+    expect(py.kernels[0]!.disposed).toBe(true);
+  });
+
   it("a kernel killed from outside while idle is dropped and the next cell says so", async () => {
     const m = manager();
     const e = env();

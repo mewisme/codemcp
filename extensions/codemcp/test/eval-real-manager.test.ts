@@ -175,12 +175,12 @@ for (const L of LANGS) {
       const r = rig();
       const e = envelope();
       const died = await r.run(L.language, L.appendThenExit, { env: e, sessionId: "s" });
-      expect(died.state).toBe("died");
+      expect(died.state, JSON.stringify(died)).toBe("died");
       expect(died.stateLost).toBe(true);
       const next = await r.run(L.language, L.readCounter, { env: e, sessionId: "s" });
-      expect(next.state).toBe("completed");
-      expect(next.stdout.trim()).toBe("1");
-      expect(next.stateLost).toBe(true);
+      expect(next.state, JSON.stringify(next)).toBe("completed");
+      expect(next.stdout.trim(), JSON.stringify(next)).toBe("1");
+      expect(next.stateLost, JSON.stringify(next)).toBe(true);
       expect(next.warnings.join(" ")).toMatch(/earlier kernel/);
       expect(existsSync(join(r.work, "counter.txt"))).toBe(true);
       expect(readFileSync(join(r.work, "counter.txt"), "utf8")).toBe("x");

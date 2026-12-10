@@ -536,7 +536,9 @@ export class EvalManager {
     const killed = cell.killed || k.state === "disposing";
     if (state === "died" && !killed) {
       // The process went away under the cell: nothing is replayed, the session starts empty next time.
-      termination ??= await this.disposeKernel(k, k.persistent ? "its kernel process ended during a cell" : false, "failed");
+      // Always dispose: a backend that already swept the tree (Python on POSIX reports a termination) has not removed the kernel from the session.
+      const disposed = await this.disposeKernel(k, k.persistent ? "its kernel process ended during a cell" : false, "failed");
+      termination ??= disposed;
     } else if (!killed) {
       k.state = "ready";
       k.lastUsed = this.now();
