@@ -72,3 +72,12 @@ running `sleep` settles in about 3.7 s (1.5 s grace for the engine plus tree ter
 Output optimizer, one real `cargo test -p codemcp-shell-worker` transcript (about 2 KB, whitespace-padded to reach
 the 2 KiB threshold): estimated 525 to 194 tokens with the `cargo` filter; the `test result:` lines and every
 non-progress line were kept.
+
+## Output filters
+
+The optimizer's filters live in `extensions/codemcp/src/workspace/output-filters.ts`: `cargo` build and test, `tsc` and
+`vitest`/`jest` follow the Apache-2.0 `rtk` crate, `pytest` follows the oh-my-pi minimizer (MIT), `git status` and
+`go test` are CodeMCP's own. Provenance and licence texts are listed in `docs/development/upstream-sources.md` and
+`THIRD_PARTY_NOTICES.md`; the BUSL-licensed RTK engine and proxy are not used. A run whose result the recognised lines do not
+explain is passed through. `outputMode`/`maxOutputTokens` apply to `run_command`, to `process_output` (default raw; only a
+finished process read whole is condensed) and, remembered from `test_run`, to the output tail of `test_failures`.
