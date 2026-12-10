@@ -64,6 +64,32 @@ function listWindows(timeoutMs: number): Promise<Proc[] | undefined> {
   });
 }
 
+let listRunning: Promise<unknown> | undefined;
+let listWaiting: Promise<Proc[] | undefined> | undefined;
+
+/**
+ * One PowerShell listing at a time. A caller never gets a listing that began before it asked: callers that arrive while one is
+ * running share the next one, which starts after they arrived. Many trees stopped together (kernels at deactivation) therefore
+ * cost a few listings instead of one slow PowerShell each, which used to push every one of them past its deadline.
+ */
+function listWindowsBatched(timeoutMs: number): Promise<Proc[] | undefined> {
+  if (listWaiting) return listWaiting;
+  const run = (): Promise<Proc[] | undefined> => {
+    const p = listWindows(timeoutMs);
+    const tracked: Promise<unknown> = p.finally(() => {
+      if (listRunning === tracked) listRunning = undefined;
+    });
+    listRunning = tracked;
+    return p;
+  };
+  if (listRunning === undefined) return run();
+  listWaiting = listRunning.then(() => {
+    listWaiting = undefined;
+    return run();
+  });
+  return listWaiting;
+}
+
 function taskkill(args: string[], timeoutMs: number): Promise<number | undefined> {
   return new Promise((resolve) => {
     execFile("taskkill", args, { windowsHide: true, timeout: timeoutMs }, (err) => {
@@ -77,12 +103,12 @@ function taskkill(args: string[], timeoutMs: number): Promise<number | undefined
 async function terminateWindows(pid: number, deadline: number): Promise<Termination> {
   const left = (): number => Math.max(1000, deadline - Date.now());
   // The tree as it is before the kill: the descendants that the kill must remove, each with its creation time.
-  const before = await listWindows(left());
+  const before = await listWindowsBatched(left());
   const known = before ? descendantsOf(pid, before) : new Map<number, number>();
   await taskkill(["/PID", String(pid), "/T", "/F"], left());
   if (!before) return { outcome: "unknown", survivors: 0, method: "taskkill" };
   for (;;) {
-    const now = await listWindows(left());
+    const now = await listWindowsBatched(left());
     if (!now) return { outcome: "unknown", survivors: 0, method: "taskkill" };
     // Still running: known members (same pid and creation time) and anything they have started since.
     const grown = descendantsOf(pid, now, known);

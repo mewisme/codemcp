@@ -4,7 +4,7 @@ import { spawn } from "node:child_process";
 import { existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { descendantsOf, type Termination } from "../src/workspace/proctree.js";
+import { descendantsOf, terminateTree, type Termination } from "../src/workspace/proctree.js";
 import { runCommand } from "../src/workspace/runner.js";
 
 const node = (code: string): string => `"${process.execPath}" -e "${code.replace(/"/g, '\\"')}"`;
@@ -143,6 +143,18 @@ describe("process-tree termination is proven, not assumed", () => {
       for (const pid of pids) expect(isAlive(pid)).toBe(false);
     } finally {
       rmSync(dir, { recursive: true, force: true });
+    }
+  }, 60_000);
+
+  it("stops many trees at once and still proves every one of them gone", async () => {
+    const kids = Array.from({ length: 16 }, () => spawn(process.execPath, ["-e", "setInterval(() => {}, 1000)"], { stdio: "ignore", windowsHide: true, detached: process.platform !== "win32" }));
+    try {
+      await new Promise((r) => setTimeout(r, 1000));
+      const results = await Promise.all(kids.map((k) => terminateTree(k.pid!)));
+      expect(results.map((r) => r.outcome)).toEqual(kids.map(() => "gone"));
+      for (const k of kids) expect(isAlive(k.pid!)).toBe(false);
+    } finally {
+      for (const k of kids) if (k.pid !== undefined && isAlive(k.pid)) k.kill("SIGKILL");
     }
   }, 60_000);
 });
