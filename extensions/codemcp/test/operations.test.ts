@@ -1,4 +1,6 @@
 // The internal operations tools: real child processes in a real ProcessSupervisor, a fake editor debug API, a fake agent engine.
+import { ChangeJournal } from "../src/workspace/changes.js";
+import { GitDraftStore } from "../src/workspace/drafts.js";
 import { mkdtempSync, readFileSync, rmSync, writeFileSync, existsSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -48,7 +50,7 @@ const engine: AgentEngineHandle = {
   readiness: () => "ready",
   close() {},
 };
-const ctx = (): ToolCtx => ({ files: nodeFileAccess(open), editor, roots: [], signal: new AbortController().signal, memory: () => undefined, context: new ContextCache(), agents: () => engine, home: undefined, proposals: new ProposalStore(), commitPlans: new CommitPlanStore(), reviews: new ReviewStore(), experiments: new ExperimentStore(), processes, debug });
+const ctx = (): ToolCtx => ({ files: nodeFileAccess(open), editor, roots: [], signal: new AbortController().signal, memory: () => undefined, context: new ContextCache(), agents: () => engine, home: undefined, proposals: new ProposalStore(), changes: new ChangeJournal(), drafts: new GitDraftStore(), commitPlans: new CommitPlanStore(), reviews: new ReviewStore(), experiments: new ExperimentStore(), processes, debug });
 const env = (tool: string, args: Record<string, unknown>, caller = "ui-operations", generation = 1, operationId = "op-1"): ExecutionEnvelope => ({ requestId: "r", operationId, callerId: caller, windowInstanceId: "w", workspaceIdentity: "ws", activationGeneration: generation, tool, category: CATALOG[tool]!.category, args, deadlineUnixMs: Date.now() + 60_000 });
 const run = (tool: string, args: Record<string, unknown>, caller = "ui-operations", generation = 1) => CATALOG[tool]!.run(args, ctx(), env(tool, args, caller, generation));
 const snapshot = async (generation = 1): Promise<Res[]> => (await run("operations_snapshot", {}, "ui-operations", generation)).structuredContent["resources"] as Res[];
@@ -191,5 +193,20 @@ describe("operations: chat tasks", () => {
     expect(await stop("chat_task", "a1")).toMatchObject({ state: "cancelled", confirmed: true });
     expect(cancelled).toHaveLength(1);
     await expect(stop("chat_task", "a3")).rejects.toMatchObject({ code: "InvalidRequest" });
+  });
+
+  it("links a process to the size and state of its stored output, never to its id or content", async () => {
+    const { ArtifactStore } = await import("../src/workspace/artifacts.js");
+    const store = new ArtifactStore(join(base, "art"), { inlineBytes: 1024 });
+    const w = store.writer(env("process_start", {}, "alice", 1, "op-art"), "process");
+    w.write("x".repeat(4000));
+    await w.end();
+    const rec = start("alice", `"${process.execPath}" -e 0`, 1, "process", "op-art");
+    rec.spill = w;
+    await waitFor(() => rec.state !== "running");
+    const row = (await snapshot()).find((r) => r.id === rec.id) as unknown as { output?: { bytes: number; complete: boolean; state: string } };
+    expect(row.output).toMatchObject({ bytes: 4000, complete: true, state: "ready" });
+    expect(JSON.stringify(row)).not.toContain("art-");
+    store.dispose();
   });
 });

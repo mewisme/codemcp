@@ -1,6 +1,7 @@
 import { ProtocolError, type ExecutionEnvelope } from "@codemcp/protocol";
 import type { TerminalSink } from "./editor-api.js";
 import type { Termination } from "./proctree.js";
+import type { ArtifactWriter } from "./artifacts.js";
 import { runCommand } from "./runner.js";
 
 /**
@@ -35,6 +36,8 @@ export interface ProcessRecord {
   totalChars: number;
   /** Free-form data a higher-level tool attaches (test report spec, parent run). */
   meta: Record<string, unknown>;
+  /** Complete masked output beyond the in-memory window (an artifact), when the output outgrew it. */
+  spill: ArtifactWriter | undefined;
 }
 
 export interface StartOptions {
@@ -44,6 +47,7 @@ export interface StartOptions {
   timeoutMs: number;
   terminal: TerminalSink | undefined;
   meta?: Record<string, unknown>;
+  spill?: ArtifactWriter | undefined;
 }
 
 const MAX_OUTPUT = 512 * 1024;
@@ -105,6 +109,7 @@ export class ProcessSupervisor {
       droppedChars: 0,
       totalChars: 0,
       meta: o.meta ?? {},
+      spill: o.spill,
     };
     const abort = new AbortController();
     const onData = (chunk: string): void => {
@@ -115,6 +120,7 @@ export class ProcessSupervisor {
         record.droppedChars += cut;
         record.output = record.output.slice(cut);
       }
+      o.spill?.write(chunk);
       o.terminal?.write(chunk.replace(/\r?\n/g, "\r\n"));
     };
     const run = this.deps.run ?? runCommand;
@@ -128,6 +134,7 @@ export class ProcessSupervisor {
         record.state = e instanceof ProtocolError && e.code === "Cancelled" ? "cancelled" : "unknown";
       },
     ).finally(() => {
+      void o.spill?.end(); // the run's own result never waits for or depends on the artifact
       record.endedAt = this.now();
       // A pending cancellation is confirmed only when the tree is demonstrably gone. A process that ended by itself
       // (no kill was needed) is gone too; one whose tree could not be verified or still has survivors stays unknown.
@@ -244,5 +251,6 @@ export function describeProcess(r: ProcessRecord): Record<string, unknown> {
     durationMs: (r.endedAt ?? Date.now()) - r.startedAt,
     outputChars: r.totalChars,
     outputDroppedChars: r.droppedChars,
+    ...(r.spill?.describe() ? { artifact: r.spill.describe() } : {}),
   };
 }

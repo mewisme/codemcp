@@ -271,6 +271,21 @@ fn resource_summary(kind: &str, tool: &str, host: &str) -> String {
     clean(host, 120)
 }
 
+/// What the person is told about a process's stored output: its size and state only. The artifact id is never part of the
+/// operations view (an id only names a stored output; reading it takes the owning caller's own tool call).
+fn stored_output(o: &Value) -> Option<Value> {
+    let state = match o.get("state")?.as_str()? {
+        s @ ("writing" | "ready" | "failed") => s,
+        _ => return None,
+    };
+    Some(json!({
+        "bytes": o.get("bytes")?.as_u64()?,
+        "complete": o.get("complete")?.as_bool()?,
+        "capped": o.get("capped").and_then(Value::as_bool).unwrap_or(false),
+        "state": state,
+    }))
+}
+
 fn host_view(r: &Value, s: &Scope) -> Option<Value> {
     let kind = r.get("kind")?.as_str()?;
     if !matches!(kind, "process" | "test" | "debug" | "chat_task") {
@@ -330,6 +345,7 @@ fn host_view(r: &Value, s: &Scope) -> Option<Value> {
         "terminable": terminable,
         "stopDisabledReason": why,
         "owner": owner,
+        "output": r.get("output").and_then(stored_output),
         "outcome": match state { "completed" | "failed" | "cancelled" | "unknown" => Some(state), _ => None },
         "confirmed": match (state, r.get("cancel").and_then(Value::as_str)) {
             ("completed" | "failed" | "cancelled", _) | (_, Some("confirmed")) => Some(true),

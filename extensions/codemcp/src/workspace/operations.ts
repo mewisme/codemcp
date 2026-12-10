@@ -28,6 +28,8 @@ export interface HostResource {
   cancellable: boolean;
   terminable: boolean;
   stopDisabledReason?: string;
+  /** Size and state of the stored output (never its id or content). */
+  output?: { bytes: number; complete: boolean; capped: boolean; state: string };
 }
 
 const SUMMARY_MAX = 80;
@@ -68,6 +70,10 @@ function processResource(r: ProcessRecord): HostResource {
     owner: "mcp",
     cancellable: running,
     terminable: running,
+    ...(() => {
+      const a = r.spill?.describe();
+      return a ? { output: { bytes: a.bytes, complete: a.complete, capped: a.capped, state: a.state } } : {};
+    })(),
   };
 }
 

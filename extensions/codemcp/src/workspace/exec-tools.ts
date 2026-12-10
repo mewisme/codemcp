@@ -27,7 +27,7 @@ async function start(a: Args, c: ToolCtx, env: ExecutionEnvelope, kind: "process
   const sink = c.editor.openTerminal(`CodeMCP ${kind}: ${command.replace(/\s+/g, " ").slice(0, 36)}`);
   const timeoutMs = Math.min(num(a, "timeoutMs", DEFAULT_TIMEOUT_MS), 60 * 60_000);
   void remaining; // a background run outlives the call that started it; only a waiting call is bounded by the deadline
-  return supervisor(c).start(env, { kind, command, cwd: dir.cwd, timeoutMs, terminal: sink, meta: { ...meta, root: idx, cwdRel: dir.rel } });
+  return supervisor(c).start(env, { kind, command, cwd: dir.cwd, timeoutMs, terminal: sink, spill: c.artifacts?.writer(env, kind), meta: { ...meta, root: idx, cwdRel: dir.rel } });
 }
 
 /** `process_start`: runs a command in the background and returns its id. */
