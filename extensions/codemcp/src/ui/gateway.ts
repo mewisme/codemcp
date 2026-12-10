@@ -20,7 +20,7 @@ interface Pending {
 
 /**
  * Supervises the Rust gateway as a child of the extension host. The child exits on stdin EOF, so stopping is
- * "close stdin", escalated to a kill after a grace period. No restart loop here (Phase 2 owns election/restart).
+ * "close stdin", escalated to a kill after a grace period. There is no restart loop here; the caller decides when to start it again.
  */
 export class GatewayProcess {
   private child: ChildProcessWithoutNullStreams | undefined;

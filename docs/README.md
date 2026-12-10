@@ -1,54 +1,58 @@
 # CodeMCP documentation
 
-Start with the [project README](../README.md) for what CodeMCP is and how to install it. This index groups the rest by intent.
-Conventions for writing documentation are in [CONTRIBUTING.md](../CONTRIBUTING.md#documentation).
+The [project README](../README.md) explains what CodeMCP is and how to install it. This index groups the rest by intent.
 
-## Getting started and operating
-
-| Document | Covers |
-| --- | --- |
-| [Editor UI](ui.md) | Sidebar views, Control Center pages, status bar, wording rules |
-| [Configuration reference](configuration.md) | Settings, environment variables, commands |
-| [Operations and permission modes](operations.md) | What is running, stopping it, the five permission modes, approvals |
-| [Storage, upgrades and recovery](storage.md) | Where state lives, schema upgrades, backup and export |
-| [Releasing](release.md) | Building, verifying and (manually) publishing a package |
-
-## Connecting clients
+## Getting started
 
 | Document | Covers |
 | --- | --- |
-| [MCP surface](mcp.md) | Local HTTP endpoint, protocol versions, listener security, binding |
-| [OpenAI Secure MCP Tunnel](openai-tunnel.md) | Outbound tunnel setup and behavior |
-| [Cloudflare tunnels](cloudflare.md) | Embedded Named and Quick Tunnel connector, Access and OAuth modes |
-| [OAuth for remote MCP clients](oauth.md) | OAuth 2.1 ingress, consent, scopes, revocation |
+| [Quick start](getting-started/quick-start.md) | Install, activate a workspace, connect a first client |
+| [Troubleshooting](troubleshooting.md) | Symptoms, causes and fixes |
 
-## Capabilities
+## Guides
 
 | Document | Covers |
 | --- | --- |
-| [Tools, approvals and security model](tools.md) | Tool catalogue, categories, approval rules |
-| [Intelligence](intelligence.md) | Skills, project context, memory |
-| [Chat tasks and managed agents](agents.md) | Person-mediated chat tasks, opt-in managed agents, MCP Tasks |
-| [Browser](browser.md) | Integrated Browser and installed-browser backends, provider sign-in |
-| [Provider terms](provider-terms.md) | Why chat tasks are person-mediated |
+| [Editor UI](guides/editor-ui.md) | Sidebar views, Control Center pages, status bar |
+| [Permissions and operations](guides/permissions-and-operations.md) | The five permission modes, approvals, what is running, stopping it |
+| [Browser](guides/browser.md) | Integrated Browser and installed-browser backends, provider sign-in |
+| [Chat tasks and managed agents](guides/chat-tasks-and-managed-agents.md) | Person-mediated chat tasks, opt-in managed agents, MCP Tasks |
+| [Memory and skills](guides/memory-and-skills.md) | Skills, project context, memory |
 
-## Concepts and architecture
-
-| Document | Covers |
-| --- | --- |
-| [Architecture](architecture.md) | Components, envelope, policy flow, lifecycle |
-| [Coordination](coordination.md) | One active workspace, lease states, handoff, recovery |
-| [Security](security.md) | Threat model, trust boundaries, residual risk |
-| [Decisions (ADRs)](adr/ADR-0001-gateway-placement.md) | One record per decision, `ADR-0001` to `ADR-0041`; each has a `Status:` line and later ADRs can supersede earlier ones |
-
-## Verification and evidence
+## Connections
 
 | Document | Covers |
 | --- | --- |
-| [Support matrix](support-matrix.md) | What was tested on which editor, host and platform |
-| [Traceability](traceability.md) | Capability to implementation to test |
-| [Verification record](audit/verification.md) | Commands run and their results |
-| [Audit records](audit/capabilities.md) | Capability audit, evidence matrix, risks, performance, UI evidence ([evidence matrix](audit/evidence-matrix.md), [risks](audit/risks.md), [performance](audit/performance.md), [UI refactor](audit/ui-refactor.md), [final traceability](audit/final-traceability.md)) |
-| [Early feasibility record](phase-0/README.md) | Archived research and spikes that preceded implementation |
+| [Overview](connections/overview.md) | Choosing a transport and how each one authenticates |
+| [Local HTTP](connections/local-http.md) | Loopback endpoint, protocol versions, listener security |
+| [OpenAI Secure MCP Tunnel](connections/openai-tunnel.md) | Outbound tunnel setup |
+| [Cloudflare tunnels](connections/cloudflare.md) | Embedded Named and Quick Tunnel connector, Access and OAuth modes |
+| [OAuth](connections/oauth.md) | OAuth 2.1 ingress, consent, scopes, revocation |
 
-Third-party and upstream notices: [THIRD_PARTY_NOTICES.md](../THIRD_PARTY_NOTICES.md). Release history: [CHANGELOG.md](../CHANGELOG.md).
+## Concepts
+
+| Document | Covers |
+| --- | --- |
+| [Architecture](concepts/architecture.md) | Components, envelope, policy flow, design decisions |
+| [Coordination](concepts/coordination.md) | One active workspace, lease states, handoff, recovery |
+| [Security](concepts/security.md) | Threat model, trust boundaries, residual risks |
+| [Provider terms](concepts/provider-terms.md) | Why chat tasks are person-mediated |
+
+## Reference
+
+| Document | Covers |
+| --- | --- |
+| [Configuration](reference/configuration.md) | Settings, environment variables, commands |
+| [Tools](reference/tools.md) | Tool catalogue, categories, approval rules |
+| [Storage](reference/storage.md) | Where state lives, schema handling, backup and export |
+
+## Development
+
+| Document | Covers |
+| --- | --- |
+| [Building and testing](development/building-and-testing.md) | Toolchain, scripts, test layers |
+| [Releasing](development/releasing.md) | Packaging, verification, manual publishing |
+| [Compatibility](development/compatibility.md) | Supported editors, hosts and platforms, and what is covered by tests |
+| [Upstream sources](development/upstream-sources.md) | Third-party code incorporated into first-party crates |
+
+Licenses and notices: [THIRD_PARTY_NOTICES.md](../THIRD_PARTY_NOTICES.md). Release history: [CHANGELOG.md](../CHANGELOG.md).

@@ -1,0 +1,97 @@
+# Building and testing
+
+## Toolchain
+
+| Tool | Version | Notes |
+| --- | --- | --- |
+| Node.js | 22 or newer | |
+| pnpm | the version in `packageManager` | |
+| Rust | 1.100.0 (`rust-toolchain.toml`) | edition 2024, MSRV 1.89 |
+| CMake | any recent | on `PATH`; structural search loads WebAssembly grammars through wasmtime, whose C API is built with CMake. Without it `cargo build` fails with "failed to spawn `cmake`". The `wasm` feature of `codemcp-ast` can be turned off, after which languages whose grammar is not linked report their grammar as invalid |
+| VS Code | 1.147.0 or newer | only for host tests; they download the editors they need |
+
+`cargo deny` is needed only for `pnpm audit`.
+
+## Repository layout
+
+| Path | Contents |
+| --- | --- |
+| `crates/` | Rust workspace: `protocol`, `mcp` (dispatcher), `coordinator` (lease and journal), `gateway`, `native-workspace` (NAPI module), `openai-tunnel`, `cf-tunnel` (embedded Cloudflare connector, `mock-edge` feature for tests), `cloudflare` (Access JWT verification), `oauth`, `browser`, `agents`, `memory`, `ast`, `edit`, `diff`, `vcs` and more |
+| `extensions/codemcp` | The VS Code extension: `src/ui` (UI side), `src/workspace` (workspace side and tool catalogue), `webview/`, `l10n/` |
+| `packages/protocol` | TypeScript twin of the protocol crate |
+| `integration-tests` | End-to-end vitest suites, real VS Code host suites, smoke and remote runners, visual capture |
+| `scripts/` | Build, bundle, package, verify, release and version-sync tooling |
+| `docs/` | This documentation |
+
+## Commands
+
+```sh
+pnpm install --frozen-lockfile
+pnpm build                      # release Rust (build paths remapped) + TypeScript bundles
+node scripts/build-native.mjs --debug   # faster Rust build; stages the gateway and native module into the extension
+pnpm build:ts                   # tsc -b + esbuild bundle
+pnpm lint                       # eslint, rustfmt check, clippy -D warnings
+pnpm typecheck                  # tsc -b
+pnpm test                       # vitest + cargo test --workspace
+pnpm test:host                  # real VS Code: 1.147.0 (oldest supported), Stable, Insiders
+node integration-tests/smoke.mjs        # clean install of dist-vsix/*.vsix, no Rust on PATH
+node integration-tests/run-remote.mjs <wsl-distro> [stable|insiders|x.y.z]   # Remote - WSL with the linux-x64 VSIX
+pnpm package                    # per-platform VSIX into dist-vsix/
+pnpm verify:vsix                # scan packages for developer paths, credentials, private references
+pnpm audit                      # pnpm audit --prod + cargo deny check
+```
+
+After any Rust change rebuild the native pieces before running vitest or the host suites; after TypeScript changes run
+`pnpm build:ts`. A stale gateway shows up as "unknown method". On Linux build in a directory outside a Windows mount
+(`CARGO_TARGET_DIR`).
+
+## Test layers
+
+| Layer | Where | Notes |
+| --- | --- | --- |
+| Rust | `cargo test --workspace` (per-crate `tests/`) | |
+| TypeScript | `vitest` over `packages/*/test`, `extensions/*/test`, `integration-tests/test` | needs the staged gateway and `.node` file and the bundles, otherwise `beforeAll` fails |
+| Host | `integration-tests/host/suite-*.cjs` through `pnpm test:host` | runs inside real VS Code |
+| Smoke and remote | `integration-tests/smoke.mjs`, `run-remote.mjs` | clean install; Remote - WSL |
+
+Rules for tests:
+
+- Give each test gateway its own `CODEMCP_STATE_DIR`; one gateway owns a state directory. Shorten
+  `CODEMCP_TRANSFER_DEADLINE_MS` and `CODEMCP_HOLDER_GRACE_MS` for end-to-end tests.
+- The gateway starts with the local HTTP endpoint off. Tests that read `mcp-endpoint.json` set `Config::local_http_enabled`
+  (`CODEMCP_LOCAL_HTTP=1` for spawned binaries).
+- Doubles are labelled: `fake-browser`, the `mock-edge` Cloudflare Edge (proves self-consistency, not compatibility with
+  the real Edge), `fake-editor`, scripted backends. Product code never mocks success.
+- Opt-in real runs print `SKIPPED` or pass silently when unset: `CODEMCP_NET_TESTS=1` (grammar downloads),
+  `CODEMCP_BENCH=1` (benchmarks), `CODEMCP_LIVE_QUICK_TUNNEL=1` (a real Cloudflare Quick Tunnel). Browser tests skip without
+  Chrome, Edge or Chromium; symlink and file-mode tests skip where the platform cannot create them.
+- Run timing-sensitive tests repeatedly and assert real properties, not exact ordering of concurrent starts.
+
+## Development browser
+
+Live work against ChatGPT or Claude uses one persistent Chrome profile at `<repo>/.local/chrome/` (ignored by Git, sensitive).
+`node scripts/dev-chrome.mjs login` opens the sites visibly without a remote-debugging flag so a person can sign in; `verify`
+only checks. Never script a login, and never read, print or commit cookies or tokens from that profile.
+
+### Manual live checks
+
+`scripts/live-oauth.mjs <https-origin>` runs a generic OAuth client (dynamic registration and PKCE) against a real HTTPS MCP origin and prints sanitized results only; you approve the consent in the editor. `scripts/live-managed.mjs` talks to a running gateway's local endpoint to exercise a managed agent. Neither runs in CI.
+
+## Versions and protocol
+
+The extension, the protocol packages, the integration tests and the Cargo workspace share one version
+(`pnpm versions:check`, `pnpm versions:set <x.y.z>`). Components refuse to talk across versions at runtime. A new envelope
+field must be added to both `crates/protocol` and `packages/protocol`; the native module also validates frames, so run the
+host suite and not only vitest.
+
+## Conventions
+
+- Rust: `max_width = 100`, `unsafe_code = "deny"` (scoped exceptions carry a `// SAFETY:` comment), public items documented,
+  wire fields `camelCase` with `deny_unknown_fields`. Release builds use `panic = "abort"`: return errors, do not panic.
+- TypeScript: `strict`, `exactOptionalPropertyTypes`, `noUncheckedIndexedAccess`; ESLint bans `any`, `==` and `console` in
+  sources. Tools never import `vscode` directly; they use `ToolCtx`.
+- Adding a tool: `ToolDef` in `crates/gateway/src/tools.rs` (the category decides approval), summary and grant rules in
+  `governance.rs`, the implementation in `extensions/codemcp/src/workspace/catalog.ts` with the same category (a parity test
+  fails on drift), and an entry in [tools](../reference/tools.md).
+- User-visible text goes through `tr("English literal")`; every literal needs a Vietnamese entry in
+  `extensions/codemcp/l10n/bundle.l10n.vi.json`, and `node scripts/check-l10n.mjs` must pass.

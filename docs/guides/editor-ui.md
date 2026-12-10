@@ -1,0 +1,222 @@
+# Editor UI
+
+CodeMCP is operated from the editor: three native sidebar views, the **Control Center** (one editor tab), Quick Picks,
+Quick Pick confirmations, the status bar and Settings. There is no CLI, TUI or admin website. The threat model of the Control Center page is in
+[security](../concepts/security.md#control-center-forms).
+
+**What a person does, always.** CodeMCP never sends a message to ChatGPT Web or Claude Chat. For each chat task you open the
+provider's chat, send the prompt yourself and paste the reply back; every surface that mentions chat tasks says so, and
+nothing is labelled automatic.
+
+## Sidebar (Activity Bar → CodeMCP): three views
+
+| View | Rows | What you can do |
+| --- | --- | --- |
+| Workspace | the workspace and whether it is active here, in another window or not at all; the gateway (`Ready`, `Ready, limited`, `Starting…`, `Reconnecting…`, `Unavailable`, `Stopped`); **Managed agents** (once the gateway has reported: its state and how many run); **Permissions** (the current mode); **Operations** (what is running and how many approvals wait); **Open Control Center** | title bar: Activate Here / Deactivate, Reconcile (only when blocked), Control Center; menu: Choose Workspace, Copy Diagnostics, Settings; gateway row menu: Copy Local MCP Connection, Restart Gateway… |
+| Chat Tasks | one row per chat task: its purpose (sanitized, truncated), what it waits for, provider; tasks that need you come first and show the next step as a verb row under them | Open chat, Paste reply, Log in (when sign-in is needed), Copy prompt, Cancel…, Start again…, Show reply |
+| Providers | ChatGPT Web and Claude Chat with one short state; the browser row; a verb row (`Log in`, `Done signing in`, `Check sign-in`, `Log in again`) while a step is open | Log in, Done signing in, Check sign-in, Disconnect, Forget sign-in data…; browser row menu: Choose backend, Test, installed-browser commands, Close all sessions |
+
+Clicking a status row **only opens the matching Control Center page**. No row restarts, cancels, disconnects, forgets,
+signs in or deletes; those are verbs with their own confirmation.
+
+Empty and failed states say why and what to do (`No chat tasks yet` with a link to how they work; `Chat tasks unavailable`
+with the reason; `Gateway unavailable` instead of any provider state when the gateway is not attached).
+
+## Control Center (`CodeMCP: Open Control Center`, or the status bar item)
+
+One tab per window; opening it again reveals it. Reloading the window, or switching away from the tab, restores the section and any
+**non-secret** edits that were not saved yet (a typed secret is never kept). The navigation has three groups: **Core** (Overview,
+Operations, Permissions, Connections, Authentication), **Integrations** (Chat Tasks, Managed Agents, Providers, Browser) and **Advanced** (Settings,
+Tools & Data, Diagnostics). The status chips above the page truncate instead of widening it, and the page has no horizontal scroll down to a very narrow editor group. Vocabulary: *CodeMCP* is the extension and its runtime, an *MCP client* is a caller, a *provider* is an external
+chat service, a *chat task* is the workflow you carry out by hand, a *browser* is a runtime adapter.
+
+| Destination | Shows | Actions |
+| --- | --- | --- |
+| Overview | the workspace, the gateway, the permission mode, running and blocking operations, approvals waiting, connection health, one next step, and links to every other page | Activate here / Deactivate, Choose workspace, Open chat tasks |
+| Operations | a table of everything CodeMCP runs for this workspace (tool calls, processes, test runs, debug sessions, browser sessions, chat tasks): caller, how it arrived, state, duration, whether a stop was requested or confirmed; filters by kind and state; what blocks Deactivate; approvals waiting (metadata only) | Stop… (per row; a disabled Stop says why), Stop eligible & Deactivate…, Reconcile workspace… (unknown outcomes only) |
+| Permissions | the five modes as a radio group, a matrix of what each mode does per category (words, not colour), what no mode changes, the current mode's meaning | choose a mode (Full Control asks you to confirm), Reset to Ask for Approval |
+| Chat Tasks | the manual-workflow note first, filters (All, Needs you, In progress, Blocked or failed, Finished), the task list, and for the chosen task its status, provider, chat mode, attempt, parent, whether a reply is stored (never its text), and the four steps of a chat task | Open chat, Copy prompt, Paste reply, Log in, Cancel…, Start again…, Show reply (opens it as untrusted text in an editor) |
+| Managed Agents | the setup (honest status: Not enabled, Not ready with the first failing check in words, or Ready; the five-item readiness checklist; connector, browser, Chrome profile folder and agents at once), the tree of managed agents with a state word and meaning each, and for the chosen agent its progress, journal, the canonical result and, separately and folded, the last visible ChatGPT reply | Enable…, Disable…, Check readiness, Set connector…, Choose browser…, Chrome profile folder…, Agents at once…, Cancel agent…, Copy result, Open in Operations |
+| Providers | each provider's state, when it was last verified, the privacy mode its chats use, and what Log in / Done signing in / Check sign-in / Disconnect / Forget mean | the same verbs as the sidebar |
+| Browser | Integrated Browser as the default, the installed-browser opt-in, each adapter's real state, open sessions | Choose backend, Test, Choose installed browser, Rescan, Turn installed browsers off, Close all sessions |
+| Connections | how a client or a hosted service reaches CodeMCP: one row per transport (OpenAI Secure Tunnel, Cloudflare Named, Cloudflare Quick, Local MCP) with its real state and one **Configure** action; each opens its own screen with the form that edits it (see Forms) | Test connection, Reconnect, Start/Stop Quick, Copy connection (asks first) |
+| Authentication | OAuth for MCP clients, separate from the transports: **Overview**, **Authorized clients**, **Configuration** and **Diagnostics** as sections of one page (see below) | Enable/Disable, Copy MCP URL, Run discovery check, Review pending connection…, Revoke…, Set HTTPS URL… |
+| Settings | every editable `codemcp.*` setting in one searchable page, grouped; each shows its default, where its value comes from and what saving does; the three deprecated keys are listed read-only | Save, Cancel, Reset to default per field |
+| Diagnostics | every check with its state, expected fallbacks, versions, protocol, bind address (loopback), tool count, recent requests | Copy diagnostics, Refresh, Settings, Restart gateway… |
+| Tools & Data | Activity & Approvals (queue, decisions, filterable tool-call table), Reviews & Experiments, Skills, Memory | Manage memory…, Open the audit log |
+
+Opening the Control Center never starts a browser, a sign-in or a network request. A page fetches only the facts it shows.
+
+## Honest states and wording
+
+State words are written once (`src/ui/presentation/copy.ts`) and derived once (`selectors.ts`):
+
+- A missing answer is *unknown*, never *connected*. When the gateway detaches, everything fetched from it disappears.
+- A sign-in is `Connected` only while a check inside the person's own browser is within its lifetime; older is
+  `Sign-in needs checking`; never checked is `Not connected` or `Not verified`.
+- Provider rules: unattended use is blocked by the providers' terms (`docs/concepts/provider-terms.md`); the person logs in.
+- Labels stay short; long text lives in tooltips and detail pages. External text (task prompts, provider messages,
+  failure reasons) is flattened, bounded and stripped of paths, URL queries and token-like strings before it is shown.
+
+## Refresh and cost
+
+A fact (agents, providers and browser, gateway facts, audit, reviews, skills, memory) is fetched only while a view or page
+that shows it is visible, at its own cadence (agents 3 s, the rest 5–15 s), and only the newest answer from the gateway
+that is still attached is applied. A view redraws only when what it would show changed, so selection, expansion and focus
+survive.
+
+## Forms
+
+Routine configuration is edited on the page, not through a chain of Input Boxes. A form is described by the host (the registry in
+`src/ui/forms/registry.ts`); the page draws it from text nodes and can answer only with field ids the host listed.
+
+- **Where forms are**: Connections → OpenAI, Cloudflare Named and Local MCP; Browser; Providers (sign-in checks); Managed Agents (connector,
+  app id, browser, profile folder, agents at once); Settings (all 18 active settings, searchable).
+- **Draft rules**: nothing is saved while typing. A field edited and not saved is marked *(edited)*; a refresh from the editor, the
+  gateway or `settings.json` updates untouched fields and never replaces what you are typing, the focus or the caret (it waits while an
+  input method is composing). **Save** sends only the edited fields and shows *Saved* only after the host has written and read each
+  value back; **Cancel** drops the edits; **Reset to default** is per field. Enter saves from a text field.
+- **A change made elsewhere** while a form is open (for example in `settings.json`, another window, or after a secret changed) is flagged on the field with
+  *Use the new value* / *Keep mine*, and Save refuses rather than overwriting; *Save only the fields that did not change elsewhere* saves the rest.
+- **Secrets** (OpenAI API key, Named Tunnel token) show only *Stored* / *Not stored*. Typing a new value replaces the stored one on Save;
+  an empty box keeps it; **Remove…** asks first. The typed value exists only in the page's memory until Save, Cancel, leaving the section or closing the page; it is not part of the saved page state and is never drawn back.
+- **Asked first**: turning the Named Tunnel on, allowing an installed browser, choosing its program, removing a secret. These use the same native confirmation (Cancel is the default) as before.
+- **Not atomic**: settings and secrets are separate stores, so a save applies secrets first and `enabled` switches last, stops at the first failure and says which fields were applied and which were not.
+- **Not forms** (kept, with their own confirmations): permission modes, turning managed agents on or off, Quick Tunnel, copying a connection or token, revoking grants, the OS file pickers and the installed-browser chooser.
+- **Native fallback**: `CodeMCP: Cloudflare: Set Named Tunnel Token` and `CodeMCP: OpenAI Tunnel: Set ID and API Key` open the form; the native password box is used only if the Control Center cannot open.
+
+## OAuth connections (MCP clients)
+
+OAuth is one more way an MCP client reaches CodeMCP, on its own HTTPS origin. The editor is where you turn it on and where you
+approve each client once; the server side is described in `docs/connections/oauth.md`. Nothing here starts a tunnel: choosing OAuth only
+configures CodeMCP, and the page shows the local address your own tunnel or proxy must route to.
+
+**Control Center → Authentication.** Sections: *Overview*, *Authorized clients*, *Configuration* (mode, HTTPS URL), *Diagnostics* (discovery checks, advanced facts, troubleshooting). The overview keeps two facts apart: **discovery** (CodeMCP's own self-test of its metadata and endpoints) and **client authorization** (a real client that signed in and was approved). It reads *Discovery checks passed · Client authorization not verified* until a client has been approved, and a failure the gateway reports (for example `invalid_client`) stays visible as that failure.
+
+- *Status badge*: Ready, Not configured, Needs an HTTPS URL, Off, Starting…, Unreachable, awaiting approval, Error, or Unknown
+  when the gateway has not said. **Ready** appears only when the gateway reports `ready` and the last self-test, if there was
+  one, passed; otherwise the badge says the test failed.
+- *Authentication mode* (radio group): **OAuth (recommended for remote clients)**, **Bearer token (all connections)**, **No authentication
+  (local dev only — loopback only)**. No authentication asks for an explicit confirmation that states the risk, is refused by
+  the gateway while a tunnel or OAuth origin is configured, lasts only until the gateway restarts, and shows a warning banner on
+  the page and an **Authentication** row in the sidebar while it is active. Switching back to a bearer token needs no confirmation.
+- *Buttons*: **Enable** / **Disable**, **Use my own HTTPS URL…** / **Change my own HTTPS URL…** (an Input Box; an https origin only, checked
+  like the gateway; empty hands the address back to CodeMCP, which uses the Named Tunnel in OAuth mode or a Quick Tunnel), **Copy MCP URL** (disabled, with the reason as text, until the state is Ready or awaiting approval; it
+  copies the public MCP URL and nothing secret), **Run discovery check** (each check as Passed or Failed, never raw JSON; it does not prove a client can sign in), **Review
+  pending connection…** when a request waits. Changing the HTTPS URL says first that every authorized client stops working.
+- *Advanced*: local port, permissions offered, the development origin and a diagnostics line; *Troubleshooting*: the common
+  causes in plain words (URL mismatch, metadata not reachable, unsupported registration, a failed PKCE step, refused
+  authorization, an expired refresh token).
+- *Authorized clients*: name and how sure the editor is who it is, permissions (**Execute** and **Control** marked high risk),
+  connected / last used / expires, the workspace, status. A client approved for another workspace shows
+  `Denied: approved for another workspace`. 20 per page with Previous and Next and the total; **Revoke…** per active row and
+  **Revoke all…** ask first; a revoked or expired client reconnects by running its own connect flow, after which you approve it again.
+
+**Approving a client.** When a client connects, the editor that holds the active workspace shows a notification, *"<client> wants
+to connect to this workspace"*, with **Review** and **Deny**. **Review** opens a themed page (the same security properties as the
+approval detail page: a strict CSP and nonce, text only, one decision, a message counts only from that page; closing it,
+Escape, expiry and a changed workspace all deny). The page shows the client name with how it was identified (*Verified document
+at <host>*, *Unverified (dynamic registration)*, *Known client*), the client ID, the **redirect address and host** (a loopback
+redirect gets a warning that a local program can receive the response), the permissions asked for and allowed with a checkbox
+each (**Control** starts unchecked, anything unchecked is removed from the grant, a permission that was not both requested and
+allowed cannot be given), the workspace, a countdown, and the sentence *"This allows an MCP client to use CodeMCP tools in this
+workspace. It does not sign you in to any website."* **Deny** is the focused default. If the page cannot open, the same facts
+appear in a Quick Pick with a confirm step. If the active workspace changed before you pressed Approve, the answer is Deny and
+you are told why. The decision token of a request stays in the extension host; it is not in the page, a message, a setting or a log.
+
+## Managed agents (autonomous ChatGPT children)
+
+A managed agent is a different thing from a chat task. It is a real ChatGPT Temporary Chat in a managed browser tab, typed into by
+script, whose model calls CodeMCP tools through your own connector without you sending anything (the gateway side is in
+[chat tasks and managed agents](chat-tasks-and-managed-agents.md)). It is off by default, every surface labels it **managed (autonomous)**, and it is never merged
+with Chat Tasks: the page and the sidebar keep a separate pointer to Chat Tasks ("you send and paste").
+
+**Control Center → Managed Agents.**
+
+- *Setup.* The status is one of **Not enabled**, **Not ready: <the first failing check in words>** (for example *you are not
+  signed in to ChatGPT*) or **Ready**. Ready needs the gateway to say ready, every check to pass and storage to have no error; a
+  check the gateway did not report counts as not passed. The checklist shows **Managed agents enabled**, **Browser (Chrome profile
+  / VS Code Integrated Browser)**, **Signed in to ChatGPT**, **Connector "<name>" verified** and **Storage** as Passed, Failed or
+  Not reported, with the gateway's detail. *Check readiness* shows a progress notification (about 30 s: it opens a Temporary
+  Chat in a fresh tab and sends no message). The settings are shown as given: connector name and optional app id, the browser
+  (**Chrome profile (installed browser)** or **VS Code Integrated Browser**), the Chrome profile folder and 1 to 4 agents at once.
+  CodeMCP never signs in for you and never reads or shows a secret.
+- *Enable….* Opens a Quick Pick with the terms: "Managed agents automate chatgpt.com in a browser. OpenAI's Terms of Use do not
+  permit automated use of ChatGPT. This is your decision and your risk; it can stop working whenever ChatGPT's page changes.
+  CodeMCP never signs in for you and never automates CAPTCHA, MFA or passkeys." **Cancel** is the first and default line; only
+  **I understand, enable** sends `managed.configure` with `acknowledgeTerms`. If no connector name is set it is asked first
+  (nothing is sent before the terms are accepted). A refusal from the gateway is shown as it said it and nothing changes.
+  *Disable…* asks first and says running agents are not stopped by it.
+- *Agents.* A tree (parent, then its subagents) with the state as a word and an icon, its one-line meaning, attempt and turn, the
+  last completed response, the retry reason and how the child connected. States: Queued, Starting, Working, Finishing, Idle,
+  **Recovering: stopping the old attempt**, **Recovering: waiting to retry**, Completed, Partly done, Blocked, Cancelled,
+  Failed, Interrupted, **Outcome unknown**. "Needs your action" is never used: a managed agent never waits for you.
+- *Details.* Progress lines the agent reported (bounded), checkpoint, journal and events; the **result**: its status and
+  summary and the full text as plain text, worded "Reported by the child agent through agent_complete. CodeMCP has not verified
+  it"; and, separately and collapsed by default, **Last visible ChatGPT reply (untrusted, not the result)**, text read from the page
+  that is diagnostic only. The reply never appears in the result block and nothing in either is drawn as markup: control and
+  bidirectional characters are shown as `⟦U+XXXX⟧` and the page renderer only ever sets text. Actions appear only when valid:
+  **Cancel agent…** while the agent is not over, **Copy result** only when a result exists (it copies the result, never the reply),
+  **Open in Operations** (managed agents are also listed there as *Managed agent*; stopping them from there is unchanged).
+- *Cancel is honest.* After the confirmation the message is what the gateway reported: *Cancelled: CodeMCP confirmed the agent
+  ended* only for a confirmed `cancelled`; `fencing` is *not confirmed yet: still closing its chat tab* and `unknown` is *the
+  outcome is unknown*. Nothing is called stopped otherwise.
+
+**Approvals.** A request from a bound managed child arrives as an ordinary approval with `agentId` (`magent-…`) and `attempt`.
+It always opens the approval detail page (never only a Quick Pick), which adds a **Managed agent** block: *"This was requested by
+an autonomous ChatGPT child agent, not by you or a connected client directly."*, the agent id, the attempt, its task, how it
+connected and its permissions, looked up from the gateway (and said to be unknown if the gateway cannot describe it). Everything in
+the block is escaped like the rest of the page, and the decision rules are unchanged.
+
+## Settings (Settings → CodeMCP)
+
+| Category | Settings |
+| --- | --- |
+| MCP & Security | `codemcp.approvals.timeoutSeconds` (applies when the gateway next starts) |
+| Tunnels | `codemcp.openai.*`, `codemcp.cloudflare.*` (secrets are never settings; `cloudflaredPath`, `cloudflaredSha256` and `named.originPort` are deprecated and ignored; `named.authMode` is `access` or `oauth`) |
+| Local MCP | `codemcp.localHttp.enabled` (machine scope, default off: no socket, token or `mcp-endpoint.json` while off) |
+| Browser & providers | `codemcp.browser.backend`, `codemcp.browser.external.enabled`, `codemcp.browser.external.executablePath`, `codemcp.browser.headless`, `codemcp.providers.verifyInContext` |
+
+The Control Center → Settings page edits all 18 active settings at the user level (never at workspace level; a workspace value that would override one is reported, not ignored) and lists the three deprecated keys read-only with their reason. It keeps no settings of its own; `CodeMCP: Open Settings` still opens the editor's Settings UI.
+
+## Approvals
+
+Approval prompts are native Quick Picks (with a detail tab for the complete request) in the active window's UI host (so for
+Remote-SSH/WSL/Containers they open in the **local** editor) and are queued one at a time. Only the policy `ask` produces a
+prompt: decisions made without asking (auto mode, deny) never open any UI. The Control Center can start a flow that asks, but it cannot approve
+anything itself. Pending and recent decisions are listed under Tools & Data → Activity & Approvals. OAuth connection requests are a different
+question (should this client connect at all) and use their own notification and page, described under OAuth connections.
+
+Approval details for host-side objects: an approval for `edit_apply` or `git_commit_apply` names a stored proposal or plan the
+gateway cannot see. The prompt asks the workspace host (user-only `inspect.subject` call) for the diffs or the plan's groups
+in order, re-checked against the files and repository as they are now, and puts a `STALE` line first when they moved.
+
+## Interaction conventions
+
+- **Questions are Quick Pick confirmations, never OS-style modal dialogs.** Restart gateway, Disconnect, Forget sign-in data,
+  Open sign-in tab, Cancel a chat task, Close browser sessions, Import/Adopt memories, Copy connection, and the Quick Tunnel and
+  Named Tunnel warnings all use one shared adapter (`confirmPick` / `choosePick`). The title is the question, information
+  lines state what will happen and what will not (Quick Tunnel states its public exposure, Restart states that tasks are marked
+  interrupted and the token changes, Forget states what is deleted), **Cancel is the first and default line**, and the
+  confirming line is never preselected. Escape and Cancel do nothing; clicking elsewhere does not decide (`ignoreFocusOut`).
+- **Complete approvals** use the approval Quick Pick for the decision and a detail tab for the full request (diffs, plan
+  groups, a `STALE` line when things moved).
+- **Notifications report outcomes** (a copy happened, a count, a failure with its reason) and never ask anything.
+- **Input Boxes** collect text only (a memory, a pasted reply, a token) and say where it goes.
+- A test fails when `{ modal: true }` appears in the sources.
+
+## Accessibility and theming
+
+Sidebar rows carry accessibility labels, codicons and theme colour tokens only. The page uses the editor's theme variables
+and codicons, real buttons and links, one `h1` per page, landmarks (`header`, `nav`, `main`), `aria-current` on the current
+page, `aria-pressed` on filters, a live region for notices, focus moved to the page heading after navigation, a visible focus
+ring and a narrow layout (navigation above the page below 720 px). State is always a word and an icon, never colour alone.
+These are checked with real-window screenshots in dark, light and both high-contrast themes and a scripted keyboard and
+landmark audit (`integration-tests/visual`). A screen reader itself was not run.
+
+## Commands
+
+Every command is listed in the [configuration reference](../reference/configuration.md#commands).
+
+Commands about a task or provider work from the Command Palette too: with no row selected they use the only task that fits,
+or ask which one.

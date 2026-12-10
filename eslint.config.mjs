@@ -2,7 +2,7 @@ import js from "@eslint/js";
 import tseslint from "typescript-eslint";
 
 export default tseslint.config(
-  { ignores: ["**/dist/**", "**/dist-types/**", "**/node_modules/**", "**/target/**", "spikes/**", "crates/browser/src/chatgpt/js/**", ".local/**", "**/.vscode-test/**", "**/bin/**", "**/native/**"] },
+  { ignores: ["**/dist/**", "**/dist-types/**", "**/node_modules/**", "**/target/**", "crates/browser/src/chatgpt/js/**", ".local/**", "**/.vscode-test/**", "**/bin/**", "**/native/**"] },
   js.configs.recommended,
   ...tseslint.configs.recommended,
   {

@@ -1,61 +1,56 @@
-# Changelog (CodeMCP for VS Code)
+# Changelog
 
-This changelog covers the `vscode` branch only; the Go product on `main` keeps its own history.
+All notable changes to CodeMCP for VS Code (the `vscode` branch; `main` holds an unrelated product). The version stays `0.1.0`
+until the first publication; nothing has been published yet.
 
-## Unreleased (version stays 0.1.0; internal candidate, not published)
-
-### Changed
-- Cloudflare Named and Quick Tunnels now run inside the gateway as an embedded Rust connector (`crates/cf-tunnel`): no
-  `cloudflared` to install, no child process, no origin port (requests are served in memory). The settings
-  `codemcp.cloudflare.cloudflaredPath`, `cloudflaredSha256` and `named.originPort` are deprecated and ignored; the stored
-  Named token keeps working. Named gains `authMode` (`access` or `oauth`, which publishes the OAuth origin in memory) and
-  the status distinguishes "registered" from "route ready". QUIC only: with UDP blocked the tunnel stays `retrying`.
-- The local MCP HTTP endpoint is now **off by default** and toggled at runtime with `codemcp.localHttp.enabled`: while off there
-  is no listening socket, token or `mcp-endpoint.json`; enabling rotates the bearer token and disabling revokes it and its
-  sessions. Existing users who relied on it must turn it on once.
-- One extension (`mewisme.codemcp`, `extensionKind: ["workspace","ui"]`) and one VSIX per platform replace the UI and workspace
-  extensions and the command bridge. The gateway and the single active workspace are per host machine.
-- Browser tools use exactly two backends and never fall back from one to the other: the editor's Integrated Browser (default,
-  through the public `editor-browser` debug session and its CDP proxy) and an installed Chromium-based browser that the user
-  explicitly enabled and chose. Without either, tools report Unavailable.
-- Agents are now chat tasks: conversations in ChatGPT Web or Claude Chat that the person carries out (sends the prompt, pastes
-  the reply). Unattended use is recorded as `provider_blocked` because both providers' terms forbid it. Replies are untrusted.
-- New Browser & Providers view with user-led sign-in, honest verification and the privacy mode confirmed before anything is sent.
-
-### Removed
-- The `codex` CLI agent backend, write-agent claims, isolated agent worktrees, `agent_integrate`, `agent_discard` and the
-  `codemcp.agents.codexPath` setting.
-
-### Fixed (hard-audit findings)
-- Git commit plans commit exactly the approved content (blob ids recorded at plan time, trees verified), refresh the user's
-  index under Git's lock protocol and accept only finished, passing test runs of the same tree as evidence.
-- Edited URIs from language servers, rewrites and review fixes are canonicalized and checked again at apply time; saves and
-  resulting text are observed per file and reported as partial or unverified instead of success.
-- Output masking handles secrets split across chunks. A damaged native module is rejected against its integrity record
-  before it is mapped (it killed the process with SIGBUS on Linux).
-
-## 0.1.0 — release candidate 1 (unpublished)
+## 0.1.0 (unreleased)
 
 ### Added
-- Rust MCP gateway managed by the UI extension: modern (`2026-07-28`) and legacy MCP revisions, loopback streamable HTTP,
-  bearer authentication, Origin/Host protection.
-- Single active workspace per machine across windows and editors, with generation fencing and blocked-handoff
-  reconciliation; works with SSH, WSL and container workspace hosts through a paired bridge.
-- Editor-native tools: read, list, search, diagnostics, symbols, definitions, references, git, edit, write, delete,
-  rename, run command (visible terminal), with native approvals.
-- OpenAI Secure MCP Tunnel (wire protocol `2026-08-25`) and Cloudflare Named/Quick tunnels with Access JWT verification.
+
+- Rust MCP gateway managed by the extension: modern (`2026-07-28`) and legacy MCP revisions, the Tasks extension, loopback
+  streamable HTTP with bearer authentication and Origin/Host protection.
+- One active workspace per machine across windows, with generation fencing, handoff and reconcile of blocked workspaces.
+- Editor-native tools: read with revisions, list, search, diagnostics, symbols, definitions, references, structural AST search,
+  verified edits, Git planning and atomic commits, debug and test tools, `run_command` in a visible terminal, all behind
+  approvals.
+- Permission modes (Read Only, Ask for Approval, Auto Execute, Trusted Workspace, Full Control), an operations view that lists
+  and stops what is running, and release-blocker reporting on deactivation.
+- OpenAI Secure MCP Tunnel client and embedded Cloudflare Named and Quick Tunnels (Access JWT verification or OAuth).
+- Embedded OAuth 2.1 authorization and resource server with consent in the editor, scoped grants, revocation, automatic public
+  address selection (Named Tunnel in OAuth mode, otherwise a Quick Tunnel) and a switch between them.
+- Browser tools on the Integrated Browser or an opted-in installed browser; person-mediated chat tasks for ChatGPT Web and
+  Claude Chat; opt-in managed ChatGPT Web agents with claims, scoped children and recovery.
 - Skills, project context and private SQLite memory with provenance.
-- Agents (`codex` backend) with the MCP Tasks extension, claims, cancellation and a monitor.
-- Managed isolated browser sessions (Chrome/Edge/Chromium) with approvals and untrusted-content marking.
-- Native management views, diagnostics and categorized settings.
-- Release tooling: package verification (paths, credentials, private references), checksums, CycloneDX SBOM, release
-  manifest, `cargo deny` policy, build-path removal in release builds.
+- Sidebar views, the Control Center with settings forms, diagnostics, and English and Vietnamese localization.
+- Release tooling: package verification (paths, credentials, private references), checksums, CycloneDX SBOM, release manifest,
+  `cargo deny` policy, build-path removal in release builds.
+
+### Changed
+
+- The Cloudflare connector is embedded in the gateway: no `cloudflared`, no child process, no origin port. The settings
+  `codemcp.cloudflare.cloudflaredPath`, `cloudflaredSha256` and `named.originPort` are ignored; a stored Named token keeps
+  working. With UDP blocked the tunnel stays `retrying`.
+- The local MCP HTTP endpoint is **off by default** and toggled at runtime with `codemcp.localHttp.enabled`. While off there is no
+  listening socket, token or `mcp-endpoint.json`; enabling rotates the bearer token and disabling revokes it.
+- One extension (`mewisme.codemcp`, `extensionKind: ["workspace","ui"]`) and one VSIX per platform. The gateway and the single
+  active workspace are per host machine.
+- Browser tools use exactly two backends and never fall back from one to the other.
+- Chat tasks are conversations the person carries out by hand; unattended use is recorded as `provider_blocked`. Replies are untrusted.
 
 ### Security
-- Independent audit of the whole route; high and medium findings fixed (bridge pairing, approval completeness, narrow
-  session grants, linear-time regex search, credential-file protection, git hardening, audit of abandoned calls, window
-  takeover refusal). Residual risks are listed in `docs/security.md`.
+
+- A permission mode change is saved before it takes effect and ends session grants in the same step.
+- OAuth consent is bound to the window, workspace and activation generation it was requested for; OAuth settings changes are
+  all-or-nothing and revoke the grants of a previous issuer only once the change is in force.
+- Read, search, structural search, outline, hover, edit and instruction-file paths share one boundary that applies the
+  credential-file rule to the canonical target, so links to credential files are refused.
+- A timeout or cancellation of a process tree reports whether the tree is gone, has survivors or could not be inspected;
+  unverified processes stay on record.
+- Git commit plans commit exactly the approved content and refresh the user's index under Git's lock protocol.
+- Output masking handles secrets split across chunks; a damaged native module is rejected against its integrity record before
+  it is loaded.
 
 ### Known limitations
-- Real OpenAI service and Cloudflare Named Tunnel runs were not possible; the `claude` agent backend is not implemented;
-  packages are unsigned; only `win32-x64` and `linux-x64` are built and tested.
+
+- Packages are unsigned; only `win32-x64` and `linux-x64` are built.
+- The real OpenAI service, a real Cloudflare Named Tunnel and the live ChatGPT and Claude pages are not covered by automated tests.

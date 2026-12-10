@@ -8,7 +8,7 @@ import { createRequire } from "node:module";
 
 const root = resolve(dirname(fileURLToPath(import.meta.url)), "..");
 const yaml = createRequire(join(root, "package.json"))("yaml");
-const doc = readFileSync(join(root, "docs/audit/upstream-sources.md"), "utf8");
+const doc = readFileSync(join(root, "docs/development/upstream-sources.md"), "utf8");
 const m = /```yaml\n([\s\S]*?)\n```/.exec(doc);
 let problems = 0;
 const fail = (s) => { problems++; console.error(`FAIL ${s}`); };

@@ -1,0 +1,50 @@
+# Storage, upgrades and recovery
+
+CodeMCP never writes its own state into your project. Everything lives in per-user locations owned by the extension.
+
+| What | Where | Notes |
+| --- | --- | --- |
+| Coordination database, gateway endpoint files | per-user state directory: Windows `%LOCALAPPDATA%\CodeMCP\coordination`, macOS `~/Library/Application Support/CodeMCP/coordination`, Linux `$XDG_STATE_HOME/codemcp` (or `~/.local/state/codemcp`) | local disk only; owner-only permissions; `endpoint.json` (IPC token) and `mcp-endpoint.json` (local MCP URL and bearer token) are rewritten on every gateway start |
+| Memory | workspace extension storage (`globalStorage/.../memory/<workspace identity>.sqlite`) on the host where the project lives | one database per workspace identity |
+| Chat tasks | extension storage on the workspace host (`.../agents/<workspace identity>.sqlite`) | history of chat tasks (prompt preview, state, untrusted reply text, privacy mode, attempts) |
+| Permission mode, provider status | `permissions.json`, `providers.json` in the state directory | the mode per workspace identity (default Ask for Approval); provider sign-in status without any credential |
+| OAuth | `oauth/` under the state directory: `config.json` (settings, no secret) and `oauth.db` (clients, hashed tokens, grants) | present only when OAuth was enabled |
+| Browser profiles | `browser-profiles/` under the state directory | throw-away installed-browser profiles per session (deleted when it closes) and persistent per-provider sign-in profiles (removed by **Forget**) |
+| Secrets (OpenAI key, Cloudflare tunnel token) | the editor's secret storage on the local UI host | never in settings, files or logs |
+| Settings | the editor's settings (`codemcp.*`), machine scope for anything that is a path or credential reference | |
+
+## Upgrades
+
+- Every SQLite database carries `PRAGMA user_version`. Opening is idempotent: a fresh file is created, an up-to-date file is
+  used as is (the tests reopen repeatedly).
+- A database written by a **newer** version is refused with a clear error and **never rewritten or downgraded** (memory and
+  agents; the coordination database likewise). Install the newer version or move the file aside.
+- A database that belongs to another workspace identity is refused.
+- A coordination database that is damaged is quarantined as `coordinator.db.corrupt-*` and replaced; activation generations
+  are re-seeded far above any earlier value so stale requests can never match a new lease.
+- An agent database that is damaged is reported as an error and left untouched (tested), so you decide what to do with the
+  file; the memory database follows the same open path but a damaged file is not covered by a test. Backward compatibility within a schema version is kept; there is no automatic rollback of a migrated database, so
+  back the file up before downgrading the extension.
+- Extension components refuse to talk across versions or protocol revisions (a clear "incompatible" state in the UI and
+  Diagnostics), and the gateway refuses clients of another version.
+
+## Backup, export and import
+
+- **Memory:** `CodeMCP: Manage Memory…` exports all memories to a JSON file you choose, imports such a file (entries are
+  re-checked, credentials are skipped, entries arrive as unverified imports) and can adopt durable memories from another
+  workspace's `memory.sqlite` (read-only access to the other file).
+- **Skills** live in your repository or personal skill folders; they are ordinary files and are never modified by CodeMCP
+  (no installer exists).
+- **Agents** history is disposable; copy the SQLite file while the editor is closed if you want to keep it.
+- A plain file copy of a database is consistent only while the editor is closed (SQLite WAL mode).
+
+## New installation and recovery
+
+1. Install the extension package and trust the workspace; nothing else is needed for local tools.
+2. Tunnels: run `OpenAI Tunnel: Set ID and API Key…` or `Cloudflare: Set Named Tunnel Token…` (nothing else to install:
+   the Cloudflare connector is built in). The local MCP HTTP endpoint is off until `codemcp.localHttp.enabled` is set. On a
+   new machine these secrets must be entered again; they are not synced.
+3. Lost or stale state: delete the state directory while the editor is closed. You lose nothing but the activation
+   history. Deleting memory or agents files loses those entries only.
+4. Revoking access: remove a credential with its `Remove…` command, disable the tunnel, or close all browser sessions; the
+   local MCP token is regenerated every time the gateway restarts (`Restart Gateway`).

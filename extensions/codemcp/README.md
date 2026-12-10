@@ -11,4 +11,4 @@ your approval for anything that changes state.
 - **Network:** nothing listens or connects until you enable the local HTTP endpoint or a tunnel.
 - **Security:** approvals and Workspace Trust are policy, not an OS sandbox.
 
-Documentation, configuration reference and security model: see the repository README and `docs/`.
+Documentation, configuration reference and security model: see the repository README and the `docs/` folder.

@@ -1,7 +1,7 @@
 //! Vendored and extended language definitions for ast-grep integration.
 //!
 //! Forked from the `ast` crate of can1357/oh-my-pi at commit 9fb37e220c7933149cbd452816ec70d8acda9265 (MIT, see
-//! `UPSTREAM-LICENSE` and `docs/audit/upstream-sources.md`): 57 languages, 18 with a linked grammar and 39 loaded as
+//! `UPSTREAM-LICENSE` and `docs/development/upstream-sources.md`): 57 languages, 18 with a linked grammar and 39 loaded as
 //! WebAssembly modules on demand. The forked modules keep their upstream formatting and doc style.
 #![allow(missing_docs)]
 //!

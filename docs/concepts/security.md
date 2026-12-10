@@ -1,0 +1,168 @@
+# Security
+
+CodeMCP exposes one VS Code workspace to MCP clients, some of them reachable from the internet through tunnels. It is a
+production-facing execution surface. This document is the threat model: what is defended, how it is tested, and the risks that remain.
+
+## What this is not
+
+**VS Code Workspace Trust, path containment and approvals are policy, not an OS sandbox.** Once the user approves a shell
+command, that command runs with the user's full privileges and can read, write or send anything the user can. Browser chat tasks start no program and have no filesystem authority: a provider's reply is untrusted text. Nothing here claims
+that processes on a remote host can be reliably terminated when the connection to it is lost.
+
+## Route and trust boundaries
+
+```mermaid
+flowchart LR
+  C[MCP client / tunnel] -->|Bearer token, Access JWT, OpenAI tunnel| I[Gateway ingress]
+  I --> P[Principal + scopes]
+  P --> B[Workspace/generation binding]
+  B --> A[Approval + rate limit + audit]
+  A -->|IPC: pipe/socket, token, window id| U[CodeMCP extension: UI side]
+  U -->|in-process typed envelope| W[CodeMCP extension: workspace side]
+  W --> T[Tool / process / native engine]
+```
+
+Every hop re-checks: ingress authenticates and maps a principal; the binding captures the lease (window, workspace,
+generation) at admission and the coordinator re-admits right before dispatch; the UI re-checks the lease; the workspace
+host fences again and aborts running work on a lease change. A stale request fails, it is never re-routed.
+
+## Permission modes and stopping work
+
+| Concern | What holds | Where it is enforced / tested |
+| --- | --- | --- |
+| A mode widening authority | A mode only chooses ask, auto or deny after sign-in, scopes, Workspace Trust, ownership, validation, review and rate limits. Full Control never widens a limited tunnel or key, never skips the per-call review, never un-protects credential files and is audited (`approval: auto`, the mode, no arguments) | `crates/gateway/src/policy.rs`, `tests/governance.rs` (every mode against every category, review under Full Control, audit) |
+| Inferred or stale permission | Default Ask for Approval; the mode is stored per workspace, never derived from grants; changing it is saved first (private temporary file, flushed, renamed; a failed save changes nothing) and then publishes the mode and ends session grants in one step, and a "for this session" answer to a prompt opened before the change records no grant; an open prompt is neither approved nor kept alive against a mode that now refuses | `governance.rs` tests (mode change, restart, race) |
+| Stopping someone else's work | Stopping runs from the holder's window over the local IPC channel; a remote MCP client cannot do it; debug sessions the user started are never stopped; other activations' ids look unknown | `tests/operations.rs`, `extensions/codemcp/test/operations.test.ts` |
+| False success | Requested is not confirmed; an unknown outcome stays blocking until the person acknowledges a reconcile; stopping others never clears it | `tests/operations.rs`, coordinator journal tests |
+| Incomplete approval detail | A missing, shortened or oversized subject denies; the detail panel decides only from the extension host and ignores forged messages | `extensions/codemcp/test/approval-detail.test.ts` |
+
+## Browser, provider and chat-task security
+
+| Concern | What holds | Where it is enforced / tested |
+| --- | --- | --- |
+| CDP exposure | The DevTools endpoint is never public: the Integrated Browser proxy and an installed browser's debug port are loopback-only, bound to that process, and the CDP client refuses any other address, 24 MiB messages and more than 64 pending requests | `crates/browser/src/cdp.rs`; `crates/browser/tests/real_browser.rs` |
+| Session hijacking | A session belongs to the principal and workspace generation that opened it; another principal gets "no such session"; every effect re-checks the generation (a handoff stops the very next effect) and closing a session cancels operations waiting on it | `real_browser.rs` (handoff, close-cancels-queued), `browser_http.rs` |
+| Malicious page | Snapshots and screenshots are marked untrusted; every action that changes state asks; allowed origins stop navigation and redirects at the origin; password fields are never typed into or read | `real_browser.rs` (origins by address and by redirect, passwords) |
+| Credentials and profiles | No cookie, storage or token is read, logged, returned to MCP clients or copied between profiles; provider sign-in uses the editor's own browser storage or one persistent profile per provider under the gateway's state directory, removed by Forget | `providers_http.rs`, `real_browser.rs` (profile persists, exclusive, not shared) |
+| Installed browsers | Off by default; scanning reads the file system only; a user-writable program is probed only after consent naming the file; never started because the Integrated Browser failed | `crates/browser/tests/discovery.rs`, `browser_http.rs` |
+| Chat output | A provider reply is untrusted text with `authority: none`: it is stored and returned with provenance and cannot run tools, edit files, commit or approve; no program or model API is used | `crates/agents/tests/conversation.rs`, `extensions/codemcp/test/exclusions.test.ts`, the decoy-program trap in `agents.test.ts` |
+| Provider terms | Unattended use of ChatGPT Web and Claude Chat is blocked by their terms; the opt-in managed ChatGPT Web agent below is a documented, owner-directed exception (reviewed 2026-12-09, `docs/concepts/provider-terms.md`); tasks wait for the person | `conversation.rs`, `agents.test.ts` |
+| Git and edits | Commits contain exactly the approved content; edited URIs are canonical and re-checked at apply; saves are observed per file | `gitops.test.ts`, `catalog.test.ts` |
+
+## Managed agent security (opt-in, autonomous)
+
+Managed ChatGPT Web agents (`docs/guides/chat-tasks-and-managed-agents.md`) are the one place where CodeMCP drives a consumer web UI by script. They are
+off by default and documented as against OpenAI's terms as written (`docs/concepts/provider-terms.md`). Tests: `crates/gateway/tests/managed_logic.rs`
+(real gateway, scripted "driver + tab" double), `managed_flow.rs` (real driver and headless browser against a local fixture),
+`crates/browser/tests/managed_profile.rs` (persistent profile), `crates/agents/tests/managed_*.rs` (manager).
+
+| Concern | What holds | Where it is enforced / tested |
+| --- | --- | --- |
+| Opt-in and terms risk | Off by default; enabling needs `acknowledgeTerms: true`; a stored `enabled` without the acknowledgement time is not trusted; spawn while off is an actionable `UnsupportedCapability` | `managed_config.rs` tests; `spawn_is_gated_by_the_opt_in_the_readiness_and_the_provider` |
+| Claim forgery, replay, oracle | 256-bit one-time secret (hash only), atomic compare-and-consume, one `(principal, session)` per attempt, one generic `claim rejected` for every failure, private reason only in the audit trail; stateless requests, the parent's own session and a session bound elsewhere cannot claim; the secret appears only in the typed bootstrap | `claims_that_are_not_the_one_child_session_fail_with_one_generic_message`, `an_expired_claim_is_rejected_and_a_stalled_claim_is_retried_in_a_new_chat`, manager tests |
+| Child over-reach | Authority re-derived from stored state on every call; delegable-tool table (`managed_authority.rs`, every tool classified), scopes subset of the parent's, never `control`; workspace and generation re-checked before dispatch; a fenced or finished child can call nothing and never regains the connector owner's rights; Full Control and session grants skip prompts only | `a_child_can_only_do_what_its_scopes_and_the_table_allow_and_only_in_its_workspace`, `effectful_child_calls_ask_the_owner_with_the_agent_on_the_prompt` |
+| Page text as authority | Only an accepted `agent_complete` completes a turn and it is labelled child-attested; page text is a bounded untrusted `lastVisibleReply`; a final answer without a completion is retried then failed | `a_page_that_says_done_completes_nothing_and_is_retried_then_failed`, `an_ambiguous_send_is_never_resent_and_a_page_answer_alone_completes_nothing` |
+| Double submission | An ambiguous Send is never resent; retries open a new Temporary Chat only after the old attempt was fenced and its tab confirmed closed | `driver_failures_map_to_retry_or_failure_and_an_ambiguous_send_is_never_resent` |
+| Replay after a crash or retry | The checkpoint and the server-observed journal are advisory hints with an "effects unknown" notice; nothing is replayed; a restart interrupts live agents and keeps committed results | `a_replacement_attempt_gets_the_checkpoint_and_the_journal_as_hints_and_nothing_is_replayed`, `terminal_results_survive_a_restart_and_running_agents_are_interrupted_not_resumed` |
+| Child delegation default | `agent_spawn` delegates `read` only unless more is asked for; the approval shows the effective scopes and says that `execute` and `network` equal the owner's own rights for those tools | `delegation_defaults_to_read_and_the_prompt_states_what_execute_means` |
+| Fail-closed child binding | A session that was ever bound to a child stays one: session tombstones (`session_tombstones`, at least 30 days after pruning, bounded) outlive the pruned agent; a storage error or a failed binding lookup refuses the call; MCP Tasks belong to the owner session only; child calls carry the agent id and attempt in the audit trail | `a_pruned_childs_session_stays_a_child_for_thirty_days_and_cannot_claim_again`, `a_storage_failure_is_an_error_for_the_binding_lookup_not_an_owner_session`, `an_unavailable_managed_store_refuses_every_call_instead_of_trusting_sessions`, `a_child_session_owns_no_task_even_when_it_shares_the_parents_principal`, `the_audit_trail_names_the_managed_agent_behind_a_child_call` |
+| Runaway child | The absolute ceiling runs from the claim or turn start and no child call moves it; a claim from another workspace or activation is rejected inside the claim transaction and does not consume the secret | `calls_of_the_child_never_move_the_absolute_ceiling`, `a_claim_from_another_workspace_is_rejected_without_consuming_the_secret` |
+| Residual: unclaimed sessions | Until a session claims, it has exactly the connector principal's normal rights (the owner's own connector); delegation scopes are a ceiling for claimed sessions only, never a sandbox. The real boundary is the connector's scopes plus the owner's approvals: use read-only connector scopes and the `ask` permission mode for managed work. A reset of a damaged managed database loses the tombstones, so a still-open child chat from before the reset is unclaimed again (`docs/guides/chat-tasks-and-managed-agents.md`) | n/a (accepted) |
+| Cross-principal access | Ownership by principal; foreign ids are indistinguishable from unknown ones, also for MCP Tasks | `agents_belong_to_their_principal` |
+| Stale authority | Workspace change, deactivation and every OAuth revocation (manual revoke, revoke all, an RFC 7009 `/revoke` of a refresh token, an issuer change, a replayed code or refresh token) fence agents first, then close their tabs; managed agents block deactivation and are Stop-eligible | `the_owner_sees_agents_without_secrets_and_a_running_agent_blocks_deactivation`, `revoking_a_principal_fences_its_children_and_cancel_by_the_owner_works`, `a_client_revoking_its_refresh_token_fences_the_managed_agents_its_grant_controls`, `an_issuer_change_fences_the_managed_agents_of_every_revoked_grant`, `a_replayed_refresh_token_fences_the_managed_agents_its_grant_controls` |
+| Secrets in views | The owner view and the parent view contain no claim token, hash or prompt text | same tests |
+| Browser profile | One persistent profile (absolute, never the personal profile of Chrome, Edge, Brave, Chromium, Vivaldi or Opera, snap and flatpak included), one owner (attach or `profile_in_use`, never a competitor), explicit loopback debugging port, no `--headless`/`--enable-automation` on the real profile, tabs closed without closing the browser, profile never deleted; cookies and storage are never read or logged | `managed_profile.rs`, `managed_config.rs` (`every_chromium_family_personal_profile_is_refused`) |
+| Residual | The live ChatGPT page is not verified by tests (selectors tuned by hand, may break); an owner who enables this accepts the account and terms risk | `docs/development/compatibility.md` |
+
+## Control Center forms
+
+The Control Center page is an untrusted renderer. Besides the allowlisted `ready`, `navigate`, `action` and `filter` messages it can send
+`form.submit` and `form.cancel`. Both are decoded field by field in `extensions/codemcp/src/ui/forms/decode.ts`: the form id must be in the registry, every
+field id must belong to that form, values must have the declared kind and bounds, objects must be plain, and anything else drops the whole message
+(counted, never answered). The page cannot name a setting key, a secret key, a command, a gateway method, a path or a URL: the registry
+(`src/ui/forms/registry.ts`) maps field ids to a user-level setting, a secret, or a managed-agents key, and `FormHost` is the only code that writes them.
+
+| Threat | Control |
+| --- | --- |
+| A forged or oversized form message | strict decode, 64 KiB cap, unknown ids/keys/prototype keys dropped; a deprecated field or a secret sent as a plain value is refused |
+| A page that guesses values | the host re-validates every value (hostname, origins, ranges, key shape) and cross-field rules (a Named Tunnel cannot be enabled without token, hostname and Access fields) before any write |
+| Overwriting a change made elsewhere | each field carries the revision it was loaded with; a mismatch refuses the save (secrets included) unless the person chose "save only the others" |
+| Secret in transit | a typed secret crosses the page-to-host message once, for a declared secret field only, as an explicit replace; it is never in a state message, result, log, error, saved page state or the DOM after the save. A blank box sends nothing |
+| Deleting a secret by accident | only an explicit delete operation, after a native confirmation with Cancel as the default |
+| Silent exposure | turning the Named Tunnel on, allowing an installed browser and choosing its program ask first, with the same text as the commands |
+| Workspace override or wrong level | writes are user-level only; the value is read back and a workspace value that overrides it is reported as a failure |
+| Untrusted workspace | every save is refused while Workspace Trust is off |
+| Partial writes reported as success | the result lists applied and failed fields; "Saved" only when every field was written and read back |
+
+Managed-agent settings saved from a form go through the existing `managed.configure`; saving them starts, stops and restarts nothing.
+
+## Threat model
+
+| Attack | Defence | Evidence | Status |
+| --- | --- | --- | --- |
+| Access JWT bypass (alg confusion, `none`, wrong audience/issuer, expiry, unknown key id) | RS256 pinned, `kid` required, `exp`/`iss`/`aud` required, fail-closed key cache, JWKS only from `*.cloudflareaccess.com` over HTTPS, mandatory caller allow-list, Host and Origin checks | `crates/cloudflare/tests/access.rs`, `crates/gateway/tests/cloudflare.rs`; independent code audit | holds |
+| Reaching the tunnel origin from the local machine | There is no origin: tunnel requests are served in memory from the Edge connection, no TCP/Unix listener exists for the tunnel (source scan test, process socket test) | `crates/cf-tunnel/tests/mock_edge.rs`, `crates/gateway/tests/{cloudflare,process}.rs` | holds |
+| Connector token used as caller identity | The token only registers the connector with Cloudflare; every route authenticates callers itself (Access / OAuth / Quick bearer), selected by a host-keyed table, never by request content; no fallback between schemes | `crates/gateway/tests/{cloudflare,oauth_tunnel}.rs` | holds |
+| Malicious Dashboard configuration (TCP/SSH/RDP/Unix/private routes, loops, huge or stale rules, path confusion) | Non-HTTP services reject the whole configuration atomically (last good stays), 503 before the first valid one, bounded size and rule count, stale versions ignored, services never dialled, encoded dot segments refused, WebSocket and raw TCP refused | `crates/cf-tunnel/src/{ingress,stream}.rs` tests, `tests/mock_edge.rs` | holds (mock Edge) |
+| Local MCP endpoint left reachable | Off by default; enable binds loopback with a fresh bearer; disable deletes the descriptor, closes the port, refuses requests on lingering connections and revokes sessions; re-enable rotates the token | `crates/gateway/tests/local_http.rs` | holds |
+| Spoofed IPC peer | Windows pipe DACL for the user's SID, Unix `0600` socket in a `0700` directory with a peer UID check, token on the first frame (constant-time), envelopes bound to the authenticated window id, a connected window id cannot be taken over | `crates/gateway/tests/ipc.rs` | holds; same-user caveat below |
+| Forged editor commands | `_codemcp.*` test hooks exist only when the extension is not in Production mode; there are no bridge commands (the UI and the workspace runtime are one extension) and the in-process envelope still carries a pairing proof | `extensions/codemcp/test/host.test.ts`; the host suite asserts that no `codemcp.ws.*` command exists in VS Code 1.93 and stable | fixed (audit F1, and the command surface was removed) |
+| Stale generation / handoff races | Fencing at admission, dispatch, UI and host; unknown fate of a dispatched write blocks the lease instead of re-running it | `crates/gateway/tests/{ipc,governance,detach}.rs`, randomized race suites (112 and 96 rounds) | holds |
+| Path traversal, URI schemes | Lexical rules (no `..`, schemes, backslashes, control characters, reserved names, nested percent-encoding) plus canonical `realpath` containment. The credential-file rule is applied to the requested name and to the canonical target, so an in-root link to `.env` or into `.ssh` is refused like the file itself; read, search, structural search, outlines, hover/code actions, edits and instruction files share `readBoundary`/`resolveTarget` in `workspace/files.ts` | `extensions/codemcp/test/{catalog,files}.test.ts` | holds; check-then-use race on symlinks is documented in code |
+| Symlink race | Canonical containment (OS `realpath`, so links, junctions and 8.3 short names resolve) before use; the editor APIs read by URI, so a link swapped in between check and use is not eliminated | `files.ts` comment | residual (low) |
+| Exfiltration from shell | Allow-listed environment, output masking, head/tail bounds, approval of the exact command; the user must be able to read the whole command (calls that cannot be shown completely are refused) | `crates/gateway/tests/governance.rs` | mitigated, **not a sandbox** |
+| Prompt injection / tool output poisoning | Browser pages, agent output and memories are marked as untrusted data; approvals are bound to the exact arguments and never carry model-written justification; session grants are narrow | `crates/gateway/tests/browser_http.rs`, `extensions/codemcp/test/intelligence.test.ts` | mitigated (marking and approvals reduce, they do not prevent) |
+| Memory contamination | Assistant writes are never verified and confidence is capped; credentials refused; imports unverified; a memory is one line so text cannot forge another header | `crates/memory/tests`, `intelligence.test.ts` | holds |
+| Cross-principal task/agent/browser access | Ownership checked in the engine and manager; foreign ids are indistinguishable from unknown ids; task methods honour credential scopes | `crates/agents/tests`, `crates/mcp/tests/dispatch.rs`, `crates/browser/tests` | holds |
+| OAuth token theft or replay (wrong audience or issuer, revoked, refresh token or code as bearer, local or Access token on the OAuth origin, OAuth token on other ingresses) | Tokens are random, stored as hashes, bound to issuer and resource, verified before any body is read; refresh rotation with reuse detection; code reuse revokes the grant; the OAuth origin accepts nothing else and no other ingress accepts OAuth tokens | `crates/oauth/tests`, `crates/gateway/tests/oauth_http.rs` (`mcp_without_a_valid_oauth_token_is_401_before_any_parsing`, `tokens_do_not_cross_ingresses_or_gateways`, `full_flow_scoped_calls_rotation_and_revocation`) | holds |
+| Unauthenticated flood of the OAuth endpoints | Rate limiters evict their oldest keys instead of refusing new ones; `/authorize` and `/token` are limited per remote address first and per client second; DCR is keyed on the IPv6 /64; an unused dynamic client lives 1 h and the oldest unused one is evicted when the table is full; one waiting consent per client and at most 6 authorization starts per minute across all clients | `crates/oauth/tests/hardening.rs`, `dcr.rs` |
+| Scope drift after reconfiguration | A token and a refresh rotation only ever carry scopes the owner currently offers (`scopes_supported`); narrowing is permanent for that grant | `a_grant_never_keeps_a_scope_the_owner_stopped_offering` |
+| Forged or stale OAuth consent | Decision token known only to the gateway and the active window; ids must match; scopes cannot exceed the request; the approving workspace must still be the active one; no window, wrong answer or timeout all deny | `oauth_http.rs` (`forged_wrong_or_denied_consents_never_produce_a_grant`, `authorize_without_an_active_window_is_denied`, `consent_after_a_workspace_switch_is_denied_and_grants_stay_bound`, `simultaneous_pending_consents_are_isolated`) | holds |
+| Host header injection / forwarded-header spoofing on the OAuth origin | `Host` must equal the configured public name (or the local name only in development); `X-Forwarded-*` and `Forwarded` are never read; mismatches are refused on every route without echoing the header | `oauth_http.rs` (`host_header_is_enforced_and_forwarded_headers_are_ignored`) | holds |
+| Open redirect / reflected content on authorization pages | Redirect URIs must match the client's registration exactly (loopback port excepted); errors before validation are static pages; all text is escaped; strict CSP, `frame-ancestors 'none'`, no scripts; binding cookie is `HttpOnly`, `SameSite=Lax`, per flow | `oauth_http.rs` (`authorize_errors_are_static_pages_and_never_redirect_or_reflect`, `full_flow_scoped_calls_rotation_and_revocation`) | holds |
+| Scope escalation through OAuth | A call to a tool outside the token's categories is refused with `403 insufficient_scope` before dispatch (batches included); `tools/list` is filtered; Workspace Trust, permission mode and approvals still apply | `oauth_http.rs` (`full_flow_scoped_calls_rotation_and_revocation`) | holds |
+| Grant used against another workspace | Each grant is bound to the workspace identity active at approval; other workspaces get `WorkspaceChanged` | `oauth_http.rs` (`consent_after_a_workspace_switch_is_denied_and_grants_stay_bound`) | holds |
+| Unauthenticated loopback endpoint exposed publicly | No-auth mode needs explicit acknowledgement, is runtime-only, refuses while any tunnel or OAuth origin is configured and vice versa, and never applies to the OAuth origin | `oauth_http.rs` (`no_auth_loopback_is_explicit_runtime_only_and_exclusive_with_public_ingresses`) | holds |
+
+## Residual risks
+
+| Risk | Why it remains | What to do |
+| --- | --- | --- |
+| Browser DevTools endpoint | The private browser process exposes an unauthenticated loopback TCP port; `--remote-debugging-pipe` cannot be used portably on Windows without unsafe handle inheritance. Mitigations: dedicated profile and process, loopback only, Chromium's Host/Origin checks, session ownership | Do not run untrusted local software on the same account |
+| Same-user processes | A process the user runs (for example through an approved command) can read the IPC token file, which is readable by the same user. A connected window id cannot be taken over | Approve only commands you understand |
+| Instruction files and skills | Skill bodies and instruction files such as `AGENTS.md` are workspace-controlled by design and are shown to clients | Treat an untrusted repository's instructions as untrusted |
+| Extension impersonation | An extension that registers command ids before CodeMCP could receive in-process pairing data only if a bridge command existed; there are none, but the pairing proof stays in the envelope | None required |
+| Listener hardening | The loopback and OAuth origin listeners have no connection cap or header timeout (the origin is reached only through the embedded connector); the named-pipe name is predictable, so a process that squats it before the gateway starts could receive a stale token (the endpoint file is written after the pipe is bound) | Keep the local endpoint off unless needed |
+| Tool-argument validation | The workspace host does not re-validate tool arguments against the schema; the gateway does | None |
+| Check-then-use on links | Editor APIs read by URI, so a link swapped in between the canonical check and the read is not eliminated | Keep untrusted processes away from the workspace |
+
+## Dependencies and supply chain
+
+- `cargo deny check` (advisories, licences, bans, sources) passes with one documented exception: RUSTSEC-2023-0071 (`rsa`
+  0.9, Marvin timing side channel) is a **dev-dependency** used to generate throw-away keys in tests; the shipped verifier uses
+  patched `rsa` 0.10 through `jsonwebtoken` and only verifies public-key signatures.
+- `pnpm audit --prod` reports nothing. `pnpm audit` reports two moderate `minimatch` advisories inside `@vscode/vsce`
+  (packaging tool, not shipped).
+- Shipped JavaScript is bundled from first-party sources only (no third-party runtime npm packages). The SBOM
+  (`dist-vsix/SBOM.cdx.json`) lists the Rust crates in the shipped binaries with versions and licences.
+- The browser is never bundled or downloaded: the user installs one. There is no `cloudflared`: the Cloudflare connector is
+  built into the gateway and no executable is installed, downloaded or spawned for it. Platform binaries are covered by SHA-256 checksums of the VSIX files; **packages are not signed**.
+
+## Secrets and private data
+
+- Credentials: OpenAI key in SecretStorage and an HTTP header only; Cloudflare tunnel token in SecretStorage and gateway memory
+  only (never argv, a child environment, settings or logs); MCP bearer tokens in a user-only state file. None is written to settings,
+  logs, audit records, diagnostics or error messages. There is no telemetry.
+- `scripts/verify-vsix.mjs` scans every file of every VSIX, binaries included, for developer paths, user directories,
+  API-key, private-key, JWT patterns and release builds remap build paths.
+- The copied diagnostics keep their line structure but drop local paths, URL queries and token-like strings.
+
+## Revocation and deletion
+
+Removing a credential command deletes the secret; disabling a tunnel stops it; "Close All Browser Sessions" ends every
+browser session; memory entries can be deleted individually and the memory database is private extension storage that the
+user can delete (`docs/reference/storage.md`).
+
+## Reporting
+
+Report suspected vulnerabilities privately to the repository owner rather than in a public issue.

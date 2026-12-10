@@ -1,1 +1,0 @@
-{ "name": "spike-ib-live", "publisher": "spike", "version": "0.0.1", "engines": { "vscode": "^1.93.0" }, "main": "./extension.js", "extensionKind": ["workspace", "ui"], "activationEvents": ["onStartupFinished"], "capabilities": { "untrustedWorkspaces": { "supported": true } } }

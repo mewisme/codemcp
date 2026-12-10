@@ -1,1 +1,0 @@
-{ "name": "spike-ib", "publisher": "spike", "version": "0.0.0", "engines": { "vscode": "^1.93.0" }, "main": "./extension.js", "activationEvents": ["onStartupFinished"] }

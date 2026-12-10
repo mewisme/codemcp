@@ -1,5 +1,5 @@
-//! Native workspace module. Phase 1 scope: build info and envelope validation through the shared
-//! protocol crate. Workspace core (context, memory, skills, agents) is added by later phases.
+//! Native workspace module: the NAPI surface used by the workspace side of the extension (envelope validation through the
+//! shared protocol crate, edit, AST, Git, memory and the chat-task engine).
 // `#[napi]` expands to FFI glue that needs `unsafe`; none of our own code does (denied workspace-wide).
 #![allow(missing_docs, unsafe_code)]
 

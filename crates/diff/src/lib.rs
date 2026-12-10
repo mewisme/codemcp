@@ -1,7 +1,7 @@
 //! jsdiff-compatible diff primitives without an FFI dependency.
 //!
 //! Derived from the `diff` crate of can1357/oh-my-pi at commit 9fb37e220c7933149cbd452816ec70d8acda9265 (MIT; see
-//! `docs/audit/upstream-sources.md`). Changes: line tokenization uses `split_inclusive` because the SIMD tokenizer needs a
+//! `docs/development/upstream-sources.md`). Changes: line tokenization uses `split_inclusive` because the SIMD tokenizer needs a
 //! nightly compiler, and `unified_diff` renders hunks as git-style text.
 //!
 //! The Myers O(ND) core and line, word, and structured-patch helpers preserve

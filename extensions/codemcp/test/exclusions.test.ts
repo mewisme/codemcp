@@ -9,7 +9,7 @@ const root = resolve(dirname(fileURLToPath(import.meta.url)), "../../..");
 
 function walk(dir: string, out: string[] = []): string[] {
   for (const name of readdirSync(dir)) {
-    if (["node_modules", "target", "dist", "bin", "native", ".git", ".vscode-test", "dist-vsix", "spikes", ".local"].includes(name)) continue;
+    if (["node_modules", "target", "dist", "bin", "native", ".git", ".vscode-test", "dist-vsix", ".local"].includes(name)) continue;
     const p = join(dir, name);
     if (statSync(p).isDirectory()) walk(p, out);
     else if (/\.(rs|ts|cjs|mjs|json|toml)$/.test(name) && !/(^|[\\/])(exclusions\.test\.ts|pnpm-lock\.yaml)$/.test(p)) out.push(p);

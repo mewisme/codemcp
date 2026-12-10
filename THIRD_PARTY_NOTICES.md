@@ -2,7 +2,7 @@
 
 CodeMCP is MIT licensed (`LICENSE`). Parts of it were derived from other projects; their licences and copyright
 notices are reproduced here and in the crate directories named below. The machine-readable inventory, with exact
-upstream commits and a description of every change, is `docs/audit/upstream-sources.md`.
+upstream commits and a description of every change, is `docs/development/upstream-sources.md`.
 
 ## Oh My Pi (`can1357/oh-my-pi`), MIT
 
