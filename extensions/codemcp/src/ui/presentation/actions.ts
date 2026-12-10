@@ -2,11 +2,11 @@
 // the host maps the id to an extension command here. The page can never name a command, a gateway method or a path, and every
 // command it reaches asks for the same confirmations as when started from the sidebar or the Command Palette.
 
-export const ROUTES = ["overview", "operations", "permissions", "connections", "authentication", "agents", "managed", "providers", "browser", "diagnostics", "settings", "tools.activity", "tools.reviews", "tools.changes", "tools.capabilities", "tools.skills", "tools.memory"] as const;
+export const ROUTES = ["overview", "operations", "permissions", "connections", "authentication", "agents", "managed", "providers", "browser", "diagnostics", "settings", "runtimes", "tools.activity", "tools.reviews", "tools.changes", "tools.capabilities", "tools.skills", "tools.memory"] as const;
 export type Route = (typeof ROUTES)[number];
 export const isRoute = (v: unknown): v is Route => typeof v === "string" && (ROUTES as readonly string[]).includes(v);
 
-export type TargetKind = "agent" | "provider" | "operation" | "mode" | "authMode" | "grant" | "managedAgent" | "change";
+export type TargetKind = "agent" | "provider" | "operation" | "mode" | "authMode" | "grant" | "managedAgent" | "change" | "asset" | "kernel";
 /** The permission presets the gateway knows (`policy.get` lists the same ids); a button may name only one of these. */
 export const MODE_IDS = ["read_only", "ask", "auto_execute", "trusted_workspace", "full_control"] as const;
 export type ModeId = (typeof MODE_IDS)[number];
@@ -83,6 +83,13 @@ export const ACTIONS = {
   "managed.setMaxAgents": cmd("codemcp.managed.setMaxAgents"),
   "managed.cancel": cmd("codemcp.managed.cancel", "managedAgent"),
   "managed.copyResult": cmd("codemcp.managed.copyResult", "managedAgent"),
+  "runtimes.retry": cmd("codemcp.runtimes.retry", "asset"),
+  "runtimes.reinstall": cmd("codemcp.runtimes.reinstall", "asset"),
+  "runtimes.rollback": cmd("codemcp.runtimes.rollback", "asset"),
+  "runtimes.cleanup": cmd("codemcp.runtimes.cleanup", "asset"),
+  "runtimes.cancelInstall": cmd("codemcp.runtimes.cancelInstall", "asset"),
+  "runtimes.stopKernel": cmd("codemcp.runtimes.stopKernel", "kernel"),
+  "runtimes.resetKernel": cmd("codemcp.runtimes.resetKernel", "kernel"),
   "memory.manage": cmd("codemcp.memory.manage"),
   "context.debug": cmd("codemcp.context.debug"),
   "audit.open": cmd("codemcp.showAuditLog"),

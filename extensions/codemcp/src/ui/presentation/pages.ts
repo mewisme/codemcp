@@ -11,6 +11,7 @@ import { managedBlocks } from "./managed-page.js";
 import { authenticationBlocks, oauthView, type AuthTab } from "./oauth-page.js";
 import { connectionsBlocks, type ConnTab } from "./connections-page.js";
 import { settingsBlocks } from "./settings-page.js";
+import { runtimesBlocks } from "./runtimes-page.js";
 import { agentSummaries, approvalsWaiting, browserSummary, connectionSummaries, gatewaySummary, groupLabel, modeWords, nextAction, operationsView, policyView, providerSummaries, readiness, workspaceSummary, type AgentGroup, type AgentSummary, type Summary } from "./selectors.js";
 import type { Topic } from "./store.js";
 
@@ -43,6 +44,7 @@ export function titleOf(route: Route): string {
     case "connections": return tr("Connections");
     case "authentication": return tr("Authentication");
     case "settings": return tr("Settings");
+    case "runtimes": return tr("Runtimes & Assets");
     case "agents": return tr("Chat Tasks");
     case "managed": return tr("Managed Agents");
     case "providers": return tr("Providers");
@@ -78,6 +80,14 @@ function operationsStatus(st: UiState): { status: string; tone: Tone; icon: stri
   return o.running > 0 ? { status: tr("{0} running", o.running), tone: o.blocking > 0 ? "warn" : "neutral", icon: "sync" } : { status: tr("Nothing running"), tone: "ok", icon: "pass" };
 }
 
+/** One line for the Runtimes & Assets card: only what the workspace host reported. */
+function runtimesStatus(st: UiState): string {
+  const f = st.runtimes;
+  if (!f) return tr("Open it to check");
+  const ready = f.runtimes.filter((r) => r.state === "ready").length;
+  return tr("{0} of {1} runtimes ready", ready, f.runtimes.length);
+}
+
 export function shellOf(st: UiState, route: Route): Shell {
   const r = readiness(st);
   const w = workspaceSummary(st.snapshot);
@@ -103,7 +113,7 @@ export function shellOf(st: UiState, route: Route): Shell {
     nav: [
       { label: tr("Core"), items: [item("overview", "home"), item("operations", "pulse", waiting, waiting === 1 ? tr("1 approval waiting") : tr("{0} approvals waiting", waiting)), item("permissions", "shield"), item("connections", "plug"), item("authentication", "key", oauthView(st).pending, oauthView(st).pending === 1 ? tr("1 OAuth connection awaiting approval") : tr("{0} OAuth connections awaiting approval", oauthView(st).pending))] },
       { label: tr("Integrations"), items: [item("agents", "comment-discussion", needs, needs === 1 ? tr("1 needs you") : tr("{0} need you", needs)), item("managed", "robot"), item("providers", "account"), item("browser", "browser")] },
-      { label: tr("Advanced"), items: [item("settings", "settings-gear"), item("tools.activity", "tools"), item("diagnostics", "debug-alt")] },
+      { label: tr("Advanced"), items: [item("settings", "settings-gear"), item("runtimes", "server-process"), item("tools.activity", "tools"), item("diagnostics", "debug-alt")] },
     ],
   };
 }
@@ -159,6 +169,7 @@ function overview(st: UiState): Block[] {
   blocks.push({ t: "heading", text: tr("Advanced"), level: 2 });
   blocks.push({ t: "cards", label: tr("Advanced"), items: [
     { title: tr("Tools & Data"), route: "tools.activity", icon: "tools", status: tr("Activity, reviews, skills, memory"), tone: "neutral", text: tr("Everything that used to have its own list in the sidebar.") },
+    { title: tr("Runtimes & Assets"), route: "runtimes", icon: "server-process", status: runtimesStatus(st), tone: st.runtimes?.runtimes.every((r) => r.state === "ready") === true ? "ok" : "neutral", text: tr("What eval runs on, the programs CodeMCP downloaded and the running kernels.") },
     { title: tr("Diagnostics"), route: "diagnostics", icon: "debug-alt", status: issues === 0 ? tr("No problems found") : tr("{0} to look at", issues), tone: issues === 0 ? "ok" : "warn", text: tr("Versions, protocol, native module and recent requests.") },
   ] });
   blocks.push({ t: "disclosure", summary: tr("Words used in CodeMCP"), open: false, blocks: [{ t: "terms", items: vocabulary() }] });
@@ -438,6 +449,7 @@ export function pageOf(route: Route, st: UiState, v: ViewState, forms: Forms = n
       case "connections": return connectionsBlocks(st, v.connTab, forms);
       case "authentication": return authenticationBlocks(st, v.authTab);
       case "settings": return settingsBlocks(v.settingsQuery, forms);
+      case "runtimes": return runtimesBlocks(st, forms);
       case "diagnostics": return diagnostics(st);
       case "tools.activity": return activity(st, v);
       case "tools.reviews": return reviews(st);
@@ -463,6 +475,7 @@ export function topicsFor(route: Route): Topic[] {
     case "connections": return ["info"];
     case "authentication": return ["info", "oauth", "oauthGrants"];
     case "settings": return [];
+    case "runtimes": return ["runtimes"];
     case "diagnostics": return ["info", "providers"];
     case "tools.activity": return ["audit"];
     case "tools.reviews": return ["work"];

@@ -4,7 +4,7 @@
 import { tr } from "../../i18n.js";
 import type { Block, Forms } from "./blocks.js";
 
-export const SETTINGS_FORMS = ["settings.general", "settings.connections", "settings.browser", "settings.legacy"] as const;
+export const SETTINGS_FORMS = ["settings.general", "settings.runtimes", "settings.connections", "settings.browser", "settings.legacy"] as const;
 
 export function settingsBlocks(query: string, forms: Forms): Block[] {
   const blocks: Block[] = [

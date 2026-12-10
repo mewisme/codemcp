@@ -21,6 +21,8 @@ export function knownTarget(kind: TargetKind, command: string, target: string, s
     case "mode": return isModeId(target);
     case "authMode": return isAuthMode(target);
     case "grant": return GRANT_ID.test(target) && st.oauthGrants?.grants.some((g) => g.id === target) === true;
+    case "asset": return st.runtimes?.assets.some((a) => a.id === target) === true;
+    case "kernel": return st.runtimes?.kernels.some((k) => k.kernelId === target) === true;
     case "managedAgent": return isManagedAgentId(target) && (st.managedAgents?.agents.some((a) => a.id === target) === true || st.managedDetail?.id === target);
   }
 }

@@ -9,11 +9,12 @@ import { PAGE_LIMIT, parseManagedAgent, parseManagedAgentPage, parseManagedStatu
 import { parseGrantPage, parseOAuthStatus, PAGE_SIZE, type OAuthTestResult } from "../oauth.js";
 import type { AgentRow, AuditRow, BrowserStatus, Features, GatewayApproval, GatewayInfo, CapabilitiesFacts, ChangesFacts, MemoryRow, OperationView, OperationsFacts, PolicyFacts, ProviderRow, SkillRow, UiState, WorkOverview, ApprovalRecord, Pending } from "../models.js";
 import type { Snapshot } from "../status.js";
+import type { RuntimesFacts } from "../../workspace/runtimes-facts.js";
 
-export type Topic = "info" | "providers" | "agents" | "work" | "changes" | "capabilities" | "audit" | "skills" | "memory" | "operations" | "policy" | "approvals" | "oauth" | "oauthGrants" | "managed" | "managedDetail";
-export const TOPICS: readonly Topic[] = ["info", "providers", "agents", "work", "changes", "capabilities", "audit", "skills", "memory", "operations", "policy", "approvals", "oauth", "oauthGrants", "managed", "managedDetail"];
+export type Topic = "info" | "providers" | "agents" | "work" | "changes" | "capabilities" | "audit" | "skills" | "memory" | "operations" | "policy" | "approvals" | "oauth" | "oauthGrants" | "managed" | "managedDetail" | "runtimes";
+export const TOPICS: readonly Topic[] = ["info", "providers", "agents", "work", "changes", "capabilities", "audit", "skills", "memory", "operations", "policy", "approvals", "oauth", "oauthGrants", "managed", "managedDetail", "runtimes"];
 /** How often a visible topic is asked again (milliseconds). Nothing is polled while nothing shows it. */
-export const CADENCE: Record<Topic, number> = { agents: 3000, providers: 5000, info: 5000, work: 5000, changes: 3000, capabilities: 15000, audit: 5000, skills: 15000, memory: 15000, operations: 3000, policy: 15000, approvals: 5000, oauth: 5000, oauthGrants: 5000, managed: 5000, managedDetail: 3000 };
+export const CADENCE: Record<Topic, number> = { agents: 3000, providers: 5000, info: 5000, work: 5000, changes: 3000, capabilities: 15000, audit: 5000, skills: 15000, memory: 15000, operations: 3000, policy: 15000, approvals: 5000, oauth: 5000, oauthGrants: 5000, managed: 5000, managedDetail: 3000, runtimes: 3000 };
 
 export interface StoreDeps {
   snapshot(): Snapshot;
@@ -49,6 +50,7 @@ type Data = {
   managed?: UiState["managed"]; managedError?: string;
   managedAgents?: UiState["managedAgents"]; managedAgentsError?: string;
   managedDetail?: UiState["managedDetail"]; managedDetailError?: string;
+  runtimes?: UiState["runtimes"]; runtimesError?: string;
 };
 
 export class PresentationStore {
@@ -196,7 +198,7 @@ export class PresentationStore {
     Object.assign(this.data, patch);
     // A running operation's duration and last-update time move on every poll; they are not a change worth redrawing for
     // (the pages show ages coarsely and derive them from the start time).
-    const quiet = topic === "operations" ? (k: string, v: unknown): unknown => (k === "durationMs" || k === "updatedAt" ? undefined : v) : undefined;
+    const quiet = topic === "operations" ? (k: string, v: unknown): unknown => (k === "durationMs" || k === "updatedAt" ? undefined : v) : topic === "runtimes" ? (k: string, v: unknown): unknown => (k === "ageMs" || k === "idleMs" ? undefined : v) : undefined;
     const next = JSON.stringify(this.keys(topic).map((k) => (this.data as Record<string, unknown>)[k] ?? null), quiet);
     if (this.sig.get(topic) !== next) { this.sig.set(topic, next); changed.add(topic); }
   }
@@ -219,6 +221,7 @@ export class PresentationStore {
       case "oauthGrants": return ["oauthGrants", "oauthGrantsError"];
       case "managed": return ["managed", "managedError", "managedAgents", "managedAgentsError"];
       case "managedDetail": return ["managedDetail", "managedDetailError"];
+      case "runtimes": return ["runtimes", "runtimesError"];
     }
   }
 
@@ -240,6 +243,7 @@ export class PresentationStore {
       case "oauthGrants": return { oauthGrantsError: why };
       case "managed": return { managedError: why };
       case "managedDetail": return { managedDetailError: why };
+      case "runtimes": return { runtimesError: why };
     }
   }
 
@@ -309,6 +313,7 @@ export class PresentationStore {
           return { managed: status, managedAgentsError: err(e) };
         }
       }
+      case "runtimes": return { runtimes: (await this.d.host("inspect.runtimes", {})) as unknown as RuntimesFacts };
       case "managedDetail": {
         const id = this.managedSelected;
         if (id === undefined) return {};

@@ -118,5 +118,22 @@
   "config.providers.verifyInContext.description": "Cho phép \"Kiểm tra\" chỉ đọc, bên trong tab đăng nhập bạn đang mở, xem ô soạn thảo trò chuyện của tài khoản đã đăng nhập có hiển thị hay không (bốn dữ kiện có/không: không có nội dung trang, không cookie, không token). Tắt để coi mọi nhà cung cấp là chưa xác minh cho đến khi bạn quyết định.",
   "config.section.3.title": "CodeMCP: Tác vụ trò chuyện",
   "config.ast.downloadGrammars.description": "Cho phép tải các ngữ pháp tìm kiếm cấu trúc cho các ngôn ngữ ít phổ biến từ bản phát hành stencil-hq/wasm-grammars đã được ghim, khi một tác nhân yêu cầu và bạn đồng ý. Chỉ yêu cầu mô-đun; không gửi dữ liệu dự án. Tắt để giữ chế độ ngoại tuyến.",
-  "config.assets.autoDownload.description": "Tải về nền các chương trình thời gian chạy mà CodeMCP cần (hiện là Bun, từ bản phát hành oven-sh/bun chính thức trên GitHub) vào vùng lưu trữ riêng của tiện ích sau khi khởi động. Mỗi bản tải về được đối chiếu với SHA-256 mà GitHub công bố. Tắt để giữ chế độ ngoại tuyến; các phiên bản đã cài vẫn dùng được."
+  "config.assets.autoDownload.description": "Tải về nền các chương trình thời gian chạy mà CodeMCP cần (hiện là Bun, từ bản phát hành oven-sh/bun chính thức trên GitHub) vào vùng lưu trữ riêng của tiện ích sau khi khởi động. Mỗi bản tải về được đối chiếu với SHA-256 mà GitHub công bố. Tắt để giữ chế độ ngoại tuyến; các phiên bản đã cài vẫn dùng được.",
+  "command.runtimes.retry.title": "Thử lại tải môi trường chạy",
+  "command.runtimes.reinstall.title": "Cài lại môi trường chạy…",
+  "command.runtimes.rollback.title": "Quay về phiên bản môi trường chạy trước…",
+  "command.runtimes.cleanup.title": "Dọn các phiên bản môi trường chạy cũ…",
+  "command.runtimes.cancelInstall.title": "Hủy tải môi trường chạy",
+  "command.runtimes.stopKernel.title": "Dừng kernel eval…",
+  "command.runtimes.resetKernel.title": "Đặt lại kernel eval…",
+  "config.assets.updateCheckIntervalHours.description": "Số giờ một bản phát hành mới nhất đã tra cứu của chương trình tải về (Bun) được tin cậy trước khi hỏi lại GitHub. Chỉ áp dụng cho kênh mới nhất.",
+  "config.assets.maxCacheSizeMB.description": "Tổng dung lượng tối đa, tính bằng MB, của các phiên bản chương trình đã tải về được giữ trong vùng lưu trữ riêng. Các phiên bản cũ vượt mức sẽ bị xóa; phiên bản đang dùng và phiên bản trước đó luôn được giữ.",
+  "config.eval.bun.enabled.description": "Cho phép công cụ eval chạy JavaScript và TypeScript trong một kernel Bun được giữ lại. Bun được tải về nền từ bản phát hành oven-sh/bun chính thức. Tắt mục này sẽ dừng các kernel Bun và mọi lượt tải Bun.",
+  "config.eval.bun.releaseChannel.description": "Dùng bản phát hành Bun nào: bản chính thức mới nhất, một phiên bản được ghim chính xác, hoặc chỉ bản đã cài sẵn (không bao giờ tải).",
+  "config.eval.bun.releaseChannel.latest": "Theo bản phát hành chính thức mới nhất, kiểm tra tối đa một lần mỗi khoảng cập nhật.",
+  "config.eval.bun.releaseChannel.pinned": "Cài đúng phiên bản đặt trong codemcp.eval.bun.version.",
+  "config.eval.bun.releaseChannel.installed": "Không bao giờ tải; chỉ dùng phiên bản đã cài.",
+  "config.eval.bun.version.description": "Bản phát hành Bun chính xác cần cài ở kênh được ghim, ví dụ 1.2.3 hoặc bun-v1.2.3.",
+  "config.eval.python.enabled.description": "Cho phép công cụ eval chạy Python trong một kernel được giữ lại trên Python 3 do bạn tự cài. CodeMCP không bao giờ cài Python. Tắt mục này sẽ dừng các kernel Python.",
+  "config.eval.python.interpreter.description": "Đường dẫn đầy đủ của chương trình Python cần dùng. Để trống sẽ tự tìm (môi trường đang hoạt động, .venv của dự án, rồi Python của hệ thống). Đường dẫn được kiểm tra khi dùng Python; trang Runtimes & Assets hiển thị kết quả."
 }

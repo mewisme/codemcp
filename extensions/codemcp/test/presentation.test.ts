@@ -306,9 +306,9 @@ describe("every Control Center page is built from state, never from demo content
       expect(shell.nav.map((g) => [g.label, g.items.map((n) => n.route)])).toEqual([
         ["Core", ["overview", "operations", "permissions", "connections", "authentication"]],
         ["Integrations", ["agents", "managed", "providers", "browser"]],
-        ["Advanced", ["settings", "tools.activity", "diagnostics"]],
+        ["Advanced", ["settings", "runtimes", "tools.activity", "diagnostics"]],
       ]);
-      expect(shell.nav.map((g) => g.items.map((n) => n.label))).toEqual([["Overview", "Operations", "Permissions", "Connections", "Authentication"], ["Chat Tasks", "Managed Agents", "Providers", "Browser"], ["Settings", "Tools & Data", "Diagnostics"]]);
+      expect(shell.nav.map((g) => g.items.map((n) => n.label))).toEqual([["Overview", "Operations", "Permissions", "Connections", "Authentication"], ["Chat Tasks", "Managed Agents", "Providers", "Browser"], ["Settings", "Runtimes & Assets", "Tools & Data", "Diagnostics"]]);
       const current = shell.nav.flatMap((g) => g.items).filter((n) => n.active);
       expect(current, route).toHaveLength(1);
       expect(current[0]!.route).toBe(route.startsWith("tools.") ? "tools.activity" : route);

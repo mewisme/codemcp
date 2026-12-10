@@ -74,7 +74,7 @@ try {
   await setFixture(ed, { ...fx, audit, memory: [{ id: "m1", scope: "workspace", kind: "fact", text: "The build uses pnpm and Rust 1.100; run the host suite before committing.", source: "user", principal: "u", confidence: 1, verified: true, createdAtUnixMs: NOW - 86_400_000 }, { id: "m2", scope: "workspace", kind: "preference", text: "Prefers small commits with a scope", source: "chatgpt-connector", principal: "p", confidence: 0.6, verified: false, createdAtUnixMs: NOW - 3_600_000 }], skills: { list: [{ name: "release-notes", description: "Writes release notes from the changelog and merged pull requests", scope: "project", location: "x", shadows: ["personal"], userInvocable: true, disableModelInvocation: false }, { name: "triage", description: "Sorts incoming issues by severity", scope: "personal", location: "y", shadows: [], userInvocable: false, disableModelInvocation: true }], problems: [{ location: "z", reason: "no frontmatter in SKILL.md" }] }, work: { reviews: [{ id: "review-1", description: "working tree against HEAD", head: "abc1234", mode: "static-only", counts: { P0: 0, P1: 1, P2: 2, P3: 0 }, reviewers: { started: 0, collected: 0, failed: 0 } }], experiments: [{ id: "exp-1", name: "parser speed", metric: { name: "ms", direction: "min" }, baseSha: "abc1234", environment: {}, labels: [{ label: "baseline", state: "complete", measured: 5, expected: 5, median: 102.3, cv: 0.02, patchFiles: 0 }] }] } });
   const navTo = async (route) => {
     // the way a user does: press the matching button in the page's navigation
-    const label = { overview: "Overview", agents: "Chat Tasks", providers: "Providers", browser: "Browser", connections: "Connections", diagnostics: "Diagnostics", "tools.activity": "Tools & Data", "tools.reviews": "Reviews & Experiments", "tools.skills": "Skills", "tools.memory": "Memory" }[route];
+    const label = { overview: "Overview", agents: "Chat Tasks", providers: "Providers", browser: "Browser", connections: "Connections", diagnostics: "Diagnostics", runtimes: "Runtimes & Assets", "tools.activity": "Tools & Data", "tools.reviews": "Reviews & Experiments", "tools.skills": "Skills", "tools.memory": "Memory" }[route];
     // "Tools & Data" is one entry in the navigation; its sections are the tabs on each of its pages.
     const selector = route.startsWith("tools.") && route !== "tools.activity" ? ".tab" : ".nav-item";
     const p = await pageSession(ed);
@@ -99,6 +99,24 @@ try {
   await setFixture(ed, { ...fx, snapshot: { openai: { enabled: true, tunnelId: "tun_demo", hasCredential: true, state: "authFailed", rejectedStatus: 401 }, cloudflare: { namedEnabled: false, hasNamedToken: true, named: { configured: false }, quick: { configured: true, state: "running", url: "https://random-words.trycloudflare.com" } } } });
   await navTo("connections");
   await shot("24-connections-authfailed-quick-cc-fx-dark-1440x900");
+
+  // ---- Runtimes & Assets (fixtures: the host's real answer depends on this machine)
+  const bunReady = { id: "bun", state: "ready", channel: "latest", target: "windows-x64", active: { tag: "bun-v1.4.5", version: "1.4.5", size: 98_000_000, installedAt: NOW - 7_200_000 }, previous: { tag: "bun-v1.4.4", version: "1.4.4", size: 97_000_000, installedAt: NOW - 864_000_000 }, installedCount: 2, provenance: { level: "github-digest", signed: false, source: "github.com/oven-sh/bun", tag: "bun-v1.4.5", assetName: "bun-windows-x64.zip", archiveSha256: "ab".repeat(32), stale: false }, lastCheckedAt: NOW - 600_000, can: { retry: "alreadyReady", reinstall: null, rollback: null, cleanup: null } };
+  const rtBase = { platform: "win32-x64", remote: null, trusted: true, activation: true, settings: { autoDownload: true, updateCheckIntervalHours: 24, maxCacheSizeMB: 600, bun: { enabled: true, channel: "latest", tag: "" }, python: { enabled: true, customInterpreter: false }, problems: [] }, assets: [bunReady], runtimes: [{ runtime: "python", state: "ready", version: "3.12.4", source: "project", venv: true }, { runtime: "bun", state: "ready", version: "1.4.5" }], kernels: [{ kernelId: "ek-0123456789abcdef", runtime: "python", state: "running", persistent: true, ageMs: 540_000, idleMs: 0, cellRunning: true, queued: 1 }, { kernelId: "ek-fedcba9876543210", runtime: "bun", state: "ready", persistent: true, ageMs: 3_600_000, idleMs: 120_000, cellRunning: false, queued: 0 }], pending: [], grammars: { release: "r1", total: 42, linked: 12, installed: 3, notInstalled: 27, invalid: 0, downloadsAllowed: true } };
+  await setFixture(ed, { ...fx, runtimes: rtBase });
+  await navTo("runtimes");
+  await shot("25-runtimes-ready-kernels-fx-dark-1440x900");
+  const busy = { can: { retry: "busy", reinstall: "busy", rollback: "busy", cleanup: "busy" } };
+  await setFixture(ed, { ...fx, runtimes: { ...rtBase, kernels: [], assets: [{ ...bunReady, state: "downloading", active: undefined, previous: undefined, provenance: undefined, installedCount: 0, progress: { phase: "downloading", receivedBytes: 31_000_000, totalBytes: 98_000_000, bytesPerSecond: 4_200_000 }, ...busy }], runtimes: [rtBase.runtimes[0], { runtime: "bun", state: "provisioning", reason: "the JavaScript runtime is being installed" }], pending: [{ id: "bun", summary: "Installing bun", state: "running", startedAt: NOW - 8000 }] } });
+  await shot("26-runtimes-provisioning-fx-dark-1440x900");
+  await setFixture(ed, { ...fx, runtimes: { ...rtBase, kernels: [], assets: [{ ...bunReady, state: "failed", offline: true, active: undefined, previous: undefined, provenance: undefined, installedCount: 0, error: { code: "network", message: "GitHub could not be reached" }, can: { retry: null, reinstall: null, rollback: "noPrevious", cleanup: null } }], runtimes: [{ runtime: "python", state: "unavailable", reason: "no Python 3.9 or newer was found" , retryable: true }, { runtime: "bun", state: "unavailable", reason: "the JavaScript runtime is not installed and could not be downloaded (offline?)", retryable: true }] } });
+  await shot("27-runtimes-offline-no-python-fx-dark-1440x900");
+  await setFixture(ed, { ...fx, runtimes: null, runtimesError: null });
+  await shot("28-runtimes-no-host-fx-dark-1440x900");
+  await setTheme(ed, "hc");
+  await setFixture(ed, { ...fx, runtimes: rtBase });
+  await shot("29-runtimes-ready-fx-hc-1440x900");
+  await setTheme(ed, "dark");
 
   // ---- themes and widths of the Control Center (overview + agents)
   await setFixture(ed, fx);

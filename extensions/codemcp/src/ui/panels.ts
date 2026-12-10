@@ -19,6 +19,8 @@ import { agentSummary, approvalsWaiting, modeWords, operationRow, operationsView
 import { agentRows, providerRows, workspaceRows, type Node } from "./presentation/sidebar.js";
 import { providerName } from "./presentation/copy.js";
 import { PresentationStore, TOPICS, type Topic } from "./presentation/store.js";
+import { runtimeAction, type RuntimesFlowDeps } from "./runtimes-flow.js";
+import type { RuntimeAction } from "../workspace/runtimes-facts.js";
 import { chooseMode, setMode, stopOperation, type Choice, type FlowDeps as OpsFlowDeps } from "./operations-flow.js";
 import { choosePick, confirmPick, vscodeFlowUi } from "./flow-vscode.js";
 import type { Snapshot } from "./status.js";
@@ -210,6 +212,18 @@ export function registerPanels(context: vscode.ExtensionContext, d: PanelDeps): 
   };
   /** The agent id a command was run with: a Control Center button's target, a sidebar row's ref, or nothing (a Command Palette run). */
   const managedId = (arg: unknown): string | undefined => { const id = idOf(arg); return id !== undefined && isManagedAgentId(id) ? id : undefined; };
+  const runtimesFlow: RuntimesFlowDeps = {
+    host: d.host,
+    ui: { confirm: (message, detail, button) => confirmPick(message, detail, button), info: (m) => { void vscode.window.showInformationMessage(tr("CodeMCP: {0}", m)); }, warn: (m) => { void vscode.window.showWarningMessage(tr("CodeMCP: {0}", m)); } },
+    facts: () => store.state().runtimes,
+    refresh: () => store.fetch(["runtimes", "operations"]),
+  };
+  /** A Runtimes & Assets command: the target is a button's id (Bun for a Command Palette run); the flow checks it against the page's facts before asking the host. */
+  const runtimesCommand = (action: RuntimeAction, defaultTarget: string | undefined) => (arg?: unknown) => guard(tr("change the runtimes"), async () => {
+    const target = idOf(arg) ?? defaultTarget;
+    if (target === undefined) throw new Error(tr("choose a kernel on the Runtimes & Assets page"));
+    await runtimeAction(runtimesFlow, action, target);
+  })();
   const after = (t: Topic[]) => async (): Promise<void> => { await store.fetch(t); };
 
   const confirmCancel = async (row: AgentRow): Promise<void> => {
@@ -291,6 +305,13 @@ export function registerPanels(context: vscode.ExtensionContext, d: PanelDeps): 
       if (op) await stopOperation(ops, op);
     })()),
     vscode.commands.registerCommand("codemcp.operations.show", () => center.open("operations")),
+    vscode.commands.registerCommand("codemcp.runtimes.retry", runtimesCommand("retry", "bun")),
+    vscode.commands.registerCommand("codemcp.runtimes.reinstall", runtimesCommand("reinstall", "bun")),
+    vscode.commands.registerCommand("codemcp.runtimes.rollback", runtimesCommand("rollback", "bun")),
+    vscode.commands.registerCommand("codemcp.runtimes.cleanup", runtimesCommand("cleanup", "bun")),
+    vscode.commands.registerCommand("codemcp.runtimes.cancelInstall", runtimesCommand("cancelInstall", "bun")),
+    vscode.commands.registerCommand("codemcp.runtimes.stopKernel", runtimesCommand("stopKernel", undefined)),
+    vscode.commands.registerCommand("codemcp.runtimes.resetKernel", runtimesCommand("resetKernel", undefined)),
     // Opens the editor's own diff of a recorded change. Reached only from the Changes page, which names a file it listed.
     vscode.commands.registerCommand("codemcp.changes.openDiff", (arg?: unknown) => guard(tr("open the comparison"), async () => {
       const ref = idOf(arg);

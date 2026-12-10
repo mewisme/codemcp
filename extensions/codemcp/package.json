@@ -115,6 +115,48 @@
         "icon": "$(stop-circle)"
       },
       {
+        "command": "codemcp.runtimes.retry",
+        "title": "%command.runtimes.retry.title%",
+        "category": "%command.category%",
+        "icon": "$(debug-restart)"
+      },
+      {
+        "command": "codemcp.runtimes.reinstall",
+        "title": "%command.runtimes.reinstall.title%",
+        "category": "%command.category%",
+        "icon": "$(cloud-download)"
+      },
+      {
+        "command": "codemcp.runtimes.rollback",
+        "title": "%command.runtimes.rollback.title%",
+        "category": "%command.category%",
+        "icon": "$(history)"
+      },
+      {
+        "command": "codemcp.runtimes.cleanup",
+        "title": "%command.runtimes.cleanup.title%",
+        "category": "%command.category%",
+        "icon": "$(trash)"
+      },
+      {
+        "command": "codemcp.runtimes.cancelInstall",
+        "title": "%command.runtimes.cancelInstall.title%",
+        "category": "%command.category%",
+        "icon": "$(close)"
+      },
+      {
+        "command": "codemcp.runtimes.stopKernel",
+        "title": "%command.runtimes.stopKernel.title%",
+        "category": "%command.category%",
+        "icon": "$(stop-circle)"
+      },
+      {
+        "command": "codemcp.runtimes.resetKernel",
+        "title": "%command.runtimes.resetKernel.title%",
+        "category": "%command.category%",
+        "icon": "$(discard)"
+      },
+      {
         "command": "codemcp.changes.openDiff",
         "title": "%command.changes.openDiff.title%",
         "category": "%command.category%",
@@ -694,6 +736,62 @@
             "scope": "machine",
             "description": "%config.assets.autoDownload.description%"
           },
+          "codemcp.assets.updateCheckIntervalHours": {
+            "type": "integer",
+            "default": 24,
+            "minimum": 1,
+            "maximum": 720,
+            "scope": "machine",
+            "description": "%config.assets.updateCheckIntervalHours.description%"
+          },
+          "codemcp.assets.maxCacheSizeMB": {
+            "type": "integer",
+            "default": 600,
+            "minimum": 100,
+            "maximum": 20480,
+            "scope": "machine",
+            "description": "%config.assets.maxCacheSizeMB.description%"
+          },
+          "codemcp.eval.bun.enabled": {
+            "type": "boolean",
+            "default": true,
+            "scope": "machine",
+            "description": "%config.eval.bun.enabled.description%"
+          },
+          "codemcp.eval.bun.releaseChannel": {
+            "type": "string",
+            "enum": [
+              "latest",
+              "pinned",
+              "installed"
+            ],
+            "enumDescriptions": [
+              "%config.eval.bun.releaseChannel.latest%",
+              "%config.eval.bun.releaseChannel.pinned%",
+              "%config.eval.bun.releaseChannel.installed%"
+            ],
+            "default": "latest",
+            "scope": "machine",
+            "description": "%config.eval.bun.releaseChannel.description%"
+          },
+          "codemcp.eval.bun.version": {
+            "type": "string",
+            "default": "",
+            "scope": "machine",
+            "description": "%config.eval.bun.version.description%"
+          },
+          "codemcp.eval.python.enabled": {
+            "type": "boolean",
+            "default": true,
+            "scope": "machine",
+            "description": "%config.eval.python.enabled.description%"
+          },
+          "codemcp.eval.python.interpreter": {
+            "type": "string",
+            "default": "",
+            "scope": "machine",
+            "description": "%config.eval.python.interpreter.description%"
+          },
           "codemcp.ast.downloadGrammars": {
             "type": "boolean",
             "default": true,
@@ -708,6 +806,14 @@
       "commandPalette": [
         {
           "command": "codemcp.changes.openDiff",
+          "when": "false"
+        },
+        {
+          "command": "codemcp.runtimes.stopKernel",
+          "when": "false"
+        },
+        {
+          "command": "codemcp.runtimes.resetKernel",
           "when": "false"
         }
       ],

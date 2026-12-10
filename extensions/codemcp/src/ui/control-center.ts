@@ -138,7 +138,7 @@ export class ControlCenter implements vscode.Disposable, vscode.WebviewPanelSeri
 
   /** The forms the current page shows, resolved now (values, origins, whether a secret is stored; never a secret value). */
   private async formsFor(route: Route, view: ViewState): Promise<Map<string, ResolvedForm>> {
-    const ids: string[] = route === "connections" ? [FORM_OF_TAB[view.connTab]].flatMap((x) => (x ? [x] : [])) : route === "settings" ? [...SETTINGS_FORMS] : route === "browser" ? ["settings.browser"] : route === "managed" ? ["managed.config"] : route === "providers" ? ["settings.providers"] : [];
+    const ids: string[] = route === "connections" ? [FORM_OF_TAB[view.connTab]].flatMap((x) => (x ? [x] : [])) : route === "settings" ? [...SETTINGS_FORMS] : route === "browser" ? ["settings.browser"] : route === "managed" ? ["managed.config"] : route === "runtimes" ? ["settings.runtimes"] : route === "providers" ? ["settings.providers"] : [];
     const out = new Map<string, ResolvedForm>();
     for (const id of ids) { const f = await this.d.forms.resolve(id, route === "settings" ? view.settingsQuery : ""); if (f) out.set(id, f); }
     return out;

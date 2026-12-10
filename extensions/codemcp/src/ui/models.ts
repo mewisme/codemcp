@@ -5,6 +5,7 @@ import { computeOverall } from "./status.js";
 import type { ManagedAgent, ManagedAgentPage, ManagedStatus } from "./managed.js";
 import type { GrantPage, LocalAuth, OAuthStatus, OAuthTestResult } from "./oauth.js";
 import { tr } from "../i18n.js";
+import type { RuntimesFacts } from "../workspace/runtimes-facts.js";
 
 /** What a component can honestly be. `unsupported` = cannot work here; `notConfigured` = never set up. */
 export type Health = "connected" | "degraded" | "blocked" | "inactive" | "unsupported" | "notConfigured";
@@ -266,6 +267,9 @@ export interface UiState {
   /** `agents.managed.get` of the agent whose details are open. */
   managedDetail?: ManagedAgent | undefined;
   managedDetailError?: string | undefined;
+  /** `inspect.runtimes` of the workspace host; the error is why it could not be read. */
+  runtimes?: RuntimesFacts | undefined;
+  runtimesError?: string | undefined;
   approvals: { pending: Pending[]; history: ApprovalRecord[] };
   features: Features;
   now: number;

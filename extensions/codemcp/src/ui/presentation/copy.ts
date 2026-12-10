@@ -112,6 +112,7 @@ function knownKind(k: string): string | undefined {
     case "chat_task": return tr("Chat task");
     case "eval_kernel": return tr("Code kernel");
     case "eval_cell": return tr("Code cell");
+    case "asset": return tr("Program download");
     case "managed_agent": return tr("Managed agent");
     default: return undefined;
   }

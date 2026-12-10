@@ -12,7 +12,7 @@ import { operationsView, policyView, type OperationRow } from "./selectors.js";
 const MAX_ROWS = 100;
 const diagnosticsButton = (): Button => ({ label: tr("Open diagnostics"), icon: "pulse", route: "diagnostics" });
 
-export const OP_KIND_FILTERS = ["all", "call", "process", "test", "debug", "browser", "chat_task", "managed_agent"] as const;
+export const OP_KIND_FILTERS = ["all", "call", "process", "test", "debug", "browser", "chat_task", "managed_agent", "eval_kernel", "eval_cell", "asset"] as const;
 export const OP_STATE_FILTERS = ["all", "active", "ended", "unknown"] as const;
 function stateFilterLabel(s: string): string {
   switch (s) {
@@ -98,7 +98,7 @@ export function operationsPage(st: UiState, v: ViewState): Block[] {
     blocks.push({
       t: "grid", label: tr("Operations"), head: [tr("Operation"), tr("Kind"), tr("Caller"), tr("Reached through"), tr("State"), tr("Time"), tr("Cancellation"), tr("Confirmed")], rows,
       empty: view.rows.length === 0
-        ? { title: tr("No operations"), text: tr("Nothing is running and nothing has been recorded for this workspace yet. Tool calls, processes, test runs, debug sessions, browser sessions and chat tasks appear here while they run.") }
+        ? { title: tr("No operations"), text: tr("Nothing is running and nothing has been recorded for this workspace yet. Tool calls, processes, test runs, debug sessions, browser sessions, chat tasks, code kernels and program downloads appear here while they run.") }
         : { title: tr("Nothing matches these filters"), text: tr("Choose All kinds and All states to see everything.") },
     });
     if (shown.length > MAX_ROWS) blocks.push({ t: "text", small: true, text: tr("Showing {0} of {1}.", MAX_ROWS, shown.length) });

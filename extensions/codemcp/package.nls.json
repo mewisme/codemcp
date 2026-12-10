@@ -118,5 +118,22 @@
   "config.providers.verifyInContext.description": "Let \"Check\" read, inside your own open sign-in tab, only whether the signed-in chat composer is visible (four yes/no facts: no page text, no cookies, no tokens). Turn off to treat every provider as unverified until you decide.",
   "config.section.3.title": "CodeMCP: Chat tasks",
   "config.ast.downloadGrammars.description": "Allow structural-search grammars for less common languages to be downloaded from the pinned stencil-hq/wasm-grammars release when an agent asks and you approve. Only the module is requested; no project data is sent. Turn off to stay offline.",
-  "config.assets.autoDownload.description": "Download the runtime programs CodeMCP needs (currently Bun, from the official oven-sh/bun GitHub release) into private extension storage in the background after startup. Every download is checked against the SHA-256 that GitHub publishes for it. Turn off to stay offline; versions that are already installed keep working."
+  "config.assets.autoDownload.description": "Download the runtime programs CodeMCP needs (currently Bun, from the official oven-sh/bun GitHub release) into private extension storage in the background after startup. Every download is checked against the SHA-256 that GitHub publishes for it. Turn off to stay offline; versions that are already installed keep working.",
+  "command.runtimes.retry.title": "Retry Runtime Download",
+  "command.runtimes.reinstall.title": "Reinstall Runtime…",
+  "command.runtimes.rollback.title": "Roll Back Runtime…",
+  "command.runtimes.cleanup.title": "Clean Up Old Runtime Versions…",
+  "command.runtimes.cancelInstall.title": "Cancel Runtime Download",
+  "command.runtimes.stopKernel.title": "Stop Eval Kernel…",
+  "command.runtimes.resetKernel.title": "Reset Eval Kernel…",
+  "config.assets.updateCheckIntervalHours.description": "How many hours a looked-up latest release of a downloaded program (Bun) is trusted before GitHub is asked again. Applies to the latest channel only.",
+  "config.assets.maxCacheSizeMB.description": "Largest total size, in MB, of downloaded program versions kept in private storage. Older versions beyond it are removed; the active and the previous version are always kept.",
+  "config.eval.bun.enabled.description": "Allow the eval tool to run JavaScript and TypeScript in a kept Bun kernel. Bun is downloaded in the background from the official oven-sh/bun release. Turning this off stops Bun kernels and any Bun download.",
+  "config.eval.bun.releaseChannel.description": "Which Bun release to use: the latest official release, one exact pinned version, or only what is already installed (never downloads).",
+  "config.eval.bun.releaseChannel.latest": "Follow the newest official release, checked at most once per update interval.",
+  "config.eval.bun.releaseChannel.pinned": "Install exactly the version set in codemcp.eval.bun.version.",
+  "config.eval.bun.releaseChannel.installed": "Never download; use the installed version only.",
+  "config.eval.bun.version.description": "The exact Bun release to install on the pinned channel, for example 1.2.3 or bun-v1.2.3.",
+  "config.eval.python.enabled.description": "Allow the eval tool to run Python in a kept kernel on a Python 3 you installed yourself. CodeMCP never installs Python. Turning this off stops Python kernels.",
+  "config.eval.python.interpreter.description": "Full path of the Python program to use. Empty finds one automatically (the active environment, the project's .venv, then the system Python). The path is checked when Python is used; the Runtimes & Assets page shows the result."
 }

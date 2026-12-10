@@ -1,0 +1,347 @@
+// The Runtimes & Assets page: a page model from fixture data in every state the host can report, the actions it offers, the
+// strict decoding of what the page sends back, and the flow that confirms and validates before the host is asked.
+import { describe, expect, it, vi } from "vitest";
+import { ACTIONS, ROUTES, type Button } from "../src/ui/presentation/actions.js";
+import type { Block, Item } from "../src/ui/presentation/blocks.js";
+import { freshView, pageOf, shellOf, topicsFor } from "../src/ui/presentation/pages.js";
+import { decodeWebviewMessage } from "../src/ui/presentation/protocol.js";
+import { applyUi, knownTarget } from "../src/ui/presentation/targets.js";
+import { PresentationStore, type StoreDeps } from "../src/ui/presentation/store.js";
+import { resultWords, runtimeAction, type RuntimesFlowDeps } from "../src/ui/runtimes-flow.js";
+import type { AssetFact, RuntimesFacts } from "../src/workspace/runtimes-facts.js";
+import { NOW, snap, state } from "./support/ui-state.js";
+
+const ACTIVE = { tag: "bun-v1.4.5", version: "1.4.5", size: 99 * 1024 * 1024, installedAt: NOW - 3 * 3600_000 };
+const PROVENANCE = { level: "github-digest", signed: false, source: "github.com/oven-sh/bun", tag: "bun-v1.4.5", assetName: "bun-windows-x64.zip", archiveSha256: "ab".repeat(32), stale: false };
+const none = { retry: null, reinstall: null, rollback: null, cleanup: null } as const;
+/** A Bun fact; a field given as `undefined` is left out, as the host leaves out what it does not know. */
+const asset = (over: { [K in keyof AssetFact]?: AssetFact[K] | undefined } = {}): AssetFact => {
+  const merged: Record<string, unknown> = { id: "bun", state: "ready", channel: "latest", target: "windows-x64", active: ACTIVE, installedCount: 1, provenance: PROVENANCE, can: { ...none, retry: "alreadyReady", rollback: "noPrevious" }, ...over };
+  for (const k of Object.keys(merged)) if (merged[k] === undefined) delete merged[k];
+  return merged as unknown as AssetFact;
+};
+const facts = (over: Partial<RuntimesFacts> = {}): RuntimesFacts => ({
+  platform: "win32-x64", remote: null, trusted: true, activation: true,
+  settings: { autoDownload: true, updateCheckIntervalHours: 24, maxCacheSizeMB: 600, bun: { enabled: true, channel: "latest", tag: "" }, python: { enabled: true, customInterpreter: false }, problems: [] },
+  assets: [asset()],
+  runtimes: [{ runtime: "python", state: "ready", version: "3.12.4", source: "project", venv: true }, { runtime: "bun", state: "ready", version: "1.4.5" }],
+  kernels: [], pending: [], ...over,
+});
+const page = (runtimes?: RuntimesFacts, extra: Parameters<typeof state>[0] = {}): Block[] => pageOf("runtimes", state({ ...(runtimes ? { runtimes } : {}), ...extra }), freshView()).blocks;
+
+const flat = (bs: Block[]): Block[] => bs.flatMap((b) => (b.t === "disclosure" ? [b, ...flat(b.blocks)] : [b]));
+const text = (bs: Block[]): string => JSON.stringify(bs);
+const banners = (bs: Block[]) => flat(bs).flatMap((b) => (b.t === "banner" ? [b] : []));
+const buttons = (bs: Block[]): Button[] => flat(bs).flatMap((b) => (b.t === "buttons" ? b.items : b.t === "banner" ? (b.actions ?? []) : b.t === "list" ? b.items.flatMap((i) => i.actions ?? []) : []));
+const list = (bs: Block[], label: string): Item[] => { const l = flat(bs).find((b) => b.t === "list" && b.label === label); return l && l.t === "list" ? l.items : []; };
+/** The facts of one section (the blocks after the level-2 heading `of`, up to the next level-2 heading); Bun's by default. */
+const facts_ = (bs: Block[], of = "JavaScript and TypeScript (Bun)"): Record<string, string> => {
+  const from = bs.findIndex((b) => b.t === "heading" && b.level === 2 && b.text === of);
+  const rest = from < 0 ? bs : bs.slice(from + 1);
+  const end = rest.findIndex((b) => b.t === "heading" && b.level === 2);
+  return Object.fromEntries((end < 0 ? rest : rest.slice(0, end)).flatMap((b) => (b.t === "facts" ? b.items.map((i) => [i.k, i.v]) : [])));
+};
+const button = (bs: Block[], label: string): Button => buttons(bs).find((b) => b.label === label)!;
+
+describe("the page is a route of the existing Center", () => {
+  it("is listed, titled, fetches only its own topic and has the same shell as every page", () => {
+    expect(ROUTES).toContain("runtimes");
+    expect(pageOf("runtimes", state(), freshView()).title).toBe("Runtimes & Assets");
+    expect(topicsFor("runtimes")).toEqual(["runtimes"]);
+    for (const route of ROUTES) if (route !== "runtimes") expect(topicsFor(route)).not.toContain("runtimes");
+    expect(shellOf(state(), "runtimes").nav.flatMap((g) => g.items).filter((n) => n.active).map((n) => n.route)).toEqual(["runtimes"]);
+  });
+});
+
+describe("every state the host can report", () => {
+  it("no host: says so, shows no stale facts, offers no action, still shows the help", () => {
+    const bs = page();
+    expect(banners(bs)[0]).toMatchObject({ tone: "warn", title: "The workspace host is not connected" });
+    expect(buttons(bs)).toEqual([]);
+    expect(text(bs)).toContain("Eval runs code with your permissions");
+    expect(text(bs)).not.toContain("Ready");
+  });
+
+  it("a host that failed to answer shows why instead of an empty page", () => {
+    const bs = pageOf("runtimes", state({ runtimesError: "the workspace host did not answer in time" }), freshView()).blocks;
+    expect(banners(bs)[0]).toMatchObject({ title: "The runtimes could not be read", text: "the workspace host did not answer in time" });
+  });
+
+  it("ready: Bun's installed tag, size, verification label exactly as recorded, and the last known good", () => {
+    const bs = page(facts({ assets: [asset({ previous: { ...ACTIVE, tag: "bun-v1.4.4", version: "1.4.4" }, can: { ...none, retry: "alreadyReady" }, lastCheckedAt: NOW - 60_000 })] }));
+    expect(banners(bs)[0]).toMatchObject({ tone: "ok", title: "JavaScript, TypeScript and Python are ready" });
+    expect(facts_(bs)).toMatchObject({
+      Status: "Ready", Channel: "Latest release", "Installed version": "1.4.5 (release bun-v1.4.5)", Size: "99 MB",
+      "Last known good": "1.4.4 (release bun-v1.4.4)", "Publisher signature": expect.stringContaining("Not signed"),
+      Source: "github.com/oven-sh/bun", "Release asset": "bun-windows-x64.zip in bun-v1.4.5", "SHA-256 of the archive": "abababababababab…",
+      Verification: expect.stringContaining("github-digest"),
+    });
+    expect(button(bs, "Roll back…").disabledReason).toBeUndefined();
+    expect(button(bs, "Retry").disabledReason).toContain("installed and ready");
+    expect(button(bs, "Retry").target).toBe("bun");
+    expect(button(bs, "Clean up…").danger).toBe(true);
+  });
+
+  it("a pinned channel shows the pinned tag; the stand-in earlier install is labelled when the network could not be used", () => {
+    const bs = page(facts({ settings: { ...facts().settings, bun: { enabled: true, channel: "pinned", tag: "bun-v1.2.3" } }, assets: [asset({ channel: "pinned", offline: true, provenance: { ...PROVENANCE, stale: true } })] }));
+    expect(facts_(bs)["Channel"]).toBe("Pinned version: bun-v1.2.3");
+    expect(facts_(bs)["Standing in"]).toContain("network could not be used");
+    expect(facts_(bs)["Status"]).toBe("Ready (offline)");
+  });
+
+  it("not installed", () => {
+    const bs = page(facts({ assets: [asset({ state: "missing", active: undefined, provenance: undefined, installedCount: 0, can: { retry: null, reinstall: null, rollback: "noPrevious", cleanup: null } })], runtimes: [{ runtime: "python", state: "ready", version: "3.12.4", source: "system" }, { runtime: "bun", state: "unavailable", reason: "the JavaScript runtime is not installed and could not be downloaded (offline?)", retryable: true }] }));
+    expect(facts_(bs)).toMatchObject({ Status: "Not installed", "Installed version": "None", "Last known good": "No earlier version is kept" });
+    expect(banners(bs)[0]!.title).toBe("Python is ready; JavaScript and TypeScript are not");
+    expect(text(bs)).toContain("JavaScript and TypeScript (Bun) cannot run: the JavaScript runtime is not installed");
+    expect(button(bs, "Retry")).toMatchObject({ primary: true });
+    expect(button(bs, "Roll back…").disabledReason).toBe("There is no earlier version to go back to.");
+  });
+
+  it("provisioning: the phase, progress and speed are shown while downloading and the buttons wait", () => {
+    const bs = page(facts({ assets: [asset({ state: "downloading", active: undefined, provenance: undefined, installedCount: 0, progress: { phase: "downloading", receivedBytes: 22 * 1024 * 1024, totalBytes: 88 * 1024 * 1024, bytesPerSecond: 3 * 1024 * 1024 }, can: { retry: "busy", reinstall: "busy", rollback: "busy", cleanup: "busy" } })], runtimes: [{ runtime: "python", state: "ready", version: "3.12.4" }, { runtime: "bun", state: "provisioning", reason: "the JavaScript runtime is being installed" }], pending: [{ id: "bun", summary: "Installing bun", state: "running", startedAt: NOW - 30_000, progress: { phase: "downloading", receivedBytes: 22 * 1024 * 1024, totalBytes: 88 * 1024 * 1024 } }] }));
+    expect(facts_(bs)).toMatchObject({ Status: "Downloading", Download: "22 MB of 88 MB (25%) · 3.0 MB/s" });
+    for (const label of ["Retry", "Reinstall…", "Roll back…", "Clean up…"]) expect(button(bs, label).disabledReason, label).toContain("install is already running");
+    const pending = list(bs, "Downloads in progress");
+    expect(pending).toHaveLength(1);
+    expect(pending[0]!.actions).toEqual([{ label: "Cancel download", icon: "close", action: "runtimes.cancelInstall", target: "bun" }]);
+    expect(text(bs)).toContain("it is still being installed");
+  });
+
+  it("failed: the error is shown with its code and Retry is the main action", () => {
+    const bs = page(facts({ assets: [asset({ state: "failed", active: undefined, provenance: undefined, installedCount: 0, error: { code: "digest_mismatch", message: "the download did not match the checksum GitHub publishes" }, can: { retry: null, reinstall: null, rollback: "noPrevious", cleanup: null } })] }));
+    expect(banners(bs).find((b) => b.tone === "error")).toMatchObject({ title: "The install failed", text: "the download did not match the checksum GitHub publishes (code: digest_mismatch)" });
+    expect(button(bs, "Retry").primary).toBe(true);
+  });
+
+  it("offline: a warning that says whether anything keeps working", () => {
+    const withBun = page(facts({ assets: [asset({ offline: true, error: { code: "network", message: "x" } })] }));
+    expect(banners(withBun).find((b) => b.title.startsWith("Offline"))!.text).toContain("installed version keeps working");
+    const without = page(facts({ assets: [asset({ state: "failed", active: undefined, provenance: undefined, error: { code: "network", message: "x" } })] }));
+    expect(banners(without).find((b) => b.title.startsWith("Offline"))!.text).toContain("Nothing is installed yet");
+  });
+
+  it("rate-limited: says GitHub's limit and when to try again, from the time the manager gave", () => {
+    const bs = page(facts({ assets: [asset({ state: "failed", error: { code: "rate_limited", message: "x", retryAtMs: NOW + 10 * 60_000 } })] }));
+    expect(banners(bs).find((b) => b.title === "GitHub's rate limit was reached")!.text).toContain("10m 0s");
+  });
+
+  it("unsupported platform: nothing is offered and the reason is the manager's", () => {
+    const bs = page(facts({ platform: "freebsd-x64", assets: [asset({ state: "unsupported", active: undefined, provenance: undefined, installedCount: 0, unsupportedReason: "Bun has no build for freebsd-x64", can: { retry: "unsupported", reinstall: "unsupported", rollback: "unsupported", cleanup: "unsupported" } })], runtimes: [{ runtime: "python", state: "ready", version: "3.12.4" }, { runtime: "bun", state: "unsupported", reason: "this platform has no Bun build" }] }));
+    expect(banners(bs).find((b) => b.title === "Bun is not available on this platform")!.text).toBe("Bun has no build for freebsd-x64");
+    expect(["Retry", "Reinstall…", "Roll back…", "Clean up…"].every((l) => button(bs, l).disabledReason === "There is no build of it for this platform.")).toBe(true);
+    expect(text(bs)).toContain("this platform is not supported");
+    expect(text(bs)).toContain("freebsd-x64");
+  });
+
+  it("Bun turned off in settings", () => {
+    const on = facts();
+    const bs = page({ ...on, settings: { ...on.settings, bun: { ...on.settings.bun, enabled: false } }, assets: [asset({ can: { retry: "turnedOff", reinstall: "turnedOff", rollback: "noPrevious", cleanup: null } })], runtimes: [on.runtimes[0]!, { runtime: "bun", state: "disabled", reason: "turned off in the codemcp.eval.bun.enabled setting" }] });
+    expect(facts_(bs)["Status"]).toBe("Turned off in settings");
+    expect(button(bs, "Reinstall…").disabledReason).toContain("turned off in settings");
+  });
+
+  it("Python: version and where it came from, never a path; unavailable says CodeMCP does not install it", () => {
+    const ok = page(facts());
+    expect(facts_(ok, "Python")).toMatchObject({ Version: "3.12.4", "Found in": "the project's virtual environment", "Interpreter setting": "Empty: found automatically" });
+    const gone = page(facts({ runtimes: [{ runtime: "python", state: "unavailable", reason: "no Python 3.9 or newer was found", retryable: true }, { runtime: "bun", state: "ready", version: "1.4.5" }], settings: { ...facts().settings, python: { enabled: true, customInterpreter: true } } }));
+    expect(banners(gone).find((b) => b.title === "Python is not available")!.text).toBe("no Python 3.9 or newer was found. CodeMCP never installs Python. Install Python 3 yourself or choose an interpreter in settings.");
+    expect(facts_(gone, "Python")["Interpreter setting"]).toContain("only candidate");
+    expect(text(gone)).toContain("Python cannot run: no Python 3.9 or newer was found.");
+  });
+
+  it("an untrusted workspace and a host with no active workspace are stated as reasons", () => {
+    const bs = page(facts({ trusted: false, activation: false }));
+    expect(text(bs)).toContain("This workspace is not trusted");
+    expect(text(bs)).toContain("No workspace is active on this host");
+    expect(list(bs, "Active eval kernels")).toEqual([]);
+  });
+
+  it("settings that were ignored are listed in words", () => {
+    const bs = page(facts({ settings: { ...facts().settings, problems: ["codemcp.assets.maxCacheSizeMB must be a whole number from 100 to 20480; 600 is used"] } }));
+    expect(banners(bs).find((b) => b.title === "Some settings were ignored")!.text).toContain("maxCacheSizeMB");
+  });
+
+  it("a remote host is named: the numbers describe that host", () => {
+    expect(text(page(facts({ platform: "linux-x64", remote: "wsl" })))).toContain("remote (wsl)");
+  });
+
+  it("the grammar summary comes from the host's grammar status", () => {
+    const bs = page(facts({ grammars: { release: "r1", total: 40, linked: 10, installed: 3, notInstalled: 27, invalid: 1, downloadsAllowed: false } }));
+    expect(facts_(bs, "Syntax grammars")).toMatchObject({ Languages: "40", "Built in": "10", "Downloaded and verified": "3", "Not installed": "27", Damaged: "1", Downloads: "Off (setting codemcp.ast.downloadGrammars)" });
+  });
+});
+
+describe("kernels: owner-safe metadata with Stop and Reset", () => {
+  const k = { kernelId: "ek-0123456789abcdef", runtime: "python" as const, state: "running", persistent: true, ageMs: 5 * 60_000, idleMs: 0, cellRunning: true, queued: 1 };
+  it("shows runtime, age and whether a cell runs; Stop and Reset name only the kernel id", () => {
+    const bs = page(facts({ kernels: [k, { ...k, kernelId: "ek-aaaaaaaaaaaaaaaa", runtime: "bun", state: "ready", cellRunning: false, idleMs: 3 * 60_000, persistent: false, queued: 0 }] }));
+    const rows = list(bs, "Active eval kernels");
+    expect(rows.map((r) => [r.title, r.status?.label])).toEqual([["Python kernel", "A cell is running"], ["JavaScript and TypeScript (Bun) kernel", "Idle"]]);
+    expect(rows[0]!.subtitle).toBe("age 5m · 1 cell(s) waiting");
+    expect(rows[1]!.subtitle).toContain("single use");
+    expect(rows[0]!.actions).toEqual([{ label: "Reset…", icon: "discard", action: "runtimes.resetKernel", target: "ek-0123456789abcdef" }, { label: "Stop…", icon: "stop-circle", action: "runtimes.stopKernel", target: "ek-0123456789abcdef", danger: true }]);
+    expect(text(bs)).not.toMatch(/"sessionId"|"cwd"|"principal"/);
+  });
+});
+
+describe("what the page never shows", () => {
+  it("no path, URL with a query, token or absolute location in any state", () => {
+    const states = [facts(), facts({ assets: [asset({ state: "failed", error: { code: "storage", message: "could not write <path>" } })] }), facts({ kernels: [{ kernelId: "ek-0123456789abcdef", runtime: "python", state: "ready", persistent: true, ageMs: 1, idleMs: 1, cellRunning: false, queued: 0 }] })];
+    for (const f of states) expect(text(page(f))).not.toMatch(/[A-Za-z]:\\|\/Users\/|\/home\/|https?:\/\/|\?token|Bearer/);
+  });
+
+  it("does not describe capabilities that do not exist yet", () => {
+    const all = text(page(facts()));
+    for (const word of ["bridge", "workpool", "completion(", "agent("]) expect(all).not.toContain(word);
+  });
+
+  it("states the trust decisions the person must know", () => {
+    const all = text(page(facts()));
+    for (const s of ["not a sandbox", "official oven-sh/bun GitHub release", "SHA-256", "supply-chain decision", "never installs one for you", "Linux builds of Bun", "Without a network"]) expect(all, s).toContain(s);
+  });
+});
+
+describe("the actions the page offers are allowlisted, validated, and never carry a path", () => {
+  it("each button is a registered action with a valid target kind", () => {
+    const bs = page(facts({ kernels: [{ kernelId: "ek-0123456789abcdef", runtime: "bun", state: "ready", persistent: true, ageMs: 1, idleMs: 1, cellRunning: false, queued: 0 }], pending: [{ id: "bun", summary: "s", state: "running", startedAt: NOW }] }));
+    const runtimeButtons = buttons(bs).filter((b) => b.action?.startsWith("runtimes."));
+    expect(runtimeButtons.map((b) => b.action).sort()).toEqual(["runtimes.cancelInstall", "runtimes.cleanup", "runtimes.reinstall", "runtimes.resetKernel", "runtimes.retry", "runtimes.rollback", "runtimes.stopKernel"].sort());
+    for (const b of runtimeButtons) expect(ACTIONS[b.action!]).toMatchObject({ kind: "command", target: expect.stringMatching(/^(asset|kernel)$/) });
+  });
+
+  it("decodes only an action with a target and refuses a forged or malformed one", () => {
+    expect(decodeWebviewMessage({ type: "action", action: "runtimes.reinstall", target: "bun" })).toEqual({ type: "action", action: "runtimes.reinstall", target: "bun" });
+    expect(decodeWebviewMessage({ type: "action", action: "runtimes.reinstall" })).toBeUndefined();
+    for (const target of ["../bun", "bun;calc", "C:\\x", "a".repeat(81), "", 7, null, { id: "bun" }]) expect(decodeWebviewMessage({ type: "action", action: "runtimes.reinstall", target }), String(target)).toBeUndefined();
+    expect(decodeWebviewMessage({ type: "action", action: "runtimes.install", target: "bun" })).toBeUndefined();
+    expect(decodeWebviewMessage({ type: "action", action: "runtimes.reinstall", target: "bun", path: "C:\\x" })).toBeUndefined();
+    expect(decodeWebviewMessage({ type: "navigate", route: "runtimes" })).toEqual({ type: "navigate", route: "runtimes" });
+  });
+
+  it("a target must still exist in the live facts: stale, forged and unlisted ids are unknown", () => {
+    const st = state({ runtimes: facts({ kernels: [{ kernelId: "ek-0123456789abcdef", runtime: "bun", state: "ready", persistent: true, ageMs: 1, idleMs: 1, cellRunning: false, queued: 0 }] }) });
+    expect(knownTarget("asset", "codemcp.runtimes.retry", "bun", st)).toBe(true);
+    expect(knownTarget("asset", "codemcp.runtimes.retry", "python", st)).toBe(false);
+    expect(knownTarget("kernel", "codemcp.runtimes.stopKernel", "ek-0123456789abcdef", st)).toBe(true);
+    expect(knownTarget("kernel", "codemcp.runtimes.stopKernel", "ek-ffffffffffffffff", st)).toBe(false);
+    expect(knownTarget("kernel", "codemcp.runtimes.stopKernel", "bun", st)).toBe(false);
+    const gone = state();
+    expect(knownTarget("asset", "codemcp.runtimes.retry", "bun", gone)).toBe(false);
+    expect(knownTarget("kernel", "codemcp.runtimes.stopKernel", "ek-0123456789abcdef", gone)).toBe(false);
+    expect(applyUi("select-agent", "bun", st, freshView())).toBeUndefined();
+  });
+});
+
+describe("the store fetches the facts from the workspace host only", () => {
+  const deps = (host: StoreDeps["host"], attached = true): StoreDeps => ({
+    snapshot: () => (attached ? snap() : snap({ companion: { state: "unavailable", reason: "x" } as never })),
+    gateway: () => Promise.resolve({}), host, identity: () => (attached ? "ws1:x" : undefined), approvals: () => ({ pending: [], history: [] }),
+    features: () => state().features, now: () => NOW, setTimeout: () => 0, clearTimeout: () => undefined, log: () => undefined,
+  });
+  it("keeps the answer, drops it with a typed error when the host fails, and asks nothing without a window identity", async () => {
+    const calls: string[] = [];
+    const s = new PresentationStore(deps((m) => { calls.push(m); return Promise.resolve({ ...facts() } as unknown as Record<string, unknown>); }));
+    await s.fetch(["runtimes"]);
+    expect(calls).toEqual(["inspect.runtimes"]);
+    expect(s.state().runtimes?.platform).toBe("win32-x64");
+    const failing = new PresentationStore(deps(() => Promise.reject(new Error("the workspace host did not answer"))));
+    await failing.fetch(["runtimes"]);
+    expect(failing.state().runtimes).toBeUndefined();
+    expect(failing.state().runtimesError).toContain("did not answer");
+    const calls2: string[] = [];
+    const detached = new PresentationStore(deps((m) => { calls2.push(m); return Promise.resolve({}); }, false));
+    await detached.fetch(["runtimes"]);
+    expect(calls2).toEqual([]);
+    expect(detached.state().runtimes).toBeUndefined();
+  });
+
+  it("an age ticking on is not a change worth a redraw; a progress step is", async () => {
+    let f = facts({ kernels: [{ kernelId: "ek-0123456789abcdef", runtime: "bun", state: "ready", persistent: true, ageMs: 1000, idleMs: 1000, cellRunning: false, queued: 0 }] });
+    const s = new PresentationStore(deps(() => Promise.resolve({ ...f } as unknown as Record<string, unknown>)));
+    const changes: string[] = [];
+    s.onDidChange((c) => changes.push([...c].join()));
+    await s.fetch(["runtimes"]);
+    f = { ...f, kernels: [{ ...f.kernels[0]!, ageMs: 4000, idleMs: 4000 }] };
+    await s.fetch(["runtimes"]);
+    expect(changes).toEqual(["runtimes"]);
+    f = { ...f, assets: [asset({ state: "downloading", progress: { phase: "downloading", receivedBytes: 5 } })] };
+    await s.fetch(["runtimes"]);
+    expect(changes).toEqual(["runtimes", "runtimes"]);
+  });
+});
+
+describe("the flow behind each button", () => {
+  const rig = (f: RuntimesFacts | undefined, answer = true, hostReply: Record<string, unknown> = { ok: true, code: "started" }) => {
+    const infos: string[] = [];
+    const warns: string[] = [];
+    const asked: string[] = [];
+    const host = vi.fn<RuntimesFlowDeps["host"]>(() => Promise.resolve(hostReply));
+    const d: RuntimesFlowDeps = { host, ui: { confirm: (m, _d, b) => { asked.push(`${m}|${b}`); return Promise.resolve(answer); }, info: (m) => infos.push(m), warn: (m) => warns.push(m) }, facts: () => f, refresh: () => Promise.resolve() };
+    return { d, host, infos, warns, asked };
+  };
+
+  it("asks first for what discards something, and does nothing when the answer is no", async () => {
+    for (const [action, button] of [["reinstall", "Reinstall"], ["rollback", "Roll back"], ["cleanup", "Clean up"]] as const) {
+      const t = rig(facts({ assets: [asset({ can: none })] }), false);
+      expect(await runtimeAction(t.d, action, "bun"), action).toBe("cancelled");
+      expect(t.asked[0]).toMatch(new RegExp(`\\|${button}$`));
+      expect(t.host).not.toHaveBeenCalled();
+    }
+  });
+
+  it("Retry and Cancel download do not ask; the host gets exactly the action and the target", async () => {
+    const t = rig(facts({ assets: [asset({ state: "failed", can: none })], pending: [{ id: "bun", summary: "s", state: "running", startedAt: 0 }] }));
+    expect(await runtimeAction(t.d, "retry", "bun")).toBe("done");
+    expect(t.host).toHaveBeenLastCalledWith("runtimes.act", { action: "retry", target: "bun" });
+    expect(t.asked).toEqual([]);
+    expect(t.infos[0]).toContain("download started");
+    expect(await runtimeAction(t.d, "cancelInstall", "bun")).toBe("done");
+    expect(t.host).toHaveBeenLastCalledWith("runtimes.act", { action: "cancelInstall", target: "bun" });
+  });
+
+  it("refuses by the page's own facts before asking the host, with the reason in words", async () => {
+    const t = rig(facts({ assets: [asset({ can: { ...none, reinstall: "installedChannel" } })] }));
+    expect(await runtimeAction(t.d, "reinstall", "bun")).toBe("refused");
+    expect(t.host).not.toHaveBeenCalled();
+    expect(t.warns[0]).toContain("Installed only channel never downloads");
+    expect(await runtimeAction(rig(facts()).d, "cancelInstall", "bun")).toBe("refused");
+    expect(await runtimeAction(rig(facts()).d, "stopKernel", "ek-0123456789abcdef")).toBe("refused");
+    expect(await runtimeAction(rig(facts()).d, "retry", "node")).toBe("refused");
+  });
+
+  it("says so when the host is not connected and changes nothing", async () => {
+    const t = rig(undefined);
+    expect(await runtimeAction(t.d, "retry", "bun")).toBe("refused");
+    expect(t.host).not.toHaveBeenCalled();
+    expect(t.warns[0]).toContain("has not answered");
+  });
+
+  it("stopping or resetting a kernel asks, naming what is lost, then reports only what the host confirmed", async () => {
+    const f = facts({ kernels: [{ kernelId: "ek-0123456789abcdef", runtime: "python", state: "running", persistent: true, ageMs: 1, idleMs: 1, cellRunning: true, queued: 0 }] });
+    const t = rig(f, true, { ok: true, code: "kernelStopped" });
+    expect(await runtimeAction(t.d, "stopKernel", "ek-0123456789abcdef")).toBe("done");
+    expect(t.asked[0]).toBe("Stop this python kernel?|Stop kernel");
+    expect(t.infos[0]).toBe("The kernel and its processes are gone.");
+    const unconfirmed = rig(f, true, { ok: false, code: "kernelUnconfirmed" });
+    expect(await runtimeAction(unconfirmed.d, "stopKernel", "ek-0123456789abcdef")).toBe("refused");
+    expect(unconfirmed.warns[0]).toContain("could not be confirmed");
+    expect(unconfirmed.infos).toEqual([]);
+    const no = rig(f, false);
+    expect(await runtimeAction(no.d, "resetKernel", "ek-0123456789abcdef")).toBe("cancelled");
+    expect(no.host).not.toHaveBeenCalled();
+  });
+
+  it("an answer the editor cannot read is not reported as success", async () => {
+    const t = rig(facts({ assets: [asset({ can: none })] }), true, { nonsense: 1 });
+    expect(await runtimeAction(t.d, "cleanup", "bun")).toBe("refused");
+    expect(t.infos).toEqual([]);
+  });
+
+  it("every result code has words, and counts come from the host's numbers", () => {
+    expect(resultWords({ ok: true, code: "cleaned", removed: 2, freedMB: 150, kept: 0 }, "Bun")).toBe("Bun: removed 2 older version(s) and freed 150 MB.");
+    expect(resultWords({ ok: true, code: "cleaned", removed: 0 }, "Bun")).toContain("nothing to remove");
+    expect(resultWords({ ok: true, code: "rolledBack", detail: "bun-v1.4.4" }, "Bun")).toBe("Bun: went back to bun-v1.4.4.");
+    expect(resultWords({ ok: false, code: "refused", reason: "noPrevious" }, "Bun")).toContain("no earlier version");
+  });
+});
