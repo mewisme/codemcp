@@ -88,3 +88,9 @@ Externals the engine starts run in their own session, so a signal to the worker'
 Checked under WSL Debian: a cancel frame ends the worker and both external `sleep` processes; a hard kill of the worker alone
 left both running. `terminateTree` therefore lists a POSIX process's descendants before it signals the group and signals
 and probes them too (`proctree.ts`); the same scenario then ends with outcome `gone` and no survivors.
+
+## Why there is no settings default
+
+The engine is part of the approved arguments. A host-side setting that silently turned `native` into `embedded` after
+approval would run something other than what was approved, so the choice stays an explicit argument of each call and `auto`
+is resolved to `native` before approval. Rolling back means not passing `shell: "embedded"` (and `outputMode: "raw"`).
