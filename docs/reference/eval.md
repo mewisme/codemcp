@@ -18,9 +18,10 @@ filter below reduces accidental exposure only.
 - Allow once covers that call. Allow for the session covers only the identical cell, for `eval` alone: it never authorizes any
   other tool.
 - The workspace must be trusted, as for every execute tool.
-- Calling other CodeMCP tools from inside a cell is **not available yet**: a cell that asks for a tool gets an
-  `UnsupportedCapability` error. When the bridge exists, every nested call will go through the same approval and policy path as a
-  direct MCP call; approving a cell will never approve what it calls.
+- A cell can also call CodeMCP tools through the [capability bridge](#calling-codemcp-tools-from-a-cell). Every such call is a
+  separate request that goes through the same approval and policy path as a direct MCP call; approving a cell never approves
+  what it calls. Only those bridged calls are policy-controlled: `open()`, `subprocess`, `Bun.spawn`, `node:fs` and every other
+  API of the language are not.
 
 ## Tools
 
@@ -90,6 +91,87 @@ activation or another root never sees, reaches or resets the kernel; a foreign s
 - **Lifetime.** Every kernel and its process tree stop when the workspace activation ends (handoff, lease loss, deactivation,
   window close or remote disconnect). A kernel never moves to another workspace, and a call whose activation changed while it
   waited or ran gets `WorkspaceChanged` instead of a result.
+
+## Calling CodeMCP tools from a cell
+
+Both languages have the same helpers, written as thin wrappers over the tools the gateway advertises:
+
+| Helper | Python | JavaScript / TypeScript (all return promises) |
+| --- | --- | --- |
+| a tool | `await tool.read_file(path="a.txt")` or `await tool.read_file({"path": "a.txt"})`; `tool.call(name, args)` for any name | `await tool.read_file({ path: "a.txt" })`; `tool.call(name, args)` |
+| read a file | `read(path)` returns its text (blocking) | `await read(path)` |
+| write a file | `write(path, content, overwrite=True)` runs `write_file` | `await write(path, content, { overwrite: true })` |
+| run a command | `sh(command)` runs `run_command` | `await sh(command)` |
+| the tools | `tool.list()`, `tool.help()`, `tool.help("write_file")` | the same, awaited |
+| rich output | `output(x)` and `display(x)` | `output(x)` and `display.json(x)`, `display.table(rows)`, ... |
+| progress | `phase(title)`, `log(message, data=None)` (shown with the result as notes) | the same |
+| facts | `runtime()` | `runtime()` |
+
+`read`, `write` and `sh` are not shortcuts around anything: they call `read_file`, `write_file` and `run_command` and are decided
+exactly like those tools. `tool.list()` and `tool.help()` are generated from the tools the gateway advertises for the caller's
+credential; the tools that cannot be called from a cell (below) are not in them. A result is a `ToolResult` with `text`,
+`structured`, `images` (`mime`, base64 `data`), `content` (the tool's own blocks), and `artifact_id` / `artifactId` and `truncated`
+when it was too large (see limits). A refused or failed call raises `ToolError` with a typed `code` (`ApprovalDenied`, `Cancelled`,
+`WorkspaceChanged`, `DeadlineExceeded`, `RateLimited`, `InvalidRequest`, ...); it never reports success.
+
+### How a nested call is decided
+
+The cell asks the host, the host asks the gateway over the window's own authenticated connection (`eval.toolCall`), and the
+gateway runs the call through the **same pipeline as a call from an MCP client**: rate limit, managed-agent authority, permission
+mode, review of the arguments, the person's approval (its own prompt, which says it was requested by an eval cell), session grants,
+dispatch to the workspace host and the audit trail. Consequences:
+
+- The call is a **child of the `eval` operation**. The principal, the managed agent and its attempt, the window, the workspace
+  identity and the activation come from the running `eval` call; the cell cannot name another one, another root or another
+  window. A managed agent's cell keeps that agent's identity and delegated scopes. The call carries `parentOperationId` in the
+  execution envelope, the operations list shows it under its parent, and the audit trail records the parent.
+- Allowing an `eval` call, once or for the session, allows **nothing** that its code calls. Reads need no prompt; writes,
+  commands, network and control tools ask exactly as they do for a direct call. Full Control and Trusted Workspace skip the
+  prompt exactly where they skip it for a direct call, and Read-only refuses what it refuses. A prompt that finds no window to
+  show it denies. A permission-mode change while a prompt is open beats an earlier "allow".
+- `eval`, `eval_sessions`, `eval_status`, `eval_interrupt` and `eval_reset` are **refused** from a cell (`InvalidRequest`): a cell
+  waiting for a cell of the same kernel would never end, and a cell could end its own kernel. The depth of nesting is therefore
+  one.
+- A nested call never outlives its `eval` call: it is bounded by the parent's deadline, cancelled when the parent is stopped,
+  times out or loses its window, and refused when the parent is not running, belongs to another window or the workspace
+  activation changed. A prompt still open for a cancelled call is taken down. The host rechecks the activation after every wait and
+  drops an answer that arrives too late; nothing waits for another call while holding a lock.
+- Limits: 4 calls in flight per kernel, 16 per host, 200 per cell (the gateway also allows 8 in flight and 1000 in total per `eval` call), arguments up to 256 KiB and 20 levels deep, results up to
+  256 KiB inline (a larger result is stored whole in an artifact that only the caller can read, and the cell gets the beginning and
+  the id; images over 2 MiB in total are left out and said so). Bad requests fail inside the host with a typed error before the
+  gateway sees them.
+- A file written through `write_file` (or `edit_file`) from a cell is journalled by the editor adapter and attributed to the caller
+  like a direct call. A file the cell writes with `open()` or `Bun.write` is **not** attributed to anybody: `changes_list` does not list
+  it and `git_draft` does not mark it as the caller's. The `eval` call itself is recorded as an observation that claims no file.
+
+### Tools a kernel defines for itself
+
+Python `@tool(name="add", parameters={...JSON Schema...})` and JavaScript `await tool(fn, { name, parameters })` define a tool that
+exists only in that kernel's `tool` namespace (`await tool.add(a=1, b=2)`).
+
+- Names are 1-48 lower-case letters, digits and underscores starting with a letter. `__proto__`, `constructor`, dotted names, upper-case
+  names, `list`, `help`, `call`, `remove`, `defined`, `then` and the name of any CodeMCP tool are refused (`InvalidRequest` /
+  `Conflict`).
+- `parameters` is a JSON Schema of type `object` in a bounded dialect: `type`, `enum`, `const`, `properties`, `required`,
+  `additionalProperties`, `items`, `minItems`, `maxItems`, `minLength`, `maxLength`, `minimum`, `maximum` and annotations; any other
+  keyword is refused, not ignored. At most 16 KiB, 8 levels and 200 parts. The kernel validates every call's arguments before the
+  function runs and raises `ToolError` `InvalidArguments` otherwise.
+- A definition records its owner (principal, managed agent and attempt), a version that grows when the name is defined again and an
+  expiry (`ttl_ms` / `ttlMs`, default one hour, at most 24 hours, at least one second); an expired tool raises `Expired`. At most 32 per
+  kernel. The function receives the validated arguments (Python: as keyword arguments, sync or async; JavaScript: the object and
+  `{ signal }`) and is cancelled when the cell is stopped.
+- It is **never** an MCP tool and never reaches the gateway: another kernel, another session, another caller and the gateway's tool
+  list never see it, and calling its name from another kernel goes to the gateway as an unknown tool. It ends with `tool.remove`,
+  a reset (`eval_reset`, `reset: true`), a restart, the end of the kernel, and the end of the activation. It is not offered to
+  managed-agent jobs; when that exists it will be offered only to jobs the owner explicitly authorizes.
+
+### What the bridge does not control
+
+The bridge secures **bridged calls only**. A cell is arbitrary code: it can read and write files, start programs and open
+connections with its own language's APIs, and the approval of the `eval` call is the decision about that. A cell can also tamper
+with its own kernel (for example, replace `tool`); the worst this gains is confusing itself, because the identity of every call is
+fixed by the gateway from the running `eval` call and nothing a cell sends can change it. What a cell prints is data: a line that
+looks like a control message is just output, and no bridge secret exists as a global.
 
 ## Environment and storage
 

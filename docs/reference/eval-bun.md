@@ -115,6 +115,15 @@ const { z } = await import("zod");
   cell: the cell completes with `stateLost: true`, a `worker-restarted` status and the line `Worker restarted; globals cleared` on stderr.
   Prior state is never silently kept.
 
+## Helpers
+
+The worker defines `tool`, `ToolError`, `read`, `write`, `sh`, `output`, `display`, `log`, `phase`, `runtime`, `print`, `env` and `bun.install` as globals. `tool` is a
+read-only proxy: `await tool.read_file({ path })` calls a CodeMCP tool, `await tool(fn, { name, parameters })` defines a tool of the
+kernel. Calls are `tool_request` frames with `bridge: true` and the kind `call`, `list`, `register` or `unregister`; the host's
+`tool_reply` carries the typed answer. The semantics are those of
+[Eval: calling CodeMCP tools from a cell](eval.md#calling-codemcp-tools-from-a-cell); a cell's own use of `Bun.spawn` or `node:fs`
+is not part of it.
+
 ## Packaging and platforms
 
 `scripts/bundle.mjs` bundles `src/workspace/eval/bun/worker.ts` to `dist/eval/bun-worker.js`; `scripts/package.mjs` ships it and

@@ -52,7 +52,7 @@ listed does not exist; nothing reports success without doing the work.
 | `memory_search`, `memory_list` | read | no | private per-workspace memory with provenance |
 | `memory_save`, `memory_update`, `memory_delete` | write | yes | MCP-written memory is an unverified assistant claim |
 | `run_command` | execute | yes | visible `CodeMCP:` terminal; real exit code; timeout/cancel kill the process tree |
-| `eval` | execute | yes | **arbitrary code, not a sandbox**: runs a Python (`py`) or Bun (`js`, `ts`) cell in a retained kernel started in a workspace root with an allow-list environment; the prompt shows the runtime and the complete code (a cell that cannot be shown completely is refused); globals persist per caller, root, runtime and `sessionId`; see [Eval](eval.md) |
+| `eval` | execute | yes | **arbitrary code, not a sandbox**: runs a Python (`py`) or Bun (`js`, `ts`) cell in a retained kernel started in a workspace root with an allow-list environment; the prompt shows the runtime and the complete code (a cell that cannot be shown completely is refused); globals persist per caller, root, runtime and `sessionId`; code in a cell can call other tools only through the capability bridge, where each call is a child of the `eval` operation that is approved separately (the `eval` approval never covers it) and `eval` itself cannot be called from a cell; see [Eval](eval.md#calling-codemcp-tools-from-a-cell) |
 | `eval_sessions`, `eval_status` | read | no | the caller's own kernels (no code, no paths) and the state, version and limits of each runtime |
 | `eval_interrupt`, `eval_reset` | control | no | stop the running cell of, or discard the globals of, one of the caller's own sessions; stopping one's own work never asks, and reports `ended`, `killed`, `survivors` or `unknown` |
 
@@ -190,4 +190,4 @@ envelope carries `agentId` and `attemptGeneration`; effectful calls ask the owne
 
 ## Not provided
 
-Persistent `eval` cells (Python/JavaScript kernels) and OS-level computer automation are not part of this build: no runtime with evidenced process containment and quota enforcement exists on every supported platform, and they would bypass the approval model. Browser control stays with the browser tools; web search and page reading beyond them are not provided.
+OS-level computer automation is not part of this build, and `eval` is arbitrary code that CodeMCP does not contain (see [Eval](eval.md)): no runtime with evidenced process containment and quota enforcement exists on every supported platform, so what a cell does with its own language is covered only by the approval of the `eval` call itself. Browser control stays with the browser tools; web search and page reading beyond them are not provided.

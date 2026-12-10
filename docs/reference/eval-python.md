@@ -58,6 +58,15 @@ A line that starts with `%name` or `!` is a magic only when the cell is not vali
 
 Not supported (fail with an explicit message): all other magics and cell magics, `%load_ext`, `%%writefile`, `%%capture`, `%debug`, `%edit`, `x = %magic`, and any input prompt.
 
+## Helpers
+
+The kernel installs `tool`, `ToolError`, `read`, `write`, `sh`, `output`, `display`, `log`, `phase` and `runtime` as builtins.
+`await tool.<name>(...)` returns an awaitable that can also be waited for with `.result()`; `read`, `write` and `sh` block until
+the call answers (a stop request ends the wait). They are described, with the approval semantics of every call, in
+[Eval: calling CodeMCP tools from a cell](eval.md#calling-codemcp-tools-from-a-cell). The kernel reaches the host through the
+same private control channel: a request is a `tool_request` frame, the answer a `tool_reply` frame (both carry the kernel nonce
+and the cell id; the reader thread delivers the answer to the waiting call). Whatever the cell prints stays output.
+
 ## Backend API
 
 `createPythonBackend(deps)` in `src/workspace/eval/python/index.ts` implements `EvalBackend`. `probe()` reports `ready` with the version or `unavailable` with a path-free reason; `start(spec)` resolves the interpreter for the spec's directory and returns a `KernelHandle`, or rejects with a `ProtocolError` (`UnsupportedCapability`). `resolve(cwd)` exposes the chosen interpreter and its source (`configured`, `active-env`, `project`, `system`) for the UI.
