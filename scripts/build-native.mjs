@@ -22,9 +22,9 @@ const userHome = process.env.USERPROFILE ?? process.env.HOME ?? "";
 const remap = [[userHome, "/userhome"], [root, "/codemcp-src"], [home("CARGO_HOME", ".cargo"), "/cargo"], [home("RUSTUP_HOME", ".rustup"), "/rustup"]]
   .filter(([from]) => from.length > 3)
   .flatMap(([from, to]) => [from, from.replace(/\\/g, "/")].map((f) => `--remap-path-prefix=${f}=${to}`));
-// C code (for example aws-lc) records __FILE__ too: MSVC trims prefixes with /d1trimfile, gcc and clang remap them.
+// C and C++ code (for example aws-lc, wasmtime) records __FILE__ too: MSVC trims prefixes with /d1trimfile, gcc and clang remap them.
 const cflags = [root, userHome].filter((p) => p.length > 3).flatMap((p) => (process.platform === "win32" ? [`/d1trimfile:${p}`] : [`-ffile-prefix-map=${p}=/build`]));
-const env = debug ? process.env : { ...process.env, RUSTFLAGS: [process.env.RUSTFLAGS ?? "", ...remap].join(" ").trim(), CFLAGS: [process.env.CFLAGS ?? "", ...cflags].join(" ").trim() };
+const env = debug ? process.env : { ...process.env, RUSTFLAGS: [process.env.RUSTFLAGS ?? "", ...remap].join(" ").trim(), CFLAGS: [process.env.CFLAGS ?? "", ...cflags].join(" ").trim(), CXXFLAGS: [process.env.CXXFLAGS ?? "", ...cflags].join(" ").trim() };
 run("cargo", ["build", "--locked", ...(debug ? [] : ["--release"]), "-p", "codemcp-gateway", "-p", "codemcp-native-workspace"], { env });
 const meta = JSON.parse(execFileSync("cargo", ["metadata", "--format-version", "1", "--no-deps"], { cwd: root, encoding: "utf8", maxBuffer: 64 * 1024 * 1024 }));
 const outDir = join(meta.target_directory, profile);

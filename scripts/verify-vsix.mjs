@@ -101,7 +101,11 @@ for (const f of files) {
     for (const [re, what] of patterns) {
       re.lastIndex = 0;
       const m = re.exec(text);
-      if (m) fail(f, `${n} contains a ${what}`);
+      if (m) {
+        fail(f, `${n} contains a ${what}`);
+        // A hosted runner path is not private: show where it sits so the build can be fixed (never outside CI).
+        if (process.env.CI) console.error(`  near: ${text.slice(Math.max(0, m.index - 60), m.index + 80).replace(/[^\x20-\x7e]/g, "?")}`);
+      }
     }
   }
   console.log(`checked ${f}: ${names.length} files`);
