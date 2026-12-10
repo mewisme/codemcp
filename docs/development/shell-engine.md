@@ -68,3 +68,7 @@ Measured on one Windows x64 machine (release gateway, one run each, indicative o
 15 ms on the native shell and about 80 ms on the embedded worker (first call 90 ms and 510 ms); 100 MiB through
 `yes | head -c | wc -c` takes 0.3 s; the worker's peak working set during a 200 MiB pipe was 12 MiB; cancelling a
 running `sleep` settles in about 3.7 s (1.5 s grace for the engine plus tree termination and verification).
+
+Output optimizer, one real `cargo test -p codemcp-shell-worker` transcript (about 2 KB, whitespace-padded to reach
+the 2 KiB threshold): estimated 525 to 194 tokens with the `cargo` filter; the `test result:` lines and every
+non-progress line were kept.
