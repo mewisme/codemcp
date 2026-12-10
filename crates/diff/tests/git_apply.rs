@@ -85,7 +85,13 @@ fn git_applies_every_generated_diff_to_the_old_text_and_gets_the_new_text() {
         std::fs::write(dir.join("p.txt"), &old).unwrap();
         std::fs::write(dir.join("p.patch"), &patch).unwrap();
         let out = Command::new("git")
-            .args(["apply", "--whitespace=nowarn", "p.patch"])
+            .args([
+                "-c",
+                "core.autocrlf=false",
+                "apply",
+                "--whitespace=nowarn",
+                "p.patch",
+            ])
             .current_dir(&dir)
             .output()
             .unwrap();

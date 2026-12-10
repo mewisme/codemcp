@@ -478,6 +478,8 @@ mod tests {
         let c = build_candidates(raw);
         assert_eq!(c.len(), 2, "{c:?}");
         assert_eq!(c[0].vendor, "chrome");
+        // a directory named like the version is the Windows layout; a macOS bundle keeps it in Info.plist (tested below)
+        #[cfg(not(target_os = "macos"))]
         assert_eq!(c[0].version.as_deref(), Some("131.0.6778.86"));
         assert_eq!(c[0].source, Source::KnownPath, "the first spelling wins");
         assert_eq!(c[1].vendor, "brave");
@@ -505,5 +507,22 @@ mod tests {
         ] {
             assert_eq!(vendor_of(Path::new(p)).0, v, "{p}");
         }
+    }
+
+    #[cfg(target_os = "macos")]
+    #[test]
+    fn a_macos_bundle_reports_the_version_from_its_info_plist() {
+        let dir = std::env::temp_dir().join(format!("cm-detect-plist-{}", std::process::id()));
+        let contents = dir.join("Google Chrome.app").join("Contents");
+        std::fs::create_dir_all(contents.join("MacOS")).unwrap();
+        let exe = contents.join("MacOS").join("Google Chrome");
+        std::fs::write(&exe, b"not a browser").unwrap();
+        std::fs::write(
+            contents.join("Info.plist"),
+            "<plist><dict><key>CFBundleShortVersionString</key><string>131.0.6778.86</string></dict></plist>",
+        )
+        .unwrap();
+        assert_eq!(version_of(&exe).as_deref(), Some("131.0.6778.86"));
+        let _ = std::fs::remove_dir_all(dir);
     }
 }

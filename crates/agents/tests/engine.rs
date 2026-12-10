@@ -441,6 +441,12 @@ async fn a_restart_marks_running_work_interrupted_and_never_replays_it() {
     let running = spawn(&r, "alice", "sleep:5000 was-running");
     let queued = spawn(&r, "alice", "was-queued");
     until(|| state(&r, "alice", &running) == "working", "running").await;
+    // "working" is set before the backend is invoked: wait for the call that the restart must not repeat
+    until(
+        || r.backend.calls.load(Ordering::SeqCst) >= 1,
+        "the backend call",
+    )
+    .await;
     let before = r.backend.calls.load(Ordering::SeqCst);
     // "crash": the process stops without any cleanup; a new engine opens the same database file
     let backend2 = Scripted::new();
