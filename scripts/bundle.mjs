@@ -49,6 +49,9 @@ await build({
   legalComments: "none",
   logLevel: "info",
 });
+// The Python Eval kernel is a plain standard-library script run by the user's interpreter: it ships as a file, not as bundled code.
+mkdirSync(join(dir, "dist", "eval", "python"), { recursive: true });
+cpSync(join(dir, "src", "workspace", "eval", "python", "runner.py"), join(dir, "dist", "eval", "python", "runner.py"));
 const codicons = join(root, "node_modules", "@vscode", "codicons");
 mkdirSync(join(dir, "media", "codicons"), { recursive: true });
 for (const f of ["dist/codicon.css", "dist/codicon.ttf", "LICENSE"]) cpSync(join(codicons, f), join(dir, "media", "codicons", f.split("/").pop()));
