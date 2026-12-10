@@ -146,6 +146,10 @@ async fn effectful_tools_run_only_after_the_user_allows_exactly_that_action() {
             .iter()
             .any(|l| l.as_str().unwrap().contains("a.txt"))
     );
+    // the prompt carries the exact subject, not only the summary
+    assert_eq!(p["preview"]["kind"], "json");
+    assert_eq!(p["preview"]["complete"], true);
+    assert_eq!(p["preview"]["sha256"].as_str().unwrap().len(), 64);
     // allow-once does not carry over
     call(&m, "edit_file", EDIT()).await;
     assert_eq!(count.load(Relaxed), 2, "every call asks again");

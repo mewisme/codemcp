@@ -273,6 +273,71 @@ pub fn approval_subject(tool: &str, args: &Value) -> Option<Value> {
     }
 }
 
+/// The largest exact subject (command, file content, code) sent with an approval; a bigger one is announced as incomplete so
+/// that the editor refuses it instead of approving a summary.
+pub const MAX_PREVIEW_BYTES: usize = 256 * 1024;
+
+/// The exact thing an approved call would run or write, for the editor's read-only preview. It is taken from the validated
+/// arguments (never from the shortened summary), carries the SHA-256 of that text so the editor can verify what it was given,
+/// and says `complete: false` (without the text) when the subject is too big to be sent whole. `None` for tools whose
+/// arguments carry nothing executable to show. Interpreters and shells are not named here: the editor asks the workspace host
+/// which shell it really runs, and a code cell names its runtime from its own `language`.
+pub fn approval_preview(tool: &str, args: &Value) -> Option<Value> {
+    let s = |k: &str| args.get(k).and_then(Value::as_str);
+    let root = args.get("root").and_then(Value::as_u64).unwrap_or(0);
+    let mut meta = serde_json::Map::new();
+    let (kind, text): (&str, String) = match tool {
+        "run_command" | "process_start" | "test_run" => {
+            meta.insert("cwd".to_owned(), json!(s("cwd").unwrap_or("")));
+            meta.insert("root".to_owned(), json!(root));
+            ("command", s("command")?.to_owned())
+        }
+        "experiment_prepare" => ("command", s("command")?.to_owned()),
+        "write_file" => {
+            meta.insert("path".to_owned(), json!(s("path")?));
+            meta.insert("root".to_owned(), json!(root));
+            meta.insert(
+                "overwrite".to_owned(),
+                json!(args.get("overwrite").and_then(Value::as_bool) == Some(true)),
+            );
+            ("file", s("content")?.to_owned())
+        }
+        "edit_file" | "edit_lines" => {
+            meta.insert("path".to_owned(), json!(s("path")?));
+            meta.insert("root".to_owned(), json!(root));
+            let body = json!({"path": s("path")?, "edits": args.get("edits")?});
+            ("json", serde_json::to_string_pretty(&body).ok()?)
+        }
+        "experiment_run" => ("patch", s("patch").filter(|p| !p.is_empty())?.to_owned()),
+        // The runtime follows from the language the call names: Python for `py`, Bun for `js` and `ts`.
+        "eval" => {
+            let language = s("language")?;
+            let runtime = match language {
+                "py" => "python",
+                "js" | "ts" => "bun",
+                _ => return None,
+            };
+            meta.insert("language".to_owned(), json!(language));
+            meta.insert("runtime".to_owned(), json!(runtime));
+            ("code", s("code")?.to_owned())
+        }
+        _ => return None,
+    };
+    let digest: String = Sha256::digest(text.as_bytes())
+        .iter()
+        .map(|b| format!("{b:02x}"))
+        .collect();
+    let complete = text.len() <= MAX_PREVIEW_BYTES;
+    meta.insert("kind".to_owned(), json!(kind));
+    meta.insert("bytes".to_owned(), json!(text.len()));
+    meta.insert("sha256".to_owned(), json!(digest));
+    meta.insert("complete".to_owned(), json!(complete));
+    if complete {
+        meta.insert("text".to_owned(), json!(text));
+    }
+    Some(Value::Object(meta))
+}
+
 /// What a session grant for this call would cover, in words for the prompt; `None` = only "allow once" is offered.
 pub fn grant_label(tool: &str, args: &Value) -> Option<&'static str> {
     let path = |k: &str| args.get(k).and_then(Value::as_str).unwrap_or("");
@@ -1498,5 +1563,97 @@ mod tests {
                 }
             }
         }
+    }
+
+    #[test]
+    fn the_approval_preview_is_the_exact_subject_and_never_a_summary() {
+        let long = "x".repeat(5000);
+        let cmd = approval_preview(
+            "run_command",
+            &json!({"command": long, "cwd": "pkg", "root": 1}),
+        )
+        .unwrap();
+        assert_eq!(cmd["kind"], "command");
+        assert_eq!(
+            cmd["text"].as_str().unwrap(),
+            long,
+            "not clipped like the summary"
+        );
+        assert_eq!(
+            (cmd["cwd"].as_str(), cmd["root"].as_u64()),
+            (Some("pkg"), Some(1))
+        );
+        assert_eq!(cmd["complete"], true);
+        assert_eq!(cmd["bytes"], 5000);
+        let digest: String = Sha256::digest(long.as_bytes())
+            .iter()
+            .map(|b| format!("{b:02x}"))
+            .collect();
+        assert_eq!(cmd["sha256"].as_str().unwrap(), digest);
+        let raw = approval_preview("run_command", &json!({"command": "a\u{202E}b"})).unwrap();
+        assert_eq!(
+            raw["text"], "a\u{202E}b",
+            "control and bidi characters are kept for the editor to show"
+        );
+
+        let file = approval_preview(
+            "write_file",
+            &json!({"path": "src/a.rs", "content": "fn main() {}\n", "overwrite": true}),
+        )
+        .unwrap();
+        assert_eq!(
+            (
+                file["kind"].as_str(),
+                file["path"].as_str(),
+                file["overwrite"].as_bool()
+            ),
+            (Some("file"), Some("src/a.rs"), Some(true))
+        );
+        assert_eq!(file["text"], "fn main() {}\n");
+
+        let edits = approval_preview(
+            "edit_lines",
+            &json!({"path": "a.txt", "edits": [{"op": "replace", "start": "1#aa", "lines": ["z"]}]}),
+        )
+        .unwrap();
+        assert_eq!(edits["kind"], "json");
+        assert!(
+            edits["text"]
+                .as_str()
+                .unwrap()
+                .contains("\"start\": \"1#aa\"")
+        );
+
+        let py = approval_preview("eval", &json!({"language": "py", "code": "print(1)"})).unwrap();
+        assert_eq!(
+            (
+                py["kind"].as_str(),
+                py["runtime"].as_str(),
+                py["language"].as_str()
+            ),
+            (Some("code"), Some("python"), Some("py"))
+        );
+        for lang in ["js", "ts"] {
+            let b = approval_preview("eval", &json!({"language": lang, "code": "1"})).unwrap();
+            assert_eq!(b["runtime"], "bun");
+        }
+        assert!(approval_preview("eval", &json!({"language": "rb", "code": "1"})).is_none());
+        assert!(approval_preview("read_file", &json!({"path": "a"})).is_none());
+        assert!(approval_preview("run_command", &json!({})).is_none());
+    }
+
+    #[test]
+    fn a_subject_too_big_to_send_is_announced_incomplete_without_its_text() {
+        let big = "y".repeat(MAX_PREVIEW_BYTES + 1);
+        let p =
+            approval_preview("write_file", &json!({"path": "big.txt", "content": big})).unwrap();
+        assert_eq!(p["complete"], false);
+        assert!(p.get("text").is_none());
+        assert_eq!(p["bytes"], MAX_PREVIEW_BYTES + 1);
+        assert_eq!(p["sha256"].as_str().unwrap().len(), 64);
+        let exact = "y".repeat(MAX_PREVIEW_BYTES);
+        let p =
+            approval_preview("write_file", &json!({"path": "big.txt", "content": exact})).unwrap();
+        assert_eq!(p["complete"], true);
     }
 }

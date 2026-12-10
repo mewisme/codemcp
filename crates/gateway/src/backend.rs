@@ -2,8 +2,8 @@
 //! and sends it to exactly that window. Handoffs after this point fail the call; they never redirect it.
 
 use crate::governance::{
-    AuditEvent, Decision, RateLimiter, approval_subject, audit_args_fingerprint, fingerprint,
-    grant_label, needs_approval, parse_answer, review, summary,
+    AuditEvent, Decision, RateLimiter, approval_preview, approval_subject, audit_args_fingerprint,
+    fingerprint, grant_label, needs_approval, parse_answer, review, summary,
 };
 use crate::hub::Hub;
 use crate::tools::WORKSPACE_RESOURCE;
@@ -136,6 +136,7 @@ impl HubBackend {
             "summary": summary(&env.tool, &env.args),
             "sessionScope": grant_label(&env.tool, &env.args),
             "subject": approval_subject(&env.tool, &env.args),
+            "preview": approval_preview(&env.tool, &env.args),
         });
         let _pending = self.hub.ops.pending(
             &approval_id,
