@@ -49,6 +49,20 @@ await build({
   legalComments: "none",
   logLevel: "info",
 });
+// The Eval worker for the Bun backend: a single script the managed Bun runs (`<bun> dist/eval/bun-worker.js`). It is shipped as
+// source text only; no Bun binary is ever part of the package.
+await build({
+  entryPoints: [join(dir, "src", "workspace", "eval", "bun", "worker.ts")],
+  outfile: join(dir, "dist", "eval", "bun-worker.js"),
+  bundle: true,
+  platform: "node",
+  format: "esm",
+  target: "es2022",
+  sourcemap: false,
+  minify: false,
+  legalComments: "none",
+  logLevel: "info",
+});
 // The Python Eval kernel is a plain standard-library script run by the user's interpreter: it ships as a file, not as bundled code.
 mkdirSync(join(dir, "dist", "eval", "python"), { recursive: true });
 cpSync(join(dir, "src", "workspace", "eval", "python", "runner.py"), join(dir, "dist", "eval", "python", "runner.py"));

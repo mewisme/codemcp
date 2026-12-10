@@ -31,6 +31,7 @@ for (const s of specs) {
   cpSync(join(root, "THIRD_PARTY_NOTICES.md"), join(stage, "THIRD_PARTY_NOTICES.md"));
   cpSync(join(src, "dist", "extension.js"), join(stage, "dist", "extension.js"));
   cpSync(join(src, "dist", "webview"), join(stage, "dist", "webview"), { recursive: true });
+  cpSync(join(src, "dist", "eval"), join(stage, "dist", "eval"), { recursive: true });
   if (existsSync(join(src, "media"))) cpSync(join(src, "media"), join(stage, "media"), { recursive: true });
   for (const [dir, file] of s.keep) {
     const from = join(src, dir, file);
@@ -55,8 +56,10 @@ for (const v of results) {
 }
 const needles = [root.replace(/\\/g, "/"), root, process.env.USERPROFILE ?? "\0", process.env.HOME ?? "\0"].filter((n) => n.length > 3);
 for (const s of specs) {
-  const js = readFileSync(join(out, `stage-${s.name}-${target}`, "dist", "extension.js"), "utf8");
-  for (const n of needles) if (js.includes(n)) { console.error(`developer path leaked in ${s.name} bundle`); bad++; }
+  for (const f of [join("dist", "extension.js"), join("dist", "eval", "bun-worker.js")]) {
+    const js = readFileSync(join(out, `stage-${s.name}-${target}`, f), "utf8");
+    for (const n of needles) if (js.includes(n)) { console.error(`developer path leaked in ${s.name} ${f}`); bad++; }
+  }
 }
 for (const v of results) {
   const sum = createHash("sha256").update(readFileSync(v)).digest("hex");

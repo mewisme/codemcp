@@ -126,3 +126,5 @@ While a cell runs, the operations list shows an `eval_cell` (and its `eval_kerne
 caller's principal and a label, never the code. Stopping either from the list goes through the same honest outcome states as
 other processes: `cancelled` only when the kernel is demonstrably gone, `unknown` otherwise. Finished cells and kernels stay
 listed with their outcome for ten minutes. Idle kernels are not listed (they do not block deactivation); `eval_sessions` shows them.
+
+Bun (JavaScript and TypeScript) kernels: [Eval on Bun](eval-bun.md).

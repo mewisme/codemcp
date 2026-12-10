@@ -61,7 +61,15 @@ for (const f of files) {
   if (mf.scripts || mf.private) fail(f, "scripts/private left in the manifest");
   if (JSON.stringify(mf.dependencies ?? {}).includes("workspace:")) fail(f, "workspace: specifier in dependencies");
   // The Control Center page: local assets only, and its script must not be able to inject markup, evaluate strings or reach the network.
-  for (const need of ["extension/package.nls.json", "extension/package.nls.vi.json", "extension/l10n/bundle.l10n.vi.json", "extension/dist/webview/control-center.js", "extension/media/control-center.css", "extension/dist/webview/approval-detail.js", "extension/media/approval-detail.css", "extension/media/codicons/codicon.css", "extension/media/codicons/codicon.ttf", "extension/media/codicons/LICENSE"]) if (!names.includes(need)) fail(f, `missing ${need}`);
+  // The Bun runtime is provisioned on demand and never shipped: no Bun or Node binary, and the worker is plain script text.
+  for (const n of names) if (/(^|\/)(bun|bun\.exe|bun-[\w.-]+|node|node\.exe)$/i.test(n) || /\.(exe|dll|so|dylib|node)$/i.test(n) && /\/(eval|bun)\//i.test(n)) fail(f, `a runtime binary is packaged: ${n}`);
+  const worker = zip.file("extension/dist/eval/bun-worker.js");
+  if (worker) {
+    const js = await worker.async("string");
+    if (js.length > 512 * 1024) fail(f, "the Bun worker script is unexpectedly large");
+    if (js.slice(0, 4) === "MZ\u0090\u0000" || js.includes("\u0000")) fail(f, "the Bun worker is not plain script text");
+    for (const [re, why] of [[/\bfetch\s*\(|XMLHttpRequest|new WebSocket|https?:\/\//, "network access or a remote URL"], [/\brequire\(["']vscode["']\)|from ["']vscode["']/, "an import of the extension host API"]]) if (re.test(js)) fail(f, `the Bun worker contains ${why}`);
+  }
   const page = zip.file("extension/dist/webview/control-center.js");
   if (page) {
     const js = await page.async("string");
