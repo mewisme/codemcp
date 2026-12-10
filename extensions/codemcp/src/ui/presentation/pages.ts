@@ -50,13 +50,15 @@ export function titleOf(route: Route): string {
     case "diagnostics": return tr("Diagnostics");
     case "tools.activity": return tr("Activity & Approvals");
     case "tools.reviews": return tr("Reviews & Experiments");
+    case "tools.changes": return tr("Changes");
+    case "tools.capabilities": return tr("Capabilities");
     case "tools.skills": return tr("Skills");
     case "tools.memory": return tr("Memory");
   }
 }
 /** The sections of "Tools & Data": one nav entry opens the first, tabs on each page switch between them. */
 const MORE: { route: Route; icon: string }[] = [
-  { route: "tools.activity", icon: "history" }, { route: "tools.reviews", icon: "checklist" }, { route: "tools.skills", icon: "book" }, { route: "tools.memory", icon: "database" },
+  { route: "tools.activity", icon: "history" }, { route: "tools.reviews", icon: "checklist" }, { route: "tools.changes", icon: "git-compare" }, { route: "tools.capabilities", icon: "extensions" }, { route: "tools.skills", icon: "book" }, { route: "tools.memory", icon: "database" },
 ];
 const isTools = (r: Route): boolean => r.startsWith("tools.");
 
@@ -327,6 +329,83 @@ function reviews(st: UiState): Block[] {
   return blocks;
 }
 
+const EVIDENCE: Record<string, Badge> = {
+  verified: { label: tr("Verified edit"), tone: "ok", icon: "verified" },
+  observed: { label: tr("Not confirmed"), tone: "warn", icon: "question" },
+};
+const base = (p: string): string => p.slice(p.lastIndexOf("/") + 1);
+
+function changes(st: UiState): Block[] {
+  const blocks: Block[] = [tabs("tools.changes")];
+  const c = st.changes;
+  if (!c) return [...blocks, unavailable(tr("Changes"), st.changesError)];
+  blocks.push({ t: "text", small: true, text: tr("Edits CodeMCP applied for a caller in this workspace session, read back from the editor. They are kept in memory only and never contain source text. Edits by commands, by you or before this window loaded are not listed: they show as unattributed when a caller drafts a commit.") });
+  blocks.push({ t: "facts", items: [
+    { k: tr("Recorded edits"), v: String(c.records) },
+    { k: tr("Files tracked line by line"), v: String(c.trackedFiles) },
+    { k: tr("Lines tracked"), v: String(c.trackedLines) },
+  ] });
+  blocks.push({ t: "heading", text: tr("Recent edits"), level: 2 });
+  blocks.push({ t: "list", label: tr("Recent edits"), items: c.recent.slice(0, MAX_ROWS).map((r): Item => {
+    const who = r.agentId !== undefined ? tr("{0} (managed agent {1})", plain(r.caller, 40), plain(r.agentId, 30)) : plain(r.caller, 40);
+    const shown = r.files.slice(0, 3);
+    return {
+      id: `change.${r.id}`,
+      title: tr("{0}: {1} file(s)", plain(r.tool, 40), r.files.length + (r.filesOmitted ?? 0)),
+      subtitle: tr("{0} · {1}", who, ago(st.now - r.at)),
+      status: r.state === "partial" ? { label: tr("Partly applied"), tone: "error", icon: "error" } : (EVIDENCE[r.evidence] ?? EVIDENCE["observed"]!),
+      meta: r.files.slice(0, 8).map((f) => `${plain(f.path, 120)} (+${f.added} −${f.removed})${f.dirty === true ? ` · ${tr("unsaved in the editor")}` : ""}${f.tracked ? "" : ` · ${tr("lines not tracked")}`}`),
+      actions: shown.filter((f) => f.kind === "modify" || f.kind === "create").map((f): Button => ({ label: tr("Diff {0}", plain(base(f.path), 40)), icon: "diff", action: "change.diff", target: `${f.root}:${f.path}` })),
+    };
+  }), empty: { title: tr("No recorded edits"), text: tr("Nothing has been edited through CodeMCP tools in this session.") } });
+  blocks.push({ t: "heading", text: tr("Commit drafts"), level: 2 });
+  blocks.push({ t: "list", label: tr("Commit drafts"), items: c.drafts.map((d): Item => ({
+    id: `draft.${d.id}`,
+    title: tr("Draft {0}", plain(d.id, 40)),
+    subtitle: tr("{0} · expires in {1}", d.agent ? tr("{0} (managed agent {1})", plain(d.caller, 40), plain(d.agent.agentId, 30)) : plain(d.caller, 40), elapsed(d.expiresInMs)),
+    status: { label: tr("{0} of {1} file(s) selected", d.selectedFiles, d.files), tone: d.selectedFiles > 0 ? "ok" : "neutral", icon: "git-commit" },
+    meta: [tr("Hunks: {0} own, {1} another caller's, {2} to review, {3} unattributed", d.own, d.other, d.review, d.unattributed)],
+  })), empty: { title: tr("No drafts"), text: tr("A caller makes a draft to commit only its own changes. Making a commit still asks you every time; a draft alone changes nothing.") } });
+  return blocks;
+}
+
+const CAP_TONE: Record<string, Tone> = { available: "ok", degraded: "warn", unavailable: "error", disabled: "neutral" };
+const CAP_ICON: Record<string, string> = { available: "pass", degraded: "warning", unavailable: "error", disabled: "circle-slash" };
+
+/** Read-only inventory, grouped by what each thing is: Connections, Authentication, Tools, Capabilities, Agents, Operations. */
+function capabilities(st: UiState): Block[] {
+  const blocks: Block[] = [tabs("tools.capabilities")];
+  const row = (id: string, label: string, state: "available" | "degraded" | "unavailable" | "disabled", source: string, reason?: string): Item => ({
+    id: `cap.${id}`, title: label, subtitle: tr("Source: {0}", source), status: { label: state === "available" ? tr("Available") : state === "degraded" ? tr("Degraded") : state === "disabled" ? tr("Off") : tr("Unavailable"), tone: CAP_TONE[state]!, icon: CAP_ICON[state]! },
+    ...(reason ? { text: plain(redactReport(reason), 240) } : {}),
+  });
+  const i = st.info;
+  const section = (title: string, items: Item[], emptyText: string): void => {
+    blocks.push({ t: "heading", text: title, level: 2 }, { t: "list", label: title, items, empty: { title: tr("Nothing to show"), text: emptyText } });
+  };
+  blocks.push({ t: "text", small: true, text: tr("What CodeMCP can do right now and where each fact comes from. This list grants nothing: the gateway decides, call by call, which tools a client may use.") });
+  section(tr("Connections"), i ? [
+    row("conn.local", tr("Local MCP HTTP"), i.bindAddress === null ? "disabled" : "available", tr("gateway"), i.bindAddress === null ? tr("Off: no listening socket.") : tr("Loopback only.")),
+    ...i.transports.map((t) => row(`conn.${t}`, plain(t, 40), "available", tr("gateway"))),
+  ] : [], i ? "" : tr("The gateway has not answered yet."));
+  const oa = st.oauth;
+  section(tr("Authentication"), oa ? [row("auth.oauth", tr("OAuth for MCP clients"), oa.enabled ? (oa.state === "ready" ? "available" : "degraded") : "disabled", tr("gateway"), oa.enabled ? undefined : tr("Off."))] : [], tr("The gateway has not answered yet."));
+  section(tr("Tools"), i ? [row("tools.count", tr("{0} MCP tools", i.toolCount), "available", tr("gateway"), tr("Each call is checked against the permission mode and approvals."))] : [], tr("The gateway has not answered yet."));
+  const cap = st.capabilities;
+  section(tr("Capabilities"), cap ? cap.rows.map((r) => row(r.id, plain(r.label, 80), r.state, r.source === "native-module" ? tr("native module") : r.source === "editor" ? tr("editor") : tr("workspace host"), r.reason)) : [], st.capabilitiesError ? plain(redactReport(st.capabilitiesError), 200) : tr("The workspace host has not answered yet."));
+  const m = st.managed;
+  section(tr("Agents"), m ? [row("agents.managed", tr("Managed agents"), m.enabled ? (m.ready ? "available" : "degraded") : "disabled", tr("gateway"), m.enabled ? (m.ready ? undefined : tr("Not ready: see the Managed Agents page.")) : tr("Off."))] : [], tr("Open the Managed Agents page to check them."));
+  const o = operationsView(st);
+  section(tr("Operations"), o.state === "ready" ? [row("ops.registry", tr("Operations registry"), "available", tr("gateway"), tr("{0} running", o.running))] : [], tr("The gateway has not answered yet."));
+  if (cap?.parseCache) {
+    const p = cap.parseCache;
+    blocks.push({ t: "disclosure", summary: tr("Syntax parse cache (diagnostics)"), blocks: [{ t: "facts", items: [
+      { k: tr("Requests answered from the cache"), v: String(p.hits) }, { k: tr("Parses"), v: tr("{0} ({1} incremental)", p.parses, p.incremental) }, { k: tr("Entries"), v: String(p.entries) }, { k: tr("Estimated memory"), v: tr("{0} KiB", Math.round(p.retainedBytes / 1024)) }, { k: tr("Evictions"), v: String(p.evictions) },
+    ] }] });
+  }
+  return blocks;
+}
+
 function skills(st: UiState): Block[] {
   const blocks: Block[] = [tabs("tools.skills")];
   if (!st.skills) return [...blocks, unavailable(tr("Skills"), st.skillsError)];
@@ -362,6 +441,8 @@ export function pageOf(route: Route, st: UiState, v: ViewState, forms: Forms = n
       case "diagnostics": return diagnostics(st);
       case "tools.activity": return activity(st, v);
       case "tools.reviews": return reviews(st);
+      case "tools.changes": return changes(st);
+      case "tools.capabilities": return capabilities(st);
       case "tools.skills": return skills(st);
       case "tools.memory": return memory(st);
     }
@@ -385,6 +466,8 @@ export function topicsFor(route: Route): Topic[] {
     case "diagnostics": return ["info", "providers"];
     case "tools.activity": return ["audit"];
     case "tools.reviews": return ["work"];
+    case "tools.changes": return ["changes"];
+    case "tools.capabilities": return ["capabilities", "info", "oauth", "operations"];
     case "tools.skills": return ["skills"];
     case "tools.memory": return ["memory"];
   }

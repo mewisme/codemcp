@@ -12,6 +12,9 @@ reference_only:
     license: MIT
     copyright: ["Mario Zechner", "Can Bölük", "Stencil Labs, Inc."]
     note: other upstream packages were audited read-only; nothing else is incorporated
+# The change journal and drafts, the parse cache and stored command output were designed after reading the same project's
+# selective-commit attribution, `crates/ast/src/parse_cache.rs` and output-sink code (MIT). They are written for this codebase
+# (ast-grep documents, the host editor adapter, the alternate-index commit engine); no upstream source was copied for them.
 incorporated:
   - upstream: can1357/oh-my-pi
     commit: 9fb37e220c7933149cbd452816ec70d8acda9265

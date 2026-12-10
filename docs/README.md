@@ -53,6 +53,7 @@ The [project README](../README.md) explains what CodeMCP is and how to install i
 | [Building and testing](development/building-and-testing.md) | Toolchain, scripts, test layers |
 | [Releasing](development/releasing.md) | Packaging, verification, manual publishing |
 | [Compatibility](development/compatibility.md) | Supported editors, hosts and platforms, and what is covered by tests |
+| [Native prompts](development/native-ux.md) | Which editor notifications, Quick Picks and Input Boxes exist and why (a test keeps this list complete) |
 | [Upstream sources](development/upstream-sources.md) | Third-party code incorporated into first-party crates |
 
 Licenses and notices: [THIRD_PARTY_NOTICES.md](../THIRD_PARTY_NOTICES.md). Release history: [CHANGELOG.md](../CHANGELOG.md).

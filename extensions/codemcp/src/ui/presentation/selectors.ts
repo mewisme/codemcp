@@ -351,6 +351,8 @@ export interface OperationRow {
   generation: number;
   parentId?: string;
   outcome?: string;
+  /** What is stored of the output: shown, never opened from here. */
+  output?: string;
 }
 
 export type OperationsView =
@@ -406,6 +408,7 @@ export function operationRow(o: OperationView, now: number): OperationRow {
   if (stopReason) row.stopReason = stopReason;
   if (o.parentId) row.parentId = plain(o.parentId, 80);
   if (o.outcome) row.outcome = stateLabel(o.outcome);
+  if (o.output) row.output = o.output.state === "failed" ? tr("Could not be stored") : o.output.state === "writing" ? tr("Being stored ({0} KiB so far)", Math.round(o.output.bytes / 1024)) : tr("{0} KiB stored{1}; the caller reads it with artifact_read", Math.round(o.output.bytes / 1024), o.output.capped ? tr(", cut at the per-output limit") : "");
   return row;
 }
 

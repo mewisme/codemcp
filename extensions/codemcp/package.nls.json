@@ -15,6 +15,7 @@
   "command.deactivate.title": "Deactivate",
   "command.reconcile.title": "Reconcile Blocked Workspace…",
   "command.operations.show.title": "Show Operations",
+  "command.changes.openDiff.title": "Compare Recorded Change with HEAD",
   "command.operations.stop.title": "Stop Operation…",
   "command.operations.stopEligibleAndDeactivate.title": "Stop Eligible Operations and Deactivate…",
   "command.permissions.setMode.title": "Set Permission Mode…",

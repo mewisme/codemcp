@@ -1,5 +1,7 @@
 // Tool logic on real files with the fake editor (see support/fake-editor.ts). Real-editor behaviour is covered by the
 // VS Code host suite.
+import { ChangeJournal } from "../src/workspace/changes.js";
+import { GitDraftStore } from "../src/workspace/drafts.js";
 import { mkdirSync, mkdtempSync, readFileSync, readdirSync, existsSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -40,7 +42,7 @@ const proposals = new ProposalStore();
 let fetchGrammar: GrammarFetch | undefined;
 const processes = new ProcessSupervisor();
 const debug = new DebugRegistry(editor.debug);
-const ctx = (): ToolCtx => ({ files, editor, roots, signal: ac.signal, memory: () => undefined, context: new ContextCache(), proposals, commitPlans: new CommitPlanStore(), reviews: new ReviewStore(), experiments: new ExperimentStore(), processes, debug, agents: () => undefined, home: undefined, regex: nativeApi ? (p, ci) => new nativeApi.RegexSearch(p, ci) : undefined, ast: astOf(nativeApi), edit: editOf(nativeApi), grammarFetch: () => fetchGrammar });
+const ctx = (): ToolCtx => ({ files, editor, roots, signal: ac.signal, memory: () => undefined, context: new ContextCache(), proposals, changes: new ChangeJournal(), drafts: new GitDraftStore(), commitPlans: new CommitPlanStore(), reviews: new ReviewStore(), experiments: new ExperimentStore(), processes, debug, agents: () => undefined, home: undefined, regex: nativeApi ? (p, ci) => new nativeApi.RegexSearch(p, ci) : undefined, ast: astOf(nativeApi), edit: editOf(nativeApi), grammarFetch: () => fetchGrammar });
 const env = (tool: string, category: ExecutionEnvelope["category"], args: Record<string, unknown>): ExecutionEnvelope => ({ requestId: "r", operationId: "o", callerId: "c", windowInstanceId: "w", workspaceIdentity: "ws", activationGeneration: 1, tool, category, args, deadlineUnixMs: Date.now() + 60_000 });
 const run = (tool: string, args: Record<string, unknown>) => CATALOG[tool]!.run(args, ctx(), env(tool, CATALOG[tool]!.category, args));
 const sc = (r: Awaited<ReturnType<typeof run>>) => r.structuredContent;

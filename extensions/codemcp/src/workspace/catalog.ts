@@ -19,6 +19,9 @@ import { isReadable, readBoundary, readFile, resolveTarget, revisionOf, type Fil
 import { joinUri, splitRelative } from "./fsguard.js";
 import { gitArgs, parseStatus, runGit } from "./git.js";
 import { runCommand } from "./runner.js";
+import { artifactRead, type ArtifactStore } from "./artifacts.js";
+import { changesList, type ChangeJournal } from "./changes.js";
+import { gitDraft, type GitDraftStore } from "./drafts.js";
 import { discoverSkills, readSkill } from "./skills.js";
 import { planEdits, type TextEdit } from "./textedit.js";
 
@@ -58,6 +61,12 @@ export interface ToolCtx {
   experiments: ExperimentStore;
   /** Reviews started by review_diff, review_commit and review_branch. */
   reviews: ReviewStore;
+  /** Complete outputs of long runs, kept privately for paged reads; undefined when the host has no private storage. */
+  artifacts?: ArtifactStore | undefined;
+  /** Edits applied through the editor adapter, by author (no source text). */
+  changes: ChangeJournal;
+  /** Commit drafts created by git_draft and consumed by git_commit_plan. */
+  drafts: GitDraftStore;
   /** Commit plans created by git_commit_plan and consumed by git_commit_apply. */
   commitPlans: CommitPlanStore;
   /** Edit proposals created by previews and consumed by edit_apply. */
@@ -332,14 +341,18 @@ async function runCommandTool(a: Args, c: ToolCtx, env: ExecutionEnvelope): Prom
   const command = str(a, "command") ?? "";
   const sink = c.editor.openTerminal(`CodeMCP: ${command.replace(/\s+/g, " ").slice(0, 40)}`);
   sink.write(`$ ${command}\r\n`);
+  const spill = c.artifacts?.writer(env, "command");
   const remaining = Math.max(1000, env.deadlineUnixMs - Date.now() - 2000);
   try {
-    const r = await runCommand({ command, cwd, timeoutMs: Math.min(num(a, "timeoutMs", 120_000), remaining), signal: c.signal, onData: (chunk) => sink.write(chunk.replace(/\r?\n/g, "\r\n")) });
+    const r = await runCommand({ command, cwd, timeoutMs: Math.min(num(a, "timeoutMs", 120_000), remaining), signal: c.signal, onData: (chunk) => { spill?.write(chunk); sink.write(chunk.replace(/\r?\n/g, "\r\n")); } });
+    await spill?.end();
+    const artifact = spill?.describe();
+    const outputNote = artifact ? (artifact.state === "failed" ? `\n[output truncated; the complete output could not be stored: ${artifact.note ?? "unavailable"}]` : `\n[output truncated; read the complete output with artifact_read ${artifact.id}${artifact.capped ? ` (stored up to ${artifact.bytes} bytes)` : ""}]`) : r.truncated ? "\n[output truncated; complete output is not stored in this host]" : "";
     const status = r.timedOut ? "timed out" : r.exitCode === null ? `terminated by ${r.signal ?? "signal"}` : `exit code ${r.exitCode}`;
     sink.finish(`\r\n[CodeMCP] ${status} in ${r.durationMs} ms`);
     return {
-      content: text(`${r.output}${r.output.endsWith("\n") || r.output === "" ? "" : "\n"}[${status}]`),
-      structuredContent: { exitCode: r.exitCode, signal: r.signal, timedOut: r.timedOut, durationMs: r.durationMs, truncated: r.truncated, totalBytes: r.totalBytes, cwd: cwdRel === "" ? "." : cwdRel, root: idx, executionMode: "managed-process-terminal" },
+      content: text(`${r.output}${r.output.endsWith("\n") || r.output === "" ? "" : "\n"}[${status}]${outputNote}`),
+      structuredContent: { exitCode: r.exitCode, signal: r.signal, timedOut: r.timedOut, durationMs: r.durationMs, truncated: r.truncated, totalBytes: r.totalBytes, ...(artifact ? { artifact } : r.truncated ? { artifact: { state: "unavailable" } } : {}), cwd: cwdRel === "" ? "." : cwdRel, root: idx, executionMode: "managed-process-terminal" },
     };
   } catch (e) {
     sink.finish(`\r\n[CodeMCP] ${e instanceof ProtocolError ? e.code : "failed"}`);
@@ -490,6 +503,9 @@ export const CATALOG: Record<string, CatalogEntry> = {
   git_show: { category: "read", run: gitShow },
   git_conflicts: { category: "read", run: gitConflicts },
   git_resolve_preview: { category: "read", run: gitResolvePreview },
+  artifact_read: { category: "read", run: artifactRead },
+  changes_list: { category: "read", run: changesList },
+  git_draft: { category: "read", run: gitDraft },
   git_commit_plan: { category: "read", run: gitCommitPlan },
   git_commit_apply: { category: "write", run: gitCommitApply },
   edit_file: { category: "write", run: editFile },

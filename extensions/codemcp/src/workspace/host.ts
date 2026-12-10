@@ -10,11 +10,17 @@ import { ContextCache, buildContext, type SourceId } from "./context.js";
 import { discoverSkills } from "./skills.js";
 import { fileURLToPath } from "node:url";
 import { astOf } from "./ast.js";
+import type { AstCacheHandle } from "./native.js";
 import type { GrammarFetch } from "./grammars.js";
 import { editOf, ProposalStore, proposalDetail } from "./edit.js";
 import { CommitPlanStore, planDetail, vcsOf } from "./gitops.js";
 import { ExperimentStore, experimentOverview, isolationOf } from "./experiment.js";
 import { ReviewStore, reviewOverview } from "./review.js";
+import { ChangeJournal, journalled } from "./changes.js";
+import { GitDraftStore } from "./drafts.js";
+import { ArtifactStore } from "./artifacts.js";
+import { hostCapabilities } from "./capabilities.js";
+import { join } from "node:path";
 import { DebugRegistry } from "./debug.js";
 import { ProcessSupervisor } from "./processes.js";
 import type { EditorApi } from "./editor-api.js";
@@ -90,11 +96,16 @@ export class WorkspaceHost {
   private readonly processes = new ProcessSupervisor();
   private readonly commitPlans = new CommitPlanStore();
   private readonly reviews = new ReviewStore();
+  private astCache: AstCacheHandle | undefined;
+  private readonly artifacts: ArtifactStore;
+  private readonly changes = new ChangeJournal();
+  private readonly drafts = new GitDraftStore();
   private readonly experiments = new ExperimentStore(Date.now, () => isolationOf(this.deps.native.api));
   private readonly debug: DebugRegistry;
 
   constructor(readonly deps: HostDeps) {
     this.cache.attach(deps.editor);
+    this.artifacts = new ArtifactStore(deps.scratch === undefined ? undefined : join(deps.scratch, "artifacts"));
     this.debug = new DebugRegistry(deps.editor.debug);
   }
 
@@ -162,6 +173,10 @@ export class WorkspaceHost {
           return this.reply(okResponse(req, this.id(), this.agentsMonitor(req.payload)));
         case "inspect.subject":
           return this.reply(okResponse(req, this.id(), await this.inspectSubject(req.payload)));
+        case "inspect.changes":
+          return this.reply(okResponse(req, this.id(), this.inspectChanges()));
+        case "inspect.capabilities":
+          return this.reply(okResponse(req, this.id(), this.inspectCapabilities()));
         case "inspect.work":
           return this.reply(okResponse(req, this.id(), this.inspectWork()));
         case "skills.list":
@@ -277,6 +292,26 @@ export class WorkspaceHost {
     return { reviews: this.reviews.list().slice(-20).map(reviewOverview), experiments: this.experiments.list().map(experimentOverview) };
   }
 
+  /**
+   * The editor user's view of recorded changes and drafts of every caller (paths, counts, evidence; never source text). A user
+   * path of the bound window: no MCP caller can reach it, and nothing here can stage, commit or edit.
+   */
+  private inspectChanges(): Record<string, unknown> {
+    this.requireTrusted();
+    const records = this.changes.all().slice(-50).reverse().map((r) => ({
+      id: r.id, tool: r.tool, at: r.at, evidence: r.evidence, state: r.state, caller: r.owner.caller,
+      ...(r.owner.agentId !== undefined ? { agentId: r.owner.agentId } : {}),
+      files: r.files.slice(0, 30).map((f) => ({ root: f.root, path: f.path, kind: f.kind, added: f.added, removed: f.removed, dirty: f.dirty, saved: f.saved, verified: f.verified, tracked: f.tracked })),
+      ...(r.files.length > 30 ? { filesOmitted: r.files.length - 30 } : {}),
+    }));
+    return { ...this.changes.overview(), recent: records, drafts: this.drafts.overview(), roots: this.deps.facts.workspaceRoots().map((r) => ({ index: r.index, name: r.name })) };
+  }
+
+  /** What this host can do and why not (read-only; the gateway's tool registry stays the only authority over tools). */
+  private inspectCapabilities(): Record<string, unknown> {
+    return { rows: hostCapabilities({ native: this.deps.native, trusted: this.deps.facts.isTrusted(), remoteName: this.deps.facts.remoteName, artifactsEnabled: this.deps.scratch !== undefined }), parseCache: this.astCache ? (JSON.parse(this.astCache.stats()) as unknown) : null };
+  }
+
   private requireTrusted(): void {
     if (!this.deps.facts.isTrusted()) throw new ProtocolError("UntrustedWorkspace", "this workspace is not trusted");
   }
@@ -338,8 +373,9 @@ export class WorkspaceHost {
     try {
       result = entry === undefined
         ? this.workspaceInfo(env)
-        : await entry.run(env.args as Record<string, unknown>, this.toolCtx(ac.signal), env);
+        : await entry.run(env.args as Record<string, unknown>, this.toolCtx(ac.signal, env), env);
     } finally {
+      if (category === "execute" && this.leaseIs(env)) this.changes.observeProcess(env);
       clearTimeout(timer);
       if (this.running.get(env.operationId) === ac) this.running.delete(env.operationId);
     }
@@ -347,8 +383,22 @@ export class WorkspaceHost {
   }
 
   /** The context every tool runs with (also used by the user-facing inspection calls). */
-  private toolCtx(signal: AbortSignal): ToolCtx {
-    return { files: this.deps.files, editor: this.deps.editor, roots: this.deps.facts.workspaceRoots(), signal, memory: (id) => this.deps.memory(id), agents: (id) => this.deps.agents.open(id), context: this.cache, home: this.deps.home, regex: this.deps.native.api ? (p, ci) => new this.deps.native.api!.RegexSearch(p, ci) : undefined, ast: astOf(this.deps.native.api), edit: editOf(this.deps.native.api), proposals: this.proposals, processes: this.processes, commitPlans: this.commitPlans, reviews: this.reviews, experiments: this.experiments, isolation: isolationOf(this.deps.native.api), scratch: this.deps.scratch, vcs: vcsOf(this.deps.native.api), grammarFetch: this.deps.grammarFetch, debug: this.debug };
+  private toolCtx(signal: AbortSignal, env?: ExecutionEnvelope): ToolCtx {
+    const roots = this.deps.facts.workspaceRoots();
+    const editor = env === undefined ? this.deps.editor : journalled(this.deps.editor, this.deps.files, roots, this.changes, env, () => this.leaseIs(env));
+    return { artifacts: this.artifacts, changes: this.changes, drafts: this.drafts, files: this.deps.files, editor, roots, signal, memory: (id) => this.deps.memory(id), agents: (id) => this.deps.agents.open(id), context: this.cache, home: this.deps.home, regex: this.deps.native.api ? (p, ci) => new this.deps.native.api!.RegexSearch(p, ci) : undefined, ast: astOf(this.deps.native.api, this.parseCache()), edit: editOf(this.deps.native.api), proposals: this.proposals, processes: this.processes, commitPlans: this.commitPlans, reviews: this.reviews, experiments: this.experiments, isolation: isolationOf(this.deps.native.api), scratch: this.deps.scratch, vcs: vcsOf(this.deps.native.api), grammarFetch: this.deps.grammarFetch, debug: this.debug };
+  }
+
+  /** The activation's parse cache (created on first use; dropped with the activation). Never shared across activations. */
+  private parseCache(): AstCacheHandle | undefined {
+    const api = this.deps.native.api;
+    if (this.astCache === undefined && api?.AstCache !== undefined) this.astCache = new api.AstCache(64, 64 * 1024 * 1024);
+    return this.astCache;
+  }
+
+  /** Whether `env` still belongs to the active workspace activation. */
+  private leaseIs(env: ExecutionEnvelope): boolean {
+    return this.lease !== undefined && this.lease.generation === env.activationGeneration && this.lease.workspaceIdentity === env.workspaceIdentity && this.boundWindow === env.windowInstanceId;
   }
 
   workspaceInfo(env: ExecutionEnvelope): ToolResult {
@@ -427,6 +477,10 @@ export class WorkspaceHost {
     this.cache.clear(); // cached context belongs to the workspace that was active
     this.proposals.clear();
     this.commitPlans.clear();
+    this.drafts.clear();
+    this.artifacts.clear(); // outputs belong to the activation that produced them
+    this.changes.clear();
+    this.astCache?.reset(); // parses of the previous workspace are never reachable from the next one
     this.reviews.clear();
     this.experiments.clear();
     void this.processes.clear(); // processes belong to the activation that started them
@@ -436,6 +490,8 @@ export class WorkspaceHost {
 
   dispose(): void {
     this.cache.dispose();
+    this.astCache?.reset();
+    this.artifacts.dispose();
   }
 }
 

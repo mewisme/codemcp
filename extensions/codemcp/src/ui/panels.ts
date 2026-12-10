@@ -1,4 +1,5 @@
 import * as vscode from "vscode";
+import { openChangeDiff } from "./change-diff.js";
 import { sanitizeDiagnostic } from "@codemcp/protocol";
 import { tr } from "../i18n.js";
 import type { Approvals } from "./approvals.js";
@@ -290,6 +291,14 @@ export function registerPanels(context: vscode.ExtensionContext, d: PanelDeps): 
       if (op) await stopOperation(ops, op);
     })()),
     vscode.commands.registerCommand("codemcp.operations.show", () => center.open("operations")),
+    // Opens the editor's own diff of a recorded change. Reached only from the Changes page, which names a file it listed.
+    vscode.commands.registerCommand("codemcp.changes.openDiff", (arg?: unknown) => guard(tr("open the comparison"), async () => {
+      const ref = idOf(arg);
+      if (ref === undefined) throw new Error(tr("choose a change in the Control Center"));
+      await store.fetch(["changes"]);
+      if (!(store.state().changes?.recent ?? []).some((r) => r.files.some((f) => `${f.root}:${f.path}` === ref))) throw new Error(tr("that change is no longer listed"));
+      await openChangeDiff(ref);
+    })()),
     vscode.commands.registerCommand("codemcp.permissions.setMode", (arg?: unknown) => guard(tr("change the permission mode"), async () => {
       if (arg !== undefined && !isModeId(arg)) throw new Error(tr("that is not a permission mode"));
       let mode: ModeId | undefined = arg;

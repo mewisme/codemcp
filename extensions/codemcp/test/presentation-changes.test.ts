@@ -1,0 +1,91 @@
+// The Changes and Capabilities pages: what they claim, what they refuse to claim, and which buttons they may carry.
+import { describe, expect, it } from "vitest";
+import { ACTIONS, ROUTES, type Button } from "../src/ui/presentation/actions.js";
+import type { Block, Item } from "../src/ui/presentation/blocks.js";
+import { pageOf, freshView, topicsFor } from "../src/ui/presentation/pages.js";
+import { knownTarget } from "../src/ui/presentation/targets.js";
+import type { ChangesFacts } from "../src/ui/models.js";
+import { NOW, state } from "./support/ui-state.js";
+
+const changes = (): ChangesFacts => ({
+  records: 2, trackedFiles: 1, trackedLines: 40,
+  recent: [
+    { id: "chg-2", tool: "edit_file", at: NOW - 5000, evidence: "verified", state: "applied", caller: "alice", files: [{ root: 0, path: "src/a.ts", kind: "modify", added: 2, removed: 1, dirty: true, saved: false, verified: true, tracked: true }] },
+    { id: "chg-1", tool: "edit_apply", at: NOW - 9000, evidence: "observed", state: "unverified", caller: "bob", agentId: "ag-1", files: [{ root: 0, path: "docs/x.md", kind: "modify", added: 0, removed: 0, dirty: null, saved: false, verified: false, tracked: false }] },
+  ],
+  drafts: [{ id: "draft-1", caller: "alice", agent: null, root: 0, expiresInMs: 600_000, files: 3, selectedFiles: 1, own: 1, other: 1, review: 1, unattributed: 2 }],
+});
+const items = (blocks: Block[], label: string): Item[] => (blocks.find((b) => b.t === "list" && b.label === label) as { items: Item[] } | undefined)?.items ?? [];
+const walkButtons = (blocks: Block[]): Button[] => blocks.flatMap((b) => (b.t === "list" ? b.items.flatMap((i) => i.actions ?? []) : b.t === "buttons" ? b.items : []));
+
+describe("Changes page", () => {
+  it("is a tab of Tools and Data and fetches only the changes", () => {
+    expect(ROUTES).toContain("tools.changes");
+    expect(topicsFor("tools.changes")).toEqual(["changes"]);
+    const p = pageOf("tools.changes", state({ changes: changes() }), freshView());
+    expect(p.blocks[0]).toMatchObject({ t: "tabs" });
+  });
+
+  it("separates a verified edit from one that was not confirmed, and shows unsaved and untracked files", () => {
+    const rows = items(pageOf("tools.changes", state({ changes: changes() }), freshView()).blocks, "Recent edits");
+    expect(rows[0]!.status).toMatchObject({ label: "Verified edit", tone: "ok" });
+    expect(rows[0]!.meta!.join(" ")).toContain("unsaved in the editor");
+    expect(rows[1]!.status).toMatchObject({ label: "Not confirmed", tone: "warn" });
+    expect(rows[1]!.meta!.join(" ")).toContain("lines not tracked");
+    expect(rows[1]!.subtitle).toContain("managed agent ag-1");
+  });
+
+  it("offers a diff only for files it lists, through one allowlisted action that names a listed file", () => {
+    const st = state({ changes: changes() });
+    const buttons = walkButtons(pageOf("tools.changes", st, freshView()).blocks);
+    expect(buttons.length).toBeGreaterThan(0);
+    for (const b of buttons) {
+      expect(b.action).toBe("change.diff");
+      expect(knownTarget("change", "codemcp.changes.openDiff", b.target!, st)).toBe(true);
+    }
+    expect(knownTarget("change", "codemcp.changes.openDiff", "0:not/listed.ts", st)).toBe(false);
+    expect(knownTarget("change", "codemcp.changes.openDiff", "0:../../etc/passwd", st)).toBe(false);
+    expect(knownTarget("change", "codemcp.changes.openDiff", "0:src/a.ts", state())).toBe(false);
+    expect(ACTIONS["change.diff"]).toEqual({ kind: "command", command: "codemcp.changes.openDiff", target: "change" });
+  });
+
+  it("says drafts change nothing and shows how much is ambiguous", () => {
+    const rows = items(pageOf("tools.changes", state({ changes: changes() }), freshView()).blocks, "Commit drafts");
+    expect(rows).toHaveLength(1);
+    expect(rows[0]!.meta!.join(" ")).toContain("1 own, 1 another caller's, 1 to review, 2 unattributed");
+  });
+
+  it("is an honest empty and unavailable page", () => {
+    const empty = pageOf("tools.changes", state({ changes: { records: 0, trackedFiles: 0, trackedLines: 0, recent: [], drafts: [] } }), freshView());
+    expect(JSON.stringify(empty.blocks)).toContain("No recorded edits");
+    const bad = pageOf("tools.changes", state({ changesError: "the host has not answered" }), freshView());
+    expect(JSON.stringify(bad.blocks)).toContain("Changes unavailable");
+    expect(walkButtons(bad.blocks)).toEqual([]);
+  });
+});
+
+describe("Capabilities page", () => {
+  it("never shows an unavailable or degraded capability as available", () => {
+    const st = state({ capabilities: { rows: [
+      { id: "host.native", label: "Native module", source: "native-module", state: "unavailable", reason: "state: unavailable" },
+      { id: "host.trust", label: "Workspace trust", source: "editor", state: "degraded", reason: "not trusted" },
+      { id: "host.changes", label: "Change journal", source: "workspace-host", state: "available" },
+    ], parseCache: null } });
+    const rows = items(pageOf("tools.capabilities", st, freshView()).blocks, "Capabilities");
+    expect(rows.map((r) => [r.id, r.status!.label])).toEqual([["cap.host.native", "Unavailable"], ["cap.host.trust", "Degraded"], ["cap.host.changes", "Available"]]);
+    expect(rows[0]!.text).toContain("unavailable");
+  });
+
+  it("keeps the domains apart and says the list grants nothing", () => {
+    const blocks = pageOf("tools.capabilities", state({ capabilities: { rows: [], parseCache: null } }), freshView()).blocks;
+    const headings = blocks.filter((b) => b.t === "heading").map((b) => (b as { text: string }).text);
+    expect(headings).toEqual(["Connections", "Authentication", "Tools", "Capabilities", "Agents", "Operations"]);
+    expect(JSON.stringify(blocks)).toContain("grants nothing");
+  });
+
+  it("shows a gateway that has not answered as missing, not as ready", () => {
+    const blocks = pageOf("tools.capabilities", state({ info: undefined }), freshView()).blocks;
+    expect(items(blocks, "Connections")).toEqual([]);
+    expect(items(blocks, "Tools")).toEqual([]);
+  });
+});

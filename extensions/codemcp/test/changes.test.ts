@@ -1,0 +1,320 @@
+// Change journal, line attribution and agent-aware drafts on real Git repositories with the real native module and the
+// real alternate-index commit engine. Only the editor is a labelled double (fake-editor).
+import { execFileSync } from "node:child_process";
+import { cpSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { createRequire } from "node:module";
+import { tmpdir } from "node:os";
+import { dirname, join, resolve } from "node:path";
+import { fileURLToPath } from "node:url";
+import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
+import { PROTOCOL_VERSION, type ExecutionEnvelope, type WorkspaceRoot } from "@codemcp/protocol";
+import { CATALOG, type ToolCtx } from "../src/workspace/catalog.js";
+import { ChangeJournal, align, journalled } from "../src/workspace/changes.js";
+import { ContextCache } from "../src/workspace/context.js";
+import { DebugRegistry } from "../src/workspace/debug.js";
+import { GitDraftStore, addedLinesByHunk, classify } from "../src/workspace/drafts.js";
+import { ProposalStore, editOf } from "../src/workspace/edit.js";
+import { nodeFileAccess } from "../src/workspace/files-node.js";
+import { CommitPlanStore, vcsOf } from "../src/workspace/gitops.js";
+import { ExperimentStore } from "../src/workspace/experiment.js";
+import { loadNative } from "../src/workspace/native.js";
+import { ProcessSupervisor } from "../src/workspace/processes.js";
+import { ReviewStore } from "../src/workspace/review.js";
+import { fakeEditor, uriOf } from "./support/fake-editor.js";
+
+vi.setConfig({ testTimeout: 60_000, hookTimeout: 60_000 });
+
+const here = dirname(fileURLToPath(import.meta.url));
+const native = loadNative(resolve(here, ".."), join(tmpdir(), "cm-changes-native-stage"), { componentVersion: "0.1.0", protocolVersion: PROTOCOL_VERSION }, { load: (f) => createRequire(import.meta.url)(f) as unknown, platform: process.platform, arch: process.arch }).api;
+
+let base: string;
+let repo: string;
+let template: string;
+let roots: WorkspaceRoot[];
+let generation = 1;
+const open = new Map<string, { text: string; dirty: boolean; version: number }>();
+const ed = fakeEditor(open);
+const journal = new ChangeJournal();
+const drafts = new GitDraftStore();
+const plans = new CommitPlanStore();
+const proposals = new ProposalStore();
+const processes = new ProcessSupervisor();
+
+interface Who { caller: string; agent?: { id: string; attempt: number } }
+const envFor = (tool: string, w: Who, args: Record<string, unknown>): ExecutionEnvelope => ({
+  requestId: "r", operationId: `op-${Math.random().toString(36).slice(2)}`, callerId: w.caller, windowInstanceId: "w", workspaceIdentity: "ws", activationGeneration: generation,
+  tool, category: CATALOG[tool]!.category, args, deadlineUnixMs: Date.now() + 120_000,
+  ...(w.agent ? { agentId: w.agent.id, attemptGeneration: w.agent.attempt } : {}),
+});
+const run = (tool: string, w: Who, args: Record<string, unknown> = {}, live: () => boolean = () => true) => {
+  const env = envFor(tool, w, args);
+  const files = nodeFileAccess(open);
+  const c: ToolCtx = { files, editor: journalled(ed, files, roots, journal, env, live), roots, signal: new AbortController().signal, memory: () => undefined, context: new ContextCache(), agents: () => undefined, home: undefined, proposals, changes: journal, drafts, commitPlans: plans, reviews: new ReviewStore(), experiments: new ExperimentStore(), processes, debug: new DebugRegistry(ed.debug), vcs: vcsOf(native), edit: editOf(native) };
+  return CATALOG[tool]!.run(args, c, env);
+};
+const sc = (r: Awaited<ReturnType<typeof run>>) => r.structuredContent;
+const g = (...a: string[]): string => execFileSync("git", a, { cwd: repo, encoding: "utf8" });
+const lines = (n: number): string => Array.from({ length: n }, (_, i) => `line ${i + 1}`).join("\n") + "\n";
+const write = (p: string, s: string): void => { mkdirSync(dirname(join(repo, p)), { recursive: true }); writeFileSync(join(repo, p), s); };
+const alice: Who = { caller: "alice" };
+const bob: Who = { caller: "bob" };
+const edit = (w: Who, path: string, oldText: string, newText: string, save = true) => run("edit_file", w, { path, edits: [{ oldText, newText }], save });
+interface DraftOut { draftId: string; files: { path: string; selected: boolean; blocked?: string; hunks: { id: string; attribution: string; selected: boolean; reason?: string }[]; attribution: string }[]; stale: boolean; staleReason?: string }
+const draft = async (w: Who = alice): Promise<DraftOut> => sc(await run("git_draft", w, {})) as unknown as DraftOut;
+
+beforeAll(() => {
+  base = mkdtempSync(join(tmpdir(), "cm-changes-"));
+  repo = join(base, "repo");
+  template = join(base, "template");
+  mkdirSync(template);
+  const tg = (...a: string[]): string => execFileSync("git", a, { cwd: template, encoding: "utf8" });
+  tg("init", "-q", "-b", "main", "--template=");
+  tg("config", "user.email", "t@example.com");
+  tg("config", "user.name", "Tester");
+  tg("config", "core.autocrlf", "false");
+  for (const [p, s] of [["src/a.rs", lines(40)], ["src/b.rs", lines(8)], ["docs/guide.md", "# Guide\n"]] as const) { mkdirSync(dirname(join(template, p)), { recursive: true }); writeFileSync(join(template, p), s); }
+  tg("add", ".");
+  tg("commit", "-q", "-m", "chore: seed");
+  mkdirSync(repo);
+  roots = [{ name: "r0", uri: uriOf(repo), scheme: "file", authority: "", index: 0 }];
+});
+afterAll(() => { try { rmSync(base, { recursive: true, force: true }); } catch { /* native may hold files */ } });
+beforeEach(() => {
+  rmSync(repo, { recursive: true, force: true, maxRetries: 8, retryDelay: 100 });
+  cpSync(template, repo, { recursive: true });
+  open.clear();
+  plans.clear();
+  drafts.clear();
+  journal.clear();
+  ed.diverge.clear();
+  ed.refuseSave.clear();
+  generation = 1;
+});
+
+describe("alignment and classification", () => {
+  it("matches lines in order and leaves new and changed lines unmatched", () => {
+    expect(Array.from(align(["a", "b", "c", "d"], ["a", "x", "c", "d", "e"]))).toEqual([0, -1, 2, 3, -1]);
+    expect(Array.from(align([], ["a"]))).toEqual([-1]);
+    expect(Array.from(align(["a", "a"], ["a", "a", "a"]))).toEqual([0, 1, -1]);
+  });
+
+  it("parses added line numbers per hunk from a unified diff", () => {
+    const d = "diff --git a/x b/x\n--- a/x\n+++ b/x\n@@ -1,3 +1,4 @@\n a\n+b\n c\n d\n@@ -10,2 +11,2 @@\n-q\n+r\n s\n";
+    expect(addedLinesByHunk(d).get("x")).toEqual([[2], [11]]);
+  });
+
+  it("is own only when every line is this exact caller and attempt", () => {
+    const me = { caller: "a", agentId: "g", attempt: 1 };
+    const table = [undefined, me, { caller: "b" }, { caller: "a", agentId: "g", attempt: 2 }];
+    const who = (i: number) => table[i];
+    expect(classify([1, 1], [1, 2], who, me).attribution).toBe("own");
+    expect(classify([2, 2], [1, 2], who, me).attribution).toBe("other");
+    expect(classify([0, 0], [1, 2], who, me).attribution).toBe("unattributed");
+    expect(classify([1, 0], [1, 2], who, me).attribution).toBe("review");
+    expect(classify([1, 2], [1, 2], who, me).attribution).toBe("review");
+    expect(classify([3, 3], [1, 2], who, me)).toEqual({ attribution: "review", reason: "other-attempt" });
+    expect(classify([], [], who, me).attribution).toBe("unattributed");
+  });
+});
+
+describe("the journal", () => {
+  it("records a verified edit with caller, operation, revisions and saved state, and no source text", async () => {
+    await edit(alice, "src/a.rs", "line 3\n", "THREE\n", false);
+    const r = sc(await run("changes_list", alice)) as { count: number; changes: { evidence: string; state: string; operationId: string; files: { path: string; added: number; removed: number; beforeRevision: string; afterRevision: string; saved: boolean }[] }[] };
+    expect(r.count).toBe(1);
+    const c = r.changes[0]!;
+    expect(c).toMatchObject({ evidence: "verified", state: "applied" });
+    expect(c.files[0]).toMatchObject({ path: "src/a.rs", added: 1, removed: 1, saved: false });
+    expect(c.files[0]!.beforeRevision).not.toBe(c.files[0]!.afterRevision);
+    expect(JSON.stringify(r)).not.toContain("THREE");
+  });
+
+  it("shows a caller nothing of another caller's edits", async () => {
+    await edit(alice, "src/a.rs", "line 3\n", "THREE\n");
+    expect(sc(await run("changes_list", bob))["count"]).toBe(0);
+    const id = ((sc(await run("changes_list", alice))["changes"]) as { id: string }[])[0]!.id;
+    expect(sc(await run("changes_list", bob, { id }))["count"]).toBe(0);
+  });
+
+  it("does not credit lines when the editor's text differs from the intended result", async () => {
+    ed.diverge.add(uriOf(join(repo, "src/a.rs")));
+    open.set(uriOf(join(repo, "src/a.rs")), { text: lines(40), dirty: false, version: 1 });
+    await edit(alice, "src/a.rs", "line 3\n", "THREE\n");
+    const rec = ((sc(await run("changes_list", alice))["changes"]) as { evidence: string; state: string }[])[0]!;
+    expect(rec).toMatchObject({ evidence: "observed", state: "unverified" });
+    const d = await draft();
+    expect(d.files.flatMap((f) => f.hunks).every((h) => h.attribution !== "own")).toBe(true);
+  });
+
+  it("drops a record that completes after the activation changed", async () => {
+    await edit(alice, "src/a.rs", "line 3\n", "THREE\n");
+    const before = (sc(await run("changes_list", alice))["count"]) as number;
+    const files = nodeFileAccess(open);
+    const env = envFor("edit_file", alice, {});
+    const stale = journalled(ed, files, roots, journal, env, () => false);
+    await stale.applyTextEdits(uriOf(join(repo, "src/b.rs")), [{ start: 0, end: 1, newText: "L" }], { save: true });
+    expect(sc(await run("changes_list", alice))["count"]).toBe(before);
+  });
+
+  it("keeps ownership across rename and forgets it on delete", async () => {
+    await edit(alice, "src/b.rs", "line 2\n", "TWO\n");
+    await run("rename_path", alice, { from: "src/b.rs", to: "src/c.rs" });
+    g("add", "-N", "src/c.rs");
+    const owners = journal.attribute(0, "src/c.rs", lines(8).replace("line 2\n", "TWO\n"));
+    expect(owners.tracked).toBe(true);
+    expect(owners.owners.filter((o) => o > 0)).toHaveLength(1);
+    await run("delete_path", alice, { path: "src/c.rs" });
+    expect(journal.attribute(0, "src/c.rs", "x\n").tracked).toBe(false);
+  });
+
+  it("claims no file for a process", () => {
+    const j = new ChangeJournal();
+    j.observeProcess(envFor("run_command", alice, {}));
+    expect(j.list("alice", { limit: 5 })[0]).toMatchObject({ evidence: "observed", state: "process", files: [] });
+  });
+});
+
+describe("agent-aware drafts", () => {
+  it("preselects only the caller's own hunk and keeps another caller's and the user's changes out", async () => {
+    await edit(alice, "src/a.rs", "line 3\n", "THREE\n");
+    await edit(bob, "src/a.rs", "line 38\n", "THIRTY-EIGHT\n");
+    write("src/b.rs", lines(8).replace("line 5\n", "user five\n"));
+    const d = await draft();
+    const a = d.files.find((f) => f.path === "src/a.rs")!;
+    expect(a.hunks.map((h) => h.attribution).sort()).toEqual(["other", "own"]);
+    expect(a.hunks.filter((h) => h.selected)).toHaveLength(1);
+    const b = d.files.find((f) => f.path === "src/b.rs")!;
+    expect(b.hunks[0]).toMatchObject({ attribution: "unattributed", selected: false });
+    expect(b.selected).toBe(false);
+    const bobsView = await draft(bob);
+    expect(bobsView.files.find((f) => f.path === "src/a.rs")!.hunks.filter((h) => h.selected)).toHaveLength(1);
+  });
+
+  it("commits exactly the selected hunk through the ordinary plan and apply, leaving the rest of the tree and index alone", async () => {
+    await edit(alice, "src/a.rs", "line 3\n", "THREE\n");
+    await edit(bob, "src/a.rs", "line 38\n", "THIRTY-EIGHT\n");
+    write("src/b.rs", lines(8).replace("line 5\n", "user five\n"));
+    write("docs/guide.md", "# Guide\nstaged by the user\n");
+    g("add", "docs/guide.md");
+    const headBefore = g("rev-parse", "HEAD").trim();
+    const stagedOther = (): string => g("ls-files", "-s").split("\n").filter((l) => !l.endsWith("src/a.rs")).join("\n");
+    const stagedBefore = stagedOther();
+    const d = await draft();
+    const plan = sc(await run("git_commit_plan", alice, { draftId: d.draftId, message: "feat(src): change line three" }));
+    expect(plan["valid"], JSON.stringify(plan["problems"])).toBe(true);
+    const done = sc(await run("git_commit_apply", alice, { planId: plan["planId"], planDigest: plan["planDigest"] }));
+    expect(JSON.stringify(done)).toContain("committed");
+    expect(g("rev-parse", "HEAD~1").trim()).toBe(headBefore);
+    expect(g("diff-tree", "--no-commit-id", "--name-only", "-r", "HEAD").trim().split("\n")).toEqual(["src/a.rs"]);
+    const committed = g("show", "HEAD:src/a.rs");
+    expect(committed).toContain("THREE");
+    expect(committed).not.toContain("THIRTY-EIGHT");
+    expect(stagedOther()).toBe(stagedBefore);
+    expect(g("status", "--porcelain")).toContain("src/b.rs");
+    expect(g("show", "HEAD:src/b.rs")).toBe(lines(8));
+  });
+
+  it("marks a hunk that mixes the caller's lines with a later outside edit as review and does not select it", async () => {
+    await edit(alice, "src/a.rs", "line 3\n", "THREE\n");
+    write("src/a.rs", lines(40).replace("line 3\n", "THREE\n").replace("line 4\n", "user four\n"));
+    const h = (await draft()).files.find((f) => f.path === "src/a.rs")!.hunks;
+    expect(h).toHaveLength(1);
+    expect(h[0]).toMatchObject({ attribution: "review", selected: false });
+  });
+
+  it("treats an untracked file the caller created as own and a user-created one as unattributed", async () => {
+    await run("write_file", alice, { path: "notes/new.txt", content: "a\nb\n" });
+    write("notes/user.txt", "u\n");
+    const d = await draft();
+    expect(d.files.find((f) => f.path === "notes/new.txt")).toMatchObject({ attribution: "own", selected: true });
+    expect(d.files.find((f) => f.path === "notes/user.txt")).toMatchObject({ attribution: "unattributed", selected: false });
+  });
+
+  it("never selects an unsaved buffer, and refuses a plan once a selected file is dirty", async () => {
+    const uri = uriOf(join(repo, "src/a.rs"));
+    open.set(uri, { text: lines(40), dirty: false, version: 1 });
+    await edit(alice, "src/a.rs", "line 3\n", "THREE\n", false);
+    const d = await draft();
+    const f = d.files.find((x) => x.path === "src/a.rs");
+    // the buffer is dirty and disk is unchanged, so Git sees no change at all and nothing can be committed from it
+    expect(f).toBeUndefined();
+    await edit(alice, "src/a.rs", "THREE\n", "THREE!\n", true);
+    const d2 = await draft();
+    expect(d2.files.find((x) => x.path === "src/a.rs")!.selected).toBe(true);
+    open.get(uri)!.dirty = true;
+    await expect(run("git_commit_plan", alice, { draftId: d2.draftId, message: "feat(src): x" })).rejects.toMatchObject({ code: "Conflict" });
+  });
+
+  it("answers the same way for another caller, another agent attempt and another activation", async () => {
+    await edit(alice, "src/a.rs", "line 3\n", "THREE\n");
+    const d = await draft();
+    for (const w of [bob, { caller: "alice", agent: { id: "ag", attempt: 1 } }]) {
+      await expect(run("git_draft", w, { action: "show", draftId: d.draftId })).rejects.toMatchObject({ code: "InvalidRequest" });
+      await expect(run("git_commit_plan", w, { draftId: d.draftId, message: "feat(src): x" })).rejects.toMatchObject({ code: "InvalidRequest" });
+    }
+    await expect(run("git_draft", alice, { action: "show", draftId: "draft-nope" })).rejects.toMatchObject({ code: "InvalidRequest" });
+    generation = 2;
+    await expect(run("git_draft", alice, { action: "show", draftId: d.draftId })).rejects.toMatchObject({ code: "InvalidRequest" });
+  });
+
+  it("separates attempts of one managed agent", async () => {
+    const a1: Who = { caller: "child", agent: { id: "ag", attempt: 1 } };
+    const a2: Who = { caller: "child", agent: { id: "ag", attempt: 2 } };
+    await edit(a1, "src/a.rs", "line 3\n", "THREE\n");
+    const view = await draft(a2);
+    expect(view.files[0]!.hunks[0]).toMatchObject({ attribution: "review", reason: "other-attempt", selected: false });
+    expect((await draft(a1)).files[0]!.hunks[0]).toMatchObject({ attribution: "own", selected: true });
+    expect((await draft(alice)).files[0]!.hunks[0]).toMatchObject({ attribution: "other" });
+  });
+
+  it("is refused after HEAD, the index or a selected file changes", async () => {
+    await edit(alice, "src/a.rs", "line 3\n", "THREE\n");
+    let d = await draft();
+    write("docs/guide.md", "# Guide\nx\n");
+    g("add", "docs/guide.md");
+    await expect(run("git_commit_plan", alice, { draftId: d.draftId, message: "feat(src): x" })).rejects.toMatchObject({ code: "Conflict" });
+    g("reset", "-q");
+    d = await draft();
+    write("src/a.rs", lines(40).replace("line 3\n", "THREE\n") + "tail\n");
+    await expect(run("git_commit_plan", alice, { draftId: d.draftId, message: "feat(src): x" })).rejects.toMatchObject({ code: "Conflict" });
+    d = await draft();
+    g("commit", "-q", "-am", "chore: user commit");
+    const shown = sc(await run("git_draft", alice, { action: "show", draftId: d.draftId })) as unknown as DraftOut;
+    expect(shown.stale).toBe(true);
+    await expect(run("git_commit_plan", alice, { draftId: d.draftId, message: "feat(src): x" })).rejects.toMatchObject({ code: "Conflict" });
+  });
+
+  it("takes unverified hunks only on explicit request and never another caller's", async () => {
+    await edit(bob, "src/a.rs", "line 3\n", "THREE\n");
+    write("src/b.rs", lines(8).replace("line 5\n", "user five\n"));
+    const d = await draft();
+    const hb = d.files.find((f) => f.path === "src/b.rs")!.hunks[0]!.id;
+    const ha = d.files.find((f) => f.path === "src/a.rs")!.hunks[0]!.id;
+    const no = sc(await run("git_draft", alice, { action: "select", draftId: d.draftId, include: [{ path: "src/b.rs", hunks: [hb] }] }));
+    expect(no["changed"]).toBe(false);
+    expect(JSON.stringify(no["refused"])).toContain("unverified");
+    const foreign = sc(await run("git_draft", alice, { action: "select", draftId: d.draftId, include: [{ path: "src/a.rs", hunks: [ha] }], acceptUnverified: true }));
+    expect(JSON.stringify(foreign["refused"])).toContain("foreign");
+    const yes = sc(await run("git_draft", alice, { action: "select", draftId: d.draftId, include: [{ path: "src/b.rs", hunks: [hb] }], acceptUnverified: true })) as unknown as DraftOut;
+    expect(yes.files.find((f) => f.path === "src/b.rs")!.selected).toBe(true);
+    const plan = sc(await run("git_commit_plan", alice, { draftId: d.draftId, message: "fix(src): user five" }));
+    expect(plan["valid"], JSON.stringify(plan["problems"])).toBe(true);
+  });
+
+  it("never offers a credential file and refuses a draft with nothing selected", async () => {
+    await run("write_file", alice, { path: "notes/ok.txt", content: "x\n" }).catch(() => undefined);
+    write(".env", "TOKEN=1\n");
+    const d = await draft();
+    expect(d.files.find((f) => f.path === ".env")?.selected ?? false).toBe(false);
+    await run("git_draft", alice, { action: "select", draftId: d.draftId, exclude: [{ path: "notes/ok.txt" }] });
+    await expect(run("git_commit_plan", alice, { draftId: d.draftId, message: "feat(notes): x" })).rejects.toMatchObject({ code: "InvalidRequest" });
+  });
+
+  it("rejects draftId combined with groups and a discarded draft", async () => {
+    await edit(alice, "src/a.rs", "line 3\n", "THREE\n");
+    const d = await draft();
+    await expect(run("git_commit_plan", alice, { draftId: d.draftId, groups: [{ message: "feat: x", files: [{ path: "src/a.rs" }] }] })).rejects.toMatchObject({ code: "InvalidRequest" });
+    await run("git_draft", alice, { action: "discard", draftId: d.draftId });
+    await expect(run("git_commit_plan", alice, { draftId: d.draftId, message: "feat(src): x" })).rejects.toMatchObject({ code: "InvalidRequest" });
+  });
+});

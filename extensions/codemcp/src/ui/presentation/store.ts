@@ -7,13 +7,13 @@ import { sanitizeDiagnostic } from "@codemcp/protocol";
 import { redactReport } from "../models.js";
 import { PAGE_LIMIT, parseManagedAgent, parseManagedAgentPage, parseManagedStatus } from "../managed.js";
 import { parseGrantPage, parseOAuthStatus, PAGE_SIZE, type OAuthTestResult } from "../oauth.js";
-import type { AgentRow, AuditRow, BrowserStatus, Features, GatewayApproval, GatewayInfo, MemoryRow, OperationView, OperationsFacts, PolicyFacts, ProviderRow, SkillRow, UiState, WorkOverview, ApprovalRecord, Pending } from "../models.js";
+import type { AgentRow, AuditRow, BrowserStatus, Features, GatewayApproval, GatewayInfo, CapabilitiesFacts, ChangesFacts, MemoryRow, OperationView, OperationsFacts, PolicyFacts, ProviderRow, SkillRow, UiState, WorkOverview, ApprovalRecord, Pending } from "../models.js";
 import type { Snapshot } from "../status.js";
 
-export type Topic = "info" | "providers" | "agents" | "work" | "audit" | "skills" | "memory" | "operations" | "policy" | "approvals" | "oauth" | "oauthGrants" | "managed" | "managedDetail";
-export const TOPICS: readonly Topic[] = ["info", "providers", "agents", "work", "audit", "skills", "memory", "operations", "policy", "approvals", "oauth", "oauthGrants", "managed", "managedDetail"];
+export type Topic = "info" | "providers" | "agents" | "work" | "changes" | "capabilities" | "audit" | "skills" | "memory" | "operations" | "policy" | "approvals" | "oauth" | "oauthGrants" | "managed" | "managedDetail";
+export const TOPICS: readonly Topic[] = ["info", "providers", "agents", "work", "changes", "capabilities", "audit", "skills", "memory", "operations", "policy", "approvals", "oauth", "oauthGrants", "managed", "managedDetail"];
 /** How often a visible topic is asked again (milliseconds). Nothing is polled while nothing shows it. */
-export const CADENCE: Record<Topic, number> = { agents: 3000, providers: 5000, info: 5000, work: 5000, audit: 5000, skills: 15000, memory: 15000, operations: 3000, policy: 15000, approvals: 5000, oauth: 5000, oauthGrants: 5000, managed: 5000, managedDetail: 3000 };
+export const CADENCE: Record<Topic, number> = { agents: 3000, providers: 5000, info: 5000, work: 5000, changes: 3000, capabilities: 15000, audit: 5000, skills: 15000, memory: 15000, operations: 3000, policy: 15000, approvals: 5000, oauth: 5000, oauthGrants: 5000, managed: 5000, managedDetail: 3000 };
 
 export interface StoreDeps {
   snapshot(): Snapshot;
@@ -35,6 +35,8 @@ type Data = {
   browser?: BrowserStatus; providers?: ProviderRow[]; providersError?: string;
   agents?: AgentRow[]; agentsError?: string;
   work?: WorkOverview; workError?: string;
+  changes?: ChangesFacts; changesError?: string;
+  capabilities?: CapabilitiesFacts; capabilitiesError?: string;
   audit?: AuditRow[];
   skills?: { list: SkillRow[]; problems: { location: string; reason: string }[] }; skillsError?: string;
   memory?: MemoryRow[]; memoryError?: string;
@@ -205,6 +207,8 @@ export class PresentationStore {
       case "providers": return ["browser", "providers", "providersError"];
       case "agents": return ["agents", "agentsError"];
       case "work": return ["work", "workError"];
+      case "changes": return ["changes", "changesError"];
+      case "capabilities": return ["capabilities", "capabilitiesError"];
       case "audit": return ["audit"];
       case "skills": return ["skills", "skillsError"];
       case "memory": return ["memory", "memoryError"];
@@ -224,6 +228,8 @@ export class PresentationStore {
       case "providers": return { providersError: why };
       case "agents": return { agentsError: why };
       case "work": return { workError: why };
+      case "changes": return { changesError: why };
+      case "capabilities": return { capabilitiesError: why };
       case "audit": return {};
       case "skills": return { skillsError: why };
       case "memory": return { memoryError: why };
@@ -250,6 +256,8 @@ export class PresentationStore {
       }
       case "agents": return { agents: ((await this.d.host("agents.monitor", { identity }))["agents"] as AgentRow[] | undefined) ?? [] };
       case "work": return { work: (await this.d.host("inspect.work", {})) as unknown as WorkOverview };
+      case "changes": return { changes: (await this.d.host("inspect.changes", {})) as unknown as ChangesFacts };
+      case "capabilities": return { capabilities: (await this.d.host("inspect.capabilities", {})) as unknown as CapabilitiesFacts };
       case "audit": return { audit: ((await this.d.gateway("audit.list", { limit: 200 }))["events"] as AuditRow[] | undefined) ?? [] };
       case "skills": {
         const r = await this.d.host("skills.list", {});

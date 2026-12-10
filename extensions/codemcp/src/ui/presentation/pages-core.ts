@@ -46,6 +46,7 @@ function detailBlocks(r: OperationRow): Block[] {
     { k: tr("Confirmed"), v: r.confirmation },
     { k: tr("Started by"), v: r.owner === "user" ? tr("You (CodeMCP only noticed it and never stops it)") : tr("An MCP client or CodeMCP") },
     { k: tr("Blocks Deactivate"), v: r.blocking ? tr("Yes") : tr("No") },
+    ...(r.output ? [{ k: tr("Stored output"), v: r.output }] : []),
   ] });
   if (!r.terminal) blocks.push({ t: "buttons", label: tr("Operation actions"), items: [stopButton(r)] });
   if (r.unknown) blocks.push({ t: "text", tone: "error", text: tr("CodeMCP lost track of how this ended. Check it yourself, outside CodeMCP. Only then use Reconcile workspace…, which asks you to confirm.") });

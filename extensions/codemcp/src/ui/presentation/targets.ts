@@ -17,6 +17,7 @@ export function knownTarget(kind: TargetKind, command: string, target: string, s
     case "agent": return st.agents?.some((a) => a.agentId === target) === true;
     case "provider": return st.providers?.some((p) => p.id === target) === true || (command === "codemcp.provider.login" && st.agents?.some((a) => a.provider === target) === true);
     case "operation": return [...(st.operations?.items ?? []), ...(st.operations?.blockers ?? [])].some((o) => o.id === target);
+    case "change": return st.changes?.recent.some((r) => r.files.some((f) => `${f.root}:${f.path}` === target)) === true;
     case "mode": return isModeId(target);
     case "authMode": return isAuthMode(target);
     case "grant": return GRANT_ID.test(target) && st.oauthGrants?.grants.some((g) => g.id === target) === true;

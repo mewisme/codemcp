@@ -43,7 +43,7 @@ chat service, a *chat task* is the workflow you carry out by hand, a *browser* i
 | Authentication | OAuth for MCP clients, separate from the transports: **Overview**, **Authorized clients**, **Configuration** and **Diagnostics** as sections of one page (see below) | Enable/Disable, Copy MCP URL, Run discovery check, Review pending connection…, Revoke…, Set HTTPS URL… |
 | Settings | every editable `codemcp.*` setting in one searchable page, grouped; each shows its default, where its value comes from and what saving does; the three deprecated keys are listed read-only | Save, Cancel, Reset to default per field |
 | Diagnostics | every check with its state, expected fallbacks, versions, protocol, bind address (loopback), tool count, recent requests | Copy diagnostics, Refresh, Settings, Restart gateway… |
-| Tools & Data | Activity & Approvals (queue, decisions, filterable tool-call table), Reviews & Experiments, Skills, Memory | Manage memory…, Open the audit log |
+| Tools & Data | Activity & Approvals (queue, decisions, filterable tool-call table), Reviews & Experiments, **Changes** (recorded edits by caller with evidence, unsaved and untracked marks, and commit drafts with how many hunks are own, another caller's, to review or unattributed), **Capabilities** (a read-only inventory grouped as Connections, Authentication, Tools, Capabilities, Agents and Operations, each with its source and, when it is not fully available, why), Skills, Memory | Manage memory…, Open the audit log, Diff (opens the editor's own HEAD ↔ working tree comparison of a listed file) |
 
 Opening the Control Center never starts a browser, a sign-in or a network request. A page fetches only the facts it shows.
 

@@ -15,6 +15,7 @@
   "command.deactivate.title": "Hủy kích hoạt",
   "command.reconcile.title": "Giải quyết không gian làm việc bị chặn…",
   "command.operations.show.title": "Hiển thị các thao tác",
+  "command.changes.openDiff.title": "So sánh thay đổi đã ghi với HEAD",
   "command.operations.stop.title": "Dừng thao tác…",
   "command.operations.stopEligibleAndDeactivate.title": "Dừng các thao tác đủ điều kiện và hủy kích hoạt…",
   "command.permissions.setMode.title": "Đặt chế độ quyền…",

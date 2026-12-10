@@ -1,4 +1,6 @@
 // Experiments on a real git repository: the real isolated copy (native), real processes and real statistics.
+import { ChangeJournal } from "../src/workspace/changes.js";
+import { GitDraftStore } from "../src/workspace/drafts.js";
 import { execFileSync } from "node:child_process";
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { createRequire } from "node:module";
@@ -31,7 +33,7 @@ const editor = fakeEditor(open);
 const iso = isolationOf(native);
 const store = new ExperimentStore(Date.now, () => iso);
 const processes = new ProcessSupervisor();
-const ctx = (): ToolCtx => ({ files: nodeFileAccess(open), editor, roots, signal: new AbortController().signal, memory: () => undefined, agents: () => undefined, context: new ContextCache(), proposals: new ProposalStore(), commitPlans: new CommitPlanStore(), reviews: new ReviewStore(), experiments: store, processes, debug: new DebugRegistry(editor.debug), home: undefined, isolation: iso, scratch: join(base, "scratch") });
+const ctx = (): ToolCtx => ({ files: nodeFileAccess(open), editor, roots, signal: new AbortController().signal, memory: () => undefined, agents: () => undefined, context: new ContextCache(), proposals: new ProposalStore(), changes: new ChangeJournal(), drafts: new GitDraftStore(), commitPlans: new CommitPlanStore(), reviews: new ReviewStore(), experiments: store, processes, debug: new DebugRegistry(editor.debug), home: undefined, isolation: iso, scratch: join(base, "scratch") });
 const env = (tool: string, who = "alice"): ExecutionEnvelope => ({ requestId: "r", operationId: `o-${Math.random()}`, callerId: who, windowInstanceId: "w", workspaceIdentity: "ws1:AAA", activationGeneration: 1, tool, category: CATALOG[tool]!.category, args: {}, deadlineUnixMs: Date.now() + 60_000 });
 const run = (tool: string, args: Record<string, unknown> = {}, who?: string) => CATALOG[tool]!.run(args, ctx(), env(tool, who));
 const sc = (r: Awaited<ReturnType<typeof run>>) => r.structuredContent;

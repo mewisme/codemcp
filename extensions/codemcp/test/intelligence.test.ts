@@ -1,4 +1,6 @@
 // Skills, context and memory tools: real files, a real Rust memory database (the NAPI module) and the fake editor.
+import { ChangeJournal } from "../src/workspace/changes.js";
+import { GitDraftStore } from "../src/workspace/drafts.js";
 import { execFileSync } from "node:child_process";
 import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { createRequire } from "node:module";
@@ -49,7 +51,7 @@ const memory = (identity: string): MemoryHandle | undefined => {
 const proposals = new ProposalStore();
 const processes = new ProcessSupervisor();
 const debug = new DebugRegistry(editor.debug);
-const ctx = (): ToolCtx => ({ files, editor, roots, signal: ac.signal, memory, agents: () => undefined, context: cache, home, proposals, commitPlans: new CommitPlanStore(), reviews: new ReviewStore(), experiments: new ExperimentStore(), processes, debug });
+const ctx = (): ToolCtx => ({ files, editor, roots, signal: ac.signal, memory, agents: () => undefined, context: cache, home, proposals, changes: new ChangeJournal(), drafts: new GitDraftStore(), commitPlans: new CommitPlanStore(), reviews: new ReviewStore(), experiments: new ExperimentStore(), processes, debug });
 const env = (tool: string, args: Record<string, unknown>, identity = "ws1:AAA", caller = "alice"): ExecutionEnvelope => ({ requestId: "r", operationId: "o", callerId: caller, windowInstanceId: "w", workspaceIdentity: identity, activationGeneration: 1, tool, category: CATALOG[tool]!.category, args, deadlineUnixMs: Date.now() + 60_000 });
 const run = (tool: string, args: Record<string, unknown> = {}, identity?: string, caller?: string) => CATALOG[tool]!.run(args, ctx(), env(tool, args, identity, caller));
 const sc = (r: Awaited<ReturnType<typeof run>>) => r.structuredContent;

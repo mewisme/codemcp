@@ -7,7 +7,7 @@ import { answerOf, CANCEL_LABEL, choiceLines, confirmLines, detailSentences } fr
 
 const here = dirname(fileURLToPath(import.meta.url));
 const src = join(here, "..", "src");
-const inventory = readFileSync(join(here, "..", "..", "..", "docs", "audit", "native-ux-inventory.md"), "utf8");
+const inventory = readFileSync(join(here, "..", "..", "..", "docs", "development", "native-ux.md"), "utf8");
 
 function files(dir: string): string[] {
   return readdirSync(dir).flatMap((n) => (statSync(join(dir, n)).isDirectory() ? files(join(dir, n)) : n.endsWith(".ts") ? [join(dir, n)] : []));

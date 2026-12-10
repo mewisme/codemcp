@@ -96,6 +96,33 @@ field id must belong to that form, values must have the declared kind and bounds
 
 Managed-agent settings saved from a form go through the existing `managed.configure`; saving them starts, stops and restarts nothing.
 
+## Change provenance, drafts and stored output
+
+- **Who edited what.** The workspace host records every edit applied through CodeMCP's editor adapter (`edit_file`, `edit_lines`,
+  `edit_apply`, `write_file`, rename and delete): it reads the text before, applies the edit once, reads the result back from the
+  editor and keeps, per file, a salted digest of every line and the author of the line. The author is the authenticated principal
+  of the call, plus the managed-agent attempt when the gateway attested one; a value in the tool arguments is never an author.
+  Evidence is `verified` (applied and read back, the text matched the intent) or `observed` (not confirmed, or only partly
+  applied; no line is credited). Commands, tests and processes are recorded as observations that claim no file.
+- **What is kept.** In memory of the workspace activation only: no source text, no file on disk, nothing in the coordination
+  database, the audit log, operation metadata, commits or the package. A reload, a workspace change or deactivation drops it, and
+  attribution then answers "unattributed". Limits: 500 records, 300 files, 20 000 lines per file and 400 000 lines in total; files
+  over 1 MiB, binary files and credential files are not tracked line by line.
+- **Who can see it.** `changes_list` returns only the caller's own records (another caller's ids do not exist for it). The editor
+  user sees every caller's records, as paths and counts, on the Changes page; no MCP call reaches that view.
+- **Drafts.** `git_draft` classes each uncommitted hunk as `own`, `other`, `review` or `unattributed` for the requesting caller (and
+  attempt), preselects only `own` hunks of saved, unstaged, non-credential files, and never stages or commits. A draft belongs to
+  one caller, attempt and activation, lives 15 minutes, and is refused after HEAD, branch, index or a selected file changes or a
+  selected file has unsaved changes. `git_commit_plan` accepts a `draftId` and then the ordinary plan, `git_commit_apply`, approval
+  and alternate-index commit run unchanged: a draft gives no commit authority. Another caller's hunks can never be selected;
+  `review` and `unattributed` hunks only with `acceptUnverified`. A hunk that only removes lines, a deleted file, a rename or a
+  mode change is never preselected because deletions carry no recorded author.
+- **Stored output.** Output of a long `run_command`, `process_start` or `test_run` beyond 256 KiB is also written, already masked by
+  the stream masker (secrets split across chunks included), to a private directory of the extension's storage. Reading it takes
+  `artifact_read` by the owning caller in the same activation; unknown, foreign, forged, stale and expired ids answer identically.
+  Limits: 8 MiB per output, 50 outputs, 64 MiB in total, one hour; dropped when the activation ends. When it cannot be stored the
+  result says so and the exit status is unaffected.
+
 ## Threat model
 
 | Attack | Defence | Evidence | Status |

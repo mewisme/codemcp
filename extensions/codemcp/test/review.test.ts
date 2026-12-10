@@ -1,5 +1,7 @@
 // Reviews on real git repositories; reviewer tasks are browser chat tasks of the real engine, and the person who sends
 // the prompt and hands the reply back is played through the engine's user-only editor method.
+import { ChangeJournal } from "../src/workspace/changes.js";
+import { GitDraftStore } from "../src/workspace/drafts.js";
 import { execFileSync } from "node:child_process";
 import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { createRequire } from "node:module";
@@ -34,7 +36,7 @@ const reviews = new ReviewStore();
 const proposals = new ProposalStore();
 const native = loadNative(resolve(here, ".."), join(tmpdir(), "cm-review-stage"), { componentVersion: (req(join(resolve(here, ".."), "package.json")) as { version: string }).version, protocolVersion: PROTOCOL_VERSION }, { load: (f) => req(f) as unknown, platform: process.platform, arch: process.arch }).api;
 const g = (...a: string[]): string => execFileSync("git", a, { cwd: repo, encoding: "utf8" });
-const ctx = (): ToolCtx => ({ files: nodeFileAccess(open), editor, roots, signal: new AbortController().signal, memory: () => undefined, agents: () => (withEngine ? engine : undefined), context: new ContextCache(), proposals, commitPlans: new CommitPlanStore(), reviews, experiments: new ExperimentStore(), processes: new ProcessSupervisor(), debug: new DebugRegistry(editor.debug), home: undefined, edit: editOf(native) });
+const ctx = (): ToolCtx => ({ files: nodeFileAccess(open), editor, roots, signal: new AbortController().signal, memory: () => undefined, agents: () => (withEngine ? engine : undefined), context: new ContextCache(), proposals, changes: new ChangeJournal(), drafts: new GitDraftStore(), commitPlans: new CommitPlanStore(), reviews, experiments: new ExperimentStore(), processes: new ProcessSupervisor(), debug: new DebugRegistry(editor.debug), home: undefined, edit: editOf(native) });
 const env = (tool: string, who = "alice"): ExecutionEnvelope => ({ requestId: "r", operationId: "o", callerId: who, windowInstanceId: "w", workspaceIdentity: "ws1:AAA", activationGeneration: 1, tool, category: CATALOG[tool]!.category, args: {}, deadlineUnixMs: Date.now() + 60_000 });
 const run = (tool: string, args: Record<string, unknown> = {}, who?: string) => CATALOG[tool]!.run(args, ctx(), env(tool, who));
 const sc = (r: Awaited<ReturnType<typeof run>>) => r.structuredContent;

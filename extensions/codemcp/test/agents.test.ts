@@ -1,5 +1,7 @@
 // Conversation-task tools through the host with the REAL native engine. A task is a web chat a PERSON completes: no
 // program is ever started, and the person's side is played through the engine's user-only editor methods.
+import { ChangeJournal } from "../src/workspace/changes.js";
+import { GitDraftStore } from "../src/workspace/drafts.js";
 import { existsSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { createRequire } from "node:module";
 import { tmpdir } from "node:os";
@@ -43,7 +45,7 @@ const agents = (identity: string): AgentEngineHandle | undefined => {
 const proposals = new ProposalStore();
 const processes = new ProcessSupervisor();
 const debug = new DebugRegistry(editor.debug);
-const ctx = (): ToolCtx => ({ files, editor, roots, signal: ac.signal, memory: () => undefined, agents, context: new ContextCache(), proposals, commitPlans: new CommitPlanStore(), reviews: new ReviewStore(), experiments: new ExperimentStore(), processes, debug, home: undefined });
+const ctx = (): ToolCtx => ({ files, editor, roots, signal: ac.signal, memory: () => undefined, agents, context: new ContextCache(), proposals, changes: new ChangeJournal(), drafts: new GitDraftStore(), commitPlans: new CommitPlanStore(), reviews: new ReviewStore(), experiments: new ExperimentStore(), processes, debug, home: undefined });
 const env = (tool: string, args: Record<string, unknown>, who = "alice", generation = 1, identity = "ws1:AAA"): ExecutionEnvelope => ({ requestId: "r", operationId: "o", callerId: who, windowInstanceId: "w", workspaceIdentity: identity, activationGeneration: generation, tool, category: CATALOG[tool]!.category, args, deadlineUnixMs: Date.now() + 60_000 });
 const run = (tool: string, args: Record<string, unknown> = {}, who?: string, generation?: number, identity?: string) => CATALOG[tool]!.run(args, ctx(), env(tool, args, who, generation, identity));
 const sc = (r: Awaited<ReturnType<typeof run>>) => r.structuredContent;

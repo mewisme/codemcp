@@ -10,6 +10,7 @@ import { resolveTarget, type ToolResult } from "./files.js";
 import { HOOKED_BASE, runGitRaw, type GitRun } from "./git.js";
 import { isSensitivePath, splitRelative } from "./fsguard.js";
 import type { NativeApi } from "./native.js";
+import { draftGroups } from "./drafts.js";
 
 type Args = Record<string, unknown>;
 const result = (structured: Record<string, unknown>, summary: string): ToolResult => ({ content: [{ type: "text", text: summary }], structuredContent: structured });
@@ -77,7 +78,7 @@ export function vcsOf(api: NativeApi | undefined): VcsApi | undefined {
   };
 }
 
-const need = (c: ToolCtx): VcsApi => {
+export const need = (c: ToolCtx): VcsApi => {
   if (!c.vcs) throw new ProtocolError("UnsupportedCapability", "Git planning needs the native module, which is unavailable");
   return c.vcs;
 };
@@ -132,7 +133,7 @@ async function indexDigestOf(c: ToolCtx, cwd: string): Promise<string> {
   return createHash("sha256").update((await git(c, cwd, ["ls-files", "-s", "-z"])).stdout).digest("hex");
 }
 
-async function snapshot(c: ToolCtx, cwd: string): Promise<Snapshot> {
+export async function snapshot(c: ToolCtx, cwd: string): Promise<Snapshot> {
   const gitDir = await gitDirOf(c, cwd);
   const [head, index] = await Promise.all([runGitRaw(["rev-parse", "--verify", "-q", "HEAD"], cwd, c.signal), git(c, cwd, ["ls-files", "-s", "-z"])]);
   const marker = [["MERGE_HEAD", "merge"], ["CHERRY_PICK_HEAD", "cherry-pick"], ["REVERT_HEAD", "revert"], ["rebase-merge", "rebase"], ["rebase-apply", "rebase"]].find(([f]) => existsSync(join(gitDir, f!)));
@@ -142,7 +143,7 @@ async function snapshot(c: ToolCtx, cwd: string): Promise<Snapshot> {
 const DIFF = ["diff", "--no-color", "--no-ext-diff", "--no-textconv", "--no-renames", "--submodule=short"];
 const MAX_DIFF = 2_000_000;
 
-async function diffAgainst(c: ToolCtx, cwd: string, against: "head" | "index" | "staged", paths: string[], extraEnv?: Record<string, string>): Promise<string> {
+export async function diffAgainst(c: ToolCtx, cwd: string, against: "head" | "index" | "staged", paths: string[], extraEnv?: Record<string, string>): Promise<string> {
   const base = against === "head" ? ["HEAD"] : against === "staged" ? ["--cached"] : [];
   const r = await git(c, cwd, [...DIFF, ...base, "--", ...paths], { maxBytes: MAX_DIFF, env: extraEnv });
   if (r.truncated) throw new ProtocolError("InvalidRequest", "the diff is larger than 2 MB; name paths to narrow it");
@@ -166,12 +167,12 @@ export async function diffOf(c: ToolCtx, cwd: string, s: DiffSource): Promise<{ 
   return { text: text(r), head: snap.head, description: s.kind === "commit" ? `commit ${rev}` : `branch against ${rev}` };
 }
 
-async function userStaged(c: ToolCtx, cwd: string): Promise<string[]> {
+export async function userStaged(c: ToolCtx, cwd: string): Promise<string[]> {
   const r = await git(c, cwd, ["diff", "--cached", "--name-only", "-z", "--no-renames"]);
   return text(r).split("\0").filter(Boolean);
 }
 
-async function untracked(c: ToolCtx, cwd: string): Promise<string[]> {
+export async function untracked(c: ToolCtx, cwd: string): Promise<string[]> {
   const r = await git(c, cwd, ["ls-files", "--others", "--exclude-standard", "-z"]);
   return text(r).split("\0").filter(Boolean);
 }
@@ -307,13 +308,13 @@ export async function gitResolvePreview(a: Args, c: ToolCtx, env: ExecutionEnvel
 
 // ---- commit plans ------------------------------------------------------------------------------------------------
 
-interface PlanFile {
+export interface PlanFile {
   path: string;
   /** Hunk ids; absent means the whole file. */
   hunks?: string[];
 }
 
-interface PlanGroup {
+export interface PlanGroup {
   message: string;
   files: PlanFile[];
   dependsOn: number[];
@@ -440,8 +441,10 @@ export async function gitCommitPlan(a: Args, c: ToolCtx, env: ExecutionEnvelope)
   const vcs = need(c);
   const idx = num(a, "root", 0);
   const cwd = rootFsPath(c.roots, idx);
-  const groups = parseGroups(a);
-  const includeStaged = a["includeStaged"] === true;
+  const fromDraft = typeof a["draftId"] === "string";
+  if (fromDraft && a["groups"] !== undefined) throw new ProtocolError("InvalidRequest", "give either draftId or groups, not both");
+  const groups = fromDraft ? await draftGroups(a, c, env) : parseGroups(a);
+  const includeStaged = fromDraft ? false : a["includeStaged"] === true;
   const snap = await snapshot(c, cwd);
   const problems: { group: number | null; path?: string; code: string; message: string }[] = [];
   const problem = (group: number | null, code: string, message: string, path?: string): void => void problems.push({ group, code, message, ...(path ? { path } : {}) });
@@ -558,7 +561,7 @@ function parseEntries(out: Buffer, tree = false): Map<string, Entry> {
 }
 
 /** The working-tree state of `paths` exactly as `git add` would stage it (filters, symlinks and modes included). */
-async function worktreeEntries(c: ToolCtx, cwd: string, paths: string[], head: string | null): Promise<Map<string, Entry>> {
+export async function worktreeEntries(c: ToolCtx, cwd: string, paths: string[], head: string | null): Promise<Map<string, Entry>> {
   return withAltIndex(c, cwd, head, async (alt) => {
     const env = { GIT_INDEX_FILE: alt, ...LITERAL };
     for (let i = 0; i < paths.length; i += 100) {

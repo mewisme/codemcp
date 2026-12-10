@@ -115,6 +115,12 @@
         "icon": "$(stop-circle)"
       },
       {
+        "command": "codemcp.changes.openDiff",
+        "title": "%command.changes.openDiff.title%",
+        "category": "%command.category%",
+        "icon": "$(diff)"
+      },
+      {
         "command": "codemcp.operations.stopEligibleAndDeactivate",
         "title": "%command.operations.stopEligibleAndDeactivate.title%",
         "category": "%command.category%",
@@ -693,6 +699,12 @@
       }
     ],
     "menus": {
+      "commandPalette": [
+        {
+          "command": "codemcp.changes.openDiff",
+          "when": "false"
+        }
+      ],
       "view/title": [
         {
           "command": "codemcp.controlCenter.open",

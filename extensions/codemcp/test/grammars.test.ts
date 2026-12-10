@@ -1,4 +1,6 @@
 // The downloader's host policy runs offline; the real download of pinned assets is opt-in (CODEMCP_NET_TESTS=1).
+import { ChangeJournal } from "../src/workspace/changes.js";
+import { GitDraftStore } from "../src/workspace/drafts.js";
 import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { createRequire } from "node:module";
 import { tmpdir } from "node:os";
@@ -39,7 +41,7 @@ describe.skipIf(!net)("pinned grammar assets over the real network", () => {
   let roots: WorkspaceRoot[];
   const open = new Map<string, { text: string; dirty: boolean; version: number }>();
   const editor = fakeEditor(open);
-  const ctxFor = (native: ReturnType<typeof loadNative>["api"]): ToolCtx => ({ files: nodeFileAccess(open), editor, roots, signal: new AbortController().signal, memory: () => undefined, context: new ContextCache(), agents: () => undefined, home: undefined, proposals: new ProposalStore(), commitPlans: new CommitPlanStore(), reviews: new ReviewStore(), experiments: new ExperimentStore(), processes: new ProcessSupervisor(), debug: new DebugRegistry(editor.debug), ast: astOf(native), grammarFetch: () => nodeGrammarFetch() });
+  const ctxFor = (native: ReturnType<typeof loadNative>["api"]): ToolCtx => ({ files: nodeFileAccess(open), editor, roots, signal: new AbortController().signal, memory: () => undefined, context: new ContextCache(), agents: () => undefined, home: undefined, proposals: new ProposalStore(), changes: new ChangeJournal(), drafts: new GitDraftStore(), commitPlans: new CommitPlanStore(), reviews: new ReviewStore(), experiments: new ExperimentStore(), processes: new ProcessSupervisor(), debug: new DebugRegistry(editor.debug), ast: astOf(native), grammarFetch: () => nodeGrammarFetch() });
   const env = (tool: string): ExecutionEnvelope => ({ requestId: "r", operationId: "o", callerId: "c", windowInstanceId: "w", workspaceIdentity: "ws", activationGeneration: 1, tool, category: CATALOG[tool]!.category, args: {}, deadlineUnixMs: Date.now() + 120_000 });
 
   beforeAll(() => {

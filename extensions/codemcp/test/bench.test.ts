@@ -1,6 +1,8 @@
 // Opt-in micro-benchmark of the read/search/edit tools on a generated fixture (CODEMCP_BENCH=1). Prints one JSON line per
 // measurement; it asserts nothing about speed because timings depend on the host. The fake editor stands in for VS Code, so
 // numbers cover the tool logic and filesystem access only, not editor providers.
+import { ChangeJournal } from "../src/workspace/changes.js";
+import { GitDraftStore } from "../src/workspace/drafts.js";
 import { execFileSync } from "node:child_process";
 import { createRequire } from "node:module";
 import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
@@ -39,7 +41,7 @@ const plans = new CommitPlanStore();
 const editor = fakeEditor(open);
 const processes = new ProcessSupervisor();
 const debug = new DebugRegistry(editor.debug);
-const ctx = (): ToolCtx => ({ files: nodeFileAccess(open), editor, roots, signal: ac.signal, memory: () => undefined, context: new ContextCache(), proposals, commitPlans: plans, reviews: new ReviewStore(), experiments: new ExperimentStore(), processes, debug, agents: () => undefined, home: undefined, regex: undefined, edit: editOf(native), ast: astOf(native), vcs: vcsOf(native), isolation: isolationOf(native), scratch: join(base, "scratch") });
+const ctx = (): ToolCtx => ({ files: nodeFileAccess(open), editor, roots, signal: ac.signal, memory: () => undefined, context: new ContextCache(), proposals, changes: new ChangeJournal(), drafts: new GitDraftStore(), commitPlans: plans, reviews: new ReviewStore(), experiments: new ExperimentStore(), processes, debug, agents: () => undefined, home: undefined, regex: undefined, edit: editOf(native), ast: astOf(native), vcs: vcsOf(native), isolation: isolationOf(native), scratch: join(base, "scratch") });
 const env = (tool: string, args: Record<string, unknown>): ExecutionEnvelope => ({ requestId: "r", operationId: "o", callerId: "c", windowInstanceId: "w", workspaceIdentity: "ws", activationGeneration: 1, tool, category: CATALOG[tool]!.category, args, deadlineUnixMs: Date.now() + 60_000 });
 
 async function measure(name: string, runs: number, fn: () => Promise<unknown>): Promise<void> {

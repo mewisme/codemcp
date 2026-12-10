@@ -77,6 +77,55 @@ export interface WorkOverview {
   reviews: { id: string; description: string; head: string | null; mode: string; counts: Record<string, number>; reviewers: { started: number; collected: number; failed: number } }[];
   experiments: { id: string; name: string; metric: { name: string; direction: string }; baseSha: string; environment: { platform?: string; cpus?: number }; labels: { label: string; state: string; reason?: string; measured: number; expected: number; median: number | null; cv: number | null; patchFiles: number }[] }[];
 }
+/** One recorded edit, as the workspace host reports it to the editor user (paths and counts, never source text). */
+export interface ChangeRow {
+  id: string;
+  tool: string;
+  at: number;
+  evidence: "verified" | "observed";
+  state: string;
+  caller: string;
+  agentId?: string;
+  files: { root: number; path: string; kind: string; added: number; removed: number; dirty: boolean | null; saved: boolean; verified: boolean; tracked: boolean }[];
+  filesOmitted?: number;
+}
+
+export interface DraftRow {
+  id: string;
+  caller: string;
+  agent: { agentId: string; attempt: number | null } | null;
+  root: number;
+  expiresInMs: number;
+  files: number;
+  selectedFiles: number;
+  own: number;
+  other: number;
+  review: number;
+  unattributed: number;
+}
+
+export interface ChangesFacts {
+  records: number;
+  trackedFiles: number;
+  trackedLines: number;
+  recent: ChangeRow[];
+  drafts: DraftRow[];
+}
+
+/** A host capability and why it is or is not available (the gateway's tool registry stays the authority over tools). */
+export interface CapabilityRow {
+  id: string;
+  label: string;
+  source: string;
+  state: "available" | "degraded" | "unavailable" | "disabled";
+  reason?: string;
+}
+
+export interface CapabilitiesFacts {
+  rows: CapabilityRow[];
+  parseCache: { hits: number; misses: number; parses: number; incremental: number; evictions: number; entries: number; retainedBytes: number } | null;
+}
+
 export interface AuditRow {
   seq: number;
   atUnixMs: number;
@@ -133,6 +182,8 @@ export interface OperationView {
   cancellable: boolean;
   terminable: boolean;
   stopDisabledReason?: string | null;
+  /** The stored output of a process: size and state only. */
+  output?: { bytes: number; complete: boolean; capped: boolean; state: string } | null;
   owner: string;
   outcome?: string | null;
   confirmed?: boolean | null;
@@ -183,6 +234,10 @@ export interface UiState {
   providersError?: string | undefined;
   work?: WorkOverview | undefined;
   workError?: string | undefined;
+  changes?: ChangesFacts | undefined;
+  changesError?: string | undefined;
+  capabilities?: CapabilitiesFacts | undefined;
+  capabilitiesError?: string | undefined;
   skills?: { list: SkillRow[]; problems: { location: string; reason: string }[] } | undefined;
   skillsError?: string | undefined;
   memory?: MemoryRow[] | undefined;

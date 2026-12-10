@@ -1,5 +1,7 @@
 // Resource references resolved through the real catalog tools, stores and native memory. Nothing about a reference
 // grants access: every case checks who is asking, which activation and whether the object still lives.
+import { ChangeJournal } from "../src/workspace/changes.js";
+import { GitDraftStore } from "../src/workspace/drafts.js";
 import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { createRequire } from "node:module";
 import { tmpdir } from "node:os";
@@ -42,7 +44,7 @@ const memory = (identity: string): MemoryHandle | undefined => {
   }
   return h;
 };
-const ctx = (): ToolCtx => ({ files: nodeFileAccess(open), editor, roots, signal: new AbortController().signal, memory, agents: () => undefined, context: new ContextCache(), proposals, commitPlans: plans, reviews: new ReviewStore(), experiments: new ExperimentStore(), processes, debug: new DebugRegistry(editor.debug), home: undefined, edit: editOf(native) });
+const ctx = (): ToolCtx => ({ files: nodeFileAccess(open), editor, roots, signal: new AbortController().signal, memory, agents: () => undefined, context: new ContextCache(), proposals, changes: new ChangeJournal(), drafts: new GitDraftStore(), commitPlans: plans, reviews: new ReviewStore(), experiments: new ExperimentStore(), processes, debug: new DebugRegistry(editor.debug), home: undefined, edit: editOf(native) });
 const env = (tool: string, caller = "alice", generation = 1): ExecutionEnvelope => ({ requestId: "r", operationId: "o", callerId: caller, windowInstanceId: "w", workspaceIdentity: "ws1:AAA", activationGeneration: generation, tool, category: CATALOG[tool]?.category ?? "read", args: {}, deadlineUnixMs: Date.now() + 60_000 });
 const read = (uri: string, extra: Record<string, unknown> = {}, caller = "alice", generation = 1) => CATALOG["resource_read"]!.run({ uri, ...extra }, ctx(), env("resource_read", caller, generation));
 const text = (r: Awaited<ReturnType<typeof read>>): string => String(r.content[0]!["text"]);

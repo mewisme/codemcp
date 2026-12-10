@@ -10,6 +10,9 @@ CodeMCP never writes its own state into your project. Everything lives in per-us
 | Permission mode, provider status | `permissions.json`, `providers.json` in the state directory | the mode per workspace identity (default Ask for Approval); provider sign-in status without any credential |
 | OAuth | `oauth/` under the state directory: `config.json` (settings, no secret) and `oauth.db` (clients, hashed tokens, grants) | present only when OAuth was enabled |
 | Browser profiles | `browser-profiles/` under the state directory | throw-away installed-browser profiles per session (deleted when it closes) and persistent per-provider sign-in profiles (removed by **Forget**) |
+| Change journal | memory of the workspace host, never on disk | per-line salted digests and authors of edits made through CodeMCP; dropped with the activation (see Security) |
+| Stored command output | `globalStorage/.../scratch/artifacts/host-<random>/` on the workspace host, files `0600` in a `0700` directory | masked output of long runs; 8 MiB each, 64 MiB total, one hour, removed when the activation ends or the host closes; a directory of a crashed host is removed after 24 hours |
+| Syntax parse cache | memory of the workspace host | at most 64 parses and about 64 MiB (estimate); reset with the activation |
 | Secrets (OpenAI key, Cloudflare tunnel token) | the editor's secret storage on the local UI host | never in settings, files or logs |
 | Settings | the editor's settings (`codemcp.*`), machine scope for anything that is a path or credential reference | |
 
