@@ -97,9 +97,9 @@ describe("form registry covers the manifest", () => {
     }
     expect(FIELDS.flatMap((f) => (configKeyOf(f) !== undefined ? [configKeyOf(f)!] : [])).sort()).toEqual(Object.keys(props).sort());
   });
-  it("counts 32 active and 3 deprecated keys against the current manifest", () => {
+  it("counts 33 active and 3 deprecated keys against the current manifest", () => {
     const all = Object.values(props);
-    expect([all.length, all.filter((p) => p.deprecationMessage === undefined).length, all.filter((p) => p.deprecationMessage !== undefined).length]).toEqual([35, 32, 3]);
+    expect([all.length, all.filter((p) => p.deprecationMessage === undefined).length, all.filter((p) => p.deprecationMessage !== undefined).length]).toEqual([36, 33, 3]);
   });
   it("lists secrets as secrets only, under the existing storage ids", () => {
     expect(FIELDS.filter((f) => f.kind === "secret").map((f) => [f.id, f.storage.kind === "secret" && f.storage.secret])).toEqual([["openai.apiKey", "openai.apiKey"], ["cloudflare.named.token", "cloudflare.named.token"]]);

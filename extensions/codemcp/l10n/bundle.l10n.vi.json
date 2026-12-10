@@ -2046,5 +2046,8 @@
   "Only the first command": "Chỉ lệnh đầu tiên",
   "Every command": "Mọi lệnh",
   "Close finished terminals when CodeMCP deactivates": "Đóng terminal đã hoàn tất khi CodeMCP ngừng kích hoạt",
-  "Closes the terminals of finished commands when the extension deactivates. Running commands are not affected.": "Đóng terminal của các lệnh đã xong khi tiện ích ngừng kích hoạt. Các lệnh đang chạy không bị ảnh hưởng."
+  "Closes the terminals of finished commands when the extension deactivates. Running commands are not affected.": "Đóng terminal của các lệnh đã xong khi tiện ích ngừng kích hoạt. Các lệnh đang chạy không bị ảnh hưởng.",
+  "Language": "Ngôn ngữ",
+  "The language of the extension's own messages and pages. Automatic follows the VS Code display language.": "Ngôn ngữ của thông báo và trang của chính tiện ích. Tự động theo ngôn ngữ hiển thị của VS Code.",
+  "Automatic (follow VS Code)": "Tự động (theo VS Code)"
 }

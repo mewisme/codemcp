@@ -78,6 +78,7 @@ const asList = (v: FieldValue): string[] => (Array.isArray(v) ? v : []);
 const config = (key: string, def: FieldValue, machine = true): Storage => ({ kind: "config", key, machine, default: def });
 
 export const FIELDS: readonly FieldDef[] = [
+  { id: "language", kind: "select", get label() { return tr("Language"); }, get help() { return tr("The language of the extension's own messages and pages. Automatic follows the VS Code display language."); }, storage: config("language", "auto", false), impact: "live", options: [{ value: "auto", get label() { return tr("Automatic (follow VS Code)"); } }, { value: "en", label: "English" }, { value: "vi", label: "Tiếng Việt" }] },
   { id: "approvals.timeoutSeconds", kind: "number", get label() { return tr("Approval timeout (seconds)"); }, get help() { return tr("How long an approval prompt may stay unanswered before it counts as a denial. Applies when the gateway next starts."); }, storage: config("approvals.timeoutSeconds", 120), impact: "restart", min: 10, max: 600, integer: true },
   { id: "ast.downloadGrammars", kind: "boolean", get label() { return tr("Allow structural-search grammar downloads"); }, get help() { return tr("Let less common language grammars be downloaded from the pinned release when an agent asks and you approve. Only the module is requested; no project data is sent. Turn off to stay offline."); }, storage: config("ast.downloadGrammars", true), impact: "live" },
 
@@ -156,7 +157,7 @@ export const FORMS: readonly FormDef[] = [
     fields: ["terminal.cleanup.enabled", "terminal.cleanup.maxCompleted", "terminal.cleanup.successTtlMinutes", "terminal.cleanup.failureTtlMinutes", "terminal.reveal", "terminal.cleanup.onDeactivate"],
   },
   {
-    id: "settings.general", get title() { return tr("Security and tools"); }, fields: ["approvals.timeoutSeconds", "ast.downloadGrammars"], confirms: [],
+    id: "settings.general", get title() { return tr("Security and tools"); }, fields: ["language", "approvals.timeoutSeconds", "ast.downloadGrammars"], confirms: [],
   },
   {
     id: "settings.connections", get title() { return tr("Connection settings"); }, confirms: [
