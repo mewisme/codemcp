@@ -635,7 +635,9 @@ exports.run = async function run() {
       const shown = await vscode.commands.executeCommand("_codemcp.bridgeCall", "agents.monitor", { identity: me.workspaceIdentity, prompt: sp.agentId });
       assert.equal(shown.prompt.prompt, "report on a.txt");
       await vscode.commands.executeCommand("_codemcp.bridgeCall", "agents.monitor", { identity: me.workspaceIdentity, deliver: sp.agentId, text: "reply pasted by the person", chatMode: "temporary-chat-unpersonalized" });
-      const done = await sc("agent_get", { agentId: sp.agentId });
+      // the reply is handed to the waiting turn, which then finishes on its own thread: wait for it instead of reading once
+      let done;
+      for (let i = 0; i < 100; i++) { done = await sc("agent_get", { agentId: sp.agentId }); if (done.state === "idle") break; await new Promise((r) => setTimeout(r, 50)); }
       assert.equal(done.state, "idle", JSON.stringify(done));
       assert.equal(done.result, "reply pasted by the person");
       assert.equal(done.untrusted, true);
