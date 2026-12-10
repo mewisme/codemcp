@@ -159,3 +159,25 @@ describe("Approvals", () => {
     });
   });
 });
+
+describe("Approvals.withdraw", () => {
+  it("takes down the prompt on screen and a queued one, answers neither, and knows nothing of other ids", async () => {
+    const seen: { id: string; signal: AbortSignal }[] = [];
+    const { a } = harness({ prompt: (r, signal) => { seen.push({ id: r.approvalId, signal }); return new Promise<Decision>((_, reject) => signal.addEventListener("abort", () => reject(new Error("closed")), { once: true })); } });
+    const first = a.handle(REQ({ approvalId: "apr-a" }));
+    const queued = a.handle(REQ({ approvalId: "apr-b" }));
+    first.catch(() => undefined);
+    queued.catch(() => undefined);
+    for (let i = 0; i < 50 && seen.length < 1; i++) await new Promise((r) => setTimeout(r, 5));
+    expect(seen.map((s) => s.id)).toEqual(["apr-a"]);
+    expect(a.withdraw("apr-nope")).toBe(false);
+    expect(a.withdraw("apr-b")).toBe(true);
+    expect(a.withdraw("apr-a")).toBe(true);
+    await expect(first).rejects.toThrow();
+    await expect(queued).rejects.toThrow(/cancelled/);
+    expect(seen.map((s) => s.id), "the withdrawn queued request was never shown").toEqual(["apr-a"]);
+    expect(seen[0]!.signal.aborted).toBe(true);
+    expect(a.pending).toBe(0);
+    expect(a.withdraw("apr-a")).toBe(false);
+  });
+});

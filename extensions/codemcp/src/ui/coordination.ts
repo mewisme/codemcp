@@ -14,6 +14,8 @@ export interface CoordinationDeps {
   bridgeCall(method: string, payload: Record<string, unknown>, timeoutMs: number): Promise<Record<string, unknown>>;
   /** Answers a gateway approval prompt (`ui.approve`). */
   approve(payload: unknown): Promise<Record<string, unknown>>;
+  /** Takes a prompt down that the gateway no longer waits for (`ui.approve.withdraw`). */
+  withdraw?(approvalId: string): boolean;
   /** Answers a gateway OAuth consent request (`ui.oauth.consent`); absent in a window that cannot show one (the request then fails, which is a denial). */
   oauthConsent?(payload: unknown): Promise<Record<string, unknown>>;
   /** The editor's Integrated Browser, for gateway requests (`browser.integrated.*`). */
@@ -98,6 +100,8 @@ export class Coordination {
     client.handle("host.exec", (p) => this.execute(p));
     client.handle("host.cancel", (p) => this.d.bridgeCall("cancel", { operationId: p["operationId"], generation: p["generation"] }, 5000));
     client.handle("ui.approve", (p) => this.d.approve(p));
+    const withdraw = this.d.withdraw;
+    if (withdraw) client.handle("ui.approve.withdraw", (p) => Promise.resolve({ withdrawn: typeof p["approvalId"] === "string" && withdraw(p["approvalId"]) }));
     const consent = this.d.oauthConsent;
     if (consent) client.handle("ui.oauth.consent", (p) => consent(p));
     const browser = this.d.browser;

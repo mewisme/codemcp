@@ -135,6 +135,7 @@ export class Approvals {
   private count = 0;
   private seq = 0;
   private readonly live = new Set<AbortController>();
+  private readonly byId = new Map<string, AbortController>();
   private readonly waiting = new Map<number, { tool: string; principal: string; sinceUnixMs: number }>();
   /** Most recent decisions first (this window only; kept in memory, never persisted). */
   readonly history: { atUnixMs: number; tool: string; category: string; principal: string; result: "allowOnce" | "allowSession" | "deny" | "expired" | "refused" }[] = [];
@@ -176,6 +177,7 @@ export class Approvals {
     const key = ++this.seq;
     const ac = new AbortController();
     this.live.add(ac);
+    this.byId.set(req.approvalId, ac);
     this.waiting.set(key, { tool: req.tool, principal: req.principal, sinceUnixMs: this.d.now() });
     this.bump(1);
     const run = this.chain.then(() => this.ask(req, ac.signal), () => this.ask(req, ac.signal));
@@ -186,7 +188,18 @@ export class Approvals {
         (r) => { this.record(req, r["decision"] as "allowOnce" | "allowSession" | "deny"); return r; },
         (e: unknown) => { this.record(req, e instanceof Error && /expired/.test(e.message) ? "expired" : "refused"); throw e; },
       )
-      .finally(() => { this.live.delete(ac); this.waiting.delete(key); this.bump(-1); });
+      .finally(() => { this.live.delete(ac); if (this.byId.get(req.approvalId) === ac) this.byId.delete(req.approvalId); this.waiting.delete(key); this.bump(-1); });
+  }
+
+  /**
+   * Takes one request down (queued or on screen) because the gateway no longer waits for it: the call that asked was stopped.
+   * Nothing is answered; the prompt simply ends. False when no such request is pending.
+   */
+  withdraw(approvalId: string): boolean {
+    const ac = this.byId.get(approvalId);
+    if (ac === undefined) return false;
+    ac.abort();
+    return true;
   }
 
   private check(req: ApprovalRequest): void {

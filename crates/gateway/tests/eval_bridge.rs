@@ -32,6 +32,7 @@ struct Host {
     prompts: Mutex<Vec<Value>>,
     execs: Mutex<Vec<Value>>,
     cancels: Mutex<Vec<Value>>,
+    withdrawn: Mutex<Vec<Value>>,
     answers: Mutex<HashMap<String, Answer>>,
     /// `Some(true)`: the eval call was cancelled; `Some(false)`: it may end normally.
     ended: Mutex<Option<bool>>,
@@ -93,6 +94,10 @@ fn responder(h: Arc<Host>) -> Responder {
                     reply("allowOnce")
                 }
             }
+        }
+        Some("ui.approve.withdraw") => {
+            h.withdrawn.lock().unwrap().push(e.payload.clone());
+            Some(Ok(json!({})))
         }
         Some("host.cancel") => {
             h.cancels.lock().unwrap().push(e.payload.clone());
@@ -536,6 +541,20 @@ async fn stopping_the_eval_call_ends_a_child_that_waits_for_the_person_without_a
     assert_eq!(code(&res), "Cancelled", "{:?}", res.error);
     assert!(started.elapsed() < Duration::from_secs(5));
     assert!(w.host.ran("write_file").is_empty());
+    // The prompt the person still sees is taken down: nothing could come of an answer any more.
+    let asked = w.host.prompted("write_file")[0]["approvalId"].clone();
+    let host = w.host.clone();
+    eventually(
+        || {
+            host.withdrawn
+                .lock()
+                .unwrap()
+                .iter()
+                .any(|x| x["approvalId"] == asked)
+        },
+        "the prompt to be withdrawn",
+    )
+    .await;
     assert_eq!(
         w.host.cancels.lock().unwrap()[0]["operationId"],
         op.as_str()

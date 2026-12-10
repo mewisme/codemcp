@@ -170,7 +170,15 @@ impl HubBackend {
             },
         );
         let denied = |m: &str| ProtocolError::new(ErrorCode::ApprovalDenied, m);
-        let answer = match self
+        // If this call is abandoned while the prompt is open (the eval call that made it was stopped), the window is told to
+        // take the prompt down: an answer to it could not do anything any more.
+        let mut withdraw = Withdraw {
+            hub: Arc::clone(&self.hub),
+            window: env.window_instance_id.clone(),
+            approval_id: approval_id.clone(),
+            armed: true,
+        };
+        let asked = self
             .hub
             .request_window(
                 &env.window_instance_id,
@@ -178,8 +186,9 @@ impl HubBackend {
                 payload,
                 self.hub.cfg.approval_timeout,
             )
-            .await
-        {
+            .await;
+        withdraw.armed = false;
+        let answer = match asked {
             Ok(a) => a,
             Err(e) if e.code == ErrorCode::UntrustedWorkspace => return Err(e),
             Err(e) if e.code == ErrorCode::DeadlineExceeded => {
@@ -472,6 +481,40 @@ impl HubBackend {
             });
         }
         result
+    }
+}
+
+/// Takes a prompt down when the request that opened it was dropped before the person answered.
+struct Withdraw {
+    hub: Arc<Hub>,
+    window: String,
+    approval_id: String,
+    armed: bool,
+}
+
+impl Drop for Withdraw {
+    fn drop(&mut self) {
+        if !self.armed {
+            return;
+        }
+        let Ok(rt) = tokio::runtime::Handle::try_current() else {
+            return;
+        };
+        let (hub, window, id) = (
+            Arc::clone(&self.hub),
+            self.window.clone(),
+            self.approval_id.clone(),
+        );
+        rt.spawn(async move {
+            let _ = hub
+                .request_window(
+                    &window,
+                    "ui.approve.withdraw",
+                    json!({"approvalId": id}),
+                    std::time::Duration::from_secs(5),
+                )
+                .await;
+        });
     }
 }
 
