@@ -135,7 +135,24 @@ fn tcp_listeners(pid: &str) -> Vec<String> {
             .filter_map(|l| l.split_whitespace().nth(1).map(str::to_owned))
             .collect()
     }
-    #[cfg(unix)]
+    #[cfg(target_os = "macos")]
+    {
+        // macOS has no `ss`: lsof prints "... TCP 127.0.0.1:PORT (LISTEN)"
+        let lsof = Command::new("lsof")
+            .args(["-nP", "-a", "-p", pid, "-iTCP", "-sTCP:LISTEN"])
+            .output()
+            .unwrap();
+        let out = String::from_utf8_lossy(&lsof.stdout).into_owned();
+        out.lines()
+            .filter(|l| l.contains("(LISTEN)"))
+            .filter_map(|l| {
+                let mut it = l.split_whitespace().rev();
+                it.next(); // "(LISTEN)"
+                it.next().map(str::to_owned)
+            })
+            .collect()
+    }
+    #[cfg(all(unix, not(target_os = "macos")))]
     {
         let ss = Command::new("ss").args(["-ltnp"]).output().unwrap();
         let out = String::from_utf8_lossy(&ss.stdout).into_owned();

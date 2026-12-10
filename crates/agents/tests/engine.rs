@@ -261,7 +261,7 @@ async fn parallelism_queue_and_backend_limits_hold_under_load() {
         c.max_queue = 50;
     });
     let ids: Vec<String> = (0..30)
-        .map(|i| spawn(&r, "alice", &format!("sleep:40 job{i}")))
+        .map(|i| spawn(&r, "alice", &format!("sleep:150 job{i}")))
         .collect();
     for id in &ids {
         wait_state(&r, "alice", id, "idle").await;
@@ -284,7 +284,10 @@ async fn parallelism_queue_and_backend_limits_hold_under_load() {
         .map(|(p, _)| p.clone())
         .collect();
     first.sort();
-    assert_eq!(first, ["sleep:40 job0", "sleep:40 job1", "sleep:40 job2"]);
+    assert_eq!(
+        first,
+        ["sleep:150 job0", "sleep:150 job1", "sleep:150 job2"]
+    );
 
     let q = rig_with("queue", |c| {
         c.max_parallel = 1;

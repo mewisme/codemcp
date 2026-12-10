@@ -747,11 +747,16 @@ async fn the_integrated_backend_owns_only_the_tab_it_opened_and_never_adopts_exi
     let snap = m.snapshot("alice", Some(1), &s.id).await.unwrap();
     assert!(snap["text"].as_str().unwrap().contains("Welcome"));
     m.close("alice", &s.id).await;
-    assert_eq!(
-        pages(&port),
-        1,
-        "only the tab the session opened was closed"
-    );
+    // the browser removes the closed tab from its list asynchronously
+    let mut open = pages(&port);
+    for _ in 0..50 {
+        if open == 1 {
+            break;
+        }
+        tokio::time::sleep(std::time::Duration::from_millis(100)).await;
+        open = pages(&port);
+    }
+    assert_eq!(open, 1, "only the tab the session opened was closed");
     assert_eq!(fake.acquired.load(Ordering::SeqCst), 1);
     assert_eq!(
         fake.released.load(Ordering::SeqCst),
