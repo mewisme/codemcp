@@ -709,3 +709,240 @@ async fn the_cell_of_a_managed_agent_makes_calls_as_that_agent_within_its_scopes
     eval.await.unwrap();
     h.shutdown().await;
 }
+
+/// A gateway with the managed-agent seam, an active workspace and the managed settings applied.
+async fn managed_rig(
+    name: &str,
+    max_agents: u64,
+) -> (
+    managed_support::Harness,
+    managed_support::ScriptedSeam,
+    Arc<Host>,
+) {
+    use managed_support::{Harness, ScriptedSeam, base_config, fast_policy};
+    let dir = temp_state_dir(name);
+    let seam = ScriptedSeam::new();
+    let mut c = cfg(&dir);
+    c.browser_headless = true;
+    let running = codemcp_gateway::run::start_with(
+        c,
+        codemcp_gateway::run::StartOptions {
+            managed: seam.seams(fast_policy()),
+            ..Default::default()
+        },
+    )
+    .await
+    .unwrap();
+    let host = Arc::new(Host::default());
+    let win = Client::connect(&dir, "wa", responder(host.clone())).await;
+    win.register("/proj/a").await;
+    win.activate().await;
+    let h = Harness {
+        running,
+        dir: dir.clone(),
+        win,
+        log: Arc::default(),
+        allow: Arc::new(std::sync::atomic::AtomicBool::new(true)),
+    };
+    let mut config = base_config();
+    config["maxAgents"] = json!(max_agents);
+    let r = h.win.request("managed.configure", config).await;
+    assert!(r.error.is_none(), "{:?}", r.error);
+    (h, seam, host)
+}
+
+/// Starts an `eval` call as `mcp` and returns the task and the eval's operation id once the host runs it.
+async fn eval_as(
+    mcp: Arc<managed_support::Mcp>,
+    host: &Arc<Host>,
+) -> (tokio::task::JoinHandle<Value>, String) {
+    let before = host.ran("eval").len();
+    let task = tokio::spawn(async move {
+        mcp.call(
+            "eval",
+            json!({"language": "py", "code": "1", "sessionId": "s"}),
+        )
+        .await
+    });
+    let hh = host.clone();
+    eventually(|| hh.ran("eval").len() > before, "the eval call to run").await;
+    let op = host.ran("eval")[before]["operationId"]
+        .as_str()
+        .unwrap()
+        .to_owned();
+    (task, op)
+}
+
+fn spawn_args(scopes: Value) -> Value {
+    json!({"provider": "chatgpt-web", "automation": "unattended", "prompt": "Summarise the module", "scopes": scopes})
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn a_cell_starts_a_managed_agent_as_its_own_child_and_the_agent_ends_with_the_eval_call() {
+    let (h, _seam, host) = managed_rig("br-agent", 4).await;
+    let (eval, op) = eval_as(Arc::new(h.local_mcp().init().await), &host).await;
+
+    let res = tool_call_on(
+        &h.win,
+        &op,
+        "a1",
+        "agent_spawn",
+        spawn_args(json!(["read"])),
+    )
+    .await;
+    assert_eq!(code(&res), "ok", "{:?}", res.error);
+    let id = res.payload["structuredContent"]["agentId"]
+        .as_str()
+        .expect("the cell gets the agent id")
+        .to_owned();
+    assert!(id.starts_with("magent-"));
+    // The start is its own audited child call of the eval operation, decided like a direct spawn.
+    let audit = h.win.request("audit.list", json!({})).await.payload;
+    let row = audit["events"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|e| e["tool"] == "agent_spawn")
+        .expect("an audit row for the nested spawn");
+    assert_eq!(row["parentOperationId"], op.as_str());
+    // The handle's calls are ordinary nested calls of the same owner.
+    let got = tool_call_on(&h.win, &op, "a2", "agent_get", json!({"agentId": id})).await;
+    assert_eq!(code(&got), "ok", "{:?}", got.error);
+    assert_eq!(got.payload["structuredContent"]["agentId"], id.as_str());
+    let fan = tool_call_on(&h.win, &op, "a3", "agent_fanout", json!({})).await;
+    assert_eq!(code(&fan), "ok", "{:?}", fan.error);
+    assert_eq!(
+        fan.payload["structuredContent"]["capacity"]["available"], true,
+        "{}",
+        fan.payload
+    );
+
+    // An agent a cell started never outlives the eval call.
+    assert_ne!(h.managed_get(&id).await["state"], "cancelled");
+    host.finish_eval(false);
+    eval.await.unwrap();
+    let v = h.wait_state(&id, &["cancelled"]).await;
+    assert_eq!(v["state"], "cancelled");
+    h.shutdown().await;
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn a_cell_cannot_start_an_agent_with_more_authority_than_its_own_credential() {
+    use codemcp_protocol::Category::{Control, Execute, Read};
+    let (h, _seam, host) = managed_rig("br-scope", 4).await;
+    // A credential that may read, execute and use control tools, but not write.
+    let scoped = h
+        .ingress_scoped(
+            "tunnel:limited",
+            "openai-tunnel",
+            Some(vec![Read, Execute, Control]),
+        )
+        .await
+        .init()
+        .await;
+    let (eval, op) = eval_as(Arc::new(scoped), &host).await;
+    let too_much = tool_call_on(
+        &h.win,
+        &op,
+        "s1",
+        "agent_spawn",
+        spawn_args(json!(["write"])),
+    )
+    .await;
+    assert_eq!(code(&too_much), "InvalidRequest", "{:?}", too_much.error);
+    assert!(too_much.error.unwrap().message.contains("scopes"));
+    let ok = tool_call_on(
+        &h.win,
+        &op,
+        "s2",
+        "agent_spawn",
+        spawn_args(json!(["read", "execute"])),
+    )
+    .await;
+    assert_eq!(code(&ok), "ok", "{:?}", ok.error);
+    host.finish_eval(false);
+    eval.await.unwrap();
+    h.shutdown().await;
+
+    // A credential without the control scope can run code but cannot start an agent at all (and nothing is asked).
+    let (h, _seam, host) = managed_rig("br-scope-ro", 4).await;
+    let read_only = h
+        .ingress_scoped("tunnel:reader", "openai-tunnel", Some(vec![Read, Execute]))
+        .await
+        .init()
+        .await;
+    let (eval, op) = eval_as(Arc::new(read_only), &host).await;
+    let denied = tool_call_on(
+        &h.win,
+        &op,
+        "r1",
+        "agent_spawn",
+        spawn_args(json!(["read"])),
+    )
+    .await;
+    assert_eq!(code(&denied), "ApprovalDenied", "{:?}", denied.error);
+    assert!(host.prompted("agent_spawn").is_empty());
+    host.finish_eval(false);
+    eval.await.unwrap();
+    h.shutdown().await;
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn an_agents_own_cell_cannot_start_agents_and_a_cell_may_run_only_a_few_at_once() {
+    use managed_support::spawn_and_claim;
+    let (h, seam, host) = managed_rig("br-depth", 4).await;
+    let parent = h.local_mcp().init().await;
+    let child = spawn_and_claim(
+        &h,
+        &seam,
+        &parent,
+        0,
+        json!({"scopes": ["read", "execute"]}),
+    )
+    .await;
+    let mcp = Arc::new(child.mcp);
+    let (eval, op) = eval_as(mcp, &host).await;
+    let nested = tool_call_on(
+        &h.win,
+        &op,
+        "d1",
+        "agent_spawn",
+        spawn_args(json!(["read"])),
+    )
+    .await;
+    assert!(
+        matches!(code(&nested).as_str(), "InvalidRequest" | "ApprovalDenied"),
+        "an agent's cell starts no agents: {:?}",
+        nested.error
+    );
+    assert_eq!(seam.count(), 1, "no second agent was launched");
+    host.finish_eval(false);
+    eval.await.unwrap();
+
+    *host.ended.lock().unwrap() = None; // the double lets the next eval call run until the test ends it
+    // An ordinary cell: at most four agents of this one call work at once (more would only queue), so the fifth start is refused.
+    let (eval, op) = eval_as(Arc::new(parent), &host).await;
+    for n in 0..4 {
+        let r = tool_call_on(
+            &h.win,
+            &op,
+            &format!("c{n}"),
+            "agent_spawn",
+            spawn_args(json!(["read"])),
+        )
+        .await;
+        assert_eq!(code(&r), "ok", "start {n}: {:?}", r.error);
+    }
+    let fifth = tool_call_on(
+        &h.win,
+        &op,
+        "c4",
+        "agent_spawn",
+        spawn_args(json!(["read"])),
+    )
+    .await;
+    assert_eq!(code(&fifth), "RateLimited", "{:?}", fifth.error);
+    host.finish_eval(false);
+    eval.await.unwrap();
+    h.shutdown().await;
+}
