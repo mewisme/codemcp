@@ -134,7 +134,7 @@ fn version_of(path: &Path) -> Option<String> {
         let text = std::fs::read_to_string(plist).ok()?;
         let after = text.split("CFBundleShortVersionString").nth(1)?;
         let v = after.split("<string>").nth(1)?.split("</string>").next()?;
-        return Some(v.trim().to_owned());
+        Some(v.trim().to_owned())
     }
     #[cfg(not(target_os = "macos"))]
     {

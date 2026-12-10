@@ -104,7 +104,16 @@ jobs:
           node-version: 22
           cache: pnpm
       - run: pnpm install --frozen-lockfile
-      # @codemcp/protocol resolves to its dist/, which tsc -b produces: build it before any consumer runs.
+      # @codemcp/protocol resolves to its dist/, which tsc -b produces, and the grammar test drives the NAPI module: build both
+      # before any consumer runs.
+      - uses: dtolnay/rust-toolchain@master
+        with:
+          toolchain: 1.100.1
+      - uses: Swatinem/rust-cache@v2
+        with:
+          key: live-provisioning
+      - name: Build the native module
+        run: node scripts/build-native.mjs --debug
       - name: Build the TypeScript packages
         run: pnpm run typecheck
       - run: pnpm vitest run extensions/codemcp/test/assets-live.test.ts extensions/codemcp/test/grammars.test.ts

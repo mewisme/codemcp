@@ -269,8 +269,8 @@ if (cmd === "generate") {
   console.log(`wrote prompts/manifest.json and the help bundle (digest ${JSON.parse(out.manifest).digest.slice(0, 12)})`);
 } else if (cmd === "check") {
   const stale = [];
-  if (!existsSync(MANIFEST) || readFileSync(MANIFEST, "utf8") !== out.manifest) stale.push("prompts/manifest.json");
-  if (!existsSync(BUNDLE) || readFileSync(BUNDLE, "utf8") !== out.bundle) stale.push(relative(root, BUNDLE).replaceAll("\\", "/"));
+  if (!existsSync(MANIFEST) || norm(readFileSync(MANIFEST, "utf8")) !== out.manifest) stale.push("prompts/manifest.json");
+  if (!existsSync(BUNDLE) || norm(readFileSync(BUNDLE, "utf8")) !== out.bundle) stale.push(relative(root, BUNDLE).replaceAll("\\", "/"));
   for (const w of warnings) console.warn(`warning: ${w}`);
   if (stale.length > 0) {
     console.error(`generated prompt files are out of date: ${stale.join(", ")}\nrun: node scripts/prompts.mjs generate`);
