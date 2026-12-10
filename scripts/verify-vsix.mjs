@@ -10,7 +10,7 @@ import { readFileSync, readdirSync } from "node:fs";
 import { basename, dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import { createRequire } from "node:module";
-import { forbiddenRuntimeAsset } from "./vsix-policy.mjs";
+import { forbiddenRuntimeAsset, isRuntimeBinary } from "./vsix-policy.mjs";
 
 const root = resolve(dirname(fileURLToPath(import.meta.url)), "..");
 const dir = process.argv[2] ? resolve(process.argv[2]) : join(root, "dist-vsix");
@@ -63,7 +63,7 @@ for (const f of files) {
   // The Control Center page: local assets only, and its script must not be able to inject markup, evaluate strings or reach the network.
   for (const need of ["extension/package.nls.json", "extension/package.nls.vi.json", "extension/l10n/bundle.l10n.vi.json", "extension/dist/webview/control-center.js", "extension/media/control-center.css", "extension/dist/webview/approval-detail.js", "extension/media/approval-detail.css", "extension/media/codicons/codicon.css", "extension/media/codicons/codicon.ttf", "extension/media/codicons/LICENSE", "extension/dist/eval/bun-worker.js", "extension/dist/eval/python/runner.py"]) if (!names.includes(need)) fail(f, `missing ${need}`);
   // The Bun runtime is provisioned on demand and never shipped: no Bun or Node binary, and the worker is plain script text.
-  for (const n of names) if (/(^|\/)(bun|bun\.exe|bun-[\w.-]+|node|node\.exe)$/i.test(n) || /\.(exe|dll|so|dylib|node)$/i.test(n) && /\/(eval|bun)\//i.test(n)) fail(f, `a runtime binary is packaged: ${n}`);
+  for (const n of names) if (isRuntimeBinary(n)) fail(f, `a runtime binary is packaged: ${n}`);
   const worker = zip.file("extension/dist/eval/bun-worker.js");
   if (worker) {
     const js = await worker.async("string");

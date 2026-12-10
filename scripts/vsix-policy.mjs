@@ -17,3 +17,9 @@ export function forbiddenRuntimeAsset(name) {
   for (const [re, why] of RULES) if (re.test(p)) return why;
   return undefined;
 }
+
+/** Whether a path inside the VSIX is a Bun or Node executable, or a native library under the eval/bun directories (the worker itself is plain script text). */
+export function isRuntimeBinary(name) {
+  const p = name.replace(/\\/g, "/");
+  return /(^|\/)(bun|bun\.exe|node|node\.exe)$/i.test(p) || (/\.(exe|dll|so|dylib|node)$/i.test(p) && /\/(eval|bun)\//i.test(p));
+}

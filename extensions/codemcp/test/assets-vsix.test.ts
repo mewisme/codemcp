@@ -8,7 +8,7 @@ import { describe, expect, it } from "vitest";
 
 // ASM-11: the VSIX carries only worker code; Bun and the asset cache are provisioned at run time.
 const root = resolve(dirname(fileURLToPath(import.meta.url)), "..", "..", "..");
-const { forbiddenRuntimeAsset } = (await import(pathToFileURL(join(root, "scripts", "vsix-policy.mjs")).href)) as { forbiddenRuntimeAsset: (n: string) => string | undefined };
+const { forbiddenRuntimeAsset, isRuntimeBinary } = (await import(pathToFileURL(join(root, "scripts", "vsix-policy.mjs")).href)) as { forbiddenRuntimeAsset: (n: string) => string | undefined; isRuntimeBinary: (n: string) => boolean };
 const JSZip = createRequire(join(root, "package.json"))("jszip") as { new (): { file(n: string, d: Buffer | string): void; generateAsync(o: { type: "nodebuffer" }): Promise<Buffer> } };
 
 describe("VSIX contents policy", () => {
@@ -22,6 +22,11 @@ describe("VSIX contents policy", () => {
     for (const n of ["extension/dist/extension.js", "extension/bin/codemcp-gateway.exe", "extension/native/win32-x64.node", "extension/dist/workspace/assets/manager.js", "extension/media/bundle.css", "extension/l10n/bundle.l10n.vi.json", "extension/docs/bunny.md"]) {
       expect(forbiddenRuntimeAsset(n), n).toBeUndefined();
     }
+  });
+
+  it("treats the shipped worker scripts as plain text and Bun, Node and native libraries under eval as binaries", () => {
+    for (const n of ["extension/dist/eval/bun-worker.js", "extension/dist/eval/python/runner.py", "extension/dist/extension.js", "extension/native/win32-x64.node"]) expect(isRuntimeBinary(n), n).toBe(false);
+    for (const n of ["extension/bin/bun", "extension/bin/bun.exe", "extension/runtime/node.exe", "extension/dist/eval/helper.exe", "extension/dist/eval/lib.so"]) expect(isRuntimeBinary(n), n).toBe(true);
   });
 
   it("verify-vsix fails a package that contains a Bun executable, naming the file", async () => {
