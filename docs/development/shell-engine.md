@@ -59,7 +59,7 @@ sort, stat, tac, tail, tee, touch, tr, uniq, wc, which, xargs. Everything else i
 
 ## Verified so far
 
-Windows x64 (worker tests, host tests against the real binary, release build, VSIX verification) and Linux x64 under
+Windows x64 (worker tests, the real VS Code host suite on Stable, Insiders and 1.147.0, host tests against the real binary, release build, VSIX verification) and Linux x64 under
 WSL (worker tests). macOS, Windows arm64, Linux arm64 and Remote SSH have not been run. Release build size against the
 build before the engine: gateway 14.8 MB to 36.1 MB, VSIX 15.5 MB to 24.6 MB. The worker starts and rejects a missing
 handshake in a few milliseconds. The engine's own differential suite against bash is not run in CodeMCP.
