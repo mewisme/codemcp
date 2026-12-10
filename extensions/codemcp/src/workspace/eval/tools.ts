@@ -28,6 +28,7 @@ function narrate(o: EvalOutput): string {
     else if (d.type === "artifact") parts.push(`[artifact ${d.artifactId ?? ""}]`);
     else parts.push(`[${d.type} display${d.truncated ? ", cut" : ""}]\n${typeof d.data === "string" ? d.data : JSON.stringify(d.data)}`);
   }
+  for (const n of o.notes ?? []) parts.push(`[${n.op}] ${n.message}`);
   if (o.error) parts.push(`${o.error.name}: ${o.error.message}${o.error.traceback ? `\n${o.error.traceback}` : ""}`);
   if (o.artifactId) parts.push(`[output is longer than shown; read the complete output with artifact_read ${o.artifactId}]`);
   for (const w of o.warnings) parts.push(`[warning: ${w}]`);

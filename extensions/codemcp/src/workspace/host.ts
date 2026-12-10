@@ -28,6 +28,7 @@ import type { EditorApi } from "./editor-api.js";
 import type { FileAccess, ToolResult } from "./files.js";
 import type { NativeApi } from "./native.js";
 import type { EvalManager } from "./eval/manager.js";
+import { createToolBridge, type GatewayLink } from "./eval/bridge.js";
 import type { AssetManager } from "./assets/index.js";
 import { Runtimes } from "./runtimes.js";
 import type { RuntimeSettingsReading } from "./runtime-settings.js";
@@ -101,6 +102,8 @@ export class WorkspaceHost {
    * workspace must not keep running (or finish writing) after the active workspace changed.
    */
   private readonly running = new Map<string, AbortController>();
+  /** The envelopes of those calls: a call of an eval cell is only accepted for an eval call that is running here with the same identity. */
+  private readonly runningEnvs = new Map<string, ExecutionEnvelope>();
   private readonly cache = new ContextCache();
   private readonly proposals = new ProposalStore();
   private readonly processes = new ProcessSupervisor();
@@ -430,9 +433,21 @@ export class WorkspaceHost {
     if (category !== env.category) throw new ProtocolError("InvalidRequest", "category does not match the tool");
     // Declared capability: only workspace_info works in an untrusted workspace.
     if (env.tool !== "workspace_info" && !this.deps.facts.isTrusted()) throw new ProtocolError("UntrustedWorkspace", "this workspace is not trusted; file, search, Git and command tools are disabled");
+    // A call made by the code of an eval cell: its parent must be an eval call that runs here for the same window, workspace,
+    // activation and principal (and managed agent). It ends when its parent ends.
+    let parentSignal: AbortSignal | undefined;
+    if (env.parentOperationId !== undefined) {
+      const parent = this.runningEnvs.get(env.parentOperationId);
+      const same = parent !== undefined && parent.tool === "eval" && parent.callerId === env.callerId && parent.windowInstanceId === env.windowInstanceId && parent.workspaceIdentity === env.workspaceIdentity && parent.activationGeneration === env.activationGeneration && parent.agentId === env.agentId && parent.attemptGeneration === env.attemptGeneration;
+      parentSignal = same ? this.running.get(env.parentOperationId)?.signal : undefined;
+      if (parentSignal === undefined || parentSignal.aborted) throw new ProtocolError("Cancelled", "the eval call that made this request is not running on this host");
+    }
     const ac = new AbortController();
     const timer = setTimeout(() => ac.abort(), Math.max(1, env.deadlineUnixMs - this.deps.now()));
+    const endWithParent = (): void => ac.abort();
+    parentSignal?.addEventListener("abort", endWithParent, { once: true });
     this.running.set(env.operationId, ac);
+    this.runningEnvs.set(env.operationId, env);
     let result: ToolResult;
     try {
       result = entry === undefined
@@ -441,7 +456,11 @@ export class WorkspaceHost {
     } finally {
       if (category === "execute" && this.leaseIs(env)) this.changes.observeProcess(env);
       clearTimeout(timer);
-      if (this.running.get(env.operationId) === ac) this.running.delete(env.operationId);
+      parentSignal?.removeEventListener("abort", endWithParent);
+      if (this.running.get(env.operationId) === ac) {
+        this.running.delete(env.operationId);
+        this.runningEnvs.delete(env.operationId);
+      }
     }
     return this.reply(okResponse(req, this.id(), { content: result.content, structuredContent: result.structuredContent }));
   }
@@ -513,6 +532,21 @@ export class WorkspaceHost {
       arch: this.deps.facts.arch,
       native: this.deps.native.state,
     }));
+  }
+
+  /**
+   * Gives the eval cells of this host their way to the gateway: this window's own authenticated connection. The capability bridge
+   * built on it can only ask the gateway to run a call as a child of a running eval call; it can run nothing itself.
+   */
+  attachGateway(link: GatewayLink): { dispose(): void } {
+    let live: GatewayLink | undefined = link;
+    this.deps.eval?.setToolBridge(createToolBridge({ link: () => live }));
+    return {
+      dispose: () => {
+        live = undefined;
+        this.deps.eval?.setToolBridge(undefined);
+      },
+    };
   }
 
   /** Drops the binding and the lease (deactivation): later requests are refused until a new hello. */

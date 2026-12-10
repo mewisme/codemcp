@@ -11,6 +11,7 @@ import type { HostResource } from "../operations.js";
 import type { Termination } from "../proctree.js";
 import { maskSecrets, secretValues } from "../redact.js";
 import { kernelEnv } from "./env.js";
+import type { CellBridge, ToolBridge } from "./bridge.js";
 import { LIMITS, OutputCollector, type Chunk, type OutDisplay } from "./output.js";
 import { KernelRegistry, RunSlots, type ActiveCell, type Kernel } from "./registry.js";
 import { Tombstones, ownerOf, sessionKey, type EvalArgs, type Owner, type Selector, type SessionRef } from "./sessions.js";
@@ -35,12 +36,6 @@ export interface EvalLimits {
 
 export const DEFAULT_LIMITS: EvalLimits = { maxKernelsPerOwner: 8, maxKernelsTotal: 16, maxConcurrentRuns: 4, maxQueuedPerKernel: 8, idleMs: 30 * 60_000, graceMs: 3000, startTimeoutMs: 90_000, maxFrameBytes: 1024 * 1024, retainEndedMs: 10 * 60_000, maxEnded: 40 };
 
-/**
- * The one place where the prelude's tool calls plug in: given the call that runs a cell, returns what the kernel's `tool.*`
- * helpers call. Unset, a cell that asks for a tool gets a typed `UnsupportedCapability` error, never a result.
- */
-export type ToolBridge = (call: { env: ExecutionEnvelope; kernelId: string; cellId: string }) => NonNullable<KernelEvents["toolCall"]>;
-
 export interface EvalManagerDeps {
   backends: Partial<Record<EvalRuntime, EvalBackend>>;
   /** Private directory of this host (extension storage); kernels get subdirectories of it. Undefined: the system temp directory. */
@@ -48,6 +43,7 @@ export interface EvalManagerDeps {
   baseEnv?: NodeJS.ProcessEnv | undefined;
   limits?: Partial<EvalLimits> | undefined;
   now?: (() => number) | undefined;
+  /** The capability bridge (eval/bridge.ts). Unset, a cell that asks for a tool gets a typed `UnsupportedCapability` error, never a result. */
   toolBridge?: ToolBridge | undefined;
 }
 
@@ -91,6 +87,8 @@ export interface EvalOutput {
   artifactId?: string;
   artifact?: ArtifactInfo;
   warnings: string[];
+  /** `phase(...)` and `log(...)` messages of the cell, in order (bounded). */
+  notes?: { op: "phase" | "log"; message: string }[];
   termination?: { outcome: Termination["outcome"]; survivors: number };
 }
 
@@ -130,6 +128,8 @@ export interface StopOutcome {
 
 const THROWAWAY = "throwaway";
 const TIMEOUT_SLACK_MS = 300;
+const MAX_NOTES = 100;
+const MAX_NOTE_CHARS = 500;
 const hex = (n: number): string => randomBytes(n).toString("hex");
 const noop = (): void => undefined;
 const delay = (ms: number): Promise<void> => new Promise((r) => setTimeout(r, ms).unref());
@@ -174,6 +174,7 @@ export class EvalManager {
   private epoch = 0;
   private baseDir: Promise<string> | undefined;
   private disposed = false;
+  private bridge: ToolBridge | undefined;
   /** Highest attempt seen per (principal, agent) lineage: an older attempt never gets a kernel again. */
   private readonly attempts = new Map<string, number>();
 
@@ -182,9 +183,15 @@ export class EvalManager {
     this.registry = new KernelRegistry({ maxKernelsPerOwner: this.limits.maxKernelsPerOwner, maxKernelsTotal: this.limits.maxKernelsTotal, maxQueuedPerKernel: this.limits.maxQueuedPerKernel });
     this.slots = new RunSlots(this.limits.maxConcurrentRuns);
     this.now = deps.now ?? Date.now;
+    this.bridge = deps.toolBridge;
     this.baseEnv = deps.baseEnv ?? process.env;
     this.sweeper = setInterval(() => void this.sweepIdle(), Math.max(1000, Math.min(60_000, this.limits.idleMs / 2)));
     this.sweeper.unref();
+  }
+
+  /** Plugs the capability bridge in (the window's gateway connection exists only after the UI part has started). */
+  setToolBridge(bridge: ToolBridge | undefined): void {
+    this.bridge = bridge;
   }
 
   // ---- runtimes -------------------------------------------------------------------------------------------------------
@@ -319,6 +326,7 @@ export class EvalManager {
     if (args.reset && k.cells > 0) {
       try {
         await handle.reset();
+        this.bridge?.revoke(k.id); // fresh globals: the tools this kernel defined are gone with them
       } catch {
         await this.disposeKernel(k, false, "failed");
         throw new ProtocolError("Internal", "the kernel could not be reset and was stopped; run the cell again to start a new one");
@@ -334,12 +342,25 @@ export class EvalManager {
     const secrets = secretValues(this.baseEnv);
     const spill = call.artifacts?.writer(env, "eval", LIMITS.inlineBytes);
     const collector = new OutputCollector(secrets, spill);
+    const notes: NonNullable<EvalOutput["notes"]> = [];
+    const isLive = (): boolean => {
+      try {
+        live();
+        return true;
+      } catch {
+        return false;
+      }
+    };
+    const unsupported = (): Promise<never> => Promise.reject(new ProtocolError("UnsupportedCapability", "calling CodeMCP tools from eval cells is not available in this host"));
+    const bridge: CellBridge = this.bridge ? this.bridge.forCell({ env, kernelId: k.id, cellId, signal: call.signal, isCurrent: isLive, artifacts: call.artifacts }) : { toolCall: unsupported, toolList: unsupported, toolRegister: unsupported, toolUnregister: unsupported };
     const events: KernelEvents = {
       stdout: (t) => collector.stdout(t),
       stderr: (t) => collector.stderr(t),
       display: (d) => collector.display(d),
-      status: noop,
-      toolCall: this.deps.toolBridge ? this.deps.toolBridge({ env, kernelId: k.id, cellId }) : () => Promise.reject(new ProtocolError("UnsupportedCapability", "calling CodeMCP tools from eval cells is not available yet")),
+      status: (s) => {
+        if ((s.op === "phase" || s.op === "log") && notes.length < MAX_NOTES) notes.push({ op: s.op, message: maskSecrets(s.message ?? "", secrets).slice(0, MAX_NOTE_CHARS) });
+      },
+      ...bridge,
     };
     k.current = cell;
     k.state = "running";
@@ -373,6 +394,7 @@ export class EvalManager {
     }
     if (broken) await this.disposeKernel(k, k.persistent ? "its kernel broke the control protocol and was stopped" : false, "failed");
     const out = await this.finish(k, call, cell, result, collector, warned, secrets);
+    if (notes.length > 0) out.notes = notes;
     live();
     return out;
   }
@@ -394,6 +416,7 @@ export class EvalManager {
       k.lastUsed = this.now();
     }
     if (state === "died" || killed) stateLost = true;
+    if (stateLost) this.bridge?.revoke(k.id); // the globals are gone, so are the tools the kernel defined (a Bun worker restart, a kill)
     const collected = await collector.finish();
     const warnings = [...collected.warnings];
     if (warned !== undefined) {
@@ -452,7 +475,7 @@ export class EvalManager {
     k.dir = await this.makeDir();
     const nonce = hex(16);
     const signal = anySignal(k.life.signal, call.signal, AbortSignal.timeout(this.limits.startTimeoutMs));
-    const handle = await backend.start({ runtime: k.runtime, cwd: k.cwd, dir: k.dir, env: kernelEnv(this.baseEnv), nonce, maxFrameBytes: this.limits.maxFrameBytes }, signal);
+    const handle = await backend.start({ runtime: k.runtime, cwd: k.cwd, dir: k.dir, env: kernelEnv(this.baseEnv), nonce, maxFrameBytes: this.limits.maxFrameBytes, ...(this.bridge ? { bridge: this.bridge.limits } : {}) }, signal);
     if (k.state === "disposing" || this.disposed) {
       await handle.dispose().catch(noop);
       throw new ProtocolError("Cancelled", "the kernel was stopped while it started");
@@ -543,6 +566,7 @@ export class EvalManager {
         termination = { outcome: "unknown", survivors: 0, method: process.platform === "win32" ? "taskkill" : "process-group" };
       }
       if (k.dir !== "") await rm(k.dir, { recursive: true, force: true, maxRetries: 3, retryDelay: 50 }).catch(noop);
+      this.bridge?.revoke(k.id); // pending tool calls of the kernel end and the tools it defined are revoked
       this.registry.remove(k);
       this.lost.delete(k.id);
       if (k.cells > 0) this.recordEnded(this.endedKernel(k, termination, kind));
@@ -640,6 +664,7 @@ export class EvalManager {
       if (k.handle && k.state !== "dead" && k.state !== "disposing") {
         try {
           await k.handle.reset();
+          this.bridge?.revoke(k.id);
           this.lost.set(k.id, undefined);
         } catch {
           await this.disposeKernel(k, false);

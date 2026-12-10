@@ -43,6 +43,50 @@ export interface EvalCellResult {
   elapsedMs: number;
 }
 
+/** What a tool call through the capability bridge returns to the cell: the same shape in both languages. */
+export interface BridgeResult {
+  /** The tool's content blocks as the gateway returned them (text and images), bounded. */
+  content: unknown[];
+  /** The tool's structured result, when it had one and it fits. */
+  structured?: Record<string, unknown>;
+  /** All text blocks joined. */
+  text: string;
+  images: { mime: string; data: string }[];
+  /** The result was larger than a cell receives; the complete result is stored under this artifact (owner-scoped). */
+  artifactId?: string;
+  truncated?: boolean;
+}
+
+/** One tool a cell may call. */
+export interface BridgeToolInfo {
+  name: string;
+  title?: string;
+  description: string;
+  category: string;
+  inputSchema?: Record<string, unknown>;
+  /** Defined by code in this kernel (never a CodeMCP tool). */
+  kernel?: boolean;
+}
+
+/** A tool that code in a kernel defines for that kernel (Python `@tool`, Bun `tool(fn, {...})`). */
+export interface KernelToolSpec {
+  name: string;
+  description: string;
+  /** JSON Schema of the arguments, in the bounded dialect of eval/schema.ts. */
+  parameters: Record<string, unknown>;
+  ttlMs?: number;
+}
+
+/** What the host tells a kernel about the capability bridge when it starts. */
+export interface BridgeLimits {
+  enabled: boolean;
+  maxCallsPerCell: number;
+  maxArgsBytes: number;
+  /** Deepest nesting of a request's arguments (below the control channel's own limit, so a cell gets an error, never a violation). */
+  maxArgsDepth: number;
+  maxResultBytes: number;
+}
+
 /** What a kernel reports while a cell runs. Order of calls is the order of output. Never throws into the kernel. */
 export interface KernelEvents {
   stdout(text: string): void;
@@ -51,7 +95,12 @@ export interface KernelEvents {
   /** Structured progress (`phase`, `log`, package installation). */
   status(s: { op: string; message?: string; data?: unknown }): void;
   /** A tool call made by the cell through the prelude bridge. Resolves with the authorized result or rejects with a typed error. */
-  toolCall?(req: { requestId: string; tool: string; args: Record<string, unknown> }, signal: AbortSignal): Promise<{ content: unknown; structured?: unknown; isError?: boolean }>;
+  toolCall?(req: { requestId: string; tool: string; args: Record<string, unknown> }, signal: AbortSignal): Promise<BridgeResult>;
+  /** The tools this cell's principal may call, plus the ones defined in this kernel. */
+  toolList?(signal: AbortSignal): Promise<BridgeToolInfo[]>;
+  /** The kernel defines a tool for itself; the host checks it and records owner, version and expiry. */
+  toolRegister?(spec: KernelToolSpec, signal: AbortSignal): Promise<{ version: number; expiresAt: number }>;
+  toolUnregister?(name: string, signal: AbortSignal): Promise<void>;
 }
 
 export type BackendState = "ready" | "provisioning" | "unavailable" | "unsupported" | "disabled";
@@ -83,6 +132,8 @@ export interface KernelSpec {
   nonce: string;
   /** Hard limit of one control frame in bytes. */
   maxFrameBytes: number;
+  /** The capability bridge of this kernel; absent: the kernel's `tool` helpers answer with a typed `UnsupportedCapability`. */
+  bridge?: BridgeLimits;
 }
 
 export interface KernelHandle {

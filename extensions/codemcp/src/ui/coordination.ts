@@ -159,13 +159,13 @@ export class Coordination {
   }
 
   /** Sends an arbitrary gateway request over the current link (used by non-coordination features such as tunnels). */
-  request(method: string, payload: Record<string, unknown>): Promise<Record<string, unknown>> {
-    return this.req(method, payload);
+  request(method: string, payload: Record<string, unknown>, timeoutMs?: number): Promise<Record<string, unknown>> {
+    return this.req(method, payload, timeoutMs);
   }
 
-  private async req(method: string, payload: Record<string, unknown> = {}): Promise<Record<string, unknown>> {
+  private async req(method: string, payload: Record<string, unknown> = {}, timeoutMs?: number): Promise<Record<string, unknown>> {
     if (!this.client) throw new ProtocolError("TransportUnavailable", "not attached to the gateway");
-    return this.client.request(method, payload);
+    return this.client.request(method, payload, timeoutMs);
   }
 
   /** Makes this window the active one (starts a handoff when another window holds the lease). */

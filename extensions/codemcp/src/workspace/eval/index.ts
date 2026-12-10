@@ -3,11 +3,13 @@ import { join } from "node:path";
 import { ProtocolError } from "@codemcp/protocol";
 import type { AssetHandle, EnsureOptions } from "../assets/types.js";
 import { BUN_WORKER_RELATIVE_PATH, bunResolverFromAssets, createBunBackend } from "./bun/index.js";
-import { EvalManager, type EvalLimits, type ToolBridge } from "./manager.js";
+import type { ToolBridge } from "./bridge.js";
+import { EvalManager, type EvalLimits } from "./manager.js";
 import { BUNDLED_RUNNER, createPythonBackend, type PythonBackendDeps } from "./python/index.js";
 import type { EvalBackend, EvalRuntime } from "./types.js";
 
-export { EvalManager, DEFAULT_LIMITS, scrubReason, type EvalCall, type EvalLimits, type EvalManagerDeps, type EvalOutput, type SessionInfo, type StopOutcome, type ToolBridge } from "./manager.js";
+export { EvalManager, DEFAULT_LIMITS, scrubReason, type EvalCall, type EvalLimits, type EvalManagerDeps, type EvalOutput, type KernelOverview, type SessionInfo, type StopOutcome } from "./manager.js";
+export { BRIDGE_LIMITS, createToolBridge, type BridgeCall, type CellBridge, type DefinedTool, type GatewayLink, type ToolBridge, type ToolBridgeDeps } from "./bridge.js";
 export { FRAME_VERSION, FrameDecoder, FrameError, encodeFrame } from "./frames.js";
 export { parseEvalArgs, parseSelector, type EvalArgs, type Selector } from "./sessions.js";
 export { evalInterrupt, evalReset, evalRun, evalSessions, evalStatus } from "./tools.js";

@@ -29,6 +29,7 @@ import { OpenAiTunnel, validateKey, validateTunnelId } from "./tunnel.js";
 import { registerPanels } from "./panels.js";
 import { StatusBar } from "./view.js";
 import { installL10n, tr } from "../i18n.js";
+import type { GatewayLink } from "../workspace/eval/bridge.js";
 import { FormHost } from "./forms/host.js";
 import { watchVisualFixture } from "./presentation/fixture.js";
 import { chooseBackend, chooseInstalledBrowser, disableInstalled, rescan, testBackend, type BrowserSettingsDeps } from "./browser-settings.js";
@@ -87,6 +88,8 @@ function problem(e: unknown): string {
 /** What the UI side needs from the workspace runtime that lives in the same extension host. */
 export interface WorkspaceEndpoint {
   handle(frame: unknown): unknown;
+  /** Gives the workspace host this window's own gateway connection (the capability bridge of eval cells). Undone by disposing. */
+  attachGateway?(link: GatewayLink): { dispose(): void };
 }
 
 /**
@@ -156,6 +159,8 @@ export async function activateUi(context: vscode.ExtensionContext, workspace: Wo
     },
     log,
   });
+  // The capability bridge of eval cells asks the gateway over this window's own connection (never a command others can call).
+  if (workspace.attachGateway) context.subscriptions.push(workspace.attachGateway({ request: (method, payload, timeoutMs) => coordination.request(method, payload, timeoutMs) }));
   oauth.consent = new OAuthConsent({
     now: () => Date.now(),
     ui: vscodeConsentUi(context.extensionUri),

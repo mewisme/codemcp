@@ -6,6 +6,7 @@ import { join } from "node:path";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import type { ExecutionEnvelope } from "@codemcp/protocol";
 import { ArtifactStore } from "../src/workspace/artifacts.js";
+import type { BridgeCall, ToolBridge } from "../src/workspace/eval/bridge.js";
 import { EvalManager, type EvalCall, type EvalLimits, type EvalOutput } from "../src/workspace/eval/manager.js";
 import { parseEvalArgs, parseSelector } from "../src/workspace/eval/sessions.js";
 import { cell, FakeBackend, type Op } from "./support/eval-fake.js";
@@ -628,8 +629,10 @@ describe("kernel environment and the tool bridge", () => {
   });
 
   it("hands tool calls to the injected bridge with the call that runs the cell", async () => {
-    let seen: { env: ExecutionEnvelope; kernelId: string; cellId: string } | undefined;
-    const m = new EvalManager({ backends: { python: py }, storageDir: base, toolBridge: (c) => { seen = c; return () => Promise.resolve({ content: "ok" }); } });
+    let seen: BridgeCall | undefined;
+    const answer = (): Promise<never> => Promise.reject(new Error("not used"));
+    const bridge: ToolBridge = { limits: { enabled: true, maxCallsPerCell: 5, maxArgsBytes: 1000, maxArgsDepth: 8, maxResultBytes: 1000 }, revoke: () => undefined, definedTools: () => [], forCell: (c) => { seen = c; return { toolCall: () => Promise.resolve({ content: [], text: "ok", images: [] }), toolList: answer, toolRegister: answer, toolUnregister: answer }; } };
+    const m = new EvalManager({ backends: { python: py }, storageDir: base, toolBridge: bridge });
     managers.push(m);
     const e = env();
     const r = await py1(m, e, { tool: "read_file" });
