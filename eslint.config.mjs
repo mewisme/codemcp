@@ -13,5 +13,5 @@ export default tseslint.config(
       "no-console": "error",
     },
   },
-  { files: ["scripts/**/*.mjs", "integration-tests/**/*.{js,cjs,mjs}"], languageOptions: { globals: { process: "readonly", console: "readonly", Buffer: "readonly", setTimeout: "readonly", clearTimeout: "readonly", URL: "readonly", WebSocket: "readonly", require: "readonly", module: "readonly", __dirname: "readonly", exports: "writable" } }, rules: { "no-console": "off", "@typescript-eslint/no-require-imports": "off" } },
+  { files: ["scripts/**/*.mjs", "integration-tests/**/*.{js,cjs,mjs}"], languageOptions: { globals: { process: "readonly", console: "readonly", Buffer: "readonly", setTimeout: "readonly", clearTimeout: "readonly", URL: "readonly", URLSearchParams: "readonly", WebSocket: "readonly", require: "readonly", module: "readonly", __dirname: "readonly", exports: "writable" } }, rules: { "no-console": "off", "@typescript-eslint/no-require-imports": "off" } },
 );
