@@ -63,3 +63,8 @@ Windows x64 (worker tests, host tests against the real binary, release build, VS
 WSL (worker tests). macOS, Windows arm64, Linux arm64 and Remote SSH have not been run. Release build size against the
 build before the engine: gateway 14.8 MB to 36.1 MB, VSIX 15.5 MB to 24.6 MB. The worker starts and rejects a missing
 handshake in a few milliseconds. The engine's own differential suite against bash is not run in CodeMCP.
+
+Measured on one Windows x64 machine (release gateway, one run each, indicative only): a trivial command takes about
+15 ms on the native shell and about 80 ms on the embedded worker (first call 90 ms and 510 ms); 100 MiB through
+`yes | head -c | wc -c` takes 0.3 s; the worker's peak working set during a 200 MiB pipe was 12 MiB; cancelling a
+running `sleep` settles in about 3.7 s (1.5 s grace for the engine plus tree termination and verification).
