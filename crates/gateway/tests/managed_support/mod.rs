@@ -363,6 +363,20 @@ impl Mcp {
         r.json::<Value>().await.unwrap()
     }
 
+    /// Native `resources/read` in the session of this client.
+    pub async fn read_resource(&self, uri: &str) -> Value {
+        let id = self.next.fetch_add(1, Ordering::Relaxed) + 1;
+        self.post(
+            json!({"jsonrpc": "2.0", "id": id, "method": "resources/read", "params": {"uri": uri}}),
+            self.session.as_deref(),
+            false,
+        )
+        .await
+        .json::<Value>()
+        .await
+        .unwrap()
+    }
+
     /// Calls a tool with another session id (a session this client did not create).
     pub async fn call_in(&self, session: &str, tool: &str, args: Value) -> Value {
         let id = self.next.fetch_add(1, Ordering::Relaxed) + 1;

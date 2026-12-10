@@ -1200,6 +1200,27 @@ impl HubBackend {
         uri: &str,
         id: &str,
     ) -> Result<Vec<Value>, ToolFailure> {
+        if let Some(rt) = self.hub.managed() {
+            match rt.caller_kind(ctx).map_err(failure)? {
+                crate::managed_tools::Caller::Child(a) => {
+                    let args = json!({"uri": uri});
+                    crate::managed_authority::authorize(
+                        "resource_read",
+                        codemcp_protocol::Category::Read,
+                        &args,
+                        &a,
+                    )
+                    .map_err(failure)?;
+                }
+                crate::managed_tools::Caller::Draining(_) => {
+                    return Err(ToolFailure {
+                        code: ErrorCode::InvalidRequest.to_string(),
+                        message: "this managed agent already reported its completion".into(),
+                    });
+                }
+                crate::managed_tools::Caller::Normal => {}
+            }
+        }
         let Some(g) = codemcp_prompts::guide(id) else {
             return Err(ToolFailure {
                 code: ErrorCode::InvalidRequest.to_string(),

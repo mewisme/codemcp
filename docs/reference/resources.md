@@ -59,6 +59,16 @@ suggests ids of objects. Resource subscriptions and list-changed notifications a
 `subscribe: false` and `listChanged: false`, and `resources/subscribe` and `subscriptions/listen` are refused. Re-read, or compare
 `checksum`, to see a change.
 
+## Delegated managed agents
+
+One table in the gateway (`crates/gateway/src/resources.rs` `need`, next to `FAMILIES`) maps every family to what reading it
+requires, and the same check runs for the `resource_read` tool and the native `resources/read` (including the embedded help
+guides). A managed child may read a family only when it could call the family's backing tool itself, so a resource is never a
+wider alias of a tool: `codemcp://agents`, `agents/<id>`, `agents/<id>/result`, `git/drafts/<id>` and `git/plans/<id>` (and
+`plans/<id>`) are refused to a child because `agent_list`, `agent_get`, `git_draft` and `git_commit_plan` are. A reference that
+matches no family is refused (fail closed). The lists (`resource_list`, `resources/list`, `resources/templates/list`) and the
+only completion (`help` guide ids) contain fixed shapes and guide ids, never object ids, so they reveal nothing private.
+
 ## Not available
 
 Embedded-shell command tables, downloaded-runtime assets, operations, settings and external providers have no

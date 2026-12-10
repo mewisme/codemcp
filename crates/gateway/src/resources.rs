@@ -260,6 +260,84 @@ pub const FAMILIES: &[Family] = &[
 /// the workspace host has no handler for them (`resources-parity.test.ts` knows this list).
 pub const GATEWAY_LOCAL: &[&str] = &["tools.list", "tools.item"];
 
+/// What a caller needs to read one family. Rust owns this table next to [`FAMILIES`]: a family is a read alias of a
+/// tool, so a delegated caller (a managed child) may read it only when it could call that tool itself.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Need {
+    /// Nothing beyond the Read scope: the content is the same for every caller (index, help, capabilities, the
+    /// scope-filtered tool catalogue).
+    Read,
+    /// The named tool must be delegable to the caller: allowed for a managed child and within its scopes.
+    Tool(&'static str),
+}
+
+/// The requirement of one family id; `None` for an id this table does not know (callers fail closed). Adding a family
+/// without a row here makes `every_family_has_a_requirement` fail.
+pub fn need(family_id: &str) -> Option<Need> {
+    Some(match family_id {
+        "index" | "help" | "capabilities.list" | "capabilities.item" | "tools.list"
+        | "tools.item" => Need::Read,
+        "workspace.info" | "workspace.roots" => Need::Tool("workspace_info"),
+        "workspace.active" => Need::Tool("project_context"),
+        "git.diff" => Need::Tool("git_diff"),
+        "git.status" => Need::Tool("git_status"),
+        "git.commit" => Need::Tool("git_show"),
+        "git.draft" => Need::Tool("git_draft"),
+        "git.plan" | "plans.item" => Need::Tool("git_commit_plan"),
+        "proposals.item" => Need::Tool("edit_apply"),
+        "changes.list" | "changes.item" => Need::Tool("changes_list"),
+        "agents.list" => Need::Tool("agent_list"),
+        "agents.item" | "agents.result" => Need::Tool("agent_get"),
+        "processes.list" => Need::Tool("process_list"),
+        "processes.item" => Need::Tool("process_status"),
+        "processes.output" => Need::Tool("process_output"),
+        "artifacts.item" => Need::Tool("artifact_read"),
+        "eval.kernels" | "eval.kernel" => Need::Tool("eval_sessions"),
+        "memory.item" => Need::Tool("memory_list"),
+        "skills.skill" | "skills.file" => Need::Tool("skill_read"),
+        _ => return None,
+    })
+}
+
+fn template_matches(template: &str, kind: &str, segments: &[&str]) -> bool {
+    let Some(rest) = template.strip_prefix("codemcp://") else {
+        return false;
+    };
+    let mut parts = rest.split('/');
+    if parts.next() != Some(kind) {
+        return false;
+    }
+    let parts: Vec<&str> = parts.collect();
+    for (i, p) in parts.iter().enumerate() {
+        if p.starts_with("{+") {
+            return segments.len() > i;
+        }
+        if p.starts_with('{') {
+            if segments.get(i).is_none() {
+                return false;
+            }
+        } else if segments.get(i) != Some(p) {
+            return false;
+        }
+    }
+    segments.len() == parts.len()
+}
+
+/// The family a reference belongs to under the same strict grammar the dispatcher and the host use: an exact fixed
+/// URI first, then an anchored template match. Anything outside the grammar (`codemcp://agents/`, `%61gents`, a
+/// query) matches nothing.
+pub fn family_of(uri: &str) -> Option<&'static Family> {
+    let (kind, segments) = parse_resource_uri(uri)?;
+    FAMILIES
+        .iter()
+        .find(|f| !f.is_template() && f.uri == uri)
+        .or_else(|| {
+            FAMILIES
+                .iter()
+                .find(|f| f.is_template() && template_matches(f.uri, kind, &segments))
+        })
+}
+
 const DEFAULT_PAGE: u64 = 32_768;
 const MIN_PAGE: u64 = 1000;
 const MAX_PAGE: u64 = 262_144;

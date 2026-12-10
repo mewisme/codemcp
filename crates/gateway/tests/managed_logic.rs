@@ -347,6 +347,70 @@ async fn a_child_can_only_do_what_its_scopes_and_the_table_allow_and_only_in_its
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn a_read_only_child_reads_only_the_resource_families_its_own_tools_allow() {
+    let (h, seam, parent) = setup("m-resources").await;
+    let c = spawn_and_claim(&h, &seam, &parent, 0, json!({"scopes": ["read"]})).await;
+    let denied = [
+        "codemcp://agents".to_owned(),
+        format!("codemcp://agents/{}", c.id),
+        format!("codemcp://agents/{}/result", c.id),
+        "codemcp://git/drafts/d1".to_owned(),
+        "codemcp://git/plans/p1".to_owned(),
+        "codemcp://plans/p1".to_owned(),
+        "codemcp://agents/".to_owned(),
+    ];
+    // the direct tools behind those families are refused too: no alias is wider than direct delegation
+    for (tool, args) in [
+        ("agent_list", json!({})),
+        ("agent_get", json!({"agentId": c.id})),
+        ("git_draft", json!({"action": "show", "draftId": "d1"})),
+    ] {
+        assert!(is_error(&c.mcp.call(tool, args).await), "{tool}");
+    }
+    let before = h.log.exec.lock().unwrap().len();
+    for uri in &denied {
+        let tool = c.mcp.call("resource_read", json!({"uri": uri})).await;
+        assert!(is_error(&tool), "tool resource_read {uri}");
+        let native = c.mcp.read_resource(uri).await;
+        assert!(native.get("error").is_some(), "native resources/read {uri}");
+    }
+    assert_eq!(
+        h.log.exec.lock().unwrap().len(),
+        before,
+        "refused before any dispatch"
+    );
+
+    // families whose tools the child may call keep working, natively and as a tool
+    let info = c.mcp.read_resource("codemcp://workspace/info").await;
+    assert!(info.get("error").is_none(), "{info}");
+    let help = c.mcp.read_resource("codemcp://help/index").await;
+    assert!(help.get("error").is_none(), "{help}");
+    let tool = c
+        .mcp
+        .call("resource_read", json!({"uri": "codemcp://help/index"}))
+        .await;
+    assert!(!is_error(&tool), "{tool}");
+    let tools = c
+        .mcp
+        .call("resource_read", json!({"uri": "codemcp://tools"}))
+        .await;
+    assert!(!is_error(&tools), "{tools}");
+    let status = c
+        .mcp
+        .call("resource_read", json!({"uri": "codemcp://git/status"}))
+        .await;
+    assert!(!is_error(&status), "{status}");
+    assert!(h.log.exec.lock().unwrap().len() > before);
+
+    // the owning (non-child) session still reads the agent resources: the policy binds the child only
+    let owner = parent
+        .call("resource_read", json!({"uri": "codemcp://agents"}))
+        .await;
+    assert!(!is_error(&owner), "{owner}");
+    h.shutdown().await;
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
 async fn effectful_child_calls_ask_the_owner_with_the_agent_on_the_prompt() {
     let (h, seam, parent) = setup("m-approve").await;
     let c = spawn_and_claim(&h, &seam, &parent, 0, json!({"scopes": ["read", "write"]})).await;
