@@ -1,6 +1,6 @@
 // Real worker process: the staged gateway binary serving `--shell-worker`. Needs `node scripts/build-native.mjs --debug`.
 import { describe, expect, it } from "vitest";
-import { existsSync } from "node:fs";
+import { existsSync, mkdtempSync, readFileSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { FrameReader, Kind, WorkerProtocolError, encodeFrame, newNonce } from "../src/workspace/shell-worker.js";
@@ -96,5 +96,28 @@ describe.skipIf(!existsSync(bin))("embedded shell pipelines and supervision", ()
     expect(rec.state).toBe("exited");
     expect(rec.exitCode).toBe(5);
     expect(rec.output).toContain("hi");
+  });
+});
+
+describe.skipIf(!existsSync(bin))("embedded shell: no replay and command resolution", () => {
+  it("runs a script with a side effect once even when a later command fails", async () => {
+    const dir = mkdtempSync(join(tmpdir(), "cm-noreplay-"));
+    try {
+      const r = await runCommand({ ...base, cwd: dir, command: "echo once >> effects.txt && no-such-program-xyz; echo after >> effects.txt" });
+      expect(r.exitCode).toBe(0);
+      expect(readFileSync(join(dir, "effects.txt"), "utf8").replace(/\r\n/g, "\n")).toBe("once\nafter\n");
+      const failing = await runCommand({ ...base, cwd: dir, command: "echo again >> effects.txt; no-such-program-xyz" });
+      expect(failing.exitCode).toBe(127);
+      expect(readFileSync(join(dir, "effects.txt"), "utf8").replace(/\r\n/g, "\n")).toBe("once\nafter\nagain\n");
+    } finally {
+      rmSync(dir, { recursive: true, force: true });
+    }
+  });
+
+  it("uses a shell function before a built-in utility and an explicit path before both", async () => {
+    const r = await runCommand({ ...base, command: "ls() { echo from-function; }; ls; unset -f ls; command -v ls" });
+    expect(r.output).toContain("from-function");
+    const p = await runCommand({ ...base, command: `"${process.execPath.replace(/\\/g, "/")}" -e "console.log('explicit')"` });
+    expect(p.output).toContain("explicit");
   });
 });
