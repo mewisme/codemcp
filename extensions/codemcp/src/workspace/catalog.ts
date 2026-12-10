@@ -27,6 +27,7 @@ import { planEdits, type TextEdit } from "./textedit.js";
 import { evalInterrupt, evalReset, evalRun, evalSessions, evalStatus } from "./eval/tools.js";
 import type { EvalManager } from "./eval/manager.js";
 import type { AssetManager } from "./assets/index.js";
+import type { HostStatus } from "./help.js";
 
 /** One workspace's private memory database (the NAPI MemoryStore). */
 export interface MemoryHandle {
@@ -84,6 +85,8 @@ export interface ToolCtx {
   assets?: Pick<AssetManager, "operations" | "cancel"> | undefined;
   /** Whether a call still belongs to the active workspace activation (checked by eval after every wait); absent: always. */
   leaseIs?: ((env: ExecutionEnvelope) => boolean) | undefined;
+  /** What this host can do right now (trust, native features), for the dynamic help status page; read-only, grants nothing. */
+  hostStatus?: (() => HostStatus) | undefined;
 }
 
 type Args = Record<string, unknown>;

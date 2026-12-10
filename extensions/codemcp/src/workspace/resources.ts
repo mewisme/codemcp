@@ -4,6 +4,7 @@ import type { ToolCtx } from "./catalog.js";
 import { proposalText } from "./edit.js";
 import type { ToolResult } from "./files.js";
 import { planText } from "./gitops.js";
+import { helpGuides, renderHelp } from "./help.js";
 
 /** Runs one catalog tool with the caller's envelope: every resolver reuses the tool's own authorization and limits. */
 export type CallTool = (tool: string, args: Record<string, unknown>) => Promise<ToolResult>;
@@ -14,6 +15,8 @@ interface Resolved {
   source: string;
   /** Lifetime of the underlying object, when it has one. */
   expiresInMs?: number;
+  /** Media type of the text; `text/plain` when absent. */
+  mimeType?: string;
 }
 
 type Resolver = (segments: string[], c: ToolCtx, env: ExecutionEnvelope, call: CallTool) => Promise<Resolved>;
@@ -103,6 +106,18 @@ const RESOLVERS: Record<string, { shape: string; resolve: Resolver }> = {
       return { text: firstText(await call("git_diff", {})), source: "git_diff" };
     },
   },
+  help: {
+    shape: "codemcp://help/<section>/<topic> or codemcp://help/<topic> (start at codemcp://help/index)",
+    resolve: async (s, c) => {
+      const r = await renderHelp(s.join("/"), async () => {
+        const host = c.hostStatus?.();
+        if (host === undefined) return undefined;
+        const runtimes = c.eval === undefined ? [] : await c.eval.runtimes(c.signal);
+        return { host, runtimes };
+      });
+      return { text: r.text, source: "help", mimeType: "text/markdown" };
+    },
+  },
   workspace: {
     shape: "codemcp://workspace/active",
     resolve: async (s, _c, _e, call) => {
@@ -155,12 +170,14 @@ export async function resourceRead(a: Record<string, unknown>, c: ToolCtx, env: 
   const footer = more ? `\n\n[more: offset=${p.next} of ${p.total} bytes]` : "";
   return {
     content: [{ type: "text", text: p.text + footer }],
-    structuredContent: { uri, kind, mimeType: "text/plain", source: r.source, workspaceIdentity: env.workspaceIdentity, activationGeneration: env.activationGeneration, checksum, totalBytes: p.total, offset, nextOffset: more ? p.next : null, stale, ...(r.expiresInMs !== undefined ? { expiresInMs: r.expiresInMs } : {}) },
+    structuredContent: { uri, kind, mimeType: r.mimeType ?? "text/plain", source: r.source, workspaceIdentity: env.workspaceIdentity, activationGeneration: env.activationGeneration, checksum, totalBytes: p.total, offset, nextOffset: more ? p.next : null, stale, ...(r.expiresInMs !== undefined ? { expiresInMs: r.expiresInMs } : {}) },
   };
 }
 
 /** `resource_list`: the reference shapes, nothing about what exists (existence is learned from the tools that create things). */
 export function resourceList(): ToolResult {
   const kinds = resourceKinds();
-  return { content: [{ type: "text", text: kinds.map((k) => `${k.shape}`).join("\n") }], structuredContent: { kinds } };
+  const guides = helpGuides().map((g) => ({ id: g.id, uri: g.uri, title: g.title, summary: g.summary }));
+  const text = [...kinds.map((k) => k.shape), "", "Help guides (read-only text; start at the index):", ...guides.map((g) => `${g.uri}  ${g.summary}`)].join("\n");
+  return { content: [{ type: "text", text }], structuredContent: { kinds, guides } };
 }
