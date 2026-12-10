@@ -128,6 +128,17 @@ describe("fail closed when the subject cannot be shown completely", () => {
     await denied(a);
   });
 
+  it("what the host said about a failure never reaches the log or the notice with a path, and the command text is in neither", async () => {
+    const a = fake();
+    a.st.fetch = async () => { throw new Error("ENOENT: open 'C:\\Users\\someone\\secret-project\\token.txt' (hunter2-in-a-command)"); };
+    await denied(a, EDIT({ summary: ["Apply edit proposal prop-1", "Command: curl -H 'Authorization: hunter2-in-a-command'"] }));
+    const all = JSON.stringify([a.st.logs, a.st.notes]);
+    expect(all).not.toContain("someone");
+    expect(all).not.toContain("secret-project");
+    expect(all).toContain("<path>");
+    expect(all).not.toContain("Authorization");
+  });
+
   it("a request for a subject tool that names no subject denies", async () => {
     const a = fake();
     await denied(a, EDIT({ subject: null }));

@@ -85,6 +85,8 @@ export async function launch(o) {
       p.on("exit", (c) => (c === 0 ? ok() : fail(new Error(`install exited ${c}`))));
     });
   }
+  // Files the gateway reads when it starts (e.g. OAuth settings) are written before the editor exists.
+  o.seed?.({ work, state: join(work, "state"), folder });
   const args = [...base, `--remote-debugging-port=${port}`, "--new-window", ...(o.extensionDevelopmentPath ? [`--extensionDevelopmentPath=${o.extensionDevelopmentPath}`] : []), "--disable-gpu", folder];
   const proc = spawn(o.vscodeExe, args, { stdio: "ignore", env: { ...process.env, CODEMCP_STATE_DIR: join(work, "state"), CODEMCP_VISUAL_FIXTURE: join(work, "fixture.json"), ...(o.env ?? {}) } });
   const ed = { port, work, proc, folder, closed: false, settingsPath: join(user, "User", "settings.json"), fixturePath: join(work, "fixture.json") };

@@ -167,6 +167,9 @@ for (const c of CELLS) {
       expect(byTool("read_file")).toMatchObject({ approval: "none", parentOperationId: evalOp });
       expect(byTool("eval")).toMatchObject({ outcome: "ok" });
       expect(audit.filter((e) => e.tool === "eval")).toHaveLength(1); // the refused nested eval never became an operation
+      // The audit keeps facts about calls, never what they carried: not the cell's source and not the content a nested call wrote.
+      expect(JSON.stringify(audit)).not.toContain("written by a cell");
+      expect(JSON.stringify(audit)).not.toContain("hello from the workspace");
       // Operations shows the nested calls as the children of the eval call.
       const got = await w.co.request("operations.get", { id: evalOp });
       expect((got["children"] as any[]).map((k) => k.tool).sort()).toEqual(expect.arrayContaining(["read_file", "write_file"]));

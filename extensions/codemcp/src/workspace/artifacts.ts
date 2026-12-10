@@ -332,10 +332,15 @@ export class ArtifactStore {
     if (!Number.isInteger(offset) || offset < 0) throw new ProtocolError("InvalidRequest", "offset must be a non-negative integer");
     const want = Math.max(1, Math.min(limit, MAX_PAGE_BYTES));
     if (offset >= size) return { info: this.info(e), offset: size, nextOffset: size, text: "", eof: e.complete };
-    const h = await open(e.file, "r");
+    // A file that was removed or cannot be read from outside is a typed answer; the system's own message names the private path.
+    const h = await open(e.file, "r").catch(() => {
+      throw new ProtocolError("Conflict", "the stored output is no longer available");
+    });
     try {
       const buf = Buffer.alloc(Math.min(want + 4, size - offset));
-      const { bytesRead } = await h.read(buf, 0, buf.length, offset);
+      const { bytesRead } = await h.read(buf, 0, buf.length, offset).catch(() => {
+        throw new ProtocolError("Conflict", "the stored output is no longer available");
+      });
       let start = 0;
       while (start < bytesRead && start < 4 && (buf[start]! & 0xc0) === 0x80) start++; // began inside a character
       let end = Math.min(bytesRead, start + want);

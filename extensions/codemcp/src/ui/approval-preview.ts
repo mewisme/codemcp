@@ -306,9 +306,9 @@ export class SnapshotRegistry {
   }
 }
 
-/** Opaque id of a snapshot document from its URI path (`/<id>/<name>`), or undefined for anything else. */
+/** Opaque id of a snapshot document from its URI path (`/<id>/<name>`), or undefined for anything else. A name is at most 48 characters plus the `before-` prefix of a diff's left side. */
 export function snapshotIdOf(path: string): string | undefined {
-  const m = /^\/([0-9a-f]{32})\/[A-Za-z0-9._-]{1,48}$/.exec(path);
+  const m = /^\/([0-9a-f]{32})\/[A-Za-z0-9._-]{1,64}$/.exec(path);
   return m?.[1];
 }
 

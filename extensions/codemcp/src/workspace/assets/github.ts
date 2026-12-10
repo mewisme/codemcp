@@ -140,10 +140,11 @@ export function satisfies(version: string, range: string): boolean {
 export function reviveRelease(v: unknown, d: AssetDefinition): ResolvedRelease | undefined {
   if (!isObj(v) || typeof v["id"] !== "number" || typeof v["tag"] !== "string" || !Array.isArray(v["assets"])) return undefined;
   const version = d.source.tagPattern.exec(v["tag"])?.[1];
-  if (version === undefined || !Number.isSafeInteger(v["id"]) || v["id"] <= 0) return undefined;
+  if (version === undefined || !Number.isSafeInteger(v["id"]) || v["id"] <= 0 || v["assets"].length > MAX_ASSETS) return undefined;
   const assets: ResolvedAsset[] = [];
   for (const a of v["assets"] as unknown[]) {
     if (!isObj(a) || typeof a["name"] !== "string" || typeof a["size"] !== "number" || typeof a["url"] !== "string") return undefined;
+    if (a["name"].length === 0 || a["name"].length > 255 || !Number.isSafeInteger(a["size"]) || a["size"] <= 0) return undefined;
     if (a["url"] !== expectedDownloadUrl(d, v["tag"], a["name"])) return undefined;
     assets.push({ name: a["name"], size: a["size"], digest: typeof a["digest"] === "string" ? a["digest"] : undefined, url: a["url"] });
   }

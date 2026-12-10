@@ -240,7 +240,7 @@ export interface PromptDeps {
 /** Builds the `prompt` the {@link Approvals} queue calls, one request at a time. */
 export function createApprovalPrompt(d: PromptDeps): (req: ApprovalRequest, signal: AbortSignal) => Promise<Decision> {
   const refuse = (req: ApprovalRequest, reason: string): Decision => {
-    d.log(`approval ${req.approvalId.slice(0, 8)} denied: ${reason}`);
+    d.log(`approval ${req.approvalId.slice(0, 8)} denied: ${sanitizeDiagnostic(reason)}`);
     d.ui.notify(tr("CodeMCP denied {0}: {1}", req.tool, sanitizeDiagnostic(reason)));
     return "deny";
   };
