@@ -21,6 +21,11 @@ until the first publication; nothing has been published yet.
 - Browser tools on the Integrated Browser or an opted-in installed browser; person-mediated chat tasks for ChatGPT Web and
   Claude Chat; opt-in managed ChatGPT Web agents with claims, scoped children and recovery.
 - Skills, project context and private SQLite memory with provenance.
+- A change journal of edits applied through CodeMCP (per-line salted digests and authors, in memory only, no source text),
+  `changes_list`, line attribution and agent-aware commit drafts (`git_draft`, `git_commit_plan` with `draftId`) that reuse the
+  existing approval and alternate-index commit; a Changes page with the editor's own diff and a read-only Capabilities page.
+- Stored command output: `artifact_read` pages the complete masked output of a long command, process or test run.
+- A bounded parse cache with incremental reparse for structural search, outline and rewrite, identical in results to the uncached engine.
 - Sidebar views, the Control Center with settings forms, diagnostics, and English and Vietnamese localization.
 - Release tooling: package verification (paths, credentials, private references), checksums, CycloneDX SBOM, release manifest,
   `cargo deny` policy, build-path removal in release builds.
