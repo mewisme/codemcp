@@ -404,6 +404,7 @@ function capabilities(st: UiState): Block[] {
   section(tr("Tools"), i ? [row("tools.count", tr("{0} MCP tools", i.toolCount), "available", tr("gateway"), tr("Each call is checked against the permission mode and approvals."))] : [], tr("The gateway has not answered yet."));
   const cap = st.capabilities;
   section(tr("Capabilities"), cap ? cap.rows.map((r) => row(r.id, plain(r.label, 80), r.state, r.source === "native-module" ? tr("native module") : r.source === "editor" ? tr("editor") : tr("workspace host"), r.reason)) : [], st.capabilitiesError ? plain(redactReport(st.capabilitiesError), 200) : tr("The workspace host has not answered yet."));
+  blocks.push({ t: "heading", text: tr("Help for models"), level: 2 }, { t: "text", small: true, text: tr("Tool descriptions are short; longer guides are read on demand by the model as codemcp://help/... resources. You can read the same guides here. Reading them grants nothing.") }, { t: "buttons", label: tr("Help"), items: [{ label: tr("Open a help guide"), icon: "book", action: "help.openGuide" }] });
   const m = st.managed;
   section(tr("Agents"), m ? [row("agents.managed", tr("Managed agents"), m.enabled ? (m.ready ? "available" : "degraded") : "disabled", tr("gateway"), m.enabled ? (m.ready ? undefined : tr("Not ready: see the Managed Agents page.")) : tr("Off."))] : [], tr("Open the Managed Agents page to check them."));
   const o = operationsView(st);

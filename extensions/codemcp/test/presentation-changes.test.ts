@@ -79,7 +79,7 @@ describe("Capabilities page", () => {
   it("keeps the domains apart and says the list grants nothing", () => {
     const blocks = pageOf("tools.capabilities", state({ capabilities: { rows: [], parseCache: null } }), freshView()).blocks;
     const headings = blocks.filter((b) => b.t === "heading").map((b) => (b as { text: string }).text);
-    expect(headings).toEqual(["Connections", "Authentication", "Tools", "Capabilities", "Agents", "Operations"]);
+    expect(headings).toEqual(["Connections", "Authentication", "Tools", "Capabilities", "Help for models", "Agents", "Operations"]);
     expect(JSON.stringify(blocks)).toContain("grants nothing");
   });
 

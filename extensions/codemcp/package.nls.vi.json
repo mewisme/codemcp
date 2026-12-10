@@ -8,6 +8,7 @@
   "view.codemcp.agents": "Tác vụ trò chuyện",
   "view.codemcp.providers": "Nhà cung cấp",
   "command.showStatus.title": "Hiển thị trạng thái",
+  "command.help.openGuide.title": "Mở hướng dẫn trợ giúp",
   "command.category": "CodeMCP",
   "command.controlCenter.open.title": "Mở Trung tâm điều khiển",
   "command.pickWorkspace.title": "Chọn không gian làm việc đang hoạt động…",

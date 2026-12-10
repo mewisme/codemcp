@@ -67,6 +67,11 @@
     },
     "commands": [
       {
+        "command": "codemcp.help.openGuide",
+        "title": "%command.help.openGuide.title%",
+        "category": "%command.category%"
+      },
+      {
         "command": "codemcp.showStatus",
         "title": "%command.showStatus.title%",
         "category": "%command.category%"

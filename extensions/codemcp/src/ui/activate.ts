@@ -11,6 +11,7 @@ import { createApprovalPrompt } from "./approval-detail.js";
 import { vscodeApprovalUi } from "./approval-vscode.js";
 import { SnapshotRegistry } from "./approval-preview.js";
 import { registerApprovalPreviews } from "./approval-preview-vscode.js";
+import { registerHelpGuides } from "./help-guides.js";
 import { approvalInfo, parseManagedAgent, type ManagedConfig } from "./managed.js";
 import { OAuthConsent } from "./oauth-consent.js";
 import { vscodeConsentUi } from "./oauth-vscode.js";
@@ -140,7 +141,7 @@ export async function activateUi(context: vscode.ExtensionContext, workspace: Wo
   let testDecision: "allowOnce" | "deny" | undefined; // set only through the non-production test hook below
   const approvals: { current?: Approvals } = {};
   const previews = new SnapshotRegistry();
-  context.subscriptions.push(registerApprovalPreviews(previews));
+  context.subscriptions.push(registerApprovalPreviews(previews), registerHelpGuides());
   const hooks: { facts?: () => void } = {};
   const oauth: { consent?: OAuthConsent } = {};
   const coordination = new Coordination({

@@ -93,6 +93,7 @@ export const ACTIONS = {
   "memory.manage": cmd("codemcp.memory.manage"),
   "context.debug": cmd("codemcp.context.debug"),
   "audit.open": cmd("codemcp.showAuditLog"),
+  "help.openGuide": cmd("codemcp.help.openGuide"),
   "agents.list": cmd("codemcp.agents.monitor"),
   "ui.agent.select": { kind: "ui", ui: "select-agent" },
   "ui.agent.filter": { kind: "ui", ui: "filter-agents" },

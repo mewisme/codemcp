@@ -8,6 +8,7 @@
   "view.codemcp.agents": "Chat Tasks",
   "view.codemcp.providers": "Providers",
   "command.showStatus.title": "Show Status",
+  "command.help.openGuide.title": "Open Help Guide",
   "command.category": "CodeMCP",
   "command.controlCenter.open.title": "Open Control Center",
   "command.pickWorkspace.title": "Choose Active Workspace…",
