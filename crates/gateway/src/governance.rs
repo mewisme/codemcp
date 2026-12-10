@@ -661,6 +661,9 @@ pub fn parse_answer(
 #[derive(Default)]
 pub struct Grants {
     map: Mutex<HashMap<String, Instant>>,
+    /// Counts the times every grant was ended. A prompt remembers the value it started under; an answer that arrives
+    /// after the permission mode changed carries an older value and records nothing.
+    epoch: std::sync::atomic::AtomicU64,
 }
 
 impl Grants {
@@ -692,18 +695,36 @@ impl Grants {
 
     /// Records a session grant.
     pub fn grant(&self, env: &ExecutionEnvelope) {
-        self.map
+        self.grant_at(env, self.epoch());
+    }
+
+    /// The value to pass to `grant_at` for a prompt that starts now.
+    pub fn epoch(&self) -> u64 {
+        self.epoch.load(std::sync::atomic::Ordering::SeqCst)
+    }
+
+    /// Records a session grant decided under `epoch`; ignored when every grant was ended since (a prompt answered after
+    /// the permission mode changed). Returns whether it was recorded.
+    pub fn grant_at(&self, env: &ExecutionEnvelope, epoch: u64) -> bool {
+        let mut m = self
+            .map
             .lock()
-            .unwrap_or_else(std::sync::PoisonError::into_inner)
-            .insert(Self::key(env), Instant::now());
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
+        if self.epoch() != epoch {
+            return false;
+        }
+        m.insert(Self::key(env), Instant::now());
+        true
     }
 
     /// Ends every grant (the permission mode changed, so earlier decisions no longer apply).
     pub fn clear(&self) {
-        self.map
+        let mut m = self
+            .map
             .lock()
-            .unwrap_or_else(std::sync::PoisonError::into_inner)
-            .clear();
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
+        self.epoch.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+        m.clear();
     }
 
     /// Number of live grants.

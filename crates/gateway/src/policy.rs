@@ -152,6 +152,8 @@ pub fn restrictions() -> Vec<&'static str> {
 pub struct PolicyStore {
     path: PathBuf,
     modes: Mutex<BTreeMap<String, Mode>>,
+    /// Serializes writers so the file always holds the state that was last published.
+    writer: Mutex<()>,
 }
 
 impl PolicyStore {
@@ -170,6 +172,7 @@ impl PolicyStore {
         Self {
             path,
             modes: Mutex::new(modes),
+            writer: Mutex::new(()),
         }
     }
 
@@ -184,28 +187,46 @@ impl PolicyStore {
         self.lock().get(workspace).copied().unwrap_or(Mode::DEFAULT)
     }
 
-    /// Changes the mode and persists it (resetting to the default removes the entry).
-    pub fn set(&self, workspace: &str, mode: Mode) -> std::io::Result<()> {
-        let snapshot = {
-            let mut m = self.lock();
-            if mode == Mode::DEFAULT {
-                m.remove(workspace);
-            } else {
-                m.insert(workspace.to_owned(), mode);
-            }
-            m.iter()
-                .map(|(k, v)| (k.clone(), json!(v.id())))
-                .collect::<serde_json::Map<_, _>>()
-        };
+    /// Changes the mode as one transaction. The intended map is written to disk first (private temporary file,
+    /// flushed, renamed); only when that succeeded is the new mode published, and `on_change` (which ends the session
+    /// grants) runs inside the same critical section, so no request ever sees the new mode with grants of the old
+    /// one. A failed save changes nothing: the old mode stays in force, in memory and on disk. Concurrent calls are
+    /// serialized. Returns whether the mode changed (resetting to the default removes the entry).
+    pub fn set(
+        &self,
+        workspace: &str,
+        mode: Mode,
+        on_change: impl FnOnce(),
+    ) -> std::io::Result<bool> {
+        let _writer = self
+            .writer
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
+        let mut next = self.lock().clone();
+        let before = next.get(workspace).copied().unwrap_or(Mode::DEFAULT);
+        if mode == Mode::DEFAULT {
+            next.remove(workspace);
+        } else {
+            next.insert(workspace.to_owned(), mode);
+        }
+        let snapshot = next
+            .iter()
+            .map(|(k, v)| (k.clone(), json!(v.id())))
+            .collect::<serde_json::Map<_, _>>();
         if let Some(dir) = self.path.parent() {
             std::fs::create_dir_all(dir)?;
         }
-        let tmp = self.path.with_extension("json.tmp");
-        std::fs::write(
-            &tmp,
-            json!({"version": 1, "workspaces": snapshot}).to_string(),
+        crate::endpoint::write_json_private(
+            &self.path,
+            &json!({"version": 1, "workspaces": snapshot}),
         )?;
-        std::fs::rename(&tmp, &self.path)
+        let mut live = self.lock();
+        *live = next;
+        let changed = before != mode;
+        if changed {
+            on_change();
+        }
+        Ok(changed)
     }
 
     /// `policy.get` / `policy.set` answer for a workspace (`None`: no workspace is active, the default is described).
@@ -260,8 +281,8 @@ mod tests {
         let _ = std::fs::remove_dir_all(&dir);
         let s = PolicyStore::open(path.clone());
         assert_eq!(s.mode("ws1:a"), Mode::Ask);
-        s.set("ws1:a", Mode::FullControl).unwrap();
-        s.set("ws1:b", Mode::ReadOnly).unwrap();
+        s.set("ws1:a", Mode::FullControl, || {}).unwrap();
+        s.set("ws1:b", Mode::ReadOnly, || {}).unwrap();
         let again = PolicyStore::open(path.clone());
         assert_eq!(again.mode("ws1:a"), Mode::FullControl);
         assert_eq!(again.mode("ws1:b"), Mode::ReadOnly);
@@ -270,7 +291,7 @@ mod tests {
             Mode::Ask,
             "another workspace is untouched"
         );
-        again.set("ws1:a", Mode::Ask).unwrap();
+        again.set("ws1:a", Mode::Ask, || {}).unwrap();
         assert_eq!(PolicyStore::open(path).mode("ws1:a"), Mode::Ask);
         let _ = std::fs::remove_dir_all(&dir);
     }
@@ -286,6 +307,91 @@ mod tests {
         let s = PolicyStore::open(path);
         assert_eq!(s.mode("x"), Mode::Ask, "an unknown mode is ignored");
         assert_eq!(s.mode("y"), Mode::FullControl);
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    fn temp(name: &str) -> PathBuf {
+        let dir = std::env::temp_dir().join(format!("cm-policy-{name}-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        dir
+    }
+
+    #[test]
+    fn a_failed_save_changes_nothing_and_never_ends_grants() {
+        // The target is a directory: the final rename must fail.
+        let dir = temp("rename");
+        let path = dir.join("permissions.json");
+        let s = PolicyStore::open(path.clone());
+        s.set("w", Mode::TrustedWorkspace, || {}).unwrap();
+        std::fs::remove_file(&path).unwrap();
+        std::fs::create_dir(&path).unwrap();
+        let mut ended = false;
+        assert!(s.set("w", Mode::FullControl, || ended = true).is_err());
+        assert_eq!(
+            s.mode("w"),
+            Mode::TrustedWorkspace,
+            "old mode still in force"
+        );
+        assert!(!ended, "grants of the old mode are untouched");
+        assert!(s.set("w", Mode::ReadOnly, || ended = true).is_err());
+        assert_eq!(
+            s.mode("w"),
+            Mode::TrustedWorkspace,
+            "lowering fails closed too: nothing half-applied"
+        );
+        let leftovers = std::fs::read_dir(&dir)
+            .unwrap()
+            .filter_map(Result::ok)
+            .filter(|e| e.file_name().to_string_lossy().ends_with(".tmp"))
+            .count();
+        assert_eq!(leftovers, 0, "no temporary file is left behind");
+
+        // The directory cannot be created: the write itself fails.
+        let blocker = temp("write").join("file");
+        std::fs::write(&blocker, "x").unwrap();
+        let t = PolicyStore::open(blocker.join("sub").join("permissions.json"));
+        assert!(t.set("w", Mode::FullControl, || ended = true).is_err());
+        assert_eq!(t.mode("w"), Mode::Ask);
+        assert!(!ended);
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn grants_end_with_the_change_and_only_when_the_mode_really_changed() {
+        let dir = temp("grants");
+        let s = PolicyStore::open(dir.join("permissions.json"));
+        let mut n = 0;
+        assert!(s.set("w", Mode::TrustedWorkspace, || n += 1).unwrap());
+        assert!(!s.set("w", Mode::TrustedWorkspace, || n += 1).unwrap());
+        assert!(s.set("w", Mode::Ask, || n += 1).unwrap());
+        assert_eq!(n, 2);
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn concurrent_changes_leave_the_file_equal_to_the_live_state() {
+        let dir = temp("race");
+        let path = dir.join("permissions.json");
+        let s = std::sync::Arc::new(PolicyStore::open(path.clone()));
+        let handles: Vec<_> = (0..16)
+            .map(|i| {
+                let s = s.clone();
+                std::thread::spawn(move || {
+                    let ws = format!("w{}", i % 4);
+                    let m = MODES[1 + i % 4];
+                    s.set(&ws, m, || {}).unwrap();
+                })
+            })
+            .collect();
+        for h in handles {
+            h.join().unwrap();
+        }
+        let reopened = PolicyStore::open(path);
+        for i in 0..4 {
+            let ws = format!("w{i}");
+            assert_eq!(reopened.mode(&ws), s.mode(&ws), "{ws}: disk matches memory");
+        }
         let _ = std::fs::remove_dir_all(&dir);
     }
 }

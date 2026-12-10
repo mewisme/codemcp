@@ -912,16 +912,17 @@ impl Hub {
         let ws = self
             .policy_workspace()
             .ok_or_else(|| ProtocolError::new(ErrorCode::NotActive, "no workspace is active"))?;
-        let before = self.policy.mode(&ws);
-        self.policy.set(&ws, mode).map_err(|_| {
-            ProtocolError::new(
-                ErrorCode::Internal,
-                "the permission mode could not be saved",
-            )
-        })?;
-        if before != mode {
-            self.grants.clear();
-        }
+        // Saved first, published and grants ended in one step; a failed save leaves the old mode in force.
+        let changed = self
+            .policy
+            .set(&ws, mode, || self.grants.clear())
+            .map_err(|_| {
+                ProtocolError::new(
+                    ErrorCode::Internal,
+                    "the permission mode could not be saved; the previous mode is still in force",
+                )
+            })?;
+        let _ = changed;
         self.broadcast();
         Ok(self.policy.describe(Some(&ws)))
     }

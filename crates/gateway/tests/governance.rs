@@ -626,3 +626,67 @@ async fn an_untrusted_workspace_refuses_in_every_mode_and_reads_are_not_special(
     }
     g.shutdown().await;
 }
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn a_mode_change_that_cannot_be_saved_changes_nothing_and_keeps_the_grants() {
+    let (g, dir, w, _p, count) = setup("gov-save-fail", Ui::Allow("allowSession")).await;
+    let m = mcp(&dir);
+    set_mode(&w, "auto_execute").await;
+    assert_eq!(call(&m, "edit_file", EDIT()).await["isError"], false);
+    assert_eq!(count.load(Relaxed), 1);
+    // The file cannot be replaced: a directory stands where it lives.
+    let file = dir.join("permissions.json");
+    std::fs::remove_file(&file).unwrap();
+    std::fs::create_dir(&file).unwrap();
+    for target in ["read_only", "full_control", "ask"] {
+        let r = set_mode(&w, target).await;
+        assert_eq!(
+            r.error.as_ref().map(|e| e.code),
+            Some(codemcp_protocol::ErrorCode::Internal),
+            "{target}: {r:?}"
+        );
+    }
+    let got = w.request("policy.get", json!({})).await.payload;
+    assert_eq!(
+        got["mode"], "auto_execute",
+        "the status agrees with what is enforced"
+    );
+    // Still enforced as auto_execute (writes ask) and the grant made under it still covers the repeat.
+    assert_eq!(call(&m, "edit_file", EDIT()).await["isError"], false);
+    assert_eq!(
+        count.load(Relaxed),
+        1,
+        "the grant survived the failed change"
+    );
+    // Once saving works again the change takes effect and ends the grant.
+    std::fs::remove_dir(&file).unwrap();
+    assert_eq!(set_mode(&w, "read_only").await.error, None);
+    let r = call(&m, "edit_file", EDIT()).await;
+    assert_eq!(code(&r), "ApprovalDenied", "{r}");
+    g.shutdown().await;
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn a_session_grant_decided_before_a_mode_change_is_not_recorded_after_it() {
+    let (g, dir, _w, _p, count) = setup("gov-late-grant", Ui::Delayed(350, "allowSession")).await;
+    let m = mcp(&dir);
+    let pending = tokio::spawn({
+        let url = m.url.clone();
+        let token = m.token.clone();
+        async move { call(&Mcp { url, token }, "edit_file", EDIT()).await }
+    });
+    let other = Client::connect(&dir, "wb", ok_responder()).await;
+    tokio::time::sleep(Duration::from_millis(100)).await;
+    assert_eq!(set_mode(&other, "auto_execute").await.error, None);
+    let first = pending.await.unwrap();
+    assert_eq!(
+        first["isError"], false,
+        "the person allowed this call: {first}"
+    );
+    assert_eq!(count.load(Relaxed), 1);
+    // The "for this session" answer belonged to the old mode: the repeat asks again.
+    let second = call(&m, "edit_file", EDIT()).await;
+    assert_eq!(second["isError"], false, "{second}");
+    assert_eq!(count.load(Relaxed), 2, "no standing grant was recorded");
+    g.shutdown().await;
+}

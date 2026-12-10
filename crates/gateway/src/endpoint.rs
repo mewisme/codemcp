@@ -57,24 +57,48 @@ pub fn write_endpoint(path: &Path, file: &EndpointFile) -> std::io::Result<()> {
     write_json_private(path, file)
 }
 
-/// Writes any serializable value atomically (temp + rename), owner-only on Unix.
+/// Writes `file` as JSON so that a reader (or a restart after a crash) sees either the old content or the new one,
+/// never a mix: a private, uniquely named temporary file in the same directory (owner-only on Unix), flushed to disk,
+/// then renamed over the target. A failure leaves the target untouched and removes the temporary file.
 pub fn write_json_private<T: Serialize>(path: &Path, file: &T) -> std::io::Result<()> {
-    let tmp = path.with_extension("json.tmp");
-    #[cfg(unix)]
-    {
-        use std::io::Write;
-        use std::os::unix::fs::OpenOptionsExt;
-        let mut f = std::fs::OpenOptions::new()
-            .create(true)
-            .truncate(true)
-            .write(true)
-            .mode(0o600)
-            .open(&tmp)?;
-        f.write_all(serde_json::to_string(file)?.as_bytes())?;
+    use std::io::Write;
+    use std::sync::atomic::{AtomicU64, Ordering};
+    static SEQ: AtomicU64 = AtomicU64::new(0);
+    let body = serde_json::to_vec(file)?;
+    let name = path
+        .file_name()
+        .map_or_else(|| "state".to_owned(), |n| n.to_string_lossy().into_owned());
+    let tmp = path.with_file_name(format!(
+        ".{name}.{}.{}.tmp",
+        std::process::id(),
+        SEQ.fetch_add(1, Ordering::Relaxed)
+    ));
+    let write = || -> std::io::Result<()> {
+        let mut opts = std::fs::OpenOptions::new();
+        opts.write(true).create_new(true);
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::OpenOptionsExt;
+            opts.mode(0o600);
+        }
+        let mut f = opts.open(&tmp)?;
+        f.write_all(&body)?;
+        f.sync_all()?;
+        drop(f);
+        std::fs::rename(&tmp, path)
+    };
+    if let Err(e) = write() {
+        let _ = std::fs::remove_file(&tmp);
+        return Err(e);
     }
-    #[cfg(not(unix))]
-    std::fs::write(&tmp, serde_json::to_string(file)?)?;
-    std::fs::rename(&tmp, path)
+    #[cfg(unix)]
+    if let Some(dir) = path.parent() {
+        // Best effort: make the rename itself durable.
+        if let Ok(d) = std::fs::File::open(dir) {
+            let _ = d.sync_all();
+        }
+    }
+    Ok(())
 }
 
 #[cfg(test)]

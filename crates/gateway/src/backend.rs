@@ -115,6 +115,7 @@ impl HubBackend {
         if self.hub.grants.covers(env) {
             return Ok("grant");
         }
+        let grant_epoch = self.hub.grants.epoch();
         let fp = fingerprint(env);
         let approval_id = self.next("apr");
         let payload = json!({
@@ -177,7 +178,9 @@ impl HubBackend {
         match parse_answer(&answer, &approval_id, &fp)? {
             Decision::AllowOnce => Ok("once"),
             Decision::AllowSession if grant_label(&env.tool, &env.args).is_some() => {
-                self.hub.grants.grant(env);
+                // Decided under the mode that was in force when the prompt opened: after a change this records
+                // nothing, and the call (already allowed once by the owner) runs without leaving a standing grant.
+                self.hub.grants.grant_at(env, grant_epoch);
                 Ok("session")
             }
             // A session grant was not on offer for this call (or the answer is forged): it counts as "once" only.
