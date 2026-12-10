@@ -8,7 +8,7 @@ import { resourceList, resourceRead } from "./resources.js";
 import { astGrammarInstall, astGrammars, type GrammarFetch } from "./grammars.js";
 import { astSearch, outlineOf, type AstApi } from "./ast.js";
 import { debugAdopt, debugBreakpointAdd, debugBreakpointRemove, debugBreakpoints, debugControl, debugEvaluate, debugInspect, debugLaunch, debugSessions, type DebugRegistry } from "./debug.js";
-import { processCancel, processList, processOutput, processStart, processStatus, testCancel, testDiscover, testFailures, testRun, testStatus } from "./exec-tools.js";
+import { shellBackendOf, processCancel, processList, processOutput, processStart, processStatus, testCancel, testDiscover, testFailures, testRun, testStatus } from "./exec-tools.js";
 import { operationsSnapshot, operationsStop } from "./operations.js";
 import type { ProcessSupervisor } from "./processes.js";
 import { astRewrite, editApply, editLines, lspRename, type EditApi, type ProposalStore } from "./edit.js";
@@ -66,6 +66,8 @@ export interface ToolCtx {
   experiments: ExperimentStore;
   /** Reviews started by review_diff, review_commit and review_branch. */
   reviews: ReviewStore;
+  /** Absolute path of the gateway binary that serves `--shell-worker`; undefined disables the embedded shell. */
+  shellWorker?: string | undefined;
   /** Complete outputs of long runs, kept privately for paged reads; undefined when the host has no private storage. */
   artifacts?: ArtifactStore | undefined;
   /** Edits applied through the editor adapter, by author (no source text). */
@@ -360,11 +362,13 @@ async function runCommandTool(a: Args, c: ToolCtx, env: ExecutionEnvelope): Prom
   const sink = c.editor.openTerminal(`CodeMCP: ${command.replace(/\s+/g, " ").slice(0, 40)}`);
   sink.write(`$ ${command}\r\n`);
   const mode = outputModeOf(a);
+  const backend = shellBackendOf(a);
+  if (backend === "embedded" && !c.shellWorker) throw new ProtocolError("UnsupportedCapability", "the embedded shell is not available in this host; use shell: native");
   // Output that could be condensed is kept whole in a masked artifact first, so a condensed answer always has its original.
   const spill = c.artifacts?.writer(env, "command", mode === "raw" ? undefined : MIN_OPTIMIZE_BYTES);
   const remaining = Math.max(1000, env.deadlineUnixMs - Date.now() - 2000);
   try {
-    const r = await runCommand({ command, cwd, timeoutMs: Math.min(num(a, "timeoutMs", 120_000), remaining), signal: c.signal, onData: (chunk) => { spill?.write(chunk); sink.write(chunk.replace(/\r?\n/g, "\r\n")); } });
+    const r = await runCommand({ command, cwd, backend, ...(c.shellWorker ? { workerBinary: c.shellWorker } : {}), timeoutMs: Math.min(num(a, "timeoutMs", 120_000), remaining), signal: c.signal, onData: (chunk) => { spill?.write(chunk); sink.write(chunk.replace(/\r?\n/g, "\r\n")); } });
     await spill?.end();
     const artifact = spill?.describe();
     const stored = artifact !== undefined && artifact.state === "ready" && artifact.complete && !artifact.capped;
@@ -375,7 +379,7 @@ async function runCommandTool(a: Args, c: ToolCtx, env: ExecutionEnvelope): Prom
     sink.finish(`\r\n[CodeMCP] ${status} in ${r.durationMs} ms`);
     return {
       content: text(`${shaped.text}${shaped.text.endsWith("\n") || shaped.text === "" ? "" : "\n"}[${status}]${outputNote}`),
-      structuredContent: { exitCode: r.exitCode, signal: r.signal, timedOut: r.timedOut, durationMs: r.durationMs, truncated: r.truncated, totalBytes: r.totalBytes, ...(artifact && (r.truncated || condensed || artifact.state === "failed") ? { artifact } : r.truncated ? { artifact: { state: "unavailable" } } : {}), output: { requested: shaped.requested, applied: shaped.applied, filterSource: shaped.filterSource, ...(shaped.filterName ? { filterName: shaped.filterName } : {}), ...(shaped.reason ? { reason: shaped.reason } : {}), lossy: shaped.lossy, complete: shaped.complete, originalBytes: shaped.originalBytes, responseBytes: shaped.responseBytes, estimatedTokensBefore: shaped.estimatedTokensBefore, estimatedTokensAfter: shaped.estimatedTokensAfter, ...(shaped.rawMaskedArtifactId ? { rawMaskedArtifactId: shaped.rawMaskedArtifactId } : {}) }, cwd: cwdRel === "" ? "." : cwdRel, root: idx, executionMode: "managed-process-terminal" },
+      structuredContent: { exitCode: r.exitCode, signal: r.signal, timedOut: r.timedOut, durationMs: r.durationMs, truncated: r.truncated, totalBytes: r.totalBytes, ...(artifact && (r.truncated || condensed || artifact.state === "failed") ? { artifact } : r.truncated ? { artifact: { state: "unavailable" } } : {}), output: { requested: shaped.requested, applied: shaped.applied, filterSource: shaped.filterSource, ...(shaped.filterName ? { filterName: shaped.filterName } : {}), ...(shaped.reason ? { reason: shaped.reason } : {}), lossy: shaped.lossy, complete: shaped.complete, originalBytes: shaped.originalBytes, responseBytes: shaped.responseBytes, estimatedTokensBefore: shaped.estimatedTokensBefore, estimatedTokensAfter: shaped.estimatedTokensAfter, ...(shaped.rawMaskedArtifactId ? { rawMaskedArtifactId: shaped.rawMaskedArtifactId } : {}) }, cwd: cwdRel === "" ? "." : cwdRel, root: idx, executionMode: "managed-process-terminal", shell: r.backend },
     };
   } catch (e) {
     sink.finish(`\r\n[CodeMCP] ${e instanceof ProtocolError ? e.code : "failed"}`);

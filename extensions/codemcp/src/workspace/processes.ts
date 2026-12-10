@@ -2,7 +2,7 @@ import { ProtocolError, type ExecutionEnvelope } from "@codemcp/protocol";
 import type { TerminalSink } from "./editor-api.js";
 import type { Termination } from "./proctree.js";
 import type { ArtifactWriter } from "./artifacts.js";
-import { runCommand } from "./runner.js";
+import { runCommand, type ShellBackend } from "./runner.js";
 
 /**
  * How a cancellation request has progressed: `requested` (accepted), `signal_sent` (the kill of the tree was attempted),
@@ -48,6 +48,9 @@ export interface StartOptions {
   terminal: TerminalSink | undefined;
   meta?: Record<string, unknown>;
   spill?: ArtifactWriter | undefined;
+  /** Engine for the command text; native when absent. */
+  backend?: ShellBackend;
+  workerBinary?: string | undefined;
 }
 
 const MAX_OUTPUT = 512 * 1024;
@@ -124,7 +127,7 @@ export class ProcessSupervisor {
       o.terminal?.write(chunk.replace(/\r?\n/g, "\r\n"));
     };
     const run = this.deps.run ?? runCommand;
-    const done = run({ command: o.command, cwd: o.cwd, timeoutMs: o.timeoutMs, signal: abort.signal, onData, onSpawn: (pid) => { record.pid = pid; }, onTermination: (t) => { record.termination = t; } }).then(
+    const done = run({ command: o.command, cwd: o.cwd, timeoutMs: o.timeoutMs, signal: abort.signal, ...(o.backend ? { backend: o.backend } : {}), ...(o.workerBinary ? { workerBinary: o.workerBinary } : {}), onData, onSpawn: (pid) => { record.pid = pid; }, onTermination: (t) => { record.termination = t; } }).then(
       (r) => {
         record.exitCode = r.exitCode;
         record.signal = r.signal;

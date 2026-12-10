@@ -1,7 +1,7 @@
 import { createRequire } from "node:module";
 import * as os from "node:os";
 import * as path from "node:path";
-import { mkdirSync } from "node:fs";
+import { existsSync, mkdirSync } from "node:fs";
 import * as vscode from "vscode";
 import { IDENTITY } from "./build.js";
 import type { MemoryHandle } from "./catalog.js";
@@ -114,7 +114,10 @@ export function createWorkspaceRuntime(context: vscode.ExtensionContext): Worksp
     applied = reading.settings;
     void applyRuntimeSettings({ assets, eval: evalHost }, applied, before);
   });
+  // The gateway binary doubles as the isolated shell worker; it is the one shipped for THIS host's platform.
+  const workerPath = path.join(context.extensionUri.fsPath, "bin", process.platform === "win32" ? "codemcp-gateway.exe" : "codemcp-gateway");
   const host = new WorkspaceHost({
+    shellWorker: existsSync(workerPath) ? workerPath : undefined,
     eval: evalHost,
     assets,
     runtimeSettings: () => reading,

@@ -12,6 +12,11 @@ const result = (structured: Record<string, unknown>, summary: string): ToolResul
 const num = (a: Args, k: string, d: number): number => (typeof a[k] === "number" ? (a[k] as number) : d);
 const str = (a: Args, k: string): string | undefined => (typeof a[k] === "string" ? (a[k] as string) : undefined);
 
+/** `shell: "auto"` currently selects the platform shell; the choice is made here, before anything runs. */
+export function shellBackendOf(a: Args): "native" | "embedded" {
+  return a["shell"] === "embedded" ? "embedded" : "native";
+}
+
 const DEFAULT_TIMEOUT_MS = 120_000;
 const MAX_WAIT_MS = 10 * 60_000;
 
@@ -27,7 +32,9 @@ async function start(a: Args, c: ToolCtx, env: ExecutionEnvelope, kind: "process
   const sink = c.editor.openTerminal(`CodeMCP ${kind}: ${command.replace(/\s+/g, " ").slice(0, 36)}`);
   const timeoutMs = Math.min(num(a, "timeoutMs", DEFAULT_TIMEOUT_MS), 60 * 60_000);
   void remaining; // a background run outlives the call that started it; only a waiting call is bounded by the deadline
-  return supervisor(c).start(env, { kind, command, cwd: dir.cwd, timeoutMs, terminal: sink, spill: c.artifacts?.writer(env, kind), meta: { ...meta, root: idx, cwdRel: dir.rel } });
+  const backend = shellBackendOf(a);
+  if (backend === "embedded" && !c.shellWorker) throw new ProtocolError("UnsupportedCapability", "the embedded shell is not available in this host; use shell: native");
+  return supervisor(c).start(env, { kind, command, cwd: dir.cwd, timeoutMs, terminal: sink, spill: c.artifacts?.writer(env, kind), backend, workerBinary: c.shellWorker, meta: { ...meta, root: idx, cwdRel: dir.rel, backend } });
 }
 
 /** `process_start`: runs a command in the background and returns its id. */

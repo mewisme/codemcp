@@ -53,7 +53,7 @@ describe("ProcessSupervisor cancellation", () => {
 
   it("a process that ended by itself while a stop was requested is confirmed (nothing was left to kill)", async () => {
     const run: Run = (o) => new Promise((resolve, reject) => {
-      o.signal.addEventListener("abort", () => resolve({ exitCode: 0, signal: null, timedOut: false, durationMs: 1, output: "", truncated: false, totalBytes: 0 }));
+      o.signal.addEventListener("abort", () => resolve({ backend: "native", exitCode: 0, signal: null, timedOut: false, durationMs: 1, output: "", truncated: false, totalBytes: 0 }));
       void reject;
     });
     const s = new ProcessSupervisor(Date.now, { run, confirmMs: 500 });
