@@ -89,9 +89,16 @@ pub fn parse_cimd_document(url: &str, doc: &Value) -> Result<ClientMeta, Resolve
     if has_private_key(doc) {
         return Err(bad("private key material is not allowed"));
     }
+    // ChatGPT declares private_key_jwt but also lists `none` in
+    // token_endpoint_auth_methods_supported. The client is treated as public (PKCE is always
+    // required and any client_assertion is ignored), so that is accepted.
+    let none_listed = doc
+        .get("token_endpoint_auth_methods_supported")
+        .and_then(Value::as_array)
+        .is_some_and(|a| a.iter().any(|m| m.as_str() == Some("none")));
     match doc.get("token_endpoint_auth_method") {
         None | Some(Value::Null) => {}
-        Some(Value::String(s)) if s == "none" => {}
+        Some(Value::String(s)) if s == "none" || (s == "private_key_jwt" && none_listed) => {}
         _ => return Err(bad("only token_endpoint_auth_method none is supported")),
     }
     if let Some(g) = doc.get("grant_types") {

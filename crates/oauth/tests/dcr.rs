@@ -372,3 +372,22 @@ fn cimd_documents_are_validated() {
         "public keys are allowed"
     );
 }
+
+#[test]
+fn cimd_private_key_jwt_is_accepted_only_when_none_is_listed() {
+    let id = CIMD;
+    let doc = |methods: serde_json::Value| {
+        let mut d = json!({"client_id": id, "client_name": "ChatGPT", "redirect_uris": [CB],
+            "token_endpoint_auth_method": "private_key_jwt",
+            "grant_types": ["authorization_code", "refresh_token", "urn:ietf:params:oauth:grant-type:jwt-bearer"],
+            "response_types": ["code"], "jwks_uri": "https://client.example/jwks.json"});
+        if !methods.is_null() {
+            d["token_endpoint_auth_methods_supported"] = methods;
+        }
+        d
+    };
+    let m = parse_cimd_document(id, &doc(json!(["none", "private_key_jwt"]))).unwrap();
+    assert_eq!(m.token_endpoint_auth_method, "none");
+    assert!(parse_cimd_document(id, &doc(json!(["private_key_jwt"]))).is_err());
+    assert!(parse_cimd_document(id, &doc(serde_json::Value::Null)).is_err());
+}
