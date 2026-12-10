@@ -1,6 +1,6 @@
 {
   "schema": 1,
-  "digest": "3c3db121e09035872d782c3a87ceb3d47ddd2211ec7dd047ac1e5d50ee731b6e",
+  "digest": "07e9f69e93f68068102cf6a227b6af9b5df55f0b43e770da616ec15c254df5fd",
   "tools": [
     {
       "name": "agent_cancel",
@@ -284,8 +284,8 @@
     },
     {
       "name": "git_commit_plan",
-      "revision": "70daf2397cc9bd89d12b70dda7e7f563f6a77d4183e3c91f663ca7b813391afa",
-      "bytes": 527
+      "revision": "ae48023c6cd2eed05aaf58e4a6d5e1e5babb63c3dae59b3e44dcc98ef2bae254",
+      "bytes": 809
     },
     {
       "name": "git_conflicts",
