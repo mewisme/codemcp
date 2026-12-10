@@ -13,7 +13,7 @@ import { StringDecoder } from "node:string_decoder";
 import { ProtocolError } from "@codemcp/protocol";
 import { terminateTree, type Termination } from "../../proctree.js";
 import { encodeFrame, FrameDecoder, FrameError, type Frame, type HostFrameType } from "../frames.js";
-import type { EvalCell, EvalCellResult, EvalDisplay, KernelEvents, KernelHandle, KernelSpec } from "../types.js";
+import type { EvalCell, EvalCellResult, EvalDisplay, KernelEvents, KernelHandle, KernelSpec, KernelToolSpec } from "../types.js";
 import { ensureEnvironment, installPackages, InstallError, type InstallOutcome } from "./packages.js";
 
 /** What the manager's policy says about an install requested by a cell. */
@@ -166,7 +166,7 @@ export class BunKernel implements KernelHandle {
       this.onExit(w);
     });
     ready.promise.catch(() => undefined);
-    this.send(w, "hello", { maxFrameBytes: this.spec.maxFrameBytes, maxOutputBytes: this.opt.maxCellOutputBytes, pkgDir: this.pkgDir });
+    this.send(w, "hello", { maxFrameBytes: this.spec.maxFrameBytes, maxOutputBytes: this.opt.maxCellOutputBytes, pkgDir: this.pkgDir, bridge: this.spec.bridge ?? { enabled: false } });
     const timer = setTimeout(() => ready.reject(new ProtocolError("Internal", "the Bun worker did not complete its handshake in time")), this.opt.handshakeTimeoutMs);
     const onAbort = (): void => ready.reject(new ProtocolError("Cancelled", "the kernel start was cancelled"));
     signal.addEventListener("abort", onAbort, { once: true });
@@ -357,9 +357,51 @@ export class BunKernel implements KernelHandle {
 
   // ---- package installs --------------------------------------------------------------------------------------------------------------
 
+  /** A cell's request of the capability bridge (tool calls, the list of tools, kernel-defined tools). The answer is typed; one that comes after the cell ended is dropped. */
+  private async bridgeRequest(run: Run, w: Worker, f: Frame, id: string): Promise<void> {
+    const signal = run.installs.signal;
+    const ev = run.events;
+    const unsupported = (): never => {
+      throw new ProtocolError("UnsupportedCapability", "calling CodeMCP tools from eval cells is not available in this host");
+    };
+    try {
+      let result: unknown;
+      switch (f["kind"]) {
+        case "call": {
+          const args = f["args"];
+          if (typeof f["tool"] !== "string" || typeof args !== "object" || args === null || Array.isArray(args)) throw new ProtocolError("InvalidRequest", "a tool call needs a tool name and an object of arguments");
+          result = await (ev.toolCall ?? unsupported)({ requestId: id, tool: f["tool"], args: args as Record<string, unknown> }, signal);
+          break;
+        }
+        case "list":
+          result = { tools: await (ev.toolList ?? unsupported)(signal) };
+          break;
+        case "register": {
+          const spec = f["spec"];
+          if (typeof spec !== "object" || spec === null || Array.isArray(spec)) throw new ProtocolError("InvalidRequest", "a tool definition must be an object");
+          result = await (ev.toolRegister ?? unsupported)(spec as KernelToolSpec, signal);
+          break;
+        }
+        case "unregister":
+          await (ev.toolUnregister ?? unsupported)(str(f["name"]) ?? "", signal);
+          result = {};
+          break;
+        default:
+          throw new ProtocolError("InvalidRequest", "unknown bridge request");
+      }
+      if (signal.aborted || run.settled || this.run !== run) return;
+      this.send(w, "tool_reply", { id, ok: true, result });
+    } catch (e) {
+      if (signal.aborted || run.settled || this.run !== run) return;
+      const err = e instanceof ProtocolError ? e : new ProtocolError("Internal", "the tool call failed");
+      this.send(w, "tool_reply", { id, ok: false, error: { code: err.code, message: err.message.slice(0, 2000) } });
+    }
+  }
+
   private async toolRequest(run: Run, w: Worker, f: Frame): Promise<void> {
     const id = str(f["id"]);
     if (id === undefined) return;
+    if (f["bridge"] === true) return this.bridgeRequest(run, w, f, id);
     const reply = (body: Record<string, unknown>): void => this.send(w, "tool_reply", { id, ...body });
     const args = obj(f["args"]);
     if (f["tool"] !== "package.install" || !args || !Array.isArray(args["specs"]) || !args["specs"].every((s) => typeof s === "string")) {

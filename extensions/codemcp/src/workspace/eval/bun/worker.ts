@@ -65,6 +65,8 @@ interface ActiveCell {
   truncated: boolean;
   fail: (e: unknown) => void;
   restart: boolean;
+  /** Aborted when the cell is stopped or ends: kernel-defined tools running for it see it as their signal. */
+  life: AbortController;
 }
 
 const channel = process.send?.bind(process);
@@ -468,6 +470,285 @@ async function installPackages(specs: unknown, opts: unknown): Promise<unknown> 
   return { installed, restartRequired: restart };
 }
 
+// ---- capability bridge ------------------------------------------------------------------------------------------------------
+// `tool.<name>(...)`, `read`, `write`, `sh`: thin wrappers that ask the host to run a CodeMCP tool. The gateway decides every call like
+// a direct call (the person may be asked, the permission mode applies); calling `eval` from here is refused. `Bun.spawn`, `node:fs`
+// and friends are NOT policy-controlled: a cell is arbitrary code with the rights of the editor's user.
+const TOOL_NAME = /^[A-Za-z][A-Za-z0-9_]{0,63}$/;
+/** Names `tool` never turns into a call, so that it stays a well-behaved object (and is never mistaken for a thenable). */
+const NOT_A_TOOL = new Set(["then", "catch", "finally", "constructor", "prototype", "toString", "valueOf", "toJSON", "toLocaleString", "hasOwnProperty", "isPrototypeOf", "propertyIsEnumerable", "length", "name", "apply", "bind", "caller", "arguments"]);
+const MAX_SCHEMA_DEPTH = 16;
+
+class ToolError extends Error {
+  readonly code: string;
+  constructor(code: string, message: string) {
+    super(message);
+    this.name = "ToolError";
+    this.code = code;
+  }
+}
+
+interface BridgeInfo {
+  enabled: boolean;
+  maxCallsPerCell: number;
+  maxArgsBytes: number;
+  maxArgsDepth: number;
+  maxResultBytes: number;
+}
+let bridgeInfo: BridgeInfo = { enabled: false, maxCallsPerCell: 200, maxArgsBytes: 262144, maxArgsDepth: 20, maxResultBytes: 262144 };
+let callsInCell = 0;
+const defined = new Map<string, { fn: (args: Record<string, unknown>, ctx: { signal: AbortSignal }) => unknown; schema: Record<string, unknown>; expires: number }>();
+
+function jsonEqual(a: unknown, b: unknown): boolean {
+  if (typeof a !== typeof b) return false;
+  if (Array.isArray(a) || Array.isArray(b)) return Array.isArray(a) && Array.isArray(b) && a.length === b.length && a.every((x, i) => jsonEqual(x, b[i]));
+  if (typeof a === "object" && a !== null && typeof b === "object" && b !== null) {
+    const ka = Object.keys(a);
+    const kb = Object.keys(b);
+    return ka.length === kb.length && ka.every((k) => Object.hasOwn(b, k) && jsonEqual((a as Record<string, unknown>)[k], (b as Record<string, unknown>)[k]));
+  }
+  return a === b;
+}
+
+function isType(t: string, v: unknown): boolean {
+  switch (t) {
+    case "string":
+      return typeof v === "string";
+    case "boolean":
+      return typeof v === "boolean";
+    case "null":
+      return v === null;
+    case "object":
+      return typeof v === "object" && v !== null && !Array.isArray(v);
+    case "array":
+      return Array.isArray(v);
+    case "number":
+      return typeof v === "number" && Number.isFinite(v);
+    case "integer":
+      return typeof v === "number" && Number.isInteger(v);
+    default:
+      return false;
+  }
+}
+
+/** The first way `v` violates `schema` (the bounded dialect of eval/schema.ts), or undefined. */
+function schemaCheck(schema: Record<string, unknown>, v: unknown, path: string, depth: number): string | undefined {
+  if (depth > MAX_SCHEMA_DEPTH) return `${path} is nested too deeply`;
+  const t = schema["type"];
+  if (t !== undefined) {
+    const types = Array.isArray(t) ? (t as string[]) : [t as string];
+    if (!types.some((x) => isType(x, v))) return `${path} must be ${types.join(" or ")}`;
+  }
+  const en = schema["enum"];
+  if (Array.isArray(en) && !en.some((e) => jsonEqual(v, e))) return `${path} must be one of the listed values`;
+  if (Object.hasOwn(schema, "const") && !jsonEqual(v, schema["const"])) return `${path} must be the constant value`;
+  if (typeof v === "string") {
+    const [lo, hi] = [schema["minLength"], schema["maxLength"]];
+    const n = [...v].length;
+    if (typeof lo === "number" && n < lo) return `${path} is shorter than ${lo}`;
+    if (typeof hi === "number" && n > hi) return `${path} is longer than ${hi}`;
+  }
+  if (typeof v === "number") {
+    const [lo, hi] = [schema["minimum"], schema["maximum"]];
+    if (typeof lo === "number" && v < lo) return `${path} is below ${lo}`;
+    if (typeof hi === "number" && v > hi) return `${path} is above ${hi}`;
+  }
+  if (Array.isArray(v)) {
+    const [lo, hi] = [schema["minItems"], schema["maxItems"]];
+    if (typeof lo === "number" && v.length < lo) return `${path} has fewer than ${lo} items`;
+    if (typeof hi === "number" && v.length > hi) return `${path} has more than ${hi} items`;
+    const items = schema["items"];
+    if (typeof items === "object" && items !== null) {
+      for (let i = 0; i < v.length; i++) {
+        const r = schemaCheck(items as Record<string, unknown>, v[i], `${path}[${i}]`, depth + 1);
+        if (r) return r;
+      }
+    }
+  }
+  if (typeof v === "object" && v !== null && !Array.isArray(v)) {
+    const obj = v as Record<string, unknown>;
+    const req = schema["required"];
+    if (Array.isArray(req)) for (const n of req) if (!Object.hasOwn(obj, String(n))) return `${path}.${String(n)} is required`;
+    const props = (schema["properties"] ?? {}) as Record<string, Record<string, unknown>>;
+    const extra = schema["additionalProperties"] ?? true;
+    for (const [n, x] of Object.entries(obj)) {
+      let r: string | undefined;
+      if (Object.hasOwn(props, n)) r = schemaCheck(props[n]!, x, `${path}.${n}`, depth + 1);
+      else if (extra === false) r = `${path}.${n} is not allowed`;
+      else if (typeof extra === "object" && extra !== null) r = schemaCheck(extra as Record<string, unknown>, x, `${path}.${n}`, depth + 1);
+      if (r) return r;
+    }
+  }
+  return undefined;
+}
+
+/** True when a value nests containers deeper than `limit` (the root counts as level 0). */
+function nestsDeeperThan(v: unknown, limit: number): boolean {
+  const stack: [unknown, number][] = [[v, 0]];
+  while (stack.length > 0) {
+    const [x, d] = stack.pop()!;
+    if (typeof x !== "object" || x === null) continue;
+    if (d >= limit) return true;
+    for (const y of Array.isArray(x) ? x : Object.values(x)) stack.push([y, d + 1]);
+  }
+  return false;
+}
+
+/** Sends one bridge request and waits for the host's typed answer; the answer is data from the host (a cell cannot make one). */
+async function bridgeRequest(kind: "call" | "list" | "register" | "unregister", body: Record<string, unknown>): Promise<unknown> {
+  if (!bridgeInfo.enabled) throw new ToolError("UnsupportedCapability", "calling CodeMCP tools from eval cells is not available in this host");
+  let text: string;
+  try {
+    text = JSON.stringify(body);
+  } catch {
+    throw new ToolError("InvalidRequest", "tool arguments must be plain JSON (no circular references, no bigint)");
+  }
+  if (Buffer.byteLength(text) > bridgeInfo.maxArgsBytes) throw new ToolError("PayloadTooLarge", `the tool arguments are larger than ${bridgeInfo.maxArgsBytes} bytes`);
+  if (nestsDeeperThan(body, bridgeInfo.maxArgsDepth)) throw new ToolError("InvalidRequest", `the tool arguments nest deeper than ${bridgeInfo.maxArgsDepth - 1} levels`);
+  if (kind === "call" && ++callsInCell > bridgeInfo.maxCallsPerCell) throw new ToolError("RateLimited", `a cell may make at most ${bridgeInfo.maxCallsPerCell} tool calls`);
+  const id = `t${++toolCounter}`;
+  const pending = reply(id);
+  frame("tool_request", { c: active?.id ?? null, id, bridge: true, kind, ...(JSON.parse(text) as Record<string, unknown>) });
+  const r = await pending;
+  if (r["ok"] !== true) {
+    const e = (typeof r["error"] === "object" && r["error"] !== null ? r["error"] : {}) as { code?: unknown; message?: unknown };
+    throw new ToolError(String(e.code ?? "Internal").slice(0, 64), String(e.message ?? "the tool call failed").slice(0, 2000));
+  }
+  return r["result"];
+}
+
+function toolResult(r: unknown): Record<string, unknown> {
+  const o = (typeof r === "object" && r !== null ? r : {}) as Record<string, unknown>;
+  const out: Record<string, unknown> = { content: o["content"] ?? [], text: typeof o["text"] === "string" ? o["text"] : "", images: o["images"] ?? [] };
+  if (o["structured"] !== undefined) out["structured"] = o["structured"];
+  if (o["artifactId"] !== undefined) out["artifactId"] = o["artifactId"];
+  if (o["truncated"] === true) out["truncated"] = true;
+  Object.defineProperty(out, "toString", { value: () => out["text"] as string, enumerable: false });
+  return out;
+}
+
+function toolArgs(args: unknown[]): Record<string, unknown> {
+  if (args.length === 0) return {};
+  if (args.length !== 1 || typeof args[0] !== "object" || args[0] === null || Array.isArray(args[0])) throw new TypeError("pass one object of arguments");
+  return { ...(args[0] as Record<string, unknown>) };
+}
+
+async function startCall(name: string, args: Record<string, unknown>): Promise<unknown> {
+  if (!TOOL_NAME.test(name)) throw new ToolError("InvalidRequest", "a tool name is letters, digits and underscores, up to 64, starting with a letter");
+  const d = defined.get(name);
+  if (d) {
+    if (performance.now() > d.expires) {
+      defined.delete(name);
+      throw new ToolError("Expired", `the kernel-defined tool ${name} expired`);
+    }
+    const problem = schemaCheck(d.schema, args, "arguments", 0);
+    if (problem) throw new ToolError("InvalidArguments", problem);
+    return await d.fn(args, { signal: active?.life.signal ?? new AbortController().signal });
+  }
+  return toolResult(await bridgeRequest("call", { tool: name, args }));
+}
+
+interface ListedTool {
+  name: string;
+  description?: string;
+  category?: string;
+  kernel?: boolean;
+  inputSchema?: { required?: string[]; properties?: Record<string, { type?: string; description?: string }> };
+}
+
+async function listedTools(): Promise<ListedTool[]> {
+  const r = (await bridgeRequest("list", {})) as { tools?: ListedTool[] };
+  return r.tools ?? [];
+}
+
+const toolMethods: Record<string, (...a: unknown[]) => unknown> = {
+  call: (name: unknown, args: unknown) => startCall(String(name), args === undefined ? {} : toolArgs([args])),
+  list: async () => (await listedTools()).map((t) => ({ name: t.name, category: t.category ?? "", description: t.description ?? "", ...(t.kernel ? { kernel: true } : {}) })),
+  help: async (name?: unknown) => {
+    let tools = await listedTools();
+    if (name !== undefined) {
+      tools = tools.filter((t) => t.name === name);
+      if (tools.length === 0) throw new ToolError("InvalidRequest", `no such tool: ${String(name)}`);
+    }
+    const lines: string[] = [];
+    for (const t of tools) {
+      lines.push(`${t.name} (${t.category ?? ""}): ${(t.description ?? "").trim().split("\n")[0]!.slice(0, 160)}`);
+      if (name !== undefined) {
+        const need = new Set(t.inputSchema?.required ?? []);
+        for (const [p, s] of Object.entries(t.inputSchema?.properties ?? {})) lines.push(`    ${p}${need.has(p) ? " (required)" : ""}: ${s?.type ?? "any"}${s?.description ? ` - ${s.description}` : ""}`);
+      }
+    }
+    return lines.length > 0 ? lines.join("\n") : "No tools are available.";
+  },
+  defined: () => [...defined.entries()].filter(([, d]) => performance.now() <= d.expires).map(([n]) => n).sort(),
+  remove: async (name: unknown) => {
+    await bridgeRequest("unregister", { name: String(name) });
+    defined.delete(String(name));
+  },
+};
+
+/** `await tool(fn, { name, parameters, description?, ttlMs? })` defines a tool of this kernel; it ends with `tool.remove`, a reset or the kernel. */
+async function defineTool(fn: unknown, options: unknown): Promise<unknown> {
+  if (typeof fn !== "function") throw new TypeError("a tool needs a function: await tool(fn, { name, parameters })");
+  const o = (typeof options === "object" && options !== null ? options : {}) as { name?: unknown; description?: unknown; parameters?: unknown; ttlMs?: unknown };
+  const name = typeof o.name === "string" ? o.name : fn.name;
+  const spec: Record<string, unknown> = { name, description: typeof o.description === "string" ? o.description.slice(0, 500) : "", parameters: o.parameters ?? { type: "object", properties: {} } };
+  if (o.ttlMs !== undefined) spec["ttlMs"] = o.ttlMs;
+  const r = (await bridgeRequest("register", { spec })) as { expiresAt?: number };
+  const ttl = Math.max(0, (r.expiresAt ?? 0) - Date.now());
+  defined.set(name, { fn: fn as never, schema: spec["parameters"] as Record<string, unknown>, expires: performance.now() + ttl });
+  return fn;
+}
+
+function makeTool(): unknown {
+  const reject = (): never => {
+    throw new TypeError("tool is read-only; define a tool with await tool(fn, { name, parameters })");
+  };
+  return new Proxy(() => undefined, {
+    get(_t, prop) {
+      if (typeof prop !== "string") return undefined;
+      if (Object.hasOwn(toolMethods, prop)) return toolMethods[prop];
+      if (NOT_A_TOOL.has(prop) || !TOOL_NAME.test(prop)) return undefined;
+      return (...args: unknown[]) => {
+        try {
+          return startCall(prop, toolArgs(args));
+        } catch (e) {
+          return Promise.reject(e);
+        }
+      };
+    },
+    apply: (_t, _this, args: unknown[]) => defineTool(args[0], args[1]),
+    set: reject,
+    defineProperty: reject,
+    deleteProperty: reject,
+    setPrototypeOf: reject,
+    has: (_t, prop) => typeof prop === "string" && (Object.hasOwn(toolMethods, prop) || (TOOL_NAME.test(prop) && !NOT_A_TOOL.has(prop))),
+    ownKeys: () => [...Object.keys(toolMethods), ...defined.keys()],
+    getOwnPropertyDescriptor: () => undefined,
+  });
+}
+
+function installBridge(g: Record<string, unknown>): void {
+  g["tool"] = makeTool();
+  g["ToolError"] = ToolError;
+  g["read"] = async (path: unknown, options?: unknown): Promise<string> => ((await startCall("read_file", { path, ...(options as object) })) as { text: string }).text;
+  g["write"] = (path: unknown, content: unknown, options?: unknown): Promise<unknown> => startCall("write_file", { path, content, ...(options as object) });
+  g["sh"] = (command: unknown, options?: unknown): Promise<unknown> => startCall("run_command", { command, ...(options as object) });
+  g["output"] = (value: unknown): void => {
+    const d = toDisplay(value);
+    if (d) sendDisplay(d);
+  };
+  g["runtime"] = (): unknown => ({
+    runtime: "bun",
+    language: "js",
+    version: Bun.version,
+    platform: process.platform,
+    cwd: process.cwd(),
+    bridge: { enabled: bridgeInfo.enabled, maxCallsPerCell: bridgeInfo.maxCallsPerCell, maxResultBytes: bridgeInfo.maxResultBytes },
+    tools: [...defined.keys()].sort(),
+  });
+}
+
 function installGlobals(): void {
   const g = globalThis as Record<string, unknown>;
   // eslint-disable-next-line no-console
@@ -484,6 +765,7 @@ function installGlobals(): void {
   g["bun"] = { version: Bun.version, install: installPackages };
   const req = createRequire(path.join(limits?.pkgDir ?? process.cwd(), "__cell_require.js"));
   g["require"] = req;
+  installBridge(g);
 }
 
 function jsonOrString(v: unknown): unknown {
@@ -529,16 +811,18 @@ async function runCell(f: HostFrame): Promise<void> {
     failNow = reject;
   });
   failed.catch(() => undefined);
-  const cell: ActiveCell = { id, number, aborted: false, abort: (r) => ((cell.aborted = true), abortReject(r)), used: 0, dropped: 0, truncated: false, fail: (e) => failNow(e), restart: false };
+  const cell: ActiveCell = { id, number, aborted: false, abort: (r) => ((cell.aborted = true), cell.life.abort(), abortReject(r)), used: 0, dropped: 0, truncated: false, fail: (e) => failNow(e), restart: false, life: new AbortController() };
   active = cell;
+  callsInCell = 0;
   frame("started", { c: id });
   const done = (state: "completed" | "failed" | "cancelled", error?: Described): void => {
     if (finished) return;
     finished = true;
     if (cell.dropped > 0) frame("status", { c: id, op: "output-dropped", message: `${cell.dropped} bytes of output were dropped`, data: { bytes: cell.dropped } });
+    cell.life.abort();
     for (const [rid, p] of toolPending) {
       toolPending.delete(rid);
-      p.reject(new Error("the cell ended"));
+      p.reject(new ToolError("Cancelled", "the cell ended"));
     }
     if (active === cell) active = undefined;
     frame("done", { c: id, state, restart: cell.restart, ...(error ? { error } : {}) });
@@ -594,6 +878,8 @@ function onMessage(m: unknown): void {
   if (nonce === undefined) {
     // The first frame carries the nonce; nothing else is accepted before it.
     if (f.t !== "hello" || f.q !== 1 || f.n.length < 16 || typeof f["maxFrameBytes"] !== "number" || typeof f["maxOutputBytes"] !== "number" || typeof f["pkgDir"] !== "string") return process.exit(70);
+    const b = f["bridge"] as Partial<BridgeInfo> | undefined;
+    if (b && b.enabled === true) bridgeInfo = { enabled: true, maxCallsPerCell: Number(b.maxCallsPerCell ?? 200), maxArgsBytes: Number(b.maxArgsBytes ?? 262144), maxArgsDepth: Number(b.maxArgsDepth ?? 20), maxResultBytes: Number(b.maxResultBytes ?? 262144) };
     nonce = f.n;
     inSeq = 1;
     limits = { maxFrameBytes: f["maxFrameBytes"], maxOutputBytes: f["maxOutputBytes"], pkgDir: f["pkgDir"] };

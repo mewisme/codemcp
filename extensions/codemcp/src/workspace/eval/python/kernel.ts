@@ -12,7 +12,7 @@ import { join } from "node:path";
 import { ProtocolError } from "@codemcp/protocol";
 import { terminateTree, type Termination } from "../../proctree.js";
 import { FrameDecoder, FrameError, encodeFrame, type Frame, type HostFrameType } from "../frames.js";
-import type { EvalCell, EvalCellResult, EvalDisplay, KernelEvents, KernelHandle, KernelSpec } from "../types.js";
+import type { EvalCell, EvalCellResult, EvalDisplay, KernelEvents, KernelHandle, KernelSpec, KernelToolSpec } from "../types.js";
 import type { Interpreter } from "./resolver.js";
 
 export interface KernelConfig {
@@ -99,6 +99,8 @@ interface Active {
   done?: DoneFrame;
   stopKind?: "cancelled" | "timedOut";
   escalating: boolean;
+  /** Aborted when the cell ends or is stopped: it ends the tool calls of the cell that are still waiting. */
+  life: AbortController;
   finish(r: EvalCellResult): void;
 }
 
@@ -172,6 +174,7 @@ export class PythonKernel implements KernelHandle {
       maxFrame: spec.maxFrameBytes,
       hostMaxFrame: cfg.hostMaxFrameBytes,
       allowProjectPip: cfg.allowProjectPip,
+      bridge: spec.bridge ?? { enabled: false },
     });
     let timer: NodeJS.Timeout | undefined;
     try {
@@ -254,6 +257,12 @@ export class PythonKernel implements KernelHandle {
   private onFrame(f: Frame): void {
     if (f.t === "ready") return this.onReady?.(f);
     const a = this.active;
+    if (f.t === "tool_request") {
+      // A request that no running cell owns (a thread of an earlier cell) is answered, so nothing waits for it forever.
+      if (a === undefined || f["id"] !== a.id) this.replyTool(f, { ok: false, error: { code: "Cancelled", message: "no cell is running; the tool call was dropped" } });
+      else void this.toolRequest(a, f);
+      return;
+    }
     if (f.t === "done" && typeof f["id"] === "string" && this.resets.has(f["id"])) {
       this.resets.get(f["id"])?.();
       return;
@@ -295,6 +304,55 @@ export class PythonKernel implements KernelHandle {
         return;
       default:
         return;
+    }
+  }
+
+  private replyTool(f: Frame, body: Record<string, unknown>): void {
+    const rid = f["rid"];
+    if (typeof rid === "string" && rid.length > 0 && rid.length <= 64) this.sendHost("tool_reply", { rid, ...body });
+  }
+
+  /**
+   * A cell asks the host for something of the capability bridge. The answer is typed (`ok` or an error code); a cell that ended or
+   * was stopped meanwhile gets nothing, and nothing is delivered to a later cell.
+   */
+  private async toolRequest(a: Active, f: Frame): Promise<void> {
+    const signal = a.life.signal;
+    const ev = a.events;
+    const unsupported = (): never => {
+      throw new ProtocolError("UnsupportedCapability", "calling CodeMCP tools from eval cells is not available in this host");
+    };
+    try {
+      let result: unknown;
+      switch (f["kind"]) {
+        case "call": {
+          const args = f["args"];
+          if (typeof f["tool"] !== "string" || typeof args !== "object" || args === null || Array.isArray(args)) throw new ProtocolError("InvalidRequest", "a tool call needs a tool name and an object of arguments");
+          result = await (ev.toolCall ?? unsupported)({ requestId: str(f["rid"], 64), tool: f["tool"], args: args as Record<string, unknown> }, signal);
+          break;
+        }
+        case "list":
+          result = { tools: await (ev.toolList ?? unsupported)(signal) };
+          break;
+        case "register": {
+          const spec = f["spec"];
+          if (typeof spec !== "object" || spec === null || Array.isArray(spec)) throw new ProtocolError("InvalidRequest", "a tool definition must be an object");
+          result = await (ev.toolRegister ?? unsupported)(spec as KernelToolSpec, signal);
+          break;
+        }
+        case "unregister":
+          await (ev.toolUnregister ?? unsupported)(str(f["name"], 64), signal);
+          result = {};
+          break;
+        default:
+          throw new ProtocolError("InvalidRequest", "unknown bridge request");
+      }
+      if (signal.aborted || this.active !== a) return;
+      this.replyTool(f, { ok: true, result });
+    } catch (e) {
+      if (signal.aborted || this.active !== a) return;
+      const err = e instanceof ProtocolError ? e : new ProtocolError("Internal", "the tool call failed");
+      this.replyTool(f, { ok: false, error: { code: err.code, message: err.message.slice(0, 2000) } });
     }
   }
 
@@ -367,9 +425,11 @@ export class PythonKernel implements KernelHandle {
         bytes: 0,
         dropped: 0,
         escalating: false,
+        life: new AbortController(),
         finish: (r) => {
           if (this.active !== a) return;
           this.active = undefined;
+          a.life.abort();
           clearTimeout(timer);
           clearTimeout(grace);
           clearTimeout(resend);
@@ -380,6 +440,7 @@ export class PythonKernel implements KernelHandle {
       const stop = (kind: "cancelled" | "timedOut"): void => {
         if (a.stopKind !== undefined || this.active !== a) return;
         a.stopKind = kind;
+        a.life.abort(); // tool calls still waiting are cancelled; a late answer is dropped
         this.sendHost("interrupt", { id: a.id });
         resend = setTimeout(() => this.sendHost("interrupt", { id: a.id }), Math.floor(this.cfg.interruptGraceMs / 2));
         grace = setTimeout(() => {

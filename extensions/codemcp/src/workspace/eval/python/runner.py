@@ -341,6 +341,7 @@ class _Kernel:
         self.raw_err = os.dup(2)
         self.sources = []
         self.done_sent = False
+        self.bridge = None
         self._reinit_globals()
 
     # ---- state ---------------------------------------------------------------------------------------------------
@@ -356,6 +357,8 @@ class _Kernel:
         except OSError:
             pass
         self.last_cwd = None
+        if self.bridge is not None:
+            self.bridge.reset()
         os.environ.clear()
         os.environ.update(self.initial_env)
         self._new_loop()
@@ -441,6 +444,8 @@ class _Kernel:
         self.cell_id = cell_id
         self.interrupt_requested = False
         self.done_sent = False
+        if self.bridge is not None:
+            self.bridge.begin_cell()
         self.out.begin(cell_id, budget)
         state, error, exit_code = "completed", None, None
         asyncio.set_event_loop(self.loop)
@@ -495,6 +500,8 @@ class _Kernel:
                 stream.flush()
             except Exception:
                 pass
+        if self.bridge is not None:
+            self.bridge.end_cell()
         if error is not None:
             self.out.emit("error", id=cell_id, **error)
         dropped = self.out.end()
@@ -954,6 +961,478 @@ def _helpers(kernel):
     builtins.display_json = display_json
     builtins.display_image = display_image
     builtins.__codemcp_magic__ = kernel.magic
+    _install_bridge(kernel)
+
+
+# ---- capability bridge -------------------------------------------------------------------------------------------
+# `tool.<name>(...)`, `read`, `write`, `sh`: thin wrappers that ask the host to run a CodeMCP tool. The gateway decides every call
+# like a direct call (the person may be asked, the permission mode applies); calling `eval` from here is refused. Direct `open()`,
+# `subprocess` and friends are NOT policy-controlled: this cell is arbitrary Python with the rights of the editor's user.
+_TOOL_NAME = re.compile(r"^[A-Za-z][A-Za-z0-9_]{0,63}$")
+_MAX_SCHEMA_DEPTH = 16
+
+
+class ToolError(Exception):
+    """A tool call that did not succeed: `.code` is the typed reason (ApprovalDenied, Cancelled, WorkspaceChanged, RateLimited, ...)."""
+
+    def __init__(self, code, message):
+        super().__init__("%s: %s" % (code, message))
+        self.code = code
+        self.message = message
+
+
+class ToolResult(dict):
+    """What a tool returned: `.text`, `.structured`, `.images` ({mime, data}), `.content` (raw blocks), `.artifact_id`, `.truncated`."""
+
+    @property
+    def text(self):
+        return self.get("text", "")
+
+    @property
+    def structured(self):
+        return self.get("structured")
+
+    @property
+    def images(self):
+        return self.get("images", [])
+
+    @property
+    def content(self):
+        return self.get("content", [])
+
+    @property
+    def artifact_id(self):
+        return self.get("artifactId")
+
+    @property
+    def truncated(self):
+        return bool(self.get("truncated"))
+
+    def __str__(self):
+        return self.text
+
+
+def _is_type(t, v):
+    if t == "string":
+        return isinstance(v, str)
+    if t == "boolean":
+        return isinstance(v, bool)
+    if t == "null":
+        return v is None
+    if t == "object":
+        return isinstance(v, dict)
+    if t == "array":
+        return isinstance(v, list)
+    if isinstance(v, bool):
+        return False
+    if t == "number":
+        return isinstance(v, (int, float))
+    if t == "integer":
+        return isinstance(v, int) or (isinstance(v, float) and v.is_integer())
+    return False
+
+
+def _json_equal(a, b):
+    if isinstance(a, bool) or isinstance(b, bool):
+        return isinstance(a, bool) and isinstance(b, bool) and a == b
+    if isinstance(a, (int, float)) and isinstance(b, (int, float)):
+        return a == b
+    if isinstance(a, list) and isinstance(b, list):
+        return len(a) == len(b) and all(_json_equal(x, y) for x, y in zip(a, b))
+    if isinstance(a, dict) and isinstance(b, dict):
+        return a.keys() == b.keys() and all(_json_equal(a[k], b[k]) for k in a)
+    return type(a) is type(b) and a == b
+
+
+def _schema_check(schema, v, path, depth):
+    """The first way `v` violates `schema` (the bounded dialect of eval/schema.ts), or None."""
+    if depth > _MAX_SCHEMA_DEPTH:
+        return "%s is nested too deeply" % path
+    t = schema.get("type")
+    if t is not None:
+        types = t if isinstance(t, list) else [t]
+        if not any(_is_type(x, v) for x in types):
+            return "%s must be %s" % (path, " or ".join(types))
+    if "enum" in schema and not any(_json_equal(v, e) for e in schema["enum"]):
+        return "%s must be one of the listed values" % path
+    if "const" in schema and not _json_equal(v, schema["const"]):
+        return "%s must be the constant value" % path
+    if isinstance(v, str):
+        if "minLength" in schema and len(v) < schema["minLength"]:
+            return "%s is shorter than %d" % (path, schema["minLength"])
+        if "maxLength" in schema and len(v) > schema["maxLength"]:
+            return "%s is longer than %d" % (path, schema["maxLength"])
+    if isinstance(v, (int, float)) and not isinstance(v, bool):
+        if "minimum" in schema and v < schema["minimum"]:
+            return "%s is below %s" % (path, schema["minimum"])
+        if "maximum" in schema and v > schema["maximum"]:
+            return "%s is above %s" % (path, schema["maximum"])
+    if isinstance(v, list):
+        if "minItems" in schema and len(v) < schema["minItems"]:
+            return "%s has fewer than %d items" % (path, schema["minItems"])
+        if "maxItems" in schema and len(v) > schema["maxItems"]:
+            return "%s has more than %d items" % (path, schema["maxItems"])
+        if isinstance(schema.get("items"), dict):
+            for i, x in enumerate(v):
+                r = _schema_check(schema["items"], x, "%s[%d]" % (path, i), depth + 1)
+                if r:
+                    return r
+    if isinstance(v, dict):
+        for name in schema.get("required", []):
+            if name not in v:
+                return "%s.%s is required" % (path, name)
+        props = schema.get("properties", {})
+        extra = schema.get("additionalProperties", True)
+        for name, x in v.items():
+            if name in props:
+                r = _schema_check(props[name], x, "%s.%s" % (path, name), depth + 1)
+            elif extra is False:
+                r = "%s.%s is not allowed" % (path, name)
+            elif isinstance(extra, dict):
+                r = _schema_check(extra, x, "%s.%s" % (path, name), depth + 1)
+            else:
+                r = None
+            if r:
+                return r
+    return None
+
+
+class _Slot:
+    """The answer to one request: set by the reader thread, awaited by the cell (blocking or with `await`)."""
+
+    def __init__(self):
+        self.event = threading.Event()
+        self.frame = None
+        self.loop = None
+        self.future = None
+
+    def deliver(self, frame):
+        self.frame = frame
+        self.event.set()
+        loop, fut = self.loop, self.future
+        if loop is not None and fut is not None:
+            try:
+                loop.call_soon_threadsafe(_resolve_future, fut, frame)
+            except RuntimeError:
+                pass
+
+
+def _resolve_future(fut, frame):
+    if not fut.done():
+        fut.set_result(frame)
+
+
+class _Done:
+    """An already known value that can be awaited like a call in flight."""
+
+    def __init__(self, value):
+        self.value = value
+
+    def result(self):
+        return self.value
+
+    def __await__(self):
+        return _gen_return(self.value)
+
+
+def _gen_return(value):
+    return value
+    yield  # makes this a generator, so `await _Done(...)` completes immediately with the value
+
+
+class _Bridge:
+    def __init__(self, kernel):
+        self.kernel = kernel
+        self.lock = threading.Lock()
+        self.pending = {}
+        self.seq = 0
+        self.enabled = False
+        self.max_calls = 200
+        self.max_args = 262144
+        self.max_depth = 20
+        self.max_result = 262144
+        self.calls = 0
+        self.defined = {}
+
+    def configure(self, info):
+        if isinstance(info, dict) and info.get("enabled") is True:
+            self.enabled = True
+            self.max_calls = int(info.get("maxCallsPerCell", self.max_calls))
+            self.max_args = int(info.get("maxArgsBytes", self.max_args))
+            self.max_depth = int(info.get("maxArgsDepth", self.max_depth))
+            self.max_result = int(info.get("maxResultBytes", self.max_result))
+
+    def begin_cell(self):
+        self.calls = 0
+
+    def end_cell(self):
+        """The cell is over: whatever it still waits for is answered `Cancelled` so no thread of it stays blocked."""
+        with self.lock:
+            slots = list(self.pending.values())
+            self.pending.clear()
+        for slot in slots:
+            slot.deliver({"ok": False, "error": {"code": "Cancelled", "message": "the cell ended"}})
+
+    def reset(self):
+        self.defined.clear()
+        self.end_cell()
+
+    def deliver(self, rid, frame):
+        with self.lock:
+            slot = self.pending.get(rid)
+        if slot is not None:
+            slot.deliver(frame)
+
+    def drop(self, rid):
+        with self.lock:
+            self.pending.pop(rid, None)
+
+    def request(self, kind, **body):
+        if not self.enabled:
+            raise ToolError("UnsupportedCapability", "calling CodeMCP tools from eval cells is not available in this host")
+        try:
+            text = json.dumps(body, allow_nan=False, ensure_ascii=False)
+        except (TypeError, ValueError):
+            raise ToolError("InvalidRequest", "tool arguments must be plain JSON (no NaN, no objects)")
+        if len(text.encode("utf-8")) > self.max_args:
+            raise ToolError("PayloadTooLarge", "the tool arguments are larger than %d bytes" % self.max_args)
+        if not _depth_ok(body, self.max_depth):
+            raise ToolError("InvalidRequest", "the tool arguments nest deeper than %d levels" % (self.max_depth - 1))
+        if kind == "call":
+            self.calls += 1
+            if self.calls > self.max_calls:
+                raise ToolError("RateLimited", "a cell may make at most %d tool calls" % self.max_calls)
+        with self.lock:
+            self.seq += 1
+            rid = "t%d" % self.seq
+            slot = _Slot()
+            self.pending[rid] = slot
+        try:
+            self.kernel.out.emit("tool_request", rid=rid, kind=kind, **json.loads(text))
+        except _FrameTooLarge:
+            self.drop(rid)
+            raise ToolError("PayloadTooLarge", "the request is larger than the control channel accepts")
+        except BaseException:
+            self.drop(rid)
+            raise
+        return rid, slot
+
+    def finish(self, rid, slot):
+        self.drop(rid)
+        f = slot.frame or {}
+        if f.get("ok") is True:
+            return f.get("result")
+        e = f.get("error") if isinstance(f.get("error"), dict) else {}
+        raise ToolError(str(e.get("code", "Internal"))[:64], str(e.get("message", "the tool call failed"))[:2000])
+
+    def wait(self, rid, slot):
+        try:
+            while not slot.event.wait(0.1):
+                pass
+        except BaseException:
+            self.drop(rid)
+            raise
+        return self.finish(rid, slot)
+
+
+class _Pending:
+    """A tool call in flight: `await` it, or call `.result()` to block until it answers."""
+
+    def __init__(self, bridge, rid, slot, shape):
+        self.bridge, self.rid, self.slot, self.shape = bridge, rid, slot, shape
+
+    def result(self):
+        return self.shape(self.bridge.wait(self.rid, self.slot))
+
+    def __await__(self):
+        return self._await().__await__()
+
+    async def _await(self):
+        loop = asyncio.get_running_loop()
+        fut = loop.create_future()
+        slot = self.slot
+        slot.loop, slot.future = loop, fut
+        if slot.event.is_set():
+            _resolve_future(fut, slot.frame)
+        try:
+            await fut
+        except BaseException:
+            self.bridge.drop(self.rid)
+            raise
+        return self.shape(self.bridge.finish(self.rid, slot))
+
+
+def _args_of(args, kwargs):
+    if args:
+        if len(args) != 1 or kwargs or not isinstance(args[0], dict):
+            raise TypeError("pass one dict of arguments, or keyword arguments")
+        return dict(args[0])
+    return dict(kwargs)
+
+
+def _result_of(r):
+    return ToolResult(r if isinstance(r, dict) else {})
+
+
+def _make_tool(bridge):
+    """The `tool` namespace. Calling it defines a tool of this kernel (see `@tool`); attributes call CodeMCP tools."""
+
+    def start(name, args):
+        if not isinstance(name, str) or not _TOOL_NAME.match(name):
+            raise ToolError("InvalidRequest", "a tool name is letters, digits and underscores, up to 64, starting with a letter")
+        d = bridge.defined.get(name)
+        if d is not None:
+            if time.monotonic() > d[2]:
+                del bridge.defined[name]
+                raise ToolError("Expired", "the kernel-defined tool %s expired" % name)
+            problem = _schema_check(d[1], args, "arguments", 0)
+            if problem:
+                raise ToolError("InvalidArguments", problem)
+            out = d[0](**args)
+            return out if inspect.isawaitable(out) else _Done(out)
+        rid, slot = bridge.request("call", tool=name, args=args)
+        return _Pending(bridge, rid, slot, _result_of)
+
+    class _Named:
+        def __init__(self, name):
+            self._name = name
+
+        def __call__(self, *args, **kwargs):
+            return start(self._name, _args_of(args, kwargs))
+
+        def __repr__(self):
+            return "<tool %s>" % self._name
+
+    class Tool:
+        __slots__ = ()
+
+        def __getattr__(self, name):
+            if name.startswith("_") or not _TOOL_NAME.match(name):
+                raise AttributeError(name)
+            return _Named(name)
+
+        def __setattr__(self, name, value):
+            raise AttributeError("tool is read-only; define a tool with @tool(name=..., parameters={...})")
+
+        def __dir__(self):
+            return ["call", "defined", "help", "list", "remove"] + sorted(bridge.defined)
+
+        def __repr__(self):
+            return "<CodeMCP tools: tool.list(), tool.help(), await tool.read_file(path=...)>"
+
+        def call(self, name, args=None):
+            """Calls the tool `name` with a dict of arguments (any name, including ones that are not valid attributes)."""
+            return start(name, dict(args or {}))
+
+        def list(self):
+            """The tools this cell may call: dicts with name, category, description (and kernel=True for ones defined here)."""
+            rid, slot = bridge.request("list")
+            r = bridge.wait(rid, slot)
+            return [{"name": t["name"], "category": t.get("category", ""), "description": t.get("description", ""), **({"kernel": True} if t.get("kernel") else {})} for t in (r or {}).get("tools", [])]
+
+        def help(self, name=None):
+            """Text about the tools that can be called now (generated from the advertised tools), or about one of them."""
+            rid, slot = bridge.request("list")
+            tools = (bridge.wait(rid, slot) or {}).get("tools", [])
+            if name is not None:
+                tools = [t for t in tools if t.get("name") == name]
+                if not tools:
+                    raise ToolError("InvalidRequest", "no such tool: %s" % name)
+            lines = []
+            for t in tools:
+                first = (t.get("description") or "").strip().split("\n")[0][:160]
+                lines.append("%s (%s): %s" % (t["name"], t.get("category", ""), first))
+                if name is not None:
+                    schema = t.get("inputSchema") or {}
+                    need = set(schema.get("required", []))
+                    for pname, p in (schema.get("properties") or {}).items():
+                        lines.append("    %s%s: %s%s" % (pname, " (required)" if pname in need else "", p.get("type", "any") if isinstance(p, dict) else "any", " - " + p["description"] if isinstance(p, dict) and p.get("description") else ""))
+            return "\n".join(lines) if lines else "No tools are available."
+
+        def defined(self):
+            """Names of the tools defined in this kernel that have not expired."""
+            now = time.monotonic()
+            return sorted(n for n, d in bridge.defined.items() if now <= d[2])
+
+        def remove(self, name):
+            """Removes a tool defined in this kernel."""
+            rid, slot = bridge.request("unregister", name=str(name))
+            bridge.wait(rid, slot)
+            bridge.defined.pop(name, None)
+
+        def __call__(self, fn=None, *, name=None, description=None, parameters=None, ttl_ms=None):
+            """Defines a tool of this kernel: `@tool(name="add", parameters={"type": "object", "properties": {...}})`.
+
+            The function is called with the validated arguments as keyword arguments (sync or async). The tool is visible only in
+            this kernel's `tool` namespace, ends with `tool.remove`, a reset or the kernel, and never becomes an MCP tool."""
+
+            def register(f):
+                tool_name = name or getattr(f, "__name__", "")
+                spec = {"name": tool_name, "description": description if description is not None else (inspect.getdoc(f) or "")[:500], "parameters": parameters if parameters is not None else {"type": "object", "properties": {}}}
+                if ttl_ms is not None:
+                    spec["ttlMs"] = ttl_ms
+                if not callable(f):
+                    raise TypeError("a tool needs a function")
+                rid, slot = bridge.request("register", spec=spec)
+                r = bridge.wait(rid, slot) or {}
+                ttl = max(0.0, (float(r.get("expiresAt", 0)) - time.time() * 1000.0) / 1000.0)
+                bridge.defined[tool_name] = (f, spec["parameters"], time.monotonic() + ttl)
+                return f
+
+            if fn is not None and callable(fn):
+                return register(fn)
+            return register
+
+    return Tool()
+
+
+def _install_bridge(kernel):
+    bridge = _Bridge(kernel)
+    kernel.bridge = bridge
+    tool = _make_tool(bridge)
+
+    def read(path, **options):
+        """Reads a workspace file through the `read_file` tool and returns its text."""
+        return tool.call("read_file", {"path": path, **options}).result().text
+
+    def write(path, content, **options):
+        """Writes a workspace file through the `write_file` tool (it needs the person's approval like a direct call)."""
+        return tool.call("write_file", {"path": path, "content": content, **options}).result()
+
+    def sh(command, **options):
+        """Runs a command through the `run_command` tool (approved like a direct call) and returns the tool's result."""
+        return tool.call("run_command", {"command": command, **options}).result()
+
+    def log(message, data=None):
+        body = {"op": "log", "message": str(message)[:2000]}
+        if data is not None:
+            try:
+                body["data"] = json.loads(json.dumps(data, default=str, allow_nan=False))
+            except (TypeError, ValueError):
+                body["data"] = repr(data)[:2000]
+        kernel.out.emit("status", **body)
+
+    def phase(title):
+        kernel.out.emit("status", op="phase", message=str(title)[:500])
+
+    def runtime():
+        """Facts about this kernel: runtime, version, working directory and what the capability bridge allows."""
+        return {
+            "runtime": "python", "language": "py", "version": ".".join(str(x) for x in sys.version_info[:3]), "implementation": sys.implementation.name,
+            "platform": sys.platform, "cwd": os.getcwd(),
+            "bridge": {"enabled": bridge.enabled, "maxCallsPerCell": bridge.max_calls, "maxResultBytes": bridge.max_result},
+            "tools": sorted(bridge.defined),
+        }
+
+    builtins.tool = tool
+    builtins.ToolError = ToolError
+    builtins.read = read
+    builtins.write = write
+    builtins.sh = sh
+    builtins.log = log
+    builtins.phase = phase
+    builtins.runtime = runtime
+    builtins.output = builtins.display
 
 
 # ---- host commands -----------------------------------------------------------------------------------------------------
@@ -1010,6 +1489,10 @@ class _Reader:
                 self.commands.put(f)
             elif t == "reset":
                 self.commands.put(f)
+            elif t == "tool_reply":
+                rid = f.get("rid")
+                if isinstance(rid, str) and k.bridge is not None:
+                    k.bridge.deliver(rid, f)
             elif t == "interrupt":
                 if k.running and k.cell_id == f.get("id"):
                     k.interrupt_requested = True
@@ -1087,6 +1570,7 @@ def main():
 
     signal.signal(signal.SIGINT, on_sigint)
     _helpers(kernel)
+    kernel.bridge.configure(hello.get("bridge"))
     kernel._new_loop()
 
     def flusher():
