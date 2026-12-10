@@ -108,6 +108,8 @@ export interface AssetProgress {
   phase: "resolving" | "downloading" | "verifying" | "extracting" | "smokeTesting";
   receivedBytes: number;
   totalBytes?: number;
+  /** Smoothed download speed; only while downloading and once enough time has passed to measure it. */
+  bytesPerSecond?: number;
 }
 
 export interface AssetInstallInfo {
@@ -117,6 +119,8 @@ export interface AssetInstallInfo {
   target: string;
   digest: string;
   installedAt: number;
+  /** Size of the installed program in bytes. */
+  size: number;
 }
 
 export interface AssetStatus {
@@ -128,6 +132,8 @@ export interface AssetStatus {
   unsupportedReason?: string;
   progress?: AssetProgress;
   active?: AssetInstallInfo;
+  /** How the active install was verified, as the manager recorded it (never a path). */
+  provenance?: AssetProvenance;
   previous?: AssetInstallInfo;
   installedVersions: AssetInstallInfo[];
   lastCheckedAt?: number;

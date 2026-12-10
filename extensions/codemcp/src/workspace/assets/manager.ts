@@ -43,6 +43,8 @@ interface Runtime {
   offline?: boolean;
   /** Do not ask the network again before this time (a recent unavailable answer). */
   retryNotBefore?: number;
+  /** Last download-speed sample (time, bytes) and the smoothed rate. */
+  speed?: { at: number; bytes: number; rate?: number };
   snapshot?: { active?: InstallRef; previous?: InstallRef; installs: InstallRef[]; lastCheckedAt?: number };
 }
 
@@ -82,8 +84,9 @@ class Semaphore {
   }
 }
 
-const info = (r: InstallRef): AssetInstallInfo => ({ version: r.version, tag: r.tag, releaseId: r.releaseId, target: r.target, digest: r.digest, installedAt: r.installedAt });
+const info = (r: InstallRef): AssetInstallInfo => ({ version: r.version, tag: r.tag, releaseId: r.releaseId, target: r.target, digest: r.digest, installedAt: r.installedAt, size: r.executableSize });
 const ID = /^[a-z][a-z0-9-]{0,31}$/;
+const provenanceOf = (def: AssetDefinition, ref: InstallRef, stale: boolean): AssetProvenance => ({ level: "github-digest", signed: false, source: `github.com/${def.source.owner}/${def.source.repo}`, releaseId: ref.releaseId, tag: ref.tag, assetName: ref.assetName, archiveSha256: ref.digest, stale });
 
 /**
  * Downloads, verifies and keeps trusted third-party programs in private storage. See `index.ts` for the public API.
@@ -101,6 +104,7 @@ export class AssetManager {
   private readonly now: () => number;
   private readonly lockDeps: LockDeps;
   private disposed = false;
+  private maxCacheBytes: number | undefined;
 
   constructor(private readonly deps: AssetManagerDeps) {
     for (const d of deps.definitions) {
@@ -108,6 +112,7 @@ export class AssetManager {
       this.defs.set(d.id, d);
     }
     this.now = deps.now ?? Date.now;
+    this.maxCacheBytes = deps.maxCacheBytes;
     this.lockDeps = deps.lockDeps ?? defaultLockDeps();
     this.dlGate = new Semaphore(deps.downloadConcurrency ?? 2);
     const base = { transport: deps.transport ?? nodeTransport(), maxRedirects: 3, headerTimeoutMs: deps.headerTimeoutMs ?? 30_000, idleTimeoutMs: deps.idleTimeoutMs ?? 60_000, userAgent: "codemcp-vscode-assets", now: this.now };
@@ -117,6 +122,32 @@ export class AssetManager {
   }
 
   // ---- public API -------------------------------------------------------------------------------------------------
+
+  /**
+   * Changes how an asset is chosen while the manager runs (the user's settings): the channel, the exact tag for `pinned` and
+   * how long a looked-up `latest` stays fresh. A tag must match the definition's own pattern, so a typo or an arbitrary string
+   * never reaches GitHub. An install already running keeps the choice it started with.
+   */
+  configure(id: string, patch: { channel?: AssetChannel; releaseTag?: string | undefined; updateCheckIntervalMs?: number }): void {
+    const def = this.def(id);
+    const channel = patch.channel ?? def.channel;
+    if (channel !== "latest" && channel !== "pinned" && channel !== "installed" && channel !== "compatible") throw new AssetError("metadata_invalid", "unknown channel");
+    const tag = "releaseTag" in patch ? patch.releaseTag : def.releaseTag;
+    if (channel === "pinned" && (tag === undefined || !def.source.tagPattern.test(tag))) throw new AssetError("metadata_invalid", "the pinned channel needs an exact release tag of the form the publisher uses");
+    const interval = patch.updateCheckIntervalMs ?? def.updateCheckIntervalMs;
+    if (!Number.isFinite(interval) || interval < 60_000) throw new AssetError("metadata_invalid", "the update check interval must be at least one minute");
+    const rest: AssetDefinition = { ...def };
+    delete rest.releaseTag;
+    const next: AssetDefinition = { ...rest, channel, updateCheckIntervalMs: interval, ...(tag !== undefined && channel === "pinned" ? { releaseTag: tag } : {}) };
+    if (next.channel === def.channel && next.releaseTag === def.releaseTag && next.updateCheckIntervalMs === def.updateCheckIntervalMs) return;
+    this.defs.set(id, next);
+    this.emit(id);
+  }
+
+  /** Total bytes of installed versions kept per asset before unprotected ones are evicted (applies at the next install or cleanup). */
+  setMaxCacheBytes(bytes: number | undefined): void {
+    this.maxCacheBytes = bytes;
+  }
 
   onDidChange(listener: (e: AssetStatusEvent) => void): { dispose(): void } {
     this.listeners.add(listener);
@@ -625,7 +656,7 @@ export class AssetManager {
   private async gc(paths: AssetPaths, id: string, st: StoredState, report: CleanupReport, purge: boolean): Promise<void> {
     const leased = await readLeases(paths, (r) => this.leaseLive(r.pid, r.host));
     const keep = new Set([st.active?.dir, st.previous?.dir].filter((x): x is string => x !== undefined));
-    const quota = this.deps.maxCacheBytes ?? 600 * MiB;
+    const quota = this.maxCacheBytes ?? 600 * MiB;
     let used = 0;
     const sizes = new Map<string, number>();
     for (const r of st.installs) {
@@ -664,7 +695,7 @@ export class AssetManager {
 
   private async handle(def: AssetDefinition, ref: InstallRef, stale: boolean, o: EnsureOptions): Promise<AssetHandle> {
     const paths = this.paths(def.id);
-    const provenance: AssetProvenance = { level: "github-digest", signed: false, source: `github.com/${def.source.owner}/${def.source.repo}`, releaseId: ref.releaseId, tag: ref.tag, assetName: ref.assetName, archiveSha256: ref.digest, stale };
+    const provenance = provenanceOf(def, ref, stale);
     const out: AssetHandle = { path: paths.executable(ref), version: ref.version, tag: ref.tag, digest: ref.digest, provenance };
     if (o.lease === true) {
       const { file } = await writeLease(paths, { pid: this.lockDeps.pid, host: this.lockDeps.host, dir: ref.dir });
@@ -688,7 +719,15 @@ export class AssetManager {
   private progress(id: string, p: AssetProgress): void {
     const rt = this.runtime.get(id);
     if (!rt) return;
-    rt.progress = p;
+    const at = this.now();
+    const last = rt.speed;
+    if (p.phase !== "downloading") delete rt.speed;
+    else if (!last || p.receivedBytes < last.bytes) rt.speed = { at, bytes: p.receivedBytes };
+    else if (at - last.at >= 500) {
+      const inst = ((p.receivedBytes - last.bytes) * 1000) / (at - last.at);
+      rt.speed = { at, bytes: p.receivedBytes, rate: last.rate === undefined ? inst : last.rate * 0.6 + inst * 0.4 };
+    }
+    rt.progress = rt.speed?.rate === undefined ? p : { ...p, bytesPerSecond: Math.round(rt.speed.rate) };
     const op = this.ops.get(id);
     if (op) op.updatedAt = this.now();
     this.emit(id);
@@ -698,6 +737,7 @@ export class AssetManager {
     const cur = this.runtime.get(id) ?? { state: "missing" as AssetState };
     const next: Runtime = { ...cur, ...patch };
     if (patch.progress === undefined) delete next.progress;
+    if (patch.progress?.phase !== "downloading") delete next.speed;
     if (patch.error === undefined && patch.state !== "failed") delete next.error;
     if (patch.offline === undefined && (patch.state === "ready" || patch.state === "installed")) delete next.offline;
     if (patch.retryNotBefore === undefined && patch.state === "ready" && patch.offline !== true) delete next.retryNotBefore;
@@ -725,7 +765,7 @@ export class AssetManager {
       channel: def.channel,
       ...(target === undefined ? {} : { target }),
       ...(rt.progress ? { progress: rt.progress } : {}),
-      ...(snap?.active ? { active: info(snap.active) } : {}),
+      ...(snap?.active ? { active: info(snap.active), provenance: provenanceOf(def, snap.active, rt.offline === true) } : {}),
       ...(snap?.previous ? { previous: info(snap.previous) } : {}),
       installedVersions: (snap?.installs ?? []).map(info).sort((a, b) => compareVersions(b.version, a.version)),
       ...(snap?.lastCheckedAt === undefined ? {} : { lastCheckedAt: snap.lastCheckedAt }),
