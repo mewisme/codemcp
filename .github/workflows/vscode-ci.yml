@@ -47,6 +47,7 @@ jobs:
       - uses: Swatinem/rust-cache@v2
         with:
           key: build-test
+          cache-on-failure: true
       - run: pnpm install --frozen-lockfile
       - run: pnpm run versions:check
       - run: pnpm run verify:notices
@@ -112,6 +113,7 @@ jobs:
       - uses: Swatinem/rust-cache@v2
         with:
           key: live-provisioning
+          cache-on-failure: true
       - name: Build the native module
         run: node scripts/build-native.mjs --debug
       - name: Build the TypeScript packages
