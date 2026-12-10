@@ -233,14 +233,48 @@ function listPosixDescendants(pid: number): Promise<number[]> {
   });
 }
 
-const aliveNow = (p: number): boolean => {
-  try {
-    process.kill(p, 0);
-    return true;
-  } catch (e) {
-    return (e as NodeJS.ErrnoException).code === "EPERM";
+/** `pid` → `{pgid, zombie}` for every process, from `ps` (the same field names on procps and BSD/Darwin); undefined when it cannot be listed. */
+function listPosixStates(): Promise<Map<number, { pgid: number; zombie: boolean }> | undefined> {
+  return new Promise((resolve) => {
+    execFile("ps", ["-Ao", "pid=,pgid=,stat="], { timeout: 3000, maxBuffer: 8 * 1024 * 1024 }, (err, stdout) => {
+      if (err) return resolve(undefined);
+      const out = new Map<number, { pgid: number; zombie: boolean }>();
+      for (const line of stdout.split("\n")) {
+        const m = /^\s*(\d+)\s+(\d+)\s+(\S+)\s*$/.exec(line);
+        if (m) out.set(Number(m[1]), { pgid: Number(m[2]), zombie: (m[3] as string).startsWith("Z") });
+      }
+      resolve(out.size > 0 ? out : undefined);
+    });
+  });
+}
+
+type Probe = "alive" | "gone" | "unknown";
+
+/**
+ * Whether the group `pid` (when `group`) or the process itself and the `known` descendants still run. `kill(…, 0)` answers
+ * ESRCH for what is gone and success for what runs, but a zombie that nobody has reaped yet answers EPERM on macOS (and is
+ * dead for every purpose here), as does a process of another user. EPERM is therefore resolved with `ps`: only zombies or
+ * nothing → gone; a running member that we may not signal → unknown (it is not ours to kill); `ps` unavailable → unknown.
+ */
+async function probePosix(pid: number, group: boolean, known: readonly number[]): Promise<Probe> {
+  let denied = false;
+  const targets = [...known, group ? -pid : pid];
+  for (const t of targets) {
+    try {
+      process.kill(t, 0);
+      return "alive";
+    } catch (e) {
+      const code = (e as NodeJS.ErrnoException).code;
+      if (code === "EPERM") denied = true;
+      else if (code !== "ESRCH") return "unknown";
+    }
   }
-};
+  if (!denied) return "gone";
+  const states = await listPosixStates();
+  if (!states) return "unknown";
+  for (const [p, s] of states) if (!s.zombie && (p === pid || (group && s.pgid === pid) || known.includes(p))) return "unknown";
+  return "gone";
+}
 
 async function terminatePosix(pid: number, deadline: number): Promise<Termination> {
   // Programs that put themselves in their own session or group (the embedded shell's externals do) are not reached by
@@ -250,12 +284,15 @@ async function terminatePosix(pid: number, deadline: number): Promise<Terminatio
   try {
     process.kill(-pid, "SIGKILL");
   } catch (e) {
-    group = false;
-    if ((e as NodeJS.ErrnoException).code === "EPERM") return { outcome: "unknown", survivors: 0, method: "process-group" };
-    try {
-      process.kill(pid, "SIGKILL");
-    } catch {
-      /* already gone */
+    const code = (e as NodeJS.ErrnoException).code;
+    // EPERM: only zombies are left in the group (macOS) or it is not ours; the probe tells which.
+    group = code === "EPERM";
+    if (!group) {
+      try {
+        process.kill(pid, "SIGKILL");
+      } catch {
+        /* already gone */
+      }
     }
   }
   for (const p of known) {
@@ -265,17 +302,8 @@ async function terminatePosix(pid: number, deadline: number): Promise<Terminatio
       /* already gone */
     }
   }
-  const probe = (): "alive" | "gone" | "unknown" => {
-    if (known.some(aliveNow)) return "alive";
-    try {
-      process.kill(group ? -pid : pid, 0);
-      return "alive";
-    } catch (e) {
-      return (e as NodeJS.ErrnoException).code === "ESRCH" ? "gone" : "unknown";
-    }
-  };
   for (;;) {
-    const s = probe();
+    const s = await probePosix(pid, group, known);
     if (s === "gone") return { outcome: "gone", survivors: 0, method: "process-group" };
     if (s === "unknown") return { outcome: "unknown", survivors: 0, method: "process-group" };
     if (Date.now() >= deadline) return { outcome: "survivors", survivors: 1, method: "process-group" };
