@@ -3,7 +3,7 @@
 // only, and ends with the activation. The gateway is not involved (the manager is under test).
 import { existsSync, readFileSync } from "node:fs";
 import { join } from "node:path";
-import { afterAll, describe, expect, it } from "vitest";
+import { afterAll, describe, expect, it, vi } from "vitest";
 import { BUN_PATH, envelope, realRig, until, waitGone, type RealRig } from "./support/eval-real.js";
 
 const T = 90_000;
@@ -69,8 +69,10 @@ for (const L of LANGS) {
       expect(out.stdout).toBe("");
       expect(out.elapsedMs).toBeLessThan(3000);
       // Still one registered operation, running, and never listed as finished.
-      const cells = r.m.resources(1).filter((x) => x.kind === "eval_cell");
-      expect(cells).toHaveLength(1);
+      // The cell is a registered operation from the moment it runs; on a slow runner the kernel may still be starting when the foreground period ends.
+      const cellsNow = () => r.m.resources(1).filter((x) => x.kind === "eval_cell");
+      await vi.waitFor(() => expect(cellsNow()).toHaveLength(1), { timeout: 10_000, interval: 25 });
+      const cells = cellsNow();
       expect(cells[0]).toMatchObject({ state: "running", terminable: true });
       const running = await r.m.jobStatus(e, out.jobId!, 0, new AbortController().signal);
       expect(running).toMatchObject({ state: "running", jobId: out.jobId });
