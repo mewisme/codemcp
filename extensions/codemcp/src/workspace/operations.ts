@@ -3,12 +3,14 @@ import type { ToolCtx } from "./catalog.js";
 import type { ToolResult } from "./files.js";
 import type { ProcessRecord } from "./processes.js";
 import { maskSecrets, secretValues } from "./redact.js";
+import { setTimeout as sleep } from "node:timers/promises";
+import type { AssetOperation } from "./assets/index.js";
 
 /** The caller id of the trusted local UI; the gateway uses it for these internal tools and for nothing else. */
 export const OPERATIONS_CALLER = "ui-operations";
 
 type Args = Record<string, unknown>;
-type ResourceKind = "process" | "test" | "debug" | "chat_task" | "eval_kernel" | "eval_cell";
+type ResourceKind = "process" | "test" | "debug" | "chat_task" | "eval_kernel" | "eval_cell" | "asset";
 type CancelWire = "none" | "requested" | "signal_sent" | "confirmed" | "unknown";
 
 /** One long-lived thing a call created, as the gateway's operations registry consumes it. */
@@ -51,6 +53,25 @@ function processState(r: ProcessRecord): string {
     case "timed_out": return "failed";
     case "unknown": return "unknown";
   }
+}
+
+/** A running install of a downloaded program (Bun) as an operation: it is CodeMCP's own work, so it never blocks Deactivate, but it can be stopped. */
+function assetResource(o: AssetOperation, generation: number): HostResource {
+  return {
+    kind: "asset",
+    id: o.id,
+    tool: o.tool,
+    principal: "codemcp",
+    generation,
+    state: o.state,
+    startedAt: o.startedAt,
+    updatedAt: o.updatedAt,
+    cancel: o.state === "terminating" ? "requested" : "none",
+    summary: summarize(o.summary),
+    owner: "mcp",
+    cancellable: o.state === "running",
+    terminable: o.state === "running",
+  };
 }
 
 function processResource(r: ProcessRecord): HostResource {
@@ -176,6 +197,7 @@ export async function operationsSnapshot(_a: Args, c: ToolCtx, env: ExecutionEnv
     if (a.generation === g && (AGENT_PENDING.has(a.state) || AGENT_RUNNING.has(a.state))) resources.push(chatResource(a));
   }
   if (c.eval) resources.push(...c.eval.resources(g));
+  if (c.assets) resources.push(...c.assets.operations().map((o) => assetResource(o, g)));
   return done({ resources });
 }
 
@@ -219,7 +241,18 @@ export async function operationsStop(a: Args, c: ToolCtx, env: ExecutionEnvelope
       if (!c.eval) throw new ProtocolError("InvalidRequest", "no such eval resource");
       return done({ ...(await c.eval.stopResource(g, kind, id)) });
     }
+    case "asset": {
+      const assets = c.assets;
+      if (!assets || !/^asset:[a-z][a-z0-9-]{0,31}$/.test(id)) throw new ProtocolError("InvalidRequest", "no such download");
+      const running = (): boolean => assets.operations().some((o) => o.id === id);
+      if (!running()) return done({ state: "cancelled", cancel: "confirmed", confirmed: true });
+      assets.cancel(id.slice("asset:".length));
+      // The install ends on its own once it notices the cancellation: wait briefly so "confirmed" is only said when it is gone.
+      for (let i = 0; i < 30 && running(); i++) await sleep(100);
+      const gone = !running();
+      return done({ state: gone ? "cancelled" : "terminating", cancel: gone ? "confirmed" : "requested", confirmed: gone });
+    }
     default:
-      throw new ProtocolError("InvalidRequest", "kind must be process, test, debug, chat_task, eval_kernel or eval_cell");
+      throw new ProtocolError("InvalidRequest", "kind must be process, test, debug, chat_task, eval_kernel, eval_cell or asset");
   }
 }

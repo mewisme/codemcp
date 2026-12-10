@@ -50,7 +50,7 @@ export function createPythonBackend(deps: PythonBackendDeps): PythonBackend {
     async probe(signal: AbortSignal): Promise<BackendStatus> {
       const r = await resolve();
       if (signal.aborted) return { runtime: "python", state: "unavailable", reason: "the check was cancelled", retryable: true };
-      if (r.ok) return { runtime: "python", state: "ready", version: r.interpreter.version };
+      if (r.ok) return { runtime: "python", state: "ready", version: r.interpreter.version, source: r.interpreter.source, venv: r.interpreter.venv };
       return { runtime: "python", state: "unavailable", reason: r.reason, retryable: r.retryable };
     },
     async start(spec: KernelSpec, signal: AbortSignal): Promise<KernelHandle> {

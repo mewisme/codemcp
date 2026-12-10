@@ -28,6 +28,9 @@ import type { EditorApi } from "./editor-api.js";
 import type { FileAccess, ToolResult } from "./files.js";
 import type { NativeApi } from "./native.js";
 import type { EvalManager } from "./eval/manager.js";
+import type { AssetManager } from "./assets/index.js";
+import { Runtimes } from "./runtimes.js";
+import type { RuntimeSettingsReading } from "./runtime-settings.js";
 
 /** Largest subject the approval page shows completely (mirrors the UI limit). */
 const MAX_SUBJECT_BYTES = 512 * 1024;
@@ -68,6 +71,9 @@ export interface HostDeps {
   home: string | undefined;
   /** Retained code kernels (eval). Stopped whenever the workspace activation ends and when the host is disposed. */
   eval?: EvalManager | undefined;
+  /** The Asset Manager (downloaded programs) and the checked runtime settings; with `eval` they make the Runtimes & Assets view. */
+  assets?: AssetManager | undefined;
+  runtimeSettings?: (() => RuntimeSettingsReading) | undefined;
   now(): number;
 }
 
@@ -183,6 +189,10 @@ export class WorkspaceHost {
           return this.reply(okResponse(req, this.id(), this.inspectChanges()));
         case "inspect.capabilities":
           return this.reply(okResponse(req, this.id(), this.inspectCapabilities()));
+        case "inspect.runtimes":
+          return this.reply(okResponse(req, this.id(), await this.inspectRuntimes()));
+        case "runtimes.act":
+          return this.reply(okResponse(req, this.id(), await this.runtimesAct(req.payload)));
         case "inspect.work":
           return this.reply(okResponse(req, this.id(), this.inspectWork()));
         case "skills.list":
@@ -325,6 +335,42 @@ export class WorkspaceHost {
     return { ...this.changes.overview(), recent: records, drafts: this.drafts.overview(), roots: this.deps.facts.workspaceRoots().map((r) => ({ index: r.index, name: r.name })) };
   }
 
+  /** Facts for the Runtimes & Assets page (see runtimes.ts). */
+  private runtimesCache: Runtimes | undefined;
+
+  /** The Runtimes & Assets view, or undefined while this host runs without an Asset Manager (never the case in the product). */
+  private runtimesView(): Runtimes | undefined {
+    const { assets, eval: ev, runtimeSettings } = this.deps;
+    if (!assets || !ev || !runtimeSettings) return undefined;
+    this.runtimesCache ??= new Runtimes({
+      assets, eval: ev, settings: runtimeSettings, platform: this.deps.facts.platform, arch: this.deps.facts.arch, remoteName: this.deps.facts.remoteName,
+      isTrusted: () => this.deps.facts.isTrusted(), generation: () => this.lease?.generation,
+      grammars: () => {
+        try {
+          const report = astOf(this.deps.native.api, this.parseCache())?.grammarStatus();
+          if (!report) return undefined;
+          const count = (s: string): number => report.grammars.filter((g) => g.state === s).length;
+          return { release: report.release, total: report.grammars.length, linked: count("linked"), installed: count("installed"), notInstalled: count("notInstalled"), invalid: count("invalid"), downloadsAllowed: this.deps.grammarFetch?.() !== undefined };
+        } catch {
+          return undefined;
+        }
+      },
+    });
+    return this.runtimesCache;
+  }
+
+  private async inspectRuntimes(): Promise<Record<string, unknown>> {
+    const v = this.runtimesView();
+    if (!v) throw new ProtocolError("UnsupportedCapability", "runtime management is not available on this host");
+    return { ...(await v.facts(AbortSignal.timeout(15_000))) };
+  }
+
+  private async runtimesAct(p: Record<string, unknown>): Promise<Record<string, unknown>> {
+    const v = this.runtimesView();
+    if (!v) throw new ProtocolError("UnsupportedCapability", "runtime management is not available on this host");
+    return { ...(await v.act(p)) };
+  }
+
   /** What this host can do and why not (read-only; the gateway's tool registry stays the only authority over tools). */
   private inspectCapabilities(): Record<string, unknown> {
     return { rows: hostCapabilities({ native: this.deps.native, trusted: this.deps.facts.isTrusted(), remoteName: this.deps.facts.remoteName, artifactsEnabled: this.deps.scratch !== undefined }), parseCache: this.astCache ? (JSON.parse(this.astCache.stats()) as unknown) : null };
@@ -404,7 +450,7 @@ export class WorkspaceHost {
   private toolCtx(signal: AbortSignal, env?: ExecutionEnvelope): ToolCtx {
     const roots = this.deps.facts.workspaceRoots();
     const editor = env === undefined ? this.deps.editor : journalled(this.deps.editor, this.deps.files, roots, this.changes, env, () => this.leaseIs(env));
-    return { artifacts: this.artifacts, changes: this.changes, drafts: this.drafts, files: this.deps.files, editor, roots, signal, memory: (id) => this.deps.memory(id), agents: (id) => this.deps.agents.open(id), context: this.cache, home: this.deps.home, regex: this.deps.native.api ? (p, ci) => new this.deps.native.api!.RegexSearch(p, ci) : undefined, ast: astOf(this.deps.native.api, this.parseCache()), edit: editOf(this.deps.native.api), proposals: this.proposals, processes: this.processes, commitPlans: this.commitPlans, reviews: this.reviews, experiments: this.experiments, isolation: isolationOf(this.deps.native.api), scratch: this.deps.scratch, vcs: vcsOf(this.deps.native.api), grammarFetch: this.deps.grammarFetch, debug: this.debug, eval: this.deps.eval, leaseIs: (e) => this.leaseIs(e) };
+    return { artifacts: this.artifacts, changes: this.changes, drafts: this.drafts, files: this.deps.files, editor, roots, signal, memory: (id) => this.deps.memory(id), agents: (id) => this.deps.agents.open(id), context: this.cache, home: this.deps.home, regex: this.deps.native.api ? (p, ci) => new this.deps.native.api!.RegexSearch(p, ci) : undefined, ast: astOf(this.deps.native.api, this.parseCache()), edit: editOf(this.deps.native.api), proposals: this.proposals, processes: this.processes, commitPlans: this.commitPlans, reviews: this.reviews, experiments: this.experiments, isolation: isolationOf(this.deps.native.api), scratch: this.deps.scratch, vcs: vcsOf(this.deps.native.api), grammarFetch: this.deps.grammarFetch, debug: this.debug, eval: this.deps.eval, assets: this.deps.assets, leaseIs: (e) => this.leaseIs(e) };
   }
 
   /** The activation's parse cache (created on first use; dropped with the activation). Never shared across activations. */

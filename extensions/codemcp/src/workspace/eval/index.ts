@@ -1,5 +1,6 @@
 // Eval: retained Python and Bun kernels behind one manager. `createEvalHost` is the single place that decides which backends exist.
 import { join } from "node:path";
+import { ProtocolError } from "@codemcp/protocol";
 import type { AssetHandle, EnsureOptions } from "../assets/types.js";
 import { BUN_WORKER_RELATIVE_PATH, bunResolverFromAssets, createBunBackend } from "./bun/index.js";
 import { EvalManager, type EvalLimits, type ToolBridge } from "./manager.js";
@@ -30,6 +31,18 @@ export interface EvalHostDeps {
   /** Where the prelude's tool calls plug in; unset until the capability bridge exists. */
   toolBridge?: ToolBridge | undefined;
   now?: (() => number) | undefined;
+  /** Whether a runtime is turned on (the `codemcp.eval.<runtime>.enabled` settings). Read on every probe and start; unset: both on. */
+  enabled?: ((runtime: EvalRuntime) => boolean) | undefined;
+}
+
+/** A backend that answers `disabled` and refuses to start kernels while its setting is off. */
+function gated(b: EvalBackend, enabled: () => boolean): EvalBackend {
+  const why = `turned off in the codemcp.eval.${b.runtime}.enabled setting`;
+  return {
+    ...b,
+    probe: (signal) => (enabled() ? b.probe(signal) : Promise.resolve({ runtime: b.runtime, state: "disabled" as const, reason: why, retryable: false })),
+    start: (spec, signal) => (enabled() ? b.start(spec, signal) : Promise.reject(new ProtocolError("UnsupportedCapability", `the ${b.runtime} runtime is ${why}`))),
+  };
 }
 
 /**
@@ -39,14 +52,14 @@ export interface EvalHostDeps {
 export function createEvalHost(deps: EvalHostDeps): EvalManager {
   const unavailable: Parameters<typeof createBunBackend>[0]["resolveBun"] = () => Promise.resolve({ ok: false, state: "unavailable", reason: "the runtime manager is not available", retryable: false });
   const backends: Partial<Record<EvalRuntime, EvalBackend>> = deps.backends ?? {
-    python: createPythonBackend({
+    python: gated(createPythonBackend({
       runnerPath: join(deps.extensionDir, BUNDLED_RUNNER),
       ...(deps.baseEnv !== undefined ? { env: deps.baseEnv } : {}),
       ...(deps.workspaceRoots !== undefined ? { workspaceRoots: deps.workspaceRoots } : {}),
       ...(deps.isTrusted !== undefined ? { trustWorkspace: deps.isTrusted } : {}),
       ...deps.python,
-    }),
-    bun: createBunBackend({ resolveBun: deps.assets ? bunResolverFromAssets(deps.assets) : unavailable, workerPath: join(deps.extensionDir, BUN_WORKER_RELATIVE_PATH) }),
+    }), () => deps.enabled?.("python") ?? true),
+    bun: gated(createBunBackend({ resolveBun: deps.assets ? bunResolverFromAssets(deps.assets) : unavailable, workerPath: join(deps.extensionDir, BUN_WORKER_RELATIVE_PATH) }), () => deps.enabled?.("bun") ?? true),
   };
   return new EvalManager({ backends, storageDir: deps.storageDir, baseEnv: deps.baseEnv, limits: deps.limits, now: deps.now, toolBridge: deps.toolBridge });
 }

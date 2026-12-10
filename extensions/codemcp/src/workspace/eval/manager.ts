@@ -108,6 +108,18 @@ export interface SessionInfo {
   running?: { cellId: string; elapsedMs: number; language: string };
 }
 
+/** One live kernel as the Center page may see it: no code, no session name, no path, no owner. */
+export interface KernelOverview {
+  kernelId: string;
+  runtime: EvalRuntime;
+  state: Kernel["state"];
+  persistent: boolean;
+  ageMs: number;
+  idleMs: number;
+  cellRunning: boolean;
+  queued: number;
+}
+
 export interface StopOutcome {
   /** A cell was running and was asked to stop. */
   stopped: boolean;
@@ -618,6 +630,10 @@ export class EvalManager {
     this.tombstones.take(sessionKey(owner, ref));
     const k = this.registry.find(owner, ref);
     if (!k || k.state === "disposing") return { found: false, stopped: false, outcome: "ended" };
+    return { found: true, ...(await this.resetKernel(k)) };
+  }
+
+  private async resetKernel(k: Kernel): Promise<StopOutcome> {
     k.epoch++;
     const stop = await this.stopOutcome(k, "reset");
     const p = k.tail.then(async () => {
@@ -633,7 +649,37 @@ export class EvalManager {
     });
     k.tail = p.then(noop, noop);
     await p;
-    return { found: true, ...stop };
+    return stop;
+  }
+
+  /**
+   * Every live kernel of one activation as owner-safe facts for the trusted Center page: the runtime, whether a cell is running,
+   * how long it has existed. Never the code, the session name, a path or who owns it.
+   */
+  overview(generation: number): KernelOverview[] {
+    return this.registry.all()
+      .filter((k) => k.owner.generation === generation && k.state !== "disposing")
+      .map((k): KernelOverview => ({ kernelId: k.id, runtime: k.runtime, state: k.state, persistent: k.persistent, ageMs: this.now() - k.createdAt, idleMs: k.current ? 0 : this.now() - k.lastUsed, cellRunning: k.current !== undefined, queued: k.queued }));
+  }
+
+  /** The trusted Center page gives one kernel of this activation fresh globals, whoever owns it. */
+  async resetAny(generation: number, id: string): Promise<(StopOutcome & { found: true }) | { found: false }> {
+    const k = this.registry.findAny(id);
+    if (!k || k.owner.generation !== generation || k.state === "disposing") return { found: false };
+    return { found: true, ...(await this.resetKernel(k)) };
+  }
+
+  /** Stops every kernel of one runtime (it was turned off) and forgets what was probed about it. Returns how many were stopped. */
+  async stopRuntime(runtime: EvalRuntime, reason: string): Promise<number> {
+    this.probes.delete(runtime);
+    const list = this.registry.all().filter((k) => k.runtime === runtime && k.state !== "disposing");
+    await Promise.all(list.map((k) => this.disposeKernel(k, reason, "killed")));
+    return list.length;
+  }
+
+  /** Forget what was probed about the runtimes (a setting changed what they would answer). */
+  forgetProbes(): void {
+    this.probes.clear();
   }
 
   // ---- operations -------------------------------------------------------------------------------------------------------

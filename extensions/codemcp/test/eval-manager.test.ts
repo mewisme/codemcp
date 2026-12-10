@@ -703,3 +703,44 @@ describe("operations", () => {
     expect(res.find((r) => r.kind === "eval_kernel")).toMatchObject({ state: "failed" });
   });
 });
+
+describe("what the Center page may see and do (overview, reset, stop a runtime)", () => {
+  it("lists every owner's live kernels of the activation as owner-safe facts: no code, session name or owner", async () => {
+    const m = manager();
+    await py1(m, env(), { set: ["secret_var", "SECRET-CODE-VALUE"] });
+    await run(m, env({ callerId: "bob" }), { language: "py", code: cell({ out: "hi" }), sessionId: "bobs-private-session" });
+    const hang = js1(m, env({ callerId: "carol" }), { hang: true });
+    await busy(m);
+    const list = m.overview(1);
+    expect(list.map((k) => [k.runtime, k.cellRunning]).sort()).toEqual([["bun", true], ["python", false], ["python", false]]);
+    const text = JSON.stringify(list);
+    expect(text).not.toMatch(/SECRET-CODE-VALUE|bobs-private-session|alice|bob|carol|secret_var/);
+    expect(Object.keys(list[0]!).sort()).toEqual(["ageMs", "cellRunning", "idleMs", "kernelId", "persistent", "queued", "runtime", "state"]);
+    expect(m.overview(2)).toEqual([]);
+    await m.fence();
+    await hang.catch(() => undefined);
+  });
+
+  it("resets one kernel by its listed id, whoever owns it, and refuses an id of another activation", async () => {
+    const m = manager();
+    const e = env();
+    await py1(m, e, { set: ["x", 1] });
+    const id = m.overview(1)[0]!.kernelId;
+    expect(await m.resetAny(2, id)).toEqual({ found: false });
+    expect(await m.resetAny(1, "ek-0000000000000000")).toEqual({ found: false });
+    expect(await m.resetAny(1, id)).toMatchObject({ found: true });
+    expect((await py1(m, e, { get: "x" })).stdout).toBe("x=null\n");
+  });
+
+  it("turning a runtime off stops only its kernels and forgets its probe", async () => {
+    const m = manager();
+    const e = env();
+    await py1(m, e, { set: ["x", 1] });
+    await js1(m, e, { set: ["y", 1] });
+    expect(await m.stopRuntime("python", "it was turned off in settings")).toBe(1);
+    expect(m.overview(1).map((k) => k.runtime)).toEqual(["bun"]);
+    expect(py.kernels[0]!.disposed).toBe(true);
+    expect(js.kernels[0]!.disposed).toBe(false);
+    expect((await py1(m, e, { get: "x" })).warnings.join(" ")).toContain("it was turned off in settings");
+  });
+});

@@ -14,6 +14,7 @@ import type { FileAccess } from "./files.js";
 import { loadNative } from "./native.js";
 import { createAssetManager, setActiveAssetManager, startBackgroundProvisioning } from "./assets/index.js";
 import { createEvalHost } from "./eval/index.js";
+import { applyRuntimeSettings, readRuntimeSettings, type RuntimeSettingsReading } from "./runtime-settings.js";
 
 /**
  * File access through VS Code APIs: open documents (including unsaved edits) first, `workspace.fs` for bytes so
@@ -85,13 +86,14 @@ export function createWorkspaceRuntime(context: vscode.ExtensionContext): Worksp
     },
   };
   // Runtime programs (Bun) are downloaded on this host into private storage, never bundled and never in the project.
+  const read = (): RuntimeSettingsReading => readRuntimeSettings((key, fallback) => vscode.workspace.getConfiguration("codemcp").get(key, fallback));
+  let reading = read();
   const assets = createAssetManager({
     root: path.join(context.globalStorageUri.fsPath, "assets"),
-    allowNetwork: () => vscode.workspace.getConfiguration("codemcp").get<boolean>("assets.autoDownload", true),
+    allowNetwork: () => reading.settings.autoDownload,
   });
   setActiveAssetManager(assets);
   const provisioning = new AbortController();
-  startBackgroundProvisioning(assets, { signal: provisioning.signal });
   // Retained Python and Bun kernels; every kernel stops with the workspace activation and with this host.
   const evalHost = createEvalHost({
     storageDir: path.join(context.globalStorageUri.fsPath, "scratch"),
@@ -99,9 +101,23 @@ export function createWorkspaceRuntime(context: vscode.ExtensionContext): Worksp
     assets,
     workspaceRoots: () => (vscode.workspace.workspaceFolders ?? []).filter((f) => f.uri.scheme === "file").map((f) => f.uri.fsPath),
     isTrusted: () => vscode.workspace.isTrusted,
+    python: { configured: () => (reading.settings.python.interpreter === "" ? undefined : { path: reading.settings.python.interpreter, scope: "user" }) },
+    enabled: (runtime) => reading.settings[runtime].enabled,
+  });
+  // The first application sets the Bun channel before anything is installed; later ones follow the settings live.
+  let applied = reading.settings;
+  void applyRuntimeSettings({ assets, eval: evalHost }, applied, undefined).then(() => startBackgroundProvisioning(assets, { signal: provisioning.signal, ids: applied.bun.enabled ? ["bun"] : [] }));
+  const settingsWatch = vscode.workspace.onDidChangeConfiguration((e) => {
+    if (!e.affectsConfiguration("codemcp.eval") && !e.affectsConfiguration("codemcp.assets")) return;
+    const before = applied;
+    reading = read();
+    applied = reading.settings;
+    void applyRuntimeSettings({ assets, eval: evalHost }, applied, before);
   });
   const host = new WorkspaceHost({
     eval: evalHost,
+    assets,
+    runtimeSettings: () => reading,
     identity: IDENTITY,
     grammarFetch: () => (vscode.workspace.getConfiguration("codemcp").get<boolean>("ast.downloadGrammars", true) ? grammarFetch : undefined),
     native,
@@ -123,6 +139,7 @@ export function createWorkspaceRuntime(context: vscode.ExtensionContext): Worksp
     },
   });
   context.subscriptions.push(
+    settingsWatch,
     { dispose: () => { provisioning.abort(); assets.dispose(); setActiveAssetManager(undefined); host.unbind(); host.dispose(); for (const h of memoryHandles.values()) h.close(); memoryHandles.clear(); for (const h of engines.values()) h.close(); engines.clear(); } },
   );
   return host;

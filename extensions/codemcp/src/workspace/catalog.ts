@@ -26,6 +26,7 @@ import { discoverSkills, readSkill } from "./skills.js";
 import { planEdits, type TextEdit } from "./textedit.js";
 import { evalInterrupt, evalReset, evalRun, evalSessions, evalStatus } from "./eval/tools.js";
 import type { EvalManager } from "./eval/manager.js";
+import type { AssetManager } from "./assets/index.js";
 
 /** One workspace's private memory database (the NAPI MemoryStore). */
 export interface MemoryHandle {
@@ -79,6 +80,8 @@ export interface ToolCtx {
   debug: DebugRegistry;
   /** Retained code kernels (eval); undefined when the host runs without them. */
   eval?: EvalManager | undefined;
+  /** Downloaded programs (Bun): their running installs are listed in operations and can be stopped there. */
+  assets?: Pick<AssetManager, "operations" | "cancel"> | undefined;
   /** Whether a call still belongs to the active workspace activation (checked by eval after every wait); absent: always. */
   leaseIs?: ((env: ExecutionEnvelope) => boolean) | undefined;
 }

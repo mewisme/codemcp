@@ -101,3 +101,37 @@ describe("the user's views", () => {
     expect(by("host.trust").state).toBe("available");
   });
 });
+
+describe("the Runtimes & Assets views through the host", () => {
+  const status = { id: "bun", state: "ready", channel: "latest", installedVersions: [] };
+  const fakeAssets = { status: () => Promise.resolve(status), operations: () => [], cancel: () => false, ensure: () => Promise.resolve({}), reinstall: () => Promise.resolve({}), rollback: () => Promise.resolve({}), cleanup: () => Promise.resolve({ removed: [], freedBytes: 0, keptBytes: 0, warnings: [] }) };
+  const fakeEval = { runtimes: () => Promise.resolve([{ runtime: "python", state: "unavailable", reason: "none found" }, { runtime: "bun", state: "ready", version: "1.4.5" }]), overview: (g: number) => (g === 1 ? [{ kernelId: "ek-0123456789abcdef", runtime: "bun", state: "ready", persistent: true, ageMs: 1, idleMs: 1, cellRunning: false, queued: 0 }] : []), stopResource: () => Promise.resolve({ state: "cancelled", cancel: "confirmed", confirmed: true }), resetAny: () => Promise.resolve({ found: false as const }), fence: () => Promise.resolve(), dispose: () => Promise.resolve() };
+  const withRuntimes = async (): Promise<void> => {
+    host = new WorkspaceHost({ identity: ID, native: { state: { state: "unavailable", reason: "r" } }, facts: { remoteName: "wsl", platform: "linux", arch: "x64", isTrusted: () => true, workspaceFolderCount: () => 1, workspaceRoots: () => roots }, files: nodeFileAccess(open), editor: fakeEditor(open), memory: () => undefined, agents: { open: () => undefined, fenceAll: () => undefined }, home: undefined, now: () => Date.now(), assets: fakeAssets as never, eval: fakeEval as never, runtimeSettings: () => ({ settings: { autoDownload: true, updateCheckIntervalHours: 24, maxCacheSizeMB: 600, bun: { enabled: true, channel: "latest", tag: "" }, python: { enabled: true, interpreter: "" } }, problems: [] }) });
+    await call("hello", {});
+    await call("lease.set", { generation: 1, workspaceIdentity: "ws" });
+  };
+
+  it("inspect.runtimes answers with the host's facts only to the bound window", async () => {
+    await withRuntimes();
+    const r = await call("inspect.runtimes", {});
+    expect(r.error).toBeUndefined();
+    expect(r.payload).toMatchObject({ platform: "linux-x64", remote: "wsl", trusted: true, activation: true, kernels: [{ kernelId: "ek-0123456789abcdef" }], assets: [{ id: "bun", state: "ready" }] });
+    expect((await call("inspect.runtimes", {}, "someone-else")).error?.message).toContain("not bound");
+    expect((await call("runtimes.act", { action: "stopKernel", target: "ek-0123456789abcdef" }, "someone-else")).error?.message).toContain("not bound");
+  });
+
+  it("runtimes.act refuses a malformed or forged request and does what a valid one asks", async () => {
+    await withRuntimes();
+    expect((await call("runtimes.act", { action: "format", target: "bun" })).error?.code).toBe("InvalidRequest");
+    expect((await call("runtimes.act", { action: "stopKernel", target: "../../etc" })).error?.code).toBe("InvalidRequest");
+    expect((await call("runtimes.act", { action: "stopKernel", target: "ek-0123456789abcdef" })).payload).toEqual({ ok: true, code: "kernelStopped" });
+    await call("lease.clear", {});
+    expect((await call("runtimes.act", { action: "stopKernel", target: "ek-0123456789abcdef" })).payload).toEqual({ ok: false, code: "noActivation" });
+  });
+
+  it("a host without an Asset Manager says the capability is missing instead of inventing facts", async () => {
+    expect((await call("inspect.runtimes", {})).error?.code).toBe("UnsupportedCapability");
+    expect((await call("runtimes.act", { action: "retry", target: "bun" })).error?.code).toBe("UnsupportedCapability");
+  });
+});

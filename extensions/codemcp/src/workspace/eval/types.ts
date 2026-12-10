@@ -54,7 +54,7 @@ export interface KernelEvents {
   toolCall?(req: { requestId: string; tool: string; args: Record<string, unknown> }, signal: AbortSignal): Promise<{ content: unknown; structured?: unknown; isError?: boolean }>;
 }
 
-export type BackendState = "ready" | "provisioning" | "unavailable" | "unsupported";
+export type BackendState = "ready" | "provisioning" | "unavailable" | "unsupported" | "disabled";
 
 export interface BackendStatus {
   runtime: EvalRuntime;
@@ -63,6 +63,10 @@ export interface BackendStatus {
   version?: string;
   /** Short, path-free explanation shown to the user and the caller when not ready. */
   reason?: string;
+  /** Where the interpreter came from (`configured`, `active-env`, `project`, `system`); never a path. */
+  source?: string;
+  /** The interpreter lives in a virtual environment. */
+  venv?: boolean;
   /** Whether the manager should retry later (provisioning, offline) or the answer is final (unsupported). */
   retryable?: boolean;
 }

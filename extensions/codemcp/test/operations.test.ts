@@ -210,3 +210,36 @@ describe("operations: chat tasks", () => {
     store.dispose();
   });
 });
+
+describe("downloads of programs (asset)", () => {
+  const op = (state: "running" | "terminating" = "running") => ({ kind: "asset" as const, id: "asset:bun", tool: "asset_install" as const, state, startedAt: 5, updatedAt: 6, summary: "Installing bun", cancellable: true as const });
+  const withAssets = (running: ReturnType<typeof op>[], cancel: (id: string) => boolean): ToolCtx => ({ ...ctx(), assets: { operations: () => running, cancel } });
+  const call = (tool: string, args: Record<string, unknown>, c: ToolCtx) => CATALOG[tool]!.run(args, c, env(tool, args));
+
+  it("lists a running install as a resource of CodeMCP itself, with no path, URL or token in it", async () => {
+    const r = (await call("operations_snapshot", {}, withAssets([op()], () => true))).structuredContent["resources"] as Res[];
+    const row = r.find((x) => x.kind === "asset")!;
+    expect(row).toMatchObject({ id: "asset:bun", principal: "codemcp", state: "running", terminable: true, owner: "mcp", cancel: "none", generation: 1 });
+    expect(JSON.stringify(row)).not.toMatch(/https?:|[A-Za-z]:\\|\/Users\//);
+    expect((await call("operations_snapshot", {}, withAssets([op("terminating")], () => true))).structuredContent["resources"] as Res[]).toContainEqual(expect.objectContaining({ kind: "asset", state: "terminating", cancel: "requested", terminable: false }));
+  });
+
+  it("stops an install by its listed id, says confirmed only after it is gone, and is idempotent", async () => {
+    let running = [op()];
+    const cancelled: string[] = [];
+    const c = withAssets(running, (id) => { cancelled.push(id); running = []; return true; });
+    c.assets = { operations: () => running, cancel: c.assets!.cancel };
+    expect((await call("operations_stop", { kind: "asset", id: "asset:bun" }, c)).structuredContent).toMatchObject({ state: "cancelled", cancel: "confirmed", confirmed: true });
+    expect(cancelled).toEqual(["bun"]);
+    expect((await call("operations_stop", { kind: "asset", id: "asset:bun" }, c)).structuredContent).toMatchObject({ state: "cancelled", confirmed: true });
+    expect(cancelled).toHaveLength(1);
+  });
+
+  it("does not claim a stop it could not see end, and refuses an id that is not an asset id or a host without assets", async () => {
+    const stuck = withAssets([op()], () => true);
+    const r = (await call("operations_stop", { kind: "asset", id: "asset:bun" }, stuck)).structuredContent;
+    expect(r).toMatchObject({ state: "terminating", cancel: "requested", confirmed: false });
+    await expect(call("operations_stop", { kind: "asset", id: "../bun" }, stuck)).rejects.toMatchObject({ code: "InvalidRequest" });
+    await expect(call("operations_stop", { kind: "asset", id: "asset:bun" }, ctx())).rejects.toMatchObject({ code: "InvalidRequest" });
+  }, 10_000);
+});
