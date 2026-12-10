@@ -457,3 +457,39 @@ async fn lists_are_paged_filtered_and_carry_no_arguments() {
 async fn first_counts(w: &Client) -> Value {
     w.request("operations.list", json!({})).await.payload["counts"].clone()
 }
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn a_running_download_is_listed_and_stoppable_but_never_blocks_deactivation() {
+    let download = json!({
+        "kind": "asset", "id": "asset:bun", "tool": "asset_install", "principal": "codemcp", "generation": 1,
+        "state": "running", "startedAt": 1000, "updatedAt": 1000, "cancel": "none",
+        "summary": "Installing bun", "owner": "mcp", "cancellable": true, "terminable": true
+    });
+    let (g, _dir, w, h) = rig("ops-asset", vec![download]).await;
+    let list = w
+        .request("operations.list", json!({"kind": "asset"}))
+        .await
+        .payload;
+    let all = items(&list);
+    assert_eq!(all.len(), 1, "{list}");
+    assert_eq!(
+        (
+            all[0]["kind"].as_str(),
+            all[0]["blocking"].clone(),
+            all[0]["terminable"].clone()
+        ),
+        (Some("asset"), json!(false), json!(true)),
+        "{list}"
+    );
+    let b = w.request("operations.blockers", json!({})).await.payload;
+    assert!(b["blockers"].as_array().unwrap().is_empty(), "{b}");
+    let stopped = w
+        .request("operations.stop", json!({"id": "asset:bun"}))
+        .await;
+    assert!(stopped.error.is_none(), "{stopped:?}");
+    assert_eq!(
+        h.stops.lock().unwrap()[0],
+        json!({"kind": "asset", "id": "asset:bun"})
+    );
+    g.shutdown().await;
+}

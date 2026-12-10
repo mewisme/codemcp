@@ -313,7 +313,7 @@ fn catalogue() -> Vec<ToolDef> {
         ToolDef {
             name: "eval_status",
             title: "Eval runtime status",
-            description: "Whether the Python and Bun runtimes of eval are ready, provisioning, unavailable or unsupported on this machine (version and a short reason, never a path), plus the limits that apply and, when language and sessionId are given, the state of that one session of yours.",
+            description: "Whether the Python and Bun runtimes of eval are ready, provisioning, unavailable, unsupported or turned off in settings (disabled) on this machine (version and a short reason, never a path), plus the limits that apply and, when language and sessionId are given, the state of that one session of yours.",
             input_schema: json!({"type": "object", "properties": {"language": {"enum": ["py", "js", "ts"]}, "sessionId": {"type": "string", "pattern": "^[A-Za-z0-9._:-]{1,64}$"}, "root": {"type": "integer", "minimum": 0, "maximum": 63}}, "required": [], "additionalProperties": false}),
             category: Category::Read,
         },

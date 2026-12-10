@@ -295,7 +295,7 @@ fn host_view(r: &Value, s: &Scope) -> Option<Value> {
     let kind = r.get("kind")?.as_str()?;
     if !matches!(
         kind,
-        "process" | "test" | "debug" | "chat_task" | "eval_kernel" | "eval_cell"
+        "process" | "test" | "debug" | "chat_task" | "eval_kernel" | "eval_cell" | "asset"
     ) {
         return None;
     }
@@ -348,7 +348,7 @@ fn host_view(r: &Value, s: &Scope) -> Option<Value> {
         "durationMs": (if live { now_ms() } else { updated }).saturating_sub(started),
         "state": state,
         "effectful": true,
-        "blocking": live && owner == "mcp",
+        "blocking": live && owner == "mcp" && kind != "asset",
         "cancellable": cancellable,
         "terminable": terminable,
         "stopDisabledReason": why,
@@ -616,6 +616,7 @@ impl Hub {
                     | "managed_agent"
                     | "eval_kernel"
                     | "eval_cell"
+                    | "asset"
             )
         {
             return Err(bad("unknown kind"));
@@ -756,7 +757,7 @@ impl Hub {
                 let r = rt.owner_cancel(&id).await?;
                 Ok(json!({"state": r["state"], "confirmed": r["confirmed"]}))
             }
-            "process" | "test" | "debug" | "chat_task" | "eval_kernel" | "eval_cell" => {
+            "process" | "test" | "debug" | "chat_task" | "eval_kernel" | "eval_cell" | "asset" => {
                 let r = self
                     .internal_call(
                         "operations_stop",
