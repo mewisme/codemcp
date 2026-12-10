@@ -28,6 +28,7 @@ Upstream builds with a nightly compiler; CodeMCP builds with the pinned stable (
 
 - `xutf`: the nightly-only `core::simd` is replaced by a scalar stand-in (`crates/shell-xutf/src/psimd.rs`); the crate's own test suite passes on stable.
 - `CommandExt::setsid` (unstable) is replaced by `pre_exec` + `setsid(2)` (`crates/shell-utils/src/host.rs`), the same call std makes.
+- A fixture path in `minimizer/defs/xcodebuild.toml` that the release gate flags as a macOS user directory is rewritten to a neutral one.
 - One `const fn` that called a method only const on newer compilers is no longer `const` (`bash/vm/proc.rs`).
 - oh-my-pi's in-process `git` layers and the `omp-vcs` crate are removed: `git` is always the external executable (`crates/shell-engine/src/git/mod.rs`, `tools/mod.rs`).
 - Utilities not curated for CodeMCP (perl, rsync, tar, watchexec, open, ast-grep) and their dependencies are removed. Remaining optional utilities are enabled one by one in `crates/shell-engine/Cargo.toml`.
