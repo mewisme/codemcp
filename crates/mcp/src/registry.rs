@@ -32,6 +32,157 @@ pub struct ResourceDef {
     pub mime_type: &'static str,
 }
 
+/// Completion candidates for one template argument: given the text typed so far, returns at most a bounded number of
+/// values. It must be cheap and side-effect free and may only return values every caller with the `read` scope may see.
+pub type Completer = fn(argument: &str, typed: &str) -> Vec<String>;
+
+/// A parameterized resource: `codemcp://kind/literal/{param}/{+rest}`. `{param}` matches one path segment and
+/// `{+rest}` (last only) one or more. A template declares a shape; it says nothing about which objects exist.
+#[derive(Debug, Clone)]
+pub struct ResourceTemplateDef {
+    /// The URI template.
+    pub uri_template: &'static str,
+    /// Name.
+    pub name: &'static str,
+    /// Description.
+    pub description: &'static str,
+    /// MIME type of the content.
+    pub mime_type: &'static str,
+    /// Candidates for its arguments, when it can offer any without asking anything.
+    pub completer: Option<Completer>,
+}
+
+/// How a URI matched the registry.
+#[derive(Debug, Clone, Copy)]
+pub enum ResourceMatch<'a> {
+    /// A registered fixed resource.
+    Fixed(&'a ResourceDef),
+    /// An instance of a registered template.
+    Template(&'a ResourceTemplateDef),
+}
+
+/// Longest accepted resource URI, in bytes.
+pub const MAX_RESOURCE_URI_BYTES: usize = 256;
+const SCHEME: &str = "codemcp://";
+
+fn plain_segment(s: &str) -> bool {
+    !s.is_empty()
+        && s.len() <= 128
+        && s != "."
+        && s != ".."
+        && s.bytes()
+            .all(|b| b.is_ascii_alphanumeric() || matches!(b, b'.' | b'_' | b':' | b'-'))
+}
+
+/// Splits a reference into kind and segments under the strict grammar: ASCII names only, no percent-encoding, query,
+/// fragment, backslash, `@`, control character or empty segment. The root `codemcp://` has an empty kind. The same
+/// grammar guards `resource_read` in the workspace host (`workspace/resource-uri.ts`).
+pub fn parse_resource_uri(uri: &str) -> Option<(&str, Vec<&str>)> {
+    if uri.is_empty() || uri.len() > MAX_RESOURCE_URI_BYTES {
+        return None;
+    }
+    if uri == SCHEME {
+        return Some(("", Vec::new()));
+    }
+    let rest = uri.strip_prefix(SCHEME)?;
+    let (kind, path) = match rest.split_once('/') {
+        Some((k, p)) => (k, Some(p)),
+        None => (rest, None),
+    };
+    if kind.is_empty() || !kind.bytes().all(|b| b.is_ascii_lowercase()) {
+        return None;
+    }
+    let segments: Vec<&str> = path.map_or_else(Vec::new, |p| p.split('/').collect());
+    segments
+        .iter()
+        .all(|s| plain_segment(s))
+        .then_some((kind, segments))
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+enum Part {
+    Lit(String),
+    Param { name: String, rest: bool },
+}
+
+fn compile_template(t: &str) -> Result<(String, Vec<Part>), String> {
+    let rest = t
+        .strip_prefix(SCHEME)
+        .ok_or_else(|| format!("template {t} is not a codemcp:// URI"))?;
+    let mut it = rest.split('/');
+    let kind = it.next().unwrap_or("");
+    if kind.is_empty() || !kind.bytes().all(|b| b.is_ascii_lowercase()) {
+        return Err(format!("template {t} has no plain kind"));
+    }
+    let raw: Vec<&str> = it.collect();
+    let mut parts = Vec::with_capacity(raw.len());
+    for (i, p) in raw.iter().enumerate() {
+        if let Some(inner) = p.strip_prefix('{').and_then(|x| x.strip_suffix('}')) {
+            let (rest_param, name) = inner
+                .strip_prefix('+')
+                .map_or((false, inner), |n| (true, n));
+            let ok = name.chars().next().is_some_and(|c| c.is_ascii_alphabetic())
+                && name.chars().all(|c| c.is_ascii_alphanumeric());
+            if !ok || (rest_param && i + 1 != raw.len()) {
+                return Err(format!("template {t}: bad parameter {p}"));
+            }
+            parts.push(Part::Param {
+                name: name.to_owned(),
+                rest: rest_param,
+            });
+        } else if plain_segment(p) {
+            parts.push(Part::Lit((*p).to_owned()));
+        } else {
+            return Err(format!("template {t}: bad literal {p}"));
+        }
+    }
+    Ok((kind.to_owned(), parts))
+}
+
+fn matches_template(kind: &str, parts: &[Part], uri_kind: &str, segments: &[&str]) -> bool {
+    if kind != uri_kind {
+        return false;
+    }
+    for (i, p) in parts.iter().enumerate() {
+        match p {
+            Part::Lit(l) => {
+                if segments.get(i) != Some(&l.as_str()) {
+                    return false;
+                }
+            }
+            Part::Param { rest: true, .. } => return segments.len() > i,
+            Part::Param { .. } => {
+                if segments.get(i).is_none() {
+                    return false;
+                }
+            }
+        }
+    }
+    segments.len() == parts.len()
+}
+
+fn templates_overlap(a: &(String, Vec<Part>), b: &(String, Vec<Part>)) -> bool {
+    if a.0 != b.0 {
+        return false;
+    }
+    for i in 0..a.1.len().max(b.1.len()) {
+        let (Some(x), Some(y)) = (a.1.get(i), b.1.get(i)) else {
+            return false;
+        };
+        if matches!(x, Part::Param { rest: true, .. })
+            || matches!(y, Part::Param { rest: true, .. })
+        {
+            return true;
+        }
+        if let (Part::Lit(l), Part::Lit(m)) = (x, y)
+            && l != m
+        {
+            return false;
+        }
+    }
+    true
+}
+
 /// One argument a prompt accepts. Values are always strings.
 #[derive(Debug, Clone)]
 pub struct PromptArgDef {
@@ -128,6 +279,7 @@ struct Compiled {
 pub struct Registry {
     tools: Vec<Compiled>,
     resources: Vec<ResourceDef>,
+    templates: Vec<(ResourceTemplateDef, String, Vec<Part>)>,
     prompts: Vec<PromptDef>,
 }
 
@@ -150,8 +302,67 @@ impl Registry {
         Ok(Self {
             tools: out,
             resources,
+            templates: Vec::new(),
             prompts: Vec::new(),
         })
+    }
+
+    /// Registers resource templates and checks every resource definition: fixed URIs must be well formed and unique,
+    /// templates well formed and unable to match the same URI as another template. (A fixed URI may be an instance of
+    /// a template: fixed matches win.)
+    pub fn with_resource_templates(
+        mut self,
+        templates: Vec<ResourceTemplateDef>,
+    ) -> Result<Self, String> {
+        let mut fixed = std::collections::BTreeSet::new();
+        for r in &self.resources {
+            if parse_resource_uri(r.uri).is_none() || !fixed.insert(r.uri) {
+                return Err(format!("resource {} is malformed or duplicated", r.uri));
+            }
+        }
+        let mut out: Vec<(ResourceTemplateDef, String, Vec<Part>)> = Vec::new();
+        for t in templates {
+            let (kind, parts) = compile_template(t.uri_template)?;
+            for (_, k, p) in &out {
+                if templates_overlap(&(kind.clone(), parts.clone()), &(k.clone(), p.clone())) {
+                    return Err(format!("ambiguous resource template {}", t.uri_template));
+                }
+            }
+            out.push((t, kind, parts));
+        }
+        self.templates = out;
+        Ok(self)
+    }
+
+    /// Resource templates in registration order.
+    pub fn resource_templates(&self) -> impl Iterator<Item = &ResourceTemplateDef> {
+        self.templates.iter().map(|(t, _, _)| t)
+    }
+
+    /// Finds the registration a URI belongs to: an exact fixed resource first, then an anchored template match.
+    /// Anything outside the strict grammar matches nothing.
+    pub fn match_resource(&self, uri: &str) -> Option<ResourceMatch<'_>> {
+        let (kind, segments) = parse_resource_uri(uri)?;
+        if let Some(r) = self.resources.iter().find(|r| r.uri == uri) {
+            return Some(ResourceMatch::Fixed(r));
+        }
+        self.templates
+            .iter()
+            .find(|(_, k, p)| matches_template(k, p, kind, &segments))
+            .map(|(t, _, _)| ResourceMatch::Template(t))
+    }
+
+    /// Whether any template offers completion.
+    pub fn has_completions(&self) -> bool {
+        self.templates.iter().any(|(t, _, _)| t.completer.is_some())
+    }
+
+    /// Looks a template up by its exact declaration.
+    pub fn resource_template(&self, uri_template: &str) -> Option<&ResourceTemplateDef> {
+        self.templates
+            .iter()
+            .map(|(t, _, _)| t)
+            .find(|t| t.uri_template == uri_template)
     }
 
     /// Adds the prompt templates, rejecting duplicates and malformed definitions.
@@ -222,7 +433,7 @@ impl Registry {
 
     /// Whether any resources are registered.
     pub fn has_resources(&self) -> bool {
-        !self.resources.is_empty()
+        !self.resources.is_empty() || !self.templates.is_empty()
     }
 
     /// Whether any tools are registered.

@@ -16,8 +16,9 @@ mod server;
 mod session;
 
 pub use registry::{
-    MAX_PROMPT_ARG_BYTES, MAX_PROMPT_ARGS_TOTAL_BYTES, PromptArgDef, PromptDef, Registry,
-    ResourceDef, ToolDef,
+    Completer, MAX_PROMPT_ARG_BYTES, MAX_PROMPT_ARGS_TOTAL_BYTES, MAX_RESOURCE_URI_BYTES,
+    PromptArgDef, PromptDef, Registry, ResourceDef, ResourceMatch, ResourceTemplateDef, ToolDef,
+    parse_resource_uri,
 };
 pub use server::{
     Backend, BoxFuture, CallCtx, Era, HeaderView, Ingress, McpServer, PromptOutput, Reply, TaskOp,

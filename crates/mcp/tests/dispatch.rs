@@ -10,6 +10,7 @@ use std::sync::atomic::{AtomicUsize, Ordering};
 
 struct TestBackend {
     calls: AtomicUsize,
+    reads: AtomicUsize,
     tasks: bool,
 }
 
@@ -73,7 +74,20 @@ impl Backend for TestBackend {
         _ctx: &'a CallCtx,
         uri: &'a str,
     ) -> BoxFuture<'a, Result<Vec<Value>, ToolFailure>> {
+        self.reads.fetch_add(1, Ordering::Relaxed);
         Box::pin(async move {
+            if uri.ends_with("/missing") {
+                return Err(ToolFailure {
+                    code: "InvalidRequest".into(),
+                    message: "no such object (maybe another caller's)".into(),
+                });
+            }
+            if uri.ends_with("/boom") {
+                return Err(ToolFailure {
+                    code: "Internal".into(),
+                    message: "backing store failed".into(),
+                });
+            }
             Ok(vec![
                 json!({"uri": uri, "mimeType": "application/json", "text": "{}"}),
             ])
@@ -88,6 +102,7 @@ fn server() -> (McpServer, Arc<TestBackend>) {
 fn server_with(tasks: bool) -> (McpServer, Arc<TestBackend>) {
     let backend = Arc::new(TestBackend {
         calls: AtomicUsize::new(0),
+        reads: AtomicUsize::new(0),
         tasks,
     });
     let reg = Registry::new(
@@ -848,4 +863,536 @@ async fn only_the_openai_tunnel_may_stand_a_chatgpt_conversation_id_in_for_the_s
         via_local.body.unwrap()["result"]["structuredContent"]["session"],
         Value::Null
     );
+}
+
+fn complete_topics(argument: &str, typed: &str) -> Vec<String> {
+    if argument != "topic" {
+        return Vec::new();
+    }
+    (0..150)
+        .map(|i| format!("guide-{i:03}"))
+        .chain(["other".to_owned()])
+        .filter(|g| g.starts_with(typed))
+        .collect()
+}
+
+fn templated(complete: bool) -> (McpServer, Arc<TestBackend>) {
+    let backend = Arc::new(TestBackend {
+        calls: AtomicUsize::new(0),
+        reads: AtomicUsize::new(0),
+        tasks: false,
+    });
+    let reg = Registry::new(
+        vec![ToolDef {
+            name: "echo",
+            title: "Echo",
+            description: "echo",
+            input_schema: json!({"type":"object"}),
+            category: Category::Read,
+        }],
+        vec![
+            ResourceDef {
+                uri: "codemcp://",
+                name: "index",
+                description: "index",
+                mime_type: "text/markdown",
+            },
+            ResourceDef {
+                uri: "codemcp://git/diff",
+                name: "diff",
+                description: "diff",
+                mime_type: "text/x-diff",
+            },
+            ResourceDef {
+                uri: "codemcp://help/index",
+                name: "help",
+                description: "help",
+                mime_type: "text/markdown",
+            },
+        ],
+    )
+    .unwrap()
+    .with_resource_templates(vec![
+        ResourceTemplateDef {
+            uri_template: "codemcp://processes/{processId}",
+            name: "process",
+            description: "p",
+            mime_type: "application/json",
+            completer: None,
+        },
+        ResourceTemplateDef {
+            uri_template: "codemcp://processes/{processId}/output",
+            name: "output",
+            description: "o",
+            mime_type: "text/plain",
+            completer: None,
+        },
+        ResourceTemplateDef {
+            uri_template: "codemcp://skills/{name}/{+path}",
+            name: "skill file",
+            description: "f",
+            mime_type: "text/plain",
+            completer: None,
+        },
+        ResourceTemplateDef {
+            uri_template: "codemcp://help/{+topic}",
+            name: "help",
+            description: "h",
+            mime_type: "text/markdown",
+            completer: complete.then_some(complete_topics as Completer),
+        },
+    ])
+    .unwrap();
+    (
+        McpServer::new(reg, backend.clone(), "codemcp-test", "9.9.9", "hello"),
+        backend,
+    )
+}
+
+#[tokio::test]
+async fn fixed_resources_and_templates_are_listed_apart_in_both_eras() {
+    let (s, _) = templated(false);
+    let m = s
+        .handle(&ing(None), &modern("resources/list", json!({})))
+        .await
+        .body
+        .unwrap();
+    let uris: Vec<_> = m["result"]["resources"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|r| r["uri"].as_str().unwrap())
+        .collect();
+    assert_eq!(
+        uris,
+        ["codemcp://", "codemcp://git/diff", "codemcp://help/index"]
+    );
+    assert_eq!(m["result"]["ttlMs"], 60_000);
+    let t = s
+        .handle(&ing(None), &modern("resources/templates/list", json!({})))
+        .await
+        .body
+        .unwrap();
+    let tpl: Vec<_> = t["result"]["resourceTemplates"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|r| r["uriTemplate"].as_str().unwrap())
+        .collect();
+    assert_eq!(
+        tpl,
+        [
+            "codemcp://processes/{processId}",
+            "codemcp://processes/{processId}/output",
+            "codemcp://skills/{name}/{+path}",
+            "codemcp://help/{+topic}"
+        ]
+    );
+    assert_eq!(
+        t["result"]["resourceTemplates"][1]["mimeType"],
+        "text/plain"
+    );
+    let (sid, _) = legacy_session(&s, "2025-06-18").await;
+    let l = s
+        .handle(
+            &ing(Some(&sid)),
+            &legacy("resources/templates/list", json!({})),
+        )
+        .await
+        .body
+        .unwrap();
+    assert_eq!(
+        l["result"]["resourceTemplates"].as_array().unwrap().len(),
+        4
+    );
+    assert!(
+        l["result"].get("ttlMs").is_none(),
+        "the legacy era carries no caching hints"
+    );
+}
+
+#[tokio::test]
+async fn a_read_needs_a_registered_fixed_resource_or_an_anchored_template_instance() {
+    let (s, backend) = templated(false);
+    for ok_uri in [
+        "codemcp://",
+        "codemcp://git/diff",
+        "codemcp://processes/p1",
+        "codemcp://processes/p1/output",
+        "codemcp://skills/release/a/b/c.md",
+        "codemcp://help/agents/managed",
+    ] {
+        let r = s
+            .handle(
+                &ing(None),
+                &modern("resources/read", json!({"uri": ok_uri})),
+            )
+            .await
+            .body
+            .unwrap();
+        assert_eq!(r["result"]["contents"][0]["uri"], ok_uri, "{ok_uri}");
+    }
+    let before = backend.reads.load(Ordering::Relaxed);
+    for bad_uri in [
+        "codemcp://processes",
+        "codemcp://processes/p1/stdin",
+        "codemcp://processes/p1/output/x",
+        "codemcp://processes/p%31",
+        "codemcp://processes/%2e%2e/output",
+        "codemcp://processes/../output",
+        "codemcp://processes//output",
+        "codemcp://processes/p1?x=1",
+        "codemcp://processes/p1#x",
+        "codemcp://processes/p\\1",
+        "codemcp://processes/p1/",
+        "codemcp://skills/release",
+        "codemcp://git/diff/extra",
+        "codemcp://git/{x}",
+        "codemcp:///",
+        "codemcp://Git/diff",
+        "CODEMCP://git/diff",
+        "codemcp://user@host/x",
+        "codemcp://processes/p\u{0}1",
+        "codemcp://processes/p\u{202e}1",
+        "file:///etc/passwd",
+        "http://127.0.0.1/",
+        "",
+    ] {
+        let r = s
+            .handle(
+                &ing(None),
+                &modern("resources/read", json!({"uri": bad_uri})),
+            )
+            .await;
+        assert_eq!(error_code(&r), -32602, "{bad_uri:?}");
+    }
+    let long = format!("codemcp://processes/{}", "a".repeat(300));
+    assert_eq!(
+        error_code(
+            &s.handle(&ing(None), &modern("resources/read", json!({"uri": long})))
+                .await
+        ),
+        -32602
+    );
+    assert_eq!(
+        backend.reads.load(Ordering::Relaxed),
+        before,
+        "a refused URI never reaches the backend"
+    );
+}
+
+#[tokio::test]
+async fn unknown_foreign_and_expired_objects_fail_alike_and_other_failures_stay_visible() {
+    let (s, _) = templated(false);
+    let missing = s
+        .handle(
+            &ing(None),
+            &modern(
+                "resources/read",
+                json!({"uri": "codemcp://processes/missing"}),
+            ),
+        )
+        .await;
+    let unmatched = s
+        .handle(
+            &ing(None),
+            &modern("resources/read", json!({"uri": "codemcp://nothing/x"})),
+        )
+        .await;
+    let mut a = missing.body.unwrap()["error"].clone();
+    let mut b = unmatched.body.unwrap()["error"].clone();
+    assert_eq!(a["message"], "resource not found");
+    assert!(a["data"]["uri"].is_string());
+    a["data"] = Value::Null;
+    b["data"] = Value::Null;
+    assert_eq!(a, b, "the backing store's wording never reaches the client");
+    let (sid, _) = legacy_session(&s, "2025-06-18").await;
+    let r = s
+        .handle(
+            &ing(Some(&sid)),
+            &legacy(
+                "resources/read",
+                json!({"uri": "codemcp://processes/missing"}),
+            ),
+        )
+        .await;
+    assert_eq!(error_code(&r), -32002);
+    let boom = s
+        .handle(
+            &ing(None),
+            &modern("resources/read", json!({"uri": "codemcp://processes/boom"})),
+        )
+        .await;
+    let msg = boom.body.unwrap()["error"]["message"]
+        .as_str()
+        .unwrap()
+        .to_owned();
+    assert!(msg.contains("Internal"), "{msg}");
+}
+
+#[tokio::test]
+async fn a_credential_without_the_read_scope_sees_and_reads_no_resources() {
+    let (s, backend) = templated(true);
+    let write_only = [Category::Write];
+    let scoped = Ingress {
+        scopes: Some(&write_only),
+        ..ing(None)
+    };
+    let list = s
+        .handle(&scoped, &modern("resources/list", json!({})))
+        .await
+        .body
+        .unwrap();
+    assert_eq!(list["result"]["resources"].as_array().unwrap().len(), 0);
+    let tpl = s
+        .handle(&scoped, &modern("resources/templates/list", json!({})))
+        .await
+        .body
+        .unwrap();
+    assert_eq!(
+        tpl["result"]["resourceTemplates"].as_array().unwrap().len(),
+        0
+    );
+    let r = s
+        .handle(
+            &scoped,
+            &modern("resources/read", json!({"uri": "codemcp://processes/p1"})),
+        )
+        .await
+        .body
+        .unwrap();
+    assert!(
+        r["error"]["message"]
+            .as_str()
+            .unwrap()
+            .contains("Forbidden")
+    );
+    let c = s
+        .handle(&scoped, &modern("completion/complete", json!({"ref": {"type": "ref/resource", "uri": "codemcp://help/{+topic}"}, "argument": {"name": "topic", "value": ""}})))
+        .await
+        .body
+        .unwrap();
+    assert!(
+        c["error"]["message"]
+            .as_str()
+            .unwrap()
+            .contains("Forbidden")
+    );
+    assert_eq!(backend.reads.load(Ordering::Relaxed), 0);
+}
+
+#[tokio::test]
+async fn completion_is_offered_only_when_a_template_can_answer_and_stays_bounded() {
+    let (none, _) = templated(false);
+    let d = none
+        .handle(&ing(None), &modern("server/discover", json!({})))
+        .await
+        .body
+        .unwrap();
+    assert!(d["result"]["capabilities"].get("completions").is_none());
+    assert_eq!(
+        error_code(
+            &none
+                .handle(&ing(None), &modern("completion/complete", json!({})))
+                .await
+        ),
+        -32601
+    );
+
+    let (s, _) = templated(true);
+    let d = s
+        .handle(&ing(None), &modern("server/discover", json!({})))
+        .await
+        .body
+        .unwrap();
+    assert!(d["result"]["capabilities"]["completions"].is_object());
+    let ask = |typed: &str, name: &str, uri: &str| {
+        modern(
+            "completion/complete",
+            json!({"ref": {"type": "ref/resource", "uri": uri}, "argument": {"name": name, "value": typed}}),
+        )
+    };
+    let r = s
+        .handle(&ing(None), &ask("", "topic", "codemcp://help/{+topic}"))
+        .await
+        .body
+        .unwrap();
+    let c = &r["result"]["completion"];
+    assert_eq!(
+        c["values"].as_array().unwrap().len(),
+        100,
+        "at most 100 candidates"
+    );
+    assert_eq!(c["total"], 151);
+    assert_eq!(c["hasMore"], true);
+    let r = s
+        .handle(&ing(None), &ask("oth", "topic", "codemcp://help/{+topic}"))
+        .await
+        .body
+        .unwrap();
+    assert_eq!(r["result"]["completion"]["values"], json!(["other"]));
+    let r = s
+        .handle(
+            &ing(None),
+            &ask("x", "processId", "codemcp://processes/{processId}"),
+        )
+        .await
+        .body
+        .unwrap();
+    assert_eq!(
+        r["result"]["completion"]["values"],
+        json!([]),
+        "a template without a completer reveals nothing"
+    );
+    let r = s
+        .handle(&ing(None), &ask("x", "topic", "codemcp://help/index"))
+        .await
+        .body
+        .unwrap();
+    assert_eq!(r["result"]["completion"]["values"], json!([]));
+    let long = "a".repeat(300);
+    assert_eq!(
+        error_code(
+            &s.handle(&ing(None), &ask(&long, "topic", "codemcp://help/{+topic}"))
+                .await
+        ),
+        -32602
+    );
+    let prompt = modern(
+        "completion/complete",
+        json!({"ref": {"type": "ref/prompt", "name": "x"}, "argument": {"name": "a", "value": ""}}),
+    );
+    assert_eq!(error_code(&s.handle(&ing(None), &prompt).await), -32602);
+}
+
+#[tokio::test]
+async fn subscriptions_and_list_changes_are_not_advertised_or_accepted() {
+    let (s, _) = templated(true);
+    let d = s
+        .handle(&ing(None), &modern("server/discover", json!({})))
+        .await
+        .body
+        .unwrap();
+    assert_eq!(
+        d["result"]["capabilities"]["resources"],
+        json!({"subscribe": false, "listChanged": false})
+    );
+    for m in ["subscriptions/listen", "resources/subscribe"] {
+        assert_eq!(
+            error_code(
+                &s.handle(&ing(None), &modern(m, json!({"uri": "codemcp://git/diff"})))
+                    .await
+            ),
+            -32601,
+            "{m}"
+        );
+    }
+    let (sid, _) = legacy_session(&s, "2025-06-18").await;
+    for m in ["resources/subscribe", "resources/unsubscribe"] {
+        assert_eq!(
+            error_code(
+                &s.handle(
+                    &ing(Some(&sid)),
+                    &legacy(m, json!({"uri": "codemcp://git/diff"}))
+                )
+                .await
+            ),
+            -32601,
+            "{m}"
+        );
+    }
+}
+
+#[test]
+fn the_registry_rejects_malformed_duplicate_and_ambiguous_resource_definitions() {
+    let tools = || {
+        vec![ToolDef {
+            name: "echo",
+            title: "Echo",
+            description: "echo",
+            input_schema: json!({"type":"object"}),
+            category: Category::Read,
+        }]
+    };
+    let fixed = |uri| {
+        vec![ResourceDef {
+            uri,
+            name: "x",
+            description: "x",
+            mime_type: "text/plain",
+        }]
+    };
+    let tpl = |t| ResourceTemplateDef {
+        uri_template: t,
+        name: "t",
+        description: "t",
+        mime_type: "text/plain",
+        completer: None,
+    };
+    for malformed in [
+        "codemcp://a/%2e",
+        "http://x/y",
+        "codemcp://a//b",
+        "codemcp://a/b?c",
+        "codemcp://A/b",
+    ] {
+        assert!(
+            Registry::new(tools(), fixed(malformed))
+                .unwrap()
+                .with_resource_templates(vec![])
+                .is_err(),
+            "{malformed}"
+        );
+    }
+    let dup = vec![
+        ResourceDef {
+            uri: "codemcp://a/b",
+            name: "x",
+            description: "x",
+            mime_type: "text/plain",
+        },
+        ResourceDef {
+            uri: "codemcp://a/b",
+            name: "y",
+            description: "y",
+            mime_type: "text/plain",
+        },
+    ];
+    assert!(
+        Registry::new(tools(), dup)
+            .unwrap()
+            .with_resource_templates(vec![])
+            .is_err()
+    );
+    let r = || Registry::new(tools(), vec![]).unwrap();
+    assert!(
+        r().with_resource_templates(vec![tpl("codemcp://a/{x}"), tpl("codemcp://a/{y}")])
+            .is_err()
+    );
+    assert!(
+        r().with_resource_templates(vec![tpl("codemcp://a/{x}"), tpl("codemcp://a/b")])
+            .is_err()
+    );
+    assert!(
+        r().with_resource_templates(vec![tpl("codemcp://a/{+x}"), tpl("codemcp://a/b/c")])
+            .is_err()
+    );
+    assert!(
+        r().with_resource_templates(vec![tpl("codemcp://a/{+x}/b")])
+            .is_err()
+    );
+    assert!(
+        r().with_resource_templates(vec![tpl("codemcp://a/{x y}")])
+            .is_err()
+    );
+    assert!(
+        r().with_resource_templates(vec![
+            tpl("codemcp://a/{x}"),
+            tpl("codemcp://a/{x}/b"),
+            tpl("codemcp://b/{x}")
+        ])
+        .is_ok()
+    );
+    assert_eq!(parse_resource_uri("codemcp://a/b").unwrap().0, "a");
+    assert!(parse_resource_uri(&format!("codemcp://a/{}", "b".repeat(300))).is_none());
 }

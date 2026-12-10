@@ -269,6 +269,9 @@ impl McpServer {
         if self.registry.has_prompts() {
             c.insert("prompts".into(), json!({"listChanged": false}));
         }
+        if self.registry.has_completions() {
+            c.insert("completions".into(), json!({}));
+        }
         Value::Object(c)
     }
 
@@ -426,22 +429,37 @@ impl McpServer {
                 if let Some(r) = bad_cursor(&id, params) {
                     return r;
                 }
-                let list: Vec<Value> = self
-                    .registry
-                    .resources()
-                    .iter()
-                    .map(|r| json!({"uri": r.uri, "name": r.name, "description": r.description, "mimeType": r.mime_type}))
-                    .collect();
+                // Resources need the `read` scope; a credential without it sees none, like it sees no tools it may not call.
+                let list: Vec<Value> = if ctx.allows(Category::Read) {
+                    self.registry
+                        .resources()
+                        .iter()
+                        .map(|r| json!({"uri": r.uri, "name": r.name, "description": r.description, "mimeType": r.mime_type}))
+                        .collect()
+                } else {
+                    Vec::new()
+                };
                 ok(id, cacheable(json!({"resources": list}), era))
             }
             "resources/templates/list" if self.registry.has_resources() => {
                 if let Some(r) = bad_cursor(&id, params) {
                     return r;
                 }
-                ok(id, cacheable(json!({"resourceTemplates": []}), era))
+                let list: Vec<Value> = if ctx.allows(Category::Read) {
+                    self.registry
+                        .resource_templates()
+                        .map(|t| json!({"uriTemplate": t.uri_template, "name": t.name, "description": t.description, "mimeType": t.mime_type}))
+                        .collect()
+                } else {
+                    Vec::new()
+                };
+                ok(id, cacheable(json!({"resourceTemplates": list}), era))
             }
             "resources/read" if self.registry.has_resources() => {
                 self.resources_read(&ctx, id, params, era).await
+            }
+            "completion/complete" if self.registry.has_completions() => {
+                self.completion_complete(&ctx, id, params, era)
             }
             _ => not_found(id),
         }
@@ -783,21 +801,81 @@ impl McpServer {
                 None,
             );
         }
-        if !self.registry.resources().iter().any(|r| r.uri == uri) {
-            // `-32002` before 2026-07-28, `-32602` afterwards.
+        // `-32002` before 2026-07-28, `-32602` afterwards.
+        let not_found = |id: Value| {
             let code = if era == Era::Legacy { -32002 } else { -32602 };
-            return err(
+            err(
                 200,
                 id,
                 code,
                 "resource not found",
                 Some(json!({"uri": uri})),
-            );
+            )
+        };
+        if self.registry.match_resource(uri).is_none() {
+            return not_found(id);
         }
         match self.backend.read_resource(ctx, uri).await {
             Ok(contents) => ok(id, cacheable(json!({"contents": contents}), era)),
+            // An unknown, expired and another caller's object all fail as InvalidRequest in the backing store and must
+            // look the same here.
+            Err(f) if f.code == "InvalidRequest" => not_found(id),
             Err(f) => err(200, id, -32603, &format!("{}: {}", f.code, f.message), None),
         }
+    }
+
+    /// `completion/complete` for a resource template argument: bounded, read-only candidates the template itself offers.
+    fn completion_complete(&self, ctx: &CallCtx, id: Value, params: &Value, era: Era) -> Reply {
+        if !ctx.allows(Category::Read) {
+            return err(
+                200,
+                id,
+                -32603,
+                "Forbidden: this credential may not read resources",
+                None,
+            );
+        }
+        let r = params.get("ref");
+        let (Some("ref/resource"), Some(template)) = (
+            r.and_then(|r| r.get("type")).and_then(Value::as_str),
+            r.and_then(|r| r.get("uri")).and_then(Value::as_str),
+        ) else {
+            return err(200, id, -32602, "only ref/resource can be completed", None);
+        };
+        let arg = params.get("argument");
+        let (Some(name), Some(typed)) = (
+            arg.and_then(|a| a.get("name")).and_then(Value::as_str),
+            arg.and_then(|a| a.get("value")).and_then(Value::as_str),
+        ) else {
+            return err(
+                200,
+                id,
+                -32602,
+                "argument name and value are required",
+                None,
+            );
+        };
+        if typed.len() > MAX_COMPLETION_INPUT_BYTES {
+            return err(200, id, -32602, "argument value is too long", None);
+        }
+        let mut values = self
+            .registry
+            .resource_template(template)
+            .and_then(|t| t.completer)
+            .map(|f| f(name, typed))
+            .unwrap_or_default();
+        values.sort();
+        values.dedup();
+        let total = values.len();
+        values.truncate(MAX_COMPLETION_VALUES);
+        let has_more = total > values.len();
+        ok(
+            id,
+            with_type(
+                json!({"completion": {"values": values, "total": total, "hasMore": has_more}}),
+                era,
+            ),
+        )
     }
 }
 
@@ -808,6 +886,11 @@ fn declares_tasks(meta: Option<&Map<String, Value>>) -> bool {
         .and_then(|e| e.get(TASKS_EXTENSION))
         .is_some_and(Value::is_object)
 }
+
+/// At most this many completion candidates are returned (the specification's own cap).
+const MAX_COMPLETION_VALUES: usize = 100;
+/// Longest accepted partially typed value, in bytes.
+const MAX_COMPLETION_INPUT_BYTES: usize = 256;
 
 const TASKS_EXTENSION: &str = "io.modelcontextprotocol/tasks";
 
