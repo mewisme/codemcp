@@ -153,6 +153,10 @@ pub fn safe_summary(tool: &str, args: &Value) -> String {
             .and_then(|c| c.split_whitespace().next())
             .map(|p| p.rsplit(['/', '\\']).next().unwrap_or(p))
             .filter(|p| !p.contains('=') && p.len() <= 40 && p.chars().all(|c| !c.is_control())),
+        "eval" => args
+            .get("language")
+            .and_then(Value::as_str)
+            .filter(|l| matches!(*l, "py" | "js" | "ts")),
         _ => None,
     };
     match program {
@@ -288,7 +292,10 @@ fn stored_output(o: &Value) -> Option<Value> {
 
 fn host_view(r: &Value, s: &Scope) -> Option<Value> {
     let kind = r.get("kind")?.as_str()?;
-    if !matches!(kind, "process" | "test" | "debug" | "chat_task") {
+    if !matches!(
+        kind,
+        "process" | "test" | "debug" | "chat_task" | "eval_kernel" | "eval_cell"
+    ) {
         return None;
     }
     let state = r.get("state")?.as_str()?;
@@ -599,7 +606,15 @@ impl Hub {
         if let Some(k) = kind
             && !matches!(
                 k,
-                "call" | "process" | "test" | "debug" | "browser" | "chat_task" | "managed_agent"
+                "call"
+                    | "process"
+                    | "test"
+                    | "debug"
+                    | "browser"
+                    | "chat_task"
+                    | "managed_agent"
+                    | "eval_kernel"
+                    | "eval_cell"
             )
         {
             return Err(bad("unknown kind"));
@@ -740,7 +755,7 @@ impl Hub {
                 let r = rt.owner_cancel(&id).await?;
                 Ok(json!({"state": r["state"], "confirmed": r["confirmed"]}))
             }
-            "process" | "test" | "debug" | "chat_task" => {
+            "process" | "test" | "debug" | "chat_task" | "eval_kernel" | "eval_cell" => {
                 let r = self
                     .internal_call(
                         "operations_stop",

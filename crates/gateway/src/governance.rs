@@ -27,7 +27,13 @@ pub fn needs_approval(category: Category, tool: &str) -> bool {
 pub fn is_own_stop(tool: &str) -> bool {
     matches!(
         tool,
-        "agent_cancel" | "browser_close" | "process_cancel" | "test_cancel" | "experiment_cancel"
+        "agent_cancel"
+            | "browser_close"
+            | "process_cancel"
+            | "test_cancel"
+            | "experiment_cancel"
+            | "eval_interrupt"
+            | "eval_reset"
     )
 }
 
@@ -226,6 +232,7 @@ pub fn review(tool: &str, args: &Value) -> Result<(), String> {
         "ast_grammar_install" => fits("the language", s("language"), 32),
         "git_commit_apply" => fits("the plan id", s("planId"), 128),
         "debug_evaluate" => fits("the expression", s("expression"), 1500),
+        "eval" => review_eval(args),
         "debug_breakpoint_add" => {
             fits("the path", s("path"), 4096)?;
             fits("the condition", s("condition"), 500)?;
@@ -256,6 +263,101 @@ pub fn review(tool: &str, args: &Value) -> Result<(), String> {
         "agent_spawn" => Ok(()),
         _ => Ok(()),
     }
+}
+
+/// Combinations of `eval` arguments the schema cannot express: a throw-away kernel has no session to name or reset.
+pub fn eval_args_problem(args: &Value) -> Option<&'static str> {
+    if args.get("persistent").and_then(Value::as_bool) != Some(false) {
+        return None;
+    }
+    if args.get("sessionId").is_some() {
+        return Some(
+            "sessionId cannot be combined with persistent=false: a throw-away kernel has no session",
+        );
+    }
+    if args.get("reset").and_then(Value::as_bool) == Some(true) {
+        return Some(
+            "reset cannot be combined with persistent=false: a throw-away kernel always starts fresh",
+        );
+    }
+    None
+}
+
+/// The approval of a code cell shows all of it (see `approval_preview`), so a cell that cannot be shown completely, or that
+/// hides characters that would make the shown text differ from the text that runs, is refused instead of asked about.
+fn review_eval(args: &Value) -> Result<(), String> {
+    let s = |k: &str| args.get(k).and_then(Value::as_str).unwrap_or("");
+    if !matches!(s("language"), "py" | "js" | "ts") {
+        return Err("language must be py, js or ts".to_owned());
+    }
+    let code = s("code");
+    if code.is_empty() {
+        return Err("the code is empty".to_owned());
+    }
+    if code.len() > MAX_PREVIEW_BYTES {
+        return Err(format!(
+            "the code is larger than {} KiB and cannot be shown completely in the approval prompt; split it into smaller cells",
+            MAX_PREVIEW_BYTES / 1024
+        ));
+    }
+    // A carriage return is shown faithfully by the preview editor; every other control, zero-width and bidirectional
+    // formatting character could make the shown text differ from what runs.
+    if code.chars().any(|c| c != '\r' && suspicious(c)) {
+        return Err("the code contains control or bidirectional formatting characters that cannot be shown faithfully".to_owned());
+    }
+    if s("title").chars().count() > 120 || s("title").chars().any(suspicious) {
+        return Err("the title is too long or contains control characters".to_owned());
+    }
+    eval_args_problem(args).map_or(Ok(()), |m| Err(m.to_owned()))
+}
+
+/// Prompt lines of an `eval` call: what kind of code, the trust statement, how the kernel is used and the code itself.
+fn eval_summary(args: &Value) -> Vec<String> {
+    let s = |k: &str| args.get(k).and_then(Value::as_str).unwrap_or("");
+    let root = args.get("root").and_then(Value::as_u64).unwrap_or(0);
+    let (lang, runtime) = match s("language") {
+        "py" => ("Python", "python"),
+        "js" => ("JavaScript", "bun"),
+        "ts" => ("TypeScript", "bun"),
+        other => (other, "unknown"),
+    };
+    let code = s("code");
+    let shown = if code.chars().count() <= 4000 {
+        code.to_owned()
+    } else {
+        format!(
+            "{} ⟦the remaining {} characters are in the full preview⟧",
+            clip(code, 1500),
+            code.chars().count().saturating_sub(1500)
+        )
+    };
+    let kernel = if args.get("persistent").and_then(Value::as_bool) == Some(false) {
+        "a throw-away kernel (nothing is kept)".to_owned()
+    } else {
+        format!(
+            "session {}{}",
+            if s("sessionId").is_empty() {
+                "default"
+            } else {
+                s("sessionId")
+            },
+            if args.get("reset").and_then(Value::as_bool) == Some(true) {
+                ", restarted with fresh globals first"
+            } else {
+                " (globals persist between cells)"
+            }
+        )
+    };
+    vec![
+        format!("Run {lang} code on the {runtime} runtime in {kernel}"),
+        "ARBITRARY CODE, NOT A SANDBOX: it runs with your user's rights and can read and write your files, start programs and use the network. Review the code below; the whole cell is in the preview.".to_owned(),
+        format!("Workspace root index: {root}"),
+        format!(
+            "Timeout: {} ms",
+            args.get("timeoutMs").and_then(Value::as_u64).unwrap_or(120_000)
+        ),
+        format!("Code ({} bytes, sha256 {}…):\n{shown}", code.len(), short_hash(code)),
+    ]
 }
 
 /// The stored object an approval is about, so the editor can show it (host-side proposals and plans are invisible to the gateway).
@@ -345,6 +447,9 @@ pub fn grant_label(tool: &str, args: &Value) -> Option<&'static str> {
         "run_command" | "process_start" | "test_run" => {
             Some("Allow this exact command for the session")
         }
+        // The exact code is what runs, so only the identical cell is covered; the grant is for this tool alone and never
+        // for anything the code might ask other tools to do.
+        "eval" => Some("Allow this exact code for the session"),
         // A proposal's files are known only to the workspace host, so every apply is asked about on its own.
         "edit_apply" | "git_commit_apply" => None,
         // Running code in the debuggee or starting a program is asked about every time.
@@ -380,7 +485,7 @@ pub fn grant_label(tool: &str, args: &Value) -> Option<&'static str> {
 fn grant_scope(tool: &str, args: &Value) -> String {
     let g = |k: &str| args.get(k).cloned().unwrap_or(Value::Null);
     match tool {
-        "run_command" | "process_start" | "test_run" | "browser_type" => args_hash(args),
+        "run_command" | "process_start" | "test_run" | "browser_type" | "eval" => args_hash(args),
         "debug_control" => args_hash(&json!([g("sessionId")])),
         "write_file" | "edit_file" | "edit_lines" | "delete_path" => {
             args_hash(&json!([g("path"), g("root")]))
@@ -524,6 +629,7 @@ fn summary_raw(tool: &str, args: &Value) -> Vec<String> {
             format!("Workspace root index: {root}"),
             "A debug session runs the program with the debugger attached.".to_owned(),
         ],
+        "eval" => eval_summary(args),
         "debug_adopt" => vec![
             format!("Let this client control the debug session {} that you started", s("sessionId")),
             "It can then step, continue, inspect variables and stop the session.".to_owned(),
@@ -1558,7 +1664,7 @@ mod tests {
                     );
                 }
                 _ => {
-                    let cancel = t.name.ends_with("_cancel") || t.name == "browser_close";
+                    let cancel = is_own_stop(t.name);
                     assert_eq!(asks, !cancel, "{} approval policy", t.name);
                 }
             }

@@ -1,0 +1,244 @@
+//! The eval tools through the real gateway: schema and review parity with the workspace host (one shared fixture), the
+//! approval the user sees, and which of the tools ask. The window is a labelled test double that answers `ui.approve` and
+//! `host.exec` the way the extension does; what is under test is the gateway's policy.
+#![allow(missing_docs)]
+
+mod common;
+
+use codemcp_gateway::governance::{
+    approval_preview, grant_label, is_own_stop, needs_approval, review, summary,
+};
+use codemcp_gateway::run::start;
+use codemcp_gateway::tools::{resources, tools};
+use codemcp_mcp::Registry;
+use codemcp_protocol::Category;
+use common::*;
+use serde_json::{Value, json};
+use std::sync::atomic::{AtomicU64, Ordering::Relaxed};
+use std::sync::{Arc, Mutex};
+
+/// Replaces `{"$repeat": [text, count]}` placeholders by the repeated text.
+fn expand(v: &Value) -> Value {
+    match v {
+        Value::Object(m) if m.len() == 1 && m.contains_key("$repeat") => {
+            let a = m["$repeat"].as_array().unwrap();
+            Value::String(
+                a[0].as_str()
+                    .unwrap()
+                    .repeat(usize::try_from(a[1].as_u64().unwrap()).unwrap()),
+            )
+        }
+        Value::Object(m) => Value::Object(m.iter().map(|(k, x)| (k.clone(), expand(x))).collect()),
+        Value::Array(a) => Value::Array(a.iter().map(expand).collect()),
+        other => other.clone(),
+    }
+}
+
+#[test]
+fn the_schema_and_the_review_accept_exactly_what_the_fixture_says() {
+    let fixture: Value = serde_json::from_slice(
+        &std::fs::read(concat!(
+            env!("CARGO_MANIFEST_DIR"),
+            "/tests/fixtures/eval-args.json"
+        ))
+        .unwrap(),
+    )
+    .unwrap();
+    let registry = Registry::new(tools(), resources()).unwrap();
+    for case in fixture["cases"].as_array().unwrap() {
+        let name = case["name"].as_str().unwrap();
+        let args = expand(&case["args"]);
+        let verdict = registry.validate("eval", &args).is_ok() && review("eval", &args).is_ok();
+        assert_eq!(verdict, case["valid"].as_bool().unwrap(), "{name}");
+    }
+}
+
+#[test]
+fn categories_and_who_asks_follow_the_rules_for_stopping_ones_own_work() {
+    let by_name = |n: &str| tools().into_iter().find(|t| t.name == n).unwrap();
+    assert_eq!(by_name("eval").category, Category::Execute);
+    assert_eq!(by_name("eval_sessions").category, Category::Read);
+    assert_eq!(by_name("eval_status").category, Category::Read);
+    assert_eq!(by_name("eval_interrupt").category, Category::Control);
+    assert_eq!(by_name("eval_reset").category, Category::Control);
+    assert!(needs_approval(Category::Execute, "eval"));
+    for t in ["eval_sessions", "eval_status"] {
+        assert!(!needs_approval(Category::Read, t));
+    }
+    for t in ["eval_interrupt", "eval_reset"] {
+        assert!(
+            is_own_stop(t) && !needs_approval(Category::Control, t),
+            "{t} only ends the caller's own work"
+        );
+    }
+    let d = by_name("eval").description;
+    assert!(d.contains("ARBITRARY CODE") && d.contains("NOT A SANDBOX"));
+}
+
+#[test]
+fn the_prompt_names_the_runtime_shows_the_code_and_the_grant_covers_only_that_code() {
+    let args = json!({"language": "ts", "code": "const x: number = 1;\nconsole.log(x)", "sessionId": "work"});
+    let lines = summary("eval", &args).join("\n");
+    assert!(
+        lines.contains("TypeScript") && lines.contains("bun") && lines.contains("session work")
+    );
+    assert!(
+        lines.contains("const x: number = 1;\nconsole.log(x)"),
+        "the code is shown exactly"
+    );
+    assert!(lines.contains("NOT A SANDBOX"));
+    let preview = approval_preview("eval", &args).unwrap();
+    assert_eq!(
+        (preview["complete"].as_bool(), preview["runtime"].as_str()),
+        (Some(true), Some("bun"))
+    );
+    assert_eq!(preview["text"], args["code"]);
+    assert!(grant_label("eval", &args).is_some());
+    let other = json!({"language": "ts", "code": "Deno.exit()", "sessionId": "work"});
+    assert!(
+        review("eval", &other).is_ok(),
+        "a different cell is a different decision"
+    );
+    // The throw-away kernel and the restart are said in words.
+    assert!(
+        summary(
+            "eval",
+            &json!({"language": "py", "code": "1", "persistent": false})
+        )
+        .join(" ")
+        .contains("throw-away")
+    );
+    assert!(
+        summary(
+            "eval",
+            &json!({"language": "py", "code": "1", "reset": true})
+        )
+        .join(" ")
+        .contains("fresh globals")
+    );
+}
+
+struct Window {
+    prompts: Arc<Mutex<Vec<Value>>>,
+    execs: Arc<Mutex<Vec<Value>>>,
+    asked: Arc<AtomicU64>,
+}
+
+fn window() -> (Responder, Window) {
+    let w = Window {
+        prompts: Arc::default(),
+        execs: Arc::default(),
+        asked: Arc::default(),
+    };
+    let (prompts, execs, asked) = (w.prompts.clone(), w.execs.clone(), w.asked.clone());
+    let r: Responder = Arc::new(move |e| match e.method.as_deref() {
+        Some("ui.approve") => {
+            asked.fetch_add(1, Relaxed);
+            prompts.lock().unwrap().push(e.payload.clone());
+            Some(Ok(
+                json!({"approvalId": e.payload["approvalId"], "fingerprint": e.payload["fingerprint"], "decision": "allowOnce"}),
+            ))
+        }
+        _ => {
+            execs.lock().unwrap().push(e.payload.clone());
+            Some(Ok(
+                json!({"content": [{"type": "text", "text": "done"}], "structuredContent": {"tool": e.payload["tool"]}}),
+            ))
+        }
+    });
+    (r, w)
+}
+
+struct Mcp {
+    url: String,
+    token: String,
+}
+
+fn mcp(dir: &std::path::Path) -> Mcp {
+    let v: Value =
+        serde_json::from_slice(&std::fs::read(dir.join("mcp-endpoint.json")).unwrap()).unwrap();
+    Mcp {
+        url: v["url"].as_str().unwrap().to_owned(),
+        token: v["token"].as_str().unwrap().to_owned(),
+    }
+}
+
+async fn call(m: &Mcp, name: &str, args: Value) -> Value {
+    let r = reqwest::Client::new()
+        .post(&m.url)
+        .bearer_auth(&m.token)
+        .header("content-type", "application/json")
+        .header("mcp-method", "tools/call")
+        .header("mcp-name", name)
+        .header("mcp-protocol-version", "2026-07-28")
+        .body(json!({"jsonrpc": "2.0", "id": 1, "method": "tools/call", "params": {"name": name, "arguments": args, "_meta": {"io.modelcontextprotocol/protocolVersion": "2026-07-28"}}}).to_string())
+        .send()
+        .await
+        .unwrap();
+    r.json::<Value>().await.unwrap()["result"].clone()
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn an_eval_call_asks_with_the_exact_code_and_a_cell_that_cannot_be_shown_is_refused_unasked()
+{
+    let dir = temp_state_dir("eval-tools");
+    let g = start(cfg(&dir)).await.unwrap();
+    let (r, w) = window();
+    let c = Client::connect(&dir, "wa", r).await;
+    c.register("/proj/a").await;
+    c.activate().await;
+    let m = mcp(&dir);
+
+    let code = "import os\nprint(os.getcwd())  # ünïcode ok";
+    let ok = call(
+        &m,
+        "eval",
+        json!({"language": "py", "code": code, "sessionId": "s1"}),
+    )
+    .await;
+    assert_eq!(ok["isError"], false, "{ok}");
+    let prompts = w.prompts.lock().unwrap().clone();
+    assert_eq!(prompts.len(), 1);
+    assert_eq!(prompts[0]["tool"], "eval");
+    assert_eq!(
+        prompts[0]["preview"]["text"], code,
+        "the editor receives the exact cell"
+    );
+    assert_eq!(prompts[0]["preview"]["runtime"], "python");
+    assert!(prompts[0]["summary"].to_string().contains("os.getcwd()"));
+    assert_eq!(
+        w.execs.lock().unwrap().last().unwrap()["tool"],
+        "eval",
+        "the host got the approved call"
+    );
+
+    for bad in [
+        json!({"language": "py", "code": "x\u{202e}y"}),
+        json!({"language": "py", "code": "1", "persistent": false, "sessionId": "s"}),
+    ] {
+        let r = call(&m, "eval", bad).await;
+        assert_eq!(r["isError"], true);
+        assert_eq!(
+            r["structuredContent"]["error"]["code"], "InvalidRequest",
+            "{r}"
+        );
+    }
+    assert_eq!(
+        w.asked.load(Relaxed),
+        1,
+        "nothing that could not be shown completely was asked about"
+    );
+
+    // Stopping one's own kernel never asks.
+    for (tool, args) in [
+        ("eval_interrupt", json!({"language": "py"})),
+        ("eval_reset", json!({"language": "js", "sessionId": "s1"})),
+        ("eval_sessions", json!({})),
+        ("eval_status", json!({})),
+    ] {
+        let r = call(&m, tool, args).await;
+        assert_eq!(r["isError"], false, "{tool}: {r}");
+    }
+    assert_eq!(w.asked.load(Relaxed), 1);
+    g.shutdown().await;
+}

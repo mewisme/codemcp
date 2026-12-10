@@ -600,7 +600,14 @@ fn now_ms() -> u64 {
 
 /// Time budget of a call: the command timeout (plus slack) for `run_command` and `test_run`, a fixed budget otherwise.
 fn deadline_ms(tool: &str, args: &Value) -> u64 {
-    if tool == "run_command" || tool == "test_run" {
+    if tool == "eval" {
+        // The cell's own timeout plus room for a kernel that has to start and for the cells queued before it.
+        args.get("timeoutMs")
+            .and_then(Value::as_u64)
+            .unwrap_or(120_000)
+            .min(600_000)
+            + 45_000
+    } else if tool == "run_command" || tool == "test_run" {
         args.get("timeoutMs")
             .and_then(Value::as_u64)
             .unwrap_or(120_000)
