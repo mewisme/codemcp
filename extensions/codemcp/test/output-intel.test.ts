@@ -38,7 +38,8 @@ describe("optimizeOutput", () => {
   it("condenses cargo progress, keeps the outcome and exit-relevant lines, and says it is lossy with the original reachable", () => {
     const r = optimizeOutput(base({ command: "cargo build", text: cargoOk(80) }));
     expect(r.applied).toBe("optimized");
-    expect(r.filterName).toBe("cargo");
+    expect(r.filterName).toBe("cargo-build");
+    expect(r.filterSource).toBe("rtk-oss");
     expect(r.lossy).toBe(true);
     expect(r.complete).toBe(false);
     expect(r.rawMaskedArtifactId).toBe("art-1");
@@ -52,7 +53,7 @@ describe("optimizeOutput", () => {
     const r = optimizeOutput(base({ command: "cargo check", exitCode: 101, text }));
     expect(r.applied).toBe("optimized");
     expect(r.text).toContain("error[E0425]");
-    expect(r.text).toContain("could not compile");
+    expect(r.text).toContain("cargo check: 1 errors");
   });
 
   it.each([
@@ -121,4 +122,32 @@ describe("optimizeOutput", () => {
     expect(kept.applied).toBe("passthrough");
     expect(kept.text).toBe(errors);
   });
+
+  it("folds a passing cargo test run into one line and keeps the failures of a failing one", () => {
+    const pass = `${Array.from({ length: 120 }, (_, i) => `test suite::case_${i} ... ok`).join("\n")}\ntest result: ok. 120 passed; 0 failed; 1 ignored; 0 measured; 3 filtered out; finished in 0.50s\n`;
+    const ok = optimizeOutput(base({ command: "cargo test", text: pass }));
+    expect(ok.text).toBe("cargo test: 120 passed, 1 ignored, 3 filtered out (1 suite, 0.50s)");
+    const fail = `${Array.from({ length: 120 }, (_, i) => `test suite::case_${i} ... ok`).join("\n")}\ntest suite::bad ... FAILED\n\nfailures:\n\n---- suite::bad stdout ----\nthread 'suite::bad' panicked at src/lib.rs:9:5:\nassertion failed\n\nfailures:\n    suite::bad\n\ntest result: FAILED. 120 passed; 1 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.50s\n`;
+    const bad = optimizeOutput(base({ command: "cargo test --workspace", exitCode: 101, text: fail }));
+    expect(bad.text).toContain("FAILURES (");
+    expect(bad.text).toContain("assertion failed");
+    expect(bad.text).toContain("test result: FAILED");
+  });
+
+  it("groups tsc diagnostics by file without losing any message", () => {
+    const text = `${Array.from({ length: 30 }, (_, i) => `src/a${i % 3}.ts(${i + 1},5): error TS2322: Type 'string' is not assignable to type 'number'.`).join("\n")}\n\nFound 30 errors in 3 files.\n` + " ".repeat(2048);
+    const r = optimizeOutput(base({ command: "npx tsc --noEmit", exitCode: 2, text }));
+    expect(r.filterName).toBe("tsc");
+    expect(r.text).toContain("TypeScript: 30 errors in 3 files");
+    for (let i = 1; i <= 30; i++) expect(r.text).toContain(`L${i}: TS2322`);
+  });
+
+  it("reports vitest counts with failure details, and passes through failures it cannot explain", () => {
+    const body = " ".repeat(2048);
+    const ok = optimizeOutput(base({ command: "vitest run", text: ` ✓ a.test.ts (3)\n Test Files  1 passed (1)\n      Tests  3 passed (3)\n   Duration  1.20s\n${body}` }));
+    expect(ok.text).toBe("Tests: 3 total, 3 passed, 0 failed (1200ms)");
+    const odd = optimizeOutput(base({ command: "vitest run", exitCode: 1, text: ` Tests  3 passed (3)\n${body}` }));
+    expect(odd.applied).toBe("passthrough");
+  });
 });
+

@@ -62,3 +62,11 @@ ingress behaviour that the crate reimplements in Rust. The material is taken fro
 `crates/cf-tunnel/UPSTREAM-LICENSE`. The crate's own Rust code is MIT like the rest of CodeMCP; the files listed above remain
 under Apache-2.0. The Cloudflare and cloudflared names are used only to identify the upstream project; no endorsement by
 Cloudflare is implied.
+
+## RTK (`rtk-ai/rtk`), Apache-2.0 (filters only)
+
+Used in `extensions/codemcp/src/workspace/output-filters.ts`: the filter logic of the Apache-2.0 `rtk` crate for `cargo`
+build and test output, `tsc` and `vitest`/`jest` (commit `771733e79b5c1b654554a9344cabd14c75f32db1`), re-implemented in
+TypeScript with the changes listed in `docs/development/upstream-sources.md`. Copyright 2026 RTK AI Labs. The licence
+text is `extensions/codemcp/src/workspace/output-filters-licenses/LICENSE-RTK-APACHE-2.0`. The BUSL-1.1 `engine/` and `proxy/`
+directories of that repository are not used. The `pytest` filter follows the Oh My Pi minimizer (MIT, see above).

@@ -76,4 +76,20 @@ incorporated:
     license: MIT
     license_file: crates/shell-xutf/LICENSE
     changes: "the nightly-only core::simd is replaced by a scalar stand-in (src/psimd.rs); the crate's own test suite passes on stable"
+  - upstream: rtk-ai/rtk
+    commit: 771733e79b5c1b654554a9344cabd14c75f32db1
+    paths:
+      - extensions/codemcp/src/workspace/output-filters.ts
+    codemcp_path: extensions/codemcp/src/workspace/output-filters.ts
+    license: Apache-2.0
+    license_file: extensions/codemcp/src/workspace/output-filters-licenses/LICENSE-RTK-APACHE-2.0
+    changes: "only the Apache-2.0 `rtk` crate's filter logic (src/cmds/rust/cargo_cmd.rs build and test filters, src/cmds/js/tsc_cmd.rs, src/cmds/js/vitest_cmd.rs) re-implemented in TypeScript; the BUSL-1.1 engine/ and proxy/ directories are not used; tee hints and JSON-diagnostic paths dropped; runs whose result the recognised lines do not explain are passed through"
+  - upstream: can1357/oh-my-pi
+    commit: 0a7b644cc724bbedf7273f5e36fa2a56642b037b
+    paths:
+      - extensions/codemcp/src/workspace/output-filters.ts
+    codemcp_path: extensions/codemcp/src/workspace/output-filters.ts
+    license: MIT
+    license_file: extensions/codemcp/src/workspace/output-filters-licenses/LICENSE-OMP-MIT
+    changes: "the pytest state machine of crates/shell/src/minimizer/filters/python.rs (itself adapted from rtk) re-implemented in TypeScript; applied to the final response only, never inside the engine"
 ```

@@ -6,8 +6,10 @@
  * run (filters are not stacked); anything it cannot classify with confidence is passed through unchanged.
  */
 
+import { FILTERS, type FilterSourceName } from "./output-filters.js";
+
 export type OutputMode = "auto" | "raw" | "optimized";
-export type FilterSource = "codemcp-native" | "passthrough";
+export type FilterSource = FilterSourceName | "passthrough";
 export type PassthroughReason = "raw_requested" | "short" | "unknown" | "structured" | "piped" | "compound" | "truncated" | "binary" | "disabled" | "no_original" | "not_worth_it" | "budget";
 
 export interface OutputRequest {
@@ -160,97 +162,8 @@ export function sniffFormat(text: string): "json" | "ndjson" | "xml" | "csv" | "
 
 // ---- filters --------------------------------------------------------------------------------------------------------
 
-/** A filter returns the condensed text, or `undefined` when it does not recognise the output. */
-type Filter = (c: { program: string; args: string[]; exitCode: number | null; text: string }) => { name: string; text: string } | undefined;
-
 const lines = (s: string): string[] => s.split(/\r?\n/);
-const ANSI = new RegExp(`${String.fromCharCode(27)}\\[[0-9;?]*[A-Za-z]`, "g");
-const stripAnsi = (s: string): string => s.replace(ANSI, "");
 const DIAG = /\b(error|errors|fail|failed|failure|failures|panic|panicked|fatal|exception|traceback|assert|assertion|warning|warn|denied|cannot|unable|not found|undefined|unresolved)\b/i;
-
-/** `git status` (long format): drops the usage hints and blank lines; branch, paths and states stay. */
-const gitStatus: Filter = ({ program, args, text }) => {
-  if (program !== "git" || args[0] !== "status") return undefined;
-  if (args.some((a) => a === "-s" || a === "--short" || a === "--porcelain" || a.startsWith("--porcelain") || a === "-z" || a === "-sb" || a === "--branch")) return undefined;
-  const ls = lines(text);
-  if (!ls.some((l) => /^On branch |^HEAD detached|^Changes (not staged|to be committed)|^Untracked files:|^nothing to commit/.test(l))) return undefined;
-  const kept = ls.filter((l) => !/^\s+\(use "git /.test(l) && !/^\s+\(commit or discard/.test(l) && l.trim() !== "");
-  return { name: "git-status", text: kept.join("\n") };
-};
-
-/** `cargo build|check|clippy|test|run`: progress lines are folded into a count; diagnostics and results stay. */
-const cargo: Filter = ({ program, args, exitCode, text }) => {
-  if (program !== "cargo") return undefined;
-  const sub = args.find((a) => !a.startsWith("+") && !a.startsWith("-"));
-  if (!["build", "check", "clippy", "test", "run", "b", "c", "t", "r", "bench", "doc"].includes(sub ?? "")) return undefined;
-  const out: string[] = [];
-  let progress = 0;
-  let okTests = 0;
-  const ls = lines(stripAnsi(text));
-  for (const l of ls) {
-    if (/^\s*(Compiling|Downloaded|Downloading|Fresh|Updating|Locking|Adding|Blocking|Unpacking|Checking|Documenting|Packaging|Verifying)\s/.test(l)) progress++;
-    else if (/^test .+ \.\.\. ok$/.test(l)) okTests++;
-    else if (/^test .+ \.\.\. ignored/.test(l)) okTests++;
-    else out.push(l);
-  }
-  if (progress === 0 && okTests === 0) return undefined;
-  const head: string[] = [];
-  if (progress > 0) head.push(`[cargo: ${progress} progress line(s) omitted]`);
-  if (okTests > 0) head.push(`[${okTests} passing or ignored test line(s) omitted]`);
-  const body = out.join("\n").replace(/\n{3,}/g, "\n\n").trim();
-  if (exitCode !== 0 && body === "") return undefined;
-  return { name: "cargo", text: `${head.join("\n")}\n${body}` };
-};
-
-/** `go test`: run/pause/pass chatter is dropped, failures and package results stay. */
-const goTest: Filter = ({ program, args, text }) => {
-  if (program !== "go" || args[0] !== "test") return undefined;
-  if (args.includes("-json")) return undefined;
-  const ls = lines(text);
-  if (!ls.some((l) => /^(=== RUN|--- (PASS|FAIL)|ok\s|FAIL\b|PASS$)/.test(l))) return undefined;
-  const kept = ls.filter((l) => !/^=== (RUN|PAUSE|CONT|NAME)\b/.test(l) && !/^\s*--- PASS:/.test(l) && l !== "PASS");
-  return { name: "go-test", text: kept.join("\n").replace(/\n{3,}/g, "\n\n") };
-};
-
-/** `pytest`: collection header, progress dots and PASSED rows go; failures, errors and the summary stay. */
-const pytest: Filter = ({ program, args, exitCode, text }) => {
-  const isPytest = program === "pytest" || program === "py.test" || ((program === "python" || program === "python3" || program === "py") && args[0] === "-m" && args[1] === "pytest");
-  if (!isPytest) return undefined;
-  if (args.some((a) => a.startsWith("--junit") || a === "--json-report")) return undefined;
-  const ls = lines(text);
-  if (!ls.some((l) => /^=+ .*(test session starts|passed|failed|error)/.test(l) || /^\S*\.py [.FEsx]+/.test(l))) return undefined;
-  const kept: string[] = [];
-  let section: "header" | "body" = "header";
-  for (const l of ls) {
-    if (/^=+ test session starts =+$/.test(l)) {
-      section = "header";
-      continue;
-    }
-    if (section === "header") {
-      if (/^(platform|rootdir|plugins|cachedir|configfile|collected|collecting|benchmark|hypothesis|testpaths)\b/.test(l) || l.trim() === "") continue;
-      section = "body";
-    }
-    if (/^\S*\.py\s+[.FEsxX]+\s*(\[\s*\d+%\])?$/.test(l) || /^[.FEsxX]+\s*(\[\s*\d+%\])?$/.test(l)) continue;
-    if (exitCode === 0 && /\bPASSED\b/.test(l)) continue;
-    kept.push(l);
-  }
-  const body = kept.join("\n").replace(/\n{3,}/g, "\n\n").trim();
-  if (body === "") return undefined;
-  return { name: "pytest", text: body };
-};
-
-/** `vitest` / `jest`: passing-file chatter is dropped; failures and the totals stay. */
-const jsTests: Filter = ({ program, args, text }) => {
-  const runner = program === "vitest" || program === "jest" || ((program === "npx" || program === "pnpm" || program === "yarn" || program === "bunx") && args.some((a) => a === "vitest" || a === "jest"));
-  if (!runner) return undefined;
-  if (args.some((a) => /^--reporter=?(json|junit|tap|dot)?/.test(a) && /json|junit|tap/.test(a))) return undefined;
-  const ls = lines(stripAnsi(text));
-  if (!ls.some((l) => /^\s*(Test Files|Tests)\s+\d+|^\s*(✓|✔|PASS|FAIL|×|✗)\s/.test(l))) return undefined;
-  const kept = ls.filter((l) => !/^\s*(✓|✔)\s/.test(l) && !/^\s*PASS\s/.test(l) && l.trim() !== "");
-  return { name: "js-tests", text: kept.join("\n") };
-};
-
-const FILTERS: readonly Filter[] = [gitStatus, cargo, goTest, pytest, jsTests];
 
 // ---- budget ---------------------------------------------------------------------------------------------------------
 
@@ -322,7 +235,7 @@ export function optimizeOutput(req: OutputRequest): OutputResponse {
   if (cls.kind === "complex") return pass(req, "passthrough", cls.reason);
   if (structuredArgs(cls.args)) return pass(req, "passthrough", "structured");
 
-  let chosen: { name: string; text: string } | undefined;
+  let chosen: { name: string; text: string; source: FilterSourceName } | undefined;
   for (const f of FILTERS) {
     chosen = f({ program: cls.program, args: cls.args, exitCode: req.exitCode, text: req.text });
     if (chosen) break;
@@ -342,5 +255,5 @@ export function optimizeOutput(req: OutputRequest): OutputResponse {
   const bytes = Buffer.byteLength(text);
   if (req.outputMode === "auto" && budget === undefined && (original - bytes) / original < MIN_SAVING) return pass(req, "passthrough", "not_worth_it");
   if (bytes >= original) return pass(req, "passthrough", "not_worth_it");
-  return { text, requested: req.outputMode, applied: "optimized", filterSource: "codemcp-native", filterName: name, lossy: true, complete: false, originalBytes: original, responseBytes: bytes, estimatedTokensBefore: estimateTokens(req.text), estimatedTokensAfter: estimateTokens(text), ...(req.rawMaskedArtifactId ? { rawMaskedArtifactId: req.rawMaskedArtifactId } : {}) };
+  return { text, requested: req.outputMode, applied: "optimized", filterSource: chosen?.source ?? "codemcp-native", filterName: name, lossy: true, complete: false, originalBytes: original, responseBytes: bytes, estimatedTokensBefore: estimateTokens(req.text), estimatedTokensAfter: estimateTokens(text), ...(req.rawMaskedArtifactId ? { rawMaskedArtifactId: req.rawMaskedArtifactId } : {}) };
 }
