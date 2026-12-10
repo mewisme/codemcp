@@ -68,7 +68,11 @@ async function tryCreate(file: string, rec: LockRecord): Promise<boolean> {
   try {
     fh = await open(file, "wx", 0o600);
   } catch (e) {
-    if ((e as NodeJS.ErrnoException).code === "EEXIST") return false;
+    const code = (e as NodeJS.ErrnoException).code;
+    if (code === "EEXIST") return false;
+    // Windows answers EPERM/EBUSY/EACCES for a path whose previous file another process just deleted (delete pending): the same
+    // "taken, try again" as EEXIST. Persistent denial still ends in the caller's wait deadline.
+    if (process.platform === "win32" && (code === "EPERM" || code === "EBUSY" || code === "EACCES")) return false;
     throw new AssetError("storage", "the asset lock could not be created", { cause: e });
   }
   try {
