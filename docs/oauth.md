@@ -100,6 +100,8 @@ Tunnel)…*) shows **Switch to the Quick Tunnel** / **Switch to the Named Tunnel
 and every authorized client must connect again. The choice is kept (`ingress`: `auto`, `named` or `quick` in `oauth.configure`;
 `oauth.status` reports `ingress`, `prefer` and `available`); switching to the Named Tunnel stops the Quick Tunnel.
 
+A change of OAuth settings (`oauth.configure`) is all or nothing. The replacement origin is started first; only when it runs and the settings are saved does it take over, and only then are the grants of a previous issuer revoked. When it cannot start (port in use, tunnel failure) or the settings cannot be saved, the previous origin keeps serving or is restored, no grant is revoked, and `oauth.status` says what is really running (`rollback_failed` when the previous address cannot be restored). A consent the owner approves is bound to the window, workspace and activation generation it was asked under and is refused if any of them changed while the prompt was open, also when the same workspace was closed and reopened.
+
 A Named Tunnel in `access` authMode is never used for OAuth: its hostname is protected by Cloudflare Access, which OAuth clients
 cannot satisfy. OAuth uses a Quick Tunnel instead, and moves onto the Named Tunnel as soon as it is in OAuth mode. An address you enter yourself
 (*Use my own HTTPS URL…*) is left alone and nothing is published for it; a saved `*.trycloudflare.com` address is never kept as

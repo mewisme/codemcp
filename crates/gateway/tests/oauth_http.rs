@@ -392,8 +392,9 @@ async fn connect_client(e: &Env, name: &str, scope: &str) -> Tokens {
     let done = authorize(e, &reg, scope, &pk, "st").await;
     let code = param(&done, "code").unwrap_or_else(|| panic!("no code in {done}"));
     let r = exchange(e, &reg, &code, &pk).await;
-    assert_eq!(r.status(), 200);
+    let st = r.status();
     let v: Value = r.json().await.unwrap();
+    assert_eq!(st, 200, "{v}");
     Tokens {
         access: v["access_token"].as_str().unwrap().to_owned(),
         refresh: v["refresh_token"].as_str().unwrap().to_owned(),
@@ -1039,6 +1040,143 @@ async fn consent_after_a_workspace_switch_is_denied_and_grants_stay_bound() {
         .await;
     let v: Value = r.json().await.unwrap();
     assert_eq!(v["result"]["isError"], false, "{v}");
+    e.g.shutdown().await;
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn consent_given_for_an_earlier_activation_is_denied_when_the_same_workspace_is_reopened() {
+    let (release, act) = gate(Act::Approve(vec!["read"]));
+    let e = env("oauth-regen", &["read"], act).await;
+    let reg = register(&e, "Reopened").await;
+    let r = begin(&e, &reg, "read", &pkce("rg"), "s", &[]).await;
+    let a = auth_of(&r);
+    eventually_async(|| !e.script.seen().is_empty(), "consent request").await;
+    let first = e.g.hub.lease().unwrap();
+    // The same window closes the workspace and opens it again while the owner is still looking at the prompt.
+    let r =
+        e.w.request(
+            "coordinator.deactivate",
+            json!({"generation": first.generation}),
+        )
+        .await;
+    assert!(r.error.is_none(), "{:?}", r.error);
+    assert!(e.w.activate().await.error.is_none());
+    let second = e.g.hub.lease().unwrap();
+    assert_eq!(second.workspace_identity, first.workspace_identity);
+    assert_ne!(second.generation, first.generation, "a new activation");
+    release.send(()).unwrap();
+    let done = loc(&poll(&e, &a).await);
+    assert_eq!(
+        param(&done, "error").as_deref(),
+        Some("access_denied"),
+        "{done}"
+    );
+    assert!(param(&done, "code").is_none());
+    assert_eq!(
+        e.status().await["grants"]["total"],
+        0,
+        "nothing was granted"
+    );
+    // Asking again under the current activation is the ordinary approval, and it works.
+    e.script.set(Act::Approve(vec!["read"]));
+    let t = connect_client(&e, "Reopened2", "read").await;
+    assert_eq!(
+        e.call(&t.access, "workspace_info", json!({}))
+            .await
+            .status(),
+        200
+    );
+    e.g.shutdown().await;
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn a_change_that_cannot_start_leaves_the_running_origin_and_its_grants_alone() {
+    let e = env("oauth-busy", &["read"], Act::Approve(vec!["read"])).await;
+    let t = connect_client(&e, "Steady", "read").await;
+    let before = e.status().await;
+    // The new origin cannot bind its port; an issuer change was confirmed, but nothing may be revoked for it.
+    let busy = std::net::TcpListener::bind(("127.0.0.1", 0)).unwrap();
+    let port = busy.local_addr().unwrap().port();
+    let r =
+        e.w.request(
+            "oauth.configure",
+            json!({"enabled": true, "publicUrl": "https://mcp.example.com", "devLoopback": false, "port": port, "confirmIssuerChange": true}),
+        )
+        .await;
+    assert!(r.error.is_some(), "the change cannot start");
+    let after = e.status().await;
+    assert_eq!(
+        (
+            after["issuer"].clone(),
+            after["state"].clone(),
+            after["port"].clone()
+        ),
+        (
+            before["issuer"].clone(),
+            json!("ready"),
+            before["port"].clone()
+        ),
+        "{after}"
+    );
+    assert_eq!(after["grants"]["active"], 1, "the grant was not revoked");
+    assert_eq!(
+        e.call(&t.access, "workspace_info", json!({}))
+            .await
+            .status(),
+        200,
+        "the old origin kept serving"
+    );
+    e.g.shutdown().await;
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn a_change_that_cannot_be_saved_is_rolled_back_and_nothing_is_revoked() {
+    let e = env("oauth-nosave", &["read"], Act::Approve(vec!["read"])).await;
+    let t = connect_client(&e, "Persistent", "read").await;
+    let before = e.status().await;
+    let file = e.dir.join("oauth").join("config.json");
+    let saved = std::fs::read(&file).unwrap();
+    std::fs::remove_file(&file).unwrap();
+    std::fs::create_dir(&file).unwrap();
+    let r =
+        e.w.request(
+            "oauth.configure",
+            json!({"enabled": true, "publicUrl": "https://mcp.example.com", "devLoopback": false, "confirmIssuerChange": true}),
+        )
+        .await;
+    assert!(r.error.is_some(), "saving failed, so the change is refused");
+    let after = e.status().await;
+    assert_eq!(
+        (after["issuer"].clone(), after["state"].clone()),
+        (before["issuer"].clone(), json!("ready")),
+        "status tells what is really running: {after}"
+    );
+    assert_eq!(after["grants"]["active"], 1, "the grant was not revoked");
+    assert_eq!(
+        e.call(&t.access, "workspace_info", json!({}))
+            .await
+            .status(),
+        200
+    );
+    // Once the file can be written again, a restart comes back with exactly what was acknowledged.
+    std::fs::remove_dir(&file).unwrap();
+    std::fs::write(&file, &saved).unwrap();
+    let r = e
+        .w
+        .request(
+            "oauth.configure",
+            json!({"enabled": true, "publicUrl": "https://mcp.example.com", "devLoopback": false, "confirmIssuerChange": true}),
+        )
+        .await;
+    assert!(r.error.is_none(), "{:?}", r.error);
+    assert_eq!(e.status().await["issuer"], "https://mcp.example.com");
+    assert_eq!(
+        e.status().await["grants"]["active"],
+        0,
+        "confirmed change revokes the old grants"
+    );
+    let on_disk: Value = serde_json::from_slice(&std::fs::read(&file).unwrap()).unwrap();
+    assert_eq!(on_disk["publicUrl"], "https://mcp.example.com");
     e.g.shutdown().await;
 }
 

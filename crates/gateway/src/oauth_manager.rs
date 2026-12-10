@@ -186,6 +186,9 @@ struct Live {
     sweeper: JoinHandle<()>,
     urls: Urls,
     storage_reset: bool,
+    /// The address differs from the one the grants were issued for. Their revocation is committed together with the
+    /// new settings (`OAuthManager::adopt`), never before the replacement is known to be viable.
+    adopt_pending: bool,
 }
 
 impl Live {
@@ -354,11 +357,18 @@ impl OAuthManager {
             st.error = None;
         }
         let r = self.start_planned(&cfg, false).await;
-        let mut st = self.st();
-        st.starting = false;
         match r {
-            Ok(live) => st.live = Some(live),
-            Err(m) => st.error = Some(("start_failed".to_owned(), m)),
+            Ok(mut live) => {
+                self.adopt(&mut live).await;
+                let mut st = self.st();
+                st.starting = false;
+                st.live = Some(live);
+            }
+            Err(m) => {
+                let mut st = self.st();
+                st.starting = false;
+                st.error = Some(("start_failed".to_owned(), m));
+            }
         }
     }
 
@@ -400,12 +410,20 @@ impl OAuthManager {
             }),
             Err(m) => Err(m),
         };
-        let mut st = self.st();
-        st.starting = false;
-        st.self_test = None;
         match r {
-            Ok(live) => st.live = Some(live),
-            Err(m) => st.error = Some(("start_failed".to_owned(), m)),
+            Ok(mut live) => {
+                self.adopt(&mut live).await;
+                let mut st = self.st();
+                st.starting = false;
+                st.self_test = None;
+                st.live = Some(live);
+            }
+            Err(m) => {
+                let mut st = self.st();
+                st.starting = false;
+                st.self_test = None;
+                st.error = Some(("start_failed".to_owned(), m));
+            }
         }
     }
 
@@ -417,16 +435,12 @@ impl OAuthManager {
         let hub = self.hub.upgrade();
         let cf = hub.as_ref().and_then(|h| h.cloudflare_manager());
         if !Self::automatic(cfg) {
-            if let Some(cf) = cf {
-                cf.stop_oauth_quick().await;
-            }
             return Ok((cfg.clone(), Ingress::Manual));
         }
         let cf = cf.ok_or_else(|| "Cloudflare tunnels are not available".to_owned())?;
         let mut eff = cfg.clone();
         match cf.named_plan().await {
             Some((host, mode)) if mode == "oauth" && cfg.prefer.as_deref() != Some("quick") => {
-                cf.stop_oauth_quick().await;
                 eff.public_url = Some(format!("https://{host}"));
                 Ok((eff, Ingress::Named))
             }
@@ -478,17 +492,10 @@ impl OAuthManager {
                 }
             });
         }
-        if server.store().issuer_changed() {
-            if !confirm_issuer_change {
-                return Err("the public URL changed: every existing grant belongs to the previous issuer and would stop working. Repeat the change with confirmIssuerChange to revoke them and continue".to_owned());
-            }
-            let revoked = server.invalidate_all_for_issuer_change();
-            self.bindings.clear();
-            if let Some(hub) = self.hub.upgrade() {
-                for g in &revoked {
-                    hub.on_principal_revoked(&g.principal);
-                }
-            }
+        // Grants of another issuer are refused by validation, so they stay unusable until the change is committed.
+        let adopt_pending = server.store().issuer_changed();
+        if adopt_pending && !confirm_issuer_change {
+            return Err("the public URL changed: every existing grant belongs to the previous issuer and would stop working. Repeat the change with confirmIssuerChange to revoke them and continue".to_owned());
         }
         let origin = serve(
             OriginParams {
@@ -525,7 +532,31 @@ impl OAuthManager {
             sweeper,
             urls,
             storage_reset,
+            adopt_pending,
         })
+    }
+
+    /// Commits an issuer change once the new origin is the one in force and its settings are saved: revokes every grant
+    /// of the previous issuer. Also ends a Quick Tunnel that the chosen address no longer uses.
+    async fn adopt(&self, live: &mut Live) {
+        if live.adopt_pending {
+            live.adopt_pending = false;
+            let revoked = live.server.invalidate_all_for_issuer_change();
+            self.bindings.clear();
+            if let Some(hub) = self.hub.upgrade() {
+                for g in &revoked {
+                    hub.on_principal_revoked(&g.principal);
+                }
+            }
+        }
+        if live.ingress != Ingress::Quick
+            && let Some(cf) = self
+                .hub
+                .upgrade()
+                .and_then(|h| h.cloudflare_manager().cloned())
+        {
+            cf.stop_oauth_quick().await;
+        }
     }
 
     fn persist(&self, cfg: &Persisted) -> Result<(), ProtocolError> {
@@ -594,37 +625,20 @@ impl OAuthManager {
                 }
             }
         }
-        let previous = {
-            let mut st = self.st();
-            st.starting = true;
-            st.error = None;
-            st.live.take()
-        };
-        if let Some(live) = previous {
-            live.stop().await;
-        }
-        if enabled {
-            match self.start_planned(&new, confirm).await {
-                Ok(live) => {
-                    let mut st = self.st();
-                    st.live = Some(live);
-                    st.cfg = new.clone();
-                    st.starting = false;
-                    st.self_test = None;
-                }
-                Err(m) => {
-                    let restored = if old.enabled {
-                        self.start_planned(&old, false).await.ok()
-                    } else {
-                        None
-                    };
-                    let mut st = self.st();
-                    st.live = restored;
-                    st.starting = false;
-                    return Err(bad(&m));
-                }
+        if !enabled {
+            // Saved first: when that fails nothing was stopped and the answer says so.
+            self.persist(&new)?;
+            let previous = {
+                let mut st = self.st();
+                st.cfg = new.clone();
+                st.starting = false;
+                st.error = None;
+                st.self_test = None;
+                st.live.take()
+            };
+            if let Some(live) = previous {
+                live.stop().await;
             }
-        } else {
             if let Some(cf) = self
                 .hub
                 .upgrade()
@@ -632,13 +646,76 @@ impl OAuthManager {
             {
                 cf.stop_oauth_quick().await;
             }
-            let mut st = self.st();
-            st.cfg = new.clone();
-            st.starting = false;
-            st.self_test = None;
+            return Ok(self.status());
         }
-        self.persist(&new)?;
-        Ok(self.status())
+        // A replacement on another port can be started while the running origin keeps serving; on the same port the
+        // running origin has to go first and is restored if the replacement cannot start.
+        let overlap = self
+            .st()
+            .live
+            .as_ref()
+            .is_some_and(|l| l.origin.addr.port() != new.port);
+        let mut previous = {
+            let mut st = self.st();
+            st.starting = true;
+            st.error = None;
+            if overlap { None } else { st.live.take() }
+        };
+        if let Some(live) = previous.take() {
+            live.stop().await;
+        }
+        let started = self.start_planned(&new, confirm).await;
+        let failure = match started {
+            Ok(mut live) => match self.persist(&new) {
+                Ok(()) => {
+                    self.adopt(&mut live).await;
+                    let displaced = {
+                        let mut st = self.st();
+                        st.cfg = new.clone();
+                        st.starting = false;
+                        st.self_test = None;
+                        st.live.replace(live)
+                    };
+                    if let Some(old_live) = displaced {
+                        old_live.stop().await;
+                    }
+                    return Ok(self.status());
+                }
+                Err(e) => {
+                    // Not saved: a restart would come back with the old settings, so the new origin must not stay.
+                    live.stop().await;
+                    e.message
+                }
+            },
+            Err(m) => m,
+        };
+        // Back to what was acknowledged before: the running origin (kept when it overlapped) or a restored one.
+        let mut error = None;
+        let needs_restore = self.st().live.is_none() && old.enabled;
+        let restored = if needs_restore {
+            match self.start_planned(&old, false).await {
+                Ok(mut live) => {
+                    self.adopt(&mut live).await;
+                    Some(live)
+                }
+                Err(m) => {
+                    error = Some((
+                        "rollback_failed".to_owned(),
+                        format!("the previous address could not be restored: {m}"),
+                    ));
+                    None
+                }
+            }
+        } else {
+            None
+        };
+        let mut st = self.st();
+        if let Some(live) = restored {
+            st.live = Some(live);
+        }
+        st.starting = false;
+        st.error = error;
+        Err(bad(&failure))
     }
 
     /// `oauth.status`: never contains a secret.
@@ -1019,11 +1096,10 @@ async fn consent(hub: &Weak<Hub>, server: &OAuthServer, p: &PendingConsent) -> b
                 .collect()
         })
         .unwrap_or_default();
-    // The workspace may have changed while the owner looked at the prompt: that approval was for another one.
-    let Some((_, now_identity, now_generation)) = active(&hub) else {
-        return false;
-    };
-    if now_identity != identity {
+    // The approval was given for one exact activation: this window, this workspace and this generation. If the
+    // owner handed the workspace to another window, switched workspaces, or deactivated and reactivated the same
+    // one (a new generation) while the prompt was open, the answer is for something that no longer exists.
+    if active(&hub) != Some((window, identity.clone(), generation)) {
         return false;
     }
     server
@@ -1034,8 +1110,8 @@ async fn consent(hub: &Weak<Hub>, server: &OAuthServer, p: &PendingConsent) -> b
                 approve: true,
                 scopes_granted: scopes,
                 workspace: Some(WorkspaceBinding {
-                    identity: now_identity,
-                    generation: u64::try_from(now_generation).unwrap_or(0),
+                    identity,
+                    generation: u64::try_from(generation).unwrap_or(0),
                 }),
             },
         )
