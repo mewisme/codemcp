@@ -141,6 +141,7 @@ pub async fn start_with(cfg: Config, options: StartOptions) -> Result<Running, S
         })
     };
     let registry = Registry::new(tools::tools(), tools::resources())
+        .and_then(|r| r.with_resource_templates(crate::resources::templates().collect()))
         .and_then(|r| r.with_prompts(tools::prompts()))
         .map_err(StartError::Storage)?;
     // One short sentence about the advisory fan-out tool, left out when the owner configured fan-out `off`.

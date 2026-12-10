@@ -464,6 +464,8 @@ export class WorkspaceHost {
         this.runningEnvs.delete(env.operationId);
       }
     }
+    // A reference read can span several awaits (Git, processes, artifacts); what it read belongs to the activation it started in.
+    if (env.tool === "resource_read" && !this.leaseIs(env)) throw new ProtocolError("WorkspaceChanged", "the active workspace changed while the resource was being read");
     return this.reply(okResponse(req, this.id(), { content: result.content, structuredContent: result.structuredContent }));
   }
 
@@ -471,7 +473,7 @@ export class WorkspaceHost {
   private toolCtx(signal: AbortSignal, env?: ExecutionEnvelope): ToolCtx {
     const roots = this.deps.facts.workspaceRoots();
     const editor = env === undefined ? this.deps.editor : journalled(this.deps.editor, this.deps.files, roots, this.changes, env, () => this.leaseIs(env));
-    return { artifacts: this.artifacts, changes: this.changes, drafts: this.drafts, files: this.deps.files, editor, roots, signal, memory: (id) => this.deps.memory(id), agents: (id) => this.deps.agents.open(id), context: this.cache, home: this.deps.home, regex: this.deps.native.api ? (p, ci) => new this.deps.native.api!.RegexSearch(p, ci) : undefined, ast: astOf(this.deps.native.api, this.parseCache()), edit: editOf(this.deps.native.api), proposals: this.proposals, processes: this.processes, shellWorker: this.deps.shellWorker, commitPlans: this.commitPlans, reviews: this.reviews, experiments: this.experiments, isolation: isolationOf(this.deps.native.api), scratch: this.deps.scratch, vcs: vcsOf(this.deps.native.api), grammarFetch: this.deps.grammarFetch, debug: this.debug, eval: this.deps.eval, assets: this.deps.assets, leaseIs: (e) => this.leaseIs(e), hostStatus: () => ({ trusted: this.deps.facts.isTrusted(), remoteName: this.deps.facts.remoteName, rows: hostCapabilities({ native: this.deps.native, trusted: this.deps.facts.isTrusted(), remoteName: this.deps.facts.remoteName, artifactsEnabled: this.deps.scratch !== undefined }) }) };
+    return { artifacts: this.artifacts, changes: this.changes, drafts: this.drafts, files: this.deps.files, editor, roots, signal, memory: (id) => this.deps.memory(id), agents: (id) => this.deps.agents.open(id), context: this.cache, home: this.deps.home, regex: this.deps.native.api ? (p, ci) => new this.deps.native.api!.RegexSearch(p, ci) : undefined, ast: astOf(this.deps.native.api, this.parseCache()), edit: editOf(this.deps.native.api), proposals: this.proposals, processes: this.processes, shellWorker: this.deps.shellWorker, commitPlans: this.commitPlans, reviews: this.reviews, experiments: this.experiments, isolation: isolationOf(this.deps.native.api), scratch: this.deps.scratch, vcs: vcsOf(this.deps.native.api), grammarFetch: this.deps.grammarFetch, debug: this.debug, eval: this.deps.eval, assets: this.deps.assets, leaseIs: (e) => this.leaseIs(e), workspaceInfo: (e) => this.workspaceInfo(e), hostStatus: () => ({ trusted: this.deps.facts.isTrusted(), remoteName: this.deps.facts.remoteName, rows: hostCapabilities({ native: this.deps.native, trusted: this.deps.facts.isTrusted(), remoteName: this.deps.facts.remoteName, artifactsEnabled: this.deps.scratch !== undefined }) }) };
   }
 
   /** The activation's parse cache (created on first use; dropped with the activation). Never shared across activations. */

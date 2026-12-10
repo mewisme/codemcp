@@ -85,6 +85,23 @@ exports.run = async function run() {
     assert.equal(viaTool.isError, false, JSON.stringify(viaTool));
     assert.equal(viaTool.structuredContent.mimeType, "text/markdown");
     assert.ok((await rpc("resources/read", { uri: "codemcp://help/../workspace/info" })).error, "no wildcard help URIs");
+    // The whole resource namespace in a real window: the native read is the resource_read call, with the same bytes and revision.
+    const rtpl = (await rpc("resources/templates/list", {})).result.resourceTemplates.map((t) => t.uriTemplate);
+    assert.ok(rtpl.includes("codemcp://processes/{processId}/output") && rtpl.includes("codemcp://git/commits/{sha}"), JSON.stringify(rtpl));
+    for (const uri of ["codemcp://", "codemcp://workspace/roots", "codemcp://capabilities", "codemcp://processes", "codemcp://workspace/info"]) {
+      const native = (await rpc("resources/read", { uri })).result.contents[0];
+      const tool = await call("resource_read", { uri });
+      assert.equal(tool.isError, false, uri + " " + JSON.stringify(tool));
+      assert.equal(native.mimeType, tool.structuredContent.mimeType, uri);
+      if (uri !== "codemcp://workspace/info") assert.equal(native._meta["codemcp/checksum"], tool.structuredContent.checksum, uri);
+    }
+    assert.ok(JSON.parse((await rpc("resources/read", { uri: "codemcp://workspace/roots" })).result.contents[0].text).roots.length >= 1);
+    const ghost = await rpc("resources/read", { uri: "codemcp://processes/p-ghost/output" });
+    assert.equal(ghost.error.message, "resource not found", "an unknown process looks like any other missing resource");
+    assert.ok((await rpc("resources/read", { uri: "codemcp://processes/p1/kill" })).error, "a reference cannot stop anything");
+    const stale = await call("resource_read", { uri: "codemcp://help/index", expectedChecksum: "sha256:" + "0".repeat(64) });
+    assert.equal(stale.isError, true);
+    assert.equal(stale.structuredContent.error.code, "Conflict", "a changed revision returns no page");
     // unsaved edit in a real editor buffer is what the MCP client must see
     const doc = await vscode.workspace.openTextDocument(vscode.Uri.joinPath(vscode.workspace.workspaceFolders[0].uri, "a.txt"));
     const ed = await vscode.window.showTextDocument(doc);

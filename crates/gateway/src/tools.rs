@@ -556,7 +556,7 @@ fn catalogue() -> Vec<ToolDef> {
             name: "resource_read",
             title: "Read resource",
             description: doc("resource_read"),
-            input_schema: json!({"type": "object", "properties": {"uri": {"type": "string", "minLength": 12, "maxLength": 256, "pattern": "^codemcp://[a-z]+/"}, "offset": {"type": "integer", "minimum": 0, "description": "Byte offset to continue from (nextOffset of the previous page)."}, "maxBytes": {"type": "integer", "minimum": 1000, "maximum": 262144, "description": "Default 32768."}, "expectedChecksum": {"type": "string", "pattern": "^sha256:[0-9a-f]{64}$", "description": "Checksum of an earlier read; the answer says stale when the content changed."}}, "required": ["uri"], "additionalProperties": false}),
+            input_schema: json!({"type": "object", "properties": {"uri": {"type": "string", "minLength": 10, "maxLength": 256, "pattern": "^codemcp://([a-z]+(/.*)?)?$"}, "offset": {"type": "integer", "minimum": 0, "description": "Byte offset to continue from (nextOffset of the previous page)."}, "maxBytes": {"type": "integer", "minimum": 1000, "maximum": 262144, "description": "Default 32768."}, "expectedChecksum": {"type": "string", "pattern": "^sha256:[0-9a-f]{64}$", "description": "Checksum of an earlier read; when the content changed since, the read fails with Conflict and returns no page."}}, "required": ["uri"], "additionalProperties": false}),
             category: Category::Read,
         },
         ToolDef {
@@ -772,15 +772,11 @@ fn catalogue() -> Vec<ToolDef> {
     ]
 }
 
-/// Readable resources: the active workspace and one `text/markdown` help guide per file under `prompts/guides/`.
-/// Native `resources/read` serves exactly these URIs; there is no wildcard.
+/// Fixed resources: the fixed families of [`crate::resources::FAMILIES`] and one `text/markdown` help guide per file
+/// under `prompts/guides/`. Native `resources/read` serves these URIs and the registered templates; nothing else
+/// matches, and nothing enumerates objects that belong to a caller.
 pub fn resources() -> Vec<ResourceDef> {
-    let mut all = vec![ResourceDef {
-        uri: WORKSPACE_RESOURCE,
-        name: "Active workspace",
-        description: "The active workspace as returned by the workspace_info tool.",
-        mime_type: "application/json",
-    }];
+    let mut all: Vec<ResourceDef> = crate::resources::fixed().collect();
     all.extend(codemcp_prompts::guides().iter().map(|g| ResourceDef {
         uri: g.uri,
         name: g.title,

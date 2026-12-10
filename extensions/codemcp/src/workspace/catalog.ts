@@ -90,6 +90,8 @@ export interface ToolCtx {
   leaseIs?: ((env: ExecutionEnvelope) => boolean) | undefined;
   /** What this host can do right now (trust, native features), for the dynamic help status page; read-only, grants nothing. */
   hostStatus?: (() => HostStatus) | undefined;
+  /** The facts `workspace_info` reports for an activation, for the `codemcp://workspace/info` resource. */
+  workspaceInfo?: ((env: ExecutionEnvelope) => ToolResult) | undefined;
 }
 
 type Args = Record<string, unknown>;
@@ -507,6 +509,18 @@ export interface CatalogEntry {
   run(args: Args, ctx: ToolCtx, env: ExecutionEnvelope): Promise<ToolResult>;
 }
 
+/**
+ * Runs the read tool a resource is backed by, under the caller's own envelope. Only a tool whose category is `read` runs, so
+ * a mislabelled or future effectful entry can never be reached through a reference (resources.ts also keeps a closed list).
+ */
+function readOnlyRunner(c: ToolCtx, env: ExecutionEnvelope): (tool: string, args: Args) => Promise<ToolResult> {
+  return (tool, args) => {
+    const entry = CATALOG[tool];
+    if (entry === undefined || entry.category !== "read") return Promise.reject(new ProtocolError("Internal", "a resource may only read through a read tool"));
+    return entry.run(args, c, { ...env, tool, category: "read", args });
+  };
+}
+
 /** Every tool the workspace host implements; must match the gateway's catalogue exactly (checked by a test). */
 export const CATALOG: Record<string, CatalogEntry> = {
   read_file: { category: "read", run: readWithOutline },
@@ -579,7 +593,7 @@ export const CATALOG: Record<string, CatalogEntry> = {
   agent_get: { category: "read", run: agentSimple("get") },
   agent_wait: { category: "read", run: agentWait },
   agent_send: { category: "control", run: agentSimple("send") },
-  resource_read: { category: "read", run: (a, c, env) => resourceRead(a, c, env, (tool, args) => CATALOG[tool]!.run(args, c, { ...env, tool, category: CATALOG[tool]!.category, args })) },
+  resource_read: { category: "read", run: (a, c, env) => resourceRead(a, c, env, readOnlyRunner(c, env)) },
   review_diff: { category: "read", run: reviewStart("diff") },
   review_commit: { category: "read", run: reviewStart("commit") },
   review_branch: { category: "read", run: reviewStart("branch") },
@@ -591,7 +605,7 @@ export const CATALOG: Record<string, CatalogEntry> = {
   experiment_results: { category: "read", run: experimentResults },
   experiment_compare: { category: "read", run: experimentCompare },
   experiment_cancel: { category: "control", run: experimentCancel },
-  resource_list: { category: "read", run: async () => resourceList() },
+  resource_list: { category: "read", run: async (_a, c) => resourceList(c) },
   agent_cancel: { category: "control", run: agentSimple("cancel") },
   agent_revive: { category: "control", run: agentSimple("revive") },
   // Internal: task operations routed by the gateway for the Tasks extension. Not in the advertised tool catalogue.

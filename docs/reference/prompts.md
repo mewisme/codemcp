@@ -14,8 +14,8 @@ Plain Markdown guides, one per area. Start at `codemcp://help/index`.
 
 | Read it with | Behaviour |
 | --- | --- |
-| MCP `resources/list`, `resources/read` | Every guide is a registered resource (`text/markdown`); there is no wildcard and no URI template, so an unknown or malformed URI is refused (`-32602`, `-32002` in the legacy era). Needs a credential with the `read` scope. |
-| The `resource_read` tool (`uri`, `offset`, `maxBytes`) | The same guides as paged UTF-8 text with `checksum`, `nextOffset` and `stale`, like every other `codemcp://` reference. `resource_list` lists them. |
+| MCP `resources/list`, `resources/read` | Every guide is a registered resource (`text/markdown`), and `codemcp://help/{+topic}` is the template behind them; there is no wildcard beyond registered references, so an unknown or malformed URI is refused (`-32602`, `-32002` in the legacy era). Needs a credential with the `read` scope. |
+| The `resource_read` tool (`uri`, `offset`, `maxBytes`) | The same guides as paged UTF-8 text with `checksum` and `nextOffset`, like every other `codemcp://` reference ([Resources](resources.md)). `resource_list` lists them. |
 
 A verbatim guide is embedded in the gateway and needs no active workspace. `codemcp://help/status` is the one dynamic page:
 it is rendered by the active workspace host at read time from facts that host attests about itself (workspace trust, remote

@@ -946,6 +946,61 @@ fn sanitize_id(raw: &str, fallback: &str) -> String {
     }
 }
 
+/// Largest page a native `resources/read` asks the host for (the `resource_read` maximum).
+const NATIVE_READ_BYTES: u64 = 262_144;
+
+/// Turns a `resource_read` answer into MCP `contents`. The page text has its display footer removed (it is not part of
+/// the bytes). A resource larger than one page is returned as its first page and says so in `_meta`: the client
+/// continues with the `resource_read` tool using `nextOffset` and `checksum`; it is never presented as complete.
+fn native_contents(uri: &str, payload: &Value) -> Result<Vec<Value>, ToolFailure> {
+    let internal = |m: &str| ToolFailure {
+        code: ErrorCode::Internal.to_string(),
+        message: m.to_owned(),
+    };
+    let sc = payload
+        .get("structuredContent")
+        .ok_or_else(|| internal("resource_read returned no structured content"))?;
+    let mut text = payload
+        .get("content")
+        .and_then(|c| c.get(0))
+        .and_then(|c| c.get("text"))
+        .and_then(Value::as_str)
+        .ok_or_else(|| internal("resource_read returned no text"))?
+        .to_owned();
+    let mime = sc
+        .get("mimeType")
+        .and_then(Value::as_str)
+        .unwrap_or("text/plain");
+    let total = sc.get("totalBytes").and_then(Value::as_u64);
+    let checksum = sc.get("checksum").and_then(Value::as_str);
+    let next = sc.get("nextOffset").and_then(Value::as_u64);
+    let mut meta = json!({});
+    if let Some(c) = checksum {
+        meta["codemcp/checksum"] = json!(c);
+    }
+    if let Some(t) = total {
+        meta["codemcp/totalBytes"] = json!(t);
+    }
+    if let (Some(n), Some(t)) = (next, total) {
+        let footer = format!("\n\n[more: offset={n} of {t} bytes]");
+        text = text
+            .strip_suffix(&footer)
+            .ok_or_else(|| internal("resource_read page footer is malformed"))?
+            .to_owned();
+        meta["codemcp/partial"] = json!(true);
+        meta["codemcp/nextOffset"] = json!(n);
+        meta["codemcp/continueWith"] = json!("resource_read");
+    }
+    for k in ["sourceComplete", "droppedChars", "expiresInMs"] {
+        if let Some(v) = sc.get(k) {
+            meta[format!("codemcp/{k}")] = v.clone();
+        }
+    }
+    Ok(vec![
+        json!({"uri": uri, "mimeType": mime, "text": text, "_meta": meta}),
+    ])
+}
+
 fn failure(e: ProtocolError) -> ToolFailure {
     ToolFailure {
         code: e.code.to_string(),
@@ -1051,10 +1106,7 @@ impl Backend for HubBackend {
                 return self.read_help(ctx, uri, id).await;
             }
             if uri != WORKSPACE_RESOURCE {
-                return Err(ToolFailure {
-                    code: ErrorCode::InvalidRequest.to_string(),
-                    message: "unknown resource".into(),
-                });
+                return self.read_through_tool(ctx, uri).await;
             }
             let tool = crate::tools::tools()
                 .into_iter()
@@ -1110,6 +1162,29 @@ impl Backend for HubBackend {
 }
 
 impl HubBackend {
+    /// Reads every other registered resource for the native `resources/read` through the `resource_read` tool, as the
+    /// same call a tool client makes: the whole gateway pipeline (rate limit, lease, review, approval, dispatch, audit)
+    /// and the host's own owner checks apply, and the answer is the same bytes with the same revision. The URI was
+    /// matched against the registry by the dispatcher; the host re-validates it.
+    async fn read_through_tool(&self, ctx: &CallCtx, uri: &str) -> Result<Vec<Value>, ToolFailure> {
+        let tool = crate::tools::tools()
+            .into_iter()
+            .find(|t| t.name == "resource_read")
+            .ok_or_else(|| ToolFailure {
+                code: ErrorCode::Internal.to_string(),
+                message: "resource_read is not registered".into(),
+            })?;
+        let payload = self
+            .run(
+                ctx,
+                &tool,
+                json!({"uri": uri, "maxBytes": NATIVE_READ_BYTES}),
+            )
+            .await
+            .map_err(failure)?;
+        native_contents(uri, &payload)
+    }
+
     /// Reads a help guide for the native `resources/read`. A verbatim guide is embedded in the binary and needs no
     /// workspace; a templated one (the status page) is rendered by the active workspace host from its own facts, so
     /// it is bound to the current lease exactly like the `resource_read` tool.

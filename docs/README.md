@@ -45,6 +45,7 @@ The [project README](../README.md) explains what CodeMCP is and how to install i
 | --- | --- |
 | [Configuration](reference/configuration.md) | Settings, environment variables, commands |
 | [Tools](reference/tools.md) | Tool catalogue, categories, approval rules |
+| [Resources](reference/resources.md) | The `codemcp://` read-only references: families, grammar, paging, native MCP resources |
 | [Prompts and help](reference/prompts.md) | MCP workflow prompts, `codemcp://help/...` guides, what they are and are not |
 | [Eval](reference/eval.md) | Running Python and JavaScript/TypeScript cells in retained kernels: trust, state, limits, output |
 | [Storage](reference/storage.md) | Where state lives, schema handling, backup and export |

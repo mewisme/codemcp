@@ -1,6 +1,6 @@
 {
   "schema": 1,
-  "digest": "75ba4d08302c3a5d92e0425e087a20c8dcf105716a5232f11c544943dd4c01d1",
+  "digest": "08d8ea971480a1b403c2158a2714fa0fdcb4413156d58ce28fc0c8108baefc05",
   "tools": [
     {
       "name": "agent_cancel",
@@ -414,13 +414,13 @@
     },
     {
       "name": "resource_list",
-      "revision": "6e6431cd54be8dc1e2332a870f75c6e78d32a9acbe69581c6c1db9f90bed5783",
-      "bytes": 113
+      "revision": "eb250940573085a405c5f86bc248d3c96785011d579bae4c67a49d2dc1e301a9",
+      "bytes": 143
     },
     {
       "name": "resource_read",
-      "revision": "b5e96fa13f43a8afde2f5dc3297d845e80e8265b3e29d2d13be24542b6dcd20c",
-      "bytes": 456
+      "revision": "9844eed747177e05d2de80ae48237472a29b41fdf5bb6a68e86eea791955002f",
+      "bytes": 606
     },
     {
       "name": "review_assist",
@@ -640,8 +640,8 @@
         "memory/provenance"
       ],
       "template": false,
-      "revision": "c98601e2d132f09f2da4d5c9456fd919dbae47579c52823162adbb860ae7acf7",
-      "bytes": 2799
+      "revision": "695ba24b8707859910a33551bae2abea6e338a9ef780d9c7afa07942df99f3e9",
+      "bytes": 5307
     },
     {
       "id": "context/skills",

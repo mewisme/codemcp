@@ -205,7 +205,6 @@ async fn exercise(
         "codemcp://help/nope",
         "codemcp://help/../workspace/info",
         "codemcp://help/git/draft/",
-        "codemcp://skills/x",
         "codemcp://help/git%2Fdraft",
     ] {
         assert!(

@@ -105,7 +105,7 @@ describe("resolution", () => {
     while (next !== null) {
       const r = await read("codemcp://skills/release/big.md", { offset: next, maxBytes: 1001, expectedChecksum: sc.checksum });
       expect((r.structuredContent as { checksum: string }).checksum).toBe(sc.checksum);
-      expect((r.structuredContent as { stale: boolean }).stale).toBe(false);
+      expect((r.structuredContent as { complete: boolean }).complete).toBe(next === null || (r.structuredContent as { nextOffset: number | null }).nextOffset === null);
       got += text(r).replace(/\n\n\[more: offset=\d+ of \d+ bytes\]$/, "");
       next = (r.structuredContent as { nextOffset: number | null }).nextOffset;
       pages++;
@@ -116,7 +116,9 @@ describe("resolution", () => {
     expect(Buffer.byteLength(got)).toBe(sc.totalBytes);
     await expect(read("codemcp://skills/release/big.md", { offset: sc.totalBytes + 1 })).rejects.toMatchObject({ code: "InvalidRequest" });
     writeFileSync(join(work, ".github", "skills", "release", "big.md"), "changed\n");
-    expect((await read("codemcp://skills/release/big.md", { expectedChecksum: sc.checksum })).structuredContent["stale"]).toBe(true);
+    // a changed revision is an error with no page bytes at all, never a stale page
+    const stale = read("codemcp://skills/release/big.md", { expectedChecksum: sc.checksum, offset: 5 });
+    await expect(stale).rejects.toMatchObject({ code: "Conflict", message: expect.not.stringContaining("changed\n") });
   });
 
   it("reads memories of this workspace and nothing that does not exist", async () => {
@@ -164,7 +166,7 @@ describe("resolution", () => {
     const r = await read("codemcp://workspace/active");
     expect(JSON.parse(text(r))).toMatchObject({ revision: expect.stringMatching(/^[0-9a-f]{16}$/) });
     await expect(read("codemcp://workspace/other")).rejects.toMatchObject({ code: "InvalidRequest" });
-    await expect(read("codemcp://git/status")).rejects.toMatchObject({ code: "InvalidRequest" });
+    await expect(read("codemcp://git/other")).rejects.toMatchObject({ code: "InvalidRequest" });
   });
 
   it("describes a stored proposal for the approval prompt, with a stale badge once the file moved", async () => {
@@ -180,5 +182,137 @@ describe("resolution", () => {
     expect(moved).toMatchObject({ stale: true });
     expect(moved.text).toContain("STALE: a.txt");
     expect((await proposalDetail(ctx(), "prop-gone")).stale).toBe(true);
+  });
+});
+
+describe("typed, bounded and exact", () => {
+  it("labels each family with its real media type", async () => {
+    expect((await read("codemcp://skills/release")).structuredContent["mimeType"]).toBe("text/markdown");
+    expect((await read("codemcp://skills/release/big.md")).structuredContent["mimeType"]).toBe("text/markdown");
+    expect((await read("codemcp://workspace/active")).structuredContent["mimeType"]).toBe("application/json");
+    expect((await read("codemcp://workspace/roots")).structuredContent["mimeType"]).toBe("application/json");
+    expect((await read("codemcp://help/index")).structuredContent["mimeType"]).toBe("text/markdown");
+  });
+
+  it("pages by UTF-8 byte offset across non-BMP characters and CRLF without a footer in the bytes", async () => {
+    const body = "a\r\n𝄞é€\r\n".repeat(900);
+    writeFileSync(join(work, ".github", "skills", "release", "crlf.md"), body);
+    let got = Buffer.alloc(0);
+    let next: number | null = 0;
+    let sum = "";
+    while (next !== null) {
+      const r = await read("codemcp://skills/release/crlf.md", { offset: next, maxBytes: 1000, ...(sum ? { expectedChecksum: sum } : {}) });
+      const sc = r.structuredContent as { checksum: string; nextOffset: number | null; offset: number; totalBytes: number };
+      sum = sc.checksum;
+      expect(sc.offset).toBe(next);
+      const footer = sc.nextOffset === null ? "" : `\n\n[more: offset=${sc.nextOffset} of ${sc.totalBytes} bytes]`;
+      const raw = text(r);
+      expect(raw.endsWith(footer)).toBe(true);
+      got = Buffer.concat([got, Buffer.from(footer === "" ? raw : raw.slice(0, -footer.length))]);
+      next = sc.nextOffset;
+    }
+    expect(got.toString("utf8")).toBe(body);
+    // an offset inside a character moves to the next boundary and says so
+    const inside = await read("codemcp://skills/release/crlf.md", { offset: 4, maxBytes: 1000 });
+    expect(inside.structuredContent["offset"]).toBe(7);
+  });
+
+  it("pages a process output larger than one process_output page completely and says when its start was dropped", async () => {
+    const script = "process.stdout.write('x'.repeat(150000)+'END')";
+    const started = await CATALOG["process_start"]!.run({ command: `"${process.execPath}" -e "${script}"` }, ctx(), env("process_start"));
+    const id = started.structuredContent["processId"] as string;
+    let sc: Record<string, unknown> = {};
+    for (let i = 0; i < 200; i++) {
+      const r = await read(`codemcp://processes/${id}/output`, { maxBytes: 262144 });
+      sc = r.structuredContent;
+      if (sc["sourceComplete"] === true && text(r).endsWith("END")) break;
+      await new Promise((r2) => setTimeout(r2, 50));
+    }
+    expect(sc["totalBytes"]).toBe(150003);
+    expect(sc["complete"]).toBe(true);
+    expect(sc["sourceComplete"]).toBe(true);
+    expect(sc).not.toHaveProperty("droppedChars");
+  }, 20_000);
+
+  it("reads Git state through the Git tools and refuses a malformed commit name before any tool runs", async () => {
+    await expect(read("codemcp://git/commits/not-hex")).rejects.toMatchObject({ code: "InvalidRequest" });
+    await expect(read("codemcp://git/commits/abc")).rejects.toMatchObject({ code: "InvalidRequest" });
+  });
+
+  it("describes the index and lists only what the host can back", () => {
+    const r = CATALOG["resource_list"]!;
+    return r.run({}, ctx(), env("resource_list")).then((out) => {
+      const ids = (out.structuredContent["resources"] as { id: string }[]).map((x) => x.id);
+      expect(ids).toContain("git.diff");
+      expect(ids).not.toContain("capabilities.list"); // this context has no host status
+      expect(ids).not.toContain("artifacts.item"); // no private storage here
+      expect(ids).not.toContain("workspace.info");
+    });
+  });
+
+  it("serves the index at the root and refuses the root with anything attached", async () => {
+    const r = await read("codemcp://");
+    expect(text(r)).toContain("codemcp://git/diff");
+    expect(r.structuredContent["mimeType"]).toBe("text/markdown");
+    for (const uri of ["codemcp:///", "codemcp://?x", "codemcp://#x", "codemcp:// ", "codemcp://%2e"]) await expect(read(uri)).rejects.toMatchObject({ code: "InvalidRequest" });
+  });
+});
+
+describe("a reference is only a name", () => {
+  it.each([
+    "codemcp://git/%2e%2e/%2e%2e/etc/passwd",
+    "codemcp://git/%252e%252e/x",
+    "codemcp://skills/release/%2Fetc",
+    "codemcp://skills/release/a\u0000b",
+    "codemcp://skills/release/a\nb",
+    "codemcp://skills/release/\u202eevil",
+    "codemcp://skills/relea\u0455e",
+    "codemcp://git/diff?url=http://127.0.0.1/",
+    "codemcp://git/http://example.com/x",
+    "codemcp://processes/p1/output?offset=1",
+    "codemcp://agents/a1/result#x",
+    "CODEMCP://git/diff",
+    "codemcp://Git/diff",
+    "codemcp://git/status/",
+    "codemcp://tools/write_file",
+    "codemcp://processes/p1/kill",
+    "codemcp://processes/p1/stdin",
+    "codemcp://agents/a1/send",
+  ])("refuses %s without reaching any tool", async (uri) => {
+    await expect(read(uri)).rejects.toMatchObject({ code: "InvalidRequest" });
+  });
+
+  it("answers an unknown and another caller's handle identically", async () => {
+    const started = await CATALOG["process_start"]!.run({ command: `"${process.execPath}" -e "0"` }, ctx(), env("process_start"));
+    const id = started.structuredContent["processId"] as string;
+    const foreign = await read(`codemcp://processes/${id}`, {}, "mallory").catch((e: Error) => e);
+    const unknown = await read("codemcp://processes/p-does-not-exist", {}, "mallory").catch((e: Error) => e);
+    expect(foreign).toBeInstanceOf(Error);
+    expect((foreign as Error).message).toBe((unknown as Error).message);
+    for (const uri of [`codemcp://processes/${id}`, `codemcp://processes/${id}/output`]) await expect(read(uri, {}, "alice", 2)).rejects.toMatchObject({ code: "InvalidRequest" });
+    expect(JSON.parse(text(await read(`codemcp://processes/${id}`)))).toMatchObject({ processId: id });
+    expect(JSON.parse(text(await read("codemcp://processes")))["processes"].map((p: { processId: string }) => p.processId)).toContain(id);
+    expect(JSON.parse(text(await read("codemcp://processes", {}, "mallory")))["processes"]).toEqual([]);
+  });
+
+  it("never runs a tool that is not on the closed read list, whatever the runner would do", async () => {
+    const seen: string[] = [];
+    const run = (tool: string): Promise<{ content: Record<string, unknown>[]; structuredContent: Record<string, unknown> }> => {
+      seen.push(tool);
+      return Promise.resolve({ content: [{ type: "text", text: "x" }], structuredContent: { processes: [] } });
+    };
+    const { resourceRead, READ_DELEGATES } = await import("../src/workspace/resources.js");
+    for (const uri of ["codemcp://git/diff", "codemcp://git/status", "codemcp://processes", "codemcp://agents", "codemcp://changes", "codemcp://skills/release", "codemcp://workspace/active"]) await resourceRead({ uri }, ctx(), env("resource_read"), run).catch(() => undefined);
+    expect(seen.length).toBeGreaterThan(5);
+    for (const t of seen) expect(READ_DELEGATES as readonly string[]).toContain(t);
+    for (const t of READ_DELEGATES) expect(CATALOG[t]!.category, t).toBe("read");
+  });
+
+  it("rejects ambiguous or duplicate registrations", async () => {
+    const { compileTemplate, overlaps } = await import("../src/workspace/resource-uri.js");
+    expect(overlaps(compileTemplate("codemcp://skills/{name}/{+path}"), compileTemplate("codemcp://skills/{name}"))).toBe(false);
+    expect(overlaps(compileTemplate("codemcp://git/{x}"), compileTemplate("codemcp://git/diff"))).toBe(true);
+    expect(overlaps(compileTemplate("codemcp://help/{+t}"), compileTemplate("codemcp://help/a/b"))).toBe(true);
+    expect(() => compileTemplate("codemcp://git/{+x}/y")).toThrow();
   });
 });

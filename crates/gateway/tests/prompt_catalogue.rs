@@ -252,13 +252,17 @@ fn the_generated_manifest_matches_what_is_compiled_in() {
 fn registered_resources_and_prompts_mirror_the_catalogue_and_nothing_else() {
     let r = resources();
     assert_eq!(r[0].uri, "codemcp://workspace/info");
+    let fixed = codemcp_gateway::resources::FAMILIES
+        .iter()
+        .filter(|f| !f.is_template())
+        .count();
     let help: Vec<_> = r
         .iter()
         .filter(|x| x.uri.starts_with(p::HELP_PREFIX))
         .collect();
     assert_eq!(help.len(), p::guides().len());
     assert!(help.iter().all(|x| x.mime_type == "text/markdown"));
-    assert_eq!(r.len(), 1 + help.len(), "no other resource sneaks in");
+    assert_eq!(r.len(), fixed + help.len(), "no other resource sneaks in");
     let defs = prompts();
     assert_eq!(defs.len(), p::workflows().len());
     for (d, w) in defs.iter().zip(p::workflows()) {

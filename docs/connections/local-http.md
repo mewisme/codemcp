@@ -41,7 +41,7 @@ declaration fail with `-32021` ([agents.md](../guides/chat-tasks-and-managed-age
 | `workspace_info` | read | roots, trust, editor/remote facts, lease generation of the active workspace |
 | `read_file` | read | text file under a workspace root; unsaved editor text preferred (`source: editorBuffer`) |
 | `codemcp://workspace/info` | resource | same data as `workspace_info` |
-| `codemcp://help/<guide>` | resource | read-only help guides (`text/markdown`), see [Prompts and help](../reference/prompts.md) |
+| `codemcp://...` fixed resources and templates | resource | read-only workspace, Git, agent, process, change, artifact and help data, see [Resources](../reference/resources.md) |
 
 `read_file` arguments: `path` (relative, forward slashes), `root` (multi-root index, default 0), `offset` or
 `startLine`/`endLine` (not both), `maxBytes` (default 256 KiB, max 1 MiB) and `outline`. Every result carries `revision`

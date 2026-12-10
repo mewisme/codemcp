@@ -26,6 +26,7 @@ pub mod operations;
 pub mod origin;
 pub mod policy;
 pub mod providers;
+pub mod resources;
 pub mod run;
 pub mod tools;
 pub mod tunnel;
