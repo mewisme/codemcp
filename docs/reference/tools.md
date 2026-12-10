@@ -110,7 +110,7 @@ Integration is not used: PowerShell integration reports exit code 1 for every fa
 nothing, whereas the managed process gives the true exit status, captured output and a killable process tree on every
 platform. The environment is an allow-list (credentials such as `*_KEY`/`*_TOKEN` are not inherited) and output is masked for
 known token shapes and for the values of secret-looking variables of the editor process. Output keeps the first 224 KiB and last
-32 KiB. After a remote disconnect the outcome of a running command is unknown and recorded as interrupted, never as success or
+32 KiB. `outputMode` (`auto`, `raw`, `optimized`) and `maxOutputTokens` condense only the returned text of simple, recognised commands, never the run, the exit status or the terminal; piped, compound, structured, binary and truncated output is returned unchanged and the result's `output` object records what was applied. After a remote disconnect the outcome of a running command is unknown and recorded as interrupted, never as success or
 replayed. On Windows the whole tree is killed with `taskkill /T /F` and then verified (the tree is listed before the kill and every member, matched by pid and creation time, must be gone; survivors are killed again, never anything that is not a descendant); on Unix the process group is sent `SIGKILL` and probed until it no longer exists. The result says `termination.outcome`: `gone`, `survivors` or `unknown`, and a cancellation is `confirmed` only for `gone`.
 
 ## Known limits

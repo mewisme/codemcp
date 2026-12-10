@@ -18,6 +18,7 @@ import type { EditorApi, Loc } from "./editor-api.js";
 import { isReadable, readBoundary, readFile, resolveTarget, revisionOf, type FileAccess, type ReadFileArgs, type ToolResult } from "./files.js";
 import { joinUri, splitRelative } from "./fsguard.js";
 import { gitArgs, parseStatus, runGit } from "./git.js";
+import { MIN_OPTIMIZE_BYTES, optimizeOutput, type OutputMode } from "./output-intel.js";
 import { runCommand } from "./runner.js";
 import { artifactRead, type ArtifactStore } from "./artifacts.js";
 import { changesList, type ChangeJournal } from "./changes.js";
@@ -345,6 +346,11 @@ async function renamePath(a: Args, c: ToolCtx): Promise<ToolResult> {
   return result({ from: from.rel, to: to.rel, root: from.rootIndex }, `Renamed ${from.rel} to ${to.rel}.`);
 }
 
+function outputModeOf(a: Args): OutputMode {
+  const m = a["outputMode"];
+  return m === "raw" || m === "optimized" ? m : "auto";
+}
+
 async function runCommandTool(a: Args, c: ToolCtx, env: ExecutionEnvelope): Promise<ToolResult> {
   const idx = rootIndex(a);
   const dir = await resolveCwd(c.files, c.roots, idx, str(a, "cwd"));
@@ -353,18 +359,23 @@ async function runCommandTool(a: Args, c: ToolCtx, env: ExecutionEnvelope): Prom
   const command = str(a, "command") ?? "";
   const sink = c.editor.openTerminal(`CodeMCP: ${command.replace(/\s+/g, " ").slice(0, 40)}`);
   sink.write(`$ ${command}\r\n`);
-  const spill = c.artifacts?.writer(env, "command");
+  const mode = outputModeOf(a);
+  // Output that could be condensed is kept whole in a masked artifact first, so a condensed answer always has its original.
+  const spill = c.artifacts?.writer(env, "command", mode === "raw" ? undefined : MIN_OPTIMIZE_BYTES);
   const remaining = Math.max(1000, env.deadlineUnixMs - Date.now() - 2000);
   try {
     const r = await runCommand({ command, cwd, timeoutMs: Math.min(num(a, "timeoutMs", 120_000), remaining), signal: c.signal, onData: (chunk) => { spill?.write(chunk); sink.write(chunk.replace(/\r?\n/g, "\r\n")); } });
     await spill?.end();
     const artifact = spill?.describe();
-    const outputNote = artifact ? (artifact.state === "failed" ? `\n[output truncated; the complete output could not be stored: ${artifact.note ?? "unavailable"}]` : `\n[output truncated; read the complete output with artifact_read ${artifact.id}${artifact.capped ? ` (stored up to ${artifact.bytes} bytes)` : ""}]`) : r.truncated ? "\n[output truncated; complete output is not stored in this host]" : "";
+    const stored = artifact !== undefined && artifact.state === "ready" && artifact.complete && !artifact.capped;
+    const shaped = optimizeOutput({ command, exitCode: r.exitCode, text: r.output, sourceComplete: !r.truncated && !r.timedOut && r.exitCode !== null, outputMode: mode, ...(typeof a["maxOutputTokens"] === "number" ? { maxOutputTokens: a["maxOutputTokens"] } : {}), ...(stored && artifact ? { rawMaskedArtifactId: artifact.id } : {}) });
+    const condensed = shaped.applied === "optimized";
+    const outputNote = condensed ? (shaped.rawMaskedArtifactId ? `\n[output condensed by ${shaped.filterName ?? "a filter"}: ${shaped.originalBytes} -> ${shaped.responseBytes} bytes; read the complete output with artifact_read ${shaped.rawMaskedArtifactId}]` : `\n[output condensed by ${shaped.filterName ?? "a filter"}: ${shaped.originalBytes} -> ${shaped.responseBytes} bytes; the complete output was not stored]`) : artifact ? (artifact.state === "failed" ? `\n[output truncated; the complete output could not be stored: ${artifact.note ?? "unavailable"}]` : `\n[output truncated; read the complete output with artifact_read ${artifact.id}${artifact.capped ? ` (stored up to ${artifact.bytes} bytes)` : ""}]`) : r.truncated ? "\n[output truncated; complete output is not stored in this host]" : "";
     const status = r.timedOut ? "timed out" : r.exitCode === null ? `terminated by ${r.signal ?? "signal"}` : `exit code ${r.exitCode}`;
     sink.finish(`\r\n[CodeMCP] ${status} in ${r.durationMs} ms`);
     return {
-      content: text(`${r.output}${r.output.endsWith("\n") || r.output === "" ? "" : "\n"}[${status}]${outputNote}`),
-      structuredContent: { exitCode: r.exitCode, signal: r.signal, timedOut: r.timedOut, durationMs: r.durationMs, truncated: r.truncated, totalBytes: r.totalBytes, ...(artifact ? { artifact } : r.truncated ? { artifact: { state: "unavailable" } } : {}), cwd: cwdRel === "" ? "." : cwdRel, root: idx, executionMode: "managed-process-terminal" },
+      content: text(`${shaped.text}${shaped.text.endsWith("\n") || shaped.text === "" ? "" : "\n"}[${status}]${outputNote}`),
+      structuredContent: { exitCode: r.exitCode, signal: r.signal, timedOut: r.timedOut, durationMs: r.durationMs, truncated: r.truncated, totalBytes: r.totalBytes, ...(artifact && (r.truncated || condensed || artifact.state === "failed") ? { artifact } : r.truncated ? { artifact: { state: "unavailable" } } : {}), output: { requested: shaped.requested, applied: shaped.applied, filterSource: shaped.filterSource, ...(shaped.filterName ? { filterName: shaped.filterName } : {}), ...(shaped.reason ? { reason: shaped.reason } : {}), lossy: shaped.lossy, complete: shaped.complete, originalBytes: shaped.originalBytes, responseBytes: shaped.responseBytes, estimatedTokensBefore: shaped.estimatedTokensBefore, estimatedTokensAfter: shaped.estimatedTokensAfter, ...(shaped.rawMaskedArtifactId ? { rawMaskedArtifactId: shaped.rawMaskedArtifactId } : {}) }, cwd: cwdRel === "" ? "." : cwdRel, root: idx, executionMode: "managed-process-terminal" },
     };
   } catch (e) {
     sink.finish(`\r\n[CodeMCP] ${e instanceof ProtocolError ? e.code : "failed"}`);

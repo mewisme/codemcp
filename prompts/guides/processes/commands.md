@@ -40,6 +40,7 @@ Returns the real exit code (`exitCode`, or `signal` when it was killed), `timedO
 - On timeout or cancellation the whole process tree is killed and verified. The result's `termination` says `gone`, `survivors` or `unknown`; only `gone` means nothing is left running.
 - Output over 256 KiB keeps the first 224 KiB and the last 32 KiB with an omission marker. The complete masked output is stored as an artifact and the text ends with the `artifactId`; read it with `artifact_read`.
 - A non-zero exit code is a normal result, not a tool error. Read the output for the reason.
+- `outputMode` shapes only the returned text, never the run: `auto` (default) condenses long output of a recognised, simple command (`git status`, `cargo build|test`, `go test`, `pytest`, `vitest`/`jest`) when the complete masked output is stored and readable with `artifact_read`; `raw` never condenses; `optimized` condenses whenever a safe filter applies. Piped or compound command lines, JSON, NDJSON, XML, CSV, `--porcelain`/`--json` style output, binary data and truncated output always pass through unchanged. The result's `output` object says what was applied (`applied`, `filterName`, `reason`, `lossy`) and where the complete output is (`rawMaskedArtifactId`). `maxOutputTokens` (about four characters per token) bounds the text; error and failure lines are kept, and when they alone do not fit nothing is dropped.
 
 ## `process_start` and its lifecycle
 
