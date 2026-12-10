@@ -1142,6 +1142,32 @@ mod tests {
     }
 
     #[test]
+    fn the_shell_engine_is_part_of_what_is_approved_and_shown() {
+        let native = env(
+            "run_command",
+            Category::Execute,
+            json!({"command": "ls"}),
+            3,
+        );
+        let mut embedded = native.clone();
+        embedded.args = json!({"command": "ls", "shell": "embedded"});
+        assert_ne!(
+            fingerprint(&native),
+            fingerprint(&embedded),
+            "an approval for the platform shell must not cover the embedded engine"
+        );
+        let lines = summary("run_command", &embedded.args).join("\n");
+        assert!(lines.contains("Shell: embedded bash engine"), "{lines}");
+        let lines = summary("run_command", &native.args).join("\n");
+        assert!(lines.contains("Shell: platform shell"), "{lines}");
+        let auto = summary("run_command", &json!({"command": "ls", "shell": "auto"})).join("\n");
+        assert!(
+            auto.contains("Shell: platform shell"),
+            "auto resolves to native before approval"
+        );
+    }
+
+    #[test]
     fn answers_must_echo_the_exact_prompt() {
         let ok = json!({"approvalId": "a1", "fingerprint": "ff", "decision": "allowOnce"});
         assert_eq!(parse_answer(&ok, "a1", "ff").unwrap(), Decision::AllowOnce);

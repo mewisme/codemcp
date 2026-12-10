@@ -75,3 +75,26 @@ describe.skipIf(!existsSync(bin))("embedded shell backend", () => {
     await expect(runCommand({ ...base, workerBinary: "" as string, command: "echo hi" })).rejects.toMatchObject({ code: "UnsupportedCapability" });
   });
 });
+
+describe.skipIf(!existsSync(bin))("embedded shell pipelines and supervision", () => {
+  it("does not hang on an early-closing consumer and keeps memory bounded on a large pipe", async () => {
+    const early = await runCommand({ ...base, command: "yes | head -n 1" });
+    expect(early.exitCode).toBe(0);
+    expect(early.output.trim()).toBe("y");
+    // 40 MiB through three stages: output is bounded by the runner, the run still ends with the real status.
+    const big = await runCommand({ ...base, timeoutMs: 120_000, command: "yes 0123456789abcdef | head -c 41943040 | wc -c" });
+    expect(big.exitCode).toBe(0);
+    expect(big.output.trim()).toBe("41943040");
+  });
+
+  it("is supervised like a native process: a background embedded run reports its exit status", async () => {
+    const { ProcessSupervisor } = await import("../src/workspace/processes.js");
+    const sup = new ProcessSupervisor();
+    const env = { callerId: "c", operationId: "o", activationGeneration: 1 } as never;
+    const rec = sup.start(env, { kind: "process", command: "echo hi; exit 5", cwd: tmpdir(), timeoutMs: 30_000, terminal: undefined, backend: "embedded", workerBinary: bin });
+    await sup.finished(env, rec.id, 30_000);
+    expect(rec.state).toBe("exited");
+    expect(rec.exitCode).toBe(5);
+    expect(rec.output).toContain("hi");
+  });
+});
