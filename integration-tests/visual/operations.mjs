@@ -6,7 +6,7 @@
 import { execFileSync } from "node:child_process";
 import { cpSync, existsSync, mkdirSync, readdirSync, statSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
-import { answerPick, clickRow, close, evaluate, launch, mcp, openActivity, pageSession, pickText, root, runCommand, screenshot, setTheme, sleep, vscodeExePath, waitFor, resize } from "./harness.mjs";
+import { answerApproval, answerPick, approvalPage, clickRow, promptSurfaces, close, evaluate, launch, mcp, openActivity, pageSession, pickText, root, runCommand, screenshot, setTheme, sleep, vscodeExePath, waitFor, resize } from "./harness.mjs";
 
 const arg = (n, d) => (process.argv.includes(n) ? process.argv[process.argv.indexOf(n) + 1] : d);
 const out = arg("--out");
@@ -26,7 +26,7 @@ const check = async (name, fn) => {
 const page = async () => { for (let i = 0; i < 40; i++) { const p = await pageSession(ed).catch(() => undefined); if (p) { const ok = await p.eval("!!document.querySelector('#page-title')").catch(() => false); if (ok) return p; p.close(); } await sleep(300); } throw new Error("no Control Center page"); };
 const gotoNav = async (label) => { const p = await page(); try { await p.eval(`[...document.querySelectorAll('.nav-item')].find((e) => e.textContent.includes(${JSON.stringify(label)})).click()`); } finally { p.close(); } await sleep(1500); };
 const pageText = async () => { const p = await page(); try { return await p.eval("document.querySelector('main').innerText"); } finally { p.close(); } };
-const approve = async (label = "Allow once") => answerPick(ed, label, 20000);
+const approve = async (choice = "allowOnce") => answerApproval(ed, choice, 20000);
 const workspace = ed.folder;
 
 try {
@@ -103,16 +103,19 @@ try {
     const run = await mcp(ed, "run_command", { command: "echo auto" });
     assert(run.isError === false, JSON.stringify(run));
     const w = mcp(ed, "write_file", { path: "visual-write.txt", content: "x" });
-    const text = await (async () => { await waitFor(ed, `!!document.querySelector('.quick-input-widget') && document.querySelector('.quick-input-widget').style.display !== 'none'`, 15000, "the write approval"); return pickText(ed); })();
-    assert(/write_file|Write/i.test(text) || /visual-write/.test(text), `the prompt names the write: ${text?.slice(0, 200)}`);
+    const wv = await approvalPage(ed, 15000);
+    const text = await wv.eval("document.body.innerText").finally(() => wv.close());
+    assert(/write_file/.test(text) && /visual-write/.test(text), `the page names the write and shows its content: ${text?.slice(0, 200)}`);
+    const surfaces = await promptSurfaces(ed);
+    assert(!surfaces.quick && !surfaces.toasts.some((t) => /allow|deny|review|approv/i.test(t)), `no Quick Pick and no toast came first: ${JSON.stringify(surfaces)}`);
     await shot("07-write-asks-under-auto-execute-dark-1440");
-    await answerPick(ed, "Deny", 5000);
+    await answerApproval(ed, "deny", 5000);
     const denied = await w;
     assert(denied.structuredContent?.error?.code === "ApprovalDenied", JSON.stringify(denied));
     return { denied: true };
   });
 
-  await check("a commit plan opens the complete-detail approval; forged page messages do nothing; Deny denies", async () => {
+  await check("a commit plan opens the approval page directly; forged page messages do nothing; Deny denies", async () => {
     const gitExe = process.platform === "win32" ? "C:\\Program Files\\Git\\cmd\\git.exe" : "git";
     const sh = (...a) => execFileSync(gitExe, a, { cwd: workspace, stdio: "pipe" });
     sh("init", "-q"); sh("config", "user.email", "t@example.com"); sh("config", "user.name", "t");
@@ -124,16 +127,15 @@ try {
     const planId = plan.structuredContent.planId;
     let settled;
     const apply = mcp(ed, "git_commit_apply", { planId }).then((r) => { settled = r; return r; });
-    // The approval is either a Quick Pick (simple) or a detail tab (a webview with the complete commit plan).
+    // Every approval is the themed page, opened directly.
     const surface = async () => {
-      const wv = await pageSession(ed, "Allow once").catch(() => undefined);
-      if (wv) { try { const txt = await wv.eval("document.body.innerText"); if (/Allow once/.test(txt)) return { kind: "panel", txt }; } finally { wv.close(); } }
-      if (await evaluate(ed, `!!document.querySelector('.quick-input-widget') && document.querySelector('.quick-input-widget').style.display !== 'none'`)) return { kind: "pick", txt: await pickText(ed) };
+      const wv = await pageSession(ed, "Request ID").catch(() => undefined);
+      if (wv) { try { return { kind: "panel", txt: await wv.eval("document.body.innerText") }; } finally { wv.close(); } }
       return undefined;
     };
     let seen;
     for (let i = 0; i < 80 && !seen && !settled; i++) { seen = await surface(); if (!seen) await sleep(250); }
-    assert(seen, `an approval surface opened (call result: ${JSON.stringify(settled ?? null).slice(0, 300)})`);
+    assert(seen, `the approval page opened (call result: ${JSON.stringify(settled ?? null).slice(0, 300)})`);
     await sleep(800);
     await shot("08-approval-detail-dark-1440");
     assert(/visual-commit|second line added|docs: add a second line/.test(seen.txt), `the approval shows what will be committed: ${seen.txt.slice(0, 300)}`);
@@ -141,12 +143,8 @@ try {
     await evaluate(ed, "window.postMessage({ type: 'decide', choice: 'allowOnce' }, '*')");
     await sleep(1200);
     assert(settled === undefined, "a forged message did not decide the approval");
-    // Deny from the real surface (panel button or Quick Pick row)
-    if (seen.kind === "pick") await answerPick(ed, "Deny", 5000);
-    else {
-      const wv = await pageSession(ed, "Allow once");
-      try { await wv.eval("[...document.querySelectorAll('button')].find((x) => /^Deny/.test(x.textContent)).click()"); } finally { wv.close(); }
-    }
+    // Deny from the real page
+    await answerApproval(ed, "deny", 5000);
     const result = await Promise.race([apply, sleep(10000).then(() => undefined)]);
     assert(result?.structuredContent?.error?.code === "ApprovalDenied", `Deny denied the call: ${JSON.stringify(result ?? null).slice(0, 200)}`);
     return { surface: seen.kind };

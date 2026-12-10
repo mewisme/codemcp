@@ -242,6 +242,33 @@ export async function answerPick(ed, label, ms = 15000) {
   await sleep(500);
 }
 
+/**
+ * The open approval page (a webview whose text carries a "Request ID"; the OAuth consent page has none) as a DevTools session,
+ * waiting up to `ms`. The caller closes it.
+ */
+export async function approvalPage(ed, ms = 20000) {
+  const end = Date.now() + ms;
+  while (Date.now() < end) {
+    const wv = await pageSession(ed, "Request ID").catch(() => undefined);
+    if (wv) return wv;
+    await sleep(250);
+  }
+  throw new Error("no approval page opened");
+}
+
+/** Answers the approval page like a user: clicks its button (`allowOnce`, `allowSession` or `deny`). */
+export async function answerApproval(ed, choice, ms = 20000) {
+  const wv = await approvalPage(ed, ms);
+  try {
+    const ok = await wv.eval(`(() => { const b = document.querySelector('button[data-choice="${choice}"]'); if (!b || b.disabled) return false; b.click(); return true; })()`);
+    if (!ok) throw new Error(`the approval page has no enabled ${choice} button`);
+  } finally { wv.close(); }
+  await sleep(500);
+}
+
+/** The Quick Pick state and the text of every toast on screen: an approval must never need either (other toasts, e.g. an outcome, may linger). */
+export const promptSurfaces = (ed) => evaluate(ed, `(() => { const q = document.querySelector('.quick-input-widget'); const quick = !!q && q.style.display !== 'none' && q.offsetParent !== null; const toasts = [...document.querySelectorAll('.notifications-toasts .notification-toast')].map((t) => t.innerText); return { quick, toasts }; })()`);
+
 /** The text of the open Quick Pick (title, information lines, choices), or null when none is open. */
 export const pickText = (ed) => evaluate(ed, `(() => { const w = document.querySelector('.quick-input-widget'); return w && w.style.display !== 'none' && w.offsetParent !== null ? w.innerText : null; })()`);
 

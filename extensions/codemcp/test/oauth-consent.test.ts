@@ -1,59 +1,48 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { ProtocolError } from "@codemcp/protocol";
-import { ConsentGate, OAuthConsent, consentHtml, consentModel, nativeReview, type ConsentModel, type ConsentUi, type NativeAsk } from "../src/ui/oauth-consent.js";
+import { ConsentGate, OAuthConsent, consentHtml, consentModel, type ConsentModel, type ConsentUi } from "../src/ui/oauth-consent.js";
 import { parseConsentRequest } from "../src/ui/oauth.js";
 import { CONSENT } from "./support/oauth.js";
 
 const NOW = 1_000_000;
 const TOKEN = CONSENT.decisionToken;
 const payload = (over: Record<string, unknown> = {}): Record<string, unknown> => ({ ...CONSENT, expiresAtUnixMs: NOW + 60_000, ...over });
+const OTHER = (): Record<string, unknown> => payload({ consentId: "consent-5678", decisionToken: "OTHER_TOKEN_value", client: { ...CONSENT.client, display: "Other App" } });
 const PAGE = { cspSource: "vscode-resource:", css: "x.css", js: "x.js", nonce: "NONCE123" };
 
-interface Panel { token: object; model: ConsentModel; closed: boolean; post(raw: unknown, from?: object): void; close(): void }
+interface Panel { token: object; model: ConsentModel; closed: boolean; revealed: number; post(raw: unknown, from?: object): void; close(): void }
 
-/** Test double for the editor: records every notification, page and message so the properties below can be asserted on all of them. */
-function rig(over: { current?: () => boolean; noPage?: boolean } = {}) {
-  const st = {
-    notes: [] as { text: string; resolve(v: "review" | "deny" | undefined): void }[], panels: [] as Panel[], informs: [] as string[], logs: [] as string[], asked: [] as string[],
-    current: true, choose: undefined as ((title: string, detail: string, buttons: string[]) => string | undefined) | undefined, confirm: true,
-  };
-  const ask: NativeAsk = {
-    choose: async (title, detail, buttons) => { st.asked.push(`${title}\n${detail}`); return st.choose?.(title, detail, buttons); },
-    confirm: async (title, detail) => { st.asked.push(`${title}\n${detail}`); return st.confirm; },
-  };
+/** Test double for the editor: records every page and message so the properties below can be asserted on all of them. There is deliberately no notification or Quick Pick to call. */
+function rig(over: { noPage?: boolean; failFirst?: boolean } = {}) {
+  const st = { panels: [] as Panel[], informs: [] as string[], logs: [] as string[], current: true, opens: 0 };
   const ui: ConsentUi = {
-    notify: (text) => new Promise((resolve) => { st.notes.push({ text, resolve }); }),
     openDetail: (model, onMessage, signal) => {
-      if (over.noPage) throw new Error("webview unavailable");
+      st.opens++;
+      if (over.noPage || (over.failFirst && st.opens === 1)) throw new Error("webview unavailable");
       let end!: () => void;
       const closed = new Promise<void>((r) => { end = r; });
-      const panel: Panel = { token: {}, model, closed: false, post: (raw, from) => onMessage(from ?? panel.token, raw), close: () => { panel.closed = true; end(); } };
+      const panel: Panel = { token: {}, model, closed: false, revealed: 0, post: (raw, from) => onMessage(from ?? panel.token, raw), close: () => { panel.closed = true; end(); } };
       signal.addEventListener("abort", panel.close, { once: true });
       st.panels.push(panel);
-      return { panel: panel.token, closed };
+      return { panel: panel.token, closed, reveal: () => { panel.revealed++; } };
     },
-    ask,
     inform: (t) => st.informs.push(t),
   };
-  const consent = new OAuthConsent({ now: () => Date.now(), ui, current: () => (over.current ? over.current() : st.current), where: () => ({ workspace: "proj", remote: "local" }), log: (l) => st.logs.push(l) });
+  const consent = new OAuthConsent({ now: () => Date.now(), ui, current: () => st.current, where: () => ({ workspace: "proj", remote: "local" }), log: (l) => st.logs.push(l) });
   return { st, consent };
 }
 const flush = async (): Promise<void> => { for (let i = 0; i < 10; i++) await Promise.resolve(); };
 const decide = (choice: string, scopes: string[]): unknown => ({ type: "decide", choice, scopes });
-const everything = (st: ReturnType<typeof rig>["st"]): string => JSON.stringify([st.notes.map((n) => n.text), st.panels.map((p) => p.model), st.informs, st.logs, st.asked]);
+const everything = (st: ReturnType<typeof rig>["st"]): string => JSON.stringify([st.panels.map((p) => p.model), st.informs, st.logs]);
 
 beforeEach(() => { vi.useFakeTimers(); vi.setSystemTime(NOW); });
 afterEach(() => { vi.useRealTimers(); });
 
 describe("consent flow", () => {
-  it("shows a notification first, opens the page on Review and approves exactly the checked scopes, echoing the ids", async () => {
+  it("opens the page immediately and approves exactly the checked scopes, echoing the ids", async () => {
     const { st, consent } = rig();
     const answer = consent.present(payload());
-    expect(st.notes.map((n) => n.text)).toEqual(["Acme Assistant wants to connect to this workspace"].map((t) => `${t}`));
-    expect(st.panels).toHaveLength(0);
-    st.notes[0]!.resolve("review");
-    await flush();
-    expect(st.panels).toHaveLength(1);
+    expect(st.panels).toHaveLength(1); // no notification first, no Quick Pick
     expect(st.panels[0]!.model.scopes.map((s) => [s.scope, s.checked])).toEqual([["read", true], ["write", true], ["control", false]]);
     st.panels[0]!.post(decide("approve", ["write"]));
     expect(await answer).toEqual({ consentId: "consent-1234", decisionToken: TOKEN, approve: true, scopes: ["write"] });
@@ -61,51 +50,42 @@ describe("consent flow", () => {
     expect(consent.pending()).toEqual([]);
   });
 
-  it("denies from the page, from the notification, on dismissal, on closing the page and on expiry", async () => {
+  it("denies from the page, on closing the page and on expiry (before and while it is shown)", async () => {
     const a = rig();
     const p1 = a.consent.present(payload());
-    a.st.notes[0]!.resolve("review"); await flush();
     a.st.panels[0]!.post(decide("deny", []));
     expect(await p1).toMatchObject({ approve: false, scopes: [] });
-
-    const b = rig();
-    const p2 = b.consent.present(payload());
-    b.st.notes[0]!.resolve("deny");
-    expect(await p2).toMatchObject({ approve: false });
-
-    const c = rig();
-    const p3 = c.consent.present(payload());
-    c.st.notes[0]!.resolve(undefined);
-    expect(await p3).toMatchObject({ approve: false });
+    expect(a.st.logs.join("\n")).toContain("denied on the page");
 
     const d = rig();
     const p4 = d.consent.present(payload());
-    d.st.notes[0]!.resolve("review"); await flush();
     d.st.panels[0]!.close();
     expect(await p4).toMatchObject({ approve: false });
+    expect(d.st.logs.join("\n")).toContain("page closed without an answer");
 
     const e = rig();
     const p5 = e.consent.present(payload());
-    e.st.notes[0]!.resolve("review"); await flush();
     vi.advanceTimersByTime(60_001);
     expect(await p5).toMatchObject({ approve: false, scopes: [] });
     expect(e.st.panels[0]!.closed).toBe(true);
   });
 
-  it("times out to a denial even if the notification was never touched", async () => {
+  it("denies exactly once when the timer and a late click race", async () => {
     const { st, consent } = rig();
-    const answer = consent.present(payload());
+    const answers: unknown[] = [];
+    void consent.present(payload()).then((a) => answers.push(a));
     vi.advanceTimersByTime(60_001);
-    expect(await answer).toMatchObject({ approve: false });
-    st.notes[0]!.resolve("review"); await flush();
-    expect(st.panels).toHaveLength(0); // a late Review opens nothing
+    await flush();
+    st.panels[0]!.post(decide("approve", ["read"]));
+    await flush();
+    expect(answers).toHaveLength(1);
+    expect(answers[0]).toMatchObject({ approve: false });
   });
 
-  it("ignores a forged message, a message from another page, extra fields, unknown or empty scopes and a second answer", async () => {
+  it("ignores a forged message, a message from another page, extra fields, unknown or empty scopes, a preview request and a second answer", async () => {
     const { st, consent } = rig();
     let settled = false;
     const answer = consent.present(payload()).then((a) => { settled = true; return a; });
-    st.notes[0]!.resolve("review"); await flush();
     const page = st.panels[0]!;
     page.post(decide("approve", ["read"]), {}); // not the page opened for this request
     page.post({ type: "decide", choice: "approve", scopes: ["read"], extra: 1 });
@@ -114,6 +94,8 @@ describe("consent flow", () => {
     page.post(decide("approve", ["read", "execute"])); // execute was never requested
     page.post(decide("approve", ["read", "read"]));
     page.post(decide("grantAll", ["read"]));
+    page.post(decide("allowOnce", ["read"]));
+    page.post({ type: "openPreview", previewId: "0".repeat(32) });
     page.post("approve");
     page.post(null);
     await flush();
@@ -127,7 +109,6 @@ describe("consent flow", () => {
   it("lets the owner grant any offered scope, never one the server does not offer", async () => {
     const { st, consent } = rig();
     const answer = consent.present(payload({ scopesRequested: ["read", "execute"], scopesAllowed: ["read", "write"] }));
-    st.notes[0]!.resolve("review"); await flush();
     expect(st.panels[0]!.model.scopes.map((s) => [s.scope, s.offered])).toEqual([["read", true], ["write", true]]);
     st.panels[0]!.post(decide("approve", ["execute"]));
     st.panels[0]!.post(decide("approve", ["write"]));
@@ -137,7 +118,6 @@ describe("consent flow", () => {
   it("denies and says why when the active workspace changed before Approve", async () => {
     const { st, consent } = rig();
     const answer = consent.present(payload());
-    st.notes[0]!.resolve("review"); await flush();
     st.current = false;
     st.panels[0]!.post(decide("approve", ["read"]));
     expect(await answer).toMatchObject({ approve: false, scopes: [] });
@@ -147,7 +127,6 @@ describe("consent flow", () => {
   it("denies and says why when it expired before Approve was pressed", async () => {
     const { st, consent } = rig();
     const answer = consent.present(payload());
-    st.notes[0]!.resolve("review"); await flush();
     vi.setSystemTime(NOW + 60_000); // the clock moved but the timer has not fired yet
     st.panels[0]!.post(decide("approve", ["read"]));
     expect(await answer).toMatchObject({ approve: false });
@@ -155,96 +134,130 @@ describe("consent flow", () => {
   });
 
   it("shows nothing for a request that is not this window's (wrong window) or already expired", async () => {
-    const a = rig({ current: () => false });
+    const a = rig();
+    a.st.current = false;
     expect(await a.consent.present(payload())).toMatchObject({ approve: false });
-    expect(a.st.notes).toEqual([]);
+    expect(a.st.panels).toEqual([]);
     const b = rig();
     expect(await b.consent.present(payload({ expiresAtUnixMs: NOW - 1 }))).toMatchObject({ approve: false });
-    expect(b.st.notes).toEqual([]);
+    expect(b.st.panels).toEqual([]);
   });
 
-  it("keeps two simultaneous requests independent, and refuses a repeated id", async () => {
-    const { st, consent } = rig();
-    const one = consent.present(payload());
-    const two = consent.present(payload({ consentId: "consent-5678", decisionToken: "OTHER_TOKEN_value", client: { ...CONSENT.client, display: "Other App" } }));
-    expect(consent.pending().map((p) => p.client)).toEqual(["Acme Assistant", "Other App"]);
-    expect(await consent.present(payload())).toMatchObject({ approve: false }); // same id again
-    expect(consent.review("consent-5678")).toBe(true);
-    await flush();
-    expect(st.panels).toHaveLength(1);
-    expect(st.panels[0]!.model.client).toBe("Other App");
-    st.panels[0]!.post(decide("approve", ["read"]));
-    expect(await two).toEqual({ consentId: "consent-5678", decisionToken: "OTHER_TOKEN_value", approve: true, scopes: ["read"] });
-    expect(consent.pending().map((p) => p.consentId)).toEqual(["consent-1234"]);
-    st.notes[0]!.resolve("deny");
-    expect(await one).toMatchObject({ consentId: "consent-1234", approve: false });
-  });
-
-  it("lets Review be opened later from the command when the notification went away", async () => {
-    const { st, consent } = rig();
-    const answer = consent.present(payload());
-    expect(consent.review("nope")).toBe(false);
-    expect(consent.review("consent-1234")).toBe(true);
-    expect(consent.review("consent-1234")).toBe(true); // a second click does not open a second page
-    await flush();
-    expect(st.panels).toHaveLength(1);
-    st.panels[0]!.close();
-    expect(await answer).toMatchObject({ approve: false });
+  it("a page that cannot be opened denies with an answer (no Quick Pick, no hang) and says so", async () => {
+    const { st, consent } = rig({ noPage: true });
+    expect(await consent.present(payload())).toEqual({ consentId: "consent-1234", decisionToken: TOKEN, approve: false, scopes: [] });
+    expect(st.informs.join(" ")).toMatch(/could not be opened/);
+    expect(st.logs.join("\n")).toContain("page failed to open");
+    expect(consent.pending()).toEqual([]);
   });
 
   it("rejects a payload it cannot read, so the gateway sees an error (a denial) and nothing is shown", () => {
     const { st, consent } = rig();
     expect(() => consent.present({ ...payload(), scopesRequested: 5 })).toThrow(ProtocolError);
-    expect(st.notes).toEqual([]);
+    expect(st.panels).toEqual([]);
   });
 
-  it("falls back to Quick Picks with the same facts and a confirm step when the page cannot open", async () => {
-    const { st, consent } = rig({ noPage: true });
-    st.choose = (_t, _d, buttons) => buttons[1];
-    const answer = consent.present(payload());
-    st.notes[0]!.resolve("review"); await flush();
-    expect(await answer).toEqual({ consentId: "consent-1234", decisionToken: TOKEN, approve: true, scopes: ["read", "write"] });
-    expect(st.asked[0]).toMatch(/Redirect address: https:\/\/acme\.example\/callback/);
-    expect(st.asked[0]).toMatch(/Control \(high risk\)/);
-    expect(st.asked).toHaveLength(2);
-  });
-
-  it("denies in the fallback unless the person approves and then confirms", async () => {
-    for (const [pick, confirm] of [["Deny", true], [undefined, true], ["Approve read, write", false]] as const) {
-      const { st, consent } = rig({ noPage: true });
-      st.choose = () => pick;
-      st.confirm = confirm;
-      const answer = consent.present(payload());
-      st.notes[0]!.resolve("review"); await flush();
-      expect(await answer, `${String(pick)}/${confirm}`).toMatchObject({ approve: false, scopes: [] });
-    }
-  });
-
-  it("denies a fallback approval when the workspace changed while the Quick Pick was open", async () => {
-    const { st, consent } = rig({ noPage: true });
-    st.choose = (_t, _d, b) => { st.current = false; return b[1]; };
-    const answer = consent.present(payload());
-    st.notes[0]!.resolve("review"); await flush();
-    expect(await answer).toMatchObject({ approve: false });
-    expect(st.informs.join(" ")).toMatch(/workspace changed/);
-  });
-
-  it("never puts the decision token (or any secret from the payload) in a notification, a page model, a message, a log or a Quick Pick", async () => {
-    const { st, consent } = rig({ noPage: false });
+  it("never puts the decision token (or any secret from the payload) in a page model, a message, a log or the page markup", async () => {
+    const { st, consent } = rig();
     const answer = consent.present(payload({ authorizationCode: "SECRET_CODE_value", accessToken: "SECRET_ACCESS_value" }));
-    st.notes[0]!.resolve("review"); await flush();
     expect(everything(st)).not.toMatch(new RegExp(`${TOKEN}|SECRET_CODE_value|SECRET_ACCESS_value`));
     st.panels[0]!.post(decide("approve", ["read"]));
     await answer;
     expect(everything(st)).not.toContain(TOKEN);
-    const html = consentHtml(PAGE, st.panels[0]!.model);
-    expect(html).not.toMatch(new RegExp(`${TOKEN}|consent-1234|SECRET_`));
-    const { st: fb, consent: c2 } = rig({ noPage: true });
-    fb.choose = (_t, _d, b) => b[0];
-    const a2 = c2.present(payload());
-    fb.notes[0]!.resolve("review"); await flush();
-    await a2;
-    expect(everything(fb)).not.toContain(TOKEN);
+    expect(consentHtml(PAGE, st.panels[0]!.model)).not.toMatch(new RegExp(`${TOKEN}|consent-1234|SECRET_`));
+    const { st: failed, consent: c2 } = rig({ noPage: true });
+    await c2.present(payload());
+    expect(everything(failed)).not.toContain(TOKEN);
+  });
+});
+
+describe("several clients at once", () => {
+  it("opens one page at a time and queues the rest, each answering only its own request", async () => {
+    const { st, consent } = rig();
+    const one = consent.present(payload());
+    const two = consent.present(OTHER());
+    expect(st.panels).toHaveLength(1); // no tab storm
+    expect(consent.pending().map((p) => [p.client, p.open])).toEqual([["Acme Assistant", true], ["Other App", false]]);
+    st.panels[0]!.post(decide("approve", ["read"]));
+    expect(await one).toMatchObject({ consentId: "consent-1234", approve: true });
+    await flush();
+    expect(st.panels).toHaveLength(2);
+    expect(st.panels[1]!.model.client).toBe("Other App");
+    st.panels[0]!.post(decide("approve", ["read", "write"]), st.panels[1]!.token); // a click aimed at the other page's identity with the first page's closed gate
+    expect(consent.pending()).toHaveLength(1);
+    st.panels[1]!.post(decide("approve", ["write"]));
+    expect(await two).toEqual({ consentId: "consent-5678", decisionToken: "OTHER_TOKEN_value", approve: true, scopes: ["write"] });
+  });
+
+  it("closing one page never approves another, and the next one opens", async () => {
+    const { st, consent } = rig();
+    const one = consent.present(payload());
+    const two = consent.present(OTHER());
+    st.panels[0]!.close();
+    expect(await one).toMatchObject({ approve: false });
+    await flush();
+    expect(st.panels[1]!.model.client).toBe("Other App");
+    expect(st.panels[1]!.closed).toBe(false);
+    st.panels[1]!.post(decide("deny", []));
+    expect(await two).toMatchObject({ approve: false });
+  });
+
+  it("a queued request that expires is denied without ever opening a page, and does not block the next", async () => {
+    const { st, consent } = rig();
+    const one = consent.present(payload({ expiresAtUnixMs: NOW + 120_000 }));
+    const two = consent.present(OTHER());
+    vi.advanceTimersByTime(60_001); // the queued one expires, the open one lives on
+    expect(await two).toMatchObject({ consentId: "consent-5678", approve: false });
+    expect(st.panels).toHaveLength(1);
+    expect(consent.pending().map((p) => p.consentId)).toEqual(["consent-1234"]);
+    st.panels[0]!.post(decide("deny", []));
+    await one;
+  });
+
+  it("a failed page does not strand the queue: the next request still opens", async () => {
+    const { st, consent } = rig({ failFirst: true });
+    const one = consent.present(payload());
+    const two = consent.present(OTHER());
+    expect(await one).toMatchObject({ approve: false });
+    await flush();
+    expect(st.panels).toHaveLength(1);
+    expect(st.panels[0]!.model.client).toBe("Other App");
+    st.panels[0]!.post(decide("approve", ["read"]));
+    expect(await two).toMatchObject({ approve: true });
+  });
+
+  it("refuses a repeated id without touching the first request", async () => {
+    const { st, consent } = rig();
+    const one = consent.present(payload());
+    expect(await consent.present(payload())).toMatchObject({ approve: false });
+    expect(st.panels[0]!.closed).toBe(false);
+    st.panels[0]!.post(decide("approve", ["read"]));
+    expect(await one).toMatchObject({ approve: true });
+  });
+
+  it("Review brings the open page to the front and never opens another", async () => {
+    const { st, consent } = rig();
+    const answer = consent.present(payload());
+    void consent.present(OTHER());
+    expect(consent.review("nope")).toBe(false);
+    expect(consent.review("consent-5678")).toBe(true); // queued: the page that is open is revealed
+    expect(consent.review("consent-1234")).toBe(true);
+    expect(st.panels).toHaveLength(1);
+    expect(st.panels[0]!.revealed).toBe(2);
+    st.panels[0]!.close();
+    expect(await answer).toMatchObject({ approve: false });
+  });
+
+  it("cancelAll denies every waiting request, queued or on screen, and closes the page", async () => {
+    const { st, consent } = rig();
+    const one = consent.present(payload());
+    const two = consent.present(OTHER());
+    consent.cancelAll("host lost");
+    expect(await one).toMatchObject({ approve: false });
+    expect(await two).toMatchObject({ approve: false });
+    expect(st.panels).toHaveLength(1);
+    expect(st.panels[0]!.closed).toBe(true);
+    expect(consent.pending()).toEqual([]);
   });
 });
 
@@ -342,12 +355,5 @@ describe("consent page", () => {
     expect(html).toContain(`data-page="oauth-consent"`);
     expect(html).toContain(`data-expires="${NOW + 60_000}"`);
     expect(html).toContain('id="approve"');
-  });
-});
-
-describe("native review", () => {
-  it("has no choice to approve when nothing is pre-checked", async () => {
-    const m = consentModel(parseConsentRequest(payload({ scopesRequested: ["control"], scopesAllowed: ["control"] })), { workspace: "p", remote: "local" }, NOW);
-    expect(await nativeReview({ choose: async () => "Approve control", confirm: async () => true }, m)).toBeUndefined();
   });
 });

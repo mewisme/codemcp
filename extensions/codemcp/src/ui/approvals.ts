@@ -1,6 +1,6 @@
+import { createHash } from "node:crypto";
 import { ProtocolError } from "@codemcp/protocol";
 import { isManagedAgentId } from "./managed.js";
-import { tr } from "../i18n.js";
 
 export interface ApprovalRequest {
   approvalId: string;
@@ -18,8 +18,25 @@ export interface ApprovalRequest {
   sessionScope: string | null;
   /** The stored proposal or plan the request is about; the prompt shows it, fetched from the workspace host. */
   subject: { kind: "proposal" | "plan"; id: string } | null;
+  /** The exact command, file content or code the call would run or write, as the gateway validated it; null for tools with nothing executable. */
+  preview: PreviewSource | null;
   /** Set when the request comes from a bound managed child agent (an id that starts with `magent-`); `attempt` is null when the gateway did not say. */
   managed?: { agentId: string; attempt: number | null };
+}
+
+/** The gateway's exact subject of a call. `text` is present exactly when `complete`; its byte length and SHA-256 are verified on parse. */
+export interface PreviewSource {
+  kind: "command" | "file" | "code" | "json" | "patch";
+  complete: boolean;
+  bytes: number;
+  sha256: string;
+  text?: string;
+  cwd?: string;
+  root?: number;
+  path?: string;
+  overwrite?: boolean;
+  language?: "py" | "js" | "ts";
+  runtime?: "python" | "bun";
 }
 
 export type Decision = "allowOnce" | "allowSession" | "deny";
@@ -47,6 +64,39 @@ function parseSubject(v: unknown): ApprovalRequest["subject"] {
   return { kind: o["kind"], id: o["id"] };
 }
 
+const PREVIEW_KINDS: readonly unknown[] = ["command", "file", "code", "json", "patch"];
+
+/** Strict parse of the gateway's exact subject. Absent is null; present but inconsistent (wrong hash, wrong size, text where none is allowed) is refused. */
+function parsePreview(v: unknown): PreviewSource | null {
+  if (v === undefined || v === null) return null;
+  const bad = (): ProtocolError => new ProtocolError("InvalidRequest", "malformed approval request");
+  if (typeof v !== "object" || Array.isArray(v)) throw bad();
+  const o = v as Record<string, unknown>;
+  const kind = o["kind"];
+  const bytes = o["bytes"];
+  const sha = o["sha256"];
+  const text = o["text"];
+  if (!PREVIEW_KINDS.includes(kind) || typeof bytes !== "number" || !Number.isSafeInteger(bytes) || bytes < 0) throw bad();
+  if (typeof sha !== "string" || !/^[0-9a-f]{64}$/.test(sha) || typeof o["complete"] !== "boolean") throw bad();
+  const out: PreviewSource = { kind: kind as PreviewSource["kind"], complete: o["complete"], bytes, sha256: sha };
+  if (o["complete"]) {
+    if (typeof text !== "string" || Buffer.byteLength(text, "utf8") !== bytes || createHash("sha256").update(text, "utf8").digest("hex") !== sha) throw bad();
+    out.text = text;
+  } else if (text !== undefined) throw bad();
+  if (typeof o["cwd"] === "string" && o["cwd"].length <= 4096) out.cwd = o["cwd"];
+  if (typeof o["root"] === "number" && Number.isSafeInteger(o["root"]) && o["root"] >= 0) out.root = o["root"];
+  if (typeof o["path"] === "string" && o["path"].length <= 4096) out.path = o["path"];
+  if (typeof o["overwrite"] === "boolean") out.overwrite = o["overwrite"];
+  if (kind === "code") {
+    const language = o["language"];
+    const runtime = o["runtime"];
+    if (!((language === "py" && runtime === "python") || ((language === "js" || language === "ts") && runtime === "bun"))) throw bad();
+    out.language = language;
+    out.runtime = runtime;
+  }
+  return out;
+}
+
 function parseManaged(o: Record<string, unknown>): ApprovalRequest["managed"] | undefined {
   const id = o["agentId"];
   if (!isManagedAgentId(id)) return undefined;
@@ -70,6 +120,7 @@ export function parseRequest(p: unknown): ApprovalRequest {
     principal: str(o["principal"], 256), transport: str(o["transport"], 64), workspaceIdentity: str(o["workspaceIdentity"], 128), generation: gen, operationId: str(o["operationId"], 128),
     summary: summary as string[],
     subject: parseSubject(o["subject"]),
+    preview: parsePreview(o["preview"]),
     sessionScope: typeof o["sessionScope"] === "string" && o["sessionScope"].length <= 120 ? o["sessionScope"] : null,
   };
 }
@@ -162,19 +213,4 @@ export class Approvals {
     }
     return { approvalId: req.approvalId, fingerprint: req.fingerprint, decision };
   }
-}
-
-/** Text of the native prompt: everything the user needs to judge the action. */
-export function describe(req: ApprovalRequest, where: { workspace: string; remote: string }, subjectText?: string): { title: string; detail: string } {
-  const detail = [
-    tr("Action: {0} ({1})", req.tool, req.category),
-    tr("Requested by: {0} via {1}", req.principal, req.transport),
-    tr("Workspace: {0} — {1}", where.workspace, where.remote),
-    "",
-    ...req.summary,
-    ...(subjectText !== undefined ? ["", subjectText.slice(0, 6000)] : []),
-    "",
-    tr("Request ID: {0}", req.fingerprint.slice(0, 12)),
-  ].join("\n");
-  return { title: req.category === "execute" ? tr("CodeMCP wants to run a command") : tr("CodeMCP wants to change files"), detail };
 }

@@ -65,16 +65,16 @@ Legend: **Kept** = non-modal notification; **QP** = converted to a Quick Pick co
 | --- | --- | --- | --- | --- |
 | Operations flows (`choose`, with Cancel as the default) | Quick Pick | stop/deactivate | per flow | Native |
 | Flow `info` / `warn` | notification | no | outcome | Kept |
-| Approval question (`createQuickPick`, only for `ui.approve`, i.e. policy `ask`) | Quick Pick | allows an effect | summary; full detail in the approval detail tab | Native; Escape denies; auto decisions never open it |
-| Approval refusal notice (`showWarningMessage`) | notification | no | why a request was refused | Kept |
+| Approval question (`createWebviewPanel`, only for `ui.approve`, i.e. policy `ask`) | themed page | allows an effect | the exact command, content or code, who asks, where, what runs it, a countdown; no notification or Quick Pick comes first | Page; Escape and closing deny; auto decisions never open it |
+| Read-only previews (`TextDocumentContentProvider` `codemcp-approval:`, `showTextDocument` / `vscode.diff` beside the page) | editor | no | the same text, read-only; closing one never decides | Opened only by the page's Open in Editor / Open Diff buttons |
+| Approval refusal notice (`showWarningMessage`) | notification | no | why a request was refused (it could not be shown completely, or its page could not be opened) | Kept |
 
 ## `src/ui/oauth-vscode.ts`
 
 | Purpose | Kind | Destructive | User is told | Decision |
 | --- | --- | --- | --- | --- |
-| OAuth connection request (`showInformationMessage` with Review / Deny) | notification | grants access only after the review | which client wants to connect to this workspace; Deny and dismissal both deny | Kept (a request, never a decision by itself) |
-| Why a connection was denied (workspace changed, expired) | notification | no | the reason and to start again from the client | Kept |
-| Consent fallback when the page cannot open (`choosePick` then `confirmPick`) | Quick Pick | grants access | the same facts as the page; Deny first, a confirm step, Escape denies | QP |
+| OAuth connection request (`createWebviewPanel`, opened at once; later requests queue behind the open one) | themed page | grants access | client identity, redirect, permissions, workspace, countdown; Deny is focused, Escape and closing deny; there is no notification gate and no Quick Pick fallback | Page |
+| Why a connection was denied (workspace changed, expired, page could not open) | notification | no | the reason and to start again from the client | Kept |
 | Public URL (`showInputBox`) | Input Box | no | an https origin only, nothing is published | Input |
 | Turn OAuth off, change the public URL, No authentication, Revoke, Revoke all (`confirmPick`) | Quick Pick | yes (clients lose access, or the endpoint loses its token) | what stops working and what does not; Cancel is the default | QP |
 | Authorized clients list, pending connection list, authentication mode (`flow.choose`) | Quick Pick | revoke is a chosen action followed by a confirmation | one line per client with identity, scopes and times | Native |

@@ -1,15 +1,17 @@
 // How an OAuth connection request from the gateway is put in front of the owner, free of `vscode` so the rules are testable:
 //   - the request is parsed strictly; one that cannot be read is never shown and is answered with an error (= deny);
-//   - a native notification (Review / Deny) comes first, then the themed detail page, or a Quick Pick when the page cannot open;
-//   - FAIL CLOSED: dismissing, closing, Escape, expiry, a window that no longer holds the workspace the request was made for,
-//     and an unreadable page message are all `approve: false`;
+//   - the themed page opens straight away (after the lease, trust and expiry checks); there is no notification gate and no Quick
+//     Pick fallback; requests arriving while one page is open wait their turn instead of opening more tabs;
+//   - FAIL CLOSED: closing, Escape, expiry, a window that no longer holds the workspace the request was made for, a page that
+//     cannot be opened or rendered, and an unreadable page message are all `approve: false` (always an answer, never a hang);
 //   - only the host decides: the page can post exactly `{type:"decide", choice, scopes}`, the message counts only when it comes
 //     from the page opened for THIS request, once, while the request is live, and the scopes must be a subset of what was
 //     requested AND allowed;
 //   - the decision token never leaves this module: it is not part of the page model, the page HTML, any message, a log line or
 //     a notification, only of the answer the gateway receives.
+//   - the page's other message type, `openPreview`, belongs to approvals; this gate ignores it.
 import { sanitizeDiagnostic } from "@codemcp/protocol";
-import { escapeHtml, visible, type DetailSession, type PageContext } from "./approval-detail.js";
+import { escapeHtml, remaining, visible, type PageContext } from "./approval-detail.js";
 import { parseConsentRequest, identityLabel, scopeInfo, type ConsentAnswer, type ConsentRequest } from "./oauth.js";
 import { bundleJson, tr } from "../i18n.js";
 
@@ -45,11 +47,6 @@ export interface Where { workspace: string; remote: string }
 /** Scopes the person may grant: everything the server offers, whether or not the client asked for it. */
 export function offeredScopes(req: ConsentRequest): string[] {
   return [...req.scopesAllowed];
-}
-
-export function remaining(ms: number): string {
-  const s = Math.max(0, Math.ceil(ms / 1000));
-  return s >= 60 ? tr("{0} min {1} s", Math.floor(s / 60), String(s % 60).padStart(2, "0")) : tr("{0} s", s);
 }
 
 export function consentModel(req: ConsentRequest, where: Where, now: number): ConsentModel {
@@ -149,45 +146,21 @@ export class ConsentGate {
   }
 }
 
+/** The consent page as the editor opened it. */
+export interface ConsentSession {
+  /** Identity of the page; messages are accepted only from this object. */
+  panel: object;
+  /** Settles when the page is gone (closed by the user or by us). */
+  closed: Promise<void>;
+  /** Brings the page to the front. */
+  reveal(): void;
+}
+
 export interface ConsentUi {
-  /** A native, non-modal notification with Review and Deny. `undefined` when it was dismissed. */
-  notify(text: string): Promise<"review" | "deny" | undefined>;
-  /** Opens the themed page; throws when it cannot be opened (the flow then falls back to {@link nativeReview}). */
-  openDetail(model: ConsentModel, onMessage: (from: object, raw: unknown) => void, signal: AbortSignal): DetailSession;
-  /** Quick Pick questions for the fallback. */
-  ask: NativeAsk;
-  /** A non-modal message that says why something was denied. */
+  /** Opens the themed page; throws when it cannot be opened or rendered (the request is then denied). */
+  openDetail(model: ConsentModel, onMessage: (from: object, raw: unknown) => void, signal: AbortSignal): ConsentSession;
+  /** A non-modal message that says why a request was denied. */
   inform(text: string): void;
-}
-
-export interface NativeAsk {
-  /** Several answers; the first is the default, Cancel is last and resolves `undefined`. */
-  choose(title: string, detail: string, buttons: string[]): Promise<string | undefined>;
-  confirm(title: string, detail: string, button: string): Promise<boolean>;
-}
-
-/** The Quick Pick fallback: the same facts, Deny first, then a confirm step. Resolves `undefined` for anything but an explicit approval. */
-export async function nativeReview(ask: NativeAsk, m: ConsentModel): Promise<{ approve: boolean; scopes: string[] } | undefined> {
-  const defaults = m.scopes.filter((s) => s.checked);
-  if (defaults.length === 0) return undefined;
-  const words = (rows: ScopeRow[]): string => rows.map((r) => r.word.toLowerCase()).join(", ");
-  const readOnly = m.scopes.filter((s) => s.scope === "read" && s.offered);
-  const facts = [
-    tr("Client: {0} ({1})", m.client, m.identity),
-    tr("Redirect address: {0}", m.redirectUri),
-    ...(m.loopback ? [tr("Warning: the response goes to this machine; a local program can receive it.")] : []),
-    tr("Workspace: {0}", m.workspace),
-    tr("Permissions: {0}", m.scopes.map((s) => { let t = s.word; if (s.high) t = tr("{0} (high risk)", t); if (!s.offered) t = tr("{0} (not allowed)", t); return t; }).join(", ")),
-    tr("This allows an MCP client to use CodeMCP tools in this workspace. It does not sign you in to any website."),
-  ].join("\n");
-  const approve = tr("Approve {0}", words(defaults));
-  const readOnlyLabel = tr("Approve read only");
-  const buttons = [tr("Deny"), approve, ...(readOnly.length === 1 && defaults.length > 1 ? [readOnlyLabel] : [])];
-  const choice = await ask.choose(m.title, facts, buttons);
-  if (choice !== approve && choice !== readOnlyLabel) return undefined;
-  const chosen = choice === approve ? defaults : readOnly;
-  if (!(await ask.confirm(tr("Approve {0}?", m.client), tr("{0} gets: {1}. You can revoke it later under Show Authorized MCP Clients.", m.client, words(chosen)), tr("Approve")))) return undefined;
-  return { approve: true, scopes: chosen.map((r) => r.scope) };
 }
 
 export interface ConsentDeps {
@@ -199,13 +172,14 @@ export interface ConsentDeps {
   log(line: string): void;
 }
 
-export interface PendingConsent { consentId: string; client: string; remainingText: string }
+export interface PendingConsent { consentId: string; client: string; remainingText: string; /** The page is on screen (otherwise it waits for the one that is). */ open: boolean }
 
-interface Entry { req: ConsentRequest; model: () => ConsentModel; review(): void }
+interface Entry { req: ConsentRequest; model: () => ConsentModel; session: ConsentSession | undefined; open(): void; cancel(why: string): void }
 
-/** All consent requests in flight, each independent of the others (keyed by consent id). */
+/** All consent requests in flight, each independent of the others (keyed by consent id); one page is open at a time, the rest queue. */
 export class OAuthConsent {
   private readonly entries = new Map<string, Entry>();
+  private readonly queue: string[] = [];
   private readonly listeners = new Set<() => void>();
 
   constructor(private readonly d: ConsentDeps) {}
@@ -220,20 +194,35 @@ export class OAuthConsent {
   /** Requests waiting for an answer in this window (the sidebar and the review command read it). */
   pending(): PendingConsent[] {
     const now = this.d.now();
-    return [...this.entries.values()].map((e) => ({ consentId: e.req.consentId, client: shown(e.req.client.display, 80), remainingText: remaining(e.req.expiresAtUnixMs - now) }));
+    return [...this.entries.values()].map((e) => ({ consentId: e.req.consentId, client: shown(e.req.client.display, 80), remainingText: remaining(e.req.expiresAtUnixMs - now), open: e.session !== undefined }));
   }
 
-  /** Opens the review of a waiting request (the notification may have gone). Returns false when none is waiting. */
+  /**
+   * Brings the page that is waiting for an answer to the front (the user may have moved away from it). A request still queued
+   * is answered after the open one; the page on screen is the one revealed. Returns false when `consentId` is not waiting.
+   */
   review(consentId: string): boolean {
-    const e = this.entries.get(consentId);
-    if (!e) return false;
-    e.review();
+    if (!this.entries.has(consentId)) return false;
+    for (const e of this.entries.values()) e.session?.reveal();
     return true;
+  }
+
+  /** Denies every request still waiting (the workspace host went away, the lease was lost or the extension deactivates). */
+  cancelAll(why = "cancelled"): void {
+    this.queue.length = 0; // nothing waiting may open a page on its way to being denied
+    for (const e of [...this.entries.values()]) e.cancel(why);
   }
 
   private life(req: ConsentRequest): "ok" | "expired" | "workspace" {
     if (this.d.now() >= req.expiresAtUnixMs) return "expired";
     return this.d.current(req) ? "ok" : "workspace";
+  }
+
+  /** Opens the next queued request's page unless one is already open. */
+  private pump(): void {
+    if ([...this.entries.values()].some((e) => e.session !== undefined)) return;
+    const next = this.queue.shift();
+    if (next !== undefined) this.entries.get(next)?.open();
   }
 
   /** The handler of the gateway's `ui.oauth.consent`. An unreadable request rejects; every other path answers, never throws. */
@@ -242,7 +231,7 @@ export class OAuthConsent {
     const answer = (approve: boolean, scopes: string[]): ConsentAnswer => ({ consentId: req.consentId, decisionToken: req.decisionToken, approve, scopes: approve ? scopes : [] });
     const note = (text: string): void => { try { this.d.ui.inform(sanitizeDiagnostic(text)); } catch { /* a missing notification never changes the answer */ } };
     const id = req.consentId.slice(0, 8);
-    if (this.entries.has(req.consentId)) return Promise.resolve(answer(false, []));
+    if (this.entries.has(req.consentId)) return Promise.resolve(answer(false, [])); // a repeated id never makes a second answer
     const first = this.life(req);
     if (first !== "ok") {
       this.d.log(`oauth consent ${id} denied: ${first === "expired" ? "already expired" : "not this window's workspace"}`);
@@ -251,7 +240,6 @@ export class OAuthConsent {
     return new Promise<ConsentAnswer>((resolve) => {
       const ac = new AbortController();
       let settled = false;
-      let reviewing = false;
       const timer = setTimeout(() => deny("expired"), Math.max(0, req.expiresAtUnixMs - this.d.now()));
       const gate = new ConsentGate(req, () => (ac.signal.aborted ? "expired" : this.life(req)));
       const finish = (a: GateResult | { approve: boolean; scopes: string[]; reason?: undefined }, why: string): void => {
@@ -260,46 +248,47 @@ export class OAuthConsent {
         clearTimeout(timer);
         gate.close();
         this.entries.delete(req.consentId);
+        const q = this.queue.indexOf(req.consentId);
+        if (q >= 0) this.queue.splice(q, 1);
         ac.abort();
         this.d.log(`oauth consent ${id} ${a.approve ? "approved" : "denied"}: ${why}`);
         if (a.reason === "workspace") note(tr("{0} was denied: the active workspace changed before you approved. Start the connection again from the client.", shown(req.client.display, 60)));
         else if (a.reason === "expired") note(tr("{0} was denied: the request expired. Start the connection again from the client.", shown(req.client.display, 60)));
         resolve(answer(a.approve, a.scopes));
         this.emit();
+        this.pump();
       };
       const deny = (why: string): void => finish({ approve: false, scopes: [] }, why);
-      const model = (): ConsentModel => consentModel(req, this.d.where(), this.d.now());
-      const review = (): void => {
-        if (settled || reviewing) return;
-        reviewing = true;
-        let session: DetailSession | undefined;
-        try {
-          session = this.d.ui.openDetail(model(), (from, msg) => {
-            const r = gate.accept(from, msg);
-            if (r) finish(r, r.approve ? "approved on the page" : r.reason !== undefined ? `approve refused (${r.reason})` : "denied on the page");
-          }, ac.signal);
-        } catch (e) {
-          this.d.log(`oauth consent ${id}: page unavailable (${sanitizeDiagnostic(e instanceof Error ? e.message : "error")}); using the Quick Pick`);
-        }
-        if (session) {
+      const entry: Entry = {
+        req,
+        session: undefined,
+        model: () => consentModel(req, this.d.where(), this.d.now()),
+        cancel: deny,
+        open: () => {
+          if (settled) return;
+          let session: ConsentSession;
+          try {
+            session = this.d.ui.openDetail(entry.model(), (from, msg) => {
+              const r = gate.accept(from, msg);
+              if (r) finish(r, r.approve ? "approved on the page" : r.reason !== undefined ? `approve refused (${r.reason})` : "denied on the page");
+            }, ac.signal);
+          } catch (e) {
+            const why = sanitizeDiagnostic(e instanceof Error ? e.message : "error");
+            this.d.log(`oauth consent ${id}: page failed to open (${why})`);
+            note(tr("{0} was denied: the approval page could not be opened. Start the connection again from the client.", shown(req.client.display, 60)));
+            deny(`page failed to open (${why})`);
+            return;
+          }
+          entry.session = session;
           gate.bind(session.panel);
-          void session.closed.then(() => { gate.close(); deny("page closed"); });
-          return;
-        }
-        nativeReview(this.d.ui.ask, model()).then((r) => {
-          const live = this.life(req);
-          if (r && live !== "ok") finish({ approve: false, scopes: [], reason: live }, `approve refused (${live})`);
-          else if (r) finish(r, "approved in the Quick Pick");
-          else deny("declined in the Quick Pick");
-        }, () => deny("Quick Pick failed"));
+          void session.closed.then(() => { gate.close(); deny("page closed without an answer"); });
+          this.emit();
+        },
       };
-      this.entries.set(req.consentId, { req, model, review });
+      this.entries.set(req.consentId, entry);
+      this.queue.push(req.consentId);
       this.emit();
-      this.d.ui.notify(tr("{0} wants to connect to this workspace", shown(req.client.display, 60))).then((choice) => {
-        if (choice === "review") review();
-        else if (!reviewing) deny(choice === "deny" ? "denied in the notification" : "notification dismissed");
-      }, () => { if (!reviewing) deny("notification failed"); });
+      this.pump();
     });
   }
 }
-

@@ -1,124 +1,116 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { createHash } from "node:crypto";
 import { ProtocolError } from "@codemcp/protocol";
 import {
   DecisionGate, MAX_SUBJECT_BYTES, createApprovalPrompt, detailHtml, detailModel, validateSubject,
-  type ApprovalUi, type DetailModel, type PromptDeps, type QuickPickSpec,
+  type ApprovalUi, type DetailModel, type PromptDeps,
 } from "../src/ui/approval-detail.js";
-import { Approvals, parseRequest, type ApprovalRequest, type Decision } from "../src/ui/approvals.js";
+import { SnapshotRegistry, type PreviewTarget } from "../src/ui/approval-preview.js";
+import { Approvals, parseRequest, type ApprovalRequest, type Decision, type PreviewSource } from "../src/ui/approvals.js";
 
 const NOW = 1_000_000;
 const REQ = (over: Partial<ApprovalRequest> = {}): ApprovalRequest => ({
   approvalId: "apr-1", fingerprint: "f".repeat(64), expiresAtUnixMs: NOW + 60_000, tool: "run_command", category: "execute", principal: "access:alice@example.com",
-  transport: "cloudflare-named", workspaceIdentity: "ws1:a", generation: 4, operationId: "op-1", summary: ["Command: ls"], sessionScope: "Allow this exact command for the session", subject: null, ...over,
+  transport: "cloudflare-named", workspaceIdentity: "ws1:a", generation: 4, operationId: "op-1", summary: ["Command: ls"], sessionScope: "Allow this exact command for the session", subject: null, preview: null, ...over,
 });
+const sha = (s: string): string => createHash("sha256").update(s, "utf8").digest("hex");
+const SRC = (text: string, over: Partial<PreviewSource> = {}): PreviewSource => ({ kind: "command", complete: true, bytes: Buffer.byteLength(text, "utf8"), sha256: sha(text), text, cwd: "pkg", root: 0, ...over });
+const CMD = (text = "ls -la", over: Partial<ApprovalRequest> = {}): ApprovalRequest => REQ({ preview: SRC(text), ...over });
 const EDIT = (over: Partial<ApprovalRequest> = {}): ApprovalRequest => REQ({ tool: "edit_apply", category: "write", summary: ["Apply edit proposal prop-1"], sessionScope: null, subject: { kind: "proposal", id: "prop-1" }, ...over });
 const GOOD = { kind: "proposal", id: "prop-1", text: "--- a.ts\n+++ a.ts\n-old\n+new", stale: false };
 
-interface FakePanel { token: object; model: DetailModel; closed: boolean; post(raw: unknown, from?: object): void; close(): void }
+interface FakePanel { token: object; model: DetailModel; closed: boolean; opened: PreviewTarget[]; post(raw: unknown, from?: object): void; close(): void }
 
 function fake(over: Partial<PromptDeps> = {}) {
   const st = {
-    quick: [] as QuickPickSpec[], panels: [] as FakePanel[], notes: [] as string[], logs: [] as string[], fetches: 0,
-    fetch: (async () => GOOD) as () => Promise<unknown>, current: true, test: undefined as Decision | undefined,
-    pick: undefined as ((s: QuickPickSpec) => Decision | undefined) | undefined, aborted: 0,
+    panels: [] as FakePanel[], notes: [] as string[], logs: [] as string[], fetches: 0, previewAsks: [] as unknown[],
+    fetch: (async () => GOOD) as () => Promise<unknown>, host: (async () => ({ shell: { family: "posix", name: "sh" } })) as (p: unknown) => Promise<unknown>,
+    current: true, test: undefined as Decision | undefined, failOpen: false,
   };
+  const previews = new SnapshotRegistry();
   const ui: ApprovalUi = {
-    quickPick: (spec, signal) => new Promise((resolve) => {
-      st.quick.push(spec);
-      signal.addEventListener("abort", () => { st.aborted++; resolve(undefined); }, { once: true });
-      const p = st.pick?.(spec);
-      if (st.pick) resolve(p);
-    }),
     openDetail: (model, onMessage, signal) => {
+      if (st.failOpen) throw new Error("webview unavailable");
       let end!: () => void;
       const closed = new Promise<void>((r) => { end = r; });
-      const panel: FakePanel = { token: {}, model, closed: false, post: (raw, from) => onMessage(from ?? panel.token, raw), close: () => { panel.closed = true; end(); } };
+      const panel: FakePanel = { token: {}, model, closed: false, opened: [], post: (raw, from) => onMessage(from ?? panel.token, raw), close: () => { panel.closed = true; end(); } };
       signal.addEventListener("abort", panel.close, { once: true });
       st.panels.push(panel);
-      return { panel: panel.token, closed };
+      return { panel: panel.token, closed, openPreview: async (t) => { panel.opened.push(t); } };
     },
     notify: (t) => st.notes.push(t),
   };
   const deps: PromptDeps = {
-    now: () => Date.now(), ui, fetchSubject: async () => { st.fetches++; return st.fetch(); }, current: () => st.current,
-    where: () => ({ workspace: "proj", remote: "local" }), testDecision: () => st.test, log: (l) => st.logs.push(l), ...over,
+    now: () => Date.now(), ui, previews, fetchSubject: async () => { st.fetches++; return st.fetch(); }, inspectPreview: async (p) => { st.previewAsks.push(p); return st.host(p); },
+    current: () => st.current, where: () => ({ workspace: "proj", remote: "local" }), testDecision: () => st.test, log: (l) => st.logs.push(l), ...over,
   };
-  return { st, prompt: createApprovalPrompt(deps) };
+  return { st, previews, prompt: createApprovalPrompt(deps) };
 }
 const signal = (): AbortSignal => new AbortController().signal;
 const flush = async (): Promise<void> => { for (let i = 0; i < 10; i++) await Promise.resolve(); };
 const decide = (choice: string): unknown => ({ type: "decide", choice });
+const openPanel = async (req: ApprovalRequest, over: Partial<PromptDeps> = {}) => {
+  const a = fake(over);
+  const p = a.prompt(req, signal());
+  await flush();
+  const panel = a.st.panels[0];
+  if (!panel) throw new Error("no panel");
+  return { a, p, panel };
+};
 
 beforeEach(() => { vi.useFakeTimers(); vi.setSystemTime(NOW); });
 afterEach(() => { vi.useRealTimers(); });
 
-describe("simple approvals (Quick Pick)", () => {
-  it("offers Allow once / Deny, plus the session grant only when the gateway offered one", async () => {
-    const a = fake();
-    a.st.pick = () => "allowOnce";
-    expect(await a.prompt(REQ({ sessionScope: null }), signal())).toBe("allowOnce");
-    expect(a.st.quick[0]?.items.map((i) => i.choice)).toEqual(["allowOnce", "deny"]);
-    expect(a.st.quick[0]?.items[0]?.detail).toContain("access:alice@example.com via cloudflare-named");
-    expect(a.st.quick[0]?.items[0]?.detail).toContain("proj");
-    expect(a.st.panels).toHaveLength(0);
-    await a.prompt(REQ(), signal());
-    expect(a.st.quick[1]?.items.map((i) => i.choice)).toEqual(["allowOnce", "allowSession", "deny"]);
-  });
-
-  it("a session choice for a request that did not offer one is denied", async () => {
-    const a = fake();
-    a.st.pick = () => "allowSession";
-    expect(await a.prompt(REQ({ sessionScope: null }), signal())).toBe("deny");
-  });
-
-  it("dismissing the Quick Pick denies", async () => {
-    const a = fake();
-    a.st.pick = () => undefined;
-    expect(await a.prompt(REQ(), signal())).toBe("deny");
-  });
-
-  it("closes the Quick Pick and denies when the request expires", async () => {
-    const a = fake();
-    const p = a.prompt(REQ({ expiresAtUnixMs: NOW + 5_000 }), signal());
-    await flush();
-    expect(a.st.quick).toHaveLength(1);
-    await vi.advanceTimersByTimeAsync(5_000);
+describe("every request opens the page directly", () => {
+  it.each([
+    ["a short command", CMD()],
+    ["a request with no executable subject", REQ({ tool: "browser_click", category: "network", summary: ["Click"], preview: null })],
+    ["long arguments", CMD("x".repeat(500), { summary: ["Command:", "x".repeat(500)] })],
+    ["a stored proposal", EDIT()],
+    ["a managed child", CMD("ls", { principal: "child:magent-0001", managed: { agentId: "magent-0001", attempt: 1 } })],
+  ])("%s: one page, no notification", async (_n, req) => {
+    const { a, p, panel } = await openPanel(req);
+    expect(a.st.panels).toHaveLength(1);
+    expect(a.st.notes).toEqual([]);
+    panel.post(decide("deny"));
     expect(await p).toBe("deny");
-    expect(a.st.aborted).toBe(1);
-  });
-
-  it("a stale generation denies without showing anything", async () => {
-    const a = fake();
-    a.st.current = false;
-    expect(await a.prompt(REQ(), signal())).toBe("deny");
-    expect(await a.prompt(EDIT(), signal())).toBe("deny");
-    expect(a.st.quick).toHaveLength(0);
-    expect(a.st.panels).toHaveLength(0);
-    expect(a.st.fetches).toBe(0);
-    expect(a.st.notes).toHaveLength(0);
-  });
-
-  it("an already expired request is not shown", async () => {
-    const a = fake();
-    expect(await a.prompt(REQ({ expiresAtUnixMs: NOW }), signal())).toBe("deny");
-    expect(a.st.quick).toHaveLength(0);
   });
 
   it("the non-production test hook answers without any surface", async () => {
     const a = fake();
     a.st.test = "allowOnce";
     expect(await a.prompt(EDIT(), signal())).toBe("allowOnce");
-    expect(a.st.quick.length + a.st.panels.length + a.st.fetches).toBe(0);
+    expect(a.st.panels.length + a.st.fetches).toBe(0);
   });
 
-  it("long arguments go to the detail page, not a Quick Pick", async () => {
+  it("a stale generation or an already expired request shows nothing", async () => {
     const a = fake();
-    const p = a.prompt(REQ({ summary: ["Command:", "x".repeat(500)] }), signal());
+    a.st.current = false;
+    expect(await a.prompt(CMD(), signal())).toBe("deny");
+    expect(await a.prompt(EDIT(), signal())).toBe("deny");
+    a.st.current = true;
+    expect(await a.prompt(CMD("ls", { expiresAtUnixMs: NOW }), signal())).toBe("deny");
+    expect(a.st.panels).toHaveLength(0);
+    expect(a.st.fetches).toBe(0);
+    expect(a.st.notes).toHaveLength(0);
+  });
+
+  it("a page that cannot be opened denies (never allows) and says so", async () => {
+    const a = fake();
+    a.st.failOpen = true;
+    expect(await a.prompt(CMD(), signal())).toBe("deny");
+    expect(a.st.notes).toHaveLength(1);
+    expect(a.st.notes[0]).toContain("could not be opened");
+    expect(a.previews.size).toBe(0);
+  });
+
+  it("expiry while the page is open closes it and denies", async () => {
+    const a = fake();
+    const p = a.prompt(CMD("ls", { expiresAtUnixMs: NOW + 5_000 }), signal());
     await flush();
-    expect(a.st.quick).toHaveLength(0);
-    expect(a.st.panels).toHaveLength(1);
-    a.st.panels[0]?.post(decide("deny"));
+    await vi.advanceTimersByTimeAsync(5_000);
     expect(await p).toBe("deny");
+    expect(a.st.panels[0]?.closed).toBe(true);
   });
 });
 
@@ -126,9 +118,8 @@ describe("fail closed when the subject cannot be shown completely", () => {
   const denied = async (a: ReturnType<typeof fake>, req = EDIT()): Promise<void> => {
     expect(await a.prompt(req, signal())).toBe("deny");
     expect(a.st.panels).toHaveLength(0);
-    expect(a.st.quick).toHaveLength(0);
     expect(a.st.notes).toHaveLength(1);
-    expect(a.st.notes[0]).toContain("edit_apply");
+    expect(a.st.notes[0]).toContain(req.tool);
   };
 
   it("fetch failure denies and tells the user", async () => {
@@ -155,7 +146,6 @@ describe("fail closed when the subject cannot be shown completely", () => {
     a.st.fetch = async () => ({ ...GOOD, text: "x".repeat(MAX_SUBJECT_BYTES) });
     const p = a.prompt(EDIT(), signal());
     await flush();
-    expect(a.st.panels).toHaveLength(1);
     a.st.panels[0]?.post(decide("allowOnce"));
     expect(await p).toBe("allowOnce");
   });
@@ -181,20 +171,56 @@ describe("fail closed when the subject cannot be shown completely", () => {
     expect(await a.prompt(EDIT(), signal())).toBe("deny");
     expect(a.st.panels).toHaveLength(0);
   });
+
+  it.each(["run_command", "process_start", "test_run", "experiment_prepare", "write_file", "edit_file", "edit_lines", "eval"])("%s without its exact subject is refused, not summarised", async (tool) => {
+    const a = fake();
+    await denied(a, REQ({ tool, summary: ["Command: ls"], preview: null }));
+  });
+
+  it("a subject too big to be sent whole is refused with its size", async () => {
+    const a = fake();
+    await denied(a, REQ({ tool: "write_file", category: "write", preview: { kind: "file", complete: false, bytes: 700 * 1024, sha256: sha("x"), path: "big.txt" } }));
+    expect(a.st.notes[0]).toMatch(/700 KiB/);
+  });
+
+  it("an out-of-date subject is shown but cannot be allowed", async () => {
+    const a = fake();
+    a.st.fetch = async () => ({ ...GOOD, stale: true });
+    const p = a.prompt(EDIT({ sessionScope: "s" }), signal());
+    await flush();
+    const panel = a.st.panels[0]!;
+    expect(panel.model.blocked).toBeDefined();
+    expect(detailHtml({ cspSource: "x", css: "a.css", js: "a.js", nonce: "n" }, panel.model)).not.toMatch(/data-choice="allow/);
+    panel.post(decide("allowOnce"));
+    panel.post(decide("allowSession"));
+    expect(panel.closed).toBe(false);
+    panel.post(decide("deny"));
+    expect(await p).toBe("deny");
+  });
+
+  it("an Allow is refused when the subject changed while the page was open", async () => {
+    const a = fake();
+    const p = a.prompt(EDIT(), signal());
+    await flush();
+    a.st.fetch = async () => ({ ...GOOD, text: GOOD.text + "\n+more" });
+    a.st.panels[0]?.post(decide("allowOnce"));
+    expect(await p).toBe("deny");
+    expect(a.st.notes[0]).toContain("changed");
+  });
+
+  it("an Allow is refused when the subject went stale after it was shown", async () => {
+    const a = fake();
+    const p = a.prompt(EDIT(), signal());
+    await flush();
+    a.st.fetch = async () => ({ ...GOOD, stale: true });
+    a.st.panels[0]?.post(decide("allowOnce"));
+    expect(await p).toBe("deny");
+  });
 });
 
-describe("detail page", () => {
-  const open = async (req = EDIT()) => {
-    const a = fake();
-    const p = a.prompt(req, signal());
-    await flush();
-    const panel = a.st.panels[0];
-    if (!panel) throw new Error("no panel");
-    return { a, p, panel };
-  };
-
+describe("the page", () => {
   it("shows the whole subject and the request facts, and allows once on an explicit click", async () => {
-    const { p, panel } = await open();
+    const { p, panel } = await openPanel(EDIT());
     expect(panel.model.subject?.text).toBe(GOOD.text);
     expect(panel.model.facts.map((f) => f.value).join("\n")).toContain("alice@example.com");
     panel.post(decide("allowOnce"));
@@ -203,24 +229,25 @@ describe("detail page", () => {
   });
 
   it("the session grant is accepted only when offered", async () => {
-    const off = await open();
+    const off = await openPanel(CMD("ls", { sessionScope: null }));
     off.panel.post(decide("allowSession"));
     off.panel.post({ type: "decide", choice: "allowSession", extra: 1 });
     expect(off.panel.closed).toBe(false);
     off.panel.post(decide("deny"));
     expect(await off.p).toBe("deny");
 
-    const on = await open(EDIT({ sessionScope: "Allow edits" }));
+    const on = await openPanel(CMD());
     on.panel.post(decide("allowSession"));
     expect(await on.p).toBe("allowSession");
   });
 
   it("ignores forged messages and keeps waiting", async () => {
-    const { p, panel } = await open();
+    const { p, panel } = await openPanel(CMD());
     const forged: unknown[] = [
       undefined, null, "decide", 7, [], ["decide", "allowOnce"], {}, { type: "decide" }, { choice: "allowOnce" }, { type: "approve", choice: "allowOnce" },
       { type: "decide", choice: "ALLOWONCE" }, { type: "decide", choice: 1 }, { type: "decide", choice: "allowOnce", approvalId: "other" },
-      { type: "decide", choice: "allowOnce", fingerprint: "x" }, { type: "decide", choice: { toString: () => "allowOnce" } },
+      { type: "decide", choice: "approve" }, { type: "decide", choice: "allowOnce", scopes: ["read"] }, { type: "decide", choice: { toString: () => "allowOnce" } },
+      { type: "openPreview", choice: "allowOnce" },
     ];
     for (const m of forged) panel.post(m);
     panel.post(decide("allowOnce"), {}); // another panel
@@ -230,14 +257,14 @@ describe("detail page", () => {
   });
 
   it("is one-shot: a second message after the answer changes nothing", async () => {
-    const { p, panel } = await open();
+    const { p, panel } = await openPanel(CMD());
     panel.post(decide("deny"));
     panel.post(decide("allowOnce"));
     expect(await p).toBe("deny");
   });
 
   it("a message after expiry is ignored and the answer is Deny", async () => {
-    const { p, panel } = await open(EDIT({ expiresAtUnixMs: NOW + 1_000 }));
+    const { p, panel } = await openPanel(CMD("ls", { expiresAtUnixMs: NOW + 1_000 }));
     await vi.advanceTimersByTimeAsync(1_000);
     panel.post(decide("allowOnce"));
     expect(await p).toBe("deny");
@@ -245,7 +272,7 @@ describe("detail page", () => {
   });
 
   it("a click after the lease moved on is answered Deny and closes the page", async () => {
-    const { a, p, panel } = await open();
+    const { a, p, panel } = await openPanel(CMD());
     a.st.current = false;
     panel.post(decide("allowOnce"));
     expect(await p).toBe("deny");
@@ -253,7 +280,7 @@ describe("detail page", () => {
   });
 
   it("closing the tab (or Escape, which the page turns into deny) denies", async () => {
-    const { p, panel } = await open();
+    const { p, panel } = await openPanel(CMD());
     panel.close();
     expect(await p).toBe("deny");
   });
@@ -261,11 +288,106 @@ describe("detail page", () => {
   it("the queue's cancel closes the page and denies", async () => {
     const a = fake();
     const ac = new AbortController();
-    const p = a.prompt(EDIT(), ac.signal);
+    const p = a.prompt(CMD(), ac.signal);
     await flush();
     ac.abort();
     expect(await p).toBe("deny");
     expect(a.st.panels[0]?.closed).toBe(true);
+  });
+});
+
+describe("the exact subject and its previews", () => {
+  it("shows the exact command with the shell and directory, never a clipped summary", async () => {
+    const long = `echo ${"a".repeat(3000)}`;
+    const { panel } = await openPanel(CMD(long, { summary: ["Command: echo aaa…"] }));
+    expect(panel.model.exact?.text).toBe(long);
+    expect(panel.model.facts.find((f) => f.label === "Shell")?.value).toBe("sh");
+    expect(panel.model.facts.find((f) => f.label === "Directory")?.value).toBe("pkg");
+    expect(panel.model.previews.map((p) => p.action)).toEqual(["open"]);
+  });
+
+  it("asks the workspace host which shell runs it, not the platform", async () => {
+    const a = fake();
+    a.st.host = async () => ({ shell: { family: "cmd", name: "cmd.exe" } });
+    void a.prompt(CMD("dir"), signal());
+    await flush();
+    expect(a.st.previewAsks).toEqual([{ kind: "shell" }]);
+    expect(a.st.panels[0]?.model.facts.find((f) => f.label === "Shell")?.value).toBe("cmd.exe");
+  });
+
+  it("opens a preview the page was given, beside it, without deciding", async () => {
+    const { a, p, panel } = await openPanel(CMD("ls"));
+    const id = panel.model.previews[0]!.previewId;
+    panel.post({ type: "openPreview", previewId: id });
+    await flush();
+    expect(panel.opened).toHaveLength(1);
+    expect(panel.opened[0]).toMatchObject({ action: "open", previewId: id });
+    expect(panel.closed).toBe(false);
+    const target = panel.opened[0];
+    const snapshot = target?.action === "open" ? target.snapshot : "";
+    expect(a.previews.text(snapshot)).toBe("ls");
+    panel.post(decide("allowOnce"));
+    expect(await p).toBe("allowOnce");
+    expect(a.previews.text(snapshot)).toBeUndefined(); // revoked once the request settled
+  });
+
+  it("ignores previews it was not given, from another page, with extra fields or after settling", async () => {
+    const { a, p, panel } = await openPanel(CMD("ls"));
+    const id = panel.model.previews[0]!.previewId;
+    for (const m of [{ type: "openPreview", previewId: "0".repeat(32) }, { type: "openPreview", previewId: id, path: "/etc/passwd" }, { type: "openPreview", previewId: id, languageId: "x" }, { type: "openPreview" }, { type: "openPreview", previewId: 5 }, { type: "openPreview", previewId: id.toUpperCase() }]) panel.post(m);
+    panel.post({ type: "openPreview", previewId: id }, {});
+    await flush();
+    expect(panel.opened).toHaveLength(0);
+    panel.close();
+    expect(await p).toBe("deny");
+    panel.post({ type: "openPreview", previewId: id });
+    await flush();
+    expect(panel.opened).toHaveLength(0);
+    expect(a.previews.size).toBe(0);
+  });
+
+  it("a later request cannot open an earlier request's preview", async () => {
+    const a = fake();
+    const first = a.prompt(CMD("first"), signal());
+    await flush();
+    const oldId = a.st.panels[0]!.model.previews[0]!.previewId;
+    a.st.panels[0]!.post(decide("deny"));
+    await first;
+    const second = a.prompt(CMD("second"), signal());
+    await flush();
+    a.st.panels[1]!.post({ type: "openPreview", previewId: oldId });
+    await flush();
+    expect(a.st.panels[1]!.opened).toHaveLength(0);
+    a.st.panels[1]!.post(decide("deny"));
+    await second;
+  });
+
+  it("offers a code cell its runtime's language and the proposal's per-file diffs from the host", async () => {
+    const eval_ = REQ({ tool: "eval", category: "execute", preview: SRC("print(1)", { kind: "code", language: "py", runtime: "python" }) });
+    const e = await openPanel(eval_);
+    expect(e.panel.model.facts.find((f) => f.label === "Runtime")?.value).toBe("Python");
+    e.panel.post({ type: "openPreview", previewId: e.panel.model.previews[0]!.previewId });
+    await flush();
+    const target = e.panel.opened[0];
+    expect(target?.action).toBe("open");
+    expect(target?.action === "open" ? e.a.previews.info(target.snapshot)?.languageId : undefined).toBe("python");
+
+    const a = fake();
+    a.st.host = async () => ({ files: [{ path: "src/a.rs", root: 0, before: "old", after: "new" }, { path: "b/c.json", root: 1, before: "{}", after: "{\"a\":1}" }] });
+    void a.prompt(EDIT(), signal());
+    await flush();
+    expect(a.st.previewAsks).toEqual([{ kind: "proposal", id: "prop-1" }]);
+    expect(a.st.panels[0]?.model.previews.map((p) => [p.action, p.label])).toEqual([["open", "Open complete patch in Editor"], ["diff", "Open Diff 1/2: src/a.rs"], ["diff", "Open Diff 2/2: b/c.json"]]);
+  });
+
+  it("still shows the complete patch when the host cannot supply per-file documents", async () => {
+    const a = fake();
+    a.st.host = async () => { throw new Error("no"); };
+    void a.prompt(EDIT(), signal());
+    await flush();
+    const m = a.st.panels[0]!.model;
+    expect(m.previews.map((p) => p.action)).toEqual(["open"]);
+    expect(m.notes.length).toBe(1);
   });
 });
 
@@ -287,9 +409,17 @@ describe("DecisionGate", () => {
     expect(g.accept(panel, decide("allowOnce"))).toBe("deny");
     expect(g.accept(panel, decide("allowOnce"))).toBeUndefined();
   });
+
+  it("accepts only Deny when Allow is not offered", () => {
+    const panel = {};
+    const g = new DecisionGate(REQ(), () => true, false);
+    g.bind(panel);
+    expect(g.accept(panel, decide("allowOnce"))).toBeUndefined();
+    expect(g.accept(panel, decide("deny"))).toBe("deny");
+  });
 });
 
-describe("detail page markup", () => {
+describe("page markup", () => {
   const ctx = { cspSource: "vscode-webview://x", css: "vscode-webview://x/a.css", js: "vscode-webview://x/a.js", nonce: "N0NCE" };
 
   it("has a locked-down CSP and renders data as escaped text, with control and bidi characters made visible", () => {
@@ -306,13 +436,25 @@ describe("detail page markup", () => {
     expect(html).toContain("⟦U+0000⟧");
     expect(html).toContain("out of date");
     expect(html.match(/<script(?![^>]*application\/json)/g)).toHaveLength(1); // the only executable script; the translation table is inert JSON data
-    expect(html).toContain('data-choice="allowOnce"');
+    expect(html).toContain('data-page="approval"');
     expect(html).toContain('data-choice="deny"');
-    expect(html).not.toContain('data-choice="allowSession"');
+    expect(html).toContain('id="countdown"');
+  });
+
+  it("escapes the exact subject, the preview labels and the shell, and offers Allow once for a live request", async () => {
+    const { panel } = await openPanel(CMD("echo \"<script>alert(1)</script>\" \u202e\u0007"));
+    const html = detailHtml(ctx, panel.model);
+    expect(html).not.toContain("<script>alert");
+    expect(html).toContain("&lt;script&gt;alert(1)&lt;/script&gt;");
+    expect(html).toContain("⟦U+202E⟧");
+    expect(html).toContain("⟦U+0007⟧");
+    expect(html).toMatch(/data-preview="[0-9a-f]{32}"/);
+    expect(html).toContain('data-choice="allowOnce"');
   });
 
   it("offers the session button only when a scope was offered", () => {
     expect(detailHtml(ctx, detailModel(EDIT({ sessionScope: "Allow edits" }), { workspace: "p", remote: "local" }, undefined))).toContain('data-choice="allowSession"');
+    expect(detailHtml(ctx, detailModel(EDIT(), { workspace: "p", remote: "local" }, undefined))).not.toContain('data-choice="allowSession"');
   });
 });
 
@@ -322,21 +464,35 @@ describe("Approvals with the prompt", () => {
     now: () => Date.now(), trusted: async () => true, lease: () => (f.st.current ? { generation: 4, workspaceIdentity: "ws1:a" } : undefined), prompt: f.prompt, log: () => undefined,
   });
 
-  it("answers in arrival order, one surface at a time", async () => {
+  it("answers in arrival order, one page at a time, never replacing a live one", async () => {
     const f = fake();
-    const order: string[] = [];
-    f.st.pick = (s) => { order.push(s.placeholder); return "allowOnce"; };
     const a = stack(f);
-    const rs = await Promise.all([a.handle(wire(REQ({ approvalId: "1", summary: ["one"] }))), a.handle(wire(REQ({ approvalId: "2", summary: ["two"] }))), a.handle(wire(REQ({ approvalId: "3", summary: ["three"] })))]);
-    expect(order).toEqual(["one", "two", "three"]);
-    expect(rs.map((r) => r["approvalId"])).toEqual(["1", "2", "3"]);
+    const r1 = a.handle(wire(CMD("one", { approvalId: "1" })));
+    const r2 = a.handle(wire(CMD("two", { approvalId: "2" })));
+    const r3 = a.handle(wire(CMD("three", { approvalId: "3" })));
+    await flush();
+    expect(f.st.panels).toHaveLength(1);
+    expect(f.st.panels[0]!.model.exact?.text).toBe("one");
+    f.st.panels[0]!.post(decide("allowOnce"));
+    expect((await r1)["decision"]).toBe("allowOnce");
+    await flush();
+    expect(f.st.panels).toHaveLength(2);
+    expect(f.st.panels[1]!.model.exact?.text).toBe("two");
+    f.st.panels[1]!.post(decide("deny"));
+    await flush();
+    // a click aimed at an earlier request's page cannot answer the next one
+    f.st.panels[0]!.post(decide("allowOnce"));
+    f.st.panels[1]!.post(decide("allowOnce"));
+    expect(f.st.panels[2]!.closed).toBe(false);
+    f.st.panels[2]!.post(decide("allowOnce"));
+    expect([(await r2)["decision"], (await r3)["decision"]]).toEqual(["deny", "allowOnce"]);
   });
 
-  it("a host disconnect denies the open surface and every queued request", async () => {
+  it("a host disconnect denies the open page and every queued request", async () => {
     const f = fake();
     const a = stack(f);
     const first = a.handle(wire(EDIT({ approvalId: "1" })));
-    const second = a.handle(wire(REQ({ approvalId: "2" })));
+    const second = a.handle(wire(CMD("ls", { approvalId: "2" })));
     const r1 = expect(first).rejects.toMatchObject({ code: "ApprovalDenied" });
     const r2 = expect(second).rejects.toBeInstanceOf(ProtocolError);
     await flush();
@@ -345,15 +501,15 @@ describe("Approvals with the prompt", () => {
     await r1;
     await r2;
     expect(f.st.panels[0]?.closed).toBe(true);
-    expect(f.st.quick).toHaveLength(0); // the queued one was never shown
+    expect(f.st.panels).toHaveLength(1); // the queued one was never shown
     expect(a.pending).toBe(0);
+    expect(f.previews.size).toBe(0);
   });
 
   it("a failed subject fetch answers Deny through the gateway answer, never an allow", async () => {
     const f = fake();
     f.st.fetch = async () => { throw new Error("boom"); };
-    const a = stack(f);
-    const r = await a.handle(wire(EDIT()));
+    const r = await stack(f).handle(wire(EDIT()));
     expect(r["decision"]).toBe("deny");
   });
 
@@ -371,7 +527,7 @@ describe("validateSubject", () => {
 });
 
 describe("a request from a managed child agent", () => {
-  const MANAGED = (over: Partial<ApprovalRequest> = {}): ApprovalRequest => REQ({ principal: "child:magent-0001", managed: { agentId: "magent-0001", attempt: 2 }, ...over });
+  const MANAGED = (over: Partial<ApprovalRequest> = {}): ApprovalRequest => CMD("ls", { principal: "child:magent-0001", managed: { agentId: "magent-0001", attempt: 2 }, ...over });
   const INFO = { summary: "Audit the <b>build</b> scripts", claimedVia: "OpenAI tunnel", scopes: ["read", "execute"] };
   const ctx = { cspSource: "vscode-resource:", css: "a.css", js: "a.js", nonce: "abc" };
 
@@ -384,18 +540,14 @@ describe("a request from a managed child agent", () => {
     expect(parseRequest(wire({})).managed).toBeUndefined();
   });
 
-  it("always opens the detail page (never a bare Quick Pick) and says who is asking", async () => {
-    const a = fake({ managedAgent: async () => INFO });
-    const p = a.prompt(MANAGED(), signal());
-    await flush();
-    expect(a.st.quick).toHaveLength(0);
-    expect(a.st.panels).toHaveLength(1);
-    expect(a.st.panels[0]!.model.managed).toEqual({ agentId: "magent-0001", attempt: 2, known: true, summary: INFO.summary, claimedVia: "OpenAI tunnel", scopes: ["read", "execute"] });
-    a.st.panels[0]!.close();
+  it("says who is asking from what the gateway knows of the agent", async () => {
+    const { p, panel } = await openPanel(MANAGED(), { managedAgent: async () => INFO });
+    expect(panel.model.managed).toEqual({ agentId: "magent-0001", attempt: 2, known: true, summary: INFO.summary, claimedVia: "OpenAI tunnel", scopes: ["read", "execute"] });
+    panel.close();
     expect(await p).toBe("deny");
   });
 
-  it("renders the Managed agent block with the requested-by wording and escapes everything the gateway or the child supplied", () => {
+  it("renders the Managed agent block and escapes everything the gateway or the child supplied", () => {
     const m = detailModel(MANAGED({ principal: "child:<script>x</script>" }), { workspace: "p", remote: "local" }, undefined, INFO);
     const html = detailHtml(ctx, m);
     expect(html).toContain("<h2 id=\"managed-h\">Managed agent</h2>");
@@ -407,27 +559,19 @@ describe("a request from a managed child agent", () => {
     expect(html).toContain("<dt>Permissions</dt><dd>read, execute</dd>");
     expect(html).not.toContain("<b>build</b>");
     expect(html).not.toContain("<script>x</script>");
-    expect(html).toContain("script-src 'nonce-abc'");
   });
 
   it("still says who asks when the gateway cannot describe the agent", async () => {
-    const a = fake({ managedAgent: async () => { throw new Error("gateway busy"); } });
-    const p = a.prompt(MANAGED(), signal());
-    await flush();
-    const model = a.st.panels[0]!.model;
-    expect(model.managed).toMatchObject({ agentId: "magent-0001", known: false });
-    const html = detailHtml(ctx, model);
+    const { p, panel } = await openPanel(MANAGED(), { managedAgent: async () => { throw new Error("gateway busy"); } });
+    expect(panel.model.managed).toMatchObject({ agentId: "magent-0001", known: false });
+    const html = detailHtml(ctx, panel.model);
     expect(html).toContain("not known to the gateway");
     expect(html).toContain("<dt>Permissions</dt><dd>not known</dd>");
-    a.st.panels[0]!.close();
+    panel.close();
     expect(await p).toBe("deny");
   });
 
-  it("changes nothing for an ordinary request: no block and the Quick Pick as before", async () => {
-    const a = fake({ managedAgent: async () => INFO });
-    a.st.pick = () => "allowOnce";
-    expect(await a.prompt(REQ(), signal())).toBe("allowOnce");
-    expect(a.st.panels).toHaveLength(0);
+  it("has no managed block for an ordinary request", () => {
     expect(detailHtml(ctx, detailModel(REQ(), { workspace: "p", remote: "local" }, undefined))).not.toContain("Managed agent");
   });
 

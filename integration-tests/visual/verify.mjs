@@ -6,7 +6,7 @@
 // build (fixtures, counters) are skipped.
 import { mkdirSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
-import { answerPick, clickRow, click, close, endpointToken, evaluate, key, launch, mcp, openActivity, pageSession, pickOpen, pickText, root, runCommand, screenshot, setFixture, sleep, stats, vscodeExePath, waitFor } from "./harness.mjs";
+import { answerApproval, answerPick, clickRow, click, close, endpointToken, evaluate, key, launch, mcp, openActivity, pageSession, pickOpen, pickText, root, runCommand, screenshot, setFixture, sleep, stats, vscodeExePath, waitFor } from "./harness.mjs";
 
 const arg = (n, d) => (process.argv.includes(n) ? process.argv[process.argv.indexOf(n) + 1] : d);
 const out = arg("--out");
@@ -30,7 +30,7 @@ try {
   await runCommand(ed, "CodeMCP: Activate Here");
   await waitFor(ed, `document.body.innerText.includes('Active in this window')`, 20000, "activation");
   const spawn = mcp(ed, "agent_spawn", { provider: "chatgpt-web", prompt: "Summarise the open pull requests in this repository." });
-  await answerPick(ed, "Allow once", 20000);
+  await answerApproval(ed, "allowOnce", 20000);
   const task = (await spawn).structuredContent;
   assert(task?.agentId, "a real chat task was created");
   await sleep(4000);

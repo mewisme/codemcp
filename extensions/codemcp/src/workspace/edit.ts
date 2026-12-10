@@ -167,7 +167,7 @@ function utf16At(bytes: Uint8Array, byte: number): number {
   return new TextDecoder().decode(bytes.subarray(0, byte)).length;
 }
 
-function applyOffsets(text: string, edits: FileEdit["edits"]): string {
+export function applyOffsets(text: string, edits: FileEdit["edits"]): string {
   let out = "";
   let cursor = 0;
   for (const e of [...edits].sort((x, y) => x.start - y.start)) {

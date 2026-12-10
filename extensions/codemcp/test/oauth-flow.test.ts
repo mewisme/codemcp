@@ -7,7 +7,7 @@ import { GRANT, STATUS } from "./support/oauth.js";
 import { info, snap, state } from "./support/ui-state.js";
 
 /** Test double: a scripted gateway and editor UI that record every call, so what was and was not asked can be asserted. */
-function rig(over: { status?: Record<string, unknown> | undefined; localAuth?: LocalAuth; grants?: unknown[]; pending?: { consentId: string; client: string; remainingText: string }[] } = {}) {
+function rig(over: { status?: Record<string, unknown> | undefined; localAuth?: LocalAuth; grants?: unknown[]; pending?: { consentId: string; client: string; remainingText: string; open: boolean }[] } = {}) {
   const calls: [string, Record<string, unknown>][] = [];
   const said: string[] = [];
   const asked: { kind: string; title: string; detail: string }[] = [];
@@ -262,10 +262,10 @@ describe("review pending", () => {
     const none = rig();
     await reviewPending(none.d);
     expect(none.said[0]).toMatch(/No OAuth connection is waiting/);
-    const one = rig({ pending: [{ consentId: "c1", client: "A", remainingText: "1 min" }] });
+    const one = rig({ pending: [{ consentId: "c1", client: "A", remainingText: "1 min", open: true }] });
     await reviewPending(one.d);
     expect(one.reviewed).toEqual(["c1"]);
-    const two = rig({ pending: [{ consentId: "c1", client: "A", remainingText: "1 min" }, { consentId: "c2", client: "B", remainingText: "2 min" }] });
+    const two = rig({ pending: [{ consentId: "c1", client: "A", remainingText: "1 min", open: true }, { consentId: "c2", client: "B", remainingText: "2 min", open: false }] });
     two.script.choice = "c2";
     await reviewPending(two.d);
     expect(two.reviewed).toEqual(["c2"]);

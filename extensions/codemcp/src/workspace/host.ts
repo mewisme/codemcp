@@ -13,6 +13,7 @@ import { astOf } from "./ast.js";
 import type { AstCacheHandle } from "./native.js";
 import type { GrammarFetch } from "./grammars.js";
 import { editOf, ProposalStore, proposalDetail } from "./edit.js";
+import { approvalPreview } from "./approval-preview.js";
 import { CommitPlanStore, planDetail, vcsOf } from "./gitops.js";
 import { ExperimentStore, experimentOverview, isolationOf } from "./experiment.js";
 import { ReviewStore, reviewOverview } from "./review.js";
@@ -173,6 +174,8 @@ export class WorkspaceHost {
           return this.reply(okResponse(req, this.id(), this.agentsMonitor(req.payload)));
         case "inspect.subject":
           return this.reply(okResponse(req, this.id(), await this.inspectSubject(req.payload)));
+        case "inspect.approvalPreview":
+          return this.reply(okResponse(req, this.id(), await this.inspectApprovalPreview(req.payload)));
         case "inspect.changes":
           return this.reply(okResponse(req, this.id(), this.inspectChanges()));
         case "inspect.capabilities":
@@ -281,6 +284,18 @@ export class WorkspaceHost {
       // The approval needs the complete text; only a subject beyond the display limit is cut, and then it says so.
       if (Buffer.byteLength(d.text, "utf8") <= MAX_SUBJECT_BYTES) return { kind, id, text: d.text, stale: d.stale, truncated: false };
       return { kind, id, text: Buffer.from(d.text, "utf8").subarray(0, MAX_SUBJECT_BYTES).toString("utf8").replace(/\ufffd+$/, ""), stale: d.stale, truncated: true };
+    } finally {
+      clearTimeout(timer);
+    }
+  }
+
+  /** The shell and proposal documents an approval preview needs; see approval-preview.ts. */
+  private async inspectApprovalPreview(p: Record<string, unknown>): Promise<Record<string, unknown>> {
+    this.requireTrusted();
+    const ac = new AbortController();
+    const timer = setTimeout(() => ac.abort(), 10_000);
+    try {
+      return await approvalPreview(this.toolCtx(ac.signal), p);
     } finally {
       clearTimeout(timer);
     }

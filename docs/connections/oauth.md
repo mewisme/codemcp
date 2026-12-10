@@ -142,12 +142,13 @@ separate tool. The steps:
 3. **Copy the MCP URL** (*Copy MCP URL*, or *CodeMCP: Copy OAuth MCP URL*). The button is disabled, with the reason beside it,
    until the state is **Ready** (or awaiting approval). *Test connection* lists each check as Passed or Failed.
 4. **Connect in the client** by adding the MCP URL. The client registers itself and sends you to CodeMCP.
-5. **Approve once in VS Code.** The window that holds the active workspace shows *"<client> wants to connect to this
-   workspace"* with **Review** and **Deny**. Review opens a page with who the client says it is and how that was checked
+5. **Approve once in VS Code.** The window that holds the active workspace opens a page at once (there is no notification to
+   click first) titled *"<client> wants to connect to this workspace"*, with who the client says it is and how that was checked
    (*Verified document at <host>*, *Unverified (dynamic registration)* or *Known client*), the redirect address and host, the
    permissions asked for with a checkbox each (**Control** starts unchecked; **Execute** and **Control** are high risk), the
-   workspace and a countdown. **Deny** is the default; closing the page, Escape, expiry and a changed workspace deny. If you
-   dismissed the notification, run *CodeMCP: Review Pending OAuth Connection…*.
+   workspace and a countdown. **Deny** is the default; closing the page, Escape, expiry, a changed workspace and a page that cannot
+   open deny. Several clients at once are answered one page at a time; if you moved away from the page, run *CodeMCP: Review
+   Pending OAuth Connection…* to bring it back.
 6. **Manage and revoke.** *CodeMCP: Show Authorized MCP Clients…* lists clients with their permissions and times and revokes
    one; the Control Center lists them 20 per page with **Revoke…** and **Revoke all…**. A client approved for another
    workspace shows `Denied: approved for another workspace`. To reconnect a revoked or expired client, run its own connect

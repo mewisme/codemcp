@@ -255,7 +255,7 @@ export async function reviewPending(d: OAuthFlowDeps): Promise<void> {
   if (waiting.length === 0) { d.ui.info(tr("No OAuth connection is waiting for your approval.")); return; }
   let id = waiting[0]?.consentId;
   if (waiting.length > 1) {
-    id = await d.ui.choose<string>(tr("CodeMCP: pending OAuth connections"), tr("Choose one to review"), waiting.map((w): Choice<string> => ({ label: w.client, description: tr("expires in {0}", w.remainingText), value: w.consentId })));
+    id = await d.ui.choose<string>(tr("CodeMCP: pending OAuth connections"), tr("Choose one to review"), waiting.map((w): Choice<string> => ({ label: w.client, description: w.open ? tr("expires in {0}", w.remainingText) : tr("waiting for the open request, expires in {0}", w.remainingText), value: w.consentId })));
   }
   if (id !== undefined && !d.consents.review(id)) d.ui.info(tr("That request is no longer waiting."));
 }

@@ -30,6 +30,16 @@ export interface RunResult {
   termination?: Termination;
 }
 
+/**
+ * The shell commands run through: what Node itself picks for `shell: true` (the command processor named by `ComSpec` on
+ * Windows, `/bin/sh` elsewhere), made explicit so the approval preview names the shell that really runs the text.
+ */
+export function commandShell(): { exe: string; name: string; family: "posix" | "cmd" | "powershell" } {
+  const exe = process.platform === "win32" ? (process.env["ComSpec"] ?? process.env["COMSPEC"] ?? "cmd.exe") : "/bin/sh";
+  const name = (exe.split(/[\\/]/).pop() ?? exe).toLowerCase().replace(/\.exe$/, "");
+  return { exe, name: exe.split(/[\\/]/).pop() ?? exe, family: name === "cmd" ? "cmd" : name === "powershell" || name === "pwsh" ? "powershell" : "posix" };
+}
+
 const HEAD = 224 * 1024;
 const TAIL = 32 * 1024;
 
@@ -46,7 +56,7 @@ export function runCommand(o: RunOptions): Promise<RunResult> {
   const secrets = secretValues(env);
   return new Promise<RunResult>((resolve, reject) => {
     if (o.signal.aborted) return reject(new ProtocolError("Cancelled", "cancelled before start"));
-    const child = spawn(o.command, { shell: true, cwd: o.cwd, env: safeEnv(env), stdio: ["ignore", "pipe", "pipe"], windowsHide: true, detached: process.platform !== "win32" });
+    const child = spawn(o.command, { shell: commandShell().exe, cwd: o.cwd, env: safeEnv(env), stdio: ["ignore", "pipe", "pipe"], windowsHide: true, detached: process.platform !== "win32" });
     if (child.pid !== undefined) o.onSpawn?.(child.pid);
     const head: Buffer[] = [];
     let headBytes = 0;

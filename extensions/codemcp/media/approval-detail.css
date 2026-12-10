@@ -32,3 +32,7 @@ legend { padding: 0 6px; font-weight: 600; }
 .high::before { content: "\26A0\FE0E "; }
 input[type="checkbox"]:focus-visible { outline: 1px solid var(--vscode-focusBorder); outline-offset: 2px; }
 @media (prefers-contrast: more) { .high, fieldset { border-width: 2px; } }
+/* Approval page: the exact subject and the preview section. */
+section[aria-labelledby="preview-h"] .actions { margin-top: 6px; }
+button[data-preview]::before { content: "\2197\FE0E "; }
+@media (prefers-reduced-motion: no-preference) { button { transition: background-color .1s linear; } }

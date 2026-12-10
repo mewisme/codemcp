@@ -5,7 +5,7 @@
 // cannot be reached on demand without an account or a failing machine; they go through the same rendering code.
 import { mkdirSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
-import { answerPick, close, launch, mcp, openActivity, pageSession, resize, root, runCommand, screenshot, setFixture, setSidebarWidth, setTheme, sleep, vscodeExePath, waitFor } from "./harness.mjs";
+import { answerApproval, close, launch, mcp, openActivity, pageSession, resize, root, runCommand, screenshot, setFixture, setSidebarWidth, setTheme, sleep, vscodeExePath, waitFor } from "./harness.mjs";
 
 const arg = (n, d) => (process.argv.includes(n) ? process.argv[process.argv.indexOf(n) + 1] : d);
 const out = arg("--out");
@@ -46,7 +46,7 @@ try {
   await sleep(1200);
   await shot("02-workspace-active-dark-1440x900");
   const spawn = mcp(ed, "agent_spawn", { provider: "chatgpt-web", prompt: "Summarise the open pull requests in this repository." });
-  await answerPick(ed, "Allow once", 20000).catch((e) => note(`approval prompt: ${e.message}`));
+  await answerApproval(ed, "allowOnce", 20000).catch((e) => note(`approval prompt: ${e.message}`));
   const spawned = await spawn;
   note(`real task spawn: ${JSON.stringify(spawned?.structuredContent ?? spawned).slice(0, 160)}`);
   await sleep(5000);

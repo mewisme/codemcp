@@ -112,7 +112,7 @@ now refuses wins over an answer that arrives afterwards. Choosing Full Control n
 | registry, stop, deactivation | `crates/gateway/src/operations.rs`, `hub.rs` (`internal_call`, `execute_local` stop, `deactivate_checked`) |
 | modes | `crates/gateway/src/policy.rs`, `backend.rs` (`run`, `approve`), `governance.rs` |
 | host side | `extensions/codemcp/src/workspace/{operations,processes,debug,host}.ts` (`operations_snapshot`, `operations_stop`, `host.cancel`) |
-| approvals | `extensions/codemcp/src/ui/{approvals,approval-detail,approval-vscode}.ts`, `webview/approval-detail.ts` |
+| approvals | `extensions/codemcp/src/ui/{approvals,approval-detail,approval-vscode,approval-preview,approval-preview-vscode}.ts`, `webview/approval-detail.ts` |
 | Control Center | `extensions/codemcp/src/ui/presentation/*`, `control-center.ts`, `panels.ts` |
 
 ## Managed agents

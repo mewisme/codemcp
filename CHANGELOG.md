@@ -21,6 +21,8 @@ until the first publication; nothing has been published yet.
 - Browser tools on the Integrated Browser or an opted-in installed browser; person-mediated chat tasks for ChatGPT Web and
   Claude Chat; opt-in managed ChatGPT Web agents with claims, scoped children and recovery.
 - Skills, project context and private SQLite memory with provenance.
+- Approvals and OAuth consent open a themed page directly (no notification or Quick Pick first) showing the exact command, file
+  content or code with the shell that runs it; read-only **Open in Editor** and **Open Diff** previews open beside the page.
 - A change journal of edits applied through CodeMCP (per-line salted digests and authors, in memory only, no source text),
   `changes_list`, line attribution and agent-aware commit drafts (`git_draft`, `git_commit_plan` with `draftId`) that reuse the
   existing approval and alternate-index commit; a Changes page with the editor's own diff and a read-only Capabilities page.

@@ -9,6 +9,8 @@ import { confirmPick } from "./flow-vscode.js";
 import { Approvals } from "./approvals.js";
 import { createApprovalPrompt } from "./approval-detail.js";
 import { vscodeApprovalUi } from "./approval-vscode.js";
+import { SnapshotRegistry } from "./approval-preview.js";
+import { registerApprovalPreviews } from "./approval-preview-vscode.js";
 import { approvalInfo, parseManagedAgent, type ManagedConfig } from "./managed.js";
 import { OAuthConsent } from "./oauth-consent.js";
 import { vscodeConsentUi } from "./oauth-vscode.js";
@@ -134,6 +136,8 @@ export async function activateUi(context: vscode.ExtensionContext, workspace: Wo
   const integrated = new IntegratedBrowser(browserDebug, log);
   let testDecision: "allowOnce" | "deny" | undefined; // set only through the non-production test hook below
   const approvals: { current?: Approvals } = {};
+  const previews = new SnapshotRegistry();
+  context.subscriptions.push(registerApprovalPreviews(previews));
   const hooks: { facts?: () => void } = {};
   const oauth: { consent?: OAuthConsent } = {};
   const coordination = new Coordination({
@@ -165,9 +169,12 @@ export async function activateUi(context: vscode.ExtensionContext, workspace: Wo
     log,
     prompt: createApprovalPrompt({
       now: () => Date.now(),
-      ui: vscodeApprovalUi(context.extensionUri),
+      ui: vscodeApprovalUi(context.extensionUri, previews),
+      previews,
       // The gateway cannot see host-side proposals and plans, so the prompt asks the workspace host what a request is about.
       fetchSubject: (kind, id) => bridge.call("inspect.subject", { kind, id }, 8000),
+      // The shell commands run in and a proposal's before/after files are known only to the host that will run the call.
+      inspectPreview: (payload) => bridge.call("inspect.approvalPreview", payload, 8000),
       // A bound managed child asks through the same prompt: the page says who it is from what the gateway knows of it.
       managedAgent: async (agentId) => approvalInfo(parseManagedAgent(await coordination.request("agents.managed.get", { agentId }))),
       current: (req) => { const l = coordination.heldLease(); return l !== undefined && l.generation === req.generation && l.workspaceIdentity === req.workspaceIdentity; },
@@ -340,7 +347,7 @@ export async function activateUi(context: vscode.ExtensionContext, workspace: Wo
     panels.refresh();
     bar.update(snapshot(), panels.statusLines());
     // Nothing may stay open on screen for a host or a lease that is gone: the queue answers every pending request Deny.
-    if (rt.snapshot().companion.state !== "connected" || !coordination.heldLease()) approvals.current?.cancelAll();
+    if (rt.snapshot().companion.state !== "connected" || !coordination.heldLease()) { approvals.current?.cancelAll(); oauth.consent?.cancelAll("host or lease lost"); }
     void vscode.commands.executeCommand("setContext", "codemcp.holdsLease", coordination.view().role === "holder");
     void vscode.commands.executeCommand("setContext", "codemcp.blocked", coordination.view().state === "blocked");
     void vscode.commands.executeCommand("setContext", "codemcp.localHttpOn", localHttp.view().enabled);

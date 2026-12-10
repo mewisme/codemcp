@@ -1,7 +1,8 @@
+import { createHash } from "node:crypto";
 import { describe, expect, it } from "vitest";
-import { Approvals, describe as describeReq, parseRequest, type ApprovalDeps, type ApprovalRequest, type Decision } from "../src/ui/approvals.js";
+import { Approvals, parseRequest, type ApprovalDeps, type ApprovalRequest, type Decision } from "../src/ui/approvals.js";
 
-const REQ = (over: Partial<ApprovalRequest> = {}): ApprovalRequest => ({ approvalId: "apr-1", fingerprint: "f".repeat(64), expiresAtUnixMs: 10_000, tool: "run_command", category: "execute", principal: "access:alice@example.com", transport: "cloudflare-named", workspaceIdentity: "ws1:a", generation: 4, operationId: "op-1", summary: ["Command: ls"], sessionScope: "Allow this exact command for the session", subject: null, ...over });
+const REQ = (over: Partial<ApprovalRequest> = {}): ApprovalRequest => ({ approvalId: "apr-1", fingerprint: "f".repeat(64), expiresAtUnixMs: 10_000, tool: "run_command", category: "execute", principal: "access:alice@example.com", transport: "cloudflare-named", workspaceIdentity: "ws1:a", generation: 4, operationId: "op-1", summary: ["Command: ls"], sessionScope: "Allow this exact command for the session", subject: null, preview: null, ...over });
 
 function harness(over: Partial<ApprovalDeps> = {}) {
   const st = { now: 1000, trusted: true, lease: { generation: 4, workspaceIdentity: "ws1:a" } as { generation: number; workspaceIdentity: string } | undefined, shown: [] as ApprovalRequest[], decide: (async () => "allowOnce") as (r: ApprovalRequest) => Promise<Decision>, logs: [] as string[] };
@@ -15,13 +16,6 @@ describe("approval subject", () => {
     expect(parseRequest(wire({ kind: "proposal", id: "prop-1" })).subject).toEqual({ kind: "proposal", id: "prop-1" });
     expect(parseRequest(wire({ kind: "plan", id: "plan-1" })).subject).toEqual({ kind: "plan", id: "plan-1" });
     for (const bad of [null, "x", { kind: "file", id: "a" }, { kind: "plan", id: "../x" }, { kind: "plan", id: "a".repeat(200) }, { kind: "plan" }]) expect(parseRequest(wire(bad)).subject, JSON.stringify(bad)).toBeNull();
-  });
-  it("puts what the host says about the subject into the prompt, bounded", () => {
-    const where = { workspace: "w", remote: "local" };
-    const d = describeReq(REQ({ subject: { kind: "proposal", id: "prop-1" } }), where, "STALE: a.ts changed\n" + "x".repeat(9000));
-    expect(d.detail).toContain("STALE: a.ts changed");
-    expect(d.detail.length).toBeLessThan(7000);
-    expect(describeReq(REQ(), where).detail).not.toContain("STALE");
   });
 });
 
@@ -137,9 +131,31 @@ describe("Approvals", () => {
     }
   });
 
-  it("the prompt shows who asks, where, what and a request id", () => {
-    const d = describeReq(REQ({ summary: ["Command: rm -rf build", "Directory: (workspace root)"] }), { workspace: "my-app", remote: "WSL: Debian" });
-    expect(d.title).toContain("run a command");
-    for (const needle of ["run_command (execute)", "access:alice@example.com via cloudflare-named", "my-app — WSL: Debian", "Command: rm -rf build", "Request ID: ffffffffffff"]) expect(d.detail).toContain(needle);
+
+  describe("the gateway's exact subject", () => {
+    const sha = (s: string): string => createHash("sha256").update(s, "utf8").digest("hex");
+    const wireWith = (preview: unknown) => ({ approvalId: "apr-1", fingerprint: "f".repeat(64), expiresAtUnixMs: 10_000, tool: "run_command", category: "execute", principal: "p", transport: "t", workspaceIdentity: "ws1:a", generation: 1, operationId: "op", summary: ["Command: ls"], sessionScope: null, subject: null, preview });
+    const good = (text: string, over: Record<string, unknown> = {}) => ({ kind: "command", complete: true, bytes: Buffer.byteLength(text, "utf8"), sha256: sha(text), text, cwd: "pkg", root: 1, ...over });
+
+    it("is absent for tools with nothing executable and parsed when it matches its hash and size", () => {
+      expect(parseRequest(wireWith(undefined)).preview).toBeNull();
+      expect(parseRequest(wireWith(null)).preview).toBeNull();
+      const p = parseRequest(wireWith(good("echo héllo"))).preview;
+      expect(p).toMatchObject({ kind: "command", complete: true, text: "echo héllo", cwd: "pkg", root: 1 });
+    });
+
+    it("refuses a subject whose text does not match its hash or size, or that carries text while claiming to be incomplete", () => {
+      const bad = [
+        good("echo a", { sha256: sha("echo b") }), good("echo a", { bytes: 3 }), good("echo a", { text: undefined }),
+        { kind: "command", complete: false, bytes: 9, sha256: sha("x"), text: "x" }, good("a", { kind: "other" }), good("a", { sha256: "zz" }), "text", [],
+        good("a", { kind: "code", language: "py", runtime: "bun" }), good("a", { kind: "code" }),
+      ];
+      for (const b of bad) expect(() => parseRequest(wireWith(b)), JSON.stringify(b)).toThrow(expect.objectContaining({ code: "InvalidRequest" }));
+    });
+
+    it("accepts an announced-incomplete subject without text and a code cell whose runtime follows its language", () => {
+      expect(parseRequest(wireWith({ kind: "file", complete: false, bytes: 999999, sha256: sha("x"), path: "a.txt" })).preview).toMatchObject({ complete: false });
+      for (const [language, runtime] of [["py", "python"], ["js", "bun"], ["ts", "bun"]]) expect(parseRequest(wireWith(good("1", { kind: "code", language, runtime }))).preview).toMatchObject({ language, runtime });
+    });
   });
 });

@@ -47,7 +47,7 @@ describe("native UX conventions", () => {
 });
 
 describe("approval prompts", () => {
-  const req = (over: Partial<ApprovalRequest> = {}): ApprovalRequest => ({ approvalId: "a", fingerprint: "f".repeat(64), expiresAtUnixMs: 10_000, tool: "run_command", category: "execute", principal: "p", transport: "t", workspaceIdentity: "ws:a", generation: 1, operationId: "o", summary: ["Command: ls"], sessionScope: null, subject: null, ...over });
+  const req = (over: Partial<ApprovalRequest> = {}): ApprovalRequest => ({ approvalId: "a", fingerprint: "f".repeat(64), expiresAtUnixMs: 10_000, tool: "run_command", category: "execute", principal: "p", transport: "t", workspaceIdentity: "ws:a", generation: 1, operationId: "o", summary: ["Command: ls"], sessionScope: null, subject: null, preview: null, ...over });
   const deps = (prompted: unknown[], over: Partial<ApprovalDeps> = {}): ApprovalDeps => ({ now: () => 1000, trusted: async () => true, lease: () => ({ generation: 1, workspaceIdentity: "ws:a" }), prompt: async (r) => { prompted.push(r); return "allowOnce"; }, log: () => undefined, ...over });
 
   it("opens no prompt for requests that are refused before the person is asked", async () => {

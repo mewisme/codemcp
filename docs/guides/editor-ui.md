@@ -112,17 +112,18 @@ configures CodeMCP, and the page shows the local address your own tunnel or prox
   `Denied: approved for another workspace`. 20 per page with Previous and Next and the total; **Revoke…** per active row and
   **Revoke all…** ask first; a revoked or expired client reconnects by running its own connect flow, after which you approve it again.
 
-**Approving a client.** When a client connects, the editor that holds the active workspace shows a notification, *"<client> wants
-to connect to this workspace"*, with **Review** and **Deny**. **Review** opens a themed page (the same security properties as the
+**Approving a client.** When a client connects, the editor that holds the active workspace opens a themed page at once, titled
+*"<client> wants to connect to this workspace"*; no notification comes first. The page has the same security properties as the
 approval detail page: a strict CSP and nonce, text only, one decision, a message counts only from that page; closing it,
 Escape, expiry and a changed workspace all deny). The page shows the client name with how it was identified (*Verified document
 at <host>*, *Unverified (dynamic registration)*, *Known client*), the client ID, the **redirect address and host** (a loopback
 redirect gets a warning that a local program can receive the response), the permissions asked for and allowed with a checkbox
 each (**Control** starts unchecked, anything unchecked is removed from the grant, a permission that was not both requested and
 allowed cannot be given), the workspace, a countdown, and the sentence *"This allows an MCP client to use CodeMCP tools in this
-workspace. It does not sign you in to any website."* **Deny** is the focused default. If the page cannot open, the same facts
-appear in a Quick Pick with a confirm step. If the active workspace changed before you pressed Approve, the answer is Deny and
-you are told why. The decision token of a request stays in the extension host; it is not in the page, a message, a setting or a log.
+workspace. It does not sign you in to any website."* **Deny** is the focused default. If the page cannot open, the request is
+denied and you are told (there is no Quick Pick fallback). Requests that arrive while a page is open wait their turn instead of
+opening more tabs; *Review Pending OAuth Connection* brings the open page back. If the active workspace changed before you pressed
+Approve, the answer is Deny and you are told why. The decision token of a request stays in the extension host; it is not in the page, a message, a setting or a log.
 
 ## Managed agents (autonomous ChatGPT children)
 
@@ -163,7 +164,7 @@ with Chat Tasks: the page and the sidebar keep a separate pointer to Chat Tasks 
   outcome is unknown*. Nothing is called stopped otherwise.
 
 **Approvals.** A request from a bound managed child arrives as an ordinary approval with `agentId` (`magent-…`) and `attempt`.
-It always opens the approval detail page (never only a Quick Pick), which adds a **Managed agent** block: *"This was requested by
+Like every approval it opens the approval page directly, which adds a **Managed agent** block: *"This was requested by
 an autonomous ChatGPT child agent, not by you or a connected client directly."*, the agent id, the attempt, its task, how it
 connected and its permissions, looked up from the gateway (and said to be unknown if the gateway cannot describe it). Everything in
 the block is escaped like the rest of the page, and the decision rules are unchanged.
@@ -181,11 +182,26 @@ The Control Center → Settings page edits all 18 active settings at the user le
 
 ## Approvals
 
-Approval prompts are native Quick Picks (with a detail tab for the complete request) in the active window's UI host (so for
-Remote-SSH/WSL/Containers they open in the **local** editor) and are queued one at a time. Only the policy `ask` produces a
+Approval prompts are themed pages (a tab with a strict CSP) that open directly in the active window's UI host (so for
+Remote-SSH/WSL/Containers they open in the **local** editor) and are queued one at a time: a notification or Quick Pick never
+comes first, and a new request never replaces the one on screen. Only the policy `ask` produces a
 prompt: decisions made without asking (auto mode, deny) never open any UI. The Control Center can start a flow that asks, but it cannot approve
 anything itself. Pending and recent decisions are listed under Tools & Data → Activity & Approvals. OAuth connection requests are a different
 question (should this client connect at all) and use their own notification and page, described under OAuth connections.
+
+**What the page shows.** The exact thing that would run or be written, not a summary: the whole command with the shell the
+workspace host really starts it with and its directory (`run_command`, `process_start`, `test_run`, `experiment_prepare`), a file's
+whole new content (`write_file`), the requested edits (`edit_file`, `edit_lines`), a patch (`experiment_run`) and, for the code tool,
+the code with its runtime (Python for `py`, Bun for `js`/`ts`). The gateway sends it with its SHA-256 and the extension checks
+both. A subject larger than 256 KiB, or one that cannot be shown completely, is refused (Deny) rather than approved as a
+summary; so is a stored proposal or plan that is out of date (Allow is not offered, only Deny). After a click on Allow the host
+re-reads the stored subject and denies if it changed while the page was open.
+
+**Open in Editor / Open Diff.** Buttons on the page open the same text read-only in the editor group beside the page, in the
+right language (the code's own language, the host's shell, or the file's extension; plain text when unknown), and for an edit
+proposal one diff per file of the exact before and after the proposal would produce. The documents live only in memory under
+opaque `codemcp-approval:` addresses that carry no content; when the request is answered, expires or the extension deactivates they
+are emptied and their tabs closed. Closing a preview never decides; closing the approval page denies.
 
 Approval details for host-side objects: an approval for `edit_apply` or `git_commit_apply` names a stored proposal or plan the
 gateway cannot see. The prompt asks the workspace host (user-only `inspect.subject` call) for the diffs or the plan's groups
@@ -199,8 +215,8 @@ in order, re-checked against the files and repository as they are now, and puts 
   lines state what will happen and what will not (Quick Tunnel states its public exposure, Restart states that tasks are marked
   interrupted and the token changes, Forget states what is deleted), **Cancel is the first and default line**, and the
   confirming line is never preselected. Escape and Cancel do nothing; clicking elsewhere does not decide (`ignoreFocusOut`).
-- **Complete approvals** use the approval Quick Pick for the decision and a detail tab for the full request (diffs, plan
-  groups, a `STALE` line when things moved).
+- **Approvals** are a themed page with the exact subject, diffs, plan groups and a `STALE` line when things moved; the decision
+  is made on that page, never in a Quick Pick or a notification.
 - **Notifications report outcomes** (a copy happened, a count, a failure with its reason) and never ask anything.
 - **Input Boxes** collect text only (a memory, a pasted reply, a token) and say where it goes.
 - A test fails when `{ modal: true }` appears in the sources.
