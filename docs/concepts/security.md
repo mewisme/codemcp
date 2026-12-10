@@ -215,4 +215,4 @@ user can delete (`docs/reference/storage.md`).
 
 ## Reporting
 
-Report suspected vulnerabilities privately to the repository owner rather than in a public issue.
+Report suspected vulnerabilities privately as described in [SECURITY.md](../../SECURITY.md) rather than in a public issue.

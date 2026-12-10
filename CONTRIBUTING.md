@@ -1,5 +1,7 @@
 # Contributing
 
+By participating you agree to the [Code of Conduct](CODE_OF_CONDUCT.md). Report vulnerabilities privately as described in [SECURITY.md](SECURITY.md); get help via [SUPPORT.md](SUPPORT.md).
+
 - Work on the `vscode` branch; do not change `main` (it holds an unrelated product).
 - Use Conventional Commits with a component scope (`gateway`, `mcp`, `coordinator`, `workspace`, `ui`, `tunnel`, ...). Describe what
   the diff changes. One logical change per commit, with its tests.

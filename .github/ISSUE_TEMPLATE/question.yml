@@ -1,0 +1,11 @@
+name: Question
+description: Ask how to use CodeMCP
+labels: [question]
+body:
+  - type: textarea
+    id: question
+    attributes:
+      label: Question
+      description: Say what you tried and what you read in the docs. Remove tokens and personal paths.
+    validations:
+      required: true

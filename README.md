@@ -102,7 +102,7 @@ The full index is [docs/README.md](docs/README.md).
 
 ## Contributing, security and license
 
-- Contributing: [CONTRIBUTING.md](CONTRIBUTING.md). Work happens on the `vscode` branch.
-- Security: report suspected vulnerabilities privately to the repository owner, not in a public issue.
+- Contributing: [CONTRIBUTING.md](CONTRIBUTING.md). Work happens on the `vscode` branch. Conduct: [CODE_OF_CONDUCT.md](CODE_OF_CONDUCT.md). Security reports: [SECURITY.md](SECURITY.md). Help: [SUPPORT.md](SUPPORT.md).
+- Security: report suspected vulnerabilities privately, not in a public issue ([SECURITY.md](SECURITY.md)).
 - License: [MIT](LICENSE). Third-party and upstream notices: [THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md).
 - Changes: [CHANGELOG.md](CHANGELOG.md).
