@@ -16,6 +16,7 @@ use omp_shell::shell::{ShellExecuteOptions, StreamSinks, execute_shell_streams};
 use serde::{Deserialize, Serialize};
 
 pub mod frame;
+mod session;
 
 use frame::{Frame, FrameError, Kind, MAX_DATA, read_frame, write_frame};
 
@@ -42,6 +43,9 @@ struct Hello {
     v: u8,
     #[allow(dead_code)]
     request_id: String,
+    /// Keep one bash session across several runs (see [`session`]).
+    #[serde(default)]
+    persistent: bool,
 }
 
 #[derive(Deserialize)]
@@ -179,10 +183,10 @@ pub fn serve<R: Read + Send + 'static, W: Write + Send + 'static>(input: R, outp
     if hello.kind != Kind::Hello || hello.seq != 0 {
         return exit::PROTOCOL;
     }
-    match serde_json::from_slice::<Hello>(&hello.payload) {
-        Ok(h) if h.v == frame::VERSION => {}
+    let persistent = match serde_json::from_slice::<Hello>(&hello.payload) {
+        Ok(h) if h.v == frame::VERSION => h.persistent,
         _ => return exit::PROTOCOL,
-    }
+    };
     let nonce = hello.nonce;
     let out = Arc::new(Out {
         inner: Mutex::new((output, 0)),
@@ -196,6 +200,9 @@ pub fn serve<R: Read + Send + 'static, W: Write + Send + 'static>(input: R, outp
     };
     if out.json(Kind::Ready, &ready).is_err() {
         return exit::PROTOCOL;
+    }
+    if persistent {
+        return session::serve_session(rx, out, nonce);
     }
     let exec_frame = match rx.recv_timeout(EXECUTE_DEADLINE) {
         Ok(Inbound::Frame(f)) if f.kind == Kind::Execute && f.seq == 1 && f.nonce == nonce => f,

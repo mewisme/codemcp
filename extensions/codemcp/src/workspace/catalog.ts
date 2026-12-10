@@ -19,7 +19,8 @@ import { isReadable, readBoundary, readFile, resolveTarget, revisionOf, type Fil
 import { joinUri, splitRelative } from "./fsguard.js";
 import { gitArgs, parseStatus, runGit } from "./git.js";
 import { MIN_OPTIMIZE_BYTES, optimizeOutput, type OutputMode } from "./output-intel.js";
-import { runCommand } from "./runner.js";
+import { runCommand, type RunOptions } from "./runner.js";
+import type { ShellSessionStore } from "./shell-sessions.js";
 import { artifactRead, type ArtifactStore } from "./artifacts.js";
 import { changesList, type ChangeJournal } from "./changes.js";
 import { gitDraft, type GitDraftStore } from "./drafts.js";
@@ -68,6 +69,8 @@ export interface ToolCtx {
   reviews: ReviewStore;
   /** Absolute path of the gateway binary that serves `--shell-worker`; undefined disables the embedded shell. */
   shellWorker?: string | undefined;
+  /** Persistent embedded shell sessions of this host; undefined disables `session`. */
+  shellSessions?: ShellSessionStore | undefined;
   /** Complete outputs of long runs, kept privately for paged reads; undefined when the host has no private storage. */
   artifacts?: ArtifactStore | undefined;
   /** Edits applied through the editor adapter, by author (no source text). */
@@ -367,10 +370,17 @@ async function runCommandTool(a: Args, c: ToolCtx, env: ExecutionEnvelope): Prom
   const backend = shellBackendOf(a);
   if (backend === "embedded" && !c.shellWorker) throw new ProtocolError("UnsupportedCapability", "the embedded shell is not available in this host; use shell: native");
   // Output that could be condensed is kept whole in a masked artifact first, so a condensed answer always has its original.
+  const sessionName = typeof a["session"] === "string" ? a["session"] : undefined;
+  if (sessionName !== undefined && (backend !== "embedded" || !c.shellSessions)) throw new ProtocolError("InvalidRequest", "session needs shell: embedded and a host that supports persistent sessions");
+  // A session keeps one bash state per caller, activation, root and name; cells run one after the other.
+  const run = (o: RunOptions): ReturnType<typeof runCommand> =>
+    sessionName !== undefined && c.shellSessions && c.shellWorker
+      ? c.shellSessions.run({ caller: env.callerId, generation: env.activationGeneration, root: idx, name: sessionName }, { command: o.command, cwd: o.cwd, timeoutMs: o.timeoutMs, signal: o.signal, workerBinary: c.shellWorker, ...(o.onData ? { onData: o.onData } : {}) }, { reset: a["resetSession"] === true })
+      : runCommand(o);
   const spill = c.artifacts?.writer(env, "command", mode === "raw" ? undefined : MIN_OPTIMIZE_BYTES);
   const remaining = Math.max(1000, env.deadlineUnixMs - Date.now() - 2000);
   try {
-    const r = await runCommand({ command, cwd, backend, ...(c.shellWorker ? { workerBinary: c.shellWorker } : {}), timeoutMs: Math.min(num(a, "timeoutMs", 120_000), remaining), signal: c.signal, onData: (chunk) => { spill?.write(chunk); sink.write(chunk.replace(/\r?\n/g, "\r\n")); } });
+    const r = await run({ command, cwd, backend, ...(c.shellWorker ? { workerBinary: c.shellWorker } : {}), timeoutMs: Math.min(num(a, "timeoutMs", 120_000), remaining), signal: c.signal, onData: (chunk) => { spill?.write(chunk); sink.write(chunk.replace(/\r?\n/g, "\r\n")); } });
     await spill?.end();
     const artifact = spill?.describe();
     const stored = artifact !== undefined && artifact.state === "ready" && artifact.complete && !artifact.capped;
@@ -381,7 +391,7 @@ async function runCommandTool(a: Args, c: ToolCtx, env: ExecutionEnvelope): Prom
     sink.finish(`\r\n[CodeMCP] ${status} in ${r.durationMs} ms`);
     return {
       content: text(`${shaped.text}${shaped.text.endsWith("\n") || shaped.text === "" ? "" : "\n"}[${status}]${outputNote}`),
-      structuredContent: { exitCode: r.exitCode, signal: r.signal, timedOut: r.timedOut, durationMs: r.durationMs, truncated: r.truncated, totalBytes: r.totalBytes, ...(artifact && (r.truncated || condensed || artifact.state === "failed") ? { artifact } : r.truncated ? { artifact: { state: "unavailable" } } : {}), output: { requested: shaped.requested, applied: shaped.applied, filterSource: shaped.filterSource, ...(shaped.filterName ? { filterName: shaped.filterName } : {}), ...(shaped.reason ? { reason: shaped.reason } : {}), lossy: shaped.lossy, complete: shaped.complete, originalBytes: shaped.originalBytes, responseBytes: shaped.responseBytes, estimatedTokensBefore: shaped.estimatedTokensBefore, estimatedTokensAfter: shaped.estimatedTokensAfter, ...(shaped.rawMaskedArtifactId ? { rawMaskedArtifactId: shaped.rawMaskedArtifactId } : {}) }, cwd: cwdRel === "" ? "." : cwdRel, root: idx, executionMode: "managed-process-terminal", shell: r.backend },
+      structuredContent: { exitCode: r.exitCode, signal: r.signal, timedOut: r.timedOut, durationMs: r.durationMs, truncated: r.truncated, totalBytes: r.totalBytes, ...(artifact && (r.truncated || condensed || artifact.state === "failed") ? { artifact } : r.truncated ? { artifact: { state: "unavailable" } } : {}), output: { requested: shaped.requested, applied: shaped.applied, filterSource: shaped.filterSource, ...(shaped.filterName ? { filterName: shaped.filterName } : {}), ...(shaped.reason ? { reason: shaped.reason } : {}), lossy: shaped.lossy, complete: shaped.complete, originalBytes: shaped.originalBytes, responseBytes: shaped.responseBytes, estimatedTokensBefore: shaped.estimatedTokensBefore, estimatedTokensAfter: shaped.estimatedTokensAfter, ...(shaped.rawMaskedArtifactId ? { rawMaskedArtifactId: shaped.rawMaskedArtifactId } : {}) }, cwd: cwdRel === "" ? "." : cwdRel, root: idx, executionMode: "managed-process-terminal", shell: r.backend, ...(sessionName !== undefined ? { session: sessionName } : {}) },
     };
   } catch (e) {
     sink.finish(`\r\n[CodeMCP] ${e instanceof ProtocolError ? e.code : "failed"}`);

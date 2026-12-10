@@ -229,3 +229,10 @@ describe("outputMode on process_output", () => {
     expect(String(rawTail["outputTail"])).toContain('(use "git add');
   }, 30_000);
 });
+
+describe("session argument", () => {
+  it("needs the embedded shell and a host with sessions", async () => {
+    await expect(run("run_command", { command: "true", session: "s" })).rejects.toMatchObject({ code: "InvalidRequest" });
+  });
+});
+

@@ -550,11 +550,23 @@ fn shell_label(args: &Value) -> &'static str {
     }
 }
 
+/// The persistent-session line of the approval prompt, only for a call that names a session.
+fn session_line(args: &Value) -> Option<String> {
+    let name = args.get("session").and_then(Value::as_str)?;
+    let reset = args.get("resetSession").and_then(Value::as_bool) == Some(true);
+    Some(if reset {
+        format!("Session: {name} (restarted; state then persists between calls)")
+    } else {
+        format!("Session: {name} (state persists between calls)")
+    })
+}
+
 fn summary_raw(tool: &str, args: &Value) -> Vec<String> {
     let s = |k: &str| args.get(k).and_then(Value::as_str).unwrap_or("");
     let root = args.get("root").and_then(Value::as_u64).unwrap_or(0);
     match tool {
-        "run_command" | "process_start" | "test_run" => vec![
+        "run_command" | "process_start" | "test_run" => {
+            let mut lines = vec![
             format!(
                 "{}: {}",
                 match tool {
@@ -580,7 +592,10 @@ fn summary_raw(tool: &str, args: &Value) -> Vec<String> {
                     .unwrap_or(120_000)
             ),
             format!("Shell: {}", shell_label(args)),
-        ],
+            ];
+            lines.extend(session_line(args));
+            lines
+        }
         "edit_file" => {
             let edits = args
                 .get("edits")

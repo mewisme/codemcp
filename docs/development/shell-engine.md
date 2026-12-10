@@ -106,3 +106,14 @@ embedded engine provides it. `git` resolves as the external executable (`type gi
 corpus, not a conformance suite: flags outside it are untested, and no claim of full bash or GNU compatibility is made.
 Windows was exercised with the host tests (syntax, pipelines, `sort | uniq`, `yes | head`, `git`, precedence) but without a
 reference bash.
+
+## Persistent sessions
+
+`run_command` with `shell: "embedded"` and `session: "<name>"` runs in a long-lived worker that keeps one bash session.
+The worker is started in persistent mode by the hello frame (`persistent: true`) and then serves any number of
+`execute` frames, one at a time; the host queues cells of a session (`extensions/codemcp/src/workspace/shell-sessions.ts`).
+A session is keyed by caller, workspace activation, root and name, so another caller, activation or root never reaches it;
+at most four per caller; it ends with the activation, after 15 idle minutes, or on `resetSession`. A cancelled cell keeps the
+session; a cell the engine does not stop within 1.5 s closes it and the next call starts fresh. The approval prompt names the
+session. Limits: the engine's session API merges stdout and stderr into one text stream (no raw byte separation, binary output
+is not byte-exact), and `process_start`/`test_run` do not take a session.

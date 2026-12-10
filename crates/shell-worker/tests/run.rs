@@ -195,3 +195,84 @@ fn a_hello_with_the_wrong_version_is_refused() {
     .unwrap();
     assert_eq!(h.join().unwrap(), codemcp_shell_worker::exit::PROTOCOL);
 }
+
+fn persistent() -> Run {
+    let (in_r, in_w) = pipe().unwrap();
+    let (out_r, out_w) = pipe().unwrap();
+    let exit = thread::spawn(move || codemcp_shell_worker::serve(in_r, out_w));
+    let mut r = Run {
+        to_worker: in_w,
+        from_worker: out_r,
+        exit,
+        seq: 0,
+    };
+    r.send(
+        Kind::Hello,
+        json!({"v": 1, "requestId": "s", "persistent": true}),
+    );
+    assert_eq!(r.read().kind, Kind::Ready);
+    r
+}
+
+/// Reads data frames up to the next done/error frame; worker sequence numbers are checked by the caller's `next`.
+fn cell(r: &mut Run, next: &mut u32, command: &str) -> (String, Value) {
+    r.send(Kind::Execute, exec(command, 20_000));
+    let mut text = Vec::new();
+    loop {
+        let f = r.read();
+        assert_eq!(f.seq, *next);
+        *next += 1;
+        match f.kind {
+            Kind::Stdout => text.extend_from_slice(&f.payload),
+            _ => {
+                return (
+                    String::from_utf8_lossy(&text).replace("\r\n", "\n"),
+                    done(&f),
+                );
+            }
+        }
+    }
+}
+
+#[test]
+fn a_persistent_session_keeps_variables_functions_and_directory_between_runs() {
+    let mut r = persistent();
+    let mut next = 1;
+    let (_, d) = cell(
+        &mut r,
+        &mut next,
+        "x=41; f() { echo \"f:$1\"; }; mkdir -p sess_dir_t && cd sess_dir_t",
+    );
+    assert_eq!(d["exitCode"].as_i64(), Some(0));
+    let (out, d) = cell(
+        &mut r,
+        &mut next,
+        "echo $((x+1)); f hi; basename \"$PWD\"; exit 7",
+    );
+    assert_eq!(d["exitCode"].as_i64(), Some(7));
+    assert!(
+        out.contains("42") && out.contains("f:hi") && out.contains("sess_dir_t"),
+        "{out}"
+    );
+    drop(r.to_worker);
+}
+
+#[test]
+fn cancelling_a_cell_keeps_the_session() {
+    let mut r = persistent();
+    let mut next = 1;
+    cell(&mut r, &mut next, "keep=alive");
+    r.send(Kind::Execute, exec("sleep 30", 60_000));
+    thread::sleep(Duration::from_millis(500));
+    r.send(Kind::Cancel, json!({"requestId": "r1"}));
+    loop {
+        let f = r.read();
+        next += 1;
+        if f.kind == Kind::Done {
+            assert_eq!(done(&f)["cancelled"].as_bool(), Some(true));
+            break;
+        }
+    }
+    let (out, _) = cell(&mut r, &mut next, "echo $keep");
+    assert_eq!(out.trim(), "alive");
+}
