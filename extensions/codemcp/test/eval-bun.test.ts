@@ -1,6 +1,6 @@
 // The Bun Eval backend against the real Bun binary: language semantics, persistence, errors, control-channel integrity, limits and
 // process lifetime. Skipped (with the reason) only where no Bun exists on the machine.
-import { existsSync, readFileSync, writeFileSync } from "node:fs";
+import { existsSync, readFileSync, writeFileSync, realpathSync } from "node:fs";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { afterAll, describe, expect, it } from "vitest";
@@ -285,7 +285,7 @@ describe.skipIf(!BUN_PATH)("Bun eval backend (real Bun)", () => {
     const k = await r.start();
     const { out } = await r.run(k, "[process.env.CODEMCP_TEST_SECRET ?? null, process.env.FROM_DOTENV ?? null, typeof EVIL, process.cwd()]");
     delete process.env["CODEMCP_TEST_SECRET"];
-    expect(out.displays[0]).toMatchObject({ type: "json", data: [null, null, "undefined", r.workspace] });
+    expect(out.displays[0]).toMatchObject({ type: "json", data: [null, null, "undefined", realpathSync.native(r.workspace)] }); // the worker reports the resolved directory (macOS tmp is /var -> /private/var)
     expect(existsSync(join(r.workspace, "node_modules"))).toBe(false);
   });
 });

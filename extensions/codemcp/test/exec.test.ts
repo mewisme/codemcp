@@ -203,6 +203,8 @@ describe("outputMode on process_output", () => {
     const repo = join(base, "w", "repo");
     mkdirSync(repo, { recursive: true });
     execFileSync("git", ["init", "-q"], { cwd: repo });
+    // The assertions need the hint lines; a runner's global config or a newer git may switch them off.
+    execFileSync("git", ["config", "advice.statusHints", "true"], { cwd: repo });
     for (let i = 0; i < 90; i++) writeFileSync(join(repo, `untracked-file-number-${i}.txt`), "x");
     const s = sc(await run("process_start", { command: "git status", cwd: "repo" }));
     const id = s["processId"] as string;

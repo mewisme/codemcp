@@ -17,20 +17,34 @@ async function gone(pid: number, ms = 20_000): Promise<boolean> {
   return !alive(pid);
 }
 const python = process.platform === "win32" ? "python" : "python3";
-const cleanup: (() => void)[] = [];
-afterEach(() => { for (const f of cleanup.splice(0)) f(); });
+const cleanup: (() => void | Promise<void>)[] = [];
+afterEach(async () => { for (const f of cleanup.splice(0)) await f(); });
 
 /** Runs `script` as a host process; resolves with what it printed as JSON on its first line and the process itself. */
 function host(script: string): Promise<{ info: Record<string, number>; pid: number }> {
   const dir = mkdtempSync(join(tmpdir(), "cm-hostdeath-"));
   const child = spawn(process.execPath, ["-e", script], { cwd: dir, stdio: ["ignore", "pipe", "inherit"], windowsHide: true });
-  cleanup.push(() => { try { child.kill("SIGKILL"); } catch { /* gone */ } rmSync(dir, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 }); });
+  let kernel: number | undefined;
+  // The kernel inherits the host's directory as its cwd, so on Windows the directory cannot go while the kernel (or its handle) lives:
+  // end whatever is left, wait until it is verifiably gone, and retry the removal for a bounded time.
+  cleanup.push(async () => {
+    try { child.kill("SIGKILL"); } catch { /* gone */ }
+    if (kernel !== undefined) {
+      try { process.kill(kernel, "SIGKILL"); } catch { /* gone */ }
+      await gone(kernel, 10_000);
+    }
+    rmSync(dir, { recursive: true, force: true, maxRetries: 40, retryDelay: 250 });
+  });
   return new Promise((resolve, reject) => {
     let buf = "";
     child.stdout.on("data", (d: Buffer) => {
       buf += d.toString();
       const nl = buf.indexOf("\n");
-      if (nl >= 0) resolve({ info: JSON.parse(buf.slice(0, nl)) as Record<string, number>, pid: child.pid! });
+      if (nl >= 0) {
+        const info = JSON.parse(buf.slice(0, nl)) as Record<string, number>;
+        kernel = info["kernel"];
+        resolve({ info, pid: child.pid! });
+      }
     });
     child.once("exit", () => reject(new Error("the stand-in host exited early")));
   });
