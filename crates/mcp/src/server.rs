@@ -1,4 +1,4 @@
-use crate::registry::{Registry, ToolDef};
+use crate::registry::{PromptDef, Registry, ToolDef};
 use crate::session::{SessionError, SessionStore};
 use crate::{LEGACY_VERSIONS, MAX_REQUEST_BYTES, META_SERVER_INFO, META_VERSION, MODERN_VERSION};
 use codemcp_protocol::Category;
@@ -79,6 +79,15 @@ pub struct ToolFailure {
     pub message: String,
 }
 
+/// A rendered prompt: the description and the MCP `messages` to hand to the client.
+#[derive(Debug, Clone)]
+pub struct PromptOutput {
+    /// Description of this rendering.
+    pub description: String,
+    /// MCP prompt messages (`role` plus `content`).
+    pub messages: Vec<Value>,
+}
+
 /// Where tool calls and resource reads are executed.
 pub trait Backend: Send + Sync {
     /// Runs a tool. Arguments are already schema-validated.
@@ -94,6 +103,21 @@ pub trait Backend: Send + Sync {
         ctx: &'a CallCtx,
         uri: &'a str,
     ) -> BoxFuture<'a, Result<Vec<Value>, ToolFailure>>;
+    /// Renders a registered prompt. The dispatcher has already validated the name and the arguments against the
+    /// prompt's declared arguments. Rendering must be side-effect free: it returns text and does nothing else.
+    fn get_prompt<'a>(
+        &'a self,
+        _ctx: &'a CallCtx,
+        _prompt: &'a PromptDef,
+        _args: &'a Map<String, Value>,
+    ) -> BoxFuture<'a, Result<PromptOutput, ToolFailure>> {
+        Box::pin(async {
+            Err(ToolFailure {
+                code: "UnsupportedCapability".into(),
+                message: "prompts are not supported".into(),
+            })
+        })
+    }
     /// Whether durable tasks are available; the extension is advertised only then.
     fn supports_tasks(&self) -> bool {
         false
@@ -242,6 +266,9 @@ impl McpServer {
                 json!({"subscribe": false, "listChanged": false}),
             );
         }
+        if self.registry.has_prompts() {
+            c.insert("prompts".into(), json!({"listChanged": false}));
+        }
         Value::Object(c)
     }
 
@@ -381,6 +408,12 @@ impl McpServer {
             "ping" => ok(id, with_type(json!({}), era)),
             "server/discover" => self.discover(id),
             "tools/list" if self.registry.has_tools() => self.tools_list(&ctx, id, params, era),
+            "prompts/list" if self.registry.has_prompts() => {
+                self.prompts_list(&ctx, id, params, era)
+            }
+            "prompts/get" if self.registry.has_prompts() => {
+                self.prompts_get(&ctx, id, params, era).await
+            }
             "tasks/get" | "tasks/update" | "tasks/cancel"
                 if era == Era::Modern && self.backend.supports_tasks() =>
             {
@@ -399,13 +432,13 @@ impl McpServer {
                     .iter()
                     .map(|r| json!({"uri": r.uri, "name": r.name, "description": r.description, "mimeType": r.mime_type}))
                     .collect();
-                ok(id, with_type(json!({"resources": list}), era))
+                ok(id, cacheable(json!({"resources": list}), era))
             }
             "resources/templates/list" if self.registry.has_resources() => {
                 if let Some(r) = bad_cursor(&id, params) {
                     return r;
                 }
-                ok(id, with_type(json!({"resourceTemplates": []}), era))
+                ok(id, cacheable(json!({"resourceTemplates": []}), era))
             }
             "resources/read" if self.registry.has_resources() => {
                 self.resources_read(&ctx, id, params, era).await
@@ -565,7 +598,77 @@ impl McpServer {
                 })
             })
             .collect();
-        ok(id, with_type(json!({"tools": tools}), era))
+        ok(id, cacheable(json!({"tools": tools}), era))
+    }
+
+    fn prompts_list(&self, ctx: &CallCtx, id: Value, params: &Value, era: Era) -> Reply {
+        if let Some(r) = bad_cursor(&id, params) {
+            return r;
+        }
+        // Prompts are text for the person's model; a credential that may not read gets an empty list rather than an
+        // error, like a tool list filtered to nothing.
+        let prompts: Vec<Value> = if ctx.allows(Category::Read) {
+            self.registry
+                .prompts()
+                .map(|p| {
+                    let mut v = json!({"name": p.name, "title": p.title, "description": p.description});
+                    if !p.arguments.is_empty() {
+                        v["arguments"] = p
+                            .arguments
+                            .iter()
+                            .map(|a| json!({"name": a.name, "description": a.description, "required": a.required}))
+                            .collect();
+                    }
+                    v
+                })
+                .collect()
+        } else {
+            Vec::new()
+        };
+        ok(id, cacheable(json!({"prompts": prompts}), era))
+    }
+
+    async fn prompts_get(&self, ctx: &CallCtx, id: Value, params: &Value, era: Era) -> Reply {
+        let Some(name) = params.get("name").and_then(Value::as_str) else {
+            return err(200, id, -32602, "name is required", None);
+        };
+        if !ctx.allows(Category::Read) {
+            return err(
+                200,
+                id,
+                -32603,
+                "Forbidden: this credential may not read prompts",
+                None,
+            );
+        }
+        let Some(def) = self.registry.prompt(name) else {
+            return err(200, id, -32602, "unknown prompt", None);
+        };
+        let args = match params.get("arguments") {
+            None | Some(Value::Null) => Map::new(),
+            Some(Value::Object(o)) => o.clone(),
+            Some(_) => return err(200, id, -32602, "arguments must be an object", None),
+        };
+        if let Err(m) = def.check_arguments(&args) {
+            return err(200, id, -32602, &format!("invalid arguments: {m}"), None);
+        }
+        match self.backend.get_prompt(ctx, def, &args).await {
+            Ok(out) => {
+                let r = json!({"description": out.description, "messages": out.messages});
+                // A prompt is bounded text; one that is not would be a catalogue bug, so it is refused, not truncated.
+                if serde_json::to_vec(&r).map_or(usize::MAX, |v| v.len()) > MAX_RESULT_BYTES {
+                    return err(
+                        200,
+                        id,
+                        -32603,
+                        "PayloadTooLarge: prompt exceeds the size limit",
+                        None,
+                    );
+                }
+                ok(id, with_type(r, era))
+            }
+            Err(f) => err(200, id, -32603, &format!("{}: {}", f.code, f.message), None),
+        }
     }
 
     async fn tools_call(&self, ctx: &CallCtx, id: Value, params: &Value, era: Era) -> Reply {
@@ -692,7 +795,7 @@ impl McpServer {
             );
         }
         match self.backend.read_resource(ctx, uri).await {
-            Ok(contents) => ok(id, with_type(json!({"contents": contents}), era)),
+            Ok(contents) => ok(id, cacheable(json!({"contents": contents}), era)),
             Err(f) => err(200, id, -32603, &format!("{}: {}", f.code, f.message), None),
         }
     }
@@ -721,6 +824,19 @@ fn with_type(mut v: Value, era: Era) -> Value {
         && let Some(o) = v.as_object_mut()
     {
         o.insert("resultType".into(), json!("complete"));
+    }
+    v
+}
+
+/// [`with_type`] plus the caching hints the modern era requires on cacheable results. Everything here depends on the
+/// credential (scope filtering, active workspace), so it is `private` and short-lived.
+fn cacheable(v: Value, era: Era) -> Value {
+    let mut v = with_type(v, era);
+    if era == Era::Modern
+        && let Some(o) = v.as_object_mut()
+    {
+        o.insert("ttlMs".into(), json!(60_000));
+        o.insert("cacheScope".into(), json!("private"));
     }
     v
 }

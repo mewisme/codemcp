@@ -8,17 +8,20 @@
 //!   `server/discover` describes the server; unsupported versions get `-32022`;
 //! * **legacy** (`2024-11-05` … `2025-11-25`): `initialize`, `notifications/initialized`, then session-scoped calls.
 //!
-//! Capabilities are advertised only when implemented: tasks and prompts are not yet, so they are absent from both
-//! `server/discover` and `initialize`, and their methods do not exist.
+//! Capabilities are advertised only when implemented: prompts appear when the registry holds prompt templates (the
+//! methods `prompts/list` and `prompts/get` exist only then); tasks only when the backend supports them.
 
 mod registry;
 mod server;
 mod session;
 
-pub use registry::{Registry, ResourceDef, ToolDef};
+pub use registry::{
+    MAX_PROMPT_ARG_BYTES, MAX_PROMPT_ARGS_TOTAL_BYTES, PromptArgDef, PromptDef, Registry,
+    ResourceDef, ToolDef,
+};
 pub use server::{
-    Backend, BoxFuture, CallCtx, Era, HeaderView, Ingress, McpServer, Reply, TaskOp, ToolFailure,
-    ToolOutput,
+    Backend, BoxFuture, CallCtx, Era, HeaderView, Ingress, McpServer, PromptOutput, Reply, TaskOp,
+    ToolFailure, ToolOutput,
 };
 pub use session::SessionStore;
 
