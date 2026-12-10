@@ -1,4 +1,3 @@
-/* global fetch */
 // The embedded shell in a real VS Code window with the real extension, gateway, workspace host and worker process.
 // usage: node integration-tests/visual/embedded.mjs --out <dir> [--version stable|insiders|x.y.z]
 import { join } from "node:path";

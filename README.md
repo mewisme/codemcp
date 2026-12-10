@@ -27,7 +27,7 @@ Insiders); Cursor, Windsurf, VSCodium and other editors built from VS Code's sou
 | Skills, context and memory | Read-only skills and project context, plus SQLite/FTS5 memory in private extension storage | [Memory and skills](docs/guides/memory-and-skills.md) |
 | Operations view | Running calls, processes, tests, debug and browser sessions, with stop and release-blocker reporting | [Permissions and operations](docs/guides/permissions-and-operations.md) |
 
-Not provided: persistent eval cells, OS automation and web search.
+Persistent Python and Bun eval kernels are described in [Eval](docs/reference/eval.md). Not provided: OS automation and web search.
 
 ## Requirements
 

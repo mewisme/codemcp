@@ -42,7 +42,11 @@ jobs:
         with:
           toolchain: 1.100.1
           components: rustfmt, clippy
+      # Keyed by OS, arch, the pinned toolchain and Cargo.lock (the action's defaults); the explicit key keeps the build-test
+      # matrix apart from other jobs. A restored cache never replaces the build or the tests, which run on every job.
       - uses: Swatinem/rust-cache@v2
+        with:
+          key: build-test
       - run: pnpm install --frozen-lockfile
       - run: pnpm run versions:check
       - run: pnpm run verify:notices
@@ -100,6 +104,9 @@ jobs:
           node-version: 22
           cache: pnpm
       - run: pnpm install --frozen-lockfile
+      # @codemcp/protocol resolves to its dist/, which tsc -b produces: build it before any consumer runs.
+      - name: Build the TypeScript packages
+        run: pnpm run typecheck
       - run: pnpm vitest run extensions/codemcp/test/assets-live.test.ts extensions/codemcp/test/grammars.test.ts
         env:
           CODEMCP_NET_TESTS: "1"
@@ -118,5 +125,7 @@ jobs:
       - uses: dtolnay/rust-toolchain@master
         with:
           toolchain: 1.100.1
-      - run: cargo install cargo-deny --locked
+      - uses: taiki-e/install-action@v2
+        with:
+          tool: cargo-deny
       - run: cargo deny check

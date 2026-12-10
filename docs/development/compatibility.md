@@ -65,7 +65,7 @@ Packages are unsigned. Integrity is by SHA-256 (`SHA256SUMS.txt`) and the Cyclon
 | Change journal, line attribution, commit drafts | vitest on real Git repositories with the real native module and the real alternate-index commit (committed tree, parents and the user's index checked), plus a real `WorkspaceHost`; the editor is a labelled double. Not run in a real editor window, over SSH, in Dev Containers or on macOS |
 | Stored command output | real processes and files: paging, split UTF-8 and split secrets, limits, expiry, owner and activation checks. A full disk was simulated by an unusable storage directory, not by filling a disk |
 | Syntax parse cache | Rust tests (identical answers cold, warm and incremental, budgets, races, grammar generations) and a release-mode benchmark (`cargo test --release -p codemcp-ast --test cache_bench -- --ignored --nocapture`); the editor-side wiring has vitest coverage |
-| Persistent eval cells, OS automation, web search | not provided |
+| OS automation, web search | not provided |
 | Fault injection (editor crash, WSL stop, SSH network loss, container restart) | not tested |
 
 ## Continuous integration

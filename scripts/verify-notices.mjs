@@ -7,8 +7,9 @@ import { fileURLToPath } from "node:url";
 import { createRequire } from "node:module";
 
 const root = resolve(dirname(fileURLToPath(import.meta.url)), "..");
+const readText = (p) => readFileSync(p, "utf8").replace(/\r\n/g, "\n");
 const yaml = createRequire(join(root, "package.json"))("yaml");
-const doc = readFileSync(join(root, "docs/development/upstream-sources.md"), "utf8");
+const doc = readText(join(root, "docs/development/upstream-sources.md"));
 const m = /```yaml\n([\s\S]*?)\n```/.exec(doc);
 let problems = 0;
 const fail = (s) => { problems++; console.error(`FAIL ${s}`); };
@@ -23,7 +24,7 @@ else {
       if (!e.codemcp_path || !existsSync(join(root, e.codemcp_path))) fail(`${e.upstream}: codemcp_path ${e.codemcp_path} does not exist`);
       if (!e.license_file || !existsSync(join(root, e.license_file))) fail(`${e.upstream}: license_file ${e.license_file} does not exist`);
       else {
-        const text = readFileSync(join(root, e.license_file), "utf8");
+        const text = readText(join(root, e.license_file));
         const mit = text.includes("Permission is hereby granted");
         const apache = text.includes("Apache License") && text.includes("Version 2.0");
         if (!mit && !apache) fail(`${e.license_file} is not a recognised licence text`);
@@ -31,7 +32,7 @@ else {
       if (!e.changes) fail(`${e.upstream}: changes are not described`);
       for (const p of Array.isArray(e.paths) ? e.paths : []) if (!String(p).includes(" ") && !existsSync(join(root, String(p).replace(/^crates\//, "crates/")))) fail(`${e.upstream}: path ${p} does not exist in this tree`);
     }
-    const notices = readFileSync(join(root, "THIRD_PARTY_NOTICES.md"), "utf8");
+    const notices = readText(join(root, "THIRD_PARTY_NOTICES.md"));
     for (const h of inv.reference_only?.[0]?.copyright ?? []) if (!notices.includes(h)) fail(`THIRD_PARTY_NOTICES.md lacks the copyright holder ${h}`);
   }
 }
