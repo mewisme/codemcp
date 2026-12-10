@@ -95,7 +95,8 @@ for (const L of LANGS) {
       expect(await r.m.jobStatus(envelope({ agentId: "magent-x", attemptGeneration: 1 }), id, 0, sig)).toBeUndefined();
       expect(await r.m.jobStatus(envelope({ activationGeneration: 2 }), id, 0, sig)).toBeUndefined();
       expect(await r.m.interruptJob(envelope({ callerId: "mallory" }), id)).toEqual({ found: false });
-      expect((await r.m.jobStatus(e, id, 0, sig))?.state).toBe("running");
+      // still the owner's job: queued while a slow runner starts the kernel, running afterwards
+      expect(["queued", "running"]).toContain((await r.m.jobStatus(e, id, 0, sig))?.state);
       await r.m.jobStatus(e, id, 20_000, sig);
     }, T);
 

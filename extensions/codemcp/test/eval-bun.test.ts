@@ -285,7 +285,10 @@ describe.skipIf(!BUN_PATH)("Bun eval backend (real Bun)", () => {
     const k = await r.start();
     const { out } = await r.run(k, "[process.env.CODEMCP_TEST_SECRET ?? null, process.env.FROM_DOTENV ?? null, typeof EVIL, process.cwd()]");
     delete process.env["CODEMCP_TEST_SECRET"];
-    expect(out.displays[0]).toMatchObject({ type: "json", data: [null, null, "undefined", realpathSync.native(r.workspace)] }); // the worker reports the resolved directory (macOS tmp is /var -> /private/var)
+    // the worker reports the resolved directory (macOS tmp is /var -> /private/var; a Windows 8.3 short name is expanded): compare real paths
+    const shown = out.displays[0] as { type: string; data: unknown[] };
+    expect(shown).toMatchObject({ type: "json", data: [null, null, "undefined", expect.any(String)] });
+    expect(realpathSync.native(shown.data[3] as string)).toBe(realpathSync.native(r.workspace));
     expect(existsSync(join(r.workspace, "node_modules"))).toBe(false);
   });
 });
