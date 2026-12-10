@@ -2001,5 +2001,21 @@
   "Runtimes & Assets": "Runtimes & Assets",
   "Open it to check": "Mở để kiểm tra",
   "{0} of {1} runtimes ready": "{0} trên {1} môi trường chạy đã sẵn sàng",
-  "What eval runs on, the programs CodeMCP downloaded and the running kernels.": "Eval chạy trên gì, các chương trình CodeMCP đã tải và các kernel đang chạy."
+  "What eval runs on, the programs CodeMCP downloaded and the running kernels.": "Eval chạy trên gì, các chương trình CodeMCP đã tải và các kernel đang chạy.",
+  "Extension": "Tiện ích mở rộng",
+  "Commit": "Commit",
+  "{0} (built with uncommitted changes)": "{0} (build khi còn thay đổi chưa commit)",
+  "Built": "Thời điểm build",
+  "Protocol": "Giao thức",
+  "{0} {1}-{2}, component {3}": "{0} {1}-{2}, thành phần {3}",
+  "License": "Giấy phép",
+  "Repository": "Kho mã nguồn",
+  "copy About info": "sao chép thông tin giới thiệu",
+  "CodeMCP: About info copied (version, commit and component facts only).": "CodeMCP: đã sao chép thông tin giới thiệu (chỉ gồm phiên bản, commit và thông tin thành phần).",
+  "About": "Giới thiệu",
+  "The gateway is a different version": "Gateway có phiên bản khác",
+  "About actions": "Thao tác giới thiệu",
+  "Copy About info": "Sao chép thông tin giới thiệu",
+  "Gives MCP clients controlled access to the one active workspace of this editor.": "Cho phép các máy khách MCP truy cập có kiểm soát vào không gian làm việc đang hoạt động duy nhất của trình soạn thảo này.",
+  "The extension and the gateway must be the same version. Reload the window or reinstall the extension.": "Tiện ích mở rộng và gateway phải cùng phiên bản. Hãy tải lại cửa sổ hoặc cài lại tiện ích."
 }

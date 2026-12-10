@@ -38,6 +38,8 @@
   "command.context.debug.title": "Hiển thị xem trước ngữ cảnh",
   "command.views.refresh.title": "Làm mới các khung nhìn",
   "command.diagnostics.copy.title": "Sao chép thông tin chẩn đoán",
+  "command.about.show.title": "Giới thiệu CodeMCP",
+  "command.about.copy.title": "Sao chép thông tin giới thiệu",
   "command.settings.open.title": "Mở cài đặt CodeMCP",
   "command.agent.cancel.title": "Hủy tác vụ trò chuyện…",
   "command.agent.revive.title": "Bắt đầu lại tác vụ trò chuyện như một cuộc hội thoại mới",

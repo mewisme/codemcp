@@ -12,7 +12,7 @@ import { AUTH_MODES, GRANT_ID, isAuthMode, MODE_LABELS, type AuthMode } from "./
 import { vscodeOAuthFlowUi } from "./oauth-vscode.js";
 import { ControlCenter, CONTROL_CENTER_TYPE } from "./control-center.js";
 import type { FormHost } from "./forms/host.js";
-import { diagnosticsText, type AgentRow, type Features, type OperationView, type ProviderRow } from "./models.js";
+import { aboutText, diagnosticsText, type AgentRow, type Features, type OperationView, type ProviderRow } from "./models.js";
 import { pageOf, freshView, topicsFor } from "./presentation/pages.js";
 import { isModeId, ROUTES, type ModeId } from "./presentation/actions.js";
 import { agentSummary, approvalsWaiting, modeWords, operationRow, operationsView, policyView, taskTitle } from "./presentation/selectors.js";
@@ -251,6 +251,12 @@ export function registerPanels(context: vscode.ExtensionContext, d: PanelDeps): 
       await store.fetch(["info", "providers"]);
       await vscode.env.clipboard.writeText(diagnosticsText(store.state()));
       void vscode.window.showInformationMessage(tr("CodeMCP: diagnostics copied (no tokens, keys, URLs' queries or local paths)."));
+    })),
+    vscode.commands.registerCommand("codemcp.about.show", () => center.open("about")),
+    vscode.commands.registerCommand("codemcp.about.copy", guard(tr("copy About info"), async () => {
+      await store.fetch(["info"]);
+      await vscode.env.clipboard.writeText(aboutText(store.state()));
+      void vscode.window.showInformationMessage(tr("CodeMCP: About info copied (version, commit and component facts only)."));
     })),
     vscode.commands.registerCommand("codemcp.settings.open", () => vscode.commands.executeCommand("workbench.action.openSettings", "@ext:mewisme.codemcp")),
     vscode.commands.registerCommand("codemcp.agent.cancel", (arg?: unknown) => guard(tr("cancel the chat task"), async () => { const r = await pickTask(arg, active, tr("Cancel a chat task")); if (r) await confirmCancel(r); })()),

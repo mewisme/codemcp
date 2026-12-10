@@ -306,9 +306,9 @@ describe("every Control Center page is built from state, never from demo content
       expect(shell.nav.map((g) => [g.label, g.items.map((n) => n.route)])).toEqual([
         ["Core", ["overview", "operations", "permissions", "connections", "authentication"]],
         ["Integrations", ["agents", "managed", "providers", "browser"]],
-        ["Advanced", ["settings", "runtimes", "tools.activity", "diagnostics"]],
+        ["Advanced", ["settings", "runtimes", "tools.activity", "diagnostics", "about"]],
       ]);
-      expect(shell.nav.map((g) => g.items.map((n) => n.label))).toEqual([["Overview", "Operations", "Permissions", "Connections", "Authentication"], ["Chat Tasks", "Managed Agents", "Providers", "Browser"], ["Settings", "Runtimes & Assets", "Tools & Data", "Diagnostics"]]);
+      expect(shell.nav.map((g) => g.items.map((n) => n.label))).toEqual([["Overview", "Operations", "Permissions", "Connections", "Authentication"], ["Chat Tasks", "Managed Agents", "Providers", "Browser"], ["Settings", "Runtimes & Assets", "Tools & Data", "Diagnostics", "About"]]);
       const current = shell.nav.flatMap((g) => g.items).filter((n) => n.active);
       expect(current, route).toHaveLength(1);
       expect(current[0]!.route).toBe(route.startsWith("tools.") ? "tools.activity" : route);
@@ -321,5 +321,21 @@ describe("info used by diagnostics still never leaks the bind token", () => {
     const json = JSON.stringify(pageOf("diagnostics", state({ info: info() }), freshView()));
     expect(json).toContain("127.0.0.1:5000");
     expect(json).not.toMatch(/bearer|token=|"token":/i);
+  });
+});
+
+describe("the About page", () => {
+  const about = { extensionId: "mewisme.codemcp", version: "0.1.0", commit: "abc12345", dirty: false, builtAt: "2026-12-10T00:00:00.000Z", repository: "https://github.com/mewisme/codemcp", license: "MIT", editorVersion: "1.150.0" };
+  const withAbout = (extra: Record<string, unknown> = {}) => state({ features: { remoteName: undefined, appName: "Visual Studio Code", uiKind: "desktop", trusted: true, api: {}, about }, ...extra });
+  it("shows the version, the short commit and the full repository address", () => {
+    const json = JSON.stringify(pageOf("about", withAbout(), freshView()));
+    expect(json).toContain("abc12345");
+    expect(json).toContain("0.1.0");
+    expect(json).toContain("https://github.com/mewisme/codemcp");
+  });
+  it("marks a build with uncommitted changes and warns when the gateway runs another version", () => {
+    const json = JSON.stringify(pageOf("about", withAbout({ info: { ...info(), version: "9.9.9" } }), freshView()));
+    expect(json).toContain("The gateway is a different version");
+    expect(JSON.stringify(pageOf("about", state({ features: { remoteName: undefined, appName: "Visual Studio Code", uiKind: "desktop", trusted: true, api: {}, about: { ...about, dirty: true } } }), freshView()))).toContain("uncommitted");
   });
 });

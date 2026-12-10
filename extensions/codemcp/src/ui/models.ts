@@ -154,6 +154,22 @@ export interface Pending {
   sinceUnixMs: number;
 }
 
+/** What the About page shows about the installed extension; assembled by the host, never from a gateway answer. */
+export interface AboutFacts {
+  extensionId: string;
+  version: string;
+  /** Short git hash the bundle was built from, or `unknown`. */
+  commit: string;
+  /** The checkout had uncommitted changes when it was built. */
+  dirty: boolean;
+  /** ISO timestamp of the build, or empty. */
+  builtAt: string;
+  repository: string;
+  license: string;
+  /** `vscode.version` of the editor the UI half runs in. */
+  editorVersion: string;
+}
+
 export interface Features {
   remoteName: string | undefined;
   appName: string;
@@ -161,6 +177,7 @@ export interface Features {
   trusted: boolean;
   /** API feature detection results: `present`, `absent`, or a note. */
   api: Record<string, string>;
+  about?: AboutFacts | undefined;
 }
 
 /** One thing CodeMCP is doing or did, as `operations.list` reports it to the trusted local UI (sanitized by the gateway). */
@@ -476,6 +493,42 @@ export function diagnosticsText(st: UiState): string {
   const fb = fallbacks(diagnosticsChecks(st));
   if (fb.length) lines.push("", tr("Expected fallbacks:"), ...fb.map((t) => `- ${t}`));
   return redactReport(lines.join("\n"));
+}
+
+/** The facts of the About page, as label/value rows. Shared by the page and “Copy About info”; nothing here is secret or a path. */
+export function aboutRows(st: UiState): { k: string; v: string }[] {
+  const s = st.snapshot;
+  const f = st.features;
+  const a = f.about;
+  const rows: { k: string; v: string }[] = [];
+  const version = a?.version ?? s.componentVersion;
+  rows.push({ k: tr("Extension"), v: a?.extensionId ?? "codemcp" }, { k: tr("Version"), v: version });
+  if (a) {
+    rows.push({ k: tr("Commit"), v: a.commit === "unknown" ? tr("Unknown") : a.dirty ? tr("{0} (built with uncommitted changes)", a.commit) : a.commit });
+    if (a.builtAt !== "") rows.push({ k: tr("Built"), v: a.builtAt });
+  }
+  rows.push({ k: tr("Protocol"), v: `v${s.protocolVersion}` });
+  const where = f.remoteName ? tr("remote ({0})", f.remoteName) : tr("local");
+  rows.push({ k: tr("Editor"), v: tr("{0}, UI host {1}, window {2}", a?.editorVersion ? `${f.appName} ${a.editorVersion}` : f.appName, f.uiKind, where) });
+  if (s.companion.state === "connected") {
+    const h = s.companion.hello;
+    rows.push({ k: tr("Workspace host"), v: tr("{0} {1}-{2}, component {3}", h.remoteName ?? tr("local"), h.platform, h.arch, h.componentVersion) });
+  } else rows.push({ k: tr("Workspace host"), v: s.companion.state === "connecting" ? tr("connecting") : `${s.companion.state}: ${s.companion.reason}` });
+  const n = nativeHealth(s);
+  rows.push({ k: tr("Native module"), v: n.detail });
+  rows.push({ k: tr("Gateway"), v: st.info ? tr("{0} (protocol {1})", st.info.version, st.info.protocolVersion) : st.infoError ?? tr("no facts from the gateway") });
+  if (a?.license) rows.push({ k: tr("License"), v: a.license });
+  if (a?.repository) rows.push({ k: tr("Repository"), v: a.repository });
+  return rows;
+}
+
+/** True when the gateway answered with a version other than this extension's: the components must match exactly. */
+export const gatewayVersionMismatch = (st: UiState): boolean => st.info !== undefined && st.info.version !== (st.features.about?.version ?? st.snapshot.componentVersion);
+
+/** Plain-text report for “Copy About info”, for bug reports. */
+export function aboutText(st: UiState): string {
+  const repo = tr("Repository");
+  return [tr("CodeMCP"), ...aboutRows(st).map((r) => `- ${r.k}: ${r.k === repo ? r.v : redactReport(r.v)}`)].join("\n");
 }
 
 /** Keeps line structure; URLs shrink to scheme and host, local paths and long token-like strings are removed. */

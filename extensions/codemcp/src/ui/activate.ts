@@ -17,7 +17,7 @@ import { OAuthConsent } from "./oauth-consent.js";
 import { vscodeConsentUi } from "./oauth-vscode.js";
 import { deactivateFlow, reconcileFlow, stopEligibleAndDeactivate } from "./operations-flow.js";
 import { BridgeClient } from "./bridge.js";
-import { IDENTITY } from "./build.js";
+import { aboutFacts, IDENTITY } from "./build.js";
 import { Coordination } from "./coordination.js";
 import { resolveStateDir } from "./endpoint.js";
 import { Runtime } from "./runtime.js";
@@ -341,6 +341,7 @@ export async function activateUi(context: vscode.ExtensionContext, workspace: Wo
       remoteName: vscode.env.remoteName,
       appName: vscode.env.appName,
       uiKind: vscode.env.uiKind === vscode.UIKind.Web ? "web" : "desktop",
+      about: aboutFacts(context.extension.id, context.extension.packageJSON as unknown, vscode.version),
       trusted: vscode.workspace.isTrusted,
       // The one capability that varies by build: the built-in browser's public debug type (see integrated-browser.ts).
       api: { integratedBrowser: browserDebug.hasDebugType(DEBUG_TYPE) ? "present" : "absent" },

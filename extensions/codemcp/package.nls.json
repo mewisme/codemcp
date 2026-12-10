@@ -38,6 +38,8 @@
   "command.context.debug.title": "Show Context Preview",
   "command.views.refresh.title": "Refresh Views",
   "command.diagnostics.copy.title": "Copy Diagnostics",
+  "command.about.show.title": "About CodeMCP",
+  "command.about.copy.title": "Copy About Info",
   "command.settings.open.title": "Open CodeMCP Settings",
   "command.agent.cancel.title": "Cancel Chat Task…",
   "command.agent.revive.title": "Start Chat Task Again as a New Conversation",

@@ -2,7 +2,7 @@
 // the host maps the id to an extension command here. The page can never name a command, a gateway method or a path, and every
 // command it reaches asks for the same confirmations as when started from the sidebar or the Command Palette.
 
-export const ROUTES = ["overview", "operations", "permissions", "connections", "authentication", "agents", "managed", "providers", "browser", "diagnostics", "settings", "runtimes", "tools.activity", "tools.reviews", "tools.changes", "tools.capabilities", "tools.skills", "tools.memory"] as const;
+export const ROUTES = ["overview", "operations", "permissions", "connections", "authentication", "agents", "managed", "providers", "browser", "diagnostics", "about", "settings", "runtimes", "tools.activity", "tools.reviews", "tools.changes", "tools.capabilities", "tools.skills", "tools.memory"] as const;
 export type Route = (typeof ROUTES)[number];
 export const isRoute = (v: unknown): v is Route => typeof v === "string" && (ROUTES as readonly string[]).includes(v);
 
@@ -32,6 +32,7 @@ export const ACTIONS = {
   "localHttp.enable": cmd("codemcp.localHttp.enable"),
   "localHttp.disable": cmd("codemcp.localHttp.disable"),
   "diagnostics.copy": cmd("codemcp.diagnostics.copy"),
+  "about.copy": cmd("codemcp.about.copy"),
   "settings.open": cmd("codemcp.settings.open"),
   "data.refresh": cmd("codemcp.views.refresh"),
   "provider.login": cmd("codemcp.provider.login", "provider"),

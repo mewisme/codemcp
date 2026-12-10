@@ -276,6 +276,18 @@
         "icon": "$(copy)"
       },
       {
+        "command": "codemcp.about.show",
+        "title": "%command.about.show.title%",
+        "category": "%command.category%",
+        "icon": "$(info)"
+      },
+      {
+        "command": "codemcp.about.copy",
+        "title": "%command.about.copy.title%",
+        "category": "%command.category%",
+        "icon": "$(copy)"
+      },
+      {
         "command": "codemcp.settings.open",
         "title": "%command.settings.open.title%",
         "category": "%command.category%",

@@ -1,7 +1,7 @@
 // What the Control Center shows, as plain data: blocks of sanitized text and allowlisted buttons. Built from the same
 // summaries as the sidebar. Only the facts of the page being shown are included (the host fetches nothing else), and no token,
 // key, cookie, URL query or local path is ever put in a block.
-import { diagnosticsChecks, elapsed, fallbacks, healthWord, redactReport, type Health, type UiState } from "../models.js";
+import { aboutRows, diagnosticsChecks, elapsed, fallbacks, gatewayVersionMismatch, healthWord, redactReport, type Health, type UiState } from "../models.js";
 import { tr } from "../../i18n.js";
 import type { Button, Route } from "./actions.js";
 import { devOnlySuffix, loginExplainer, manualChatNote, manualChatSteps, modeWord, vocabulary, plain, ago, truncate } from "./copy.js";
@@ -50,6 +50,7 @@ export function titleOf(route: Route): string {
     case "providers": return tr("Providers");
     case "browser": return tr("Browser");
     case "diagnostics": return tr("Diagnostics");
+    case "about": return tr("About");
     case "tools.activity": return tr("Activity & Approvals");
     case "tools.reviews": return tr("Reviews & Experiments");
     case "tools.changes": return tr("Changes");
@@ -113,7 +114,7 @@ export function shellOf(st: UiState, route: Route): Shell {
     nav: [
       { label: tr("Core"), items: [item("overview", "home"), item("operations", "pulse", waiting, waiting === 1 ? tr("1 approval waiting") : tr("{0} approvals waiting", waiting)), item("permissions", "shield"), item("connections", "plug"), item("authentication", "key", oauthView(st).pending, oauthView(st).pending === 1 ? tr("1 OAuth connection awaiting approval") : tr("{0} OAuth connections awaiting approval", oauthView(st).pending))] },
       { label: tr("Integrations"), items: [item("agents", "comment-discussion", needs, needs === 1 ? tr("1 needs you") : tr("{0} need you", needs)), item("managed", "robot"), item("providers", "account"), item("browser", "browser")] },
-      { label: tr("Advanced"), items: [item("settings", "settings-gear"), item("runtimes", "server-process"), item("tools.activity", "tools"), item("diagnostics", "debug-alt")] },
+      { label: tr("Advanced"), items: [item("settings", "settings-gear"), item("runtimes", "server-process"), item("tools.activity", "tools"), item("diagnostics", "debug-alt"), item("about", "info")] },
     ],
   };
 }
@@ -301,6 +302,23 @@ function diagnostics(st: UiState): Block[] {
   return blocks;
 }
 
+// ------------------------------------------------------------------------------------------------ about
+
+function about(st: UiState): Block[] {
+  const a = st.features.about;
+  const version = a?.version ?? st.snapshot.componentVersion;
+  const commit = a && a.commit !== "unknown" ? ` · ${a.commit}${a.dirty ? "+" : ""}` : "";
+  const blocks: Block[] = [{ t: "banner", tone: "neutral", icon: "info", title: `CodeMCP ${version}${commit}`, text: tr("Gives MCP clients controlled access to the one active workspace of this editor.") }];
+  if (gatewayVersionMismatch(st)) blocks.push({ t: "banner", tone: "warn", icon: "warning", title: tr("The gateway is a different version"), text: tr("The extension and the gateway must be the same version. Reload the window or reinstall the extension."), actions: [{ label: tr("Open diagnostics"), icon: "pulse", route: "diagnostics" }] });
+  blocks.push({ t: "facts", items: aboutRows(st).map((r) => ({ k: r.k, v: plain(r.k === tr("Repository") ? r.v : redactReport(r.v), 240) })) });
+  blocks.push({ t: "buttons", label: tr("About actions"), items: [
+    { label: tr("Copy About info"), icon: "copy", action: "about.copy", primary: true },
+    { label: tr("Open diagnostics"), icon: "pulse", route: "diagnostics" },
+    { label: tr("Open settings"), icon: "gear", action: "settings.open" },
+  ] });
+  return blocks;
+}
+
 // ------------------------------------------------------------------------------------------------ tools and data
 
 const tabs = (route: Route): Block => ({ t: "tabs", label: tr("Tools and data"), items: MORE.map((m) => ({ label: titleOf(m.route), route: m.route, active: m.route === route })) });
@@ -452,6 +470,7 @@ export function pageOf(route: Route, st: UiState, v: ViewState, forms: Forms = n
       case "settings": return settingsBlocks(v.settingsQuery, forms);
       case "runtimes": return runtimesBlocks(st, forms);
       case "diagnostics": return diagnostics(st);
+      case "about": return about(st);
       case "tools.activity": return activity(st, v);
       case "tools.reviews": return reviews(st);
       case "tools.changes": return changes(st);
@@ -478,6 +497,7 @@ export function topicsFor(route: Route): Topic[] {
     case "settings": return [];
     case "runtimes": return ["runtimes"];
     case "diagnostics": return ["info", "providers"];
+    case "about": return ["info"];
     case "tools.activity": return ["audit"];
     case "tools.reviews": return ["work"];
     case "tools.changes": return ["changes"];
