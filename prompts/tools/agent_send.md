@@ -1,1 +1,1 @@
-Send a follow-up into the SAME chat of one of your tasks (a chat task must be `idle`; otherwise use `agent_revive`). `ifRevision` refuses it if the task changed since `agent_get`. No secrets. Needs approval.
+Send a follow-up into the SAME chat of one of your tasks (a chat task must be `idle`; otherwise use `agent_revive`). `ifRevision` refuses it if the task changed since `agent_get`. No secrets. Subject to the permission mode.

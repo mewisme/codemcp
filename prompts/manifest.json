@@ -1,6 +1,6 @@
 {
   "schema": 1,
-  "digest": "40b6ee4b6b08f063b2b40c001e537af2ec8fc4ae646e6562d65bd227205e4ae5",
+  "digest": "c4f5af60be0b140a20a7415d3fd65e148ee12ac01aa32fa7c8d5ed4965f2d684",
   "tools": [
     {
       "name": "agent_cancel",
@@ -44,13 +44,13 @@
     },
     {
       "name": "agent_revive",
-      "revision": "53fa8294a51d6731585ea6fcd237a2afe3af77e2eaeed0f0cb989d195ac713b5",
-      "bytes": 213
+      "revision": "ccede3025c9e7073f865de549783710cccc55d5025e6a39cbc7d3010c42ea072",
+      "bytes": 252
     },
     {
       "name": "agent_send",
-      "revision": "44f97537b4c9f2e9fe28f0c3830985c866856eb637b0e45e3c73866f88efeb89",
-      "bytes": 207
+      "revision": "f885e464aa613759b0adc2fc6542518c9488277ed4eaae9643f3cf0503313ed0",
+      "bytes": 223
     },
     {
       "name": "agent_spawn",

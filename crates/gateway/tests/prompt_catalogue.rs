@@ -333,3 +333,57 @@ fn workflows_are_text_only_and_never_claim_permissions() {
         );
     }
 }
+
+#[test]
+fn descriptions_still_route_the_model_to_the_right_neighbour() {
+    // Deterministic tool-choice scenarios: when two tools are easy to confuse, the description of the first names the second.
+    let pairs = [
+        ("search_text", "ast_search"),
+        ("run_command", "process_start"),
+        ("run_command", "test_run"),
+        ("process_start", "process_status"),
+        ("git_draft", "git_commit_plan"),
+        ("edit_apply", "lsp_rename"),
+        ("edit_lines", "read_file"),
+        ("eval", "run_command"),
+        ("debug_evaluate", "debug_inspect"),
+        ("process_cancel", "process_status"),
+        ("browser_click", "browser_snapshot"),
+        ("resource_read", "resource_list"),
+        ("test_run", "test_status"),
+    ];
+    for (from, to) in pairs {
+        assert!(p::tool_description(from).unwrap().contains(to), "`{from}` should point at `{to}`");
+        assert!(tool_names().contains(to));
+    }
+}
+
+#[test]
+fn critical_safety_statements_survive_pruning() {
+    // Facts the JSON Schema cannot carry and a model must not lose when descriptions are shortened.
+    let must = [
+        ("eval", "not a sandbox"),
+        ("eval", "never re-run"),
+        ("git_commit_apply", "never pushes"),
+        ("git_commit_apply", "--no-verify"),
+        ("run_command", "never re-run"),
+        ("agent_get", "untrusted"),
+        ("agent_spawn", "untrusted"),
+        ("memory_save", "unverified"),
+        ("browser_snapshot", "untrusted"),
+        ("browser_open", "untrusted"),
+        ("debug_evaluate", "state"),
+        ("edit_apply", "all-or-nothing"),
+        ("read_file", "credential"),
+        ("skill_read", "trust"),
+    ];
+    for (tool, needle) in must {
+        let d = p::tool_description(tool).unwrap().to_lowercase();
+        assert!(d.contains(needle), "`{tool}` lost its statement about {needle:?}: {d}");
+    }
+    // Every effectful tool that mentions approvals says it depends on the permission mode, never that it always asks.
+    for t in tools().iter().filter(|t| t.category.is_effectful()) {
+        let d = t.description.to_lowercase();
+        assert!(!d.contains("always asks") && !d.contains("always ask") && !d.contains("needs approval"), "{}: approval claims must go through the permission mode", t.name);
+    }
+}

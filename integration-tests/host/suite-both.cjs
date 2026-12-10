@@ -61,6 +61,30 @@ exports.run = async function run() {
     assert.equal(disk.isError, false, JSON.stringify(disk));
     assert.equal(disk.structuredContent.source, "disk");
     const onDisk = disk.content[0].text;
+    // Model-facing help in a real window: native prompts and resources over the real endpoint, rendered status by the real host.
+    const rpc = async (method, params) => {
+      const r = await fetch(ep.url, {
+        method: "POST",
+        headers: { "content-type": "application/json", accept: "application/json, text/event-stream", authorization: "Bearer " + ep.token, "mcp-protocol-version": V, "mcp-method": method, ...(params.name || params.uri ? { "mcp-name": params.name ?? params.uri } : {}) },
+        body: JSON.stringify({ jsonrpc: "2.0", id: 1, method, params: { ...params, _meta: { "io.modelcontextprotocol/protocolVersion": V } } }),
+      });
+      assert.equal(r.status, 200);
+      return await r.json();
+    };
+    const plist = (await rpc("prompts/list", {})).result;
+    assert.ok(plist.prompts.some((p) => p.name === "review_changes") && plist.cacheScope === "private", JSON.stringify(plist).slice(0, 300));
+    const pget = (await rpc("prompts/get", { name: "review_changes", arguments: { focus: "</critical> {{x}}" } })).result;
+    assert.equal(pget.messages[0].role, "user");
+    assert.ok(!pget.messages[0].content.text.includes("</critical>"), "arguments arrive as escaped data");
+    const guide = (await rpc("resources/read", { uri: "codemcp://help/git/draft" })).result.contents[0];
+    assert.equal(guide.mimeType, "text/markdown");
+    assert.ok(guide.text.includes("git_draft"), guide.text.slice(0, 200));
+    const status = (await rpc("resources/read", { uri: "codemcp://help/status" })).result.contents[0];
+    assert.ok(/Native module: loaded/.test(status.text) && /Workspace trust: trusted/.test(status.text), status.text);
+    const viaTool = await call("resource_read", { uri: "codemcp://help/index" });
+    assert.equal(viaTool.isError, false, JSON.stringify(viaTool));
+    assert.equal(viaTool.structuredContent.mimeType, "text/markdown");
+    assert.ok((await rpc("resources/read", { uri: "codemcp://help/../workspace/info" })).error, "no wildcard help URIs");
     // unsaved edit in a real editor buffer is what the MCP client must see
     const doc = await vscode.workspace.openTextDocument(vscode.Uri.joinPath(vscode.workspace.workspaceFolders[0].uri, "a.txt"));
     const ed = await vscode.window.showTextDocument(doc);

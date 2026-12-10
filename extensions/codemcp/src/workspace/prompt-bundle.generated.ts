@@ -13,7 +13,7 @@ export interface HelpGuide {
   readonly revision: string;
 }
 
-export const HELP_DIGEST = "40b6ee4b6b08f063b2b40c001e537af2ec8fc4ae646e6562d65bd227205e4ae5";
+export const HELP_DIGEST = "c4f5af60be0b140a20a7415d3fd65e148ee12ac01aa32fa7c8d5ed4965f2d684";
 
 export const HELP_GUIDES: readonly HelpGuide[] = [
   {

@@ -1,1 +1,1 @@
-Start a NEW conversation for one of your chat tasks that failed, was interrupted or is `uncertain`, from your `message`; the old prompt is not resubmitted. Refused for managed agent ids. Needs approval every time.
+Start a NEW conversation for one of your chat tasks that failed, was interrupted or is `uncertain`, from your `message`; the old prompt is not resubmitted. Refused for managed agent ids. Subject to the permission mode; never covered by a session grant.
