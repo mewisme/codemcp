@@ -506,7 +506,7 @@ const kindsOf = (): string[] => [...new Set(ROUTES.map((r) => r.template.kind).f
 
 function indexText(c: ToolCtx): string {
   const rows = HANDLERS.filter((h) => h.available === undefined || h.available(c)).map((h) => `- \`${h.template}\` (${h.mimeType}): ${h.description}`);
-  return ["# CodeMCP resources", "", "Read-only references. Read them with the resource_read tool or the native resources/read; nothing here changes anything, and a reference grants no access: the same checks apply as for the tools behind it.", "", ...rows, "", "Guides: start at `codemcp://help/index`."].join("\n");
+  return ["# CodeMCP resources", "", "Read-only references. Read them with the resource_read tool or the native resources/read; nothing here changes anything, and a reference grants no access: the same checks apply as for the tools behind it.", "", ...rows, "", "Served by the gateway itself: `codemcp://tools` and `codemcp://tools/<name>` (the tools your credential may call).", "Guides: start at `codemcp://help/index`."].join("\n");
 }
 
 /** Resolves a validated reference to its handler and parameters, or refuses with the same message for every miss. */

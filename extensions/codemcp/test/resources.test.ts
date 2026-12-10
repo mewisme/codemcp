@@ -253,6 +253,7 @@ describe("typed, bounded and exact", () => {
   it("serves the index at the root and refuses the root with anything attached", async () => {
     const r = await read("codemcp://");
     expect(text(r)).toContain("codemcp://git/diff");
+    expect(text(r)).toContain("codemcp://tools/<name>");
     expect(r.structuredContent["mimeType"]).toBe("text/markdown");
     for (const uri of ["codemcp:///", "codemcp://?x", "codemcp://#x", "codemcp:// ", "codemcp://%2e"]) await expect(read(uri)).rejects.toMatchObject({ code: "InvalidRequest" });
   });

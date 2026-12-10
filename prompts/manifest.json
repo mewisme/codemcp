@@ -1,6 +1,6 @@
 {
   "schema": 1,
-  "digest": "44c611799fe7eb938e0e734bf0cf84b1bd9dccb98239c4f66c04e1c39afc1e95",
+  "digest": "9081ea2d6f7c7fcec905e33e3361ee81633ae97c0dcfe5e9539179494d0478dc",
   "tools": [
     {
       "name": "agent_cancel",
@@ -640,8 +640,8 @@
         "memory/provenance"
       ],
       "template": false,
-      "revision": "338a0894ddf0d8e2634441da964e547014a3502a9045268b98935fb2723f2202",
-      "bytes": 5483
+      "revision": "1d5e066e53f63a739c2032c3e711f5adddb0d117e8d6042592f7f27aa95846b0",
+      "bytes": 5660
     },
     {
       "id": "context/skills",

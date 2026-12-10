@@ -4,7 +4,10 @@
 //! lists drift. Every family is read-only: a reference never changes anything, and reading one is the same call, with
 //! the same checks, as the `resource_read` tool.
 
-use codemcp_mcp::{ResourceDef, ResourceTemplateDef};
+use codemcp_mcp::{CallCtx, ResourceDef, ResourceTemplateDef, parse_resource_uri};
+use codemcp_protocol::{ErrorCode, ProtocolError};
+use serde_json::{Value, json};
+use sha2::{Digest, Sha256};
 
 /// One resource family.
 pub struct Family {
@@ -196,6 +199,20 @@ pub const FAMILIES: &[Family] = &[
         "text/plain"
     ),
     family!(
+        "tools.list",
+        "codemcp://tools",
+        "Tools",
+        "The tools this credential may call, with category and description, from the gateway's own tool definitions.",
+        "application/json"
+    ),
+    family!(
+        "tools.item",
+        "codemcp://tools/{name}",
+        "Tool",
+        "One tool this credential may call, with its input schema.",
+        "application/json"
+    ),
+    family!(
         "eval.kernels",
         "codemcp://eval/kernels",
         "Eval kernels",
@@ -238,6 +255,120 @@ pub const FAMILIES: &[Family] = &[
         "text/markdown"
     ),
 ];
+
+/// Families the gateway answers itself, from its own definitions and the caller's scopes: no workspace is involved, so
+/// the workspace host has no handler for them (`resources-parity.test.ts` knows this list).
+pub const GATEWAY_LOCAL: &[&str] = &["tools.list", "tools.item"];
+
+const DEFAULT_PAGE: u64 = 32_768;
+const MIN_PAGE: u64 = 1000;
+const MAX_PAGE: u64 = 262_144;
+
+fn bad(message: &str) -> ProtocolError {
+    ProtocolError::new(ErrorCode::InvalidRequest, message)
+}
+
+/// The tool catalogue as text for `codemcp://tools[/<name>]`, or None when the URI is not one of the gateway's own.
+/// Tools outside the credential's scopes are neither listed nor readable, exactly like `tools/list`; an unknown name and a
+/// name out of scope fail identically.
+fn tools_document(ctx: &CallCtx, uri: &str) -> Option<Result<String, ProtocolError>> {
+    let (kind, segments) = parse_resource_uri(uri)?;
+    if kind != "tools" || segments.len() > 1 {
+        return None;
+    }
+    let tools = crate::tools::tools();
+    let visible = || tools.iter().filter(|t| ctx.allows(t.category));
+    let doc = match segments.first() {
+        None => {
+            let items: Vec<Value> = visible()
+                .map(|t| json!({"name": t.name, "title": t.title, "category": t.category.as_str(), "description": t.description}))
+                .collect();
+            json!({"count": items.len(), "tools": items})
+        }
+        Some(name) => {
+            let Some(t) = visible().find(|t| t.name == *name) else {
+                return Some(Err(bad("no such tool")));
+            };
+            json!({"name": t.name, "title": t.title, "category": t.category.as_str(), "description": t.description, "inputSchema": t.input_schema})
+        }
+    };
+    Some(Ok(serde_json::to_string_pretty(&doc).unwrap_or_default()))
+}
+
+/// Answers `resource_read` for the gateway-local families with the same fields, paging and revision rules as the
+/// workspace host (UTF-8 byte offsets, `checksum` over the whole text, `Conflict` and no page when `expectedChecksum`
+/// differs).
+pub fn read_local(ctx: &CallCtx, args: &Value) -> Option<Result<Value, ProtocolError>> {
+    let uri = args.get("uri").and_then(Value::as_str)?;
+    let doc = tools_document(ctx, uri)?;
+    Some(doc.and_then(|text| page(uri, &text, args)))
+}
+
+fn page(uri: &str, text: &str, args: &Value) -> Result<Value, ProtocolError> {
+    let bytes = text.as_bytes();
+    let total = bytes.len();
+    let digest: String = Sha256::digest(bytes)
+        .iter()
+        .map(|b| format!("{b:02x}"))
+        .collect();
+    let checksum = format!("sha256:{digest}");
+    if let Some(expected) = args.get("expectedChecksum").and_then(Value::as_str)
+        && expected != checksum
+    {
+        return Err(ProtocolError::new(
+            ErrorCode::Conflict,
+            "the resource changed since expectedChecksum was taken; read it again from offset 0",
+        ));
+    }
+    let offset = usize::try_from(args.get("offset").and_then(Value::as_u64).unwrap_or(0))
+        .unwrap_or(usize::MAX);
+    if offset > total {
+        return Err(bad(&format!("offset must be between 0 and {total}")));
+    }
+    let max = usize::try_from(
+        args.get("maxBytes")
+            .and_then(Value::as_u64)
+            .unwrap_or(DEFAULT_PAGE)
+            .clamp(MIN_PAGE, MAX_PAGE),
+    )
+    .unwrap_or(usize::MAX);
+    let mut from = offset;
+    while !text.is_char_boundary(from) {
+        from += 1;
+    }
+    let mut to = total.min(from.saturating_add(max));
+    while !text.is_char_boundary(to) {
+        to -= 1;
+    }
+    if to <= from && from < total {
+        to = total.min(from + max + 3);
+        while !text.is_char_boundary(to) {
+            to += 1;
+        }
+    }
+    let more = to < total;
+    let page = &text[from..to];
+    let shown = if more {
+        format!("{page}\n\n[more: offset={to} of {total} bytes]")
+    } else {
+        page.to_owned()
+    };
+    Ok(json!({
+        "content": [{"type": "text", "text": shown}],
+        "structuredContent": {
+            "uri": uri,
+            "kind": "tools",
+            "resourceId": if uri == "codemcp://tools" { "tools.list" } else { "tools.item" },
+            "mimeType": "application/json",
+            "source": "tool definitions",
+            "checksum": checksum,
+            "totalBytes": total,
+            "offset": from,
+            "nextOffset": if more { json!(to) } else { Value::Null },
+            "complete": !more,
+        }
+    }))
+}
 
 /// The fixed (non-template) families as native resources.
 pub fn fixed() -> impl Iterator<Item = ResourceDef> {

@@ -32,6 +32,7 @@ guides:
 | `codemcp://eval/kernels`, `codemcp://eval/kernels/<kernelId>` | your code kernels: state and counters, no code or variables (only when the host has eval) | `eval_sessions` |
 | `codemcp://artifacts/<artifactId>` | a long command output kept for you; it expires | `artifact_read` |
 | `codemcp://workspace/info`, `/active`, `/roots` | workspace facts, a context manifest, the roots by index and name | `workspace_info`, `project_context` |
+| `codemcp://tools`, `codemcp://tools/<name>` | the tools your credential may call, with category, description and input schema; needs no workspace | gateway tool definitions |
 | `codemcp://capabilities`, `codemcp://capabilities/<id>` | what this host can and cannot do now | host status |
 | `codemcp://help/<id>` | a help guide, for example `codemcp://help/context/skills`; the same guides that MCP clients can list as resources; read-only | built-in guides |
 

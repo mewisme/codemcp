@@ -14,8 +14,12 @@ const families = [...rs.matchAll(/family!\(\s*"([a-z.]+)",\s*"([^"]+)",\s*"([^"]
 describe("resource families", () => {
   it("are the same in the gateway's list and in the host's handlers, with the same media types", () => {
     expect(families.length).toBeGreaterThan(20);
+    // the families the gateway answers itself (the tool catalogue) have no host handler
+    const local = [...rs.matchAll(/GATEWAY_LOCAL: &\[&str\] = &\[([^\]]*)\]/g)].flatMap((m) => [...m[1]!.matchAll(/"([a-z.]+)"/g)].map((x) => x[1]!));
+    expect(local.length).toBeGreaterThan(0);
+    for (const id of local) expect(families.map((f) => f.id), id).toContain(id);
     const host = resourceHandlers().map((h) => ({ id: h.id, uri: h.template, mime: h.mimeType }));
-    expect(host.sort((a, b) => a.id.localeCompare(b.id))).toEqual(families.sort((a, b) => a.id.localeCompare(b.id)));
+    expect(host.sort((a, b) => a.id.localeCompare(b.id))).toEqual(families.filter((f) => !local.includes(f.id)).sort((a, b) => a.id.localeCompare(b.id)));
   });
 
   it("have unique ids and no two templates that could match one URI", () => {

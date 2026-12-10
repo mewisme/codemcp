@@ -18,6 +18,7 @@ Two ways to read the same data:
 | --- | --- | --- |
 | `codemcp://` | index of what the host serves | `text/markdown` |
 | `codemcp://workspace/info`, `/active`, `/roots` | workspace facts; context manifest; roots by index and name (no paths) | `application/json` |
+| `codemcp://tools`, `codemcp://tools/<name>` | the tools your credential may call, with category, description and input schema; answered by the gateway from its own definitions, with no workspace | `application/json` |
 | `codemcp://capabilities`, `codemcp://capabilities/<id>` | what the host can and cannot do now, with reasons | `application/json` |
 | `codemcp://skills/<name>[/<path>]` | a skill and its files | `text/markdown`, by file extension |
 | `codemcp://memory/<id>` | one memory of the caller | `application/json` |
@@ -60,6 +61,6 @@ suggests ids of objects. Resource subscriptions and list-changed notifications a
 
 ## Not available
 
-Embedded-shell command tables, downloaded-runtime assets, operations, tool schemas, settings and external providers have no
-`codemcp://` resource; use their tools (`tools/list` is the tool catalogue). Multi-root workspaces: Git references use the first root, other roots use the `git_*` tools
+Embedded-shell command tables, downloaded-runtime assets, operations, settings and external providers have no
+`codemcp://` resource; use their tools. Multi-root workspaces: Git references use the first root, other roots use the `git_*` tools
 with `root`.

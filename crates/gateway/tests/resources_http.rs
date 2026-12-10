@@ -240,7 +240,6 @@ async fn foreign_unknown_and_unregistered_references_answer_alike_and_bad_ones_n
         "codemcp://processes/p/stdin",
         "codemcp://git/diff?x=1",
         "codemcp://processes/../x",
-        "codemcp://tools/write_file",
         "codemcp://processes/p1/kill",
         "file:///etc/passwd",
     ] {
@@ -280,6 +279,15 @@ async fn without_an_active_workspace_a_native_read_fails_and_the_static_catalogu
     );
     let list = modern(&m, "resources/list", json!({})).await;
     assert!(list["result"]["resources"].as_array().unwrap().len() > 5);
+    // the tool catalogue is the gateway's own: it needs no workspace and reaches no window
+    let tools = read(&m, "codemcp://tools/resource_read").await;
+    let doc: Value =
+        serde_json::from_str(tools["result"]["contents"][0]["text"].as_str().unwrap()).unwrap();
+    assert_eq!(doc["name"], "resource_read");
+    assert_eq!(
+        tools["result"]["contents"][0]["mimeType"],
+        "application/json"
+    );
     g.shutdown().await;
 }
 

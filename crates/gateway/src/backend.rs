@@ -290,6 +290,12 @@ impl HubBackend {
                     }
                 }
             }
+            // The tool catalogue is the gateway's own data: it needs no workspace and goes through no host.
+            if tool.name == "resource_read"
+                && let Some(local) = crate::resources::read_local(ctx, &args)
+            {
+                return local;
+            }
             let mut env = self.bind(ctx, tool, args)?;
             if let crate::managed_tools::Caller::Child(a) | crate::managed_tools::Caller::Draining(a) =
                 &caller_kind
