@@ -28,6 +28,16 @@ jobs:
         with:
           node-version: 22
           cache: pnpm
+      # The eval tests drive real kernels. Python is the machine's interpreter (CodeMCP never installs one): a fixed 3.12 on every OS.
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      # Bun for TESTS ONLY: the Bun backend tests start the kernel from a Bun binary they are handed (CODEMCP_TEST_BUN or PATH),
+      # pinned so the runs are repeatable. The product never looks at PATH: it provisions its own copy through the Asset Manager,
+      # which the opt-in live-provisioning job below exercises against the real release.
+      - uses: oven-sh/setup-bun@v2
+        with:
+          bun-version: 1.4.5
       - uses: dtolnay/rust-toolchain@master
         with:
           toolchain: 1.100.0
@@ -39,7 +49,12 @@ jobs:
       - run: pnpm run build
       - run: pnpm run lint
       - run: pnpm run typecheck
+      # CODEMCP_REQUIRE_RUNTIMES turns "no Python / no Bun on this machine" from a silent skip into a failure, so a broken
+      # toolchain step cannot make the real-kernel tests disappear. (The POSIX runner test runs natively on Linux and macOS; on
+      # Windows it needs WSL, which the hosted runner lacks, and skips with its reason.)
       - run: pnpm run test
+        env:
+          CODEMCP_REQUIRE_RUNTIMES: "1"
       # Official Microsoft Visual Studio Code only: 1.147.0 (the oldest supported), Stable and Insiders (see integration-tests/run.mjs).
       - name: Extension host tests on VS Code 1.147.0, Stable and Insiders (Linux, virtual display)
         if: runner.os == 'Linux'
@@ -68,6 +83,24 @@ jobs:
             dist-vsix/SBOM.cdx.json
             dist-vsix/release-manifest.json
           retention-days: 7
+
+  # The real Asset Manager against the live oven-sh/bun and grammar releases (api.github.com is rate limited and the network can
+  # fail), so it is advisory: the deterministic tests above never depend on it.
+  live-provisioning:
+    name: live provisioning (advisory)
+    runs-on: ubuntu-latest
+    continue-on-error: true
+    steps:
+      - uses: actions/checkout@v4
+      - uses: pnpm/action-setup@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: pnpm
+      - run: pnpm install --frozen-lockfile
+      - run: pnpm vitest run extensions/codemcp/test/assets-live.test.ts extensions/codemcp/test/grammars.test.ts
+        env:
+          CODEMCP_NET_TESTS: "1"
 
   audit:
     runs-on: ubuntu-latest

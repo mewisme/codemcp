@@ -21,6 +21,8 @@ function findBun(): string | undefined {
 }
 
 export const BUN_PATH = findBun();
+// CI provisions Bun for these tests and sets this: a missing binary then fails loudly instead of skipping every real-kernel test.
+if (process.env["CODEMCP_REQUIRE_RUNTIMES"] === "1" && BUN_PATH === undefined) throw new Error("CODEMCP_REQUIRE_RUNTIMES=1 but no Bun was found (set CODEMCP_TEST_BUN or put bun on PATH)");
 export const WORKER_PATH = fileURLToPath(new URL("../../src/workspace/eval/bun/worker.ts", import.meta.url));
 
 /** A PATH that has the system directories but no node (the Bun backend must not need it). */
