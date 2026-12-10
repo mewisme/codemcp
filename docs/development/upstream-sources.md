@@ -43,7 +43,7 @@ incorporated:
     license_file: crates/ast/UPSTREAM-LICENSE
     changes: "per-asset file name, size and SHA-256 pinned in wasm_grammars.rs; downloaded only by an explicit approved request into the extension's private storage"
   - upstream: cloudflare/cloudflared
-    release: "2026.9.1 (commit f11dea9cb7079e90a982c1a2d5548ab40847fdcf), as reduced by mewisme/cf-tunnel at commit 77e0e1c3d982c0c641fd5ad8321c20fcd19e3eb2 with its 2026.10.x selective backports"
+    release: "2026.9.1 (commit f11dea9cb7079e90a982c1a2d5548ab40847fdcf)"
     paths:
       - crates/cf-tunnel/schema/tunnelrpc.capnp
       - crates/cf-tunnel/schema/quic_metadata_protocol.capnp

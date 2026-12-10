@@ -58,7 +58,7 @@ versions is in the SBOM produced with each build (`dist-vsix/SBOM.cdx.json`).
 Used in `crates/cf-tunnel`: the Cap'n Proto schemas `tunnelrpc.capnp` and `quic_metadata_protocol.capnp` (Go annotations
 removed), the published Cloudflare tunnel trust-anchor certificates (`cloudflare-edge-roots.pem`), and the wire protocol and
 ingress behaviour that the crate reimplements in Rust. The material is taken from `cloudflared` 2026.9.1 (commit
-`f11dea9cb7079e90a982c1a2d5548ab40847fdcf`) as reduced in `mewisme/cf-tunnel`. The full licence text is
+`f11dea9cb7079e90a982c1a2d5548ab40847fdcf`). The full licence text is
 `crates/cf-tunnel/UPSTREAM-LICENSE`. The crate's own Rust code is MIT like the rest of CodeMCP; the files listed above remain
 under Apache-2.0. The Cloudflare and cloudflared names are used only to identify the upstream project; no endorsement by
 Cloudflare is implied.
