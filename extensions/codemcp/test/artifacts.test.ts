@@ -194,6 +194,24 @@ describe("limits and lifecycle", () => {
     await expect(run("artifact_read", "alice", { artifactId: ids[5]! })).resolves.toBeDefined();
   });
 
+  it("gives a failed write's reservation back to the budget and counts only what reached the file", async () => {
+    const e = env("run_command", "alice", {});
+    const w = store.writer(e, "command");
+    w.write(big(300));
+    await new Promise((r) => setTimeout(r, 100));
+    const flushedBefore = store.stats().reservedBytes;
+    expect(flushedBefore).toBe(300 * 1024);
+    await (w as unknown as { handle: { close(): Promise<void> } }).handle.close(); // the next write fails
+    w.write(big(20));
+    await w.end();
+    const d = w.describe()!;
+    expect(d.state).toBe("failed");
+    expect(d.bytes).toBe(300 * 1024);
+    expect(store.stats().reservedBytes).toBe(300 * 1024);
+    store.clear();
+    expect(store.stats().reservedBytes).toBe(0);
+  });
+
   it("drops everything when the activation ends and removes the files on dispose", async () => {
     const e = env("run_command", "alice", {});
     const w = store.writer(e, "command");

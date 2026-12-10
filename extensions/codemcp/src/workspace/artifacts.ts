@@ -62,6 +62,8 @@ interface Entry {
   note: string | undefined;
   /** Dropped while a writer still holds the file: the writer deletes it when it finishes. */
   removed: boolean;
+  /** Bytes this entry has reserved from the store's budget and not yet given back (written bytes stay held until the entry is removed). */
+  held: number;
 }
 
 export interface ArtifactOptions {
@@ -137,24 +139,31 @@ export class ArtifactWriter {
       data = data.subarray(0, cut);
     }
     if (data.length === 0) return;
-    if (!this.store.reserve(data.length)) {
-      this.fail(e, new Error("storage budget exhausted"));
-      return;
-    }
     if (this.pending + data.length > DEFAULTS.maxPendingBytes) {
       this.fail(e, new Error("writer cannot keep up"));
+      return;
+    }
+    if (!this.store.reserve(e, data.length)) {
+      this.fail(e, new Error("storage budget exhausted"));
       return;
     }
     this.pending += data.length;
     const bytes = data;
     this.chain = this.chain.then(async () => {
+      let done = 0;
       try {
         if (e.state === "failed" || this.handle === undefined) return;
-        await this.handle.write(bytes);
-        e.flushed += bytes.length;
+        // A write may be partial: only what reached the file counts as stored.
+        while (done < bytes.length) {
+          const { bytesWritten } = await this.handle.write(bytes, done, bytes.length - done);
+          if (bytesWritten <= 0) throw new Error("short write");
+          done += bytesWritten;
+          e.flushed += bytesWritten;
+        }
       } catch (err) {
         this.fail(e, err);
       } finally {
+        this.store.release(e, bytes.length - done); // what never reached the file frees its share of the budget
         this.pending -= bytes.length;
       }
     });
@@ -235,7 +244,7 @@ export class ArtifactStore {
   create(env: ExecutionEnvelope, kind: string): Entry {
     this.prune();
     const id = `art-${randomBytes(16).toString("hex")}`;
-    const e: Entry = { id, caller: env.callerId, generation: env.activationGeneration, operationId: env.operationId, agentId: env.agentId, kind, file: this.dir === undefined ? "" : join(this.dir, id), state: "writing", flushed: 0, complete: false, capped: false, dropped: 0, createdAt: this.now(), note: undefined, removed: false };
+    const e: Entry = { id, caller: env.callerId, generation: env.activationGeneration, operationId: env.operationId, agentId: env.agentId, kind, file: this.dir === undefined ? "" : join(this.dir, id), state: "writing", flushed: 0, complete: false, capped: false, dropped: 0, createdAt: this.now(), note: undefined, removed: false, held: 0 };
     if (!this.prepare()) {
       e.state = "failed";
       e.note = "artifact storage is not available";
@@ -254,15 +263,23 @@ export class ArtifactStore {
     return e;
   }
 
-  /** Accounts for `n` more bytes; false when the total budget cannot be met even after dropping finished artifacts. */
-  reserve(n: number): boolean {
+  /** Accounts for `n` more bytes of `e`; false when the total budget cannot be met even after dropping finished artifacts. */
+  reserve(e: Entry, n: number): boolean {
     while (this.reserved + n > this.maxTotalBytes) {
-      const victim = [...this.entries.values()].find((x) => x.complete || x.state === "failed");
+      const victim = [...this.entries.values()].find((x) => x !== e && (x.complete || x.state === "failed"));
       if (!victim) return false;
       this.remove(victim.id);
     }
     this.reserved += n;
+    e.held += n;
     return true;
+  }
+
+  /** Gives back reserved bytes that were never stored (never more than the entry still holds). */
+  release(e: Entry, n: number): void {
+    const m = Math.max(0, Math.min(n, e.held));
+    e.held -= m;
+    this.reserved = Math.max(0, this.reserved - m);
   }
 
   info(e: Entry): ArtifactInfo {
@@ -307,7 +324,8 @@ export class ArtifactStore {
     if (!e) return;
     this.entries.delete(id);
     e.removed = true;
-    this.reserved = Math.max(0, this.reserved - e.flushed);
+    this.reserved = Math.max(0, this.reserved - e.held);
+    e.held = 0;
     if (e.file !== "") void rm(e.file, { force: true }).catch(() => undefined);
   }
 

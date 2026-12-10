@@ -222,6 +222,45 @@ describe("agent-aware drafts", () => {
     expect(h[0]).toMatchObject({ attribution: "review", selected: false });
   });
 
+  it("never re-baselines a draft: a file changed after the draft makes select refuse and the plan stale", async () => {
+    await edit(alice, "src/a.rs", "line 3\n", "THREE\n");
+    await edit(alice, "src/b.rs", "line 2\n", "TWO\n");
+    const d = await draft();
+    expect(d.files.filter((f) => f.selected).map((f) => f.path).sort()).toEqual(["src/a.rs", "src/b.rs"]);
+    write("src/b.rs", lines(8).replace("line 2\n", "TWO\n").replace("line 6\n", "someone else six\n"));
+    const sel = sc(await run("git_draft", alice, { action: "select", draftId: d.draftId, exclude: [{ path: "src/a.rs" }] })) as unknown as DraftOut;
+    expect(sel.stale).toBe(true);
+    expect(sel.staleReason).toContain("src/b.rs");
+    expect(sel.files.find((f) => f.path === "src/a.rs")!.selected).toBe(true); // the refused selection changed nothing
+    await expect(run("git_commit_plan", alice, { draftId: d.draftId, message: "feat(src): x" })).rejects.toMatchObject({ code: "Conflict" });
+  });
+
+  it("treats a change to a file that is part of the draft but not selected as stale too", async () => {
+    await edit(alice, "src/a.rs", "line 3\n", "THREE\n");
+    write("src/b.rs", lines(8).replace("line 5\n", "user five\n"));
+    const d = await draft();
+    write("src/b.rs", lines(8).replace("line 5\n", "user five\n").replace("line 7\n", "user seven\n"));
+    const sel = sc(await run("git_draft", alice, { action: "select", draftId: d.draftId, include: [{ path: "src/b.rs" }], acceptUnverified: true })) as unknown as DraftOut;
+    expect(sel.stale).toBe(true);
+    expect(sel.files.find((f) => f.path === "src/b.rs")!.selected).toBe(false);
+  });
+
+  it("binds a plan made from a draft to the draft's root", async () => {
+    await edit(alice, "src/a.rs", "line 3\n", "THREE\n");
+    const d = await draft();
+    await expect(run("git_commit_plan", alice, { draftId: d.draftId, root: 1, message: "feat(src): x" })).rejects.toMatchObject({ code: "InvalidRequest" });
+    const plan = sc(await run("git_commit_plan", alice, { draftId: d.draftId, root: 0, message: "feat(src): x" }));
+    expect(plan["valid"], JSON.stringify(plan["problems"])).toBe(true);
+  });
+
+  it("does not take a hunk as own when it removes lines next to a deletion made by someone else", async () => {
+    await edit(alice, "src/a.rs", "line 3\n", "THREE\n");
+    await edit(bob, "src/a.rs", "line 4\n", "");
+    const h = (await draft()).files.find((f) => f.path === "src/a.rs")!.hunks;
+    expect(h).toHaveLength(1);
+    expect(h[0]).toMatchObject({ attribution: "review", reason: "dependent-edit", selected: false });
+  });
+
   it("treats an untracked file the caller created as own and a user-created one as unattributed", async () => {
     await run("write_file", alice, { path: "notes/new.txt", content: "a\nb\n" });
     write("notes/user.txt", "u\n");

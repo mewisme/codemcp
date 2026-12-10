@@ -135,7 +135,7 @@ export function addedLinesByHunk(diff: string): Map<string, number[][]> {
  * edit of exactly this caller (and, when the call is a managed attempt, exactly this attempt); anything that mixes authors,
  * involves another attempt of the same caller or has a line with no known author is not silently decided.
  */
-export function classify(owners: number[], lines: number[], who: (i: number) => Owner | undefined, me: Owner): { attribution: Attribution; reason?: string } {
+export function classify(owners: number[], lines: number[], who: (i: number) => Owner | undefined, me: Owner, touch?: { foreignDeletion: boolean }): { attribution: Attribution; reason?: string } {
   if (lines.length === 0) return { attribution: "unattributed", reason: "removal-only" };
   let own = 0;
   let foreign = 0;
@@ -148,7 +148,11 @@ export function classify(owners: number[], lines: number[], who: (i: number) => 
     else if (o.agentId === me.agentId && o.attempt === me.attempt) own++;
     else sibling++;
   }
-  if (own === lines.length) return { attribution: "own" };
+  if (own === lines.length) {
+    // The hunk's neighbourhood holds a deletion made by someone else: a deletion leaves no line to carry an author.
+    if (touch?.foreignDeletion === true) return { attribution: "review", reason: "dependent-edit" };
+    return { attribution: "own" };
+  }
   if (foreign === lines.length) return { attribution: "other", reason: "another-caller" };
   if (unknown === lines.length) return { attribution: "unattributed", reason: "no-verified-record" };
   if (sibling > 0 && own === 0 && foreign === 0 && unknown === 0) return { attribution: "review", reason: "other-attempt" };
@@ -232,10 +236,21 @@ async function build(c: ToolCtx, env: ExecutionEnvelope, a: Record<string, unkno
     const sensitive = isSensitivePath(segs) ? "credential file" : vcs.forbiddenPath(f.path);
     const { text, dirty } = f.status === "deleted" ? { text: undefined, dirty: false } : await diskAndDirty(c, uri);
     const blocked = sensitive ? `${sensitive}: never committed by CodeMCP` : f.binary ? "binary file" : f.status === "deleted" ? "a deletion has no recorded author" : staged.has(f.path) ? "the user staged changes in this file" : dirty ? "unsaved changes in the editor; save the file first" : f.status === "renamed" || f.status === "copied" || f.status === "modeOnly" ? `${f.status} change` : undefined;
-    const attr = text !== undefined ? c.changes.attribute(root, f.path, text) : { owners: [] as number[], tracked: false };
+    const attr = text !== undefined ? c.changes.attribute(root, f.path, text) : { owners: [] as number[], tracked: false, gaps: [] as number[] };
+    const foreignGap = (g: number): boolean => {
+      if (g === 0) return false;
+      const o = who(g);
+      return g < 0 || o === undefined || o.caller !== me.caller || o.agentId !== me.agentId || o.attempt !== me.attempt;
+    };
     const lineSets = added.get(f.path) ?? [];
     const hunks: DraftHunk[] = f.hunks.map((h, i) => {
-      const k = classify(attr.owners, lineSets[i] ?? [], who, me);
+      // The new-file range of the hunk, context included, is where a neighbouring deletion would have been merged into it.
+      const m = /\+(\d+)(?:,(\d+))?/.exec(h.header);
+      const first = m ? Number(m[1]) - 1 : 0;
+      const last = first + (m?.[2] !== undefined ? Number(m[2]) : 1);
+      let foreignDeletion = false;
+      for (let gi = Math.max(0, first); gi <= last && gi < attr.gaps.length; gi++) if (foreignGap(attr.gaps[gi]!)) foreignDeletion = true;
+      const k = classify(attr.owners, lineSets[i] ?? [], who, me, { foreignDeletion });
       const reason = blocked ?? k.reason;
       return { id: h.id, header: h.header, added: h.added, removed: h.removed, attribution: k.attribution, reason, selected: blocked === undefined && k.attribution === "own" };
     });
@@ -249,18 +264,19 @@ async function build(c: ToolCtx, env: ExecutionEnvelope, a: Record<string, unkno
     const sensitive = isSensitivePath(segs) ? "credential file" : vcs.forbiddenPath(p);
     const { text, dirty } = await diskAndDirty(c, uri);
     const blocked = sensitive ? `${sensitive}: never committed by CodeMCP` : text === undefined ? "binary or unreadable file" : dirty ? "unsaved changes in the editor; save the file first" : undefined;
-    const attr = text !== undefined ? c.changes.attribute(root, p, text) : { owners: [] as number[], tracked: false };
+    const attr = text !== undefined ? c.changes.attribute(root, p, text) : { owners: [] as number[], tracked: false, touchedBy: [0] };
     const lines = attr.owners.map((_, i) => i + 1);
     const k = text === undefined ? { attribution: "unattributed" as Attribution, reason: "unreadable" } : lines.length === 0 ? { attribution: "unattributed" as Attribution, reason: "empty-file" } : classify(attr.owners, lines, who, me);
     files.push({ path: p, status: "untracked", whole: true, attribution: k.attribution, dirty, staged: false, blocked, reason: blocked ?? k.reason, hunks: [], selected: blocked === undefined && k.attribution === "own" });
   }
   const draft = c.drafts.create(env, { root, base, files, contents: {} });
-  draft.contents = await selectionContents(c, draft);
+  draft.contents = await baselineContents(c, draft);
   return project(draft, c.drafts.clock(), undefined);
 }
 
-async function selectionContents(c: ToolCtx, d: Draft): Promise<Record<string, Entry>> {
-  const paths = d.files.filter((f) => f.selected).map((f) => f.path);
+/** The working-tree entry of every file of the draft as it was when the draft was made; the selection may change, this baseline never does. */
+async function baselineContents(c: ToolCtx, d: Draft): Promise<Record<string, Entry>> {
+  const paths = d.files.map((f) => f.path);
   if (paths.length === 0) return {};
   return Object.fromEntries(await worktreeEntries(c, rootFsPath(c.roots, d.root), paths, d.base.head));
 }
@@ -288,6 +304,9 @@ export async function gitDraft(a: Record<string, unknown>, c: ToolCtx, env: Exec
     return { content: [{ type: "text", text: `Discarded ${d.id}.` }], structuredContent: { draftId: d.id, discarded: true } };
   }
   if (action === "select") {
+    // A selection is made against the baseline the draft recorded; a draft whose files moved on is never re-baselined.
+    const why = await staleness(c, d);
+    if (why !== undefined) return project(d, c.drafts.clock(), why);
     const accept = a["acceptUnverified"] === true;
     const include = a["include"] === undefined ? undefined : pathSels(a["include"], "include");
     const exclude = pathSels(a["exclude"], "exclude");
@@ -329,9 +348,16 @@ export async function gitDraft(a: Record<string, unknown>, c: ToolCtx, env: Exec
       else for (const h of f.hunks) h.selected = w instanceof Set && w.has(h.id);
       if (!f.whole) f.selected = f.hunks.some((h) => h.selected);
     }
-    d.contents = await selectionContents(c, d);
+    // the baseline of the draft is deliberately left as it was
   }
   return project(d, c.drafts.clock(), await staleness(c, d));
+}
+
+/** The root a draft was made for: a plan made from it must be about that repository, never another root's. */
+export function draftRoot(a: Record<string, unknown>, c: ToolCtx, env: ExecutionEnvelope): number {
+  const d = c.drafts.get(env, String(a["draftId"]));
+  if (a["root"] !== undefined && a["root"] !== d.root) throw new ProtocolError("InvalidRequest", `the draft belongs to root ${d.root}, not root ${String(a["root"])}`);
+  return d.root;
 }
 
 /** The commit groups of a draft for `git_commit_plan`: the selected hunks only, after every precondition is checked again. */

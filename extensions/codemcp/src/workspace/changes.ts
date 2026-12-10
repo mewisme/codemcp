@@ -75,6 +75,11 @@ interface Ledger {
   revision: string;
   d: string[];
   o: number[];
+  /**
+   * Who deleted lines at each boundary: `g[i]` is the boundary before line `i` (`g[d.length]` is the end). 0 = nothing was deleted
+   * there, an owner index = that author deleted lines, -1 = an unknown or mixed author. A deletion leaves no line to carry an owner.
+   */
+  g: number[];
 }
 
 /** One file's state around an operation, as read from the editor. */
@@ -140,6 +145,11 @@ export function align(prev: readonly string[], next: readonly string[]): Int32Ar
     else j++;
   }
   return out;
+}
+
+/** Combines two deletion markers of one boundary: 0 = none; the same author stays; different or unknown authors become -1 (unknown). */
+function mergeDeleter(a: number, b: number): number {
+  return a === 0 ? b : b === 0 ? a : a === b ? a : -1;
 }
 
 export class ChangeJournal {
@@ -212,18 +222,35 @@ export class ChangeJournal {
    * The ledger of a file brought up to `text`: lines that survived keep their author, new lines have none. This is how an
    * external change (a formatter, the user, a process) ends up as "unattributed" and never inherits an author.
    */
-  private reconcile(l: Ledger | undefined, root: number, path: string, text: string, author: number): Ledger {
+  private reconcile(l: Ledger | undefined, root: number, path: string, text: string, author: number, deleter = -1): Ledger {
     const d = this.digests(text);
     const map = l ? align(l.d, d) : new Int32Array(d.length).fill(-1);
     const o = d.map((_, i) => (map[i]! >= 0 ? l!.o[map[i]!]! : author));
-    return { root, path, revision: revisionOf(new TextEncoder().encode(text)), d, o };
+    const g = new Array<number>(d.length + 1).fill(0);
+    if (l) {
+      // Everything between two surviving lines (old boundaries, deleted lines) is folded into the boundary before the new lines there.
+      let prevNew = -1;
+      let prevOld = -1;
+      for (let i = 0; i <= d.length; i++) {
+        const oi = i < d.length ? map[i]! : l.d.length;
+        if (oi < 0) continue;
+        let who = deleter !== 0 && oi - prevOld - 1 > 0 ? deleter : 0;
+        for (let k = prevOld + 1; k <= oi; k++) who = mergeDeleter(who, l.g[k] ?? 0);
+        g[prevNew + 1] = mergeDeleter(g[prevNew + 1]!, who);
+        prevNew = i;
+        prevOld = oi;
+      }
+    }
+    return { root, path, revision: revisionOf(new TextEncoder().encode(text)), d, o, g };
   }
 
-  /** Authors of the lines of `text` (the file as it is now) and how many lines are known to this journal. */
-  attribute(root: number, path: string, text: string): { owners: number[]; tracked: boolean } {
+  /** Authors of the lines of `text` (the file as it is now), who deleted lines at each boundary (see {@link Ledger.g}), and whether the journal knows it. */
+  attribute(root: number, path: string, text: string): { owners: number[]; tracked: boolean; gaps: number[] } {
     const l = this.ledgers.get(this.key(root, path));
-    if (!l || !ChangeJournal.trackable(path, text)) return { owners: lineList(text).lines.map(() => 0), tracked: false };
-    return { owners: this.reconcile(l, root, path, text, 0).o, tracked: true };
+    const n = lineList(text).lines.length;
+    if (!l || !ChangeJournal.trackable(path, text)) return { owners: new Array<number>(n).fill(0), tracked: false, gaps: new Array<number>(n + 1).fill(-1) };
+    const r = this.reconcile(l, root, path, text, 0, -1);
+    return { owners: r.o, tracked: true, gaps: r.g };
   }
 
   /** Drops the ledger of a path (and of everything below it) after something outside the journal removed or moved it. */
@@ -258,8 +285,8 @@ export class ChangeJournal {
       } else if (ChangeJournal.trackable(t.path, t.after) && ChangeJournal.trackable(t.path, t.before)) {
         let base = this.ledgers.get(key);
         if (t.before === null) base = undefined;
-        else if (!base || base.revision !== revisionOf(new TextEncoder().encode(t.before))) base = this.reconcile(base, t.root, t.path, t.before, 0);
-        const next = this.reconcile(base, t.root, t.path, t.after, credit);
+        else if (!base || base.revision !== revisionOf(new TextEncoder().encode(t.before))) base = this.reconcile(base, t.root, t.path, t.before, 0, -1);
+        const next = this.reconcile(base, t.root, t.path, t.after, credit, author === 0 ? -1 : author);
         const map = align(base?.d ?? [], next.d);
         added = map.reduce((n, m) => n + (m < 0 ? 1 : 0), 0);
         removed = (base?.d.length ?? 0) - (next.d.length - added);

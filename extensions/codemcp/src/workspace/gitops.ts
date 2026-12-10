@@ -10,7 +10,7 @@ import { resolveTarget, type ToolResult } from "./files.js";
 import { HOOKED_BASE, runGitRaw, type GitRun } from "./git.js";
 import { isSensitivePath, splitRelative } from "./fsguard.js";
 import type { NativeApi } from "./native.js";
-import { draftGroups } from "./drafts.js";
+import { draftGroups, draftRoot } from "./drafts.js";
 
 type Args = Record<string, unknown>;
 const result = (structured: Record<string, unknown>, summary: string): ToolResult => ({ content: [{ type: "text", text: summary }], structuredContent: structured });
@@ -439,10 +439,10 @@ function parseGroups(a: Args): PlanGroup[] {
  */
 export async function gitCommitPlan(a: Args, c: ToolCtx, env: ExecutionEnvelope): Promise<ToolResult> {
   const vcs = need(c);
-  const idx = num(a, "root", 0);
-  const cwd = rootFsPath(c.roots, idx);
   const fromDraft = typeof a["draftId"] === "string";
   if (fromDraft && a["groups"] !== undefined) throw new ProtocolError("InvalidRequest", "give either draftId or groups, not both");
+  const idx = fromDraft ? draftRoot(a, c, env) : num(a, "root", 0);
+  const cwd = rootFsPath(c.roots, idx);
   const groups = fromDraft ? await draftGroups(a, c, env) : parseGroups(a);
   const includeStaged = fromDraft ? false : a["includeStaged"] === true;
   const snap = await snapshot(c, cwd);
