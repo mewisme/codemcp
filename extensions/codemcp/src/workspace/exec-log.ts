@@ -186,14 +186,25 @@ async function winTool(exe: string, args: string[]): Promise<string> {
  * removed and inherited by the files made in it; then reads the ACL back and fails unless that entry is the only one.
  */
 export async function protectWindowsDir(dir: string): Promise<void> {
-  const who = await winTool("whoami.exe", ["/user", "/fo", "csv", "/nh"]);
+  // A failed tool reports which step and its exit code, never its command line (it holds paths).
+  const tool = async (step: string, exe: string, args: string[]): Promise<string> => {
+    try {
+      return await winTool(exe, args);
+    } catch (e) {
+      const code = typeof e === "object" && e !== null ? Reflect.get(e, "code") : undefined;
+      throw new Error(`${step} failed (${typeof code === "number" || typeof code === "string" ? String(code) : "no exit code"})`, { cause: e });
+    }
+  };
+  const who = await tool("whoami", "whoami.exe", ["/user", "/fo", "csv", "/nh"]);
   const sid = /S-1-\d+(?:-\d+)+/.exec(who)?.[0];
-  const name = /^"([^"]+)"/.exec(who.trim())?.[1];
-  if (sid === undefined || name === undefined) throw new Error("current user not identified");
-  await winTool("icacls.exe", [dir, "/inheritance:r", "/grant:r", `*${sid}:(OI)(CI)F`]);
-  const listing = await winTool("icacls.exe", [dir]);
+  if (sid === undefined) throw new Error("the current user was not identified");
+  await tool("icacls grant", "icacls.exe", [dir, "/inheritance:r", "/grant:r", `*${sid}:(OI)(CI)F`]);
+  // Read back: exactly one entry, and it is the current user's (asked for by SID, so no name has to match).
+  const listing = await tool("icacls read-back", "icacls.exe", [dir]);
   const entries = listing.match(/:\(/g)?.length ?? 0;
-  if (entries !== 1 || !listing.toLowerCase().includes(name.toLowerCase())) throw new Error("directory permissions could not be verified");
+  if (entries !== 1) throw new Error(`the folder has ${entries} access entries instead of one`);
+  const found = await tool("icacls find", "icacls.exe", [dir, "/findsid", `*${sid}`]);
+  if (!/SID Found/i.test(found) || /No files with an explicit ACE/i.test(found)) throw new Error("the one access entry is not the current user's");
 }
 
 function defaultProbe(pid: number): LogProbe {
@@ -480,7 +491,7 @@ export class ExecLogStore {
     this.made = true;
     const protect = this.opts.protect ?? (POSIX ? undefined : protectWindowsDir);
     if (protect !== undefined) {
-      this.guard = protect(dir).then(() => true, () => { this.protectionFailed(dir); return false; });
+      this.guard = protect(dir).then(() => true, (e: unknown) => { this.protectionFailed(dir, e); return false; });
     }
     this.beat = setInterval(() => {
       if (this.disposed) return;
@@ -491,8 +502,10 @@ export class ExecLogStore {
   }
 
   /** The restriction of the host directory failed: what was accepted so far is discarded, the directory goes and logging stays off. */
-  private protectionFailed(dir: string): void {
-    this.failure = "the private log folder could not be restricted to this user, so new runs are not logged";
+  private protectionFailed(dir: string, cause: unknown): void {
+    // The cause is one of this module's own short messages (step and exit code); anything else is not shown.
+    const why = cause instanceof Error && /^(whoami|icacls [a-z-]+) failed \(\w+( \w+)*\)$|^the (folder has \d+ access entries instead of one|current user was not identified|one access entry is not the current user's)$/.test(cause.message) ? ` (${cause.message})` : "";
+    this.failure = `the private log folder could not be restricted to this user${why}, so new runs are not logged`;
     this.blocked = true;
     clearInterval(this.beat);
     this.beat = undefined;

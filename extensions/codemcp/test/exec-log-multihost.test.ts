@@ -203,7 +203,7 @@ describe("private storage", () => {
     h.write("out", "x\n");
     h.end("exit code 0");
     await readLog(s, h.id);
-    expect(s.storage().ok).toBe(true);
+    expect(s.storage()).toEqual({ ok: true, reason: undefined });
     const mine = join(dir, readdirSync(dir).find((n) => n.startsWith("h-"))!);
     const system32 = join(process.env["SystemRoot"] ?? "C:\\Windows", "System32");
     const who = execFileSync(join(system32, "whoami.exe"), ["/user", "/fo", "csv", "/nh"], { encoding: "utf8" });
