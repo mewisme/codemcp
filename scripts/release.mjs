@@ -12,6 +12,9 @@ const root = resolve(dirname(fileURLToPath(import.meta.url)), "..");
 const out = join(root, "dist-vsix");
 const sh = (cmd, args) => execFileSync(cmd, args, { cwd: root, encoding: "utf8", maxBuffer: 256 * 1024 * 1024 }).trim();
 const pkg = JSON.parse(readFileSync(join(root, "package.json"), "utf8"));
+// The VSC suffix is ONLY for the Git tag/Release; it never changes the VSIX version.
+const releaseTag = process.env.CODEMCP_RELEASE_TAG ?? null;
+if (releaseTag !== null && releaseTag !== `v${pkg.version}-vsc`) throw new Error(`unexpected release tag ${releaseTag} for version ${pkg.version}`);
 const commit = sh("git", ["rev-parse", "HEAD"]);
 const dirty = sh("git", ["status", "--porcelain"]) !== "";
 
@@ -46,7 +49,9 @@ writeFileSync(join(out, "SBOM.cdx.json"), JSON.stringify({
 }, null, 2));
 
 writeFileSync(join(out, "release-manifest.json"), JSON.stringify({
-  version: pkg.version, candidate: "internal-candidate.1", commit, dirtyWorktree: dirty, publishedTo: [], signed: false,
+  version: pkg.version, tag: releaseTag, candidate: releaseTag ? null : "internal-candidate.1", commit,
+  // This file is built BEFORE uploading anywhere. Never claim publication based on a CI intention.
+  publicationState: "pre-publish", dirtyWorktree: dirty, publishedTo: [], signed: false,
   engines: JSON.parse(readFileSync(join(root, "extensions/codemcp/package.json"), "utf8")).engines,
   artifacts: files, rustCrates: rust.length,
 }, null, 2));
