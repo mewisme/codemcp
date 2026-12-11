@@ -40,9 +40,10 @@ Machine scope means the value is read from user (machine) settings and is not ta
 | `codemcp.eval.python.enabled` | boolean | `true` | machine | Allow `eval` to run Python. Off stops Python kernels. CodeMCP never installs Python |
 | `codemcp.eval.python.interpreter` | string | `""` | machine | Full path of the Python to use; empty finds one automatically. When set it is the only candidate and is checked when Python is used |
 | `codemcp.ast.downloadGrammars` | boolean | `true` | machine | Allow `ast_grammar_install` (after approval) to download a pinned WebAssembly grammar ([tools.md](tools.md)) |
-| `codemcp.logs.enabled` | boolean | `true` | machine | Keep a masked log of the input and output of each command, process, test run and eval cell, so you can open it in the editor ([permissions-and-operations.md](../guides/permissions-and-operations.md#execution-logs)). Off stops new logs; existing ones stay until cleared or expired. Never given to AI tools |
+| `codemcp.logs.enabled` | boolean | `true` | machine | Keep a masked log of the output (and, with `codemcp.logs.logInput`, the input) of each command, process, test run and eval cell, so you can open it in the editor ([permissions-and-operations.md](../guides/permissions-and-operations.md#execution-logs)). Off stops new logs; existing ones stay until cleared or expired. Never given to AI tools |
 | `codemcp.logs.autoCleanup` | boolean | `true` | machine | Remove the log of a finished run on its own once its retention time has passed (checked every minute). Off: finished logs stay until cleared; only the count and size limits remove older ones. Clearing by hand always works |
 | `codemcp.logs.retentionHours` | integer 1–168 | `24` | machine | Hours the log of a finished run is kept. The log of a run that is still going is never removed |
+| `codemcp.logs.logInput` | boolean | `false` | machine | Also store the input of each run (command text, eval cell source) in its log. Off: a log holds only a note that input is not recorded. On: known secrets are masked and values of options such as `--password`, `--token`, `-p=`, `Authorization` headers and credentials in URLs are hidden; this is a best-effort filter, not a guarantee |
 
 ### Deprecated and ignored
 

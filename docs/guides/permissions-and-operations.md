@@ -47,7 +47,7 @@ States on the wire: `pending`, `running`, `cancel_requested`, `terminating`, `co
 | Kind | Stop does | Confirmed when | Never |
 | --- | --- | --- | --- |
 | call | `host.cancel` to the host (aborts that call only), or the stop signal of a gateway-local call | the call settles `cancelled` | stop another activation's call |
-| process, test | abort and kill the process tree | the whole tree is verified gone (Unix: the process group no longer exists; Windows: the tree listed before the kill, matched by pid and creation time, is no longer running, survivors are retried); survivors or an uninspectable tree are `unknown` and stay on record, also after deactivation | |
+| process, test | abort and kill the process tree | the whole tree is verified gone (Unix: the process group no longer exists; Windows: the tree listed before the kill, matched by pid and creation time, is no longer running, survivors are retried); `confirmed` in the stop answer is true only with that proof (`proof: gone`), not merely because the process stopped running; survivors or an uninspectable tree are `unknown` and stay on record, also after deactivation | |
 | debug | `stop` of a session CodeMCP started | the session disappears (else `terminating`) | stop a session the user started or adopted: it is listed as yours, not stoppable |
 | browser | close the session | the session is gone | touch a sign-in tab (that belongs to the person) |
 | chat task | the task's own cancel | the task reaches a final state | |
@@ -61,11 +61,16 @@ needs no administrative authority for it and cannot do it.
 
 `coordinator.deactivate`:
 
+Every attempt, with or without `stopEligible`, holds the quiesce fence for its whole length (overlapping attempts each hold
+it; it goes down only when the last one ends) and ends with a fresh look at the coordinator AND the workspace host: the
+lease is released only when that look finds no blocker and the host answered.
+
 1. Without `stopEligible`: refused while MCP-owned work runs (resources) or effectful calls are open. Nothing is killed
    behind the person's back. The UI lists the blockers (`operations.blockers`: kind, caller, age, state, whether it can be stopped).
 2. With `stopEligible` (**Stop eligible & Deactivate**): the gateway quiesces (no new effectful call is admitted; reads
    still work), stops every blocker that can be stopped, waits up to 10 s for the owners to confirm, and releases the lease
-   only if the coordinator then sees nothing effectful open. Otherwise it refuses and the rest stays listed.
+   only if the fresh look then finds nothing left (any open call however old, any host resource that is running, of unknown
+   state, or ended without proof that it is gone). Otherwise it refuses and the rest stays listed.
 3. Unknown outcomes are never cleared by stopping others. `coordinator.reconcile` frees a blocked workspace only with
    `acknowledged: true`, which the UI sends after listing the unknown operations and asking the person to check them first.
 
@@ -76,11 +81,15 @@ for an older generation fails with `NotActive`/`WorkspaceChanged`; a new activat
 
 | Situation | Result |
 | --- | --- |
-| host does not answer `operations_snapshot` | list says `hostAnswered: false`; deactivation falls back to the coordinator's own check; no row is invented |
+| host does not answer `operations_snapshot` | list says `hostAnswered: false`; **deactivation is refused** (`RemoteDisconnected`): running work could not be checked; no row is invented |
+| the list holds more than a page | the Operations page follows the cursor (bounded) and says when only part is shown; blockers are always computed over every open row |
+| `coordinator.reconcile` with `acknowledged: true` | also asks the host to drop resources it could not prove gone (never reported as stopped) |
 | `host.cancel` for an id that finished or belongs to an older activation | no effect (`cancelRequested: false`), no error that names other callers' ids |
 | process ignores the kill | `cancel: unknown`, stays a blocker |
 | debug adapter refuses to stop | `terminating`, unconfirmed, stays a blocker |
 | gateway restarts with calls open | they become `unknown` (never replayed); the workspace blocks until reconciled |
+| the host cannot stop everything when the workspace changes | the lease is refused (`Conflict`) until a bounded drain of the previous activation shows nothing of it is left or unproven; the leftovers are listed as blockers |
+| a process that ended without a result you can trust | `unknown`: it is never confirmed, forgotten by cleanup or aged out of the list; a further stop looks at it again (only processes identified earlier are stopped), and reconcile with `acknowledged: true` is the only way to drop it unproven |
 | holder window or its remote host disconnects with effectful calls open | lease `blocked` (`holderLost` / `remoteDisconnected`) |
 | stop and completion race | the first terminal state wins; a second stop is refused (`no longer running`) |
 | another window asks to stop | refused: only the holder stops work |
@@ -109,7 +118,7 @@ now refuses wins over an answer that arrives afterwards. Choosing Full Control n
 ## Execution logs
 
 Everything a command, process, test run or eval cell is given (the command, the cell source, stdin) and writes to stdout and stderr is also kept as a **log**, one per run, in a
-private folder on the workspace host (`globalStorage/.../scratch/exec-logs/`, files `0600`). A log is a copy: it holds only the
+private folder on the workspace host (`globalStorage/.../scratch/exec-logs/`; folders `0700` and files `0600` on macOS and Linux, set and verified when the folder is made; on Windows the window's folder gets a permission list for your user only, applied with `icacls` and read back before anything is written to it; the first runs wait for that). If the private folder cannot be made or secured, new runs are not logged (output already waiting is discarded) until the window is reloaded: the Operations page says so, and no run is affected. A log is a copy: it holds only the
 text CodeMCP already masked (secrets are masked per stream, also across chunks), never raw output, and it is independent of the
 terminal that shows the run. A terminal is only a display: closing or cleaning terminals never touches a log, and removing a
 log never touches a run or a terminal.
@@ -117,8 +126,10 @@ log never touches a run or a terminal.
 - **Open a log.** On the Operations page every process, test run, command and eval row that has a log has an **Open log**
   button next to **Open terminal**, and a **Logs** section lists the newest logs with kind, state, how it ended, size and age.
   The Command Palette has **CodeMCP: Open Execution Log** (a Quick Pick of the newest logs). A log opens read-only in the editor
-  group beside the one you work in, without taking the focus. While the run is going the document refreshes about once a second
-  and only when the text changed; it stops when the run ended, when the tab is not visible or when it is closed.
+  group beside the one you work in, without taking the focus. A log is read in pages of at most 256 KiB, so even a log at the 8 MiB
+  limit opens at once. While the run is going the document refreshes about once a second, fetching only what was added since, and
+  only when the text changed; it stops when the run ended, when the tab is not visible or when it is closed (the text it held is
+  then dropped).
 - **Two clean buttons.** **Clear logs of this workspace** and **Clear logs of all workspaces** (Operations page, and
   **CodeMCP: Clear Execution Logs of This Workspace / of All Workspaces**; **CodeMCP: Clear Execution Logs…** offers both with
   counts) remove stored logs at once and say how many. "This workspace" is the one active in this window; logs of other
@@ -129,8 +140,16 @@ log never touches a run or a terminal.
   (default 24, 1 to 168; checked every minute; the Operations page shows "Removed in" per log). `codemcp.logs.autoCleanup`
   (default on) turns that off: logs then stay until you clear them and only the count and size limits remove older ones.
   A running run's log is never removed. A log is capped at 8 MiB (the log says when output was left out) and the total
-  is bounded. The folder is also removed when the host closes. `codemcp.logs.enabled` (default on) turns recording off for new
-  runs; the Operations page then says logging is off and points at the setting.
+  is bounded; output that waits for the disk (4 MiB per log) or a single line without a line break (64 KiB per stored line) is
+  bounded too, and the log notes what was left out. Every window keeps a folder of its own, which it removes when it closes. A
+  folder left by a window that crashed is removed by a later window only when that window's process is gone and its heartbeat is
+  more than five minutes old; a folder of a window that may still be running is never removed, however old. `codemcp.logs.enabled`
+  (default on) turns recording off for new runs; the Operations page then says logging is off and points at the setting.
+- **Input is not recorded by default.** A command or eval cell can carry a password or token that no pattern recognises, so a log
+  starts with the note "input not recorded (logging of input is off)". Turn on `codemcp.logs.logInput` to store the input too: it is
+  then masked with the known secrets and the values of options such as `--password`, `--token`, `-p=`, `Authorization` headers and
+  credentials in URLs are hidden. That is a best-effort filter and cannot promise every secret is found. The title of a log still
+  shows a shortened, masked form of the command.
 - **Not exposed to tools.** Logs are for the person in the editor. No MCP tool lists or reads them and they are not part of any
   tool result; an AI client still reads a run's output only through the tools it was given (`process_output`, `artifact_read`).
 
