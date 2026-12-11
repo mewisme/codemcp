@@ -64,6 +64,16 @@ for (const f of files) {
   if (mf.enabledApiProposals) fail(f, "proposed APIs must not be required");
   if (mf.scripts || mf.private) fail(f, "scripts/private left in the manifest");
   if (JSON.stringify(mf.dependencies ?? {}).includes("workspace:")) fail(f, "workspace: specifier in dependencies");
+  // The Marketplace refuses an icon larger than 1024x1024 at publish time; catch it here instead.
+  if (typeof mf.icon === "string") {
+    const iconEntry = zip.file(`extension/${mf.icon}`);
+    if (!iconEntry) fail(f, `icon ${mf.icon} is not packaged`);
+    else {
+      const png = await iconEntry.async("nodebuffer");
+      if (png.length < 24 || png.readUInt32BE(0) !== 0x89504e47) fail(f, "the icon must be a PNG");
+      else if (png.readUInt32BE(16) > 1024 || png.readUInt32BE(20) > 1024) fail(f, `the icon is ${png.readUInt32BE(16)}x${png.readUInt32BE(20)}; the Marketplace allows at most 1024x1024`);
+    }
+  }
   // The Control Center page: local assets only, and its script must not be able to inject markup, evaluate strings or reach the network.
   for (const need of ["extension/package.nls.json", "extension/package.nls.vi.json", "extension/l10n/bundle.l10n.vi.json", "extension/dist/webview/control-center.js", "extension/media/control-center.css", "extension/dist/webview/approval-detail.js", "extension/media/approval-detail.css", "extension/media/codicons/codicon.css", "extension/media/codicons/codicon.ttf", "extension/media/codicons/LICENSE", "extension/dist/eval/bun-worker.js", "extension/dist/eval/python/runner.py"]) if (!names.includes(need)) fail(f, `missing ${need}`);
   // The Bun runtime is provisioned on demand and never shipped: no Bun or Node binary, and the worker is plain script text.
