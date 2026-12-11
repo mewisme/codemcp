@@ -14,7 +14,7 @@ const root = (): string => {
 };
 afterEach(() => {
   vi.useRealTimers();
-  for (const r of roots.splice(0)) rmSync(r, { recursive: true, force: true });
+  for (const r of roots.splice(0)) rmSync(r, { recursive: true, force: true, maxRetries: 10, retryDelay: 25 });
 });
 
 const o = (title = "echo hi"): LogOpenOptions => ({ source: "command", title, operationId: "op-1", generation: 1, workspace: "ws-a" });

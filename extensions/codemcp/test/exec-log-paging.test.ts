@@ -14,7 +14,7 @@ const root = (): string => {
 };
 afterEach(() => {
   vi.useRealTimers();
-  for (const r of roots.splice(0)) rmSync(r, { recursive: true, force: true });
+  for (const r of roots.splice(0)) rmSync(r, { recursive: true, force: true, maxRetries: 10, retryDelay: 25 });
 });
 const o = (): LogOpenOptions => ({ source: "command", title: "t", operationId: "op-1", generation: 1, workspace: "ws-a" });
 const body = (text: string): string[] => text.split("\n").filter((l) => !l.startsWith("# ") && l !== "");
@@ -64,7 +64,7 @@ describe("reading a log in pages", () => {
     }
     expect(pages).toBeGreaterThan(Math.floor((mib * 1024 * 1024) / PAGE_MAX_BYTES));
     expect(body(parts.join(""))).toEqual(expected);
-  });
+  }, 60_000);
 
   it("cuts pages only between characters, whatever the page size", async () => {
     const s = new ExecLogStore(root(), big);

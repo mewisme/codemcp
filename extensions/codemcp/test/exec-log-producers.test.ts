@@ -46,7 +46,7 @@ beforeAll(() => {
 });
 afterAll(() => {
   delete process.env["CM_LOGPROD_TOKEN"];
-  rmSync(base, { recursive: true, force: true });
+  rmSync(base, { recursive: true, force: true, maxRetries: 10, retryDelay: 25 });
 });
 
 const script = (name: string, body: string): string => {
