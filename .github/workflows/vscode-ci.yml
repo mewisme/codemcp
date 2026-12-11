@@ -3,8 +3,26 @@ name: vscode-ci
 on:
   push:
     branches: [vscode]
+    paths-ignore:
+      - "CHANGELOG.md"
+      - "CONTRIBUTING.md"
+      - "CODE_OF_CONDUCT.md"
+      - "SECURITY.md"
+      - "SUPPORT.md"
+      - ".local/**"
+      - ".github/ISSUE_TEMPLATE/**"
+      - ".github/CODEOWNERS"
   pull_request:
     branches: [vscode]
+    paths-ignore:
+      - "CHANGELOG.md"
+      - "CONTRIBUTING.md"
+      - "CODE_OF_CONDUCT.md"
+      - "SECURITY.md"
+      - "SUPPORT.md"
+      - ".local/**"
+      - ".github/ISSUE_TEMPLATE/**"
+      - ".github/CODEOWNERS"
 
 permissions:
   contents: read
@@ -17,6 +35,69 @@ concurrency:
   cancel-in-progress: true
 
 jobs:
+  # Fast static gates on one runner: nothing here depends on the platform and nothing needs the release build.
+  checks:
+    name: static checks
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+      - uses: pnpm/action-setup@b906affcce14559ad1aafd4ab0e942779e9f58b1 # v4
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4
+        with:
+          node-version: 22
+          cache: pnpm
+      - uses: dtolnay/rust-toolchain@d915a31d3cb64096b97269d1c7dd6373c82e7d31 # master
+        with:
+          toolchain: 1.100.1
+          components: rustfmt, clippy
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2
+        with:
+          key: checks
+          cache-on-failure: true
+          cache-all-crates: true
+      - run: pnpm install --frozen-lockfile
+      - run: pnpm run versions:check
+      - run: pnpm run verify:notices
+      - run: pnpm run validate:prompts
+      - run: pnpm run typecheck
+      - run: pnpm run lint
+
+  # Rust tests run beside the build job (not after it): they compile their own test profile. Python and Bun are for the real-kernel
+  # eval tests; CODEMCP_REQUIRE_RUNTIMES makes a missing one a failure. macOS is covered by the build, host and clean-install
+  # jobs here and runs the full suite in the release workflow.
+  rust-tests:
+    name: rust tests (${{ matrix.os }})
+    runs-on: ${{ matrix.os }}
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, windows-latest]
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+      - uses: pnpm/action-setup@b906affcce14559ad1aafd4ab0e942779e9f58b1 # v4
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4
+        with:
+          node-version: 22
+          cache: pnpm
+      - uses: actions/setup-python@a26af69be951a213d495a4c3e4e4022e16d87065 # v5
+        with:
+          python-version: "3.12"
+      - uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6 # v2
+        with:
+          bun-version: 1.4.5
+      - uses: dtolnay/rust-toolchain@d915a31d3cb64096b97269d1c7dd6373c82e7d31 # master
+        with:
+          toolchain: 1.100.1
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2
+        with:
+          key: rust-tests
+          cache-on-failure: true
+          cache-all-crates: true
+      - run: pnpm install --frozen-lockfile
+      - run: pnpm run test:rust
+        env:
+          CODEMCP_REQUIRE_RUNTIMES: "1"
+
   build-test:
     name: ${{ matrix.os }}
     runs-on: ${{ matrix.os }}
@@ -44,7 +125,6 @@ jobs:
       - uses: dtolnay/rust-toolchain@d915a31d3cb64096b97269d1c7dd6373c82e7d31 # master
         with:
           toolchain: 1.100.1
-          components: rustfmt, clippy
       # Keyed by OS, arch, the pinned toolchain and Cargo.lock (the action's defaults); the explicit key keeps the build-test
       # matrix apart from other jobs. A restored cache never replaces the build or the tests, which run on every job.
       - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2
@@ -53,17 +133,14 @@ jobs:
           cache-on-failure: true
           cache-all-crates: true
       - run: pnpm install --frozen-lockfile
-      - run: pnpm run versions:check
-      - run: pnpm run verify:notices
-      - run: pnpm run validate:prompts
       - run: pnpm run build
       - run: pnpm run verify:prompts
-      - run: pnpm run lint
-      - run: pnpm run typecheck
       # CODEMCP_REQUIRE_RUNTIMES turns "no Python / no Bun on this machine" from a silent skip into a failure, so a broken
       # toolchain step cannot make the real-kernel tests disappear. (The POSIX runner test runs natively on Linux and macOS; on
       # Windows it needs WSL, which the hosted runner lacks, and skips with its reason.)
-      - run: pnpm run test
+      - name: TypeScript tests
+        if: runner.os != 'macOS'
+        run: pnpm run test:ts
         env:
           CODEMCP_REQUIRE_RUNTIMES: "1"
       # Official Microsoft Visual Studio Code only: 1.147.0 (the oldest supported), Stable and Insiders (see integration-tests/run.mjs).

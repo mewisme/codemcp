@@ -154,7 +154,7 @@ Everything else is in the Control Center and the Settings editor under **CodeMCP
 ## Requirements
 
 - Visual Studio Code 1.147.0 or newer (Stable or Insiders).
-- Platform packages: `win32-x64` and `linux-x64`. For remote windows the package for the remote platform is installed on the
+- Platform packages: `win32-x64`, `linux-x64` and `darwin-arm64` (Apple silicon). For remote windows the package for the remote platform is installed on the
   remote host. Remote - WSL is tested.
 - Optional: Python and Bun for `eval` (Bun is downloaded on demand into extension storage).
 - Available in English and Vietnamese; the `codemcp.language` setting overrides the editor language.

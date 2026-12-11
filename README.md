@@ -34,7 +34,7 @@ Persistent Python and Bun eval kernels are described in [Eval](docs/reference/ev
 | | |
 | --- | --- |
 | Editor | Visual Studio Code **1.147.0 or newer** (Stable or Insiders) |
-| Platform packages | `win32-x64` and `linux-x64`. Other targets are not built |
+| Platform packages | `win32-x64`, `linux-x64` and `darwin-arm64` (Apple silicon). Other targets are not built |
 | Remote hosts | The package for the remote platform is installed on the remote host. Remote - WSL is tested; SSH and Dev Containers use the same mechanism but are not tested ([compatibility](docs/development/compatibility.md)) |
 | Building from source | Node 22+, pnpm, Rust 1.100.1 and CMake ([building and testing](docs/development/building-and-testing.md)) |
 

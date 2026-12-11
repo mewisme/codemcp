@@ -5,7 +5,7 @@ This page takes a fresh install to a connected MCP client.
 ## Before you begin
 
 - Microsoft Visual Studio Code 1.147.0 or newer (Stable or Insiders).
-- A `codemcp-<version>-<platform>.vsix` for your platform (`win32-x64` or `linux-x64`). Build one with
+- A `codemcp-<version>-<platform>.vsix` for your platform (`win32-x64`, `linux-x64` or `darwin-arm64`). Build one with
   [building and testing](../development/building-and-testing.md) and [releasing](../development/releasing.md), or take the
   artifact from CI. No package is published to a marketplace and none is signed.
 - For a remote window (WSL, SSH, Dev Container) the package for the **remote** platform must be installed on the remote host.

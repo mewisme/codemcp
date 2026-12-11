@@ -83,5 +83,5 @@ All notable changes to CodeMCP for VS Code (the `vscode` branch; `main` holds an
 
 ### Known limitations
 
-- Packages are unsigned; only `win32-x64` and `linux-x64` are built.
+- Packages are unsigned; only `win32-x64`, `linux-x64` and `darwin-arm64` (Apple silicon) are built.
 - The real OpenAI service, a real Cloudflare Named Tunnel and the live ChatGPT and Claude pages are not covered by automated tests.

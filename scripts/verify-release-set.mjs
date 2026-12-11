@@ -1,5 +1,5 @@
 // Validates the COMPLETE multi-platform VSIX set before any marketplace upload.
-// Usage: node scripts/verify-release-set.mjs [directory] [targets...] (default: win32-x64 linux-x64)
+// Usage: node scripts/verify-release-set.mjs [directory] [targets...] (default: win32-x64 linux-x64 darwin-arm64)
 import { createHash } from "node:crypto";
 import { createRequire } from "node:module";
 import { readFileSync, readdirSync, existsSync } from "node:fs";
@@ -9,7 +9,7 @@ const require = createRequire(import.meta.url);
 const JSZip = require("jszip");
 const root = resolve(import.meta.dirname, "..");
 const dir = resolve(process.argv[2] ?? join(root, "dist-vsix"));
-const targets = process.argv.slice(3).length ? process.argv.slice(3) : ["win32-x64", "linux-x64"];
+const targets = process.argv.slice(3).length ? process.argv.slice(3) : ["win32-x64", "linux-x64", "darwin-arm64"];
 const version = JSON.parse(readFileSync(join(root, "package.json"), "utf8")).version;
 const extension = JSON.parse(readFileSync(join(root, "extensions", "codemcp", "package.json"), "utf8"));
 if (version !== extension.version) throw new Error("Root and extension versions differ");

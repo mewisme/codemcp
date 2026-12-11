@@ -56,15 +56,31 @@ jobs:
           echo "tag=$RELEASE_TAG" >> "$GITHUB_OUTPUT"
           echo "version=$VERSION" >> "$GITHUB_OUTPUT"
           echo "commit=$TAG_SHA" >> "$GITHUB_OUTPUT"
-      - name: Require successful vscode-ci push run for the same commit
+      - name: Require a successful vscode-ci run for the tagged commit
         shell: bash
         env:
           GH_TOKEN: ${{ github.token }}
           COMMIT: ${{ steps.check.outputs.commit }}
         run: |
           set -euo pipefail
-          PASSED_SHAS="$(gh api "repos/${GITHUB_REPOSITORY}/actions/workflows/vscode-ci.yml/runs?head_sha=${COMMIT}&event=push&per_page=100" --jq '.workflow_runs[] | select(.conclusion == "success") | .head_sha')"
-          printf '%s\n' "$PASSED_SHAS" | grep -Fqx -- "$COMMIT" || { echo "::error::vscode-ci must pass on the exact tagged SHA before release"; exit 1; }
+          # vscode-ci does not run for a push that only touches the paths below, so such a commit is accepted when its nearest
+          # ancestor with a green push run differs from it ONLY in those paths.
+          IGNORED='^(CHANGELOG\.md|CONTRIBUTING\.md|CODE_OF_CONDUCT\.md|SECURITY\.md|SUPPORT\.md|\.local/.*|\.github/ISSUE_TEMPLATE/.*|\.github/CODEOWNERS)$'
+          GREEN="$(gh api "repos/${GITHUB_REPOSITORY}/actions/workflows/vscode-ci.yml/runs?branch=vscode&event=push&status=success&per_page=100" --jq '.workflow_runs[].head_sha')"
+          BASE=""
+          for sha in $(git rev-list --first-parent -n 200 "$COMMIT"); do
+            if printf '%s\n' "$GREEN" | grep -Fqx -- "$sha"; then BASE="$sha"; break; fi
+          done
+          test -n "$BASE" || { echo "::error::No green vscode-ci run found at or before the tagged commit"; exit 1; }
+          if [ "$BASE" != "$COMMIT" ]; then
+            CHANGED="$(git diff --name-only "$BASE" "$COMMIT")"
+            if printf '%s\n' "$CHANGED" | grep -Ev "$IGNORED" | grep -q .; then
+              echo "::error::Files outside the CI-ignored set changed since the last green commit $BASE:"
+              printf '%s\n' "$CHANGED" | grep -Ev "$IGNORED"
+              exit 1
+            fi
+            echo "Tagged commit differs from green $BASE only in CI-ignored paths"
+          fi
       - uses: pnpm/action-setup@b906affcce14559ad1aafd4ab0e942779e9f58b1 # v4
       - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4
         with:
@@ -87,6 +103,8 @@ jobs:
             target: win32-x64
           - os: ubuntu-latest
             target: linux-x64
+          - os: macos-latest
+            target: darwin-arm64
     permissions:
       contents: read
     steps:
@@ -125,16 +143,16 @@ jobs:
       - name: VS Code host integration (Linux)
         if: runner.os == 'Linux'
         run: xvfb-run -a pnpm run test:host
-      - name: VS Code host integration (Windows)
-        if: runner.os == 'Windows'
+      - name: VS Code host integration (Windows, macOS)
+        if: runner.os != 'Linux'
         run: pnpm run test:host
       - run: pnpm run package
       - run: pnpm run verify:vsix
       - name: Clean VSIX install (Linux)
         if: runner.os == 'Linux'
         run: xvfb-run -a node integration-tests/smoke.mjs
-      - name: Clean VSIX install (Windows)
-        if: runner.os == 'Windows'
+      - name: Clean VSIX install (Windows, macOS)
+        if: runner.os != 'Linux'
         run: node integration-tests/smoke.mjs
       - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
         with:
@@ -163,7 +181,7 @@ jobs:
         with:
           toolchain: 1.100.1
       - run: pnpm install --frozen-lockfile
-      - name: Download the two target-specific VSIX artifacts
+      - name: Download the target-specific VSIX artifacts
         env:
           GH_TOKEN: ${{ github.token }}
         shell: bash
@@ -172,6 +190,7 @@ jobs:
           mkdir -p dist-vsix
           gh run download "$GITHUB_RUN_ID" -n release-vsix-win32-x64 -D dist-vsix
           gh run download "$GITHUB_RUN_ID" -n release-vsix-linux-x64 -D dist-vsix
+          gh run download "$GITHUB_RUN_ID" -n release-vsix-darwin-arm64 -D dist-vsix
       - run: pnpm run verify:vsix
       - run: node scripts/verify-release-set.mjs
       - name: Aggregate checksums, SBOM, manifest and release notes
@@ -237,7 +256,7 @@ jobs:
         shell: bash
         run: |
           set -euo pipefail
-          pnpm exec vsce publish --oidc --packagePath "dist-vsix/codemcp-${RELEASE_VERSION}-win32-x64.vsix" "dist-vsix/codemcp-${RELEASE_VERSION}-linux-x64.vsix"
+          pnpm exec vsce publish --oidc --packagePath "dist-vsix/codemcp-${RELEASE_VERSION}-win32-x64.vsix" "dist-vsix/codemcp-${RELEASE_VERSION}-linux-x64.vsix" "dist-vsix/codemcp-${RELEASE_VERSION}-darwin-arm64.vsix"
       - name: Bootstrap Open VSX once (v0.1.0-vsc only, one-time PAT)
         if: needs.preflight.outputs.tag == 'v0.1.0-vsc'
         env:
@@ -247,7 +266,7 @@ jobs:
         run: |
           set -euo pipefail
           test -n "$OVSX_PAT" || { echo "::error::Set the protected environment secret OVSX_BOOTSTRAP_PAT for the first release"; exit 1; }
-          for target in win32-x64 linux-x64; do
+          for target in win32-x64 linux-x64 darwin-arm64; do
             npx --yes ovsx@1.4.0 publish "dist-vsix/codemcp-${RELEASE_VERSION}-${target}.vsix"
           done
       - name: Publish to Open VSX (OIDC for subsequent releases)
@@ -257,7 +276,7 @@ jobs:
         shell: bash
         run: |
           set -euo pipefail
-          for target in win32-x64 linux-x64; do
+          for target in win32-x64 linux-x64 darwin-arm64; do
             env -u OVSX_PAT npx --yes ovsx@1.4.0 publish "dist-vsix/codemcp-${RELEASE_VERSION}-${target}.vsix" --trusted-publishing
           done
 
