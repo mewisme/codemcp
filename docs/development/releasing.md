@@ -67,7 +67,8 @@ The `versions:set` command modifies files; commit those changes and obtain a gre
 
 ## Failure recovery
 
-- Never delete or move a public tag to rerun publication. Do not republish different VSIX bytes under the same version.
+- Never delete or move a tag once ANY registry or the GitHub Release has the version. Only when the run failed before the first upload and both registries and the Releases page are verified empty for that version may the tag be recreated on a fixed commit (the bootstrap steps depend on the exact tag `v0.1.0-vsc`).
+- Never rerun publication by moving a tag that already published. Do not republish different VSIX bytes under the same version.
 - If Microsoft succeeded but Open VSX did not, or vice versa, record the exact target/platform state and reconcile in a controlled workflow. The current workflow deliberately fails rather than pretending a multi-marketplace publish is atomic.
 - `--skip-duplicate` is not used as a blanket recovery: skipping an existing version without checking its bytes could conceal a mismatch.
 - If a release needs correction, publish a new patch version with a new `-vsc` tag.
