@@ -40,6 +40,9 @@ Machine scope means the value is read from user (machine) settings and is not ta
 | `codemcp.eval.python.enabled` | boolean | `true` | machine | Allow `eval` to run Python. Off stops Python kernels. CodeMCP never installs Python |
 | `codemcp.eval.python.interpreter` | string | `""` | machine | Full path of the Python to use; empty finds one automatically. When set it is the only candidate and is checked when Python is used |
 | `codemcp.ast.downloadGrammars` | boolean | `true` | machine | Allow `ast_grammar_install` (after approval) to download a pinned WebAssembly grammar ([tools.md](tools.md)) |
+| `codemcp.logs.enabled` | boolean | `true` | machine | Keep a masked log of the input and output of each command, process, test run and eval cell, so you can open it in the editor ([permissions-and-operations.md](../guides/permissions-and-operations.md#execution-logs)). Off stops new logs; existing ones stay until cleared or expired. Never given to AI tools |
+| `codemcp.logs.autoCleanup` | boolean | `true` | machine | Remove the log of a finished run on its own once its retention time has passed (checked every minute). Off: finished logs stay until cleared; only the count and size limits remove older ones. Clearing by hand always works |
+| `codemcp.logs.retentionHours` | integer 1–168 | `24` | machine | Hours the log of a finished run is kept. The log of a run that is still going is never removed |
 
 ### Deprecated and ignored
 
@@ -80,7 +83,7 @@ Every command is prefixed `CodeMCP:` in the Command Palette. The identifiers are
 | Area | Command identifiers |
 | --- | --- |
 | Status and workspace | `codemcp.showStatus`, `codemcp.controlCenter.open`, `codemcp.pickWorkspace`, `codemcp.activateHere`, `codemcp.deactivate`, `codemcp.reconcile`, `codemcp.restartGateway`, `codemcp.views.refresh`, `codemcp.diagnostics.copy`, `codemcp.settings.open` |
-| Operations and permissions | `codemcp.operations.show`, `codemcp.operations.stop`, `codemcp.operations.stopEligibleAndDeactivate`, `codemcp.permissions.setMode`, `codemcp.permissions.reset` |
+| Operations and permissions | `codemcp.operations.show`, `codemcp.operations.stop`, `codemcp.operations.stopEligibleAndDeactivate`, `codemcp.terminals.open`, `codemcp.terminals.cleanup`, `codemcp.logs.open`, `codemcp.logs.clear`, `.clearWorkspace`, `.clearAll`, `codemcp.permissions.setMode`, `codemcp.permissions.reset` |
 | Runtimes | `codemcp.runtimes.retry`, `.reinstall`, `.rollback`, `.cleanup`, `.cancelInstall`, `.stopKernel`, `.resetKernel` (the last two are reached from the Runtimes & Assets page only) |
 | Local MCP | `codemcp.localHttp.enable`, `codemcp.localHttp.disable`, `codemcp.mcp.copyConnection` |
 | OpenAI tunnel | `codemcp.openai.setCredential`, `.removeCredential`, `.enable`, `.disable`, `.test`, `.reconnect` |

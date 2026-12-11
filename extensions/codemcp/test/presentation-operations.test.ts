@@ -286,7 +286,7 @@ describe("the Overview and the sidebar share one set of summaries", () => {
     expect(JSON.stringify(workspaceRows(st))).not.toMatch(/mew|id_rsa/);
   });
   it("each page asks only for the facts it shows", () => {
-    expect(topicsFor("operations").sort()).toEqual(["approvals", "operations"]);
+    expect(topicsFor("operations").sort()).toEqual(["approvals", "logs", "operations"]);
     expect(topicsFor("permissions")).toEqual(["policy"]);
     expect(topicsFor("overview")).toEqual(expect.arrayContaining(["operations", "policy", "approvals"]));
     expect(topicsFor("providers")).not.toContain("operations");

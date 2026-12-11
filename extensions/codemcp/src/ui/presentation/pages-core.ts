@@ -8,6 +8,7 @@ import type { Block, Cell, GridRow } from "./blocks.js";
 import { CATEGORIES, agoBare, categoryHelp, categoryWord, fullControlWarning, kindWord, modeFallbacks, plain, verdictWord } from "./copy.js";
 import type { ViewState } from "./pages.js";
 import { operationsView, policyView, type OperationRow } from "./selectors.js";
+import { clearLogsButtons, logOf, logsBlocks, openLogButton } from "./logs-blocks.js";
 
 const MAX_ROWS = 100;
 const diagnosticsButton = (): Button => ({ label: tr("Open diagnostics"), icon: "pulse", route: "diagnostics" });
@@ -32,7 +33,7 @@ function stopButton(r: OperationRow): Button {
   return b;
 }
 
-function detailBlocks(r: OperationRow): Block[] {
+function detailBlocks(r: OperationRow, st: UiState): Block[] {
   const blocks: Block[] = [{ t: "heading", text: tr("Details: {0}", r.title), level: 3 }];
   blocks.push({ t: "facts", items: [
     { k: tr("Operation id"), v: r.id },
@@ -53,6 +54,8 @@ function detailBlocks(r: OperationRow): Block[] {
   if (!r.terminal) actions.push(stopButton(r));
   // Only runs that have a terminal: a command call, a process or a test. Showing it never changes the run.
   if (hasTerminal(r)) actions.push({ label: tr("Open terminal"), icon: "terminal", action: "terminal.open", target: r.id });
+  const log = logOf(st.logs?.logs, r);
+  if (log) actions.push(openLogButton(log));
   if (actions.length > 0) blocks.push({ t: "buttons", label: tr("Operation actions"), items: actions });
   if (r.unknown) blocks.push({ t: "text", tone: "error", text: tr("CodeMCP lost track of how this ended. Check it yourself, outside CodeMCP. Only then use Reconcile workspace…, which asks you to confirm.") });
   return blocks;
@@ -81,7 +84,7 @@ export function operationsPage(st: UiState, v: ViewState): Block[] {
       : view.eligible === 0 ? tr("None of the {0} blocking operations can be stopped by CodeMCP.", view.blocking)
       : undefined;
     if (why) stopAll.disabledReason = why;
-    blocks.push({ t: "buttons", label: tr("Operations actions"), items: [stopAll, { label: tr("Clean up completed terminals"), icon: "clear-all", action: "terminals.cleanup" }, { label: tr("Refresh"), icon: "refresh", action: "data.refresh" }] });
+    blocks.push({ t: "buttons", label: tr("Operations actions"), items: [stopAll, { label: tr("Clean up completed terminals"), icon: "clear-all", action: "terminals.cleanup" }, ...clearLogsButtons(st.logs), { label: tr("Refresh"), icon: "refresh", action: "data.refresh" }] });
     blocks.push({ t: "text", small: true, text: tr("Terminals only show a run. Cleaning them up closes finished ones that nothing needs; it never stops a run, and it keeps the one you are looking at, pinned ones, and any whose end is not verified.") });
 
     const kindCount = (k: string): number => (k === "all" ? view.rows.length : view.rows.filter((r) => r.kind === k).length);
@@ -91,16 +94,20 @@ export function operationsPage(st: UiState, v: ViewState): Block[] {
 
     const shown = view.rows.filter((r) => (v.opKind === "all" || r.kind === v.opKind) && (v.opState === "all" || groupOf(r) === v.opState));
     const cell = (text: string, extra: Partial<Cell> = {}): Cell => ({ text, ...extra });
-    const rows: GridRow[] = shown.slice(0, MAX_ROWS).map((r): GridRow => ({
-      id: r.id,
-      selected: r.id === v.selectedOperation,
-      select: { label: r.title, action: "ui.operation.select", target: r.id },
-      cells: [
-        cell(r.title, { strong: true }), cell(r.kindLabel), cell(r.caller), cell(r.ingress),
-        cell(r.stateLabel, { icon: r.icon, tone: r.tone }), cell(r.duration), cell(r.cancellation), cell(r.confirmation, { icon: r.confirmed ? "check" : "circle-outline" }),
-      ],
-      ...(r.terminal && !r.unknown ? {} : { actions: [stopButton(r)] }),
-    }));
+    const rows: GridRow[] = shown.slice(0, MAX_ROWS).map((r): GridRow => {
+      const log = logOf(st.logs?.logs, r);
+      const actions = [...(r.terminal && !r.unknown ? [] : [stopButton(r)]), ...(log ? [openLogButton(log)] : [])];
+      return {
+        id: r.id,
+        selected: r.id === v.selectedOperation,
+        select: { label: r.title, action: "ui.operation.select", target: r.id },
+        cells: [
+          cell(r.title, { strong: true }), cell(r.kindLabel), cell(r.caller), cell(r.ingress),
+          cell(r.stateLabel, { icon: r.icon, tone: r.tone }), cell(r.duration), cell(r.cancellation), cell(r.confirmation, { icon: r.confirmed ? "check" : "circle-outline" }),
+        ],
+        ...(actions.length > 0 ? { actions } : {}),
+      };
+    });
     blocks.push({
       t: "grid", label: tr("Operations"), head: [tr("Operation"), tr("Kind"), tr("Caller"), tr("Reached through"), tr("State"), tr("Time"), tr("Cancellation"), tr("Confirmed")], rows,
       empty: view.rows.length === 0
@@ -110,7 +117,7 @@ export function operationsPage(st: UiState, v: ViewState): Block[] {
     if (shown.length > MAX_ROWS) blocks.push({ t: "text", small: true, text: tr("Showing {0} of {1}.", MAX_ROWS, shown.length) });
     else if (view.total > view.rows.length) blocks.push({ t: "text", small: true, text: tr("Showing the newest {0} of {1}.", view.rows.length, view.total) });
     const selected = view.rows.find((r) => r.id === v.selectedOperation);
-    if (selected) blocks.push(...detailBlocks(selected));
+    if (selected) blocks.push(...detailBlocks(selected, st));
   }
 
   blocks.push({ t: "heading", text: tr("Approvals waiting"), level: 2 });
@@ -125,6 +132,7 @@ export function operationsPage(st: UiState, v: ViewState): Block[] {
     });
     if (pending.length > 0) blocks.push({ t: "text", small: true, text: tr("Answer in the editor's prompt. This list shows metadata only; the full request is in the prompt.") });
   }
+  blocks.push(...logsBlocks(st));
   return blocks;
 }
 

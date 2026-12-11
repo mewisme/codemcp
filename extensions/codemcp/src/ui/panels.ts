@@ -24,6 +24,7 @@ import { runtimeAction, type RuntimesFlowDeps } from "./runtimes-flow.js";
 import type { RuntimeAction } from "../workspace/runtimes-facts.js";
 import { chooseMode, setMode, stopOperation, type Choice, type FlowDeps as OpsFlowDeps } from "./operations-flow.js";
 import { choosePick, confirmPick, vscodeFlowUi } from "./flow-vscode.js";
+import { registerLogs } from "./logs.js";
 import type { Snapshot } from "./status.js";
 import { closeFinishedChats, copyPrompt, openPrivateChat, pasteReply, providerDisconnect, providerDone, providerForget, providerLogin, providerVerify, type FlowDeps, type ProviderRef, type TaskRef } from "./task-flow.js";
 
@@ -237,6 +238,7 @@ export function registerPanels(context: vscode.ExtensionContext, d: PanelDeps): 
   };
   const active = (r: AgentRow): boolean => ["queued", "starting", "working", "awaiting_login", "needs_user_action"].includes(r.state);
 
+  registerLogs(context, { host: d.host, ui: ops.ui, refresh: () => store.fetch(["logs"]) });
   context.subscriptions.push(
     store,
     watch,

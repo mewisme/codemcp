@@ -574,6 +574,30 @@
         "title": "%command.terminals.cleanup.title%",
         "category": "%command.category%",
         "icon": "$(clear-all)"
+      },
+      {
+        "command": "codemcp.logs.open",
+        "title": "%command.logs.open.title%",
+        "category": "%command.category%",
+        "icon": "$(output)"
+      },
+      {
+        "command": "codemcp.logs.clear",
+        "title": "%command.logs.clear.title%",
+        "category": "%command.category%",
+        "icon": "$(trash)"
+      },
+      {
+        "command": "codemcp.logs.clearWorkspace",
+        "title": "%command.logs.clearWorkspace.title%",
+        "category": "%command.category%",
+        "icon": "$(trash)"
+      },
+      {
+        "command": "codemcp.logs.clearAll",
+        "title": "%command.logs.clearAll.title%",
+        "category": "%command.category%",
+        "icon": "$(trash)"
       }
     ],
     "configuration": [
@@ -894,6 +918,26 @@
             "default": true,
             "scope": "machine",
             "description": "%config.terminal.cleanup.onDeactivate.description%"
+          },
+          "codemcp.logs.enabled": {
+            "type": "boolean",
+            "default": true,
+            "scope": "machine",
+            "description": "%config.logs.enabled.description%"
+          },
+          "codemcp.logs.autoCleanup": {
+            "type": "boolean",
+            "default": true,
+            "scope": "machine",
+            "description": "%config.logs.autoCleanup.description%"
+          },
+          "codemcp.logs.retentionHours": {
+            "type": "integer",
+            "default": 24,
+            "minimum": 1,
+            "maximum": 168,
+            "scope": "machine",
+            "description": "%config.logs.retentionHours.description%"
           }
         },
         "order": 6

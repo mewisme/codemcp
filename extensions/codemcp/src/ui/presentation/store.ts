@@ -7,14 +7,14 @@ import { sanitizeDiagnostic } from "@codemcp/protocol";
 import { redactReport } from "../models.js";
 import { PAGE_LIMIT, parseManagedAgent, parseManagedAgentPage, parseManagedStatus } from "../managed.js";
 import { parseGrantPage, parseOAuthStatus, PAGE_SIZE, type OAuthTestResult } from "../oauth.js";
-import type { AgentRow, AuditRow, BrowserStatus, Features, GatewayApproval, GatewayInfo, CapabilitiesFacts, ChangesFacts, MemoryRow, OperationView, OperationsFacts, PolicyFacts, ProviderRow, SkillRow, UiState, WorkOverview, ApprovalRecord, Pending } from "../models.js";
+import type { AgentRow, AuditRow, BrowserStatus, Features, GatewayApproval, GatewayInfo, CapabilitiesFacts, ChangesFacts, LogsFacts, MemoryRow, OperationView, OperationsFacts, PolicyFacts, ProviderRow, SkillRow, UiState, WorkOverview, ApprovalRecord, Pending } from "../models.js";
 import type { Snapshot } from "../status.js";
 import type { RuntimesFacts } from "../../workspace/runtimes-facts.js";
 
-export type Topic = "info" | "providers" | "agents" | "work" | "changes" | "capabilities" | "audit" | "skills" | "memory" | "operations" | "policy" | "approvals" | "oauth" | "oauthGrants" | "managed" | "managedDetail" | "runtimes";
-export const TOPICS: readonly Topic[] = ["info", "providers", "agents", "work", "changes", "capabilities", "audit", "skills", "memory", "operations", "policy", "approvals", "oauth", "oauthGrants", "managed", "managedDetail", "runtimes"];
+export type Topic = "info" | "providers" | "agents" | "work" | "changes" | "capabilities" | "audit" | "skills" | "memory" | "operations" | "policy" | "approvals" | "oauth" | "oauthGrants" | "managed" | "managedDetail" | "runtimes" | "logs";
+export const TOPICS: readonly Topic[] = ["info", "providers", "agents", "work", "changes", "capabilities", "audit", "skills", "memory", "operations", "policy", "approvals", "oauth", "oauthGrants", "managed", "managedDetail", "runtimes", "logs"];
 /** How often a visible topic is asked again (milliseconds). Nothing is polled while nothing shows it. */
-export const CADENCE: Record<Topic, number> = { agents: 3000, providers: 5000, info: 5000, work: 5000, changes: 3000, capabilities: 15000, audit: 5000, skills: 15000, memory: 15000, operations: 3000, policy: 15000, approvals: 5000, oauth: 5000, oauthGrants: 5000, managed: 5000, managedDetail: 3000, runtimes: 3000 };
+export const CADENCE: Record<Topic, number> = { agents: 3000, providers: 5000, info: 5000, work: 5000, changes: 3000, capabilities: 15000, audit: 5000, skills: 15000, memory: 15000, operations: 3000, policy: 15000, approvals: 5000, oauth: 5000, oauthGrants: 5000, managed: 5000, managedDetail: 3000, runtimes: 3000, logs: 3000 };
 
 export interface StoreDeps {
   snapshot(): Snapshot;
@@ -51,6 +51,7 @@ type Data = {
   managedAgents?: UiState["managedAgents"]; managedAgentsError?: string;
   managedDetail?: UiState["managedDetail"]; managedDetailError?: string;
   runtimes?: UiState["runtimes"]; runtimesError?: string;
+  logs?: LogsFacts; logsError?: string;
 };
 
 export class PresentationStore {
@@ -222,6 +223,7 @@ export class PresentationStore {
       case "managed": return ["managed", "managedError", "managedAgents", "managedAgentsError"];
       case "managedDetail": return ["managedDetail", "managedDetailError"];
       case "runtimes": return ["runtimes", "runtimesError"];
+      case "logs": return ["logs", "logsError"];
     }
   }
 
@@ -244,6 +246,7 @@ export class PresentationStore {
       case "managed": return { managedError: why };
       case "managedDetail": return { managedDetailError: why };
       case "runtimes": return { runtimesError: why };
+      case "logs": return { logsError: why };
     }
   }
 
@@ -314,6 +317,10 @@ export class PresentationStore {
         }
       }
       case "runtimes": return { runtimes: (await this.d.host("inspect.runtimes", {})) as unknown as RuntimesFacts };
+      case "logs": {
+        const r = await this.d.host("inspect.logs", {});
+        return { logs: { enabled: r["enabled"] !== false, currentWorkspace: typeof r["currentWorkspace"] === "string" ? r["currentWorkspace"] : null, autoCleanup: r["autoCleanup"] !== false, retentionMs: typeof r["retentionMs"] === "number" ? r["retentionMs"] : 24 * 60 * 60_000, logs: Array.isArray(r["logs"]) ? (r["logs"] as LogsFacts["logs"]) : [] } };
+      }
       case "managedDetail": {
         const id = this.managedSelected;
         if (id === undefined) return {};

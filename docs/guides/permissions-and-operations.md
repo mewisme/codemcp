@@ -106,6 +106,34 @@ auto`, the mode, no arguments), and stopping one's own work never asks in any mo
 it ends every session grant. A prompt that is open when the mode changes is not approved by the change; and a mode that
 now refuses wins over an answer that arrives afterwards. Choosing Full Control needs the person's explicit confirmation.
 
+## Execution logs
+
+Everything a command, process, test run or eval cell is given (the command, the cell source, stdin) and writes to stdout and stderr is also kept as a **log**, one per run, in a
+private folder on the workspace host (`globalStorage/.../scratch/exec-logs/`, files `0600`). A log is a copy: it holds only the
+text CodeMCP already masked (secrets are masked per stream, also across chunks), never raw output, and it is independent of the
+terminal that shows the run. A terminal is only a display: closing or cleaning terminals never touches a log, and removing a
+log never touches a run or a terminal.
+
+- **Open a log.** On the Operations page every process, test run, command and eval row that has a log has an **Open log**
+  button next to **Open terminal**, and a **Logs** section lists the newest logs with kind, state, how it ended, size and age.
+  The Command Palette has **CodeMCP: Open Execution Log** (a Quick Pick of the newest logs). A log opens read-only in the editor
+  group beside the one you work in, without taking the focus. While the run is going the document refreshes about once a second
+  and only when the text changed; it stops when the run ended, when the tab is not visible or when it is closed.
+- **Two clean buttons.** **Clear logs of this workspace** and **Clear logs of all workspaces** (Operations page, and
+  **CodeMCP: Clear Execution Logs of This Workspace / of All Workspaces**; **CodeMCP: Clear Execution Logs…** offers both with
+  counts) remove stored logs at once and say how many. "This workspace" is the one active in this window; logs of other
+  workspaces are listed after it, labelled "Another workspace" (their identities are not shown). No confirmation is asked
+  because a log is only a copy of input and output: it never stops a run, a log of a run that is still going starts again from
+  empty and keeps recording, and open log documents show a one-line note instead of stale text.
+- **Retention and limits.** A finished run's log is removed on its own `codemcp.logs.retentionHours` after the run ended
+  (default 24, 1 to 168; checked every minute; the Operations page shows "Removed in" per log). `codemcp.logs.autoCleanup`
+  (default on) turns that off: logs then stay until you clear them and only the count and size limits remove older ones.
+  A running run's log is never removed. A log is capped at 8 MiB (the log says when output was left out) and the total
+  is bounded. The folder is also removed when the host closes. `codemcp.logs.enabled` (default on) turns recording off for new
+  runs; the Operations page then says logging is off and points at the setting.
+- **Not exposed to tools.** Logs are for the person in the editor. No MCP tool lists or reads them and they are not part of any
+  tool result; an AI client still reads a run's output only through the tools it was given (`process_output`, `artifact_read`).
+
 ## Change map
 
 | Area | Files |
@@ -116,6 +144,7 @@ now refuses wins over an answer that arrives afterwards. Choosing Full Control n
 | host side | `extensions/codemcp/src/workspace/{operations,processes,debug,host}.ts` (`operations_snapshot`, `operations_stop`, `host.cancel`) |
 | approvals | `extensions/codemcp/src/ui/{approvals,approval-detail,approval-vscode,approval-preview,approval-preview-vscode}.ts`, `webview/approval-detail.ts` |
 | Control Center | `extensions/codemcp/src/ui/presentation/*`, `control-center.ts`, `panels.ts` |
+| execution logs | `extensions/codemcp/src/workspace/exec-log.ts` (store), `src/ui/log-viewer.ts` and `src/ui/logs.ts` (read-only viewer and commands), `src/ui/presentation/logs-blocks.ts` (Operations page) |
 
 ## Managed agents
 

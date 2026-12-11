@@ -486,7 +486,7 @@ export function pageOf(route: Route, st: UiState, v: ViewState, forms: Forms = n
 export function topicsFor(route: Route): Topic[] {
   switch (route) {
     case "overview": return ["agents", "providers", "info", "operations", "policy", "approvals"];
-    case "operations": return ["operations", "approvals"];
+    case "operations": return ["operations", "approvals", "logs"];
     case "permissions": return ["policy"];
     case "agents": return ["agents", "providers"];
     case "managed": return ["managed", "managedDetail"];

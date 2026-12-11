@@ -6,7 +6,7 @@ export const ROUTES = ["overview", "operations", "permissions", "connections", "
 export type Route = (typeof ROUTES)[number];
 export const isRoute = (v: unknown): v is Route => typeof v === "string" && (ROUTES as readonly string[]).includes(v);
 
-export type TargetKind = "agent" | "provider" | "operation" | "mode" | "authMode" | "grant" | "managedAgent" | "change" | "asset" | "kernel";
+export type TargetKind = "agent" | "provider" | "operation" | "mode" | "authMode" | "grant" | "managedAgent" | "change" | "asset" | "kernel" | "log";
 /** The permission presets the gateway knows (`policy.get` lists the same ids); a button may name only one of these. */
 export const MODE_IDS = ["read_only", "ask", "auto_execute", "trusted_workspace", "full_control"] as const;
 export type ModeId = (typeof MODE_IDS)[number];
@@ -26,6 +26,9 @@ export const ACTIONS = {
   "operations.stopEligibleAndDeactivate": cmd("codemcp.operations.stopEligibleAndDeactivate"),
   "terminal.open": cmd("codemcp.terminals.open", "operation"),
   "terminals.cleanup": cmd("codemcp.terminals.cleanup"),
+  "log.open": cmd("codemcp.logs.open", "log"),
+  "logs.clearWorkspace": cmd("codemcp.logs.clearWorkspace"),
+  "logs.clearAll": cmd("codemcp.logs.clearAll"),
   "change.diff": cmd("codemcp.changes.openDiff", "change"),
   "permissions.setMode": cmd("codemcp.permissions.setMode", "mode"),
   "permissions.reset": cmd("codemcp.permissions.reset"),

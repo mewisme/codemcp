@@ -48,6 +48,17 @@ Legend: **Kept** = non-modal notification; **QP** = converted to a Quick Pick co
 | Close all browser sessions | was modal | pages discarded | open pages are discarded | QP |
 | Open operation terminal, Clean up completed terminals | notification | no (a terminal only shows a run; cleanup closes finished, verified, unpinned terminals that are not in view and never stops a run) | how many were closed and kept, or that the terminal is gone | Kept |
 
+## Execution logs (`src/ui/logs.ts`, rules in `src/ui/log-viewer.ts`)
+
+Reached from the Operations page, the Command Palette and the `codemcp-log:` document it opens beside the editor. A log is only a masked copy of what a run printed, so neither command asks first.
+
+| Purpose | Kind | Destructive | User is told | Decision |
+| --- | --- | --- | --- | --- |
+| Open execution log without an argument (`ops.ui.choose` Quick Pick) | Quick Pick | no | the newest logs with kind, state and age | Native |
+| Open execution log: nothing stored, no logs yet, cleared or expired | notification | no | that the log is gone; the run is not affected | Kept |
+| Clear execution logs of this workspace / of all workspaces (`codemcp.logs.clear` without an argument asks which, as a Quick Pick with counts) | notification | no (removes copies of output; a log of a run still going restarts empty; no run or terminal is touched) | how many logs were removed and how many were emptied | Kept |
+| Command failure (`guard`) | notification | no | `could not <verb>: reason` | Kept |
+
 ## Runtimes & Assets (`src/ui/runtimes-flow.ts`, commands in `src/ui/panels.ts`)
 
 Reached from the Runtimes & Assets page and the Command Palette ([guide](../guides/runtimes-and-assets.md)); `runtimes-flow.ts` has no editor

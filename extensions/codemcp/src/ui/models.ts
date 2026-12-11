@@ -6,6 +6,10 @@ import type { ManagedAgent, ManagedAgentPage, ManagedStatus } from "./managed.js
 import type { GrantPage, LocalAuth, OAuthStatus, OAuthTestResult } from "./oauth.js";
 import { tr } from "../i18n.js";
 import type { RuntimesFacts } from "../workspace/runtimes-facts.js";
+import type { LogInfo } from "../workspace/exec-log.js";
+
+/** What `inspect.logs` answers: whether new runs are being logged, the active workspace, and the logs kept so far, newest first. */
+export interface LogsFacts { enabled: boolean; /** The workspace this window has active (never shown); a log is "this workspace's" when its `workspace` equals it. */ currentWorkspace: string | null; /** Whether finished logs are removed automatically after `retentionMs`. */ autoCleanup: boolean; retentionMs: number; logs: LogInfo[] }
 
 /** What a component can honestly be. `unsupported` = cannot work here; `notConfigured` = never set up. */
 export type Health = "connected" | "degraded" | "blocked" | "inactive" | "unsupported" | "notConfigured";
@@ -287,6 +291,9 @@ export interface UiState {
   /** `inspect.runtimes` of the workspace host; the error is why it could not be read. */
   runtimes?: RuntimesFacts | undefined;
   runtimesError?: string | undefined;
+  /** `inspect.logs` of the workspace host: whether logging is on, and the logs of this window's runs (newest first). */
+  logs?: LogsFacts | undefined;
+  logsError?: string | undefined;
   approvals: { pending: Pending[]; history: ApprovalRecord[] };
   features: Features;
   now: number;

@@ -145,6 +145,10 @@
   "config.eval.python.interpreter.description": "Đường dẫn đầy đủ của chương trình Python cần dùng. Để trống sẽ tự tìm (môi trường đang hoạt động, .venv của dự án, rồi Python của hệ thống). Đường dẫn được kiểm tra khi dùng Python; trang Runtimes & Assets hiển thị kết quả.",
   "command.terminals.open.title": "Mở terminal của thao tác",
   "command.terminals.cleanup.title": "Dọn các terminal đã hoàn tất",
+  "command.logs.open.title": "Mở nhật ký thực thi",
+  "command.logs.clear.title": "Xóa các nhật ký thực thi…",
+  "command.logs.clearWorkspace.title": "Xóa nhật ký thực thi của không gian làm việc này",
+  "command.logs.clearAll.title": "Xóa nhật ký thực thi của mọi không gian làm việc",
   "config.section.4.title": "CodeMCP: Thực thi",
   "config.terminal.cleanup.enabled.description": "Tự động đóng terminal của các lệnh đã kết thúc khi có nhiều hơn giới hạn hoặc đã cũ hơn thời gian bên dưới. Terminal của lệnh đang chạy, terminal bạn đang xem và terminal mà việc kết thúc chưa được xác minh sẽ không bao giờ bị đóng.",
   "config.terminal.cleanup.maxCompleted.description": "Số terminal của các lệnh đã kết thúc được phép giữ mở. Terminal cũ nhất có thể đóng sẽ được đóng trước; nếu chưa có terminal nào đóng được thì giới hạn bị vượt cho đến lần kiểm tra sau.",
@@ -155,5 +159,8 @@
   "config.terminal.reveal.onError": "Hiển thị khi lệnh thất bại, hết thời gian hoặc không xác minh được kết thúc.",
   "config.terminal.reveal.first": "Chỉ hiển thị terminal của lệnh đầu tiên trong phiên này.",
   "config.terminal.reveal.always": "Hiển thị terminal của mọi lệnh.",
-  "config.terminal.cleanup.onDeactivate.description": "Đóng terminal của các lệnh đã kết thúc khi CodeMCP ngừng kích hoạt. Các lệnh đang chạy không bị ảnh hưởng."
+  "config.terminal.cleanup.onDeactivate.description": "Đóng terminal của các lệnh đã kết thúc khi CodeMCP ngừng kích hoạt. Các lệnh đang chạy không bị ảnh hưởng.",
+  "config.logs.enabled.description": "Giữ một nhật ký riêng về mọi thứ mỗi lệnh, tiến trình, lượt chạy kiểm thử và ô eval đã ghi ra stdout và stderr (bí mật đã được che), để bạn đọc trong trình soạn thảo. Tắt mục này sẽ ngừng tạo nhật ký mới; nhật ký hiện có vẫn còn cho đến khi bạn xóa hoặc chúng hết hạn. Nhật ký không bao giờ được đưa cho các công cụ AI.",
+  "config.logs.autoCleanup.description": "Tự động xóa nhật ký của lượt chạy đã kết thúc khi hết thời gian lưu giữ (kiểm tra mỗi phút). Tắt: nhật ký đã kết thúc được giữ cho đến khi bạn xóa; chỉ giới hạn về số lượng và dung lượng mới xóa các nhật ký cũ. Xóa thủ công luôn hoạt động.",
+  "config.logs.retentionHours.description": "Số giờ nhật ký của một lượt chạy đã kết thúc được giữ trước khi bị xóa (1 đến 168). Nhật ký của lượt chạy đang chạy không bao giờ bị xóa."
 }
