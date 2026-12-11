@@ -1,6 +1,7 @@
 // What a cell's output becomes: ordered, masked, bounded in memory, spilled to a private artifact when it outgrows the inline
 // window, and never marked complete when something was left out.
 import type { ArtifactInfo, ArtifactWriter } from "../artifacts.js";
+import type { LogHandle } from "../exec-log.js";
 import { StreamMasker, maskSecrets } from "../redact.js";
 import type { EvalDisplay } from "./types.js";
 
@@ -126,8 +127,11 @@ export class OutputCollector {
 
   private readonly spilledImages: { index: number; writer: ArtifactWriter; mime: string; bytes: number }[] = [];
 
-  /** `images` makes a writer for an image that does not fit inline (undefined: no artifact store, such an image is left out and said so). */
-  constructor(private readonly secrets: string[], private readonly spill: ArtifactWriter | undefined, private readonly images?: (() => ArtifactWriter) | undefined) {
+  /**
+   * `images` makes a writer for an image that does not fit inline (undefined: no artifact store, such an image is left out and said so).
+   * `log` receives the masked stdout and stderr text exactly as it is collected (displays are not logged); its end is the caller's.
+   */
+  constructor(private readonly secrets: string[], private readonly spill: ArtifactWriter | undefined, private readonly images?: (() => ArtifactWriter) | undefined, private readonly log?: LogHandle | undefined) {
     this.maskOut = new StreamMasker(secrets);
     this.maskErr = new StreamMasker(secrets);
   }
@@ -164,6 +168,7 @@ export class OutputCollector {
 
   private text(stream: "stdout" | "stderr", masked: string): void {
     if (masked === "") return;
+    this.log?.write(stream === "stdout" ? "out" : "err", masked);
     (stream === "stdout" ? this.out : this.err).push(masked);
     this.record({ stream, chars: masked.length });
     this.transcript(stream, masked);

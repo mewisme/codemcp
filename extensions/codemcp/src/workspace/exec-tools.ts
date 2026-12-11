@@ -4,7 +4,9 @@ import { resolveCwd, rootFsPath } from "./cwd.js";
 import { sourceRevisionOf } from "./gitops.js";
 import { resolveTarget, type ToolResult } from "./files.js";
 import { isSensitivePath, splitRelative } from "./fsguard.js";
-import { displayCommand } from "./redact.js";
+import { displayCommand, secretValues } from "./redact.js";
+import { writeLogInput } from "./runner.js";
+import { NO_LOG } from "./exec-log.js";
 import { describeProcess, type ProcessRecord } from "./processes.js";
 import { optimizeOutput, type OutputMode } from "./output-intel.js";
 import { MAX_REPORT_BYTES, parseReport, type ParsedReport, type TestCase } from "./testreport.js";
@@ -46,9 +48,12 @@ async function start(a: Args, c: ToolCtx, env: ExecutionEnvelope, kind: "process
   const backend = shellBackendOf(a);
   if (backend === "embedded" && !c.shellWorker) throw new ProtocolError("UnsupportedCapability", "the embedded shell is not available in this host; use shell: native");
   const sink = c.editor.openTerminal(`CodeMCP ${kind}: ${displayCommand(command, 36)}`, { operationId: env.operationId, callerId: env.callerId, generation: env.activationGeneration });
+  const log = c.execLog?.open({ source: kind, title: displayCommand(command, 160), operationId: env.operationId, generation: env.activationGeneration, workspace: env.workspaceIdentity }) ?? NO_LOG;
+  writeLogInput(log, command, secretValues(process.env));
   try {
-    return supervisor(c).start(env, { kind, command, cwd: dir.cwd, timeoutMs, terminal: sink, spill: c.artifacts?.writer(env, kind), backend, workerBinary: c.shellWorker, meta: { ...meta, root: idx, cwdRel: dir.rel, backend } });
+    return supervisor(c).start(env, { kind, command, cwd: dir.cwd, timeoutMs, terminal: sink, log, spill: c.artifacts?.writer(env, kind), backend, workerBinary: c.shellWorker, meta: { ...meta, root: idx, cwdRel: dir.rel, backend } });
   } catch (e) {
+    log.end(e instanceof ProtocolError ? e.code : "failed"); // nothing started, so nothing else will end this log
     sink.dispose(); // nothing started, so nothing will ever finish this terminal
     throw e;
   }

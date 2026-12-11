@@ -1,4 +1,5 @@
 import { ProtocolError, type ExecutionEnvelope } from "@codemcp/protocol";
+import type { LogHandle } from "./exec-log.js";
 import type { TerminalSink } from "./editor-api.js";
 import type { Termination } from "./proctree.js";
 import type { ArtifactWriter } from "./artifacts.js";
@@ -51,6 +52,8 @@ export interface StartOptions {
   /** Engine for the command text; native when absent. */
   backend?: ShellBackend;
   workerBinary?: string | undefined;
+  /** Where the run's complete masked output goes. The supervisor sets its ref to the record id and ends it exactly once. */
+  log?: LogHandle | undefined;
 }
 
 const MAX_OUTPUT = 512 * 1024;
@@ -114,8 +117,10 @@ export class ProcessSupervisor {
       meta: o.meta ?? {},
       spill: o.spill,
     };
+    o.log?.setRef(record.id);
     const abort = new AbortController();
-    const onData = (chunk: string): void => {
+    const onData = (chunk: string, stream: "out" | "err"): void => {
+      o.log?.write(stream, chunk);
       record.totalChars += chunk.length;
       record.output += chunk;
       if (record.output.length > MAX_OUTPUT) {
@@ -137,12 +142,13 @@ export class ProcessSupervisor {
         record.state = e instanceof ProtocolError && e.code === "Cancelled" ? "cancelled" : "unknown";
       },
     ).finally(() => {
+      const status = record.state === "timed_out" ? "timed out" : record.state === "cancelled" ? "cancelled" : record.exitCode === null ? `terminated by ${record.signal ?? "signal"}` : `exit code ${record.exitCode}`;
+      o.log?.end(status); // first: nothing after it (artifact, terminal) may keep the log open
       void o.spill?.end(); // the run's own result never waits for or depends on the artifact
       record.endedAt = this.now();
       // A pending cancellation is confirmed only when the tree is demonstrably gone. A process that ended by itself
       // (no kill was needed) is gone too; one whose tree could not be verified or still has survivors stays unknown.
       if (record.cancel === "requested" || record.cancel === "signal_sent") record.cancel = record.termination === undefined || record.termination.outcome === "gone" ? "confirmed" : "unknown";
-      const status = record.state === "timed_out" ? "timed out" : record.state === "cancelled" ? "cancelled" : record.exitCode === null ? `terminated by ${record.signal ?? "signal"}` : `exit code ${record.exitCode}`;
       // Never "success" or "failure" for an end that cannot be verified: a state or cancellation that is unknown, or a tree that is not demonstrably gone, is unverified.
       const outcome = record.state === "unknown" || record.cancel === "unknown" || (record.termination !== undefined && record.termination.outcome !== "gone") ? "unverified" : record.state === "exited" && record.exitCode === 0 ? "success" : "failure";
       o.terminal?.finish(`\r\n[CodeMCP] ${status} in ${record.endedAt - record.startedAt} ms`, { outcome });

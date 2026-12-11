@@ -7,6 +7,10 @@ import { rootFsPath } from "./cwd.js";
 import type { ToolResult } from "./files.js";
 import { isSensitivePath, splitRelative } from "./fsguard.js";
 import { parseAdded } from "./review.js";
+import { NO_LOG } from "./exec-log.js";
+import { displayCommand, secretValues } from "./redact.js";
+import { writeLogInput } from "./runner.js";
+import type { ProcessRecord } from "./processes.js";
 
 type Args = Record<string, unknown>;
 const result = (structured: Record<string, unknown>, summary: string): ToolResult => ({ content: [{ type: "text", text: summary }], structuredContent: structured });
@@ -200,7 +204,15 @@ async function runSamples(e: Experiment, label: Label, c: ToolCtx, env: Executio
         label.state = "cancelled";
         return;
       }
-      const rec = c.processes.start(env, { kind: "process", command: e.command, cwd: e.copy.path, timeoutMs: e.timeoutMs, terminal: undefined, meta: { experiment: e.id, label: label.name } });
+      const log = c.execLog?.open({ source: "process", title: `experiment ${label.name}: ${displayCommand(e.command, 120)}`, operationId: env.operationId, generation: env.activationGeneration, workspace: env.workspaceIdentity }) ?? NO_LOG;
+      writeLogInput(log, e.command, secretValues(process.env));
+      let rec: ProcessRecord;
+      try {
+        rec = c.processes.start(env, { kind: "process", command: e.command, cwd: e.copy.path, timeoutMs: e.timeoutMs, terminal: undefined, log, meta: { experiment: e.id, label: label.name } });
+      } catch (err) {
+        log.end(err instanceof ProtocolError ? err.code : "failed"); // nothing started, so the supervisor will never end this log
+        throw err;
+      }
       const done = await c.processes.finished(env, rec.id, e.timeoutMs + 15_000);
       const value = done.state === "exited" && done.exitCode === 0 ? parseMetric(done.output, e.metric.name) : null;
       const ok = value !== null;

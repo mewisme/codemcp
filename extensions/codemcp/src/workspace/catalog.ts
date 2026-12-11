@@ -19,11 +19,12 @@ import { isReadable, readBoundary, readFile, resolveTarget, revisionOf, type Fil
 import { joinUri, splitRelative } from "./fsguard.js";
 import { gitArgs, parseStatus, runGit } from "./git.js";
 import { MIN_OPTIMIZE_BYTES, optimizeOutput, type OutputMode } from "./output-intel.js";
-import { runCommand, type RunOptions } from "./runner.js";
-import { displayCommand } from "./redact.js";
+import { runCommand, writeLogInput, type RunOptions } from "./runner.js";
+import { displayCommand, secretValues } from "./redact.js";
 import type { Termination } from "./proctree.js";
 import type { ShellSessionStore } from "./shell-sessions.js";
 import { artifactRead, type ArtifactStore } from "./artifacts.js";
+import { NO_LOG, type ExecLogStore } from "./exec-log.js";
 import { changesList, type ChangeJournal } from "./changes.js";
 import { gitDraft, type GitDraftStore } from "./drafts.js";
 import { discoverSkills, readSkill } from "./skills.js";
@@ -75,6 +76,8 @@ export interface ToolCtx {
   shellSessions?: ShellSessionStore | undefined;
   /** Complete outputs of long runs, kept privately for paged reads; undefined when the host has no private storage. */
   artifacts?: ArtifactStore | undefined;
+  /** Execution logs: what every command, process, test run and eval cell wrote to stdout and stderr (masked), for the editor user. */
+  execLog?: ExecLogStore | undefined;
   /** Edits applied through the editor adapter, by author (no source text). */
   changes: ChangeJournal;
   /** Commit drafts created by git_draft and consumed by git_commit_plan. */
@@ -374,6 +377,8 @@ async function runCommandTool(a: Args, c: ToolCtx, env: ExecutionEnvelope): Prom
   if (sessionName !== undefined && (backend !== "embedded" || !c.shellSessions)) throw new ProtocolError("InvalidRequest", "session needs shell: embedded and a host that supports persistent sessions");
   const sink = c.editor.openTerminal(`CodeMCP: ${displayCommand(command, 40)}`, { operationId: env.operationId, callerId: env.callerId, generation: env.activationGeneration });
   sink.write(`$ ${command}\r\n`);
+  const log = c.execLog?.open({ source: "command", title: displayCommand(command, 160), operationId: env.operationId, generation: env.activationGeneration, workspace: env.workspaceIdentity, ref: env.operationId }) ?? NO_LOG;
+  writeLogInput(log, command, secretValues(process.env));
   // A session keeps one bash state per caller, activation, root and name; cells run one after the other.
   const run = (o: RunOptions): ReturnType<typeof runCommand> =>
     sessionName !== undefined && c.shellSessions && c.shellWorker
@@ -383,7 +388,8 @@ async function runCommandTool(a: Args, c: ToolCtx, env: ExecutionEnvelope): Prom
   const spill = c.artifacts?.writer(env, "command", mode === "raw" ? undefined : MIN_OPTIMIZE_BYTES);
   const remaining = Math.max(1000, env.deadlineUnixMs - Date.now() - 2000);
   try {
-    const r = await run({ command, cwd, backend, ...(c.shellWorker ? { workerBinary: c.shellWorker } : {}), timeoutMs: Math.min(num(a, "timeoutMs", 120_000), remaining), signal: c.signal, onTermination: (t) => { killed = t; }, onData: (chunk) => { spill?.write(chunk); sink.write(chunk.replace(/\r?\n/g, "\r\n")); } });
+    const r = await run({ command, cwd, backend, ...(c.shellWorker ? { workerBinary: c.shellWorker } : {}), timeoutMs: Math.min(num(a, "timeoutMs", 120_000), remaining), signal: c.signal, onTermination: (t) => { killed = t; }, onData: (chunk, stream) => { log.write(stream, chunk); spill?.write(chunk); sink.write(chunk.replace(/\r?\n/g, "\r\n")); } });
+    log.end(r.timedOut ? "timed out" : r.exitCode === null ? `terminated by ${r.signal ?? "signal"}` : `exit code ${r.exitCode}`);
     await spill?.end();
     const artifact = spill?.describe();
     const stored = artifact !== undefined && artifact.state === "ready" && artifact.complete && !artifact.capped;
@@ -397,6 +403,7 @@ async function runCommandTool(a: Args, c: ToolCtx, env: ExecutionEnvelope): Prom
       structuredContent: { exitCode: r.exitCode, signal: r.signal, timedOut: r.timedOut, durationMs: r.durationMs, truncated: r.truncated, totalBytes: r.totalBytes, ...(artifact && (r.truncated || condensed || artifact.state === "failed") ? { artifact } : r.truncated ? { artifact: { state: "unavailable" } } : {}), output: { requested: shaped.requested, applied: shaped.applied, filterSource: shaped.filterSource, ...(shaped.filterName ? { filterName: shaped.filterName } : {}), ...(shaped.reason ? { reason: shaped.reason } : {}), lossy: shaped.lossy, complete: shaped.complete, originalBytes: shaped.originalBytes, responseBytes: shaped.responseBytes, estimatedTokensBefore: shaped.estimatedTokensBefore, estimatedTokensAfter: shaped.estimatedTokensAfter, ...(shaped.rawMaskedArtifactId ? { rawMaskedArtifactId: shaped.rawMaskedArtifactId } : {}) }, cwd: cwdRel === "" ? "." : cwdRel, root: idx, executionMode: "managed-process-terminal", shell: r.backend, ...(sessionName !== undefined ? { session: sessionName } : {}) },
     };
   } catch (e) {
+    log.end(e instanceof ProtocolError ? e.code : "failed");
     // A run that ended without a trustworthy result, or whose killed tree is not shown to be gone, is never called finished.
     sink.finish(`\r\n[CodeMCP] ${e instanceof ProtocolError ? e.code : "failed"}`, { outcome: (killed !== undefined && killed.outcome !== "gone") || (e instanceof ProtocolError && e.code === "Internal") ? "unverified" : "failure" });
     throw e;

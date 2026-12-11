@@ -34,7 +34,7 @@ export interface CellOptions {
   signal: AbortSignal;
   workerBinary: string;
   env?: NodeJS.ProcessEnv;
-  onData?: (masked: string) => void;
+  onData?: (masked: string, stream: "out" | "err") => void;
   onSpawn?: (pid: number) => void;
 }
 
@@ -171,15 +171,15 @@ class Session {
       let headBytes = 0;
       let tailBuf: Buffer = Buffer.alloc(0);
       let total = 0;
-      const masker = new StreamMasker(secrets);
-      const dec = new TextDecoder("utf-8", { fatal: false });
+      // Per stream, as in the runner: a secret or a character split across chunks of one stream is never completed with the other's bytes.
+      const lanes = { out: { masker: new StreamMasker(secrets), dec: new TextDecoder("utf-8", { fatal: false }) }, err: { masker: new StreamMasker(secrets), dec: new TextDecoder("utf-8", { fatal: false }) } };
       let done: WorkerDone | undefined;
       let timedOut = false;
       let cancelled = false;
       let settled = false;
       let termination: Termination | undefined;
       let grace: NodeJS.Timeout | undefined;
-      const feed = (b: Buffer): void => {
+      const feed = (b: Buffer, stream: "out" | "err"): void => {
         total += b.length;
         if (headBytes < HEAD) {
           const take = b.subarray(0, HEAD - headBytes);
@@ -188,8 +188,9 @@ class Session {
           if (take.length < b.length) tailBuf = Buffer.concat([tailBuf, b.subarray(take.length)]).subarray(-TAIL);
         } else tailBuf = Buffer.concat([tailBuf, b]).subarray(-TAIL);
         if (o.onData) {
-          const out = masker.push(dec.decode(b, { stream: true }));
-          if (out !== "") o.onData(out);
+          const lane = lanes[stream];
+          const out = lane.masker.push(lane.dec.decode(b, { stream: true }));
+          if (out !== "") o.onData(out, stream);
         }
       };
       const cleanup = (): void => {
@@ -204,11 +205,19 @@ class Session {
         settled = true;
         cleanup();
         if (e) return reject(e);
-        if (cancelled) return reject(new ProtocolError("Cancelled", "the command was cancelled"));
-        if (o.onData) {
-          const rest = masker.flush();
-          if (rest !== "") o.onData(rest);
+        const drain = (): void => {
+          if (!o.onData) return;
+          for (const stream of ["out", "err"] as const) {
+            const lane = lanes[stream];
+            const rest = lane.masker.push(lane.dec.decode()) + lane.masker.flush();
+            if (rest !== "") o.onData(rest, stream);
+          }
+        };
+        if (cancelled) {
+          drain();
+          return reject(new ProtocolError("Cancelled", "the command was cancelled"));
         }
+        drain();
         const omitted = Math.max(0, total - headBytes - tailBuf.length);
         const text = Buffer.concat(head).toString("utf8") + (omitted > 0 ? `\n…[${omitted} bytes omitted]…\n` : "") + tailBuf.toString("utf8");
         resolve({ backend: "embedded", exitCode: done?.exitCode ?? null, signal: null, timedOut: timedOut || (done?.timedOut ?? false), durationMs: Date.now() - started, output: maskSecrets(text, secrets), truncated: omitted > 0, totalBytes: total, ...(termination ? { termination } : {}) });
@@ -238,7 +247,8 @@ class Session {
       o.signal.addEventListener("abort", onAbort, { once: true });
       const cell: Cell = {
         push: (f) => {
-          if (f.kind === Kind.Stdout || f.kind === Kind.Stderr) feed(f.payload);
+          if (f.kind === Kind.Stdout) feed(f.payload, "out");
+          else if (f.kind === Kind.Stderr) feed(f.payload, "err");
           else if (f.kind === Kind.Done) {
             try {
               done = parseDone(f.payload);

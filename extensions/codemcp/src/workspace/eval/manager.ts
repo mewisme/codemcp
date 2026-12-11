@@ -7,9 +7,11 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { ProtocolError, type ExecutionEnvelope } from "@codemcp/protocol";
 import type { ArtifactInfo, ArtifactStore } from "../artifacts.js";
+import { NO_LOG, type ExecLogStore } from "../exec-log.js";
 import type { HostResource } from "../operations.js";
 import type { Termination } from "../proctree.js";
 import { maskSecrets, secretValues } from "../redact.js";
+import { writeLogInput } from "../runner.js";
 import { kernelEnv } from "./env.js";
 import type { CellBridge, ToolBridge } from "./bridge.js";
 import { LIMITS, OutputCollector, type Chunk, type OutDisplay } from "./output.js";
@@ -61,6 +63,8 @@ export interface EvalCall {
   /** Whether the call still belongs to the active workspace activation. */
   isCurrent(): boolean;
   artifacts: ArtifactStore | undefined;
+  /** Where the masked stdout and stderr of the cell are kept as an execution log; absent, nothing is logged. */
+  execLog?: ExecLogStore | undefined;
 }
 
 /** What a call to `eval` ends in: a cell state, or `background` when the cell keeps running and the call returns a job. */
@@ -462,7 +466,10 @@ export class EvalManager {
     const cell: ActiveCell = { id: cellId, operationId: env.operationId, title: args.title, language: args.language, startedAt: started, abort, stopReason: undefined, settled: new Promise<void>((r) => (settle = r)), force, termination: undefined, killed: false, killing: undefined, escalating: false };
     const secrets = secretValues(this.baseEnv);
     const spill = call.artifacts?.writer(env, "eval", LIMITS.inlineBytes);
-    const collector = new OutputCollector(secrets, spill, call.artifacts ? () => call.artifacts!.writer(env, "eval-image", 0) : undefined);
+    const firstLine = args.code.split(/\r?\n/).find((l) => l.trim() !== "") ?? "";
+    const log = call.execLog?.open({ source: "eval", title: `${k.runtime} cell: ${maskSecrets((args.title ?? firstLine).replace(/\s+/g, " ").trim(), secrets).slice(0, 120)}`, operationId: env.operationId, generation: env.activationGeneration, workspace: env.workspaceIdentity, ref: cellId }) ?? NO_LOG;
+    writeLogInput(log, args.code, secrets);
+    const collector = new OutputCollector(secrets, spill, call.artifacts ? () => call.artifacts!.writer(env, "eval-image", 0) : undefined, log);
     const notes: NonNullable<EvalOutput["notes"]> = [];
     const isLive = (): boolean => {
       try {
@@ -512,6 +519,9 @@ export class EvalManager {
       result = await Promise.race([run, forced]);
       // A kill started by a stop or by the end of the activation is finished (and its outcome known) before the cell is settled.
       if (cell.killing) cell.termination = await cell.killing;
+    } catch (e) {
+      log.end("failed"); // the cell never reached its result
+      throw e;
     } finally {
       clearTimeout(timer);
       call.signal.removeEventListener("abort", onCallAbort);
@@ -519,7 +529,14 @@ export class EvalManager {
       settle();
     }
     if (broken) await this.disposeKernel(k, k.persistent ? "its kernel broke the control protocol and was stopped" : false, "failed");
-    const out = await this.finish(k, call, cell, result, collector, warned, secrets);
+    let out: EvalOutput;
+    try {
+      out = await this.finish(k, call, cell, result, collector, warned, secrets);
+    } catch (e) {
+      log.end("failed");
+      throw e;
+    }
+    log.end(out.state === "timedOut" ? "timed out" : out.state);
     if (notes.length > 0) out.notes = notes;
     live();
     return out;

@@ -66,7 +66,7 @@ export async function evalRun(a: Args, c: ToolCtx, env: ExecutionEnvelope): Prom
   const m = manager(c);
   const args = parseEvalArgs(a);
   const cwd = rootFsPath(c.roots, args.root);
-  const out = await m.run({ env, args, cwd, signal: c.signal, isCurrent: () => c.leaseIs?.(env) ?? true, artifacts: c.artifacts });
+  const out = await m.run({ env, args, cwd, signal: c.signal, isCurrent: () => c.leaseIs?.(env) ?? true, artifacts: c.artifacts, execLog: c.execLog });
   return { content: [{ type: "text", text: narrate(out) }], structuredContent: out as unknown as Record<string, unknown> };
 }
 
