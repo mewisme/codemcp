@@ -63,15 +63,15 @@ jobs:
       - run: pnpm run lint
 
   # Rust tests run beside the build job (not after it): they compile their own test profile. Python and Bun are for the real-kernel
-  # eval tests; CODEMCP_REQUIRE_RUNTIMES makes a missing one a failure. macOS is covered by the build, host and clean-install
-  # jobs here and runs the full suite in the release workflow.
+  # eval tests; CODEMCP_REQUIRE_RUNTIMES makes a missing one a failure. Every OS runs the full suite here; the release workflow
+  # does not repeat it.
   rust-tests:
     name: rust tests (${{ matrix.os }})
     runs-on: ${{ matrix.os }}
     strategy:
       fail-fast: false
       matrix:
-        os: [ubuntu-latest, windows-latest]
+        os: [ubuntu-latest, windows-latest, macos-latest]
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
       - uses: pnpm/action-setup@b906affcce14559ad1aafd4ab0e942779e9f58b1 # v4
@@ -98,8 +98,10 @@ jobs:
         env:
           CODEMCP_REQUIRE_RUNTIMES: "1"
 
-  build-test:
-    name: ${{ matrix.os }}
+  # Tests run against a DEBUG gateway and native module (a fraction of the release compile, and the dev profile is what
+  # `cargo test` already compiles). The release build that ships is compiled, packaged and smoke-tested in the parallel build-test job.
+  integration:
+    name: tests (${{ matrix.os }})
     runs-on: ${{ matrix.os }}
     strategy:
       fail-fast: false
@@ -125,21 +127,20 @@ jobs:
       - uses: dtolnay/rust-toolchain@d915a31d3cb64096b97269d1c7dd6373c82e7d31 # master
         with:
           toolchain: 1.100.1
-      # Keyed by OS, arch, the pinned toolchain and Cargo.lock (the action's defaults); the explicit key keeps the build-test
-      # matrix apart from other jobs. A restored cache never replaces the build or the tests, which run on every job.
+      # Keyed by OS, arch, the pinned toolchain and Cargo.lock (the action's defaults); the explicit key keeps this job apart
+      # from the others. A restored cache never replaces the build or the tests, which run on every job.
       - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2
         with:
-          key: build-test
+          key: integration
           cache-on-failure: true
           cache-all-crates: true
       - run: pnpm install --frozen-lockfile
-      - run: pnpm run build
-      - run: pnpm run verify:prompts
+      - run: node scripts/build-native.mjs --debug
+      - run: pnpm run build:ts
       # CODEMCP_REQUIRE_RUNTIMES turns "no Python / no Bun on this machine" from a silent skip into a failure, so a broken
       # toolchain step cannot make the real-kernel tests disappear. (The POSIX runner test runs natively on Linux and macOS; on
       # Windows it needs WSL, which the hosted runner lacks, and skips with its reason.)
       - name: TypeScript tests
-        if: runner.os != 'macOS'
         run: pnpm run test:ts
         env:
           CODEMCP_REQUIRE_RUNTIMES: "1"
@@ -150,6 +151,36 @@ jobs:
       - name: Extension host tests on VS Code 1.147.0, Stable and Insiders
         if: runner.os != 'Linux'
         run: pnpm run test:host
+
+  # The release build: the slowest step of the workflow, so it runs beside the tests instead of before them.
+  build-test:
+    name: ${{ matrix.os }}
+    runs-on: ${{ matrix.os }}
+    # The release build is the slowest job; pull requests are covered by checks, rust-tests and integration, and every push to vscode runs it.
+    if: github.event_name == 'push'
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, windows-latest, macos-latest]
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+      - uses: pnpm/action-setup@b906affcce14559ad1aafd4ab0e942779e9f58b1 # v4
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4
+        with:
+          node-version: 22
+          cache: pnpm
+      - uses: dtolnay/rust-toolchain@d915a31d3cb64096b97269d1c7dd6373c82e7d31 # master
+        with:
+          toolchain: 1.100.1
+      # Same key as the release workflow, so a tag run restores this cache from the default branch.
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2
+        with:
+          key: build-test
+          cache-on-failure: true
+          cache-all-crates: true
+      - run: pnpm install --frozen-lockfile
+      - run: pnpm run build
+      - run: pnpm run verify:prompts
       - name: Package VSIX
         run: pnpm run package
       - name: Verify packages (no developer paths, credentials or private references)
