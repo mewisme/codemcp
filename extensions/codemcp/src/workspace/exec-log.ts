@@ -263,6 +263,8 @@ export interface LogEntry {
   /** Bytes accepted and not yet on disk. */
   pending: number;
   gapNoted: boolean;
+  /** Writes accepted while an earlier write of the same epoch is still waiting go to disk together (one open per burst, not per chunk). */
+  batch: { epoch: number; texts: string[]; bytes: number } | undefined;
 }
 
 class Handle implements LogHandle {
@@ -533,6 +535,7 @@ export class ExecLogStore {
       epoch: 0,
       pending: 0,
       gapNoted: false,
+      batch: undefined,
     };
     this.entries.set(id, entry);
     this.armSweeper();
@@ -570,16 +573,26 @@ export class ExecLogStore {
     entry.info.bytes += n;
     this.total += n;
     entry.pending += n;
-    const epoch = entry.epoch;
+    const open = entry.batch;
+    if (open !== undefined && open.epoch === entry.epoch) {
+      open.texts.push(text);
+      open.bytes += n;
+      return;
+    }
+    const batch = { epoch: entry.epoch, texts: [text], bytes: n };
+    entry.batch = batch;
     entry.chain = entry.chain.then(async () => {
       try {
         // A write queued before a clear or a removal never reaches the file.
         if (!(await this.guard)) return;
-        if (entry.epoch === epoch && !entry.removed) await appendFile(entry.file, text, { mode: PRIVATE_FILE });
+        // The batch closes when it is taken: what arrives later starts the next one.
+        if (entry.batch === batch) entry.batch = undefined;
+        if (entry.epoch === batch.epoch && !entry.removed) await appendFile(entry.file, batch.texts.join(""), { mode: PRIVATE_FILE });
       } catch {
         entry.info.failed = true;
       } finally {
-        entry.pending -= n;
+        if (entry.batch === batch) entry.batch = undefined;
+        entry.pending -= batch.bytes;
       }
     });
   }
