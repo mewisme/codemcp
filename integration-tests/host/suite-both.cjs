@@ -549,7 +549,8 @@ exports.run = async function run() {
       assert.equal(mine.state, "ended");
       assert.equal(listed.currentWorkspace, mine.workspace);
       const read = await vscode.commands.executeCommand("_codemcp.bridgeCall", "inspect.logRead", { id: mine.id });
-      assert.ok(read.text.includes("in  | echo " + marker), read.text);
+      assert.ok(read.text.includes("input not recorded"), read.text); // input logging is off by default
+      assert.ok(!read.text.includes("in  | echo"), read.text);
       assert.ok(read.text.includes("out | " + marker + "-out"), read.text);
       assert.ok(read.text.includes("err | " + marker + "-err"), read.text);
       await vscode.commands.executeCommand("codemcp.logs.open", mine.id);

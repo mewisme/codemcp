@@ -114,6 +114,13 @@ describe("the Operations page", () => {
     expect(banners(page(state({ operations: operations([operation()]) })))).not.toContain("The workspace host did not answer");
   });
 
+  it("says so when only part of the list is shown, and says nothing when all of it is", () => {
+    const partial = page(state({ operations: operations([operation()], { counts: { running: 1, blocking: 1, unknown: 0, total: 1500 } }) }));
+    expect(banners(partial)).toContain("Only part of the list is shown");
+    expect(JSON.stringify(partial)).toContain("1 of 1500 operations are listed");
+    expect(banners(page(state({ operations: operations([operation()]) })))).not.toContain("Only part of the list is shown");
+  });
+
   it("Stop eligible & Deactivate is enabled only when this window is active and something stoppable blocks; otherwise it says why", () => {
     const stopAll = (st = state()) => allButtons(page(st)).find((x) => x.action === "operations.stopEligibleAndDeactivate")!;
     expect(stopAll(state({ operations: operations([operation()]) })).disabledReason).toBeUndefined();

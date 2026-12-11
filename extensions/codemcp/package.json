@@ -938,6 +938,12 @@
             "maximum": 168,
             "scope": "machine",
             "description": "%config.logs.retentionHours.description%"
+          },
+          "codemcp.logs.logInput": {
+            "type": "boolean",
+            "default": false,
+            "scope": "machine",
+            "description": "%config.logs.logInput.description%"
           }
         },
         "order": 6

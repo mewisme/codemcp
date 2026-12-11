@@ -2054,6 +2054,8 @@
   "Keep a private log of everything each command, process, test run and eval cell wrote (secrets masked) so you can read it in the editor. Turning this off stops new logs; existing ones stay until you clear them or they expire.": "Giữ một nhật ký riêng về mọi thứ mỗi lệnh, tiến trình, lượt chạy kiểm thử và ô eval đã ghi (bí mật đã được che) để bạn đọc trong trình soạn thảo. Tắt mục này sẽ ngừng tạo nhật ký mới; nhật ký hiện có vẫn còn cho đến khi bạn xóa hoặc chúng hết hạn.",
   "Keep a finished log for (hours)": "Giữ nhật ký đã hoàn tất trong (giờ)",
   "Hours the log of a finished run is kept before it is removed. The log of a run that is still going is never removed.": "Số giờ nhật ký của một lượt chạy đã kết thúc được giữ trước khi bị xóa. Nhật ký của lượt chạy vẫn đang chạy không bao giờ bị xóa.",
+  "Record input in logs": "Ghi cả đầu vào vào nhật ký",
+  "Also store the input of each run (the command text or the eval cell source) in its log. Off (default): a log holds only a note that input is not recorded, because input can carry passwords or tokens that no pattern recognises. On: known secrets are masked and the values of options such as --password, --token and -p=, Authorization headers and credentials in URLs are hidden, but nothing guarantees that every secret is found. A log's title still shows a shortened, masked form of the command.": "Lưu thêm đầu vào của mỗi lượt chạy (văn bản lệnh hoặc mã nguồn ô eval) vào nhật ký của nó. Tắt (mặc định): nhật ký chỉ có một ghi chú rằng đầu vào không được ghi, vì đầu vào có thể chứa mật khẩu hoặc token mà không mẫu nào nhận ra. Bật: các bí mật đã biết được che và giá trị của các tùy chọn như --password, --token, -p=, tiêu đề Authorization và thông tin xác thực trong URL được ẩn, nhưng không có gì bảo đảm mọi bí mật đều được tìm thấy. Tiêu đề của nhật ký vẫn hiện dạng rút gọn, đã che của lệnh.",
   "Execution logs": "Nhật ký thực thi",
   "What every command, process, test run and eval cell wrote is kept as a masked log in a private folder, separate from the terminal that shows it. Open one from Operations; one button clears them all. Logs are never given to AI tools.": "Mọi thứ mỗi lệnh, tiến trình, lượt chạy kiểm thử và ô eval đã ghi được giữ thành một nhật ký đã che bí mật trong thư mục riêng, tách biệt với terminal hiển thị nó. Mở một nhật ký từ trang Thao tác; một nút xóa tất cả. Nhật ký không bao giờ được đưa cho các công cụ AI.",
   "This log was cleared or has expired. Nothing is stored for it any more. The run it belonged to was not affected.": "Nhật ký này đã bị xóa hoặc đã hết hạn. Không còn gì được lưu cho nó. Lượt chạy mà nó thuộc về không bị ảnh hưởng.",
@@ -2076,6 +2078,9 @@
   "There are no logs to clear.": "Không có nhật ký nào để xóa.",
   "The logs could not be listed: {0}": "Không liệt kê được các nhật ký: {0}",
   "Checking the execution logs…": "Đang kiểm tra các nhật ký thực thi…",
+  "Execution logging is unavailable": "Ghi nhật ký thực thi không khả dụng",
+  "The private folder for logs could not be created or restricted to this user, so new runs are not logged. No run is affected. Restart this window; if it persists, check the permissions of the extension's storage folder.": "Không tạo được thư mục riêng cho nhật ký hoặc không giới hạn được quyền chỉ cho người dùng này, nên các lượt chạy mới không được ghi nhật ký. Không lượt chạy nào bị ảnh hưởng. Hãy khởi động lại cửa sổ này; nếu vẫn còn, hãy kiểm tra quyền của thư mục lưu trữ của tiện ích.",
+  "Some output of a log could not be written to disk. The runs were not affected.": "Một phần đầu ra của nhật ký không ghi được vào đĩa. Các lượt chạy không bị ảnh hưởng.",
   "Execution logging is off": "Ghi nhật ký thực thi đang tắt",
   "New runs are not logged. Turn on codemcp.logs.enabled in Settings (Execution logs) to record what commands, processes, test runs and eval cells print. Logs that already exist stay until you clear them or they expire.": "Các lượt chạy mới không được ghi nhật ký. Hãy bật codemcp.logs.enabled trong Cài đặt (Nhật ký thực thi) để ghi lại những gì lệnh, tiến trình, lượt chạy kiểm thử và ô eval in ra. Nhật ký đã có vẫn còn cho đến khi bạn xóa hoặc chúng hết hạn.",
   "{0}, cut at the limit": "{0}, bị cắt ở giới hạn",
@@ -2105,5 +2110,7 @@
   "Finished logs are removed automatically 1 hour after they end.": "Nhật ký đã hoàn tất được tự động xóa 1 giờ sau khi lượt chạy kết thúc.",
   "Finished logs are removed automatically {0} hours after they end.": "Nhật ký đã hoàn tất được tự động xóa {0} giờ sau khi lượt chạy kết thúc.",
   "Automatic removal is off: logs are kept until you clear them. Only the limits on count and size remove older ones.": "Tự động xóa đang tắt: nhật ký được giữ cho đến khi bạn xóa. Chỉ giới hạn về số lượng và dung lượng mới xóa các nhật ký cũ.",
-  "Another workspace": "Không gian làm việc khác"
+  "Another workspace": "Không gian làm việc khác",
+  "Only part of the list is shown": "Chỉ hiển thị một phần danh sách",
+  "{0} of {1} operations are listed. Counts and Deactivate checks still cover all of them.": "Đang liệt kê {0}/{1} thao tác. Số đếm và kiểm tra khi Hủy kích hoạt vẫn bao gồm tất cả."
 }

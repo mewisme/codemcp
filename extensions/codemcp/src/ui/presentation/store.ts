@@ -54,6 +54,10 @@ type Data = {
   logs?: LogsFacts; logsError?: string;
 };
 
+/** Operations are read in pages of this size, at most this many per refresh. */
+const OPERATIONS_PAGE = 200;
+const OPERATIONS_MAX_PAGES = 10;
+
 export class PresentationStore {
   private data: Data = {};
   private readonly sig = new Map<Topic, string>();
@@ -273,9 +277,17 @@ export class PresentationStore {
       case "memory": return { memory: (await this.d.host("memory.call", { identity, method: "list", args: { limit: 100 } }))["memories"] as MemoryRow[] };
       case "operations": {
         // The blockers answer is only an enrichment: the list alone is still an honest page.
-        const [list, blockers] = await Promise.all([this.d.gateway("operations.list", { limit: 100 }), this.d.gateway("operations.blockers", {}).catch(() => undefined)]);
+        const [list, blockers] = await Promise.all([this.d.gateway("operations.list", { limit: OPERATIONS_PAGE }), this.d.gateway("operations.blockers", {}).catch(() => undefined)]);
         const counts = (list["counts"] ?? {}) as Partial<OperationsFacts["counts"]>;
-        const items = Array.isArray(list["items"]) ? (list["items"] as OperationView[]) : [];
+        const items = Array.isArray(list["items"]) ? [...(list["items"] as OperationView[])] : [];
+        // Follow the cursor so nothing past the first page is silently dropped; a bounded number of pages keeps one
+        // refresh cheap (the page says so when the list is still partial).
+        let cursor = typeof list["nextCursor"] === "string" ? list["nextCursor"] : undefined;
+        for (let page = 1; cursor !== undefined && page < OPERATIONS_MAX_PAGES; page += 1) {
+          const next = await this.d.gateway("operations.list", { limit: OPERATIONS_PAGE, cursor });
+          if (Array.isArray(next["items"])) items.push(...(next["items"] as OperationView[]));
+          cursor = typeof next["nextCursor"] === "string" ? next["nextCursor"] : undefined;
+        }
         return {
           operations: {
             items,
@@ -319,7 +331,7 @@ export class PresentationStore {
       case "runtimes": return { runtimes: (await this.d.host("inspect.runtimes", {})) as unknown as RuntimesFacts };
       case "logs": {
         const r = await this.d.host("inspect.logs", {});
-        return { logs: { enabled: r["enabled"] !== false, currentWorkspace: typeof r["currentWorkspace"] === "string" ? r["currentWorkspace"] : null, autoCleanup: r["autoCleanup"] !== false, retentionMs: typeof r["retentionMs"] === "number" ? r["retentionMs"] : 24 * 60 * 60_000, logs: Array.isArray(r["logs"]) ? (r["logs"] as LogsFacts["logs"]) : [] } };
+        return { logs: { enabled: r["enabled"] !== false, currentWorkspace: typeof r["currentWorkspace"] === "string" ? r["currentWorkspace"] : null, autoCleanup: r["autoCleanup"] !== false, retentionMs: typeof r["retentionMs"] === "number" ? r["retentionMs"] : 24 * 60 * 60_000, logs: Array.isArray(r["logs"]) ? (r["logs"] as LogsFacts["logs"]) : [], ...(typeof r["storage"] === "object" && r["storage"] !== null ? { storage: r["storage"] as NonNullable<LogsFacts["storage"]> } : {}) } };
       }
       case "managedDetail": {
         const id = this.managedSelected;

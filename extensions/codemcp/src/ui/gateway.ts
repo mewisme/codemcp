@@ -16,6 +16,8 @@ interface Pending {
   resolve(v: Record<string, unknown>): void;
   reject(e: ProtocolError): void;
   timer: ReturnType<typeof setTimeout>;
+  /** The child this request was written to: only its exit may fail it. */
+  child: ChildProcessWithoutNullStreams;
 }
 
 /**
@@ -72,20 +74,25 @@ export class GatewayProcess {
       return Promise.resolve(this.current);
     }
     this.child = child;
+    this.buffer = "";
+    this.overflow = false;
     child.stdout.setEncoding("utf8");
-    child.stdout.on("data", (chunk: string) => this.onData(chunk));
+    // Every handler is bound to ITS child: a late event of an older child must never touch the current one.
+    child.stdout.on("data", (chunk: string) => {
+      if (this.child === child) this.onData(chunk);
+    });
     // stderr is drained and never forwarded raw (it could contain paths or secrets); only its size is logged.
     child.stderr.on("data", (d: Buffer) => this.log(`gateway stderr: ${d.length} bytes`));
-    child.on("error", () => this.onExit(tr("gateway process error")));
+    child.on("error", () => this.onExit(child, tr("gateway process error")));
     child.on("exit", (code) => {
-      this.lastExitCode = code;
-      this.onExit(tr("gateway exited ({0})", code ?? "signal"));
+      if (this.child === child) this.lastExitCode = code;
+      this.onExit(child, tr("gateway exited ({0})", code ?? "signal"));
     });
     return new Promise((resolve) => {
       const timer = setTimeout(() => {
         if (this.current.state === "starting") {
           this.set({ state: "failed", reason: tr("gateway did not become ready") });
-          this.kill();
+          this.kill(child);
         }
         sub.dispose();
         resolve(this.current);
@@ -165,7 +172,7 @@ export class GatewayProcess {
         this.pending.delete(id);
         reject(new ProtocolError("DeadlineExceeded", "gateway did not answer in time"));
       }, timeoutMs);
-      this.pending.set(id, { resolve, reject, timer });
+      this.pending.set(id, { resolve, reject, timer, child });
       child.stdin.write(`${encodeEnvelope(makeRequest(id, method, payload))}\n`, (err) => {
         if (err) {
           this.pending.delete(id);
@@ -176,21 +183,24 @@ export class GatewayProcess {
     });
   }
 
-  private onExit(reason: string): void {
-    this.child = undefined;
+  private onExit(child: ChildProcessWithoutNullStreams, reason: string): void {
     for (const [id, p] of this.pending) {
+      if (p.child !== child) continue;
       clearTimeout(p.timer);
       p.reject(new ProtocolError("TransportUnavailable", "gateway exited"));
       this.pending.delete(id);
     }
+    // An older child that exits after a newer one started changes nothing about the newer one.
+    if (this.child !== child) return;
+    this.child = undefined;
     if (this.current.state !== "stopped") {
       this.set(this.current.state === "failed" || this.current.state === "busy" ? this.current : { state: "failed", reason });
     }
   }
 
-  private kill(): void {
+  private kill(child: ChildProcessWithoutNullStreams | undefined = this.child): void {
     try {
-      this.child?.kill();
+      child?.kill();
     } catch { /* already gone */ }
   }
 
@@ -201,7 +211,7 @@ export class GatewayProcess {
     if (!child) return;
     await new Promise<void>((resolve) => {
       const timer = setTimeout(() => {
-        this.kill();
+        this.kill(child);
         resolve();
       }, graceMs);
       child.once("exit", () => {
@@ -211,9 +221,9 @@ export class GatewayProcess {
       try {
         child.stdin.end();
       } catch {
-        this.kill();
+        this.kill(child);
       }
     });
-    this.child = undefined;
+    if (this.child === child) this.child = undefined;
   }
 }

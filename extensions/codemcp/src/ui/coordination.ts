@@ -39,6 +39,10 @@ export interface CoordinationView {
   youId: string;
 }
 
+/** How often, and how soon, a lease the host refused as "still stopping" is asked for again. */
+const SYNC_RETRIES = 5;
+const SYNC_RETRY_MS = 2000;
+
 /**
  * This window's side of the single-active-workspace protocol: announces its folders, mirrors the gateway's
  * authoritative lease, keeps the workspace host's lease fence in sync (fail-closed), and executes `host.exec`.
@@ -51,6 +55,8 @@ export class Coordination {
   private chain: Promise<void> = Promise.resolve();
   private listeners = new Set<() => void>();
   private disposed = false;
+  private syncRetry: ReturnType<typeof setTimeout> | undefined;
+  private syncAttempts = 0;
 
   constructor(private readonly d: CoordinationDeps) {}
 
@@ -203,9 +209,20 @@ export class Coordination {
       if (desired) await this.d.bridgeCall("lease.set", { ...desired }, 5000);
       else await this.d.bridgeCall("lease.clear", {}, 5000);
       this.hostLease = desired;
+      this.syncAttempts = 0;
     } catch (e) {
       this.hostLease = undefined; // unknown: retried on the next snapshot, execution fails closed meanwhile
       this.d.log(`host lease sync failed: ${sanitizeDiagnostic(e instanceof Error ? e.message : "error")}`);
+      // The host refuses a new lease while what the previous activation started is still being stopped. It stays without
+      // a lease (nothing runs) and asks again a few times; each ask re-checks what is left.
+      if (e instanceof ProtocolError && e.code === "Conflict" && !this.disposed && this.syncAttempts < SYNC_RETRIES && this.syncRetry === undefined) {
+        this.syncAttempts += 1;
+        this.syncRetry = setTimeout(() => {
+          this.syncRetry = undefined;
+          this.enqueue(() => this.syncHost());
+        }, SYNC_RETRY_MS);
+        this.syncRetry.unref();
+      }
     }
   }
 
@@ -223,6 +240,7 @@ export class Coordination {
 
   dispose(): void {
     this.disposed = true;
+    clearTimeout(this.syncRetry);
     this.listeners.clear();
     this.client = undefined;
   }

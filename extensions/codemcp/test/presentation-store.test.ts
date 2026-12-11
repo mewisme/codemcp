@@ -231,7 +231,7 @@ describe("the operations, policy and approvals topics", () => {
     const w = f.store.watch(["operations"]);
     await settle();
     expect(f.gateway.mock.calls.map(([m]) => m).sort()).toEqual(["operations.blockers", "operations.list"]);
-    expect(f.gateway.mock.calls.find(([m]) => m === "operations.list")![1]).toEqual({ limit: 100 });
+    expect(f.gateway.mock.calls.find(([m]) => m === "operations.list")![1]).toEqual({ limit: 200 });
     await f.advance(CADENCE.operations * 3 + 500);
     expect(f.gateway.mock.calls.filter(([m]) => m === "operations.list").length).toBeGreaterThanOrEqual(3);
     expect(f.store.state().operations?.items).toHaveLength(1);
@@ -262,6 +262,26 @@ describe("the operations, policy and approvals topics", () => {
     await settle();
     expect(heard.length).toBeGreaterThan(first);
     expect(f.store.state().operations?.items[0]?.state).toBe("cancel_requested");
+  });
+
+  it("follows the cursor so an operation past the first page is not dropped, and stops after a bounded number of pages", async () => {
+    const seen: unknown[] = [];
+    const pages = 40;
+    const gateway: StoreDeps["gateway"] = async (m, payload) => {
+      if (m === "operations.blockers") return { blockers: [], canDeactivate: true, quiescing: false, hostAnswered: true };
+      if (m !== "operations.list") return {};
+      seen.push(payload["cursor"]);
+      const at = payload["cursor"] === undefined ? 0 : Number(payload["cursor"]);
+      return { items: [operation({ id: `op-${at}` })], nextCursor: at + 1 < pages ? String(at + 1) : null, counts: { running: 0, blocking: 0, unknown: 0, total: pages }, quiescing: false, hostAnswered: true };
+    };
+    const f = fixture({ gateway });
+    f.store.noteSnapshot();
+    await f.store.fetch(["operations"]);
+    const items = f.store.state().operations!.items;
+    expect(items.map((i) => i.id).slice(0, 3)).toEqual(["op-0", "op-1", "op-2"]);
+    expect(items.length).toBe(10);
+    expect(f.store.state().operations!.counts.total).toBe(pages);
+    expect(seen).toEqual([undefined, "1", "2", "3", "4", "5", "6", "7", "8", "9"]);
   });
 
   it("keeps hostAnswered=false and the counts; a failing blockers request does not hide the list", async () => {
