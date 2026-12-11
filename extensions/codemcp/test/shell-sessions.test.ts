@@ -1,6 +1,6 @@
 // Real worker process (staged by `node scripts/build-native.mjs --debug`).
 import { describe, expect, it } from "vitest";
-import { existsSync, mkdtempSync, readFileSync, rmSync } from "node:fs";
+import { existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { ShellSessionStore, type SessionKey } from "../src/workspace/shell-sessions.js";
@@ -169,6 +169,24 @@ describe.skipIf(!existsSync(bin))("session lifecycle", () => {
       await first;
       await store.run(key(), cell("true", dir));
       expect(existsSync(join(dir, "ran.txt"))).toBe(false);
+    } finally {
+      await store.closeAll();
+      rmSync(dir, { recursive: true, force: true });
+    }
+  }, 60_000);
+
+  it("does not leak a secret that the truncated result cuts at the edge of the kept head", async () => {
+    // The secret starts 21 bytes before the 224 KiB head limit; the result is masked before it is cut, not after.
+    const dir = mkdtempSync(join(tmpdir(), "cm-sess-"));
+    const store = new ShellSessionStore();
+    const secret = "edge-secret-abcdefghijklmnopqrstuvwxyz";
+    try {
+      writeFileSync(join(dir, "p.js"), `const s=${JSON.stringify(secret)};const e="x".repeat(224*1024-21);process.stdout.write("a"+e+" "+s+" "+e+"\\n");process.stdout.write("y".repeat(200000)+"\\n");`);
+      const r = await store.run(key(), { ...cell("node p.js", dir), env: { ...process.env, EDGE_API_KEY: secret } });
+      expect(r.truncated).toBe(true);
+      expect(r.output).toContain("bytes omitted");
+      expect(r.output).not.toContain(secret);
+      expect(r.output).not.toContain(secret.slice(0, 12));
     } finally {
       await store.closeAll();
       rmSync(dir, { recursive: true, force: true });

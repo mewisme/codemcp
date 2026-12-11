@@ -10,12 +10,11 @@
 import { spawn, type ChildProcess } from "node:child_process";
 import { ProtocolError } from "@codemcp/protocol";
 import { terminateTree, type Termination } from "./proctree.js";
-import { StreamMasker, maskSecrets, safeEnv, secretValues } from "./redact.js";
+import { MaskedWindow } from "./masked-window.js";
+import { StreamMasker, safeEnv, secretValues } from "./redact.js";
 import type { RunResult } from "./runner.js";
 import { FrameReader, Kind, WorkerProtocolError, encodeFrame, newNonce, parseDone, type Frame, type WorkerDone } from "./shell-worker.js";
 
-const HEAD = 224 * 1024;
-const TAIL = 32 * 1024;
 const CANCEL_GRACE_MS = 1500;
 const MAX_PER_OWNER = 4;
 const DEFAULT_IDLE_MS = 15 * 60_000;
@@ -167,9 +166,8 @@ class Session {
       if (this.dead) return reject(new ProtocolError("Internal", "the embedded shell session ended"));
       if (o.signal.aborted) return reject(new ProtocolError("Cancelled", "cancelled before start"));
       clearTimeout(this.idle);
-      const head: Buffer[] = [];
-      let headBytes = 0;
-      let tailBuf: Buffer = Buffer.alloc(0);
+      const kept = new MaskedWindow();
+      /** Bytes the command wrote (before masking). */
       let total = 0;
       // Per stream, as in the runner: a secret or a character split across chunks of one stream is never completed with the other's bytes.
       const lanes = { out: { masker: new StreamMasker(secrets), dec: new TextDecoder("utf-8", { fatal: false }) }, err: { masker: new StreamMasker(secrets), dec: new TextDecoder("utf-8", { fatal: false }) } };
@@ -179,19 +177,16 @@ class Session {
       let settled = false;
       let termination: Termination | undefined;
       let grace: NodeJS.Timeout | undefined;
+      // The result keeps the head and the tail of the MASKED text: a secret cut by the omission is already masked.
+      const keep = (text: string, stream: "out" | "err"): void => {
+        if (text === "") return;
+        o.onData?.(text, stream);
+        kept.push(text);
+      };
       const feed = (b: Buffer, stream: "out" | "err"): void => {
         total += b.length;
-        if (headBytes < HEAD) {
-          const take = b.subarray(0, HEAD - headBytes);
-          head.push(take);
-          headBytes += take.length;
-          if (take.length < b.length) tailBuf = Buffer.concat([tailBuf, b.subarray(take.length)]).subarray(-TAIL);
-        } else tailBuf = Buffer.concat([tailBuf, b]).subarray(-TAIL);
-        if (o.onData) {
-          const lane = lanes[stream];
-          const out = lane.masker.push(lane.dec.decode(b, { stream: true }));
-          if (out !== "") o.onData(out, stream);
-        }
+        const lane = lanes[stream];
+        keep(lane.masker.push(lane.dec.decode(b, { stream: true })), stream);
       };
       const cleanup = (): void => {
         clearTimeout(timer);
@@ -206,11 +201,9 @@ class Session {
         cleanup();
         if (e) return reject(e);
         const drain = (): void => {
-          if (!o.onData) return;
           for (const stream of ["out", "err"] as const) {
             const lane = lanes[stream];
-            const rest = lane.masker.push(lane.dec.decode()) + lane.masker.flush();
-            if (rest !== "") o.onData(rest, stream);
+            keep(lane.masker.push(lane.dec.decode()) + lane.masker.flush(), stream);
           }
         };
         if (cancelled) {
@@ -218,9 +211,8 @@ class Session {
           return reject(new ProtocolError("Cancelled", "the command was cancelled"));
         }
         drain();
-        const omitted = Math.max(0, total - headBytes - tailBuf.length);
-        const text = Buffer.concat(head).toString("utf8") + (omitted > 0 ? `\n…[${omitted} bytes omitted]…\n` : "") + tailBuf.toString("utf8");
-        resolve({ backend: "embedded", exitCode: done?.exitCode ?? null, signal: null, timedOut: timedOut || (done?.timedOut ?? false), durationMs: Date.now() - started, output: maskSecrets(text, secrets), truncated: omitted > 0, totalBytes: total, ...(termination ? { termination } : {}) });
+        const { text, omitted } = kept.result();
+        resolve({ backend: "embedded", exitCode: done?.exitCode ?? null, signal: null, timedOut: timedOut || (done?.timedOut ?? false), durationMs: Date.now() - started, output: text, truncated: omitted > 0, totalBytes: total, ...(termination ? { termination } : {}) });
       };
       // A cell that does not stop after a cancel frame takes the whole session down; this cell reports how that ended.
       const stop = (): void => {

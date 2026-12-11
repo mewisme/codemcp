@@ -145,7 +145,7 @@ const MAX_DIFF = 2_000_000;
 
 export async function diffAgainst(c: ToolCtx, cwd: string, against: "head" | "index" | "staged", paths: string[], extraEnv?: Record<string, string>): Promise<string> {
   const base = against === "head" ? ["HEAD"] : against === "staged" ? ["--cached"] : [];
-  const r = await git(c, cwd, [...DIFF, ...base, "--", ...paths], { maxBytes: MAX_DIFF, env: extraEnv });
+  const r = await git(c, cwd, [...DIFF, ...base, "--", ...paths], { maxBytes: MAX_DIFF, env: extraEnv, partial: true });
   if (r.truncated) throw new ProtocolError("InvalidRequest", "the diff is larger than 2 MB; name paths to narrow it");
   return text(r);
 }
@@ -162,7 +162,7 @@ export async function diffOf(c: ToolCtx, cwd: string, s: DiffSource): Promise<{ 
   const rev = s.kind === "commit" ? s.rev : s.base;
   if (!REV.test(rev) || rev.startsWith("-")) throw new ProtocolError("InvalidRequest", "the revision is not a plain revision");
   const args = s.kind === "commit" ? ["show", "--format=", "--no-color", "--no-ext-diff", "--no-textconv", "--no-renames", "--patch", rev, "--"] : [...DIFF, `${rev}...HEAD`, "--"];
-  const r = await git(c, cwd, args, { maxBytes: MAX_DIFF });
+  const r = await git(c, cwd, args, { maxBytes: MAX_DIFF, partial: true });
   if (r.truncated) throw new ProtocolError("InvalidRequest", "the diff is larger than 2 MB");
   return { text: text(r), head: snap.head, description: s.kind === "commit" ? `commit ${rev}` : `branch against ${rev}` };
 }
@@ -205,7 +205,7 @@ export async function gitShow(a: Args, c: ToolCtx): Promise<ToolResult> {
   if (!REV.test(rev) || rev.startsWith("-")) throw new ProtocolError("InvalidRequest", "rev is not a plain revision");
   const meta = text(await git(c, cwd, ["show", "-s", "--format=%H%x1f%an%x1f%ae%x1f%aI%x1f%P%x1f%B", "--no-color", rev, "--"])).split("\x1f");
   const max = Math.min(num(a, "maxBytes", 200_000), 1_000_000);
-  const patch = await git(c, cwd, ["show", "--format=", "--no-color", "--no-ext-diff", "--no-textconv", "--stat", "--patch", rev, "--"], { maxBytes: max });
+  const patch = await git(c, cwd, ["show", "--format=", "--no-color", "--no-ext-diff", "--no-textconv", "--stat", "--patch", rev, "--"], { maxBytes: max, partial: true });
   return { content: [{ type: "text", text: text(patch) }], structuredContent: { commit: meta[0]?.trim(), author: meta[1], email: meta[2], date: meta[3], parents: (meta[4] ?? "").split(" ").filter(Boolean), message: (meta[5] ?? "").trim(), truncated: patch.truncated } };
 }
 

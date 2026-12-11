@@ -26,14 +26,22 @@ export function isSensitivePath(segs: string[]): boolean {
 
 export const SENSITIVE_MESSAGE = "this file holds credentials; CodeMCP does not return it to MCP clients. Open it in the editor yourself.";
 
+/** The rules that hold for the text as given and again for every decoded form of it. */
+function assertPlainShape(text: string): void {
+  const bad = (m: string) => new ProtocolError("InvalidRequest", m);
+  if (text.length === 0 || text.length > 4096) throw bad("path length is out of range");
+  // eslint-disable-next-line no-control-regex
+  if (/[\u0000-\u001f\u007f]/.test(text)) throw bad("path contains control characters");
+  if (text.includes("\\")) throw bad("backslashes are not allowed; use forward slashes");
+  if (text.startsWith("/") || /^[A-Za-z]:/.test(text) || text.startsWith("~")) throw bad("path must be relative to a workspace root");
+  if (/^[A-Za-z][A-Za-z0-9+.-]*:/.test(text)) throw bad("URIs are not accepted; use a path relative to a workspace root");
+}
+
 export function splitRelative(rel: string): string[] {
   const bad = (m: string) => new ProtocolError("InvalidRequest", m);
-  if (rel.length === 0 || rel.length > 4096) throw bad("path length is out of range");
-  // eslint-disable-next-line no-control-regex
-  if (/[\u0000-\u001f\u007f]/.test(rel)) throw bad("path contains control characters");
-  if (rel.includes("\\")) throw bad("backslashes are not allowed; use forward slashes");
-  if (rel.startsWith("/") || /^[A-Za-z]:/.test(rel) || rel.startsWith("~")) throw bad("path must be relative to a workspace root");
-  if (/^[A-Za-z][A-Za-z0-9+.-]*:/.test(rel)) throw bad("URIs are not accepted; use a path relative to a workspace root");
+  assertPlainShape(rel);
+  // Percent-encoding is decoded (at most three layers) and the result is judged by the same rules as the input: a decoded
+  // form can hide a control character, a separator, a drive or a leading slash that the encoded form did not show.
   let decoded = rel;
   for (let i = 0; i < 3 && /%[0-9a-fA-F]{2}/.test(decoded); i++) {
     try {
@@ -41,8 +49,10 @@ export function splitRelative(rel: string): string[] {
     } catch {
       throw bad("invalid percent-encoding in path");
     }
-    if (decoded.includes("\\") || decoded.includes("\0")) throw bad("encoded separator tricks are not allowed");
+    assertPlainShape(decoded);
   }
+  // Still encoded after the last layer: another decoder further on would read it differently.
+  if (/%[0-9a-fA-F]{2}/.test(decoded)) throw bad("percent-encoding nested too deeply in path");
   const segs = decoded.split("/");
   for (const s of segs) {
     if (s === ".." || s === ".") throw bad("path traversal is not allowed");

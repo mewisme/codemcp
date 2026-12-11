@@ -282,12 +282,24 @@ export async function resolveTarget(files: FileAccess, roots: WorkspaceRoot[], r
       if (real !== undefined && !isInside(rootReal, real, files.caseInsensitive, files.pathSep)) {
         throw new ProtocolError("InvalidRequest", "path resolves outside the workspace root");
       }
-      if (real !== undefined && n === segs.length) {
+      if (real !== undefined) {
+        // The credential rule applies to where the path really lands: the canonical location of the nearest existing
+        // ancestor plus the part that does not exist yet. A new `docs/id_rsa` under a link `docs -> .ssh` is `.ssh/id_rsa`.
         const inside = canonicalSegments(rootReal, real, files.caseInsensitive, files.pathSep);
-        if (inside !== undefined && isSensitivePath(inside)) throw new ProtocolError("InvalidRequest", SENSITIVE_MESSAGE);
+        if (inside !== undefined && isSensitivePath([...inside, ...segs.slice(n)])) throw new ProtocolError("InvalidRequest", SENSITIVE_MESSAGE);
       }
       break;
     }
   }
   return { root, rootIndex, segs, uri, rel: segs.join("/"), exists };
+}
+
+/**
+ * Resolves `target` again immediately before the file system is changed, so a link that appeared between the first check and
+ * the change is seen. The path must still resolve inside the root, to a permitted location, and still exist (or not exist)
+ * as it did. A link swapped in during the remaining instant stays a residual race (docs/concepts/security.md).
+ */
+export async function recheckTarget(files: FileAccess, roots: WorkspaceRoot[], target: Target): Promise<void> {
+  const again = await resolveTarget(files, roots, target.rel, target.rootIndex, target.exists);
+  if (again.exists !== target.exists) throw new ProtocolError("Conflict", "the path changed while the operation was being prepared");
 }

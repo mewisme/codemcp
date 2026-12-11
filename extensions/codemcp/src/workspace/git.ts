@@ -38,6 +38,7 @@ export interface GitRun {
   stdout: Buffer;
   /** First part of stderr, for messages. */
   stderr: string;
+  /** Only ever true when the caller asked for `partial` output. */
   truncated: boolean;
 }
 
@@ -47,6 +48,8 @@ export interface GitRunOptions {
   stdin?: string | Buffer | undefined;
   maxBytes?: number | undefined;
   timeoutMs?: number | undefined;
+  /** The caller can use a cut output and reports it: output past `maxBytes` then yields `truncated: true`, otherwise it is a `PayloadTooLarge` failure. */
+  partial?: boolean | undefined;
 }
 
 export interface GitResult {
@@ -73,20 +76,75 @@ export function resolveGit(pathVar: string | undefined = process.env["PATH"] ?? 
 }
 
 /**
- * Git runs clean/smudge/process filter drivers named by the repository's own config for `status` and `diff`. A repository
- * that defines such a program (other than git-lfs) could therefore make a read-only tool run it, so git is not run there.
+ * The only filter driver commands that are run for `status` and `diff`: the exact command lines `git lfs install` writes.
+ * Anything else, however similar (extra arguments, other whitespace, quoting, shell operators, an environment prefix, a
+ * path, another program that merely starts with `git-lfs`), is a program the repository chose and is refused.
  */
-async function assertNoFilterDrivers(git: string, cwd: string, signal: AbortSignal): Promise<void> {
-  const out = await new Promise<string>((resolve) => {
-    execFile(git, ["--no-pager", "config", "--includes", "--get-regexp", "^filter\\..*\\.(clean|smudge|process)$"], { cwd, env: { ...safeEnv(process.env), GIT_CONFIG_NOSYSTEM: "1" }, timeout: 5000, windowsHide: true, encoding: "utf8", signal }, (_e, stdout) => resolve(typeof stdout === "string" ? stdout : ""));
-  });
-  for (const line of out.split("\n")) {
-    const value = line.split(/\s+/).slice(1).join(" ").trim();
-    if (value !== "" && !/^git-lfs(\s|$)/.test(value)) throw new ProtocolError("InvalidRequest", "this repository defines Git filter drivers (programs Git would run for status and diff); CodeMCP does not run git there. Inspect the repository yourself.");
-  }
+const LFS_FILTER_COMMANDS: ReadonlySet<string> = new Set([
+  "git-lfs filter-process",
+  "git-lfs filter-process --skip",
+  "git-lfs clean -- %f",
+  "git-lfs clean %f",
+  "git-lfs smudge -- %f",
+  "git-lfs smudge %f",
+  "git-lfs smudge --skip -- %f",
+  "git-lfs smudge --skip %f",
+]);
+
+/** True when `value` (a filter driver command as configured) is exactly one of the known git-lfs command lines, or empty (nothing runs). */
+export function isAllowedFilterCommand(value: string): boolean {
+  return value === "" || LFS_FILTER_COMMANDS.has(value);
 }
 
-export async function runGit(args: string[], cwd: string, maxBytes: number, signal: AbortSignal): Promise<GitResult> {
+const FILTER_KEY = /^filter\.[^\0\n]+\.(clean|smudge|process)$/;
+
+/**
+ * Checks the output of `git config -z --get-regexp` (entries `key\nvalue\0`, a value is kept byte for byte, so a newline or
+ * odd spacing inside it cannot pass as a second entry or be normalised into an allowed one). Returns true when every
+ * filter driver is allowed; anything not parsed exactly is refused.
+ */
+export function filterDriversAllowed(zOutput: string): boolean {
+  for (const entry of zOutput.split("\0")) {
+    if (entry === "") continue;
+    const nl = entry.indexOf("\n");
+    const key = nl < 0 ? entry : entry.slice(0, nl);
+    const value = nl < 0 ? "" : entry.slice(nl + 1);
+    if (!FILTER_KEY.test(key) || !isAllowedFilterCommand(value)) return false;
+  }
+  return true;
+}
+
+const FILTER_REFUSED = "this repository defines Git filter drivers (programs Git would run for status and diff); CodeMCP does not run git there. Inspect the repository yourself.";
+
+/**
+ * Git runs clean/smudge/process filter drivers named by the repository's own config for `status` and `diff`. A repository
+ * that defines such a program (other than the exact git-lfs command lines) could make a read-only tool run it, so git is not
+ * run there. Fail closed: when the configuration cannot be read, git is not run either.
+ */
+async function assertNoFilterDrivers(git: string, cwd: string, signal: AbortSignal): Promise<void> {
+  const out = await new Promise<string>((resolve, reject) => {
+    execFile(git, ["--no-pager", "config", "--includes", "-z", "--get-regexp", "^filter\\..*\\.(clean|smudge|process)$"], { cwd, env: { ...safeEnv(process.env), GIT_CONFIG_NOSYSTEM: "1" }, timeout: 5000, windowsHide: true, encoding: "utf8", signal }, (err, stdout) => {
+      if (err === null) return resolve(stdout);
+      const e = err as { code?: unknown };
+      if (signal.aborted) return reject(new ProtocolError("Cancelled", "git was cancelled"));
+      if (e.code === "ENOENT") return reject(new ProtocolError("UnsupportedCapability", "git is not installed on the workspace host"));
+      if (e.code === 1) return resolve(""); // exit status 1: no key matches
+      reject(new ProtocolError("Internal", "git could not check the repository's filter settings, so it was not run"));
+    });
+  });
+  if (!filterDriversAllowed(out)) throw new ProtocolError("InvalidRequest", FILTER_REFUSED);
+}
+
+/** The output of a Git command was longer than the limit given for it and was cut; it is never reported as a success. */
+function outputTooLarge(max: number): ProtocolError {
+  return new ProtocolError("PayloadTooLarge", `git wrote more than ${max} bytes; narrow the request`);
+}
+
+/**
+ * Runs a read-only Git command. Output longer than `maxBytes` is a typed failure (`PayloadTooLarge`), except for a caller that
+ * asks for `partial`: it gets the first `maxBytes` with `truncated: true` and must say so to its own caller.
+ */
+export async function runGit(args: string[], cwd: string, maxBytes: number, signal: AbortSignal, partial = false): Promise<GitResult> {
   resolvedGit ??= resolveGit();
   const git = resolvedGit;
   if (git === undefined) throw new ProtocolError("UnsupportedCapability", "git is not installed on the workspace host");
@@ -97,12 +155,13 @@ export async function runGit(args: string[], cwd: string, maxBytes: number, sign
       if (err) {
         const e = err as NodeJS.ErrnoException & { code?: string | number };
         if (e.code === "ENOENT") return reject(new ProtocolError("UnsupportedCapability", "git is not installed on the workspace host"));
-        if (e.code === "ERR_CHILD_PROCESS_STDIO_MAXBUFFER") return resolve({ stdout: out.subarray(0, maxBytes).toString("utf8"), truncated: true });
+        if (e.code === "ERR_CHILD_PROCESS_STDIO_MAXBUFFER") return partial ? resolve({ stdout: out.subarray(0, maxBytes).toString("utf8"), truncated: true }) : reject(outputTooLarge(maxBytes));
         if (signal.aborted) return reject(new ProtocolError("Cancelled", "git was cancelled"));
         const msg = Buffer.from(stderr).toString("utf8");
         if (/not a git repository/i.test(msg)) return reject(new ProtocolError("InvalidRequest", "the workspace root is not a Git repository"));
         return reject(new ProtocolError("Internal", "git failed"));
       }
+      if (out.length > maxBytes && !partial) return reject(outputTooLarge(maxBytes));
       resolve({ stdout: out.length > maxBytes ? out.subarray(0, maxBytes).toString("utf8") : out.toString("utf8"), truncated: out.length > maxBytes });
     });
     child.stdin?.end();
@@ -127,11 +186,12 @@ export async function runGitRaw(args: string[], cwd: string, signal: AbortSignal
       if (err) {
         const e = err as NodeJS.ErrnoException & { code?: string | number };
         if (e.code === "ENOENT") return reject(new ProtocolError("UnsupportedCapability", "git is not installed on the workspace host"));
-        if (e.code === "ERR_CHILD_PROCESS_STDIO_MAXBUFFER") return resolve({ code: 0, stdout: out.subarray(0, max), stderr: errText, truncated: true });
+        if (e.code === "ERR_CHILD_PROCESS_STDIO_MAXBUFFER") return o.partial === true ? resolve({ code: 0, stdout: out.subarray(0, max), stderr: errText, truncated: true }) : reject(outputTooLarge(max));
         if (typeof e.code === "number") return resolve({ code: e.code, stdout: out, stderr: errText, truncated: false });
         return reject(new ProtocolError("Internal", "git could not be run"));
       }
-      resolve({ code: 0, stdout: out, stderr: errText, truncated: false });
+      if (out.length > max && o.partial !== true) return reject(outputTooLarge(max));
+      resolve({ code: 0, stdout: out.length > max ? out.subarray(0, max) : out, stderr: errText, truncated: out.length > max });
     });
     if (o.stdin !== undefined) child.stdin?.end(o.stdin);
     else child.stdin?.end();

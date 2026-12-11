@@ -71,7 +71,7 @@ describe("git adapter", () => {
     expect(un.stdout).toContain("+two");
     const st = await runGit(gitArgs({ op: "diff", staged: true, paths: ["new.txt"] }), dir, 1_000_000, ac.signal);
     expect(st.stdout).toContain("new.txt");
-    const small = await runGit(gitArgs({ op: "diff", staged: false, paths: [] }), dir, 20, ac.signal);
+    const small = await runGit(gitArgs({ op: "diff", staged: false, paths: [] }), dir, 20, ac.signal, true);
     expect(small.truncated).toBe(true);
     expect(small.stdout.length).toBeLessThanOrEqual(20);
   });
