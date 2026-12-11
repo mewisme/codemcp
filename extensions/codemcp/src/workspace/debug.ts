@@ -179,12 +179,22 @@ export class DebugRegistry {
     }
   }
 
-  /** Ends the sessions CodeMCP started (the workspace changed). Sessions of the user are left alone. */
-  async clear(): Promise<void> {
-    for (const [id, c] of [...this.controlled]) {
-      if (c.origin === "codemcp") await this.api.stop(id).catch(() => undefined);
-      this.controlled.delete(id);
-    }
+  /**
+   * Ends the sessions CodeMCP started (the workspace changed). Sessions of the user are left alone. Resolves with the ids that
+   * the editor still lists after `boundMs`; they stay on record (and listed) instead of being forgotten.
+   */
+  async clear(boundMs: number = this.confirmMs): Promise<string[]> {
+    const mine = [...this.controlled].filter(([, c]) => c.origin === "codemcp").map(([id]) => id);
+    await Promise.all(mine.map((id) => this.api.stop(id).catch(() => undefined)));
+    const end = Date.now() + boundMs;
+    const left = (): string[] => {
+      const live = this.api.sessions();
+      return mine.filter((id) => live.some((s) => s.id === id));
+    };
+    while (left().length > 0 && Date.now() < end) await new Promise<void>((r) => setTimeout(r, 25).unref());
+    const remaining = left();
+    for (const [id, c] of [...this.controlled]) if (c.origin !== "codemcp" || !remaining.includes(id)) this.controlled.delete(id); // adopted sessions of the user are released, never stopped
+    return remaining;
   }
 }
 

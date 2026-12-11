@@ -13,6 +13,10 @@ import type { AssetChannel, AssetDefinition, AssetHandle, AssetInstallInfo, Asse
 import { extractZip } from "./zip.js";
 
 const MiB = 1024 * 1024;
+const SWEEP_MS = 10 * 60_000;
+/** A periodic sweep waits this long for the install lock before leaving that asset for the next run. */
+const SWEEP_LOCK_MS = 2000;
+const RETAIN_UNUSED_MS = 30 * 24 * 60 * 60_000;
 
 export interface AssetManagerDeps {
   /** Private directory for all assets (`<globalStorage>/assets`). Never inside a project. */
@@ -34,6 +38,12 @@ export interface AssetManagerDeps {
   /** Concurrent downloads across all assets. */
   downloadConcurrency?: number;
   isLeaseLive?: (pid: number, host: string) => boolean;
+  /** How often every asset is swept (stale scratch, unused versions past retention, size quota). 0 disables the timer. Default 10 min. */
+  sweepMs?: number;
+  /** How long an unprotected installed version is kept after it was installed. Default 30 days. */
+  retainMs?: number;
+  /** Test seams that pause the manager at the two points where a lease and a collection can meet; never set in production. */
+  faults?: { beforeLease?: (dir: string) => Promise<void>; beforeRemove?: (dir: string) => Promise<void> };
 }
 
 interface Runtime {
@@ -104,6 +114,9 @@ export class AssetManager {
   private readonly now: () => number;
   private readonly lockDeps: LockDeps;
   private disposed = false;
+  private sweeping = false;
+  private readonly retainMs: number;
+  private readonly sweeper: NodeJS.Timeout | undefined;
   private maxCacheBytes: number | undefined;
 
   constructor(private readonly deps: AssetManagerDeps) {
@@ -119,6 +132,9 @@ export class AssetManager {
     this.api = { ...base, allowedHosts: GITHUB_API_HOSTS };
     this.dl = { ...base, allowedHosts: GITHUB_DOWNLOAD_HOSTS };
     this.retry = { attempts: 3, baseMs: 750, maxMs: 10_000, sleep: sleepMs, random: Math.random, ...deps.retry };
+    this.retainMs = deps.retainMs ?? RETAIN_UNUSED_MS;
+    const every = deps.sweepMs ?? SWEEP_MS;
+    this.sweeper = every > 0 ? setInterval(() => void this.sweepAll(), every).unref() : undefined;
   }
 
   // ---- public API -------------------------------------------------------------------------------------------------
@@ -282,12 +298,12 @@ export class AssetManager {
   }
 
   /** Removes installs that are neither active, previous, nor leased (older ones first beyond the quota) and stale scratch space. */
-  async cleanup(id?: string, o: { signal?: AbortSignal; purge?: boolean } = {}): Promise<CleanupReport> {
+  async cleanup(id?: string, o: { signal?: AbortSignal; purge?: boolean; lockTimeoutMs?: number } = {}): Promise<CleanupReport> {
     const report: CleanupReport = { removed: [], freedBytes: 0, keptBytes: 0, warnings: [] };
     for (const d of id === undefined ? [...this.defs.values()] : [this.def(id)]) {
       const paths = this.paths(d.id);
       await this.prepare(paths);
-      const lock = await acquireLock(paths.lock, { signal: o.signal ?? new AbortController().signal, timeoutMs: this.deps.lockTimeoutMs ?? 120_000 }, this.lockDeps);
+      const lock = await acquireLock(paths.lock, { signal: o.signal ?? new AbortController().signal, timeoutMs: o.lockTimeoutMs ?? this.deps.lockTimeoutMs ?? 120_000 }, this.lockDeps);
       try {
         const st = await this.loadState(paths);
         await this.sweep(paths);
@@ -301,8 +317,24 @@ export class AssetManager {
 
   dispose(): void {
     this.disposed = true;
+    clearInterval(this.sweeper);
     for (const op of this.ops.values()) op.ctl.abort();
     this.listeners.clear();
+  }
+
+  /**
+   * One sweep of every asset: stale scratch space, versions past their retention and versions over the size quota go; the active,
+   * previous, pinned and leased ones stay. Runs on the timer, so collection does not depend on someone installing or asking.
+   * A busy lock skips the asset until the next run. Never throws.
+   */
+  async sweepAll(): Promise<void> {
+    if (this.disposed || this.sweeping) return;
+    this.sweeping = true;
+    try {
+      for (const d of this.defs.values()) await this.cleanup(d.id, { lockTimeoutMs: SWEEP_LOCK_MS }).catch(() => undefined);
+    } finally {
+      this.sweeping = false;
+    }
   }
 
   // ---- install orchestration --------------------------------------------------------------------------------------
@@ -644,8 +676,19 @@ export class AssetManager {
   private async removeDir(paths: AssetPaths, dir: string): Promise<void> {
     await ensurePrivateDir(paths.trash);
     const aside = path.join(paths.trash, randomBytes(6).toString("hex"));
-    await rename(paths.install({ dir }), aside);
-    await rm(aside, { recursive: true, force: true });
+    // Windows reports a directory that was just used (an antivirus scan, an exiting program) as busy for a moment: a few bounded retries.
+    for (let attempt = 0; ; attempt++) {
+      try {
+        await rename(paths.install({ dir }), aside);
+        break;
+      } catch (e) {
+        const code = (e as NodeJS.ErrnoException).code;
+        if (attempt >= 4 || (code !== "EPERM" && code !== "EBUSY" && code !== "EACCES")) throw e;
+        await this.retry.sleep(50 * (attempt + 1), new AbortController().signal);
+      }
+    }
+    // The version is out of the install path now; what cannot be deleted yet is left in the trash and swept with the next cleanup.
+    await rm(aside, { recursive: true, force: true, maxRetries: 4, retryDelay: 50 }).catch(() => undefined);
   }
 
   private leaseLive(pid: number, host: string): boolean {
@@ -665,6 +708,7 @@ export class AssetManager {
       if (keep.has(r.dir)) used += s;
     }
     const rest = st.installs.filter((r) => !keep.has(r.dir)).sort((a, b) => b.installedAt - a.installedAt);
+    const def = this.defs.get(id);
     for (const r of rest) {
       const s = sizes.get(r.dir) ?? 0;
       if (leased.has(r.dir)) {
@@ -672,11 +716,15 @@ export class AssetManager {
         report.warnings.push(`${r.version} (${r.target}) is in use and was kept`);
         continue;
       }
-      if (!purge && used + s <= quota) {
+      // Past its retention an unprotected version goes even under the size quota; the pinned version is exempt.
+      const pinned = def?.channel === "pinned" && def.releaseTag === r.tag;
+      const aged = !pinned && this.now() - r.installedAt > this.retainMs;
+      if (!purge && !aged && used + s <= quota) {
         used += s;
         continue;
       }
       try {
+        await this.deps.faults?.beforeRemove?.(r.dir);
         await this.removeDir(paths, r.dir);
         st.installs = st.installs.filter((x) => x.dir !== r.dir);
         report.removed.push(`${r.version} ${r.target}`);
@@ -698,14 +746,16 @@ export class AssetManager {
     const provenance = provenanceOf(def, ref, stale);
     const out: AssetHandle = { path: paths.executable(ref), version: ref.version, tag: ref.tag, digest: ref.digest, provenance };
     if (o.lease === true) {
-      const { file } = await writeLease(paths, { pid: this.lockDeps.pid, host: this.lockDeps.host, dir: ref.dir });
-      const lease: AssetLease = { release: () => rm(file, { force: true }) };
-      // the version may have been replaced and collected between choosing it and leasing it
-      if (!(await this.quickOk(paths, ref))) {
-        await lease.release();
-        throw new AssetError("not_installed", "the version was removed while it was being selected; try again");
-      }
-      out.lease = lease;
+      // A lease and the collector share the install lock: either the lease is on disk before a cleanup looks, so the cleanup keeps
+      // the version, or the cleanup finished first and the check below sees the version gone. There is no window in between.
+      await this.deps.faults?.beforeLease?.(ref.dir);
+      out.lease = await this.withLock(paths, o.signal ?? new AbortController().signal, async (): Promise<AssetLease> => {
+        const st = await this.loadState(paths);
+        const known = st.installs.some((r) => r.dir === ref.dir) && (await this.quickOk(paths, ref));
+        if (!known) throw new AssetError("not_installed", "the version was removed while it was being selected; try again");
+        const { file } = await writeLease(paths, { pid: this.lockDeps.pid, host: this.lockDeps.host, dir: ref.dir });
+        return { release: () => rm(file, { force: true }) };
+      });
     }
     return out;
   }

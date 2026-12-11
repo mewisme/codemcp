@@ -712,6 +712,32 @@ describe("operations", () => {
     expect(m.resources(1).find((x) => x.kind === "eval_kernel")).toMatchObject({ state: "unknown" });
   });
 
+  it("keeps an unproven end listed through age, count limits and the end of the activation, until it is reconciled", async () => {
+    py.stubborn = true;
+    py.termination = { outcome: "survivors", survivors: 1, method: "process-group" };
+    const m = manager({ graceMs: 80, maxEnded: 2, retainEndedMs: 1000 });
+    const e = env();
+    const running = py1(m, e, { hang: true });
+    await busy(m);
+    const c = m.resources(1).find((r) => r.kind === "eval_cell")!;
+    await m.stopResource(1, "eval_cell", c.id);
+    await running;
+    expect(m.stats().unproven).toBeGreaterThan(0);
+    py.stubborn = false;
+    py.termination = { outcome: "gone", survivors: 0, method: "process-group" };
+    for (let i = 0; i < 5; i++) await py1(manager(), env(), { out: "x" }); // proven ends fill and recycle the history
+    clock += 60 * 60_000;
+    await m.fence();
+    expect(m.resources(1).find((x) => x.id === c.id), "still listed, and still unknown").toMatchObject({ state: "unknown", proof: "survivors" });
+    expect(await m.stopResource(1, "eval_cell", c.id)).toMatchObject({ confirmed: false });
+    expect(m.forgetEnded(2, "eval_cell", c.id), "another generation").toBe(false);
+    expect(m.forgetEnded(1, "eval_cell", c.id)).toBe(true);
+    expect(m.resources(1).find((x) => x.id === c.id)).toBeUndefined();
+    const kernel = m.resources(1).find((x) => x.kind === "eval_kernel" && x.state === "unknown")!; // its own entry (same tree; the double has no pid to group them by)
+    expect(m.forgetEnded(1, "eval_kernel", kernel.id)).toBe(true);
+    expect(m.stats().unproven).toBe(0);
+  });
+
   it("a timed-out cell is listed as failed and a crashed kernel as failed", async () => {
     const m = manager();
     const e = env();

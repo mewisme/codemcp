@@ -20,7 +20,7 @@ import { ReviewStore, reviewOverview } from "./review.js";
 import { ChangeJournal, journalled } from "./changes.js";
 import { GitDraftStore } from "./drafts.js";
 import { ArtifactStore } from "./artifacts.js";
-import { ExecLogStore } from "./exec-log.js";
+import { ExecLogStore, LogOffsetError, LogStaleError, type LogPage } from "./exec-log.js";
 import { hostCapabilities } from "./capabilities.js";
 import { join } from "node:path";
 import { DebugRegistry } from "./debug.js";
@@ -51,6 +51,23 @@ export interface HostFacts {
 
 export type { FileAccess };
 
+/** Something an ended activation left running (or could not prove gone), by kind and number; never a name, path or command. */
+export interface DrainBlocker {
+  kind: "call" | "process" | "shell_session" | "debug_session" | "eval_kernel" | "drain_error";
+  count: number;
+}
+
+/** The outcome of ending an activation: `drained` only when nothing it started is left or unproven. */
+export interface DrainResult {
+  drained: boolean;
+  blockers: DrainBlocker[];
+}
+
+const DRAIN_MS = 4000;
+const CALLS_SETTLE_MS = 1000;
+
+const describeBlockers = (b: readonly DrainBlocker[]): string => b.map((x) => `${x.count} ${x.kind.replace("_", " ")}`).join(", ");
+
 interface Lease {
   generation: number;
   workspaceIdentity: string;
@@ -80,7 +97,9 @@ export interface HostDeps {
   assets?: AssetManager | undefined;
   runtimeSettings?: (() => RuntimeSettingsReading) | undefined;
   /** The execution log settings, read at every use (codemcp.logs.*); logging is on with a 24 h retention when absent. */
-  logSettings?: (() => { enabled: boolean; retentionMs: number; autoCleanup: boolean }) | undefined;
+  logSettings?: (() => { enabled: boolean; retentionMs: number; autoCleanup: boolean; logInput: boolean }) | undefined;
+  /** How long ending an activation may take before what is left is reported as blockers (the lease calls themselves are bounded to 5 s by the caller). */
+  drainMs?: number | undefined;
   now(): number;
 }
 
@@ -102,6 +121,9 @@ export class WorkspaceHost {
   private pairing: Buffer | undefined;
   private boundWindow: string | undefined;
   private lease: Lease | undefined;
+  /** The drain in flight (callers share it) and what the last finished one could not stop: while non-empty, no lease is granted. */
+  private draining: Promise<DrainResult> | undefined;
+  private undrained: DrainBlocker[] = [];
   private seq = 0;
   /**
    * Calls currently executing. A lease change or unbind aborts them: an operation started for the previous
@@ -128,7 +150,7 @@ export class WorkspaceHost {
     this.cache.attach(deps.editor);
     this.artifacts = new ArtifactStore(deps.scratch === undefined ? undefined : join(deps.scratch, "artifacts"));
     // Logs outlive an activation (they are the history of what ran) but not this host; the person clears them or they expire.
-    this.execLog = new ExecLogStore(deps.scratch === undefined ? undefined : join(deps.scratch, "exec-logs"), { now: deps.now, enabled: () => deps.logSettings?.().enabled ?? true, ttlMs: () => deps.logSettings?.().retentionMs ?? 24 * 60 * 60_000, autoCleanup: () => deps.logSettings?.().autoCleanup ?? true });
+    this.execLog = new ExecLogStore(deps.scratch === undefined ? undefined : join(deps.scratch, "exec-logs"), { now: deps.now, enabled: () => deps.logSettings?.().enabled ?? true, logInput: () => deps.logSettings?.().logInput ?? false, ttlMs: () => deps.logSettings?.().retentionMs ?? 24 * 60 * 60_000, autoCleanup: () => deps.logSettings?.().autoCleanup ?? true });
     this.debug = new DebugRegistry(deps.editor.debug);
   }
 
@@ -181,11 +203,10 @@ export class WorkspaceHost {
       }
       switch (req.method) {
         case "lease.set":
-          return this.setLease(req);
+          return await this.setLease(req);
         case "lease.clear":
-          this.lease = undefined;
-          this.abortRunning();
-          return this.reply(okResponse(req, this.id(), {}));
+          this.lease = undefined; // refused at once; the drain below reports what is left
+          return this.reply(okResponse(req, this.id(), { ...(await this.drain()) }));
         case "exec":
           return await this.exec(req);
         case "cancel":
@@ -340,17 +361,33 @@ export class WorkspaceHost {
    */
   private inspectLogs(): Record<string, unknown> {
     this.requireTrusted();
-    return { enabled: this.deps.logSettings?.().enabled ?? true, autoCleanup: this.deps.logSettings?.().autoCleanup ?? true, retentionMs: this.deps.logSettings?.().retentionMs ?? 24 * 60 * 60_000, currentWorkspace: this.lease?.workspaceIdentity ?? null, logs: this.execLog.list().slice(0, 200) };
+    return { enabled: this.deps.logSettings?.().enabled ?? true, autoCleanup: this.deps.logSettings?.().autoCleanup ?? true, retentionMs: this.deps.logSettings?.().retentionMs ?? 24 * 60 * 60_000, currentWorkspace: this.lease?.workspaceIdentity ?? null, storage: this.execLog.storage(), logs: this.execLog.list().slice(0, 200) };
   }
 
-  /** One log's stored text for the read-only viewer. An unknown or cleared id is an ordinary error, never a hint about other logs. */
+  /**
+   * One bounded page of a log's stored text for the read-only viewer (`offset` in bytes from the previous page's `next`, `epoch` from the
+   * first page). A cleared log answers `Conflict`: start again from the beginning. An unknown or cleared id is an ordinary error, never a
+   * hint about other logs.
+   */
   private async inspectLogRead(p: Record<string, unknown>): Promise<Record<string, unknown>> {
     this.requireTrusted();
     const id = p["id"];
+    const num = (v: unknown): number | undefined => (typeof v === "number" && Number.isSafeInteger(v) && v >= 0 ? v : undefined);
     if (typeof id !== "string" || id.length === 0 || id.length > 64) throw new ProtocolError("InvalidRequest", "invalid log request");
-    const r = await this.execLog.read(id);
+    for (const k of ["offset", "epoch", "maxBytes"]) if (p[k] !== undefined && num(p[k]) === undefined) throw new ProtocolError("InvalidRequest", "invalid log request");
+    const offset = num(p["offset"]);
+    const epoch = num(p["epoch"]);
+    const maxBytes = num(p["maxBytes"]);
+    let r: LogPage | undefined;
+    try {
+      r = await this.execLog.readPage(id, { ...(offset !== undefined ? { offset } : {}), ...(epoch !== undefined ? { epoch } : {}), ...(maxBytes !== undefined ? { maxBytes } : {}) });
+    } catch (e) {
+      if (e instanceof LogStaleError) throw new ProtocolError("Conflict", "the log changed while it was being read; read it again from the start");
+      if (e instanceof LogOffsetError) throw new ProtocolError("InvalidRequest", "invalid log offset");
+      throw e;
+    }
     if (!r) throw new ProtocolError("InvalidRequest", "no such log (it may have been cleared or expired)");
-    return { id, info: r.info, text: r.text };
+    return { id, info: r.info, epoch: r.epoch, offset: r.offset, next: r.next, size: r.size, eof: r.eof, text: r.text };
   }
 
   /**
@@ -454,15 +491,21 @@ export class WorkspaceHost {
     }
   }
 
-  private setLease(req: Envelope): BridgeReply {
+  private async setLease(req: Envelope): Promise<BridgeReply> {
     const g = req.payload["generation"];
     const w = req.payload["workspaceIdentity"];
     if (typeof g !== "number" || !Number.isSafeInteger(g) || g < 0 || typeof w !== "string" || w.length === 0 || w.length > 128) {
       return this.fail(req, new ProtocolError("InvalidRequest", "invalid lease"));
     }
-    if (this.lease === undefined || this.lease.generation !== g || this.lease.workspaceIdentity !== w) this.abortRunning();
+    // A different activation (or one whose predecessor could not be fully stopped) is entered only after the previous one has
+    // demonstrably drained. Until then nothing is admitted, and a lease that cannot be granted safely is refused, never swapped.
+    if (this.lease === undefined || this.lease.generation !== g || this.lease.workspaceIdentity !== w || this.undrained.length > 0) {
+      this.lease = undefined;
+      const d = await this.drain();
+      if (!d.drained) return this.fail(req, new ProtocolError("Conflict", `the previous activation has not finished stopping (${describeBlockers(d.blockers)}); the lease was not changed`));
+    }
     this.lease = { generation: g, workspaceIdentity: w };
-    return this.reply(okResponse(req, this.id(), {}));
+    return this.reply(okResponse(req, this.id(), { drained: true, blockers: [] }));
   }
 
   /**
@@ -601,10 +644,10 @@ export class WorkspaceHost {
   }
 
   /** Drops the binding and the lease (deactivation): later requests are refused until a new hello. */
-  unbind(): void {
+  unbind(): Promise<DrainResult> {
     this.boundWindow = undefined;
     this.lease = undefined;
-    this.abortRunning();
+    return this.drain();
   }
 
   /**
@@ -621,8 +664,42 @@ export class WorkspaceHost {
     return { cancelRequested: true };
   }
 
-  private abortRunning(): void {
+  /**
+   * The activation ended: aborts every running call, drops everything that belongs to it and stops what it started (processes,
+   * shell sessions, debug sessions, kernels, agents), then waits, within one bound, until all of it is demonstrably gone.
+   * Never rejects: what is still there after the bound is reported as blockers and stays on record in its own store, so the
+   * next drain looks at it again. One drain at a time; concurrent callers share it.
+   */
+  private drain(): Promise<DrainResult> {
+    this.draining ??= this.runDrain().then((r) => {
+      this.undrained = r.blockers;
+      return r;
+    }).finally(() => {
+      this.draining = undefined;
+    });
+    return this.draining;
+  }
+
+  private async runDrain(): Promise<DrainResult> {
+    try {
+      return await this.drainStores();
+    } catch {
+      // A store that failed while stopping its resources says nothing about them: fail closed, never as drained.
+      return { drained: false, blockers: [{ kind: "drain_error", count: 1 }] };
+    }
+  }
+
+  private async drainStores(): Promise<DrainResult> {
+    const deadline = Date.now() + (this.deps.drainMs ?? DRAIN_MS);
+    const left = (): number => Math.max(0, deadline - Date.now());
+    const pause = (ms: number): Promise<void> => new Promise((r) => setTimeout(r, ms).unref());
+    const bounded = (p: Promise<unknown>): Promise<unknown> => Promise.race([p.catch(() => undefined), pause(left())]);
+    // Calls that can change things are waited for first (briefly), so nothing they start lands after the stores below are cleared.
+    // A read-only call only needs the abort: its result is fenced by the lease check.
+    const effectful = (): number => [...this.runningEnvs.values()].filter((e) => e.category !== "read").length;
     for (const ac of this.running.values()) ac.abort();
+    const callsEnd = Date.now() + Math.min(left(), CALLS_SETTLE_MS);
+    while (effectful() > 0 && Date.now() < callsEnd) await pause(10);
     this.cache.clear(); // cached context belongs to the workspace that was active
     this.proposals.clear();
     this.commitPlans.clear();
@@ -632,18 +709,30 @@ export class WorkspaceHost {
     this.astCache?.reset(); // parses of the previous workspace are never reachable from the next one
     this.reviews.clear();
     this.experiments.clear();
-    void this.processes.clear(); // processes belong to the activation that started them
-    void this.shellSessions.closeAll(); // shell sessions too: their state never crosses an activation
-    void this.debug.clear(); // debug sessions CodeMCP started end with the activation; the user's own are left alone
-    void this.deps.eval?.fence(); // kernels and their processes belong to the activation that started them
     this.deps.agents.fenceAll(); // agents belong to the generation that created them
+    const [processes, debug] = await Promise.all([
+      this.processes.clear(left()), // processes belong to the activation that started them
+      this.debug.clear(left()), // debug sessions CodeMCP started end with the activation; the user's own are left alone
+      bounded(this.shellSessions.closeAll()), // shell sessions too: their state never crosses an activation
+      bounded(this.deps.eval?.fence() ?? Promise.resolve()), // kernels and their processes belong to the activation that started them
+    ]);
+    while (effectful() > 0 && left() > 0) await pause(10);
+    const found: DrainBlocker[] = [
+      { kind: "call", count: effectful() },
+      { kind: "process", count: processes.length },
+      { kind: "shell_session", count: this.shellSessions.size },
+      { kind: "debug_session", count: debug.length },
+      { kind: "eval_kernel", count: this.deps.eval === undefined ? 0 : this.deps.eval.stats().kernels + this.deps.eval.stats().unproven },
+    ];
+    const blockers = found.filter((b) => b.count > 0);
+    return { drained: blockers.length === 0, blockers };
   }
 
   dispose(): void {
     this.cache.dispose();
     this.astCache?.reset();
     this.artifacts.dispose();
-    this.execLog.dispose();
+    void this.execLog.dispose();
     void this.deps.eval?.dispose();
   }
 }

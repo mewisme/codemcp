@@ -11,6 +11,12 @@ export interface Termination {
   outcome: "gone" | "survivors" | "unknown";
   survivors: number;
   method: "process-group" | "taskkill";
+  /**
+   * What a later check can look at again (never shown to callers): the processes of the tree that were identified (pid, and on
+   * Windows the creation time that tells one from a reused pid) and whether Unix signalled a process group.
+   */
+  members?: readonly { pid: number; start?: number }[];
+  group?: boolean;
 }
 
 const sleep = (ms: number): Promise<void> => new Promise((r) => setTimeout(r, ms).unref());
@@ -189,21 +195,23 @@ function taskkill(args: string[], timeoutMs: number): Promise<number | undefined
   });
 }
 
-async function terminateWindows(pid: number, deadline: number): Promise<Termination> {
+async function terminateWindows(pid: number, deadline: number, seed?: readonly { pid: number; start?: number }[]): Promise<Termination> {
   const left = (): number => Math.max(1000, deadline - Date.now());
-  // The tree as it is before the kill: the descendants that the kill must remove, each with its creation time.
+  const members = (m: ReadonlyMap<number, number>): { pid: number; start: number }[] => [...m].map(([p, start]) => ({ pid: p, start }));
+  // The tree as it is before the kill: the descendants that the kill must remove, each with its creation time. A retry starts
+  // from the members an earlier attempt identified and kills only those (matched by creation time), never the bare root pid.
   const before = await listWindowsBatched(left());
-  const known = before ? descendantsOf(pid, before) : new Map<number, number>();
-  await taskkill(["/PID", String(pid), "/T", "/F"], left());
-  if (!before) return { outcome: "unknown", survivors: 0, method: "taskkill" };
+  const known = seed ? new Map(seed.flatMap((m): [number, number][] => (m.start === undefined ? [] : [[m.pid, m.start]]))) : before ? descendantsOf(pid, before) : new Map<number, number>();
+  if (!seed) await taskkill(["/PID", String(pid), "/T", "/F"], left());
+  if (!before) return { outcome: "unknown", survivors: 0, method: "taskkill", members: members(known) };
   for (;;) {
     const now = await listWindowsBatched(left());
-    if (!now) return { outcome: "unknown", survivors: 0, method: "taskkill" };
+    if (!now) return { outcome: "unknown", survivors: 0, method: "taskkill", members: members(known) };
     // Still running: known members (same pid and creation time) and anything they have started since.
     const grown = descendantsOf(pid, now, known);
     const alive = [...grown].filter(([p, start]) => now.some((q) => q.pid === p && q.start === start));
     if (alive.length === 0) return { outcome: "gone", survivors: 0, method: "taskkill" };
-    if (Date.now() >= deadline) return { outcome: "survivors", survivors: alive.length, method: "taskkill" };
+    if (Date.now() >= deadline) return { outcome: "survivors", survivors: alive.length, method: "taskkill", members: members(new Map(alive)) };
     // Only processes proven to descend from the one CodeMCP started are ever killed here.
     await Promise.all(alive.map(([p]) => taskkill(["/PID", String(p), "/F"], left())));
     await sleep(150);
@@ -304,9 +312,10 @@ async function terminatePosix(pid: number, deadline: number): Promise<Terminatio
   }
   for (;;) {
     const s = await probePosix(pid, group, known);
+    const members = { members: known.map((p) => ({ pid: p })), group };
     if (s === "gone") return { outcome: "gone", survivors: 0, method: "process-group" };
-    if (s === "unknown") return { outcome: "unknown", survivors: 0, method: "process-group" };
-    if (Date.now() >= deadline) return { outcome: "survivors", survivors: 1, method: "process-group" };
+    if (s === "unknown") return { outcome: "unknown", survivors: 0, method: "process-group", ...members };
+    if (Date.now() >= deadline) return { outcome: "survivors", survivors: 1, method: "process-group", ...members };
     await sleep(25);
   }
 }
@@ -320,4 +329,21 @@ async function terminatePosix(pid: number, deadline: number): Promise<Terminatio
 export function terminateTree(pid: number, deadlineMs = TERMINATE_DEADLINE_MS): Promise<Termination> {
   const deadline = Date.now() + deadlineMs;
   return process.platform === "win32" ? terminateWindows(pid, deadline) : terminatePosix(pid, deadline);
+}
+
+/**
+ * Looks at a tree again after {@link terminateTree} could not prove it gone. It never signals a bare pid, which may have been
+ * reused since: Windows kills only the members identified earlier (pid and creation time must still match) and verifies; Unix
+ * probes the group and the identified members without signalling. `prior` carries what the first attempt recorded.
+ */
+export async function retryTermination(pid: number, prior: Termination, deadlineMs = TERMINATE_DEADLINE_MS): Promise<Termination> {
+  // Nothing identified earlier means nothing can be looked at safely: a bare pid may have been reused, so the answer stands.
+  if ((prior.members?.length ?? 0) === 0 && (process.platform === "win32" || prior.group === undefined)) return prior;
+  const deadline = Date.now() + deadlineMs;
+  if (process.platform === "win32") return terminateWindows(pid, deadline, prior.members ?? []);
+  const known = (prior.members ?? []).map((m) => m.pid);
+  const group = prior.group ?? true;
+  const s = await probePosix(pid, group, known);
+  if (s === "gone") return { outcome: "gone", survivors: 0, method: "process-group" };
+  return { outcome: s === "alive" ? "survivors" : "unknown", survivors: s === "alive" ? 1 : 0, method: "process-group", members: known.map((p) => ({ pid: p })), group };
 }

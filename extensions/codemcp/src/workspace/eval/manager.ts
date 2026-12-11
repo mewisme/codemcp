@@ -9,7 +9,7 @@ import { ProtocolError, type ExecutionEnvelope } from "@codemcp/protocol";
 import type { ArtifactInfo, ArtifactStore } from "../artifacts.js";
 import { NO_LOG, type ExecLogStore } from "../exec-log.js";
 import type { HostResource } from "../operations.js";
-import type { Termination } from "../proctree.js";
+import { retryTermination, type Termination } from "../proctree.js";
 import { maskSecrets, secretValues } from "../redact.js";
 import { writeLogInput } from "../runner.js";
 import { kernelEnv } from "./env.js";
@@ -213,7 +213,9 @@ export class EvalManager {
   private readonly tombstones = new Tombstones();
   private readonly now: () => number;
   private readonly baseEnv: NodeJS.ProcessEnv;
-  private readonly ended: { resource: HostResource; endedAt: number }[] = [];
+  private readonly ended: { resource: HostResource; endedAt: number; probe?: { pid: number; t: Termination } }[] = [];
+  /** The process id of each kernel that was disposed, so the cell that ended with it can still be looked at again. */
+  private readonly deadPids = new Map<string, number>();
   private readonly probes = new Map<EvalRuntime, { at: number; status: BackendStatus }>();
   private readonly sweeper: NodeJS.Timeout;
   /** Bumped when the activation ends: calls that started earlier are refused from then on. */
@@ -571,7 +573,7 @@ export class EvalManager {
     if (state === "cancelled" || state === "timedOut") warnings.push(stateLost ? "the cell was stopped and the kernel with it: its globals are gone" : "the cell was interrupted; globals it set before that remain");
     if (state === "died") warnings.push("the kernel died while the cell ran; the cell was NOT run again and the session's globals are gone");
     if (termination !== undefined && termination.outcome !== "gone") warnings.push(termination.outcome === "survivors" ? `stopping left ${termination.survivors} process(es) running` : "it could not be confirmed that every process of the kernel stopped");
-    this.recordEnded(this.cellResource(k, cell, state, termination));
+    this.recordEnded(this.cellResource(k, cell, state, termination), termination, k.handle?.pid ?? this.deadPids.get(k.id));
     const error = raw.error === undefined ? undefined : { name: maskSecrets(raw.error.name, secrets).slice(0, 200), message: maskSecrets(raw.error.message, secrets).slice(0, 4000), ...(raw.error.traceback !== undefined ? { traceback: maskSecrets(raw.error.traceback, secrets).slice(0, 16_000) } : {}) };
     const artifact = collected.artifact;
     const tv = termView(termination);
@@ -704,8 +706,10 @@ export class EvalManager {
         k.current.abort.abort();
       }
       let termination: Termination | undefined;
+      let pid: number | undefined;
       try {
         const h = k.handle ?? (k.starting ? await Promise.race([k.starting.catch(() => undefined), delay(10_000).then(() => undefined)]) : undefined);
+        pid = h?.pid;
         termination = await h?.dispose();
       } catch {
         termination = { outcome: "unknown", survivors: 0, method: process.platform === "win32" ? "taskkill" : "process-group" };
@@ -714,7 +718,11 @@ export class EvalManager {
       this.bridge?.revoke(k.id); // pending tool calls of the kernel end and the tools it defined are revoked
       this.registry.remove(k);
       this.lost.delete(k.id);
-      if (k.cells > 0) this.recordEnded(this.endedKernel(k, termination, kind));
+      if (pid !== undefined) {
+        this.deadPids.set(k.id, pid);
+        for (const old of [...this.deadPids.keys()].slice(0, Math.max(0, this.deadPids.size - 256))) this.deadPids.delete(old);
+      }
+      if (k.cells > 0) this.recordEnded(this.endedKernel(k, termination, kind), termination, pid);
       return termination;
     })();
     k.disposing = p;
@@ -742,7 +750,7 @@ export class EvalManager {
     this.tombstones.clear();
     this.attempts.clear();
     await Promise.all(this.registry.all().map((k) => this.disposeKernel(k, false)));
-    this.ended.length = 0;
+    this.ended.splice(0, this.ended.length, ...this.ended.filter((e) => e.resource.state === "unknown")); // unproven ends are never forgotten
     this.probes.clear();
   }
 
@@ -931,10 +939,14 @@ export class EvalManager {
     return this.kernelResource(k, unproven ? "unknown" : kind === "failed" ? "failed" : kind === "killed" ? "cancelled" : "completed", t === undefined ? "none" : unproven ? "unknown" : "confirmed", false);
   }
 
-  private recordEnded(r: HostResource): void {
+  /** Ended resources are forgotten after a while or beyond a count, but never while their end is unproven: that is a verified outcome, not age. */
+  private recordEnded(r: HostResource, t?: Termination, pid?: number): void {
     const cutoff = this.now() - this.limits.retainEndedMs;
-    while (this.ended.length > 0 && (this.ended[0]!.endedAt < cutoff || this.ended.length >= this.limits.maxEnded)) this.ended.shift();
-    this.ended.push({ resource: r, endedAt: this.now() });
+    const fresh = this.ended.filter((e) => e.resource.state === "unknown" || e.endedAt >= cutoff);
+    let drop = fresh.filter((e) => e.resource.state !== "unknown").length - (this.limits.maxEnded - 1);
+    this.ended.splice(0, this.ended.length, ...fresh.filter((e) => e.resource.state === "unknown" || drop-- <= 0));
+    const probe = r.state === "unknown" && t !== undefined && pid !== undefined ? { probe: { pid, t } } : {};
+    this.ended.push({ resource: { ...r, ...(r.state === "unknown" ? { proof: t?.outcome ?? ("unknown" as const) } : { proof: "gone" as const }) }, endedAt: this.now(), ...probe });
   }
 
   /** Kernels and cells of one activation as long-lived resources: kernels are listed while they work, cells while they run, both with their outcome afterwards. */
@@ -946,7 +958,7 @@ export class EvalManager {
       if (k.current) out.push(this.cellResource(k, k.current, "running", undefined));
     }
     const cutoff = this.now() - this.limits.retainEndedMs;
-    for (const e of this.ended) if (e.resource.generation === generation && e.endedAt >= cutoff) out.push(e.resource);
+    for (const e of this.ended) if (e.resource.generation === generation && (e.endedAt >= cutoff || e.resource.state === "unknown")) out.push(e.resource);
     return out;
   }
 
@@ -964,14 +976,43 @@ export class EvalManager {
       const confirmed = s.outcome === "ended" || s.outcome === "killed";
       return { state: confirmed ? "cancelled" : s.outcome === "unknown" ? "terminating" : "unknown", cancel: confirmed ? "confirmed" : "unknown", confirmed };
     }
-    const past = this.ended.find((e) => e.resource.id === id && e.resource.kind === kind && e.resource.generation === generation)?.resource;
-    if (past) return { state: past.state, cancel: past.cancel, confirmed: past.state !== "unknown" };
-    throw new ProtocolError("InvalidRequest", "no such eval resource");
+    const entry = this.ended.find((e) => e.resource.id === id && e.resource.kind === kind && e.resource.generation === generation);
+    if (entry === undefined) throw new ProtocolError("InvalidRequest", "no such eval resource");
+    if (entry.resource.state === "unknown" && entry.probe !== undefined) {
+      // An end that was not proven is looked at again (stopping only the processes identified earlier); nothing else is claimed.
+      const probe = entry.probe;
+      let next: Termination;
+      try {
+        next = await retryTermination(probe.pid, probe.t);
+      } catch {
+        next = probe.t;
+      }
+      for (const e of this.ended) {
+        if (e.probe?.pid !== probe.pid) continue;
+        e.probe = { pid: probe.pid, t: next };
+        if (next.outcome === "gone") {
+          e.resource = { ...e.resource, state: "cancelled", cancel: "confirmed", proof: "gone" };
+          e.endedAt = this.now();
+          delete e.probe;
+        } else e.resource = { ...e.resource, proof: next.outcome };
+      }
+    }
+    const past = entry.resource;
+    return { state: past.state, cancel: past.cancel, confirmed: past.state !== "unknown" };
   }
 
-  /** Counts for tests and diagnostics. */
-  stats(): { kernels: number; ended: number; tombstones: number } {
-    return { kernels: this.registry.size, ended: this.ended.length, tombstones: this.tombstones.size };
+  /** Counts for tests and diagnostics: `unproven` ended resources are still listed and block until their end is demonstrated. */
+  stats(): { kernels: number; ended: number; tombstones: number; unproven: number } {
+    return { kernels: this.registry.size, ended: this.ended.length, tombstones: this.tombstones.size, unproven: this.ended.filter((e) => e.resource.state === "unknown").length };
+  }
+
+  /** Drops an ended resource (and the others of the same process tree) whose end was never proven, on the person's statement that they checked it. */
+  forgetEnded(generation: number, kind: "eval_kernel" | "eval_cell", id: string): boolean {
+    const entry = this.ended.find((e) => e.resource.id === id && e.resource.kind === kind && e.resource.generation === generation && e.resource.state === "unknown");
+    if (entry === undefined) return false;
+    const pid = entry.probe?.pid;
+    this.ended.splice(0, this.ended.length, ...this.ended.filter((e) => e !== entry && (pid === undefined || e.probe?.pid !== pid)));
+    return true;
   }
 }
 

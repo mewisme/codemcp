@@ -1,8 +1,9 @@
 import { spawn } from "node:child_process";
 import { ProtocolError } from "@codemcp/protocol";
 import { terminateTree, type Termination } from "./proctree.js";
+import { MaskedWindow } from "./masked-window.js";
 import type { LogHandle } from "./exec-log.js";
-import { StreamMasker, maskSecrets, safeEnv, secretValues } from "./redact.js";
+import { StreamMasker, maskSecrets, redactArguments, safeEnv, secretValues } from "./redact.js";
 import { FrameReader, Kind, WorkerProtocolError, encodeFrame, newNonce, parseDone, type WorkerDone } from "./shell-worker.js";
 
 /** Which engine runs the command text: the platform shell (native) or the embedded bash engine in the shell worker. */
@@ -55,9 +56,6 @@ export function commandShell(): { exe: string; name: string; family: "posix" | "
   return { exe, name: exe.split(/[\\/]/).pop() ?? exe, family: name === "cmd" ? "cmd" : name === "powershell" || name === "pwsh" ? "powershell" : "posix" };
 }
 
-const HEAD = 224 * 1024;
-const TAIL = 32 * 1024;
-
 /** After a verified kill the pipes normally close at once; a descendant that kept them open must not hold the run forever. */
 const SETTLE_GRACE_MS = 750;
 
@@ -77,14 +75,9 @@ export function runCommand(o: RunOptions): Promise<RunResult> {
       ? spawn(o.workerBinary as string, ["--shell-worker"], { cwd: o.cwd, env: safeEnv(env), stdio: ["pipe", "pipe", "pipe"], windowsHide: true, detached: process.platform !== "win32" })
       : spawn(o.command, { shell: commandShell().exe, cwd: o.cwd, env: safeEnv(env), stdio: ["ignore", "pipe", "pipe"], windowsHide: true, detached: process.platform !== "win32" });
     if (child.pid !== undefined) o.onSpawn?.(child.pid);
-    const head: Buffer[] = [];
-    let headBytes = 0;
-    let headFull = false;
-    let tail = Buffer.alloc(0);
+    const kept = new MaskedWindow();
     /** Bytes the command wrote (before masking). */
     let total = 0;
-    /** Bytes of the masked text that was kept or dropped; truncation is judged on this. */
-    let maskedTotal = 0;
     let timedOut = false;
     let cancelled = false;
     // Each stream has its own decoder and its own masker. Native pipes interleave, so a character or a secret split across two
@@ -96,26 +89,7 @@ export function runCommand(o: RunOptions): Promise<RunResult> {
     const keep = (text: string, stream: "out" | "err"): void => {
       if (text === "") return;
       o.onData?.(text, stream);
-      const b = Buffer.from(text, "utf8");
-      maskedTotal += b.length;
-      let rest = b;
-      if (!headFull) {
-        let n = Math.min(b.length, HEAD - headBytes);
-        if (n < b.length) {
-          headFull = true;
-          while (n > 0 && (b[n]! & 0xc0) === 0x80) n--;
-        }
-        head.push(b.subarray(0, n));
-        headBytes += n;
-        rest = b.subarray(n);
-      }
-      if (rest.length === 0) return;
-      tail = Buffer.concat([tail, rest]);
-      if (tail.length > TAIL) {
-        let cut = tail.length - TAIL;
-        while (cut < tail.length && (tail[cut]! & 0xc0) === 0x80) cut++;
-        tail = tail.subarray(cut);
-      }
+      kept.push(text);
     };
     const feed = (b: Buffer, stream: "out" | "err"): void => {
       total += b.length;
@@ -178,7 +152,9 @@ export function runCommand(o: RunOptions): Promise<RunResult> {
       const pid = child.pid;
       // An embedded run is asked to stop first so the engine ends its own children; the tree is then terminated and verified either way.
       const begin = embedded ? new Promise<void>((r) => { send(Kind.Cancel, JSON.stringify({ requestId: "cancel" })); setTimeout(r, WORKER_CANCEL_GRACE_MS).unref(); }) : Promise.resolve();
-      void begin.then(() => terminateTree(pid)).then((t) => {
+      // A termination that itself failed is reported as an unverified end, never as silence: the run must not settle looking clean.
+      const failed: Termination = { outcome: "unknown", survivors: 0, method: process.platform === "win32" ? "taskkill" : "process-group" };
+      void begin.then(() => terminateTree(pid)).catch(() => failed).then((t) => {
         termination = t;
         o.onTermination?.(t);
         maybeSettle();
@@ -212,9 +188,8 @@ export function runCommand(o: RunOptions): Promise<RunResult> {
       }
       if (embedded && (violation || (done === undefined && !timedOut))) return reject(new ProtocolError("Internal", "the embedded shell ended without a trustworthy result; what the command did is unknown and it was not run again"));
       endStreams();
-      const omitted = Math.max(0, maskedTotal - headBytes - tail.length);
+      const { text, omitted } = kept.result();
       const truncated = omitted > 0;
-      const text = Buffer.concat(head).toString("utf8") + (omitted > 0 ? `\n…[${omitted} bytes omitted]…\n` : "") + tail.toString("utf8");
       const finalCode = embedded ? (done?.exitCode ?? null) : code;
       resolve({ backend: embedded ? "embedded" : "native", exitCode: finalCode, signal: embedded ? null : sig, timedOut: timedOut || (done?.timedOut ?? false), durationMs: Date.now() - started, output: text, truncated, totalBytes: total, ...(termination ? { termination } : {}) });
     };
@@ -232,9 +207,20 @@ export function runCommand(o: RunOptions): Promise<RunResult> {
 /** The most input (command text, cell source) one log keeps. */
 export const MAX_LOG_INPUT_BYTES = 64 * 1024;
 
-/** Writes what a run was asked to do as the first lines of its log: masked with the run's secrets, never raw, and cut with a visible note when very large. */
+/** The only line a log keeps of a run's input while input logging is off. */
+export const INPUT_NOT_RECORDED = "# input not recorded (logging of input is off)";
+
+/**
+ * Writes what a run was asked to do as the first lines of its log. By default (`codemcp.logs.logInput` off) that is a single note:
+ * command text and cell source can carry credentials that no pattern knows. When input logging is on the text is masked with
+ * the run's secrets and its credential-looking arguments are hidden, then cut with a visible note when very large; never raw.
+ */
 export function writeLogInput(log: LogHandle, text: string, secrets: string[]): void {
-  let masked = maskSecrets(text, secrets);
+  if (log.inputLogging !== true) {
+    log.write("in", `${INPUT_NOT_RECORDED}\n`);
+    return;
+  }
+  let masked = redactArguments(maskSecrets(text, secrets));
   const cut = Buffer.byteLength(masked) > MAX_LOG_INPUT_BYTES;
   if (cut) masked = Buffer.from(masked, "utf8").subarray(0, MAX_LOG_INPUT_BYTES).toString("utf8").replace(/\uFFFD$/, "");
   log.write("in", masked.endsWith("\n") ? masked : masked + "\n");

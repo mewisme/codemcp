@@ -2,8 +2,8 @@
 // against real process trees), so every termination outcome can be produced on demand.
 import { describe, expect, it } from "vitest";
 import { ProtocolError, type ExecutionEnvelope } from "@codemcp/protocol";
-import type { Termination } from "../src/workspace/proctree.js";
-import { ProcessSupervisor, describeProcess } from "../src/workspace/processes.js";
+import type { Termination, retryTermination } from "../src/workspace/proctree.js";
+import { ProcessSupervisor, describeProcess, proofOf } from "../src/workspace/processes.js";
 import type { runCommand } from "../src/workspace/runner.js";
 
 const env = (generation = 1): ExecutionEnvelope => ({ requestId: "r", operationId: "o", callerId: "c", windowInstanceId: "w", workspaceIdentity: "ws", activationGeneration: generation, tool: "process_start", category: "execute", args: {}, deadlineUnixMs: Date.now() + 60_000 });
@@ -92,5 +92,89 @@ describe("ProcessSupervisor.clear (deactivation)", () => {
     expect(Date.now() - t0).toBeLessThan(2000);
     expect(left).toHaveLength(1);
     expect(left[0]).toMatchObject({ id: r.id, state: "running", cancel: "unknown" });
+  });
+});
+
+describe("ProcessSupervisor termination proof", () => {
+  const withMembers: Termination = { outcome: "survivors", survivors: 1, method: "taskkill", members: [{ pid: 4243, start: 1 }], group: true };
+  const quick: Run = (o) => {
+    o.onSpawn?.(1);
+    return Promise.resolve({ backend: "native", exitCode: 0, signal: null, timedOut: false, durationMs: 1, output: "", truncated: false, totalBytes: 0 });
+  };
+  /** A run that started and then ended without a trustworthy result; nothing says what became of its tree. */
+  const untrusted: Run = (o) => {
+    o.onSpawn?.(4242);
+    return Promise.reject(new ProtocolError("Internal", "no trustworthy result"));
+  };
+  const byCommand: Run = (o) => (o.command === "bad" ? untrusted(o) : quick(o));
+
+  it("never confirms or forgets a run that ended without a trustworthy result: it stays unknown across clear and prune", async () => {
+    const s = new ProcessSupervisor(Date.now, { run: byCommand, confirmMs: 200 });
+    const bad = s.start(env(), { ...opts, command: "bad" });
+    await s.finished(env(), bad.id, 1000);
+    expect(bad.state).toBe("unknown");
+    expect(proofOf(bad)).toBe("unknown");
+    expect(describeProcess(bad)).toMatchObject({ proof: "unknown" });
+    for (let i = 0; i < 60; i++) await s.finished(env(), s.start(env(), opts).id, 1000);
+    expect(s.listAll(1).map((r) => r.id), "pruning keeps what is unproven").toContain(bad.id);
+    expect((await s.clear()).map((r) => r.id)).toEqual([bad.id]);
+    expect(s.listAll(1).map((r) => r.id)).toEqual([bad.id]);
+    expect(proofOf(await s.cancel(env(), bad.id))).toBe("unknown");
+  });
+
+  it("a cancelled run that spawned but reported no termination is unknown; one that never spawned is gone", async () => {
+    const s = new ProcessSupervisor(Date.now, { run: scripted(undefined), confirmMs: 500 });
+    const r = s.start(env(), opts);
+    expect(await s.cancel(env(), r.id)).toMatchObject({ state: "cancelled", cancel: "unknown" });
+    const never: Run = () => Promise.reject(new ProtocolError("Cancelled", "cancelled before start"));
+    const s2 = new ProcessSupervisor(Date.now, { run: never, confirmMs: 500 });
+    const r2 = s2.start(env(), opts);
+    await s2.finished(env(), r2.id, 500);
+    expect(proofOf(r2)).toBe("gone");
+  });
+
+  it("looks at survivors again on the next stop and confirms only what the new look proves", async () => {
+    let answers: Termination[] = [withMembers, { outcome: "gone", survivors: 0, method: "taskkill" }];
+    const looked: number[] = [];
+    const retry = (async (pid: number, prior: Termination): Promise<Termination> => {
+      looked.push(pid);
+      expect(prior.members).toEqual(withMembers.members);
+      return answers.shift() as Termination;
+    }) as typeof retryTermination;
+    const s = new ProcessSupervisor(Date.now, { run: scripted(withMembers), confirmMs: 500, retry });
+    const r = s.start(env(), opts);
+    expect((await s.cancel(env(), r.id)).cancel).toBe("unknown");
+    expect(proofOf(await s.cancel(env(), r.id)), "still survivors after the second look").toBe("survivors");
+    const third = await s.cancel(env(), r.id);
+    expect(looked).toEqual([4242, 4242]);
+    expect(third).toMatchObject({ cancel: "confirmed", termination: { outcome: "gone" } });
+    expect(proofOf(third)).toBe("gone");
+    expect(await s.clear()).toEqual([]);
+    answers = [];
+  });
+
+  it("a record that kept no identity of its tree is never probed (a bare pid may have been reused)", async () => {
+    let calls = 0;
+    const retry = (async (): Promise<Termination> => { calls++; return { outcome: "gone", survivors: 0, method: "taskkill" }; }) as typeof retryTermination;
+    const s = new ProcessSupervisor(Date.now, { run: scripted(unknown), confirmMs: 500, retry });
+    const r = s.start(env(), opts);
+    await s.cancel(env(), r.id);
+    await s.cancel(env(), r.id);
+    expect(calls).toBe(0);
+    expect(proofOf(r)).toBe("unknown");
+  });
+
+  it("forget drops only an ended, unproven record of the same generation", async () => {
+    const s = new ProcessSupervisor(Date.now, { run: scripted(survivors), confirmMs: 500 });
+    const r = s.start(env(), opts);
+    expect(s.forget(1, r.id), "running").toBe(false);
+    await s.cancel(env(), r.id);
+    expect(s.forget(2, r.id), "other generation").toBe(false);
+    expect(s.forget(1, r.id)).toBe(true);
+    expect(s.listAll(1)).toEqual([]);
+    const clean = new ProcessSupervisor(Date.now, { run: quick });
+    const c = clean.start(env(), opts);
+    await clean.finished(env(), c.id, 500);
+    expect(clean.forget(1, c.id), "proven records are not forgotten here").toBe(false);
   });
 });

@@ -15,7 +15,7 @@ import { astRewrite, editApply, editLines, lspRename, type EditApi, type Proposa
 import type { AgentEngineHandle } from "./native.js";
 import { ALL_SOURCES, buildContext, type ContextCache, type SourceId } from "./context.js";
 import type { EditorApi, Loc } from "./editor-api.js";
-import { isReadable, readBoundary, readFile, resolveTarget, revisionOf, type FileAccess, type ReadFileArgs, type ToolResult } from "./files.js";
+import { isReadable, readBoundary, readFile, recheckTarget, resolveTarget, revisionOf, type FileAccess, type ReadFileArgs, type ToolResult } from "./files.js";
 import { joinUri, splitRelative } from "./fsguard.js";
 import { gitArgs, parseStatus, runGit } from "./git.js";
 import { MIN_OPTIMIZE_BYTES, optimizeOutput, type OutputMode } from "./output-intel.js";
@@ -286,12 +286,12 @@ async function gitTool(a: Args, c: ToolCtx, op: "status" | "diff" | "log"): Prom
   const cwd = rootFsPath(c.roots, rootIndex(a));
   if (op === "status") {
     const r = await runGit(gitArgs({ op: "status" }), cwd, 1_048_576, c.signal);
-    return result({ ...parseStatus(r.stdout), truncated: r.truncated });
+    return result(parseStatus(r.stdout));
   }
   if (op === "diff") {
     const max = num(a, "maxBytes", 262_144);
     const paths = Array.isArray(a["paths"]) ? (a["paths"] as string[]) : [];
-    const r = await runGit(gitArgs({ op: "diff", staged: bool(a, "staged"), paths }), cwd, max, c.signal);
+    const r = await runGit(gitArgs({ op: "diff", staged: bool(a, "staged"), paths }), cwd, max, c.signal, true);
     return { content: text(r.stdout || "(no changes)"), structuredContent: { truncated: r.truncated, bytes: Buffer.byteLength(r.stdout) } };
   }
   const r = await runGit(gitArgs({ op: "log", maxCount: num(a, "maxCount", 20), path: str(a, "path") }), cwd, 262_144, c.signal);
@@ -339,12 +339,14 @@ async function writeFile(a: Args, c: ToolCtx): Promise<ToolResult> {
     if (!bool(a, "overwrite")) throw new ProtocolError("Conflict", "the file already exists; set overwrite to replace it");
   }
   const expected = typeof a["expectedVersion"] === "number" ? (a["expectedVersion"] as number) : undefined;
+  await recheckTarget(c.files, c.roots, t);
   const out = await c.editor.writeFile(t.uri, str(a, "content") ?? "", { overwrite: bool(a, "overwrite"), expectedVersion: expected });
   return result({ path: t.rel, root: t.rootIndex, created: !t.exists, version: out.version, saved: out.saved, ...(out.saved ? {} : { saveFailed: true }) }, `${t.exists ? "Replaced" : "Created"} ${t.rel}.${out.saved ? "" : " The write could NOT be confirmed: the change may be unsaved in the editor."}`);
 }
 
 async function deletePath(a: Args, c: ToolCtx): Promise<ToolResult> {
   const t = await resolveTarget(c.files, c.roots, str(a, "path") ?? "", rootIndex(a), true);
+  await recheckTarget(c.files, c.roots, t);
   await c.editor.deletePath(t.uri, bool(a, "recursive"));
   return result({ path: t.rel, root: t.rootIndex, deleted: true }, `Deleted ${t.rel}.`);
 }
@@ -354,6 +356,8 @@ async function renamePath(a: Args, c: ToolCtx): Promise<ToolResult> {
   const to = await resolveTarget(c.files, c.roots, str(a, "to") ?? "", rootIndex(a), false);
   if (to.exists) throw new ProtocolError("Conflict", "the destination already exists");
   if (to.rel === from.rel || to.rel.startsWith(from.rel + "/")) throw new ProtocolError("InvalidRequest", "cannot move a path into itself");
+  await recheckTarget(c.files, c.roots, from);
+  await recheckTarget(c.files, c.roots, to);
   await c.editor.renamePath(from.uri, to.uri);
   return result({ from: from.rel, to: to.rel, root: from.rootIndex }, `Renamed ${from.rel} to ${to.rel}.`);
 }

@@ -1,7 +1,7 @@
 import { ProtocolError, type ExecutionEnvelope } from "@codemcp/protocol";
 import type { ToolCtx } from "./catalog.js";
 import type { ToolResult } from "./files.js";
-import type { ProcessRecord } from "./processes.js";
+import { proofOf, type ProcessRecord } from "./processes.js";
 import { maskSecrets, secretValues } from "./redact.js";
 import { setTimeout as sleep } from "node:timers/promises";
 import type { AssetOperation } from "./assets/index.js";
@@ -30,6 +30,12 @@ export interface HostResource {
   cancellable: boolean;
   terminable: boolean;
   stopDisabledReason?: string;
+  /**
+   * What is known about the end of the tree behind this resource, when the host can say: `gone` (demonstrated), `survivors`
+   * (some remain) or `unknown` (not verified, or still running). Absent for kinds that keep no process tree of their own.
+   * Anything but `gone` on a resource that is not running keeps it listed and blocking.
+   */
+  proof?: "gone" | "survivors" | "unknown";
   /** Size and state of the stored output (never its id or content). */
   output?: { bytes: number; complete: boolean; capped: boolean; state: string };
 }
@@ -45,7 +51,7 @@ function summarize(text: string): string {
 
 function processState(r: ProcessRecord): string {
   // A process the supervisor tried to stop but could not prove gone is never reported as finished.
-  if (r.state !== "running" && (r.cancel === "unknown" || (r.termination !== undefined && r.termination.outcome !== "gone"))) return "unknown";
+  if (r.state !== "running" && proofOf(r) !== "gone") return "unknown";
   switch (r.state) {
     case "running": return r.cancel === "requested" || r.cancel === "signal_sent" || r.cancel === "unknown" ? "terminating" : "running";
     case "exited": return r.exitCode === 0 ? "completed" : "failed";
@@ -86,11 +92,13 @@ function processResource(r: ProcessRecord): HostResource {
     startedAt: r.startedAt,
     updatedAt: r.endedAt ?? r.startedAt,
     cancel: r.cancel,
+    proof: proofOf(r),
     summary: summarize(r.command),
     parentId: r.parentId,
     owner: "mcp",
-    cancellable: running,
-    terminable: running,
+    // A record whose end is not proven can be stopped (checked) again.
+    cancellable: running || proofOf(r) !== "gone",
+    terminable: running || proofOf(r) !== "gone",
     ...(() => {
       const a = r.spill?.describe();
       return a ? { output: { bytes: a.bytes, complete: a.complete, capped: a.capped, state: a.state } } : {};
@@ -154,7 +162,8 @@ function chatResource(a: AgentRow): HostResource {
     state: chatState(a.state),
     startedAt: a.createdAtUnixMs,
     updatedAt: a.updatedAtUnixMs,
-    cancel: "none",
+    cancel: a.state === "uncertain" ? "unknown" : "none",
+    ...(a.state === "uncertain" ? { proof: "unknown" as const } : {}),
     // Provider and state only: the prompt is never part of the summary.
     summary: summarize(`${a.provider} ${a.state}`),
     owner: "mcp",
@@ -194,7 +203,8 @@ export async function operationsSnapshot(_a: Args, c: ToolCtx, env: ExecutionEnv
     });
   }
   for (const a of allAgents(c, env) ?? []) {
-    if (a.generation === g && (AGENT_PENDING.has(a.state) || AGENT_RUNNING.has(a.state))) resources.push(chatResource(a));
+    // Uncertain agents are listed too: an agent that may still be working is a blocker, never an omission.
+    if (a.generation === g && (AGENT_PENDING.has(a.state) || AGENT_RUNNING.has(a.state) || a.state === "uncertain")) resources.push(chatResource(a));
   }
   if (c.eval) resources.push(...c.eval.resources(g));
   if (c.assets) resources.push(...c.assets.operations().map((o) => assetResource(o, g)));
@@ -208,16 +218,25 @@ export async function operationsStop(a: Args, c: ToolCtx, env: ExecutionEnvelope
   const id = a["id"];
   if (typeof id !== "string" || id.length === 0) throw new ProtocolError("InvalidRequest", "id is required");
   const g = env.activationGeneration;
+  // `acknowledged: true` is the person's statement that they checked, outside CodeMCP, that what an unproven record stands for
+  // no longer runs. It only drops that record from the host's list; it never reports the tree as gone (`proof` stays `unknown`).
+  if (a["acknowledged"] === true && (kind === "process" || kind === "test" || kind === "eval_kernel" || kind === "eval_cell")) {
+    const dropped = kind === "process" || kind === "test" ? c.processes.forget(g, id) : c.eval?.forgetEnded(g, kind, id) === true;
+    if (!dropped) throw new ProtocolError("InvalidRequest", "nothing unverified to reconcile for this resource");
+    return done({ state: "unknown", cancel: "unknown", confirmed: false, proof: "unknown", reconciled: true });
+  }
   switch (kind) {
     case "process":
     case "test": {
       const r = await c.processes.stopAny(g, id);
       if (r.kind !== kind) throw new ProtocolError("InvalidRequest", "no such process");
-      return done({ state: processState(r), cancel: r.cancel, confirmed: r.state !== "running" });
+      // `confirmed` mirrors the proof: a process that merely stopped running, without the tree demonstrably gone, is not confirmed.
+      const proof = proofOf(r);
+      return done({ state: processState(r), cancel: r.cancel, confirmed: r.state !== "running" && proof === "gone", proof });
     }
     case "debug": {
       const { confirmed } = await c.debug.stopOwned(g, id);
-      return done({ state: confirmed ? "cancelled" : "terminating", cancel: confirmed ? "confirmed" : "requested", confirmed });
+      return done({ state: confirmed ? "cancelled" : "terminating", cancel: confirmed ? "confirmed" : "requested", confirmed, proof: confirmed ? "gone" : "unknown" });
     }
     case "chat_task": {
       const h = c.agents(env.workspaceIdentity);
@@ -233,24 +252,26 @@ export async function operationsStop(a: Args, c: ToolCtx, env: ExecutionEnvelope
         }
       }
       const after = find() ?? before;
-      const terminal = !(AGENT_PENDING.has(after.state) || AGENT_RUNNING.has(after.state));
-      return done({ state: terminal ? chatState(after.state) : "terminating", cancel: terminal ? "confirmed" : "requested", confirmed: terminal });
+      // An agent that ended `uncertain` is not proven stopped.
+      const terminal = !(AGENT_PENDING.has(after.state) || AGENT_RUNNING.has(after.state)) && chatState(after.state) !== "unknown";
+      return done({ state: terminal ? chatState(after.state) : after.state === "uncertain" ? "unknown" : "terminating", cancel: terminal ? "confirmed" : after.state === "uncertain" ? "unknown" : "requested", confirmed: terminal, proof: terminal ? "gone" : "unknown" });
     }
     case "eval_kernel":
     case "eval_cell": {
       if (!c.eval) throw new ProtocolError("InvalidRequest", "no such eval resource");
-      return done({ ...(await c.eval.stopResource(g, kind, id)) });
+      const stopped = await c.eval.stopResource(g, kind, id);
+      return done({ ...stopped, proof: stopped.confirmed ? "gone" : "unknown" });
     }
     case "asset": {
       const assets = c.assets;
       if (!assets || !/^asset:[a-z][a-z0-9-]{0,31}$/.test(id)) throw new ProtocolError("InvalidRequest", "no such download");
       const running = (): boolean => assets.operations().some((o) => o.id === id);
-      if (!running()) return done({ state: "cancelled", cancel: "confirmed", confirmed: true });
+      if (!running()) return done({ state: "cancelled", cancel: "confirmed", confirmed: true, proof: "gone" });
       assets.cancel(id.slice("asset:".length));
       // The install ends on its own once it notices the cancellation: wait briefly so "confirmed" is only said when it is gone.
       for (let i = 0; i < 30 && running(); i++) await sleep(100);
       const gone = !running();
-      return done({ state: gone ? "cancelled" : "terminating", cancel: gone ? "confirmed" : "requested", confirmed: gone });
+      return done({ state: gone ? "cancelled" : "terminating", cancel: gone ? "confirmed" : "requested", confirmed: gone, proof: gone ? "gone" : "unknown" });
     }
     default:
       throw new ProtocolError("InvalidRequest", "kind must be process, test, debug, chat_task, eval_kernel, eval_cell or asset");

@@ -124,7 +124,7 @@ export function createWorkspaceRuntime(context: vscode.ExtensionContext): Worksp
     logSettings: () => {
       const c = vscode.workspace.getConfiguration("codemcp");
       const hours = c.get<number>("logs.retentionHours", 24);
-      return { enabled: c.get<boolean>("logs.enabled", true), autoCleanup: c.get<boolean>("logs.autoCleanup", true), retentionMs: (Number.isFinite(hours) ? Math.min(168, Math.max(1, hours)) : 24) * 60 * 60_000 };
+      return { enabled: c.get<boolean>("logs.enabled", true), autoCleanup: c.get<boolean>("logs.autoCleanup", true), logInput: c.get<boolean>("logs.logInput", false), retentionMs: (Number.isFinite(hours) ? Math.min(168, Math.max(1, hours)) : 24) * 60 * 60_000 };
     },
     identity: IDENTITY,
     grammarFetch: () => (vscode.workspace.getConfiguration("codemcp").get<boolean>("ast.downloadGrammars", true) ? grammarFetch : undefined),
@@ -148,7 +148,7 @@ export function createWorkspaceRuntime(context: vscode.ExtensionContext): Worksp
   });
   context.subscriptions.push(
     settingsWatch,
-    { dispose: () => { provisioning.abort(); assets.dispose(); setActiveAssetManager(undefined); host.unbind(); host.dispose(); for (const h of memoryHandles.values()) h.close(); memoryHandles.clear(); for (const h of engines.values()) h.close(); engines.clear(); } },
+    { dispose: () => { provisioning.abort(); assets.dispose(); setActiveAssetManager(undefined); void host.unbind(); host.dispose(); for (const h of memoryHandles.values()) h.close(); memoryHandles.clear(); for (const h of engines.values()) h.close(); engines.clear(); } },
   );
   return host;
 }

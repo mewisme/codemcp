@@ -18,10 +18,12 @@ import type { ToolResult } from "./files.js";
 
 /** Output up to this many bytes is returned inline and never creates a file. */
 export const INLINE_BYTES = 256 * 1024;
-const DEFAULTS = { ttlMs: 60 * 60_000, maxArtifacts: 50, maxArtifactBytes: 8 * 1024 * 1024, maxTotalBytes: 64 * 1024 * 1024, maxPendingBytes: 16 * 1024 * 1024 };
+const DEFAULTS = { ttlMs: 60 * 60_000, maxArtifacts: 50, maxArtifactBytes: 8 * 1024 * 1024, maxTotalBytes: 64 * 1024 * 1024, maxPendingBytes: 16 * 1024 * 1024, sweepMs: 60_000 };
 export const MAX_PAGE_BYTES = 64 * 1024;
 /** Leftover directories of other (crashed) hosts are removed only when this old; a live window keeps its own fresh. */
 const STALE_DIR_MS = 24 * 60 * 60_000;
+/** A failed deletion is retried by this many later sweeps before it is given up (the host's directory is removed with the host anyway). */
+const DELETE_ATTEMPTS = 6;
 
 export type ArtifactState = "writing" | "ready" | "failed";
 
@@ -73,6 +75,8 @@ export interface ArtifactOptions {
   maxArtifactBytes?: number;
   maxTotalBytes?: number;
   inlineBytes?: number;
+  /** How often the sweep runs; 0 turns the timer off. */
+  sweepMs?: number;
 }
 
 /** Appends masked output; spills to a file once the output no longer fits inline. Never throws into the caller's run. */
@@ -260,6 +264,10 @@ export class ArtifactStore {
   readonly inlineBytes: number;
   private ready = false;
   private readonly dir: string | undefined;
+  private readonly root: string | undefined;
+  private timer: NodeJS.Timeout | undefined;
+  /** Files whose deletion failed, with the failed attempts so far. */
+  private readonly pendingDelete = new Map<string, number>();
 
   /** `root` is a private directory of this host (extension storage); undefined disables artifacts (output stays inline). */
   constructor(root: string | undefined, o: ArtifactOptions = {}) {
@@ -270,7 +278,15 @@ export class ArtifactStore {
     this.maxTotalBytes = o.maxTotalBytes ?? DEFAULTS.maxTotalBytes;
     this.inlineBytes = o.inlineBytes ?? INLINE_BYTES;
     this.dir = root === undefined ? undefined : join(root, `host-${randomBytes(8).toString("hex")}`);
-    if (root !== undefined) sweep(root, this.now());
+    this.root = root;
+    if (root !== undefined) {
+      sweep(root, this.now());
+      const every = o.sweepMs ?? DEFAULTS.sweepMs;
+      if (every > 0) {
+        this.timer = setInterval(() => this.sweepNow(), every);
+        this.timer.unref();
+      }
+    }
   }
 
   private prepare(): boolean {
@@ -381,12 +397,46 @@ export class ArtifactStore {
     e.removed = true;
     this.reserved = Math.max(0, this.reserved - e.held);
     e.held = 0;
-    if (e.file !== "") void rm(e.file, { force: true }).catch(() => undefined);
+    if (e.file !== "") this.discard(e.file);
   }
 
   private prune(): void {
     const cutoff = this.now() - this.ttlMs;
     for (const e of [...this.entries.values()]) if (e.createdAt < cutoff && (e.complete || e.state === "failed")) this.remove(e.id);
+  }
+
+  /**
+   * The periodic sweep (also callable directly): drops finished artifacts past their deadline, then the oldest finished ones while
+   * the count or byte budget is exceeded, retries files whose deletion failed (a Windows file still held open stays "delete
+   * pending" for a moment), and removes directories of crashed hosts. An artifact that is still being written is never touched.
+   */
+  sweepNow(): void {
+    this.prune();
+    const finished = (): Entry | undefined => [...this.entries.values()].find((x) => x.complete || x.state === "failed");
+    while (this.entries.size > this.maxArtifacts) {
+      const v = finished();
+      if (!v) break;
+      this.remove(v.id);
+    }
+    while (this.reserved > this.maxTotalBytes) {
+      const v = finished();
+      if (!v) break;
+      this.remove(v.id);
+    }
+    for (const file of [...this.pendingDelete.keys()]) this.discard(file);
+    if (this.root !== undefined) sweep(this.root, this.now());
+  }
+
+  /** Deletes a file with a few quick retries; a failure is remembered and retried by later sweeps, a bounded number of times. */
+  private discard(file: string): void {
+    void rm(file, { force: true, maxRetries: 3, retryDelay: 25 }).then(
+      () => void this.pendingDelete.delete(file),
+      () => {
+        const n = (this.pendingDelete.get(file) ?? 0) + 1;
+        if (n < DELETE_ATTEMPTS) this.pendingDelete.set(file, n);
+        else this.pendingDelete.delete(file);
+      },
+    );
   }
 
   /** Drops every artifact and its file (activation change, deactivation, uninstall of the host). */
@@ -397,6 +447,8 @@ export class ArtifactStore {
 
   /** Removes this host's directory. */
   dispose(): void {
+    clearInterval(this.timer);
+    this.timer = undefined;
     this.clear();
     if (this.dir !== undefined) rmSync(this.dir, { recursive: true, force: true, maxRetries: 3, retryDelay: 50 });
   }
