@@ -198,6 +198,9 @@ export async function protectWindowsDir(dir: string): Promise<void> {
   const who = await tool("whoami", "whoami.exe", ["/user", "/fo", "csv", "/nh"]);
   const sid = /S-1-\d+(?:-\d+)+/.exec(who)?.[0];
   if (sid === undefined) throw new Error("the current user was not identified");
+  // Back to the inherited default first: a folder made by an elevated process can carry explicit entries (SYSTEM, Administrators)
+  // that removing inheritance alone would leave behind.
+  await tool("icacls reset", "icacls.exe", [dir, "/reset"]);
   await tool("icacls grant", "icacls.exe", [dir, "/inheritance:r", "/grant:r", `*${sid}:(OI)(CI)F`]);
   // Read back: exactly one entry, and it is the current user's (asked for by SID, so no name has to match).
   const listing = await tool("icacls read-back", "icacls.exe", [dir]);

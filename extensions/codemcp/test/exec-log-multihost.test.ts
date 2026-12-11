@@ -3,7 +3,7 @@ import { existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, 
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, describe, expect, it, vi } from "vitest";
-import { ExecLogStore, NO_LOG, type LogOpenOptions, type LogProbe } from "../src/workspace/exec-log.js";
+import { ExecLogStore, NO_LOG, protectWindowsDir, type LogOpenOptions, type LogProbe } from "../src/workspace/exec-log.js";
 import { readLog } from "./support/exec-log-read.js";
 
 const roots: string[] = [];
@@ -215,6 +215,19 @@ describe("private storage", () => {
       expect(listing).not.toMatch(/Everyone|Authenticated Users|BUILTIN\\Users/i);
     }
     await s.dispose();
+  });
+
+  it.skipIf(process.platform !== "win32")("on Windows a folder that already carries explicit extra entries ends with the current user's only", async () => {
+    const dir = join(root(), "explicit");
+    mkdirSync(dir);
+    const icacls = join(process.env["SystemRoot"] ?? "C:\\Windows", "System32", "icacls.exe");
+    // Well-known SIDs (Users, Everyone) added as explicit entries, the way an elevated creator's default ACL looks.
+    execFileSync(icacls, [dir, "/grant", "*S-1-5-32-545:(OI)(CI)R", "*S-1-1-0:(OI)(CI)R"]);
+    expect(execFileSync(icacls, [dir], { encoding: "utf8" }).match(/:\(/g)!.length).toBeGreaterThan(1);
+    await protectWindowsDir(dir);
+    const listing = execFileSync(icacls, [dir], { encoding: "utf8" });
+    expect(listing.match(/:\(/g)?.length, listing).toBe(1);
+    expect(listing).not.toMatch(/Everyone|Authenticated Users|BUILTIN\\Users/i);
   });
 
   it("dispose abandons queued writes and leaves nothing behind", async () => {
