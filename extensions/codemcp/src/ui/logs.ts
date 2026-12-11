@@ -80,6 +80,7 @@ export function registerLogs(context: vscode.ExtensionContext, d: LogsDeps): voi
         return id === undefined ? "" : viewer.provide(id);
       },
     }),
+    vscode.workspace.onDidCloseTextDocument((doc) => { const id = idOfDoc(doc); if (id !== undefined) viewer.closed(id); }),
     vscode.window.onDidChangeVisibleTextEditors((editors) => viewer.visibleChanged(editors.flatMap((e) => { const id = idOfDoc(e.document); return id === undefined ? [] : [id]; }))),
     vscode.commands.registerCommand("codemcp.logs.open", (arg?: unknown) => guard(tr("open the log"), async () => {
       const logs = await list();

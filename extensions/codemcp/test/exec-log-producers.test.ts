@@ -7,6 +7,7 @@ import { join } from "node:path";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { ProtocolError, type ExecutionEnvelope, type WorkspaceRoot } from "@codemcp/protocol";
 import { ArtifactStore } from "../src/workspace/artifacts.js";
+import { readLog } from "./support/exec-log-read.js";
 import { CATALOG, type ToolCtx } from "../src/workspace/catalog.js";
 import { ChangeJournal } from "../src/workspace/changes.js";
 import { ContextCache } from "../src/workspace/context.js";
@@ -91,7 +92,7 @@ setTimeout(() => process.stdout.write('done\\n'), 320);`);
     const log = s.open({ source: "command", title: "t", operationId: "o", generation: 1, workspace: "ws" });
     await runCommand({ command: cmd, cwd: base, timeoutMs: 20_000, signal: new AbortController().signal, onData: (t, st) => log.write(st, t) });
     log.end("exit code 0");
-    const text = (await s.read(log.id))!.text;
+    const text = (await readLog(s, log.id))!.text;
     expect(text).not.toContain(SECRET);
     expect(text).not.toContain(SECRET.slice(0, half) + SECRET.slice(half));
     expect(lines(text).filter((l) => l.startsWith("out | ")).some((l) => l.includes("done"))).toBe(true);
@@ -107,7 +108,7 @@ describe("run_command log", () => {
     const [info] = store.list();
     expect(info).toMatchObject({ source: "command", ref: "op-rc", operationId: "op-rc", generation: 1, state: "ended", status: "exit code 3" });
     expect(info!.title).not.toContain(SECRET);
-    const text = (await store.read(info!.id))!.text;
+    const text = (await readLog(store, info!.id))!.text;
     expect(lines(text)).toEqual(["out | hello", "err | oops"]);
     expect(editor.terminals.at(-1)!.status).toContain("exit code 3");
   });
@@ -124,7 +125,7 @@ describe("run_command log", () => {
     expect(infos.find((i) => i.ref === "op-to")).toMatchObject({ state: "ended", status: "timed out" });
     const cancelled = infos.find((i) => i.ref === "op-cancel")!;
     expect(cancelled).toMatchObject({ state: "ended", status: "Cancelled" });
-    expect((await store.read(cancelled.id))!.text).toContain("out | started");
+    expect((await readLog(store, cancelled.id))!.text).toContain("out | started");
   }, 30_000);
 
   it("keeps the complete masked output whatever the output mode and artifact spill do to the answer", async () => {
@@ -134,7 +135,7 @@ describe("run_command log", () => {
       for (const outputMode of ["raw", "auto", "optimized"]) {
         const store = new ExecLogStore(logDir());
         await CATALOG["run_command"]!.run({ command: big, outputMode }, ctxWith({ execLog: store, artifacts }), env(`op-${outputMode}`));
-        const text = (await store.read(store.list()[0]!.id))!.text;
+        const text = (await readLog(store, store.list()[0]!.id))!.text;
         const out = lines(text);
         expect(out, outputMode).toHaveLength(3000);
         expect(out[0]).toBe("out | line 0");
@@ -158,7 +159,7 @@ describe("run_command log", () => {
     const term = editor.terminals.at(-1)!;
     term.disposed++;
     const id = store.list()[0]!.id;
-    expect(lines((await store.read(id))!.text)).toEqual(["out | x"]);
+    expect(lines((await readLog(store, id))!.text)).toEqual(["out | x"]);
     await store.clear();
     expect(term.output).toContain("x");
   });
@@ -178,7 +179,7 @@ describe("process_start / test_run supervisor log", () => {
     for (const { i, rec, log } of recs) {
       const info = store.list().find((l) => l.id === log.id)!;
       expect(info).toMatchObject({ ref: rec.id, state: "ended", status: "exit code 0" });
-      const body = lines((await store.read(log.id))!.text);
+      const body = lines((await readLog(store, log.id))!.text);
       expect(body).toHaveLength(100);
       for (const l of body) expect(l.slice(6)).toMatch(new RegExp(`^p${i} (out|err) \\d+$`));
       expect(body.filter((l) => l.startsWith("out | ") && !l.includes(" out ")), "stdout lines are stdout").toEqual([]);
@@ -205,7 +206,7 @@ describe("process_start / test_run supervisor log", () => {
     expect(slow.log.ends).toEqual(["timed out"]);
     expect(stopped.log.ends).toEqual(["cancelled"]);
     for (const x of [exit, slow, stopped]) expect(x.log.refs).toEqual([x.rec.id]);
-    expect((await store.read(stopped.log.id))!.text).toContain("out | up");
+    expect((await readLog(store, stopped.log.id))!.text).toContain("out | up");
 
     const failing = new ProcessSupervisor(Date.now, { run: () => Promise.reject(new ProtocolError("Internal", "no")) });
     const log = spy(store.open({ source: "process", title: "boom", operationId: "o", generation: 1, workspace: "ws" }));
@@ -248,17 +249,28 @@ describe("process_start / test_run supervisor log", () => {
     expect(infos.map((i) => i.source).sort()).toEqual(["process", "test"]);
     expect(infos.find((i) => i.source === "process")!.ref).toBe(pid);
     expect(infos.every((i) => i.state === "ended" && i.status === "exit code 0")).toBe(true);
-    for (const i of infos) expect(lines((await store.read(i.id))!.text)).toEqual(["out | ran"]);
+    for (const i of infos) expect(lines((await readLog(store, i.id))!.text)).toEqual(["out | ran"]);
   }, 30_000);
 });
 
 describe("input of every run is logged, masked and first", () => {
-  it("run_command: the command is the first line, a secret inside it never reaches the log", async () => {
+  it("by default the input is not recorded: only a note, so a credential the masker does not know never reaches the log", async () => {
     const store = new ExecLogStore(logDir());
-    const cmd = script("in1.js", "console.log('out');") + ` ${SECRET}`;
+    const cmd = script("in0.js", "console.log('out');") + ` --password plainpass1 ${SECRET}`;
+    await CATALOG["run_command"]!.run({ command: cmd }, ctxWith({ execLog: store }), env("op-in0"));
+    const text = (await readLog(store, store.list()[0]!.id))!.text;
+    expect(inputs(text)).toEqual(["in  | # input not recorded (logging of input is off)"]);
+    expect(text).not.toContain("plainpass1");
+    expect(text).toContain("out | out");
+  });
+
+  it("run_command with input logging on: the command is the first line, credential arguments and secrets inside it never reach the log", async () => {
+    const store = new ExecLogStore(logDir(), { logInput: () => true });
+    const cmd = script("in1.js", "console.log('out');") + ` ${SECRET} --password plainpass2`;
     await CATALOG["run_command"]!.run({ command: cmd }, ctxWith({ execLog: store }), env("op-in"));
-    const text = (await store.read(store.list()[0]!.id))!.text;
+    const text = (await readLog(store, store.list()[0]!.id))!.text;
     expect(text).not.toContain(SECRET);
+    expect(text).not.toContain("plainpass2");
     expect(inputs(text)).toHaveLength(1);
     expect(inputs(text)[0]).toContain("in1.js");
     expect(text.indexOf("in  | ")).toBeLessThan(text.indexOf("out | out"));
@@ -270,15 +282,15 @@ describe("input of every run is logged, masked and first", () => {
     await expect(CATALOG["process_start"]!.run({ command: `echo ${SECRET}` }, ctxWith({ execLog: store, processes }), env("op-f", "process_start"))).rejects.toMatchObject({ code: "RateLimited" });
     const info = store.list()[0]!;
     expect(info.status).toBe("RateLimited");
-    const text = (await store.read(info.id))!.text;
+    const text = (await readLog(store, info.id))!.text;
     expect(inputs(text)).toHaveLength(1);
     expect(text).not.toContain(SECRET);
   });
 
   it("caps a very large input with a visible note", async () => {
-    const store = new ExecLogStore(logDir());
+    const store = new ExecLogStore(logDir(), { logInput: () => true });
     await CATALOG["run_command"]!.run({ command: `${node} -e "1" #${"x".repeat(200_000)}` }, ctxWith({ execLog: store }), env("op-big")).catch(() => undefined);
-    const text = (await store.read(store.list()[0]!.id))!.text;
+    const text = (await readLog(store, store.list()[0]!.id))!.text;
     expect(text).toContain("# input truncated");
     expect(text.length).toBeLessThan(120_000);
   });
@@ -300,7 +312,7 @@ describe("eval cell log", () => {
       expect(info).toMatchObject({ source: "eval", state: "ended", status: "completed", operationId: "op-ev", title: "python cell: my cell" });
       expect(info!.ref).toMatch(/^evc-/);
       expect(info).toMatchObject({ workspace: "ws" });
-      const text = (await store.read(info!.id))!.text;
+      const text = (await readLog(store, info!.id))!.text;
       const body = lines(text);
       expect(body).toHaveLength(3);
       expect([body[0], body[2]]).toEqual(["out | a", "out | c"]);
@@ -324,7 +336,7 @@ describe("eval cell log", () => {
       const [info] = store.list();
       expect(info).toMatchObject({ source: "eval", state: "ended" });
       expect(["cancelled", "failed"]).toContain(info!.status);
-      expect((await store.read(info!.id))!.text).toContain("out | before");
+      expect((await readLog(store, info!.id))!.text).toContain("out | before");
     } finally {
       await m.dispose();
       art.dispose();

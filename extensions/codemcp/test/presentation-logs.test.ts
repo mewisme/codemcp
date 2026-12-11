@@ -8,7 +8,7 @@ import { NOW, operation, operations, state } from "./support/ui-state.js";
 
 const log = (over: Partial<LogInfo> = {}): LogInfo => ({
   id: "log-1", source: "process", title: "npm test", ref: undefined, operationId: "call-1", generation: 1, workspace: "ws-here", expiresAt: NOW + 5 * 3_600_000, state: "ended", status: "exit code 0",
-  startedAt: NOW - 60_000, endedAt: NOW - 30_000, bytes: 2048, capped: false, droppedBytes: 0, ...over,
+  startedAt: NOW - 60_000, endedAt: NOW - 30_000, bytes: 2048, capped: false, droppedBytes: 0, failed: false, ...over,
 });
 const facts = (logs: LogInfo[], over: { enabled?: boolean; currentWorkspace?: string | null; autoCleanup?: boolean } = {}) => ({ enabled: over.enabled ?? true, autoCleanup: over.autoCleanup ?? true, retentionMs: 5 * 3_600_000, currentWorkspace: over.currentWorkspace === undefined ? "ws-here" : over.currentWorkspace, logs });
 const page = (logs = facts([])) => pageOf("operations", state({ operations: operations([operation({ id: "proc-1", kind: "process", state: "completed", blocking: false, parentId: "call-1" }), operation({ id: "proc-2", kind: "process", state: "completed", blocking: false, parentId: "call-2" })]), logs }), freshView()).blocks;

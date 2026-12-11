@@ -77,6 +77,9 @@ export function logsBlocks(st: UiState): Block[] {
   if (!facts.enabled) {
     blocks.push({ t: "banner", tone: "neutral", icon: "circle-slash", title: tr("Execution logging is off"), text: tr("New runs are not logged. Turn on codemcp.logs.enabled in Settings (Execution logs) to record what commands, processes, test runs and eval cells print. Logs that already exist stay until you clear them or they expire."), actions: [{ label: tr("Open settings"), icon: "gear", route: "settings" }] });
   }
+  if (facts.storage && !facts.storage.ok) {
+    blocks.push({ t: "banner", tone: "warn", icon: "warning", title: tr("Execution logging is unavailable"), text: tr("The private folder for logs could not be created or restricted to this user, so new runs are not logged. No run is affected. Restart this window; if it persists, check the permissions of the extension's storage folder.") });
+  }
   // This workspace first, then the others (newest first inside each group, as the host lists them).
   const ordered = [...facts.logs.filter((l) => isHere(facts, l)), ...facts.logs.filter((l) => !isHere(facts, l))];
   const shown = ordered.slice(0, MAX_LOGS);
@@ -96,6 +99,7 @@ export function logsBlocks(st: UiState): Block[] {
     t: "grid", label: tr("Execution logs"), head: [tr("Run"), tr("Kind"), tr("Workspace"), tr("State"), tr("How it ended"), tr("Size"), tr("Started"), tr("Removed in")], rows,
     empty: { title: tr("No logs"), text: facts.enabled ? tr("A log appears here when a command, process, test run or eval cell starts.") : tr("Logging is off, so nothing was recorded.") },
   });
+  if (facts.logs.some((l) => l.failed)) blocks.push({ t: "text", small: true, tone: "warn", text: tr("Some output of a log could not be written to disk. The runs were not affected.") });
   if (ordered.length > shown.length) blocks.push({ t: "text", small: true, text: tr("Showing the newest {0} of {1}.", shown.length, facts.logs.length) });
   blocks.push({ t: "buttons", label: tr("Log actions"), items: clearLogsButtons(facts) });
   const hours = Math.max(1, Math.round(facts.retentionMs / 3_600_000));

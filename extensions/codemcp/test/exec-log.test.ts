@@ -3,6 +3,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { ExecLogStore, NO_LOG, type ExecLogOptions, type LogOpenOptions } from "../src/workspace/exec-log.js";
+import { readLog } from "./support/exec-log-read.js";
 
 const roots: string[] = [];
 const root = (): string => {
@@ -25,7 +26,7 @@ describe("execution log", () => {
     h.write("err", "boom\n");
     h.write("out", "three\n");
     h.end("exit code 1");
-    const r = (await s.read(h.id))!;
+    const r = (await readLog(s, h.id))!;
     expect(body(r.text)).toEqual(["out | one", "out | two", "err | boom", "out | three"]);
     expect(r.text).toContain("# ended: exit code 1");
     expect(r.info).toMatchObject({ state: "ended", status: "exit code 1", source: "command", operationId: "op-1" });
@@ -39,7 +40,7 @@ describe("execution log", () => {
     h.write("in", "typed line\n");
     h.write("err", "warn\n");
     h.end("exit code 0");
-    expect(body((await s.read(h.id))!.text)).toEqual(["in  | echo hi", "out | hi", "in  | typed line", "err | warn"]);
+    expect(body((await readLog(s, h.id))!.text)).toEqual(["in  | echo hi", "out | hi", "in  | typed line", "err | warn"]);
   });
 
   it("joins a line split across chunks and never mixes the two streams' half lines", async () => {
@@ -51,7 +52,7 @@ describe("execution log", () => {
     h.write("err", "ial\n");
     h.end("exit code 0");
     // a half line is finished when the other stream writes: the order is kept and no line mixes the two streams
-    expect(body((await s.read(h.id))!.text)).toEqual(["out | hel", "err | e1", "err | e2 part", "out | lo", "err | ial"]);
+    expect(body((await readLog(s, h.id))!.text)).toEqual(["out | hel", "err | e1", "err | e2 part", "out | lo", "err | ial"]);
   });
 
   it("writes a half line after a short silence and at the end", async () => {
@@ -61,10 +62,10 @@ describe("execution log", () => {
     h.write("out", "Password: ");
     vi.advanceTimersByTime(60);
     vi.useRealTimers();
-    expect(body((await s.read(h.id))!.text)).toEqual(["out | Password: "]);
+    expect(body((await readLog(s, h.id))!.text)).toEqual(["out | Password: "]);
     h.write("err", "tail without newline");
     h.end("timed out");
-    expect(body((await s.read(h.id))!.text)).toEqual(["out | Password: ", "err | tail without newline"]);
+    expect(body((await readLog(s, h.id))!.text)).toEqual(["out | Password: ", "err | tail without newline"]);
   });
 
   it("drops terminal control sequences and treats a bare carriage return as a line end", async () => {
@@ -72,7 +73,7 @@ describe("execution log", () => {
     const h = s.open(o("\x1b[31mred title\x1b[0m"));
     h.write("out", "\x1b[32mgreen\x1b[0m\r10%\r20%\r\nbell\x07\x00 done\n");
     h.end("exit code 0");
-    const r = (await s.read(h.id))!;
+    const r = (await readLog(s, h.id))!;
     expect(r.info.title).toBe("red title");
     expect(body(r.text)).toEqual(["out | green", "out | 10%", "out | 20%", "out | bell done"]);
     expect(r.text).not.toContain("\x1b");
@@ -89,7 +90,7 @@ describe("execution log", () => {
       h.end("exit code 0");
     }));
     for (let i = 0; i < hs.length; i++) {
-      const lines = body((await s.read(hs[i]!.id))!.text);
+      const lines = body((await readLog(s, hs[i]!.id))!.text);
       expect(lines).toHaveLength(20);
       expect(lines.every((l, k) => l === `${i % 2 === 0 ? "out" : "err"} | job${i} line${k}`)).toBe(true);
     }
@@ -101,7 +102,7 @@ describe("execution log", () => {
     const h = s.open(o());
     for (let i = 0; i < 50; i++) h.write("out", `line number ${i}\n`);
     h.end("exit code 0");
-    const r = (await s.read(h.id))!;
+    const r = (await readLog(s, h.id))!;
     expect(r.text.match(/log limit reached/g)).toHaveLength(1);
     expect(r.info.capped).toBe(true);
     expect(r.info.droppedBytes).toBeGreaterThan(0);
@@ -127,7 +128,7 @@ describe("execution log", () => {
     expect(left).toContain("running");
     expect(left.filter((x) => x.startsWith("done"))).toHaveLength(2); // 3 logs in total: the running one and the 2 newest ended
     expect(left).toContain("done 4");
-    expect(await s.read(ids[0]!)).toBeUndefined();
+    expect(await readLog(s, ids[0]!)).toBeUndefined();
     running.end("exit code 0");
   });
 
@@ -151,8 +152,8 @@ describe("execution log", () => {
       t = 9000;
       vi.advanceTimersByTime(100);
       expect(s.list()).toEqual([]);
-      expect(vi.getTimerCount()).toBe(0);
-      s.dispose();
+      expect(vi.getTimerCount()).toBe(1); // only the heartbeat of the host directory is left; the sweep timer ended
+      await s.dispose();
     } finally {
       vi.useRealTimers();
     }
@@ -179,7 +180,7 @@ describe("execution log", () => {
     t = 5000;
     const b = s.open(o("b")); // opening prunes
     expect(s.list().map((l) => l.title)).toEqual(["b"]);
-    expect(await s.read(a.id)).toBeUndefined();
+    expect(await readLog(s, a.id)).toBeUndefined();
     b.end("x");
   });
 
@@ -192,7 +193,7 @@ describe("execution log", () => {
     b1.end("exit code 0");
     expect(await s.clear({ workspace: "ws-a" })).toEqual({ removed: 1, restarted: 1 });
     expect(s.list().map((l) => l.title).sort()).toEqual(["a2", "b1"]);
-    expect(await s.read(b1.id)).toBeDefined();
+    expect(await readLog(s, b1.id)).toBeDefined();
     expect(await s.clear({ workspace: "ws-none" })).toEqual({ removed: 0, restarted: 0 });
     expect(s.list()).toHaveLength(2);
     a2.end("exit code 0");
@@ -211,10 +212,10 @@ describe("execution log", () => {
     const r = await s.clear();
     expect(r).toEqual({ removed: 1, restarted: 1 });
     expect(s.list().map((l) => l.title)).toEqual(["live"]);
-    expect(await s.read(done.id)).toBeUndefined();
+    expect(await readLog(s, done.id)).toBeUndefined();
     live.write("out", "after\n");
     live.end("exit code 0");
-    const text = (await s.read(live.id))!.text;
+    const text = (await readLog(s, live.id))!.text;
     expect(text).toContain("cleared");
     expect(text).not.toContain("before");
     expect(body(text)).toEqual(["out | after"]);
@@ -222,7 +223,7 @@ describe("execution log", () => {
     expect(readdirSync(join(dir, readdirSync(dir)[0]!)).filter((f) => f.endsWith(".log"))).toHaveLength(1);
     expect((await s.clear()).removed).toBe(1);
     await s.settled();
-    expect(readdirSync(join(dir, readdirSync(dir)[0]!))).toHaveLength(0);
+    expect(readdirSync(join(dir, readdirSync(dir)[0]!)).filter((f) => f.endsWith(".log"))).toHaveLength(0);
   });
 
   it("records nothing when switched off or when there is no storage, and never throws into the run", () => {
@@ -239,12 +240,12 @@ describe("execution log", () => {
 
   it("reads an unknown or removed id as nothing and ignores writes after the end", async () => {
     const s = new ExecLogStore(root());
-    expect(await s.read("log-nope")).toBeUndefined();
+    expect(await readLog(s, "log-nope")).toBeUndefined();
     const h = s.open(o());
     h.end("exit code 0");
     h.write("out", "late\n");
     h.end("again");
-    const r = (await s.read(h.id))!;
+    const r = (await readLog(s, h.id))!;
     expect(r.text).not.toContain("late");
     expect(r.info.status).toBe("exit code 0");
   });
@@ -257,7 +258,7 @@ describe("execution log", () => {
     expect(s.list()[0]).toMatchObject({ ref: "proc-abc", source: "process" });
   });
 
-  it("removes its own directory when disposed and stale directories of crashed hosts when it starts", () => {
+  it("removes its own directory when disposed and stale directories of crashed hosts when it starts", async () => {
     const dir = root();
     const stale = join(dir, "h-stale");
     mkdirSync(stale);
@@ -274,7 +275,7 @@ describe("execution log", () => {
     expect(existsSync(other)).toBe(true);
     const h = s.open(o());
     h.end("exit code 0");
-    s.dispose();
+    await s.dispose();
     expect(readdirSync(dir).sort()).toEqual(["h-fresh", "keep-me"]);
     expect(s.open(o())).toBe(NO_LOG);
   });
