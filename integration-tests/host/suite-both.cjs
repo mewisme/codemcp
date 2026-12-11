@@ -537,6 +537,35 @@ exports.run = async function run() {
     assert.ok(vscode.window.terminals.some((t) => t.name.startsWith("CodeMCP:")), "the command is visible in a terminal");
     assert.equal((await sc("run_command", { command: "exit 3" })).exitCode, 3, "a failing command is not reported as success");
 
+    // Execution logs: input and both streams of a run are kept apart from its terminal, open read-only beside the editor, and
+    // are cleaned by workspace or for all workspaces.
+    {
+      const logs = () => vscode.commands.executeCommand("_codemcp.bridgeCall", "inspect.logs", {});
+      const marker = "log-marker-" + Date.now();
+      await sc("run_command", { command: `echo ${marker}-out && echo ${marker}-err 1>&2` });
+      const listed = await logs();
+      const mine = listed.logs.find((l) => l.title.includes(marker));
+      assert.ok(mine, "the run has a log: " + JSON.stringify(listed.logs.map((l) => l.title)));
+      assert.equal(mine.state, "ended");
+      assert.equal(listed.currentWorkspace, mine.workspace);
+      const read = await vscode.commands.executeCommand("_codemcp.bridgeCall", "inspect.logRead", { id: mine.id });
+      assert.ok(read.text.includes("in  | echo " + marker), read.text);
+      assert.ok(read.text.includes("out | " + marker + "-out"), read.text);
+      assert.ok(read.text.includes("err | " + marker + "-err"), read.text);
+      await vscode.commands.executeCommand("codemcp.logs.open", mine.id);
+      const shown = vscode.window.activeTextEditor ?? vscode.window.visibleTextEditors.find((e) => e.document.uri.scheme === "codemcp-log");
+      assert.ok(shown && shown.document.uri.scheme === "codemcp-log", "the log is open in a read-only document");
+      assert.ok(shown.document.getText().includes(marker + "-out"));
+      assert.notEqual(shown.viewColumn, undefined);
+      await vscode.commands.executeCommand("codemcp.logs.clearWorkspace");
+      assert.equal((await logs()).logs.filter((l) => l.title.includes(marker)).length, 0, "cleaning this workspace removed its logs");
+      await assert.rejects(() => vscode.commands.executeCommand("_codemcp.bridgeCall", "inspect.logRead", { id: mine.id }), /no such log|InvalidRequest/i);
+      await sc("run_command", { command: "echo " + marker + "-again" });
+      assert.ok((await logs()).logs.length > 0);
+      await vscode.commands.executeCommand("codemcp.logs.clearAll");
+      assert.equal((await logs()).logs.length, 0, "cleaning all workspaces leaves nothing");
+    }
+
     // background processes and test runs through the real host: real exit codes, staged cancellation, visible terminals
     // (process.execPath is the editor binary here, not node: only shell builtins and system tools are used)
     const sleeper = process.platform === "win32" ? "ping -n 40 127.0.0.1 > nul" : "sleep 40";
