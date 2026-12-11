@@ -84,6 +84,11 @@ describe("artifact store under faults", () => {
         const f = files.find((p) => p.endsWith(d.id));
         if (f === undefined) continue; // dropped by the store's limits: gone, and said so when read
         expect(statSync(f).size, `seed ${seed}: bytes reported = bytes stored`).toBe(d.bytes);
+        if (d.state === "failed" && d.bytes === 0) {
+          // Nothing was stored (which writer wins the shared budget depends on timing): the read says so with a typed error.
+          await expect(store.read(env(`c${writers.indexOf(x)}`), d.id, 0, 64 * 1024), `seed ${seed}`).rejects.toMatchObject({ code: "Conflict" });
+          continue;
+        }
         const page = await store.read(env(`c${writers.indexOf(x)}`), d.id, 0, 64 * 1024);
         expect(Buffer.byteLength(page.text), "a page is a faithful prefix of what was sent").toBeLessThanOrEqual(d.bytes);
         expect(x.sent.startsWith(page.text), `seed ${seed}`).toBe(true);

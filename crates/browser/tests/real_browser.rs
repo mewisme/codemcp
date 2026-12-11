@@ -86,6 +86,32 @@ fn site() -> String {
 struct T {
     m: Manager,
     cur: Arc<AtomicU64>,
+    /// Declared last so it is released only after the manager (and its browser) is gone.
+    _gate: Gate,
+}
+
+/// One real browser at a time: several headless browsers started together on a loaded CI machine make a navigation miss its
+/// deadline, which these tests would report as a failure of the product.
+static GATE: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+
+struct Gate;
+
+impl Gate {
+    fn acquire() -> Gate {
+        while GATE
+            .compare_exchange(false, true, Ordering::SeqCst, Ordering::SeqCst)
+            .is_err()
+        {
+            std::thread::sleep(std::time::Duration::from_millis(50));
+        }
+        Gate
+    }
+}
+
+impl Drop for Gate {
+    fn drop(&mut self) {
+        GATE.store(false, Ordering::SeqCst);
+    }
 }
 
 impl std::ops::Deref for T {
@@ -126,6 +152,7 @@ fn manager(tag: &str, max: usize) -> Option<(T, PathBuf)> {
         println!("SKIPPED: no Chrome/Edge/Chromium installed");
         None
     })?;
+    let gate = Gate::acquire();
     let root = std::env::temp_dir().join(format!("cm-browser-{tag}-{}", std::process::id()));
     let mut cfg = Config::new(root.clone());
     cfg.settings.backend = AdapterId::External;
@@ -141,6 +168,7 @@ fn manager(tag: &str, max: usize) -> Option<(T, PathBuf)> {
         T {
             m: Manager::new(cfg, current, None),
             cur,
+            _gate: gate,
         },
         root,
     ))
