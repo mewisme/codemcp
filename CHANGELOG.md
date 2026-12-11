@@ -1,9 +1,8 @@
 # Changelog
 
-All notable changes to CodeMCP for VS Code (the `vscode` branch; `main` holds an unrelated product). The version stays `0.1.0`
-until the first publication; nothing has been published yet.
+All notable changes to CodeMCP for VS Code (the `vscode` branch; `main` holds an unrelated product). Release tags are `vX.Y.Z-vsc`; package versions carry no suffix.
 
-## 0.1.0 (unreleased)
+## 0.1.0 - 2026-12-11
 
 ### Added
 
@@ -70,6 +69,15 @@ until the first publication; nothing has been published yet.
 - A timeout or cancellation of a process tree reports whether the tree is gone, has survivors or could not be inspected;
   unverified processes stay on record.
 - Git commit plans commit exactly the approved content and refresh the user's index under Git's lock protocol.
+- Deactivation is refused while any blocker remains, when the workspace host does not answer, or when a host resource is unproven;
+  overlapping deactivations hold the quiesce fence until the last one ends, and open calls beyond the newest 500 rows stay listed.
+- Output is masked before it is truncated, an unfinished private key stays suppressed across any number of chunks, and command
+  and eval input is not recorded in logs unless `codemcp.logs.logInput` is turned on.
+- Git filters that run custom commands are refused; Git output cut by a size limit is never reported as success.
+- A new file cannot be created beneath a link that leads into a credential location, and percent-decoded paths are checked again
+  for control characters.
+- Execution logs are read in bounded pages, kept in a private user-only folder, protected from another window's cleanup while
+  their window runs, and a cleared log cannot reappear. Stale gateway exit events cannot clear a newer gateway.
 - Output masking handles secrets split across chunks; a damaged native module is rejected against its integrity record before
   it is loaded.
 
