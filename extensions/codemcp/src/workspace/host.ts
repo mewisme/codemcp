@@ -20,6 +20,7 @@ import { ReviewStore, reviewOverview } from "./review.js";
 import { ChangeJournal, journalled } from "./changes.js";
 import { GitDraftStore } from "./drafts.js";
 import { ArtifactStore } from "./artifacts.js";
+import { ExecLogStore } from "./exec-log.js";
 import { hostCapabilities } from "./capabilities.js";
 import { join } from "node:path";
 import { DebugRegistry } from "./debug.js";
@@ -78,6 +79,8 @@ export interface HostDeps {
   /** The Asset Manager (downloaded programs) and the checked runtime settings; with `eval` they make the Runtimes & Assets view. */
   assets?: AssetManager | undefined;
   runtimeSettings?: (() => RuntimeSettingsReading) | undefined;
+  /** The execution log settings, read at every use (codemcp.logs.*); logging is on with a 24 h retention when absent. */
+  logSettings?: (() => { enabled: boolean; retentionMs: number; autoCleanup: boolean }) | undefined;
   now(): number;
 }
 
@@ -115,6 +118,7 @@ export class WorkspaceHost {
   private readonly reviews = new ReviewStore();
   private astCache: AstCacheHandle | undefined;
   private readonly artifacts: ArtifactStore;
+  private readonly execLog: ExecLogStore;
   private readonly changes = new ChangeJournal();
   private readonly drafts = new GitDraftStore();
   private readonly experiments = new ExperimentStore(Date.now, () => isolationOf(this.deps.native.api));
@@ -123,6 +127,8 @@ export class WorkspaceHost {
   constructor(readonly deps: HostDeps) {
     this.cache.attach(deps.editor);
     this.artifacts = new ArtifactStore(deps.scratch === undefined ? undefined : join(deps.scratch, "artifacts"));
+    // Logs outlive an activation (they are the history of what ran) but not this host; the person clears them or they expire.
+    this.execLog = new ExecLogStore(deps.scratch === undefined ? undefined : join(deps.scratch, "exec-logs"), { now: deps.now, enabled: () => deps.logSettings?.().enabled ?? true, ttlMs: () => deps.logSettings?.().retentionMs ?? 24 * 60 * 60_000, autoCleanup: () => deps.logSettings?.().autoCleanup ?? true });
     this.debug = new DebugRegistry(deps.editor.debug);
   }
 
@@ -200,6 +206,12 @@ export class WorkspaceHost {
           return this.reply(okResponse(req, this.id(), await this.inspectRuntimes()));
         case "runtimes.act":
           return this.reply(okResponse(req, this.id(), await this.runtimesAct(req.payload)));
+        case "inspect.logs":
+          return this.reply(okResponse(req, this.id(), this.inspectLogs()));
+        case "inspect.logRead":
+          return this.reply(okResponse(req, this.id(), await this.inspectLogRead(req.payload)));
+        case "logs.clear":
+          return this.reply(okResponse(req, this.id(), await this.logsClear(req.payload)));
         case "inspect.work":
           return this.reply(okResponse(req, this.id(), this.inspectWork()));
         case "skills.list":
@@ -322,6 +334,39 @@ export class WorkspaceHost {
   }
 
   /** The user's overview of reviews and experiments of this workspace (no content, counts and states only). */
+  /**
+   * The editor user's execution logs (metadata only: no output). A user path of the bound window: no MCP caller can reach it.
+   * Logs are not tied to the active workspace lease; they are the record of what ran in this window.
+   */
+  private inspectLogs(): Record<string, unknown> {
+    this.requireTrusted();
+    return { enabled: this.deps.logSettings?.().enabled ?? true, autoCleanup: this.deps.logSettings?.().autoCleanup ?? true, retentionMs: this.deps.logSettings?.().retentionMs ?? 24 * 60 * 60_000, currentWorkspace: this.lease?.workspaceIdentity ?? null, logs: this.execLog.list().slice(0, 200) };
+  }
+
+  /** One log's stored text for the read-only viewer. An unknown or cleared id is an ordinary error, never a hint about other logs. */
+  private async inspectLogRead(p: Record<string, unknown>): Promise<Record<string, unknown>> {
+    this.requireTrusted();
+    const id = p["id"];
+    if (typeof id !== "string" || id.length === 0 || id.length > 64) throw new ProtocolError("InvalidRequest", "invalid log request");
+    const r = await this.execLog.read(id);
+    if (!r) throw new ProtocolError("InvalidRequest", "no such log (it may have been cleared or expired)");
+    return { id, info: r.info, text: r.text };
+  }
+
+  /**
+   * The cleaning actions: `scope: "workspace"` cleans the logs of the workspace that is active now (the host decides which; the
+   * request never names one), `"all"` the logs of every workspace. Ended logs are removed, a log of a run that is still going is
+   * emptied. No run is touched.
+   */
+  private async logsClear(p: Record<string, unknown>): Promise<Record<string, unknown>> {
+    this.requireTrusted();
+    if (p["scope"] === "all") return { scope: "all", ...(await this.execLog.clear("all")) };
+    if (p["scope"] !== "workspace") throw new ProtocolError("InvalidRequest", "scope must be workspace or all");
+    const current = this.lease?.workspaceIdentity;
+    if (current === undefined) return { scope: "workspace", removed: 0, restarted: 0 };
+    return { scope: "workspace", ...(await this.execLog.clear({ workspace: current })) };
+  }
+
   private inspectWork(): Record<string, unknown> {
     this.requireTrusted();
     return { reviews: this.reviews.list().slice(-20).map(reviewOverview), experiments: this.experiments.list().map(experimentOverview) };
@@ -475,7 +520,7 @@ export class WorkspaceHost {
   private toolCtx(signal: AbortSignal, env?: ExecutionEnvelope): ToolCtx {
     const roots = this.deps.facts.workspaceRoots();
     const editor = env === undefined ? this.deps.editor : journalled(this.deps.editor, this.deps.files, roots, this.changes, env, () => this.leaseIs(env));
-    return { artifacts: this.artifacts, changes: this.changes, drafts: this.drafts, files: this.deps.files, editor, roots, signal, memory: (id) => this.deps.memory(id), agents: (id) => this.deps.agents.open(id), context: this.cache, home: this.deps.home, regex: this.deps.native.api ? (p, ci) => new this.deps.native.api!.RegexSearch(p, ci) : undefined, ast: astOf(this.deps.native.api, this.parseCache()), edit: editOf(this.deps.native.api), proposals: this.proposals, processes: this.processes, shellWorker: this.deps.shellWorker, shellSessions: this.shellSessions, commitPlans: this.commitPlans, reviews: this.reviews, experiments: this.experiments, isolation: isolationOf(this.deps.native.api), scratch: this.deps.scratch, vcs: vcsOf(this.deps.native.api), grammarFetch: this.deps.grammarFetch, debug: this.debug, eval: this.deps.eval, assets: this.deps.assets, leaseIs: (e) => this.leaseIs(e), workspaceInfo: (e) => this.workspaceInfo(e), hostStatus: () => ({ trusted: this.deps.facts.isTrusted(), remoteName: this.deps.facts.remoteName, rows: hostCapabilities({ native: this.deps.native, trusted: this.deps.facts.isTrusted(), remoteName: this.deps.facts.remoteName, artifactsEnabled: this.deps.scratch !== undefined }) }) };
+    return { artifacts: this.artifacts, execLog: this.execLog, changes: this.changes, drafts: this.drafts, files: this.deps.files, editor, roots, signal, memory: (id) => this.deps.memory(id), agents: (id) => this.deps.agents.open(id), context: this.cache, home: this.deps.home, regex: this.deps.native.api ? (p, ci) => new this.deps.native.api!.RegexSearch(p, ci) : undefined, ast: astOf(this.deps.native.api, this.parseCache()), edit: editOf(this.deps.native.api), proposals: this.proposals, processes: this.processes, shellWorker: this.deps.shellWorker, shellSessions: this.shellSessions, commitPlans: this.commitPlans, reviews: this.reviews, experiments: this.experiments, isolation: isolationOf(this.deps.native.api), scratch: this.deps.scratch, vcs: vcsOf(this.deps.native.api), grammarFetch: this.deps.grammarFetch, debug: this.debug, eval: this.deps.eval, assets: this.deps.assets, leaseIs: (e) => this.leaseIs(e), workspaceInfo: (e) => this.workspaceInfo(e), hostStatus: () => ({ trusted: this.deps.facts.isTrusted(), remoteName: this.deps.facts.remoteName, rows: hostCapabilities({ native: this.deps.native, trusted: this.deps.facts.isTrusted(), remoteName: this.deps.facts.remoteName, artifactsEnabled: this.deps.scratch !== undefined }) }) };
   }
 
   /** The activation's parse cache (created on first use; dropped with the activation). Never shared across activations. */
@@ -598,6 +643,7 @@ export class WorkspaceHost {
     this.cache.dispose();
     this.astCache?.reset();
     this.artifacts.dispose();
+    this.execLog.dispose();
     void this.deps.eval?.dispose();
   }
 }

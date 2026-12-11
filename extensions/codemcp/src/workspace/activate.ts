@@ -121,6 +121,11 @@ export function createWorkspaceRuntime(context: vscode.ExtensionContext): Worksp
     eval: evalHost,
     assets,
     runtimeSettings: () => reading,
+    logSettings: () => {
+      const c = vscode.workspace.getConfiguration("codemcp");
+      const hours = c.get<number>("logs.retentionHours", 24);
+      return { enabled: c.get<boolean>("logs.enabled", true), autoCleanup: c.get<boolean>("logs.autoCleanup", true), retentionMs: (Number.isFinite(hours) ? Math.min(168, Math.max(1, hours)) : 24) * 60 * 60_000 };
+    },
     identity: IDENTITY,
     grammarFetch: () => (vscode.workspace.getConfiguration("codemcp").get<boolean>("ast.downloadGrammars", true) ? grammarFetch : undefined),
     native,
