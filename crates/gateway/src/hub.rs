@@ -316,7 +316,7 @@ impl Hub {
             "coordinator.getState" => Ok(self.snapshot_json()),
             "coordinator.activate" => self.activate(window),
             "coordinator.deactivate" => self.deactivate_checked(window, &req.payload).await,
-            "coordinator.reconcile" => self.reconcile(&req.payload),
+            "coordinator.reconcile" => self.reconcile(&req.payload).await,
             "operations.list" => self.operations_list(&req.payload).await,
             "operations.get" => self.operations_get(&req.payload).await,
             "operations.blockers" => self.operations_blockers().await,
@@ -905,16 +905,19 @@ impl Hub {
 
     /// `coordinator.reconcile`: forgets operations of unknown outcome and frees a blocked workspace. It is only done on
     /// the person's explicit say-so, after they checked for themselves what those operations did.
-    fn reconcile(&self, p: &Value) -> Result<Value, ProtocolError> {
+    async fn reconcile(self: &Arc<Self>, p: &Value) -> Result<Value, ProtocolError> {
         if p.get("acknowledged").and_then(Value::as_bool) != Some(true) {
             return Err(ProtocolError::new(
                 ErrorCode::InvalidRequest,
                 "reconciling needs acknowledged:true after the outcome of the unknown operations was checked independently",
             ));
         }
+        // What the workspace host could not prove gone is dropped from its list on the same say-so (it is never reported as
+        // stopped). Best effort: with no active workspace there is no host list to drop from.
+        let host_dropped = self.reconcile_host().await;
         let did = self.lock().coord.reconcile().map_err(perr)?;
         self.broadcast();
-        Ok(json!({"reconciled": did}))
+        Ok(json!({"reconciled": did, "hostReconciled": host_dropped}))
     }
 
     fn policy_workspace(&self) -> Option<String> {

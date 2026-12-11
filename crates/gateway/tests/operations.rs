@@ -19,6 +19,8 @@ struct Host {
     resources: Mutex<Vec<Value>>,
     /// A long `run_command` ends when this is set by `host.cancel`.
     cancelled: AtomicBool,
+    /// The host does not answer `operations_snapshot` (it is gone or hung).
+    snapshot_fails: AtomicBool,
     /// How long `operations_stop` takes to answer.
     stop_delay_ms: Mutex<u64>,
     stops: Mutex<Vec<Value>>,
@@ -38,6 +40,10 @@ fn responder(h: Arc<Host>) -> Responder {
         Some("host.exec") => {
             let tool = e.payload["tool"].as_str().unwrap_or("");
             match tool {
+                "operations_snapshot" if h.snapshot_fails.load(SeqCst) => Some(Err((
+                    codemcp_protocol::ErrorCode::RemoteDisconnected,
+                    "host gone".into(),
+                ))),
                 "operations_snapshot" => Some(Ok(json!({
                     "structuredContent": {"resources": h.resources.lock().unwrap().clone()}
                 }))),
@@ -45,6 +51,15 @@ fn responder(h: Arc<Host>) -> Responder {
                     std::thread::sleep(Duration::from_millis(*h.stop_delay_ms.lock().unwrap()));
                     let id = e.payload["args"]["id"].as_str().unwrap_or("").to_owned();
                     h.stops.lock().unwrap().push(e.payload["args"].clone());
+                    if e.payload["args"]["acknowledged"] == true {
+                        h.resources
+                            .lock()
+                            .unwrap()
+                            .retain(|r| r["id"] != id.as_str());
+                        return Some(Ok(json!({
+                            "structuredContent": {"state": "unknown", "confirmed": false, "proof": "unknown", "reconciled": true}
+                        })));
+                    }
                     for r in h.resources.lock().unwrap().iter_mut() {
                         if r["id"] == id.as_str() && r["terminable"] == true {
                             r["state"] = json!("cancelled");
@@ -491,5 +506,145 @@ async fn a_running_download_is_listed_and_stoppable_but_never_blocks_deactivatio
         h.stops.lock().unwrap()[0],
         json!({"kind": "asset", "id": "asset:bun"})
     );
+    g.shutdown().await;
+}
+
+fn deactivate_params(w: &Value) -> Value {
+    json!({"generation": w["lease"]["generation"].as_i64().unwrap()})
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn a_blocker_that_cannot_be_stopped_keeps_the_workspace_active_even_when_stopping_was_requested()
+ {
+    let mut stuck = process("proc-stuck", "alice", "op-x");
+    stuck["cancellable"] = json!(false);
+    stuck["terminable"] = json!(false);
+    stuck["stopDisabledReason"] = json!("no way to stop it");
+    let (g, _dir, w, _h) = rig("ops-stuck", vec![stuck]).await;
+    let lease = w.request("coordinator.getState", json!({})).await.payload;
+    let mut p = deactivate_params(&lease);
+    p["stopEligible"] = json!(true);
+    let r = w.request("coordinator.deactivate", p).await;
+    assert!(r.error.is_some(), "a surviving blocker must refuse: {r:?}");
+    assert_eq!(
+        g.hub.lease().unwrap().state,
+        codemcp_coordinator::State::Active
+    );
+    g.shutdown().await;
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn an_unknown_resource_is_a_blocker_and_is_never_called_confirmed() {
+    let mut lost = process("proc-lost", "alice", "op-x");
+    lost["state"] = json!("unknown");
+    lost["cancellable"] = json!(false);
+    lost["terminable"] = json!(false);
+    let (g, _dir, w, _h) = rig("ops-unknown", vec![lost]).await;
+    let b = w.request("operations.blockers", json!({})).await.payload;
+    assert_eq!(b["canDeactivate"], false, "{b}");
+    assert_eq!(b["blockers"][0]["id"], "proc-lost");
+    assert_ne!(b["blockers"][0]["confirmed"], true, "{b}");
+    let lease = w.request("coordinator.getState", json!({})).await.payload;
+    let r = w
+        .request("coordinator.deactivate", deactivate_params(&lease))
+        .await;
+    assert!(r.error.is_some(), "{r:?}");
+    assert_eq!(
+        g.hub.lease().unwrap().state,
+        codemcp_coordinator::State::Active
+    );
+    g.shutdown().await;
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn a_host_that_does_not_answer_never_lets_the_workspace_be_released() {
+    let (g, _dir, w, h) = rig("ops-hostgone", vec![]).await;
+    h.snapshot_fails.store(true, SeqCst);
+    let b = w.request("operations.blockers", json!({})).await.payload;
+    assert_eq!(b["hostAnswered"], false);
+    let lease = w.request("coordinator.getState", json!({})).await.payload;
+    for stop in [false, true] {
+        let mut p = deactivate_params(&lease);
+        p["stopEligible"] = json!(stop);
+        let r = w.request("coordinator.deactivate", p).await;
+        assert!(r.error.is_some(), "stopEligible={stop}: {r:?}");
+        assert_eq!(
+            g.hub.lease().unwrap().state,
+            codemcp_coordinator::State::Active,
+            "stopEligible={stop}"
+        );
+    }
+    // Once the host answers again, an empty workspace can be released.
+    h.snapshot_fails.store(false, SeqCst);
+    let done = w
+        .request("coordinator.deactivate", deactivate_params(&lease))
+        .await;
+    assert!(done.error.is_none(), "{done:?}");
+    g.shutdown().await;
+}
+
+fn ended(id: &str, state: &str, proof: &str) -> Value {
+    let mut r = process(id, "alice", "op-x");
+    r["state"] = json!(state);
+    r["proof"] = json!(proof);
+    r["cancellable"] = json!(false);
+    r["terminable"] = json!(false);
+    r
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn an_ended_resource_blocks_and_is_unconfirmed_unless_the_host_proved_it_gone() {
+    let (g, _dir, w, _h) = rig(
+        "ops-proof",
+        vec![
+            ended("proc-survivors", "cancelled", "survivors"),
+            ended("proc-unproven", "cancelled", "unknown"),
+            ended("proc-gone", "cancelled", "gone"),
+        ],
+    )
+    .await;
+    let b = w.request("operations.blockers", json!({})).await.payload;
+    let mut ids: Vec<&str> = b["blockers"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .filter_map(|v| v["id"].as_str())
+        .collect();
+    ids.sort_unstable();
+    assert_eq!(ids, vec!["proc-survivors", "proc-unproven"], "{b}");
+    let list = w
+        .request("operations.list", json!({"includeCalls": true}))
+        .await
+        .payload;
+    let confirmed = |id: &str| {
+        items(&list)
+            .into_iter()
+            .find(|v| v["id"] == id)
+            .map(|v| v["confirmed"].clone())
+    };
+    assert_eq!(confirmed("proc-gone"), Some(json!(true)));
+    assert_ne!(confirmed("proc-survivors"), Some(json!(true)));
+    assert_ne!(confirmed("proc-unproven"), Some(json!(true)));
+    g.shutdown().await;
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn reconciling_drops_unproven_host_resources_only_on_the_acknowledgement() {
+    let (g, _dir, w, h) = rig(
+        "ops-reconcile-host",
+        vec![ended("proc-unproven", "cancelled", "unknown")],
+    )
+    .await;
+    let refused = w.request("coordinator.reconcile", json!({})).await;
+    assert!(refused.error.is_some());
+    assert!(h.stops.lock().unwrap().is_empty());
+    let done = w
+        .request("coordinator.reconcile", json!({"acknowledged": true}))
+        .await;
+    assert!(done.error.is_none(), "{done:?}");
+    assert_eq!(done.payload["hostReconciled"], 1);
+    assert_eq!(h.stops.lock().unwrap()[0]["acknowledged"], true);
+    let b = w.request("operations.blockers", json!({})).await.payload;
+    assert_eq!(b["canDeactivate"], true, "{b}");
     g.shutdown().await;
 }

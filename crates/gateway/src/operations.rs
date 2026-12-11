@@ -16,7 +16,7 @@ use codemcp_coordinator::{OpFilter, OpRow, State};
 use codemcp_protocol::{Category, ErrorCode, ProtocolError};
 use serde_json::{Value, json};
 use std::collections::{BTreeMap, HashMap};
-use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 use tokio::sync::Notify;
@@ -47,18 +47,20 @@ pub struct PendingApproval {
 /// In-memory side of the registry: quiescing, stop signals of gateway-local calls, call annotations, pending approvals.
 #[derive(Default)]
 pub struct Operations {
-    quiescing: AtomicBool,
+    /// Number of deactivation attempts that currently hold the fence. Quiescing lasts until the last one ends.
+    quiescing: AtomicUsize,
     cancels: Mutex<HashMap<String, Arc<Notify>>>,
     notes: Mutex<HashMap<String, (String, String)>>,
     approvals: Mutex<BTreeMap<String, PendingApproval>>,
 }
 
-/// Ends quiescing when dropped, whatever the path out.
+/// Releases one hold on the quiesce fence when dropped, whatever the path out. The fence stays up while any other
+/// hold exists, so an overlapping deactivation can never open it early.
 pub struct QuiesceGuard<'a>(&'a Operations);
 
 impl Drop for QuiesceGuard<'_> {
     fn drop(&mut self) {
-        self.0.quiescing.store(false, Ordering::SeqCst);
+        self.0.quiescing.fetch_sub(1, Ordering::SeqCst);
     }
 }
 
@@ -69,12 +71,12 @@ fn lock<T>(m: &Mutex<T>) -> std::sync::MutexGuard<'_, T> {
 impl Operations {
     /// No new effectful call is admitted while the workspace is being emptied for deactivation.
     pub fn quiescing(&self) -> bool {
-        self.quiescing.load(Ordering::SeqCst)
+        self.quiescing.load(Ordering::SeqCst) > 0
     }
 
-    /// Starts quiescing.
+    /// Takes one hold on the fence (starts quiescing when it is the first).
     pub fn quiesce(&self) -> QuiesceGuard<'_> {
-        self.quiescing.store(true, Ordering::SeqCst);
+        self.quiescing.fetch_add(1, Ordering::SeqCst);
         QuiesceGuard(self)
     }
 
@@ -291,6 +293,22 @@ fn stored_output(o: &Value) -> Option<Value> {
     }))
 }
 
+/// A host resource whose end CodeMCP cannot vouch for: an unknown state, an unknown stop, or an ended one without proof
+/// that it is gone. Such a resource blocks deactivation until it is proven gone or the person reconciles it.
+fn is_unverified(r: &Value) -> bool {
+    let state = r.get("state").and_then(Value::as_str).unwrap_or("");
+    let live = matches!(
+        state,
+        "pending" | "running" | "cancel_requested" | "terminating"
+    );
+    state == "unknown"
+        || r.get("cancel").and_then(Value::as_str) == Some("unknown")
+        || (!live
+            && r.get("proof")
+                .and_then(Value::as_str)
+                .is_some_and(|p| p != "gone"))
+}
+
 fn host_view(r: &Value, s: &Scope) -> Option<Value> {
     let kind = r.get("kind")?.as_str()?;
     if !matches!(
@@ -309,6 +327,7 @@ fn host_view(r: &Value, s: &Scope) -> Option<Value> {
         state,
         "pending" | "running" | "cancel_requested" | "terminating"
     );
+    let unverified = is_unverified(r);
     let owner = if r.get("owner").and_then(Value::as_str) == Some("user") {
         "user"
     } else {
@@ -348,15 +367,17 @@ fn host_view(r: &Value, s: &Scope) -> Option<Value> {
         "durationMs": (if live { now_ms() } else { updated }).saturating_sub(started),
         "state": state,
         "effectful": true,
-        "blocking": live && owner == "mcp" && kind != "asset",
+        "blocking": (live || unverified) && owner == "mcp" && kind != "asset",
         "cancellable": cancellable,
         "terminable": terminable,
         "stopDisabledReason": why,
         "owner": owner,
         "output": r.get("output").and_then(stored_output),
         "outcome": match state { "completed" | "failed" | "cancelled" | "unknown" => Some(state), _ => None },
-        "confirmed": match (state, r.get("cancel").and_then(Value::as_str)) {
-            ("completed" | "failed" | "cancelled", _) | (_, Some("confirmed")) => Some(true),
+        // Confirmed only on proof: "not running any more" is not evidence that nothing of it is left.
+        "confirmed": match (r.get("proof").and_then(Value::as_str), state, r.get("cancel").and_then(Value::as_str)) {
+            (Some(proof), _, _) => (!live && proof == "gone").then_some(true),
+            (None, "completed" | "failed" | "cancelled", _) | (None, _, Some("confirmed")) => Some(true),
             _ => None,
         },
     }))
@@ -424,6 +445,36 @@ fn managed_view(v: &Value, blocking: bool, s: &Scope) -> Value {
         "outcome": Value::Null,
         "confirmed": Value::Null,
     })
+}
+
+/// The newest journal rows for history, plus EVERY open row however old: an old call that is still running must never
+/// fall off a page of recent history and out of the blockers.
+fn journal_rows_in(
+    coord: &mut codemcp_coordinator::Coordinator,
+) -> Result<Vec<OpRow>, codemcp_coordinator::CoordError> {
+    const PAGE: usize = 500;
+    let mut rows = coord.list_operations(&OpFilter {
+        limit: PAGE,
+        ..OpFilter::default()
+    })?;
+    if rows.len() >= PAGE {
+        let mut before = rows.last().map(|r| r.seq);
+        loop {
+            let page = coord.list_operations(&OpFilter {
+                open_only: true,
+                before,
+                limit: PAGE,
+                ..OpFilter::default()
+            })?;
+            let full = page.len() >= PAGE;
+            before = page.last().map(|r| r.seq);
+            rows.extend(page);
+            if !full {
+                break;
+            }
+        }
+    }
+    Ok(rows)
 }
 
 fn is_internal(r: &OpRow) -> bool {
@@ -535,19 +586,17 @@ impl Hub {
             .collect()
     }
 
+    fn journal_rows(&self) -> Result<Vec<OpRow>, ProtocolError> {
+        journal_rows_in(&mut self.lock().coord)
+            .map_err(|_| ProtocolError::new(ErrorCode::Internal, "coordination storage error"))
+    }
+
     async fn all_views(
         self: &Arc<Self>,
         s: &Scope,
         include_calls: bool,
     ) -> Result<(Vec<Value>, bool), ProtocolError> {
-        let rows = self
-            .lock()
-            .coord
-            .list_operations(&OpFilter {
-                limit: 500,
-                ..OpFilter::default()
-            })
-            .map_err(|_| ProtocolError::new(ErrorCode::Internal, "coordination storage error"))?;
+        let rows = self.journal_rows()?;
         let host = self.host_resources(s).await;
         let host_known = host.is_some();
         let mut items: Vec<Value> = Vec::new();
@@ -655,6 +704,38 @@ impl Hub {
             "quiescing": self.ops.quiescing(),
             "hostAnswered": host_known,
         }))
+    }
+
+    /// On the person's say-so that they checked outside CodeMCP: asks the workspace host to drop every resource it could
+    /// not prove gone (`blocking` and not stoppable by us). Returns how many it dropped. A host that does not answer drops nothing.
+    pub(crate) async fn reconcile_host(self: &Arc<Self>) -> usize {
+        let Ok(s) = self.scope() else { return 0 };
+        let Some(resources) = self.host_resources(&s).await else {
+            return 0;
+        };
+        let mut dropped = 0;
+        for r in resources.iter().filter(|r| is_unverified(r)) {
+            let (Some(kind), Some(id)) = (
+                r.get("kind").and_then(Value::as_str),
+                r.get("id").and_then(Value::as_str),
+            ) else {
+                continue;
+            };
+            if !matches!(kind, "process" | "test" | "eval_kernel" | "eval_cell") {
+                continue;
+            }
+            let ok = self
+                .internal_call(
+                    "operations_stop",
+                    Category::Control,
+                    json!({"kind": kind, "id": id, "acknowledged": true}),
+                    10_000,
+                )
+                .await
+                .is_ok();
+            dropped += usize::from(ok);
+        }
+        dropped
     }
 
     /// `operations.get`
@@ -839,34 +920,39 @@ impl Hub {
         Ok(json!({"results": results, "blockers": remaining}))
     }
 
-    /// `coordinator.deactivate`: with `stopEligible` the workspace is quiesced (no new effectful call is admitted), the
-    /// eligible work is stopped and confirmed, and only then is the lease released. Without it, running work refuses
-    /// the deactivation instead of being killed behind the person's back.
+    /// `coordinator.deactivate`: the workspace is quiesced (no new effectful call is admitted) for the whole attempt;
+    /// with `stopEligible` the eligible work is stopped and confirmed first. The lease is released only when a fresh
+    /// look at the coordinator AND the workspace host finds nothing left. A host that does not answer is a refusal,
+    /// never an empty answer, and without `stopEligible` running work refuses the deactivation instead of being killed
+    /// behind the person's back.
     pub async fn deactivate_checked(
         self: &Arc<Self>,
         window: &str,
         p: &Value,
     ) -> Result<Value, ProtocolError> {
         let stop = p.get("stopEligible").and_then(Value::as_bool) == Some(true);
-        let guard = stop.then(|| self.ops.quiesce());
+        // Held until this function returns, whatever the way out; overlapping attempts count their own holds.
+        let _guard = self.ops.quiesce();
         if stop {
             let s = self.holder_scope(window)?;
             self.stop_eligible_in(&s).await?;
-        } else {
-            let s = self.scope()?;
-            if s.active && s.window.as_deref() == Some(window) {
-                let (resources, _) = self.blocker_views(&s).await?;
-                let running = resources.iter().filter(|v| v["kind"] != "call").count();
-                if running > 0 {
-                    return Err(crate::hub::perr(
-                        codemcp_coordinator::Denied::Busy(running).into(),
-                    ));
-                }
+        }
+        let s = self.scope()?;
+        if s.active && s.window.as_deref() == Some(window) {
+            let (blockers, host_known) = self.blocker_views(&s).await?;
+            if !host_known {
+                return Err(ProtocolError::new(
+                    ErrorCode::RemoteDisconnected,
+                    "the workspace host did not answer, so running work could not be checked; the workspace stays active",
+                ));
+            }
+            if !blockers.is_empty() {
+                return Err(crate::hub::perr(
+                    codemcp_coordinator::Denied::Busy(blockers.len()).into(),
+                ));
             }
         }
-        let out = self.deactivate(window, p);
-        drop(guard);
-        out
+        self.deactivate(window, p)
     }
 }
 
@@ -920,6 +1006,63 @@ mod tests {
             let _g = o.quiesce();
             assert!(o.quiescing());
         }
+        assert!(!o.quiescing());
+    }
+
+    #[test]
+    fn an_old_open_row_is_listed_below_more_than_a_page_of_newer_rows() {
+        use codemcp_coordinator::{
+            Admission, Category, Coordinator, Outcome, Transfer, WindowInfo,
+        };
+        let dir = std::env::temp_dir().join(format!("codemcp-ops-journal-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        let mut c = Coordinator::open(&dir.join("c.db")).unwrap();
+        c.register_window(WindowInfo {
+            window_id: "A".into(),
+            label: "A".into(),
+            editor: "test".into(),
+            environment: "local".into(),
+            workspace_identity: Some("ws-a".into()),
+        })
+        .unwrap();
+        let generation = match c.activate("A").unwrap() {
+            Transfer::Completed { generation } | Transfer::AlreadyActive { generation } => {
+                generation
+            }
+            other => panic!("expected a grant, got {other:?}"),
+        };
+        let adm = Admission {
+            window_id: "A",
+            workspace_identity: "ws-a",
+            generation,
+        };
+        c.begin_operation(&adm, "op-oldest", Category::Write, "write_file")
+            .unwrap();
+        for i in 0..1100 {
+            let id = format!("op-new-{i}");
+            c.begin_operation(&adm, &id, Category::Read, "read_file")
+                .unwrap();
+            c.finish_operation(&id, Outcome::Completed).unwrap();
+        }
+        let rows = journal_rows_in(&mut c).unwrap();
+        assert!(
+            rows.iter().any(|r| r.op_id == "op-oldest"),
+            "the open row fell off the page"
+        );
+        assert_eq!(rows.iter().filter(|r| r.op_id == "op-oldest").count(), 1);
+        drop(c);
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn overlapping_guards_keep_the_fence_until_the_last_one_ends() {
+        let o = Operations::default();
+        let first = o.quiesce();
+        let second = o.quiesce();
+        drop(first);
+        assert!(o.quiescing(), "the second attempt still holds the fence");
+        drop(second);
         assert!(!o.quiescing());
     }
 }

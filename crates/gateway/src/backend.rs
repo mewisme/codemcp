@@ -364,6 +364,17 @@ impl HubBackend {
                     env.deadline_unix_ms = env.deadline_unix_ms.min(p.deadline_unix_ms);
                 }
             }
+            // The wait for approval is an await: a deactivation may have started meanwhile, and a call approved before
+            // it must not slip in after its fence went up.
+            if tool.category.is_effectful()
+                && self.hub.ops.quiescing()
+                && !crate::governance::is_own_stop(tool.name)
+            {
+                return Err(ProtocolError::new(
+                    ErrorCode::NotActive,
+                    "the workspace is being released; no new work is accepted",
+                ));
+            }
             // From here the call is dispatched. It is finished and audited by a task of its own, so a caller that
             // disconnects (or a tunnel deadline that drops this future) can neither leave the operation open in the
             // coordinator nor skip the audit record.
