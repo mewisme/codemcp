@@ -28,8 +28,10 @@ const blocks = () => [
   { t: "buttons", label: "Default actions", items: actions },
   { t: "buttons", label: "Equal actions", layout: "equal", items: actions.slice(0, 4) },
   { t: "buttons", label: "Related actions", layout: "related", items: actions.slice(0, 2) },
+  { t: "buttons", label: "Single secondary action", items: [button(medium)] },
   { t: "banner", title: "Important", text: long, tone: "warn", icon: "warning", actions: actions.slice(0, 3) },
   { t: "list", label: "Row actions", items: [{ id: "list-row", title: short, actions: actions.slice(0, 3) }] },
+  { t: "list", label: "Single row action", items: [{ id: "single-row", title: medium, subtitle: "Captured · 2 KiB", actions: [button(medium)] }] },
   { t: "list", label: "Card actions", layout: "tiles", items: [{ id: "tile", title: medium, actions: actions.slice(0, 3) }] },
   { t: "grid", label: "Grid actions", head: ["Operation", "State"], rows: [
     { id: "grid-two", cells: [{ text: medium }, { text: "Running" }], actions: actions.slice(0, 2) },
@@ -79,7 +81,7 @@ try {
           const groups=[...document.querySelectorAll(".page-inner :is(.buttons,.actions,.table-row-actions,.filters,.tabs)")];
           const info=groups.map((el)=>({cls:el.className,rect:rect(el),
             display:getComputedStyle(el).display,items:[...el.children].filter(e=>e.getClientRects().length>0).map(e=>rect(e))}));
-          const copy=document.querySelector(".copyrow > .btn");
+          const copy=document.querySelector(".copyrow-controls > .btn");
           return {route:document.querySelector("#main")?.className,
             groups:info,copy:copy?rect(copy):null,
             overflow:document.documentElement.scrollWidth-document.documentElement.clientWidth};

@@ -301,14 +301,18 @@ function fieldNode(form: ResolvedForm, d: Draft, f: ResolvedField): HTMLElement 
   const dirty = dirtyField(d, formId, f);
   const row = h("div", { class: `field${f.kind === "boolean" ? " field-switch" : ""}${f.showWhen ? " dependent" : ""}${dirty ? " dirty" : ""}${err !== undefined ? " invalid" : ""}`, "data-field": f.id });
 
+  const fieldControl = h("div", { class: "field-control-row" });
   if (f.kind === "boolean") {
     const copy = h("div", { class: "switch-copy" }, h("label", { for: id }, f.label), f.help ? h("p", { class: "field-help", id: helpId }, f.help) : undefined);
-    row.append(h("div", { class: "switch" }, copy, control(form, d, f, id, desc, onSave)));
+    fieldControl.append(h("div", { class: "field-control-main" }, h("div", { class: "switch" }, copy, control(form, d, f, id, desc, onSave))));
   } else if (f.kind === "multiselect") {
-    row.append(h("div", { class: "field-label", id: `${id}-label` }, f.label), control(form, d, f, id, desc, onSave));
+    row.append(h("div", { class: "field-label", id: `${id}-label` }, f.label));
+    fieldControl.append(h("div", { class: "field-control-main" }, control(form, d, f, id, desc, onSave)));
   } else {
-    row.append(h("label", { for: f.kind === "readonly" || (f.kind === "select" && (f.options?.length ?? 0) >= 2 && (f.options?.length ?? 0) <= 3) ? undefined : id, id: `${id}-label` }, f.label, dirty ? h("span", { class: "dirty-mark" }, ` ${tr("(edited)")}`) : undefined), control(form, d, f, id, desc, onSave));
+    row.append(h("label", { for: f.kind === "readonly" || (f.kind === "select" && (f.options?.length ?? 0) >= 2 && (f.options?.length ?? 0) <= 3) ? undefined : id, id: `${id}-label` }, f.label, dirty ? h("span", { class: "dirty-mark" }, ` ${tr("(edited)")}`) : undefined));
+    fieldControl.append(h("div", { class: "field-control-main" }, control(form, d, f, id, desc, onSave)));
   }
+  row.append(fieldControl);
   if (f.kind === "secret") {
     const configured = f.secret?.configured === true;
     const pendingRemove = d.removeSecret.has(f.id);
@@ -317,7 +321,7 @@ function fieldNode(form: ResolvedForm, d: Draft, f: ResolvedField): HTMLElement 
     if (configured && !d.pending) {
       const b = h("button", { type: "button", class: "btn danger", "data-key": `secret-remove:${formId}:${f.id}` }, icon(pendingRemove ? "discard" : "trash"), h("span", {}, pendingRemove ? tr("Keep the stored value") : tr("Remove…")));
       b.addEventListener("click", () => { if (pendingRemove) d.removeSecret.delete(f.id); else { d.removeSecret.add(f.id); secretText.delete(skey(formId, f.id)); } d.status = undefined; env?.changed(); env?.redraw(); });
-      line.append(b);
+      fieldControl.append(b);
     }
     row.append(line);
   }
@@ -341,9 +345,9 @@ function fieldNode(form: ResolvedForm, d: Draft, f: ResolvedField): HTMLElement 
     box.append(h("div", { class: "actions" }, useNew, keep));
     row.append(box);
   } else if (f.kind !== "readonly" && f.kind !== "secret" && f.readonlyReason === undefined && f.defaultValue !== undefined && !eq(d.values[f.id] ?? f.value, f.defaultValue) && !d.pending) {
-    const reset = h("button", { type: "button", class: "btn link-btn", "data-key": `reset:${formId}:${f.id}` }, icon("discard"), h("span", {}, tr("Reset to default")));
+    const reset = h("button", { type: "button", class: "btn field-reset", "data-key": `reset:${formId}:${f.id}` }, icon("discard"), h("span", {}, tr("Reset to default")));
     reset.addEventListener("click", () => { delete d.raw[f.id]; d.bad.delete(f.id); const dv = f.defaultValue as FieldValue; setValue(formId, f, dv); env?.redraw(); });
-    row.append(reset);
+    fieldControl.append(reset);
   }
   return row;
 }

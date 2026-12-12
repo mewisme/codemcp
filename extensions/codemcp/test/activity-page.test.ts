@@ -97,6 +97,17 @@ describe("Activity & Data explorer", () => {
     expect(ACTIONS["trace.clear"].kind).toBe("command");
   });
 
+  it("keeps six Call details sections and one contextual Open in editor action per artifact", () => {
+    const call = traceCall({ spanId: SPAN, tool: "edit_file" });
+    const t = traceView({ rows: [call], total: 1, selected: SPAN, tab: "artifacts", detail: { call, events: [], payloads: [{ kind: "input", state: "captured", bytes: 2048, originalBytes: 2048, redactions: 0 }], children: [] } });
+    const split = explorer(t).find((b) => b.t === "split");
+    if (split?.t !== "split") throw Error("Missing call detail");
+    const tabs = split.detail.find((b) => b.t === "filters");
+    const list = split.detail.find((b) => b.t === "list");
+    expect(tabs?.t === "filters" ? tabs.items.map((x) => x.target) : []).toEqual(["overview", "input", "output", "changes", "timeline", "artifacts"]);
+    expect(list?.t === "list" ? list.items[0]?.actions?.[0]?.action : undefined).toBe("trace.openPayload");
+  });
+
   it("payload and diff targets are checked against what the page listed", () => {
     const call = traceCall({ spanId: SPAN });
     const st = state({ trace: traceView({ rows: [call], total: 1 }) });

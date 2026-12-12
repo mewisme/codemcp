@@ -63,9 +63,51 @@
 .form-actions > :is(.btn, .btn-wrap) { flex: 1 1 150px; min-width: 0; }
 .form-actions .btn { width: 100%; min-height: 36px; justify-content: center; }
 .form-actions .reason { width: 100%; }
-.field > .link-btn { width: 100%; min-width: 0; align-self: stretch; justify-content: center; }
+/* Keep contextual field actions next to their controls when space permits.
+ * Use the field container, not the window width, for responsive stacking. */
+.field { container: field-actions / inline-size; }
+.field-control-row {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  align-items: start;
+  gap: 10px;
+  width: 100%;
+  min-width: 0;
+}
+.field-control-row:has(> .btn) { grid-template-columns: minmax(0, 1fr) minmax(144px, 168px); }
+.field-control-main { width: 100%; min-width: 0; }
+.field-control-main > :is(input, textarea, select, .choice-group, .checks, .switch) {
+  width: 100%;
+  max-width: 100%;
+}
+.field-control-row > .btn {
+  width: 100%;
+  min-width: 0;
+  min-height: 36px;
+  align-self: start;
+  justify-content: center;
+  white-space: normal;
+  overflow-wrap: anywhere;
+}
+@container field-actions (max-width: 580px) {
+  .field-control-row:has(> .btn) { grid-template-columns: minmax(0, 1fr); }
+}
 .secret-line .btn { flex: 1 1 155px; min-width: 0; justify-content: center; }
-.copyrow > .btn { flex: 1 1 150px; min-width: 0; min-height: 34px; justify-content: center; }
+/* Copy is a compact contextual action beside the value, not a growing toolbar. */
+.copyrow { display: block; width: 100%; min-width: 0; container: copy-actions / inline-size; }
+.copyrow > .copy-label { display: block; margin-bottom: 6px; }
+.copyrow-controls {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) minmax(136px, 168px);
+  gap: 8px;
+  align-items: start;
+  min-width: 0;
+}
+.copyrow-controls > .copy-text { min-width: 0; overflow-wrap: anywhere; }
+.copyrow-controls > .btn { width: 100%; min-width: 0; min-height: 34px; justify-content: center; }
+@container copy-actions (max-width: 480px) {
+  .copyrow-controls { grid-template-columns: minmax(0, 1fr); }
+}
 
 /* Filter and tab buttons are also real actions, not content-sized pill fragments. */
 .filters, .tabs {
@@ -113,4 +155,53 @@
   .actions:not(.form-actions) > :is(.btn, .btn-wrap) { flex-basis: 100%; }
   .form-actions { display: grid; grid-template-columns: minmax(0, 1fr); }
   .form-actions > :is(.btn, .btn-wrap) { width: 100%; }
+}
+
+/* Inline secondary actions and balanced detail tabs.
+ * Action count, not translated text, selects the layout. A nested panel's own width
+ * controls wrapping independently of the editor window. */
+.buttons.compact-actions > :is(.btn, .btn-wrap) {
+  flex: 0 1 220px;
+  width: min(100%, 220px);
+}
+.buttons.compact-actions .btn { width: 100%; }
+.banner .actions > :only-child { flex: 0 1 220px; }
+
+/* Compact list rows present one contextual action beside its item on wide panels. */
+.list:not(.tile-list) { container: list-actions / inline-size; }
+.list:not(.tile-list) .row.single-action {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) minmax(155px, 216px);
+  align-items: center;
+  gap: 10px 14px;
+}
+.list:not(.tile-list) .row.single-action > .main { width: 100%; min-width: 0; }
+.list:not(.tile-list) .row.single-action > .actions {
+  width: 100%;
+  min-width: 0;
+  margin: 0;
+  align-self: center;
+}
+.list:not(.tile-list) .row.single-action > .actions > :is(.btn, .btn-wrap) {
+  flex: 1 1 100%;
+  min-width: 0;
+}
+@container list-actions (max-width: 590px) {
+  .list:not(.tile-list) .row.single-action { grid-template-columns: minmax(0, 1fr); }
+  .list:not(.tile-list) .row.single-action > .actions { width: 100%; }
+}
+
+/* Six navigation sections should be 6×1, 3×2 or 2×3, never 5×1 plus an orphan. */
+.detail-pane { container: detail-actions / inline-size; }
+.detail-pane .filters[data-count="6"] { grid-template-columns: repeat(3, minmax(0, 1fr)); }
+@container detail-actions (min-width: 900px) {
+  .detail-pane .filters[data-count="6"] { grid-template-columns: repeat(6, minmax(0, 1fr)); }
+}
+@container detail-actions (max-width: 410px) {
+  .detail-pane .filters[data-count="6"] { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+  .buttons.compact-actions > :is(.btn, .btn-wrap) { flex-basis: 100%; width: 100%; }
+}
+@media (max-width: 560px) {
+  .buttons.compact-actions > :is(.btn, .btn-wrap) { flex-basis: 100%; width: 100%; }
+  .banner .actions > :only-child { flex-basis: 100%; }
 }

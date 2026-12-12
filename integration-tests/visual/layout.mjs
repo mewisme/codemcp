@@ -55,12 +55,20 @@ const inspect = () => withPage((p) => p.eval(`(() => {
     const width = container.clientWidth - parseFloat(style.paddingLeft) - parseFloat(style.paddingRight);
     const inputs = [...form.querySelectorAll('.field input:not([type="checkbox"]):not([type="radio"]),.field textarea,.field select')].map((el) => ({
       field: el.closest(".field")?.getAttribute("data-field"),
-      control: measure(el), fieldRect: measure(el.closest(".field")),
+      control: measure(el), main: measure(el.closest(".field-control-main")), fieldRect: measure(el.closest(".field")),
     }));
     const choices = [...form.querySelectorAll(".choice-group")].map((g) => ({
       group: measure(g), items: [...g.querySelectorAll(".choice")].map(measure),
     }));
-    return { id: form.getAttribute("data-form"), rect: measure(form), available: width, inputs, choices, lastChild: form.lastElementChild?.className };
+    const fieldActions = [...form.querySelectorAll(".field-control-row > .btn")].map((btn) => {
+      const row = btn.parentElement;
+      const main = row.querySelector(".field-control-main");
+      return { field: btn.closest(".field")?.getAttribute("data-field"),
+        container: measure(row), main: measure(main), button: measure(btn),
+        columns: getComputedStyle(row).gridTemplateColumns };
+    });
+    const orphanActions = form.querySelectorAll(".field > .field-reset, .secret-line > .btn").length;
+    return { id: form.getAttribute("data-form"), rect: measure(form), available: width, inputs, choices, fieldActions, orphanActions, lastChild: form.lastElementChild?.className };
   });
   const actions = [...document.querySelectorAll('.page-runtimes .buttons.equal-actions, .page-connections .buttons.related-actions, .page-providers .tile-list .actions, .page-browser .buttons, .page-managed .buttons')].filter((el) => el.getClientRects().length > 0).map((el) => ({
     label: el.getAttribute("aria-label") ?? "provider", rect: measure(el),
@@ -89,7 +97,18 @@ try {
           assert(Math.abs(form.rect.width - form.available) <= 2, `${form.id} form ${form.rect.width}px vs parent ${form.available}px`);
           assert(form.lastChild?.includes("form-actions"), `${form.id} has content after footer: ${form.lastChild}`);
           for (const field of form.inputs) {
-            assert(field.control.width >= field.fieldRect.width - 24, `${field.field} input did not fill field: ${field.control.width}px / ${field.fieldRect.width}px`);
+            assert(field.control.width >= field.main.width - 24, `${field.field} input did not fill its available control: ${field.control.width}px / ${field.main.width}px`);
+          }
+          assert(form.orphanActions === 0, `${form.id} has contextual buttons outside their control row`);
+          for (const action of form.fieldActions) {
+            assert(action.button.right <= action.container.right + 2, `${action.field} action overflows its row`);
+            if (action.container.width > 583) {
+              assert(action.button.x >= action.main.right + 6, `${action.field} action not beside the control`);
+              assert(Math.abs(action.button.y - action.main.y) <= 3, `${action.field} action top not aligned`);
+            } else {
+              assert(action.button.y >= action.main.bottom + 4, `${action.field} action did not stack below the control`);
+              assert(Math.abs(action.button.width - action.container.width) <= 3, `${action.field} stacked action is not full width`);
+            }
           }
           for (const choice of form.choices) {
             assert(choice.items.every((item) => Math.abs(item.width - choice.group.width) <= 2), `${form.id} choice width differs`);

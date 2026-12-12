@@ -59,7 +59,7 @@ function item(i: Item): HTMLElement {
   if (i.subtitle) main.append(h("div", { class: "sub" }, i.subtitle));
   if (i.text) main.append(h("p", { class: "text" }, i.text));
   if (i.meta?.length) main.append(h("ul", { class: "meta" }, ...i.meta.map((m) => h("li", {}, m))));
-  const row = h("li", { class: `row${i.selected === true ? " selected" : ""}`, "data-id": i.id }, main);
+  const row = h("li", { class: `row${i.selected === true ? " selected" : ""}${i.actions?.length === 1 ? " single-action" : ""}`, "data-id": i.id }, main);
   if (i.actions?.length) row.append(h("div", { class: "actions" }, ...i.actions.map(button)));
   return row;
 }
@@ -114,7 +114,7 @@ function copyRow(b: Extract<Block, { t: "copy" }>): Node {
     };
     if (navigator.clipboard) navigator.clipboard.writeText(b.text).then(done, fallback); else fallback();
   });
-  return h("div", { class: "copyrow" }, h("span", { class: "copy-label" }, b.label), h("code", { class: "copy-text" }, b.text), btn);
+  return h("div", { class: "copyrow" }, h("span", { class: "copy-label" }, b.label), h("div", { class: "copyrow-controls" }, h("code", { class: "copy-text" }, b.text), btn));
 }
 
 function render(b: Block): Node {
@@ -144,14 +144,14 @@ function render(b: Block): Node {
     case "split": return h("section", { class: "master-detail", "aria-label": b.label }, h("div", { class: "master-pane" }, ...b.primary.map(render)), h("div", { class: "detail-pane" }, ...b.detail.map(render)));
     case "settingsGroups": return settingsLayout(b, requestDraw);
     case "facts": return h("dl", { class: "facts" }, ...b.items.flatMap((f) => [h("dt", {}, f.k), h("dd", {}, f.v)]));
-    case "buttons": return h("div", { class: `buttons${b.layout === "equal" ? " equal-actions" : " fluid-actions"}${b.layout === "related" ? " related-actions" : ""}`, role: "group", "aria-label": b.label }, ...b.items.map(button));
+    case "buttons": return h("div", { class: `buttons${b.layout === "equal" ? " equal-actions" : " fluid-actions"}${b.layout === "related" ? " related-actions" : ""}${b.layout === undefined && b.items.length === 1 && b.items[0]?.primary !== true ? " compact-actions" : ""}`, role: "group", "aria-label": b.label }, ...b.items.map(button));
     case "disclosure": {
       const d = h("details", b.open === true && !folded.has(`closed:${b.summary}`) || folded.has(`open:${b.summary}`) ? { open: "" } : {}, h("summary", {}, b.summary), ...b.blocks.map(render));
       d.addEventListener("toggle", () => { folded.delete(`open:${b.summary}`); folded.delete(`closed:${b.summary}`); folded.add(`${d.open ? "open" : "closed"}:${b.summary}`); });
       return d;
     }
     case "filters":
-      return h("div", { class: "filters", role: "group", "aria-label": b.label }, ...b.items.map((f) => {
+      return h("div", { class: "filters", role: "group", "data-count": String(b.items.length), "aria-label": b.label }, ...b.items.map((f) => {
         const el = h("button", { type: "button", class: "chip", "aria-pressed": f.active ? "true" : "false", "data-key": `${f.action}:${f.target}` }, `${f.label}${f.count !== undefined ? ` (${f.count})` : ""}`);
         el.addEventListener("click", () => press({ label: f.label, action: f.action, target: f.target }));
         return el;

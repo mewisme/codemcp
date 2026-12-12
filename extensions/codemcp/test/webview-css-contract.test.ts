@@ -69,6 +69,37 @@ describe("authored Webview CSS locale-safety contract", () => {
     expect(approval).toMatch(/\.actions\s*\{\s*display:\s*grid;/);
   });
 
+  it("places field reset and remove actions beside their controls and stacks them in narrow containers", () => {
+    const css = readFileSync(join(extensionRoot, "media/action-layout.css"), "utf8");
+    expect(css).toContain("container: field-actions / inline-size");
+    expect(css).toContain(".field-control-row:has(> .btn)");
+    expect(css).toContain("@container field-actions (max-width: 580px)");
+    const forms = readFileSync(join(extensionRoot, "webview/forms.ts"), "utf8");
+    expect(forms).toContain("field-control-main");
+    expect(forms).toContain("fieldControl.append(reset)");
+    expect(forms).toContain("fieldControl.append(b)");
+    expect(forms).not.toContain("row.append(reset)");
+  });
+
+  it("uses balanced detail tabs and compact secondary actions without translated selectors", () => {
+    const css = readFileSync(join(extensionRoot, "media/action-layout.css"), "utf8");
+    expect(css).toContain(".buttons.compact-actions");
+    expect(css).toContain("container: list-actions / inline-size");
+    expect(css).toContain("@container detail-actions (max-width: 410px)");
+    const renderer = readFileSync(join(extensionRoot, "webview/control-center.ts"), "utf8");
+    expect(renderer).toContain("single-action");
+    expect(renderer).toContain("compact-actions");
+    expect(renderer).toContain('"data-count": String(b.items.length)');
+  });
+
+  it("keeps Copy action compact and next to its value until the panel is narrow", () => {
+    const css = readFileSync(join(extensionRoot, "media/action-layout.css"), "utf8");
+    expect(css).toContain("container: copy-actions / inline-size");
+    expect(css).toContain("@container copy-actions (max-width: 480px)");
+    const renderer = readFileSync(join(extensionRoot, "webview/control-center.ts"), "utf8");
+    expect(renderer).toContain("copyrow-controls");
+  });
+
   it("scans all owned extension stylesheets and forbids locale-dependent CSS", () => {
     const files = cssFiles(extensionRoot);
     expect(files.length).toBeGreaterThan(0);
