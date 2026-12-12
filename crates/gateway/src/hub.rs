@@ -41,6 +41,8 @@ pub struct Hub {
     pub recovered: bool,
     /// Metadata-only audit trail of tool calls.
     pub audit: crate::governance::Audit,
+    /// Durable trace of tool calls (private to the trusted UI) and its live subscribers.
+    pub trace: crate::trace::Tracing,
     /// Managed browser sessions (local to the gateway's machine; closed whenever the workspace generation changes).
     pub browser: codemcp_browser::Manager,
     /// Provider sign-in records and the user-led sign-in flow.
@@ -156,11 +158,12 @@ impl Hub {
             cfg.browser_path.clone(),
             cfg.browser_headless,
         );
+        let trace = crate::trace::Tracing::open(&cfg.state_dir);
         let provider_store = cfg.state_dir.join("providers.json");
         let policy_store = cfg.state_dir.join("permissions.json");
         let provider_ttl = u64::try_from(cfg.provider_ttl.as_millis()).unwrap_or(u64::MAX);
         let provider_origins = cfg.provider_origins.clone();
-        Arc::new_cyclic(|weak: &std::sync::Weak<Hub>| Self {
+        let hub = Arc::new_cyclic(|weak: &std::sync::Weak<Hub>| Self {
             inner: Mutex::new(Inner {
                 coord,
                 conns: HashMap::new(),
@@ -170,6 +173,7 @@ impl Hub {
             token,
             recovered,
             audit: crate::governance::Audit::default(),
+            trace,
             browser: {
                 let mut b = codemcp_browser::Config::new(cfg_profiles);
                 // Room for the person's own sessions next to up to four managed agent tabs.
@@ -213,7 +217,9 @@ impl Hub {
             oauth: std::sync::OnceLock::new(),
             managed: std::sync::OnceLock::new(),
             local_none: Arc::new(std::sync::atomic::AtomicBool::new(false)),
-        })
+        });
+        hub.install_trace_listener();
+        hub
     }
 
     pub(crate) fn lock(&self) -> MutexGuard<'_, Inner> {
@@ -265,7 +271,22 @@ impl Hub {
             }
             let _ = g.coord.window_gone(window);
         }
+        self.trace_forget(window);
         self.broadcast();
+    }
+
+    /// Queues one line for a window without waiting. A window that cannot take it (full queue or gone) loses its
+    /// connection, as in [`Hub::broadcast`]: it reconnects and resumes from its cursor. Returns whether it was queued.
+    pub(crate) fn send_to_window(&self, window: &str, line: String) -> bool {
+        let mut g = self.lock();
+        let ok = g
+            .conns
+            .get(window)
+            .is_some_and(|c| c.tx.try_send(line).is_ok());
+        if !ok {
+            g.conns.remove(window);
+        }
+        ok
     }
 
     /// Sends the current snapshot to every connected window.
@@ -335,6 +356,7 @@ impl Hub {
                     .and_then(Value::as_u64)
                     .map_or(100, |l| usize::try_from(l).unwrap_or(100).min(1000)),
             )),
+            m if m.starts_with("trace.") => self.trace_call(window, m, &req.payload).await,
             "gateway.info" => Ok(self.gateway_info()),
             "browser.closeAll" => {
                 self.browser.shutdown().await;

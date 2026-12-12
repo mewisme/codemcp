@@ -295,9 +295,37 @@ async fn a_call_of_a_cell_is_a_child_with_its_own_prompt_and_its_own_audit_row()
     assert_eq!(kids[0]["tool"], "write_file");
     assert_eq!(kids[0]["parentId"], op.as_str());
 
+    // The call history shows the same tree: one child of the eval, in the eval's trace, counted once.
     r.host.finish_eval(false);
     let out = eval.await.unwrap();
     assert_eq!(out["isError"], false, "{out}");
+    let mut parent = Value::Null;
+    for _ in 0..100 {
+        let l =
+            r.w.request("trace.list", json!({"scope": "all", "limit": 50}))
+                .await
+                .payload;
+        if l["counts"]["running"] == 0 && l["total"].as_u64() == Some(2) {
+            parent = l;
+            break;
+        }
+        tokio::time::sleep(Duration::from_millis(50)).await;
+    }
+    let calls = parent["calls"].as_array().expect("trace settled");
+    let eval_row = calls.iter().find(|c| c["tool"] == "eval").unwrap();
+    let child_row = calls.iter().find(|c| c["tool"] == "write_file").unwrap();
+    assert_eq!(child_row["parentOperationId"], op.as_str());
+    assert_eq!(eval_row["operationId"], op.as_str());
+    assert_eq!(
+        child_row["traceId"], eval_row["traceId"],
+        "one trace for the eval and its children"
+    );
+    assert_eq!(child_row["approval"], "once");
+    let detail =
+        r.w.request("trace.get", json!({"spanId": eval_row["spanId"]}))
+            .await
+            .payload;
+    assert_eq!(detail["children"].as_array().unwrap().len(), 1);
     r.g.shutdown().await;
 }
 

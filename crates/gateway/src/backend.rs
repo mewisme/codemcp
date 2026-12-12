@@ -241,6 +241,25 @@ impl HubBackend {
         let started = Instant::now();
         let parent_id = parent.map(|p| p.operation_id.clone());
         let fp = audit_args_fingerprint(&args);
+        let sensitive = codemcp_trace::redact::touches_sensitive_path(&args);
+        // The trace sees the call as it arrives, before any gate: a call refused later still has its record.
+        let span: Span = self.hub.trace.store.as_ref().map(|t| {
+            let id = t.begin(
+                codemcp_trace::BeginInfo {
+                    tool: tool.name.to_owned(),
+                    category: tool.category.as_str().to_owned(),
+                    principal: ctx.caller.clone(),
+                    ingress: ctx.transport.clone(),
+                    parent_operation_id: parent_id.clone(),
+                    summary: crate::operations::safe_summary(tool.name, &args),
+                    trace_id: parent_id.as_ref().map(|p| format!("tr-{p}")),
+                    sensitive,
+                    ..codemcp_trace::BeginInfo::default()
+                },
+                &args,
+            );
+            (Arc::clone(t), id)
+        });
         let mut approval = "none";
         let mut operation = String::new();
         let mut generation = 0;
@@ -329,6 +348,22 @@ impl HubBackend {
             }
             operation.clone_from(&env.operation_id);
             generation = env.activation_generation;
+            if let Some((t, id)) = &span {
+                t.mark(
+                    id,
+                    codemcp_trace::Mark {
+                        event: "call.bound",
+                        operation_id: Some(env.operation_id.clone()),
+                        workspace: Some(env.workspace_identity.clone()),
+                        generation: Some(env.activation_generation),
+                        agent_id: agent.as_ref().map(|a| a.0.clone()),
+                        attempt: agent.as_ref().and_then(|a| u64::try_from(a.1).ok()),
+                        trace_id: parent.is_none().then(|| format!("tr-{}", env.operation_id)),
+                        detail: json!({}),
+                        ..codemcp_trace::Mark::default()
+                    },
+                );
+            }
             self.hub.ops.annotate(
                 &env.operation_id,
                 &ctx.transport,
@@ -350,6 +385,18 @@ impl HubBackend {
                     // Skips the prompt only: review, admission, generation and audit all still apply.
                     crate::policy::Verdict::Auto => "auto",
                     crate::policy::Verdict::Ask | crate::policy::Verdict::Allow => {
+                        if let Some((t, id)) = &span {
+                            t.mark(
+                                id,
+                                codemcp_trace::Mark {
+                                    event: "approval.requested",
+                                    status: Some("awaiting_approval".into()),
+                                    mode: Some(mode.id().to_owned()),
+                                    detail: json!({}),
+                                    ..codemcp_trace::Mark::default()
+                                },
+                            );
+                        }
                         self.approve(ctx, &env).await?
                     }
                 };
@@ -379,6 +426,20 @@ impl HubBackend {
             // disconnects (or a tunnel deadline that drops this future) can neither leave the operation open in the
             // coordinator nor skip the audit record.
             recorded = true;
+            if let Some((t, id)) = &span {
+                t.mark(
+                    id,
+                    codemcp_trace::Mark {
+                        event: "call.dispatched",
+                        status: Some("dispatched".into()),
+                        approval: Some(approval.to_owned()),
+                        mode: (!policy_mode.is_empty()).then(|| policy_mode.to_owned()),
+                        detail: json!({}),
+                        ..codemcp_trace::Mark::default()
+                    },
+                );
+            }
+            let span_task = span.clone();
             let hub = Arc::clone(&self.hub);
             let browser = tool.name.starts_with("browser_");
             let managed = self.hub.managed();
@@ -448,6 +509,7 @@ impl HubBackend {
                 if let (Some(g), Some(rt)) = (&_live, &managed) {
                     rt.cancel_agents(&ctx_task, &g.agents());
                 }
+                trace_finish(&span_task, started, sensitive, &r);
                 hub.audit.record(AuditEvent {
                     seq: 0,
                     at_unix_ms: now_ms(),
@@ -479,6 +541,7 @@ impl HubBackend {
         }
         .await;
         if !recorded {
+            trace_finish(&span, started, sensitive, &result);
             let outcome = match &result {
                 Ok(_) => "ok".to_owned(),
                 Err(e) => e.code.to_string(),
@@ -502,6 +565,43 @@ impl HubBackend {
             });
         }
         result
+    }
+}
+
+type Span = Option<(Arc<codemcp_trace::TraceStore>, String)>;
+
+/// Closes the trace of a call with the result exactly as the gateway returns it to the MCP layer.
+fn trace_finish(span: &Span, started: Instant, sensitive: bool, r: &Result<Value, ProtocolError>) {
+    let Some((t, id)) = span else { return };
+    let (status, outcome) = match r {
+        Ok(_) => ("completed", "ok".to_owned()),
+        Err(e) => (
+            match e.code {
+                ErrorCode::ApprovalDenied
+                | ErrorCode::RateLimited
+                | ErrorCode::UntrustedWorkspace
+                | ErrorCode::NotActive
+                | ErrorCode::WorkspaceChanged => "denied",
+                ErrorCode::Cancelled => "cancelled",
+                // The work may or may not have happened: never reported as a plain failure.
+                ErrorCode::RemoteDisconnected | ErrorCode::DeadlineExceeded => "unknown",
+                _ => "failed",
+            },
+            e.code.to_string(),
+        ),
+    };
+    let info = codemcp_trace::FinishInfo {
+        status: status.to_owned(),
+        outcome,
+        duration_ms: u64::try_from(started.elapsed().as_millis()).unwrap_or(u64::MAX),
+        sensitive,
+    };
+    match r {
+        Ok(v) => t.finish(id, info, Ok(v)),
+        Err(e) => {
+            let code = e.code.to_string();
+            t.finish(id, info, Err((&code, &e.message)));
+        }
     }
 }
 

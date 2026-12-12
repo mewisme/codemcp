@@ -19,6 +19,7 @@ path = "src/main.rs"
 thiserror.workspace = true
 codemcp-protocol = { path = "../protocol" }
 codemcp-coordinator = { path = "../coordinator" }
+codemcp-trace = { path = "../trace" }
 codemcp-browser = { path = "../browser" }
 codemcp-mcp = { path = "../mcp" }
 codemcp-prompts = { path = "../prompts" }

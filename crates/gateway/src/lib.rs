@@ -29,6 +29,7 @@ pub mod providers;
 pub mod resources;
 pub mod run;
 pub mod tools;
+pub mod trace;
 pub mod tunnel;
 pub mod tunnel_http;
 #[cfg(windows)]
