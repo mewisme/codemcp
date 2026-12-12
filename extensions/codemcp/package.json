@@ -11,11 +11,56 @@
     "type": "git",
     "url": "https://github.com/mewisme/codemcp"
   },
+  "homepage": "https://github.com/mewisme/codemcp#readme",
+  "bugs": {
+    "url": "https://github.com/mewisme/codemcp/issues"
+  },
+  "author": {
+    "name": "mewisme",
+    "url": "https://github.com/mewisme"
+  },
+  "galleryBanner": {
+    "color": "#0B1030",
+    "theme": "dark"
+  },
+  "pricing": "Free",
+  "qna": "https://github.com/mewisme/codemcp/discussions",
   "engines": {
     "vscode": "^1.147.0"
   },
   "categories": [
+    "AI",
     "Other"
+  ],
+  "keywords": [
+    "mcp",
+    "model context protocol",
+    "mcp server",
+    "ai",
+    "ai agent",
+    "agent",
+    "coding agent",
+    "chatgpt",
+    "claude",
+    "openai",
+    "cloudflare tunnel",
+    "oauth",
+    "remote",
+    "wsl",
+    "ssh",
+    "dev containers",
+    "approval",
+    "workspace",
+    "automation",
+    "debug",
+    "terminal",
+    "git",
+    "browser automation",
+    "memory",
+    "tools",
+    "llm",
+    "copilot",
+    "gateway"
   ],
   "main": "./dist/extension.js",
   "l10n": "./l10n",
