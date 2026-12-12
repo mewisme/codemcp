@@ -32,6 +32,7 @@ fn fin(status: &str) -> FinishInfo {
         },
         duration_ms: 5,
         sensitive: false,
+        resource_id: None,
     }
 }
 

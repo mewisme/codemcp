@@ -18,7 +18,7 @@ const QUEUE: usize = 4096;
 const BATCH: usize = 128;
 const SWEEP_EVERY: u64 = 500;
 const STATES_OPEN: &str = "'received','awaiting_approval','dispatched','running'";
-const CALL_COLS: &str = "first_seq, span_id, trace_id, parent_span_id, parent_operation_id, operation_id, tool, category, principal, ingress, workspace, generation, agent_id, attempt, started_ms, finished_ms, status, outcome, approval, mode, duration_ms, summary, input_state, input_bytes, output_state, output_bytes, delivery, last_seq, epoch";
+const CALL_COLS: &str = "first_seq, span_id, trace_id, parent_span_id, parent_operation_id, operation_id, tool, category, principal, ingress, workspace, generation, agent_id, attempt, started_ms, finished_ms, status, outcome, approval, mode, duration_ms, summary, input_state, input_bytes, output_state, output_bytes, delivery, last_seq, epoch, resource_id";
 
 /// Failure of the trace store. Messages never carry paths or payload text.
 #[derive(Debug, thiserror::Error)]
@@ -258,6 +258,9 @@ pub struct FinishInfo {
     pub duration_ms: u64,
     /// The result carries credential material (sensitive path): output is not captured.
     pub sensitive: bool,
+    /// A long-lived resource this call started (a process, test run, debug or browser session). The resource has its own
+    /// lifetime: the call ending says nothing about it ending.
+    pub resource_id: Option<String>,
 }
 
 /// Filters of `list`, `export` and replay.
@@ -456,7 +459,7 @@ CREATE TABLE IF NOT EXISTS calls(
   ingress TEXT NOT NULL, workspace TEXT, generation INTEGER, agent_id TEXT, attempt INTEGER,
   started_ms INTEGER NOT NULL, finished_ms INTEGER, status TEXT NOT NULL, outcome TEXT, approval TEXT, mode TEXT,
   duration_ms INTEGER, summary TEXT NOT NULL, input_state TEXT NOT NULL, input_bytes INTEGER,
-  output_state TEXT NOT NULL, output_bytes INTEGER, delivery TEXT NOT NULL, last_seq INTEGER NOT NULL, epoch INTEGER NOT NULL);
+  output_state TEXT NOT NULL, output_bytes INTEGER, delivery TEXT NOT NULL, last_seq INTEGER NOT NULL, epoch INTEGER NOT NULL, resource_id TEXT);
 CREATE INDEX IF NOT EXISTS calls_workspace ON calls(workspace, first_seq);
 CREATE INDEX IF NOT EXISTS calls_op ON calls(operation_id);
 CREATE INDEX IF NOT EXISTS calls_parent ON calls(parent_operation_id);
@@ -1025,7 +1028,7 @@ impl TraceStore {
             None => ("", vec![]),
         };
         let sql = format!(
-            "SELECT e.seq, e.type, e.at_ms, e.span_id, e.status, c.first_seq, c.span_id, c.trace_id, c.parent_span_id, c.parent_operation_id, c.operation_id, c.tool, c.category, c.principal, c.ingress, c.workspace, c.generation, c.agent_id, c.attempt, c.started_ms, c.finished_ms, c.status, c.outcome, c.approval, c.mode, c.duration_ms, c.summary, c.input_state, c.input_bytes, c.output_state, c.output_bytes, c.delivery, c.last_seq, c.epoch FROM events e LEFT JOIN calls c ON c.span_id=e.span_id WHERE e.seq>?1 {cond} ORDER BY e.seq LIMIT {limit}"
+            "SELECT e.seq, e.type, e.at_ms, e.span_id, e.status, c.first_seq, c.span_id, c.trace_id, c.parent_span_id, c.parent_operation_id, c.operation_id, c.tool, c.category, c.principal, c.ingress, c.workspace, c.generation, c.agent_id, c.attempt, c.started_ms, c.finished_ms, c.status, c.outcome, c.approval, c.mode, c.duration_ms, c.summary, c.input_state, c.input_bytes, c.output_state, c.output_bytes, c.delivery, c.last_seq, c.epoch, c.resource_id FROM events e LEFT JOIN calls c ON c.span_id=e.span_id WHERE e.seq>?1 {cond} ORDER BY e.seq LIMIT {limit}"
         );
         let mut st = r.prepare(&sql)?;
         let mut p: Vec<rusqlite::types::Value> = vec![rusqlite::types::Value::Integer(
@@ -1185,7 +1188,7 @@ fn call_json_at(row: &rusqlite::Row<'_>, o: usize) -> Value {
         "agentId": s(12), "attempt": n(13), "startedMs": n(14), "finishedMs": n(15), "status": s(16), "outcome": s(17),
         "approval": s(18), "mode": s(19), "durationMs": n(20), "summary": s(21),
         "input": {"state": s(22), "bytes": n(23)}, "output": {"state": s(24), "bytes": n(25)},
-        "delivery": s(26), "lastSeq": n(27), "epoch": n(28),
+        "delivery": s(26), "lastSeq": n(27), "epoch": n(28), "resourceId": s(29),
     })
 }
 
@@ -1451,8 +1454,8 @@ fn apply(c: &Connection, sh: &Shared, m: Msg, pushed: &mut Pushed) -> Result<(),
                 f.output_state
             };
             c.execute(
-                "UPDATE calls SET status=?2, outcome=?3, finished_ms=?4, duration_ms=?5, output_state=?6, output_bytes=?7, last_seq=?8 WHERE span_id=?1",
-                params![f.span_id, f.info.status, f.info.outcome, f.at as i64, f.info.duration_ms as i64, ostate.as_str(), out_bytes, seq],
+                "UPDATE calls SET status=?2, outcome=?3, finished_ms=?4, duration_ms=?5, output_state=?6, output_bytes=?7, last_seq=?8, resource_id=?9 WHERE span_id=?1",
+                params![f.span_id, f.info.status, f.info.outcome, f.at as i64, f.info.duration_ms as i64, ostate.as_str(), out_bytes, seq, f.info.resource_id],
             )?;
             pushed.push((
                 seq,

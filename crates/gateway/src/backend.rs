@@ -509,7 +509,7 @@ impl HubBackend {
                 if let (Some(g), Some(rt)) = (&_live, &managed) {
                     rt.cancel_agents(&ctx_task, &g.agents());
                 }
-                trace_finish(&span_task, started, sensitive, &r);
+                trace_finish(&span_task, name, started, sensitive, &r);
                 hub.audit.record(AuditEvent {
                     seq: 0,
                     at_unix_ms: now_ms(),
@@ -541,7 +541,7 @@ impl HubBackend {
         }
         .await;
         if !recorded {
-            trace_finish(&span, started, sensitive, &result);
+            trace_finish(&span, tool.name, started, sensitive, &result);
             let outcome = match &result {
                 Ok(_) => "ok".to_owned(),
                 Err(e) => e.code.to_string(),
@@ -595,6 +595,7 @@ fn trace_finish(span: &Span, started: Instant, sensitive: bool, r: &Result<Value
         outcome,
         duration_ms: u64::try_from(started.elapsed().as_millis()).unwrap_or(u64::MAX),
         sensitive,
+        resource_id: r.as_ref().ok().and_then(|v| started_resource(tool, v)),
     };
     match r {
         Ok(v) => t.finish(id, info, Ok(v)),
