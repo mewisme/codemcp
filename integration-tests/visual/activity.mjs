@@ -97,6 +97,22 @@ try {
     return { shown: true };
   });
 
+  await check("a running command's masked output follows live in the Output tab", async () => {
+    const started = mcp(ed, "run_command", { command: 'node -e "console.log(\'tick-\'+\'a\');setTimeout(function(){console.log(\'tick-\'+\'b\')},9000)"' });
+    await answerApproval(ed, "allowOnce", 20000);
+    await until(/run_command[\s\S]*Running|Running[\s\S]*run_command/, 6000, "the running command");
+    await selectRow("run_command");
+    await sleep(800);
+    await click("Output");
+    const first = await until(/tick-a/, 8000, "first output while running");
+    assert(!/tick-b/.test(first.text), "second line not yet printed");
+    const second = await until(/tick-b/, 14000, "second output appended");
+    await shot("04b-live-output-dark-1440");
+    const r = await started;
+    assert(r?.isError === false, JSON.stringify(r));
+    return { firstMs: first.ms, secondMs: second.ms };
+  });
+
   await check("Pause freezes the drawing, counts new calls, and Resume shows them", async () => {
     await click("Pause display");
     await sleep(600);
