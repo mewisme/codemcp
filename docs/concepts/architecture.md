@@ -43,7 +43,7 @@ sequenceDiagram
   U->>W: typed envelope
   W-->>U: result
   U-->>G: result
-  G-->>C: result (audited, metadata only)
+  G-->>C: result (recorded in the private call history)
 ```
 
 A stale request fails (`NotActive`, `WorkspaceChanged`) and is never re-routed. A dispatched write of unknown fate blocks the
@@ -120,7 +120,7 @@ owns a state directory through an OS file lock.
   port. Every route authenticates callers itself; the connector token only registers the connector.
 - **Two browser backends, never a fallback.** The Integrated Browser through the public debug API, or an installed browser the
   user chose. Neither is bundled or downloaded.
-- **No OS sandbox, no telemetry.** Workspace Trust, path containment and approvals are policy. State is local; audit records
-  hold metadata only; exports are user actions.
+- **No OS sandbox, no telemetry.** Workspace Trust, path containment and approvals are policy. State is local; the call history
+  is private to the user and never uploaded; exports are user actions.
 - **Schemas in place.** Protocol, tool API, extension and SQLite schema identifiers keep their values while the product is
   unpublished; stores that cannot be opened are reported and quarantined, never silently rewritten ([storage](../reference/storage.md)).

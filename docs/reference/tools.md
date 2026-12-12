@@ -97,8 +97,7 @@ When the answer is *ask*:
 * Scopes: each ingress credential carries the tool categories it may use (Named Tunnel `scopes`, Quick = read); out-of-scope
   tools are not listed and not callable.
 * Rate limit per principal: 60 burst / 30 s⁻¹ for reads, 10 burst / 2 s⁻¹ for write/execute.
-* Audit trail (`CodeMCP: Show Audit Log`): metadata only (tool, category, principal, approval outcome incl. `auto`, permission mode, result code, timing,
-  argument hash); no arguments, file contents or output.
+* Call history (Control Center → Tools & Data → Activity; `CodeMCP: Show Live Activity Log`): every call with its input and result as returned, credentials masked or withheld, approval outcome incl. `auto`, permission mode, result code and timing; private to the user and not readable by any MCP caller. See [Activity and call history](../guides/activity-and-call-history.md). The in-memory `audit.list` (metadata only) is kept for compatibility.
 * Workspace Trust: everything except `workspace_info` is disabled in an untrusted workspace.
 * Paths: relative only; absolute paths, URIs, `..`, backslashes, encoded separators, control characters and Windows device
   names are rejected; canonical-path containment defeats symlinks and junctions (also for targets that do not exist yet).

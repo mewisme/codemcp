@@ -104,7 +104,7 @@ Each client is its own principal: its tasks, browser sessions and memories are i
 
 - Policy lives in the Rust gateway; the extension only shows prompts and runs approved calls. Approval fails closed.
 - Credential files (`.env*`, `.npmrc`, keys, `.git/config`) are never returned by read or search.
-- Secrets are kept in SecretStorage, never in settings, logs or command lines. The audit trail holds metadata only.
+- Secrets are kept in SecretStorage, never in settings, logs or command lines. The call history masks credentials before anything is stored, is private to you and is never uploaded.
 - **Approvals and Workspace Trust are policy, not an OS sandbox.** An approved command or `eval` cell runs with your full
   privileges. In an untrusted workspace the extension only reports status; virtual workspaces are not supported.
 
