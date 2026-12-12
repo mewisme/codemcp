@@ -181,6 +181,7 @@ function overview(st: UiState, t: TraceView, d: NonNullable<TraceView["detail"]>
     ...(c.workspace ? [{ k: tr("Workspace generation"), v: c.generation === null ? tr("Unknown") : String(c.generation) }] : []),
     ...(c.agentId ? [{ k: tr("Managed agent"), v: tr("{0}, attempt {1}", plain(c.agentId, 40), c.attempt ?? "?") }] : []),
     ...(c.parentOperationId ? [{ k: tr("Made by eval operation"), v: plain(c.parentOperationId, 60) }] : []),
+    ...(c.resourceId ? [{ k: tr("Started"), v: tr("{0}. This call has ended; what it started has its own lifetime (see Operations).", plain(c.resourceId, 60)) }] : []),
     { k: tr("Input"), v: captureWord(c.input.state) },
     { k: tr("Output"), v: captureWord(c.output.state) },
     { k: tr("Delivery to the AI client"), v: tr("Not observable: CodeMCP records what it returned, not whether the client received it.") },
@@ -189,7 +190,9 @@ function overview(st: UiState, t: TraceView, d: NonNullable<TraceView["detail"]>
   const actions: Button[] = [];
   const log = c.operationId ? logOf(st.logs?.logs, { id: c.operationId, kind: "call" }) : undefined;
   if (log) actions.push(openLogButton(log));
-  if (c.operationId && isOpen(c)) actions.push({ label: tr("Open Operations"), icon: "list-flat", route: "operations" });
+  const resourceLog = c.resourceId ? logOf(st.logs?.logs, { id: c.resourceId, kind: "process" }) : undefined;
+  if (resourceLog && resourceLog.id !== log?.id) actions.push(openLogButton(resourceLog));
+  if (c.operationId && (isOpen(c) || c.resourceId)) actions.push({ label: tr("Open Operations"), icon: "list-flat", route: "operations" });
   if (actions.length > 0) blocks.push({ t: "buttons", label: tr("Call actions"), items: actions });
   if (d.children.length > 0) blocks.push({ t: "list", label: tr("Calls made by this call"), items: d.children.slice(0, 50).map((k) => { const ks = statusWord(k.status); return { id: k.spanId, title: plain(k.tool, 50), subtitle: tr("{0} · {1}", ks.text, durationWord(k)), status: { label: ks.text, tone: ks.tone, icon: ks.icon }, select: { label: tr("Details"), icon: "chevron-right", action: "ui.trace.select" as const, target: k.spanId } }; }) });
   void t;

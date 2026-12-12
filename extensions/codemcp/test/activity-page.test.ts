@@ -74,6 +74,15 @@ describe("Activity & Data explorer", () => {
     expect(buttons(b).some((x) => x.action === "change.diff" && x.target === "0:src/a.ts")).toBe(true);
   });
 
+  it("a call that started a process names it and says the call ending is not the process ending", () => {
+    const call = traceCall({ spanId: SPAN, tool: "process_start", resourceId: "proc-9" });
+    const t = traceView({ rows: [call], total: 1, selected: SPAN, detail: { call, events: [], payloads: [], children: [] } });
+    const s = text(explorer(t));
+    expect(s).toContain("proc-9");
+    expect(s).toContain("has its own lifetime");
+    expect(buttons(explorer(t)).some((b) => b.route === "operations")).toBe(true);
+  });
+
   it("every control it draws is an allowlisted action with a target the page protocol accepts", () => {
     const call = traceCall({ spanId: SPAN });
     const t = traceView({ rows: [call], total: 99, hasMore: true, selected: SPAN, detail: { call, events: [], payloads: [{ kind: "input", state: "captured", bytes: 1, originalBytes: 1, redactions: 0 }], children: [traceCall({ spanId: "sp-ffffffffffffffffffffffffffffffff" })] } });

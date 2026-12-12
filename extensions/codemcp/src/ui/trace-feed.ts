@@ -21,6 +21,8 @@ export interface TraceCall {
   agentId: string | null; attempt: number | null; startedMs: number; finishedMs: number | null; status: string; outcome: string | null;
   approval: string | null; mode: string | null; durationMs: number | null; summary: string;
   input: CaptureField; output: CaptureField; delivery: string; lastSeq: number; epoch: number;
+  /** A process, test run or session this call started: it has its own lifetime, which the call ending does not describe. */
+  resourceId: string | null;
 }
 export interface TraceEvent { seq: number; type: string; atMs: number; status: string | null; detail: unknown }
 export interface PayloadInfo { kind: string; state: string; bytes: number; originalBytes: number; redactions: number }
@@ -88,7 +90,7 @@ export function asCall(raw: unknown): TraceCall | undefined {
     workspace: str(o["workspace"]), generation: num(o["generation"]), agentId: str(o["agentId"]), attempt: num(o["attempt"]),
     startedMs: num(o["startedMs"]) ?? 0, finishedMs: num(o["finishedMs"]), status: str(o["status"]) ?? "unknown", outcome: str(o["outcome"]),
     approval: str(o["approval"]), mode: str(o["mode"]), durationMs: num(o["durationMs"]), summary: str(o["summary"]) ?? "",
-    input: field(o["input"]), output: field(o["output"]), delivery: str(o["delivery"]) ?? "not_tracked", lastSeq: num(o["lastSeq"]) ?? firstSeq, epoch: num(o["epoch"]) ?? 0,
+    input: field(o["input"]), output: field(o["output"]), delivery: str(o["delivery"]) ?? "not_tracked", lastSeq: num(o["lastSeq"]) ?? firstSeq, epoch: num(o["epoch"]) ?? 0, resourceId: str(o["resourceId"]),
   };
 }
 

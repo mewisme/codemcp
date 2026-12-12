@@ -2247,6 +2247,7 @@
   "{0}, lower is better": "{0}, lower is better",
   "{0}. Check again before relying on it.": "{0}. Check again before relying on it.",
   "{0}. Only a check inside your own signed-in browser proves this; it reads no cookies or page text.": "{0}. Only a check inside your own signed-in browser proves this; it reads no cookies or page text.",
+  "{0}. This call has ended; what it started has its own lifetime (see Operations).": "{0}. This call has ended; what it started has its own lifetime (see Operations).",
   "{0}/s": "{0}/s",
   "{0}/{1} bytes": "{0}/{1} bytes",
   "{0}: a fresh download started. The installed version keeps working until the new one is verified.": "{0}: a fresh download started. The installed version keeps working until the new one is verified.",
