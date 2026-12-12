@@ -31,7 +31,7 @@ button:focus-visible, input:focus-visible, summary:focus-visible, #page-title:fo
 .nav-item[aria-current="page"] { background: var(--vscode-list-activeSelectionBackground); color: var(--vscode-list-activeSelectionForeground); }
 .nav-item .label { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .nav-item .count { min-width: 18px; padding: 0 5px; text-align: center; border-radius: 9px; font-size: 11px; background: var(--vscode-badge-background); color: var(--vscode-badge-foreground); }
-main { padding: 8px 24px 40px; max-width: 920px; min-width: 0; }
+main { padding: 8px 24px 40px; min-width: 0; }
 h1 { font-size: 1.5em; font-weight: 600; margin: 12px 0 8px; }
 h2 { font-size: 1.15em; font-weight: 600; margin: 22px 0 8px; }
 h3 { font-size: 1.05em; font-weight: 600; margin: 18px 0 6px; overflow-wrap: anywhere; }
@@ -191,7 +191,7 @@ tr.selected > th, tr.selected > td { background: var(--vscode-list-inactiveSelec
 @media (forced-colors: active) { th.current, td.current { forced-color-adjust: none; background: Highlight; color: HighlightText; } .btn.disabled { opacity: 1; border-style: dashed; } }
 
 /* editable forms */
-.form { margin: 14px 0; padding: 12px 14px; border: 1px solid var(--vscode-panel-border, var(--vscode-widget-border, transparent)); border-radius: 3px; max-width: 640px; }
+.form { margin: 14px 0; padding: 12px 14px; border: 1px solid var(--vscode-panel-border, var(--vscode-widget-border, transparent)); border-radius: 3px; }
 .form h3 { margin-top: 0; }
 .field { display: flex; flex-direction: column; gap: 3px; margin: 14px 0; min-width: 0; }
 .field > label, .field-label { font-weight: 600; }

@@ -2,7 +2,7 @@
 :root { color-scheme: light dark; }
 * { box-sizing: border-box; }
 body { margin: 0; font-family: var(--vscode-font-family); font-size: var(--vscode-font-size); color: var(--vscode-foreground); background: var(--vscode-editor-background); line-height: 1.5; }
-main { max-width: 1000px; margin: 0 auto; padding: 16px 24px 32px; }
+main { padding: 16px 24px 32px; }
 h1 { font-size: 1.4em; margin: 0 0 12px; }
 h2 { font-size: 1.1em; margin: 20px 0 6px; }
 dl { display: grid; grid-template-columns: max-content 1fr; gap: 2px 16px; margin: 0; }
