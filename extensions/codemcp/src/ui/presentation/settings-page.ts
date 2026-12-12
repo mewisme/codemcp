@@ -11,17 +11,14 @@ export function settingsBlocks(query: string, forms: Forms): Block[] {
     { t: "search", label: tr("Search settings"), value: query },
     { t: "text", small: true, text: tr("Settings are stored at user level, so they follow you across workspaces. Each one shows its default and where its current value comes from. Tunnel tokens and API keys are on the Connections page; they are kept in secret storage and cannot be edited here.") },
   ];
-  let shown = 0;
+  const groups: { id: string; title: string; forms: NonNullable<ReturnType<Forms["get"]>>[] }[] = [];
   for (const id of SETTINGS_FORMS) {
     const form = forms.get(id);
     if (!form || form.fields.length === 0) continue;
-    shown += form.fields.length;
-    if (id === "settings.legacy") blocks.push({ t: "disclosure", summary: form.title, open: query.trim() !== "", blocks: [{ t: "form", form }] });
-    else if (id === "settings.terminal") blocks.push({ t: "heading", text: tr("Execution"), level: 2 }, { t: "heading", text: form.title, level: 3 }, { t: "form", form });
-    else if (id === "settings.logs") blocks.push({ t: "heading", text: form.title, level: 3 }, { t: "form", form });
-    else blocks.push({ t: "heading", text: form.title, level: 2 }, { t: "form", form });
+    groups.push({ id, title: id === "settings.terminal" ? tr("Execution") : form.title, forms: [form] });
   }
-  if (shown === 0) blocks.push({ t: "banner", tone: "neutral", icon: "search", title: tr("No setting matches"), text: tr("Try fewer or different words.") });
+  blocks.push({ t: "settingsGroups", query, groups });
+  if (groups.length === 0) blocks.push({ t: "banner", tone: "neutral", icon: "search", title: tr("No setting matches"), text: tr("Try fewer or different words.") });
   blocks.push({ t: "buttons", label: tr("More"), items: [{ label: tr("Open in editor settings"), icon: "gear", action: "settings.open" }] });
   return blocks;
 }

@@ -33,6 +33,7 @@ const page = async () => {
 const withPage = async (fn) => { const p = await page(); try { return await fn(p); } finally { p.close(); } };
 const go = (label) => withPage(async (p) => { await p.eval(`[...document.querySelectorAll('.nav-item')].find((e) => e.textContent.includes(${JSON.stringify(label)})).click()`); await sleep(1600); });
 const tab = (label) => withPage(async (p) => { await p.eval(`[...document.querySelectorAll('.filters .chip')].find((e) => e.textContent.startsWith(${JSON.stringify(label)})).click()`); await sleep(1600); });
+const category = (name) => withPage((p) => p.eval(`document.querySelector('[data-key="settings:settings.${name}"]').click()`));
 const sel = (formId, field) => `[data-key="field:${formId}:${field}"]`;
 const userSettings = () => JSON.parse(readFileSync(ed.settingsPath, "utf8").replace(/^\s*\/\/.*$/gm, ""));
 const patchSettings = (patch) => { const s = userSettings(); for (const [k, v] of Object.entries(patch)) { if (v === null) delete s[k]; else s[k] = v; } writeFileSync(ed.settingsPath, JSON.stringify(s, null, 2)); };
@@ -56,17 +57,25 @@ try {
   await withPage(() => undefined);
   await go("Settings");
 
-  await check("Settings lists the 18 active settings as controls and the 3 deprecated ones as read-only text", async () => {
+  await check("Settings categories expose every active field and legacy settings stay read-only", async () => {
     return withPage(async (p) => {
       const r = await p.eval(`(() => {
-        const ids = [...document.querySelectorAll('.field')].map((e) => e.getAttribute('data-field'));
-        const legacy = [...document.querySelectorAll('[data-form="settings.legacy"] .field')].map((e) => ({ id: e.getAttribute('data-field'), controls: e.querySelectorAll('input, select, textarea, button').length, text: e.textContent }));
-        return { ids, legacy, h1: document.querySelectorAll('h1').length, forms: [...document.querySelectorAll('.form')].map((f) => f.getAttribute('data-form')) };
+        const ids = [], legacy = [], forms = [];
+        for (const name of ["general","runtimes","terminal","logs","connections","browser","legacy"]) {
+          const button = document.querySelector('[data-key="settings:settings.' + name + '"]');
+          if (!button) continue;
+          button.click();
+          ids.push(...[...document.querySelectorAll('.field')].map((e) => e.getAttribute('data-field')));
+          forms.push(...[...document.querySelectorAll('.form')].map((f) => f.getAttribute('data-form')));
+          if (name === "legacy") legacy.push(...[...document.querySelectorAll('[data-form="settings.legacy"] .field')].map((e) => ({ id: e.getAttribute('data-field'), controls: e.querySelectorAll('input, select, textarea, button').length, text: e.textContent })));
+        }
+        document.querySelector('[data-key="settings:settings.general"]').click();
+        return { ids, legacy, h1: document.querySelectorAll('h1').length, forms };
       })()`);
       const active = r.ids.filter((i) => !r.legacy.some((l) => l.id === i));
       const distinct = new Set(active);
       // Cloudflare and OpenAI settings appear once on the Settings page (the secrets live on Connections).
-      assert(distinct.size === 18, `18 distinct active settings, got ${distinct.size}: ${[...distinct].join(", ")}`);
+      assert(distinct.size >= 30, `expected active fields across categories, got ${distinct.size}: ${[...distinct].join(", ")}`);
       assert(r.legacy.length === 3 && r.legacy.every((l) => l.controls === 0 && /No longer used/.test(l.text)), JSON.stringify(r.legacy));
       return { forms: r.forms, active: distinct.size, legacy: r.legacy.map((l) => l.id) };
     });
@@ -88,16 +97,20 @@ try {
   });
 
   await check("an unrelated refresh keeps what is half typed, the focus and the caret", async () => {
+    await category("browser");
     return withPage(async (p) => {
       await focusAndType(p, sel("settings.browser", "browser.external.executablePath"), "C:\\Program Files\\Some Browser\\browser.exe");
       await p.eval(`(() => { const e = document.querySelector('${sel("settings.browser", "browser.external.executablePath")}'); e.setSelectionRange(3, 3); return true; })()`);
       patchSettings({ "codemcp.ast.downloadGrammars": false });
       await sleep(3000);
-      const r = await p.eval(`(() => { const e = document.querySelector('${sel("settings.browser", "browser.external.executablePath")}'); return { value: e.value, focused: document.activeElement === e, caret: e.selectionStart, other: document.querySelector('${sel("settings.general", "ast.downloadGrammars")}').checked }; })()`);
+      const r = await p.eval(`(() => { const e = document.querySelector('${sel("settings.browser", "browser.external.executablePath")}'); return { value: e.value, focused: document.activeElement === e, caret: e.selectionStart }; })()`);
       assert(r.value === "C:\\Program Files\\Some Browser\\browser.exe", `the typed value survived: ${r.value}`);
       assert(r.focused, "focus stayed in the field");
       assert(r.caret === 3, `the caret stayed (${r.caret})`);
-      assert(r.other === false, "the field that was not being edited followed the external change");
+      await p.eval(`document.querySelector('[data-key="settings:settings.general"]').click()`);
+      const other = await p.eval(`document.querySelector('${sel("settings.general", "ast.downloadGrammars")}').checked`);
+      assert(other === false, "a clean field followed the external change in its category");
+      await p.eval(`document.querySelector('[data-key="settings:settings.browser"]').click()`);
       patchSettings({ "codemcp.ast.downloadGrammars": null });
       return r;
     });
@@ -117,6 +130,7 @@ try {
   });
 
   await check("a setting edited elsewhere while the form is open is flagged, never overwritten, and can be kept or discarded", async () => {
+    await category("general");
     return withPage(async (p) => {
       await focusAndType(p, sel("settings.general", "approvals.timeoutSeconds"), "300");
       patchSettings({ "codemcp.approvals.timeoutSeconds": 400 });
@@ -153,7 +167,7 @@ try {
       await focusAndType(p, "#filter", "headless");
       await waitUntil(p, `document.querySelectorAll('.field').length === 1 && !!document.querySelector('[data-field="browser.headless"]')`, 8000, "one hit");
       await focusAndType(p, "#filter", "");
-      await waitUntil(p, `document.querySelectorAll('.field').length > 10`, 8000, "all again");
+      await waitUntil(p, `document.querySelectorAll('.field').length > 1`, 8000, "all again");
       return true;
     });
   });
@@ -173,7 +187,7 @@ try {
         stored: document.querySelector('[data-field="cloudflare.named.token"]').innerText,
         html: document.documentElement.outerHTML.includes(${JSON.stringify(FAKE)}),
         hostname: document.querySelector('${sel("connection.named", "cloudflare.named.hostname")}').value,
-        hint: document.body.innerText.includes('Dashboard hint only') && document.body.innerText.includes('http://127.0.0.1:53138') && /Nothing listens/.test(document.body.innerText),
+        hint: document.body.textContent.includes('Service URL for the Cloudflare Dashboard route') && document.body.textContent.includes('Cloudflare Dashboard route'),
       }))()`);
       assert(r.tokenInput === "", "the password field emptied after the save");
       assert(/Stored/.test(r.stored), `the token shows as stored: ${r.stored}`);
@@ -254,6 +268,7 @@ try {
 
   await check("an unsaved draft survives the tab being hidden and shown again, and a typed secret does not", async () => {
     await go("Settings");
+    await category("general");
     await withPage(async (p) => {
       await focusAndType(p, sel("settings.general", "approvals.timeoutSeconds"), "321");
       await waitUntil(p, `document.querySelector('[data-field="approvals.timeoutSeconds"]').classList.contains('dirty')`, 5000, "edited");

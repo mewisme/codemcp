@@ -14,6 +14,7 @@ const buttonsIn = (blocks: Block[]): Button[] => blocks.flatMap((b): Button[] =>
     case "buttons": return b.items;
     case "list": return [...b.items.flatMap((i) => [...(i.actions ?? []), ...(i.select ? [i.select] : [])]), ...(b.empty?.actions ?? [])];
     case "disclosure": return buttonsIn(b.blocks);
+    case "split": return [...buttonsIn(b.primary), ...buttonsIn(b.detail)];
     case "grid": return b.rows.flatMap((r) => [...(r.actions ?? []), ...(r.select ? [r.select] : [])]);
     default: return [];
   }
@@ -254,7 +255,8 @@ describe("every Control Center page is built from state, never from demo content
     const filters = p.blocks.find((b) => b.t === "filters");
     expect(filters && filters.t === "filters" && filters.items.map((i) => `${i.label}:${i.count}`)).toEqual(["All:2", "Needs you:1", "In progress:0", "Blocked or failed:0", "Finished:1"]);
     expect(json).toContain("How a chat task works");
-    const needs = pageOf("agents", st, { ...freshView(), agentFilter: "needs" }).blocks.find((b) => b.t === "list");
+    const split = pageOf("agents", st, { ...freshView(), agentFilter: "needs" }).blocks.find((b) => b.t === "split");
+    const needs = split?.t === "split" ? split.primary.find((b) => b.t === "list") : undefined;
     expect(needs && needs.t === "list" && needs.items.map((i) => i.id)).toEqual(["agent.b"]);
   });
   it("providers page explains the five buttons and says login is the person's", () => {

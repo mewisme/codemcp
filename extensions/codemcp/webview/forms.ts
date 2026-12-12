@@ -8,6 +8,7 @@
 // lives only in this page's memory (never in the saved page state, never drawn back as text) and is dropped on save, cancel,
 // leaving the section and closing the page.
 import { h, icon } from "./dom.js";
+import { choiceControl } from "./choice-control.js";
 import { tr } from "./i18n.js";
 import type { FieldValue, FormResult, FormSubmit, ResolvedField, ResolvedForm } from "../src/ui/forms/types.js";
 
@@ -210,6 +211,9 @@ function control(form: ResolvedForm, d: Draft, f: ResolvedField, id: string, des
       return el;
     }
     case "select": {
+      if ((f.options?.length ?? 0) >= 2 && (f.options?.length ?? 0) <= 3) {
+        return choiceControl(formId, f, id, typeof current === "string" ? current : "", disabled, desc, (value) => { setValue(formId, f, value); env?.redraw(); });
+      }
       const el = h("select", common, ...(f.options ?? []).map((o) => h("option", { value: o.value }, o.label)));
       el.value = typeof current === "string" ? current : "";
       el.addEventListener("change", () => { setValue(formId, f, el.value); env?.redraw(); });
@@ -295,14 +299,15 @@ function fieldNode(form: ResolvedForm, d: Draft, f: ResolvedField): HTMLElement 
   const desc = describedBy([helpId, metaId, errId]);
   const onSave = (): void => save(formId, "all");
   const dirty = dirtyField(d, formId, f);
-  const row = h("div", { class: `field${dirty ? " dirty" : ""}${err !== undefined ? " invalid" : ""}`, "data-field": f.id });
+  const row = h("div", { class: `field${f.kind === "boolean" ? " field-switch" : ""}${f.showWhen ? " dependent" : ""}${dirty ? " dirty" : ""}${err !== undefined ? " invalid" : ""}`, "data-field": f.id });
 
   if (f.kind === "boolean") {
-    row.append(h("div", { class: "switch" }, control(form, d, f, id, desc, onSave), h("label", { for: id }, f.label)));
+    const copy = h("div", { class: "switch-copy" }, h("label", { for: id }, f.label), f.help ? h("p", { class: "field-help", id: helpId }, f.help) : undefined);
+    row.append(h("div", { class: "switch" }, copy, control(form, d, f, id, desc, onSave)));
   } else if (f.kind === "multiselect") {
     row.append(h("div", { class: "field-label", id: `${id}-label` }, f.label), control(form, d, f, id, desc, onSave));
   } else {
-    row.append(h("label", { for: f.kind === "readonly" ? undefined : id, id: `${id}-label` }, f.label, dirty ? h("span", { class: "dirty-mark" }, ` ${tr("(edited)")}`) : undefined), control(form, d, f, id, desc, onSave));
+    row.append(h("label", { for: f.kind === "readonly" || (f.kind === "select" && (f.options?.length ?? 0) >= 2 && (f.options?.length ?? 0) <= 3) ? undefined : id, id: `${id}-label` }, f.label, dirty ? h("span", { class: "dirty-mark" }, ` ${tr("(edited)")}`) : undefined), control(form, d, f, id, desc, onSave));
   }
   if (f.kind === "secret") {
     const configured = f.secret?.configured === true;
@@ -316,7 +321,7 @@ function fieldNode(form: ResolvedForm, d: Draft, f: ResolvedField): HTMLElement 
     }
     row.append(line);
   }
-  if (f.help !== undefined) row.append(h("p", { class: "field-help", id: helpId }, f.help));
+  if (f.help !== undefined && f.kind !== "boolean") row.append(h("p", { class: "field-help", id: helpId }, f.help));
   const meta: string[] = [];
   if (f.kind !== "readonly" && f.kind !== "secret" && f.defaultValue !== undefined) meta.push(tr("Default: {0}", shownValue(f.defaultValue)));
   if (f.origin !== undefined && f.kind !== "secret") meta.push(tr("Set in: {0}", f.origin));
@@ -343,22 +348,37 @@ function fieldNode(form: ResolvedForm, d: Draft, f: ResolvedField): HTMLElement 
   return row;
 }
 
+function formFields(form: ResolvedForm, d: Draft): HTMLElement {
+  const root = h("div", { class: "form-fields" });
+  const parents = new Map<string, HTMLElement>();
+  for (const f of form.fields) {
+    if (!visible(d, form, f)) continue;
+    const parent = f.showWhen ? parents.get(f.showWhen.field) : undefined;
+    if (parent) parent.append(fieldNode(form, d, f));
+    else {
+      const group = h("div", { class: "field-cluster" }, fieldNode(form, d, f));
+      root.append(group);
+      parents.set(f.id, group);
+    }
+  }
+  return root;
+}
 /** One form: its fields, then Save and Cancel (always reachable, never inside a scroller of their own). */
 export function renderForm(form: ResolvedForm): HTMLElement {
   const d = draftOf(form.formId);
   if (d.server?.revision !== form.revision || d.server === undefined) ingestForm(form);
   const fid = `form-${form.formId}`.replace(/[^A-Za-z0-9_-]/g, "-");
-  const root = h("section", { class: "form", role: "group", "aria-labelledby": `${fid}-title`, "data-form": form.formId });
+  const root = h("section", { class: `form ${form.formId.startsWith("settings.") ? "settings-form" : "configuration-form"}`, role: "group", "aria-labelledby": `${fid}-title`, "data-form": form.formId });
   root.append(h("h3", { id: `${fid}-title` }, form.title));
   if (form.description !== undefined) root.append(h("p", { class: "text small" }, form.description));
   if (form.blockedReason !== undefined) root.append(h("p", { class: "banner warn inline" }, icon("warning"), h("span", {}, form.blockedReason)));
-  for (const f of form.fields) if (visible(d, form, f)) root.append(fieldNode(form, d, f));
+  root.append(formFields(form, d));
   const dirty = dirtyIds(d, form).length > 0;
   const editable = form.fields.some((f) => f.kind !== "readonly" && f.readonlyReason === undefined);
   if (editable) {
     if (d.formError !== undefined) root.append(h("p", { class: "field-error", role: "alert" }, icon("error"), h("span", {}, d.formError)));
     const canSave = form.canSave && dirty && !d.pending;
-    const saveBtn = h("button", { type: "button", class: "btn primary", "data-key": `save:${form.formId}`, "aria-disabled": canSave ? undefined : "true" }, icon(d.pending ? "sync" : "save"), h("span", {}, d.pending ? tr("Saving…") : tr("Save changes")));
+    const saveBtn = h("button", { type: "button", class: "btn primary", "data-key": `save:${form.formId}`, "aria-disabled": canSave ? undefined : "true", title: !dirty && !d.pending ? tr("No unsaved changes.") : undefined }, icon(d.pending ? "sync" : "save"), h("span", {}, d.pending ? tr("Saving…") : tr("Save changes")));
     saveBtn.addEventListener("click", () => { if (canSave) save(form.formId, "all"); });
     const cancelBtn = h("button", { type: "button", class: "btn", "data-key": `cancel:${form.formId}`, "aria-disabled": dirty && !d.pending ? undefined : "true" }, h("span", {}, tr("Cancel")));
     cancelBtn.addEventListener("click", () => { if (dirty && !d.pending) cancel(form.formId); });
@@ -368,10 +388,9 @@ export function renderForm(form: ResolvedForm): HTMLElement {
       some.addEventListener("click", () => save(form.formId, "nonConflicting"));
       actions.append(some);
     }
+    if (d.status !== undefined) root.append(h("p", { class: `form-status ${d.status.ok ? "ok" : "error"}`, role: "status" }, icon(d.status.ok ? "pass" : "error"), h("span", {}, d.status.text)));
     root.append(actions);
-    if (!dirty && !d.pending && d.status === undefined && form.canSave) root.append(h("p", { class: "text small" }, tr("No unsaved changes.")));
   }
-  if (d.status !== undefined) root.append(h("p", { class: `form-status ${d.status.ok ? "ok" : "error"}`, role: "status" }, icon(d.status.ok ? "pass" : "error"), h("span", {}, d.status.text)));
   return root;
 }
 

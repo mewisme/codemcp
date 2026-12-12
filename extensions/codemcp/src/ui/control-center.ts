@@ -36,12 +36,13 @@ export interface ControlCenterDeps {
 
 export function pageHtml(webview: Pick<vscode.Webview, "cspSource" | "asWebviewUri">, uri: (...p: string[]) => vscode.Uri, nonce: string, lang = "en"): string {
   const css = webview.asWebviewUri(uri("media", "control-center.css"));
+  const unifiedCss = webview.asWebviewUri(uri("media", "unified.css"));
   const icons = webview.asWebviewUri(uri("media", "codicons", "codicon.css"));
   const js = webview.asWebviewUri(uri("dist", "webview", "control-center.js"));
   const csp = [`default-src 'none'`, `style-src ${webview.cspSource}`, `font-src ${webview.cspSource}`, `script-src 'nonce-${nonce}'`, `img-src ${webview.cspSource}`, `form-action 'none'`, `base-uri 'none'`].join("; ");
   return `<!doctype html>
 <html lang="${escapeHtml(lang)}"><head><meta charset="utf-8"><meta http-equiv="Content-Security-Policy" content="${csp}"><meta name="viewport" content="width=device-width, initial-scale=1">
-<title>${escapeHtml(tr("CodeMCP Control Center"))}</title><link rel="stylesheet" href="${icons}"><link rel="stylesheet" href="${css}"></head>
+<title>${escapeHtml(tr("CodeMCP Control Center"))}</title><link rel="stylesheet" href="${icons}"><link rel="stylesheet" href="${css}"><link rel="stylesheet" href="${unifiedCss}"></head>
 <body><div id="app" aria-busy="true"><p style="padding:16px">${escapeHtml(tr("Loading…"))}</p></div><div id="live" class="live" role="status" aria-live="polite"></div>
 <script nonce="${nonce}" type="application/json" id="l10n">${bundleJson()}</script>
 <script nonce="${nonce}" src="${js}"></script></body></html>`;

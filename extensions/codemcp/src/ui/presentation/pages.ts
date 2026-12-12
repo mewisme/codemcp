@@ -131,14 +131,13 @@ function overview(st: UiState): Block[] {
   const waiting = approvalsWaiting(st);
   const conn = connectionSummaries(st.snapshot);
   const connected = conn.filter((c) => c.health === "connected").length;
-  blocks.push({ t: "heading", text: tr("At a glance"), level: 2 });
-  blocks.push({ t: "facts", items: [
-    { k: tr("Active workspace"), v: `${w.title}: ${w.status}` },
-    { k: tr("Gateway"), v: g.status },
-    { k: tr("Permission mode"), v: pv.state === "ready" ? `${pv.label}: ${pv.meaning}` : pv.state === "loading" ? tr("Checking…") : tr("Unknown (the gateway has not said)") },
-    { k: tr("Operations"), v: ops.state === "ready" ? (ops.unknown > 0 ? tr("{0} running, {1} blocking Deactivate, {2} with an unknown outcome", ops.running, ops.blocking, ops.unknown) : tr("{0} running, {1} blocking Deactivate", ops.running, ops.blocking)) : ops.state === "loading" ? tr("Checking…") : tr("Unknown (the gateway has not said)") },
-    { k: tr("Approvals waiting"), v: String(waiting) },
-    { k: tr("Connections"), v: tr("{0} of {1} ready: {2}", connected, conn.length, conn.map((c) => `${c.title.replace(devOnlySuffix(), "")} ${c.status.toLowerCase()}`).slice(0, 2).join(", ")) },
+  blocks.push({ t: "metrics", label: tr("At a glance"), items: [
+    { label: tr("Active workspace"), value: `${w.title}: ${w.status}`, icon: w.icon, tone: w.tone },
+    { label: tr("Gateway"), value: g.status, icon: g.icon, tone: g.tone },
+    { label: tr("Permission mode"), value: pv.state === "ready" ? pv.label : pv.state === "loading" ? tr("Checking…") : tr("Unknown (the gateway has not said)"), icon: "shield" },
+    { label: tr("Operations"), value: ops.state === "ready" ? tr("{0} running", ops.running) : ops.state === "loading" ? tr("Checking…") : tr("Unknown (the gateway has not said)"), icon: "pulse", tone: ops.state === "ready" && ops.blocking > 0 ? "warn" : "neutral" },
+    { label: tr("Approvals waiting"), value: String(waiting), icon: "bell", tone: waiting > 0 ? "warn" : "neutral" },
+    { label: tr("Connections"), value: `${connected} / ${conn.length}`, icon: "plug" },
   ] });
   const next = nextAction(st);
   blocks.push({ t: "heading", text: tr("Next step"), level: 2 });
@@ -213,14 +212,14 @@ function agents(st: UiState, v: ViewState): Block[] {
   const count = (f: AgentGroup | "all"): number => (f === "all" ? all.length : all.filter((a) => a.group === f).length);
   blocks.push({ t: "filters", label: tr("Show"), items: FILTERS.map((f) => ({ label: filterLabel(f), count: count(f), action: "ui.agent.filter" as const, target: f, active: v.agentFilter === f })) });
   const shown = all.filter((a) => v.agentFilter === "all" || a.group === v.agentFilter);
-  const selected = all.find((a) => a.agentId === v.selectedAgent);
-  blocks.push({
+  const selected = shown.find((a) => a.agentId === v.selectedAgent) ?? shown[0];
+  const taskList: Block = {
     t: "list", label: tr("Chat tasks"),
     items: shown.slice(0, MAX_ROWS).map((a): Item => ({ id: a.id, title: a.purpose, subtitle: `${a.providerName}${a.updated ? ` · ${a.updated}` : ""}`, status: badge(a), selected: a.agentId === selected?.agentId, select: { label: tr("Details"), action: "ui.agent.select", target: a.agentId }, ...(a.actions[0]?.primary === true ? { actions: [a.actions[0]] } : {}) })),
     empty: { title: tr("Nothing in this group"), text: tr("Choose another group above.") },
-  });
-  if (shown.length > MAX_ROWS) blocks.push({ t: "text", small: true, text: tr("Showing {0} of {1}.", MAX_ROWS, shown.length) });
-  if (selected) blocks.push(...agentDetail(selected));
+  };
+  const more: Block[] = shown.length > MAX_ROWS ? [{ t: "text", small: true, text: tr("Showing {0} of {1}.", MAX_ROWS, shown.length) }] : [];
+  blocks.push({ t: "split", label: tr("Chat tasks"), primary: [taskList, ...more], detail: selected ? agentDetail(selected) : [] });
   return blocks;
 }
 
@@ -230,7 +229,7 @@ function providers(st: UiState, forms: Forms): Block[] {
   const blocks: Block[] = [{ t: "banner", tone: "neutral", icon: "info", title: tr("You sign in yourself"), text: tr("CodeMCP opens the provider's sign-in page; you log in, including any code or passkey. It never reads cookies, passwords or page text. Until a check succeeds the state stays not verified.") }];
   const list = providerSummaries(st);
   blocks.push({
-    t: "list", label: tr("Providers"),
+    t: "list", label: tr("Providers"), layout: "tiles",
     items: list.map((p): Item => {
       const row = st.providers?.find((r) => `provider.${r.id}` === p.id);
       const known = row !== undefined && row.status !== "not_connected";
@@ -266,7 +265,8 @@ function browser(st: UiState, forms: Forms): Block[] {
     { label: tr("Turn installed browsers off"), icon: "circle-slash", action: "browser.disableInstalled" },
     ...(b && b.sessions.length > 0 ? [{ label: tr("Close all sessions…"), icon: "close-all", action: "browser.closeAll" as const, danger: true }] : []),
   ];
-  blocks.push({ t: "buttons", label: tr("Browser actions"), items: acts });
+  blocks.push({ t: "buttons", label: tr("Browser actions"), items: acts.filter((b, i) => i < 2 || b.action === "browser.closeAll") });
+  blocks.push({ t: "disclosure", summary: tr("Advanced"), blocks: [{ t: "buttons", label: tr("Browser actions"), items: acts.slice(2).filter((b) => b.action !== "browser.closeAll") }] });
   const form = forms.get("settings.browser");
   if (form) blocks.push({ t: "heading", text: tr("Settings"), level: 2 }, { t: "form", form });
   return blocks;

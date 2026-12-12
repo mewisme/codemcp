@@ -21,7 +21,7 @@ const failing = (id: string, over: Record<string, unknown> = {}): ManagedStatus 
 const rows = (...raw: Record<string, unknown>[]) => parseManagedAgentPage({ agents: raw, total: raw.length, offset: 0 })!;
 const ag = (over: Record<string, unknown> = {}): ManagedAgent => parseManagedAgent(agent(over))!;
 const page = (st = state(), selected?: string) => pageOf("managed", st, { ...freshView(), ...(selected !== undefined ? { selectedManaged: selected } : {}) });
-const flat = (bs: Block[]): Block[] => bs.flatMap((b) => (b.t === "disclosure" ? [b, ...flat(b.blocks)] : [b]));
+const flat = (bs: Block[]): Block[] => bs.flatMap((b) => b.t === "disclosure" ? [b, ...flat(b.blocks)] : b.t === "split" ? [b, ...flat(b.primary), ...flat(b.detail)] : [b]);
 const buttons = (bs: Block[]): Button[] => flat(bs).flatMap((b) => (b.t === "buttons" ? b.items : b.t === "banner" ? (b.actions ?? []) : b.t === "list" ? b.items.flatMap((i) => i.actions ?? []) : []));
 const listOf = (bs: Block[], label: string) => { const l = flat(bs).find((b) => b.t === "list" && b.label === label); return l && l.t === "list" ? l.items : []; };
 const allText = (bs: Block[]): string => JSON.stringify(bs);
@@ -174,9 +174,9 @@ describe("the details of one agent", () => {
     expect(JSON.stringify(result)).not.toContain("UNTRUSTED-REPLY-TEXT");
     expect(reply && reply.t === "pre" ? reply.text : "").toBe("UNTRUSTED-REPLY-TEXT");
     // the reply lives only inside a collapsed disclosure named for what it is
-    const outside = bs.filter((b) => b.t !== "disclosure");
+    const outside = bs.flatMap((b) => b.t === "split" ? [...b.primary, ...b.detail.filter((x) => x.t !== "disclosure")] : b.t === "disclosure" ? [] : [b]);
     expect(JSON.stringify(outside)).not.toContain("UNTRUSTED-REPLY-TEXT");
-    const d = bs.find((b) => b.t === "disclosure" && b.summary === "Last visible ChatGPT reply (untrusted, not the result)");
+    const d = flat(bs).find((b) => b.t === "disclosure" && b.summary === "Last visible ChatGPT reply (untrusted, not the result)");
     expect(d && d.t === "disclosure" ? d.open : "missing").toBeUndefined();
     expect(JSON.stringify(d)).toContain("it is not the result");
     expect(allText(bs)).toContain("Reported by the child agent through agent_complete.");

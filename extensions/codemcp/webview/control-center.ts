@@ -4,6 +4,8 @@
 import type { Block, Cell, HostMessage, Item, NavItem, Page, Shell, Tone, WebviewMessage } from "../src/ui/presentation/blocks.js";
 import type { Button } from "../src/ui/presentation/actions.js";
 import { h, icon } from "./dom.js";
+import { settingsLayout } from "./settings-layout.js";
+import { compactNavigation } from "./navigation.js";
 import { tr } from "./i18n.js";
 import { applyResult, configureForms, hasUnsavedEdits, purgeSecrets, renderForm, restoreDrafts, snapshotDrafts } from "./forms.js";
 
@@ -18,8 +20,10 @@ let current: { shell: Shell; page: Page } | undefined;
 let composing = false;
 let deferredDraw = false;
 let lastRoute: string | undefined;
+let lastFormSet: string | undefined;
 const folded = new Set<string>();
 let moveFocus = false;
+let focusDetail = false;
 let lastClick = 0;
 
 function press(b: Button): void {
@@ -27,7 +31,7 @@ function press(b: Button): void {
   if (now - lastClick < 350) return;
   lastClick = now;
   if (b.disabledReason !== undefined) return;
-  if (b.action !== undefined) { moveFocus = b.action === "ui.agent.select"; send(b.target !== undefined ? { type: "action", action: b.action, target: b.target } : { type: "action", action: b.action }); }
+  if (b.action !== undefined) { focusDetail = b.action === "ui.agent.select" || b.action === "ui.managed.select"; moveFocus = focusDetail; send(b.target !== undefined ? { type: "action", action: b.action, target: b.target } : { type: "action", action: b.action }); }
   else if (b.route !== undefined) { moveFocus = true; send({ type: "navigate", route: b.route }); }
 }
 const keyOf = (b: Button): string => `${b.action ?? "go"}:${b.route ?? ""}:${b.target ?? ""}:${b.label}`;
@@ -122,6 +126,7 @@ function render(b: Block): Node {
       if (b.actions?.length) body.append(h("div", { class: "actions" }, ...b.actions.map(button)));
       return h("section", { class: `banner ${tone(b.tone)}` }, icon(b.icon), body);
     }
+    case "metrics": return h("div", { class: "metrics", role: "group", "aria-label": b.label }, ...b.items.map((m) => h("div", { class: `metric ${tone(m.tone)}` }, h("span", { class: "metric-label" }, m.icon ? icon(m.icon) : undefined, m.label), h("strong", { class: "metric-value" }, m.value))));
     case "cards":
       return h("ul", { class: "cards", "aria-label": b.label }, ...b.items.map((c) => {
         const el = h("button", { type: "button", class: `card ${tone(c.tone)}`, "data-key": `card:${c.route}` }, h("span", { class: "card-head" }, icon(c.icon), h("span", { class: "card-title" }, c.title)), h("span", { class: "card-status" }, c.status), c.text ? h("span", { class: "card-text" }, c.text) : undefined);
@@ -134,8 +139,10 @@ function render(b: Block): Node {
         if (b.empty.actions?.length) e.append(h("div", { class: "actions" }, ...b.empty.actions.map(button)));
         return e;
       }
-      return h("ul", { class: "list", "aria-label": b.label }, ...b.items.map(item));
+      return h("ul", { class: b.layout === "tiles" ? "list tile-list" : "list", "aria-label": b.label }, ...b.items.map(item));
     }
+    case "split": return h("section", { class: "master-detail", "aria-label": b.label }, h("div", { class: "master-pane" }, ...b.primary.map(render)), h("div", { class: "detail-pane" }, ...b.detail.map(render)));
+    case "settingsGroups": return settingsLayout(b, requestDraw);
     case "facts": return h("dl", { class: "facts" }, ...b.items.flatMap((f) => [h("dt", {}, f.k), h("dd", {}, f.v)]));
     case "buttons": return h("div", { class: "buttons", role: "group", "aria-label": b.label }, ...b.items.map(button));
     case "disclosure": {
@@ -192,9 +199,13 @@ function draw(state: { shell: Shell; page: Page }): void {
   const scroller = document.scrollingElement;
   const top = scroller?.scrollTop ?? 0;
   const { shell, page } = state;
+  const formSet = page.blocks.flatMap((b) => b.t === "form" ? [b.form.formId] : []).join("|");
+  if (lastRoute !== undefined && (lastRoute !== page.route || formSet !== lastFormSet)) purgeSecrets();
+  lastRoute = page.route;
+  lastFormSet = formSet;
   const header = h("header", { class: "top" },
     h("p", { class: "brand" }, icon("plug"), "CodeMCP"),
-    h("ul", { class: "chips", "aria-label": tr("Status") }, ...shell.chips.map((c) => {
+    h("ul", { class: "chips", "aria-label": tr("Status") }, ...shell.chips.filter((c, i) => i < 2 || (i === 2 && c.tone === "warn")).map((c) => {
       const el = h("button", { type: "button", class: `chip-status ${tone(c.tone)}`, "data-key": `chip:${c.label}`, title: `${c.label}: ${c.status}` }, icon(c.icon), h("span", { class: "k" }, c.label), h("span", { class: "v" }, c.status));
       el.addEventListener("click", () => press({ label: c.label, route: c.route }));
       return h("li", {}, el);
@@ -204,17 +215,15 @@ function draw(state: { shell: Shell; page: Page }): void {
       h("p", { class: "nav-group", id: `nav-group-${i}` }, g.label),
       h("ul", { "aria-labelledby": `nav-group-${i}` }, ...g.items.map(navButton)))));
   const title = h("h1", { id: "page-title", tabindex: "-1" }, page.title);
-  const main = h("main", { id: "main", "aria-labelledby": "page-title" }, title, ...page.blocks.map(render));
-  root.replaceChildren(header, h("div", { class: "layout" }, nav, main));
+  const main = h("main", { id: "main", class: `page page-${page.route.replace(/\./g, "-")}`, "aria-labelledby": "page-title" }, h("div", { class: "page-inner" }, title, ...page.blocks.map(render)));
+  const compact = compactNavigation(shell, page.route, (n) => press({ label: n.label, route: n.route }));
+  root.replaceChildren(header, compact, h("div", { class: "layout" }, nav, main));
   if (scroller) scroller.scrollTop = top;
-  if (moveFocus) { moveFocus = false; title.focus({ preventScroll: false }); }
+  if (moveFocus) { moveFocus = false; const target = focusDetail ? document.querySelector<HTMLElement>(".detail-pane h3, .detail-pane h2") : title; focusDetail = false; (target ?? title).setAttribute("tabindex", "-1"); (target ?? title).focus({ preventScroll: false }); }
   else if (key !== undefined) {
     const again = [...document.querySelectorAll<HTMLElement>("[data-key]")].find((e) => e.getAttribute("data-key") === key);
     if (again) { again.focus({ preventScroll: true }); if ((again instanceof HTMLInputElement || again instanceof HTMLTextAreaElement) && caret !== null && again.type !== "number" && again.type !== "checkbox") { try { again.setSelectionRange(caret, caretEnd ?? caret); } catch { /* a control without a selection */ } } }
   }
-  // Typed secrets do not follow the person to another section.
-  if (lastRoute !== undefined && lastRoute !== page.route) purgeSecrets();
-  lastRoute = page.route;
   persist();
 }
 

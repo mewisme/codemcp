@@ -226,11 +226,17 @@ export function managedBlocks(st: UiState, selected: string | undefined, forms: 
     return blocks;
   }
   blocks.push(...setup(st, s, forms));
-  blocks.push(...agentsSection(st, s, selected));
-  const list = st.managedAgents?.agents ?? [];
-  const chosen = selected === undefined ? undefined : (st.managedDetail?.id === selected ? st.managedDetail : list.find((a) => a.id === selected));
-  if (selected !== undefined && chosen === undefined && s.enabled) blocks.push({ t: "banner", tone: st.managedDetailError ? "warn" : "neutral", icon: st.managedDetailError ? "warning" : "sync", title: st.managedDetailError ? tr("Details unavailable") : tr("Loading details…"), ...(st.managedDetailError ? { text: plain(st.managedDetailError, 240) } : {}) });
-  if (chosen) blocks.push(...detail(chosen, st));
+  const entries = st.managedAgents?.agents ?? [];
+  const effectiveSelection = selected ?? inTreeOrder(entries)[0]?.id;
+  const section = agentsSection(st, s, effectiveSelection);
+  const listAt = section.findIndex((b) => b.t === "list" && b.label === tr("Managed agents"));
+  if (listAt < 0) return [...blocks, ...section];
+  blocks.push(...section.slice(0, listAt));
+  const list = entries;
+  const chosen = effectiveSelection === undefined ? undefined : (st.managedDetail?.id === effectiveSelection ? st.managedDetail : list.find((a) => a.id === effectiveSelection));
+  const details: Block[] = [];
+  if (selected !== undefined && chosen === undefined && s.enabled) details.push({ t: "banner", tone: st.managedDetailError ? "warn" : "neutral", icon: st.managedDetailError ? "warning" : "sync", title: st.managedDetailError ? tr("Details unavailable") : tr("Loading details…"), ...(st.managedDetailError ? { text: plain(st.managedDetailError, 240) } : {}) });
+  if (chosen) details.push(...detail(chosen, st));
+  blocks.push({ t: "split", label: tr("Managed agents"), primary: section.slice(listAt), detail: details });
   return blocks;
 }
-

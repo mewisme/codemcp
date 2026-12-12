@@ -51,13 +51,12 @@ function overview(st: UiState): Block[] {
     const tab = (Object.keys(SUMMARY_ID) as (keyof typeof SUMMARY_ID)[]).find((k) => SUMMARY_ID[k] === s.id);
     if (!tab) return [];
     return [{
-      id: s.id, title: s.title, status: { label: s.status, tone: s.tone, icon: s.icon }, ...(s.detail ? { text: s.detail } : {}),
-      select: { label: s.title, action: "ui.connections.tab", target: tab },
+      id: s.id, title: s.title, status: { label: s.status, tone: s.tone, icon: s.icon }, ...(s.detail && s.detail.trim().toLowerCase() !== s.status.trim().toLowerCase() ? { text: s.detail } : {}),
       actions: [{ label: s.health === "notConfigured" ? tr("Set up") : tr("Configure"), icon: s.health === "notConfigured" ? "gear" : "edit", action: "ui.connections.tab", target: tab, primary: s.health === "notConfigured" }],
     }];
   });
   return [
-    { t: "list", label: tr("Connections"), items, empty: { title: tr("The gateway has not reported its connections"), text: tr("Connections appear once the gateway is attached.") } },
+    { t: "list", label: tr("Connections"), layout: "tiles", items, empty: { title: tr("The gateway has not reported its connections"), text: tr("Connections appear once the gateway is attached.") } },
     { t: "buttons", label: tr("Related"), items: [{ label: tr("Sign-in for MCP clients (OAuth)…"), icon: "key", route: "authentication" }, { label: tr("Chat providers…"), icon: "account", route: "providers" }] },
   ];
 }
@@ -158,5 +157,5 @@ export function connectionsBlocks(st: UiState, tab: ConnTab, forms: Forms): Bloc
     }
   })();
   const ban = tab === "overview" ? noAuthBanner(st) : undefined;
-  return [...(ban ? [ban] : []), tabs(tab), ...body];
+  return [...(ban ? [ban] : []), ...(tab === "overview" ? [] : [tabs(tab)]), ...body];
 }

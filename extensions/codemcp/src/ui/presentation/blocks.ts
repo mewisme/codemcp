@@ -42,7 +42,10 @@ export type Block =
   | { t: "text"; text: string; tone?: Tone; small?: boolean }
   | { t: "banner"; tone: Tone; icon: string; title: string; text?: string; actions?: Button[] }
   | { t: "cards"; label: string; items: Card[] }
-  | { t: "list"; label: string; items: Item[]; empty?: { title: string; text: string; actions?: Button[] } }
+  | { t: "metrics"; label: string; items: { label: string; value: string; icon?: string; tone?: Tone }[] }
+  | { t: "list"; label: string; items: Item[]; layout?: "rows" | "tiles"; empty?: { title: string; text: string; actions?: Button[] } }
+  | { t: "split"; label: string; primary: Block[]; detail: Block[] }
+  | { t: "settingsGroups"; query: string; groups: { id: string; title: string; forms: ResolvedForm[] }[] }
   | { t: "facts"; items: { k: string; v: string }[] }
   | { t: "buttons"; label: string; items: Button[] }
   | { t: "disclosure"; summary: string; blocks: Block[]; open?: boolean }
