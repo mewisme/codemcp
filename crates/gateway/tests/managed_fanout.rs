@@ -57,6 +57,41 @@ async fn two_independent_children_report_attributed_results_from_their_own_sessi
             assert_eq!(call["agentId"], agent.as_str(), "{path} is attributed");
         }
     }
+    // The call history attributes each child call to its own agent and attempt, from the gateway's own knowledge.
+    for _ in 0..60 {
+        let l = h
+            .ipc(
+                "trace.list",
+                json!({"scope": "all", "tool": "read_file", "limit": 20}),
+            )
+            .await;
+        if l["calls"]
+            .as_array()
+            .is_some_and(|c| c.len() >= 2 && c.iter().all(|x| x["status"] == "completed"))
+        {
+            break;
+        }
+        tokio::time::sleep(std::time::Duration::from_millis(50)).await;
+    }
+    let l = h
+        .ipc(
+            "trace.list",
+            json!({"scope": "all", "tool": "read_file", "limit": 20}),
+        )
+        .await;
+    let rows = l["calls"].as_array().unwrap();
+    for agent in [&a.id, &b.id] {
+        let row = rows
+            .iter()
+            .find(|c| c["agentId"] == agent.as_str())
+            .unwrap_or_else(|| panic!("no trace row for {agent}: {l}"));
+        assert_eq!(row["attempt"], 1);
+    }
+    assert_eq!(
+        rows.iter().filter(|c| c["agentId"].is_string()).count(),
+        2,
+        "counted once each"
+    );
     // A child cannot report for the other one: completion is bound to the calling session.
     assert!(!is_error(
         &a.mcp
