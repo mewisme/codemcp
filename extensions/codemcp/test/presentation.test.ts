@@ -6,6 +6,7 @@ import { freshView, pageOf, shellOf, topicsFor } from "../src/ui/presentation/pa
 import { agentSummaries, agentSummary, browserSummary, connectionSummaries, gatewaySummary, providerSummary, providerSummaries, readiness, workspaceSummary } from "../src/ui/presentation/selectors.js";
 import { agentRows, providerRows, workspaceRows, MAX_TASK_ROWS, type Node } from "../src/ui/presentation/sidebar.js";
 import { NOW, coord, hello, info, provider, snap, state, task } from "./support/ui-state.js";
+import { traceCall, traceView } from "./support/trace.js";
 
 const flat = (n: Node[]): Node[] => n.flatMap((x) => [x, ...flat(x.children ?? [])]);
 const buttonsIn = (blocks: Block[]): Button[] => blocks.flatMap((b): Button[] => {
@@ -217,8 +218,8 @@ describe("the sidebar is short, readable and never acts on a click", () => {
 
 describe("every Control Center page is built from state, never from demo content", () => {
   it("renders all routes in a healthy and in a broken state, and is JSON-safe", () => {
-    const healthy = state({ agents: [task(), task({ agentId: "b", state: "completed", resultJson: { ok: true } })], audit: [{ seq: 1, atUnixMs: 1, tool: "read_file", category: "read", principal: "alice", generation: 1, approval: "none", outcome: "ok", durationMs: 3 }], memory: [{ id: "m", scope: "workspace", kind: "fact", text: "uses pnpm", source: "user", principal: "u", confidence: 1, verified: true, createdAtUnixMs: NOW - 1000 }], skills: { list: [{ name: "deploy", description: "d", scope: "project", location: "C:\\Users\\x\\.github\\skills\\deploy", shadows: [], userInvocable: true, disableModelInvocation: false }], problems: [] } });
-    const broken = state({ snapshot: snap({ link: { state: "failed", reason: "cannot start" } }), info: undefined, infoError: "down", browser: undefined, providers: undefined, agents: undefined, agentsError: "no host", audit: undefined, work: undefined, workError: "no host", skills: undefined, skillsError: "no host", memory: undefined, memoryError: "no native" });
+    const healthy = state({ agents: [task(), task({ agentId: "b", state: "completed", resultJson: { ok: true } })], trace: traceView({ rows: [traceCall()], total: 1 }), memory: [{ id: "m", scope: "workspace", kind: "fact", text: "uses pnpm", source: "user", principal: "u", confidence: 1, verified: true, createdAtUnixMs: NOW - 1000 }], skills: { list: [{ name: "deploy", description: "d", scope: "project", location: "C:\\Users\\x\\.github\\skills\\deploy", shadows: [], userInvocable: true, disableModelInvocation: false }], problems: [] } });
+    const broken = state({ snapshot: snap({ link: { state: "failed", reason: "cannot start" } }), info: undefined, infoError: "down", browser: undefined, providers: undefined, agents: undefined, agentsError: "no host", trace: undefined, work: undefined, workError: "no host", skills: undefined, skillsError: "no host", memory: undefined, memoryError: "no native" });
     for (const route of ROUTES) for (const st of [healthy, broken]) {
       const p = pageOf(route, st, freshView());
       expect(p.route).toBe(route);
@@ -292,13 +293,12 @@ describe("every Control Center page is built from state, never from demo content
     for (const m of json.matchAll(/"(?:title|text|subtitle)":"([^"]*)"/g)) expect((m[1] ?? "").length, m[1]).toBeLessThanOrEqual(400);
   });
   it("tools pages are unavailable-honest, bounded and filterable", () => {
-    const audit = Array.from({ length: 250 }, (_, i) => ({ seq: i, atUnixMs: i, tool: i % 2 ? "read_file" : "run_command", category: "read", principal: i % 2 ? "alice" : "bob", generation: 1, approval: "none", outcome: "ok", durationMs: 1 }));
-    const all = pageOf("tools.activity", state({ audit }), freshView());
-    const table = all.blocks.filter((b) => b.t === "table").at(-1);
-    expect(table && table.t === "table" && table.rows.length).toBe(100);
-    const bob = pageOf("tools.activity", state({ audit }), { ...freshView(), activityFilter: "BOB" });
-    const t2 = bob.blocks.filter((b) => b.t === "table").at(-1);
-    expect(t2 && t2.t === "table" && t2.rows.every((r) => r[1] === "bob")).toBe(true);
+    const rows = Array.from({ length: 250 }, (_, i) => traceCall({ firstSeq: 1000 - i, spanId: `sp-${String(i).padStart(32, "0")}`, tool: i % 2 ? "read_file" : "run_command", principal: i % 2 ? "alice" : "bob" }));
+    const grid = (st: ReturnType<typeof state>): { rows: unknown[] } | undefined => { const g = pageOf("tools.activity", st, freshView()).blocks.find((b) => b.t === "grid" ? false : b.t === "split"); return g && g.t === "split" ? (g.primary.find((b) => b.t === "grid") as { rows: unknown[] } | undefined) : undefined; };
+    // Every row the feed holds is drawn (the feed pages by cursor): the old fixed ceiling of 100 rows is gone.
+    expect(grid(state({ trace: traceView({ rows, total: 600, hasMore: true }) }))?.rows.length).toBe(250);
+    expect(JSON.stringify(pageOf("tools.activity", state({ trace: traceView({ rows, total: 600, hasMore: true }) }), freshView()))).toContain("Showing 250 of 600 matching calls.");
+    expect(JSON.stringify(pageOf("tools.activity", state({ trace: undefined }), freshView()))).toContain("has not answered");
     expect(JSON.stringify(pageOf("tools.memory", state({ memory: undefined }), freshView()))).toContain("Memory unavailable");
     expect(JSON.stringify(pageOf("tools.skills", state({ skills: undefined, skillsError: "host gone" }), freshView()))).toContain("host gone");
   });

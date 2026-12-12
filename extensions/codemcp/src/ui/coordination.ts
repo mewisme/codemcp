@@ -54,6 +54,8 @@ export class Coordination {
   private hostConnected = false;
   private chain: Promise<void> = Promise.resolve();
   private listeners = new Set<() => void>();
+  private readonly eventListeners = new Set<(method: string, payload: Record<string, unknown>) => void>();
+  private readonly linkListeners = new Set<(up: boolean) => void>();
   private disposed = false;
   private syncRetry: ReturnType<typeof setTimeout> | undefined;
   private syncAttempts = 0;
@@ -67,6 +69,18 @@ export class Coordination {
 
   private emit(): void {
     if (!this.disposed) for (const l of this.listeners) l();
+  }
+
+  /** Every event the gateway pushes (live trace batches use this); never carries a request. */
+  onGatewayEvent(fn: (method: string, payload: Record<string, unknown>) => void): { dispose(): void } {
+    this.eventListeners.add(fn);
+    return { dispose: () => this.eventListeners.delete(fn) };
+  }
+
+  /** The gateway connection came up (true) or went away (false). */
+  onLink(fn: (up: boolean) => void): { dispose(): void } {
+    this.linkListeners.add(fn);
+    return { dispose: () => this.linkListeners.delete(fn) };
   }
 
   view(): CoordinationView {
@@ -120,17 +134,20 @@ export class Coordination {
     }
     client.onEvent((method, payload) => {
       if (method === "state.changed") this.setSnapshot(payload["snapshot"]);
+      for (const l of [...this.eventListeners]) l(method, payload);
     });
     client.onClose(() => {
       if (this.client !== client) return;
       this.client = undefined;
       this.snapshot = undefined;
       this.enqueue(() => this.syncHost()); // fail closed: drop the host lease while detached
+      for (const l of [...this.linkListeners]) l(false);
       this.emit();
     });
     this.setSnapshot(initial);
     await this.update();
     await client.request("workspace.hostState", { connected: this.hostConnected }).catch(() => undefined);
+    for (const l of [...this.linkListeners]) l(true);
   }
 
   private setSnapshot(raw: unknown): void {
@@ -242,6 +259,8 @@ export class Coordination {
     this.disposed = true;
     clearTimeout(this.syncRetry);
     this.listeners.clear();
+    this.eventListeners.clear();
+    this.linkListeners.clear();
     this.client = undefined;
   }
 }

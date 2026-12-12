@@ -24,6 +24,11 @@ export function knownTarget(kind: TargetKind, command: string, target: string, s
     case "asset": return st.runtimes?.assets.some((a) => a.id === target) === true;
     case "kernel": return st.runtimes?.kernels.some((k) => k.kernelId === target) === true;
     case "log": return st.logs?.logs.some((l) => l.id === target) === true;
+    case "tracePayload": {
+      const [span, kind] = target.split(":");
+      const t = st.trace;
+      return t !== undefined && (kind === "input" || kind === "output" || kind === "error") && (t.detail?.call.spanId === span || t.rows.some((r) => r.spanId === span));
+    }
     case "managedAgent": return isManagedAgentId(target) && (st.managedAgents?.agents.some((a) => a.id === target) === true || st.managedDetail?.id === target);
   }
 }
@@ -46,6 +51,13 @@ export function applyUi(ui: Extract<ActionSpec, { kind: "ui" }>["ui"], target: s
     case "select-managed": return isManagedAgentId(target) && st.managedAgents?.agents.some((a) => a.id === target) === true ? { ...view, selectedManaged: view.selectedManaged === target ? undefined : target } : undefined;
     case "auth-tab": return isAuthTab(target) ? { ...view, authTab: target } : undefined;
     case "connections-tab": return isConnTab(target) ? { ...view, connTab: target } : undefined;
-    case "filter-activity": return undefined;
+    // The trace explorer acts on the live feed, not on page state: the Control Center handles these before it gets here.
+    case "filter-activity":
+    case "select-trace":
+    case "trace-tab":
+    case "trace-status":
+    case "trace-scope":
+    case "trace-live":
+    case "trace-more": return undefined;
   }
 }

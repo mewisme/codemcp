@@ -1,0 +1,453 @@
+// The Activity & Data feed: what the Control Center shows of the gateway's durable trace. The gateway is the source of truth;
+// this class holds a bounded window of it (never payload text beyond a short excerpt), keeps it current from the live event
+// stream and never invents data. Stream state machine (UX_AND_LIVE_STREAM): idle -> connecting -> live <-> reconnecting /
+// disconnected; "paused" only freezes what is DRAWN, capture and the stream go on. The page is subscribed only while it is
+// visible; coming back resumes from the last cursor or says plainly that events were missed.
+//
+// Free of `vscode` so the rules are testable.
+
+export type StreamState = "idle" | "connecting" | "live" | "reconnecting" | "disconnected" | "unavailable";
+export const TRACE_TABS = ["overview", "input", "output", "changes", "timeline", "artifacts"] as const;
+export type TraceTab = (typeof TRACE_TABS)[number];
+export const isTraceTab = (v: unknown): v is TraceTab => typeof v === "string" && (TRACE_TABS as readonly string[]).includes(v);
+export const STATUS_FILTERS = ["all", "running", "failed", "denied", "completed"] as const;
+export type StatusFilter = (typeof STATUS_FILTERS)[number];
+export const isStatusFilter = (v: unknown): v is StatusFilter => typeof v === "string" && (STATUS_FILTERS as readonly string[]).includes(v);
+
+export interface CaptureField { state: string; bytes: number | null }
+export interface TraceCall {
+  firstSeq: number; spanId: string; traceId: string; parentOperationId: string | null; operationId: string | null;
+  tool: string; category: string; principal: string; ingress: string; workspace: string | null; generation: number | null;
+  agentId: string | null; attempt: number | null; startedMs: number; finishedMs: number | null; status: string; outcome: string | null;
+  approval: string | null; mode: string | null; durationMs: number | null; summary: string;
+  input: CaptureField; output: CaptureField; delivery: string; lastSeq: number; epoch: number;
+}
+export interface TraceEvent { seq: number; type: string; atMs: number; status: string | null; detail: unknown }
+export interface PayloadInfo { kind: string; state: string; bytes: number; originalBytes: number; redactions: number }
+export interface TraceDetail { call: TraceCall; events: TraceEvent[]; payloads: PayloadInfo[]; children: TraceCall[] }
+export interface Excerpt { text: string; truncated: boolean; state: string; totalBytes: number; originalBytes: number; redactions: number }
+export interface TraceCounts { all: number; running: number; failed: number; denied: number }
+export interface TraceHealth {
+  available: boolean; state: string; reason?: string; queueDepth?: number; dropped?: number; lastError?: string | null; calls?: number; events?: number;
+  indexBytes?: number; payloadBytes?: number; head?: number; epoch?: number; aclVerified?: boolean; recoveredFromCorruption?: boolean;
+  policy?: TracePolicy;
+}
+export interface TracePolicy { mode: "metadata_only" | "safe_full" | "debug"; debugExpiresMs: number | null; ttlDays: number; maxBytes: number; maxCalls: number; maxPayloadBytes: number }
+
+export interface TraceView {
+  stream: StreamState;
+  paused: boolean;
+  /** Calls that appeared or finished while the page was paused. */
+  newCount: number;
+  gap?: { reason: string } | undefined;
+  scope: "workspace" | "all";
+  text: string;
+  status: StatusFilter;
+  rows: TraceCall[];
+  total: number;
+  counts: TraceCounts;
+  hasMore: boolean;
+  loaded: boolean;
+  selected?: string | undefined;
+  tab: TraceTab;
+  detail?: TraceDetail | undefined;
+  detailError?: string | undefined;
+  excerpts: Partial<Record<"input" | "output" | "error", Excerpt>>;
+  health?: TraceHealth | undefined;
+  error?: string | undefined;
+}
+
+export interface FeedDeps {
+  request(method: string, payload: Record<string, unknown>): Promise<Record<string, unknown>>;
+  setTimeout(fn: () => void, ms: number): unknown;
+  clearTimeout(h: unknown): void;
+  log(line: string): void;
+}
+
+const MAX_ROWS = 400;
+const PAGE = 50;
+const EXCERPT = 4096;
+const OPEN = new Set(["received", "awaiting_approval", "dispatched", "running"]);
+const num = (v: unknown): number | null => (typeof v === "number" && Number.isFinite(v) ? v : null);
+const str = (v: unknown): string | null => (typeof v === "string" ? v : null);
+const field = (v: unknown): CaptureField => {
+  const o = typeof v === "object" && v !== null ? (v as Record<string, unknown>) : {};
+  return { state: str(o["state"]) ?? "unavailable", bytes: num(o["bytes"]) };
+};
+
+/** Reads one call as the gateway sent it; anything that is not a call is dropped. */
+export function asCall(raw: unknown): TraceCall | undefined {
+  if (typeof raw !== "object" || raw === null) return undefined;
+  const o = raw as Record<string, unknown>;
+  const firstSeq = num(o["firstSeq"]);
+  const spanId = str(o["spanId"]);
+  if (firstSeq === null || spanId === null || str(o["tool"]) === null) return undefined;
+  return {
+    firstSeq, spanId, traceId: str(o["traceId"]) ?? "", parentOperationId: str(o["parentOperationId"]), operationId: str(o["operationId"]),
+    tool: str(o["tool"]) ?? "", category: str(o["category"]) ?? "", principal: str(o["principal"]) ?? "", ingress: str(o["ingress"]) ?? "",
+    workspace: str(o["workspace"]), generation: num(o["generation"]), agentId: str(o["agentId"]), attempt: num(o["attempt"]),
+    startedMs: num(o["startedMs"]) ?? 0, finishedMs: num(o["finishedMs"]), status: str(o["status"]) ?? "unknown", outcome: str(o["outcome"]),
+    approval: str(o["approval"]), mode: str(o["mode"]), durationMs: num(o["durationMs"]), summary: str(o["summary"]) ?? "",
+    input: field(o["input"]), output: field(o["output"]), delivery: str(o["delivery"]) ?? "not_tracked", lastSeq: num(o["lastSeq"]) ?? firstSeq, epoch: num(o["epoch"]) ?? 0,
+  };
+}
+
+export const isOpen = (c: Pick<TraceCall, "status">): boolean => OPEN.has(c.status);
+
+/** Whether a call belongs in the list under the filter (the same rules the gateway applies to a page). */
+export function matches(c: TraceCall, status: StatusFilter, text: string): boolean {
+  if (status === "running" && !isOpen(c)) return false;
+  if (status === "failed" && c.status !== "failed" && c.status !== "unknown") return false;
+  if (status === "denied" && c.status !== "denied") return false;
+  if (status === "completed" && c.status !== "completed") return false;
+  const t = text.trim().toLowerCase();
+  if (t === "") return true;
+  return [c.tool, c.principal, c.operationId ?? "", c.agentId ?? "", c.summary].some((x) => x.toLowerCase().includes(t));
+}
+
+const emptyCounts = (): TraceCounts => ({ all: 0, running: 0, failed: 0, denied: 0 });
+
+export class TraceFeed {
+  private stream: StreamState = "idle";
+  private visible = false;
+  private holds = 0;
+  private paused = false;
+  private frozen: { rows: TraceCall[]; total: number; counts: TraceCounts } | undefined;
+  private newCount = 0;
+  private readonly pausedSpans = new Set<string>();
+  private gap: { reason: string } | undefined;
+  private scope: "workspace" | "all" = "workspace";
+  private text = "";
+  private status: StatusFilter = "all";
+  private rows: TraceCall[] = [];
+  private total = 0;
+  private counts = emptyCounts();
+  private next: number | undefined;
+  private loaded = false;
+  private selected: string | undefined;
+  private tab: TraceTab = "overview";
+  private detail: TraceDetail | undefined;
+  private detailError: string | undefined;
+  private excerpts: TraceView["excerpts"] = {};
+  private health: TraceHealth | undefined;
+  private error: string | undefined;
+  private cursor: number | undefined;
+  private epoch: number | undefined;
+  private connecting = false;
+  private reloadAfterConnect = false;
+  private buffered: Record<string, unknown>[] = [];
+  private generation = 0;
+  private timers = new Map<string, unknown>();
+  private readonly listeners = new Set<() => void>();
+  /** Every committed event the page was given, for the Output Channel and tests: delivered after it was applied. */
+  private readonly tailers = new Set<(call: TraceCall, type: string, at: number) => void>();
+
+  constructor(private readonly d: FeedDeps) {}
+
+  onDidChange(fn: () => void): { dispose(): void } {
+    this.listeners.add(fn);
+    return { dispose: () => { this.listeners.delete(fn); } };
+  }
+
+  /** Called for every event after it was accepted in order (the live Output Channel uses it). */
+  onEvent(fn: (call: TraceCall, type: string, at: number) => void): { dispose(): void } {
+    this.tailers.add(fn);
+    return { dispose: () => { this.tailers.delete(fn); } };
+  }
+
+  private emit(): void {
+    for (const l of [...this.listeners]) l();
+  }
+
+  view(): TraceView {
+    const f = this.paused ? this.frozen : undefined;
+    return {
+      stream: this.stream, paused: this.paused, newCount: this.newCount, gap: this.gap, scope: this.scope, text: this.text, status: this.status,
+      rows: f ? f.rows : this.rows, total: f ? f.total : this.total, counts: f ? f.counts : this.counts, hasMore: this.next !== undefined, loaded: this.loaded,
+      selected: this.selected, tab: this.tab, detail: this.detail, detailError: this.detailError, excerpts: this.excerpts, health: this.health, error: this.error,
+    };
+  }
+
+  // ---------------------------------------------------------------------------------------------------- lifecycle
+
+  /**
+   * Something needs the live feed (the Activity page while it is visible, the live log while it is open). The stream runs
+   * while at least one holder exists; when the last lets go it unsubscribes and keeps its cursor.
+   */
+  acquire(): { dispose(): void } {
+    let held = true;
+    this.holds++;
+    if (this.holds === 1) this.setVisible(true);
+    return { dispose: () => { if (!held) return; held = false; this.holds--; if (this.holds === 0) this.setVisible(false); } };
+  }
+
+  private setVisible(v: boolean): void {
+    if (v === this.visible) return;
+    this.visible = v;
+    if (v) void this.connect();
+    else {
+      this.generation++;
+      this.connecting = false;
+      this.buffered = [];
+      if (this.stream === "live" || this.stream === "connecting" || this.stream === "reconnecting") this.stream = "idle";
+      void this.d.request("trace.unsubscribe", {}).catch(() => undefined);
+      this.emit();
+    }
+  }
+
+  /** The gateway connection came back (or was replaced). */
+  attached(): void {
+    if (this.visible) void this.connect();
+  }
+
+  /** The gateway connection ended: what is shown stays, labelled as disconnected. */
+  detached(): void {
+    this.generation++;
+    this.connecting = false;
+    this.buffered = [];
+    if (this.visible) { this.stream = "disconnected"; this.emit(); }
+  }
+
+  private async connect(): Promise<void> {
+    const gen = ++this.generation;
+    this.connecting = true;
+    this.buffered = [];
+    this.stream = this.stream === "live" || this.stream === "disconnected" ? "reconnecting" : "connecting";
+    this.emit();
+    try {
+      const params: Record<string, unknown> = { scope: this.scope };
+      if (this.cursor !== undefined) params["afterSeq"] = this.cursor;
+      if (this.epoch !== undefined) params["epoch"] = this.epoch;
+      const r = await this.d.request("trace.subscribe", params);
+      if (gen !== this.generation) return;
+      const head = num(r["head"]) ?? 0;
+      const gap = typeof r["gap"] === "object" && r["gap"] !== null ? { reason: str((r["gap"] as Record<string, unknown>)["reason"]) ?? "unknown" } : undefined;
+      this.epoch = num(r["epoch"]) ?? this.epoch;
+      const replay = Array.isArray(r["events"]) ? (r["events"] as unknown[]) : [];
+      for (const e of replay) this.apply(e, true);
+      this.cursor = Math.max(head, ...replay.map((e) => num((e as Record<string, unknown>)["seq"]) ?? 0));
+      this.gap = gap;
+      this.connecting = false;
+      // The window is rebuilt from the store whenever the replay cannot be trusted to be complete or nothing was loaded yet.
+      if (gap !== undefined || !this.loaded || this.reloadAfterConnect) await this.reload();
+      this.reloadAfterConnect = false;
+      if (gen !== this.generation) return;
+      const queued = this.buffered;
+      this.buffered = [];
+      this.stream = "live";
+      for (const b of queued) this.onBatch(b);
+      void this.refreshHealth();
+      this.emit();
+    } catch (e) {
+      if (gen !== this.generation) return;
+      this.connecting = false;
+      const unavailable = e instanceof Error && /not available|UnsupportedCapability/i.test(e.message);
+      this.stream = unavailable ? "unavailable" : "disconnected";
+      this.error = unavailable ? e.message : undefined;
+      this.emit();
+    }
+  }
+
+  /** A `trace.events` batch from the gateway. */
+  handle(payload: Record<string, unknown>): void {
+    if (this.connecting) { this.buffered.push(payload); if (this.buffered.length > 200) { this.buffered = []; this.reloadAfterConnect = true; } return; }
+    this.onBatch(payload);
+  }
+
+  private onBatch(b: Record<string, unknown>): void {
+    const after = num(b["after"]);
+    const upTo = num(b["upTo"]);
+    const epoch = num(b["epoch"]);
+    if (after === null || upTo === null || this.cursor === undefined) return;
+    if (upTo <= this.cursor) return; // already seen (a replay overlapped)
+    if (after !== this.cursor || (epoch !== null && this.epoch !== undefined && epoch !== this.epoch)) {
+      // A hole (or a clear): never splice. The gateway replays from the last cursor, or says exactly what it cannot replay.
+      if (this.visible) void this.connect();
+      return;
+    }
+    this.cursor = upTo;
+    const evs = Array.isArray(b["events"]) ? (b["events"] as unknown[]) : [];
+    for (const e of evs) this.apply(e, false);
+    if (evs.length > 0) this.schedule("counts", 120, () => this.refreshCounts());
+    this.emit();
+  }
+
+  private apply(raw: unknown, replay: boolean): void {
+    if (typeof raw !== "object" || raw === null) return;
+    const o = raw as Record<string, unknown>;
+    const call = asCall(o["call"]);
+    const type = str(o["type"]) ?? "";
+    if (call === undefined) {
+      if (type === "admin.cleared") this.schedule("reload", 0, () => void this.reload());
+      return;
+    }
+    if (matches(call, this.status, this.text)) this.upsert(call);
+    else this.rows = this.rows.filter((r) => r.spanId !== call.spanId);
+    if (this.paused && (type === "call.received" || type === "call.finished")) { this.pausedSpans.add(call.spanId); this.newCount = this.pausedSpans.size; }
+    if (call.spanId === this.selected) this.schedule("detail", 300, () => void this.loadDetail());
+    if (!replay) for (const t of [...this.tailers]) t(call, type, num(o["atMs"]) ?? 0);
+  }
+
+  private upsert(call: TraceCall): void {
+    const i = this.rows.findIndex((r) => r.spanId === call.spanId);
+    if (i >= 0) {
+      const old = this.rows[i];
+      if (old !== undefined && old.lastSeq > call.lastSeq) return; // an older event never overwrites a newer state
+      this.rows[i] = call;
+      return;
+    }
+    this.rows.push(call);
+    this.rows.sort((a, b) => b.firstSeq - a.firstSeq);
+    if (this.rows.length > MAX_ROWS) { this.rows.length = MAX_ROWS; }
+  }
+
+  private schedule(key: string, ms: number, fn: () => void): void {
+    if (this.timers.has(key)) return;
+    this.timers.set(key, this.d.setTimeout(() => { this.timers.delete(key); fn(); }, ms));
+  }
+
+  // ---------------------------------------------------------------------------------------------------- reading
+
+  private query(extra: Record<string, unknown> = {}): Record<string, unknown> {
+    return { scope: this.scope, text: this.text, status: this.status === "all" ? "" : this.status, limit: PAGE, ...extra };
+  }
+
+  private async reload(): Promise<void> {
+    try {
+      const r = await this.d.request("trace.list", this.query());
+      const calls = (Array.isArray(r["calls"]) ? (r["calls"] as unknown[]) : []).flatMap((c) => { const x = asCall(c); return x ? [x] : []; });
+      this.rows = calls;
+      this.total = num(r["total"]) ?? calls.length;
+      this.counts = readCounts(r["counts"]);
+      this.next = num(r["nextCursor"]) ?? undefined;
+      this.epoch = num(r["epoch"]) ?? this.epoch;
+      this.loaded = true;
+      this.error = undefined;
+      if (this.paused) this.frozen = { rows: this.rows, total: this.total, counts: this.counts };
+    } catch (e) {
+      this.error = e instanceof Error ? e.message : "request failed";
+    }
+    this.emit();
+  }
+
+  private async refreshCounts(): Promise<void> {
+    try {
+      const r = await this.d.request("trace.list", this.query({ limit: 1 }));
+      this.total = num(r["total"]) ?? this.total;
+      this.counts = readCounts(r["counts"]);
+      this.emit();
+    } catch { /* the next event retries */ }
+  }
+
+  async refreshHealth(): Promise<void> {
+    try {
+      const h = await this.d.request("trace.health", {});
+      this.health = h as unknown as TraceHealth;
+      if (h["available"] === false && this.stream !== "disconnected") this.stream = "unavailable";
+    } catch { this.health = undefined; }
+    this.emit();
+  }
+
+  /** Older calls than those shown (the list is paged by cursor, never capped at a fixed last-N). */
+  async loadMore(): Promise<void> {
+    if (this.next === undefined) return;
+    try {
+      const r = await this.d.request("trace.list", this.query({ cursor: this.next }));
+      const calls = (Array.isArray(r["calls"]) ? (r["calls"] as unknown[]) : []).flatMap((c) => { const x = asCall(c); return x ? [x] : []; });
+      for (const c of calls) if (!this.rows.some((x) => x.spanId === c.spanId)) this.rows.push(c);
+      this.rows.sort((a, b) => b.firstSeq - a.firstSeq);
+      this.next = num(r["nextCursor"]) ?? undefined;
+      if (this.rows.length > MAX_ROWS) { this.rows.length = MAX_ROWS; this.next = this.rows.at(-1)?.firstSeq; }
+      if (this.paused) this.frozen = { rows: [...this.rows], total: this.total, counts: this.counts };
+    } catch (e) { this.error = e instanceof Error ? e.message : "request failed"; }
+    this.emit();
+  }
+
+  // ---------------------------------------------------------------------------------------------------- user actions
+
+  setFilter(f: { text?: string; status?: StatusFilter; scope?: "workspace" | "all" }): void {
+    this.text = f.text ?? this.text;
+    this.status = f.status ?? this.status;
+    const scopeChanged = f.scope !== undefined && f.scope !== this.scope;
+    this.scope = f.scope ?? this.scope;
+    this.loaded = false;
+    this.emit();
+    if (scopeChanged) { this.cursor = undefined; this.epoch = undefined; if (this.visible) void this.connect(); return; }
+    void this.reload();
+  }
+
+  pause(): void {
+    if (this.paused) return;
+    this.paused = true;
+    this.newCount = 0;
+    this.pausedSpans.clear();
+    this.frozen = { rows: [...this.rows], total: this.total, counts: this.counts };
+    this.emit();
+  }
+
+  resume(): void {
+    if (!this.paused) return;
+    this.paused = false;
+    this.newCount = 0;
+    this.pausedSpans.clear();
+    this.frozen = undefined;
+    this.emit();
+  }
+
+  select(span: string | undefined): void {
+    this.selected = span === this.selected ? undefined : span;
+    this.detail = undefined;
+    this.detailError = undefined;
+    this.excerpts = {};
+    this.emit();
+    if (this.selected !== undefined) void this.loadDetail();
+  }
+
+  setTab(t: TraceTab): void {
+    this.tab = t;
+    this.emit();
+  }
+
+  /** The selected call and short excerpts of what was captured; the rest is paged on demand (never the whole payload). */
+  private async loadDetail(): Promise<void> {
+    const span = this.selected;
+    if (span === undefined) return;
+    try {
+      const r = await this.d.request("trace.get", { spanId: span });
+      if (this.selected !== span) return;
+      const call = asCall(r["call"]);
+      if (!call) throw new Error("unreadable call");
+      const events = (Array.isArray(r["events"]) ? (r["events"] as Record<string, unknown>[]) : []).map((e): TraceEvent => ({ seq: num(e["seq"]) ?? 0, type: str(e["type"]) ?? "", atMs: num(e["atMs"]) ?? 0, status: str(e["status"]), detail: e["detail"] }));
+      const payloads = (Array.isArray(r["payloads"]) ? (r["payloads"] as Record<string, unknown>[]) : []).map((p): PayloadInfo => ({ kind: str(p["kind"]) ?? "", state: str(p["state"]) ?? "", bytes: num(p["bytes"]) ?? 0, originalBytes: num(p["originalBytes"]) ?? 0, redactions: num(p["redactions"]) ?? 0 }));
+      const children = (Array.isArray(r["children"]) ? (r["children"] as unknown[]) : []).flatMap((c) => { const x = asCall(c); return x ? [x] : []; });
+      this.detail = { call, events, payloads, children };
+      this.detailError = undefined;
+      this.emit();
+      const excerpts: TraceView["excerpts"] = {};
+      for (const p of payloads) {
+        if (p.kind !== "input" && p.kind !== "output" && p.kind !== "error") continue;
+        const x = await this.d.request("trace.payload", { spanId: span, kind: p.kind, offset: 0, maxBytes: EXCERPT }).catch(() => undefined);
+        if (this.selected !== span) return;
+        if (x) excerpts[p.kind] = { text: str(x["text"]) ?? "", truncated: x["eof"] !== true, state: str(x["state"]) ?? "", totalBytes: num(x["totalBytes"]) ?? 0, originalBytes: num(x["originalBytes"]) ?? 0, redactions: num(x["redactions"]) ?? 0 };
+      }
+      this.excerpts = excerpts;
+    } catch (e) {
+      if (this.selected !== span) return;
+      this.detailError = e instanceof Error ? e.message : "request failed";
+    }
+    this.emit();
+  }
+
+  dispose(): void {
+    for (const t of this.timers.values()) this.d.clearTimeout(t);
+    this.timers.clear();
+    this.listeners.clear();
+    this.tailers.clear();
+    this.generation++;
+  }
+}
+
+function readCounts(v: unknown): TraceCounts {
+  const o = typeof v === "object" && v !== null ? (v as Record<string, unknown>) : {};
+  return { all: num(o["all"]) ?? 0, running: num(o["running"]) ?? 0, failed: num(o["failed"]) ?? 0, denied: num(o["denied"]) ?? 0 };
+}

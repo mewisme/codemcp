@@ -1,0 +1,182 @@
+import { describe, expect, it } from "vitest";
+import { TraceFeed, asCall, matches, type FeedDeps } from "../src/ui/trace-feed.js";
+import { traceCall } from "./support/trace.js";
+
+type Req = { method: string; payload: Record<string, unknown> };
+
+/** A scripted gateway: answers by method, records requests, and lets the test push events. */
+function rig(answers: Record<string, (p: Record<string, unknown>) => Record<string, unknown> | Promise<Record<string, unknown>>>) {
+  const requests: Req[] = [];
+  const timers: (() => void)[] = [];
+  const deps: FeedDeps = {
+    request: (method, payload) => { requests.push({ method, payload }); const f = answers[method]; return f ? Promise.resolve().then(() => f(payload)) : Promise.reject(new Error(`no answer for ${method}`)); },
+    setTimeout: (fn) => { timers.push(fn); return timers.length; },
+    clearTimeout: () => undefined,
+    log: () => undefined,
+  };
+  const feed = new TraceFeed(deps);
+  const flush = async (): Promise<void> => { for (let i = 0; i < 40; i++) await Promise.resolve(); };
+  const fire = async (): Promise<void> => { const t = timers.splice(0); for (const f of t) f(); await flush(); };
+  return { feed, requests, flush, fire };
+}
+
+const wire = (c = traceCall()): Record<string, unknown> => ({ ...c });
+const list = (calls: unknown[] = [], extra: Record<string, unknown> = {}): Record<string, unknown> => ({ calls, total: calls.length, counts: { all: calls.length, running: 0, failed: 0, denied: 0 }, nextCursor: null, head: 5, epoch: 1, ...extra });
+const batch = (after: number, upTo: number, events: unknown[], epoch = 1): Record<string, unknown> => ({ after, upTo, epoch, events });
+const ev = (seq: number, type: string, call = traceCall()): Record<string, unknown> => ({ seq, type, atMs: 1, spanId: call.spanId, status: call.status, call: wire(call) });
+
+const gateway = () => ({ "trace.subscribe": () => ({ epoch: 1, head: 5, events: [], gap: null }), "trace.list": () => list([]), "trace.health": () => ({ available: true, state: "ok" }), "trace.unsubscribe": () => ({}) });
+
+describe("the call history feed", () => {
+  it("subscribes first, then loads the list, then shows live rows without any refresh", async () => {
+    const r = rig(gateway());
+    r.feed.acquire();
+    await r.flush();
+    expect(r.requests.map((q) => q.method).slice(0, 2)).toEqual(["trace.subscribe", "trace.list"]);
+    expect(r.feed.view().stream).toBe("live");
+    r.feed.handle(batch(5, 7, [ev(6, "call.received", traceCall({ firstSeq: 6, lastSeq: 6, status: "received", spanId: "sp-a" })), ev(7, "call.finished", traceCall({ firstSeq: 6, lastSeq: 7, spanId: "sp-a" }))]));
+    const v = r.feed.view();
+    expect(v.rows.map((x) => [x.spanId, x.status])).toEqual([["sp-a", "completed"]]);
+  });
+
+  it("buffers batches that arrive before the subscribe answer and applies them in order", async () => {
+    let release: (v: Record<string, unknown>) => void = () => undefined;
+    const held = new Promise<Record<string, unknown>>((res) => { release = res; });
+    const r = rig({ ...gateway(), "trace.subscribe": () => held });
+    const feed = r.feed;
+    feed.acquire();
+    feed.handle(batch(5, 6, [ev(6, "call.received", traceCall({ spanId: "sp-early", firstSeq: 6, lastSeq: 6 }))]));
+    expect(feed.view().rows).toEqual([]);
+    release({ epoch: 1, head: 5, events: [], gap: null });
+    await r.flush();
+    expect(feed.view().rows.map((x) => x.spanId)).toEqual(["sp-early"]);
+  });
+
+  it("a hole in the sequence is never spliced: it resubscribes from the last cursor and takes the replay", async () => {
+    const missed = ev(10, "call.received", traceCall({ spanId: "sp-late", firstSeq: 10, lastSeq: 10 }));
+    const r = rig({ ...gateway(), "trace.subscribe": (p) => (p["afterSeq"] === undefined ? { epoch: 1, head: 5, events: [], gap: null } : { epoch: 1, head: 10, events: [ev(6, "call.received", traceCall({ spanId: "sp-mid", firstSeq: 6, lastSeq: 6 })), missed], gap: null }) });
+    r.feed.acquire();
+    await r.flush();
+    r.feed.handle(batch(9, 11, [ev(11, "call.received", traceCall({ spanId: "sp-after", firstSeq: 11, lastSeq: 11 }))]));
+    expect(r.feed.view().rows.find((x) => x.spanId === "sp-after")).toBeUndefined();
+    await r.flush();
+    const subs = r.requests.filter((q) => q.method === "trace.subscribe");
+    expect(subs.length).toBe(2);
+    expect(subs[1]?.payload["afterSeq"]).toBe(5);
+    expect(r.feed.view().rows.map((x) => x.spanId).sort()).toEqual(["sp-late", "sp-mid"]);
+    expect(r.feed.view().gap).toBeUndefined();
+  });
+
+  it("an event that was already seen does not duplicate a row", async () => {
+    const r = rig(gateway());
+    r.feed.acquire();
+    await r.flush();
+    const c = traceCall({ spanId: "sp-dup", firstSeq: 6, lastSeq: 6, status: "received" });
+    r.feed.handle(batch(5, 6, [ev(6, "call.received", c)]));
+    r.feed.handle(batch(5, 6, [ev(6, "call.received", c)]));
+    expect(r.feed.view().rows.length).toBe(1);
+  });
+
+  it("an older event never overwrites a newer state of the same call", async () => {
+    const r = rig(gateway());
+    r.feed.acquire();
+    await r.flush();
+    r.feed.handle(batch(5, 9, [ev(8, "call.finished", traceCall({ spanId: "sp-x", firstSeq: 6, lastSeq: 8, status: "completed" })), ev(9, "approval.requested", traceCall({ spanId: "sp-x", firstSeq: 6, lastSeq: 7, status: "awaiting_approval" }))]));
+    expect(r.feed.view().rows[0]?.status).toBe("completed");
+  });
+
+  it("pause freezes the drawing, counts what arrived, and resume shows it", async () => {
+    const r = rig(gateway());
+    r.feed.acquire();
+    await r.flush();
+    r.feed.pause();
+    r.feed.handle(batch(5, 7, [ev(6, "call.received", traceCall({ spanId: "sp-p", firstSeq: 6, lastSeq: 6, status: "received" })), ev(7, "call.finished", traceCall({ spanId: "sp-p", firstSeq: 6, lastSeq: 7 }))]));
+    expect(r.feed.view().rows).toEqual([]);
+    expect(r.feed.view().newCount).toBe(1);
+    r.feed.resume();
+    expect(r.feed.view().rows.length).toBe(1);
+    expect(r.feed.view().newCount).toBe(0);
+  });
+
+  it("reconnect resumes from the cursor; a retention or clear gap reloads the list and is reported", async () => {
+    let gap: unknown = null;
+    const g = { ...gateway(), "trace.list": () => list([], { epoch: 2 }), "trace.subscribe": () => ({ epoch: 2, head: 40, events: [], gap }) };
+    const r = rig(g);
+    const hold = r.feed.acquire();
+    await r.flush();
+    r.feed.handle(batch(40, 41, [ev(41, "call.received", traceCall({ spanId: "sp-k", firstSeq: 41, lastSeq: 41 }))], 2));
+    r.feed.detached();
+    expect(r.feed.view().stream).toBe("disconnected");
+    gap = { reason: "retention", nextAvailable: 30 };
+    r.feed.attached();
+    await r.flush();
+    const subs = r.requests.filter((q) => q.method === "trace.subscribe");
+    expect(subs.at(-1)?.payload["afterSeq"]).toBe(41);
+    expect(r.feed.view().gap?.reason).toBe("retention");
+    expect(r.requests.filter((q) => q.method === "trace.list").length).toBeGreaterThanOrEqual(2);
+    hold.dispose();
+    await r.flush();
+    expect(r.requests.at(-1)?.method).toBe("trace.unsubscribe");
+  });
+
+  it("the stream runs while any holder exists and stops with the last one", async () => {
+    const r = rig(gateway());
+    const a = r.feed.acquire();
+    const b = r.feed.acquire();
+    await r.flush();
+    a.dispose();
+    await r.flush();
+    expect(r.requests.some((q) => q.method === "trace.unsubscribe")).toBe(false);
+    b.dispose();
+    await r.flush();
+    expect(r.requests.some((q) => q.method === "trace.unsubscribe")).toBe(true);
+  });
+
+  it("selecting a call loads its detail and only a short excerpt of each stored payload", async () => {
+    const call = traceCall({ spanId: "sp-sel" });
+    const r = rig({
+      ...gateway(),
+      "trace.list": () => list([wire(call)]),
+      "trace.get": () => ({ call: wire(call), events: [{ seq: 1, type: "call.received", atMs: 1, status: "received", detail: {} }], payloads: [{ kind: "input", state: "captured", bytes: 9000, originalBytes: 9000, redactions: 0 }], children: [], epoch: 1 }),
+      "trace.payload": (p) => ({ text: "x".repeat(Number(p["maxBytes"])), eof: false, state: "captured", totalBytes: 9000, originalBytes: 9000, redactions: 0, nextOffset: Number(p["maxBytes"]) }),
+    });
+    r.feed.acquire();
+    await r.flush();
+    r.feed.select("sp-sel");
+    await r.flush();
+    const v = r.feed.view();
+    expect(v.detail?.call.spanId).toBe("sp-sel");
+    expect(v.excerpts.input?.text.length).toBe(4096);
+    expect(v.excerpts.input?.truncated).toBe(true);
+    const asked = r.requests.find((q) => q.method === "trace.payload");
+    expect(asked?.payload["maxBytes"]).toBe(4096);
+  });
+
+  it("filters match the way the gateway filters, and a filter change reloads from the store", async () => {
+    const failed = traceCall({ status: "failed", tool: "edit_file" });
+    expect(matches(failed, "failed", "EDIT")).toBe(true);
+    expect(matches(failed, "denied", "")).toBe(false);
+    expect(matches(traceCall({ status: "dispatched" }), "running", "")).toBe(true);
+    expect(matches(traceCall({ status: "unknown" }), "failed", "")).toBe(true);
+    const r = rig(gateway());
+    r.feed.acquire();
+    await r.flush();
+    r.feed.setFilter({ status: "denied", text: "bob" });
+    await r.flush();
+    const last = r.requests.filter((q) => q.method === "trace.list").at(-1);
+    expect(last?.payload).toMatchObject({ status: "denied", text: "bob", scope: "workspace" });
+  });
+
+  it("an unavailable store is shown as unavailable, not as an empty history", async () => {
+    const r = rig({ ...gateway(), "trace.subscribe": () => { throw new Error("the trace store is not available"); } });
+    r.feed.acquire();
+    await r.flush();
+    expect(r.feed.view().stream).toBe("unavailable");
+  });
+
+  it("drops anything that is not a call", () => {
+    expect(asCall({ firstSeq: 1 })).toBeUndefined();
+    expect(asCall(null)).toBeUndefined();
+    expect(asCall(wire())?.tool).toBe("read_file");
+  });
+});

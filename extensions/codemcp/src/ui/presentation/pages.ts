@@ -8,6 +8,7 @@ import { devOnlySuffix, loginExplainer, manualChatNote, manualChatSteps, modeWor
 import type { Badge, Block, Forms, Item, NavGroup, Page, Shell, Tone } from "./blocks.js";
 import { operationsPage, permissionsPage } from "./pages-core.js";
 import { managedBlocks } from "./managed-page.js";
+import { traceExplorer } from "./activity-page.js";
 import { authenticationBlocks, oauthView, type AuthTab } from "./oauth-page.js";
 import { connectionsBlocks, type ConnTab } from "./connections-page.js";
 import { settingsBlocks } from "./settings-page.js";
@@ -324,21 +325,16 @@ function about(st: UiState): Block[] {
 const tabs = (route: Route): Block => ({ t: "tabs", label: tr("Tools and data"), items: MORE.map((m) => ({ label: titleOf(m.route), route: m.route, active: m.route === route })) });
 const unavailable = (what: string, why: string | undefined): Block => ({ t: "banner", tone: "warn", icon: "warning", title: tr("{0} unavailable", what), text: why ? plain(redactReport(why), 200) : tr("The host has not answered yet.") });
 
-function activity(st: UiState, v: ViewState): Block[] {
+function activity(st: UiState): Block[] {
   const blocks: Block[] = [tabs("tools.activity")];
+  blocks.push({ t: "heading", text: tr("Tool calls"), level: 2 });
+  blocks.push(...traceExplorer(st));
   const pend = st.approvals.pending;
   blocks.push({ t: "heading", text: tr("Approval queue"), level: 2 });
   blocks.push({ t: "list", label: tr("Approval queue"), items: pend.map((p, i): Item => ({ id: `pending.${i}`, title: plain(p.tool, 60), subtitle: tr("{0} · waiting {1}", plain(p.principal, 40), elapsed(st.now - p.sinceUnixMs)), status: { label: tr("Waiting for you"), tone: "warn", icon: "bell" } })), empty: { title: tr("Nothing waiting"), text: tr("What asks first depends on the permission mode. A request that asks opens in the editor and is listed here until you answer.") } });
   blocks.push({ t: "heading", text: tr("Recent decisions in this window"), level: 2 });
   blocks.push({ t: "table", label: tr("Recent approvals"), head: [tr("Tool"), tr("Decision"), tr("Caller"), tr("Time")], rows: st.approvals.history.slice(0, 30).map((h) => [plain(h.tool, 40), h.result, plain(h.principal, 40), new Date(h.atUnixMs).toLocaleTimeString()]) });
-  blocks.push({ t: "heading", text: tr("Tool calls"), level: 2 });
-  blocks.push({ t: "search", label: tr("Filter tool calls (tool, caller, category, outcome)"), value: v.activityFilter });
-  if (!st.audit) { blocks.push(unavailable(tr("Activity"), tr("The gateway has not answered yet."))); return blocks; }
-  const t = v.activityFilter.trim().toLowerCase();
-  const rows = st.audit.filter((e) => t === "" || [e.tool, e.principal, e.category, e.outcome, e.approval, e.operationId ?? ""].some((x) => x.toLowerCase().includes(t)));
   blocks.push({ t: "table", label: tr("Tool calls"), head: [tr("Tool"), tr("Caller"), tr("Approval"), tr("Outcome"), tr("Duration")], rows: rows.slice(0, MAX_ROWS).map((e) => [plain(e.tool, 40), plain(e.principal, 40), e.approval, e.outcome, tr("{0} ms", e.durationMs)]) });
-  blocks.push({ t: "text", small: true, text: rows.length === 0 ? (st.audit.length ? tr("No call matches the filter.") : tr("No tool calls yet.")) : tr("Showing {0} of {1}. Metadata only: arguments, file contents and output are never recorded.", Math.min(rows.length, MAX_ROWS), rows.length) });
-  blocks.push({ t: "buttons", label: tr("Activity actions"), items: [{ label: tr("Open the audit log"), icon: "output", action: "audit.open" }] });
   return blocks;
 }
 
@@ -471,7 +467,7 @@ export function pageOf(route: Route, st: UiState, v: ViewState, forms: Forms = n
       case "runtimes": return runtimesBlocks(st, forms);
       case "diagnostics": return diagnostics(st);
       case "about": return about(st);
-      case "tools.activity": return activity(st, v);
+      case "tools.activity": return activity(st);
       case "tools.reviews": return reviews(st);
       case "tools.changes": return changes(st);
       case "tools.capabilities": return capabilities(st);
@@ -498,7 +494,7 @@ export function topicsFor(route: Route): Topic[] {
     case "runtimes": return ["runtimes"];
     case "diagnostics": return ["info", "providers"];
     case "about": return ["info"];
-    case "tools.activity": return ["audit"];
+    case "tools.activity": return ["trace", "changes", "logs"];
     case "tools.reviews": return ["work"];
     case "tools.changes": return ["changes"];
     case "tools.capabilities": return ["capabilities", "info", "oauth", "operations"];

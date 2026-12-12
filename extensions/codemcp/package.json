@@ -287,6 +287,26 @@
         "category": "%command.category%"
       },
       {
+        "command": "codemcp.trace.openPayload",
+        "title": "%command.trace.openPayload.title%",
+        "category": "%command.category%"
+      },
+      {
+        "command": "codemcp.trace.configure",
+        "title": "%command.trace.configure.title%",
+        "category": "%command.category%"
+      },
+      {
+        "command": "codemcp.trace.export",
+        "title": "%command.trace.export.title%",
+        "category": "%command.category%"
+      },
+      {
+        "command": "codemcp.trace.clear",
+        "title": "%command.trace.clear.title%",
+        "category": "%command.category%"
+      },
+      {
         "command": "codemcp.memory.manage",
         "title": "%command.memory.manage.title%",
         "category": "%command.category%",
@@ -996,6 +1016,10 @@
     ],
     "menus": {
       "commandPalette": [
+        {
+          "command": "codemcp.trace.openPayload",
+          "when": "false"
+        },
         {
           "command": "codemcp.changes.openDiff",
           "when": "false"

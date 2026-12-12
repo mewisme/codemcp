@@ -31,7 +31,7 @@ function press(b: Button): void {
   if (now - lastClick < 350) return;
   lastClick = now;
   if (b.disabledReason !== undefined) return;
-  if (b.action !== undefined) { focusDetail = b.action === "ui.agent.select" || b.action === "ui.managed.select"; moveFocus = focusDetail; send(b.target !== undefined ? { type: "action", action: b.action, target: b.target } : { type: "action", action: b.action }); }
+  if (b.action !== undefined) { focusDetail = b.action === "ui.agent.select" || b.action === "ui.managed.select" || b.action === "ui.trace.select"; moveFocus = focusDetail; send(b.target !== undefined ? { type: "action", action: b.action, target: b.target } : { type: "action", action: b.action }); }
   else if (b.route !== undefined) { moveFocus = true; send({ type: "navigate", route: b.route }); }
 }
 const keyOf = (b: Button): string => `${b.action ?? "go"}:${b.route ?? ""}:${b.target ?? ""}:${b.label}`;

@@ -24,7 +24,7 @@ export const task = (over: Partial<AgentRow> = {}): AgentRow => ({ agentId: "age
 export const state = (over: Partial<UiState> = {}): UiState => ({
   snapshot: snap(), info: info(),
   browser: { backend: "integrated", externalEnabled: false, adapters: [{ adapter: "integrated", state: "available" }, { adapter: "external", state: "disabled", reason: "off until you choose a browser" }], sessions: [] },
-  providers: [provider(), provider({ id: "claude-chat", name: "Claude Chat" })], agents: [], audit: [], work: { reviews: [], experiments: [] }, skills: { list: [], problems: [] }, memory: [],
+  providers: [provider(), provider({ id: "claude-chat", name: "Claude Chat" })], agents: [], work: { reviews: [], experiments: [] }, skills: { list: [], problems: [] }, memory: [],
   approvals: { pending: [], history: [] }, features: { remoteName: undefined, appName: "Visual Studio Code", uiKind: "desktop", trusted: true, api: { integratedBrowser: "absent" } }, now: NOW, ...over,
 });
 

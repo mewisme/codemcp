@@ -31,7 +31,7 @@
   "command.cloudflare.removeNamedToken.title": "Cloudflare: Xóa token Named Tunnel",
   "command.cloudflare.startQuick.title": "Cloudflare: Khởi chạy Quick Tunnel (chỉ để phát triển)…",
   "command.cloudflare.stopQuick.title": "Cloudflare: Dừng Quick Tunnel",
-  "command.showAuditLog.title": "Hiển thị nhật ký kiểm toán",
+  "command.showAuditLog.title": "Hiện nhật ký hoạt động trực tiếp",
   "command.memory.manage.title": "Quản lý bộ nhớ…",
   "command.agents.monitor.title": "Hiển thị các tác vụ trò chuyện…",
   "command.skills.list.title": "Liệt kê kỹ năng",
@@ -163,5 +163,9 @@
   "config.logs.enabled.description": "Giữ một nhật ký riêng về mọi thứ mỗi lệnh, tiến trình, lượt chạy kiểm thử và ô eval đã ghi ra stdout và stderr (bí mật đã được che), để bạn đọc trong trình soạn thảo. Tắt mục này sẽ ngừng tạo nhật ký mới; nhật ký hiện có vẫn còn cho đến khi bạn xóa hoặc chúng hết hạn. Nhật ký không bao giờ được đưa cho các công cụ AI.",
   "config.logs.autoCleanup.description": "Tự động xóa nhật ký của lượt chạy đã kết thúc khi hết thời gian lưu giữ (kiểm tra mỗi phút). Tắt: nhật ký đã kết thúc được giữ cho đến khi bạn xóa; chỉ giới hạn về số lượng và dung lượng mới xóa các nhật ký cũ. Xóa thủ công luôn hoạt động.",
   "config.logs.retentionHours.description": "Số giờ nhật ký của một lượt chạy đã kết thúc được giữ trước khi bị xóa (1 đến 168). Nhật ký của lượt chạy đang chạy không bao giờ bị xóa.",
-  "config.logs.logInput.description": "Lưu thêm đầu vào của mỗi lượt chạy (văn bản lệnh hoặc mã nguồn ô eval) vào nhật ký của nó. Tắt (mặc định): nhật ký chỉ có một ghi chú rằng đầu vào không được ghi, vì đầu vào có thể chứa mật khẩu hoặc token mà không mẫu nào nhận ra. Bật: các bí mật đã biết được che và giá trị của các tùy chọn như --password, --token, -p=, tiêu đề Authorization và thông tin xác thực trong URL được ẩn, nhưng không có gì bảo đảm mọi bí mật đều được tìm thấy. Tiêu đề của nhật ký vẫn hiện dạng rút gọn, đã che của lệnh."
+  "config.logs.logInput.description": "Lưu thêm đầu vào của mỗi lượt chạy (văn bản lệnh hoặc mã nguồn ô eval) vào nhật ký của nó. Tắt (mặc định): nhật ký chỉ có một ghi chú rằng đầu vào không được ghi, vì đầu vào có thể chứa mật khẩu hoặc token mà không mẫu nào nhận ra. Bật: các bí mật đã biết được che và giá trị của các tùy chọn như --password, --token, -p=, tiêu đề Authorization và thông tin xác thực trong URL được ẩn, nhưng không có gì bảo đảm mọi bí mật đều được tìm thấy. Tiêu đề của nhật ký vẫn hiện dạng rút gọn, đã che của lệnh.",
+  "command.trace.openPayload.title": "Mở nội dung lệnh gọi đã lưu",
+  "command.trace.configure.title": "Cài đặt lịch sử lệnh gọi",
+  "command.trace.export.title": "Xuất lịch sử lệnh gọi",
+  "command.trace.clear.title": "Xóa lịch sử lệnh gọi"
 }

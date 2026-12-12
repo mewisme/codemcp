@@ -12,6 +12,7 @@ import type { OAuthConsent } from "./oauth-consent.js";
 import { AUTH_MODES, GRANT_ID, isAuthMode, MODE_LABELS, type AuthMode } from "./oauth.js";
 import { vscodeOAuthFlowUi } from "./oauth-vscode.js";
 import { ControlCenter, CONTROL_CENTER_TYPE } from "./control-center.js";
+import type { TraceFeed } from "./trace-feed.js";
 import type { FormHost } from "./forms/host.js";
 import { aboutText, diagnosticsText, type AgentRow, type Features, type OperationView, type ProviderRow } from "./models.js";
 import { pageOf, freshView, topicsFor } from "./presentation/pages.js";
@@ -43,6 +44,8 @@ export interface PanelDeps {
   extensionUri: vscode.Uri;
   /** The editable forms of the Control Center (settings and secrets behind trusted ports). */
   forms: FormHost;
+  /** The live call history of the Activity page. */
+  trace: TraceFeed;
   /** Called when a fact the status bar shows (mode, operations, approvals) may have changed. */
   onFacts?(): void;
 }
@@ -110,6 +113,7 @@ function idOf(arg: unknown): string | undefined {
 
 /** Registers the three sidebar views, the Control Center and the commands behind both. */
 export function registerPanels(context: vscode.ExtensionContext, d: PanelDeps): { refresh(): void; model(name: string): Promise<unknown>; stats(): Record<string, number>; message(raw: unknown): Promise<unknown>; force: PresentationStore["force"]; ops: OpsFlowDeps; statusLines(): string[]; formsChanged(): void; managedSettings(): ManagedConfig | undefined; refreshManaged(): Promise<void> } {
+  let pageHold: { dispose(): void } | undefined;
   const store = new PresentationStore({
     snapshot: d.snapshot,
     gateway: d.gateway,
@@ -117,6 +121,8 @@ export function registerPanels(context: vscode.ExtensionContext, d: PanelDeps): 
     identity: d.identity,
     approvals: () => ({ pending: d.approvals()?.pendingList() ?? [], history: d.approvals()?.history ?? [] }),
     features: d.features,
+    trace: () => d.trace.view(),
+    traceVisible: (visible) => { if (visible) pageHold ??= d.trace.acquire(); else { pageHold?.dispose(); pageHold = undefined; } },
     now: () => Date.now(),
     setTimeout: (fn, ms) => setTimeout(fn, ms),
     clearTimeout: (h) => clearTimeout(h as ReturnType<typeof setTimeout>),
@@ -133,7 +139,7 @@ export function registerPanels(context: vscode.ExtensionContext, d: PanelDeps): 
   const watch = store.watch([]);
   const syncWatch = (): void => { watch.set((Object.keys(trees) as Name[]).filter((n) => views[n].visible).flatMap((n) => SHOWS[n])); };
 
-  const center = new ControlCenter({ store, extensionUri: d.extensionUri, log: d.log, forms: d.forms, run: (command, ...args) => vscode.commands.executeCommand(command, ...args) });
+  const center = new ControlCenter({ store, extensionUri: d.extensionUri, log: d.log, forms: d.forms, trace: d.trace, run: (command, ...args) => vscode.commands.executeCommand(command, ...args) });
   const redraw = (changed: ReadonlySet<Topic | "snapshot">): void => {
     for (const n of Object.keys(trees) as Name[]) if (changed.has("snapshot") || SHOWS[n].some((t) => changed.has(t))) trees[n].refresh();
     if (changed.has("agents")) { const rows = store.state().agents; if (rows) void closeFinishedChats({ gateway: d.gateway }, rows, closedChats); }
@@ -244,6 +250,8 @@ export function registerPanels(context: vscode.ExtensionContext, d: PanelDeps): 
     watch,
     store.onDidChange(redraw),
     center,
+    d.trace.onDidChange(() => store.noteTrace()),
+    { dispose: () => { pageHold?.dispose(); pageHold = undefined; } },
     vscode.window.registerWebviewPanelSerializer(CONTROL_CENTER_TYPE, center),
     ...Object.values(trees),
     ...Object.values(views),
@@ -396,7 +404,12 @@ export function registerPanels(context: vscode.ExtensionContext, d: PanelDeps): 
       const route = (ROUTES as readonly string[]).includes(name) ? (name as (typeof ROUTES)[number]) : undefined;
       if (!route) return [];
       await store.fetch(topicsFor(route));
-      return pageOf(route, store.state(), freshView());
+      // The call history is a live feed, not a polled topic: hold it until its first page has loaded.
+      const hold = route === "tools.activity" ? d.trace.acquire() : undefined;
+      try {
+        for (let i = 0; hold !== undefined && i < 50 && !d.trace.view().loaded; i += 1) await new Promise((resolve) => setTimeout(resolve, 100));
+        return pageOf(route, store.state(), freshView());
+      } finally { hold?.dispose(); }
     },
     stats: () => ({ watched: store.watchedTopics().size, ...Object.fromEntries(Object.entries(store.stats.byTopic).map(([k, v]) => [`fetched_${k}`, v])), fetches: store.stats.fetches, changes: store.stats.changes, redraws: Object.values(trees).reduce((n, t) => n + t.redraws, 0), topics: TOPICS.length, ...center.counters() }),
     message: (raw: unknown) => center.receive(raw),

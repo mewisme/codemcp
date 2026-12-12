@@ -9,6 +9,7 @@ import type { RuntimesFacts } from "../workspace/runtimes-facts.js";
 import type { LogInfo } from "../workspace/exec-log.js";
 
 /** What `inspect.logs` answers: whether new runs are being logged, the active workspace, and the logs kept so far, newest first. */
+import type { TraceView } from "./trace-feed.js";
 export interface LogsFacts { enabled: boolean; /** The workspace this window has active (never shown); a log is "this workspace's" when its `workspace` equals it. */ currentWorkspace: string | null; /** Whether finished logs are removed automatically after `retentionMs`. */ autoCleanup: boolean; retentionMs: number; /** Whether new runs can be logged at all; `ok: false` carries why (the private folder could not be made or secured). Absent from an older host. */ storage?: { ok: boolean; reason?: string | undefined } | undefined; logs: LogInfo[] }
 
 /** What a component can honestly be. `unsupported` = cannot work here; `notConfigured` = never set up. */
@@ -85,6 +86,8 @@ export interface WorkOverview {
 /** One recorded edit, as the workspace host reports it to the editor user (paths and counts, never source text). */
 export interface ChangeRow {
   id: string;
+  /** The call that made the change: how the Activity page finds the changes of a call. */
+  operationId?: string;
   tool: string;
   at: number;
   evidence: "verified" | "observed";
@@ -129,19 +132,6 @@ export interface CapabilityRow {
 export interface CapabilitiesFacts {
   rows: CapabilityRow[];
   parseCache: { hits: number; misses: number; parses: number; incremental: number; evictions: number; entries: number; retainedBytes: number } | null;
-}
-
-export interface AuditRow {
-  seq: number;
-  atUnixMs: number;
-  tool: string;
-  category: string;
-  principal: string;
-  generation: number;
-  approval: string;
-  outcome: string;
-  durationMs: number;
-  operationId?: string;
 }
 
 export interface ApprovalRecord {
@@ -250,7 +240,7 @@ export interface UiState {
   infoError?: string | undefined;
   agents?: AgentRow[] | undefined;
   agentsError?: string | undefined;
-  audit?: AuditRow[] | undefined;
+  trace?: TraceView | undefined;
   browser?: BrowserStatus | undefined;
   providers?: ProviderRow[] | undefined;
   providersError?: string | undefined;

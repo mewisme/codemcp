@@ -19,6 +19,7 @@ import { FORM_OF_TAB, isConnTab } from "./presentation/connections-page.js";
 import { isAuthTab } from "./presentation/oauth-page.js";
 import { SETTINGS_FORMS } from "./presentation/settings-page.js";
 import type { FormHost } from "./forms/host.js";
+import { isStatusFilter, isTraceTab, type TraceFeed } from "./trace-feed.js";
 import type { FormSubmit, ResolvedForm } from "./forms/types.js";
 
 export const CONTROL_CENTER_TYPE = "codemcp.controlCenter";
@@ -32,6 +33,8 @@ export interface ControlCenterDeps {
   run(command: string, ...args: unknown[]): Thenable<unknown>;
   /** Resolves forms and applies saves; the page never reaches settings or secrets any other way. */
   forms: FormHost;
+  /** The live call history the Activity page shows; the page only asks it to select, filter, pause or page. */
+  trace: TraceFeed;
 }
 
 export function pageHtml(webview: Pick<vscode.Webview, "cspSource" | "asWebviewUri">, uri: (...p: string[]) => vscode.Uri, nonce: string, lang = "en"): string {
@@ -204,7 +207,11 @@ export class ControlCenter implements vscode.Disposable, vscode.WebviewPanelSeri
     switch (m.type) {
       case "ready": this.show(); return;
       case "navigate": this.navigate(m.route); return;
-      case "filter": this.view = this.route === "settings" ? { ...this.view, settingsQuery: m.value } : { ...this.view, activityFilter: m.value }; this.post(false); return;
+      case "filter":
+        if (this.route === "tools.activity") { this.d.trace.setFilter({ text: m.value }); return; }
+        this.view = this.route === "settings" ? { ...this.view, settingsQuery: m.value } : { ...this.view, activityFilter: m.value };
+        this.post(false);
+        return;
       case "form.submit": await this.submit(m); return;
       case "form.cancel": this.post(true); return;
       case "action": await this.act(m.action, m.target); return;
@@ -219,10 +226,28 @@ export class ControlCenter implements vscode.Disposable, vscode.WebviewPanelSeri
     this.post(true);
   }
 
+  /** The Activity explorer's own controls: they change the feed (selection, filter, pause, paging), never the workspace. */
+  private traceUi(ui: string, target: string | undefined): boolean {
+    const t = this.d.trace;
+    const known = (span: string): boolean => { const v = t.view(); return v.rows.some((r) => r.spanId === span) || v.detail?.children.some((r) => r.spanId === span) === true || v.detail?.call.spanId === span; };
+    switch (ui) {
+      case "select-trace":
+        if (target !== undefined && known(target)) t.select(target); else this.notice("error", tr("That item is no longer available."));
+        return true;
+      case "trace-tab": if (isTraceTab(target)) t.setTab(target); return true;
+      case "trace-status": if (isStatusFilter(target)) t.setFilter({ status: target }); return true;
+      case "trace-scope": if (target === "workspace" || target === "all") t.setFilter({ scope: target }); return true;
+      case "trace-live": if (target === "pause") t.pause(); else if (target === "resume") t.resume(); return true;
+      case "trace-more": void t.loadMore(); return true;
+      default: return false;
+    }
+  }
+
   private async act(action: ActionId, target: string | undefined): Promise<void> {
     const spec = ACTIONS[action];
     const st = this.d.store.state();
     if (spec.kind === "ui") {
+      if (this.traceUi(spec.ui, target)) return;
       const next = applyUi(spec.ui, target, st, this.view);
       if (next) {
         this.view = next;

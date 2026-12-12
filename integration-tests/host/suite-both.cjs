@@ -247,9 +247,10 @@ exports.run = async function run() {
         globalThis.__cmBrowserRan = true;
         await vscode.commands.executeCommand("codemcp.views.refresh");
         const page = await vscode.commands.executeCommand("_codemcp.viewModel", "tools.activity");
-        const calls = page.blocks.filter((b) => b.t === "table" && b.label === "Tool calls")[0].rows;
-        assert.ok(calls.some((r) => r[0] === "read_file" && r[3] === "ok"), "completed calls appear in the activity page: " + JSON.stringify(calls.slice(0, 6)));
-        const refused = calls.find((r) => r[0] === "browser_open" && /ApprovalDenied/.test(r[3]));
+        const grid = page.blocks.find((b) => b.t === "split").primary.find((b) => b.t === "grid");
+        const calls = grid.rows.map((r) => r.cells.map((c) => c.text));
+        assert.ok(calls.some((r) => r[1].startsWith("read_file") && r[3] === "Completed"), "completed calls appear in the activity page: " + JSON.stringify(calls.slice(0, 6)));
+        const refused = calls.find((r) => r[1].startsWith("browser_open") && r[3] === "Refused");
         assert.ok(refused, "the denied open is shown with its cause: " + JSON.stringify(calls.slice(0, 6)));
         const act = calls;
         assert.ok(!JSON.stringify(act).includes(base), "activity never carries URLs or arguments");
@@ -347,6 +348,15 @@ exports.run = async function run() {
       const audit = (await gw("audit.list", { limit: 20 })).events;
       assert.ok(audit.some((e) => e.tool === "run_command" && e.approval === "auto" && e.mode === "full_control"), "the audit says it was automatic and under which mode");
       assert.ok(!JSON.stringify(audit).includes("full-mode"), "no command text in the audit");
+      // The durable call history (window-only `trace.*`): the same call, with the exact result as returned and the approval path.
+      const hist = await until(async () => { const l = await gw("trace.list", { scope: "all", limit: 50 }); return l.calls.find((c) => c.tool === "run_command" && c.approval === "auto" && c.status === "completed"); }, "the full-control command in the call history");
+      assert.equal(hist.mode, "full_control");
+      assert.equal(hist.ingress.length > 0, true);
+      const out = await gw("trace.payload", { spanId: hist.spanId, kind: "output", maxBytes: 8192 });
+      assert.ok(out.text.includes("full-mode"), "the stored result is what the call returned");
+      const refused = (await gw("trace.list", { scope: "all", status: "denied", limit: 50 })).calls.find((c) => c.tool === "write_file");
+      assert.ok(refused && refused.output.state === "not_applicable", "a refused call is recorded with no output");
+      assert.ok((await gw("trace.health")).available === true);
 
       // operations: a real long-running process is listed, blocks deactivation, is stopped and confirmed
       const started = await call("process_start", { command: LONG });

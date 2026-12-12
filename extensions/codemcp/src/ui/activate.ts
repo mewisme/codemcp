@@ -19,6 +19,8 @@ import { deactivateFlow, reconcileFlow, stopEligibleAndDeactivate } from "./oper
 import { BridgeClient } from "./bridge.js";
 import { aboutFacts, IDENTITY } from "./build.js";
 import { Coordination } from "./coordination.js";
+import { TraceFeed } from "./trace-feed.js";
+import { registerTrace } from "./trace-vscode.js";
 import { resolveStateDir } from "./endpoint.js";
 import { Runtime } from "./runtime.js";
 import { computeOverall, type Snapshot } from "./status.js";
@@ -38,7 +40,6 @@ import { chooseBackend, chooseInstalledBrowser, disableInstalled, rescan, testBa
 import { DEBUG_TYPE, IntegratedBrowser, type BrowserDebugApi, type BrowserDebugSession } from "./integrated-browser.js";
 
 let runtime: Runtime | undefined;
-let auditChannel: vscode.OutputChannel | undefined;
 
 /** SecretStorage key of the OpenAI tunnel API key. */
 const OPENAI_KEY_SECRET = "codemcp.openai.tunnelKey";
@@ -327,9 +328,24 @@ export async function activateUi(context: vscode.ExtensionContext, workspace: Wo
     log,
   });
 
+  // The call history: one live feed per window, fed by the gateway's own event stream (never by polling).
+  const feed = new TraceFeed({
+    request: (method, payload) => coordination.request(method, payload),
+    setTimeout: (fn, ms) => setTimeout(fn, ms),
+    clearTimeout: (h) => clearTimeout(h as ReturnType<typeof setTimeout>),
+    log,
+  });
+  context.subscriptions.push(
+    coordination.onGatewayEvent((method, payload) => { if (method === "trace.events") feed.handle(payload); }),
+    coordination.onLink((up) => { if (up) feed.attached(); else feed.detached(); }),
+    { dispose: () => feed.dispose() },
+  );
+  registerTrace(context, { feed, request: (method, payload) => coordination.request(method, payload), log });
+
   const panels = registerPanels(context, {
     extensionUri: context.extensionUri,
     forms,
+    trace: feed,
     snapshot,
     gateway: (method, payload) => coordination.request(method, payload),
     host: (method, payload) => bridge.call(method, payload),
@@ -428,19 +444,6 @@ export async function activateUi(context: vscode.ExtensionContext, workspace: Wo
       if (ok) await run(tr("restart the gateway"), async () => { await rt.restartGateway(); return {}; });
     }),
     approvals.current.onDidChange(refresh),
-    vscode.commands.registerCommand("codemcp.showAuditLog", async () => {
-      await run(tr("read the audit log"), async () => {
-        const r = await coordination.request("audit.list", { limit: 200 });
-        const ch = auditChannel ??= vscode.window.createOutputChannel("CodeMCP Audit");
-        ch.clear();
-        ch.appendLine(tr("Most recent first. Metadata only: no arguments, file contents or command output are recorded."));
-        for (const ev of (r["events"] as Record<string, unknown>[]) ?? []) {
-          ch.appendLine(`#${String(ev["seq"])} ${new Date(Number(ev["atUnixMs"])).toISOString()} ${String(ev["tool"])} [${String(ev["category"])}] by ${String(ev["principal"])} gen ${String(ev["generation"])} approval=${String(ev["approval"])} -> ${String(ev["outcome"])} (${String(ev["durationMs"])} ms) args#${String(ev["argsFingerprint"])}`);
-        }
-        ch.show(true);
-        return {};
-      });
-    }),
     tunnel.onDidChange(refresh),
     cloudflare.onDidChange(refresh),
     localHttp.onDidChange(refresh),

@@ -7,14 +7,15 @@ import { sanitizeDiagnostic } from "@codemcp/protocol";
 import { redactReport } from "../models.js";
 import { PAGE_LIMIT, parseManagedAgent, parseManagedAgentPage, parseManagedStatus } from "../managed.js";
 import { parseGrantPage, parseOAuthStatus, PAGE_SIZE, type OAuthTestResult } from "../oauth.js";
-import type { AgentRow, AuditRow, BrowserStatus, Features, GatewayApproval, GatewayInfo, CapabilitiesFacts, ChangesFacts, LogsFacts, MemoryRow, OperationView, OperationsFacts, PolicyFacts, ProviderRow, SkillRow, UiState, WorkOverview, ApprovalRecord, Pending } from "../models.js";
+import type { AgentRow, BrowserStatus, Features, GatewayApproval, GatewayInfo, CapabilitiesFacts, ChangesFacts, LogsFacts, MemoryRow, OperationView, OperationsFacts, PolicyFacts, ProviderRow, SkillRow, UiState, WorkOverview, ApprovalRecord, Pending } from "../models.js";
 import type { Snapshot } from "../status.js";
+import type { TraceView } from "../trace-feed.js";
 import type { RuntimesFacts } from "../../workspace/runtimes-facts.js";
 
-export type Topic = "info" | "providers" | "agents" | "work" | "changes" | "capabilities" | "audit" | "skills" | "memory" | "operations" | "policy" | "approvals" | "oauth" | "oauthGrants" | "managed" | "managedDetail" | "runtimes" | "logs";
-export const TOPICS: readonly Topic[] = ["info", "providers", "agents", "work", "changes", "capabilities", "audit", "skills", "memory", "operations", "policy", "approvals", "oauth", "oauthGrants", "managed", "managedDetail", "runtimes", "logs"];
+export type Topic = "info" | "providers" | "agents" | "work" | "changes" | "capabilities" | "trace" | "skills" | "memory" | "operations" | "policy" | "approvals" | "oauth" | "oauthGrants" | "managed" | "managedDetail" | "runtimes" | "logs";
+export const TOPICS: readonly Topic[] = ["info", "providers", "agents", "work", "changes", "capabilities", "trace", "skills", "memory", "operations", "policy", "approvals", "oauth", "oauthGrants", "managed", "managedDetail", "runtimes", "logs"];
 /** How often a visible topic is asked again (milliseconds). Nothing is polled while nothing shows it. */
-export const CADENCE: Record<Topic, number> = { agents: 3000, providers: 5000, info: 5000, work: 5000, changes: 3000, capabilities: 15000, audit: 5000, skills: 15000, memory: 15000, operations: 3000, policy: 15000, approvals: 5000, oauth: 5000, oauthGrants: 5000, managed: 5000, managedDetail: 3000, runtimes: 3000, logs: 3000 };
+export const CADENCE: Record<Topic, number> = { agents: 3000, providers: 5000, info: 5000, work: 5000, changes: 3000, capabilities: 15000, trace: 60000, skills: 15000, memory: 15000, operations: 3000, policy: 15000, approvals: 5000, oauth: 5000, oauthGrants: 5000, managed: 5000, managedDetail: 3000, runtimes: 3000, logs: 3000 };
 
 export interface StoreDeps {
   snapshot(): Snapshot;
@@ -23,6 +24,10 @@ export interface StoreDeps {
   identity(): string | undefined;
   approvals(): { pending: Pending[]; history: ApprovalRecord[] };
   features(): Features;
+  /** The live Activity feed (its own stream; nothing is fetched for it here). */
+  trace?(): TraceView | undefined;
+  /** The Activity page became visible or hidden: the feed subscribes only while it is shown. */
+  traceVisible?(visible: boolean): void;
   now(): number;
   setTimeout(fn: () => void, ms: number): unknown;
   clearTimeout(h: unknown): void;
@@ -38,7 +43,6 @@ type Data = {
   work?: WorkOverview; workError?: string;
   changes?: ChangesFacts; changesError?: string;
   capabilities?: CapabilitiesFacts; capabilitiesError?: string;
-  audit?: AuditRow[];
   skills?: { list: SkillRow[]; problems: { location: string; reason: string }[] }; skillsError?: string;
   memory?: MemoryRow[]; memoryError?: string;
   operations?: OperationsFacts; operationsError?: string;
@@ -66,6 +70,7 @@ export class PresentationStore {
   private readonly listeners = new Set<(changed: ReadonlySet<Topic | "snapshot">) => void>();
   private readonly watchers = new Map<symbol, Set<Topic>>();
   private timer: unknown;
+  private tracing = false;
   private epoch = "";
   private oauthOffset = 0;
   private managedSelected: string | undefined;
@@ -77,7 +82,8 @@ export class PresentationStore {
 
   /** The current facts. Remote facts exist only while the gateway they came from is attached. */
   state(): UiState {
-    const base: UiState = { snapshot: this.d.snapshot(), ...this.data, approvals: this.d.approvals(), features: this.d.features(), now: this.d.now() };
+    const trace = this.d.trace?.();
+    const base: UiState = { snapshot: this.d.snapshot(), ...this.data, ...(trace ? { trace } : {}), approvals: this.d.approvals(), features: this.d.features(), now: this.d.now() };
     const f = this.forced;
     if (!f) return base;
     const merged: Record<string, unknown> = { ...base, ...f, snapshot: { ...base.snapshot, ...f.snapshot } };
@@ -162,9 +168,17 @@ export class PresentationStore {
   }
 
   /** Fetches what is due and re-arms the timer only while something is watched. */
+  /** The feed changed (a live event, a page, a filter): redraw what shows it. */
+  noteTrace(): void {
+    this.emit(new Set<Topic | "snapshot">(["trace"]));
+  }
+
   private kick(): void {
     if (this.timer !== undefined) { this.d.clearTimeout(this.timer); this.timer = undefined; }
     const topics = this.watchedTopics();
+    const tracing = topics.has("trace");
+    if (tracing !== this.tracing) { this.tracing = tracing; this.d.traceVisible?.(tracing); }
+    topics.delete("trace"); // live, never polled
     if (topics.size === 0) return;
     const now = this.d.now();
     const due = [...topics].filter((t) => now - (this.lastAsked.get(t) ?? -Infinity) >= CADENCE[t]);
@@ -187,7 +201,7 @@ export class PresentationStore {
     this.ticket.set(topic, t);
     this.lastAsked.set(topic, this.d.now());
     const epoch = this.key();
-    const needsGateway = topic === "info" || topic === "providers" || topic === "audit" || topic === "operations" || topic === "policy" || topic === "approvals" || topic === "oauth" || topic === "oauthGrants" || topic === "managed" || topic === "managedDetail";
+    const needsGateway = topic === "info" || topic === "providers" || topic === "operations" || topic === "policy" || topic === "approvals" || topic === "oauth" || topic === "oauthGrants" || topic === "managed" || topic === "managedDetail";
     if ((needsGateway && !attached) || (!needsGateway && !identity)) return;
     this.stats.fetches++;
     this.stats.byTopic[topic] = (this.stats.byTopic[topic] ?? 0) + 1;
@@ -216,7 +230,7 @@ export class PresentationStore {
       case "work": return ["work", "workError"];
       case "changes": return ["changes", "changesError"];
       case "capabilities": return ["capabilities", "capabilitiesError"];
-      case "audit": return ["audit"];
+      case "trace": return [];
       case "skills": return ["skills", "skillsError"];
       case "memory": return ["memory", "memoryError"];
       case "operations": return ["operations", "operationsError"];
@@ -239,7 +253,7 @@ export class PresentationStore {
       case "work": return { workError: why };
       case "changes": return { changesError: why };
       case "capabilities": return { capabilitiesError: why };
-      case "audit": return {};
+      case "trace": return {};
       case "skills": return { skillsError: why };
       case "memory": return { memoryError: why };
       case "operations": return { operationsError: why };
@@ -269,7 +283,7 @@ export class PresentationStore {
       case "work": return { work: (await this.d.host("inspect.work", {})) as unknown as WorkOverview };
       case "changes": return { changes: (await this.d.host("inspect.changes", {})) as unknown as ChangesFacts };
       case "capabilities": return { capabilities: (await this.d.host("inspect.capabilities", {})) as unknown as CapabilitiesFacts };
-      case "audit": return { audit: ((await this.d.gateway("audit.list", { limit: 200 }))["events"] as AuditRow[] | undefined) ?? [] };
+      case "trace": return {};
       case "skills": {
         const r = await this.d.host("skills.list", {});
         return { skills: { list: (r["skills"] as SkillRow[] | undefined) ?? [], problems: (r["problems"] as { location: string; reason: string }[] | undefined) ?? [] } };

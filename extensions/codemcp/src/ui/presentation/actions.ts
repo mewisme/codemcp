@@ -6,14 +6,14 @@ export const ROUTES = ["overview", "operations", "permissions", "connections", "
 export type Route = (typeof ROUTES)[number];
 export const isRoute = (v: unknown): v is Route => typeof v === "string" && (ROUTES as readonly string[]).includes(v);
 
-export type TargetKind = "agent" | "provider" | "operation" | "mode" | "authMode" | "grant" | "managedAgent" | "change" | "asset" | "kernel" | "log";
+export type TargetKind = "agent" | "provider" | "operation" | "mode" | "authMode" | "grant" | "managedAgent" | "change" | "asset" | "kernel" | "log" | "tracePayload";
 /** The permission presets the gateway knows (`policy.get` lists the same ids); a button may name only one of these. */
 export const MODE_IDS = ["read_only", "ask", "auto_execute", "trusted_workspace", "full_control"] as const;
 export type ModeId = (typeof MODE_IDS)[number];
 export const isModeId = (v: unknown): v is ModeId => typeof v === "string" && (MODE_IDS as readonly string[]).includes(v);
 export type ActionSpec =
   | { kind: "command"; command: string; target?: TargetKind }
-  | { kind: "ui"; ui: "select-agent" | "filter-agents" | "filter-activity" | "select-operation" | "filter-operation-kind" | "filter-operation-state" | "oauth-page" | "select-managed" | "auth-tab" | "connections-tab" };
+  | { kind: "ui"; ui: "select-agent" | "filter-agents" | "filter-activity" | "select-trace" | "trace-tab" | "trace-status" | "trace-scope" | "trace-live" | "trace-more" | "select-operation" | "filter-operation-kind" | "filter-operation-state" | "oauth-page" | "select-managed" | "auth-tab" | "connections-tab" };
 
 const cmd = (command: string, target?: TargetKind): ActionSpec => (target ? { kind: "command", command, target } : { kind: "command", command });
 
@@ -99,11 +99,21 @@ export const ACTIONS = {
   "memory.manage": cmd("codemcp.memory.manage"),
   "context.debug": cmd("codemcp.context.debug"),
   "audit.open": cmd("codemcp.showAuditLog"),
+  "trace.openPayload": cmd("codemcp.trace.openPayload", "tracePayload"),
+  "trace.export": cmd("codemcp.trace.export"),
+  "trace.clear": cmd("codemcp.trace.clear"),
+  "trace.configure": cmd("codemcp.trace.configure"),
   "help.openGuide": cmd("codemcp.help.openGuide"),
   "agents.list": cmd("codemcp.agents.monitor"),
   "ui.agent.select": { kind: "ui", ui: "select-agent" },
   "ui.agent.filter": { kind: "ui", ui: "filter-agents" },
   "ui.activity.filter": { kind: "ui", ui: "filter-activity" },
+  "ui.trace.select": { kind: "ui", ui: "select-trace" },
+  "ui.trace.tab": { kind: "ui", ui: "trace-tab" },
+  "ui.trace.status": { kind: "ui", ui: "trace-status" },
+  "ui.trace.scope": { kind: "ui", ui: "trace-scope" },
+  "ui.trace.live": { kind: "ui", ui: "trace-live" },
+  "ui.trace.more": { kind: "ui", ui: "trace-more" },
   "ui.operation.select": { kind: "ui", ui: "select-operation" },
   "ui.operation.filterKind": { kind: "ui", ui: "filter-operation-kind" },
   "ui.operation.filterState": { kind: "ui", ui: "filter-operation-state" },
