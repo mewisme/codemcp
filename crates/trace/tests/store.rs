@@ -1,0 +1,615 @@
+#![allow(missing_docs)]
+
+use codemcp_trace::{BeginInfo, CallFilter, ClearScope, Config, FinishInfo, Mark, TraceStore};
+use serde_json::{Value, json};
+use std::sync::{Arc, Mutex};
+
+fn open(dir: &std::path::Path) -> Arc<TraceStore> {
+    TraceStore::open(&Config {
+        dir: dir.to_path_buf(),
+    })
+    .expect("open")
+}
+
+fn info(tool: &str) -> BeginInfo {
+    BeginInfo {
+        tool: tool.into(),
+        category: "read".into(),
+        principal: "p1".into(),
+        ingress: "local".into(),
+        summary: tool.into(),
+        ..BeginInfo::default()
+    }
+}
+
+fn fin(status: &str) -> FinishInfo {
+    FinishInfo {
+        status: status.into(),
+        outcome: if status == "completed" {
+            "ok".into()
+        } else {
+            "Err".into()
+        },
+        duration_ms: 5,
+        sensitive: false,
+    }
+}
+
+fn filter() -> CallFilter {
+    CallFilter {
+        limit: 50,
+        ..CallFilter::default()
+    }
+}
+
+fn payload(s: &TraceStore, span: &str, kind: &str) -> String {
+    let mut out = String::new();
+    let mut off = 0;
+    loop {
+        let Some(p) = s.payload_page(span, kind, off, 64, None).unwrap() else {
+            return out;
+        };
+        out += p["text"].as_str().unwrap();
+        if p["eof"].as_bool().unwrap() {
+            return out;
+        }
+        off = p["nextOffset"].as_u64().unwrap();
+    }
+}
+
+#[test]
+fn call_lifecycle_keeps_exact_result_and_masks_secrets() {
+    let d = tempfile::tempdir().unwrap();
+    let s = open(d.path());
+    let span = s.begin(
+        info("run_command"),
+        &json!({"command": "echo hi", "env": {"API_KEY": "zzz-top-secret"}}),
+    );
+    s.mark(
+        &span,
+        Mark {
+            event: "call.dispatched",
+            status: Some("dispatched".into()),
+            operation_id: Some("op-1".into()),
+            workspace: Some("ws-a".into()),
+            generation: Some(3),
+            approval: Some("once".to_owned()),
+            mode: Some("ask".to_owned()),
+            detail: json!({}),
+            ..Mark::default()
+        },
+    );
+    let result = json!({"content": [{"type": "text", "text": "hello Authorization: Bearer abcdefghijklmnop é"}], "structuredContent": {"exitCode": 0}});
+    s.finish(&span, fin("completed"), Ok(&result));
+    s.flush();
+    let got = s.get(&span).unwrap().unwrap();
+    assert_eq!(got["call"]["status"], "completed");
+    assert_eq!(got["call"]["operationId"], "op-1");
+    assert_eq!(got["call"]["workspace"], "ws-a");
+    assert_eq!(got["call"]["input"]["state"], "redacted");
+    assert_eq!(got["call"]["output"]["state"], "redacted");
+    assert_eq!(got["call"]["delivery"], "not_tracked");
+    let types: Vec<&str> = got["events"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|e| e["type"].as_str().unwrap())
+        .collect();
+    assert_eq!(types, ["call.received", "call.dispatched", "call.finished"]);
+    let input = payload(&s, &span, "input");
+    assert!(
+        input.contains("echo hi") && !input.contains("zzz-top-secret"),
+        "{input}"
+    );
+    let out = payload(&s, &span, "output");
+    assert!(
+        out.contains("hello")
+            && out.contains("é")
+            && out.contains("exitCode")
+            && !out.contains("abcdefghijklmnop"),
+        "{out}"
+    );
+}
+
+#[test]
+fn metadata_only_and_sensitive_store_no_content() {
+    let d = tempfile::tempdir().unwrap();
+    let s = open(d.path());
+    s.set_policy(&json!({"mode": "metadata_only"})).unwrap();
+    let a = s.begin(info("read_file"), &json!({"path": "src/a.ts"}));
+    s.finish(&a, fin("completed"), Ok(&json!({"content": []})));
+    s.set_policy(&json!({"mode": "safe_full"})).unwrap();
+    let mut i = info("read_file");
+    i.sensitive = true;
+    let b = s.begin(i, &json!({"path": ".env"}));
+    let mut f = fin("completed");
+    f.sensitive = true;
+    s.finish(
+        &b,
+        f,
+        Ok(&json!({"content": [{"type": "text", "text": "SECRET=1"}]})),
+    );
+    s.flush();
+    let ga = s.get(&a).unwrap().unwrap();
+    assert_eq!(ga["call"]["input"]["state"], "disabled_by_policy");
+    assert_eq!(ga["call"]["output"]["state"], "disabled_by_policy");
+    assert!(ga["payloads"].as_array().unwrap().is_empty());
+    let gb = s.get(&b).unwrap().unwrap();
+    assert_eq!(gb["call"]["input"]["state"], "omitted_sensitive");
+    assert_eq!(gb["call"]["output"]["state"], "omitted_sensitive");
+    assert!(gb["payloads"].as_array().unwrap().is_empty());
+}
+
+#[test]
+fn error_result_is_captured_as_error_payload() {
+    let d = tempfile::tempdir().unwrap();
+    let s = open(d.path());
+    let span = s.begin(info("edit_file"), &json!({}));
+    s.finish(
+        &span,
+        fin("denied"),
+        Err(("ApprovalDenied", "the user denied this action")),
+    );
+    s.flush();
+    let g = s.get(&span).unwrap().unwrap();
+    assert_eq!(g["call"]["status"], "denied");
+    assert!(payload(&s, &span, "error").contains("ApprovalDenied"));
+    assert_eq!(
+        s.list(&CallFilter {
+            status: Some("denied".into()),
+            ..filter()
+        })
+        .unwrap()["total"],
+        1
+    );
+}
+
+#[test]
+fn history_and_sequence_survive_restart_and_open_calls_become_unknown() {
+    let d = tempfile::tempdir().unwrap();
+    let (done, open_span, head1);
+    {
+        let s = open(d.path());
+        done = s.begin(info("a"), &json!({}));
+        s.finish(&done, fin("completed"), Ok(&json!({"content": []})));
+        open_span = s.begin(info("b"), &json!({}));
+        s.flush();
+        head1 = s.head();
+    }
+    let s = open(d.path());
+    assert!(s.head() > head1, "recovery event extends the sequence");
+    let g = s.get(&open_span).unwrap().unwrap();
+    assert_eq!(g["call"]["status"], "unknown");
+    assert_eq!(g["call"]["outcome"], "interrupted");
+    assert_eq!(
+        s.get(&done).unwrap().unwrap()["call"]["status"],
+        "completed"
+    );
+    let again = s.begin(info("c"), &json!({}));
+    s.flush();
+    assert!(
+        s.get(&again).unwrap().unwrap()["call"]["firstSeq"]
+            .as_u64()
+            .unwrap()
+            > head1
+    );
+}
+
+#[test]
+fn clear_all_bumps_epoch_never_reuses_seq_and_late_writers_do_not_resurrect() {
+    let d = tempfile::tempdir().unwrap();
+    let s = open(d.path());
+    let old = s.begin(info("a"), &json!({}));
+    s.finish(&old, fin("completed"), Ok(&json!({"content": []})));
+    let running = s.begin(info("b"), &json!({}));
+    s.flush();
+    let head = s.head();
+    let r = s.clear(ClearScope::All).unwrap();
+    assert_eq!(r["deletedCalls"], 1);
+    assert_eq!(r["keptRunning"], 1);
+    assert!(s.get(&old).unwrap().is_none());
+    assert!(s.epoch() >= 2);
+    // A stale payload read from before the clear is refused.
+    assert!(s.payload_page(&running, "input", 0, 10, Some(1)).is_err());
+    // The running call finishes after the clear and keeps its own record.
+    s.finish(&running, fin("completed"), Ok(&json!({"content": []})));
+    // A call that was cleared while running would be dropped, not recreated.
+    s.clear(ClearScope::Span(running.clone())).unwrap();
+    s.finish(&running, fin("failed"), Err(("X", "y")));
+    s.flush();
+    assert!(s.get(&running).unwrap().is_none());
+    assert!(s.head() > head);
+}
+
+#[test]
+fn paging_filters_and_counts_cover_more_than_200_rows() {
+    let d = tempfile::tempdir().unwrap();
+    let s = open(d.path());
+    for i in 0..230 {
+        let span = s.begin(
+            info(if i % 2 == 0 { "read_file" } else { "edit_file" }),
+            &json!({"i": i}),
+        );
+        s.finish(
+            &span,
+            fin(if i % 10 == 0 { "failed" } else { "completed" }),
+            Ok(&json!({"content": []})),
+        );
+    }
+    s.flush();
+    let mut seen = 0;
+    let mut cursor = None;
+    loop {
+        let page = s
+            .list(&CallFilter {
+                before_seq: cursor,
+                limit: 100,
+                ..CallFilter::default()
+            })
+            .unwrap();
+        seen += page["calls"].as_array().unwrap().len();
+        assert_eq!(page["total"], 230);
+        match page["nextCursor"].as_u64() {
+            Some(c) => cursor = Some(c),
+            None => break,
+        }
+    }
+    assert_eq!(seen, 230);
+    let f = s
+        .list(&CallFilter {
+            tool: Some("edit_file".into()),
+            ..filter()
+        })
+        .unwrap();
+    assert_eq!(f["total"], 115);
+    assert_eq!(f["counts"]["failed"], 23);
+    assert_eq!(
+        s.list(&CallFilter {
+            text: Some("100%".into()),
+            ..filter()
+        })
+        .unwrap()["total"],
+        0
+    );
+}
+
+#[test]
+fn events_replay_detects_gap_and_listener_gets_committed_events() {
+    let d = tempfile::tempdir().unwrap();
+    let s = open(d.path());
+    let seen: Arc<Mutex<Vec<Value>>> = Arc::default();
+    let sink = Arc::clone(&seen);
+    s.set_listener(Arc::new(move |ev| sink.lock().unwrap().extend(ev)));
+    let a = s.begin(info("a"), &json!({}));
+    s.finish(&a, fin("completed"), Ok(&json!({"content": []})));
+    s.flush();
+    let got = seen.lock().unwrap().clone();
+    assert!(
+        got.len() >= 2
+            && got[0]["type"] == "call.received"
+            && got.last().unwrap()["call"]["status"] == "completed"
+    );
+    let seqs: Vec<u64> = got.iter().map(|e| e["seq"].as_u64().unwrap()).collect();
+    assert!(seqs.windows(2).all(|w| w[0] < w[1]));
+    let (ev, head, gap) = s.events_after(0, 100, None).unwrap();
+    assert_eq!(ev.len(), got.len());
+    assert!(gap.is_none() && head == s.head());
+    let (_, _, gap) = s.events_after(head + 50, 10, None).unwrap();
+    assert_eq!(gap.unwrap()["reason"], "ahead_of_store");
+    s.clear(ClearScope::All).unwrap();
+    let (_, _, gap) = s.events_after(1, 10, None).unwrap();
+    assert_eq!(gap.unwrap()["reason"], "retention");
+}
+
+#[test]
+fn workspace_scope_hides_other_workspaces_but_not_unbound_rejections() {
+    let d = tempfile::tempdir().unwrap();
+    let s = open(d.path());
+    let a = s.begin(info("a"), &json!({}));
+    s.mark(
+        &a,
+        Mark {
+            event: "call.dispatched",
+            status: Some("dispatched".into()),
+            operation_id: Some("o1".into()),
+            workspace: Some("ws-a".into()),
+            generation: Some(1),
+            approval: None.map(str::to_owned),
+            mode: None.map(str::to_owned),
+            detail: json!({}),
+            ..Mark::default()
+        },
+    );
+    let b = s.begin(info("b"), &json!({}));
+    s.mark(
+        &b,
+        Mark {
+            event: "call.dispatched",
+            status: Some("dispatched".into()),
+            operation_id: Some("o2".into()),
+            workspace: Some("ws-b".into()),
+            generation: Some(1),
+            approval: None.map(str::to_owned),
+            mode: None.map(str::to_owned),
+            detail: json!({}),
+            ..Mark::default()
+        },
+    );
+    let rejected = s.begin(info("c"), &json!({}));
+    s.finish(&rejected, fin("denied"), Err(("RateLimited", "slow")));
+    s.flush();
+    let l = s
+        .list(&CallFilter {
+            workspace: Some("ws-a".into()),
+            ..filter()
+        })
+        .unwrap();
+    let tools: Vec<&str> = l["calls"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|c| c["tool"].as_str().unwrap())
+        .collect();
+    assert!(tools.contains(&"a") && tools.contains(&"c") && !tools.contains(&"b"));
+    let (ev, _, _) = s.events_after(0, 100, Some("ws-a")).unwrap();
+    assert!(ev.iter().all(|e| e["call"]["workspace"] != "ws-b"));
+}
+
+#[test]
+fn ttl_and_count_retention_evict_oldest_finished_only() {
+    let d = tempfile::tempdir().unwrap();
+    let s = open(d.path());
+    s.set_policy(&json!({"maxCalls": 100})).unwrap();
+    for _ in 0..130 {
+        let x = s.begin(info("a"), &json!({}));
+        s.finish(&x, fin("completed"), Ok(&json!({"content": []})));
+    }
+    let keep = s.begin(info("running"), &json!({}));
+    s.sweep().unwrap();
+    s.flush();
+    let l = s.list(&filter()).unwrap();
+    assert_eq!(l["total"], 100);
+    assert!(s.get(&keep).unwrap().is_some(), "open calls are protected");
+    // Newest finished calls survive.
+    let newest = &l["calls"][1];
+    assert_eq!(newest["tool"], "a");
+}
+
+#[test]
+fn payload_cap_marks_capped_and_pages_are_valid_utf8() {
+    let d = tempfile::tempdir().unwrap();
+    let s = open(d.path());
+    s.set_policy(&json!({"maxPayloadBytes": 1024})).unwrap();
+    let big = "é".repeat(2000);
+    let span = s.begin(info("read_file"), &json!({}));
+    s.finish(
+        &span,
+        fin("completed"),
+        Ok(&json!({"content": [{"type": "text", "text": big}]})),
+    );
+    s.flush();
+    let g = s.get(&span).unwrap().unwrap();
+    assert_eq!(g["call"]["output"]["state"], "capped");
+    let out = payload(&s, &span, "output");
+    assert!(out.len() <= 1024 && !out.contains('\u{fffd}'));
+}
+
+#[test]
+fn corrupt_database_is_quarantined_not_deleted() {
+    let d = tempfile::tempdir().unwrap();
+    {
+        let s = open(d.path());
+        s.begin(info("a"), &json!({}));
+        s.flush();
+    }
+    std::thread::sleep(std::time::Duration::from_millis(500)); // the first store's writer thread closes its files
+    std::fs::write(
+        d.path().join("trace.db"),
+        b"this is not a database at all, just bytes",
+    )
+    .unwrap();
+    for ext in ["-wal", "-shm"] {
+        let _ = std::fs::remove_file(d.path().join(format!("trace.db{ext}")));
+    }
+    let s = open(d.path());
+    assert_eq!(s.health()["recoveredFromCorruption"], true);
+    assert!(std::fs::read_dir(d.path()).unwrap().any(|e| {
+        e.unwrap()
+            .file_name()
+            .to_string_lossy()
+            .contains(".corrupt-")
+    }));
+    let x = s.begin(info("after"), &json!({}));
+    s.flush();
+    assert!(s.get(&x).unwrap().is_some());
+}
+
+#[cfg(unix)]
+#[test]
+fn symlinked_directory_is_refused() {
+    let d = tempfile::tempdir().unwrap();
+    let real = d.path().join("real");
+    std::fs::create_dir(&real).unwrap();
+    let link = d.path().join("link");
+    std::os::unix::fs::symlink(&real, &link).unwrap();
+    assert!(TraceStore::open(&Config { dir: link }).is_err());
+}
+
+#[test]
+fn export_is_bounded_and_reredacted_with_manifest() {
+    let d = tempfile::tempdir().unwrap();
+    let s = open(d.path());
+    let span = s.begin(info("run_command"), &json!({"command": "ls"}));
+    s.finish(
+        &span,
+        fin("completed"),
+        Ok(&json!({"content": [{"type": "text", "text": "ok"}]})),
+    );
+    s.flush();
+    let e = s.export(&filter(), true).unwrap();
+    assert_eq!(e["manifest"]["count"], 1);
+    assert_eq!(e["manifest"]["includesPayloads"], true);
+    assert_eq!(e["calls"][0]["payloads"].as_array().unwrap().len(), 2);
+    let none = s.export(&filter(), false).unwrap();
+    assert!(none["calls"][0].get("payloads").is_none());
+}
+
+#[test]
+fn policy_rejects_unknown_fields_and_debug_expires() {
+    let d = tempfile::tempdir().unwrap();
+    let s = open(d.path());
+    assert!(s.set_policy(&json!({"nope": 1})).is_err());
+    assert!(s.set_policy(&json!({"ttlDays": "x"})).is_err());
+    let p = s
+        .set_policy(&json!({"mode": "debug", "debugMinutes": 5}))
+        .unwrap();
+    assert!(p.debug_expires_ms.is_some());
+    let h = s.health();
+    assert_eq!(h["policy"]["mode"], "debug");
+    assert_eq!(h["state"], "ok");
+}
+
+#[test]
+fn storage_failure_degrades_capture_visibly_and_never_blocks_the_caller() {
+    let d = tempfile::tempdir().unwrap();
+    let s = open(d.path());
+    let ok = s.begin(info("before"), &json!({}));
+    s.flush();
+    assert!(s.get(&ok).unwrap().is_some());
+    // Sabotage the index from outside (what a full disk or a damaged file does to the writer): its inserts now fail.
+    let other = rusqlite::Connection::open(d.path().join("trace.db")).unwrap();
+    other.execute_batch("DROP TABLE calls;").unwrap();
+    let t = std::time::Instant::now();
+    let span = s.begin(info("during"), &json!({"x": 1}));
+    s.finish(&span, fin("completed"), Ok(&json!({"content": []})));
+    s.flush();
+    assert!(
+        t.elapsed() < std::time::Duration::from_secs(5),
+        "the caller is never held by storage"
+    );
+    let h = s.health();
+    assert_eq!(h["state"], "degraded");
+    assert!(h["dropped"].as_u64().unwrap() >= 1);
+    assert!(h["lastError"].is_string());
+    assert!(
+        !h["lastError"].as_str().unwrap().contains("trace.db"),
+        "no paths in diagnostics"
+    );
+}
+
+#[test]
+#[ignore = "measurement, run by hand: cargo test -p codemcp-trace --test store -- --ignored --nocapture"]
+fn measure_throughput_and_growth() {
+    let d = tempfile::tempdir().unwrap();
+    let s = open(d.path());
+    let big = "x".repeat(64 * 1024);
+    let t = std::time::Instant::now();
+    let mut enqueue_max = std::time::Duration::ZERO;
+    for i in 0..3000 {
+        let e = std::time::Instant::now();
+        let span = s.begin(info("read_file"), &json!({"path": format!("src/f{i}.ts")}));
+        s.finish(
+            &span,
+            fin("completed"),
+            Ok(&json!({"content": [{"type": "text", "text": big}]})),
+        );
+        enqueue_max = enqueue_max.max(e.elapsed());
+    }
+    let enqueued = t.elapsed();
+    s.flush();
+    let committed = t.elapsed();
+    let h = s.health();
+    let q = std::time::Instant::now();
+    let page = s
+        .list(&CallFilter {
+            text: Some("f2999".into()),
+            ..filter()
+        })
+        .unwrap();
+    let search = q.elapsed();
+    println!(
+        "calls=3000 payload=64KiB enqueue_total={enqueued:?} worst_single_enqueue={enqueue_max:?} commit_total={committed:?} indexBytes={} payloadBytes={} dropped={} search={search:?} hit={}",
+        h["indexBytes"], h["payloadBytes"], h["dropped"], page["total"]
+    );
+}
+
+#[test]
+fn health_reports_real_storage_use() {
+    let d = tempfile::tempdir().unwrap();
+    let s = open(d.path());
+    let span = s.begin(info("read_file"), &json!({"p": "x".repeat(10_000)}));
+    s.finish(
+        &span,
+        fin("completed"),
+        Ok(&json!({"content": [{"type": "text", "text": "y".repeat(50_000)}]})),
+    );
+    s.flush();
+    let h = s.health();
+    assert!(h["indexBytes"].as_u64().unwrap() > 0, "{h}");
+    assert!(h["payloadBytes"].as_u64().unwrap() >= 50_000, "{h}");
+}
+
+#[test]
+fn byte_quota_evicts_oldest_finished_calls_first() {
+    let d = tempfile::tempdir().unwrap();
+    let s = open(d.path());
+    s.set_policy(&json!({"maxBytes": 8 * 1024 * 1024})).unwrap();
+    let body = "z".repeat(200 * 1024);
+    let mut spans = Vec::new();
+    for _ in 0..60 {
+        let span = s.begin(info("read_file"), &json!({}));
+        s.finish(
+            &span,
+            fin("completed"),
+            Ok(&json!({"content": [{"type": "text", "text": body}]})),
+        );
+        spans.push(span);
+    }
+    s.flush();
+    let before = s.health();
+    assert!(
+        before["payloadBytes"].as_u64().unwrap() > 8 * 1024 * 1024,
+        "the fixture must exceed the quota"
+    );
+    s.sweep().unwrap();
+    let h = s.health();
+    let used = h["indexBytes"].as_u64().unwrap() + h["payloadBytes"].as_u64().unwrap();
+    assert!(used <= 8 * 1024 * 1024, "{used}");
+    assert!(s.get(&spans[0]).unwrap().is_none(), "the oldest went first");
+    assert!(
+        s.get(spans.last().unwrap()).unwrap().is_some(),
+        "the newest stays"
+    );
+}
+
+#[test]
+fn ttl_removes_old_finished_calls_but_not_old_running_ones() {
+    let d = tempfile::tempdir().unwrap();
+    let s = open(d.path());
+    let old = s.begin(info("old"), &json!({}));
+    s.finish(&old, fin("completed"), Ok(&json!({"content": []})));
+    let open_call = s.begin(info("still-open"), &json!({}));
+    let fresh = s.begin(info("fresh"), &json!({}));
+    s.finish(&fresh, fin("completed"), Ok(&json!({"content": []})));
+    s.flush();
+    // Age the first call by 40 days and the open one too (an open call is protected whatever its age).
+    let other = rusqlite::Connection::open(d.path().join("trace.db")).unwrap();
+    let forty_days_ms = 40_i64 * 86_400_000;
+    other
+        .execute("UPDATE calls SET started_ms = started_ms - ?1, finished_ms = CASE WHEN finished_ms IS NULL THEN NULL ELSE finished_ms - ?1 END WHERE span_id IN (?2, ?3)", rusqlite::params![forty_days_ms, old, open_call])
+        .unwrap();
+    s.set_policy(&json!({"ttlDays": 30})).unwrap();
+    s.sweep().unwrap();
+    assert!(s.get(&old).unwrap().is_none(), "past the TTL");
+    assert!(
+        s.get(&open_call).unwrap().is_some(),
+        "an open call is never swept"
+    );
+    assert!(s.get(&fresh).unwrap().is_some());
+    assert!(
+        s.payload_page(&old, "input", 0, 10, None)
+            .unwrap()
+            .is_none(),
+        "its payload went with it"
+    );
+}

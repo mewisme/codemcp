@@ -723,6 +723,7 @@ dependencies = [
  "codemcp-prompts",
  "codemcp-protocol",
  "codemcp-shell-worker",
+ "codemcp-trace",
  "getrandom 0.4.4",
  "http",
  "interprocess",
@@ -1023,6 +1024,18 @@ dependencies = [
  "tokio",
  "windows-sys 0.61.2",
  "xutf",
+]
+
+[[package]]
+name = "codemcp-trace"
+version = "0.1.0"
+dependencies = [
+ "regex",
+ "rusqlite",
+ "serde",
+ "serde_json",
+ "tempfile",
+ "thiserror",
 ]
 
 [[package]]
