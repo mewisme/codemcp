@@ -60,6 +60,7 @@ jobs:
       - run: pnpm run verify:notices
       - run: pnpm run validate:prompts
       - run: pnpm run typecheck
+      - run: pnpm exec vitest run extensions/codemcp/test/webview-css-contract.test.ts
       - run: pnpm run lint
 
   # Rust tests run beside the build job (not after it): they compile their own test profile. Python and Bun are for the real-kernel
