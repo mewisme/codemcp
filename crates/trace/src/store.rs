@@ -495,6 +495,13 @@ fn open_writer(dir: &Path) -> Result<(Connection, bool), TraceError> {
             return Err(TraceError::Sqlite("corrupt".into()));
         }
         c.execute_batch(SCHEMA)?;
+        // A store created before `resource_id` existed gets the column once (additive; nothing is rewritten).
+        let has: bool = c
+            .prepare("SELECT 1 FROM pragma_table_info('calls') WHERE name='resource_id'")?
+            .exists([])?;
+        if !has {
+            c.execute_batch("ALTER TABLE calls ADD COLUMN resource_id TEXT;")?;
+        }
         Ok(c)
     };
     match attempt() {

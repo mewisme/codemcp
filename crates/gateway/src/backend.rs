@@ -570,8 +570,38 @@ impl HubBackend {
 
 type Span = Option<(Arc<codemcp_trace::TraceStore>, String)>;
 
+/// The id of the long-lived resource a call started, when it started one. The call ends when it has answered; the process,
+/// test run or session goes on under its own lifetime (see Operations), so it is a link, not a part of the call.
+fn started_resource(tool: &str, result: &Value) -> Option<String> {
+    let key = match tool {
+        "process_start" => "processId",
+        "test_run" => "runId",
+        "debug_launch" | "browser_open" => "sessionId",
+        _ => return None,
+    };
+    let s = result.get("structuredContent")?;
+    // A test run that finished inside the call (wait=true) is not a running resource.
+    if tool == "test_run"
+        && s.get("state")
+            .and_then(Value::as_str)
+            .is_some_and(|st| st != "running")
+    {
+        return None;
+    }
+    s.get(key)?
+        .as_str()
+        .filter(|v| v.len() <= 80)
+        .map(str::to_owned)
+}
+
 /// Closes the trace of a call with the result exactly as the gateway returns it to the MCP layer.
-fn trace_finish(span: &Span, started: Instant, sensitive: bool, r: &Result<Value, ProtocolError>) {
+fn trace_finish(
+    span: &Span,
+    tool: &str,
+    started: Instant,
+    sensitive: bool,
+    r: &Result<Value, ProtocolError>,
+) {
     let Some((t, id)) = span else { return };
     let (status, outcome) = match r {
         Ok(_) => ("completed", "ok".to_owned()),

@@ -614,3 +614,51 @@ fn ttl_removes_old_finished_calls_but_not_old_running_ones() {
         "its payload went with it"
     );
 }
+
+#[test]
+fn a_started_resource_is_a_link_on_the_finished_call() {
+    let d = tempfile::tempdir().unwrap();
+    let s = open(d.path());
+    let span = s.begin(info("process_start"), &json!({"command": "sleep"}));
+    let mut f = fin("completed");
+    f.resource_id = Some("proc-7".into());
+    s.finish(&span, f, Ok(&json!({"content": []})));
+    s.flush();
+    let g = s.get(&span).unwrap().unwrap();
+    assert_eq!(g["call"]["status"], "completed", "the call is over");
+    assert_eq!(
+        g["call"]["resourceId"], "proc-7",
+        "the resource is named, not claimed finished"
+    );
+    let (ev, _, _) = s.events_after(0, 50, None).unwrap();
+    assert!(ev.iter().any(|e| e["call"]["resourceId"] == "proc-7"));
+}
+
+#[test]
+fn a_store_written_before_a_column_existed_is_upgraded_in_place_without_losing_rows() {
+    let d = tempfile::tempdir().unwrap();
+    let kept;
+    {
+        let s = open(d.path());
+        kept = s.begin(info("old-call"), &json!({"a": 1}));
+        s.finish(&kept, fin("completed"), Ok(&json!({"content": []})));
+        s.flush();
+    }
+    std::thread::sleep(std::time::Duration::from_millis(500)); // the first store's writer thread closes its files
+    rusqlite::Connection::open(d.path().join("trace.db"))
+        .unwrap()
+        .execute_batch("ALTER TABLE calls DROP COLUMN resource_id;")
+        .unwrap();
+    let s = open(d.path());
+    assert_eq!(s.get(&kept).unwrap().unwrap()["call"]["tool"], "old-call");
+    let span = s.begin(info("new-call"), &json!({}));
+    let mut f = fin("completed");
+    f.resource_id = Some("proc-2".into());
+    s.finish(&span, f, Ok(&json!({"content": []})));
+    s.flush();
+    assert_eq!(
+        s.get(&span).unwrap().unwrap()["call"]["resourceId"],
+        "proc-2"
+    );
+    assert_eq!(s.list(&filter()).unwrap()["total"], 2);
+}

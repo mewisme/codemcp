@@ -527,3 +527,26 @@ async fn a_window_sees_its_own_workspace_and_unbound_rejections_but_not_another_
     );
     g.shutdown().await;
 }
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn a_started_process_is_linked_to_its_call_and_the_call_ending_does_not_end_it() {
+    let dir = temp_state_dir("trace-resource");
+    let g = start(cfg(&dir)).await.unwrap();
+    let host: Responder = Arc::new(|e| match e.method.as_deref() {
+        Some("ui.approve") => Some(Ok(
+            json!({"approvalId": e.payload["approvalId"], "fingerprint": e.payload["fingerprint"], "decision": "allowOnce"}),
+        )),
+        _ => Some(Ok(
+            json!({"content": [{"type": "text", "text": "started"}], "structuredContent": {"processId": "proc-1", "state": "running"}}),
+        )),
+    });
+    let w = Client::connect(&dir, "wa", host).await;
+    w.register("/proj/a").await;
+    w.activate().await;
+    call(&mcp(&dir), "process_start", json!({"command": "sleep 100"})).await;
+    let l = settle(&w, 1).await;
+    let c = &l["calls"][0];
+    assert_eq!(c["status"], "completed");
+    assert_eq!(c["resourceId"], "proc-1");
+    g.shutdown().await;
+}
