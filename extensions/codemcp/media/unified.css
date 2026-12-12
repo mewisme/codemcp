@@ -337,23 +337,15 @@ summary { padding: 9px 0; }
 }
 .page-connections .tile-list .badge { font-size: 12px; }
 .page-connections .tile-list .text { line-height: 1.5; max-width: 62ch; }
-.page-connections .tile-list .actions { align-self: flex-start; margin-top: auto; }
 /* Actions have one predictable alignment regardless of disabled explanations. */
-.page-runtimes .buttons[aria-label="Bun actions"] { display: grid; grid-template-columns: repeat(4,minmax(0,1fr)); gap: 12px; align-items: start; width: 100%; }
-.page-runtimes .buttons[aria-label="Bun actions"] > :is(.btn,.btn-wrap) { width: 100%; min-width: 0; }
-.page-runtimes .buttons[aria-label="Bun actions"] .btn-wrap { display: flex; align-items: stretch; }
-.page-runtimes .buttons[aria-label="Bun actions"] .btn { width: 100%; justify-content: center; }
-.page-runtimes .buttons[aria-label="Bun actions"] .reason { width: 100%; line-height: 1.4; }
-@media (max-width: 1050px) { .page-runtimes .buttons[aria-label="Bun actions"] { grid-template-columns: repeat(2,minmax(0,1fr)); } }
-@media (max-width: 560px) { .page-runtimes .buttons[aria-label="Bun actions"] { grid-template-columns: minmax(0,1fr); } }
-.page-providers .tile-list .actions { display: grid; grid-template-columns: repeat(auto-fit,minmax(min(100%,160px),1fr)); width: 100%; align-self: stretch; gap: 8px; }
-.page-providers .tile-list .actions > :is(.btn,.btn-wrap) { width: 100%; min-width: 0; }
-:is(.page-browser,.page-managed) .buttons { display: grid; grid-template-columns: repeat(auto-fit,minmax(min(100%,190px),1fr)); gap: 10px; }
-:is(.page-browser,.page-managed) .buttons > :is(.btn,.btn-wrap) { width: 100%; min-width: 0; }
-:is(.page-browser,.page-managed) .buttons .btn { width: 100%; justify-content: center; }
-.page-providers .tile-list .actions .btn { width: 100%; justify-content: center; white-space: normal; }
-@media (max-width: 560px) { .page-providers .tile-list .actions { grid-template-columns: minmax(0,1fr); } }
-.page-connections .page-inner > .buttons[aria-label="Related"] {
+.buttons.equal-actions { display: grid; grid-template-columns: repeat(4,minmax(0,1fr)); gap: 12px; align-items: start; width: 100%; }
+.buttons.equal-actions > :is(.btn,.btn-wrap) { width: 100%; min-width: 0; }
+.buttons.equal-actions .btn-wrap { display: flex; align-items: stretch; }
+.buttons.equal-actions .btn { width: 100%; justify-content: center; }
+.buttons.equal-actions .reason { width: 100%; line-height: 1.4; }
+@media (max-width: 1050px) { .buttons.equal-actions { grid-template-columns: repeat(2,minmax(0,1fr)); } }
+@media (max-width: 560px) { .buttons.equal-actions { grid-template-columns: minmax(0,1fr); } }
+.page-connections .page-inner > .buttons.related-actions {
   margin-top: 20px;
   padding-top: 16px;
   border-top: 1px solid var(--cm-line);
@@ -362,3 +354,14 @@ summary { padding: 9px 0; }
   .page-connections .tile-list { grid-template-columns: minmax(0, 1fr); gap: 10px; }
   .page-connections .tile-list .row { min-height: 0; padding: 16px; }
 }
+/* Master lists may abbreviate visually; selected detail headings must never be clipped. */
+.master-pane .list .row .head { display: flex; align-items: center; flex-wrap: nowrap; min-width: 0; gap: 8px; }
+.master-pane .list .row .head .link { display: block; min-width: 0; max-width: 100%; flex: 1 1 auto; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; text-align: left; }
+.master-pane .list .row .head .badge { min-width: 0; max-width: 45%; flex: 0 0 auto; }
+.master-pane .list .row .head .badge span:last-child { min-width: 0; overflow: hidden; text-overflow: ellipsis; }
+.detail-pane > h3 { max-width: 100%; white-space: normal; overflow-wrap: anywhere; word-break: normal; line-height: 1.5; }
+.detail-pane .facts :is(dt, dd) { overflow-wrap: anywhere; }
+.page-diagnostics .table-wrap :is(th, td) { overflow-wrap: anywhere; }
+/* Operations table is compact; its selected detail has a complete heading. */
+.page-operations .table-wrap th[scope="row"] .link { display: inline-block; max-width: min(28ch, 100%); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; vertical-align: bottom; }
+.page-operations .page-inner > h3 { max-width: 100%; white-space: normal; overflow-wrap: anywhere; }

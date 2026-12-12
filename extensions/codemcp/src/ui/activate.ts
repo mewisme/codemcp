@@ -334,6 +334,18 @@ export async function activateUi(context: vscode.ExtensionContext, workspace: Wo
     setTimeout: (fn, ms) => setTimeout(fn, ms),
     clearTimeout: (h) => clearTimeout(h as ReturnType<typeof setTimeout>),
     log,
+    tail: {
+      find: async (operationId, resourceId) => {
+        const logs = ((await bridge.call("inspect.logs", {}))["logs"] as { id: string; ref?: string; operationId?: string; startedAt: number }[] | undefined) ?? [];
+        const mine = logs.filter((l) => l.operationId === operationId || (resourceId !== null && l.ref === resourceId));
+        return mine.sort((a, b) => b.startedAt - a.startedAt)[0]?.id;
+      },
+      read: async (id, offset) => {
+        const r = await bridge.call("inspect.logRead", { id, offset, maxBytes: 32768 }).catch(() => undefined);
+        const info = r?.["info"] as { state?: string } | undefined;
+        return r && typeof r["text"] === "string" && typeof r["next"] === "number" ? { text: r["text"], next: r["next"], running: info?.state === "running" } : undefined;
+      },
+    },
   });
   context.subscriptions.push(
     coordination.onGatewayEvent((method, payload) => { if (method === "trace.events") feed.handle(payload); }),

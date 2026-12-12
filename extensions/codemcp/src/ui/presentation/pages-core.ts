@@ -56,7 +56,7 @@ function detailBlocks(r: OperationRow, st: UiState): Block[] {
   if (hasTerminal(r)) actions.push({ label: tr("Open terminal"), icon: "terminal", action: "terminal.open", target: r.id });
   const log = logOf(st.logs?.logs, r);
   if (log) actions.push(openLogButton(log));
-  if (actions.length > 0) blocks.push({ t: "buttons", label: tr("Operation actions"), items: actions });
+  if (actions.length > 0) blocks.push({ t: "buttons", label: tr("Operation actions"), layout: "fluid", items: actions });
   if (r.unknown) blocks.push({ t: "text", tone: "error", text: tr("CodeMCP lost track of how this ended. Check it yourself, outside CodeMCP. Only then use Reconcile workspace…, which asks you to confirm.") });
   return blocks;
 }
@@ -85,7 +85,7 @@ export function operationsPage(st: UiState, v: ViewState): Block[] {
       : view.eligible === 0 ? tr("None of the {0} blocking operations can be stopped by CodeMCP.", view.blocking)
       : undefined;
     if (why) stopAll.disabledReason = why;
-    blocks.push({ t: "buttons", label: tr("Operations actions"), items: [stopAll, { label: tr("Clean up completed terminals"), icon: "clear-all", action: "terminals.cleanup" }, ...clearLogsButtons(st.logs), { label: tr("Refresh"), icon: "refresh", action: "data.refresh" }] });
+    blocks.push({ t: "buttons", label: tr("Operations actions"), layout: "fluid", items: [stopAll, { label: tr("Clean up completed terminals"), icon: "clear-all", action: "terminals.cleanup" }, ...clearLogsButtons(st.logs), { label: tr("Refresh"), icon: "refresh", action: "data.refresh" }] });
     blocks.push({ t: "text", small: true, text: tr("Terminals only show a run. Cleaning them up closes finished ones that nothing needs; it never stops a run, and it keeps the one you are looking at, pinned ones, and any whose end is not verified.") });
 
     const kindCount = (k: string): number => (k === "all" ? view.rows.length : view.rows.filter((r) => r.kind === k).length);

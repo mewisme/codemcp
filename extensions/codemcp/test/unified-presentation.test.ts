@@ -34,12 +34,30 @@ describe("Unified Webview layouts", () => {
   it("does not duplicate transport navigation", () => {
     const blocks = pageOf("connections", state(), freshView()).blocks;
     expect(blocks.some((b) => b.t === "filters")).toBe(false);
+    expect(blocks.some((b) => b.t === "buttons" && b.layout === "related")).toBe(true);
     const list = blocks.find((b) => b.t === "list");
     expect(list?.t).toBe("list");
     if (list?.t === "list") {
       expect(list.items).toHaveLength(4);
       expect(list.items.every((i) => i.select === undefined && i.actions?.length === 1)).toBe(true);
     }
+  });
+  it("preserves long task titles in list and selected detail", () => {
+    const title = "Task: " + "review the complete workspace context ".repeat(16);
+    const blocks = pageOf("agents", state({ agents: [task({ promptPreview: title })] }), freshView()).blocks;
+    const split = blocks.find((b) => b.t === "split");
+    expect(split?.t).toBe("split");
+    if (split?.t !== "split") return;
+    const list = split.primary.find((b) => b.t === "list");
+    expect(list?.t === "list" ? list.items[0]?.title : "").toBe(title.trim());
+    expect(split.detail[0]).toMatchObject({ t: "heading", text: title.trim() });
+  });
+  it("adds semantic health icons and tones to Diagnostics rows", () => {
+    const b = pageOf("diagnostics", state(), freshView()).blocks.find((b) => b.t === "table");
+    expect(b?.t).toBe("table");
+    if (b?.t !== "table") return;
+    expect(b.rows[0]?.[1]).toMatchObject({ text: "connected", tone: "ok", icon: "pass" });
+    expect(b.rows.some((r) => typeof r[1] === "object" && r[1]?.icon === "circle-slash")).toBe(true);
   });
   it("keeps chat tasks and selected details together in a responsive split model", () => {
     const page = pageOf("agents", state({ agents: [task({ agentId: "a" })] }), freshView());

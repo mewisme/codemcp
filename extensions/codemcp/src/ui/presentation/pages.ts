@@ -4,7 +4,7 @@
 import { aboutRows, diagnosticsChecks, elapsed, fallbacks, gatewayVersionMismatch, healthWord, redactReport, type Health, type UiState } from "../models.js";
 import { tr } from "../../i18n.js";
 import type { Button, Route } from "./actions.js";
-import { devOnlySuffix, loginExplainer, manualChatNote, manualChatSteps, modeWord, vocabulary, plain, ago, truncate } from "./copy.js";
+import { devOnlySuffix, loginExplainer, manualChatNote, manualChatSteps, modeWord, vocabulary, plain, plainFull, ago, truncate } from "./copy.js";
 import type { Badge, Block, Forms, Item, NavGroup, Page, Shell, Tone } from "./blocks.js";
 import { operationsPage, permissionsPage } from "./pages-core.js";
 import { managedBlocks } from "./managed-page.js";
@@ -275,11 +275,15 @@ function browser(st: UiState, forms: Forms): Block[] {
 
 // ------------------------------------------------------------------------------------------------ diagnostics
 
+const CHECK_TONE: Record<Health, Tone> = { connected: "ok", degraded: "warn", blocked: "error", inactive: "neutral", unsupported: "neutral", notConfigured: "neutral" };
+
+const CHECK_ICON: Record<Health, string> = { connected: "pass", degraded: "warning", blocked: "error", inactive: "circle-outline", unsupported: "circle-slash", notConfigured: "gear" };
+
 function diagnostics(st: UiState): Block[] {
   const checks = diagnosticsChecks(st);
   const bad = checks.filter((c) => c.health === "blocked" || c.health === "degraded");
   const blocks: Block[] = [{ t: "banner", tone: bad.some((c) => c.health === "blocked") ? "error" : bad.length ? "warn" : "ok", icon: bad.length ? "warning" : "pass-filled", title: bad.length === 0 ? tr("No problems found") : tr("{0} to look at", bad.length), text: bad.length ? bad.map((c) => c.name).join(", ") : tr("Every check below passed or is intentionally off.") }];
-  blocks.push({ t: "table", label: tr("Checks"), head: [tr("Check"), tr("State"), tr("Detail")], rows: checks.map((c) => [c.name, healthWord(c.health), plain(redactReport(c.detail), 240)]) });
+  blocks.push({ t: "table", label: tr("Checks"), head: [tr("Check"), tr("State"), tr("Detail")], rows: checks.map((c) => [c.name, { text: healthWord(c.health), tone: CHECK_TONE[c.health], icon: CHECK_ICON[c.health], strong: true }, plainFull(redactReport(c.detail))]) });
   const fb = fallbacks(checks);
   if (fb.length) blocks.push({ t: "heading", text: tr("Expected fallbacks"), level: 2 }, { t: "steps", label: tr("Fallbacks"), items: fb });
   const i = st.info;
@@ -333,8 +337,7 @@ function activity(st: UiState): Block[] {
   blocks.push({ t: "heading", text: tr("Approval queue"), level: 2 });
   blocks.push({ t: "list", label: tr("Approval queue"), items: pend.map((p, i): Item => ({ id: `pending.${i}`, title: plain(p.tool, 60), subtitle: tr("{0} · waiting {1}", plain(p.principal, 40), elapsed(st.now - p.sinceUnixMs)), status: { label: tr("Waiting for you"), tone: "warn", icon: "bell" } })), empty: { title: tr("Nothing waiting"), text: tr("What asks first depends on the permission mode. A request that asks opens in the editor and is listed here until you answer.") } });
   blocks.push({ t: "heading", text: tr("Recent decisions in this window"), level: 2 });
-  blocks.push({ t: "table", label: tr("Recent approvals"), head: [tr("Tool"), tr("Decision"), tr("Caller"), tr("Time")], rows: st.approvals.history.slice(0, 30).map((h) => [plain(h.tool, 40), h.result, plain(h.principal, 40), new Date(h.atUnixMs).toLocaleTimeString()]) });
-  blocks.push({ t: "table", label: tr("Tool calls"), head: [tr("Tool"), tr("Caller"), tr("Approval"), tr("Outcome"), tr("Duration")], rows: rows.slice(0, MAX_ROWS).map((e) => [plain(e.tool, 40), plain(e.principal, 40), e.approval, e.outcome, tr("{0} ms", e.durationMs)]) });
+  blocks.push({ t: "table", label: tr("Recent approvals"), head: [tr("Tool"), tr("Decision"), tr("Caller"), tr("Time")], rows: st.approvals.history.slice(0, 30).map((h) => [plain(h.tool, 40), { text: h.result, icon: h.result === "allowOnce" || h.result === "allowSession" ? "pass" : h.result === "expired" ? "clock" : "circle-slash", tone: h.result === "allowOnce" || h.result === "allowSession" ? "ok" : "warn" }, plain(h.principal, 40), new Date(h.atUnixMs).toLocaleTimeString()]) });
   return blocks;
 }
 

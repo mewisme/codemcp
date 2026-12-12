@@ -125,6 +125,14 @@ describe("the Managed agents page: agents", () => {
     expect(child.status).toMatchObject({ label: "Recovering: waiting to retry", tone: "warn" });
     expect(child.select).toEqual({ label: "Details", action: "ui.managed.select", target: "magent-0003" });
   });
+  it("retains a long managed-agent summary in the selected detail", () => {
+    const title = "Analyze workspace metadata and report results ".repeat(14);
+    const blocks = page(on({}, rows(agent({ summary: title })))).blocks;
+    const items = listOf(blocks, "Managed agents");
+    expect(items[0]?.title).toBe(title.trim());
+    const split = blocks.find((b) => b.t === "split");
+    expect(split?.t === "split" ? split.detail[0] : undefined).toMatchObject({ t: "heading", text: title.trim() });
+  });
   it("orders children after their parent and treats a child whose parent is not listed as a root", () => {
     const a = ag({ id: "magent-1" }), b = ag({ id: "magent-2", parentId: "magent-1", depth: 1 }), c = ag({ id: "magent-3", parentId: "magent-9", depth: 1 }), d = ag({ id: "magent-4", parentId: "magent-2", depth: 2 });
     expect(inTreeOrder([d, c, b, a]).map((x) => x.id)).toEqual(["magent-3", "magent-1", "magent-2", "magent-4"]);

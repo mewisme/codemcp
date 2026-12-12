@@ -172,7 +172,7 @@ export interface AgentSummary extends Summary {
 const QUIET = new Set(["queued", "starting", "working"]);
 
 export function taskTitle(r: AgentRow): string {
-  const p = typeof r.promptPreview === "string" ? plain(r.promptPreview, 60) : "";
+  const p = typeof r.promptPreview === "string" ? plain(r.promptPreview, 4096) : "";
   return p === "" ? tr("Chat task {0}", plain(r.agentId, 24)) : p;
 }
 
@@ -379,7 +379,7 @@ export function operationRow(o: OperationView, now: number): OperationRow {
     : o.stopDisabledReason ? safe(o.stopDisabledReason, 160)
     : tr("CodeMCP cannot stop this.");
   const tool = plain(o.tool, 40);
-  const summary = plain(redactReport(o.summary), 100);
+  const summary = plain(redactReport(o.summary), 4096);
   const row: OperationRow = {
     id: plain(o.id, 80),
     kind: o.kind,

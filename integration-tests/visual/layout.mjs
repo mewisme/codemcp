@@ -7,6 +7,7 @@ import { close, launch, openActivity, pageSession, resize, root, runCommand, scr
 const arg = (name, fallback) => process.argv.includes(name) ? process.argv[process.argv.indexOf(name) + 1] : fallback;
 const out = arg("--out", ".local/ui-layout");
 const widths = arg("--widths", "1440,760,520").split(",").map(Number);
+const locale = arg("--locale", "en");
 mkdirSync(out, { recursive: true });
 const report = [];
 const assert = (test, reason) => { if (!test) throw new Error(reason); };
@@ -27,15 +28,16 @@ const runtimeFixture = {
   kernels: [], pending: [],
 };
 
-const ed = await launch({ vscodeExe: vscodeExePath("1.149.1"), extensionDevelopmentPath: join(root, "extensions/codemcp"), width: 1440, height: 900, theme: "dark" });
+const ed = await launch({ vscodeExe: vscodeExePath("1.149.1"), extensionDevelopmentPath: join(root, "extensions/codemcp"), width: 1440, height: 900, theme: "dark", settings: { "codemcp.language": locale } });
 const withPage = async (fn) => {
   const p = await pageSession(ed);
   assert(p !== undefined, "Control Center Webview unavailable");
   try { return await fn(p); } finally { p.close(); }
 };
+const routes = { Connections: "connections", Settings: "settings", "Managed Agents": "managed", Providers: "providers", Browser: "browser", "Runtimes & Assets": "runtimes" };
 const go = async (label) => {
   await withPage((p) => p.eval(`(() => {
-    const target = [...document.querySelectorAll('.nav-item')].find((e) => e.textContent.includes(${JSON.stringify(label)}));
+    const target = document.querySelector(${JSON.stringify(`[data-key="nav:${routes[label]}"]`)});
     if (!target) throw new Error("Navigation missing: " + ${JSON.stringify(label)});
     target.click();
     return true;
@@ -60,8 +62,9 @@ const inspect = () => withPage((p) => p.eval(`(() => {
     }));
     return { id: form.getAttribute("data-form"), rect: measure(form), available: width, inputs, choices, lastChild: form.lastElementChild?.className };
   });
-  const actions = [...document.querySelectorAll('.page-runtimes .buttons[aria-label="Bun actions"], .page-providers .tile-list .actions, .page-browser .buttons, .page-managed .buttons')].filter((el) => el.getClientRects().length > 0).map((el) => ({
+  const actions = [...document.querySelectorAll('.page-runtimes .buttons.equal-actions, .page-connections .buttons.related-actions, .page-providers .tile-list .actions, .page-browser .buttons, .page-managed .buttons')].filter((el) => el.getClientRects().length > 0).map((el) => ({
     label: el.getAttribute("aria-label") ?? "provider", rect: measure(el),
+    equal: el.classList.contains("equal-actions"), related: el.classList.contains("related-actions"), display: getComputedStyle(el).display,
     buttons: [...el.querySelectorAll(".btn")].map(measure),
   }));
   return { page: document.getElementById("page-title")?.textContent, viewport: document.documentElement.clientWidth,
@@ -75,7 +78,7 @@ try {
   await setFixture(ed, { runtimes: runtimeFixture });
   for (const width of widths) {
     await resize(ed, width, 900);
-    for (const label of ["Settings", "Managed Agents", "Providers", "Browser", "Runtimes & Assets"]) {
+    for (const label of ["Settings", "Connections", "Managed Agents", "Providers", "Browser", "Runtimes & Assets"]) {
       await go(label);
       const data = await inspect();
       const name = `${label.toLowerCase().replaceAll(/[^a-z]+/g, "-")}-${width}`;
@@ -95,12 +98,15 @@ try {
           entry.widths.push({ id: form.id, width: Math.round(form.rect.width) });
         }
         for (const group of data.actions) {
+          if (group.related) continue;
+          if (group.equal) assert(group.display === "grid" && group.buttons.length === 4, "runtime actions must form a 4-button grid");
           if (group.buttons.length === 1) assert(group.buttons[0].width >= group.rect.width - 3, `${group.label} lone button does not fill available width`);
           if (group.buttons.length < 2) continue;
           const row = group.buttons.filter((b) => Math.abs(b.y - group.buttons[0].y) < 3);
           assert(row.every((b) => Math.abs(b.width - row[0].width) <= 2), `${group.label} button widths inconsistent`);
         }
-        if (label === "Runtimes & Assets") assert(data.actions.some((a) => a.label === "Bun actions"), "Bun actions missing");
+        if (label === "Runtimes & Assets") assert(data.actions.some((a) => a.equal && a.buttons.length === 4), "Bun equal actions missing");
+        if (label === "Connections") assert(data.actions.some((a) => a.related), "Connections related actions missing");
       } catch (error) { entry.pass = false; entry.error = String(error.message ?? error); }
       report.push(entry);
       await screenshot(ed, join(out, `${name}.png`));

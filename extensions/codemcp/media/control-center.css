@@ -1,6 +1,7 @@
 /* Control Center. Colors, fonts and focus rings come from the editor's theme variables, so dark, light and high-contrast
    themes work without a palette of our own. State is never shown by color alone: every status has an icon and a word. */
-:root { color-scheme: light dark; }
+:root { color-scheme: light dark; --cm-input-border: color-mix(in srgb, var(--vscode-input-border, var(--vscode-descriptionForeground)) 25%, var(--vscode-descriptionForeground) 75%); }
+:is(.vscode-high-contrast, .vscode-high-contrast-light) { --cm-input-border: var(--vscode-contrastBorder, var(--vscode-descriptionForeground)); }
 * { box-sizing: border-box; }
 html, body { margin: 0; padding: 0; }
 body {
@@ -58,7 +59,7 @@ p { margin: 6px 0; }
 .buttons, .actions { display: flex; flex-wrap: wrap; align-items: flex-start; gap: 8px; margin: 10px 0; }
 .link { background: none; border: 0; padding: 0; color: var(--vscode-textLink-foreground); cursor: pointer; text-align: left; font-weight: 600; overflow-wrap: anywhere; }
 .link:hover { text-decoration: underline; }
-.link[aria-current="true"]::after { content: " (open)"; font-weight: 400; color: var(--vscode-descriptionForeground); }
+.link[aria-current="true"] { text-decoration: underline; text-underline-offset: 3px; }
 
 /* status */
 .badge { display: inline-flex; align-items: center; gap: 4px; font-size: .92em; white-space: nowrap; }
@@ -112,7 +113,8 @@ table { border-collapse: collapse; width: 100%; }
 th, td { text-align: left; padding: 5px 10px; border-bottom: 1px solid var(--vscode-panel-border, var(--vscode-widget-border, transparent)); vertical-align: top; overflow-wrap: break-word; }
 th { font-weight: 600; color: var(--vscode-descriptionForeground); }
 .searchbox { display: flex; flex-direction: column; gap: 4px; margin: 8px 0; max-width: 420px; }
-.search { font: inherit; padding: 4px 8px; color: var(--vscode-input-foreground); background: var(--vscode-input-background); border: 1px solid var(--vscode-input-border, var(--vscode-contrastBorder, transparent)); }
+.search { font: inherit; padding: 4px 8px; color: var(--vscode-input-foreground); background: var(--vscode-input-background); border: 1px solid var(--cm-input-border); }
+.search:focus-visible { border-color: var(--vscode-focusBorder, var(--cm-input-border)); }
 .live { position: fixed; left: 16px; right: 16px; bottom: 12px; padding: 8px 12px; border-radius: 3px; background: var(--vscode-notifications-background, var(--vscode-editorWidget-background)); color: var(--vscode-notifications-foreground, var(--vscode-foreground)); border: 1px solid var(--vscode-notifications-border, var(--vscode-widget-border, transparent)); }
 .live:empty { display: none; }
 .live.error { border-left: 4px solid var(--vscode-errorForeground); }
@@ -197,7 +199,7 @@ tr.selected > th, tr.selected > td { background: var(--vscode-list-inactiveSelec
 .field > label, .field-label { font-weight: 600; }
 .field input[type="text"], .field input[type="url"], .field input[type="number"], .field input[type="password"], .field textarea, .field select {
   font: inherit; width: 100%; max-width: 100%; padding: 4px 8px; color: var(--vscode-input-foreground); background: var(--vscode-input-background);
-  border: 1px solid var(--vscode-input-border, var(--vscode-contrastBorder, var(--vscode-panel-border, currentColor))); border-radius: 2px;
+  border: 1px solid var(--cm-input-border); border-radius: 2px;
 }
 .field select { color: var(--vscode-dropdown-foreground, var(--vscode-input-foreground)); background: var(--vscode-dropdown-background, var(--vscode-input-background)); }
 .field textarea { resize: vertical; font-family: var(--vscode-editor-font-family, monospace); }

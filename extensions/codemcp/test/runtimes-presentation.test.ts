@@ -80,6 +80,9 @@ describe("every state the host can report", () => {
     expect(button(bs, "Retry").disabledReason).toContain("installed and ready");
     expect(button(bs, "Retry").target).toBe("bun");
     expect(button(bs, "Clean up…").danger).toBe(true);
+    const group = bs.find((b) => b.t === "buttons");
+    expect(group).toMatchObject({ t: "buttons", layout: "equal" });
+    if (group?.t === "buttons") expect(group.items).toHaveLength(4);
   });
 
   it("a pinned channel shows the pinned tag; the stand-in earlier install is labelled when the network could not be used", () => {

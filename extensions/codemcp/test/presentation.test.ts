@@ -93,7 +93,8 @@ describe("chat tasks are work items with one clear next step", () => {
   });
   it("the title is the sanitized, bounded purpose, never the id alone; control characters and bidi marks are removed", () => {
     expect(agentSummary(task({ promptPreview: "  Fix\u0000 the\n\n bug\u202e evil " }), NOW).purpose).toBe("Fix the bug evil");
-    expect(agentSummary(task({ promptPreview: "x".repeat(500) }), NOW).purpose.length).toBeLessThanOrEqual(60);
+    expect(agentSummary(task({ promptPreview: "x".repeat(500) }), NOW).purpose).toBe("x".repeat(500));
+    expect(agentSummary(task({ promptPreview: "y".repeat(5000) }), NOW).purpose.length).toBeLessThanOrEqual(4096);
     expect(agentSummary(task({ promptPreview: "", agentId: "agent-abcdef123456789" }), NOW).purpose).toBe("Chat task agent-abcdef123456789");
     expect(truncate("👩‍👩‍👧‍👦".repeat(10), 4)).toBe("👩‍👩‍👧‍👦👩‍👩‍👧‍👦👩‍👩‍👧‍👦…");
     expect(plain("a\u200fb", 10)).toBe("a b");

@@ -255,6 +255,7 @@ function detail(st: UiState, t: TraceView): Block[] {
     case "output": {
       blocks.push(...excerptBlocks(tr("Output"), "output", d.call, t.excerpts.output, d.call.output));
       if (t.excerpts.error !== undefined || d.payloads.some((p) => p.kind === "error")) blocks.push(...excerptBlocks(tr("Error"), "error", d.call, t.excerpts.error, { state: d.payloads.find((p) => p.kind === "error")?.state ?? "unavailable", bytes: null }));
+      if (t.live !== undefined) blocks.push({ t: "pre", label: tr("Live output"), text: clip(t.live.text, 16384).text }, { t: "text", small: true, text: t.live.running ? tr("Live output of the command, masked, from its execution log. It updates while the command runs and is not part of the result below.") : tr("Output of the command, masked, from its execution log (finished).") });
       blocks.push({ t: "text", small: true, text: tr("This is the result CodeMCP returned to the AI client. It was recorded when it was returned, not read from your files again.") });
       break;
     }

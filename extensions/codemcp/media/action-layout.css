@@ -1,0 +1,116 @@
+/* Shared, localization-independent action layouts for every CodeMCP Control Center page.
+ * Button size depends on the available container, not on translated labels.
+ * The explicit equal-actions Runtimes grid remains in unified.css. */
+.btn { min-width: 0; max-width: 100%; white-space: normal; overflow-wrap: anywhere; }
+.btn > span:last-child { min-width: 0; overflow-wrap: anywhere; }
+
+/* Standalone action groups: items on each line expand equally, including the last line. */
+.buttons.fluid-actions {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: flex-start;
+  width: 100%;
+  min-width: 0;
+  gap: 10px;
+}
+.buttons.fluid-actions > :is(.btn, .btn-wrap) { flex: 1 1 180px; min-width: 0; }
+.buttons.fluid-actions .btn-wrap,
+.actions .btn-wrap {
+  display: flex;
+  flex-direction: column;
+  align-items: stretch;
+  min-width: 0;
+  gap: 5px;
+}
+.buttons.fluid-actions .btn { width: 100%; min-height: 36px; justify-content: center; }
+.buttons.fluid-actions .reason { width: 100%; line-height: 1.45; }
+
+/* Card, list, empty-state, banner and conflict actions use one consistent layout. */
+.actions:not(.form-actions) {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: flex-start;
+  width: 100%;
+  min-width: 0;
+  gap: 8px;
+}
+.actions:not(.form-actions) > :is(.btn, .btn-wrap) {
+  flex: 1 1 155px;
+  min-width: 0;
+}
+.actions:not(.form-actions) .btn { width: 100%; min-height: 34px; justify-content: center; }
+.actions:not(.form-actions) .reason { width: 100%; line-height: 1.45; }
+.tile-list .row .actions {
+  display: flex;
+  width: 100%;
+  align-self: stretch;
+  justify-content: flex-start;
+  margin-top: auto;
+}
+.row .actions { justify-content: flex-start; }
+.list:not(.tile-list) .row .actions { width: 100%; }
+.banner .body { flex: 1 1 auto; min-width: 0; width: 100%; }
+.banner .body .actions { margin-top: 12px; }
+
+/* Form save/cancel/resolve actions remain sticky but share equal, readable slots. */
+.form-actions {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: flex-start;
+  width: 100%;
+  gap: 8px;
+}
+.form-actions > :is(.btn, .btn-wrap) { flex: 1 1 150px; min-width: 0; }
+.form-actions .btn { width: 100%; min-height: 36px; justify-content: center; }
+.form-actions .reason { width: 100%; }
+.field > .link-btn { width: 100%; min-width: 0; align-self: stretch; justify-content: center; }
+.secret-line .btn { flex: 1 1 155px; min-width: 0; justify-content: center; }
+.copyrow > .btn { flex: 1 1 150px; min-width: 0; min-height: 34px; justify-content: center; }
+
+/* Filter and tab buttons are also real actions, not content-sized pill fragments. */
+.filters, .tabs {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 145px), 1fr));
+  align-items: stretch;
+  width: 100%;
+  gap: 8px;
+}
+.filters > .chip, .tabs > .tab {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 100%;
+  min-width: 0;
+  min-height: 34px;
+  text-align: center;
+  white-space: normal;
+  overflow-wrap: anywhere;
+}
+
+/* Every data table uses a two-slot action grid. A single action spans both. */
+.table-wrap .cell-actions { min-width: 246px; width: 246px; }
+.table-row-actions {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  align-items: start;
+  width: 100%;
+  gap: 8px;
+}
+.table-row-actions > :is(.btn, .btn-wrap) { width: 100%; min-width: 0; }
+.table-row-actions > :only-child { grid-column: 1 / -1; }
+.table-row-actions .btn-wrap { margin: 0; }
+.table-row-actions .btn {
+  width: 100%;
+  min-height: 34px;
+  padding-inline: 8px;
+  justify-content: center;
+}
+.table-row-actions .reason { width: 100%; line-height: 1.4; }
+
+/* Narrow editor groups: actions stack instead of shrinking text down to unreadable slots. */
+@media (max-width: 560px) {
+  .buttons.fluid-actions > :is(.btn, .btn-wrap),
+  .actions:not(.form-actions) > :is(.btn, .btn-wrap) { flex-basis: 100%; }
+  .form-actions { display: grid; grid-template-columns: minmax(0, 1fr); }
+  .form-actions > :is(.btn, .btn-wrap) { width: 100%; }
+}

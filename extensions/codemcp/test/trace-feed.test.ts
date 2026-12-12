@@ -179,4 +179,36 @@ describe("the call history feed", () => {
     expect(asCall(null)).toBeUndefined();
     expect(asCall(wire())?.tool).toBe("read_file");
   });
+
+  it("follows the masked execution log of the selected call while its Output tab is open, and stops when the call is deselected", async () => {
+    const call = traceCall({ spanId: "sp-tail", operationId: "op-t", status: "dispatched" });
+    const pages = [{ text: "line1\n", next: 6, running: true }, { text: "line2\n", next: 12, running: false }, { text: "", next: 12, running: false }];
+    const reads: number[] = [];
+    const timers: (() => void)[] = [];
+    const answers: Record<string, (p: Record<string, unknown>) => Record<string, unknown>> = {
+      ...gateway(),
+      "trace.list": () => list([wire(call)]),
+      "trace.get": () => ({ call: wire(call), events: [], payloads: [], children: [], epoch: 1 }),
+    };
+    const feed = new TraceFeed({
+      request: (m, p) => Promise.resolve(answers[m]?.(p) ?? {}),
+      setTimeout: (fn) => { timers.push(fn); return 1; },
+      clearTimeout: () => undefined,
+      log: () => undefined,
+      tail: { find: (op) => Promise.resolve(op === "op-t" ? "log-1" : undefined), read: (id, offset) => { reads.push(offset); return Promise.resolve(pages.shift()); } },
+    });
+    const flush = async (): Promise<void> => { for (let i = 0; i < 40; i++) await Promise.resolve(); };
+    feed.acquire();
+    await flush();
+    feed.select("sp-tail");
+    await flush();
+    feed.setTab("output");
+    await flush();
+    expect(feed.view().live).toEqual({ text: "line1\n", running: true });
+    for (let i = 0; i < 3; i++) { timers.splice(0).forEach((f) => f()); await flush(); }
+    expect(feed.view().live).toEqual({ text: "line1\nline2\n", running: false });
+    expect(reads.slice(0, 2)).toEqual([0, 6]);
+    feed.select("sp-tail");
+    expect(feed.view().live).toBeUndefined();
+  });
 });

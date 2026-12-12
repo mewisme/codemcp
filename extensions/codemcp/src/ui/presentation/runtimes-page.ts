@@ -96,7 +96,7 @@ function bunBlocks(f: RuntimesFacts, a: AssetFact, now: number): Block[] {
   }
   const reason = (act: keyof AssetFact["can"]): string | undefined => { const r = a.can[act]; return r === null ? undefined : refusalWords(r); };
   const btn = (label: string, icon: string, action: Button["action"], act: keyof AssetFact["can"], extra: Partial<Button> = {}): Button => ({ label, icon, ...(action !== undefined ? { action } : {}), target: a.id, ...extra, ...(reason(act) !== undefined ? { disabledReason: reason(act)! } : {}) });
-  blocks.push({ t: "buttons", label: tr("Bun actions"), items: [
+  blocks.push({ t: "buttons", label: tr("Bun actions"), layout: "equal", items: [
     btn(tr("Retry"), "debug-restart", "runtimes.retry", "retry", { primary: a.state === "failed" || a.state === "cancelled" || a.state === "missing" }),
     btn(tr("Reinstall…"), "cloud-download", "runtimes.reinstall", "reinstall"),
     btn(tr("Roll back…"), "history", "runtimes.rollback", "rollback"),

@@ -53,7 +53,7 @@ function status(s: { label: string; tone: Tone; icon: string }): HTMLElement {
 
 function item(i: Item): HTMLElement {
   const title = i.select !== undefined
-    ? (() => { const b = h("button", { type: "button", class: "link", "data-key": keyOf(i.select), "aria-current": i.selected === true ? "true" : undefined }, i.title); b.addEventListener("click", () => press(i.select as Button)); return b; })()
+    ? (() => { const b = h("button", { type: "button", class: "link", title: i.title, "data-key": keyOf(i.select), "aria-current": i.selected === true ? "true" : undefined }, i.title); b.addEventListener("click", () => press(i.select as Button)); return b; })()
     : h("span", { class: "title" }, i.title);
   const main = h("div", { class: "main" }, h("div", { class: "head" }, title, i.status ? status(i.status) : undefined));
   if (i.subtitle) main.append(h("div", { class: "sub" }, i.subtitle));
@@ -76,10 +76,10 @@ function grid(b: Extract<Block, { t: "grid" }>): Node {
   const rows = b.rows.map((r) => {
     const first = r.cells[0];
     const rowHeader = h("th", { scope: "row" }, r.select !== undefined
-      ? (() => { const sel = r.select; const l = h("button", { type: "button", class: "link", "data-key": keyOf(sel), "aria-current": r.selected === true ? "true" : undefined }, first?.text ?? sel.label); l.addEventListener("click", () => press(sel)); return l; })()
+      ? (() => { const sel = r.select; const l = h("button", { type: "button", class: "link", title: first?.text ?? sel.label, "data-key": keyOf(sel), "aria-current": r.selected === true ? "true" : undefined }, first?.text ?? sel.label); l.addEventListener("click", () => press(sel)); return l; })()
       : first ? cellOf(first) : undefined);
     const cells = r.cells.slice(1).map((c, i) => h("td", { class: b.highlightCol === i + 1 ? "current" : undefined }, cellOf(c)));
-    return h("tr", { class: r.selected === true ? "selected" : undefined, "data-id": r.id }, rowHeader, ...cells, withActions ? h("td", { class: "cell-actions" }, ...(r.actions ?? []).map(button)) : undefined);
+    return h("tr", { class: r.selected === true ? "selected" : undefined, "data-id": r.id }, rowHeader, ...cells, withActions ? h("td", { class: "cell-actions" }, r.actions?.length ? h("div", { class: "table-row-actions" }, ...r.actions.map(button)) : undefined) : undefined);
   });
   return h("div", { class: "table-wrap", role: "region", tabindex: "0", "aria-label": b.label }, h("table", {}, h("caption", { class: "sr-only" }, b.label), h("thead", {}, head), h("tbody", {}, ...rows)));
 }
@@ -144,7 +144,7 @@ function render(b: Block): Node {
     case "split": return h("section", { class: "master-detail", "aria-label": b.label }, h("div", { class: "master-pane" }, ...b.primary.map(render)), h("div", { class: "detail-pane" }, ...b.detail.map(render)));
     case "settingsGroups": return settingsLayout(b, requestDraw);
     case "facts": return h("dl", { class: "facts" }, ...b.items.flatMap((f) => [h("dt", {}, f.k), h("dd", {}, f.v)]));
-    case "buttons": return h("div", { class: "buttons", role: "group", "aria-label": b.label }, ...b.items.map(button));
+    case "buttons": return h("div", { class: `buttons${b.layout === "equal" ? " equal-actions" : " fluid-actions"}${b.layout === "related" ? " related-actions" : ""}`, role: "group", "aria-label": b.label }, ...b.items.map(button));
     case "disclosure": {
       const d = h("details", b.open === true && !folded.has(`closed:${b.summary}`) || folded.has(`open:${b.summary}`) ? { open: "" } : {}, h("summary", {}, b.summary), ...b.blocks.map(render));
       d.addEventListener("toggle", () => { folded.delete(`open:${b.summary}`); folded.delete(`closed:${b.summary}`); folded.add(`${d.open ? "open" : "closed"}:${b.summary}`); });
@@ -160,7 +160,7 @@ function render(b: Block): Node {
     case "steps": return h(b.bullets === true ? "ul" : "ol", { class: "steps", "aria-label": b.label }, ...b.items.map((s) => h("li", {}, s)));
     case "terms": return h("dl", { class: "terms" }, ...b.items.flatMap((t) => [h("dt", {}, t.term), h("dd", {}, t.text)]));
     case "table":
-      return h("div", { class: "table-wrap" }, h("table", {}, h("caption", { class: "sr-only" }, b.label), h("thead", {}, h("tr", {}, ...b.head.map((c) => h("th", { scope: "col" }, c)))), h("tbody", {}, ...b.rows.map((r) => h("tr", {}, ...r.map((c) => h("td", {}, c)))))));
+      return h("div", { class: "table-wrap" }, h("table", {}, h("caption", { class: "sr-only" }, b.label), h("thead", {}, h("tr", {}, ...b.head.map((c) => h("th", { scope: "col" }, c)))), h("tbody", {}, ...b.rows.map((r) => h("tr", {}, ...r.map((c) => h("td", {}, typeof c === "string" ? c : cellOf(c))))))));
     case "grid": return grid(b);
     case "form": return renderForm(b.form);
     case "copy": return copyRow(b);

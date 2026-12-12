@@ -2275,5 +2275,8 @@
   "{0} · +{1} −{2} · {3}": "{0} · +{1} −{2} · {3}",
   "{0}, attempt {1}": "{0}, lần thử {1}",
   "… cut here: the rest of this content is not shown. Export the call to get all of it.": "… bị cắt ở đây: phần còn lại của nội dung này không được hiển thị. Hãy xuất lệnh gọi để lấy toàn bộ.",
-  "{0}. This call has ended; what it started has its own lifetime (see Operations).": "{0}. Lệnh gọi này đã kết thúc; thứ nó khởi chạy có vòng đời riêng (xem Thao tác)."
+  "{0}. This call has ended; what it started has its own lifetime (see Operations).": "{0}. Lệnh gọi này đã kết thúc; thứ nó khởi chạy có vòng đời riêng (xem Thao tác).",
+  "Live output": "Đầu ra trực tiếp",
+  "Live output of the command, masked, from its execution log. It updates while the command runs and is not part of the result below.": "Đầu ra trực tiếp của lệnh, đã che, lấy từ nhật ký thực thi. Nó cập nhật khi lệnh chạy và không thuộc kết quả bên dưới.",
+  "Output of the command, masked, from its execution log (finished).": "Đầu ra của lệnh, đã che, lấy từ nhật ký thực thi (đã xong)."
 }

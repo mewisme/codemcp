@@ -40,11 +40,14 @@ export const loginExplainer = (): { term: string; text: string }[] => [
   { term: tr("Forget"), text: tr("Deletes the saved sign-in data of this provider from the CodeMCP profile.") },
 ];
 
+export function plainFull(text: string): string {
+  // eslint-disable-next-line no-control-regex
+  return text.replace(/[\u0000-\u001f\u007f-\u009f\u200e\u200f\u202a-\u202e\u2066-\u2069]/g, " ").replace(/\s+/g, " ").trim();
+}
+
 /** Removes control characters and collapses whitespace; the result is safe to place in a label. Never cuts a grapheme. */
 export function plain(text: string, max: number): string {
-  // eslint-disable-next-line no-control-regex
-  const flat = text.replace(/[\u0000-\u001f\u007f-\u009f\u200e\u200f\u202a-\u202e\u2066-\u2069]/g, " ").replace(/\s+/g, " ").trim();
-  return truncate(flat, max);
+  return truncate(plainFull(text), max);
 }
 
 export function truncate(text: string, max: number): string {

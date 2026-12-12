@@ -12,7 +12,7 @@ pre.body { margin: 0; padding: 10px 12px; overflow: auto; max-height: 60vh; whit
 pre.body span.add { background: var(--vscode-diffEditor-insertedLineBackground, rgba(0, 160, 0, .15)); display: inline-block; width: 100%; }
 pre.body span.del { background: var(--vscode-diffEditor-removedLineBackground, rgba(200, 0, 0, .15)); display: inline-block; width: 100%; }
 .warn { margin: 6px 0; padding: 6px 10px; border-left: 3px solid var(--vscode-editorWarning-foreground); font-weight: 600; }
-.warn::before { content: "Warning: "; }
+.warn::before { content: "\26A0\FE0E "; }
 .actions { display: flex; flex-wrap: wrap; align-items: center; gap: 8px 12px; margin-top: 20px; }
 button { font: inherit; padding: 4px 14px; cursor: pointer; border: 1px solid var(--vscode-button-border, transparent); color: var(--vscode-button-foreground); background: var(--vscode-button-background); }
 button:hover:not(:disabled) { background: var(--vscode-button-hoverBackground); }
@@ -84,4 +84,28 @@ fieldset { border-radius: 8px; padding: 12px 16px; }
 @media (forced-colors: active) {
   main > dl, pre.body, fieldset { border-color: CanvasText; }
   main > .actions { border-color: CanvasText; }
+}
+
+/* Shared action sizing rules for the Approval and OAuth Webviews.
+ * The decision and preview buttons adapt to the width, never to translated label lengths. */
+.actions {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 160px), 1fr));
+  align-items: stretch;
+  gap: 10px;
+  width: 100%;
+  min-width: 0;
+}
+main > .actions { display: grid; }
+.actions > button {
+  width: 100%;
+  min-width: 0;
+  min-height: 36px;
+  margin-left: 0;
+  white-space: normal;
+  overflow-wrap: anywhere;
+}
+button[data-choice="deny"] { margin-left: 0; }
+@media (max-width: 440px) {
+  .actions { grid-template-columns: minmax(0, 1fr); }
 }

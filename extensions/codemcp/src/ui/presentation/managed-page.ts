@@ -127,7 +127,7 @@ function agentItem(a: ManagedAgent, st: UiState, selected: boolean): Item {
   ];
   return {
     id: `managed.${a.id}`,
-    title: `${a.depth > 0 ? "↳ " : ""}${agentTitle(a)}`,
+    title: `${a.depth > 0 ? "↳ " : ""}${agentTitle(a, 4096)}`,
     subtitle: tr("ChatGPT Web · managed (autonomous) · updated {0}", ago(st.now - a.updatedMs)),
     status: stateBadge(a),
     meta,
@@ -181,7 +181,7 @@ function resultBlocks(a: ManagedAgent): Block[] {
 
 function detail(a: ManagedAgent, st: UiState): Block[] {
   const info = STATE_INFO[a.state];
-  const b: Block[] = [{ t: "heading", text: agentTitle(a), level: 3 }];
+  const b: Block[] = [{ t: "heading", text: agentTitle(a, Number.MAX_SAFE_INTEGER), level: 3 }];
   b.push({ t: "banner", tone: info.tone, icon: info.icon, title: info.label, text: `${info.meaning}${a.statusReason !== "" ? ` ${tr("Reason: {0}", plain(a.statusReason, 240))}` : ""}` });
   b.push({ t: "facts", items: [
     { k: tr("Kind"), v: tr("Managed agent (autonomous), ChatGPT Web") },

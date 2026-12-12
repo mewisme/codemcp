@@ -55,11 +55,18 @@ export interface TraceView {
   detail?: TraceDetail | undefined;
   detailError?: string | undefined;
   excerpts: Partial<Record<"input" | "output" | "error", Excerpt>>;
+  /** The masked execution log of a command the selected call ran, followed while it runs (its own stream, not the trace). */
+  live?: { text: string; running: boolean } | undefined;
   health?: TraceHealth | undefined;
   error?: string | undefined;
 }
 
 export interface FeedDeps {
+  /** Where the masked stdout/stderr of a command live (the host's execution log). Optional: absent, the tail is simply not offered. */
+  tail?: {
+    find(operationId: string, resourceId: string | null): Promise<string | undefined>;
+    read(logId: string, offset: number): Promise<{ text: string; next: number; running: boolean } | undefined>;
+  };
   request(method: string, payload: Record<string, unknown>): Promise<Record<string, unknown>>;
   setTimeout(fn: () => void, ms: number): unknown;
   clearTimeout(h: unknown): void;
@@ -131,6 +138,8 @@ export class TraceFeed {
   private detail: TraceDetail | undefined;
   private detailError: string | undefined;
   private excerpts: TraceView["excerpts"] = {};
+  private live: { text: string; running: boolean } | undefined;
+  private tailGen = 0;
   private health: TraceHealth | undefined;
   private error: string | undefined;
   private cursor: number | undefined;
@@ -166,7 +175,7 @@ export class TraceFeed {
     return {
       stream: this.stream, paused: this.paused, newCount: this.newCount, gap: this.gap, scope: this.scope, text: this.text, status: this.status,
       rows: f ? f.rows : this.rows, total: f ? f.total : this.total, counts: f ? f.counts : this.counts, hasMore: this.next !== undefined, loaded: this.loaded,
-      selected: this.selected, tab: this.tab, detail: this.detail, detailError: this.detailError, excerpts: this.excerpts, health: this.health, error: this.error,
+      selected: this.selected, tab: this.tab, detail: this.detail, detailError: this.detailError, excerpts: this.excerpts, live: this.live, health: this.health, error: this.error,
     };
   }
 
@@ -401,6 +410,7 @@ export class TraceFeed {
     this.detail = undefined;
     this.detailError = undefined;
     this.excerpts = {};
+    this.stopTail();
     this.emit();
     if (this.selected !== undefined) void this.loadDetail();
   }
@@ -408,6 +418,39 @@ export class TraceFeed {
   setTab(t: TraceTab): void {
     this.tab = t;
     this.emit();
+    if (t === "output") void this.startTail(); else this.stopTail();
+  }
+
+  private stopTail(): void {
+    this.tailGen++;
+    this.live = undefined;
+  }
+
+  /** Follows the execution log of the selected call while it runs and the Output tab is open (about once a second, like the log viewer). */
+  private async startTail(): Promise<void> {
+    const tail = this.d.tail;
+    const call = this.detail?.call;
+    if (!tail || !call?.operationId || this.tab !== "output") return;
+    const gen = ++this.tailGen;
+    const span = call.spanId;
+    let logId: string | undefined;
+    try { logId = await tail.find(call.operationId, call.resourceId); } catch { return; }
+    if (logId === undefined || gen !== this.tailGen) return;
+    let offset = 0;
+    let text = "";
+    for (;;) {
+      let page: { text: string; next: number; running: boolean } | undefined;
+      try { page = await tail.read(logId, offset); } catch { return; }
+      if (gen !== this.tailGen || this.selected !== span) return;
+      if (page === undefined) return;
+      offset = page.next;
+      text = (text + page.text).slice(-16384);
+      this.live = { text, running: page.running };
+      this.emit();
+      if (!page.running && page.text === "") return;
+      await new Promise<void>((resolve) => { this.d.setTimeout(resolve, page.running ? 1000 : 0); });
+      if (gen !== this.tailGen) return;
+    }
   }
 
   /** The selected call and short excerpts of what was captured; the rest is paged on demand (never the whole payload). */
@@ -433,6 +476,7 @@ export class TraceFeed {
         if (x) excerpts[p.kind] = { text: str(x["text"]) ?? "", truncated: x["eof"] !== true, state: str(x["state"]) ?? "", totalBytes: num(x["totalBytes"]) ?? 0, originalBytes: num(x["originalBytes"]) ?? 0, redactions: num(x["redactions"]) ?? 0 };
       }
       this.excerpts = excerpts;
+      if (this.tab === "output" && this.live === undefined) void this.startTail();
     } catch (e) {
       if (this.selected !== span) return;
       this.detailError = e instanceof Error ? e.message : "request failed";

@@ -51,6 +51,15 @@ describe("operation rows say what is known and nothing more", () => {
     const leaky = operationRow(operation({ summary: "run C:\\Users\\mew\\secret\\build.cmd token=abcdefghijklmnopqrstuvwxyz0123456789ABCDEF", principal: "alice" }), NOW);
     expect(JSON.stringify(leaky)).not.toMatch(/mew|abcdefghijklmnopqrstuvwxyz/);
   });
+  it("preserves long operation summaries for selected detail and compact tables", () => {
+    const summary = "inspect deployment artifacts and verify expected source hashes ".repeat(12);
+    const op = operation({ id: "long-op", summary });
+    const title = "run_command: " + summary.trim();
+    expect(operationRow(op, NOW).title).toBe(title);
+    const b = page(state({ operations: operations([op]) }), { selectedOperation: "long-op" });
+    expect(rowOf(grid(b, "Operations"), "long-op").cells[0]?.text).toBe(title);
+    expect(b.find((v) => v.t === "heading" && v.level === 3)).toMatchObject({ text: "Details: " + title });
+  });
   it("running time is coarse (it must not redraw every second), finished time exact", () => {
     expect(operationRow(operation({ startedAt: NOW - 125_000, durationMs: 125_000 }), NOW).duration).toBe("2 min");
     expect(operationRow(operation({ startedAt: NOW - 20_000, durationMs: 20_000 }), NOW).duration).toBe("under 1 min");
@@ -70,12 +79,20 @@ describe("the Operations page", () => {
     expect(allButtons(failed).map((b) => b.route)).toContain("diagnostics");
   });
 
+  it("uses fluid action layouts for Operations toolbar and details", () => {
+    const op = operation({ id: "r1" });
+    const blocks = page(state({ operations: operations([op]) }), { selectedOperation: op.id });
+    const groups = blocks.filter((b) => b.t === "buttons");
+    expect(groups.map((b) => b.layout)).toEqual(["fluid", "fluid"]);
+  });
   it("an empty list says nothing is running and still offers the disabled actions with their reason", () => {
     const b = page(state({ operations: operations([]) }));
     expect(banners(b)).toContain("No operations yet");
     const g = grid(b, "Operations");
     expect(g.rows).toEqual([]);
     expect(g.empty?.title).toBe("No operations");
+    const toolbar = b.find((block) => block.t === "buttons");
+    expect(toolbar).toMatchObject({ t: "buttons", layout: "fluid" });
     const stopAll = allButtons(b).find((x) => x.action === "operations.stopEligibleAndDeactivate")!;
     expect(stopAll.disabledReason).toBe("Nothing blocks Deactivate; use Deactivate.");
   });
@@ -239,13 +256,13 @@ describe("the Overview and the sidebar share one set of summaries", () => {
   it("overview states workspace, gateway, mode with its meaning, operations, approvals, connections and one next step", () => {
     const st = state({ policy: policy("ask"), operations: operations([operation(), operation({ id: "p2" })]), gatewayApprovals: [{ approvalId: "a", tool: "edit_apply", principal: "alice", ingress: "http", createdAt: NOW, expiresAt: NOW + 1 }] });
     const blocks = pageOf("overview", st, freshView()).blocks;
-    const facts = Object.fromEntries((blocks.find((b): b is Extract<Block, { t: "facts" }> => b.t === "facts")!).items.map((f) => [f.k, f.v]));
+    const facts = Object.fromEntries((blocks.find((b): b is Extract<Block, { t: "metrics" }> => b.t === "metrics")!).items.map((f) => [f.label, f.value]));
     expect(facts["Active workspace"]).toBe("demo: Active in this window");
     expect(facts["Gateway"]).toBe("Ready");
-    expect(facts["Permission mode"]).toContain("Ask for Approval: Reads run.");
-    expect(facts["Operations"]).toBe("2 running, 2 blocking Deactivate");
+    expect(facts["Permission mode"]).toBe("Ask for Approval");
+    expect(facts["Operations"]).toBe("2 running");
     expect(facts["Approvals waiting"]).toBe("1");
-    expect(facts["Connections"]).toMatch(/^\d of \d ready: Local MCP/);
+    expect(facts["Connections"]).toMatch(/^\d+ \/ \d+$/);
     const next = blocks.find((b) => b.t === "buttons" && b.label === "Next step");
     expect(next && next.t === "buttons" && next.items).toHaveLength(1);
     expect(nextAction(st)).toMatchObject({ route: "operations", primary: true });
@@ -253,10 +270,10 @@ describe("the Overview and the sidebar share one set of summaries", () => {
   it("with nothing to do it says so instead of inventing a step, and unknown facts are 'unknown', never zero", () => {
     const quiet = pageOf("overview", state({ policy: policy("ask"), operations: operations([]), gatewayApprovals: [] }), freshView()).blocks;
     expect(JSON.stringify(quiet)).toContain("Nothing needs you right now.");
-    const unknown = Object.fromEntries((pageOf("overview", state({ policy: undefined, operations: undefined }), freshView()).blocks.find((b): b is Extract<Block, { t: "facts" }> => b.t === "facts")!).items.map((f) => [f.k, f.v]));
+    const unknown = Object.fromEntries((pageOf("overview", state({ policy: undefined, operations: undefined }), freshView()).blocks.find((b): b is Extract<Block, { t: "metrics" }> => b.t === "metrics")!).items.map((f) => [f.label, f.value]));
     expect(unknown["Permission mode"]).toBe("Checking…");
     expect(unknown["Operations"]).toBe("Checking…");
-    const detached = Object.fromEntries((pageOf("overview", state({ snapshot: snap({ link: { state: "stopped" } }) }), freshView()).blocks.find((b): b is Extract<Block, { t: "facts" }> => b.t === "facts")!).items.map((f) => [f.k, f.v]));
+    const detached = Object.fromEntries((pageOf("overview", state({ snapshot: snap({ link: { state: "stopped" } }) }), freshView()).blocks.find((b): b is Extract<Block, { t: "metrics" }> => b.t === "metrics")!).items.map((f) => [f.label, f.value]));
     expect(detached["Operations"]).toContain("Unknown");
   });
   it("unknown outcomes and waiting approvals reach the attention list; the vocabulary is spelled out", () => {
