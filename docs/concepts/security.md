@@ -144,6 +144,10 @@ Managed-agent settings saved from a form go through the existing `managed.config
   Limits: 8 MiB per output, 50 outputs, 64 MiB in total, one hour; dropped when the activation ends. When it cannot be stored the
   result says so and the exit status is unaffected.
 
+## Call history (Activity)
+
+The gateway keeps a private, durable record of every tool call (input before any gate, the result as returned, approvals, outcome) for the person using the editor. It is reachable only through the authenticated window connection: there is no MCP tool, resource, prompt or alias for it, so no caller, tunnel, managed agent or `eval` cell can list, export, clear or configure it, even in Full Control. Input and results are filtered *before* they are queued or written: credential-bearing keys, token and key patterns and image data are masked or omitted, calls that name a credential file are withheld whole, and the search index holds no payload text. The filter is heuristic and says so on screen. The files are private to the user account (0700/0600; on Windows the per-user state folder's access control, not independently verified) and are not tamper-proof against a process running as that account. Nothing is uploaded or synchronised. See [Activity and call history](../guides/activity-and-call-history.md).
+
 ## Threat model
 
 | Attack | Defence | Evidence | Status |

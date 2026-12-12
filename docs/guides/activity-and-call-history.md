@@ -1,0 +1,64 @@
+# Activity and call history
+
+**Control Center → Tools & Data → Activity** is the record of what AI clients did through CodeMCP: who called which tool, with what input, what CodeMCP returned, what approval was involved and when. It is a *local, private* record for you. No MCP client, remote caller, managed agent or `eval` cell can read, change, export or clear it, in any permission mode including Full Control (the `trace.*` requests exist only on the authenticated window connection; they are not tools, resources or prompts).
+
+## What is recorded
+
+For every tool call that reaches the gateway, from any ingress (local HTTP, OpenAI tunnel, Cloudflare tunnels) and from `eval` code and managed agents:
+
+| Part | What you see |
+| --- | --- |
+| Request | Tool, category, caller, ingress, time, a short safe summary, and the **input** the caller sent (credentials masked), recorded *before* any permission check, so a refused call still has its record |
+| Policy | Permission mode, the approval step (waiting / allowed once / for the session / by the mode / denied) |
+| Result | The result **as the gateway returned it to the MCP layer** (content and structured content), or the error. It is recorded when it is returned and is never rebuilt by reading your files again |
+| Outcome | `completed`, `failed`, `refused`, `cancelled` or `unknown`; the duration |
+| Links | Calls made by an `eval` cell are children of that call; a managed agent's calls name the agent and attempt; the change records of an edit and the execution log of a command are linked by operation id |
+| Timeline | Request received, bound to the workspace, approval requested, dispatched, finished (and "recovered after a restart: outcome unknown") |
+
+Each of input and output carries a **capture state**, shown in words: *Captured*, *Captured, secrets masked*, *Cut at the size limit*, *Withheld: credential content*, *Not captured: capture is metadata only*, *Not available*, *Lost: the recorder was busy / storage failed*. A state is never silently upgraded: "no data" and "not captured" are different things on screen.
+
+## What is not recorded, and what cannot be known
+
+- **Credentials.** Values under keys such as `password`, `token`, `secret`, `authorization`, `cookie`, `api_key`; bearer tokens, JWTs, well-known token prefixes, private-key blocks, URL passwords and `name=value` secrets are masked before anything is written. A call whose arguments name a credential file (`.env*`, `.npmrc`, SSH keys, `*.pem`, `.git/config`, …) has its input and output withheld entirely. Image and other binary data is never stored. These rules also hold in debug capture. **Masking is pattern based: a secret in a format none of the patterns knows, inside free text, is not detected.** Read an export before you share it.
+- **Delivery.** The gateway records what it returned. It cannot see whether the client received it, so delivery is shown as *not observable*.
+- **Output of a running command.** The masked stdout/stderr stay in the existing execution log (Operations); the call links to it. They are not copied into the history.
+- **Shell side effects.** A program can change files outside the editor. CodeMCP lists the changes it observed for editor-mediated edits and says explicitly when a call's file changes cannot be observed completely.
+- **History from before this feature**, and anything recorded while capture was off. The old in-memory audit list (`audit.list`) is still served for compatibility and is not migrated.
+- Honest limit: a process running as your OS account can read the store's files. The store is in the gateway's private state directory (mode 0700/0600 on Linux and macOS; on Windows it inherits that per-user folder's access control, which CodeMCP does not verify itself). It is not tamper-proof.
+
+## Capture settings
+
+**Capture settings…** (also *CodeMCP: Call History Settings*):
+
+| Mode | Stores |
+| --- | --- |
+| **Safe full trace** (default) | Input and result of each call with credentials masked or withheld, up to 256 KiB per payload |
+| **Metadata only** | Who, which tool, outcome, time. No input or output |
+| **Debug capture (30 minutes)** | Payloads up to 4 MiB; reverts to safe full trace by itself, even if no window is open. Credentials are still never stored |
+
+Retention: finished calls are kept 30 days (7/30/90/365), at most 50,000 calls and 256 MiB (64 MiB to 4 GiB); the oldest finished calls go first, running calls never. The store is swept at start, hourly, and as it grows. A change applies to new calls only.
+
+## Live view
+
+The list updates as calls happen: no Refresh, no polling. **Pause display** freezes what is drawn (recording and the stream go on; the button shows how many calls arrived); **Resume** catches up. Hiding the tab unsubscribes; coming back resumes from the last position, or tells you in a *History gap* banner what could not be replayed (the list is then reloaded from the store). **Open live log** opens an output channel that appends one line per event while it is open (no input or output text in it).
+
+The list is paged by cursor from the store, so history beyond the last few hundred calls is reachable ("Load older calls"). Counts are over the whole store, not the visible page.
+
+## Details, export and clearing
+
+Select a call: **Overview**, **Input**, **Output**, **Changes**, **Timeline**, **Artifacts**. Long content shows a short excerpt; *Open full text* opens a read-only editor document (paged, capped at 4 MiB). Captured text is drawn as plain text, never as markup.
+
+- **Export…** writes a JSON file to a path you pick in a save dialog: calls only, or calls with stored content (masked again on the way out). The file has a manifest (count, whether it was cut, what was applied). Nothing is uploaded.
+- **Clear history…** deletes finished calls of this workspace or of all workspaces after a confirmation. Running calls are kept and no work is stopped. Clearing everything starts a new store epoch: a page or call that still holds an old position gets a gap, never someone else's data; a late result of a cleared call is dropped, not re-created. Deleted rows are overwritten in place; copies you exported or file-system backups are not touched.
+
+## Storage, restart and failure
+
+Two SQLite files in `<state dir>/trace/` (`trace.db`: calls, events, policy; `trace-payload.db`: masked payload text). Sequence numbers are durable and never reused. A call that was open when the gateway stopped is shown as **Outcome unknown** after restart, never as completed. A damaged database is set aside (`*.corrupt-<time>`), not deleted, and a new one starts. If writing fails or the queue is full, tool calls are not delayed or failed: the Activity page shows *Recording is degraded* with the number of lost events, and a gap event is written once storage works again. If the store cannot be opened at all, the page says history is not being recorded.
+
+In a remote window (WSL, SSH, container) the gateway runs with the editor's UI side, so the history lives on the machine of your UI, and viewing it never moves it elsewhere.
+
+## For developers
+
+- Capture is one place: `HubBackend::run_with` (`crates/gateway/src/backend.rs`), which every ingress and the `eval` bridge go through. `crates/gateway/src/trace.rs` lists every advertised tool in `COVERAGE` (a test fails for a new unclassified tool) and serves the `trace.*` window requests: `trace.list|get|payload|subscribe|unsubscribe|health|policy.get|policy.set|clear|export`.
+- The store is `crates/trace` (`TraceStore`, `redact`). Live events are `trace.events` batches `{after, upTo, epoch, events}`; a receiver accepts a batch only when `after` equals its cursor.
+- The window side is `extensions/codemcp/src/ui/trace-feed.ts` (state machine), `presentation/activity-page.ts` (blocks) and `trace-vscode.ts` (commands and the read-only document provider).

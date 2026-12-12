@@ -59,6 +59,17 @@ Reached from the Operations page, the Command Palette and the `codemcp-log:` doc
 | Clear execution logs of this workspace / of all workspaces (`codemcp.logs.clear` without an argument asks which, as a Quick Pick with counts) | notification | no (removes copies of output; a log of a run still going restarts empty; no run or terminal is touched) | how many logs were removed and how many were emptied | Kept |
 | Command failure (`guard`) | notification | no | `could not <verb>: reason` | Kept |
 
+## Call history (`src/ui/trace-vscode.ts`)
+
+Reached from the Activity page ([guide](../guides/activity-and-call-history.md)) and the Command Palette. Stored content opens as a read-only `codemcp-trace:` document beside the editor; nothing here is reachable by an MCP caller.
+
+| Purpose | Kind | Destructive | User is told | Decision |
+| --- | --- | --- | --- | --- |
+| Capture settings (mode, keep for, storage limit: three Quick Picks) | Quick Pick | no (applies to new calls; nothing stored changes) | what each mode stores and that credentials are never stored | Native |
+| Export call history (what goes into the file, then a save dialog) | Quick Pick | no | what the file contains, that secrets are masked but not guaranteed to be gone, that nothing is uploaded | Native |
+| Clear call history (scope Quick Pick, then `confirmPick`) | Quick Pick | yes (deletes finished calls; running calls are kept and nothing is stopped) | what is deleted, what is kept, that exports are not touched; Cancel is the default | QP |
+| Export, clear, settings, open content: result and failure | notification | no | how many calls, or `could not <verb>: reason` | Kept |
+
 ## Runtimes & Assets (`src/ui/runtimes-flow.ts`, commands in `src/ui/panels.ts`)
 
 Reached from the Runtimes & Assets page and the Command Palette ([guide](../guides/runtimes-and-assets.md)); `runtimes-flow.ts` has no editor
