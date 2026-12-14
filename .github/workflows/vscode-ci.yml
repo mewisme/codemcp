@@ -98,8 +98,8 @@ jobs:
       - run: pnpm run test:rust
         env:
           CODEMCP_REQUIRE_RUNTIMES: "1"
-          # Browser fixture tests launch real Chrome; avoid resource contention on Windows runners.
-          RUST_TEST_THREADS: ${{ runner.os == 'Windows' && '2' || '8' }}
+          # Browser fixture tests launch real Chrome; serialize them on hosted macOS/Windows.
+          RUST_TEST_THREADS: ${{ runner.os == 'Linux' && '8' || '1' }}
 
   # Tests run against a DEBUG gateway and native module (a fraction of the release compile, and the dev profile is what
   # `cargo test` already compiles). The release build that ships is compiled, packaged and smoke-tested in the parallel build-test job.

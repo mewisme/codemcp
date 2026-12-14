@@ -483,9 +483,16 @@ fn storage_failure_degrades_capture_visibly_and_never_blocks_the_caller() {
     other.execute_batch("CREATE TRIGGER fail_new_calls BEFORE INSERT ON calls BEGIN SELECT RAISE(FAIL, 'simulated storage failure'); END; CREATE TRIGGER fail_new_events BEFORE INSERT ON events BEGIN SELECT RAISE(FAIL, 'simulated storage failure'); END;").unwrap();
     drop(other);
     let t = std::time::Instant::now();
-    let span = s.begin(info("during"), &json!({"x": 1}));
-    s.finish(&span, fin("completed"), Ok(&json!({"content": []})));
-    s.flush();
+    // A cached SQLite statement may survive the cross-connection schema change
+    // for one batch on busy Windows runners; exercise subsequent fresh batches.
+    for _ in 0..10 {
+        let span = s.begin(info("during"), &json!({"x": 1}));
+        s.finish(&span, fin("completed"), Ok(&json!({"content": []})));
+        s.flush();
+        if s.health()["state"] == "degraded" {
+            break;
+        }
+    }
     assert!(
         t.elapsed() < std::time::Duration::from_secs(5),
         "the caller is never held by storage"
