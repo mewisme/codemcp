@@ -245,7 +245,7 @@ function overviewTab(st: UiState, forms: Forms): Block[] {
   const b = telegramBadge(s);
   blocks.push({ t: "banner", tone: b.tone, icon: b.icon, title: tr("Telegram: {0}", b.label), text: stateSentence(s) });
   if (s.webhookActive || s.polling.lastErrorCode === "webhook_active") {
-    blocks.push({ t: "banner", tone: "warn", icon: "warning", title: tr("This bot has a webhook"), text: tr("Telegram delivers a bot's messages either to a webhook or to a program that asks for them, never both. CodeMCP asks for them, so the webhook must be removed first. This changes only the webhook of this bot and only when you press the button."), actions: [{ label: tr("Remove webhook…"), icon: "trash", action: "telegram.removeWebhook", danger: true }] });
+    blocks.push({ t: "banner", tone: "warn", icon: "warning", title: tr("This bot has a webhook"), text: tr("Telegram delivers a bot's messages either to a webhook or to a program that asks for them, never both. CodeMCP asks for them, so the webhook must be removed first. This changes only the webhook of this bot and only when you press the button."), actions: [{ label: tr("Remove webhook"), icon: "trash", action: "telegram.removeWebhook", danger: true }] });
   }
   blocks.push({ t: "facts", items: [
     { k: tr("Bot"), v: s.bot ? `@${shownText(s.bot.username, 64)} (${shownText(s.bot.name, 64)})` : tr("Not verified yet") },
@@ -260,11 +260,11 @@ function overviewTab(st: UiState, forms: Forms): Block[] {
   const on = s.enabled;
   const noToken = !s.hasCredential ? tr("Add the bot token first.") : undefined;
   blocks.push({ t: "buttons", label: tr("Telegram actions"), items: [
-    { label: s.hasCredential ? tr("Replace token…") : tr("Configure token…"), icon: "key", action: "telegram.configureToken", primary: !s.hasCredential },
+    { label: s.hasCredential ? tr("Replace token") : tr("Configure token"), icon: "key", action: "telegram.configureToken", primary: !s.hasCredential },
     { label: tr("Test connection"), icon: "beaker", action: "telegram.test", ...(noToken !== undefined ? { disabledReason: noToken } : {}) },
     on ? { label: tr("Disable"), icon: "debug-stop", action: "telegram.disable" } : { label: tr("Enable"), icon: "play", action: "telegram.enable", primary: s.hasCredential, ...(noToken !== undefined ? { disabledReason: noToken } : {}) },
     { label: tr("Reconnect"), icon: "debug-restart", action: "telegram.reconnect", ...(noToken !== undefined ? { disabledReason: noToken } : on ? {} : { disabledReason: tr("Turn Telegram on first.") }) },
-    { label: tr("Remove token…"), icon: "trash", action: "telegram.removeToken", danger: true, ...(noToken !== undefined ? { disabledReason: tr("There is no token to remove.") } : {}) },
+    { label: tr("Remove token"), icon: "trash", action: "telegram.removeToken", danger: true, ...(noToken !== undefined ? { disabledReason: tr("There is no token to remove.") } : {}) },
   ] });
   blocks.push({ t: "buttons", label: tr("Bot language"), layout: "related", items: (["en", "vi"] as const).map((l): Button => ({ label: l === "vi" ? "Tiếng Việt" : "English", icon: s.language === l ? "check" : "globe", action: "telegram.language.set", target: l, ...(s.language === l ? { primary: true, disabledReason: tr("Current language") } : {}) })) });
   blocks.push({ t: "text", small: true, text: tr("Create a bot and get its token from BotFather in Telegram. The token is kept in the editor's secret storage, sent only to the local gateway, held there in memory, and never written to settings, files or logs.") });
@@ -284,7 +284,7 @@ function requestItem(r: PairingRequest, now: number): Item {
     subtitle: tr("Telegram user ID {0}", shownText(r.identity.userId, 24)),
     status,
     meta: [tr("Requested {0} · expires {1}", ago(now - r.createdAtMs), until(r.expiresAtMs, now))],
-    ...(r.state === "pending" ? { actions: [{ label: tr("Review…"), icon: "eye", action: "telegram.review" as const, target: r.requestId, primary: true }] } : {}),
+    ...(r.state === "pending" ? { actions: [{ label: tr("Review"), icon: "eye", action: "telegram.review" as const, target: r.requestId, primary: true }] } : {}),
   };
 }
 
@@ -306,7 +306,7 @@ function pairingTab(st: UiState, eph: TelegramEphemeral): Block[] {
     blocks.push({ t: "copy", label: tr("Pairing link"), text: live.link });
     blocks.push({ t: "buttons", label: tr("Pairing code actions"), layout: "related", items: [
       { label: tr("Open Telegram"), icon: "link-external", action: "telegram.pairing.openTelegram", primary: true },
-      { label: tr("Regenerate…"), icon: "refresh", action: "telegram.pairing.regenerate" },
+      { label: tr("Regenerate"), icon: "refresh", action: "telegram.pairing.regenerate" },
       { label: tr("Cancel code"), icon: "close", action: "telegram.pairing.cancel", danger: true },
     ] });
     blocks.push({ t: "text", small: true, text: tr("A new code makes the old one stop working, together with the requests that were waiting on it. The code is shown only on this page and is dropped when you leave it.") });
@@ -350,7 +350,7 @@ function accountBlocks(a: AccountView, st: UiState): Block[] {
     meta: [tr("Role: {0}", roleLabel(a.role)), tr("Paired {0}", ago(st.now - a.pairedAtMs)), a.lastSeenAtMs !== undefined ? tr("Last message {0}", ago(st.now - a.lastSeenAtMs)) : tr("No message yet")],
     actions: [
       { label: enabled ? tr("Disable") : tr("Enable"), icon: enabled ? "debug-pause" : "play", action: "telegram.account.toggleEnabled", target: a.userId },
-      { label: tr("Revoke…"), icon: "trash", action: "telegram.account.revoke", target: a.userId, danger: true },
+      { label: tr("Revoke"), icon: "trash", action: "telegram.account.revoke", target: a.userId, danger: true },
     ],
   };
   const features = st.telegramFeatures?.features;
@@ -389,7 +389,7 @@ function featureRows(list: FeatureView[], roles: Record<Role, string[]>): GridRo
       { text: !f.supported ? plain(reasonLabel(f.id, f.unsupportedReason, tr("Not supported yet.")), 160) : allowed.length > 0 ? tr("Roles: {0}", allowed.join(", ")) : tr("No role may use it yet") },
     ];
     if (!f.supported) return { id: `feature.${f.id}`, cells };
-    return { id: `feature.${f.id}`, cells, actions: [{ label: f.enabled ? tr("Turn off") : tr("Turn on…"), icon: f.enabled ? "debug-stop" : "play", action: "telegram.feature.toggle", target: f.id }] };
+    return { id: `feature.${f.id}`, cells, actions: [{ label: f.enabled ? tr("Turn off") : tr("Turn on"), icon: f.enabled ? "debug-stop" : "play", action: "telegram.feature.toggle", target: f.id }] };
   });
 }
 
@@ -459,7 +459,7 @@ function notificationsTab(st: UiState): Block[] {
     blocks.push({ t: "buttons", label: tr("Detail level of {0}", who), layout: "related", items: (["minimal", "standard", "detailed"] as const).map((l): Button => ({ label: LEVEL_WORDS[l](), icon: l === p.level ? "check" : "circle-outline", action: "telegram.notify.setLevel", target: `${entry.userId}:${l}`, ...(l === p.level ? { primary: true, disabledReason: tr("Current level") } : {}) })) });
     blocks.push({ t: "text", small: true, text: LEVEL_HELP[p.level]() });
     blocks.push({ t: "buttons", label: tr("Delivery of {0}", who), layout: "related", items: (["immediate", "batched", "muted"] as const).map((m): Button => ({ label: MODE_WORDS[m](), icon: m === p.mode ? "check" : "circle-outline", action: "telegram.notify.setMode", target: `${entry.userId}:${m}`, ...(m === p.mode ? { primary: true, disabledReason: tr("Current mode") } : {}) })) });
-    blocks.push({ t: "buttons", label: tr("Quiet hours of {0}", who), layout: "related", items: [{ label: q !== null && q.enabled ? tr("Quiet hours {0}–{1}: change…", clockText(utcToLocalMin(q.startMin, off)), clockText(utcToLocalMin(q.endMin, off))) : tr("Set quiet hours…"), icon: "clock", action: "telegram.notify.quietHours", target: entry.userId }] });
+    blocks.push({ t: "buttons", label: tr("Quiet hours of {0}", who), layout: "related", items: [{ label: q !== null && q.enabled ? tr("Quiet hours {0}–{1}: change", clockText(utcToLocalMin(q.startMin, off)), clockText(utcToLocalMin(q.endMin, off))) : tr("Set quiet hours"), icon: "clock", action: "telegram.notify.quietHours", target: entry.userId }] });
     blocks.push({ t: "text", small: true, text: tr("Quiet hours use this computer's local time. The gateway keeps them in UTC, so a daylight-saving change shifts them by an hour until you set them again.") });
     blocks.push({ t: "disclosure", summary: tr("Events for {0}", who), blocks: [{ t: "grid", label: tr("Events for {0}", who), head: [tr("Event"), tr("State"), tr("Details")], rows: eventRows(entry.userId, st, p.events), compact: true }] });
   }

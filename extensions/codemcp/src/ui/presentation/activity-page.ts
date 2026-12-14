@@ -100,9 +100,9 @@ function controls(t: TraceView): Block[] {
   if (h?.policy) facts.push({ k: tr("Kept for"), v: tr("{0} days, at most {1} calls", h.policy.ttlDays, h.policy.maxCalls.toLocaleString("en-US")) });
   const items: Button[] = [
     t.paused ? { label: t.newCount > 0 ? tr("Resume ({0} new)", t.newCount) : tr("Resume"), icon: "debug-continue", action: "ui.trace.live", target: "resume", primary: true } : { label: tr("Pause display"), icon: "debug-pause", action: "ui.trace.live", target: "pause" },
-    { label: tr("Capture settings…"), icon: "settings-gear", action: "trace.configure" },
-    { label: tr("Export…"), icon: "export", action: "trace.export" },
-    { label: tr("Clear history…"), icon: "trash", action: "trace.clear", danger: true },
+    { label: tr("Capture settings"), icon: "settings-gear", action: "trace.configure" },
+    { label: tr("Export"), icon: "export", action: "trace.export" },
+    { label: tr("Clear history"), icon: "trash", action: "trace.clear", danger: true },
     { label: tr("Open live log"), icon: "output", action: "audit.open" },
   ];
   return [

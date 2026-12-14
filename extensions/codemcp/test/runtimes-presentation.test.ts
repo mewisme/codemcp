@@ -76,10 +76,10 @@ describe("every state the host can report", () => {
       Source: "github.com/oven-sh/bun", "Release asset": "bun-windows-x64.zip in bun-v1.4.5", "SHA-256 of the archive": "abababababababab…",
       Verification: expect.stringContaining("github-digest"),
     });
-    expect(button(bs, "Roll back…").disabledReason).toBeUndefined();
+    expect(button(bs, "Roll back").disabledReason).toBeUndefined();
     expect(button(bs, "Retry").disabledReason).toContain("installed and ready");
     expect(button(bs, "Retry").target).toBe("bun");
-    expect(button(bs, "Clean up…").danger).toBe(true);
+    expect(button(bs, "Clean up").danger).toBe(true);
     const group = bs.find((b) => b.t === "buttons");
     expect(group).toMatchObject({ t: "buttons", layout: "equal" });
     if (group?.t === "buttons") expect(group.items).toHaveLength(4);
@@ -98,13 +98,13 @@ describe("every state the host can report", () => {
     expect(banners(bs)[0]!.title).toBe("Python is ready; JavaScript and TypeScript are not");
     expect(text(bs)).toContain("JavaScript and TypeScript (Bun) cannot run: the JavaScript runtime is not installed");
     expect(button(bs, "Retry")).toMatchObject({ primary: true });
-    expect(button(bs, "Roll back…").disabledReason).toBe("There is no earlier version to go back to.");
+    expect(button(bs, "Roll back").disabledReason).toBe("There is no earlier version to go back to.");
   });
 
   it("provisioning: the phase, progress and speed are shown while downloading and the buttons wait", () => {
     const bs = page(facts({ assets: [asset({ state: "downloading", active: undefined, provenance: undefined, installedCount: 0, progress: { phase: "downloading", receivedBytes: 22 * 1024 * 1024, totalBytes: 88 * 1024 * 1024, bytesPerSecond: 3 * 1024 * 1024 }, can: { retry: "busy", reinstall: "busy", rollback: "busy", cleanup: "busy" } })], runtimes: [{ runtime: "python", state: "ready", version: "3.12.4" }, { runtime: "bun", state: "provisioning", reason: "the JavaScript runtime is being installed" }], pending: [{ id: "bun", summary: "Installing bun", state: "running", startedAt: NOW - 30_000, progress: { phase: "downloading", receivedBytes: 22 * 1024 * 1024, totalBytes: 88 * 1024 * 1024 } }] }));
     expect(facts_(bs)).toMatchObject({ Status: "Downloading", Download: "22 MB of 88 MB (25%) · 3.0 MB/s" });
-    for (const label of ["Retry", "Reinstall…", "Roll back…", "Clean up…"]) expect(button(bs, label).disabledReason, label).toContain("install is already running");
+    for (const label of ["Retry", "Reinstall", "Roll back", "Clean up"]) expect(button(bs, label).disabledReason, label).toContain("install is already running");
     const pending = list(bs, "Downloads in progress");
     expect(pending).toHaveLength(1);
     expect(pending[0]!.actions).toEqual([{ label: "Cancel download", icon: "close", action: "runtimes.cancelInstall", target: "bun" }]);
@@ -132,7 +132,7 @@ describe("every state the host can report", () => {
   it("unsupported platform: nothing is offered and the reason is the manager's", () => {
     const bs = page(facts({ platform: "freebsd-x64", assets: [asset({ state: "unsupported", active: undefined, provenance: undefined, installedCount: 0, unsupportedReason: "Bun has no build for freebsd-x64", can: { retry: "unsupported", reinstall: "unsupported", rollback: "unsupported", cleanup: "unsupported" } })], runtimes: [{ runtime: "python", state: "ready", version: "3.12.4" }, { runtime: "bun", state: "unsupported", reason: "this platform has no Bun build" }] }));
     expect(banners(bs).find((b) => b.title === "Bun is not available on this platform")!.text).toBe("Bun has no build for freebsd-x64");
-    expect(["Retry", "Reinstall…", "Roll back…", "Clean up…"].every((l) => button(bs, l).disabledReason === "There is no build of it for this platform.")).toBe(true);
+    expect(["Retry", "Reinstall", "Roll back", "Clean up"].every((l) => button(bs, l).disabledReason === "There is no build of it for this platform.")).toBe(true);
     expect(text(bs)).toContain("this platform is not supported");
     expect(text(bs)).toContain("freebsd-x64");
   });
@@ -141,7 +141,7 @@ describe("every state the host can report", () => {
     const on = facts();
     const bs = page({ ...on, settings: { ...on.settings, bun: { ...on.settings.bun, enabled: false } }, assets: [asset({ can: { retry: "turnedOff", reinstall: "turnedOff", rollback: "noPrevious", cleanup: null } })], runtimes: [on.runtimes[0]!, { runtime: "bun", state: "disabled", reason: "turned off in the codemcp.eval.bun.enabled setting" }] });
     expect(facts_(bs)["Status"]).toBe("Turned off in settings");
-    expect(button(bs, "Reinstall…").disabledReason).toContain("turned off in settings");
+    expect(button(bs, "Reinstall").disabledReason).toContain("turned off in settings");
   });
 
   it("Python: version and where it came from, never a path; unavailable says CodeMCP does not install it", () => {
@@ -183,7 +183,7 @@ describe("kernels: owner-safe metadata with Stop and Reset", () => {
     expect(rows.map((r) => [r.title, r.status?.label])).toEqual([["Python kernel", "A cell is running"], ["JavaScript and TypeScript (Bun) kernel", "Idle"]]);
     expect(rows[0]!.subtitle).toBe("age 5m · 1 cell(s) waiting");
     expect(rows[1]!.subtitle).toContain("single use");
-    expect(rows[0]!.actions).toEqual([{ label: "Reset…", icon: "discard", action: "runtimes.resetKernel", target: "ek-0123456789abcdef" }, { label: "Stop…", icon: "stop-circle", action: "runtimes.stopKernel", target: "ek-0123456789abcdef", danger: true }]);
+    expect(rows[0]!.actions).toEqual([{ label: "Reset", icon: "discard", action: "runtimes.resetKernel", target: "ek-0123456789abcdef" }, { label: "Stop", icon: "stop-circle", action: "runtimes.stopKernel", target: "ek-0123456789abcdef", danger: true }]);
     expect(text(bs)).not.toMatch(/"sessionId"|"cwd"|"principal"/);
   });
 });

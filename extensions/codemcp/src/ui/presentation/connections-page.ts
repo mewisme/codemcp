@@ -57,7 +57,7 @@ function overview(st: UiState): Block[] {
   });
   return [
     { t: "list", label: tr("Connections"), layout: "tiles", items, empty: { title: tr("The gateway has not reported its connections"), text: tr("Connections appear once the gateway is attached.") } },
-    { t: "buttons", label: tr("Related"), layout: "related", items: [{ label: tr("MCP client sign-in…"), icon: "key", route: "authentication" }, { label: tr("Chat providers…"), icon: "account", route: "providers" }] },
+    { t: "buttons", label: tr("Related"), layout: "related", items: [{ label: tr("MCP client sign-in"), icon: "key", route: "authentication" }, { label: tr("Chat providers"), icon: "account", route: "providers" }] },
   ];
 }
 
@@ -131,7 +131,7 @@ function quick(st: UiState): Block[] {
   blocks.push({ t: "banner", tone: "warn", icon: "warning", title: tr("Development only"), text: tr("Anyone who has the temporary address AND the access token can read files of the active workspace. It has no uptime guarantee, is read-only and does not offer OAuth.") });
   blocks.push({ t: "buttons", label: tr("Quick tunnel actions"), items: q?.configured === true
     ? [{ label: tr("Stop"), icon: "debug-stop", action: "cloudflare.stopQuick", primary: true }]
-    : [{ label: tr("Start…"), icon: "play", action: "cloudflare.startQuick" }] });
+    : [{ label: tr("Start"), icon: "play", action: "cloudflare.startQuick" }] });
   return blocks;
 }
 

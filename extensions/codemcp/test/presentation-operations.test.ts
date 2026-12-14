@@ -84,7 +84,7 @@ describe("the Operations page", () => {
     const blocks = page(state({ operations: operations([op]) }), { selectedOperation: op.id });
     const groups = blocks.filter((b) => b.t === "buttons");
     expect(groups.map((b) => b.layout)).toEqual(["fluid", "fluid"]);
-    expect(groups[0]?.t === "buttons" ? groups[0].items.map((b) => b.label) : []).toEqual(["Stop & Deactivate…", "Clean finished terminals", "Clear workspace logs", "Clear all logs", "Refresh"]);
+    expect(groups[0]?.t === "buttons" ? groups[0].items.map((b) => b.label) : []).toEqual(["Stop & Deactivate", "Clean finished terminals", "Clear workspace logs", "Clear all logs", "Refresh"]);
   });
   it("an empty list says nothing is running and still offers the disabled actions with their reason", () => {
     const b = page(state({ operations: operations([]) }));
@@ -111,7 +111,7 @@ describe("the Operations page", () => {
   it("each running row has a Stop button that names the operation id; a row that cannot be stopped shows the button disabled with its reason", () => {
     const b = page(state({ operations: operations([operation({ id: "p1" }), operation({ id: "d1", kind: "debug", owner: "user" }), operation({ id: "x1", state: "unknown", outcome: "unknown", blocking: false }), operation({ id: "e1", state: "completed", confirmed: true, cancellable: false, terminable: false, blocking: false })]) }));
     const g = grid(b, "Operations");
-    expect(rowOf(g, "p1").actions).toEqual([{ label: "Stop…", icon: "stop-circle", action: "operation.stop", target: "p1", danger: true }]);
+    expect(rowOf(g, "p1").actions).toEqual([{ label: "Stop", icon: "stop-circle", action: "operation.stop", target: "p1", danger: true }]);
     expect(rowOf(g, "d1").actions![0]).toMatchObject({ action: "operation.stop", target: "d1", disabledReason: expect.stringContaining("your own session") });
     expect(rowOf(g, "x1").actions![0]!.disabledReason).toContain("unknown");
     expect(rowOf(g, "e1").actions).toBeUndefined();
@@ -122,7 +122,7 @@ describe("the Operations page", () => {
     expect(banners(b)).toContain("1 operation has an unknown outcome");
     const json = JSON.stringify(b);
     expect(json).toContain("Check them yourself outside CodeMCP");
-    expect(allButtons(b).some((x) => x.action === "workspace.reconcile" && x.label === "Reconcile workspace…")).toBe(true);
+    expect(allButtons(b).some((x) => x.action === "workspace.reconcile" && x.label === "Reconcile workspace")).toBe(true);
     expect(banners(page(state({ operations: operations([operation()]) })))).not.toContain("1 operation has an unknown outcome");
   });
 

@@ -150,7 +150,7 @@ function overview(st: UiState): Block[] {
     blocks.push({ t: "heading", text: tr("Next step"), level: 2 });
     blocks.push({ t: "buttons", label: tr("Next step"), items: [{ ...next, primary: true }] });
   }
-  const choose: Button = { label: tr("Choose workspace…"), icon: "list-selection", action: "workspace.pick" };
+  const choose: Button = { label: tr("Choose workspace"), icon: "list-selection", action: "workspace.pick" };
   const wsListed = r.attention.some((a) => a.id === "workspace");
   if (r.attention.length) blocks.push({ t: "heading", text: tr("Needs your attention"), level: 2 }, { t: "list", label: tr("Needs your attention"), items: r.attention.map((a) => itemOf(a, a.id === "workspace" ? { actions: [...a.actions, choose] } : {})) });
   if (!wsListed) blocks.push({ t: "heading", text: tr("This workspace"), level: 2 }, { t: "list", label: tr("Workspace"), items: [itemOf(w, { actions: [...w.actions, choose] })] });
@@ -243,7 +243,7 @@ function providers(st: UiState, forms: Forms): Block[] {
       const known = row !== undefined && row.status !== "not_connected";
       const mode = row?.privacyMode ? (modeWord(row.privacyMode) ?? plain(row.privacyMode, 40)) : undefined;
       const id = p.id.slice("provider.".length);
-      const extra: Button[] = known && st.providers ? [{ label: tr("Disconnect"), icon: "debug-disconnect", action: "provider.disconnect", target: id }, { label: tr("Forget sign-in data…"), icon: "trash", action: "provider.forget", target: id, danger: true }] : [];
+      const extra: Button[] = known && st.providers ? [{ label: tr("Disconnect"), icon: "debug-disconnect", action: "provider.disconnect", target: id }, { label: tr("Forget sign-in data"), icon: "trash", action: "provider.forget", target: id, danger: true }] : [];
       return itemOf(p, { meta: [...(row ? [tr("Chats open in {0}", mode ?? tr("a private chat")), tr("Unattended use is blocked by the provider's terms; you send each prompt")] : [])], actions: [...p.actions, ...extra] });
     }),
   });
@@ -266,12 +266,12 @@ function browser(st: UiState, forms: Forms): Block[] {
     ] });
   }
   const acts: Button[] = [
-    { label: tr("Choose backend…"), icon: "settings-gear", action: "browser.chooseBackend", primary: true },
+    { label: tr("Choose backend"), icon: "settings-gear", action: "browser.chooseBackend", primary: true },
     { label: tr("Test"), icon: "beaker", action: "browser.test" },
-    { label: tr("Choose installed browser…"), icon: "folder-opened", action: "browser.chooseInstalled" },
+    { label: tr("Choose installed browser"), icon: "folder-opened", action: "browser.chooseInstalled" },
     { label: tr("Rescan installed browsers"), icon: "refresh", action: "browser.rescan" },
     { label: tr("Turn installed browsers off"), icon: "circle-slash", action: "browser.disableInstalled" },
-    ...(b && b.sessions.length > 0 ? [{ label: tr("Close all sessions…"), icon: "close-all", action: "browser.closeAll" as const, danger: true }] : []),
+    ...(b && b.sessions.length > 0 ? [{ label: tr("Close all sessions"), icon: "close-all", action: "browser.closeAll" as const, danger: true }] : []),
   ];
   blocks.push({ t: "buttons", label: tr("Browser actions"), items: acts.filter((b, i) => i < 2 || b.action === "browser.closeAll") });
   blocks.push({ t: "disclosure", summary: tr("Advanced"), blocks: [{ t: "buttons", label: tr("Browser actions"), items: acts.slice(2).filter((b) => b.action !== "browser.closeAll") }] });
@@ -309,7 +309,7 @@ function diagnostics(st: UiState): Block[] {
     { label: tr("Copy diagnostics"), icon: "copy", action: "diagnostics.copy", primary: true },
     { label: tr("Refresh"), icon: "refresh", action: "data.refresh" },
     { label: tr("Open settings"), icon: "gear", action: "settings.open" },
-    { label: tr("Restart gateway…"), icon: "debug-restart", action: "gateway.restart", danger: true },
+    { label: tr("Restart gateway"), icon: "debug-restart", action: "gateway.restart", danger: true },
   ] });
   return blocks;
 }
@@ -456,7 +456,7 @@ function memory(st: UiState): Block[] {
   const blocks: Block[] = [tabs("tools.memory")];
   if (!st.memory) return [...blocks, unavailable(tr("Memory"), st.memoryError ?? tr("Memory needs the native module.")), { t: "buttons", label: tr("Memory actions"), items: [{ label: tr("Open diagnostics"), icon: "pulse", route: "diagnostics" }] }];
   blocks.push({ t: "text", small: true, text: tr("Memory is private to this workspace and never stored in the project. Entries from an MCP client stay unverified until you verify them.") });
-  blocks.push({ t: "buttons", label: tr("Memory actions"), items: [{ label: tr("Manage memory…"), icon: "edit", action: "memory.manage", primary: true }] });
+  blocks.push({ t: "buttons", label: tr("Memory actions"), items: [{ label: tr("Manage memory"), icon: "edit", action: "memory.manage", primary: true }] });
   blocks.push({ t: "list", label: tr("Memories"), items: st.memory.slice(0, MAX_ROWS).map((m): Item => ({ id: `memory.${m.id}`, title: truncate(plain(m.text, 200), 120), subtitle: `${plain(m.kind, 30)} · ${ago(st.now - m.createdAtUnixMs)}`, status: m.verified ? { label: tr("Verified by you"), tone: "ok", icon: "verified" } : { label: tr("Unverified claim from {0}", plain(m.source, 30)), tone: "warn", icon: "question" } })), empty: { title: tr("No memories"), text: tr("Nothing is remembered for this workspace yet.") } });
   return blocks;
 }

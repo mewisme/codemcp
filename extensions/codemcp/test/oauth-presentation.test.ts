@@ -92,11 +92,11 @@ describe("Authentication page", () => {
   it("offers Enable when off and Disable when on, own-URL button, a discovery check that needs OAuth on, and the three modes", () => {
     const off = state({ oauth: status({ enabled: false, state: "not_configured", ingress: "auto", issuer: null, mcpUrl: null }), info: info({ localAuth: "bearer" }) });
     expect(button(off, "Enable")?.primary).toBe(true);
-    expect(button(off, "Use my own HTTPS URL…", "configuration")).toBeDefined();
+    expect(button(off, "Use my own HTTPS URL", "configuration")).toBeDefined();
     expect(button(off, "Run discovery check")?.disabledReason).toBeTruthy();
     const on = state({ oauth: status(), info: info({ localAuth: "bearer" }) });
     expect(button(on, "Disable")).toBeDefined();
-    expect(button(on, "Change my own HTTPS URL…", "configuration")).toBeDefined();
+    expect(button(on, "Change my own HTTPS URL", "configuration")).toBeDefined();
     expect(button(on, "Run discovery check")?.disabledReason).toBeUndefined();
     const radios = page(on, "configuration").blocks.find((b) => b.t === "radios");
     expect(radios && radios.t === "radios" ? radios.items.map((i) => [i.id, i.label, i.checked]) : []).toEqual([
@@ -132,8 +132,8 @@ describe("Authentication page", () => {
     expect(texts.join(" ")).not.toMatch(/[{}[\]]/);
   });
   it("offers Review pending only when a consent waits and puts the count on the navigation", () => {
-    expect(button(state({ oauth: status({ state: "awaiting_approval", pendingConsents: 2 }) }), "Review pending connection…")?.action).toBe("oauth.reviewPending");
-    expect(button(state({ oauth: status() }), "Review pending connection…")).toBeUndefined();
+    expect(button(state({ oauth: status({ state: "awaiting_approval", pendingConsents: 2 }) }), "Review pending connection")?.action).toBe("oauth.reviewPending");
+    expect(button(state({ oauth: status() }), "Review pending connection")).toBeUndefined();
     const nav = shellOf(state({ oauth: status({ state: "awaiting_approval", pendingConsents: 2 }) }), "overview").nav[0]!.items.find((i) => i.route === "authentication");
     expect(nav).toMatchObject({ badge: 2, badgeLabel: "2 OAuth connections awaiting approval" });
   });
@@ -151,7 +151,7 @@ describe("authorized clients", () => {
     expect(a).toMatchObject({ title: "Acme", subtitle: "Verified document at acme.example", status: { label: "Active" } });
     expect(a!.meta!.join(" ")).toContain("Permissions: Read");
     expect(a!.meta!.join(" ")).toMatch(/last used never/);
-    expect(a!.actions).toEqual([{ label: "Revoke…", icon: "trash", action: "oauth.revoke", target: "g-1", danger: true }]);
+    expect(a!.actions).toEqual([{ label: "Revoke", icon: "trash", action: "oauth.revoke", target: "g-1", danger: true }]);
     expect(b!.status?.label).toBe("Revoked");
     expect(b!.meta![0]).toContain("Execute (high risk)");
     expect(b!.actions).toBeUndefined();
@@ -193,8 +193,8 @@ describe("authorized clients", () => {
   it("explains Reconnect and has Revoke all only when something is active", () => {
     const st = state({ oauth: status(), oauthGrants: grants([GRANT]) });
     expect(JSON.stringify(page(st, "clients"))).toContain("run its own connect flow again");
-    expect(button(st, "Revoke all…", "clients")?.disabledReason).toBeUndefined();
-    expect(button(state({ oauth: status({ grants: { active: 0, total: 1 } }), oauthGrants: grants([{ ...GRANT, status: "expired" }]) }), "Revoke all…", "clients")?.disabledReason).toBeTruthy();
+    expect(button(st, "Revoke all", "clients")?.disabledReason).toBeUndefined();
+    expect(button(state({ oauth: status({ grants: { active: 0, total: 1 } }), oauthGrants: grants([{ ...GRANT, status: "expired" }]) }), "Revoke all", "clients")?.disabledReason).toBeTruthy();
   });
 });
 
@@ -203,8 +203,8 @@ describe("what a page button can reach", () => {
   const titles = new Map(manifest.contributes.commands.map((c) => [c.command, c]));
 
   it("contributes the three commands the product asks for, with their exact titles", () => {
-    expect(titles.get("codemcp.oauth.reviewPending")).toMatchObject({ title: "Review Pending OAuth Connection…", category: "CodeMCP" });
-    expect(titles.get("codemcp.oauth.showClients")).toMatchObject({ title: "Show Authorized MCP Clients…", category: "CodeMCP" });
+    expect(titles.get("codemcp.oauth.reviewPending")).toMatchObject({ title: "Review Pending OAuth Connection", category: "CodeMCP" });
+    expect(titles.get("codemcp.oauth.showClients")).toMatchObject({ title: "Show Authorized MCP Clients", category: "CodeMCP" });
     expect(titles.get("codemcp.oauth.copyUrl")).toMatchObject({ title: "Copy OAuth MCP URL", category: "CodeMCP" });
   });
   it("maps every OAuth action onto a contributed command and nothing else", () => {

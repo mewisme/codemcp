@@ -124,7 +124,7 @@ export function grantItem(g: OAuthGrant, st: UiState): Item {
     tr("Connected {0} · last used {1} · expires {2}", ago(st.now - g.createdMs), g.lastUsedMs === null ? tr("never") : ago(st.now - g.lastUsedMs), g.expiresMs === null ? tr("never") : until(g.expiresMs, st.now)),
     ...(g.workspace !== undefined ? [other ? tr("Approved for a different workspace than the active one: its calls are refused here.") : tr("Approved for the active workspace.")] : []),
   ];
-  const actions: Button[] = g.status === "active" ? [{ label: tr("Revoke…"), icon: "trash", action: "oauth.revoke", target: g.id, danger: true }] : [];
+  const actions: Button[] = g.status === "active" ? [{ label: tr("Revoke"), icon: "trash", action: "oauth.revoke", target: g.id, danger: true }] : [];
   return { id: `grant.${g.id}`, title: shown(g.clientDisplay, 80), subtitle: shown(identityLabel(g.identity, hostOf(g)), 120), status, meta, ...(actions.length ? { actions } : {}) };
 }
 
@@ -150,7 +150,7 @@ export function authorizedClients(st: UiState): Block[] {
   }
   const active = st.oauth?.grants.active ?? page.grants.filter((g) => g.status === "active").length;
   blocks.push({ t: "text", small: true, text: reconnectGuidance() });
-  if (page.total > 0) blocks.push({ t: "buttons", label: tr("Authorized clients actions"), items: [{ label: tr("Revoke all…"), icon: "trash", action: "oauth.revokeAll", danger: true, ...(active === 0 ? { disabledReason: tr("No client is active.") } : {}) }] });
+  if (page.total > 0) blocks.push({ t: "buttons", label: tr("Authorized clients actions"), items: [{ label: tr("Revoke all"), icon: "trash", action: "oauth.revokeAll", danger: true, ...(active === 0 ? { disabledReason: tr("No client is active.") } : {}) }] });
   return blocks;
 }
 
@@ -190,7 +190,7 @@ function overviewTab(st: UiState, v: OAuthView): Block[] {
   const blocks: Block[] = [];
   const errorText = s?.error ? plain(`${s.error.code}: ${s.error.message}`, 240) : undefined;
   blocks.push({ t: "banner", tone: v.badge.tone, icon: v.badge.icon, title: tr("OAuth: {0}", v.badge.label), text: errorText ?? (s ? `${verdict.discovery} · ${verdict.clients}` : plain(st.oauthError ?? tr("The gateway has not reported the OAuth state yet."), 240)) });
-  if (v.pending > 0) blocks.push({ t: "banner", tone: "warn", icon: "bell", title: v.pending === 1 ? tr("1 connection awaiting your approval") : tr("{0} connections awaiting your approval", v.pending), text: tr("A client asked to connect. You decide in the editor; nothing is approved without you."), actions: [{ label: tr("Review pending connection…"), icon: "bell", action: "oauth.reviewPending", primary: true }] });
+  if (v.pending > 0) blocks.push({ t: "banner", tone: "warn", icon: "bell", title: v.pending === 1 ? tr("1 connection awaiting your approval") : tr("{0} connections awaiting your approval", v.pending), text: tr("A client asked to connect. You decide in the editor; nothing is approved without you."), actions: [{ label: tr("Review pending connection"), icon: "bell", action: "oauth.reviewPending", primary: true }] });
   if (s) {
     blocks.push({ t: "facts", items: [
       { k: tr("Public HTTPS address"), v: s.issuer !== "" ? plain(s.issuer, 200) : tr("Chosen when OAuth is turned on") },
@@ -224,7 +224,7 @@ function configurationTab(st: UiState, v: OAuthView): Block[] {
   const switchable = s !== undefined && s.enabled && (s.ingress === "named" || s.ingress === "quick") && s.available.includes("named");
   blocks.push({ t: "buttons", label: tr("OAuth configuration"), items: [
     ...(switchable ? [{ label: s.ingress === "named" ? tr("Switch to the Quick Tunnel") : tr("Switch to the Named Tunnel"), icon: "arrow-swap", action: "oauth.switchIngress" as const }] : []),
-    { label: s?.ingress === "manual" ? tr("Change my own HTTPS URL…") : tr("Use my own HTTPS URL…"), icon: "link", action: "oauth.setPublicUrl" },
+    { label: s?.ingress === "manual" ? tr("Change my own HTTPS URL") : tr("Use my own HTTPS URL"), icon: "link", action: "oauth.setPublicUrl" },
   ] });
   blocks.push({ t: "text", small: true, text: tr("CodeMCP publishes OAuth for you: through the Named Tunnel when one is set up in OAuth mode, otherwise through a Quick Tunnel it starts when needed. A Quick Tunnel is for development: its address changes whenever it restarts. Use your own HTTPS URL only if you publish CodeMCP yourself; leave it empty to go back to automatic.") });
   return blocks;

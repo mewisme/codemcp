@@ -319,7 +319,7 @@ function fieldNode(form: ResolvedForm, d: Draft, f: ResolvedField): HTMLElement 
     const line = h("div", { class: "secret-line" }, h("span", { class: `badge ${configured ? "ok" : "neutral"}` }, icon(configured ? "pass" : "circle-outline"), h("span", {}, configured ? tr("Stored") : tr("Not stored"))));
     if (pendingRemove) line.append(h("span", { class: "text small" }, tr("It will be removed when you save.")));
     if (configured && !d.pending) {
-      const b = h("button", { type: "button", class: "btn danger", "data-key": `secret-remove:${formId}:${f.id}` }, icon(pendingRemove ? "discard" : "trash"), h("span", {}, pendingRemove ? tr("Keep the stored value") : tr("Remove…")));
+      const b = h("button", { type: "button", class: "btn danger", "data-key": `secret-remove:${formId}:${f.id}` }, icon(pendingRemove ? "discard" : "trash"), h("span", {}, pendingRemove ? tr("Keep the stored value") : tr("Remove")));
       b.addEventListener("click", () => { if (pendingRemove) d.removeSecret.delete(f.id); else { d.removeSecret.add(f.id); secretText.delete(skey(formId, f.id)); } d.status = undefined; env?.changed(); env?.redraw(); });
       fieldControl.append(b);
     }

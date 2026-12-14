@@ -239,7 +239,7 @@ export async function showClients(d: OAuthFlowDeps): Promise<void> {
   const items: Choice<string>[] = [
     { label: tr("{0} active of {1} shown", active.length, grants.length), description: tr("Choose an active client to revoke it"), separator: true },
     ...grants.map((g) => grantChoice(g, d.now(), here)),
-    ...(active.length > 0 ? [{ label: tr("Revoke all…"), description: tr("Every active client"), detail: tr("You are asked to confirm."), value: "*" }] : []),
+    ...(active.length > 0 ? [{ label: tr("Revoke all"), description: tr("Every active client"), detail: tr("You are asked to confirm."), value: "*" }] : []),
   ];
   const id = await d.ui.choose<string>(tr("CodeMCP: authorized MCP clients"), tr("Choose a client to revoke it (Escape does nothing)"), items);
   if (id === undefined) return;

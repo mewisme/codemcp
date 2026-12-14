@@ -98,9 +98,9 @@ function bunBlocks(f: RuntimesFacts, a: AssetFact, now: number): Block[] {
   const btn = (label: string, icon: string, action: Button["action"], act: keyof AssetFact["can"], extra: Partial<Button> = {}): Button => ({ label, icon, ...(action !== undefined ? { action } : {}), target: a.id, ...extra, ...(reason(act) !== undefined ? { disabledReason: reason(act)! } : {}) });
   blocks.push({ t: "buttons", label: tr("Bun actions"), layout: "equal", items: [
     btn(tr("Retry"), "debug-restart", "runtimes.retry", "retry", { primary: a.state === "failed" || a.state === "cancelled" || a.state === "missing" }),
-    btn(tr("Reinstall…"), "cloud-download", "runtimes.reinstall", "reinstall"),
-    btn(tr("Roll back…"), "history", "runtimes.rollback", "rollback"),
-    btn(tr("Clean up…"), "trash", "runtimes.cleanup", "cleanup", { danger: true }),
+    btn(tr("Reinstall"), "cloud-download", "runtimes.reinstall", "reinstall"),
+    btn(tr("Roll back"), "history", "runtimes.rollback", "rollback"),
+    btn(tr("Clean up"), "trash", "runtimes.cleanup", "cleanup", { danger: true }),
   ] });
   return blocks;
 }
@@ -124,8 +124,8 @@ function pythonBlocks(f: RuntimesFacts): Block[] {
 
 function kernelItems(f: RuntimesFacts): Item[] {
   return f.kernels.map((k: KernelFact): Item => {
-    const stopBtn: Button = { label: tr("Stop…"), icon: "stop-circle", action: "runtimes.stopKernel", target: k.kernelId, danger: true };
-    const resetBtn: Button = { label: tr("Reset…"), icon: "discard", action: "runtimes.resetKernel", target: k.kernelId };
+    const stopBtn: Button = { label: tr("Stop"), icon: "stop-circle", action: "runtimes.stopKernel", target: k.kernelId, danger: true };
+    const resetBtn: Button = { label: tr("Reset"), icon: "discard", action: "runtimes.resetKernel", target: k.kernelId };
     const state: Badge = k.cellRunning ? { label: tr("A cell is running"), tone: "warn", icon: "sync" } : k.state === "starting" ? { label: tr("Starting"), tone: "neutral", icon: "sync" } : { label: tr("Idle"), tone: "ok", icon: "pass" };
     return {
       id: `kernel.${k.kernelId}`,

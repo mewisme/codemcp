@@ -43,7 +43,7 @@ export function workspaceSummary(s: Snapshot): Summary {
   const base = { id: "workspace", title };
   switch (c.state) {
     case "blocked":
-      return { ...base, status: tr("Needs attention"), detail: tr("The active workspace is blocked ({0}). A command that was running may still be changing files; confirm it ended, then reconcile.", c.blockedReason ?? tr("unknown")), tone: "error", health: "blocked", icon: "error", actions: [{ label: tr("Reconcile…"), icon: "debug-restart", action: "workspace.reconcile", primary: true }] };
+      return { ...base, status: tr("Needs attention"), detail: tr("The active workspace is blocked ({0}). A command that was running may still be changing files; confirm it ended, then reconcile.", c.blockedReason ?? tr("unknown")), tone: "error", health: "blocked", icon: "error", actions: [{ label: tr("Reconcile"), icon: "debug-restart", action: "workspace.reconcile", primary: true }] };
     case "transferring":
       return { ...base, status: tr("Handing off…"), detail: tr("The active workspace is moving to another window."), tone: "warn", health: "degraded", icon: "sync", actions: [] };
     case "active":
@@ -60,7 +60,7 @@ export function workspaceSummary(s: Snapshot): Summary {
 export function gatewaySummary(s: Snapshot): Summary {
   const base = { id: "gateway", title: tr("MCP Gateway") };
   const diag: Button = { label: tr("Open diagnostics"), icon: "pulse", route: "diagnostics", primary: true };
-  const restart: Button = { label: tr("Restart gateway…"), icon: "debug-restart", action: "gateway.restart", danger: true };
+  const restart: Button = { label: tr("Restart gateway"), icon: "debug-restart", action: "gateway.restart", danger: true };
   if (s.companion.state !== "connected") {
     const what = s.companion.state === "connecting" ? undefined : s.companion.reason;
     return s.companion.state === "connecting"
@@ -183,8 +183,8 @@ export function agentSummary(r: AgentRow, now: number): AgentSummary {
   const open: Button = { label: tr("Open chat"), icon: "comment-discussion", action: "agent.openChat", target: r.agentId, primary: true };
   const paste: Button = { label: tr("Paste reply"), icon: "arrow-down", action: "agent.pasteReply", target: r.agentId, primary: true };
   const view: Button = { label: tr("View result"), icon: "eye", action: "ui.agent.select", target: r.agentId };
-  const cancel: Button = { label: tr("Cancel task…"), icon: "stop-circle", action: "agent.cancel", target: r.agentId, danger: true };
-  const again: Button = { label: tr("Start again…"), icon: "debug-restart", action: "agent.revive", target: r.agentId };
+  const cancel: Button = { label: tr("Cancel task"), icon: "stop-circle", action: "agent.cancel", target: r.agentId, danger: true };
+  const again: Button = { label: tr("Start again"), icon: "debug-restart", action: "agent.revive", target: r.agentId };
   const pName = providerName(r.provider);
   const base = { id: `agent.${r.agentId}`, title: taskTitle(r), agentId: r.agentId, provider: r.provider, providerName: pName, purpose: taskTitle(r), updated: t, attempt: r.attempt ?? 1, hasResult: r.resultJson !== undefined && r.resultJson !== null, ...(mode ? { mode } : {}), ...(r.parentId ? { parentId: r.parentId } : {}) };
   const msg = r.statusMessage ? safe(r.statusMessage, 200) : undefined;
@@ -230,7 +230,7 @@ export function localSummary(s: Snapshot, g: Summary = gatewaySummary(s)): Summa
   const stale = lh?.stale === true ? ` ${tr("Last known: the gateway did not answer.")}` : "";
   const turnOn: Button = { label: tr("Turn on"), icon: "play", action: "localHttp.enable", primary: true };
   const turnOff: Button = { label: tr("Turn off"), icon: "debug-stop", action: "localHttp.disable" };
-  const copy = (reason: string | undefined): Button => ({ label: tr("Copy connection…"), icon: "link", action: "gateway.copyConnection", ...(reason !== undefined ? { disabledReason: reason } : { primary: true }) });
+  const copy = (reason: string | undefined): Button => ({ label: tr("Copy connection"), icon: "link", action: "gateway.copyConnection", ...(reason !== undefined ? { disabledReason: reason } : { primary: true }) });
   if (actual?.enabled === true) {
     if (lh && !lh.enabled) return { ...base, status: tr("Turning off…"), detail: `${tr("The setting is off; the gateway is closing the endpoint.")}${stale}`, tone: "warn", health: "degraded", icon: "sync", actions: [copy(tr("Turn on Local MCP HTTP first."))] };
     return { ...base, status: tr("On (this machine only)"), detail: `${tr("Loopback only, protected by a random bearer token that changes each time it is turned on.")}${stale}`, tone: "ok", health: "connected", icon: "pass-filled", actions: [copy(lh?.descriptorPresent === false ? tr("The gateway has not published its endpoint yet.") : undefined), turnOff] };
@@ -250,10 +250,10 @@ export function connectionSummaries(s: Snapshot): Summary[] {
     const o = s.openai;
     const h = openaiHealth(o);
     const s0: Omit<Summary, "status" | "tone" | "health" | "icon" | "actions"> = { id: "openai", title: tr("OpenAI Secure Tunnel"), detail: safe(h.detail, 200) };
-    if (!o.enabled && !(o.hasCredential && o.tunnelId)) out.push({ ...s0, status: tr("Not set up"), tone: "neutral", health: "notConfigured", icon: "gear", actions: [{ label: tr("Set ID and API key…"), icon: "key", action: "openai.setCredential", primary: true }] });
+    if (!o.enabled && !(o.hasCredential && o.tunnelId)) out.push({ ...s0, status: tr("Not set up"), tone: "neutral", health: "notConfigured", icon: "gear", actions: [{ label: tr("Set ID and API key"), icon: "key", action: "openai.setCredential", primary: true }] });
     else if (!o.enabled) out.push({ ...s0, status: tr("Off"), tone: "neutral", health: "inactive", icon: "circle-outline", actions: [{ label: tr("Turn on"), icon: "play", action: "openai.enable", primary: true }, { label: tr("Remove API key"), icon: "trash", action: "openai.removeCredential", danger: true }] });
-    else if (o.state === "authFailed") out.push({ ...s0, status: tr("Credentials rejected"), tone: "error", health: "blocked", icon: "error", actions: [{ label: tr("Update API key…"), icon: "key", action: "openai.setCredential", primary: true }, { label: tr("Turn off"), icon: "debug-stop", action: "openai.disable" }] });
-    else if (o.blocker) out.push({ ...s0, status: tr("Needs attention"), tone: "error", health: "blocked", icon: "error", actions: [{ label: tr("Set ID and API key…"), icon: "key", action: "openai.setCredential", primary: true }, { label: tr("Turn off"), icon: "debug-stop", action: "openai.disable" }] });
+    else if (o.state === "authFailed") out.push({ ...s0, status: tr("Credentials rejected"), tone: "error", health: "blocked", icon: "error", actions: [{ label: tr("Update API key"), icon: "key", action: "openai.setCredential", primary: true }, { label: tr("Turn off"), icon: "debug-stop", action: "openai.disable" }] });
+    else if (o.blocker) out.push({ ...s0, status: tr("Needs attention"), tone: "error", health: "blocked", icon: "error", actions: [{ label: tr("Set ID and API key"), icon: "key", action: "openai.setCredential", primary: true }, { label: tr("Turn off"), icon: "debug-stop", action: "openai.disable" }] });
     else if (o.state === "connected") out.push({ ...s0, status: tr("Connected"), tone: "ok", health: "connected", icon: "pass-filled", actions: [{ label: tr("Test"), icon: "beaker", action: "openai.test" }, { label: tr("Reconnect"), icon: "debug-restart", action: "openai.reconnect" }, { label: tr("Turn off"), icon: "debug-stop", action: "openai.disable" }] });
     else out.push({ ...s0, status: o.state === "reconnecting" ? tr("Reconnecting…") : tr("Connecting…"), tone: "warn", health: "degraded", icon: "sync", actions: [{ label: tr("Test"), icon: "beaker", action: "openai.test" }, { label: tr("Turn off"), icon: "debug-stop", action: "openai.disable" }] });
   }
@@ -261,15 +261,15 @@ export function connectionSummaries(s: Snapshot): Summary[] {
     const c = s.cloudflare;
     const nh = cloudflareNamedHealth(c);
     const n0: Omit<Summary, "status" | "tone" | "health" | "icon" | "actions"> = { id: "cloudflare-named", title: tr("Cloudflare Named Tunnel"), detail: safe(nh.detail, 200) };
-    if (!c.namedEnabled && !c.hasNamedToken) out.push({ ...n0, status: tr("Not set up"), tone: "neutral", health: "notConfigured", icon: "gear", actions: [{ label: tr("Set tunnel token…"), icon: "key", action: "cloudflare.setNamedToken", primary: true }] });
-    else if (!c.namedEnabled) out.push({ ...n0, status: tr("Off"), tone: "neutral", health: "inactive", icon: "circle-outline", actions: [{ label: tr("Turn on…"), icon: "play", action: "cloudflare.named.enable", primary: true }, { label: tr("Remove token"), icon: "trash", action: "cloudflare.removeNamedToken", danger: true }] });
-    else if (c.blocker) out.push({ ...n0, status: tr("Needs attention"), tone: "error", health: "blocked", icon: "error", actions: [{ label: tr("Set tunnel token…"), icon: "key", action: "cloudflare.setNamedToken", primary: true }, { label: tr("Open settings"), icon: "gear", action: "settings.open" }, { label: tr("Turn off"), icon: "debug-stop", action: "cloudflare.named.disable" }] });
+    if (!c.namedEnabled && !c.hasNamedToken) out.push({ ...n0, status: tr("Not set up"), tone: "neutral", health: "notConfigured", icon: "gear", actions: [{ label: tr("Set tunnel token"), icon: "key", action: "cloudflare.setNamedToken", primary: true }] });
+    else if (!c.namedEnabled) out.push({ ...n0, status: tr("Off"), tone: "neutral", health: "inactive", icon: "circle-outline", actions: [{ label: tr("Turn on"), icon: "play", action: "cloudflare.named.enable", primary: true }, { label: tr("Remove token"), icon: "trash", action: "cloudflare.removeNamedToken", danger: true }] });
+    else if (c.blocker) out.push({ ...n0, status: tr("Needs attention"), tone: "error", health: "blocked", icon: "error", actions: [{ label: tr("Set tunnel token"), icon: "key", action: "cloudflare.setNamedToken", primary: true }, { label: tr("Open settings"), icon: "gear", action: "settings.open" }, { label: tr("Turn off"), icon: "debug-stop", action: "cloudflare.named.disable" }] });
     else {
       const reconnect: Button = { label: tr("Reconnect"), icon: "debug-restart", action: "cloudflare.named.reconnect" };
       const off: Button = { label: tr("Turn off"), icon: "debug-stop", action: "cloudflare.named.disable" };
       const st = c.named.state;
       if (nh.health === "connected") out.push({ ...n0, status: tr("Ready"), tone: "ok", health: "connected", icon: "pass-filled", actions: [reconnect, off] });
-      else if (st === "auth_failed") out.push({ ...n0, status: tr("Token refused"), tone: "error", health: "blocked", icon: "error", actions: [{ label: tr("Set tunnel token…"), icon: "key", action: "cloudflare.setNamedToken", primary: true }, off] });
+      else if (st === "auth_failed") out.push({ ...n0, status: tr("Token refused"), tone: "error", health: "blocked", icon: "error", actions: [{ label: tr("Set tunnel token"), icon: "key", action: "cloudflare.setNamedToken", primary: true }, off] });
       else if (st === "failed") out.push({ ...n0, status: tr("Failed"), tone: "error", health: "blocked", icon: "error", actions: [{ ...reconnect, primary: true }, off] });
       else if (st === "waiting_for_remote_config" || st === "ready") out.push({ ...n0, status: tr("Waiting for route"), tone: "warn", health: "degraded", icon: "sync", actions: [reconnect, off] });
       else out.push({ ...n0, status: st === "retrying" ? tr("Reconnecting…") : tr("Connecting…"), tone: "warn", health: "degraded", icon: "sync", actions: [reconnect, off] });
@@ -278,7 +278,7 @@ export function connectionSummaries(s: Snapshot): Summary[] {
     const q0: Omit<Summary, "status" | "tone" | "health" | "icon" | "actions"> = { id: "cloudflare-quick", title: `${tr("Cloudflare Quick Tunnel")}${devOnlySuffix()}`, detail: safe(qh.detail, 200) };
     out.push(c.quick.configured
       ? { ...q0, status: qh.health === "connected" ? tr("Running (public URL)") : qh.health === "blocked" ? tr("Error") : tr("Starting…"), tone: qh.health === "blocked" ? "error" : "warn", health: qh.health, icon: "globe", actions: [{ label: tr("Stop"), icon: "debug-stop", action: "cloudflare.stopQuick", primary: true }] }
-      : { ...q0, status: tr("Not running"), tone: "neutral", health: "inactive", icon: "circle-outline", actions: [{ label: tr("Start…"), icon: "play", action: "cloudflare.startQuick" }] });
+      : { ...q0, status: tr("Not running"), tone: "neutral", health: "inactive", icon: "circle-outline", actions: [{ label: tr("Start"), icon: "play", action: "cloudflare.startQuick" }] });
   }
   return out;
 }

@@ -28,7 +28,7 @@ const hasTerminal = (r: OperationRow): boolean => r.kind === "process" || r.kind
 const groupOf = (r: OperationRow): "active" | "ended" | "unknown" => (r.unknown ? "unknown" : r.terminal ? "ended" : "active");
 
 function stopButton(r: OperationRow): Button {
-  const b: Button = { label: tr("Stop…"), icon: "stop-circle", action: "operation.stop", target: r.id, danger: true };
+  const b: Button = { label: tr("Stop"), icon: "stop-circle", action: "operation.stop", target: r.id, danger: true };
   if (!r.canStop) b.disabledReason = r.stopReason ?? tr("CodeMCP cannot stop this.");
   return b;
 }
@@ -57,7 +57,7 @@ function detailBlocks(r: OperationRow, st: UiState): Block[] {
   const log = logOf(st.logs?.logs, r);
   if (log) actions.push(openLogButton(log));
   if (actions.length > 0) blocks.push({ t: "buttons", label: tr("Operation actions"), layout: "fluid", items: actions });
-  if (r.unknown) blocks.push({ t: "text", tone: "error", text: tr("CodeMCP lost track of how this ended. Check it yourself, outside CodeMCP. Only then use Reconcile workspace…, which asks you to confirm.") });
+  if (r.unknown) blocks.push({ t: "text", tone: "error", text: tr("CodeMCP lost track of how this ended. Check it yourself, outside CodeMCP. Only then use Reconcile workspace, which asks you to confirm.") });
   return blocks;
 }
 
@@ -77,9 +77,9 @@ export function operationsPage(st: UiState, v: ViewState): Block[] {
     if (view.quiescing) blocks.push({ t: "banner", tone: "warn", icon: "watch", title: tr("CodeMCP is winding down"), text: tr("It accepts no new changes or commands while it stops the running work.") });
     if (!view.hostAnswered) blocks.push({ t: "banner", tone: "warn", icon: "warning", title: tr("The workspace host did not answer"), text: tr("Processes, tests, debug sessions and chat tasks may be missing from this list. Only tool calls recorded by the gateway are certain.") });
     if (view.total > view.rows.length) blocks.push({ t: "banner", tone: "warn", icon: "list-flat", title: tr("Only part of the list is shown"), text: tr("{0} of {1} operations are listed. Counts and Deactivate checks still cover all of them.", view.rows.length, view.total) });
-    if (view.unknown > 0) blocks.push({ t: "banner", tone: "error", icon: "question", title: view.unknown === 1 ? tr("1 operation has an unknown outcome") : tr("{0} operations have an unknown outcome", view.unknown), text: tr("CodeMCP lost track of how these ended, for example because the editor closed while they ran. It cannot tell whether files changed or a command is still running. Check them yourself outside CodeMCP; reconciling afterwards is your statement that you did. It lists these operations first and asks you to confirm."), actions: [{ label: tr("Reconcile workspace…"), icon: "debug-restart", action: "workspace.reconcile", danger: true }] });
+    if (view.unknown > 0) blocks.push({ t: "banner", tone: "error", icon: "question", title: view.unknown === 1 ? tr("1 operation has an unknown outcome") : tr("{0} operations have an unknown outcome", view.unknown), text: tr("CodeMCP lost track of how these ended, for example because the editor closed while they ran. It cannot tell whether files changed or a command is still running. Check them yourself outside CodeMCP; reconciling afterwards is your statement that you did. It lists these operations first and asks you to confirm."), actions: [{ label: tr("Reconcile workspace"), icon: "debug-restart", action: "workspace.reconcile", danger: true }] });
     const holder = st.snapshot.coordination.role === "holder";
-    const stopAll: Button = { label: tr("Stop & Deactivate…"), icon: "circle-slash", action: "operations.stopEligibleAndDeactivate", primary: view.eligible > 0 };
+    const stopAll: Button = { label: tr("Stop & Deactivate"), icon: "circle-slash", action: "operations.stopEligibleAndDeactivate", primary: view.eligible > 0 };
     const why = !holder ? tr("This window is not the active workspace.")
       : view.blocking === 0 ? tr("Nothing blocks Deactivate; use Deactivate.")
       : view.eligible === 0 ? tr("None of the {0} blocking operations can be stopped by CodeMCP.", view.blocking)

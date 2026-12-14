@@ -243,7 +243,7 @@ describe("authorized clients", () => {
     const r = rig({ grants: [GRANT, { ...GRANT, id: "g-2", clientDisplay: "Old", status: "revoked" }] });
     await showClients(r.d);
     expect(r.asked[0]!.detail).toContain("Acme");
-    expect(r.asked[0]!.detail).toContain("Revoke all…");
+    expect(r.asked[0]!.detail).toContain("Revoke all");
     r.script.choice = "g-2";
     await showClients(r.d);
     expect(r.methods().filter((m) => m === "oauth.revoke")).toEqual([]);

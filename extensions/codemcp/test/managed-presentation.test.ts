@@ -73,16 +73,16 @@ describe("the Managed agents page: setup", () => {
     const st = state({ managed: status({ readiness: READY_ITEMS.filter((r) => r.id !== "connector") }) });
     expect(items(st)[3]!.status).toMatchObject({ label: "Not reported", tone: "neutral" });
   });
-  it("offers Enable… with the terms visible while off, and Disable while on", () => {
+  it("offers Enable with the terms visible while off, and Disable while on", () => {
     const off = page(state({ managed: parseManagedStatus(OFF) }));
-    expect(buttons(off.blocks).map((b) => b.label)).toContain("Enable…");
-    expect(buttons(off.blocks).find((b) => b.label === "Enable…")).toMatchObject({ action: "managed.enable", primary: true });
+    expect(buttons(off.blocks).map((b) => b.label)).toContain("Enable");
+    expect(buttons(off.blocks).find((b) => b.label === "Enable")).toMatchObject({ action: "managed.enable", primary: true });
     expect(allText(off.blocks)).toContain("OpenAI's Terms of Use do not permit automated use of ChatGPT");
     const check = buttons(off.blocks).find((b) => b.label === "Check readiness")!;
     expect(check.disabledReason).toBe("Turn managed agents on first.");
     const running = page(on());
-    expect(buttons(running.blocks).find((b) => b.label === "Disable…")?.action).toBe("managed.disable");
-    expect(buttons(running.blocks).find((b) => b.label === "Enable…")).toBeUndefined();
+    expect(buttons(running.blocks).find((b) => b.label === "Disable")?.action).toBe("managed.disable");
+    expect(buttons(running.blocks).find((b) => b.label === "Enable")).toBeUndefined();
     expect(buttons(running.blocks).find((b) => b.label === "Check readiness")?.disabledReason).toBeUndefined();
   });
   it("shows the settings as one editable form (not as facts plus four native prompts), and keeps Enable and Check readiness as they were", () => {
@@ -91,7 +91,7 @@ describe("the Managed agents page: setup", () => {
     expect(withForm.blocks.some((b) => b.t === "form" && b.form.formId === "managed.config")).toBe(true);
     expect(flat(withForm.blocks).some((b) => b.t === "facts" && b.items.some((i) => i.k === "Connector"))).toBe(false);
     const labels = buttons(withForm.blocks).map((b) => b.label);
-    expect(labels).toEqual(expect.arrayContaining(["Disable…", "Check readiness"]));
+    expect(labels).toEqual(expect.arrayContaining(["Disable", "Check readiness"]));
     for (const gone of ["Set connector…", "Choose browser…", "Chrome profile folder…", "Agents at once…"]) expect(labels).not.toContain(gone);
   });
   it("surfaces a storage error and a storage reset as banners", () => {
@@ -102,7 +102,7 @@ describe("the Managed agents page: setup", () => {
   it("says why the page is empty when the gateway could not answer", () => {
     const p = page(state({ managedError: "the gateway sent a managed agents state this editor could not read" }));
     expect(allText(p.blocks)).toContain("could not read");
-    expect(buttons(p.blocks).map((b) => b.label)).not.toContain("Enable…");
+    expect(buttons(p.blocks).map((b) => b.label)).not.toContain("Enable");
   });
 });
 
@@ -197,14 +197,14 @@ describe("the details of one agent", () => {
     expect(buttons(bs).find((b) => b.label === "Copy result")).toBeUndefined();
   });
   it("offers only the actions that are valid: Cancel while it is not over, Copy result only with a result, Open in Operations always", () => {
-    const labels = (st: ReturnType<typeof state>) => buttons(detailOf(st)).map((b) => b.label).filter((l) => ["Cancel agent…", "Copy result", "Open in Operations"].includes(l));
-    expect(labels(on())).toEqual(["Cancel agent…", "Open in Operations"]);
+    const labels = (st: ReturnType<typeof state>) => buttons(detailOf(st)).map((b) => b.label).filter((l) => ["Cancel agent", "Copy result", "Open in Operations"].includes(l));
+    expect(labels(on())).toEqual(["Cancel agent", "Open in Operations"]);
     expect(labels(completed())).toEqual(["Copy result", "Open in Operations"]);
-    expect(labels(on({}, rows(agent({ state: "idle", result: RESULT }))))).toEqual(["Cancel agent…", "Copy result", "Open in Operations"]);
-    const cancel = buttons(detailOf(on())).find((b) => b.label === "Cancel agent…")!;
+    expect(labels(on({}, rows(agent({ state: "idle", result: RESULT }))))).toEqual(["Cancel agent", "Copy result", "Open in Operations"]);
+    const cancel = buttons(detailOf(on())).find((b) => b.label === "Cancel agent")!;
     expect(cancel).toMatchObject({ action: "managed.cancel", target: "magent-0001", danger: true });
     expect(buttons(detailOf(on())).find((b) => b.label === "Open in Operations")).toMatchObject({ route: "operations" });
-    for (const s of MANAGED_STATES.filter((x) => STATE_INFO[x].terminal)) expect(labels(on({}, rows(agent({ state: s })))), s).not.toContain("Cancel agent…");
+    for (const s of MANAGED_STATES.filter((x) => STATE_INFO[x].terminal)) expect(labels(on({}, rows(agent({ state: s })))), s).not.toContain("Cancel agent");
   });
   it("offers no Retry or Send: the parent controls those", () => {
     const text = buttons(detailOf(on())).map((b) => b.label.toLowerCase()).join(" ");
@@ -293,8 +293,8 @@ describe("the commands", () => {
   it("contributes the six managed-agent commands with plain titles, plus the settings the page buttons reach", () => {
     for (const c of ["enable", "disable", "check", "showAgents", "cancel", "configureConnector"]) expect(contributed.has(`codemcp.managed.${c}`), c).toBe(true);
     for (const c of ["chooseBrowser", "setProfile", "setMaxAgents", "copyResult"]) expect(contributed.has(`codemcp.managed.${c}`), c).toBe(true);
-    expect(contributed.get("codemcp.managed.enable")).toBe("Enable Managed Agents…");
-    expect(contributed.get("codemcp.managed.cancel")).toBe("Cancel Managed Agent…");
+    expect(contributed.get("codemcp.managed.enable")).toBe("Enable Managed Agents");
+    expect(contributed.get("codemcp.managed.cancel")).toBe("Cancel Managed Agent");
   });
   it("reaches only contributed managed commands from the page", () => {
     const managed = Object.entries(ACTIONS).flatMap(([id, spec]) => (id.startsWith("managed.") && spec.kind === "command" ? [spec.command] : []));

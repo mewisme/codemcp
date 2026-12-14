@@ -34,10 +34,10 @@ export function registerManagement(context: vscode.ExtensionContext, d: ManageDe
     const list = (await mem("list", { limit: 100 }))["memories"] as Mem[];
     type Item = vscode.QuickPickItem & { action: "add" | "export" | "import" | "adopt" | "mem"; m?: Mem };
     const items: Item[] = [
-      { label: tr("$(add) Add a memory…"), action: "add" },
-      { label: tr("$(export) Export memory to a file…"), action: "export" },
-      { label: tr("$(cloud-download) Import memory from a file…"), action: "import" },
-      { label: tr("$(history) Adopt memory from another workspace's database…"), action: "adopt" },
+      { label: tr("$(add) Add a memory"), action: "add" },
+      { label: tr("$(export) Export memory to a file"), action: "export" },
+      { label: tr("$(cloud-download) Import memory from a file"), action: "import" },
+      { label: tr("$(history) Adopt memory from another workspace's database"), action: "adopt" },
       { label: "", kind: vscode.QuickPickItemKind.Separator, action: "mem" },
       ...list.map((m): Item => ({ label: `${m.verified ? "$(verified)" : "$(question)"} ${m.text.replace(/\s+/g, " ").slice(0, 80)}`, description: `${m.scope} · ${m.kind}`, detail: `${m.verified ? tr("verified by you") : tr("UNVERIFIED claim from {0} ({1}), confidence {2}", m.source, m.principal, m.confidence)} · ${new Date(m.createdAtUnixMs).toLocaleString()}`, action: "mem", m })),
     ];

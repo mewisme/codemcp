@@ -86,7 +86,7 @@ function setup(st: UiState, s: ManagedStatus, forms: Forms): Block[] {
   if (form) blocks.push({ t: "form", form });
   const check: Button = { label: tr("Check readiness"), icon: "beaker", action: "managed.check", ...(s.enabled ? { primary: !s.ready } : { disabledReason: tr("Turn managed agents on first.") }) };
   blocks.push({ t: "buttons", label: tr("Managed agents setup"), items: [
-    s.enabled ? { label: tr("Disable…"), icon: "debug-stop", action: "managed.disable" } : { label: tr("Enable…"), icon: "play", action: "managed.enable", primary: true },
+    s.enabled ? { label: tr("Disable"), icon: "debug-stop", action: "managed.disable" } : { label: tr("Enable"), icon: "play", action: "managed.enable", primary: true },
     check,
   ] });
   if (!s.enabled) blocks.push({ t: "banner", tone: "warn", icon: "warning", title: tr("Before you turn it on"), text: managedTerms() });
@@ -209,7 +209,7 @@ function detail(a: ManagedAgent, st: UiState): Block[] {
     reply === null || replyText === undefined ? { t: "text", small: true, text: tr("No reply has been read from the page.") } : { t: "pre", label: tr("Last visible ChatGPT reply"), text: replyText.text },
   ] });
   const actions: Button[] = [
-    ...(canCancel(a.state) ? [{ label: tr("Cancel agent…"), icon: "stop-circle", action: "managed.cancel" as const, target: a.id, danger: true }] : []),
+    ...(canCancel(a.state) ? [{ label: tr("Cancel agent"), icon: "stop-circle", action: "managed.cancel" as const, target: a.id, danger: true }] : []),
     ...(a.result !== null ? [{ label: tr("Copy result"), icon: "copy", action: "managed.copyResult" as const, target: a.id }] : []),
     { label: tr("Open in Operations"), icon: "pulse", route: "operations" as const },
   ];
