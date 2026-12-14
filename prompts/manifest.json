@@ -1,6 +1,6 @@
 {
   "schema": 1,
-  "digest": "07e9f69e93f68068102cf6a227b6af9b5df55f0b43e770da616ec15c254df5fd",
+  "digest": "6a79e8a093bd1c68fe43413ca680343fa1a6d90ad42b971ba115710080435fe6",
   "tools": [
     {
       "name": "agent_cancel",
@@ -454,8 +454,8 @@
     },
     {
       "name": "run_command",
-      "revision": "0ad338dfee4a53ec5959006e1fc88722f6544befc6aba7f7e0c62ed0e5f1ed95",
-      "bytes": 632
+      "revision": "86737acc8ae6876af189865f7d432a8735e81042a093219f4f4217b3a6abfbea",
+      "bytes": 898
     },
     {
       "name": "search_text",
@@ -954,8 +954,8 @@
         "operations/lifecycle"
       ],
       "template": false,
-      "revision": "7e93087aaca3279e13160cf62f2d563ccba21e8b50972025ba2f6cc328890f9c",
-      "bytes": 9202
+      "revision": "d401f86d3e7dfa496c5736c6f9ba07e7f72735b031800e0d0db533f8a687f6a3",
+      "bytes": 9395
     },
     {
       "id": "processes/tests",

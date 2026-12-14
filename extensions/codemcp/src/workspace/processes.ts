@@ -51,6 +51,8 @@ export interface StartOptions {
   spill?: ArtifactWriter | undefined;
   /** Engine for the command text; native when absent. */
   backend?: ShellBackend;
+  /** With `native`: the automatic shell order instead of `ComSpec`. */
+  fallback?: boolean;
   workerBinary?: string | undefined;
   /** Where the run's complete masked output goes. The supervisor sets its ref to the record id and ends it exactly once. */
   log?: LogHandle | undefined;
@@ -134,7 +136,7 @@ export class ProcessSupervisor {
       o.terminal?.write(chunk.replace(/\r?\n/g, "\r\n"));
     };
     const run = this.deps.run ?? runCommand;
-    const done = run({ command: o.command, cwd: o.cwd, timeoutMs: o.timeoutMs, signal: abort.signal, ...(o.backend ? { backend: o.backend } : {}), ...(o.workerBinary ? { workerBinary: o.workerBinary } : {}), onData, onSpawn: (pid) => { record.pid = pid; }, onTermination: (t) => { record.termination = t; } }).then(
+    const done = run({ command: o.command, cwd: o.cwd, timeoutMs: o.timeoutMs, signal: abort.signal, ...(o.backend ? { backend: o.backend } : {}), ...(o.fallback ? { fallback: true } : {}), ...(o.workerBinary ? { workerBinary: o.workerBinary } : {}), onData, onSpawn: (pid) => { record.pid = pid; }, onTermination: (t) => { record.termination = t; } }).then(
       (r) => {
         record.exitCode = r.exitCode;
         record.signal = r.signal;

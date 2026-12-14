@@ -60,7 +60,7 @@ const pages = async (caller: string, id: string, limit: number): Promise<{ text:
 
 describe("run_command output", () => {
   it("keeps small output inline and stores nothing", async () => {
-    const r = await run("run_command", "alice", { command: node("console.log('hello')") });
+    const r = await run("run_command", "alice", { shell: "native", command: node("console.log('hello')") });
     expect(r.structuredContent!["artifact"]).toBeUndefined();
     expect(store.stats().artifacts).toBe(0);
   });
@@ -70,7 +70,7 @@ describe("run_command output", () => {
     const script = "const line=String.fromCodePoint(233,128512)+' line '; for(let i=0;i<30000;i++) console.log(i+' '+line); console.log('TOKEN=s3cr3t-value-0123456789')";
     process.env["CODEMCP_TEST_API_KEY"] = "s3cr3t-value-0123456789";
     try {
-      const r = await run("run_command", "alice", { command: node(script), timeoutMs: 60_000 });
+      const r = await run("run_command", "alice", { shell: "native", command: node(script), timeoutMs: 60_000 });
       const sc = r.structuredContent as { truncated: boolean; totalBytes: number; exitCode: number; artifact: { id: string; complete: boolean; state: string; bytes: number } };
       expect(sc.exitCode).toBe(0);
       expect(sc.truncated).toBe(true);
@@ -94,7 +94,7 @@ describe("run_command output", () => {
     process.env["CODEMCP_TEST_API_KEY"] = secret;
     try {
       const script = `const s=${JSON.stringify(secret)}; console.log('x'.repeat(300000)); const h=Math.floor(s.length/2); process.stdout.write('A'+s.slice(0,h)); setTimeout(()=>console.log(s.slice(h)),150)`;
-      const r = await run("run_command", "alice", { command: node(script), timeoutMs: 60_000 });
+      const r = await run("run_command", "alice", { shell: "native", command: node(script), timeoutMs: 60_000 });
       const id = (r.structuredContent as { artifact: { id: string } }).artifact.id;
       const { text } = await pages("alice", id, 1000);
       expect(text).not.toContain(secret);
@@ -109,7 +109,7 @@ describe("run_command output", () => {
     writeFileSync(join(base, "file-not-dir"), "x"); // a file where the directory must be: storage is unavailable
     store = failing;
     const script = "for(let i=0;i<20000;i++) console.log('line '+i+' '+'y'.repeat(30)); process.exitCode=3"; // not process.exit: on POSIX it drops output still queued in the pipe
-    const r = await run("run_command", "alice", { command: node(script), timeoutMs: 60_000 });
+    const r = await run("run_command", "alice", { shell: "native", command: node(script), timeoutMs: 60_000 });
     const sc = r.structuredContent as { exitCode: number; truncated: boolean; artifact: { state: string } };
     expect(sc.exitCode).toBe(3);
     expect(sc.truncated).toBe(true);
@@ -120,7 +120,7 @@ describe("run_command output", () => {
 
 describe("access", () => {
   const make = async (caller = "alice"): Promise<string> => {
-    const r = await run("run_command", caller, { command: node(`for(let i=0;i<12000;i++) console.log('row '+i+' '+'z'.repeat(40))`), timeoutMs: 60_000 });
+    const r = await run("run_command", caller, { shell: "native", command: node(`for(let i=0;i<12000;i++) console.log('row '+i+' '+'z'.repeat(40))`), timeoutMs: 60_000 });
     return (r.structuredContent as { artifact: { id: string } }).artifact.id;
   };
 
@@ -240,7 +240,7 @@ describe("limits and lifecycle", () => {
 
 describe("background processes", () => {
   it("links the artifact from the process record once the output outgrew memory", async () => {
-    const r = await run("process_start", "alice", { command: node(`for(let i=0;i<9000;i++) console.log('p '+i+' '+'w'.repeat(60))`) });
+    const r = await run("process_start", "alice", { shell: "native", command: node(`for(let i=0;i<9000;i++) console.log('p '+i+' '+'w'.repeat(60))`) });
     const id = (r.structuredContent as { processId: string }).processId;
     for (let i = 0; i < 200; i++) {
       const s = await run("process_status", "alice", { processId: id });

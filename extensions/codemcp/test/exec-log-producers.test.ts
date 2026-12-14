@@ -103,7 +103,7 @@ describe("run_command log", () => {
   it("records a real child's output with tagged streams, a masked title, the call as reference and the terminal's status", async () => {
     const store = new ExecLogStore(logDir());
     const cmd = script("rc.js", "console.log('hello'); console.error('oops'); process.exitCode = 3;") + ` ${SECRET}`;
-    const r = await CATALOG["run_command"]!.run({ command: cmd }, ctxWith({ execLog: store }), env("op-rc"));
+    const r = await CATALOG["run_command"]!.run({ shell: "native", command: cmd }, ctxWith({ execLog: store }), env("op-rc"));
     expect(r.structuredContent["exitCode"]).toBe(3);
     const [info] = store.list();
     expect(info).toMatchObject({ source: "command", ref: "op-rc", operationId: "op-rc", generation: 1, state: "ended", status: "exit code 3" });
@@ -116,9 +116,9 @@ describe("run_command log", () => {
   it("ends a timed-out run as timed out and a cancelled run with its error code, once each", async () => {
     const store = new ExecLogStore(logDir());
     const hang = script("hang.js", "console.log('started'); setInterval(() => {}, 1000);");
-    await CATALOG["run_command"]!.run({ command: hang, timeoutMs: 1000 }, ctxWith({ execLog: store }), env("op-to"));
+    await CATALOG["run_command"]!.run({ shell: "native", command: hang, timeoutMs: 1000 }, ctxWith({ execLog: store }), env("op-to"));
     const stop = new AbortController();
-    const p = CATALOG["run_command"]!.run({ command: hang }, ctxWith({ execLog: store, signal: stop.signal }), env("op-cancel"));
+    const p = CATALOG["run_command"]!.run({ shell: "native", command: hang }, ctxWith({ execLog: store, signal: stop.signal }), env("op-cancel"));
     setTimeout(() => stop.abort(), 500);
     await expect(p).rejects.toMatchObject({ code: "Cancelled" });
     const infos = store.list();
@@ -134,7 +134,7 @@ describe("run_command log", () => {
     try {
       for (const outputMode of ["raw", "auto", "optimized"]) {
         const store = new ExecLogStore(logDir());
-        await CATALOG["run_command"]!.run({ command: big, outputMode }, ctxWith({ execLog: store, artifacts }), env(`op-${outputMode}`));
+        await CATALOG["run_command"]!.run({ shell: "native", command: big, outputMode }, ctxWith({ execLog: store, artifacts }), env(`op-${outputMode}`));
         const text = (await readLog(store, store.list()[0]!.id))!.text;
         const out = lines(text);
         expect(out, outputMode).toHaveLength(3000);
@@ -150,9 +150,9 @@ describe("run_command log", () => {
     const cmd = script("same.js", "console.log('x'); process.exitCode = 2;");
     const shape = (r: ToolResult): unknown => ({ ...r.structuredContent, durationMs: 0 });
     const store = new ExecLogStore(logDir());
-    const on = await CATALOG["run_command"]!.run({ command: cmd }, ctxWith({ execLog: store }), env("op-on"));
-    const off = await CATALOG["run_command"]!.run({ command: cmd }, ctxWith({ execLog: new ExecLogStore(logDir(), { enabled: () => false }) }), env("op-off"));
-    const none = await CATALOG["run_command"]!.run({ command: cmd }, ctxWith({}), env("op-none"));
+    const on = await CATALOG["run_command"]!.run({ shell: "native", command: cmd }, ctxWith({ execLog: store }), env("op-on"));
+    const off = await CATALOG["run_command"]!.run({ shell: "native", command: cmd }, ctxWith({ execLog: new ExecLogStore(logDir(), { enabled: () => false }) }), env("op-off"));
+    const none = await CATALOG["run_command"]!.run({ shell: "native", command: cmd }, ctxWith({}), env("op-none"));
     expect(shape(off)).toEqual(shape(on));
     expect(shape(none)).toEqual(shape(on));
     // the log and the terminal do not depend on each other
@@ -231,7 +231,7 @@ describe("process_start / test_run supervisor log", () => {
   it("ends the log of a process_start that throws before anything started", async () => {
     const store = new ExecLogStore(logDir());
     const processes = { start: () => { throw new ProtocolError("RateLimited", "too many"); } } as unknown as ProcessSupervisor;
-    await expect(CATALOG["process_start"]!.run({ command: "x" }, ctxWith({ execLog: store, processes }), env("op-ps", "process_start"))).rejects.toMatchObject({ code: "RateLimited" });
+    await expect(CATALOG["process_start"]!.run({ shell: "native", command: "x" }, ctxWith({ execLog: store, processes }), env("op-ps", "process_start"))).rejects.toMatchObject({ code: "RateLimited" });
     expect(store.list()).toHaveLength(1);
     expect(store.list()[0]).toMatchObject({ source: "process", state: "ended", status: "RateLimited" });
   });
@@ -240,8 +240,8 @@ describe("process_start / test_run supervisor log", () => {
     const store = new ExecLogStore(logDir());
     const ctx = ctxWith({ execLog: store });
     const cmd = script("t.js", "console.log('ran');");
-    const p = await CATALOG["process_start"]!.run({ command: cmd }, ctx, env("op-p", "process_start"));
-    const t = await CATALOG["test_run"]!.run({ command: cmd, wait: true }, ctx, env("op-t", "test_run"));
+    const p = await CATALOG["process_start"]!.run({ shell: "native", command: cmd }, ctx, env("op-p", "process_start"));
+    const t = await CATALOG["test_run"]!.run({ shell: "native", command: cmd, wait: true }, ctx, env("op-t", "test_run"));
     void t;
     const pid = String(p.structuredContent["processId"] ?? p.structuredContent["id"]);
     await ctx.processes.finished(env(), pid, 20_000);
@@ -257,7 +257,7 @@ describe("input of every run is logged, masked and first", () => {
   it("by default the input is not recorded: only a note, so a credential the masker does not know never reaches the log", async () => {
     const store = new ExecLogStore(logDir());
     const cmd = script("in0.js", "console.log('out');") + ` --password plainpass1 ${SECRET}`;
-    await CATALOG["run_command"]!.run({ command: cmd }, ctxWith({ execLog: store }), env("op-in0"));
+    await CATALOG["run_command"]!.run({ shell: "native", command: cmd }, ctxWith({ execLog: store }), env("op-in0"));
     const text = (await readLog(store, store.list()[0]!.id))!.text;
     expect(inputs(text)).toEqual(["in  | # input not recorded (logging of input is off)"]);
     expect(text).not.toContain("plainpass1");
@@ -267,7 +267,7 @@ describe("input of every run is logged, masked and first", () => {
   it("run_command with input logging on: the command is the first line, credential arguments and secrets inside it never reach the log", async () => {
     const store = new ExecLogStore(logDir(), { logInput: () => true });
     const cmd = script("in1.js", "console.log('out');") + ` ${SECRET} --password plainpass2`;
-    await CATALOG["run_command"]!.run({ command: cmd }, ctxWith({ execLog: store }), env("op-in"));
+    await CATALOG["run_command"]!.run({ shell: "native", command: cmd }, ctxWith({ execLog: store }), env("op-in"));
     const text = (await readLog(store, store.list()[0]!.id))!.text;
     expect(text).not.toContain(SECRET);
     expect(text).not.toContain("plainpass2");
@@ -279,7 +279,7 @@ describe("input of every run is logged, masked and first", () => {
   it("process_start: input is logged even when the run fails to start, and the log ends with the error", async () => {
     const store = new ExecLogStore(logDir());
     const processes = { start: () => { throw new ProtocolError("RateLimited", "too many"); } } as unknown as ProcessSupervisor;
-    await expect(CATALOG["process_start"]!.run({ command: `echo ${SECRET}` }, ctxWith({ execLog: store, processes }), env("op-f", "process_start"))).rejects.toMatchObject({ code: "RateLimited" });
+    await expect(CATALOG["process_start"]!.run({ shell: "native", command: `echo ${SECRET}` }, ctxWith({ execLog: store, processes }), env("op-f", "process_start"))).rejects.toMatchObject({ code: "RateLimited" });
     const info = store.list()[0]!;
     expect(info.status).toBe("RateLimited");
     const text = (await readLog(store, info.id))!.text;
@@ -289,7 +289,7 @@ describe("input of every run is logged, masked and first", () => {
 
   it("caps a very large input with a visible note", async () => {
     const store = new ExecLogStore(logDir(), { logInput: () => true });
-    await CATALOG["run_command"]!.run({ command: `${node} -e "1" #${"x".repeat(200_000)}` }, ctxWith({ execLog: store }), env("op-big")).catch(() => undefined);
+    await CATALOG["run_command"]!.run({ shell: "native", command: `${node} -e "1" #${"x".repeat(200_000)}` }, ctxWith({ execLog: store }), env("op-big")).catch(() => undefined);
     const text = (await readLog(store, store.list()[0]!.id))!.text;
     expect(text).toContain("# input truncated");
     expect(text.length).toBeLessThan(120_000);

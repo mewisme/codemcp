@@ -625,23 +625,23 @@ describe("write_file, delete_path, rename_path", () => {
 describe("run_command", () => {
   const node = `"${process.execPath}"`;
   it("runs in the root or a validated cwd, shows output in a visible terminal and returns the real exit code", async () => {
-    const r = await run("run_command", { command: `${node} -e "console.log(process.cwd().split(/[\\\\/]/).pop())"`, cwd: "src" });
+    const r = await run("run_command", { shell: "native", command: `${node} -e "console.log(process.cwd().split(/[\\\\/]/).pop())"`, cwd: "src" });
     expect(sc(r)).toMatchObject({ exitCode: 0, timedOut: false, cwd: "src", executionMode: "managed-process-terminal" });
     expect(String(r.content[0]!["text"])).toContain("src");
     const term = editor.terminals.at(-1)!;
     expect(term.title).toContain("CodeMCP:");
     expect(term.output).toContain("$ ");
     expect(term.status).toContain("exit code 0");
-    const bad = await run("run_command", { command: `${node} -e "process.exit(3)"` });
+    const bad = await run("run_command", { shell: "native", command: `${node} -e "process.exit(3)"` });
     expect(sc(bad)["exitCode"]).toBe(3);
     expect(editor.terminals.at(-1)!.status).toContain("exit code 3");
   });
 
   it("tells the terminal how the run ended, correlates it with the call", async () => {
-    const ok = await run("run_command", { command: `${node} -e "1"` });
+    const ok = await run("run_command", { shell: "native", command: `${node} -e "1"` });
     expect(sc(ok)["exitCode"]).toBe(0);
     expect(editor.terminals.at(-1)!).toMatchObject({ outcome: "success", info: { operationId: expect.any(String), callerId: expect.any(String) } });
-    await run("run_command", { command: `${node} -e "process.exit(2)"` });
+    await run("run_command", { shell: "native", command: `${node} -e "process.exit(2)"` });
     expect(editor.terminals.at(-1)!.outcome).toBe("failure");
   });
 
@@ -652,11 +652,11 @@ describe("run_command", () => {
   });
 
   it("refuses a cwd outside the root or that is not a directory", async () => {
-    for (const cwd of ["../outside", "link-out", "notes.md", "missing"]) await expect(run("run_command", { command: "echo x", cwd }), cwd).rejects.toMatchObject({ code: "InvalidRequest" });
+    for (const cwd of ["../outside", "link-out", "notes.md", "missing"]) await expect(run("run_command", { shell: "native", command: "echo x", cwd }), cwd).rejects.toMatchObject({ code: "InvalidRequest" });
   });
 
   it("reports timeouts and cancellation honestly", async () => {
-    const t = await run("run_command", { command: `${node} -e "setInterval(()=>{},1000)"`, timeoutMs: 1000 });
+    const t = await run("run_command", { shell: "native", command: `${node} -e "setInterval(()=>{},1000)"`, timeoutMs: 1000 });
     expect(sc(t)).toMatchObject({ timedOut: true });
     const stop = new AbortController();
     const p = CATALOG["run_command"]!.run({ command: `${node} -e "setInterval(()=>{},1000)"` }, { ...ctx(), signal: stop.signal }, env("run_command", "execute", {}));

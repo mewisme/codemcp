@@ -16,9 +16,16 @@ const result = (structured: Record<string, unknown>, summary: string): ToolResul
 const num = (a: Args, k: string, d: number): number => (typeof a[k] === "number" ? (a[k] as number) : d);
 const str = (a: Args, k: string): string | undefined => (typeof a[k] === "string" ? (a[k] as string) : undefined);
 
-/** `shell: "auto"` currently selects the platform shell; the choice is made here, before anything runs. */
-export function shellBackendOf(a: Args): "native" | "embedded" {
-  return a["shell"] === "embedded" ? "embedded" : "native";
+/**
+ * The engine for the command text, chosen here before anything runs. `embedded` and `native` are explicit. Absent or `auto`
+ * prefers the bundled bash engine; only a host without the shell worker falls back to the platform shells (`fallback`: PowerShell 7,
+ * Windows PowerShell, cmd.exe on Windows).
+ */
+export function shellBackendOf(a: Args, workerAvailable: boolean): { backend: "native" | "embedded"; fallback: boolean } {
+  const s = a["shell"];
+  if (s === "embedded") return { backend: "embedded", fallback: false };
+  if (s === "native") return { backend: "native", fallback: false };
+  return workerAvailable ? { backend: "embedded", fallback: false } : { backend: "native", fallback: true };
 }
 
 const DEFAULT_TIMEOUT_MS = 120_000;
@@ -45,13 +52,13 @@ async function start(a: Args, c: ToolCtx, env: ExecutionEnvelope, kind: "process
   const remaining = Math.max(1000, env.deadlineUnixMs - Date.now() - 2000);
   const timeoutMs = Math.min(num(a, "timeoutMs", DEFAULT_TIMEOUT_MS), 60 * 60_000);
   void remaining; // a background run outlives the call that started it; only a waiting call is bounded by the deadline
-  const backend = shellBackendOf(a);
+  const { backend, fallback } = shellBackendOf(a, c.shellWorker !== undefined);
   if (backend === "embedded" && !c.shellWorker) throw new ProtocolError("UnsupportedCapability", "the embedded shell is not available in this host; use shell: native");
   const sink = c.editor.openTerminal(`CodeMCP ${kind}: ${displayCommand(command, 36)}`, { operationId: env.operationId, callerId: env.callerId, generation: env.activationGeneration });
   const log = c.execLog?.open({ source: kind, title: displayCommand(command, 160), operationId: env.operationId, generation: env.activationGeneration, workspace: env.workspaceIdentity }) ?? NO_LOG;
   writeLogInput(log, command, secretValues(process.env));
   try {
-    return supervisor(c).start(env, { kind, command, cwd: dir.cwd, timeoutMs, terminal: sink, log, spill: c.artifacts?.writer(env, kind), backend, workerBinary: c.shellWorker, meta: { ...meta, root: idx, cwdRel: dir.rel, backend } });
+    return supervisor(c).start(env, { kind, command, cwd: dir.cwd, timeoutMs, terminal: sink, log, spill: c.artifacts?.writer(env, kind), backend, fallback, workerBinary: c.shellWorker, meta: { ...meta, root: idx, cwdRel: dir.rel, backend } });
   } catch (e) {
     log.end(e instanceof ProtocolError ? e.code : "failed"); // nothing started, so nothing else will end this log
     sink.dispose(); // nothing started, so nothing will ever finish this terminal

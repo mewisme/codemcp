@@ -374,7 +374,7 @@ async function runCommandTool(a: Args, c: ToolCtx, env: ExecutionEnvelope): Prom
   const cwdRel = dir.rel === "." ? "" : dir.rel;
   const command = str(a, "command") ?? "";
   const mode = outputModeOf(a);
-  const backend = shellBackendOf(a);
+  const { backend, fallback } = shellBackendOf(a, c.shellWorker !== undefined);
   if (backend === "embedded" && !c.shellWorker) throw new ProtocolError("UnsupportedCapability", "the embedded shell is not available in this host; use shell: native");
   // Output that could be condensed is kept whole in a masked artifact first, so a condensed answer always has its original.
   const sessionName = typeof a["session"] === "string" ? a["session"] : undefined;
@@ -392,7 +392,7 @@ async function runCommandTool(a: Args, c: ToolCtx, env: ExecutionEnvelope): Prom
   const spill = c.artifacts?.writer(env, "command", mode === "raw" ? undefined : MIN_OPTIMIZE_BYTES);
   const remaining = Math.max(1000, env.deadlineUnixMs - Date.now() - 2000);
   try {
-    const r = await run({ command, cwd, backend, ...(c.shellWorker ? { workerBinary: c.shellWorker } : {}), timeoutMs: Math.min(num(a, "timeoutMs", 120_000), remaining), signal: c.signal, onTermination: (t) => { killed = t; }, onData: (chunk, stream) => { log.write(stream, chunk); spill?.write(chunk); sink.write(chunk.replace(/\r?\n/g, "\r\n")); } });
+    const r = await run({ command, cwd, backend, fallback, ...(c.shellWorker ? { workerBinary: c.shellWorker } : {}), timeoutMs: Math.min(num(a, "timeoutMs", 120_000), remaining), signal: c.signal, onTermination: (t) => { killed = t; }, onData: (chunk, stream) => { log.write(stream, chunk); spill?.write(chunk); sink.write(chunk.replace(/\r?\n/g, "\r\n")); } });
     log.end(r.timedOut ? "timed out" : r.exitCode === null ? `terminated by ${r.signal ?? "signal"}` : `exit code ${r.exitCode}`);
     await spill?.end();
     const artifact = spill?.describe();

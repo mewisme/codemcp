@@ -1,4 +1,6 @@
 import { spawn } from "node:child_process";
+import { existsSync } from "node:fs";
+import { delimiter, join } from "node:path";
 import { ProtocolError } from "@codemcp/protocol";
 import { terminateTree, type Termination } from "./proctree.js";
 import { MaskedWindow } from "./masked-window.js";
@@ -26,6 +28,8 @@ export interface RunOptions {
   onTermination?: (t: Termination) => void;
   /** Engine for the command text; native when absent. `embedded` needs `workerBinary`. */
   backend?: ShellBackend;
+  /** With `native`: pick the shell by the automatic order (PowerShell 7, Windows PowerShell, cmd.exe on Windows) instead of `ComSpec`. */
+  fallback?: boolean;
   /** Absolute path of the gateway binary that serves `--shell-worker`. */
   workerBinary?: string;
 }
@@ -56,6 +60,24 @@ export function commandShell(): { exe: string; name: string; family: "posix" | "
   return { exe, name: exe.split(/[\\/]/).pop() ?? exe, family: name === "cmd" ? "cmd" : name === "powershell" || name === "pwsh" ? "powershell" : "posix" };
 }
 
+function onPath(names: readonly string[], env: NodeJS.ProcessEnv): string | undefined {
+  const dirs = (env["PATH"] ?? env["Path"] ?? "").split(delimiter).filter((d) => d !== "");
+  for (const n of names) for (const d of dirs) { const p = join(d, n); if (existsSync(p)) return p; }
+  return undefined;
+}
+
+/**
+ * The shell for `shell: "auto"` when the bundled bash engine is not available: on Windows PowerShell 7 (`pwsh`), then
+ * Windows PowerShell 5.1, then the command processor; elsewhere `/bin/sh`.
+ */
+export function fallbackShell(env: NodeJS.ProcessEnv = process.env): { exe: string; name: string; family: "posix" | "cmd" | "powershell" } {
+  if (process.platform !== "win32") return commandShell();
+  const root = env["SystemRoot"] ?? env["SYSTEMROOT"] ?? "C:\\Windows";
+  const exe = onPath(["pwsh.exe"], env) ?? onPath(["powershell.exe"], env) ?? (existsSync(join(root, "System32", "WindowsPowerShell", "v1.0", "powershell.exe")) ? join(root, "System32", "WindowsPowerShell", "v1.0", "powershell.exe") : undefined);
+  if (exe === undefined) return commandShell();
+  return { exe, name: exe.split(/[\\/]/).pop() ?? exe, family: "powershell" };
+}
+
 /** After a verified kill the pipes normally close at once; a descendant that kept them open must not hold the run forever. */
 const SETTLE_GRACE_MS = 750;
 
@@ -73,7 +95,7 @@ export function runCommand(o: RunOptions): Promise<RunResult> {
     if (embedded && !o.workerBinary) return reject(new ProtocolError("UnsupportedCapability", "the embedded shell is not available in this host"));
     const child = embedded
       ? spawn(o.workerBinary as string, ["--shell-worker"], { cwd: o.cwd, env: safeEnv(env), stdio: ["pipe", "pipe", "pipe"], windowsHide: true, detached: process.platform !== "win32" })
-      : spawn(o.command, { shell: commandShell().exe, cwd: o.cwd, env: safeEnv(env), stdio: ["ignore", "pipe", "pipe"], windowsHide: true, detached: process.platform !== "win32" });
+      : spawn(o.command, { shell: (o.fallback === true ? fallbackShell(env) : commandShell()).exe, cwd: o.cwd, env: safeEnv(env), stdio: ["ignore", "pipe", "pipe"], windowsHide: true, detached: process.platform !== "win32" });
     if (child.pid !== undefined) o.onSpawn?.(child.pid);
     const kept = new MaskedWindow();
     /** Bytes the command wrote (before masking). */

@@ -150,7 +150,7 @@ describe("resolution", () => {
   });
 
   it("keeps process output private to the process's owner", async () => {
-    const started = await CATALOG["process_start"]!.run({ command: `"${process.execPath}" -e "console.log('visible only to alice')"` }, ctx(), env("process_start"));
+    const started = await CATALOG["process_start"]!.run({ shell: "native", command: `"${process.execPath}" -e "console.log('visible only to alice')"` }, ctx(), env("process_start"));
     const id = started.structuredContent["processId"] as string;
     let t = "";
     for (let i = 0; i < 100 && !t.includes("visible only"); i++) {
@@ -219,7 +219,7 @@ describe("typed, bounded and exact", () => {
 
   it("pages a process output larger than one process_output page completely and says when its start was dropped", async () => {
     const script = "process.stdout.write('x'.repeat(150000)+'END')";
-    const started = await CATALOG["process_start"]!.run({ command: `"${process.execPath}" -e "${script}"` }, ctx(), env("process_start"));
+    const started = await CATALOG["process_start"]!.run({ shell: "native", command: `"${process.execPath}" -e "${script}"` }, ctx(), env("process_start"));
     const id = started.structuredContent["processId"] as string;
     let sc: Record<string, unknown> = {};
     for (let i = 0; i < 200; i++) {
@@ -284,7 +284,7 @@ describe("a reference is only a name", () => {
   });
 
   it("answers an unknown and another caller's handle identically", async () => {
-    const started = await CATALOG["process_start"]!.run({ command: `"${process.execPath}" -e "0"` }, ctx(), env("process_start"));
+    const started = await CATALOG["process_start"]!.run({ shell: "native", command: `"${process.execPath}" -e "0"` }, ctx(), env("process_start"));
     const id = started.structuredContent["processId"] as string;
     const foreign = await read(`codemcp://processes/${id}`, {}, "mallory").catch((e: Error) => e);
     const unknown = await read("codemcp://processes/p-does-not-exist", {}, "mallory").catch((e: Error) => e);

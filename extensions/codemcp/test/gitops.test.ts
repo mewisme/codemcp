@@ -275,7 +275,7 @@ describe("applying", () => {
 
   it("links test runs as evidence without calling the commit independently tested", async () => {
     write("src/a.rs", lines(30).replace("line 3\n", "THREE\n"));
-    const t = sc(await CATALOG["test_run"]!.run({ command: `"${process.execPath}" -e "process.exit(0)"` }, ctx(), { ...env("test_run"), args: {} }));
+    const t = sc(await CATALOG["test_run"]!.run({ shell: "native", command: `"${process.execPath}" -e "process.exit(0)"` }, ctx(), { ...env("test_run"), args: {} }));
     const p = await plan([{ message: "feat(src): change line three", files: [{ path: "src/a.rs" }], evidence: [t["runId"]] }]);
     const r = sc(await run("git_commit_apply", p));
     const c0 = (r["commits"] as { independentlyTested: boolean; evidence: { runId: string; state: string; exitCode: number }[] }[])[0]!;
@@ -351,7 +351,7 @@ describe("applying", () => {
   it("accepts only finished, passing test runs of the content being committed", async () => {
     write("src/a.rs", lines(30).replace("line 3\n", "THREE\n"));
     const node = (js: string): string => `"${process.execPath}" -e "${js}"`;
-    const run1 = async (command: string, wait = true): Promise<string> => sc(await CATALOG["test_run"]!.run({ command, wait }, ctx(), { ...env("test_run"), args: {} }))["runId"] as string;
+    const run1 = async (command: string, wait = true): Promise<string> => sc(await CATALOG["test_run"]!.run({ shell: "native", command, wait }, ctx(), { ...env("test_run"), args: {} }))["runId"] as string;
     const codes = async (evidence: string[]): Promise<string[]> => ((sc(await run("git_commit_plan", { groups: [{ message: "feat(src): change line three", files: [{ path: "src/a.rs" }], evidence }] }))["problems"] as { code: string }[] | undefined) ?? []).map((x) => x.code);
     const failed = await run1(node("process.exit(1)"));
     expect(await codes([failed])).toEqual(["evidence-failed"]);

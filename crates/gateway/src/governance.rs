@@ -542,7 +542,7 @@ pub fn summary(tool: &str, args: &Value) -> Vec<String> {
 }
 
 /// The engine a command runs on, as the approval prompt names it. `auto` is resolved here, before approval, so the
-/// decision binds the concrete engine; today it always selects the platform shell.
+/// decision binds the rule: the bundled bash engine, and only if the host has none the platform shell.
 fn shell_label(args: &Value) -> &'static str {
     match args.get("shell").and_then(Value::as_str) {
         Some("embedded") => "embedded bash engine (bundled; not a sandbox)",
@@ -1161,7 +1161,7 @@ mod tests {
         let native = env(
             "run_command",
             Category::Execute,
-            json!({"command": "ls"}),
+            json!({"command": "ls", "shell": "native"}),
             3,
         );
         let mut embedded = native.clone();

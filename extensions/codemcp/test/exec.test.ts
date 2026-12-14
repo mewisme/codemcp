@@ -46,7 +46,7 @@ afterAll(async () => {
 
 describe("background processes", () => {
   it("starts at once, pages output by offset and reports the real exit code", async () => {
-    const s = sc(await run("process_start", { command: node("console.log('one');setTimeout(()=>{console.log('two');process.exit(5)},300)") }));
+    const s = sc(await run("process_start", { shell: "native", command: node("console.log('one');setTimeout(()=>{console.log('two');process.exit(5)},300)") }));
     const id = s["processId"] as string;
     expect(s["state"]).toBe("running");
     await until(async () => sc(await run("process_status", { processId: id }))["state"] !== "running");
@@ -62,7 +62,7 @@ describe("background processes", () => {
   it("cancels in stages and confirms only after the whole tree has exited", async () => {
     const marker = join(base, "grandchild.txt").replace(/\\/g, "/");
     const grandchild = `require('child_process').spawn(process.execPath,['-e','setInterval(()=>require(\\'fs\\').writeFileSync(${JSON.stringify(marker)},String(Date.now())),40)'],{stdio:'ignore'});setInterval(()=>{},1000)`;
-    const s = sc(await run("process_start", { command: `"${process.execPath}" -e "${grandchild.replace(/"/g, '\\"')}"` }));
+    const s = sc(await run("process_start", { shell: "native", command: `"${process.execPath}" -e "${grandchild.replace(/"/g, '\\"')}"` }));
     const id = s["processId"] as string;
     await until(() => existsSync(marker));
     const pid = sc(await run("process_status", { processId: id }))["pid"] as number;
@@ -77,10 +77,10 @@ describe("background processes", () => {
   }, 30_000);
 
   it("times out, bounds huge output and keeps masked secrets out of it", async () => {
-    const t = sc(await run("process_start", { command: node("setInterval(()=>{},1000)"), timeoutMs: 1000 }));
+    const t = sc(await run("process_start", { shell: "native", command: node("setInterval(()=>{},1000)"), timeoutMs: 1000 }));
     await until(async () => sc(await run("process_status", { processId: t["processId"] }))["state"] !== "running");
     expect(sc(await run("process_status", { processId: t["processId"] }))["state"]).toBe("timed_out");
-    const big = sc(await run("process_start", { command: node("const l='x'.repeat(1023)+'\\n';for(let i=0;i<2048;i++)process.stdout.write(l);console.log('Bearer abcdefghijklmnopqrstuvwxyz')") }));
+    const big = sc(await run("process_start", { shell: "native", command: node("const l='x'.repeat(1023)+'\\n';for(let i=0;i<2048;i++)process.stdout.write(l);console.log('Bearer abcdefghijklmnopqrstuvwxyz')") }));
     await until(async () => sc(await run("process_status", { processId: big["processId"] }))["state"] !== "running");
     const st = sc(await run("process_status", { processId: big["processId"] }));
     expect(st["outputChars"] as number).toBeGreaterThan(2_000_000);
@@ -92,21 +92,21 @@ describe("background processes", () => {
   }, 30_000);
 
   it("hides processes from other callers and other activations and refuses cancelling them", async () => {
-    const s = sc(await run("process_start", { command: node("setTimeout(()=>{},4000)") }, "alice", 3));
+    const s = sc(await run("process_start", { shell: "native", command: node("setTimeout(()=>{},4000)") }, "alice", 3));
     const id = s["processId"] as string;
     await expect(run("process_status", { processId: id }, "mallory", 3)).rejects.toMatchObject({ code: "InvalidRequest" });
     await expect(run("process_cancel", { processId: id }, "alice", 4)).rejects.toMatchObject({ code: "InvalidRequest" });
     expect(sc(await run("process_list", {}, "mallory", 3))["count"]).toBe(0);
     expect(sc(await run("process_list", {}, "alice", 3))["count"]).toBe(1);
     await run("process_cancel", { processId: id }, "alice", 3);
-    await expect(run("process_start", { command: "echo hi", cwd: "../outside" })).rejects.toMatchObject({ code: "InvalidRequest" });
+    await expect(run("process_start", { shell: "native", command: "echo hi", cwd: "../outside" })).rejects.toMatchObject({ code: "InvalidRequest" });
   });
 
   it("limits how many processes run at once", async () => {
     const ids: string[] = [];
     try {
-      for (let i = 0; i < 8; i++) ids.push(sc(await run("process_start", { command: node("setTimeout(()=>{},6000)") }, "limit", 1))["processId"] as string);
-      await expect(run("process_start", { command: "echo no" }, "limit", 1)).rejects.toMatchObject({ code: "RateLimited" });
+      for (let i = 0; i < 8; i++) ids.push(sc(await run("process_start", { shell: "native", command: node("setTimeout(()=>{},6000)") }, "limit", 1))["processId"] as string);
+      await expect(run("process_start", { shell: "native", command: "echo no" }, "limit", 1)).rejects.toMatchObject({ code: "RateLimited" });
     } finally {
       for (const id of ids) await run("process_cancel", { processId: id }, "limit", 1);
     }
@@ -127,13 +127,13 @@ describe("test runs", () => {
   it("reads a deliberate failure from the report, then a rerun, and compares with the baseline", async () => {
     const path = join(base, "w", "report.xml").replace(/\\/g, "/");
     const bad = junit('<testcase classname="math" name="adds" time="0.01"/><testcase classname="math" name="divides" time="0.5"><failure message="expected 2 &amp; got 3">trace</failure></testcase><testcase name="later"><skipped/></testcase>');
-    const first = sc(await run("test_run", { command: writer(path, bad, 1), report: rep }));
+    const first = sc(await run("test_run", { shell: "native", command: writer(path, bad, 1), report: rep }));
     expect(first).toMatchObject({ state: "failed", reportStatus: "parsed", counts: { total: 3, passed: 1, failed: 1, skipped: 1 }, resultSource: "report:junit" });
     const failures = sc(await run("test_failures", { runId: first["runId"] }));
     expect(failures).toMatchObject({ itemized: true, count: 1 });
     expect((failures["failures"] as { name: string; message: string }[])[0]).toMatchObject({ name: "divides", message: "expected 2 & got 3" });
     const fixed = junit('<testcase classname="math" name="adds"/><testcase classname="math" name="divides"/>');
-    const second = sc(await run("test_run", { command: writer(path, fixed, 0), report: rep, rerunOf: first["runId"] }));
+    const second = sc(await run("test_run", { shell: "native", command: writer(path, fixed, 0), report: rep, rerunOf: first["runId"] }));
     expect(second).toMatchObject({ state: "passed", counts: { failed: 0 }, rerunOf: first["runId"], baseline: { state: "failed", counts: { failed: 1 } } });
     // the first run's evidence is preserved
     expect(sc(await run("test_status", { runId: first["runId"] }))["state"]).toBe("failed");
@@ -143,31 +143,31 @@ describe("test runs", () => {
     const path = join(base, "w", "old.xml");
     writeFileSync(path, junit('<testcase name="ghost"/>'));
     await new Promise((r) => setTimeout(r, 1200));
-    const stale = sc(await run("test_run", { command: node("process.exit(0)"), report: { format: "junit", path: "old.xml" } }));
+    const stale = sc(await run("test_run", { shell: "native", command: node("process.exit(0)"), report: { format: "junit", path: "old.xml" } }));
     expect(stale).toMatchObject({ state: "passed", reportStatus: "stale", resultSource: "exit status" });
     const p2 = join(base, "w", "lie.xml").replace(/\\/g, "/");
-    const lie = sc(await run("test_run", { command: writer(p2, junit('<testcase name="x"><failure message="m"/></testcase>'), 0), report: { format: "junit", path: "lie.xml" } }));
+    const lie = sc(await run("test_run", { shell: "native", command: writer(p2, junit('<testcase name="x"><failure message="m"/></testcase>'), 0), report: { format: "junit", path: "lie.xml" } }));
     expect(lie).toMatchObject({ state: "failed", note: expect.stringContaining("exited 0") });
-    const inverse = sc(await run("test_run", { command: writer(p2, junit('<testcase name="x"/>'), 3), report: { format: "junit", path: "lie.xml" } }));
+    const inverse = sc(await run("test_run", { shell: "native", command: writer(p2, junit('<testcase name="x"/>'), 3), report: { format: "junit", path: "lie.xml" } }));
     expect(inverse).toMatchObject({ state: "failed", note: expect.stringContaining("non-zero") });
-    const junk = sc(await run("test_run", { command: writer(join(base, "w", "junk.xml").replace(/\\/g, "/"), "not xml", 0), report: { format: "junit", path: "junk.xml" } }));
+    const junk = sc(await run("test_run", { shell: "native", command: writer(join(base, "w", "junk.xml").replace(/\\/g, "/"), "not xml", 0), report: { format: "junit", path: "junk.xml" } }));
     expect(junk["reportStatus"]).toBe("unparseable");
     const none = sc(await run("test_failures", { runId: junk["runId"] }));
     expect(none).toMatchObject({ itemized: false });
   }, 30_000);
 
   it("runs without a report using the exit status, supports wait=false and cancellation, and refuses bad report specs", async () => {
-    expect(sc(await run("test_run", { command: node("process.exit(0)") }))).toMatchObject({ state: "passed", reportStatus: "not requested" });
-    expect(sc(await run("test_run", { command: node("process.exit(2)") }))["state"]).toBe("failed");
-    const bg = sc(await run("test_run", { command: node("setInterval(()=>{},1000)"), wait: false, timeoutMs: 60000 }));
+    expect(sc(await run("test_run", { shell: "native", command: node("process.exit(0)") }))).toMatchObject({ state: "passed", reportStatus: "not requested" });
+    expect(sc(await run("test_run", { shell: "native", command: node("process.exit(2)") }))["state"]).toBe("failed");
+    const bg = sc(await run("test_run", { shell: "native", command: node("setInterval(()=>{},1000)"), wait: false, timeoutMs: 60000 }));
     expect(bg["state"]).toBe("running");
     const cancelled = sc(await run("test_cancel", { runId: bg["runId"] }));
     expect(cancelled).toMatchObject({ state: "cancelled", cancel: "confirmed" });
-    const slow = sc(await run("test_run", { command: node("setInterval(()=>{},1000)"), timeoutMs: 1000 }));
+    const slow = sc(await run("test_run", { shell: "native", command: node("setInterval(()=>{},1000)"), timeoutMs: 1000 }));
     expect(slow["state"]).toBe("timed_out");
-    await expect(run("test_run", { command: "echo", report: { format: "xml", path: "r.xml" } })).rejects.toMatchObject({ code: "InvalidRequest" });
-    await expect(run("test_run", { command: "echo", report: { format: "junit", path: ".env" } })).rejects.toMatchObject({ code: "InvalidRequest" });
-    await expect(run("test_run", { command: "echo", rerunOf: "proc-nope" })).rejects.toMatchObject({ code: "InvalidRequest" });
+    await expect(run("test_run", { shell: "native", command: "echo", report: { format: "xml", path: "r.xml" } })).rejects.toMatchObject({ code: "InvalidRequest" });
+    await expect(run("test_run", { shell: "native", command: "echo", report: { format: "junit", path: ".env" } })).rejects.toMatchObject({ code: "InvalidRequest" });
+    await expect(run("test_run", { shell: "native", command: "echo", rerunOf: "proc-nope" })).rejects.toMatchObject({ code: "InvalidRequest" });
     await expect(run("test_failures", { runId: bg["runId"] }, "mallory")).rejects.toMatchObject({ code: "InvalidRequest" });
   }, 30_000);
 
@@ -206,7 +206,7 @@ describe("outputMode on process_output", () => {
     // The assertions need the hint lines; a runner's global config or a newer git may switch them off.
     execFileSync("git", ["config", "advice.statusHints", "true"], { cwd: repo });
     for (let i = 0; i < 90; i++) writeFileSync(join(repo, `untracked-file-number-${i}.txt`), "x");
-    const s = sc(await run("process_start", { command: "git status", cwd: "repo" }));
+    const s = sc(await run("process_start", { shell: "native", command: "git status", cwd: "repo" }));
     const id = s["processId"] as string;
     await until(async () => sc(await run("process_status", { processId: id }))["state"] === "exited");
     const raw = await run("process_output", { processId: id });
@@ -221,7 +221,7 @@ describe("outputMode on process_output", () => {
   }, 30_000);
 
   it("is remembered from test_run and shapes only the output tail of test_failures", async () => {
-    const r = sc(await run("test_run", { command: "git status", cwd: "repo", outputMode: "optimized" }));
+    const r = sc(await run("test_run", { shell: "native", command: "git status", cwd: "repo", outputMode: "optimized" }));
     const runId = r["runId"] as string;
     const tail = sc(await run("test_failures", { runId }));
     expect(tail["outputCondensedBy"]).toBe("git-status");
@@ -234,7 +234,7 @@ describe("outputMode on process_output", () => {
 
 describe("session argument", () => {
   it("needs the embedded shell and a host with sessions", async () => {
-    await expect(run("run_command", { command: "true", session: "s" })).rejects.toMatchObject({ code: "InvalidRequest" });
+    await expect(run("run_command", { shell: "native", command: "true", session: "s" })).rejects.toMatchObject({ code: "InvalidRequest" });
   });
 });
 

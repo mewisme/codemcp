@@ -45,10 +45,11 @@ upstream `main` in CI.
 
 ## Using it
 
-`run_command`, `process_start` and `test_run` take `shell: "embedded"`. The approval prompt names the engine and the
-choice is part of the approved arguments. `native` stays the default and `auto` selects `native`. A host without the
-worker binary answers `UnsupportedCapability`; nothing falls back silently, and a run that started is never repeated
-on the other engine.
+`run_command`, `process_start` and `test_run` take `shell`: `auto` (default) runs the bundled engine and, only on a host
+without the worker binary, the platform shells in the order PowerShell 7, Windows PowerShell 5.1, cmd.exe (Windows) or
+`/bin/sh`; `embedded` demands the engine and answers `UnsupportedCapability` without it; `native` is the platform shell
+(`ComSpec`). The approval prompt names the rule and the choice is part of the approved arguments. The choice is made once,
+before the run starts; a run that started is never repeated on the other engine.
 
 Protocol: the host writes frames to the worker's stdin and reads frames from its stdout (`crates/shell-worker/src/frame.rs`,
 `extensions/codemcp/src/workspace/shell-worker.ts`). Every frame carries the run's random nonce and a sequence number;
