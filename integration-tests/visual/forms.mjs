@@ -31,8 +31,10 @@ const page = async () => {
   throw new Error("no Control Center page");
 };
 const withPage = async (fn) => { const p = await page(); try { return await fn(p); } finally { p.close(); } };
-const go = (label) => withPage(async (p) => { await p.eval(`[...document.querySelectorAll('.nav-item')].find((e) => e.textContent.includes(${JSON.stringify(label)})).click()`); await sleep(1600); });
-const tab = (label) => withPage(async (p) => { await p.eval(`[...document.querySelectorAll('.filters .chip')].find((e) => e.textContent.startsWith(${JSON.stringify(label)})).click()`); await sleep(1600); });
+const go = (label) => withPage(async (p) => { await p.eval(`[...document.querySelectorAll('nav [data-key^="nav:"]')].find((e) => e.textContent.includes(${JSON.stringify(label)})).click()`); await sleep(1600); });
+const CONNECTION_ID = { "Cloudflare Named": "named", OpenAI: "openai", "Cloudflare Quick": "quick", "Local MCP": "local" };
+/** Opens a Connections or Authentication section: its toggle when the section strip is showing, else the transport's own button on the overview. */
+const tab = (label) => withPage(async (p) => { await p.eval(`(() => { const want = ${JSON.stringify(label)}; const t = [...document.querySelectorAll('[data-key^="tab:"], main [role=radio]')].find((e) => e.textContent.startsWith(want)); if (t) { t.click(); return true; } const id = ${JSON.stringify(CONNECTION_ID)}[want]; const b = id && document.querySelector('[data-key^="ui.connections.tab::' + id + '"]'); if (!b && want === 'Overview') return true; if (!b) throw new Error('no section ' + want); b.click(); return true; })()`); await sleep(1600); });
 const category = (name) => withPage((p) => p.eval(`document.querySelector('[data-key="settings:settings.${name}"]').click()`));
 const sel = (formId, field) => `[data-key="field:${formId}:${field}"]`;
 const userSettings = () => JSON.parse(readFileSync(ed.settingsPath, "utf8").replace(/^\s*\/\/.*$/gm, ""));
@@ -58,42 +60,40 @@ try {
   await go("Settings");
 
   await check("Settings categories expose every active field and legacy settings stay read-only", async () => {
-    return withPage(async (p) => {
-      const r = await p.eval(`(() => {
-        const ids = [], legacy = [], forms = [];
-        for (const name of ["general","runtimes","terminal","logs","connections","browser","legacy"]) {
-          const button = document.querySelector('[data-key="settings:settings.' + name + '"]');
-          if (!button) continue;
-          button.click();
-          ids.push(...[...document.querySelectorAll('.field')].map((e) => e.getAttribute('data-field')));
-          forms.push(...[...document.querySelectorAll('.form')].map((f) => f.getAttribute('data-form')));
-          if (name === "legacy") legacy.push(...[...document.querySelectorAll('[data-form="settings.legacy"] .field')].map((e) => ({ id: e.getAttribute('data-field'), controls: e.querySelectorAll('input, select, textarea, button').length, text: e.textContent })));
-        }
-        document.querySelector('[data-key="settings:settings.general"]').click();
-        return { ids, legacy, h1: document.querySelectorAll('h1').length, forms };
-      })()`);
+    const r = { ids: [], legacy: [], forms: [], h1: 0 };
+    for (const name of ["general", "runtimes", "terminal", "logs", "connections", "browser", "legacy"]) {
+      const got = await withPage(async (p) => {
+        if (!(await p.eval(`(() => { const b = document.querySelector('[data-key="settings:settings.${name}"]'); if (!b) return false; b.click(); return true; })()`))) return undefined;
+        await sleep(1500);
+        return p.eval(`(() => ({ ids: [...document.querySelectorAll('[data-field]')].map((e) => e.getAttribute('data-field')), forms: [...document.querySelectorAll('[data-form]')].map((f) => f.getAttribute('data-form')), legacy: ${name === "legacy"} ? [...document.querySelectorAll('[data-form="settings.legacy"] [data-field]')].map((e) => ({ id: e.getAttribute('data-field'), controls: e.querySelectorAll('input, select, textarea, button').length, text: e.textContent })) : [], h1: document.querySelectorAll('h1').length }))()`);
+      });
+      if (!got) continue;
+      r.ids.push(...got.ids); r.forms.push(...got.forms); r.legacy.push(...got.legacy); r.h1 = got.h1;
+    }
+    await withPage((p) => p.eval(`document.querySelector('[data-key="settings:settings.general"]').click()`));
+    return (async () => {
       const active = r.ids.filter((i) => !r.legacy.some((l) => l.id === i));
       const distinct = new Set(active);
       // Cloudflare and OpenAI settings appear once on the Settings page (the secrets live on Connections).
       assert(distinct.size >= 30, `expected active fields across categories, got ${distinct.size}: ${[...distinct].join(", ")}`);
       assert(r.legacy.length === 3 && r.legacy.every((l) => l.controls === 0 && /No longer used/.test(l.text)), JSON.stringify(r.legacy));
       return { forms: r.forms, active: distinct.size, legacy: r.legacy.map((l) => l.id) };
-    });
+    })();
   });
 
   await check("typing a value and pressing Enter saves it to the real user settings, read back, with the field marked edited until then", async () => {
     await withPage(async (p) => {
       await focusAndType(p, sel("settings.general", "approvals.timeoutSeconds"), "200");
-      await waitUntil(p, `document.querySelector('[data-field="approvals.timeoutSeconds"]').classList.contains('dirty')`, 5000, "the field is marked edited");
+      await waitUntil(p, `document.querySelector('[data-field="approvals.timeoutSeconds"]').getAttribute('data-dirty') === 'true'`, 5000, "the field is marked edited");
       assert(userSettings()["codemcp.approvals.timeoutSeconds"] === undefined, "nothing is written while typing");
       const save = await p.eval(`document.querySelector('[data-key="save:settings.general"]').getAttribute('aria-disabled')`);
       assert(save === null, "Save is available once something changed");
       await press(p, "Enter", "Enter", 13, "\r");
-      await waitUntil(p, `!!document.querySelector('[data-form="settings.general"] .form-status.ok')`, 10000, "Saved");
+      await waitUntil(p, `!!document.querySelector('[data-form="settings.general"] [role=status].text-success')`, 10000, "Saved");
     });
     await waitFor(ed, "true", 1000);
     assert(userSettings()["codemcp.approvals.timeoutSeconds"] === 200, `settings.json has 200: ${JSON.stringify(userSettings()["codemcp.approvals.timeoutSeconds"])}`);
-    return withPage((p) => p.eval(`document.querySelector('[data-form="settings.general"] .form-status').innerText`));
+    return withPage((p) => p.eval(`document.querySelector('[data-form="settings.general"] [role=status]').innerText`));
   });
 
   await check("an unrelated refresh keeps what is half typed, the focus and the caret", async () => {
@@ -108,7 +108,7 @@ try {
       assert(r.focused, "focus stayed in the field");
       assert(r.caret === 3, `the caret stayed (${r.caret})`);
       await p.eval(`document.querySelector('[data-key="settings:settings.general"]').click()`);
-      const other = await p.eval(`document.querySelector('${sel("settings.general", "ast.downloadGrammars")}').checked`);
+      const other = await p.eval(`document.querySelector('${sel("settings.general", "ast.downloadGrammars")}').getAttribute('aria-checked') === 'true'`);
       assert(other === false, "a clean field followed the external change in its category");
       await p.eval(`document.querySelector('[data-key="settings:settings.browser"]').click()`);
       patchSettings({ "codemcp.ast.downloadGrammars": null });
@@ -134,7 +134,7 @@ try {
     return withPage(async (p) => {
       await focusAndType(p, sel("settings.general", "approvals.timeoutSeconds"), "300");
       patchSettings({ "codemcp.approvals.timeoutSeconds": 400 });
-      await waitUntil(p, `!!document.querySelector('[data-field="approvals.timeoutSeconds"] .conflict')`, 8000, "the conflict notice");
+      await waitUntil(p, `!!document.querySelector('[data-field="approvals.timeoutSeconds"] [data-key^="conflict-keep:"]')`, 8000, "the conflict notice");
       const mine = await p.eval(`document.querySelector('${sel("settings.general", "approvals.timeoutSeconds")}').value`);
       assert(mine === "300", `my edit is still shown (${mine})`);
       await p.eval(`document.querySelector('[data-key="save:settings.general"]').click()`);
@@ -143,7 +143,7 @@ try {
       await p.eval(`document.querySelector('[data-key="conflict-keep:settings.general:approvals.timeoutSeconds"]').click()`);
       await sleep(800);
       await p.eval(`document.querySelector('[data-key="save:settings.general"]').click()`);
-      await waitUntil(p, `!!document.querySelector('[data-form="settings.general"] .form-status.ok')`, 8000, "Saved after keeping mine");
+      await waitUntil(p, `!!document.querySelector('[data-form="settings.general"] [role=status].text-success')`, 8000, "Saved after keeping mine");
       assert(userSettings()["codemcp.approvals.timeoutSeconds"] === 300, "keeping mine saved 300");
       return { final: userSettings()["codemcp.approvals.timeoutSeconds"] };
     });
@@ -153,8 +153,8 @@ try {
     return withPage(async (p) => {
       await focusAndType(p, sel("settings.general", "approvals.timeoutSeconds"), "5");
       await p.eval(`document.querySelector('[data-key="save:settings.general"]').click()`);
-      await waitUntil(p, `!!document.querySelector('[data-field="approvals.timeoutSeconds"] .field-error')`, 8000, "the field error");
-      const msg = await p.eval(`document.querySelector('[data-field="approvals.timeoutSeconds"] .field-error').innerText`);
+      await waitUntil(p, `!!document.querySelector('[data-field="approvals.timeoutSeconds"] [role=alert]')`, 8000, "the field error");
+      const msg = await p.eval(`document.querySelector('[data-field="approvals.timeoutSeconds"] [role=alert]').innerText`);
       assert(/10/.test(msg), msg);
       assert(userSettings()["codemcp.approvals.timeoutSeconds"] === 300, "nothing was written");
       await p.eval(`document.querySelector('[data-key="cancel:settings.general"]').click()`);
@@ -164,10 +164,10 @@ try {
 
   await check("search narrows the settings and the hit is still editable", async () => {
     return withPage(async (p) => {
-      await focusAndType(p, "#filter", "headless");
-      await waitUntil(p, `document.querySelectorAll('.field').length === 1 && !!document.querySelector('[data-field="browser.headless"]')`, 8000, "one hit");
-      await focusAndType(p, "#filter", "");
-      await waitUntil(p, `document.querySelectorAll('.field').length > 1`, 8000, "all again");
+      await focusAndType(p, '[data-key="search"]', "headless");
+      await waitUntil(p, `document.querySelectorAll('[data-field]').length === 1 && !!document.querySelector('[data-field="browser.headless"]')`, 8000, "one hit");
+      await focusAndType(p, '[data-key="search"]', "");
+      await waitUntil(p, `document.querySelectorAll('[data-field]').length > 1`, 8000, "all again");
       return true;
     });
   });
@@ -181,7 +181,7 @@ try {
       await focusAndType(p, sel("connection.named", "cloudflare.named.hostname"), "mcp.example.com");
       await waitUntil(p, `document.querySelector('[data-key="save:connection.named"]').getAttribute('aria-disabled') === null`, 5000, "Save available");
       await p.eval(`document.querySelector('[data-key="save:connection.named"]').click()`);
-      await waitUntil(p, `!!document.querySelector('[data-form="connection.named"] .form-status.ok')`, 15000, "Saved");
+      await waitUntil(p, `!!document.querySelector('[data-form="connection.named"] [role=status].text-success')`, 15000, "Saved");
       const r = await p.eval(`(() => ({
         tokenInput: document.querySelector('${sel("connection.named", "cloudflare.named.token")}').value,
         stored: document.querySelector('[data-field="cloudflare.named.token"]').innerText,
@@ -204,7 +204,7 @@ try {
     return withPage(async (p) => {
       await focusAndType(p, sel("connection.named", "cloudflare.named.hostname"), "mcp2.example.com");
       await p.eval(`document.querySelector('[data-key="save:connection.named"]').click()`);
-      await waitUntil(p, `!!document.querySelector('[data-form="connection.named"] .form-status.ok')`, 15000, "Saved");
+      await waitUntil(p, `!!document.querySelector('[data-form="connection.named"] [role=status].text-success')`, 15000, "Saved");
       const stored = await p.eval(`document.querySelector('[data-field="cloudflare.named.token"]').innerText`);
       assert(/Stored/.test(stored), `the token is still stored: ${stored}`);
       patchSettings({ "codemcp.cloudflare.named.hostname": "mcp.example.com" });
@@ -217,8 +217,8 @@ try {
       await p.eval(`document.querySelector('${sel("connection.named", "cloudflare.named.enabled")}').click()`);
       await sleep(600);
       await p.eval(`document.querySelector('[data-key="save:connection.named"]').click()`);
-      await waitUntil(p, `document.querySelectorAll('[data-form="connection.named"] .field-error').length >= 2`, 8000, "field errors");
-      const errs = await p.eval(`[...document.querySelectorAll('[data-form="connection.named"] .field.invalid')].map((e) => e.getAttribute('data-field'))`);
+      await waitUntil(p, `document.querySelectorAll('[data-form="connection.named"] [data-field] [role=alert]').length >= 2`, 8000, "field errors");
+      const errs = await p.eval(`[...document.querySelectorAll('[data-form="connection.named"] [data-field]:has([aria-invalid="true"])')].map((e) => e.getAttribute('data-field'))`);
       assert(errs.includes("cloudflare.named.teamDomain") && errs.includes("cloudflare.named.audience") && errs.includes("cloudflare.named.allowedCallers"), JSON.stringify(errs));
       assert(userSettings()["codemcp.cloudflare.named.enabled"] === undefined, "the tunnel was not enabled");
       assert(userSettings()["codemcp.cloudflare.named.authMode"] === undefined, "the auth mode was not touched");
@@ -230,7 +230,7 @@ try {
   await check("Authentication is its own page: discovery and client authorization are separate lines, with the sections as chips", async () => {
     await go("Authentication");
     return withPage(async (p) => {
-      const r = await p.eval(`({ title: document.querySelector('#page-title').textContent, chips: [...document.querySelectorAll('.filters .chip')].map((e) => e.textContent), text: document.querySelector('main').innerText })`);
+      const r = await p.eval(`({ title: document.querySelector('#page-title').textContent, chips: [...document.querySelectorAll('[data-key^="tab:"], main [role=radio]')].map((e) => e.textContent), text: document.querySelector('main').innerText })`);
       assert(r.title === "Authentication", r.title);
       assert(r.chips.some((c) => c.startsWith("Overview")) && r.chips.some((c) => c.startsWith("Authorized clients")) && r.chips.some((c) => c.startsWith("Configuration")) && r.chips.some((c) => c.startsWith("Diagnostics")), JSON.stringify(r.chips));
       assert(!/fully working|authenticated successfully/i.test(r.text), "no all-green claim");
@@ -271,14 +271,14 @@ try {
     await category("general");
     await withPage(async (p) => {
       await focusAndType(p, sel("settings.general", "approvals.timeoutSeconds"), "321");
-      await waitUntil(p, `document.querySelector('[data-field="approvals.timeoutSeconds"]').classList.contains('dirty')`, 5000, "edited");
+      await waitUntil(p, `document.querySelector('[data-field="approvals.timeoutSeconds"]').getAttribute('data-dirty') === 'true'`, 5000, "edited");
       await sleep(600);
     });
     await runCommand(ed, "File: New Untitled Text File");
     await sleep(1500);
     await runCommand(ed, "CodeMCP: Open Control Center");
     await sleep(3000);
-    const r = await withPage((p) => p.eval(`({ value: document.querySelector('${sel("settings.general", "approvals.timeoutSeconds")}').value, dirty: document.querySelector('[data-field="approvals.timeoutSeconds"]').classList.contains('dirty') })`));
+    const r = await withPage((p) => p.eval(`({ value: document.querySelector('${sel("settings.general", "approvals.timeoutSeconds")}').value, dirty: document.querySelector('[data-field="approvals.timeoutSeconds"]').getAttribute('data-dirty') === 'true' })`));
     assert(r.value === "321" && r.dirty, "the edit is still there: " + JSON.stringify(r));
     assert(userSettings()["codemcp.approvals.timeoutSeconds"] === 300, "and nothing was saved");
     await withPage((p) => p.eval(`document.querySelector('[data-key="cancel:settings.general"]').click()`));
@@ -294,7 +294,7 @@ try {
       const next = before === "1" ? "2" : "1";
       await focusAndType(p, sel("managed.config", "managed.maxAgents"), next);
       await p.eval(`document.querySelector('[data-key="save:managed.config"]').click()`);
-      await waitUntil(p, `!!document.querySelector('[data-form="managed.config"] .form-status.ok')`, 15000, "Saved");
+      await waitUntil(p, `!!document.querySelector('[data-form="managed.config"] [role=status].text-success')`, 15000, "Saved");
       const after = await p.eval(`document.querySelector('${sel("managed.config", "managed.maxAgents")}').value`);
       assert(after === next, `the value read back from the gateway is ${after}`);
       const running = await p.eval(`document.body.innerText.includes('Managed agents: Not enabled') || document.body.innerText.includes('Off.')`);
@@ -320,7 +320,7 @@ try {
         await press(p, "Tab", "Tab", 9);
         // A redraw may land between the key press and the read; the ring must be there once the page has settled.
         let at;
-        for (let k = 0; k < 4; k++) { at = await p.eval(`(() => { const e = document.activeElement; const s = getComputedStyle(e); return { key: e.getAttribute('data-key'), ring: s.outlineStyle !== 'none' && parseFloat(s.outlineWidth) > 0 }; })()`); if (at.ring) break; await sleep(400); }
+        for (let k = 0; k < 4; k++) { at = await p.eval(`(() => { const e = document.activeElement; const s = getComputedStyle(e); return { key: e.getAttribute('data-key'), ring: (s.outlineStyle !== 'none' && parseFloat(s.outlineWidth) > 0) || s.boxShadow !== 'none' }; })()`); if (at.ring) break; await sleep(400); }
         seen.push(at);
       }
       assert(seen.some((s) => s.key === "field:settings.general:ast.downloadGrammars") && seen.some((s) => s.key === "save:settings.general"), JSON.stringify(seen));

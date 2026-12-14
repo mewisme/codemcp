@@ -21,8 +21,10 @@ class Cdp {
     this.ws = ws;
     this.n = 0;
     this.pending = new Map();
+    this.handlers = new Map();
     ws.addEventListener("message", (ev) => {
       const m = JSON.parse(String(ev.data));
+      if (m.method) for (const fn of this.handlers.get(m.method) ?? []) fn(m.params);
       if (m.id && this.pending.has(m.id)) {
         const { ok, fail } = this.pending.get(m.id);
         this.pending.delete(m.id);
@@ -35,10 +37,17 @@ class Cdp {
     await new Promise((ok, fail) => { ws.addEventListener("open", ok, { once: true }); ws.addEventListener("error", () => fail(new Error(`cannot connect to ${url}`)), { once: true }); });
     return new Cdp(ws);
   }
-  send(method, params = {}) {
+  /** Subscribes to a DevTools event (e.g. "Log.entryAdded"); returns the unsubscribe function. */
+  on(method, fn) {
+    const set = this.handlers.get(method) ?? new Set();
+    set.add(fn);
+    this.handlers.set(method, set);
+    return () => set.delete(fn);
+  }
+  send(method, params = {}, ms = 30000) {
     const id = ++this.n;
     this.ws.send(JSON.stringify({ id, method, params }));
-    return new Promise((ok, fail) => { this.pending.set(id, { ok, fail }); setTimeout(() => { if (this.pending.delete(id)) fail(new Error(`${method} timed out`)); }, 30000); });
+    return new Promise((ok, fail) => { this.pending.set(id, { ok, fail }); setTimeout(() => { if (this.pending.delete(id)) fail(new Error(`${method} timed out`)); }, ms); });
   }
   close() { try { this.ws.close(); } catch { /* closed */ } }
 }
@@ -258,11 +267,14 @@ export async function approvalPage(ed, ms = 20000) {
   throw new Error("no approval page opened");
 }
 
-/** Answers the approval page like a user: clicks its button (`allowOnce`, `allowSession` or `deny`). */
+/**
+ * Answers the approval page like a user: clicks its button (`allowOnce`, `allowSession` or `deny`). The click is deferred so the
+ * evaluation answers before the editor closes the page (a closed target never answers).
+ */
 export async function answerApproval(ed, choice, ms = 20000) {
   const wv = await approvalPage(ed, ms);
   try {
-    const ok = await wv.eval(`(() => { const b = document.querySelector('button[data-choice="${choice}"]'); if (!b || b.disabled) return false; b.click(); return true; })()`);
+    const ok = await wv.eval(`(() => { const b = document.querySelector('button[data-choice="${choice}"]'); if (!b || b.disabled) return false; setTimeout(() => b.click(), 30); return true; })()`);
     if (!ok) throw new Error(`the approval page has no enabled ${choice} button`);
   } finally { wv.close(); }
   await sleep(500);
@@ -290,16 +302,21 @@ export async function setFixture(ed, patch) {
   await sleep(1400);
 }
 
-/** The Control Center frame as its own DevTools session, for measuring what the page really laid out. */
-export async function pageSession(ed, match) {
+/**
+ * A webview frame as its own DevTools session, for measuring what the page really laid out. `match` (a regular expression source)
+ * selects by the page text; `where` (an expression) selects by the first webview for which it is truthy.
+ */
+export async function pageSession(ed, match, where) {
   const list = await (await fetch(`http://127.0.0.1:${ed.port}/json/list`)).json();
   for (const t of list.filter((x) => x.type === "iframe" && /vscode-webview/.test(x.url))) {
     const cdp = await Cdp.open(t.webSocketDebuggerUrl);
-    await cdp.send("Runtime.enable");
-    const session = { cdp, eval: async (expr) => { const r = await cdp.send("Runtime.evaluate", { expression: `(() => { const D = (document.querySelector("iframe")?.contentDocument) ?? document; const W = (document.querySelector("iframe")?.contentWindow) ?? window; return (function (document, window) { return (${expr}); })(D, W); })()`, returnByValue: true, awaitPromise: true }); if (r.exceptionDetails) throw new Error(r.exceptionDetails.exception?.description ?? r.exceptionDetails.text); return r.result.value; }, close: () => cdp.close() };
+    // A frame that is still being created can leave a command unanswered: give up on it quickly and try the next one.
+    try { await cdp.send("Runtime.enable", {}, 4000); } catch { cdp.close(); continue; }
+    const session = { cdp, on: (m, fn) => cdp.on(m, fn), eval: async (expr, ms) => { const r = await cdp.send("Runtime.evaluate", { expression: `(() => { const D = (document.querySelector("iframe")?.contentDocument) ?? document; const W = (document.querySelector("iframe")?.contentWindow) ?? window; return (function (document, window) { return (${expr}); })(D, W); })()`, returnByValue: true, awaitPromise: true }, ms); if (r.exceptionDetails) throw new Error(r.exceptionDetails.exception?.description ?? r.exceptionDetails.text); return r.result.value; }, close: () => cdp.close() };
     // With `match` (a regular expression source) only the webview whose text matches is returned: several can be open.
+    if (where !== undefined) { if (await session.eval(where, 4000).catch(() => false)) return session; session.close(); continue; }
     if (match === undefined) return session;
-    const text = await session.eval("document.body ? document.body.innerText : ''").catch(() => "");
+    const text = await session.eval("document.body ? document.body.innerText : ''", 4000).catch(() => "");
     if (new RegExp(match).test(text)) return session;
     session.close();
   }
@@ -320,3 +337,46 @@ export function stats(ed) {
 }
 
 export const endpointToken = (ed) => { try { return JSON.parse(readFileSync(join(ed.work, "state", "mcp-endpoint.json"), "utf8")).token; } catch { return undefined; } };
+
+/**
+ * Gives the webview (Control Center, approval, consent) an exact CSS-pixel size inside the real editor: the frame the editor hosts
+ * is resized, so container queries, media queries and ResizeObservers all see the new size. A webview target has no Emulation
+ * domain of its own, and the workbench cannot be made as narrow as a narrow panel.
+ */
+export async function setWebviewSize(ed, width, height) {
+  await evaluate(ed, `(() => { let s = document.getElementById("qa-webview-size"); if (!s) { s = document.createElement("style"); s.id = "qa-webview-size"; document.head.append(s); } s.textContent = "iframe.webview.ready { width: ${width}px !important; height: ${height}px !important; }"; })()`);
+  await sleep(450);
+}
+export const clearWebviewSize = (ed) => evaluate(ed, `document.getElementById("qa-webview-size")?.remove()`);
+/** The visible webview frame in workbench coordinates (screenshots are clipped to it). */
+export const webviewRect = (ed) => evaluate(ed, `(() => { const f = [...document.querySelectorAll("iframe.webview.ready")].find((x) => x.getBoundingClientRect().width > 0); if (!f) return null; const r = f.getBoundingClientRect(); return { x: r.x, y: r.y, width: r.width, height: r.height }; })()`);
+
+// ---- semantic helpers for the React pages (roles, aria-labels and the data-key attributes the components keep) ----------------
+
+/** The Control Center frame once the React app has drawn its title. */
+export async function ccPage(ed, ms = 15000) {
+  const end = Date.now() + ms;
+  while (Date.now() < end) {
+    const p = await pageSession(ed).catch(() => undefined);
+    if (p) { const ok = await p.eval(`!!document.querySelector("#page-title")`).catch(() => false); if (ok) return p; p.close(); }
+    await sleep(250);
+  }
+  throw new Error("the Control Center page did not render");
+}
+/** Runs `fn(page)` against the Control Center frame and closes the session. */
+export async function withCC(ed, fn) { const p = await ccPage(ed); try { return await fn(p); } finally { p.close(); } }
+/** The text of the page's main region. */
+export const mainText = (ed) => withCC(ed, (p) => p.eval(`document.querySelector("main").innerText`));
+/** Opens a section like a user: presses the navigation button whose route is `label` or whose text contains it. */
+export async function navTo(ed, label, settle = 1500) {
+  await withCC(ed, async (p) => {
+    const done = await p.eval(`(() => { const want = ${JSON.stringify(label)}; const b = [...document.querySelectorAll('nav [data-key^="nav:"]')].find((e) => e.dataset.key === "nav:" + want || e.textContent.includes(want)); if (!b) return false; b.click(); return true; })()`);
+    if (!done) throw new Error(`no navigation entry "${label}" (the page may be narrower than the breakpoint where the navigation turns into a picker)`);
+  });
+  await sleep(settle);
+}
+/**
+ * Presses the first enabled control of `scope` whose text starts with `text`: buttons, tabs and links. A control the host
+ * disabled (aria-disabled or disabled) is never pressed. Returns false when none matches.
+ */
+export const pressText = (p, text, scope = "main") => p.eval(`(() => { const s = ${JSON.stringify(scope)}; const b = [...document.querySelectorAll(s + " button, " + s + " [role=tab], " + s + " a[href]")].find((e) => e.textContent.trim().startsWith(${JSON.stringify(text)}) && e.getAttribute("aria-disabled") !== "true" && !e.disabled); if (!b) return false; b.click(); return true; })()`);

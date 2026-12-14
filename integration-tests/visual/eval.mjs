@@ -49,12 +49,12 @@ async function decide(choice) {
 }
 const noGhost = async () => { const s = await promptSurfaces(ed); assert(!s.quick && !s.toasts.some((t) => /allow|deny|review|approv/i.test(t)), `no Quick Pick and no toast: ${JSON.stringify(s)}`); };
 const page = async () => { for (let i = 0; i < 40; i++) { const p = await pageSession(ed).catch(() => undefined); if (p) { const ok = await p.eval("!!document.querySelector('#page-title')").catch(() => false); if (ok) return p; p.close(); } await sleep(250); } throw new Error("no Control Center page"); };
-const gotoNav = async (label) => { const p = await page(); try { await p.eval(`[...document.querySelectorAll('.nav-item')].find((e) => e.textContent.includes(${JSON.stringify(label)})).click()`); } finally { p.close(); } await sleep(1500); };
+const gotoNav = async (label) => { const p = await page(); try { await p.eval(`[...document.querySelectorAll('nav [data-key^="nav:"]')].find((e) => e.textContent.includes(${JSON.stringify(label)})).click()`); } finally { p.close(); } await sleep(1500); };
 const pageText = async () => { const p = await page(); try { return await p.eval("document.querySelector('main').innerText"); } finally { p.close(); } };
 const closeActive = () => key(ed, "w", { ctrl: true, code: "KeyW", vk: 87 });
 const runtimes = async () => Object.fromEntries(((await mcp(ed, "eval_status", {})).structuredContent?.runtimes ?? []).map((r) => [r.runtime, r]));
 const pids = [];
-const stopButtons = async () => { const p = await page(); try { return await p.eval(`[...document.querySelectorAll('main .btn')].filter((e) => /^Stop/.test(e.textContent.trim())).length`); } finally { p.close(); } };
+const stopButtons = async () => { const p = await page(); try { return await p.eval(`[...document.querySelectorAll('main button')].filter((e) => /^Stop/.test(e.textContent.trim())).length`); } finally { p.close(); } };
 const pidOf = (r) => Number(/pid (\d+)/.exec(r.structuredContent?.stdout ?? "")?.[1]);
 
 const NESTED_PY = (file) => `import os\nprint('pid', os.getpid())\ntry:\n    await tool.write_file(path='${file}', content='from a python cell\\n')\n    print('wrote')\nexcept Exception as e:\n    print('nested', getattr(e, 'code', type(e).__name__))\n`;
@@ -160,8 +160,8 @@ try {
     // Stop kernel (from the page, with its confirmation).
     const p = await page();
     try {
-      const rows = await p.eval(`[...document.querySelectorAll('li.row[data-id^="kernel."]')].map((r) => r.innerText.replace(/\\s+/g, ' '))`);
-      const clicked = await p.eval(`(() => { const row = [...document.querySelectorAll('li.row[data-id^="kernel."]')].find((r) => /A cell is running/.test(r.innerText)); const b = row && [...row.querySelectorAll('button')].find((x) => /^Stop/.test(x.textContent.trim())); if (!b) return false; b.click(); return true; })()`);
+      const rows = await p.eval(`[...document.querySelectorAll('li[data-id^="kernel."]')].map((r) => r.innerText.replace(/\\s+/g, ' '))`);
+      const clicked = await p.eval(`(() => { const row = [...document.querySelectorAll('li[data-id^="kernel."]')].find((r) => /A cell is running/.test(r.innerText)); const b = row && [...row.querySelectorAll('button')].find((x) => /^Stop/.test(x.textContent.trim())); if (!b) return false; b.click(); return true; })()`);
       assert(clicked, `the kernel with the running cell has a Stop button: ${JSON.stringify(rows)}`);
     } finally { p.close(); }
     await answerPick(ed, "Stop kernel", 10000);

@@ -63,7 +63,7 @@ try {
     await evaluate(ed, "window.postMessage({ type: 'decide', choice: 'allowOnce' }, '*')");
     await sleep(1200);
     assert(box.done === undefined, "a forged message did not decide");
-    await pageEval("(() => { document.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape' })); return true; })()");
+    await pageEval("(() => { setTimeout(() => document.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape' })), 30); return true; })()");
     assert(errCode(await settle(call)) === "ApprovalDenied", "Escape denied the call");
   });
 

@@ -22,10 +22,10 @@ const check = async (name, fn) => {
 };
 const page = async () => { for (let i = 0; i < 40; i++) { const p = await pageSession(ed).catch(() => undefined); if (p) { const ok = await p.eval("!!document.querySelector('#page-title')").catch(() => false); if (ok) return p; p.close(); } await sleep(500); } throw new Error("no Control Center page"); };
 const withPage = async (fn) => { const p = await page(); try { return await fn(p); } finally { p.close(); } };
-const gotoNav = (label) => withPage((p) => p.eval(`[...document.querySelectorAll('.nav-item')].find((e) => e.textContent.includes(${JSON.stringify(label)})).click()`));
+const gotoNav = (label) => withPage((p) => p.eval(`[...document.querySelectorAll('nav [data-key^="nav:"]')].find((e) => e.textContent.includes(${JSON.stringify(label)})).click()`));
 const mainText = () => withPage((p) => p.eval("document.querySelector('main').innerText"));
-const selectRow = (tool) => withPage((p) => p.eval(`(() => { const row = [...document.querySelectorAll('main tbody tr')].find((e) => e.textContent.includes(${JSON.stringify(tool)})); const b = row && row.querySelector('button.link'); if (!b) throw new Error('no row for ${tool}'); b.click(); return true; })()`));
-const click = (text) => withPage((p) => p.eval(`(() => { const b = [...document.querySelectorAll('main .btn, main button, main .tab, main .chip')].find((e) => e.textContent.trim().startsWith(${JSON.stringify(text)}) && !e.classList.contains('disabled')); if (!b) throw new Error('no control ${text}'); b.click(); return true; })()`));
+const selectRow = (tool) => withPage((p) => p.eval(`(() => { const row = [...document.querySelectorAll('main tbody tr, main li[data-id]')].find((e) => e.textContent.includes(${JSON.stringify(tool)})); const b = row && row.querySelector('button[data-key^="ui.trace.select"]'); if (!b) throw new Error('no row for ${tool}'); b.click(); return true; })()`));
+const click = (text) => withPage((p) => p.eval(`(() => { const b = [...document.querySelectorAll('main button, main [role=tab]')].find((e) => e.textContent.trim().startsWith(${JSON.stringify(text)}) && e.getAttribute('aria-disabled') !== 'true'); if (!b) throw new Error('no control ${text}'); b.click(); return true; })()`));
 const until = async (re, ms, what) => { const t0 = Date.now(); for (;;) { const t = await mainText().catch(() => ""); if (re.test(t)) return { text: t, ms: Date.now() - t0 }; if (Date.now() - t0 > ms) throw new Error(`${what}: not seen in ${ms} ms: ${t.slice(0, 300)}`); await sleep(150); } };
 const overflow = () => withPage((p) => p.eval("({ sw: document.documentElement.scrollWidth, cw: document.documentElement.clientWidth })"));
 

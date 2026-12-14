@@ -24,7 +24,7 @@ const check = async (name, fn) => {
   catch (e) { report.push({ name, pass: false, evidence: String(e.message ?? e).slice(0, 600) }); process.stdout.write(`FAIL ${name}: ${String(e.message ?? e).slice(0, 300)}\n`); await shot(`fail-${report.length}`).catch(() => undefined); }
 };
 const page = async () => { for (let i = 0; i < 40; i++) { const p = await pageSession(ed).catch(() => undefined); if (p) { const ok = await p.eval("!!document.querySelector('#page-title')").catch(() => false); if (ok) return p; p.close(); } await sleep(300); } throw new Error("no Control Center page"); };
-const gotoNav = async (label) => { const p = await page(); try { await p.eval(`[...document.querySelectorAll('.nav-item')].find((e) => e.textContent.includes(${JSON.stringify(label)})).click()`); } finally { p.close(); } await sleep(1500); };
+const gotoNav = async (label) => { const p = await page(); try { await p.eval(`[...document.querySelectorAll('nav [data-key^="nav:"]')].find((e) => e.textContent.includes(${JSON.stringify(label)})).click()`); } finally { p.close(); } await sleep(1500); };
 const pageText = async () => { const p = await page(); try { return await p.eval("document.querySelector('main').innerText"); } finally { p.close(); } };
 const approve = async (choice = "allowOnce") => answerApproval(ed, choice, 20000);
 const workspace = ed.folder;
@@ -65,7 +65,7 @@ try {
 
   await check("Stop asks in a Quick Pick, says requested, and the process really ends", async () => {
     const p = await page();
-    try { await p.eval(`(() => { const b = [...document.querySelectorAll('main .btn')].find((e) => e.textContent.trim() === 'Stop…' && !e.classList.contains('disabled')); if (!b) throw new Error('no Stop button'); b.click(); return true; })()`); } finally { p.close(); }
+    try { await p.eval(`(() => { const b = [...document.querySelectorAll('main button')].find((e) => e.textContent.trim() === 'Stop' && e.getAttribute('aria-disabled') !== 'true'); if (!b) throw new Error('no Stop button'); b.click(); return true; })()`); } finally { p.close(); }
     await waitFor(ed, `!!document.querySelector('.quick-input-widget') && document.querySelector('.quick-input-widget').style.display !== 'none'`, 10000, "the stop confirmation");
     const q = await pickText(ed);
     assert(/Stop/.test(q) && /Cancel/.test(q), `the confirmation says what it does: ${q?.slice(0, 200)}`);
@@ -85,7 +85,7 @@ try {
     for (const m of ["Read Only", "Ask for Approval", "Auto Execute", "Trusted Workspace", "Full Control"]) assert(t.includes(m), `${m} is offered`);
     assert(/allow/i.test(t) && /ask/i.test(t) && /deny/i.test(t) && /auto/i.test(t), "the matrix uses words");
     await shot("05-permissions-dark-1440");
-    const pick = async (id) => { const p = await page(); try { await p.eval(`(() => { const r = document.querySelector('input[type=radio][value=${JSON.stringify(id)}]'); if (!r) throw new Error('no radio ${id}'); r.click(); })()`); } finally { p.close(); } await sleep(1800); };
+    const pick = async (id) => { const p = await page(); try { await p.eval(`(() => { const r = document.querySelector('[data-key="radio:${id}"]'); if (!r) throw new Error('no radio ${id}'); r.click(); })()`); } finally { p.close(); } await sleep(1800); };
     await pick("auto_execute");
     assert(/Auto Execute/.test(await pageText()), "Auto Execute is the current mode");
     await pick("full_control");

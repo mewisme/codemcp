@@ -1,14 +1,12 @@
-/* global fetch */
 // OAuth consent in a real VS Code window with the real extension, gateway and workspace host. A generic MCP client (dynamic client
 // registration + PKCE, exactly what a connector does) asks the gateway's OAuth origin for access; the owner's decision is made on
 // the consent page the editor opens: directly (no Quick Pick, no toast), with the scopes as a checklist, closing denies, and two
 // clients at once are queued one page at a time. The origin is the gateway's development loopback origin, enabled by the settings
 // file the gateway reads at start-up (a plain-http issuer is never published through a tunnel).
 // usage: node integration-tests/visual/oauth.mjs --out <dir> [--version 1.149.1|stable|insiders]
-import { createHash, randomBytes } from "node:crypto";
 import { mkdirSync, writeFileSync } from "node:fs";
-import { createServer } from "node:net";
 import { join } from "node:path";
+import { oauthClient, oauthSeed, freePort } from "./oauth-client.mjs";
 import { close, evaluate, key, launch, openActivity, pageSession, promptSurfaces, root, runCommand, screenshot, sleep, vscodeExePath, waitFor } from "./harness.mjs";
 
 const arg = (n, d) => (process.argv.includes(n) ? process.argv[process.argv.indexOf(n) + 1] : d);
@@ -19,13 +17,12 @@ mkdirSync(out, { recursive: true });
 const report = [];
 const assert = (c, m) => { if (!c) throw new Error(m); };
 
-const freePort = () => new Promise((ok, fail) => { const s = createServer(); s.listen(0, "127.0.0.1", () => { const p = s.address().port; s.close(() => ok(p)); }); s.on("error", fail); });
 const PORT = await freePort();
 const ORIGIN = `http://127.0.0.1:${PORT}`;
 
 const ed = await launch({
   vscodeExe: vscodeExePath(version), extensionDevelopmentPath: join(root, "extensions/codemcp"), width: 1440, height: 900, theme: "dark",
-  seed: ({ state }) => { mkdirSync(join(state, "oauth"), { recursive: true }); writeFileSync(join(state, "oauth", "config.json"), JSON.stringify({ enabled: true, publicUrl: ORIGIN, port: PORT, devLoopback: true })); },
+  seed: oauthSeed(ORIGIN, PORT),
 });
 const shot = (name) => screenshot(ed, join(out, `${name}.png`));
 const check = async (name, fn) => {
@@ -33,52 +30,7 @@ const check = async (name, fn) => {
   catch (e) { report.push({ name, pass: false, evidence: String(e.message ?? e).slice(0, 600) }); process.stdout.write(`FAIL ${name}: ${String(e.message ?? e).slice(0, 400)}\n`); await shot(`fail-${report.length}`).catch(() => undefined); }
 };
 
-// ---- a generic OAuth client -------------------------------------------------------------------------------------------
-const b64 = (b) => b.toString("base64url");
-let discovery;
-const discover = async () => {
-  const prm = await (await fetch(`${ORIGIN}/.well-known/oauth-protected-resource/mcp`)).json();
-  const as = await (await fetch(`${prm.authorization_servers[0]}/.well-known/oauth-authorization-server`)).json();
-  return { prm, as };
-};
-/** Registers a client and starts an authorization; resolves to a handle whose `outcome()` is the redirect the owner's decision produced. */
-async function authorize(name, scope) {
-  discovery ??= await discover();
-  const { prm, as } = discovery;
-  const redirect = "http://127.0.0.1:9/cb";
-  const reg = await (await fetch(as.registration_endpoint, { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ client_name: name, redirect_uris: [redirect], token_endpoint_auth_method: "none", grant_types: ["authorization_code"], response_types: ["code"] }) })).json();
-  assert(reg.client_id, `registration: ${JSON.stringify(reg)}`);
-  const verifier = b64(randomBytes(32));
-  const state = b64(randomBytes(12));
-  const q = new URLSearchParams({ response_type: "code", client_id: reg.client_id, redirect_uri: redirect, code_challenge: b64(createHash("sha256").update(verifier).digest()), code_challenge_method: "S256", state, scope, resource: prm.resource });
-  const r1 = await fetch(`${as.authorization_endpoint}?${q}`, { redirect: "manual" });
-  const cookie = (r1.headers.getSetCookie?.() ?? []).map((c) => c.split(";")[0]).join("; ");
-  const status = (await r1.text()).match(/url=([^"']+)/)?.[1]?.replace(/&amp;/g, "&");
-  assert(status, `the authorization answered with a waiting page (HTTP ${r1.status})`);
-  const outcome = async (ms = 60000) => {
-    const end = Date.now() + ms;
-    while (Date.now() < end) {
-      const s = await fetch(new URL(status, ORIGIN), { redirect: "manual", headers: { cookie } });
-      const loc = s.headers.get("location");
-      if (loc) return new URL(loc);
-      await sleep(500);
-    }
-    return undefined;
-  };
-  const token = async (code) => (await fetch(as.token_endpoint, { method: "POST", headers: { "content-type": "application/x-www-form-urlencoded" }, body: new URLSearchParams({ grant_type: "authorization_code", code, code_verifier: verifier, redirect_uri: redirect, client_id: reg.client_id, resource: prm.resource }) })).json();
-  return { outcome, token, state, resource: prm.resource };
-}
-const callTool = async (tok, name, args) => {
-  const { prm } = discovery;
-  const h = { "content-type": "application/json", accept: "application/json, text/event-stream", authorization: `Bearer ${tok}` };
-  const init = await fetch(prm.resource, { method: "POST", headers: h, body: JSON.stringify({ jsonrpc: "2.0", id: 1, method: "initialize", params: { protocolVersion: "2025-06-18", capabilities: {}, clientInfo: { name: "visual", version: "0" } } }) });
-  const session = init.headers.get("mcp-session-id");
-  const hh = { ...h, ...(session ? { "mcp-session-id": session } : {}) };
-  await fetch(prm.resource, { method: "POST", headers: hh, body: JSON.stringify({ jsonrpc: "2.0", method: "notifications/initialized" }) });
-  const r = await fetch(prm.resource, { method: "POST", headers: hh, body: JSON.stringify({ jsonrpc: "2.0", id: 2, method: "tools/call", params: { name, arguments: args } }) });
-  const t = await r.text();
-  return { status: r.status, www: r.headers.get("www-authenticate"), body: t.slice(0, 600) };
-};
+const { discover, authorize, callTool } = oauthClient(ORIGIN);
 
 // ---- the window ---------------------------------------------------------------------------------------------------------
 const consentPage = async (ms = 20000) => {
@@ -89,7 +41,7 @@ const consentPage = async (ms = 20000) => {
 const tabs = () => evaluate(ed, `[...document.querySelectorAll('.editor-group-container .tab')].map((t) => t.getAttribute('aria-label') || '')`);
 const consentTabs = async () => (await tabs()).filter((l) => /CodeMCP OAuth connection/.test(l));
 const pageEval = async (expr) => { const wv = await consentPage(); try { return await wv.eval(expr); } finally { wv.close(); } };
-const press = (choice) => pageEval(`(() => { const b = document.querySelector('button[data-choice="${choice}"]'); if (!b || b.disabled) return false; b.click(); return true; })()`);
+const press = (choice) => pageEval(`(() => { const b = document.querySelector('button[data-choice="${choice}"]'); if (!b || b.disabled) return false; setTimeout(() => b.click(), 30); return true; })()`);
 const closeActive = () => key(ed, "w", { ctrl: true, code: "KeyW", vk: 87 });
 const noGhost = async () => { const s = await promptSurfaces(ed); assert(!s.quick && !s.toasts.some((t) => /connect|approve|review|deny|oauth/i.test(t)), `no Quick Pick and no toast: ${JSON.stringify(s)}`); };
 
@@ -107,7 +59,7 @@ try {
     assert(/Visual Reader wants to connect to this workspace/.test(text), `the client is named: ${text.slice(0, 200)}`);
     assert(/does not sign you in to any website/.test(text), "it says this is not a website sign-in");
     assert(/127\.0\.0\.1/.test(text), "the redirect host is shown");
-    const boxes = await pageEval("[...document.querySelectorAll('input[type=checkbox][data-scope]')].map((b) => ({ scope: b.dataset.scope, checked: b.checked, disabled: b.disabled }))");
+    const boxes = await pageEval("[...document.querySelectorAll('[role=checkbox][data-scope]')].map((b) => ({ scope: b.dataset.scope, checked: b.getAttribute('aria-checked') === 'true', disabled: b.disabled }))");
     assert(boxes.length >= 3, `all offered scopes are listed: ${JSON.stringify(boxes)}`);
     assert(boxes.filter((b) => b.checked).map((b) => b.scope).join() === "read", `only the requested scope is ticked: ${JSON.stringify(boxes)}`);
     assert(boxes.some((b) => b.scope === "control" && !b.checked), "Control is offered and not ticked");
@@ -134,8 +86,8 @@ try {
   await check("Control ticks and locks every other permission; Approve then grants every offered scope, including ones the client did not ask for", async () => {
     const c = await authorize("Visual Control", "read");
     await consentPage().then((w) => w.close());
-    await pageEval("document.querySelector('input[data-scope=control]').click()");
-    const boxes = await pageEval("[...document.querySelectorAll('input[type=checkbox][data-scope]')].map((b) => ({ scope: b.dataset.scope, checked: b.checked, disabled: b.disabled }))");
+    await pageEval("document.querySelector('[role=checkbox][data-scope=control]').click()");
+    const boxes = await pageEval("[...document.querySelectorAll('[role=checkbox][data-scope]')].map((b) => ({ scope: b.dataset.scope, checked: b.getAttribute('aria-checked') === 'true', disabled: b.disabled }))");
     assert(boxes.every((b) => b.checked) && boxes.filter((b) => b.scope !== "control").every((b) => b.disabled), `Control selects all and locks the rest: ${JSON.stringify(boxes)}`);
     await shot("oauth-consent-control-dark-1440");
     assert(await press("approve"), "Approve is enabled");

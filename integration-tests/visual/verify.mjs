@@ -71,7 +71,7 @@ try {
       const r = await p.eval(`(() => {
         const q = (s) => [...document.querySelectorAll(s)];
         const unnamed = q('button, input, a, summary').filter((e) => !(e.getAttribute('aria-label') || e.textContent || e.getAttribute('title') || (e.id && document.querySelector('label[for="' + e.id + '"]'))).trim());
-        return { h1: q('h1').length, nav: q('nav').length, main: q('main').length, header: q('header').length, current: q('.nav-item[aria-current="page"]').length, unnamed: unnamed.map((e) => e.outerHTML.slice(0, 80)), lang: document.documentElement.lang };
+        return { h1: q('h1').length, nav: q('nav').length, main: q('main').length, header: q('header').length, current: q('nav [data-key^="nav:"][aria-current="page"]').length, unnamed: unnamed.map((e) => e.outerHTML.slice(0, 80)), lang: document.documentElement.lang };
       })()`);
       assert(r.h1 === 1 && r.main === 1 && r.nav >= 1 && r.header === 1, JSON.stringify(r));
       assert(r.current === 1, "exactly one current page");
@@ -84,12 +84,12 @@ try {
     const p = await page();
     let order = [];
     try {
-      await p.eval(`document.querySelector('.chip-status').focus()`);
+      await p.eval(`document.querySelector('[data-key^="chip:"]').focus()`);
       const r = await evaluate(ed, "1");
       void r;
       const rect = await evaluate(ed, `(() => { const f = [...document.querySelectorAll('iframe')].find((x) => /vscode-webview/.test(x.src) || x.className.includes('webview')); return f ? (() => { const b = f.getBoundingClientRect(); return { x: b.x + 700, y: b.y + 400 }; })() : null; })()`);
       if (rect) await click(ed, rect.x, rect.y);
-      await p.eval(`document.querySelector('.chip-status').focus()`);
+      await p.eval(`document.querySelector('[data-key^="chip:"]').focus()`);
       for (let i = 0; i < 14; i++) {
         await key(ed, "Tab", { code: "Tab", vk: 9 });
         await sleep(120);
@@ -98,7 +98,7 @@ try {
       const visibleRing = await p.eval(`(() => { const e = document.activeElement; const s = getComputedStyle(e); return s.outlineStyle !== 'none' && parseFloat(s.outlineWidth) > 0; })()`);
       assert(order.some((o) => o && o.startsWith("nav:")), `Tab reaches the navigation: ${JSON.stringify(order)}`);
       assert(visibleRing, "the focused control shows a visible focus ring");
-      await p.eval(`[...document.querySelectorAll('.nav-item')].find((e) => e.textContent.includes('Browser')).focus()`);
+      await p.eval(`[...document.querySelectorAll('nav [data-key^="nav:"]')].find((e) => e.textContent.includes('Browser')).focus()`);
       await key(ed, "Enter", { code: "Enter", vk: 13, text: "\r" });
       await sleep(1500);
       const after = await p.eval(`document.activeElement && document.activeElement.id`);
@@ -132,7 +132,7 @@ try {
     await setFixture(ed, { agents: [{ agentId: "evil-1", state: "needs_user_action", provider: "chatgpt-web", promptPreview: evil, statusMessage: evil, createdAtUnixMs: Date.now(), updatedAtUnixMs: Date.now() }] });
     const p = await page();
     try {
-      await p.eval(`[...document.querySelectorAll('.nav-item')].find((e) => e.textContent.includes('Chat Tasks')).click()`);
+      await p.eval(`[...document.querySelectorAll('nav [data-key^="nav:"]')].find((e) => e.textContent.includes('Chat Tasks')).click()`);
       await sleep(1500);
       const r = await p.eval(`({ pwned: window.__pwned ?? null, img: document.querySelectorAll('img').length, scripts: [...document.querySelectorAll('main script')].length, text: document.querySelector('main').innerText.includes('<img src=x') })`);
       assert(r.pwned === null && r.img === 0 && r.scripts === 0, JSON.stringify(r));
@@ -144,10 +144,10 @@ try {
   await check("a task's Cancel button reaches the native confirmation and the real host (webview -> allowlist -> command -> Quick Pick)", async () => {
     const p = await page();
     try {
-      await p.eval(`[...document.querySelectorAll('.nav-item')].find((e) => e.textContent.includes('Chat Tasks')).click()`);
+      await p.eval(`[...document.querySelectorAll('nav [data-key^="nav:"]')].find((e) => e.textContent.includes('Chat Tasks')).click()`);
       await sleep(2000);
-      const got = await p.eval(`(() => { const b = [...document.querySelectorAll('main .btn')].find((e) => /Cancel task/.test(e.textContent)); if (!b) return null; b.click(); return true; })()`);
-      if (!got) { await p.eval(`document.querySelector('main .link').click()`); await sleep(1200); await p.eval(`[...document.querySelectorAll('main .btn')].find((e) => /Cancel task/.test(e.textContent)).click()`); }
+      const got = await p.eval(`(() => { const b = [...document.querySelectorAll('main button')].find((e) => /Cancel task/.test(e.textContent)); if (!b) return null; b.click(); return true; })()`);
+      if (!got) { await p.eval(`document.querySelector('main [data-key^="ui.agent.select"]').click()`); await sleep(1200); await p.eval(`[...document.querySelectorAll('main button')].find((e) => /Cancel task/.test(e.textContent)).click()`); }
       await waitFor(ed, `!!document.querySelector('.quick-input-widget') && document.querySelector('.quick-input-widget').offsetParent !== null`, 10000, "the cancel confirmation");
       const text = await pickText(ed);
       assert(/Cancel the chat task/.test(text) && /Nothing was sent by CodeMCP/.test(text), text.slice(0, 200));

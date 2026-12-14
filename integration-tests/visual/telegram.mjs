@@ -9,7 +9,8 @@ import { spawn, spawnSync } from "node:child_process";
 import { mkdirSync, readFileSync, readdirSync, statSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { createInterface } from "node:readline";
-import { answerPick, close, evaluate, key, launch, openActivity, pageSession, pickOpen, pickText, promptSurfaces, resize, root, runCommand, screenshot, setTheme, sleep, typeText, vscodeExePath, waitFor } from "./harness.mjs";
+import { auditExpression } from "./audit.mjs";
+import { answerPick, clearWebviewSize, close, evaluate, key, launch, openActivity, pageSession, pickOpen, pickText, promptSurfaces, resize, setWebviewSize, root, runCommand, screenshot, setTheme, sleep, typeText, vscodeExePath, waitFor } from "./harness.mjs";
 
 const arg = (n, d) => (process.argv.includes(n) ? process.argv[process.argv.indexOf(n) + 1] : d);
 const out = arg("--out");
@@ -19,8 +20,8 @@ mkdirSync(out, { recursive: true });
 
 const TOKEN = "123456:TEST_fake_token_value";
 const BOT = "mew_test_bot";
-const WIDTHS = [760, 1080, 1440, 1790];
-const HEIGHT = 1200;
+const WIDTHS = [320, 640, 1000];
+const HEIGHT = 780;
 const J = JSON.stringify;
 const report = [];
 const findings = [];
@@ -97,65 +98,47 @@ const clickBtn = async (label, { n = 0, exact = true, root: sel = "#main", withi
   return r;
 };
 const press = async (label, o) => { const r = await clickBtn(label, o); assert(r === "ok", `button "${label}": ${r}`); };
-const navTelegram = async () => { assert((await clickBtn("Telegram", { root: "body", within: ".nav-item", exact: false })) === "ok", "no Telegram navigation entry"); await sleep(900); };
+const navTelegram = async () => { assert((await clickBtn("Telegram", { root: "body", within: "nav [data-key^=\"nav:\"]", exact: false })) === "ok", "no Telegram navigation entry"); await sleep(900); };
 const tab = async (label) => { await press(label, { exact: false }); await sleep(900); };
 /** Opens every collapsed section so what is inside is measured and photographed. */
-const openAll = () => cc((p) => p.eval(`[...document.querySelectorAll('#main details')].forEach((d) => { d.open = true; }), true`));
+const openAll = () => cc((p) => p.eval(`[...document.querySelectorAll('#main button[aria-expanded="false"][data-state]')].forEach((b) => b.click()), true`));
 /** Cells of the table row whose first cell is `label`, and the labels of its buttons. */
-const rowOf = (label) => cc((p) => p.eval(`(() => { const r = [...document.querySelectorAll('#main tr')].find((x) => x.children[0]?.textContent.trim() === ${J(label)}); return r ? { cells: [...r.children].map((c) => c.textContent.trim()), buttons: [...r.querySelectorAll('button')].map((b) => b.textContent.trim()) } : null; })()`));
-const rowBtn = async (label, btn) => { const r = await cc((p) => p.eval(`(() => { const r = [...document.querySelectorAll('#main tr')].find((x) => x.children[0]?.textContent.trim() === ${J(label)}); const b = r && [...r.querySelectorAll('button')].find((x) => x.textContent.trim() === ${J(btn)}); if (!b) return 'none'; b.click(); return 'ok'; })()`)); await sleep(450); assert(r === "ok", `row "${label}" has no button "${btn}"`); };
+const rowOnPage = (label) => cc((p) => p.eval(`(() => { const r = [...document.querySelectorAll('#main tr')].find((x) => x.children[0]?.textContent.trim() === ${J(label)}); return r ? { cells: [...r.children].map((c) => c.textContent.trim()), buttons: [...r.querySelectorAll('button')].map((b) => b.textContent.trim()) } : null; })()`));
+/** The row for `label`, paging through the table (a grid shows 20 rows at a time) and returning to the first page. */
+const rowOf = async (label) => {
+  const first = () => cc((p) => p.eval(`(() => { const b = document.querySelector('#main [aria-label="Go to first page"]'); if (b && !b.disabled) { b.click(); return true; } return false; })()`));
+  if (await first()) await sleep(300);
+  for (let page = 0; page < 8; page++) {
+    const r = await rowOnPage(label);
+    if (r) return r;
+    const next = await cc((p) => p.eval(`(() => { const b = document.querySelector('#main [aria-label="Go to next page"]'); if (!b || b.disabled) return false; b.click(); return true; })()`));
+    if (!next) break;
+    await sleep(300);
+  }
+  await first();
+  await sleep(300);
+  return null;
+};
+const rowBtn = async (label, btn) => { await rowOf(label); const r = await cc((p) => p.eval(`(() => { const r = [...document.querySelectorAll('#main tr')].find((x) => x.children[0]?.textContent.trim() === ${J(label)}); const b = r && [...r.querySelectorAll('button')].find((x) => x.textContent.trim() === ${J(btn)}); if (!b) return 'none'; b.click(); return 'ok'; })()`)); await sleep(450); assert(r === "ok", `row "${label}" has no button "${btn}"`); };
 const toasts = async () => (await promptSurfaces(ed)).toasts;
 const toastLike = (re) => until(async () => (await toasts()).find((t) => re.test(t)), 8000, `a notification matching ${re}`, 250);
 /** The native Input Box: its text and whether it hides what is typed. */
 const inputBox = () => evaluate(ed, `(() => { const w = document.querySelector('.quick-input-widget'); const i = w && w.style.display !== 'none' ? w.querySelector('input') : null; return i ? { type: i.type, text: w.innerText } : null; })()`);
 
-/** Layout problems of what is on screen: scroll, clipping, tiny or stacked icon-only buttons, overlap, wrapped labels. */
-const AUDIT = (rootSel) => `(() => {
-  const out = [];
-  const root = document.querySelector(${J(rootSel)}) || document.body;
-  const vw = document.documentElement.clientWidth;
-  // A control inside a collapsed <details> is not on screen, even though the engine still lays it out.
-  const vis = (e) => e.getClientRects().length > 0 && e.getBoundingClientRect().width > 0 && !e.closest('details:not([open])');
-  // A sticky or fixed action bar is meant to sit over the content that scrolls under it.
-  const pinned = (e) => { for (let n = e; n && n !== document.body; n = n.parentElement) { const p = getComputedStyle(n).position; if (p === 'sticky' || p === 'fixed') return true; } return false; };
-  const r = (e) => e.getBoundingClientRect();
-  const name = (e) => (e.tagName.toLowerCase() + '.' + String(e.className).split(' ')[0] + ' "' + (e.textContent || '').trim().slice(0, 40) + '"');
-  if (document.documentElement.scrollWidth - vw > 1) out.push('horizontal scroll ' + (document.documentElement.scrollWidth - vw) + 'px');
-  const buttons = [...root.querySelectorAll('button')].filter(vis);
-  for (const b of buttons) {
-    const rc = r(b), label = (b.textContent || '').trim();
-    if (label !== '' && rc.width < 44 && !b.classList.contains('chip')) out.push('icon-only or squeezed button ' + name(b) + ' w=' + Math.round(rc.width));
-    if (rc.height > 46 && !b.classList.contains('link')) out.push('tall button ' + name(b) + ' h=' + Math.round(rc.height));
-    if (rc.right > vw + 1 && !b.closest('.table-wrap')) out.push('button outside the page ' + name(b));
-    const s = b.querySelector('span:last-child');
-    if (s && s.scrollWidth > s.clientWidth + 1) out.push('clipped button label ' + name(b));
-  }
-  for (let i = 0; i < buttons.length; i++) for (let k = i + 1; k < buttons.length; k++) {
-    const a = r(buttons[i]), b = r(buttons[k]);
-    const w = Math.min(a.right, b.right) - Math.max(a.left, b.left), h = Math.min(a.bottom, b.bottom) - Math.max(a.top, b.top);
-    if (w > 2 && h > 2 && !pinned(buttons[i]) && !pinned(buttons[k])) out.push('buttons overlap ' + name(buttons[i]) + ' / ' + name(buttons[k]));
-  }
-  for (const w of root.querySelectorAll('.table-wrap')) if (r(w).right > vw + 1) out.push('table scroller wider than the page');
-  for (const e of root.querySelectorAll('*')) {
-    if (!vis(e) || e.closest('.table-wrap') || e.closest('svg')) continue;
-    const cs = getComputedStyle(e);
-    if ((cs.overflowX === 'hidden' || cs.overflowX === 'clip') && e.scrollWidth > e.clientWidth + 1 && e.clientWidth > 0) out.push('truncated text ' + name(e) + ' ' + e.scrollWidth + '>' + e.clientWidth);
-    if (r(e).right > vw + 2 && e.tagName !== 'HTML') out.push('outside the page ' + name(e));
-  }
-  return [...new Set(out)].slice(0, 12);
-})()`;
+/** Layout problems of what is on screen (the shared measurements of audit.mjs): scroll, clipping, overlap, wrapped labels, unreachable scroll regions. */
+const AUDIT = () => `(() => { const r = ${auditExpression()}; return r.issues.map((i) => i.kind + " " + i.el + " " + i.detail); })()`;
 
-/** Runs the audit and takes a screenshot at every width, in the current theme, then restores the default size. */
+/** Runs the audit and takes a screenshot at every webview width, in the current theme, then restores the default size. */
 async function atWidths(name, where, rootSel, theme = "dark", widths = WIDTHS) {
   const issues = [];
   for (const w of widths) {
-    await resize(ed, w, HEIGHT);
-    await sleep(900);
-    const found = await where((p) => p.eval(AUDIT(rootSel)));
+    await setWebviewSize(ed, w, HEIGHT);
+    await sleep(600);
+    const found = await where((p) => p.eval(AUDIT()));
     for (const f of found) issues.push(`@${w}px ${f}`);
     await shot(`${name}-${theme}-${w}`);
   }
-  await resize(ed, 1440, 900);
+  await clearWebviewSize(ed);
   await sleep(600);
   return issues;
 }
@@ -226,7 +209,7 @@ try {
   }, { fatal: true });
 
   await check("1 token typed in the real hidden Input Box: stored, never shown", async () => {
-    await press("Configure token…");
+    await press("Configure token");
     const box = await until(inputBox, 8000, "the token Input Box");
     assert(box.type === "password", `the Input Box shows what is typed (type=${box.type})`);
     assert(!box.text.includes(TOKEN), "the box text carries the token");
@@ -270,7 +253,7 @@ try {
   await check("2 Generate code: QR picture, code and link on the page, matching", async () => {
     await tab("Pairing");
     await until(async () => (await clickBtn("Generate code")) === "ok", 20000, "an enabled Generate code (Connected)");
-    const v = await until(() => cc((p) => p.eval(`(() => { const rows = [...document.querySelectorAll('#main .copyrow')]; const get = (l) => rows.find((r) => r.querySelector('.copy-label')?.textContent === l)?.querySelector('.copy-text')?.textContent; const img = document.querySelector('#main img.qr-img'); return get('Pairing code') ? { code: get('Pairing code'), link: get('Pairing link'), qr: img ? { w: img.naturalWidth, alt: img.alt } : null, countdown: document.querySelector('#main .countdown')?.textContent } : null; })()`)), 10000, "the pairing code on the page");
+    const v = await until(() => cc((p) => p.eval(`(() => { const rows = [...document.querySelectorAll('#main [data-slot="copy-row"]')]; const get = (l) => rows.find((r) => r.querySelector('[data-slot="copy-label"]')?.textContent === l)?.querySelector('[data-slot="copy-text"]')?.textContent; const img = document.querySelector('#main figure img'); return get('Pairing code') ? { code: get('Pairing code'), link: get('Pairing link'), qr: img ? { w: img.naturalWidth, alt: img.alt } : null, countdown: document.querySelector('#main [role=timer]')?.textContent } : null; })()`)), 10000, "the pairing code on the page");
     code1 = v.code;
     secrets.code1 = code1;
     assert(/^[A-Za-z0-9_-]{22,64}$/.test(code1), `code shape ${code1.length}`);
@@ -313,7 +296,7 @@ try {
 
   await layout("review", review, "main");
   await check("2 Deny: A is told, A cannot re-ask with the same code, B (222) still can", async () => {
-    await review((p) => p.eval("document.querySelector('button[data-choice=deny]').click(), true"));
+    await review((p) => p.eval("setTimeout(() => document.querySelector('button[data-choice=deny]').click(), 30), true"));
     await until(async () => (await sentTo(111)).some((m) => /denied/.test(m)), 10000, "the denial message to A");
     await until(async () => !(await reviewOpen()), 8000, "the review page to close");
     const n = (await sentTo(111)).length;
@@ -344,12 +327,12 @@ try {
   });
 
   await check("2 Regenerate warns that waiting requests are cancelled; old code stops working", async () => {
-    await press("Regenerate…");
+    await press("Regenerate");
     const q = await until(() => pickText(ed), 8000, "the confirmation");
     assert(/1 pairing request is waiting/.test(q), q);
     await answerPick(ed, "Create new code");
-    await until(() => cc((p) => p.eval(`[...document.querySelectorAll('#main .copyrow')].some((r) => r.textContent.includes('Pairing code') && !r.textContent.includes(${J(code1)}))`)), 10000, "a new code");
-    code2 = await cc((p) => p.eval(`[...document.querySelectorAll('#main .copyrow')].find((r) => r.querySelector('.copy-label').textContent === 'Pairing code').querySelector('.copy-text').textContent`));
+    await until(() => cc((p) => p.eval(`[...document.querySelectorAll('#main [data-slot="copy-row"]')].some((r) => r.textContent.includes('Pairing code') && !r.textContent.includes(${J(code1)}))`)), 10000, "a new code");
+    code2 = await cc((p) => p.eval(`[...document.querySelectorAll('#main [data-slot="copy-row"]')].find((r) => r.querySelector('[data-slot="copy-label"]').textContent === 'Pairing code').querySelector('[data-slot="copy-text"]').textContent`));
     secrets.code2 = code2;
     assert(code2 !== code1, "same code again");
     await sleep(1500);
@@ -387,14 +370,14 @@ try {
       for (const [label, name] of [["Pairing", "pairing"], ["Overview", "overview"]]) {
         await tab(label);
         await shot(`${name}-${th}-1440`);
-        bad.push(...(await cc((p) => p.eval(AUDIT("#main")))).map((f) => `${name}: ${f}`));
+        bad.push(...(await cc((p) => p.eval(AUDIT()))).map((f) => `${name}: ${f}`));
       }
       await tab("Pairing");
-      await press("Review…");
+      await press("Review");
       await review((p) => p.eval("document.body.innerText"), 20000);
       await sleep(500);
       await shot(`review-${th}-1440`);
-      bad.push(...(await review((p) => p.eval(AUDIT("main")))).map((f) => `review: ${f}`));
+      bad.push(...(await review((p) => p.eval(AUDIT()))).map((f) => `review: ${f}`));
       await closeActive();
       await until(async () => !(await reviewOpen()), 8000, "review to close");
       await resize(ed, 1440, 900);
@@ -404,11 +387,11 @@ try {
     });
   }
 
-  await check("2 Review… reopens it; Approve -> Accounts lists A as viewer; code gone; used code invalid for C", async () => {
+  await check("2 Review reopens it; Approve -> Accounts lists A as viewer; code gone; used code invalid for C", async () => {
     await tab("Pairing");
-    await press("Review…");
+    await press("Review");
     await review((p) => p.eval("document.body.innerText"), 20000);
-    await review((p) => p.eval("document.querySelector('button[data-choice=approve]').click(), true"));
+    await review((p) => p.eval("setTimeout(() => document.querySelector('button[data-choice=approve]').click(), 30), true"));
     await toastLike(/Paired Test\./);
     await until(async () => (await sentTo(111)).some((m) => /Paired with CodeMCP/.test(m)), 10000, "the paired message to A");
     await until(async () => !(await reviewOpen()), 8000, "the review page to close");
@@ -451,7 +434,7 @@ try {
   await check("3 accounts: per-capability toggle (Deny then Allow) takes effect", async () => {
     await openAll();
     const before = await rowOf("Operations");
-    assert(before && before.cells[1] === "Allowed", JSON.stringify(before));
+    assert(before && before.cells[1] === "Allowed", JSON.stringify(before) + " " + JSON.stringify(await cc((p) => p.eval(`[...document.querySelectorAll('#main tr')].slice(0, 14).map((r) => r.innerText.replace(/\\s+/g, ' ').slice(0, 90))`))));
     await rowBtn("Operations", "Deny");
     await until(async () => (await rowOf("Operations"))?.cells[1] === "Not allowed", 8000, "Operations: Not allowed");
     const row = await rowOf("Operations");
@@ -469,16 +452,16 @@ try {
     const unsupported = rows.filter((r) => r.cells[3] === "Unavailable");
     assert(unsupported.length > 0, "no unsupported feature listed");
     for (const r of unsupported) assert(r.buttons.length === 0 && /\S/.test(r.cells[4]), `unsupported ${r.name}: ${JSON.stringify(r)}`);
-    const sensitive = rows.find((r) => /Sensitive|Acts on this machine/.test(r.cells[2]) && r.buttons[0] === "Turn on…" && r.cells[3] === "Off");
+    const sensitive = rows.find((r) => /Sensitive|Acts on this machine/.test(r.cells[2]) && r.buttons[0] === "Turn on" && r.cells[3] === "Off");
     assert(sensitive, "no switchable sensitive feature to test the confirmation with");
-    await rowBtn(sensitive.name, "Turn on…");
+    await rowBtn(sensitive.name, "Turn on");
     const q = await until(() => pickText(ed), 8000, "the confirmation");
     assert(new RegExp(sensitive.name.slice(0, 12)).test(q), q);
     await key(ed, "Escape", { code: "Escape", vk: 27 });
     await sleep(800);
     assert(!(await pickOpen(ed)), "the confirmation did not close on Escape");
     assert((await rowOf(sensitive.name)).cells[3] === "Off", "Escape switched the feature on");
-    await rowBtn(sensitive.name, "Turn on…");
+    await rowBtn(sensitive.name, "Turn on");
     await until(() => pickText(ed), 8000, "the confirmation again");
     await answerPick(ed, "Turn on");
     await until(async () => (await rowOf(sensitive.name))?.cells[3] === "On", 8000, `${sensitive.name} On`);
@@ -567,7 +550,7 @@ try {
   });
   await check("3 accounts: Revoke asks to confirm, removes A; A gets no reply afterwards", async () => {
     await navTelegramTab("Accounts");
-    await press("Revoke…");
+    await press("Revoke");
     const q = await until(() => pickText(ed), 8000, "the revoke confirmation");
     assert(/111/.test(q), q);
     await answerPick(ed, "Revoke account");

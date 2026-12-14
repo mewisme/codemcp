@@ -6,6 +6,7 @@
 import { mkdirSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { answerApproval, close, launch, mcp, openActivity, pageSession, resize, root, runCommand, screenshot, setFixture, setSidebarWidth, setTheme, sleep, vscodeExePath, waitFor } from "./harness.mjs";
+import { NOW, agents, prov, browserOk, trace } from "./fixtures.mjs";
 
 const arg = (n, d) => (process.argv.includes(n) ? process.argv[process.argv.indexOf(n) + 1] : d);
 const out = arg("--out");
@@ -16,20 +17,6 @@ mkdirSync(out, { recursive: true });
 const log = [];
 const note = (s) => { log.push(s); process.stdout.write(`${s}\n`); };
 const want = (name) => only === "" || name.startsWith(only);
-
-const NOW = Date.now();
-const agents = [
-  { agentId: "task-a1", state: "needs_user_action", provider: "chatgpt-web", promptPreview: "Summarise the open pull requests and list anything blocking the release", createdAtUnixMs: NOW - 540_000, updatedAtUnixMs: NOW - 120_000, attempt: 1 },
-  { agentId: "task-a2", state: "needs_user_action", provider: "claude-chat", promptPreview: "Review the retry logic in the sync client", chatMode: "incognito-chat", createdAtUnixMs: NOW - 900_000, updatedAtUnixMs: NOW - 300_000, attempt: 1 },
-  { agentId: "task-a3", state: "awaiting_login", provider: "chatgpt-web", promptPreview: "Draft release notes from the changelog", createdAtUnixMs: NOW - 60_000, updatedAtUnixMs: NOW - 60_000, attempt: 1 },
-  { agentId: "task-a4", state: "completed", provider: "claude-chat", promptPreview: "Explain the failing integration test", chatMode: "incognito-chat", resultJson: { summary: "x" }, result: "x", createdAtUnixMs: NOW - 7_200_000, updatedAtUnixMs: NOW - 3_600_000, attempt: 1 },
-  { agentId: "task-a5", state: "provider_blocked", provider: "chatgpt-web", promptPreview: "Run this unattended every night", automation: "unattended", createdAtUnixMs: NOW - 86_400_000, updatedAtUnixMs: NOW - 86_400_000, attempt: 1 },
-  { agentId: "task-a6", state: "interrupted", provider: "claude-chat", promptPreview: "Compare the two caching strategies", resumable: true, createdAtUnixMs: NOW - 172_800_000, updatedAtUnixMs: NOW - 172_000_000, attempt: 2 },
-];
-const prov = (id, name, status, extra = {}) => ({ id, name, status, lastVerifiedAt: null, privacyMode: id === "chatgpt-web" ? "temporary-chat-unpersonalized" : "incognito-chat", ttlMs: 3_600_000, ...extra });
-const browserOk = { backend: "integrated", externalEnabled: false, adapters: [{ adapter: "integrated", state: "available" }, { adapter: "external", state: "disabled", reason: "off until you choose a browser" }], sessions: [] };
-const tcall = (i) => { const tool = ["read_file", "search_text", "run_command", "edit_file", "git_status"][i % 5]; const status = i === 2 ? "denied" : i === 7 ? "failed" : "completed"; return { firstSeq: 100 - i, spanId: `sp-${String(i).padStart(32, "0")}`, traceId: "tr-fx", parentOperationId: null, operationId: status === "denied" ? null : `op-${i}`, tool, category: ["read", "read", "execute", "write", "read"][i % 5], principal: ["chatgpt-connector", "claude-desktop"][i % 2], ingress: "local-http", workspace: status === "denied" ? null : "ws-fx", generation: 1, agentId: null, attempt: null, startedMs: NOW - i * 45_000, finishedMs: NOW - i * 45_000 + 120, status, outcome: status === "completed" ? "ok" : status === "denied" ? "ApprovalDenied" : "Conflict", approval: i % 5 === 2 || i % 5 === 3 ? "once" : "none", mode: null, durationMs: 120 + i * 7, summary: tool, input: { state: "redacted", bytes: 80 }, output: { state: status === "denied" ? "not_applicable" : "captured", bytes: 900 }, delivery: "not_tracked", lastSeq: 120 - i, epoch: 1 }; };
-const trace = { stream: "live", paused: false, newCount: 0, scope: "workspace", text: "", status: "all", rows: Array.from({ length: 14 }, (_, i) => tcall(i)), total: 14, counts: { all: 14, running: 0, failed: 1, denied: 1 }, hasMore: false, loaded: true, tab: "overview", excerpts: {}, health: { available: true, state: "ok", calls: 14, events: 42, indexBytes: 65536, payloadBytes: 40960, policy: { mode: "safe_full", debugExpiresMs: null, ttlDays: 30, maxBytes: 268435456, maxCalls: 50000, maxPayloadBytes: 262144 } } };
 
 const ed = await launch({ vscodeExe: vscodeExePath(version), extensionDevelopmentPath: join(root, "extensions/codemcp"), width: 1440, height: 900, theme: "dark" });
 const shot = async (name, clip) => { if (!want(name)) return; await screenshot(ed, join(out, `${name}.png`), clip); note(`shot ${name}`); };
@@ -77,7 +64,7 @@ try {
     // the way a user does: press the matching button in the page's navigation
     const label = { overview: "Overview", agents: "Chat Tasks", providers: "Providers", browser: "Browser", connections: "Connections", diagnostics: "Diagnostics", runtimes: "Runtimes & Assets", "tools.activity": "Tools & Data", "tools.reviews": "Reviews & Experiments", "tools.skills": "Skills", "tools.memory": "Memory" }[route];
     // "Tools & Data" is one entry in the navigation; its sections are the tabs on each of its pages.
-    const selector = route.startsWith("tools.") && route !== "tools.activity" ? ".tab" : ".nav-item";
+    const selector = route.startsWith("tools.") && route !== "tools.activity" ? "[data-key^=\"tab:\"]" : "nav [data-key^=\"nav:\"]";
     const p = await pageSession(ed);
     if (!p) throw new Error("no Control Center page session");
     try {
