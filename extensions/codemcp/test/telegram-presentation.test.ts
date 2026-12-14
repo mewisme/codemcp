@@ -157,12 +157,12 @@ describe("what the page says", () => {
     const p = page(full(), "activity");
     const json = JSON.stringify(p);
     expect(json).toContain("Accepted by the Telegram API");
-    const list = p.blocks.find((b) => b.t === "list") as Extract<Block, { t: "list" }>;
-    for (const i of list.items) expect(i.status?.label ?? "").not.toMatch(/deliver|read/i);
+    const table = p.blocks.find((b) => b.t === "table") as Extract<Block, { t: "table" }>;
+    for (const r of table.rows) expect(JSON.stringify(r[2])).not.toMatch(/deliver|read/i);
     expect(buttonsIn(p.blocks).map((b) => b.target)).toContain("older");
     // The type filter only offers the types on the page and narrows the list.
-    const filtered = page(full(), "activity", {}, "notification").blocks.find((b) => b.t === "list") as Extract<Block, { t: "list" }>;
-    expect(filtered.items).toHaveLength(1);
+    const filtered = page(full(), "activity", {}, "notification").blocks.find((b) => b.t === "table") as Extract<Block, { t: "table" }>;
+    expect(filtered.rows).toHaveLength(1);
   });
 });
 

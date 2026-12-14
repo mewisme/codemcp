@@ -11,7 +11,7 @@ import {
   type AccountView, type ActivityEntry, type FeatureView, type NotifyLevel, type NotifyMode, type PairingRequest, type PairingView, type Role, type TelegramState, type TelegramStatus,
 } from "../telegram.js";
 import type { Button } from "./actions.js";
-import type { Badge, Block, Forms, GridRow, Item, Tone } from "./blocks.js";
+import type { Badge, Block, Cell, Forms, GridRow, Item, Tone } from "./blocks.js";
 import { ago, plain } from "./copy.js";
 import type { Topic } from "./store.js";
 
@@ -468,15 +468,12 @@ function notificationsTab(st: UiState): Block[] {
 
 // ------------------------------------------------------------------------------------------------ activity
 
-function activityItem(e: ActivityEntry, st: UiState): Item {
+function activityRow(e: ActivityEntry, st: UiState): (string | Cell)[] {
   const accounts = st.telegramAccounts ?? [];
   const who = e.userId !== undefined ? accounts.find((a) => a.userId === e.userId) : undefined;
-  return {
-    id: `activity.${e.id}`,
-    title: plain(shownText(e.summary, 200), 200),
-    status: activityResult(e.result),
-    meta: [activityTypeLabel(e.type), ago(st.now - e.atMs), ...(e.userId !== undefined ? [who ? tr("{0} (ID {1})", displayName(who), shownText(e.userId, 24)) : tr("Telegram user ID {0}", shownText(e.userId, 24))] : [])],
-  };
+  const r = activityResult(e.result);
+  const account = e.userId === undefined ? "" : who ? tr("{0} (ID {1})", displayName(who), shownText(e.userId, 24)) : tr("Telegram user ID {0}", shownText(e.userId, 24));
+  return [ago(st.now - e.atMs), activityTypeLabel(e.type), { text: r.label, tone: r.tone, icon: r.icon }, account, plain(shownText(e.summary, 200), 200)];
 }
 
 /** The activity types present on the page that was loaded: the only values the type filter accepts besides `all`. */
@@ -494,7 +491,9 @@ function activityTab(st: UiState, type: string): Block[] {
   const blocks: Block[] = [
     { t: "text", small: true, text: tr("Pairing decisions, account changes, command outcomes and notifications. \"Accepted by the Telegram API\" means Telegram took the message; CodeMCP cannot know whether it was delivered or read. Nothing here holds message text, tokens or codes.") },
     { t: "filters", label: tr("Filter by type"), items: [{ label: tr("All"), action: "ui.telegram.activityFilter" as const, target: "all", active: type === "all" }, ...types.map((t) => ({ label: activityTypeLabel(t), action: "ui.telegram.activityFilter" as const, target: t.replace(/[^A-Za-z0-9._:-]/g, "_"), active: t === type }))] },
-    { t: "list", label: tr("Telegram activity"), items: shown.map((e) => activityItem(e, st)), empty: { title: tr("No activity"), text: type === "all" ? tr("Nothing has happened with Telegram yet.") : tr("Nothing of this type on this page.") } },
+    shown.length > 0
+      ? { t: "table", label: tr("Telegram activity"), head: [tr("Time"), tr("Type"), tr("Result"), tr("Account"), tr("What happened")], rows: shown.map((e) => activityRow(e, st)) }
+      : { t: "banner", tone: "neutral", icon: "info", title: tr("No activity"), text: type === "all" ? tr("Nothing has happened with Telegram yet.") : tr("Nothing of this type on this page.") },
   ];
   const nav: Button[] = [
     ...(page.before !== undefined ? [{ label: tr("Newest"), icon: "arrow-up", action: "ui.telegram.activityPage" as const, target: "newest" }] : []),
