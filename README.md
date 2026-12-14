@@ -1,13 +1,12 @@
 # CodeMCP for Visual Studio Code
 
-CodeMCP lets MCP clients work in the workspace you have open in VS Code. Clients read, search, edit and run commands
-through the editor's own APIs, and anything that changes state asks for your approval in the editor first.
+Connect ChatGPT, Claude or any other AI client to the project you have open in VS Code. It can read and search your code, make
+edits, run commands and tests, use Git and debug, all through your editor, and every change waits for your approval first.
 
 ![The CodeMCP Control Center overview next to the sidebar views in VS Code](docs/images/control-center-overview-dark.png)
 
-CodeMCP is one VS Code extension (`mewisme.codemcp`). It runs where your project lives (local, WSL, SSH or a Dev
-Container) and manages a Rust gateway process next to it. It supports **Microsoft Visual Studio Code only** (Stable and
-Insiders); Cursor, Windsurf, VSCodium and other editors built from VS Code's source are not supported.
+Works with **Microsoft Visual Studio Code only** (Stable and Insiders), on your machine, WSL, SSH or a Dev Container.
+Cursor, Windsurf, VSCodium and other editors built from VS Code's source are not supported.
 
 > [!IMPORTANT]
 > Approvals and Workspace Trust are policy, not an OS sandbox: an approved command runs with your full privileges. Read

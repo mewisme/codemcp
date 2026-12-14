@@ -1,5 +1,5 @@
 {
-  "extension.description": "Let MCP clients read, edit, run and debug your VS Code workspace, with your approval.",
+  "extension.description": "Let ChatGPT, Claude and other AI clients read, search, edit, test and debug your VS Code project, asking your approval before anything changes.",
   "extension.displayName": "CodeMCP",
   "capabilities.untrusted": "Shows status only in an untrusted workspace; file, search, edit and execution tools stay disabled until the workspace is trusted.",
   "capabilities.virtual": "Requires a real filesystem on the workspace host.",

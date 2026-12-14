@@ -1,5 +1,5 @@
 {
-  "extension.description": "Cho máy khách MCP đọc, sửa, chạy và gỡ lỗi workspace VS Code của bạn, có sự phê duyệt của bạn.",
+  "extension.description": "Cho ChatGPT, Claude và các AI khác đọc, tìm kiếm, sửa, chạy thử và gỡ lỗi dự án VS Code của bạn, luôn hỏi bạn duyệt trước khi thay đổi bất cứ thứ gì.",
   "extension.displayName": "CodeMCP",
   "capabilities.untrusted": "Chỉ hiển thị trạng thái trong không gian làm việc không tin cậy; các công cụ tệp, tìm kiếm, chỉnh sửa và thực thi bị tắt cho đến khi không gian làm việc được tin cậy.",
   "capabilities.virtual": "Cần hệ thống tệp thật trên máy chủ không gian làm việc.",

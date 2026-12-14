@@ -1,35 +1,23 @@
 # CodeMCP for Visual Studio Code
 
-Let ChatGPT, Claude and any other MCP client work in the workspace you have open in VS Code. The client reads, searches, edits,
-runs, tests and debugs through the editor's own APIs, and anything that changes state asks for your approval in the editor first.
+Connect ChatGPT, Claude or any other AI client to the project you have open in VS Code. It can read and search your code, make
+edits, run commands and tests, use Git and debug, all through your editor, and every change waits for your approval first.
 
 ![The CodeMCP Control Center overview next to the sidebar views in VS Code](https://raw.githubusercontent.com/mewisme/codemcp/vscode/docs/images/control-center-overview-dark.png)
 
-CodeMCP is one extension (`mewisme.codemcp`). It runs where your project lives (local, WSL, SSH or Dev Container) and manages a
-Rust gateway next to it. It supports **Microsoft Visual Studio Code only** (1.147 or newer, Stable or Insiders); Cursor, Windsurf,
-VSCodium and other VS Code derivatives are not supported.
+Works with **Microsoft Visual Studio Code only** (1.147 or newer, Stable or Insiders), on your machine, WSL, SSH or a Dev Container.
+Cursor, Windsurf, VSCodium and other VS Code derivatives are not supported.
 
-## Highlights
+## What you get
 
-- **Editor-native:** tools use your open buffers, language servers, diagnostics and debugger, not a parallel copy of the project.
-- **You approve what changes state:** the prompt shows the exact command, diff or arguments before anything runs.
-- **Nothing exposed by default:** no port, tunnel or login until you turn one on.
-- **One active workspace:** every call is bound to the window and workspace that were active when it was admitted.
-- **No toolchain to install:** the gateway and native module ship inside the platform package.
-
-## How it works
-
-```text
-MCP client → (local HTTP | tunnel | OAuth) → managed Rust gateway
-  → approval, rate limit, audit → CodeMCP extension in the window that holds the workspace
-  → editor APIs and a native module
-```
-
-- The gateway decides policy: approvals, session grants, per-call review and rate limits. The extension only shows prompts and
-  executes approved calls.
-- Calls are bound to one window, workspace and activation. If you switch workspaces mid-call, the call fails with
-  `WorkspaceChanged` and is never re-routed. A write whose outcome is unknown blocks the workspace and is never re-run.
-- Only one gateway runs per state directory.
+- **Your editor, not a copy:** the AI sees your open files and unsaved changes, and uses your language extensions, diagnostics and debugger.
+- **You stay in control:** before a command runs or a file changes, you see the exact command or diff and approve or deny it.
+- **Edit code safely:** multi-file refactors and renames apply all at once or not at all, and refuse if a file changed underneath.
+- **Run, test and debug:** commands run in a visible terminal; the AI can also run tests and drive the debugger.
+- **Git without surprises:** it can review changes and split your work into commits without touching what you staged, and never pushes.
+- **Connect the way you like:** use it with ChatGPT, Claude or any MCP client, locally or through a Cloudflare or OpenAI tunnel with sign-in.
+- **Browse and remember:** browser tools, project skills and a private memory the AI can use between sessions.
+- **Off until you turn it on:** no port, tunnel or login is opened by default, and nothing is installed separately.
 
 ## Code tools
 
