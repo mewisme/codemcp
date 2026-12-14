@@ -49,6 +49,7 @@ impl Bindings {
             .unwrap_or_else(std::sync::PoisonError::into_inner)
     }
 
+    /// Records the workspace the principal's grant is bound to (`None` forgets it).
     pub fn set(&self, principal: &str, workspace: Option<&str>) {
         let mut m = self.lock();
         match workspace {
