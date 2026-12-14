@@ -91,10 +91,10 @@ fn footer(v: &mut View, ctx: &Ctx<'_>, here: &Screen) {
     if live_capable(here) {
         row.push(if ctx.live {
             // Going to the same screen without the flag ends the live view.
-            btn(l.t("⏸ Stop live", "⏸ Dừng trực tiếp"), here.go()).styled("danger")
+            btn(l.t("⏸ Stop live", "⏸ Dừng tự làm mới"), here.go()).styled("danger")
         } else {
             btn(
-                l.t("📡 Live", "📡 Trực tiếp"),
+                l.t("📡 Live", "📡 Tự làm mới"),
                 format!("l:{}", here.encode()),
             )
         });
@@ -106,6 +106,11 @@ fn footer(v: &mut View, ctx: &Ctx<'_>, here: &Screen) {
 }
 
 fn stamp(ctx: &Ctx<'_>) -> String {
+    let time = format!(
+        "<tg-time unix=\"{}\" format=\"T\">{}</tg-time>",
+        ctx.now / 1000,
+        clock(ctx.now)
+    );
     format!(
         "\n<i>{}{} {}</i>",
         if ctx.live { "📡 " } else { "" },
@@ -116,17 +121,13 @@ fn stamp(ctx: &Ctx<'_>) -> String {
                 "Updated"
             },
             if ctx.live {
-                "Trực tiếp · cập nhật"
+                "Tự làm mới · cập nhật"
             } else {
                 "Cập nhật"
             }
         ),
         // The client shows this in the person's own time zone; the text inside is what older clients show.
-        format!(
-            "<tg-time unix=\"{}\" format=\"T\">{}</tg-time>",
-            ctx.now / 1000,
-            clock(ctx.now)
-        )
+        time
     )
 }
 
@@ -323,7 +324,7 @@ async fn home(ctx: &Ctx<'_>) -> View {
         (Screen::Recent, "🕘", "Recent", "Gần đây", None),
         (Screen::Usage, "📈", "Usage", "Sử dụng", None),
         (Screen::Connections, "🔌", "Connections", "Kết nối", None),
-        (Screen::Health, "🩺", "Health", "Sức khỏe", None),
+        (Screen::Health, "🩺", "Health", "Chẩn đoán", None),
         (Screen::Accounts, "👥", "Accounts", "Tài khoản", None),
         (Screen::Notify, "🔔", "Notifications", "Thông báo", None),
         (Screen::Me, "👤", "Me", "Tôi", None),
@@ -370,7 +371,7 @@ async fn status(ctx: &Ctx<'_>) -> View {
         esc(crate::VERSION, 16),
         esc(&tg, 24),
         esc(&ctx.bot.username, 40),
-        l.t("Up", "Đã chạy"),
+        l.t("Up", "Thời gian chạy"),
         span(l, ctx.now - ctx.mgr.started_ms),
     ));
     let c = counts(ctx).await;
@@ -861,7 +862,7 @@ pub(in crate::telegram) async fn confirm_view(ctx: &Ctx<'_>, target: &Target) ->
     };
     let html = format!(
         "<b>⚠️ {}</b>\n<blockquote>{what}</blockquote>\n{}",
-        l.t("Stop it?", "Dừng nó?"),
+        l.t("Stop it?", "Dừng thao tác này?"),
         l.t(
             "This asks it to stop. It cannot be undone from Telegram.",
             "Việc này yêu cầu nó dừng. Không thể hoàn tác từ Telegram."
@@ -990,7 +991,7 @@ fn usage(ctx: &Ctx<'_>) -> View {
     let (d_total, d_failed, tools, kinds) = window(86_400_000);
     html.push_str(&format!(
         "<blockquote>{}: <b>{h_total}</b> ({h_failed} {})\n{}: <b>{d_total}</b> ({d_failed} {})</blockquote>\n",
-        l.t("Last hour", "Giờ qua"),
+        l.t("Last hour", "1 giờ qua"),
         l.t("failed", "lỗi"),
         l.t("Last 24 h", "24 giờ qua"),
         l.t("failed", "lỗi"),
@@ -1126,7 +1127,7 @@ fn health(ctx: &Ctx<'_>) -> View {
         let g = ctx.mgr.lock();
         (g.state, g.last_error, g.last_success_ms)
     };
-    let mut html = format!("<b>🩺 {}</b>\n", l.t("Health", "Sức khỏe"));
+    let mut html = format!("<b>🩺 {}</b>\n", l.t("Health", "Chẩn đoán"));
     html.push_str(&format!(
         "<blockquote>Gateway v{} · {} {}</blockquote>\n",
         esc(crate::VERSION, 16),
@@ -1162,7 +1163,7 @@ fn health(ctx: &Ctx<'_>) -> View {
             o.failed,
             l.t("unknown", "không rõ"),
             o.unknown,
-            l.t("dropped", "bỏ"),
+            l.t("dropped", "bị bỏ"),
             o.dropped + o.evicted
         ));
     }
@@ -1176,9 +1177,9 @@ fn health(ctx: &Ctx<'_>) -> View {
     let m = ctx.hub.audit.metrics();
     html.push_str(&format!(
         "🛠 {}: {} · {}: {}\n",
-        l.t("Tool calls kept", "Lệnh gọi công cụ"),
+        l.t("Tool calls kept", "Lệnh gọi đã lưu"),
         m["total"],
-        l.t("not ok", "không ok"),
+        l.t("not ok", "không thành công"),
         m["errors"]
     ));
     html.push_str(&stamp(ctx));
@@ -1507,7 +1508,7 @@ pub(in crate::telegram) fn pong(ctx: &Ctx<'_>, api_ms: Option<u64>) -> View {
         esc(crate::VERSION, 16),
         l.t("editor windows:", "cửa sổ editor:"),
         ctx.hub.telegram_window_count(),
-        l.t("up", "chạy được"),
+        l.t("up", "đang chạy"),
         span(l, ctx.now - ctx.mgr.started_ms),
     );
     match api_ms {

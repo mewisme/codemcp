@@ -217,7 +217,7 @@ impl TelegramManager {
                     return;
                 }
                 self.start_live(store, bot, account, l, screen, message_id);
-                toast(l.t("Live for 3 minutes.", "Trực tiếp trong 3 phút.")).await;
+                toast(l.t("Live for 3 minutes.", "Tự làm mới trong 3 phút.")).await;
             }
             "n" | "o" => {
                 let Some(screen) = Screen::decode(rest) else {

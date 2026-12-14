@@ -78,8 +78,8 @@ Lệnh Telegram không bao giờ sửa cài đặt, vai trò, quyền, thứ b�
 
 ### Cuộc trò chuyện hoạt động ra sao
 
-* **Một tin nhắn để điều hướng.** `/menu` gửi màn hình chính. Chạm vào một nút sẽ *sửa chính tin nhắn đó* thành màn hình kế tiếp, kèm **Làm mới**, **Menu** và (trên các màn hình giám sát) **Trực tiếp** ở dưới. Thông báo là các tin nhắn riêng; nút tắt của chúng mở màn hình dưới dạng tin nhắn mới để thông báo vẫn còn.
-* **Xem trực tiếp.** **Trực tiếp** làm mới màn hình mỗi vài giây trong ba phút. Chạm **Dừng trực tiếp** hoặc bất kỳ nút nào khác sẽ kết thúc; nó cũng kết thúc khi tin nhắn không còn sửa được hoặc tài khoản mất quyền. Tối đa bốn tin nhắn trực tiếp mỗi cuộc trò chuyện.
+* **Một tin nhắn để điều hướng.** `/menu` gửi màn hình chính. Chạm vào một nút sẽ *sửa chính tin nhắn đó* thành màn hình kế tiếp, kèm **Làm mới**, **Menu** và (trên các màn hình giám sát) **Tự làm mới** ở dưới. Thông báo là các tin nhắn riêng; nút tắt của chúng mở màn hình dưới dạng tin nhắn mới để thông báo vẫn còn.
+* **Tự làm mới.** **Tự làm mới** làm mới màn hình mỗi vài giây trong ba phút. Chạm **Dừng tự làm mới** hoặc bất kỳ nút nào khác sẽ kết thúc; nó cũng kết thúc khi tin nhắn không còn sửa được hoặc tài khoản mất quyền. Tối đa bốn tin nhắn tự làm mới mỗi cuộc trò chuyện.
 * **Nút theo quyền.** Nút cho thứ bạn không được dùng sẽ không hiện, và nút cũ được kiểm tra lại khi chạm. Dừng luôn hỏi xác nhận trước.
 * **Gõ `/`** liệt kê đúng các lệnh bạn được dùng, kèm mô tả một dòng bằng ngôn ngữ của bot. Danh sách được cập nhật khi chủ sở hữu đổi vai trò hoặc tính năng, khi tài khoản bị tắt và khi đổi ngôn ngữ. Người chưa ghép đôi chỉ thấy `/start` và `/help`.
 * **Hồ sơ của bot** (văn bản trên cuộc trò chuyện trống và trang của bot) do CodeMCP đặt theo ngôn ngữ của bot.
