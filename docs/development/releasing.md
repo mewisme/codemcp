@@ -67,6 +67,8 @@ git push origin v1.0.0-vsc
 
 The `versions:set` command modifies files; commit those changes and obtain a green CI run before creating the tag. The commands above are examples, not an instruction to publish immediately.
 
+The release preflight looks for a successful `vscode-ci` push run of the tagged commit. A run that only went green after a rerun of cancelled or failed jobs can be missing from that list for a while (macOS runner capacity causes such cancellations); if the preflight reports files changed since an older green commit, wait until the run is listed or push a new commit and use its first-attempt run. The preflight fails before anything is uploaded, so the tag may then be recreated as described below.
+
 ## Failure recovery
 
 - Never delete or move a tag once ANY registry or the GitHub Release has the version. Only when the run failed before the first upload and both registries and the Releases page are verified empty for that version may the tag be recreated on a fixed commit (the bootstrap steps depend on the exact tag `v0.1.0-vsc`).
