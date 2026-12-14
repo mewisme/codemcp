@@ -94,7 +94,7 @@ export async function processOutput(a: Args, c: ToolCtx, env: ExecutionEnvelope)
   const mode = outputModeOf(a, "raw");
   // Only a finished process read whole (from the first kept character to the end) is condensed; pages stay raw and offset-based.
   const whole = r.state !== "running" && from === r.droppedChars && next >= r.totalChars && r.droppedChars === 0;
-  const shaped = mode !== "raw" && whole ? optimizeOutput({ command: r.command, exitCode: r.exitCode, text, sourceComplete: true, outputMode: mode, rawReadable: true, ...budgetOf(a) }) : undefined;
+  const shaped = mode !== "raw" && whole ? optimizeOutput({ command: r.command, exitCode: r.exitCode, text, sourceComplete: true, outputMode: mode, rawReadable: true, minimize: c.minimize, ...budgetOf(a) }) : undefined;
   const condensed = shaped?.applied === "optimized" ? shaped : undefined;
   return result({ processId: r.id, offset: from, nextOffset: next, requestedOffsetDropped: offset < r.droppedChars, done: r.state !== "running" && next >= r.totalChars, state: r.state, totalChars: r.totalChars, droppedChars: r.droppedChars, ...(shaped ? { output: { requested: shaped.requested, applied: shaped.applied, filterSource: shaped.filterSource, ...(shaped.filterName ? { filterName: shaped.filterName } : {}), ...(shaped.reason ? { reason: shaped.reason } : {}), lossy: shaped.lossy, complete: shaped.complete, originalBytes: shaped.originalBytes, responseBytes: shaped.responseBytes } } : {}) }, condensed ? `${condensed.text}\n[output condensed by ${condensed.filterName ?? "a filter"}: ${condensed.originalBytes} -> ${condensed.responseBytes} bytes; read it raw with outputMode raw]` : text);
 }
@@ -245,7 +245,7 @@ export async function testFailures(a: Args, c: ToolCtx, env: ExecutionEnvelope):
     const mode = outputModeOf(a, stored === "auto" || stored === "raw" || stored === "optimized" ? stored : "raw");
     const budget = typeof a["maxOutputTokens"] === "number" ? { maxOutputTokens: a["maxOutputTokens"] } : typeof r.meta["maxOutputTokens"] === "number" ? { maxOutputTokens: r.meta["maxOutputTokens"] } : {};
     const whole = r.droppedChars === 0 && r.output.length <= 512 * 1024;
-    const shaped = mode !== "raw" && whole ? optimizeOutput({ command: r.command, exitCode: r.exitCode, text: r.output, sourceComplete: true, outputMode: mode, rawReadable: true, ...budget }) : undefined;
+    const shaped = mode !== "raw" && whole ? optimizeOutput({ command: r.command, exitCode: r.exitCode, text: r.output, sourceComplete: true, outputMode: mode, rawReadable: true, minimize: c.minimize, ...budget }) : undefined;
     const tail = shaped?.applied === "optimized" ? shaped.text : r.output.slice(-4000);
     return result({ runId: r.id, itemized: false, reportStatus: f.status, failures: [], outputTail: tail, exitCode: r.exitCode, ...(shaped?.applied === "optimized" ? { outputCondensedBy: shaped.filterName } : {}) }, `No report: failures cannot be itemized (${f.status}). ${shaped?.applied === "optimized" ? "Condensed output" : "Last output"}:\n${tail}`);
   }

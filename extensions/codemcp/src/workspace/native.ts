@@ -30,6 +30,8 @@ export interface NativeApi {
   editRevision(text: string): string;
   editDiff(path: string, oldText: string, newText: string): string;
   editApplyAnchored(text: string, editsJson: string): string;
+  /** Condenses a finished command's output with the engine minimizer (absent in an older native module: no condensing). */
+  minimizeOutput?(command: string, text: string, exitCode: number): { text: string; changed: boolean; filter: string };
   /** Bounded parse cache (absent in an older native module, which then parses every request afresh). */
   AstCache?: new (maxEntries: number, maxBytes: number) => AstCacheHandle;
   RegexSearch: new (pattern: string, caseInsensitive: boolean) => { scan(text: string, max: number): string };

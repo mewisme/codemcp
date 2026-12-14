@@ -692,6 +692,48 @@ impl AgentEngine {
     }
 }
 
+/// What the output minimizer made of one command's captured output.
+#[napi(object)]
+pub struct MinimizedOutput {
+    /// The output to show; equal to the input when nothing was condensed.
+    pub text: String,
+    /// Whether a filter rewrote the output.
+    pub changed: bool,
+    /// Label of the filter, or the reason the output was passed through.
+    pub filter: String,
+}
+
+/// The one resolved minimizer configuration (all built-in filters on, no settings file).
+static MINIMIZER_CONFIG: std::sync::LazyLock<codemcp_shell_engine::minimizer::MinimizerConfig> =
+    std::sync::LazyLock::new(|| {
+        codemcp_shell_engine::minimizer::MinimizerConfig::from_options(
+            &codemcp_shell_engine::minimizer::MinimizerOptions {
+                enabled: Some(true),
+                ..Default::default()
+            },
+        )
+    });
+
+/// Condenses the finished output of `command` with the engine's whole-buffer minimizer. It reads text only: it never
+/// runs anything, so it serves every shell. Pipes, chains and commands without a filter come back unchanged.
+#[napi]
+pub fn minimize_output(command: String, text: String, exit_code: i32) -> MinimizedOutput {
+    let r = codemcp_shell_engine::minimizer::apply(&command, &text, exit_code, &MINIMIZER_CONFIG);
+    if r.changed {
+        MinimizedOutput {
+            text: r.text,
+            changed: true,
+            filter: r.filter.to_owned(),
+        }
+    } else {
+        MinimizedOutput {
+            text,
+            changed: false,
+            filter: r.filter.to_owned(),
+        }
+    }
+}
+
 /// Async proof that work runs off the extension host's JavaScript thread.
 #[napi]
 pub async fn echo_async(value: String) -> Result<String> {
@@ -708,5 +750,19 @@ mod tests {
         let i = native_info();
         assert_eq!(i.protocol_version, PROTOCOL_VERSION);
         assert!(!i.version.is_empty());
+    }
+
+    #[test]
+    fn minimizer_condenses_one_command_and_keeps_pipes_whole() {
+        let progress: String = (0..80)
+            .map(|i| format!("   Compiling crate-{i} v0.1.{i} (/work/crate-{i})\n"))
+            .collect::<String>()
+            + "    Finished `dev` profile [unoptimized] target(s) in 3.21s\n";
+        let r = minimize_output("cargo build".into(), progress.clone(), 0);
+        assert!(r.changed);
+        assert!(r.text.len() < progress.len() / 4);
+        let piped = minimize_output("cargo build | tee log".into(), progress.clone(), 0);
+        assert!(!piped.changed);
+        assert_eq!(piped.text, progress);
     }
 }

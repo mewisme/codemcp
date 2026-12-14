@@ -37,6 +37,7 @@ export function hostCapabilities(f: HostFacts): CapabilityRow[] {
     needsNative("host.vcs", "Git hunk, plan and commit rules", typeof api?.vcsParseDiff === "function"),
     needsNative("host.edit", "Anchored edits and diffs", typeof api?.editDiff === "function"),
     needsNative("host.regex", "Linear-time regular-expression search", api?.RegexSearch !== undefined),
+    needsNative("host.minimizer", "Command output condensing", typeof api?.minimizeOutput === "function"),
     needsNative("host.memory", "Workspace memory", api?.MemoryStore !== undefined),
     needsNative("host.agents", "Chat task engine", api?.AgentEngine !== undefined),
     needsNative("host.isolation", "Isolated copies for experiments", typeof api?.isolationCreate === "function"),

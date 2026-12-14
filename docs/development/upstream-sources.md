@@ -70,7 +70,7 @@ incorporated:
     codemcp_path: crates/shell-engine/
     license: MIT
     license_file: crates/shell-engine/LICENSE-OMP
-    changes: "ported as the crates shell-engine, shell-utils, shell-vfs, shell-xfs, shell-iso, shell-textdiff and shell-{grep-searcher,jaq-core,jaq-json,jaq-std} with upstream headers and notices kept; builds on stable (setsid via pre_exec, one const fn relaxed); the in-process git layers and omp-vcs removed so git is always external; utilities limited to a curated set; see docs/development/shell-engine.md"
+    changes: "ported as the crates shell-engine, shell-utils, shell-vfs, shell-xfs, shell-iso, shell-textdiff and shell-{grep-searcher,jaq-core,jaq-json,jaq-std} with upstream headers and notices kept; builds on stable (setsid via pre_exec, one const fn relaxed); the in-process git layers and the upstream vcs crate removed so git is always external; utilities limited to a curated set; see docs/development/shell-engine.md"
   - upstream: can1357/xutf
     release: "2.4.1"
     paths: [crates/shell-xutf/src]
@@ -79,19 +79,11 @@ incorporated:
     license_file: crates/shell-xutf/LICENSE
     changes: "the nightly-only core::simd is replaced by a scalar stand-in (src/psimd.rs); the crate's own test suite passes on stable"
   - upstream: rtk-ai/rtk
-    commit: 771733e79b5c1b654554a9344cabd14c75f32db1
+    commit: 878af7de99e0ba71da2e8fd996f6b52a1836e06c
     paths:
-      - extensions/codemcp/src/workspace/output-filters.ts
-    codemcp_path: extensions/codemcp/src/workspace/output-filters.ts
-    license: Apache-2.0
-    license_file: extensions/codemcp/src/workspace/output-filters-licenses/LICENSE-RTK-APACHE-2.0
-    changes: "only the Apache-2.0 `rtk` crate's filter logic (src/cmds/rust/cargo_cmd.rs build and test filters, src/cmds/js/tsc_cmd.rs, src/cmds/js/vitest_cmd.rs) re-implemented in TypeScript; the BUSL-1.1 engine/ and proxy/ directories are not used; tee hints and JSON-diagnostic paths dropped; runs whose result the recognised lines do not explain are passed through"
-  - upstream: can1357/oh-my-pi
-    commit: 0a7b644cc724bbedf7273f5e36fa2a56642b037b
-    paths:
-      - extensions/codemcp/src/workspace/output-filters.ts
-    codemcp_path: extensions/codemcp/src/workspace/output-filters.ts
+      - crates/shell-engine/src/minimizer
+    codemcp_path: crates/shell-engine/src/minimizer
     license: MIT
-    license_file: extensions/codemcp/src/workspace/output-filters-licenses/LICENSE-OMP-MIT
-    changes: "the pytest state machine of crates/shell/src/minimizer/filters/python.rs (itself adapted from rtk) re-implemented in TypeScript; applied to the final response only, never inside the engine"
+    license_file: crates/shell-engine/NOTICE
+    changes: "the output filters of the shell-output minimizer (declarative defs in src/minimizer/defs and the pytest state machine) as ported by oh-my-pi; the extension calls it through the native module (minimize_output) on the finished output of every shell, never inside the engine; the BUSL-1.1 engine/ and proxy/ directories of rtk are not used"
 ```

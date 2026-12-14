@@ -18,8 +18,8 @@ script has the rights of the user, exactly like a native command.
 
 | CodeMCP crate | Upstream crate | Notes |
 | --- | --- | --- |
-| `codemcp-shell-engine` (`omp_shell`) | `crates/shell` | Bash 5.3 VM, sessions, `execute_shell_streams` |
-| `codemcp-shell-utils` (`omp_builtins`) | `crates/builtins` | curated `util.*` features only (see `crates/shell-engine/Cargo.toml`) |
+| `codemcp-shell-engine` (`codemcp_shell_engine`) | `crates/shell` | Bash 5.3 VM, sessions, `execute_shell_streams` |
+| `codemcp-shell-utils` (`codemcp_shell_utils`) | `crates/builtins` | curated `util.*` features only (see `crates/shell-engine/Cargo.toml`) |
 | `codemcp-shell-vfs`, `-xfs`, `-iso`, `-textdiff` | `crates/{vfs,xfs,iso,diff}` | |
 | `xutf`, `grep-searcher`, `jaq-core`, `jaq-json`, `jaq-std` | `crates/vendor/*`, xutf 2.4.1 | patched in via `[patch.crates-io]` because other crates depend on them by name |
 | `codemcp-shell-worker` | CodeMCP code | frame protocol, worker loop |
@@ -32,7 +32,7 @@ Upstream builds with a nightly compiler; CodeMCP builds with the pinned stable (
 - `CommandExt::setsid` (unstable) is replaced by `pre_exec` + `setsid(2)` (`crates/shell-utils/src/host.rs`), the same call std makes.
 - A fixture path in `minimizer/defs/xcodebuild.toml` that the release gate flags as a macOS user directory is rewritten to a neutral one.
 - One `const fn` that called a method only const on newer compilers is no longer `const` (`bash/vm/proc.rs`).
-- oh-my-pi's in-process `git` layers and the `omp-vcs` crate are removed: `git` is always the external executable (`crates/shell-engine/src/git/mod.rs`, `tools/mod.rs`).
+- oh-my-pi's in-process `git` layers and its `vcs` crate are removed: `git` is always the external executable (`crates/shell-engine/src/git/mod.rs`, `tools/mod.rs`).
 - Utilities not curated for CodeMCP (perl, rsync, tar, watchexec, open, ast-grep) and their dependencies are removed. Remaining optional utilities are enabled one by one in `crates/shell-engine/Cargo.toml`.
 - Package names, dependency specs and lints: the ported crates carry their own relaxed lint tables (CodeMCP's `unsafe_code = "deny"` and clippy `-D warnings` apply to CodeMCP-owned crates only).
 - Release builds use CodeMCP's `panic = "abort"`: a panic inside a utility ends the worker, which the host reports as a failed run (never replayed).
@@ -79,12 +79,15 @@ non-progress line were kept.
 
 ## Output filters
 
-The optimizer's filters live in `extensions/codemcp/src/workspace/output-filters.ts`: `cargo` build and test, `tsc` and
-`vitest`/`jest` follow the Apache-2.0 `rtk` crate, `pytest` follows the oh-my-pi minimizer (MIT), `git status` and
-`go test` are CodeMCP's own. Provenance and licence texts are listed in `docs/development/upstream-sources.md` and
-`THIRD_PARTY_NOTICES.md`; the BUSL-licensed RTK engine and proxy are not used. A run whose result the recognised lines do not
-explain is passed through. `outputMode`/`maxOutputTokens` apply to `run_command`, to `process_output` (default raw; only a
-finished process read whole is condensed) and, remembered from `test_run`, to the output tail of `test_failures`.
+The optimizer's filters are the engine's own output minimizer (`crates/shell-engine/src/minimizer`: built-in filters for
+cargo, git, docker, package managers, linters, test runners and more, plus the declarative defs). The extension calls it
+through the native module (`minimizeOutput`, `crates/native-workspace`) on the finished, secret-masked output of a run, so
+it serves every shell (`native`, `embedded`, PowerShell, `cmd`, `/bin/sh`): it reads text only and never runs anything.
+Pipes, chains, commands without a filter and structured output (`--json`, ...) are passed through; a native module older
+than the extension has no minimizer and only the token budget applies. Provenance and licence texts are listed in
+`docs/development/upstream-sources.md` and `THIRD_PARTY_NOTICES.md`; the BUSL-licensed RTK engine and proxy are not used.
+`outputMode`/`maxOutputTokens` apply to `run_command`, to `process_output` (default raw; only a finished process read whole
+is condensed) and, remembered from `test_run`, to the output tail of `test_failures`.
 
 ## Process cleanup on Linux
 

@@ -777,6 +777,7 @@ dependencies = [
  "codemcp-edit",
  "codemcp-memory",
  "codemcp-protocol",
+ "codemcp-shell-engine",
  "codemcp-vcs",
  "napi",
  "napi-build",

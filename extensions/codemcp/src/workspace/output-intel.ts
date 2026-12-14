@@ -6,10 +6,23 @@
  * run (filters are not stacked); anything it cannot classify with confidence is passed through unchanged.
  */
 
-import { FILTERS, type FilterSourceName } from "./output-filters.js";
+import type { NativeApi } from "./native.js";
 
 export type OutputMode = "auto" | "raw" | "optimized";
-export type FilterSource = FilterSourceName | "passthrough";
+/** `codemcp-minimizer` is the native engine minimizer (`minimize_output`); everything else is passed through. */
+export type FilterSource = "codemcp-minimizer" | "passthrough";
+
+/** What the native minimizer made of a finished command's output (`changed: false` means it kept the text as is). */
+export type Minimized = { text: string; changed: boolean; filter: string };
+/** The native minimizer; it reads text only, so it serves the output of every shell. */
+export type Minimizer = (command: string, text: string, exitCode: number | null) => Minimized;
+
+/** The minimizer of a loaded native module; undefined when the module is absent or older than the extension. */
+export function minimizeOf(api: Pick<NativeApi, "minimizeOutput"> | undefined): Minimizer | undefined {
+  const f = api?.minimizeOutput;
+  if (typeof f !== "function") return undefined;
+  return (command, text, exitCode) => f.call(api, command, text, exitCode ?? -1);
+}
 export type PassthroughReason = "raw_requested" | "short" | "unknown" | "structured" | "piped" | "compound" | "truncated" | "binary" | "disabled" | "no_original" | "not_worth_it" | "budget";
 
 export interface OutputRequest {
@@ -27,6 +40,8 @@ export interface OutputRequest {
   rawMaskedArtifactId?: string;
   /** The complete masked output stays readable by another call (for example `process_output` in raw mode). */
   rawReadable?: boolean;
+  /** The native minimizer; without one only the token budget can shorten the output. */
+  minimize?: Minimizer | undefined;
 }
 
 export interface OutputResponse {
@@ -237,13 +252,10 @@ export function optimizeOutput(req: OutputRequest): OutputResponse {
   if (cls.kind === "complex") return pass(req, "passthrough", cls.reason);
   if (structuredArgs(cls.args)) return pass(req, "passthrough", "structured");
 
-  let chosen: { name: string; text: string; source: FilterSourceName } | undefined;
-  for (const f of FILTERS) {
-    chosen = f({ program: cls.program, args: cls.args, exitCode: req.exitCode, text: req.text });
-    if (chosen) break;
-  }
+  const minimized = req.minimize?.(req.command, req.text, req.exitCode);
+  const chosen = minimized?.changed ? minimized : undefined;
   let text = chosen?.text ?? req.text;
-  let name = chosen?.name;
+  let name = chosen?.filter;
   if (budget !== undefined && text.length > budget) {
     const fitted = fitBudget(text, budget);
     if (fitted === undefined) {
@@ -257,5 +269,5 @@ export function optimizeOutput(req: OutputRequest): OutputResponse {
   const bytes = Buffer.byteLength(text);
   if (req.outputMode === "auto" && budget === undefined && (original - bytes) / original < MIN_SAVING) return pass(req, "passthrough", "not_worth_it");
   if (bytes >= original) return pass(req, "passthrough", "not_worth_it");
-  return { text, requested: req.outputMode, applied: "optimized", filterSource: chosen?.source ?? "codemcp-native", filterName: name, lossy: true, complete: false, originalBytes: original, responseBytes: bytes, estimatedTokensBefore: estimateTokens(req.text), estimatedTokensAfter: estimateTokens(text), ...(req.rawMaskedArtifactId ? { rawMaskedArtifactId: req.rawMaskedArtifactId } : {}) };
+  return { text, requested: req.outputMode, applied: "optimized", filterSource: chosen ? "codemcp-minimizer" : "passthrough", filterName: name, lossy: true, complete: false, originalBytes: original, responseBytes: bytes, estimatedTokensBefore: estimateTokens(req.text), estimatedTokensAfter: estimateTokens(text), ...(req.rawMaskedArtifactId ? { rawMaskedArtifactId: req.rawMaskedArtifactId } : {}) };
 }

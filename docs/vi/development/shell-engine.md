@@ -14,8 +14,8 @@ CodeMCP có thể chạy lệnh bằng **Bash-compatible engine nhúng** thay v�
 
 | CodeMCP crate | Crate upstream | Nội dung |
 | --- | --- | --- |
-| `codemcp-shell-engine` (`omp_shell`) | `crates/shell` | Bash 5.3 VM, session, `execute_shell_streams` |
-| `codemcp-shell-utils` (`omp_builtins`) | `crates/builtins` | Chỉ các feature `util.*` được tuyển chọn |
+| `codemcp-shell-engine` (`codemcp_shell_engine`) | `crates/shell` | Bash 5.3 VM, session, `execute_shell_streams` |
+| `codemcp-shell-utils` (`codemcp_shell_utils`) | `crates/builtins` | Chỉ các feature `util.*` được tuyển chọn |
 | `codemcp-shell-vfs`, `-xfs`, `-iso`, `-textdiff` | `crates/{vfs,xfs,iso,diff}` | Hỗ trợ hệ thống file/diff |
 | `xutf`, `grep-searcher`, `jaq-core`, `jaq-json`, `jaq-std` | `crates/vendor/*`, xutf 2.4.1 | Patch qua `[patch.crates-io]` |
 | `codemcp-shell-worker` | CodeMCP tự viết | Frame protocol và vòng lặp worker |
@@ -28,7 +28,7 @@ Upstream build với Rust nightly, trong khi CodeMCP dùng **stable cố định
 - `CommandExt::setsid` unstable được thay bởi `pre_exec` + `setsid(2)` (`crates/shell-utils/src/host.rs`).
 - Chuyển fixture `minimizer/defs/xcodebuild.toml` chứa user directory macOS sang path trung tính để qua release checks.
 - Bỏ `const` ở một `const fn` dùng method chỉ const trên compiler mới (`bash/vm/proc.rs`).
-- Loại bỏ Git nội bộ và `omp-vcs`: `git` **luôn là executable bên ngoài** (`crates/shell-engine/src/git/mod.rs`, `tools/mod.rs`).
+- Loại bỏ các lớp Git nội bộ và crate `vcs` của upstream: `git` **luôn là executable bên ngoài** (`crates/shell-engine/src/git/mod.rs`, `tools/mod.rs`).
 - Bỏ các utility không được chọn (perl, rsync, tar, watchexec, open, ast-grep) và dependencies; các tiện ích còn lại bật từng feature trong Cargo.
 - Các crate port có lint table nới lỏng riêng; `unsafe_code = "deny"` và Clippy `-D warnings` của CodeMCP chỉ áp dụng phần CodeMCP sở hữu.
 - Release dùng `panic = "abort"`: nếu utility panic, worker chết; host báo failed run và **không replay**.
@@ -55,12 +55,9 @@ Protocol: host gửi frame đến stdin, đọc frame từ stdout của worker (
 
 ## Bộ lọc output
 
-Các filter trong `extensions/codemcp/src/workspace/output-filters.ts`:
-- `cargo` build/test, `tsc`, `vitest`/`jest`: logic từ crate `rtk` giấy phép Apache-2.0.
-- `pytest`: state machine từ oh-my-pi minimizer (MIT).
-- `git status`, `go test`: CodeMCP tự viết.
+Filter là output minimizer của chính engine (`crates/shell-engine/src/minimizer`: filter dựng sẵn cho cargo, git, docker, package manager, linter, test runner... và các def khai báo). Extension gọi nó qua native module (`minimizeOutput`, `crates/native-workspace`) trên output đã kết thúc và đã che secret, nên áp dụng cho **mọi shell** (`native`, `embedded`, PowerShell, `cmd`, `/bin/sh`): nó chỉ đọc văn bản, không chạy gì. Pipe, chain, lệnh không có filter và output có cấu trúc (`--json`, ...) được giữ nguyên; native module cũ hơn extension không có minimizer, chỉ còn ngân sách token.
 
-Xem provenance tại [nguồn upstream](upstream-sources.md) và `THIRD_PARTY_NOTICES.md`. **Không dùng BUSL RTK engine hoặc proxy**. Nếu nhận diện dòng không đủ giải thích kết quả, output được giữ nguyên. `outputMode`/`maxOutputTokens` áp dụng cho `run_command`; `process_output` mặc định raw, chỉ tối ưu khi đọc toàn bộ process **đã kết thúc**; `test_failures` áp dụng mode đã nhớ từ `test_run` cho output tail.
+Xem provenance tại [nguồn upstream](upstream-sources.md) và `THIRD_PARTY_NOTICES.md`. **Không dùng BUSL RTK engine hoặc proxy**. `outputMode`/`maxOutputTokens` áp dụng cho `run_command`; `process_output` mặc định raw, chỉ tối ưu khi đọc toàn bộ process **đã kết thúc**; `test_failures` áp dụng mode đã nhớ từ `test_run` cho output tail.
 
 ## Dọn process trên Linux
 

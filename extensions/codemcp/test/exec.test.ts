@@ -2,10 +2,12 @@
 import { ChangeJournal } from "../src/workspace/changes.js";
 import { GitDraftStore } from "../src/workspace/drafts.js";
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { createRequire } from "node:module";
 import { tmpdir } from "node:os";
-import { join } from "node:path";
+import { dirname, join, resolve } from "node:path";
+import { fileURLToPath } from "node:url";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
-import type { ExecutionEnvelope, WorkspaceRoot } from "@codemcp/protocol";
+import { PROTOCOL_VERSION, type ExecutionEnvelope, type WorkspaceRoot } from "@codemcp/protocol";
 import { CATALOG, type ToolCtx } from "../src/workspace/catalog.js";
 import { ContextCache } from "../src/workspace/context.js";
 import { DebugRegistry } from "../src/workspace/debug.js";
@@ -14,9 +16,15 @@ import { CommitPlanStore } from "../src/workspace/gitops.js";
 import { ReviewStore } from "../src/workspace/review.js";
 import { ExperimentStore } from "../src/workspace/experiment.js";
 import { nodeFileAccess } from "../src/workspace/files-node.js";
+import { loadNative } from "../src/workspace/native.js";
+import { minimizeOf } from "../src/workspace/output-intel.js";
 import { ProcessSupervisor } from "../src/workspace/processes.js";
 import { parseJUnit, parseTap } from "../src/workspace/testreport.js";
 import { fakeEditor, uriOf } from "./support/fake-editor.js";
+
+// The REAL native module condenses output for the outputMode tests.
+const here = dirname(fileURLToPath(import.meta.url));
+const nativeApi = loadNative(resolve(here, ".."), join(tmpdir(), "cm-exec-native-stage"), { componentVersion: (createRequire(import.meta.url)(resolve(here, "..", "package.json")) as { version: string }).version, protocolVersion: PROTOCOL_VERSION }, { load: (f) => createRequire(import.meta.url)(f) as unknown, platform: process.platform, arch: process.arch }).api;
 
 let base: string;
 let roots: WorkspaceRoot[];
@@ -26,7 +34,7 @@ const processes = new ProcessSupervisor();
 const debug = new DebugRegistry(editor.debug);
 const proposals = new ProposalStore();
 const ac = new AbortController();
-const ctx = (): ToolCtx => ({ files: nodeFileAccess(open), editor, roots, signal: ac.signal, memory: () => undefined, context: new ContextCache(), agents: () => undefined, home: undefined, proposals, changes: new ChangeJournal(), drafts: new GitDraftStore(), commitPlans: new CommitPlanStore(), reviews: new ReviewStore(), experiments: new ExperimentStore(), processes, debug });
+const ctx = (): ToolCtx => ({ files: nodeFileAccess(open), editor, roots, signal: ac.signal, memory: () => undefined, context: new ContextCache(), agents: () => undefined, home: undefined, proposals, changes: new ChangeJournal(), drafts: new GitDraftStore(), commitPlans: new CommitPlanStore(), reviews: new ReviewStore(), experiments: new ExperimentStore(), processes, debug, minimize: minimizeOf(nativeApi) });
 const env = (tool: string, args: Record<string, unknown>, caller = "alice", generation = 1): ExecutionEnvelope => ({ requestId: "r", operationId: "o", callerId: caller, windowInstanceId: "w", workspaceIdentity: "ws", activationGeneration: generation, tool, category: CATALOG[tool]!.category, args, deadlineUnixMs: Date.now() + 120_000 });
 const run = (tool: string, args: Record<string, unknown>, caller = "alice", generation = 1) => CATALOG[tool]!.run(args, ctx(), env(tool, args, caller, generation));
 const sc = (r: Awaited<ReturnType<typeof run>>) => r.structuredContent;
@@ -214,8 +222,8 @@ describe("outputMode on process_output", () => {
     expect(sc(raw)["output"]).toBeUndefined();
     const opt = await run("process_output", { processId: id, outputMode: "optimized" });
     expect(opt.content[0]?.text).not.toContain('(use "git add <file>');
-    expect(opt.content[0]?.text).toContain("untracked-file-number-89.txt");
-    expect(sc(opt)["output"]).toMatchObject({ applied: "optimized", filterName: "git-status", lossy: true });
+    expect(opt.content[0]?.text).toMatch(/paths elided/);
+    expect(sc(opt)["output"]).toMatchObject({ applied: "optimized", filterName: "git", filterSource: "codemcp-minimizer", lossy: true });
     const page = await run("process_output", { processId: id, offset: 5, outputMode: "optimized" });
     expect(sc(page)["output"]).toBeUndefined();
   }, 30_000);
@@ -224,7 +232,7 @@ describe("outputMode on process_output", () => {
     const r = sc(await run("test_run", { shell: "native", command: "git status", cwd: "repo", outputMode: "optimized" }));
     const runId = r["runId"] as string;
     const tail = sc(await run("test_failures", { runId }));
-    expect(tail["outputCondensedBy"]).toBe("git-status");
+    expect(tail["outputCondensedBy"]).toBe("git");
     expect(String(tail["outputTail"])).not.toContain('(use "git add <file>');
     const rawTail = sc(await run("test_failures", { runId, outputMode: "raw" }));
     expect(rawTail["outputCondensedBy"]).toBeUndefined();

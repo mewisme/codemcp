@@ -1,6 +1,6 @@
 {
   "schema": 1,
-  "digest": "6a79e8a093bd1c68fe43413ca680343fa1a6d90ad42b971ba115710080435fe6",
+  "digest": "1811a5c2dff4190be1242523d9b9a546aca73bc7bfddb9360aed78d2baf2deea",
   "tools": [
     {
       "name": "agent_cancel",
@@ -954,8 +954,8 @@
         "operations/lifecycle"
       ],
       "template": false,
-      "revision": "d401f86d3e7dfa496c5736c6f9ba07e7f72735b031800e0d0db533f8a687f6a3",
-      "bytes": 9395
+      "revision": "76dcb01699f924decafa568e115366e57546360d6cacda8eaba7dcf7af977f63",
+      "bytes": 9518
     },
     {
       "id": "processes/tests",

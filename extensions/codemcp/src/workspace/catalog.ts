@@ -18,7 +18,7 @@ import type { EditorApi, Loc } from "./editor-api.js";
 import { isReadable, readBoundary, readFile, recheckTarget, resolveTarget, revisionOf, type FileAccess, type ReadFileArgs, type ToolResult } from "./files.js";
 import { joinUri, splitRelative } from "./fsguard.js";
 import { gitArgs, parseStatus, runGit } from "./git.js";
-import { MIN_OPTIMIZE_BYTES, optimizeOutput, type OutputMode } from "./output-intel.js";
+import { MIN_OPTIMIZE_BYTES, optimizeOutput, type Minimizer, type OutputMode } from "./output-intel.js";
 import { runCommand, writeLogInput, type RunOptions } from "./runner.js";
 import { displayCommand, secretValues } from "./redact.js";
 import type { Termination } from "./proctree.js";
@@ -54,6 +54,8 @@ export interface ToolCtx {
   home: string | undefined;
   /** Linear-time regular expressions (native module); undefined when it is unavailable, which disables regex search only. */
   regex?: ((pattern: string, caseInsensitive: boolean) => { scan(text: string, max: number): string }) | undefined;
+  /** Condenses a finished command's output (native module, any shell); undefined when it is unavailable, which leaves only the token budget. */
+  minimize?: Minimizer | undefined;
   /** Syntax-aware queries (native module); undefined when it is unavailable, which falls back to the language server only. */
   ast?: AstApi | undefined;
   /** Anchored edits and diffs (native module); undefined when it is unavailable. */
@@ -397,7 +399,7 @@ async function runCommandTool(a: Args, c: ToolCtx, env: ExecutionEnvelope): Prom
     await spill?.end();
     const artifact = spill?.describe();
     const stored = artifact !== undefined && artifact.state === "ready" && artifact.complete && !artifact.capped;
-    const shaped = optimizeOutput({ command, exitCode: r.exitCode, text: r.output, sourceComplete: !r.truncated && !r.timedOut && r.exitCode !== null, outputMode: mode, ...(typeof a["maxOutputTokens"] === "number" ? { maxOutputTokens: a["maxOutputTokens"] } : {}), ...(stored && artifact ? { rawMaskedArtifactId: artifact.id } : {}) });
+    const shaped = optimizeOutput({ command, exitCode: r.exitCode, text: r.output, sourceComplete: !r.truncated && !r.timedOut && r.exitCode !== null, outputMode: mode, minimize: c.minimize, ...(typeof a["maxOutputTokens"] === "number" ? { maxOutputTokens: a["maxOutputTokens"] } : {}), ...(stored && artifact ? { rawMaskedArtifactId: artifact.id } : {}) });
     const condensed = shaped.applied === "optimized";
     const outputNote = condensed ? (shaped.rawMaskedArtifactId ? `\n[output condensed by ${shaped.filterName ?? "a filter"}: ${shaped.originalBytes} -> ${shaped.responseBytes} bytes; read the complete output with artifact_read ${shaped.rawMaskedArtifactId}]` : `\n[output condensed by ${shaped.filterName ?? "a filter"}: ${shaped.originalBytes} -> ${shaped.responseBytes} bytes; the complete output was not stored]`) : artifact ? (artifact.state === "failed" ? `\n[output truncated; the complete output could not be stored: ${artifact.note ?? "unavailable"}]` : `\n[output truncated; read the complete output with artifact_read ${artifact.id}${artifact.capped ? ` (stored up to ${artifact.bytes} bytes)` : ""}]`) : r.truncated ? "\n[output truncated; complete output is not stored in this host]" : "";
     const status = r.timedOut ? "timed out" : r.exitCode === null ? `terminated by ${r.signal ?? "signal"}` : `exit code ${r.exitCode}`;
