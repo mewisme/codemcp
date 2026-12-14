@@ -12,10 +12,10 @@ Telegram is not an MCP transport. It does not run tools, it cannot change any se
 | --- | --- |
 | A private chat between one Telegram account and your bot | A group, channel, supergroup, business chat or inline bot (these are ignored without a reply) |
 | Notifications built from real gateway events | A CI or release hook (CodeMCP has no such event source) |
-| A button-driven dashboard: `/menu` opens one message that you navigate by tapping, and read-only monitoring (`/status`, `/workspace`, `/agents`, `/operations`, `/recent`, `/usage`, `/connections`) | A remote shell, a way to approve tool calls, or a place to change settings |
+| A button-driven control center: `/menu` opens one message that you navigate by tapping, with monitoring (`/status`, `/workspace`, `/agents`, `/operations`, `/recent`, `/logs`, `/usage`, `/connections`, `/permissions`, `/browser`, `/providers`) and, for accounts you allow, decisions and controls (approve or deny tool calls, stop work, release the workspace, test or close the browser, verify or disconnect a provider) | A remote shell, a way to run a tool, a place to change the permission mode, settings, roles or the token, or a place to sign in |
 | Paired by you, in VS Code, with one code | Paired by scanning a QR code alone |
 
-Telegram bot chats are **not end-to-end encrypted**: Telegram's servers can read what the bot sends. CodeMCP sends short metadata summaries only (a tool name, a state, a count). It never sends file contents, command output, logs, paths, approval details, trace payloads or the pairing code.
+Telegram bot chats are **not end-to-end encrypted**: Telegram's servers can read what the bot sends. By default CodeMCP sends short metadata summaries only (a tool name, a state, a count). Two opt-in capabilities send more, and only to accounts you give them to: **Decide approvals** sends the exact request being approved (the command, the path and the text that would be written, as the approval page shows it), and **Call history** sends the input, output and error of recorded calls with secrets masked when they were recorded. Nothing ever sends the pairing code, the bot token, a bearer token, an address or a cookie.
 
 ## Set up the bot
 
@@ -51,9 +51,9 @@ What Telegram does not tell CodeMCP: the device model, operating system, IP addr
 | --- | --- |
 | `viewer` | help, status, workspace, agents, operations |
 | `operator` | plus the opt-in approvals list, recent calls, usage, connection states, stop and cancel agent |
-| `owner` | plus diagnostics (`/health`) and the paired-accounts list (`/accounts`) |
+| `owner` | plus diagnostics (`/health`), the paired-accounts list (`/accounts`), call history (`/logs`), deciding approvals, releasing the workspace and provider controls |
 
-A command runs only if **all** of these hold: Telegram is enabled and the bot is verified, the chat is private and the sender is the chat's user, the account is paired and enabled for this bot, the feature is switched on globally, the role allows it, and the account's own permission allows it. Nothing outside the list can be enabled: **Features** shows unsupported items (`/logs`, `/execute`, starting agents, approving from Telegram) as unavailable with the reason.
+A command runs only if **all** of these hold: Telegram is enabled and the bot is verified, the chat is private and the sender is the chat's user, the account is paired and enabled for this bot, the feature is switched on globally, the role allows it, and the account's own permission allows it. Nothing outside the list can be enabled: **Features** shows unsupported items (`/execute`, starting agents) as unavailable with the reason.
 
 | Command | What it shows | Default |
 | --- | --- | --- |
@@ -66,7 +66,11 @@ A command runs only if **all** of these hold: Telegram is enabled and the bot is
 | `/me` | Your role and exactly what this chat may do; a button copies your Telegram ID | on |
 | `/notify`, `/mute` | What you are subscribed to; pause for 1 h or 8 h, or resume. Security notices always arrive | on |
 | `/ping` | Whether the gateway answers and how many editor windows are connected | on |
-| `/approvals` | Which tool is waiting for approval in VS Code (it cannot be decided from Telegram) | off, operator |
+| `/approvals` | Which tool calls are waiting for a decision. With *Decide approvals*, each request is also sent as its own messages (see below) | off, operator |
+| `/logs`, `/activity` | Call history, newest first. Open a call for its metadata, then read its input, output or error a page at a time, with secrets masked and colour codes removed | off, owner |
+| `/permissions` | The permission mode and what it does per kind of work, plus the number of session grants. It is **never** changed from Telegram | off, operator |
+| `/browser` | Browser backends, sessions, and with *Test and close browser*: test the backend, close every session (asks first) | off, operator |
+| `/providers` | Whether each provider is signed in, and with *Verify or disconnect providers*: verify or disconnect one (disconnect asks first). Signing in is done by a person in the browser | off, operator |
 | `/recent` | The latest tool calls: name, outcome, duration. Never arguments, paths or output | off, operator |
 | `/usage` | Calls in the last hour and day, failures, top tools | off, operator |
 | `/connections` | State of local HTTP, tunnels, OAuth and managed agents. Never addresses or keys | off, operator |
@@ -74,7 +78,18 @@ A command runs only if **all** of these hold: Telegram is enabled and the bot is
 | `/accounts` | Who is paired and with which role (read only) | off, owner |
 | `/stop` | Lists stoppable operations (and, with *Cancel an agent*, active agents) behind single-use buttons; tapping one asks for confirmation, and only the confirmation stops it | off, operator, needs confirmation |
 
-Telegram commands never edit settings, roles, permissions, what you are subscribed to, or the token. The only thing a person can change from the chat is their own **pause** of non-security notifications. `/settings` only explains that the rest lives in VS Code.
+On `/workspace`, an owner with *Release the active workspace* also sees **Release** and **Stop work and release**; both ask first, and a workspace with work that cannot be stopped refuses the release.
+
+Telegram commands never edit settings, roles, the permission mode, what you are subscribed to, or the token. What a person can change from the chat is their own **pause** of non-security notifications and the controls above, each behind its own capability that is read again when the button is tapped. `/settings` only explains that the rest lives in VS Code.
+
+### Deciding approvals from Telegram
+
+With the opt-in **Decide approvals** capability (owner only, off by default), an approval that is waiting also arrives in the chat: one message with the tool and who asked, the exact summary lines, the exact text the editor would show (a command, file content, code), its size and the first characters of its SHA-256, then a message with **Allow once**, **Allow for the session** (only when the editor offers it for that call) and **Deny**. The first answer wins, in Telegram or in VS Code; the other one is taken down.
+
+* The request is shown **completely or not allowed here**. A request that carries a stored edit proposal or commit plan, a preview that is too big to send, or text that would take more than six messages can only be denied from Telegram and is allowed in VS Code. Control and bidirectional characters are written out as `\u{…}`.
+* A button works only for an account the request was sent to, only while the request is waiting, and only while the account still holds the capability. A forged button is refused.
+* The decision goes through the same pipeline as one made in the window: the permission mode is checked again, a session grant is recorded the same way, and the call is audited.
+* If no VS Code window is connected, there is no workspace and so no approval to decide.
 
 ### How the chat behaves
 

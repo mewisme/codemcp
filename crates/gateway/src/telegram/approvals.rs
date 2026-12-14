@@ -1,0 +1,673 @@
+//! Deciding approvals from Telegram.
+//!
+//! The gateway asks the editor window to show an approval prompt and waits for its answer
+//! ([`crate::backend`]). When an account holds `approvals.decide`, the same request is also put in front of that
+//! account here, with the exact thing that would run or be written (the same `summary` lines and `preview` text
+//! the editor page shows), and the first answer wins. The decision travels back through the one pipeline that
+//! already exists: it becomes the answer the window would have sent, so the permission-mode re-check, the session
+//! grant rules and the audit are the same.
+//!
+//! Fail closed:
+//!
+//! * `Allow` buttons exist only when the request is shown completely: a request that carries a host-side subject
+//!   (an edit proposal or a commit plan), a preview that is too big to send, or text that does not fit in a few
+//!   messages can only be denied here and is allowed in VS Code.
+//! * A button works only for an account that was sent the request, only while the request is still pending and only
+//!   while the account still holds the capability.
+//! * Control and bidirectional characters in the shown text are written out as `\u{..}`, so what the person reads
+//!   is what runs.
+
+use super::ui::screens::Ctx;
+use super::ui::{L, View, esc, id_fits};
+use super::{TelegramManager, now_ms, registry};
+use crate::governance::Decision;
+use codemcp_telegram::api::InlineButton;
+use codemcp_telegram::format;
+use codemcp_telegram::store::{Account, AccountStatus, NotifyMode};
+use serde_json::Value;
+use std::sync::Arc;
+use tokio::sync::oneshot;
+
+/// Escaped characters of one message; Telegram's limit is 4096, and the markup around the text needs room.
+const CHUNK: usize = 3400;
+/// How many messages of preview text one request may take.
+const MAX_CHUNKS: usize = 6;
+
+/// What an approval request is about, as the gateway knows it.
+pub(crate) struct ApprovalNotice {
+    pub approval_id: String,
+    pub tool: String,
+    pub category: String,
+    pub principal: String,
+    pub transport: String,
+    pub summary: Vec<String>,
+    pub preview: Option<Value>,
+    /// The request names a stored object only the editor can show (an edit proposal or a commit plan).
+    pub has_subject: bool,
+    /// What a session grant would cover; `None` when only "allow once" is offered.
+    pub session_label: Option<&'static str>,
+    pub expires_ms: i64,
+}
+
+/// One chat a request was sent to.
+pub(crate) struct Recipient {
+    pub user_id: i64,
+    pub chat_id: i64,
+    /// The message holding the decision buttons, once it is sent.
+    pub message_id: Option<i64>,
+    pub vi: bool,
+}
+
+/// A request that can be decided here.
+pub(crate) struct PendingApproval {
+    tx: Option<oneshot::Sender<Decision>>,
+    pub recipients: Vec<Recipient>,
+    complete: bool,
+    session_offered: bool,
+    tool: String,
+}
+
+/// Held by the gateway while the request is pending. The answer arrives on `rx`; dropping it takes the request
+/// down from every chat it was sent to.
+pub(crate) struct ApprovalOffer {
+    pub rx: oneshot::Receiver<Decision>,
+    mgr: Arc<TelegramManager>,
+    id: String,
+}
+
+impl Drop for ApprovalOffer {
+    fn drop(&mut self) {
+        let Ok(rt) = tokio::runtime::Handle::try_current() else {
+            self.mgr.lock().approvals.remove(&self.id);
+            return;
+        };
+        let (mgr, id) = (Arc::clone(&self.mgr), self.id.clone());
+        rt.spawn(async move { mgr.close_approval(&id).await });
+    }
+}
+
+/// The text of a request: a header with the summary, then the exact preview in pieces.
+struct Plan {
+    head: String,
+    chunks: Vec<String>,
+    /// Everything that would run or be written is shown.
+    complete: bool,
+    /// `sha256` and size of the previewed text, so the person can tell it is the same one the editor shows.
+    digest: Option<String>,
+}
+
+/// Whether a character is invisible or can reorder text, so it is written out instead of shown.
+pub(in crate::telegram) fn hidden(c: char) -> bool {
+    (c.is_control() && c != '\n' && c != '\t')
+        || matches!(
+            c,
+            '\u{00AD}'
+                | '\u{061C}'
+                | '\u{180E}'
+                | '\u{200B}'..='\u{200F}'
+                | '\u{202A}'..='\u{202E}'
+                | '\u{2060}'..='\u{2064}'
+                | '\u{2066}'..='\u{2069}'
+                | '\u{FEFF}'
+        )
+}
+
+fn visible(text: &str) -> String {
+    let mut out = String::with_capacity(text.len());
+    for c in text.chars() {
+        if hidden(c) {
+            out.push_str(&format!("\\u{{{:04X}}}", c as u32));
+        } else {
+            out.push(c);
+        }
+    }
+    out
+}
+
+/// Splits `text` into pieces whose escaped form fits one message.
+fn pieces(text: &str) -> Vec<String> {
+    let mut out = Vec::new();
+    let mut cur = String::new();
+    let mut len = 0usize;
+    for c in visible(text).chars() {
+        let e = format::html_escape(c.encode_utf8(&mut [0; 4])).len();
+        if len + e > CHUNK {
+            out.push(std::mem::take(&mut cur));
+            len = 0;
+        }
+        cur.push(c);
+        len += e;
+    }
+    if !cur.is_empty() || out.is_empty() {
+        out.push(cur);
+    }
+    out
+}
+
+fn plan(l: L, n: &ApprovalNotice, workspace: Option<&str>) -> Plan {
+    let mut head = format!("<b>🛡 {}</b>\n", l.m("prompt.approval_needed"));
+    head.push_str(&format!(
+        "<b>{}</b> · {} · {} {}\n",
+        esc(&n.tool, 60),
+        esc(&n.category, 16),
+        l.m("prompt.via"),
+        esc(&n.transport, 24)
+    ));
+    if let Some(w) = workspace {
+        head.push_str(&format!("📁 {}\n", esc(w, 60)));
+    }
+    head.push_str(&format!(
+        "{} {}\n",
+        l.m("prompt.caller"),
+        esc(&n.principal, 60)
+    ));
+    let mut complete = !n.has_subject;
+    let body = n
+        .summary
+        .iter()
+        .map(|line| format::html_escape(&visible(line)))
+        .collect::<Vec<_>>()
+        .join("\n");
+    if !body.is_empty() {
+        head.push_str(&format!("<pre>{body}</pre>"));
+    }
+    if head.len() > 3600 {
+        complete = false;
+        head = format!(
+            "<b>🛡 {}</b>\n<b>{}</b>\n{}",
+            l.m("prompt.approval_needed"),
+            esc(&n.tool, 60),
+            l.m("prompt.the_details_are_too_long_to")
+        );
+    }
+    let mut chunks = Vec::new();
+    let mut digest = None;
+    if let Some(p) = &n.preview {
+        let kind = p["kind"].as_str().unwrap_or("text");
+        let mut label = format!("<b>{}</b>", esc(kind, 12));
+        for (key, label_key) in [
+            ("path", "prompt_label.path"),
+            ("cwd", "prompt_label.folder"),
+            ("shell", "prompt_label.shell"),
+            ("runtime", "prompt_label.runtime"),
+        ] {
+            if let Some(v) = p[key].as_str().filter(|v| !v.is_empty()) {
+                label.push_str(&format!(
+                    " · {}: <code>{}</code>",
+                    l.m(label_key),
+                    esc(v, 200)
+                ));
+            }
+        }
+        if p["overwrite"] == true {
+            label.push_str(&format!(" · {}", l.m("prompt.overwrites")));
+        }
+        let bytes = p["bytes"].as_u64().unwrap_or(0);
+        let sha = p["sha256"].as_str().unwrap_or("");
+        digest = Some(format!("{bytes} B · sha256 {}", &sha[..sha.len().min(16)]));
+        match p["text"].as_str().filter(|_| p["complete"] == true) {
+            Some(text) => {
+                let parts = pieces(text);
+                if parts.len() > MAX_CHUNKS {
+                    complete = false;
+                }
+                for (i, part) in parts.into_iter().take(MAX_CHUNKS).enumerate() {
+                    let title = if i == 0 {
+                        label.clone()
+                    } else {
+                        format!("<i>{} {}</i>", l.m("prompt.continued"), i + 1)
+                    };
+                    chunks.push(format!(
+                        "{title}\n<pre>{}</pre>",
+                        format::html_escape(&part)
+                    ));
+                }
+                if !complete && !n.has_subject {
+                    chunks.push(format!("<i>{}</i>", l.m("prompt.the_rest_is_too_long_to")));
+                }
+            }
+            None => {
+                complete = false;
+                chunks.push(format!(
+                    "{label}\n<i>{}</i>",
+                    l.m("prompt.this_is_too_big_to_send")
+                ));
+            }
+        }
+    }
+    Plan {
+        head,
+        chunks,
+        complete,
+        digest,
+    }
+}
+
+fn decision_view(l: L, n: &ApprovalNotice, p: &Plan, now: i64) -> View {
+    let mut html = format!("<b>🛡 {}</b>", esc(&n.tool, 60));
+    if let Some(d) = &p.digest {
+        html.push_str(&format!("\n<code>{}</code>", esc(d, 80)));
+    }
+    let left = (n.expires_ms - now).max(0);
+    html.push_str(&format!(
+        "\n<i>{} {}</i>",
+        l.m("prompt.expires_in"),
+        super::ui::span(l, left)
+    ));
+    if p.complete {
+        if let Some(label) = n.session_label {
+            html.push_str(&format!(
+                "\n{} “{}”",
+                l.m("prompt.session_grant"),
+                esc(label, 80)
+            ));
+        }
+    } else {
+        html.push_str(&format!(
+            "\n⚠️ {}",
+            l.m("prompt.this_request_cannot_be_shown_completely")
+        ));
+    }
+    let mut v = View::new(html);
+    let id = &n.approval_id;
+    if p.complete {
+        let mut row = vec![
+            InlineButton::callback(l.m("prompt.allow_once"), format!("d:o:{id}")).styled("success"),
+        ];
+        if n.session_label.is_some() {
+            row.push(InlineButton::callback(
+                l.m("prompt.allow_for_session"),
+                format!("d:s:{id}"),
+            ));
+        }
+        v.rows.push(row);
+    }
+    v.rows.push(vec![
+        InlineButton::callback(l.m("prompt.deny"), format!("d:d:{id}")).styled("danger"),
+    ]);
+    v
+}
+
+fn settled_view(l: L, tool: &str, line: &str) -> View {
+    let mut v = View::new(format!("<b>🛡 {}</b>\n{line}", esc(tool, 60)));
+    v.rows.push(vec![InlineButton::callback(
+        l.m("prompt.approvals"),
+        super::ui::Screen::Approvals.go(),
+    )]);
+    v
+}
+
+impl TelegramManager {
+    /// Accounts that may decide approvals and want to hear about them now.
+    fn approval_recipients(&self) -> Vec<Account> {
+        let Some(store) = &self.store else {
+            return Vec::new();
+        };
+        let Some(bot_id) = self.lock().bot.as_ref().map(|b| b.id) else {
+            return Vec::new();
+        };
+        let Ok(settings) = store.settings() else {
+            return Vec::new();
+        };
+        if !settings.enabled || !settings.notifications_enabled {
+            return Vec::new();
+        }
+        let (Ok(accounts), Ok(global)) = (store.accounts(bot_id), store.features()) else {
+            return Vec::new();
+        };
+        let Some(cap) = registry::capability("approvals.decide") else {
+            return Vec::new();
+        };
+        let default_on = registry::event("approval.pending").is_some_and(|e| e.default_on);
+        let now = now_ms();
+        accounts
+            .into_iter()
+            .filter(|a| a.status == AccountStatus::Paired && registry::effective(cap, &global, a))
+            .filter(|a| {
+                let prefs = store
+                    .prefs(bot_id, a.user_id)
+                    .ok()
+                    .flatten()
+                    .unwrap_or_else(registry::default_prefs);
+                prefs
+                    .events
+                    .get("approval.pending")
+                    .copied()
+                    .unwrap_or(default_on)
+                    && prefs.mode != NotifyMode::Muted
+                    && prefs.snoozed_until_ms.is_none_or(|t| t <= now)
+                    && !prefs
+                        .quiet_hours
+                        .as_ref()
+                        .is_some_and(|q| super::events::in_quiet_hours(q, now))
+            })
+            .collect()
+    }
+
+    /// Puts a pending approval in front of the accounts that may decide it. `None` when nobody can.
+    pub(crate) fn offer_approval(self: &Arc<Self>, n: ApprovalNotice) -> Option<ApprovalOffer> {
+        if !id_fits(&n.approval_id) {
+            return None;
+        }
+        let accounts = self.approval_recipients();
+        if accounts.is_empty() {
+            return None;
+        }
+        let (tx, rx) = oneshot::channel();
+        let recipients: Vec<Recipient> = accounts
+            .iter()
+            .map(|a| Recipient {
+                user_id: a.user_id,
+                chat_id: a.chat_id,
+                message_id: None,
+                vi: format::is_vi(self.lang(a.language_code.as_deref()).as_deref()),
+            })
+            .collect();
+        let workspace = self
+            .hub
+            .upgrade()
+            .and_then(|h| h.telegram_workspace())
+            .map(|w| w.0);
+        // The plan depends on the language only in its words; completeness does not.
+        let probe = plan(L { vi: false }, &n, workspace.as_deref());
+        self.lock().approvals.insert(
+            n.approval_id.clone(),
+            PendingApproval {
+                tx: Some(tx),
+                recipients,
+                complete: probe.complete,
+                session_offered: probe.complete && n.session_label.is_some(),
+                tool: n.tool.clone(),
+            },
+        );
+        let id = n.approval_id.clone();
+        let me = Arc::clone(self);
+        tokio::spawn(async move { me.send_approval(n, workspace).await });
+        Some(ApprovalOffer {
+            rx,
+            mgr: Arc::clone(self),
+            id,
+        })
+    }
+
+    async fn send_approval(self: Arc<Self>, n: ApprovalNotice, workspace: Option<String>) {
+        let targets: Vec<(i64, i64, bool)> = {
+            let g = self.lock();
+            let Some(e) = g.approvals.get(&n.approval_id) else {
+                return;
+            };
+            e.recipients
+                .iter()
+                .map(|r| (r.user_id, r.chat_id, r.vi))
+                .collect()
+        };
+        for (user_id, chat_id, vi) in targets {
+            let l = L { vi };
+            let p = plan(l, &n, workspace.as_deref());
+            if self
+                .send_view(chat_id, &View::new(p.head.clone()))
+                .await
+                .is_err()
+            {
+                continue;
+            }
+            for chunk in &p.chunks {
+                let _ = self.send_view(chat_id, &View::new(chunk.clone())).await;
+            }
+            let Ok(message_id) = self
+                .send_view(chat_id, &decision_view(l, &n, &p, now_ms()))
+                .await
+            else {
+                continue;
+            };
+            let late = {
+                let mut g = self.lock();
+                match g.approvals.get_mut(&n.approval_id) {
+                    Some(e) => {
+                        if let Some(r) = e.recipients.iter_mut().find(|r| r.user_id == user_id) {
+                            r.message_id = Some(message_id);
+                        }
+                        false
+                    }
+                    None => true,
+                }
+            };
+            if late {
+                // Decided before the buttons were on screen.
+                let v = settled_view(
+                    l,
+                    &n.tool,
+                    &format!("<i>{}</i>", l.m("prompt.no_longer_waiting_it_was_decided")),
+                );
+                let _ = self.edit_view(chat_id, message_id, &v).await;
+            }
+        }
+    }
+
+    /// The request is over (answered in the editor, expired or abandoned): its buttons come down everywhere.
+    async fn close_approval(&self, id: &str) {
+        let Some(e) = self.lock().approvals.remove(id) else {
+            return;
+        };
+        for r in e.recipients {
+            let Some(message_id) = r.message_id else {
+                continue;
+            };
+            let l = L { vi: r.vi };
+            let v = settled_view(
+                l,
+                &e.tool,
+                &format!("<i>{}</i>", l.m("prompt.no_longer_waiting_it_was_decided")),
+            );
+            let _ = self.edit_view(r.chat_id, message_id, &v).await;
+        }
+    }
+
+    /// A press on one of the decision buttons (`d:<o|s|d>:<approval id>`).
+    pub(super) async fn on_approval(
+        &self,
+        ctx: &Ctx<'_>,
+        rest: &str,
+        callback_id: &str,
+        message_id: i64,
+    ) {
+        let l = ctx.l;
+        let account = &ctx.account;
+        let answer = |text: &'static str, alert: bool| async move {
+            self.answer_callback(callback_id, Some(text), alert).await;
+        };
+        let Some((code, id)) = rest.split_once(':').filter(|(_, id)| id_fits(id)) else {
+            answer(l.m("prompt.unknown_button"), false).await;
+            return;
+        };
+        let decision = match code {
+            "o" => Decision::AllowOnce,
+            "s" => Decision::AllowSession,
+            "d" => Decision::Deny,
+            _ => {
+                answer(l.m("prompt.unknown_button"), false).await;
+                return;
+            }
+        };
+        // The permission is read again now: an account that lost it cannot finish a request already on screen.
+        if !ctx.can("approvals.decide") {
+            let _ = ctx.store.record_activity(
+                now_ms(),
+                "command",
+                "denied",
+                Some(account.user_id),
+                "approval",
+            );
+            answer(l.m("prompt.not_allowed"), true).await;
+            return;
+        }
+        enum Taken {
+            Gone,
+            NotOffered,
+            Won(oneshot::Sender<Decision>, Vec<Recipient>, String),
+        }
+        let taken = {
+            let mut g = self.lock();
+            let mine = g.approvals.get(id).is_some_and(|e| {
+                e.recipients
+                    .iter()
+                    .any(|r| r.user_id == account.user_id && r.chat_id == account.chat_id)
+            });
+            if !mine {
+                Taken::Gone
+            } else {
+                let allowed = g.approvals.get(id).is_some_and(|e| match decision {
+                    Decision::Deny => true,
+                    Decision::AllowOnce => e.complete,
+                    Decision::AllowSession => e.session_offered,
+                });
+                if !allowed {
+                    Taken::NotOffered
+                } else if let Some(mut e) = g.approvals.remove(id) {
+                    match e.tx.take() {
+                        Some(tx) => Taken::Won(tx, std::mem::take(&mut e.recipients), e.tool),
+                        None => Taken::Gone,
+                    }
+                } else {
+                    Taken::Gone
+                }
+            }
+        };
+        let (tx, recipients, tool) = match taken {
+            Taken::Won(tx, r, t) => (tx, r, t),
+            Taken::NotOffered => {
+                answer(l.m("prompt.that_choice_is_not_offered_for"), true).await;
+                return;
+            }
+            Taken::Gone => {
+                answer(l.m("prompt.already_decided_or_it_expired"), true).await;
+                let v = settled_view(
+                    l,
+                    "",
+                    &format!("<i>{}</i>", l.m("prompt.no_longer_waiting_it_was_decided")),
+                );
+                let _ = self.edit_view(account.chat_id, message_id, &v).await;
+                return;
+            }
+        };
+        let delivered = tx.send(decision).is_ok();
+        let _ = ctx.store.record_activity(
+            now_ms(),
+            "command",
+            if delivered { "ok" } else { "failed" },
+            Some(account.user_id),
+            "approval",
+        );
+        let who = esc(&account.first_name, 30);
+        for r in recipients {
+            let Some(mid) = r.message_id else { continue };
+            let rl = L { vi: r.vi };
+            let line = if !delivered {
+                rl.m("prompt.no_longer_waiting_it_was_decided").to_owned()
+            } else {
+                let what = match decision {
+                    Decision::AllowOnce => rl.m("prompt.allowed_once"),
+                    Decision::AllowSession => rl.m("prompt.allowed_for_the_session"),
+                    Decision::Deny => rl.m("prompt.denied"),
+                };
+                if r.user_id == account.user_id && r.chat_id == account.chat_id {
+                    what.to_owned()
+                } else {
+                    format!("{what} · {who}")
+                }
+            };
+            let v = settled_view(rl, &tool, &format!("<i>{line}</i>"));
+            let _ = self.edit_view(r.chat_id, mid, &v).await;
+        }
+        answer(
+            if delivered {
+                l.m("prompt.sent")
+            } else {
+                l.m("prompt.already_decided_in_vs_code")
+            },
+            !delivered,
+        )
+        .await;
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use serde_json::json;
+
+    fn notice(summary: Vec<String>, preview: Option<Value>, subject: bool) -> ApprovalNotice {
+        ApprovalNotice {
+            approval_id: "apr-1-1".into(),
+            tool: "run_command".into(),
+            category: "execute".into(),
+            principal: "client".into(),
+            transport: "http".into(),
+            summary,
+            preview,
+            has_subject: subject,
+            session_label: Some("Allow this exact command for the session"),
+            expires_ms: 0,
+        }
+    }
+
+    #[test]
+    fn hidden_and_bidirectional_characters_are_written_out() {
+        assert_eq!(
+            visible("a\u{202E}b\u{200B}c\u{7}\nd"),
+            "a\\u{202E}b\\u{200B}c\\u{0007}\nd"
+        );
+    }
+
+    #[test]
+    fn pieces_fit_a_message_and_rebuild_the_text() {
+        let text = "<&\">".repeat(2000);
+        let parts = pieces(&text);
+        assert!(parts.len() > 1);
+        for p in &parts {
+            assert!(format::html_escape(p).len() <= CHUNK);
+        }
+        assert_eq!(parts.concat(), text);
+    }
+
+    #[test]
+    fn a_short_command_is_shown_whole_and_can_be_allowed() {
+        let p = json!({"kind": "command", "bytes": 5, "sha256": "ab".repeat(32), "complete": true, "text": "ls -l", "cwd": "."});
+        let plan = plan(
+            L { vi: false },
+            &notice(vec!["Command: ls -l".into()], Some(p), false),
+            Some("repo"),
+        );
+        assert!(plan.complete);
+        assert!(plan.chunks[0].contains("ls -l"));
+    }
+
+    #[test]
+    fn a_host_side_subject_or_an_oversized_preview_can_only_be_denied() {
+        let n = notice(vec!["Apply proposal".into()], None, true);
+        assert!(!plan(L { vi: false }, &n, None).complete);
+        let big = json!({"kind": "file", "bytes": 9, "sha256": "", "complete": false});
+        assert!(!plan(L { vi: false }, &notice(vec![], Some(big), false), None).complete);
+        let long = "x".repeat(CHUNK * (MAX_CHUNKS + 1));
+        let p = json!({"kind": "file", "bytes": long.len(), "sha256": "", "complete": true, "text": long});
+        assert!(!plan(L { vi: false }, &notice(vec![], Some(p), false), None).complete);
+    }
+
+    #[test]
+    fn deny_is_always_offered_and_allow_only_for_complete_requests() {
+        let n = notice(vec!["x".into()], None, true);
+        let p = plan(L { vi: false }, &n, None);
+        let v = decision_view(L { vi: false }, &n, &p, 0);
+        let data: Vec<String> = v
+            .rows
+            .iter()
+            .flatten()
+            .map(|b| b.callback_data.clone().unwrap_or_default())
+            .collect();
+        assert_eq!(data, vec!["d:d:apr-1-1".to_owned()]);
+        let n = notice(vec!["x".into()], None, false);
+        let p = plan(L { vi: false }, &n, None);
+        let v = decision_view(L { vi: false }, &n, &p, 0);
+        assert_eq!(v.rows.iter().flatten().count(), 3);
+    }
+}

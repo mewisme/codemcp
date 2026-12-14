@@ -8,7 +8,7 @@ use codemcp_gateway::run::{Running, StartOptions, start_with};
 use codemcp_gateway::telegram::TelegramSeams;
 use codemcp_protocol::ErrorCode;
 use codemcp_telegram::fake::{FakeTelegram, SentMessage};
-use common::{Client, cfg, ok_responder, temp_state_dir};
+use common::{Client, Responder, cfg, ok_responder, temp_state_dir};
 use serde_json::{Value, json};
 use std::path::{Path, PathBuf};
 use std::time::Duration;
@@ -38,6 +38,35 @@ async fn boot(dir: &Path, fake: &FakeTelegram) -> Running {
     )
     .await
     .unwrap()
+}
+
+struct Mcp {
+    url: String,
+    token: String,
+}
+
+fn mcp(dir: &Path) -> Mcp {
+    let v: Value =
+        serde_json::from_slice(&std::fs::read(dir.join("mcp-endpoint.json")).unwrap()).unwrap();
+    Mcp {
+        url: v["url"].as_str().unwrap().to_owned(),
+        token: v["token"].as_str().unwrap().to_owned(),
+    }
+}
+
+async fn mcp_call(m: &Mcp, name: &str, args: Value) -> Value {
+    let r = reqwest::Client::new()
+        .post(&m.url)
+        .bearer_auth(&m.token)
+        .header("content-type", "application/json")
+        .header("mcp-method", "tools/call")
+        .header("mcp-name", name)
+        .header("mcp-protocol-version", "2026-07-28")
+        .body(json!({"jsonrpc": "2.0", "id": 1, "method": "tools/call", "params": {"name": name, "arguments": args, "_meta": {"io.modelcontextprotocol/protocolVersion": "2026-07-28"}}}).to_string())
+        .send()
+        .await
+        .unwrap();
+    r.json::<Value>().await.unwrap()["result"].clone()
 }
 
 async fn until<F, Fut>(what: &str, mut f: F)
@@ -74,10 +103,27 @@ struct Rig {
 
 /// Starts everything and brings the bot to `connected` with pairing allowed.
 async fn rig(name: &str) -> Rig {
+    rig_with(name, ok_responder(), None).await
+}
+
+/// Like [`rig`], with a window that behaves as `responder` says and optionally a longer approval timeout.
+async fn rig_with(name: &str, responder: Responder, approval_timeout: Option<Duration>) -> Rig {
     let dir = temp_state_dir(name);
     let fake = FakeTelegram::start(TOKEN, BOT_ID, "codemcp_test_bot").await;
-    let gw = boot(&dir, &fake).await;
-    let w1 = Client::connect(&dir, "w1", ok_responder()).await;
+    let mut config = cfg(&dir);
+    if let Some(t) = approval_timeout {
+        config.approval_timeout = t;
+    }
+    let gw = start_with(
+        config,
+        StartOptions {
+            telegram: seams(&fake.base_url()),
+            ..StartOptions::default()
+        },
+    )
+    .await
+    .unwrap();
+    let w1 = Client::connect(&dir, "w1", responder).await;
     let w2 = Client::connect(&dir, "w2", ok_responder()).await;
     ok(&w1, "telegram.setCredential", json!({"token": TOKEN})).await;
     ok(&w1, "telegram.configure", json!({"enabled": true})).await;
@@ -988,6 +1034,10 @@ async fn every_screen_renders_valid_html_within_telegrams_limits() {
         "monitoring.recent",
         "monitoring.usage",
         "monitoring.health",
+        "monitoring.logs",
+        "monitoring.permissions",
+        "monitoring.browser",
+        "monitoring.providers",
         "telegram.accounts",
         "operations.stop",
         "agents.cancel",
@@ -1005,7 +1055,9 @@ async fn every_screen_renders_valid_html_within_telegrams_limits() {
         json!({"userId": "111", "role": "owner", "overrides": {
             "approvals.list": true, "monitoring.connections": true, "monitoring.recent": true,
             "monitoring.usage": true, "monitoring.health": true, "telegram.accounts": true,
-            "operations.stop": true, "agents.cancel": true}}),
+            "operations.stop": true, "agents.cancel": true, "monitoring.logs": true,
+            "monitoring.permissions": true, "monitoring.browser": true,
+            "monitoring.providers": true}}),
     )
     .await;
     r.fake.push_private_message(111, "/menu");
@@ -1023,8 +1075,12 @@ async fn every_screen_renders_valid_html_within_telegrams_limits() {
         "Operations",
         "Approvals",
         "Recent",
+        "History",
         "Usage",
         "Connections",
+        "Permissions",
+        "Browser",
+        "Providers",
         "Health",
         "Accounts",
         "Notifications",
@@ -1045,6 +1101,14 @@ async fn every_screen_renders_valid_html_within_telegrams_limits() {
         "cn",
         "hl",
         "ac",
+        "pm",
+        "br",
+        "pv",
+        "lg",
+        "lg:5",
+        "od:missing",
+        "c:missing",
+        "pl:o0:missing",
         "me",
         "nt",
         "hp",
@@ -1294,5 +1358,225 @@ async fn a_live_message_refreshes_itself_until_the_person_navigates() {
     // A screen that cannot be live refuses the button.
     let cb = r.press(111, page.message_id, "l:me");
     assert!(r.answered(&cb).await.text.unwrap().contains("Unknown"));
+    r.stop();
+}
+
+/// A rig whose window hangs on every approval prompt (a person who is not at the keyboard) and counts the prompts
+/// that are taken down again; one owner (user 111) may decide approvals from Telegram.
+async fn approver_rig(name: &str) -> (Rig, std::sync::Arc<std::sync::atomic::AtomicU64>) {
+    use std::sync::atomic::{AtomicU64, Ordering::SeqCst};
+    let withdrawn = std::sync::Arc::new(AtomicU64::new(0));
+    let counter = withdrawn.clone();
+    let responder: Responder = std::sync::Arc::new(move |e| match e.method.as_deref() {
+        Some("ui.approve") => {
+            std::thread::sleep(Duration::from_secs(6));
+            None
+        }
+        Some("ui.approve.withdraw") => {
+            counter.fetch_add(1, SeqCst);
+            Some(Ok(json!({})))
+        }
+        _ => Some(Ok(
+            json!({"content": [{"type": "text", "text": "done"}], "structuredContent": {"tool": e.payload["tool"]}}),
+        )),
+    });
+    let r = rig_with(name, responder, Some(Duration::from_secs(10))).await;
+    r.w1.register("/proj/a").await;
+    r.w1.activate().await;
+    r.pair(111).await;
+    ok(
+        &r.w1,
+        "telegram.features.set",
+        json!({"id": "approvals.decide", "enabled": true, "confirm": true}),
+    )
+    .await;
+    ok(
+        &r.w1,
+        "telegram.accounts.update",
+        json!({"userId": "111", "role": "owner", "overrides": {"approvals.decide": true}}),
+    )
+    .await;
+    (r, withdrawn)
+}
+
+/// The message with the decision buttons of the newest approval request in `chat`.
+async fn decision_message(r: &Rig, chat: i64) -> SentMessage {
+    until("the decision message", || async {
+        r.fake
+            .sent_messages()
+            .iter()
+            .any(|m| m.chat_id == chat && button(m, "Deny").is_some())
+    })
+    .await;
+    r.fake
+        .sent_messages()
+        .into_iter()
+        .rfind(|m| m.chat_id == chat && button(m, "Deny").is_some())
+        .unwrap()
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn an_approval_is_decided_from_telegram_and_the_prompt_in_the_window_is_taken_down() {
+    let (r, withdrawn) = approver_rig("tg-decide").await;
+    let m = mcp(&r.dir);
+    let call = tokio::spawn(async move {
+        mcp_call(
+            &m,
+            "edit_file",
+            json!({"path": "a.txt", "edits": [{"oldText": "a", "newText": "b"}]}),
+        )
+        .await
+    });
+    let msg = decision_message(&r, 111).await;
+    // The request is shown in full before the buttons: the tool and the path.
+    let shown = r.texts_to(111).await.join("\n");
+    assert!(
+        shown.contains("Approval needed") && shown.contains("a.txt"),
+        "{shown}"
+    );
+    let once = button(&msg, "Allow once").expect("a complete request can be allowed");
+    assert!(button(&msg, "session").is_some());
+    let cb = r.press(111, msg.message_id, &once);
+    assert!(!r.answered(&cb).await.alert);
+    let result = call.await.unwrap();
+    assert_eq!(result["isError"], false, "{result}");
+    let settled = r.message(111, msg.message_id).unwrap();
+    assert!(settled.text.contains("Allowed once"), "{}", settled.text);
+    assert!(buttons(&settled).iter().all(|b| {
+        b["callback_data"]
+            .as_str()
+            .is_none_or(|d| !d.starts_with("d:"))
+    }));
+    until("the window prompt to be withdrawn", || async {
+        withdrawn.load(std::sync::atomic::Ordering::SeqCst) >= 1
+    })
+    .await;
+    // A second press on the same buttons decides nothing.
+    let cb = r.press(111, msg.message_id, &once);
+    let again = r.answered(&cb).await;
+    assert!(again.alert, "{again:?}");
+    r.stop();
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn a_request_that_cannot_be_shown_completely_can_only_be_denied_from_telegram() {
+    let (r, _) = approver_rig("tg-decide-big").await;
+    let m = mcp(&r.dir);
+    let call = tokio::spawn(async move {
+        mcp_call(
+            &m,
+            "write_file",
+            json!({"path": "big.txt", "content": "x".repeat(40_000)}),
+        )
+        .await
+    });
+    let msg = decision_message(&r, 111).await;
+    assert!(button(&msg, "Allow").is_none(), "{:?}", buttons(&msg));
+    let deny = button(&msg, "Deny").unwrap();
+    let id = deny.strip_prefix("d:d:").unwrap().to_owned();
+    // A forged "allow once" for the same request is refused.
+    let cb = r.press(111, msg.message_id, &format!("d:o:{id}"));
+    assert!(r.answered(&cb).await.alert);
+    assert!(!call.is_finished());
+    let cb = r.press(111, msg.message_id, &deny);
+    assert!(!r.answered(&cb).await.alert);
+    let result = call.await.unwrap();
+    assert_eq!(
+        result["structuredContent"]["error"]["code"], "ApprovalDenied",
+        "{result}"
+    );
+    r.stop();
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn an_account_without_the_capability_gets_no_request_and_cannot_press_a_button() {
+    let (r, _) = approver_rig("tg-decide-off").await;
+    ok(
+        &r.w1,
+        "telegram.accounts.update",
+        json!({"userId": "111", "role": "owner", "overrides": {"approvals.decide": false}}),
+    )
+    .await;
+    let m = mcp(&r.dir);
+    let call = tokio::spawn(async move {
+        mcp_call(
+            &m,
+            "edit_file",
+            json!({"path": "a.txt", "edits": [{"oldText": "a", "newText": "b"}]}),
+        )
+        .await
+    });
+    tokio::time::sleep(Duration::from_millis(800)).await;
+    assert!(
+        r.fake
+            .sent_messages()
+            .iter()
+            .all(|m| button(m, "Allow once").is_none())
+    );
+    // A button that was never sent decides nothing.
+    let home = r.last_message(111).unwrap();
+    let cb = r.press(111, home.message_id, "d:o:apr-1-1");
+    assert!(r.answered(&cb).await.alert);
+    call.abort();
+    r.stop();
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn releasing_the_workspace_needs_its_capability_and_a_second_tap() {
+    let r = rig("tg-release").await;
+    r.w1.register("/proj/a").await;
+    r.w1.activate().await;
+    r.pair(111).await;
+    r.fake.push_private_message(111, "/workspace");
+    until("the workspace screen", || async {
+        r.last_message(111)
+            .is_some_and(|m| m.text.contains("Active workspace"))
+    })
+    .await;
+    let ws = r.last_message(111).unwrap();
+    assert!(
+        button(&ws, "Release").is_none(),
+        "not offered without the capability"
+    );
+    ok(
+        &r.w1,
+        "telegram.features.set",
+        json!({"id": "workspace.release", "enabled": true, "confirm": true}),
+    )
+    .await;
+    ok(
+        &r.w1,
+        "telegram.accounts.update",
+        json!({"userId": "111", "role": "owner", "overrides": {"workspace.release": true}}),
+    )
+    .await;
+    let cb = r.press(111, ws.message_id, "n:ws");
+    r.answered(&cb).await;
+    let ws = r.message(111, ws.message_id).unwrap();
+    let release = button(&ws, "Release…").expect("the owner may release");
+    // The first tap only asks.
+    let cb = r.press(111, ws.message_id, &release);
+    assert!(!r.answered(&cb).await.alert);
+    let asked = r.message(111, ws.message_id).unwrap();
+    assert!(
+        asked.text.contains("Release the workspace?"),
+        "{}",
+        asked.text
+    );
+    assert_eq!(
+        r.w1.request("coordinator.status", json!({})).await.payload["lease"]["state"]
+            .as_str()
+            .unwrap_or("active"),
+        "active"
+    );
+    let yes = button(&asked, "Yes, do it").unwrap();
+    let cb = r.press(111, asked.message_id, &yes);
+    let answered = r.answered(&cb).await;
+    let done = r.message(111, asked.message_id).unwrap();
+    assert!(!answered.alert, "{answered:?} {}", done.text);
+    assert!(done.text.contains("released"), "{}", done.text);
+    // The token is single use.
+    let cb = r.press(111, asked.message_id, &yes);
+    r.answered(&cb).await;
     r.stop();
 }

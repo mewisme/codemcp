@@ -18,11 +18,6 @@ fn signature<T: Hash>(value: &T) -> u64 {
     h.finish()
 }
 
-const DESCRIPTION_EN: &str = "Watch CodeMCP from Telegram: workspace, agents, approvals and notifications, with buttons for everything. To pair this chat, open VS Code → CodeMCP → Telegram, then send the code or scan the QR.";
-const DESCRIPTION_VI: &str = "Theo dõi CodeMCP từ Telegram: workspace, agent, phê duyệt và thông báo, với nút cho mọi thứ. Để ghép đôi cuộc trò chuyện này, mở VS Code → CodeMCP → Telegram rồi gửi mã hoặc quét QR.";
-const SHORT_EN: &str = "CodeMCP in your pocket: status, agents and approvals.";
-const SHORT_VI: &str = "CodeMCP trong túi bạn: trạng thái, agent và phê duyệt.";
-
 impl TelegramManager {
     /// Pushes the command lists and profile texts whenever something that affects them changed.
     pub(crate) async fn run_surface(self: Arc<Self>) {
@@ -56,21 +51,11 @@ impl TelegramManager {
             let default_commands = vec![
                 BotCommand {
                     command: "start".to_owned(),
-                    description: if vi {
-                        "Ghép đôi cuộc trò chuyện này hoặc mở menu"
-                    } else {
-                        "Pair this chat or open the menu"
-                    }
-                    .to_owned(),
+                    description: super::i18n::get(vi, "profile.start").to_owned(),
                 },
                 BotCommand {
                     command: "help".to_owned(),
-                    description: if vi {
-                        "Cách ghép đôi và dùng bot"
-                    } else {
-                        "How pairing and the bot work"
-                    }
-                    .to_owned(),
+                    description: super::i18n::get(vi, "profile.help").to_owned(),
                 },
             ];
             let results = [
@@ -78,10 +63,10 @@ impl TelegramManager {
                     .set_my_commands(&default_commands, CommandScope::AllPrivateChats, None)
                     .await,
                 client
-                    .set_my_description(if vi { DESCRIPTION_VI } else { DESCRIPTION_EN }, None)
+                    .set_my_description(super::i18n::get(vi, "profile.description"), None)
                     .await,
                 client
-                    .set_my_short_description(if vi { SHORT_VI } else { SHORT_EN }, None)
+                    .set_my_short_description(super::i18n::get(vi, "profile.short"), None)
                     .await,
             ];
             if results.iter().all(Result::is_ok) {
@@ -105,7 +90,7 @@ impl TelegramManager {
                     .filter(|c| perm.get(c.cap).copied().unwrap_or(false))
                     .map(|c| BotCommand {
                         command: c.name.to_owned(),
-                        description: if vi { c.vi } else { c.en }.to_owned(),
+                        description: c.title(vi).to_owned(),
                     })
                     .collect();
                 Some(cmds)

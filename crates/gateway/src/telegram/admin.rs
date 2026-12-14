@@ -560,7 +560,8 @@ impl TelegramManager {
             DecideOutcome::Approved { request, account } => {
                 self.lock().live = None;
                 let lang = self.lang(account.language_code.as_deref());
-                let text = format::pairing_approved(lang.as_deref()).to_owned();
+                let text =
+                    super::i18n::get(format::is_vi(lang.as_deref()), "pairing.approved").to_owned();
                 (
                     request,
                     Some(account),
@@ -570,7 +571,8 @@ impl TelegramManager {
             }
             DecideOutcome::Denied { request } => {
                 let lang = self.lang(request.identity.language_code.as_deref());
-                let text = format::pairing_denied(lang.as_deref()).to_owned();
+                let text =
+                    super::i18n::get(format::is_vi(lang.as_deref()), "pairing.denied").to_owned();
                 (
                     request,
                     None,

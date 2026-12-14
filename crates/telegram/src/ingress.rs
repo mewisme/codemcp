@@ -80,6 +80,12 @@ pub enum Command {
     Operations,
     /// `/logs`.
     Logs,
+    /// `/permissions`.
+    Permissions,
+    /// `/browser`.
+    Browser,
+    /// `/providers`.
+    Providers,
     /// `/approvals`.
     Approvals,
     /// `/stop`.
@@ -319,7 +325,10 @@ pub fn parse_command(text: &str, bot_username: &str) -> Command {
         "workspace" => Command::Workspace,
         "agents" | "tasks" => Command::Agents,
         "operations" => Command::Operations,
-        "logs" => Command::Logs,
+        "logs" | "activity" => Command::Logs,
+        "permissions" => Command::Permissions,
+        "browser" => Command::Browser,
+        "providers" => Command::Providers,
         "approvals" => Command::Approvals,
         "stop" => Command::Stop,
         "execute" => Command::Execute,
@@ -619,6 +628,10 @@ mod tests {
             ("/tasks", Command::Agents),
             ("/operations", Command::Operations),
             ("/logs", Command::Logs),
+            ("/activity", Command::Logs),
+            ("/permissions", Command::Permissions),
+            ("/browser", Command::Browser),
+            ("/providers", Command::Providers),
             ("/approvals", Command::Approvals),
             ("/stop", Command::Stop),
             ("/execute", Command::Execute),

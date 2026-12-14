@@ -12,10 +12,10 @@ Telegram không phải là một transport MCP. Nó không chạy công cụ, kh
 | --- | --- |
 | Cuộc trò chuyện riêng giữa một tài khoản Telegram và bot của bạn | Nhóm, kênh, supergroup, chat business hay inline bot (các cập nhật này bị bỏ qua, không trả lời) |
 | Thông báo dựa trên sự kiện thật của gateway | Hook CI hay release (CodeMCP không có nguồn sự kiện như vậy) |
-| Bảng điều khiển bằng nút: `/menu` mở một tin nhắn mà bạn điều hướng bằng cách chạm, cùng giám sát chỉ-đọc (`/status`, `/workspace`, `/agents`, `/operations`, `/recent`, `/usage`, `/connections`) | Shell từ xa, cách duyệt lệnh gọi công cụ, hay nơi đổi cài đặt |
+| Bảng điều khiển bằng nút: `/menu` mở một tin nhắn mà bạn điều hướng bằng cách chạm, cùng giám sát (`/status`, `/workspace`, `/agents`, `/operations`, `/recent`, `/logs`, `/usage`, `/connections`, `/permissions`, `/browser`, `/providers`) và, với tài khoản bạn cho phép, quyết định và điều khiển (duyệt hoặc từ chối lệnh gọi công cụ, dừng việc, giải phóng workspace, kiểm tra hoặc đóng trình duyệt, xác minh hoặc ngắt nhà cung cấp) | Shell từ xa, cách chạy một công cụ, nơi đổi chế độ quyền, cài đặt, vai trò hay token, hay nơi đăng nhập |
 | Ghép đôi do bạn thực hiện trong VS Code, bằng một mã | Ghép đôi chỉ bằng cách quét mã QR |
 
-Chat với bot Telegram **không được mã hóa đầu cuối**: máy chủ Telegram đọc được nội dung bot gửi. CodeMCP chỉ gửi tóm tắt metadata ngắn (tên công cụ, trạng thái, số lượng). Không bao giờ gửi nội dung tệp, đầu ra lệnh, log, đường dẫn, chi tiết phê duyệt, payload trace hay mã ghép đôi.
+Chat với bot Telegram **không được mã hóa đầu cuối**: máy chủ Telegram đọc được nội dung bot gửi. Mặc định CodeMCP chỉ gửi tóm tắt metadata ngắn (tên công cụ, trạng thái, số lượng). Hai quyền tùy chọn gửi nhiều hơn, và chỉ tới tài khoản bạn trao quyền: **Quyết định phê duyệt** gửi đúng yêu cầu đang được duyệt (lệnh, đường dẫn và văn bản sẽ được ghi, như trang phê duyệt hiển thị), và **Lịch sử lệnh gọi** gửi đầu vào, đầu ra và lỗi của các lệnh gọi đã ghi, với bí mật đã được che lúc ghi. Không bao giờ gửi mã ghép đôi, token của bot, bearer token, địa chỉ hay cookie.
 
 ## Thiết lập bot
 
@@ -50,10 +50,10 @@ Telegram không cho CodeMCP biết: mẫu thiết bị, hệ điều hành, đ�
 | Vai trò | Quyền cao nhất |
 | --- | --- |
 | `viewer` | help, status, workspace, agents, operations |
-| `operator` | thêm danh sách phê duyệt, lệnh gọi gần đây, mức sử dụng, trạng thái kết nối, dừng và hủy agent (cần bật riêng) |
-| `owner` | thêm chẩn đoán (`/health`) và danh sách tài khoản đã ghép (`/accounts`) |
+| `operator` | thêm danh sách phê duyệt, lệnh gọi gần đây, mức sử dụng, trạng thái kết nối, chế độ quyền, trình duyệt, nhà cung cấp, dừng và hủy agent (cần bật riêng) |
+| `owner` | thêm chẩn đoán (`/health`), danh sách tài khoản đã ghép (`/accounts`), lịch sử lệnh gọi (`/logs`), quyết định phê duyệt, giải phóng workspace và điều khiển nhà cung cấp |
 
-Một lệnh chỉ chạy khi **tất cả** điều kiện sau đúng: Telegram được bật và bot đã xác minh, chat là riêng tư và người gửi chính là người dùng của chat, tài khoản đã ghép và đang bật cho bot này, tính năng được bật toàn cục, vai trò cho phép và quyền riêng của tài khoản cho phép. Không thể bật thứ nằm ngoài danh sách: **Features** hiển thị các mục chưa hỗ trợ (`/logs`, `/execute`, khởi động agent, duyệt từ Telegram) là không khả dụng kèm lý do.
+Một lệnh chỉ chạy khi **tất cả** điều kiện sau đúng: Telegram được bật và bot đã xác minh, chat là riêng tư và người gửi chính là người dùng của chat, tài khoản đã ghép và đang bật cho bot này, tính năng được bật toàn cục, vai trò cho phép và quyền riêng của tài khoản cho phép. Không thể bật thứ nằm ngoài danh sách: **Features** hiển thị các mục chưa hỗ trợ (`/execute`, khởi động agent) là không khả dụng kèm lý do.
 
 | Lệnh | Hiển thị | Mặc định |
 | --- | --- | --- |
@@ -66,7 +66,11 @@ Một lệnh chỉ chạy khi **tất cả** điều kiện sau đúng: Telegram
 | `/me` | Vai trò của bạn và chính xác những gì cuộc trò chuyện này được làm; một nút sao chép ID Telegram của bạn | bật |
 | `/notify`, `/mute` | Bạn đang đăng ký những gì; tạm dừng 1 giờ hoặc 8 giờ, hoặc bật lại. Thông báo bảo mật luôn được gửi | bật |
 | `/ping` | Gateway có phản hồi không và có bao nhiêu cửa sổ editor đang kết nối | bật |
-| `/approvals` | Công cụ nào đang chờ duyệt trong VS Code (không thể quyết định từ Telegram) | tắt, operator |
+| `/approvals` | Những lệnh gọi công cụ đang chờ quyết định. Với *Quyết định phê duyệt*, mỗi yêu cầu còn được gửi thành các tin riêng (xem bên dưới) | tắt, operator |
+| `/logs`, `/activity` | Lịch sử lệnh gọi, mới nhất trước. Mở một lệnh để xem metadata, rồi đọc đầu vào, đầu ra hoặc lỗi từng trang, bí mật đã được che và mã màu đã bỏ | tắt, owner |
+| `/permissions` | Chế độ quyền và tác dụng theo từng loại việc, cùng số quyền cấp theo phiên. **Không bao giờ** đổi từ Telegram | tắt, operator |
+| `/browser` | Backend trình duyệt, các phiên, và với *Kiểm tra và đóng trình duyệt*: kiểm tra backend, đóng mọi phiên (có hỏi trước) | tắt, operator |
+| `/providers` | Từng nhà cung cấp đã đăng nhập chưa, và với *Xác minh hoặc ngắt nhà cung cấp*: xác minh hoặc ngắt một nhà cung cấp (ngắt có hỏi trước). Việc đăng nhập do người dùng làm trong trình duyệt | tắt, operator |
 | `/recent` | Các lệnh gọi công cụ gần nhất: tên, kết quả, thời gian. Không bao giờ có tham số, đường dẫn hay đầu ra | tắt, operator |
 | `/usage` | Số lượt gọi trong giờ và ngày qua, số lỗi, công cụ dùng nhiều | tắt, operator |
 | `/connections` | Trạng thái HTTP cục bộ, tunnel, OAuth và managed agent. Không bao giờ có địa chỉ hay khóa | tắt, operator |
@@ -74,7 +78,18 @@ Một lệnh chỉ chạy khi **tất cả** điều kiện sau đúng: Telegram
 | `/accounts` | Ai đã ghép đôi và với vai trò nào (chỉ đọc) | tắt, owner |
 | `/stop` | Liệt kê thao tác có thể dừng (và, khi bật *Hủy agent*, các agent đang hoạt động) sau các nút dùng một lần; chạm vào một mục sẽ hỏi xác nhận và chỉ bước xác nhận mới dừng | tắt, operator, cần xác nhận |
 
-Lệnh Telegram không bao giờ sửa cài đặt, vai trò, quyền, thứ bạn đăng ký nhận, hay token. Việc duy nhất một người có thể đổi từ cuộc trò chuyện là **tạm dừng** thông báo không phải bảo mật của chính mình. `/settings` chỉ giải thích rằng phần còn lại nằm trong VS Code.
+Lệnh Telegram không bao giờ sửa cài đặt, vai trò, chế độ quyền, thứ bạn đăng ký nhận, hay token. Những gì một người có thể đổi từ cuộc trò chuyện là **tạm dừng** thông báo không phải bảo mật của chính mình và các điều khiển ở trên, mỗi cái nằm sau một quyền riêng được đọc lại khi nút được chạm. `/settings` chỉ giải thích rằng phần còn lại nằm trong VS Code.
+
+Trên `/workspace`, owner có quyền *Giải phóng workspace đang hoạt động* còn thấy **Giải phóng** và **Dừng việc và giải phóng**; cả hai đều hỏi trước, và workspace còn việc không thể dừng sẽ từ chối giải phóng.
+
+### Quyết định phê duyệt từ Telegram
+
+Với quyền tùy chọn **Quyết định phê duyệt** (chỉ owner, mặc định tắt), một yêu cầu phê duyệt đang chờ cũng đến trong chat: một tin có công cụ và bên yêu cầu, các dòng tóm tắt chính xác, đúng văn bản mà editor sẽ hiển thị (lệnh, nội dung tệp, mã), kích thước và vài ký tự đầu của SHA-256, rồi một tin có **Cho phép một lần**, **Cho phép cả phiên** (chỉ khi editor cho phép với lệnh gọi đó) và **Từ chối**. Câu trả lời đầu tiên được áp dụng, ở Telegram hay VS Code; bên còn lại bị gỡ xuống.
+
+* Yêu cầu được hiển thị **đầy đủ hoặc không được cho phép ở đây**. Yêu cầu mang theo đề xuất chỉnh sửa hay kế hoạch commit đã lưu, bản xem trước quá lớn để gửi, hoặc văn bản cần hơn sáu tin nhắn thì chỉ có thể từ chối từ Telegram và được cho phép trong VS Code. Ký tự điều khiển và ký tự đổi chiều văn bản được viết ra dạng `\u{…}`.
+* Một nút chỉ hoạt động với tài khoản đã nhận yêu cầu, khi yêu cầu còn đang chờ, và khi tài khoản vẫn còn quyền. Nút giả mạo bị từ chối.
+* Quyết định đi qua đúng đường ống như quyết định trong cửa sổ: chế độ quyền được kiểm tra lại, quyền cấp theo phiên được ghi như nhau và lệnh gọi được ghi audit.
+* Nếu không có cửa sổ VS Code nào kết nối thì không có workspace và do đó không có phê duyệt nào để quyết định.
 
 ### Cuộc trò chuyện hoạt động ra sao
 

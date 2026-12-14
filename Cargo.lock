@@ -742,6 +742,7 @@ dependencies = [
  "sha2 0.11.3",
  "thiserror",
  "tokio",
+ "toml",
  "tower",
  "url",
  "widestring",

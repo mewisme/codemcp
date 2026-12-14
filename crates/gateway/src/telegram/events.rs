@@ -50,13 +50,23 @@ struct Text {
 }
 
 impl Text {
-    fn same(s: &str) -> Self {
+    fn keyed(vi: bool, key: &str, args: &[(&str, &str)]) -> Self {
+        let level = |name: &str| {
+            let leveled = format!("{key}.{name}");
+            let text = if super::i18n::has(vi, &leveled) {
+                super::i18n::get(vi, &leveled)
+            } else {
+                super::i18n::get(vi, key)
+            };
+            super::i18n::fill(text, args)
+        };
         Self {
-            minimal: s.to_owned(),
-            standard: s.to_owned(),
-            detailed: s.to_owned(),
+            minimal: level("minimal"),
+            standard: level("standard"),
+            detailed: level("detailed"),
         }
     }
+
     fn at(&self, l: NotifyLevel) -> &str {
         match l {
             NotifyLevel::Minimal => &self.minimal,
@@ -73,10 +83,12 @@ struct Msg {
 }
 
 impl Msg {
-    fn same(en: &str, vi: &str) -> Self {
+    /// The notification `key` of `locales/*.toml` in both languages, with each `{name}` filled in. A key with
+    /// `minimal`, `standard` and `detailed` children has a wording per level; a plain key has one wording.
+    fn keyed(key: &str, args: &[(&str, &str)]) -> Self {
         Self {
-            en: Text::same(en),
-            vi: Text::same(vi),
+            en: Text::keyed(false, key, args),
+            vi: Text::keyed(true, key, args),
         }
     }
 }
@@ -85,7 +97,7 @@ fn clip(s: &str, n: usize) -> String {
     format::sanitize_display(s, n)
 }
 
-fn in_quiet_hours(q: &codemcp_telegram::store::QuietHours, now: i64) -> bool {
+pub(super) fn in_quiet_hours(q: &codemcp_telegram::store::QuietHours, now: i64) -> bool {
     if !q.enabled {
         return false;
     }
@@ -103,11 +115,16 @@ fn in_quiet_hours(q: &codemcp_telegram::store::QuietHours, now: i64) -> bool {
 
 impl TelegramManager {
     /// A security notice (pairing, token problems) to accounts that subscribe to those.
-    pub(crate) fn security_notice(self: &Arc<Self>, en: &str, vi: &str) {
-        self.emit("security.notice", &Msg::same(en, vi));
+    pub(crate) fn security_notice(self: &Arc<Self>, key: &str) {
+        self.emit("security.notice", &Msg::keyed(key, &[]));
     }
 
     fn emit(self: &Arc<Self>, event_id: &str, msg: &Msg) {
+        self.emit_skipping(event_id, msg, &HashSet::new());
+    }
+
+    /// Like [`Self::emit`], except for accounts in `skip` (they already got the richer approval prompt).
+    fn emit_skipping(self: &Arc<Self>, event_id: &str, msg: &Msg, skip: &HashSet<i64>) {
         let vi = codemcp_telegram::format::is_vi(self.lang(None).as_deref());
         let text = if vi { &msg.vi } else { &msg.en };
         let Some(store) = self.store.clone() else {
@@ -131,7 +148,7 @@ impl TelegramManager {
         let now = now_ms();
         for a in accounts
             .iter()
-            .filter(|a| a.status == AccountStatus::Paired)
+            .filter(|a| a.status == AccountStatus::Paired && !skip.contains(&a.user_id))
         {
             let prefs = store
                 .prefs(bot_id, a.user_id)
@@ -201,7 +218,7 @@ impl TelegramManager {
             let text = format!(
                 "CodeMCP: {} {}\n{}",
                 lines.len(),
-                self.t("updates", "cập nhật"),
+                self.m("event.updates"),
                 lines
                     .iter()
                     .map(|l| l.strip_prefix("CodeMCP: ").unwrap_or(l))
@@ -231,37 +248,27 @@ impl TelegramManager {
 
     fn observe(self: &Arc<Self>, p: Probe) {
         let mut out: Vec<(&'static str, Msg)> = Vec::new();
+        let mut approval_out: Vec<(Msg, HashSet<i64>)> = Vec::new();
         {
             let mut g = self.lock();
+            // Accounts that were sent the decision prompt of an approval do not also get the plain notice.
+            let prompted: HashMap<String, HashSet<i64>> = g
+                .approvals
+                .iter()
+                .map(|(id, e)| (id.clone(), e.recipients.iter().map(|r| r.user_id).collect()))
+                .collect();
             let w = &mut g.watch;
             let first = !w.primed;
             let lease = (p.lease_active, p.workspace.clone());
             if !first && w.lease.as_ref() != Some(&lease) {
                 let t = if p.lease_active {
                     let name = clip(p.workspace.as_deref().unwrap_or("workspace"), 60);
-                    Msg {
-                        en: Text {
-                            minimal: "A workspace was activated".to_owned(),
-                            standard: format!("Workspace activated: {name}"),
-                            detailed: format!(
-                                "Workspace activated: {name} (activation {})",
-                                p.generation
-                            ),
-                        },
-                        vi: Text {
-                            minimal: "Một workspace đã được kích hoạt".to_owned(),
-                            standard: format!("Workspace đã kích hoạt: {name}"),
-                            detailed: format!(
-                                "Workspace đã kích hoạt: {name} (lần kích hoạt {})",
-                                p.generation
-                            ),
-                        },
-                    }
-                } else {
-                    Msg::same(
-                        "The active workspace was released",
-                        "Workspace đang hoạt động đã được giải phóng",
+                    Msg::keyed(
+                        "notice.workspace_activated",
+                        &[("name", &name), ("generation", &p.generation.to_string())],
                     )
+                } else {
+                    Msg::keyed("notice.workspace_released", &[])
                 };
                 out.push(("workspace.changed", t));
             }
@@ -269,14 +276,14 @@ impl TelegramManager {
             if !first && (w.windows == 0) != (p.windows == 0) {
                 out.push((
                     "gateway.connection",
-                    if p.windows == 0 {
-                        Msg::same(
-                            "All editor windows disconnected",
-                            "Tất cả cửa sổ editor đã ngắt kết nối",
-                        )
-                    } else {
-                        Msg::same("An editor window connected", "Một cửa sổ editor đã kết nối")
-                    },
+                    Msg::keyed(
+                        if p.windows == 0 {
+                            "notice.windows_gone"
+                        } else {
+                            "notice.window_connected"
+                        },
+                        &[],
+                    ),
                 ));
             }
             w.windows = p.windows;
@@ -284,28 +291,12 @@ impl TelegramManager {
             if !first {
                 for (id, tool, ingress) in &p.approvals {
                     if !w.approvals.contains(id) {
-                        out.push((
-                            "approval.pending",
-                            Msg {
-                                en: Text {
-                                    minimal: "An approval is waiting in VS Code".to_owned(),
-                                    standard: format!("Approval waiting: {}", clip(tool, 40)),
-                                    detailed: format!(
-                                        "Approval waiting: {} via {}",
-                                        clip(tool, 40),
-                                        clip(ingress, 24)
-                                    ),
-                                },
-                                vi: Text {
-                                    minimal: "Có một phê duyệt đang chờ trong VS Code".to_owned(),
-                                    standard: format!("Phê duyệt đang chờ: {}", clip(tool, 40)),
-                                    detailed: format!(
-                                        "Phê duyệt đang chờ: {} qua {}",
-                                        clip(tool, 40),
-                                        clip(ingress, 24)
-                                    ),
-                                },
-                            },
+                        approval_out.push((
+                            Msg::keyed(
+                                "notice.approval_pending",
+                                &[("tool", &clip(tool, 40)), ("via", &clip(ingress, 24))],
+                            ),
+                            prompted.get(id).cloned().unwrap_or_default(),
                         ));
                     }
                 }
@@ -315,32 +306,15 @@ impl TelegramManager {
                 for (_, tool, code, category, ms) in &p.failures {
                     out.push((
                         "operation.failed",
-                        Msg {
-                            en: Text {
-                                minimal: "A tool call failed".to_owned(),
-                                standard: format!("{} failed ({})", clip(tool, 40), clip(code, 32)),
-                                detailed: format!(
-                                    "{} failed ({}), category {}, {ms} ms",
-                                    clip(tool, 40),
-                                    clip(code, 32),
-                                    clip(category, 16)
-                                ),
-                            },
-                            vi: Text {
-                                minimal: "Một lệnh gọi công cụ đã thất bại".to_owned(),
-                                standard: format!(
-                                    "{} thất bại ({})",
-                                    clip(tool, 40),
-                                    clip(code, 32)
-                                ),
-                                detailed: format!(
-                                    "{} thất bại ({}), nhóm {}, {ms} ms",
-                                    clip(tool, 40),
-                                    clip(code, 32),
-                                    clip(category, 16)
-                                ),
-                            },
-                        },
+                        Msg::keyed(
+                            "notice.operation_failed",
+                            &[
+                                ("tool", &clip(tool, 40)),
+                                ("code", &clip(code, 32)),
+                                ("category", &clip(category, 16)),
+                                ("ms", &ms.to_string()),
+                            ],
+                        ),
                     ));
                 }
             }
@@ -349,34 +323,10 @@ impl TelegramManager {
                 if !first && w.agents.get(id).is_some_and(|old| old != state) {
                     out.push((
                         "agent.task",
-                        Msg {
-                            en: Text {
-                                minimal: "A managed agent changed state".to_owned(),
-                                standard: format!(
-                                    "Agent {} is now {}",
-                                    clip(id, 24),
-                                    clip(state, 24)
-                                ),
-                                detailed: format!(
-                                    "Agent {} is now {}",
-                                    clip(id, 24),
-                                    clip(state, 24)
-                                ),
-                            },
-                            vi: Text {
-                                minimal: "Một managed agent đã đổi trạng thái".to_owned(),
-                                standard: format!(
-                                    "Agent {} hiện ở trạng thái {}",
-                                    clip(id, 24),
-                                    clip(state, 24)
-                                ),
-                                detailed: format!(
-                                    "Agent {} hiện ở trạng thái {}",
-                                    clip(id, 24),
-                                    clip(state, 24)
-                                ),
-                            },
-                        },
+                        Msg::keyed(
+                            "notice.agent_task",
+                            &[("id", &clip(id, 24)), ("state", &clip(state, 24))],
+                        ),
                     ));
                 }
             }
@@ -385,6 +335,9 @@ impl TelegramManager {
         }
         for (id, t) in out {
             self.emit(id, &t);
+        }
+        for (t, skip) in approval_out {
+            self.emit_skipping("approval.pending", &t, &skip);
         }
     }
 

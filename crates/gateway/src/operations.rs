@@ -980,6 +980,9 @@ impl Hub {
                 json!({
                     "id": v["id"], "kind": v["kind"], "state": v["state"],
                     "summary": v["summary"], "cancellable": v["cancellable"], "terminable": v["terminable"],
+                    "tool": v["tool"], "ingress": v["ingress"], "startedAt": v["startedAt"],
+                    "durationMs": v["durationMs"], "effectful": v["effectful"],
+                    "stopDisabledReason": v["stopDisabledReason"],
                 })
             })
             .collect();
@@ -1004,6 +1007,27 @@ impl Hub {
             .await
             .map_err(|e| e.message)?;
         Ok(r["state"].as_str().unwrap_or("stopping").to_owned())
+    }
+
+    /// Releases the active workspace through the holder window's own authority. With `stop_eligible`, work that can be
+    /// stopped is stopped first; without it, running work refuses the release.
+    pub(crate) async fn telegram_release(
+        self: &Arc<Self>,
+        stop_eligible: bool,
+    ) -> Result<(), String> {
+        let (holder, generation) = self
+            .scope()
+            .ok()
+            .filter(|s| s.active)
+            .and_then(|s| s.window.map(|w| (w, s.generation)))
+            .ok_or_else(|| "no workspace is active".to_owned())?;
+        self.deactivate_checked(
+            &holder,
+            &json!({"stopEligible": stop_eligible, "generation": generation}),
+        )
+        .await
+        .map(drop)
+        .map_err(|e| e.message)
     }
 
     /// Short, path-free name of the active workspace and its activation number.

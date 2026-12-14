@@ -5,15 +5,21 @@
 //!   account policy and the outbound queue.
 //! * `telegram.*` administration is reachable only through [`Hub::handle`] from an authenticated window. It is never a
 //!   tool, resource or prompt, and the eval bridge cannot name it.
-//! * Telegram cannot change any setting: commands only read metadata (or, when explicitly enabled, stop an operation
-//!   through the gateway's own operation authority).
+//! * Telegram cannot change any setting or the permission mode: commands read metadata, and, when explicitly enabled
+//!   per account, decide approvals ([`approvals`]), stop work, and the confirmed controls of [`control`].
 
 mod admin;
+mod approvals;
 mod commands;
+mod control;
+mod data;
 mod events;
+mod i18n;
 mod profile;
 pub mod registry;
 mod ui;
+
+pub(crate) use approvals::ApprovalNotice;
 
 use crate::hub::Hub;
 use codemcp_telegram::api::{ApiError, Client, ParseMode};
@@ -98,14 +104,42 @@ pub(crate) struct Review {
     pub expires_ms: i64,
 }
 
-const ALREADY_EN: &str = "This chat is already paired.";
-const ALREADY_VI: &str = "Cuộc trò chuyện này đã được ghép đôi.";
+/// The text of `key` in the language of `lang` (a Telegram language code).
+fn say(lang: Option<&str>, key: &str) -> &'static str {
+    i18n::get(format::is_vi(lang), key)
+}
 
 /// What a stop button acts on.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub(crate) enum Target {
     Operation(String),
     Agent(String),
+}
+
+/// A change the bot can make beyond stopping work, each behind its own capability and a confirmation.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub(crate) enum Control {
+    /// Release the active workspace; with `stop`, stop the work that can be stopped first.
+    Release { stop: bool },
+    /// Probe the chosen browser backend.
+    BrowserTest,
+    /// Close every browser session.
+    BrowserClose,
+    /// Check that a provider is signed in.
+    ProviderVerify(String),
+    /// End a provider's sign-in.
+    ProviderDisconnect(String),
+}
+
+impl Control {
+    /// The capability that allows it.
+    pub(crate) fn capability(&self) -> &'static str {
+        match self {
+            Self::Release { .. } => "workspace.release",
+            Self::BrowserTest | Self::BrowserClose => "browser.control",
+            Self::ProviderVerify(_) | Self::ProviderDisconnect(_) => "providers.control",
+        }
+    }
 }
 
 /// The step a single-use button performs.
@@ -115,6 +149,10 @@ pub(crate) enum Act {
     StopSelect(Target),
     /// Do it.
     StopConfirm(Target),
+    /// Show the confirmation for a control.
+    ControlSelect(Control),
+    /// Do it.
+    ControlConfirm(Control),
 }
 
 /// A single-use button bound to one account, one chat and a short lifetime.
@@ -140,6 +178,8 @@ pub(crate) struct Inner {
     pub live: Option<Live>,
     pub reviews: HashMap<i64, Review>,
     pub callbacks: HashMap<String, ActionToken>,
+    /// Approval requests that can be decided from a chat, by approval id.
+    pub approvals: HashMap<String, approvals::PendingApproval>,
     /// Messages that refresh themselves: (chat, message) -> generation of the refreshing task.
     pub live_views: HashMap<(i64, i64), u64>,
     pub live_gen: u64,
@@ -247,9 +287,9 @@ impl TelegramManager {
             .or_else(|| fallback.map(str::to_owned))
     }
 
-    /// Picks the English or Vietnamese text for the configured language.
-    pub(crate) fn t(&self, en: &'static str, vi: &'static str) -> &'static str {
-        format::pick(self.lang(None).as_deref(), en, vi)
+    /// The text of `key` in the configured language (see `locales/*.toml`).
+    pub(crate) fn m(&self, key: &str) -> &'static str {
+        i18n::get(format::is_vi(self.lang(None).as_deref()), key)
     }
 
     pub(crate) fn lock(&self) -> MutexGuard<'_, Inner> {
@@ -502,10 +542,7 @@ impl TelegramManager {
                             "Telegram rejected the bot token",
                         );
                     }
-                    self.security_notice(
-                        "Telegram rejected the bot token. Update it in VS Code.",
-                        "Telegram đã từ chối token của bot. Hãy cập nhật trong VS Code.",
-                    );
+                    self.security_notice("notice.token_rejected");
                 }
                 PollerState::Conflict { webhook } => {
                     self.lock().webhook_active = webhook;
@@ -707,13 +744,7 @@ impl TelegramManager {
             // A button must never be left spinning.
             if let Command::Callback { id: cb, .. } = &inbound.command {
                 let me = Arc::clone(self);
-                let (cb, text) = (
-                    cb.clone(),
-                    self.t(
-                        "Slow down a little: too many taps.",
-                        "Chậm lại một chút: bạn bấm quá nhanh.",
-                    ),
-                );
+                let (cb, text) = (cb.clone(), self.m("manager.slow_down_a_little_too_many"));
                 tokio::spawn(async move { me.answer_callback(&cb, Some(text), false).await });
             }
             return HandlerOutcome::Done;
@@ -727,7 +758,7 @@ impl TelegramManager {
         match &inbound.command {
             Command::Start { code: Some(c), .. } | Command::Code { code: Some(c), .. } => {
                 if account.is_some() {
-                    self.reply_later(id.chat_id, self.t(ALREADY_EN, ALREADY_VI).to_owned());
+                    self.reply_later(id.chat_id, self.m("pairing.already_paired").to_owned());
                     return HandlerOutcome::Done;
                 }
                 return self.on_pairing_code(&store, &bot, &inbound, c, settings.pairing_allowed);
@@ -738,7 +769,7 @@ impl TelegramManager {
             | Command::Code {
                 malformed: true, ..
             } => {
-                self.reply_later(id.chat_id, format::invalid_code(lang).to_owned());
+                self.reply_later(id.chat_id, say(lang, "pairing.invalid_code").to_owned());
                 return HandlerOutcome::Done;
             }
             _ => {}
@@ -746,10 +777,10 @@ impl TelegramManager {
         let Some(account) = account else {
             if let Command::Callback { id: cb, .. } = &inbound.command {
                 let me = Arc::clone(self);
-                let (cb, text) = (cb.clone(), format::not_paired_help(lang));
+                let (cb, text) = (cb.clone(), say(lang, "pairing.not_paired_help"));
                 tokio::spawn(async move { me.answer_callback(&cb, Some(text), true).await });
             } else {
-                self.reply_later(id.chat_id, format::not_paired_help(lang).to_owned());
+                self.reply_later(id.chat_id, say(lang, "pairing.not_paired_help").to_owned());
             }
             return HandlerOutcome::Done;
         };
@@ -774,11 +805,8 @@ impl TelegramManager {
         if !allowed {
             self.reply_later(
                 id.chat_id,
-                self.t(
-                    "New pairings are switched off in VS Code.",
-                    "Tính năng ghép đôi mới đang tắt trong VS Code.",
-                )
-                .to_owned(),
+                self.m("manager.new_pairings_are_switched_off_in")
+                    .to_owned(),
             );
             return HandlerOutcome::Done;
         }
@@ -789,10 +817,7 @@ impl TelegramManager {
         };
         match outcome {
             SubmitOutcome::Pending { request, created } => {
-                self.reply_later(
-                    id.chat_id,
-                    format::pairing_awaiting_approval(lang).to_owned(),
-                );
+                self.reply_later(id.chat_id, say(lang, "pairing.awaiting").to_owned());
                 if created {
                     let _ = store.record_activity(
                         now,
@@ -802,30 +827,24 @@ impl TelegramManager {
                         "pairing requested; waiting for approval in VS Code",
                     );
                     let _ = request;
-                    self.security_notice(
-                        "A Telegram user asked to pair. Review it in VS Code.",
-                        "Một người dùng Telegram yêu cầu ghép đôi. Hãy xem xét trong VS Code.",
-                    );
+                    self.security_notice("notice.pairing_requested");
                     self.changed();
                 }
             }
             SubmitOutcome::DeniedForSession => {
-                self.reply_later(id.chat_id, format::pairing_denied(lang).to_owned());
+                self.reply_later(id.chat_id, say(lang, "pairing.denied").to_owned());
             }
             SubmitOutcome::AlreadyPaired => {
-                self.reply_later(id.chat_id, self.t(ALREADY_EN, ALREADY_VI).to_owned());
+                self.reply_later(id.chat_id, self.m("pairing.already_paired").to_owned());
             }
             SubmitOutcome::InvalidCode(_) | SubmitOutcome::PairingDisabled => {
-                self.reply_later(id.chat_id, format::invalid_code(lang).to_owned());
+                self.reply_later(id.chat_id, say(lang, "pairing.invalid_code").to_owned());
             }
             SubmitOutcome::TooManyPending => {
                 self.reply_later(
                     id.chat_id,
-                    self.t(
-                        "Too many pairing requests are waiting. Try again later.",
-                        "Đang có quá nhiều yêu cầu ghép đôi chờ xử lý. Hãy thử lại sau.",
-                    )
-                    .to_owned(),
+                    self.m("manager.too_many_pairing_requests_are_waiting")
+                        .to_owned(),
                 );
             }
         }

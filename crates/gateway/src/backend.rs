@@ -164,6 +164,23 @@ impl HubBackend {
             "subject": approval_subject(&env.tool, &env.args),
             "preview": approval_preview(&env.tool, &env.args),
         });
+        // Put the same request in front of the Telegram accounts that may decide approvals, before the pending list
+        // shows it, so the watcher's plain notice skips them. The first answer, there or in the window, wins.
+        let mut offer = self.hub.telegram_manager().and_then(|m| {
+            m.offer_approval(crate::telegram::ApprovalNotice {
+                approval_id: approval_id.clone(),
+                tool: env.tool.clone(),
+                category: env.category.as_str().to_owned(),
+                principal: ctx.caller.clone(),
+                transport: ctx.transport.clone(),
+                summary: lines.clone(),
+                preview: approval_preview(&env.tool, &env.args),
+                has_subject: approval_subject(&env.tool, &env.args).is_some(),
+                session_label: grant_label(&env.tool, &env.args),
+                expires_ms: i64::try_from(now_ms()).unwrap_or(0)
+                    + i64::try_from(self.hub.cfg.approval_timeout.as_millis()).unwrap_or(0),
+            })
+        });
         let _pending = self.hub.ops.pending(
             &approval_id,
             crate::operations::PendingApproval {
@@ -184,16 +201,36 @@ impl HubBackend {
             approval_id: approval_id.clone(),
             armed: true,
         };
-        let asked = self
-            .hub
-            .request_window(
-                &env.window_instance_id,
-                "ui.approve",
-                payload,
-                self.hub.cfg.approval_timeout,
-            )
-            .await;
-        withdraw.armed = false;
+        let window_ask = self.hub.request_window(
+            &env.window_instance_id,
+            "ui.approve",
+            payload,
+            self.hub.cfg.approval_timeout,
+        );
+        let mut from_telegram = false;
+        let asked = match offer.as_mut() {
+            Some(o) => {
+                tokio::select! {
+                    r = window_ask => r,
+                    Ok(d) = &mut o.rx => {
+                        from_telegram = true;
+                        Ok(json!({
+                            "approvalId": approval_id,
+                            "fingerprint": fp,
+                            "decision": match d {
+                                Decision::AllowOnce => "allowOnce",
+                                Decision::AllowSession => "allowSession",
+                                Decision::Deny => "deny",
+                            },
+                        }))
+                    }
+                }
+            }
+            None => window_ask.await,
+        };
+        // An answer from Telegram leaves the prompt open in the window: it is taken down when `withdraw` drops.
+        withdraw.armed = from_telegram;
+        drop(offer);
         let answer = match asked {
             Ok(a) => a,
             Err(e) if e.code == ErrorCode::UntrustedWorkspace => return Err(e),

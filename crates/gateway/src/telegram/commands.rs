@@ -1,7 +1,8 @@
 //! Replies to commands and buttons of paired accounts. Every command is checked against the registry when it
 //! arrives and every button again when it is pressed (and once more right before the one effectful action), so a
 //! change made a moment ago applies to messages that are already on screen. Replies carry metadata only: no
-//! arguments, paths, file content, logs, approval subjects or pairing codes.
+//! arguments, paths, file content or pairing codes. The exceptions are the owner-only opt-in screens that show masked
+//! call payloads and the approval prompts of `approvals`.
 
 use super::ui::screens::{self, Ctx};
 use super::ui::{self, L, Screen};
@@ -21,6 +22,9 @@ fn label(cmd: &Command) -> &'static str {
         Command::Agents => "/agents",
         Command::Operations => "/operations",
         Command::Logs => "/logs",
+        Command::Permissions => "/permissions",
+        Command::Browser => "/browser",
+        Command::Providers => "/providers",
         Command::Approvals => "/approvals",
         Command::Stop => "/stop",
         Command::Execute => "/execute",
@@ -42,7 +46,7 @@ fn label(cmd: &Command) -> &'static str {
 enum Target3 {
     Screen(Screen),
     Ping,
-    /// A capability that no build supports (`/logs`, `/execute`).
+    /// A capability that no build supports (`/execute`).
     Unsupported,
     Hint,
     Nothing,
@@ -58,6 +62,10 @@ fn target_of(cmd: &Command) -> Target3 {
         Command::Agents => Screen::Agents(0),
         Command::Operations => Screen::Operations,
         Command::Approvals => Screen::Approvals,
+        Command::Logs => Screen::Activity(None),
+        Command::Permissions => Screen::Permissions,
+        Command::Browser => Screen::Browser,
+        Command::Providers => Screen::Providers,
         Command::Stop => Screen::Stop,
         Command::Me => Screen::Me,
         Command::Notify => Screen::Notify,
@@ -67,7 +75,7 @@ fn target_of(cmd: &Command) -> Target3 {
         Command::Health => Screen::Health,
         Command::Accounts => Screen::Accounts,
         Command::Ping => return Target3::Ping,
-        Command::Logs | Command::Execute => return Target3::Unsupported,
+        Command::Execute => return Target3::Unsupported,
         Command::Settings => return Target3::Hint,
         Command::Unknown | Command::Callback { .. } => return Target3::Nothing,
     })
@@ -109,11 +117,13 @@ impl TelegramManager {
         let view = match target_of(&inbound.command) {
             Target3::Nothing => ui::screens::not_understood(l),
             Target3::Hint => {
-                let mut v =
-                    ui::View::new(format::html_escape(format::settings_hint(lang.as_deref())));
+                let mut v = ui::View::new(format::html_escape(super::i18n::get(
+                    format::is_vi(lang.as_deref()),
+                    "pairing.settings_hint",
+                )));
                 v.rows
                     .push(vec![codemcp_telegram::api::InlineButton::callback(
-                        l.t("🏠 Menu", "🏠 Menu"),
+                        l.m("chat.menu"),
                         Screen::Home.go(),
                     )]);
                 record("ok");
@@ -191,25 +201,22 @@ impl TelegramManager {
             self.answer_callback(callback_id, Some(text), true).await;
         };
         let Some(hub) = self.hub.upgrade() else {
-            alert(l.t("The gateway is shutting down.", "Gateway đang tắt.")).await;
+            alert(l.m("chat.the_gateway_is_shutting_down")).await;
             return;
         };
         let Some(ctx) = Ctx::new(self, store, &hub, account, bot, l) else {
-            alert(l.t("Not allowed.", "Không được phép.")).await;
+            alert(l.m("prompt.not_allowed")).await;
             return;
         };
-        let denied_text = l.t(
-            "Not enabled for you. The owner can turn it on in VS Code.",
-            "Chưa bật cho bạn. Chủ sở hữu có thể bật trong VS Code.",
-        );
+        let denied_text = l.m("chat.not_enabled_for_you_the_owner");
         let Some((mode, rest)) = data.split_once(':') else {
-            toast(l.t("Unknown button.", "Nút không hợp lệ.")).await;
+            toast(l.m("prompt.unknown_button")).await;
             return;
         };
         match mode {
             "l" => {
                 let Some(screen) = Screen::decode(rest).filter(screens::live_capable) else {
-                    toast(l.t("Unknown button.", "Nút không hợp lệ.")).await;
+                    toast(l.m("prompt.unknown_button")).await;
                     return;
                 };
                 if !ctx.can(screen.capability()) {
@@ -217,11 +224,11 @@ impl TelegramManager {
                     return;
                 }
                 self.start_live(store, bot, account, l, screen, message_id);
-                toast(l.t("Live for 3 minutes.", "Tự làm mới trong 3 phút.")).await;
+                toast(l.m("chat.live_for_3_minutes")).await;
             }
             "n" | "o" => {
                 let Some(screen) = Screen::decode(rest) else {
-                    toast(l.t("Unknown button.", "Nút không hợp lệ.")).await;
+                    toast(l.m("prompt.unknown_button")).await;
                     return;
                 };
                 if mode == "n" {
@@ -254,20 +261,11 @@ impl TelegramManager {
                 }
                 let now = now_ms();
                 let (until, done): (Option<i64>, &'static str) = match rest {
-                    "1h" => (
-                        Some(now + 3_600_000),
-                        l.t("Paused for 1 hour.", "Đã tạm dừng 1 giờ."),
-                    ),
-                    "8h" => (
-                        Some(now + 8 * 3_600_000),
-                        l.t("Paused for 8 hours.", "Đã tạm dừng 8 giờ."),
-                    ),
-                    "off" => (
-                        None,
-                        l.t("Notifications are back on.", "Đã bật lại thông báo."),
-                    ),
+                    "1h" => (Some(now + 3_600_000), l.m("chat.paused_for_1_hour")),
+                    "8h" => (Some(now + 8 * 3_600_000), l.m("chat.paused_for_8_hours")),
+                    "off" => (None, l.m("chat.notifications_are_back_on")),
                     _ => {
-                        toast(l.t("Unknown button.", "Nút không hợp lệ.")).await;
+                        toast(l.m("prompt.unknown_button")).await;
                         return;
                     }
                 };
@@ -288,7 +286,7 @@ impl TelegramManager {
                     "notify",
                 );
                 if !saved {
-                    alert(l.t("Could not save that.", "Không thể lưu.")).await;
+                    alert(l.m("chat.could_not_save_that")).await;
                     return;
                 }
                 if mode == "z"
@@ -300,7 +298,8 @@ impl TelegramManager {
                 toast(done).await;
             }
             "x" => self.on_action(&ctx, rest, callback_id, message_id).await,
-            _ => toast(l.t("Unknown button.", "Nút không hợp lệ.")).await,
+            "d" => self.on_approval(&ctx, rest, callback_id, message_id).await,
+            _ => toast(l.m("prompt.unknown_button")).await,
         }
     }
 
@@ -396,10 +395,7 @@ impl TelegramManager {
         let Some(cb) = valid else {
             self.answer_callback(
                 callback_id,
-                Some(l.t(
-                    "This button expired. Open the list again.",
-                    "Nút này đã hết hạn. Hãy mở lại danh sách.",
-                )),
+                Some(l.m("chat.this_button_expired_open_the_list")),
                 false,
             )
             .await;
@@ -413,6 +409,14 @@ impl TelegramManager {
         let (target, confirmed) = match cb.action {
             Act::StopSelect(t) => (t, false),
             Act::StopConfirm(t) => (t, true),
+            Act::ControlSelect(c) => {
+                return self
+                    .on_control(ctx, c, false, callback_id, message_id)
+                    .await;
+            }
+            Act::ControlConfirm(c) => {
+                return self.on_control(ctx, c, true, callback_id, message_id).await;
+            }
         };
         // The permission is read again now: a revoked or restricted account cannot finish a queued action.
         let capability = match target {
@@ -423,12 +427,8 @@ impl TelegramManager {
             let _ =
                 ctx.store
                     .record_activity(now, "command", "denied", Some(account.user_id), "stop");
-            self.answer_callback(
-                callback_id,
-                Some(l.t("Not allowed.", "Không được phép.")),
-                true,
-            )
-            .await;
+            self.answer_callback(callback_id, Some(l.m("prompt.not_allowed")), true)
+                .await;
             return;
         }
         if !confirmed {
@@ -452,11 +452,7 @@ impl TelegramManager {
         let detail = match &result {
             Ok(state) => {
                 let state = screens::state_word(l, state);
-                if l.vi {
-                    format!("Trạng thái hiện tại: {state}.")
-                } else {
-                    format!("It is {state}.")
-                }
+                l.f("chat.stop_state", &[("state", state.as_str())])
             }
             Err(m) => m.clone(),
         };
@@ -465,9 +461,9 @@ impl TelegramManager {
         self.answer_callback(
             callback_id,
             Some(if ok {
-                l.t("Stop requested.", "Đã yêu cầu dừng.")
+                l.m("chat.stop_requested")
             } else {
-                l.t("Could not stop it.", "Không thể dừng.")
+                l.m("chat.could_not_stop_it")
             }),
             !ok,
         )

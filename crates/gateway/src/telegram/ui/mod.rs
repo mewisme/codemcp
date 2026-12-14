@@ -17,8 +17,14 @@ pub(super) struct L {
 }
 
 impl L {
-    pub(super) fn t(self, en: &'static str, vi: &'static str) -> &'static str {
-        if self.vi { vi } else { en }
+    /// The text of `key` (see `locales/*.toml`) in this language.
+    pub(super) fn m(self, key: &str) -> &'static str {
+        super::i18n::get(self.vi, key)
+    }
+
+    /// The text of `key` with each `{name}` replaced.
+    pub(super) fn f(self, key: &str, args: &[(&str, &str)]) -> String {
+        super::i18n::fill(self.m(key), args)
     }
 }
 
@@ -30,28 +36,24 @@ pub(super) fn esc(s: &str, max: usize) -> String {
 /// A compact relative time (`5 s`, `3 min`, `2 h`, `4 d`) with the localized "ago".
 pub(super) fn ago(l: L, delta_ms: i64) -> String {
     let s = (delta_ms / 1000).max(0);
-    let (n, unit_en, unit_vi) = match s {
-        0..=59 => (s, "s", "giây"),
-        60..=3599 => (s / 60, "min", "phút"),
-        3600..=86_399 => (s / 3600, "h", "giờ"),
-        _ => (s / 86_400, "d", "ngày"),
+    let (n, unit) = match s {
+        0..=59 => (s, "unit.s"),
+        60..=3599 => (s / 60, "unit.min"),
+        3600..=86_399 => (s / 3600, "unit.h"),
+        _ => (s / 86_400, "unit.d"),
     };
-    if l.vi {
-        format!("{n} {unit_vi} trước")
-    } else {
-        format!("{n} {unit_en} ago")
-    }
+    l.f("time.ago", &[("n", &n.to_string()), ("unit", l.m(unit))])
 }
 
 /// A short duration (`45 s`, `12 min`, `3 h`) used for "expires in".
 pub(super) fn span(l: L, delta_ms: i64) -> String {
     let s = (delta_ms / 1000).max(0);
-    let (n, unit_en, unit_vi) = match s {
-        0..=59 => (s, "s", "giây"),
-        60..=3599 => (s / 60, "min", "phút"),
-        _ => (s / 3600, "h", "giờ"),
+    let (n, unit) = match s {
+        0..=59 => (s, "unit.s"),
+        60..=3599 => (s / 60, "unit.min"),
+        _ => (s / 3600, "unit.h"),
     };
-    format!("{n} {}", if l.vi { unit_vi } else { unit_en })
+    format!("{n} {}", l.m(unit))
 }
 
 /// `HH:MM:SS UTC` of a Unix-millisecond instant.
@@ -71,8 +73,22 @@ pub(super) enum Screen {
     /// One agent.
     Agent(String),
     Operations,
+    /// One operation.
+    Operation(String),
     Approvals,
     Stop,
+    /// The permission mode and what it allows (read only).
+    Permissions,
+    /// Browser sessions and backends.
+    Browser,
+    /// Provider sign-ins.
+    Providers,
+    /// The call history, newest first, from the call after `Some(cursor)`.
+    Activity(Option<u64>),
+    /// One call of the history.
+    Call(String),
+    /// A page of a call's masked input (`i`), output (`o`) or error (`e`) starting at a byte offset.
+    Payload(String, char, u64),
     Recent,
     Usage,
     Connections,
@@ -104,8 +120,16 @@ impl Screen {
             Self::Agents(p) => format!("ag:{p}"),
             Self::Agent(id) => format!("a:{id}"),
             Self::Operations => "op".into(),
+            Self::Operation(id) => format!("od:{id}"),
             Self::Approvals => "ap".into(),
             Self::Stop => "sp".into(),
+            Self::Permissions => "pm".into(),
+            Self::Browser => "br".into(),
+            Self::Providers => "pv".into(),
+            Self::Activity(None) => "lg".into(),
+            Self::Activity(Some(c)) => format!("lg:{c}"),
+            Self::Call(id) => format!("c:{id}"),
+            Self::Payload(id, k, off) => format!("pl:{k}{off}:{id}"),
             Self::Recent => "rc".into(),
             Self::Usage => "us".into(),
             Self::Connections => "cn".into(),
@@ -122,6 +146,32 @@ impl Screen {
     pub(super) fn decode(code: &str) -> Option<Self> {
         if let Some(id) = code.strip_prefix("a:") {
             return id_fits(id).then(|| Self::Agent(id.to_owned()));
+        }
+        if let Some(id) = code.strip_prefix("od:") {
+            return id_fits(id).then(|| Self::Operation(id.to_owned()));
+        }
+        if let Some(id) = code.strip_prefix("c:") {
+            return id_fits(id).then(|| Self::Call(id.to_owned()));
+        }
+        if let Some(rest) = code.strip_prefix("lg:") {
+            return rest
+                .parse::<u64>()
+                .ok()
+                .filter(|_| rest.len() <= 12)
+                .map(|c| Self::Activity(Some(c)));
+        }
+        if let Some(rest) = code.strip_prefix("pl:") {
+            let (head, id) = rest.split_once(':')?;
+            let kind = head
+                .chars()
+                .next()
+                .filter(|k| matches!(k, 'i' | 'o' | 'e'))?;
+            let digits = &head[1..];
+            let off = digits
+                .parse::<u64>()
+                .ok()
+                .filter(|_| !digits.is_empty() && digits.len() <= 7)?;
+            return id_fits(id).then(|| Self::Payload(id.to_owned(), kind, off));
         }
         if let Some(p) = code.strip_prefix("ag:") {
             return p
@@ -140,6 +190,10 @@ impl Screen {
             "ws" => Self::Workspace,
             "ag" => Self::Agents(0),
             "op" => Self::Operations,
+            "pm" => Self::Permissions,
+            "br" => Self::Browser,
+            "pv" => Self::Providers,
+            "lg" => Self::Activity(None),
             "ap" => Self::Approvals,
             "sp" => Self::Stop,
             "rc" => Self::Recent,
@@ -161,7 +215,11 @@ impl Screen {
             Self::Status => "monitoring.status",
             Self::Workspace => "monitoring.workspace",
             Self::Agents(_) | Self::Agent(_) => "monitoring.agents",
-            Self::Operations => "monitoring.operations",
+            Self::Operations | Self::Operation(_) => "monitoring.operations",
+            Self::Permissions => "monitoring.permissions",
+            Self::Browser => "monitoring.browser",
+            Self::Providers => "monitoring.providers",
+            Self::Activity(_) | Self::Call(_) | Self::Payload(..) => "monitoring.logs",
             Self::Approvals => "approvals.list",
             Self::Stop => "operations.stop",
             Self::Recent => "monitoring.recent",
@@ -230,10 +288,18 @@ pub(super) struct Cmd {
     pub name: &'static str,
     pub cap: &'static str,
     pub icon: &'static str,
-    pub en: &'static str,
-    pub vi: &'static str,
-    pub how_en: &'static str,
-    pub how_vi: &'static str,
+}
+
+impl Cmd {
+    /// The one-line description (key `cmd.<name>.title`).
+    pub(super) fn title(&self, vi: bool) -> &'static str {
+        super::i18n::get(vi, &format!("cmd.{}.title", self.name))
+    }
+
+    /// The longer explanation shown by `/help <command>` (key `cmd.<name>.how`).
+    pub(super) fn how(&self, vi: bool) -> &'static str {
+        super::i18n::get(vi, &format!("cmd.{}.how", self.name))
+    }
 }
 
 /// Every command, in the order of the Telegram menu and `/help`.
@@ -242,145 +308,101 @@ pub(super) const COMMANDS: &[Cmd] = &[
         name: "menu",
         cap: "telegram.help",
         icon: "🏠",
-        en: "Open the control menu",
-        vi: "Mở menu điều khiển",
-        how_en: "The home screen: where the work is and a button for everything you may use.",
-        how_vi: "Màn hình chính: tình hình công việc và nút cho mọi thứ bạn được dùng.",
     },
     Cmd {
         name: "status",
         cap: "monitoring.status",
         icon: "📊",
-        en: "Gateway, workspace and activity at a glance",
-        vi: "Tổng quan gateway, workspace và hoạt động",
-        how_en: "A one-screen summary: the gateway, the active workspace, running operations, agents and waiting approvals.",
-        how_vi: "Tóm tắt trong một màn hình: gateway, workspace đang hoạt động, thao tác đang chạy, agent và phê duyệt đang chờ.",
     },
     Cmd {
         name: "workspace",
         cap: "monitoring.workspace",
         icon: "📁",
-        en: "The active workspace",
-        vi: "Workspace đang hoạt động",
-        how_en: "Which VS Code workspace CodeMCP is serving right now, and how many editor windows are connected.",
-        how_vi: "Workspace VS Code mà CodeMCP đang phục vụ và số cửa sổ editor đang kết nối.",
     },
     Cmd {
         name: "agents",
         cap: "monitoring.agents",
         icon: "🤖",
-        en: "Managed agents and their state",
-        vi: "Các managed agent và trạng thái",
-        how_en: "Managed agents with their state. Tap one for details; with permission you can also cancel it.",
-        how_vi: "Các managed agent kèm trạng thái. Chạm vào một agent để xem chi tiết; nếu được phép bạn cũng có thể hủy nó.",
     },
     Cmd {
         name: "operations",
         cap: "monitoring.operations",
         icon: "⚙️",
-        en: "What is running right now",
-        vi: "Những gì đang chạy",
-        how_en: "Commands, processes and other work running in the active workspace.",
-        how_vi: "Lệnh, tiến trình và các công việc khác đang chạy trong workspace đang hoạt động.",
     },
     Cmd {
         name: "approvals",
         cap: "approvals.list",
         icon: "🛡",
-        en: "Approvals waiting in VS Code",
-        vi: "Phê duyệt đang chờ trong VS Code",
-        how_en: "Which tool calls are waiting for your decision. Names only: you decide them in VS Code, never here.",
-        how_vi: "Những lệnh gọi công cụ đang chờ bạn quyết định. Chỉ hiện tên: bạn quyết định trong VS Code, không phải ở đây.",
+    },
+    Cmd {
+        name: "logs",
+        cap: "monitoring.logs",
+        icon: "📜",
+    },
+    Cmd {
+        name: "permissions",
+        cap: "monitoring.permissions",
+        icon: "🔒",
+    },
+    Cmd {
+        name: "browser",
+        cap: "monitoring.browser",
+        icon: "🌐",
+    },
+    Cmd {
+        name: "providers",
+        cap: "monitoring.providers",
+        icon: "🔑",
     },
     Cmd {
         name: "recent",
         cap: "monitoring.recent",
         icon: "🕘",
-        en: "Latest tool calls (names and outcomes)",
-        vi: "Các lệnh gọi công cụ gần nhất (tên và kết quả)",
-        how_en: "The latest tool calls with their outcome and duration. Never arguments, paths or output.",
-        how_vi: "Các lệnh gọi công cụ gần nhất kèm kết quả và thời gian. Không bao giờ có tham số, đường dẫn hay đầu ra.",
     },
     Cmd {
         name: "usage",
         cap: "monitoring.usage",
         icon: "📈",
-        en: "Call counts and top tools",
-        vi: "Số lượt gọi và công cụ dùng nhiều",
-        how_en: "How many calls arrived in the last hour and day, how many failed, and which tools were used most.",
-        how_vi: "Số lượt gọi trong giờ và ngày qua, số lượt thất bại và công cụ được dùng nhiều nhất.",
     },
     Cmd {
         name: "connections",
         cap: "monitoring.connections",
         icon: "🔌",
-        en: "How MCP clients reach CodeMCP",
-        vi: "Cách MCP client kết nối tới CodeMCP",
-        how_en: "The state of each way in: local HTTP, tunnels, OAuth and managed agents. States only, never addresses or keys.",
-        how_vi: "Trạng thái từng đường vào: HTTP cục bộ, tunnel, OAuth và managed agent. Chỉ hiện trạng thái, không có địa chỉ hay khóa.",
     },
     Cmd {
         name: "health",
         cap: "monitoring.health",
         icon: "🩺",
-        en: "Diagnostics of the gateway and the bot",
-        vi: "Chẩn đoán gateway và bot",
-        how_en: "Owner diagnostics: bot connection, message queue, pairing requests and tool-call failures.",
-        how_vi: "Chẩn đoán cho chủ sở hữu: kết nối bot, hàng đợi tin nhắn, yêu cầu ghép đôi và lỗi gọi công cụ.",
     },
     Cmd {
         name: "accounts",
         cap: "telegram.accounts",
         icon: "👥",
-        en: "Paired Telegram accounts",
-        vi: "Các tài khoản Telegram đã ghép đôi",
-        how_en: "Who is paired with this bot and with which role. Read only: pairing and roles are managed in VS Code.",
-        how_vi: "Ai đã ghép đôi với bot này và với vai trò nào. Chỉ đọc: ghép đôi và vai trò được quản lý trong VS Code.",
     },
     Cmd {
         name: "stop",
         cap: "operations.stop",
         icon: "⏹",
-        en: "Stop a running operation or agent",
-        vi: "Dừng thao tác hoặc agent đang chạy",
-        how_en: "Pick something that is running and confirm to stop it. Nothing stops before you confirm.",
-        how_vi: "Chọn thứ đang chạy rồi xác nhận để dừng. Không có gì bị dừng trước khi bạn xác nhận.",
     },
     Cmd {
         name: "notify",
         cap: "telegram.notify",
         icon: "🔔",
-        en: "Pause or resume notifications",
-        vi: "Tạm dừng hoặc bật lại thông báo",
-        how_en: "See what you are subscribed to and pause notifications for an hour or eight. Security notices still arrive.",
-        how_vi: "Xem bạn đang đăng ký những gì và tạm dừng thông báo một hoặc tám giờ. Thông báo bảo mật vẫn được gửi.",
     },
     Cmd {
         name: "me",
         cap: "telegram.me",
         icon: "👤",
-        en: "Your account and permissions",
-        vi: "Tài khoản và quyền của bạn",
-        how_en: "Your role and exactly what this chat may do. The owner changes it in VS Code.",
-        how_vi: "Vai trò của bạn và chính xác những gì cuộc trò chuyện này được làm. Chủ sở hữu thay đổi trong VS Code.",
     },
     Cmd {
         name: "ping",
         cap: "telegram.ping",
         icon: "🏓",
-        en: "Check that the gateway answers",
-        vi: "Kiểm tra gateway có phản hồi",
-        how_en: "A quick check that the gateway is alive and how many editor windows are connected.",
-        how_vi: "Kiểm tra nhanh gateway còn sống và có bao nhiêu cửa sổ editor đang kết nối.",
     },
     Cmd {
         name: "help",
         cap: "telegram.help",
         icon: "❓",
-        en: "All commands and how to use them",
-        vi: "Tất cả lệnh và cách dùng",
-        how_en: "Every command you may use. Add a command to see how it works, for example /help stop.",
-        how_vi: "Mọi lệnh bạn được dùng. Thêm tên lệnh để xem cách hoạt động, ví dụ /help stop.",
     },
 ];
 
@@ -398,6 +420,10 @@ pub(super) fn screen_of(name: &str) -> Option<Screen> {
         "agents" => Screen::Agents(0),
         "operations" => Screen::Operations,
         "approvals" => Screen::Approvals,
+        "logs" => Screen::Activity(None),
+        "permissions" => Screen::Permissions,
+        "browser" => Screen::Browser,
+        "providers" => Screen::Providers,
         "recent" => Screen::Recent,
         "usage" => Screen::Usage,
         "connections" => Screen::Connections,
@@ -411,29 +437,13 @@ pub(super) fn screen_of(name: &str) -> Option<Screen> {
     })
 }
 
-/// The wording of a capability for the "your permissions" list (English, Vietnamese).
-pub(super) fn capability_label(id: &str) -> (&'static str, &'static str) {
-    match id {
-        "telegram.help" => ("Menu and help", "Menu và trợ giúp"),
-        "telegram.me" => ("Your account", "Tài khoản của bạn"),
-        "telegram.ping" => ("Ping", "Ping"),
-        "telegram.notify" => ("Pause notifications", "Tạm dừng thông báo"),
-        "telegram.accounts" => ("Paired accounts", "Tài khoản đã ghép đôi"),
-        "monitoring.status" => ("CodeMCP status", "Trạng thái CodeMCP"),
-        "monitoring.workspace" => ("Active workspace", "Workspace đang hoạt động"),
-        "monitoring.agents" => ("Agents", "Agent"),
-        "monitoring.operations" => ("Operations", "Thao tác đang chạy"),
-        "monitoring.connections" => ("Connections", "Kết nối"),
-        "monitoring.recent" => ("Recent tool calls", "Lệnh gọi công cụ gần đây"),
-        "monitoring.usage" => ("Usage", "Mức sử dụng"),
-        "monitoring.health" => ("Diagnostics", "Chẩn đoán"),
-        "approvals.list" => (
-            "Pending approvals (names only)",
-            "Phê duyệt đang chờ (chỉ tên)",
-        ),
-        "operations.stop" => ("Stop operations", "Dừng thao tác"),
-        "agents.cancel" => ("Cancel agents", "Hủy agent"),
-        _ => ("Other", "Khác"),
+/// The wording of a capability for the "your permissions" list (key `cap.<id>`, dots written as underscores).
+pub(super) fn capability_label(l: L, id: &str) -> &'static str {
+    let key = format!("cap.{}", id.replace('.', "_"));
+    if super::i18n::has(l.vi, &key) {
+        l.m(&key)
+    } else {
+        l.m("cap.other")
     }
 }
 
@@ -466,13 +476,14 @@ pub(super) fn notification_view(l: L, kind: &str, text: &str, can: &dyn Fn(&str)
     }
     let mut v = View::new(html);
     let target = match kind {
-        "approval.pending" => Some((Screen::Approvals, "🛡", l.t("Approvals", "Phê duyệt"))),
-        "operation.failed" => Some((Screen::Recent, "🕘", l.t("Recent calls", "Gần đây"))),
-        "workspace.changed" => Some((Screen::Workspace, "📁", l.t("Workspace", "Workspace"))),
-        "gateway.connection" | "digest" => {
-            Some((Screen::Status, "📊", l.t("Status", "Trạng thái")))
+        "approval.pending" => Some((Screen::Approvals, "🛡", l.m("ui.approvals"))),
+        "operation.failed" if can(Screen::Activity(None).capability()) => {
+            Some((Screen::Activity(None), "📜", l.m("ui.call_history")))
         }
-        "agent.task" => Some((Screen::Agents(0), "🤖", l.t("Agents", "Agent"))),
+        "operation.failed" => Some((Screen::Recent, "🕘", l.m("ui.recent_calls"))),
+        "workspace.changed" => Some((Screen::Workspace, "📁", l.m("ui.workspace"))),
+        "gateway.connection" | "digest" => Some((Screen::Status, "📊", l.m("control.status"))),
+        "agent.task" => Some((Screen::Agents(0), "🤖", l.m("ui.agents"))),
         _ => None,
     };
     let mut row = Vec::new();
@@ -485,10 +496,7 @@ pub(super) fn notification_view(l: L, kind: &str, text: &str, can: &dyn Fn(&str)
         ));
     }
     if kind != "security.notice" && can("telegram.notify") {
-        row.push(InlineButton::callback(
-            l.t("🔕 Pause 1 h", "🔕 Tạm dừng 1 giờ"),
-            "y:1h",
-        ));
+        row.push(InlineButton::callback(l.m("ui.pause_1_h"), "y:1h"));
     }
     v.rows.push(row);
     v
@@ -507,6 +515,14 @@ mod tests {
             Screen::Agents(7),
             Screen::Agent("agent-0123456789abcdef".into()),
             Screen::Operations,
+            Screen::Operation("op-1234-5678".into()),
+            Screen::Permissions,
+            Screen::Browser,
+            Screen::Providers,
+            Screen::Activity(None),
+            Screen::Activity(Some(123_456_789_012)),
+            Screen::Call("sp-0123456789abcdef0123456789abcdef".into()),
+            Screen::Payload("sp-0123456789abcdef0123456789abcdef".into(), 'o', 262_144),
             Screen::Approvals,
             Screen::Stop,
             Screen::Recent,
@@ -522,6 +538,55 @@ mod tests {
     }
 
     #[test]
+    fn every_command_and_supported_capability_has_wording_in_both_languages() {
+        for vi in [false, true] {
+            for c in COMMANDS {
+                assert!(
+                    super::super::i18n::has(vi, &format!("cmd.{}.title", c.name)),
+                    "{}",
+                    c.name
+                );
+                assert!(
+                    super::super::i18n::has(vi, &format!("cmd.{}.how", c.name)),
+                    "{}",
+                    c.name
+                );
+            }
+            for c in super::super::registry::CAPABILITIES
+                .iter()
+                .filter(|c| c.supported)
+            {
+                let key = format!("cap.{}", c.id.replace('.', "_"));
+                assert!(super::super::i18n::has(vi, &key), "{key}");
+            }
+        }
+        // Keys built from a table are all used: nothing in cmd.* or cap.* is left over.
+        let known: std::collections::BTreeSet<String> = COMMANDS
+            .iter()
+            .flat_map(|c| {
+                [
+                    format!("cmd.{}.title", c.name),
+                    format!("cmd.{}.how", c.name),
+                ]
+            })
+            .chain(
+                super::super::registry::CAPABILITIES
+                    .iter()
+                    .map(|c| format!("cap.{}", c.id.replace('.', "_"))),
+            )
+            .chain(["cap.other".to_owned()])
+            .collect();
+        for key in
+            super::super::i18n::keys().filter(|k| k.starts_with("cmd.") || k.starts_with("cap."))
+        {
+            assert!(
+                known.contains(&key),
+                "{key} is not used by any command or capability"
+            );
+        }
+    }
+
+    #[test]
     fn screens_survive_the_callback_codec_and_fit_telegrams_limit() {
         for s in every_screen() {
             assert_eq!(Screen::decode(&s.encode()), Some(s.clone()), "{s:?}");
@@ -530,6 +595,8 @@ mod tests {
         // The longest id that may travel still fits.
         let longest = Screen::Agent("a".repeat(44));
         assert!(longest.go().len() <= 64);
+        assert!(Screen::Payload("a".repeat(44), 'e', 9_999_999).go().len() <= 64);
+        assert!(Screen::Call("a".repeat(44)).go().len() <= 64);
     }
 
     #[test]
@@ -569,8 +636,16 @@ mod tests {
                 "{}",
                 c.name
             );
-            assert!((3..=256).contains(&c.en.chars().count()), "{}", c.name);
-            assert!((3..=256).contains(&c.vi.chars().count()), "{}", c.name);
+            assert!(
+                (3..=256).contains(&c.title(false).chars().count()),
+                "{}",
+                c.name
+            );
+            assert!(
+                (3..=256).contains(&c.title(true).chars().count()),
+                "{}",
+                c.name
+            );
             assert!(c.name.bytes().all(|b| b.is_ascii_lowercase()), "{}", c.name);
         }
         // Telegram accepts at most 100 commands.

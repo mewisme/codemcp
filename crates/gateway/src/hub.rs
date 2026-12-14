@@ -699,7 +699,11 @@ impl Hub {
     }
 
     /// The user's "Test" action: opens and closes one throw-away connection on the chosen backend.
-    async fn browser_test(&self, window: &str, p: &Value) -> Result<Value, ProtocolError> {
+    pub(crate) async fn browser_test(
+        &self,
+        window: &str,
+        p: &Value,
+    ) -> Result<Value, ProtocolError> {
         let adapter = match p.get("adapter").and_then(Value::as_str) {
             None => self.browser.settings().backend,
             Some(a) => AdapterId::parse(a).ok_or_else(|| {
@@ -718,7 +722,7 @@ impl Hub {
     }
 
     /// Both backends' state, the settings in force and the registry (for the editor user; contains no page content).
-    async fn browser_status(&self, window: &str) -> Value {
+    pub(crate) async fn browser_status(&self, window: &str) -> Value {
         let status = self.browser.status(Some(window)).await;
         let s = self.browser.settings();
         json!({
@@ -990,7 +994,7 @@ impl Hub {
         Ok(json!({"reconciled": did, "hostReconciled": host_dropped}))
     }
 
-    fn policy_workspace(&self) -> Option<String> {
+    pub(crate) fn policy_workspace(&self) -> Option<String> {
         self.lease()
             .ok()
             .filter(|l| l.state == State::Active)
