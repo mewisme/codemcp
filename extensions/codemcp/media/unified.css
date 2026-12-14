@@ -97,7 +97,7 @@
 .badge { gap: 5px; font-size: 11px; }
 .badge .codicon { font-size: 13px; }
 .btn {
-  min-height: 32px; padding: 6px 12px; gap: 7px; border-radius: 6px; line-height: 1.28;
+  min-height: 34px; padding: 6px 12px; gap: 7px; border-radius: 6px; line-height: 1.35;
   border: 1px solid var(--vscode-button-border, var(--cm-line));
   background: var(--vscode-button-secondaryBackground); color: var(--vscode-button-secondaryForeground);
   font-size: 12px; text-align: center;
@@ -315,44 +315,86 @@ summary { padding: 9px 0; }
 .settings-layout:has(.settings-group + .settings-group) .form-actions { position: static; }
 .detail-pane :is(h2,h3)[tabindex="-1"]:focus-visible { outline: 2px solid var(--cm-focus); outline-offset: 3px; border-radius: 3px; }
 @media (max-width: 719px) { .settings-search-context { margin: 2px 0; } }
-/* Connections: exactly two equal columns, never a third card over a stranded fourth. */
+/* Compact connection cards: status and summary on the left, action on the right.
+ * The page and the card grid are named containers, so even a narrow editor panel
+ * gets the correct layout without depending on translated button text. */
+.page-connections .page-inner { container: connections-page / inline-size; }
 .page-connections .tile-list {
+  container: connections-tiles / inline-size;
   grid-template-columns: repeat(2, minmax(0, 1fr));
-  gap: 14px;
-  margin: 14px 0 20px;
+  gap: 10px;
+  margin: 12px 0 14px;
 }
 .page-connections .tile-list .row {
-  min-height: 162px;
-  padding: 18px 20px;
-  gap: 12px;
-  align-items: stretch;
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) 148px;
+  min-height: 0;
+  align-items: center;
+  gap: 10px 14px;
+  padding: 13px 16px;
 }
-.page-connections .tile-list .main { flex: 1 1 auto; width: 100%; }
-.page-connections .tile-list .head { align-items: flex-start; gap: 8px; }
+.page-connections .tile-list .main {
+  min-width: 0;
+  width: 100%;
+  flex: initial;
+}
+.page-connections .tile-list .head {
+  flex-direction: row;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 5px 10px;
+}
 .page-connections .tile-list .title {
-  font-size: 14px;
+  font-size: 13px;
   line-height: 1.35;
   font-weight: 650;
   color: var(--cm-ink);
 }
-.page-connections .tile-list .badge { font-size: 12px; }
-.page-connections .tile-list .text { line-height: 1.5; max-width: 62ch; }
+.page-connections .tile-list .badge { font-size: 11px; }
+.page-connections .tile-list .text { font-size: 12px; line-height: 1.45; margin-top: 5px; max-width: 62ch; }
+.page-connections .tile-list .row > .actions {
+  display: flex;
+  width: 100%;
+  align-self: center;
+  margin: 0;
+  gap: 0;
+}
+.page-connections .tile-list .row > .actions > :is(.btn, .btn-wrap) { flex: 1 1 100%; min-width: 0; }
+.page-connections .tile-list .row > .actions .btn { width: 100%; min-height: 34px; }
 /* Actions have one predictable alignment regardless of disabled explanations. */
-.buttons.equal-actions { display: grid; grid-template-columns: repeat(4,minmax(0,1fr)); gap: 12px; align-items: start; width: 100%; }
+.buttons.equal-actions { display: grid; grid-template-columns: repeat(4,minmax(0,var(--cm-action-size))); gap: 8px; align-items: start; justify-content: start; width: 100%; }
 .buttons.equal-actions > :is(.btn,.btn-wrap) { width: 100%; min-width: 0; }
-.buttons.equal-actions .btn-wrap { display: flex; align-items: stretch; }
+.buttons.equal-actions .btn-wrap { display: flex; flex-direction: column; align-items: stretch; gap: 5px; min-width: 0; }
 .buttons.equal-actions .btn { width: 100%; justify-content: center; }
 .buttons.equal-actions .reason { width: 100%; line-height: 1.4; }
-@media (max-width: 1050px) { .buttons.equal-actions { grid-template-columns: repeat(2,minmax(0,1fr)); } }
+@media (max-width: 1050px) { .buttons.equal-actions { grid-template-columns: repeat(2,minmax(0,var(--cm-action-size))); } }
 @media (max-width: 560px) { .buttons.equal-actions { grid-template-columns: minmax(0,1fr); } }
 .page-connections .page-inner > .buttons.related-actions {
-  margin-top: 20px;
-  padding-top: 16px;
+  margin-top: 14px;
+  padding-top: 12px;
   border-top: 1px solid var(--cm-line);
+  gap: 8px;
 }
-@media (max-width: 719px) {
-  .page-connections .tile-list { grid-template-columns: minmax(0, 1fr); gap: 10px; }
-  .page-connections .tile-list .row { min-height: 0; padding: 16px; }
+.page-connections .page-inner > .buttons.related-actions > :is(.btn, .btn-wrap) {
+  flex: 0 1 auto;
+  width: max-content;
+  max-width: 100%;
+}
+@container connections-page (max-width: 850px) {
+  .page-connections .tile-list { grid-template-columns: minmax(0, 1fr); }
+}
+@container connections-tiles (max-width: 510px) {
+  .page-connections .tile-list .row {
+    grid-template-columns: minmax(0, 1fr);
+    align-items: stretch;
+  }
+  .page-connections .tile-list .row > .actions { width: 100%; }
+}
+@container connections-page (max-width: 500px) {
+  .page-connections .page-inner > .buttons.related-actions > :is(.btn, .btn-wrap) {
+    flex-basis: 100%;
+    width: 100%;
+  }
 }
 /* Master lists may abbreviate visually; selected detail headings must never be clipped. */
 .master-pane .list .row .head { display: flex; align-items: center; flex-wrap: nowrap; min-width: 0; gap: 8px; }

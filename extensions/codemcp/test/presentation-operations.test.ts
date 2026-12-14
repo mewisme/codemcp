@@ -84,6 +84,7 @@ describe("the Operations page", () => {
     const blocks = page(state({ operations: operations([op]) }), { selectedOperation: op.id });
     const groups = blocks.filter((b) => b.t === "buttons");
     expect(groups.map((b) => b.layout)).toEqual(["fluid", "fluid"]);
+    expect(groups[0]?.t === "buttons" ? groups[0].items.map((b) => b.label) : []).toEqual(["Stop & Deactivate…", "Clean finished terminals", "Clear workspace logs", "Clear all logs", "Refresh"]);
   });
   it("an empty list says nothing is running and still offers the disabled actions with their reason", () => {
     const b = page(state({ operations: operations([]) }));
@@ -150,7 +151,7 @@ describe("the Operations page", () => {
     const st = state({ operations: operations([operation({ id: "p1" }), operation({ id: "t1", kind: "test", parentId: "call-9", generation: 3 }), operation({ id: "c1", kind: "call", state: "completed", outcome: "completed", confirmed: true, blocking: false })]) });
     const kinds = pageOf("operations", st, freshView()).blocks.filter((b) => b.t === "filters");
     expect(kinds[0]!.t === "filters" && kinds[0]!.items.map((i) => `${i.label}:${i.count}:${i.active}`)).toEqual(["All kinds:3:true", "Tool call:1:false", "Process:1:false", "Test run:1:false", "Debug session:0:false", "Browser session:0:false", "Chat task:0:false", "Managed agent:0:false", "Code kernel:0:false", "Code cell:0:false", "Program download:0:false"]);
-    expect(kinds[1]!.t === "filters" && kinds[1]!.items.map((i) => `${i.label}:${i.count}`)).toEqual(["All:3", "Running or stopping:2", "Ended:1", "Outcome unknown:0"]);
+    expect(kinds[1]!.t === "filters" && kinds[1]!.items.map((i) => `${i.label}:${i.count}`)).toEqual(["All:3", "Active:2", "Ended:1", "Outcome unknown:0"]);
     expect(grid(page(st, { opKind: "test" }), "Operations").rows.map((r) => r.id)).toEqual(["t1"]);
     expect(grid(page(st, { opState: "ended" }), "Operations").rows.map((r) => r.id)).toEqual(["c1"]);
     expect(grid(page(st, { opKind: "debug" }), "Operations").empty?.title).toBe("Nothing matches these filters");
@@ -263,13 +264,34 @@ describe("the Overview and the sidebar share one set of summaries", () => {
     expect(facts["Operations"]).toBe("2 running");
     expect(facts["Approvals waiting"]).toBe("1");
     expect(facts["Connections"]).toMatch(/^\d+ \/ \d+$/);
-    const next = blocks.find((b) => b.t === "buttons" && b.label === "Next step");
-    expect(next && next.t === "buttons" && next.items).toHaveLength(1);
+    expect(blocks.some((b) => b.t === "heading" && b.text === "Next step")).toBe(false);
+    expect(blocks.some((b) => b.t === "buttons" && b.label === "Next step")).toBe(false);
     expect(nextAction(st)).toMatchObject({ route: "operations", primary: true });
   });
-  it("with nothing to do it says so instead of inventing a step, and unknown facts are 'unknown', never zero", () => {
+  it("shows Activate here only once when this workspace is inactive", () => {
+    const st = state({ snapshot: snap({ coordination: coord({ state: "none", role: "nobody" }) }) });
+    const blocks = pageOf("overview", st, freshView()).blocks;
+    const attention = blocks.find((b) => b.t === "list" && b.label === "Needs your attention");
+    expect(attention?.t === "list" ? attention.items.find((i) => i.id === "workspace")?.actions?.map((a) => a.action) : []).toEqual(["workspace.activate", "workspace.pick"]);
+    expect(allButtons(blocks).filter((b) => b.action === "workspace.activate")).toHaveLength(1);
+    expect(blocks.some((b) => b.t === "heading" && b.text === "Next step")).toBe(false);
+    expect(blocks.some((b) => b.t === "buttons" && b.label === "Next step")).toBe(false);
+    expect(nextAction(st)).toMatchObject({ action: "workspace.activate" });
+  });
+  it("does not duplicate blocked or other-window workspace actions", () => {
+    for (const coordination of [coord({ state: "blocked", role: "nobody", blockedReason: "unfinishedWrite" }), coord({ state: "active", role: "other" })]) {
+      const st = state({ snapshot: snap({ coordination }) });
+      const blocks = pageOf("overview", st, freshView()).blocks;
+      const action = nextAction(st);
+      expect(action?.action).toBe(coordination.state === "blocked" ? "workspace.reconcile" : "workspace.activate");
+      expect(allButtons(blocks).filter((b) => b.action === action?.action)).toHaveLength(1);
+      expect(blocks.some((b) => b.t === "heading" && b.text === "Next step")).toBe(false);
+    }
+  });
+  it("with nothing to do it omits the empty next-step section, and unknown facts are never zero", () => {
     const quiet = pageOf("overview", state({ policy: policy("ask"), operations: operations([]), gatewayApprovals: [] }), freshView()).blocks;
-    expect(JSON.stringify(quiet)).toContain("Nothing needs you right now.");
+    expect(quiet.some((b) => b.t === "heading" && b.text === "Next step")).toBe(false);
+    expect(quiet.some((b) => b.t === "buttons" && b.label === "Next step")).toBe(false);
     const unknown = Object.fromEntries((pageOf("overview", state({ policy: undefined, operations: undefined }), freshView()).blocks.find((b): b is Extract<Block, { t: "metrics" }> => b.t === "metrics")!).items.map((f) => [f.label, f.value]));
     expect(unknown["Permission mode"]).toBe("Checking…");
     expect(unknown["Operations"]).toBe("Checking…");

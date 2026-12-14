@@ -41,7 +41,7 @@ let reasonSeq = 0;
 function button(b: Button): HTMLElement {
   const reason = b.disabledReason;
   const id = reason !== undefined ? `reason-${++reasonSeq}` : undefined;
-  const el = h("button", { type: "button", class: `btn${b.primary === true ? " primary" : ""}${b.danger === true ? " danger" : ""}${reason !== undefined ? " disabled" : ""}`, "data-key": keyOf(b), "aria-disabled": reason !== undefined ? "true" : undefined, "aria-describedby": id }, icon(b.icon), h("span", {}, b.label));
+  const el = h("button", { type: "button", title: b.label, class: `btn${b.primary === true ? " primary" : ""}${b.danger === true ? " danger" : ""}${reason !== undefined ? " disabled" : ""}`, "data-key": keyOf(b), "aria-disabled": reason !== undefined ? "true" : undefined, "aria-describedby": id }, icon(b.icon), h("span", {}, b.label));
   el.addEventListener("click", () => press(b));
   // The reason is real text next to the button, so it is read and seen without hovering; a disabled button never disappears.
   return reason !== undefined ? h("span", { class: "btn-wrap" }, el, h("span", { class: "reason", id }, reason)) : el;
@@ -59,7 +59,7 @@ function item(i: Item): HTMLElement {
   if (i.subtitle) main.append(h("div", { class: "sub" }, i.subtitle));
   if (i.text) main.append(h("p", { class: "text" }, i.text));
   if (i.meta?.length) main.append(h("ul", { class: "meta" }, ...i.meta.map((m) => h("li", {}, m))));
-  const row = h("li", { class: `row${i.selected === true ? " selected" : ""}${i.actions?.length === 1 ? " single-action" : ""}`, "data-id": i.id }, main);
+  const row = h("li", { class: `row${i.selected === true ? " selected" : ""}${i.actions?.length === 1 ? " single-action" : (i.actions?.length ?? 0) > 1 ? " multi-action" : ""}`, "data-id": i.id }, main);
   if (i.actions?.length) row.append(h("div", { class: "actions" }, ...i.actions.map(button)));
   return row;
 }

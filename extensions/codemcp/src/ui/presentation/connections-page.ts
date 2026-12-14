@@ -57,7 +57,7 @@ function overview(st: UiState): Block[] {
   });
   return [
     { t: "list", label: tr("Connections"), layout: "tiles", items, empty: { title: tr("The gateway has not reported its connections"), text: tr("Connections appear once the gateway is attached.") } },
-    { t: "buttons", label: tr("Related"), layout: "related", items: [{ label: tr("Sign-in for MCP clients (OAuth)…"), icon: "key", route: "authentication" }, { label: tr("Chat providers…"), icon: "account", route: "providers" }] },
+    { t: "buttons", label: tr("Related"), layout: "related", items: [{ label: tr("MCP client sign-in…"), icon: "key", route: "authentication" }, { label: tr("Chat providers…"), icon: "account", route: "providers" }] },
   ];
 }
 

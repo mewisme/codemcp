@@ -9,8 +9,8 @@ const locale = arg("--locale", "vi");
 const out = arg("--out", ".local/ui-operation-actions-" + locale);
 mkdirSync(out, { recursive: true });
 const labels = locale === "vi"
-  ? ["Dừng các tác vụ đủ điều kiện và hủy kích hoạt", "Dọn dẹp các terminal đã hoàn tất", "Xóa log của không gian làm việc này", "Xóa log của tất cả không gian làm việc", "Làm mới", "Dừng...", "Mở nhật ký"]
-  : ["Stop eligible & Deactivate", "Clean up completed terminals", "Clear logs of this workspace", "Clear logs of all workspaces", "Refresh", "Stop...", "Open log"];
+  ? ["Dừng & hủy kích hoạt…", "Dọn terminal đã xong", "Xóa log workspace", "Xóa mọi log", "Làm mới", "Dừng...", "Mở nhật ký"]
+  : ["Stop & Deactivate…", "Clean finished terminals", "Clear workspace logs", "Clear all logs", "Refresh", "Stop...", "Open log"];
 const assert = (ok, message) => { if (!ok) throw new Error(message); };
 const report = [];
 const ed = await launch({ vscodeExe: vscodeExePath("1.149.1"), extensionDevelopmentPath: join(root, "extensions/codemcp"), width: 1440, height: 900, theme: "dark", settings: { "codemcp.language": locale } });
@@ -60,6 +60,8 @@ try {
         const box=(e)=>{const r=e.getBoundingClientRect();return{x:r.x,y:r.y,width:r.width,height:r.height,right:r.right,bottom:r.bottom};};
         const info=(el)=>({outer:box(el),display:getComputedStyle(el).display,items:[...el.children].map(child=>({
           ...box(child),buttonWidth:box(child.matches(".btn")?child:child.querySelector(".btn")).width,
+          lineHeight:box(child.matches(".btn")?child:child.querySelector(".btn")).height,
+          whiteSpace:getComputedStyle(child.matches(".btn")?child:child.querySelector(".btn")).whiteSpace,
           label:child.textContent
         }))});
         const toolbar=document.querySelector("#action-geometry-qa .fluid-actions");
@@ -74,11 +76,12 @@ try {
     const check=(group,label)=>{
       for(const item of group.items) {
         assert(item.width > 60 && item.buttonWidth > 60, label + " has undersized buttons");
+        assert(item.whiteSpace === "nowrap" && item.lineHeight <= 46, label + " button wraps its label");
         assert(item.x >= group.outer.x-2 && item.right<=group.outer.right+2, label + " exceeds container");
       }
       for(let i=0;i<group.items.length;i++) for(let j=i+1;j<group.items.length;j++){
         const a=group.items[i],b=group.items[j];if(Math.abs(a.y-b.y)>=3)continue;
-        assert(Math.abs(a.width-b.width)<=2,label+" widths differ on the same row");
+        if(label === "Table row") assert(Math.abs(a.width-b.width)<=2,label+" equal grid slots differ");
         const left=a.x<b.x?a:b,right=a.x<b.x?b:a;
         assert(right.x-left.right>=7,label+" buttons touch or overlap");
       }

@@ -119,10 +119,10 @@ try {
         for (const group of data.actions) {
           if (group.related) continue;
           if (group.equal) assert(group.display === "grid" && group.buttons.length === 4, "runtime actions must form a 4-button grid");
-          if (group.buttons.length === 1) assert(group.buttons[0].width >= group.rect.width - 3, `${group.label} lone button does not fill available width`);
+          if (group.buttons.length === 1 && !group.equal && data.viewport > 560 && group.rect.width > 370) assert(group.buttons[0].width <= 322, `${group.label} secondary button should remain content-sized`);
           if (group.buttons.length < 2) continue;
           const row = group.buttons.filter((b) => Math.abs(b.y - group.buttons[0].y) < 3);
-          assert(row.every((b) => Math.abs(b.width - row[0].width) <= 2), `${group.label} button widths inconsistent`);
+          if (group.equal) assert(row.every((b) => Math.abs(b.width - row[0].width) <= 2), `${group.label} intentionally equal-width buttons differ`);
         }
         if (label === "Runtimes & Assets") assert(data.actions.some((a) => a.equal && a.buttons.length === 4), "Bun equal actions missing");
         if (label === "Connections") assert(data.actions.some((a) => a.related), "Connections related actions missing");

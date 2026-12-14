@@ -86,26 +86,29 @@ fieldset { border-radius: 8px; padding: 12px 16px; }
   main > .actions { border-color: CanvasText; }
 }
 
-/* Shared action sizing rules for the Approval and OAuth Webviews.
- * The decision and preview buttons adapt to the width, never to translated label lengths. */
+/* Compact, consistent decision and preview action groups for Approval and OAuth.
+ * Keep colors and explicit consent behavior unchanged. */
 .actions {
-  display: grid;
-  grid-template-columns: repeat(auto-fit, minmax(min(100%, 160px), 1fr));
+  display: flex;
+  flex-wrap: wrap;
   align-items: stretch;
-  gap: 10px;
+  gap: 8px;
   width: 100%;
   min-width: 0;
 }
-main > .actions { display: grid; }
+main > .actions { display: flex; }
 .actions > button {
-  width: 100%;
+  flex: 0 1 auto;
+  width: max-content;
+  max-width: 100%;
   min-width: 0;
-  min-height: 36px;
+  min-height: 34px;
   margin-left: 0;
-  white-space: normal;
-  overflow-wrap: anywhere;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
 }
 button[data-choice="deny"] { margin-left: 0; }
 @media (max-width: 440px) {
-  .actions { grid-template-columns: minmax(0, 1fr); }
+  .actions > button { flex: 1 1 100%; width: 100%; }
 }

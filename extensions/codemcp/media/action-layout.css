@@ -1,19 +1,32 @@
-/* Shared, localization-independent action layouts for every CodeMCP Control Center page.
- * Button size depends on the available container, not on translated labels.
- * The explicit equal-actions Runtimes grid remains in unified.css. */
-.btn { min-width: 0; max-width: 100%; white-space: normal; overflow-wrap: anywhere; }
-.btn > span:last-child { min-width: 0; overflow-wrap: anywhere; }
+/* Shared, localization-independent button sizing for every CodeMCP Control Center page.
+ * All buttons use one compact visual rhythm. Primary/danger keep their semantic colors.
+ * Related buttons use equal compact slots; explicit equal layouts remain distinct. */
+:root {
+  --cm-action-size: 176px;
+  --cm-action-height: 34px;
+  --cm-action-gap: 8px;
+}
+/* Button labels never wrap: the whole button moves to the next row instead. */
+.btn { min-width: 0; max-width: 100%; white-space: nowrap; }
+.btn > .codicon { flex: 0 0 auto; }
+.btn > span:last-child { min-width: 0; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 
-/* Standalone action groups: items on each line expand equally, including the last line. */
+/* Compact action groups use stable, equal slots; the last row never stretches. */
 .buttons.fluid-actions {
   display: flex;
   flex-wrap: wrap;
   align-items: flex-start;
   width: 100%;
   min-width: 0;
-  gap: 10px;
+  gap: var(--cm-action-gap);
+  container: compact-group / inline-size;
 }
-.buttons.fluid-actions > :is(.btn, .btn-wrap) { flex: 1 1 180px; min-width: 0; }
+.buttons.fluid-actions > :is(.btn, .btn-wrap) {
+  flex: 0 1 auto;
+  width: max-content;
+  min-width: 0;
+  max-width: min(100%, 320px);
+}
 .buttons.fluid-actions .btn-wrap,
 .actions .btn-wrap {
   display: flex;
@@ -22,24 +35,31 @@
   min-width: 0;
   gap: 5px;
 }
-.buttons.fluid-actions .btn { width: 100%; min-height: 36px; justify-content: center; }
-.buttons.fluid-actions .reason { width: 100%; line-height: 1.45; }
+.buttons.fluid-actions > .btn { width: auto; min-height: var(--cm-action-height); justify-content: center; }
+.buttons.fluid-actions > .btn-wrap { max-width: min(100%, 248px); }
+.buttons.fluid-actions .btn-wrap .btn { width: 100%; min-height: var(--cm-action-height); justify-content: center; }
+.buttons.fluid-actions .reason { max-width: 22ch; line-height: 1.45; overflow-wrap: anywhere; }
 
-/* Card, list, empty-state, banner and conflict actions use one consistent layout. */
+/* Cards, lists, empty states and banners follow the same compact slots. */
 .actions:not(.form-actions) {
   display: flex;
   flex-wrap: wrap;
   align-items: flex-start;
   width: 100%;
   min-width: 0;
-  gap: 8px;
+  gap: var(--cm-action-gap);
+  container: compact-group / inline-size;
 }
 .actions:not(.form-actions) > :is(.btn, .btn-wrap) {
-  flex: 1 1 155px;
+  flex: 0 1 auto;
+  width: max-content;
   min-width: 0;
+  max-width: min(100%, 320px);
 }
-.actions:not(.form-actions) .btn { width: 100%; min-height: 34px; justify-content: center; }
-.actions:not(.form-actions) .reason { width: 100%; line-height: 1.45; }
+.actions:not(.form-actions) > .btn { width: auto; min-height: var(--cm-action-height); justify-content: center; }
+.actions:not(.form-actions) .btn-wrap { max-width: min(100%, 248px); }
+.actions:not(.form-actions) .btn-wrap .btn { width: 100%; min-height: var(--cm-action-height); justify-content: center; }
+.actions:not(.form-actions) .reason { max-width: 22ch; line-height: 1.45; overflow-wrap: anywhere; }
 .tile-list .row .actions {
   display: flex;
   width: 100%;
@@ -58,10 +78,12 @@
   flex-wrap: wrap;
   align-items: flex-start;
   width: 100%;
-  gap: 8px;
+  gap: var(--cm-action-gap);
+  container: form-footer-actions / inline-size;
 }
-.form-actions > :is(.btn, .btn-wrap) { flex: 1 1 150px; min-width: 0; }
-.form-actions .btn { width: 100%; min-height: 36px; justify-content: center; }
+.form-actions > :is(.btn, .btn-wrap) { flex: 0 1 auto; width: max-content; min-width: 0; max-width: min(100%, 320px); }
+.form-actions > .btn { width: auto; min-height: var(--cm-action-height); justify-content: center; }
+.form-actions .btn-wrap .btn { width: 100%; min-height: var(--cm-action-height); justify-content: center; }
 .form-actions .reason { width: 100%; }
 /* Keep contextual field actions next to their controls when space permits.
  * Use the field container, not the window width, for responsive stacking. */
@@ -111,8 +133,8 @@
 
 /* Filter and tab buttons are also real actions, not content-sized pill fragments. */
 .filters, .tabs {
-  display: grid;
-  grid-template-columns: repeat(auto-fit, minmax(min(100%, 145px), 1fr));
+  display: flex;
+  flex-wrap: wrap;
   align-items: stretch;
   width: 100%;
   gap: 8px;
@@ -121,12 +143,15 @@
   display: inline-flex;
   align-items: center;
   justify-content: center;
-  width: 100%;
+  width: max-content;
+  flex: 0 1 auto;
   min-width: 0;
-  min-height: 34px;
+  min-height: var(--cm-action-height);
+  max-width: min(100%, 260px);
+  overflow: hidden;
+  text-overflow: ellipsis;
   text-align: center;
-  white-space: normal;
-  overflow-wrap: anywhere;
+  white-space: nowrap;
 }
 
 /* Every data table uses a two-slot action grid. A single action spans both. */
@@ -149,6 +174,20 @@
 }
 .table-row-actions .reason { width: 100%; line-height: 1.4; }
 
+/* Container-based wrapping also works inside small detail panels. */
+@container compact-group (max-width: 370px) {
+  .buttons.fluid-actions > :is(.btn, .btn-wrap),
+  .actions:not(.form-actions) > :is(.btn, .btn-wrap) {
+    flex-basis: 100%;
+    width: 100%;
+  }
+}
+@container form-footer-actions (max-width: 350px) {
+  .form-actions > :is(.btn, .btn-wrap) {
+    flex-basis: 100%;
+    width: 100%;
+  }
+}
 /* Narrow editor groups: actions stack instead of shrinking text down to unreadable slots. */
 @media (max-width: 560px) {
   .buttons.fluid-actions > :is(.btn, .btn-wrap),
@@ -160,12 +199,10 @@
 /* Inline secondary actions and balanced detail tabs.
  * Action count, not translated text, selects the layout. A nested panel's own width
  * controls wrapping independently of the editor window. */
-.buttons.compact-actions > :is(.btn, .btn-wrap) {
-  flex: 0 1 220px;
-  width: min(100%, 220px);
-}
-.buttons.compact-actions .btn { width: 100%; }
-.banner .actions > :only-child { flex: 0 1 220px; }
+.buttons.compact-actions > :is(.btn, .btn-wrap) { flex: 0 1 auto; width: max-content; max-width: 100%; }
+.buttons.compact-actions > .btn { width: auto; }
+.buttons.compact-actions .btn-wrap .btn { width: 100%; }
+.banner .actions > :only-child { flex: 0 1 auto; width: max-content; max-width: 100%; }
 
 /* Compact list rows present one contextual action beside its item on wide panels. */
 .list:not(.tile-list) { container: list-actions / inline-size; }
@@ -191,9 +228,42 @@
   .list:not(.tile-list) .row.single-action > .actions { width: 100%; }
 }
 
+/* Multi-action rows size buttons by their real labels instead of a size-contained
+ * grid track, which otherwise collapses into tiny icon-only controls. */
+.list:not(.tile-list) .row.multi-action {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px 16px;
+}
+.list:not(.tile-list) .row.multi-action > .main {
+  flex: 1 1 320px;
+  width: auto;
+  min-width: 0;
+}
+.list:not(.tile-list) .row.multi-action > .actions {
+  container: normal;
+  flex: 0 1 auto;
+  width: max-content;
+  max-width: 100%;
+  min-width: 0;
+  margin: 0;
+  align-self: center;
+  justify-content: flex-end;
+}
+@container list-actions (max-width: 600px) {
+  .list:not(.tile-list) .row.multi-action > .main { flex-basis: 100%; }
+  .list:not(.tile-list) .row.multi-action > .actions {
+    flex-basis: 100%;
+    width: 100%;
+    justify-content: flex-start;
+  }
+}
+
 /* Six navigation sections should be 6×1, 3×2 or 2×3, never 5×1 plus an orphan. */
 .detail-pane { container: detail-actions / inline-size; }
-.detail-pane .filters[data-count="6"] { grid-template-columns: repeat(3, minmax(0, 1fr)); }
+.detail-pane .filters[data-count="6"] { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); }
 @container detail-actions (min-width: 900px) {
   .detail-pane .filters[data-count="6"] { grid-template-columns: repeat(6, minmax(0, 1fr)); }
 }
@@ -205,3 +275,21 @@
   .buttons.compact-actions > :is(.btn, .btn-wrap) { flex-basis: 100%; width: 100%; }
   .banner .actions > :only-child { flex-basis: 100%; }
 }
+/* The Runtimes equal-action group wraps by its actual pane width. */
+.page-runtimes .page-inner { container: runtime-actions / inline-size; }
+@container runtime-actions (max-width: 760px) {
+  .buttons.equal-actions { grid-template-columns: repeat(2, minmax(0, var(--cm-action-size))); }
+}
+@container runtime-actions (max-width: 370px) {
+  .buttons.equal-actions { grid-template-columns: minmax(0, 1fr); }
+}
+/* Higher-specificity contextual actions still fill genuinely narrow containers. */
+@container compact-group (max-width: 370px) {
+  .buttons.fluid-actions.compact-actions > :is(.btn, .btn-wrap),
+  .banner .actions > :only-child {
+    flex-basis: 100%;
+    width: 100%;
+  }
+}
+/* Six-tab detail sections keep equal full-width cells unlike compact filter chips. */
+.detail-pane .filters[data-count="6"] > .chip { width: 100%; max-width: none; }

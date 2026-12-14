@@ -18,7 +18,7 @@ export const OP_STATE_FILTERS = ["all", "active", "ended", "unknown"] as const;
 function stateFilterLabel(s: string): string {
   switch (s) {
     case "all": return tr("All");
-    case "active": return tr("Running or stopping");
+    case "active": return tr("Active");
     case "ended": return tr("Ended");
     case "unknown": return tr("Outcome unknown");
     default: return s;
@@ -79,13 +79,13 @@ export function operationsPage(st: UiState, v: ViewState): Block[] {
     if (view.total > view.rows.length) blocks.push({ t: "banner", tone: "warn", icon: "list-flat", title: tr("Only part of the list is shown"), text: tr("{0} of {1} operations are listed. Counts and Deactivate checks still cover all of them.", view.rows.length, view.total) });
     if (view.unknown > 0) blocks.push({ t: "banner", tone: "error", icon: "question", title: view.unknown === 1 ? tr("1 operation has an unknown outcome") : tr("{0} operations have an unknown outcome", view.unknown), text: tr("CodeMCP lost track of how these ended, for example because the editor closed while they ran. It cannot tell whether files changed or a command is still running. Check them yourself outside CodeMCP; reconciling afterwards is your statement that you did. It lists these operations first and asks you to confirm."), actions: [{ label: tr("Reconcile workspace…"), icon: "debug-restart", action: "workspace.reconcile", danger: true }] });
     const holder = st.snapshot.coordination.role === "holder";
-    const stopAll: Button = { label: tr("Stop eligible & Deactivate…"), icon: "circle-slash", action: "operations.stopEligibleAndDeactivate", primary: view.eligible > 0 };
+    const stopAll: Button = { label: tr("Stop & Deactivate…"), icon: "circle-slash", action: "operations.stopEligibleAndDeactivate", primary: view.eligible > 0 };
     const why = !holder ? tr("This window is not the active workspace.")
       : view.blocking === 0 ? tr("Nothing blocks Deactivate; use Deactivate.")
       : view.eligible === 0 ? tr("None of the {0} blocking operations can be stopped by CodeMCP.", view.blocking)
       : undefined;
     if (why) stopAll.disabledReason = why;
-    blocks.push({ t: "buttons", label: tr("Operations actions"), layout: "fluid", items: [stopAll, { label: tr("Clean up completed terminals"), icon: "clear-all", action: "terminals.cleanup" }, ...clearLogsButtons(st.logs), { label: tr("Refresh"), icon: "refresh", action: "data.refresh" }] });
+    blocks.push({ t: "buttons", label: tr("Operations actions"), layout: "fluid", items: [stopAll, { label: tr("Clean finished terminals"), icon: "clear-all", action: "terminals.cleanup" }, ...clearLogsButtons(st.logs), { label: tr("Refresh"), icon: "refresh", action: "data.refresh" }] });
     blocks.push({ t: "text", small: true, text: tr("Terminals only show a run. Cleaning them up closes finished ones that nothing needs; it never stops a run, and it keeps the one you are looking at, pinned ones, and any whose end is not verified.") });
 
     const kindCount = (k: string): number => (k === "all" ? view.rows.length : view.rows.filter((r) => r.kind === k).length);

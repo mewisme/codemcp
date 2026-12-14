@@ -53,8 +53,8 @@ export const isHere = (facts: LogsFacts, l: LogInfo): boolean => facts.currentWo
 
 /** The two clean buttons; each stays visible with the reason when there is nothing to clear. */
 export function clearLogsButtons(facts: LogsFacts | undefined): Button[] {
-  const here: Button = { label: tr("Clear logs of this workspace"), icon: "trash", action: "logs.clearWorkspace" };
-  const all: Button = { label: tr("Clear logs of all workspaces"), icon: "trash", action: "logs.clearAll", danger: true };
+  const here: Button = { label: tr("Clear workspace logs"), icon: "trash", action: "logs.clearWorkspace" };
+  const all: Button = { label: tr("Clear all logs"), icon: "trash", action: "logs.clearAll", danger: true };
   if (!facts) {
     const why = tr("The logs have not been listed yet.");
     here.disabledReason = why;

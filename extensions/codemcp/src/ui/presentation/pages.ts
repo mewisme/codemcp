@@ -141,8 +141,10 @@ function overview(st: UiState): Block[] {
     { label: tr("Connections"), value: `${connected} / ${conn.length}`, icon: "plug" },
   ] });
   const next = nextAction(st);
-  blocks.push({ t: "heading", text: tr("Next step"), level: 2 });
-  blocks.push(next ? { t: "buttons", label: tr("Next step"), items: [{ ...next, primary: true }] } : { t: "text", text: tr("Nothing needs you right now.") });
+  if (next && !r.attention.some((s) => s.actions.some((a) => a.action === next.action && a.route === next.route && a.target === next.target))) {
+    blocks.push({ t: "heading", text: tr("Next step"), level: 2 });
+    blocks.push({ t: "buttons", label: tr("Next step"), items: [{ ...next, primary: true }] });
+  }
   const choose: Button = { label: tr("Choose workspace…"), icon: "list-selection", action: "workspace.pick" };
   const wsListed = r.attention.some((a) => a.id === "workspace");
   if (r.attention.length) blocks.push({ t: "heading", text: tr("Needs your attention"), level: 2 }, { t: "list", label: tr("Needs your attention"), items: r.attention.map((a) => itemOf(a, a.id === "workspace" ? { actions: [...a.actions, choose] } : {})) });
