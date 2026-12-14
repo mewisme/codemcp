@@ -465,9 +465,9 @@ standard = "Approval waiting: {tool}"
 detailed = "Approval waiting: {tool} via {via}"
 
 [notice.operation_failed]
-minimal = "A tool call failed"
-standard = "{tool} failed ({code})"
-detailed = "{tool} failed ({code}), category {category}, {ms} ms"
+minimal = "{tool} failed ({code})"
+standard = "{tool} failed ({code})\n{summary}\n{reason}"
+detailed = "{tool} failed ({code}), category {category}, {ms} ms\n{summary}\n{reason}"
 
 [notice.agent_task]
 minimal = "A managed agent changed state"

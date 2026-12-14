@@ -1580,3 +1580,38 @@ async fn releasing_the_workspace_needs_its_capability_and_a_second_tap() {
     r.answered(&cb).await;
     r.stop();
 }
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn a_failed_tool_call_is_reported_with_what_failed_and_why() {
+    let responder: Responder = std::sync::Arc::new(|e| match e.method.as_deref() {
+        Some("host.exec") => Some(Err((
+            ErrorCode::Internal,
+            "disk exploded while reading".into(),
+        ))),
+        _ => Some(Ok(json!({}))),
+    });
+    let r = rig_with("tg-failed", responder, None).await;
+    r.w1.register("/proj/a").await;
+    r.w1.activate().await;
+    r.pair(111).await;
+    // Let the watcher take its first sample before the failure happens.
+    tokio::time::sleep(Duration::from_millis(400)).await;
+    let m = mcp(&r.dir);
+    let result = mcp_call(&m, "read_file", json!({"path": "a.txt"})).await;
+    assert_eq!(result["isError"], true, "{result}");
+    until("the failure notice", || async {
+        r.texts_to(111)
+            .await
+            .iter()
+            .any(|t| t.contains("read_file failed"))
+    })
+    .await;
+    let notice = r
+        .texts_to(111)
+        .await
+        .into_iter()
+        .find(|t| t.contains("read_file failed"))
+        .unwrap();
+    assert!(notice.contains("disk exploded"), "{notice}");
+    r.stop();
+}

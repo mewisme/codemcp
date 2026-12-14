@@ -30,6 +30,20 @@ pub(crate) struct WatchState {
     last_batch_ms: i64,
 }
 
+/// One failed tool call, with what the trace store knows about it.
+pub(crate) struct Failure {
+    pub tool: String,
+    pub code: String,
+    pub category: String,
+    pub ms: u64,
+    /// The operation id, to look the call up in the trace.
+    pub operation_id: String,
+    /// One safe line about what ran (the program name for a command, never its arguments).
+    pub summary: String,
+    /// The start of the error message, masked when it was recorded.
+    pub reason: String,
+}
+
 /// One sample of the gateway, taken by [`crate::hub::Hub::telegram_probe`].
 pub(crate) struct Probe {
     pub lease_active: bool,
@@ -37,7 +51,7 @@ pub(crate) struct Probe {
     pub generation: i64,
     pub windows: usize,
     pub approvals: Vec<(String, String, String)>,
-    pub failures: Vec<(u64, String, String, String, u64)>,
+    pub failures: Vec<Failure>,
     pub audit_seq: u64,
     pub agents: Vec<(String, String)>,
 }
@@ -58,7 +72,12 @@ impl Text {
             } else {
                 super::i18n::get(vi, key)
             };
+            // A part that is empty leaves no blank line behind.
             super::i18n::fill(text, args)
+                .lines()
+                .filter(|l| !l.trim().is_empty())
+                .collect::<Vec<_>>()
+                .join("\n")
         };
         Self {
             minimal: level("minimal"),
@@ -303,7 +322,8 @@ impl TelegramManager {
             }
             w.approvals = now_ids;
             if !first {
-                for (_, tool, code, category, ms) in &p.failures {
+                for f in &p.failures {
+                    let (tool, code, category, ms) = (&f.tool, &f.code, &f.category, &f.ms);
                     out.push((
                         "operation.failed",
                         Msg::keyed(
@@ -313,6 +333,8 @@ impl TelegramManager {
                                 ("code", &clip(code, 32)),
                                 ("category", &clip(category, 16)),
                                 ("ms", &ms.to_string()),
+                                ("summary", &clip(&f.summary, 120)),
+                                ("reason", &clip(&f.reason, 200)),
                             ],
                         ),
                     ));

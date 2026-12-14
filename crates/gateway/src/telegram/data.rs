@@ -55,6 +55,39 @@ impl Hub {
         .flatten()
     }
 
+    /// A safe one-line summary and the start of the masked error message of a finished call, looked up by
+    /// operation id. Empty when the trace does not hold it (yet).
+    pub(crate) async fn telegram_failure_detail(&self, operation_id: &str) -> (String, String) {
+        let Some(store) = self.trace.store.clone() else {
+            return (String::new(), String::new());
+        };
+        let filter = CallFilter {
+            operation_id: Some(operation_id.to_owned()),
+            limit: 1,
+            ..CallFilter::default()
+        };
+        tokio::task::spawn_blocking(move || {
+            let list = store.list(&filter).ok()?;
+            let call = list["calls"].as_array()?.first()?.clone();
+            let summary = call["summary"].as_str().unwrap_or("").to_owned();
+            let reason = call["spanId"]
+                .as_str()
+                .and_then(|span| {
+                    store
+                        .payload_page(span, "error", 0, 400, None)
+                        .ok()
+                        .flatten()
+                })
+                .and_then(|page| page["text"].as_str().map(str::to_owned))
+                .unwrap_or_default();
+            Some((summary, reason))
+        })
+        .await
+        .ok()
+        .flatten()
+        .unwrap_or_default()
+    }
+
     /// The permission mode of the active workspace and what each mode does.
     pub(crate) fn telegram_policy(&self) -> Value {
         self.policy.describe(self.policy_workspace().as_deref())

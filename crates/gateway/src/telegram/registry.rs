@@ -498,7 +498,7 @@ pub fn event(id: &str) -> Option<&'static EventDef> {
     EVENTS.iter().find(|e| e.id == id)
 }
 
-/// Preferences of a freshly paired account: conservative (minimal detail, immediate).
+/// Preferences of a freshly paired account: a short summary that names what happened, immediate.
 pub fn default_prefs() -> NotificationPrefs {
     NotificationPrefs {
         events: EVENTS
@@ -506,7 +506,7 @@ pub fn default_prefs() -> NotificationPrefs {
             .filter(|e| e.supported)
             .map(|e| (e.id.to_owned(), e.default_on))
             .collect(),
-        level: NotifyLevel::Minimal,
+        level: NotifyLevel::Standard,
         mode: NotifyMode::Immediate,
         quiet_hours: None,
         snoozed_until_ms: None,

@@ -105,6 +105,8 @@ With the opt-in **Decide approvals** capability (owner only, off by default), an
 
 Events come from the gateway's own state: an approval is waiting, a tool call failed, the active workspace changed, an editor window connected or the last one left, a managed agent changed state, and security notices (a new pairing request, a token the bot rejected). Other sources are listed as unavailable.
 
+A failed tool call names the tool and its error code at every level. At **Standard** and **Detailed** it also gives one safe line about what ran (the program name for a command, never its arguments) and the start of the error message, masked when it was recorded. New accounts start at **Standard**.
+
 Delivery status is honest: **queued**, **accepted by Telegram** (the API accepted it), **failed** (for example the user blocked the bot), or **unknown** (the request timed out; it is never re-sent automatically). CodeMCP cannot know that a person read a message.
 
 ## Activity

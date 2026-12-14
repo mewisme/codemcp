@@ -465,9 +465,9 @@ standard = "Phê duyệt đang chờ: {tool}"
 detailed = "Phê duyệt đang chờ: {tool} qua {via}"
 
 [notice.operation_failed]
-minimal = "Một lệnh gọi công cụ đã thất bại"
-standard = "{tool} thất bại ({code})"
-detailed = "{tool} thất bại ({code}), nhóm {category}, {ms} ms"
+minimal = "{tool} thất bại ({code})"
+standard = "{tool} thất bại ({code})\n{summary}\n{reason}"
+detailed = "{tool} thất bại ({code}), nhóm {category}, {ms} ms\n{summary}\n{reason}"
 
 [notice.agent_task]
 minimal = "Một managed agent đã đổi trạng thái"

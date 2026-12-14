@@ -902,14 +902,20 @@ impl Hub {
             audit_seq = audit_seq.max(seq);
             let outcome = e["outcome"].as_str().unwrap_or("ok");
             if outcome != "ok" && !matches!(outcome, "ApprovalDenied" | "Cancelled") {
-                failures.push((
-                    seq,
-                    e["tool"].as_str().unwrap_or("tool").to_owned(),
-                    outcome.to_owned(),
-                    e["category"].as_str().unwrap_or("").to_owned(),
-                    e["durationMs"].as_u64().unwrap_or(0),
-                ));
+                failures.push(events::Failure {
+                    tool: e["tool"].as_str().unwrap_or("tool").to_owned(),
+                    code: outcome.to_owned(),
+                    category: e["category"].as_str().unwrap_or("").to_owned(),
+                    ms: e["durationMs"].as_u64().unwrap_or(0),
+                    operation_id: e["operationId"].as_str().unwrap_or("").to_owned(),
+                    summary: String::new(),
+                    reason: String::new(),
+                });
             }
+        }
+        // What failed and why comes from the trace; a flood is described by its first few calls only.
+        for f in failures.iter_mut().take(5) {
+            (f.summary, f.reason) = self.telegram_failure_detail(&f.operation_id).await;
         }
         let approvals = self.ops.pending_json()["pending"]
             .as_array()
