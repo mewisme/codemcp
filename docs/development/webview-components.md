@@ -1,0 +1,143 @@
+# Webview component inventory
+
+Every item of the shadcn core catalogue and of the five registries wired in `extensions/codemcp/components.json` (@dashboardcn, @reui,
+@localmode, @evilcharts, @diceui) was fetched with `shadcn view` and scanned for Base UI or React Aria imports, network calls, remote
+URLs, `eval`, injected HTML or `<style>` elements (CSP), Next.js and analytics code. Status: **used** (imported by a Control
+Center route or by a component a route renders), **applicable-alternative** (clean and fitting, but another component already serves
+or the host does not send the data yet), **not-applicable** (no CodeMCP feature needs it), **blocked** (breaks a rule, is licensed
+restrictively, or could not be reviewed: never installed). All licences are MIT. The vendored files, their sources and local
+changes are in `extensions/codemcp/src/components/registry/PROVENANCE.md`; `test/webview-registry-usage.test.ts` keeps the adoption honest.
+Vendored items are listed individually; other items are grouped by reason.
+
+## Totals
+
+| Source | Items | used | applicable-alternative | not-applicable | blocked |
+| --- | --- | --- | --- | --- | --- |
+| @diceui | 277 | 2 | 7 | 231 | 37 |
+| @reui | 82 | 1 | 16 | 54 | 11 |
+| @dashboardcn | 54 | 2 | 19 | 32 | 1 |
+| @localmode | 147 | 1 | 12 | 123 | 11 |
+| @evilcharts | 302 | 5 | 6 | 282 | 9 |
+| @shadcn | 219 | 36 | 1 | 181 | 1 |
+
+Morphicons (not a registry): npm package `morphicons` 2.0.2, MIT, https://github.com/guillermolg00/morphicons (`npm view morphicons license` = MIT, zero runtime dependencies, no network, sets SVG attributes only). **Used**: `components/app/morph-chevron.tsx`, the disclosure chevron of every `disclosure` block (Control Center pages with folded sections); `reducedMotion="user"` swaps without animating when the OS asks for less motion.
+
+## @shadcn
+
+| Status | Items | Where used / reason |
+| --- | --- | --- |
+| used | index, style | src/theme/globals.css: base style: radix-mira via components.json |
+| used | accordion | webview/control-center/forms/settings-groups.tsx: installed (Radix) |
+| used | alert, card, checkbox | webview/approval/blocks.tsx: installed (Radix) |
+| used | badge | components/app/status-badge.tsx: installed (Radix) |
+| used | button | components/app/action-button.tsx: installed (Radix) |
+| used | popover | webview/control-center/tables/grid-toolbar.tsx (the filters disclosure) and the faceted filter: installed (Radix) |
+| used | separator, direction | components/data-table (faceted filter, view options, table) and the Item/Field/Decision page layouts: installed (Radix) |
+| used | collapsible, radio-group, scroll-area | webview/control-center/blocks.tsx (`disclosure`, `radios`, `pre`/`table` blocks): installed (Radix) |
+| used | item, progress | webview/control-center/blocks.tsx: `list` rows are `Item`s (ItemRow); a pending download with a measured size shows `Progress` (host `Item.progress`, runtimes-page.ts pendingItems; never drawn without a real total) |
+| used | tabs | webview/control-center/blocks.tsx: the host `tabs` block (tools and data pages, route navigation) |
+| used | toggle-group, toggle | webview/control-center/blocks.tsx: the host `filters` block is a single-choice group (`ToggleGroup type=single`; items are `role=radio`) |
+| used | resizable | webview/control-center/split-block.tsx: the master/detail splitter from 48rem of container width (keyboard: arrows, Home, End); narrower the panes stack |
+| used | tooltip | webview/control-center/App.tsx (full text of a truncated navigation label, only when it is cut) and forms/fields.tsx (icon-only tag remove button) |
+| used | skeleton, spinner | webview/control-center/App.tsx (before the first host snapshot) and forms/form-block.tsx (Save pending: Spinner); no fake progress |
+| used | command, dialog | through other ui components: installed (Radix) |
+| used | dropdown-menu | components/data-table/data-table-column-header.tsx: installed (Radix) |
+| used | empty | webview/control-center/tables/grid-block.tsx: installed (Radix) |
+| used | field, switch, textarea | webview/control-center/forms/fields.tsx: installed (Radix) |
+| used | input | webview/control-center/tables/grid-toolbar.tsx, blocks.tsx (`search`), forms: installed (Radix) |
+| used | input-group, label | components/ui/command.tsx (faceted filter search), forms and grid toolbar: installed (Radix) |
+| used | select | components/data-table/data-table-pagination.tsx: installed (Radix) |
+| used | table | components/data-table/data-table.tsx and the `table` block: installed (Radix) |
+| used | utils | every component: cn() from the `cn` package |
+| applicable-alternative | chart | injects a <style> element (CSP); EvilCharts container (adapted) is used instead |
+| not-applicable | alert-dialog | removed: every confirmation is a host decision (a VS Code modal or an approval page); the Webview never asks twice |
+| not-applicable | avatar | removed: the host sends no images (Telegram accounts have names only; no network image loads in the CSP) |
+| not-applicable | breadcrumb | removed: the pages are flat (tools and data are `tabs`); a trail would repeat the page title |
+| not-applicable | button-group | removed: host buttons are independent actions that wrap (ActionGroup), not one joined segmented control |
+| not-applicable | context-menu | removed: no action lives only behind a right click; row actions are visible buttons or a menu button |
+| not-applicable | hover-card | removed: no preview content exists to show on hover; tooltips carry the only hover text |
+| not-applicable | pagination | removed: the table pager (components/data-table/data-table-pagination.tsx) serves; the host pages nothing else |
+| not-applicable | sheet | removed: details open in place (split, disclosure); there is no off-canvas panel |
+| not-applicable | kbd | removed: no page documents a keyboard shortcut |
+| not-applicable | calendar | removed with the vendored date filter: the host sends no date columns to filter |
+| not-applicable | slider | removed with the vendored slider filter: the host sends no numeric columns to range-filter |
+| not-applicable | aspect-ratio | no media |
+| not-applicable | carousel | no carousel |
+| not-applicable | drawer | vaul gesture drawer; `sheet` serves |
+| not-applicable | form | react-hook-form wrapper; forms are host-described (`form` block) |
+| not-applicable | input-otp | pairing codes are copied, not typed |
+| not-applicable | menubar | no menubar |
+| not-applicable | navigation-menu | no mega-menu |
+| not-applicable | sidebar | the Control Center has its own container-query navigation |
+| not-applicable | sonner | needs next-themes; the page announces through its own live region |
+| not-applicable | native-select | `select` (Radix) is used |
+| not-applicable | attachment, bubble, message-scroller, questionnaire, marker, trace, code-block, message | chat/agent-UI primitive for conversation apps; CodeMCP renders host blocks |
+| not-applicable | accordion-example, alert-example, alert-dialog-example, aspect-ratio-example, avatar-example, badge-example, breadcrumb-example, button-example, button-group-example, calendar-example, card-example, carousel-example, chart-example, checkbox-example, … (+54) | example of a catalogue item |
+| not-applicable | preview, preview-02, preview-03, login-01, login-02, login-03, login-04, login-05, signup-01, signup-02, signup-03, signup-04, signup-05, dashboard-01, … (+16) | application/auth demo layout, not a component |
+| not-applicable | use-mobile | viewport hook; layout uses container queries |
+| not-applicable | use-highlighted-code | shiki highlighting hook; the host sends plain text |
+| not-applicable | font-geist, font-inter, font-noto-sans, font-nunito-sans, font-figtree, font-roboto, font-raleway, font-dm-sans, font-public-sans, font-outfit, font-oxanium, font-manrope, font-space-grotesk, font-montserrat, … (+38) | web font file: the Webview uses the editor font and never loads fonts at run time |
+| blocked | combobox | imports @base-ui (forbidden); `command` + `popover` cover it |
+
+## @diceui
+
+| Status | Items | Where used / reason |
+| --- | --- | --- |
+| used | faceted | DiceTables tables: used by DiceTables (src/components/ui/faceted.tsx, `@base-ui` utilities replaced by src/lib/headless.ts) |
+| used | status | components/app/tone-status.tsx: header status chips (App.tsx) and Overview cards (`cards` blocks): adopted |
+| applicable-alternative | checkbox-group, circular-progress, combobox, gauge, listbox, stat, tags-input | clean Radix source; a shadcn/native control or an existing block already covers the host feature |
+| not-applicable | avatar-group, color-swatch, mask-input, mention, presentation, segmented-input, stack | no feature in the Control Center needs it (editor, media, file, scheduling or marketing widget) |
+| not-applicable | action-bar-demo, action-bar-position-demo, angle-slider-demo, angle-slider-controlled-demo, angle-slider-range-demo, angle-slider-themes-demo, angle-slider-form-demo, avatar-group-demo, avatar-group-truncation-demo, avatar-group-rtl-demo, avatar-group-icons-demo, avatar-group-custom-overflow-demo, badge-overflow-demo, badge-overflow-multiline-demo, … (+201) | example/demo of a catalogue item |
+| not-applicable | utils, compose-refs, direction-provider, hitbox, pending, presence, presentation-zoom-select, skip-nav, form | internal helper, pulled in by the items that need it |
+| blocked | action-bar, angle-slider, badge-overflow, banner, color-picker, command-stack, compare-slider, cropper, editable, file-upload, fps, kanban, key-value, marquee, masonry, media-player, phone-input, relative-time-card, responsive-dialog, scroller, scroll-spy, selection-toolbar, sortable, speed-dial, stepper, swap, query-builder, rating, timeline, time-picker, tour, client-only, portal, visually-hidden, visually-hidden-input | imports @base-ui (forbidden) |
+| blocked | editor | imports @base-ui (forbidden); contains remote URLs |
+| blocked | qr-code | imports @base-ui (forbidden); injects HTML/a <style> element (CSP) |
+
+## @reui
+
+| Status | Items | Where used / reason |
+| --- | --- | --- |
+| used | timeline | webview/control-center/chart-blocks.tsx (`timeline` block): Activity page, call details, Timeline tab: adopted |
+| applicable-alternative | alert, badge, code-block, code-block-highlight, data-grid-cell-selection, data-grid-column-filter, data-grid-column-header, data-grid-column-visibility, data-grid-pagination, data-grid-table, data-grid-table-dnd, data-grid-table-dnd-rows, data-grid-table-virtual, date-selector, … (+2) | duplicates a shadcn item already installed, or the Dice UI data table owns this surface |
+| not-applicable | cascader-async, cascader-context, cascader-i18n, cascader-lib, cascader-types, cascader-virtual, color-picker, data-grid-i18n, event-calendar, event-calendar-agenda-view, event-calendar-content, event-calendar-dnd, event-calendar-event, event-calendar-i18n, … (+40) | no feature in the Control Center needs it (calendar, gantt, kanban, picker or form widget; filters are host-defined) |
+| blocked | autocomplete, cascader, cascader-columns, cascader-footer, cascader-item, cascader-nav, data-grid, data-grid-scroll-area | imports @base-ui (forbidden) |
+| blocked | emoji-picker | performs network requests; contains remote URLs |
+| blocked | number-field | imports @base-ui (forbidden); contains remote URLs |
+| blocked | signature-pad | contains remote URLs |
+
+## @dashboardcn
+
+| Status | Items | Where used / reason |
+| --- | --- | --- |
+| used | format | dashboardcn/distribution-bar.tsx (percent formatting): adopted |
+| used | distribution-bar | webview/control-center/chart-blocks.tsx (`chart` shares block): Activity page, tools the loaded calls used: adopted |
+| applicable-alternative | sparkline, kpi-card, bar-list, trend-chart, bar-chart, data-table, delta-badge, metric-value, radial-gauge, donut-chart, segmented-meter, period-tabs, metric-list, tick-bar, … (+5) | needs period-over-period numbers or a series the host does not send today; fits `metrics` once it does |
+| not-applicable | funnel-chart, activity-heatmap, composed-chart, dot-plot, activity-rings, heatmap-chart, radar-chart, scatter-chart, sankey-chart, balance-chart-card, status-gauge-card, ring-kpi-card, tick-kpi-card, allocation-card, … (+18) | analytics product demo; the host composes its own `metrics`, `cards` and `chart` blocks |
+| blocked | skill | contains remote URLs |
+
+## @localmode
+
+| Status | Items | Where used / reason |
+| --- | --- | --- |
+| used | ui/conversation/system-notice-banner | webview/control-center/blocks.tsx (`banner` blocks without an action or an error): every page: adopted |
+| applicable-alternative | ui/conversation/tool, ui/conversation/task, ui/conversation/agent-step-timeline, ui/conversation/tool-approval, ui/local-first/network-badge, ui/local-first/provider-fallback-badge, ui/local-first/provider-badge, ui/results/confidence-score-badge, ui/results/error-alert, ui/security-privacy/lock-status-badge, ui/devtools/inference-queue-monitor, ui/devtools/event-log-viewer | status/inspection patterns that a host-side block already renders |
+| not-applicable | ui/lib/utils, ui/lib/use-environment, ui/local-first/device-badge, ui/artifacts/artifact, ui/artifacts/data-table-artifact, ui/artifacts/chart-artifact, ui/artifacts/code-diff-viewer, ui/audio/waveform-activity-bars, ui/audio/voice-picker, ui/audio/streaming-speech-panel, ui/audio/voice-comparison-panel, ui/audio/transcribed-note-card, ui/audio/voice-orb, ui/audio/voice-button, … (+109) | on-device AI surface (audio, vision, chat, model or vector tools); CodeMCP has no such feature |
+| blocked | ui/lib/browser-utils | performs network requests |
+| blocked | ui/conversation/loader, ui/conversation/source-citation-list, ui/media-vision/image-processing-overlay, ui/media-vision/image-result-gallery, ui/results/redacted-text-display | injects a <style> element (CSP) |
+| blocked | ui/conversation/code-block | injects HTML/a <style> element (CSP) |
+| blocked | ui/blocks/chat | uses eval/new Function; needs Next.js; contains remote URLs |
+| blocked | ui/blocks/agents/research-agent | uses eval/new Function |
+| blocked | ui/blocks/device/gguf-explorer, ui/blocks/knowledge/semantic-search | contains remote URLs |
+
+## @evilcharts
+
+| Status | Items | Where used / reason |
+| --- | --- | --- |
+| used | recharts-chart | evilcharts/recharts-pie-chart.tsx (container): adopted |
+| used | recharts-tooltip | evilcharts/recharts-pie-chart.tsx (hover tooltip): adopted |
+| used | recharts-legend, recharts-background | evilcharts/recharts-pie-chart.tsx: adopted |
+| used | recharts-pie-chart | webview/control-center/chart-blocks.tsx (`chart` donut block): Activity page, how the loaded calls ended: adopted |
+| applicable-alternative | recharts-dot, recharts-brush, recharts-area-chart, recharts-line-chart, recharts-bar-chart, recharts-radial-chart | same engine as the adopted pie chart; add when the host sends a time series |
+| not-applicable | echarts-chart, echarts-tooltip, echarts-legend, echarts-dot, echarts-brush, recharts-composed-chart, recharts-radar-chart, recharts-sankey-chart, recharts-heatmap-chart | chart variant or demo (`ex-*` block) of the same engine |
+| not-applicable | ex-hover-highlight-echarts-area-chart, ex-echarts-area-chart, ex-svg-renderer-echarts-area-chart, ex-brush-echarts-area-chart, ex-buffer-echarts-area-chart, ex-hover-reveal-echarts-area-chart, ex-animated-dashed-stroke-echarts-area-chart, ex-bump-curve-type-echarts-area-chart, ex-dashed-stroke-echarts-area-chart, ex-default-type-echarts-area-chart, ex-dotted-area-variant-echarts-area-chart, ex-expanded-type-echarts-area-chart, ex-gradient-area-variant-echarts-area-chart, ex-gradient-colors-echarts-area-chart, … (+259) | example/demo of a catalogue item |
+| blocked | echarts-area-chart, echarts-line-chart, echarts-bar-chart, echarts-composed-chart, echarts-radar-chart, echarts-pie-chart, echarts-radial-chart, echarts-sankey-chart, echarts-heatmap-chart | injects HTML/a <style> element (CSP); injects a <style> element (CSP) |
