@@ -1,0 +1,40 @@
+[package]
+name = "codemcp-telegram"
+description = "Telegram Bot API client, private-chat ingress filter, long-poll supervisor and pairing/account store for the CodeMCP gateway"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+repository.workspace = true
+rust-version.workspace = true
+
+[features]
+# A labelled in-process fake of the Telegram Bot API (tests only; never a product dependency).
+fake = ["dep:axum"]
+
+[dependencies]
+serde.workspace = true
+serde_json.workspace = true
+thiserror.workspace = true
+tokio = { version = "1", features = ["rt", "macros", "time", "sync", "net"] }
+tokio-util = { version = "0.7", default-features = false }
+reqwest = { version = "0.13", default-features = false, features = ["rustls", "json"] }
+rusqlite = { version = "0.43", features = ["bundled"] }
+sha2 = "0.11"
+getrandom = "0.4"
+subtle = "2"
+qrcode = { version = "0.14", default-features = false, features = ["svg"] }
+axum = { version = "0.8", default-features = false, features = ["http1", "tokio", "json", "query"], optional = true }
+
+[dev-dependencies]
+tokio = { version = "1", features = ["rt-multi-thread", "macros", "time", "sync", "net"] }
+axum = { version = "0.8", default-features = false, features = ["http1", "tokio", "json", "query"] }
+tempfile = "3"
+
+[lints]
+workspace = true
+
+[[bin]]
+name = "fake-telegram"
+path = "src/bin/fake_telegram.rs"
+required-features = ["fake"]
+test = false
