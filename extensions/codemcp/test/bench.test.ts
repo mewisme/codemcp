@@ -29,7 +29,7 @@ import { fakeEditor, uriOf, type OpenDocs } from "./support/fake-editor.js";
 
 const enabled = process.env.CODEMCP_BENCH === "1";
 const here = dirname(fileURLToPath(import.meta.url));
-const native = enabled ? loadNative(resolve(here, ".."), join(tmpdir(), "cm-bench-native-stage"), { componentVersion: "0.1.0", protocolVersion: PROTOCOL_VERSION }, { load: (f) => createRequire(import.meta.url)(f) as unknown, platform: process.platform, arch: process.arch }).api : undefined;
+const native = enabled ? loadNative(resolve(here, ".."), join(tmpdir(), "cm-bench-native-stage"), { componentVersion: (createRequire(import.meta.url)(resolve(here, "..", "package.json")) as { version: string }).version, protocolVersion: PROTOCOL_VERSION }, { load: (f) => createRequire(import.meta.url)(f) as unknown, platform: process.platform, arch: process.arch }).api : undefined;
 const FILES = Number(process.env.CODEMCP_BENCH_FILES ?? 400);
 const LINES = 200;
 let base: string;

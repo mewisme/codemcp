@@ -9,7 +9,7 @@ import { astOf } from "../src/workspace/ast.js";
 import { loadNative } from "../src/workspace/native.js";
 
 const here = dirname(fileURLToPath(import.meta.url));
-const api = loadNative(resolve(here, ".."), join(tmpdir(), "cm-astcache-native-stage"), { componentVersion: "0.1.0", protocolVersion: PROTOCOL_VERSION }, { load: (f) => createRequire(import.meta.url)(f) as unknown, platform: process.platform, arch: process.arch }).api;
+const api = loadNative(resolve(here, ".."), join(tmpdir(), "cm-astcache-native-stage"), { componentVersion: (createRequire(import.meta.url)(resolve(here, "..", "package.json")) as { version: string }).version, protocolVersion: PROTOCOL_VERSION }, { load: (f) => createRequire(import.meta.url)(f) as unknown, platform: process.platform, arch: process.arch }).api;
 
 const src = (n: number): string => Array.from({ length: n }, (_, i) => `export function f${i}(a: number) {\r\n  return old(${i}, a) + old(a, "é😀");\r\n}\r\n`).join("");
 

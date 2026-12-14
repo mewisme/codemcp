@@ -25,7 +25,7 @@ import { fakeEditor, uriOf } from "./support/fake-editor.js";
 vi.setConfig({ testTimeout: 60_000, hookTimeout: 60_000 });
 
 const here = dirname(fileURLToPath(import.meta.url));
-const native = loadNative(resolve(here, ".."), join(tmpdir(), "cm-changes-native-stage"), { componentVersion: "0.1.0", protocolVersion: PROTOCOL_VERSION }, { load: (f) => createRequire(import.meta.url)(f) as unknown, platform: process.platform, arch: process.arch }).api;
+const native = loadNative(resolve(here, ".."), join(tmpdir(), "cm-changes-native-stage"), { componentVersion: (createRequire(import.meta.url)(resolve(here, "..", "package.json")) as { version: string }).version, protocolVersion: PROTOCOL_VERSION }, { load: (f) => createRequire(import.meta.url)(f) as unknown, platform: process.platform, arch: process.arch }).api;
 
 let base: string;
 let repo: string;
