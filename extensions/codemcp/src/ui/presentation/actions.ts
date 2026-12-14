@@ -6,7 +6,7 @@ export const ROUTES = ["overview", "operations", "permissions", "connections", "
 export type Route = (typeof ROUTES)[number];
 export const isRoute = (v: unknown): v is Route => typeof v === "string" && (ROUTES as readonly string[]).includes(v);
 
-export type TargetKind = "agent" | "provider" | "operation" | "mode" | "authMode" | "grant" | "managedAgent" | "change" | "asset" | "kernel" | "log" | "tracePayload" | "tgRequest" | "tgAccount" | "tgAccountRole" | "tgAccountCap" | "tgFeature" | "tgNotifyEvent" | "tgNotifyLevel" | "tgNotifyMode";
+export type TargetKind = "agent" | "provider" | "operation" | "mode" | "authMode" | "grant" | "managedAgent" | "change" | "asset" | "kernel" | "log" | "tracePayload" | "tgRequest" | "tgAccount" | "tgAccountRole" | "tgAccountCap" | "tgFeature" | "tgLanguage" | "tgNotifyEvent" | "tgNotifyLevel" | "tgNotifyMode";
 /** The permission presets the gateway knows (`policy.get` lists the same ids); a button may name only one of these. */
 export const MODE_IDS = ["read_only", "ask", "auto_execute", "trusted_workspace", "full_control"] as const;
 export type ModeId = (typeof MODE_IDS)[number];
@@ -92,6 +92,7 @@ export const ACTIONS = {
   "telegram.pairing.regenerate": cmd("codemcp.telegram.pairing.regenerate"),
   "telegram.pairing.cancel": cmd("codemcp.telegram.pairing.cancel"),
   "telegram.pairing.openTelegram": cmd("codemcp.telegram.pairing.openTelegram"),
+  "telegram.language.set": cmd("codemcp.telegram.language.set", "tgLanguage"),
   "telegram.pairing.allow": cmd("codemcp.telegram.pairing.allow"),
   "telegram.pairing.disallow": cmd("codemcp.telegram.pairing.disallow"),
   "telegram.review": cmd("codemcp.telegram.review", "tgRequest"),

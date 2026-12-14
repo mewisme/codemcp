@@ -7,7 +7,7 @@ mod common;
 use codemcp_gateway::run::{Running, StartOptions, start_with};
 use codemcp_gateway::telegram::TelegramSeams;
 use codemcp_protocol::ErrorCode;
-use codemcp_telegram::fake::FakeTelegram;
+use codemcp_telegram::fake::{FakeTelegram, SentMessage};
 use common::{Client, cfg, ok_responder, temp_state_dir};
 use serde_json::{Value, json};
 use std::path::{Path, PathBuf};
@@ -23,6 +23,8 @@ fn seams(base: &str) -> TelegramSeams {
         supervise_ms: Some(150),
         watch_ms: Some(100),
         backoff_ms: Some((50, 200)),
+        rate_max: Some(200),
+        live_ms: Some(200),
     }
 }
 
@@ -152,6 +154,43 @@ impl Rig {
             .filter(|m| m.chat_id == chat)
             .map(|m| m.text)
             .collect()
+    }
+
+    /// The newest message the bot has in `chat` (edits are visible: a message keeps its id).
+    fn last_message(&self, chat: i64) -> Option<SentMessage> {
+        self.fake
+            .sent_messages()
+            .into_iter()
+            .rfind(|m| m.chat_id == chat)
+    }
+
+    fn message(&self, chat: i64, id: i64) -> Option<SentMessage> {
+        self.fake
+            .sent_messages()
+            .into_iter()
+            .find(|m| m.chat_id == chat && m.message_id == id)
+    }
+
+    /// Presses a button of message `id` as `user`; returns the callback id used.
+    fn press(&self, user: i64, id: i64, data: &str) -> String {
+        static N: std::sync::atomic::AtomicU32 = std::sync::atomic::AtomicU32::new(0);
+        let cb = format!("cb-{}", N.fetch_add(1, std::sync::atomic::Ordering::SeqCst));
+        self.fake.push_callback_on(user, &cb, data, id);
+        cb
+    }
+
+    async fn answered(&self, cb: &str) -> codemcp_telegram::fake::AnsweredCallback {
+        let cb = cb.to_owned();
+        until("the button to be answered", || {
+            let cb = cb.clone();
+            async move { self.fake.answered_callbacks().iter().any(|a| a.id == cb) }
+        })
+        .await;
+        self.fake
+            .answered_callbacks()
+            .into_iter()
+            .find(|a| a.id == cb)
+            .unwrap()
     }
 
     async fn says(&self, chat: i64, needle: &str) {
@@ -428,7 +467,7 @@ async fn commands_follow_the_registry_and_policy_changes_apply_at_once() {
 
     // Off by default: /approvals and /stop are refused; Telegram cannot enable them.
     r.fake.push_private_message(111, "/approvals");
-    r.says(111, "disabled").await;
+    r.says(111, "Not enabled").await;
     r.fake.push_private_message(111, "/settings");
     r.says(111, "managed from the CodeMCP Telegram page").await;
 
@@ -463,7 +502,7 @@ async fn commands_follow_the_registry_and_policy_changes_apply_at_once() {
         r.texts_to(111)
             .await
             .iter()
-            .filter(|t| t.contains("disabled"))
+            .filter(|t| t.contains("Not enabled"))
             .count()
             >= 2
     })
@@ -475,7 +514,7 @@ async fn commands_follow_the_registry_and_policy_changes_apply_at_once() {
     )
     .await;
     r.fake.push_private_message(111, "/approvals");
-    r.says(111, "No approvals are waiting").await;
+    r.says(111, "Nothing is waiting for a decision").await;
 
     // Disable takes effect on the very next message; revoke removes the pairing.
     ok(
@@ -771,7 +810,7 @@ async fn stop_needs_permission_a_workspace_and_a_live_single_use_button() {
     .await;
     // A viewer cannot use it even with the feature on.
     r.fake.push_private_message(111, "/stop");
-    r.says(111, "disabled").await;
+    r.says(111, "Not enabled").await;
     ok(
         &r.w1,
         "telegram.accounts.update",
@@ -780,25 +819,471 @@ async fn stop_needs_permission_a_workspace_and_a_live_single_use_button() {
     .await;
     // No active workspace: nothing to stop, and no button is offered.
     r.fake.push_private_message(111, "/stop");
-    r.says(111, "No workspace is active").await;
+    r.says(111, "Nothing is running that can be stopped").await;
     // A forged or stale button does nothing and is answered as expired.
-    r.fake
-        .push_callback(111, "cb-forged", "stop:forgedforgedforged");
-    until("callback answered", || async {
-        !r.fake.answered_callbacks().is_empty()
-    })
-    .await;
+    let forged = r.press(111, 1, "x:forgedforgedforged");
+    let a = r.answered(&forged).await;
+    assert!(a.text.as_deref().unwrap_or("").contains("expired"), "{a:?}");
+    // Someone who is not paired cannot press anything: the press is answered with an alert, nothing is edited.
+    let sent_before = r.fake.sent_messages().len();
+    let stranger = r.press(999, 1, "n:st");
+    let a = r.answered(&stranger).await;
+    assert!(a.alert, "{a:?}");
     assert!(
-        r.fake.answered_callbacks()[0]
-            .text
-            .as_deref()
-            .unwrap_or("")
-            .contains("expired")
+        a.text.as_deref().unwrap_or("").contains("not paired"),
+        "{a:?}"
     );
-    // Someone who is not paired cannot press anything.
-    r.fake.push_callback(999, "cb-stranger", "stop:whatever");
     r.fake.push_private_message(999, "/status");
     r.says(999, "not paired").await;
-    assert_eq!(r.fake.answered_callbacks().len(), 1);
+    assert_eq!(
+        r.fake
+            .sent_messages()
+            .iter()
+            .filter(|m| m.chat_id == 999)
+            .count(),
+        1
+    );
+    assert!(r.fake.sent_messages().len() >= sent_before);
+    r.stop();
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn the_bot_speaks_the_configured_language_not_the_telegram_users() {
+    let r = rig("tg-lang").await;
+    // First initialisation from the editor's language fills the unset language.
+    let s = ok(
+        &r.w1,
+        "telegram.configure",
+        json!({"languageDefault": "vi-VN"}),
+    )
+    .await;
+    assert_eq!(s["language"], "vi");
+    // A later default never overrides what is set.
+    let s = ok(
+        &r.w1,
+        "telegram.configure",
+        json!({"languageDefault": "en"}),
+    )
+    .await;
+    assert_eq!(s["language"], "vi");
+    r.pair(111).await;
+    r.fake.push_private_message(111, "/nonsense");
+    r.says(111, "Mình chỉ hiểu lệnh").await;
+    // An explicit choice wins, and only English and Vietnamese exist.
+    let s = ok(&r.w1, "telegram.configure", json!({"language": "en"})).await;
+    assert_eq!(s["language"], "en");
+    r.fake.push_private_message(111, "/nonsense");
+    r.says(111, "I only understand commands").await;
+    err(&r.w1, "telegram.configure", json!({"language": "fr"})).await;
+    r.stop();
+}
+
+/// The data of the first button whose label contains `label`.
+fn button(m: &SentMessage, label: &str) -> Option<String> {
+    buttons(m)
+        .into_iter()
+        .find(|b| b["text"].as_str().is_some_and(|t| t.contains(label)))
+        .and_then(|b| b["callback_data"].as_str().map(str::to_owned))
+}
+
+fn buttons(m: &SentMessage) -> Vec<Value> {
+    m.reply_markup
+        .as_ref()
+        .and_then(|k| k["inline_keyboard"].as_array())
+        .map(|rows| {
+            rows.iter()
+                .flat_map(|r| r.as_array().unwrap().clone())
+                .collect()
+        })
+        .unwrap_or_default()
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn the_menu_is_one_message_that_navigates_by_editing_itself() {
+    let r = rig("tg-nav").await;
+    r.pair(111).await;
+    // The welcome after pairing is already the menu.
+    r.says(111, "CodeMCP").await;
+    r.fake.push_private_message(111, "/menu");
+    // The welcome and the answer to /menu are both home screens.
+    until("the menu", || async {
+        r.fake
+            .sent_messages()
+            .iter()
+            .filter(|m| m.chat_id == 111 && m.text.contains("Pick something"))
+            .count()
+            >= 2
+    })
+    .await;
+    let home = r.last_message(111).unwrap();
+    assert_eq!(home.parse_mode.as_deref(), Some("HTML"));
+    // Only what a viewer may use is offered: no approvals, usage or stop.
+    assert!(button(&home, "Approvals").is_none());
+    assert!(button(&home, "Usage").is_none());
+    assert!(button(&home, "Stop").is_none());
+    let count = r.fake.sent_messages().len();
+
+    // Status replaces the same message; the keyboard leads back.
+    let cb = r.press(111, home.message_id, &button(&home, "Status").unwrap());
+    r.answered(&cb).await;
+    let status = r.message(111, home.message_id).unwrap();
+    assert!(status.text.contains("CodeMCP status"), "{}", status.text);
+    assert_eq!(status.parse_mode.as_deref(), Some("HTML"));
+    assert_eq!(
+        r.fake.sent_messages().len(),
+        count,
+        "navigation must edit, not send"
+    );
+    let cb = r.press(111, home.message_id, &button(&status, "Menu").unwrap());
+    r.answered(&cb).await;
+    assert!(
+        r.message(111, home.message_id)
+            .unwrap()
+            .text
+            .contains("Pick something")
+    );
+    // Refreshing a screen that did not change is a quiet success, not an error.
+    let cb = r.press(111, home.message_id, "n:ws");
+    let a = r.answered(&cb).await;
+    assert!(!a.alert);
+    r.stop();
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_button_for_something_not_enabled_does_nothing() {
+    let r = rig("tg-forged").await;
+    r.pair(111).await;
+    r.fake.push_private_message(111, "/menu");
+    until("the menu", || async {
+        r.last_message(111)
+            .is_some_and(|m| m.text.contains("Pick something"))
+    })
+    .await;
+    let home = r.last_message(111).unwrap();
+    let before = home.text.clone();
+    for forged in [
+        "n:ap", "n:us", "n:ac", "n:hl", "n:sp", "o:rc", "z:zzz", "x:nope",
+    ] {
+        let cb = r.press(111, home.message_id, forged);
+        let a = r.answered(&cb).await;
+        assert!(a.text.is_some(), "{forged}: {a:?}");
+    }
+    assert_eq!(r.message(111, home.message_id).unwrap().text, before);
+    // Unknown and malformed data are refused without effect.
+    let cb = r.press(111, home.message_id, "garbage");
+    assert!(r.answered(&cb).await.text.unwrap().contains("Unknown"));
+    let cb = r.press(111, home.message_id, "n:zz");
+    assert!(r.answered(&cb).await.text.unwrap().contains("Unknown"));
+    r.stop();
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn every_screen_renders_valid_html_within_telegrams_limits() {
+    let r = rig("tg-screens").await;
+    let account = r.pair(111).await;
+    assert_eq!(account["role"], "viewer");
+    for id in [
+        "approvals.list",
+        "monitoring.connections",
+        "monitoring.recent",
+        "monitoring.usage",
+        "monitoring.health",
+        "telegram.accounts",
+        "operations.stop",
+        "agents.cancel",
+    ] {
+        ok(
+            &r.w1,
+            "telegram.features.set",
+            json!({"id": id, "enabled": true, "confirm": true}),
+        )
+        .await;
+    }
+    ok(
+        &r.w1,
+        "telegram.accounts.update",
+        json!({"userId": "111", "role": "owner", "overrides": {
+            "approvals.list": true, "monitoring.connections": true, "monitoring.recent": true,
+            "monitoring.usage": true, "monitoring.health": true, "telegram.accounts": true,
+            "operations.stop": true, "agents.cancel": true}}),
+    )
+    .await;
+    r.fake.push_private_message(111, "/menu");
+    until("the owner menu", || async {
+        r.last_message(111)
+            .is_some_and(|m| m.text.contains("Pick something") && button(&m, "Usage").is_some())
+    })
+    .await;
+    let home = r.last_message(111).unwrap();
+    // The owner sees every screen on the home keyboard.
+    for label in [
+        "Status",
+        "Workspace",
+        "Agents",
+        "Operations",
+        "Approvals",
+        "Recent",
+        "Usage",
+        "Connections",
+        "Health",
+        "Accounts",
+        "Notifications",
+        "Me",
+    ] {
+        assert!(button(&home, label).is_some(), "home lacks {label}");
+    }
+    for code in [
+        "h",
+        "st",
+        "ws",
+        "ag",
+        "op",
+        "ap",
+        "sp",
+        "rc",
+        "us",
+        "cn",
+        "hl",
+        "ac",
+        "me",
+        "nt",
+        "hp",
+        "hp:status",
+        "hp:stop",
+        "hp:nothing",
+        "a:missing",
+        "ag:3",
+    ] {
+        let cb = r.press(111, home.message_id, &format!("n:{code}"));
+        let a = r.answered(&cb).await;
+        assert!(!a.alert, "{code}: {a:?}");
+        let m = r.message(111, home.message_id).unwrap();
+        assert_eq!(
+            m.parse_mode.as_deref(),
+            Some("HTML"),
+            "{code} fell back to plain text"
+        );
+        assert!(m.text.chars().count() <= 4096, "{code} is too long");
+        assert!(!m.text.is_empty());
+        for b in buttons(&m) {
+            let text = b["text"].as_str().unwrap();
+            assert!(
+                !text.is_empty() && text.chars().count() <= 64,
+                "{code}: {text:?}"
+            );
+            if let Some(d) = b["callback_data"].as_str() {
+                assert!(d.len() <= 64, "{code}: {d:?}");
+            }
+        }
+        // Every screen has a way back.
+        if code != "h" {
+            assert!(
+                buttons(&m).iter().any(|b| {
+                    b["callback_data"]
+                        .as_str()
+                        .is_some_and(|d| d == "n:h" || d.starts_with("n:ag") || d == "n:hp")
+                }),
+                "{code} is a dead end"
+            );
+        }
+    }
+    // /ping, /me and /help <command> answer as new messages.
+    for (cmd, needle) in [
+        ("/ping", "Pong"),
+        ("/me", "Your account"),
+        ("/help status", "/status"),
+    ] {
+        r.fake.push_private_message(111, cmd);
+        r.says(111, needle).await;
+    }
+    r.stop();
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn each_chat_gets_a_command_list_in_the_bots_language_that_follows_permissions() {
+    let r = rig("tg-menu").await;
+    // Everyone who is not paired sees /start and /help, and the profile says what the bot is.
+    until("default commands", || async {
+        r.fake
+            .set_commands()
+            .iter()
+            .any(|c| c.scope == "all_private_chats")
+    })
+    .await;
+    until("profile texts", || async {
+        let calls = r.fake.recorded_calls();
+        calls.iter().any(|(m, _)| m == "setMyDescription")
+            && calls.iter().any(|(m, _)| m == "setMyShortDescription")
+    })
+    .await;
+    r.pair(111).await;
+    let latest = |r: &Rig| {
+        r.fake
+            .set_commands()
+            .into_iter()
+            .rfind(|c| c.scope == "chat" && c.chat_id == 111)
+    };
+    until("the chat list", || async { latest(&r).is_some() }).await;
+    let list = latest(&r).unwrap();
+    let names: Vec<&str> = list.commands.iter().map(|c| c.0.as_str()).collect();
+    assert!(names.contains(&"menu") && names.contains(&"status") && names.contains(&"help"));
+    assert!(
+        !names.contains(&"approvals") && !names.contains(&"stop"),
+        "{names:?}"
+    );
+    assert!(list.commands.iter().all(|c| c.1.chars().count() >= 3));
+    assert!(
+        r.fake
+            .recorded_calls()
+            .iter()
+            .any(|(m, a)| m == "setChatMenuButton" && a["chat_id"] == 111)
+    );
+    // Turning a capability on adds the command without any restart.
+    ok(
+        &r.w1,
+        "telegram.features.set",
+        json!({"id": "approvals.list", "enabled": true, "confirm": true}),
+    )
+    .await;
+    ok(
+        &r.w1,
+        "telegram.accounts.update",
+        json!({"userId": "111", "role": "operator", "overrides": {"approvals.list": true}}),
+    )
+    .await;
+    until("approvals added", || async {
+        latest(&r).is_some_and(|c| c.commands.iter().any(|c| c.0 == "approvals"))
+    })
+    .await;
+    // The language of the descriptions follows the bot language.
+    ok(&r.w1, "telegram.configure", json!({"language": "vi"})).await;
+    until("vietnamese descriptions", || async {
+        latest(&r).is_some_and(|c| {
+            c.commands
+                .iter()
+                .any(|c| c.0 == "status" && c.1.contains("Tổng quan"))
+        })
+    })
+    .await;
+    // A disabled account loses its list so it falls back to the default one.
+    ok(
+        &r.w1,
+        "telegram.accounts.disable",
+        json!({"userId": "111", "disabled": true}),
+    )
+    .await;
+    until("list removed", || async {
+        r.fake
+            .recorded_calls()
+            .iter()
+            .any(|(m, a)| m == "deleteMyCommands" && a["scope"]["chat_id"] == 111)
+    })
+    .await;
+    r.stop();
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn pausing_silences_ordinary_notices_but_never_security_notices() {
+    let r = rig("tg-pause").await;
+    r.pair(111).await;
+    r.fake.push_private_message(111, "/notify");
+    until("the notification page", || async {
+        r.last_message(111)
+            .is_some_and(|m| m.text.contains("Notifications"))
+    })
+    .await;
+    let page = r.last_message(111).unwrap();
+    let pause = button(&page, "1 h").unwrap();
+    let cb = r.press(111, page.message_id, &pause);
+    r.answered(&cb).await;
+    let page = r.message(111, page.message_id).unwrap();
+    assert!(page.text.contains("Paused"), "{}", page.text);
+    assert!(button(&page, "Resume").is_some());
+    // An editor window appearing is an ordinary notice: it is held back while paused...
+    let before = r.texts_to(111).await.len();
+    let w3 = Client::connect(&r.dir, "w3", ok_responder()).await;
+    tokio::time::sleep(Duration::from_millis(1500)).await;
+    assert_eq!(
+        r.texts_to(111).await.len(),
+        before,
+        "a paused account was notified"
+    );
+    // ...but a pairing request is a security notice and still arrives.
+    let code = r.new_code().await;
+    r.fake.push_private_message(222, &format!("/start {code}"));
+    r.says(111, "asked to pair").await;
+    let note = r
+        .fake
+        .sent_messages()
+        .into_iter()
+        .find(|m| m.chat_id == 111 && m.text.contains("asked to pair"))
+        .unwrap();
+    assert_eq!(note.parse_mode.as_deref(), Some("HTML"));
+    assert!(note.text.starts_with("<b>"), "{}", note.text);
+    // Security notices carry no "pause" shortcut.
+    assert!(button(&note, "Pause").is_none());
+    // Resume from the page.
+    let cb = r.press(111, page.message_id, "z:off");
+    r.answered(&cb).await;
+    assert!(
+        r.message(111, page.message_id)
+            .unwrap()
+            .text
+            .contains("On.")
+    );
+    w3.close();
+    r.stop();
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_live_message_refreshes_itself_until_the_person_navigates() {
+    let r = rig("tg-live").await;
+    r.pair(111).await;
+    r.fake.push_private_message(111, "/status");
+    until("the status screen", || async {
+        r.last_message(111)
+            .is_some_and(|m| m.text.contains("CodeMCP status") && button(&m, "Live").is_some())
+    })
+    .await;
+    let page = r.last_message(111).unwrap();
+    let start = button(&page, "Live").unwrap();
+    assert_eq!(start, "l:st");
+    let cb = r.press(111, page.message_id, &start);
+    assert!(r.answered(&cb).await.text.unwrap().contains("Live"));
+    // The same message gains a way to stop, and its time stamp keeps moving.
+    until("live keyboard", || async {
+        r.message(111, page.message_id)
+            .is_some_and(|m| button(&m, "Stop live").is_some() && m.text.contains("Live"))
+    })
+    .await;
+    let first = r.message(111, page.message_id).unwrap().text;
+    until("a refresh", || async {
+        r.message(111, page.message_id)
+            .is_some_and(|m| m.text != first)
+    })
+    .await;
+    let count = r.fake.sent_messages().len();
+    // A tap on "Stop live" is ordinary navigation: the refreshing ends and the keyboard is the normal one.
+    let stop = button(&r.message(111, page.message_id).unwrap(), "Stop live").unwrap();
+    let cb = r.press(111, page.message_id, &stop);
+    r.answered(&cb).await;
+    until("normal keyboard", || async {
+        r.message(111, page.message_id)
+            .is_some_and(|m| button(&m, "Stop live").is_none() && button(&m, "Live").is_some())
+    })
+    .await;
+    tokio::time::sleep(Duration::from_millis(900)).await;
+    let settled = r.message(111, page.message_id).unwrap();
+    tokio::time::sleep(Duration::from_millis(900)).await;
+    assert_eq!(r.message(111, page.message_id).unwrap().text, settled.text);
+    assert!(button(&settled, "Stop live").is_none());
+    assert_eq!(
+        r.fake.sent_messages().len(),
+        count,
+        "live refreshing must edit, never send"
+    );
+    // A screen that cannot be live refuses the button.
+    let cb = r.press(111, page.message_id, "l:me");
+    assert!(r.answered(&cb).await.text.unwrap().contains("Unknown"));
     r.stop();
 }

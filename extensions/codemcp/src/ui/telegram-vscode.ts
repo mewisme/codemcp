@@ -7,7 +7,7 @@ import { openThemedPage } from "./approval-vscode.js";
 import { confirmPick, vscodeFlowUi } from "./flow-vscode.js";
 import {
   cancelCode, configureToken, generateCode, openBotFather, openTelegram, reconnect, regenerateCode, removeToken, removeWebhook, reviewRequest, revokeAccount,
-  setEnabled, setLevel, setMode, setPairingAllowed, setQuietHours, setRole, testConnection, toggleCapability, toggleEnabled, toggleEvent, toggleFeature, toggleNotifications,
+  setEnabled, setLanguage, setLevel, setMode, setPairingAllowed, setQuietHours, setRole, testConnection, toggleCapability, toggleEnabled, toggleEvent, toggleFeature, toggleNotifications,
   failureText, type TelegramFlowDeps, type TelegramFlowUi,
 } from "./telegram-flow.js";
 import { reviewHtml, type ReviewUi } from "./telegram-review.js";
@@ -70,6 +70,7 @@ export function registerTelegramCommands(d: TelegramFlowDeps): vscode.Disposable
     reg("pairing.regenerate", guard(tr("create a new pairing code"), () => regenerateCode(d))),
     reg("pairing.cancel", guard(tr("cancel the pairing code"), () => cancelCode(d))),
     reg("pairing.openTelegram", guard(tr("open Telegram"), () => openTelegram(d))),
+    reg("language.set", withId(tr("change the bot language"), (l) => setLanguage(d, l))),
     reg("pairing.allow", guard(tr("allow new pairing"), () => setPairingAllowed(d, true))),
     reg("pairing.disallow", guard(tr("stop new pairing"), () => setPairingAllowed(d, false))),
     reg("review", withId(tr("review the pairing request"), (id) => reviewRequest(d, id))),

@@ -370,6 +370,7 @@ fn revoke_removes_access_overrides_prefs_and_queued_messages() {
         level: NotifyLevel::Standard,
         mode: NotifyMode::Immediate,
         quiet_hours: None,
+        snoozed_until_ms: None,
     };
     s.set_prefs(BOT, 1, &prefs).unwrap();
     assert_eq!(s.prefs(BOT, 1).unwrap(), Some(prefs));
@@ -622,12 +623,12 @@ fn migration_sets_version_and_reopen_is_a_noop() {
             .query_row("PRAGMA user_version", [], |r| r.get(0))
             .unwrap()
     };
-    assert_eq!(version(&path), 1);
+    assert_eq!(version(&path), 2);
     let s = Store::open(&path).unwrap();
     let st = s.settings().unwrap();
     assert!(st.enabled);
     assert_eq!(st.revision, 1);
-    assert_eq!(version(&path), 1);
+    assert_eq!(version(&path), 2);
     drop(s);
     let c = rusqlite::Connection::open(&path).unwrap();
     c.pragma_update(None, "user_version", 99).unwrap();
@@ -636,6 +637,39 @@ fn migration_sets_version_and_reopen_is_a_noop() {
         Store::open(&path),
         Err(StoreError::UnsupportedVersion(99))
     ));
+}
+
+#[test]
+fn language_is_initialised_once_and_changed_on_purpose() {
+    let dir = tempfile::tempdir().unwrap();
+    let s = Store::open(&dir.path().join("telegram.db")).unwrap();
+    assert_eq!(s.settings().unwrap().language, None);
+    assert!(s.init_language("vi").unwrap());
+    // A later editor language never overrides what is already set.
+    assert!(!s.init_language("en").unwrap());
+    assert_eq!(s.settings().unwrap().language.as_deref(), Some("vi"));
+    s.set_language("en").unwrap();
+    assert_eq!(s.settings().unwrap().language.as_deref(), Some("en"));
+    assert!(s.set_language("fr").is_err());
+    assert!(s.init_language("xx").is_err());
+}
+
+#[test]
+fn a_version_1_database_upgrades_in_place() {
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("telegram.db");
+    let s = Store::open(&path).unwrap();
+    s.set_enabled(true).unwrap();
+    drop(s);
+    let c = rusqlite::Connection::open(&path).unwrap();
+    c.execute_batch("ALTER TABLE settings DROP COLUMN language;")
+        .unwrap();
+    c.pragma_update(None, "user_version", 1).unwrap();
+    drop(c);
+    let s = Store::open(&path).unwrap();
+    let st = s.settings().unwrap();
+    assert!(st.enabled);
+    assert_eq!(st.language, None);
 }
 
 #[test]

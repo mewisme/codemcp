@@ -37,7 +37,7 @@ import { OpenAiTunnel, validateKey, validateTunnelId } from "./tunnel.js";
 import { registerPanels } from "./panels.js";
 import { StatusBar } from "./view.js";
 import { tr } from "../i18n.js";
-import { applyLanguage } from "./language.js";
+import { applyLanguage, displayLanguage } from "./language.js";
 import type { GatewayLink } from "../workspace/eval/bridge.js";
 import { FormHost } from "./forms/host.js";
 import { watchVisualFixture } from "./presentation/fixture.js";
@@ -397,7 +397,13 @@ export async function activateUi(context: vscode.ExtensionContext, workspace: Wo
       void telegramReview.onChanged(ev).catch((err: unknown) => log(`telegram review failed: ${problem(err)}`));
     }),
     coordination.onLink((up) => {
-      if (up) { void telegramCredential.sync().catch((err: unknown) => log(`telegram token sync failed: ${problem(err)}`)); return; }
+      if (up) {
+        void telegramCredential.sync().catch((err: unknown) => log(`telegram token sync failed: ${problem(err)}`));
+        // The bot starts in the language of this extension (`codemcp.language`, else the editor's); the gateway applies it only
+        // while no language was ever set, so a later choice in the Telegram page is never overridden.
+        void telegramClient.configure({ languageDefault: displayLanguage() }).then(() => hooksTelegram.changed?.()).catch((err: unknown) => log(`telegram language init failed: ${problem(err)}`));
+        return;
+      }
       telegramCredential.linkDown();
       pairingFeed.linkDown();
       telegramReview.cancelAll("gateway detached");

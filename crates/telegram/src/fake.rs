@@ -21,6 +21,8 @@ use tokio_util::sync::CancellationToken;
 /// A message the bot sent through the fake.
 #[derive(Debug, Clone, PartialEq)]
 pub struct SentMessage {
+    /// Message id (stable across edits).
+    pub message_id: i64,
     /// Target chat.
     pub chat_id: i64,
     /// Text.
@@ -38,12 +40,18 @@ pub struct AnsweredCallback {
     pub id: String,
     /// Optional notification text.
     pub text: Option<String>,
+    /// Whether it was shown as a modal alert.
+    pub alert: bool,
 }
 
 /// A `setMyCommands` call.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct SetCommands {
-    /// Chat scope.
+    /// Scope type (`chat`, `all_private_chats`).
+    pub scope: String,
+    /// Language the list is restricted to.
+    pub language_code: Option<String>,
+    /// Chat scope (0 for a scope without a chat).
     pub chat_id: i64,
     /// `(command, description)` pairs.
     pub commands: Vec<(String, String)>,
@@ -55,6 +63,8 @@ struct Book {
     sent: Vec<SentMessage>,
     answered: Vec<AnsweredCallback>,
     commands: Vec<SetCommands>,
+    /// Every call of a method the fake only records (`method`, args).
+    recorded: Vec<(String, Value)>,
     failures: HashMap<String, VecDeque<(u16, Value)>>,
     webhook_url: String,
     blocked: HashSet<i64>,
@@ -160,21 +170,87 @@ async fn dispatch(inner: &Inner, method: &str, args: &Value) -> (u16, Value) {
         "sendMessage" => {
             let chat_id = args["chat_id"].as_i64().unwrap_or_default();
             let text = args["text"].as_str().unwrap_or_default().to_owned();
+            let parse_mode = args["parse_mode"].as_str().map(str::to_owned);
+            if parse_mode.as_deref() == Some("HTML") && !html_is_valid(&text) {
+                return envelope_error(
+                    400,
+                    "Bad Request: can't parse entities: unsupported or unbalanced HTML",
+                    None,
+                );
+            }
             let mut st = inner.lock();
             if st.blocked.contains(&chat_id) {
                 return envelope_error(403, "Forbidden: bot was blocked by the user", None);
             }
+            let message_id = inner.next_message_id.fetch_add(1, Ordering::SeqCst);
             st.sent.push(SentMessage {
+                message_id,
                 chat_id,
                 text: text.clone(),
-                parse_mode: args["parse_mode"].as_str().map(str::to_owned),
+                parse_mode,
                 reply_markup: args.get("reply_markup").cloned(),
             });
             drop(st);
             ok(json!({
-                "message_id": inner.next_message_id.fetch_add(1, Ordering::SeqCst),
+                "message_id": message_id,
                 "date": 0, "chat": {"id": chat_id, "type": "private"}, "text": text
             }))
+        }
+        "editMessageText" => {
+            let chat_id = args["chat_id"].as_i64().unwrap_or_default();
+            let message_id = args["message_id"].as_i64().unwrap_or_default();
+            let text = args["text"].as_str().unwrap_or_default().to_owned();
+            let parse_mode = args["parse_mode"].as_str().map(str::to_owned);
+            if parse_mode.as_deref() == Some("HTML") && !html_is_valid(&text) {
+                return envelope_error(
+                    400,
+                    "Bad Request: can't parse entities: unsupported or unbalanced HTML",
+                    None,
+                );
+            }
+            let markup = args.get("reply_markup").cloned();
+            let mut st = inner.lock();
+            let Some(m) = st
+                .sent
+                .iter_mut()
+                .find(|m| m.chat_id == chat_id && m.message_id == message_id)
+            else {
+                return envelope_error(400, "Bad Request: message to edit not found", None);
+            };
+            if m.text == text && m.reply_markup == markup {
+                return envelope_error(
+                    400,
+                    "Bad Request: message is not modified: specified new message content and reply markup are exactly the same as a current content and reply markup of the message",
+                    None,
+                );
+            }
+            m.text = text;
+            m.parse_mode = parse_mode;
+            m.reply_markup = markup;
+            drop(st);
+            ok(
+                json!({"message_id": message_id, "date": 0, "chat": {"id": chat_id, "type": "private"}}),
+            )
+        }
+        "deleteMessage" => {
+            let chat_id = args["chat_id"].as_i64().unwrap_or_default();
+            let message_id = args["message_id"].as_i64().unwrap_or_default();
+            inner
+                .lock()
+                .sent
+                .retain(|m| !(m.chat_id == chat_id && m.message_id == message_id));
+            ok(json!(true))
+        }
+        "sendChatAction"
+        | "deleteMyCommands"
+        | "setChatMenuButton"
+        | "setMyDescription"
+        | "setMyShortDescription" => {
+            inner
+                .lock()
+                .recorded
+                .push((method.to_owned(), args.clone()));
+            ok(json!(true))
         }
         "answerCallbackQuery" => {
             inner.lock().answered.push(AnsweredCallback {
@@ -183,6 +259,7 @@ async fn dispatch(inner: &Inner, method: &str, args: &Value) -> (u16, Value) {
                     .unwrap_or_default()
                     .to_owned(),
                 text: args["text"].as_str().map(str::to_owned),
+                alert: args["show_alert"].as_bool().unwrap_or(false),
             });
             ok(json!(true))
         }
@@ -201,6 +278,11 @@ async fn dispatch(inner: &Inner, method: &str, args: &Value) -> (u16, Value) {
                 })
                 .unwrap_or_default();
             inner.lock().commands.push(SetCommands {
+                scope: args["scope"]["type"]
+                    .as_str()
+                    .unwrap_or("default")
+                    .to_owned(),
+                language_code: args["language_code"].as_str().map(str::to_owned),
                 chat_id: args["scope"]["chat_id"].as_i64().unwrap_or_default(),
                 commands,
             });
@@ -216,6 +298,70 @@ async fn dispatch(inner: &Inner, method: &str, args: &Value) -> (u16, Value) {
         }
         _ => envelope_error(404, "Not Found", None),
     }
+}
+
+/// A strict check of the subset of HTML that Telegram accepts: balanced known tags, no stray `<`, and `&`
+/// only as part of an entity. A message that fails here would be rejected by the real API.
+fn html_is_valid(text: &str) -> bool {
+    const TAGS: [&str; 16] = [
+        "b",
+        "strong",
+        "i",
+        "em",
+        "u",
+        "ins",
+        "s",
+        "strike",
+        "del",
+        "code",
+        "pre",
+        "a",
+        "blockquote",
+        "tg-spoiler",
+        "tg-time",
+        "span",
+    ];
+    let bytes = text.as_bytes();
+    let mut stack: Vec<&str> = Vec::new();
+    let mut i = 0;
+    while i < bytes.len() {
+        match bytes[i] {
+            b'<' => {
+                let Some(end) = text[i..].find('>') else {
+                    return false;
+                };
+                let inner = &text[i + 1..i + end];
+                if let Some(name) = inner.strip_prefix('/') {
+                    if stack.pop() != Some(name) {
+                        return false;
+                    }
+                } else {
+                    let name = inner.split(' ').next().unwrap_or_default();
+                    if !TAGS.contains(&name) {
+                        return false;
+                    }
+                    stack.push(name);
+                }
+                i += end + 1;
+            }
+            b'&' => {
+                let Some(semi) = text[i..].find(';') else {
+                    return false;
+                };
+                let ent = &text[i + 1..i + semi];
+                let known = matches!(ent, "amp" | "lt" | "gt" | "quot")
+                    || ent
+                        .strip_prefix('#')
+                        .is_some_and(|d| !d.is_empty() && d.bytes().all(|b| b.is_ascii_digit()));
+                if !known {
+                    return false;
+                }
+                i += semi + 1;
+            }
+            _ => i += 1,
+        }
+    }
+    stack.is_empty()
 }
 
 async fn get_updates(inner: &Inner, args: &Value) -> (u16, Value) {
@@ -345,16 +491,34 @@ impl FakeTelegram {
         }))
     }
 
-    /// Queues a button press in the user's private chat.
+    /// Queues a button press in the user's private chat (on a message with id 1).
     pub fn push_callback(&self, user_id: i64, callback_id: &str, data: &str) -> i64 {
+        self.push_callback_on(user_id, callback_id, data, 1)
+    }
+
+    /// Queues a button press on the bot message `message_id`.
+    pub fn push_callback_on(
+        &self,
+        user_id: i64,
+        callback_id: &str,
+        data: &str,
+        message_id: i64,
+    ) -> i64 {
         self.push_update(json!({
             "callback_query": {
                 "id": callback_id,
                 "from": {"id": user_id, "is_bot": false, "first_name": "Test"},
-                "message": {"message_id": 1, "date": 0, "chat": {"id": user_id, "type": "private"}},
+                "message": {"message_id": message_id, "date": 0, "chat": {"id": user_id, "type": "private"}},
                 "data": data
             }
         }))
+    }
+
+    /// Calls of the methods the fake only records (`sendChatAction`, `deleteMyCommands`,
+    /// `setChatMenuButton`, `setMyDescription`, `setMyShortDescription`): `(method, arguments)`.
+    #[must_use]
+    pub fn recorded_calls(&self) -> Vec<(String, Value)> {
+        self.inner.lock().recorded.clone()
     }
 
     /// Messages sent by the bot so far.

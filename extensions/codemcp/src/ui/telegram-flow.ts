@@ -13,7 +13,7 @@ import type { TelegramCredential } from "./telegram-credential.js";
 import type { PairingFeed } from "./telegram-pairing.js";
 import type { TelegramReview } from "./telegram-review.js";
 import {
-  BOTFATHER_URL, CAPABILITY_ID, clockText, displayName, localToUtcMin, utcToLocalMin, isAllowedExternal, isLevel, isMode, isRole, shownText, telegramError, USER_ID,
+  BOTFATHER_URL, CAPABILITY_ID, clockText, displayName, localToUtcMin, utcToLocalMin, isAllowedExternal, isBotLanguage, isLevel, isMode, isRole, shownText, telegramError, USER_ID,
   type AccountView, type FeatureView, type NotifyLevel, type NotifyMode, type PairingView, type Role, type TelegramClient,
 } from "./telegram.js";
 import { roleLabel, telegramBadge, capabilityLabel, eventLabel } from "./presentation/telegram-page.js";
@@ -147,6 +147,13 @@ export async function setPairingAllowed(d: TelegramFlowDeps, allowed: boolean): 
   await d.client.configure({ pairingAllowed: allowed });
   await d.refresh(["telegram"]);
   d.ui.info(allowed ? tr("New pairing is allowed. Create a code on the Pairing page.") : tr("New pairing is turned off. Codes that were already created stop working."));
+}
+
+export async function setLanguage(d: TelegramFlowDeps, target: string): Promise<void> {
+  if (!isBotLanguage(target)) throw new ProtocolError("InvalidRequest", "that is not a bot language");
+  await d.client.configure({ language: target });
+  await d.refresh(["telegram"]);
+  d.ui.info(target === "vi" ? tr("The bot now speaks Vietnamese.") : tr("The bot now speaks English."));
 }
 
 // ------------------------------------------------------------------------------------------------ pairing

@@ -611,6 +611,12 @@
         "icon": "$(link-external)"
       },
       {
+        "command": "codemcp.telegram.language.set",
+        "title": "%command.telegram.language.set.title%",
+        "category": "%command.category%",
+        "icon": "$(globe)"
+      },
+      {
         "command": "codemcp.telegram.pairing.allow",
         "title": "%command.telegram.pairing.allow.title%",
         "category": "%command.category%",
@@ -1196,6 +1202,10 @@
         },
         {
           "command": "codemcp.telegram.feature.toggle",
+          "when": "false"
+        },
+        {
+          "command": "codemcp.telegram.language.set",
           "when": "false"
         },
         {

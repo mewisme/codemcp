@@ -11,7 +11,9 @@
 mod admin;
 mod commands;
 mod events;
+mod profile;
 pub mod registry;
+mod ui;
 
 use crate::hub::Hub;
 use codemcp_telegram::api::{ApiError, Client, ParseMode};
@@ -20,7 +22,7 @@ use codemcp_telegram::ingress::{Command, Identity as TgIdentity, Inbound};
 use codemcp_telegram::poller::{
     Cursor, CursorError, Handler, HandlerOutcome, Poller, PollerConfig, PollerHandle, PollerState,
 };
-use codemcp_telegram::store::{Account, AccountStatus, Identity, Store, SubmitOutcome};
+use codemcp_telegram::store::{AccountStatus, Identity, Store, SubmitOutcome};
 use serde_json::{Value, json};
 use std::collections::{HashMap, VecDeque};
 use std::path::Path;
@@ -44,6 +46,10 @@ pub struct TelegramSeams {
     pub watch_ms: Option<u64>,
     /// Backoff bounds in milliseconds.
     pub backoff_ms: Option<(u64, u64)>,
+    /// Inbound messages one account may send per ten seconds.
+    pub rate_max: Option<usize>,
+    /// Milliseconds between two refreshes of a live message.
+    pub live_ms: Option<u64>,
 }
 
 /// Pairing codes live this long.
@@ -51,7 +57,7 @@ pub(crate) const PAIRING_TTL_MS: i64 = 5 * 60 * 1000;
 const REVIEW_TTL_MS: i64 = 10 * 60 * 1000;
 const CALLBACK_TTL_MS: i64 = 2 * 60 * 1000;
 const RATE_WINDOW_MS: i64 = 10_000;
-const RATE_MAX: usize = 12;
+const RATE_MAX: usize = 20;
 const SEND_TIMEOUT: Duration = Duration::from_secs(20);
 
 pub(crate) fn now_ms() -> i64 {
@@ -92,15 +98,37 @@ pub(crate) struct Review {
     pub expires_ms: i64,
 }
 
-pub(crate) struct StopCallback {
+const ALREADY_EN: &str = "This chat is already paired.";
+const ALREADY_VI: &str = "Cuộc trò chuyện này đã được ghép đôi.";
+
+/// What a stop button acts on.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub(crate) enum Target {
+    Operation(String),
+    Agent(String),
+}
+
+/// The step a single-use button performs.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub(crate) enum Act {
+    /// Show the confirmation for `Target`.
+    StopSelect(Target),
+    /// Do it.
+    StopConfirm(Target),
+}
+
+/// A single-use button bound to one account, one chat and a short lifetime.
+pub(crate) struct ActionToken {
     pub user_id: i64,
     pub chat_id: i64,
-    pub operation: String,
+    pub action: Act,
     pub expires_ms: i64,
 }
 
 #[derive(Default)]
 pub(crate) struct Inner {
+    /// The bot's configured message language (`en`/`vi`), mirrored from the store.
+    pub language: Option<String>,
     pub token: Option<String>,
     pub client: Option<Client>,
     pub bot: Option<Bot>,
@@ -111,7 +139,14 @@ pub(crate) struct Inner {
     pub webhook_active: bool,
     pub live: Option<Live>,
     pub reviews: HashMap<i64, Review>,
-    pub callbacks: HashMap<String, StopCallback>,
+    pub callbacks: HashMap<String, ActionToken>,
+    /// Messages that refresh themselves: (chat, message) -> generation of the refreshing task.
+    pub live_views: HashMap<(i64, i64), u64>,
+    pub live_gen: u64,
+    /// Signature of the command list last pushed to each chat, so an unchanged list is not sent again.
+    pub surface: HashMap<i64, u64>,
+    /// Signature of the profile texts and default commands last pushed for the current bot.
+    pub profile_sig: Option<u64>,
     pub rate: HashMap<i64, VecDeque<i64>>,
     pub auth_failed: bool,
     pub watch: events::WatchState,
@@ -125,9 +160,13 @@ pub struct TelegramManager {
     pub(crate) hub: Weak<Hub>,
     pub(crate) store: Option<Arc<Store>>,
     pub(crate) seams: TelegramSeams,
+    /// When the manager (so the gateway) started, in Unix milliseconds.
+    pub(crate) started_ms: i64,
     pub(crate) inner: Mutex<Inner>,
     poller: PollerHandle,
     wake: Notify,
+    /// Wakes the task that pushes command lists and profile texts to Telegram.
+    pub(crate) surface_dirty: Notify,
     reconcile_lock: tokio::sync::Mutex<()>,
     pub(crate) rev: AtomicU64,
     tasks: Mutex<Vec<JoinHandle<()>>>,
@@ -176,23 +215,41 @@ impl TelegramManager {
         let store = Store::open(&state_dir.join("telegram.db"))
             .ok()
             .map(Arc::new);
+        let mut first = Inner {
+            state: "disabled",
+            ..Inner::default()
+        };
         if let Some(s) = &store {
             let _ = s.recover_outbox();
+            first.language = s.settings().ok().and_then(|x| x.language);
         }
         Arc::new(Self {
             hub,
             store,
             seams,
-            inner: Mutex::new(Inner {
-                state: "disabled",
-                ..Inner::default()
-            }),
+            started_ms: now_ms(),
+            inner: Mutex::new(first),
             poller: PollerHandle::new(),
             wake: Notify::new(),
+            surface_dirty: Notify::new(),
             reconcile_lock: tokio::sync::Mutex::new(()),
             rev: AtomicU64::new(1),
             tasks: Mutex::new(Vec::new()),
         })
+    }
+
+    /// The language of the bot's own messages: the one configured in VS Code, else (never set) the language
+    /// the Telegram user reports.
+    pub(crate) fn lang(&self, fallback: Option<&str>) -> Option<String> {
+        self.lock()
+            .language
+            .clone()
+            .or_else(|| fallback.map(str::to_owned))
+    }
+
+    /// Picks the English or Vietnamese text for the configured language.
+    pub(crate) fn t(&self, en: &'static str, vi: &'static str) -> &'static str {
+        format::pick(self.lang(None).as_deref(), en, vi)
     }
 
     pub(crate) fn lock(&self) -> MutexGuard<'_, Inner> {
@@ -219,6 +276,8 @@ impl TelegramManager {
             }
         }));
         let me = Arc::clone(self);
+        t.push(tokio::spawn(async move { me.run_surface().await }));
+        let me = Arc::clone(self);
         t.push(tokio::spawn(async move { me.run_sender().await }));
         let me = Arc::clone(self);
         t.push(tokio::spawn(async move { me.run_watcher().await }));
@@ -242,6 +301,7 @@ impl TelegramManager {
     /// Tells every window that something changed; the windows refetch over IPC.
     pub(crate) fn changed(&self) {
         let rev = self.rev.fetch_add(1, Ordering::SeqCst) + 1;
+        self.surface_dirty.notify_one();
         let Some(hub) = self.hub.upgrade() else {
             return;
         };
@@ -442,7 +502,10 @@ impl TelegramManager {
                             "Telegram rejected the bot token",
                         );
                     }
-                    self.security_notice("Telegram rejected the bot token. Update it in VS Code.");
+                    self.security_notice(
+                        "Telegram rejected the bot token. Update it in VS Code.",
+                        "Telegram đã từ chối token của bot. Hãy cập nhật trong VS Code.",
+                    );
                 }
                 PollerState::Conflict { webhook } => {
                     self.lock().webhook_active = webhook;
@@ -489,6 +552,118 @@ impl TelegramManager {
         last
     }
 
+    /// Sends a screen as a new message. Falls back to plain text when Telegram refuses the markup, so the
+    /// person still gets the words. Returns the id of the new message.
+    pub(in crate::telegram) async fn send_view(
+        &self,
+        chat_id: i64,
+        view: &ui::View,
+    ) -> Result<i64, ApiError> {
+        let client = self.lock().client.clone().ok_or(ApiError::Network)?;
+        let markup = view.markup();
+        let sent = tokio::time::timeout(
+            SEND_TIMEOUT,
+            client.send_message(chat_id, &view.html, Some(ParseMode::Html), markup.as_ref()),
+        )
+        .await
+        .unwrap_or(Err(ApiError::Timeout));
+        match sent {
+            Err(e) if e.is_parse_error() => tokio::time::timeout(
+                SEND_TIMEOUT,
+                client.send_message(
+                    chat_id,
+                    &format::strip_html(&view.html),
+                    None,
+                    markup.as_ref(),
+                ),
+            )
+            .await
+            .unwrap_or(Err(ApiError::Timeout))
+            .map(|m| m.message_id),
+            other => other.map(|m| m.message_id),
+        }
+    }
+
+    /// Replaces the message holding a button with a screen. An unchanged screen is a success; a message that
+    /// can no longer be edited is replaced by a new one.
+    pub(in crate::telegram) async fn edit_view(
+        &self,
+        chat_id: i64,
+        message_id: i64,
+        view: &ui::View,
+    ) -> Result<(), ApiError> {
+        let client = self.lock().client.clone().ok_or(ApiError::Network)?;
+        let markup = view.markup();
+        let edit = |text: String, mode: Option<ParseMode>| {
+            let client = client.clone();
+            let markup = markup.clone();
+            async move {
+                tokio::time::timeout(
+                    SEND_TIMEOUT,
+                    client.edit_message_text(chat_id, message_id, &text, mode, markup.as_ref()),
+                )
+                .await
+                .unwrap_or(Err(ApiError::Timeout))
+            }
+        };
+        match edit(view.html.clone(), Some(ParseMode::Html)).await {
+            Ok(()) => Ok(()),
+            Err(e) if e.is_not_modified() => Ok(()),
+            Err(e) if e.is_parse_error() => {
+                match edit(format::strip_html(&view.html), None).await {
+                    Err(e) if e.is_not_modified() => Ok(()),
+                    other => other,
+                }
+            }
+            Err(ApiError::BadRequest(_)) => self.send_view(chat_id, view).await.map(drop),
+            Err(e) => Err(e),
+        }
+    }
+
+    /// Mints a single-use button token for `act`, or `None` when no randomness is available.
+    pub(crate) fn mint(&self, user_id: i64, chat_id: i64, act: Act) -> Option<String> {
+        let token = random_token(12);
+        if token.is_empty() {
+            return None;
+        }
+        let now = now_ms();
+        let mut g = self.lock();
+        g.callbacks.retain(|_, c| c.expires_ms > now);
+        if g.callbacks.len() > 256 {
+            g.callbacks.clear();
+        }
+        g.callbacks.insert(
+            token.clone(),
+            ActionToken {
+                user_id,
+                chat_id,
+                action: act,
+                expires_ms: now + CALLBACK_TTL_MS,
+            },
+        );
+        Some(token)
+    }
+
+    /// How long one real round trip to the Bot API takes (`getMe`), or `None` when it fails or is too slow.
+    pub(crate) async fn api_latency_ms(&self) -> Option<u64> {
+        let client = self.lock().client.clone()?;
+        let t = std::time::Instant::now();
+        tokio::time::timeout(Duration::from_secs(5), client.get_me())
+            .await
+            .ok()?
+            .ok()?;
+        u64::try_from(t.elapsed().as_millis()).ok()
+    }
+
+    /// Answers a button press (stops the spinner). `alert` shows a modal instead of a toast.
+    pub(crate) async fn answer_callback(&self, id: &str, text: Option<&str>, alert: bool) {
+        let client = self.lock().client.clone();
+        if let Some(c) = client {
+            let _ =
+                tokio::time::timeout(SEND_TIMEOUT, c.answer_callback_query(id, text, alert)).await;
+        }
+    }
+
     fn reply_later(self: &Arc<Self>, chat_id: i64, text: String) {
         let me = Arc::clone(self);
         tokio::spawn(async move {
@@ -508,7 +683,7 @@ impl TelegramManager {
         while q.front().is_some_and(|t| now - *t > RATE_WINDOW_MS) {
             q.pop_front();
         }
-        if q.len() >= RATE_MAX {
+        if q.len() >= self.seams.rate_max.unwrap_or(RATE_MAX) {
             return true;
         }
         q.push_back(now);
@@ -529,9 +704,21 @@ impl TelegramManager {
         };
         let id = &inbound.identity;
         if self.rate_limited(id.user_id) {
+            // A button must never be left spinning.
+            if let Command::Callback { id: cb, .. } = &inbound.command {
+                let me = Arc::clone(self);
+                let (cb, text) = (
+                    cb.clone(),
+                    self.t(
+                        "Slow down a little: too many taps.",
+                        "Chậm lại một chút: bạn bấm quá nhanh.",
+                    ),
+                );
+                tokio::spawn(async move { me.answer_callback(&cb, Some(text), false).await });
+            }
             return HandlerOutcome::Done;
         }
-        let lang = id.language_code.clone();
+        let lang = self.lang(id.language_code.as_deref());
         let lang = lang.as_deref();
         let account = match store.account(bot.id, id.user_id) {
             Ok(a) => a,
@@ -540,7 +727,7 @@ impl TelegramManager {
         match &inbound.command {
             Command::Start { code: Some(c), .. } | Command::Code { code: Some(c), .. } => {
                 if account.is_some() {
-                    self.reply_later(id.chat_id, "This chat is already paired.".to_owned());
+                    self.reply_later(id.chat_id, self.t(ALREADY_EN, ALREADY_VI).to_owned());
                     return HandlerOutcome::Done;
                 }
                 return self.on_pairing_code(&store, &bot, &inbound, c, settings.pairing_allowed);
@@ -557,7 +744,13 @@ impl TelegramManager {
             _ => {}
         }
         let Some(account) = account else {
-            self.reply_later(id.chat_id, format::not_paired_help(lang).to_owned());
+            if let Command::Callback { id: cb, .. } = &inbound.command {
+                let me = Arc::clone(self);
+                let (cb, text) = (cb.clone(), format::not_paired_help(lang));
+                tokio::spawn(async move { me.answer_callback(&cb, Some(text), true).await });
+            } else {
+                self.reply_later(id.chat_id, format::not_paired_help(lang).to_owned());
+            }
             return HandlerOutcome::Done;
         };
         if account.status != AccountStatus::Paired {
@@ -576,11 +769,16 @@ impl TelegramManager {
         allowed: bool,
     ) -> HandlerOutcome {
         let id = &inbound.identity;
-        let lang = id.language_code.as_deref();
+        let lang = self.lang(id.language_code.as_deref());
+        let lang = lang.as_deref();
         if !allowed {
             self.reply_later(
                 id.chat_id,
-                "New pairings are switched off in VS Code.".to_owned(),
+                self.t(
+                    "New pairings are switched off in VS Code.",
+                    "Tính năng ghép đôi mới đang tắt trong VS Code.",
+                )
+                .to_owned(),
             );
             return HandlerOutcome::Done;
         }
@@ -604,7 +802,10 @@ impl TelegramManager {
                         "pairing requested; waiting for approval in VS Code",
                     );
                     let _ = request;
-                    self.security_notice("A Telegram user asked to pair. Review it in VS Code.");
+                    self.security_notice(
+                        "A Telegram user asked to pair. Review it in VS Code.",
+                        "Một người dùng Telegram yêu cầu ghép đôi. Hãy xem xét trong VS Code.",
+                    );
                     self.changed();
                 }
             }
@@ -612,7 +813,7 @@ impl TelegramManager {
                 self.reply_later(id.chat_id, format::pairing_denied(lang).to_owned());
             }
             SubmitOutcome::AlreadyPaired => {
-                self.reply_later(id.chat_id, "This chat is already paired.".to_owned());
+                self.reply_later(id.chat_id, self.t(ALREADY_EN, ALREADY_VI).to_owned());
             }
             SubmitOutcome::InvalidCode(_) | SubmitOutcome::PairingDisabled => {
                 self.reply_later(id.chat_id, format::invalid_code(lang).to_owned());
@@ -620,26 +821,15 @@ impl TelegramManager {
             SubmitOutcome::TooManyPending => {
                 self.reply_later(
                     id.chat_id,
-                    "Too many pairing requests are waiting. Try again later.".to_owned(),
+                    self.t(
+                        "Too many pairing requests are waiting. Try again later.",
+                        "Đang có quá nhiều yêu cầu ghép đôi chờ xử lý. Hãy thử lại sau.",
+                    )
+                    .to_owned(),
                 );
             }
         }
         HandlerOutcome::Done
-    }
-
-    /// Effective permission of `account` for `capability`, re-read from the store (so a change made a moment ago
-    /// applies to work that was already queued).
-    pub(crate) fn permitted(&self, store: &Store, account: &Account, capability: &str) -> bool {
-        let Some(c) = registry::capability(capability) else {
-            return false;
-        };
-        let Ok(Some(fresh)) = store.account(account.bot_id, account.user_id) else {
-            return false;
-        };
-        let Ok(global) = store.features() else {
-            return false;
-        };
-        registry::effective(c, &global, &fresh)
     }
 
     pub(crate) async fn stop_poller(&self) {
@@ -661,6 +851,18 @@ impl Hub {
     /// Managed agents for `/agents`: ids and states only.
     pub(crate) fn telegram_agents(&self) -> Option<Value> {
         self.managed()?.owner_list(&json!({"limit": 50})).ok()
+    }
+
+    /// Cancels one managed agent through the owner authority and returns the state it reached.
+    pub(crate) async fn telegram_agent_cancel(
+        self: &Arc<Self>,
+        id: &str,
+    ) -> Result<String, String> {
+        let m = self
+            .managed()
+            .ok_or_else(|| "managed agents are not available".to_owned())?;
+        let v = m.owner_cancel(id).await.map_err(|e| e.message)?;
+        Ok(v["state"].as_str().unwrap_or("cancelling").to_owned())
     }
 
     /// One sample of the gateway for the notification watcher.

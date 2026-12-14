@@ -27,11 +27,17 @@ export const MODES = ["immediate", "batched", "muted"] as const;
 export type NotifyMode = (typeof MODES)[number];
 export const isMode = (v: unknown): v is NotifyMode => typeof v === "string" && (MODES as readonly string[]).includes(v);
 
+export const BOT_LANGUAGES = ["en", "vi"] as const;
+export type BotLanguage = (typeof BOT_LANGUAGES)[number];
+export const isBotLanguage = (v: unknown): v is BotLanguage => typeof v === "string" && (BOT_LANGUAGES as readonly string[]).includes(v);
+
 export interface BotView { id: string; username: string; name: string }
 export interface TelegramStatus {
   revision: number;
   enabled: boolean;
   pairingAllowed: boolean;
+  /** Language of the bot's own messages; absent until the first initialisation from the editor's language. */
+  language?: BotLanguage;
   state: TelegramState;
   hasCredential: boolean;
   bot: BotView | null;
@@ -169,6 +175,8 @@ export function parseStatus(raw: unknown): TelegramStatus | undefined {
       webhookActive: bool(field(o, "webhookActive"), "webhookActive"),
     };
     if (review !== undefined && review !== "") status.reviewWindow = matching(review, OPAQUE, "reviewWindow");
+    const language = field(o, "language");
+    if (language !== undefined && language !== null) status.language = oneOf(language, BOT_LANGUAGES, "language");
     return status;
   });
 }
@@ -445,8 +453,14 @@ export class TelegramClient {
     catch (e) { throw scrubbed(e, token); }
   }
   async clearCredential(): Promise<TelegramStatus> { return must("telegram.clearCredential", parseStatus(await this.request("telegram.clearCredential", {}))); }
-  async configure(patch: { enabled?: boolean; pairingAllowed?: boolean }): Promise<TelegramStatus> {
-    return must("telegram.configure", parseStatus(await this.request("telegram.configure", { ...(patch.enabled !== undefined ? { enabled: patch.enabled } : {}), ...(patch.pairingAllowed !== undefined ? { pairingAllowed: patch.pairingAllowed } : {}) })));
+  /** `language` is the person's choice; `languageDefault` (an editor language tag) only fills a language that was never set. */
+  async configure(patch: { enabled?: boolean; pairingAllowed?: boolean; language?: BotLanguage; languageDefault?: string }): Promise<TelegramStatus> {
+    return must("telegram.configure", parseStatus(await this.request("telegram.configure", {
+      ...(patch.enabled !== undefined ? { enabled: patch.enabled } : {}),
+      ...(patch.pairingAllowed !== undefined ? { pairingAllowed: patch.pairingAllowed } : {}),
+      ...(patch.language !== undefined ? { language: patch.language } : {}),
+      ...(patch.languageDefault !== undefined ? { languageDefault: patch.languageDefault } : {}),
+    })));
   }
   async test(): Promise<TelegramTest> { return must("telegram.test", parseTest(await this.request("telegram.test", {}))); }
   async deleteWebhook(): Promise<TelegramStatus> { return must("telegram.webhook.delete", parseStatus(await this.request("telegram.webhook.delete", {}))); }

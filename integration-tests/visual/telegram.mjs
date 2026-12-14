@@ -114,7 +114,10 @@ const AUDIT = (rootSel) => `(() => {
   const out = [];
   const root = document.querySelector(${J(rootSel)}) || document.body;
   const vw = document.documentElement.clientWidth;
-  const vis = (e) => e.getClientRects().length > 0 && e.getBoundingClientRect().width > 0;
+  // A control inside a collapsed <details> is not on screen, even though the engine still lays it out.
+  const vis = (e) => e.getClientRects().length > 0 && e.getBoundingClientRect().width > 0 && !e.closest('details:not([open])');
+  // A sticky or fixed action bar is meant to sit over the content that scrolls under it.
+  const pinned = (e) => { for (let n = e; n && n !== document.body; n = n.parentElement) { const p = getComputedStyle(n).position; if (p === 'sticky' || p === 'fixed') return true; } return false; };
   const r = (e) => e.getBoundingClientRect();
   const name = (e) => (e.tagName.toLowerCase() + '.' + String(e.className).split(' ')[0] + ' "' + (e.textContent || '').trim().slice(0, 40) + '"');
   if (document.documentElement.scrollWidth - vw > 1) out.push('horizontal scroll ' + (document.documentElement.scrollWidth - vw) + 'px');
@@ -130,7 +133,7 @@ const AUDIT = (rootSel) => `(() => {
   for (let i = 0; i < buttons.length; i++) for (let k = i + 1; k < buttons.length; k++) {
     const a = r(buttons[i]), b = r(buttons[k]);
     const w = Math.min(a.right, b.right) - Math.max(a.left, b.left), h = Math.min(a.bottom, b.bottom) - Math.max(a.top, b.top);
-    if (w > 2 && h > 2) out.push('buttons overlap ' + name(buttons[i]) + ' / ' + name(buttons[k]));
+    if (w > 2 && h > 2 && !pinned(buttons[i]) && !pinned(buttons[k])) out.push('buttons overlap ' + name(buttons[i]) + ' / ' + name(buttons[k]));
   }
   for (const w of root.querySelectorAll('.table-wrap')) if (r(w).right > vw + 1) out.push('table scroller wider than the page');
   for (const e of root.querySelectorAll('*')) {

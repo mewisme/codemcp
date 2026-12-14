@@ -189,6 +189,7 @@
   "command.telegram.account.revoke.title": "Telegram: Thu hồi tài khoản…",
   "command.telegram.account.toggleCapability.title": "Telegram: Đổi quyền của tài khoản",
   "command.telegram.feature.toggle.title": "Telegram: Bật hoặc tắt một tính năng",
+  "command.telegram.language.set.title": "Telegram: Đổi ngôn ngữ của bot",
   "command.telegram.notify.toggleEvent.title": "Telegram: Đổi một thông báo",
   "command.telegram.notify.setLevel.title": "Telegram: Đổi mức chi tiết thông báo",
   "command.telegram.notify.setMode.title": "Telegram: Đổi cách gửi thông báo",

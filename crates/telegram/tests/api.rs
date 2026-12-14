@@ -3,7 +3,7 @@
 
 use std::time::Duration;
 
-use codemcp_telegram::api::{ApiError, BotCommand, Client, ParseMode};
+use codemcp_telegram::api::{ApiError, BotCommand, Client, CommandScope, ParseMode};
 use codemcp_telegram::fake::FakeTelegram;
 use serde_json::json;
 use tokio::io::{AsyncReadExt, AsyncWriteExt};
@@ -146,35 +146,117 @@ async fn error_classification_over_the_wire() {
 async fn send_answer_and_commands_are_recorded() {
     let (f, c) = fake().await;
     let kb = codemcp_telegram::api::InlineKeyboardMarkup {
-        inline_keyboard: vec![vec![codemcp_telegram::api::InlineButton {
-            text: "OK".into(),
-            callback_data: "ok:1".into(),
-        }]],
+        inline_keyboard: vec![vec![
+            codemcp_telegram::api::InlineButton::callback("OK", "ok:1").styled("primary"),
+            codemcp_telegram::api::InlineButton::copy("Copy", "123"),
+            codemcp_telegram::api::InlineButton::link("Open", "https://t.me/bot"),
+        ]],
     };
     let m = c
         .send_message(42, "<b>hi</b>", Some(ParseMode::Html), Some(&kb))
         .await
         .unwrap();
     assert_eq!(m.chat.id, 42);
-    c.answer_callback_query("cb1", Some("done")).await.unwrap();
+    c.answer_callback_query("cb1", Some("done"), true)
+        .await
+        .unwrap();
     c.set_my_commands(
         &[BotCommand {
             command: "help".into(),
             description: "Show help".into(),
         }],
-        42,
+        CommandScope::Chat(42),
+        None,
     )
     .await
     .unwrap();
     let sent = f.sent_messages();
     assert_eq!(sent[0].parse_mode.as_deref(), Some("HTML"));
-    assert_eq!(
-        sent[0].reply_markup.as_ref().unwrap()["inline_keyboard"][0][0]["callback_data"],
-        "ok:1"
-    );
-    assert_eq!(f.answered_callbacks()[0].id, "cb1");
+    let row = &sent[0].reply_markup.as_ref().unwrap()["inline_keyboard"][0];
+    assert_eq!(row[0]["callback_data"], "ok:1");
+    assert_eq!(row[0]["style"], "primary");
+    assert_eq!(row[1]["copy_text"]["text"], "123");
+    assert_eq!(row[2]["url"], "https://t.me/bot");
+    // A link button carries no callback data and a callback button carries no url.
+    assert!(row[2].get("callback_data").is_none());
+    assert!(row[0].get("url").is_none());
+    let a = &f.answered_callbacks()[0];
+    assert_eq!(a.id, "cb1");
+    assert!(a.alert);
     assert_eq!(f.set_commands()[0].chat_id, 42);
+    assert_eq!(f.set_commands()[0].scope, "chat");
     assert_eq!(f.set_commands()[0].commands[0].0, "help");
+}
+
+#[tokio::test]
+async fn editing_replaces_the_message_and_reports_an_unchanged_edit() {
+    let (f, c) = fake().await;
+    let m = c
+        .send_message(7, "<b>one</b>", Some(ParseMode::Html), None)
+        .await
+        .unwrap();
+    c.edit_message_text(7, m.message_id, "<b>two</b>", Some(ParseMode::Html), None)
+        .await
+        .unwrap();
+    assert_eq!(f.sent_messages()[0].text, "<b>two</b>");
+    let same = c
+        .edit_message_text(7, m.message_id, "<b>two</b>", Some(ParseMode::Html), None)
+        .await
+        .unwrap_err();
+    assert!(same.is_not_modified(), "{same:?}");
+    assert!(!same.is_parse_error());
+    let gone = c
+        .edit_message_text(7, 424_242, "x", None, None)
+        .await
+        .unwrap_err();
+    assert!(matches!(gone, ApiError::BadRequest(_)));
+    assert!(!gone.is_not_modified());
+}
+
+#[tokio::test]
+async fn markup_telegram_would_refuse_is_refused_by_the_fake_too() {
+    let (_f, c) = fake().await;
+    for bad in ["<b>open", "a < b", "R&D", "<script>x</script>", "<b>x</i>"] {
+        let e = c
+            .send_message(7, bad, Some(ParseMode::Html), None)
+            .await
+            .unwrap_err();
+        assert!(e.is_parse_error(), "{bad:?} -> {e:?}");
+    }
+    c.send_message(
+        7,
+        "<b>a</b> &amp; <code>b</code>",
+        Some(ParseMode::Html),
+        None,
+    )
+    .await
+    .unwrap();
+}
+
+#[tokio::test]
+async fn profile_and_menu_calls_reach_the_api() {
+    let (f, c) = fake().await;
+    c.set_commands_menu_button(42).await.unwrap();
+    c.set_my_description("hello", None).await.unwrap();
+    c.set_my_short_description("hi", Some("vi")).await.unwrap();
+    c.delete_my_commands(CommandScope::Chat(42), None)
+        .await
+        .unwrap();
+    c.send_typing(42).await.unwrap();
+    let calls = f.recorded_calls();
+    let names: Vec<&str> = calls.iter().map(|(m, _)| m.as_str()).collect();
+    assert_eq!(
+        names,
+        [
+            "setChatMenuButton",
+            "setMyDescription",
+            "setMyShortDescription",
+            "deleteMyCommands",
+            "sendChatAction"
+        ]
+    );
+    assert_eq!(calls[0].1["menu_button"]["type"], "commands");
+    assert_eq!(calls[2].1["language_code"], "vi");
 }
 
 #[tokio::test]

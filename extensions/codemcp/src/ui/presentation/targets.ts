@@ -7,7 +7,7 @@ import { isModeId, type ActionSpec, type TargetKind } from "./actions.js";
 import { isConnTab } from "./connections-page.js";
 import { isAuthTab } from "./oauth-page.js";
 import { activityTypeFor, isTelegramTab } from "./telegram-page.js";
-import { isLevel, isMode, isRole, USER_ID } from "../telegram.js";
+import { isBotLanguage, isLevel, isMode, isRole, USER_ID } from "../telegram.js";
 import { OP_KIND_FILTERS, OP_STATE_FILTERS } from "./pages-core.js";
 import type { ViewState } from "./pages.js";
 
@@ -40,6 +40,7 @@ export function knownTarget(kind: TargetKind, command: string, target: string, s
     case "tgAccount": return hasAccount(st, target) || notifies(st, target);
     case "tgAccountRole": { const p = pair(target); return p !== undefined && isRole(p[1]) && hasAccount(st, p[0]); }
     case "tgAccountCap": { const p = pair(target); return p !== undefined && hasAccount(st, p[0]) && st.telegramFeatures?.features.some((f) => f.id === p[1] && f.supported) === true; }
+    case "tgLanguage": return isBotLanguage(target);
     case "tgFeature": return st.telegramFeatures?.features.some((f) => f.id === target && f.supported) === true;
     case "tgNotifyEvent": { const p = pair(target); return p !== undefined && notifies(st, p[0]) && st.telegramNotifications?.catalog.some((c) => c.id === p[1] && c.supported) === true; }
     case "tgNotifyLevel": { const p = pair(target); return p !== undefined && isLevel(p[1]) && notifies(st, p[0]); }

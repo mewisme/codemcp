@@ -106,6 +106,15 @@ const ROLE_HELP: Record<Role, () => string> = {
 
 const CAPABILITY_WORDS: Record<string, () => string> = {
   "telegram.help": () => tr("Help"),
+  "telegram.me": () => tr("Your account and permissions"),
+  "telegram.ping": () => tr("Ping"),
+  "telegram.notify": () => tr("Pause or resume own notifications"),
+  "telegram.accounts": () => tr("Paired accounts (read only)"),
+  "monitoring.connections": () => tr("Connection states"),
+  "monitoring.recent": () => tr("Recent tool calls (names and outcomes)"),
+  "monitoring.usage": () => tr("Usage counts"),
+  "monitoring.health": () => tr("Diagnostics"),
+  "agents.cancel": () => tr("Cancel an agent"),
   "monitoring.status": () => tr("CodeMCP status"),
   "monitoring.workspace": () => tr("Active workspace"),
   "monitoring.agents": () => tr("Agents and tasks"),
@@ -227,6 +236,7 @@ function overviewTab(st: UiState, forms: Forms): Block[] {
     { k: tr("Bot"), v: s.bot ? `@${shownText(s.bot.username, 64)} (${shownText(s.bot.name, 64)})` : tr("Not verified yet") },
     { k: tr("Bot token"), v: s.hasCredential ? tr("Added (the token itself is never shown)") : tr("Not added") },
     { k: tr("Polling"), v: s.state === "connected" || s.state === "reconnecting" ? pollingText(s, st.now) : tr("Not polling") },
+    { k: tr("Bot language"), v: s.language === "vi" ? tr("Vietnamese") : s.language === "en" ? tr("English") : tr("Not chosen yet (the person's Telegram language is used)") },
     { k: tr("Paired accounts"), v: String(s.counts.accounts) },
     { k: tr("Pairing requests waiting"), v: String(s.counts.pending) },
     { k: tr("Notification queue"), v: tr("{0} waiting · {1} accepted by Telegram · {2} failed · {3} unknown", s.queue.depth, s.queue.sent, s.queue.failed, s.queue.unknown) },
@@ -241,6 +251,7 @@ function overviewTab(st: UiState, forms: Forms): Block[] {
     { label: tr("Reconnect"), icon: "debug-restart", action: "telegram.reconnect", ...(noToken !== undefined ? { disabledReason: noToken } : on ? {} : { disabledReason: tr("Turn Telegram on first.") }) },
     { label: tr("Remove token…"), icon: "trash", action: "telegram.removeToken", danger: true, ...(noToken !== undefined ? { disabledReason: tr("There is no token to remove.") } : {}) },
   ] });
+  blocks.push({ t: "buttons", label: tr("Bot language"), layout: "related", items: (["en", "vi"] as const).map((l): Button => ({ label: l === "vi" ? "Tiếng Việt" : "English", icon: s.language === l ? "check" : "globe", action: "telegram.language.set", target: l, ...(s.language === l ? { primary: true, disabledReason: tr("Current language") } : {}) })) });
   blocks.push({ t: "text", small: true, text: tr("Create a bot and get its token from BotFather in Telegram. The token is kept in the editor's secret storage, sent only to the local gateway, held there in memory, and never written to settings, files or logs.") });
   blocks.push({ t: "buttons", label: tr("Help"), items: [{ label: tr("Open BotFather in Telegram"), icon: "link-external", action: "telegram.openBotFather" } satisfies Button] });
   const form = forms.get("telegram.config");

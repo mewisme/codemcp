@@ -50,6 +50,26 @@ pub enum Command {
     },
     /// `/help`.
     Help,
+    /// `/help <topic>`: one command explained (`topic` is a lowercase ASCII word, validated by the caller).
+    HelpTopic(String),
+    /// `/menu`.
+    Menu,
+    /// `/me`.
+    Me,
+    /// `/ping`.
+    Ping,
+    /// `/notify`.
+    Notify,
+    /// `/connections`.
+    Connections,
+    /// `/recent`.
+    Recent,
+    /// `/usage`.
+    Usage,
+    /// `/health`.
+    Health,
+    /// `/accounts`.
+    Accounts,
     /// `/status`.
     Status,
     /// `/workspace`.
@@ -273,7 +293,28 @@ pub fn parse_command(text: &str, bot_username: &str) -> Command {
             let (code, malformed) = code_args(&args);
             Command::Code { code, malformed }
         }
-        "help" => Command::Help,
+        "help" | "commands" => match args.as_slice() {
+            [] => Command::Help,
+            [topic]
+                if topic.len() <= 16
+                    && topic
+                        .trim_start_matches('/')
+                        .bytes()
+                        .all(|b| b.is_ascii_alphabetic()) =>
+            {
+                Command::HelpTopic(topic.trim_start_matches('/').to_ascii_lowercase())
+            }
+            _ => Command::Help,
+        },
+        "menu" => Command::Menu,
+        "me" | "whoami" => Command::Me,
+        "ping" => Command::Ping,
+        "notify" | "notifications" | "mute" => Command::Notify,
+        "connections" => Command::Connections,
+        "recent" | "history" => Command::Recent,
+        "usage" => Command::Usage,
+        "health" => Command::Health,
+        "accounts" => Command::Accounts,
         "status" => Command::Status,
         "workspace" => Command::Workspace,
         "agents" | "tasks" => Command::Agents,
@@ -558,6 +599,20 @@ mod tests {
         // simple commands
         for (t, want) in [
             ("/help", Command::Help),
+            ("/help status", Command::HelpTopic("status".to_owned())),
+            ("/help /stop", Command::HelpTopic("stop".to_owned())),
+            ("/help a b", Command::Help),
+            ("/help st4tus", Command::Help),
+            ("/menu", Command::Menu),
+            ("/me", Command::Me),
+            ("/ping", Command::Ping),
+            ("/notify", Command::Notify),
+            ("/mute", Command::Notify),
+            ("/connections", Command::Connections),
+            ("/recent", Command::Recent),
+            ("/usage", Command::Usage),
+            ("/health", Command::Health),
+            ("/accounts", Command::Accounts),
             ("/status", Command::Status),
             ("/workspace", Command::Workspace),
             ("/agents", Command::Agents),

@@ -12,7 +12,7 @@ Telegram không phải là một transport MCP. Nó không chạy công cụ, kh
 | --- | --- |
 | Cuộc trò chuyện riêng giữa một tài khoản Telegram và bot của bạn | Nhóm, kênh, supergroup, chat business hay inline bot (các cập nhật này bị bỏ qua, không trả lời) |
 | Thông báo dựa trên sự kiện thật của gateway | Hook CI hay release (CodeMCP không có nguồn sự kiện như vậy) |
-| Giám sát chỉ-đọc: `/status`, `/workspace`, `/agents`, `/operations` | Shell từ xa, cách duyệt lệnh gọi công cụ, hay nơi đổi cài đặt |
+| Bảng điều khiển bằng nút: `/menu` mở một tin nhắn mà bạn điều hướng bằng cách chạm, cùng giám sát chỉ-đọc (`/status`, `/workspace`, `/agents`, `/operations`, `/recent`, `/usage`, `/connections`) | Shell từ xa, cách duyệt lệnh gọi công cụ, hay nơi đổi cài đặt |
 | Ghép đôi do bạn thực hiện trong VS Code, bằng một mã | Ghép đôi chỉ bằng cách quét mã QR |
 
 Chat với bot Telegram **không được mã hóa đầu cuối**: máy chủ Telegram đọc được nội dung bot gửi. CodeMCP chỉ gửi tóm tắt metadata ngắn (tên công cụ, trạng thái, số lượng). Không bao giờ gửi nội dung tệp, đầu ra lệnh, log, đường dẫn, chi tiết phê duyệt, payload trace hay mã ghép đôi.
@@ -24,6 +24,10 @@ Chat với bot Telegram **không được mã hóa đầu cuối**: máy chủ T
 3. Bật **Enable**. Trạng thái chuyển `Starting` rồi `Connected as @yourbot` khi Telegram xác nhận token. Chỉ lưu token thì không bao giờ hiển thị là đã kết nối.
 
 Nếu bot đã có webhook (do công cụ khác đặt), trang hiển thị xung đột. Chỉ dùng **Remove webhook** khi bạn muốn CodeMCP tiếp quản bot; CodeMCP không bao giờ tự gỡ webhook.
+
+## Ngôn ngữ của bot
+
+Bot trả lời và thông báo bằng **tiếng Anh hoặc tiếng Việt**. Lần đầu extension liên kết với gateway, bot lấy ngôn ngữ của chính CodeMCP (cài đặt `codemcp.language`, hoặc ngôn ngữ của editor khi đặt `auto`); sau đó bạn tự quyết định. Đổi trong **Telegram → Overview → Bot language**. Cài đặt áp dụng cho mọi tài khoản, cho câu trả lời, nhãn nút và thông báo, và editor không bao giờ ghi đè lại. Khi chưa chọn ngôn ngữ, bot dùng ngôn ngữ mà Telegram báo cho người đó.
 
 ## Ghép đôi một tài khoản
 
@@ -46,22 +50,39 @@ Telegram không cho CodeMCP biết: mẫu thiết bị, hệ điều hành, đ�
 | Vai trò | Quyền cao nhất |
 | --- | --- |
 | `viewer` | help, status, workspace, agents, operations |
-| `operator` | thêm danh sách phê duyệt và dừng (cần bật riêng) |
-| `owner` | thêm mọi thứ bổ sung về sau |
+| `operator` | thêm danh sách phê duyệt, lệnh gọi gần đây, mức sử dụng, trạng thái kết nối, dừng và hủy agent (cần bật riêng) |
+| `owner` | thêm chẩn đoán (`/health`) và danh sách tài khoản đã ghép (`/accounts`) |
 
 Một lệnh chỉ chạy khi **tất cả** điều kiện sau đúng: Telegram được bật và bot đã xác minh, chat là riêng tư và người gửi chính là người dùng của chat, tài khoản đã ghép và đang bật cho bot này, tính năng được bật toàn cục, vai trò cho phép và quyền riêng của tài khoản cho phép. Không thể bật thứ nằm ngoài danh sách: **Features** hiển thị các mục chưa hỗ trợ (`/logs`, `/execute`, khởi động agent, duyệt từ Telegram) là không khả dụng kèm lý do.
 
 | Lệnh | Hiển thị | Mặc định |
 | --- | --- | --- |
-| `/help` | Các lệnh bạn được dùng | bật |
-| `/status` | Phiên bản gateway, có workspace đang hoạt động không, số cửa sổ, phê duyệt đang chờ | bật |
-| `/workspace` | Tên workspace ngắn, không chứa đường dẫn, và số lần kích hoạt | bật |
-| `/agents`, `/tasks` | Id và trạng thái của managed agent | bật |
+| `/menu` (và `/start`) | Màn hình chính: tóm tắt một dòng và một nút cho mọi thứ bạn được dùng | bật |
+| `/help`, `/help <lệnh>` | Các lệnh bạn được dùng và cách mỗi lệnh hoạt động | bật |
+| `/status` | Phiên bản gateway, có workspace đang hoạt động không, số cửa sổ, thao tác đang chạy, agent, phê duyệt đang chờ | bật |
+| `/workspace` | Tên workspace ngắn, không chứa đường dẫn, số lần kích hoạt và cửa sổ editor | bật |
+| `/agents`, `/tasks` | Managed agent (có phân trang); chạm vào một agent để xem trạng thái, tuổi và lần thử | bật |
 | `/operations` | Số lượng và các dòng ngắn của việc đang chạy | bật |
+| `/me` | Vai trò của bạn và chính xác những gì cuộc trò chuyện này được làm; một nút sao chép ID Telegram của bạn | bật |
+| `/notify`, `/mute` | Bạn đang đăng ký những gì; tạm dừng 1 giờ hoặc 8 giờ, hoặc bật lại. Thông báo bảo mật luôn được gửi | bật |
+| `/ping` | Gateway có phản hồi không và có bao nhiêu cửa sổ editor đang kết nối | bật |
 | `/approvals` | Công cụ nào đang chờ duyệt trong VS Code (không thể quyết định từ Telegram) | tắt, operator |
-| `/stop` | Liệt kê thao tác có thể dừng sau các nút dùng một lần; nhấn nút sẽ dừng thao tác đó | tắt, operator, cần xác nhận |
+| `/recent` | Các lệnh gọi công cụ gần nhất: tên, kết quả, thời gian. Không bao giờ có tham số, đường dẫn hay đầu ra | tắt, operator |
+| `/usage` | Số lượt gọi trong giờ và ngày qua, số lỗi, công cụ dùng nhiều | tắt, operator |
+| `/connections` | Trạng thái HTTP cục bộ, tunnel, OAuth và managed agent. Không bao giờ có địa chỉ hay khóa | tắt, operator |
+| `/health` | Kết nối bot, hàng đợi tin nhắn, yêu cầu ghép đôi, lỗi gọi công cụ | tắt, owner |
+| `/accounts` | Ai đã ghép đôi và với vai trò nào (chỉ đọc) | tắt, owner |
+| `/stop` | Liệt kê thao tác có thể dừng (và, khi bật *Hủy agent*, các agent đang hoạt động) sau các nút dùng một lần; chạm vào một mục sẽ hỏi xác nhận và chỉ bước xác nhận mới dừng | tắt, operator, cần xác nhận |
 
-Lệnh Telegram không bao giờ sửa cài đặt, vai trò, quyền, thông báo hay token. `/settings` chỉ giải thích rằng những thứ này nằm trong VS Code.
+Lệnh Telegram không bao giờ sửa cài đặt, vai trò, quyền, thứ bạn đăng ký nhận, hay token. Việc duy nhất một người có thể đổi từ cuộc trò chuyện là **tạm dừng** thông báo không phải bảo mật của chính mình. `/settings` chỉ giải thích rằng phần còn lại nằm trong VS Code.
+
+### Cuộc trò chuyện hoạt động ra sao
+
+* **Một tin nhắn để điều hướng.** `/menu` gửi màn hình chính. Chạm vào một nút sẽ *sửa chính tin nhắn đó* thành màn hình kế tiếp, kèm **Làm mới**, **Menu** và (trên các màn hình giám sát) **Trực tiếp** ở dưới. Thông báo là các tin nhắn riêng; nút tắt của chúng mở màn hình dưới dạng tin nhắn mới để thông báo vẫn còn.
+* **Xem trực tiếp.** **Trực tiếp** làm mới màn hình mỗi vài giây trong ba phút. Chạm **Dừng trực tiếp** hoặc bất kỳ nút nào khác sẽ kết thúc; nó cũng kết thúc khi tin nhắn không còn sửa được hoặc tài khoản mất quyền. Tối đa bốn tin nhắn trực tiếp mỗi cuộc trò chuyện.
+* **Nút theo quyền.** Nút cho thứ bạn không được dùng sẽ không hiện, và nút cũ được kiểm tra lại khi chạm. Dừng luôn hỏi xác nhận trước.
+* **Gõ `/`** liệt kê đúng các lệnh bạn được dùng, kèm mô tả một dòng bằng ngôn ngữ của bot. Danh sách được cập nhật khi chủ sở hữu đổi vai trò hoặc tính năng, khi tài khoản bị tắt và khi đổi ngôn ngữ. Người chưa ghép đôi chỉ thấy `/start` và `/help`.
+* **Hồ sơ của bot** (văn bản trên cuộc trò chuyện trống và trang của bot) do CodeMCP đặt theo ngôn ngữ của bot.
 
 ## Thông báo
 

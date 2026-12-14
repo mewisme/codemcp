@@ -6,7 +6,7 @@ use super::{
 };
 use crate::hub::Hub;
 use codemcp_protocol::{ErrorCode, ProtocolError};
-use codemcp_telegram::api::{ApiError, BotCommand};
+use codemcp_telegram::api::ApiError;
 use codemcp_telegram::format;
 use codemcp_telegram::store::{
     Account, DecideOutcome, NotificationPrefs, NotifyLevel, NotifyMode, PairingRequest, QuietHours,
@@ -116,6 +116,7 @@ pub(super) fn status_value(m: &TelegramManager) -> Value {
         "revision": m.rev.load(std::sync::atomic::Ordering::SeqCst),
         "enabled": enabled,
         "pairingAllowed": settings.as_ref().is_none_or(|s| s.pairing_allowed),
+        "language": g.language,
         "state": state,
         "hasCredential": g.token.is_some(),
         "bot": bot,
@@ -244,6 +245,8 @@ impl TelegramManager {
             g.last_error = None;
             g.reviews.clear();
             g.callbacks.clear();
+            g.surface.clear();
+            g.profile_sig = None;
         }
         if let Some(s) = &self.store
             && let Ok(Some(sess)) = s.active_session(now_ms())
@@ -259,6 +262,24 @@ impl TelegramManager {
         let store = self.store()?;
         let enabled = flag(p, "enabled")?;
         let pairing = flag(p, "pairingAllowed")?;
+        // `language` is an explicit choice; `languageDefault` only fills an unset one (first initialisation
+        // from the editor's display language). Anything but en/vi is refused or, for the default, ignored.
+        if let Some(l) = p.get("language").and_then(Value::as_str) {
+            let l = l.trim().to_ascii_lowercase();
+            store
+                .set_language(&l)
+                .map_err(|_| bad("unsupported language"))?;
+            self.lock().language = Some(l);
+        } else if let Some(d) = p.get("languageDefault").and_then(Value::as_str) {
+            let d = if codemcp_telegram::format::is_vi(Some(d)) {
+                "vi"
+            } else {
+                "en"
+            };
+            if store.init_language(d).unwrap_or(false) {
+                self.lock().language = Some(d.to_owned());
+            }
+        }
         if let Some(v) = enabled {
             store.set_enabled(v).map_err(|_| internal())?;
             if !v {
@@ -538,7 +559,7 @@ impl TelegramManager {
         let (view, account, reply, activity) = match outcome {
             DecideOutcome::Approved { request, account } => {
                 self.lock().live = None;
-                let lang = account.language_code.clone();
+                let lang = self.lang(account.language_code.as_deref());
                 let text = format::pairing_approved(lang.as_deref()).to_owned();
                 (
                     request,
@@ -548,7 +569,7 @@ impl TelegramManager {
                 )
             }
             DecideOutcome::Denied { request } => {
-                let lang = request.identity.language_code.clone();
+                let lang = self.lang(request.identity.language_code.as_deref());
                 let text = format::pairing_denied(lang.as_deref()).to_owned();
                 (
                     request,
@@ -572,8 +593,12 @@ impl TelegramManager {
         if let Some(text) = reply {
             let me = Arc::clone(self);
             let chat = view.identity.chat_id;
+            let welcome = account.clone();
             tokio::spawn(async move {
                 let _ = me.send_text(chat, &text, None).await;
+                if let Some(a) = welcome {
+                    me.send_welcome(&a).await;
+                }
             });
         }
         self.changed();
@@ -842,38 +867,5 @@ impl TelegramManager {
             .then(|| rows.last().map(|r| r.id))
             .flatten();
         Ok(json!({"entries": rows, "nextBefore": next}))
-    }
-
-    async fn commands_sync(&self) -> Value {
-        let Some(store) = &self.store else {
-            return json!({"ok": false});
-        };
-        let (client, bot) = {
-            let g = self.lock();
-            (g.client.clone(), g.bot.as_ref().map(|b| b.id))
-        };
-        let (Some(client), Some(bot)) = (client, bot) else {
-            return json!({"ok": false});
-        };
-        let Ok(accounts) = store.accounts(bot) else {
-            return json!({"ok": false});
-        };
-        let mut ok = true;
-        for a in accounts {
-            let commands: Vec<BotCommand> = registry::CAPABILITIES
-                .iter()
-                .filter(|c| self.permitted(store, &a, c.id))
-                .filter_map(|c| {
-                    c.command.map(|cmd| BotCommand {
-                        command: cmd.trim_start_matches('/').to_owned(),
-                        description: format!("CodeMCP {}", c.id.replace('.', " ")),
-                    })
-                })
-                .collect();
-            if client.set_my_commands(&commands, a.chat_id).await.is_err() {
-                ok = false;
-            }
-        }
-        json!({"ok": ok})
     }
 }

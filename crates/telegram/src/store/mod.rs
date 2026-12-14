@@ -219,6 +219,8 @@ pub struct Settings {
     pub revision: i64,
     /// Last verified bot identity.
     pub bot: Option<BotIdentity>,
+    /// Language of the bot's own messages (`en` or `vi`); `None` until the editor set it.
+    pub language: Option<String>,
 }
 
 /// Notification verbosity.
@@ -269,6 +271,10 @@ pub struct NotificationPrefs {
     pub mode: NotifyMode,
     /// Quiet hours.
     pub quiet_hours: Option<QuietHours>,
+    /// Notifications are paused until this instant (Unix ms); security notices still arrive. Set from the
+    /// person's own chat, never from the editor.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub snoozed_until_ms: Option<i64>,
 }
 
 const SCHEMA_V1: &str = "
@@ -342,7 +348,12 @@ CREATE TABLE activity (
 );
 ";
 
-const SCHEMA_VERSION: i64 = 1;
+const SCHEMA_V2: &str = "ALTER TABLE settings ADD COLUMN language TEXT;";
+
+const SCHEMA_VERSION: i64 = 2;
+
+/// Languages the bot can speak.
+pub const LANGUAGES: [&str; 2] = ["en", "vi"];
 
 /// The durable Telegram store. All methods take `&self`; one internal connection is serialized by a mutex.
 pub struct Store {
@@ -457,6 +468,41 @@ impl Store {
     /// Database failure.
     pub fn set_notifications_enabled(&self, v: bool) -> Result<i64> {
         self.set_flag("notifications_enabled", v)
+    }
+
+    /// Sets the bot's message language (`en` or `vi`); returns the new revision.
+    ///
+    /// # Errors
+    /// Unsupported language or database failure.
+    pub fn set_language(&self, language: &str) -> Result<i64> {
+        if !LANGUAGES.contains(&language) {
+            return Err(StoreError::Invalid);
+        }
+        self.write(|tx| {
+            tx.execute("UPDATE settings SET language = ?1 WHERE id = 1", [language])?;
+            bump(tx)
+        })
+    }
+
+    /// Sets the language only when none was ever chosen (first initialisation from the editor's language).
+    /// Returns whether it was applied.
+    ///
+    /// # Errors
+    /// Unsupported language or database failure.
+    pub fn init_language(&self, language: &str) -> Result<bool> {
+        if !LANGUAGES.contains(&language) {
+            return Err(StoreError::Invalid);
+        }
+        self.write(|tx| {
+            let n = tx.execute(
+                "UPDATE settings SET language = ?1 WHERE id = 1 AND language IS NULL",
+                [language],
+            )?;
+            if n > 0 {
+                bump(tx)?;
+            }
+            Ok(n > 0)
+        })
     }
 
     fn set_flag(&self, column: &'static str, v: bool) -> Result<i64> {
@@ -760,7 +806,7 @@ pub(crate) fn bump(tx: &Transaction<'_>) -> Result<i64> {
 fn load_settings(c: &Connection) -> Result<Settings> {
     Ok(c.query_row(
         "SELECT enabled, pairing_allowed, notifications_enabled, revision, bot_id, \
-         bot_username, bot_verified_at_ms FROM settings WHERE id = 1",
+         bot_username, bot_verified_at_ms, language FROM settings WHERE id = 1",
         [],
         |r| {
             let bot = match (r.get::<_, Option<i64>>(4)?, r.get::<_, Option<String>>(5)?) {
@@ -777,6 +823,7 @@ fn load_settings(c: &Connection) -> Result<Settings> {
                 notifications_enabled: r.get(2)?,
                 revision: r.get(3)?,
                 bot,
+                language: r.get(7)?,
             })
         },
     )?)
@@ -841,6 +888,9 @@ fn migrate(conn: &mut Connection) -> Result<()> {
     }
     if v < 1 {
         tx.execute_batch(SCHEMA_V1)?;
+    }
+    if v < 2 {
+        tx.execute_batch(SCHEMA_V2)?;
     }
     if v < SCHEMA_VERSION {
         tx.pragma_update(None, "user_version", SCHEMA_VERSION)?;

@@ -127,11 +127,35 @@ pub fn split_message(text: &str, max: usize) -> Vec<String> {
     out
 }
 
-fn is_vi(lang: Option<&str>) -> bool {
+/// The plain-text reading of a message built from the tags the bot uses: tags removed, entities decoded. Used
+/// only when Telegram refuses the markup, so the person still gets the words.
+#[must_use]
+pub fn strip_html(html: &str) -> String {
+    let mut out = String::with_capacity(html.len());
+    let mut in_tag = false;
+    for c in html.chars() {
+        match c {
+            '<' => in_tag = true,
+            '>' if in_tag => in_tag = false,
+            c if !in_tag => out.push(c),
+            _ => {}
+        }
+    }
+    out.replace("&lt;", "<")
+        .replace("&gt;", ">")
+        .replace("&quot;", "\"")
+        .replace("&amp;", "&")
+}
+
+/// Whether `lang` selects Vietnamese (any `vi*` code); everything else is English.
+#[must_use]
+pub fn is_vi(lang: Option<&str>) -> bool {
     lang.is_some_and(|l| l.len() >= 2 && l[..2].eq_ignore_ascii_case("vi"))
 }
 
-fn pick(lang: Option<&str>, en: &'static str, vi: &'static str) -> &'static str {
+/// The English or Vietnamese text for `lang`.
+#[must_use]
+pub fn pick(lang: Option<&str>, en: &'static str, vi: &'static str) -> &'static str {
     if is_vi(lang) { vi } else { en }
 }
 

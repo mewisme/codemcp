@@ -66,6 +66,21 @@ impl Text {
     }
 }
 
+/// A notification in both languages; the configured one is chosen when it is queued.
+struct Msg {
+    en: Text,
+    vi: Text,
+}
+
+impl Msg {
+    fn same(en: &str, vi: &str) -> Self {
+        Self {
+            en: Text::same(en),
+            vi: Text::same(vi),
+        }
+    }
+}
+
 fn clip(s: &str, n: usize) -> String {
     format::sanitize_display(s, n)
 }
@@ -88,11 +103,13 @@ fn in_quiet_hours(q: &codemcp_telegram::store::QuietHours, now: i64) -> bool {
 
 impl TelegramManager {
     /// A security notice (pairing, token problems) to accounts that subscribe to those.
-    pub(crate) fn security_notice(self: &Arc<Self>, text: &str) {
-        self.emit("security.notice", &Text::same(text));
+    pub(crate) fn security_notice(self: &Arc<Self>, en: &str, vi: &str) {
+        self.emit("security.notice", &Msg::same(en, vi));
     }
 
-    fn emit(self: &Arc<Self>, event_id: &str, text: &Text) {
+    fn emit(self: &Arc<Self>, event_id: &str, msg: &Msg) {
+        let vi = codemcp_telegram::format::is_vi(self.lang(None).as_deref());
+        let text = if vi { &msg.vi } else { &msg.en };
         let Some(store) = self.store.clone() else {
             return;
         };
@@ -140,6 +157,10 @@ impl TelegramManager {
             {
                 continue;
             }
+            // A person's own pause silences everything except security notices.
+            if !def.security && prefs.snoozed_until_ms.is_some_and(|t| t > now) {
+                continue;
+            }
             let body = format!("CodeMCP: {}", text.at(prefs.level));
             {
                 let mut g = self.lock();
@@ -178,8 +199,9 @@ impl TelegramManager {
                 continue;
             }
             let text = format!(
-                "CodeMCP: {} updates\n{}",
+                "CodeMCP: {} {}\n{}",
                 lines.len(),
+                self.t("updates", "cập nhật"),
                 lines
                     .iter()
                     .map(|l| l.strip_prefix("CodeMCP: ").unwrap_or(l))
@@ -208,7 +230,7 @@ impl TelegramManager {
     }
 
     fn observe(self: &Arc<Self>, p: Probe) {
-        let mut out: Vec<(&'static str, Text)> = Vec::new();
+        let mut out: Vec<(&'static str, Msg)> = Vec::new();
         {
             let mut g = self.lock();
             let w = &mut g.watch;
@@ -217,16 +239,29 @@ impl TelegramManager {
             if !first && w.lease.as_ref() != Some(&lease) {
                 let t = if p.lease_active {
                     let name = clip(p.workspace.as_deref().unwrap_or("workspace"), 60);
-                    Text {
-                        minimal: "A workspace was activated".to_owned(),
-                        standard: format!("Workspace activated: {name}"),
-                        detailed: format!(
-                            "Workspace activated: {name} (activation {})",
-                            p.generation
-                        ),
+                    Msg {
+                        en: Text {
+                            minimal: "A workspace was activated".to_owned(),
+                            standard: format!("Workspace activated: {name}"),
+                            detailed: format!(
+                                "Workspace activated: {name} (activation {})",
+                                p.generation
+                            ),
+                        },
+                        vi: Text {
+                            minimal: "Một workspace đã được kích hoạt".to_owned(),
+                            standard: format!("Workspace đã kích hoạt: {name}"),
+                            detailed: format!(
+                                "Workspace đã kích hoạt: {name} (lần kích hoạt {})",
+                                p.generation
+                            ),
+                        },
                     }
                 } else {
-                    Text::same("The active workspace was released")
+                    Msg::same(
+                        "The active workspace was released",
+                        "Workspace đang hoạt động đã được giải phóng",
+                    )
                 };
                 out.push(("workspace.changed", t));
             }
@@ -234,11 +269,14 @@ impl TelegramManager {
             if !first && (w.windows == 0) != (p.windows == 0) {
                 out.push((
                     "gateway.connection",
-                    Text::same(if p.windows == 0 {
-                        "All editor windows disconnected"
+                    if p.windows == 0 {
+                        Msg::same(
+                            "All editor windows disconnected",
+                            "Tất cả cửa sổ editor đã ngắt kết nối",
+                        )
                     } else {
-                        "An editor window connected"
-                    }),
+                        Msg::same("An editor window connected", "Một cửa sổ editor đã kết nối")
+                    },
                 ));
             }
             w.windows = p.windows;
@@ -248,14 +286,25 @@ impl TelegramManager {
                     if !w.approvals.contains(id) {
                         out.push((
                             "approval.pending",
-                            Text {
-                                minimal: "An approval is waiting in VS Code".to_owned(),
-                                standard: format!("Approval waiting: {}", clip(tool, 40)),
-                                detailed: format!(
-                                    "Approval waiting: {} via {}",
-                                    clip(tool, 40),
-                                    clip(ingress, 24)
-                                ),
+                            Msg {
+                                en: Text {
+                                    minimal: "An approval is waiting in VS Code".to_owned(),
+                                    standard: format!("Approval waiting: {}", clip(tool, 40)),
+                                    detailed: format!(
+                                        "Approval waiting: {} via {}",
+                                        clip(tool, 40),
+                                        clip(ingress, 24)
+                                    ),
+                                },
+                                vi: Text {
+                                    minimal: "Có một phê duyệt đang chờ trong VS Code".to_owned(),
+                                    standard: format!("Phê duyệt đang chờ: {}", clip(tool, 40)),
+                                    detailed: format!(
+                                        "Phê duyệt đang chờ: {} qua {}",
+                                        clip(tool, 40),
+                                        clip(ingress, 24)
+                                    ),
+                                },
                             },
                         ));
                     }
@@ -266,15 +315,31 @@ impl TelegramManager {
                 for (_, tool, code, category, ms) in &p.failures {
                     out.push((
                         "operation.failed",
-                        Text {
-                            minimal: "A tool call failed".to_owned(),
-                            standard: format!("{} failed ({})", clip(tool, 40), clip(code, 32)),
-                            detailed: format!(
-                                "{} failed ({}), category {}, {ms} ms",
-                                clip(tool, 40),
-                                clip(code, 32),
-                                clip(category, 16)
-                            ),
+                        Msg {
+                            en: Text {
+                                minimal: "A tool call failed".to_owned(),
+                                standard: format!("{} failed ({})", clip(tool, 40), clip(code, 32)),
+                                detailed: format!(
+                                    "{} failed ({}), category {}, {ms} ms",
+                                    clip(tool, 40),
+                                    clip(code, 32),
+                                    clip(category, 16)
+                                ),
+                            },
+                            vi: Text {
+                                minimal: "Một lệnh gọi công cụ đã thất bại".to_owned(),
+                                standard: format!(
+                                    "{} thất bại ({})",
+                                    clip(tool, 40),
+                                    clip(code, 32)
+                                ),
+                                detailed: format!(
+                                    "{} thất bại ({}), nhóm {}, {ms} ms",
+                                    clip(tool, 40),
+                                    clip(code, 32),
+                                    clip(category, 16)
+                                ),
+                            },
                         },
                     ));
                 }
@@ -284,10 +349,33 @@ impl TelegramManager {
                 if !first && w.agents.get(id).is_some_and(|old| old != state) {
                     out.push((
                         "agent.task",
-                        Text {
-                            minimal: "A managed agent changed state".to_owned(),
-                            standard: format!("Agent {} is now {}", clip(id, 24), clip(state, 24)),
-                            detailed: format!("Agent {} is now {}", clip(id, 24), clip(state, 24)),
+                        Msg {
+                            en: Text {
+                                minimal: "A managed agent changed state".to_owned(),
+                                standard: format!(
+                                    "Agent {} is now {}",
+                                    clip(id, 24),
+                                    clip(state, 24)
+                                ),
+                                detailed: format!(
+                                    "Agent {} is now {}",
+                                    clip(id, 24),
+                                    clip(state, 24)
+                                ),
+                            },
+                            vi: Text {
+                                minimal: "Một managed agent đã đổi trạng thái".to_owned(),
+                                standard: format!(
+                                    "Agent {} hiện ở trạng thái {}",
+                                    clip(id, 24),
+                                    clip(state, 24)
+                                ),
+                                detailed: format!(
+                                    "Agent {} hiện ở trạng thái {}",
+                                    clip(id, 24),
+                                    clip(state, 24)
+                                ),
+                            },
                         },
                     ));
                 }
@@ -378,7 +466,15 @@ impl TelegramManager {
                 tokio::time::sleep(wait).await;
             }
         }
-        let result = self.send_text(account.chat_id, &row.text, None).await;
+        let lang = self.lang(account.language_code.as_deref());
+        let l = super::ui::L {
+            vi: format::is_vi(lang.as_deref()),
+        };
+        let perm = registry::effective_map(&store.features().unwrap_or_default(), &account);
+        let view = super::ui::notification_view(l, &row.kind, &row.text, &|c| {
+            perm.get(c).copied().unwrap_or(false)
+        });
+        let result = self.send_view(account.chat_id, &view).await.map(drop);
         last_to.insert(account.chat_id, tokio::time::Instant::now());
         match result {
             Ok(()) => {

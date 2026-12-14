@@ -12,7 +12,7 @@ Telegram is not an MCP transport. It does not run tools, it cannot change any se
 | --- | --- |
 | A private chat between one Telegram account and your bot | A group, channel, supergroup, business chat or inline bot (these are ignored without a reply) |
 | Notifications built from real gateway events | A CI or release hook (CodeMCP has no such event source) |
-| Read-only monitoring: `/status`, `/workspace`, `/agents`, `/operations` | A remote shell, a way to approve tool calls, or a place to change settings |
+| A button-driven dashboard: `/menu` opens one message that you navigate by tapping, and read-only monitoring (`/status`, `/workspace`, `/agents`, `/operations`, `/recent`, `/usage`, `/connections`) | A remote shell, a way to approve tool calls, or a place to change settings |
 | Paired by you, in VS Code, with one code | Paired by scanning a QR code alone |
 
 Telegram bot chats are **not end-to-end encrypted**: Telegram's servers can read what the bot sends. CodeMCP sends short metadata summaries only (a tool name, a state, a count). It never sends file contents, command output, logs, paths, approval details, trace payloads or the pairing code.
@@ -24,6 +24,10 @@ Telegram bot chats are **not end-to-end encrypted**: Telegram's servers can read
 3. Switch **Enable** on. The status goes `Starting` and then `Connected as @yourbot` once Telegram confirmed the token. A saved token alone never shows as connected.
 
 If the bot already has a webhook (set by another tool) the page shows a conflict. Use **Remove webhook** only if you want CodeMCP to take the bot over; CodeMCP never removes a webhook by itself.
+
+## Language of the bot
+
+The bot answers and notifies in **English or Vietnamese**. The first time the extension links to the gateway it takes the language of CodeMCP itself (the `codemcp.language` setting, or the editor language when that is `auto`); after that the choice is yours. Change it in **Telegram → Overview → Bot language**. It applies to every account and to replies, button labels and notifications, and the editor never overrides it again. Until a language was set, the bot uses the language Telegram reports for the person.
 
 ## Pair an account
 
@@ -46,22 +50,39 @@ What Telegram does not tell CodeMCP: the device model, operating system, IP addr
 | Role | Highest it can reach |
 | --- | --- |
 | `viewer` | help, status, workspace, agents, operations |
-| `operator` | plus the opt-in approvals list and stop |
-| `owner` | plus anything added later |
+| `operator` | plus the opt-in approvals list, recent calls, usage, connection states, stop and cancel agent |
+| `owner` | plus diagnostics (`/health`) and the paired-accounts list (`/accounts`) |
 
 A command runs only if **all** of these hold: Telegram is enabled and the bot is verified, the chat is private and the sender is the chat's user, the account is paired and enabled for this bot, the feature is switched on globally, the role allows it, and the account's own permission allows it. Nothing outside the list can be enabled: **Features** shows unsupported items (`/logs`, `/execute`, starting agents, approving from Telegram) as unavailable with the reason.
 
 | Command | What it shows | Default |
 | --- | --- | --- |
-| `/help` | The commands you may use | on |
-| `/status` | Gateway version, whether a workspace is active, window count, waiting approvals | on |
-| `/workspace` | Short, path-free workspace name and activation number | on |
-| `/agents`, `/tasks` | Managed agent ids and states | on |
+| `/menu` (and `/start`) | The home screen: a one-line summary and a button for everything you may use | on |
+| `/help`, `/help <command>` | The commands you may use, and how each one works | on |
+| `/status` | Gateway version, whether a workspace is active, window count, running operations, agents, waiting approvals | on |
+| `/workspace` | Short, path-free workspace name, activation number and editor windows | on |
+| `/agents`, `/tasks` | Managed agents (paged); tap one for its state, age and attempt | on |
 | `/operations` | Counts and one-line rows of running work | on |
+| `/me` | Your role and exactly what this chat may do; a button copies your Telegram ID | on |
+| `/notify`, `/mute` | What you are subscribed to; pause for 1 h or 8 h, or resume. Security notices always arrive | on |
+| `/ping` | Whether the gateway answers and how many editor windows are connected | on |
 | `/approvals` | Which tool is waiting for approval in VS Code (it cannot be decided from Telegram) | off, operator |
-| `/stop` | Lists stoppable operations behind single-use buttons; tapping stops that one | off, operator, needs confirmation |
+| `/recent` | The latest tool calls: name, outcome, duration. Never arguments, paths or output | off, operator |
+| `/usage` | Calls in the last hour and day, failures, top tools | off, operator |
+| `/connections` | State of local HTTP, tunnels, OAuth and managed agents. Never addresses or keys | off, operator |
+| `/health` | Bot connection, message queue, pairing requests, tool-call failures | off, owner |
+| `/accounts` | Who is paired and with which role (read only) | off, owner |
+| `/stop` | Lists stoppable operations (and, with *Cancel an agent*, active agents) behind single-use buttons; tapping one asks for confirmation, and only the confirmation stops it | off, operator, needs confirmation |
 
-Telegram commands never edit settings, roles, permissions, notifications or the token. `/settings` only explains that these live in VS Code.
+Telegram commands never edit settings, roles, permissions, what you are subscribed to, or the token. The only thing a person can change from the chat is their own **pause** of non-security notifications. `/settings` only explains that the rest lives in VS Code.
+
+### How the chat behaves
+
+* **One message that you navigate.** `/menu` sends a home screen. Tapping a button *edits that same message* into the next screen, with **Refresh**, **Menu** and (on monitoring screens) **Live** underneath. Notifications are separate messages; their shortcut buttons open a screen as a new message so the notification stays.
+* **Live view.** **Live** refreshes a screen every few seconds for three minutes. Tapping **Stop live** or any other button ends it; it also ends if the message can no longer be edited or the account loses the capability. At most four live messages per chat.
+* **Buttons follow permissions.** A button for something you may not use is not shown, and a stale button is checked again when it is tapped. Stopping always asks for confirmation first.
+* **Typing `/`** lists exactly the commands you may use, with a one-line description in the bot language. The list is updated when the owner changes a role or a feature, when the account is disabled, and when the language changes. People who are not paired see only `/start` and `/help`.
+* **The bot profile** (the text on an empty chat and on the bot page) is set by CodeMCP in the bot language.
 
 ## Notifications
 

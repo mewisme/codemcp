@@ -150,13 +150,93 @@ pub struct BotCommand {
     pub description: String,
 }
 
-/// Inline keyboard button carrying callback data.
+/// Text copied to the clipboard by a "copy" button.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct CopyText {
+    /// The text, 1-256 characters.
+    pub text: String,
+}
+
+/// Inline keyboard button: a callback, a link or a copy-to-clipboard action.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct InlineButton {
     /// Label.
     pub text: String,
     /// Opaque data, at most 64 bytes.
-    pub callback_data: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub callback_data: Option<String>,
+    /// An `https` or `tg` link.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub url: Option<String>,
+    /// Copies the text on tap.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub copy_text: Option<CopyText>,
+    /// Colour: `primary`, `success` or `danger` (clients that do not know it ignore it).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub style: Option<String>,
+}
+
+impl InlineButton {
+    /// A button that sends `data` back to the bot.
+    #[must_use]
+    pub fn callback(text: impl Into<String>, data: impl Into<String>) -> Self {
+        Self {
+            text: text.into(),
+            callback_data: Some(data.into()),
+            url: None,
+            copy_text: None,
+            style: None,
+        }
+    }
+
+    /// A button that opens `url`.
+    #[must_use]
+    pub fn link(text: impl Into<String>, url: impl Into<String>) -> Self {
+        Self {
+            text: text.into(),
+            callback_data: None,
+            url: Some(url.into()),
+            copy_text: None,
+            style: None,
+        }
+    }
+
+    /// A button that copies `value` to the clipboard.
+    #[must_use]
+    pub fn copy(text: impl Into<String>, value: impl Into<String>) -> Self {
+        Self {
+            text: text.into(),
+            callback_data: None,
+            url: None,
+            copy_text: Some(CopyText { text: value.into() }),
+            style: None,
+        }
+    }
+
+    /// Colours the button (`primary`, `success` or `danger`).
+    #[must_use]
+    pub fn styled(mut self, style: &str) -> Self {
+        self.style = Some(style.to_owned());
+        self
+    }
+}
+
+/// Where a command list or menu button applies.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum CommandScope {
+    /// Every private chat (the default for people who are not paired).
+    AllPrivateChats,
+    /// One chat.
+    Chat(i64),
+}
+
+impl CommandScope {
+    fn json(self) -> Value {
+        match self {
+            Self::AllPrivateChats => json!({ "type": "all_private_chats" }),
+            Self::Chat(id) => json!({ "type": "chat", "chat_id": id }),
+        }
+    }
 }
 
 /// Inline keyboard attached to a message.
@@ -237,6 +317,18 @@ pub enum ApiError {
 }
 
 impl ApiError {
+    /// Whether this is Telegram's harmless "message is not modified" answer to an edit.
+    #[must_use]
+    pub fn is_not_modified(&self) -> bool {
+        matches!(self, Self::BadRequest(d) if d.to_ascii_lowercase().contains("not modified"))
+    }
+
+    /// Whether Telegram refused the text because its markup could not be parsed.
+    #[must_use]
+    pub fn is_parse_error(&self) -> bool {
+        matches!(self, Self::BadRequest(d) if d.to_ascii_lowercase().contains("parse entities"))
+    }
+
     /// Stable machine code for status surfaces (`unauthorized|forbidden|conflict|webhook_active|
     /// rate_limited|server|network|bad_request|invalid_config`).
     #[must_use]
@@ -512,7 +604,8 @@ impl Client {
         self.call("sendMessage", &body, self.request_timeout).await
     }
 
-    /// `answerCallbackQuery` (stops the client-side spinner).
+    /// `answerCallbackQuery` (stops the client-side spinner). `alert` shows a modal the person must dismiss
+    /// instead of a toast.
     ///
     /// # Errors
     /// [`ApiError`].
@@ -520,30 +613,156 @@ impl Client {
         &self,
         callback_query_id: &str,
         text: Option<&str>,
+        alert: bool,
     ) -> Result<(), ApiError> {
         let mut body = json!({ "callback_query_id": callback_query_id });
         if let Some(text) = text {
-            body["text"] = json!(text);
+            body["text"] = json!(format::truncate(text, 200));
+            if alert {
+                body["show_alert"] = json!(true);
+            }
         }
         self.call::<bool, _>("answerCallbackQuery", &body, self.request_timeout)
             .await
             .map(drop)
     }
 
-    /// `setMyCommands` scoped to one chat.
+    /// `editMessageText`: replaces the text and keyboard of a message the bot sent. Telegram answers 400
+    /// "message is not modified" when nothing changed; that is reported as [`ApiError::BadRequest`] and
+    /// [`ApiError::is_not_modified`] recognises it.
+    ///
+    /// # Errors
+    /// [`ApiError`].
+    pub async fn edit_message_text(
+        &self,
+        chat_id: i64,
+        message_id: i64,
+        text: &str,
+        parse_mode: Option<ParseMode>,
+        reply_markup: Option<&InlineKeyboardMarkup>,
+    ) -> Result<(), ApiError> {
+        let mut body = json!({
+            "chat_id": chat_id,
+            "message_id": message_id,
+            "text": text,
+            "link_preview_options": { "is_disabled": true },
+        });
+        if let Some(ParseMode::Html) = parse_mode {
+            body["parse_mode"] = json!("HTML");
+        }
+        // An absent keyboard removes the old one: say so explicitly.
+        body["reply_markup"] = match reply_markup {
+            Some(m) => serde_json::to_value(m).map_err(|_| ApiError::Decode)?,
+            None => json!({ "inline_keyboard": [] }),
+        };
+        self.call::<Value, _>("editMessageText", &body, self.request_timeout)
+            .await
+            .map(drop)
+    }
+
+    /// `deleteMessage`.
+    ///
+    /// # Errors
+    /// [`ApiError`].
+    pub async fn delete_message(&self, chat_id: i64, message_id: i64) -> Result<(), ApiError> {
+        let body = json!({ "chat_id": chat_id, "message_id": message_id });
+        self.call::<bool, _>("deleteMessage", &body, self.request_timeout)
+            .await
+            .map(drop)
+    }
+
+    /// `sendChatAction` with `typing`.
+    ///
+    /// # Errors
+    /// [`ApiError`].
+    pub async fn send_typing(&self, chat_id: i64) -> Result<(), ApiError> {
+        let body = json!({ "chat_id": chat_id, "action": "typing" });
+        self.call::<bool, _>("sendChatAction", &body, self.request_timeout)
+            .await
+            .map(drop)
+    }
+
+    /// `setMyCommands` for a scope. `language_code` restricts the list to people whose Telegram language
+    /// matches; `None` is the fallback for everyone else.
     ///
     /// # Errors
     /// [`ApiError`].
     pub async fn set_my_commands(
         &self,
         commands: &[BotCommand],
-        chat_id: i64,
+        scope: CommandScope,
+        language_code: Option<&str>,
     ) -> Result<(), ApiError> {
-        let body = json!({
-            "commands": commands,
-            "scope": { "type": "chat", "chat_id": chat_id },
-        });
+        let mut body = json!({ "commands": commands, "scope": scope.json() });
+        if let Some(l) = language_code {
+            body["language_code"] = json!(l);
+        }
         self.call::<bool, _>("setMyCommands", &body, self.request_timeout)
+            .await
+            .map(drop)
+    }
+
+    /// `deleteMyCommands` for a scope (the chat falls back to the broader list).
+    ///
+    /// # Errors
+    /// [`ApiError`].
+    pub async fn delete_my_commands(
+        &self,
+        scope: CommandScope,
+        language_code: Option<&str>,
+    ) -> Result<(), ApiError> {
+        let mut body = json!({ "scope": scope.json() });
+        if let Some(l) = language_code {
+            body["language_code"] = json!(l);
+        }
+        self.call::<bool, _>("deleteMyCommands", &body, self.request_timeout)
+            .await
+            .map(drop)
+    }
+
+    /// `setChatMenuButton` to the commands menu of one chat.
+    ///
+    /// # Errors
+    /// [`ApiError`].
+    pub async fn set_commands_menu_button(&self, chat_id: i64) -> Result<(), ApiError> {
+        let body = json!({ "chat_id": chat_id, "menu_button": { "type": "commands" } });
+        self.call::<bool, _>("setChatMenuButton", &body, self.request_timeout)
+            .await
+            .map(drop)
+    }
+
+    /// `setMyDescription` (shown on an empty chat) for a language; `None` language is the fallback.
+    ///
+    /// # Errors
+    /// [`ApiError`].
+    pub async fn set_my_description(
+        &self,
+        description: &str,
+        language_code: Option<&str>,
+    ) -> Result<(), ApiError> {
+        let mut body = json!({ "description": description });
+        if let Some(l) = language_code {
+            body["language_code"] = json!(l);
+        }
+        self.call::<bool, _>("setMyDescription", &body, self.request_timeout)
+            .await
+            .map(drop)
+    }
+
+    /// `setMyShortDescription` (shown on the bot's profile).
+    ///
+    /// # Errors
+    /// [`ApiError`].
+    pub async fn set_my_short_description(
+        &self,
+        description: &str,
+        language_code: Option<&str>,
+    ) -> Result<(), ApiError> {
+        let mut body = json!({ "short_description": description });
+        if let Some(l) = language_code {
+            body["language_code"] = json!(l);
+        }
+        self.call::<bool, _>("setMyShortDescription", &body, self.request_timeout)
             .await
             .map(drop)
     }
