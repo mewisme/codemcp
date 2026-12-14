@@ -295,7 +295,12 @@ describe("every Control Center page is built from state, never from demo content
   });
   it("tools pages are unavailable-honest, bounded and filterable", () => {
     const rows = Array.from({ length: 250 }, (_, i) => traceCall({ firstSeq: 1000 - i, spanId: `sp-${String(i).padStart(32, "0")}`, tool: i % 2 ? "read_file" : "run_command", principal: i % 2 ? "alice" : "bob" }));
-    const grid = (st: ReturnType<typeof state>): { rows: unknown[] } | undefined => { const g = pageOf("tools.activity", st, freshView()).blocks.find((b) => b.t === "grid" ? false : b.t === "split"); return g && g.t === "split" ? (g.primary.find((b) => b.t === "grid") as { rows: unknown[] } | undefined) : undefined; };
+    // With nothing selected the list has the whole page (no split); with a selected call it sits beside its details.
+    const grid = (st: ReturnType<typeof state>): { rows: unknown[] } | undefined => {
+      const blocks = pageOf("tools.activity", st, freshView()).blocks;
+      const split = blocks.find((b) => b.t === "split");
+      return (split && split.t === "split" ? split.primary : blocks).find((b) => b.t === "grid") as { rows: unknown[] } | undefined;
+    };
     // Every row the feed holds is drawn (the feed pages by cursor): the old fixed ceiling of 100 rows is gone.
     expect(grid(state({ trace: traceView({ rows, total: 600, hasMore: true }) }))?.rows.length).toBe(250);
     expect(JSON.stringify(pageOf("tools.activity", state({ trace: traceView({ rows, total: 600, hasMore: true }) }), freshView()))).toContain("Showing 250 of 600 matching calls.");

@@ -240,7 +240,6 @@ function artifacts(d: NonNullable<TraceView["detail"]>): Block[] {
 }
 
 function detail(st: UiState, t: TraceView): Block[] {
-  if (t.selected === undefined) return [{ t: "text", text: tr("Select a call to see its input, output, changes and timeline.") }];
   if (t.detailError !== undefined) return [{ t: "banner", tone: "warn", icon: "warning", title: tr("Could not load this call"), text: plain(t.detailError, 160) }];
   const d = t.detail;
   if (d === undefined) return [{ t: "text", text: tr("Loading…") }];
@@ -274,12 +273,14 @@ export function traceExplorer(st: UiState): Block[] {
   if (t.stream === "unavailable") return blocks;
   const rows = t.rows.map((c) => rowOf(c, c.spanId === t.selected, st.now));
   const list: Block[] = [
-    { t: "grid", label: tr("Tool calls"), head: [tr("When"), tr("Tool"), tr("Caller"), tr("Status"), tr("Duration"), tr("Data")], rows, empty: t.loaded
+    { t: "grid", label: tr("Tool calls"), nowrap: true, head: [tr("When"), tr("Tool"), tr("Caller"), tr("Status"), tr("Duration"), tr("Data")], rows, empty: t.loaded
       ? (t.text !== "" || t.status !== "all" ? { title: tr("No call matches"), text: tr("Nothing in the history matches this filter.") } : { title: tr("No tool calls yet"), text: t.health?.policy?.mode === "metadata_only" ? tr("Calls will be listed here as they happen. Their content is not stored in this mode.") : tr("Calls will appear here as they happen, without refreshing.") })
       : { title: tr("Loading…"), text: tr("Reading the history.") } },
   ];
   list.push({ t: "text", small: true, text: tr("Showing {0} of {1} matching calls.", rows.length, t.total) });
   if (t.hasMore) list.push({ t: "buttons", label: tr("Older calls"), items: [{ label: tr("Load older calls"), icon: "arrow-down", action: "ui.trace.more", target: "older" }] });
-  blocks.push({ t: "split", label: tr("Tool calls and details"), primary: list, detail: detail(st, t) });
+  // The details only take room once a call is chosen; until then the list has the whole page.
+  if (t.selected === undefined) blocks.push(...list);
+  else blocks.push({ t: "split", label: tr("Tool calls and details"), primary: list, detail: detail(st, t) });
   return blocks;
 }

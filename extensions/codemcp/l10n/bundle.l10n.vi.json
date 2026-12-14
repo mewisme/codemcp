@@ -2204,7 +2204,6 @@
   "Safe full trace": "Theo dõi đầy đủ an toàn",
   "Scope": "Phạm vi",
   "Search calls (tool, caller, operation, agent)": "Tìm lệnh gọi (công cụ, bên gọi, thao tác, tác tử)",
-  "Select a call to see its input, output, changes and timeline.": "Chọn một lệnh gọi để xem đầu vào, đầu ra, thay đổi và dòng thời gian.",
   "Sequence": "Số thứ tự",
   "Showing {0} of {1} matching calls.": "Đang hiện {0} trong {1} lệnh gọi khớp.",
   "Some events older than the retention limit were removed before this page caught up. The list was reloaded from what is kept.": "Một số sự kiện cũ hơn giới hạn lưu giữ đã bị xóa trước khi trang này bắt kịp. Danh sách đã được tải lại từ phần còn giữ.",
@@ -2647,5 +2646,6 @@
   "Release the active workspace": "Giải phóng workspace đang hoạt động",
   "Decide approvals (allowed only for requests shown completely)": "Quyết định phê duyệt (chỉ cho phép khi yêu cầu hiển thị đầy đủ)",
   "Type": "Loại",
-  "What happened": "Diễn biến"
+  "What happened": "Diễn biến",
+  "Resize the details panel": "Đổi kích thước bảng chi tiết"
 }

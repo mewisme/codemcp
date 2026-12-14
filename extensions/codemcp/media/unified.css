@@ -135,9 +135,19 @@ summary { padding: 9px 0; }
 .searchbox { max-width: none; width: 100%; gap: 7px; }
 .searchbox .search { width: 100%; min-height: 34px; padding: 7px 10px; border-radius: 6px; }
 .master-detail {
-  display: grid; grid-template-columns: minmax(260px, .87fr) minmax(0, 1.13fr);
-  gap: 16px; align-items: start; margin-top: 18px;
+  display: grid; grid-template-columns: var(--master-w, minmax(260px, .87fr)) 14px minmax(0, 1.13fr);
+  gap: 0; align-items: start; margin-top: 18px;
 }
+.splitter {
+  align-self: stretch; min-height: 120px; cursor: col-resize; touch-action: none; position: relative;
+}
+.splitter::before {
+  content: ""; position: absolute; top: 0; bottom: 0; left: 50%; width: 2px; margin-left: -1px;
+  border-radius: 1px; background: var(--cm-line);
+}
+.splitter:is(:hover, .dragging)::before { background: var(--cm-focus); }
+.splitter:focus-visible { outline: 2px solid var(--cm-focus); outline-offset: -2px; border-radius: 3px; }
+.table-wrap.nowrap :is(td, th) { white-space: nowrap; }
 .master-pane, .detail-pane { min-width: 0; }
 .master-pane .list { margin: 0; }
 .master-pane .row { align-items: flex-start; }
@@ -240,7 +250,8 @@ summary { padding: 9px 0; }
   .page-inner { padding: 22px 24px 52px; }
   .layout { grid-template-columns: 190px minmax(0,1fr); }
   .settings-layout { gap: 14px; grid-template-columns: 152px minmax(0,1fr); }
-  .master-detail { grid-template-columns: minmax(0, 1fr); }
+  .master-detail { grid-template-columns: minmax(0, 1fr); gap: 16px; }
+  .splitter { display: none; }
 }
 @media (max-width: 719px) {
   .layout { display: block; min-height: calc(100vh - 96px); }
@@ -259,7 +270,8 @@ summary { padding: 9px 0; }
   .settings-layout { grid-template-columns: minmax(0,1fr); }
   .settings-nav { position: static; display: flex; flex-direction: row; overflow-x: auto; padding-bottom: 7px; }
   .settings-nav-item { width: auto; flex: none; white-space: nowrap; }
-  .master-detail { grid-template-columns: minmax(0,1fr); }
+  .master-detail { grid-template-columns: minmax(0,1fr); gap: 16px; }
+  .splitter { display: none; }
   .page-overview .page-inner > .facts { grid-template-columns: minmax(0,1fr); }
 }
 @media (max-width: 560px) {

@@ -82,7 +82,48 @@ function grid(b: Extract<Block, { t: "grid" }>): Node {
     const cells = r.cells.slice(1).map((c, i) => h("td", { class: [b.highlightCol === i + 1 ? "current" : "", b.compact === true && c.text !== "" ? "labelled" : ""].filter((x) => x !== "").join(" ") || undefined, "data-label": b.compact === true && c.text !== "" ? b.head[i + 1] : undefined }, cellOf(c)));
     return h("tr", { class: r.selected === true ? "selected" : undefined, "data-id": r.id }, rowHeader, ...cells, withActions ? h("td", { class: "cell-actions" }, r.actions?.length ? h("div", { class: "table-row-actions" }, ...r.actions.map(button)) : undefined) : undefined);
   });
-  return h("div", { class: b.compact === true ? "table-wrap compact" : "table-wrap", role: "region", tabindex: "0", "aria-label": b.label }, h("table", {}, h("caption", { class: "sr-only" }, b.label), h("thead", {}, head), h("tbody", {}, ...rows)));
+  return h("div", { class: ["table-wrap", b.compact === true ? "compact" : "", b.nowrap === true ? "nowrap" : ""].filter((x) => x !== "").join(" "), role: "region", tabindex: "0", "aria-label": b.label }, h("table", {}, h("caption", { class: "sr-only" }, b.label), h("thead", {}, head), h("tbody", {}, ...rows)));
+}
+
+/** Width the person gave the list of a master/detail page, kept across redraws (a redraw replaces the elements). */
+let masterWidth: number | undefined;
+const MASTER_MIN = 260;
+const DETAIL_MIN = 280;
+
+/** A list beside its details with a handle between them: drag it, or focus it and use the arrow keys. */
+function splitView(b: Extract<Block, { t: "split" }>, render: (b: Block) => Node): Node {
+  const master = h("div", { class: "master-pane" }, ...b.primary.map(render));
+  const detail = h("div", { class: "detail-pane" }, ...b.detail.map(render));
+  const handle = h("div", { class: "splitter", role: "separator", tabindex: "0", "aria-orientation": "vertical", "aria-label": tr("Resize the details panel") });
+  const section = h("section", { class: "master-detail", "aria-label": b.label }, master, handle, detail);
+  const apply = (width: number): void => {
+    const max = Math.max(MASTER_MIN, section.getBoundingClientRect().width - DETAIL_MIN);
+    masterWidth = Math.round(Math.min(max, Math.max(MASTER_MIN, width)));
+    section.style.setProperty("--master-w", `${masterWidth}px`);
+  };
+  if (masterWidth !== undefined) section.style.setProperty("--master-w", `${masterWidth}px`);
+  handle.addEventListener("pointerdown", (e) => {
+    handle.setPointerCapture(e.pointerId);
+    handle.classList.add("dragging");
+    e.preventDefault();
+  });
+  handle.addEventListener("pointermove", (e) => {
+    if (handle.hasPointerCapture(e.pointerId)) apply(e.clientX - master.getBoundingClientRect().left);
+  });
+  const end = (e: PointerEvent): void => {
+    if (handle.hasPointerCapture(e.pointerId)) handle.releasePointerCapture(e.pointerId);
+    handle.classList.remove("dragging");
+  };
+  handle.addEventListener("pointerup", end);
+  handle.addEventListener("pointercancel", end);
+  handle.addEventListener("keydown", (e) => {
+    const step = e.shiftKey ? 96 : 24;
+    if (e.key === "ArrowLeft") apply(master.getBoundingClientRect().width - step);
+    else if (e.key === "ArrowRight") apply(master.getBoundingClientRect().width + step);
+    else return;
+    e.preventDefault();
+  });
+  return section;
 }
 
 /** Real radio buttons in a fieldset: arrow keys move and select, Tab leaves the group. A choice is sent at once (it is not debounced like a button). */
@@ -165,7 +206,7 @@ function render(b: Block): Node {
       }
       return h("ul", { class: b.layout === "tiles" ? "list tile-list" : "list", "aria-label": b.label }, ...b.items.map(item));
     }
-    case "split": return h("section", { class: "master-detail", "aria-label": b.label }, h("div", { class: "master-pane" }, ...b.primary.map(render)), h("div", { class: "detail-pane" }, ...b.detail.map(render)));
+    case "split": return splitView(b, render);
     case "settingsGroups": return settingsLayout(b, requestDraw);
     case "facts": return h("dl", { class: "facts" }, ...b.items.flatMap((f) => [h("dt", {}, f.k), h("dd", {}, f.v)]));
     case "buttons": return h("div", { class: `buttons${b.layout === "equal" ? " equal-actions" : " fluid-actions"}${b.layout === "related" ? " related-actions" : ""}${b.layout === undefined && b.items.length === 1 && b.items[0]?.primary !== true ? " compact-actions" : ""}`, role: "group", "aria-label": b.label }, ...b.items.map(button));
