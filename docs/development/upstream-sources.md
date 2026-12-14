@@ -1,5 +1,7 @@
 # Upstream sources
 
+**Language:** English · [Tiếng Việt](../vi/development/upstream-sources.md).
+
 Machine-readable inventory of third-party source incorporated into first-party crates. Each entry is added in the change that
 imports the source. Attribution and licences are preserved (`THIRD_PARTY_NOTICES.md`, `UPSTREAM-LICENSE` inside each crate);
 upstream names are allowed only here, in notices and in comments. The block below is plain YAML: `scripts/verify-notices.mjs`

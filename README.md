@@ -1,4 +1,15 @@
-# CodeMCP for Visual Studio Code
+<h1 align="center">CodeMCP for Visual Studio Code</h1>
+
+<p align="center">
+  <a href="https://marketplace.visualstudio.com/items?itemName=mewisme.codemcp"><img src="https://img.shields.io/visual-studio-marketplace/v/mewisme.codemcp?style=flat-square&amp;label=VS%20Marketplace" alt="VS Marketplace version"></a>
+  <a href="https://marketplace.visualstudio.com/items?itemName=mewisme.codemcp"><img src="https://img.shields.io/visual-studio-marketplace/i/mewisme.codemcp?style=flat-square&amp;label=VS%20Installs" alt="VS Marketplace installs"></a>
+  <a href="https://open-vsx.org/extension/mewisme/codemcp"><img src="https://img.shields.io/open-vsx/v/mewisme/codemcp?style=flat-square&amp;label=Open%20VSX" alt="Open VSX version"></a>
+  <a href="https://open-vsx.org/extension/mewisme/codemcp"><img src="https://img.shields.io/open-vsx/dt/mewisme/codemcp?style=flat-square&amp;label=OVSX%20Downloads" alt="Open VSX downloads"></a>
+</p>
+
+<p align="center">
+  <strong>Language:</strong> English · <a href="docs/vi/README.md">Tiếng Việt</a> · <a href="docs/README.md">Documentation</a>
+</p>
 
 Connect ChatGPT, Claude or any other AI client to the project you have open in VS Code. It can read and search your code, make
 edits, run commands and tests, use Git and debug, all through your editor, and every change waits for your approval first.
@@ -39,14 +50,14 @@ Persistent Python and Bun eval kernels are described in [Eval](docs/reference/ev
 
 ## Quick start
 
-1. Build the package for your platform (`pnpm install --frozen-lockfile && pnpm build && pnpm package`) or use the
-   `codemcp-<version>-<platform>.vsix` that CI produces, and install it:
+1. Install the published extension from [VS Marketplace](https://marketplace.visualstudio.com/items?itemName=mewisme.codemcp) or [Open VSX](https://open-vsx.org/extension/mewisme/codemcp). Alternatively, build a VSIX:
+   Run `pnpm install --frozen-lockfile && pnpm build && pnpm package`, then install the resulting VSIX:
 
    ```sh
    code --install-extension dist-vsix/codemcp-<version>-<platform>.vsix
    ```
 
-   Reload the window. There is nothing else to install; no package is published to a marketplace.
+   Reload the window. The extension includes the gateway and native module; no separate install is needed.
 2. Open a folder and **trust the workspace**. In an untrusted workspace the extension only reports status.
 3. Open **CodeMCP** in the Activity Bar and run **Activate Here**.
 4. Open the **Control Center** and check **Overview**: the gateway should be `Ready` and the mode `Ask for Approval`.
@@ -78,11 +89,12 @@ executes approved calls. See [Architecture](docs/concepts/architecture.md).
 
 ## Documentation
 
-The full index is [docs/README.md](docs/README.md).
+The documentation index is [English](docs/README.md) · [Tiếng Việt](docs/vi/index.md).
 
 | I want to… | Read |
 | --- | --- |
 | Install and connect a client | [Quick start](docs/getting-started/quick-start.md), [Connections](docs/connections/overview.md) |
+| Connect ChatGPT (OpenAI Tunnel or Cloudflare Named + OAuth) | [Step-by-step (English)](docs/connections/chatgpt-setup.md) · [Hướng dẫn tiếng Việt](docs/vi/connections/chatgpt-setup.md) |
 | Use the editor UI | [Editor UI](docs/guides/editor-ui.md) |
 | Understand approvals and permission modes | [Permissions and operations](docs/guides/permissions-and-operations.md), [Tools](docs/reference/tools.md) |
 | Configure CodeMCP | [Configuration](docs/reference/configuration.md), [Storage](docs/reference/storage.md) |

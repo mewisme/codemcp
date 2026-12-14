@@ -1,0 +1,25 @@
+# OpenAI Secure MCP Tunnel
+
+**Ngôn ngữ:** [English](../../connections/openai-tunnel.md) · **Tiếng Việt**.
+
+CodeMCP kết nối Rust gateway với **OpenAI Secure MCP Tunnel**, để ChatGPT/OpenAI client gọi chung các MCP tool như client local. Connector Rust nằm trong `crates/openai-tunnel` và **không cần binary tunnel bên ngoài**. CodeMCP không tự tạo Tunnel ID/API key: bạn phải có sẵn từ OpenAI.
+
+## Thiết lập
+
+1. Truy cập [OpenAI Tunnels](https://platform.openai.com/settings/organization/tunnels), tạo/chọn tunnel và sao chép **Tunnel ID**. Tạo [API key](https://platform.openai.com/settings/organization/api-keys) có quyền **Tunnels Read + Use**. Xem [hướng dẫn từng bước](chatgpt-setup.md#1-cách-a--openai-secure-mcp-tunnel).
+2. Trong **Control Center → Connections → OpenAI**, hoặc chạy **CodeMCP: OpenAI Tunnel: Set ID and API Key…**, nhập ID và key. Tunnel ID lưu tại setting `codemcp.openai.tunnelId`; key chỉ lưu trong SecretStorage của editor.
+3. Bật `codemcp.openai.enabled` hoặc lệnh Enable; chọn **CodeMCP: OpenAI Tunnel: Test Connection**. Kết quả có thể là `connected` hoặc `credentials rejected`. Có thể tắt bằng Disable.
+
+Cây trạng thái phân biệt `connected`, `reconnecting` (kèm loại lỗi khái quát và thời điểm thử lại), `credentials rejected` và lý do tunnel không chạy.
+
+## Cách hoạt động
+
+- **Gateway sở hữu kết nối:** tunnel vẫn duy trì khi chuyển VS Code window và dùng cùng dispatcher với local listener. Window gửi key đến gateway chỉ qua IPC đã xác thực; gateway giữ trong RAM, không ghi ra disk, log hoặc trạng thái trả về. Sau khi gateway restart, UI gửi lại key.
+- **Không tự kích hoạt workspace:** tunnel vẫn có thể connected dù không có workspace active; lúc này tool trả `NotActive`. Mỗi cuộc gọi ràng buộc với workspace tại thời điểm được chấp nhận; workspace thay đổi trong lúc chạy làm lời gọi thất bại, không tự chuyển sang workspace khác.
+- **Wire protocol:** `2026-08-25`, nguồn cố định tại `crates/openai-tunnel/fixtures/SOURCE.md`. Header `X-Tunnel-MCP-Server-Info` công bố kênh `main` duy nhất, `stateless` cho request hiện đại và `proc_affinity` cho phiên legacy được giữ trong gateway. Không công bố `wrong-cluster-v1` và `trace-context-v1` vì chưa triển khai.
+- **Deadline:** `response_timeout` bắt đầu từ lúc monotonic clock nhận poll response. Công việc quá hạn bị bỏ mà không gửi response; nếu quá hạn trong khi tool chạy, tool và response bị hủy. Timeout sai định dạng mặc định thành không deadline theo giao thức.
+- **Retry:** poll và response POST sử dụng exponential backoff kèm jitter, tôn trọng `Retry-After`. Retry response POST giữ nguyên body; `404` là kết thúc hẳn request; `401`/`403` dừng tunnel ở trạng thái `credentials rejected` đến khi thay key. Request ID lặp không bị thực thi hai lần.
+
+## Trạng thái xác minh
+
+Các contract test chạy với control-plane giả lập bằng script và kiểm tra payload theo OpenAPI schema upstream đã được vendor. Chưa có bài test thực tế với dịch vụ OpenAI trong repository do cần credential thật; **không nên xem mock test là xác minh kết nối end-to-end với OpenAI**.

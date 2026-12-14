@@ -1,0 +1,140 @@
+# Operations, Deactivation và Permission Modes
+
+**Ngôn ngữ:** [English](../../guides/permissions-and-operations.md) · **Tiếng Việt**.
+
+Tài liệu giải thích CodeMCP đang chạy công việc nào, cách dừng, nguyên nhân không thể deactivate và phạm vi quyền của từng mode.
+
+## Phân biệt call và resource
+
+| | **Call** | **Resource** |
+| --- | --- | --- |
+| Bản chất | Một MCP tool request | Thứ do call tạo nhưng tồn tại lâu hơn call |
+| Ví dụ | `edit_file`, `run_command` trong lúc thực thi | Process, test run, debug session, browser session, chat task, kernel/cell eval, program download |
+| Nơi quản lý | SQLite journal của coordinator (bảng `operations`) | Owner thực sự: workspace host hoặc gateway |
+| Kết thúc | Khi call trả result hoặc hết deadline | Khi owner quan sát resource đã kết thúc |
+| Liên kết | Không | `parentId` của operation đã tạo ra resource |
+
+Operations page và `operations.*` tổng hợp các registry **khi được hỏi**, không lưu bản sao thứ hai trong gateway. Call đã kết thúc dù sinh resource vẫn không còn là running call trong list.
+
+## Ownership và vòng đời
+
+```mermaid
+flowchart LR
+  C[MCP client] --> G[Gateway admission]
+  G --> P{Permission mode}
+  P -->|deny| X[Refused]
+  P -->|ask| A[Approval trong active window]
+  P -->|auto| D[Journal: dispatched]
+  A -->|allow| D
+  A -->|deny/timeout| X
+  D --> H[Workspace host]
+  H --> F[completed/failed/cancelled/unknown]
+  H -.-> R[(process, test, debug, task)]
+  G -.-> B[(browser session)]
+  U[Operations] -->|stop| G
+```
+
+Các state: `pending`, `running`, `cancel_requested`, `terminating`, `completed`, `failed`, `cancelled`, `unknown` và `reconciled` sau reconcile. Terminal state không thể quay lại; result đến trễ không được ghi đè terminal state.
+
+**Requested ≠ confirmed**: khi yêu cầu Stop, chỉ hiển thị `cancel_requested`/`terminating` đến khi owner thực sự quan sát kết thúc (process exit, `onDidTerminateDebugSession`, call settled). Không chứng minh được thì `unknown`, **không nói đã stopped**.
+
+## Dừng từng loại tài nguyên
+
+| Loại | Hành động Stop | Khi nào xác nhận |
+| --- | --- | --- |
+| Call | `host.cancel` hoặc signal cancel gateway-local call | Call `cancelled`; không đụng call thuộc activation khác |
+| Process/test | Abort và kill cả **process tree** | Xác minh tree đã biến mất: Unix process group không tồn tại; Windows kiểm tra PID + creation time của descendants trước kill, retry survivor. `confirmed:true` **chỉ** với `proof:gone`; survivor/không inspect được → `unknown` |
+| Debug | Stop debug session **CodeMCP khởi chạy** | Session biến mất, nếu chưa thì `terminating`. Session user tự start/adopt không được dừng tự động |
+| Browser | Close session | Session không còn; **không** chạm tab đăng nhập của user |
+| Chat task | Cancel qua chính task | Task đạt final state |
+| Eval kernel/cell | Interrupt cell; kill process tree khi kết thúc kernel | Tree xác minh gone, nếu không thì unknown |
+| Bun download | Cancel install | Install hết chạy (kiểm tra tối đa 3 giây, chưa xong → terminating); **không block Deactivate** vì thuộc CodeMCP chứ không phải workspace |
+
+Stop do **người dùng trong cửa sổ local** thực hiện qua authenticated IPC, không cần client remote có administrative quyền; remote MCP caller không được điều khiển tác vụ người khác.
+
+## Deactivate workspace
+
+`coordinator.deactivate` luôn giữ **quiesce fence** suốt quá trình (nhiều attempt đồng thời cùng giữ; chỉ gỡ khi attempt cuối kết thúc) và kiểm tra lại coordinator **lẫn workspace host** trước khi giải phóng lease.
+
+1. **Không có `stopEligible`:** từ chối nếu còn MCP-owned resource hoặc effectful call. Không âm thầm kill; trả danh sách blocker từ `operations.blockers`: loại, caller, tuổi, state, có dừng được không.
+2. **Có `stopEligible` — Stop eligible & Deactivate:** gateway quiesce (không cho effectful call mới; read vẫn được), yêu cầu stop mọi blocker có thể stop, đợi tối đa **10 giây** để owner xác nhận. Chỉ release lease sau khi đọc lại và không còn call/resource hoạt động hoặc kết quả chưa rõ. Nếu còn, từ chối và giữ danh sách.
+3. **Outcome unknown** không tự mất khi stop resource khác. `coordinator.reconcile` chỉ mở blocked workspace khi nhận `acknowledged:true` sau khi UI liệt kê các operation unknown và người dùng xác nhận đã kiểm tra.
+
+Admission, Stop, Deactivate và activation mới được đồng bộ bằng transaction của coordinator. Request generation cũ trả `NotActive`/`WorkspaceChanged`; activation mới chờ effectful call như quy tắc cũ.
+
+## Ma trận lỗi
+
+| Tình huống | Kết quả |
+| --- | --- |
+| Host không trả `operations_snapshot` | `hostAnswered:false`, Deactivate **bị từ chối** (`RemoteDisconnected`), không bịa row |
+| List dài hơn một trang | UI paging có giới hạn và thông báo khi chỉ hiển thị một phần; blocker tính trên **mọi** row |
+| Reconcile với `acknowledged:true` | Host được yêu cầu bỏ resource không thể chứng minh đã dừng, **không** báo chúng đã stopped |
+| `host.cancel` ID đã xong/activation cũ | `cancelRequested:false`, không leak ID người khác |
+| Process không chịu kill | `cancel:unknown`, tiếp tục block |
+| Debug adapter không stop | `terminating`, chưa confirmed |
+| Gateway restart khi còn call | Những call thành `unknown`, không replay; workspace block đến reconcile |
+| Host không stop hết khi đổi workspace | Lease từ chối `Conflict` đến khi drain bounded không còn survivor/unknown; leftovers hiển thị blocker |
+| Process hết nhưng không có kết quả đáng tin | `unknown`, không auto-clean/age-out; stop tiếp chỉ xử lý process đã nhận dạng; reconcile có xác nhận mới drop được |
+| Holder window hoặc remote host disconnect khi effectful call mở | Lease `blocked` với `holderLost`/`remoteDisconnected` |
+| Stop đồng thời completion | Terminal state đầu tiên thắng; stop lần hai `no longer running` |
+| Cửa sổ khác đòi stop | Từ chối, chỉ holder stop |
+| Call thuộc principal khác | Vẫn hiển thị metadata đã làm sạch cho người dùng local; stop qua owner-bound path |
+
+## Các permission mode
+
+`policy.rs` là nơi duy nhất quyết định ask/auto/deny:
+
+| Mode | Read | Write | Execute | Network | Control |
+| --- | --- | --- | --- | --- | --- |
+| Read Only | allow | deny | deny | deny | deny |
+| Ask for Approval (mặc định) | allow | ask | ask | ask | ask |
+| Auto Execute | allow | ask | auto | ask | ask |
+| Trusted Workspace | allow | auto | auto | ask | ask |
+| Full Control | allow | auto | auto | auto | auto |
+
+Mode được áp dụng **sau** xác thực, scopes, Workspace Trust, ownership, argument validation, path guards, rate limit và review mỗi call. **Full Control không bypass bất kỳ bước nào**: tunnel/key chỉ được cấp ít scope vẫn bị giới hạn; command quá dài để hiển thị vẫn từ chối; credential file vẫn được bảo vệ; call vẫn được audit (`approval:auto` và mode). Dừng công việc của chính mình không hỏi ở bất cứ mode nào.
+
+Mode lưu theo workspace identity trong `permissions.json` của state dir, mặc định Ask for Approval, không suy ra từ grant trước. Đổi mode hủy tất cả session grant; approval đang mở không tự được duyệt, mode mới có thể deny dù quyết định allow vừa gửi đến. Chọn Full Control phải xác nhận rõ ràng.
+
+## Execution logs
+
+Input mà command/process/test/eval cell nhận (command, cell source, stdin) và masked stdout/stderr có thể được giữ trong **log mỗi run** tại folder private của workspace host `globalStorage/.../scratch/exec-logs/`.
+
+**Bảo vệ nơi lưu:** macOS/Linux dir `0700`, file `0600` (thiết lập và kiểm tra khi tạo). Windows áp dụng ACL chỉ cho user bằng `icacls`, đọc lại để xác minh trước khi ghi; các run đầu đợi thiết lập hoàn tất. Nếu không tạo hoặc bảo vệ được folder, **không ghi log cho run mới**, bỏ output đang chờ, Operations báo nguyên nhân; run không bị hủy.
+
+Log chỉ chứa text đã mask secrets (kể cả secret băng qua nhiều chunk), độc lập terminal. **Đóng terminal không xóa log; xóa log không dừng run hay đóng terminal.**
+
+### Mở và xem log
+
+- Các row process/test/command/eval trong Operations có **Open log** bên cạnh **Open terminal**; Logs section liệt kê log mới theo loại, state, result, dung lượng và tuổi.
+- **CodeMCP: Open Execution Log** mở Quick Pick. File log mở **read-only** trong editor group bên cạnh, không giành focus. Đọc trang tối đa **256 KiB** nên log 8 MiB vẫn mở nhanh. Khi run còn chạy, document refresh khoảng mỗi giây, chỉ lấy phần mới và khi text thay đổi. Khi run kết thúc hoặc tab ẩn/đóng thì dừng, giải phóng text.
+- **Clear logs of this workspace** / **Clear logs of all workspaces** xóa bản sao ngay, báo số lượng. Lệnh Command Palette có hai biến thể và **CodeMCP: Clear Execution Logs…** để chọn. Log workspace khác có nhãn **Another workspace** nhưng không lộ identity. Không hỏi confirm vì chỉ xóa bản sao; log của run đang chạy sẽ bắt đầu lại trống, run vẫn tiếp tục; tab log mở hiện note thay vì stale text.
+
+### Retention và giới hạn
+
+- `codemcp.logs.retentionHours` mặc định **24 giờ**, chọn 1–168; auto cleanup mỗi phút sau khi run kết thúc. `codemcp.logs.autoCleanup` mặc định bật; tắt giữ log đến khi clear hoặc quota count/size dọn bớt.
+- **Không tự xóa log đang chạy**. Mỗi log tối đa **8 MiB**, output đang chờ disk giới hạn **4 MiB/log**, một dòng lưu tối đa **64 KiB**; phần cắt luôn được đánh dấu. Tổng dung lượng có giới hạn.
+- Mỗi window có folder riêng, xóa khi đóng. Folder của window crash chỉ được xóa sau khi process đã chết và heartbeat cũ hơn **5 phút**; folder có khả năng vẫn chạy không bao giờ xóa dù cũ.
+- `codemcp.logs.enabled` mặc định bật; tắt thì run mới không ghi và Operations nêu lý do/cách bật.
+
+**Không lưu input mặc định:** vì command/cell có thể chứa secret mà pattern không nhận diện, log khởi đầu bằng note `input not recorded (logging of input is off)`. Bật `codemcp.logs.logInput` mới lưu input đã mask các từ khóa như `--password`, `--token`, `-p=`, Authorization header, credential trong URL. Mask **best effort**, không thể cam kết hết. Title log vẫn là dạng ngắn đã che.
+
+**Logs không được mở cho AI tools**: chỉ người dùng editor đọc; không MCP tool nào list/read execution log. AI vẫn chỉ xem output nó có quyền lấy qua `process_output`/`artifact_read`.
+
+## Bản đồ mã nguồn
+
+| Khu vực | File |
+| --- | --- |
+| Journal | `crates/coordinator/src/store.rs` (schema 2, ingress/timing/summary/stop/list/get/retention) |
+| Registry/Stop/Deactivate | `crates/gateway/src/operations.rs`, `hub.rs` |
+| Modes | `crates/gateway/src/policy.rs`, `backend.rs`, `governance.rs` |
+| Workspace host | `extensions/codemcp/src/workspace/{operations,processes,debug,host}.ts` |
+| Approvals | `extensions/codemcp/src/ui/{approvals,approval-detail,approval-vscode,approval-preview,approval-preview-vscode}.ts` |
+| Control Center | `extensions/codemcp/src/ui/presentation/*`, `control-center.ts`, `panels.ts` |
+| Execution logs | `extensions/codemcp/src/workspace/exec-log.ts`, `src/ui/log-viewer.ts`, `src/ui/logs.ts`, `src/ui/presentation/logs-blocks.ts` |
+
+## Managed agents trong Operations
+
+Managed ChatGPT Web agent là resource thuộc MCP chạy trong managed browser tab. `operations.list` có row loại `managed_agent` (filter bằng `kind`); tab không liệt kê riêng. Khi `starting`, `working`, `completion_pending`, `fencing`, `backoff` hoặc kết thúc `unknown` chưa xác nhận, nó **block Deactivate**. `idle`/`queued` không block nhưng kết thúc cùng workspace.
+
+**Stop eligible & Deactivate** và `operations.stop` hủy managed agent qua owner: fence attempt trước, chấm dứt generation/claim authority, sau đó stop chat generation và đóng tab; `confirmed` chỉ true khi đã xác minh. Workspace đổi hoặc deactivate (sweeper 500 ms) interrupt mọi managed agent với `workspace_changed`; gateway restart đánh dấu live agent `interrupted` và **không resume**. Revoke OAuth grant cũng cancel agent thuộc principal đó và các child dùng grant ấy. Owner-only IPC: `managed.status`, `managed.configure`, `managed.check`, `agents.managed.list|get|cancel`, **không** phải MCP tools.

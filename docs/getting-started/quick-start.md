@@ -1,18 +1,20 @@
 # Quick start
 
+**Language:** English · [Tiếng Việt](../vi/getting-started/quick-start.md).
+
 This page takes a fresh install to a connected MCP client.
 
 ## Before you begin
 
 - Microsoft Visual Studio Code 1.147.0 or newer (Stable or Insiders).
-- A `codemcp-<version>-<platform>.vsix` for your platform (`win32-x64`, `linux-x64` or `darwin-arm64`). Build one with
+- Install from [VS Marketplace](https://marketplace.visualstudio.com/items?itemName=mewisme.codemcp) or [Open VSX](https://open-vsx.org/extension/mewisme/codemcp). Alternatively, build a `codemcp-<version>-<platform>.vsix` with
   [building and testing](../development/building-and-testing.md) and [releasing](../development/releasing.md), or take the
-  artifact from CI. No package is published to a marketplace and none is signed.
+  artifact from CI. Standalone VSIX packages are not code-signed.
 - For a remote window (WSL, SSH, Dev Container) the package for the **remote** platform must be installed on the remote host.
 
 ## Install and activate
 
-1. Install the package and reload the window:
+1. Install from a marketplace above, or install a VSIX and reload the window:
 
    ```sh
    code --install-extension codemcp-<version>-<platform>.vsix

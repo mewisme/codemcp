@@ -1,5 +1,7 @@
 # Resources
 
+**Language:** English · [Tiếng Việt](../vi/reference/resources.md).
+
 CodeMCP exposes read-only data as `codemcp://` references. A reference **names** something; it never grants access. Reading one is
 the same call, with the same checks, as the `resource_read` tool: Read scope, the active workspace and its activation, Workspace
 Trust, and the owner of the object behind it. Nothing in this namespace starts, stops, sends or writes: those stay with the

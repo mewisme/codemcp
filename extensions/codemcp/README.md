@@ -1,4 +1,15 @@
-# CodeMCP for Visual Studio Code
+<h1 align="center">CodeMCP for Visual Studio Code</h1>
+
+<p align="center">
+  <a href="https://marketplace.visualstudio.com/items?itemName=mewisme.codemcp"><img src="https://img.shields.io/visual-studio-marketplace/v/mewisme.codemcp?style=flat-square&amp;label=VS%20Marketplace" alt="VS Marketplace version"></a>
+  <a href="https://marketplace.visualstudio.com/items?itemName=mewisme.codemcp"><img src="https://img.shields.io/visual-studio-marketplace/i/mewisme.codemcp?style=flat-square&amp;label=VS%20Installs" alt="VS Marketplace installs"></a>
+  <a href="https://open-vsx.org/extension/mewisme/codemcp"><img src="https://img.shields.io/open-vsx/v/mewisme/codemcp?style=flat-square&amp;label=Open%20VSX" alt="Open VSX version"></a>
+  <a href="https://open-vsx.org/extension/mewisme/codemcp"><img src="https://img.shields.io/open-vsx/dt/mewisme/codemcp?style=flat-square&amp;label=OVSX%20Downloads" alt="Open VSX downloads"></a>
+</p>
+
+<p align="center">
+  <strong>Language:</strong> English · <a href="https://github.com/mewisme/codemcp/blob/vscode/docs/vi/extensions/codemcp/README.md">Tiếng Việt</a> · <a href="https://github.com/mewisme/codemcp/blob/vscode/docs/README.md">Documentation</a>
+</p>
 
 Connect ChatGPT, Claude or any other AI client to the project you have open in VS Code. It can read and search your code, make
 edits, run commands and tests, use Git and debug, all through your editor, and every change waits for your approval first.
@@ -79,6 +90,8 @@ Trust, argument validation, rate limits and the audit trail apply in every mode.
 
 ## Connect a client
 
+**ChatGPT setup:** [English guide](https://github.com/mewisme/codemcp/blob/vscode/docs/connections/chatgpt-setup.md) · [Hướng dẫn tiếng Việt](https://github.com/mewisme/codemcp/blob/vscode/docs/vi/connections/chatgpt-setup.md).
+
 | Transport | Notes |
 | --- | --- |
 | Local HTTP | Streamable HTTP at `http://127.0.0.1:<port>/mcp` with a per-run bearer token. Off by default |
@@ -97,6 +110,8 @@ Each client is its own principal: its tasks, browser sessions and memories are i
   privileges. In an untrusted workspace the extension only reports status; virtual workspaces are not supported.
 
 ## Get started
+
+Install CodeMCP from [VS Marketplace](https://marketplace.visualstudio.com/items?itemName=mewisme.codemcp) or [Open VSX](https://open-vsx.org/extension/mewisme/codemcp), then:
 
 1. Open a folder and trust the workspace.
 2. Open **CodeMCP** in the Activity Bar (Workspace, Chat Tasks, Providers) and run **Activate Here**.
@@ -134,7 +149,7 @@ Everything else is in the Control Center and the Settings editor under **CodeMCP
 - **Status shows only "reporting":** the workspace is not trusted. Trust it, then run **Activate Here**.
 - **Client says `NotActive` or `WorkspaceChanged`:** another window took over or the workspace changed. Activate the
   workspace you want and retry.
-- **Tunnel returns 502:** the tunnel must forward to the OAuth origin port, not the MCP port; a restarted Quick Tunnel has a new
+- **Cloudflare tunnel cannot connect:** check the published hostname route and OAuth mode. The embedded Named connector has no origin port; a restarted Quick Tunnel has a new
   address you must give the client again.
 - **`eval` says a runtime is missing:** open Control Center → Runtimes and Assets to install Bun or choose a Python interpreter.
 - Copy diagnostics from the Control Center About page when you report an issue. More cases: [Troubleshooting](https://github.com/mewisme/codemcp/blob/vscode/docs/troubleshooting.md).
@@ -149,6 +164,7 @@ Everything else is in the Control Center and the Settings editor under **CodeMCP
 
 ## Learn more
 
+- [Documentation](https://github.com/mewisme/codemcp/blob/vscode/docs/README.md) · [Tài liệu tiếng Việt](https://github.com/mewisme/codemcp/blob/vscode/docs/vi/index.md)
 - [Quick start](https://github.com/mewisme/codemcp/blob/vscode/docs/getting-started/quick-start.md)
 - [Tool catalogue and approvals](https://github.com/mewisme/codemcp/blob/vscode/docs/reference/tools.md)
 - [Connections: local HTTP, OpenAI tunnel, Cloudflare, OAuth](https://github.com/mewisme/codemcp/blob/vscode/docs/connections/overview.md)

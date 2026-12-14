@@ -1,5 +1,7 @@
 # Cloudflare tunnels
 
+**Language:** English · [Tiếng Việt](../vi/connections/cloudflare.md).
+
 CodeMCP can publish the gateway through a **Named Tunnel** (production) or a **Quick Tunnel** (development only). Both
 run inside the gateway as an embedded connector (`crates/cf-tunnel`): there is **no `cloudflared` to install, no process,
 no origin port and no listening socket**. Requests arrive from the Cloudflare Edge over an outbound QUIC connection and

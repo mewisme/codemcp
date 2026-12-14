@@ -1,5 +1,7 @@
 # Coordination: one active workspace per machine
 
+**Language:** English · [Tiếng Việt](../vi/concepts/coordination.md).
+
 One gateway process per local machine (OS file lock on `owner.lock` in the per-user state directory) holds a SQLite
 lease. At most one window holds it; `none` is a valid resting state and nothing activates on focus, reload or restore.
 

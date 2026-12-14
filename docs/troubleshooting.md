@@ -1,5 +1,7 @@
 # Troubleshooting
 
+**Language:** English · [Tiếng Việt](vi/troubleshooting.md).
+
 | Symptom | Cause and fix |
 | --- | --- |
 | A window says "inactive" | Another window holds the active workspace. Activate this one; the other window's running operations finish first, or the handoff blocks and asks you to reconcile ([coordination](concepts/coordination.md)) |

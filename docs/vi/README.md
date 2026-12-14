@@ -1,0 +1,110 @@
+<h1 align="center">CodeMCP cho Visual Studio Code</h1>
+
+<p align="center">
+  <a href="https://marketplace.visualstudio.com/items?itemName=mewisme.codemcp"><img src="https://img.shields.io/visual-studio-marketplace/v/mewisme.codemcp?style=flat-square&amp;label=VS%20Marketplace" alt="Phiên bản VS Marketplace"></a>
+  <a href="https://marketplace.visualstudio.com/items?itemName=mewisme.codemcp"><img src="https://img.shields.io/visual-studio-marketplace/i/mewisme.codemcp?style=flat-square&amp;label=VS%20Installs" alt="Lượt cài đặt VS Marketplace"></a>
+  <a href="https://open-vsx.org/extension/mewisme/codemcp"><img src="https://img.shields.io/open-vsx/v/mewisme/codemcp?style=flat-square&amp;label=Open%20VSX" alt="Phiên bản Open VSX"></a>
+  <a href="https://open-vsx.org/extension/mewisme/codemcp"><img src="https://img.shields.io/open-vsx/dt/mewisme/codemcp?style=flat-square&amp;label=OVSX%20Downloads" alt="Lượt tải Open VSX"></a>
+</p>
+
+<p align="center">
+  <strong>Ngôn ngữ:</strong> <a href="../../README.md">English</a> · <strong>Tiếng Việt</strong> · <a href="index.md">Mục lục tài liệu</a>
+</p>
+
+CodeMCP cho phép các MCP client làm việc trực tiếp với workspace bạn đang mở trong VS Code. Client có thể đọc, tìm kiếm, chỉnh sửa file và chạy lệnh thông qua API của chính editor. Theo mặc định, những thao tác thay đổi trạng thái phải được bạn xác nhận trong VS Code.
+
+![Tổng quan Control Center và thanh bên của CodeMCP](../images/control-center-overview-dark.png)
+
+CodeMCP là **một extension duy nhất** (`mewisme.codemcp`). Extension hoạt động tại nơi chứa dự án (máy local, WSL, SSH hoặc Dev Container) và quản lý Rust gateway chạy cùng môi trường đó. CodeMCP **chỉ hỗ trợ Microsoft Visual Studio Code** (Stable và Insiders); không hỗ trợ Cursor, Windsurf, VSCodium hoặc các bản fork khác.
+
+> [!IMPORTANT]
+> Workspace Trust và hệ thống phê duyệt là **chính sách**, không phải môi trường cách ly (OS sandbox). Lệnh đã được phê duyệt chạy với đầy đủ quyền của người dùng. Đọc [mô hình bảo mật](concepts/security.md) trước khi công khai workspace qua mạng.
+
+## Tính năng
+
+| Nhóm | Khả năng | Chi tiết |
+| --- | --- | --- |
+| Công cụ tích hợp editor | Đọc buffer chưa lưu, tìm kiếm, diagnostics, symbol, định nghĩa/tham chiếu, tìm kiếm AST, sửa nhiều file có xác minh, Git, debug, test và chạy lệnh trong terminal | [Tools](reference/tools.md) |
+| Một workspace hoạt động | Mỗi máy chỉ có một workspace active tại một thời điểm; mỗi lời gọi gắn với window, workspace và activation generation | [Điều phối](concepts/coordination.md) |
+| Phê duyệt và phân quyền | Các thao tác ghi, chạy lệnh, mạng, điều khiển mặc định hỏi người dùng. Năm chế độ: Read Only, Ask for Approval, Auto Execute, Trusted Workspace, Full Control | [Quyền và thao tác](guides/permissions-and-operations.md) |
+| Transport | Local HTTP (mặc định tắt), OpenAI Secure MCP Tunnel, Cloudflare Named và Quick Tunnel với connector nhúng | [Kết nối](connections/overview.md) |
+| OAuth cho client từ xa | OAuth 2.1, duyệt consent trong editor, grant theo scope và có thể thu hồi | [OAuth](connections/oauth.md) |
+| Công cụ trình duyệt | Integrated Browser của editor, hoặc Chromium đã cài được bạn chủ động chọn; không tự fallback | [Trình duyệt](guides/browser.md) |
+| Chat task và managed agent | Nhiệm vụ hội thoại ChatGPT Web/Claude Chat do người dùng thực hiện, hoặc managed ChatGPT Web agent bật theo lựa chọn | [Chat task](guides/chat-tasks-and-managed-agents.md) |
+| Skill, context và memory | Skill và project context chỉ đọc; memory lưu riêng bằng SQLite/FTS5 | [Memory và skills](guides/memory-and-skills.md) |
+| Operations | Theo dõi cuộc gọi, process, test, phiên debug và browser đang chạy; có cơ chế dừng và báo nguyên nhân không thể deactivate | [Operations](guides/permissions-and-operations.md) |
+
+Kernel Python/Bun duy trì trạng thái được mô tả trong [Eval](reference/eval.md). CodeMCP không cung cấp OS automation và web search như tính năng độc lập.
+
+## Yêu cầu hệ thống
+
+| Thành phần | Yêu cầu |
+| --- | --- |
+| Editor | Visual Studio Code **1.147.0 trở lên**, Stable hoặc Insiders |
+| Gói nền tảng | `win32-x64`, `linux-x64`, `darwin-arm64` (Apple Silicon). Các target khác chưa được build |
+| Máy remote | Cài gói dành cho **nền tảng remote**. Remote - WSL có kiểm thử; SSH và Dev Container cùng cơ chế nhưng chưa được kiểm thử đầy đủ ([tương thích](development/compatibility.md)) |
+| Build từ source | Node 22+, pnpm, Rust 1.100.1, CMake ([build và test](development/building-and-testing.md)) |
+
+## Bắt đầu nhanh
+
+1. **Cài extension đã phát hành** trên [VS Code Marketplace](https://marketplace.visualstudio.com/items?itemName=mewisme.codemcp) hoặc [Open VSX](https://open-vsx.org/extension/mewisme/codemcp). Nếu muốn tự build, chạy `pnpm install --frozen-lockfile && pnpm build && pnpm package` rồi cài file VSIX:
+
+   ```sh
+   code --install-extension dist-vsix/codemcp-<version>-<platform>.vsix
+   ```
+
+   Reload cửa sổ. Gateway và native module đi kèm extension, không cần cài riêng.
+2. Mở một folder và chọn **Trust workspace**. Với workspace chưa tin cậy, extension chỉ báo trạng thái.
+3. Mở **CodeMCP** trên Activity Bar → **Activate Here**.
+4. Mở **Control Center → Overview**: gateway phải báo `Ready`; permission mode thường là `Ask for Approval`.
+5. Với client cùng máy, bật **Connections → Local MCP → Local MCP HTTP**, chọn **Copy connection…**, rồi dán vào MCP client. Đây là Streamable HTTP tại `http://127.0.0.1:<port>/mcp` với bearer token ngẫu nhiên theo mỗi lần bật.
+
+Theo mặc định, **không có listener hay endpoint công khai** cho đến khi bạn chủ động bật transport. Xem [bắt đầu nhanh](getting-started/quick-start.md) và [hướng dẫn kết nối ChatGPT](connections/chatgpt-setup.md).
+
+## Cách hoạt động
+
+```mermaid
+flowchart LR
+  C1[MCP client local] --> G
+  C2[OpenAI, Cloudflare và OAuth] -->|tunnel| G
+  subgraph Host["Máy chứa dự án: local, WSL, SSH, container"]
+    E["Extension CodeMCP<br/>UI và workspace"]
+    G["Rust gateway<br/>MCP, chính sách, tunnel, browser"]
+    N["Native module<br/>edit, AST, Git, memory"]
+    E <-->|IPC| G
+    E --- N
+  end
+  E -->|Public Debug API| B[Integrated Browser]
+  E -.->|chỉ khi bạn chọn| X[Trình duyệt đã cài]
+```
+
+Mọi cuộc gọi đều đi qua gateway để kiểm tra rate limit, ràng buộc workspace lease, review, permission mode, approval và audit rồi mới đến extension thực thi. Chính sách nằm ở Rust; TypeScript chỉ hiển thị lời nhắc và thực thi thao tác đã được cho phép. Đọc [kiến trúc](concepts/architecture.md).
+
+## Tài liệu
+
+[Xem toàn bộ mục lục tiếng Việt](index.md) · [English](../README.md).
+
+| Bạn muốn… | Tài liệu |
+| --- | --- |
+| Cài đặt và kết nối MCP client | [Bắt đầu nhanh](getting-started/quick-start.md), [Kết nối](connections/overview.md) |
+| Kết nối ChatGPT bằng OpenAI Tunnel hoặc Cloudflare Named + OAuth | [Hướng dẫn từng trường và từng URL](connections/chatgpt-setup.md) |
+| Sử dụng giao diện CodeMCP | [Editor UI](guides/editor-ui.md) |
+| Hiểu permission mode và phê duyệt | [Quyền và thao tác](guides/permissions-and-operations.md), [Tools](reference/tools.md) |
+| Cấu hình CodeMCP | [Configuration](reference/configuration.md), [Storage](reference/storage.md) |
+| Hiểu thiết kế và các rủi ro | [Architecture](concepts/architecture.md), [Security](concepts/security.md) |
+| Xử lý lỗi | [Troubleshooting](troubleshooting.md) |
+| Build, test và phát hành | [Building and testing](development/building-and-testing.md), [Releasing](development/releasing.md) |
+
+## Giới hạn đã biết
+
+- Chat task thường do người dùng điều khiển: CodeMCP không tự gửi prompt hay đọc phản hồi trong hội thoại consumer ChatGPT/Claude; managed agent là tính năng riêng, chỉ hoạt động khi người dùng bật ([điều khoản nhà cung cấp](concepts/provider-terms.md)).
+- Gateway và workspace active có phạm vi **mỗi host**: cửa sổ local và cửa sổ WSL có thể thuộc hai host khác nhau.
+- Các gói VSIX chưa được ký mã. macOS, ARM64, Remote - SSH và Dev Container chưa được kiểm chứng đầy đủ trong môi trường thực.
+- OpenAI Tunnel đã được kiểm thử với control-plane giả lập; Named Tunnel với Cloudflare Edge giả lập ([khả năng tương thích](development/compatibility.md)).
+
+## Đóng góp, bảo mật và giấy phép
+
+- Đóng góp: [CONTRIBUTING.md](../../CONTRIBUTING.md) (phát triển tại nhánh `vscode`); quy tắc: [CODE_OF_CONDUCT.md](../../CODE_OF_CONDUCT.md); hỗ trợ: [SUPPORT.md](../../SUPPORT.md).
+- Báo cáo vấn đề bảo mật riêng tư theo [SECURITY.md](../../SECURITY.md), không đăng công khai.
+- Giấy phép [MIT](../../LICENSE); thông báo bên thứ ba: [THIRD_PARTY_NOTICES.md](../../THIRD_PARTY_NOTICES.md).
+- Lịch sử phát hành: [CHANGELOG.md](../../CHANGELOG.md).

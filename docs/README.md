@@ -1,4 +1,8 @@
-# CodeMCP documentation
+<h1 align="center">CodeMCP documentation</h1>
+
+<p align="center">
+  <strong>Language:</strong> English · <a href="vi/index.md">Tiếng Việt</a>
+</p>
 
 The [project README](../README.md) explains what CodeMCP is and how to install it. This index groups the rest by intent.
 
@@ -25,6 +29,7 @@ The [project README](../README.md) explains what CodeMCP is and how to install i
 
 | Document | Covers |
 | --- | --- |
+| [ChatGPT setup (step by step)](connections/chatgpt-setup.md) · [Tiếng Việt](vi/connections/chatgpt-setup.md) | OpenAI Secure MCP Tunnel, Cloudflare Named Tunnel, OAuth, ChatGPT custom MCP server fields and URLs |
 | [Overview](connections/overview.md) | Choosing a transport and how each one authenticates |
 | [Local HTTP](connections/local-http.md) | Loopback endpoint, protocol versions, listener security |
 | [OpenAI Secure MCP Tunnel](connections/openai-tunnel.md) | Outbound tunnel setup |

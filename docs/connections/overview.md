@@ -1,5 +1,7 @@
 # Connections
 
+**Language:** English · [Tiếng Việt](../vi/connections/overview.md).
+
 CodeMCP has no always-on listener. Each transport below is off until you enable it, and all of them reach the same gateway
 dispatcher, so the same binding, permission mode, approval and audit rules apply to every call.
 

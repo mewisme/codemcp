@@ -1,5 +1,7 @@
 # Compatibility
 
+**Language:** English · [Tiếng Việt](../vi/development/compatibility.md).
+
 What CodeMCP supports and how much of it is covered by automated tests. **Supported** means it is a target of the product;
 **tested** means a suite in this repository exercises it; **not tested** means nothing here runs it. Nothing is claimed beyond
 the coverage column.

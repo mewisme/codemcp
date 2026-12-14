@@ -1,5 +1,7 @@
 # Architecture
 
+**Language:** English · [Tiếng Việt](../vi/concepts/architecture.md).
+
 CodeMCP is one VS Code extension plus a Rust gateway process and a Rust native module. The extension runs in the extension
 host that owns the workspace (local, WSL, SSH or Dev Container) and starts the gateway there.
 

@@ -1,5 +1,7 @@
 # Browser tools
 
+**Language:** English · [Tiếng Việt](../vi/guides/browser.md).
+
 CodeMCP gives MCP clients a small set of browser tools (`browser_open`, `browser_navigate`, `browser_snapshot`,
 `browser_screenshot`, `browser_click`, `browser_type`, `browser_list`, `browser_close`) and uses the same browser for
 the person's provider sign-in and chat tabs. There are exactly **two** backends and **no fallback between them**

@@ -1,5 +1,7 @@
 # Configuration reference
 
+**Language:** English · [Tiếng Việt](../vi/reference/configuration.md).
+
 CodeMCP is configured from the editor: the **Control Center → Settings** page edits every active `codemcp.*` setting
 ([ui.md](../guides/editor-ui.md)), commands handle secrets, and a few environment variables tune the gateway for tests and CI. Settings are
 declared in `extensions/codemcp/package.json`; this page is checked against that file.

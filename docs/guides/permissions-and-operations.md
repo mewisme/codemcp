@@ -1,5 +1,7 @@
 # Operations, deactivation and permission modes
 
+**Language:** English · [Tiếng Việt](../vi/guides/permissions-and-operations.md).
+
 What CodeMCP is running for the active workspace, how it is stopped, what stops a workspace from being released, and what a
 permission mode does and does not change.
 

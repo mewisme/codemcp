@@ -1,5 +1,7 @@
 # MCP surface
 
+**Language:** English · [Tiếng Việt](../vi/connections/local-http.md).
+
 The optional **local HTTP endpoint** serves MCP at `http://127.0.0.1:<port>/mcp` (Streamable HTTP, POST only). It is
 **off by default**: while off there is no listening socket, no bearer token and no `mcp-endpoint.json`. Turn it on with the
 machine-scoped setting `codemcp.localHttp.enabled` (or **CodeMCP: Turn On Local MCP HTTP**); the extension applies the

@@ -1,5 +1,7 @@
 # Storage, upgrades and recovery
 
+**Language:** English · [Tiếng Việt](../vi/reference/storage.md).
+
 CodeMCP never writes its own state into your project. Everything lives in per-user locations owned by the extension.
 
 | What | Where | Notes |

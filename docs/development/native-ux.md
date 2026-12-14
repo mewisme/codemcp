@@ -1,5 +1,7 @@
 # Native prompts
 
+**Language:** English · [Tiếng Việt](../vi/development/native-ux.md).
+
 Every call of `showWarningMessage`, `showInformationMessage`, `showErrorMessage`, `showQuickPick` and `showInputBox` in
 `extensions/codemcp/src`, and what was decided for it. Rule: a question that changes something or exposes something is a
 Quick Pick confirmation (`confirmPick` / `choosePick` in `src/ui/flow-vscode.ts`, lines in `src/ui/confirm-pick.ts`): the title

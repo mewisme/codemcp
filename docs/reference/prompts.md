@@ -1,5 +1,7 @@
 # Prompts and help
 
+**Language:** English · [Tiếng Việt](../vi/reference/prompts.md).
+
 Tool descriptions in `tools/list` are short on purpose: they say what a tool does, what it can change and the limits that
 change how it must be called. Everything longer is **help**, read on demand, and a few **workflow prompts** let the person
 start a task with a ready-made request. None of this is a system prompt: CodeMCP is an MCP server and does not own the

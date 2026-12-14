@@ -1,5 +1,7 @@
 # Editor UI
 
+**Language:** English · [Tiếng Việt](../vi/guides/editor-ui.md).
+
 CodeMCP is operated from the editor: three native sidebar views, the **Control Center** (one editor tab), Quick Picks,
 Quick Pick confirmations, the status bar and Settings. There is no CLI, TUI or admin website. The threat model of the Control Center page is in
 [security](../concepts/security.md#control-center-forms).

@@ -1,5 +1,7 @@
 # OAuth for remote MCP clients
 
+**Language:** English · [Tiếng Việt](../vi/connections/oauth.md).
+
 CodeMCP can serve its MCP endpoint behind OAuth 2.1 so that hosted clients (ChatGPT, Claude and others) connect to a
 stable HTTPS address, you approve each client once in VS Code, and you can revoke every connection at any time. This is
 a separate ingress: it never replaces or weakens the local bearer token, Cloudflare Access, Quick Tunnel or OpenAI tunnel,

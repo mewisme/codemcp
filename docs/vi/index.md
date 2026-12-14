@@ -1,0 +1,76 @@
+<h1 align="center">Tài liệu CodeMCP</h1>
+
+<p align="center">
+  <strong>Ngôn ngữ:</strong> <a href="../README.md">English</a> · <strong>Tiếng Việt</strong> · <a href="README.md">Trang giới thiệu dự án</a>
+</p>
+
+[README của dự án](README.md) trình bày CodeMCP và cách cài đặt. Mục lục này nhóm các hướng dẫn theo mục đích sử dụng. Các trang tiếng Việt có cấu trúc tương ứng với tài liệu tiếng Anh.
+
+## Bắt đầu
+
+| Tài liệu | Nội dung |
+| --- | --- |
+| [Bắt đầu nhanh](getting-started/quick-start.md) | Cài extension, kích hoạt workspace, kết nối client |
+| [Khắc phục sự cố](troubleshooting.md) | Triệu chứng, nguyên nhân và cách xử lý |
+| [README dành cho VS Code extension](extensions/codemcp/README.md) | Trang mô tả tính năng xuất hiện trên các chợ extension |
+
+## Hướng dẫn
+
+| Tài liệu | Nội dung |
+| --- | --- |
+| [Editor UI](guides/editor-ui.md) | Sidebar, Control Center, biểu mẫu và thanh trạng thái |
+| [Quyền và thao tác](guides/permissions-and-operations.md) | Năm permission mode, approval, dừng tác vụ |
+| [Runtimes & Assets](guides/runtimes-and-assets.md) | Tải Bun, Python, kernel và quản lý runtime |
+| [Trình duyệt](guides/browser.md) | Integrated Browser, browser được cài đặt, đăng nhập provider |
+| [Chat task và managed agent](guides/chat-tasks-and-managed-agents.md) | Hội thoại do người dùng thao tác, managed agent opt-in, MCP Tasks |
+| [Memory và skill](guides/memory-and-skills.md) | Skill, project context, memory |
+| [Activity và lịch sử cuộc gọi](guides/activity-and-call-history.md) | Input, output, approval, lưu giữ, export và xóa trace |
+
+## Kết nối
+
+| Tài liệu | Nội dung |
+| --- | --- |
+| [Kết nối ChatGPT từng bước](connections/chatgpt-setup.md) | OpenAI Tunnel, API key, Cloudflare Named, OAuth, khai báo MCP server trên ChatGPT |
+| [Tổng quan](connections/overview.md) | Chọn transport và phương thức xác thực |
+| [Local HTTP](connections/local-http.md) | Endpoint loopback, phiên bản giao thức, bảo mật listener |
+| [OpenAI Secure MCP Tunnel](connections/openai-tunnel.md) | Kết nối OpenAI outbound |
+| [Cloudflare Tunnels](connections/cloudflare.md) | Connector Named/Quick nhúng, Access và OAuth |
+| [OAuth](connections/oauth.md) | OAuth 2.1, consent, scopes, thu hồi quyền |
+
+## Khái niệm
+
+| Tài liệu | Nội dung |
+| --- | --- |
+| [Kiến trúc](concepts/architecture.md) | Thành phần, luồng xử lý, giao thức và quyết định thiết kế |
+| [Điều phối](concepts/coordination.md) | Một workspace active, lease, chuyển giao, phục hồi |
+| [Bảo mật](concepts/security.md) | Threat model, trust boundary và rủi ro còn lại |
+| [Điều khoản nhà cung cấp](concepts/provider-terms.md) | Nguyên tắc chat task do người dùng điều khiển |
+
+## Tham khảo
+
+| Tài liệu | Nội dung |
+| --- | --- |
+| [Cấu hình](reference/configuration.md) | Settings, biến môi trường và lệnh |
+| [Tools](reference/tools.md) | Danh mục công cụ, nhóm quyền và approval |
+| [Resources](reference/resources.md) | Tài nguyên chỉ đọc với URI `codemcp://` |
+| [Prompts và Help](reference/prompts.md) | MCP workflow prompts và help guides |
+| [Eval](reference/eval.md) | Kernel Python/JS/TS, quyền, trạng thái và output |
+| [Python Eval](reference/eval-python.md) | Chi tiết môi trường Python |
+| [Bun Eval](reference/eval-bun.md) | Chi tiết môi trường JavaScript/TypeScript |
+| [Storage](reference/storage.md) | Dữ liệu, nâng cấp, sao lưu và khôi phục |
+
+## Phát triển
+
+| Tài liệu | Nội dung |
+| --- | --- |
+| [Build và kiểm thử](development/building-and-testing.md) | Toolchain, script, các lớp test |
+| [Phát hành](development/releasing.md) | Đóng gói, CI, Marketplace và Open VSX |
+| [Tương thích](development/compatibility.md) | Editor, host, hệ điều hành, các bài test |
+| [Viết prompt](development/prompts.md) | Tool descriptions, guides và workflow prompts |
+| [Native UX](development/native-ux.md) | Thông báo, webview, Quick Pick và Input Box |
+| [Embedded Shell](development/shell-engine.md) | Bash engine nhúng, compatibility và output filters |
+| [Nguồn upstream](development/upstream-sources.md) | Thành phần bên thứ ba và giấy phép |
+
+Giấy phép và thông báo: [THIRD_PARTY_NOTICES.md](../../THIRD_PARTY_NOTICES.md). Lịch sử phát hành: [CHANGELOG.md](../../CHANGELOG.md).
+
+> Tài liệu tiếng Anh được duy trì song song tại [docs/README.md](../README.md). Các tên tool, setting, flag, API, URL, lỗi và ví dụ code giữ nguyên để tránh sai lệch kỹ thuật.

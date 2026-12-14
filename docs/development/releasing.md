@@ -1,5 +1,7 @@
 # Releasing CodeMCP for VS Code
 
+**Language:** English · [Tiếng Việt](../vi/development/releasing.md).
+
 CodeMCP for Microsoft Visual Studio Code uses one extension identity: `mewisme.codemcp`. The `vscode` branch is independent of the unrelated `main` product. **Never use unsuffixed tags or change `main` when releasing this extension.**
 
 ## Version and tag policy

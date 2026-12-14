@@ -1,5 +1,7 @@
 # Writing prompts
 
+**Language:** English · [Tiếng Việt](../vi/development/prompts.md).
+
 Everything a model reads that CodeMCP authors itself lives in `prompts/` and nowhere else: tool descriptions, help guides and
 workflow prompts. Rust stays the only source of a tool's name, schema and category; a Markdown file supplies **text** and
 cannot add, change or permit a tool.

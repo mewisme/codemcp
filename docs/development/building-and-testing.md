@@ -1,5 +1,7 @@
 # Building and testing
 
+**Language:** English · [Tiếng Việt](../vi/development/building-and-testing.md).
+
 ## Toolchain
 
 | Tool | Version | Notes |

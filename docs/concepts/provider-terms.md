@@ -1,5 +1,7 @@
 # Provider terms and capability grades
 
+**Language:** English · [Tiếng Việt](../vi/concepts/provider-terms.md).
+
 Reviewed on 2026-12-09 from the official pages. Terms change; re-read before relying on this, and never upgrade a grade
 from a test against a mock page.
 

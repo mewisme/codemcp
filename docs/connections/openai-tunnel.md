@@ -1,5 +1,7 @@
 # OpenAI Secure MCP Tunnel
 
+**Language:** English · [Tiếng Việt](../vi/connections/openai-tunnel.md).
+
 CodeMCP can connect the machine's gateway to an OpenAI Secure MCP Tunnel so ChatGPT / OpenAI clients can call the
 same MCP tools as local clients. The client is native Rust (`crates/openai-tunnel`); no external tunnel binary is
 needed. Nothing is provisioned for you: you bring an existing tunnel ID and API key.

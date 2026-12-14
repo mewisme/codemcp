@@ -1,5 +1,7 @@
 # Chat tasks and managed agents
 
+**Language:** English · [Tiếng Việt](../vi/guides/chat-tasks-and-managed-agents.md).
+
 Two different capabilities share this page: **chat tasks**, which you carry out by hand, and **managed agents**, an opt-in autonomous ChatGPT Web agent. They are never merged.
 
 ## Chat tasks (browser conversation agents)

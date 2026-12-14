@@ -1,5 +1,7 @@
 # Security
 
+**Language:** English · [Tiếng Việt](../vi/concepts/security.md).
+
 CodeMCP exposes one VS Code workspace to MCP clients, some of them reachable from the internet through tunnels. It is a
 production-facing execution surface. This document is the threat model: what is defended, how it is tested, and the risks that remain.
 

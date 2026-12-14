@@ -1,0 +1,56 @@
+# Resources và giao thức `codemcp://`
+
+**Ngôn ngữ:** [English](../../reference/resources.md) · **Tiếng Việt**.
+
+CodeMCP công bố dữ liệu read-only bằng URI `codemcp://`. URI chỉ là **tên tham chiếu**, **không tự cấp quyền**. Đọc resource áp dụng cùng kiểm tra như tool `resource_read`: scope Read, active workspace/activation, Workspace Trust và quyền owner của object. Namespace này **không thể** start, stop, send hoặc write; các hành động đó ở tool như `process_cancel`, `agent_send`, `git_commit_apply`, phải qua approval riêng.
+
+| Cách đọc | Kết quả |
+| --- | --- |
+| Tool `resource_read(uri,offset,maxBytes,expectedChecksum)` | UTF-8 phân trang, có `mimeType`, `totalBytes`, `checksum`, `complete`, `nextOffset`. `resource_list` liệt kê shape; dùng được từ mọi MCP client |
+| Native MCP `resources/list`, `resources/templates/list`, `resources/read` | Liệt kê reference cố định/template. Một số client không expose resource cho model; khi đó dùng tool. Cần scope `read` |
+
+## Các họ URI
+
+| URI | Nội dung | Kiểu dữ liệu |
+| --- | --- | --- |
+| `codemcp://` | Mục lục host | `text/markdown` |
+| `codemcp://workspace/info`, `/active`, `/roots` | Workspace facts, context manifest, roots theo index/name không lộ path | `application/json` |
+| `codemcp://tools`, `codemcp://tools/<name>` | Danh mục tool credential có quyền dùng, category/description/schema, từ gateway ngay cả khi không có workspace | `application/json` |
+| `codemcp://capabilities`, `codemcp://capabilities/<id>` | Khả năng hiện có và lý do unavailable | `application/json` |
+| `codemcp://skills/<name>[/<path>]` | Skill và resources | `text/markdown` hoặc media type theo file |
+| `codemcp://memory/<id>` | Memory của caller | `application/json` |
+| `codemcp://agents`, `/<agentId>`, `/<agentId>/result` | Agent của caller, reply là dữ liệu untrusted | `application/json`, `text/plain` |
+| `codemcp://processes`, `/<processId>`, `/<processId>/output` | Process của caller và output giữ lại | `application/json`, `text/plain` |
+| `codemcp://proposals/<id>`, `codemcp://plans/<id>`, `codemcp://git/plans/<id>` | Edit proposal/diff/commit plan | `text/plain`, `application/json` |
+| `codemcp://git/diff`, `/status`, `/commits/<sha>`, `/drafts/<id>` | Git root đầu tiên, commit và draft | `text/x-diff`, `application/json` |
+| `codemcp://changes`, `codemcp://changes/<id>` | Change metadata và attribution | `application/json` |
+| `codemcp://eval/kernels`, `codemcp://eval/kernels/<kernelId>` | Kernel của caller, chỉ state/counter, chỉ xuất hiện khi eval sẵn sàng | `application/json` |
+| `codemcp://artifacts/<id>` | Output command dài của caller | `text/plain` |
+| `codemcp://help/<id>` | Help guide embed ([Prompts](prompts.md)) | `text/markdown` |
+
+Agent/process/plan/draft/change/artifact ID thuộc **caller tạo ra**. ID của caller khác, ID không tồn tại và ID hết hạn bị từ chối giống nhau; không lộ qua list/completion.
+
+## Ngữ pháp URI
+
+Tối đa 256 ký tự; segment thường gồm chữ, số, `.`, `_`, `:`, `-`, tối đa 128 ký tự. Không percent-decode, không query/fragment. Từ chối `%`, `?`, `#`, backslash, `@`, `..`, segment rỗng, family viết hoa và control char. URI không bao giờ được fetch trên mạng, mở bởi OS hoặc biến thành tool tùy ý.
+
+## Phân trang và phiên bản
+
+- `offset` là byte offset UTF-8, page không cắt giữa ký tự; result trả offset thực tế.
+- `checksum` bao phủ toàn văn bản. Khi đọc trang tiếp, truyền `expectedChecksum`; nếu nội dung đổi, trả `Conflict` và **không trả page**, tránh ghép hai version. Đọc lại từ offset 0.
+- `sourceComplete:false` nghĩa là source vẫn tăng (process/artifact); `droppedChars` là số ký tự bị bỏ đầu buffer.
+- Resource trên 8 MiB trả `PayloadTooLarge`; dùng `process_output` / `artifact_read` để paging.
+- `resources/read` native trả tối đa 262144 byte; resource dài trả trang đầu với `_meta` gồm `codemcp/partial:true`, `codemcp/nextOffset`, `codemcp/totalBytes` và `codemcp/checksum`. Tiếp tục bằng `resource_read`.
+- Unknown URI trả `-32602` (`-32002` ở legacy) và cùng thông báo để không lộ dữ liệu.
+
+## Completion và subscription
+
+`completion/complete` chỉ có cho `codemcp://help/{+topic}` và trả ID của help guide có sẵn, như nhau cho mọi caller. Không suggest object ID. Chưa có resource subscription hay list-changed notification: quảng bá `subscribe:false` và `listChanged:false`; `resources/subscribe` và `subscriptions/listen` bị từ chối. Muốn biết thay đổi thì đọc lại hoặc so `checksum`.
+
+## Managed agent được ủy quyền
+
+Bảng kiểm tra ở `crates/gateway/src/resources.rs` (hàm `need` và `FAMILIES`) ánh xạ từng family tới yêu cầu quyền; áp dụng cho cả tool `resource_read` và native `resources/read`. Managed child chỉ đọc được family nếu cũng có thể gọi tool tương ứng, tránh resource trở thành alias quyền rộng hơn. Ví dụ `codemcp://agents`, `agents/<id>`, `agents/<id>/result`, `git/drafts/<id>`, `git/plans/<id>` và `plans/<id>` đều bị từ chối cho child vì child không có `agent_list`, `agent_get`, `git_draft`, `git_commit_plan`. Family không nhận diện bị từ chối (**fail closed**). Danh sách và completion chỉ hiện shape/guide ID cố định, không bao giờ lộ object IDs.
+
+## Không hỗ trợ
+
+Không có resource `codemcp://` cho bảng command embedded shell, downloaded runtime asset, operations, settings hoặc external providers — sử dụng tools của chúng. Git resource của multi-root workspace dùng root đầu tiên; root khác dùng `git_*` tool có argument `root`.

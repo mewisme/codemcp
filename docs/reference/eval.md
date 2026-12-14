@@ -1,5 +1,7 @@
 # Eval: code kernels for MCP clients
 
+**Language:** English · [Tiếng Việt](../vi/reference/eval.md).
+
 `eval` runs a cell of Python or JavaScript/TypeScript in a retained kernel and returns its ordered output. Globals persist
 between cells of the same session, so a client can load data once and keep working with it. Four small tools manage the
 kernels. Everything runs in the workspace host (local, SSH, WSL or container), never in the VS Code extension host process

@@ -1,5 +1,7 @@
 # Skills, context and memory
 
+**Language:** English · [Tiếng Việt](../vi/guides/memory-and-skills.md).
+
 Everything here runs on the **workspace host** (where the project lives), is exposed to MCP clients through the same
 tool catalogue and policy as other tools, and writes nothing into the repository.
 

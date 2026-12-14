@@ -1,0 +1,70 @@
+# Activity và lịch sử cuộc gọi
+
+**Ngôn ngữ:** [English](../../guides/activity-and-call-history.md) · **Tiếng Việt**.
+
+![Activity trong Control Center: danh sách cuộc gọi, bộ lọc, capture và chi tiết](../../images/activity-call-history-dark.png)
+
+**Control Center → Tools & Data → Activity** ghi lại hoạt động của AI client qua CodeMCP: ai gọi tool nào, input, kết quả CodeMCP trả về, approval và thời điểm. Đây là dữ liệu **riêng tư, lưu cục bộ** do bạn kiểm soát. Không MCP client, remote caller, managed agent hay cell `eval` nào có thể đọc, thay đổi, export hoặc xóa lịch sử này — kể cả ở permission mode Full Control. `trace.*` chỉ có trên kết nối của VS Code window đã xác thực, **không phải** MCP tool/resource/prompt.
+
+## Những gì được ghi
+
+Gateway ghi mọi tool call từ Local HTTP, OpenAI Tunnel, Cloudflare Tunnel, nested `eval` và managed agents.
+
+| Mục | Dữ liệu hiển thị |
+| --- | --- |
+| Request | Tool/category/caller/ingress/thời gian, tóm tắt an toàn và **input gốc** đã che credential, được chụp **trước** permission check nên cả lời gọi bị từ chối vẫn có trace |
+| Policy | Permission mode và bước approval: đang đợi, cho phép một lần, cho phép phiên, cho phép theo mode, deny |
+| Result | Result chính xác gateway trả về lớp MCP (content/structured content) hoặc error, chụp khi trả về; **không đọc lại file** để tái tạo |
+| Outcome | `completed`, `failed`, `refused`, `cancelled`, `unknown`; duration |
+| Liên kết | Nested eval calls gắn call cha; managed agent ghi agent/attempt; thay đổi do editor và execution log liên kết operation ID; start process/test/debug/browser không có nghĩa resource đó đã kết thúc (xem Operations) |
+| Timeline | Nhận request, bind workspace, xin approval, dispatch, hoàn tất; trạng thái phục hồi sau restart là unknown |
+
+Input/output có **capture state** riêng: *Captured*, *Captured, secrets masked*, *Cut at the size limit*, *Withheld: credential content*, *Not captured: capture is metadata only*, *Not available*, *Lost: recorder busy / storage failed*. UI không tự biến **không có dữ liệu** thành **chưa capture**, vì đó là hai tình huống khác nhau.
+
+## Những gì không ghi / không thể biết
+
+- **Credentials:** các key `password`, `token`, `secret`, `authorization`, `cookie`, `api_key`; bearer/JWT/private key/URL password/`name=value` được che **trước** khi ghi. Input/output khi request chỉ tới credential file (`.env*`, `.npmrc`, SSH key, `*.pem`, `.git/config`…) bị giữ lại toàn bộ. Không lưu image/binary. Quy tắc cũng áp dụng với debug capture. **Pattern masking không đảm bảo phát hiện mọi secret trong free text**: luôn đọc export trước khi chia sẻ.
+- **Delivery:** gateway chỉ biết đã trả response, **không thể biết client có nhận không**; hiển thị `not observable`.
+- **Output liên tục của process:** stdout/stderr masked ở execution log trong Operations, trace chỉ liên kết log, không copy output đó.
+- **Side effects ngoài editor:** chương trình có thể sửa file bên ngoài VS Code; CodeMCP chỉ liệt kê thay đổi đã quan sát được qua editor và nêu rõ trường hợp không quan sát hết.
+- **Lịch sử trước tính năng**, hoặc khi capture tắt, không được tái tạo. `audit.list` cũ trong RAM còn phục vụ tương thích nhưng không migration.
+- **Giới hạn bảo mật hệ điều hành:** process chạy dưới tài khoản của bạn có thể đọc file state. Unix dùng quyền 0700/0600; Windows kế thừa quyền thư mục per-user mà CodeMCP không tự kiểm chứng. Store **không tamper-proof**.
+
+## Cài đặt capture
+
+**Capture settings…** / **CodeMCP: Call History Settings**:
+
+| Mode | Lưu gì |
+| --- | --- |
+| **Safe full trace** (mặc định) | Input/result đã che hoặc giữ lại credential, tối đa **256 KiB** mỗi payload |
+| **Metadata only** | Caller, tool, outcome, thời gian; không lưu input/output |
+| **Debug capture (30 minutes)** | Payload tới **4 MiB**, tự quay lại safe trace sau 30 phút ngay cả khi không có cửa sổ; vẫn không lưu credential |
+
+Retention: call đã hoàn tất mặc định **30 ngày** (chọn 7/30/90/365), tối đa **50.000 call** và **256 MiB** (có thể chỉnh 64 MiB–4 GiB). Xóa call hoàn tất cũ nhất trước, không xóa call đang chạy. Quét khi startup, mỗi giờ và khi store tăng. Setting mới chỉ áp dụng cuộc gọi **mới**.
+
+## Cập nhật trực tiếp
+
+Danh sách hiển thị ngay khi có call, **không cần Refresh hoặc polling**. **Pause display** chỉ đóng băng phần nhìn; recording/stream vẫn hoạt động và UI đếm số call mới. **Resume** bắt kịp. Ẩn tab sẽ unsubscribe; mở lại resume từ cursor cũ hoặc hiện banner **History gap** nếu không replay được, rồi reload store.
+
+**Open live log** mở output channel có một dòng mỗi event khi nó đang mở, **không chứa payload input/output**. Danh sách được phân trang bằng cursor, **Load older calls** cho phép xem lịch sử cũ; bộ đếm dùng toàn store, không chỉ page đang hiển thị.
+
+## Chi tiết, export và xóa
+
+Chọn call để xem **Overview, Input, Output, Changes, Timeline, Artifacts**. Text dài hiển thị excerpt; **Open full text** mở tài liệu editor chỉ đọc, paging, tối đa **4 MiB**. Captured text hiển thị dạng plain text, không render HTML/markup.
+
+- **Export…:** ghi JSON vào file do bạn chọn qua Save Dialog; chọn chỉ metadata hoặc kèm payload đã lưu (che secret lần nữa lúc xuất). Manifest gồm số call, truncation và các thao tác xử lý. **Không upload**.
+- **Clear history…:** xóa các call hoàn tất của workspace này hoặc tất cả workspace sau confirmation. Giữ call đang chạy, **không stop work**. Xóa hết tạo store `epoch` mới; cursor cũ nhận gap, không thấy dữ liệu của epoch khác. Kết quả trả về muộn của call đã xóa bị bỏ, không khôi phục. Dòng đã xóa được overwrite tại chỗ; file JSON export và backup ngoài store **không bị xóa**.
+
+## Lưu trữ, restart, lỗi
+
+Hai file SQLite tại `<state-dir>/trace/`: `trace.db` (call/event/policy) và `trace-payload.db` (payload đã che). Sequence number bền vững, không dùng lại. Call còn mở khi gateway dừng sẽ hiện **Outcome unknown** sau restart, không tự coi thành công. Database lỗi được cách ly thành `*.corrupt-<time>` và tạo mới.
+
+Nếu queue đầy hoặc ghi thất bại, **không làm chậm hoặc fail tool call**; Activity hiện **Recording is degraded** và số event mất. Khi lưu trữ hồi phục, ghi gap event. Nếu không mở store được, UI báo không ghi history.
+
+Trong cửa sổ remote (WSL/SSH/container), gateway ở phía UI editor, vì thế trace nằm **trên máy UI của bạn**, không tự chuyển sang máy remote.
+
+## Dành cho developer
+
+- Capture đặt tại **một chỗ**: `HubBackend::run_with` (`crates/gateway/src/backend.rs`), mọi ingress và eval bridge đều đi qua. `crates/gateway/src/trace.rs` có `COVERAGE` cho tất cả tool đã quảng bá (test fail nếu tool không được phân loại), và các method window-only `trace.list|get|payload|subscribe|unsubscribe|health|policy.get|policy.set|clear|export`.
+- Store trong `crates/trace` gồm `TraceStore` và `redact`. Live batch `trace.events {after, upTo, epoch, events}` chỉ được nhận khi `after` bằng cursor hiện tại.
+- UI: `extensions/codemcp/src/ui/trace-feed.ts` (state machine), `presentation/activity-page.ts` (blocks), `trace-vscode.ts` (command và read-only provider).

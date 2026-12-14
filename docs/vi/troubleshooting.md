@@ -1,0 +1,23 @@
+# Khắc phục sự cố
+
+**Ngôn ngữ:** [English](../troubleshooting.md) · **Tiếng Việt**.
+
+| Hiện tượng | Nguyên nhân và cách khắc phục |
+| --- | --- |
+| Một cửa sổ báo `inactive` | Cửa sổ khác đang giữ active workspace. Chọn **Activate Here**; đợi effectful call hoàn tất, nếu handoff bị chặn thì reconcile ([Điều phối](concepts/coordination.md)). |
+| Workspace `blocked` | Có lời gọi với kết quả chưa xác định. Kiểm tra workspace và chạy **CodeMCP: Reconcile Blocked Workspace** ([Phục hồi](concepts/coordination.md#phục-hồi)). |
+| Không thể Deactivate | Còn process, test, debug, browser session, chat task hoặc effectful call của MCP. Dùng trang Operations hoặc **Stop eligible & Deactivate** ([Quyền và thao tác](guides/permissions-and-operations.md)). |
+| Lệnh ghi/chạy bị từ chối mà không xuất hiện approval | Trang phê duyệt phải hiển thị **toàn bộ** nội dung sắp chạy. Chia nhỏ lệnh dài hoặc tập thay đổi; tránh control character và bidirectional text. |
+| Không đọc được `.env`, key file | Các file credential và symlink dẫn tới chúng không bao giờ được trả qua read, search hoặc outline ([Tools](reference/tools.md)). |
+| Bị permission mode chặn | Chế độ hiện tại từ chối loại tool này. `Read Only` chặn tất cả effectful call. Thay bằng **CodeMCP: Set Permission Mode…** khi có quyền. |
+| Local endpoint không trả lời | Local HTTP mặc định tắt. Bật `codemcp.localHttp.enabled` và copy connection mới; token đổi mỗi lần bật ([Local HTTP](connections/local-http.md)). |
+| Tunnel mãi `retrying` | Connector Cloudflare dùng QUIC/UDP; bị chặn UDP không thể `ready` vì chưa có fallback HTTP/2 ([Cloudflare](connections/cloudflare.md)). |
+| OAuth báo Authorization failed | Consent xuất hiện trong cửa sổ giữ active workspace. Không có workspace active → gateway deny ngay; kích hoạt workspace trước ([OAuth](connections/oauth.md)). |
+| Browser tools báo Unavailable | Integrated Browser cần debug type `editor-browser` công khai của VS Code 1.147+. Hoặc chọn installed browser trong Control Center → Browser, CodeMCP không tự fallback ([Browser](guides/browser.md)). |
+| Memory, AST search hoặc chat task unavailable | Native module không load được trên host. File, search, edit, Git và command tools vẫn có thể hoạt động. Xem Diagnostics. |
+| Chat task yêu cầu người dùng chờ/trả lời | Đúng thiết kế: CodeMCP không tự gửi prompt hoặc đọc reply của chat web thông thường ([Điều khoản](concepts/provider-terms.md)). |
+| `incompatible` | Extension, gateway và native module phải khớp version/protocol. Cài lại một gói đồng nhất ([Releasing](development/releasing.md)). |
+| Test báo `unknown method` hoặc `native module missing` | Gateway/native module staging cũ. Sau khi sửa Rust chạy `node scripts/build-native.mjs --debug`; sau khi sửa TypeScript chạy `pnpm build:ts` ([Build và test](development/building-and-testing.md)). |
+| `cargo build` báo thiếu `cmake` | CMake không có trên `PATH`; grammar WebAssembly trong `crates/ast` build wasmtime C API bằng CMake. |
+
+**CodeMCP: Copy Diagnostics** sao chép thông tin chẩn đoán đã được che dữ liệu nhạy cảm (đường dẫn local, query URL, chuỗi token), phù hợp để đính kèm báo cáo.

@@ -1,0 +1,84 @@
+# Build và kiểm thử
+
+**Ngôn ngữ:** [English](../../development/building-and-testing.md) · **Tiếng Việt**.
+
+## Toolchain
+
+| Công cụ | Phiên bản | Ghi chú |
+| --- | --- | --- |
+| Node.js | 22+ | |
+| pnpm | Theo `packageManager` | |
+| Rust | 1.100.1 (`rust-toolchain.toml`) | Edition 2024, MSRV 1.100 |
+| CMake | Bản hiện đại trên `PATH` | Structural search dùng grammar WebAssembly qua wasmtime C API, cần CMake. Thiếu thì `cargo build` báo `failed to spawn cmake`. Có thể tắt feature `wasm` của `codemcp-ast`, nhưng grammar chưa link sẽ không khả dụng |
+| VS Code | 1.147.0+ | Cho host tests; test runner tự tải editor cần dùng |
+
+`cargo deny` chỉ cần khi chạy `pnpm audit`.
+
+## Cấu trúc repository
+
+| Đường dẫn | Thành phần |
+| --- | --- |
+| `crates/` | Rust workspace: `protocol`, `mcp`, `coordinator` (lease/journal), `gateway`, `native-workspace` (NAPI), `openai-tunnel`, `cf-tunnel` (connector nhúng, có `mock-edge`), `cloudflare` (Access JWT), `oauth`, `browser`, `agents`, `memory`, `ast`, `edit`, `diff`, `vcs`… |
+| `extensions/codemcp` | Một VS Code extension; `src/ui`, `src/workspace`, `webview/`, `l10n/` |
+| `packages/protocol` | Giao thức TypeScript tương ứng Rust |
+| `integration-tests` | Test end-to-end Vitest, host VS Code thật, smoke, remote runner, visual capture |
+| `scripts/` | Build, bundle, package, verify, release, đồng bộ version |
+| `docs/` | Tài liệu |
+
+## Lệnh
+
+```sh
+pnpm install --frozen-lockfile
+pnpm build                      # Rust release + TypeScript bundles
+node scripts/build-native.mjs --debug   # Rust debug nhanh, stage gateway và native module
+pnpm build:ts                   # tsc -b + esbuild bundle
+pnpm lint                       # ESLint, rustfmt check, clippy -D warnings
+pnpm typecheck                  # tsc -b
+pnpm test                       # vitest + cargo test --workspace
+pnpm test:host                  # VS Code thật: 1.147.0, Stable, Insiders
+node integration-tests/smoke.mjs        # Cài VSIX sạch, không cần Rust trên PATH
+node integration-tests/run-remote.mjs <wsl-distro> [stable|insiders|x.y.z]  # Remote WSL
+pnpm package                    # VSIX từng nền tảng trong dist-vsix/
+pnpm verify:vsix                # Kiểm tra developer paths, secrets, private refs
+pnpm audit                      # pnpm audit --prod + cargo deny check
+```
+
+Sau **mọi sửa đổi Rust** phải rebuild native trước Vitest/host suites; sau thay đổi TypeScript chạy `pnpm build:ts`. Gateway cũ thường báo `unknown method`. Trên Linux nên đặt `CARGO_TARGET_DIR` ngoài Windows mount.
+
+## Các lớp test
+
+| Lớp | Vị trí | Ghi chú |
+| --- | --- | --- |
+| Rust | `cargo test --workspace`, `crates/*/tests/` | Test crate |
+| TypeScript | `vitest` trong `packages/*/test`, `extensions/*/test`, `integration-tests/test` | Cần staged gateway, `.node` và JS bundles; nếu thiếu, `beforeAll` có thể fail |
+| Host | `integration-tests/host/suite-*.cjs` qua `pnpm test:host` | Chạy trong VS Code thật |
+| Smoke/remote | `integration-tests/smoke.mjs`, `run-remote.mjs` | Cài sạch, Remote WSL |
+| Real-window visual | `integration-tests/visual/{approvals,oauth,eval}.mjs --out <dir>` | VS Code desktop Windows qua DevTools; kiểm tra approval, consent, preview, nested eval, kernel và Runtimes & Assets; không chạy trong CI |
+
+Nguyên tắc kiểm thử:
+
+- Mỗi gateway test dùng `CODEMCP_STATE_DIR` riêng vì một gateway độc quyền một state dir. Có thể giảm `CODEMCP_TRANSFER_DEADLINE_MS` và `CODEMCP_HOLDER_GRACE_MS` cho E2E.
+- Local HTTP mặc định tắt. Test cần `mcp-endpoint.json` thì đặt `Config::local_http_enabled` hoặc `CODEMCP_LOCAL_HTTP=1`.
+- Double phải được ghi nhãn: `fake-browser`, Cloudflare `mock-edge`, `fake-editor`, backend scripted. Mock chỉ chứng minh tính nhất quán, **không phải** tương thích với dịch vụ thật; production code không giả lập thành công.
+- Eval chạy kernel thật: Python trên máy; Bun từ `CODEMCP_TEST_BUN` hoặc `PATH` cho test (sản phẩm dùng Asset Manager, không tìm Bun từ `PATH`). Thiếu runtime → skip, trừ khi `CODEMCP_REQUIRE_RUNTIMES=1` (CI sẽ fail).
+- Test network/live opt-in: `CODEMCP_NET_TESTS=1`, `CODEMCP_BENCH=1`, `CODEMCP_LIVE_QUICK_TUNNEL=1`. Browser test skip nếu không có Chrome/Edge/Chromium; symlink/file-mode test skip ở nền tảng không tạo được.
+- Chạy nhiều lần test nhạy cảm timing và assert thuộc tính thực thay vì thứ tự start đồng thời.
+
+## Browser dành cho phát triển
+
+Test thủ công với ChatGPT/Claude dùng Chrome profile bền vững tại `<repo>/.local/chrome/` (Git ignore; nhạy cảm). `node scripts/dev-chrome.mjs login` mở trang để **người dùng tự đăng nhập**, không bật remote debugging flag. `verify` chỉ kiểm tra trạng thái. Không script đăng nhập, đọc, in hoặc commit cookies/token.
+
+### Kiểm tra live thủ công
+
+`scripts/live-oauth.mjs <https-origin>` chạy OAuth client với dynamic registration và PKCE đến HTTPS MCP origin thật, chỉ in output đã làm sạch; bạn phải duyệt consent trong editor. `scripts/live-managed.mjs` kết nối local endpoint của gateway đang chạy để test managed agent. Không chạy các script này trong CI.
+
+## Version và giao thức
+
+Extension, protocol package, integration tests và Cargo workspace cùng một version (`pnpm versions:check`, `pnpm versions:set <x.y.z>`). Các component khác version sẽ từ chối liên lạc. Thêm field envelope mới phải cập nhật **cả** `crates/protocol` và `packages/protocol`. Native module cũng validate frame nên phải chạy host suite, không chỉ Vitest.
+
+## Quy ước
+
+- **Rust:** `max_width=100`, `unsafe_code="deny"`; ngoại lệ có chú thích `// SAFETY:`. Public item cần docs. Wire field `camelCase` với `deny_unknown_fields`. Release dùng `panic="abort"`: trả lỗi thay vì panic.
+- **TypeScript:** `strict`, `exactOptionalPropertyTypes`, `noUncheckedIndexedAccess`; ESLint cấm `any`, `==`, `console` trong source. Tool không import `vscode` trực tiếp; dùng `ToolCtx`.
+- **Thêm tool:** khai báo `ToolDef` tại `crates/gateway/src/tools.rs`, governance tại `governance.rs`, implementation tại `extensions/codemcp/src/workspace/catalog.ts` với cùng category (test kiểm tra parity), cập nhật [Tools](../reference/tools.md).
+- **Text UI:** dùng `tr("English literal")`, thêm bản dịch tại `extensions/codemcp/l10n/bundle.l10n.vi.json`, xác minh bằng `node scripts/check-l10n.mjs`.

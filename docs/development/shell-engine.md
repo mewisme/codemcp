@@ -1,5 +1,7 @@
 # Embedded shell engine (ported from oh-my-pi)
 
+**Language:** English · [Tiếng Việt](../vi/development/shell-engine.md).
+
 CodeMCP can run a command with an embedded Bash-compatible engine and in-process utilities instead of the platform
 shell. The engine is Rust code ported from [oh-my-pi](https://github.com/can1357/oh-my-pi) (MIT) and lives in CodeMCP's
 own workspace crates. It runs only inside the isolated worker process (`codemcp-gateway --shell-worker`, crate

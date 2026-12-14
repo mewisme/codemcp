@@ -1,5 +1,7 @@
 # Eval: the Python kernel
 
+**Language:** English · [Tiếng Việt](../vi/reference/eval-python.md).
+
 `eval` with `language: "py"` runs cells in one retained CPython process per session. This page describes what that process is, how it is chosen and started, what the magics do, and what it cannot protect you from.
 
 > **A Python cell is arbitrary code.** It runs with the permissions of the user that started the editor: it can read any file that user can read, start programs, and use the network. The control channel below keeps *protocol integrity* (output can never be mistaken for a control message); it is not a sandbox. Approval of an `eval` call is approval of that code.

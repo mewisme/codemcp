@@ -1,0 +1,83 @@
+# Embedded Shell Engine (chuyển từ oh-my-pi)
+
+**Ngôn ngữ:** [English](../../development/shell-engine.md) · **Tiếng Việt**.
+
+CodeMCP có thể chạy lệnh bằng **Bash-compatible engine nhúng** thay vì shell hệ điều hành. Engine là mã Rust được chuyển từ [oh-my-pi](https://github.com/can1357/oh-my-pi) (MIT), nằm trong Cargo workspace. Engine chỉ chạy trong **worker process** riêng (`codemcp-gateway --shell-worker`, crate `codemcp-shell-worker`), **không** chạy trực tiếp trong gateway, extension host hoặc native module. Đây **không phải OS sandbox**: script có quyền của user giống shell native.
+
+## Nguồn và giấy phép
+
+| Thành phần | Chi tiết |
+| --- | --- |
+| Upstream | `can1357/oh-my-pi`, commit `0a7b644cc724bbedf7273f5e36fa2a56642b037b` |
+| License | MIT; giữ nguyên tác giả Mario Zechner (`LICENSE-OMP`), Can Bölük và Stencil Labs, Inc. (`LICENSE`), headers, `crates/shell-engine/NOTICE` (thuật toán pytest/RTK, MIT), `crates/shell-utils/LICENSE` (uutils, GoAWK, jaq, Unicode) |
+| Không mang vào | RTK Engine/Proxy mang giấy phép BUSL; các crate agent/model/web/voice/VCS/AST của oh-my-pi |
+
+| CodeMCP crate | Crate upstream | Nội dung |
+| --- | --- | --- |
+| `codemcp-shell-engine` (`omp_shell`) | `crates/shell` | Bash 5.3 VM, session, `execute_shell_streams` |
+| `codemcp-shell-utils` (`omp_builtins`) | `crates/builtins` | Chỉ các feature `util.*` được tuyển chọn |
+| `codemcp-shell-vfs`, `-xfs`, `-iso`, `-textdiff` | `crates/{vfs,xfs,iso,diff}` | Hỗ trợ hệ thống file/diff |
+| `xutf`, `grep-searcher`, `jaq-core`, `jaq-json`, `jaq-std` | `crates/vendor/*`, xutf 2.4.1 | Patch qua `[patch.crates-io]` |
+| `codemcp-shell-worker` | CodeMCP tự viết | Frame protocol và vòng lặp worker |
+
+## Thay đổi so với upstream
+
+Upstream build với Rust nightly, trong khi CodeMCP dùng **stable cố định** từ `rust-toolchain.toml`:
+
+- `xutf`: thay `core::simd` chỉ có nightly bằng phần triển khai scalar (`crates/shell-xutf/src/psimd.rs`); test crate chạy được stable.
+- `CommandExt::setsid` unstable được thay bởi `pre_exec` + `setsid(2)` (`crates/shell-utils/src/host.rs`).
+- Chuyển fixture `minimizer/defs/xcodebuild.toml` chứa user directory macOS sang path trung tính để qua release checks.
+- Bỏ `const` ở một `const fn` dùng method chỉ const trên compiler mới (`bash/vm/proc.rs`).
+- Loại bỏ Git nội bộ và `omp-vcs`: `git` **luôn là executable bên ngoài** (`crates/shell-engine/src/git/mod.rs`, `tools/mod.rs`).
+- Bỏ các utility không được chọn (perl, rsync, tar, watchexec, open, ast-grep) và dependencies; các tiện ích còn lại bật từng feature trong Cargo.
+- Các crate port có lint table nới lỏng riêng; `unsafe_code = "deny"` và Clippy `-D warnings` của CodeMCP chỉ áp dụng phần CodeMCP sở hữu.
+- Release dùng `panic = "abort"`: nếu utility panic, worker chết; host báo failed run và **không replay**.
+
+## Cập nhật từ upstream
+
+Pin commit mới, diff các crate port với commit cũ, áp dụng lại các thay đổi trên, rồi chạy `cargo test -p codemcp-shell-worker`, `cargo deny check`, `pnpm run verify:notices`. Không theo dõi `upstream main` tự động trong CI.
+
+## Sử dụng
+
+`run_command`, `process_start` và `test_run` nhận `shell: "embedded"`. Approval hiển thị chính xác engine đã chọn; engine là một phần của argument được phê duyệt. `native` vẫn mặc định và `auto` chọn `native`. Nếu host thiếu worker binary, trả `UnsupportedCapability`; **không fallback ngầm và không chạy lại trên engine khác**.
+
+Protocol: host gửi frame đến stdin, đọc frame từ stdout của worker (`crates/shell-worker/src/frame.rs`, `extensions/codemcp/src/workspace/shell-worker.ts`). Frame có nonce ngẫu nhiên và sequence number. stdout/stderr của script là data frame nên script không thể giả lập control frame bằng cách in text tương tự. Byte không phải frame hợp lệ của phiên sẽ kết thúc phiên ở trạng thái unknown. Script đọc `/dev/stdin` có thể tiêu thụ cancel frame; host sẽ kill process tree sau grace period ngắn.
+
+**Utility tích hợp:** awk, basename, cat, chmod, cmp, comm, cp, cut, date, dirname, env, fd, find, fold, grep, head, jq, ln, ls, mkdir, mktemp, mv, nl, paste, rg, rm, sed, sleep, sort, stat, tac, tail, tee, touch, tr, uniq, wc, which, xargs. Xem feature trong `crates/shell-engine/Cargo.toml`. Lệnh khác được tìm qua `PATH` như chương trình bình thường.
+
+## Những gì đã kiểm chứng
+
+- Windows x64: worker tests, real VS Code host suites (1.147, Stable, Insiders), binary/host test, release build, VSIX verify.
+- Linux x64 trong WSL: worker tests. Chưa kiểm thử macOS, Windows arm64, Linux arm64, Remote SSH hoặc differential bash suite đầy đủ.
+- Kích thước so với trước khi thêm engine: gateway **14,8 → 36,1 MB**, VSIX **15,5 → 24,6 MB**. Worker start và từ chối thiếu handshake trong vài mili giây.
+- Số đo tham khảo **một máy Windows x64** release: lệnh đơn giản native khoảng 15 ms, embedded khoảng 80 ms (first call tương ứng 90 và 510 ms); pipe 100 MiB qua `yes | head -c | wc -c` khoảng 0,3 giây; peak working set với pipe 200 MiB khoảng 12 MiB; cancel `sleep` giải quyết khoảng 3,7 giây (grace 1,5 giây + kill/verify).
+- Output optimizer với một transcript `cargo test -p codemcp-shell-worker` khoảng 2 KiB: filter cargo giảm ước lượng **525 → 194 token**, giữ toàn bộ dòng `test result:` và những dòng không phải progress.
+
+## Bộ lọc output
+
+Các filter trong `extensions/codemcp/src/workspace/output-filters.ts`:
+- `cargo` build/test, `tsc`, `vitest`/`jest`: logic từ crate `rtk` giấy phép Apache-2.0.
+- `pytest`: state machine từ oh-my-pi minimizer (MIT).
+- `git status`, `go test`: CodeMCP tự viết.
+
+Xem provenance tại [nguồn upstream](upstream-sources.md) và `THIRD_PARTY_NOTICES.md`. **Không dùng BUSL RTK engine hoặc proxy**. Nếu nhận diện dòng không đủ giải thích kết quả, output được giữ nguyên. `outputMode`/`maxOutputTokens` áp dụng cho `run_command`; `process_output` mặc định raw, chỉ tối ưu khi đọc toàn bộ process **đã kết thúc**; `test_failures` áp dụng mode đã nhớ từ `test_run` cho output tail.
+
+## Dọn process trên Linux
+
+External program do engine spawn chạy session riêng, nên signal tới process group của worker có thể **không** đến chúng. Trên WSL Debian, cancel frame dừng worker và hai external `sleep`; kill cứng riêng worker khiến cả hai `sleep` còn chạy. Vì vậy `terminateTree` liệt kê descendants trước khi gửi signal và kiểm tra kết thúc từng process (`proctree.ts`). Kịch bản này đạt kết quả `gone`, không còn process sống.
+
+## Vì sao không có setting default cho engine?
+
+Engine là một phần của **argument đã được duyệt**. Setting host âm thầm chuyển `native` sang `embedded` sau approval sẽ làm lệnh thực tế khác với điều đã duyệt. Do đó mỗi cuộc gọi phải ghi rõ `shell: "embedded"`; `auto` được giải thành `native` **trước** approval. Muốn rollback, bỏ `shell: "embedded"` và nếu cần dùng `outputMode: "raw"`.
+
+## Tương thích command (đo thực tế)
+
+Differential smoke test trên Linux x64 (WSL Debian, `LC_ALL=C`) với **56 script một dòng** kiểm tra syntax Bash (loop, arithmetic, array, function, `case`, `set -e`, subshell exit status, process substitution), pipe, redirect và các utility `cat sort uniq head tail wc grep sed awk cut tr tac paste nl fold comm jq rg find xargs tee cp mv rm mkdir touch ls stat env date basename dirname which test`.
+
+Kết quả stdout/exit status khớp **55/56** với GNU Bash; khác biệt duy nhất là máy host thiếu `rg` (exit 127) trong khi embedded có `rg`. `git` luôn là executable bên ngoài, có thể kiểm tra bằng `type git` và `git --version`. Đây là **smoke corpus**, không phải chứng nhận tương thích hoàn toàn với Bash hoặc GNU flags. Windows có host tests cho syntax/pipe/precedence/`git` nhưng không có Bash reference.
+
+## Persistent session
+
+`run_command` với `shell:"embedded"` và `session:"<name>"` dùng worker sống lâu, duy trì biến, function, cwd và state. Frame hello bật `persistent:true`, sau đó nhận lần lượt các `execute` frame; host queue cell trong `extensions/codemcp/src/workspace/shell-sessions.ts`.
+
+Session khóa theo **caller + workspace activation + root + name**; caller/activation/root khác không dùng chung được. Tối đa **4 session/caller**, kết thúc khi activation hết, idle 15 phút hoặc `resetSession`. Cancel cell thường giữ session; nếu engine không dừng sau 1,5 giây thì đóng session và cuộc gọi sau khởi tạo mới. Approval hiển thị tên session. Giới hạn: API session gộp stdout/stderr thành một stream text (không bảo toàn byte nhị phân), `process_start`/`test_run` không nhận session.
