@@ -247,7 +247,8 @@ exports.run = async function run() {
         globalThis.__cmBrowserRan = true;
         await vscode.commands.executeCommand("codemcp.views.refresh");
         const page = await vscode.commands.executeCommand("_codemcp.viewModel", "tools.activity");
-        const grid = page.blocks.find((b) => b.t === "split").primary.find((b) => b.t === "grid");
+        // Until a call is chosen the list has the whole page (no split); once one is chosen it sits in the split's primary pane.
+        const grid = (page.blocks.find((b) => b.t === "split")?.primary ?? page.blocks).find((b) => b.t === "grid");
         const calls = grid.rows.map((r) => r.cells.map((c) => c.text));
         assert.ok(calls.some((r) => r[1].startsWith("read_file") && r[3] === "Completed"), "completed calls appear in the activity page: " + JSON.stringify(calls.slice(0, 6)));
         const refused = calls.find((r) => r[1].startsWith("browser_open") && r[3] === "Refused");
