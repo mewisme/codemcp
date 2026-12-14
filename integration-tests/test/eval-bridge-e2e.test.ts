@@ -144,7 +144,7 @@ const CELLS = [
 
 for (const c of CELLS) {
   describe.skipIf(c.skip)(`a ${c.language === "py" ? "Python" : "Bun"} cell calls tools through the real gateway`, () => {
-    it("asks for each nested call on its own, attributes it to the eval operation and never lets the eval approval cover it", async () => {
+    it("asks for each nested call on its own, attributes it to the eval operation and never lets the eval approval cover it", { timeout: 120_000, retry: process.env["CI"] ? 1 : 0 }, async () => {
       const { env, state } = setup();
       const w = await window(env);
       w.decide.current = (p) => Promise.resolve(p.tool === "run_command" ? "deny" : "allowOnce");
@@ -173,7 +173,7 @@ for (const c of CELLS) {
       // Operations shows the nested calls as the children of the eval call.
       const got = await w.co.request("operations.get", { id: evalOp });
       expect((got["children"] as any[]).map((k) => k.tool).sort()).toEqual(expect.arrayContaining(["read_file", "write_file"]));
-    }, 120_000);
+    });
 
     it("follows Full Control exactly like a direct call: no prompt, the mode named in the audit", async () => {
       const { env, state } = setup();

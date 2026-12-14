@@ -480,7 +480,8 @@ fn storage_failure_degrades_capture_visibly_and_never_blocks_the_caller() {
     // Force an INSERT failure without destroying the schema (which SQLite may reprepare
     // differently on Windows depending on the active writer connection).
     let other = rusqlite::Connection::open(d.path().join("trace.db")).unwrap();
-    other.execute_batch("CREATE TRIGGER fail_new_calls BEFORE INSERT ON calls BEGIN SELECT RAISE(FAIL, 'simulated storage failure'); END;").unwrap();
+    other.execute_batch("CREATE TRIGGER fail_new_calls BEFORE INSERT ON calls BEGIN SELECT RAISE(FAIL, 'simulated storage failure'); END; CREATE TRIGGER fail_new_events BEFORE INSERT ON events BEGIN SELECT RAISE(FAIL, 'simulated storage failure'); END;").unwrap();
+    drop(other);
     let t = std::time::Instant::now();
     let span = s.begin(info("during"), &json!({"x": 1}));
     s.finish(&span, fin("completed"), Ok(&json!({"content": []})));
