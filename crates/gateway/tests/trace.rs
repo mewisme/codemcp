@@ -81,11 +81,17 @@ async fn list(w: &Client, extra: Value) -> Value {
 async fn settle(w: &Client, n: u64) -> Value {
     for _ in 0..100 {
         let l = list(w, json!({})).await;
-        // A call waiting for its approval is not counted as running, but it has not finished either.
-        let pending = l["calls"]
-            .as_array()
-            .is_some_and(|c| c.iter().any(|x| x["status"] == "awaiting_approval"));
-        if l["counts"]["running"] == 0 && !pending && l["total"].as_u64().unwrap_or(0) >= n {
+        // The counts are read after the rows, so they can already show a call as finished that the rows still show open:
+        // judge by the rows being returned (a finished call never changes again).
+        let open = l["calls"].as_array().is_none_or(|c| {
+            c.iter().any(|x| {
+                matches!(
+                    x["status"].as_str(),
+                    Some("received" | "awaiting_approval" | "dispatched" | "running")
+                )
+            })
+        });
+        if !open && l["total"].as_u64().unwrap_or(0) >= n {
             return l;
         }
         tokio::time::sleep(Duration::from_millis(50)).await;
