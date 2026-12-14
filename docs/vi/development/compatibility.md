@@ -6,7 +6,7 @@ Phân biệt rõ **supported** (được sản phẩm nhắm tới), **tested** 
 
 ## Editor và host
 
-CodeMCP chỉ hỗ trợ **Microsoft Visual Studio Code** Stable/Insiders, không hỗ trợ Cursor, Windsurf, VSCodium, Code - OSS hoặc các fork khác. Extension ID `mewisme.codemcp` với `engines.vscode=^1.147.0` và `extensionKind=["workspace","ui"]`: một extension host duy nhất trong window, tại nơi workspace chạy. Gateway và active workspace có phạm vi theo host; local window và WSL window là hai host khác nhau.
+CodeMCP hỗ trợ **Microsoft Visual Studio Code** Stable/Insiders; chưa kiểm thử trên editor khác. Extension ID `mewisme.codemcp` với `engines.vscode=^1.147.0` và `extensionKind=["workspace","ui"]`: một extension host duy nhất trong window, tại nơi workspace chạy. Gateway và active workspace có phạm vi theo host; local window và WSL window là hai host khác nhau.
 
 | Môi trường | Mức kiểm thử |
 | --- | --- |

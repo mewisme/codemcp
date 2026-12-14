@@ -1,7 +1,7 @@
 # Repository Guidelines
 
 ## Project Overview
-CodeMCP for VS Code exposes the **one active workspace** of **Microsoft Visual Studio Code** (Stable and Insiders; no forks: not Cursor, Windsurf, VSCodium or other derivatives) to MCP clients (local HTTP, OpenAI Secure MCP Tunnel, Cloudflare tunnels). It is an *extension*, not a standalone program: a managed Rust gateway, a UI extension half (local machine) and a workspace extension half (where the project lives: local, SSH, WSL, container) with a NAPI native module. Both halves ship in one extension (`extensions/codemcp`, `extensionKind: ["workspace","ui"]`). Branch `vscode` is an independent history; `main` is an unrelated Go product and must not be touched.
+CodeMCP for VS Code exposes the **one active workspace** of **Microsoft Visual Studio Code** (Stable and Insiders) to MCP clients (local HTTP, OpenAI Secure MCP Tunnel, Cloudflare tunnels). It is an *extension*, not a standalone program: a managed Rust gateway, a UI extension half (local machine) and a workspace extension half (where the project lives: local, SSH, WSL, container) with a NAPI native module. Both halves ship in one extension (`extensions/codemcp`, `extensionKind: ["workspace","ui"]`). Branch `vscode` is an independent history; `main` is an unrelated Go product and must not be touched.
 
 ## Architecture & Data Flow
 ```text

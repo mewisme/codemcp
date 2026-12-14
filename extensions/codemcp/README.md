@@ -16,8 +16,7 @@ edits, run commands and tests, use Git and debug, all through your editor, and e
 
 ![The CodeMCP Control Center overview next to the sidebar views in VS Code](https://raw.githubusercontent.com/mewisme/codemcp/vscode/docs/images/control-center-overview-dark.png)
 
-Works with **Microsoft Visual Studio Code only** (1.147 or newer, Stable or Insiders), on your machine, WSL, SSH or a Dev Container.
-Cursor, Windsurf, VSCodium and other VS Code derivatives are not supported.
+Works with **Microsoft Visual Studio Code** (1.147 or newer, Stable or Insiders), on your machine, WSL, SSH or a Dev Container.
 
 ## What you get
 

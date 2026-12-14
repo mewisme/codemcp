@@ -8,8 +8,7 @@ the coverage column.
 
 ## Editors and hosts
 
-CodeMCP supports **Microsoft Visual Studio Code only** (Stable and Insiders). Cursor, Windsurf, VSCodium, Code - OSS builds and
-other derived editors are not supported and nothing is tested or worked around for them.
+CodeMCP supports **Microsoft Visual Studio Code** (Stable and Insiders). Nothing is tested or worked around for other editors.
 
 The extension is `mewisme.codemcp` with `engines.vscode ^1.147.0` (the oldest VS Code on which the Integrated Browser backend
 passes the host suite) and `extensionKind ["workspace","ui"]`: it runs in exactly one extension host per window, the one where the

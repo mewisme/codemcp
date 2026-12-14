@@ -17,8 +17,8 @@ source maps or secret-looking files.
 
 ## Compatibility rules
 
-- CodeMCP supports **Microsoft Visual Studio Code only** (Stable and Insiders). Do not add code, tests or documentation for
-  Cursor, Windsurf, VSCodium or other derived editors, and do not add editor-brand detection.
+- CodeMCP targets **Microsoft Visual Studio Code** (Stable and Insiders). Do not add code, tests or documentation for
+  other editors, and do not add editor-brand detection.
 - `engines.vscode` is `^1.147.0`. A proposed API is never required; anything newer than the pinned `@types/vscode` is
   feature-detected inside a guard (members may throw, not just be undefined).
 - The extension, the protocol packages, the integration tests and the Cargo workspace share one version (`pnpm versions:check`,

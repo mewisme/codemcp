@@ -15,7 +15,7 @@ Kết nối ChatGPT, Claude hoặc MCP client khác với dự án đang mở tr
 
 ![Tổng quan CodeMCP Control Center trong VS Code](https://raw.githubusercontent.com/mewisme/codemcp/vscode/docs/images/control-center-overview-dark.png)
 
-Chỉ hỗ trợ **Microsoft Visual Studio Code** (từ 1.147, Stable/Insiders), local/WSL/SSH/Dev Container. **Không hỗ trợ** Cursor, Windsurf, VSCodium hoặc các VS Code fork khác.
+Hoạt động với **Microsoft Visual Studio Code** (từ 1.147, Stable/Insiders), local/WSL/SSH/Dev Container.
 
 ## Những gì bạn có
 
