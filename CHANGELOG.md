@@ -2,6 +2,23 @@
 
 All notable changes to CodeMCP for VS Code (the `vscode` branch; `main` holds an unrelated product). Release tags are `vX.Y.Z-vsc`; package versions carry no suffix.
 
+## 0.3.0 - 2026-12-14
+
+### Added
+
+- **Telegram integration** (off until you add a bot token): watch CodeMCP from a private chat with your own bot. The bot token stays
+  in the editor's secret storage; the gateway polls the Bot API, so there is no public endpoint. Pairing uses one short-lived code
+  (QR, link or `/start <code>`) and nothing is paired until you approve the request in VS Code, with the Telegram user ID shown.
+  Roles (owner, operator, viewer), per-account feature switches, notification preferences and an activity log live in
+  Control Center > Telegram. See [Telegram](docs/integrations/telegram.md).
+- A button-driven chat: `/menu` and sixteen commands (status, workspace, agents, operations, approvals, recent calls, usage,
+  connections, diagnostics, accounts, stop, notify, account, ping, help) that edit one message in place, with refresh and
+  self-refreshing views. Typing `/` lists the commands each account may use, in the bot's language (English or Vietnamese,
+  matching the editor language at first setup and changeable in Control Center).
+- Notifications with a shortcut to the matching screen for pending approvals, failed tool calls, agent state changes, editor
+  connection changes and security notices. Stopping an operation or cancelling an agent from Telegram needs an explicit second
+  confirmation and is off until you enable it. Telegram can never change settings, roles or permissions.
+
 ## 0.2.0 - 2026-12-14
 
 ### Added
