@@ -1,4 +1,6 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { modelOf, offered, pageCtx, said, shellOf } from "./support/decision.js";
+import { legacyDecisionHtml } from "../src/webview-legacy/host/decision-page.js";
 import { ProtocolError } from "@codemcp/protocol";
 import { ConsentGate, OAuthConsent, consentHtml, consentModel, type ConsentModel, type ConsentUi } from "../src/ui/oauth-consent.js";
 import { parseConsentRequest } from "../src/ui/oauth.js";
@@ -8,7 +10,7 @@ const NOW = 1_000_000;
 const TOKEN = CONSENT.decisionToken;
 const payload = (over: Record<string, unknown> = {}): Record<string, unknown> => ({ ...CONSENT, expiresAtUnixMs: NOW + 60_000, ...over });
 const OTHER = (): Record<string, unknown> => payload({ consentId: "consent-5678", decisionToken: "OTHER_TOKEN_value", client: { ...CONSENT.client, display: "Other App" } });
-const PAGE = { cspSource: "vscode-resource:", css: "x.css", js: "x.js", nonce: "NONCE123" };
+const PAGE = pageCtx();
 
 interface Panel { token: object; model: ConsentModel; closed: boolean; revealed: number; post(raw: unknown, from?: object): void; close(): void }
 
@@ -289,13 +291,14 @@ describe("consent page", () => {
     expect(html).toContain(`script-src 'nonce-NONCE123'`);
     expect(html).not.toContain("unsafe-inline");
     expect(html.match(/<script(?![^>]*application\/json)/g)).toHaveLength(1); // the only executable script; the translation table is inert JSON data
-    expect(html).toContain(`<script nonce="NONCE123" src="x.js"></script>`);
-    expect(html).not.toMatch(/\son[a-z]+\s*=/i);
+    expect(html).toContain('<script nonce="NONCE123" type="module" src="x.js"></script>');
+    expect(shellOf(html)).not.toMatch(/\son[a-z]+\s*=/i);
     expect(html).not.toMatch(/\sstyle\s*=/i);
-    expect(html).toContain("It does not sign you in to any website.");
-    expect(html).toContain("This allows an MCP client to use CodeMCP tools in this workspace.");
-    expect(html).toContain("Verified document at acme.example");
-    expect(html).toMatch(/<button type="button" class="secondary" data-choice="deny" autofocus>Deny<\/button>/);
+    const v = modelOf(html);
+    expect(v.lead).toContain("It does not sign you in to any website.");
+    expect(v.lead).toContain("This allows an MCP client to use CodeMCP tools in this workspace.");
+    expect(said(html)).toContain("Verified document at acme.example");
+    expect(offered(v)).toEqual(["approve", "deny"]);
   });
 
   it("shows markup, bidi and control characters in a client name as inert plain text", () => {
@@ -306,34 +309,34 @@ describe("consent page", () => {
     expect(html).not.toContain("<b>");
     expect(html).not.toContain("\u202e");
     expect(html).not.toContain("\u0007");
-    expect(html).toContain("&lt;img src=x onerror=alert(1)&gt;");
-    expect(html).toContain("⟦U+202E⟧");
-    expect(html).toContain("⟦U+0007⟧");
+    expect(said(html)).toContain("<img src=x onerror=alert(1)>"); // inert text in the model
+    expect(said(html)).toContain("⟦U+202E⟧");
+    expect(said(html)).toContain("⟦U+0007⟧");
     expect(m.title).not.toContain("\u202e");
   });
 
   it("states the redirect address and host prominently and warns for a loopback redirect", () => {
     const loop = consentHtml(PAGE, model({ redirectUri: "http://127.0.0.1:5555/cb", redirectHost: "127.0.0.1", redirectLoopback: true }));
-    expect(loop).toContain("<strong>http://127.0.0.1:5555/cb</strong>");
-    expect(loop).toContain("<strong>127.0.0.1</strong>");
-    expect(loop).toMatch(/class="warn" role="alert">The response goes to an address on this machine/);
+    const facts = modelOf(loop).sections.flatMap((x) => (x.kind === "facts" ? x.facts : []));
+    expect(facts).toContainEqual({ label: "Redirect address", value: "http://127.0.0.1:5555/cb", strong: true });
+    expect(facts).toContainEqual({ label: "Redirect host", value: "127.0.0.1", strong: true });
+    expect(modelOf(loop).sections).toContainEqual({ kind: "alert", role: "alert", text: expect.stringContaining("The response goes to an address on this machine") });
     expect(consentHtml(PAGE, model())).not.toContain("The response goes to an address on this machine");
   });
 
   it("labels each identity kind, and warns that a dynamic name is not verified", () => {
-    expect(consentHtml(PAGE, model({ client: { ...CONSENT.client, identity: "dynamic" } }))).toMatch(/Unverified \(dynamic registration\)\. Anyone can register under any name/);
-    expect(consentHtml(PAGE, model({ client: { ...CONSENT.client, identity: "known" } }))).toContain("Known client");
+    expect(said(consentHtml(PAGE, model({ client: { ...CONSENT.client, identity: "dynamic" } })))).toMatch(/Unverified \(dynamic registration\)\. Anyone can register under any name/);
+    expect(said(consentHtml(PAGE, model({ client: { ...CONSENT.client, identity: "known" } })))).toContain("Known client");
   });
 
   it("lists every offered permission, pre-checks what was asked for, never pre-checks control, and flags high risk", () => {
     const html = consentHtml(PAGE, model({ scopesRequested: ["read", "execute", "control"], scopesAllowed: ["read", "write", "execute", "network", "control"] }));
-    expect(html).toMatch(/data-scope="read" checked>/);
-    expect(html).toMatch(/data-scope="write">/);
-    expect(html).toMatch(/data-scope="execute" checked>/);
-    expect(html).toMatch(/data-scope="network">/);
-    expect(html).toMatch(/data-scope="control">/);
-    expect(html).not.toContain("disabled");
-    expect(html.match(/Asked for by the client/g)).toHaveLength(3);
+    const pick = modelOf(html).sections.find((x) => x.kind === "pick");
+    const rows = pick?.kind === "pick" ? pick.rows : [];
+    expect(rows.map((r) => [r.scope, r.checked, r.offered, r.requested])).toEqual([
+      ["read", true, true, true], ["write", false, true, false], ["execute", true, true, true], ["network", false, true, false], ["control", false, true, true],
+    ]);
+    expect(rows.find((r) => r.scope === "control")?.high).toBe(true);
   });
 
   it("control grants every offered permission", () => {
@@ -346,14 +349,30 @@ describe("consent page", () => {
 
   it("refuses to offer Approve when nothing can be granted", () => {
     const html = consentHtml(PAGE, model({ scopesRequested: [], scopesAllowed: [] }));
-    expect(html).toContain("so it cannot be approved");
-    expect(html).not.toContain('type="checkbox"');
+    expect(said(html)).toContain("so it cannot be approved");
+    expect(modelOf(html).sections.some((x) => x.kind === "pick")).toBe(false);
   });
 
-  it("gives the page what its script reads: the countdown time and the scope names", () => {
+  it("gives the page what it reads: the countdown time and the scope names", () => {
     const html = consentHtml(PAGE, model());
     expect(html).toContain(`data-page="oauth-consent"`);
-    expect(html).toContain(`data-expires="${NOW + 60_000}"`);
-    expect(html).toContain('id="approve"');
+    expect(modelOf(html).countdown.expiresAtUnixMs).toBe(NOW + 60_000);
+    const pick = modelOf(html).sections.find((x) => x.kind === "pick");
+    expect(pick?.kind === "pick" ? pick.rows.map((r) => r.scope) : []).toContain("read");
+  });
+
+  it("keeps the previous page buildable as a rollback: same facts, strict CSP, one script", () => {
+    const html = legacyDecisionHtml(pageCtx({ css: "a.css", js: "a.js" }), modelOf(consentHtml(PAGE, model())));
+    expect(html).toContain("default-src 'none'");
+    expect(html).toContain("script-src 'nonce-NONCE123'");
+    expect(html).not.toMatch(/unsafe-inline|unsafe-eval/);
+    expect(html).not.toMatch(/\son[a-z]+\s*=|\sstyle\s*=/i);
+    expect(html.match(/<script(?![^>]*application\/json)/g)).toHaveLength(1);
+    expect(html).toContain('<script nonce="NONCE123" src="a.js"></script>');
+    expect(html).toContain('data-page="oauth-consent"');
+    expect(html).toContain('data-choice="approve"');
+    expect(html).toMatch(/<button type="button" class="secondary" data-choice="deny" autofocus>Deny<\/button>/);
+    expect(html).toMatch(/data-scope="read" checked>/);
+    expect(html).toContain("Verified document at acme.example");
   });
 });

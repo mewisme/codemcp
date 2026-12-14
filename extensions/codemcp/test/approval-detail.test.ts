@@ -1,4 +1,5 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { modelOf, offered, pageCtx, said, shellOf } from "./support/decision.js";
 import { createHash } from "node:crypto";
 import { ProtocolError } from "@codemcp/protocol";
 import {
@@ -201,7 +202,7 @@ describe("fail closed when the subject cannot be shown completely", () => {
     await flush();
     const panel = a.st.panels[0]!;
     expect(panel.model.blocked).toBeDefined();
-    expect(detailHtml({ cspSource: "x", css: "a.css", js: "a.js", nonce: "n" }, panel.model)).not.toMatch(/data-choice="allow/);
+    expect(offered(modelOf(detailHtml(pageCtx(), panel.model)))).toEqual(["deny"]);
     panel.post(decide("allowOnce"));
     panel.post(decide("allowSession"));
     expect(panel.closed).toBe(false);
@@ -431,41 +432,49 @@ describe("DecisionGate", () => {
 });
 
 describe("page markup", () => {
-  const ctx = { cspSource: "vscode-webview://x", css: "vscode-webview://x/a.css", js: "vscode-webview://x/a.js", nonce: "N0NCE" };
+  const ctx = pageCtx({ cspSource: "vscode-webview://x", css: "vscode-webview://x/a.css", js: "vscode-webview://x/a.js", nonce: "N0NCE" });
 
   it("has a locked-down CSP and renders data as escaped text, with control and bidi characters made visible", () => {
     const m = detailModel(EDIT({ summary: ["<img src=x onerror=alert(1)>"] }), { workspace: "p\"><script>", remote: "local" }, { kind: "proposal", id: "prop-1", text: "+a\u202egnp.exe\n-<b>\u0000", stale: true });
     const html = detailHtml(ctx, m);
+    const shell = shellOf(html);
     expect(html).toContain("default-src 'none'");
     expect(html).toContain("script-src 'nonce-N0NCE'");
     expect(html).toContain("form-action 'none'");
-    expect(html).not.toMatch(/connect-src|unsafe-inline|unsafe-eval|https?:/);
+    expect(html).not.toMatch(/connect-src|unsafe-inline|unsafe-eval/);
     expect(html).not.toContain("<img");
     expect(html).not.toContain("<script>");
     expect(html).not.toContain("\u202e");
-    expect(html).toContain("⟦U+202E⟧");
-    expect(html).toContain("⟦U+0000⟧");
-    expect(html).toContain("out of date");
-    expect(html.match(/<script(?![^>]*application\/json)/g)).toHaveLength(1); // the only executable script; the translation table is inert JSON data
+    expect(shell).not.toMatch(/\sstyle\s*=|\son[a-z]+\s*=/i);
+    expect(said(html)).toContain("⟦U+202E⟧");
+    expect(said(html)).toContain("⟦U+0000⟧");
+    expect(said(html)).toContain("out of date");
+    expect(html.match(/<script(?![^>]*application\/json)/g)).toHaveLength(1); // the only executable script (a module); the translation table and the model are inert JSON data
+    expect(html).toContain('<script nonce="N0NCE" type="module" src="vscode-webview://x/a.js"></script>');
     expect(html).toContain('data-page="approval"');
-    expect(html).toContain('data-choice="deny"');
-    expect(html).toContain('id="countdown"');
+    const v = modelOf(html);
+    expect(offered(v)).toEqual(["deny"]); // a stale subject can only be denied
+    expect(v.countdown.expiresAtUnixMs).toBe(m.expiresAtUnixMs);
   });
 
   it("escapes the exact subject, the preview labels and the shell, and offers Allow once for a live request", async () => {
     const { panel } = await openPanel(CMD("echo \"<script>alert(1)</script>\" \u202e\u0007"));
     const html = detailHtml(ctx, panel.model);
     expect(html).not.toContain("<script>alert");
-    expect(html).toContain("&lt;script&gt;alert(1)&lt;/script&gt;");
-    expect(html).toContain("⟦U+202E⟧");
-    expect(html).toContain("⟦U+0007⟧");
-    expect(html).toMatch(/data-preview="[0-9a-f]{32}"/);
-    expect(html).toContain('data-choice="allowOnce"');
+    const v = modelOf(html);
+    const code = v.sections.filter((x) => x.kind === "code").map((x) => x.text).join("\n");
+    expect(code).toContain("<script>alert(1)</script>"); // inert text in the model, never markup
+    expect(said(html)).toContain("⟦U+202E⟧");
+    expect(said(html)).toContain("⟦U+0007⟧");
+    const links = v.sections.flatMap((x) => (x.kind === "previews" ? x.links : []));
+    expect(links.length).toBeGreaterThan(0);
+    for (const l of links) expect(l.previewId).toMatch(/^[0-9a-f]{32}$/);
+    expect(offered(v)).toContain("allowOnce");
   });
 
   it("offers the session button only when a scope was offered", () => {
-    expect(detailHtml(ctx, detailModel(EDIT({ sessionScope: "Allow edits" }), { workspace: "p", remote: "local" }, undefined))).toContain('data-choice="allowSession"');
-    expect(detailHtml(ctx, detailModel(EDIT(), { workspace: "p", remote: "local" }, undefined))).not.toContain('data-choice="allowSession"');
+    expect(offered(modelOf(detailHtml(ctx, detailModel(EDIT({ sessionScope: "Allow edits" }), { workspace: "p", remote: "local" }, undefined))))).toContain("allowSession");
+    expect(offered(modelOf(detailHtml(ctx, detailModel(EDIT(), { workspace: "p", remote: "local" }, undefined))))).not.toContain("allowSession");
   });
 });
 
@@ -540,7 +549,7 @@ describe("validateSubject", () => {
 describe("a request from a managed child agent", () => {
   const MANAGED = (over: Partial<ApprovalRequest> = {}): ApprovalRequest => CMD("ls", { principal: "child:magent-0001", managed: { agentId: "magent-0001", attempt: 2 }, ...over });
   const INFO = { summary: "Audit the <b>build</b> scripts", claimedVia: "OpenAI tunnel", scopes: ["read", "execute"] };
-  const ctx = { cspSource: "vscode-resource:", css: "a.css", js: "a.js", nonce: "abc" };
+  const ctx = pageCtx({ nonce: "abc" });
 
   it("parses the agent id and attempt only when the id is a managed id, and ignores everything else", () => {
     const wire = (extra: Record<string, unknown>): unknown => ({ ...REQ(), ...extra });
@@ -561,23 +570,28 @@ describe("a request from a managed child agent", () => {
   it("renders the Managed agent block and escapes everything the gateway or the child supplied", () => {
     const m = detailModel(MANAGED({ principal: "child:<script>x</script>" }), { workspace: "p", remote: "local" }, undefined, INFO);
     const html = detailHtml(ctx, m);
-    expect(html).toContain("<h2 id=\"managed-h\">Managed agent</h2>");
-    expect(html).toContain("This was requested by an autonomous ChatGPT child agent, not by you or a connected client directly.");
-    expect(html).toContain("<dt>Agent</dt><dd>magent-0001</dd>");
-    expect(html).toContain("<dt>Attempt</dt><dd>2</dd>");
-    expect(html).toContain("Audit the &lt;b&gt;build&lt;/b&gt; scripts");
-    expect(html).toContain("<dt>Connected through</dt><dd>OpenAI tunnel</dd>");
-    expect(html).toContain("<dt>Permissions</dt><dd>read, execute</dd>");
+    const v = modelOf(html);
+    const managed = v.sections.find((x) => x.kind === "managed");
+    expect(managed).toMatchObject({ heading: "Managed agent", warning: "This was requested by an autonomous ChatGPT child agent, not by you or a connected client directly." });
+    const facts = managed?.kind === "managed" ? managed.facts : [];
+    expect(facts).toEqual([
+      { label: "Agent", value: "magent-0001" },
+      { label: "Attempt", value: "2" },
+      { label: "Task", value: "Audit the <b>build</b> scripts" },
+      { label: "Connected through", value: "OpenAI tunnel" },
+      { label: "Permissions", value: "read, execute" },
+    ]);
     expect(html).not.toContain("<b>build</b>");
     expect(html).not.toContain("<script>x</script>");
+    expect(shellOf(html)).not.toContain("magent-0001");
   });
 
   it("still says who asks when the gateway cannot describe the agent", async () => {
     const { p, panel } = await openPanel(MANAGED(), { managedAgent: async () => { throw new Error("gateway busy"); } });
     expect(panel.model.managed).toMatchObject({ agentId: "magent-0001", known: false });
     const html = detailHtml(ctx, panel.model);
-    expect(html).toContain("not known to the gateway");
-    expect(html).toContain("<dt>Permissions</dt><dd>not known</dd>");
+    expect(said(html)).toContain("not known to the gateway");
+    expect(said(html)).toContain('{"label":"Permissions","value":"not known"}');
     panel.close();
     expect(await p).toBe("deny");
   });

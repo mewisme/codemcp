@@ -1,6 +1,32 @@
 {
   "extends": "../../tsconfig.base.json",
-  "compilerOptions": { "outDir": "dist-types", "rootDir": ".", "types": ["node", "vscode"], "noEmit": false, "emitDeclarationOnly": true },
-  "include": ["src", "test"],
-  "references": [{ "path": "../../packages/protocol" }]
+  "compilerOptions": {
+    "outDir": "dist-types",
+    "rootDir": ".",
+    "types": [
+      "node",
+      "vscode"
+    ],
+    "noEmit": false,
+    "emitDeclarationOnly": true
+  },
+  "include": [
+    "src",
+    "test"
+  ],
+  "references": [
+    {
+      "path": "../../packages/protocol"
+    }
+  ],
+  "exclude": [
+    "src/components",
+    "src/hooks",
+    "src/lib",
+    "src/theme",
+    "src/webview",
+    "src/webview-legacy/*.ts",
+    "test/webview-forms-logic.test.ts",
+    "test/webview-grid-logic.test.ts"
+  ]
 }

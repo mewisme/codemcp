@@ -11,9 +11,11 @@
 import { sanitizeDiagnostic } from "@codemcp/protocol";
 import type { ApprovalRequest, Decision } from "./approvals.js";
 import type { ManagedApprovalInfo } from "./managed.js";
-import { bundleJson, tr } from "../i18n.js";
+import { tr } from "../i18n.js";
 import { parseHostPreview, planPreviews, PreviewGate, type HostPreview, type PreviewLink, type PreviewPlan, type PreviewTarget, type SnapshotRegistry } from "./approval-preview.js";
 import { randomBytes } from "node:crypto";
+import { decisionHtml, type PageContext } from "./decision-page.js";
+import type { DecisionView, FactView } from "./decision-model.js";
 
 /** Largest subject (proposal diff or plan) the page will show. Anything bigger is refused: the user must be able to read all of it. */
 export const MAX_SUBJECT_BYTES = 512 * 1024;
@@ -50,13 +52,8 @@ export function validateSubject(req: ApprovalRequest, r: unknown): SubjectDetail
   return { kind: want.kind, id: want.id, text, stale };
 }
 
-/** Control and bidirectional-override characters could hide or reorder text in what the user reads; they are shown as escapes. */
-export function visible(s: string): string {
-  // eslint-disable-next-line no-control-regex
-  return s.replace(/[\u0000-\u0008\u000b\u000c\u000e-\u001f\u007f-\u009f\u061c\u200b-\u200f\u202a-\u202e\u2066-\u2069\ufeff]/g, (c) => `⟦U+${(c.codePointAt(0) ?? 0).toString(16).toUpperCase().padStart(4, "0")}⟧`);
-}
-
-export const escapeHtml = (s: string): string => s.replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;").replace(/"/g, "&quot;").replace(/'/g, "&#39;");
+export { escapeHtml, visible } from "./escape.js";
+export type { PageContext } from "./decision-page.js";
 
 export interface Where {
   workspace: string;
@@ -119,46 +116,49 @@ export function detailModel(req: ApprovalRequest, where: Where, subject: Subject
   };
 }
 
-export interface PageContext {
-  cspSource: string;
-  css: string;
-  js: string;
-  nonce: string;
-  /** Display language of the editor (`vscode.env.language`). */
-  lang?: string;
+/** The text before and after the countdown of "Expires in {0}. …". */
+export function countdownView(message: string, remainingText: string, expiresAtUnixMs: number): DecisionView["countdown"] {
+  const [before, after = ""] = message.split("{0}");
+  return { before: before ?? "", after, initial: remainingText, expiresAtUnixMs: Math.trunc(expiresAtUnixMs) };
 }
 
-/** The detail page. Nothing is interpolated unescaped; the CSP forbids everything except our one nonce script and local styles. */
-export function detailHtml(ctx: PageContext, m: DetailModel): string {
-  const csp = [`default-src 'none'`, `style-src ${ctx.cspSource}`, `script-src 'nonce-${ctx.nonce}'`, `form-action 'none'`, `base-uri 'none'`].join("; ");
-  const e = (s: string): string => escapeHtml(visible(s));
-  const diff = (t: string): string =>
-    t.split("\n").map((l) => `<span class="${l.startsWith("+") && !l.startsWith("+++") ? "add" : l.startsWith("-") && !l.startsWith("---") ? "del" : ""}">${e(l)}</span>`).join("\n");
-  const [before, after = ""] = tr("Expires in {0}. After that this request is denied.", "{0}").split("{0}");
-  const facts = m.facts.map((f) => `<dt>${e(f.label)}</dt><dd>${e(f.value)}</dd>`).join("");
+/** The page chrome words every decision page shares. */
+export const decisionLabels = (): DecisionView["labels"] => ({ highRisk: tr("High risk"), askedFor: tr("Asked for by the client") });
+
+/** What the approval page shows, as the model the page renders. */
+export function detailView(m: DetailModel): DecisionView {
   const mg = m.managed;
-  const managed = mg !== undefined
-    ? `<section class="managed" aria-labelledby="managed-h"><h2 id="managed-h">${e(tr("Managed agent"))}</h2><p class="warn">${e(tr("This was requested by an autonomous ChatGPT child agent, not by you or a connected client directly."))}</p><dl><dt>${e(tr("Agent"))}</dt><dd>${e(mg.agentId)}</dd><dt>${e(tr("Attempt"))}</dt><dd>${mg.attempt === null ? e(tr("not reported")) : String(mg.attempt)}</dd><dt>${e(tr("Task"))}</dt><dd>${mg.summary !== "" ? e(mg.summary) : e(tr("not known to the gateway"))}</dd><dt>${e(tr("Connected through"))}</dt><dd>${mg.claimedVia !== "" ? e(mg.claimedVia) : e(tr("not reported"))}</dd><dt>${e(tr("Permissions"))}</dt><dd>${mg.known ? (mg.scopes.length > 0 ? e(mg.scopes.join(", ")) : e(tr("none"))) : e(tr("not known"))}</dd></dl></section>`
-    : "";
-  const summary = m.summary.length > 0 ? `<h2>${e(tr("Arguments"))}</h2><pre class="body" tabindex="0">${e(m.summary.join("\n"))}</pre>` : "";
-  const subject = m.subject
-    ? `<h2>${m.subject.kind === "proposal" ? e(tr("Edit proposal {0}", m.subject.id)) : e(tr("Commit plan {0}", m.subject.id))}</h2>${m.subject.stale ? `<p class="warn" role="alert">${e(tr("This is out of date: applying it will be refused."))}</p>` : ""}<pre class="body" tabindex="0">${diff(m.subject.text)}</pre>`
-    : "";
-  const exact = m.exact !== undefined ? `<h2>${e(m.exact.heading)}</h2><pre class="body" tabindex="0">${e(m.exact.text)}</pre>` : "";
-  const previews = m.previews.length > 0 || m.notes.length > 0
-    ? `<section aria-labelledby="preview-h"><h2 id="preview-h">${e(tr("Review in the editor"))}</h2><div class="actions">${m.previews.map((p) => `<button type="button" class="secondary" data-preview="${escapeHtml(p.previewId)}">${e(p.label)}</button>`).join("")}</div>${m.notes.map((n) => `<p class="hint">${e(n)}</p>`).join("")}</section>`
-    : "";
-  const blocked = m.blocked !== undefined ? `<p class="warn" role="alert">${e(m.blocked)}</p>` : "";
-  const session = m.blocked === undefined && m.sessionScope !== null ? `<button type="button" class="secondary" data-choice="allowSession">${e(tr("Allow for this session"))}</button><span class="scope">${e(m.sessionScope)}</span>` : "";
-  return `<!doctype html>
-<html lang="${escapeHtml(ctx.lang ?? "en")}"><head><meta charset="utf-8"><meta http-equiv="Content-Security-Policy" content="${csp}"><meta name="viewport" content="width=device-width, initial-scale=1">
-<title>${e(m.title)}</title><link rel="stylesheet" href="${ctx.css}"></head>
-<body data-page="approval"><main><h1>${e(m.title)}</h1><dl>${facts}</dl>${managed}${exact}${summary}${subject}${previews}${blocked}
-<div class="actions">${m.blocked === undefined ? `<button type="button" data-choice="allowOnce">${e(tr("Allow once"))}</button>` : ""}${session}<button type="button" class="secondary" data-choice="deny" autofocus>${e(tr("Deny"))}</button></div>
-<p class="hint">${e(before ?? "")}<span id="countdown" data-expires="${Math.trunc(m.expiresAtUnixMs)}">${e(m.remainingText)}</span>${e(after)} ${e(tr("Closing this tab, pressing Escape or letting the request expire denies it."))}</p></main>
-<script nonce="${ctx.nonce}" type="application/json" id="l10n">${bundleJson()}</script>
-<script nonce="${ctx.nonce}" src="${ctx.js}"></script></body></html>`;
+  const managedFacts: FactView[] = mg === undefined ? [] : [
+    { label: tr("Agent"), value: mg.agentId },
+    { label: tr("Attempt"), value: mg.attempt === null ? tr("not reported") : String(mg.attempt) },
+    { label: tr("Task"), value: mg.summary !== "" ? mg.summary : tr("not known to the gateway") },
+    { label: tr("Connected through"), value: mg.claimedVia !== "" ? mg.claimedVia : tr("not reported") },
+    { label: tr("Permissions"), value: mg.known ? (mg.scopes.length > 0 ? mg.scopes.join(", ") : tr("none")) : tr("not known") },
+  ];
+  const sections: DecisionView["sections"] = [{ kind: "facts", facts: m.facts }];
+  if (mg !== undefined) sections.push({ kind: "managed", heading: tr("Managed agent"), warning: tr("This was requested by an autonomous ChatGPT child agent, not by you or a connected client directly."), facts: managedFacts });
+  if (m.exact !== undefined) sections.push({ kind: "code", heading: m.exact.heading, text: m.exact.text, diff: false });
+  if (m.summary.length > 0) sections.push({ kind: "code", heading: tr("Arguments"), text: m.summary.join("\n"), diff: false });
+  if (m.subject) sections.push({ kind: "code", heading: m.subject.kind === "proposal" ? tr("Edit proposal {0}", m.subject.id) : tr("Commit plan {0}", m.subject.id), text: m.subject.text, diff: true, ...(m.subject.stale ? { alert: tr("This is out of date: applying it will be refused.") } : {}) });
+  if (m.previews.length > 0 || m.notes.length > 0) sections.push({ kind: "previews", heading: tr("Review in the editor"), links: m.previews.map((p) => ({ previewId: p.previewId, label: p.label })), notes: m.notes });
+  if (m.blocked !== undefined) sections.push({ kind: "alert", role: "alert", text: m.blocked });
+  return {
+    page: "approval",
+    title: m.title,
+    sections,
+    actions: {
+      ...(m.blocked === undefined ? { positive: { label: tr("Allow once") } } : {}),
+      ...(m.blocked === undefined && m.sessionScope !== null ? { session: { label: tr("Allow for this session"), scope: m.sessionScope } } : {}),
+      deny: { label: tr("Deny") },
+    },
+    countdown: countdownView(tr("Expires in {0}. After that this request is denied.", "{0}"), m.remainingText, m.expiresAtUnixMs),
+    footer: tr("Closing this tab, pressing Escape or letting the request expire denies it."),
+    labels: decisionLabels(),
+  };
 }
+
+/** The detail page: the shell plus the model the React page renders (see decision-page.ts). */
+export const detailHtml = (ctx: PageContext, m: DetailModel): string => decisionHtml(ctx, detailView(m));
 
 const CHOICES: readonly string[] = ["allowOnce", "allowSession", "deny"];
 

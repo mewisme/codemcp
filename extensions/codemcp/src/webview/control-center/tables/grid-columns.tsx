@@ -1,0 +1,134 @@
+// Columns and cells of the grid table: what each host Cell, row link and row action looks like. Words always; an icon and a
+// tone are extra cues. Everything the host sent is drawn as text.
+import type { ColumnDef } from "@tanstack/react-table";
+import { cn } from "cn";
+import { EllipsisVertical } from "lucide-react";
+import { ActionButton } from "@/components/app/action-button";
+import { Codicon } from "@/components/app/codicon";
+import { keyOf, press } from "@/components/app/press";
+import { TONE_TEXT, toneOf } from "@/components/app/tone";
+import { DataTableColumnHeader } from "@/components/data-table/data-table-column-header";
+import { Button } from "@/components/ui/button";
+import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuTrigger } from "@/components/ui/dropdown-menu";
+import type { DataTableFeatures } from "@/lib/data-table-features";
+import { tr } from "@/lib/i18n";
+import type { Cell, GridRow } from "@/ui/presentation/blocks";
+import { ACTIONS_COLUMN, actionLayout, cellText, compareText, type GridPlan } from "./grid-model";
+
+export type GridColumnDef = ColumnDef<DataTableFeatures, GridRow>;
+
+/** Text this long or shorter stays on one line when the host asked for that; longer text wraps rather than being cut. */
+const NOWRAP_MAX = 64;
+
+export function GridCell({ c, nowrap }: { c: Cell | undefined; nowrap: boolean }) {
+  if (c === undefined || (c.text === "" && c.icon === undefined)) return null;
+  const tone = toneOf(c.tone);
+  const oneLine = nowrap && c.text.length <= NOWRAP_MAX;
+  return (
+    <span className={cn("inline-flex max-w-full min-w-0 items-center gap-1 align-middle", tone !== "neutral" && TONE_TEXT[tone], c.strong === true && "font-semibold", oneLine ? "whitespace-nowrap" : "whitespace-normal [overflow-wrap:anywhere]")}>
+      {c.icon !== undefined ? <Codicon name={c.icon} /> : null}
+      {c.text !== "" ? <span>{c.text}</span> : null}
+    </span>
+  );
+}
+
+/** The first cell of a row names the row: a link-button when the host made the row selectable. */
+export function RowHeaderCell({ row, nowrap }: { row: GridRow; nowrap: boolean }) {
+  const first = row.cells[0];
+  const sel = row.select;
+  const marked = row.selected === true;
+  const content = sel !== undefined
+    ? (
+      <button
+        type="button"
+        data-key={keyOf(sel)}
+        title={first?.text ?? sel.label}
+        aria-current={marked ? "true" : undefined}
+        className="max-w-full rounded-sm text-left font-semibold whitespace-normal text-[var(--vscode-textLink-foreground)] [overflow-wrap:anywhere] hover:underline focus-visible:ring-2 focus-visible:ring-ring focus-visible:outline-none aria-[current=true]:underline"
+        onClick={() => press(sel)}
+      >
+        {first?.text ?? sel.label}
+      </button>
+    )
+    : <GridCell c={first} nowrap={nowrap} />;
+  return <span className={cn("flex min-w-0 items-center", marked && "-ms-2 border-s-2 border-ring ps-1.5")}>{content}</span>;
+}
+
+/** The host's buttons of one row: a lone button inline, several in a menu whose disabled entries say why. */
+export function RowActions({ row }: { row: GridRow }) {
+  const actions = row.actions ?? [];
+  const layout = actionLayout(actions);
+  if (layout === "none") return null;
+  const only = actions[0];
+  if (layout === "inline" && only !== undefined) return <ActionButton b={only} />;
+  const name = row.cells[0]?.text ?? row.id;
+  return (
+    <DropdownMenu>
+      <DropdownMenuTrigger asChild>
+        <Button type="button" size="sm" variant="secondary" aria-label={tr("Actions for {0}", name)}>
+          <EllipsisVertical aria-hidden="true" />
+          <span className="whitespace-nowrap">{tr("Actions")}</span>
+        </Button>
+      </DropdownMenuTrigger>
+      <DropdownMenuContent align="end" className="w-auto max-w-72 min-w-48">
+        {actions.map((b) => (
+          <DropdownMenuItem
+            key={keyOf(b)}
+            variant={b.danger === true ? "destructive" : "default"}
+            disabled={b.disabledReason !== undefined}
+            onSelect={() => press(b)}
+            className="items-start"
+          >
+            {b.icon !== undefined ? <Codicon name={b.icon} className="mt-0.5" /> : null}
+            <span className="flex min-w-0 flex-col">
+              <span className="[overflow-wrap:anywhere]">{b.label}</span>
+              {b.disabledReason !== undefined ? <span className="text-xs whitespace-normal text-muted-foreground [overflow-wrap:anywhere]">{b.disabledReason}</span> : null}
+            </span>
+          </DropdownMenuItem>
+        ))}
+      </DropdownMenuContent>
+    </DropdownMenu>
+  );
+}
+
+export function buildColumns(plan: GridPlan, nowrap: boolean): GridColumnDef[] {
+  const columns = plan.columns.map((c): GridColumnDef => ({
+    id: c.id,
+    accessorFn: (r) => cellText(r, c.index),
+    header: ({ column }) => (
+      <div className="flex min-w-0 items-center">
+        <DataTableColumnHeader column={column} label={c.label} className={c.highlighted ? "font-bold underline underline-offset-4" : undefined} />
+        {c.highlighted ? <span className="sr-only">{tr("(current)")}</span> : null}
+      </div>
+    ),
+    cell: ({ row }) => {
+      const cell = (
+        c.index === 0
+          ? <RowHeaderCell row={row.original} nowrap={nowrap} />
+          : <GridCell c={row.original.cells[c.index]} nowrap={nowrap} />
+      );
+      return c.highlighted ? <span className="-m-2 block bg-accent/50 p-2">{cell}</span> : cell;
+    },
+    size: c.size,
+    minSize: 64,
+    enableSorting: c.sortable,
+    enableHiding: c.index !== 0,
+    enableColumnFilter: c.filter !== "none",
+    sortFn: (a, b, id) => compareText(String(a.getValue(id)), String(b.getValue(id))),
+    meta: { label: c.label, variant: c.filter === "select" ? "select" : c.filter === "text" ? "text" : undefined, options: c.options },
+  }));
+  if (plan.hasActions) {
+    columns.push({
+      id: ACTIONS_COLUMN,
+      header: () => <div className="truncate">{tr("Actions")}</div>,
+      cell: ({ row }) => <RowActions row={row.original} />,
+      size: plan.actionsSize,
+      minSize: 64,
+      enableSorting: false,
+      enableHiding: false,
+      enableColumnFilter: false,
+      meta: { label: tr("Actions") },
+    });
+  }
+  return columns;
+}

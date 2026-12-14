@@ -12,9 +12,11 @@
 //   - Every field of a Telegram person is untrusted text: flattened, control characters shown as escapes, bounded, escaped as
 //     HTML. The device is never guessed: the Bot API does not provide one.
 import { sanitizeDiagnostic } from "@codemcp/protocol";
-import { escapeHtml, remaining, visible, type PageContext } from "./approval-detail.js";
+import { countdownView, decisionLabels, remaining, type PageContext } from "./approval-detail.js";
+import { decisionHtml } from "./decision-page.js";
+import type { DecisionView, FactView } from "./decision-model.js";
 import { telegramError, shownText, type DecisionResult, type PairingRequest, type ReviewGrant, type TelegramChanged } from "./telegram.js";
-import { bundleJson, tr } from "../i18n.js";
+import { tr } from "../i18n.js";
 
 export interface ReviewModel {
   title: string;
@@ -51,34 +53,36 @@ export function reviewModel(req: PairingRequest, now: number): ReviewModel {
   };
 }
 
-/** The review page. Everything is escaped text; the CSP allows only our nonce script and local styles. Holds no token. */
-export function reviewHtml(ctx: PageContext, m: ReviewModel): string {
-  const csp = [`default-src 'none'`, `style-src ${ctx.cspSource}`, `script-src 'nonce-${ctx.nonce}'`, `form-action 'none'`, `base-uri 'none'`].join("; ");
-  const e = (s: string): string => escapeHtml(visible(s));
-  const facts: [string, string, boolean][] = [
-    [tr("Name"), m.name, true],
-    [tr("Username"), m.username !== undefined ? `@${m.username}` : tr("(none)"), false],
-    [tr("Telegram user ID"), m.userId, true],
-    [tr("Chat type"), m.chatType, false],
-    [tr("Chat ID"), m.chatId, false],
-    ...(m.language !== undefined ? [[tr("Language"), m.language, false] as [string, string, boolean]] : []),
-    [tr("Device"), m.device, false],
-    [tr("Requested"), clock(m.requestedAtMs), false],
-    [tr("Expires"), clock(m.expiresAtMs), false],
+/** What the pairing review page shows, as the model the page renders. */
+export function reviewView(m: ReviewModel): DecisionView {
+  const facts: FactView[] = [
+    { label: tr("Name"), value: m.name, strong: true },
+    { label: tr("Username"), value: m.username !== undefined ? `@${m.username}` : tr("(none)") },
+    { label: tr("Telegram user ID"), value: m.userId, strong: true },
+    { label: tr("Chat type"), value: m.chatType },
+    { label: tr("Chat ID"), value: m.chatId },
+    ...(m.language !== undefined ? [{ label: tr("Language"), value: m.language }] : []),
+    { label: tr("Device"), value: m.device },
+    { label: tr("Requested"), value: clock(m.requestedAtMs) },
+    { label: tr("Expires"), value: clock(m.expiresAtMs) },
   ];
-  const dl = facts.map(([k, v, strong]) => `<dt>${e(k)}</dt><dd>${strong ? `<strong>${e(v)}</strong>` : e(v)}</dd>`).join("");
-  const [before, after = ""] = tr("Expires in {0}. After that this request can no longer be approved.", "{0}").split("{0}");
-  return `<!doctype html>
-<html lang="${escapeHtml(ctx.lang ?? "en")}"><head><meta charset="utf-8"><meta http-equiv="Content-Security-Policy" content="${csp}"><meta name="viewport" content="width=device-width, initial-scale=1">
-<title>${e(m.title)}</title><link rel="stylesheet" href="${ctx.css}"></head>
-<body data-page="telegram-review"><main><h1>${e(m.title)}</h1><p class="lead">${e(tr("Someone sent your bot a pairing code. Approving lets this Telegram account use the features you enable for it in a private chat with your bot. It does not sign anyone in anywhere else."))}</p>
-<p class="warn" role="note">${e(tr("Check the Telegram user ID against the person you expect. A display name or @username can be copied by anyone."))}</p><dl>${dl}</dl>
-<p class="hint">${e(before ?? "")}<span id="countdown" data-expires="${Math.trunc(m.expiresAtMs)}">${e(m.remainingText)}</span>${e(after)}</p>
-<div class="actions"><button type="button" data-choice="approve" id="approve">${e(tr("Approve"))}</button><button type="button" class="secondary" data-choice="deny" autofocus>${e(tr("Deny"))}</button></div>
-<p class="hint">${e(tr("Closing this tab or letting the request expire decides nothing: the request stays pending until it expires, and you can review it again from the Control Center."))}</p></main>
-<script nonce="${ctx.nonce}" type="application/json" id="l10n">${bundleJson()}</script>
-<script nonce="${ctx.nonce}" src="${ctx.js}"></script></body></html>`;
+  return {
+    page: "telegram-review",
+    title: m.title,
+    lead: tr("Someone sent your bot a pairing code. Approving lets this Telegram account use the features you enable for it in a private chat with your bot. It does not sign anyone in anywhere else."),
+    sections: [
+      { kind: "alert", role: "note", text: tr("Check the Telegram user ID against the person you expect. A display name or @username can be copied by anyone.") },
+      { kind: "facts", facts },
+    ],
+    actions: { positive: { label: tr("Approve") }, deny: { label: tr("Deny") } },
+    countdown: countdownView(tr("Expires in {0}. After that this request can no longer be approved.", "{0}"), m.remainingText, m.expiresAtMs),
+    footer: tr("Closing this tab or letting the request expire decides nothing: the request stays pending until it expires, and you can review it again from the Control Center."),
+    labels: decisionLabels(),
+  };
 }
+
+/** The review page: the shell plus the model the React page renders. Holds no token. */
+export const reviewHtml = (ctx: PageContext, m: ReviewModel): string => decisionHtml(ctx, reviewView(m));
 
 export type ReviewVerdict = { approve: boolean } | { refused: "expired" | "stale" };
 

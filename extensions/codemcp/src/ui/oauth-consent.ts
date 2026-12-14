@@ -11,9 +11,11 @@
 //     a notification, only of the answer the gateway receives.
 //   - the page's other message type, `openPreview`, belongs to approvals; this gate ignores it.
 import { sanitizeDiagnostic } from "@codemcp/protocol";
-import { escapeHtml, remaining, visible, type PageContext } from "./approval-detail.js";
+import { countdownView, decisionLabels, remaining, visible, type PageContext } from "./approval-detail.js";
+import { decisionHtml } from "./decision-page.js";
+import type { DecisionView, FactView } from "./decision-model.js";
 import { parseConsentRequest, identityLabel, scopeInfo, type ConsentAnswer, type ConsentRequest } from "./oauth.js";
-import { bundleJson, tr } from "../i18n.js";
+import { tr } from "../i18n.js";
 
 /** The most scopes the page may carry and the gate accepts. */
 const MAX_SCOPES = 16;
@@ -74,40 +76,37 @@ export function consentModel(req: ConsentRequest, where: Where, now: number): Co
   };
 }
 
-/** The consent page. Everything is escaped text; the CSP allows only our nonce script and local styles. Holds no token. */
-export function consentHtml(ctx: PageContext, m: ConsentModel): string {
-  const csp = [`default-src 'none'`, `style-src ${ctx.cspSource}`, `script-src 'nonce-${ctx.nonce}'`, `form-action 'none'`, `base-uri 'none'`].join("; ");
-  const e = (s: string): string => escapeHtml(visible(s));
-  const facts: [string, string, boolean][] = [
-    [tr("Client"), m.client, false],
-    [tr("Who it says it is"), m.identity + (m.dynamic ? `. ${tr("Anyone can register under any name: check the redirect address below.")}` : ""), false],
-    [tr("Client ID"), m.clientId, false],
-    [tr("Redirect address"), m.redirectUri, true],
-    [tr("Redirect host"), m.redirectHost === "" ? tr("(none)") : m.redirectHost, true],
-    [tr("Workspace"), m.workspace, false],
-    ...(m.resource !== "" ? [[tr("MCP resource"), m.resource, false] as [string, string, boolean]] : []),
+/** What the consent page shows, as the model the page renders. */
+export function consentView(m: ConsentModel): DecisionView {
+  const facts: FactView[] = [
+    { label: tr("Client"), value: m.client },
+    { label: tr("Who it says it is"), value: m.identity + (m.dynamic ? `. ${tr("Anyone can register under any name: check the redirect address below.")}` : "") },
+    { label: tr("Client ID"), value: m.clientId },
+    { label: tr("Redirect address"), value: m.redirectUri, strong: true },
+    { label: tr("Redirect host"), value: m.redirectHost === "" ? tr("(none)") : m.redirectHost, strong: true },
+    { label: tr("Workspace"), value: m.workspace },
+    ...(m.resource !== "" ? [{ label: tr("MCP resource"), value: m.resource }] : []),
   ];
-  const dl = facts.map(([k, v, strong]) => `<dt>${e(k)}</dt><dd>${strong ? `<strong>${e(v)}</strong>` : e(v)}</dd>`).join("");
-  const loop = m.loopback ? `<p class="warn" role="alert">${e(tr("The response goes to an address on this machine ({0}). A program running on this machine can receive it.", m.redirectHost))}</p>` : "";
-  const boxes = m.scopes.map((s, i) => {
-    const id = `scope-${i}`;
-    const state = s.offered ? (s.checked ? " checked" : "") : " disabled";
-    const flag = s.high ? ` <span class="high">${e(tr("High risk"))}</span>` : "";
-    const note = s.requested ? ` <span class="scope">${e(tr("Asked for by the client"))}</span>` : "";
-    return `<div class="scope-row"><input type="checkbox" id="${id}" data-scope="${escapeHtml(s.scope)}"${state}><label for="${id}"><strong>${e(s.word)}</strong>${flag} — ${e(s.help)}${note}</label></div>`;
-  }).join("");
-  const scopes = m.scopes.length > 0 ? `<fieldset><legend>${e(tr("Permissions to grant"))}</legend>${boxes}<p class="hint">${e(tr("Tick what this client may do. Choosing Control grants everything and locks the other boxes."))}</p></fieldset>` : `<p class="warn" role="alert">${e(tr("This server offers no permission, so it cannot be approved."))}</p>`;
-  const [before, after = ""] = tr("Expires in {0}. After that this request is denied.", "{0}").split("{0}");
-  return `<!doctype html>
-<html lang="${escapeHtml(ctx.lang ?? "en")}"><head><meta charset="utf-8"><meta http-equiv="Content-Security-Policy" content="${csp}"><meta name="viewport" content="width=device-width, initial-scale=1">
-<title>${e(m.title)}</title><link rel="stylesheet" href="${ctx.css}"></head>
-<body data-page="oauth-consent"><main><h1>${e(m.title)}</h1><p class="lead">${e(tr("This allows an MCP client to use CodeMCP tools in this workspace. It does not sign you in to any website."))}</p>${loop}<dl>${dl}</dl>${scopes}
-<p class="hint">${e(before ?? "")}<span id="countdown" data-expires="${Math.trunc(m.expiresAtUnixMs)}">${e(m.remainingText)}</span>${e(after)}</p>
-<div class="actions"><button type="button" data-choice="approve" id="approve">${e(tr("Approve"))}</button><button type="button" class="secondary" data-choice="deny" autofocus>${e(tr("Deny"))}</button></div>
-<p class="hint">${e(tr("Closing this tab, pressing Escape or letting the request expire denies it."))}</p></main>
-<script nonce="${ctx.nonce}" type="application/json" id="l10n">${bundleJson()}</script>
-<script nonce="${ctx.nonce}" src="${ctx.js}"></script></body></html>`;
+  const sections: DecisionView["sections"] = [];
+  if (m.loopback) sections.push({ kind: "alert", role: "alert", text: tr("The response goes to an address on this machine ({0}). A program running on this machine can receive it.", m.redirectHost) });
+  sections.push({ kind: "facts", facts });
+  sections.push(m.scopes.length > 0
+    ? { kind: "pick", legend: tr("Permissions to grant"), hint: tr("Tick what this client may do. Choosing Control grants everything and locks the other boxes."), rows: m.scopes.map((s) => ({ scope: s.scope, word: s.word, help: s.help, high: s.high, requested: s.requested, checked: s.checked, offered: s.offered })) }
+    : { kind: "alert", role: "alert", text: tr("This server offers no permission, so it cannot be approved.") });
+  return {
+    page: "oauth-consent",
+    title: m.title,
+    lead: tr("This allows an MCP client to use CodeMCP tools in this workspace. It does not sign you in to any website."),
+    sections,
+    actions: { positive: { label: tr("Approve") }, deny: { label: tr("Deny") } },
+    countdown: countdownView(tr("Expires in {0}. After that this request is denied.", "{0}"), m.remainingText, m.expiresAtUnixMs),
+    footer: tr("Closing this tab, pressing Escape or letting the request expire denies it."),
+    labels: decisionLabels(),
+  };
 }
+
+/** The consent page: the shell plus the model the React page renders. Holds no token. */
+export const consentHtml = (ctx: PageContext, m: ConsentModel): string => decisionHtml(ctx, consentView(m));
 
 export interface GateResult { approve: boolean; scopes: string[]; /** Why an Approve became a Deny. */ reason?: "expired" | "workspace" }
 

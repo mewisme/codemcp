@@ -128,6 +128,29 @@ function filters(t: TraceView): Block[] {
   ];
 }
 
+/** What the loaded calls add up to: how they ended, and which tools made them. Only counts of calls the page lists. */
+function summary(rows: TraceCall[]): Block[] {
+  if (rows.length === 0) return [];
+  const byStatus = new Map<string, { label: string; value: number; tone: Tone }>();
+  const byTool = new Map<string, number>();
+  for (const c of rows) {
+    const s = statusWord(c.status);
+    const e = byStatus.get(s.text);
+    if (e) e.value++; else byStatus.set(s.text, { label: s.text, value: 1, tone: s.tone });
+    const tool = plain(c.tool, 40);
+    byTool.set(tool, (byTool.get(tool) ?? 0) + 1);
+  }
+  const outcomes = [...byStatus.values()].sort((a, b) => b.value - a.value);
+  const ranked = [...byTool.entries()].sort((a, b) => b[1] - a[1]);
+  const top = ranked.slice(0, 4).map(([label, value]) => ({ label, value, tone: "neutral" as Tone }));
+  const rest = ranked.slice(4).reduce((n, [, v]) => n + v, 0);
+  if (rest > 0) top.push({ label: tr("Other tools"), value: rest, tone: "neutral" });
+  return [
+    { t: "chart", kind: "donut", label: tr("How the loaded calls ended"), summary: outcomes.map((o) => tr("{0}: {1}", o.label, o.value)).join("; "), items: outcomes },
+    { t: "chart", kind: "shares", label: tr("Tools the loaded calls used"), summary: top.map((o) => tr("{0}: {1}", o.label, o.value)).join("; "), items: top },
+  ];
+}
+
 function rowOf(c: TraceCall, selected: boolean, now: number): GridRow {
   const s = statusWord(c.status);
   const cell = (text: string, extra: Partial<Cell> = {}): Cell => ({ text, ...extra });
@@ -228,7 +251,7 @@ function timeline(d: NonNullable<TraceView["detail"]>): Block[] {
       default: return plain(ty, 40);
     }
   };
-  return [{ t: "grid", label: tr("Timeline"), head: [tr("Sequence"), tr("Time"), tr("Step"), tr("Status")], rows: d.events.map((e): GridRow => ({ id: String(e.seq), cells: [{ text: String(e.seq) }, { text: when(e.atMs) }, { text: word(e.type), strong: true }, { text: e.status ? statusWord(e.status).text : "-" }] })), empty: { title: tr("No events"), text: tr("Nothing was recorded for this call.") } }];
+  return [{ t: "timeline", label: tr("Timeline"), items: d.events.map((e) => { const s = e.status ? statusWord(e.status) : undefined; return { title: word(e.type), time: when(e.atMs), ...(s ? { status: s.text } : {}), tone: s?.tone ?? "neutral", icon: s?.icon ?? "circle-filled" }; }), empty: { title: tr("No events"), text: tr("Nothing was recorded for this call.") } }];
 }
 
 function artifacts(d: NonNullable<TraceView["detail"]>): Block[] {
@@ -273,6 +296,7 @@ export function traceExplorer(st: UiState): Block[] {
   if (t.stream === "unavailable") return blocks;
   const rows = t.rows.map((c) => rowOf(c, c.spanId === t.selected, st.now));
   const list: Block[] = [
+    ...summary(t.rows),
     { t: "grid", label: tr("Tool calls"), nowrap: true, head: [tr("When"), tr("Tool"), tr("Caller"), tr("Status"), tr("Duration"), tr("Data")], rows, empty: t.loaded
       ? (t.text !== "" || t.status !== "all" ? { title: tr("No call matches"), text: tr("Nothing in the history matches this filter.") } : { title: tr("No tool calls yet"), text: t.health?.policy?.mode === "metadata_only" ? tr("Calls will be listed here as they happen. Their content is not stored in this mode.") : tr("Calls will appear here as they happen, without refreshing.") })
       : { title: tr("Loading…"), text: tr("Reading the history.") } },

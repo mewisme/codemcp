@@ -3,7 +3,7 @@ import { join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { describe, expect, it } from "vitest";
 
-// Audit authored extension CSS, not generated bundles or third-party Codicons.
+// The legacy renderer (src/webview-legacy, shipped only by `--legacy` builds) keeps its own layout contract. Audit authored extension CSS, not generated bundles or third-party Codicons.
 const extensionRoot = fileURLToPath(new URL("../", import.meta.url));
 const excluded = new Set(["codicons", "dist", "out", "node_modules", "coverage", ".vscode-test"]);
 
@@ -41,7 +41,7 @@ describe("authored Webview CSS locale-safety contract", () => {
   });
 
   it("retains visible search and form borders in themes without input-border tokens", () => {
-    const css = readFileSync(join(extensionRoot, "media/control-center.css"), "utf8");
+    const css = readFileSync(join(extensionRoot, "src/webview-legacy/media/control-center.css"), "utf8");
     expect(css).toMatch(/--cm-input-border:\s*color-mix\(/);
     expect(css).toMatch(/\.search\s*\{[^}]*border:\s*1px solid var\(--cm-input-border\)/);
     expect(css).toMatch(/\.search:focus-visible\s*\{[^}]*border-color:\s*var\(--vscode-focusBorder/);
@@ -49,7 +49,7 @@ describe("authored Webview CSS locale-safety contract", () => {
   });
 
   it("keeps buttons single-line and content-sized while preserving responsive group wrapping", () => {
-    const css = readFileSync(join(extensionRoot, "media/action-layout.css"), "utf8");
+    const css = readFileSync(join(extensionRoot, "src/webview-legacy/media/action-layout.css"), "utf8");
     expect(css).toContain("--cm-action-size: 176px");
     expect(css).toContain("--cm-action-height: 34px");
     expect(css).toContain("container: compact-group / inline-size");
@@ -61,33 +61,30 @@ describe("authored Webview CSS locale-safety contract", () => {
   });
 
   it("keeps fluid and table action layouts loaded and independent of labels", () => {
-    const css = readFileSync(join(extensionRoot, "media/action-layout.css"), "utf8");
+    const css = readFileSync(join(extensionRoot, "src/webview-legacy/media/action-layout.css"), "utf8");
     expect(css).toContain(".buttons.fluid-actions");
     expect(css).toContain(".table-row-actions");
     expect(css).toContain("> :only-child");
     expect(css).toMatch(/gap:\s*8px/);
-    const html = readFileSync(join(extensionRoot, "src/ui/control-center.ts"), "utf8");
+    const html = readFileSync(join(extensionRoot, "src/webview-legacy/host/page.ts"), "utf8");
     expect(html).toContain("action-layout.css");
-    const renderer = readFileSync(join(extensionRoot, "webview/control-center.ts"), "utf8");
+    const renderer = readFileSync(join(extensionRoot, "src/webview-legacy/control-center.ts"), "utf8");
     expect(renderer).toContain("table-row-actions");
     expect(renderer).toContain("fluid-actions");
     expect(renderer).toContain('b.layout === "equal" ? " equal-actions" : " fluid-actions"');
   });
 
   it("keeps every Webview action surface responsive, including approvals and forms", () => {
-    const css = readFileSync(join(extensionRoot, "media/action-layout.css"), "utf8");
+    const css = readFileSync(join(extensionRoot, "src/webview-legacy/media/action-layout.css"), "utf8");
     for (const selector of [".buttons.fluid-actions", ".actions:not(.form-actions)", ".form-actions", ".tile-list .row .actions", ".banner .body", ".filters, .tabs", ".table-row-actions"]) expect(css).toContain(selector);
-    const approval = readFileSync(join(extensionRoot, "media/approval-detail.css"), "utf8");
-    expect(approval).toContain("Compact, consistent decision and preview action groups");
-    expect(approval).toMatch(/\.actions\s*\{\s*display:\s*flex;/);
   });
 
   it("places field reset and remove actions beside their controls and stacks them in narrow containers", () => {
-    const css = readFileSync(join(extensionRoot, "media/action-layout.css"), "utf8");
+    const css = readFileSync(join(extensionRoot, "src/webview-legacy/media/action-layout.css"), "utf8");
     expect(css).toContain("container: field-actions / inline-size");
     expect(css).toContain(".field-control-row:has(> .btn)");
     expect(css).toContain("@container field-actions (max-width: 580px)");
-    const forms = readFileSync(join(extensionRoot, "webview/forms.ts"), "utf8");
+    const forms = readFileSync(join(extensionRoot, "src/webview-legacy/forms.ts"), "utf8");
     expect(forms).toContain("field-control-main");
     expect(forms).toContain("fieldControl.append(reset)");
     expect(forms).toContain("fieldControl.append(b)");
@@ -95,34 +92,34 @@ describe("authored Webview CSS locale-safety contract", () => {
   });
 
   it("uses balanced detail tabs and compact secondary actions without translated selectors", () => {
-    const css = readFileSync(join(extensionRoot, "media/action-layout.css"), "utf8");
+    const css = readFileSync(join(extensionRoot, "src/webview-legacy/media/action-layout.css"), "utf8");
     expect(css).toContain(".buttons.compact-actions");
     expect(css).toContain("container: list-actions / inline-size");
     expect(css).toContain("@container detail-actions (max-width: 410px)");
-    const renderer = readFileSync(join(extensionRoot, "webview/control-center.ts"), "utf8");
+    const renderer = readFileSync(join(extensionRoot, "src/webview-legacy/control-center.ts"), "utf8");
     expect(renderer).toContain("single-action");
     expect(renderer).toContain("compact-actions");
     expect(renderer).toContain('"data-count": String(b.items.length)');
   });
 
   it("positions multi-action list controls beside wide content and below narrow content", () => {
-    const css = readFileSync(join(extensionRoot, "media/action-layout.css"), "utf8");
+    const css = readFileSync(join(extensionRoot, "src/webview-legacy/media/action-layout.css"), "utf8");
     expect(css).toContain(".list:not(.tile-list) .row.multi-action");
     expect(css).toContain("@container list-actions (max-width: 600px)");
-    const renderer = readFileSync(join(extensionRoot, "webview/control-center.ts"), "utf8");
+    const renderer = readFileSync(join(extensionRoot, "src/webview-legacy/control-center.ts"), "utf8");
     expect(renderer).toContain("multi-action");
   });
 
   it("keeps Copy action compact and next to its value until the panel is narrow", () => {
-    const css = readFileSync(join(extensionRoot, "media/action-layout.css"), "utf8");
+    const css = readFileSync(join(extensionRoot, "src/webview-legacy/media/action-layout.css"), "utf8");
     expect(css).toContain("container: copy-actions / inline-size");
     expect(css).toContain("@container copy-actions (max-width: 480px)");
-    const renderer = readFileSync(join(extensionRoot, "webview/control-center.ts"), "utf8");
+    const renderer = readFileSync(join(extensionRoot, "src/webview-legacy/control-center.ts"), "utf8");
     expect(renderer).toContain("copyrow-controls");
   });
 
   it("keeps Connections cards compact with contextual Configure actions", () => {
-    const css = readFileSync(join(extensionRoot, "media/unified.css"), "utf8");
+    const css = readFileSync(join(extensionRoot, "src/webview-legacy/media/unified.css"), "utf8");
     expect(css).toContain("container: connections-page / inline-size");
     expect(css).toContain("container: connections-tiles / inline-size");
     expect(css).toContain(".page-connections .tile-list .row > .actions");

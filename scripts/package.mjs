@@ -1,7 +1,7 @@
 // Packages the platform-specific VSIX for the host (or a named target) into dist-vsix/: exactly one extension and one
 // file per target. The stage contains ONLY artifacts for its target (gateway binary and native module), so a VSIX never
 // ships another platform's binaries.
-// usage: node scripts/package.mjs [--target win32-x64|linux-x64|...]   (artifacts must already be built)
+// usage: node scripts/package.mjs [--target win32-x64|linux-x64|...] [--legacy]   (artifacts must already be built)
 import { execFileSync } from "node:child_process";
 import { cpSync, existsSync, mkdirSync, readFileSync, readdirSync, rmSync, statSync, writeFileSync } from "node:fs";
 import { createHash } from "node:crypto";
@@ -12,7 +12,9 @@ const root = resolve(dirname(fileURLToPath(import.meta.url)), "..");
 const arg = (k) => (process.argv.includes(k) ? process.argv[process.argv.indexOf(k) + 1] : undefined);
 const target = arg("--target") ?? `${process.platform}-${process.arch}`;
 const [plat, arch] = target.split("-");
-const out = join(root, "dist-vsix");
+// `--legacy` packages the previous hand-written Webviews (build them first with `bundle.mjs --legacy`) into dist-vsix/legacy/, apart from the release set.
+const legacy = process.argv.includes("--legacy");
+const out = legacy ? join(root, "dist-vsix", "legacy") : join(root, "dist-vsix");
 mkdirSync(out, { recursive: true });
 const exe = plat === "win32" ? ".exe" : "";
 
@@ -30,7 +32,13 @@ for (const s of specs) {
   cpSync(join(root, "LICENSE"), join(stage, "LICENSE"));
   cpSync(join(root, "THIRD_PARTY_NOTICES.md"), join(stage, "THIRD_PARTY_NOTICES.md"));
   cpSync(join(src, "dist", "extension.js"), join(stage, "dist", "extension.js"));
-  cpSync(join(src, "dist", "webview"), join(stage, "dist", "webview"), { recursive: true });
+  if (legacy) {
+    if (!existsSync(join(src, "dist", "webview", "control-center.js"))) throw new Error("no legacy Webview build; run node scripts/bundle.mjs --legacy first");
+    cpSync(join(src, "dist", "webview"), join(stage, "dist", "webview"), { recursive: true });
+  } else {
+    if (!existsSync(join(src, "dist", "app", "control-center.js"))) throw new Error("no Webview build; run the default bundle (pnpm build:ts) first");
+    cpSync(join(src, "dist", "app"), join(stage, "dist", "app"), { recursive: true });
+  }
   cpSync(join(src, "dist", "eval"), join(stage, "dist", "eval"), { recursive: true });
   if (existsSync(join(src, "media"))) cpSync(join(src, "media"), join(stage, "media"), { recursive: true });
   for (const [dir, file] of s.keep) {

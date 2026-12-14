@@ -31,6 +31,11 @@ function stateBadge(a: AssetFact, enabled: boolean): Badge {
   }
 }
 
+/** The measured fraction when the host knows the total size, else only the words (never an invented percentage). */
+function progressOf(p: NonNullable<AssetFact["progress"]>): { value: number; text: string } | undefined {
+  return p.totalBytes === undefined || p.totalBytes <= 0 ? undefined : { value: Math.min(100, Math.floor((p.receivedBytes * 100) / p.totalBytes)), text: progressText(p) };
+}
+
 function progressText(p: NonNullable<AssetFact["progress"]>): string {
   if (p.phase !== "downloading") return "";
   if (p.totalBytes === undefined || p.totalBytes <= 0) return tr("{0} received", mb(p.receivedBytes));
@@ -138,13 +143,19 @@ function kernelItems(f: RuntimesFacts): Item[] {
 }
 
 function pendingItems(f: RuntimesFacts, now: number): Item[] {
-  return f.pending.map((p: PendingFact): Item => ({
-    id: `pending.${p.id}`,
-    title: p.id === "bun" ? tr("Bun download") : tr("Download of {0}", plain(p.id, 30)),
-    subtitle: `${tr("started {0}", ago(now - p.startedAt))}${p.progress !== undefined && p.progress.phase === "downloading" ? ` · ${progressText(p.progress)}` : ""}`,
-    status: p.state === "terminating" ? { label: tr("Stopping"), tone: "warn", icon: "sync" } : { label: tr("Running"), tone: "neutral", icon: "sync" },
-    ...(p.state === "terminating" ? {} : { actions: [{ label: tr("Cancel download"), icon: "close", action: "runtimes.cancelInstall" as const, target: p.id }] }),
-  }));
+  return f.pending.map((p: PendingFact): Item => {
+    const downloading = p.progress !== undefined && p.progress.phase === "downloading" ? p.progress : undefined;
+    const measured = downloading === undefined ? undefined : progressOf(downloading);
+    const started = tr("started {0}", ago(now - p.startedAt));
+    return {
+      id: `pending.${p.id}`,
+      title: p.id === "bun" ? tr("Bun download") : tr("Download of {0}", plain(p.id, 30)),
+      subtitle: downloading === undefined || measured !== undefined ? started : `${started} · ${progressText(downloading)}`,
+      ...(measured !== undefined ? { progress: measured } : {}),
+      status: p.state === "terminating" ? { label: tr("Stopping"), tone: "warn", icon: "sync" } : { label: tr("Running"), tone: "neutral", icon: "sync" },
+      ...(p.state === "terminating" ? {} : { actions: [{ label: tr("Cancel download"), icon: "close", action: "runtimes.cancelInstall" as const, target: p.id }] }),
+    };
+  });
 }
 
 /** The statements of what cannot be used right now and why, each one a fact the host reported. */

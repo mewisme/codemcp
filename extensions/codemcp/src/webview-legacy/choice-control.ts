@@ -1,5 +1,5 @@
 // An accessible compact alternative to a tall select for two or three related choices.
-import type { ResolvedField } from "../src/ui/forms/types.js";
+import type { ResolvedField } from "../ui/forms/types.js";
 import { h } from "./dom.js";
 
 export function choiceControl(

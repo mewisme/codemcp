@@ -2,7 +2,7 @@
 import { h } from "./dom.js";
 import { renderForm } from "./forms.js";
 import { tr } from "./i18n.js";
-import type { Block } from "../src/ui/presentation/blocks.js";
+import type { Block } from "../ui/presentation/blocks.js";
 type Groups = Extract<Block, { t: "settingsGroups" }>;
 let selected = "settings.general";
 export function settingsLayout(b: Groups, redraw: () => void): HTMLElement {

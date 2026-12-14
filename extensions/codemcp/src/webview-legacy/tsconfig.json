@@ -1,0 +1,5 @@
+{
+  "extends": "../../../../tsconfig.base.json",
+  "compilerOptions": { "outDir": "../../dist-types/webview-legacy", "rootDir": "..", "lib": ["ES2022", "DOM"], "types": [], "noEmit": false, "emitDeclarationOnly": true },
+  "include": ["./*.ts", "../ui/presentation/blocks.ts", "../ui/presentation/actions.ts", "../ui/forms/types.ts"]
+}

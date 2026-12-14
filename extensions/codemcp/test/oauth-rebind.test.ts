@@ -1,4 +1,5 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { modelOf, offered, pageCtx, said } from "./support/decision.js";
 import { ProtocolError } from "@codemcp/protocol";
 import { OAuthRebind, RebindGate, rebindHtml, rebindModel, type RebindModel, type RebindUi } from "../src/ui/oauth-rebind.js";
 import { parseRebindRequest } from "../src/ui/oauth.js";
@@ -15,7 +16,7 @@ const REQUEST = {
   generation: 7,
 };
 const payload = (over: Record<string, unknown> = {}): Record<string, unknown> => ({ ...REQUEST, expiresAtUnixMs: NOW + 60_000, ...over });
-const PAGE = { cspSource: "vscode-resource:", css: "x.css", js: "x.js", nonce: "NONCE123" };
+const PAGE = pageCtx();
 
 interface Panel { token: object; model: RebindModel; closed: boolean; post(raw: unknown, from?: object): void; close(): void }
 
@@ -201,10 +202,9 @@ describe("rebind page", () => {
     const req = parseRebindRequest(payload({ client: { ...REQUEST.client, display: "<script>alert(1)</script>\u202eevil" } }));
     const html = rebindHtml(PAGE, rebindModel(req, { workspace: "proj", remote: "local" }, NOW));
     expect(html).not.toContain("<script>alert(1)");
-    expect(html).toContain("&lt;script&gt;");
-    expect(html).toContain("Execute");
+    expect(said(html)).toContain("<script>alert(1)</script>"); // inert text in the model
+    expect(said(html)).toContain("Execute");
     expect(html).toContain('data-page="oauth-rebind"');
-    expect(html).toContain('data-choice="approve"');
-    expect(html).toContain('data-choice="deny" autofocus');
+    expect(offered(modelOf(html))).toEqual(["approve", "deny"]);
   });
 });

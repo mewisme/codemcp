@@ -11,10 +11,12 @@
 //     notification, only of the answer the gateway receives;
 //   - one page is open at a time; further requests wait their turn.
 import { sanitizeDiagnostic } from "@codemcp/protocol";
-import { escapeHtml, remaining, visible, type PageContext } from "./approval-detail.js";
+import { countdownView, decisionLabels, remaining, type PageContext } from "./approval-detail.js";
+import { decisionHtml } from "./decision-page.js";
+import type { DecisionView } from "./decision-model.js";
 import { shown, type Where } from "./oauth-consent.js";
 import { parseRebindRequest, identityLabel, scopeInfo, type RebindAnswer, type RebindRequest } from "./oauth.js";
-import { bundleJson, tr } from "../i18n.js";
+import { tr } from "../i18n.js";
 
 export interface RebindModel {
   title: string;
@@ -44,35 +46,34 @@ export function rebindModel(req: RebindRequest, where: Where, now: number): Rebi
   };
 }
 
-/** The page. Everything is escaped text; the CSP allows only our nonce script and local styles. Holds no token. */
-export function rebindHtml(ctx: PageContext, m: RebindModel): string {
-  const csp = [`default-src 'none'`, `style-src ${ctx.cspSource}`, `script-src 'nonce-${ctx.nonce}'`, `form-action 'none'`, `base-uri 'none'`].join("; ");
-  const e = (s: string): string => escapeHtml(visible(s));
-  const facts: [string, string, boolean][] = [
-    [tr("Client"), m.client, false],
-    [tr("Who it says it is"), m.identity, false],
-    [tr("Client ID"), m.clientId, false],
-    [tr("Workspace"), m.workspace, true],
+/** What the rebind page shows, as the model the page renders. */
+export function rebindView(m: RebindModel): DecisionView {
+  const sections: DecisionView["sections"] = [
+    { kind: "alert", role: "note", text: tr("Only approve this if you started it. Denying leaves the connection where it was; it will not ask again for a minute.") },
+    { kind: "facts", facts: [
+      { label: tr("Client"), value: m.client },
+      { label: tr("Who it says it is"), value: m.identity },
+      { label: tr("Client ID"), value: m.clientId },
+      { label: tr("Workspace"), value: m.workspace, strong: true },
+    ] },
   ];
-  const dl = facts.map(([k, v, strong]) => `<dt>${e(k)}</dt><dd>${strong ? `<strong>${e(v)}</strong>` : e(v)}</dd>`).join("");
-  const scopes = m.scopes.length > 0
-    ? `<fieldset><legend>${e(tr("What it keeps being allowed to do"))}</legend><ul>${m.scopes.map((s) => `<li><strong>${e(s.word)}</strong>${s.high ? ` <span class="high">${e(tr("High risk"))}</span>` : ""} — ${e(s.help)}</li>`).join("")}</ul></fieldset>`
-    : "";
-  const [before, after = ""] = tr("Expires in {0}. After that this request is denied.", "{0}").split("{0}");
-  const lead = m.hadWorkspace
-    ? tr("This connection was approved for another workspace, and the client just tried to use a tool here. If you approve, it keeps the same permissions but from now on works in this workspace instead.")
-    : tr("This connection has no workspace of its own, and the client just tried to use a tool here. If you approve, it keeps the same permissions but works in this workspace.");
-  return `<!doctype html>
-<html lang="${escapeHtml(ctx.lang ?? "en")}"><head><meta charset="utf-8"><meta http-equiv="Content-Security-Policy" content="${csp}"><meta name="viewport" content="width=device-width, initial-scale=1">
-<title>${e(m.title)}</title><link rel="stylesheet" href="${ctx.css}"></head>
-<body data-page="oauth-rebind"><main><h1>${e(m.title)}</h1><p class="lead">${e(lead)}</p>
-<p class="warn" role="note">${e(tr("Only approve this if you started it. Denying leaves the connection where it was; it will not ask again for a minute."))}</p><dl>${dl}</dl>${scopes}
-<p class="hint">${e(before ?? "")}<span id="countdown" data-expires="${Math.trunc(m.expiresAtUnixMs)}">${e(m.remainingText)}</span>${e(after)}</p>
-<div class="actions"><button type="button" data-choice="approve" id="approve">${e(tr("Approve"))}</button><button type="button" class="secondary" data-choice="deny" autofocus>${e(tr("Deny"))}</button></div>
-<p class="hint">${e(tr("Closing this tab, pressing Escape or letting the request expire denies it."))}</p></main>
-<script nonce="${ctx.nonce}" type="application/json" id="l10n">${bundleJson()}</script>
-<script nonce="${ctx.nonce}" src="${ctx.js}"></script></body></html>`;
+  if (m.scopes.length > 0) sections.push({ kind: "list", legend: tr("What it keeps being allowed to do"), rows: m.scopes.map((s) => ({ word: s.word, help: s.help, high: s.high })) });
+  return {
+    page: "oauth-rebind",
+    title: m.title,
+    lead: m.hadWorkspace
+      ? tr("This connection was approved for another workspace, and the client just tried to use a tool here. If you approve, it keeps the same permissions but from now on works in this workspace instead.")
+      : tr("This connection has no workspace of its own, and the client just tried to use a tool here. If you approve, it keeps the same permissions but works in this workspace."),
+    sections,
+    actions: { positive: { label: tr("Approve") }, deny: { label: tr("Deny") } },
+    countdown: countdownView(tr("Expires in {0}. After that this request is denied.", "{0}"), m.remainingText, m.expiresAtUnixMs),
+    footer: tr("Closing this tab, pressing Escape or letting the request expire denies it."),
+    labels: decisionLabels(),
+  };
 }
+
+/** The page: the shell plus the model the React page renders. Holds no token. */
+export const rebindHtml = (ctx: PageContext, m: RebindModel): string => decisionHtml(ctx, rebindView(m));
 
 export interface RebindVerdict { approve: boolean; /** Why an Approve became a Deny. */ reason?: "expired" | "workspace" }
 

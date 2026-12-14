@@ -1,0 +1,110 @@
+@import "tailwindcss";
+@import "tw-animate-css";
+@import "shadcn/tailwind.css";
+
+@custom-variant dark (&:is(.dark *));
+
+@theme inline {
+    --font-heading: var(--font-sans);
+    --font-sans: var(--vscode-font-family, system-ui, sans-serif);
+    --color-sidebar-ring: var(--sidebar-ring);
+    --color-sidebar-border: var(--sidebar-border);
+    --color-sidebar-accent-foreground: var(--sidebar-accent-foreground);
+    --color-sidebar-accent: var(--sidebar-accent);
+    --color-sidebar-primary-foreground: var(--sidebar-primary-foreground);
+    --color-sidebar-primary: var(--sidebar-primary);
+    --color-sidebar-foreground: var(--sidebar-foreground);
+    --color-sidebar: var(--sidebar);
+    --color-chart-5: var(--chart-5);
+    --color-chart-4: var(--chart-4);
+    --color-chart-3: var(--chart-3);
+    --color-chart-2: var(--chart-2);
+    --color-chart-1: var(--chart-1);
+    --color-ring: var(--ring);
+    --color-input: var(--input);
+    --color-border: var(--border);
+    --color-destructive: var(--destructive);
+    --color-accent-foreground: var(--accent-foreground);
+    --color-accent: var(--accent);
+    --color-muted-foreground: var(--muted-foreground);
+    --color-muted: var(--muted);
+    --color-secondary-foreground: var(--secondary-foreground);
+    --color-secondary: var(--secondary);
+    --color-primary-foreground: var(--primary-foreground);
+    --color-primary: var(--primary);
+    --color-popover-foreground: var(--popover-foreground);
+    --color-popover: var(--popover);
+    --color-card-foreground: var(--card-foreground);
+    --color-card: var(--card);
+    --color-foreground: var(--foreground);
+    --color-background: var(--background);
+    --radius-sm: calc(var(--radius) * 0.6);
+    --radius-md: calc(var(--radius) * 0.8);
+    --radius-lg: var(--radius);
+    --radius-xl: calc(var(--radius) * 1.4);
+    --radius-2xl: calc(var(--radius) * 1.8);
+    --radius-3xl: calc(var(--radius) * 2.2);
+    --radius-4xl: calc(var(--radius) * 2.6);
+}
+
+/* Tokens come from the editor theme (light, dark and high contrast change them live), never from a palette of our own.
+   State is never shown by colour alone: every status carries a word and an icon. */
+:root {
+    color-scheme: light dark;
+    --radius: 0.25rem;
+    --background: var(--vscode-editor-background);
+    --foreground: var(--vscode-foreground);
+    --card: color-mix(in srgb, var(--vscode-editor-background) 94%, var(--vscode-foreground));
+    --card-foreground: var(--vscode-foreground);
+    --popover: var(--vscode-editorWidget-background, var(--vscode-editor-background));
+    --popover-foreground: var(--vscode-editorWidget-foreground, var(--vscode-foreground));
+    --primary: var(--vscode-button-background);
+    --primary-foreground: var(--vscode-button-foreground);
+    --secondary: var(--vscode-button-secondaryBackground, var(--vscode-editorWidget-background));
+    --secondary-foreground: var(--vscode-button-secondaryForeground, var(--vscode-foreground));
+    --muted: color-mix(in srgb, var(--vscode-editor-background) 90%, var(--vscode-foreground));
+    --muted-foreground: var(--vscode-descriptionForeground);
+    --accent: var(--vscode-list-hoverBackground, var(--vscode-toolbar-hoverBackground));
+    --accent-foreground: var(--vscode-foreground);
+    --destructive: var(--vscode-errorForeground, var(--vscode-editorError-foreground));
+    --border: var(--vscode-panel-border, var(--vscode-widget-border, color-mix(in srgb, var(--vscode-foreground) 20%, transparent)));
+    --input: var(--vscode-input-border, color-mix(in srgb, var(--vscode-descriptionForeground) 60%, transparent));
+    --ring: var(--vscode-focusBorder);
+    --chart-1: var(--vscode-charts-blue, #3794ff);
+    --chart-2: var(--vscode-charts-green, #89d185);
+    --chart-3: var(--vscode-charts-yellow, #cca700);
+    --chart-4: var(--vscode-charts-orange, #d18616);
+    --chart-5: var(--vscode-charts-red, #f14c4c);
+    --success: var(--vscode-testing-iconPassed, var(--vscode-charts-green, #89d185));
+    --warning: var(--vscode-editorWarning-foreground, var(--vscode-charts-yellow, #cca700));
+    --sidebar: var(--vscode-sideBar-background, var(--vscode-editor-background));
+    --sidebar-foreground: var(--vscode-sideBar-foreground, var(--vscode-foreground));
+    --sidebar-primary: var(--vscode-button-background);
+    --sidebar-primary-foreground: var(--vscode-button-foreground);
+    --sidebar-accent: var(--vscode-list-activeSelectionBackground);
+    --sidebar-accent-foreground: var(--vscode-list-activeSelectionForeground);
+    --sidebar-border: var(--vscode-sideBar-border, var(--vscode-panel-border, transparent));
+    --sidebar-ring: var(--vscode-focusBorder);
+}
+
+:is(.vscode-high-contrast, .vscode-high-contrast-light) {
+    --border: var(--vscode-contrastBorder, var(--vscode-foreground));
+    --input: var(--vscode-contrastBorder, var(--vscode-foreground));
+    --accent: transparent;
+}
+
+@theme inline {
+    --color-success: var(--success);
+    --color-warning: var(--warning);
+}
+
+@layer base {
+  * { @apply border-border outline-ring/50; box-sizing: border-box; }
+  /* The scrollbar space is reserved: a modal layer (Select, Dropdown, Dialog) locks the page scroll, and without a stable gutter the content would widen by the scrollbar and flip width-driven layouts under the open popup. */
+  html { scrollbar-gutter: stable; font-family: var(--vscode-font-family, system-ui, sans-serif); font-size: var(--vscode-font-size, 13px); }
+  html body[data-scroll-locked] { padding-right: 0 !important; margin-right: 0 !important; }
+  body { @apply bg-background text-foreground; margin: 0; padding: 0; line-height: 1.5; overflow-x: hidden; }
+  :focus-visible { outline: 1px solid var(--vscode-focusBorder); outline-offset: 1px; }
+  .codicon { font-size: 16px; line-height: 1; flex: none; }
+  @media (prefers-reduced-motion: reduce) { *, ::before, ::after { animation-duration: 0.01ms !important; animation-iteration-count: 1 !important; transition-duration: 0.01ms !important; scroll-behavior: auto !important; } }
+}

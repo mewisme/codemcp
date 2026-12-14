@@ -10,7 +10,7 @@
 import { h, icon } from "./dom.js";
 import { choiceControl } from "./choice-control.js";
 import { tr } from "./i18n.js";
-import type { FieldValue, FormResult, FormSubmit, ResolvedField, ResolvedForm } from "../src/ui/forms/types.js";
+import type { FieldValue, FormResult, FormSubmit, ResolvedField, ResolvedForm } from "../ui/forms/types.js";
 
 export interface FormsEnv {
   send(m: FormSubmit | { type: "form.cancel"; formId: string }): void;

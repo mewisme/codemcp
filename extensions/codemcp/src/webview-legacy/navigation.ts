@@ -1,5 +1,5 @@
 // The narrow Webview uses a single selector instead of wrapping every route into many rows.
-import type { NavItem, Shell } from "../src/ui/presentation/blocks.js";
+import type { NavItem, Shell } from "../ui/presentation/blocks.js";
 import { h } from "./dom.js";
 import { tr } from "./i18n.js";
 

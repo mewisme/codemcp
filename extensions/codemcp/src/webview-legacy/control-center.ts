@@ -1,8 +1,8 @@
 // The Control Center page: a renderer. It draws the blocks the extension host sends (text only, never markup), reports clicks
 // as one of four message kinds, and keeps focus and scroll steady across refreshes. It holds no secrets and no state of its own
 // beyond which sections are folded open.
-import type { Block, Cell, HostMessage, Item, NavItem, Page, Shell, Tone, WebviewMessage } from "../src/ui/presentation/blocks.js";
-import type { Button } from "../src/ui/presentation/actions.js";
+import type { Block, Cell, HostMessage, Item, NavItem, Page, Shell, Tone, WebviewMessage } from "../ui/presentation/blocks.js";
+import type { Button } from "../ui/presentation/actions.js";
 import { h, icon } from "./dom.js";
 import { settingsLayout } from "./settings-layout.js";
 import { compactNavigation } from "./navigation.js";
@@ -238,6 +238,9 @@ function render(b: Block): Node {
       input.addEventListener("input", () => { if (t !== undefined) clearTimeout(t); t = setTimeout(() => send({ type: "filter", value: input.value.slice(0, 64) }), 250); });
       return h("div", { class: "searchbox" }, h("label", { for: "filter" }, b.label), input);
     }
+    // Newer block kinds the old renderer has no picture for: the same facts as plain text.
+    case "chart": return h("div", { class: "chart-text" }, h("p", { class: "text" }, b.summary), h("ul", { class: "meta", "aria-label": b.label }, ...b.items.map((i) => h("li", {}, `${i.label}: ${i.value}`))));
+    case "timeline": return b.items.length === 0 && b.empty ? h("section", { class: "empty" }, h("div", { class: "title" }, b.empty.title), h("p", { class: "text" }, b.empty.text)) : h("ol", { class: "steps", "aria-label": b.label }, ...b.items.map((i) => h("li", {}, `${i.time} ${i.title}${i.status !== undefined ? ` (${i.status})` : ""}`)));
     case "tabs":
       return h("nav", { class: "tabs", "aria-label": b.label }, ...b.items.map((t) => {
         const el = h("button", { type: "button", class: "tab", "aria-current": t.active ? "page" : undefined, "data-key": `tab:${t.route}` }, t.label);

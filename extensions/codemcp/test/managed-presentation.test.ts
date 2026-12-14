@@ -220,8 +220,10 @@ describe("the details of one agent", () => {
     expect(text).toContain("⟦U+2066⟧");
     expect(text).toContain("⟦U+0007⟧");
     // markup stays inert text in a text field; the renderer only ever draws text
-    const render = readFileSync(join(here, "..", "webview", "control-center.ts"), "utf8");
-    expect(render).not.toMatch(/innerHTML|outerHTML|insertAdjacentHTML|document\.write|DOMParser/);
+    for (const file of [["src", "webview", "control-center", "blocks.tsx"], ["src", "webview-legacy", "control-center.ts"]]) {
+      const render = readFileSync(join(here, "..", ...file), "utf8");
+      expect(render).not.toMatch(/innerHTML|outerHTML|insertAdjacentHTML|dangerouslySetInnerHTML|document\.write|DOMParser/);
+    }
   });
   it("cuts a very long result at a character boundary and says Copy result copies all of it", () => {
     const long = "😀".repeat(MAX_SHOWN_RESULT);

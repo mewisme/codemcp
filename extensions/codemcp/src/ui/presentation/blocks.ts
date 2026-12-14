@@ -23,6 +23,8 @@ export interface Item {
   /** Opens the details of this item (an in-page action, never a command). */
   select?: Button;
   selected?: boolean;
+  /** A transfer the host is measuring: `value` is 0..100 of bytes really received; `text` says it in words. */
+  progress?: { value: number; text: string };
 }
 
 /** A table cell: words always, an icon and a tone only as extra cues. */
@@ -66,6 +68,10 @@ export type Block =
   | { t: "qr"; label: string; svg: string }
   /** A live "expires in" text counted down by the page from an absolute time. */
   | { t: "countdown"; label: string; expiresAtMs: number }
+  /** Counts the host computed from what the page lists (never invented): `donut` splits a total into outcomes, `shares` ranks parts of a whole in one stacked bar. `summary` says the same in words. */
+  | { t: "chart"; kind: "donut" | "shares"; label: string; summary: string; items: { label: string; value: number; tone: Tone }[] }
+  /** A chronology: one entry per recorded step, oldest first, each with its own time, state and icon. */
+  | { t: "timeline"; label: string; items: { title: string; time: string; status?: string; tone: Tone; icon: string }[]; empty?: { title: string; text: string } }
   | { t: "tabs"; label: string; items: { label: string; route: Route; active: boolean }[] };
 
 export interface NavItem { route: Route; label: string; icon: string; active: boolean; badge?: number; badgeLabel?: string }

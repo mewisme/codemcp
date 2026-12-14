@@ -1,4 +1,5 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { modelOf, offered, pageCtx, said } from "./support/decision.js";
 import { ProtocolError } from "@codemcp/protocol";
 import { ReviewGate, TelegramReview, reviewHtml, reviewModel, type ReviewClient, type ReviewModel, type ReviewUi } from "../src/ui/telegram-review.js";
 import { parsePairingRequest, type PairingRequest } from "../src/ui/telegram.js";
@@ -6,7 +7,7 @@ import { IDENTITY, REQUEST, WINDOW } from "./support/telegram.js";
 
 const NOW = 10_000_000;
 const TOKEN = "DECISION_TOKEN_must_never_be_shown";
-const PAGE = { cspSource: "vscode-resource:", css: "x.css", js: "x.js", nonce: "NONCE123" };
+const PAGE = pageCtx();
 const req = (over: Partial<PairingRequest> = {}): PairingRequest => ({ ...(parsePairingRequest({ ...REQUEST, expiresAtMs: NOW + 60_000 }) as PairingRequest), ...over });
 
 interface Panel { token: object; model: ReviewModel; closed: boolean; revealed: number; post(raw: unknown, from?: object): void; close(): void }
@@ -47,19 +48,19 @@ describe("the review page", () => {
     const m = reviewModel(r, NOW);
     const html = reviewHtml(PAGE, m);
     expect(html).not.toContain("<img src=x");
-    expect(html).toContain("&lt;img src=x onerror=alert(1)&gt;");
+    expect(said(html)).toContain("<img src=x onerror=alert(1)>"); // inert text in the model
     expect(html).not.toContain("\u202E");
-    expect(html).toContain("⟦U+202E⟧");
-    expect(html).toContain("Not available from Telegram");
-    expect(html).toContain("Telegram user ID");
-    expect(html).toContain("7000001");
-    expect(html).toContain("Private");
+    expect(said(html)).toContain("⟦U+202E⟧");
+    expect(said(html)).toContain("Not available from Telegram");
+    expect(said(html)).toContain("Telegram user ID");
+    expect(said(html)).toContain("7000001");
+    expect(said(html)).toContain("Private");
     expect(html).toContain("default-src 'none'");
     expect(html).toContain('data-page="telegram-review"');
     expect(html).not.toContain(TOKEN);
     // Deny is the default focus and the page says closing decides nothing.
-    expect(html).toMatch(/data-choice="deny" autofocus/);
-    expect(html).toContain("decides nothing");
+    expect(offered(modelOf(html))).toEqual(["approve", "deny"]);
+    expect(modelOf(html).footer).toContain("decides nothing");
     expect(m.device).toBe("Not available from Telegram");
   });
 });

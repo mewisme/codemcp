@@ -8,6 +8,7 @@ import { sanitizeDiagnostic } from "@codemcp/protocol";
 import { bundleJson, tr } from "../i18n.js";
 import { displayLanguage } from "./language.js";
 import { escapeHtml } from "./approval-detail.js";
+import { legacyPageHtml, legacyWebview } from "../webview-legacy/host/page.js";
 import { isManagedAgentId } from "./managed.js";
 import { ACTIONS, isRoute, type ActionId, type Route } from "./presentation/actions.js";
 import type { HostMessage } from "./presentation/blocks.js";
@@ -50,18 +51,18 @@ export interface TelegramPairingSource {
 }
 
 export function pageHtml(webview: Pick<vscode.Webview, "cspSource" | "asWebviewUri">, uri: (...p: string[]) => vscode.Uri, nonce: string, lang = "en"): string {
-  const css = webview.asWebviewUri(uri("media", "control-center.css"));
-  const unifiedCss = webview.asWebviewUri(uri("media", "unified.css"));
-  const actionLayoutCss = webview.asWebviewUri(uri("media", "action-layout.css"));
+  if (legacyWebview()) return legacyPageHtml(webview, uri, nonce, lang);
+  const css = webview.asWebviewUri(uri("dist", "app", "assets", "control-center.css"));
   const icons = webview.asWebviewUri(uri("media", "codicons", "codicon.css"));
-  const js = webview.asWebviewUri(uri("dist", "webview", "control-center.js"));
-  const csp = [`default-src 'none'`, `style-src ${webview.cspSource}`, `font-src ${webview.cspSource}`, `script-src 'nonce-${nonce}'`, `img-src ${webview.cspSource} data:`, `form-action 'none'`, `base-uri 'none'`].join("; ");
+  const js = webview.asWebviewUri(uri("dist", "app", "control-center.js"));
+  // Local assets only: the page needs no network, no eval and no inline script. Style nonce covers the few libraries that add a <style> element.
+  const csp = [`default-src 'none'`, `style-src ${webview.cspSource} 'nonce-${nonce}'`, `font-src ${webview.cspSource}`, `script-src 'nonce-${nonce}'`, `img-src ${webview.cspSource} data:`, `form-action 'none'`, `base-uri 'none'`].join("; ");
   return `<!doctype html>
 <html lang="${escapeHtml(lang)}"><head><meta charset="utf-8"><meta http-equiv="Content-Security-Policy" content="${csp}"><meta name="viewport" content="width=device-width, initial-scale=1">
-<title>${escapeHtml(tr("CodeMCP Control Center"))}</title><link rel="stylesheet" href="${icons}"><link rel="stylesheet" href="${css}"><link rel="stylesheet" href="${unifiedCss}"><link rel="stylesheet" href="${actionLayoutCss}"></head>
-<body><div id="app" aria-busy="true"><p style="padding:16px">${escapeHtml(tr("Loading…"))}</p></div><div id="live" class="live" role="status" aria-live="polite"></div>
+<title>${escapeHtml(tr("CodeMCP Control Center"))}</title><link rel="stylesheet" href="${icons}"><link rel="stylesheet" href="${css}"></head>
+<body><div id="app" aria-busy="true"><p>${escapeHtml(tr("Loading…"))}</p></div>
 <script nonce="${nonce}" type="application/json" id="l10n">${bundleJson()}</script>
-<script nonce="${nonce}" src="${js}"></script></body></html>`;
+<script nonce="${nonce}" type="module" src="${js}"></script></body></html>`;
 }
 
 export class ControlCenter implements vscode.Disposable, vscode.WebviewPanelSerializer {
@@ -108,7 +109,7 @@ export class ControlCenter implements vscode.Disposable, vscode.WebviewPanelSeri
   }
 
   private options(): vscode.WebviewPanelOptions & vscode.WebviewOptions {
-    return { enableScripts: true, enableCommandUris: false, enableForms: false, retainContextWhenHidden: false, localResourceRoots: [vscode.Uri.joinPath(this.d.extensionUri, "media"), vscode.Uri.joinPath(this.d.extensionUri, "dist", "webview")] };
+    return { enableScripts: true, enableCommandUris: false, enableForms: false, retainContextWhenHidden: false, localResourceRoots: [vscode.Uri.joinPath(this.d.extensionUri, "media"), vscode.Uri.joinPath(this.d.extensionUri, "dist", legacyWebview() ? "webview" : "app")] };
   }
 
   private attach(panel: vscode.WebviewPanel): void {

@@ -1,5 +1,5 @@
 // Keeps the translations honest. English is the source language and the English sentence is the message key.
-//  1. every `tr("...")` call in src/ and webview/ uses a plain string literal (so it can be extracted) and has an entry in
+//  1. every `tr("...")` call in src/ (host and Webview) uses a plain string literal (so it can be extracted) and has an entry in
 //     l10n/bundle.l10n.vi.json; the bundle has no entry that no call uses
 //  2. the placeholders ({0}, {1}) of a translation are exactly those of its English message
 //  3. package.nls.json has an entry for every %key% in package.json (and no unused one); every package.nls.<lang>.json has
@@ -17,7 +17,7 @@ function walk(dir, out = []) {
   for (const f of readdirSync(dir)) {
     const p = join(dir, f);
     if (statSync(p).isDirectory()) walk(p, out);
-    else if (p.endsWith(".ts")) out.push(p);
+    else if (p.endsWith(".ts") || p.endsWith(".tsx")) out.push(p);
   }
   return out;
 }
@@ -30,7 +30,7 @@ const unescape = (s) => JSON.parse(`"${s.replace(/\\'/g, "'").replace(/"/g, '\\"
 const holes = (s) => [...s.matchAll(/\{(\d+)\}/g)].map((m) => m[1]).sort().join(",");
 
 const used = new Map();
-for (const file of [...walk(join(ext, "src")), ...walk(join(ext, "webview"))]) {
+for (const file of walk(join(ext, "src"))) {
   if (file.endsWith("i18n.ts")) continue;
   const src = readFileSync(file, "utf8");
   const where = file.slice(root.length + 1).replace(/\\/g, "/");

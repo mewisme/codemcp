@@ -2,6 +2,7 @@
 // prototype-polluting messages, hostile document paths and file names. Every case is checked against an oracle written from
 // the contract (exact message shapes only; ids only the registry issued; paths only in the one accepted form), not from the code.
 import { describe, expect, it } from "vitest";
+import { pageCtx, said, shellOf } from "./support/decision.js";
 import { DecisionGate, detailHtml, detailModel } from "../src/ui/approval-detail.js";
 import type { ApprovalRequest } from "../src/ui/approvals.js";
 import { ConsentGate } from "../src/ui/oauth-consent.js";
@@ -199,7 +200,7 @@ describe("fuzz: the codemcp-approval: document paths", () => {
 });
 
 describe("fuzz: what the page shows of hostile text", () => {
-  const ctx = { cspSource: "vscode-webview://x", css: "vscode-webview://x/a.css", js: "vscode-webview://x/a.js", nonce: "N0NCE" };
+  const ctx = pageCtx({ nonce: "N0NCE" });
 
   it("no control, escape, bidirectional or invisible character, and no markup, reaches the page raw, whatever the subject or a summary line says", () => {
     const hostile: number[] = [];
@@ -214,6 +215,7 @@ describe("fuzz: what the page shows of hostile text", () => {
     expect(html).not.toContain("<b>x</b>");
     expect(html.match(/<script(?![^>]*application\/json)/g)).toHaveLength(1);
     expect(html).not.toMatch(/<(a|img|iframe|object|embed|form|input|svg|style)[\s>]/);
-    expect(html).toContain("⟦U+001B⟧");
+    expect(shellOf(html)).not.toContain("evil.example"); // the shell carries no text of the request
+    expect(said(html)).toContain("⟦U+001B⟧");
   });
 });

@@ -75,7 +75,7 @@ for (const f of files) {
     }
   }
   // The Control Center page: local assets only, and its script must not be able to inject markup, evaluate strings or reach the network.
-  for (const need of ["extension/package.nls.json", "extension/package.nls.vi.json", "extension/l10n/bundle.l10n.vi.json", "extension/dist/webview/control-center.js", "extension/media/control-center.css", "extension/dist/webview/approval-detail.js", "extension/media/approval-detail.css", "extension/media/codicons/codicon.css", "extension/media/codicons/codicon.ttf", "extension/media/codicons/LICENSE", "extension/dist/eval/bun-worker.js", "extension/dist/eval/python/runner.py"]) if (!names.includes(need)) fail(f, `missing ${need}`);
+  for (const need of ["extension/package.nls.json", "extension/package.nls.vi.json", "extension/l10n/bundle.l10n.vi.json", ...(names.includes("extension/dist/webview/control-center.js") ? ["extension/dist/webview/control-center.js", "extension/dist/webview/control-center.css"] : ["extension/dist/app/control-center.js", "extension/dist/app/assets/control-center.css"]), ...(names.includes("extension/dist/webview/control-center.js") ? ["extension/dist/webview/approval-detail.js", "extension/dist/webview/approval-detail.css"] : ["extension/dist/app/approval-detail.js"]), "extension/media/codicons/codicon.css", "extension/media/codicons/codicon.ttf", "extension/media/codicons/LICENSE", "extension/dist/eval/bun-worker.js", "extension/dist/eval/python/runner.py"]) if (!names.includes(need)) fail(f, `missing ${need}`);
   // The Bun runtime is provisioned on demand and never shipped: no Bun or Node binary, and the worker is plain script text.
   for (const n of names) if (isRuntimeBinary(n)) fail(f, `a runtime binary is packaged: ${n}`);
   const worker = zip.file("extension/dist/eval/bun-worker.js");
@@ -85,10 +85,22 @@ for (const f of files) {
     if (js.slice(0, 4) === "MZ\u0090\u0000" || js.includes("\u0000")) fail(f, "the Bun worker is not plain script text");
     for (const [re, why] of [[/\bfetch\s*\(|XMLHttpRequest|new WebSocket|https?:\/\//, "network access or a remote URL"], [/\brequire\(["']vscode["']\)|from ["']vscode["']/, "an import of the extension host API"]]) if (re.test(js)) fail(f, `the Bun worker contains ${why}`);
   }
-  const page = zip.file("extension/dist/webview/control-center.js");
-  if (page) {
-    const js = await page.async("string");
-    for (const [re, why] of [[/\binnerHTML\b|\bouterHTML\b|\binsertAdjacentHTML\b|\bdocument\.write\b/, "markup injection"], [/\beval\s*\(|new Function\s*\(/, "string evaluation"], [/\bfetch\s*\(|XMLHttpRequest|new WebSocket|importScripts|navigator\.sendBeacon/, "network access"], [/https?:\/\//, "a remote URL"]]) if (re.test(js)) fail(f, `the Control Center script contains ${why}`);
+  // The React Webview bundles (Vite output): offline and inert. React itself legitimately contains innerHTML (SVG text) and namespace/doc URLs;
+  // those and the documentation / schema identifiers other bundled libraries carry as inert text are the only allowed strings (authored source is scanned for dangerouslySetInnerHTML by test/webview-registry-usage.test.ts). Network, string evaluation and any other remote URL are refused, as is any remote CSS reference.
+  const allowedUrl = /^https?:\/\/(www\.w3\.org\/(1999\/xlink|2000\/svg|XML\/1998\/namespace|1998\/Math\/MathML)|react\.dev\/errors\/?|tailwindcss\.com|www\.w3\.org\/1999\/xhtml|json-schema\.org\/draft|redux(-toolkit)?\.js\.org\/Errors|bit\.ly\/3cXEKWf|\[\$\{)/;
+  for (const n of names.filter((x) => /^extension\/dist\/app\/.+\.js$/.test(x))) {
+    const js = await zip.files[n].async("string");
+    for (const [re, why] of [[/\bouterHTML\b|\binsertAdjacentHTML\b|\bdocument\.write\b/, "markup injection"], [/\beval\s*\(|new Function\s*\(/, "string evaluation"], [/\bfetch\s*\(|XMLHttpRequest|new WebSocket|importScripts|navigator\.sendBeacon/, "network access"], [/@base-ui\//, "a Base UI package"], [/nuqs\/adapters\/next/, "the Next.js nuqs adapter"]]) if (re.test(js)) fail(f, `${n} contains ${why}`);
+    for (const m of js.matchAll(/https?:\/\/[^\s"'`)\\]+/g)) if (!allowedUrl.test(m[0])) fail(f, `${n} contains a remote URL (${m[0].slice(0, 40)})`);
+  }
+  const legacyPage = zip.file("extension/dist/webview/control-center.js");
+  if (legacyPage) {
+    const js = await legacyPage.async("string");
+    for (const [re, why] of [[/\binnerHTML\b|\bouterHTML\b|\binsertAdjacentHTML\b|\bdocument\.write\b/, "markup injection"], [/\beval\s*\(|new Function\s*\(/, "string evaluation"], [/\bfetch\s*\(|XMLHttpRequest|new WebSocket|importScripts|navigator\.sendBeacon/, "network access"], [/https?:\/\//, "a remote URL"]]) if (re.test(js)) fail(f, `the legacy Control Center script contains ${why}`);
+  }
+  for (const n of names.filter((x) => /^extension\/dist\/app\/.+\.css$/.test(x))) {
+    const css = await zip.files[n].async("string");
+    if (/url\(\s*["']?https?:|@import\s+["']?https?:/i.test(css)) fail(f, `${n} loads a remote resource`);
   }
   if (!names.some((n) => /^extension\/LICENSE/i.test(n))) fail(f, "no LICENSE");
   if (!names.includes("extension/THIRD_PARTY_NOTICES.md")) fail(f, "no THIRD_PARTY_NOTICES.md");

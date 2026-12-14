@@ -107,6 +107,7 @@ describe("every state the host can report", () => {
     for (const label of ["Retry", "Reinstall", "Roll back", "Clean up"]) expect(button(bs, label).disabledReason, label).toContain("install is already running");
     const pending = list(bs, "Downloads in progress");
     expect(pending).toHaveLength(1);
+    expect(pending[0]!.progress).toEqual({ value: 25, text: "22 MB of 88 MB (25%)" });
     expect(pending[0]!.actions).toEqual([{ label: "Cancel download", icon: "close", action: "runtimes.cancelInstall", target: "bun" }]);
     expect(text(bs)).toContain("it is still being installed");
   });

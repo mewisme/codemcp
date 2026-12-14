@@ -1,0 +1,122 @@
+import { describe, expect, it } from "vitest";
+import type { GridRow } from "../src/ui/presentation/blocks";
+import { actionLayout, clampPageIndex, compareText, distinctValues, mixesUnits, planGrid, rowIds, summarizeRows, tableKey } from "../src/webview/control-center/tables/grid-model";
+
+const row = (id: string, ...texts: string[]): GridRow => ({ id, cells: texts.map((text) => ({ text })) });
+const many = (n: number, make: (i: number) => string[]): GridRow[] => Array.from({ length: n }, (_, i) => row(`r${i}`, ...make(i)));
+
+describe("grid model: columns from head and rows", () => {
+  it("gives every head a stable positional id even when labels repeat or are empty", () => {
+    const plan = planGrid({ label: "T", head: ["Name", "Name", ""], rows: [row("a", "x", "y", "z")] });
+    expect(plan.columns.map((c) => c.id)).toEqual(["c0", "c1", "c2"]);
+    expect(plan.columns.map((c) => c.label)).toEqual(["Name", "Name", ""]);
+  });
+
+  it("offers a select filter only for low-cardinality columns of a longer list, from the real distinct values", () => {
+    const rows = many(40, (i) => [`call ${i}`, i % 3 === 0 ? "Failed" : "Done", `note ${i}`]);
+    const plan = planGrid({ label: "T", head: ["Call", "Status", "Note"], rows });
+    const [call, status, note] = plan.columns;
+    expect(status!.filter).toBe("select");
+    expect(status!.options).toEqual([{ label: "Failed", value: "Failed", count: 14 }, { label: "Done", value: "Done", count: 26 }]);
+    expect(call!.filter).toBe("text");
+    expect(note!.filter).toBe("text");
+  });
+
+  it("offers no search or filters for a short table and no text filters below the long-list limit", () => {
+    const short = planGrid({ label: "T", head: ["A", "B"], rows: many(5, (i) => [`a${i}`, i % 2 ? "x" : "y"]) });
+    expect(short.search).toBe(false);
+    expect(short.columns.every((c) => c.filter === "none")).toBe(true);
+    const mid = planGrid({ label: "T", head: ["A", "B"], rows: many(12, (i) => [`a${i}`, i % 2 ? "x" : "y"]) });
+    expect(mid.search).toBe(true);
+    expect(mid.columns[0]!.filter).toBe("none");
+    expect(mid.columns[1]!.filter).toBe("select");
+  });
+
+  it("paginates only past 10 rows and offers the column menu only for wide tables", () => {
+    expect(planGrid({ label: "T", head: ["A"], rows: many(10, (i) => [`${i}`]) }).pagination).toBe(false);
+    expect(planGrid({ label: "T", head: ["A"], rows: many(11, (i) => [`${i}`]) }).pagination).toBe(true);
+    expect(planGrid({ label: "T", head: ["A", "B", "C", "D"], rows: many(3, () => ["", "", "", ""]) }).view).toBe(false);
+    expect(planGrid({ label: "T", head: ["A", "B", "C", "D", "E"], rows: many(3, () => ["", "", "", "", ""]) }).view).toBe(true);
+  });
+
+  it("does not sort a column that has nothing to order, and flags the highlighted column", () => {
+    const plan = planGrid({ label: "T", head: ["Cap", "Now"], rows: [row("a", "Read", "Yes"), row("b", "Write", "Yes")], highlightCol: 1 });
+    expect(plan.columns.map((c) => c.sortable)).toEqual([true, false]);
+    expect(plan.columns.map((c) => c.highlighted)).toEqual([false, true]);
+    expect(planGrid({ label: "T", head: ["A"], rows: [row("a", "x")] }).sort).toBe(false);
+  });
+
+  it("plans the actions column from the rows that really have actions", () => {
+    const withActions: GridRow = { id: "a", cells: [{ text: "x" }], actions: [{ label: "Open the log of this run", action: "data.refresh" }] };
+    const plan = planGrid({ label: "T", head: ["A"], rows: [withActions, row("b", "y")] });
+    expect(plan.hasActions).toBe(true);
+    expect(plan.actionsSize).toBeGreaterThan(120);
+    expect(planGrid({ label: "T", head: ["A"], rows: [row("b", "y")] }).hasActions).toBe(false);
+    expect(actionLayout(undefined)).toBe("none");
+    expect(actionLayout([{ label: "a", action: "data.refresh" }])).toBe("inline");
+    expect(actionLayout([{ label: "a", action: "data.refresh" }, { label: "b", action: "data.refresh" }])).toBe("menu");
+  });
+
+  it("keeps a nowrap column wide enough for its text and a wrapping one capped", () => {
+    const long = "x".repeat(60);
+    const rows = [row("a", long, "1"), row("b", "short", "2")];
+    const nowrap = planGrid({ label: "T", head: ["A", "B"], rows, nowrap: true }).columns[0]!.size;
+    const wrapping = planGrid({ label: "T", head: ["A", "B"], rows }).columns[0]!.size;
+    expect(nowrap).toBeGreaterThan(wrapping);
+  });
+});
+
+describe("grid model: row identity", () => {
+  it("uses the host id, in row order, and survives a row being added or the order changing", () => {
+    const a = rowIds([row("x"), row("y"), row("z")]);
+    expect(a).toEqual(["x", "y", "z"]);
+    expect(rowIds([row("z"), row("w"), row("x")])).toEqual(["z", "w", "x"]);
+  });
+
+  it("makes a repeated host id unique without changing the first one", () => {
+    expect(rowIds([row("x"), row("x"), row("y"), row("x")])).toEqual(["x", "x#2", "y", "x#3"]);
+  });
+
+  it("keys the state of a table by its label and heads, not by its rows", () => {
+    const k = tableKey({ label: "Tool calls", head: ["When", "Tool"] });
+    expect(tableKey({ label: "Tool calls", head: ["When", "Tool"] })).toBe(k);
+    expect(tableKey({ label: "Operations", head: ["When", "Tool"] })).not.toBe(k);
+    expect(tableKey({ label: "Tool calls", head: ["When", "Tool", "Caller"] })).not.toBe(k);
+  });
+});
+
+describe("grid model: sorting and filtering helpers", () => {
+  it("compares numbers inside text as numbers and ignores case", () => {
+    expect(["10 ms", "9 ms", "100 ms"].sort(compareText)).toEqual(["9 ms", "10 ms", "100 ms"]);
+    expect(compareText("apple", "Banana")).toBeLessThan(0);
+  });
+
+  it("refuses to sort a column that mixes units, since written order would be wrong", () => {
+    expect(mixesUnits(["12 ms", "1.2 s"])).toBe(true);
+    expect(mixesUnits(["3 KB", "2 MB"])).toBe(true);
+    expect(mixesUnits(["12 ms", "340 ms"])).toBe(false);
+    expect(mixesUnits(["1", "2", "x"])).toBe(false);
+    const plan = planGrid({ label: "T", head: ["Duration"], rows: [row("a", "12 ms"), row("b", "1.2 s"), row("c", "40 ms")] });
+    expect(plan.columns[0]!.sortable).toBe(false);
+  });
+
+  it("counts distinct non-empty values in order of first appearance", () => {
+    const d = distinctValues([row("a", "x"), row("b", ""), row("c", "y"), row("d", "x")], 0);
+    expect([...d]).toEqual([["x", 2], ["y", 1]]);
+  });
+});
+
+describe("grid model: what the table says about its rows", () => {
+  it("counts only loaded and matching rows and gives the page range", () => {
+    expect(summarizeRows(60, 60, 0, 20)).toEqual({ loaded: 60, matching: 60, filtered: false, from: 1, to: 20 });
+    expect(summarizeRows(60, 24, 1, 20)).toEqual({ loaded: 60, matching: 24, filtered: true, from: 21, to: 24 });
+    expect(summarizeRows(60, 0, 0, 20)).toEqual({ loaded: 60, matching: 0, filtered: true, from: 0, to: 0 });
+  });
+
+  it("moves back to the last page that exists when the rows shrink", () => {
+    expect(clampPageIndex(4, 30, 20)).toBe(1);
+    expect(clampPageIndex(1, 30, 20)).toBe(1);
+    expect(clampPageIndex(3, 0, 20)).toBe(0);
+    expect(clampPageIndex(-1, 30, 20)).toBe(0);
+  });
+});

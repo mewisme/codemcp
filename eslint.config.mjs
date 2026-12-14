@@ -13,5 +13,7 @@ export default tseslint.config(
       "no-console": "error",
     },
   },
+  // Vendored shadcn / Dice UI / registry source (see docs/development/webview-components.md): kept close to upstream, so only the rules it cannot satisfy are relaxed.
+  { files: ["extensions/codemcp/src/components/**", "extensions/codemcp/src/lib/data-table-*.ts", "extensions/codemcp/src/lib/headless.ts"], rules: { eqeqeq: ["error", "always", { null: "ignore" }], "@typescript-eslint/no-unused-vars": "off", "@typescript-eslint/no-empty-object-type": "off", "no-console": "off" } },
   { files: ["scripts/**/*.mjs", "integration-tests/**/*.{js,cjs,mjs}"], languageOptions: { globals: { process: "readonly", console: "readonly", Buffer: "readonly", setTimeout: "readonly", clearTimeout: "readonly", URL: "readonly", URLSearchParams: "readonly", WebSocket: "readonly", require: "readonly", module: "readonly", __dirname: "readonly", exports: "writable" } }, rules: { "no-console": "off", "@typescript-eslint/no-require-imports": "off" } },
 );
