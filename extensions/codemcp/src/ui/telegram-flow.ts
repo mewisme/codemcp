@@ -16,7 +16,7 @@ import {
   BOTFATHER_URL, CAPABILITY_ID, clockText, displayName, localToUtcMin, utcToLocalMin, isAllowedExternal, isBotLanguage, isLevel, isMode, isRole, shownText, telegramError, USER_ID,
   type AccountView, type FeatureView, type NotifyLevel, type NotifyMode, type PairingView, type Role, type TelegramClient,
 } from "./telegram.js";
-import { roleLabel, telegramBadge, capabilityLabel, eventLabel } from "./presentation/telegram-page.js";
+import { roleLabel, telegramBadge, capabilityLabel, eventLabel, reasonLabel } from "./presentation/telegram-page.js";
 import { tr } from "../i18n.js";
 
 export interface TelegramFlowUi {
@@ -69,7 +69,7 @@ async function featureOf(d: TelegramFlowDeps, id: string): Promise<FeatureView> 
   await d.refresh(["telegramFeatures"]);
   const f = d.state().telegramFeatures?.features.find((x) => x.id === id);
   if (!f) throw new Error(tr("The gateway does not list that feature."));
-  if (!f.supported) throw new Error(f.unsupportedReason !== undefined ? tr("That feature is not available: {0}", shownText(f.unsupportedReason, 160)) : tr("That feature is not available yet."));
+  if (!f.supported) throw new Error(f.unsupportedReason !== undefined ? tr("That feature is not available: {0}", shownText(reasonLabel(f.id, f.unsupportedReason, f.unsupportedReason), 160)) : tr("That feature is not available yet."));
   return f;
 }
 

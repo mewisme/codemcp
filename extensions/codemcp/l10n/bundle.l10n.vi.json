@@ -2642,5 +2642,11 @@
   "Connection states": "Trạng thái kết nối",
   "Recent tool calls (names and outcomes)": "Lệnh gọi công cụ gần đây (tên và kết quả)",
   "Usage counts": "Số liệu sử dụng",
-  "Cancel an agent": "Hủy một agent"
+  "Cancel an agent": "Hủy một agent",
+  "A CI run finished": "Một lượt chạy CI đã xong",
+  "No safe log adapter exists: logs can contain secrets and file content.": "Chưa có cách đọc nhật ký an toàn: nhật ký có thể chứa bí mật và nội dung tệp.",
+  "Starting an agent from a chat message needs an agent adapter that CodeMCP does not have.": "Khởi động agent từ một tin nhắn chat cần một bộ chuyển agent mà CodeMCP chưa có.",
+  "Remote tool execution needs a full-subject review that a chat message cannot show.": "Chạy công cụ từ xa cần xem lại toàn bộ nội dung yêu cầu, mà một tin nhắn chat không hiển thị hết được.",
+  "Approvals are decided in VS Code, where the complete request is shown.": "Phê duyệt được quyết định trong VS Code, nơi hiển thị đầy đủ yêu cầu.",
+  "CodeMCP has no CI event source.": "CodeMCP chưa có nguồn sự kiện CI."
 }

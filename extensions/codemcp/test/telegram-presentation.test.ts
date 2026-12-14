@@ -125,7 +125,7 @@ describe("what the page says", () => {
     expect(actions.map((b) => b.action)).toEqual(expect.arrayContaining(["telegram.account.toggleEnabled", "telegram.account.revoke", "telegram.account.toggleCapability"]));
     // Unsupported capabilities are listed with the reason and carry no switch.
     expect(actions.filter((b) => b.action === "telegram.account.toggleCapability").map((b) => b.target)).not.toContain("7000002:monitoring.logs");
-    expect(json).toContain("No safe adapter for logs yet.");
+    expect(json).toContain("No safe log adapter exists: logs can contain secrets and file content.");
   });
 
   it("features: groups, risks, unsupported ones without a switch, no group-chat toggle", () => {

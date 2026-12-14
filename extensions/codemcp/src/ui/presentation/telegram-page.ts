@@ -135,8 +135,19 @@ const EVENT_WORDS: Record<string, () => string> = {
   "gateway.connection": () => tr("The gateway connected or disconnected"),
   "agent.task": () => tr("A managed agent task changed state"),
   "security.notice": () => tr("Security notices"),
+  "ci.result": () => tr("A CI run finished"),
 };
 export const eventLabel = (id: string): string => EVENT_WORDS[id]?.() ?? plain(id, 40);
+
+// The gateway's reasons are English; the ones it is known to send are shown in the editor's language.
+const REASON_WORDS: Record<string, () => string> = {
+  "monitoring.logs": () => tr("No safe log adapter exists: logs can contain secrets and file content."),
+  "agents.start": () => tr("Starting an agent from a chat message needs an agent adapter that CodeMCP does not have."),
+  "tools.execute": () => tr("Remote tool execution needs a full-subject review that a chat message cannot show."),
+  "approvals.decide": () => tr("Approvals are decided in VS Code, where the complete request is shown."),
+  "ci.result": () => tr("CodeMCP has no CI event source."),
+};
+export const reasonLabel = (id: string, reason: string | undefined, fallback: string): string => REASON_WORDS[id]?.() ?? reason ?? fallback;
 
 const GROUP_WORDS: Record<FeatureView["group"], () => string> = {
   basic: () => tr("Basic"),
@@ -317,7 +328,7 @@ function capabilityRows(a: AccountView, features: FeatureView[]): GridRow[] {
     const cells = [
       { text: capabilityLabel(f.id), strong: true },
       !f.supported ? { text: tr("Unavailable"), icon: "circle-slash", tone: "neutral" as const } : effective ? { text: tr("Allowed"), icon: "pass", tone: "ok" as const } : { text: tr("Not allowed"), icon: "circle-outline", tone: "neutral" as const },
-      { text: !f.supported ? plain(f.unsupportedReason ?? tr("Not supported yet."), 120) : !f.enabled ? tr("{0} · the feature is off in Features", src) : src },
+      { text: !f.supported ? plain(reasonLabel(f.id, f.unsupportedReason, tr("Not supported yet.")), 120) : !f.enabled ? tr("{0} · the feature is off in Features", src) : src },
     ];
     if (!f.supported) return { id: `cap.${a.userId}.${f.id}`, cells };
     return { id: `cap.${a.userId}.${f.id}`, cells, actions: [{ label: effective ? tr("Deny") : tr("Allow"), icon: effective ? "circle-slash" : "check", action: "telegram.account.toggleCapability", target: `${a.userId}:${f.id}` }] };
@@ -371,7 +382,7 @@ function featureRows(list: FeatureView[], roles: Record<Role, string[]>): GridRo
       { text: f.command !== undefined ? plain(f.command, 40) : tr("none") },
       { text: RISK_WORDS[f.risk](), tone: f.risk === "safe" ? "neutral" as const : "warn" as const },
       !f.supported ? { text: tr("Unavailable"), icon: "circle-slash", tone: "neutral" as const } : f.enabled ? { text: tr("On"), icon: "pass", tone: "ok" as const } : { text: tr("Off"), icon: "circle-outline", tone: "neutral" as const },
-      { text: !f.supported ? plain(f.unsupportedReason ?? tr("Not supported yet."), 160) : allowed.length > 0 ? tr("Roles: {0}", allowed.join(", ")) : tr("No role may use it yet") },
+      { text: !f.supported ? plain(reasonLabel(f.id, f.unsupportedReason, tr("Not supported yet.")), 160) : allowed.length > 0 ? tr("Roles: {0}", allowed.join(", ")) : tr("No role may use it yet") },
     ];
     if (!f.supported) return { id: `feature.${f.id}`, cells };
     return { id: `feature.${f.id}`, cells, actions: [{ label: f.enabled ? tr("Turn off") : tr("Turn on…"), icon: f.enabled ? "debug-stop" : "play", action: "telegram.feature.toggle", target: f.id }] };
@@ -414,7 +425,7 @@ function eventRows(accountId: string, st: UiState, events: Record<string, boolea
     const cells = [
       { text: eventLabel(c.id), strong: true },
       !c.supported ? { text: tr("Unavailable"), icon: "circle-slash", tone: "neutral" as const } : on ? { text: tr("On"), icon: "pass", tone: "ok" as const } : { text: tr("Off"), icon: "circle-outline", tone: "neutral" as const },
-      { text: !c.supported ? plain(c.unsupportedReason ?? tr("No source for this yet."), 160) : c.security ? tr("Security notice") : "" },
+      { text: !c.supported ? plain(reasonLabel(c.id, c.unsupportedReason, tr("No source for this yet.")), 160) : c.security ? tr("Security notice") : "" },
     ];
     if (!c.supported) return { id: `event.${accountId}.${c.id}`, cells };
     return { id: `event.${accountId}.${c.id}`, cells, actions: [{ label: on ? tr("Turn off") : tr("Turn on"), icon: on ? "bell-slash" : "bell", action: "telegram.notify.toggleEvent", target: `${accountId}:${c.id}` }] };
