@@ -119,12 +119,18 @@ const CAPABILITY_WORDS: Record<string, () => string> = {
   "monitoring.workspace": () => tr("Active workspace"),
   "monitoring.agents": () => tr("Agents and tasks"),
   "monitoring.operations": () => tr("Operations"),
-  "monitoring.logs": () => tr("Logs"),
+  "monitoring.logs": () => tr("Call history with masked input and output"),
+  "monitoring.permissions": () => tr("Permission mode (read only)"),
+  "monitoring.browser": () => tr("Browser backends and sessions"),
+  "monitoring.providers": () => tr("Provider sign-in states"),
   "approvals.list": () => tr("Pending approvals (names only)"),
   "operations.stop": () => tr("Stop an operation"),
+  "browser.control": () => tr("Test the browser and close its sessions"),
+  "providers.control": () => tr("Verify or disconnect a provider sign-in"),
+  "workspace.release": () => tr("Release the active workspace"),
   "agents.start": () => tr("Start an agent"),
   "tools.execute": () => tr("Run a tool"),
-  "approvals.decide": () => tr("Decide approvals"),
+  "approvals.decide": () => tr("Decide approvals (allowed only for requests shown completely)"),
 };
 export const capabilityLabel = (id: string): string => CAPABILITY_WORDS[id]?.() ?? plain(id, 40);
 
@@ -141,10 +147,8 @@ export const eventLabel = (id: string): string => EVENT_WORDS[id]?.() ?? plain(i
 
 // The gateway's reasons are English; the ones it is known to send are shown in the editor's language.
 const REASON_WORDS: Record<string, () => string> = {
-  "monitoring.logs": () => tr("No safe log adapter exists: logs can contain secrets and file content."),
   "agents.start": () => tr("Starting an agent from a chat message needs an agent adapter that CodeMCP does not have."),
   "tools.execute": () => tr("Remote tool execution needs a full-subject review that a chat message cannot show."),
-  "approvals.decide": () => tr("Approvals are decided in VS Code, where the complete request is shown."),
   "ci.result": () => tr("CodeMCP has no CI event source."),
 };
 export const reasonLabel = (id: string, reason: string | undefined, fallback: string): string => REASON_WORDS[id]?.() ?? reason ?? fallback;

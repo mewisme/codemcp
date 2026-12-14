@@ -124,8 +124,8 @@ describe("what the page says", () => {
     expect(actions.filter((b) => b.action === "telegram.account.setRole").map((b) => b.target)).toEqual(["7000002:owner", "7000002:operator", "7000002:viewer"]);
     expect(actions.map((b) => b.action)).toEqual(expect.arrayContaining(["telegram.account.toggleEnabled", "telegram.account.revoke", "telegram.account.toggleCapability"]));
     // Unsupported capabilities are listed with the reason and carry no switch.
-    expect(actions.filter((b) => b.action === "telegram.account.toggleCapability").map((b) => b.target)).not.toContain("7000002:monitoring.logs");
-    expect(json).toContain("No safe log adapter exists: logs can contain secrets and file content.");
+    expect(actions.filter((b) => b.action === "telegram.account.toggleCapability").map((b) => b.target)).not.toContain("7000002:tools.execute");
+    expect(json).toContain("Remote tool execution needs a full-subject review that a chat message cannot show.");
   });
 
   it("features: groups, risks, unsupported ones without a switch, no group-chat toggle", () => {
@@ -133,7 +133,7 @@ describe("what the page says", () => {
     const json = JSON.stringify(p);
     const toggles = buttonsIn(p.blocks).filter((b) => b.action === "telegram.feature.toggle").map((b) => b.target);
     expect(toggles).toEqual(["telegram.help", "monitoring.status", "approvals.list", "operations.stop"]);
-    expect(toggles).not.toContain("monitoring.logs");
+    expect(toggles).not.toContain("tools.execute");
     expect(json).toContain("Private chats with your bot only");
     expect(json).toContain("there is no switch for them");
     expect(buttonsIn(p.blocks).some((b) => /group/i.test(`${b.label} ${b.target ?? ""}`))).toBe(false);
@@ -207,11 +207,11 @@ describe("what a page may ask for", () => {
     expect(k("tgAccountRole", "7000003:viewer")).toBe(false);
     expect(k("tgAccountRole", "operator")).toBe(false);
     expect(k("tgAccountCap", "7000002:monitoring.status")).toBe(true);
-    expect(k("tgAccountCap", "7000002:monitoring.logs")).toBe(false); // unsupported
+    expect(k("tgAccountCap", "7000002:tools.execute")).toBe(false); // unsupported
     expect(k("tgAccountCap", "7000002:tools.root")).toBe(false); // not in the features payload
     expect(k("tgAccountCap", "7000002:../x")).toBe(false);
     expect(k("tgFeature", "operations.stop")).toBe(true);
-    expect(k("tgFeature", "monitoring.logs")).toBe(false);
+    expect(k("tgFeature", "tools.execute")).toBe(false);
     expect(k("tgFeature", "made.up")).toBe(false);
     expect(k("tgNotifyEvent", "7000002:approval.pending")).toBe(true);
     expect(k("tgNotifyEvent", "7000002:agent.task")).toBe(false); // unsupported source
@@ -346,10 +346,10 @@ describe("the owner's flows", () => {
 
   it("refuses an unsupported or unlisted feature and capability before the gateway hears of it", async () => {
     const r = flowRig();
-    await expect(toggleFeature(r.d, "monitoring.logs")).rejects.toThrow(/not available/);
+    await expect(toggleFeature(r.d, "tools.execute")).rejects.toThrow(/not available/);
     await expect(toggleFeature(r.d, "made.up")).rejects.toThrow(/does not list/);
     await expect(toggleFeature(r.d, "NOT A FEATURE")).rejects.toThrow();
-    await expect(toggleCapability(r.d, "7000002:monitoring.logs")).rejects.toThrow(/not available/);
+    await expect(toggleCapability(r.d, "7000002:tools.execute")).rejects.toThrow(/not available/);
     await expect(toggleCapability(r.d, "7000002:made.up")).rejects.toThrow();
     await expect(toggleCapability(r.d, "7000099:monitoring.status")).rejects.toThrow(/no longer paired/);
     await expect(toggleCapability(r.d, "bogus")).rejects.toThrow();

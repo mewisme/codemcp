@@ -14,13 +14,13 @@ export const REQUEST = { requestId: "req-1", sessionId: "sess-1", identity: IDEN
 export const PAIRING = { sessionId: "sess-1", code: CODE, link: `https://t.me/codemcp_test_bot?start=${CODE}`, qrSvg: QR_SVG, createdAtMs: 9_990_000, expiresAtMs: 10_290_000, pending: 1 };
 export const ACCOUNT = {
   ...IDENTITY, userId: "7000002", chatId: "7000002", role: "viewer", status: "paired", pairedAtMs: 9_000_000, lastSeenAtMs: 9_900_000,
-  capabilities: { "telegram.help": true, "monitoring.status": true, "monitoring.logs": false }, overrides: { "monitoring.logs": false },
+  capabilities: { "telegram.help": true, "monitoring.status": true, "tools.execute": false }, overrides: { "tools.execute": false },
 };
 export const FEATURES = {
   features: [
     { id: "telegram.help", group: "basic", command: "/help", risk: "safe", supported: true, enabled: true },
     { id: "monitoring.status", group: "monitoring", command: "/status", risk: "safe", supported: true, enabled: true },
-    { id: "monitoring.logs", group: "monitoring", command: "/logs", risk: "sensitive", supported: false, unsupportedReason: "No safe adapter for logs yet.", enabled: false },
+    { id: "tools.execute", group: "future", command: "/execute", risk: "effectful", supported: false, unsupportedReason: "Remote tool execution needs a full-subject review that a chat message cannot show.", enabled: false },
     { id: "approvals.list", group: "monitoring", command: "/approvals", risk: "sensitive", supported: true, enabled: false },
     { id: "operations.stop", group: "remote", command: "/stop", risk: "effectful", supported: true, enabled: false },
   ],
