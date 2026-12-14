@@ -1314,7 +1314,11 @@ fn writer_loop(conn: Connection, rx: &Receiver<Msg>, sh: &Arc<Shared>) {
         })();
         match outcome {
             Ok(()) => {
-                *lock(&sh.last_error) = None;
+                // Keep the last storage error visible after a later successful flush:
+                // the dropped records cannot be recovered retroactively.
+                if sh.dropped.load(Ordering::Relaxed) == 0 {
+                    *lock(&sh.last_error) = None;
+                }
                 if let Some((seq, ..)) = pushed.last() {
                     sh.head
                         .fetch_max(u64::try_from(*seq).unwrap_or(0), Ordering::AcqRel);

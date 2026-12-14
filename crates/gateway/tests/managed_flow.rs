@@ -30,12 +30,16 @@ async fn flow(
     script["connector"] = json!("PC");
     fx.set(script);
     let mut opts = DriverOptions::for_test_origin(&fx.origin);
+    // Windows CI browser startup can exceed the default 20-second claim window.
+    let mut policy = fast_policy();
+    policy.claim_deadline = Duration::from_secs(90);
+    policy.absolute_ceiling = Duration::from_secs(180);
     opts.surface_timeout = Duration::from_secs(8);
     opts.submit_timeout = Duration::from_secs(3);
     let seams = codemcp_gateway::managed::Seams {
         driver_origin: Some(fx.origin.clone()),
         driver_options: Some(opts),
-        policy: Some(fast_policy()),
+        policy: Some(policy),
         ..Default::default()
     };
     let mut configure = json!({"adapter": "installed"});

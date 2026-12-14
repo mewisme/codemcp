@@ -544,9 +544,18 @@ async fn a_started_process_is_linked_to_its_call_and_the_call_ending_does_not_en
     w.register("/proj/a").await;
     w.activate().await;
     call(&mcp(&dir), "process_start", json!({"command": "sleep 100"})).await;
-    let l = settle(&w, 1).await;
+    let l = tokio::time::timeout(Duration::from_secs(10), async {
+        loop {
+            let l = settle(&w, 1).await;
+            if l["calls"][0]["status"] == "completed" {
+                break l;
+            }
+            tokio::time::sleep(Duration::from_millis(50)).await;
+        }
+    })
+    .await
+    .expect("process_start trace did not complete");
     let c = &l["calls"][0];
-    assert_eq!(c["status"], "completed");
     assert_eq!(c["resourceId"], "proc-1");
     g.shutdown().await;
 }
