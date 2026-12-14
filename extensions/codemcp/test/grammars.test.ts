@@ -1,7 +1,7 @@
 // The downloader's host policy runs offline; the real download of pinned assets is opt-in (CODEMCP_NET_TESTS=1).
 import { ChangeJournal } from "../src/workspace/changes.js";
 import { GitDraftStore } from "../src/workspace/drafts.js";
-import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { createRequire } from "node:module";
 import { tmpdir } from "node:os";
 import { dirname, join, resolve } from "node:path";
@@ -23,6 +23,7 @@ import { ProcessSupervisor } from "../src/workspace/processes.js";
 import { fakeEditor, uriOf } from "./support/fake-editor.js";
 
 const here = dirname(fileURLToPath(import.meta.url));
+const componentVersion = (JSON.parse(readFileSync(resolve(here, "..", "package.json"), "utf8")) as { version: string }).version;
 const net = process.env.CODEMCP_NET_TESTS === "1";
 
 describe("grammar downloader host policy", () => {
@@ -54,7 +55,7 @@ describe.skipIf(!net)("pinned grammar assets over the real network", () => {
   afterAll(() => { try { rmSync(base, { recursive: true, force: true }); } catch { /* still loaded */ } });
 
   it("downloads, verifies and installs a grammar on request, then searches with it", async () => {
-    const native = loadNative(resolve(here, ".."), join(base, "stage"), { componentVersion: "0.1.0", protocolVersion: PROTOCOL_VERSION }, { load: (f) => createRequire(import.meta.url)(f) as unknown, platform: process.platform, arch: process.arch }).api!;
+    const native = loadNative(resolve(here, ".."), join(base, "stage"), { componentVersion, protocolVersion: PROTOCOL_VERSION }, { load: (f) => createRequire(import.meta.url)(f) as unknown, platform: process.platform, arch: process.arch }).api!;
     native.astSetGrammarDir(join(base, "grammars"));
     const c = ctxFor(native);
     await expect(CATALOG["ast_search"]!.run({ pattern: "work($A)", path: "main.zig" }, c, env("ast_search"))).rejects.toMatchObject({ code: "UnsupportedCapability" });
