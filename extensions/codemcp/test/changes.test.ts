@@ -81,7 +81,12 @@ beforeAll(() => {
 afterAll(() => { try { rmSync(base, { recursive: true, force: true }); } catch { /* native may hold files */ } });
 beforeEach(() => {
   rmSync(repo, { recursive: true, force: true, maxRetries: 8, retryDelay: 100 });
-  cpSync(template, repo, { recursive: true });
+  for (let attempt = 0; ; attempt++) {
+    try { cpSync(template, repo, { recursive: true }); break; } catch (e) {
+      if (attempt >= 4 || (e as NodeJS.ErrnoException).code !== "ENOENT") throw e;
+      rmSync(repo, { recursive: true, force: true, maxRetries: 8, retryDelay: 100 });
+    }
+  }
   open.clear();
   plans.clear();
   drafts.clear();
