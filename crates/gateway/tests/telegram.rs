@@ -1199,8 +1199,17 @@ async fn pausing_silences_ordinary_notices_but_never_security_notices() {
     let page = r.message(111, page.message_id).unwrap();
     assert!(page.text.contains("Paused"), "{}", page.text);
     assert!(button(&page, "Resume").is_some());
+    // Anything queued before the pause (the welcome message) may still be in flight: let the chat go quiet first.
+    let mut before = r.texts_to(111).await.len();
+    loop {
+        tokio::time::sleep(Duration::from_millis(700)).await;
+        let now = r.texts_to(111).await.len();
+        if now == before {
+            break;
+        }
+        before = now;
+    }
     // An editor window appearing is an ordinary notice: it is held back while paused...
-    let before = r.texts_to(111).await.len();
     let w3 = Client::connect(&r.dir, "w3", ok_responder()).await;
     tokio::time::sleep(Duration::from_millis(1500)).await;
     assert_eq!(

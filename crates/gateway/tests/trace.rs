@@ -81,7 +81,11 @@ async fn list(w: &Client, extra: Value) -> Value {
 async fn settle(w: &Client, n: u64) -> Value {
     for _ in 0..100 {
         let l = list(w, json!({})).await;
-        if l["counts"]["running"] == 0 && l["total"].as_u64().unwrap_or(0) >= n {
+        // A call waiting for its approval is not counted as running, but it has not finished either.
+        let pending = l["calls"]
+            .as_array()
+            .is_some_and(|c| c.iter().any(|x| x["status"] == "awaiting_approval"));
+        if l["counts"]["running"] == 0 && !pending && l["total"].as_u64().unwrap_or(0) >= n {
             return l;
         }
         tokio::time::sleep(Duration::from_millis(50)).await;
