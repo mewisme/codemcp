@@ -956,6 +956,63 @@ impl Hub {
     }
 }
 
+/// What the Telegram `/operations` and `/stop` commands may show: the active workspace's short name, counts and
+/// sanitized one-line rows.
+pub(crate) struct TelegramOps {
+    pub workspace: String,
+    pub counts: Value,
+    pub items: Vec<Value>,
+}
+
+impl Hub {
+    /// Operations of the active workspace for Telegram, or `None` when no workspace is active.
+    pub(crate) async fn telegram_operations(self: &Arc<Self>) -> Option<TelegramOps> {
+        let s = self.scope().ok().filter(|s| s.active)?;
+        let (all, _) = self.all_views(&s, false).await.ok()?;
+        let counts = json!({
+            "running": all.iter().filter(|v| matches!(v["state"].as_str(), Some("running" | "pending" | "cancel_requested" | "terminating"))).count(),
+            "blocking": all.iter().filter(|v| v["blocking"] == true).count(),
+            "unknown": all.iter().filter(|v| v["state"] == "unknown").count(),
+        });
+        let items = all
+            .into_iter()
+            .map(|v| {
+                json!({
+                    "id": v["id"], "kind": v["kind"], "state": v["state"],
+                    "summary": v["summary"], "cancellable": v["cancellable"], "terminable": v["terminable"],
+                })
+            })
+            .collect();
+        Some(TelegramOps {
+            workspace: s.workspace,
+            counts,
+            items,
+        })
+    }
+
+    /// Stops one operation through the gateway's own operation authority (the holder window's scope). Returns the
+    /// state the operation reached.
+    pub(crate) async fn telegram_stop(self: &Arc<Self>, id: &str) -> Result<String, String> {
+        let holder = self
+            .scope()
+            .ok()
+            .filter(|s| s.active)
+            .and_then(|s| s.window)
+            .ok_or_else(|| "no workspace is active".to_owned())?;
+        let r = self
+            .operations_stop(&holder, &json!({"id": id}))
+            .await
+            .map_err(|e| e.message)?;
+        Ok(r["state"].as_str().unwrap_or("stopping").to_owned())
+    }
+
+    /// Short, path-free name of the active workspace and its activation number.
+    pub(crate) fn telegram_workspace(&self) -> Option<(String, i64)> {
+        let s = self.scope().ok().filter(|s| s.active)?;
+        Some((s.workspace, s.generation))
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

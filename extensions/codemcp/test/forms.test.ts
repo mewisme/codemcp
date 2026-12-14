@@ -31,7 +31,7 @@ function rig(): Rig {
   const confirms: string[] = [];
   const state: Rig["state"] = { trusted: true, confirm: true };
   const managed: Rig["managed"] = { settings: { connectorName: "CodeMCP", connectorAppId: "", adapter: "integrated", userDataDir: "", maxAgents: 1 }, patches: [] };
-  const secrets: Rig["secrets"] = { "openai.apiKey": { value: undefined, calls: [] }, "cloudflare.named.token": { value: undefined, calls: [] } };
+  const secrets: Rig["secrets"] = { "openai.apiKey": { value: undefined, calls: [] }, "cloudflare.named.token": { value: undefined, calls: [] }, "telegram.botToken": { value: undefined, calls: [] } };
   const port = (id: SecretId): SecretPort => ({
     configured: async () => (secrets[id].value ?? "") !== "",
     replace: async (v) => { secrets[id].calls.push("replace"); secrets[id].value = v; writes.push(`secret:${id}`); },
@@ -52,7 +52,7 @@ function rig(): Rig {
         if (value === undefined) user.delete(key); else user.set(key, value);
       },
     },
-    secrets: { "openai.apiKey": port("openai.apiKey"), "cloudflare.named.token": port("cloudflare.named.token") },
+    secrets: { "openai.apiKey": port("openai.apiKey"), "cloudflare.named.token": port("cloudflare.named.token"), "telegram.botToken": port("telegram.botToken") },
     managed: {
       read: () => managed.settings,
       apply: async (patch) => {
@@ -102,7 +102,7 @@ describe("form registry covers the manifest", () => {
     expect([all.length, all.filter((p) => p.deprecationMessage === undefined).length, all.filter((p) => p.deprecationMessage !== undefined).length]).toEqual([40, 37, 3]);
   });
   it("lists secrets as secrets only, under the existing storage ids", () => {
-    expect(FIELDS.filter((f) => f.kind === "secret").map((f) => [f.id, f.storage.kind === "secret" && f.storage.secret])).toEqual([["openai.apiKey", "openai.apiKey"], ["cloudflare.named.token", "cloudflare.named.token"]]);
+    expect(FIELDS.filter((f) => f.kind === "secret").map((f) => [f.id, f.storage.kind === "secret" && f.storage.secret])).toEqual([["openai.apiKey", "openai.apiKey"], ["telegram.botToken", "telegram.botToken"], ["cloudflare.named.token", "cloudflare.named.token"]]);
   });
 });
 

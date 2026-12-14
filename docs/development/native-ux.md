@@ -124,6 +124,18 @@ calls of its own, it uses the same `confirmPick` and notification helpers.
 | Authorized clients list, pending connection list, authentication mode (`flow.choose`) | Quick Pick | revoke is a chosen action followed by a confirmation | one line per client with identity, scopes and times | Native |
 | OAuth outcome and refusal messages (`flow.info` / `flow.warn`) | notification | no | outcome | Kept |
 
+## `src/ui/telegram-vscode.ts`
+
+Reuses the flow, Quick Pick confirmation and themed-page helpers of the OAuth and approval pages.
+
+| Purpose | Kind | Destructive | User is told | Decision |
+| --- | --- | --- | --- | --- |
+| Telegram pairing review (`createWebviewPanel`, opened at once; later requests queue behind the open one) | themed page | pairs an account | Telegram name, username, numeric user id, private chat id, language, request time, expiry and "Not available from Telegram" for the device; Deny is focused, Escape does nothing; closing, expiry or a lost gateway leaves the request pending (never approves, never denies) | Page |
+| Bot token, quiet hours (`showInputBox`) | Input Box | no | what the value is for; the token field is a password box and the token is never shown again | Input |
+| Remove token, revoke an account, regenerate a code with requests waiting, enable a sensitive or effectful feature (`confirmPick`) | Quick Pick | yes (the account or capability stops working or starts working) | what changes; Cancel is the default | QP |
+| Role and mode choices (`flow.choose`) | Quick Pick | no | one line per choice | Native |
+| Outcome and refusal messages (`flow.info` / `flow.warn`, `showErrorMessage` when a command fails) | notification | no | outcome, never the token or a pairing code | Kept |
+
 ## `src/ui/managed-vscode.ts`
 
 Reuses the OAuth Input Box, Quick Pick and notification helpers and adds one progress notification; it has no modal and no webview.

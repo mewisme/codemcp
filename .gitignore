@@ -11,6 +11,7 @@ extensions/codemcp/bin/
 extensions/codemcp/native/
 dist-vsix/
 extensions/codemcp/media/codicons/
+.vitest/
 
 # persistent development Chrome profile (ChatGPT/Claude sessions): sensitive, never commit
 .local/chrome/

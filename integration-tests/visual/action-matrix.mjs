@@ -10,7 +10,7 @@ const locale = arg("--locale", "vi");
 const theme = arg("--theme", "dark");
 const out = arg("--out", ".local/ui-action-matrix-" + locale);
 mkdirSync(out, { recursive: true });
-const ROUTES = ["overview", "operations", "permissions", "connections", "authentication", "agents", "managed", "providers", "browser", "diagnostics", "about", "settings", "runtimes", "tools.activity", "tools.reviews", "tools.changes", "tools.capabilities", "tools.skills", "tools.memory"];
+const ROUTES = ["overview", "operations", "permissions", "connections", "authentication", "agents", "managed", "providers", "browser", "telegram", "diagnostics", "about", "settings", "runtimes", "tools.activity", "tools.reviews", "tools.changes", "tools.capabilities", "tools.skills", "tools.memory"];
 const assert = (ok, why) => { if (!ok) throw new Error(why); };
 const long = locale === "vi"
   ? "Lưu các thay đổi và kiểm tra trạng thái tất cả công cụ của không gian làm việc hiện tại"

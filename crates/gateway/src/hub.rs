@@ -30,6 +30,51 @@ pub(crate) struct Inner {
     pending: HashMap<String, Pending>,
 }
 
+/// Connected windows, oldest connection first.
+impl Hub {
+    fn window_order(&self) -> Vec<String> {
+        let g = self.lock();
+        let mut v: Vec<(&String, u64)> = g.conns.iter().map(|(w, c)| (w, c.id)).collect();
+        v.sort_by_key(|(_, id)| *id);
+        v.into_iter().map(|(w, _)| w.clone()).collect()
+    }
+
+    /// Number of connected editor windows.
+    pub(crate) fn telegram_window_count(&self) -> usize {
+        self.lock().conns.len()
+    }
+
+    /// The window that auto-opens pairing reviews: the one holding the workspace, else the oldest connection.
+    pub(crate) fn telegram_review_window(&self) -> Option<String> {
+        let order = self.window_order();
+        let holder = self
+            .lease()
+            .ok()
+            .filter(|l| l.state == State::Active)
+            .and_then(|l| l.window_id)
+            .filter(|w| order.contains(w));
+        holder.or_else(|| order.into_iter().next())
+    }
+
+    /// Sends an event to every connected window; a window that cannot take it loses its connection (it
+    /// reconnects and refetches).
+    pub(crate) fn broadcast_event(&self, method: &str, payload: &Value) {
+        let Ok(line) = Envelope::event("e0", method, payload.clone()).encode() else {
+            return;
+        };
+        let mut g = self.lock();
+        let dead: Vec<String> = g
+            .conns
+            .iter()
+            .filter(|(_, c)| c.tx.try_send(line.clone()).is_err())
+            .map(|(w, _)| w.clone())
+            .collect();
+        for w in dead {
+            g.conns.remove(&w);
+        }
+    }
+}
+
 /// Shared gateway state.
 pub struct Hub {
     inner: Mutex<Inner>,
@@ -63,6 +108,7 @@ pub struct Hub {
     cloudflare: std::sync::OnceLock<Arc<crate::cloudflare::CloudflareManager>>,
     local_http: std::sync::OnceLock<Arc<crate::local_http::LocalHttpService>>,
     pub(crate) oauth: std::sync::OnceLock<Arc<crate::oauth_manager::OAuthManager>>,
+    pub(crate) telegram: std::sync::OnceLock<Arc<crate::telegram::TelegramManager>>,
     pub(crate) managed: std::sync::OnceLock<Arc<crate::managed::ManagedRuntime>>,
     /// Runtime-only: the loopback endpoint accepts requests without a bearer token (never persisted).
     pub(crate) local_none: Arc<std::sync::atomic::AtomicBool>,
@@ -215,6 +261,7 @@ impl Hub {
             cloudflare: std::sync::OnceLock::new(),
             local_http: std::sync::OnceLock::new(),
             oauth: std::sync::OnceLock::new(),
+            telegram: std::sync::OnceLock::new(),
             managed: std::sync::OnceLock::new(),
             local_none: Arc::new(std::sync::atomic::AtomicBool::new(false)),
         });
@@ -375,6 +422,7 @@ impl Hub {
             "localhttp.status" => self.local_http().map(|l| l.status()),
             m if m.starts_with("tunnel.cloudflare.") => self.cloudflare_call(m, &req.payload).await,
             m if m.starts_with("oauth.") => self.oauth_call(m, &req.payload).await,
+            m if m.starts_with("telegram.") => self.telegram_call(window, m, &req.payload).await,
             "ingress.setLocalAuth" => self.set_local_auth(&req.payload).await,
             m if m.starts_with("managed.") || m.starts_with("agents.managed.") => {
                 self.managed_call(window, m, &req.payload).await

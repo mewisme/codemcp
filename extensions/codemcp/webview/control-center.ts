@@ -78,10 +78,11 @@ function grid(b: Extract<Block, { t: "grid" }>): Node {
     const rowHeader = h("th", { scope: "row" }, r.select !== undefined
       ? (() => { const sel = r.select; const l = h("button", { type: "button", class: "link", title: first?.text ?? sel.label, "data-key": keyOf(sel), "aria-current": r.selected === true ? "true" : undefined }, first?.text ?? sel.label); l.addEventListener("click", () => press(sel)); return l; })()
       : first ? cellOf(first) : undefined);
-    const cells = r.cells.slice(1).map((c, i) => h("td", { class: b.highlightCol === i + 1 ? "current" : undefined }, cellOf(c)));
+    // A compact table becomes a stack of labelled lines when the page is narrow: each cell carries its column name.
+    const cells = r.cells.slice(1).map((c, i) => h("td", { class: [b.highlightCol === i + 1 ? "current" : "", b.compact === true && c.text !== "" ? "labelled" : ""].filter((x) => x !== "").join(" ") || undefined, "data-label": b.compact === true && c.text !== "" ? b.head[i + 1] : undefined }, cellOf(c)));
     return h("tr", { class: r.selected === true ? "selected" : undefined, "data-id": r.id }, rowHeader, ...cells, withActions ? h("td", { class: "cell-actions" }, r.actions?.length ? h("div", { class: "table-row-actions" }, ...r.actions.map(button)) : undefined) : undefined);
   });
-  return h("div", { class: "table-wrap", role: "region", tabindex: "0", "aria-label": b.label }, h("table", {}, h("caption", { class: "sr-only" }, b.label), h("thead", {}, head), h("tbody", {}, ...rows)));
+  return h("div", { class: b.compact === true ? "table-wrap compact" : "table-wrap", role: "region", tabindex: "0", "aria-label": b.label }, h("table", {}, h("caption", { class: "sr-only" }, b.label), h("thead", {}, head), h("tbody", {}, ...rows)));
 }
 
 /** Real radio buttons in a fieldset: arrow keys move and select, Tab leaves the group. A choice is sent at once (it is not debounced like a button). */
@@ -114,8 +115,31 @@ function copyRow(b: Extract<Block, { t: "copy" }>): Node {
     };
     if (navigator.clipboard) navigator.clipboard.writeText(b.text).then(done, fallback); else fallback();
   });
-  return h("div", { class: "copyrow" }, h("span", { class: "copy-label" }, b.label), h("div", { class: "copyrow-controls" }, h("code", { class: "copy-text" }, b.text), btn));
+  // A bearer value is drawn for the person to read or type, but a screen reader is not made to spell it out: Copy is the way.
+  const text = h("code", { class: "copy-text", "aria-hidden": b.concealed === true ? "true" : undefined }, b.text);
+  return h("div", { class: "copyrow" }, h("span", { class: "copy-label" }, b.label), h("div", { class: "copyrow-controls" }, text, btn));
 }
+
+/** The host verified this is a plain QR picture; it is shown as an image (never inserted as markup). */
+function qr(b: Extract<Block, { t: "qr" }>): Node {
+  const src = `data:image/svg+xml;base64,${btoa(b.svg)}`;
+  return h("figure", { class: "qr" }, h("img", { class: "qr-img", src, alt: b.label, width: "224", height: "224" }));
+}
+
+/** Counted down by one timer for the whole page from an absolute time, so a redraw never restarts it. */
+const countdownText = (until: number): string => {
+  const s = Math.max(0, Math.ceil((until - Date.now()) / 1000));
+  return s === 0 ? tr("Expired") : s >= 60 ? tr("{0} min {1} s", Math.floor(s / 60), String(s % 60).padStart(2, "0")) : tr("{0} s", s);
+};
+function countdown(b: Extract<Block, { t: "countdown" }>): Node {
+  return h("p", { class: "text countdown-row" }, h("span", { class: "copy-label" }, b.label), " ", h("strong", { class: "countdown", "data-expires": String(Math.trunc(b.expiresAtMs)), role: "timer" }, countdownText(b.expiresAtMs)));
+}
+setInterval(() => {
+  for (const el of document.querySelectorAll<HTMLElement>(".countdown[data-expires]")) {
+    const text = countdownText(Number(el.dataset["expires"] ?? "0"));
+    if (el.textContent !== text) el.textContent = text;
+  }
+}, 1000);
 
 function render(b: Block): Node {
   switch (b.t) {
@@ -164,6 +188,8 @@ function render(b: Block): Node {
     case "grid": return grid(b);
     case "form": return renderForm(b.form);
     case "copy": return copyRow(b);
+    case "qr": return qr(b);
+    case "countdown": return countdown(b);
     case "radios": return radios(b);
     case "search": {
       const input = h("input", { type: "search", id: "filter", class: "search", value: b.value, "data-key": "search", autocomplete: "off", spellcheck: "false" });

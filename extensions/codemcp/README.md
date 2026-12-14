@@ -167,6 +167,7 @@ Everything else is in the Control Center and the Settings editor under **CodeMCP
 - [Quick start](https://github.com/mewisme/codemcp/blob/vscode/docs/getting-started/quick-start.md)
 - [Tool catalogue and approvals](https://github.com/mewisme/codemcp/blob/vscode/docs/reference/tools.md)
 - [Connections: local HTTP, OpenAI tunnel, Cloudflare, OAuth](https://github.com/mewisme/codemcp/blob/vscode/docs/connections/overview.md)
+- [Telegram integration (private bot chat, opt-in)](https://github.com/mewisme/codemcp/blob/vscode/docs/integrations/telegram.md)
 - [Permissions and operations](https://github.com/mewisme/codemcp/blob/vscode/docs/guides/permissions-and-operations.md)
 - [Security model](https://github.com/mewisme/codemcp/blob/vscode/docs/concepts/security.md)
 - [Configuration reference](https://github.com/mewisme/codemcp/blob/vscode/docs/reference/configuration.md)

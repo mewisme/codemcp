@@ -55,13 +55,17 @@ export type Block =
   | { t: "pre"; label: string; text: string }
   | { t: "terms"; items: { term: string; text: string }[] }
   | { t: "table"; label: string; head: string[]; rows: (string | Cell)[][] }
-  | { t: "grid"; label: string; head: string[]; rows: GridRow[]; /** Index of the column to emphasise (the current one). */ highlightCol?: number; empty?: { title: string; text: string } }
+  | { t: "grid"; label: string; head: string[]; rows: GridRow[]; /** Index of the column to emphasise (the current one). */ highlightCol?: number; empty?: { title: string; text: string }; /** Columns shrink and wrap to the width of the page instead of the table scrolling sideways: for short tables whose last column holds the controls. */ compact?: boolean }
   | { t: "radios"; label: string; hint?: string; action: ActionId; items: { id: string; label: string; text: string; checked: boolean }[] }
   | { t: "search"; label: string; value: string }
   /** An editable form the host described (values, constraints, where each value comes from); never carries a secret value. */
   | { t: "form"; form: ResolvedForm }
   /** A short non-secret value with a Copy button (a hostname, an example address). */
-  | { t: "copy"; label: string; text: string }
+  | { t: "copy"; label: string; text: string; /** A bearer value (a pairing code): drawn but not read aloud by default, copyable with the button. */ concealed?: boolean }
+  /** A picture of a QR code as the host verified it (plain svg only); the page shows it as an image, never as markup. */
+  | { t: "qr"; label: string; svg: string }
+  /** A live "expires in" text counted down by the page from an absolute time. */
+  | { t: "countdown"; label: string; expiresAtMs: number }
   | { t: "tabs"; label: string; items: { label: string; route: Route; active: boolean }[] };
 
 export interface NavItem { route: Route; label: string; icon: string; active: boolean; badge?: number; badgeLabel?: string }

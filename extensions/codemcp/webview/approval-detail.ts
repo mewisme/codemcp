@@ -1,8 +1,10 @@
-// The only script of the approval page and the OAuth consent page. The page it runs in says which it is (`data-page`) and each
-// mode refuses the other's messages:
+// The only script of the approval page, the OAuth consent page and the Telegram pairing review page. The page it runs in says
+// which it is (`data-page`) and each mode refuses the other's messages:
 //   - approval: posts exactly `{type:"decide", choice}` (allowOnce | allowSession | deny) and, for the "Open in Editor" and
 //     "Open Diff" buttons, exactly `{type:"openPreview", previewId}`, which opens a read-only document and decides nothing;
-//   - consent: posts exactly `{type:"decide", choice, scopes}` (approve | deny); it has no preview.
+//   - consent: posts exactly `{type:"decide", choice, scopes}` (approve | deny); it has no preview;
+//   - telegram review: posts exactly `{type:"decide", choice}` (approve | deny); it has no preview, and Escape decides nothing
+//     (closing a pairing review leaves the request pending; only the Deny button denies it).
 // The extension host decides whether a message counts. The page holds no data of its own and shows a countdown that the host
 // does not rely on.
 import { tr } from "./i18n.js";
@@ -11,15 +13,16 @@ type Outgoing = { type: "decide"; choice: Choice; scopes?: string[] } | { type: 
 declare function acquireVsCodeApi(): { postMessage(m: Outgoing): void };
 const api = acquireVsCodeApi();
 const consent = document.body.dataset["page"] === "oauth-consent";
+const telegram = document.body.dataset["page"] === "telegram-review";
 const boxes = [...document.querySelectorAll<HTMLInputElement>("input[data-scope]")];
 const approve = document.getElementById("approve");
-const choices: readonly string[] = consent ? ["approve", "deny"] : ["allowOnce", "allowSession", "deny"];
+const choices: readonly string[] = consent || telegram ? ["approve", "deny"] : ["allowOnce", "allowSession", "deny"];
 let sent = false;
 let expired = false;
 
 function decide(choice: Choice): void {
   if (sent || !choices.includes(choice)) return;
-  if (choice === "approve" && (expired || !boxes.some((b) => b.checked))) return;
+  if (choice === "approve" && (expired || (consent && !boxes.some((b) => b.checked)))) return;
   if ((choice === "allowOnce" || choice === "allowSession") && expired) return;
   sent = true;
   const scopes = choice === "approve" ? boxes.filter((b) => b.checked).map((b) => b.dataset["scope"] ?? "") : [];
@@ -29,7 +32,7 @@ function decide(choice: Choice): void {
 }
 
 function syncApprove(): void {
-  if (approve instanceof HTMLButtonElement && !sent) approve.disabled = expired || !boxes.some((b) => b.checked);
+  if (approve instanceof HTMLButtonElement && !sent) approve.disabled = expired || (consent && !boxes.some((b) => b.checked));
 }
 
 for (const b of document.querySelectorAll<HTMLButtonElement>("button[data-choice]")) {
@@ -38,7 +41,7 @@ for (const b of document.querySelectorAll<HTMLButtonElement>("button[data-choice
     if (c === "allowOnce" || c === "allowSession" || c === "deny" || c === "approve") decide(c);
   });
 }
-if (!consent) {
+if (!consent && !telegram) {
   for (const b of document.querySelectorAll<HTMLButtonElement>("button[data-preview]")) {
     b.addEventListener("click", () => {
       const id = b.dataset["preview"] ?? "";
@@ -55,7 +58,7 @@ function syncControl(): void {
 for (const b of boxes) b.addEventListener("change", () => { syncControl(); syncApprove(); });
 syncControl();
 document.addEventListener("keydown", (e) => {
-  if (e.key === "Escape") decide("deny");
+  if (e.key === "Escape" && !telegram) decide("deny");
 });
 // The safe answer has the focus when the page opens.
 document.querySelector<HTMLButtonElement>("button[data-choice='deny']")?.focus();

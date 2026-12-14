@@ -17,6 +17,8 @@ import type { PresentationStore } from "./presentation/store.js";
 import { applyUi, knownTarget } from "./presentation/targets.js";
 import { FORM_OF_TAB, isConnTab } from "./presentation/connections-page.js";
 import { isAuthTab } from "./presentation/oauth-page.js";
+import { isTelegramTab } from "./presentation/telegram-page.js";
+import type { PairingView } from "./telegram.js";
 import { SETTINGS_FORMS } from "./presentation/settings-page.js";
 import type { FormHost } from "./forms/host.js";
 import { isStatusFilter, isTraceTab, type TraceFeed } from "./trace-feed.js";
@@ -35,6 +37,16 @@ export interface ControlCenterDeps {
   forms: FormHost;
   /** The live call history the Activity page shows; the page only asks it to select, filter, pause or page. */
   trace: TraceFeed;
+  /** The Telegram pairing code, which never enters the shared state: held only while the Pairing section is on screen. */
+  telegram: TelegramPairingSource;
+}
+
+/** Where the Pairing section gets the live code and its QR picture. */
+export interface TelegramPairingSource {
+  /** The live session as last fetched, or undefined (none, expired, or nobody is watching). */
+  pairing(): PairingView | undefined;
+  /** Starts keeping the session fresh; disposing the last hold drops it. */
+  watchPairing(): { dispose(): void };
 }
 
 export function pageHtml(webview: Pick<vscode.Webview, "cspSource" | "asWebviewUri">, uri: (...p: string[]) => vscode.Uri, nonce: string, lang = "en"): string {
@@ -43,7 +55,7 @@ export function pageHtml(webview: Pick<vscode.Webview, "cspSource" | "asWebviewU
   const actionLayoutCss = webview.asWebviewUri(uri("media", "action-layout.css"));
   const icons = webview.asWebviewUri(uri("media", "codicons", "codicon.css"));
   const js = webview.asWebviewUri(uri("dist", "webview", "control-center.js"));
-  const csp = [`default-src 'none'`, `style-src ${webview.cspSource}`, `font-src ${webview.cspSource}`, `script-src 'nonce-${nonce}'`, `img-src ${webview.cspSource}`, `form-action 'none'`, `base-uri 'none'`].join("; ");
+  const csp = [`default-src 'none'`, `style-src ${webview.cspSource}`, `font-src ${webview.cspSource}`, `script-src 'nonce-${nonce}'`, `img-src ${webview.cspSource} data:`, `form-action 'none'`, `base-uri 'none'`].join("; ");
   return `<!doctype html>
 <html lang="${escapeHtml(lang)}"><head><meta charset="utf-8"><meta http-equiv="Content-Security-Policy" content="${csp}"><meta name="viewport" content="width=device-width, initial-scale=1">
 <title>${escapeHtml(tr("CodeMCP Control Center"))}</title><link rel="stylesheet" href="${icons}"><link rel="stylesheet" href="${css}"><link rel="stylesheet" href="${unifiedCss}"><link rel="stylesheet" href="${actionLayoutCss}"></head>
@@ -61,6 +73,7 @@ export class ControlCenter implements vscode.Disposable, vscode.WebviewPanelSeri
   private watch: { set(t: ReturnType<typeof topicsFor>): void; dispose(): void } | undefined;
   private subs: vscode.Disposable[] = [];
   private pending: ReturnType<typeof setTimeout> | undefined;
+  private pairingHold: { dispose(): void } | undefined;
   private dropped = 0;
   private handled = 0;
   /** Posts run one at a time: a form is resolved asynchronously, and two redraws must never cross. */
@@ -75,6 +88,7 @@ export class ControlCenter implements vscode.Disposable, vscode.WebviewPanelSeri
     if (this.route === "managed" && typeof target === "string") this.selectManaged(target);
     if (this.route === "connections" && isConnTab(target)) this.view = { ...this.view, connTab: target };
     if (this.route === "authentication" && isAuthTab(target)) this.view = { ...this.view, authTab: target };
+    if (this.route === "telegram" && isTelegramTab(target)) this.view = { ...this.view, telegramTab: target };
     if (this.panel) {
       this.panel.reveal(undefined, false);
       this.show();
@@ -106,10 +120,11 @@ export class ControlCenter implements vscode.Disposable, vscode.WebviewPanelSeri
       dark: vscode.Uri.joinPath(this.d.extensionUri, "media", "codemcp-tab-dark.svg"),
     };
     panel.webview.html = pageHtml(panel.webview, (...p) => vscode.Uri.joinPath(this.d.extensionUri, ...p), randomBytes(16).toString("base64"), displayLanguage());
-    this.watch = this.d.store.watch(panel.visible ? topicsFor(this.route) : []);
+    this.watch = this.d.store.watch(panel.visible ? topicsFor(this.route, this.view) : []);
+    this.syncHold();
     this.subs.push(
       panel.webview.onDidReceiveMessage((raw: unknown) => { void this.onMessage(raw); }),
-      panel.onDidChangeViewState(() => { this.watch?.set(panel.visible ? topicsFor(this.route) : []); if (panel.visible) { void this.d.store.fetch(topicsFor(this.route)); this.post(true); } }),
+      panel.onDidChangeViewState(() => { this.watch?.set(panel.visible ? topicsFor(this.route, this.view) : []); this.syncHold(); if (panel.visible) { void this.d.store.fetch(topicsFor(this.route, this.view)); this.post(true); } }),
       panel.onDidDispose(() => this.release()),
       this.d.store.onDidChange(() => this.schedule()),
     );
@@ -120,6 +135,8 @@ export class ControlCenter implements vscode.Disposable, vscode.WebviewPanelSeri
     this.pending = undefined;
     this.watch?.dispose();
     this.watch = undefined;
+    this.pairingHold?.dispose();
+    this.pairingHold = undefined;
     for (const s of this.subs) s.dispose();
     this.subs = [];
     this.panel = undefined;
@@ -127,9 +144,17 @@ export class ControlCenter implements vscode.Disposable, vscode.WebviewPanelSeri
   }
 
   private show(): void {
-    this.watch?.set(topicsFor(this.route));
-    void this.d.store.fetch(topicsFor(this.route));
+    this.watch?.set(topicsFor(this.route, this.view));
+    this.syncHold();
+    void this.d.store.fetch(topicsFor(this.route, this.view));
     this.post(true);
+  }
+
+  /** The pairing code is fetched only while the Pairing section is on screen and visible; it is dropped the moment it is not. */
+  private syncHold(): void {
+    const needed = this.panel?.visible === true && this.route === "telegram" && this.view.telegramTab === "pairing";
+    if (needed && this.pairingHold === undefined) this.pairingHold = this.d.telegram.watchPairing();
+    else if (!needed && this.pairingHold !== undefined) { this.pairingHold.dispose(); this.pairingHold = undefined; }
   }
 
   /** Coalesces bursts of changes into one redraw. */
@@ -144,7 +169,7 @@ export class ControlCenter implements vscode.Disposable, vscode.WebviewPanelSeri
 
   /** The forms the current page shows, resolved now (values, origins, whether a secret is stored; never a secret value). */
   private async formsFor(route: Route, view: ViewState): Promise<Map<string, ResolvedForm>> {
-    const ids: string[] = route === "connections" ? [FORM_OF_TAB[view.connTab]].flatMap((x) => (x ? [x] : [])) : route === "settings" ? [...SETTINGS_FORMS] : route === "browser" ? ["settings.browser"] : route === "managed" ? ["managed.config"] : route === "runtimes" ? ["settings.runtimes"] : route === "providers" ? ["settings.providers"] : [];
+    const ids: string[] = route === "connections" ? [FORM_OF_TAB[view.connTab]].flatMap((x) => (x ? [x] : [])) : route === "settings" ? [...SETTINGS_FORMS] : route === "browser" ? ["settings.browser"] : route === "managed" ? ["managed.config"] : route === "runtimes" ? ["settings.runtimes"] : route === "providers" ? ["settings.providers"] : route === "telegram" && view.telegramTab === "overview" ? ["telegram.config"] : [];
     const out = new Map<string, ResolvedForm>();
     for (const id of ids) { const f = await this.d.forms.resolve(id, route === "settings" ? view.settingsQuery : ""); if (f) out.set(id, f); }
     return out;
@@ -159,7 +184,7 @@ export class ControlCenter implements vscode.Disposable, vscode.WebviewPanelSeri
     if (!panel?.visible) return;
     const st = this.d.store.state();
     const shell = shellOf(st, route);
-    const page = pageOf(route, st, view, forms);
+    const page = pageOf(route, st, view, forms, route === "telegram" && view.telegramTab === "pairing" ? { pairing: this.d.telegram.pairing() } : {});
     const sig = JSON.stringify([shell, page]);
     if (!force && sig === this.lastSig) return;
     this.lastSig = sig;
@@ -223,7 +248,7 @@ export class ControlCenter implements vscode.Disposable, vscode.WebviewPanelSeri
     const result = await this.d.forms.submit(m);
     // The result goes first, so the page settles its draft before the fresh values arrive.
     void this.panel?.webview.postMessage(result satisfies HostMessage);
-    await this.d.store.fetch(topicsFor(this.route)).catch(() => undefined);
+    await this.d.store.fetch(topicsFor(this.route, this.view)).catch(() => undefined);
     this.post(true);
   }
 
@@ -255,6 +280,12 @@ export class ControlCenter implements vscode.Disposable, vscode.WebviewPanelSeri
         if (spec.ui === "select-agent") this.route = "agents";
         if (spec.ui === "select-managed") { this.d.store.setManagedSelected(next.selectedManaged); await this.d.store.fetch(["managedDetail"]).catch(() => undefined); }
         if (spec.ui === "oauth-page") { this.d.store.setOAuthOffset(next.oauthOffset); await this.d.store.fetch(["oauthGrants"]).catch(() => undefined); }
+        if (spec.ui === "telegram-tab") { this.show(); return; }
+        if (spec.ui === "telegram-activity-page") {
+          const page = st.telegramActivity;
+          this.d.store.setTelegramBefore(target === "older" ? page?.nextBefore : undefined);
+          await this.d.store.fetch(["telegramActivity"]).catch(() => undefined);
+        }
         this.post(true);
       }
       else this.notice("error", tr("That item is no longer available."));
@@ -262,7 +293,7 @@ export class ControlCenter implements vscode.Disposable, vscode.WebviewPanelSeri
     }
     let arg: string | undefined;
     if ("target" in spec) {
-      if (!target || !knownTarget(spec.target, spec.command, target, st)) { this.notice("error", tr("That item is no longer available. The view was refreshed.")); void this.d.store.fetch(topicsFor(this.route)); return; }
+      if (!target || !knownTarget(spec.target, spec.command, target, st)) { this.notice("error", tr("That item is no longer available. The view was refreshed.")); void this.d.store.fetch(topicsFor(this.route, this.view)); return; }
       arg = target;
     }
     try {
@@ -270,7 +301,7 @@ export class ControlCenter implements vscode.Disposable, vscode.WebviewPanelSeri
     } catch (e) {
       this.notice("error", tr("Could not complete that: {0}", e instanceof Error ? e.message : tr("request failed")));
     }
-    await this.d.store.fetch(topicsFor(this.route)).catch(() => undefined);
+    await this.d.store.fetch(topicsFor(this.route, this.view)).catch(() => undefined);
     this.post(true);
   }
 

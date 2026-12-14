@@ -11,6 +11,7 @@ import { managedBlocks } from "./managed-page.js";
 import { traceExplorer } from "./activity-page.js";
 import { authenticationBlocks, oauthView, type AuthTab } from "./oauth-page.js";
 import { connectionsBlocks, type ConnTab } from "./connections-page.js";
+import { telegramBlocks, telegramTopics, type TelegramEphemeral, type TelegramTab } from "./telegram-page.js";
 import { settingsBlocks } from "./settings-page.js";
 import { runtimesBlocks } from "./runtimes-page.js";
 import { agentSummaries, approvalsWaiting, browserSummary, connectionSummaries, gatewaySummary, groupLabel, modeWords, nextAction, operationsView, policyView, providerSummaries, readiness, workspaceSummary, type AgentGroup, type AgentSummary, type Summary } from "./selectors.js";
@@ -34,8 +35,11 @@ export interface ViewState {
   connTab: ConnTab;
   /** Settings page: the search words. */
   settingsQuery: string;
+  /** Telegram page: the section being shown, and the activity type filter (`all` or a type present on the page). */
+  telegramTab: TelegramTab;
+  telegramActivityType: string;
 }
-export const freshView = (): ViewState => ({ agentFilter: "all", activityFilter: "", opKind: "all", opState: "all", oauthOffset: 0, authTab: "overview", connTab: "overview", settingsQuery: "" });
+export const freshView = (): ViewState => ({ agentFilter: "all", activityFilter: "", opKind: "all", opState: "all", oauthOffset: 0, authTab: "overview", connTab: "overview", settingsQuery: "", telegramTab: "overview", telegramActivityType: "all" });
 
 export function titleOf(route: Route): string {
   switch (route) {
@@ -50,6 +54,7 @@ export function titleOf(route: Route): string {
     case "managed": return tr("Managed Agents");
     case "providers": return tr("Providers");
     case "browser": return tr("Browser");
+    case "telegram": return tr("Telegram");
     case "diagnostics": return tr("Diagnostics");
     case "about": return tr("About");
     case "tools.activity": return tr("Activity & Approvals");
@@ -114,7 +119,7 @@ export function shellOf(st: UiState, route: Route): Shell {
     ],
     nav: [
       { label: tr("Core"), items: [item("overview", "home"), item("operations", "pulse", waiting, waiting === 1 ? tr("1 approval waiting") : tr("{0} approvals waiting", waiting)), item("permissions", "shield"), item("connections", "plug"), item("authentication", "key", oauthView(st).pending, oauthView(st).pending === 1 ? tr("1 OAuth connection awaiting approval") : tr("{0} OAuth connections awaiting approval", oauthView(st).pending))] },
-      { label: tr("Integrations"), items: [item("agents", "comment-discussion", needs, needs === 1 ? tr("1 needs you") : tr("{0} need you", needs)), item("managed", "robot"), item("providers", "account"), item("browser", "browser")] },
+      { label: tr("Integrations"), items: [item("agents", "comment-discussion", needs, needs === 1 ? tr("1 needs you") : tr("{0} need you", needs)), item("managed", "robot"), item("providers", "account"), item("browser", "browser"), item("telegram", "comment", st.telegram?.counts.pending, (st.telegram?.counts.pending ?? 0) === 1 ? tr("1 pairing request awaiting review") : tr("{0} pairing requests awaiting review", st.telegram?.counts.pending ?? 0))] },
       { label: tr("Advanced"), items: [item("settings", "settings-gear"), item("runtimes", "server-process"), item("tools.activity", "tools"), item("diagnostics", "debug-alt"), item("about", "info")] },
     ],
   };
@@ -456,7 +461,8 @@ function memory(st: UiState): Block[] {
   return blocks;
 }
 
-export function pageOf(route: Route, st: UiState, v: ViewState, forms: Forms = new Map()): Page {
+/** `eph` is what a page may show that never lives in the shared state (the Telegram pairing code): given only while that page is on screen. */
+export function pageOf(route: Route, st: UiState, v: ViewState, forms: Forms = new Map(), eph: TelegramEphemeral = {}): Page {
   const blocks: Block[] = (() => {
     switch (route) {
       case "overview": return overview(st);
@@ -466,6 +472,7 @@ export function pageOf(route: Route, st: UiState, v: ViewState, forms: Forms = n
       case "managed": return managedBlocks(st, v.selectedManaged, forms);
       case "providers": return providers(st, forms);
       case "browser": return browser(st, forms);
+      case "telegram": return telegramBlocks(st, v.telegramTab, forms, eph, v.telegramActivityType);
       case "connections": return connectionsBlocks(st, v.connTab, forms);
       case "authentication": return authenticationBlocks(st, v.authTab);
       case "settings": return settingsBlocks(v.settingsQuery, forms);
@@ -484,7 +491,7 @@ export function pageOf(route: Route, st: UiState, v: ViewState, forms: Forms = n
 }
 
 /** Which remote facts a page needs: the host fetches only these while it is shown. */
-export function topicsFor(route: Route): Topic[] {
+export function topicsFor(route: Route, v?: Pick<ViewState, "telegramTab">): Topic[] {
   switch (route) {
     case "overview": return ["agents", "providers", "info", "operations", "policy", "approvals"];
     case "operations": return ["operations", "approvals", "logs"];
@@ -493,6 +500,7 @@ export function topicsFor(route: Route): Topic[] {
     case "managed": return ["managed", "managedDetail"];
     case "providers": return ["providers"];
     case "browser": return ["providers"];
+    case "telegram": return telegramTopics(v?.telegramTab ?? "overview");
     case "connections": return ["info"];
     case "authentication": return ["info", "oauth", "oauthGrants"];
     case "settings": return [];

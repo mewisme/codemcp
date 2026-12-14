@@ -213,6 +213,15 @@ The gateway keeps a private, durable record of every tool call (input before any
   API-key, private-key, JWT patterns and release builds remap build paths.
 - The copied diagnostics keep their line structure but drop local paths, URL queries and token-like strings.
 
+## Telegram (opt-in, private chat only)
+
+- Off by default. The gateway only makes outbound HTTPS calls to the Bot API (long polling); no listener, webhook, Mini App or tunnel.
+- Only a plain message or button press from a human in their own private chat is accepted. Group, supergroup, channel, business, inline, edited, forwarded, bot-sent and sender-chat updates are dropped before any parsing and never answered.
+- Pairing is one bearer code (128 bits, five minutes, one use). A valid code only creates a pending request; a local Approve in an authenticated VS Code window, with a one-shot token bound to that request and that window, creates the account and consumes the code in one SQLite transaction. Deny is scoped to that code and user. Telegram does not reveal a device, IP or OS; none is shown or inferred.
+- The bot token lives in SecretStorage and gateway memory only. `telegram.*` administration is reachable only from an authenticated window; it is not a tool, resource or prompt and the eval bridge cannot call it.
+- Commands read metadata (no arguments, paths, logs, file content or approval subjects). Effectful capabilities are off by default, role-capped, re-checked at the moment of effect and never run `host.exec` directly. Telegram cannot change any setting.
+- Bot chats are not end-to-end encrypted: Telegram is an external destination. See [Telegram](../integrations/telegram.md).
+
 ## Revocation and deletion
 
 Removing a credential command deletes the secret; disabling a tunnel stops it; "Close All Browser Sessions" ends every

@@ -181,6 +181,9 @@
     flex-basis: 100%;
     width: 100%;
   }
+  /* A button with its reason underneath stacks as wide as the plain ones. */
+  .buttons.fluid-actions > .btn-wrap,
+  .actions:not(.form-actions) > .btn-wrap { max-width: 100%; }
 }
 @container form-footer-actions (max-width: 350px) {
   .form-actions > :is(.btn, .btn-wrap) {
@@ -192,6 +195,8 @@
 @media (max-width: 560px) {
   .buttons.fluid-actions > :is(.btn, .btn-wrap),
   .actions:not(.form-actions) > :is(.btn, .btn-wrap) { flex-basis: 100%; }
+  .buttons.fluid-actions > .btn-wrap,
+  .actions:not(.form-actions) > .btn-wrap { width: 100%; max-width: 100%; }
   .form-actions { display: grid; grid-template-columns: minmax(0, 1fr); }
   .form-actions > :is(.btn, .btn-wrap) { width: 100%; }
 }
@@ -293,3 +298,20 @@
 }
 /* Six-tab detail sections keep equal full-width cells unlike compact filter chips. */
 .detail-pane .filters[data-count="6"] > .chip { width: 100%; max-width: none; }
+/* A compact table fits the page: its cells wrap and the single control of a row keeps its own width instead of the two-slot grid. */
+.table-wrap.compact table { min-width: 0; width: 100%; }
+.table-wrap.compact :is(td, th) { padding: 8px 10px; vertical-align: top; }
+.table-wrap.compact .cell-actions { min-width: 0; width: 1%; white-space: nowrap; }
+.table-wrap.compact .table-row-actions { display: flex; width: auto; }
+.table-wrap.compact .table-row-actions > :is(.btn, .btn-wrap) { width: auto; }
+@media (max-width: 640px) {
+  .table-wrap.compact { overflow: visible; }
+  .table-wrap.compact :is(table, tbody, tr, td, th[scope="row"]) { display: block; width: auto; }
+  .table-wrap.compact thead { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); }
+  .table-wrap.compact tr { padding: 8px 10px; border-top: 1px solid var(--cm-line); }
+  .table-wrap.compact tr:first-child { border-top: 0; }
+  .table-wrap.compact :is(td, th) { padding: 2px 0; }
+  .table-wrap.compact td.labelled::before { content: attr(data-label) ": "; color: var(--vscode-descriptionForeground); }
+  .table-wrap.compact td.labelled .cell { display: inline-flex; vertical-align: top; }
+  .table-wrap.compact .cell-actions { width: auto; padding-top: 6px; }
+}

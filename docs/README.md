@@ -13,6 +13,12 @@ The [project README](../README.md) explains what CodeMCP is and how to install i
 | [Quick start](getting-started/quick-start.md) | Install, activate a workspace, connect a first client |
 | [Troubleshooting](troubleshooting.md) | Symptoms, causes and fixes |
 
+## Integrations
+
+| Document | Covers |
+| --- | --- |
+| [Telegram](integrations/telegram.md) · [Tiếng Việt](vi/integrations/telegram.md) | Private bot chat: BotFather setup, one-code pairing with local Approve/Deny, roles and permissions, notification privacy, token rotation, troubleshooting |
+
 ## Guides
 
 | Document | Covers |

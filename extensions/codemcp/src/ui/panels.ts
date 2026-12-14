@@ -20,7 +20,12 @@ import { isModeId, ROUTES, type ModeId } from "./presentation/actions.js";
 import { agentSummary, approvalsWaiting, modeWords, operationRow, operationsView, policyView, taskTitle } from "./presentation/selectors.js";
 import { agentRows, providerRows, workspaceRows, type Node } from "./presentation/sidebar.js";
 import { providerName } from "./presentation/copy.js";
-import { PresentationStore, TOPICS, type Topic } from "./presentation/store.js";
+import { PresentationStore, TELEGRAM_TOPICS, TOPICS, type Topic } from "./presentation/store.js";
+import type { TelegramClient } from "./telegram.js";
+import type { TelegramCredential } from "./telegram-credential.js";
+import type { PairingFeed } from "./telegram-pairing.js";
+import type { TelegramReview } from "./telegram-review.js";
+import { registerTelegramCommands, vscodeTelegramFlowUi } from "./telegram-vscode.js";
 import { runtimeAction, type RuntimesFlowDeps } from "./runtimes-flow.js";
 import type { RuntimeAction } from "../workspace/runtimes-facts.js";
 import { chooseMode, setMode, stopOperation, type Choice, type FlowDeps as OpsFlowDeps } from "./operations-flow.js";
@@ -40,6 +45,8 @@ export interface PanelDeps {
   /** The consent requests waiting in this window. */
   oauthConsent: OAuthConsent;
   features(): Features;
+  /** Telegram: the gateway client, the bot token, the live pairing code and the review pages of this window. */
+  telegram: { client: TelegramClient; credential: TelegramCredential; pairing: PairingFeed; review: TelegramReview };
   log(line: string): void;
   extensionUri: vscode.Uri;
   /** The editable forms of the Control Center (settings and secrets behind trusted ports). */
@@ -112,7 +119,7 @@ function idOf(arg: unknown): string | undefined {
 }
 
 /** Registers the three sidebar views, the Control Center and the commands behind both. */
-export function registerPanels(context: vscode.ExtensionContext, d: PanelDeps): { refresh(): void; model(name: string): Promise<unknown>; stats(): Record<string, number>; message(raw: unknown): Promise<unknown>; force: PresentationStore["force"]; ops: OpsFlowDeps; statusLines(): string[]; formsChanged(): void; managedSettings(): ManagedConfig | undefined; refreshManaged(): Promise<void> } {
+export function registerPanels(context: vscode.ExtensionContext, d: PanelDeps): { refresh(): void; model(name: string): Promise<unknown>; stats(): Record<string, number>; message(raw: unknown): Promise<unknown>; force: PresentationStore["force"]; ops: OpsFlowDeps; statusLines(): string[]; formsChanged(): void; telegramChanged(): void; pairingChanged(): void; managedSettings(): ManagedConfig | undefined; refreshManaged(): Promise<void> } {
   let pageHold: { dispose(): void } | undefined;
   const store = new PresentationStore({
     snapshot: d.snapshot,
@@ -139,7 +146,7 @@ export function registerPanels(context: vscode.ExtensionContext, d: PanelDeps): 
   const watch = store.watch([]);
   const syncWatch = (): void => { watch.set((Object.keys(trees) as Name[]).filter((n) => views[n].visible).flatMap((n) => SHOWS[n])); };
 
-  const center = new ControlCenter({ store, extensionUri: d.extensionUri, log: d.log, forms: d.forms, trace: d.trace, run: (command, ...args) => vscode.commands.executeCommand(command, ...args) });
+  const center = new ControlCenter({ store, extensionUri: d.extensionUri, log: d.log, forms: d.forms, trace: d.trace, telegram: { pairing: () => d.telegram.pairing.current(), watchPairing: () => d.telegram.pairing.watch() }, run: (command, ...args) => vscode.commands.executeCommand(command, ...args) });
   const redraw = (changed: ReadonlySet<Topic | "snapshot">): void => {
     for (const n of Object.keys(trees) as Name[]) if (changed.has("snapshot") || SHOWS[n].some((t) => changed.has(t))) trees[n].refresh();
     if (changed.has("agents")) { const rows = store.state().agents; if (rows) void closeFinishedChats({ gateway: d.gateway }, rows, closedChats); }
@@ -253,6 +260,17 @@ export function registerPanels(context: vscode.ExtensionContext, d: PanelDeps): 
     d.trace.onDidChange(() => store.noteTrace()),
     { dispose: () => { pageHold?.dispose(); pageHold = undefined; } },
     vscode.window.registerWebviewPanelSerializer(CONTROL_CENTER_TYPE, center),
+    ...registerTelegramCommands({
+      client: d.telegram.client,
+      credential: d.telegram.credential,
+      pairing: d.telegram.pairing,
+      review: d.telegram.review,
+      ui: vscodeTelegramFlowUi(),
+      state: () => store.state(),
+      refresh: (topics = TELEGRAM_TOPICS) => store.fetch(topics),
+      showPairing: () => center.open("telegram", "pairing"),
+      now: () => Date.now(),
+    }),
     ...Object.values(trees),
     ...Object.values(views),
     ...Object.values(views).map((v) => v.onDidChangeVisibility(() => { syncWatch(); for (const t of Object.values(trees)) t.refresh(); })),
@@ -414,6 +432,9 @@ export function registerPanels(context: vscode.ExtensionContext, d: PanelDeps): 
     stats: () => ({ watched: store.watchedTopics().size, ...Object.fromEntries(Object.entries(store.stats.byTopic).map(([k, v]) => [`fetched_${k}`, v])), fetches: store.stats.fetches, changes: store.stats.changes, redraws: Object.values(trees).reduce((n, t) => n + t.redraws, 0), topics: TOPICS.length, ...center.counters() }),
     message: (raw: unknown) => center.receive(raw),
     formsChanged: () => center.formsChanged(),
+    /** The gateway said Telegram facts changed, or the live code did: refetch what is on screen and redraw. */
+    telegramChanged: () => { const shown = [...store.watchedTopics()].filter((t) => TELEGRAM_TOPICS.includes(t)); if (shown.length > 0) void store.fetch(shown).catch(() => undefined); },
+    pairingChanged: () => store.notePairing(),
     managedSettings: () => store.state().managed?.config,
     refreshManaged: () => store.fetch(["managed"]),
     force: (patch) => store.force(patch),

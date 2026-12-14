@@ -28,6 +28,7 @@ pub mod policy;
 pub mod providers;
 pub mod resources;
 pub mod run;
+pub mod telegram;
 pub mod tools;
 pub mod trace;
 pub mod tunnel;

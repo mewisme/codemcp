@@ -15,7 +15,8 @@ CodeMCP **không ghi trạng thái riêng của nó vào repository**. Mọi sta
 | Change journal | RAM của workspace host | Salted digest/author theo dòng edit; mất khi activation kết thúc |
 | Stored output | `globalStorage/.../scratch/artifacts/host-<random>/` trên workspace host | Output masked, quyền file 0600/dir 0700, tối đa 8 MiB/file, 64 MiB tổng, 1 giờ; xóa khi activation/host kết thúc, dọn thư mục crash sau 24h |
 | AST cache | RAM workspace host | Tối đa 64 parse và khoảng 64 MiB, reset theo activation |
-| Secrets (OpenAI key, Cloudflare token) | SecretStorage của editor trên máy UI local | Không lưu settings/logs/file |
+| Telegram | `telegram.db` (SQLite, WAL) trong thư mục state: cài đặt, tài khoản đã ghép (id dạng số, tên hiển thị, vai trò), quyền từng tài khoản, tùy chọn thông báo, phiên ghép đôi (chỉ băm SHA-256 của mã), con trỏ poll, outbox có giới hạn (tóm tắt đã làm sạch, tối đa 500 dòng, xóa sau một ngày) và nhật ký hoạt động có giới hạn | chỉ có khi đã dùng Telegram; không bao giờ chứa token bot, mã ghép đôi hay nội dung chat; token bot nằm trong secret storage của editor |
+| Secrets (OpenAI key, Cloudflare token, token bot Telegram) | SecretStorage của editor trên máy UI local | Không lưu settings/logs/file |
 | Settings | Editor settings `codemcp.*` | Machine scope với path/credential reference |
 
 ## Nâng cấp

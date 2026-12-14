@@ -2,18 +2,18 @@
 // the host maps the id to an extension command here. The page can never name a command, a gateway method or a path, and every
 // command it reaches asks for the same confirmations as when started from the sidebar or the Command Palette.
 
-export const ROUTES = ["overview", "operations", "permissions", "connections", "authentication", "agents", "managed", "providers", "browser", "diagnostics", "about", "settings", "runtimes", "tools.activity", "tools.reviews", "tools.changes", "tools.capabilities", "tools.skills", "tools.memory"] as const;
+export const ROUTES = ["overview", "operations", "permissions", "connections", "authentication", "agents", "managed", "providers", "browser", "telegram", "diagnostics", "about", "settings", "runtimes", "tools.activity", "tools.reviews", "tools.changes", "tools.capabilities", "tools.skills", "tools.memory"] as const;
 export type Route = (typeof ROUTES)[number];
 export const isRoute = (v: unknown): v is Route => typeof v === "string" && (ROUTES as readonly string[]).includes(v);
 
-export type TargetKind = "agent" | "provider" | "operation" | "mode" | "authMode" | "grant" | "managedAgent" | "change" | "asset" | "kernel" | "log" | "tracePayload";
+export type TargetKind = "agent" | "provider" | "operation" | "mode" | "authMode" | "grant" | "managedAgent" | "change" | "asset" | "kernel" | "log" | "tracePayload" | "tgRequest" | "tgAccount" | "tgAccountRole" | "tgAccountCap" | "tgFeature" | "tgNotifyEvent" | "tgNotifyLevel" | "tgNotifyMode";
 /** The permission presets the gateway knows (`policy.get` lists the same ids); a button may name only one of these. */
 export const MODE_IDS = ["read_only", "ask", "auto_execute", "trusted_workspace", "full_control"] as const;
 export type ModeId = (typeof MODE_IDS)[number];
 export const isModeId = (v: unknown): v is ModeId => typeof v === "string" && (MODE_IDS as readonly string[]).includes(v);
 export type ActionSpec =
   | { kind: "command"; command: string; target?: TargetKind }
-  | { kind: "ui"; ui: "select-agent" | "filter-agents" | "filter-activity" | "select-trace" | "trace-tab" | "trace-status" | "trace-scope" | "trace-live" | "trace-more" | "select-operation" | "filter-operation-kind" | "filter-operation-state" | "oauth-page" | "select-managed" | "auth-tab" | "connections-tab" };
+  | { kind: "ui"; ui: "select-agent" | "filter-agents" | "filter-activity" | "select-trace" | "trace-tab" | "trace-status" | "trace-scope" | "trace-live" | "trace-more" | "select-operation" | "filter-operation-kind" | "filter-operation-state" | "oauth-page" | "select-managed" | "auth-tab" | "connections-tab" | "telegram-tab" | "telegram-activity-filter" | "telegram-activity-page" };
 
 const cmd = (command: string, target?: TargetKind): ActionSpec => (target ? { kind: "command", command, target } : { kind: "command", command });
 
@@ -80,6 +80,31 @@ export const ACTIONS = {
   "oauth.reviewPending": cmd("codemcp.oauth.reviewPending"),
   "oauth.revoke": cmd("codemcp.oauth.revoke", "grant"),
   "oauth.revokeAll": cmd("codemcp.oauth.revokeAll"),
+  "telegram.configureToken": cmd("codemcp.telegram.configureToken"),
+  "telegram.removeToken": cmd("codemcp.telegram.removeToken"),
+  "telegram.test": cmd("codemcp.telegram.test"),
+  "telegram.enable": cmd("codemcp.telegram.enable"),
+  "telegram.disable": cmd("codemcp.telegram.disable"),
+  "telegram.reconnect": cmd("codemcp.telegram.reconnect"),
+  "telegram.removeWebhook": cmd("codemcp.telegram.removeWebhook"),
+  "telegram.openBotFather": cmd("codemcp.telegram.openBotFather"),
+  "telegram.pairing.generate": cmd("codemcp.telegram.pairing.generate"),
+  "telegram.pairing.regenerate": cmd("codemcp.telegram.pairing.regenerate"),
+  "telegram.pairing.cancel": cmd("codemcp.telegram.pairing.cancel"),
+  "telegram.pairing.openTelegram": cmd("codemcp.telegram.pairing.openTelegram"),
+  "telegram.pairing.allow": cmd("codemcp.telegram.pairing.allow"),
+  "telegram.pairing.disallow": cmd("codemcp.telegram.pairing.disallow"),
+  "telegram.review": cmd("codemcp.telegram.review", "tgRequest"),
+  "telegram.account.setRole": cmd("codemcp.telegram.account.setRole", "tgAccountRole"),
+  "telegram.account.toggleEnabled": cmd("codemcp.telegram.account.toggleEnabled", "tgAccount"),
+  "telegram.account.revoke": cmd("codemcp.telegram.account.revoke", "tgAccount"),
+  "telegram.account.toggleCapability": cmd("codemcp.telegram.account.toggleCapability", "tgAccountCap"),
+  "telegram.feature.toggle": cmd("codemcp.telegram.feature.toggle", "tgFeature"),
+  "telegram.notify.toggleGlobal": cmd("codemcp.telegram.notify.toggleGlobal"),
+  "telegram.notify.toggleEvent": cmd("codemcp.telegram.notify.toggleEvent", "tgNotifyEvent"),
+  "telegram.notify.setLevel": cmd("codemcp.telegram.notify.setLevel", "tgNotifyLevel"),
+  "telegram.notify.setMode": cmd("codemcp.telegram.notify.setMode", "tgNotifyMode"),
+  "telegram.notify.quietHours": cmd("codemcp.telegram.notify.quietHours", "tgAccount"),
   "managed.enable": cmd("codemcp.managed.enable"),
   "managed.disable": cmd("codemcp.managed.disable"),
   "managed.check": cmd("codemcp.managed.check"),
@@ -121,6 +146,9 @@ export const ACTIONS = {
   "ui.managed.select": { kind: "ui", ui: "select-managed" },
   "ui.auth.tab": { kind: "ui", ui: "auth-tab" },
   "ui.connections.tab": { kind: "ui", ui: "connections-tab" },
+  "ui.telegram.tab": { kind: "ui", ui: "telegram-tab" },
+  "ui.telegram.activityFilter": { kind: "ui", ui: "telegram-activity-filter" },
+  "ui.telegram.activityPage": { kind: "ui", ui: "telegram-activity-page" },
 } as const satisfies Record<string, ActionSpec>;
 
 export type ActionId = keyof typeof ACTIONS;

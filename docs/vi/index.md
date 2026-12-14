@@ -37,6 +37,12 @@
 | [Cloudflare Tunnels](connections/cloudflare.md) | Connector Named/Quick nhúng, Access và OAuth |
 | [OAuth](connections/oauth.md) | OAuth 2.1, consent, scopes, thu hồi quyền |
 
+## Tích hợp
+
+| Tài liệu | Nội dung |
+| --- | --- |
+| [Telegram](integrations/telegram.md) | Chat bot riêng tư: thiết lập BotFather, ghép đôi một mã với Approve/Deny cục bộ, vai trò và quyền, quyền riêng tư của thông báo, đổi token, khắc phục sự cố |
+
 ## Khái niệm
 
 | Tài liệu | Nội dung |

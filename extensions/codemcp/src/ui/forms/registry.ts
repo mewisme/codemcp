@@ -11,7 +11,7 @@ import type { FieldKind, FieldOption, FieldValue, Impact } from "./types.js";
 
 export const FORM_SCHEMA_VERSION = 1;
 
-export type SecretId = "openai.apiKey" | "cloudflare.named.token";
+export type SecretId = "openai.apiKey" | "cloudflare.named.token" | "telegram.botToken";
 
 export type Storage =
   | { kind: "config"; /** Key under the `codemcp.` section. */ key: string; /** Declared `scope: machine`: only the user level counts, a workspace value is never written or read. */ machine: boolean; default: FieldValue }
@@ -71,6 +71,8 @@ const ORIGIN = /^https:\/\/[A-Za-z0-9.-]{1,253}(:[0-9]{1,5})?$/;
 // eslint-disable-next-line no-control-regex
 const CALLER = /^[^\s\u0000-\u001f\u007f]{1,200}$/;
 const AUDIENCE = /^[A-Za-z0-9._-]{1,200}$/;
+/** A bot token is `<bot id>:<secret>`; the gateway verifies it with Telegram, this only rejects text that cannot be one. */
+export const TELEGRAM_TOKEN = /^[0-9]{3,16}:[A-Za-z0-9_-]{8,128}$/;
 
 const asString = (v: FieldValue): string => (typeof v === "string" ? v : "");
 const asList = (v: FieldValue): string[] => (Array.isArray(v) ? v : []);
@@ -105,6 +107,8 @@ export const FIELDS: readonly FieldDef[] = [
   { id: "openai.enabled", kind: "boolean", get label() { return tr("Connect the OpenAI Secure MCP Tunnel"); }, get help() { return tr("Needs the tunnel ID and an API key. The connection is outbound only."); }, storage: config("openai.enabled", false, false), impact: "reconnect" },
   { id: "openai.tunnelId", kind: "text", get label() { return tr("Tunnel ID"); }, get help() { return tr("The ID of your OpenAI Secure MCP Tunnel. Not secret."); }, storage: config("openai.tunnelId", ""), impact: "reconnect", maxLength: 128, get placeholder() { return tr("tunnel id"); }, check: (v) => (asString(v) === "" || TUNNEL_ID.test(asString(v)) ? undefined : tr("Use 1-128 letters, digits, '_' or '-'.")) },
   { id: "openai.apiKey", kind: "secret", get label() { return tr("API key"); }, get help() { return tr("Kept in the editor's secret storage. It is never shown again, written to settings or logged. Leave empty to keep the stored key."); }, storage: { kind: "secret", secret: "openai.apiKey" }, impact: "reconnect", maxLength: 4096 },
+
+  { id: "telegram.botToken", kind: "secret", get label() { return tr("Bot token"); }, get help() { return tr("The token BotFather gave you for your bot. Kept in the editor's secret storage and sent only to the local gateway, which holds it in memory. It is never shown again, written to settings or logged. Leave empty to keep the stored token."); }, storage: { kind: "secret", secret: "telegram.botToken" }, impact: "reconnect", maxLength: 256 },
 
   { id: "localHttp.enabled", kind: "boolean", get label() { return tr("Local MCP over HTTP"); }, get help() { return tr("A loopback-only endpoint protected by a random bearer token, for local MCP clients. Off means no listening socket and no token. Tunnels and OAuth do not need it."); }, storage: config("localHttp.enabled", false), impact: "live" },
 
@@ -148,6 +152,10 @@ export const FORMS: readonly FormDef[] = [
     ],
     fields: ["cloudflare.named.token", "cloudflare.named.hostname", "cloudflare.named.authMode", "cloudflare.named.teamDomain", "cloudflare.named.audience", "cloudflare.named.allowedCallers", "cloudflare.named.scopes", "cloudflare.named.allowedOrigins", "cloudflare.named.enabled"],
     get description() { return tr("Token, hostname and who may call, in one place."); },
+  },
+  {
+    id: "telegram.config", get title() { return tr("Telegram bot token"); }, fields: ["telegram.botToken"], confirms: [],
+    get description() { return tr("The token of your own Telegram bot. Pairing, accounts and notifications are managed on the other Telegram sections."); },
   },
   { id: "connection.local", get title() { return tr("Local MCP over HTTP"); }, fields: ["localHttp.enabled"], confirms: [], get description() { return tr("Off by default. While on it listens on this machine only, protected by a random bearer token."); } },
   {
@@ -209,5 +217,6 @@ export function checkSecret(id: SecretId, value: string): string | undefined {
   // eslint-disable-next-line no-control-regex
   if (/[\s\u0000-\u001f\u007f]/.test(value)) return tr("A key or token has no spaces or control characters.");
   if (id === "openai.apiKey") return value.length >= 8 && value.length <= 4096 ? undefined : tr("That does not look like an API key (at least 8 characters).");
+  if (id === "telegram.botToken") return TELEGRAM_TOKEN.test(value) ? undefined : tr("That does not look like a Telegram bot token (it looks like 123456:ABC-DEF…).");
   return value.length >= 20 && value.length <= 4096 ? undefined : tr("That does not look like a tunnel token.");
 }

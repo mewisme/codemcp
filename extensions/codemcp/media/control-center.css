@@ -245,3 +245,9 @@ tr.selected > th, tr.selected > td { background: var(--vscode-list-inactiveSelec
 .chip-status { min-width: 0; }
 .chip-status .k { flex: none; }
 .chip-status .v { min-width: 0; }
+
+/* a QR picture always sits on white (scanners need dark modules on a light ground in every theme) and never overflows a narrow group */
+.qr { margin: 8px 0; padding: 0; }
+.qr-img { display: block; width: min(224px, 100%); height: auto; aspect-ratio: 1; padding: 8px; box-sizing: border-box; background: #fff; border: 1px solid var(--vscode-widget-border, var(--vscode-contrastBorder, transparent)); image-rendering: pixelated; }
+.countdown-row .copy-label { flex: none; margin-right: 4px; }
+.vscode-high-contrast .qr-img { border-color: var(--vscode-contrastBorder, currentColor); }

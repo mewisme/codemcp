@@ -14,6 +14,11 @@ import { registerApprovalPreviews } from "./approval-preview-vscode.js";
 import { registerHelpGuides } from "./help-guides.js";
 import { approvalInfo, parseManagedAgent, type ManagedConfig } from "./managed.js";
 import { OAuthConsent } from "./oauth-consent.js";
+import { parseChanged, TelegramClient } from "./telegram.js";
+import { TELEGRAM_TOKEN_SECRET, TelegramCredential } from "./telegram-credential.js";
+import { PairingFeed } from "./telegram-pairing.js";
+import { TelegramReview } from "./telegram-review.js";
+import { vscodeReviewUi } from "./telegram-vscode.js";
 import { vscodeConsentUi } from "./oauth-vscode.js";
 import { deactivateFlow, reconcileFlow, stopEligibleAndDeactivate } from "./operations-flow.js";
 import { BridgeClient } from "./bridge.js";
@@ -138,6 +143,7 @@ export async function activateUi(context: vscode.ExtensionContext, workspace: Wo
       return { ...process.env, CODEMCP_APPROVAL_TIMEOUT_MS: String(approvalMs) };
     },
   });
+  const hooksTelegram: { changed?: () => void; pairing?: () => void } = {};
   const browserDebug = vscodeBrowserDebug();
   const integrated = new IntegratedBrowser(browserDebug, log);
   let testDecision: "allowOnce" | "deny" | undefined; // set only through the non-production test hook below
@@ -170,6 +176,38 @@ export async function activateUi(context: vscode.ExtensionContext, workspace: Wo
     current: (req) => { const l = coordination.heldLease(); return l !== undefined && l.generation === req.generation && l.workspaceIdentity === req.workspaceIdentity; },
     where: () => ({ workspace: vscode.workspace.name ?? tr("(no folder)"), remote: vscode.env.remoteName ? tr("remote: {0}", vscode.env.remoteName) : tr("local") }),
     log,
+  });
+  // Telegram: the token lives in secret storage and is re-sent on every gateway link; the live pairing code is held apart from the shared
+  // state; pairing requests are reviewed on a dedicated page (rules in telegram-review.ts).
+  const telegramClient = new TelegramClient((method, payload) => coordination.request(method, payload));
+  const linkAttached = (): boolean => coordination.view().state !== "unknown";
+  const telegramCredential = new TelegramCredential({
+    secrets: {
+      get: async () => context.secrets.get(TELEGRAM_TOKEN_SECRET),
+      store: async (v) => context.secrets.store(TELEGRAM_TOKEN_SECRET, v),
+      delete: async () => context.secrets.delete(TELEGRAM_TOKEN_SECRET),
+    },
+    client: telegramClient,
+    attached: linkAttached,
+    changed: () => hooksTelegram.changed?.(),
+    log,
+  });
+  const pairingFeed = new PairingFeed({
+    client: telegramClient,
+    attached: linkAttached,
+    now: () => Date.now(),
+    setTimeout: (fn, ms) => setTimeout(fn, ms),
+    clearTimeout: (h) => clearTimeout(h as ReturnType<typeof setTimeout>),
+    changed: () => hooksTelegram.pairing?.(),
+    log,
+  });
+  const telegramReview = new TelegramReview({
+    windowId: windowInstanceId,
+    client: telegramClient,
+    ui: vscodeReviewUi(context.extensionUri),
+    now: () => Date.now(),
+    log,
+    settled: () => hooksTelegram.changed?.(),
   });
   approvals.current = new Approvals({
     now: () => Date.now(),
@@ -317,6 +355,7 @@ export async function activateUi(context: vscode.ExtensionContext, workspace: Wo
     },
     secrets: {
       "openai.apiKey": { configured: async () => ((await context.secrets.get(OPENAI_KEY_SECRET)) ?? "").length > 0, replace: (v) => tunnel.setCredential(v), remove: () => tunnel.removeCredential() },
+      "telegram.botToken": { configured: () => telegramCredential.configured(), replace: async (v) => { await telegramCredential.set(v); }, remove: () => telegramCredential.remove() },
       "cloudflare.named.token": { configured: async () => ((await context.secrets.get(CF_TOKEN_SECRET)) ?? "").length > 0, replace: (v) => cloudflare.setNamedToken(v), remove: () => cloudflare.removeNamedToken() },
     },
     managed: {
@@ -350,6 +389,20 @@ export async function activateUi(context: vscode.ExtensionContext, workspace: Wo
   context.subscriptions.push(
     coordination.onGatewayEvent((method, payload) => { if (method === "trace.events") feed.handle(payload); }),
     coordination.onLink((up) => { if (up) feed.attached(); else feed.detached(); }),
+    coordination.onGatewayEvent((method, payload) => {
+      if (method !== "telegram.changed") return;
+      const ev = parseChanged(payload);
+      if (!ev) return;
+      hooksTelegram.changed?.();
+      void telegramReview.onChanged(ev).catch((err: unknown) => log(`telegram review failed: ${problem(err)}`));
+    }),
+    coordination.onLink((up) => {
+      if (up) { void telegramCredential.sync().catch((err: unknown) => log(`telegram token sync failed: ${problem(err)}`)); return; }
+      telegramCredential.linkDown();
+      pairingFeed.linkDown();
+      telegramReview.cancelAll("gateway detached");
+    }),
+    { dispose: () => telegramReview.dispose() },
     { dispose: () => feed.dispose() },
   );
   registerTrace(context, { feed, request: (method, payload) => coordination.request(method, payload), log });
@@ -364,6 +417,7 @@ export async function activateUi(context: vscode.ExtensionContext, workspace: Wo
     identity: () => coordination.view().windows.find((w) => w.windowId === windowInstanceId)?.workspaceIdentity ?? undefined,
     approvals: () => approvals.current,
     oauthConsent: oauth.consent,
+    telegram: { client: telegramClient, credential: telegramCredential, pairing: pairingFeed, review: telegramReview },
     log,
     onFacts: () => hooks.facts?.(),
     features: () => ({
@@ -376,6 +430,8 @@ export async function activateUi(context: vscode.ExtensionContext, workspace: Wo
       api: { integratedBrowser: browserDebug.hasDebugType(DEBUG_TYPE) ? "present" : "absent" },
     }),
   });
+  hooksTelegram.changed = panels.telegramChanged;
+  hooksTelegram.pairing = panels.pairingChanged;
   managedRef.settings = panels.managedSettings;
   managedRef.refresh = panels.refreshManaged;
   if (context.extensionMode !== vscode.ExtensionMode.Production && process.env["CODEMCP_VISUAL_FIXTURE"]) context.subscriptions.push(watchVisualFixture(process.env["CODEMCP_VISUAL_FIXTURE"], panels.force, panels.stats, log));
@@ -467,6 +523,7 @@ export async function activateUi(context: vscode.ExtensionContext, workspace: Wo
     context.secrets.onDidChange((ev) => {
       if (ev.key === OPENAI_KEY_SECRET) forms.secretChanged("openai.apiKey");
       if (ev.key === CF_TOKEN_SECRET) forms.secretChanged("cloudflare.named.token");
+      if (ev.key === TELEGRAM_TOKEN_SECRET) { forms.secretChanged("telegram.botToken"); void telegramCredential.sync().catch((err: unknown) => log(`telegram token sync failed: ${problem(err)}`)); panels.formsChanged(); }
       if (ev.key === OPENAI_KEY_SECRET || ev.key === CF_TOKEN_SECRET) { syncTunnel(); panels.formsChanged(); }
     }),
     vscode.workspace.onDidChangeConfiguration((ev) => {

@@ -81,6 +81,8 @@ pub struct StartOptions {
     pub managed: crate::managed::Seams,
     /// Seams of the native Cloudflare tunnels (a mock Edge, a fake Quick API, fixed Access keys).
     pub cloudflare: crate::cloudflare::CloudflareSeams,
+    /// Seams of the Telegram integration (a fake Bot API, short timers).
+    pub telegram: crate::telegram::TelegramSeams,
 }
 
 /// Becomes the owner and starts serving. Must run inside a Tokio runtime.
@@ -176,6 +178,19 @@ pub async fn start_with(cfg: Config, options: StartOptions) -> Result<Running, S
     ));
     hub.set_oauth(Arc::clone(&oauth));
     oauth.autostart().await;
+    let telegram = crate::telegram::TelegramManager::open(Arc::downgrade(&hub), &cfg.state_dir, {
+        let mut t = options.telegram;
+        // Same rule as `CODEMCP_OPENAI_BASE_URL`: an override of the API origin for tests; the client only
+        // accepts https or a loopback address.
+        if t.base_url.is_none() {
+            t.base_url = std::env::var("CODEMCP_TELEGRAM_BASE_URL")
+                .ok()
+                .filter(|v| !v.is_empty());
+        }
+        t
+    });
+    hub.set_telegram(Arc::clone(&telegram));
+    telegram.start();
     // The local HTTP endpoint starts off: no socket, no token, no descriptor. A descriptor left behind by a crashed
     // gateway holds a dead token and is removed here (this process owns the state directory).
     let _ = std::fs::remove_file(cfg.mcp_endpoint_path());
@@ -229,6 +244,9 @@ impl Running {
         }
         if let Some(o) = self.hub.oauth_manager() {
             o.shutdown().await;
+        }
+        if let Some(t) = self.hub.telegram_manager() {
+            t.shutdown().await;
         }
         let _ = std::fs::remove_file(self.cfg.endpoint_path());
         let _ = std::fs::remove_file(self.cfg.mcp_endpoint_path());

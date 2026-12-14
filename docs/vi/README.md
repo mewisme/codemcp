@@ -29,6 +29,7 @@ CodeMCP là **một extension duy nhất** (`mewisme.codemcp`). Extension hoạt
 | Phê duyệt và phân quyền | Các thao tác ghi, chạy lệnh, mạng, điều khiển mặc định hỏi người dùng. Năm chế độ: Read Only, Ask for Approval, Auto Execute, Trusted Workspace, Full Control | [Quyền và thao tác](guides/permissions-and-operations.md) |
 | Transport | Local HTTP (mặc định tắt), OpenAI Secure MCP Tunnel, Cloudflare Named và Quick Tunnel với connector nhúng | [Kết nối](connections/overview.md) |
 | OAuth cho client từ xa | OAuth 2.1, duyệt consent trong editor, grant theo scope và có thể thu hồi | [OAuth](connections/oauth.md) |
+| Telegram (tùy chọn) | Chat riêng 1:1 với bot để nhận thông báo và giám sát chỉ-đọc, ghép đôi bằng một mã do bạn duyệt trong VS Code | [Telegram](integrations/telegram.md) |
 | Công cụ trình duyệt | Integrated Browser của editor, hoặc Chromium đã cài được bạn chủ động chọn; không tự fallback | [Trình duyệt](guides/browser.md) |
 | Chat task và managed agent | Nhiệm vụ hội thoại ChatGPT Web/Claude Chat do người dùng thực hiện, hoặc managed ChatGPT Web agent bật theo lựa chọn | [Chat task](guides/chat-tasks-and-managed-agents.md) |
 | Skill, context và memory | Skill và project context chỉ đọc; memory lưu riêng bằng SQLite/FTS5 | [Memory và skills](guides/memory-and-skills.md) |

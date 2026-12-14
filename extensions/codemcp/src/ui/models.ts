@@ -4,6 +4,7 @@ import type { Snapshot } from "./status.js";
 import { computeOverall } from "./status.js";
 import type { ManagedAgent, ManagedAgentPage, ManagedStatus } from "./managed.js";
 import type { GrantPage, LocalAuth, OAuthStatus, OAuthTestResult } from "./oauth.js";
+import type { AccountView, ActivityPage, FeaturesView, NotificationsView, PairingRequest, TelegramStatus } from "./telegram.js";
 import { tr } from "../i18n.js";
 import type { RuntimesFacts } from "../workspace/runtimes-facts.js";
 import type { LogInfo } from "../workspace/exec-log.js";
@@ -284,6 +285,20 @@ export interface UiState {
   /** `inspect.logs` of the workspace host: whether logging is on, and the logs of this window's runs (newest first). */
   logs?: LogsFacts | undefined;
   logsError?: string | undefined;
+  /** `telegram.status`; the error is why it could not be read (never a token). */
+  telegram?: TelegramStatus | undefined;
+  telegramError?: string | undefined;
+  /** `telegram.pairing.pending`: who asked to pair (display facts only; no code, no decision token). */
+  telegramPending?: PairingRequest[] | undefined;
+  telegramAccounts?: AccountView[] | undefined;
+  telegramAccountsError?: string | undefined;
+  telegramFeatures?: FeaturesView | undefined;
+  telegramFeaturesError?: string | undefined;
+  telegramNotifications?: NotificationsView | undefined;
+  telegramNotificationsError?: string | undefined;
+  /** The page of Telegram activity that was asked for; `before` is the cursor it was fetched with. */
+  telegramActivity?: (ActivityPage & { before?: number }) | undefined;
+  telegramActivityError?: string | undefined;
   approvals: { pending: Pending[]; history: ApprovalRecord[] };
   features: Features;
   now: number;

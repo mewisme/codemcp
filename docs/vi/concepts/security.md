@@ -172,6 +172,15 @@ Mask/filter chạy **trước** enqueue/write: key/pattern secret, JWT/token/pri
 
 OpenAI key trong SecretStorage và HTTP auth header khi cần; Cloudflare connector token chỉ SecretStorage và RAM gateway (không argv/env con/settings/log); Local MCP bearer tại state file chỉ user đọc. Không ghi secrets vào settings/log/audit/diagnostics/error; **không telemetry**. `scripts/verify-vsix.mjs` scan toàn file VSIX (kể cả binary) nhằm phát hiện developer paths, user directories, API/private key/JWT pattern; release build remap path. Copy Diagnostics giữ dòng nhưng bỏ local paths, URL queries và token-like strings.
 
+## Telegram (tùy chọn, chỉ chat riêng)
+
+- Mặc định tắt. Gateway chỉ gọi HTTPS đi ra tới Bot API (long polling); không listener, webhook, Mini App hay tunnel.
+- Chỉ nhận tin nhắn thường hoặc nhấn nút từ người thật trong chat riêng của họ. Cập nhật từ group, supergroup, channel, business, inline, tin đã sửa, tin chuyển tiếp, bot gửi và sender-chat bị bỏ trước khi phân tích và không bao giờ được trả lời.
+- Ghép đôi dùng một mã bearer (128 bit, năm phút, một lần). Mã hợp lệ chỉ tạo yêu cầu pending; Approve cục bộ trong cửa sổ VS Code đã xác thực, với token một lần gắn với yêu cầu và cửa sổ đó, tạo tài khoản và dùng hết mã trong một giao dịch SQLite. Deny chỉ áp dụng cho mã và người dùng đó. Telegram không cho biết thiết bị, IP hay hệ điều hành; không hiển thị hay suy đoán.
+- Token bot chỉ nằm trong SecretStorage và bộ nhớ gateway. Quản trị `telegram.*` chỉ truy cập được từ cửa sổ đã xác thực; không phải tool, resource hay prompt và eval bridge không gọi được.
+- Lệnh chỉ đọc metadata (không tham số, đường dẫn, log, nội dung tệp hay chủ đề phê duyệt). Năng lực có tác động mặc định tắt, bị giới hạn theo vai trò, kiểm tra lại lúc thực thi và không bao giờ chạy `host.exec` trực tiếp. Telegram không thể đổi bất kỳ cài đặt nào.
+- Chat bot không mã hóa đầu cuối: Telegram là đích bên ngoài. Xem [Telegram](../integrations/telegram.md).
+
 ## Thu hồi quyền và xóa
 
 Remove credential command xóa secret; Disable Tunnel đóng kết nối; **Close All Browser Sessions** dừng phiên browser; memory entry có thể xóa riêng và database trong private extension storage do user quản lý ([Storage](../reference/storage.md)).

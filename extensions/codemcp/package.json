@@ -539,6 +539,156 @@
         "icon": "$(trash)"
       },
       {
+        "command": "codemcp.telegram.configureToken",
+        "title": "%command.telegram.configureToken.title%",
+        "category": "%command.category%",
+        "icon": "$(key)"
+      },
+      {
+        "command": "codemcp.telegram.removeToken",
+        "title": "%command.telegram.removeToken.title%",
+        "category": "%command.category%",
+        "icon": "$(trash)"
+      },
+      {
+        "command": "codemcp.telegram.test",
+        "title": "%command.telegram.test.title%",
+        "category": "%command.category%",
+        "icon": "$(beaker)"
+      },
+      {
+        "command": "codemcp.telegram.enable",
+        "title": "%command.telegram.enable.title%",
+        "category": "%command.category%",
+        "icon": "$(play)"
+      },
+      {
+        "command": "codemcp.telegram.disable",
+        "title": "%command.telegram.disable.title%",
+        "category": "%command.category%",
+        "icon": "$(debug-stop)"
+      },
+      {
+        "command": "codemcp.telegram.reconnect",
+        "title": "%command.telegram.reconnect.title%",
+        "category": "%command.category%",
+        "icon": "$(debug-restart)"
+      },
+      {
+        "command": "codemcp.telegram.removeWebhook",
+        "title": "%command.telegram.removeWebhook.title%",
+        "category": "%command.category%",
+        "icon": "$(trash)"
+      },
+      {
+        "command": "codemcp.telegram.openBotFather",
+        "title": "%command.telegram.openBotFather.title%",
+        "category": "%command.category%",
+        "icon": "$(link-external)"
+      },
+      {
+        "command": "codemcp.telegram.pairing.generate",
+        "title": "%command.telegram.pairing.generate.title%",
+        "category": "%command.category%",
+        "icon": "$(add)"
+      },
+      {
+        "command": "codemcp.telegram.pairing.regenerate",
+        "title": "%command.telegram.pairing.regenerate.title%",
+        "category": "%command.category%",
+        "icon": "$(refresh)"
+      },
+      {
+        "command": "codemcp.telegram.pairing.cancel",
+        "title": "%command.telegram.pairing.cancel.title%",
+        "category": "%command.category%",
+        "icon": "$(close)"
+      },
+      {
+        "command": "codemcp.telegram.pairing.openTelegram",
+        "title": "%command.telegram.pairing.openTelegram.title%",
+        "category": "%command.category%",
+        "icon": "$(link-external)"
+      },
+      {
+        "command": "codemcp.telegram.pairing.allow",
+        "title": "%command.telegram.pairing.allow.title%",
+        "category": "%command.category%",
+        "icon": "$(unlock)"
+      },
+      {
+        "command": "codemcp.telegram.pairing.disallow",
+        "title": "%command.telegram.pairing.disallow.title%",
+        "category": "%command.category%",
+        "icon": "$(lock)"
+      },
+      {
+        "command": "codemcp.telegram.notify.toggleGlobal",
+        "title": "%command.telegram.notify.toggleGlobal.title%",
+        "category": "%command.category%",
+        "icon": "$(bell)"
+      },
+      {
+        "command": "codemcp.telegram.review",
+        "title": "%command.telegram.review.title%",
+        "category": "%command.category%",
+        "icon": "$(eye)"
+      },
+      {
+        "command": "codemcp.telegram.account.setRole",
+        "title": "%command.telegram.account.setRole.title%",
+        "category": "%command.category%",
+        "icon": "$(person)"
+      },
+      {
+        "command": "codemcp.telegram.account.toggleEnabled",
+        "title": "%command.telegram.account.toggleEnabled.title%",
+        "category": "%command.category%",
+        "icon": "$(debug-pause)"
+      },
+      {
+        "command": "codemcp.telegram.account.revoke",
+        "title": "%command.telegram.account.revoke.title%",
+        "category": "%command.category%",
+        "icon": "$(trash)"
+      },
+      {
+        "command": "codemcp.telegram.account.toggleCapability",
+        "title": "%command.telegram.account.toggleCapability.title%",
+        "category": "%command.category%",
+        "icon": "$(check)"
+      },
+      {
+        "command": "codemcp.telegram.feature.toggle",
+        "title": "%command.telegram.feature.toggle.title%",
+        "category": "%command.category%",
+        "icon": "$(play)"
+      },
+      {
+        "command": "codemcp.telegram.notify.toggleEvent",
+        "title": "%command.telegram.notify.toggleEvent.title%",
+        "category": "%command.category%",
+        "icon": "$(bell)"
+      },
+      {
+        "command": "codemcp.telegram.notify.setLevel",
+        "title": "%command.telegram.notify.setLevel.title%",
+        "category": "%command.category%",
+        "icon": "$(settings)"
+      },
+      {
+        "command": "codemcp.telegram.notify.setMode",
+        "title": "%command.telegram.notify.setMode.title%",
+        "category": "%command.category%",
+        "icon": "$(settings)"
+      },
+      {
+        "command": "codemcp.telegram.notify.quietHours",
+        "title": "%command.telegram.notify.quietHours.title%",
+        "category": "%command.category%",
+        "icon": "$(clock)"
+      },
+      {
         "command": "codemcp.managed.enable",
         "title": "%command.managed.enable.title%",
         "category": "%command.category%",
@@ -1024,6 +1174,46 @@
     ],
     "menus": {
       "commandPalette": [
+        {
+          "command": "codemcp.telegram.review",
+          "when": "false"
+        },
+        {
+          "command": "codemcp.telegram.account.setRole",
+          "when": "false"
+        },
+        {
+          "command": "codemcp.telegram.account.toggleEnabled",
+          "when": "false"
+        },
+        {
+          "command": "codemcp.telegram.account.revoke",
+          "when": "false"
+        },
+        {
+          "command": "codemcp.telegram.account.toggleCapability",
+          "when": "false"
+        },
+        {
+          "command": "codemcp.telegram.feature.toggle",
+          "when": "false"
+        },
+        {
+          "command": "codemcp.telegram.notify.toggleEvent",
+          "when": "false"
+        },
+        {
+          "command": "codemcp.telegram.notify.setLevel",
+          "when": "false"
+        },
+        {
+          "command": "codemcp.telegram.notify.setMode",
+          "when": "false"
+        },
+        {
+          "command": "codemcp.telegram.notify.quietHours",
+          "when": "false"
+        },
         {
           "command": "codemcp.trace.openPayload",
           "when": "false"

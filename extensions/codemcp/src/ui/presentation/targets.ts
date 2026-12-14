@@ -6,8 +6,15 @@ import { GRANT_ID, isAuthMode, PAGE_SIZE } from "../oauth.js";
 import { isModeId, type ActionSpec, type TargetKind } from "./actions.js";
 import { isConnTab } from "./connections-page.js";
 import { isAuthTab } from "./oauth-page.js";
+import { activityTypeFor, isTelegramTab } from "./telegram-page.js";
+import { isLevel, isMode, isRole, USER_ID } from "../telegram.js";
 import { OP_KIND_FILTERS, OP_STATE_FILTERS } from "./pages-core.js";
 import type { ViewState } from "./pages.js";
+
+/** `userId:thing` targets of the Telegram page: split at the first colon. */
+const pair = (t: string): [string, string] | undefined => { const i = t.indexOf(":"); return i > 0 ? [t.slice(0, i), t.slice(i + 1)] : undefined; };
+const hasAccount = (st: UiState, id: string): boolean => USER_ID.test(id) && st.telegramAccounts?.some((a) => a.userId === id) === true;
+const notifies = (st: UiState, id: string): boolean => USER_ID.test(id) && st.telegramNotifications?.accounts.some((a) => a.userId === id) === true;
 
 export const AGENT_FILTERS = ["all", "needs", "active", "blocked", "finished"] as const;
 
@@ -29,6 +36,14 @@ export function knownTarget(kind: TargetKind, command: string, target: string, s
       const t = st.trace;
       return t !== undefined && (kind === "input" || kind === "output" || kind === "error") && (t.detail?.call.spanId === span || t.rows.some((r) => r.spanId === span));
     }
+    case "tgRequest": return st.telegramPending?.some((r) => r.requestId === target && r.state === "pending") === true;
+    case "tgAccount": return hasAccount(st, target) || notifies(st, target);
+    case "tgAccountRole": { const p = pair(target); return p !== undefined && isRole(p[1]) && hasAccount(st, p[0]); }
+    case "tgAccountCap": { const p = pair(target); return p !== undefined && hasAccount(st, p[0]) && st.telegramFeatures?.features.some((f) => f.id === p[1] && f.supported) === true; }
+    case "tgFeature": return st.telegramFeatures?.features.some((f) => f.id === target && f.supported) === true;
+    case "tgNotifyEvent": { const p = pair(target); return p !== undefined && notifies(st, p[0]) && st.telegramNotifications?.catalog.some((c) => c.id === p[1] && c.supported) === true; }
+    case "tgNotifyLevel": { const p = pair(target); return p !== undefined && isLevel(p[1]) && notifies(st, p[0]); }
+    case "tgNotifyMode": { const p = pair(target); return p !== undefined && isMode(p[1]) && notifies(st, p[0]); }
     case "managedAgent": return isManagedAgentId(target) && (st.managedAgents?.agents.some((a) => a.id === target) === true || st.managedDetail?.id === target);
   }
 }
@@ -51,6 +66,12 @@ export function applyUi(ui: Extract<ActionSpec, { kind: "ui" }>["ui"], target: s
     case "select-managed": return isManagedAgentId(target) && st.managedAgents?.agents.some((a) => a.id === target) === true ? { ...view, selectedManaged: view.selectedManaged === target ? undefined : target } : undefined;
     case "auth-tab": return isAuthTab(target) ? { ...view, authTab: target } : undefined;
     case "connections-tab": return isConnTab(target) ? { ...view, connTab: target } : undefined;
+    case "telegram-tab": return isTelegramTab(target) ? { ...view, telegramTab: target } : undefined;
+    case "telegram-activity-filter": { const t = activityTypeFor(st, target); return t !== undefined ? { ...view, telegramActivityType: t } : undefined; }
+    case "telegram-activity-page": {
+      const page = st.telegramActivity;
+      return page !== undefined && ((target === "older" && page.nextBefore !== undefined) || (target === "newest" && page.before !== undefined)) ? view : undefined;
+    }
     // The trace explorer acts on the live feed, not on page state: the Control Center handles these before it gets here.
     case "filter-activity":
     case "select-trace":
