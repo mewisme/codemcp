@@ -502,13 +502,13 @@ impl File for StdFile {
 /// ([`crate::bash::fs::url_root_len`]) names no host file: `NotFound`, rather
 /// than a lookup relative to the process's working directory. On Windows a
 /// POSIX alias (`/dev/null`, `/tmp`, Git's `/usr/bin`) is the file it names
-/// ([`omp_vfs::msys::native`]).
+/// ([`codemcp_shell_vfs::msys::native`]).
 pub fn host_path(p: &[u8]) -> io::Result<Cow<'_, Path>> {
 	if crate::bash::fs::url_root_len(p).is_some() {
 		return Err(io::Error::from(io::ErrorKind::NotFound));
 	}
 	#[cfg(windows)]
-	if let Some(native) = omp_vfs::msys::native(p) {
+	if let Some(native) = codemcp_shell_vfs::msys::native(p) {
 		return Ok(Cow::Owned(native));
 	}
 	p.to_path()
@@ -517,9 +517,9 @@ pub fn host_path(p: &[u8]) -> io::Result<Cow<'_, Path>> {
 }
 
 /// [`host_path`] for a lookup (stat, access, a read-only open): on Windows a
-/// missing `name` finds `name.exe` ([`omp_vfs::msys::with_exe`]).
+/// missing `name` finds `name.exe` ([`codemcp_shell_vfs::msys::with_exe`]).
 fn lookup<T>(p: &[u8], op: impl Fn(&Path) -> io::Result<T>) -> io::Result<T> {
-	omp_vfs::msys::with_exe(&host_path(p)?, op)
+	codemcp_shell_vfs::msys::with_exe(&host_path(p)?, op)
 }
 
 /// Host path → engine bytes.
@@ -1828,7 +1828,7 @@ mod tests {
 		let (r, _w) = io::pipe().unwrap();
 		let pipe = StdFile::new(fs::File::from(OwnedHandle::from(r)));
 		assert_eq!(pipe.kind(), FileKind::Pipe);
-		let path = std::env::temp_dir().join(format!("pi-shell-classify-{}", std::process::id()));
+		let path = std::env::temp_dir().join(format!("codemcp-shell-classify-{}", std::process::id()));
 		let regular = StdFile::new(fs::File::create(&path).unwrap());
 		assert_eq!(regular.kind(), FileKind::Regular);
 		drop(regular);

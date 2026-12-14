@@ -1,5 +1,5 @@
 //! The buffer scanner: finds a buffer's matching lines (or multiline blocks)
-//! and renders them with their context, with grep-searcher's semantics as pi
+//! and renders them with their context, with grep-searcher's semantics as the engine
 //! drove it (binary detection, context, match limits), monomorphised per
 //! engine.
 //!
@@ -47,9 +47,9 @@ pub struct ScanParams {
 	/// Matches to skip before collecting.
 	pub offset:      u64,
 	/// Collect at most this many matches (at least one: the cap is checked
-	/// after collecting, like pi's collector).
+	/// after collecting, like the engine's collector).
 	pub cap:         Option<u64>,
-	/// Once capped, look for one more match and count it (pi's collector
+	/// Once capped, look for one more match and count it (the engine's collector
 	/// stops at the match after the cap); otherwise stop at the cap.
 	pub probe:       bool,
 }
@@ -401,7 +401,7 @@ impl Scanner {
 	}
 }
 
-/// pi's `MatchCollector` over grep-searcher: the streamed search of a file
+/// the engine's `MatchCollector` over grep-searcher: the streamed search of a file
 /// root too large to hold in memory.
 struct StreamCollector<'a, M> {
 	matcher: &'a M,

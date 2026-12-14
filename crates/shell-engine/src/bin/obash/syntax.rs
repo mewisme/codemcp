@@ -8,7 +8,7 @@ use std::{
 	time::Instant,
 };
 
-use omp_shell::{
+use codemcp_shell_engine::{
 	bash::syntax::{
 		Features, JsonDialect, NO_ALIASES, Offsets, Parser, PrintStyle, Program, print_list, to_json,
 	},

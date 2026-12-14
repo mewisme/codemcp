@@ -1,5 +1,5 @@
 //! `time`, `timeout`, `nohup`, `setsid` and `kill` through a [`Session`]: the
-//! engine, pi's host and the tools' drive loop, with real processes.
+//! engine, the engine's host and the tools' drive loop, with real processes.
 
 #![cfg(unix)]
 
@@ -17,9 +17,9 @@ use crate::session::{RunOptions, RunStdio, Session, SessionConfig};
 
 fn session() -> Session {
 	let env = std::env::vars_os()
-		.filter(|(name, _)| name != "PI_DISABLE_NOHUP_BUILTIN")
-		.filter(|(name, _)| name != "PI_DISABLE_SETSID_BUILTIN")
-		.filter(|(name, _)| name != "PI_DISABLE_TIMEOUT_BUILTIN")
+		.filter(|(name, _)| name != "CODEMCP_DISABLE_NOHUP_BUILTIN")
+		.filter(|(name, _)| name != "CODEMCP_DISABLE_SETSID_BUILTIN")
+		.filter(|(name, _)| name != "CODEMCP_DISABLE_TIMEOUT_BUILTIN")
 		.map(|(k, v)| (BString::from(k.as_bytes()), BString::from(v.as_bytes())))
 		.collect();
 	let cwd = std::env::current_dir().unwrap();
@@ -125,13 +125,13 @@ async fn timeout_reports_the_status_of_a_command_that_finishes() {
 	assert_eq!(run(&mut s, "timeout 5 sh -c 'exit 7'").await.status, 7);
 	assert_eq!(run(&mut s, "timeout 0 true").await.status, 0);
 	// Not found and not executable, as the shell reports them.
-	assert_eq!(run(&mut s, "timeout 5 nosuchcommand-pi").await.status, 127);
+	assert_eq!(run(&mut s, "timeout 5 nosuchcommand-codemcp").await.status, 127);
 	// Operands reach the command as they are: no re-splitting or expansion.
 	let r = run(&mut s, "timeout 5 printf '[%s]' 'a b' '$HOME' ''").await;
 	assert_eq!(r.stdout, "[a b][$HOME][]");
 }
 
-/// Functions and builtins run under `timeout`, as with pi's builtin.
+/// Functions and builtins run under `timeout`, as with the engine's builtin.
 #[tokio::test(flavor = "multi_thread")]
 async fn timeout_runs_functions_and_builtins() {
 	let mut s = session();
@@ -292,7 +292,7 @@ async fn nohup_reports_its_command_status() {
 	assert_eq!(r.stdout, "--help\n");
 }
 
-/// pi's `nohup_background_captures_operand_pid`: `$!` of `nohup cmd &` is
+/// the engine's `nohup_background_captures_operand_pid`: `$!` of `nohup cmd &` is
 /// usable, and a signal to it reaches the command.
 #[tokio::test(flavor = "multi_thread")]
 async fn nohup_in_the_background_has_a_usable_pid() {
@@ -448,7 +448,7 @@ async fn time_reports_after_the_command_with_its_status() {
 	assert!(r.stderr.ends_with("\tExit status: 3\n"), "{}", r.stderr);
 }
 
-/// pi's `kill_builtin_refuses_*`: no signal reaches pi's own process group or
+/// the engine's `kill_builtin_refuses_*`: no signal reaches the engine's own process group or
 /// an ancestor; probes and unrelated processes still work.
 #[tokio::test(flavor = "multi_thread")]
 async fn kill_refuses_pi_and_its_ancestors() {

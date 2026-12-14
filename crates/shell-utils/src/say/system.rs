@@ -95,7 +95,7 @@ pub(super) async fn locate(host: &Host, name: &str) -> Option<PathBuf> {
 		if dir.as_os_str().is_empty() {
 			continue;
 		}
-		if let Some(found) = runnable(omp_vfs::join_path(&host.resolve(dir), Path::new(name))).await {
+		if let Some(found) = runnable(codemcp_shell_vfs::join_path(&host.resolve(dir), Path::new(name))).await {
 			return Some(found);
 		}
 	}
@@ -137,9 +137,9 @@ const SAPI_SPEAK: &str = "\
 [Console]::InputEncoding = [Text.Encoding]::UTF8; \
 Add-Type -AssemblyName System.Speech; \
 $s = New-Object System.Speech.Synthesis.SpeechSynthesizer; \
-if ($env:PI_SAY_VOICE) { try { $s.SelectVoice($env:PI_SAY_VOICE) } catch {} }; \
-if ($env:PI_SAY_RATE) { $s.Rate = [int]$env:PI_SAY_RATE }; \
-if ($env:PI_SAY_OUTPUT) { $s.SetOutputToWaveFile($env:PI_SAY_OUTPUT) }; \
+if ($env:CODEMCP_SAY_VOICE) { try { $s.SelectVoice($env:CODEMCP_SAY_VOICE) } catch {} }; \
+if ($env:CODEMCP_SAY_RATE) { $s.Rate = [int]$env:CODEMCP_SAY_RATE }; \
+if ($env:CODEMCP_SAY_OUTPUT) { $s.SetOutputToWaveFile($env:CODEMCP_SAY_OUTPUT) }; \
 $s.Speak([Console]::In.ReadToEnd()); \
 $s.Dispose()";
 
@@ -249,15 +249,15 @@ impl Synthesizer {
 			Engine::Sapi => {
 				let mut env = Vec::new();
 				if let Some(voice) = speech.voice {
-					env.push(("PI_SAY_VOICE", voice.to_owned()));
+					env.push(("CODEMCP_SAY_VOICE", voice.to_owned()));
 				}
 				if let Some(rate) = rate {
 					// SAPI's rate runs -10..=10, tripling the speed across +10.
 					let steps = (f64::from(rate) / f64::from(DEFAULT_RATE)).ln() / 3f64.ln() * 10.0;
-					env.push(("PI_SAY_RATE", (steps.round().clamp(-10.0, 10.0) as i32).to_string()));
+					env.push(("CODEMCP_SAY_RATE", (steps.round().clamp(-10.0, 10.0) as i32).to_string()));
 				}
 				if let Some(output) = speech.output {
-					env.push(("PI_SAY_OUTPUT", output.to_string_lossy().into_owned()));
+					env.push(("CODEMCP_SAY_OUTPUT", output.to_string_lossy().into_owned()));
 				}
 				vec![Run { argv: powershell(&self.program, SAPI_SPEAK), env, stdin_text: true }]
 			},
@@ -426,9 +426,9 @@ mod tests {
 		assert_eq!(args(&runs[0])[..4], ["powershell.exe", "-NoProfile", "-NonInteractive", "-Command"]);
 		assert!(!args(&runs[0])[4].contains("quoted"));
 		assert_eq!(runs[0].env, [
-			("PI_SAY_VOICE", "Microsoft Zira Desktop".to_owned()),
-			("PI_SAY_RATE", "10".to_owned()),
-			("PI_SAY_OUTPUT", "C:\\out.wav".to_owned()),
+			("CODEMCP_SAY_VOICE", "Microsoft Zira Desktop".to_owned()),
+			("CODEMCP_SAY_RATE", "10".to_owned()),
+			("CODEMCP_SAY_OUTPUT", "C:\\out.wav".to_owned()),
 		]);
 	}
 }

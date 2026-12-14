@@ -1,11 +1,11 @@
-//! Path selection in pi's glob dialect, and the glob search behind the `glob`
+//! Path selection in the engine's glob dialect, and the glob search behind the `glob`
 //! native.
 //!
 //! A [`Selector`] is a path glob as every search tool reads it: [`glob`]
 //! selects entries with it, [`crate::grep`] and ast-grep discovery restrict the
 //! files they read with it, so one pattern means the same paths everywhere.
 //! Patterns use [`crate::pattern`] syntax against `/`-separated walk-relative
-//! paths, after pi's normalisation: backslashes become `/`, a closed `{…}`
+//! paths, after the engine's normalisation: backslashes become `/`, a closed `{…}`
 //! group without a top-level `,` is literal text (`{rule}*.md` names files
 //! starting `{rule}`, as in shell brace expansion), unclosed `{`
 //! groups are closed, and in recursive mode a pattern without `/` that does
@@ -31,7 +31,7 @@ use crate::{
 	walk::{self, Action, Entry, WalkError},
 };
 
-/// A compiled path glob in pi's dialect.
+/// A compiled path glob in the engine's dialect.
 #[derive(Clone, Debug)]
 pub struct Selector {
 	glob:         Glob,
@@ -42,7 +42,7 @@ pub struct Selector {
 	git:          bool,
 }
 
-/// pi's normalisation: backslashes become `/`, comma-less `{…}` groups become
+/// the engine's normalisation: backslashes become `/`, comma-less `{…}` groups become
 /// literal braces, a recursive pattern without `/` that neither starts with
 /// `**` nor is an exact brace union gets a `**/` prefix, and unclosed `{`
 /// groups are closed.
@@ -419,7 +419,7 @@ mod tests {
 				.map_or(0, |d| d.as_nanos());
 			let seq = COUNTER.fetch_add(1, Ordering::Relaxed);
 			let path = std::env::temp_dir()
-				.join(format!("pi-walker-glob-{}-{nanos}-{seq}", std::process::id()));
+				.join(format!("codemcp-walker-glob-{}-{nanos}-{seq}", std::process::id()));
 			fs::create_dir_all(&path).expect("create temp dir");
 			Self(path.canonicalize().expect("canonical temp dir"))
 		}
@@ -669,7 +669,7 @@ mod tests {
 	#[tokio::test(flavor = "multi_thread")]
 	async fn zero_max_results_does_not_walk() {
 		let opts = GlobOptions { max_results: Some(0), ..options("*") };
-		let missing = Path::new("/definitely/not/here/pi-walker");
+		let missing = Path::new("/definitely/not/here/codemcp-walker");
 		assert!(
 			glob(&Fs::native(), missing, &opts)
 				.await

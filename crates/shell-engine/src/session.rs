@@ -3,12 +3,12 @@
 //! **Threading.** The engine is step-driven and synchronous: [`Shell::step`]
 //! runs a budget of work and returns, and everything it waits on (pipes,
 //! externals, pending filesystem operations, timers) wakes a waker. A
-//! [`Session`] gives the shell, its [`MemStore`] and its [`PiHost`] to one
+//! [`Session`] gives the shell, its [`MemStore`] and its [`EngineHost`] to one
 //! task (the *driver*) on [`SessionConfig::runtime`], which steps the shell
 //! and, while every virtual process waits, suspends on the engine's waker, a
 //! wake bell (requests, cancellation, tool completion) and the next tool
 //! deadline. Nothing blocks a thread: a current-thread runtime drives the
-//! driver, the provider futures of a `omp_vfs`-backed [`Fs`], external
+//! driver, the provider futures of a `codemcp_shell_vfs`-backed [`Fs`], external
 //! spawning and output pumps together, and a step that exhausts its budget
 //! yields to the runtime. The async side ([`Session::run`]) only sends jobs
 //! over a channel and awaits the reply. Between commands the driver keeps
@@ -33,7 +33,7 @@
 //! **`exit`.** A root run is a `bash -c` script: `exit N` (or `set -e`)
 //! unwinds the run with status `N`, runs the `EXIT` trap at the run boundary,
 //! and the shell stays usable for the next command with its state intact
-//! (pi's `exit_and_errexit_keep_session_state`). The engine does this
+//! (the engine's `exit_and_errexit_keep_session_state`). The engine does this
 //! itself; the session only reports the status.
 //!
 //! **Cancellation.** A cancelled run is stopped through the engine's
@@ -55,7 +55,7 @@
 //! nothing could reach them afterwards. A job that is just an external runs
 //! on as its own process, as in bash.
 //!
-//! **Tools.** `timeout`, `nohup` and (with `PI_SMART_GIT`/`PI_GIT_GUARD`)
+//! **Tools.** `timeout`, `nohup` and (with `CODEMCP_SMART_GIT`/`CODEMCP_GIT_GUARD`)
 //! `git` are host callouts: the driver hands them to its
 //! [`ToolCalls`](crate::tools::ToolCalls), routes the `Done` of their
 //! subshells there, polls them every turn, and parks no longer than their
@@ -72,7 +72,7 @@ use std::{
 };
 
 use bstr::{BString, ByteSlice};
-use omp_builtins::extras::SpeechHost;
+use codemcp_shell_utils::extras::SpeechHost;
 use parking_lot::Mutex;
 use tokio_util::sync::CancellationToken;
 
@@ -84,7 +84,7 @@ use crate::{
 		store::{BlobSlot, Key, MiscKey, OptId, Record, Table},
 	},
 	commands::SessionCommands,
-	host::{PiHost, SpawnObserver, TERM_GRACE},
+	host::{EngineHost, SpawnObserver, TERM_GRACE},
 	sys::{OutputDecoding, Sessions},
 	taps::PipeTaps,
 	tools::{ToolCalls, ToolConfig},
@@ -107,22 +107,22 @@ const MAX_PARK: Duration = Duration::from_secs(1);
 /// Configuration of a new [`Session`].
 pub struct SessionConfig {
 	/// The shell's initial environment, all exported (no inheritance from
-	/// the pi process beyond what is listed).
+	/// the the engine process beyond what is listed).
 	pub env:             Vec<(BString, BString)>,
 	/// Initial working directory (absolute).
 	pub cwd:             BString,
 	/// The filesystem: `crate::vfs::VfsFs`, or `crate::sys::StdFs`.
 	pub fs:              Box<dyn Fs + Send>,
-	/// The omp-vfs filesystem slot behind [`SessionConfig::fs`] (a clone of
-	/// the same [`VfsFs`]), when there is one: pi's utilities and in-process
+	/// The codemcp-shell-vfs filesystem slot behind [`SessionConfig::fs`] (a clone of
+	/// the same [`VfsFs`]), when there is one: the engine's utilities and in-process
 	/// `git worktree add` ([`crate::tools`]) work on the filesystem it holds
 	/// when they run, and externals get the host files its URLs alias
-	/// ([`PiHost::spawn`](crate::bash::Host::spawn)). `None`: every path is
+	/// ([`EngineHost::spawn`](crate::bash::Host::spawn)). `None`: every path is
 	/// native.
 	pub vfs:             Option<VfsFs>,
 	/// Runtime the host's timers (`read -t`, `TMOUT`) sleep on.
 	pub runtime:         tokio::runtime::Handle,
-	/// Runtime pi's in-process utilities run on; `None` is `runtime`.
+	/// Runtime the engine's in-process utilities run on; `None` is `runtime`.
 	pub extras:          Option<tokio::runtime::Handle>,
 	/// Decodes what externals write into a text capture
 	/// ([`RunOptions::text_capture`]); `None` is the platform default
@@ -135,7 +135,7 @@ pub struct SessionConfig {
 pub struct RunOptions {
 	/// The command string (`bash -c` semantics).
 	pub command:        String,
-	/// Variables exported to this command only (pi's per-run env). They are
+	/// Variables exported to this command only (the engine's per-run env). They are
 	/// visible to everything the command runs; afterwards each named
 	/// variable is back to what it was before, whatever the command did to
 	/// it.
@@ -154,14 +154,14 @@ pub struct RunOptions {
 	/// `None` leaves `say` to the system's.
 	pub speech:         Option<Arc<dyn SpeechHost>>,
 	/// Commands the host provides for this command only
-	/// ([`crate::commands`]): resolved after the shell's builtins, pi's tools
+	/// ([`crate::commands`]): resolved after the shell's builtins, the engine's tools
 	/// and extras, and before shell functions, aliases and `PATH` while it
 	/// runs; unknown afterwards.
 	pub commands:       Option<SessionCommands>,
 	/// The command's stdout and stderr are one pipe whose reader takes its
 	/// bytes as shell text: what externals write there is decoded per
 	/// program by the host's output decoding
-	/// ([`PiHost::set_output_decoding`](crate::host::PiHost::set_output_decoding)),
+	/// ([`EngineHost::set_output_decoding`](crate::host::EngineHost::set_output_decoding)),
 	/// through one relay for both streams. Pipeline pipes and files are
 	/// never decoded.
 	pub text_capture:   bool,
@@ -275,7 +275,7 @@ pub enum SessionError {
 	RelativeCwd(BString),
 }
 
-/// The live externals of the run in flight (pi's `Shell::pids()`). Cheap to
+/// The live externals of the run in flight (the engine's `Shell::pids()`). Cheap to
 /// clone; clones share the list.
 #[derive(Clone, Default)]
 pub struct Children(Arc<ChildrenState>);
@@ -358,7 +358,7 @@ impl Image {
 /// the fork changes adopted since ([`LatestImage::adopt`]).
 ///
 /// Boundaries are its creation and the end of each command. Readable while a
-/// command runs: pi forks a busy session from it. Cheap to clone; clones share
+/// command runs: the engine forks a busy session from it. Cheap to clone; clones share
 /// the slot.
 #[derive(Clone)]
 pub struct LatestImage {
@@ -488,7 +488,7 @@ impl Merge {
 /// from ([`LatestImage::adopt`]): what a command sets up for the commands
 /// after it (variables, functions, aliases, options, traps, `umask`, `set
 /// --`). Not carried: the working directory and what follows it (`PWD`,
-/// `OLDPWD`, the directory stack), which pi sets for every command; the
+/// `OLDPWD`, the directory stack), which the engine sets for every command; the
 /// command hash table, a cache ([`flush_hash`] empties it when `PATH`
 /// carries); the shell's bookkeeping (`$_`, history, counters); and the
 /// process state a fork does not copy (jobs, scopes).
@@ -611,7 +611,7 @@ impl Session {
 
 	/// Start a shell from `image` (a fork of the session it came from): its
 	/// variables, functions, options and working directory are the image's,
-	/// so [`SessionConfig::env`] only configures pi's commands and
+	/// so [`SessionConfig::env`] only configures the engine's commands and
 	/// [`SessionConfig::cwd`] is unused. Background jobs the image lists as
 	/// running belong to the source session; here they are done (status
 	/// 137). `$RANDOM` is reseeded.
@@ -654,7 +654,7 @@ impl Session {
 		let waker = Waker::from(Arc::clone(&bell));
 		let extras = extras.unwrap_or_else(|| runtime.clone());
 		let tools = ToolConfig::from_env(&env, vfs.clone(), extras);
-		let mut host = PiHost::with_sessions(fs, runtime.clone(), sessions);
+		let mut host = EngineHost::with_sessions(fs, runtime.clone(), sessions);
 		host.units = units.clone();
 		if output_decoding.is_some() {
 			host.set_output_decoding(output_decoding);
@@ -858,7 +858,7 @@ fn is_absolute(path: &[u8]) -> bool {
 		|| (cfg!(windows)
 			&& path.get(1) == Some(&b':')
 			&& path.first().is_some_and(u8::is_ascii_alphabetic))
-		|| path.to_path().is_ok_and(omp_vfs::is_virtual_path)
+		|| path.to_path().is_ok_and(codemcp_shell_vfs::is_virtual_path)
 }
 
 /// Cancellation requested for one run: none, `TERM` or `KILL`.
@@ -992,7 +992,7 @@ struct Job {
 struct Driver {
 	shell:       Shell,
 	store:       MemStore,
-	host:        PiHost,
+	host:        EngineHost,
 	bell:        Arc<Bell>,
 	jobs:        flume::Receiver<Request>,
 	pending:     std::collections::VecDeque<Request>,
@@ -1558,7 +1558,7 @@ mod tests {
 		assert!(
 			result
 				.stdout
-				.contains("omp: background job limit reached (1)")
+				.contains("codemcp: background job limit reached (1)")
 		);
 		let fields: Vec<_> = result
 			.stdout
@@ -1671,7 +1671,7 @@ mod tests {
 	#[tokio::test(flavor = "multi_thread")]
 	async fn trace_descriptor_wrappers_keep_thin_handles_and_shared_identity() {
 		use crate::bash::{CmdTag, FdFlags, FdRef, Host, RunId, StdFd, Vpid};
-		let mut host = PiHost::new(Box::new(StdFs::default()), tokio::runtime::Handle::current());
+		let mut host = EngineHost::new(Box::new(StdFs::default()), tokio::runtime::Handle::current());
 		host.set_event_sink(Some(Arc::new(crate::bash::trace::RunTrace::new(""))));
 		let (_reader, writer) = io::pipe().unwrap();
 		host.streams().install(

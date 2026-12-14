@@ -1,10 +1,10 @@
 //! Which session and terminal a spawned child may hold.
 //!
 //! The embedded shell's spawner detaches every external into its own session
-//! and process group (`crate::host::PiHost`): pi never runs a child that can
+//! and process group (`crate::host::EngineHost`): the engine never runs a child that can
 //! reach its controlling terminal. [`child_session_action`] states the policy
 //! for a shell that does own a terminal (interactive job control), which
-//! omp-natives' terminal code follows.
+//! codemcp-native-workspace' terminal code follows.
 
 /// What to do with the child's controlling-tty/session ownership immediately
 /// before spawn.

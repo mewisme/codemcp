@@ -20,8 +20,8 @@ use std::{
 };
 
 use parking_lot::Mutex;
-use omp_vfs::BlockingFs;
-use omp_xfs::ignore::{Match, Rules};
+use codemcp_shell_vfs::BlockingFs;
+use codemcp_shell_xfs::ignore::{Match, Rules};
 
 use super::events::{Change, FsEvent, Kind};
 

@@ -161,7 +161,7 @@ fn short_name_of(path: &std::path::Path) -> std::path::PathBuf {
 }
 
 #[cfg(windows)]
-const LONG_DIR_NAME: &str = "pi-shell-long-name-probe";
+const LONG_DIR_NAME: &str = "codemcp-shell-long-name-probe";
 
 /// A fresh directory whose long name has a distinct 8.3 alias, as
 /// `(guard, long, short)`. `None` when the volume does not generate short
@@ -311,10 +311,10 @@ async fn execute_captured(command: String) -> (ShellExecuteResult, String) {
 async fn wait_for_process_name(pid: i32, expected: &str) {
 	time::timeout(Duration::from_secs(20), async {
 		loop {
-			if omp_builtins::ProcInfo::all().into_iter().any(|process| {
+			if codemcp_shell_utils::ProcInfo::all().into_iter().any(|process| {
 				process.pid() == pid
 					&& process.match_name() == expected
-					&& process.status() == omp_builtins::ProcessStatus::Running
+					&& process.status() == codemcp_shell_utils::ProcessStatus::Running
 			}) {
 				return;
 			}
@@ -358,7 +358,7 @@ fn process_test_child(command: &std::path::Path, duration: Duration) -> Command 
 	let mut child = Command::new(command);
 	child
 		.args(["--ignored", "--exact", "shell::tests::process_test_sleeper"])
-		.env("PI_SHELL_PROCESS_TEST_SLEEP_MS", duration_ms.to_string())
+		.env("CODEMCP_SHELL_PROCESS_TEST_SLEEP_MS", duration_ms.to_string())
 		.stdout(std::process::Stdio::null())
 		.stderr(std::process::Stdio::null());
 	child
@@ -460,7 +460,7 @@ fn unique_temp_dir(prefix: &str) -> std::path::PathBuf {
 		.duration_since(std::time::UNIX_EPOCH)
 		.expect("system time")
 		.as_nanos();
-	path.push(format!("pi-shell-{prefix}-{}-{nonce}", std::process::id()));
+	path.push(format!("codemcp-shell-{prefix}-{}-{nonce}", std::process::id()));
 	std::fs::create_dir_all(&path).expect("create temp dir");
 	path
 }
@@ -573,7 +573,7 @@ async fn collect_output(rx: &flume::Receiver<String>) -> String {
 #[test]
 #[ignore = "spawned by process-control tests"]
 fn process_test_sleeper() {
-	let Ok(duration_ms) = std::env::var("PI_SHELL_PROCESS_TEST_SLEEP_MS") else {
+	let Ok(duration_ms) = std::env::var("CODEMCP_SHELL_PROCESS_TEST_SLEEP_MS") else {
 		return;
 	};
 	let duration_ms = duration_ms

@@ -370,7 +370,7 @@ impl TempDir {
 		let path = fs
 			.create_temp_dir(
 				std::env::temp_dir(),
-				&TempOptions::new().prefix(format!("pi-vfs-{tag}-")),
+				&TempOptions::new().prefix(format!("codemcp-vfs-{tag}-")),
 			)
 			.unwrap();
 		Self(std::fs::canonicalize(path).unwrap())

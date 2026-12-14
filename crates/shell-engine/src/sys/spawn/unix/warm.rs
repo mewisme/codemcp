@@ -26,7 +26,7 @@
 //! entry points: `__main__`, tracebacks, exit statuses and the SIGINT exit
 //! after an unhandled `KeyboardInterrupt` are the interpreter's own. Listings
 //! (`ps`, `pgrep -f`, `pkill -f`) show the job's arguments: the spare rewrites
-//! its argument strings, and an idle one shows `omp: idle interpreter`.
+//! its argument strings, and an idle one shows `codemcp: idle interpreter`.
 //!
 //! **Protocol** on the control socket (fd 3 in the spare): spare `R` (ready),
 //! spawner the job ([`Job::message`]), spare `A` (installed) or `D`
@@ -43,13 +43,13 @@
 //! `-v`, `-x`, `-X importtime`, long options) or their variables, child-side
 //! redirections, a controlling terminal, resource limits, any placement but
 //! a new session, Linux file-change tracking and measurement, more than
-//! [`MAX_FDS`] descriptors, and `PI_DISABLE_WARM_PYTHON`.
+//! [`MAX_FDS`] descriptors, and `CODEMCP_DISABLE_WARM_PYTHON`.
 //!
 //! **Lifetime.** At most [`MAX_SPARES`] spares per process, the oldest
 //! evicted; one idle for [`IDLE`] is killed. A spare that exits on its own
 //! before it is ready marks its interpreter as unsupported (Python before
 //! 3.10, other implementations, no `ctypes`); one killed then
-//! (`pkill python`) does not. No spare outlives omp: it exits when its
+//! (`pkill python`) does not. No spare outlives codemcp: it exits when its
 //! control socket closes.
 
 use std::{
@@ -77,7 +77,7 @@ const BOOT: &str = include_str!("warm/boot.py");
 
 /// The last variable of a spare's environment: its value is the room the
 /// job's per-command variables take in the environment block.
-const PAD: &[u8] = b"~OMP_WARM_PAD";
+const PAD: &[u8] = b"~CODEMCP_WARM_PAD";
 
 /// Bytes of [`PAD`]'s value.
 const PAD_LEN: usize = 4096;
@@ -102,7 +102,7 @@ const MAX_FDS: usize = 64;
 /// Interpreters remembered as unsupported.
 const MAX_BROKEN: usize = 16;
 
-/// A spare's flags on send: a spare that died must not kill omp by
+/// A spare's flags on send: a spare that died must not kill codemcp by
 /// `SIGPIPE` (macOS sets `SO_NOSIGPIPE` on the socket instead).
 #[cfg(target_os = "macos")]
 const SEND_FLAGS: libc::c_int = 0;
@@ -157,7 +157,7 @@ impl Pool {
 		self.spares.push(spare);
 		if !self.janitor {
 			self.janitor = thread::Builder::new()
-				.name("omp-warm-janitor".into())
+				.name("codemcp-warm-janitor".into())
 				.stack_size(64 << 10)
 				.spawn(janitor)
 				.is_ok();
@@ -387,7 +387,7 @@ fn start_spare(shared: &Arc<Shared>, job: &Job<'_>) {
 	let shared = Arc::clone(shared);
 	let key = job.key.clone();
 	let started = thread::Builder::new()
-		.name("omp-warm-start".into())
+		.name("codemcp-warm-start".into())
 		.stack_size(256 << 10)
 		.spawn(move || {
 			let spare = recipe.launch(&shared, key.clone());
@@ -654,7 +654,7 @@ fn is_python(path: &[u8]) -> bool {
 fn volatile(name: &[u8]) -> bool {
 	matches!(name, b"_" | b"PWD" | b"OLDPWD" | b"COLUMNS" | b"LINES")
 		|| name.starts_with(b"PI_")
-		|| name.starts_with(b"OMP_")
+		|| name.starts_with(b"CODEMCP_")
 }
 
 /// Whether `env` asks for start-up output a spare already spent (`-v`,
@@ -665,7 +665,7 @@ fn refuses(env: &EnvView) -> bool {
 		|| set(b"PYTHONVERBOSE")
 		|| set(b"PYTHONPROFILEIMPORTTIME")
 		|| crate::git::flag_on(
-			env.get(b"PI_DISABLE_WARM_PYTHON")
+			env.get(b"CODEMCP_DISABLE_WARM_PYTHON")
 				.and_then(|v| v.to_str().ok()),
 		)
 }

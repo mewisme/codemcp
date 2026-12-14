@@ -238,7 +238,7 @@ async fn call<R: DeserializeOwned>(socket: &Path, dir: &Path, op: Op<'_>) -> Opt
 	}
 
 	let mut stream = UnixStream::connect(socket).await.ok()?;
-	send(&mut stream, &Hello { hello: Client { client: "pi" } }).await?;
+	send(&mut stream, &Hello { hello: Client { client: "codemcp" } }).await?;
 	let mut buf = Vec::new();
 	receive(&mut stream, &mut buf).await?;
 	let greeting: Greeting = serde_json::from_slice(&buf).ok()?;
@@ -352,7 +352,7 @@ fn is_zero<T: Default + PartialEq>(value: &T) -> bool {
 struct GrepArgs<'a> {
 	/// Canonical search root.
 	dir:                &'a Path,
-	/// Pattern in pi's regex dialect.
+	/// Pattern in the engine's regex dialect.
 	pattern:            &'a str,
 	/// Case-insensitive matching.
 	#[serde(skip_serializing_if = "Not::not")]
@@ -458,7 +458,7 @@ struct Line {
 struct GlobArgs<'a> {
 	/// Canonical search root.
 	dir:           &'a Path,
-	/// Pattern in pi's glob dialect.
+	/// Pattern in the engine's glob dialect.
 	pattern:       &'a str,
 	/// Slash-free patterns match at the root only.
 	#[serde(skip_serializing_if = "Not::not")]
@@ -570,7 +570,7 @@ mod tests {
 			static COUNTER: AtomicU64 = AtomicU64::new(0);
 			let seq = COUNTER.fetch_add(1, Ordering::Relaxed);
 			// Short: Unix socket paths are limited to ~100 bytes.
-			let path = std::env::temp_dir().join(format!("pi-ovnfs-{}-{seq}", std::process::id()));
+			let path = std::env::temp_dir().join(format!("codemcp-ovnfs-{}-{seq}", std::process::id()));
 			std::fs::create_dir_all(path.join("mnt")).expect("create scratch dir");
 			Self(path.canonicalize().expect("canonical scratch dir"))
 		}
@@ -622,7 +622,7 @@ mod tests {
 		tokio::spawn(async move {
 			let (mut stream, _) = listener.accept().await.ok()?;
 			let hello = read_frame(&mut stream).await?;
-			assert_eq!(hello, json!({"hello": {"client": "pi"}}));
+			assert_eq!(hello, json!({"hello": {"client": "codemcp"}}));
 			write_frame(&mut stream, &welcome).await;
 			let request = read_frame(&mut stream).await?;
 			for frame in frames {

@@ -18,7 +18,7 @@
 //! `systime()`, `fflush`, `nextfile`, `delete array`, `**`, and a regex `RS`.
 //! Commands (`system`, `print | cmd`, `cmd | getline`, `close`) are command
 //! lines of the invoking shell, run in a subshell as `sh -c cmd` would, so
-//! pi's builtins and `scheme://` paths work in them; output for `print | cmd`
+//! the engine's builtins and `scheme://` paths work in them; output for `print | cmd`
 //! is collected and fed to the command when it is closed (or at exit).
 
 mod ast;

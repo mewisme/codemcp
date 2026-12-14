@@ -23,7 +23,7 @@ impl TempDir {
 		let base = std::env::temp_dir()
 			.canonicalize()
 			.expect("temp dir canonicalizes");
-		let path = base.join(format!("pi-walker-walk-{}-{n}-{name}", std::process::id()));
+		let path = base.join(format!("codemcp-walker-walk-{}-{n}-{name}", std::process::id()));
 		let _ = std::fs::remove_dir_all(&path);
 		std::fs::create_dir_all(&path).expect("temp dir is created");
 		Self(path)
@@ -699,20 +699,20 @@ struct GatedListing {
 }
 
 #[async_trait::async_trait]
-impl omp_vfs::FileSystem for GatedListing {
+impl codemcp_shell_vfs::FileSystem for GatedListing {
 	async fn open(
 		&self,
 		path: &Path,
-		options: &omp_vfs::OpenOptions,
-	) -> std::io::Result<omp_vfs::File> {
-		omp_vfs::FileSystem::open(&*self.mem, path, options).await
+		options: &codemcp_shell_vfs::OpenOptions,
+	) -> std::io::Result<codemcp_shell_vfs::File> {
+		codemcp_shell_vfs::FileSystem::open(&*self.mem, path, options).await
 	}
 
-	async fn metadata(&self, path: &Path) -> std::io::Result<omp_vfs::Metadata> {
-		omp_vfs::FileSystem::metadata(&*self.mem, path).await
+	async fn metadata(&self, path: &Path) -> std::io::Result<codemcp_shell_vfs::Metadata> {
+		codemcp_shell_vfs::FileSystem::metadata(&*self.mem, path).await
 	}
 
-	async fn read_dir(&self, _path: &Path) -> std::io::Result<omp_vfs::ReadDir> {
+	async fn read_dir(&self, _path: &Path) -> std::io::Result<codemcp_shell_vfs::ReadDir> {
 		let _dropped = DropSignal(self.dropped.lock().take());
 		let entered = self.entered.lock().take();
 		if let Some(entered) = entered {
@@ -735,7 +735,7 @@ async fn dropping_a_starting_walk_cancels_the_root_listing() {
 			entered: parking_lot::Mutex::new(Some(entered_tx)),
 			dropped: parking_lot::Mutex::new(Some(dropped_tx)),
 		};
-		let vfs = omp_vfs::Fs::new(Arc::new(provider));
+		let vfs = codemcp_shell_vfs::Fs::new(Arc::new(provider));
 		let root = Path::new("mem://h/dir");
 		let fs = Fs::new(&vfs, root);
 		let visits = Arc::new(AtomicUsize::new(0));

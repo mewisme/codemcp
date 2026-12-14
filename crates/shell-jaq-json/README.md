@@ -1,10 +1,10 @@
 # jaq-json (vendored)
 
-Vendored copy of [jaq-json 2.0.3](https://crates.io/crates/jaq-json/2.0.3), licensed under MIT. The workspace's `[patch.crates-io]` routes `omp-builtins` through this copy.
+Vendored copy of [jaq-json 2.0.3](https://crates.io/crates/jaq-json/2.0.3), licensed under MIT. The workspace's `[patch.crates-io]` routes `codemcp-shell-utils` through this copy.
 
 ## Why
 
-pi's `jq` builtin (`crates/pi-builtins/src/jq.rs`) must behave like jq 1.8.2, not like jaq: the same output bytes, error messages and exit statuses. jaq-json defines the value type, number semantics, JSON reading and writing, so most of that parity lives here. Each change names the jq 1.8.2 function it mirrors. pi's `jq` also runs inside the host process, where a stack overflow kills it, so recursion over nested values is bounded as jq bounds it.
+the engine's `jq` builtin (`crates/codemcp-builtins/src/jq.rs`) must behave like jq 1.8.2, not like jaq: the same output bytes, error messages and exit statuses. jaq-json defines the value type, number semantics, JSON reading and writing, so most of that parity lives here. Each change names the jq 1.8.2 function it mirrors. the engine's `jq` also runs inside the host process, where a stack overflow kills it, so recursion over nested values is bounded as jq bounds it.
 
 ## Local changes
 

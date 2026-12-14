@@ -1,10 +1,10 @@
 # jaq-std (vendored)
 
-Vendored copy of [jaq-std 3.0.4](https://crates.io/crates/jaq-std/3.0.4), licensed under MIT. The workspace's `[patch.crates-io]` routes `omp-builtins` and the vendored `jaq-json` through this copy.
+Vendored copy of [jaq-std 3.0.4](https://crates.io/crates/jaq-std/3.0.4), licensed under MIT. The workspace's `[patch.crates-io]` routes `codemcp-shell-utils` and the vendored `jaq-json` through this copy.
 
 ## Why
 
-pi's `jq` builtin (`crates/pi-builtins/src/jq.rs`) must behave like jq 1.8.2, not like jaq. jaq-std holds the standard library, so the builtins' results and error messages are brought in line with jq's `src/builtin.jq` and `src/builtin.c` here.
+the engine's `jq` builtin (`crates/codemcp-builtins/src/jq.rs`) must behave like jq 1.8.2, not like jaq. jaq-std holds the standard library, so the builtins' results and error messages are brought in line with jq's `src/builtin.jq` and `src/builtin.c` here.
 
 ## Local changes
 

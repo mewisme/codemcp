@@ -1,7 +1,7 @@
 //! `nohup COMMAND [ARG]...`: runs the command in a detached subshell tree
 //! ([`crate::bash::Lineage::detached`]) and reports its status.
 //!
-//! pi's `nohup` exists so a backgrounded server outlives the shell: the
+//! the engine's `nohup` exists so a backgrounded server outlives the shell: the
 //! session's cancel leaves a detached tree running and the spawner does not
 //! end its externals at teardown. A signal aimed at the `nohup` itself
 //! (`kill $!` of `nohup cmd &`, `kill %1`) still reaches the command, as it
@@ -73,7 +73,7 @@ impl Nohup {
 				(None, Some(0))
 			},
 			Parsed::Version => {
-				out.push(1, format!("nohup (pi) {}\n", env!("CARGO_PKG_VERSION")));
+				out.push(1, format!("nohup (codemcp) {}\n", env!("CARGO_PKG_VERSION")));
 				(None, Some(0))
 			},
 			Parsed::Missing => {

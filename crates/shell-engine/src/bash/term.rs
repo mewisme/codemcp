@@ -1,7 +1,7 @@
 //! The terminal seam: what a shell asks of the terminals its host has.
 //!
 //! [`Host::terminal`](crate::bash::Host::terminal) returns a [`Terminal`]
-//! when the host runs on real terminals (the process shell, `omp zsh`);
+//! when the host runs on real terminals (the process shell, `codemcp zsh`);
 //! hosts without terminals (agent shells, the testkit) return `None`, and
 //! everything that needs one (ZLE, job control's terminal handoff, `zpty`)
 //! then reports that no terminal is available.

@@ -540,7 +540,7 @@ static BUILTIN_PIPELINES: LazyLock<PipelineRegistry> =
 	LazyLock::new(|| match pipeline::parse_file(BUILTIN_FILTERS_TOML, "builtin") {
 		Ok((pipelines, tests)) => PipelineRegistry { pipelines, tests },
 		Err(err) => {
-			eprintln!("[omp-natives minimizer] failed to load built-in filters: {err}");
+			eprintln!("[codemcp-native-workspace minimizer] failed to load built-in filters: {err}");
 			PipelineRegistry::default()
 		},
 	});
@@ -587,7 +587,7 @@ mod tests {
 	fn config_from_settings(contents: &str) -> MinimizerConfig {
 		let nonce = CONFIG_COUNTER.fetch_add(1, Ordering::Relaxed);
 		let path = std::env::temp_dir()
-			.join(format!("pi-shell-minimizer-engine-{}-{nonce}.toml", std::process::id()));
+			.join(format!("codemcp-shell-minimizer-engine-{}-{nonce}.toml", std::process::id()));
 		fs::write(&path, contents).expect("write minimizer settings");
 		let cfg = MinimizerConfig::from_options(&MinimizerOptions {
 			enabled: Some(true),

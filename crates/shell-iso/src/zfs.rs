@@ -72,7 +72,7 @@ mod imp {
 
 	use crate::{IsoError, IsoResult, ProbeResult, tree};
 
-	const SNAP_PREFIX: &str = "pi-iso-";
+	const SNAP_PREFIX: &str = "codemcp-iso-";
 	/// `statfs` magic of a ZFS dataset on Linux.
 	#[cfg(target_os = "linux")]
 	const ZFS_SUPER_MAGIC: u32 = 0x2fc1_2fc2;

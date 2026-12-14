@@ -1,9 +1,9 @@
 //! Which `sh`, `bash` and `zsh` command lines the engine runs itself.
 //!
-//! [`PiHost::resolve`](super::PiHost) answers the bare names with
+//! [`EngineHost::resolve`](super::EngineHost) answers the bare names with
 //! [`Resolved::SelfShell`](crate::bash::Resolved::SelfShell): the child shell
 //! is a virtual process of the caller's shell (`crate::bash::vm::nested`)
-//! with a new shell's state, so pi's utilities and the `scheme://` paths of
+//! with a new shell's state, so the engine's utilities and the `scheme://` paths of
 //! its filesystem work in `bash -c …`, `sh script.sh` and `… | bash` as they
 //! do at the top level. A name with a slash (`/bin/bash`) is never asked.
 //!
@@ -60,7 +60,7 @@ mod tests {
 	}
 
 	/// A regression here spawns the system shell for the forms agents type,
-	/// which then sees neither pi's utilities nor its URLs.
+	/// which then sees neither the engine's utilities nor its URLs.
 	#[test]
 	fn scripted_shells_run_in_engine() {
 		for argv in [

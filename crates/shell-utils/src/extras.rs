@@ -1,4 +1,4 @@
-//! pi's extra commands for an embedding shell.
+//! the engine's extra commands for an embedding shell.
 //!
 //! The extras are the in-process utilities (`cat`, `sort`, `grep`, `sed`, …)
 //! and the process builtins (`ps`, `top`, `sleep`, `pgrep`, `pkill`,
@@ -257,7 +257,7 @@ fn find(name: &str) -> Option<&'static Extra> {
 	EXTRAS.iter().find(|extra| extra.name == name)
 }
 
-/// Every extra a host must expose for pi's command set, by name, under the
+/// Every extra a host must expose for the engine's command set, by name, under the
 /// cargo features this build enabled.
 pub fn extras() -> impl Iterator<Item = (&'static str, ExtraKind)> {
 	EXTRAS.iter().map(|extra| (extra.name, extra.kind))
@@ -285,7 +285,7 @@ pub fn lacks_option(name: &str, argv: Vec<OsString>) -> bool {
 /// exit status: 130 once [`Invocation::cancel`] fires (unless the utility
 /// reports its own end, as `rsync` does).
 ///
-/// An unknown name reports `<name>: not a pi extra` on stderr with status
+/// An unknown name reports `<name>: not an engine extra` on stderr with status
 /// 127.
 pub async fn run(invocation: Invocation) -> i32 {
 	if let Some(extra) = find(&invocation.name) {
@@ -294,7 +294,7 @@ pub async fn run(invocation: Invocation) -> i32 {
 	let Invocation { name, stdio: [_, _, stderr], .. } = invocation;
 	crate::host::report_async(
 		crate::openfile::OpenFile::from_fd(stderr),
-		format!("{name}: not a pi extra\n"),
+		format!("{name}: not an engine extra\n"),
 	)
 	.await;
 	127
@@ -322,7 +322,7 @@ mod tests {
 		let mut invocation = Invocation::new(
 			argv.iter().map(OsString::from).collect(),
 			std::env::current_dir().expect("current dir"),
-			omp_vfs::Fs::native(),
+			codemcp_shell_vfs::Fs::native(),
 		);
 		invocation.stdio = [Fd::from(stdin_reader), Fd::from(stdout_writer), Fd::from(stderr_writer)];
 		(invocation, stdin_writer, stdout_reader, stderr_reader)
@@ -478,7 +478,7 @@ mod tests {
 	#[tokio::test]
 	async fn unknown_names_are_refused() {
 		let (code, _, err) = run_piped(&["no-such-extra"], "").await;
-		assert_eq!((code, err.as_str()), (127, "no-such-extra: not a pi extra\n"));
+		assert_eq!((code, err.as_str()), (127, "no-such-extra: not an engine extra\n"));
 	}
 
 	/// Contract: closed descriptors read as end of input and swallow output.
@@ -488,7 +488,7 @@ mod tests {
 		let invocation = Invocation::new(
 			vec!["cat".into()],
 			std::env::current_dir().expect("current dir"),
-			omp_vfs::Fs::native(),
+			codemcp_shell_vfs::Fs::native(),
 		);
 		assert_eq!(run(invocation).await, 0);
 	}

@@ -36,7 +36,7 @@
 //! # Example
 //!
 //! ```
-//! use omp_shell::bash::{
+//! use codemcp_shell_engine::bash::{
 //! 	pattern::zsh::{Captures, CharEnv, Opts, PatFlags, Pattern, tokenize},
 //! 	syntax::zsh::tok::metafy,
 //! };

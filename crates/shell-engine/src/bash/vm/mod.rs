@@ -173,7 +173,7 @@ pub struct ShellInit {
 /// ([`MiscKey::Profile`]); nested shells (`bash -c`, `zsh -i`) inherit it.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub enum Profile {
-	/// A user's own shell (`omp zsh`, obash): history, the line editor and
+	/// A user's own shell (`codemcp zsh`, obash): history, the line editor and
 	/// the completion system work as in bash and zsh.
 	#[default]
 	User,
@@ -250,7 +250,7 @@ pub struct Script {
 	pub unexport_env:    Vec<BString>,
 	/// Immutable source input for a new subshell and its children only.
 	/// Host-owned, like its stdio files; not part of a restored image.
-	pub source_snapshot: Option<Arc<omp_builtins::extras::SourceSnapshot>>,
+	pub source_snapshot: Option<Arc<codemcp_shell_utils::extras::SourceSnapshot>>,
 }
 
 impl Script {
@@ -371,7 +371,7 @@ pub struct ToolCall {
 	/// File-creation mask: the shell's `umask`.
 	pub umask:           u32,
 	/// File snapshot available to the source loader, if any.
-	pub source_snapshot: Option<Arc<omp_builtins::extras::SourceSnapshot>>,
+	pub source_snapshot: Option<Arc<codemcp_shell_utils::extras::SourceSnapshot>>,
 }
 
 /// How a host callout ended.

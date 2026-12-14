@@ -263,11 +263,11 @@ fn a_stage_joining_an_emptied_owned_job_gets_a_console() {
 const PROBE: &str = "sys::spawn::windows::tests::console_probe";
 /// Where the probe writes what it saw; its console child writes to the same
 /// path with `.child` appended.
-const PROBE_OUT: &str = "PI_CONSOLE_PROBE_OUT";
-const PROBE_CHILD: &str = "PI_CONSOLE_PROBE_CHILD";
+const PROBE_OUT: &str = "CODEMCP_CONSOLE_PROBE_OUT";
+const PROBE_CHILD: &str = "CODEMCP_CONSOLE_PROBE_CHILD";
 /// Makes the probe sleep for [`LONG`] with the default console control
 /// handler (which ends it on `CTRL_BREAK`), recording nothing.
-const PROBE_SLEEP: &str = "PI_CONSOLE_PROBE_SLEEP";
+const PROBE_SLEEP: &str = "CODEMCP_CONSOLE_PROBE_SLEEP";
 
 /// This test binary running only [`console_probe`].
 fn probe_argv() -> Vec<BString> {

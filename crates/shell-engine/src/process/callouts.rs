@@ -1,4 +1,4 @@
-//! The host callouts of a process shell: pi's extras that run command lines
+//! The host callouts of a process shell: the engine's extras that run command lines
 //! (`awk`, `perl`, `xargs`, `find`, …), which its host resolves to
 //! [`Resolved::Tool`](crate::bash::Resolved::Tool) when it offers extras
 //! ahead of `PATH` ([`ExtrasOrder::BeforePath`](super::ExtrasOrder)).

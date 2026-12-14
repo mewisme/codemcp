@@ -5,7 +5,7 @@
 //! parsing, and help rendering all live here, and each command is a thin front
 //! end over [`run`].
 //!
-//! Ported from `omp-shell`, which previously defined all three inline.
+//! Ported from `codemcp-shell-engine`, which previously defined all three inline.
 
 // The three front ends are each feature-gated, so a build with only some of
 // them enabled legitimately uses only part of this module.
@@ -921,7 +921,7 @@ const KILL_CAP: usize = 32;
 /// Why `pkill` refuses to signal its selection, if it does.
 ///
 /// `targets` counts the selected processes it may signal, `spared` the
-/// unselected ones; omp's own process chain counts as neither, since `pkill`
+/// unselected ones; codemcp's own process chain counts as neither, since `pkill`
 /// never signals it, and neither does a zombie or, under `-f`, a process
 /// without a command line ([`guard_counts`]). Refused: more than
 /// [`KILL_CAP`] targets, or more than one target and none spared. That

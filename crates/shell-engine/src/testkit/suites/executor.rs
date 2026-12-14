@@ -156,7 +156,7 @@ fn command_v_succeeds_when_any_name_is_found() {
 }
 
 /// A command `PATH` lacks runs the host's stand-in (`Host::fallback`, as
-/// `omp zsh` offers pi's utilities where Windows has no `ls`); `exec` of
+/// `codemcp zsh` offers the engine's utilities where Windows has no `ls`); `exec` of
 /// it is still not found (a process image cannot be a native), `type`
 /// still answers from `PATH`, and a defined not-found handler (Ubuntu's
 /// `command-not-found`) handles the name instead.

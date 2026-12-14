@@ -19,7 +19,7 @@
 //!
 //! # Example
 //! ```no_run
-//! use omp_xfs::watch::{Config, Root, Watcher};
+//! use codemcp_shell_xfs::watch::{Config, Root, Watcher};
 //!
 //! let (watcher, batches) = Watcher::channel(Config::new([Root::recursive("/repo/src")]))?;
 //! for batch in batches.iter() {

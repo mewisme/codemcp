@@ -8,10 +8,10 @@ use std::{
 use anyhow::Result;
 /// Current state of a process reference.
 ///
-/// Defined in `omp-builtins` alongside the process-table snapshots its process
-/// builtins read, and re-exported here so this module — and `omp-natives`
+/// Defined in `codemcp-shell-utils` alongside the process-table snapshots its process
+/// builtins read, and re-exported here so this module — and `codemcp-native-workspace`
 /// through it — keeps one status type for both concerns.
-pub use omp_builtins::ProcessStatus;
+pub use codemcp_shell_utils::ProcessStatus;
 
 use crate::cancel::CancelToken;
 
@@ -25,7 +25,7 @@ mod platform {
 		sync::Arc,
 	};
 
-	use omp_builtins::proc_sys as sys;
+	use codemcp_shell_utils::proc_sys as sys;
 
 	use super::ProcessStatus;
 
@@ -342,7 +342,7 @@ mod platform {
 		ptr,
 	};
 
-	use omp_builtins::proc_sys as sys;
+	use codemcp_shell_utils::proc_sys as sys;
 
 	use super::ProcessStatus;
 
@@ -590,7 +590,7 @@ mod platform {
 		sync::Arc,
 	};
 
-	use omp_builtins::proc_sys as sys;
+	use codemcp_shell_utils::proc_sys as sys;
 	use smallvec::SmallVec;
 
 	use super::ProcessStatus;
@@ -1662,7 +1662,7 @@ mod tests {
 
 	/// The variable that lets [`a_thread_that_forked_a_sleep`] run.
 	#[cfg(target_os = "linux")]
-	const FORKING_THREAD: &str = "PI_SHELL_TEST_FORKING_THREAD";
+	const FORKING_THREAD: &str = "CODEMCP_SHELL_TEST_FORKING_THREAD";
 
 	/// A child is listed in the `children` file of the thread that forked
 	/// it. When that thread exits between the thread list and the read of

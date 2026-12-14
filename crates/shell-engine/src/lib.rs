@@ -1,4 +1,4 @@
-//! `omp-shell`: pi's embedded bash.
+//! `codemcp-shell-engine`: the engine's embedded bash.
 //!
 //! One crate, in layers:
 //!
@@ -8,17 +8,17 @@
 //!   through the [`bash::Host`] seam.
 //! - [`sys`]: the OS pieces of a host (process spawning and groups, the
 //!   `std::fs` filesystem, readiness, parking).
-//! - pi's host: [`vfs::VfsFs`] (the engine's filesystem over `omp-vfs`),
-//!   [`host::PiHost`], [`session::Session`] (a persistent shell driven by a
+//! - the engine's host: [`vfs::VfsFs`] (the engine's filesystem over `codemcp-shell-vfs`),
+//!   [`host::EngineHost`], [`session::Session`] (a persistent shell driven by a
 //!   task on the caller's runtime), [`commands`] (the host's session commands
 //!   of a run), [`tools`] (`timeout`, `nohup`, `git` and the command-running
-//!   extras as host callouts), [`extras`] (pi's utilities from `omp-builtins`
+//!   extras as host callouts), [`extras`] (the engine's utilities from `codemcp-shell-utils`
 //!   as engine commands) and [`git`] (the guard and in-process worktree
 //!   layers).
-//! - The API omp-natives uses: [`Shell`], [`execute_shell`],
+//! - The API codemcp-native-workspace uses: [`Shell`], [`execute_shell`],
 //!   [`execute_shell_streams`], [`minimizer`], [`taps`], [`cancel`],
 //!   [`proctree`].
-//! - [`process`]: the engine as a process shell (`obash`, `omp zsh|bash|sh`):
+//! - [`process`]: the engine as a process shell (`obash`, `codemcp zsh|bash|sh`):
 //!   the command line to an exit status over the process's own terminal,
 //!   signals and descriptors.
 //! - [`testkit`]: a deterministic test host for the engine suites and the fault
@@ -81,9 +81,9 @@ pub use commands::{
 	SessionCommandFuture, SessionCommandHandler, SessionCommandRequest, SessionCommandResult,
 	SessionCommands, reserved_command_names,
 };
-// Re-exported for `omp-natives`: the builtins live in `omp-builtins`,
+// Re-exported for `codemcp-native-workspace`: the builtins live in `codemcp-shell-utils`,
 // but the native layer only ever depends on the shell.
-pub use omp_builtins::{
+pub use codemcp_shell_utils::{
 	extras::{SpeechAudio, SpeechHost, SpeechOutcome, SpeechRequest, SpeechVoice},
 	panic_scope_active, rayon_global_pool_available, set_rayon_global_pool_available,
 };

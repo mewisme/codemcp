@@ -1,4 +1,4 @@
-//! pi's commands that need more than argv and stdio: host callouts
+//! the engine's commands that need more than argv and stdio: host callouts
 //! ([`Resolved::Tool`](crate::bash::Resolved::Tool)) that run their operands in
 //! subshells of the caller through the engine.
 //!
@@ -15,12 +15,12 @@
 //!   the shell is torn down.
 //! - `setsid`: util-linux's options over the same detached tree; `-f` answers
 //!   at once and leaves the tree running.
-//! - `git` (with `PI_SMART_GIT` or `PI_GIT_GUARD`): the [`crate::git`] layers
+//! - `git` (with `CODEMCP_SMART_GIT` or `CODEMCP_GIT_GUARD`): the [`crate::git`] layers
 //!   on a worker thread, then the git binary found on `PATH`, by absolute path
 //!   so it never resolves back to the tool.
 //! - `urlmap`: the session's URL mounts ([`crate::mounts`]), which live with
 //!   its filesystem rather than in any utility.
-//! - pi's extras that run command lines (`env`, `ifne`, `xargs`, `find`): the
+//! - the engine's extras that run command lines (`env`, `ifne`, `xargs`, `find`): the
 //!   utility runs on the session's runtime, and each command it runs is a
 //!   subshell of the caller ([`crate::extras`] for the other extras).
 //!
@@ -75,7 +75,7 @@ const URLMAP: ToolRef = ToolRef(5);
 const TIME: ToolRef = ToolRef(6);
 const SETSID: ToolRef = ToolRef(7);
 
-/// pi's tools other than the extras, by name; [`ToolConfig::lookup`] offers
+/// the engine's tools other than the extras, by name; [`ToolConfig::lookup`] offers
 /// `timeout`, `nohup`, `setsid` and `git` only when the session's switches
 /// turn them on.
 const TOOLS: [(&str, ToolRef); 6] = [
@@ -88,24 +88,24 @@ const TOOLS: [(&str, ToolRef); 6] = [
 ];
 
 /// The switch that hands `nohup` to the system binary.
-const NOHUP_OFF: &str = "PI_DISABLE_NOHUP_BUILTIN";
+const NOHUP_OFF: &str = "CODEMCP_DISABLE_NOHUP_BUILTIN";
 
 /// The switch that hands `setsid` to the system binary.
-const SETSID_OFF: &str = "PI_DISABLE_SETSID_BUILTIN";
+const SETSID_OFF: &str = "CODEMCP_DISABLE_SETSID_BUILTIN";
 
 /// The switch that hands `timeout` to the system binary.
-const TIMEOUT_OFF: &str = "PI_DISABLE_TIMEOUT_BUILTIN";
+const TIMEOUT_OFF: &str = "CODEMCP_DISABLE_TIMEOUT_BUILTIN";
 
-/// The commands pi adds to bash's own builtins, sorted.
+/// The commands the engine adds to bash's own builtins, sorted.
 ///
 /// `time`, `timeout`, `urlmap`, `nohup`, `setsid` and the extras [`ExtrasGate`]
 /// offers, in a shell whose starting environment turns on the switches `on`
 /// names ([`flag_on`] of their values). Not `git`, whose layers wrap the
 /// binary.
-/// omp's bash tool lists them to the model.
+/// codemcp's bash tool lists them to the model.
 pub fn builtins(on: impl Fn(&str) -> bool) -> Vec<&'static str> {
 	let extras = ExtrasGate::from_switches(&on);
-	let mut names: Vec<&'static str> = omp_builtins::extras::extras()
+	let mut names: Vec<&'static str> = codemcp_shell_utils::extras::extras()
 		.filter(|&(name, kind)| extras.allows(name, kind))
 		.map(|(name, _)| name)
 		.chain(["time", "urlmap"])
@@ -125,39 +125,39 @@ pub fn lacks_option(name: &BStr, argv: &[BString]) -> bool {
 }
 
 /// Every name [`ToolConfig::lookup`] or [`ToolConfig::native_extra`] can
-/// resolve, whatever the session's switches: the tools and all of pi's
+/// resolve, whatever the session's switches: the tools and all of the engine's
 /// extras.
 pub fn names() -> impl Iterator<Item = &'static str> {
 	TOOLS
 		.iter()
 		.map(|&(name, _)| name)
-		.chain(omp_builtins::extras::extras().map(|(name, _)| name))
+		.chain(codemcp_shell_utils::extras::extras().map(|(name, _)| name))
 }
 
-/// Which tools a session offers; fixed when the session starts, as pi
+/// Which tools a session offers; fixed when the session starts, as the engine
 /// registers its builtins once per shell.
 #[derive(Clone, Default)]
 pub struct ToolConfig {
-	/// `nohup` is the tool (off with `PI_DISABLE_NOHUP_BUILTIN`: the system
+	/// `nohup` is the tool (off with `CODEMCP_DISABLE_NOHUP_BUILTIN`: the system
 	/// binary runs).
 	pub nohup:          bool,
-	/// `setsid` is the tool (off with `PI_DISABLE_SETSID_BUILTIN`: the
+	/// `setsid` is the tool (off with `CODEMCP_DISABLE_SETSID_BUILTIN`: the
 	/// system binary runs).
 	pub setsid:         bool,
-	/// `timeout` is the tool (off with `PI_DISABLE_TIMEOUT_BUILTIN`: the
+	/// `timeout` is the tool (off with `CODEMCP_DISABLE_TIMEOUT_BUILTIN`: the
 	/// system binary runs).
 	pub timeout:        bool,
 	/// The `git` layers on at the start; `git` is the binary when none is.
 	/// Each call reads the layers again from its own environment, so a
-	/// command can turn one off (`PI_GIT_GUARD=0 git …`).
+	/// command can turn one off (`CODEMCP_GIT_GUARD=0 git …`).
 	pub git:            GitLayers,
 	/// The session's filesystem slot ([`VfsFs::filesystem`], read per call):
-	/// what pi's extras run on, and whose native paths in-process `git
+	/// what the engine's extras run on, and whose native paths in-process `git
 	/// worktree add` may touch. `None` when every path is native (`StdFs`).
 	pub vfs:            Option<VfsFs>,
-	/// pi's extras the shell offers (`PI_DISABLE_UUTILS_*`).
+	/// the engine's extras the shell offers (`CODEMCP_DISABLE_UUTILS_*`).
 	pub extras:         ExtrasGate,
-	/// Where pi's extras run, and with it the extras that run command lines;
+	/// Where the engine's extras run, and with it the extras that run command lines;
 	/// without one those fail.
 	pub runtime:        Option<tokio::runtime::Handle>,
 	/// The reported-error flag of the command in flight, for the extras.
@@ -215,7 +215,7 @@ impl ToolConfig {
 
 	/// The tool `name` resolves to when it is an offered extra that runs
 	/// command lines (`env`, `xargs`, `find`, `awk`, `perl`, …), not one of
-	/// pi's other tools: what a process shell offers
+	/// the engine's other tools: what a process shell offers
 	/// ([`crate::process::NativeHost::offer_extras`]).
 	pub fn extra(&self, name: &BStr) -> Option<ToolRef> {
 		self.extras.runs_commands(name).then_some(EXTRA)
@@ -228,11 +228,11 @@ impl ToolConfig {
 	}
 
 	/// The filesystem extras started now run on.
-	pub fn filesystem(&self) -> omp_vfs::Fs {
+	pub fn filesystem(&self) -> codemcp_shell_vfs::Fs {
 		self
 			.vfs
 			.as_ref()
-			.map_or_else(omp_vfs::Fs::native, VfsFs::filesystem)
+			.map_or_else(codemcp_shell_vfs::Fs::native, VfsFs::filesystem)
 	}
 
 	/// Whether `path` is a plain host filesystem object.
@@ -819,7 +819,7 @@ impl ToolCalls {
 			self.active.push((id, tool));
 			self.poll(shell, cx);
 		} else {
-			let mut msg = BString::from("not a pi tool: ");
+			let mut msg = BString::from("not an engine tool: ");
 			msg.extend_from_slice(&name);
 			shell.complete(id, CallOutcome::Error(msg));
 		}
@@ -952,7 +952,7 @@ mod tests {
 		assert_eq!(plain.lookup("sort".into()), None);
 		assert!(plain.native_extra("sort".into()).is_some());
 		let layered = config(&[
-			("PI_GIT_GUARD", "1"),
+			("CODEMCP_GIT_GUARD", "1"),
 			(NOHUP_OFF, "true"),
 			(SETSID_OFF, "true"),
 			(TIMEOUT_OFF, "true"),
@@ -961,9 +961,9 @@ mod tests {
 		assert_eq!(layered.lookup("nohup".into()), None);
 		assert_eq!(layered.lookup("setsid".into()), None);
 		assert_eq!(layered.lookup("timeout".into()), None);
-		let off = config(&[("PI_SMART_GIT", "false"), ("PI_GIT_GUARD", "0")]);
+		let off = config(&[("CODEMCP_SMART_GIT", "false"), ("CODEMCP_GIT_GUARD", "0")]);
 		assert_eq!(off.lookup("git".into()), None);
-		let no_utils = config(&[("PI_DISABLE_UUTILS_BUILTINS", "1")]);
+		let no_utils = config(&[("CODEMCP_DISABLE_UUTILS_BUILTINS", "1")]);
 		assert_eq!(no_utils.lookup("xargs".into()), None);
 		assert!(no_utils.native_extra("sort".into()).is_none());
 		assert_eq!(no_utils.lookup("timeout".into()), Some(TIMEOUT));
@@ -972,26 +972,26 @@ mod tests {
 	}
 
 	/// `builtins` lists exactly the names a session started with the same
-	/// switches resolves to pi (a tool or an extra), so the model is never
-	/// told a system binary is pi's, or the reverse.
+	/// switches resolves to the engine (a tool or an extra), so the model is never
+	/// told a system binary is the engine's, or the reverse.
 	#[test]
 	fn builtins_are_what_the_session_resolves() {
 		let runtime = tokio::runtime::Builder::new_current_thread()
 			.build()
 			.expect("runtime");
-		let candidates: Vec<&str> = omp_builtins::extras::extras()
+		let candidates: Vec<&str> = codemcp_shell_utils::extras::extras()
 			.map(|(name, _)| name)
 			.chain(["time", "timeout", "nohup", "setsid", "urlmap"])
 			.collect();
 		for pairs in [
 			&[][..],
 			&[
-				("PI_DISABLE_UUTILS_BUILTINS", "1"),
+				("CODEMCP_DISABLE_UUTILS_BUILTINS", "1"),
 				(NOHUP_OFF, "true"),
 				(SETSID_OFF, "true"),
 				(TIMEOUT_OFF, "true"),
 			],
-			&[("PI_DISABLE_UUTILS_DESTRUCTIVE", "1"), ("PI_DISABLE_MV_BUILTIN", "0")],
+			&[("CODEMCP_DISABLE_UUTILS_DESTRUCTIVE", "1"), ("CODEMCP_DISABLE_MV_BUILTIN", "0")],
 		] {
 			let env: Vec<(BString, BString)> =
 				pairs.iter().map(|&(k, v)| (k.into(), v.into())).collect();

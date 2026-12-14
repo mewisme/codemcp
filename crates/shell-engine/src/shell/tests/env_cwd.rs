@@ -33,7 +33,7 @@ fn session_with(vars: HashMap<String, String>, cwd: &std::path::Path) -> ShellSe
 /// The shell starts in, and a run's requested working directory moves it
 /// to, the long form of a directory handed over in its 8.3 short spelling.
 /// (A `cd` written in a command keeps the spelling it names, as bash's does;
-/// the long form is pi's for the directories it hands the shell.)
+/// the long form is the engine's for the directories it hands the shell.)
 #[cfg(windows)]
 #[tokio::test(flavor = "multi_thread")]
 async fn working_dir_stores_long_form() {
@@ -164,7 +164,7 @@ fn short_spelled_cwd_matches_stored_long_form() {
 #[cfg(unix)]
 #[tokio::test(flavor = "multi_thread")]
 async fn shell_initializes_after_process_cwd_is_deleted() {
-	const MARKER: &str = "PI_SHELL_TEST_DELETED_CWD";
+	const MARKER: &str = "CODEMCP_SHELL_TEST_DELETED_CWD";
 	if std::env::var_os(MARKER).is_none() {
 		run_isolated_kill_test(
 			"shell::tests::env_cwd::shell_initializes_after_process_cwd_is_deleted",
@@ -207,7 +207,7 @@ async fn cmd_echo_chinese_decodes_from_system_acp() {
 }
 
 /// On Windows an MSYS drive path (`/c/x`) names `C:\x` everywhere the shell
-/// resolves a name, not only in pi's utilities: `test`, an input and an
+/// resolves a name, not only in the engine's utilities: `test`, an input and an
 /// output redirection, running a program, and `cd`, after which `$PWD` is
 /// the drive spelling. Each of these used to reach `\c\x` on the current
 /// drive and fail with "No such file or directory".
@@ -314,7 +314,7 @@ async fn session_env_does_not_export_git_repo_location_overrides() {
 	let out = dir.path().join("probe");
 	let mut env = HashMap::new();
 	env.insert("GIT_DIR".to_string(), "/primary/.git".to_string());
-	env.insert("OMP_GIT_ENV_PROBE".to_string(), "kept".to_string());
+	env.insert("CODEMCP_GIT_ENV_PROBE".to_string(), "kept".to_string());
 	let config = ShellConfig {
 		session_env:   Some(env),
 		snapshot_path: None,
@@ -326,7 +326,7 @@ async fn session_env_does_not_export_git_repo_location_overrides() {
 	let mut session = create_session(&config).await.expect("create_session");
 
 	let command = format!(
-		"printf '%s|%s' \"${{GIT_DIR-unset}}\" \"$OMP_GIT_ENV_PROBE\" > {}",
+		"printf '%s|%s' \"${{GIT_DIR-unset}}\" \"$CODEMCP_GIT_ENV_PROBE\" > {}",
 		quote_arg(out.to_str().expect("utf8 probe path"))
 	);
 	session
@@ -358,20 +358,20 @@ async fn per_run_env_is_scoped_to_the_run() {
 		assert_eq!(result.exit_code, Some(0), "{command}");
 		rx.drain().collect::<String>()
 	};
-	run("PI_SCOPED=before", None).await;
+	run("CODEMCP_SCOPED=before", None).await;
 	let env = HashMap::from([
-		("PI_SCOPED".to_owned(), "during".to_owned()),
-		("PI_ONLY".to_owned(), "one".to_owned()),
+		("CODEMCP_SCOPED".to_owned(), "during".to_owned()),
+		("CODEMCP_ONLY".to_owned(), "one".to_owned()),
 		("SHLVL".to_owned(), "99".to_owned()),
 	]);
 	let during =
-		run("printf '%s %s ' \"$PI_SCOPED\" \"$SHLVL\"; sh -c 'printf %s \"$PI_ONLY\"'", Some(env))
+		run("printf '%s %s ' \"$CODEMCP_SCOPED\" \"$SHLVL\"; sh -c 'printf %s \"$CODEMCP_ONLY\"'", Some(env))
 			.await;
 	assert!(during.starts_with("during "), "{during}");
 	assert!(!during.contains("99"), "a shell-owned name was overridden: {during}");
 	assert!(during.ends_with("one"), "not exported to children: {during}");
 	assert_eq!(
-		run("printf '%s/%s' \"$PI_SCOPED\" \"${PI_ONLY-unset}\"", None).await,
+		run("printf '%s/%s' \"$CODEMCP_SCOPED\" \"${CODEMCP_ONLY-unset}\"", None).await,
 		"before/unset"
 	);
 }
@@ -459,7 +459,7 @@ async fn lookups_find_exe_files_and_git_root_paths() {
 	let lines: Vec<&str> = output.lines().map(str::trim_end).collect();
 	assert_eq!(lines, ["exec", "file", "ran", "tool", "tool.exe"], "{output}");
 
-	if omp_vfs::msys::git_roots().is_empty() {
+	if codemcp_shell_vfs::msys::git_roots().is_empty() {
 		return;
 	}
 	let (result, output) =

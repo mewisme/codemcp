@@ -162,7 +162,7 @@ import os, signal, sys, __main__
 mask = os.umask(0)
 os.umask(mask)
 print(sys.argv, sys.orig_argv[1:], repr(sys.path[0]), vars(__main__).get("__file__"))
-print(os.getcwd(), oct(mask), os.environ.get("PI_TOOL_CALL_ID"), os.environ.get("WARM_TEST"))
+print(os.getcwd(), oct(mask), os.environ.get("CODEMCP_TOOL_CALL_ID"), os.environ.get("WARM_TEST"))
 print(sorted(vars(__main__)), __spec__ and __spec__.name, type(__loader__).__name__)
 for s in (sys.stdin, sys.stdout, sys.stderr):
     print(s and (s.name, s.line_buffering, s.write_through, s.encoding, s.errors, s.mode), file=sys.stderr)
@@ -215,8 +215,8 @@ fn a_spare_runs_every_kind_of_program_as_a_fresh_interpreter() {
 		Case { args: &["-m", "kbd"], ..Case::default() },
 		Case { args: &["-c", "def f(:"], ..Case::default() },
 	];
-	let first_env = env(&[("PI_TOOL_CALL_ID", "first"), ("WARM_TEST", "1")]);
-	let job_env = env(&[("PI_TOOL_CALL_ID", "job"), ("WARM_TEST", "1")]);
+	let first_env = env(&[("CODEMCP_TOOL_CALL_ID", "first"), ("WARM_TEST", "1")]);
+	let job_env = env(&[("CODEMCP_TOOL_CALL_ID", "job"), ("WARM_TEST", "1")]);
 	let cold = spawner(false);
 	let warm = spawner(true);
 	for case in &cases {
@@ -313,13 +313,13 @@ fn process_listings_show_the_job_not_the_spare() {
 	let dir = std::env::temp_dir();
 	let warm = spawner(true);
 	let cold = spawner(false);
-	run(&warm, &python, &dir, &env(&[("OMP_BASH_SESSION", "first@1")]), &Case {
+	run(&warm, &python, &dir, &env(&[("CODEMCP_BASH_SESSION", "first@1")]), &Case {
 		args: &["-c", "pass"],
 		..Case::default()
 	});
-	let env = env(&[("OMP_BASH_SESSION", "job@2")]);
+	let env = env(&[("CODEMCP_BASH_SESSION", "job@2")]);
 	let spare = ready_spare(&env, &[]);
-	assert_eq!(listed(spare), ["omp: idle interpreter"]);
+	assert_eq!(listed(spare), ["codemcp: idle interpreter"]);
 	assert_eq!(session(spare), None, "an idle spare belongs to no session");
 	let argv: Vec<BString> = [python.as_slice(), b"-c", b"import time; time.sleep(60)", b"marker"]
 		.iter()
@@ -347,16 +347,16 @@ fn process_listings_show_the_job_not_the_spare() {
 fn listed(pid: i32) -> Vec<String> {
 	#[cfg(target_os = "macos")]
 	{
-		omp_builtins::proc_sys::args(pid)
+		codemcp_shell_utils::proc_sys::args(pid)
 	}
 	#[cfg(not(target_os = "macos"))]
 	{
-		omp_builtins::proc_sys::cmdline(pid).unwrap_or_default()
+		codemcp_shell_utils::proc_sys::cmdline(pid).unwrap_or_default()
 	}
 }
 
 fn session(pid: i32) -> Option<Vec<u8>> {
-	omp_builtins::proc_sys::env_value(pid, b"OMP_BASH_SESSION")
+	codemcp_shell_utils::proc_sys::env_value(pid, b"CODEMCP_BASH_SESSION")
 }
 
 /// A module in the program's directory shadows the standard one in a fresh

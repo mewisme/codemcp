@@ -2,7 +2,7 @@
 //! search (one walk whose workers also read and scan each directory's files,
 //! [`walk::walk_sink`]), the budgeted ordered search (a path-ordered [`Tree`]
 //! feeding a pool whose results come back in path order, [`exec::ordered`]),
-//! and pi's result aggregation. Each worker keeps its scratch buffers and
+//! and the engine's result aggregation. Each worker keeps its scratch buffers and
 //! filesystem session across files. Dropping the grep future raises the halt
 //! flag and aborts the workers.
 
@@ -89,7 +89,7 @@ const fn units(mode: Mode, count: u64, collected: u64) -> u64 {
 
 impl<M: Matcher> Search<'_, M> {
 	/// Scans `buf`; a search error counts as a searched file without
-	/// matches, as in pi.
+	/// matches, as in the engine.
 	fn scan(&self, scanner: &mut Scanner, buf: &[u8], matches: &mut Vec<Match>) -> ScanOutcome {
 		scanner
 			.scan(self.matcher, self.multiline, self.spans, buf, &self.params, matches)
@@ -185,7 +185,7 @@ async fn file_root<M: Matcher + Sync>(
 	halt: &AtomicBool,
 ) -> Result<GrepResult, GrepError> {
 	if let Some(types) = types {
-		let name = omp_vfs::file_name(root);
+		let name = codemcp_shell_vfs::file_name(root);
 		if !name.is_some_and(|name| types.matches(name.as_encoded_bytes())) {
 			return Ok(GrepResult::default());
 		}
@@ -424,7 +424,7 @@ impl Budget {
 	}
 }
 
-/// pi's `aggregate_parallel_results`: applies `offset` and `max_count` to
+/// the engine's `aggregate_parallel_results`: applies `offset` and `max_count` to
 /// path-ordered hits and totals them.
 fn aggregate(
 	hits: Vec<FileHit>,

@@ -531,7 +531,7 @@ impl<'s> Parser<'s> {
 
 	/// `time` followed (after an optional `-p`) by an option the keyword does
 	/// not take (`time -l cmd`, `time --verbose cmd`): the word stays a
-	/// command, pi's `time` utility, where bash would only fail running a
+	/// command, the engine's `time` utility, where bash would only fail running a
 	/// command named like the option. Reads the source ahead, as the posix
 	/// check of [`Self::time_command_acceptable`] does.
 	fn time_utility_follows(&self) -> bool {

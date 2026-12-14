@@ -9,8 +9,8 @@ use std::io::Write;
 use std::sync::mpsc;
 use std::sync::{Arc, Mutex};
 
-use omp_shell::cancel::{AbortReason, AbortToken, CancelToken};
-use omp_shell::shell::{Shell, ShellRunOptions};
+use codemcp_shell_engine::cancel::{AbortReason, AbortToken, CancelToken};
+use codemcp_shell_engine::shell::{Shell, ShellRunOptions};
 
 use crate::frame::{Frame, Kind, MAX_DATA};
 use crate::{Cancel, Done, Execute, Failure, Inbound, Out, exit, valid_execute};

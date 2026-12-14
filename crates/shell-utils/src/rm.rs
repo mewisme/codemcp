@@ -16,7 +16,7 @@ use clap::{
 	builder::{PossibleValue, ValueParser},
 	parser::ValueSource,
 };
-use omp_vfs::{FileType, Metadata, child_path, is_virtual_path, normalize_lexically, parent_path};
+use codemcp_shell_vfs::{FileType, Metadata, child_path, is_virtual_path, normalize_lexically, parent_path};
 use thiserror::Error;
 use uucore::{display::Quotable, parser::shortcut_value_parser::ShortcutValueParser};
 
@@ -198,7 +198,7 @@ thread_local! {
 }
 
 #[cfg(target_os = "macos")]
-pub(super) fn is_dataless_directory(path: &Path, metadata: &omp_vfs::Metadata) -> bool {
+pub(super) fn is_dataless_directory(path: &Path, metadata: &codemcp_shell_vfs::Metadata) -> bool {
 	metadata.native().is_some_and(|metadata| is_dataless(path, metadata.st_flags()))
 }
 
@@ -243,7 +243,7 @@ pub(super) fn remove_dataless_operand(
 	host: &mut Host,
 	resolved: &Path,
 	path: &Path,
-	metadata: &omp_vfs::Metadata,
+	metadata: &codemcp_shell_vfs::Metadata,
 	options: &Options,
 ) -> bool {
 	if !prompt_dir_with_mode(host, path, metadata.permissions().mode() as libc::mode_t, options) {
@@ -1851,7 +1851,7 @@ mod tests {
 		let cwd = tempdir().unwrap();
 		let process_cwd = std::env::current_dir().unwrap();
 		let process_file = Builder::new()
-			.prefix("pi-rm-relative-")
+			.prefix("codemcp-rm-relative-")
 			.tempfile_in(process_cwd)
 			.unwrap();
 		let name = process_file.path().file_name().unwrap().to_str().unwrap();

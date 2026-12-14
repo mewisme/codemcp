@@ -1,22 +1,22 @@
-//! pi's extra commands ([`omp_builtins::extras`]) as engine commands.
+//! the engine's extra commands ([`codemcp_shell_utils::extras`]) as engine commands.
 //!
-//! [`PiHost::resolve`](crate::host::PiHost) looks a name up in pi's order:
+//! [`EngineHost::resolve`](crate::host::EngineHost) looks a name up in the engine's order:
 //! the engine's intrinsics (bash's builtins: `echo`, `printf`, `test`, `kill`,
-//! `read`, `cd`, …), then pi's tools ([`crate::tools`]: `timeout`, `nohup`,
-//! `git`, and the extras that run command lines), then pi's other extras,
+//! `read`, `cd`, …), then the engine's tools ([`crate::tools`]: `timeout`, `nohup`,
+//! `git`, and the extras that run command lines), then the engine's other extras,
 //! then the shells the engine runs itself (`sh`, `bash`, `zsh`), then the
 //! session commands of the run ([`crate::commands`]), then `PATH`. Shell
 //! functions and aliases come before all of these except the session
 //! commands, which come before them too. A name with a slash is never an
 //! extra or a session command. `type` and `command -v` report an extra or a
-//! session command as a shell builtin, as pi does.
+//! session command as a shell builtin, as the engine does.
 //!
 //! - Most extras (`cat`, `sort`, `grep`, `sed`, `ps`, `sleep`, …) are
 //!   [`Resolved::Native`](crate::bash::Resolved::Native): [`ExtraTask`] runs
-//!   [`omp_builtins::extras::run`] on the session's tokio runtime, and the
+//!   [`codemcp_shell_utils::extras::run`] on the session's tokio runtime, and the
 //!   engine polls it like any command, in pipelines, substitutions and
 //!   background jobs alike. A `TERM`, `INT`, `KILL`, `HUP` or `QUIT` cancels
-//!   it: pi's status 130 unless the utility owns its cancellation (`rsync`).
+//!   it: the engine's status 130 unless the utility owns its cancellation (`rsync`).
 //!   Process builtins buffer their output and drain it asynchronously, so
 //!   provider-backed engine pipes also work on a current-thread runtime.
 //! - The extras that run command lines (`env`, `ifne`, `xargs`, `find`) are
@@ -25,23 +25,23 @@
 //! - `suspend` is withheld: it would stop the shell's root until a `SIGCONT`
 //!   nobody can send. It resolves to [`SUSPEND`], which says `suspend: not
 //!   available in this shell` and fails with status 1. `exec` stays the
-//!   engine's: it never replaces pi's process (an external it runs is spawned,
+//!   engine's: it never replaces the engine's process (an external it runs is spawned,
 //!   and the run then ends with its status), and its fd-only form (`exec 3>&1`,
 //!   `exec >log`) changes only the shell's own fds.
 //!
-//! **Gates.** pi's switches ([`ExtrasGate`]) are read once, from the
-//! environment the session starts with, as pi registers its builtins once per
-//! shell: `PI_DISABLE_UUTILS_BUILTINS` hands every utility to `PATH`,
-//! `PI_DISABLE_UUTILS_DESTRUCTIVE` the ones that overwrite or delete (`rm`,
-//! `mv`, `cp`, `ln`, `dd`, `rsync`, `tar`), and `PI_DISABLE_RM_BUILTIN` /
-//! `PI_DISABLE_MV_BUILTIN` one each. Process builtins (`ps`, `sleep`, …) are
+//! **Gates.** the engine's switches ([`ExtrasGate`]) are read once, from the
+//! environment the session starts with, as the engine registers its builtins once per
+//! shell: `CODEMCP_DISABLE_UUTILS_BUILTINS` hands every utility to `PATH`,
+//! `CODEMCP_DISABLE_UUTILS_DESTRUCTIVE` the ones that overwrite or delete (`rm`,
+//! `mv`, `cp`, `ln`, `dd`, `rsync`, `tar`), and `CODEMCP_DISABLE_RM_BUILTIN` /
+//! `CODEMCP_DISABLE_MV_BUILTIN` one each. Process builtins (`ps`, `sleep`, …) are
 //! not gated.
 //!
 //! **Descriptors.** An engine fd object with an OS handle (a host file or
 //! pipe, the session's streams) reaches the extra as a duplicate of that
 //! handle ([`Fd::File`]), so the extra reads, polls and seeks it as a process
 //! would. Any other object (an in-memory pipeline pipe, a provider file, a
-//! session stream with nothing installed) reaches it as a `omp_vfs` provider
+//! session stream with nothing installed) reaches it as a `codemcp_shell_vfs` provider
 //! file ([`Fd::Vfs`]) whose reads and writes poll the engine object: the
 //! extra's own reads are the only reads, so nothing is taken ahead of it
 //! (`while read -r f; do wc -l "$f"; done` keeps its lines) and output arrives
@@ -55,7 +55,7 @@ use std::{
 };
 
 use bstr::{BStr, BString, ByteSlice};
-use omp_builtins::extras::{ExtraKind, Fd, Invocation, SpeechHost};
+use codemcp_shell_utils::extras::{ExtraKind, Fd, Invocation, SpeechHost};
 use parking_lot::Mutex;
 use tokio_util::sync::CancellationToken;
 
@@ -70,7 +70,7 @@ pub const SUSPEND: NativeRef = NativeRef(u64::MAX);
 /// Names of the extras that run as [`ExtraTask`]s, sorted; a [`NativeRef`]
 /// is an index into it.
 static NATIVE: LazyLock<Vec<&'static str>> = LazyLock::new(|| {
-	let mut names: Vec<&'static str> = omp_builtins::extras::extras()
+	let mut names: Vec<&'static str> = codemcp_shell_utils::extras::extras()
 		.filter(|&(_, kind)| native_kind(kind))
 		.map(|(name, _)| name)
 		.collect();
@@ -90,31 +90,31 @@ pub fn native_name(cmd: NativeRef) -> Option<&'static str> {
 		.and_then(|index| NATIVE.get(index).copied())
 }
 
-/// Which of pi's extras a shell offers (see the module docs).
+/// Which of the engine's extras a shell offers (see the module docs).
 ///
 /// The default offers every extra.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub struct ExtrasGate {
-	/// `PI_DISABLE_UUTILS_BUILTINS`: no utility is an extra.
+	/// `CODEMCP_DISABLE_UUTILS_BUILTINS`: no utility is an extra.
 	pub utilities_off:   bool,
-	/// `PI_DISABLE_UUTILS_DESTRUCTIVE`: `rm`, `mv`, `cp`, `ln`, `dd`,
+	/// `CODEMCP_DISABLE_UUTILS_DESTRUCTIVE`: `rm`, `mv`, `cp`, `ln`, `dd`,
 	/// `rsync` and `tar` are the system's.
 	pub destructive_off: bool,
-	/// `PI_DISABLE_RM_BUILTIN`: `rm` is the system's.
+	/// `CODEMCP_DISABLE_RM_BUILTIN`: `rm` is the system's.
 	pub rm_off:          bool,
-	/// `PI_DISABLE_MV_BUILTIN`: `mv` is the system's.
+	/// `CODEMCP_DISABLE_MV_BUILTIN`: `mv` is the system's.
 	pub mv_off:          bool,
 }
 
 impl ExtrasGate {
-	/// The gate pi's switches set; `on` says whether the switch variable it
+	/// The gate the engine's switches set; `on` says whether the switch variable it
 	/// names is on ([`flag_on`](crate::git::flag_on) of its value).
 	pub fn from_switches(on: impl Fn(&str) -> bool) -> Self {
 		Self {
-			utilities_off:   on("PI_DISABLE_UUTILS_BUILTINS"),
-			destructive_off: on("PI_DISABLE_UUTILS_DESTRUCTIVE"),
-			rm_off:          on("PI_DISABLE_RM_BUILTIN"),
-			mv_off:          on("PI_DISABLE_MV_BUILTIN"),
+			utilities_off:   on("CODEMCP_DISABLE_UUTILS_BUILTINS"),
+			destructive_off: on("CODEMCP_DISABLE_UUTILS_DESTRUCTIVE"),
+			rm_off:          on("CODEMCP_DISABLE_RM_BUILTIN"),
+			mv_off:          on("CODEMCP_DISABLE_MV_BUILTIN"),
 		}
 	}
 
@@ -139,7 +139,7 @@ impl ExtrasGate {
 	/// The offered extra `name` and its kind.
 	fn offered(self, name: &BStr) -> Option<(&str, ExtraKind)> {
 		let name = name.to_str().ok()?;
-		let kind = omp_builtins::extras::kind(name)?;
+		let kind = codemcp_shell_utils::extras::kind(name)?;
 		self.allows(name, kind).then_some((name, kind))
 	}
 
@@ -163,7 +163,7 @@ impl ExtrasGate {
 	}
 }
 
-/// Whether pi's command `name` gives way to `PATH`'s program of that name
+/// Whether the engine's command `name` gives way to `PATH`'s program of that name
 /// for `argv` ([`Host::defers_to_path`](crate::bash::Host::defers_to_path)).
 /// On Windows: `argv` written in the syntax of the System32 program it
 /// shadows (`find /c /v ""`, `sort /r`, `timeout /t 5`, `whoami /all`:
@@ -176,7 +176,7 @@ pub(crate) fn defers_to_path(name: &BStr, argv: &[BString]) -> bool {
 	if cfg!(windows) {
 		return crate::cmd_dialect::speaks_shadowed_program(name, argv.get(1..).unwrap_or_default());
 	}
-	omp_builtins::extras::lacks_option(
+	codemcp_shell_utils::extras::lacks_option(
 		&name.to_str_lossy(),
 		argv
 			.iter()
@@ -185,7 +185,7 @@ pub(crate) fn defers_to_path(name: &BStr, argv: &[BString]) -> bool {
 	)
 }
 
-/// Whether pi's command `name`, resolved to `resolved`, gives way to
+/// Whether the engine's command `name`, resolved to `resolved`, gives way to
 /// `PATH`'s program as the sole command of a background job
 /// ([`Host::prefers_background_program`](crate::bash::Host::prefers_background_program)):
 /// only those whose whole effect is a process lifetime (`sleep`, `yes`,
@@ -203,7 +203,7 @@ pub(crate) fn prefers_background_program(name: &BStr, resolved: &Resolved) -> bo
 }
 
 /// The flag an extra raises when it reports an error yet goes on (jq), for
-/// the command in flight; omp-shell keeps such output when minimizing.
+/// the command in flight; codemcp-shell-engine keeps such output when minimizing.
 ///
 /// Cheap to clone; clones share the slot, so the session can set it per
 /// command for the host and the tool calls at once.
@@ -295,7 +295,7 @@ fn open_fd(fd: &FdRef, output: bool) -> Fd {
 	{
 		return Fd::File(file);
 	}
-	Fd::Vfs(omp_vfs::File::from_handle(FdHandle { fd: Mutex::new(Some(fd.clone())) }))
+	Fd::Vfs(codemcp_shell_vfs::File::from_handle(FdHandle { fd: Mutex::new(Some(fd.clone())) }))
 }
 
 /// A duplicate of the OS handle of an engine fd object, close-on-exec.
@@ -326,9 +326,9 @@ fn duplicate(_handle: OsHandle) -> io::Result<std::fs::File> {
 	Err(io::ErrorKind::Unsupported.into())
 }
 
-/// An engine fd object as a `omp_vfs` provider file: every operation polls
+/// An engine fd object as a `codemcp_shell_vfs` provider file: every operation polls
 /// the object with the waker of whoever awaits it (a runtime task, or a
-/// thread parked in `omp_vfs`'s synchronous I/O).
+/// thread parked in `codemcp_shell_vfs`'s synchronous I/O).
 struct FdHandle {
 	/// `None` once closed: the object is released with the last descriptor
 	/// of the extra, not when the provider file is collected.
@@ -352,7 +352,7 @@ impl fmt::Debug for FdHandle {
 }
 
 #[async_trait::async_trait]
-impl omp_vfs::FileHandle for FdHandle {
+impl codemcp_shell_vfs::FileHandle for FdHandle {
 	async fn read(&self, buf: &mut [u8]) -> io::Result<usize> {
 		let fd = self.fd()?;
 		std::future::poll_fn(|cx| fd.poll_read(cx, buf)).await
@@ -376,8 +376,8 @@ impl omp_vfs::FileHandle for FdHandle {
 		self.fd()?.seek(pos)
 	}
 
-	async fn metadata(&self) -> io::Result<omp_vfs::Metadata> {
-		use omp_vfs::FileKind as Vfs;
+	async fn metadata(&self) -> io::Result<codemcp_shell_vfs::Metadata> {
+		use codemcp_shell_vfs::FileKind as Vfs;
 		let (kind, mode) = match self.fd()?.kind().ok_or_else(bad_fd)? {
 			FileKind::Regular => (Vfs::File, 0o644),
 			FileKind::Pipe => (Vfs::Fifo, 0o600),
@@ -385,10 +385,10 @@ impl omp_vfs::FileHandle for FdHandle {
 			FileKind::Device => (Vfs::CharDevice, 0o666),
 			FileKind::Socket => (Vfs::Socket, 0o777),
 		};
-		Ok(omp_vfs::Metadata::new(
-			omp_vfs::FileType::from_kind(kind),
+		Ok(codemcp_shell_vfs::Metadata::new(
+			codemcp_shell_vfs::FileType::from_kind(kind),
 			0,
-			omp_vfs::Permissions::from_mode(mode),
+			codemcp_shell_vfs::Permissions::from_mode(mode),
 		))
 	}
 
@@ -449,7 +449,7 @@ impl Drop for Finish {
 
 /// Run `invocation` on `runtime`; its status lands in the returned [`Done`].
 pub(crate) fn spawn(runtime: &tokio::runtime::Handle, invocation: Invocation) -> Arc<Done> {
-	spawn_status(runtime, omp_builtins::extras::run(invocation))
+	spawn_status(runtime, codemcp_shell_utils::extras::run(invocation))
 }
 
 /// Run `status` on `runtime`; the status it ends with lands in the returned
@@ -468,7 +468,7 @@ pub(crate) fn spawn_status(
 }
 
 /// A signal that cancels an extra: those whose default action ends a
-/// process (pi's TERM/INT/KILL, and the hangup and quit a job may get).
+/// process (the engine's TERM/INT/KILL, and the hangup and quit a job may get).
 pub(crate) const fn cancels(sig: Signal) -> bool {
 	matches!(sig, Signal::Term | Signal::Int | Signal::Kill | Signal::Hup | Signal::Quit)
 }
@@ -509,7 +509,7 @@ impl Drop for ExtraTask {
 	}
 }
 
-/// A builtin pi withholds (`suspend`): says so on stderr, status 1.
+/// A builtin the engine withholds (`suspend`): says so on stderr, status 1.
 pub struct Refusal {
 	stderr:  FdRef,
 	message: Vec<u8>,
@@ -565,18 +565,18 @@ mod tests {
 		assert!(all.native("timeout".into()).is_none(), "timeout is a tool");
 		assert!(all.native("no-such-extra".into()).is_none());
 
-		let off = gate(&[("PI_DISABLE_UUTILS_BUILTINS", "1")]);
+		let off = gate(&[("CODEMCP_DISABLE_UUTILS_BUILTINS", "1")]);
 		assert!(off.native("sort".into()).is_none());
 		assert!(!off.runs_commands("xargs".into()));
 		assert!(off.native("sleep".into()).is_some(), "process builtins are not gated");
 
-		let destructive = gate(&[("PI_DISABLE_UUTILS_DESTRUCTIVE", "true")]);
+		let destructive = gate(&[("CODEMCP_DISABLE_UUTILS_DESTRUCTIVE", "true")]);
 		for name in ["rm", "mv", "cp", "ln", "dd", "tar"] {
 			assert!(destructive.native(name.into()).is_none(), "{name}");
 		}
 		assert!(destructive.native("cat".into()).is_some());
 
-		let rm = gate(&[("PI_DISABLE_RM_BUILTIN", "1"), ("PI_DISABLE_MV_BUILTIN", "0")]);
+		let rm = gate(&[("CODEMCP_DISABLE_RM_BUILTIN", "1"), ("CODEMCP_DISABLE_MV_BUILTIN", "0")]);
 		assert!(rm.native("rm".into()).is_none());
 		assert!(rm.native("mv".into()).is_some());
 	}

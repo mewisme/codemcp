@@ -52,7 +52,7 @@ path = "src/lib.rs"
 test = false
 doctest = false
 [lints.rust]
-# Ported oh-my-pi code: CodeMCP's strict workspace lints (unsafe_code = deny, clippy -D warnings) are not applied to it.
+# Ported code: CodeMCP's strict workspace lints (unsafe_code = deny, clippy -D warnings) are not applied to it.
 unsafe_code = "allow"
 mismatched_lifetime_syntaxes = "allow"
 unexpected_cfgs = "allow"

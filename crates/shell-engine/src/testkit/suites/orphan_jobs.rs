@@ -146,7 +146,7 @@ fn settle(r: &mut Rig, steps: u32) -> Settled {
 }
 
 // Failure mode: a native task backgrounded in a subshell keeps running
-// after the subshell (pi's `(yes > f &)`): no process for `pkill`, no job
+// after the subshell (the engine's `(yes > f &)`): no process for `pkill`, no job
 // for `kill %N`.
 #[test]
 fn a_subshell_exit_ends_its_background_native_task() {

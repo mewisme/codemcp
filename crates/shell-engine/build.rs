@@ -8,7 +8,7 @@ use std::{
 fn main() {
 	// Bazel applies these flags to its obash target directly; its build-script
 	// runner does not support Cargo's binary-specific linker directives.
-	let cargo_bin_link_args = env::var_os("OMP_BAZEL_BUILD").is_none();
+	let cargo_bin_link_args = env::var_os("CODEMCP_BAZEL_BUILD").is_none();
 	if cargo_bin_link_args && env::var("CARGO_CFG_TARGET_OS").as_deref() == Ok("linux") {
 		// A position-dependent obash skips the loader's relative relocations
 		// and the page faults they cost at every start (about a quarter of

@@ -68,10 +68,10 @@ const _: () =
 
 #[cfg(target_arch = "x86_64")]
 std::arch::global_asm!(
-	".pushsection .rodata.omp_time_helper, \"a\"",
-	".globl __omp_time_helper",
-	".hidden __omp_time_helper",
-	"__omp_time_helper:",
+	".pushsection .rodata.codemcp_time_helper, \"a\"",
+	".globl __codemcp_time_helper",
+	".hidden __codemcp_time_helper",
+	"__codemcp_time_helper:",
 	// Frame (rbx): exec errno +0, signal set +8, wait status +16, rusage
 	// +24, zeroed sigaction (SIG_DFL) +168, zeroed rlimit and empty signal
 	// set +200, exec pipe +216.
@@ -86,16 +86,16 @@ std::arch::global_asm!(
 	// r13 = FD, parsed from argv[1].
 	"mov rsi, [r12 + 16]",
 	"xor r13d, r13d",
-	".Lomp_parse:",
+	".Lcodemcp_parse:",
 	"movzx eax, byte ptr [rsi]",
 	"test eax, eax",
-	"jz .Lomp_parsed",
+	"jz .Lcodemcp_parsed",
 	"sub eax, 48",
 	"imul r13, r13, 10",
 	"add r13, rax",
 	"inc rsi",
-	"jmp .Lomp_parse",
-	".Lomp_parsed:",
+	"jmp .Lcodemcp_parse",
+	".Lcodemcp_parsed:",
 	// fcntl(FD, F_SETFD, FD_CLOEXEC)
 	"mov eax, 72",
 	"mov rdi, r13",
@@ -117,13 +117,13 @@ std::arch::global_asm!(
 	"mov esi, 0x80000",
 	"syscall",
 	"test rax, rax",
-	"js .Lomp_forkfail",
+	"js .Lcodemcp_forkfail",
 	// vfork
 	"mov eax, 58",
 	"syscall",
 	"test rax, rax",
-	"jz .Lomp_child",
-	"js .Lomp_forkfail",
+	"jz .Lcodemcp_child",
+	"js .Lcodemcp_forkfail",
 	"mov r14, rax",
 	// close(write end); read(read end, errno, 4): end of file once the
 	// program runs (an emulated vfork may not wait for the exec)
@@ -143,19 +143,19 @@ std::arch::global_asm!(
 	"syscall",
 	// close every fd below FD
 	"xor r15d, r15d",
-	".Lomp_close:",
+	".Lcodemcp_close:",
 	"cmp r15, r13",
-	"jae .Lomp_closed",
+	"jae .Lcodemcp_closed",
 	"mov eax, 3",
 	"mov rdi, r15",
 	"syscall",
 	"inc r15",
-	"jmp .Lomp_close",
-	".Lomp_closed:",
+	"jmp .Lcodemcp_close",
+	".Lcodemcp_closed:",
 	"cmp dword ptr [rbx], 0",
-	"jne .Lomp_reap",
+	"jne .Lcodemcp_reap",
 	// wait4(pid, &status, 0, &rusage), again on EINTR
-	".Lomp_wait:",
+	".Lcodemcp_wait:",
 	"mov eax, 61",
 	"mov rdi, r14",
 	"lea rsi, [rbx + 16]",
@@ -163,9 +163,9 @@ std::arch::global_asm!(
 	"lea r10, [rbx + 24]",
 	"syscall",
 	"cmp rax, -4",
-	"je .Lomp_wait",
+	"je .Lcodemcp_wait",
 	"cmp rax, r14",
-	"jne .Lomp_fail",
+	"jne .Lcodemcp_fail",
 	// write(FD, rusage, 144)
 	"mov eax, 1",
 	"mov rdi, r13",
@@ -175,13 +175,13 @@ std::arch::global_asm!(
 	"mov eax, dword ptr [rbx + 16]",
 	"mov r15d, eax",
 	"and r15d, 0x7f",
-	"jnz .Lomp_die",
+	"jnz .Lcodemcp_die",
 	// exit_group(WEXITSTATUS)
 	"shr eax, 8",
 	"movzx edi, al",
 	"mov eax, 231",
 	"syscall",
-	".Lomp_die:",
+	".Lcodemcp_die:",
 	// prlimit64(0, RLIMIT_CORE, {0, 0}, NULL)
 	"mov eax, 302",
 	"xor edi, edi",
@@ -217,7 +217,7 @@ std::arch::global_asm!(
 	"lea edi, [r15 + 128]",
 	"mov eax, 231",
 	"syscall",
-	".Lomp_forkfail:",
+	".Lcodemcp_forkfail:",
 	"neg eax",
 	"mov dword ptr [rbx], eax",
 	"mov eax, 1",
@@ -225,12 +225,12 @@ std::arch::global_asm!(
 	"mov rsi, rbx",
 	"mov edx, 4",
 	"syscall",
-	".Lomp_fail:",
+	".Lcodemcp_fail:",
 	"mov edi, 127",
 	"mov eax, 231",
 	"syscall",
 	// The exec failed: reap the child, then fail.
-	".Lomp_reap:",
+	".Lcodemcp_reap:",
 	"mov eax, 61",
 	"mov rdi, r14",
 	"xor esi, esi",
@@ -238,11 +238,11 @@ std::arch::global_asm!(
 	"xor r10d, r10d",
 	"syscall",
 	"cmp rax, -4",
-	"je .Lomp_reap",
-	"jmp .Lomp_fail",
+	"je .Lcodemcp_reap",
+	"jmp .Lcodemcp_fail",
 	// The vfork child: empty mask, execve(argv[2], &argv[3], envp); on
 	// failure write the errno to the exec pipe.
-	".Lomp_child:",
+	".Lcodemcp_child:",
 	"mov eax, 14",
 	"mov edi, 2",
 	"lea rsi, [rbx + 200]",
@@ -265,39 +265,39 @@ std::arch::global_asm!(
 	"mov edi, 127",
 	"mov eax, 60",
 	"syscall",
-	".globl __omp_time_helper_end",
-	".hidden __omp_time_helper_end",
-	"__omp_time_helper_end:",
+	".globl __codemcp_time_helper_end",
+	".hidden __codemcp_time_helper_end",
+	"__codemcp_time_helper_end:",
 	".popsection",
 );
 
 #[cfg(target_arch = "aarch64")]
 std::arch::global_asm!(
-	".pushsection .rodata.omp_time_helper, \"a\"",
-	".globl __omp_time_helper",
-	".hidden __omp_time_helper",
-	"__omp_time_helper:",
+	".pushsection .rodata.codemcp_time_helper, \"a\"",
+	".globl __codemcp_time_helper",
+	".hidden __codemcp_time_helper",
+	"__codemcp_time_helper:",
 	// x19 = argc's address; frame (x20) as on x86-64.
 	"mov x19, sp",
 	"sub sp, sp, #224",
 	"mov x20, sp",
 	"mov x0, x20",
 	"mov x1, #28",
-	".Lomp_zero:",
+	".Lcodemcp_zero:",
 	"str xzr, [x0], #8",
 	"subs x1, x1, #1",
-	"b.ne .Lomp_zero",
+	"b.ne .Lcodemcp_zero",
 	// x21 = FD, parsed from argv[1].
 	"ldr x1, [x19, #16]",
 	"mov x21, #0",
 	"mov x3, #10",
-	".Lomp_parse:",
+	".Lcodemcp_parse:",
 	"ldrb w2, [x1], #1",
-	"cbz w2, .Lomp_parsed",
+	"cbz w2, .Lcodemcp_parsed",
 	"sub w2, w2, #48",
 	"madd x21, x21, x3, x2",
-	"b .Lomp_parse",
-	".Lomp_parsed:",
+	"b .Lcodemcp_parse",
+	".Lcodemcp_parsed:",
 	// fcntl(FD, F_SETFD, FD_CLOEXEC)
 	"mov x0, x21",
 	"mov x1, #2",
@@ -318,7 +318,7 @@ std::arch::global_asm!(
 	"mov x1, #0x80000",
 	"mov x8, #59",
 	"svc #0",
-	"tbnz x0, #63, .Lomp_forkfail",
+	"tbnz x0, #63, .Lcodemcp_forkfail",
 	// clone(CLONE_VM | CLONE_VFORK | SIGCHLD, same stack): vfork
 	"mov x0, #0x4111",
 	"mov x1, #0",
@@ -327,8 +327,8 @@ std::arch::global_asm!(
 	"mov x4, #0",
 	"mov x8, #220",
 	"svc #0",
-	"cbz x0, .Lomp_child",
-	"tbnz x0, #63, .Lomp_forkfail",
+	"cbz x0, .Lcodemcp_child",
+	"tbnz x0, #63, .Lcodemcp_forkfail",
 	"mov x22, x0",
 	// close(write end); read(read end, errno, 4): end of file once the
 	// program runs (an emulated vfork may not wait for the exec)
@@ -348,19 +348,19 @@ std::arch::global_asm!(
 	"svc #0",
 	// close every fd below FD
 	"mov x23, #0",
-	".Lomp_close:",
+	".Lcodemcp_close:",
 	"cmp x23, x21",
-	"b.hs .Lomp_closed",
+	"b.hs .Lcodemcp_closed",
 	"mov x0, x23",
 	"mov x8, #57",
 	"svc #0",
 	"add x23, x23, #1",
-	"b .Lomp_close",
-	".Lomp_closed:",
+	"b .Lcodemcp_close",
+	".Lcodemcp_closed:",
 	"ldr w0, [x20]",
-	"cbnz w0, .Lomp_reap",
+	"cbnz w0, .Lcodemcp_reap",
 	// wait4(pid, &status, 0, &rusage), again on EINTR
-	".Lomp_wait:",
+	".Lcodemcp_wait:",
 	"mov x0, x22",
 	"add x1, x20, #16",
 	"mov x2, #0",
@@ -368,9 +368,9 @@ std::arch::global_asm!(
 	"mov x8, #260",
 	"svc #0",
 	"cmn x0, #4",
-	"b.eq .Lomp_wait",
+	"b.eq .Lcodemcp_wait",
 	"cmp x0, x22",
-	"b.ne .Lomp_fail",
+	"b.ne .Lcodemcp_fail",
 	// write(FD, rusage, 144)
 	"mov x0, x21",
 	"add x1, x20, #24",
@@ -379,12 +379,12 @@ std::arch::global_asm!(
 	"svc #0",
 	"ldr w0, [x20, #16]",
 	"ands w1, w0, #0x7f",
-	"b.ne .Lomp_die",
+	"b.ne .Lcodemcp_die",
 	// exit_group(WEXITSTATUS)
 	"ubfx w0, w0, #8, #8",
 	"mov x8, #94",
 	"svc #0",
-	".Lomp_die:",
+	".Lcodemcp_die:",
 	"mov w23, w1",
 	// prlimit64(0, RLIMIT_CORE, {0, 0}, NULL)
 	"mov x0, #0",
@@ -420,7 +420,7 @@ std::arch::global_asm!(
 	"add x0, x23, #128",
 	"mov x8, #94",
 	"svc #0",
-	".Lomp_forkfail:",
+	".Lcodemcp_forkfail:",
 	"neg w0, w0",
 	"str w0, [x20]",
 	"mov x0, x21",
@@ -428,12 +428,12 @@ std::arch::global_asm!(
 	"mov x2, #4",
 	"mov x8, #64",
 	"svc #0",
-	".Lomp_fail:",
+	".Lcodemcp_fail:",
 	"mov x0, #127",
 	"mov x8, #94",
 	"svc #0",
 	// The exec failed: reap the child, then fail.
-	".Lomp_reap:",
+	".Lcodemcp_reap:",
 	"mov x0, x22",
 	"mov x1, #0",
 	"mov x2, #0",
@@ -441,11 +441,11 @@ std::arch::global_asm!(
 	"mov x8, #260",
 	"svc #0",
 	"cmn x0, #4",
-	"b.eq .Lomp_reap",
-	"b .Lomp_fail",
+	"b.eq .Lcodemcp_reap",
+	"b .Lcodemcp_fail",
 	// The vfork child: empty mask, execve(argv[2], &argv[3], envp); on
 	// failure write the errno to the exec pipe.
-	".Lomp_child:",
+	".Lcodemcp_child:",
 	"mov x0, #2",
 	"add x1, x20, #200",
 	"mov x2, #0",
@@ -469,9 +469,9 @@ std::arch::global_asm!(
 	"mov x0, #127",
 	"mov x8, #93",
 	"svc #0",
-	".globl __omp_time_helper_end",
-	".hidden __omp_time_helper_end",
-	"__omp_time_helper_end:",
+	".globl __codemcp_time_helper_end",
+	".hidden __codemcp_time_helper_end",
+	"__codemcp_time_helper_end:",
 	".popsection",
 );
 
@@ -480,16 +480,16 @@ std::arch::global_asm!(
 #[allow(clippy::unnecessary_wraps, reason = "other architectures have no helper")]
 fn code() -> Option<(&'static [u8], u16)> {
 	unsafe extern "C" {
-		static __omp_time_helper: u8;
-		static __omp_time_helper_end: u8;
+		static __codemcp_time_helper: u8;
+		static __codemcp_time_helper_end: u8;
 	}
 	const MACHINE: u16 = if cfg!(target_arch = "x86_64") {
 		62
 	} else {
 		183
 	};
-	let start = &raw const __omp_time_helper;
-	let end = &raw const __omp_time_helper_end;
+	let start = &raw const __codemcp_time_helper;
+	let end = &raw const __codemcp_time_helper_end;
 	// SAFETY: the two symbols delimit the helper's bytes, assembled into one
 	// read-only data section above and never written.
 	let code = unsafe { std::slice::from_raw_parts(start, end.addr() - start.addr()) };

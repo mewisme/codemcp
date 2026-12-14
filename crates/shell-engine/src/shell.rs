@@ -1,5 +1,5 @@
-//! The embedded shell: pi's commands run on a [`crate::bash`] engine session
-//! ([`crate::session::Session`]) over pi's filesystem, with pi's
+//! The embedded shell: the engine's commands run on a [`crate::bash`] engine session
+//! ([`crate::session::Session`]) over the engine's filesystem, with the engine's
 //! utilities, process builtins and `git` layers as engine commands.
 
 #[cfg(windows)]
@@ -20,8 +20,8 @@ use anyhow::{Error, Result};
 use bstr::{BStr, BString, ByteSlice};
 use bytes::Bytes;
 use flume::Sender;
-use omp_builtins::extras::SpeechHost;
-use omp_vfs::Fs;
+use codemcp_shell_utils::extras::SpeechHost;
+use codemcp_shell_vfs::Fs;
 #[cfg(not(unix))]
 use tokio::io::AsyncReadExt as _;
 use tokio::{sync::Mutex as TokioMutex, time};
@@ -122,7 +122,7 @@ fn path_bytes(path: &Path) -> BString {
 /// Whether the shell, now in `current`, is already in `requested`.
 fn working_dir_matches(current: &[u8], requested: &str) -> bool {
 	let path = Path::new(requested);
-	if omp_vfs::is_virtual_path(path) {
+	if codemcp_shell_vfs::is_virtual_path(path) {
 		return current == requested.as_bytes();
 	}
 	if !path.is_absolute() {
@@ -153,7 +153,7 @@ async fn requested_cwd(core: &ShellSessionCore, cwd: Option<&str>) -> Result<Opt
 		return Ok(None);
 	}
 	let path = Path::new(cwd);
-	let target = if omp_vfs::is_virtual_path(path) {
+	let target = if codemcp_shell_vfs::is_virtual_path(path) {
 		path.to_path_buf()
 	} else if path.is_absolute() {
 		#[cfg(windows)]
@@ -183,7 +183,7 @@ struct ShellConfig {
 	/// The state a forked shell's session starts from ([`Shell::fork`]);
 	/// it replaces the env fallback and snapshot sourcing of a new session.
 	seed:          Option<Image>,
-	/// Runtime pi's in-process utilities run on ([`ShellOptions::extras`]).
+	/// Runtime the engine's in-process utilities run on ([`ShellOptions::extras`]).
 	extras:        Option<tokio::runtime::Handle>,
 }
 
@@ -194,7 +194,7 @@ pub struct ShellOptions {
 	pub minimizer:     Option<minimizer::MinimizerOptions>,
 	/// Filesystem backing every run of the session (native by default).
 	pub filesystem:    Fs,
-	/// Runtime pi's in-process utilities (`fd`, `grep`, `cat`, …) run on,
+	/// Runtime the engine's in-process utilities (`fd`, `grep`, `cat`, …) run on,
 	/// with every task they spawn; `None` runs them on the runtime polling
 	/// the run. A host that shares its runtime with other work gives them
 	/// one of their own, so a long walk cannot hold every worker it has.
@@ -242,7 +242,7 @@ pub struct ShellRunOptions {
 	/// when it has one configured; `None` leaves `say` to the system's.
 	pub speech:       Option<Arc<dyn SpeechHost>>,
 	/// Commands the host provides for this run ([`crate::commands`]):
-	/// resolved after the shell's builtins, pi's tools and extras, and before
+	/// resolved after the shell's builtins, the engine's tools and extras, and before
 	/// shell functions, aliases and `PATH`; ended with the run, so a
 	/// background job that outlives it cannot reach the handler.
 	pub commands:     Option<SessionCommands>,
@@ -365,7 +365,7 @@ impl Shell {
 	/// stderr directly: nothing is captured, streamed or minimized. Externals
 	/// stay in the process's session and process group, so they share its
 	/// controlling terminal and the signals the terminal sends. Everything
-	/// else is [`Shell::new`]'s: pi's utilities and tools resolve first and
+	/// else is [`Shell::new`]'s: the engine's utilities and tools resolve first and
 	/// `options.filesystem` serves URL paths.
 	#[must_use]
 	pub fn for_process(options: ShellOptions) -> Self {
@@ -1141,7 +1141,7 @@ async fn create_session_as(
 		.map(|(key, value)| (BString::from(key), BString::from(value)))
 		.collect();
 	let cwd = config.seed.as_ref().map_or_else(initial_cwd, Image::cwd);
-	// The pi utilities (and their `PI_DISABLE_*` gates), the process
+	// The engine utilities (and their `CODEMCP_DISABLE_*` gates), the process
 	// builtins, `nohup`, `timeout` and the `git` layers are the session's
 	// commands (`crate::tools`), configured from this environment; `exec`
 	// and `suspend` never act on this process.
@@ -1545,7 +1545,7 @@ fn report_close_failure(
 	result: &mut std::result::Result<RunOutcome, SessionError>,
 ) {
 	use std::io::Write as _;
-	let _ = writeln!(stderr, "omp-shell: closing a file failed: {err}");
+	let _ = writeln!(stderr, "codemcp-shell-engine: closing a file failed: {err}");
 	if let Ok(outcome) = result
 		&& outcome.status == 0
 	{
@@ -1671,7 +1671,7 @@ async fn run_shell_command_single(
 			};
 			// Surface telemetry only when the filter actually rewrote the output
 			// and kept the original buffer — same contract as
-			// `apply_shell_minimizer` in `omp-natives`. A supported filter that
+			// `apply_shell_minimizer` in `codemcp-native-workspace`. A supported filter that
 			// runs but leaves the output unchanged reports `changed: false` with
 			// no `original_text` and must NOT set `minimized`.
 			if minimized.changed
@@ -2493,7 +2493,7 @@ fn queued_bytes<T: std::os::fd::AsRawFd>(file: &T) -> usize {
 }
 
 /// Forward one decoded chunk to the streaming callback, honouring channel
-/// backpressure: on a bounded channel (the omp-natives JS bridge) the send
+/// backpressure: on a bounded channel (the codemcp-native-workspace JS bridge) the send
 /// parks until the consumer frees a slot — which parks the pipe reader and,
 /// transitively, the child on its stdout/stderr pipe — so a fast producer
 /// can never buffer unbounded output in memory (#4078). A disconnected

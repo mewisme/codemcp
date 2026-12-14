@@ -1,5 +1,5 @@
-//! pi's extras through a [`Session`]: utilities and process builtins as engine
-//! tasks, the command-running extras as tool calls, pi's gates, and the
+//! the engine's extras through a [`Session`]: utilities and process builtins as engine
+//! tasks, the command-running extras as tool calls, the engine's gates, and the
 //! withheld `suspend`, with real processes.
 
 #![cfg(unix)]
@@ -14,7 +14,7 @@ use std::{
 
 use async_trait::async_trait;
 use bstr::BString;
-use omp_vfs::{FileHandle, FileSystem, FileType, Metadata, OpenOptions, Permissions, ReadDir};
+use codemcp_shell_vfs::{FileHandle, FileSystem, FileType, Metadata, OpenOptions, Permissions, ReadDir};
 use parking_lot::Mutex;
 use tokio_util::sync::CancellationToken;
 
@@ -23,7 +23,7 @@ use crate::{
 	vfs::VfsFs,
 };
 
-/// The process environment without pi's switches, plus `extra`.
+/// The process environment without the engine's switches, plus `extra`.
 fn env_with(extra: &[(&str, &str)]) -> Vec<(BString, BString)> {
 	std::env::vars_os()
 		.filter(|(name, _)| !name.as_bytes().starts_with(b"PI_"))
@@ -182,13 +182,13 @@ async fn cancel_ends_an_extra_promptly() {
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
 async fn pis_switches_hand_utilities_to_path() {
 	let dir = std::env::current_dir().unwrap();
-	let mut off = session_in(&dir, &[("PI_DISABLE_UUTILS_BUILTINS", "1")]);
+	let mut off = session_in(&dir, &[("CODEMCP_DISABLE_UUTILS_BUILTINS", "1")]);
 	assert_eq!(out(&mut off, "type -t sort").await, "file\n");
 	assert_eq!(out(&mut off, "printf 'b\\na\\n' | sort").await, "a\nb\n");
 	assert_eq!(out(&mut off, "type -t sleep").await, "builtin\n", "process builtins stay");
-	let mut rm_off = session_in(&dir, &[("PI_DISABLE_RM_BUILTIN", "1")]);
+	let mut rm_off = session_in(&dir, &[("CODEMCP_DISABLE_RM_BUILTIN", "1")]);
 	assert_eq!(out(&mut rm_off, "type -t rm mv").await, "file\nbuiltin\n");
-	let mut destructive = session_in(&dir, &[("PI_DISABLE_UUTILS_DESTRUCTIVE", "true")]);
+	let mut destructive = session_in(&dir, &[("CODEMCP_DISABLE_UUTILS_DESTRUCTIVE", "true")]);
 	assert_eq!(out(&mut destructive, "type -t cp cat").await, "file\nbuiltin\n");
 }
 
@@ -232,31 +232,31 @@ async fn env_clear_and_unset_remove_inherited_non_shell_entries() {
 		kept
 	};
 	let mut s = session_in(&std::env::current_dir().unwrap(), &[
-		("PI_PROBE-DASH", "1"),
-		("PI_PROBE_PLAIN", "1"),
+		("CODEMCP_PROBE-DASH", "1"),
+		("CODEMCP_PROBE_PLAIN", "1"),
 	]);
 	let plain = out(&mut s, "/usr/bin/env").await;
-	assert!(plain.lines().any(|line| line == "PI_PROBE-DASH=1"));
-	assert!(plain.lines().any(|line| line == "PI_PROBE_PLAIN=1"));
+	assert!(plain.lines().any(|line| line == "CODEMCP_PROBE-DASH=1"));
+	assert!(plain.lines().any(|line| line == "CODEMCP_PROBE_PLAIN=1"));
 	assert_eq!(own(out(&mut s, "env -i /usr/bin/env").await), "");
 	assert_eq!(own(out(&mut s, "env -i A=1 /usr/bin/env").await), "A=1\n");
-	assert_eq!(own(out(&mut s, "env -i 'PI_PROBE-DASH=2' /usr/bin/env").await), "PI_PROBE-DASH=2\n");
+	assert_eq!(own(out(&mut s, "env -i 'CODEMCP_PROBE-DASH=2' /usr/bin/env").await), "CODEMCP_PROBE-DASH=2\n");
 	// A command-prefix assignment shadows the exported global: clearing or
 	// removing the binding must not uncover the global's value.
-	assert_eq!(own(out(&mut s, "PI_PROBE_PLAIN=temp env -i /usr/bin/env").await), "");
-	let shadowed = out(&mut s, "PI_PROBE_PLAIN=temp env -u PI_PROBE_PLAIN /usr/bin/env").await;
+	assert_eq!(own(out(&mut s, "CODEMCP_PROBE_PLAIN=temp env -i /usr/bin/env").await), "");
+	let shadowed = out(&mut s, "CODEMCP_PROBE_PLAIN=temp env -u CODEMCP_PROBE_PLAIN /usr/bin/env").await;
 	assert!(
 		!shadowed
 			.lines()
-			.any(|line| line.starts_with("PI_PROBE_PLAIN="))
+			.any(|line| line.starts_with("CODEMCP_PROBE_PLAIN="))
 	);
 	assert_eq!(
-		own(out(&mut s, "f() { local -x PI_PROBE_PLAIN=local; env -i /usr/bin/env; }; f").await),
+		own(out(&mut s, "f() { local -x CODEMCP_PROBE_PLAIN=local; env -i /usr/bin/env; }; f").await),
 		""
 	);
-	let unset = out(&mut s, "env -u 'PI_PROBE-DASH' /usr/bin/env").await;
-	assert!(!unset.lines().any(|line| line.starts_with("PI_PROBE-DASH=")));
-	assert!(unset.lines().any(|line| line == "PI_PROBE_PLAIN=1"));
+	let unset = out(&mut s, "env -u 'CODEMCP_PROBE-DASH' /usr/bin/env").await;
+	assert!(!unset.lines().any(|line| line.starts_with("CODEMCP_PROBE-DASH=")));
+	assert!(unset.lines().any(|line| line == "CODEMCP_PROBE_PLAIN=1"));
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
@@ -312,7 +312,7 @@ async fn extras_create_files_under_the_shell_umask() {
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
 async fn xargs_does_not_run_functions_and_reports_missing_commands() {
 	let mut s = session();
-	// pi's runner never ran shell functions: `f` is looked up as a program.
+	// the engine's runner never ran shell functions: `f` is looked up as a program.
 	let ran = run(&mut s, "f(){ echo fn; }; echo a | xargs f; echo \"status $?\"").await;
 	assert_eq!(ran.stdout, "status 127\n", "stderr: {:?}", ran.stderr);
 	assert!(ran.stderr.contains("xargs: f"), "stderr: {:?}", ran.stderr);
@@ -399,7 +399,7 @@ async fn fd_exec_runs_commands() {
 	assert_eq!(out(&mut s, "fd -X cat").await, "hello\n");
 }
 
-/// awk's command strings are command lines of the shell itself, so pi's
+/// awk's command strings are command lines of the shell itself, so the engine's
 /// builtins run in them; a missing command is the shell's 127.
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
 async fn awk_runs_command_lines_in_the_shell() {
@@ -435,7 +435,7 @@ async fn suspend_is_withheld_and_exec_spares_pi() {
 	assert_eq!(ran.stdout, "status 1\n");
 	assert_eq!(ran.stderr, "suspend: not available in this shell\n");
 	assert_eq!(out(&mut s, "(exec /bin/echo hi); echo after").await, "hi\nafter\n");
-	// `exec` of a program ends the run, not pi; the session goes on.
+	// `exec` of a program ends the run, not the engine; the session goes on.
 	assert_eq!(out(&mut s, "exec /bin/echo bye; echo unreachable").await, "bye\n");
 	assert_eq!(out(&mut s, "echo alive").await, "alive\n");
 }
@@ -452,14 +452,14 @@ struct Notes;
 #[async_trait]
 impl FileSystem for Notes {
 	fn is_native_local(&self, path: &Path) -> bool {
-		!omp_vfs::is_virtual_path(path)
+		!codemcp_shell_vfs::is_virtual_path(path)
 	}
 
-	async fn open(&self, path: &Path, _options: &OpenOptions) -> io::Result<omp_vfs::File> {
+	async fn open(&self, path: &Path, _options: &OpenOptions) -> io::Result<codemcp_shell_vfs::File> {
 		if path != Path::new("mem://notes") {
 			return Err(io::ErrorKind::NotFound.into());
 		}
-		Ok(omp_vfs::File::from_handle(NotesHandle { pos: Mutex::new(0) }))
+		Ok(codemcp_shell_vfs::File::from_handle(NotesHandle { pos: Mutex::new(0) }))
 	}
 
 	async fn metadata(&self, path: &Path) -> io::Result<Metadata> {
@@ -476,7 +476,7 @@ impl FileSystem for Notes {
 
 fn notes_meta() -> Metadata {
 	Metadata::new(
-		FileType::from_kind(omp_vfs::FileKind::File),
+		FileType::from_kind(codemcp_shell_vfs::FileKind::File),
 		NOTES.len() as u64,
 		Permissions::from_mode(0o644),
 	)
@@ -517,7 +517,7 @@ impl FileHandle for NotesHandle {
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
 async fn utilities_read_provider_files() {
-	let vfs = VfsFs::new(omp_vfs::Fs::new(Arc::new(Notes)), tokio::runtime::Handle::current());
+	let vfs = VfsFs::new(codemcp_shell_vfs::Fs::new(Arc::new(Notes)), tokio::runtime::Handle::current());
 	let cwd = std::env::current_dir().unwrap();
 	let mut s = Session::new(SessionConfig {
 		env:             env_with(&[]),

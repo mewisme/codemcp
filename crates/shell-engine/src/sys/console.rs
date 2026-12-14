@@ -194,7 +194,7 @@ impl Console {
 		let console = Arc::downgrade(self);
 		let (conin, stop) = (self.conin, self.stop);
 		std::thread::Builder::new()
-			.name("pi-shell-console".into())
+			.name("codemcp-shell-console".into())
 			.spawn(move || {
 				let handles = [conin.get(), stop.get()];
 				// SAFETY: both handles stay open while `console` lives;

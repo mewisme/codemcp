@@ -11,8 +11,8 @@ use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
 use bytes::Bytes;
-use omp_shell::cancel::{AbortReason, CancelToken};
-use omp_shell::shell::{ShellExecuteOptions, StreamSinks, execute_shell_streams};
+use codemcp_shell_engine::cancel::{AbortReason, CancelToken};
+use codemcp_shell_engine::shell::{ShellExecuteOptions, StreamSinks, execute_shell_streams};
 use serde::{Deserialize, Serialize};
 
 pub mod frame;
@@ -196,7 +196,7 @@ pub fn serve<R: Read + Send + 'static, W: Write + Send + 'static>(input: R, outp
         v: frame::VERSION,
         pid: std::process::id(),
         version: env!("CARGO_PKG_VERSION"),
-        engine: "omp-shell",
+        engine: "codemcp-shell-engine",
     };
     if out.json(Kind::Ready, &ready).is_err() {
         return exit::PROTOCOL;

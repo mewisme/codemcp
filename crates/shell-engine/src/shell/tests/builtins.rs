@@ -101,14 +101,14 @@ async fn moreutils_builtins_are_registered_in_process() {
 #[cfg(unix)]
 #[tokio::test(flavor = "multi_thread")]
 async fn uutils_sort_compress_program_uses_shell_path_and_stderr() {
-	let tmp = std::env::temp_dir().join(format!("pi-sort-compress-{}", std::process::id()));
+	let tmp = std::env::temp_dir().join(format!("codemcp-sort-compress-{}", std::process::id()));
 	let _ = std::fs::remove_dir_all(&tmp);
 	let bin = tmp.join("bin");
 	std::fs::create_dir_all(&bin).expect("bin dir");
 
 	// An identity "compressor" that also proves it was started with the
 	// shell's working directory and reaches the command's stderr.
-	let shim = bin.join("pi-test-compress");
+	let shim = bin.join("codemcp-test-compress");
 	let shell = test_executable("sh");
 	let cat = test_executable("cat");
 	let shim_source = format!(
@@ -148,7 +148,7 @@ async fn uutils_sort_compress_program_uses_shell_path_and_stderr() {
 	// `PATH` holds only the shim directory, so the compressor is reachable
 	// solely through the shell's exported environment.
 	let script = format!(
-		"export PATH={}\nsort -S 1K --compress-program=pi-test-compress in.txt > out.txt 2> err.txt",
+		"export PATH={}\nsort -S 1K --compress-program=codemcp-test-compress in.txt > out.txt 2> err.txt",
 		bin.to_str().expect("utf8 bin path")
 	);
 	let exec = session.run_test(script, &params).await.expect("run sort");
@@ -186,7 +186,7 @@ async fn uutils_sort_compress_program_uses_shell_path_and_stderr() {
 /// display the original operand, not the resolved absolute path.
 #[tokio::test(flavor = "multi_thread")]
 async fn uutils_mkdir_resolves_cwd_and_displays_operand() {
-	let tmp = std::env::temp_dir().join(format!("pi-mkdir-{}", std::process::id()));
+	let tmp = std::env::temp_dir().join(format!("codemcp-mkdir-{}", std::process::id()));
 	let _ = std::fs::remove_dir_all(&tmp);
 	std::fs::create_dir_all(&tmp).expect("temp dir");
 	let tmp_str = tmp.to_str().expect("utf8 temp path");
@@ -235,7 +235,7 @@ async fn uutils_mkdir_resolves_cwd_and_displays_operand() {
 async fn utility_builtins_keep_non_utf8_operand_bytes() {
 	use std::os::unix::ffi::OsStrExt;
 
-	let tmp = std::env::temp_dir().join(format!("pi-nonutf8-argv-{}", std::process::id()));
+	let tmp = std::env::temp_dir().join(format!("codemcp-nonutf8-argv-{}", std::process::id()));
 	let _ = std::fs::remove_dir_all(&tmp);
 	std::fs::create_dir_all(&tmp).expect("temp dir");
 	let tmp_str = tmp.to_str().expect("utf8 temp path");
@@ -275,7 +275,7 @@ async fn utility_builtins_keep_non_utf8_operand_bytes() {
 /// operands in `command -v a b c` (issue #10544).
 #[tokio::test(flavor = "multi_thread")]
 async fn command_v_iterates_all_operands() {
-	let tmp = std::env::temp_dir().join(format!("pi-command-v-{}", std::process::id()));
+	let tmp = std::env::temp_dir().join(format!("codemcp-command-v-{}", std::process::id()));
 	let _ = std::fs::remove_dir_all(&tmp);
 	std::fs::create_dir_all(&tmp).expect("temp dir");
 	let tmp_str = tmp.to_str().expect("utf8 temp path");
@@ -322,11 +322,11 @@ async fn command_v_iterates_all_operands() {
 	let _ = std::fs::remove_dir_all(&tmp);
 }
 
-/// Every utility `omp-builtins` offers must actually be dispatchable in
+/// Every utility `codemcp-shell-utils` offers must actually be dispatchable in
 /// process, under the name it is registered as.
 ///
-/// The registry (`omp_builtins::extras::extras()`, its
-/// [`omp_builtins::extras::ExtraKind::Utility`] rows) maps a name to an
+/// The registry (`codemcp_shell_utils::extras::extras()`, its
+/// [`codemcp_shell_utils::extras::ExtraKind::Utility`] rows) maps a name to an
 /// implementation, and each renders its help from its own `clap` command.
 /// Wiring a name to the wrong module — easy to do, since the
 /// mapping is written by hand — still compiles and still runs; the only
@@ -335,7 +335,7 @@ async fn command_v_iterates_all_operands() {
 /// the whole set resolves as builtins rather than as system commands.
 #[tokio::test(flavor = "multi_thread")]
 async fn every_utility_builtin_is_registered_under_its_own_name() {
-	let tmp = std::env::temp_dir().join(format!("pi-utility-help-{}", std::process::id()));
+	let tmp = std::env::temp_dir().join(format!("codemcp-utility-help-{}", std::process::id()));
 	let _ = std::fs::remove_dir_all(&tmp);
 	std::fs::create_dir_all(&tmp).expect("temp dir");
 
@@ -460,8 +460,8 @@ async fn every_utility_builtin_is_registered_under_its_own_name() {
 		"xdg-open",
 		"yes",
 	];
-	let mut names: Vec<&'static str> = omp_builtins::extras::extras()
-		.filter(|(_, kind)| matches!(kind, omp_builtins::extras::ExtraKind::Utility { .. }))
+	let mut names: Vec<&'static str> = codemcp_shell_utils::extras::extras()
+		.filter(|(_, kind)| matches!(kind, codemcp_shell_utils::extras::ExtraKind::Utility { .. }))
 		.map(|(name, _)| name)
 		.collect();
 	names.sort_unstable();
@@ -508,18 +508,18 @@ async fn every_utility_builtin_is_registered_under_its_own_name() {
 	let _ = std::fs::remove_dir_all(&tmp);
 }
 
-/// Every process builtin pi offers must be installed and dispatch in
-/// process: `omp-builtins`' process extras and the engine tools `nohup` and
+/// Every process builtin the engine offers must be installed and dispatch in
+/// process: `codemcp-shell-utils`' process extras and the engine tools `nohup` and
 /// `timeout` (`src/tools`).
 ///
-/// `omp_builtins::extras` maps each name to a struct by hand, so a mis-wire
+/// `codemcp_shell_utils::extras` maps each name to a struct by hand, so a mis-wire
 /// compiles and runs — and with `PATH` emptied there is no binary to silently
 /// fall back to, which is the failure this catches. Each command gets an
 /// invocation that is benign but must reach the builtin: exit 127 means the
 /// name never resolved.
 #[tokio::test(flavor = "multi_thread")]
 async fn every_process_builtin_is_installed_and_dispatches() {
-	let tmp = std::env::temp_dir().join(format!("pi-process-builtins-{}", std::process::id()));
+	let tmp = std::env::temp_dir().join(format!("codemcp-process-builtins-{}", std::process::id()));
 	let _ = std::fs::remove_dir_all(&tmp);
 	std::fs::create_dir_all(&tmp).expect("temp dir");
 
@@ -561,12 +561,12 @@ async fn every_process_builtin_is_installed_and_dispatches() {
 	// a test that skips whatever the registry omits cannot notice an
 	// omission. `nohup` and `timeout` are engine tools, not extras; the
 	// session loop below proves they are installed like the rest.
-	// `kill` is the engine's own intrinsic (with pi's refusal policy), so it
+	// `kill` is the engine's own intrinsic (with the engine's refusal policy), so it
 	// is checked alongside but not listed here even when the table carries it.
 	let tools = ["nohup", "timeout"];
-	let mut registered: Vec<&'static str> = omp_builtins::extras::extras()
+	let mut registered: Vec<&'static str> = codemcp_shell_utils::extras::extras()
 		.filter(|(name, kind)| {
-			*name != "kill" && !matches!(kind, omp_builtins::extras::ExtraKind::Utility { .. })
+			*name != "kill" && !matches!(kind, codemcp_shell_utils::extras::ExtraKind::Utility { .. })
 		})
 		.map(|(name, _)| name)
 		.collect();
@@ -610,7 +610,7 @@ async fn every_process_builtin_is_installed_and_dispatches() {
 /// literal `~`, so `b` was created as `./~/proj/b` in the shell cwd instead.
 #[tokio::test(flavor = "multi_thread")]
 async fn uutils_mkdir_expands_tilde_for_every_brace_element() {
-	let base = std::env::temp_dir().join(format!("pi-mkdir-brace-{}", std::process::id()));
+	let base = std::env::temp_dir().join(format!("codemcp-mkdir-brace-{}", std::process::id()));
 	let home = base.join("home");
 	let cwd = base.join("cwd");
 	let _ = std::fs::remove_dir_all(&base);
@@ -659,7 +659,7 @@ async fn uutils_mkdir_expands_tilde_for_every_brace_element() {
 /// vendored `run` entry point bypasses that path.
 #[tokio::test(flavor = "multi_thread")]
 async fn uutils_mkdir_help_and_bad_flag_do_not_exit_process() {
-	let tmp = std::env::temp_dir().join(format!("pi-mkdir-help-{}", std::process::id()));
+	let tmp = std::env::temp_dir().join(format!("codemcp-mkdir-help-{}", std::process::id()));
 	let _ = std::fs::remove_dir_all(&tmp);
 	std::fs::create_dir_all(&tmp).expect("temp dir");
 	let tmp_str = tmp.to_str().expect("utf8 temp path");
@@ -705,7 +705,7 @@ async fn uutils_mkdir_help_and_bad_flag_do_not_exit_process() {
 /// redirected) stdout.
 #[tokio::test(flavor = "multi_thread")]
 async fn uutils_head_streams_stdin_and_reads_files() {
-	let tmp = std::env::temp_dir().join(format!("pi-head-{}", std::process::id()));
+	let tmp = std::env::temp_dir().join(format!("codemcp-head-{}", std::process::id()));
 	let _ = std::fs::remove_dir_all(&tmp);
 	std::fs::create_dir_all(&tmp).expect("temp dir");
 	std::fs::write(tmp.join("data.txt"), "l1\nl2\nl3\nl4\nl5\n").expect("write data");
@@ -774,7 +774,7 @@ async fn uutils_head_streams_stdin_and_reads_files() {
 /// after its last record; otherwise its read-ahead swallows what `cat` reads.
 #[tokio::test(flavor = "multi_thread")]
 async fn awk_exit_leaves_seekable_stdin_offset() {
-	let tmp = std::env::temp_dir().join(format!("pi-awk-seek-{}", std::process::id()));
+	let tmp = std::env::temp_dir().join(format!("codemcp-awk-seek-{}", std::process::id()));
 	let _ = std::fs::remove_dir_all(&tmp);
 	std::fs::create_dir_all(&tmp).expect("temp dir");
 	std::fs::write(tmp.join("data.txt"), "l1\nl2\nl3\nl4\nl5\n").expect("write data");
@@ -935,7 +935,7 @@ async fn grep_line_buffered_delivers_before_more_input() {
 /// help strings.
 #[tokio::test(flavor = "multi_thread")]
 async fn uutils_head_help_and_bad_flag_do_not_exit_process() {
-	let tmp = std::env::temp_dir().join(format!("pi-head-help-{}", std::process::id()));
+	let tmp = std::env::temp_dir().join(format!("codemcp-head-help-{}", std::process::id()));
 	let _ = std::fs::remove_dir_all(&tmp);
 	std::fs::create_dir_all(&tmp).expect("temp dir");
 	let tmp_str = tmp.to_str().expect("utf8 temp path");
@@ -979,7 +979,7 @@ async fn uutils_head_help_and_bad_flag_do_not_exit_process() {
 /// resolution (grep/ls/find), and redirected stdout capture.
 #[tokio::test(flavor = "multi_thread")]
 async fn uutils_filters_listing_find_grep() {
-	let tmp = std::env::temp_dir().join(format!("pi-utils-{}", std::process::id()));
+	let tmp = std::env::temp_dir().join(format!("codemcp-utils-{}", std::process::id()));
 	let _ = std::fs::remove_dir_all(&tmp);
 	std::fs::create_dir_all(tmp.join("sub")).expect("temp dirs");
 	std::fs::write(tmp.join("data.txt"), "foo\nbar\nbaz\n").expect("data");
@@ -1070,7 +1070,7 @@ async fn uutils_filters_listing_find_grep() {
 /// ripgrep's ignore/hidden/binary filters, and keeps `-h` as help.
 #[tokio::test(flavor = "multi_thread")]
 async fn rg_builtin_uses_ripgrep_defaults() {
-	let tmp = std::env::temp_dir().join(format!("pi-rg-defaults-{}", std::process::id()));
+	let tmp = std::env::temp_dir().join(format!("codemcp-rg-defaults-{}", std::process::id()));
 	let _ = std::fs::remove_dir_all(&tmp);
 	std::fs::create_dir_all(tmp.join("sub")).expect("sub dir");
 	std::fs::create_dir_all(tmp.join(".git")).expect("git dir");
@@ -1142,7 +1142,7 @@ async fn rg_builtin_uses_ripgrep_defaults() {
 /// prefixes, and renders help to stdout with a success status.
 #[tokio::test(flavor = "multi_thread")]
 async fn fd_builtin_uses_fd_defaults() {
-	let tmp = std::env::temp_dir().join(format!("pi-fd-defaults-{}", std::process::id()));
+	let tmp = std::env::temp_dir().join(format!("codemcp-fd-defaults-{}", std::process::id()));
 	let _ = std::fs::remove_dir_all(&tmp);
 	std::fs::create_dir_all(tmp.join("sub")).expect("sub dir");
 	std::fs::create_dir_all(tmp.join(".git/info")).expect("git info dir");
@@ -1256,7 +1256,7 @@ async fn fd_builtin_uses_fd_defaults() {
 /// (`-f -`) must not consume the implicit search path decision.
 #[tokio::test(flavor = "multi_thread")]
 async fn rg_builtin_defaults_to_cwd_unless_stdin_is_pipeline() {
-	let tmp = std::env::temp_dir().join(format!("pi-rg-stdin-{}", std::process::id()));
+	let tmp = std::env::temp_dir().join(format!("codemcp-rg-stdin-{}", std::process::id()));
 	let _ = std::fs::remove_dir_all(&tmp);
 	std::fs::create_dir_all(&tmp).expect("temp dir");
 	std::fs::write(tmp.join("data.txt"), "from-cwd\nfrom-pattern\n").expect("data");
@@ -1313,7 +1313,7 @@ async fn rg_builtin_defaults_to_cwd_unless_stdin_is_pipeline() {
 /// Mirrors busybox applet probing: `grep -qx "$applet" <(strings bin)`.
 #[tokio::test(flavor = "multi_thread")]
 async fn grep_quiet_and_line_regexp() {
-	let tmp = std::env::temp_dir().join(format!("pi-walkerq-{}", std::process::id()));
+	let tmp = std::env::temp_dir().join(format!("codemcp-walkerq-{}", std::process::id()));
 	let _ = std::fs::remove_dir_all(&tmp);
 	std::fs::create_dir_all(&tmp).expect("temp dir");
 	std::fs::write(tmp.join("data.txt"), "foo\nbar\nbaz\n").expect("data");
@@ -1372,7 +1372,7 @@ async fn grep_quiet_and_line_regexp() {
 /// resolved against the shell working directory, not the host process cwd.
 #[tokio::test(flavor = "multi_thread")]
 async fn uutils_rm_and_mv_operate_on_shell_cwd() {
-	let tmp = std::env::temp_dir().join(format!("pi-rmmv-{}", std::process::id()));
+	let tmp = std::env::temp_dir().join(format!("codemcp-rmmv-{}", std::process::id()));
 	let _ = std::fs::remove_dir_all(&tmp);
 	std::fs::create_dir_all(tmp.join("tree/inner")).expect("tree");
 	std::fs::write(tmp.join("a.txt"), "hello").expect("a");
@@ -1419,7 +1419,7 @@ async fn uutils_rm_and_mv_operate_on_shell_cwd() {
 /// `Err(1)` returned after `remove()` had already reported each failure.
 #[tokio::test(flavor = "multi_thread")]
 async fn uutils_rm_missing_file_prints_single_diagnostic() {
-	let tmp = std::env::temp_dir().join(format!("pi-rm-missing-{}", std::process::id()));
+	let tmp = std::env::temp_dir().join(format!("codemcp-rm-missing-{}", std::process::id()));
 	let _ = std::fs::remove_dir_all(&tmp);
 	std::fs::create_dir_all(&tmp).expect("temp dir");
 	let tmp_str = tmp.to_str().expect("utf8");
@@ -1457,7 +1457,7 @@ async fn uutils_rm_missing_file_prints_single_diagnostic() {
 /// `-printf %p` see `./...`, while `-delete` removes the correct file.
 #[tokio::test(flavor = "multi_thread")]
 async fn uutils_find_display_and_actions_split_paths() {
-	let tmp = std::env::temp_dir().join(format!("pi-find-split-{}", std::process::id()));
+	let tmp = std::env::temp_dir().join(format!("codemcp-find-split-{}", std::process::id()));
 	let _ = std::fs::remove_dir_all(&tmp);
 	std::fs::create_dir_all(tmp.join("sub")).expect("dirs");
 	std::fs::write(tmp.join("keep.log"), "k").expect("keep");
@@ -1521,7 +1521,7 @@ async fn uutils_find_display_and_actions_split_paths() {
 	// TUI's terminal — and must see the shell's exported environment.
 	session
 		.run_test(
-			"export PI_EXEC_ENV=zed; find . -name keep.log -exec sh -c 'echo \"$PI_EXEC_ENV $1\"' sh \
+			"export CODEMCP_EXEC_ENV=zed; find . -name keep.log -exec sh -c 'echo \"$CODEMCP_EXEC_ENV $1\"' sh \
 			 {} ';' > cap.txt",
 			&params,
 		)
@@ -1540,7 +1540,7 @@ async fn uutils_find_display_and_actions_split_paths() {
 /// Windows that is a `sh.exe` the shell resolves through `PATHEXT`).
 #[tokio::test(flavor = "multi_thread")]
 async fn uutils_xargs_and_env_run_external_programs() {
-	let tmp = std::env::temp_dir().join(format!("pi-xargs-env-{}", std::process::id()));
+	let tmp = std::env::temp_dir().join(format!("codemcp-xargs-env-{}", std::process::id()));
 	let _ = std::fs::remove_dir_all(&tmp);
 	std::fs::create_dir_all(&tmp).expect("temp dir");
 	let tmp_str = tmp.to_str().expect("utf8");
@@ -1568,7 +1568,7 @@ async fn uutils_xargs_and_env_run_external_programs() {
 	assert_eq!(read("xargs.txt"), "x:a\n", "xargs should run the external sh");
 
 	session
-		.run_test("env PI_ENV_PROBE=ok sh -c 'echo \"$PI_ENV_PROBE\"' > env.txt", &params)
+		.run_test("env CODEMCP_ENV_PROBE=ok sh -c 'echo \"$CODEMCP_ENV_PROBE\"' > env.txt", &params)
 		.await
 		.expect("env");
 	assert_eq!(read("env.txt"), "ok\n", "env should run the external sh");
@@ -1578,11 +1578,11 @@ async fn uutils_xargs_and_env_run_external_programs() {
 
 /// `env`, `xargs` and `find -exec` refuse a shell builtin whose name `PATH`
 /// holds only as a directory (`.` everywhere), with `execvp`'s exit status,
-/// but run pi's extras though `PATH` has a directory of their name.
+/// but run the engine's extras though `PATH` has a directory of their name.
 #[cfg(unix)]
 #[tokio::test(flavor = "multi_thread")]
 async fn uutils_exec_refuses_a_builtin_only_a_directory_has_on_path() {
-	let tmp = std::env::temp_dir().join(format!("pi-exec-dot-{}", std::process::id()));
+	let tmp = std::env::temp_dir().join(format!("codemcp-exec-dot-{}", std::process::id()));
 	let _ = std::fs::remove_dir_all(&tmp);
 	std::fs::create_dir_all(tmp.join("bin").join("sort")).expect("temp dir");
 	let tmp_str = tmp.to_str().expect("utf8");
@@ -1637,7 +1637,7 @@ async fn uutils_exec_refuses_a_builtin_only_a_directory_has_on_path() {
 #[cfg(windows)]
 #[tokio::test(flavor = "multi_thread")]
 async fn uutils_exec_runs_programs_by_verbatim_path() {
-	let tmp = std::env::temp_dir().join(format!("pi-verbatim-exec-{}", std::process::id()));
+	let tmp = std::env::temp_dir().join(format!("codemcp-verbatim-exec-{}", std::process::id()));
 	let _ = std::fs::remove_dir_all(&tmp);
 	std::fs::create_dir_all(&tmp).expect("temp dir");
 	let tmp_str = tmp.to_str().expect("utf8");
@@ -1703,7 +1703,7 @@ async fn uutils_exec_runs_programs_by_verbatim_path() {
 /// working directory rather than the host process cwd.
 #[tokio::test(flavor = "multi_thread")]
 async fn uutils_sed_substitutes_streams_and_edits_in_place() {
-	let tmp = std::env::temp_dir().join(format!("pi-sed-{}", std::process::id()));
+	let tmp = std::env::temp_dir().join(format!("codemcp-sed-{}", std::process::id()));
 	let _ = std::fs::remove_dir_all(&tmp);
 	std::fs::create_dir_all(&tmp).expect("temp dir");
 	std::fs::write(tmp.join("conf.txt"), "x=1\n").expect("conf");
@@ -1747,7 +1747,7 @@ async fn uutils_sed_substitutes_streams_and_edits_in_place() {
 #[tokio::test(flavor = "multi_thread")]
 async fn declare_readonly_listing_does_not_require_trace() {
 	let (result, output) =
-		execute_captured("readonly OMP_DECLARE_RO=1; declare -r | grep -c OMP_DECLARE_RO".into())
+		execute_captured("readonly CODEMCP_DECLARE_RO=1; declare -r | grep -c CODEMCP_DECLARE_RO".into())
 			.await;
 	assert_eq!(result.exit_code, Some(0), "{output}");
 	assert_eq!(output.trim(), "1");
@@ -1932,7 +1932,7 @@ async fn external_command_receives_extra_file_descriptor() {
 #[cfg(unix)]
 #[tokio::test(flavor = "multi_thread")]
 async fn uutils_xargs_children_feed_pipeline_and_report_failure() {
-	let tmp = std::env::temp_dir().join(format!("pi-xargs-{}", std::process::id()));
+	let tmp = std::env::temp_dir().join(format!("codemcp-xargs-{}", std::process::id()));
 	let _ = std::fs::remove_dir_all(&tmp);
 	std::fs::create_dir_all(&tmp).expect("temp dir");
 	let tmp_str = tmp.to_str().expect("utf8");
@@ -2042,7 +2042,7 @@ async fn xargs_unlimited_parallel_observes_signal_before_next_launch() {
 /// null/false exit status through the shell.
 #[tokio::test(flavor = "multi_thread")]
 async fn uutils_jq_filters_json_and_propagates_exit_status() {
-	let tmp = std::env::temp_dir().join(format!("pi-jq-{}", std::process::id()));
+	let tmp = std::env::temp_dir().join(format!("codemcp-jq-{}", std::process::id()));
 	let _ = std::fs::remove_dir_all(&tmp);
 	std::fs::create_dir_all(&tmp).expect("temp dir");
 	std::fs::write(tmp.join("in.json"), "{\"name\":\"pi\"}\n").expect("in.json");
@@ -2166,14 +2166,14 @@ async fn uutils_builtins_respect_disable_env() {
 		assert!(is_session_builtin(&mut default, name).await, "{name} registered by default");
 	}
 
-	let mut all_off = create_session(&session_with(&[("PI_DISABLE_UUTILS_BUILTINS", "1")]))
+	let mut all_off = create_session(&session_with(&[("CODEMCP_DISABLE_UUTILS_BUILTINS", "1")]))
 		.await
 		.expect("create_session");
 	for name in ["head", "rg", "rm"] {
 		assert!(!is_session_builtin(&mut all_off, name).await, "kill-switch drops {name}");
 	}
 
-	let mut rm_off = create_session(&session_with(&[("PI_DISABLE_RM_BUILTIN", "1")]))
+	let mut rm_off = create_session(&session_with(&[("CODEMCP_DISABLE_RM_BUILTIN", "1")]))
 		.await
 		.expect("create_session");
 	assert!(!is_session_builtin(&mut rm_off, "rm").await, "rm disabled individually");
@@ -2194,9 +2194,9 @@ async fn is_session_builtin(session: &mut ShellSessionCore, name: &str) -> bool 
 
 /// On Windows a utility written in the syntax of the System32 program it
 /// shadows runs that program: `find /c /v ""` counts lines with cmd's
-/// `FIND` (pi's GNU `find` read `/c` as drive `C:` and walked it), and its
+/// `FIND` (the engine's GNU `find` read `/c` as drive `C:` and walked it), and its
 /// search string reaches `FIND` quoted, as `FIND` requires, even when it
-/// starts with `/`. GNU syntax keeps pi's `find`.
+/// starts with `/`. GNU syntax keeps the engine's `find`.
 #[cfg(windows)]
 #[tokio::test(flavor = "multi_thread")]
 async fn windows_switch_syntax_runs_the_shadowed_system_program() {

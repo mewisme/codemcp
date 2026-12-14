@@ -1,4 +1,4 @@
-//! pi's engine host: [`PiHost`], the [`crate::bash::Host`] of an embedded
+//! The engine host: [`EngineHost`], the [`crate::bash::Host`] of an embedded
 //! shell.
 //!
 //! Unlike `obash`'s `NativeHost`, an embedded host owns no part of the host
@@ -7,7 +7,7 @@
 //! [`Session`](crate::session::Session) swaps per command
 //! ([`StdStreams`]). Every external leads its own session and process group
 //! (`Sessions::Detach`), so a cancel reaches its whole tree and nothing it
-//! does can touch pi's terminal or process group.
+//! does can touch the engine's terminal or process group.
 
 use std::{
 	cell::OnceCell,
@@ -22,7 +22,7 @@ use std::{
 };
 
 use bstr::{BStr, BString, ByteSlice};
-use omp_builtins::extras::SpeechHost;
+use codemcp_shell_utils::extras::SpeechHost;
 use parking_lot::Mutex;
 
 use crate::{
@@ -49,13 +49,13 @@ mod touch;
 mod urls;
 
 /// Time between TERM and KILL when a running external is abandoned (a cancel
-/// unwinds the command that waits for it): pi's `TERM_GRACE`.
+/// unwinds the command that waits for it): the engine's `TERM_GRACE`.
 pub const TERM_GRACE: Duration = Duration::from_secs(1);
 
-/// Told about every external a [`PiHost`] spawns, from the engine thread.
+/// Told about every external a [`EngineHost`] spawns, from the engine thread.
 ///
 /// The [`Session`](crate::session::Session) lists a run's live children
-/// through it (pi's `Shell::pids()`). Implementations must not block.
+/// through it (the engine's `Shell::pids()`). Implementations must not block.
 pub trait SpawnObserver: Send + Sync {
 	/// `pid` was spawned; it leads its own session and process group, so
 	/// its process group id is `pid` too (Unix). `detached`: it runs in a
@@ -97,7 +97,7 @@ impl StdStreams {
 	/// Install the three streams of the next command (`None`: like
 	/// `/dev/null`). `text` says stdout and stderr are one pipe whose reader
 	/// takes its bytes as shell text, so externals writing there are decoded
-	/// ([`PiHost::set_output_decoding`]).
+	/// ([`EngineHost::set_output_decoding`]).
 	pub fn install(&self, streams: [Option<std::fs::File>; 3], text: bool) {
 		let slots =
 			streams.map(|file| Mutex::new(file.map(|f| Box::new(StdFile::new(f)) as Box<dyn File>)));
@@ -437,10 +437,10 @@ async fn drain_unit(
 	}
 }
 
-/// pi's [`crate::bash::Host`]: the given filesystem, a process-group spawner,
+/// the engine's [`crate::bash::Host`]: the given filesystem, a process-group spawner,
 /// per-command standard streams, and no OS signal, fd or terminal state of
 /// the host process.
-pub struct PiHost {
+pub struct EngineHost {
 	fs:                   Box<dyn Fs + Send>,
 	pub(crate) units:     Units,
 	pub(crate) observing: Option<Admission>,
@@ -448,7 +448,7 @@ pub struct PiHost {
 	/// Launches externals; a spawn that waits on the filesystem provider
 	/// carries a clone.
 	launcher:             Launcher,
-	/// pi's commands that are host callouts ([`crate::tools`]).
+	/// the engine's commands that are host callouts ([`crate::tools`]).
 	tools:                ToolConfig,
 	runtime:              tokio::runtime::Handle,
 	start:                Instant,
@@ -456,7 +456,7 @@ pub struct PiHost {
 	draws:                u64,
 	/// [`crate::bash::Host::user`], read once.
 	user:                 OnceCell<UserInfo>,
-	/// The omp-vfs filesystem behind `fs`, when there is one: what an
+	/// The codemcp-shell-vfs filesystem behind `fs`, when there is one: what an
 	/// external's URL arguments and working directory alias.
 	vfs:                  Option<crate::vfs::VfsFs>,
 	/// Mirrors the pipeline pipes of the command being run.
@@ -468,7 +468,7 @@ pub struct PiHost {
 	touch_active:         Arc<touch::TouchActive>,
 }
 
-/// What launching an external needs of a [`PiHost`], owned and cheap to
+/// What launching an external needs of a [`EngineHost`], owned and cheap to
 /// clone, so the future of a spawn that first resolves URLs
 /// ([`crate::bash::SpawnFuture`]) holds no borrow of the host.
 #[derive(Clone)]
@@ -612,7 +612,7 @@ impl Launcher {
 	}
 }
 
-impl PiHost {
+impl EngineHost {
 	/// A host over `fs` whose timers run on `runtime`.
 	///
 	/// Externals lead their own sessions; one abandoned while running (a
@@ -687,14 +687,14 @@ impl PiHost {
 
 	/// Serve externals the paths `vfs` aliases: a `scheme://` argument,
 	/// program or working directory the filesystem backs with a host file is
-	/// handed to the external as that file (see [`PiHost::spawn`]).
+	/// handed to the external as that file (see [`EngineHost::spawn`]).
 	pub fn set_vfs(&mut self, vfs: Option<crate::vfs::VfsFs>) {
 		// Each route reports to the filesystem it was registered for.
 		self.touch_active.close_routes();
 		self.vfs = vfs;
 	}
 
-	/// The omp-vfs filesystem slot set by [`PiHost::set_vfs`].
+	/// The codemcp-shell-vfs filesystem slot set by [`EngineHost::set_vfs`].
 	pub const fn vfs(&self) -> Option<&crate::vfs::VfsFs> {
 		self.vfs.as_ref()
 	}
@@ -723,7 +723,7 @@ impl PiHost {
 		self.tools.reported_error.get()
 	}
 
-	/// Set the flag of [`PiHost::reported_error`] for the commands run from
+	/// Set the flag of [`EngineHost::reported_error`] for the commands run from
 	/// now on.
 	pub fn set_reported_error(&self, flag: Option<Arc<AtomicBool>>) {
 		self.tools.reported_error.set(flag);
@@ -736,7 +736,7 @@ impl PiHost {
 	}
 
 	/// Resolve the names of `commands` for the commands run from now on,
-	/// after pi's extras and before shell functions, aliases and `PATH`;
+	/// after the engine's extras and before shell functions, aliases and `PATH`;
 	/// `None`: no session commands.
 	pub fn set_commands(&self, commands: Option<SessionCommands>) {
 		self.tools.commands.set(commands);
@@ -768,8 +768,8 @@ impl PiHost {
 	}
 }
 
-impl crate::bash::Host for PiHost {
-	/// pi's order ([`crate::extras`]): the engine's intrinsics (`suspend`
+impl crate::bash::Host for EngineHost {
+	/// the engine's order ([`crate::extras`]): the engine's intrinsics (`suspend`
 	/// withheld), the tools (`timeout`, `nohup`, `git`, the extras that run
 	/// command lines), the other extras, the shells the engine runs itself
 	/// (`sh`, `bash`, `zsh`: [`loopback`]), the run's session commands
@@ -860,13 +860,13 @@ impl crate::bash::Host for PiHost {
 		Ok(Box::new(crate::extras::ExtraTask::start(runtime, invocation)))
 	}
 
-	/// pi's extras keep no state across a snapshot ([`Task::checkpoint`] is
+	/// the engine's extras keep no state across a snapshot ([`Task::checkpoint`] is
 	/// `None`), so there is nothing to restore: a task in flight is lost.
 	fn restore_task(&mut self, _cmd: &NativeRef, _state: &[u8]) -> io::Result<Box<dyn Task>> {
 		Err(io::ErrorKind::Unsupported.into())
 	}
 
-	/// Spawns through the process-group spawner. With a omp-vfs filesystem,
+	/// Spawns through the process-group spawner. With a codemcp-shell-vfs filesystem,
 	/// an external sees no URL it cannot open: a `scheme://` program,
 	/// argument (bare, or attached to an option: `--root=skill://x`,
 	/// `-oskill://x`, `@skill://x`), environment value or working directory
@@ -875,7 +875,7 @@ impl crate::bash::Host for PiHost {
 	/// backed by nothing, or one the filesystem refuses to change, refuses
 	/// the command, as does a program the provider cannot resolve; an
 	/// argument or environment value it cannot resolve stays as written, and
-	/// `omp` is handed every one as written ([`urls`]). Only a spawn that
+	/// `codemcp` is handed every one as written ([`urls`]). Only a spawn that
 	/// names a URL asks the provider, and it
 	/// awaits the answer: the returned future owns a copy of the names and
 	/// the spawn's descriptors, and launches (routing, observer and all)
@@ -889,7 +889,7 @@ impl crate::bash::Host for PiHost {
 		// that the run left the process.
 		if let Some(vfs) = &self.vfs {
 			vfs.filesystem()
-				.note_access(omp_vfs::FileAccess::Execute, None);
+				.note_access(codemcp_shell_vfs::FileAccess::Execute, None);
 		}
 		let log = self
 			.vfs
@@ -933,7 +933,7 @@ impl crate::bash::Host for PiHost {
 
 	/// A forked child opens a redirection itself only on Unix (the spawner
 	/// cannot elsewhere) and only for a native-local path: it sees the host
-	/// filesystem, not pi's providers.
+	/// filesystem, not the engine's providers.
 	fn child_opens(&mut self, path: &BStr) -> bool {
 		cfg!(unix)
 			&& self
@@ -943,7 +943,7 @@ impl crate::bash::Host for PiHost {
 	}
 
 	fn signal_process(&mut self, pid: i32, signal: Option<Signal>) -> io::Result<()> {
-		// As pi's `kill`: `-0` only probes, so it may name anything.
+		// As the engine's `kill`: `-0` only probes, so it may name anything.
 		if signal.is_some() {
 			check_signal_target(pid)?;
 		}
@@ -1040,7 +1040,7 @@ impl crate::bash::Host for PiHost {
 				Err(message) => UnitAdmission::Refused { message },
 			},
 			Err(e) => UnitAdmission::Refused {
-				message: format!("omp: could not capture background job: {e}").into(),
+				message: format!("codemcp: could not capture background job: {e}").into(),
 			},
 		}
 	}
@@ -1200,11 +1200,11 @@ impl crate::bash::Host for PiHost {
 	}
 }
 
-/// Refuse a signal that would reach pi itself.
+/// Refuse a signal that would reach the engine itself.
 ///
 /// Refused: this process (`pid` equal to ours), its own process group (`0`, or
 /// `-pgid`), every process (`-1`), or one of its ancestors or their process
-/// groups. Everything above pi in the process tree is load-bearing for the
+/// groups. Everything above the engine in the process tree is load-bearing for the
 /// session (the terminal, the harness). The tree is resolved at each call, not
 /// cached: a recycled pid of an ancestor that exited is not protected.
 ///
@@ -1213,7 +1213,7 @@ impl crate::bash::Host for PiHost {
 /// `PermissionDenied` for a protected target.
 pub fn check_signal_target(pid: i32) -> io::Result<()> {
 	let refused = || {
-		// pi's wording (`kill: (PID) - refusing to signal the shell process`).
+		// the engine's wording (`kill: (PID) - refusing to signal the shell process`).
 		Err(io::Error::new(io::ErrorKind::PermissionDenied, "refusing to signal the shell process"))
 	};
 	if pid == 0 || pid == -1 {

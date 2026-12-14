@@ -1,7 +1,7 @@
 //! Content search: the engine behind the `grep`, `search`, and `hasMatch`
 //! natives.
 //!
-//! Patterns compile in pi's dialect ([`Engine::compile`]). Matching is line
+//! Patterns compile in the engine's dialect ([`Engine::compile`]). Matching is line
 //! oriented: a match is a line (in multiline mode, a block of lines)
 //! containing a match, reported with optional context lines, trailing
 //! whitespace trimmed, invalid UTF-8 replaced, and lines wider than
@@ -192,7 +192,7 @@ pub struct GrepOptions {
 	pub recursive:          bool,
 	/// [`crate::glob::Selector::exclude`] patterns; ignored for a file root.
 	pub exclude:            Vec<String>,
-	/// Keep files of one type from pi's table (`rust`, `ts`, `py`, …); any
+	/// Keep files of one type from the engine's table (`rust`, `ts`, `py`, …); any
 	/// other value is a case-insensitive extension or exact file name. A
 	/// leading `.` is ignored.
 	pub file_type:          Option<String>,

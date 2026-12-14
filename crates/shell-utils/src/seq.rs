@@ -416,7 +416,7 @@ mod tests {
 mod error {
 //! Errors returned by seq.
 
-// pi-uutils: `translate!` message lookups are literalized with the en-US
+// codemcp-uutils: `translate!` message lookups are literalized with the en-US
 // strings from upstream's locales/en-US.ftl.
 
 use thiserror::Error;

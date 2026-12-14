@@ -127,7 +127,7 @@ fn script_matches_unicode_script() {
 	assert_no_diffs(&diffs);
 }
 
-/// The pi-repo call sites in one place: tokenizer scanner classes
+/// The codemcp-repo call sites in one place: tokenizer scanner classes
 /// (`\p{L}`/`\p{N}`/`\p{M}`/`\p{Han}`), digit-class splits, and the
 /// permissive out-of-range/surrogate conventions.
 #[test]

@@ -1,7 +1,7 @@
-//! `setsid [-c] [-f] [-w] PROGRAM [ARG]...`: util-linux's `setsid` on pi's
+//! `setsid [-c] [-f] [-w] PROGRAM [ARG]...`: util-linux's `setsid` on the engine's
 //! detached trees ([`crate::bash::Lineage::detached`]).
 //!
-//! Every external pi starts already leads its own session, with no
+//! Every external the engine starts already leads its own session, with no
 //! controlling terminal. What a new session means to whoever asks for one is
 //! that the program is no longer the shell's to end, so `setsid` runs its
 //! command in a detached tree as `nohup` does: the session's cancel spares it
@@ -11,7 +11,7 @@
 //! it `exec`s), it stands for the program and reports its status, and `$!` of
 //! `setsid cmd &` is the program's pid. `-f` leaves the program running and
 //! returns 0 at once; `-w` waits, which is the default anyway. `-c` fails: no
-//! command pi runs has a controlling terminal to take.
+//! command the engine runs has a controlling terminal to take.
 
 use bstr::{BString, ByteSlice as _};
 
@@ -31,7 +31,7 @@ Run a program in a new session, immune to the shell's cancel and teardown.
 
 Options:
  -c, --ctty     set the controlling terminal to the current one
-                  (fails: pi runs commands without one)
+                  (fails: the engine runs commands without one)
  -f, --fork     return at once and leave the program running
  -w, --wait     wait for the program and exit with its status (the default)
 
@@ -119,7 +119,7 @@ fn parse(argv: &[BString]) -> Parsed {
 				"fork" => fork = true,
 				"wait" => wait = true,
 				"help" => return Parsed::Print(HELP.to_owned()),
-				_ => return Parsed::Print(format!("setsid (pi) {}\n", env!("CARGO_PKG_VERSION"))),
+				_ => return Parsed::Print(format!("setsid (codemcp) {}\n", env!("CARGO_PKG_VERSION"))),
 			}
 		}
 		i += 1;
@@ -130,7 +130,7 @@ fn parse(argv: &[BString]) -> Parsed {
 	}
 	if ctty {
 		return Parsed::Fail(String::from(
-			"setsid: failed to set the controlling terminal: pi runs commands without one\n",
+			"setsid: failed to set the controlling terminal: the engine runs commands without one\n",
 		));
 	}
 	Parsed::Run { command: command.to_vec(), fork: fork && !wait }
@@ -221,7 +221,7 @@ mod tests {
 		assert_eq!(parsed(&["--", "-f", "x"]), run(&["-f", "x"], false));
 		assert_eq!(parsed(&["-", "x"]), run(&["-", "x"], false));
 		assert!(matches!(parsed(&["-h", "x"]), Parsed::Print(help) if help.starts_with("Usage:")));
-		assert!(matches!(parsed(&["--version"]), Parsed::Print(v) if v.starts_with("setsid (pi)")));
+		assert!(matches!(parsed(&["--version"]), Parsed::Print(v) if v.starts_with("setsid (codemcp)")));
 	}
 
 	/// `-w` wins over `-f`: the program is waited for, in either order.

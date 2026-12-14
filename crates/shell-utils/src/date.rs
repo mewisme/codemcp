@@ -58,7 +58,7 @@ mod format_modifiers {
 		fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
 			match self {
 				Self::JiffError(e) => write!(f, "{e}"),
-				// pi-uutils: literalized en-US translation of
+				// codemcp-uutils: literalized en-US translation of
 				// `date-error-format-modifier-width-too-large`.
 				Self::FieldWidthTooLarge { width, specifier } => {
 					write!(f, "format modifier width '{width}' is too large for specifier '%{specifier}'")
@@ -2219,7 +2219,7 @@ mod tests {
 	/// reading of `-r` (GNU `--reference` semantics are primary).
 	#[test]
 	fn reference_prefers_existing_file_over_epoch() {
-		let dir = std::env::temp_dir().join(format!("pi-date-r-{}", std::process::id()));
+		let dir = std::env::temp_dir().join(format!("codemcp-date-r-{}", std::process::id()));
 		std::fs::create_dir_all(&dir).unwrap();
 		let file = dir.join("1700000000");
 		std::fs::write(&file, b"x").unwrap();

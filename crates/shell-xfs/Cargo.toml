@@ -19,7 +19,7 @@ grep-searcher = "0.1"
 memchr = "2.8.3"
 parking_lot = { version = "0.12.5" }
 pcre2-sys = { version = "0.2.10" }
-omp-vfs = { package = "codemcp-shell-vfs", path = "../shell-vfs" }
+codemcp-shell-vfs = { path = "../shell-vfs" }
 regex = { version = "1" }
 serde = { version = "1.0", features = ["derive"] }
 serde_json = "1.0"
@@ -49,11 +49,11 @@ ignore = { version = "0.4" }
 tempfile = { version = "3.27.0" }
 
 [lib]
-name = "omp_xfs"
+name = "codemcp_shell_xfs"
 test = false
 doctest = false
 [lints.rust]
-# Ported oh-my-pi code: CodeMCP's strict workspace lints (unsafe_code = deny, clippy -D warnings) are not applied to it.
+# Ported code: CodeMCP's strict workspace lints (unsafe_code = deny, clippy -D warnings) are not applied to it.
 unsafe_code = "allow"
 mismatched_lifetime_syntaxes = "allow"
 unexpected_cfgs = "allow"

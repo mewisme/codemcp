@@ -45,7 +45,7 @@ use std::{
 	thread,
 };
 
-use omp_vfs::ChangeCollector;
+use codemcp_shell_vfs::ChangeCollector;
 
 use self::arch::{AUDIT_ARCH, TRACED};
 use super::errno;
@@ -379,7 +379,7 @@ pub(super) struct ParentChannel {
 
 /// Written by a child that installed the filter but could not pass on its
 /// listener.
-const LOST_LISTENER: &[u8] = b"omp: file-change tracking: cannot pass the seccomp listener on\n";
+const LOST_LISTENER: &[u8] = b"codemcp: file-change tracking: cannot pass the seccomp listener on\n";
 
 impl ChildSetup {
 	/// Both halves of a tracked spawn; builds the filter, so the forked
@@ -461,7 +461,7 @@ impl ParentChannel {
 		// Without the thread the socket closes, and with it any listener in
 		// flight: the calls the filter traps then fail with `ENOSYS`.
 		let _ = thread::Builder::new()
-			.name("omp-seccomp".to_owned())
+			.name("codemcp-seccomp".to_owned())
 			.stack_size(128 << 10)
 			.spawn(move || supervisor_loop(sock, collector));
 	}
@@ -771,7 +771,7 @@ mod tests {
 		time::{Duration, Instant},
 	};
 
-	use omp_vfs::{ChangeCollector, ChangeSink, Fs};
+	use codemcp_shell_vfs::{ChangeCollector, ChangeSink, Fs};
 	use tempfile::TempDir;
 
 	use super::{ChildSetup, supported};

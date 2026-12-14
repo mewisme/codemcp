@@ -243,7 +243,7 @@ fn page_size() -> u64 {
 	u64::try_from(unsafe { libc::sysconf(libc::_SC_PAGESIZE) }).unwrap_or(4096)
 }
 
-/// Every Windows architecture pi runs on pages by 4 KiB.
+/// Every Windows architecture the engine runs on pages by 4 KiB.
 #[cfg(not(unix))]
 const fn page_size() -> u64 {
 	4096

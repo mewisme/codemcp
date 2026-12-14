@@ -421,11 +421,11 @@ impl Sockets for NativeSockets {
 			});
 		}
 		let text = text.to_owned();
-		Threaded::start("pi-shell-resolve", move || lookup(&text, family))
+		Threaded::start("codemcp-shell-resolve", move || lookup(&text, family))
 	}
 
 	fn host_name(&mut self, addr: IpAddr) -> FsPoll<Option<BString>> {
-		Threaded::start("pi-shell-resolve", move || Ok(reverse(addr)))
+		Threaded::start("codemcp-shell-resolve", move || Ok(reverse(addr)))
 	}
 
 	fn service_port(&mut self, name: &BStr) -> Option<u16> {

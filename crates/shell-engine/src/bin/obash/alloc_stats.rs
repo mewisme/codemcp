@@ -2,7 +2,7 @@
 //! measurement only).
 //!
 //! With the feature, the global allocator is [`Counting`]: the system allocator
-//! plus relaxed process-wide counters. When `PI_SHELL_ALLOC_STATS=PATH` is set,
+//! plus relaxed process-wide counters. When `CODEMCP_SHELL_ALLOC_STATS=PATH` is set,
 //! [`Report`] appends one line of totals to PATH as `main` returns:
 //!
 //! ```text
@@ -98,16 +98,16 @@ unsafe impl GlobalAlloc for Counting {
 	}
 }
 
-/// Appends the counters to `PI_SHELL_ALLOC_STATS` when dropped; `main`
+/// Appends the counters to `CODEMCP_SHELL_ALLOC_STATS` when dropped; `main`
 /// holds one for its whole body, so every return path reports.
 pub struct Report {
 	path: Option<OsString>,
 }
 
 impl Report {
-	/// Reads `PI_SHELL_ALLOC_STATS`; unset means no report.
+	/// Reads `CODEMCP_SHELL_ALLOC_STATS`; unset means no report.
 	pub fn from_env() -> Self {
-		Self { path: std::env::var_os("PI_SHELL_ALLOC_STATS") }
+		Self { path: std::env::var_os("CODEMCP_SHELL_ALLOC_STATS") }
 	}
 }
 

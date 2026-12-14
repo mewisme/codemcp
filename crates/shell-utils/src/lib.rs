@@ -1,4 +1,4 @@
-//! pi's in-process extras for the embedded shell: the uutils-style utilities
+//! the engine's in-process extras for the embedded shell: the uutils-style utilities
 //! (`cat`, `grep`, `sed`, `ls`, …) and the process builtins (`ps`, `top`,
 //! `sleep`, `pgrep`, `pkill`, `pidwait`, `lsof`). Hosts run them through
 //! [`extras`].
@@ -301,7 +301,7 @@ pub use host::{panic_scope_active, rayon_global_pool_available, set_rayon_global
 /// same snapshot its `ps`/`pgrep` builtins use.
 #[cfg(feature = "util.procs")]
 pub use proc_snapshot::{ProcInfo, ProcessStatus};
-/// The OS process primitives under those snapshots. `omp-shell` builds its
+/// The OS process primitives under those snapshots. `codemcp-shell-engine` builds its
 /// identity-pinned process references on them, so each platform query has one
 /// implementation.
 #[cfg(all(

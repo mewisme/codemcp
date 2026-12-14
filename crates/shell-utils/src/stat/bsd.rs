@@ -16,7 +16,7 @@ use std::{
 };
 
 use jiff::{Timestamp, tz::TimeZone};
-use omp_vfs::{BlockingFs, Metadata};
+use codemcp_shell_vfs::{BlockingFs, Metadata};
 use uucore::fsext::MetadataTimeField;
 #[cfg(unix)]
 use uucore::{

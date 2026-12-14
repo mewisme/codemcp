@@ -76,7 +76,7 @@ impl Watch {
 			let emitter = Arc::clone(&emitter);
 			let (ready_tx, ready_rx) = mpsc::sync_channel(1);
 			let thread = thread::Builder::new()
-				.name("omp-dir-watch".into())
+				.name("codemcp-dir-watch".into())
 				.spawn(move || {
 					// Opened here: the reads are cancelled by the thread that
 					// issued them.

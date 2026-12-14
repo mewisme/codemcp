@@ -301,7 +301,7 @@ mod tests {
 
 	#[test]
 	fn only_an_msys_root_maps_and_only_its_msys_directories() {
-		let base = std::env::temp_dir().join(format!("omp-vfs-msys-{}", std::process::id()));
+		let base = std::env::temp_dir().join(format!("codemcp-shell-vfs-msys-{}", std::process::id()));
 		let scoop = base.join("scoop");
 		let git = base.join("git");
 		for dir in

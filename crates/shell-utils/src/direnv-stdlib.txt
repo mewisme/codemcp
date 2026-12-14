@@ -401,7 +401,7 @@ __direnv_source_snapshot() {
   pushd "$(pwd 2>/dev/null)" >/dev/null || return 1
   pushd "${1%/*}/" >/dev/null || return 1
   log_status "loading $(user_rel_path "$1")"
-  builtin source --omp-source-snapshot "./${1##*/}"
+  builtin source --codemcp-source-snapshot "./${1##*/}"
   local __direnv_status=$?
   popd >/dev/null || return 1
   popd >/dev/null || return 1

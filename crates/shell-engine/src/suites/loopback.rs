@@ -17,7 +17,7 @@ use std::{
 
 use async_trait::async_trait;
 use bstr::BString;
-use omp_vfs::{FileHandle, FileSystem, FileType, Metadata, OpenOptions, Permissions, ReadDir};
+use codemcp_shell_vfs::{FileHandle, FileSystem, FileType, Metadata, OpenOptions, Permissions, ReadDir};
 use parking_lot::Mutex;
 use tokio_util::sync::CancellationToken;
 
@@ -28,9 +28,9 @@ use crate::{
 };
 
 /// A `PATH` no program is on.
-const NO_PATH: &str = "/nonexistent-pi-loopback";
+const NO_PATH: &str = "/nonexistent-codemcp-loopback";
 
-/// The process environment without pi's switches and the shells' startup
+/// The process environment without the engine's switches and the shells' startup
 /// hooks, with `extra` in place of what it names.
 fn env_with(extra: &[(&str, &str)]) -> Vec<(BString, BString)> {
 	std::env::vars_os()
@@ -270,7 +270,7 @@ async fn exit_statuses_are_the_child_shells() {
 		("sh -c 'exit 300'", 44),
 		("zsh -fc 'exit 9'", 9),
 		("bash -c 'true; false'", 1),
-		("bash -c 'nosuchcommand-pi' 2>/dev/null", 127),
+		("bash -c 'nosuchcommand-codemcp' 2>/dev/null", 127),
 		("bash -c 'if then' 2>/dev/null", 2),
 		("bash \"$PWD\" 2>/dev/null", 126),
 		("bash -c 'kill -TERM $$'", 143),
@@ -462,7 +462,7 @@ fn is_program(text: &str, name: &str) -> bool {
 async fn the_program_still_runs_where_the_engine_does_not_stand_in() {
 	let dir = tempfile::tempdir().unwrap();
 	let mut s = host_session(dir.path());
-	// In-engine, `sort` is pi's own; to the system's shell it is a program.
+	// In-engine, `sort` is the engine's own; to the system's shell it is a program.
 	assert_eq!(out(&mut s, "sh -c 'command -v sort'").await, "sort\n");
 	for command in [
 		"/bin/sh -c 'command -v sort'",
@@ -519,26 +519,26 @@ impl Kit {
 #[async_trait]
 impl FileSystem for Kit {
 	fn is_native_local(&self, path: &Path) -> bool {
-		!omp_vfs::is_virtual_path(path)
+		!codemcp_shell_vfs::is_virtual_path(path)
 	}
 
 	async fn backing_path(&self, path: &Path) -> io::Result<Option<PathBuf>> {
 		Ok(self.backing(path))
 	}
 
-	async fn open(&self, path: &Path, options: &OpenOptions) -> io::Result<omp_vfs::File> {
+	async fn open(&self, path: &Path, options: &OpenOptions) -> io::Result<codemcp_shell_vfs::File> {
 		if let Some(file) = self.backing(path) {
-			return omp_vfs::Fs::native().open_with(file, options).await;
+			return codemcp_shell_vfs::Fs::native().open_with(file, options).await;
 		}
 		if path != Path::new("mem://rendered.sh") {
 			return Err(io::ErrorKind::NotFound.into());
 		}
-		Ok(omp_vfs::File::from_handle(Rendered { pos: Mutex::new(0) }))
+		Ok(codemcp_shell_vfs::File::from_handle(Rendered { pos: Mutex::new(0) }))
 	}
 
 	async fn metadata(&self, path: &Path) -> io::Result<Metadata> {
 		if let Some(file) = self.backing(path) {
-			return omp_vfs::Fs::native().metadata(file).await;
+			return codemcp_shell_vfs::Fs::native().metadata(file).await;
 		}
 		if path != Path::new("mem://rendered.sh") {
 			return Err(io::ErrorKind::NotFound.into());
@@ -553,7 +553,7 @@ impl FileSystem for Kit {
 
 fn rendered_meta() -> Metadata {
 	Metadata::new(
-		FileType::from_kind(omp_vfs::FileKind::File),
+		FileType::from_kind(codemcp_shell_vfs::FileKind::File),
 		RENDERED.len() as u64,
 		Permissions::from_mode(0o644),
 	)
@@ -609,7 +609,7 @@ async fn scripts_named_by_url_run_in_the_child_shell() {
 	.unwrap();
 	std::fs::write(kit.join("lib.sh"), "greet() { echo \"hello $*\"; }\n").unwrap();
 	let vfs = VfsFs::new(
-		omp_vfs::Fs::new(Arc::new(Kit { root: kit.clone() })),
+		codemcp_shell_vfs::Fs::new(Arc::new(Kit { root: kit.clone() })),
 		tokio::runtime::Handle::current(),
 	);
 	let home = dir.path().to_str().unwrap();

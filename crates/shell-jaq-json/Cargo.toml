@@ -35,7 +35,7 @@ self_cell = "1.2.0"
 xutf = "2.4.1"
 
 [lints.rust]
-# Ported oh-my-pi code: CodeMCP's strict workspace lints (unsafe_code = deny, clippy -D warnings) are not applied to it.
+# Ported code: CodeMCP's strict workspace lints (unsafe_code = deny, clippy -D warnings) are not applied to it.
 unsafe_code = "allow"
 mismatched_lifetime_syntaxes = "allow"
 unexpected_cfgs = "allow"

@@ -1,4 +1,4 @@
-//! The `sleep` builtin, moved from `omp-shell`.
+//! The `sleep` builtin, moved from `codemcp-shell-engine`.
 
 use std::{future::Future, io::Write, time::Duration};
 

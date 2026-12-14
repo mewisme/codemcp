@@ -456,7 +456,7 @@ fn detached_externals_lead_their_own_sessions_without_a_terminal() {
 	let mut lead = s.spawn(spec(&a, &env, NEW)).unwrap();
 	let lead_pid = lead.pid();
 	assert_eq!((pgid(lead_pid), sid(lead_pid)), (lead_pid as i32, lead_pid as i32));
-	// omp-shell lesson (shell.rs ~6105): a later stage must not setpgid-join a
+	// codemcp-shell-engine lesson (shell.rs ~6105): a later stage must not setpgid-join a
 	// leader that moved sessions; detached stages lead their own.
 	let mut stage = s.spawn(spec(&a, &env, PgroupSpec::Join(lead_pid))).unwrap();
 	let pid = stage.pid();
@@ -467,7 +467,7 @@ fn detached_externals_lead_their_own_sessions_without_a_terminal() {
 	}
 }
 
-/// omp-shell lesson (shell.rs ~6105/~7827): joining a group whose leader is
+/// codemcp-shell-engine lesson (shell.rs ~6105/~7827): joining a group whose leader is
 /// in another session fails with EPERM; the spawner must not try, and the
 /// stage leads its own group in our session instead.
 #[test]
@@ -1174,7 +1174,7 @@ fn umask_probe_preserves_concurrent_file_creation_mask() {
 		sync::atomic::{AtomicBool, Ordering},
 	};
 
-	const MARKER: &str = "PI_SHELL_UMASK_PROBE_CHILD";
+	const MARKER: &str = "CODEMCP_SHELL_UMASK_PROBE_CHILD";
 	if std::env::var_os(MARKER).is_none() {
 		let mut cmd = std::process::Command::new(std::env::current_exe().unwrap());
 		cmd.args([

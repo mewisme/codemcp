@@ -1,4 +1,4 @@
-//! `PI_SHELL_FS=pending`: every filesystem operation answers `Pending` at
+//! `CODEMCP_SHELL_FS=pending`: every filesystem operation answers `Pending` at
 //! least once before completing, so a conformance harness can check that the
 //! engine never blocks on (or depends on the timing of) an fs answer.
 

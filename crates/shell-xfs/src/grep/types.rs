@@ -1,4 +1,4 @@
-//! pi's file-type table for grep's `type` option.
+//! the engine's file-type table for grep's `type` option.
 
 use std::borrow::Cow;
 

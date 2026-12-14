@@ -55,7 +55,7 @@ pub fn source(ctx: &mut Ctx<'_, '_>, args: &[BString]) -> R {
 	// Internal entry point for a utility that already authorized these bytes.
 	// Without the host input this is an invalid option, never a path read.
 	if let [opt, file] = args
-		&& opt.as_slice() == b"--omp-source-snapshot"
+		&& opt.as_slice() == b"--codemcp-source-snapshot"
 		&& let Some(snapshot) = ctx.vp.source_snapshot.clone()
 	{
 		return source_text(ctx, file, file, snapshot.path.as_bytes(), &[], &snapshot.bytes);
@@ -177,7 +177,7 @@ fn source_text(
 pub fn zsh_source(ctx: &mut Ctx<'_, '_>, args: &[BString]) -> R {
 	// Even if the evaluation switched modes, the private option must
 	// never become a filename lookup.
-	if matches!(args, [opt, _] if opt.as_slice() == b"--omp-source-snapshot") {
+	if matches!(args, [opt, _] if opt.as_slice() == b"--codemcp-source-snapshot") {
 		return source(ctx, args);
 	}
 	let Some((file, rest)) = args.split_first() else {

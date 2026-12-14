@@ -1,4 +1,4 @@
-//! `omp_shell::process`: the engine as a process shell.
+//! `codemcp_shell_engine::process`: the engine as a process shell.
 //!
 //! [`main`] takes a shell's command line (`zsh [zsh options] …`,
 //! `bash [GNU long option] [option] …`, `sh …`; `argv[0]`'s base name picks
@@ -9,8 +9,8 @@
 //! descriptors by [`NativeHost`].
 //!
 //! Two callers: the `obash` binary (a standalone process; it adds its test
-//! modes on top of the pieces here) and `omp zsh|bash|sh`, which runs the
-//! shell inside Bun through omp-natives' `runShellMain`
+//! modes on top of the pieces here) and `codemcp zsh|bash|sh`, which runs the
+//! shell inside Bun through codemcp-native-workspace' `runShellMain`
 //! ([`ProcessOptions::embedded`]). Embedded, the shell shares its process
 //! with a runtime that owns signal handlers and descriptors: see
 //! [`ProcessOptions::embedded`] for what changes.
@@ -54,7 +54,7 @@ use crate::{
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub struct ProcessOptions {
 	/// The shell runs inside another runtime's process (Bun, for
-	/// `omp zsh`), which keeps running or exits after [`main`] returns:
+	/// `codemcp zsh`), which keeps running or exits after [`main`] returns:
 	///
 	/// - signals: of HUP, INT, QUIT, TERM, PIPE, ALRM, TSTP, TTIN, TTOU, CHLD,
 	///   WINCH and CONT, those the runtime caught with a handler (and `SIGPIPE`,
@@ -75,7 +75,7 @@ pub struct ProcessOptions {
 	/// Nothing outlives the call: a second [`main`] in the same process
 	/// starts from the same state.
 	pub embedded: bool,
-	/// Where the shell offers pi's extras ([`NativeHost::offer_extras`]);
+	/// Where the shell offers the engine's extras ([`NativeHost::offer_extras`]);
 	/// `None`: every command the shell does not build in comes from `PATH`.
 	pub extras:   Option<ExtrasOrder>,
 }

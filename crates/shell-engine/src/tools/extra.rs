@@ -1,19 +1,19 @@
-//! pi's extras that run command lines (`env`, `ifne`, `xargs`, `find
+//! the engine's extras that run command lines (`env`, `ifne`, `xargs`, `find
 //! -exec`): the utility runs on the session's runtime like any extra
 //! ([`crate::extras`]), and its [`CommandRunner`] hands each command to the
 //! driver, which runs it in a subshell of the caller.
 //!
-//! As in pi, a command is looked up before it runs, so the utility reports
+//! As in the engine, a command is looked up before it runs, so the utility reports
 //! a missing or unexecutable command in its own words (`xargs: nope: No such
 //! file or directory`, status 127): a builtin (an engine intrinsic, a tool or
 //! an extra) runs through `command`, so shell functions never run, as in
-//! pi's earlier shell; any other name is searched on the
+//! the engine's earlier shell; any other name is searched on the
 //! command's own `PATH` (with environment changes applied; the C library's
 //! default path without one) and runs by absolute path through `exec -a`, so
 //! the program sees the name it was asked for. A command line
 //! ([`ShellCommand::line`]: `awk`'s `system()` and pipes) is not looked up:
 //! its source runs verbatim in the subshell, with no positional parameters,
-//! so pi's builtins and `scheme://` paths work in it and a missing command is
+//! so the engine's builtins and `scheme://` paths work in it and a missing command is
 //! the shell's own diagnostic and status 127. Environment changes (`env -i`,
 //! `-u`, `NAME=VALUE`) apply in the subshell: before the command, in order,
 //! except behind a single external program, which `exec`s the subshell that
@@ -48,7 +48,7 @@ use std::{
 };
 
 use bstr::{BString, ByteSlice};
-use omp_builtins::extras::{CommandRunner, CommandStatus, EnvChange, Fd, ShellCommand};
+use codemcp_shell_utils::extras::{CommandRunner, CommandStatus, EnvChange, Fd, ShellCommand};
 use tokio_util::sync::CancellationToken;
 
 use super::{Child, ToolConfig, Turn, signal_os};
@@ -154,7 +154,7 @@ impl Extra {
 	) -> Option<CallOutcome> {
 		if let Some(call) = self.call.take() {
 			let Some(runtime) = turn.config.runtime.clone() else {
-				return Some(CallOutcome::Error("pi's extras need a runtime".into()));
+				return Some(CallOutcome::Error("the engine's extras need a runtime".into()));
 			};
 			self.child.label = turn.labels.fresh(api.lineage().label);
 			// `env` runs one command in its place, as `nohup` does, so a
@@ -421,7 +421,7 @@ fn script(mut command: ShellCommand, program: &Program, env_names: &[BString]) -
 	// `<root>/./sub`, and the command's `$PWD` is `<root>/sub`.
 	script.cwd = command
 		.dir()
-		.map(|dir| os_bytes(omp_vfs::normalize_lexically(dir).as_os_str()));
+		.map(|dir| os_bytes(codemcp_shell_vfs::normalize_lexically(dir).as_os_str()));
 	script.vproc = VprocSel::NewSubshellWithStdio([stdin, stdout, stderr]);
 	(script, plain)
 }
@@ -578,7 +578,7 @@ impl Lookup {
 			};
 		}
 		let builtin = self.builtin(name);
-		// What pi adds to the shell's builtins has no program of its name to
+		// What the engine adds to the shell's builtins has no program of its name to
 		// match, so `PATH` never refuses it: it runs in-process.
 		if builtin == Some(Builtin::Added) {
 			return Ok(Program::Builtin);
@@ -621,9 +621,9 @@ impl Lookup {
 	}
 
 	/// What runs `name` in-process: an engine intrinsic or a shell the engine
-	/// runs itself (`env bash -c …`, `xargs sh -c …`), or what pi adds to
+	/// runs itself (`env bash -c …`, `xargs sh -c …`), or what the engine adds to
 	/// them, a tool, an extra this shell offers, or a session command of the
-	/// run in flight ([`PiHost::resolve`](crate::host::PiHost)).
+	/// run in flight ([`EngineHost::resolve`](crate::host::EngineHost)).
 	fn builtin(&self, name: &OsStr) -> Option<Builtin> {
 		let name = os_bytes(name);
 		if IntrinsicId::lookup(&name, ModeId::Bash).is_some()
@@ -945,7 +945,7 @@ mod tests {
 
 	/// A builtin of the shell stands in for a program of its name, so `execvp`
 	/// refuses it where `PATH` holds that name only as files that cannot run
-	/// (`.` is a directory in every entry). What pi adds (tools, extras,
+	/// (`.` is a directory in every entry). What the engine adds (tools, extras,
 	/// session commands) has no program to stand in for and always runs.
 	#[cfg(unix)]
 	#[test]

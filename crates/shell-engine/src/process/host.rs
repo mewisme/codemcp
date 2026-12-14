@@ -26,7 +26,7 @@ use crate::{
 /// The real OS as the engine's host: `std::fs`, the process-group spawner,
 /// the process's own stdio, and an optional JSON-lines event sink.
 pub struct NativeHost {
-	/// `StdFs`, or `PendingFs<StdFs>` under `PI_SHELL_FS=pending`.
+	/// `StdFs`, or `PendingFs<StdFs>` under `CODEMCP_SHELL_FS=pending`.
 	fs:        Box<dyn Fs>,
 	spawner:   NativeSpawner,
 	events:    Option<Box<dyn Write>>,
@@ -56,20 +56,20 @@ pub struct NativeHost {
 	/// The OS's stream sockets ([`crate::bash::Host::sockets`]).
 	#[cfg(unix)]
 	sockets:   crate::sys::socket::NativeSockets,
-	/// pi's builtin utilities ([`Self::offer_extras`]); `None` offers none.
+	/// the engine's builtin utilities ([`Self::offer_extras`]); `None` offers none.
 	extras:    Option<Extras>,
 }
 
-/// Where a process shell offers pi's extras ([`NativeHost::offer_extras`]).
+/// Where a process shell offers the engine's extras ([`NativeHost::offer_extras`]).
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum ExtrasOrder {
-	/// Ahead of `PATH`, as in pi's own shell (`obash`): `type` reports them
+	/// Ahead of `PATH`, as in the engine's own shell (`obash`): `type` reports them
 	/// as builtins, and those that run command lines (`awk`, `perl`,
 	/// `xargs`, `find`, …) run them through the driver's
 	/// [`Callouts`](crate::process::Callouts).
 	BeforePath,
 	/// Only for a command `PATH` lacks ([`crate::bash::Host::fallback`]:
-	/// `omp zsh` on Windows, for the Unix tools it lacks); `type` answers
+	/// `codemcp zsh` on Windows, for the Unix tools it lacks); `type` answers
 	/// from `PATH`. Those that run command lines are not offered.
 	AfterPath,
 }
@@ -91,7 +91,7 @@ impl Extras {
 			let mut builder = tokio::runtime::Builder::new_multi_thread();
 			builder
 				.worker_threads(2)
-				.thread_name("pi-shell-extras")
+				.thread_name("codemcp-shell-extras")
 				.enable_all();
 			#[cfg(unix)]
 			builder.on_thread_start(block_signals);
@@ -104,7 +104,7 @@ impl Extras {
 /// Block every signal on the calling thread (an extras runtime thread) but
 /// the faults a thread raises itself. A signal sent to the process then
 /// reaches the shell's own thread, whose park it ends, and an extra writing
-/// to a pipe nobody reads gets `EPIPE` (pi's emulated `SIGPIPE`) instead of
+/// to a pipe nobody reads gets `EPIPE` (the engine's emulated `SIGPIPE`) instead of
 /// killing a shell that keeps `SIGPIPE`'s default action. The programs an
 /// extra starts get an empty mask from std's `Command`.
 #[cfg(unix)]
@@ -145,9 +145,9 @@ impl NativeHost {
 	/// before any worker threads exist: the process umask is read by setting
 	/// and restoring it, and the drive loop's [`Parker`](crate::sys::Parker)
 	/// waits for the exits of externals itself (Linux). Embedded in another
-	/// runtime (`omp zsh`), the process has threads of its own: the spawner
+	/// runtime (`codemcp zsh`), the process has threads of its own: the spawner
 	/// reads the umask without changing it, a waiter thread per external
-	/// observes its exit (as [`crate::host::PiHost`] does inside Bun), and
+	/// observes its exit (as [`crate::host::EngineHost`] does inside Bun), and
 	/// the terminals' modes are put back when the host is dropped.
 	#[cfg_attr(
 		not(unix),
@@ -217,8 +217,8 @@ impl NativeHost {
 		}
 	}
 
-	/// Offer pi's builtin utilities where `order` puts them, as `env` allows
-	/// them (`PI_DISABLE_UUTILS_BUILTINS`, …).
+	/// Offer the engine's builtin utilities where `order` puts them, as `env` allows
+	/// them (`CODEMCP_DISABLE_UUTILS_BUILTINS`, …).
 	pub fn offer_extras(&mut self, env: &[(BString, BString)], order: ExtrasOrder) {
 		let var = |name: &str| {
 			env.iter()
@@ -308,13 +308,13 @@ impl crate::bash::Host for NativeHost {
 			.map_or(Resolved::NotFound, Resolved::Native)
 	}
 
-	/// As in pi's shell ([`crate::extras::defers_to_path`]); only an extra
+	/// As in the engine's shell ([`crate::extras::defers_to_path`]); only an extra
 	/// resolves to the host's own here.
 	fn defers_to_path(&mut self, name: &BStr, argv: &[BString]) -> bool {
 		crate::extras::defers_to_path(name, argv)
 	}
 
-	/// As in pi's shell ([`crate::extras::prefers_background_program`]).
+	/// As in the engine's shell ([`crate::extras::prefers_background_program`]).
 	fn prefers_background_program(&mut self, name: &BStr, resolved: &Resolved) -> bool {
 		crate::extras::prefers_background_program(name, resolved)
 	}

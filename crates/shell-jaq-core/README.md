@@ -1,10 +1,10 @@
 # jaq-core (vendored)
 
-Vendored copy of [jaq-core 3.1.2](https://crates.io/crates/jaq-core/3.1.2), licensed under MIT. The workspace's `[patch.crates-io]` routes `omp-builtins`, `jaq-std` and `jaq-json` through this copy so they share the same interpreter types.
+Vendored copy of [jaq-core 3.1.2](https://crates.io/crates/jaq-core/3.1.2), licensed under MIT. The workspace's `[patch.crates-io]` routes `codemcp-shell-utils`, `jaq-std` and `jaq-json` through this copy so they share the same interpreter types.
 
 ## Why
 
-pi's `jq` builtin (`crates/pi-builtins/src/jq.rs`) must behave like jq 1.8.2, not like jaq: the same grammar, evaluation order, error messages and exit statuses. The interpreter changes below follow jq's sources (`src/lexer.l`, `src/parser.y`, `src/compile.c`, `src/linker.c`, `src/execute.c`, `src/builtin.jq`), and each names the function it mirrors.
+the engine's `jq` builtin (`crates/codemcp-builtins/src/jq.rs`) must behave like jq 1.8.2, not like jaq: the same grammar, evaluation order, error messages and exit statuses. The interpreter changes below follow jq's sources (`src/lexer.l`, `src/parser.y`, `src/compile.c`, `src/linker.c`, `src/execute.c`, `src/builtin.jq`), and each names the function it mirrors.
 
 ## Local changes
 

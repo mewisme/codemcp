@@ -1,5 +1,5 @@
-//! Environment helpers shared with the shell. CodeMCP: omp-shell's in-process `git` layers (`omp-vcs`) are removed; `git`
-//! always runs as the external executable. See `third_party/omp/PROVENANCE.md`.
+//! Environment helpers shared with the shell. CodeMCP: the upstream in-process `git` layers and its `vcs` crate are removed; `git`
+//! always runs as the external executable. See `docs/development/upstream-sources.md`.
 
 /// Git variables that pin a repository location to the launch checkout.
 ///

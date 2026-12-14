@@ -1,4 +1,4 @@
-//! `pkill` process-signalling builtin moved from `omp-shell`.
+//! `pkill` process-signalling builtin moved from `codemcp-shell-engine`.
 
 use clap::Parser;
 

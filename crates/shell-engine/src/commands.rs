@@ -2,7 +2,7 @@
 //!
 //! Each name is a command of its own during that
 //! [`Shell::run`](crate::Shell::run). It resolves after the shell's builtins,
-//! pi's shell tools and in-process utilities, and before shell functions,
+//! the engine's shell tools and in-process utilities, and before shell functions,
 //! aliases and `PATH` ([`crate::extras`] has the whole order).
 //!
 //! While a name is installed, a function or alias of that name does not run
@@ -64,7 +64,7 @@ pub const STDIN_LIMIT_BYTES: usize = 16 * 1024 * 1024;
 /// [`extras::SUSPEND`]) index the run's sorted names.
 const FIRST_REF: u64 = 1 << 62;
 
-/// Status of a command cancelled by a signal: pi's, as for an extra.
+/// Status of a command cancelled by a signal: the engine's, as for an extra.
 const CANCELLED: i32 = 130;
 
 /// Status of a command whose stdin cannot be passed on.
@@ -299,7 +299,7 @@ impl Drop for RunLease {
 /// Every name that never reaches a session command in command position.
 ///
 /// Sorted, for the session's default mode (bash): the reserved words, the
-/// engine's builtins, pi's tools and extras (whatever the session's
+/// engine's builtins, the engine's tools and extras (whatever the session's
 /// switches), and the shells the engine runs itself.
 pub fn reserved_command_names() -> Vec<&'static str> {
 	let mut names: Vec<&'static str> = crate::bash::syntax::RESERVED_WORDS

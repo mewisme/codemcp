@@ -8,7 +8,7 @@
 //! - [`fs`]: the filesystem layer. [`Fs::Native`] reads the host through
 //!   per-platform syscall fast paths (relative `openat` opens, bulk directory
 //!   reads, no per-entry `stat` for minimal listings); [`Fs::Provider`] awaits
-//!   any async [`omp_vfs::Fs`] provider, including `scheme://` URL roots.
+//!   any async [`codemcp_shell_vfs::Fs`] provider, including `scheme://` URL roots.
 //! - [`pattern`]: glob compilation with `globset` literal-separator semantics
 //!   plus the pruning queries a walker needs.
 //! - [`ignore`]: gitignore-format rules and the `.ignore`/`.gitignore`/
@@ -16,8 +16,8 @@
 //! - [`walk`]: the async parallel walker ([`walk::walk`], [`walk::collect`]),
 //!   the listing cache, and the serial ordered traversal cursor
 //!   ([`walk::Tree`]).
-//! - [`glob`]: path selection in pi's glob dialect and the glob search.
-//! - [`grep`]: pattern compilation in pi's regex dialect, buffer scanning, and
+//! - [`glob`]: path selection in the engine's glob dialect and the glob search.
+//! - [`grep`]: pattern compilation in the engine's regex dialect, buffer scanning, and
 //!   the directory/file content search.
 //! - [`watch`]: file-system change notification on the platform's own mechanism
 //!   (`FSEvents`, inotify, `ReadDirectoryChangesW`, kqueue, polling).
@@ -32,12 +32,12 @@
 //!
 //! # Example
 //! ```ignore
-//! use omp_xfs::{Fs, walk};
+//! use codemcp_shell_xfs::{Fs, walk};
 //!
 //! let root = std::path::Path::new("/repo");
 //! let opts = walk::Options { gitignore: true, skip_git: true, ..Default::default() };
 //! let files = walk::collect(&Fs::native(), root, &opts, true, |_, e| {
-//!     if e.file_type == omp_xfs::FileType::File { walk::Action::Continue } else { walk::Action::Skip }
+//!     if e.file_type == codemcp_shell_xfs::FileType::File { walk::Action::Continue } else { walk::Action::Skip }
 //! })
 //! .await?;
 //! for entry in files.iter() {

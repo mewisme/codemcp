@@ -1,4 +1,4 @@
-//! pi host suites: the `VfsFs` filesystem, tools and extras through a real
+//! the engine host suites: the `VfsFs` filesystem, tools and extras through a real
 //! session.
 
 mod extras;

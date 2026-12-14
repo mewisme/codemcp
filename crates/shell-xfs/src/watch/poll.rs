@@ -226,7 +226,7 @@ impl Poll {
 		scanner.scan(false)?;
 		let (stop, stopped) = mpsc::channel();
 		let thread = thread::Builder::new()
-			.name("omp-watch".into())
+			.name("codemcp-watch".into())
 			.spawn(move || {
 				// Anything but a timeout is the stop, or the watch being dropped.
 				while matches!(stopped.recv_timeout(interval), Err(mpsc::RecvTimeoutError::Timeout)) {

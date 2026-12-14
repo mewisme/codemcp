@@ -1,4 +1,4 @@
-# pi's in-process extras for the embedded shell: the command-line utilities
+# CodeMCP's in-process extras for the embedded shell: the command-line utilities
 # (`cat`, `grep`, `sed`, `ls`, `jq`, …) and the process builtins (`ps`, `top`,
 # `sleep`, `pgrep`, `pkill`, `pidwait`, `lsof`), one module per command. The shell's
 # bash builtins live in its engine; hosts run these through `extras::run`.
@@ -23,7 +23,7 @@ build = false
 autolib = false
 
 [lib]
-name = "omp_builtins"
+name = "codemcp_shell_utils"
 path = "src/lib.rs"
 test = false
 doctest = false
@@ -68,9 +68,9 @@ num-traits = "0.2"
 onig = { version = "6.5", default-features = false }
 os_display = "0.1.4"
 parse_datetime = "0.17"
-omp-diff = { package = "codemcp-shell-textdiff", path = "../shell-textdiff" }
-omp-xfs = { package = "codemcp-shell-xfs", path = "../shell-xfs" }
-omp-vfs = { package = "codemcp-shell-vfs", path = "../shell-vfs" }
+codemcp-shell-textdiff = { path = "../shell-textdiff" }
+codemcp-shell-xfs = { path = "../shell-xfs" }
+codemcp-shell-vfs = { path = "../shell-vfs" }
 rand = { version = "0.10.4", features = ["std_rng"] }
 rayon = "1.12"
 regex = "1.13"
@@ -133,8 +133,8 @@ features = [
 ]
 
 [target."cfg(any(unix, windows))".dependencies]
-# `cp`'s copy-on-write clones (`omp_iso::cow`).
-omp-iso = { package = "codemcp-shell-iso", path = "../shell-iso" }
+# `cp`'s copy-on-write clones (`codemcp_shell_iso::cow`).
+codemcp-shell-iso = { path = "../shell-iso" }
 # `rsync`: strong checksums, daemon auth digests, token compression.
 base64 = { version = "0.23" }
 flate2 = { version = "1.1", default-features = false, features = ["zlib-rs"], optional = true }
@@ -412,7 +412,7 @@ utils = [
 # warnings still apply and are kept at zero.
 
 [lints.rust]
-# Ported oh-my-pi code: CodeMCP's strict workspace lints (unsafe_code = deny, clippy -D warnings) are not applied to it.
+# Ported code: CodeMCP's strict workspace lints (unsafe_code = deny, clippy -D warnings) are not applied to it.
 unsafe_code = "allow"
 mismatched_lifetime_syntaxes = "allow"
 unexpected_cfgs = "allow"

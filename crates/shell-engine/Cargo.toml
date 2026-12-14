@@ -3,7 +3,7 @@ autotests = false
 autobenches = false
 autoexamples = false
 name = "codemcp-shell-engine"
-description = "pi's embedded bash: the bash 5.3 engine, its OS and omp-vfs hosts, persistent sessions, and the shell API omp-natives exports"
+description = "CodeMCP's embedded bash: the bash 5.3 engine, its OS and codemcp-shell-vfs hosts, persistent sessions, and the shell API codemcp-native-workspace exports"
 version.workspace = true
 edition.workspace = true
 rust-version.workspace = true
@@ -14,12 +14,12 @@ repository.workspace = true
 # See NOTICE at this crate root (packaged on publish).
 
 [lib]
-name = "omp_shell"
+name = "codemcp_shell_engine"
 test = false
 doctest = false
 [features]
 # Measurement only, never in a product build: obash counts every allocation
-# and, with `PI_SHELL_ALLOC_STATS=PATH`, appends the totals to PATH at exit
+# and, with `CODEMCP_SHELL_ALLOC_STATS=PATH`, appends the totals to PATH at exit
 # (`src/bin/obash/alloc_stats.rs`). Build it into its own target dir so
 # timing benches keep the plain allocator.
 alloc-stats = []
@@ -43,8 +43,8 @@ libm = { version = "0.2.16" }
 parking_lot = { version = "0.12.5" }
 # zsh/pcre (`pcre_compile`, `pcre_match`, `-pcre-match`).
 pcre2-sys = { version = "0.2.10" }
-omp-builtins = { package = "codemcp-shell-utils", path = "../shell-utils", default-features = false, features = ["util.awk", "util.basename", "util.bre", "util.cat", "util.chmod", "util.cmp", "util.comm", "util.cp", "util.cut", "util.date", "util.dirname", "util.env", "util.fd", "util.find", "util.fold", "util.grep", "util.head", "util.jq", "util.ln", "util.ls", "util.mkdir", "util.mktemp", "util.mv", "util.nl", "util.paste", "util.procs", "util.rg", "util.rm", "util.sed", "util.sleep", "util.sort", "util.stat", "util.tac", "util.tail", "util.tee", "util.touch", "util.tr", "util.uniq", "util.wc", "util.which", "util.xargs"] }
-omp-vfs = { package = "codemcp-shell-vfs", path = "../shell-vfs" }
+codemcp-shell-utils = { path = "../shell-utils", default-features = false, features = ["util.awk", "util.basename", "util.bre", "util.cat", "util.chmod", "util.cmp", "util.comm", "util.cp", "util.cut", "util.date", "util.dirname", "util.env", "util.fd", "util.find", "util.fold", "util.grep", "util.head", "util.jq", "util.ln", "util.ls", "util.mkdir", "util.mktemp", "util.mv", "util.nl", "util.paste", "util.procs", "util.rg", "util.rm", "util.sed", "util.sleep", "util.sort", "util.stat", "util.tac", "util.tail", "util.tee", "util.touch", "util.tr", "util.uniq", "util.wc", "util.which", "util.xargs"] }
+codemcp-shell-vfs = { path = "../shell-vfs" }
 postcard = { version = "1.2.0", default-features = false, features = ["use-std"] }
 regex = { version = "1" }
 serde = { version = "1.0", features = ["derive", "rc"] }
@@ -65,7 +65,7 @@ libc = { version = "0.2.191" }
 windows-sys = { version = "0.61", features = ["Win32_Foundation", "Win32_Globalization", "Win32_Media_Audio", "Win32_Media_Multimedia", "Win32_Security", "Win32_Storage_FileSystem", "Win32_Storage_ProjectedFileSystem", "Win32_System_Com", "Win32_System_Console", "Win32_System_LibraryLoader", "Win32_System_IO", "Win32_System_Ioctl", "Win32_System_JobObjects", "Win32_System_Pipes", "Win32_System_ProcessStatus", "Win32_System_SystemInformation", "Win32_System_Threading"] }
 
 [lints.rust]
-# Ported oh-my-pi code: CodeMCP's strict workspace lints (unsafe_code = deny, clippy -D warnings) are not applied to it.
+# Ported code: CodeMCP's strict workspace lints (unsafe_code = deny, clippy -D warnings) are not applied to it.
 unsafe_code = "allow"
 mismatched_lifetime_syntaxes = "allow"
 unexpected_cfgs = "allow"

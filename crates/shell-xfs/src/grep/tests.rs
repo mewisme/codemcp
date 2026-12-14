@@ -27,7 +27,7 @@ impl TempDir {
 			.map_or(0, |d| d.as_nanos());
 		let seq = COUNTER.fetch_add(1, Ordering::Relaxed);
 		let path =
-			std::env::temp_dir().join(format!("pi-walker-grep-{}-{nanos}-{seq}", std::process::id()));
+			std::env::temp_dir().join(format!("codemcp-walker-grep-{}-{nanos}-{seq}", std::process::id()));
 		fs::create_dir_all(&path).expect("create temp dir");
 		Self(path.canonicalize().expect("canonical temp dir"))
 	}
@@ -58,7 +58,7 @@ fn compile(pattern: &str) -> Engine {
 	Engine::compile(pattern, false, false).expect("compile")
 }
 
-/// pi's natives defaults with ignore files off.
+/// the engine's natives defaults with ignore files off.
 fn options(engine: &Arc<Engine>) -> GrepOptions {
 	GrepOptions {
 		walk: walk::Options { hidden: true, gitignore: false, ..walk::Options::default() },
@@ -1221,20 +1221,20 @@ async fn provider_url_trees_report_raw_relative_paths() {
 struct Unlistable(Arc<crate::testing::MemFs>);
 
 #[async_trait::async_trait]
-impl omp_vfs::FileSystem for Unlistable {
+impl codemcp_shell_vfs::FileSystem for Unlistable {
 	async fn open(
 		&self,
 		path: &Path,
-		options: &omp_vfs::OpenOptions,
-	) -> std::io::Result<omp_vfs::File> {
+		options: &codemcp_shell_vfs::OpenOptions,
+	) -> std::io::Result<codemcp_shell_vfs::File> {
 		self.0.open(path, options).await
 	}
 
-	async fn metadata(&self, path: &Path) -> std::io::Result<omp_vfs::Metadata> {
+	async fn metadata(&self, path: &Path) -> std::io::Result<codemcp_shell_vfs::Metadata> {
 		self.0.metadata(path).await
 	}
 
-	async fn read_dir(&self, _path: &Path) -> std::io::Result<omp_vfs::ReadDir> {
+	async fn read_dir(&self, _path: &Path) -> std::io::Result<codemcp_shell_vfs::ReadDir> {
 		Err(std::io::ErrorKind::Unsupported.into())
 	}
 }
@@ -1244,7 +1244,7 @@ impl omp_vfs::FileSystem for Unlistable {
 #[tokio::test(flavor = "multi_thread")]
 async fn unlistable_root_fails_the_search() {
 	let (mem, _) = crate::testing::MemFs::with_files(&[("mem://h/dir/a.txt", "needle\n")]);
-	let vfs = omp_vfs::Fs::new(Arc::new(Unlistable(mem)));
+	let vfs = codemcp_shell_vfs::Fs::new(Arc::new(Unlistable(mem)));
 	let root = Path::new("mem://h/dir");
 	let fs = Fs::new(&vfs, root);
 	let engine = needle();

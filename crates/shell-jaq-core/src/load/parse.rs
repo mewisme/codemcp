@@ -329,7 +329,7 @@ impl<S> Pattern<S> {
 /// Examples:
 ///
 /// ~~~ jq
-/// def pi: 3.1415;
+/// def the engine: 3.1415;
 /// def double($x): $x + $x;
 /// def map(f): [.[] | f];
 /// def recurse(f; cond): recurse(f | select(cond));

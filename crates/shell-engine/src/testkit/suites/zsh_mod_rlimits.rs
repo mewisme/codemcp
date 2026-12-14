@@ -1,7 +1,7 @@
 //! zsh/rlimits (port of zsh 5.9 `Src/Builtins/rlimits.c`): argument
 //! parsing and messages of `limit`, `unlimit` and `ulimit` that come
 //! before any limit is read. The fake host has no resource limits (it
-//! refuses them, as `PiHost` does); the listings and limits on a real host
+//! refuses them, as `EngineHost` does); the listings and limits on a real host
 //! are in `tests/zsh_mod_rlimits.rs`. Expected output comes from
 //! `/bin/zsh -f -c` 5.9.
 

@@ -448,7 +448,7 @@ impl FifoOpening {
 		let (scope, owned_path, options, notify) =
 			(scope.clone(), path.to_path_buf(), options.clone(), done.clone());
 		std::thread::Builder::new()
-			.name("pi-vfs-fifo-open".to_owned())
+			.name("codemcp-vfs-fifo-open".to_owned())
 			.spawn(move || {
 				// After a cancellation nobody receives; the file then closes here.
 				let _ = sender.send(native_open(&scope, &owned_path, &options));
@@ -540,7 +540,7 @@ impl Drop for FifoOpening {
 		let opened = std::mem::replace(&mut self.opened, placeholder);
 		let (path, end) = (std::mem::take(&mut self.path), self.end);
 		let _ = std::thread::Builder::new()
-			.name("pi-vfs-fifo-release".to_owned())
+			.name("codemcp-vfs-fifo-release".to_owned())
 			.spawn(move || release_fifo_open(&path, end, &opened));
 	}
 }

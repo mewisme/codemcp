@@ -55,7 +55,7 @@ impl IsolationBackend for RcopyBackend {
 		tree::prepare_destination(&merged, "rcopy", tree::remove_existing)?;
 		if is_git_worktree(&lower) {
 			git_worktree_add(&lower, &merged)?;
-			// `worktree add --detach HEAD` lands on a clean checkout. omp
+			// `worktree add --detach HEAD` lands on a clean checkout. codemcp
 			// (and friends) expect `merged` to mirror `lower`'s **live**
 			// working tree, so seed the index + working tree + untracked
 			// files exactly as they exist in lower. No applyBaseline call
@@ -310,8 +310,8 @@ struct Pipes {
 
 impl Pipes {
 	fn attach(child: &mut Child, stdin: Option<Arc<Vec<u8>>>) -> io::Result<Self> {
-		let stdout = Drain::spawn("pi-iso-git-stdout", child.stdout.take())?;
-		let stderr = Drain::spawn("pi-iso-git-stderr", child.stderr.take())?;
+		let stdout = Drain::spawn("codemcp-iso-git-stdout", child.stdout.take())?;
+		let stderr = Drain::spawn("codemcp-iso-git-stderr", child.stderr.take())?;
 		let stdin = match (stdin, child.stdin.take()) {
 			(Some(bytes), Some(pipe)) => Some(feed(pipe, bytes)?),
 			_ => None,
@@ -324,7 +324,7 @@ impl Pipes {
 fn feed(mut pipe: ChildStdin, bytes: Arc<Vec<u8>>) -> io::Result<Receiver<io::Result<()>>> {
 	let (tx, rx) = mpsc::channel();
 	thread::Builder::new()
-		.name("pi-iso-git-stdin".into())
+		.name("codemcp-iso-git-stdin".into())
 		.spawn(move || {
 			// A child that exits early closes the pipe; its exit status is the
 			// answer, so the receiver may already be gone.
@@ -542,7 +542,7 @@ mod tests {
 				.expect("system time should be after epoch")
 				.as_nanos();
 			let dir = std::env::temp_dir().join(format!(
-				"pi-iso-rcopy-test-{}-{nanos}-{}",
+				"codemcp-iso-rcopy-test-{}-{nanos}-{}",
 				std::process::id(),
 				COUNTER.fetch_add(1, Ordering::Relaxed)
 			));

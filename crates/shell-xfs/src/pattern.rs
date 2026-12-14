@@ -1,6 +1,6 @@
 //! Glob patterns with the semantics of Rust's `globset` built with literal
 //! separators — the dialect of gitignore rules (via the `ignore` crate) and
-//! of pi's glob/grep path filters:
+//! of the engine's glob/grep path filters:
 //!
 //! ```text
 //! ?       one byte other than '/'

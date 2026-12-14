@@ -196,7 +196,7 @@ mod tests {
 	#[test]
 	fn clone_tree_skips_top_level_entry_and_preserves_symlink() {
 		let nonce = format!(
-			"pi-iso-clone-tree-{}-{}",
+			"codemcp-iso-clone-tree-{}-{}",
 			std::process::id(),
 			std::time::SystemTime::now()
 				.duration_since(std::time::UNIX_EPOCH)

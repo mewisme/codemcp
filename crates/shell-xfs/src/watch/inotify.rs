@@ -618,7 +618,7 @@ impl Inotify {
 			}
 		}
 		let thread = thread::Builder::new()
-			.name("omp-watch".into())
+			.name("codemcp-watch".into())
 			.spawn(move || state.run())?;
 		Ok(Self { stop, thread: Some(thread) })
 	}

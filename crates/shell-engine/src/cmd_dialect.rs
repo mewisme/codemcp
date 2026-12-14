@@ -1,7 +1,7 @@
-//! Command lines written for the Windows programs pi's utilities shadow.
+//! Command lines written for the Windows programs the engine's utilities shadow.
 //!
 //! On Windows the bash tool's `find`, `sort`, `timeout` and `whoami` are
-//! pi's GNU-style utilities, found before `C:\Windows\System32`'s programs of
+//! the engine's GNU-style utilities, found before `C:\Windows\System32`'s programs of
 //! the same names, whose options are `/X` switches. A `/X` switch reads to a
 //! GNU utility as an MSYS drive path (`find /c /v ""` walks all of `C:`), so a
 //! command line written in the program's own syntax goes to that program

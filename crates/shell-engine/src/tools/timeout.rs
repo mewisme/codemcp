@@ -1,8 +1,8 @@
 //! `timeout [-s SIG] [-k DUR] [--preserve-status] [--foreground] [-v]
-//! DURATION COMMAND [ARG]...`, as GNU and pi's builtin run it.
+//! DURATION COMMAND [ARG]...`, as GNU and the engine's builtin run it.
 //!
 //! The command runs in a labeled subshell of the caller (functions and
-//! builtins too, as pi's builtin re-entered the interpreter). At the
+//! builtins too, as the engine's builtin re-entered the interpreter). At the
 //! deadline the tree gets the signal as a process group would
 //! ([`SigTarget::Label`]); `timeout` then waits for the tree and for the
 //! externals it started (an external the tree abandoned, say a `sh` that
@@ -123,7 +123,7 @@ fn long(spelled: &str) -> Result<(&'static str, bool), String> {
 }
 
 /// A hyphenated operand that is a (negative) number: the duration, so
-/// `timeout -1 cmd` reports an invalid interval, as pi's builtin did.
+/// `timeout -1 cmd` reports an invalid interval, as the engine's builtin did.
 fn numeric(arg: &str) -> bool {
 	arg.strip_prefix('-')
 		.and_then(|rest| rest.chars().next())
@@ -184,7 +184,7 @@ fn parse(argv: &[BString]) -> Parsed {
 				"verbose" => verbose = true,
 				"help" => return Parsed::Print(HELP.to_owned()),
 				_ => {
-					return Parsed::Print(format!("timeout (pi) {}\n", env!("CARGO_PKG_VERSION")));
+					return Parsed::Print(format!("timeout (codemcp) {}\n", env!("CARGO_PKG_VERSION")));
 				},
 			}
 		} else if arg.len() > 1 && arg.starts_with('-') && !numeric(&arg) {
@@ -221,11 +221,11 @@ fn parse(argv: &[BString]) -> Parsed {
 		return Parsed::Fail(format!("timeout: missing operand\n{USAGE_HINT}"));
 	}
 	let duration = duration.to_str_lossy();
-	let Some(limit) = omp_builtins::parse_duration(&duration) else {
+	let Some(limit) = codemcp_shell_utils::parse_duration(&duration) else {
 		return Parsed::Fail(format!("timeout: invalid time interval '{duration}'\n"));
 	};
 	let kill_after = match kill_after {
-		Some(spec) => match omp_builtins::parse_duration(&spec) {
+		Some(spec) => match codemcp_shell_utils::parse_duration(&spec) {
 			Some(d) => Some(d),
 			None => return Parsed::Fail(format!("timeout: invalid time interval '{spec}'\n")),
 		},

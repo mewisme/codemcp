@@ -11,7 +11,7 @@ use std::{
 	path::{Component, Path, PathBuf},
 };
 
-use omp_xfs::watch::Flags;
+use codemcp_shell_xfs::watch::Flags;
 
 /// What a changed path is, where known.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
