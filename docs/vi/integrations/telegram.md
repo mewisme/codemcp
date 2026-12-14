@@ -105,6 +105,8 @@ Với quyền tùy chọn **Quyết định phê duyệt** (chỉ owner, mặc �
 
 Sự kiện đến từ trạng thái của chính gateway: có phê duyệt đang chờ, một lệnh gọi công cụ thất bại, workspace đang hoạt động thay đổi, một cửa sổ editor kết nối hoặc cửa sổ cuối cùng rời đi, một managed agent đổi trạng thái, và thông báo bảo mật (yêu cầu ghép đôi mới, token bị bot từ chối). Các nguồn khác được liệt kê là không khả dụng.
 
+Lệnh gọi công cụ thất bại luôn nêu tên công cụ và mã lỗi. Ở mức **Standard** và **Detailed**, thông báo còn có một dòng an toàn về việc đã chạy (tên chương trình với lệnh, không bao giờ có tham số) và phần đầu thông báo lỗi, đã được che khi ghi. Tài khoản mới bắt đầu ở mức **Standard**.
+
 Trạng thái gửi là trung thực: **queued** (đã xếp hàng), **accepted by Telegram** (API chấp nhận), **failed** (ví dụ người dùng đã chặn bot) hoặc **unknown** (yêu cầu hết thời gian; không bao giờ tự gửi lại). CodeMCP không thể biết một người đã đọc tin hay chưa.
 
 ## Activity
