@@ -546,7 +546,10 @@ pub fn summary(tool: &str, args: &Value) -> Vec<String> {
 fn shell_label(args: &Value) -> &'static str {
     match args.get("shell").and_then(Value::as_str) {
         Some("embedded") => "embedded bash engine (bundled; not a sandbox)",
-        _ => "platform shell",
+        Some("native") => "platform shell",
+        _ => {
+            "embedded bash engine (bundled; not a sandbox); only if the host has none: PowerShell 7, Windows PowerShell, cmd.exe (Windows) or /bin/sh"
+        }
     }
 }
 
@@ -1175,10 +1178,24 @@ mod tests {
         assert!(lines.contains("Shell: embedded bash engine"), "{lines}");
         let lines = summary("run_command", &native.args).join("\n");
         assert!(lines.contains("Shell: platform shell"), "{lines}");
-        let auto = summary("run_command", &json!({"command": "ls", "shell": "auto"})).join("\n");
-        assert!(
-            auto.contains("Shell: platform shell"),
-            "auto resolves to native before approval"
+        for args in [
+            json!({"command": "ls", "shell": "auto"}),
+            json!({"command": "ls"}),
+        ] {
+            let auto = summary("run_command", &args).join("\n");
+            assert!(
+                auto.contains("Shell: embedded bash engine"),
+                "auto and the default prefer the bundled engine before approval: {auto}"
+            );
+        }
+        assert_ne!(
+            fingerprint(&native),
+            {
+                let mut auto = native.clone();
+                auto.args = json!({"command": "ls", "shell": "auto"});
+                fingerprint(&auto)
+            },
+            "an approval for the platform shell must not cover auto"
         );
     }
 
