@@ -3,7 +3,7 @@
   "displayName": "%extension.displayName%",
   "description": "%extension.description%",
   "icon": "media/icon.png",
-  "version": "0.1.0",
+  "version": "0.2.0",
   "publisher": "mewisme",
   "private": true,
   "license": "MIT",
@@ -672,8 +672,16 @@
         "properties": {
           "codemcp.language": {
             "type": "string",
-            "enum": ["auto", "en", "vi"],
-            "enumDescriptions": ["%config.language.auto%", "%config.language.en%", "%config.language.vi%"],
+            "enum": [
+              "auto",
+              "en",
+              "vi"
+            ],
+            "enumDescriptions": [
+              "%config.language.auto%",
+              "%config.language.en%",
+              "%config.language.vi%"
+            ],
             "default": "auto",
             "scope": "application",
             "description": "%config.language.description%"

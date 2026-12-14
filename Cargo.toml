@@ -3,7 +3,7 @@ resolver = "3"
 members = ["crates/protocol", "crates/mcp", "crates/coordinator", "crates/trace", "crates/gateway", "crates/native-workspace", "crates/openai-tunnel", "crates/cloudflare", "crates/memory", "crates/agents", "crates/browser", "crates/ast", "crates/edit", "crates/diff", "crates/vcs", "crates/oauth", "crates/cf-tunnel", "crates/prompts", "crates/shell-worker", "crates/shell-engine", "crates/shell-utils", "crates/shell-vfs", "crates/shell-xfs", "crates/shell-iso", "crates/shell-textdiff", "crates/shell-xutf", "crates/shell-grep-searcher", "crates/shell-jaq-core", "crates/shell-jaq-json", "crates/shell-jaq-std"]
 
 [workspace.package]
-version = "0.1.0"
+version = "0.2.0"
 edition = "2024"
 license = "MIT"
 repository = "https://github.com/mewisme/codemcp"

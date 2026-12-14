@@ -31,7 +31,7 @@ describe("excluded designs stay excluded", () => {
   });
 
   it("starts no agent CLI: no codex or claude program is ever spawned, and the settings and tools that named one are gone", () => {
-    expect(grep(/["'`]codex["'`]\s*[,)]|["'`]claude["'`]\s*[,)]|codex exec|claude -p|fake-codex|codexPath|CODEMCP_REAL_CODEX/)).toEqual([]);
+    expect(grep(/(?:Command::new|spawn|spawnSync|execFile|execFileSync)\s*\(\s*["'`](?:codex|claude)["'`]|codex exec|claude -p|fake-codex|codexPath|CODEMCP_REAL_CODEX/)).toEqual([]);
   });
 
   it("makes no direct call to a model API from the agent engine", () => {

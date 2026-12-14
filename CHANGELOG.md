@@ -2,6 +2,27 @@
 
 All notable changes to CodeMCP for VS Code (the `vscode` branch; `main` holds an unrelated product). Release tags are `vX.Y.Z-vsc`; package versions carry no suffix.
 
+## 0.2.0 - 2026-12-14
+
+### Added
+
+- Call history: every tool call, from every ingress and from eval, is recorded in a durable local store with its input and result
+  masked before they are queued; the store is bounded by age, count and size, survives restarts, and marks calls interrupted by a
+  crash as `unknown`. A call also links to the process, test run or browser session it started.
+- **Activity & Data** explorer in the Control Center: a live, searchable list of calls with a detail view, and the masked output of a
+  running command followed live. See [Activity and call history](docs/guides/activity-and-call-history.md).
+- Marketplace and Open VSX listing: the extension is categorised as AI, with keywords, a gallery banner, homepage, issue and Q&A links.
+
+### Changed
+
+- The Control Center and the approval page share one layout. Pages and forms now use the full width of the editor tab instead of a
+  fixed maximum width, navigation and action buttons follow one responsive layout, and actions appear next to the item they act on.
+- The extension description and README open with what you can do with CodeMCP rather than how it is built.
+
+### Fixed
+
+- The GitHub Release job downloads the release artifacts from the right repository.
+
 ## 0.1.0 - 2026-12-11
 
 ### Added
