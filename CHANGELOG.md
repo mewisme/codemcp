@@ -15,6 +15,9 @@ All notable changes to CodeMCP for VS Code (the `vscode` branch; `main` holds an
   connections, diagnostics, accounts, stop, notify, account, ping, help) that edit one message in place, with refresh and
   self-refreshing views. Typing `/` lists the commands each account may use, in the bot's language (English or Vietnamese,
   matching the editor language at first setup and changeable in Control Center).
+- An OAuth connection approved for one workspace no longer stays locked to it after you switch: its next call asks you, in the
+  window that holds the new workspace, whether the connection may follow you. Approving moves it (permissions, tokens and expiry
+  unchanged); denying leaves it where it was.
 - Notifications with a shortcut to the matching screen for pending approvals, failed tool calls, agent state changes, editor
   connection changes and security notices. Stopping an operation or cancelling an agent from Telegram needs an explicit second
   confirmation and is off until you enable it. Telegram can never change settings, roles or permissions.

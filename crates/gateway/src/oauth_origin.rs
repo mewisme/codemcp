@@ -49,7 +49,7 @@ impl Bindings {
             .unwrap_or_else(std::sync::PoisonError::into_inner)
     }
 
-    fn set(&self, principal: &str, workspace: Option<&str>) {
+    pub fn set(&self, principal: &str, workspace: Option<&str>) {
         let mut m = self.lock();
         match workspace {
             Some(w) => {

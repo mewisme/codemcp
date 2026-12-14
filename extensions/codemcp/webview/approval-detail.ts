@@ -14,9 +14,10 @@ declare function acquireVsCodeApi(): { postMessage(m: Outgoing): void };
 const api = acquireVsCodeApi();
 const consent = document.body.dataset["page"] === "oauth-consent";
 const telegram = document.body.dataset["page"] === "telegram-review";
+const rebind = document.body.dataset["page"] === "oauth-rebind";
 const boxes = [...document.querySelectorAll<HTMLInputElement>("input[data-scope]")];
 const approve = document.getElementById("approve");
-const choices: readonly string[] = consent || telegram ? ["approve", "deny"] : ["allowOnce", "allowSession", "deny"];
+const choices: readonly string[] = consent || telegram || rebind ? ["approve", "deny"] : ["allowOnce", "allowSession", "deny"];
 let sent = false;
 let expired = false;
 
@@ -41,7 +42,7 @@ for (const b of document.querySelectorAll<HTMLButtonElement>("button[data-choice
     if (c === "allowOnce" || c === "allowSession" || c === "deny" || c === "approve") decide(c);
   });
 }
-if (!consent && !telegram) {
+if (!consent && !telegram && !rebind) {
   for (const b of document.querySelectorAll<HTMLButtonElement>("button[data-preview]")) {
     b.addEventListener("click", () => {
       const id = b.dataset["preview"] ?? "";

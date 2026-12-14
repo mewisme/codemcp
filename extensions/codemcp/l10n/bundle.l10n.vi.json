@@ -2648,5 +2648,14 @@
   "Starting an agent from a chat message needs an agent adapter that CodeMCP does not have.": "Khởi động agent từ một tin nhắn chat cần một bộ chuyển agent mà CodeMCP chưa có.",
   "Remote tool execution needs a full-subject review that a chat message cannot show.": "Chạy công cụ từ xa cần xem lại toàn bộ nội dung yêu cầu, mà một tin nhắn chat không hiển thị hết được.",
   "Approvals are decided in VS Code, where the complete request is shown.": "Phê duyệt được quyết định trong VS Code, nơi hiển thị đầy đủ yêu cầu.",
-  "CodeMCP has no CI event source.": "CodeMCP chưa có nguồn sự kiện CI."
+  "CodeMCP has no CI event source.": "CodeMCP chưa có nguồn sự kiện CI.",
+  "{0} asks to continue in this workspace": "{0} xin tiếp tục trong workspace này",
+  "What it keeps being allowed to do": "Những gì nó vẫn được phép làm",
+  "This connection was approved for another workspace, and the client just tried to use a tool here. If you approve, it keeps the same permissions but from now on works in this workspace instead.": "Kết nối này được duyệt cho một workspace khác, và client vừa thử dùng công cụ ở đây. Nếu bạn duyệt, nó giữ nguyên quyền nhưng từ giờ làm việc trong workspace này.",
+  "This connection has no workspace of its own, and the client just tried to use a tool here. If you approve, it keeps the same permissions but works in this workspace.": "Kết nối này chưa gắn với workspace nào, và client vừa thử dùng công cụ ở đây. Nếu bạn duyệt, nó giữ nguyên quyền và làm việc trong workspace này.",
+  "Only approve this if you started it. Denying leaves the connection where it was; it will not ask again for a minute.": "Chỉ duyệt nếu chính bạn khởi động việc này. Từ chối thì kết nối giữ nguyên chỗ cũ và một phút nữa mới hỏi lại.",
+  "{0} now works in this workspace. Ask it to try again.": "{0} giờ làm việc trong workspace này. Hãy bảo nó thử lại.",
+  "{0} was not moved: the active workspace changed before you approved.": "{0} chưa được chuyển: workspace đang hoạt động đã đổi trước khi bạn duyệt.",
+  "{0} was not moved: the request expired.": "{0} chưa được chuyển: yêu cầu đã hết hạn.",
+  "{0} was not moved: the approval page could not be opened.": "{0} chưa được chuyển: không mở được trang phê duyệt."
 }

@@ -53,8 +53,11 @@ local endpoint, and a connection's principal (`oauth:<id>`) is distinct per gran
 * Access tokens last one hour; refresh tokens rotate, and reuse of an old refresh token or authorization code revokes the
   whole grant.
 * A grant is valid for the workspace it was approved for. After you switch workspaces its calls fail with
-  `WorkspaceChanged` ("this connection was approved for another workspace; reconnect it from the client") and work again if
-  you return to that workspace.
+  `WorkspaceChanged` ("this connection was approved for another workspace; approve moving it to this workspace in VS Code,
+  then retry") and the window that holds the workspace opens a page asking whether the grant may follow you. **Approve**
+  moves the grant to this workspace: its permissions, tokens and expiry do not change, and the client only needs to retry.
+  **Deny**, closing the page, Escape, expiry or a workspace that changed meanwhile leave it where it was, and the same grant is
+  not asked about again for a minute. If you return to the old workspace without moving it, its calls work there again.
 * If no window is active, or the window cannot be reached, a connection request is denied immediately. A prompt that is not
   answered, is answered for another request, or whose workspace changed meanwhile is denied.
 * Grants, clients and revocations are stored in `<state dir>/oauth/oauth.db` (hashes only, never token values) and survive

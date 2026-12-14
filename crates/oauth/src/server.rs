@@ -1033,6 +1033,14 @@ impl OAuthServer {
             .unwrap_or_default()
     }
 
+    /// Binds a live grant to another workspace after the owner approved the switch. Scopes, tokens and expiry do not
+    /// change. False when the grant is unknown, revoked or expired.
+    pub fn rebind_grant(&self, grant_id: &str, workspace: &crate::WorkspaceBinding) -> bool {
+        self.store
+            .rebind_grant(grant_id, workspace, self.clock.now_ms())
+            .unwrap_or(false)
+    }
+
     /// Revokes a grant and all its tokens immediately. False when unknown or already revoked.
     pub fn revoke_grant(&self, grant_id: &str) -> bool {
         let now = self.clock.now_ms();

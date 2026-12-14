@@ -60,6 +60,9 @@ struct Script {
     default: Mutex<Act>,
     named: Mutex<HashMap<String, Act>>,
     seen: Mutex<Vec<Value>>,
+    /// `ui.oauth.rebind` prompts this window received, and whether it approves them.
+    rebinds: Mutex<Vec<Value>>,
+    rebind_approves: std::sync::atomic::AtomicBool,
 }
 
 impl Script {
@@ -68,7 +71,15 @@ impl Script {
             default: Mutex::new(a),
             named: Mutex::default(),
             seen: Mutex::default(),
+            rebinds: Mutex::default(),
+            rebind_approves: std::sync::atomic::AtomicBool::new(false),
         })
+    }
+    fn approve_rebinds(&self, yes: bool) {
+        self.rebind_approves.store(yes, Ordering::SeqCst);
+    }
+    fn rebinds(&self) -> Vec<Value> {
+        self.rebinds.lock().unwrap().clone()
     }
     fn set(&self, a: Act) {
         *self.default.lock().unwrap() = a;
@@ -99,6 +110,14 @@ fn window(script: Arc<Script>) -> Responder {
                 .cloned()
                 .unwrap_or_else(|| script.default.lock().unwrap().clone());
             answer(&act, &e.payload).map(Ok)
+        }
+        Some("ui.oauth.rebind") => {
+            script.rebinds.lock().unwrap().push(e.payload.clone());
+            Some(Ok(json!({
+                "requestId": e.payload["requestId"],
+                "decisionToken": e.payload["decisionToken"],
+                "approve": script.rebind_approves.load(Ordering::SeqCst),
+            })))
         }
         Some("host.exec") => Some(Ok(json!({
             "content": [{"type": "text", "text": "ok"}],
@@ -1039,6 +1058,134 @@ async fn consent_after_a_workspace_switch_is_denied_and_grants_stay_bound() {
         .call(&t.access, "read_file", json!({"path": "a.txt"}))
         .await;
     let v: Value = r.json().await.unwrap();
+    assert_eq!(v["result"]["isError"], false, "{v}");
+    e.g.shutdown().await;
+}
+
+/// Moves the active workspace from the env's window to a second window on another folder.
+async fn switch_to_b(e: &Env, script: Arc<Script>) -> Client {
+    let lease = e.g.hub.lease().unwrap();
+    let r =
+        e.w.request(
+            "coordinator.deactivate",
+            json!({"generation": lease.generation}),
+        )
+        .await;
+    assert!(r.error.is_none(), "{:?}", r.error);
+    let wb = Client::connect(&e.dir, "wb", window(script)).await;
+    wb.register("/proj/b").await;
+    assert!(wb.activate().await.error.is_none());
+    wb
+}
+
+async fn read_code(e: &Env, access: &str) -> Value {
+    let r = e.call(access, "read_file", json!({"path": "a.txt"})).await;
+    let v: Value = r.json().await.unwrap();
+    v
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn a_grant_follows_the_owner_to_another_workspace_only_after_the_owner_approves() {
+    let e = env("oauth-rebind-yes", &["read"], Act::Approve(vec!["read"])).await;
+    let t = connect_client(&e, "Mover", "read").await;
+    assert_eq!(
+        e.call(&t.access, "workspace_info", json!({}))
+            .await
+            .status(),
+        200
+    );
+    let wb_script = Script::new(Act::Approve(vec!["read"]));
+    wb_script.approve_rebinds(true);
+    let wb = switch_to_b(&e, wb_script.clone()).await;
+    let a_before = e.w.exec_seen.load(Ordering::Relaxed);
+    // The call that finds the grant bound elsewhere is refused, and says what to do.
+    let v = read_code(&e, &t.access).await;
+    assert_eq!(
+        v["result"]["structuredContent"]["error"]["code"], "WorkspaceChanged",
+        "{v}"
+    );
+    assert!(
+        v["result"]["structuredContent"]["error"]["message"]
+            .as_str()
+            .unwrap_or("")
+            .contains("approve moving it"),
+        "{v}"
+    );
+    // The owner's window is asked once, with what the owner needs to decide and no way to widen the grant.
+    eventually_async(|| !wb_script.rebinds().is_empty(), "rebind prompt").await;
+    let asked = wb_script.rebinds();
+    assert_eq!(asked.len(), 1, "{asked:?}");
+    let p = &asked[0];
+    assert_eq!(p["client"]["display"], "Mover");
+    assert_eq!(p["scopes"], json!(["read"]));
+    assert_ne!(p["fromWorkspace"], p["workspaceIdentity"], "{p}");
+    assert!(p["generation"].as_i64().unwrap_or(0) > 0);
+    // Once approved the same grant works on B (its scopes and token are unchanged), and A saw nothing.
+    let mut ok = false;
+    for _ in 0..50 {
+        let v = read_code(&e, &t.access).await;
+        if v["result"]["isError"] == false {
+            ok = true;
+            break;
+        }
+        tokio::time::sleep(Duration::from_millis(100)).await;
+    }
+    assert!(ok, "the grant never followed the owner");
+    assert!(wb.exec_seen.load(Ordering::Relaxed) >= 1);
+    assert_eq!(e.w.exec_seen.load(Ordering::Relaxed), a_before);
+    // It is not asked about again, and a write the grant never had is still refused.
+    assert_eq!(wb_script.rebinds().len(), 1);
+    let w = e
+        .call(
+            &t.access,
+            "write_file",
+            json!({"path": "a.txt", "content": "x"}),
+        )
+        .await;
+    assert!(w.status() == 403 || w.json::<Value>().await.unwrap()["result"]["isError"] == true);
+    e.g.shutdown().await;
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn a_denied_or_repeated_rebind_prompt_keeps_the_grant_on_its_workspace() {
+    let e = env("oauth-rebind-no", &["read"], Act::Approve(vec!["read"])).await;
+    let t = connect_client(&e, "Stayer", "read").await;
+    let wb_script = Script::new(Act::Approve(vec!["read"]));
+    wb_script.approve_rebinds(false);
+    let wb = switch_to_b(&e, wb_script.clone()).await;
+    for _ in 0..3 {
+        let v = read_code(&e, &t.access).await;
+        assert_eq!(
+            v["result"]["structuredContent"]["error"]["code"], "WorkspaceChanged",
+            "{v}"
+        );
+        tokio::time::sleep(Duration::from_millis(150)).await;
+    }
+    eventually_async(|| !wb_script.rebinds().is_empty(), "rebind prompt").await;
+    tokio::time::sleep(Duration::from_millis(300)).await;
+    assert_eq!(
+        wb_script.rebinds().len(),
+        1,
+        "a denied grant is not asked about again at once"
+    );
+    assert_eq!(
+        wb.exec_seen.load(Ordering::Relaxed),
+        0,
+        "B never saw a call"
+    );
+    // Back on A the grant still works: nothing about it changed.
+    let lease = e.g.hub.lease().unwrap();
+    assert!(
+        wb.request(
+            "coordinator.deactivate",
+            json!({"generation": lease.generation})
+        )
+        .await
+        .error
+        .is_none()
+    );
+    assert!(e.w.activate().await.error.is_none());
+    let v = read_code(&e, &t.access).await;
     assert_eq!(v["result"]["isError"], false, "{v}");
     e.g.shutdown().await;
 }

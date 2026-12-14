@@ -82,7 +82,13 @@ impl HubBackend {
             return Err(ProtocolError::new(ErrorCode::NotActive, msg));
         };
         if ctx.transport == "oauth" {
-            self.hub.check_oauth_workspace(&ctx.caller, &workspace)?;
+            if let Err(e) = self.hub.check_oauth_workspace(&ctx.caller, &workspace) {
+                // The grant stays bound to the workspace it was approved for; the owner may move it to this one.
+                if let Some(m) = self.hub.oauth_manager() {
+                    m.request_rebind(&ctx.caller);
+                }
+                return Err(e);
+            }
         }
         let now = now_ms();
         let mut args = args;

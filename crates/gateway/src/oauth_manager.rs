@@ -25,6 +25,12 @@ const ALLOWED_SCOPES: [&str; 5] = ["read", "write", "execute", "network", "contr
 const MAX_TEST_BODY: usize = 64 * 1024;
 /// Pages of grants walked when counting (200 per page).
 const MAX_GRANT_PAGES: usize = 50;
+/// How long the owner has to answer a request to move a grant to the active workspace.
+const REBIND_TTL_MS: i64 = 120_000;
+/// After a request that was denied, unanswered or failed, the same grant is not asked about again for this long.
+const REBIND_QUIET_MS: i64 = 60_000;
+/// Requests to move grants that may wait for an answer at once (other grants are refused until one settles).
+const MAX_PENDING_REBINDS: usize = 8;
 
 fn bad(m: &str) -> ProtocolError {
     ProtocolError::new(ErrorCode::InvalidRequest, m)
@@ -207,12 +213,20 @@ struct Mstate {
     self_test: Option<(i64, bool)>,
 }
 
+/// Grants whose move to the active workspace is waiting for the owner, and grants asked recently without an approval.
+#[derive(Default)]
+struct Rebinds {
+    pending: std::collections::HashSet<String>,
+    quiet: std::collections::HashMap<String, i64>,
+}
+
 /// Owns the OAuth origin and its database.
 pub struct OAuthManager {
     hub: Weak<Hub>,
     mcp: Arc<McpServer>,
     dir: PathBuf,
     bindings: Bindings,
+    rebinds: Mutex<Rebinds>,
     gate: tokio::sync::Mutex<()>,
     st: Mutex<Mstate>,
 }
@@ -287,6 +301,7 @@ impl OAuthManager {
             mcp,
             dir,
             bindings: Bindings::default(),
+            rebinds: Mutex::new(Rebinds::default()),
             gate: tokio::sync::Mutex::new(()),
             st: Mutex::new(Mstate {
                 cfg,
@@ -320,6 +335,143 @@ impl OAuthManager {
     /// Workspace identity the grant behind `principal` was approved for.
     pub fn grant_workspace(&self, principal: &str) -> Option<String> {
         self.bindings.get(principal)
+    }
+
+    /// A client whose grant is bound to another workspace just called a tool. Asks the owner, in the window that holds
+    /// the active workspace, whether the grant may follow the owner there. Never blocks the caller (which is refused
+    /// either way); one request per grant at a time, and a denied or unanswered one is not repeated for a while.
+    pub fn request_rebind(self: &Arc<Self>, principal: &str) {
+        let Ok(rt) = tokio::runtime::Handle::try_current() else {
+            return;
+        };
+        {
+            let mut r = self
+                .rebinds
+                .lock()
+                .unwrap_or_else(std::sync::PoisonError::into_inner);
+            let now = now_ms();
+            r.quiet.retain(|_, until| *until > now);
+            if r.pending.contains(principal)
+                || r.quiet.contains_key(principal)
+                || r.pending.len() >= MAX_PENDING_REBINDS
+            {
+                return;
+            }
+            r.pending.insert(principal.to_owned());
+        }
+        let me = Arc::clone(self);
+        let principal = principal.to_owned();
+        rt.spawn(async move {
+            let approved = me.run_rebind(&principal).await;
+            let mut r = me
+                .rebinds
+                .lock()
+                .unwrap_or_else(std::sync::PoisonError::into_inner);
+            r.pending.remove(&principal);
+            if !approved {
+                if r.quiet.len() >= 256 {
+                    r.quiet.clear();
+                }
+                r.quiet.insert(principal, now_ms() + REBIND_QUIET_MS);
+            }
+        });
+    }
+
+    /// The prompt itself. True only when the owner approved this exact activation and the grant was moved.
+    async fn run_rebind(&self, principal: &str) -> bool {
+        let Some(hub) = self.hub.upgrade() else {
+            return false;
+        };
+        let Ok(server) = self.server() else {
+            return false;
+        };
+        let active = |hub: &Hub| {
+            let lease = hub.lease().ok()?;
+            match (lease.state, lease.window_id, lease.workspace_identity) {
+                (codemcp_coordinator::State::Active, Some(w), Some(i)) => {
+                    Some((w, i, lease.generation))
+                }
+                _ => None,
+            }
+        };
+        let Some((window, identity, generation)) = active(&hub) else {
+            return false;
+        };
+        let find = || {
+            all_grants(&server).into_iter().find(|g| {
+                g.status == GrantStatus::Active
+                    && server.principal_id(&g.client_id, &g.id) == principal
+            })
+        };
+        let Some(grant) = find() else {
+            return false;
+        };
+        if grant
+            .workspace
+            .as_ref()
+            .is_some_and(|w| w.identity == identity)
+        {
+            return false;
+        }
+        let (Ok(request_id), Ok(token)) = (
+            crate::endpoint::random_token(),
+            crate::endpoint::random_token(),
+        ) else {
+            return false;
+        };
+        let expires = now_ms() + REBIND_TTL_MS;
+        let (identity_kind, host) = match &grant.identity {
+            ClientIdentity::CimdVerifiedDocument { host } => ("cimd", Some(host.clone())),
+            ClientIdentity::DynamicUnverified => ("dynamic", None),
+            ClientIdentity::Known(_) => ("known", None),
+        };
+        let payload = json!({
+            "requestId": request_id,
+            "decisionToken": token,
+            "client": {"display": grant.client_display, "id": grant.client_id, "identity": identity_kind, "host": host},
+            "scopes": grant.scopes,
+            "fromWorkspace": grant.workspace.as_ref().map(|w| w.identity.clone()),
+            "workspaceIdentity": identity,
+            "generation": generation,
+            "expiresAtUnixMs": expires,
+        });
+        let Ok(answer) = hub
+            .request_window(
+                &window,
+                "ui.oauth.rebind",
+                payload,
+                Duration::from_millis(u64::try_from(REBIND_TTL_MS).unwrap_or(1)),
+            )
+            .await
+        else {
+            return false;
+        };
+        if answer["requestId"] != json!(request_id)
+            || answer["decisionToken"] != json!(token)
+            || answer["approve"] != json!(true)
+        {
+            return false;
+        }
+        // The owner approved one exact activation and one exact grant: if either moved on while the prompt was open,
+        // the answer is for something that no longer exists.
+        if active(&hub) != Some((window, identity.clone(), generation)) {
+            return false;
+        }
+        let Some(current) = find() else {
+            return false;
+        };
+        if current.workspace != grant.workspace || current.scopes != grant.scopes {
+            return false;
+        }
+        let binding = WorkspaceBinding {
+            identity: identity.clone(),
+            generation: u64::try_from(generation).unwrap_or(0),
+        };
+        if !server.rebind_grant(&grant.id, &binding) {
+            return false;
+        }
+        self.bindings.set(principal, Some(&identity));
+        true
     }
 
     /// True when the public address is chosen by CodeMCP (the Named Tunnel, else a Quick Tunnel) rather than typed in.

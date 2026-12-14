@@ -14,12 +14,13 @@ import { registerApprovalPreviews } from "./approval-preview-vscode.js";
 import { registerHelpGuides } from "./help-guides.js";
 import { approvalInfo, parseManagedAgent, type ManagedConfig } from "./managed.js";
 import { OAuthConsent } from "./oauth-consent.js";
+import { OAuthRebind } from "./oauth-rebind.js";
 import { parseChanged, TelegramClient } from "./telegram.js";
 import { TELEGRAM_TOKEN_SECRET, TelegramCredential } from "./telegram-credential.js";
 import { PairingFeed } from "./telegram-pairing.js";
 import { TelegramReview } from "./telegram-review.js";
 import { vscodeReviewUi } from "./telegram-vscode.js";
-import { vscodeConsentUi } from "./oauth-vscode.js";
+import { vscodeConsentUi, vscodeRebindUi } from "./oauth-vscode.js";
 import { deactivateFlow, reconcileFlow, stopEligibleAndDeactivate } from "./operations-flow.js";
 import { BridgeClient } from "./bridge.js";
 import { aboutFacts, IDENTITY } from "./build.js";
@@ -151,7 +152,7 @@ export async function activateUi(context: vscode.ExtensionContext, workspace: Wo
   const previews = new SnapshotRegistry();
   context.subscriptions.push(registerApprovalPreviews(previews), registerHelpGuides());
   const hooks: { facts?: () => void } = {};
-  const oauth: { consent?: OAuthConsent } = {};
+  const oauth: { consent?: OAuthConsent; rebind?: OAuthRebind } = {};
   const coordination = new Coordination({
     windowInstanceId,
     editor: vscode.env.appName,
@@ -166,6 +167,10 @@ export async function activateUi(context: vscode.ExtensionContext, workspace: Wo
       if (!oauth.consent) throw new ProtocolError("ApprovalDenied", "OAuth consent is not ready");
       return { ...(await oauth.consent.present(payload)) };
     },
+    oauthRebind: async (payload) => {
+      if (!oauth.rebind) throw new ProtocolError("ApprovalDenied", "OAuth is not ready");
+      return { ...(await oauth.rebind.present(payload)) };
+    },
     log,
   });
   // The capability bridge of eval cells asks the gateway over this window's own connection (never a command others can call).
@@ -173,6 +178,13 @@ export async function activateUi(context: vscode.ExtensionContext, workspace: Wo
   oauth.consent = new OAuthConsent({
     now: () => Date.now(),
     ui: vscodeConsentUi(context.extensionUri),
+    current: (req) => { const l = coordination.heldLease(); return l !== undefined && l.generation === req.generation && l.workspaceIdentity === req.workspaceIdentity; },
+    where: () => ({ workspace: vscode.workspace.name ?? tr("(no folder)"), remote: vscode.env.remoteName ? tr("remote: {0}", vscode.env.remoteName) : tr("local") }),
+    log,
+  });
+  oauth.rebind = new OAuthRebind({
+    now: () => Date.now(),
+    ui: vscodeRebindUi(context.extensionUri),
     current: (req) => { const l = coordination.heldLease(); return l !== undefined && l.generation === req.generation && l.workspaceIdentity === req.workspaceIdentity; },
     where: () => ({ workspace: vscode.workspace.name ?? tr("(no folder)"), remote: vscode.env.remoteName ? tr("remote: {0}", vscode.env.remoteName) : tr("local") }),
     log,
@@ -446,7 +458,7 @@ export async function activateUi(context: vscode.ExtensionContext, workspace: Wo
     panels.refresh();
     bar.update(snapshot(), panels.statusLines());
     // Nothing may stay open on screen for a host or a lease that is gone: the queue answers every pending request Deny.
-    if (rt.snapshot().companion.state !== "connected" || !coordination.heldLease()) { approvals.current?.cancelAll(); oauth.consent?.cancelAll("host or lease lost"); }
+    if (rt.snapshot().companion.state !== "connected" || !coordination.heldLease()) { approvals.current?.cancelAll(); oauth.consent?.cancelAll("host or lease lost"); oauth.rebind?.cancelAll("host or lease lost"); }
     void vscode.commands.executeCommand("setContext", "codemcp.holdsLease", coordination.view().role === "holder");
     void vscode.commands.executeCommand("setContext", "codemcp.blocked", coordination.view().state === "blocked");
     void vscode.commands.executeCommand("setContext", "codemcp.localHttpOn", localHttp.view().enabled);

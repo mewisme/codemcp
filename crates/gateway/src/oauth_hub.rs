@@ -165,7 +165,7 @@ impl Hub {
         } else {
             Err(ProtocolError::new(
                 ErrorCode::WorkspaceChanged,
-                "this connection was approved for another workspace; reconnect it from the client",
+                "this connection was approved for another workspace; approve moving it to this workspace in VS Code, then retry",
             ))
         }
     }

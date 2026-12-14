@@ -18,6 +18,8 @@ export interface CoordinationDeps {
   withdraw?(approvalId: string): boolean;
   /** Answers a gateway OAuth consent request (`ui.oauth.consent`); absent in a window that cannot show one (the request then fails, which is a denial). */
   oauthConsent?(payload: unknown): Promise<Record<string, unknown>>;
+  /** Answers a gateway request to move an OAuth grant to the active workspace (`ui.oauth.rebind`); absent in a window that cannot show one (a denial). */
+  oauthRebind?(payload: unknown): Promise<Record<string, unknown>>;
   /** The editor's Integrated Browser, for gateway requests (`browser.integrated.*`). */
   browser?: {
     probe(): { supported: boolean; verified: boolean; reason?: string };
@@ -124,6 +126,8 @@ export class Coordination {
     if (withdraw) client.handle("ui.approve.withdraw", (p) => Promise.resolve({ withdrawn: typeof p["approvalId"] === "string" && withdraw(p["approvalId"]) }));
     const consent = this.d.oauthConsent;
     if (consent) client.handle("ui.oauth.consent", (p) => consent(p));
+    const rebind = this.d.oauthRebind;
+    if (rebind) client.handle("ui.oauth.rebind", (p) => rebind(p));
     const browser = this.d.browser;
     if (browser) {
       // The gateway asks the window that owns a request for the editor's browser. Failures keep their (sanitized) reason.

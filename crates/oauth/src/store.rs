@@ -586,6 +586,28 @@ impl Store {
         Ok(row)
     }
 
+    /// Binds a live grant to another workspace; its scopes, tokens and expiry are untouched. False when the grant is
+    /// unknown, revoked or expired.
+    pub(crate) fn rebind_grant(
+        &self,
+        id: &str,
+        w: &WorkspaceBinding,
+        now: i64,
+    ) -> Result<bool, StoreError> {
+        let conn = self.lock();
+        let n = conn.execute(
+            "UPDATE grants SET workspace_identity = ?1, workspace_generation = ?2 \
+             WHERE id = ?3 AND revoked_ms IS NULL AND expires_ms > ?4",
+            params![
+                w.identity,
+                i64::try_from(w.generation).unwrap_or(i64::MAX),
+                id,
+                now
+            ],
+        )?;
+        Ok(n > 0)
+    }
+
     /// Revokes one grant and all its tokens. False when unknown or already revoked.
     pub(crate) fn revoke_grant(&self, id: &str, now: i64) -> Result<bool, StoreError> {
         let mut conn = self.lock();

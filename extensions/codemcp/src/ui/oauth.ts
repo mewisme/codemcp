@@ -80,6 +80,25 @@ export interface ConsentRequest {
   expiresAtUnixMs: number;
 }
 
+/**
+ * The gateway asks whether a grant that was approved for another workspace may follow the owner to the one that is active now
+ * (`ui.oauth.rebind`). Nothing about the grant changes except that workspace. `decisionToken` is returned verbatim and shown nowhere.
+ */
+export interface RebindRequest {
+  requestId: string;
+  decisionToken: string;
+  client: { display: string; id: string; identity: ClientIdentity; host: string };
+  scopes: string[];
+  /** Identity of the workspace the grant was approved for; empty when it had none. */
+  fromWorkspace: string;
+  workspaceIdentity: string;
+  generation: number;
+  expiresAtUnixMs: number;
+}
+
+/** What the editor answers `ui.oauth.rebind` with. Any failure to decide is `approve: false`. */
+export interface RebindAnswer { requestId: string; decisionToken: string; approve: boolean }
+
 /** What the editor answers `ui.oauth.consent` with. Any failure to decide is `approve: false` with no scopes. */
 export interface ConsentAnswer { consentId: string; decisionToken: string; approve: boolean; scopes: string[] }
 
@@ -268,6 +287,35 @@ export function parseConsentRequest(raw: unknown): ConsentRequest {
     };
   } catch (e) {
     if (e instanceof Bad) throw new ProtocolError("InvalidRequest", `malformed OAuth consent request (${e.message})`);
+    throw e;
+  }
+}
+
+/** Strict parse of the gateway's `ui.oauth.rebind` payload. Throws `InvalidRequest`: a request the editor cannot read is never shown and is answered Deny. */
+export function parseRebindRequest(raw: unknown): RebindRequest {
+  try {
+    const o = record(raw, "rebind");
+    const c = record(field(o, "client"), "client");
+    const opaque = (v: unknown, what: string): string => { const s = str(v, 256, what); if (!OPAQUE.test(s)) return bad(what); return s; };
+    const workspaceIdentity = str(field(o, "workspaceIdentity"), 128, "workspaceIdentity");
+    if (workspaceIdentity === "") return bad("workspaceIdentity");
+    return {
+      requestId: opaque(field(o, "requestId"), "requestId"),
+      decisionToken: opaque(field(o, "decisionToken"), "decisionToken"),
+      client: {
+        display: str(field(c, "display"), 300, "client.display"),
+        id: str(field(c, "id"), 2048, "client.id"),
+        identity: oneOf(field(c, "identity"), CLIENT_IDENTITIES, "client.identity"),
+        host: optStr(field(c, "host"), 253, "client.host"),
+      },
+      scopes: scopes(field(o, "scopes"), "scopes"),
+      fromWorkspace: optStr(field(o, "fromWorkspace"), 128, "fromWorkspace"),
+      workspaceIdentity,
+      generation: count(field(o, "generation"), "generation"),
+      expiresAtUnixMs: time(field(o, "expiresAtUnixMs"), "expiresAtUnixMs"),
+    };
+  } catch (e) {
+    if (e instanceof Bad) throw new ProtocolError("InvalidRequest", `malformed OAuth rebind request (${e.message})`);
     throw e;
   }
 }
