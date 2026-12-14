@@ -974,7 +974,6 @@ dependencies = [
  "uucore",
  "windows-sys 0.61.2",
  "xutf",
- "xxhash-rust",
  "zstd",
 ]
 
