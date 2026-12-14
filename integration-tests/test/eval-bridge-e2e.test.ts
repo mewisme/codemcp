@@ -101,8 +101,14 @@ async function window(env: NodeJS.ProcessEnv): Promise<Win> {
   // The same wiring the extension does at start-up: the host's cells reach the gateway over this window's own connection.
   host.attachGateway({ request: (m, p, t) => w.co.request(m, p, t) });
   const sup = new GatewaySupervisor({ stateDir: () => resolveStateDir(BIN, env), gatewayBinary: BIN, identity: ID, windowInstanceId: id, editor: "test", env, sleep: (ms) => sleep(Math.min(ms, 60)) });
-  sup.onAttached((c) => void w.co.attach(c, c.helloInfo.snapshot));
+  let attached: Promise<void> | undefined;
+  sup.onAttached((c) => {
+    attached = w.co.attach(c, c.helloInfo.snapshot);
+    void attached.catch(() => undefined);
+  });
   await sup.start();
+  if (!attached) throw new Error("gateway did not attach");
+  await attached;
   await w.co.setHostConnected(true);
   await until(() => w.co.view().state !== "unknown", "initial snapshot");
   cleanup.push(() => sup.stop());
