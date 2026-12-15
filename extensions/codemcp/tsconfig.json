@@ -8,11 +8,13 @@
       "vscode"
     ],
     "noEmit": false,
-    "emitDeclarationOnly": true
+    "emitDeclarationOnly": true,
+    "resolveJsonModule": true
   },
   "include": [
     "src",
-    "test"
+    "test",
+    "l10n/*.json"
   ],
   "references": [
     {

@@ -1,7 +1,28 @@
+import { readFileSync } from "node:fs";
 import { resolve } from "node:path";
 import tailwindcss from "@tailwindcss/vite";
 import react from "@vitejs/plugin-react";
-import { defineConfig } from "vite";
+import { defineConfig, type Plugin } from "vite";
+
+// The pages get the `web.*` messages only: `l10n/<lang>.json` is the catalog of the host too, which a page never needs.
+const CATALOG = /(^|[\\/])l10n[\\/](en|vi)\.json$/;
+function webCatalog(): Plugin {
+  return {
+    name: "codemcp-web-catalog",
+    enforce: "pre",
+    resolveId(source) {
+      const m = CATALOG.exec(source);
+      return m ? `\0codemcp-catalog:${m[2]}` : undefined;
+    },
+    load(id) {
+      if (!id.startsWith("\0codemcp-catalog:")) return undefined;
+      const file = resolve(import.meta.dirname, "l10n", `${id.slice("\0codemcp-catalog:".length)}.json`);
+      this.addWatchFile(file);
+      const all = JSON.parse(readFileSync(file, "utf8")) as Record<string, string>;
+      return `export default ${JSON.stringify(Object.fromEntries(Object.entries(all).filter(([k]) => k.startsWith("web."))))};`;
+    },
+  };
+}
 
 // The Webview pages are static, offline and loaded through webview.asWebviewUri (relative base, no dev server at runtime).
 // One build per entry (CODEMCP_ENTRY): each page is a single script with no shared chunks, so the strict CSP
@@ -17,7 +38,7 @@ if (input === undefined) throw new Error(`unknown CODEMCP_ENTRY ${entry}`);
 export default defineConfig({
   root: import.meta.dirname,
   base: "./",
-  plugins: [react(), tailwindcss()],
+  plugins: [webCatalog(), react(), tailwindcss()],
   resolve: { alias: { "@": resolve(import.meta.dirname, "src") } },
   build: {
     outDir: resolve(import.meta.dirname, "dist", "app"),

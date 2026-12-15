@@ -99,5 +99,7 @@ host suite and not only vitest.
 - Adding a tool: `ToolDef` in `crates/gateway/src/tools.rs` (the category decides approval), summary and grant rules in
   `governance.rs`, the implementation in `extensions/codemcp/src/workspace/catalog.ts` with the same category (a parity test
   fails on drift), and an entry in [tools](../reference/tools.md).
-- User-visible text goes through `tr("English literal")`; every literal needs a Vietnamese entry in
-  `extensions/codemcp/l10n/bundle.l10n.vi.json`, and `node scripts/check-l10n.mjs` must pass.
+- User-visible text goes through `t("area.scope.slug", { name })` (keys of `extensions/codemcp/l10n/en.json`, flat and dotted;
+  `web.*` for the Webview pages); every key needs an English and a Vietnamese entry in `l10n/en.json` and `l10n/vi.json`.
+  Plurals use `_one`/`_other` keys called with `count`. Run `node scripts/check-l10n.mjs --write` after editing a catalog
+  (it sorts them and regenerates `src/i18n-messages.gen.ts`), and `node scripts/check-l10n.mjs` must pass.

@@ -1,37 +1,48 @@
-// Localization of everything the extension shows. English is the source language: the English sentence IS the message key,
-// so a missing translation falls back to readable English and `tr("...")` reads the same in code, tests and logs.
-// VS Code picks the language (Configure Display Language); `l10n/bundle.l10n.<lang>.json` holds the translations and
-// `package.nls.<lang>.json` the manifest strings (commands, views, settings). This module never imports `vscode`, so it also
-// runs in unit tests (where no translator is installed and English is returned).
-export type Arg = string | number | boolean;
-type Translator = (message: string, ...args: Arg[]) => string;
+// Localization of everything the extension host shows: `t("area.scope.slug", { name })`. The messages live in `l10n/en.json` (source)
+// and `l10n/vi.json`, both bundled into the extension, so a language never needs a file read; `src/i18n-core.ts` explains the
+// message format (named placeholders, plural suffixes, fallback to English). Keys prefixed `web.` belong to the Webview pages
+// (`src/lib/i18n.ts`) and are not available here. This module never imports `vscode`, so it also runs in unit tests, where no language
+// is selected and English is returned.
+import en from "../l10n/en.json";
+import vi from "../l10n/vi.json";
+import { createTranslator, parseCatalog, pickLanguage, type Catalog, type Translate } from "./i18n-core.js";
+import type { Messages } from "./i18n-messages.gen.js";
 
-let translator: Translator | undefined;
-let bundle: Readonly<Record<string, string>> = {};
+export type { Arg, Catalog, Params } from "./i18n-core.js";
+/** A message key of the host. */
+export type Key = Exclude<keyof Messages, `web.${string}`>;
 
-/** Installs VS Code's translator and the loaded bundle (empty for English). Called once from `activate`. */
-export function installL10n(t: Translator, loaded: Readonly<Record<string, string>> | undefined): void {
-  translator = t;
-  bundle = loaded ?? {};
+/** The languages that have a catalog; the first is the source language. */
+export const LANGUAGES = ["en", "vi"] as const;
+export type Language = (typeof LANGUAGES)[number];
+
+const CATALOGS: Readonly<Record<Language, Catalog>> = { en: parseCatalog(en), vi: parseCatalog(vi) };
+
+const make = (lang: Language): Translate => createTranslator({ lang, catalog: CATALOGS[lang], fallback: CATALOGS.en });
+
+let language: Language = "en";
+let translate: Translate = make(language);
+
+/** The catalog of a language (read-only), for tools and tests. */
+export const catalogOf = (lang: Language): Catalog => CATALOGS[lang];
+
+/** Selects the language of a BCP 47 tag (`vi`, `vi-VN`); a language without a catalog selects English. Returns the language in use. */
+export function setLanguage(tag: string | undefined): Language {
+  language = pickLanguage(tag, LANGUAGES) as Language;
+  translate = make(language);
+  return language;
 }
 
-/** Test hook: back to plain English. */
+/** The language `t` answers in. */
+export const currentLanguage = (): Language => language;
+
+/** Test hook: back to English. */
 export function resetL10n(): void {
-  translator = undefined;
-  bundle = {};
+  setLanguage("en");
 }
 
-/** Replaces `{0}`, `{1}` … by the arguments; an unknown index is left as written. */
-export function format(message: string, args: readonly Arg[]): string {
-  return args.length === 0 ? message : message.replace(/\{(\d+)\}/g, (m, i: string) => (Number(i) < args.length ? String(args[Number(i)]) : m));
-}
-
-/** Translates an English message. Placeholders are `{0}`, `{1}`; the message must be a plain string literal (checked by the l10n test). */
-export function tr(message: string, ...args: Arg[]): string {
-  return translator !== undefined ? translator(message, ...args) : format(message, args);
-}
-
-/** The translation table of the current language as JSON that is safe inside a `<script>` element (no `<`, so no `</script>`). */
-export function bundleJson(): string {
-  return JSON.stringify(bundle).replace(/</g, "\\u003c");
+/** Translates a message of the host. The key must be a string literal (checked by `scripts/check-l10n.mjs`); a message with a
+ * plural form takes a numeric `count`. */
+export function t<K extends Key>(key: K, ...params: Messages[K] extends undefined ? [] : [params: Messages[K]]): string {
+  return translate(key, params[0] as Parameters<Translate>[1]);
 }

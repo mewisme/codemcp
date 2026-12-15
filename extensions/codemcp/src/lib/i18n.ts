@@ -1,13 +1,20 @@
-// The page's translator. The extension host embeds the translation table of the editor's display language as JSON in the page
-// (`<script type="application/json" id="l10n">`); a message without an entry is shown in English, which is also the message key.
-let table: Record<string, string> = {};
-try {
-  const raw = document.getElementById("l10n")?.textContent;
-  if (raw) table = JSON.parse(raw) as Record<string, string>;
-} catch { /* a damaged table only means English */ }
+// The page's translator: `t("web.scope.slug", { name })`. Both catalogs (`l10n/en.json`, `l10n/vi.json`) are bundled into the page,
+// reduced to the `web.` keys by the build (vite.config.mts), and the language is the one the host put on `<html lang>`. See
+// `src/i18n-core.ts` for the message format.
+import en from "../../l10n/en.json";
+import vi from "../../l10n/vi.json";
+import { createTranslator, parseCatalog, pickLanguage, type Catalog, type Translate } from "../i18n-core.js";
+import type { Messages } from "../i18n-messages.gen.js";
 
-/** Translates an English message; `{0}`, `{1}` are replaced by the arguments. The message must be a plain string literal. */
-export function tr(message: string, ...args: (string | number | boolean)[]): string {
-  const m = Object.prototype.hasOwnProperty.call(table, message) ? table[message]! : message;
-  return args.length === 0 ? m : m.replace(/\{(\d+)\}/g, (x, i: string) => (Number(i) < args.length ? String(args[Number(i)]) : x));
+/** A message key of the Webview pages. */
+export type WebKey = Extract<keyof Messages, `web.${string}`>;
+
+const CATALOGS: Readonly<Record<string, Catalog>> = { en: parseCatalog(en), vi: parseCatalog(vi) };
+const lang = pickLanguage(typeof document === "undefined" ? undefined : document.documentElement.lang, Object.keys(CATALOGS));
+const translate: Translate = createTranslator({ lang, catalog: CATALOGS[lang] ?? {}, fallback: CATALOGS["en"] ?? {} });
+
+/** Translates a message of the page. The key must be a string literal (checked by `scripts/check-l10n.mjs`); a message with a
+ * plural form takes a numeric `count`. */
+export function t<K extends WebKey>(key: K, ...params: Messages[K] extends undefined ? [] : [params: Messages[K]]): string {
+  return translate(key, params[0] as Parameters<Translate>[1]);
 }
