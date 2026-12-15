@@ -2,7 +2,7 @@
 
 **Language:** English · [Tiếng Việt](../vi/guides/activity-and-call-history.md).
 
-![Activity in the Control Center: live call list, filters, capture settings and the details of a selected call](../images/activity-call-history-dark.png)
+![Activity in the Control Center: capture settings, filters and the live call list](../images/activity-call-history-dark.png)
 
 **Control Center → Tools & Data → Activity** is the record of what AI clients did through CodeMCP: who called which tool, with what input, what CodeMCP returned, what approval was involved and when. It is a *local, private* record for you. No MCP client, remote caller, managed agent or `eval` cell can read, change, export or clear it, in any permission mode including Full Control (the `trace.*` requests exist only on the authenticated window connection; they are not tools, resources or prompts).
 

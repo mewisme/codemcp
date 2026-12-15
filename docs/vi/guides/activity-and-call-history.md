@@ -2,7 +2,7 @@
 
 **Ngôn ngữ:** [English](../../guides/activity-and-call-history.md) · **Tiếng Việt**.
 
-![Activity trong Control Center: danh sách cuộc gọi, bộ lọc, capture và chi tiết](../../images/activity-call-history-dark.png)
+![Activity trong Control Center: cài đặt capture, bộ lọc và danh sách cuộc gọi trực tiếp](../../images/activity-call-history-dark.png)
 
 **Control Center → Tools & Data → Activity** ghi lại hoạt động của AI client qua CodeMCP: ai gọi tool nào, input, kết quả CodeMCP trả về, approval và thời điểm. Đây là dữ liệu **riêng tư, lưu cục bộ** do bạn kiểm soát. Không MCP client, remote caller, managed agent hay cell `eval` nào có thể đọc, thay đổi, export hoặc xóa lịch sử này — kể cả ở permission mode Full Control. `trace.*` chỉ có trên kết nối của VS Code window đã xác thực, **không phải** MCP tool/resource/prompt.
 

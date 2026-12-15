@@ -377,6 +377,9 @@
 .cc-action-group { display: flex; flex-wrap: wrap; align-items: flex-start; gap: 8px; min-width: 0; }
 .cc-action-group [data-slot="button"] { white-space: nowrap; max-width: 100%; }
 .cc-action-group [data-slot="button"] span { white-space: nowrap; }
+/* A row's actions sit beside its text. @container/actions uses inline-size containment, which gives the group no intrinsic width, so
+   a lone button collapsed to its icon; the group takes the width of its buttons and still never exceeds the row. */
+[data-slot="item-actions"] .cc-action-group { container-type: normal; width: max-content; max-width: 100%; }
 /* Facts use the same semantic table component and table style as diagnostics. */
 .cc-terms { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 250px), 1fr)); gap: 12px; margin: 14px 0 24px; }
 .cc-term { min-width: 0; padding: 14px 16px; border: 1px solid var(--cc-line); border-radius: var(--cc-radius-sm); background: var(--cc-surface-soft); }
