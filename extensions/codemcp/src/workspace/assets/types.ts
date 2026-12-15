@@ -9,9 +9,9 @@ export type HostTargetKey = string;
 export interface AssetVariant {
   /** Stable id of the build (`linux-x64-baseline`); part of the install path. */
   target: string;
-  /** Exact release asset name. */
+  /** Exact release asset name; `{version}` is replaced by the resolved release's version (for publishers that put it in the file name). */
   assetName: string;
-  /** Top-level directory every archive entry must live in; it is stripped on extraction. */
+  /** Top-level directory every archive entry must live in; it is stripped on extraction. `""` for an archive that has no top-level directory. */
   root: string;
   /** Path of the executable relative to the stripped root. */
   executable: string;
@@ -41,7 +41,13 @@ export interface AssetDefinition {
   lifecycle: "background" | "on-demand";
   maxArchiveBytes: number;
   maxExtractedBytes: number;
+  /** Largest single file in the archive; defaults to `maxExtractedBytes`. */
+  maxEntryBytes?: number;
   maxEntries: number;
+  /** Deepest directory nesting inside the archive (after the root is stripped); default 8. */
+  maxDepth?: number;
+  /** Give files the archive marks executable the owner-execute bit (a program that ships helper binaries and libraries). Everything else stays 0600. */
+  preserveExecutableBits?: boolean;
   smokeTest?: SmokeTestId;
   /** How long a resolved `latest` stays fresh before GitHub is asked again. */
   updateCheckIntervalMs: number;
@@ -87,6 +93,8 @@ export interface InstallRef {
   executable: string;
   executableSize: number;
   executableSha256: string;
+  /** Bytes of everything extracted (a program with many files); absent in installs made before it was recorded. */
+  installBytes?: number;
 }
 
 export interface AssetHandle {
@@ -119,7 +127,7 @@ export interface AssetInstallInfo {
   target: string;
   digest: string;
   installedAt: number;
-  /** Size of the installed program in bytes. */
+  /** Size of the install in bytes (every extracted file; the executable alone for older records). */
   size: number;
 }
 

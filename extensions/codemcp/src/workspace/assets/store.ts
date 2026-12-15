@@ -37,7 +37,8 @@ export function parseRef(v: unknown): InstallRef | undefined {
   const releaseId = n("releaseId"), installedAt = n("installedAt"), size = n("executableSize");
   if (!version || !tag || !target || !digest || !assetName || !dir || !executable || !sha || releaseId === undefined || installedAt === undefined || size === undefined) return undefined;
   if (!SAFE_REL.test(dir) || dir.split("/").includes("..") || !SAFE_REL.test(executable) || executable.split("/").includes("..") || !/^[0-9a-f]{64}$/.test(digest)) return undefined;
-  return { version, tag, releaseId, target, digest, assetName, installedAt, dir, executable, executableSize: size, executableSha256: sha };
+  const bytes = n("installBytes");
+  return { version, tag, releaseId, target, digest, assetName, installedAt, dir, executable, executableSize: size, executableSha256: sha, ...(bytes !== undefined && bytes >= 0 ? { installBytes: bytes } : {}) };
 }
 
 export function parseState(v: unknown): StoredState | undefined {

@@ -109,11 +109,14 @@ export async function lookupRelease(d: AssetDefinition, what: Lookup, policy: Ne
 /** Hosts a download of this definition's assets may touch (the API host is deliberately absent). */
 export const downloadHosts = (): readonly string[] => GITHUB_DOWNLOAD_HOSTS;
 
-/** Stable `a.b.c` comparison; versions come from a validated tag pattern. */
+/** Numeric parts of a version (`1.4.5`, `152.0.4-beta.30`): the digit runs in order, words ignored. Versions come from a validated tag pattern. */
+const numbers = (v: string): number[] => (v.match(/\d+/g) ?? []).map(Number);
+
+/** Stable comparison of validated versions: part by part, a missing part counts as 0. */
 export function compareVersions(a: string, b: string): number {
-  const pa = a.split(".").map(Number);
-  const pb = b.split(".").map(Number);
-  for (let i = 0; i < 3; i++) {
+  const pa = numbers(a);
+  const pb = numbers(b);
+  for (let i = 0; i < Math.max(pa.length, pb.length); i++) {
     const d = (pa[i] ?? 0) - (pb[i] ?? 0);
     if (d !== 0) return d < 0 ? -1 : 1;
   }

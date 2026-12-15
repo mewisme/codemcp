@@ -55,7 +55,23 @@ export const bunSmoke: SmokeTest = async ({ executable, version, signal }) => {
   }
 };
 
-export const SMOKE_TESTS: Readonly<Record<string, SmokeTest>> = { bun: bunSmoke };
+/** Whether a `--version` answer names exactly this release version as one of its words (`...beta.3` is not `...beta.30`). */
+export const namesVersion = (output: string, version: string): boolean => output.trim().split(/\s+/).includes(version);
+
+/**
+ * `camoufox --version` must name the release version (it prints `Camoufox Camoufox 152.0.4-beta.30`). That proves the program starts,
+ * loads its libraries and is the build the release claims; a full launch is the browser runtime's own job.
+ */
+export const camoufoxSmoke: SmokeTest = async ({ executable, version, signal }) => {
+  const dir = await mkdtemp(path.join(os.tmpdir(), "codemcp-smoke-"));
+  try {
+    if (!namesVersion(await run(executable, ["--version"], dir, cleanEnv(dir), signal), version)) throw fail("it reports a different version than the release");
+  } finally {
+    await rm(dir, { recursive: true, force: true }).catch(() => undefined);
+  }
+};
+
+export const SMOKE_TESTS: Readonly<Record<string, SmokeTest>> = { bun: bunSmoke, camoufox: camoufoxSmoke };
 
 export function smokeTestFor(id: SmokeTestId, tests: Readonly<Record<string, SmokeTest>>): SmokeTest {
   const t = tests[id];

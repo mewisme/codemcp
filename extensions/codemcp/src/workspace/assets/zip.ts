@@ -25,12 +25,24 @@ export interface ExtractOptions {
   root: string;
   /** Relative paths (root stripped) that get the executable bit. Everything else is 0600. */
   executables: ReadonlySet<string>;
+  /** Also give the owner-execute bit to every file a Unix archive marks executable (never group/world bits, never setuid). */
+  keepExecutableBit?: boolean;
   signal?: AbortSignal | undefined;
+  /** Called with the bytes written so far and the declared total of all files, at most every few MiB. */
+  onProgress?: ((written: number, total: number) => void) | undefined;
 }
 
 export interface ExtractResult {
   files: string[];
   totalBytes: number;
+}
+
+/** What validating an archive found, without writing anything. */
+export interface ZipInspection {
+  entries: number;
+  files: number;
+  /** Sum of the declared sizes of all files. */
+  declaredBytes: number;
 }
 
 const unsafe = (why: string): AssetError => new AssetError("unsafe_archive", `the archive was refused: ${why}`);
@@ -62,6 +74,8 @@ interface Entry {
   usize: number;
   offset: number;
   nameBytes: Buffer;
+  /** Unix permission bits from a Unix archive; 0 otherwise. */
+  mode: number;
 }
 
 const RESERVED = /^(con|prn|aux|nul|com[1-9]|lpt[1-9])(\..*)?$/i;
@@ -82,7 +96,7 @@ function segmentsOf(name: string, lim: ExtractLimits): string[] {
   return parts;
 }
 
-async function readCentralDirectory(fh: Awaited<ReturnType<typeof open>>, size: number, opts: ExtractOptions): Promise<{ entries: Entry[]; cdOffset: number }> {
+async function readCentralDirectory(fh: Awaited<ReturnType<typeof open>>, size: number, opts: ExtractOptions): Promise<{ entries: Entry[]; cdOffset: number; declared: number }> {
   const lim = opts.limits;
   if (size < 22) throw unsafe("not a zip file");
   const tailLen = Math.min(size, 22 + 0xffff);
@@ -152,7 +166,9 @@ async function readCentralDirectory(fh: Awaited<ReturnType<typeof open>>, size: 
     const slash = name.endsWith("/");
     const host = madeBy >>> 8;
     let dir = slash;
+    let mode = 0;
     if (host === 3) {
+      mode = (attrs >>> 16) & 0o777;
       const type = (attrs >>> 16) & 0o170000;
       if (type === 0o040000) dir = true;
       else if (type === 0o100000 || type === 0) dir = slash;
@@ -163,8 +179,9 @@ async function readCentralDirectory(fh: Awaited<ReturnType<typeof open>>, size: 
       if ((attrs & 0x400) !== 0 || (attrs & 0x40) !== 0) throw unsafe("an entry is a link or a special file");
       if ((attrs & 0x10) !== 0 && !slash) throw unsafe("an entry's type contradicts its name");
     }
-    if (parts[0] !== opts.root) throw unsafe("an entry is outside the expected layout");
-    const relParts = parts.slice(1);
+    const flat = opts.root === "";
+    if (!flat && parts[0] !== opts.root) throw unsafe("an entry is outside the expected layout");
+    const relParts = flat ? parts : parts.slice(1);
     const rel = relParts.join("/");
     if (rel.length > lim.maxPathLength) throw unsafe("an entry path is too long");
     const key = rel.toLowerCase();
@@ -178,15 +195,28 @@ async function readCentralDirectory(fh: Awaited<ReturnType<typeof open>>, size: 
       if (declared > lim.maxTotalBytes) throw unsafe("the archive expands beyond the allowed size");
       files.add(key);
     }
-    entries.push({ name, rel, dir, method, crc, csize, usize, offset, nameBytes });
+    entries.push({ name, rel, dir, method, crc, csize, usize, offset, nameBytes, mode });
   }
   // a file may not also be a directory prefix of another entry
   for (const e of entries) {
     const parts = e.rel.toLowerCase().split("/");
     for (let i = 1; i < parts.length; i++) if (files.has(parts.slice(0, i).join("/"))) throw unsafe("an entry is nested inside a file");
   }
-  return { entries, cdOffset };
+  return { entries, cdOffset, declared };
 }
+
+/** Validates the whole central directory against the same rules extraction uses and writes nothing. */
+export async function inspectZip(archive: string, opts: ExtractOptions): Promise<ZipInspection> {
+  const fh = await open(archive, "r");
+  try {
+    const { entries, declared } = await readCentralDirectory(fh, (await fh.stat()).size, opts);
+    return { entries: entries.length, files: entries.filter((e) => !e.dir).length, declaredBytes: declared };
+  } finally {
+    await fh.close();
+  }
+}
+
+const REPORT_EVERY = 4 * 1024 * 1024;
 
 /** Extracts a zip into the (fresh, empty) directory `dest`. Fully validates the central directory before writing anything. */
 export async function extractZip(archive: string, dest: string, opts: ExtractOptions): Promise<ExtractResult> {
@@ -194,7 +224,14 @@ export async function extractZip(archive: string, dest: string, opts: ExtractOpt
   const fh = await open(archive, "r");
   try {
     const size = (await fh.stat()).size;
-    const { entries, cdOffset } = await readCentralDirectory(fh, size, opts);
+    const { entries, cdOffset, declared } = await readCentralDirectory(fh, size, opts);
+    let reported = 0;
+    const report = (written: number): void => {
+      if (opts.onProgress && (written - reported >= REPORT_EVERY || written === declared)) {
+        reported = written;
+        opts.onProgress(written, declared);
+      }
+    };
     await mkdir(dest, { recursive: true, mode: 0o700 });
     const written: string[] = [];
     let totalBytes = 0;
@@ -227,6 +264,7 @@ export async function extractZip(archive: string, dest: string, opts: ExtractOpt
           count += chunk.length;
           if (count > budget() || count > 1024 * 1024 + e.csize * lim.maxRatio) return cb(unsafe("an entry expands beyond its declared size"));
           crc = crc32(crc, chunk);
+          report(totalBytes + count);
           cb(null, chunk);
         },
       });
@@ -249,7 +287,7 @@ export async function extractZip(archive: string, dest: string, opts: ExtractOpt
         throw unsafe("an entry could not be inflated");
       }
       totalBytes += count;
-      await chmod(target, opts.executables.has(e.rel) ? 0o700 : 0o600);
+      await chmod(target, opts.executables.has(e.rel) || (opts.keepExecutableBit === true && (e.mode & 0o100) !== 0) ? 0o700 : 0o600);
       written.push(e.rel);
     }
     return { files: written, totalBytes };

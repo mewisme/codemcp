@@ -94,7 +94,9 @@ class Semaphore {
   }
 }
 
-const info = (r: InstallRef): AssetInstallInfo => ({ version: r.version, tag: r.tag, releaseId: r.releaseId, target: r.target, digest: r.digest, installedAt: r.installedAt, size: r.executableSize });
+const info = (r: InstallRef): AssetInstallInfo => ({ version: r.version, tag: r.tag, releaseId: r.releaseId, target: r.target, digest: r.digest, installedAt: r.installedAt, size: r.installBytes ?? r.executableSize });
+/** The release asset a build names: `{version}` in the definition's name becomes the release's version. */
+const assetNameOf = (v: AssetVariant, r: ResolvedRelease): string => v.assetName.replaceAll("{version}", r.version);
 const ID = /^[a-z][a-z0-9-]{0,31}$/;
 const provenanceOf = (def: AssetDefinition, ref: InstallRef, stale: boolean): AssetProvenance => ({ level: "github-digest", signed: false, source: `github.com/${def.source.owner}/${def.source.repo}`, releaseId: ref.releaseId, tag: ref.tag, assetName: ref.assetName, archiveSha256: ref.digest, stale });
 
@@ -186,6 +188,25 @@ export class AssetManager {
     return true;
   }
 
+  /**
+   * The absolute path of the active install's executable when that install is intact, else undefined. Read-only: it starts nothing, asks
+   * no network, takes no lock and emits no event, so a listener may call it from its own handler.
+   */
+  async installedPath(id: string): Promise<string | undefined> {
+    const paths = this.paths(this.def(id).id);
+    // No lock is taken, so a writer may be replacing state.json right now (Windows refuses to read it for a moment): look again a few
+    // times, and never repair or rename anything from here.
+    for (let attempt = 0; attempt < 5; attempt++) {
+      const raw = await readJson(paths.state);
+      if (raw === undefined) return undefined;
+      const active = raw === null ? undefined : parseState(raw)?.active;
+      if (active !== undefined) return (await this.quickOk(paths, active)) ? paths.executable(active) : undefined;
+      if (raw !== null) return undefined;
+      await this.retry.sleep(20 * (attempt + 1), new AbortController().signal);
+    }
+    return undefined;
+  }
+
   async status(id: string): Promise<AssetStatus> {
     const def = this.def(id);
     const paths = this.paths(id);
@@ -224,7 +245,7 @@ export class AssetManager {
       const before = st.cache?.fetchedAt;
       const release = await this.lookup(def, channel, st, o.force === true, signal);
       await this.save(paths, id, st);
-      const asset = pickAsset(release, variants[0]!.assetName);
+      const asset = pickAsset(release, assetNameOf(variants[0]!, release));
       return { tag: release.tag, version: release.version, releaseId: release.id, target: variants[0]!.target, assetName: asset.name, size: asset.size, sha256: requireDigest(asset), fromCache: before !== undefined && st.cache?.fetchedAt === before };
     } finally {
       await lock.release();
@@ -545,7 +566,7 @@ export class AssetManager {
 
   private async installVariant(def: AssetDefinition, paths: AssetPaths, st: StoredState, release: ResolvedRelease, v: AssetVariant, signal: AbortSignal, replace: boolean): Promise<InstallRef> {
     const id = def.id;
-    const asset = pickAsset(release, v.assetName);
+    const asset = pickAsset(release, assetNameOf(v, release));
     const digest = requireDigest(asset);
     if (asset.size > def.maxArchiveBytes) throw new AssetError("too_large", "the archive is larger than this asset allows");
     const dir = `${release.version}/${v.target}/${digest}`;
@@ -562,7 +583,7 @@ export class AssetManager {
       const got = await this.dlGate.run(
         () =>
           withRetry(
-            () => downloadToFile(asset.url, archive, this.dl, signal, { maxBytes: def.maxArchiveBytes, expectedSize: asset.size, onProgress: (n, t) => this.progress(id, { phase: "downloading", receivedBytes: n, ...(t === undefined ? {} : { totalBytes: t }) }) }),
+            () => downloadToFile(asset.url, archive, this.dl, signal, { maxBytes: def.maxArchiveBytes, expectedSize: asset.size, resume: true, onProgress: (n, t) => this.progress(id, { phase: "downloading", receivedBytes: n, ...(t === undefined ? {} : { totalBytes: t }) }) }),
             this.retry,
             signal,
           ),
@@ -571,11 +592,13 @@ export class AssetManager {
       this.set(id, { state: "verifying", progress: { phase: "verifying", receivedBytes: got.bytes, totalBytes: got.bytes } });
       if (!digestsEqual(digest, got.sha256)) throw new AssetError("digest_mismatch", "the downloaded file does not match the SHA-256 GitHub published for it");
       this.set(id, { state: "extracting", progress: { phase: "extracting", receivedBytes: 0 } });
-      await extractZip(archive, tree, {
-        limits: { maxEntries: def.maxEntries, maxEntryBytes: def.maxExtractedBytes, maxTotalBytes: def.maxExtractedBytes, maxPathLength: 200, maxDepth: 8, maxRatio: 200 },
+      const extracted = await extractZip(archive, tree, {
+        limits: { maxEntries: def.maxEntries, maxEntryBytes: def.maxEntryBytes ?? def.maxExtractedBytes, maxTotalBytes: def.maxExtractedBytes, maxPathLength: 200, maxDepth: def.maxDepth ?? 8, maxRatio: 200 },
         root: v.root,
         executables: new Set([v.executable]),
+        keepExecutableBit: def.preserveExecutableBits === true,
         signal,
+        onProgress: (written, total) => this.progress(id, { phase: "extracting", receivedBytes: written, totalBytes: total }),
       });
       await rm(archive, { force: true });
       const exe = path.join(tree, ...v.executable.split("/"));
@@ -585,7 +608,7 @@ export class AssetManager {
         this.set(id, { state: "smokeTesting", progress: { phase: "smokeTesting", receivedBytes: 0 } });
         await smokeTestFor(def.smokeTest, this.deps.smokeTests ?? SMOKE_TESTS)({ executable: exe, version: release.version, signal });
       }
-      const ref: InstallRef = { version: release.version, tag: release.tag, releaseId: release.id, target: v.target, digest, assetName: asset.name, installedAt: this.now(), dir, executable: v.executable, executableSize: est.size, executableSha256: await sha256File(exe) };
+      const ref: InstallRef = { version: release.version, tag: release.tag, releaseId: release.id, target: v.target, digest, assetName: asset.name, installedAt: this.now(), dir, executable: v.executable, executableSize: est.size, executableSha256: await sha256File(exe), installBytes: extracted.totalBytes };
       await writeFile(path.join(tree, INSTALL_MARKER), JSON.stringify(ref), { mode: 0o600 });
       const final = paths.install(ref);
       await ensurePrivateDir(path.dirname(final));

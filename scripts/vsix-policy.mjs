@@ -1,9 +1,13 @@
 // Files that must never ship inside the VSIX: runtime programs the extension downloads on the user's machine
-// (Bun today) and the asset manager's private cache. Shared by verify-vsix.mjs and its test.
+// (Bun, the Camoufox browser) and the asset manager's private cache. Shared by verify-vsix.mjs and its test.
 
 const RULES = [
   [/(^|\/)bunx?(\.exe)?$/i, "a Bun executable (Bun is provisioned at run time, never bundled)"],
   [/(^|\/)bun-(windows|linux|darwin|freebsd)[a-z0-9._-]*\.(zip|tar\.gz|tgz)$/i, "a Bun release archive"],
+  [/(^|\/)camoufox(-bin)?(\.exe)?$/i, "a Camoufox browser executable (the browser is provisioned at run time, never bundled)"],
+  [/(^|\/)Camoufox\.app(\/|$)/i, "a Camoufox application bundle"],
+  [/(^|\/)camoufox-[0-9][a-z0-9._-]*\.(zip|tar\.gz|tgz)$/i, "a Camoufox release archive"],
+  [/(^|\/)(camoufox\.cfg|camoucfg\.jvv|omni\.ja)$/i, "a Camoufox or Firefox program file"],
   [/(^|\/)SHASUMS256\.txt(\.asc)?$/i, "a downloaded release checksum file"],
   [/(^|\/)\.codemcp-install\.json$/i, "an asset install marker"],
   [/(^|\/)\.(staging|trash|leases)\//i, "asset manager scratch space"],

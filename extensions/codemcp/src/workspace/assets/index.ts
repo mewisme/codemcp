@@ -5,7 +5,8 @@
  *
  *   createAssetManager({ root, allowNetwork?, ... }): AssetManager      // root = <globalStorageUri>/assets
  *   activeAssetManager(): AssetManager | undefined                       // the manager the running extension created
- *   BUILTIN_ASSETS, BUN                                                  // trusted definitions bundled with the extension
+ *   BUILTIN_ASSETS, BUN                                                  // trusted definitions bundled with the extension (the workspace half's manager)
+ *   CAMOUFOX                                                             // the browser build; owned by its own manager in the UI half (see ui/camoufox-assets.ts), never part of BUILTIN_ASSETS
  *
  *   manager.ensure(id, { signal?, channel?, lease?, userInitiated?, force? }): Promise<AssetHandle>
  *       AssetHandle = { path, version, tag, digest, provenance, lease? }
@@ -34,6 +35,7 @@ import type { AssetDefinition } from "./types.js";
 export { AssetManager, type AssetManagerDeps } from "./manager.js";
 export { AssetError, isAssetError, type AssetErrorCode } from "./errors.js";
 export { BUN } from "./bun.js";
+export { CAMOUFOX, CAMOUFOX_TAG } from "./camoufox.js";
 export type {
   AssetChannel,
   AssetDefinition,
@@ -70,7 +72,7 @@ export function setActiveAssetManager(m: AssetManager | undefined): void {
  * Starts installing every background asset a moment after activation. Returns immediately; failures are recorded in the
  * asset's status and never thrown. Does nothing when automatic downloads are off or the target is unsupported.
  */
-export function startBackgroundProvisioning(manager: AssetManager, opts: { delayMs?: number; signal?: AbortSignal; ids?: readonly string[] } = {}): void {
+export function startBackgroundProvisioning(manager: Pick<AssetManager, "ensure">, opts: { delayMs?: number; signal?: AbortSignal; ids?: readonly string[] } = {}): void {
   const ids = opts.ids ?? BUILTIN_ASSETS.filter((d) => d.lifecycle === "background").map((d) => d.id);
   const timer = setTimeout(() => {
     for (const id of ids) manager.ensure(id, opts.signal ? { signal: opts.signal } : {}).catch(() => undefined);

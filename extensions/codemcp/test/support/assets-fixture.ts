@@ -85,6 +85,8 @@ export interface FixtureAsset {
 export interface FixtureRelease {
   id: number;
   tag: string;
+  /** `owner/repo` the release belongs to (default the Bun repository). */
+  repo?: string;
   draft?: boolean;
   prerelease?: boolean;
   assets: FixtureAsset[];
@@ -107,14 +109,14 @@ export function releaseJson(r: FixtureRelease): Record<string, unknown> {
     tag_name: r.tag,
     draft: r.draft ?? false,
     prerelease: r.prerelease ?? false,
-    html_url: r.html ?? `https://github.com/oven-sh/bun/releases/tag/${r.tag}`,
+    html_url: r.html ?? `https://github.com/${r.repo ?? "oven-sh/bun"}/releases/tag/${r.tag}`,
     assets: r.assets.map((a) => ({
       name: a.name,
       size: a.size ?? a.archive.length,
       state: "uploaded",
       content_type: "application/zip",
       ...(a.digest === null ? {} : { digest: a.digest ?? `sha256:${sha256(a.archive)}` }),
-      browser_download_url: a.url ?? `https://github.com/oven-sh/bun/releases/download/${r.tag}/${a.name}`,
+      browser_download_url: a.url ?? `https://github.com/${r.repo ?? "oven-sh/bun"}/releases/download/${r.tag}/${a.name}`,
       ...a.extra,
     })),
   };
@@ -136,6 +138,10 @@ export interface NetBehavior {
   /** Make the CDN send this many extra bytes beyond the declared size. */
   extraBytes?: number;
   contentLength?: boolean;
+  /** Fail only the first `failTimes` downloads (default: every one) when `failAfterBytes` is set. */
+  failTimes?: number;
+  /** Answer `Range: bytes=N-` with 206 and the rest of the file (default: ignore the header and send everything). */
+  supportRange?: boolean;
 }
 
 /** `raw` lets the HTTP bridge used by the multi-process test copy the headers onto a real socket. */
@@ -171,6 +177,9 @@ export class FakeGithub {
   cdnHost = "release-assets.githubusercontent.com";
   apiStatus: number | undefined;
   apiHeaders: Record<string, string> = {};
+  /** Downloads that were cut short so far, and the start offset of every ranged request. */
+  failed = 0;
+  ranges: number[] = [];
 
   add(r: FixtureRelease, latest = true): this {
     this.releases.set(r.tag, r);
@@ -198,20 +207,21 @@ export class FakeGithub {
 
   private api(u: URL, req: HttpRequest): HttpResponse {
     if (this.apiStatus !== undefined) return { status: this.apiStatus, headers: headersOf(this.apiHeaders), body: null };
-    const m = /^\/repos\/oven-sh\/bun\/releases\/(latest|tags\/(.+))$/.exec(u.pathname);
+    const m = /^\/repos\/([^/]+\/[^/]+)\/releases\/(latest|tags\/(.+))$/.exec(u.pathname);
     if (!m) return { status: 404, headers: headersOf({}), body: null };
-    const tag = m[1] === "latest" ? this.latestTag : decodeURIComponent(m[2]!);
+    const tag = m[2] === "latest" ? this.latestTag : decodeURIComponent(m[3]!);
     const r = tag === undefined ? undefined : this.releases.get(tag);
-    if (!r) return { status: 404, headers: headersOf({}), body: null };
+    if (!r || (r.repo ?? "oven-sh/bun") !== m[1]) return { status: 404, headers: headersOf({}), body: null };
     if (req.headers["if-none-match"] === this.etag) return { status: 304, headers: headersOf({ etag: this.etag }), body: null };
     const body = Buffer.from(JSON.stringify(releaseJson(r)));
     return { status: 200, headers: headersOf({ etag: this.etag, "content-type": "application/json" }), body: bodyOf(body, {}, req.signal) };
   }
 
   private download(u: URL): HttpResponse {
-    const m = /^\/oven-sh\/bun\/releases\/download\/([^/]+)\/([^/]+)$/.exec(u.pathname);
-    if (!m || !this.releases.get(decodeURIComponent(m[1]!))) return { status: 404, headers: headersOf({}), body: null };
-    return { status: 302, headers: headersOf({ location: `https://${this.cdnHost}/blob/${m[1]}/${m[2]}?sig=abc` }), body: null };
+    const m = /^\/([^/]+\/[^/]+)\/releases\/download\/([^/]+)\/([^/]+)$/.exec(u.pathname);
+    const rel = m ? this.releases.get(decodeURIComponent(m[2]!)) : undefined;
+    if (!m || !rel || (rel.repo ?? "oven-sh/bun") !== m[1]) return { status: 404, headers: headersOf({}), body: null };
+    return { status: 302, headers: headersOf({ location: `https://${this.cdnHost}/blob/${m[2]}/${m[3]}?sig=abc` }), body: null };
   }
 
   private cdn(u: URL, req: HttpRequest): HttpResponse {
@@ -219,7 +229,19 @@ export class FakeGithub {
     const r = m ? this.releases.get(decodeURIComponent(m[1]!)) : undefined;
     const a = r?.assets.find((x) => x.name === decodeURIComponent(m![2]!));
     if (!a) return { status: 404, headers: headersOf({}), body: null };
-    const h: Record<string, string> = this.behavior.contentLength === false ? {} : { "content-length": String(a.archive.length) };
-    return { status: 200, headers: headersOf(h), body: bodyOf(a.archive, this.behavior, req.signal) };
+    const b = { ...this.behavior };
+    if (b.failAfterBytes !== undefined) {
+      if (b.failTimes !== undefined && this.failed >= b.failTimes) delete b.failAfterBytes;
+      else this.failed++;
+    }
+    const range = b.supportRange === true ? /^bytes=(\d+)-$/.exec(req.headers["range"] ?? "") : null;
+    if (range) {
+      const from = Number(range[1]);
+      this.ranges.push(from);
+      const rest = a.archive.subarray(from);
+      return { status: 206, headers: headersOf({ "content-length": String(rest.length), "content-range": `bytes ${from}-${a.archive.length - 1}/${a.archive.length}` }), body: bodyOf(rest, b, req.signal) };
+    }
+    const h: Record<string, string> = b.contentLength === false ? {} : { "content-length": String(a.archive.length) };
+    return { status: 200, headers: headersOf(h), body: bodyOf(a.archive, b, req.signal) };
   }
 }
