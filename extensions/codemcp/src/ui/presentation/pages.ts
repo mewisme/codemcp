@@ -142,13 +142,13 @@ function overview(st: UiState): Block[] {
   }
   const choose: Button = { label: t("presentation.pages.choose_workspace"), icon: "list-selection", action: "workspace.pick" };
   const wsListed = r.attention.some((a) => a.id === "workspace");
-  if (r.attention.length) blocks.push({ t: "heading", text: t("presentation.pages.needs_your_attention"), level: 2 }, { t: "list", label: t("presentation.pages.needs_your_attention"), items: r.attention.map((a) => itemOf(a, a.id === "workspace" ? { actions: [...a.actions, choose] } : {})) });
+  if (r.attention.length) blocks.push({ t: "heading", text: t("presentation.pages.needs_your_attention"), level: 2 }, { t: "list", label: t("presentation.pages.needs_your_attention"), actionLayout: "card", items: r.attention.map((a) => itemOf(a, a.id === "workspace" ? { actions: [...a.actions, choose] } : {})) });
   // Keep the active workspace as a dedicated card with full-size actions.
   // When it needs attention the same card is already shown above; do not
   // duplicate activation/reconciliation buttons or a second workspace card.
   if (!wsListed) blocks.push(
     { t: "heading", text: t("common.this_workspace"), level: 2 },
-    { t: "list", label: t("common.workspace"), items: [itemOf(w, { actions: [...w.actions, choose] })] },
+    { t: "list", label: t("common.workspace"), actionLayout: "card", items: [itemOf(w, { actions: [...w.actions, choose] })] },
   );
 
   const others = st.snapshot.coordination.windows.filter((x) => x.windowId !== st.snapshot.coordination.youId);

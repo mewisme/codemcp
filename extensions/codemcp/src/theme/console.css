@@ -984,16 +984,16 @@
   color: var(--foreground);
 }
 .cc-facts .cc-fact-value { font-weight: 400; }
-/* Workspace actions: the card owns the available width. Never let the generic
-   item flex layout squeeze Deactivate/Choose Workspace down to icon-only. */
-.cc-workspace-item {
+/* Attention and Workspace cards share one responsive action layout. The card
+   bounds every button and preserves its full label at all Webview widths. */
+.cc-action-card {
   display: flex;
   flex-wrap: wrap;
   align-items: center;
   gap: 10px 16px;
   min-width: 0;
 }
-.cc-workspace-actions {
+.cc-action-card-actions {
   min-width: 0;
   width: auto;
   max-width: 100%;
@@ -1001,7 +1001,7 @@
   align-self: center;
   margin-inline-start: auto;
 }
-.cc-workspace-actions .cc-action-group {
+.cc-action-card-actions .cc-action-group {
   /* @container/actions uses inline-size containment, which gives max-content
      zero intrinsic width and pushes buttons past the card's right edge. */
   container-type: normal;
@@ -1011,12 +1011,12 @@
   flex-wrap: nowrap;
   align-items: center;
 }
-.cc-workspace-actions :is([data-slot="button"], [data-slot="button-group"]) {
+.cc-action-card-actions :is([data-slot="button"], [data-slot="button-group"]) {
   flex: none;
   min-width: max-content;
   max-width: none;
 }
-.cc-workspace-actions [data-slot="button"] > span {
+.cc-action-card-actions [data-slot="button"] > span {
   min-width: max-content;
   overflow: visible;
   text-overflow: clip;
@@ -1024,17 +1024,17 @@
 /* Container queries follow VS Code's actual Webview width, not screen width.
    Below the two-column breakpoint each action gets its own full-width row. */
 @container row (max-width: 700px) {
-  .cc-workspace-item > [data-slot="item-content"] {
+  .cc-action-card > [data-slot="item-content"] {
     flex: 1 1 100%;
     width: 100%;
   }
-  .cc-workspace-actions {
+  .cc-action-card-actions {
     flex: 1 1 100%;
     width: 100%;
     max-width: 100%;
     margin-inline-start: 0;
   }
-  .cc-workspace-actions .cc-action-group {
+  .cc-action-card-actions .cc-action-group {
     display: flex;
     flex-direction: column;
     align-items: stretch;
@@ -1043,12 +1043,12 @@
     min-width: 0;
     gap: 8px;
   }
-  .cc-workspace-actions .cc-action-group > * {
+  .cc-action-card-actions .cc-action-group > * {
     width: 100%;
     max-width: 100%;
     min-width: 0;
   }
-  .cc-workspace-actions [data-slot="button-group"] {
+  .cc-action-card-actions [data-slot="button-group"] {
     display: flex;
     flex-direction: column;
     align-items: stretch;
@@ -1057,11 +1057,11 @@
     max-width: 100%;
     min-width: 0;
   }
-  .cc-workspace-actions [data-slot="button-group"] > [data-slot="button"] {
+  .cc-action-card-actions [data-slot="button-group"] > [data-slot="button"] {
     margin-inline-start: 0;
     border-radius: var(--cc-radius-sm);
   }
-  .cc-workspace-actions [data-slot="button"] {
+  .cc-action-card-actions [data-slot="button"] {
     width: 100%;
     max-width: 100%;
     min-width: 0;
@@ -1070,7 +1070,7 @@
     justify-content: center;
     white-space: normal;
   }
-  .cc-workspace-actions [data-slot="button"] > span {
+  .cc-action-card-actions [data-slot="button"] > span {
     min-width: 0;
     white-space: normal;
   }

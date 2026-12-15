@@ -60,11 +60,12 @@ export function CellView({ c }: { c: Cell }) {
   );
 }
 
-function ItemRow({ i }: { i: HostItem }) {
+function ItemRow({ i, actionLayout }: { i: HostItem; actionLayout?: "card" }) {
   const select = i.select;
+  const cardActions = actionLayout === "card" && (i.actions?.length ?? 0) > 0;
   const progressId = React.useId();
   return (
-    <Item asChild variant="outline" className={cn("@container/row items-start gap-x-4 gap-y-3 text-[length:1em]", i.id === "workspace" && "cc-workspace-item", i.selected === true && "border-ring bg-accent")}>
+    <Item asChild variant="outline" className={cn("@container/row items-start gap-x-4 gap-y-3 text-[length:1em]", cardActions && "cc-action-card", i.selected === true && "border-ring bg-accent")}>
       <li data-id={i.id}>
         <ItemContent className="min-w-0 basis-56 gap-0">
           <ItemTitle className="cc-item-title line-clamp-none w-full flex-wrap items-center gap-x-2 gap-y-1 text-[length:1em] leading-normal">
@@ -83,7 +84,7 @@ function ItemRow({ i }: { i: HostItem }) {
           {i.text ? <p className="my-1 [overflow-wrap:anywhere]">{i.text}</p> : null}
           {i.meta?.length ? <ul className="m-0 flex list-none flex-wrap gap-x-3 p-0 text-xs text-muted-foreground">{i.meta.map((m, k) => <li key={k} className="[overflow-wrap:anywhere]">{m}</li>)}</ul> : null}
         </ItemContent>
-        {i.actions?.length ? <ItemActions className={cn("max-w-full flex-wrap @md/row:ms-auto", i.id === "workspace" && "cc-workspace-actions")}><ActionGroup items={i.actions} /></ItemActions> : null}
+        {i.actions?.length ? <ItemActions className={cn("max-w-full flex-wrap @md/row:ms-auto", cardActions && "cc-action-card-actions")}><ActionGroup items={i.actions} /></ItemActions> : null}
       </li>
     </Item>
   );
@@ -217,7 +218,7 @@ export function BlockView({ b }: { b: Block }): React.ReactNode {
           </section>
         );
       }
-      return <ul aria-label={b.label} className={cn("cc-list", b.layout === "tiles" && "[grid-template-columns:repeat(auto-fill,minmax(min(100%,18rem),1fr))]")}>{b.items.map((i) => <ItemRow key={i.id} i={i} />)}</ul>;
+      return <ul aria-label={b.label} className={cn("cc-list", b.layout === "tiles" && "[grid-template-columns:repeat(auto-fill,minmax(min(100%,18rem),1fr))]")}>{b.items.map((i) => <ItemRow key={i.id} i={i} actionLayout={b.actionLayout} />)}</ul>;
     case "split": return <SplitBlock b={b} render={(x) => <Blocks blocks={x} />} />;
     case "settingsGroups": return <SettingsGroupsBlock b={b} />;
     case "facts":

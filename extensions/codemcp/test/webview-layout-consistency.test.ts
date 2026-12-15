@@ -34,20 +34,26 @@ describe("shared Webview layout across every host route", () => {
     expect(app).toContain('el.focus({ preventScroll: req === "detail" })');
   });
 
-  it("keeps Workspace action buttons horizontal with full labels, and stacks them on narrow Webviews", () => {
+  it("keeps both Attention and Workspace card actions fully labeled and responsive", () => {
     const blocks = source("webview/control-center/blocks.tsx");
+    const pages = source("ui/presentation/pages.ts");
+    const protocol = source("ui/presentation/blocks.ts");
+    expect(pages.match(/actionLayout: "card"/g)).toHaveLength(2);
+    expect(protocol).toContain('actionLayout?: "card"');
+    expect(blocks).toContain('actionLayout={b.actionLayout}');
     const actions = source("components/app/action-button.tsx");
-    expect(blocks).toContain('i.id === "workspace" && "cc-workspace-item"');
-    expect(blocks).toContain('i.id === "workspace" && "cc-workspace-actions"');
+    expect(blocks).toContain('cardActions && "cc-action-card"');
+    expect(blocks).toContain('cardActions && "cc-action-card-actions"');
+    expect(blocks).not.toContain('i.id === "workspace" && "cc-workspace-item"');
     expect(actions).toContain("<span className=\"min-w-0 truncate\">{b.label}</span>");
-    expect(css).toContain(".cc-workspace-actions .cc-action-group {");
+    expect(css).toContain(".cc-action-card-actions .cc-action-group {");
     expect(css).toContain("container-type: normal;");
-    expect(css).toContain(".cc-workspace-item {\n  display: flex;\n  flex-wrap: wrap;");
+    expect(css).toContain(".cc-action-card {\n  display: flex;\n  flex-wrap: wrap;");
     expect(css).toContain("margin-inline-start: auto;");
     expect(css).toContain('@container row (max-width: 700px)');
-    expect(css).toContain(".cc-workspace-item > [data-slot=\"item-content\"] {");
+    expect(css).toContain(".cc-action-card > [data-slot=\"item-content\"] {");
     expect(css).toContain("flex: 1 1 100%;");
-    expect(css).toContain(".cc-workspace-actions .cc-action-group > * {");
+    expect(css).toContain(".cc-action-card-actions .cc-action-group > * {");
     expect(css).toContain("flex-direction: column;");
     expect(css).toContain('[data-slot="button-group"] > [data-slot="button"]');
     expect(css).toContain("justify-content: center;");
