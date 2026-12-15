@@ -246,6 +246,23 @@ fn static_client_from_row(r: &Row<'_>) -> rusqlite::Result<StaticClientRow> {
     })
 }
 
+/// Owner-created client ids (`cm_app_`) are only valid while their row exists; every other id is not checked here.
+pub(crate) fn static_client_live(tx: &Transaction<'_>, id: &str) -> rusqlite::Result<bool> {
+    if !id.starts_with(STATIC_CLIENT_PREFIX) {
+        return Ok(true);
+    }
+    tx.query_row(
+        "SELECT 1 FROM static_clients WHERE client_id = ?1",
+        [id],
+        |_| Ok(()),
+    )
+    .optional()
+    .map(|r| r.is_some())
+}
+
+/// Prefix of owner-created client ids.
+pub(crate) const STATIC_CLIENT_PREFIX: &str = "cm_app_";
+
 fn revoke_grant_tx(tx: &Transaction<'_>, id: &str, now: i64) -> rusqlite::Result<bool> {
     let n = tx.execute(
         "UPDATE grants SET revoked_ms = ?1 WHERE id = ?2 AND revoked_ms IS NULL",
@@ -513,15 +530,19 @@ impl Store {
         Ok(Some(live))
     }
 
-    /// Creates the grant and its first token pair in one transaction.
+    /// Creates the grant and its first token pair in one transaction. `false` (nothing written) when an owner-created
+    /// client was deleted meanwhile: the client check shares the transaction with the insert.
     pub(crate) fn mint_initial(
         &self,
         seed: &GrantSeed,
         t: &NewTokens,
         now: i64,
-    ) -> Result<(), StoreError> {
+    ) -> Result<bool, StoreError> {
         let mut conn = self.lock();
         let tx = conn.transaction_with_behavior(TransactionBehavior::Immediate)?;
+        if !static_client_live(&tx, &seed.client_id)? {
+            return Ok(false);
+        }
         let identity =
             serde_json::to_string(&seed.identity).map_err(|e| StoreError::Sqlite(e.to_string()))?;
         tx.execute(
@@ -566,7 +587,7 @@ impl Store {
             params![now, now + USED_CLIENT_TTL_MS, seed.client_id],
         )?;
         tx.commit()?;
-        Ok(())
+        Ok(true)
     }
 
     /// Rotates a refresh token with reuse detection, atomically.
@@ -606,6 +627,7 @@ impl Store {
             });
         }
         if grant.revoked_ms.is_some()
+            || !static_client_live(&tx, &grant.client_id)?
             || exp <= q.now
             || grant.expires_ms <= q.now
             || grant.client_id != q.client_id
@@ -886,4 +908,50 @@ fn secure_file(path: &Path) -> Result<(), StoreError> {
         .open(path)
         .map(drop)
         .map_err(|e| StoreError::Io(e.kind().to_string()))
+}
+
+#[cfg(test)]
+mod static_client_guard_tests {
+    use super::*;
+
+    fn seed(client: &str) -> GrantSeed {
+        GrantSeed {
+            id: "g1".into(),
+            client_id: client.into(),
+            client_display: "c".into(),
+            identity: ClientIdentity::DynamicUnverified,
+            subject: "s".into(),
+            scopes: vec!["read".into()],
+            resource: "r".into(),
+            issuer: "i".into(),
+            workspace: None,
+        }
+    }
+
+    fn tokens() -> NewTokens {
+        NewTokens {
+            access_hash: "a".into(),
+            refresh_hash: "b".into(),
+            access_exp: 10,
+            refresh_exp: 20,
+        }
+    }
+
+    #[test]
+    fn mint_for_a_deleted_owner_client_writes_nothing() {
+        let s = Store::open_in_memory().unwrap();
+        let row = StaticClientRow {
+            client_id: "cm_app_1".into(),
+            name: "n".into(),
+            redirect_uris: vec!["https://a.example/cb".into()],
+            secret_hash: "h".into(),
+            created_ms: 0,
+        };
+        assert!(s.insert_static_client(&row).unwrap());
+        assert!(s.delete_static_client("cm_app_1", 1).unwrap().is_some());
+        assert!(!s.mint_initial(&seed("cm_app_1"), &tokens(), 2).unwrap());
+        assert!(s.list_grants(0, 10, 2).unwrap().is_empty());
+        // other clients are untouched by the guard
+        assert!(s.mint_initial(&seed("dyn_1"), &tokens(), 2).unwrap());
+    }
 }

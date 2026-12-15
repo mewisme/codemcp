@@ -94,10 +94,10 @@ async fn deleting_the_client_revokes_its_grants_and_unredeemed_codes() {
             .await,
         Err(AuthorizeError::Page { .. })
     ));
-    // the client no longer exists, so its secret check is gone too: the code itself must be dead
+    // the client no longer exists and a `cm_app_` id never falls back to a public client
     assert_eq!(
-        err(h.server.token(&secret_form(&id, &pending_code, None))).1,
-        "invalid_grant"
+        err(h.server.token(&secret_form(&id, &pending_code, None))),
+        (401, "invalid_client".to_owned())
     );
 }
 

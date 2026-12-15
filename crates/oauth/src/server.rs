@@ -453,6 +453,10 @@ impl OAuthServer {
                 identity: ClientIdentity::Known(sanitize_display(&row.name, 100)),
             });
         }
+        // A deleted owner-created client never degrades into a public or dynamic one.
+        if client_id.starts_with(crate::store::STATIC_CLIENT_PREFIX) {
+            return Err(bad());
+        }
         let row = self
             .store
             .get_client(client_id, now)
@@ -805,6 +809,9 @@ impl OAuthServer {
         }
         // An owner-created client must prove its secret on every grant; every other client is public.
         match self.store.get_static_client(client_id) {
+            Ok(None) if client_id.starts_with(crate::store::STATIC_CLIENT_PREFIX) => {
+                return token_err(401, "invalid_client", "client authentication failed");
+            }
             Ok(None) => {}
             Ok(Some(row)) => {
                 let Ok(secret) = get("client_secret") else {
@@ -905,8 +912,10 @@ impl OAuthServer {
         let Ok((access, refresh, tokens)) = self.fresh_pair(now) else {
             return token_err(500, "server_error", "internal error");
         };
-        if self.store.mint_initial(&entry.seed, &tokens, now).is_err() {
-            return token_err(500, "server_error", "internal error");
+        match self.store.mint_initial(&entry.seed, &tokens, now) {
+            Ok(true) => {}
+            Ok(false) => return invalid_grant(),
+            Err(_) => return token_err(500, "server_error", "internal error"),
         }
         self.token_body(&access, &refresh, &entry.seed.scopes)
     }
@@ -1031,11 +1040,16 @@ impl OAuthServer {
 
     /// Deletes an owner-created client, revokes its grants and drops its unredeemed codes. `None` when unknown.
     pub fn delete_static_client(&self, client_id: &str) -> Option<Vec<RevokedGrant>> {
+        // The state lock spans the delete and the purge: decide and code redemption (which also hold it) either
+        // finish before the row disappears (and are revoked with it) or see it gone.
+        let mut st = self.st();
         let rows = self
             .store
             .delete_static_client(client_id, self.clock.now_ms())
             .ok()??;
-        self.st().codes.retain(|_, c| c.client_id != client_id);
+        st.codes.retain(|_, c| c.client_id != client_id);
+        st.pending.retain(|_, p| p.view.client_id != client_id);
+        drop(st);
         Some(self.revoked_grants(rows))
     }
 
