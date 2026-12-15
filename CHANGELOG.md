@@ -2,7 +2,7 @@
 
 All notable changes to CodeMCP for VS Code (the `vscode` branch; `main` holds an unrelated product). Release tags are `vX.Y.Z-vsc`; package versions carry no suffix.
 
-## 0.3.0 - 2026-12-14
+## 0.3.0 - 2026-12-15
 
 ### Added
 
@@ -11,16 +11,68 @@ All notable changes to CodeMCP for VS Code (the `vscode` branch; `main` holds an
   (QR, link or `/start <code>`) and nothing is paired until you approve the request in VS Code, with the Telegram user ID shown.
   Roles (owner, operator, viewer), per-account feature switches, notification preferences and an activity log live in
   Control Center > Telegram. See [Telegram](docs/integrations/telegram.md).
-- A button-driven chat: `/menu` and sixteen commands (status, workspace, agents, operations, approvals, recent calls, usage,
-  connections, diagnostics, accounts, stop, notify, account, ping, help) that edit one message in place, with refresh and
-  self-refreshing views. Typing `/` lists the commands each account may use, in the bot's language (English or Vietnamese,
-  matching the editor language at first setup and changeable in Control Center).
+- A button-driven chat: `/menu` and its commands (status, workspace, agents, operations, approvals, recent calls, usage,
+  connections, diagnostics, accounts, stop, notify, account, ping, help, plus logs, permissions, browser and providers) edit one
+  message in place, with refresh and self-refreshing views. Typing `/` lists the commands each account may use, in the bot's language
+  (English or Vietnamese, matching the editor language at first setup and changeable in Control Center).
+- Telegram can decide approvals: a waiting approval goes to accounts that may decide, with the exact summary and preview, and races
+  the answer against the window prompt. Allow is offered only when the whole preview was delivered; otherwise only Deny is.
+- Telegram can show operation details, masked call history, permissions, browser and provider screens, and run confirmed controls
+  (release the workspace, test or close the browser, verify or disconnect a provider). Telegram can never change settings, roles or
+  permissions.
+- Notifications with a shortcut to the matching screen for pending approvals, failed tool calls, agent state changes, editor
+  connection changes and security notices. A failed-call notice names the tool and error code and, at standard and detailed levels,
+  the masked start of the error. New accounts start at the standard level. Stopping an operation or cancelling an agent from
+  Telegram needs an explicit second confirmation and is off until you enable it. A pause (1 h / 8 h) silences everything except
+  security notices. Telegram activity is shown as a table in Control Center.
 - An OAuth connection approved for one workspace no longer stays locked to it after you switch: its next call asks you, in the
   window that holds the new workspace, whether the connection may follow you. Approving moves it (permissions, tokens and expiry
-  unchanged); denying leaves it where it was.
-- Notifications with a shortcut to the matching screen for pending approvals, failed tool calls, agent state changes, editor
-  connection changes and security notices. Stopping an operation or cancelling an agent from Telegram needs an explicit second
-  confirmation and is off until you enable it. Telegram can never change settings, roles or permissions.
+  unchanged); denying leaves it where it was, and an unanswered request is not repeated for a minute.
+- OAuth clients you own: create and delete confidential clients from the Authorized clients page (the name is optional); the client
+  secret is shown once and stored hashed; the token endpoint accepts HTTP Basic and post authentication. Revoked grants can be
+  deleted permanently after confirmation, and clients and grants are listed in tables. Call history and tool-call tables name the
+  OAuth client that made a call.
+- Dynamic client registration is lenient: it answers with the values CodeMCP supports instead of refusing secrets, grant types or
+  scopes, and a long opaque `state` (up to 8192 characters, as Gemini sends) is accepted.
+- Command output is condensed by the engine's minimizer for every shell (the native module exports `minimizeOutput`), reported as
+  `filterSource: codemcp-minimizer`; the git filter lists at most 40 paths and says how many it left out, and the complete output
+  stays readable through `artifact_read`.
+- Confirmations, text inputs and choices started from the Control Center appear as dialogs on the page (one at a time; they are
+  refused if the page is hidden, reloaded or closed). The same questions from the Command Palette use the editor's modal dialogs,
+  Input Box and Quick Pick; long searchable lists stay Quick Picks.
+- Managed agents and tool calls are tables, and a row opens its details in a separate tab. A managed agent that never ran (no
+  attempt, no children) can be deleted. The tool-call table reads the newest 100 calls and loads more as you page.
+- Path fields have a picker, number fields a stepper, and a list and its details are separated by a draggable, keyboard-operable
+  handle. Pages no longer repeat that everything is fine; recent edits and commit drafts are searchable tables; agent counts are
+  shown as a distribution bar.
+
+### Changed
+
+- **Commands run in the bundled bash engine first.** With `shell` absent or `auto`, `run_command` uses the embedded bash engine, also
+  on Windows, and only a host without the worker falls back to PowerShell 7, Windows PowerShell and cmd (Windows) or `/bin/sh`.
+  `shell: "native"` keeps the platform shell; `embedded` still requires the engine. The approval prompt names this rule and approves
+  `auto` separately from `native`. Tool descriptions and guides now tell callers to write bash.
+- The Control Center and the approval, OAuth consent, OAuth rebind and Telegram pairing pages are rebuilt with React 19, Tailwind
+  v4 and shadcn/ui on Radix, one build per page, with a container-width responsive layout, tables with sort, search, filters,
+  pagination and column visibility, and section choices drawn as line tabs. The host still builds every snapshot and decides every
+  gate; the pages only send decoded message shapes. The packaged pages contain no network access and no Base UI.
+- Editor text is now keyed catalogs (`en`, `vi`) with a typed `t()` for the host and the pages, replacing English-as-key bundles;
+  plurals follow each language's CLDR forms. Button and command labels no longer end in an ellipsis (progress text keeps it), and
+  Telegram unsupported-feature reasons and the CI event are shown in the editor language.
+- The Telegram bot's Vietnamese wording is more natural, and every bot sentence lives in `locales/en.toml` and `vi.toml`.
+- The approval summary shows the whole browser URL instead of clipping it at 600 characters.
+- README version and install badges use vsmarketplacebadges.dev; documentation states VS
+  Code compatibility without naming other editors.
+- Internal: the bundled shell engine crates and their environment switches use CodeMCP names (`CODEMCP_` instead of `PI_`/`OMP_`;
+  licence and provenance are unchanged); unused dependencies were removed from the shell utilities.
+
+### Fixed
+
+- An OAuth grant is refused for a deleted owner-created client, and deleting one purges its pending consents and unredeemed codes.
+- An empty heartbeat file read mid-write is read as unknown instead of epoch 0.
+- Workspace actions no longer overflow their card; the Radix switch thumb, number steppers and form control alignment are corrected.
+- Dependencies: `ecdsa` updated to 0.17.1 (RUSTSEC-2026-0675, P-521 prehash nonce reuse; the Access JWT verifier only verifies) and
+  the `vsce` `minimatch` override raised to 11.0.10 or newer.
 
 ## 0.2.0 - 2026-12-14
 
