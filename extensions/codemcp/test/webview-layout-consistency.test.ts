@@ -40,10 +40,15 @@ describe("shared Webview layout across every host route", () => {
     expect(blocks).toContain('i.id === "workspace" && "cc-workspace-actions"');
     expect(actions).toContain("<span className=\"min-w-0 truncate\">{b.label}</span>");
     expect(css).toContain(".cc-workspace-actions .cc-action-group {");
-    expect(css).toContain("min-width: max-content;");
+    expect(css).toContain("container-type: normal;");
+    expect(css).toContain(".cc-workspace-item {\n  display: flex;\n  flex-wrap: wrap;");
+    expect(css).toContain("margin-inline-start: auto;");
     expect(css).toContain('@container row (max-width: 700px)');
+    expect(css).toContain(".cc-workspace-item > [data-slot=\"item-content\"] {");
+    expect(css).toContain("flex: 1 1 100%;");
     expect(css).toContain(".cc-workspace-actions .cc-action-group > * {");
     expect(css).toContain("flex-direction: column;");
+    expect(css).toContain('[data-slot="button-group"] > [data-slot="button"]');
     expect(css).toContain("justify-content: center;");
     expect(css).toContain("white-space: normal;");
   });

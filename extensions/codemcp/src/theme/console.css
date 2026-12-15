@@ -981,18 +981,28 @@
 .cc-facts .cc-fact-value { font-weight: 400; }
 /* Workspace actions: the card owns the available width. Never let the generic
    item flex layout squeeze Deactivate/Choose Workspace down to icon-only. */
+.cc-workspace-item {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 10px 16px;
+  min-width: 0;
+}
 .cc-workspace-actions {
-  flex: 0 0 auto;
-  width: max-content;
-  max-width: none;
+  min-width: 0;
+  width: auto;
+  max-width: 100%;
   flex-wrap: nowrap;
   align-self: center;
   margin-inline-start: auto;
 }
 .cc-workspace-actions .cc-action-group {
+  /* @container/actions uses inline-size containment, which gives max-content
+     zero intrinsic width and pushes buttons past the card's right edge. */
+  container-type: normal;
   width: max-content;
-  max-width: none;
-  min-width: max-content;
+  max-width: 100%;
+  min-width: 0;
   flex-wrap: nowrap;
   align-items: center;
 }
@@ -1037,9 +1047,14 @@
     display: flex;
     flex-direction: column;
     align-items: stretch;
+    gap: 8px;
     width: 100%;
     max-width: 100%;
     min-width: 0;
+  }
+  .cc-workspace-actions [data-slot="button-group"] > [data-slot="button"] {
+    margin-inline-start: 0;
+    border-radius: var(--cc-radius-sm);
   }
   .cc-workspace-actions [data-slot="button"] {
     width: 100%;
