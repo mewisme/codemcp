@@ -67,7 +67,40 @@ impl Hub {
             "activeTabId": x.tab_id, "tabIds": x.tab_ids,
             "profileId": x.profile_id, "profileKind": x.profile_kind.map(|k| k.as_str()), "headless": x.headless,
             "createdMs": x.created_ms, "lastUsedMs": x.last_used_ms, "status": x.status,
-        })).collect::<Vec<_>>()})
+            "viewers": self.viewers.count_for(&x.id), "controlled": self.browser.session_controlled(&x.id),
+        })).collect::<Vec<_>>(),
+            "limits": {"maxSessions": self.browser.limits().0, "maxPerOwner": self.browser.limits().1, "maxTabs": codemcp_browser::MAX_TABS},
+        })
+    }
+
+    /// `browser.session.close`: ends one session, or one tab of it, on the person's request.
+    pub(crate) async fn browser_session_close(
+        &self,
+        window: &str,
+        p: &Value,
+    ) -> Result<Value, ProtocolError> {
+        let id = p.get("sessionId").and_then(Value::as_str).unwrap_or("");
+        let s = self.browser.session_summary(id).ok_or_else(|| {
+            ProtocolError::new(ErrorCode::InvalidRequest, "no such browser session")
+        })?;
+        let result = match p.get("tabId").and_then(Value::as_str) {
+            None => {
+                self.browser.close(&s.owner, &s.id).await;
+                Ok(json!({"closed": s.id}))
+            }
+            Some(tab) => self
+                .browser
+                .close_tab(&codemcp_browser::Tgt::new(&s.owner, s.generation, &s.id).tab(Some(tab)))
+                .await
+                .map_err(|e| ProtocolError::new(ErrorCode::InvalidRequest, e.to_string())),
+        };
+        self.audit_owner(
+            "browser.session.close",
+            window,
+            &s.id,
+            if result.is_ok() { "ok" } else { "error" },
+        );
+        result
     }
 
     /// `profiles.*`.

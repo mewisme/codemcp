@@ -91,6 +91,13 @@ impl Manager {
         self.summaries().into_iter().find(|s| s.id == id)
     }
 
+    /// Whether a person holds exclusive control of the session now.
+    #[must_use]
+    pub fn session_controlled(&self, id: &str) -> bool {
+        self.session_by_id(id)
+            .is_some_and(|s| lock(&s.human).is_some())
+    }
+
     fn viewer_target(
         &self,
         id: &str,

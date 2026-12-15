@@ -299,4 +299,35 @@ async fn flow(exe: String) {
         .request("viewer.ack", json!({"streamId": stream, "seq": 1}))
         .await;
     assert!(gone.error.is_some(), "an ended stream is unknown");
+
+    // The default mode of a private session is a setting: with a window, there is nothing to stream, only a window to focus.
+    let st = wa.request("browser.status", json!({})).await;
+    assert_eq!(st.payload["privateHeadless"], true);
+    let r = wa
+        .request(
+            "browser.configure",
+            json!({"privateHeadless": false, "headless": false}),
+        )
+        .await;
+    assert!(r.error.is_none(), "{r:?}");
+    let headed = tool(&m, "browser_open", json!({"url": format!("{base}/")})).await;
+    assert_eq!(headed["isError"], false, "{headed}");
+    assert_eq!(headed["structuredContent"]["headless"], false);
+    let hid = headed["structuredContent"]["sessionId"]
+        .as_str()
+        .unwrap()
+        .to_owned();
+    let info = wa.request("viewer.info", json!({"sessionId": hid})).await;
+    assert_eq!(info.payload["mode"], "headed");
+    let refused = wa.request("viewer.open", json!({"sessionId": hid})).await;
+    assert!(refused.error.is_some(), "a headed session has no stream");
+    let focus = wa.request("viewer.focus", json!({"sessionId": hid})).await;
+    assert!(focus.error.is_none(), "{focus:?}");
+    let closed = wa
+        .request("browser.session.close", json!({"sessionId": hid}))
+        .await;
+    assert!(closed.error.is_none(), "{closed:?}");
+    let list = wa.request("browser.sessions", json!({})).await;
+    assert!(list.payload["sessions"].as_array().unwrap().is_empty());
+    assert!(list.payload["limits"]["maxTabs"].as_u64().unwrap() > 0);
 }

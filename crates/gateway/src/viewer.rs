@@ -38,6 +38,8 @@ const MAX_QUALITY: u32 = 80;
 const DEFAULT_QUALITY: u32 = 60;
 /// Bytes of picture one stream may send per second, on average.
 pub(crate) const BYTES_PER_SECOND: usize = 3 * 1024 * 1024;
+/// Largest picture (base64) one event may carry: the IPC frame limit is 1 MiB, with room for the envelope.
+pub(crate) const MAX_FRAME_DATA: usize = 900 * 1024;
 /// How long a window may hold a frame unacknowledged before the stream is closed.
 pub(crate) const ACK_TIMEOUT: Duration = Duration::from_secs(20);
 /// Input events waiting for the page; moves beyond this are dropped, never queued.
@@ -93,6 +95,11 @@ impl Viewers {
     #[must_use]
     pub fn is_empty(&self) -> bool {
         self.map().is_empty()
+    }
+
+    /// Live views of one session.
+    pub(crate) fn count_for(&self, session: &str) -> usize {
+        self.map().values().filter(|e| e.session == session).count()
     }
 
     fn tx_of(&self, window: &str, stream: &str) -> Result<mpsc::Sender<Cmd>, ProtocolError> {
@@ -480,6 +487,14 @@ async fn run_stream(
             () = closed(&mut closing) => break "session_closed",
             frame = view.next_frame(), if matches!(phase, Phase::Frame) => {
                 let Some(f) = frame else { break "session_closed" };
+                if f.data.len() > MAX_FRAME_DATA {
+                    // Too large for one event: skipped, but the browser is told it may capture the next one.
+                    hub.viewer_event(window, "viewer.state", &json!({
+                        "streamId": stream, "controlling": view.controlling(), "notice": "frame_too_large",
+                    }));
+                    phase = Phase::Paced(Instant::now() + min_interval);
+                    continue;
+                }
                 seq += 1;
                 let bytes = f.data.len();
                 let sent = hub.viewer_event(window, "viewer.frame", &json!({

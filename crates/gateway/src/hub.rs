@@ -421,6 +421,7 @@ impl Hub {
             m if m.starts_with("accounts.") => self.accounts_call(window, m, &req.payload).await,
             "browser.probe" => self.browser_probe(&req.payload).await,
             "browser.sessions" => Ok(self.browser_sessions()),
+            "browser.session.close" => self.browser_session_close(window, &req.payload).await,
             m if m.starts_with("profiles.") => self.profiles_call(window, m, &req.payload).await,
             m if m.starts_with("viewer.") => self.viewer_call(window, m, &req.payload).await,
             "tunnel.openai.configure" => self.tunnel_configure(&req.payload),
@@ -500,6 +501,10 @@ impl Hub {
         self.browser.configure(codemcp_browser::Settings {
             backend,
             camoufox_executable,
+            private_headless: p
+                .get("privateHeadless")
+                .and_then(Value::as_bool)
+                .unwrap_or(cur.private_headless),
             external_enabled: p
                 .get("externalEnabled")
                 .and_then(Value::as_bool)
@@ -740,6 +745,7 @@ impl Hub {
         json!({
             "backend": s.backend.as_str(),
             "externalEnabled": s.external_enabled,
+            "privateHeadless": s.private_headless,
             "adapters": status.iter().map(codemcp_browser::AdapterStatus::to_json).collect::<Vec<_>>(),
             "sessions": self.browser.summaries().iter().map(|x| json!({
                 "id": x.id, "adapter": x.adapter.as_str(), "provider": x.provider, "taskId": x.task_id,

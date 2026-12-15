@@ -45,6 +45,8 @@ pub struct Settings {
     pub headless: bool,
     /// The provisioned Camoufox executable, once it is installed.
     pub camoufox_executable: Option<PathBuf>,
+    /// The mode a private Camoufox session starts in when the caller names none: without a window (`true`) or with one.
+    pub private_headless: bool,
 }
 
 /// Manager settings.
@@ -70,6 +72,7 @@ impl Config {
                 external_executable: None,
                 headless: false,
                 camoufox_executable: None,
+                private_headless: true,
             },
             max_sessions: 3,
             max_per_owner: 2,
@@ -939,7 +942,7 @@ impl Manager {
                             .to_owned(),
                     ));
                 }
-                let headless = mode(true, true)?;
+                let headless = mode(self.settings().private_headless, true)?;
                 let (pid, dir, lease) = pm.new_private().map_err(profile_failure)?;
                 let conn = self
                     .start_camoufox(exe, dir, false, headless, lease, extras.main_world)
@@ -1554,6 +1557,12 @@ impl Manager {
     /// A session by id, whoever owns it (only for the editor user's own window: never exposed to MCP callers).
     pub(crate) fn session_by_id(&self, id: &str) -> Option<Arc<Session>> {
         lock(&self.inner.sessions).get(id).cloned()
+    }
+
+    /// The session limits: all sessions at once, and one caller's sessions.
+    #[must_use]
+    pub fn limits(&self) -> (usize, usize) {
+        (self.inner.cfg.max_sessions, self.inner.cfg.max_per_owner)
     }
 
     /// Open sessions of everyone (editor-user view and tests).
