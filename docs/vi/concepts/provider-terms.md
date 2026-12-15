@@ -8,6 +8,7 @@ Các điều khoản được đối chiếu với trang chính thức vào **09
 | --- | --- | --- | --- |
 | ChatGPT Web | `chatgpt.com` | [OpenAI Terms of Use](https://openai.com/policies/terms-of-use), hiệu lực 01/01/2026: cấm tự động/chương trình trích xuất dữ liệu hoặc Output, né rate limit hay biện pháp bảo vệ | `blocked_by_terms` với chat tự động hoặc thu thập output; `interactive_chat` và `interactive_login` được hỗ trợ |
 | Claude Web | `claude.ai` | [Anthropic Consumer Terms](https://www.anthropic.com/legal/consumer-terms), hiệu lực 08/10/2025: cấm truy cập tự động/phi con người trừ trường hợp API key hoặc được cho phép rõ ràng; cấm scraping và vượt biện pháp bảo vệ | `blocked_by_terms` với chat tự động/thu thập output; `interactive_chat` và `interactive_login` được hỗ trợ |
+| Gemini Web | `gemini.google.com` | Google Terms of Service và Generative AI Additional Terms of Service, đọc ngày 15/12/2026 (`policies.google.com/terms`): cấm truy cập tự động vi phạm `robots.txt`, trong đó `/app/` và `/chat/` bị disallow | `blocked_by_terms` với chat tự động hoặc thu thập output; `sign_in_only`: người dùng tự đăng nhập tài khoản, chỉ managed backend tự nguyện bật (bên dưới) dùng nó; không có chat task tương tác |
 
 **Chế độ riêng tư (theo tài liệu trợ giúp chính thức cùng ngày):**
 

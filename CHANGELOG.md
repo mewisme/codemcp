@@ -56,7 +56,7 @@ All notable changes to CodeMCP for VS Code (the `vscode` branch; `main` holds an
 - **Agent backends** page in the Control Center: turn backends on and check their readiness, order them, manage model endpoints,
   accounts and models, set a scope limit and budget per backend, how many agents run at once, a list of paths no agent may touch, and
   the guard for unclaimed sessions. See [Agent backends](docs/guides/agent-backends.md).
-- **Routing and failover.** `agent_spawn` without `provider` runs on the first enabled backend of your order whose scope limit covers
+- **Routing and failover.** `agent_spawn` without `backend` runs on the first enabled backend of your order whose scope limit covers
   the scopes; a failed attempt moves to the next backend, one attempt per backend, and an attempt that may already have reached the
   provider is never retried. `agent_fanout` shows the route of each task. Attempts show their backend, route (endpoint, account,
   model, effort) and usage. `agent_spawn` also takes `model`, `effort`, `workload` and `budget`, and `eval`'s `agent()` accepts the
@@ -71,9 +71,12 @@ All notable changes to CodeMCP for VS Code (the `vscode` branch; `main` holds an
 
 ### Changed
 
-- **`claude-chat` is now `claude-web`** (shown as Claude Web) and is a managed backend of its own. Tool input still accepts `provider: "claude-chat"` as a deprecated
-  alias for one release; everything CodeMCP shows or records says `claude-web`. Existing chat tasks and the saved sign-in carry
-  over, so nobody has to sign in again.
+- **Backends and accounts.** A *backend* is where a managed agent runs (`chatgpt-web`, `claude-web`, `gemini-web`, `model-api`) and an
+  *account* is the sign-in of a web backend, Gemini Web included (managed only, no chat task). The Providers page is gone: each web
+  backend's card on the **Agent backends** page carries its account (Sign in, Done signing in, Check sign-in, Disconnect, Forget
+  sign-in data) and, for ChatGPT Web and Claude Web, the privacy and chat-task settings; the sidebar view is **Accounts**. `agent_spawn`
+  and `review_assist` take `backend`; `provider` stays as a deprecated alias for one release (both with different values is refused).
+  The VS Code commands are `codemcp.account.*` and the sign-in state file is `accounts.json`.
 - The managed-agent settings moved from one `managed/config.json` to a backend-neutral `config.json` plus one file per backend and
   `endpoints.json`. The old file is migrated once, forward only, into `backends/chatgpt-web.json` and kept as `config.json.v1`; the
   old `managed.configure` keys still work and apply to the first backend. See [Configuration](docs/reference/configuration.md#managed-agent-settings).

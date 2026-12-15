@@ -29,14 +29,12 @@ The three web backends automate a consumer chat page. The providers' terms forbi
 changes, and it is off until you turn it on and acknowledge it. The `model-api` backend uses the providers' APIs, the supported way,
 and needs no acknowledgement; its price is that the task and everything the agent reads are sent to the endpoint's host.
 
-`claude-chat` is the old name of `claude-web` (a deprecated input alias for one release); the page and everything CodeMCP records say
-`claude-web`.
-
 ## What the page shows
 
 | Section | Shows | Actions |
 | --- | --- | --- |
 | Backends | one card per backend: its state (**Not enabled**, **Not ready**, **Ready**), running of capacity, queued agents, the **scope limit** (the most an agent on it may be given, never `control`), its terms grade and when it was last checked | Enable / Disable, Check readiness, Set scope limit, Set budget (`model-api`) |
+| Account (on a web backend's card) | the sign-in of that backend: **Connected**, **Not connected** and so on, when it was last verified and, for ChatGPT Web and Claude Web, the privacy mode its chats use | Sign in, Done signing in, Check sign-in, Disconnect, Forget sign-in data… |
 | Readiness table | the last result of every check: a web backend's `enabled`, `storage`, `browser`, `signedIn`, `connector`; `model-api`'s accounts | none |
 | Failover order | the order in which backends are tried and each one's state | Move up, Move down (a backend that is not in the order is added at the end first) |
 | How agents are placed | **Agents running at once** (1-4), **Helper agents** (the advice mode of `agent_fanout`: Automatic, Conservative, Aggressive, Off), **Agents that name a backend may fall back**, **Guard unclaimed sessions** | Set agents at once, Set helper agents, toggle each |
@@ -51,7 +49,7 @@ something asks first.
 
 ### The order
 
-**Failover order** is the owner's routing list. A spawn without a `provider` runs on the first enabled backend of the list whose scope
+**Failover order** is the owner's routing list. A spawn without a `backend` runs on the first enabled backend of the list whose scope
 limit covers the scopes it asks for; if an attempt fails, the same task gets its own attempt on the next backend, one attempt per
 backend. A prompt that may already have been accepted is never sent again. A spawn that names a backend runs on that backend only,
 unless **Agents that name a backend may fall back** is on. A backend that is not in the list is never chosen automatically (with an empty list every backend is a candidate, in registration order). Capacity is read
@@ -94,6 +92,17 @@ window. Turning it off asks first.
 With several accounts on one endpoint, requests go to the first healthy account with room (each has its own limit of requests at once).
 A rate limit puts that account on a cooldown, which the page shows.
 
+## The account of a web backend
+
+An **account** is the sign-in of a web backend: ChatGPT Web, Claude Web and Gemini Web each have one, shown on the backend's card (a `model-api` backend has no account of this kind; its **endpoints** carry their own accounts and keys, below). The sign-in is always yours:
+
+- **Sign in** opens the provider's sign-in page in the browser the backend uses; you type your credentials there. CodeMCP never types them, never reads a cookie and never solves a challenge.
+- **Done signing in** tells CodeMCP you finished; **Check sign-in** looks again later (only whether the signed-in composer is visible: no page text, cookies or tokens; `codemcp.providers.verifyInContext` turns that off).
+- **Disconnect** closes the browser session and keeps your saved sign-in data; **Forget sign-in data…** deletes it (it asks first).
+- ChatGPT Web and Claude Web accounts also serve [chat tasks](chat-tasks-and-managed-agents.md) and carry the privacy-mode and chat-task settings; the Gemini Web account is **managed only**: it has no interactive chat task and no privacy mode, and its only use is the opt-in `gemini-web` backend.
+
+Signing in is the third step of the next section; Enable and Check readiness do not do it for you.
+
 ## Setting up a web backend
 
 A web backend needs, in the provider you use:
@@ -108,7 +117,7 @@ A web backend needs, in the provider you use:
    gateway. If the provider asks you to approve every tool call (for Claude, set the connector's tools to *Always allow*; ChatGPT and
    Gemini have the equivalent), the agent stalls and the attempt ends as `provider_approval_pending`. CodeMCP never clicks the
    provider's approval buttons.
-3. **You signed in** to the provider in the browser the backend uses (the Integrated Browser by default; an installed Chrome with its
+3. **You signed in** (the backend's **account**, above) to the provider in the browser the backend uses (the Integrated Browser by default; an installed Chrome with its
    own profile folder otherwise). CodeMCP never signs in for you, never reads a cookie and never solves a challenge.
 4. **Enable** the backend: the dialog repeats the terms risk (*This backend drives ChatGPT in a browser. The provider's terms may not
    permit automated use. This is your decision and your risk; …*). Cancel is the default; **I understand, enable** stores the

@@ -10,17 +10,17 @@ import type { CredentialIssue } from "../endpoint-credentials.js";
 import { PAGE_LIMIT, parseManagedAgent, parseManagedAgentPage, parseManagedStatus } from "../managed.js";
 import { parseClientList, parseGrantPage, parseOAuthStatus, PAGE_SIZE, type OAuthTestResult } from "../oauth.js";
 import { ACTIVITY_PAGE, TelegramClient } from "../telegram.js";
-import type { AgentRow, BrowserStatus, Features, GatewayApproval, GatewayInfo, CapabilitiesFacts, ChangesFacts, LogsFacts, MemoryRow, OperationView, OperationsFacts, PolicyFacts, ProviderRow, SkillRow, UiState, WorkOverview, ApprovalRecord, Pending } from "../models.js";
+import type { AgentRow, BrowserStatus, Features, GatewayApproval, GatewayInfo, CapabilitiesFacts, ChangesFacts, LogsFacts, MemoryRow, OperationView, OperationsFacts, PolicyFacts, AccountRow, SkillRow, UiState, WorkOverview, ApprovalRecord, Pending } from "../models.js";
 import type { Snapshot } from "../status.js";
 import type { TraceView } from "../trace-feed.js";
 import type { RuntimesFacts } from "../../workspace/runtimes-facts.js";
 
-export type Topic = "info" | "providers" | "agents" | "work" | "changes" | "capabilities" | "trace" | "skills" | "memory" | "operations" | "policy" | "approvals" | "oauth" | "oauthGrants" | "oauthClients" | "managed" | "managedDetail" | "endpoints" | "runtimes" | "logs" | "telegram" | "telegramAccounts" | "telegramFeatures" | "telegramNotifications" | "telegramActivity";
-export const TOPICS: readonly Topic[] = ["info", "providers", "agents", "work", "changes", "capabilities", "trace", "skills", "memory", "operations", "policy", "approvals", "oauth", "oauthGrants", "oauthClients", "managed", "managedDetail", "endpoints", "runtimes", "logs", "telegram", "telegramAccounts", "telegramFeatures", "telegramNotifications", "telegramActivity"];
+export type Topic = "info" | "accounts" | "agents" | "work" | "changes" | "capabilities" | "trace" | "skills" | "memory" | "operations" | "policy" | "approvals" | "oauth" | "oauthGrants" | "oauthClients" | "managed" | "managedDetail" | "endpoints" | "runtimes" | "logs" | "telegram" | "telegramAccounts" | "telegramFeatures" | "telegramNotifications" | "telegramActivity";
+export const TOPICS: readonly Topic[] = ["info", "accounts", "agents", "work", "changes", "capabilities", "trace", "skills", "memory", "operations", "policy", "approvals", "oauth", "oauthGrants", "oauthClients", "managed", "managedDetail", "endpoints", "runtimes", "logs", "telegram", "telegramAccounts", "telegramFeatures", "telegramNotifications", "telegramActivity"];
 /** The topics that ask the gateway for Telegram facts (the gateway pushes `telegram.changed` when they may have changed). */
 export const TELEGRAM_TOPICS: readonly Topic[] = ["telegram", "telegramAccounts", "telegramFeatures", "telegramNotifications", "telegramActivity"];
 /** How often a visible topic is asked again (milliseconds). Nothing is polled while nothing shows it. */
-export const CADENCE: Record<Topic, number> = { agents: 3000, providers: 5000, info: 5000, work: 5000, changes: 3000, capabilities: 15000, trace: 60000, skills: 15000, memory: 15000, operations: 3000, policy: 15000, approvals: 5000, oauth: 5000, oauthGrants: 5000, oauthClients: 5000, managed: 5000, managedDetail: 3000, endpoints: 2000, runtimes: 3000, logs: 3000, telegram: 5000, telegramAccounts: 5000, telegramFeatures: 15000, telegramNotifications: 15000, telegramActivity: 5000 };
+export const CADENCE: Record<Topic, number> = { agents: 3000, accounts: 5000, info: 5000, work: 5000, changes: 3000, capabilities: 15000, trace: 60000, skills: 15000, memory: 15000, operations: 3000, policy: 15000, approvals: 5000, oauth: 5000, oauthGrants: 5000, oauthClients: 5000, managed: 5000, managedDetail: 3000, endpoints: 2000, runtimes: 3000, logs: 3000, telegram: 5000, telegramAccounts: 5000, telegramFeatures: 15000, telegramNotifications: 15000, telegramActivity: 5000 };
 
 export interface StoreDeps {
   snapshot(): Snapshot;
@@ -45,7 +45,7 @@ const err = (e: unknown): string => redactReport(sanitizeDiagnostic(e instanceof
 
 type Data = {
   info?: GatewayInfo; infoError?: string;
-  browser?: BrowserStatus; providers?: ProviderRow[]; providersError?: string;
+  browser?: BrowserStatus; accounts?: AccountRow[]; accountsError?: string;
   agents?: AgentRow[]; agentsError?: string;
   work?: WorkOverview; workError?: string;
   changes?: ChangesFacts; changesError?: string;
@@ -231,7 +231,7 @@ export class PresentationStore {
     this.ticket.set(topic, ticket);
     this.lastAsked.set(topic, this.d.now());
     const epoch = this.key();
-    const needsGateway = topic === "info" || topic === "providers" || topic === "operations" || topic === "policy" || topic === "approvals" || topic === "oauth" || topic === "oauthGrants" || topic === "oauthClients" || topic === "managed" || topic === "managedDetail" || topic === "endpoints" || TELEGRAM_TOPICS.includes(topic);
+    const needsGateway = topic === "info" || topic === "accounts" || topic === "operations" || topic === "policy" || topic === "approvals" || topic === "oauth" || topic === "oauthGrants" || topic === "oauthClients" || topic === "managed" || topic === "managedDetail" || topic === "endpoints" || TELEGRAM_TOPICS.includes(topic);
     if ((needsGateway && !attached) || (!needsGateway && !identity)) return;
     this.stats.fetches++;
     this.stats.byTopic[topic] = (this.stats.byTopic[topic] ?? 0) + 1;
@@ -255,7 +255,7 @@ export class PresentationStore {
   private keys(topic: Topic): (keyof Data)[] {
     switch (topic) {
       case "info": return ["info", "infoError"];
-      case "providers": return ["browser", "providers", "providersError"];
+      case "accounts": return ["browser", "accounts", "accountsError"];
       case "agents": return ["agents", "agentsError"];
       case "work": return ["work", "workError"];
       case "changes": return ["changes", "changesError"];
@@ -285,7 +285,7 @@ export class PresentationStore {
   private failure(topic: Topic, why: string): Data {
     switch (topic) {
       case "info": return { infoError: why };
-      case "providers": return { providersError: why };
+      case "accounts": return { accountsError: why };
       case "agents": return { agentsError: why };
       case "work": return { workError: why };
       case "changes": return { changesError: why };
@@ -319,9 +319,9 @@ export class PresentationStore {
         if (info.localAuth !== "bearer" && info.localAuth !== "none") delete info.localAuth;
         return { info };
       }
-      case "providers": {
-        const [b, l] = await Promise.all([this.d.gateway("browser.status", {}), this.d.gateway("providers.list", {})]);
-        return { browser: b as unknown as BrowserStatus, providers: (l["providers"] as ProviderRow[] | undefined) ?? [] };
+      case "accounts": {
+        const [b, l] = await Promise.all([this.d.gateway("browser.status", {}), this.d.gateway("accounts.list", {})]);
+        return { browser: b as unknown as BrowserStatus, accounts: (l["providers"] as AccountRow[] | undefined) ?? [] };
       }
       case "agents": return { agents: ((await this.d.host("agents.monitor", { identity }))["agents"] as AgentRow[] | undefined) ?? [] };
       case "work": return { work: (await this.d.host("inspect.work", {})) as unknown as WorkOverview };

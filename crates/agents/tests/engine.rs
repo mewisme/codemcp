@@ -152,7 +152,7 @@ fn id_of(v: &Value) -> String {
 fn spawn(r: &Rig, p: &str, prompt: &str) -> String {
     id_of(
         &r.engine
-            .spawn(p, &json!({"provider": "chatgpt-web", "prompt": prompt}))
+            .spawn(p, &json!({"backend": "chatgpt-web", "prompt": prompt}))
             .unwrap(),
     )
 }
@@ -245,7 +245,7 @@ async fn other_principals_cannot_see_message_or_cancel_an_agent() {
         r.engine
             .spawn(
                 "mallory",
-                &json!({"provider": "chatgpt-web", "prompt": "child", "parentId": a})
+                &json!({"backend": "chatgpt-web", "prompt": "child", "parentId": a})
             )
             .is_err(),
         "cannot attach to another principal's agent"
@@ -301,7 +301,7 @@ async fn parallelism_queue_and_backend_limits_hold_under_load() {
     assert!(
         matches!(
             q.engine
-                .spawn("alice", &json!({"provider": "chatgpt-web", "prompt": "q3"})),
+                .spawn("alice", &json!({"backend": "chatgpt-web", "prompt": "q3"})),
             Err(AgentError::Conflict(_))
         ),
         "the queue is bounded"
@@ -362,7 +362,7 @@ async fn depth_is_bounded_and_children_belong_to_the_same_principal() {
         &r.engine
             .spawn(
                 "alice",
-                &json!({"provider": "chatgpt-web", "prompt": "child", "parentId": root}),
+                &json!({"backend": "chatgpt-web", "prompt": "child", "parentId": root}),
             )
             .unwrap(),
     );
@@ -371,7 +371,7 @@ async fn depth_is_bounded_and_children_belong_to_the_same_principal() {
         matches!(
             r.engine.spawn(
                 "alice",
-                &json!({"provider": "chatgpt-web", "prompt": "grandchild", "parentId": child})
+                &json!({"backend": "chatgpt-web", "prompt": "grandchild", "parentId": child})
             ),
             Err(AgentError::Conflict(_))
         ),
@@ -428,7 +428,7 @@ async fn a_generation_change_interrupts_running_agents_and_never_starts_stale_on
         r.engine
             .spawn(
                 "alice",
-                &json!({"provider": "chatgpt-web", "prompt": "after deactivation"})
+                &json!({"backend": "chatgpt-web", "prompt": "after deactivation"})
             )
             .is_err(),
         "no spawns without an active workspace"
@@ -495,14 +495,14 @@ async fn idempotency_keys_make_retries_safe_and_failures_and_timeouts_are_report
         .engine
         .spawn(
             "alice",
-            &json!({"provider": "chatgpt-web", "prompt": "once", "idempotencyKey": "k1"}),
+            &json!({"backend": "chatgpt-web", "prompt": "once", "idempotencyKey": "k1"}),
         )
         .unwrap();
     let again = r
         .engine
         .spawn(
             "alice",
-            &json!({"provider": "chatgpt-web", "prompt": "once", "idempotencyKey": "k1"}),
+            &json!({"backend": "chatgpt-web", "prompt": "once", "idempotencyKey": "k1"}),
         )
         .unwrap();
     assert_eq!(
@@ -513,7 +513,7 @@ async fn idempotency_keys_make_retries_safe_and_failures_and_timeouts_are_report
         .engine
         .spawn(
             "bob",
-            &json!({"provider": "chatgpt-web", "prompt": "once", "idempotencyKey": "k1"}),
+            &json!({"backend": "chatgpt-web", "prompt": "once", "idempotencyKey": "k1"}),
         )
         .unwrap();
     assert_ne!(other["agentId"], first["agentId"], "keys are per principal");
@@ -541,7 +541,7 @@ async fn idempotency_keys_make_retries_safe_and_failures_and_timeouts_are_report
         .engine
         .spawn(
             "alice",
-            &json!({"provider": "chatgpt-web", "prompt": "sleep:5000 slow", "timeoutMs": 1000}),
+            &json!({"backend": "chatgpt-web", "prompt": "sleep:5000 slow", "timeoutMs": 1000}),
         )
         .unwrap();
     wait_state(&r, "alice", &id_of(&slow), "failed").await;
@@ -631,12 +631,12 @@ async fn history_and_activity_are_bounded_and_input_is_validated() {
     );
     for bad in [
         json!({}),
-        json!({"provider": "chatgpt-web", "prompt": ""}),
+        json!({"backend": "chatgpt-web", "prompt": ""}),
         json!({"prompt": "x"}),
-        json!({"provider": "nope", "prompt": "x"}),
-        json!({"provider": "chatgpt-web", "prompt": "x", "automation": "magic"}),
-        json!({"provider": "chatgpt-web", "prompt": "x", "timeoutMs": 5}),
-        json!({"provider": "chatgpt-web", "prompt": "x".repeat(20_000)}),
+        json!({"backend": "nope", "prompt": "x"}),
+        json!({"backend": "chatgpt-web", "prompt": "x", "automation": "magic"}),
+        json!({"backend": "chatgpt-web", "prompt": "x", "timeoutMs": 5}),
+        json!({"backend": "chatgpt-web", "prompt": "x".repeat(20_000)}),
     ] {
         assert!(r.engine.spawn("alice", &bad).is_err(), "{bad}");
     }

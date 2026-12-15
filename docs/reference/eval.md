@@ -184,12 +184,12 @@ Both languages have `agent`, `wait` and `workpool`, built on the bridge above (n
 
 - **What an agent is.** `agent()` calls `agent_spawn` with `automation: "unattended"`: a managed agent of
   [Chat tasks and managed agents](../guides/chat-tasks-and-managed-agents.md) on a backend the owner turned on
-  ([Agent backends](../guides/agent-backends.md)). Without a `provider` the owner's routing order picks the backend, and the same
+  ([Agent backends](../guides/agent-backends.md)). Without a `backend` the owner's routing order picks the backend, and the same
   order is the failover order; naming one runs it on that backend only. Besides `scopes`, `timeout_ms` and `output_schema` it accepts
-  `provider`, `model`, `effort`, `workload` (`light`, `coding`, `reasoning`, `multimodal`), `budget` (`maxTurns`, `maxToolCalls`,
+  `backend`, `model`, `effort`, `workload` (`light`, `coding`, `reasoning`, `multimodal`), `budget` (`maxTurns`, `maxToolCalls`,
   `maxTokens`, `maxWallSeconds`) and `policy` (tool and path restrictions, see [tools](tools.md#managed-child-tools-and-managed-agent-parent-tools)),
   passed on unchanged; `model`, `effort`, `workload` and `budget` steer a `model-api` agent and other backends ignore them
-  (Python: `provider=`, `model=`, `effort=`, `workload=`, `budget=`, `policy=`). The handle's members are exactly the parent tools the backend has: `agent_get` (`status`, `output`), `agent_wait`
+  (Python: `backend=`, `model=`, `effort=`, `workload=`, `budget=`, `policy=`). The handle's members are exactly the parent tools the backend has: `agent_get` (`status`, `output`), `agent_wait`
   (`wait`), `agent_cancel`, `agent_send`. Every call is its own gateway-decided child of the `eval` operation: `agent_spawn` and
   `agent_send` ask the person like a direct call.
 - **No more authority than the parent.** `scopes` is a subset of the credential's own `read`, `write`, `execute`, `network` (default

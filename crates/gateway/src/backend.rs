@@ -329,6 +329,9 @@ impl HubBackend {
                     "the workspace is being released; no new work is accepted",
                 ));
             }
+            if let Some(m) = crate::tools::alias_conflict(&args) {
+                return Err(ProtocolError::new(ErrorCode::InvalidRequest, m));
+            }
             let managed_rt = self.hub.managed();
             let mut args = args;
             if tool.name == "agent_spawn"

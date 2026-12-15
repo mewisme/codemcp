@@ -4,7 +4,7 @@
 import { aboutRows, diagnosticsChecks, elapsed, fallbacks, gatewayVersionMismatch, healthWord, redactReport, type Health, type UiState } from "../models.js";
 import { t } from "../../i18n.js";
 import type { Button, Route } from "./actions.js";
-import { integrationStateWord, loginExplainer, manualChatNote, manualChatSteps, modeWord, plain, plainFull, ago, truncate } from "./copy.js";
+import { integrationStateWord, manualChatNote, manualChatSteps, plain, plainFull, ago, truncate } from "./copy.js";
 import type { Badge, Block, Forms, GridRow, Item, NavGroup, Page, Shell, Tone } from "./blocks.js";
 import { operationsPage, permissionsPage } from "./pages-core.js";
 import { managedBlocks, managedDetailPage } from "./managed-page.js";
@@ -15,7 +15,7 @@ import { connectionsBlocks, type ConnTab } from "./connections-page.js";
 import { telegramBlocks, telegramTopics, type TelegramEphemeral, type TelegramTab } from "./telegram-page.js";
 import { settingsBlocks } from "./settings-page.js";
 import { runtimesBlocks } from "./runtimes-page.js";
-import { agentSummaries, approvalsWaiting, browserSummary, connectionSummaries, gatewaySummary, groupLabel, modeWords, nextAction, operationsView, policyView, providerSummaries, readiness, workspaceSummary, type AgentGroup, type AgentSummary, type Summary } from "./selectors.js";
+import { agentSummaries, approvalsWaiting, browserSummary, connectionSummaries, gatewaySummary, groupLabel, modeWords, nextAction, operationsView, policyView, accountSummaries, readiness, workspaceSummary, type AgentGroup, type AgentSummary, type Summary } from "./selectors.js";
 import type { Topic } from "./store.js";
 
 export interface ViewState {
@@ -51,10 +51,9 @@ export function titleOf(route: Route): string {
     case "authentication": return t("presentation.pages.authentication");
     case "settings": return t("presentation.pages.settings");
     case "runtimes": return t("presentation.pages.runtimes_assets");
-    case "agents": return t("presentation.pages.chat_tasks_2");
+    case "agents": return t("presentation.pages.agents");
     case "managed": return t("presentation.pages.managed_agents");
     case "backends": return t("presentation.pages.agent_backends");
-    case "providers": return t("presentation.pages.providers");
     case "browser": return t("common.browser");
     case "telegram": return t("presentation.pages.telegram");
     case "diagnostics": return t("common.diagnostics");
@@ -69,6 +68,12 @@ export function titleOf(route: Route): string {
     case "tools.call": return t("presentation.activity_page.tool_calls");
   }
 }
+/** The two halves of the Agents home: chat tasks you drive by hand and managed agents CodeMCP runs. Each tab is a route; the sidebar entry stays on Agents for both. */
+const agentTabs = (route: "agents" | "managed"): Block => ({ t: "tabs", label: t("presentation.pages.agents"), items: [
+  { label: t("presentation.pages.chat_tasks_2"), route: "agents", active: route === "agents" },
+  { label: t("presentation.pages.managed_agents"), route: "managed", active: route === "managed" },
+] });
+
 /** The sections of "Tools & Data": one nav entry opens the first, tabs on each page switch between them. */
 const MORE: { route: Route; icon: string }[] = [
   { route: "tools.activity", icon: "history" }, { route: "tools.reviews", icon: "checklist" }, { route: "tools.changes", icon: "git-compare" }, { route: "tools.capabilities", icon: "extensions" }, { route: "tools.skills", icon: "book" }, { route: "tools.memory", icon: "database" },
@@ -103,14 +108,14 @@ export function shellOf(st: UiState, route: Route): Shell {
   const r = readiness(st);
   const w = workspaceSummary(st.snapshot);
   const g = gatewaySummary(st.snapshot);
-  const providers = providerSummaries(st);
+  const accounts = accountSummaries(st);
   const needs = st.agents ? agentSummaries(st.agents, st.now).filter((a) => a.group === "needs").length : 0;
   const worst = (xs: Summary[]): Summary => xs.find((x) => x.tone === "error") ?? xs.find((x) => x.tone === "warn") ?? xs[0]!;
-  const p = worst(providers);
+  const p = worst(accounts);
   const pv = policyView(st);
   const ops = operationsStatus(st);
   const waiting = approvalsWaiting(st);
-  const item = (to: Route, icon: string, badge?: number, badgeLabel?: string): NavGroup["items"][number] => ({ route: to, label: to === "tools.activity" ? t("presentation.pages.tools_data") : titleOf(to), icon, active: to === route || (to === "tools.activity" && isTools(route)), ...(badge ? { badge, ...(badgeLabel ? { badgeLabel } : {}) } : {}) });
+  const item = (to: Route, icon: string, badge?: number, badgeLabel?: string): NavGroup["items"][number] => ({ route: to, label: to === "tools.activity" ? t("presentation.pages.tools_data") : titleOf(to), icon, active: to === route || (to === "tools.activity" && isTools(route)) || (to === "agents" && route === "managed"), ...(badge ? { badge, ...(badgeLabel ? { badgeLabel } : {}) } : {}) });
   return {
     headline: r.headline,
     tone: r.tone,
@@ -119,11 +124,11 @@ export function shellOf(st: UiState, route: Route): Shell {
       { label: t("common.gateway"), status: g.status, tone: g.tone, icon: g.icon, route: g.health === "connected" ? "connections" : "diagnostics" },
       { label: t("presentation.pages.mode"), status: modeWords(pv), tone: pv.state === "ready" && pv.fullControl ? "warn" : "neutral", icon: pv.state === "ready" && pv.fullControl ? "warning" : "shield", route: "permissions" },
       { label: t("common.operations"), status: ops.status, tone: ops.tone, icon: ops.icon, route: "operations" },
-      { label: t("presentation.pages.providers"), status: providers.every((x) => x.health === "connected") ? t("common.connected") : p.status, tone: p.tone, icon: p.icon, route: "providers" },
+      { label: t("presentation.pages.accounts"), status: accounts.every((x) => x.health === "connected") ? t("common.connected") : p.status, tone: p.tone, icon: p.icon, route: "backends" },
     ],
     nav: [
       { label: t("presentation.pages.core"), items: [item("overview", "home"), item("operations", "pulse", waiting, t("common.approvals_waiting", { count: waiting })), item("permissions", "shield"), item("connections", "plug"), item("authentication", "key", oauthView(st).pending, t("presentation.pages.oauth_connections_awaiting_approval", { count: oauthView(st).pending }))] },
-      { label: t("presentation.pages.integrations"), items: [item("agents", "comment-discussion", needs, t("presentation.pages.need_you", { count: needs })), item("managed", "robot"), item("backends", "server-environment"), item("providers", "account"), item("browser", "browser"), item("telegram", "comment", st.telegram?.counts.pending, (st.telegram?.counts.pending ?? 0) === 1 ? t("presentation.pages.n_1_pairing_request_awaiting_review") : t("presentation.pages.pairing_requests_awaiting_review", { value: st.telegram?.counts.pending ?? 0 }))] },
+      { label: t("presentation.pages.integrations"), items: [item("agents", "comment-discussion", needs, t("presentation.pages.need_you", { count: needs })), item("backends", "server-environment"), item("browser", "browser"), item("telegram", "comment", st.telegram?.counts.pending, (st.telegram?.counts.pending ?? 0) === 1 ? t("presentation.pages.n_1_pairing_request_awaiting_review") : t("presentation.pages.pairing_requests_awaiting_review", { value: st.telegram?.counts.pending ?? 0 }))] },
       { label: t("presentation.pages.advanced"), items: [item("settings", "settings-gear"), item("runtimes", "server-process"), item("tools.activity", "tools"), item("diagnostics", "debug-alt"), item("about", "info")] },
     ],
   };
@@ -157,7 +162,7 @@ function overview(st: UiState): Block[] {
   if (others.length) blocks.push({ t: "facts", items: others.map((o) => ({ k: plain(o.label, 40), v: `${o.isHolder ? t("common.active") : t("presentation.pages.not_active")} · ${plain(o.environment, 30)}${o.hostConnected ? "" : ` · ${t("presentation.pages.workspace_host_disconnected")}`}` })) });
   const agents = st.agents ? agentSummaries(st.agents, st.now) : undefined;
   const needs = agents?.filter((a) => a.group === "needs").length ?? 0;
-  const providers = providerSummaries(st);
+  const accounts = accountSummaries(st);
   const browser = browserSummary(st);
   const issues = diagnosticsChecks(st).filter((c) => c.health === "blocked" || c.health === "degraded").length;
   const opsStatus = operationsStatus(st);
@@ -209,16 +214,16 @@ function overview(st: UiState): Block[] {
       select: { label: t("common.details"), route: "agents" },
     },
     {
-      id: "overview.providers",
+      id: "overview.accounts",
       cells: [
-        { text: t("presentation.pages.providers"), strong: true },
+        { text: t("presentation.pages.accounts"), strong: true },
         { text: t("presentation.pages.integrations") },
-        { text: t("presentation.pages.connected", { count: providers.filter((p) => p.health === "connected").length, count2: providers.length }),
-          tone: providers.some((p) => p.tone === "error") ? "error"
-            : providers.some((p) => p.tone === "warn") ? "warn" : "neutral" },
-        { text: providers.map((p) => `${p.title}: ${p.status}`).join(" · ") },
+        { text: t("presentation.pages.connected", { count: accounts.filter((p) => p.health === "connected").length, count2: accounts.length }),
+          tone: accounts.some((p) => p.tone === "error") ? "error"
+            : accounts.some((p) => p.tone === "warn") ? "warn" : "neutral" },
+        { text: accounts.map((p) => `${p.title}: ${p.status}`).join(" · ") },
       ],
-      select: { label: t("common.details"), route: "providers" },
+      select: { label: t("common.details"), route: "backends" },
     },
     {
       id: "overview.browser",
@@ -282,7 +287,7 @@ function agentDetail(a: AgentSummary): Block[] {
   const b: Block[] = [{ t: "heading", text: a.purpose, level: 3 }];
   b.push({ t: "banner", tone: a.tone, icon: a.icon, title: a.status, ...(a.detail ? { text: a.detail } : {}) });
   b.push({ t: "facts", items: [
-    { k: t("presentation.copy.provider"), v: a.providerName },
+    { k: t("presentation.backends_page.backend"), v: a.providerName },
     { k: t("presentation.pages.chat_mode"), v: a.mode ?? t("presentation.pages.no_chat_opened_yet") },
     { k: t("ui.approval_detail.attempt"), v: String(a.attempt) },
     ...(a.updated ? [{ k: t("common.updated"), v: a.updated }] : []),
@@ -296,14 +301,14 @@ function agentDetail(a: AgentSummary): Block[] {
 }
 
 function agents(st: UiState, v: ViewState): Block[] {
-  const blocks: Block[] = [{ t: "banner", tone: "neutral", icon: "info", title: t("presentation.pages.you_send_the_messages"), text: manualChatNote() }];
+  const blocks: Block[] = [agentTabs("agents"), { t: "banner", tone: "neutral", icon: "info", title: t("presentation.pages.you_send_the_messages"), text: manualChatNote() }];
   if (!st.agents) {
     blocks.push({ t: "banner", tone: "warn", icon: "warning", title: t("presentation.pages.chat_tasks_are_unavailable"), text: st.agentsError ? plain(redactReport(st.agentsError), 200) : t("presentation.pages.the_workspace_host_has_not_answered"), actions: [{ label: t("common.open_diagnostics"), icon: "pulse", route: "diagnostics" }] });
     return blocks;
   }
   const all = agentSummaries(st.agents, st.now);
   if (all.length === 0) {
-    blocks.push({ t: "list", label: t("presentation.pages.chat_tasks"), items: [], empty: { title: t("common.no_chat_tasks_yet"), text: t("presentation.pages.when_an_mcp_client_starts_a"), actions: [{ label: t("presentation.pages.set_up_a_provider"), icon: "account", route: "providers" }] } });
+    blocks.push({ t: "list", label: t("presentation.pages.chat_tasks"), items: [], empty: { title: t("common.no_chat_tasks_yet"), text: t("presentation.pages.when_an_mcp_client_starts_a"), actions: [{ label: t("presentation.pages.set_up_an_account"), icon: "account", route: "backends" }] } });
     return blocks;
   }
   const count = (f: AgentGroup | "all"): number => (f === "all" ? all.length : all.filter((a) => a.group === f).length);
@@ -320,40 +325,7 @@ function agents(st: UiState, v: ViewState): Block[] {
   return blocks;
 }
 
-// ------------------------------------------------------------------------------------------------ providers and browser
-
-function providers(st: UiState, forms: Forms): Block[] {
-  const blocks: Block[] = [{ t: "banner", tone: "neutral", icon: "info", title: t("presentation.pages.you_sign_in_yourself"), text: t("presentation.pages.codemcp_opens_the_provider_s_sign") }];
-  const list = providerSummaries(st);
-  blocks.push({
-    t: "grid", label: t("presentation.pages.providers"), pagination: false,
-    head: [t("presentation.copy.provider"), t("common.status"), t("presentation.pages.sign_in"), t("common.details")],
-    rows: list.map((p): GridRow => {
-      const row = st.providers?.find((r) => `provider.${r.id}` === p.id);
-      const known = row !== undefined && row.status !== "not_connected";
-      const mode = row?.privacyMode ? (modeWord(row.privacyMode) ?? plain(row.privacyMode, 40)) : undefined;
-      const id = p.id.slice("provider.".length);
-      const extra: Button[] = known && st.providers ? [
-        { label: t("common.disconnect"), icon: "debug-disconnect", action: "provider.disconnect", target: id },
-        { label: t("presentation.pages.forget_sign_in_data"), icon: "trash", action: "provider.forget", target: id, danger: true },
-      ] : [];
-      return {
-        id: p.id, cells: [
-          { text: p.title, strong: true },
-          { text: p.status, tone: p.tone },
-          { text: mode ?? t("common.not_set") },
-          { text: p.detail ?? t("presentation.pages.you_sign_in_yourself") },
-        ],
-        actions: [...p.actions, ...extra],
-      };
-    }),
-  });
-  blocks.push({ t: "text", small: true, text: t("presentation.pages.unattended_use_is_blocked_by_the") });
-  blocks.push({ t: "disclosure", summary: t("presentation.pages.what_do_these_buttons_do"), open: false, blocks: [{ t: "terms", items: loginExplainer() }] });
-  const form = forms.get("settings.providers");
-  if (form) blocks.push({ t: "form", form });
-  return blocks;
-}
+// ------------------------------------------------------------------------------------------------ browser
 
 function browser(st: UiState, forms: Forms): Block[] {
   const s = browserSummary(st);
@@ -633,9 +605,8 @@ export function pageOf(route: Route, st: UiState, v: ViewState, forms: Forms = n
       case "operations": return operationsPage(st, v);
       case "permissions": return permissionsPage(st);
       case "agents": return agents(st, v);
-      case "managed": return managedBlocks(st, forms);
-      case "backends": return backendsBlocks(st);
-      case "providers": return providers(st, forms);
+      case "managed": return [agentTabs("managed"), ...managedBlocks(st, forms)];
+      case "backends": return backendsBlocks(st, forms);
       case "browser": return browser(st, forms);
       case "telegram": return telegramBlocks(st, v.telegramTab, forms, eph, v.telegramActivityType);
       case "connections": return connectionsBlocks(st, v.connTab, forms);
@@ -664,22 +635,21 @@ export const detailShell = (): Shell => ({ headline: "", tone: "neutral", chips:
 /** Which remote facts a page needs: the host fetches only these while it is shown. */
 export function topicsFor(route: Route, v?: Pick<ViewState, "telegramTab">): Topic[] {
   switch (route) {
-    case "overview": return ["agents", "providers", "info", "operations", "policy", "approvals"];
+    case "overview": return ["agents", "accounts", "info", "operations", "policy", "approvals"];
     case "operations": return ["operations", "approvals", "logs"];
     case "permissions": return ["policy"];
-    case "agents": return ["agents", "providers"];
+    case "agents": return ["agents", "accounts"];
     case "managed": return ["managed"];
-    case "backends": return ["managed", "endpoints"];
+    case "backends": return ["managed", "endpoints", "accounts"];
     case "managed.detail": return ["managed", "managedDetail"];
     case "tools.call": return ["trace", "changes", "logs"];
-    case "providers": return ["providers"];
-    case "browser": return ["providers"];
+    case "browser": return ["accounts"];
     case "telegram": return telegramTopics(v?.telegramTab ?? "overview");
     case "connections": return ["info"];
     case "authentication": return ["info", "oauth", "oauthGrants", "oauthClients"];
     case "settings": return [];
     case "runtimes": return ["runtimes"];
-    case "diagnostics": return ["info", "providers"];
+    case "diagnostics": return ["info", "accounts"];
     case "about": return ["info"];
     case "tools.activity": return ["trace", "changes", "logs"];
     case "tools.reviews": return ["work"];

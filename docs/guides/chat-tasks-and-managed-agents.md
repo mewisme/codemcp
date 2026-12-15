@@ -28,8 +28,8 @@ private storage (never inside the project).
 - **Privacy mode before the first message.** The chat tab is opened for the person and the page is read (visibility
   facts only) to see whether Temporary Chat (ChatGPT) or Incognito (Claude) is on. "Copy prompt" is offered only once it
   is confirmed. An ordinary chat needs an explicit second confirmation and is recorded on the task (`chatMode`).
-- **Sign-in is the person's.** Provider cards in the **Providers** view or Control Center page offer Log in, Done signing in, Check, Disconnect
-  and Forget, with the last verified time. A task that finds a signed-out page reports `awaiting_login`. Selectors for
+- **Sign-in is the person's.** The **account** on a web backend's card (Control Center **Backends** page, or the **Accounts** view) offers Sign in, Done signing in, Check sign-in, Disconnect
+  and Forget sign-in data, with the last verified time (see [agent backends](agent-backends.md#the-account-of-a-web-backend)). A task that finds a signed-out page reports `awaiting_login`. Selectors for
   the live sites are **not** verified against the real providers (real-site login is human-only), so the page checks
   report only what they can see and say `unknown` otherwise.
 - **The prompt may leave the machine only if the person sends it.** `agent_spawn` needs approval and shows the provider
@@ -39,7 +39,7 @@ private storage (never inside the project).
 
 | Tool | Category | Approval |
 | --- | --- | --- |
-| `agent_spawn` (`provider`, `prompt`, `automation`, `outputSchema`, `timeoutMs`, `parentId`, `idempotencyKey`; managed agents add `scopes`, `policy`, `model`, `effort`, `workload`, `budget`) | control | yes (shows provider and prompt; grantable per provider for the session for a chat task, never for a managed agent) |
+| `agent_spawn` (`backend`, `prompt`, `automation`, `outputSchema`, `timeoutMs`, `parentId`, `idempotencyKey`; managed agents add `scopes`, `policy`, `model`, `effort`, `workload`, `budget`) | control | yes (shows provider and prompt; grantable per backend for the session for a chat task, never for a managed agent) |
 | `agent_send` | control | yes (queued for the person to send in the same chat) |
 | `agent_revive` | control | yes, every time (a NEW conversation; the old prompt is not resubmitted) |
 | `agent_cancel` | control | no (it only stops waiting; the editor closes the chat tab) |
@@ -110,9 +110,6 @@ before and an unattended `agent_spawn` is refused with the reason. No CLI or pro
 | `gemini-web` | a Gemini chat in a managed browser tab, through the owner's own custom app | `read` only | against Google's terms for automated access; opt-in with an acknowledgement |
 | `model-api` | CodeMCP itself, calling the **model endpoints** the owner configured (OpenAI Chat Completions, OpenAI Responses, Anthropic Messages); the agent loop runs in the gateway | `read` by default; the owner may raise it, never to `control` | the supported way: no acknowledgement |
 
-`claude-web` was called `claude-chat` before: tool input still accepts `claude-chat` as a deprecated alias for one release; everything
-CodeMCP shows or records says `claude-web`, and the saved sign-in carries over.
-
 The backends are set up on the Control Center page **Agent backends** ([guide](agent-backends.md)): turn each on, run **Check
 readiness** (nothing is sent to a model), order them and add model endpoints. The same settings exist as the owner-only gateway
 requests `managed.configure` and `managed.check`, plus `managed.endpoint.*` and `managed.routing.set` for model endpoints; none of
@@ -129,10 +126,10 @@ confirmation button.
 The owner keeps an ordered list of backends (`routingOrder`, the **Failover order** on the page; backends that are not listed follow
 in the order they are registered). An unattended `agent_spawn`:
 
-- **without `provider`** runs on the first *enabled* backend of that order whose scope ceiling covers the requested `scopes`
+- **without `backend`** runs on the first *enabled* backend of that order whose scope ceiling covers the requested `scopes`
   (`gemini-web` can only read: Google asks for a manual confirmation of write actions and CodeMCP never presses it). If none can
   take the scopes the spawn is refused: `no enabled managed agent backend can take the requested scopes`.
-- **with `provider`** runs on that backend only, unless the owner turned on `routingSpillover` ("Agents that name a backend may fall back");
+- **with `backend`** runs on that backend only, unless the owner turned on `routingSpillover` ("Agents that name a backend may fall back");
   then it may move on like an unnamed spawn.
 - When an attempt fails in a way that may be retried, the same task is retried on the next backend that has room: **one attempt per
   backend** (its own session, tab or model request loop, and its own claim). An attempt whose prompt may already have been accepted
@@ -256,8 +253,8 @@ run is not confined to the paths (see [security](../concepts/security.md)).
 
 ### Flow
 
-1. The parent calls `agent_spawn {automation: "unattended", prompt, provider?, scopes?, policy?, model?, effort?, workload?, budget?,
-   parentId?, idempotencyKey?, timeoutMs?}` (`provider` omitted: the owner's order picks the backend). It needs the usual approval,
+1. The parent calls `agent_spawn {automation: "unattended", prompt, backend?, scopes?, policy?, model?, effort?, workload?, budget?,
+   parentId?, idempotencyKey?, timeoutMs?}` (`backend` omitted: the owner's order picks the backend). It needs the usual approval,
    which shows the word **AUTONOMOUS**, the backend, the **effective** scopes, the restrictions, the failover list and the **whole
    task** (prompts over 4000 characters are refused because they cannot be shown completely), plus lines of the backend itself (the
    hosts and models for `model-api`; that a chat page is typed into for a web backend). It is never covered by a session grant.
@@ -383,7 +380,7 @@ same task: the agent, not the attempt, is what the parent holds.
 A cell of [`eval`](../reference/eval.md#managed-agents-wait-and-workpool) can start managed agents with `agent(...)`, wait for
 several with `wait([...])` and run them in a bounded `workpool(...)`. Each start is an ordinary `agent_spawn` of the caller (same
 opt-in, readiness, approval, scope ceiling and limits), at most 8 per `eval` call and 4 working at once, and an agent a cell started
-is cancelled when that `eval` call ends. An agent's own code cannot start agents. Without a `provider` the owner's routing order
+is cancelled when that `eval` call ends. An agent's own code cannot start agents. Without a `backend` the owner's routing order
 picks the backend.
 
 ### Recovery semantics

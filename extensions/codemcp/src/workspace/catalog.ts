@@ -537,7 +537,7 @@ function pickArgs(a: Args, keys: string[]): Record<string, unknown> {
 }
 
 async function agentSpawn(a: Args, c: ToolCtx, env: ExecutionEnvelope): Promise<ToolResult> {
-  const agent = agentCall(c, env, "spawn", pickArgs(a, ["provider", "prompt", "automation", "parentId", "timeoutMs", "idempotencyKey", "outputSchema"]));
+  const agent = agentCall(c, env, "spawn", pickArgs(a, ["backend", "prompt", "automation", "parentId", "timeoutMs", "idempotencyKey", "outputSchema"]));
   const task = agentCall(c, env, "task_create", { taskId: agent["agentId"] });
   const blocked = agent["state"] === "provider_blocked";
   return { content: text(blocked ? `Not started: ${agentLine(agent)}` : `Created ${agentLine(agent)}\nIt waits for the person at the editor (CodeMCP, Agent Tasks) to send the prompt in a private chat and hand back the reply. Use agent_wait or agent_get with agentId ${String(agent["agentId"])}.`), structuredContent: { ...agent, _task: task } };

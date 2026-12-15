@@ -4,7 +4,7 @@ import { dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import { describe, expect, it } from "vitest";
 import { ACTIONS } from "../src/ui/presentation/actions.js";
-import { agentRows, providerRows, workspaceRows, type Node } from "../src/ui/presentation/sidebar.js";
+import { agentRows, accountRows, workspaceRows, type Node } from "../src/ui/presentation/sidebar.js";
 import { state, task } from "./support/ui-state.js";
 
 const root = resolve(dirname(fileURLToPath(import.meta.url)), "..");
@@ -19,9 +19,9 @@ const commands = new Set(manifest.contributes.commands.map((c) => c.command));
 const flat = (n: Node[]): Node[] => n.flatMap((x) => [x, ...flat(x.children ?? [])]);
 
 describe("manifest contract", () => {
-  it("shows exactly three native views, Workspace, Chat Tasks and Providers, in the CodeMCP container", () => {
+  it("shows exactly three native views, Workspace, Chat Tasks and Accounts, in the CodeMCP container", () => {
     expect(Object.keys(manifest.contributes.views)).toEqual(["codemcp"]);
-    expect(manifest.contributes.views["codemcp"]!.map((v) => [v.id, v.name])).toEqual([["codemcp.workspace", "Workspace"], ["codemcp.agents", "Chat Tasks"], ["codemcp.providers", "Providers"]]);
+    expect(manifest.contributes.views["codemcp"]!.map((v) => [v.id, v.name])).toEqual([["codemcp.workspace", "Workspace"], ["codemcp.agents", "Chat Tasks"], ["codemcp.accounts", "Accounts"]]);
   });
   it("contributes the operations and permission commands the Control Center and the sidebar reach", () => {
     for (const c of ["codemcp.operations.stop", "codemcp.operations.stopEligibleAndDeactivate", "codemcp.operations.show", "codemcp.terminals.open", "codemcp.terminals.cleanup", "codemcp.logs.open", "codemcp.logs.clear", "codemcp.logs.clearWorkspace", "codemcp.logs.clearAll", "codemcp.permissions.setMode", "codemcp.permissions.reset", "codemcp.deactivate", "codemcp.reconcile"]) expect(commands.has(c), c).toBe(true);
@@ -50,14 +50,14 @@ describe("manifest contract", () => {
   });
   it("every command a sidebar row can run is contributed", () => {
     const st = state({ agents: [task(), task({ agentId: "a2", state: "awaiting_login" }), task({ agentId: "a3", state: "failed", resumable: true })] });
-    const rows = flat([...workspaceRows(st), ...agentRows(st), ...providerRows(st)]);
+    const rows = flat([...workspaceRows(st), ...agentRows(st), ...accountRows(st)]);
     const used = rows.flatMap((n) => (n.command ? [n.command.command] : []));
     expect(used.length).toBeGreaterThan(8);
     for (const c of used) expect(commands.has(c), c).toBe(true);
   });
   it("keeps the retired commands retired and every other command that existed before the redesign", () => {
     for (const gone of ["codemcp.activity.filter", "codemcp.activity.clearFilter", "codemcp.agent.cancelItem"]) expect(commands.has(gone), gone).toBe(false);
-    for (const kept of ["codemcp.activateHere", "codemcp.restartGateway", "codemcp.mcp.copyConnection", "codemcp.diagnostics.copy", "codemcp.memory.manage", "codemcp.skills.list", "codemcp.openai.setCredential", "codemcp.cloudflare.startQuick", "codemcp.browser.chooseInstalled", "codemcp.provider.forget", "codemcp.agent.revive", "codemcp.showAuditLog"]) expect(commands.has(kept), kept).toBe(true);
+    for (const kept of ["codemcp.activateHere", "codemcp.restartGateway", "codemcp.mcp.copyConnection", "codemcp.diagnostics.copy", "codemcp.memory.manage", "codemcp.skills.list", "codemcp.openai.setCredential", "codemcp.cloudflare.startQuick", "codemcp.browser.chooseInstalled", "codemcp.account.forget", "codemcp.agent.revive", "codemcp.showAuditLog"]) expect(commands.has(kept), kept).toBe(true);
   });
   it("does not offer Restart Gateway from any row click or inline action, only from a menu that asks first", () => {
     const inline = manifest.contributes.menus["view/item/context"]!.filter((m) => m.command === "codemcp.restartGateway");

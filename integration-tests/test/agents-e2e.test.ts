@@ -117,7 +117,7 @@ describe("browser chat tasks through the whole chain", () => {
     await until(() => a.co.view().role === "holder", "alpha active");
     const ep = endpoint(state);
 
-    const started = await rpc(ep, "tools/call", { name: "agent_spawn", arguments: { provider: "chatgpt-web", prompt: "summarise the repo" } }, true);
+    const started = await rpc(ep, "tools/call", { name: "agent_spawn", arguments: { backend: "chatgpt-web", prompt: "summarise the repo" } }, true);
     expect(started["result"].resultType).toBe("task");
     const taskId = started["result"].taskId as string;
     let last: Record<string, any>;
@@ -138,7 +138,7 @@ describe("browser chat tasks through the whole chain", () => {
     expect(last).toMatchObject({ resultType: "complete", taskId });
     expect(["completed", "working"]).toContain(last["status"]);
 
-    const plain = await rpc(ep, "tools/call", { name: "agent_spawn", arguments: { provider: "claude-web", prompt: "second" } }, false);
+    const plain = await rpc(ep, "tools/call", { name: "agent_spawn", arguments: { backend: "claude-web", prompt: "second" } }, false);
     expect(plain["result"].resultType).toBe("complete");
     const agentId = plain["result"].structuredContent.agentId as string;
     expect(plain["result"].structuredContent._task).toBeUndefined();
@@ -163,7 +163,7 @@ describe("browser chat tasks through the whole chain", () => {
     expect(names).toEqual(expect.arrayContaining(["agent_spawn", "agent_wait", "agent_cancel", "agent_send"]));
     expect(names).not.toContain("agent_integrate");
     expect(names).not.toContain("agent_discard");
-    const sp = await client.callTool({ name: "agent_spawn", arguments: { provider: "chatgpt-web", prompt: "needs a human" } });
+    const sp = await client.callTool({ name: "agent_spawn", arguments: { backend: "chatgpt-web", prompt: "needs a human" } });
     expect(sp.isError).toBe(false);
     const agentId = (sp.structuredContent as any).agentId as string;
     const waiting = await client.callTool({ name: "agent_wait", arguments: { agentId, timeoutMs: 5000 } });
@@ -172,7 +172,7 @@ describe("browser chat tasks through the whole chain", () => {
     expect(c.isError).toBe(false);
     const done = await client.callTool({ name: "agent_wait", arguments: { agentId, timeoutMs: 15000 } });
     expect((done.structuredContent as any).state).toBe("cancelled");
-    const blocked = await client.callTool({ name: "agent_spawn", arguments: { provider: "claude-web", prompt: "alone", automation: "unattended" } });
+    const blocked = await client.callTool({ name: "agent_spawn", arguments: { backend: "claude-web", prompt: "alone", automation: "unattended" } });
     // claude-web is a managed backend now, off until the owner enables it: the spawn is refused with the reason, not recorded.
     expect(blocked.isError).toBe(true);
     expect(JSON.stringify(blocked.content)).toContain("claude-web is off");
@@ -187,7 +187,7 @@ describe("browser chat tasks through the whole chain", () => {
     await a.co.activate();
     await until(() => a.co.view().role === "holder", "alpha active");
     const ep = endpoint(state);
-    const sp = await rpc(ep, "tools/call", { name: "agent_spawn", arguments: { provider: "chatgpt-web", prompt: "waiting" } }, true);
+    const sp = await rpc(ep, "tools/call", { name: "agent_spawn", arguments: { backend: "chatgpt-web", prompt: "waiting" } }, true);
     const taskId = sp["result"].taskId as string;
     await b.co.activate();
     await until(() => b.co.view().role === "holder", "beta active");

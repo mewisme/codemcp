@@ -3,7 +3,7 @@
 // clicking a status row only navigates, it never changes anything.
 import { t } from "../../i18n.js";
 import { ERR, OK, WARN, type UiState } from "../models.js";
-import { agentSummaries, agentsAvailability, approvalsWaiting, browserSummary, gatewaySummary, modeWords, operationsView, policyView, providerSummaries, workspaceSummary, type AgentSummary, type Summary } from "./selectors.js";
+import { agentSummaries, agentsAvailability, approvalsWaiting, browserSummary, gatewaySummary, modeWords, operationsView, policyView, accountSummaries, workspaceSummary, type AgentSummary, type Summary } from "./selectors.js";
 import type { Button, Route } from "./actions.js";
 import type { Tone } from "./blocks.js";
 import { plain, truncate } from "./copy.js";
@@ -91,7 +91,7 @@ const taskRow = (a: AgentSummary): Node => {
     // VS Code keeps the open/closed state of an id it has seen: a row that gains its step row is a new row, so it opens.
     n.id = `${a.id}+next`;
     n.expanded = true;
-    n.children = [actionRow(`${a.id}.next`, first, { command: commandOf(first.action), args: [first.action === "provider.login" ? a.provider : a.agentId] })];
+    n.children = [actionRow(`${a.id}.next`, first, { command: commandOf(first.action), args: [first.action === "account.login" ? a.provider : a.agentId] })];
   }
   return n;
 };
@@ -99,7 +99,7 @@ const taskRow = (a: AgentSummary): Node => {
 /** The extension command behind a sidebar action row (the same table the Control Center uses). */
 function commandOf(action: string): string {
   return ({
-    "provider.login": "codemcp.provider.login", "provider.done": "codemcp.provider.done", "provider.verify": "codemcp.provider.verify",
+    "account.login": "codemcp.account.login", "account.done": "codemcp.account.done", "account.verify": "codemcp.account.verify",
     "agent.openChat": "codemcp.agent.openChat", "agent.pasteReply": "codemcp.agent.pasteReply",
   } as Record<string, string>)[action] ?? OPEN_CC;
 }
@@ -119,17 +119,17 @@ export function agentRows(st: UiState): Node[] {
   return rows;
 }
 
-const providerRow = (p: Summary): Node => {
-  const id = p.id.slice("provider.".length);
+const accountRow = (p: Summary): Node => {
+  const id = p.id.slice("account.".length);
   const n: Node = {
     id: p.id,
     label: p.title,
     description: p.status,
     tooltip: `${p.title}: ${p.status}${p.detail ? `\n${p.detail}` : ""}`,
     icon: p.icon,
-    context: `pv pv.${p.health}${p.actions.some((a) => a.action === "provider.done") ? " pv.tab" : ""}${p.health === "notConfigured" ? "" : p.health === "degraded" && p.status === t("presentation.selectors.gateway_unavailable") ? "" : " pv.known"}`,
+    context: `pv pv.${p.health}${p.actions.some((a) => a.action === "account.done") ? " pv.tab" : ""}${p.health === "notConfigured" ? "" : p.health === "degraded" && p.status === t("presentation.selectors.gateway_unavailable") ? "" : " pv.known"}`,
     ref: id,
-    command: open("providers", id),
+    command: open("backends", id),
   };
   tint(n, p.tone);
   const first = p.actions[0];
@@ -141,8 +141,8 @@ const providerRow = (p: Summary): Node => {
   return n;
 };
 
-export function providerRows(st: UiState): Node[] {
-  const rows = providerSummaries(st).map(providerRow);
+export function accountRows(st: UiState): Node[] {
+  const rows = accountSummaries(st).map(accountRow);
   const b = browserSummary(st);
   rows.push(tint({ id: "browser", label: b.title, description: b.status, tooltip: `${b.title}: ${b.status}${b.detail ? `\n${b.detail}` : ""}`, icon: b.icon, context: "browser", command: open("browser") }, b.tone));
   return rows;

@@ -139,7 +139,7 @@ exports.run = async function run() {
     assert.equal(ws[0].description, "Active in this window", JSON.stringify(ws[0]));
     assert.equal(ws.find((x) => x.id === "ws.gateway").description, "Ready", "the real gateway is ready: " + JSON.stringify(ws));
     for (const n of ws) if (n.command) assert.equal(n.command.command, "codemcp.controlCenter.open", "a status row only navigates: " + n.id);
-    assert.deepEqual((await vscode.commands.executeCommand("_codemcp.viewModel", "providers")).slice(-1).map((x) => x.id), ["browser"], "the Providers view ends with the browser row");
+    assert.deepEqual((await vscode.commands.executeCommand("_codemcp.viewModel", "accounts")).slice(-1).map((x) => x.id), ["browser"], "the Accounts view ends with the browser row");
     const diag = JSON.stringify(await vscode.commands.executeCommand("_codemcp.viewModel", "diagnostics"));
     assert.ok(diag.includes("127.0.0.1:"), "real bind address in diagnostics: " + diag.slice(0, 300));
     assert.ok(!/bearer|token=/i.test(diag), "diagnostics carry no token");
@@ -147,18 +147,18 @@ exports.run = async function run() {
     for (const id of ["Local MCP", "OpenAI Secure Tunnel", "Cloudflare Named Tunnel", "Cloudflare Quick Tunnel"]) assert.ok(conn.includes(id), id);
     assert.ok(conn.includes("Not set up"), "nothing is configured in the suite: no fake health");
     // The Control Center opens as ONE editor tab, and the page can only ask for allowlisted things.
-    await vscode.commands.executeCommand("codemcp.controlCenter.open", "providers");
+    await vscode.commands.executeCommand("codemcp.controlCenter.open", "backends");
     await vscode.commands.executeCommand("codemcp.controlCenter.open", "diagnostics");
     const ccTabs = () => vscode.window.tabGroups.all.flatMap((g) => g.tabs).filter((tab) => tab.input instanceof vscode.TabInputWebview && /codemcp\.controlCenter$/.test(tab.input.viewType));
     for (let i = 0; i < 50 && ccTabs().length === 0; i++) await new Promise((r) => setTimeout(r, 100));
     assert.equal(ccTabs().length, 1, "opening twice reveals the same tab: " + JSON.stringify(vscode.window.tabGroups.all.flatMap((g) => g.tabs).map((tab) => [tab.label, tab.input && tab.input.viewType])));
     const st0 = await vscode.commands.executeCommand("_codemcp.presentationStats");
-    for (const bad of [{ type: "command", command: "workbench.action.reloadWindow" }, { type: "action", action: "workbench.action.reloadWindow" }, { type: "action", action: "codemcp.restartGateway" }, { type: "navigate", route: "file:///etc/passwd" }, "ready", null, { type: "action", action: "provider.login", target: "../x" }]) await vscode.commands.executeCommand("_codemcp.controlCenterMessage", bad);
+    for (const bad of [{ type: "command", command: "workbench.action.reloadWindow" }, { type: "action", action: "workbench.action.reloadWindow" }, { type: "action", action: "codemcp.restartGateway" }, { type: "navigate", route: "file:///etc/passwd" }, "ready", null, { type: "action", action: "account.login", target: "../x" }]) await vscode.commands.executeCommand("_codemcp.controlCenterMessage", bad);
     const st1 = await vscode.commands.executeCommand("_codemcp.presentationStats");
     assert.equal(st1.ccDropped - st0.ccDropped, 7, "every malformed or non-allowlisted page message is dropped: " + JSON.stringify([st0, st1]));
     assert.equal((await vscode.commands.executeCommand("_codemcp.getStatus")).link.state, "attached", "nothing the page sent changed the gateway");
     await vscode.commands.executeCommand("_codemcp.controlCenterMessage", { type: "navigate", route: "tools.skills" });
-    await vscode.commands.executeCommand("_codemcp.controlCenterMessage", { type: "action", action: "provider.verify", target: "no-such-provider" });
+    await vscode.commands.executeCommand("_codemcp.controlCenterMessage", { type: "action", action: "account.verify", target: "no-such-account" });
     assert.equal(ccTabs().length, 1);
     await vscode.commands.executeCommand("codemcp.diagnostics.copy");
     const report = await vscode.env.clipboard.readText();
@@ -667,7 +667,7 @@ exports.run = async function run() {
     // Chat tasks: the real extension and real native engine. No program is started: a task waits for the person, who is
     // played through the extension's user-only workspace channel.
     {
-      const sp = await sc("agent_spawn", { provider: "chatgpt-web", prompt: "report on a.txt" });
+      const sp = await sc("agent_spawn", { backend: "chatgpt-web", prompt: "report on a.txt" });
       assert.ok(sp._task && sp._task.taskId === sp.agentId, JSON.stringify(sp));
       let w;
       for (let i = 0; i < 100; i++) { w = await sc("agent_wait", { agentId: sp.agentId, timeoutMs: 1000 }); if (w.state === "needs_user_action") break; await new Promise((r) => setTimeout(r, 50)); }
@@ -682,9 +682,9 @@ exports.run = async function run() {
       assert.equal(done.state, "idle", JSON.stringify(done));
       assert.equal(done.result, "reply pasted by the person");
       assert.equal(done.untrusted, true);
-      const blocked = await sc("agent_spawn", { provider: "claude-web", prompt: "alone", automation: "unattended" });
+      const blocked = await sc("agent_spawn", { backend: "claude-web", prompt: "alone", automation: "unattended" });
       assert.equal(blocked.state, "provider_blocked", JSON.stringify(blocked));
-      const long = await sc("agent_spawn", { provider: "claude-web", prompt: "will be cancelled" });
+      const long = await sc("agent_spawn", { backend: "claude-web", prompt: "will be cancelled" });
       const seen = await vscode.commands.executeCommand("_codemcp.bridgeCall", "agents.monitor", { identity: me.workspaceIdentity });
       assert.ok(seen.agents.some((a) => a.agentId === long.agentId), "the editor user sees every task");
       await vscode.commands.executeCommand("_codemcp.bridgeCall", "agents.monitor", { identity: me.workspaceIdentity, cancel: long.agentId });
@@ -698,12 +698,12 @@ exports.run = async function run() {
       assert.ok(agentNodes.some((x) => x.ref === sp.agentId), "tasks appear in the Chat Tasks view");
       const longRow = agentNodes.find((x) => x.ref === long.agentId);
       assert.ok(longRow.label.length > 0 && /Cancelled|Waiting|Queued|In progress|Starting/.test(longRow.description), "a task row says its state in words: " + JSON.stringify(longRow));
-      assert.ok(flatNodes(agentNodes).every((x) => !x.command || /^codemcp\.(controlCenter\.open|agent\.|provider\.)/.test(x.command.command)));
+      assert.ok(flatNodes(agentNodes).every((x) => !x.command || /^codemcp\.(controlCenter\.open|agent\.|account\.)/.test(x.command.command)));
       let bp;
-      for (let i = 0; i < 40; i++) { bp = await vscode.commands.executeCommand("_codemcp.viewModel", "providers"); if (bp.some((x) => x.ref === "chatgpt-web" && x.description === "Not connected")) break; await new Promise((r) => setTimeout(r, 100)); }
-      assert.ok(bp.some((x) => x.id === "browser") && bp.some((x) => x.ref === "claude-web"), "Providers lists both providers and the browser: " + JSON.stringify(bp.map((x) => x.id)));
+      for (let i = 0; i < 40; i++) { bp = await vscode.commands.executeCommand("_codemcp.viewModel", "accounts"); if (bp.some((x) => x.ref === "chatgpt-web" && x.description === "Not connected")) break; await new Promise((r) => setTimeout(r, 100)); }
+      assert.ok(bp.some((x) => x.id === "browser") && bp.some((x) => x.ref === "claude-web"), "Accounts lists the sign-ins and the browser: " + JSON.stringify(bp.map((x) => x.id)));
       assert.equal(bp.find((x) => x.ref === "chatgpt-web").description, "Not connected", "never verified is not shown as connected");
-      assert.equal(bp.find((x) => x.ref === "chatgpt-web").children[0].label, "Log in", "the next step is a visible row");
+      assert.equal(bp.find((x) => x.ref === "chatgpt-web").children[0].label, "Sign in", "the next step is a visible row");
       const entries2 = await vscode.workspace.fs.readDirectory(folder);
       assert.ok(!entries2.some(([n]) => /agent|sqlite/i.test(n)), "task state lives outside the project");
     }

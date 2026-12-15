@@ -30,7 +30,7 @@ const withPage = async (fn) => {
   assert(p !== undefined, "Control Center Webview unavailable");
   try { return await fn(p); } finally { p.close(); }
 };
-const ROUTES = ["settings", "connections", "managed", "providers", "browser", "runtimes"];
+const ROUTES = ["settings", "connections", "managed", "backends", "browser", "runtimes"];
 const forms = () => withPage((p) => p.eval(`(() => {
   const m = document.querySelector("main");
   const mr = m.getBoundingClientRect();

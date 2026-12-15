@@ -90,8 +90,8 @@ pub struct Hub {
     pub trace: crate::trace::Tracing,
     /// Managed browser sessions (local to the gateway's machine; closed whenever the workspace generation changes).
     pub browser: codemcp_browser::Manager,
-    /// Provider sign-in records and the user-led sign-in flow.
-    pub providers: crate::providers::Providers,
+    /// Account sign-in records and the user-led sign-in flow.
+    pub accounts: crate::accounts::Accounts,
     /// Permission mode of each workspace.
     pub policy: crate::policy::PolicyStore,
     /// "Allow for this session" grants (ended by a change of permission mode).
@@ -204,12 +204,12 @@ impl Hub {
             cfg.browser_path.clone(),
             cfg.browser_headless,
         );
-        crate::providers::migrate_legacy_profiles(&cfg_profiles);
+        crate::accounts::migrate_state_file(&cfg.state_dir);
         let trace = crate::trace::Tracing::open(&cfg.state_dir);
-        let provider_store = cfg.state_dir.join("providers.json");
+        let account_store = cfg.state_dir.join("accounts.json");
         let policy_store = cfg.state_dir.join("permissions.json");
-        let provider_ttl = u64::try_from(cfg.provider_ttl.as_millis()).unwrap_or(u64::MAX);
-        let provider_origins = cfg.provider_origins.clone();
+        let account_ttl = u64::try_from(cfg.account_ttl.as_millis()).unwrap_or(u64::MAX);
+        let account_origins = cfg.account_origins.clone();
         let hub = Arc::new_cyclic(|weak: &std::sync::Weak<Hub>| Self {
             inner: Mutex::new(Inner {
                 coord,
@@ -245,11 +245,7 @@ impl Hub {
                     Some(Arc::new(WindowBrowser { hub: weak.clone() })),
                 )
             },
-            providers: crate::providers::Providers::open(
-                provider_store,
-                provider_ttl,
-                provider_origins,
-            ),
+            accounts: crate::accounts::Accounts::open(account_store, account_ttl, account_origins),
             policy: crate::policy::PolicyStore::open(policy_store),
             grants: crate::governance::Grants::default(),
             ops: crate::operations::Operations::default(),
@@ -414,7 +410,7 @@ impl Hub {
             "browser.status" => Ok(self.browser_status(window).await),
             "browser.test" => self.browser_test(window, &req.payload).await,
             "browser.detect" => self.browser_detect().await,
-            m if m.starts_with("providers.") => self.providers_call(window, m, &req.payload).await,
+            m if m.starts_with("accounts.") => self.accounts_call(window, m, &req.payload).await,
             "browser.probe" => self.browser_probe(&req.payload).await,
             "tunnel.openai.configure" => self.tunnel_configure(&req.payload),
             "tunnel.openai.clear" => self.tunnels().map(|t| t.clear()),
@@ -560,20 +556,20 @@ impl Hub {
     }
 
     /// The person's provider sign-in operations (an editor user action, never an MCP tool).
-    async fn providers_call(
+    async fn accounts_call(
         &self,
         window: &str,
         method: &str,
         p: &Value,
     ) -> Result<Value, ProtocolError> {
-        use crate::providers::ProviderError;
+        use crate::accounts::AccountError;
         let id = p.get("provider").and_then(Value::as_str).unwrap_or("");
-        let fail = |e: ProviderError| match e {
-            ProviderError::Unknown => {
-                ProtocolError::new(ErrorCode::InvalidRequest, "unknown provider")
+        let fail = |e: AccountError| match e {
+            AccountError::Unknown => {
+                ProtocolError::new(ErrorCode::InvalidRequest, "unknown account")
             }
-            ProviderError::NeedsUser(m) => ProtocolError::new(ErrorCode::UnsupportedCapability, m),
-            ProviderError::Browser(b) => ProtocolError::new(
+            AccountError::NeedsUser(m) => ProtocolError::new(ErrorCode::UnsupportedCapability, m),
+            AccountError::Browser(b) => ProtocolError::new(
                 match b {
                     codemcp_browser::BrowserError::Unavailable(_) => {
                         ErrorCode::UnsupportedCapability
@@ -583,26 +579,26 @@ impl Hub {
                 },
                 b.to_string(),
             ),
-            ProviderError::Store => {
+            AccountError::Store => {
                 ProtocolError::new(ErrorCode::Internal, "the sign-in record could not be saved")
             }
         };
         match method {
-            "providers.list" => Ok(self.providers.list(&self.browser).await),
-            "providers.login" => self
-                .providers
+            "accounts.list" => Ok(self.accounts.list(&self.browser).await),
+            "accounts.login" => self
+                .accounts
                 .login(&self.browser, window, id)
                 .await
                 .map_err(fail),
-            "providers.verify" => self.providers.verify(&self.browser, id).await.map_err(fail),
-            "providers.finish" => self.providers.finish(&self.browser, id).await.map_err(fail),
-            "providers.disconnect" => self
-                .providers
+            "accounts.verify" => self.accounts.verify(&self.browser, id).await.map_err(fail),
+            "accounts.finish" => self.accounts.finish(&self.browser, id).await.map_err(fail),
+            "accounts.disconnect" => self
+                .accounts
                 .disconnect(&self.browser, id)
                 .await
                 .map_err(fail),
-            "providers.forget" => self
-                .providers
+            "accounts.forget" => self
+                .accounts
                 .forget(
                     &self.browser,
                     &self.cfg.state_dir.join("browser-profiles"),
@@ -610,12 +606,12 @@ impl Hub {
                 )
                 .await
                 .map_err(fail),
-            m if m.starts_with("providers.chat.") => {
+            m if m.starts_with("accounts.chat.") => {
                 self.chat_call(window, m, p).await.map_err(fail)
             }
-            "providers.configure" => {
+            "accounts.configure" => {
                 if let Some(on) = p.get("verifyInContext").and_then(Value::as_bool) {
-                    self.providers.set_verify_in_context(on);
+                    self.accounts.set_verify_in_context(on);
                 }
                 Ok(json!({}))
             }
@@ -632,36 +628,34 @@ impl Hub {
         window: &str,
         method: &str,
         p: &Value,
-    ) -> Result<Value, crate::providers::ProviderError> {
-        use crate::providers::{ChatSpec, ProviderError};
+    ) -> Result<Value, crate::accounts::AccountError> {
+        use crate::accounts::{AccountError, ChatSpec};
         let s = |k: &str| p.get(k).and_then(Value::as_str).unwrap_or("");
         let attempt = p.get("attempt").and_then(Value::as_i64).unwrap_or(1);
         match method {
-            "providers.chat.open" => {
+            "accounts.chat.open" => {
                 let lease = self.lease().map_err(|_| {
-                    ProviderError::NeedsUser("coordination is unavailable".to_owned())
+                    AccountError::NeedsUser("coordination is unavailable".to_owned())
                 })?;
                 let (State::Active, Some(w), Some(ws)) = (
                     lease.state,
                     lease.window_id.as_deref(),
                     lease.workspace_identity.as_deref(),
                 ) else {
-                    return Err(ProviderError::NeedsUser(
-                        "no workspace is active".to_owned(),
-                    ));
+                    return Err(AccountError::NeedsUser("no workspace is active".to_owned()));
                 };
                 if w != window {
-                    return Err(ProviderError::NeedsUser(
+                    return Err(AccountError::NeedsUser(
                         "only the window that holds the active workspace can open a task chat"
                             .to_owned(),
                     ));
                 }
-                self.providers
+                self.accounts
                     .chat_open(
                         &self.browser,
                         window,
                         ChatSpec {
-                            provider: s("provider"),
+                            account: s("provider"),
                             agent_id: s("agentId"),
                             attempt,
                             workspace: ws,
@@ -672,8 +666,8 @@ impl Hub {
                     )
                     .await
             }
-            "providers.chat.recheck" => {
-                self.providers
+            "accounts.chat.recheck" => {
+                self.accounts
                     .chat_recheck(
                         &self.browser,
                         s("agentId"),
@@ -682,20 +676,18 @@ impl Hub {
                     )
                     .await
             }
-            "providers.chat.close" => Ok(self
-                .providers
+            "accounts.chat.close" => Ok(self
+                .accounts
                 .chat_close(&self.browser, s("agentId"), attempt)
                 .await),
-            "providers.chat.closeTask" => {
-                self.providers
+            "accounts.chat.closeTask" => {
+                self.accounts
                     .chat_close_task(&self.browser, s("agentId"))
                     .await;
                 Ok(json!({}))
             }
-            "providers.chat.list" => Ok(self.providers.chat_list(&self.browser).await),
-            _ => Err(ProviderError::NeedsUser(
-                "unknown chat operation".to_owned(),
-            )),
+            "accounts.chat.list" => Ok(self.accounts.chat_list(&self.browser).await),
+            _ => Err(AccountError::NeedsUser("unknown chat operation".to_owned())),
         }
     }
 

@@ -47,7 +47,7 @@ async fn wait_state(r: &Rig, id: &str, want: &str) {
 
 fn spawn(r: &Rig, provider: &str, prompt: &str) -> String {
     r.engine
-        .spawn("alice", &json!({"provider": provider, "prompt": prompt}))
+        .spawn("alice", &json!({"backend": provider, "prompt": prompt}))
         .unwrap()["agentId"]
         .as_str()
         .unwrap()
@@ -132,7 +132,7 @@ async fn unattended_use_is_blocked_by_the_providers_terms_and_nothing_runs() {
     for provider in ["chatgpt-web", "claude-web"] {
         let a = r
             .engine
-            .spawn("alice", &json!({"provider": provider, "prompt": "do it by yourself", "automation": "unattended"}))
+            .spawn("alice", &json!({"backend": provider, "prompt": "do it by yourself", "automation": "unattended"}))
             .unwrap();
         assert_eq!(a["state"], "provider_blocked", "{provider}: {a}");
         assert_eq!(a["status"], "failed");
@@ -163,7 +163,7 @@ async fn unattended_use_is_blocked_by_the_providers_terms_and_nothing_runs() {
         matches!(
             r.engine.spawn(
                 "alice",
-                &json!({"provider": "claude-code-web", "prompt": "x"})
+                &json!({"backend": "claude-code-web", "prompt": "x"})
             ),
             Err(AgentError::Invalid(_))
         ),
@@ -179,7 +179,7 @@ async fn typed_replies_are_validated_and_a_wrong_one_fails_with_the_text_kept() 
         r.engine
             .spawn(
                 "alice",
-                &json!({"provider": "claude-web", "prompt": "judge it", "outputSchema": schema}),
+                &json!({"backend": "claude-web", "prompt": "judge it", "outputSchema": schema}),
             )
             .unwrap()["agentId"]
             .as_str()
@@ -414,7 +414,7 @@ async fn a_turn_that_gets_no_reply_in_time_fails_and_follow_ups_use_the_same_cha
         .engine
         .spawn(
             "alice",
-            &json!({"provider": "chatgpt-web", "prompt": "nobody answers", "timeoutMs": 1000}),
+            &json!({"backend": "chatgpt-web", "prompt": "nobody answers", "timeoutMs": 1000}),
         )
         .unwrap()["agentId"]
         .as_str()
@@ -479,34 +479,4 @@ fn the_engine_and_its_backends_never_start_a_program() {
             assert!(!src.contains(needle), "{name} mentions {needle}");
         }
     }
-}
-
-#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
-async fn a_task_stored_under_the_old_claude_id_reads_as_claude_web_after_the_upgrade() {
-    let r = rig("legacy-id", |_| {});
-    let a = spawn(&r, "claude-web", "asked before the rename");
-    {
-        // What a 0.2.x database holds: the old id and schema version 1.
-        let db = rusqlite::Connection::open(&r.path).unwrap();
-        db.execute("UPDATE agents SET provider='claude-chat'", [])
-            .unwrap();
-        db.pragma_update(None, "user_version", 1).unwrap();
-    }
-    let e2 = Engine::open(
-        &r.path,
-        "ws1:AAA",
-        Config::chat(),
-        tokio::runtime::Handle::current(),
-    )
-    .unwrap();
-    e2.bind(1);
-    assert_eq!(
-        e2.get("alice", &a, false).unwrap()["provider"],
-        "claude-web"
-    );
-    let db = rusqlite::Connection::open(&r.path).unwrap();
-    let v: i64 = db
-        .query_row("PRAGMA user_version", [], |x| x.get(0))
-        .unwrap();
-    assert_eq!(v, 2);
 }

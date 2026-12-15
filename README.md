@@ -74,7 +74,7 @@ flowchart LR
   C2[OpenAI, Cloudflare and OAuth clients] -->|tunnel| G
   subgraph Host["Host where the project lives: local, WSL, SSH, container"]
     E["CodeMCP extension<br/>UI side + workspace side"]
-    G["Rust gateway<br/>MCP, policy, tunnels, browser, providers"]
+    G["Rust gateway<br/>MCP, policy, tunnels, browser, accounts"]
     N["Native module<br/>edit, AST, Git, memory, chat tasks"]
     E <-->|IPC| G
     E --- N

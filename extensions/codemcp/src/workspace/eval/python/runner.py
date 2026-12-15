@@ -1802,7 +1802,7 @@ def _install_agents(kernel, bridge, tool):
                 row["error"] = {"code": "AgentFailed", "message": str(v.get("statusReason") or v.get("summary") or "the agent ended as %s" % v.get("state"))[:500]}
             return row
 
-    def agent(prompt, *, scopes=None, timeout_ms=None, output_schema=None, provider=None, model=None, effort=None,
+    def agent(prompt, *, scopes=None, timeout_ms=None, output_schema=None, backend=None, model=None, effort=None,
               workload=None, budget=None, policy=None):
         """Starts a managed agent and returns a handle (`await agent("...")`). Needs the owner's managed-agent opt-in: otherwise it
         raises ToolError UnsupportedCapability with the reason. scopes: a subset of read, write, execute, network that your own
@@ -1816,9 +1816,9 @@ def _install_agents(kernel, bridge, tool):
             bridge.started += 1
             if bridge.started > _MAX_AGENTS_PER_CELL:
                 raise ToolError("RateLimited", "a cell may start at most %d agents" % _MAX_AGENTS_PER_CELL)
-            # No provider: the owner's routing order picks the backend (and the failover order) unless one is named.
+            # No backend: the owner's routing order picks the backend (and the failover order) unless one is named.
             args = {"automation": "unattended", "prompt": prompt}
-            for key, value in (("provider", provider), ("model", model), ("effort", effort), ("workload", workload),
+            for key, value in (("backend", backend), ("model", model), ("effort", effort), ("workload", workload),
                                ("budget", budget), ("policy", policy)):
                 if value is not None:
                     args[key] = value

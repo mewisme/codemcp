@@ -1,11 +1,12 @@
-//! Provider sign-in through the real gateway with a REAL browser against a local MOCK provider page. The mock proves the
-//! lifecycle (sign in, verify, close, reuse, expire, disconnect, forget); it proves nothing about the real providers.
+//! Account sign-in through the real gateway with a REAL browser against a local MOCK site. The mock proves the
+//! lifecycle (sign in, verify, close, reuse, expire, disconnect, forget) with the site adapters' own sign-in scripts; it
+//! proves nothing about the real sites.
 //! Skipped, with a message, when no Chrome/Edge/Chromium is installed.
 #![allow(missing_docs)]
 
 mod common;
 
-use codemcp_gateway::providers::USER_OWNER;
+use codemcp_gateway::accounts::USER_OWNER;
 use codemcp_gateway::run::start;
 use common::*;
 use serde_json::{Value, json};
@@ -30,6 +31,46 @@ fn mock_provider() -> String {
                 let lower = req.to_lowercase();
                 let authed = lower.contains("auth=1");
                 let temp = lower.contains("temp=1");
+                let unknown_proof = lower.contains("proof=0");
+                if path.starts_with("/api/auth/session") || path.starts_with("/api/organizations") {
+                    // The site's session proof: 200 JSON when signed in, 401 when signed out, an unreadable answer
+                    // while the cookie `proof=0` is set.
+                    let (status, kind, body) = if unknown_proof {
+                        ("500 Internal Server Error", "text/html", "oops".to_owned())
+                    } else if !authed {
+                        ("401 Unauthorized", "text/plain", "no".to_owned())
+                    } else if path.starts_with("/api/organizations") {
+                        (
+                            "200 OK",
+                            "application/json",
+                            r#"[{"uuid":"org"}]"#.to_owned(),
+                        )
+                    } else {
+                        (
+                            "200 OK",
+                            "application/json",
+                            r#"{"user":{"name":"Mew"}}"#.to_owned(),
+                        )
+                    };
+                    let _ = write!(
+                        s,
+                        "HTTP/1.1 {status}\r\nContent-Type: {kind}\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{body}",
+                        body.len()
+                    );
+                    return;
+                }
+                if path.starts_with("/unknown-proof") || path.starts_with("/known-proof") {
+                    let cookie = if path.starts_with("/unknown-proof") {
+                        "proof=0; Path=/"
+                    } else {
+                        "proof=0; Path=/; Max-Age=0"
+                    };
+                    let _ = write!(
+                        s,
+                        "HTTP/1.1 302 Found\r\nSet-Cookie: {cookie}\r\nLocation: /\r\nContent-Length: 0\r\nConnection: close\r\n\r\n"
+                    );
+                    return;
+                }
                 if path.starts_with("/toggle-temp") {
                     let _ = write!(
                         s,
@@ -51,10 +92,16 @@ fn mock_provider() -> String {
                     );
                     return;
                 }
+                // The signed-in markup of Gemini (its account control) rides along with the chat page.
+                let account = "<a aria-label=\"Google Account: Mew\" href=\"https://accounts.google.com/SignOutOptions\">Me</a>";
                 let chat = if temp {
-                    "<title>Chat</title><p>Temporary Chat</p><textarea id=\"prompt-textarea\"></textarea>".to_owned()
+                    format!(
+                        "<title>Chat</title>{account}<p>Temporary Chat</p><textarea id=\"prompt-textarea\"></textarea>"
+                    )
                 } else {
-                    "<title>Chat</title><textarea id=\"prompt-textarea\"></textarea>".to_owned()
+                    format!(
+                        "<title>Chat</title>{account}<textarea id=\"prompt-textarea\"></textarea>"
+                    )
                 };
                 let body = if path.starts_with("/challenge") {
                     "<title>Just a moment...</title><p>checking</p>"
@@ -65,7 +112,7 @@ fn mock_provider() -> String {
                 } else if authed {
                     chat.as_str()
                 } else {
-                    "<title>Welcome</title><a href=\"/auth/login\" data-testid=\"login-button\">Log in</a>"
+                    "<title>Welcome</title><a href=\"/auth/login\" data-testid=\"login-button\">Log in</a><a href=\"https://accounts.google.com/ServiceLogin\">Sign in</a>"
                 };
                 let _ = write!(
                     s,
@@ -105,10 +152,11 @@ async fn rig(tag: &str, ttl: Duration) -> Option<Rig> {
     let base = mock_provider();
     let mut c = cfg(&dir);
     c.browser_path = Some(exe);
-    c.provider_ttl = ttl;
-    c.provider_origins = HashMap::from([
+    c.account_ttl = ttl;
+    c.account_origins = HashMap::from([
         ("chatgpt-web".to_owned(), (base.clone(), format!("{base}/"))),
         ("claude-web".to_owned(), (base.clone(), format!("{base}/"))),
+        ("gemini-web".to_owned(), (base.clone(), format!("{base}/"))),
     ]);
     let g = start(c).await.unwrap();
     let w = Client::connect(&dir, "wa", window()).await;
@@ -129,7 +177,7 @@ impl Rig {
         &self.g.hub
     }
     async fn status(&self, provider: &str) -> Value {
-        let l = self.w.request("providers.list", json!({})).await.payload;
+        let l = self.w.request("accounts.list", json!({})).await.payload;
         l["providers"]
             .as_array()
             .unwrap()
@@ -163,38 +211,38 @@ async fn sign_in_is_verified_in_context_survives_the_tab_and_ages_without_openin
     assert_eq!(r.hub().browser.count(), 0);
 
     // Sign in: a tab opens in the chosen backend, in the provider's own profile.
-    let login = r.call("providers.login", "chatgpt-web").await;
+    let login = r.call("accounts.login", "chatgpt-web").await;
     assert_eq!(login["status"], "login_in_progress", "{login}");
     assert_eq!(login["adapter"], "external");
     assert_eq!(login["loginTabOpen"], true);
     assert!(r.dir.join("browser-profiles/auth/chatgpt-web").exists());
     assert_eq!(
-        r.call("providers.login", "chatgpt-web").await["loginTabOpen"],
+        r.call("accounts.login", "chatgpt-web").await["loginTabOpen"],
         true,
         "a second click reuses the tab"
     );
     assert_eq!(r.hub().browser.count(), 1);
 
     // Verifying while the page still shows the login screen is NOT a failure and NOT a success.
-    let early = r.call("providers.verify", "chatgpt-web").await;
+    let early = r.call("accounts.verify", "chatgpt-web").await;
     assert_eq!(early["status"], "login_in_progress", "{early}");
     assert_eq!(early["lastErrorCode"], "login_screen");
     assert_eq!(early["lastVerifiedAt"], Value::Null);
 
     // The person signs in by hand; now there is positive evidence.
     r.human_signs_in("chatgpt-web").await;
-    let ok = r.call("providers.verify", "chatgpt-web").await;
+    let ok = r.call("accounts.verify", "chatgpt-web").await;
     assert_eq!(ok["status"], "connected_verified", "{ok}");
     assert_eq!(ok["verificationMethod"], "in-context-ui");
     assert!(ok["lastVerifiedAt"].as_u64().unwrap() > 0);
-    let record = std::fs::read_to_string(r.dir.join("providers.json")).unwrap();
+    let record = std::fs::read_to_string(r.dir.join("accounts.json")).unwrap();
     assert!(
         !record.to_lowercase().contains("auth=1") && !record.contains("textarea"),
         "no cookie or page content is stored"
     );
 
     // Done: verified first, then the tab closes; the profile stays and the verification is cached.
-    let done = r.call("providers.finish", "chatgpt-web").await;
+    let done = r.call("accounts.finish", "chatgpt-web").await;
     assert_eq!(done["status"], "connected_verified", "{done}");
     assert_eq!(done["loginTabOpen"], false);
     assert_eq!(r.hub().browser.count(), 0);
@@ -214,7 +262,7 @@ async fn sign_in_is_verified_in_context_survives_the_tab_and_ages_without_openin
         0,
         "a status check never opens a browser"
     );
-    let no_tab = r.call("providers.verify", "chatgpt-web").await;
+    let no_tab = r.call("accounts.verify", "chatgpt-web").await;
     assert!(
         no_tab["error"]
             .as_str()
@@ -225,8 +273,8 @@ async fn sign_in_is_verified_in_context_survives_the_tab_and_ages_without_openin
     assert_eq!(r.hub().browser.count(), 0);
 
     // The next sign-in reuses the profile: the page is already authenticated, and only then is it connected again.
-    r.call("providers.login", "chatgpt-web").await;
-    let again = r.call("providers.verify", "chatgpt-web").await;
+    r.call("accounts.login", "chatgpt-web").await;
+    let again = r.call("accounts.verify", "chatgpt-web").await;
     assert_eq!(
         again["status"], "connected_verified",
         "the profile kept the session: {again}"
@@ -240,17 +288,17 @@ async fn providers_do_not_share_profiles_and_disconnect_and_forget_do_what_they_
     let Some(r) = rig("prov-iso", Duration::from_secs(3600)).await else {
         return;
     };
-    r.call("providers.login", "chatgpt-web").await;
+    r.call("accounts.login", "chatgpt-web").await;
     r.human_signs_in("chatgpt-web").await;
     assert_eq!(
-        r.call("providers.finish", "chatgpt-web").await["status"],
+        r.call("accounts.finish", "chatgpt-web").await["status"],
         "connected_verified"
     );
 
     // The other provider has its OWN profile: it is not signed in even though the page is the same.
-    r.call("providers.login", "claude-web").await;
+    r.call("accounts.login", "claude-web").await;
     assert!(r.dir.join("browser-profiles/auth/claude-web").exists());
-    let other = r.call("providers.verify", "claude-web").await;
+    let other = r.call("accounts.verify", "claude-web").await;
     assert_eq!(other["status"], "login_in_progress", "{other}");
     assert_eq!(other["lastErrorCode"], "login_screen");
     assert_eq!(
@@ -259,21 +307,21 @@ async fn providers_do_not_share_profiles_and_disconnect_and_forget_do_what_they_
     );
 
     // Disconnect ends CodeMCP's use (tab closed, verification forgotten) but keeps the profile.
-    let d = r.call("providers.disconnect", "claude-web").await;
+    let d = r.call("accounts.disconnect", "claude-web").await;
     assert_eq!(d["status"], "not_connected");
     assert_eq!(r.hub().browser.count(), 0);
     assert!(r.dir.join("browser-profiles/auth/claude-web").exists());
 
     // Forget also deletes the profile CodeMCP owns, and only that provider's.
-    let f = r.call("providers.forget", "chatgpt-web").await;
+    let f = r.call("accounts.forget", "chatgpt-web").await;
     assert_eq!(f["status"], "not_connected");
     assert_eq!(f["profileDeleted"], true);
     assert!(!r.dir.join("browser-profiles/auth/chatgpt-web").exists());
     assert!(r.dir.join("browser-profiles/auth/claude-web").exists());
-    assert_eq!(r.call("providers.nope", "x").await["code"], "UnknownMethod");
+    assert_eq!(r.call("accounts.nope", "x").await["code"], "UnknownMethod");
     assert_eq!(
-        r.call("providers.login", "claude-code-web").await["error"],
-        "unknown provider"
+        r.call("accounts.login", "claude-code-web").await["error"],
+        "unknown account"
     );
     r.g.shutdown().await;
 }
@@ -284,7 +332,7 @@ async fn challenges_and_closed_tabs_are_reported_honestly_and_the_tab_is_not_rea
     let Some(r) = rig("prov-edge", Duration::from_secs(3600)).await else {
         return;
     };
-    r.call("providers.login", "chatgpt-web").await;
+    r.call("accounts.login", "chatgpt-web").await;
     let id = r.hub().browser.provider_sessions("chatgpt-web")[0].clone();
     // A bot-check page is "challenge", not "signed out" and not "signed in": nothing is bypassed or solved.
     r.hub()
@@ -292,7 +340,7 @@ async fn challenges_and_closed_tabs_are_reported_honestly_and_the_tab_is_not_rea
         .navigate(USER_OWNER, None, &id, &format!("{}/challenge", r.base))
         .await
         .unwrap();
-    let c = r.call("providers.verify", "chatgpt-web").await;
+    let c = r.call("accounts.verify", "chatgpt-web").await;
     assert_eq!(c["status"], "login_in_progress");
     assert_eq!(c["lastErrorCode"], "challenge");
 
@@ -374,11 +422,11 @@ async fn reading_the_page_can_be_switched_off_and_then_nothing_is_read() {
     let Some(r) = rig("prov-off", Duration::from_secs(3600)).await else {
         return;
     };
-    r.call("providers.login", "chatgpt-web").await;
-    r.w.request("providers.configure", json!({"verifyInContext": false}))
+    r.call("accounts.login", "chatgpt-web").await;
+    r.w.request("accounts.configure", json!({"verifyInContext": false}))
         .await;
     r.human_signs_in("chatgpt-web").await;
-    let v = r.call("providers.verify", "chatgpt-web").await;
+    let v = r.call("accounts.verify", "chatgpt-web").await;
     assert!(v["error"].as_str().unwrap().contains("turned off"), "{v}");
     assert_eq!(
         r.status("chatgpt-web").await["status"],
@@ -389,10 +437,10 @@ async fn reading_the_page_can_be_switched_off_and_then_nothing_is_read() {
 }
 
 async fn signed_in(r: &Rig, provider: &str) {
-    r.call("providers.login", provider).await;
+    r.call("accounts.login", provider).await;
     r.human_signs_in(provider).await;
     assert_eq!(
-        r.call("providers.finish", provider).await["status"],
+        r.call("accounts.finish", provider).await["status"],
         "connected_verified"
     );
 }
@@ -401,7 +449,7 @@ async fn chat(r: &Rig, agent: &str, attempt: i64, allow_regular: bool) -> Value 
     let x = r
         .w
         .request(
-            "providers.chat.open",
+            "accounts.chat.open",
             json!({"provider": "chatgpt-web", "agentId": agent, "attempt": attempt, "allowRegular": allow_regular}),
         )
         .await;
@@ -463,7 +511,7 @@ async fn a_task_chat_needs_a_signed_in_profile_and_shows_the_privacy_mode_before
         .unwrap();
     let ok =
         r.w.request(
-            "providers.chat.recheck",
+            "accounts.chat.recheck",
             json!({"agentId": "agent-1", "attempt": 1}),
         )
         .await
@@ -479,7 +527,7 @@ async fn a_task_chat_needs_a_signed_in_profile_and_shows_the_privacy_mode_before
 
     // A new attempt is a NEW conversation; an ordinary chat needs the person's explicit say-so and says so.
     r.w.request(
-        "providers.chat.close",
+        "accounts.chat.close",
         json!({"agentId": "agent-1", "attempt": 1}),
     )
     .await;
@@ -500,7 +548,7 @@ async fn an_expired_sign_in_is_found_when_a_chat_opens_and_a_handoff_closes_the_
     };
     signed_in(&r, "chatgpt-web").await;
     // The provider signs the profile out behind our back (the person did it on the website).
-    r.call("providers.login", "chatgpt-web").await;
+    r.call("accounts.login", "chatgpt-web").await;
     let id = r.hub().browser.provider_sessions("chatgpt-web")[0].clone();
     r.hub()
         .browser
@@ -508,7 +556,7 @@ async fn an_expired_sign_in_is_found_when_a_chat_opens_and_a_handoff_closes_the_
         .await
         .unwrap();
     // Done on a page that shows a login screen is not a sign-in: the tab stays open for the person to finish.
-    let pending = r.call("providers.finish", "chatgpt-web").await;
+    let pending = r.call("accounts.finish", "chatgpt-web").await;
     assert_eq!(pending["status"], "login_in_progress", "{pending}");
     assert_eq!(pending["loginTabOpen"], true, "{pending}");
     // The person gives up and closes the tab.
@@ -534,7 +582,7 @@ async fn an_expired_sign_in_is_found_when_a_chat_opens_and_a_handoff_closes_the_
     assert_eq!(b.activate().await.payload["result"], "completed");
     let mut open = 1;
     for _ in 0..30 {
-        open = r.w.request("providers.chat.list", json!({})).await.payload["chats"]
+        open = r.w.request("accounts.chat.list", json!({})).await.payload["chats"]
             .as_array()
             .unwrap()
             .len();
@@ -554,31 +602,125 @@ async fn an_expired_sign_in_is_found_when_a_chat_opens_and_a_handoff_closes_the_
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
-async fn a_signed_in_page_without_a_message_box_counts_but_a_bare_page_does_not() {
+async fn a_session_the_site_cannot_confirm_does_not_count_until_it_does() {
     let Some(r) = rig("prov-account", Duration::from_secs(3600)).await else {
         return;
     };
-    r.call("providers.login", "chatgpt-web").await;
+    r.call("accounts.login", "chatgpt-web").await;
     r.human_signs_in("chatgpt-web").await;
     let id = r.hub().browser.provider_sessions("chatgpt-web")[0].clone();
-    // A bare page on the provider's host proves nothing; the answer names what was missing and the tab stays open.
+    // The site's session endpoint gives no usable answer: that proves nothing; the answer names what was missing and the
+    // tab stays open.
     r.hub()
         .browser
-        .navigate(USER_OWNER, None, &id, &format!("{}/empty", r.base))
+        .navigate(USER_OWNER, None, &id, &format!("{}/unknown-proof", r.base))
         .await
         .unwrap();
-    let bare = r.call("providers.finish", "chatgpt-web").await;
+    let bare = r.call("accounts.finish", "chatgpt-web").await;
     assert_eq!(bare["status"], "login_in_progress", "{bare}");
     assert_eq!(bare["lastErrorCode"], "no_composer", "{bare}");
     assert_eq!(bare["loginTabOpen"], true, "{bare}");
-    // The account menu of a signed-in page is evidence even where the message box is not on the page.
+    // Once the site confirms the session, the page itself (a settings page without a message box) does not matter.
+    r.hub()
+        .browser
+        .navigate(USER_OWNER, None, &id, &format!("{}/known-proof", r.base))
+        .await
+        .unwrap();
     r.hub()
         .browser
         .navigate(USER_OWNER, None, &id, &format!("{}/account", r.base))
         .await
         .unwrap();
-    let ok = r.call("providers.finish", "chatgpt-web").await;
+    let ok = r.call("accounts.finish", "chatgpt-web").await;
     assert_eq!(ok["status"], "connected_verified", "{ok}");
     assert_eq!(ok["loginTabOpen"], false);
+    r.g.shutdown().await;
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn every_web_backend_has_an_account_and_only_the_chat_ones_offer_a_chat_task() {
+    let Some(r) = rig("prov-list", Duration::from_secs(3600)).await else {
+        return;
+    };
+    let list = r.w.request("accounts.list", json!({})).await.payload;
+    let rows = list["providers"].as_array().unwrap();
+    let flags: Vec<(String, bool)> = rows
+        .iter()
+        .map(|p| {
+            (
+                p["id"].as_str().unwrap().to_owned(),
+                p["chat"].as_bool().unwrap(),
+            )
+        })
+        .collect();
+    assert_eq!(
+        flags,
+        [
+            ("chatgpt-web".to_owned(), true),
+            ("claude-web".to_owned(), true),
+            ("gemini-web".to_owned(), false)
+        ]
+    );
+    let gemini = &rows[2];
+    assert_eq!(gemini["status"], "not_connected");
+    assert_eq!(gemini["privacyMode"], "");
+    assert_eq!(gemini["unattendedGrade"], "blocked_by_terms");
+    assert_eq!(
+        gemini["capabilities"]["operations"]["openChat"],
+        "not_available"
+    );
+    // The former method names are gone, not aliased.
+    for method in [
+        "providers.list",
+        "providers.login",
+        "providers.chat.open",
+        "providers.configure",
+    ] {
+        let x =
+            r.w.request(method, json!({"provider": "chatgpt-web"}))
+                .await;
+        assert!(
+            x.error
+                .is_some_and(|e| format!("{:?}", e.code) == "UnknownMethod"),
+            "{method}"
+        );
+    }
+    r.g.shutdown().await;
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn gemini_signs_in_verifies_disconnects_and_forgets_like_the_other_accounts_but_has_no_chat_task()
+ {
+    let Some(r) = rig("prov-gemini", Duration::from_secs(3600)).await else {
+        return;
+    };
+    let id = codemcp_gateway::managed::backends::web::GEMINI_ID;
+    assert_eq!(id, "gemini-web");
+    let login = r.call("accounts.login", id).await;
+    assert_eq!(login["status"], "login_in_progress", "{login}");
+    // The profile is the one named after the backend id: the managed backend and the account share it.
+    assert!(r.dir.join("browser-profiles/auth/gemini-web").exists());
+    let early = r.call("accounts.verify", id).await;
+    assert_eq!(early["lastErrorCode"], "login_screen", "{early}");
+    r.human_signs_in(id).await;
+    let ok = r.call("accounts.finish", id).await;
+    assert_eq!(ok["status"], "connected_verified", "{ok}");
+    assert_eq!(ok["chat"], false);
+    assert_eq!(ok["loginTabOpen"], false);
+    // No interactive chat task on Gemini, signed in or not.
+    let x =
+        r.w.request(
+            "accounts.chat.open",
+            json!({"provider": id, "agentId": "g1", "attempt": 1}),
+        )
+        .await;
+    assert!(x.error.unwrap().message.contains("no interactive chat"));
+    assert_eq!(r.hub().browser.count(), 0);
+    let d = r.call("accounts.disconnect", id).await;
+    assert_eq!(d["status"], "not_connected");
+    assert!(r.dir.join("browser-profiles/auth/gemini-web").exists());
+    let f = r.call("accounts.forget", id).await;
+    assert_eq!(f["profileDeleted"], true);
+    assert!(!r.dir.join("browser-profiles/auth/gemini-web").exists());
     r.g.shutdown().await;
 }

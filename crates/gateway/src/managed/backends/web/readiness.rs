@@ -122,8 +122,12 @@ impl WebBackend {
                 "signedIn",
                 false,
                 format!(
-                    "{site_name} is not signed in ({}); sign in from Settings > Browser & Providers",
-                    report.detail
+                    "{site_name} is not signed in ({}); sign in to the {} account from the Backends page of the Control Center{}",
+                    report.detail,
+                    site.label(),
+                    self.hub()
+                        .map(|h| format!(" (account: {})", h.accounts.status_of(self.profile.id)))
+                        .unwrap_or_default()
                 ),
             )
         } else {

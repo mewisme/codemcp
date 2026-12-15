@@ -15,32 +15,31 @@ nothing is labelled automatic.
 | View | Rows | What you can do |
 | --- | --- | --- |
 | Workspace | the workspace and whether it is active here, in another window or not at all; the gateway (`Ready`, `Ready, limited`, `Starting…`, `Reconnecting…`, `Unavailable`, `Stopped`); **Managed agents** (once the gateway has reported: its state and how many run); **Permissions** (the current mode); **Operations** (what is running and how many approvals wait); **Open Control Center** | title bar: Activate Here / Deactivate, Reconcile (only when blocked), Control Center; menu: Choose Workspace, Copy Diagnostics, Settings; gateway row menu: Copy Local MCP Connection, Restart Gateway… |
-| Chat Tasks | one row per chat task: its purpose (sanitized, truncated), what it waits for, provider; tasks that need you come first and show the next step as a verb row under them | Open chat, Paste reply, Log in (when sign-in is needed), Copy prompt, Cancel…, Start again…, Show reply |
-| Providers | ChatGPT Web and Claude Web with one short state; the browser row; a verb row (`Log in`, `Done signing in`, `Check sign-in`, `Log in again`) while a step is open | Log in, Done signing in, Check sign-in, Disconnect, Forget sign-in data…; browser row menu: Choose backend, Test, installed-browser commands, Close all sessions |
+| Chat Tasks | one row per chat task: its purpose (sanitized, truncated), what it waits for, provider; tasks that need you come first and show the next step as a verb row under them | Open chat, Paste reply, Sign in (when sign-in is needed), Copy prompt, Cancel…, Start again…, Show reply |
+| Accounts | the sign-in of ChatGPT Web, Claude Web and Gemini Web with one short state; the browser row; a verb row (`Sign in`, `Done signing in`, `Check sign-in`, `Sign in again`) while a step is open | Sign in, Done signing in, Check sign-in, Disconnect, Forget sign-in data…; browser row menu: Choose backend, Test, installed-browser commands, Close all sessions |
 
 Clicking a status row **only opens the matching Control Center page**. No row restarts, cancels, disconnects, forgets,
 signs in or deletes; those are verbs with their own confirmation.
 
 Empty and failed states say why and what to do (`No chat tasks yet` with a link to how they work; `Chat tasks unavailable`
-with the reason; `Gateway unavailable` instead of any provider state when the gateway is not attached).
+with the reason; `Gateway unavailable` instead of any account state when the gateway is not attached).
 
 ## Control Center (`CodeMCP: Open Control Center`, or the status bar item)
 
 One tab per window; opening it again reveals it. Reloading the window, or switching away from the tab, restores the section and any
 **non-secret** edits that were not saved yet (a typed secret is never kept). The navigation has three groups: **Core** (Overview,
-Operations, Permissions, Connections, Authentication), **Integrations** (Chat Tasks, Managed Agents, Agent backends, Providers, Browser, Telegram) and **Advanced** (Settings,
-Runtimes & Assets, Tools & Data, Diagnostics). The status chips above the page truncate instead of widening it, and the page has no horizontal scroll down to a very narrow editor group. Vocabulary: *CodeMCP* is the extension and its runtime, an *MCP client* is a caller, a *provider* is an external
-chat service, a *chat task* is the workflow you carry out by hand, a *browser* is a runtime adapter.
+Operations, Permissions, Connections, Authentication), **Integrations** (Agents, Backends, Browser, Telegram) and **Advanced** (Settings,
+Runtimes & Assets, Tools & Data, Diagnostics). The status chips above the page truncate instead of widening it, and the page has no horizontal scroll down to a very narrow editor group. Vocabulary: *CodeMCP* is the extension and its runtime, an *MCP client* is a caller, a *backend* is where a managed agent runs, an *account* is the sign-in of a web
+backend (ChatGPT Web, Claude Web, Gemini Web), a *chat task* is the workflow you carry out by hand, a *browser* is a runtime adapter.
 
 | Destination | Shows | Actions |
 | --- | --- | --- |
 | Overview | the workspace, the gateway, the permission mode, running and blocking operations, approvals waiting, connection health, one next step, and links to every other page | Activate here / Deactivate, Choose workspace, Open chat tasks |
 | Operations | a table of everything CodeMCP runs for this workspace (tool calls, processes, test runs, debug sessions, browser sessions, chat tasks, code kernels and cells, program downloads): caller, how it arrived, state, duration, whether a stop was requested or confirmed; filters by kind and state; what blocks Deactivate; approvals waiting (metadata only); the newest execution logs with kind, state, size and age ([guide](permissions-and-operations.md#execution-logs)) | Stop… (per row; a disabled Stop says why), Open log (per row that has a log), Stop eligible & Deactivate…, Clean up completed terminals, Clear logs of this workspace / of all workspaces, Reconcile workspace… (unknown outcomes only) |
 | Permissions | the five modes as a radio group, a matrix of what each mode does per category (words, not colour), what no mode changes, the current mode's meaning | choose a mode (Full Control asks you to confirm), Reset to Ask for Approval |
-| Chat Tasks | the manual-workflow note first, filters (All, Needs you, In progress, Blocked or failed, Finished), the task list, and for the chosen task its status, provider, chat mode, attempt, parent, whether a reply is stored (never its text), and the four steps of a chat task | Open chat, Copy prompt, Paste reply, Log in, Cancel…, Start again…, Show reply (opens it as untrusted text in an editor) |
+| Chat Tasks | the manual-workflow note first, filters (All, Needs you, In progress, Blocked or failed, Finished), the task list, and for the chosen task its status, provider, chat mode, attempt, parent, whether a reply is stored (never its text), and the four steps of a chat task | Open chat, Copy prompt, Paste reply, Sign in, Cancel…, Start again…, Show reply (opens it as untrusted text in an editor) |
 | Managed Agents | the tree of managed agents with a state word and meaning each, and for the chosen agent its backend and current route, failover history, usage, attempts, progress, journal, the canonical result and, separately and folded, the last visible reply of a chat page; the setup of the first (ChatGPT Web) backend as in earlier releases | Enable…, Disable…, Check readiness, Set connector…, Choose browser…, Chrome profile folder…, Agents at once…, Cancel agent…, Copy result, Open in Operations |
-| Agent backends | where managed agents may run, and nothing else: one card per backend (ChatGPT Web, Claude Web, Gemini Web, Model API) with its state, capacity and scope limit, the readiness checks, the failover order, how agents are placed (agents at once, helper agents, fallback for named backends, the guard for unclaimed sessions), paths agents may never touch, the model endpoints with their accounts and models, the default models by kind of work and the budget per agent ([guide](agent-backends.md)) | Enable, Disable, Check readiness, Set scope limit, Set budget, Move up / down, Set agents at once, Set helper agents, Deny a path, Add / Edit / Test / Remove an endpoint, Find models, Add a model, Add an account, Set key, Set models, Set default effort |
-| Providers | each provider's state, when it was last verified, the privacy mode its chats use, and what Log in / Done signing in / Check sign-in / Disconnect / Forget mean | the same verbs as the sidebar |
+| Agent backends | where managed agents may run, and nothing else: one card per backend (ChatGPT Web, Claude Web, Gemini Web, Model API) with its state, capacity and scope limit and, on a web backend, its **account** (sign-in state, when it was last verified, and for ChatGPT and Claude the privacy mode its chats use), the readiness checks, the failover order, how agents are placed (agents at once, helper agents, fallback for named backends, the guard for unclaimed sessions), paths agents may never touch, the model endpoints with their accounts and models, the default models by kind of work and the budget per agent ([guide](agent-backends.md)) | Enable, Disable, Check readiness, Sign in, Done signing in, Check sign-in, Disconnect, Forget sign-in data…, Set scope limit, Set budget, Move up / down, Set agents at once, Set helper agents, Deny a path, Add / Edit / Test / Remove an endpoint, Find models, Add a model, Add an account, Set key, Set models, Set default effort |
 | Browser | Integrated Browser as the default, the installed-browser opt-in, each adapter's real state, open sessions | Choose backend, Test, Choose installed browser, Rescan, Turn installed browsers off, Close all sessions |
 | Connections | how a client or a hosted service reaches CodeMCP: one row per transport (OpenAI Secure Tunnel, Cloudflare Named, Cloudflare Quick, Local MCP) with its real state and one **Configure** action; each opens its own screen with the form that edits it (see Forms) | Test connection, Reconnect, Start/Stop Quick, Copy connection (asks first) |
 | Authentication | OAuth for MCP clients, separate from the transports: **Overview**, **Authorized clients**, **Configuration** and **Diagnostics** as sections of one page (see below) | Enable/Disable, Copy MCP URL, Run discovery check, Review pending connection…, Revoke…, Set HTTPS URL… |
@@ -58,13 +57,13 @@ State words are written once (`src/ui/presentation/copy.ts`) and derived once (`
 - A missing answer is *unknown*, never *connected*. When the gateway detaches, everything fetched from it disappears.
 - A sign-in is `Connected` only while a check inside the person's own browser is within its lifetime; older is
   `Sign-in needs checking`; never checked is `Not connected` or `Not verified`.
-- Provider rules: unattended use is blocked by the providers' terms (`docs/concepts/provider-terms.md`); the person logs in.
+- Terms: unattended use of a consumer chat is blocked by the providers' terms (`docs/concepts/provider-terms.md`); the person signs in.
 - Labels stay short; long text lives in tooltips and detail pages. External text (task prompts, provider messages,
   failure reasons) is flattened, bounded and stripped of paths, URL queries and token-like strings before it is shown.
 
 ## Refresh and cost
 
-A fact (agents, providers and browser, gateway facts, audit, reviews, skills, memory) is fetched only while a view or page
+A fact (agents, accounts and browser, gateway facts, audit, reviews, skills, memory) is fetched only while a view or page
 that shows it is visible, at its own cadence (agents 3 s, the rest 5–15 s), and only the newest answer from the gateway
 that is still attached is applied. A view redraws only when what it would show changed, so selection, expansion and focus
 survive.
@@ -74,7 +73,7 @@ survive.
 Routine configuration is edited on the page, not through a chain of Input Boxes. A form is described by the host (the registry in
 `src/ui/forms/registry.ts`); the page draws it from text nodes and can answer only with field ids the host listed.
 
-- **Where forms are**: Connections → OpenAI, Cloudflare Named and Local MCP; Browser; Providers (sign-in checks); Managed Agents (connector,
+- **Where forms are**: Connections → OpenAI, Cloudflare Named and Local MCP; Browser; Agent backends (account sign-in checks); Managed Agents (connector,
   app id, browser, profile folder, agents at once); Settings (all 26 active settings, searchable).
 - **Draft rules**: nothing is saved while typing. A field edited and not saved is marked *(edited)*; a refresh from the editor, the
   gateway or `settings.json` updates untouched fields and never replaces what you are typing, the focus or the caret (it waits while an
@@ -189,7 +188,7 @@ the block is escaped like the rest of the page, and the decision rules are uncha
 | Tunnels | `codemcp.openai.*`, `codemcp.cloudflare.*` (secrets are never settings; `cloudflaredPath`, `cloudflaredSha256` and `named.originPort` are deprecated and ignored; `named.authMode` is `access` or `oauth`) |
 | Local MCP | `codemcp.localHttp.enabled` (machine scope, default off: no socket, token or `mcp-endpoint.json` while off) |
 | Runtimes & downloads | `codemcp.eval.bun.enabled`, `.releaseChannel`, `.version`; `codemcp.eval.python.enabled`, `.interpreter`; `codemcp.assets.autoDownload`, `.updateCheckIntervalHours`, `.maxCacheSizeMB` ([Runtimes & Assets](runtimes-and-assets.md)) |
-| Browser & providers | `codemcp.browser.backend`, `codemcp.browser.external.enabled`, `codemcp.browser.external.executablePath`, `codemcp.browser.headless`, `codemcp.providers.verifyInContext` |
+| Browser & accounts | `codemcp.browser.backend`, `codemcp.browser.external.enabled`, `codemcp.browser.external.executablePath`, `codemcp.browser.headless`, `codemcp.providers.verifyInContext` |
 
 The Control Center → Settings page edits all 26 active settings at the user level (never at workspace level; a workspace value that would override one is reported, not ignored) and lists the three deprecated keys read-only with their reason. It keeps no settings of its own; `CodeMCP: Open Settings` still opens the editor's Settings UI.
 
@@ -249,5 +248,5 @@ landmark audit (`integration-tests/visual`). A screen reader itself was not run.
 
 Every command is listed in the [configuration reference](../reference/configuration.md#commands).
 
-Commands about a task or provider work from the Command Palette too: with no row selected they use the only task that fits,
+Commands about a task or account work from the Command Palette too: with no row selected they use the only task that fits,
 or ask which one.

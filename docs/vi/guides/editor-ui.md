@@ -11,8 +11,8 @@ CodeMCP được thao tác từ chính editor: **ba Sidebar view** gốc, **Cont
 | View | Hiển thị | Hành động |
 | --- | --- | --- |
 | **Workspace** | Workspace active tại đây/nơi khác/chưa active; gateway `Ready`/`Ready, limited`/`Starting…`/`Reconnecting…`/`Unavailable`/`Stopped`; trạng thái và số managed agents, permission mode, Operations và số approval chờ, Open Control Center | Header: Activate Here, Deactivate, Reconcile (khi blocked), Control Center; menu: Choose Workspace, Copy Diagnostics, Settings; Gateway: Copy Local MCP Connection, Restart Gateway… |
-| **Chat Tasks** | Mỗi chat task một dòng: mục đích được sanitize/cắt ngắn, yêu cầu người dùng tiếp theo, provider. Task cần bạn xuất hiện trước, kèm dòng hành động | Open chat, Paste reply, Log in, Copy prompt, Cancel…, Start again…, Show reply |
-| **Providers** | Trạng thái tóm tắt ChatGPT Web/Claude Web, browser backend, bước đăng nhập đang mở (Log in, Done signing in, Check sign-in, Log in again) | Log in, Done signing in, Check sign-in, Disconnect, Forget sign-in data; browser backend chooser, Test, installed browser, Close sessions |
+| **Chat Tasks** | Mỗi chat task một dòng: mục đích được sanitize/cắt ngắn, yêu cầu người dùng tiếp theo, provider. Task cần bạn xuất hiện trước, kèm dòng hành động | Open chat, Paste reply, Sign in, Copy prompt, Cancel…, Start again…, Show reply |
+| **Accounts** | Trạng thái tóm tắt tài khoản đăng nhập của ChatGPT Web/Claude Web/Gemini Web, browser backend, bước đăng nhập đang mở (Sign in, Done signing in, Check sign-in, Sign in again) | Sign in, Done signing in, Check sign-in, Disconnect, Forget sign-in data; browser backend chooser, Test, installed browser, Close sessions |
 
 Click **dòng trạng thái chỉ mở trang Control Center**, không tự restart/cancel/disconnect/forget/sign-in/delete. Những hành động này có nút riêng và confirmation. Empty/failure state giải thích tại sao và bước tiếp theo: `No chat tasks yet` + help, `Chat tasks unavailable` + reason, `Gateway unavailable` thay vì provider state giả khi chưa kết nối gateway.
 
@@ -21,20 +21,19 @@ Click **dòng trạng thái chỉ mở trang Control Center**, không tự resta
 Mỗi window có một tab Control Center; mở lại thì hiển thị tab cũ. Reload window/chuyển tab rồi quay lại sẽ giữ section và **draft chưa lưu không phải secret**; secret đã nhập không được giữ. Navigation có ba nhóm:
 
 - **Core:** Overview, Operations, Permissions, Connections, Authentication.
-- **Integrations:** Chat Tasks, Managed Agents, Agent backends, Providers, Browser, Telegram.
+- **Integrations:** Agents, Backends, Browser, Telegram.
 - **Advanced:** Settings, Runtimes & Assets, Tools & Data, Diagnostics.
 
-Status chip cắt text thay vì làm trang rộng vô hạn; layout không scroll ngang kể cả editor group rất hẹp. Quy ước: *CodeMCP* là extension và runtime; *MCP client* là caller; *provider* là dịch vụ chat ngoài; *chat task* là luồng người dùng thao tác; *browser* là runtime adapter.
+Status chip cắt text thay vì làm trang rộng vô hạn; layout không scroll ngang kể cả editor group rất hẹp. Quy ước: *CodeMCP* là extension và runtime; *MCP client* là caller; *backend* là nơi một managed agent chạy; *account* là phần đăng nhập của một backend web (ChatGPT Web, Claude Web, Gemini Web); *chat task* là luồng người dùng thao tác; *browser* là runtime adapter.
 
 | Trang | Hiển thị | Hành động |
 | --- | --- | --- |
 | **Overview** | Workspace, gateway, permission mode, operation đang chạy/block, approval chờ, sức khỏe kết nối, bước tiếp theo và link đến các trang khác | Activate/Deactivate, Choose workspace, Open chat tasks |
 | **Operations** | Bảng mọi tài nguyên: tool call/process/test/debug/browser/chat task/eval kernel/cell/download; caller, ingress, state, duration, Stop requested/confirmed; filter type/state; Deactivate blockers; approval metadata; execution log mới kèm size/age | Stop… từng row (disabled có lý do), Open log, Stop eligible & Deactivate…, Clean completed terminals, Clear logs theo workspace/toàn bộ, Reconcile unknown |
 | **Permissions** | Năm permission mode dạng radio và ma trận category, ý nghĩa của mode, những thứ mode không thay đổi | Choose mode (Full Control hỏi confirm), Reset to Ask for Approval |
-| **Chat Tasks** | Hướng dẫn thao tác thủ công, filter All/Needs you/In progress/Blocked or failed/Finished, chi tiết provider/mode/attempt/parent/reply đã lưu chưa (không hiện text), bốn bước thực hiện | Open chat, Copy prompt, Paste reply, Log in, Cancel…, Start again…, Show reply mở text untrusted |
+| **Chat Tasks** | Hướng dẫn thao tác thủ công, filter All/Needs you/In progress/Blocked or failed/Finished, chi tiết provider/mode/attempt/parent/reply đã lưu chưa (không hiện text), bốn bước thực hiện | Open chat, Copy prompt, Paste reply, Sign in, Cancel…, Start again…, Show reply mở text untrusted |
 | **Managed Agents** | Cây agent và, với agent được chọn, backend và route hiện tại, lịch sử failover, usage, attempt, progress/journal/canonical result; last visible reply của trang chat ở khu vực riêng mặc định collapsed; Setup của backend đầu tiên (ChatGPT Web) như các bản trước: state Not enabled/Not ready/Ready, readiness 5 mục, connector/browser/Chrome profile/max agents | Enable/Disable, Check readiness, Set connector, Choose browser/profile/max, Cancel agent, Copy result, Open in Operations |
-| **Agent backends** | Nơi managed agent được phép chạy, và chỉ vậy: mỗi backend một thẻ (ChatGPT Web, Claude Web, Gemini Web, Model API) với state, capacity và scope limit; các readiness check; failover order; cách agent được xếp chỗ (agents at once, helper agents, fallback cho backend được chỉ định, guard cho session chưa claim); paths agents may never touch; model endpoint cùng tài khoản và model; model mặc định theo loại công việc; budget mỗi agent ([hướng dẫn](agent-backends.md)) | Enable, Disable, Check readiness, Set scope limit, Set budget, Move up/down, Set agents at once, Set helper agents, Deny a path, Add/Edit/Test/Remove endpoint, Find models, Add a model, Add an account, Set key, Set models, Set default effort |
-| **Providers** | Provider state, last verified, privacy mode, mô tả ý nghĩa Log in/Done/Check/Disconnect/Forget | Các nút giống sidebar |
+| **Agent backends** | Nơi managed agent được phép chạy, và chỉ vậy: mỗi backend một thẻ (ChatGPT Web, Claude Web, Gemini Web, Model API) với state, capacity và scope limit, cùng **account** của backend web (trạng thái đăng nhập, lần verify gần nhất, và với ChatGPT/Claude là privacy mode của chat); các readiness check; failover order; cách agent được xếp chỗ (agents at once, helper agents, fallback cho backend được chỉ định, guard cho session chưa claim); paths agents may never touch; model endpoint cùng tài khoản và model; model mặc định theo loại công việc; budget mỗi agent ([hướng dẫn](agent-backends.md)) | Enable, Disable, Check readiness, Sign in, Done signing in, Check sign-in, Disconnect, Forget sign-in data, Set scope limit, Set budget, Move up/down, Set agents at once, Set helper agents, Deny a path, Add/Edit/Test/Remove endpoint, Find models, Add a model, Add an account, Set key, Set models, Set default effort |
 | **Browser** | Integrated Browser mặc định, installed opt-in, state thật và sessions | Choose backend, Test, Choose/Rescan installed browser, Turn off, Close sessions |
 | **Connections** | OpenAI Secure, Cloudflare Named, Cloudflare Quick, Local MCP và trạng thái thực, nút Configure mở form riêng | Test connection, Reconnect, Start/Stop Quick, Copy connection (hỏi trước) |
 | **Authentication** | OAuth riêng với transport, các section Overview/Authorized clients/Configuration/Diagnostics | Enable/Disable, Copy MCP URL, Run discovery check, Review pending, Revoke, Set HTTPS URL |
@@ -56,13 +55,13 @@ Trạng thái được định nghĩa tại `src/ui/presentation/copy.ts` và de
 
 ## Refresh và chi phí
 
-Dữ liệu (agent, provider, browser, gateway, audit, review, skill, memory) chỉ fetch khi view/trang sử dụng đang **visible**, cadence riêng (agent **3 giây**, nhóm khác **5–15 giây**). Chỉ nhận **câu trả lời mới nhất** từ gateway còn attach. View redraw **khi dữ liệu hiển thị thay đổi** để giữ selection/expansion/focus.
+Dữ liệu (agent, account, browser, gateway, audit, review, skill, memory) chỉ fetch khi view/trang sử dụng đang **visible**, cadence riêng (agent **3 giây**, nhóm khác **5–15 giây**). Chỉ nhận **câu trả lời mới nhất** từ gateway còn attach. View redraw **khi dữ liệu hiển thị thay đổi** để giữ selection/expansion/focus.
 
 ## Forms
 
 Cấu hình thường chỉnh trực tiếp trên Control Center, không nối chuỗi Input Box. Host mô tả form từ `src/ui/forms/registry.ts`; page render text nodes và chỉ trả field IDs được host cho phép.
 
-- **Vị trí form:** Connections → OpenAI/Cloudflare Named/Local MCP; Browser; Providers sign-in checks; Managed Agents (connector, app ID, browser, profile folder, maxAgents); Settings (26 active settings, searchable).
+- **Vị trí form:** Connections → OpenAI/Cloudflare Named/Local MCP; Browser; Agent backends (kiểm tra đăng nhập của account); Managed Agents (connector, app ID, browser, profile folder, maxAgents); Settings (26 active settings, searchable).
 - **Draft:** gõ chưa Save thì không ghi setting. Field modified có nhãn **(edited)**; refresh từ gateway/`settings.json` chỉ cập nhật field chưa sửa, không ghi đè con trỏ/focus/caret, đợi IME composition. **Save** gửi field đã đổi, báo Saved **chỉ sau write + read back**. **Cancel** bỏ draft, **Reset to default** cho từng field, Enter trong text field dùng để Save.
 - **Concurrent edits:** thay đổi từ window/`settings.json`/secret khác làm field báo **Use the new value** / **Keep mine**; Save từ chối ghi đè trừ lựa chọn **Save only fields that did not change elsewhere**.
 - **Secrets:** OpenAI key/Named token chỉ hiển thị **Stored / Not stored**. Nhập mới thay secret khi Save, ô trống giữ secret cũ, **Remove…** hỏi trước. Text secret tồn tại trong memory webview khi đang nhập, bị xóa sau Save/Cancel/leave/close, không persist vào state hoặc render lại.
@@ -108,7 +107,7 @@ Managed agent tự làm việc, không có người ngồi trước bàn phím, 
 | Tunnels | `codemcp.openai.*`, `codemcp.cloudflare.*`; secret không phải settings; `cloudflaredPath`/`cloudflaredSha256`/`named.originPort` deprecated; authMode `access`/`oauth` |
 | Local MCP | `codemcp.localHttp.enabled` (machine scope, off mặc định, không socket/token/descriptor) |
 | Runtimes/downloads | `codemcp.eval.bun.enabled`, `.releaseChannel`, `.version`; `codemcp.eval.python.enabled`, `.interpreter`; `codemcp.assets.autoDownload`, `.updateCheckIntervalHours`, `.maxCacheSizeMB` |
-| Browser/providers | `codemcp.browser.backend`, `codemcp.browser.external.enabled`, `codemcp.browser.external.executablePath`, `codemcp.browser.headless`, `codemcp.providers.verifyInContext` |
+| Browser/accounts | `codemcp.browser.backend`, `codemcp.browser.external.enabled`, `codemcp.browser.external.executablePath`, `codemcp.browser.headless`, `codemcp.providers.verifyInContext` |
 
 **Control Center → Settings** sửa 26 setting active ở **user level** (không workspace level), report lỗi khi workspace override. Ba key deprecated read-only có lý do. **CodeMCP: Open Settings** vẫn mở Settings UI của editor.
 
@@ -138,4 +137,4 @@ Sidebar có accessible labels, codicon và theme color token. Control Center dù
 
 ## Command Palette
 
-Toàn bộ command liệt kê trong [Configuration reference](../reference/configuration.md). Command tác vụ/provider dùng từ Command Palette; khi chưa chọn row, CodeMCP tự chọn nếu chỉ có một task phù hợp, hoặc hỏi người dùng chọn.
+Toàn bộ command liệt kê trong [Configuration reference](../reference/configuration.md). Command tác vụ/account dùng từ Command Palette; khi chưa chọn row, CodeMCP tự chọn nếu chỉ có một task phù hợp, hoặc hỏi người dùng chọn.

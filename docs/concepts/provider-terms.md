@@ -9,6 +9,7 @@ from a test against a mock page.
 | --- | --- | --- | --- | --- |
 | ChatGPT Web | `chatgpt.com` | OpenAI Terms of Use, effective 2026-01-01 (`openai.com/policies/terms-of-use`) | Users may not "automatically or programmatically extract data or Output"; may not "circumvent any rate limits or restrictions or bypass any protective measures" | `blocked_by_terms` for unattended chat and output capture; `interactive_chat` (user sends and pastes) and `interactive_login` allowed |
 | Claude Web | `claude.ai` | Anthropic Consumer Terms, effective 2025-10-08 (`anthropic.com/legal/consumer-terms`) | No access "through automated or non-human means, whether through a bot, script, or otherwise" except with an API key or where explicitly permitted; no crawling, scraping or harvesting; no bypassing protective measures | `blocked_by_terms` for unattended chat and output capture; `interactive_chat` and `interactive_login` allowed |
+| Gemini Web | `gemini.google.com` | Google Terms of Service and Generative AI Additional Terms of Service, read 2026-12-15 (`policies.google.com/terms`) | Bars automated access that violates `robots.txt`, which disallows `/app/` and `/chat/` | `blocked_by_terms` for unattended chat and output capture; `sign_in_only`: the person signs the account in, and only the opt-in managed backend (below) uses it; no interactive chat task |
 
 Privacy modes (official help pages, same date):
 - ChatGPT Temporary Chat: not saved to history, not used for training while temporary, kept up to 30 days for safety;

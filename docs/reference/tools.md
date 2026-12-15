@@ -130,9 +130,9 @@ Commit tools use the repository's own `git` with argument vectors (never a shell
 
 ## Chat tasks: typed results and revival
 
-- `agent_spawn` creates a browser chat task for a provider (`chatgpt-web` or `claude-web`; the old id `claude-chat` is still accepted as a deprecated alias for one release). It accepts `outputSchema` (a JSON Schema; the person is shown that the reply must be only a JSON value, a wrong reply fails the task and keeps the raw text, a valid one is returned as `resultJson`). `automation: "unattended"` does not make a chat task autonomous: it starts a managed agent on a backend the owner enabled (below). Replies are untrusted text with no authority. See [agents.md](../guides/chat-tasks-and-managed-agents.md).
+- `agent_spawn` creates a browser chat task for a backend (`chatgpt-web` or `claude-web`). It accepts `outputSchema` (a JSON Schema; the person is shown that the reply must be only a JSON value, a wrong reply fails the task and keeps the raw text, a valid one is returned as `resultJson`). `automation: "unattended"` does not make a chat task autonomous: it starts a managed agent on a backend the owner enabled (below). Replies are untrusted text with no authority. See [agents.md](../guides/chat-tasks-and-managed-agents.md).
 - `agent_revive` starts a failed, interrupted or uncertain task again as a NEW conversation in the current activation; the original prompt is never replayed, and a superseded attempt can no longer change the task's state.
-- `review_assist` takes a `provider` and creates chat tasks whose prompt is the masked diff: the person sends it in a private chat and hands the findings back; nothing is sent by CodeMCP.
+- `review_assist` takes a `backend` (`chatgpt-web` or `claude-web`) and creates chat tasks whose prompt is the masked diff: the person sends it in a private chat and hands the findings back; nothing is sent by CodeMCP.
 
 ## Managed child tools and managed agent parent tools
 
@@ -143,7 +143,7 @@ not ready, the spawn is refused with the reason. Its arguments, beyond those of 
 
 | Argument | Meaning |
 | --- | --- |
-| `provider` | the backend: `chatgpt-web`, `claude-web`, `gemini-web` or `model-api` (`claude-chat` is the deprecated alias of `claude-web`). Omitted: the first enabled backend of the owner's routing order whose scope ceiling covers `scopes`, with the other enabled backends as failover in that order, one attempt per backend. Named: that backend only, unless the owner turned on `routingSpillover` |
+| `backend` | the backend: `chatgpt-web`, `claude-web`, `gemini-web` or `model-api`. `provider` is a deprecated alias for one more release; sending both with different values is refused. Omitted: the first enabled backend of the owner's routing order whose scope ceiling covers `scopes`, with the other enabled backends as failover in that order, one attempt per backend. Named: that backend only, unless the owner turned on `routingSpillover` |
 | `scopes` | a subset of your own `read`, `write`, `execute`, `network`; default `read`; `control` is never delegated |
 | `policy` | restricts the agent beyond its scopes for its whole life, enforced on every call it makes: `tools.allow` / `tools.deny` (tool names) and `paths.read` / `paths.write` / `paths.deny` (gitignore-style globs relative to the workspace root; deny always wins). With `paths` set, tools that cannot be confined to paths (commands, processes, tests, debugging, the browser) are refused. A child's policy is its own narrowed by its parent's |
 | `model`, `effort`, `workload`, `budget` | steer a `model-api` agent: `model` (an id, or `endpoint/model`), `effort`, `workload` (`light`, `coding`, `reasoning`, `multimodal`) and `budget` (`maxTurns`, `maxToolCalls`, `maxTokens`, `maxWallSeconds`, within the hard limits). Other backends ignore them |

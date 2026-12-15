@@ -60,9 +60,11 @@ export interface AgentRow {
   updatedAtUnixMs?: number;
 }
 
-/** A provider's sign-in record as the gateway reports it (no secrets: states and times only). */
-export interface ProviderRow {
+/** The sign-in of a web backend (its account) as the gateway reports it (no secrets: states and times only). The id is the backend id. */
+export interface AccountRow {
   id: string;
+  /** An interactive chat task can be started on this account (chatgpt-web, claude-web; not gemini-web). */
+  chat: boolean;
   name: string;
   status: string;
   lastVerifiedAt?: number | null;
@@ -245,8 +247,8 @@ export interface UiState {
   agentsError?: string | undefined;
   trace?: TraceView | undefined;
   browser?: BrowserStatus | undefined;
-  providers?: ProviderRow[] | undefined;
-  providersError?: string | undefined;
+  accounts?: AccountRow[] | undefined;
+  accountsError?: string | undefined;
   work?: WorkOverview | undefined;
   workError?: string | undefined;
   changes?: ChangesFacts | undefined;

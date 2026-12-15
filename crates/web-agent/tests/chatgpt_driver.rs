@@ -509,7 +509,7 @@ fn error_codes_carry_actionable_messages() {
     assert!(
         ErrorCode::Authentication
             .advice(&site)
-            .contains("Settings > Browser & Providers")
+            .contains("Backends page of the CodeMCP Control Center")
     );
     assert!(
         ErrorCode::ConnectorMismatch

@@ -114,7 +114,7 @@ Each client is its own principal: its tasks, browser sessions and memories are i
 Install CodeMCP from [VS Marketplace](https://marketplace.visualstudio.com/items?itemName=mewisme.codemcp) or [Open VSX](https://open-vsx.org/extension/mewisme/codemcp), then:
 
 1. Open a folder and trust the workspace.
-2. Open **CodeMCP** in the Activity Bar (Workspace, Chat Tasks, Providers) and run **Activate Here**.
+2. Open **CodeMCP** in the Activity Bar (Workspace, Chat Tasks, Accounts) and run **Activate Here**.
 3. Open the **Control Center** and check **Overview**: the gateway should be `Ready`.
 4. Under **Connections**, turn on **Local MCP HTTP** and choose **Copy connection**, or set up a tunnel, then paste it into
    your MCP client.

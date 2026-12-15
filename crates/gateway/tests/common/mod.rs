@@ -39,8 +39,8 @@ pub fn cfg(dir: &std::path::Path) -> Config {
         openai_base_url: "https://api.openai.com".to_owned(),
         browser_path: None,
         browser_headless: true,
-        provider_ttl: Duration::from_secs(3600),
-        provider_origins: std::collections::HashMap::new(),
+        account_ttl: Duration::from_secs(3600),
+        account_origins: std::collections::HashMap::new(),
     }
 }
 

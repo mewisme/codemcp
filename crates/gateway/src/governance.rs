@@ -278,11 +278,11 @@ pub fn review(tool: &str, args: &Value, backends: &dyn UnattendedReview) -> Resu
         "agent_spawn" if s("automation") == "unattended" => {
             // An autonomous agent works without a person at the keyboard: its whole task and where it goes are
             // shown to the owner, so a backend that cannot be described, or a task that does not fit, is refused.
-            fits("the backend name", s("provider"), 64)?;
-            if backends.review_lines(s("provider"), args).is_none() {
+            fits("the backend name", s("backend"), 64)?;
+            if backends.review_lines(s("backend"), args).is_none() {
                 return Err(format!(
                     "\"{}\" is not a managed agent backend of this CodeMCP, so an unattended agent cannot be started on it",
-                    s("provider")
+                    s("backend")
                 ));
             }
             // The restrictions are shown in full; a policy that cannot be parsed or shown completely is refused.
@@ -540,7 +540,7 @@ fn grant_scope(tool: &str, args: &Value) -> String {
             args_hash(&json!([g("path"), g("root")]))
         }
         "rename_path" => args_hash(&json!([g("from"), g("to"), g("root")])),
-        "agent_spawn" => args_hash(&json!([g("provider"), g("automation")])),
+        "agent_spawn" => args_hash(&json!([g("backend"), g("automation")])),
         "agent_send" => args_hash(&json!([g("agentId")])),
         "browser_click" => args_hash(&json!([g("sessionId")])),
         "browser_open" | "browser_navigate" => {
@@ -793,7 +793,7 @@ fn summary_raw(tool: &str, args: &Value, backends: &dyn UnattendedReview) -> Vec
         ],
         "memory_delete" => vec![format!("Delete memory {}", s("id"))],
         "agent_spawn" if s("automation") == "unattended" => {
-            let provider = s("provider");
+            let provider = s("backend");
             let scopes = args
                 .get("scopes")
                 .and_then(Value::as_array)
@@ -839,7 +839,7 @@ fn summary_raw(tool: &str, args: &Value, backends: &dyn UnattendedReview) -> Vec
         "agent_spawn" => vec![
             format!(
                 "Create a chat task for {} ({}): {}",
-                s("provider"),
+                s("backend"),
                 if s("automation") == "unattended" { "unattended: refused by the provider's terms" } else { "you send it, in a private chat" },
                 head_tail(s("prompt"), 700)
             ),
@@ -891,7 +891,7 @@ fn summary_raw(tool: &str, args: &Value, backends: &dyn UnattendedReview) -> Vec
             if s("patch").is_empty() { "No patch: the baseline is measured.".to_owned() } else { format!("The candidate patch is applied to the copy first and the patched code runs:\n{}", s("patch")) },
         ],
         "review_assist" => vec![
-            format!("Create a chat task for {} that asks for a review of {}", s("provider"), s("reviewId")),
+            format!("Create a chat task for {} that asks for a review of {}", s("backend"), s("reviewId")),
             "The (masked) diff becomes the prompt YOU would send in the provider's private chat; nothing is sent by CodeMCP and the reply is untrusted text.".to_owned(),
         ],
         "rename_path" => vec![
@@ -1182,7 +1182,7 @@ mod tests {
     }
 
     fn unattended(provider: &str, prompt: &str) -> Value {
-        json!({"provider": provider, "automation": "unattended", "prompt": prompt, "scopes": ["read", "execute"]})
+        json!({"backend": provider, "automation": "unattended", "prompt": prompt, "scopes": ["read", "execute"]})
     }
 
     #[test]
@@ -1231,7 +1231,7 @@ mod tests {
         );
         assert!(!shown.contains("Nothing is sent by CodeMCP"), "{shown}");
         // The default scope is stated too.
-        let no_scopes = json!({"provider": "fake-web", "automation": "unattended", "prompt": "x"});
+        let no_scopes = json!({"backend": "fake-web", "automation": "unattended", "prompt": "x"});
         assert!(
             super::summary("agent_spawn", &no_scopes, &reg)
                 .join(" ")
@@ -1534,21 +1534,21 @@ mod tests {
         let chat = env(
             "agent_spawn",
             Category::Control,
-            json!({"prompt": "a", "provider": "chatgpt-web"}),
+            json!({"prompt": "a", "backend": "chatgpt-web"}),
             1,
         );
         g.grant(&chat);
         assert!(g.covers(&env(
             "agent_spawn",
             Category::Control,
-            json!({"prompt": "other prompt", "provider": "chatgpt-web"}),
+            json!({"prompt": "other prompt", "backend": "chatgpt-web"}),
             1
         )));
         assert!(
             !g.covers(&env(
                 "agent_spawn",
                 Category::Control,
-                json!({"prompt": "a", "provider": "claude-web"}),
+                json!({"prompt": "a", "backend": "claude-web"}),
                 1
             )),
             "a grant for one provider never covers another"
@@ -1557,7 +1557,7 @@ mod tests {
             !g.covers(&env(
                 "agent_spawn",
                 Category::Control,
-                json!({"prompt": "a", "provider": "chatgpt-web", "automation": "unattended"}),
+                json!({"prompt": "a", "backend": "chatgpt-web", "automation": "unattended"}),
                 1
             )),
             "a grant for interactive tasks never covers an unattended one"
@@ -1672,7 +1672,7 @@ mod tests {
         assert!(
             review(
                 "agent_spawn",
-                &json!({"provider": "chatgpt-web", "prompt": "p".repeat(10_000)})
+                &json!({"backend": "chatgpt-web", "prompt": "p".repeat(10_000)})
             )
             .is_ok(),
             "long prompts are shown head and tail with a note: the person sees all of it before sending"
@@ -1682,7 +1682,7 @@ mod tests {
         assert!(shown[0].contains("⟦U+200B⟧"));
         let read = summary(
             "agent_spawn",
-            &json!({"provider": "claude-web", "prompt": "p".repeat(5000)}),
+            &json!({"backend": "claude-web", "prompt": "p".repeat(5000)}),
         );
         assert!(read[0].contains("characters not shown"));
         let w = summary(
@@ -1887,8 +1887,8 @@ mod tests {
                 "{tool}"
             );
         }
-        let a = json!({"provider": "chatgpt-web", "prompt": "x"});
-        let b = json!({"provider": "claude-web", "prompt": "x"});
+        let a = json!({"backend": "chatgpt-web", "prompt": "x"});
+        let b = json!({"backend": "claude-web", "prompt": "x"});
         assert_ne!(
             grant_scope("agent_spawn", &a),
             grant_scope("agent_spawn", &b)
@@ -1900,7 +1900,7 @@ mod tests {
         );
         let assist = summary(
             "review_assist",
-            &json!({"reviewId": "r1", "provider": "claude-web"}),
+            &json!({"reviewId": "r1", "backend": "claude-web"}),
         )
         .join(" ");
         assert!(

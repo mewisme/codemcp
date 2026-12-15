@@ -120,7 +120,7 @@ export function App() {
     );
   }
 
-  const currentGroup = shell.nav.find((g) => g.items.some((n) => n.route === page.route || (page.route.startsWith("tools.") && n.route === "tools.activity")));
+  const currentGroup = shell.nav.find((g) => g.items.some((n) => n.active));
 
   return (
     <TooltipProvider delayDuration={400}>

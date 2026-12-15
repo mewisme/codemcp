@@ -382,7 +382,7 @@ fn identity_and_wording() {
     assert!(
         ErrorCode::Authentication
             .advice(&site)
-            .contains("Settings > Browser & Providers")
+            .contains("Backends page of the CodeMCP Control Center")
     );
     assert!(
         ErrorCode::ConnectorMismatch

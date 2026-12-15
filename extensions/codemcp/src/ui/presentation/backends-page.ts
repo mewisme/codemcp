@@ -5,10 +5,11 @@
 import { t } from "../../i18n.js";
 import { FAMILY_LABEL, FANOUT_LABEL, BUDGET_KEYS, BUDGET_LABEL, WORKLOADS, WORKLOAD_LABEL, claimGuardExplainer, modelsNote, routingExplainer, scopeWords, secretNote, spilloverExplainer, type BackendInfo, type Endpoint, type EndpointAccount, type EndpointModel, type EndpointsState, type ModelRef } from "../backends.js";
 import { keyOfAccount, keyOfHeader } from "../endpoint-credentials.js";
-import type { UiState } from "../models.js";
+import type { AccountRow, UiState } from "../models.js";
 import type { Button } from "./actions.js";
-import type { Badge, Block, GridRow, Item, Tone } from "./blocks.js";
-import { agoBare, plain } from "./copy.js";
+import type { Badge, Block, Forms, GridRow, Item, Tone } from "./blocks.js";
+import { agoBare, loginExplainer, modeWord, plain } from "./copy.js";
+import { accountSummaries } from "./selectors.js";
 
 const badge = (label: string, tone: Tone, icon: string): Badge => ({ label, tone, icon });
 const count = (n: number): string => n.toLocaleString("en-US");
@@ -35,8 +36,30 @@ const firstFailure = (b: BackendInfo): string | undefined => {
   return f === undefined ? undefined : `${plain(f.id, 40)}${f.detail !== "" ? `: ${plain(f.detail, 240)}` : ""}`;
 };
 
+/** The sign-in account of a web backend, as the part of its card that carries Sign in, Done, Check, Disconnect and Forget (and, where a chat task can run on it, the privacy mode it was verified in). */
+function accountSection(b: BackendInfo, st: UiState): Item["section"] {
+  if (b.kind !== "web") return undefined;
+  const s = accountSummaries(st).find((x) => x.id === `account.${b.id}`);
+  if (s === undefined) return undefined;
+  const row: AccountRow | undefined = st.accounts?.find((r) => r.id === b.id);
+  const known = row !== undefined && row.status !== "not_connected";
+  const mode = row?.chat === true && row.privacyMode ? (modeWord(row.privacyMode) ?? plain(row.privacyMode, 40)) : undefined;
+  const extra: Button[] = known ? [
+    { label: t("common.disconnect"), icon: "debug-disconnect", action: "account.disconnect", target: b.id },
+    { label: t("presentation.pages.forget_sign_in_data"), icon: "trash", action: "account.forget", target: b.id, danger: true },
+  ] : [];
+  return {
+    title: t("presentation.backends_page.account"),
+    status: { label: s.status, tone: s.tone, icon: s.icon },
+    ...(s.detail !== undefined ? { text: s.detail } : {}),
+    ...(mode !== undefined ? { meta: [t("presentation.backends_page.chat_privacy_mode", { mode })] } : {}),
+    actions: [...s.actions, ...extra],
+  };
+}
+
 function backendItem(b: BackendInfo, st: UiState): Item {
   const failure = b.enabled && !b.ready ? firstFailure(b) : undefined;
+  const section = accountSection(b, st);
   const actions: Button[] = [
     b.enabled ? { label: t("common.disable"), icon: "debug-stop", action: "backends.disable", target: b.id } : { label: t("common.enable"), icon: "play", action: "backends.enable", target: b.id, primary: true },
     { label: t("presentation.managed_page.check_readiness"), icon: "beaker", action: "backends.check", target: b.id, ...(b.enabled ? {} : { disabledReason: t("presentation.backends_page.turn_the_backend_on_first") }) },
@@ -58,6 +81,7 @@ function backendItem(b: BackendInfo, st: UiState): Item {
       b.lastCheckedMs === null ? t("presentation.backends_page.not_checked_yet") : t("presentation.backends_page.checked_ago", { ago: agoBare(st.now - b.lastCheckedMs) }),
     ],
     ...(failure !== undefined ? { text: failure } : {}),
+    ...(section !== undefined ? { section } : {}),
     actions,
   };
 }
@@ -66,6 +90,8 @@ function readinessGrid(backends: readonly BackendInfo[]): Block {
   const rows: GridRow[] = backends.flatMap((b) => b.readiness.map((r): GridRow => ({
     id: `backend.${b.id}.${r.id}`,
     cells: [{ text: plain(b.id, 64), strong: true }, { text: plain(r.id, 40) }, { text: r.ok ? t("presentation.managed_page.passed") : t("common.failed"), tone: r.ok ? "ok" : "error" }, { text: r.ok ? "" : plain(r.detail, 300) }],
+    // A failed sign-in check is fixed on the same card: the person signs in there, then turns the backend on.
+    ...(!r.ok && r.id === "signedIn" ? { actions: [{ label: t("presentation.copy.sign_in"), icon: "sign-in", action: "account.login" as const, target: b.id }] } : {}),
   })));
   return { t: "grid", label: t("presentation.managed_page.readiness_checklist"), head: [t("presentation.backends_page.backend"), t("presentation.managed_page.check"), t("common.status"), t("common.details")], rows, pagination: false, compact: true, empty: { title: t("presentation.backends_page.nothing_has_been_checked_yet"), text: t("presentation.backends_page.use_check_readiness_on_a_backend") } };
 }
@@ -231,7 +257,7 @@ function endpointsSection(st: UiState): Block[] {
   return blocks;
 }
 
-export function backendsBlocks(st: UiState): Block[] {
+export function backendsBlocks(st: UiState, forms: Forms = new Map()): Block[] {
   const blocks: Block[] = [{ t: "banner", tone: "neutral", icon: "info", title: t("presentation.backends_page.agents_run_on_the_backends_you_turn_on"), text: t("presentation.backends_page.every_backend_is_optional_with_none_on_the_rest_of_codemcp_works_as_before") }];
   const s = st.managed;
   if (!s) {
@@ -248,5 +274,7 @@ export function backendsBlocks(st: UiState): Block[] {
   blocks.push(orderGrid(backends, s.config.routingOrder));
   blocks.push(...coreBlocks(s));
   blocks.push(...endpointsSection(st));
+  const form = forms.get("settings.providers");
+  if (form) blocks.push({ t: "heading", text: t("presentation.backends_page.account_settings"), level: 2 }, { t: "text", small: true, text: t("presentation.pages.unattended_use_is_blocked_by_the") }, { t: "disclosure", summary: t("presentation.pages.what_do_these_buttons_do"), open: false, blocks: [{ t: "terms", items: loginExplainer() }] }, { t: "form", form });
   return blocks;
 }

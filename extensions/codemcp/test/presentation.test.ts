@@ -3,8 +3,8 @@ import { ACTIONS, ACTION_IDS, ROUTES, isDetailRoute, type Button } from "../src/
 import type { Block } from "../src/ui/presentation/blocks.js";
 import { ago, plain, truncate } from "../src/ui/presentation/copy.js";
 import { freshView, pageOf, shellOf, topicsFor } from "../src/ui/presentation/pages.js";
-import { agentSummaries, agentSummary, browserSummary, connectionSummaries, gatewaySummary, providerSummary, providerSummaries, readiness, workspaceSummary } from "../src/ui/presentation/selectors.js";
-import { agentRows, providerRows, workspaceRows, MAX_TASK_ROWS, type Node } from "../src/ui/presentation/sidebar.js";
+import { agentSummaries, agentSummary, browserSummary, connectionSummaries, gatewaySummary, accountSummary, accountSummaries, readiness, workspaceSummary } from "../src/ui/presentation/selectors.js";
+import { agentRows, accountRows, workspaceRows, MAX_TASK_ROWS, type Node } from "../src/ui/presentation/sidebar.js";
 import { NOW, coord, hello, info, provider, snap, state, task } from "./support/ui-state.js";
 import { traceCall, traceView } from "./support/trace.js";
 
@@ -44,27 +44,27 @@ describe("workspace and gateway summaries say only what is true", () => {
 
 describe("provider state is never greener than the evidence", () => {
   it("maps the gateway's states to the wording and the next step the person needs", () => {
-    const by = (over: object) => providerSummary(provider(over as never), NOW);
-    expect(by({})).toMatchObject({ status: "Not connected", actions: [{ action: "provider.login", primary: true }] });
-    expect(by({ status: "login_in_progress", loginTabOpen: true })).toMatchObject({ status: "Finish signing in", actions: [{ action: "provider.done" }] });
-    expect(by({ status: "login_in_progress", loginTabOpen: false })).toMatchObject({ status: "Sign-in not finished", actions: [{ label: "Log in again" }] });
+    const by = (over: object) => accountSummary(provider(over as never), NOW);
+    expect(by({})).toMatchObject({ status: "Not connected", actions: [{ action: "account.login", primary: true }] });
+    expect(by({ status: "login_in_progress", loginTabOpen: true })).toMatchObject({ status: "Finish signing in", actions: [{ action: "account.done" }] });
+    expect(by({ status: "login_in_progress", loginTabOpen: false })).toMatchObject({ status: "Sign-in not finished", actions: [{ label: "Sign in again" }] });
     expect(by({ status: "verifying" })).toMatchObject({ status: "Checking sign-in…", actions: [] });
-    expect(by({ status: "unknown_stale" })).toMatchObject({ status: "Sign-in needs checking", actions: [{ action: "provider.verify", primary: true }, { action: "provider.login" }] });
-    expect(by({ status: "expired" })).toMatchObject({ status: "Signed out", health: "blocked", actions: [{ label: "Log in again" }] });
+    expect(by({ status: "unknown_stale" })).toMatchObject({ status: "Sign-in needs checking", actions: [{ action: "account.verify", primary: true }, { action: "account.login" }] });
+    expect(by({ status: "expired" })).toMatchObject({ status: "Signed out", health: "blocked", actions: [{ label: "Sign in again" }] });
     expect(by({ status: "connected_verified", lastVerifiedAt: NOW - 60_000 })).toMatchObject({ status: "Connected", health: "connected" });
   });
   it("a cached verified state older than its lifetime is shown as needing a check", () => {
-    const s = providerSummary(provider({ status: "connected_verified", lastVerifiedAt: NOW - 2 * 3_600_000, ttlMs: 3_600_000 }), NOW);
+    const s = accountSummary(provider({ status: "connected_verified", lastVerifiedAt: NOW - 2 * 3_600_000, ttlMs: 3_600_000 }), NOW);
     expect(s.status).toBe("Sign-in needs checking");
     expect(s.health).toBe("degraded");
   });
   it("without an attached gateway nothing is claimed about sign-in; with no answer yet it is only 'Checking'", () => {
-    const down = providerSummaries(state({ snapshot: snap({ link: { state: "failed", reason: "x" } }) }));
-    expect(down.map((p) => p.status)).toEqual(["Gateway unavailable", "Gateway unavailable"]);
+    const down = accountSummaries(state({ snapshot: snap({ link: { state: "failed", reason: "x" } }) }));
+    expect(down.map((p) => p.status)).toEqual(["Gateway unavailable", "Gateway unavailable", "Gateway unavailable"]);
     expect(down.every((p) => p.health !== "connected")).toBe(true);
-    const waiting = providerSummaries(state({ providers: undefined }));
-    expect(waiting.map((p) => p.status)).toEqual(["Checking…", "Checking…"]);
-    expect(providerSummaries(state({ providers: undefined, providersError: "timed out" })).map((p) => p.status)).toEqual(["Unavailable", "Unavailable"]);
+    const waiting = accountSummaries(state({ accounts: undefined }));
+    expect(waiting.map((p) => p.status)).toEqual(["Checking…", "Checking…", "Checking…"]);
+    expect(accountSummaries(state({ accounts: undefined, accountsError: "timed out" })).map((p) => p.status)).toEqual(["Unavailable", "Unavailable", "Unavailable"]);
   });
   it("browser: integrated is the default, unavailable is stated plainly, external is never implied", () => {
     expect(browserSummary(state())).toMatchObject({ title: "Integrated Browser", status: "Available", health: "connected" });
@@ -83,7 +83,7 @@ describe("chat tasks are work items with one clear next step", () => {
     const at = (over: object) => agentSummary(task(over as never), NOW);
     expect(at({})).toMatchObject({ group: "needs", status: "Waiting for your action", actions: [{ action: "agent.openChat", primary: true }, { action: "agent.cancel", danger: true }] });
     expect(at({ chatMode: "temporary-chat-unpersonalized" })).toMatchObject({ group: "needs", status: "Paste the reply to continue", actions: [{ action: "agent.pasteReply" }, { action: "agent.copyPrompt" }, { action: "agent.cancel" }] });
-    expect(at({ state: "awaiting_login" })).toMatchObject({ group: "needs", status: "Sign in to ChatGPT Web first", actions: [{ action: "provider.login", target: "chatgpt-web" }, { action: "agent.cancel" }] });
+    expect(at({ state: "awaiting_login" })).toMatchObject({ group: "needs", status: "Sign in to ChatGPT Web first", actions: [{ action: "account.login", target: "chatgpt-web" }, { action: "agent.cancel" }] });
     expect(at({ state: "working" })).toMatchObject({ group: "active", status: "In progress" });
     expect(at({ state: "completed", resultJson: { a: 1 } })).toMatchObject({ group: "finished", status: "Completed", hasResult: true });
     expect(at({ state: "failed", resumable: true }).actions[0]).toMatchObject({ action: "agent.revive" });
@@ -155,15 +155,15 @@ describe("connections tell absent, off, retrying and rejected apart", () => {
 });
 
 describe("the sidebar is short, readable and never acts on a click", () => {
-  const rows = (st = state()) => [...workspaceRows(st), ...agentRows(st), ...providerRows(st)];
+  const rows = (st = state()) => [...workspaceRows(st), ...agentRows(st), ...accountRows(st)];
   it("exactly the information of the three views; no technical facts", () => {
     const text = JSON.stringify(rows(state({ agents: [task()] })));
     for (const banned of ["127.0.0.1", "streamable-http", "mcpVersions", "Bind address", "Native module", "Effective tools", "Transports", "loopback"]) expect(text, banned).not.toContain(banned);
     expect(workspaceRows(state()).map((n) => n.label)).toEqual(["demo", "MCP Gateway", "Permissions", "Operations", "Open Control Center"]);
-    expect(providerRows(state()).map((n) => n.label)).toEqual(["ChatGPT Web", "Claude Web", "Integrated Browser"]);
+    expect(accountRows(state()).map((n) => n.label)).toEqual(["ChatGPT Web", "Claude Web", "Gemini Web", "Integrated Browser"]);
   });
   it("selecting a status row only navigates: no row's command can restart, cancel, disconnect, forget, delete or sign in", () => {
-    const st = state({ agents: [task(), task({ agentId: "a2", state: "failed", resumable: true })], providers: [provider({ status: "connected_verified", lastVerifiedAt: NOW - 1000 }), provider({ id: "claude-web", name: "Claude Web" })] });
+    const st = state({ agents: [task(), task({ agentId: "a2", state: "failed", resumable: true })], accounts: [provider({ status: "connected_verified", lastVerifiedAt: NOW - 1000 }), provider({ id: "claude-web", name: "Claude Web" })] });
     const bad = /restart|cancel|disconnect|forget|delete|remove|revive|closeAll|stopQuick|disable|deactivate|reconcile|enable|startQuick/i;
     for (const n of flat(rows(st))) {
       if (!n.command) continue;
@@ -189,9 +189,9 @@ describe("the sidebar is short, readable and never acts on a click", () => {
     const t = agentRows(st)[0]!;
     expect(t.expanded).toBe(true);
     expect(t.children![0]).toMatchObject({ label: "Open chat", command: { command: "codemcp.agent.openChat", args: ["agent-1"] } });
-    const p = providerRows(st)[0]!;
-    expect(p.children![0]).toMatchObject({ label: "Log in", command: { command: "codemcp.provider.login", args: ["chatgpt-web"] } });
-    const verified = providerRows(state({ providers: [provider({ status: "connected_verified", lastVerifiedAt: NOW - 1000 }), provider({ id: "claude-web", name: "Claude Web" })] }))[0]!;
+    const p = accountRows(st)[0]!;
+    expect(p.children![0]).toMatchObject({ label: "Sign in", command: { command: "codemcp.account.login", args: ["chatgpt-web"] } });
+    const verified = accountRows(state({ accounts: [provider({ status: "connected_verified", lastVerifiedAt: NOW - 1000 }), provider({ id: "claude-web", name: "Claude Web" })] }))[0]!;
     expect(verified.children).toBeUndefined();
   });
   it("empty and unavailable states say why and offer the next step", () => {
@@ -219,7 +219,7 @@ describe("the sidebar is short, readable and never acts on a click", () => {
 describe("every Control Center page is built from state, never from demo content", () => {
   it("renders all routes in a healthy and in a broken state, and is JSON-safe", () => {
     const healthy = state({ agents: [task(), task({ agentId: "b", state: "completed", resultJson: { ok: true } })], trace: traceView({ rows: [traceCall()], total: 1 }), memory: [{ id: "m", scope: "workspace", kind: "fact", text: "uses pnpm", source: "user", principal: "u", confidence: 1, verified: true, createdAtUnixMs: NOW - 1000 }], skills: { list: [{ name: "deploy", description: "d", scope: "project", location: "C:\\Users\\x\\.github\\skills\\deploy", shadows: [], userInvocable: true, disableModelInvocation: false }], problems: [] } });
-    const broken = state({ snapshot: snap({ link: { state: "failed", reason: "cannot start" } }), info: undefined, infoError: "down", browser: undefined, providers: undefined, agents: undefined, agentsError: "no host", trace: undefined, work: undefined, workError: "no host", skills: undefined, skillsError: "no host", memory: undefined, memoryError: "no native" });
+    const broken = state({ snapshot: snap({ link: { state: "failed", reason: "cannot start" } }), info: undefined, infoError: "down", browser: undefined, accounts: undefined, agents: undefined, agentsError: "no host", trace: undefined, work: undefined, workError: "no host", skills: undefined, skillsError: "no host", memory: undefined, memoryError: "no native" });
     for (const route of ROUTES) for (const st of [healthy, broken]) {
       const p = pageOf(route, st, freshView());
       expect(p.route).toBe(route);
@@ -260,12 +260,6 @@ describe("every Control Center page is built from state, never from demo content
     const needs = split?.t === "split" ? split.primary.find((b) => b.t === "list") : undefined;
     expect(needs && needs.t === "list" && needs.items.map((i) => i.id)).toEqual(["agent.b"]);
   });
-  it("providers page explains the five buttons and says login is the person's", () => {
-    const json = JSON.stringify(pageOf("providers", state(), freshView()));
-    for (const t of ["Log in", "Done signing in", "Check sign-in", "Disconnect", "Forget"]) expect(json).toContain(t);
-    expect(json).toContain("never reads cookies");
-    expect(json).toContain("Unattended use is blocked by the provider's terms");
-  });
   it("browser page: external only after explicit steps; close-all only when sessions exist", () => {
     const none = JSON.stringify(pageOf("browser", state(), freshView()));
     expect(none).toContain("never a fallback");
@@ -285,7 +279,7 @@ describe("every Control Center page is built from state, never from demo content
   });
   it("hostile task and provider text stays text: it is plain, bounded and carries no markup the page could run", () => {
     const evil = `<img src=x onerror=alert(1)>${"A".repeat(300)}`;
-    const st = state({ agents: [task({ promptPreview: evil, statusMessage: evil, agentId: "a-1" })], providers: [provider({ name: evil })] });
+    const st = state({ agents: [task({ promptPreview: evil, statusMessage: evil, agentId: "a-1" })], accounts: [provider({ name: evil })] });
     const p = pageOf("agents", st, { ...freshView(), selectedAgent: "a-1" });
     const json = JSON.stringify(p);
     expect(json.length).toBeLessThan(12_000);
@@ -309,13 +303,13 @@ describe("every Control Center page is built from state, never from demo content
       const shell = shellOf(state(), route);
       expect(shell.nav.map((g) => [g.label, g.items.map((n) => n.route)])).toEqual([
         ["Core", ["overview", "operations", "permissions", "connections", "authentication"]],
-        ["Integrations", ["agents", "managed", "backends", "providers", "browser", "telegram"]],
+        ["Integrations", ["agents", "backends", "browser", "telegram"]],
         ["Advanced", ["settings", "runtimes", "tools.activity", "diagnostics", "about"]],
       ]);
-      expect(shell.nav.map((g) => g.items.map((n) => n.label))).toEqual([["Overview", "Operations", "Permissions", "Connections", "Authentication"], ["Chat Tasks", "Managed Agents", "Agent backends", "Providers", "Browser", "Telegram"], ["Settings", "Runtimes & Assets", "Tools & Data", "Diagnostics", "About"]]);
+      expect(shell.nav.map((g) => g.items.map((n) => n.label))).toEqual([["Overview", "Operations", "Permissions", "Connections", "Authentication"], ["Agents", "Agent backends", "Browser", "Telegram"], ["Settings", "Runtimes & Assets", "Tools & Data", "Diagnostics", "About"]]);
       const current = shell.nav.flatMap((g) => g.items).filter((n) => n.active);
       expect(current, route).toHaveLength(1);
-      expect(current[0]!.route).toBe(route.startsWith("tools.") ? "tools.activity" : route);
+      expect(current[0]!.route).toBe(route.startsWith("tools.") ? "tools.activity" : route === "managed" ? "agents" : route);
     }
   });
 });

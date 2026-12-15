@@ -87,7 +87,7 @@ async function openAll(ed) {
 }
 
 // Pages that must show a grid, a table or a list with rows once the rich fixture is loaded. Others (forms, facts, About) are exempt.
-const ROWS_ROUTES = new Set(["operations", "permissions", "agents", "managed", "providers", "connections", "diagnostics", "runtimes", "tools.activity", "tools.reviews", "tools.changes", "tools.capabilities", "tools.skills", "tools.memory"]);
+const ROWS_ROUTES = new Set(["operations", "permissions", "agents", "managed", "backends", "connections", "diagnostics", "runtimes", "tools.activity", "tools.reviews", "tools.changes", "tools.capabilities", "tools.skills", "tools.memory"]);
 const ROWS_TABS = new Set(["telegram-accounts", "telegram-features", "telegram-notifications", "telegram-activity", "telegram-pairing", "auth-clients", "tab-tools.reviews", "tab-tools.changes", "tab-tools.capabilities", "tab-tools.skills", "tab-tools.memory", "tab-tools.activity"]);
 async function checkRows(ed, dir, label, expected) {
   if (!want(dir)) return;
@@ -195,10 +195,10 @@ async function controlCenter(ed, lang) {
 
   // states of the host's snapshot
   const states = {
-    "gateway-down": { snapshot: { link: { state: "failed", reason: "the gateway process exited (code 3)" } }, providers: null, agents: null, agentsError: "this window is not attached to the gateway yet", browser: null, info: null },
-    "workspace-blocked-browser-unsupported": { snapshot: { coordination: { state: "blocked", role: "nobody", holderLabel: null, generation: 3, blockedReason: "unfinishedWrite", youId: "x", windows: [] } }, agents: [], providers: fx.providers, browser: { backend: "integrated", externalEnabled: false, adapters: [{ adapter: "integrated", state: "unsupported", reason: "this editor has no browser debugger" }, { adapter: "external", state: "disabled" }], sessions: [] } },
+    "gateway-down": { snapshot: { link: { state: "failed", reason: "the gateway process exited (code 3)" } }, accounts: null, agents: null, agentsError: "this window is not attached to the gateway yet", browser: null, info: null },
+    "workspace-blocked-browser-unsupported": { snapshot: { coordination: { state: "blocked", role: "nobody", holderLabel: null, generation: 3, blockedReason: "unfinishedWrite", youId: "x", windows: [] } }, agents: [], accounts: fx.accounts, browser: { backend: "integrated", externalEnabled: false, adapters: [{ adapter: "integrated", state: "unsupported", reason: "this editor has no browser debugger" }, { adapter: "external", state: "disabled" }], sessions: [] } },
     "connections-authfailed": { ...fx, snapshot: { openai: { enabled: true, tunnelId: "tun_demo", hasCredential: true, state: "authFailed", rejectedStatus: 401 }, cloudflare: { namedEnabled: false, hasNamedToken: true, named: { configured: false }, quick: { configured: true, state: "running", url: "https://random-words.trycloudflare.com" } } } },
-    "no-data": { agents: [], browser: null, providers: [], memory: [] },
+    "no-data": { agents: [], browser: null, accounts: [], memory: [] },
     "runtimes-provisioning": { ...fx, runtimes: { ...rtBase, kernels: [], assets: [{ ...bunReady, state: "downloading", active: undefined, previous: undefined, provenance: undefined, installedCount: 0, progress: { phase: "downloading", receivedBytes: 31_000_000, totalBytes: 98_000_000, bytesPerSecond: 4_200_000 }, can: { retry: "busy", reinstall: "busy", rollback: "busy", cleanup: "busy" } }], runtimes: [rtBase.runtimes[0], { runtime: "bun", state: "provisioning", reason: "the JavaScript runtime is being installed" }], pending: [{ id: "bun", summary: "Installing bun", state: "running", startedAt: NOW - 8000 }] } },
     "runtimes-offline": { ...fx, runtimes: { ...rtBase, kernels: [], assets: [{ ...bunReady, state: "failed", offline: true, active: undefined, previous: undefined, provenance: undefined, installedCount: 0, error: { code: "network", message: "GitHub could not be reached" }, can: { retry: null, reinstall: null, rollback: "noPrevious", cleanup: null } }], runtimes: [{ runtime: "python", state: "unavailable", reason: "no Python 3.9 or newer was found", retryable: true }, { runtime: "bun", state: "unavailable", reason: "the JavaScript runtime is not installed and could not be downloaded (offline?)", retryable: true }] } },
     "runtimes-no-host": { ...fx, runtimes: null, runtimesError: null },

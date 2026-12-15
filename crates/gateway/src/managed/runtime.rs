@@ -455,7 +455,7 @@ mod tests {
             .unwrap();
         let mut a = spawn_args(serde_json::json!({"failover": ["evil"]}));
         rt.route_spawn(&mut a).unwrap();
-        assert_eq!(a["provider"], "fake-b");
+        assert_eq!(a["backend"], "fake-b");
         assert!(
             a.get("failover").is_none(),
             "fake-a is not in the owner's order, so it is never chosen automatically, and a caller cannot choose the failover"
@@ -464,7 +464,7 @@ mod tests {
             .unwrap();
         let mut b = spawn_args(serde_json::json!({}));
         rt.route_spawn(&mut b).unwrap();
-        assert_eq!(b["provider"], "fake-b");
+        assert_eq!(b["backend"], "fake-b");
         assert_eq!(b["failover"], serde_json::json!(["fake-a"]));
         let _ = std::fs::remove_dir_all(&dir);
     }
@@ -473,13 +473,13 @@ mod tests {
     async fn a_named_backend_runs_alone_unless_the_owner_allowed_spillover() {
         let dir = temp("route-named");
         let rt = two(&dir);
-        let mut a = spawn_args(serde_json::json!({"provider": "fake-a"}));
+        let mut a = spawn_args(serde_json::json!({"backend": "fake-a"}));
         rt.route_spawn(&mut a).unwrap();
-        assert_eq!(a["provider"], "fake-a");
+        assert_eq!(a["backend"], "fake-a");
         assert!(a.get("failover").is_none());
         rt.configure(&serde_json::json!({"patch": {"routingSpillover": true}}))
             .unwrap();
-        let mut b = spawn_args(serde_json::json!({"provider": "fake-a"}));
+        let mut b = spawn_args(serde_json::json!({"backend": "fake-a"}));
         rt.route_spawn(&mut b).unwrap();
         assert_eq!(b["failover"], serde_json::json!(["fake-b"]));
         let _ = std::fs::remove_dir_all(&dir);
@@ -494,7 +494,7 @@ mod tests {
             rt.route_spawn(&mut a).is_err(),
             "both test backends are read-only"
         );
-        let mut chat = serde_json::json!({"provider": "chatgpt-web", "prompt": "x"});
+        let mut chat = serde_json::json!({"backend": "chatgpt-web", "prompt": "x"});
         rt.route_spawn(&mut chat).unwrap();
         assert!(
             chat.get("failover").is_none(),

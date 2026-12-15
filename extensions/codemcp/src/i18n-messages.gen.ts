@@ -433,6 +433,7 @@ export interface Messages {
   "presentation.activity_page.workspace_generation": undefined;
   "presentation.backends_page.a_key_or_header_value_was_not_sent": undefined;
   "presentation.backends_page.account": undefined;
+  "presentation.backends_page.account_settings": undefined;
   "presentation.backends_page.account_up_to": { label: Arg; max: Arg };
   "presentation.backends_page.accounts_of": { endpoint: Arg };
   "presentation.backends_page.add_a_denied_path": undefined;
@@ -453,6 +454,7 @@ export interface Messages {
   "presentation.backends_page.budget_per_agent": undefined;
   "presentation.backends_page.capabilities": undefined;
   "presentation.backends_page.changed_by_you": undefined;
+  "presentation.backends_page.chat_privacy_mode": { mode: Arg };
   "presentation.backends_page.checked_ago": { ago: Arg };
   "presentation.backends_page.context_and_answer": undefined;
   "presentation.backends_page.cooling_down": undefined;
@@ -552,9 +554,9 @@ export interface Messages {
   "presentation.backends_page.use_check_readiness_on_a_backend": undefined;
   "presentation.backends_page.use_the_next_backend": undefined;
   "presentation.backends_page.use_the_next_backend_when_busy": undefined;
+  "presentation.connections_page.accounts": undefined;
   "presentation.connections_page.anyone_who_has_the_temporary_address": undefined;
   "presentation.connections_page.auth_failed_token_refused": undefined;
-  "presentation.connections_page.chat_providers": undefined;
   "presentation.connections_page.cloudflare_dashboard_route": undefined;
   "presentation.connections_page.cloudflare_named": undefined;
   "presentation.connections_page.cloudflare_quick": undefined;
@@ -607,6 +609,7 @@ export interface Messages {
   "presentation.connections_page.waiting_for_remote_configuration": undefined;
   "presentation.copy.a_runtime_adapter_codemcp_drives_for": undefined;
   "presentation.copy.a_workflow_where_a_person_sends": undefined;
+  "presentation.copy.account": undefined;
   "presentation.copy.an_external_chat_service_you_sign": undefined;
   "presentation.copy.ask": undefined;
   "presentation.copy.ask_for_approval": undefined;
@@ -630,8 +633,8 @@ export interface Messages {
   "presentation.copy.forget": undefined;
   "presentation.copy.full_control": undefined;
   "presentation.copy.full_control_removes_the_approval_prompts": undefined;
+  "presentation.copy.gemini_web": undefined;
   "presentation.copy.incognito": undefined;
-  "presentation.copy.log_in": undefined;
   "presentation.copy.mcp_client": undefined;
   "presentation.copy.mcp_clients_can_read_and_search": undefined;
   "presentation.copy.needs_your_action": undefined;
@@ -646,11 +649,11 @@ export interface Messages {
   "presentation.copy.private_mode_not_confirmed": undefined;
   "presentation.copy.process": undefined;
   "presentation.copy.program_download": undefined;
-  "presentation.copy.provider": undefined;
   "presentation.copy.read_only": undefined;
   "presentation.copy.reads_edits_commands_and_test_runs": undefined;
   "presentation.copy.reads_run_every_change_command_web": undefined;
   "presentation.copy.reconciled": undefined;
+  "presentation.copy.sign_in": undefined;
   "presentation.copy.stop_requested": undefined;
   "presentation.copy.stopping": undefined;
   "presentation.copy.tell_codemcp_you_finished_it_then": undefined;
@@ -907,10 +910,12 @@ export interface Messages {
   "presentation.pages.a_caller_makes_a_draft_to": undefined;
   "presentation.pages.about": undefined;
   "presentation.pages.about_actions": undefined;
+  "presentation.pages.accounts": undefined;
   "presentation.pages.activity_approvals": undefined;
   "presentation.pages.activity_reviews_skills_memory": undefined;
   "presentation.pages.advanced": undefined;
   "presentation.pages.agent_backends": undefined;
+  "presentation.pages.agents": undefined;
   "presentation.pages.approval_queue": undefined;
   "presentation.pages.authentication": undefined;
   "presentation.pages.backend": undefined;
@@ -927,7 +932,6 @@ export interface Messages {
   "presentation.pages.choose_workspace": undefined;
   "presentation.pages.close_all_sessions": undefined;
   "presentation.pages.codemcp_looks_in_github_skills_claude": undefined;
-  "presentation.pages.codemcp_opens_the_provider_s_sign": undefined;
   "presentation.pages.commit_drafts": undefined;
   "presentation.pages.connected": { count2: Arg; count: Arg };
   "presentation.pages.control_what_tools_can_do": undefined;
@@ -1031,7 +1035,6 @@ export interface Messages {
   "presentation.pages.parses": undefined;
   "presentation.pages.partly_applied": undefined;
   "presentation.pages.problem": undefined;
-  "presentation.pages.providers": undefined;
   "presentation.pages.recent_approvals": undefined;
   "presentation.pages.recent_decisions_in_this_window": undefined;
   "presentation.pages.recent_edits": undefined;
@@ -1046,11 +1049,10 @@ export interface Messages {
   "presentation.pages.reviews_experiments": undefined;
   "presentation.pages.running_mcp_operations_and_approvals": undefined;
   "presentation.pages.runtimes_assets": undefined;
-  "presentation.pages.set_up_a_provider": undefined;
+  "presentation.pages.set_up_an_account": undefined;
   "presentation.pages.settings": undefined;
   "presentation.pages.show": undefined;
   "presentation.pages.show_diff": undefined;
-  "presentation.pages.sign_in": undefined;
   "presentation.pages.skill": undefined;
   "presentation.pages.skills": undefined;
   "presentation.pages.source": undefined;
@@ -1094,7 +1096,6 @@ export interface Messages {
   "presentation.pages.workspace_host": undefined;
   "presentation.pages.workspace_host_disconnected": undefined;
   "presentation.pages.you_send_the_messages": undefined;
-  "presentation.pages.you_sign_in_yourself": undefined;
   "presentation.pages_core.all_kinds": undefined;
   "presentation.pages_core.allow_runs_ask_opens_a_prompt": undefined;
   "presentation.pages_core.already_using_the_default_ask_for": undefined;
@@ -1312,7 +1313,6 @@ export interface Messages {
   "presentation.selectors.is_the_active_workspace_only_one_label": { value: Arg };
   "presentation.selectors.kib_stored_the_caller_reads_it": { value2: Arg; value: Arg };
   "presentation.selectors.last_known_the_gateway_did_not": undefined;
-  "presentation.selectors.log_in_again": undefined;
   "presentation.selectors.loopback_only_protected_by_a_random": undefined;
   "presentation.selectors.mcp_clients_can_use_this_workspace": undefined;
   "presentation.selectors.mcp_clients_can_use_this_workspace_2": { label: Arg; meaning: Arg };
@@ -1350,6 +1350,7 @@ export interface Messages {
   "presentation.selectors.send_the_prompt_in_the_chat": undefined;
   "presentation.selectors.set_id_and_api_key": undefined;
   "presentation.selectors.set_tunnel_token": undefined;
+  "presentation.selectors.sign_in_again": undefined;
   "presentation.selectors.sign_in_in_the_browser_tab": undefined;
   "presentation.selectors.sign_in_needs_checking": undefined;
   "presentation.selectors.sign_in_not_finished": undefined;
@@ -2636,7 +2637,7 @@ export interface Messages {
   "ui.panels.choose_a_chat_task": undefined;
   "ui.panels.choose_a_kernel_on_the_runtimes": undefined;
   "ui.panels.choose_a_mode_you_are_asked": undefined;
-  "ui.panels.choose_a_provider": undefined;
+  "ui.panels.choose_an_account": undefined;
   "ui.panels.choose_the_managed_agents_browser": undefined;
   "ui.panels.choose_what_to_stop_you_are": undefined;
   "ui.panels.clean_up_terminals": undefined;
@@ -2665,17 +2666,16 @@ export interface Messages {
   "ui.panels.delete_the_connector_client": undefined;
   "ui.panels.delete_the_managed_agent": undefined;
   "ui.panels.disconnect": undefined;
-  "ui.panels.disconnect_a_provider": undefined;
+  "ui.panels.disconnect_an_account": undefined;
   "ui.panels.finish_signing_in": undefined;
   "ui.panels.finish_signing_in_2": undefined;
-  "ui.panels.forget_a_provider_s_sign_in": undefined;
+  "ui.panels.forget_an_account_s_sign_in": undefined;
   "ui.panels.forget_the_sign_in_data": undefined;
   "ui.panels.hand_back_the_reply": undefined;
   "ui.panels.hand_back_the_reply_of_a": undefined;
   "ui.panels.it_stops_waiting_for_you_and": undefined;
   "ui.panels.list_the_authorized_clients": undefined;
   "ui.panels.list_the_managed_agents": undefined;
-  "ui.panels.log_in_to_a_provider": undefined;
   "ui.panels.open_pages_are_discarded_nothing_is": undefined;
   "ui.panels.open_the_chat": undefined;
   "ui.panels.open_the_chat_of_a_task": undefined;
@@ -2696,6 +2696,7 @@ export interface Messages {
   "ui.panels.set_the_oauth_public_url": undefined;
   "ui.panels.show_the_reply": undefined;
   "ui.panels.show_the_reply_of_a_task": undefined;
+  "ui.panels.sign_in_to_an_account": undefined;
   "ui.panels.start_a_chat_task_again": undefined;
   "ui.panels.start_again_as_a_new_conversation": { value: Arg };
   "ui.panels.start_the_chat_task_again": undefined;

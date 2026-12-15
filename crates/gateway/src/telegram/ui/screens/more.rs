@@ -249,7 +249,7 @@ fn provider_word(l: L, status: &str) -> String {
 
 pub(super) async fn providers(ctx: &Ctx<'_>) -> View {
     let l = ctx.l;
-    let list = ctx.hub.telegram_providers().await;
+    let list = ctx.hub.telegram_accounts().await;
     let items = list["providers"].as_array().cloned().unwrap_or_default();
     let mut html = format!("<b>🔑 {}</b>\n", l.m("screen.provider_sign_ins"));
     if items.is_empty() {

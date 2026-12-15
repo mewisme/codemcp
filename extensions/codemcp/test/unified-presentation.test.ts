@@ -25,10 +25,10 @@ describe("Unified Webview layouts", () => {
     expect(layout).toMatchObject({ t: "settingsGroups", groups: [] });
     expect(page.some((b) => b.t === "banner")).toBe(true);
   });
-  it("presents connections and providers as uniform compact non-paginated data tables", () => {
-    for (const route of ["connections", "providers"] as const) {
+  it("presents connections as a uniform compact non-paginated data tables", () => {
+    for (const route of ["connections"] as const) {
       const page = pageOf(route, state(), freshView());
-      const table = page.blocks.find((b) => b.t === "grid" && b.label === (route === "connections" ? "Connections" : "Providers"));
+      const table = page.blocks.find((b) => b.t === "grid" && b.label === "Connections");
       expect(table?.t).toBe("grid");
       if (table?.t === "grid") {
         expect(table.pagination).toBe(false);

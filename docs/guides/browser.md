@@ -61,9 +61,9 @@ user-writable program needs your confirmation naming the file. Installed browser
 - **Telemetry.** URLs reported by the tools drop query and fragment; audit records hold argument fingerprints only;
   errors contain no page content, URLs or local paths.
 
-## Providers
+## Account tabs
 
-ChatGPT Web and Claude Web are used only through the person: the provider tab is opened for them, and what is read
+The sign-in tab of an account (ChatGPT Web, Claude Web; Gemini Web is managed only) is used only through the person: the tab is opened for them, and what is read
 from a page is limited to a few yes/no facts (composer visible, login form visible, challenge visible, host) to show the
 privacy mode and the sign-in status. See [agents.md](chat-tasks-and-managed-agents.md) and [provider-terms.md](../concepts/provider-terms.md).
 

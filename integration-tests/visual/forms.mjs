@@ -302,11 +302,11 @@ try {
     });
   });
 
-  await check("Browser and Providers pages carry their forms", async () => {
+  await check("Browser and Agent backends pages carry their forms", async () => {
     await go("Browser");
     await withPage((p) => waitUntil(p, `!!document.querySelector('[data-form="settings.browser"]')`, 10000, "browser form"));
-    await go("Providers");
-    await withPage((p) => waitUntil(p, `!!document.querySelector('[data-form="settings.providers"]')`, 10000, "providers form"));
+    await go("Agent backends");
+    await withPage((p) => waitUntil(p, `!!document.querySelector('[data-form="settings.providers"]')`, 10000, "account settings form"));
     return true;
   });
 

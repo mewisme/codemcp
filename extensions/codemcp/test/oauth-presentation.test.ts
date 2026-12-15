@@ -139,7 +139,6 @@ describe("Authentication page", () => {
   });
   it("fetches the OAuth facts only for the Authentication page", () => {
     expect(topicsFor("authentication")).toEqual(expect.arrayContaining(["info", "oauth", "oauthGrants"]));
-    expect(topicsFor("providers")).not.toContain("oauth");
   });
 });
 

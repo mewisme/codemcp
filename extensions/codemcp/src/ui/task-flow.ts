@@ -49,7 +49,7 @@ export async function openPrivateChat(d: FlowDeps, taskRef: TaskRef): Promise<bo
   let allowRegular = false;
   let chat: Record<string, unknown>;
   try {
-    chat = await d.gateway("providers.chat.open", { provider: taskRef.provider, agentId: taskRef.agentId, attempt: taskRef.attempt });
+    chat = await d.gateway("accounts.chat.open", { provider: taskRef.provider, agentId: taskRef.agentId, attempt: taskRef.attempt });
   } catch (e) {
     const why = message(e);
     if (/sign|log ?in/i.test(why)) {
@@ -80,7 +80,7 @@ export async function openPrivateChat(d: FlowDeps, taskRef: TaskRef): Promise<bo
       allowRegular = true;
     }
     try {
-      chat = await d.gateway("providers.chat.recheck", { agentId: taskRef.agentId, attempt: taskRef.attempt, allowRegular });
+      chat = await d.gateway("accounts.chat.recheck", { agentId: taskRef.agentId, attempt: taskRef.attempt, allowRegular });
     } catch (e) {
       d.ui.warn(t("ui.task_flow.codemcp_the_chat_could_not_be", { value: message(e) }));
       return false;
@@ -126,24 +126,24 @@ export async function closeFinishedChats(d: Pick<FlowDeps, "gateway">, rows: { a
   for (const r of rows) {
     if (!ended.has(r.state) || closed.has(r.agentId)) continue;
     closed.add(r.agentId);
-    await d.gateway("providers.chat.closeTask", { agentId: r.agentId }).catch(() => undefined);
+    await d.gateway("accounts.chat.closeTask", { agentId: r.agentId }).catch(() => undefined);
   }
 }
 
-export interface ProviderRef {
+export interface AccountRef {
   id: string;
   name: string;
 }
 
 /** The person signs in by hand in the tab that opens; nothing here types a credential. */
-export async function providerLogin(d: FlowDeps, p: ProviderRef): Promise<void> {
+export async function accountLogin(d: FlowDeps, p: AccountRef): Promise<void> {
   const ok = await d.ui.confirm(
     t("ui.task_flow.open_to_sign_in", { name: p.name }),
     t("ui.task_flow.a_browser_tab_opens_on_you", { name: p.name }),
     t("ui.task_flow.open_sign_in_tab"),
   );
   if (!ok) return;
-  await d.gateway("providers.login", { provider: p.id });
+  await d.gateway("accounts.login", { provider: p.id });
 }
 
 /** The check reads whether the signed-in composer is visible in your open tab. It reads no page text or cookies. */
@@ -164,22 +164,22 @@ function outcome(r: Record<string, unknown>): string {
   return why ? t("ui.task_flow.not_signed_in_yet_the_sign", { why }) : text(r, "status").replace(/_/g, " ");
 }
 
-export async function providerVerify(d: FlowDeps, p: ProviderRef): Promise<string> {
-  const r = await d.gateway("providers.verify", { provider: p.id });
+export async function accountVerify(d: FlowDeps, p: AccountRef): Promise<string> {
+  const r = await d.gateway("accounts.verify", { provider: p.id });
   return outcome(r);
 }
 
-export async function providerDone(d: FlowDeps, p: ProviderRef): Promise<string> {
-  const r = await d.gateway("providers.finish", { provider: p.id });
+export async function accountDone(d: FlowDeps, p: AccountRef): Promise<string> {
+  const r = await d.gateway("accounts.finish", { provider: p.id });
   return outcome(r);
 }
 
-export async function providerDisconnect(d: FlowDeps, p: ProviderRef): Promise<void> {
+export async function accountDisconnect(d: FlowDeps, p: AccountRef): Promise<void> {
   const ok = await d.ui.confirm(t("ui.task_flow.disconnect", { name: p.name }), t("ui.task_flow.codemcp_forgets_that_you_are_connected"), t("common.disconnect"));
-  if (ok) await d.gateway("providers.disconnect", { provider: p.id });
+  if (ok) await d.gateway("accounts.disconnect", { provider: p.id });
 }
 
-export async function providerForget(d: FlowDeps, p: ProviderRef): Promise<void> {
+export async function accountForget(d: FlowDeps, p: AccountRef): Promise<void> {
   const ok = await d.ui.confirm(t("ui.task_flow.forget_sign_in_data", { name: p.name }), t("ui.task_flow.deletes_the_sign_in_profile_codemcp"), t("presentation.copy.forget"));
-  if (ok) await d.gateway("providers.forget", { provider: p.id });
+  if (ok) await d.gateway("accounts.forget", { provider: p.id });
 }

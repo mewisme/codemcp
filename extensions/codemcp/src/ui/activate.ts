@@ -359,7 +359,7 @@ export async function activateUi(context: vscode.ExtensionContext, workspace: Wo
     const key = `${link.pid}:${JSON.stringify(payload)}`;
     if (!force && key === browserSyncedFor) return;
     browserSyncedFor = key;
-    void coordination.request("providers.configure", { verifyInContext: payload.verifyInContext }).catch((err: unknown) => { browserSyncedFor = ""; log(`provider settings were not applied: ${problem(err)}`); });
+    void coordination.request("accounts.configure", { verifyInContext: payload.verifyInContext }).catch((err: unknown) => { browserSyncedFor = ""; log(`provider settings were not applied: ${problem(err)}`); });
     void coordination.request("browser.configure", { backend: payload.backend, externalEnabled: payload.externalEnabled, externalExecutable: payload.externalExecutable, headless: payload.headless }).catch((err: unknown) => { browserSyncedFor = ""; log(`browser settings were not applied: ${problem(err)}`); });
   };
 

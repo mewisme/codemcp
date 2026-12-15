@@ -2,7 +2,7 @@
 // the host maps the id to an extension command here. The page can never name a command, a gateway method or a path, and every
 // command it reaches asks for the same confirmations as when started from the sidebar or the Command Palette.
 
-export const ROUTES = ["overview", "operations", "permissions", "connections", "authentication", "agents", "managed", "backends", "providers", "browser", "telegram", "diagnostics", "about", "settings", "runtimes", "tools.activity", "tools.reviews", "tools.changes", "tools.capabilities", "tools.skills", "tools.memory", "managed.detail", "tools.call"] as const;
+export const ROUTES = ["overview", "operations", "permissions", "connections", "authentication", "agents", "managed", "backends", "browser", "telegram", "diagnostics", "about", "settings", "runtimes", "tools.activity", "tools.reviews", "tools.changes", "tools.capabilities", "tools.skills", "tools.memory", "managed.detail", "tools.call"] as const;
 export type Route = (typeof ROUTES)[number];
 export const isRoute = (v: unknown): v is Route => typeof v === "string" && (ROUTES as readonly string[]).includes(v);
 /** Pages that are the details of one item and open in their own tab, never in the Control Center. */
@@ -10,7 +10,7 @@ export const DETAIL_ROUTES = ["managed.detail", "tools.call"] as const;
 export type DetailRoute = (typeof DETAIL_ROUTES)[number];
 export const isDetailRoute = (v: unknown): v is DetailRoute => typeof v === "string" && (DETAIL_ROUTES as readonly string[]).includes(v);
 
-export type TargetKind = "agent" | "provider" | "operation" | "mode" | "authMode" | "grant" | "oauthClient" | "managedAgent" | "backend" | "endpoint" | "endpointAccount" | "workload" | "change" | "asset" | "kernel" | "log" | "tracePayload" | "tgRequest" | "tgAccount" | "tgAccountRole" | "tgAccountCap" | "tgFeature" | "tgLanguage" | "tgNotifyEvent" | "tgNotifyLevel" | "tgNotifyMode";
+export type TargetKind = "agent" | "account" | "operation" | "mode" | "authMode" | "grant" | "oauthClient" | "managedAgent" | "backend" | "endpoint" | "endpointAccount" | "workload" | "change" | "asset" | "kernel" | "log" | "tracePayload" | "tgRequest" | "tgAccount" | "tgAccountRole" | "tgAccountCap" | "tgFeature" | "tgLanguage" | "tgNotifyEvent" | "tgNotifyLevel" | "tgNotifyMode";
 /** The permission presets the gateway knows (`policy.get` lists the same ids); a button may name only one of these. */
 export const MODE_IDS = ["read_only", "ask", "auto_execute", "trusted_workspace", "full_control"] as const;
 export type ModeId = (typeof MODE_IDS)[number];
@@ -44,11 +44,11 @@ export const ACTIONS = {
   "about.copy": cmd("codemcp.about.copy"),
   "settings.open": cmd("codemcp.settings.open"),
   "data.refresh": cmd("codemcp.views.refresh"),
-  "provider.login": cmd("codemcp.provider.login", "provider"),
-  "provider.done": cmd("codemcp.provider.done", "provider"),
-  "provider.verify": cmd("codemcp.provider.verify", "provider"),
-  "provider.disconnect": cmd("codemcp.provider.disconnect", "provider"),
-  "provider.forget": cmd("codemcp.provider.forget", "provider"),
+  "account.login": cmd("codemcp.account.login", "account"),
+  "account.done": cmd("codemcp.account.done", "account"),
+  "account.verify": cmd("codemcp.account.verify", "account"),
+  "account.disconnect": cmd("codemcp.account.disconnect", "account"),
+  "account.forget": cmd("codemcp.account.forget", "account"),
   "agent.openChat": cmd("codemcp.agent.openChat", "agent"),
   "agent.copyPrompt": cmd("codemcp.agent.copyPrompt", "agent"),
   "agent.pasteReply": cmd("codemcp.agent.pasteReply", "agent"),

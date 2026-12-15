@@ -14,7 +14,7 @@ describe("shared Webview layout across every host route", () => {
     const app = source("webview/control-center/App.tsx");
     for (const route of [
       "overview", "operations", "permissions", "connections", "authentication",
-      "settings", "runtimes", "agents", "managed", "providers", "browser",
+      "settings", "runtimes", "agents", "managed", "backends", "browser",
       "telegram", "diagnostics", "about", "tools.activity", "tools.reviews",
       "tools.changes", "tools.capabilities", "tools.skills", "tools.memory",
     ]) {

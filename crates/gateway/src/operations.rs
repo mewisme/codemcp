@@ -579,7 +579,7 @@ impl Hub {
         self.browser
             .summaries()
             .iter()
-            // Provider sign-in tabs belong to the person (Providers page); they are not work CodeMCP started.
+            // Provider sign-in tabs belong to the person (Backends page); they are not work CodeMCP started.
             .filter(|b| b.owner != crate::managed::backends::web::MANAGED_OWNER)
             .filter(|b| b.generation.is_some() && b.generation == u64::try_from(s.generation).ok())
             .map(|b| browser_view(b, s))

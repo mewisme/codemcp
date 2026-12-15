@@ -11,7 +11,7 @@ import { PresentationStore, type StoreDeps } from "../src/ui/presentation/store.
 import { knownTarget } from "../src/ui/presentation/targets.js";
 import { AGENT, STATUS } from "./support/managed.js";
 import { API_BACKEND, CHILD_AGENT, ENDPOINT, ENDPOINTS, FAILOVER_AGENT, HEALTHY, MULTI, NO_ENDPOINTS, WEB_BACKEND } from "./support/backends.js";
-import { NOW, snap, state } from "./support/ui-state.js";
+import { NOW, provider, snap, state } from "./support/ui-state.js";
 
 const status = (raw: Record<string, unknown> = MULTI) => parseManagedStatus(raw)!;
 const endpoints = (raw: Record<string, unknown> = ENDPOINTS) => parseEndpoints(raw)!;
@@ -75,7 +75,7 @@ describe("what a person types is checked before it goes anywhere", () => {
 describe("the Agent backends page", () => {
   it("is a route of its own that fetches the status and the endpoints", () => {
     expect(ROUTES).toContain("backends");
-    expect(topicsFor("backends")).toEqual(["managed", "endpoints"]);
+    expect(topicsFor("backends")).toEqual(["managed", "endpoints", "accounts"]);
     expect(titleOf("backends")).toBe("Agent backends");
     expect(pageOf("backends", state({ managed: status(), endpoints: endpoints() }), freshView()).route).toBe("backends");
   });
@@ -105,6 +105,35 @@ describe("the Agent backends page", () => {
     expect(first?.t === "list" && first.items[0]!.actions?.find((a) => a.action === "backends.enable")).toMatchObject({ target: "chatgpt-web", primary: true });
     expect(first?.t === "list" && first.items[0]!.actions?.find((a) => a.action === "backends.check")?.disabledReason).toBeDefined();
   });
+  it("carries the sign-in account on the card of every web backend, and none on a model API", () => {
+    const gemini = { ...WEB_BACKEND, id: "gemini-web", family: "gemini-web", enabled: false, ready: false };
+    const blocks = page({ managed: status({ ...MULTI, backends: [WEB_BACKEND, gemini, API_BACKEND] }), accounts: [provider({ id: "chatgpt-web", status: "connected_verified", lastVerifiedAt: NOW - 1000 }), provider({ id: "gemini-web", chat: false, privacyMode: "none" })] });
+    const items = flat(blocks).flatMap((b) => (b.t === "list" && b.label === "Backends" ? b.items : []));
+    const chatgpt = items.find((i) => i.id === "backend.chatgpt-web")!.section!;
+    expect(chatgpt.status).toMatchObject({ label: "Connected", tone: "ok" });
+    expect(chatgpt.actions?.map((a) => `${a.action}:${a.target}`)).toEqual(["account.verify:chatgpt-web", "account.disconnect:chatgpt-web", "account.forget:chatgpt-web"]);
+    expect(chatgpt.actions?.find((a) => a.action === "account.forget")?.danger).toBe(true);
+    expect(chatgpt.meta?.[0]).toContain("Temporary Chat");
+    // Gemini has an account like the others, but no chat task can run on it: no chat privacy line.
+    const g = items.find((i) => i.id === "backend.gemini-web")!.section!;
+    expect(g.status.label).toBe("Not connected");
+    expect(g.actions?.map((a) => a.action)).toEqual(["account.login"]);
+    expect(g.meta).toBeUndefined();
+    expect(items.find((i) => i.id === "backend.model-api")!.section).toBeUndefined();
+  });
+  it("has one Agents home with the two tabs, and no Providers page", () => {
+    expect((ROUTES as readonly string[]).includes("providers")).toBe(false);
+    for (const [route, active] of [["agents", "agents"], ["managed", "managed"]] as const) {
+      const tabs = pageOf(route, state({ managed: status() }), freshView()).blocks.find((b) => b.t === "tabs");
+      expect(tabs?.t === "tabs" && tabs.items.map((i) => [i.label, i.route, i.active])).toEqual([["Chat Tasks", "agents", active === "agents"], ["Managed Agents", "managed", active === "managed"]]);
+    }
+    expect(topicsFor("backends")).toContain("accounts");
+  });
+  it("sends a failed sign-in readiness check to the same card's sign in", () => {
+    const failing = { ...WEB_BACKEND, ready: false, readiness: [{ id: "signedIn", ok: false, detail: "not signed in" }] };
+    const g = grid(page({ managed: status({ ...MULTI, backends: [failing, API_BACKEND] }) }), "Readiness checklist")!;
+    expect(g.rows.find((r) => r.id === "backend.chatgpt-web.signedIn")!.actions).toEqual([expect.objectContaining({ action: "account.login", target: "chatgpt-web" })]);
+  });
   it("lists the failover order with the ends disabled and a backend outside the order marked", () => {
     const g = grid(page(), "Failover order")!;
     expect(g.rows.map((r) => [r.cells[0]!.text, r.cells[1]!.text])).toEqual([["1", "model-api"], ["2", "chatgpt-web"]]);
@@ -133,7 +162,7 @@ describe("the Agent backends page", () => {
     ]);
     expect(accounts.rows[1]!.cells[2]!.tone).toBe("warn");
     const models = grid(bs, "Models of openai")!;
-    expect(models.rows.map((r) => [r.cells[0]!.text, r.cells[1]!.text, r.cells[2]!.text])).toEqual([["gpt-x", "Provider", "200,000 / 8,000"], ["local-7b", "Added", ""]]);
+    expect(models.rows.map((r) => [r.cells[0]!.text, r.cells[1]!.text, r.cells[2]!.text])).toEqual([["gpt-x", "Endpoint", "200,000 / 8,000"], ["local-7b", "Added", ""]]);
     const defaults = grid(bs, "Default models by kind of work")!;
     expect(defaults.rows.find((r) => r.id === "workload.coding")!.cells[1]!.text).toBe("openai / gpt-x (high) → openai / local-7b");
     expect(defaults.rows.find((r) => r.id === "workload.light")!.cells[1]!.text).toBe("The gateway chooses");

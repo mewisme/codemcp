@@ -82,7 +82,7 @@ describe("catalogs", () => {
       return vi[key] as string;
     };
     expect(of("Runtimes & Assets")).toBe("Runtime & Tài nguyên");
-    expect(of("Sign-in")).toBe("Đăng nhập");
+    expect(of("Sign in")).toBe("Đăng nhập");
     expect(of("ChatGPT Web")).toBe("ChatGPT Web");
     expect(of("OAuth")).toBe("OAuth");
   });

@@ -4,6 +4,7 @@
 //! ping, status) and the process exits when stdin closes, so it can never outlive the extension host. Windows talk to
 //! it over an authenticated local pipe/socket served from [`run`]/[`conn`].
 
+pub mod accounts;
 pub mod backend;
 pub mod cloudflare;
 pub mod config;
@@ -23,7 +24,6 @@ pub mod oauth_origin;
 pub mod operations;
 pub mod origin;
 pub mod policy;
-pub mod providers;
 pub mod resources;
 pub mod run;
 pub mod telegram;

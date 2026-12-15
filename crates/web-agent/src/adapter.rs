@@ -87,7 +87,7 @@ pub trait SiteAdapter: Send + Sync {
     fn surface_name(&self) -> &'static str;
     /// Where the user signs in or completes a challenge themselves.
     fn settings_hint(&self) -> &'static str {
-        "CodeMCP Settings > Browser & Providers"
+        "the Backends page of the CodeMCP Control Center"
     }
     /// Where the owner connects the CodeMCP connector on the site, as a phrase after "connect it"
     /// (`in ChatGPT (Settings > Connectors)`).

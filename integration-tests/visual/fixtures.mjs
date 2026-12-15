@@ -9,11 +9,11 @@ export const agents = [
   { agentId: "task-a5", state: "provider_blocked", provider: "chatgpt-web", promptPreview: "Run this unattended every night", automation: "unattended", createdAtUnixMs: NOW - 86_400_000, updatedAtUnixMs: NOW - 86_400_000, attempt: 1 },
   { agentId: "task-a6", state: "interrupted", provider: "claude-web", promptPreview: "Compare the two caching strategies", resumable: true, createdAtUnixMs: NOW - 172_800_000, updatedAtUnixMs: NOW - 172_000_000, attempt: 2 },
 ];
-export const prov = (id, name, status, extra = {}) => ({ id, name, status, lastVerifiedAt: null, privacyMode: id === "chatgpt-web" ? "temporary-chat-unpersonalized" : "incognito-chat", ttlMs: 3_600_000, ...extra });
+export const prov = (id, name, status, extra = {}) => ({ id, name, chat: id !== "gemini-web", status, lastVerifiedAt: null, privacyMode: id === "chatgpt-web" ? "temporary-chat-unpersonalized" : id === "gemini-web" ? "none" : "incognito-chat", ttlMs: 3_600_000, ...extra });
 export const browserOk = { backend: "integrated", externalEnabled: false, adapters: [{ adapter: "integrated", state: "available" }, { adapter: "external", state: "disabled", reason: "off until you choose a browser" }], sessions: [] };
 export const tcall = (i) => { const tool = ["read_file", "search_text", "run_command", "edit_file", "git_status"][i % 5]; const status = i === 2 ? "denied" : i === 7 ? "failed" : "completed"; return { firstSeq: 100 - i, spanId: `sp-${String(i).padStart(32, "0")}`, traceId: "tr-fx", parentOperationId: null, operationId: status === "denied" ? null : `op-${i}`, tool, category: ["read", "read", "execute", "write", "read"][i % 5], principal: ["chatgpt-connector", "claude-desktop"][i % 2], ingress: "local-http", workspace: status === "denied" ? null : "ws-fx", generation: 1, agentId: null, attempt: null, startedMs: NOW - i * 45_000, finishedMs: NOW - i * 45_000 + 120, status, outcome: status === "completed" ? "ok" : status === "denied" ? "ApprovalDenied" : "Conflict", approval: i % 5 === 2 || i % 5 === 3 ? "once" : "none", mode: null, durationMs: 120 + i * 7, summary: tool, input: { state: "redacted", bytes: 80 }, output: { state: status === "denied" ? "not_applicable" : "captured", bytes: 900 }, delivery: "not_tracked", lastSeq: 120 - i, epoch: 1 }; };
 export const trace = { stream: "live", paused: false, newCount: 0, scope: "workspace", text: "", status: "all", rows: Array.from({ length: 14 }, (_, i) => tcall(i)), total: 14, counts: { all: 14, running: 0, failed: 1, denied: 1 }, hasMore: false, loaded: true, tab: "overview", excerpts: {}, health: { available: true, state: "ok", calls: 14, events: 42, indexBytes: 65536, payloadBytes: 40960, policy: { mode: "safe_full", debugExpiresMs: null, ttlDays: 30, maxBytes: 268435456, maxCalls: 50000, maxPayloadBytes: 262144 } } };
-export const fx = { agents, browser: browserOk, providers: [prov("chatgpt-web", "ChatGPT Web", "connected_verified", { lastVerifiedAt: NOW - 600_000 }), prov("claude-web", "Claude Web", "unknown_stale", { lastVerifiedAt: NOW - 7_200_000 })] };
+export const fx = { agents, browser: browserOk, accounts: [prov("chatgpt-web", "ChatGPT Web", "connected_verified", { lastVerifiedAt: NOW - 600_000 }), prov("claude-web", "Claude Web", "unknown_stale", { lastVerifiedAt: NOW - 7_200_000 }), prov("gemini-web", "Gemini Web", "not_connected")] };
 
 // ---------------------------------------------------------------------------------------------------------------------------------------------
 // Rich fixtures: enough rows on every page for the tables to show sorting, filters, pages and row actions. Every list is built by a
@@ -103,7 +103,7 @@ export const bigTraceSelected = (() => {
 const OP_KINDS = ["call", "process", "test", "debug", "browser", "chat_task", "managed_agent", "eval_kernel", "eval_cell", "asset"];
 const OP_STATES = ["running", "completed", "completed", "failed", "pending", "completed", "cancelled", "cancel_requested", "completed", "terminating", "unknown", "reconciled", "completed", "running"];
 const OP_SUMMARY = {
-  call: ["read_file src/ui/models.ts", "edit_file crates/gateway/src/hub.rs", "git_status", "search_text “ProviderRow”"],
+  call: ["read_file src/ui/models.ts", "edit_file crates/gateway/src/hub.rs", "git_status", "search_text “AccountRow”"],
   process: ["pnpm run build", "cargo clippy --workspace -- -D warnings", "node scripts/verify-vsix.mjs"],
   test: ["vitest extensions/codemcp/test/presentation-store.test.ts", "cargo test -p codemcp-oauth"],
   debug: ["Debug session: attach to the gateway (port 9229)"],
@@ -176,9 +176,10 @@ export const richAgents = Array.from({ length: 16 }, (_, i) => {
     ...(state === "provider_blocked" ? { automation: "unattended" } : {}), createdAtUnixMs: NOW - (i + 1) * 40 * MIN, updatedAtUnixMs: NOW - (i + 1) * 17 * MIN, attempt: 1 + (i % 3 === 1 ? 1 : 0),
   };
 });
-export const richProviders = [
+export const richAccounts = [
   prov("chatgpt-web", "ChatGPT Web", "connected_verified", { lastVerifiedAt: NOW - 600_000, loginTabOpen: false }),
   prov("claude-web", "Claude Web", "unknown_stale", { lastVerifiedAt: NOW - 7_200_000 }),
+  prov("gemini-web", "Gemini Web", "not_connected"),
 ];
 export const richBrowser = {
   backend: "integrated", externalEnabled: true,
@@ -339,7 +340,7 @@ export const richTelegramPending = [
 
 /** Every list above in the UiState shape: the base for the whole capture, so every table shows rows. */
 export const rich = {
-  ...fx, agents: richAgents, providers: richProviders, browser: richBrowser, trace: bigTrace, operations: richOperations, logs: richLogs, approvals: richApprovals, gatewayApprovals: richGatewayApprovals,
+  ...fx, agents: richAgents, accounts: richAccounts, browser: richBrowser, trace: bigTrace, operations: richOperations, logs: richLogs, approvals: richApprovals, gatewayApprovals: richGatewayApprovals,
   memory: richMemory, skills: richSkills, changes: richChanges, work: richWork, capabilities: richCapabilities, oauthGrants: richGrants, managed: richManaged, managedAgents: richManagedAgents,
   telegram: richTelegram, telegramPending: richTelegramPending, telegramAccounts: richTelegramAccounts, telegramFeatures: richTelegramFeatures, telegramNotifications: richTelegramNotifications, telegramActivity: richTelegramActivity,
 };

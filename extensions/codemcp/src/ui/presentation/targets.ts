@@ -23,7 +23,7 @@ export const AGENT_FILTERS = ["all", "needs", "active", "blocked", "finished"] a
 export function knownTarget(kind: TargetKind, command: string, target: string, st: UiState): boolean {
   switch (kind) {
     case "agent": return st.agents?.some((a) => a.agentId === target) === true;
-    case "provider": return st.providers?.some((p) => p.id === target) === true || (command === "codemcp.provider.login" && st.agents?.some((a) => a.provider === target) === true);
+    case "account": return st.accounts?.some((p) => p.id === target) === true || (command === "codemcp.account.login" && st.agents?.some((a) => a.provider === target) === true);
     case "operation": return [...(st.operations?.items ?? []), ...(st.operations?.blockers ?? [])].some((o) => o.id === target);
     case "change": return st.changes?.recent.some((r) => r.files.some((f) => `${f.root}:${f.path}` === target)) === true;
     case "mode": return isModeId(target);

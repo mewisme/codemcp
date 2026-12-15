@@ -100,7 +100,7 @@ Mỗi MCP client có principal riêng: task/browser session/memory của caller 
 Cài từ [VS Marketplace](https://marketplace.visualstudio.com/items?itemName=mewisme.codemcp) hoặc [Open VSX](https://open-vsx.org/extension/mewisme/codemcp), sau đó:
 
 1. Mở folder và chọn Trust workspace.
-2. Mở **CodeMCP** từ Activity Bar (Workspace, Chat Tasks, Providers), chọn **Activate Here**.
+2. Mở **CodeMCP** từ Activity Bar (Workspace, Chat Tasks, Accounts), chọn **Activate Here**.
 3. Mở **Control Center → Overview**, kiểm tra gateway `Ready`.
 4. Trong **Connections**, bật **Local MCP HTTP** và **Copy connection…**; hoặc cấu hình tunnel và sao chép endpoint phù hợp vào MCP client.
 

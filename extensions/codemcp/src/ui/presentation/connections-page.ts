@@ -63,7 +63,7 @@ function overview(st: UiState): Block[] {
   return [
     { t: "grid", label: t("presentation.connections_page.connections"), head: [t("presentation.connections_page.connection"), t("common.status"), t("common.details")], rows,
       pagination: false, empty: { title: t("presentation.connections_page.the_gateway_has_not_reported_its"), text: t("presentation.connections_page.connections_appear_once_the_gateway_is") } },
-    { t: "buttons", label: t("presentation.connections_page.related"), layout: "related", items: [{ label: t("presentation.connections_page.mcp_client_sign_in"), icon: "key", route: "authentication" }, { label: t("presentation.connections_page.chat_providers"), icon: "account", route: "providers" }] },
+    { t: "buttons", label: t("presentation.connections_page.related"), layout: "related", items: [{ label: t("presentation.connections_page.mcp_client_sign_in"), icon: "key", route: "authentication" }, { label: t("presentation.connections_page.accounts"), icon: "account", route: "backends" }] },
   ];
 }
 

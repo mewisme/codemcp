@@ -85,6 +85,17 @@ function ItemRow({ i, actionLayout }: { i: HostItem; actionLayout?: "card" }) {
           {i.meta?.length ? <ul className="m-0 flex list-none flex-wrap gap-x-3 p-0 text-xs text-muted-foreground">{i.meta.map((m, k) => <li key={k} className="[overflow-wrap:anywhere]">{m}</li>)}</ul> : null}
         </ItemContent>
         {i.actions?.length ? <ItemActions className={cn("max-w-full flex-wrap @md/row:ms-auto", cardActions && "cc-action-card-actions")}><ActionGroup items={i.actions} /></ItemActions> : null}
+        {i.section ? (
+          <section data-slot="item-section" aria-label={i.section.title} className="cc-item-section">
+            <div className="flex min-w-0 flex-wrap items-center gap-x-2 gap-y-1">
+              <span className="font-semibold leading-5">{i.section.title}</span>
+              <StatusBadge s={i.section.status} />
+            </div>
+            {i.section.text ? <p className="m-0 [overflow-wrap:anywhere]">{i.section.text}</p> : null}
+            {i.section.meta?.length ? <ul className="m-0 flex list-none flex-wrap gap-x-3 p-0 text-xs text-muted-foreground">{i.section.meta.map((m, k) => <li key={k} className="[overflow-wrap:anywhere]">{m}</li>)}</ul> : null}
+            {i.section.actions?.length ? <div className="cc-item-section-actions"><ActionGroup items={i.section.actions} /></div> : null}
+          </section>
+        ) : null}
       </li>
     </Item>
   );

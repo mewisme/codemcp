@@ -28,7 +28,7 @@ Machine scope means the value is read from user (machine) settings and is not ta
 | `codemcp.cloudflare.named.allowedCallers` | string[] | `[]` | machine | Emails or service-token client IDs allowed to call tools. An empty list denies everyone |
 | `codemcp.cloudflare.named.scopes` | string[] | `["read"]` | machine | Tool categories exposed through the Named Tunnel |
 | `codemcp.cloudflare.named.allowedOrigins` | string[] | `[]` | machine | Browser origins allowed to call the tunnel besides its own hostname |
-| `codemcp.browser.backend` | `integrated` \| `external` | `integrated` | machine | Browser used by browser tools and provider sign-in. No fallback between the two ([browser.md](../guides/browser.md)) |
+| `codemcp.browser.backend` | `integrated` \| `external` | `integrated` | machine | Browser used by browser tools and account sign-in. No fallback between the two ([browser.md](../guides/browser.md)) |
 | `codemcp.browser.external.enabled` | boolean | `false` | machine | Allow CodeMCP to start an installed browser that you chose |
 | `codemcp.browser.external.executablePath` | string | `""` | machine | The installed browser program (use **Choose Installed Browser…** to pick one that passed a DevTools probe) |
 | `codemcp.browser.headless` | boolean | `false` | machine | Run the installed browser without a window. Interactive sign-in needs a visible window |
@@ -132,7 +132,7 @@ Every command is prefixed `CodeMCP:` in the Command Palette. The identifiers are
 | OpenAI tunnel | `codemcp.openai.setCredential`, `.removeCredential`, `.enable`, `.disable`, `.test`, `.reconnect` |
 | Cloudflare | `codemcp.cloudflare.setNamedToken`, `.removeNamedToken`, `.startQuick`, `.stopQuick`, `.named.enable`, `.named.disable`, `.named.reconnect` |
 | OAuth | `codemcp.oauth.enable`, `.disable`, `.setPublicUrl`, `.switchIngress`, `.setMode`, `.test`, `.copyUrl`, `.reviewPending`, `.showClients`, `.revoke`, `.revokeAll` |
-| Browser and providers | `codemcp.browser.chooseBackend`, `.chooseInstalled`, `.rescan`, `.test`, `.disableInstalled`, `.closeAll`; `codemcp.provider.login`, `.done`, `.verify`, `.disconnect`, `.forget` |
+| Browser and accounts | `codemcp.browser.chooseBackend`, `.chooseInstalled`, `.rescan`, `.test`, `.disableInstalled`, `.closeAll`; `codemcp.account.login`, `.done`, `.verify`, `.disconnect`, `.forget` |
 | Chat tasks | `codemcp.agents.monitor`, `codemcp.agent.openChat`, `.copyPrompt`, `.pasteReply`, `.viewResult`, `.cancel`, `.revive` |
 | Managed agents | `codemcp.managed.enable`, `.disable`, `.check`, `.showAgents`, `.cancel`, `.configureConnector`, `.chooseBrowser`, `.setProfile`, `.setMaxAgents`, `.copyResult` |
 | Agent backends | `codemcp.backends.enable`, `.disable`, `.check`, `.moveUp`, `.moveDown`, `.setScopeCeiling`, `.setBudget`, `.setMaxAgents`, `.setFanout`, `.toggleSpillover`, `.toggleClaimGuard`, `.addPathDeny`, `.removePathDeny`; `codemcp.backends.endpoint.add`, `.edit`, `.test`, `.discover`, `.addModel`, `.addAccount`, `.remove`; `codemcp.backends.account.setKey`, `.removeKey`, `.remove`; `codemcp.backends.routing.setWorkload`, `.setEffort` |

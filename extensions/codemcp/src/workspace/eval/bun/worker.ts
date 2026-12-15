@@ -978,7 +978,7 @@ async function agent(
     scopes?: string[];
     timeoutMs?: number;
     outputSchema?: Record<string, unknown>;
-    provider?: string;
+    backend?: string;
     model?: string;
     effort?: string;
     workload?: string;
@@ -989,9 +989,9 @@ async function agent(
   if (bridgeInfo.agentDepth >= 1) throw new ToolError("InvalidRequest", "an agent's own code cannot start agents (depth limit 1)");
   if (typeof prompt !== "string" || prompt.trim() === "") throw new ToolError("InvalidRequest", "agent() needs a prompt");
   if (++agentsStarted > MAX_AGENTS_PER_CELL) throw new ToolError("RateLimited", `a cell may start at most ${MAX_AGENTS_PER_CELL} agents`);
-  // No provider: the owner's routing order picks the backend (and the failover order) unless the cell names one.
+  // No backend: the owner's routing order picks the backend (and the failover order) unless the cell names one.
   const args: Record<string, unknown> = { automation: "unattended", prompt };
-  for (const key of ["provider", "model", "effort", "workload", "budget", "policy"] as const) if (options[key] !== undefined) args[key] = options[key];
+  for (const key of ["backend", "model", "effort", "workload", "budget", "policy"] as const) if (options[key] !== undefined) args[key] = options[key];
   if (options.scopes !== undefined) args["scopes"] = [...options.scopes];
   if (options.timeoutMs !== undefined) args["timeoutMs"] = options.timeoutMs;
   if (options.outputSchema !== undefined) args["outputSchema"] = options.outputSchema;

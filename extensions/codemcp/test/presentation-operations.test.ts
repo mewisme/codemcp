@@ -269,10 +269,10 @@ describe("the Overview and the sidebar share one set of summaries", () => {
       ["Operations", "2 running"], ["Permissions", "Ask for Approval"], ["Connections", expect.stringContaining("connected")],
     ]);
     expect(summary.rows.filter((r) => r.cells[1]?.text === "Integrations").map((r) => r.cells[0]?.text)).toEqual([
-      "Chat Tasks", "Providers", "Browser",
+      "Chat Tasks", "Accounts", "Browser",
     ]);
     expect(summary.rows.filter((r) => r.select).map((r) => r.select?.route)).toEqual([
-      "operations", "permissions", "connections", "agents", "providers", "browser",
+      "operations", "permissions", "connections", "agents", "backends", "browser",
       "tools.activity", "runtimes", "diagnostics",
     ]);
     expect(blocks.some((b) => b.t === "cards")).toBe(false);
@@ -354,7 +354,6 @@ describe("the Overview and the sidebar share one set of summaries", () => {
     expect(topicsFor("operations").sort()).toEqual(["approvals", "logs", "operations"]);
     expect(topicsFor("permissions")).toEqual(["policy"]);
     expect(topicsFor("overview")).toEqual(expect.arrayContaining(["operations", "policy", "approvals"]));
-    expect(topicsFor("providers")).not.toContain("operations");
   });
 });
 

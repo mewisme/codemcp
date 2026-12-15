@@ -129,8 +129,8 @@ impl Hub {
     }
 
     /// Each provider with its effective sign-in status.
-    pub(crate) async fn telegram_providers(&self) -> Value {
-        self.providers.list(&self.browser).await
+    pub(crate) async fn telegram_accounts(&self) -> Value {
+        self.accounts.list(&self.browser).await
     }
 
     /// Checks that a provider is signed in; returns the status it reached.
@@ -138,7 +138,7 @@ impl Hub {
         self: &Arc<Self>,
         id: &str,
     ) -> Result<String, String> {
-        self.providers
+        self.accounts
             .verify(&self.browser, id)
             .await
             .map(|v| v["status"].as_str().unwrap_or("unknown").to_owned())
@@ -150,7 +150,7 @@ impl Hub {
         self: &Arc<Self>,
         id: &str,
     ) -> Result<String, String> {
-        self.providers
+        self.accounts
             .disconnect(&self.browser, id)
             .await
             .map(|v| v["status"].as_str().unwrap_or("unknown").to_owned())

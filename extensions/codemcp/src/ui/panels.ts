@@ -17,11 +17,11 @@ import { vscodeOAuthFlowUi } from "./oauth-vscode.js";
 import { ControlCenter, CONTROL_CENTER_TYPE, type ControlCenterDeps } from "./control-center.js";
 import type { TraceFeed } from "./trace-feed.js";
 import type { FormHost } from "./forms/host.js";
-import { aboutText, diagnosticsText, type AgentRow, type Features, type OperationView, type ProviderRow } from "./models.js";
+import { aboutText, diagnosticsText, type AgentRow, type Features, type OperationView, type AccountRow } from "./models.js";
 import { pageOf, freshView, topicsFor } from "./presentation/pages.js";
 import { isModeId, ROUTES, type ModeId } from "./presentation/actions.js";
 import { agentSummary, approvalsWaiting, modeWords, operationRow, operationsView, policyView, taskTitle } from "./presentation/selectors.js";
-import { agentRows, providerRows, workspaceRows, type Node } from "./presentation/sidebar.js";
+import { agentRows, accountRows, workspaceRows, type Node } from "./presentation/sidebar.js";
 import { providerName } from "./presentation/copy.js";
 import { PresentationStore, TELEGRAM_TOPICS, TOPICS, type Topic } from "./presentation/store.js";
 import type { TelegramClient } from "./telegram.js";
@@ -35,7 +35,7 @@ import { chooseMode, setMode, stopOperation, type Choice, type FlowDeps as OpsFl
 import { askInput, choosePick, confirmPick, pickItem, vscodeFlowUi } from "./flow-vscode.js";
 import { registerLogs } from "./logs.js";
 import type { Snapshot } from "./status.js";
-import { closeFinishedChats, copyPrompt, openPrivateChat, pasteReply, providerDisconnect, providerDone, providerForget, providerLogin, providerVerify, type FlowDeps, type ProviderRef, type TaskRef } from "./task-flow.js";
+import { closeFinishedChats, copyPrompt, openPrivateChat, pasteReply, accountDisconnect, accountDone, accountForget, accountLogin, accountVerify, type FlowDeps, type AccountRef, type TaskRef } from "./task-flow.js";
 
 export interface PanelDeps {
   snapshot(): Snapshot;
@@ -144,11 +144,11 @@ export function registerPanels(context: vscode.ExtensionContext, d: PanelDeps): 
   const trees = {
     workspace: new NodeTree(() => workspaceRows(store.state())),
     agents: new NodeTree(() => agentRows(store.state())),
-    providers: new NodeTree(() => providerRows(store.state())),
+    accounts: new NodeTree(() => accountRows(store.state())),
   } as const;
   type Name = keyof typeof trees;
   const views = Object.fromEntries(Object.entries(trees).map(([k, item]) => [k, vscode.window.createTreeView(`codemcp.${k}`, { treeDataProvider: item })])) as Record<Name, vscode.TreeView<Node>>;
-  const SHOWS: Record<Name, Topic[]> = { workspace: ["operations", "policy", "approvals", "info", "oauth", "managed"], agents: ["agents"], providers: ["providers"] };
+  const SHOWS: Record<Name, Topic[]> = { workspace: ["operations", "policy", "approvals", "info", "oauth", "managed"], agents: ["agents"], accounts: ["accounts"] };
   const watch = store.watch([]);
   const syncWatch = (): void => { watch.set((Object.keys(trees) as Name[]).filter((n) => views[n].visible).flatMap((n) => SHOWS[n])); };
 
@@ -204,16 +204,16 @@ export function registerPanels(context: vscode.ExtensionContext, d: PanelDeps): 
     return pick?.row;
   };
   const taskRef = (r: AgentRow): TaskRef => ({ agentId: r.agentId, provider: r.provider, attempt: r.attempt ?? 1 });
-  const pickProvider = async (arg: unknown, title: string): Promise<ProviderRef | undefined> => {
-    await store.fetch(["providers"]);
-    const rows: ProviderRow[] = store.state().providers ?? [];
+  const pickAccount = async (arg: unknown, title: string): Promise<AccountRef | undefined> => {
+    await store.fetch(["accounts"]);
+    const rows: AccountRow[] = store.state().accounts ?? [];
     const id = idOf(arg);
     if (id !== undefined) {
       const row = rows.find((r) => r.id === id);
       return row ? { id: row.id, name: row.name } : undefined;
     }
     if (rows.length === 0) throw new Error(t("ui.panels.the_gateway_has_not_reported_any"));
-    const pick = await pickItem(rows.map((r) => ({ label: providerName(r.id), description: r.status.replace(/_/g, " "), ref: { id: r.id, name: r.name } })), { title, placeHolder: t("ui.panels.choose_a_provider") });
+    const pick = await pickItem(rows.map((r) => ({ label: providerName(r.id), description: r.status.replace(/_/g, " "), ref: { id: r.id, name: r.name } })), { title, placeHolder: t("ui.panels.choose_an_account") });
     return pick?.ref;
   };
   const oauthFlow: OAuthFlowDeps = {
@@ -294,7 +294,7 @@ export function registerPanels(context: vscode.ExtensionContext, d: PanelDeps): 
     vscode.commands.registerCommand("codemcp.controlCenter.open", (route?: unknown, target?: unknown) => center.open(route, target)),
     vscode.commands.registerCommand("codemcp.views.refresh", guard(t("ui.panels.refresh"), async () => { await store.fetch([...store.watchedTopics()]); for (const item of Object.values(trees)) item.refresh(); })),
     vscode.commands.registerCommand("codemcp.diagnostics.copy", guard(t("ui.panels.copy_diagnostics"), async () => {
-      await store.fetch(["info", "providers"]);
+      await store.fetch(["info", "accounts"]);
       await vscode.env.clipboard.writeText(diagnosticsText(store.state()));
       void vscode.window.showInformationMessage(t("ui.panels.codemcp_diagnostics_copied_no_tokens_keys"));
     })),
@@ -329,14 +329,14 @@ export function registerPanels(context: vscode.ExtensionContext, d: PanelDeps): 
       const doc = await vscode.workspace.openTextDocument({ content: `<!-- ${t("ui.panels.reply_you_handed_back_for_untrusted", { value: taskTitle(r) })} -->\n\n${body}`, language: "markdown" });
       await vscode.window.showTextDocument(doc, { preview: true });
     })()),
-    vscode.commands.registerCommand("codemcp.provider.login", (arg?: unknown) => guard(t("ui.panels.open_the_sign_in_tab"), async () => { const r = await pickProvider(arg, t("ui.panels.log_in_to_a_provider")); if (r) { await providerLogin(flow, r); await after(["providers"])(); } })()),
-    vscode.commands.registerCommand("codemcp.provider.done", (arg?: unknown) => guard(t("ui.panels.finish_signing_in"), async () => { const r = await pickProvider(arg, t("ui.panels.finish_signing_in_2")); if (r) { const s = await providerDone(flow, r); void vscode.window.showInformationMessage(t("ui.panels.codemcp_name_detail", { name: r.name, detail: s })); await after(["providers"])(); } })()),
-    vscode.commands.registerCommand("codemcp.provider.verify", (arg?: unknown) => guard(t("ui.panels.check_the_sign_in"), async () => { const r = await pickProvider(arg, t("ui.panels.check_a_sign_in")); if (r) { const s = await providerVerify(flow, r); void vscode.window.showInformationMessage(t("ui.panels.codemcp_name_detail", { name: r.name, detail: s })); await after(["providers"])(); } })()),
-    vscode.commands.registerCommand("codemcp.provider.disconnect", (arg?: unknown) => guard(t("ui.panels.disconnect"), async () => { const r = await pickProvider(arg, t("ui.panels.disconnect_a_provider")); if (r) { await providerDisconnect(flow, r); await after(["providers"])(); } })()),
-    vscode.commands.registerCommand("codemcp.provider.forget", (arg?: unknown) => guard(t("ui.panels.forget_the_sign_in_data"), async () => { const r = await pickProvider(arg, t("ui.panels.forget_a_provider_s_sign_in")); if (r) { await providerForget(flow, r); await after(["providers"])(); } })()),
+    vscode.commands.registerCommand("codemcp.account.login", (arg?: unknown) => guard(t("ui.panels.open_the_sign_in_tab"), async () => { const r = await pickAccount(arg, t("ui.panels.sign_in_to_an_account")); if (r) { await accountLogin(flow, r); await after(["accounts"])(); } })()),
+    vscode.commands.registerCommand("codemcp.account.done", (arg?: unknown) => guard(t("ui.panels.finish_signing_in"), async () => { const r = await pickAccount(arg, t("ui.panels.finish_signing_in_2")); if (r) { const s = await accountDone(flow, r); void vscode.window.showInformationMessage(t("ui.panels.codemcp_name_detail", { name: r.name, detail: s })); await after(["accounts"])(); } })()),
+    vscode.commands.registerCommand("codemcp.account.verify", (arg?: unknown) => guard(t("ui.panels.check_the_sign_in"), async () => { const r = await pickAccount(arg, t("ui.panels.check_a_sign_in")); if (r) { const s = await accountVerify(flow, r); void vscode.window.showInformationMessage(t("ui.panels.codemcp_name_detail", { name: r.name, detail: s })); await after(["accounts"])(); } })()),
+    vscode.commands.registerCommand("codemcp.account.disconnect", (arg?: unknown) => guard(t("ui.panels.disconnect"), async () => { const r = await pickAccount(arg, t("ui.panels.disconnect_an_account")); if (r) { await accountDisconnect(flow, r); await after(["accounts"])(); } })()),
+    vscode.commands.registerCommand("codemcp.account.forget", (arg?: unknown) => guard(t("ui.panels.forget_the_sign_in_data"), async () => { const r = await pickAccount(arg, t("ui.panels.forget_an_account_s_sign_in")); if (r) { await accountForget(flow, r); await after(["accounts"])(); } })()),
     vscode.commands.registerCommand("codemcp.browser.closeAll", guard(t("ui.panels.close_browser_sessions"), async () => {
       const ok = await confirmPick(t("ui.panels.close_every_codemcp_browser_session"), t("ui.panels.open_pages_are_discarded_nothing_is"), t("ui.panels.close_sessions"));
-      if (ok) { await d.gateway("browser.closeAll", {}); await after(["providers"])(); }
+      if (ok) { await d.gateway("browser.closeAll", {}); await after(["accounts"])(); }
     })),
     // Operations: the Stop button, the sidebar and the Command Palette all end up here; the gateway is asked only after the confirmation dialog.
     vscode.commands.registerCommand("codemcp.operations.stop", (arg?: unknown) => guard(t("ui.panels.stop_the_operation"), async () => {

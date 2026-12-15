@@ -103,8 +103,8 @@
           "initialSize": 3
         },
         {
-          "id": "codemcp.providers",
-          "name": "%view.codemcp.providers%",
+          "id": "codemcp.accounts",
+          "name": "%view.codemcp.accounts%",
           "initialSize": 2
         }
       ]
@@ -394,32 +394,32 @@
         "icon": "$(eye)"
       },
       {
-        "command": "codemcp.provider.login",
-        "title": "%command.provider.login.title%",
+        "command": "codemcp.account.login",
+        "title": "%command.account.login.title%",
         "category": "%command.category%",
         "icon": "$(sign-in)"
       },
       {
-        "command": "codemcp.provider.done",
-        "title": "%command.provider.done.title%",
+        "command": "codemcp.account.done",
+        "title": "%command.account.done.title%",
         "category": "%command.category%",
         "icon": "$(check)"
       },
       {
-        "command": "codemcp.provider.verify",
-        "title": "%command.provider.verify.title%",
+        "command": "codemcp.account.verify",
+        "title": "%command.account.verify.title%",
         "category": "%command.category%",
         "icon": "$(verified)"
       },
       {
-        "command": "codemcp.provider.disconnect",
-        "title": "%command.provider.disconnect.title%",
+        "command": "codemcp.account.disconnect",
+        "title": "%command.account.disconnect.title%",
         "category": "%command.category%",
         "icon": "$(debug-disconnect)"
       },
       {
-        "command": "codemcp.provider.forget",
-        "title": "%command.provider.forget.title%",
+        "command": "codemcp.account.forget",
+        "title": "%command.account.forget.title%",
         "category": "%command.category%",
         "icon": "$(trash)"
       },
@@ -1467,7 +1467,7 @@
         },
         {
           "command": "codemcp.views.refresh",
-          "when": "view == codemcp.agents || view == codemcp.providers",
+          "when": "view == codemcp.agents || view == codemcp.accounts",
           "group": "navigation@9"
         }
       ],
@@ -1503,63 +1503,63 @@
           "group": "1_chat@3"
         },
         {
-          "command": "codemcp.provider.login",
-          "when": "view == codemcp.providers && viewItem =~ /pv\\.notConfigured/",
+          "command": "codemcp.account.login",
+          "when": "view == codemcp.accounts && viewItem =~ /pv\\.notConfigured/",
           "group": "inline@0"
         },
         {
-          "command": "codemcp.provider.done",
-          "when": "view == codemcp.providers && viewItem =~ /pv\\.tab/",
+          "command": "codemcp.account.done",
+          "when": "view == codemcp.accounts && viewItem =~ /pv\\.tab/",
           "group": "inline@0"
         },
         {
-          "command": "codemcp.provider.verify",
-          "when": "view == codemcp.providers && viewItem =~ /pv\\.known/",
+          "command": "codemcp.account.verify",
+          "when": "view == codemcp.accounts && viewItem =~ /pv\\.known/",
           "group": "inline@1"
         },
         {
-          "command": "codemcp.provider.login",
-          "when": "view == codemcp.providers && viewItem =~ /pv\\.known/",
+          "command": "codemcp.account.login",
+          "when": "view == codemcp.accounts && viewItem =~ /pv\\.known/",
           "group": "1_login@1"
         },
         {
-          "command": "codemcp.provider.disconnect",
-          "when": "view == codemcp.providers && viewItem =~ /pv\\.known/",
+          "command": "codemcp.account.disconnect",
+          "when": "view == codemcp.accounts && viewItem =~ /pv\\.known/",
           "group": "9_cleanup@1"
         },
         {
-          "command": "codemcp.provider.forget",
-          "when": "view == codemcp.providers && viewItem =~ /pv\\.known/",
+          "command": "codemcp.account.forget",
+          "when": "view == codemcp.accounts && viewItem =~ /pv\\.known/",
           "group": "9_cleanup@2"
         },
         {
           "command": "codemcp.browser.chooseBackend",
-          "when": "view == codemcp.providers && viewItem == browser",
+          "when": "view == codemcp.accounts && viewItem == browser",
           "group": "1_browser@1"
         },
         {
           "command": "codemcp.browser.test",
-          "when": "view == codemcp.providers && viewItem == browser",
+          "when": "view == codemcp.accounts && viewItem == browser",
           "group": "1_browser@2"
         },
         {
           "command": "codemcp.browser.chooseInstalled",
-          "when": "view == codemcp.providers && viewItem == browser",
+          "when": "view == codemcp.accounts && viewItem == browser",
           "group": "2_installed@1"
         },
         {
           "command": "codemcp.browser.rescan",
-          "when": "view == codemcp.providers && viewItem == browser",
+          "when": "view == codemcp.accounts && viewItem == browser",
           "group": "2_installed@2"
         },
         {
           "command": "codemcp.browser.disableInstalled",
-          "when": "view == codemcp.providers && viewItem == browser",
+          "when": "view == codemcp.accounts && viewItem == browser",
           "group": "9_cleanup@1"
         },
         {
           "command": "codemcp.browser.closeAll",
-          "when": "view == codemcp.providers && viewItem == browser",
+          "when": "view == codemcp.accounts && viewItem == browser",
           "group": "9_cleanup@2"
         },
         {

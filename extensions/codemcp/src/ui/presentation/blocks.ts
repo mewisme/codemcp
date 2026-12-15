@@ -26,6 +26,8 @@ export interface Item {
   selected?: boolean;
   /** A transfer the host is measuring: `value` is 0..100 of bytes really received; `text` says it in words. */
   progress?: { value: number; text: string };
+  /** A part of the card with its own heading, state and buttons (the sign-in account of a web backend), drawn under the item's text. */
+  section?: { title: string; status: Badge; text?: string; meta?: string[]; actions?: Button[] };
 }
 
 /** A table cell: words always, an icon and a tone only as extra cues. */

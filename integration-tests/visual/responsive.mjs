@@ -22,7 +22,7 @@ const PHASES = arg("--phase", "cc,interaction,decision").split(",");
 const LANGS = arg("--lang", "en,vi").split(",");
 const QUICK = has("--quick");
 const WIDTHS = arg("--widths", "260,320,375,480,640,800,1024,1440").split(",").map(Number);
-const ROUTES = arg("--routes", "overview,operations,permissions,connections,agents,providers,settings,tools.activity,telegram,about").split(",");
+const ROUTES = arg("--routes", "overview,operations,permissions,connections,agents,backends,settings,tools.activity,telegram,about").split(",");
 const ZOOMS = [1.25, 1.5, 2, 4];
 const FULL = { w: 1440, h: 900 };
 mkdirSync(OUT, { recursive: true });

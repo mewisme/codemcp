@@ -196,7 +196,7 @@ describe("reviewer agents", () => {
       { severity: "P0", title: "Invented problem", path: "app.ts", line: 1, confidence: 0.99, evidence: "line 1 was not changed" },
       { severity: "P2", title: "Ambiguous fix", path: "app.ts", line: 2, confidence: 0.5, evidence: "x", fix: { oldText: "a", newText: "z" } },
     ] };
-    const started = await run("review_assist", { reviewId: id, provider: "chatgpt-web" });
+    const started = await run("review_assist", { reviewId: id, backend: "chatgpt-web" });
     expect(sc(started)["reviewers"]).toHaveLength(1);
     expect(sc(await run("review_status", { reviewId: id }))["verdict"]).toBe("pending");
     await handBack(started, JSON.stringify(answer));
@@ -212,7 +212,7 @@ describe("reviewer agents", () => {
     expect(execFileSync("git", ["diff", "--stat"], { cwd: repo, encoding: "utf8" })).toContain("app.ts");
     const proposalDiff = await run("resource_read", { uri: `codemcp://proposals/${f[0]!.fixProposalId}` });
     expect(String(proposalDiff.content[0]!["text"])).toContain("+  return a + b;");
-    await expect(run("review_assist", { reviewId: id, provider: "chatgpt-web" })).rejects.toMatchObject({ code: "Conflict" });
+    await expect(run("review_assist", { reviewId: id, backend: "chatgpt-web" })).rejects.toMatchObject({ code: "Conflict" });
     await expect(run("review_assist", { reviewId: "x" })).rejects.toBeDefined();
   }, 60_000);
 
@@ -220,10 +220,10 @@ describe("reviewer agents", () => {
     changed();
     const id = sc(await run("review_diff", {}))["reviewId"] as string;
     withEngine = false;
-    await expect(run("review_assist", { reviewId: id, provider: "claude-web" })).rejects.toMatchObject({ code: "UnsupportedCapability" });
+    await expect(run("review_assist", { reviewId: id, backend: "claude-web" })).rejects.toMatchObject({ code: "UnsupportedCapability" });
     expect(sc(await run("review_status", { reviewId: id }))["mode"]).toBe("static-only");
     withEngine = true;
-    const started = await run("review_assist", { reviewId: id, provider: "claude-web" });
+    const started = await run("review_assist", { reviewId: id, backend: "claude-web" });
     await handBack(started, "this is prose, not the findings document");
     const done = await finishAgents(id);
     expect(sc(done)["verdict"]).toBe("incomplete");

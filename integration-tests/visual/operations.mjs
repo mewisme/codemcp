@@ -172,7 +172,7 @@ try {
   await check("the sign-in page opened for a provider is alive: it finishes loading and runs its scripts, so the person can use it", async () => {
     await openActivity(ed, "CodeMCP");
     await clickRow(ed, "ChatGPT Web"); await sleep(1500);
-    await clickRow(ed, "Log in");
+    await clickRow(ed, "Sign in");
     await answerPick(ed, "Open sign-in tab", 15000);
     await sleep(10000);
     const list = await (await fetch(`http://127.0.0.1:${ed.port}/json/list`)).json();
@@ -193,7 +193,7 @@ try {
   });
 
   await check("a provider that runs a bot check still loads: the Claude sign-in page is not stuck on the security verification", async () => {
-    await runCommand(ed, "CodeMCP: Log in to Provider");
+    await runCommand(ed, "CodeMCP: Sign in to Account");
     await sleep(1200);
     await answerPick(ed, "Claude Web", 10000);
     await sleep(15000);

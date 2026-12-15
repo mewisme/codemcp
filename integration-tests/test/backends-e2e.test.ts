@@ -338,6 +338,26 @@ describe("the flows drive the real gateway", () => {
   });
 });
 
+describe("accounts: the sign-in of every web backend", () => {
+  it("lists chatgpt-web, claude-web and gemini-web, and only the first two can run a chat task", async () => {
+    const raw = await call("accounts.list");
+    const rows = (raw["providers"] as Json[]).map((r) => ({ id: r["id"], chat: r["chat"], status: r["status"] }));
+    expect(rows.map((r) => r.id).sort()).toEqual(["chatgpt-web", "claude-web", "gemini-web"]);
+    expect(Object.fromEntries(rows.map((r) => [r.id, r.chat]))).toEqual({ "chatgpt-web": true, "claude-web": true, "gemini-web": false });
+    for (const r of rows) expect(r.status).toBe("not_connected");
+    // The same ids are the web backends of managed.status: one account per web backend, and the page puts it on the backend's card.
+    const status = parseManagedStatus(await call("managed.status"))!;
+    expect(status.backends.filter((b) => b.kind === "web").map((b) => b.id).sort()).toEqual(rows.map((r) => r.id).sort());
+    const text = JSON.stringify(backendsBlocks(state({ managed: status, accounts: (raw["providers"] as Json[]) as never })));
+    for (const id of ["chatgpt-web", "claude-web", "gemini-web"]) expect(text).toContain(`"account.login","target":"${id}"`);
+  });
+
+  it("refuses a chat on an account that cannot run one, and the old providers.* methods no longer exist", async () => {
+    expect((await refused("accounts.chat.open", { provider: "gemini-web", agentId: "a", attempt: 1 })).code).toBe("UnsupportedCapability");
+    expect((await refused("providers.list", {})).code).not.toBeUndefined();
+  });
+});
+
 describe("agents and the whole run", () => {
   it("lists and gets managed agents in a shape the editor reads, and an unknown id is a refusal", async () => {
     const page = parseManagedAgentPage(await call("agents.managed.list", { offset: 0, limit: 100 }));

@@ -28,10 +28,10 @@ pub struct Config {
     /// Run browser sessions without a visible window.
     pub browser_headless: bool,
     /// How long a provider verification stays recent when no sign-in tab is open to renew it.
-    pub provider_ttl: Duration,
+    pub account_ttl: Duration,
     /// Test-only: replaces a provider's origin and sign-in address with a local mock page (id -> (origin, login url)).
     /// Always empty outside tests.
-    pub provider_origins: std::collections::HashMap<String, (String, String)>,
+    pub account_origins: std::collections::HashMap<String, (String, String)>,
 }
 
 fn env_ms(key: &str, default_ms: u64) -> Duration {
@@ -71,8 +71,8 @@ impl Config {
                 std::env::var("CODEMCP_BROWSER_HEADLESS").as_deref(),
                 Ok("1" | "true")
             ),
-            provider_ttl: Duration::from_millis(crate::providers::DEFAULT_TTL_MS),
-            provider_origins: std::collections::HashMap::new(),
+            account_ttl: Duration::from_millis(crate::accounts::DEFAULT_TTL_MS),
+            account_origins: std::collections::HashMap::new(),
         })
     }
 

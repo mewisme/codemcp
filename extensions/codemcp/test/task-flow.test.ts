@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { closeFinishedChats, copyPrompt, openPrivateChat, pasteReply, providerDisconnect, providerLogin, type FlowDeps } from "../src/ui/task-flow.js";
+import { closeFinishedChats, copyPrompt, openPrivateChat, pasteReply, accountDisconnect, accountLogin, type FlowDeps } from "../src/ui/task-flow.js";
 
 type Call = { target: "gateway" | "host"; method: string; payload: Record<string, unknown> };
 
@@ -15,8 +15,8 @@ function harness(opts: { chat?: Record<string, unknown>[]; openError?: string; c
     identity: () => "ws:1",
     gateway: (method, payload) => {
       calls.push({ target: "gateway", method, payload });
-      if (opts.openError && method === "providers.chat.open") return Promise.reject(new Error(opts.openError));
-      if (method.startsWith("providers.chat.")) return Promise.resolve(chats.shift() ?? {});
+      if (opts.openError && method === "accounts.chat.open") return Promise.reject(new Error(opts.openError));
+      if (method.startsWith("accounts.chat.")) return Promise.resolve(chats.shift() ?? {});
       return Promise.resolve({ status: "connected_verified" });
     },
     host: (method, payload) => {
@@ -40,7 +40,7 @@ describe("guided chat flow", () => {
   it("reports the confirmed privacy mode to the task once the chat may be used, and copies the prompt only on confirmation", async () => {
     const h = harness();
     expect(await openPrivateChat(h.d, task)).toBe(true);
-    expect(h.calls.map((c) => c.method)).toEqual(["providers.chat.open", "agents.monitor"]);
+    expect(h.calls.map((c) => c.method)).toEqual(["accounts.chat.open", "agents.monitor"]);
     expect(h.calls[1]!.payload).toMatchObject({ report: "agent-1", kind: "needs_user_action", chatMode: "temporary-chat-unpersonalized" });
     expect(h.copied).toEqual([]);
     expect(await copyPrompt(h.d, task)).toBe(true);
@@ -53,7 +53,7 @@ describe("guided chat flow", () => {
   it("never lets the person send before the mode is confirmed: re-checks, and an ordinary chat needs an explicit second confirmation and is recorded", async () => {
     const h = harness({ chat: [{ readyToSend: false, modeRequested: "temporary-chat-unpersonalized", needs: "switch" }, { readyToSend: false, modeRequested: "temporary-chat-unpersonalized", needs: "switch" }, { readyToSend: true, modeUsed: "regular" }], choices: ["Re-check", "Use an ordinary chat"], confirms: [true] });
     expect(await openPrivateChat(h.d, task)).toBe(true);
-    const rechecks = h.calls.filter((c) => c.method === "providers.chat.recheck");
+    const rechecks = h.calls.filter((c) => c.method === "accounts.chat.recheck");
     expect(rechecks.map((c) => c.payload["allowRegular"])).toEqual([false, true]);
     expect(h.calls.at(-1)!.payload).toMatchObject({ chatMode: "regular" });
     const declined = harness({ chat: [{ readyToSend: false, modeRequested: "incognito-chat", needs: "x" }, { readyToSend: false, modeRequested: "incognito-chat", needs: "x" }], choices: ["Use an ordinary chat", undefined], confirms: [false] });
@@ -88,10 +88,10 @@ describe("guided chat flow", () => {
 
   it("sign-in and disconnect ask first and say what happens", async () => {
     const h = harness({ confirms: [false, true] });
-    await providerLogin(h.d, { id: "claude-web", name: "Claude Web" });
+    await accountLogin(h.d, { id: "claude-web", name: "Claude Web" });
     expect(h.calls).toEqual([]);
     expect(h.asked[0]!.detail).toContain("never sees or stores your password");
-    await providerDisconnect(h.d, { id: "claude-web", name: "Claude Web" });
-    expect(h.calls).toEqual([{ target: "gateway", method: "providers.disconnect", payload: { provider: "claude-web" } }]);
+    await accountDisconnect(h.d, { id: "claude-web", name: "Claude Web" });
+    expect(h.calls).toEqual([{ target: "gateway", method: "accounts.disconnect", payload: { provider: "claude-web" } }]);
   });
 });

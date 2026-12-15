@@ -184,7 +184,7 @@ impl ManagedRuntime {
                     Ok(()) => json!({
                         "id": t["id"],
                         "workload": t.get("workload").cloned().unwrap_or(Value::Null),
-                        "backend": args["provider"],
+                        "backend": args["backend"],
                         "failover": args.get("failover").cloned().unwrap_or_else(|| json!([])),
                     }),
                     Err(e) => json!({"id": t["id"], "backend": Value::Null, "unavailableBecause": e.message}),

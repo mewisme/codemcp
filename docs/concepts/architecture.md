@@ -9,7 +9,7 @@ host that owns the workspace (local, WSL, SSH or Dev Container) and starts the g
 flowchart TB
   Clients["MCP clients"] -->|"loopback HTTP, tunnels, OAuth"| GW
   subgraph Host["Extension host that owns the project"]
-    GW["Rust gateway<br/>MCP dispatcher, policy, approvals, audit, tunnels, browser, providers"]
+    GW["Rust gateway<br/>MCP dispatcher, policy, approvals, audit, tunnels, browser, accounts"]
     UI["Extension, UI side<br/>IPC client, approval prompts, views"]
     WS["Extension, workspace side<br/>tool catalogue, file access, editor APIs"]
     NM["Native module (NAPI)<br/>edit, AST, Git, memory, agent engine"]

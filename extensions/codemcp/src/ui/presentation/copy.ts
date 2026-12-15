@@ -7,6 +7,7 @@ import { t } from "../../i18n.js";
 export function providerName(id: string): string {
   if (id === "chatgpt-web") return t("presentation.copy.chatgpt_web");
   if (id === "claude-web") return t("presentation.copy.claude_web");
+  if (id === "gemini-web") return t("presentation.copy.gemini_web");
   return plain(id, 40);
 }
 
@@ -32,7 +33,7 @@ export const manualChatSteps = (): string[] => [
 ];
 
 export const loginExplainer = (): { term: string; text: string }[] => [
-  { term: t("presentation.copy.log_in"), text: t("presentation.copy.opens_the_provider_s_sign_in") },
+  { term: t("presentation.copy.sign_in"), text: t("presentation.copy.opens_the_provider_s_sign_in") },
   { term: t("presentation.copy.done_signing_in"), text: t("presentation.copy.tell_codemcp_you_finished_it_then") },
   { term: t("presentation.copy.check_sign_in"), text: t("presentation.copy.checks_again_later_until_a_check") },
   { term: t("common.disconnect"), text: t("presentation.copy.closes_the_browser_session_your_saved") },
@@ -98,7 +99,7 @@ export function span(ms: number, running: boolean): string {
 export const vocabulary = (): { term: string; text: string }[] => [
   { term: t("ui.models.codemcp"), text: t("presentation.copy.this_extension_and_its_runtime_the") },
   { term: t("presentation.copy.mcp_client"), text: t("presentation.copy.the_program_that_calls_codemcp_s") },
-  { term: t("presentation.copy.provider"), text: t("presentation.copy.an_external_chat_service_you_sign") },
+  { term: t("presentation.copy.account"), text: t("presentation.copy.an_external_chat_service_you_sign") },
   { term: t("presentation.copy.chat_task"), text: t("presentation.copy.a_workflow_where_a_person_sends") },
   { term: t("common.browser"), text: t("presentation.copy.a_runtime_adapter_codemcp_drives_for") },
 ];

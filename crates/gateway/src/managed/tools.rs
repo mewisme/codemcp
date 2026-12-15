@@ -173,7 +173,7 @@ impl ManagedRuntime {
             })
         };
         let named = obj
-            .get("provider")
+            .get("backend")
             .and_then(Value::as_str)
             .map(str::trim)
             .filter(|s| !s.is_empty())
@@ -230,7 +230,7 @@ impl ManagedRuntime {
                 format!("managed agent backend {primary} cannot take this task: {why}"),
             ));
         }
-        obj.insert("provider".to_owned(), json!(primary));
+        obj.insert("backend".to_owned(), json!(primary));
         if !failover.is_empty() {
             obj.insert("failover".to_owned(), json!(failover));
         }
@@ -414,7 +414,7 @@ impl ManagedRuntime {
     ) -> Result<Value, ProtocolError> {
         let a = &env.args;
         let backend = Arc::clone(
-            self.backend_for_spawn(a.get("provider").and_then(Value::as_str).unwrap_or(""))?,
+            self.backend_for_spawn(a.get("backend").and_then(Value::as_str).unwrap_or(""))?,
         );
         if !backend.enabled() {
             let why = backend

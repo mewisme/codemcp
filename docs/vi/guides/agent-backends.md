@@ -21,13 +21,12 @@ Trang **Agent backends** của [Control Center](editor-ui.md) (Integrations → 
 
 Ba backend web tự động hóa một trang chat consumer. Điều khoản của nhà cung cấp cấm hoặc hạn chế điều đó (xem [điều khoản nhà cung cấp](../concepts/provider-terms.md)); đó là **quyết định và rủi ro của bạn**, nó có thể ngừng hoạt động bất cứ khi nào site đổi, và nó tắt cho tới khi bạn bật và xác nhận. Backend `model-api` dùng API của nhà cung cấp, cách được hỗ trợ, và không cần xác nhận; cái giá là task và mọi thứ agent đọc được gửi tới host của endpoint.
 
-`claude-chat` là tên cũ của `claude-web` (bí danh đầu vào đã lỗi thời trong một bản phát hành); trang và mọi thứ CodeMCP ghi lại đều là `claude-web`.
-
 ## Trang hiển thị gì
 
 | Mục | Hiển thị | Hành động |
 | --- | --- | --- |
 | Backends | mỗi backend một thẻ: trạng thái (**Not enabled**, **Not ready**, **Ready**), số đang chạy trên capacity, agent đang xếp hàng, **scope limit** (nhiều nhất agent trên đó được cấp, không bao giờ `control`), mức điều khoản và lần kiểm tra gần nhất | Enable / Disable, Check readiness, Set scope limit, Set budget (`model-api`) |
+| Account (trên thẻ của backend web) | phần đăng nhập của backend đó: **Connected**, **Not connected**..., lần verify gần nhất và, với ChatGPT Web/Claude Web, privacy mode mà chat của nó dùng | Sign in, Done signing in, Check sign-in, Disconnect, Forget sign-in data… |
 | Bảng readiness | kết quả gần nhất của từng check: `enabled`, `storage`, `browser`, `signedIn`, `connector` của backend web; tài khoản của `model-api` | không |
 | Failover order | thứ tự các backend được thử và trạng thái của từng cái | Move up, Move down (backend chưa có trong thứ tự sẽ được thêm vào cuối trước) |
 | How agents are placed | **Agents running at once** (1–4), **Helper agents** (chế độ gợi ý của `agent_fanout`: Automatic, Conservative, Aggressive, Off), **Agents that name a backend may fall back**, **Guard unclaimed sessions** | Set agents at once, Set helper agents, bật/tắt từng mục |
@@ -40,7 +39,7 @@ Xác nhận, ô nhập và lựa chọn được hỏi dưới dạng dialog nga
 
 ### Thứ tự
 
-**Failover order** là danh sách định tuyến của chủ sở hữu. Spawn không có `provider` chạy trên backend đã bật đầu tiên của danh sách mà scope limit bao phủ scope được xin; nếu một attempt thất bại, cùng task có attempt riêng trên backend kế tiếp, mỗi backend một attempt. Prompt có thể đã được nhận thì không bao giờ gửi lại. Spawn có chỉ định backend chỉ chạy trên backend đó, trừ khi **Agents that name a backend may fall back** đang bật. Backend không có trong danh sách thì không bao giờ được chọn tự động (danh sách trống nghĩa là mọi backend, theo thứ tự đăng ký). Capacity đọc trực tiếp, nên tắt backend hay hết key có hiệu lực ngay với agent đang xếp hàng.
+**Failover order** là danh sách định tuyến của chủ sở hữu. Spawn không có `backend` chạy trên backend đã bật đầu tiên của danh sách mà scope limit bao phủ scope được xin; nếu một attempt thất bại, cùng task có attempt riêng trên backend kế tiếp, mỗi backend một attempt. Prompt có thể đã được nhận thì không bao giờ gửi lại. Spawn có chỉ định backend chỉ chạy trên backend đó, trừ khi **Agents that name a backend may fall back** đang bật. Backend không có trong danh sách thì không bao giờ được chọn tự động (danh sách trống nghĩa là mọi backend, theo thứ tự đăng ký). Capacity đọc trực tiếp, nên tắt backend hay hết key có hiệu lực ngay với agent đang xếp hàng.
 
 Scope limit áp dụng trong thứ tự: spawn xin `write` không được đưa cho `gemini-web` (chỉ đọc) hay cho backend `model-api` có limit là `read`.
 
@@ -63,13 +62,24 @@ Khi một agent web còn đang kết nối (nó phải gọi `agent_claim` trư�
 
 Với nhiều tài khoản trên một endpoint, request đi vào tài khoản khỏe đầu tiên còn chỗ (mỗi tài khoản có giới hạn request đồng thời riêng). Rate limit đưa tài khoản đó vào cooldown, trang có hiển thị.
 
+## Account của một backend web
+
+**Account** là phần đăng nhập của một backend web: ChatGPT Web, Claude Web và Gemini Web mỗi cái có một, hiển thị trên thẻ của backend (backend `model-api` không có account kiểu này; **endpoint** của nó có account và key riêng, ở trên). Việc đăng nhập luôn là của bạn:
+
+- **Sign in** mở trang đăng nhập của nhà cung cấp trong trình duyệt backend dùng; bạn tự nhập thông tin ở đó. CodeMCP không bao giờ gõ thay, không đọc cookie và không giải challenge.
+- **Done signing in** báo cho CodeMCP là bạn đã xong; **Check sign-in** kiểm tra lại sau (chỉ xem composer của trang đã đăng nhập có hiện không: không đọc nội dung trang, cookie hay token; `codemcp.providers.verifyInContext` tắt được việc này).
+- **Disconnect** đóng phiên trình duyệt và giữ dữ liệu đăng nhập đã lưu; **Forget sign-in data…** xóa nó (có hỏi trước).
+- Account ChatGPT Web và Claude Web còn phục vụ [chat task](chat-tasks-and-managed-agents.md) và có thêm thiết lập privacy mode/chat task; account Gemini Web **chỉ dành cho managed**: không có chat task tương tác và không có privacy mode, chỉ dùng cho backend `gemini-web` tự nguyện bật.
+
+Đăng nhập là bước 3 của mục tiếp theo; Enable và Check readiness không đăng nhập thay bạn.
+
 ## Thiết lập backend web
 
 Backend web cần, ở nhà cung cấp bạn dùng:
 
 1. **Connector** của kết nối CodeMCP (OpenAI tunnel, Cloudflare tunnel, OAuth hoặc bearer; xem [kết nối](../connections/overview.md)), được thêm ở nhà cung cấp, và tên của nó nhập vào `connectorName` trong thiết lập backend. Trang Agent backends không sửa mục này: trang **Managed Agents** và lệnh **Set connector…** của nó đổi thiết lập của backend đầu tiên (`chatgpt-web`); với backend bất kỳ, request owner-only của gateway `managed.configure {backend:"<id>", patch:{connectorName:"..."}}` làm việc đó, và `adapter`, `userDataDir`, `chromePath` cũng vậy.
 2. **Cho phép tất cả tool của connector đó.** CodeMCP chỉ có một connector cho mọi việc và tự thực thi quyền kiểm soát ở gateway. Nếu nhà cung cấp đòi bạn duyệt mỗi tool call (với Claude, đặt tool của connector là *Always allow*; ChatGPT và Gemini có cách tương đương), agent sẽ kẹt và attempt kết thúc `provider_approval_pending`. CodeMCP không bao giờ bấm nút phê duyệt của nhà cung cấp.
-3. **Bạn đã đăng nhập** nhà cung cấp trong trình duyệt backend dùng (Integrated Browser mặc định; hoặc Chrome đã cài với thư mục profile riêng). CodeMCP không bao giờ đăng nhập thay bạn, không đọc cookie và không giải challenge.
+3. **Bạn đã đăng nhập** (**account** của backend, ở trên) nhà cung cấp trong trình duyệt backend dùng (Integrated Browser mặc định; hoặc Chrome đã cài với thư mục profile riêng). CodeMCP không bao giờ đăng nhập thay bạn, không đọc cookie và không giải challenge.
 4. **Enable** backend: dialog nhắc lại rủi ro điều khoản (*This backend drives ChatGPT in a browser. The provider's terms may not permit automated use. This is your decision and your risk; …*). Cancel là mặc định; **I understand, enable** lưu thời điểm xác nhận.
 5. **Check readiness.** Nó mở chat riêng tư trong tab mới và tìm connector của bạn mà không gửi gì (ChatGPT: gõ tên connector và tìm chip connector; Claude: đọc công tắc connector ở menu `+`; Gemini: tìm trong danh sách app `@`), rồi xóa composer (khoảng 30 giây). Bảng cho thấy mỗi check là Passed hoặc Failed kèm lý do.
 

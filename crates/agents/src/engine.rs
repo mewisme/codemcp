@@ -257,17 +257,6 @@ impl Engine {
             tx.pragma_update(None, "user_version", SCHEMA_VERSION)?;
             tx.commit()?;
         } else {
-            if v < 2 {
-                // 0.3.0 renamed the provider id claude-chat to claude-web. Only the id changes: the saved sign-in
-                // (profile_ref values) is untouched, so nobody signs in again.
-                let tx = conn.unchecked_transaction()?;
-                tx.execute(
-                    "UPDATE agents SET provider='claude-web' WHERE provider='claude-chat'",
-                    [],
-                )?;
-                tx.pragma_update(None, "user_version", 2)?;
-                tx.commit()?;
-            }
             let stored: Option<String> = conn
                 .query_row(
                     "SELECT value FROM meta WHERE key='workspace_identity'",
@@ -438,12 +427,12 @@ impl Engine {
             .as_str()
             .filter(|p| !p.trim().is_empty() && p.len() <= MAX_PROMPT)
             .ok_or_else(|| bad("prompt is required (at most 16 KiB)"))?;
-        let provider = args["provider"]
+        let provider = args["backend"]
             .as_str()
-            .ok_or_else(|| bad("provider is required (chatgpt-web or claude-web)"))?;
+            .ok_or_else(|| bad("backend is required (chatgpt-web or claude-web)"))?;
         let backend = self
             .backend(provider)
-            .ok_or_else(|| bad("unknown provider"))?;
+            .ok_or_else(|| bad("unknown backend"))?;
         let automation = match args["automation"].as_str().unwrap_or("interactive") {
             "interactive" => "interactive",
             "unattended" => "unattended",
@@ -1139,7 +1128,7 @@ impl Engine {
         }
         let attempt = a["attempt"].as_i64().unwrap_or(1);
         match kind {
-            "awaiting_login" => self.set_state_at(attempt, id, "awaiting_login", Some("Sign in to the provider first (Settings, Providers), then open the chat."), None, None, None),
+            "awaiting_login" => self.set_state_at(attempt, id, "awaiting_login", Some("Sign in to this account first (Control Center, Backends), then open the chat."), None, None, None),
             "needs_user_action" => self.set_state_at(attempt, id, "needs_user_action", Some("Waiting for you: send the prompt in the provider's private chat, then hand back the reply."), None, None, None),
             _ => return Err(AgentError::Invalid("kind must be awaiting_login or needs_user_action".into())),
         }

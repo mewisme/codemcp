@@ -1,12 +1,16 @@
-//! Provider registry, non-secret authentication records and the user-led sign-in flow.
+//! Account registry, non-secret authentication records and the user-led sign-in flow.
 //!
+//! An account is the sign-in of one web backend (`chatgpt-web`, `claude-web`, `gemini-web`); its id is the backend id.
 //! What this module does NOT do: it never types a credential, never reads cookies or tokens, never calls a provider
 //! endpoint, and never opens a browser to refresh a status. The person signs in by hand in a tab CodeMCP opened; while
-//! that tab is open and the person presses Verify, one fixed read-only script reports four booleans about the page
-//! (composer present, login controls present, challenge page, host). Closing the tab keeps the profile but ages the
-//! verification: after the TTL the status is `unknown_stale`, never silently `connected`.
+//! that tab is open and the person presses Verify, the site adapter's own read-only sign-in script (the same one the
+//! managed backend uses, so there is one definition of "signed in" per site) and its challenge probe report a few
+//! booleans about the page. Closing the tab keeps the profile but ages the verification: after the TTL the status is
+//! `unknown_stale`, never silently `connected`.
 
 use codemcp_browser::{AdapterId, BrowserError, Manager, OpenSpec};
+use codemcp_web_agent::sites::{chatgpt::ChatGpt, claude::Claude, gemini::Gemini};
+use codemcp_web_agent::{AuthEvidence, ChallengeProbe, SessionTab, SiteAdapter, eval_json};
 use serde_json::{Value, json};
 use std::collections::{BTreeMap, HashMap};
 use std::path::PathBuf;
@@ -14,15 +18,18 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
+/// Bound of one sign-in script.
+const SCRIPT_TIMEOUT: Duration = Duration::from_secs(15);
+
 /// Principal that owns login contexts: the person at the editor, not an MCP caller (`~` cannot appear in a caller id).
 pub const USER_OWNER: &str = "~editor-user";
 
 /// How long a verification stays "recent" once no tab is open to renew it.
 pub const DEFAULT_TTL_MS: u64 = 12 * 60 * 60 * 1000;
 
-/// What a provider may be used for. `blocked_by_terms` outranks every test result.
+/// What an account may be used for. `blocked_by_terms` outranks every test result.
 #[derive(Debug, Clone, Copy)]
-pub struct ProviderDef {
+pub struct AccountDef {
     /// Stable id (also the persistent profile name).
     pub id: &'static str,
     /// Display name.
@@ -39,30 +46,32 @@ pub struct ProviderDef {
     pub terms_reviewed: &'static str,
     /// The terms document read.
     pub terms_source: &'static str,
-    /// Privacy mode CodeMCP asks for before anything is sent.
+    /// An interactive chat task (a person-sent chat in a private tab) can be started on this account. Accounts that are
+    /// managed-only have no privacy mode and no chat address.
+    pub chat: bool,
+    /// Privacy mode CodeMCP asks for before anything is sent (empty without a chat).
     pub privacy_mode: &'static str,
-    /// Where a new chat starts.
+    /// Where a new chat starts (empty without a chat).
     pub chat_url: &'static str,
-    /// Name of the privacy mode as the provider's own UI shows it.
+    /// Name of the privacy mode as the provider's own UI shows it (empty without a chat).
     pub privacy_label: &'static str,
 }
 
-/// The id the Claude provider had before 0.3.0 (`claude-web` now).
-const LEGACY_CLAUDE_CHAT: &str = "claude-chat";
-
-/// Moves the browser profile saved under the old Claude id to the new one, so an existing sign-in keeps working. Only a
-/// whole directory rename, and only when the new one does not exist yet; a failure leaves everything as it was.
-pub fn migrate_legacy_profiles(profile_root: &std::path::Path) {
-    let auth = profile_root.join("auth");
-    let (old, new) = (auth.join(LEGACY_CLAUDE_CHAT), auth.join("claude-web"));
-    if old.is_dir() && !new.exists() {
+/// Moves the state file of the sign-in records from its former name (`providers.json`) to `accounts.json`, once: only
+/// when the new file does not exist, and a failure leaves everything as it was.
+pub fn migrate_state_file(state_dir: &std::path::Path) {
+    let (old, new) = (
+        state_dir.join("providers.json"),
+        state_dir.join("accounts.json"),
+    );
+    if old.is_file() && !new.exists() {
         let _ = std::fs::rename(&old, &new);
     }
 }
 
-/// The two providers. Claude Web is NOT Claude Code on the web.
-pub const PROVIDERS: [ProviderDef; 2] = [
-    ProviderDef {
+/// The accounts. Claude Web is NOT Claude Code on the web.
+pub const ACCOUNTS: [AccountDef; 3] = [
+    AccountDef {
         id: "chatgpt-web",
         name: "ChatGPT Web",
         origin: "https://chatgpt.com",
@@ -71,11 +80,12 @@ pub const PROVIDERS: [ProviderDef; 2] = [
         grade: "interactive_chat",
         terms_reviewed: "2026-12-09",
         terms_source: "OpenAI Terms of Use, effective 2026-01-01",
+        chat: true,
         privacy_mode: "temporary-chat-unpersonalized",
         chat_url: "https://chatgpt.com/",
         privacy_label: "Temporary Chat",
     },
-    ProviderDef {
+    AccountDef {
         id: "claude-web",
         name: "Claude Web",
         origin: "https://claude.ai",
@@ -84,18 +94,49 @@ pub const PROVIDERS: [ProviderDef; 2] = [
         grade: "interactive_chat",
         terms_reviewed: "2026-12-09",
         terms_source: "Anthropic Consumer Terms, effective 2025-10-08",
+        chat: true,
         privacy_mode: "incognito-chat",
         chat_url: "https://claude.ai/new",
         privacy_label: "Incognito chat",
     },
+    // Gemini Web is managed-only: it has no interactive chat task, so no privacy mode and no chat address. Terms read
+    // 2026-12-15; the managed backend repeats them and needs the owner's acknowledgement.
+    AccountDef {
+        id: "gemini-web",
+        name: "Gemini Web",
+        origin: "https://gemini.google.com",
+        login_url: "https://gemini.google.com/app",
+        unattended_grade: "blocked_by_terms",
+        grade: "sign_in_only",
+        terms_reviewed: "2026-12-15",
+        terms_source: "Google Terms of Service and Generative AI Additional Terms of Service",
+        chat: false,
+        privacy_mode: "",
+        chat_url: "",
+        privacy_label: "",
+    },
 ];
 
-/// Looks a provider up by id.
-pub fn provider(id: &str) -> Option<&'static ProviderDef> {
-    PROVIDERS.iter().find(|p| p.id == id)
+/// Looks an account up by id.
+pub fn account(id: &str) -> Option<&'static AccountDef> {
+    ACCOUNTS.iter().find(|p| p.id == id)
 }
 
-/// Authentication status of a provider profile.
+/// The site adapter whose scripts define "signed in" for an account: the production site, or a local fixture origin when
+/// a test replaced it.
+fn site_for(id: &str, test_origin: Option<&str>) -> Option<Arc<dyn SiteAdapter>> {
+    Some(match (id, test_origin) {
+        ("chatgpt-web", None) => Arc::new(ChatGpt::new()),
+        ("chatgpt-web", Some(o)) => Arc::new(ChatGpt::for_test_origin(o)),
+        ("claude-web", None) => Arc::new(Claude::new()),
+        ("claude-web", Some(o)) => Arc::new(Claude::for_test_origin(o)),
+        ("gemini-web", None) => Arc::new(Gemini::new()),
+        ("gemini-web", Some(o)) => Arc::new(Gemini::for_test_origin(o)),
+        _ => return None,
+    })
+}
+
+/// Authentication status of an account profile.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Status {
     /// Never signed in through CodeMCP, or disconnected.
@@ -136,11 +177,11 @@ impl Status {
     }
 }
 
-/// Non-secret metadata of one provider profile. No cookie, token, password or page text is ever stored.
+/// Non-secret metadata of one account profile. No cookie, token, password or page text is ever stored.
 #[derive(Debug, Clone)]
 pub struct AuthRecord {
-    /// Provider id.
-    pub provider: String,
+    /// Account id (a web backend id; `provider` in the wire shape).
+    pub account: String,
     /// Backend the profile lives in (`integrated` or `external`).
     pub adapter: Option<String>,
     /// Opaque reference of the profile (a directory name for the installed browser, `editor` for the Integrated Browser).
@@ -158,9 +199,9 @@ pub struct AuthRecord {
 }
 
 impl AuthRecord {
-    fn new(provider: &str, now: u64) -> Self {
+    fn new(account: &str, now: u64) -> Self {
         Self {
-            provider: provider.to_owned(),
+            account: account.to_owned(),
             adapter: None,
             profile_ref: None,
             status: Status::NotConnected,
@@ -173,29 +214,20 @@ impl AuthRecord {
 
     fn to_json(&self) -> Value {
         json!({
-            "provider": self.provider, "adapter": self.adapter, "profileRef": self.profile_ref, "status": self.status.as_str(),
+            "provider": self.account, "adapter": self.adapter, "profileRef": self.profile_ref, "status": self.status.as_str(),
             "lastVerifiedAt": self.last_verified_at, "verificationMethod": self.verification_method,
             "lastErrorCode": self.last_error_code, "updatedAt": self.updated_at, "profileOwner": "local-user",
         })
     }
 
     fn from_json(v: &Value) -> Option<Self> {
-        // 0.3.0 renamed claude-chat to claude-web; a record saved under the old id is the same provider.
-        let current = |id: &str| {
-            if id == LEGACY_CLAUDE_CHAT {
-                "claude-web"
-            } else {
-                id
-            }
-            .to_owned()
-        };
-        let provider = current(v["provider"].as_str()?);
-        super::providers::provider(&provider)?;
+        let account = v["provider"].as_str()?.to_owned();
+        super::accounts::account(&account)?;
         let s = |k: &str| v[k].as_str().map(str::to_owned);
         Some(Self {
-            provider,
+            account,
             adapter: s("adapter"),
-            profile_ref: s("profileRef").map(|r| current(&r)),
+            profile_ref: s("profileRef"),
             status: Status::parse(v["status"].as_str().unwrap_or("")),
             last_verified_at: v["lastVerifiedAt"].as_u64(),
             verification_method: s("verificationMethod"),
@@ -213,9 +245,9 @@ fn now_ms() -> u64 {
 
 /// Failures of the sign-in flow, in words for the person at the editor.
 #[derive(Debug, thiserror::Error)]
-pub enum ProviderError {
-    /// Unknown provider id.
-    #[error("unknown provider")]
+pub enum AccountError {
+    /// Unknown account id.
+    #[error("unknown account")]
     Unknown,
     /// Nothing may be done in this state (no tab, headless browser ...).
     #[error("{0}")]
@@ -228,57 +260,50 @@ pub enum ProviderError {
     Store,
 }
 
-/// Evidence read from the page by the fixed script.
+/// Evidence read from the page by the site adapter's scripts: its sign-in proof and its challenge probe.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Evidence {
-    /// A message composer is on the page.
-    pub composer: bool,
-    /// Login or sign-up controls are on the page.
+    /// The page is on the site's own origin.
+    pub origin_ok: bool,
+    /// The site's own session proof says signed in.
+    pub signed_in: bool,
+    /// The session proof answered definitively (signed in, or signed out).
+    pub known: bool,
+    /// A login form is showing.
     pub login: bool,
     /// A bot-check or challenge page is showing.
     pub challenge: bool,
-    /// The page is on the provider's own host.
-    pub on_provider_host: bool,
 }
 
 impl Evidence {
-    /// Positive evidence of an authenticated UI: the composer is there, no login controls, no challenge, right host.
-    /// Anything else is NOT evidence of being signed in (and not evidence of being signed out either).
+    fn read(auth: &AuthEvidence, probe: &ChallengeProbe) -> Self {
+        Self {
+            origin_ok: auth.origin_ok,
+            signed_in: auth.authenticated,
+            known: auth.auth_known,
+            login: probe.login,
+            challenge: probe.challenge,
+        }
+    }
+
+    /// Positive evidence of an authenticated session: the site's own proof, on its own origin, with no challenge in
+    /// the way. Anything else is NOT evidence of being signed in (and not always evidence of being signed out).
     pub fn authenticated(&self) -> bool {
-        self.composer && !self.login && !self.challenge && self.on_provider_host
+        self.origin_ok && self.signed_in && !self.challenge
     }
 
     fn reason(&self) -> &'static str {
-        if !self.on_provider_host {
+        if !self.origin_ok {
             "off_provider_host"
         } else if self.challenge {
             "challenge"
-        } else if self.login {
+        } else if self.login || (self.known && !self.signed_in) {
             "login_screen"
         } else {
             "no_composer"
         }
     }
 }
-
-/// Read-only: four booleans, nothing else leaves the page.
-const CHATGPT_SCRIPT: &str = r#"(() => {
-  const q = (s) => !!document.querySelector(s);
-  // Signed-in UI: the message box, or the account menu / chat list the signed-in page always has (the box itself is
-  // missing on some pages, for example while the page is still loading or on a settings page).
-  const composer = q('#prompt-textarea') || q('[data-testid="composer"]') || q('textarea[placeholder*="Message"]') || q('div.ProseMirror[contenteditable="true"]') || q('form[data-type="unified-composer"]') || q('[data-testid="send-button"]') || q('[data-testid="profile-button"]') || q('[data-testid="accounts-profile-button"]') || q('[data-testid="create-new-chat-button"]') || q('nav[aria-label*="history" i]') || q('[aria-label*="profile menu" i]');
-  const login = q('[data-testid="login-button"]') || q('a[href*="/auth/login"]') || Array.from(document.querySelectorAll('button,a')).some((e) => /^(log in|sign up for free|continue with)/i.test((e.innerText || '').trim()));
-  const challenge = /just a moment|verify you are human|attention required/i.test(document.title) || q('#challenge-form') || q('iframe[src*="challenges"]');
-  return JSON.stringify({ composer: !!composer, login: !!login, challenge: !!challenge, host: location.host });
-})()"#;
-
-const CLAUDE_SCRIPT: &str = r#"(() => {
-  const q = (s) => !!document.querySelector(s);
-  const composer = q('[data-testid="chat-input"]') || q('div.ProseMirror[contenteditable="true"]') || q('#prompt-textarea') || q('[data-testid="user-menu-button"]') || q('fieldset div[contenteditable="true"]') || q('nav[aria-label*="sidebar" i]');
-  const login = q('a[href*="/login"]') || q('[data-testid="login-with-google"]') || Array.from(document.querySelectorAll('button,a')).some((e) => /^(continue with|log in|sign up)/i.test((e.innerText || '').trim()));
-  const challenge = /just a moment|verify you are human|attention required/i.test(document.title) || q('#challenge-form') || q('iframe[src*="challenges"]');
-  return JSON.stringify({ composer: !!composer, login: !!login, challenge: !!challenge, host: location.host });
-})()"#;
 
 /// Read-only: whether the provider's privacy mode is showing. Booleans and one enum only; no page text leaves the page.
 const CHATGPT_MODE_SCRIPT: &str = r#"(() => {
@@ -308,17 +333,26 @@ fn mode_script_for(id: &str) -> Option<&'static str> {
     }
 }
 
-fn script_for(id: &str) -> Option<&'static str> {
-    match id {
-        "chatgpt-web" => Some(CHATGPT_SCRIPT),
-        "claude-web" => Some(CLAUDE_SCRIPT),
-        _ => None,
-    }
-}
-
 /// What this provider's adapter can do, stated from the reviewed terms and from what was actually tested: nothing here is
 /// inferred from a mock page. Unattended sending and reading is not offered for either provider.
-pub fn chat_capabilities(p: &ProviderDef) -> Value {
+pub fn chat_capabilities(p: &AccountDef) -> Value {
+    if !p.chat {
+        return json!({
+            "domains": [host_of(p.origin)],
+            "operations": {
+                "openChat": "not_available", "verifyPrivacyMode": "not_available", "verifySignIn": "allowed",
+                "sendPrompt": "not_available", "readReply": "not_available", "detectCompletion": "not_available", "attachments": "not_available",
+            },
+            "privacyMode": {"id": "", "label": "", "supported": false, "verifiedBeforeFirstMessage": false},
+            "grade": p.grade,
+            "unattendedGrade": p.unattended_grade,
+            "terms": {"reviewed": p.terms_reviewed, "source": p.terms_source, "verdict": "automated access is not permitted by the terms; managed agents on this account need the owner's explicit acknowledgement"},
+            "rateLimits": "not applicable: nothing is sent by CodeMCP from the account itself",
+            "testedUiVersions": [],
+            "accountTypes": "not established",
+            "selectorsVerifiedOnLiveSite": false,
+        });
+    }
     json!({
         "domains": [host_of(p.origin)],
         "operations": {
@@ -357,8 +391,8 @@ struct Chat {
     last_activity_at: u64,
 }
 
-/// The providers' records and the operations on them.
-pub struct Providers {
+/// The accounts' records and the operations on them.
+pub struct Accounts {
     path: PathBuf,
     records: Mutex<BTreeMap<String, AuthRecord>>,
     /// Login sessions this process opened (never persisted: a restart has no open tabs).
@@ -372,7 +406,7 @@ pub struct Providers {
     overrides: HashMap<String, (String, String)>,
 }
 
-impl Providers {
+impl Accounts {
     /// Opens (or creates) the record file. A corrupt file is ignored, never fatal and never trusted.
     pub fn open(path: PathBuf, ttl_ms: u64, overrides: HashMap<String, (String, String)>) -> Self {
         let mut records = BTreeMap::new();
@@ -381,7 +415,7 @@ impl Providers {
         {
             for r in v["records"].as_array().into_iter().flatten() {
                 if let Some(rec) = AuthRecord::from_json(r) {
-                    records.insert(rec.provider.clone(), rec);
+                    records.insert(rec.account.clone(), rec);
                 }
             }
         }
@@ -402,13 +436,13 @@ impl Providers {
         self.verify_in_context.store(on, Ordering::SeqCst);
     }
 
-    fn origin(&self, p: &ProviderDef) -> String {
+    fn origin(&self, p: &AccountDef) -> String {
         self.overrides
             .get(p.id)
             .map_or_else(|| p.origin.to_owned(), |o| o.0.clone())
     }
 
-    fn login_url(&self, p: &ProviderDef) -> String {
+    fn login_url(&self, p: &AccountDef) -> String {
         self.overrides
             .get(p.id)
             .map_or_else(|| p.login_url.to_owned(), |o| o.1.clone())
@@ -422,7 +456,7 @@ impl Providers {
         g.entry(id.to_owned()).or_default().clone()
     }
 
-    fn save(&self) -> Result<(), ProviderError> {
+    fn save(&self) -> Result<(), AccountError> {
         let recs: Vec<Value> = self
             .records
             .lock()
@@ -431,22 +465,22 @@ impl Providers {
             .map(AuthRecord::to_json)
             .collect();
         let text = serde_json::to_string_pretty(&json!({"records": recs}))
-            .map_err(|_| ProviderError::Store)?;
+            .map_err(|_| AccountError::Store)?;
         let tmp = self.path.with_extension("json.tmp");
-        std::fs::write(&tmp, text).map_err(|_| ProviderError::Store)?;
+        std::fs::write(&tmp, text).map_err(|_| AccountError::Store)?;
         #[cfg(unix)]
         {
             use std::os::unix::fs::PermissionsExt;
             let _ = std::fs::set_permissions(&tmp, std::fs::Permissions::from_mode(0o600));
         }
-        std::fs::rename(&tmp, &self.path).map_err(|_| ProviderError::Store)
+        std::fs::rename(&tmp, &self.path).map_err(|_| AccountError::Store)
     }
 
     fn update<F: FnOnce(&mut AuthRecord)>(
         &self,
         id: &str,
         f: F,
-    ) -> Result<AuthRecord, ProviderError> {
+    ) -> Result<AuthRecord, AccountError> {
         let now = now_ms();
         let rec = {
             let mut m = self
@@ -536,7 +570,7 @@ impl Providers {
         m.is_alive(&s).then_some(s)
     }
 
-    fn describe(&self, m: &Manager, p: &ProviderDef, now: u64) -> Value {
+    fn describe(&self, m: &Manager, p: &AccountDef, now: u64) -> Value {
         let rec = self.record(p.id);
         let tab = self.login_session(m, p.id).is_some();
         let mut v = rec.to_json();
@@ -550,22 +584,29 @@ impl Providers {
         v["termsReviewed"] = json!(p.terms_reviewed);
         v["termsSource"] = json!(p.terms_source);
         v["privacyMode"] = json!(p.privacy_mode);
+        v["chat"] = json!(p.chat);
         v["loginTabOpen"] = json!(tab);
         v["ttlMs"] = json!(self.ttl_ms);
         v["capabilities"] = chat_capabilities(p);
         v
     }
 
+    /// The status an account shows now, as the wire says it (`not_connected` ... `expired`), without any tab: what the
+    /// managed readiness quotes when it asks the person to sign in.
+    pub fn status_of(&self, id: &str) -> &'static str {
+        self.effective(&self.record(id), false, now_ms()).as_str()
+    }
+
     /// Every provider with its effective status. Never opens a browser.
     pub async fn list(&self, m: &Manager) -> Value {
         self.sweep(m).await;
         let now = now_ms();
-        json!({"providers": PROVIDERS.iter().map(|p| self.describe(m, p, now)).collect::<Vec<_>>()})
+        json!({"providers": ACCOUNTS.iter().map(|p| self.describe(m, p, now)).collect::<Vec<_>>()})
     }
 
     /// Opens (or reuses) the person's sign-in tab for a provider. The person authenticates by hand.
-    pub async fn login(&self, m: &Manager, window: &str, id: &str) -> Result<Value, ProviderError> {
-        let p = provider(id).ok_or(ProviderError::Unknown)?;
+    pub async fn login(&self, m: &Manager, window: &str, id: &str) -> Result<Value, AccountError> {
+        let p = account(id).ok_or(AccountError::Unknown)?;
         let gate = self.gate(id);
         let _g = gate.lock().await;
         self.sweep(m).await;
@@ -576,7 +617,7 @@ impl Providers {
         let adapter = settings.backend;
         // The mock-origin test mode (never set outside tests) runs without a window.
         if adapter == AdapterId::External && settings.headless && self.overrides.is_empty() {
-            return Err(ProviderError::NeedsUser(
+            return Err(AccountError::NeedsUser(
                 "the installed browser is set to run without a window; signing in needs a visible window".to_owned(),
             ));
         }
@@ -596,7 +637,7 @@ impl Providers {
                 url: Some(&url),
             })
             .await
-            .map_err(ProviderError::Browser)?;
+            .map_err(AccountError::Browser)?;
         self.logins
             .lock()
             .unwrap_or_else(std::sync::PoisonError::into_inner)
@@ -615,17 +656,17 @@ impl Providers {
     }
 
     /// Reads whether an authenticated page is showing in the OPEN sign-in tab. Without a tab nothing is opened.
-    pub async fn verify(&self, m: &Manager, id: &str) -> Result<Value, ProviderError> {
-        let p = provider(id).ok_or(ProviderError::Unknown)?;
+    pub async fn verify(&self, m: &Manager, id: &str) -> Result<Value, AccountError> {
+        let p = account(id).ok_or(AccountError::Unknown)?;
         let gate = self.gate(id);
         let _g = gate.lock().await;
         self.verify_locked(m, p).await
     }
 
-    async fn verify_locked(&self, m: &Manager, p: &ProviderDef) -> Result<Value, ProviderError> {
+    async fn verify_locked(&self, m: &Manager, p: &AccountDef) -> Result<Value, AccountError> {
         self.sweep(m).await;
         if !self.verify_in_context.load(Ordering::SeqCst) {
-            return Err(ProviderError::NeedsUser(
+            return Err(AccountError::NeedsUser(
                 "reading the page to verify the sign-in is turned off in Settings".to_owned(),
             ));
         }
@@ -633,32 +674,35 @@ impl Providers {
             let _ = self.update(p.id, |r| {
                 r.last_error_code = Some("no_login_tab".to_owned())
             });
-            return Err(ProviderError::NeedsUser(
+            return Err(AccountError::NeedsUser(
                 "there is no sign-in tab open. Use Sign in to open one; CodeMCP never opens a browser just to check".to_owned(),
             ));
         };
-        let script = script_for(p.id).ok_or(ProviderError::Unknown)?;
+        let site = site_for(p.id, self.overrides.get(p.id).map(|o| o.0.as_str()))
+            .ok_or(AccountError::Unknown)?;
+        let (auth_js, probe_js) = (site.auth_script(), site.challenge_script());
+        let tab = SessionTab::new(m.clone(), USER_OWNER, None, session);
         let before = self.record(p.id).status;
         self.update(p.id, |r| r.status = Status::Verifying)?;
         // A page that has just loaded may not show its signed-in controls yet: look a few times before saying so.
         let mut attempt = 0;
         let ev = loop {
             attempt += 1;
-            let value = match m.observe(USER_OWNER, None, &session, script).await {
-                Ok(v) => v,
+            let read = async {
+                let auth: AuthEvidence = eval_json(&tab, &auth_js, SCRIPT_TIMEOUT).await?;
+                let probe: ChallengeProbe = eval_json(&tab, &probe_js, SCRIPT_TIMEOUT).await?;
+                Ok::<_, codemcp_web_agent::TabError>(Evidence::read(&auth, &probe))
+            };
+            let ev = match read.await {
+                Ok(ev) => ev,
                 Err(e) => {
+                    let err = BrowserError::Failed(e.to_string());
                     let _ = self.update(p.id, |r| {
                         r.status = before;
-                        r.last_error_code = Some(e.kind().to_owned());
+                        r.last_error_code = Some(err.kind().to_owned());
                     });
-                    return Err(ProviderError::Browser(e));
+                    return Err(AccountError::Browser(err));
                 }
-            };
-            let ev = Evidence {
-                composer: value["composer"].as_bool() == Some(true),
-                login: value["login"].as_bool() == Some(true),
-                challenge: value["challenge"].as_bool() == Some(true),
-                on_provider_host: value["host"].as_str() == Some(host_of(&self.origin(p))),
             };
             if ev.authenticated() || ev.reason() != "no_composer" || attempt >= 4 {
                 break ev;
@@ -682,8 +726,8 @@ impl Providers {
     }
 
     /// "Done": verify while the tab is still open, then close it. The profile stays.
-    pub async fn finish(&self, m: &Manager, id: &str) -> Result<Value, ProviderError> {
-        let p = provider(id).ok_or(ProviderError::Unknown)?;
+    pub async fn finish(&self, m: &Manager, id: &str) -> Result<Value, AccountError> {
+        let p = account(id).ok_or(AccountError::Unknown)?;
         let gate = self.gate(id);
         let _g = gate.lock().await;
         let verified = self.verify_locked(m, p).await;
@@ -707,8 +751,8 @@ impl Providers {
 
     /// Ends every CodeMCP use of the provider (tabs, chat sessions) and forgets the verification. The profile and the
     /// website's own sign-in are untouched.
-    pub async fn disconnect(&self, m: &Manager, id: &str) -> Result<Value, ProviderError> {
-        let p = provider(id).ok_or(ProviderError::Unknown)?;
+    pub async fn disconnect(&self, m: &Manager, id: &str) -> Result<Value, AccountError> {
+        let p = account(id).ok_or(AccountError::Unknown)?;
         let gate = self.gate(id);
         let _g = gate.lock().await;
         m.close_provider(p.id).await;
@@ -732,8 +776,8 @@ impl Providers {
         m: &Manager,
         profile_root: &std::path::Path,
         id: &str,
-    ) -> Result<Value, ProviderError> {
-        let p = provider(id).ok_or(ProviderError::Unknown)?;
+    ) -> Result<Value, AccountError> {
+        let p = account(id).ok_or(AccountError::Unknown)?;
         self.disconnect(m, id).await?;
         let gate = self.gate(id);
         let _g = gate.lock().await;
@@ -762,8 +806,8 @@ impl Providers {
 
 /// What to open a chat for.
 pub struct ChatSpec<'a> {
-    /// Provider id.
-    pub provider: &'a str,
+    /// Account id.
+    pub account: &'a str,
     /// Task the chat serves.
     pub agent_id: &'a str,
     /// Attempt of the task (a new attempt is a NEW conversation).
@@ -792,7 +836,7 @@ fn mode_evidence(v: &Value) -> (bool, bool, bool, String) {
     )
 }
 
-impl Providers {
+impl Accounts {
     fn chat_json(&self, c: &Chat, alive: bool) -> Value {
         let ready = alive && (c.mode_verified || c.regular_consent);
         json!({
@@ -816,8 +860,14 @@ impl Providers {
         m: &Manager,
         window: &str,
         spec: ChatSpec<'_>,
-    ) -> Result<Value, ProviderError> {
-        let p = provider(spec.provider).ok_or(ProviderError::Unknown)?;
+    ) -> Result<Value, AccountError> {
+        let p = account(spec.account).ok_or(AccountError::Unknown)?;
+        if !p.chat {
+            return Err(AccountError::NeedsUser(format!(
+                "{} has no interactive chat task; it only runs managed agents",
+                p.name
+            )));
+        }
         let gate = self.gate(p.id);
         let _g = gate.lock().await;
         self.sweep(m).await;
@@ -842,13 +892,13 @@ impl Providers {
         match self.effective(&rec, tab, now_ms()) {
             Status::ConnectedVerified | Status::UnknownStale => {}
             _ => {
-                return Err(ProviderError::NeedsUser(
-                    "awaiting_login: sign in to this provider first (Settings, Providers); a chat is only opened for a signed-in profile".to_owned(),
+                return Err(AccountError::NeedsUser(
+                    "awaiting_login: sign in to this account first (Control Center, Backends); a chat is only opened for a signed-in profile".to_owned(),
                 ));
             }
         }
         if tab && m.settings().backend == AdapterId::External {
-            return Err(ProviderError::NeedsUser(
+            return Err(AccountError::NeedsUser(
                 "the sign-in tab still uses this provider's profile; finish it (Done) before a chat can open".to_owned(),
             ));
         }
@@ -867,8 +917,8 @@ impl Providers {
                 url: Some(&self.chat_start(p)),
             })
             .await
-            .map_err(ProviderError::Browser)?;
-        let script = mode_script_for(p.id).ok_or(ProviderError::Unknown)?;
+            .map_err(AccountError::Browser)?;
+        let script = mode_script_for(p.id).ok_or(AccountError::Unknown)?;
         let seen = match m
             .observe(USER_OWNER, Some(spec.generation), &session.id, script)
             .await
@@ -876,7 +926,7 @@ impl Providers {
             Ok(v) => v,
             Err(e) => {
                 m.close(USER_OWNER, &session.id).await;
-                return Err(ProviderError::Browser(e));
+                return Err(AccountError::Browser(e));
             }
         };
         let (composer, login, privacy, personalization) = mode_evidence(&seen);
@@ -891,8 +941,8 @@ impl Providers {
                 r.last_error_code =
                     Some(if login { "login_screen" } else { "no_composer" }.to_owned());
             });
-            return Err(ProviderError::NeedsUser(
-                "awaiting_login: the provider shows its sign-in page; sign in again (Settings, Providers)".to_owned(),
+            return Err(AccountError::NeedsUser(
+                "awaiting_login: the provider shows its sign-in page; sign in again (Control Center, Backends)".to_owned(),
             ));
         }
         let now = now_ms();
@@ -930,7 +980,7 @@ impl Providers {
         agent_id: &str,
         attempt: i64,
         allow_regular: bool,
-    ) -> Result<Value, ProviderError> {
+    ) -> Result<Value, AccountError> {
         let key = chat_key(agent_id, attempt);
         let chat = self
             .chats
@@ -939,11 +989,11 @@ impl Providers {
             .get(&key)
             .cloned();
         let Some(mut c) = chat else {
-            return Err(ProviderError::NeedsUser(
+            return Err(AccountError::NeedsUser(
                 "there is no chat tab for this task attempt".to_owned(),
             ));
         };
-        let p = provider(c.provider).ok_or(ProviderError::Unknown)?;
+        let p = account(c.provider).ok_or(AccountError::Unknown)?;
         if !m.is_alive(&c.session) {
             self.chats
                 .lock()
@@ -951,14 +1001,14 @@ impl Providers {
                 .remove(&key);
             return Ok(self.chat_json(&c, false));
         }
-        let script = mode_script_for(p.id).ok_or(ProviderError::Unknown)?;
+        let script = mode_script_for(p.id).ok_or(AccountError::Unknown)?;
         let seen = m
             .observe(USER_OWNER, Some(c.generation), &c.session, script)
             .await
-            .map_err(ProviderError::Browser)?;
+            .map_err(AccountError::Browser)?;
         let (_, login, privacy, personalization) = mode_evidence(&seen);
         if login {
-            return Err(ProviderError::NeedsUser(
+            return Err(AccountError::NeedsUser(
                 "awaiting_login: the provider shows its sign-in page".to_owned(),
             ));
         }
@@ -1029,7 +1079,7 @@ impl Providers {
         json!({"chats": alive})
     }
 
-    fn chat_start(&self, p: &ProviderDef) -> String {
+    fn chat_start(&self, p: &AccountDef) -> String {
         self.overrides
             .get(p.id)
             .map_or_else(|| p.chat_url.to_owned(), |o| format!("{}/", o.0))
@@ -1041,27 +1091,24 @@ mod tests {
     use super::*;
 
     fn dir(tag: &str) -> PathBuf {
-        let d = std::env::temp_dir().join(format!("cm-providers-{tag}-{}", std::process::id()));
+        let d = std::env::temp_dir().join(format!("cm-accounts-{tag}-{}", std::process::id()));
         std::fs::create_dir_all(&d).unwrap();
         d
     }
 
     #[test]
-    fn evidence_needs_every_positive_sign_and_no_negative_one() {
+    fn evidence_needs_the_sites_own_proof_on_its_own_origin_and_no_challenge() {
         let ok = Evidence {
-            composer: true,
+            origin_ok: true,
+            signed_in: true,
+            known: true,
             login: false,
             challenge: false,
-            on_provider_host: true,
         };
         assert!(ok.authenticated());
         for e in [
             Evidence {
-                composer: false,
-                ..ok.clone()
-            },
-            Evidence {
-                login: true,
+                signed_in: false,
                 ..ok.clone()
             },
             Evidence {
@@ -1069,17 +1116,36 @@ mod tests {
                 ..ok.clone()
             },
             Evidence {
-                on_provider_host: false,
+                origin_ok: false,
                 ..ok.clone()
             },
         ] {
             assert!(!e.authenticated());
         }
+        let out = Evidence {
+            signed_in: false,
+            ..ok.clone()
+        };
+        assert_eq!(
+            out.reason(),
+            "login_screen",
+            "a definitive signed-out answer"
+        );
+        let unknown = Evidence {
+            signed_in: false,
+            known: false,
+            ..ok.clone()
+        };
+        assert_eq!(
+            unknown.reason(),
+            "no_composer",
+            "an unanswered proof proves nothing either way"
+        );
     }
 
     #[test]
     fn a_verification_ages_into_unknown_never_into_connected() {
-        let p = Providers::open(dir("ttl").join("providers.json"), 1000, HashMap::new());
+        let p = Accounts::open(dir("ttl").join("accounts.json"), 1000, HashMap::new());
         let mut r = AuthRecord::new("chatgpt-web", 0);
         r.status = Status::ConnectedVerified;
         r.last_verified_at = Some(10_000);
@@ -1102,38 +1168,31 @@ mod tests {
     }
 
     #[test]
-    fn a_state_saved_under_the_old_claude_id_loads_as_claude_web() {
-        let d = dir("legacy");
-        let path = d.join("providers.json");
-        std::fs::write(
-            &path,
-            r#"{"records":[{"provider":"claude-chat","adapter":"external","profileRef":"claude-chat","status":"connected_verified","lastVerifiedAt":7}]}"#,
-        )
-        .unwrap();
-        let p = Providers::open(path, DEFAULT_TTL_MS, HashMap::new());
-        let r = p.record("claude-web");
-        assert_eq!(r.status, Status::ConnectedVerified);
-        assert_eq!(r.last_verified_at, Some(7));
-        assert_eq!(r.profile_ref.as_deref(), Some("claude-web"));
-
-        let root = d.join("profiles");
-        std::fs::create_dir_all(root.join("auth/claude-chat")).unwrap();
-        std::fs::write(root.join("auth/claude-chat/Cookies"), "x").unwrap();
-        migrate_legacy_profiles(&root);
-        assert!(root.join("auth/claude-web/Cookies").exists());
-        assert!(!root.join("auth/claude-chat").exists());
-        // A profile that already exists under the new id is never replaced.
-        std::fs::create_dir_all(root.join("auth/claude-chat")).unwrap();
-        migrate_legacy_profiles(&root);
-        assert!(root.join("auth/claude-chat").exists());
-        assert!(root.join("auth/claude-web/Cookies").exists());
+    fn the_state_file_is_renamed_once_and_never_over_a_newer_one() {
+        let d = dir("migrate");
+        let old = d.join("providers.json");
+        let new = d.join("accounts.json");
+        std::fs::write(&old, r#"{"records":[{"provider":"claude-web","status":"connected_verified","lastVerifiedAt":7}]}"#).unwrap();
+        migrate_state_file(&d);
+        assert!(!old.exists() && new.exists());
+        let a = Accounts::open(new.clone(), DEFAULT_TTL_MS, HashMap::new());
+        assert_eq!(a.record("claude-web").last_verified_at, Some(7));
+        std::fs::write(&old, "stale").unwrap();
+        migrate_state_file(&d);
+        assert!(old.exists(), "an existing accounts.json is never replaced");
+        assert!(
+            std::fs::read_to_string(&new)
+                .unwrap()
+                .contains("claude-web")
+        );
+        let _ = std::fs::remove_dir_all(d);
     }
 
     #[test]
     fn records_persist_without_secrets_and_ignore_garbage() {
         let d = dir("store");
-        let path = d.join("providers.json");
-        let p = Providers::open(path.clone(), DEFAULT_TTL_MS, HashMap::new());
+        let path = d.join("accounts.json");
+        let p = Accounts::open(path.clone(), DEFAULT_TTL_MS, HashMap::new());
         p.update("claude-web", |r| {
             r.status = Status::ConnectedVerified;
             r.last_verified_at = Some(42);
@@ -1149,12 +1208,12 @@ mod tests {
                 "{forbidden}"
             );
         }
-        let again = Providers::open(path.clone(), DEFAULT_TTL_MS, HashMap::new());
+        let again = Accounts::open(path.clone(), DEFAULT_TTL_MS, HashMap::new());
         assert_eq!(again.record("claude-web").status, Status::ConnectedVerified);
         assert_eq!(again.record("claude-web").last_verified_at, Some(42));
         assert_eq!(again.record("chatgpt-web").status, Status::NotConnected);
         std::fs::write(&path, "{ not json").unwrap();
-        let broken = Providers::open(path.clone(), DEFAULT_TTL_MS, HashMap::new());
+        let broken = Accounts::open(path.clone(), DEFAULT_TTL_MS, HashMap::new());
         assert_eq!(
             broken.record("claude-web").status,
             Status::NotConnected,
@@ -1166,7 +1225,7 @@ mod tests {
         )
         .unwrap();
         assert_eq!(
-            Providers::open(path, DEFAULT_TTL_MS, HashMap::new())
+            Accounts::open(path, DEFAULT_TTL_MS, HashMap::new())
                 .records
                 .lock()
                 .unwrap()
@@ -1177,18 +1236,36 @@ mod tests {
     }
 
     #[test]
-    fn the_registry_names_both_providers_with_their_terms_verdict() {
-        assert_eq!(PROVIDERS.len(), 2);
-        for p in &PROVIDERS {
+    fn the_registry_names_every_web_backend_with_its_terms_verdict() {
+        assert_eq!(
+            ACCOUNTS.iter().map(|a| a.id).collect::<Vec<_>>(),
+            ["chatgpt-web", "claude-web", "gemini-web"]
+        );
+        for p in &ACCOUNTS {
             assert!(p.origin.starts_with("https://"));
             assert_eq!(p.unattended_grade, "blocked_by_terms", "{}", p.id);
             assert!(p.terms_reviewed.starts_with("2026-"));
             assert!(p.id.bytes().all(|b| b.is_ascii_lowercase() || b == b'-'));
+            let site = site_for(p.id, None).expect("every account has a site adapter");
+            assert_eq!(site.id(), p.id);
+            assert_eq!(site.origin(), p.origin, "{}: one origin per site", p.id);
+            assert!(p.login_url.starts_with(p.origin));
+            assert_eq!(
+                p.chat,
+                !p.chat_url.is_empty() && !p.privacy_mode.is_empty(),
+                "{}",
+                p.id
+            );
         }
-        assert!(
-            provider("claude-code-web").is_none(),
-            "Claude Web is not Claude Code on the web"
+        assert_eq!(
+            ACCOUNTS.iter().filter(|p| p.chat).count(),
+            2,
+            "Gemini Web is managed-only"
         );
-        assert_eq!(provider("claude-web").unwrap().origin, "https://claude.ai");
+        assert!(
+            account("claude-code-web").is_none() && account("claude-chat").is_none(),
+            "Claude Web is not Claude Code on the web, and the unreleased old id is gone"
+        );
+        assert_eq!(account("claude-web").unwrap().origin, "https://claude.ai");
     }
 }

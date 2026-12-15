@@ -43,7 +43,7 @@ Không tự khởi động installed browser: scan chỉ đọc file system, pro
 - **Nội dung không tin cậy:** snapshot/screenshot đánh dấu `[UNTRUSTED WEB CONTENT ...]` và `untrusted:true`. Prompt injection từ web chỉ được giảm nguy cơ bằng nhãn và approval, không thể ngăn hoàn toàn.
 - **Telemetry:** URL trong tool result bỏ query/fragment; audit chỉ lưu fingerprint argument; error không chứa nội dung trang, URL hoặc local path.
 
-## Provider tabs
+## Account tabs
 
 ChatGPT Web và Claude Web qua đường chat task thường do **người dùng thao tác**. CodeMCP chỉ đọc một vài boolean (composer/login form/challenge có đang hiện không, host) để báo privacy mode/sign-in status. Không trích xuất nội dung hội thoại. Xem [Chat tasks](chat-tasks-and-managed-agents.md) và [Điều khoản](../concepts/provider-terms.md).
 

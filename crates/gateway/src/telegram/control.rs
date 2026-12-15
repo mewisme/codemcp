@@ -27,7 +27,7 @@ fn name_of(op: &Control) -> &'static str {
 }
 
 async fn provider_name(ctx: &Ctx<'_>, id: &str) -> String {
-    let list = ctx.hub.telegram_providers().await;
+    let list = ctx.hub.telegram_accounts().await;
     list["providers"]
         .as_array()
         .into_iter()

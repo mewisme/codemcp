@@ -320,7 +320,7 @@ describe("selection, targets and forged messages", () => {
   it("fetches the managed facts for the page and for no other", () => {
     expect(topicsFor("managed")).toEqual(["managed"]);
     expect(topicsFor("managed.detail")).toEqual(["managed", "managedDetail"]);
-    expect(topicsFor("backends")).toEqual(["managed", "endpoints"]);
+    expect(topicsFor("backends")).toEqual(["managed", "endpoints", "accounts"]);
     for (const r of ROUTES.filter((x) => x !== "managed" && x !== "managed.detail" && x !== "backends")) expect(topicsFor(r), r).not.toContain("managed");
   });
 });
@@ -346,12 +346,10 @@ describe("the commands", () => {
 });
 
 describe("the navigation and the sidebar", () => {
-  it("adds one Managed Agents destination under Integrations, without a needs-you count", () => {
+  it("has no navigation entry of its own for managed agents: they are a tab of Agents, which stays current on that tab", () => {
     const nav = shellOf(on(), "overview").nav;
-    const item = nav[1]!.items.find((i) => i.route === "managed")!;
-    expect(item).toMatchObject({ label: "Managed Agents", icon: "robot", active: false });
-    expect(item.badge).toBeUndefined();
-    expect(shellOf(on(), "managed").nav.flatMap((g) => g.items).filter((i) => i.active).map((i) => i.route)).toEqual(["managed"]);
+    expect(nav[1]!.items.map((i) => i.route)).not.toContain("managed");
+    expect(shellOf(on(), "managed").nav.flatMap((g) => g.items).filter((i) => i.active).map((i) => i.route)).toEqual(["agents"]);
   });
   it("has no row before the gateway reported, then one row with the state and the running count", () => {
     expect(managedRow(state())).toBeUndefined();
