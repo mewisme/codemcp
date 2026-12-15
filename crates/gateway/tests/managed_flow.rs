@@ -37,8 +37,11 @@ async fn flow(
     opts.surface_timeout = Duration::from_secs(8);
     opts.submit_timeout = Duration::from_secs(3);
     let seams = codemcp_gateway::managed::Seams {
-        driver_origin: Some(fx.origin.clone()),
-        driver_options: Some(opts),
+        chatgpt: codemcp_gateway::managed::backends::chatgpt::Seams {
+            driver_origin: Some(fx.origin.clone()),
+            driver_options: Some(opts),
+            ..Default::default()
+        },
         policy: Some(policy),
         ..Default::default()
     };

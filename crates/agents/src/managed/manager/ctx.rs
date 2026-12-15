@@ -123,9 +123,46 @@ impl Ctx<'_> {
         Ok(usize::try_from(n).unwrap_or(usize::MAX))
     }
 
+    /// Capacity of a backend right now: the live resolver's answer, else what was stored.
+    pub(super) fn capacity_of(&self, backend: &BackendInfo) -> usize {
+        self.capacity
+            .as_ref()
+            .and_then(|f| f(&backend.id))
+            .unwrap_or(backend.capacity) as usize
+    }
+
     pub(super) fn has_capacity(&self, backend: &BackendInfo) -> Result<bool, ManagedError> {
         Ok(self.occupying(None)? < self.limits.max_total
-            && self.occupying(Some(&backend.id))? < backend.capacity as usize)
+            && self.occupying(Some(&backend.id))? < self.capacity_of(backend))
+    }
+
+    /// The first candidate of the agent with free capacity, searching in the owner's order from
+    /// `after` (exclusive; `None` starts at the first candidate) and wrapping around. When the
+    /// search starts after the backend the agent holds right now, that backend is the last
+    /// choice and counts as free (the agent itself occupies it).
+    pub(super) fn pick_candidate(
+        &self,
+        a: &AgentRow,
+        after: Option<usize>,
+    ) -> Result<Option<BackendInfo>, ManagedError> {
+        let n = a.candidates.len();
+        let first = after.map_or(0, |i| i + 1);
+        for step in 0..n {
+            let i = (first + step) % n;
+            let b = &a.candidates[i];
+            if after == Some(i) {
+                if self.capacity_of(b) > 0 {
+                    return Ok(Some(b.clone()));
+                }
+            } else if after.is_none() && self.has_capacity(b)? {
+                return Ok(Some(b.clone()));
+            } else if after.is_some() && self.occupying(Some(&b.id))? < self.capacity_of(b) {
+                // A retry moves between backends: the agent is already counted in the global
+                // total, so only the backend's own room matters.
+                return Ok(Some(b.clone()));
+            }
+        }
+        Ok(None)
     }
 
     /// Replace (or create) the attempt of an agent. The old attempt is fenced and the new row
@@ -154,6 +191,14 @@ impl Ctx<'_> {
         if follow_up.is_some() || a.attempt == 1 {
             a.turn_first_attempt = a.attempt;
         }
+        if follow_up.is_none() && a.attempt > a.turn_first_attempt && a.candidates.len() > 1 {
+            // A retry: move on to the next backend of the owner's order. Nothing is replayed on
+            // the backend that just failed unless it is the only one left with capacity.
+            let current = a.candidates.iter().position(|b| b.id == a.backend.id);
+            if let Some(next) = self.pick_candidate(a, current)? {
+                a.backend = next;
+            }
+        }
         let claim_secret = random_secret()?;
         let deadline = self.now + RecoveryPolicy::ms(self.policy.claim_deadline);
         insert_attempt(
@@ -163,6 +208,7 @@ impl Ctx<'_> {
             &sha256_hex(&claim_secret),
             deadline,
             self.now,
+            &a.backend.id,
         )?;
         a.last_activity_ms = self.now;
         let retry = a.attempt > a.turn_first_attempt;
@@ -272,7 +318,8 @@ impl Ctx<'_> {
     pub(super) fn drain_queue(&mut self) -> Result<(), ManagedError> {
         let queued = load_agents(self.conn(), "WHERE state = 'queued' ORDER BY rowid", &[])?;
         for mut a in queued {
-            if self.has_capacity(&a.backend)? {
+            if let Some(b) = self.pick_candidate(&a, None)? {
+                a.backend = b;
                 self.start_attempt(&mut a, None)?;
             }
         }

@@ -10,7 +10,8 @@ use codemcp_browser::chatgpt::{
     TurnRequest, TurnResult, TurnState,
 };
 use codemcp_gateway::http::Principal;
-use codemcp_gateway::managed::{AttemptDriver, AttemptSeam, Seams};
+use codemcp_gateway::managed::Seams;
+use codemcp_gateway::managed::backends::chatgpt::{self, AttemptDriver, AttemptSeam};
 use codemcp_gateway::run::{Running, StartOptions, start_with};
 use serde_json::{Value, json};
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
@@ -497,7 +498,10 @@ impl ScriptedSeam {
 
     pub fn seams(&self, policy: RecoveryPolicy) -> Seams {
         Seams {
-            attempt: Some(Arc::new(self.clone())),
+            chatgpt: chatgpt::Seams {
+                attempt: Some(Arc::new(self.clone())),
+                ..chatgpt::Seams::default()
+            },
             policy: Some(policy),
             ..Seams::default()
         }

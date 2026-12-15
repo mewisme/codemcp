@@ -1,10 +1,11 @@
-//! Owner configuration of managed ChatGPT Web agents: non-secret, atomically written, validated on every change.
+//! Owner configuration of the managed ChatGPT Web backend (`managed/backends/chatgpt-web.json`): non-secret, atomically
+//! written, validated on every change.
 
-use codemcp_agents::managed::FanoutMode;
+use crate::managed::config::{ConfigError, write_json_atomic};
 use serde_json::{Value, json};
 use std::path::{Component, Path, PathBuf};
 
-/// Hard ceiling of agents running at once.
+/// Hard ceiling of agents of this backend running at once.
 pub const MAX_AGENTS_LIMIT: usize = 4;
 /// Default time the runtime keeps the tab after a completion, so the model's final message can finish rendering.
 pub const DEFAULT_RESPONSE_GRACE_MS: u64 = 8_000;
@@ -13,7 +14,7 @@ pub const DEFAULT_NO_COMPLETION_GRACE_MS: u64 = 30_000;
 
 /// The settings. `connector_name` is the name of the owner's connector as ChatGPT shows it; it has no default.
 #[derive(Debug, Clone, PartialEq, Eq)]
-pub struct ManagedConfig {
+pub struct ChatGptConfig {
     /// Managed ChatGPT Web agents are on (the owner acknowledged the terms-of-service risk).
     pub enabled: bool,
     /// When the owner acknowledged the risk, epoch ms.
@@ -34,11 +35,9 @@ pub struct ManagedConfig {
     pub user_data_dir: Option<String>,
     /// Absolute path of the browser program (installed adapter only; default: the first installed browser).
     pub chrome_path: Option<String>,
-    /// How eagerly the advisory `agent_fanout` tool suggests splitting work across children.
-    pub fanout_mode: FanoutMode,
 }
 
-impl Default for ManagedConfig {
+impl Default for ChatGptConfig {
     fn default() -> Self {
         Self {
             enabled: false,
@@ -51,20 +50,15 @@ impl Default for ManagedConfig {
             no_completion_grace_ms: DEFAULT_NO_COMPLETION_GRACE_MS,
             user_data_dir: None,
             chrome_path: None,
-            fanout_mode: FanoutMode::Auto,
         }
     }
 }
-
-/// A rejected setting, in words for the owner.
-#[derive(Debug, PartialEq, Eq)]
-pub struct ConfigError(pub String);
 
 fn bad<T>(m: &str) -> Result<T, ConfigError> {
     Err(ConfigError(m.to_owned()))
 }
 
-impl ManagedConfig {
+impl ChatGptConfig {
     /// The file shape (camelCase, no secrets).
     pub fn to_json(&self) -> Value {
         json!({
@@ -78,7 +72,6 @@ impl ManagedConfig {
             "noCompletionGraceMs": self.no_completion_grace_ms,
             "userDataDir": self.user_data_dir,
             "chromePath": self.chrome_path,
-            "fanoutMode": self.fanout_mode.as_str(),
         })
     }
 
@@ -109,12 +102,7 @@ impl ManagedConfig {
 
     /// Writes the file atomically (temporary file, then rename).
     pub fn save(&self, path: &Path) -> std::io::Result<()> {
-        if let Some(dir) = path.parent() {
-            std::fs::create_dir_all(dir)?;
-        }
-        let tmp = path.with_extension("json.tmp");
-        std::fs::write(&tmp, serde_json::to_string_pretty(&self.to_json())?)?;
-        std::fs::rename(&tmp, path)
+        write_json_atomic(path, &self.to_json())
     }
 
     /// A copy with the fields of `patch` applied and validated. Enabling needs `acknowledgeTerms: true`.
@@ -136,15 +124,8 @@ impl ManagedConfig {
                     | "noCompletionGraceMs"
                     | "userDataDir"
                     | "chromePath"
-                    | "fanoutMode"
             ) {
                 return bad("unknown setting");
-            }
-        }
-        if let Some(v) = p.get("fanoutMode") {
-            match v.as_str().and_then(FanoutMode::parse) {
-                Some(m) => c.fanout_mode = m,
-                None => return bad("fanoutMode must be off, auto, conservative or aggressive"),
             }
         }
         if let Some(v) = p.get("connectorName") {
@@ -423,7 +404,7 @@ mod tests {
 
     #[test]
     fn enabling_needs_the_acknowledgement_and_unknown_keys_are_refused() {
-        let c = ManagedConfig::default();
+        let c = ChatGptConfig::default();
         assert!(c.apply(&json!({"enabled": true})).is_err());
         let on = c
             .apply(&json!({"enabled": true, "acknowledgeTerms": true}))
@@ -441,15 +422,15 @@ mod tests {
         let dir = std::env::temp_dir().join(format!("cm-mcfg-{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&dir);
         let file = dir.join("config.json");
-        let mut c = ManagedConfig {
+        let mut c = ChatGptConfig {
             enabled: true,
-            ..ManagedConfig::default()
+            ..ChatGptConfig::default()
         };
         c.save(&file).unwrap();
-        assert!(!ManagedConfig::load(&file).enabled);
+        assert!(!ChatGptConfig::load(&file).enabled);
         c.terms_acknowledged_ms = Some(5);
         c.save(&file).unwrap();
-        assert!(ManagedConfig::load(&file).enabled);
+        assert!(ChatGptConfig::load(&file).enabled);
         let _ = std::fs::remove_dir_all(&dir);
     }
 

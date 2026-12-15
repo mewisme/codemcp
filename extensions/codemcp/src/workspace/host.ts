@@ -5,6 +5,7 @@ import {
   type WorkspaceRoot,
 } from "@codemcp/protocol";
 import { CATALOG, type MemoryHandle, type ToolCtx } from "./catalog.js";
+import { assertPathClass, confineToolCtx } from "./pathpolicy.js";
 import type { AgentEngineHandle } from "./native.js";
 import { ContextCache, buildContext, type SourceId } from "./context.js";
 import { discoverSkills } from "./skills.js";
@@ -524,6 +525,8 @@ export class WorkspaceHost {
     if (env.tool !== "workspace_info" && !entry) throw new ProtocolError("UnsupportedCapability", "tool is not available");
     const category: Category = env.tool === "workspace_info" ? "read" : entry!.category;
     if (category !== env.category) throw new ProtocolError("InvalidRequest", "category does not match the tool");
+    // A path policy confines only tools that declare it; everything else (and any tool without a class) is refused before it runs.
+    assertPathClass(env.tool, entry === undefined ? "pure" : entry.pathClass, env);
     // Declared capability: only workspace_info works in an untrusted workspace.
     if (env.tool !== "workspace_info" && !this.deps.facts.isTrusted()) throw new ProtocolError("UntrustedWorkspace", "this workspace is not trusted; file, search, Git and command tools are disabled");
     // A call made by the code of an eval cell: its parent must be an eval call that runs here for the same window, workspace,
@@ -564,7 +567,8 @@ export class WorkspaceHost {
   private toolCtx(signal: AbortSignal, env?: ExecutionEnvelope): ToolCtx {
     const roots = this.deps.facts.workspaceRoots();
     const editor = env === undefined ? this.deps.editor : journalled(this.deps.editor, this.deps.files, roots, this.changes, env, () => this.leaseIs(env));
-    return { artifacts: this.artifacts, execLog: this.execLog, changes: this.changes, drafts: this.drafts, files: this.deps.files, editor, roots, signal, memory: (id) => this.deps.memory(id), agents: (id) => this.deps.agents.open(id), context: this.cache, home: this.deps.home, regex: this.deps.native.api ? (p, ci) => new this.deps.native.api!.RegexSearch(p, ci) : undefined, ast: astOf(this.deps.native.api, this.parseCache()), edit: editOf(this.deps.native.api), minimize: minimizeOf(this.deps.native.api), proposals: this.proposals, processes: this.processes, shellWorker: this.deps.shellWorker, shellSessions: this.shellSessions, commitPlans: this.commitPlans, reviews: this.reviews, experiments: this.experiments, isolation: isolationOf(this.deps.native.api), scratch: this.deps.scratch, vcs: vcsOf(this.deps.native.api), grammarFetch: this.deps.grammarFetch, debug: this.debug, eval: this.deps.eval, assets: this.deps.assets, leaseIs: (e) => this.leaseIs(e), workspaceInfo: (e) => this.workspaceInfo(e), hostStatus: () => ({ trusted: this.deps.facts.isTrusted(), remoteName: this.deps.facts.remoteName, rows: hostCapabilities({ native: this.deps.native, trusted: this.deps.facts.isTrusted(), remoteName: this.deps.facts.remoteName, artifactsEnabled: this.deps.scratch !== undefined }) }) };
+    const ctx: ToolCtx = { artifacts: this.artifacts, execLog: this.execLog, changes: this.changes, drafts: this.drafts, files: this.deps.files, editor, roots, signal, memory: (id) => this.deps.memory(id), agents: (id) => this.deps.agents.open(id), context: this.cache, home: this.deps.home, regex: this.deps.native.api ? (p, ci) => new this.deps.native.api!.RegexSearch(p, ci) : undefined, ast: astOf(this.deps.native.api, this.parseCache()), edit: editOf(this.deps.native.api), minimize: minimizeOf(this.deps.native.api), proposals: this.proposals, processes: this.processes, shellWorker: this.deps.shellWorker, shellSessions: this.shellSessions, commitPlans: this.commitPlans, reviews: this.reviews, experiments: this.experiments, isolation: isolationOf(this.deps.native.api), scratch: this.deps.scratch, vcs: vcsOf(this.deps.native.api), grammarFetch: this.deps.grammarFetch, debug: this.debug, eval: this.deps.eval, assets: this.deps.assets, leaseIs: (e) => this.leaseIs(e), workspaceInfo: (e) => this.workspaceInfo(e), hostStatus: () => ({ trusted: this.deps.facts.isTrusted(), remoteName: this.deps.facts.remoteName, rows: hostCapabilities({ native: this.deps.native, trusted: this.deps.facts.isTrusted(), remoteName: this.deps.facts.remoteName, artifactsEnabled: this.deps.scratch !== undefined }) }) };
+    return env === undefined ? ctx : confineToolCtx(ctx, env, this.deps.native.api?.PathPolicy, this.deps.facts.platform);
   }
 
   /** The activation's parse cache (created on first use; dropped with the activation). Never shared across activations. */

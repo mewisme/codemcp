@@ -119,8 +119,25 @@ pub async fn start_with(cfg: Config, options: StartOptions) -> Result<Running, S
     if held {
         hub.start_holder_grace();
     }
+    // The managed agent backends: the settings of the single-backend layout move to ChatGPT Web once, then each
+    // backend loads its own. A backend that is not registered here does not exist for the runtime.
+    let managed_dir = cfg.state_dir.join("managed");
+    let _ = std::fs::create_dir_all(&managed_dir);
+    let _ = crate::managed::config::migrate_v1(
+        &managed_dir,
+        crate::managed::backends::chatgpt::BACKEND_ID,
+    );
+    let mut backends = crate::managed::backends::BackendRegistry::new();
+    backends.register(crate::managed::backends::chatgpt::ChatGptBackend::open(
+        Arc::downgrade(&hub),
+        &managed_dir,
+        options.managed.chatgpt,
+    ));
+    for extra in options.managed.extra {
+        backends.register(extra);
+    }
     let managed =
-        crate::managed::ManagedRuntime::open(Arc::downgrade(&hub), &cfg.state_dir, options.managed);
+        crate::managed::ManagedRuntime::open(&cfg.state_dir, backends, options.managed.policy);
     hub.set_managed(Arc::clone(&managed));
     let ticker = managed.start();
     let accept = tokio::spawn(accept_loop(Arc::clone(&hub), listener));

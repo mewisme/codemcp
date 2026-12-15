@@ -12,17 +12,19 @@ use super::model::{
     ReasoningEntry, SessionKey, allowed_transition, normalize_scopes, random_secret, sha256_hex,
 };
 use super::policy::{Limits, RecoveryPolicy};
+use super::routing::{AgentPolicy, AttemptUsage, CapacityFn, Route};
 use super::store::{
-    AgentRow, AttemptRow, Store, fence_live_attempts, find_attempt_by_session, find_tombstone,
-    insert_agent, insert_attempt, load_agent, load_agents, load_attempt, load_attempts, load_facts,
-    prune, push_fact, record_event, save_agent,
+    AgentRow, AttemptRow, Store, add_attempt_usage, fence_live_attempts, find_attempt_by_session,
+    find_tombstone, insert_agent, insert_attempt, load_agent, load_agents, load_attempt,
+    load_attempt_usage, load_attempts, load_facts, prune, push_fact, record_event, save_agent,
+    set_attempt_route,
 };
 use codemcp_protocol::Category;
 use rusqlite::{Connection, OptionalExtension, Transaction, TransactionBehavior, params};
 use serde_json::{Value, json};
 use std::collections::{HashMap, HashSet};
 use std::sync::atomic::{AtomicI64, Ordering};
-use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
+use std::sync::{Arc, Mutex, MutexGuard, PoisonError, RwLock};
 use std::time::Duration;
 use tokio::sync::Notify;
 
@@ -221,6 +223,8 @@ pub struct ChildAuthority {
     pub parent_controller: String,
     /// Backend id.
     pub backend: String,
+    /// Restrictions beyond the scopes (tools and paths); `None` when the agent has none.
+    pub policy: Option<AgentPolicy>,
 }
 
 /// Input of [`Manager::spawn`].
@@ -237,10 +241,16 @@ pub struct SpawnRequest {
     /// The MCP session of the caller that spawns the agent. A claim from exactly this session
     /// is rejected: a parent can never become its own child.
     pub parent_session: Option<SessionKey>,
-    /// Backend to run on.
+    /// Preferred backend: the first candidate.
     pub backend: BackendInfo,
+    /// Further backends, in order. A retry after a failed attempt moves to the next candidate
+    /// that has capacity, wrapping around; every attempt runs on exactly one backend.
+    pub fallbacks: Vec<BackendInfo>,
     /// Authority ceiling of the child.
     pub scopes: Vec<Category>,
+    /// Extra restrictions (tools, paths), fixed for the life of the agent. A child agent's
+    /// effective policy is this one narrowed by its parent's.
+    pub policy: Option<AgentPolicy>,
     /// The task (<= 16 KiB).
     pub task_prompt: String,
     /// Same key from the same controller returns the same agent.
@@ -383,6 +393,7 @@ struct Ctx<'a> {
     now: i64,
     policy: &'a RecoveryPolicy,
     limits: &'a Limits,
+    capacity: Option<CapacityFn>,
     mem: &'a mut Mem,
     effects: Vec<Effect>,
 }
@@ -408,6 +419,7 @@ pub struct Manager {
     policy: RecoveryPolicy,
     limits: Limits,
     notify: Arc<Notify>,
+    capacity: RwLock<Option<CapacityFn>>,
 }
 
 impl Manager {
@@ -430,6 +442,7 @@ impl Manager {
             policy,
             limits,
             notify: Arc::new(Notify::new()),
+            capacity: RwLock::new(None),
         };
         m.run(false, |c| prune(c.tx, c.now).map_err(ManagedError::from))?;
         Ok(m)
@@ -443,6 +456,17 @@ impl Manager {
     /// The limits in force.
     pub fn limits(&self) -> &Limits {
         &self.limits
+    }
+
+    /// Install the live capacity lookup. From then on a backend's capacity is whatever the
+    /// resolver says (falling back to the capacity stored with the agent when it answers `None`),
+    /// so queued agents follow a backend that was disabled or resized after they were admitted.
+    pub fn set_capacity_resolver(&self, f: CapacityFn) {
+        *self
+            .capacity
+            .write()
+            .unwrap_or_else(PoisonError::into_inner) = Some(f);
+        self.notify.notify_waiters();
     }
 
     /// Fired after every committed change; a long poll waits on it (create `notified()` before
@@ -470,6 +494,11 @@ impl Manager {
             now,
             policy: &self.policy,
             limits: &self.limits,
+            capacity: self
+                .capacity
+                .read()
+                .unwrap_or_else(PoisonError::into_inner)
+                .clone(),
             mem,
             effects: Vec::new(),
         };

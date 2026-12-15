@@ -488,7 +488,12 @@ export async function changesList(a: Record<string, unknown>, c: ToolCtx, env: E
     id: typeof a["id"] === "string" ? a["id"] : undefined,
     limit: clip(a["limit"], 20, 100),
   });
-  const rows = recs.map((r) => ({
+  // Under a path policy a record shows only files the agent may read, and a record with none (a command ran) is not shown at all.
+  const visible = c.paths === undefined ? recs : recs.flatMap((r) => {
+    const files = r.files.filter((f) => c.paths!.allows("read", f.root, f.path.split("/")));
+    return files.length === 0 ? [] : [{ ...r, files }];
+  });
+  const rows = visible.map((r) => ({
     id: r.id, operationId: r.operationId, tool: r.tool, at: r.at, evidence: r.evidence, state: r.state, generation: r.generation,
     agent: r.owner.agentId !== undefined ? { agentId: r.owner.agentId, attempt: r.owner.attempt ?? null } : null,
     files: r.files,

@@ -1,4 +1,5 @@
 import { existsSync, mkdirSync, readdirSync, renameSync, statSync, unlinkSync, writeFileSync } from "node:fs";
+import type { PathMatcherFactory } from "./pathpolicy.js";
 import { createHash } from "node:crypto";
 import { readFileSync } from "node:fs";
 import { join } from "node:path";
@@ -36,6 +37,8 @@ export interface NativeApi {
   AstCache?: new (maxEntries: number, maxBytes: number) => AstCacheHandle;
   RegexSearch: new (pattern: string, caseInsensitive: boolean) => { scan(text: string, max: number): string };
   AgentEngine: new (path: string, identity: string) => AgentEngineHandle;
+  /** Matcher of an agent's path policy (absent in an older native module: a call that carries a policy is refused). */
+  PathPolicy?: PathMatcherFactory;
   MemoryStore: new (path: string, identity: string) => { call(method: string, argsJson: string, principal: string): string; close(): void };
 }
 

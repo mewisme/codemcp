@@ -2,12 +2,13 @@
 
 use super::journal::{FactKind, JOURNAL_FACTS, JournalEntry};
 use super::model::{AgentState, BackendInfo, Completion, ReasoningEntry, parse_scopes, scopes_csv};
+use super::routing::{AgentPolicy, AttemptUsage, Route};
 use codemcp_protocol::Category;
 use rusqlite::{Connection, OptionalExtension, Row, Transaction, named_params, params};
 use std::path::Path;
 
 /// Highest schema version this build understands.
-pub const SCHEMA_VERSION: i64 = 1;
+pub const SCHEMA_VERSION: i64 = 2;
 /// Terminal agents kept.
 pub const KEEP_TERMINAL: usize = 200;
 /// Longest retention of a terminal agent.
@@ -114,8 +115,23 @@ CREATE INDEX journal_agent ON journal(agent_id, id);
     tombstones_sql!()
 );
 
+/// Version 2: the candidate backends and the policy of an agent, the backend and route of an
+/// attempt, and the usage an attempt accumulated.
+pub const SCHEMA_V2: &str = "
+ALTER TABLE agents ADD COLUMN candidates_json TEXT NOT NULL DEFAULT '[]';
+ALTER TABLE agents ADD COLUMN policy_json TEXT;
+ALTER TABLE attempts ADD COLUMN backend_id TEXT;
+ALTER TABLE attempts ADD COLUMN route_json TEXT;
+CREATE TABLE attempt_usage (
+    agent_id TEXT NOT NULL REFERENCES agents(id) ON DELETE CASCADE,
+    attempt INTEGER NOT NULL,
+    usage_json TEXT NOT NULL,
+    PRIMARY KEY (agent_id, attempt)
+);
+";
+
 /// Migration `n` (1-based) upgrades a database from version `n-1`.
-const MIGRATIONS: [&str; 1] = [SCHEMA_V1];
+const MIGRATIONS: [&str; 2] = [SCHEMA_V1, SCHEMA_V2];
 
 /// Why the store could not be opened or used.
 #[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]
@@ -225,6 +241,10 @@ pub(crate) struct AgentRow {
     pub fence_next: Option<String>,
     pub parent_session_hash: Option<String>,
     pub completion_history: Vec<Completion>,
+    /// Backends this agent may run on, in the owner's order; `backend` is always one of them.
+    pub candidates: Vec<BackendInfo>,
+    /// Extra restrictions beyond the scopes; fixed at spawn.
+    pub policy: Option<AgentPolicy>,
 }
 
 /// A persisted attempt.
@@ -238,6 +258,8 @@ pub(crate) struct AttemptRow {
     pub state: String,
     pub started_ms: i64,
     pub resource_json: Option<String>,
+    pub backend_id: Option<String>,
+    pub route: Option<Route>,
 }
 
 const AGENT_COLS: &str = "id, parent_id, root_id, depth, controller, backend_json, \
@@ -245,10 +267,10 @@ const AGENT_COLS: &str = "id, parent_id, root_id, depth, controller, backend_jso
     state, revision, attempt, max_attempts, turn, turn_first_attempt, created_ms, updated_ms, \
     state_since_ms, last_activity_ms, last_completed_response_ms, status_reason, idempotency_key, \
     completion_json, checkpoint, checkpoint_rev, reasoning_json, backoff_until_ms, fence_next, \
-    parent_session_hash, completion_history_json";
+    parent_session_hash, completion_history_json, candidates_json, policy_json";
 
 const ATTEMPT_COLS: &str = "agent_id, attempt, claim_hash, claim_expires_ms, claimed_ms, state, \
-    started_ms, resource_json";
+    started_ms, resource_json, backend_id, route_json";
 
 fn bad() -> rusqlite::Error {
     rusqlite::Error::InvalidQuery
@@ -261,13 +283,21 @@ fn agent_from_row(r: &Row<'_>) -> rusqlite::Result<AgentRow> {
     let completion_json: Option<String> = r.get(26)?;
     let reasoning_json: String = r.get(29)?;
     let history_json: String = r.get(33)?;
+    let candidates_json: String = r.get(34)?;
+    let policy_json: Option<String> = r.get(35)?;
+    let backend: BackendInfo = serde_json::from_str(&backend_json).map_err(|_| bad())?;
+    let mut candidates: Vec<BackendInfo> =
+        serde_json::from_str(&candidates_json).map_err(|_| bad())?;
+    if candidates.is_empty() {
+        candidates.push(backend.clone());
+    }
     Ok(AgentRow {
         id: r.get(0)?,
         parent_id: r.get(1)?,
         root_id: r.get(2)?,
         depth: r.get(3)?,
         controller: r.get(4)?,
-        backend: serde_json::from_str(&backend_json).map_err(|_| bad())?,
+        backend,
         workspace_identity: r.get(6)?,
         generation: r.get(7)?,
         scopes: parse_scopes(&scopes).ok_or_else(bad)?,
@@ -299,10 +329,16 @@ fn agent_from_row(r: &Row<'_>) -> rusqlite::Result<AgentRow> {
         fence_next: r.get(31)?,
         parent_session_hash: r.get(32)?,
         completion_history: serde_json::from_str(&history_json).map_err(|_| bad())?,
+        candidates,
+        policy: match policy_json {
+            Some(j) => Some(serde_json::from_str(&j).map_err(|_| bad())?),
+            None => None,
+        },
     })
 }
 
 fn attempt_from_row(r: &Row<'_>) -> rusqlite::Result<AttemptRow> {
+    let route_json: Option<String> = r.get(9)?;
     Ok(AttemptRow {
         agent_id: r.get(0)?,
         attempt: r.get(1)?,
@@ -312,6 +348,11 @@ fn attempt_from_row(r: &Row<'_>) -> rusqlite::Result<AttemptRow> {
         state: r.get(5)?,
         started_ms: r.get(6)?,
         resource_json: r.get(7)?,
+        backend_id: r.get(8)?,
+        route: match route_json {
+            Some(j) => Some(serde_json::from_str(&j).map_err(|_| bad())?),
+            None => None,
+        },
     })
 }
 
@@ -336,15 +377,21 @@ pub(crate) fn load_agents(
 
 pub(crate) fn insert_agent(tx: &Transaction<'_>, a: &AgentRow) -> rusqlite::Result<()> {
     let backend_json = serde_json::to_string(&a.backend).map_err(|_| bad())?;
+    let candidates_json = serde_json::to_string(&a.candidates).map_err(|_| bad())?;
+    let policy_json = match &a.policy {
+        Some(p) => Some(serde_json::to_string(p).map_err(|_| bad())?),
+        None => None,
+    };
     tx.execute(
         "INSERT INTO agents (id, parent_id, root_id, depth, controller, backend_id, backend_json,
             workspace_identity, generation, scopes, task_prompt_hash, task_prompt, turn_message,
             summary, state, revision, attempt, max_attempts, turn, turn_first_attempt, created_ms,
-            updated_ms, state_since_ms, last_activity_ms, idempotency_key, parent_session_hash)
+            updated_ms, state_since_ms, last_activity_ms, idempotency_key, parent_session_hash,
+            candidates_json, policy_json)
          VALUES (:id, :parent_id, :root_id, :depth, :controller, :backend_id, :backend_json,
             :workspace, :generation, :scopes, :hash, :prompt, :turn_message, :summary, :state,
             :revision, :attempt, :max_attempts, :turn, :turn_first, :created, :updated, :since,
-            :activity, :idem, :parent_session)",
+            :activity, :idem, :parent_session, :candidates, :policy)",
         named_params! {
             ":id": a.id, ":parent_id": a.parent_id, ":root_id": a.root_id, ":depth": a.depth,
             ":controller": a.controller, ":backend_id": a.backend.id, ":backend_json": backend_json,
@@ -356,6 +403,7 @@ pub(crate) fn insert_agent(tx: &Transaction<'_>, a: &AgentRow) -> rusqlite::Resu
             ":created": a.created_ms, ":updated": a.updated_ms, ":since": a.state_since_ms,
             ":activity": a.last_activity_ms, ":idem": a.idempotency_key,
             ":parent_session": a.parent_session_hash,
+            ":candidates": candidates_json, ":policy": policy_json,
         },
     )?;
     Ok(())
@@ -371,8 +419,10 @@ pub(crate) fn save_agent(tx: &Transaction<'_>, a: &mut AgentRow, now: i64) -> ru
     };
     let reasoning = serde_json::to_string(&a.reasoning).map_err(|_| bad())?;
     let history = serde_json::to_string(&a.completion_history).map_err(|_| bad())?;
+    let backend_json = serde_json::to_string(&a.backend).map_err(|_| bad())?;
     tx.execute(
-        "UPDATE agents SET turn_message = :turn_message, state = :state, revision = :revision,
+        "UPDATE agents SET backend_id = :backend_id, backend_json = :backend_json,
+            turn_message = :turn_message, state = :state, revision = :revision,
             attempt = :attempt, turn = :turn, turn_first_attempt = :turn_first,
             updated_ms = :updated, state_since_ms = :since, last_activity_ms = :activity,
             last_completed_response_ms = :last_resp, status_reason = :reason,
@@ -389,6 +439,7 @@ pub(crate) fn save_agent(tx: &Transaction<'_>, a: &mut AgentRow, now: i64) -> ru
             ":completion": completion, ":checkpoint": a.checkpoint, ":cp_rev": a.checkpoint_rev,
             ":reasoning": reasoning, ":backoff": a.backoff_until_ms,
             ":fence_next": a.fence_next, ":history": history,
+            ":backend_id": a.backend.id, ":backend_json": backend_json,
         },
     )?;
     Ok(())
@@ -438,11 +489,71 @@ pub(crate) fn insert_attempt(
     claim_hash: &str,
     claim_expires_ms: i64,
     started_ms: i64,
+    backend_id: &str,
 ) -> rusqlite::Result<()> {
     tx.execute(
-        "INSERT INTO attempts (agent_id, attempt, claim_hash, claim_expires_ms, state, started_ms)
-         VALUES (?1, ?2, ?3, ?4, 'issued', ?5)",
-        params![agent_id, attempt, claim_hash, claim_expires_ms, started_ms],
+        "INSERT INTO attempts (agent_id, attempt, claim_hash, claim_expires_ms, state, started_ms,
+            backend_id)
+         VALUES (?1, ?2, ?3, ?4, 'issued', ?5, ?6)",
+        params![
+            agent_id,
+            attempt,
+            claim_hash,
+            claim_expires_ms,
+            started_ms,
+            backend_id
+        ],
+    )?;
+    Ok(())
+}
+
+/// Record where an attempt ran. `false` when the attempt does not exist.
+pub(crate) fn set_attempt_route(
+    tx: &Transaction<'_>,
+    agent_id: &str,
+    attempt: i64,
+    route: &Route,
+) -> rusqlite::Result<bool> {
+    let json = serde_json::to_string(route).map_err(|_| bad())?;
+    Ok(tx.execute(
+        "UPDATE attempts SET route_json = ?3 WHERE agent_id = ?1 AND attempt = ?2",
+        params![agent_id, attempt, json],
+    )? > 0)
+}
+
+/// Usage accumulated by an attempt (zero when none was reported).
+pub(crate) fn load_attempt_usage(
+    conn: &Connection,
+    agent_id: &str,
+    attempt: i64,
+) -> rusqlite::Result<AttemptUsage> {
+    let json: Option<String> = conn
+        .query_row(
+            "SELECT usage_json FROM attempt_usage WHERE agent_id = ?1 AND attempt = ?2",
+            params![agent_id, attempt],
+            |r| r.get(0),
+        )
+        .optional()?;
+    match json {
+        Some(j) => serde_json::from_str(&j).map_err(|_| bad()),
+        None => Ok(AttemptUsage::default()),
+    }
+}
+
+/// Add a usage report to an attempt.
+pub(crate) fn add_attempt_usage(
+    tx: &Transaction<'_>,
+    agent_id: &str,
+    attempt: i64,
+    usage: &AttemptUsage,
+) -> rusqlite::Result<()> {
+    let mut total = load_attempt_usage(tx, agent_id, attempt)?;
+    total.add(usage);
+    let json = serde_json::to_string(&total).map_err(|_| bad())?;
+    tx.execute(
+        "INSERT INTO attempt_usage (agent_id, attempt, usage_json) VALUES (?1, ?2, ?3)
+         ON CONFLICT(agent_id, attempt) DO UPDATE SET usage_json = excluded.usage_json",
+        params![agent_id, attempt, json],
     )?;
     Ok(())
 }

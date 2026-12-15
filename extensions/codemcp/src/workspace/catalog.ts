@@ -33,6 +33,7 @@ import { evalInterrupt, evalReset, evalRun, evalSessions, evalStatus } from "./e
 import type { EvalManager } from "./eval/manager.js";
 import type { AssetManager } from "./assets/index.js";
 import type { HostStatus } from "./help.js";
+import { PATH_DENIED, assertPathClass, type PathClass, type PathFilter } from "./pathpolicy.js";
 
 /** One workspace's private memory database (the NAPI MemoryStore). */
 export interface MemoryHandle {
@@ -100,6 +101,8 @@ export interface ToolCtx {
   leaseIs?: ((env: ExecutionEnvelope) => boolean) | undefined;
   /** What this host can do right now (trust, native features), for the dynamic help status page; read-only, grants nothing. */
   hostStatus?: (() => HostStatus) | undefined;
+  /** Present only when the call carries a path policy: what tools that filter their own output (Git, change records) must apply. Files and editor are already confined. */
+  paths?: PathFilter | undefined;
   /** The facts `workspace_info` reports for an activation, for the `codemcp://workspace/info` resource. */
   workspaceInfo?: ((env: ExecutionEnvelope) => ToolResult) | undefined;
 }
@@ -284,19 +287,48 @@ async function codeActions(a: Args, c: ToolCtx): Promise<ToolResult> {
   return result({ path: t.rel, root: t.rootIndex, count: Math.min(items.length, max), truncated: items.length > max, actions: items.slice(0, max) });
 }
 
+/** A path Git reported, as a file or directory entry the policy lets the agent read (names Git cannot express as a plain relative path are not shown). */
+function readableName(paths: PathFilter, root: number, name: string): boolean {
+  let segs: string[];
+  try {
+    segs = splitRelative(name.replace(/\/$/, ""));
+  } catch {
+    return false;
+  }
+  return name.endsWith("/") ? paths.mayDescend("read", root, segs) : paths.allows("read", root, segs);
+}
+
 async function gitTool(a: Args, c: ToolCtx, op: "status" | "diff" | "log"): Promise<ToolResult> {
   const cwd = rootFsPath(c.roots, rootIndex(a));
   if (op === "status") {
     const r = await runGit(gitArgs({ op: "status" }), cwd, 1_048_576, c.signal);
-    return result(parseStatus(r.stdout));
+    const status = parseStatus(r.stdout);
+    if (c.paths === undefined) return result(status);
+    // Under a path policy only entries the agent may read are shown; a rename needs both names readable.
+    const shown = status.entries.filter((e) => [e.path, e.origPath].every((p) => p === undefined || readableName(c.paths!, rootIndex(a), p)));
+    return result({ ...status, entries: shown });
   }
   if (op === "diff") {
     const max = num(a, "maxBytes", 262_144);
     const paths = Array.isArray(a["paths"]) ? (a["paths"] as string[]) : [];
+    if (c.paths !== undefined) {
+      // Names first (no content), keep the readable ones, then diff exactly those as literal paths.
+      const names = await runGit(gitArgs({ op: "diffNames", staged: bool(a, "staged"), paths, literal: true }), cwd, 1_048_576, c.signal);
+      const allowed = names.stdout.split("\0").filter((n) => n !== "" && readableName(c.paths!, rootIndex(a), n));
+      if (allowed.length === 0) return { content: text("(no changes)"), structuredContent: { truncated: false, bytes: 0 } };
+      const limited = await runGit(gitArgs({ op: "diff", staged: bool(a, "staged"), paths: allowed, literal: true }), cwd, max, c.signal, true);
+      return { content: text(limited.stdout), structuredContent: { truncated: limited.truncated, bytes: Buffer.byteLength(limited.stdout) } };
+    }
     const r = await runGit(gitArgs({ op: "diff", staged: bool(a, "staged"), paths }), cwd, max, c.signal, true);
     return { content: text(r.stdout || "(no changes)"), structuredContent: { truncated: r.truncated, bytes: Buffer.byteLength(r.stdout) } };
   }
-  const r = await runGit(gitArgs({ op: "log", maxCount: num(a, "maxCount", 20), path: str(a, "path") }), cwd, 262_144, c.signal);
+  const logPath = str(a, "path");
+  if (c.paths !== undefined && logPath !== undefined) {
+    // History of a path narrows by it, so the path must be one the agent may read (or a directory with something readable in it).
+    const segs = splitRelative(logPath);
+    if (!c.paths.allows("read", rootIndex(a), segs) && !c.paths.mayDescend("read", rootIndex(a), segs)) throw new ProtocolError("InvalidRequest", PATH_DENIED);
+  }
+  const r = await runGit(gitArgs({ op: "log", maxCount: num(a, "maxCount", 20), path: logPath }), cwd, 262_144, c.signal);
   const commits = r.stdout.split("\n").filter(Boolean).map((l) => {
     const [hash, author, date, subject] = l.split("\x1f");
     return { hash, author, date, subject };
@@ -533,6 +565,8 @@ const agentTask = (method: string): CatalogEntry["run"] => async (a, c, env) => 
 
 export interface CatalogEntry {
   category: ExecutionEnvelope["category"];
+  /** How the tool relates to a path policy (see PATH_CLASS_NOTES); a tool without a class is refused under a policy (test/pathpolicy.test.ts requires one for every catalogue tool). */
+  pathClass?: PathClass | undefined;
   run(args: Args, ctx: ToolCtx, env: ExecutionEnvelope): Promise<ToolResult>;
 }
 
@@ -544,107 +578,178 @@ function readOnlyRunner(c: ToolCtx, env: ExecutionEnvelope): (tool: string, args
   return (tool, args) => {
     const entry = CATALOG[tool];
     if (entry === undefined || entry.category !== "read") return Promise.reject(new ProtocolError("Internal", "a resource may only read through a read tool"));
+    assertPathClass(tool, entry.pathClass, env);
     return entry.run(args, c, { ...env, tool, category: "read", args });
   };
 }
 
+/**
+ * Path classes (pathpolicy.ts). Under an agent's path policy the host refuses every tool that is not `aware` or `pure`; a tool
+ * added without a class is refused too (test/pathpolicy.test.ts fails on it).
+ *
+ * aware (the host confines the tool's files, listings and edits; see confineToolCtx):
+ *   read_file, list_files, search_text, ast_search, get_diagnostics, find_symbols, go_to_definition, find_references,
+ *   find_implementations, document_symbols, hover, code_actions: every file read, listed or returned goes through the wrapped
+ *     files/editor, so a path outside the read policy is never opened, walked or named.
+ *   edit_file, edit_lines, write_file, delete_path, rename_path, edit_apply, lsp_rename, ast_rewrite: every change is checked for
+ *     all of its targets (both ends of a rename, every file of a multi-file edit, every file below a deleted or moved
+ *     directory) before the first is made.
+ *   git_status, git_diff, git_log: Git runs outside the file wrappers, so the tool filters itself: status entries and diff names
+ *     are kept only when readable (diffs run on those names, literally), a log path must be readable.
+ *   changes_list: shows only files the agent may read.
+ *
+ * pure (no workspace file data: the tool only touches the host's private stores or engines):
+ *   ast_grammars, ast_grammar_install (grammar assets in extension storage), artifact_read (private spill directory, owner
+ *   bound), eval_sessions, eval_status, eval_interrupt, eval_reset (kernel bookkeeping; `eval` itself is unconfinable),
+ *   resource_list (static shapes), agent_* and agent_task_* (conversation engine), memory_* (private SQLite).
+ *
+ * unconfinable (reaches files by means no path matcher can follow, or reads a whole repository):
+ *   run_command, eval, process_*, test_*, debug_*, experiment_*: run arbitrary code or programs.
+ *   git_hunks, git_show, git_conflicts, git_resolve_preview, git_draft, git_commit_plan, git_commit_apply: read or stage paths
+ *     through Git (revisions, the index, conflict stages) that the file wrappers do not see.
+ *   review_diff, review_commit, review_branch, review_assist, review_import, review_status: read whole diffs and run the tools above.
+ *   skill_list, skill_read: read skill files with plain `fs`, also outside the workspace.
+ *   project_context: manifests, directory tree, Git status and the active editor, gathered without a per-path filter.
+ *   resource_read: delegates to tools of every class and to stores the policy does not know.
+ *   operations_snapshot, operations_stop: internal view of every long-lived resource (command lines, working directories).
+ */
+
+/** A tool called by another tool (review) under the caller's own envelope; the path class applies to it as well. */
+function runNested(tool: string, args: Args, c: ToolCtx, env: ExecutionEnvelope): Promise<ToolResult> {
+  const entry = CATALOG[tool]!;
+  assertPathClass(tool, entry.pathClass, env);
+  return entry.run(args, c, { ...env, tool, category: entry.category, args });
+}
+
 /** Every tool the workspace host implements; must match the gateway's catalogue exactly (checked by a test). */
 export const CATALOG: Record<string, CatalogEntry> = {
-  read_file: { category: "read", run: readWithOutline },
-  list_files: { category: "read", run: listFiles },
-  search_text: { category: "read", run: searchText },
-  get_diagnostics: { category: "read", run: getDiagnostics },
-  find_symbols: { category: "read", run: findSymbols },
-  go_to_definition: { category: "read", run: (a, c) => atPosition(a, c, "def") },
-  find_references: { category: "read", run: (a, c) => atPosition(a, c, "ref") },
-  ast_search: { category: "read", run: astSearch },
-  ast_grammars: { category: "read", run: async (a, c) => astGrammars(a, c) },
-  ast_grammar_install: { category: "network", run: astGrammarInstall },
-  find_implementations: { category: "read", run: (a, c) => atPosition(a, c, "impl") },
-  document_symbols: { category: "read", run: documentSymbols },
-  hover: { category: "read", run: hover },
-  code_actions: { category: "read", run: codeActions },
-  git_status: { category: "read", run: (a, c) => gitTool(a, c, "status") },
-  git_diff: { category: "read", run: (a, c) => gitTool(a, c, "diff") },
-  git_log: { category: "read", run: (a, c) => gitTool(a, c, "log") },
-  git_hunks: { category: "read", run: gitHunks },
-  git_show: { category: "read", run: gitShow },
-  git_conflicts: { category: "read", run: gitConflicts },
-  git_resolve_preview: { category: "read", run: gitResolvePreview },
-  artifact_read: { category: "read", run: artifactRead },
-  changes_list: { category: "read", run: changesList },
-  git_draft: { category: "read", run: gitDraft },
-  git_commit_plan: { category: "read", run: gitCommitPlan },
-  git_commit_apply: { category: "write", run: gitCommitApply },
-  edit_file: { category: "write", run: editFile },
-  edit_lines: { category: "write", run: editLines },
-  edit_apply: { category: "write", run: editApply },
-  lsp_rename: { category: "read", run: lspRename },
-  ast_rewrite: { category: "read", run: astRewrite },
-  write_file: { category: "write", run: writeFile },
-  delete_path: { category: "write", run: deletePath },
-  rename_path: { category: "write", run: renamePath },
-  run_command: { category: "execute", run: runCommandTool },
-  eval: { category: "execute", run: evalRun },
-  eval_sessions: { category: "read", run: evalSessions },
-  eval_status: { category: "read", run: evalStatus },
-  eval_interrupt: { category: "control", run: evalInterrupt },
-  eval_reset: { category: "control", run: evalReset },
-  debug_sessions: { category: "read", run: debugSessions },
-  debug_launch: { category: "execute", run: debugLaunch },
-  debug_adopt: { category: "control", run: debugAdopt },
-  debug_control: { category: "control", run: debugControl },
-  debug_inspect: { category: "read", run: debugInspect },
-  debug_evaluate: { category: "execute", run: debugEvaluate },
-  debug_breakpoints: { category: "read", run: debugBreakpoints },
-  debug_breakpoint_add: { category: "control", run: debugBreakpointAdd },
-  debug_breakpoint_remove: { category: "control", run: debugBreakpointRemove },
-  process_start: { category: "execute", run: processStart },
-  process_status: { category: "read", run: processStatus },
-  process_output: { category: "read", run: processOutput },
-  process_list: { category: "read", run: processList },
-  process_cancel: { category: "control", run: processCancel },
-  test_discover: { category: "read", run: testDiscover },
-  test_run: { category: "execute", run: testRun },
-  test_status: { category: "read", run: testStatus },
-  test_failures: { category: "read", run: testFailures },
-  test_cancel: { category: "control", run: testCancel },
-  skill_list: { category: "read", run: skillList },
-  skill_read: { category: "read", run: skillRead },
-  project_context: { category: "read", run: projectContext },
-  agent_spawn: { category: "control", run: agentSpawn },
-  agent_list: { category: "read", run: async (a, c, env) => {
+  read_file: { category: "read", pathClass: "aware", run: readWithOutline },
+  list_files: { category: "read", pathClass: "aware", run: listFiles },
+  search_text: { category: "read", pathClass: "aware", run: searchText },
+  get_diagnostics: { category: "read", pathClass: "aware", run: getDiagnostics },
+  find_symbols: { category: "read", pathClass: "aware", run: findSymbols },
+  go_to_definition: { category: "read", pathClass: "aware", run: (a, c) => atPosition(a, c, "def") },
+  find_references: { category: "read", pathClass: "aware", run: (a, c) => atPosition(a, c, "ref") },
+  ast_search: { category: "read", pathClass: "aware", run: astSearch },
+  ast_grammars: { category: "read", pathClass: "pure", run: async (a, c) => astGrammars(a, c) },
+  ast_grammar_install: { category: "network", pathClass: "pure", run: astGrammarInstall },
+  find_implementations: { category: "read", pathClass: "aware", run: (a, c) => atPosition(a, c, "impl") },
+  document_symbols: { category: "read", pathClass: "aware", run: documentSymbols },
+  hover: { category: "read", pathClass: "aware", run: hover },
+  code_actions: { category: "read", pathClass: "aware", run: codeActions },
+  git_status: { category: "read", pathClass: "aware", run: (a, c) => gitTool(a, c, "status") },
+  git_diff: { category: "read", pathClass: "aware", run: (a, c) => gitTool(a, c, "diff") },
+  git_log: { category: "read", pathClass: "aware", run: (a, c) => gitTool(a, c, "log") },
+  git_hunks: { category: "read", pathClass: "unconfinable", run: gitHunks },
+  git_show: { category: "read", pathClass: "unconfinable", run: gitShow },
+  git_conflicts: { category: "read", pathClass: "unconfinable", run: gitConflicts },
+  git_resolve_preview: { category: "read", pathClass: "unconfinable", run: gitResolvePreview },
+  artifact_read: { category: "read", pathClass: "pure", run: artifactRead },
+  changes_list: { category: "read", pathClass: "aware", run: changesList },
+  git_draft: { category: "read", pathClass: "unconfinable", run: gitDraft },
+  git_commit_plan: { category: "read", pathClass: "unconfinable", run: gitCommitPlan },
+  git_commit_apply: { category: "write", pathClass: "unconfinable", run: gitCommitApply },
+  edit_file: { category: "write", pathClass: "aware", run: editFile },
+  edit_lines: { category: "write", pathClass: "aware", run: editLines },
+  edit_apply: { category: "write", pathClass: "aware", run: editApply },
+  lsp_rename: { category: "read", pathClass: "aware", run: lspRename },
+  ast_rewrite: { category: "read", pathClass: "aware", run: astRewrite },
+  write_file: { category: "write", pathClass: "aware", run: writeFile },
+  delete_path: { category: "write", pathClass: "aware", run: deletePath },
+  rename_path: { category: "write", pathClass: "aware", run: renamePath },
+  run_command: { category: "execute", pathClass: "unconfinable", run: runCommandTool },
+  eval: { category: "execute", pathClass: "unconfinable", run: evalRun },
+  eval_sessions: { category: "read", pathClass: "pure", run: evalSessions },
+  eval_status: { category: "read", pathClass: "pure", run: evalStatus },
+  eval_interrupt: { category: "control", pathClass: "pure", run: evalInterrupt },
+  eval_reset: { category: "control", pathClass: "pure", run: evalReset },
+  debug_sessions: { category: "read", pathClass: "unconfinable", run: debugSessions },
+  debug_launch: { category: "execute", pathClass: "unconfinable", run: debugLaunch },
+  debug_adopt: { category: "control", pathClass: "unconfinable", run: debugAdopt },
+  debug_control: { category: "control", pathClass: "unconfinable", run: debugControl },
+  debug_inspect: { category: "read", pathClass: "unconfinable", run: debugInspect },
+  debug_evaluate: { category: "execute", pathClass: "unconfinable", run: debugEvaluate },
+  debug_breakpoints: { category: "read", pathClass: "unconfinable", run: debugBreakpoints },
+  debug_breakpoint_add: { category: "control", pathClass: "unconfinable", run: debugBreakpointAdd },
+  debug_breakpoint_remove: { category: "control", pathClass: "unconfinable", run: debugBreakpointRemove },
+  process_start: { category: "execute", pathClass: "unconfinable", run: processStart },
+  process_status: { category: "read", pathClass: "unconfinable", run: processStatus },
+  process_output: { category: "read", pathClass: "unconfinable", run: processOutput },
+  process_list: { category: "read", pathClass: "unconfinable", run: processList },
+  process_cancel: { category: "control", pathClass: "unconfinable", run: processCancel },
+  test_discover: { category: "read", pathClass: "unconfinable", run: testDiscover },
+  test_run: { category: "execute", pathClass: "unconfinable", run: testRun },
+  test_status: { category: "read", pathClass: "unconfinable", run: testStatus },
+  test_failures: { category: "read", pathClass: "unconfinable", run: testFailures },
+  test_cancel: { category: "control", pathClass: "unconfinable", run: testCancel },
+  skill_list: { category: "read", pathClass: "unconfinable", run: skillList },
+  skill_read: { category: "read", pathClass: "unconfinable", run: skillRead },
+  project_context: { category: "read", pathClass: "unconfinable", run: projectContext },
+  agent_spawn: { category: "control", pathClass: "pure", run: agentSpawn },
+  agent_list: { category: "read", pathClass: "pure", run: async (a, c, env) => {
     const r = agentCall(c, env, a["tree"] === true ? "tree" : "list", pickArgs(a, ["state", "parentId", "limit"]));
     return { content: text(r), structuredContent: r };
   } },
-  agent_get: { category: "read", run: agentSimple("get") },
-  agent_wait: { category: "read", run: agentWait },
-  agent_send: { category: "control", run: agentSimple("send") },
-  resource_read: { category: "read", run: (a, c, env) => resourceRead(a, c, env, readOnlyRunner(c, env)) },
-  review_diff: { category: "read", run: reviewStart("diff") },
-  review_commit: { category: "read", run: reviewStart("commit") },
-  review_branch: { category: "read", run: reviewStart("branch") },
-  review_assist: { category: "control", run: (a, c, env) => reviewAssist(a, c, env, (tool, args) => CATALOG[tool]!.run(args, c, { ...env, tool, category: CATALOG[tool]!.category, args })) },
-  review_import: { category: "read", run: reviewImport },
-  review_status: { category: "read", run: (a, c, env) => reviewStatus(a, c, env, (tool, args) => CATALOG[tool]!.run(args, c, { ...env, tool, category: CATALOG[tool]!.category, args })) },
-  experiment_prepare: { category: "execute", run: experimentPrepare },
-  experiment_run: { category: "execute", run: experimentRun },
-  experiment_results: { category: "read", run: experimentResults },
-  experiment_compare: { category: "read", run: experimentCompare },
-  experiment_cancel: { category: "control", run: experimentCancel },
-  resource_list: { category: "read", run: async (_a, c) => resourceList(c) },
-  agent_cancel: { category: "control", run: agentSimple("cancel") },
-  agent_revive: { category: "control", run: agentSimple("revive") },
+  agent_get: { category: "read", pathClass: "pure", run: agentSimple("get") },
+  agent_wait: { category: "read", pathClass: "pure", run: agentWait },
+  agent_send: { category: "control", pathClass: "pure", run: agentSimple("send") },
+  resource_read: { category: "read", pathClass: "unconfinable", run: (a, c, env) => resourceRead(a, c, env, readOnlyRunner(c, env)) },
+  review_diff: { category: "read", pathClass: "unconfinable", run: reviewStart("diff") },
+  review_commit: { category: "read", pathClass: "unconfinable", run: reviewStart("commit") },
+  review_branch: { category: "read", pathClass: "unconfinable", run: reviewStart("branch") },
+  review_assist: { category: "control", pathClass: "unconfinable", run: (a, c, env) => reviewAssist(a, c, env, (tool, args) => runNested(tool, args, c, env)) },
+  review_import: { category: "read", pathClass: "unconfinable", run: reviewImport },
+  review_status: { category: "read", pathClass: "unconfinable", run: (a, c, env) => reviewStatus(a, c, env, (tool, args) => runNested(tool, args, c, env)) },
+  experiment_prepare: { category: "execute", pathClass: "unconfinable", run: experimentPrepare },
+  experiment_run: { category: "execute", pathClass: "unconfinable", run: experimentRun },
+  experiment_results: { category: "read", pathClass: "unconfinable", run: experimentResults },
+  experiment_compare: { category: "read", pathClass: "unconfinable", run: experimentCompare },
+  experiment_cancel: { category: "control", pathClass: "unconfinable", run: experimentCancel },
+  resource_list: { category: "read", pathClass: "pure", run: async (_a, c) => resourceList(c) },
+  agent_cancel: { category: "control", pathClass: "pure", run: agentSimple("cancel") },
+  agent_revive: { category: "control", pathClass: "pure", run: agentSimple("revive") },
   // Internal: task operations routed by the gateway for the Tasks extension. Not in the advertised tool catalogue.
-  agent_task_get: { category: "read", run: agentTask("task_get") },
-  agent_task_update: { category: "read", run: agentTask("task_update") },
-  agent_task_cancel: { category: "control", run: agentTask("task_cancel") },
+  agent_task_get: { category: "read", pathClass: "pure", run: agentTask("task_get") },
+  agent_task_update: { category: "read", pathClass: "pure", run: agentTask("task_update") },
+  agent_task_cancel: { category: "control", pathClass: "pure", run: agentTask("task_cancel") },
   // Internal: the trusted local UI's view of all long-lived resources (callerId "ui-operations" only). Not advertised.
-  operations_snapshot: { category: "read", run: operationsSnapshot },
-  operations_stop: { category: "control", run: operationsStop },
-  memory_search: { category: "read", run: memoryCall("search", ["query", "scope", "limit", "session"], memList) },
-  memory_list: { category: "read", run: memoryCall("list", ["scope", "limit", "beforeSeq", "session"], memList) },
-  memory_save: { category: "write", run: memoryCall("save", ["text", "kind", "scope", "tags", "confidence", "session"], (v) => `Saved ${memLine(v)}`) },
-  memory_update: { category: "write", run: memoryCall("update", ["id", "expectedRevision", "text", "tags", "confidence"], (v) => `Updated ${memLine(v)}`) },
-  memory_delete: { category: "write", run: memoryCall("delete", ["id", "expectedRevision"], () => "Deleted.") },
+  operations_snapshot: { category: "read", pathClass: "unconfinable", run: operationsSnapshot },
+  operations_stop: { category: "control", pathClass: "unconfinable", run: operationsStop },
+  memory_search: { category: "read", pathClass: "pure", run: memoryCall("search", ["query", "scope", "limit", "session"], memList) },
+  memory_list: { category: "read", pathClass: "pure", run: memoryCall("list", ["scope", "limit", "beforeSeq", "session"], memList) },
+  memory_save: { category: "write", pathClass: "pure", run: memoryCall("save", ["text", "kind", "scope", "tags", "confidence", "session"], (v) => `Saved ${memLine(v)}`) },
+  memory_update: { category: "write", pathClass: "pure", run: memoryCall("update", ["id", "expectedRevision", "text", "tags", "confidence"], (v) => `Updated ${memLine(v)}`) },
+  memory_delete: { category: "write", pathClass: "pure", run: memoryCall("delete", ["id", "expectedRevision"], () => "Deleted.") },
 };
+
+/**
+ * `[name, class]` of every tool of the catalogue, in catalogue order. The gateway compares it with its own copy (names and
+ * classes must agree exactly).
+ */
+export function pathClassTable(): [string, PathClass][] {
+  return Object.entries(CATALOG).map(([name, e]) => [name, e.pathClass ?? "unconfinable"]);
+}
+
+/**
+ * Tools the gateway serves without the host (the host never receives them; they are not in CATALOG) and their classes, for the
+ * same comparison: `workspace_info` (answered by the host, facts only), the agent control tools (engine bookkeeping), and the
+ * browser tools (a browser can open `file:` pages and screenshot anything, which no path policy confines).
+ */
+export function gatewayLocalPathClasses(): [string, PathClass][] {
+  return [
+    ["workspace_info", "pure"],
+    ["agent_checkpoint", "pure"],
+    ["agent_claim", "pure"],
+    ["agent_complete", "pure"],
+    ["agent_fanout", "pure"],
+    ["agent_reasoning", "pure"],
+    ["browser_click", "unconfinable"],
+    ["browser_close", "unconfinable"],
+    ["browser_list", "unconfinable"],
+    ["browser_navigate", "unconfinable"],
+    ["browser_open", "unconfinable"],
+    ["browser_screenshot", "unconfinable"],
+    ["browser_snapshot", "unconfinable"],
+    ["browser_type", "unconfinable"],
+  ];
+}

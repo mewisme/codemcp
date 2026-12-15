@@ -1078,6 +1078,7 @@ impl Hub {
             intent: None,
             idempotency_key: None,
             parent_operation_id: None,
+            path_policy: None,
         };
         let payload = self.execute(env).await?;
         Ok(payload
@@ -1327,6 +1328,7 @@ impl Hub {
             intent: None,
             idempotency_key: None,
             parent_operation_id: None,
+            path_policy: None,
         };
         let payload = self.execute(env).await?;
         Ok(payload

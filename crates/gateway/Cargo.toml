@@ -32,6 +32,7 @@ bytes = "1"
 http = "1"
 codemcp-oauth = { path = "../oauth" }
 codemcp-agents = { path = "../agents" }
+codemcp-path-policy = { path = "../path-policy" }
 codemcp-shell-worker = { path = "../shell-worker" }
 axum = { version = "0.8", default-features = false, features = ["http1", "tokio"] }
 getrandom = "0.4"

@@ -43,6 +43,7 @@ fn exec_env(
         intent: None,
         idempotency_key: None,
         parent_operation_id: None,
+        path_policy: None,
     }
 }
 

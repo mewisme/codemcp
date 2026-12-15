@@ -624,15 +624,23 @@ async fn spawn_is_gated_by_the_opt_in_the_readiness_and_the_provider() {
         .await;
     assert!(!is_error(&r), "{}", text(&r));
     assert_eq!(h.log.count("agent_spawn"), 1);
-    // claude-chat is not a managed backend: it stays with the host (which records the block).
+    // claude-chat is not a managed backend: an unattended spawn on it is refused before anyone is asked, and it is
+    // never shown as an ordinary chat task.
+    let prompts_before = h.log.prompts.lock().unwrap().len();
     let r = parent
         .call(
             "agent_spawn",
             json!({"provider": "claude-chat", "prompt": "alone", "automation": "unattended"}),
         )
         .await;
-    assert!(!is_error(&r));
-    assert_eq!(h.log.count("agent_spawn"), 2);
+    assert!(is_error(&r));
+    assert!(text(&r).contains("claude-chat"), "{}", text(&r));
+    assert_eq!(h.log.count("agent_spawn"), 1, "nothing reached the host");
+    assert_eq!(
+        h.log.prompts.lock().unwrap().len(),
+        prompts_before,
+        "nobody was asked"
+    );
     assert_eq!(seam.count(), 0);
     // scopes only make sense for a managed agent.
     let r = parent

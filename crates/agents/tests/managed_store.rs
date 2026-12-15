@@ -56,6 +56,8 @@ fn req(prompt: &str, followup: bool) -> SpawnRequest {
         parent_id: None,
         parent_session: None,
         backend: backend(followup),
+        fallbacks: Vec::new(),
+        policy: None,
         scopes: vec![Category::Read],
         task_prompt: prompt.into(),
         idempotency_key: None,
@@ -225,7 +227,7 @@ fn recovery_revokes_the_sessions_of_a_previous_run() {
 }
 
 #[test]
-fn the_schema_is_created_at_version_one_and_newer_ones_fail_closed() {
+fn the_schema_is_created_at_the_current_version_and_newer_ones_fail_closed() {
     let d = dir();
     let clock = Arc::new(ManualClock::new(1));
 
@@ -247,7 +249,7 @@ fn the_schema_is_created_at_version_one_and_newer_ones_fail_closed() {
     let version: i64 = c
         .query_row("PRAGMA user_version", [], |r| r.get(0))
         .unwrap();
-    assert_eq!(version, 1);
+    assert_eq!(version, 2);
     let columns = |table: &str| -> Vec<String> {
         c.prepare(&format!("SELECT name FROM pragma_table_info('{table}')"))
             .unwrap()
@@ -260,7 +262,39 @@ fn the_schema_is_created_at_version_one_and_newer_ones_fail_closed() {
     assert!(attempts.contains(&"session_hash".to_string()));
     assert!(!attempts.contains(&"transport_hash".to_string()));
     assert!(columns("agents").contains(&"parent_session_hash".to_string()));
+    assert!(columns("agents").contains(&"candidates_json".to_string()));
+    assert!(columns("attempts").contains(&"route_json".to_string()));
     drop(c);
+
+    // a database written at version 1 is upgraded in place and keeps its agents
+    let old = d.join("old.sqlite");
+    {
+        let c = Connection::open(&old).unwrap();
+        c.execute_batch(codemcp_agents::managed::store::SCHEMA_V1)
+            .unwrap();
+        c.pragma_update(None, "user_version", 1).unwrap();
+        c.execute(
+            "INSERT INTO agents (id, root_id, depth, controller, backend_id, backend_json,
+                workspace_identity, generation, scopes, task_prompt_hash, task_prompt, summary,
+                state, revision, attempt, max_attempts, turn, turn_first_attempt, created_ms,
+                updated_ms, state_since_ms, last_activity_ms)
+             VALUES ('magent-0000000000000001', 'magent-0000000000000001', 0, ?1, 'b', ?2, 'ws:A', 1,
+                'read', 'h', 'p', 's', 'completed', 1, 1, 3, 1, 1, 1, 1, 1, 1)",
+            rusqlite::params![
+                CTRL,
+                serde_json::to_string(&backend(false)).unwrap()
+            ],
+        )
+        .unwrap();
+    }
+    let upgraded = open(&old, &clock, Limits::default());
+    let view = upgraded.owner_get("magent-0000000000000001").unwrap();
+    assert_eq!(
+        view["candidates"],
+        json!(["b"]),
+        "an old agent has its backend as the only candidate"
+    );
+    assert_eq!(view["attempts"], json!([]));
 
     // newer: refused and not rewritten
     let newer = d.join("newer.sqlite");

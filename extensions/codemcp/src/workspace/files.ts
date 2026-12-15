@@ -14,6 +14,11 @@ export interface FileAccess {
   list(uri: string): Promise<{ name: string; kind: "file" | "directory" | "other" }[]>;
   caseInsensitive: boolean;
   pathSep: string;
+  /**
+   * Present only under a path policy (pathpolicy.ts): throws the policy denial unless the URI is allowed for `op` as named
+   * and where it really lands. `any` means readable or writable. The boundary checks call it before they touch the file.
+   */
+  confine?(uri: string, op: "read" | "write" | "any"): Promise<void>;
 }
 
 export interface ReadFileArgs {
@@ -100,6 +105,7 @@ export async function readBoundary(files: FileAccess, root: WorkspaceRoot): Prom
   return {
     async check(segs) {
       const uri = joinUri(root.uri, segs);
+      await files.confine?.(uri, "read");
       if (isSensitivePath(segs)) return { verdict: "protected", uri, canonical: rootReal !== undefined };
       if (rootReal === undefined) return { verdict: "ok", uri, canonical: false };
       const real = await files.realpath(uri);
@@ -259,6 +265,7 @@ export async function resolveTarget(files: FileAccess, roots: WorkspaceRoot[], r
   const uri = joinUri(root.uri, segs);
   // Credential files are never an operand of any path-based tool, by the requested name or by where a link really points.
   if (isSensitivePath(segs)) throw new ProtocolError("InvalidRequest", SENSITIVE_MESSAGE);
+  await files.confine?.(uri, "any");
   const rootReal = await files.realpath(root.uri);
   let exists = true;
   try {

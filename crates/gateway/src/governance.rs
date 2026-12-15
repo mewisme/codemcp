@@ -53,6 +53,7 @@ pub fn fingerprint(env: &ExecutionEnvelope) -> String {
         "intent": env.intent,
         "idempotencyKey": env.idempotency_key,
         "parentOperation": env.parent_operation_id,
+        "pathPolicy": env.path_policy,
     });
     let bytes = serde_json::to_vec(&canon).unwrap_or_default();
     Sha256::digest(bytes)
@@ -147,9 +148,26 @@ fn code_bearing_path(path: &str) -> bool {
         || segs.last().is_some_and(|f| FILES.contains(f))
 }
 
+/// What the approval of an unattended managed agent may say about the backend it runs on. An unattended agent works
+/// without a person at the keyboard, so the owner's prompt is the only place that shows where the task goes.
+pub trait UnattendedReview {
+    /// The backend's own lines of the prompt, or `None` when the backend is unknown or cannot be described to the
+    /// owner: such a spawn is refused, never shown as an ordinary chat task.
+    fn review_lines(&self, backend: &str, args: &Value) -> Option<Vec<String>>;
+}
+
+/// No managed agent backend exists (the managed runtime is not installed): every unattended spawn is refused.
+pub struct NoBackends;
+
+impl UnattendedReview for NoBackends {
+    fn review_lines(&self, _backend: &str, _args: &Value) -> Option<Vec<String>> {
+        None
+    }
+}
+
 /// Refuses calls whose approval prompt could not show everything that matters. The prompt is the user's only view of
 /// what "Allow" does, so a call that cannot be shown completely is not asked about at all.
-pub fn review(tool: &str, args: &Value) -> Result<(), String> {
+pub fn review(tool: &str, args: &Value, backends: &dyn UnattendedReview) -> Result<(), String> {
     let s = |k: &str| args.get(k).and_then(Value::as_str).unwrap_or("");
     let fits = |what: &str, v: &str, max: usize| -> Result<(), String> {
         if v.chars().count() > max {
@@ -257,8 +275,20 @@ pub fn review(tool: &str, args: &Value) -> Result<(), String> {
             Ok(())
         }
         "experiment_run" => fits("the patch", s("patch"), 6000),
-        "agent_spawn" if s("automation") == "unattended" && s("provider") == "chatgpt-web" => {
-            // An autonomous agent's whole task is shown to the owner, so it must fit the prompt completely.
+        "agent_spawn" if s("automation") == "unattended" => {
+            // An autonomous agent works without a person at the keyboard: its whole task and where it goes are
+            // shown to the owner, so a backend that cannot be described, or a task that does not fit, is refused.
+            fits("the backend name", s("provider"), 64)?;
+            if backends.review_lines(s("provider"), args).is_none() {
+                return Err(format!(
+                    "\"{}\" is not a managed agent backend of this CodeMCP, so an unattended agent cannot be started on it",
+                    s("provider")
+                ));
+            }
+            // The restrictions are shown in full; a policy that cannot be parsed or shown completely is refused.
+            if let Some(p) = crate::managed_authority::parse_policy(args).map_err(|e| e.message)? {
+                fits("the policy", &p.summary(), 3000)?;
+            }
             fits("the task prompt", s("prompt"), 4000)
         }
         "agent_spawn" => Ok(()),
@@ -534,8 +564,8 @@ fn grant_scope(tool: &str, args: &Value) -> String {
 
 /// Human-readable facts shown in the approval prompt, built from the validated arguments (never from free text the
 /// caller controls beyond the arguments themselves).
-pub fn summary(tool: &str, args: &Value) -> Vec<String> {
-    summary_raw(tool, args)
+pub fn summary(tool: &str, args: &Value, backends: &dyn UnattendedReview) -> Vec<String> {
+    summary_raw(tool, args, backends)
         .iter()
         .map(|l| escape_display(l))
         .collect()
@@ -564,7 +594,7 @@ fn session_line(args: &Value) -> Option<String> {
     })
 }
 
-fn summary_raw(tool: &str, args: &Value) -> Vec<String> {
+fn summary_raw(tool: &str, args: &Value, backends: &dyn UnattendedReview) -> Vec<String> {
     let s = |k: &str| args.get(k).and_then(Value::as_str).unwrap_or("");
     let root = args.get("root").and_then(Value::as_u64).unwrap_or(0);
     match tool {
@@ -762,20 +792,49 @@ fn summary_raw(tool: &str, args: &Value) -> Vec<String> {
             ),
         ],
         "memory_delete" => vec![format!("Delete memory {}", s("id"))],
-        "agent_spawn" if s("automation") == "unattended" && s("provider") == "chatgpt-web" => {
+        "agent_spawn" if s("automation") == "unattended" => {
+            let provider = s("provider");
             let scopes = args
                 .get("scopes")
                 .and_then(Value::as_array)
                 .map(|a| a.iter().filter_map(Value::as_str).collect::<Vec<_>>().join(", "))
                 .filter(|s| !s.is_empty())
                 .unwrap_or_else(|| "read".to_owned());
-            vec![
-                format!(
-                    "Start an AUTONOMOUS managed agent on chatgpt-web. It works without a person at the keyboard. Tool scopes: {scopes}. Execute and network scopes give it your own rights for those tools (commands, processes, tests, web access)."
-                ),
-                format!("Task (sent to ChatGPT):\n{}", s("prompt")),
-                "CodeMCP types this prompt into a real ChatGPT Temporary Chat by script and the agent then uses your CodeMCP tools through your connector; every write, command or other effectful call it makes still asks you. This automates chatgpt.com, which OpenAI's terms do not permit; it is your decision.".to_owned(),
-            ]
+            match backends.review_lines(provider, args) {
+                Some(own) => {
+                    let mut lines = vec![
+                        format!(
+                            "Start an AUTONOMOUS managed agent on {provider}. It works without a person at the keyboard. Tool scopes: {scopes}. Execute and network scopes give it your own rights for those tools (commands, processes, tests, web access)."
+                        ),
+                        format!("Task (sent to {provider}):\n{}", s("prompt")),
+                    ];
+                    // `review` already refused an unparsable policy; a missing one is shown as such.
+                    let restrictions = match crate::managed_authority::parse_policy(args) {
+                        Ok(Some(p)) => format!(
+                            "Restrictions enforced by CodeMCP on every call this agent makes (a parent agent's own restrictions narrow them further):\n{}",
+                            p.summary()
+                        ),
+                        _ => "Restrictions: none beyond the scopes above.".to_owned(),
+                    };
+                    lines.push(restrictions);
+                    if let Some(fail) = args.get("failover").and_then(Value::as_array) {
+                        let ids: Vec<&str> = fail.iter().filter_map(Value::as_str).collect();
+                        if !ids.is_empty() {
+                            lines.push(format!(
+                                "If an attempt fails, the same task is retried, one attempt per backend, on: {}.",
+                                ids.join(", ")
+                            ));
+                        }
+                    }
+                    lines.extend(own);
+                    lines
+                }
+                // `review` refuses this call before it is ever asked about; if it is shown anyway it says so and
+                // never looks like an ordinary chat task.
+                None => vec![format!(
+                    "REFUSED: \"{provider}\" is not a managed agent backend of this CodeMCP; no unattended agent is started on it."
+                )],
+            }
         }
         "agent_spawn" => vec![
             format!(
@@ -1100,6 +1159,128 @@ pub fn audit_args_fingerprint(args: &Value) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::managed::backends::BackendRegistry;
+    use crate::managed::backends::testing::Fake;
+    use std::sync::Arc;
+
+    /// Tools other than an unattended managed spawn need no backend to be described.
+    fn review(tool: &str, args: &Value) -> Result<(), String> {
+        super::review(tool, args, &NoBackends)
+    }
+
+    /// See [`review`].
+    fn summary(tool: &str, args: &Value) -> Vec<String> {
+        super::summary(tool, args, &NoBackends)
+    }
+
+    fn registry_of(backends: Vec<Fake>) -> BackendRegistry {
+        let mut r = BackendRegistry::new();
+        for b in backends {
+            r.register(Arc::new(b));
+        }
+        r
+    }
+
+    fn unattended(provider: &str, prompt: &str) -> Value {
+        json!({"provider": provider, "automation": "unattended", "prompt": prompt, "scopes": ["read", "execute"]})
+    }
+
+    #[test]
+    fn an_unattended_spawn_on_an_unknown_backend_is_refused_never_shown_as_a_chat_task() {
+        let args = unattended("nowhere-web", "do it");
+        let none = super::review("agent_spawn", &args, &NoBackends);
+        assert!(none.is_err(), "no backend registered");
+        let reg = registry_of(vec![Fake {
+            id: "fake-web",
+            review: Some(vec!["fake line".to_owned()]),
+        }]);
+        let err = super::review("agent_spawn", &args, &reg).unwrap_err();
+        assert!(err.contains("nowhere-web"), "{err}");
+        let shown = super::summary("agent_spawn", &args, &reg).join(" ");
+        assert!(
+            shown.contains("REFUSED") && !shown.contains("Nothing is sent by CodeMCP"),
+            "{shown}"
+        );
+        // A backend that cannot describe itself to the owner is unknown too.
+        let mute = registry_of(vec![Fake {
+            id: "mute-web",
+            review: None,
+        }]);
+        assert!(super::review("agent_spawn", &unattended("mute-web", "x"), &mute).is_err());
+        // The empty provider is no backend.
+        assert!(super::review("agent_spawn", &unattended("", "x"), &reg).is_err());
+    }
+
+    #[test]
+    fn a_second_unattended_backend_gets_the_autonomous_prompt_with_scopes_and_the_whole_task() {
+        let reg = registry_of(vec![Fake {
+            id: "fake-web",
+            review: Some(vec!["Where it runs: the fake test double.".to_owned()]),
+        }]);
+        let task = "Refactor the parser.\nThen run the tests.";
+        let args = unattended("fake-web", task);
+        super::review("agent_spawn", &args, &reg).expect("a described backend is asked about");
+        let shown = super::summary("agent_spawn", &args, &reg).join("\n");
+        assert!(shown.contains("AUTONOMOUS"), "{shown}");
+        assert!(shown.contains("fake-web"), "{shown}");
+        assert!(shown.contains("Tool scopes: read, execute"), "{shown}");
+        assert!(shown.contains(task), "the whole task is shown: {shown}");
+        assert!(
+            shown.contains("Where it runs: the fake test double."),
+            "{shown}"
+        );
+        assert!(!shown.contains("Nothing is sent by CodeMCP"), "{shown}");
+        // The default scope is stated too.
+        let no_scopes = json!({"provider": "fake-web", "automation": "unattended", "prompt": "x"});
+        assert!(
+            super::summary("agent_spawn", &no_scopes, &reg)
+                .join(" ")
+                .contains("Tool scopes: read.")
+        );
+        // Never covered by a session grant, whichever backend it is.
+        assert!(grant_label("agent_spawn", &args).is_none());
+        assert!(grant_label("agent_spawn", &unattended("nowhere-web", "x")).is_none());
+    }
+
+    #[test]
+    fn an_unattended_task_that_does_not_fit_the_prompt_is_refused() {
+        let reg = registry_of(vec![Fake {
+            id: "fake-web",
+            review: Some(Vec::new()),
+        }]);
+        let at_limit = unattended("fake-web", &"p".repeat(4000));
+        assert!(super::review("agent_spawn", &at_limit, &reg).is_ok());
+        let over = unattended("fake-web", &"p".repeat(4001));
+        let err = super::review("agent_spawn", &over, &reg).unwrap_err();
+        assert!(err.contains("task prompt") && err.contains("4000"), "{err}");
+        let hidden = unattended("fake-web", "ok\u{202E}evil");
+        assert!(super::review("agent_spawn", &hidden, &reg).is_err());
+    }
+
+    #[test]
+    fn the_chatgpt_backend_keeps_its_autonomous_wording() {
+        use crate::managed::backends::chatgpt::{ChatGptBackend, Seams};
+        let dir = std::env::temp_dir().join(format!("cm-gov-chatgpt-{}", std::process::id()));
+        let mut reg = BackendRegistry::new();
+        reg.register(ChatGptBackend::open(
+            std::sync::Weak::new(),
+            &dir,
+            Seams::default(),
+        ));
+        let args = unattended("chatgpt-web", "Summarise the module");
+        super::review("agent_spawn", &args, &reg).unwrap();
+        let shown = super::summary("agent_spawn", &args, &reg).join("\n");
+        for needle in [
+            "Start an AUTONOMOUS managed agent on chatgpt-web",
+            "without a person at the keyboard",
+            "Tool scopes: read, execute",
+            "Summarise the module",
+            "real ChatGPT Temporary Chat",
+            "OpenAI's terms do not permit",
+        ] {
+            assert!(shown.contains(needle), "{needle}: {shown}");
+        }
+    }
 
     fn env(tool: &str, cat: Category, args: Value, generation: u64) -> ExecutionEnvelope {
         ExecutionEnvelope {
@@ -1122,6 +1303,7 @@ mod tests {
             intent: None,
             idempotency_key: None,
             parent_operation_id: None,
+            path_policy: None,
         }
     }
 

@@ -115,7 +115,16 @@ impl HubBackend {
             intent,
             idempotency_key,
             parent_operation_id: None,
+            path_policy: None,
         })
+    }
+
+    /// The backends an unattended managed spawn is described by; none when the managed runtime is not installed.
+    fn reviewers(&self) -> &dyn crate::governance::UnattendedReview {
+        match self.hub.managed.get() {
+            Some(rt) => rt.backends(),
+            None => &crate::governance::NoBackends,
+        }
     }
 
     /// Asks the user, in the window the call is bound to, whether this exact action may run. Any failure to get a
@@ -131,7 +140,7 @@ impl HubBackend {
         let grant_epoch = self.hub.grants.epoch();
         let fp = fingerprint(env);
         let approval_id = self.next("apr");
-        let mut lines = summary(&env.tool, &env.args);
+        let mut lines = summary(&env.tool, &env.args, self.reviewers());
         if let Some(parent) = &env.parent_operation_id {
             // The page shows what the person is deciding: this is a separate decision from the one that let the code
             // run, and the code can never have it made for it.
@@ -321,21 +330,27 @@ impl HubBackend {
                 ));
             }
             let managed_rt = self.hub.managed();
+            let mut args = args;
+            if tool.name == "agent_spawn"
+                && let Some(rt) = &managed_rt
+            {
+                rt.route_spawn(&mut args)?;
+            }
             let caller_kind = match &managed_rt {
                 Some(rt) => rt.caller_kind(ctx)?,
-                None => crate::managed_tools::Caller::Normal,
+                None => crate::managed::tools::Caller::Normal,
             };
-            if let crate::managed_tools::Caller::Child(a) | crate::managed_tools::Caller::Draining(a) =
+            if let crate::managed::tools::Caller::Child(a) | crate::managed::tools::Caller::Draining(a) =
                 &caller_kind
             {
                 agent = Some((a.agent_id.clone(), a.attempt));
             }
-            let route = crate::managed_tools::route(tool.name, &args)?;
+            let route = crate::managed::tools::route(tool.name, &args)?;
             match &caller_kind {
-                crate::managed_tools::Caller::Child(a) => {
+                crate::managed::tools::Caller::Child(a) => {
                     crate::managed_authority::authorize(tool.name, tool.category, &args, a)?;
                 }
-                crate::managed_tools::Caller::Draining(_) => {
+                crate::managed::tools::Caller::Draining(_) => {
                     if tool.name != "agent_complete" {
                         return Err(ProtocolError::new(
                             ErrorCode::InvalidRequest,
@@ -343,7 +358,7 @@ impl HubBackend {
                         ));
                     }
                 }
-                crate::managed_tools::Caller::Normal => {
+                crate::managed::tools::Caller::Normal => {
                     if crate::managed_authority::is_child_tool(tool.name) {
                         return Err(ProtocolError::new(
                             ErrorCode::InvalidRequest,
@@ -359,7 +374,7 @@ impl HubBackend {
                 return local;
             }
             let mut env = self.bind(ctx, tool, args)?;
-            if let crate::managed_tools::Caller::Child(a) | crate::managed_tools::Caller::Draining(a) =
+            if let crate::managed::tools::Caller::Child(a) | crate::managed::tools::Caller::Draining(a) =
                 &caller_kind
             {
                 if env.workspace_identity != a.workspace_identity
@@ -372,6 +387,14 @@ impl HubBackend {
                 }
                 env.agent_id = Some(a.agent_id.clone());
                 env.attempt_generation = u64::try_from(a.attempt).ok();
+                // The agent's path constraints travel with the call; the host enforces them at the file boundary.
+                env.path_policy = a
+                    .policy
+                    .as_ref()
+                    .filter(|p| p.has_paths())
+                    .map(|p| codemcp_protocol::PathPolicy {
+                        layers: p.path_layers.clone(),
+                    });
             }
             if let Some(p) = parent {
                 if env.window_instance_id != p.window
@@ -413,7 +436,7 @@ impl HubBackend {
                 &crate::operations::safe_summary(tool.name, &env.args),
             );
             if needs_approval(tool.category, tool.name) {
-                review(tool.name, &env.args)
+                review(tool.name, &env.args, self.reviewers())
                     .map_err(|m| ProtocolError::new(ErrorCode::InvalidRequest, m))?;
                 let mode = self.hub.policy.mode(&env.workspace_identity);
                 policy_mode = mode.id();
@@ -426,6 +449,14 @@ impl HubBackend {
                         ));
                     }
                     // Skips the prompt only: review, admission, generation and audit all still apply.
+                    // A call of a session bound to no managed agent still has the owner's rights while an agent waits to
+                    // be claimed: it asks even here.
+                    crate::policy::Verdict::Auto
+                        if matches!(caller_kind, crate::managed::tools::Caller::Normal)
+                            && managed_rt.as_ref().is_some_and(|rt| rt.claim_window_open()) =>
+                    {
+                        self.approve(ctx, &env).await?
+                    }
                     crate::policy::Verdict::Auto => "auto",
                     crate::policy::Verdict::Ask | crate::policy::Verdict::Allow => {
                         if let Some((t, id)) = &span {
@@ -488,12 +519,12 @@ impl HubBackend {
             let managed = self.hub.managed();
             let managed_route = !matches!(
                 route,
-                crate::managed_tools::Route::Host | crate::managed_tools::Route::List
+                crate::managed::tools::Route::Host | crate::managed::tools::Route::List
             );
             let (ctx_task, list_args, env_keep) =
                 (ctx.clone(), env.args.clone(), env.clone());
             let child_call = match (&caller_kind, &managed) {
-                (crate::managed_tools::Caller::Child(a), Some(rt)) => {
+                (crate::managed::tools::Caller::Child(a), Some(rt)) => {
                     rt.begin_child_call(ctx, &env.operation_id)?;
                     Some(a.clone())
                 }
@@ -536,7 +567,7 @@ impl HubBackend {
                             "managed agents are not available",
                         )),
                     }
-                } else if route == crate::managed_tools::Route::List {
+                } else if route == crate::managed::tools::Route::List {
                     let host = hub.execute(env).await;
                     match &managed {
                         Some(rt) => rt.merge_list(&ctx_task, &list_args, host),
@@ -876,7 +907,7 @@ impl HubBackend {
         let normal = self.hub.managed().is_none_or(|rt| {
             matches!(
                 rt.caller_kind(&parent.ctx),
-                Ok(crate::managed_tools::Caller::Normal)
+                Ok(crate::managed::tools::Caller::Normal)
             )
         });
         let tools: Vec<Value> = self
@@ -1387,7 +1418,7 @@ impl HubBackend {
     ) -> Result<Vec<Value>, ToolFailure> {
         if let Some(rt) = self.hub.managed() {
             match rt.caller_kind(ctx).map_err(failure)? {
-                crate::managed_tools::Caller::Child(a) => {
+                crate::managed::tools::Caller::Child(a) => {
                     let args = json!({"uri": uri});
                     crate::managed_authority::authorize(
                         "resource_read",
@@ -1397,13 +1428,13 @@ impl HubBackend {
                     )
                     .map_err(failure)?;
                 }
-                crate::managed_tools::Caller::Draining(_) => {
+                crate::managed::tools::Caller::Draining(_) => {
                     return Err(ToolFailure {
                         code: ErrorCode::InvalidRequest.to_string(),
                         message: "this managed agent already reported its completion".into(),
                     });
                 }
-                crate::managed_tools::Caller::Normal => {}
+                crate::managed::tools::Caller::Normal => {}
             }
         }
         let Some(g) = codemcp_prompts::guide(id) else {

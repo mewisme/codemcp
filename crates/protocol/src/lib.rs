@@ -3,6 +3,9 @@
 //! The same contract is implemented in TypeScript (`packages/protocol`); both sides are tested against
 //! `packages/protocol/fixtures/cases.json` so they cannot drift.
 
+use codemcp_path_policy::{
+    MAX_LAYERS, MAX_PATTERN_BYTES, MAX_PATTERNS, MAX_SPEC_BYTES, PolicySpec,
+};
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 use std::fmt;
@@ -391,6 +394,37 @@ pub struct ExecutionEnvelope {
     /// call is always decided on its own and is never covered by the approval of its parent.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub parent_operation_id: Option<String>,
+    /// Path confinement the workspace host enforces for this call, set by the gateway for agents
+    /// that carry a path policy. A path is allowed only when every layer allows it.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub path_policy: Option<PathPolicy>,
+}
+
+/// Layers of path policy attached to an [`ExecutionEnvelope`]. The protocol checks counts and
+/// lengths only; the host compiles the patterns and refuses a layer it cannot compile.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct PathPolicy {
+    /// Conjunction of policies, at most [`MAX_LAYERS`]; an empty list restricts nothing.
+    pub layers: Vec<PolicySpec>,
+}
+
+impl PathPolicy {
+    /// True when the layers fit the protocol caps (layer count, list sizes, pattern length and
+    /// each layer's JSON size).
+    fn within_caps(&self) -> bool {
+        self.layers.len() <= MAX_LAYERS
+            && self.layers.iter().all(|l| {
+                let lists = [
+                    l.read.as_deref(),
+                    l.write.as_deref(),
+                    Some(l.deny.as_slice()),
+                ];
+                lists.iter().flatten().all(|list| {
+                    list.len() <= MAX_PATTERNS && list.iter().all(|p| p.len() <= MAX_PATTERN_BYTES)
+                }) && serde_json::to_string(l).is_ok_and(|j| j.len() <= MAX_SPEC_BYTES)
+            })
+    }
 }
 
 /// Validates an execution envelope carried in a request payload.
@@ -435,6 +469,9 @@ pub fn parse_execution(payload: &Value) -> Result<ExecutionEnvelope, ProtocolErr
         })
     {
         return Err(invalid("invalid identifier in execution envelope"));
+    }
+    if env.path_policy.as_ref().is_some_and(|p| !p.within_caps()) {
+        return Err(invalid("path policy exceeds the allowed size"));
     }
     if !env.args.is_object() {
         return Err(invalid("args must be an object"));

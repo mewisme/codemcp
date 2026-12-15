@@ -734,6 +734,84 @@ pub fn minimize_output(command: String, text: String, exit_code: i32) -> Minimiz
     }
 }
 
+/// Verdict of one path check.
+#[napi(object)]
+pub struct PathVerdict {
+    /// Whether the operation is permitted.
+    pub allow: bool,
+    /// Coarse refusal class (`invalidPath`, `denied`, `notAllowed`); never the policy text.
+    pub reason: Option<String>,
+}
+
+fn policy_err(code: &str, message: &str) -> Error {
+    Error::new(
+        Status::InvalidArg,
+        serde_json::json!({"code": code, "message": message}).to_string(),
+    )
+}
+
+fn parse_op(op: &str) -> Result<codemcp_path_policy::Op> {
+    match op {
+        "read" => Ok(codemcp_path_policy::Op::Read),
+        "write" => Ok(codemcp_path_policy::Op::Write),
+        "list" => Ok(codemcp_path_policy::Op::List),
+        _ => Err(policy_err("InvalidRequest", "unknown path operation")),
+    }
+}
+
+/// A compiled path policy (the layers of an execution envelope). Paths are workspace-relative POSIX paths (`.` is the
+/// workspace root); the caller resolves symlinks first.
+#[napi]
+pub struct PathPolicy {
+    inner: codemcp_path_policy::Compiled,
+}
+
+#[napi]
+impl PathPolicy {
+    /// Compiles `layers_json` (a JSON array of policy layers, the envelope's `pathPolicy.layers`).
+    #[napi(constructor)]
+    pub fn new(layers_json: String, case_insensitive: bool, windows_paths: bool) -> Result<Self> {
+        let layers: Vec<codemcp_path_policy::PolicySpec> = serde_json::from_str(&layers_json)
+            .map_err(|_| policy_err("InvalidRequest", "path policy layers are not valid"))?;
+        let options = codemcp_path_policy::Options {
+            case_insensitive,
+            windows_paths,
+        };
+        let inner = codemcp_path_policy::Compiled::layered(layers, &options)
+            .map_err(|_| policy_err("InvalidRequest", "path policy cannot be compiled"))?;
+        Ok(Self { inner })
+    }
+
+    /// Checks `op` (`read`, `write` or `list`) on the workspace-relative path `rel`.
+    #[napi]
+    pub fn check(&self, op: String, rel: String) -> Result<PathVerdict> {
+        use codemcp_path_policy::{Reason, Verdict};
+        Ok(match self.inner.check(parse_op(&op)?, &rel) {
+            Verdict::Allow => PathVerdict {
+                allow: true,
+                reason: None,
+            },
+            Verdict::Deny(r) => PathVerdict {
+                allow: false,
+                reason: Some(
+                    match r {
+                        Reason::InvalidPath(_) => "invalidPath",
+                        Reason::Denied(_) => "denied",
+                        Reason::NotAllowed { .. } => "notAllowed",
+                    }
+                    .to_owned(),
+                ),
+            },
+        })
+    }
+
+    /// True when something below the directory `rel_dir` could be allowed for `op`.
+    #[napi]
+    pub fn may_descend(&self, op: String, rel_dir: String) -> Result<bool> {
+        Ok(self.inner.may_descend(parse_op(&op)?, &rel_dir))
+    }
+}
+
 /// Async proof that work runs off the extension host's JavaScript thread.
 #[napi]
 pub async fn echo_async(value: String) -> Result<String> {
@@ -750,6 +828,53 @@ mod tests {
         let i = native_info();
         assert_eq!(i.protocol_version, PROTOCOL_VERSION);
         assert!(!i.version.is_empty());
+    }
+
+    fn policy(case_insensitive: bool) -> PathPolicy {
+        let layers = r#"[{"read":["src/**/*.ts"],"write":["src/**/*.ts"],"deny":[".env"]}]"#;
+        PathPolicy::new(layers.into(), case_insensitive, false).expect("compiles")
+    }
+
+    #[test]
+    fn path_policy_reasons_never_carry_the_pattern() {
+        let p = policy(false);
+        assert!(
+            p.check("write".into(), "src/a.ts".into())
+                .expect("op")
+                .allow
+        );
+        let denied = p.check("read".into(), ".env".into()).expect("op");
+        assert!(!denied.allow);
+        assert_eq!(denied.reason.as_deref(), Some("denied"));
+        let outside = p.check("write".into(), "docs/a.md".into()).expect("op");
+        assert_eq!(outside.reason.as_deref(), Some("notAllowed"));
+        let bad = p.check("read".into(), "../x".into()).expect("op");
+        assert_eq!(bad.reason.as_deref(), Some("invalidPath"));
+    }
+
+    #[test]
+    fn path_policy_prunes_directories_and_folds_case_on_request() {
+        let p = policy(true);
+        assert!(p.may_descend("list".into(), "src/deep".into()).expect("op"));
+        assert!(!p.may_descend("list".into(), "docs".into()).expect("op"));
+        assert!(p.check("read".into(), "SRC/A.TS".into()).expect("op").allow);
+        assert!(
+            !policy(false)
+                .check("read".into(), "SRC/A.TS".into())
+                .expect("op")
+                .allow
+        );
+    }
+
+    #[test]
+    fn path_policy_refuses_unknown_operations_and_bad_layers() {
+        assert!(
+            policy(false)
+                .check("delete".into(), "src/a.ts".into())
+                .is_err()
+        );
+        assert!(PathPolicy::new("{}".into(), false, false).is_err());
+        assert!(PathPolicy::new(r#"[{"read":["a/../b"]}]"#.into(), false, false).is_err());
     }
 
     #[test]

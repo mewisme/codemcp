@@ -10,8 +10,15 @@ const BASE = ["--no-pager", "-c", "core.fsmonitor=false", "-c", "core.pager=cat"
 
 export type GitOp =
   | { op: "status" }
-  | { op: "diff"; staged: boolean; paths: string[] }
+  | { op: "diff"; staged: boolean; paths: string[]; literal?: boolean }
+  /** Names (NUL-separated) of the files a diff would show, no content. */
+  | { op: "diffNames"; staged: boolean; paths: string[]; literal?: boolean }
   | { op: "log"; maxCount: number; path?: string | undefined };
+
+/** Validated pathspecs; `literal` stops Git reading glob characters in a name, so a name never matches other files. */
+function pathspecs(paths: string[], literal: boolean): string[] {
+  return paths.map((p) => (literal ? ":(literal)" : "") + splitRelative(p).join("/"));
+}
 
 /** Builds argv for a read-only Git operation. Paths are validated workspace-relative segments placed after `--`. */
 export function gitArgs(o: GitOp): string[] {
@@ -19,9 +26,10 @@ export function gitArgs(o: GitOp): string[] {
     case "status":
       return [...BASE, "status", "--porcelain=v2", "--branch", "-z", "--untracked-files=normal"];
     case "diff": {
-      const paths = o.paths.map((p) => splitRelative(p).join("/"));
-      return [...BASE, "diff", "--no-color", "--no-ext-diff", "--no-textconv", ...(o.staged ? ["--staged"] : []), "--", ...paths];
+      return [...BASE, "diff", "--no-color", "--no-ext-diff", "--no-textconv", ...(o.staged ? ["--staged"] : []), "--", ...pathspecs(o.paths, o.literal === true)];
     }
+    case "diffNames":
+      return [...BASE, "diff", "--no-ext-diff", "--no-textconv", "--name-only", "-z", ...(o.staged ? ["--staged"] : []), "--", ...pathspecs(o.paths, o.literal === true)];
     case "log": {
       if (!Number.isInteger(o.maxCount) || o.maxCount < 1 || o.maxCount > 100) throw new ProtocolError("InvalidRequest", "maxCount out of range");
       const path = o.path === undefined ? [] : ["--", splitRelative(o.path).join("/")];

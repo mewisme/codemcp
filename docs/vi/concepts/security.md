@@ -85,7 +85,7 @@ Managed ChatGPT Web agent là nơi CodeMCP dùng script điều khiển consumer
 | Browser profile | Profile riêng persistent nhưng **không phải profile cá nhân** của Chrome/Edge/Brave/Chromium/Vivaldi/Opera (kể cả snap/flatpak), một owner duy nhất; port debug loopback cụ thể, không `--headless`/`--enable-automation` cho profile thật; đóng tab không xóa profile; không đọc cookie/storage |
 | Giới hạn live site | Selector ChatGPT chưa được test tự động với live site, có thể hỏng; chủ tài khoản tự chịu rủi ro account/terms khi bật |
 
-Các bài test tên cụ thể và kết quả được ghi trong [bản tiếng Anh](../../concepts/security.md), `managed_config.rs`, `managed_logic.rs` và `managed_flow.rs`.
+Các bài test tên cụ thể và kết quả được ghi trong [bản tiếng Anh](../../concepts/security.md), `backends/chatgpt/config.rs`, `managed_logic.rs` và `managed_flow.rs`.
 
 ## Form trong Control Center
 

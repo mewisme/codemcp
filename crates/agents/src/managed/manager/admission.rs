@@ -24,13 +24,22 @@ impl Manager {
         {
             return Err(invalid("idempotency key must be 1..=128 bytes"));
         }
-        if !req.backend.can_run_unattended {
+        let mut candidates = vec![req.backend.clone()];
+        for b in &req.fallbacks {
+            if !candidates.iter().any(|c| c.id == b.id) {
+                candidates.push(b.clone());
+            }
+        }
+        if candidates.iter().any(|b| !b.can_run_unattended) {
             return Err(ManagedError::Unsupported(
                 "backend cannot run unattended".into(),
             ));
         }
-        if req.backend.capacity == 0 {
+        if candidates.iter().all(|b| b.capacity == 0) {
             return Err(ManagedError::Unsupported("backend has no capacity".into()));
+        }
+        if let Some(p) = &req.policy {
+            p.validate()?;
         }
         let scopes = normalize_scopes(&req.scopes);
         let (outcome, effects) = self.run(true, |c| {
@@ -46,6 +55,7 @@ impl Manager {
             }
             let mut depth = 0;
             let mut root = String::new();
+            let mut parent_policy: Option<AgentPolicy> = None;
             if let Some(pid) = &req.parent_id {
                 let parent = load_agent(c.conn(), pid)?
                     .filter(|p| p.controller == req.controller)
@@ -74,6 +84,7 @@ impl Manager {
                     return Err(ManagedError::Limit("children_per_parent".into()));
                 }
                 root = parent.root_id.clone();
+                parent_policy = parent.policy.clone();
             }
             let mine: i64 = c.conn().query_row(
                 &format!(
@@ -85,17 +96,37 @@ impl Manager {
             if mine as usize >= c.limits.max_agents_per_controller {
                 return Err(ManagedError::Limit("agents_per_controller".into()));
             }
-            let waiting_same_backend: i64 = c.conn().query_row(
-                "SELECT COUNT(*) FROM agents WHERE state = 'queued' AND backend_id = ?1",
-                [&req.backend.id],
-                |r| r.get(0),
-            )?;
+            let policy = match (&req.policy, &parent_policy) {
+                (Some(own), Some(parent)) => Some(own.within(parent)),
+                (Some(own), None) => Some(own.clone()),
+                (None, parent) => parent.clone(),
+            }
+            .filter(|p| !p.is_empty());
+            if let Some(p) = &policy {
+                p.validate()?;
+            }
             let queued: i64 = c.conn().query_row(
                 "SELECT COUNT(*) FROM agents WHERE state = 'queued'",
                 [],
                 |r| r.get(0),
             )?;
-            let can_start = waiting_same_backend == 0 && c.has_capacity(&req.backend)?;
+            // The first candidate with free capacity; it starts unless agents are already
+            // waiting for that same backend (the queue is first come, first served).
+            let mut chosen: Option<BackendInfo> = None;
+            for b in &candidates {
+                if c.has_capacity(b)? {
+                    let waiting: i64 = c.conn().query_row(
+                        "SELECT COUNT(*) FROM agents WHERE state = 'queued' AND backend_id = ?1",
+                        [&b.id],
+                        |r| r.get(0),
+                    )?;
+                    if waiting == 0 {
+                        chosen = Some(b.clone());
+                        break;
+                    }
+                }
+            }
+            let can_start = chosen.is_some();
             if !can_start && queued as usize >= c.limits.max_queue {
                 return Err(ManagedError::Limit("queue_full".into()));
             }
@@ -114,7 +145,7 @@ impl Manager {
                 root_id: root,
                 depth,
                 controller: req.controller.clone(),
-                backend: req.backend.clone(),
+                backend: chosen.unwrap_or_else(|| req.backend.clone()),
                 workspace_identity: req.workspace_identity.clone(),
                 generation: req.generation,
                 scopes: scopes.clone(),
@@ -143,6 +174,8 @@ impl Manager {
                 fence_next: None,
                 parent_session_hash: req.parent_session.as_ref().map(|k| k.hash().to_string()),
                 completion_history: Vec::new(),
+                candidates: candidates.clone(),
+                policy,
             };
             insert_agent(c.tx, &a)?;
             record_event(c.tx, &a.id, c.now, "state", "admitted")?;

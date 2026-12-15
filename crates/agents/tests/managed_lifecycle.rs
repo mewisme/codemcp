@@ -56,6 +56,8 @@ fn req(controller: &str, b: &BackendInfo, prompt: &str) -> SpawnRequest {
         parent_id: None,
         parent_session: None,
         backend: b.clone(),
+        fallbacks: Vec::new(),
+        policy: None,
         scopes: vec![Category::Read, Category::Write],
         task_prompt: prompt.into(),
         idempotency_key: None,

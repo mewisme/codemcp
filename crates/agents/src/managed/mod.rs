@@ -26,6 +26,7 @@ pub mod journal;
 pub mod manager;
 pub mod model;
 pub mod policy;
+pub mod routing;
 pub mod store;
 
 pub use error::{AuthError, ClaimError, ClaimFailure, ClaimReason, ManagedError};
@@ -41,4 +42,5 @@ pub use model::{
     CompletionStatus, SessionKey, allowed_transition, sha256_hex,
 };
 pub use policy::{Limits, PolicyError, RecoveryPolicy};
+pub use routing::{AgentPolicy, AttemptUsage, CapacityFn, Route};
 pub use store::{Store, StoreError};

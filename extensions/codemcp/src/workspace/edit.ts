@@ -3,6 +3,7 @@ import { isMissingGrammar, missingGrammarError, type AstApi } from "./ast.js";
 import type { ToolCtx } from "./catalog.js";
 import type { FileEdit } from "./editor-api.js";
 import { resolveTarget, revisionOf, type ToolResult } from "./files.js";
+import { PATH_DENIED } from "./pathpolicy.js";
 import { isSensitivePath, splitRelative } from "./fsguard.js";
 import type { NativeApi } from "./native.js";
 
@@ -205,7 +206,7 @@ async function containedTarget(c: ToolCtx, uri: string): Promise<{ rel: string; 
   try {
     t = await resolveTarget(c.files, c.roots, relPath, base.r.index, false);
   } catch (e) {
-    if (e instanceof ProtocolError && e.code === "InvalidRequest") throw new ProtocolError("InvalidRequest", "the edit touches a file outside the workspace roots (or at a path that is not a plain relative path)");
+    if (e instanceof ProtocolError && e.code === "InvalidRequest" && e.message !== PATH_DENIED) throw new ProtocolError("InvalidRequest", "the edit touches a file outside the workspace roots (or at a path that is not a plain relative path)");
     throw e;
   }
   return { rel: t.rel, root: t.rootIndex };
@@ -331,7 +332,9 @@ export async function editApply(a: Record<string, unknown>, c: ToolCtx, env: Exe
     try {
       await containedTarget(c, f.uri); // a link swapped in after the preview must not redirect the edit
       now = (await snapshot(c, f.uri)).revision;
-    } catch {
+    } catch (e) {
+      // A target outside the agent's paths refuses the whole apply as such; it is not a stale proposal and stays available.
+      if (e instanceof ProtocolError && e.message === PATH_DENIED) throw e;
       stale.push(f.rel);
       continue;
     }

@@ -1,0 +1,743 @@
+//! The MCP-facing side of managed agents: routing of `agent_*` calls, the child lifecycle tools and the spawn of a new
+//! managed agent. How agents are shown to the parent lives in [`super::view`]; authorization of a bound child's other
+//! calls lives in [`crate::managed_authority`].
+
+use super::runtime::ManagedRuntime;
+use super::view::{agent_structured, agent_text, is_final_for_wait, reply, task_view};
+use crate::governance::AuditEvent;
+use crate::hub::Hub;
+use crate::managed_authority::is_child_tool;
+use codemcp_agents::managed::model::parse_category;
+use codemcp_agents::managed::{
+    AuthError, ChildAuthority, CompleteInput, Fact, FactKind, ManagedError, SessionKey,
+    SpawnRequest,
+};
+use codemcp_mcp::CallCtx;
+use codemcp_protocol::{Category, ErrorCode, ExecutionEnvelope, ProtocolError};
+use serde_json::{Value, json};
+use std::sync::Arc;
+use std::time::{Duration, Instant};
+
+/// Where a tool call goes.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Route {
+    /// The workspace host (the person-mediated chat tasks, everything else).
+    Host,
+    /// A new managed agent.
+    Spawn,
+    /// `agent_claim`.
+    Claim,
+    /// `agent_checkpoint`, `agent_reasoning`, `agent_complete`.
+    ChildTool,
+    /// `agent_get` of a managed agent.
+    Get,
+    /// `agent_wait` of a managed agent.
+    Wait,
+    /// `agent_list`: the host's list plus the managed agents.
+    List,
+    /// `agent_send` to a managed agent.
+    Send,
+    /// `agent_cancel` of a managed agent.
+    Cancel,
+    /// `agent_revive` of a managed agent (refused).
+    Revive,
+    /// `agent_fanout`: advisory capacity and split advice; starts nothing.
+    Fanout,
+}
+
+/// Decides where a call goes from the tool and its (schema-validated) arguments.
+pub fn route(tool: &str, args: &Value) -> Result<Route, ProtocolError> {
+    let managed_id = args
+        .get("agentId")
+        .and_then(Value::as_str)
+        .is_some_and(|i| i.starts_with("magent-"));
+    let s = |k: &str| args.get(k).and_then(Value::as_str).unwrap_or("");
+    Ok(match tool {
+        "agent_spawn" => {
+            if s("automation") == "unattended" {
+                Route::Spawn
+            } else if args.get("scopes").is_some() {
+                return Err(ProtocolError::new(
+                    ErrorCode::InvalidRequest,
+                    "scopes apply only to an unattended managed agent",
+                ));
+            } else {
+                Route::Host
+            }
+        }
+        "agent_claim" => Route::Claim,
+        t if is_child_tool(t) => Route::ChildTool,
+        "agent_get" if managed_id => Route::Get,
+        "agent_wait" if managed_id => Route::Wait,
+        "agent_send" if managed_id => Route::Send,
+        "agent_cancel" if managed_id => Route::Cancel,
+        "agent_revive" if managed_id => Route::Revive,
+        "agent_list" => Route::List,
+        "agent_fanout" => Route::Fanout,
+        _ => Route::Host,
+    })
+}
+
+/// Maps a manager error to the protocol taxonomy (messages carry no secrets).
+pub fn managed_error(e: ManagedError) -> ProtocolError {
+    let code = match &e {
+        ManagedError::Invalid(_) | ManagedError::NotFound | ManagedError::ScopeEscalation => {
+            ErrorCode::InvalidRequest
+        }
+        ManagedError::Conflict(_) => ErrorCode::Conflict,
+        ManagedError::Unsupported(_) => ErrorCode::UnsupportedCapability,
+        ManagedError::Limit(_) => ErrorCode::RateLimited,
+        ManagedError::Unauthorized => ErrorCode::ApprovalDenied,
+        ManagedError::Storage => ErrorCode::Internal,
+    };
+    ProtocolError::new(code, e.to_string())
+}
+
+pub(super) fn invalid(m: &str) -> ProtocolError {
+    ProtocolError::new(ErrorCode::InvalidRequest, m)
+}
+
+/// Who is calling, as far as managed agents are concerned.
+#[derive(Debug, Clone)]
+pub enum Caller {
+    /// An ordinary caller (including the owner's own sessions).
+    Normal,
+    /// A session bound to a working managed child.
+    Child(ChildAuthority),
+    /// A session bound to a child whose turn was completed and is draining: only a repeat of `agent_complete`.
+    Draining(ChildAuthority),
+}
+
+impl ManagedRuntime {
+    /// True while one of the caller's managed agents is still working (not finished, cancelled or failed).
+    pub fn agent_is_running(&self, ctx: &CallCtx, id: &str) -> bool {
+        self.manager()
+            .and_then(|m| m.get(&ctx.caller, id))
+            .and_then(|v| v["state"].as_str().map(|s| !is_final_for_wait(s)))
+            .unwrap_or(false)
+    }
+
+    /// Cancels the managed agents an `eval` call started that are still working: an agent a cell started never outlives
+    /// the call. They end like after `agent_cancel`.
+    pub fn cancel_agents(self: &Arc<Self>, ctx: &CallCtx, ids: &[String]) {
+        let Some(m) = self.manager() else { return };
+        for id in ids {
+            if self.agent_is_running(ctx, id)
+                && let Ok(out) = m.cancel(&ctx.caller, id)
+            {
+                self.execute(out.effects);
+            }
+        }
+    }
+
+    // ---- routing ------------------------------------------------------------------------------------------------
+
+    /// Decides, before the call is bound and approved, which backend an unattended `agent_spawn` runs on and which
+    /// backends a failed attempt may move to, and writes both into the arguments (`provider`, `failover`), so the
+    /// approval shows and binds exactly what will run. A caller can never supply `failover`: it is replaced here.
+    ///
+    /// A spawn that names a backend runs on it alone, unless the owner turned on `routingSpillover`. A spawn that names
+    /// none runs on the first enabled backend of the owner's routing order (backends not listed follow in registration
+    /// order) and may fail over to the other enabled ones, in that order.
+    pub fn route_spawn(&self, args: &mut Value) -> Result<(), ProtocolError> {
+        let Some(obj) = args.as_object_mut() else {
+            return Ok(());
+        };
+        if obj.get("automation").and_then(Value::as_str) != Some("unattended") {
+            return Ok(());
+        }
+        obj.remove("failover");
+        let cfg = self.config();
+        let mut order: Vec<&str> = cfg
+            .routing_order
+            .iter()
+            .filter_map(|id| self.registry.get(id).map(|b| b.id()))
+            .collect();
+        for b in self.registry.iter() {
+            if !order.contains(&b.id()) {
+                order.push(b.id());
+            }
+        }
+        // A backend can take the agent only when every scope it asks for is within the backend's own ceiling.
+        let wanted: Vec<Category> = match obj.get("scopes").and_then(Value::as_array) {
+            Some(list) => list
+                .iter()
+                .filter_map(|s| s.as_str().and_then(parse_category))
+                .collect(),
+            None => vec![Category::Read],
+        };
+        let enabled = |id: &str| {
+            self.registry.get(id).is_some_and(|b| {
+                let ceiling = b.descriptor().scope_ceiling;
+                b.enabled() && wanted.iter().all(|c| ceiling.contains(c))
+            })
+        };
+        let named = obj
+            .get("provider")
+            .and_then(Value::as_str)
+            .map(str::trim)
+            .filter(|s| !s.is_empty())
+            .map(str::to_owned);
+        let (primary, spill) = match named {
+            Some(n) => (n, cfg.routing_spillover),
+            None => {
+                let first = order.iter().copied().find(|id| enabled(id)).ok_or_else(|| {
+                    ProtocolError::new(
+                        ErrorCode::UnsupportedCapability,
+                        "no enabled managed agent backend can take the requested scopes; turn one on in the Control Center",
+                    )
+                })?;
+                (first.to_owned(), true)
+            }
+        };
+        let failover: Vec<String> = if spill {
+            order
+                .iter()
+                .copied()
+                .filter(|id| *id != primary && enabled(id))
+                .map(str::to_owned)
+                .collect()
+        } else {
+            Vec::new()
+        };
+        obj.insert("provider".to_owned(), json!(primary));
+        if !failover.is_empty() {
+            obj.insert("failover".to_owned(), json!(failover));
+        }
+        Ok(())
+    }
+
+    /// While a managed agent is waiting for its claim, a session that is bound to no agent still has the owner's rights
+    /// (one connector serves everything), so its effectful calls keep asking even in the modes that skip the prompt.
+    pub fn claim_window_open(&self) -> bool {
+        self.config().claim_guard && self.manager().is_some_and(|m| m.claims_pending() > 0)
+    }
+
+    // ---- who is calling ------------------------------------------------------------------------------------------
+
+    pub(super) fn key(ctx: &CallCtx) -> Option<SessionKey> {
+        SessionKey::new(&ctx.caller, ctx.session.as_deref()?)
+    }
+
+    /// MCP Tasks belong to the owner's own session: a session that is, or ever was, bound to a managed child
+    /// (active, fenced or ended) gets "unknown task" for every task method, as does any call while the managed store
+    /// cannot say who is calling.
+    pub fn deny_task_to_child(&self, ctx: &CallCtx) -> Result<(), ProtocolError> {
+        match self.caller_kind(ctx) {
+            Ok(Caller::Normal) => Ok(()),
+            _ => Err(invalid("unknown task")),
+        }
+    }
+
+    /// Derives, from stored state, what a call from this session may do. A session that was ever bound to a child
+    /// never reverts to the rights of the owner. Fail-closed: while the managed store is in an error state
+    /// or a binding lookup fails, every call is refused (the gateway cannot tell an owner session from a child's).
+    pub fn caller_kind(&self, ctx: &CallCtx) -> Result<Caller, ProtocolError> {
+        let Some(m) = self.manager() else {
+            return Err(invalid(
+                "managed agent storage is unavailable, so the gateway cannot tell which sessions are managed agents; every call is refused until it recovers",
+            ));
+        };
+        let Some(key) = Self::key(ctx) else {
+            return Ok(Caller::Normal);
+        };
+        let binding = m.session_binding(&key).map_err(|_| {
+            invalid(
+                "managed agent storage failed, so the gateway cannot tell whether this session is a managed agent; the call is refused",
+            )
+        })?;
+        let Some(binding) = binding else {
+            return Ok(Caller::Normal);
+        };
+        let ended = || {
+            invalid(
+                "this MCP session belonged to a managed agent whose authority has ended; it can call nothing",
+            )
+        };
+        if !binding.active {
+            return Err(ended());
+        }
+        match m.authority(&key) {
+            Ok(a) => Ok(Caller::Child(a)),
+            Err(AuthError::NotWorking(_)) => match m.drain_authority(&key) {
+                Ok(a) => Ok(Caller::Draining(a)),
+                Err(_) => Err(invalid("this managed agent is not working right now")),
+            },
+            Err(_) => Err(ended()),
+        }
+    }
+
+    /// An in-flight child call starts.
+    pub fn begin_child_call(&self, ctx: &CallCtx, op: &str) -> Result<(), ProtocolError> {
+        let m = self.manager_or_err()?;
+        let key = Self::key(ctx).ok_or_else(|| invalid("no MCP session"))?;
+        m.call_started(&key, op).map_err(managed_error)
+    }
+
+    /// A child call returned (success or failure): only this counts as a completed response.
+    pub fn end_child_call(
+        &self,
+        ctx: &CallCtx,
+        op: &str,
+        auth: &ChildAuthority,
+        env: &ExecutionEnvelope,
+        result: &Result<Value, ProtocolError>,
+    ) {
+        let (Some(m), Some(key)) = (self.manager(), Self::key(ctx)) else {
+            return;
+        };
+        let outcome = if result.is_ok() {
+            codemcp_agents::managed::CallOutcome::Completed
+        } else {
+            codemcp_agents::managed::CallOutcome::Failed
+        };
+        let _ = m.call_finished(&key, op, outcome);
+        for fact in facts_for(&env.tool, env.category, op, result) {
+            let _ = m.record_fact(&auth.agent_id, auth.attempt, fact);
+        }
+    }
+
+    // ---- dispatch ------------------------------------------------------------------------------------------------
+
+    /// Runs a managed route. `child` is the authority of the calling session when it is a bound child.
+    pub async fn dispatch(
+        self: &Arc<Self>,
+        hub: &Arc<Hub>,
+        ctx: &CallCtx,
+        env: &ExecutionEnvelope,
+        route: Route,
+    ) -> Result<Value, ProtocolError> {
+        let a = &env.args;
+        let s = |k: &str| a.get(k).and_then(Value::as_str).unwrap_or("");
+        match route {
+            Route::Spawn => self.spawn(ctx, env).await,
+            Route::Claim => self.claim(hub, ctx, env),
+            Route::ChildTool => self.child_tool(ctx, env),
+            Route::Get => {
+                let v = self.parent_view(ctx, s("agentId"))?;
+                Ok(reply(agent_text(&v), agent_structured(&v)))
+            }
+            Route::Wait => self.wait(ctx, env).await,
+            Route::Send => {
+                let m = self.manager_or_err()?;
+                let effects = m
+                    .send(
+                        &ctx.caller,
+                        s("agentId"),
+                        s("message"),
+                        a.get("ifRevision").and_then(Value::as_i64),
+                    )
+                    .map_err(managed_error)?;
+                self.execute(effects);
+                let v = self.parent_view(ctx, s("agentId"))?;
+                let mut st = agent_structured(&v);
+                // The follow-up is a new turn, and a new turn is a new task: the handle of the earlier turn stays
+                // read-only and can no longer cancel it.
+                st["_task"] = task_view(&v);
+                Ok(reply(
+                    format!("Follow-up sent to {}. {}", s("agentId"), agent_text(&v)),
+                    st,
+                ))
+            }
+            Route::Cancel => {
+                let m = self.manager_or_err()?;
+                let out = m.cancel(&ctx.caller, s("agentId")).map_err(managed_error)?;
+                self.execute(out.effects);
+                let state = self
+                    .settle_state(s("agentId"), Duration::from_secs(5))
+                    .await;
+                let exited = state != "fencing";
+                let v = self.parent_view(ctx, s("agentId"))?;
+                let mut st = agent_structured(&v);
+                st["attemptExited"] = json!(exited);
+                Ok(reply(
+                    format!(
+                        "Cancelled {}: {} ({})",
+                        s("agentId"),
+                        state,
+                        if exited {
+                            "the attempt's surface was confirmed released"
+                        } else {
+                            "the attempt has not been confirmed gone yet"
+                        }
+                    ),
+                    st,
+                ))
+            }
+            Route::Fanout => self.fanout(ctx, env),
+            Route::Revive => Err(invalid(
+                "a managed agent cannot be revived; start a new one with agent_spawn",
+            )),
+            Route::Host | Route::List => Err(ProtocolError::new(
+                ErrorCode::Internal,
+                "not a managed route",
+            )),
+        }
+    }
+
+    // ---- spawn ---------------------------------------------------------------------------------------------------
+
+    async fn spawn(
+        self: &Arc<Self>,
+        ctx: &CallCtx,
+        env: &ExecutionEnvelope,
+    ) -> Result<Value, ProtocolError> {
+        let a = &env.args;
+        let backend = Arc::clone(
+            self.backend_for_spawn(a.get("provider").and_then(Value::as_str).unwrap_or(""))?,
+        );
+        if !backend.enabled() {
+            let why = backend
+                .gate_items()
+                .into_iter()
+                .find(|i| i["ok"] == false)
+                .and_then(|i| i["detail"].as_str().map(str::to_owned))
+                .unwrap_or_else(|| "it is turned off".to_owned());
+            return Err(ProtocolError::new(
+                ErrorCode::UnsupportedCapability,
+                format!("managed agent backend {} is off: {why}", backend.id()),
+            ));
+        }
+        let m = self.manager_or_err()?;
+        let prompt = a.get("prompt").and_then(Value::as_str).unwrap_or("");
+        if prompt.trim().is_empty() {
+            return Err(invalid("a prompt is required"));
+        }
+        // Scopes: a subset of what the caller itself may use and the backend allows, never `control`.
+        let backend_ceiling = backend.descriptor().scope_ceiling;
+        let ceiling: Vec<Category> = [
+            Category::Read,
+            Category::Write,
+            Category::Execute,
+            Category::Network,
+        ]
+        .into_iter()
+        .filter(|c| ctx.allows(*c) && backend_ceiling.contains(c))
+        .collect();
+        let scopes = match a.get("scopes") {
+            // Delegation is opt-in per scope: execute and network equal the owner's own rights for those tools.
+            None if ceiling.contains(&Category::Read) => vec![Category::Read],
+            None => return Err(invalid("a requested scope is outside your own scopes")),
+            Some(v) => {
+                let list = v
+                    .as_array()
+                    .ok_or_else(|| invalid("scopes must be a list"))?;
+                let mut out = Vec::new();
+                for item in list {
+                    let c = item
+                        .as_str()
+                        .and_then(parse_category)
+                        .ok_or_else(|| invalid("unknown scope"))?;
+                    if c == Category::Control {
+                        return Err(invalid("the control scope is never delegated"));
+                    }
+                    if !ceiling.contains(&c) {
+                        return Err(invalid("a requested scope is outside your own scopes"));
+                    }
+                    out.push(c);
+                }
+                if out.is_empty() {
+                    return Err(invalid("scopes must not be empty"));
+                }
+                out
+            }
+        };
+        let (ok, items, _diag, at) = self
+            .readiness(backend.id(), false, Some(&env.window_instance_id))
+            .await
+            .ok_or_else(|| invalid("no such managed agent backend"))?;
+        if !ok {
+            let why = items
+                .iter()
+                .find(|i| i["ok"] == false)
+                .and_then(|i| i["detail"].as_str())
+                .unwrap_or("a prerequisite is missing");
+            return Err(ProtocolError::new(
+                ErrorCode::UnsupportedCapability,
+                format!("managed agent backend {} is not ready: {why}", backend.id()),
+            ));
+        }
+        let mut policy = crate::managed_authority::parse_policy(a)?;
+        // The owner's workspace-wide deny list binds every managed agent: a path layer that only denies.
+        let owner_deny = self.config().path_deny;
+        if !owner_deny.is_empty() {
+            let layer = codemcp_path_policy::PolicySpec {
+                read: None,
+                write: None,
+                deny: owner_deny,
+            };
+            policy
+                .get_or_insert_with(Default::default)
+                .path_layers
+                .insert(0, layer);
+        }
+        let fallbacks: Vec<codemcp_agents::managed::BackendInfo> = a
+            .get("failover")
+            .and_then(Value::as_array)
+            .map(|ids| {
+                ids.iter()
+                    .filter_map(Value::as_str)
+                    .filter_map(|id| self.registry.get(id))
+                    .filter(|b| b.enabled())
+                    .map(|b| b.backend_info(None))
+                    .collect()
+            })
+            .unwrap_or_default();
+        let parent_id = a.get("parentId").and_then(Value::as_str).map(str::to_owned);
+        if let Some(p) = &parent_id
+            && !p.starts_with("magent-")
+        {
+            return Err(invalid(
+                "the parent of a managed agent must be a managed agent",
+            ));
+        }
+        let out = m
+            .spawn(SpawnRequest {
+                controller: ctx.caller.clone(),
+                workspace_identity: env.workspace_identity.clone(),
+                generation: i64::try_from(env.activation_generation).unwrap_or(0),
+                parent_id,
+                parent_session: Self::key(ctx),
+                backend: backend.backend_info(Some(at)),
+                fallbacks,
+                scopes,
+                policy,
+                task_prompt: prompt.to_owned(),
+                idempotency_key: env.idempotency_key.clone(),
+            })
+            .map_err(managed_error)?;
+        if out.created
+            && let Some(ms) = a.get("timeoutMs").and_then(Value::as_u64)
+        {
+            self.set_deadline(&out.agent_id, ms);
+        }
+        self.execute(out.effects);
+        let v = m
+            .get(&ctx.caller, &out.agent_id)
+            .ok_or_else(|| invalid("no such agent"))?;
+        let mut st = agent_structured(&v);
+        st["created"] = json!(out.created);
+        st["_task"] = task_view(&v);
+        Ok(reply(
+            format!(
+                "{} managed agent {} ({}). It works unattended {}. Use agent_wait or agent_get with agentId {}.",
+                if out.created { "Started" } else { "Found" },
+                out.agent_id,
+                out.state.as_str(),
+                backend.run_summary(),
+                out.agent_id
+            ),
+            st,
+        ))
+    }
+
+    // ---- claim and child tools -----------------------------------------------------------------------------------
+
+    fn claim(
+        &self,
+        hub: &Arc<Hub>,
+        ctx: &CallCtx,
+        env: &ExecutionEnvelope,
+    ) -> Result<Value, ProtocolError> {
+        let generic = || invalid("claim rejected");
+        let Some(key) = Self::key(ctx) else {
+            return Err(invalid(
+                "this connection carries no MCP session or conversation id, so a managed child cannot be bound",
+            ));
+        };
+        let m = self.manager_or_err().map_err(|_| generic())?;
+        let a = &env.args;
+        let (id, token) = (
+            a.get("agentId").and_then(Value::as_str).unwrap_or(""),
+            a.get("claimToken").and_then(Value::as_str).unwrap_or(""),
+        );
+        let private = |why: &str| {
+            hub.audit.record(AuditEvent {
+                seq: 0,
+                at_unix_ms: u64::try_from(crate_now()).unwrap_or(0),
+                tool: "agent_claim".to_owned(),
+                category: "read",
+                principal: ctx.caller.clone(),
+                operation_id: env.operation_id.clone(),
+                generation: env.activation_generation,
+                approval: "none",
+                mode: "",
+                outcome: format!("claim_rejected:{why}"),
+                duration_ms: 0,
+                args_fingerprint: String::new(),
+                agent_id: None,
+                attempt: None,
+                parent_operation_id: None,
+            });
+        };
+        let expect = (
+            env.workspace_identity.as_str(),
+            i64::try_from(env.activation_generation).unwrap_or(-1),
+        );
+        match m.claim_checked(&key, id, token, Some(expect)) {
+            Ok(auth) => {
+                self.note_binding(id, &ctx.caller, &ctx.transport, auth.attempt);
+                let scopes: Vec<&str> = auth.scopes.iter().map(|c| c.as_str()).collect();
+                Ok(reply(
+                    format!(
+                        "Claimed managed agent {} (attempt {}). You may use these tool scopes: {}. Next: load workspace context, report progress with agent_reasoning, save checkpoints with agent_checkpoint, and finish with agent_complete.",
+                        auth.agent_id,
+                        auth.attempt,
+                        scopes.join(", ")
+                    ),
+                    json!({
+                        "agentId": auth.agent_id,
+                        "attempt": auth.attempt,
+                        "turn": auth.turn,
+                        "scopes": scopes,
+                        "workspaceId": auth.workspace_identity,
+                        "nextSteps": [
+                            "call workspace_info and project_context for fresh canonical context",
+                            "report progress with agent_reasoning",
+                            "save recovery notes with agent_checkpoint",
+                            "finish with agent_complete as the last CodeMCP tool call"
+                        ],
+                    }),
+                ))
+            }
+            Err(f) => {
+                private(f.reason.as_str());
+                Err(generic())
+            }
+        }
+    }
+
+    fn child_tool(
+        self: &Arc<Self>,
+        ctx: &CallCtx,
+        env: &ExecutionEnvelope,
+    ) -> Result<Value, ProtocolError> {
+        let m = self.manager_or_err()?;
+        let key = Self::key(ctx).ok_or_else(|| invalid("no MCP session"))?;
+        let a = &env.args;
+        let s = |k: &str| a.get(k).and_then(Value::as_str);
+        match env.tool.as_str() {
+            "agent_checkpoint" => {
+                let rev = m
+                    .checkpoint(
+                        &key,
+                        s("text").unwrap_or(""),
+                        a.get("ifRevision").and_then(Value::as_i64),
+                    )
+                    .map_err(managed_error)?;
+                Ok(reply(
+                    format!("Checkpoint saved (revision {rev})."),
+                    json!({"revision": rev}),
+                ))
+            }
+            "agent_reasoning" => {
+                m.reasoning(&key, s("text").unwrap_or(""))
+                    .map_err(managed_error)?;
+                Ok(reply("Progress recorded.", json!({"recorded": true})))
+            }
+            "agent_complete" => {
+                let body = match (s("resultMarkdown"), s("result_markdown")) {
+                    (Some(x), Some(y)) if x != y => {
+                        return Err(invalid(
+                            "resultMarkdown and result_markdown differ; send one of them",
+                        ));
+                    }
+                    (Some(x), _) | (None, Some(x)) => x.to_owned(),
+                    (None, None) => String::new(),
+                };
+                let done = m
+                    .complete(
+                        &key,
+                        CompleteInput {
+                            status: s("status").unwrap_or("").to_owned(),
+                            summary: s("summary").unwrap_or("").to_owned(),
+                            result_markdown: body,
+                        },
+                    )
+                    .map_err(managed_error)?;
+                if let Some(auth) = self.drain_target(&key) {
+                    self.spawn_drain(key, auth.0, auth.1);
+                }
+                Ok(reply(
+                    format!(
+                        "Completion recorded for turn {} ({}). Do not call more CodeMCP tools; give your final message.",
+                        done.turn,
+                        done.status.as_str()
+                    ),
+                    json!({"turn": done.turn, "status": done.status.as_str(), "recorded": true}),
+                ))
+            }
+            _ => Err(invalid("not a child tool")),
+        }
+    }
+
+    fn drain_target(&self, key: &SessionKey) -> Option<(String, i64)> {
+        let a = self.manager()?.drain_authority(key).ok()?;
+        Some((a.agent_id, a.attempt))
+    }
+
+    /// After a completion: once the child's in-flight calls are done, finish the turn. The manager's own timer is the
+    /// upper bound.
+    fn spawn_drain(self: &Arc<Self>, key: SessionKey, agent_id: String, attempt: i64) {
+        let me = Arc::clone(self);
+        tokio::spawn(async move {
+            let Some(m) = me.manager().cloned() else {
+                return;
+            };
+            let end = Instant::now() + m.policy().completion_drain;
+            while m.in_flight(&key) > 0 && Instant::now() < end {
+                tokio::time::sleep(Duration::from_millis(25)).await;
+            }
+            if let Ok(effects) = m.finish_completion(&agent_id, attempt) {
+                me.execute(effects);
+            }
+        });
+    }
+}
+
+fn crate_now() -> i64 {
+    std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map_or(0, |d| i64::try_from(d.as_millis()).unwrap_or(0))
+}
+
+/// Facts the SERVER observed about a child call: the operation and its outcome, the path a write changed, a test's
+/// state. Never arguments or output.
+fn facts_for(
+    tool: &str,
+    category: Category,
+    op: &str,
+    result: &Result<Value, ProtocolError>,
+) -> Vec<Fact> {
+    let mut out = vec![Fact {
+        kind: FactKind::OpStatus,
+        text: format!(
+            "{tool} {op}: {}",
+            if result.is_ok() { "ok" } else { "failed" }
+        ),
+    }];
+    if let Ok(v) = result {
+        let sc = &v["structuredContent"];
+        if category == Category::Write {
+            let paths = ["path", "to"]
+                .iter()
+                .filter_map(|k| sc[*k].as_str())
+                .map(str::to_owned);
+            for p in paths {
+                out.push(Fact {
+                    kind: FactKind::PathChanged,
+                    text: p,
+                });
+            }
+        }
+        if tool == "test_run"
+            && let Some(state) = sc["status"].as_str().or_else(|| sc["state"].as_str())
+        {
+            out.push(Fact {
+                kind: FactKind::TestResult,
+                text: format!("test_run {op}: {state}"),
+            });
+        }
+    }
+    out
+}

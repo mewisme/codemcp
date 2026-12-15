@@ -6,7 +6,7 @@
 mod common;
 
 use codemcp_gateway::governance::{
-    approval_preview, grant_label, is_own_stop, needs_approval, review, summary,
+    NoBackends, approval_preview, grant_label, is_own_stop, needs_approval,
 };
 use codemcp_gateway::run::start;
 use codemcp_gateway::tools::{resources, tools};
@@ -16,6 +16,16 @@ use common::*;
 use serde_json::{Value, json};
 use std::sync::atomic::{AtomicU64, Ordering::Relaxed};
 use std::sync::{Arc, Mutex};
+
+/// The eval tools are not managed spawns: no backend is involved in what the prompt shows.
+fn review(tool: &str, args: &Value) -> Result<(), String> {
+    codemcp_gateway::governance::review(tool, args, &NoBackends)
+}
+
+/// See [`review`].
+fn summary(tool: &str, args: &Value) -> Vec<String> {
+    codemcp_gateway::governance::summary(tool, args, &NoBackends)
+}
 
 /// Replaces `{"$repeat": [text, count]}` placeholders by the repeated text.
 fn expand(v: &Value) -> Value {

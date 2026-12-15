@@ -1,0 +1,346 @@
+//! What the owner sees of the runtime and what they can change: readiness per backend (cached, never sending anything),
+//! the settings, and the agent counts.
+//!
+//! The single-backend fields of `managed.status` (`enabled`, `config`, `ready`, `readiness`, `lastCheckedMs`) describe
+//! the first registered backend, so views written before several backends existed keep working; `backends` lists all.
+
+use super::backends::{ManagedBackend, SettingsError};
+use super::runtime::{ManagedRuntime, Ready, lock, now_ms};
+use codemcp_agents::managed::{Limits, ListFilter, RecoveryPolicy};
+use codemcp_protocol::{ErrorCode, ProtocolError};
+use serde_json::{Map, Value, json};
+use std::sync::{Arc, PoisonError};
+use std::time::{Duration, Instant};
+
+/// How long a successful readiness check is reused.
+const READY_TTL: Duration = Duration::from_secs(60);
+/// How long a failed readiness check is reused (so a burst of spawns does not probe each time).
+const READY_FAIL_TTL: Duration = Duration::from_secs(5);
+
+fn item(id: &str, ok: bool, detail: impl Into<String>) -> Value {
+    super::backends::item(id, ok, detail)
+}
+
+fn is_running(state: &str) -> bool {
+    matches!(
+        state,
+        "starting" | "working" | "completion_pending" | "fencing" | "backoff"
+    )
+}
+
+impl ManagedRuntime {
+    fn storage_item(&self) -> Value {
+        match &self.storage.error {
+            Some(e) => item("storage", false, e.clone()),
+            None => item(
+                "storage",
+                true,
+                self.storage
+                    .reset
+                    .clone()
+                    .unwrap_or_else(|| "the managed agent database is open".to_owned()),
+            ),
+        }
+    }
+
+    /// The checks that need no I/O: the backend's own, then the storage.
+    fn gate_items(&self, b: &dyn ManagedBackend) -> Vec<Value> {
+        let mut items = b.gate_items();
+        items.push(self.storage_item());
+        items
+    }
+
+    /// Runs (or reuses) the readiness check of a backend. `force` ignores the cache. `None`: no such backend.
+    pub async fn readiness(
+        &self,
+        backend: &str,
+        force: bool,
+        window: Option<&str>,
+    ) -> Option<(bool, Vec<Value>, Value, i64)> {
+        let b = Arc::clone(self.registry.get(backend)?);
+        if !force
+            && let Some(r) = lock(&self.ready).get(backend)
+            && r.at.elapsed() < if r.ok { READY_TTL } else { READY_FAIL_TTL }
+        {
+            return Some((r.ok, r.items.clone(), r.diagnostics.clone(), r.at_ms));
+        }
+        let mut items = self.gate_items(b.as_ref());
+        let mut diagnostics = json!({});
+        let mut ok = items.iter().all(|i| i["ok"] == true);
+        if ok {
+            let probed = b.probe(window).await;
+            items.extend(probed.items);
+            diagnostics = probed.diagnostics;
+            ok = items.iter().all(|i| i["ok"] == true);
+        }
+        let at_ms = now_ms();
+        lock(&self.ready).insert(
+            backend.to_owned(),
+            Ready {
+                at: Instant::now(),
+                at_ms,
+                ok,
+                items: items.clone(),
+                diagnostics: diagnostics.clone(),
+            },
+        );
+        Some((ok, items, diagnostics, at_ms))
+    }
+
+    fn invalidate(&self) {
+        lock(&self.ready).clear();
+    }
+
+    /// The result of the last readiness check of a backend (`ok`, when), without running one.
+    pub fn cached_readiness(&self, backend: &str) -> Option<(bool, i64)> {
+        lock(&self.ready).get(backend).map(|r| (r.ok, r.at_ms))
+    }
+
+    /// Agents running and queued right now.
+    pub fn occupancy(&self) -> (u64, u64) {
+        let c = self.counts();
+        (
+            c["running"].as_u64().unwrap_or(0),
+            c["queued"].as_u64().unwrap_or(0),
+        )
+    }
+
+    fn all_agents(&self) -> Vec<Value> {
+        self.manager
+            .as_ref()
+            .map(|m| m.owner_list(&ListFilter::default()))
+            .unwrap_or_default()
+    }
+
+    pub(super) fn counts(&self) -> Value {
+        let list = self.all_agents();
+        let state = |v: &Value| v["state"].as_str().unwrap_or("").to_owned();
+        let running = list.iter().filter(|v| is_running(&state(v))).count();
+        let queued = list.iter().filter(|v| state(v) == "queued").count();
+        json!({"running": running, "queued": queued, "total": list.len()})
+    }
+
+    fn limits_json(&self) -> Value {
+        let cfg = self.config();
+        let (policy, limits) = match &self.manager {
+            Some(m) => (m.policy().clone(), m.limits().clone()),
+            None => (RecoveryPolicy::default(), Limits::default()),
+        };
+        let first = self.registry.first().map(|b| b.config());
+        let from_first = |k: &str| first.as_ref().map_or(Value::Null, |c| c[k].clone());
+        json!({
+            "maxAgents": self.registry.first().map_or(cfg.max_agents, |b| b.capacity()),
+            "globalMaxAgents": cfg.max_agents,
+            "maxAgentsLimit": super::config::MAX_AGENTS_LIMIT,
+            "maxQueue": limits.max_queue,
+            "maxChildrenPerParent": limits.max_children_per_parent,
+            "claimDeadlineMs": policy.claim_deadline.as_millis(),
+            "inactivityMs": policy.inactivity.as_millis(),
+            "absoluteCeilingMs": policy.absolute_ceiling.as_millis(),
+            "maxAttempts": policy.max_attempts,
+            "idleTtlMs": policy.idle_ttl.as_millis(),
+            "responseGraceMs": from_first("responseGraceMs"),
+            "noCompletionGraceMs": from_first("noCompletionGraceMs"),
+        })
+    }
+
+    /// What is known of one backend without running a check: its readiness items (cached results included), whether
+    /// it is ready, and when it was checked.
+    fn backend_readiness(&self, b: &dyn ManagedBackend) -> (bool, Vec<Value>, Option<i64>) {
+        let mut items = self.gate_items(b);
+        let fresh: Vec<String> = items
+            .iter()
+            .filter_map(|i| i["id"].as_str().map(str::to_owned))
+            .collect();
+        match lock(&self.ready).get(b.id()) {
+            Some(r) => {
+                items.extend(
+                    r.items
+                        .iter()
+                        .filter(|i| !fresh.iter().any(|f| Some(f.as_str()) == i["id"].as_str()))
+                        .cloned(),
+                );
+                (
+                    r.ok && items.iter().all(|i| i["ok"] == true),
+                    items,
+                    Some(r.at_ms),
+                )
+            }
+            None => {
+                items.extend(b.unchecked_items());
+                (false, items, None)
+            }
+        }
+    }
+
+    fn backend_view(&self, b: &dyn ManagedBackend, agents: &[Value]) -> Value {
+        let d = b.descriptor();
+        let (ready, readiness, last) = self.backend_readiness(b);
+        let of = |states: &dyn Fn(&str) -> bool| {
+            agents
+                .iter()
+                .filter(|v| {
+                    v["backend"].as_str() == Some(b.id())
+                        && states(v["state"].as_str().unwrap_or(""))
+                })
+                .count()
+        };
+        json!({
+            "id": b.id(),
+            "family": d.family,
+            "kind": d.kind.as_str(),
+            "terms": {"grade": d.terms.grade.as_str(), "needsAcknowledge": d.terms.needs_acknowledge},
+            "scopeCeiling": d.scope_ceiling.iter().map(|c| c.as_str()).collect::<Vec<_>>(),
+            "enabled": b.enabled(),
+            "ready": ready,
+            "readiness": readiness,
+            "lastCheckedMs": last,
+            "capacity": b.capacity(),
+            "running": of(&is_running),
+            "queued": of(&|s| s == "queued"),
+            "config": b.config(),
+        })
+    }
+
+    /// The settings view of earlier releases: the first backend's settings with the fan-out mode.
+    fn legacy_config(&self) -> Value {
+        let cfg = self.config();
+        match self.registry.first() {
+            Some(b) => {
+                let mut v = b.config();
+                v["fanoutMode"] = json!(cfg.fanout_mode.as_str());
+                v
+            }
+            None => cfg.to_json(),
+        }
+    }
+
+    /// `managed.status`: configuration, the last readiness results (never runs a probe) and the agent counts.
+    pub fn status(&self) -> Value {
+        let agents = self.all_agents();
+        let (enabled, ready, readiness, last) = match self.registry.first() {
+            Some(b) => {
+                let (ready, items, last) = self.backend_readiness(b.as_ref());
+                (b.enabled(), ready, items, last)
+            }
+            None => (false, false, vec![self.storage_item()], None),
+        };
+        let backends: Vec<Value> = self
+            .registry
+            .iter()
+            .map(|b| self.backend_view(b.as_ref(), &agents))
+            .collect();
+        let mut v = json!({
+            "enabled": enabled,
+            "config": self.legacy_config(),
+            "ready": ready,
+            "readiness": readiness,
+            "lastCheckedMs": last,
+            "agents": self.counts(),
+            "limits": self.limits_json(),
+            "backends": backends,
+        });
+        if let Some(r) = &self.storage.reset {
+            v["storageReset"] = json!(r);
+        }
+        if let Some(e) = &self.storage.error {
+            v["storageError"] = json!(e);
+        }
+        v
+    }
+
+    /// `managed.configure`. Three shapes: `{backend: id, patch}` changes one backend, `{patch}` the backend-neutral
+    /// settings, and a flat patch of earlier releases (its `fanoutMode` is a neutral setting, every other key goes to
+    /// the first backend). A patch is checked as a whole and applied or refused as a whole.
+    pub fn configure(&self, patch: &Value) -> Result<Value, ProtocolError> {
+        let invalid = |m: &str| ProtocolError::new(ErrorCode::InvalidRequest, m);
+        let Some(obj) = patch.as_object() else {
+            return Err(invalid("the settings must be an object"));
+        };
+        let (target, core, rest) = if obj.contains_key("backend") || obj.contains_key("patch") {
+            if obj.keys().any(|k| k != "backend" && k != "patch") {
+                return Err(invalid("unknown setting"));
+            }
+            let inner = obj.get("patch").cloned().unwrap_or_else(|| json!({}));
+            match obj.get("backend") {
+                None | Some(Value::Null) => (None, Some(inner), None),
+                Some(Value::String(id)) => (Some(id.clone()), None, Some(inner)),
+                Some(_) => return Err(invalid("backend must be a backend id")),
+            }
+        } else {
+            let mut core = Map::new();
+            let mut rest = obj.clone();
+            if let Some(m) = rest.remove("fanoutMode") {
+                core.insert("fanoutMode".to_owned(), m);
+            }
+            let first = self.registry.first().map(|b| b.id().to_owned());
+            let core = (!core.is_empty()).then_some(Value::Object(core));
+            let rest = (!rest.is_empty()).then_some(Value::Object(rest));
+            if rest.is_some() && first.is_none() {
+                return Err(invalid(
+                    "no managed agent backend is installed to take these settings",
+                ));
+            }
+            (first, core, rest)
+        };
+        let next_core = match &core {
+            Some(p) => Some(
+                self.config()
+                    .apply(p)
+                    .map_err(|e| ProtocolError::new(ErrorCode::InvalidRequest, e.0))?,
+            ),
+            None => None,
+        };
+        if let (Some(id), Some(p)) = (&target, &rest) {
+            let b = self
+                .registry
+                .get(id)
+                .ok_or_else(|| invalid("no such managed agent backend"))?;
+            b.settings_patch(p).map_err(|e| match e {
+                SettingsError::Invalid(m) => ProtocolError::new(ErrorCode::InvalidRequest, m),
+                SettingsError::Storage => storage_error(),
+            })?;
+        }
+        if let Some(next) = next_core {
+            next.save(&self.dir.join("config.json"))
+                .map_err(|_| storage_error())?;
+            *self.cfg.write().unwrap_or_else(PoisonError::into_inner) = next;
+        }
+        self.invalidate();
+        Ok(self.status())
+    }
+
+    /// `managed.check`: runs the readiness probe of a backend now (the first one when none is named).
+    pub async fn check(
+        &self,
+        backend: Option<&str>,
+        window: Option<&str>,
+    ) -> Result<Value, ProtocolError> {
+        let id = match (backend, self.registry.first()) {
+            (Some(id), _) => id.to_owned(),
+            (None, Some(b)) => b.id().to_owned(),
+            (None, None) => {
+                return Ok(json!({
+                    "ready": false,
+                    "readiness": [self.storage_item()],
+                    "diagnostics": {},
+                    "lastCheckedMs": null,
+                }));
+            }
+        };
+        let (ok, items, diagnostics, at) =
+            self.readiness(&id, true, window).await.ok_or_else(|| {
+                ProtocolError::new(ErrorCode::InvalidRequest, "no such managed agent backend")
+            })?;
+        Ok(
+            json!({"ready": ok, "readiness": items, "diagnostics": diagnostics, "lastCheckedMs": at}),
+        )
+    }
+}
+
+fn storage_error() -> ProtocolError {
+    ProtocolError::new(
+        ErrorCode::Internal,
+        "the managed agent settings could not be saved",
+    )
+}

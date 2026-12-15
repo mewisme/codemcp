@@ -28,6 +28,7 @@ pub(super) fn authority_of(a: &AgentRow) -> ChildAuthority {
         scopes: a.scopes.clone(),
         parent_controller: a.controller.clone(),
         backend: a.backend.id.clone(),
+        policy: a.policy.clone(),
     }
 }
 
@@ -59,6 +60,7 @@ pub(super) fn view(a: &AgentRow, owner: bool) -> Value {
         "rootId": a.root_id,
         "depth": a.depth,
         "backend": a.backend.id,
+        "candidates": a.candidates.iter().map(|b| b.id.as_str()).collect::<Vec<_>>(),
         "kind": a.backend.kind.as_str(),
         "state": a.state.as_str(),
         "attempt": a.attempt,
@@ -85,10 +87,52 @@ pub(super) fn view(a: &AgentRow, owner: bool) -> Value {
         o.insert("controller".into(), json!(a.controller));
         o.insert("workspaceIdentity".into(), json!(a.workspace_identity));
     }
+    if let Some(p) = &a.policy
+        && let Some(o) = v.as_object_mut()
+    {
+        o.insert("policy".into(), json!(p));
+        o.insert("policySummary".into(), json!(p.summary()));
+    }
     v
 }
 
+/// Every attempt of an agent with the backend it ran on, where it ran and what it used.
+fn attempts_json(conn: &Connection, agent_id: &str) -> Value {
+    let rows = load_attempts(conn, agent_id).unwrap_or_default();
+    Value::Array(
+        rows.into_iter()
+            .map(|att| {
+                let usage = load_attempt_usage(conn, agent_id, att.attempt).unwrap_or_default();
+                json!({
+                    "attempt": att.attempt,
+                    "backend": att.backend_id,
+                    "state": att.state,
+                    "startedMs": att.started_ms,
+                    "route": att.route,
+                    "usage": usage,
+                })
+            })
+            .collect(),
+    )
+}
+
 impl Manager {
+    /// Attempts whose claim was issued and has neither been consumed nor expired: the window in which a session
+    /// that proves nothing yet could still become a child.
+    pub fn claims_pending(&self) -> usize {
+        let now = self.clock.now_ms();
+        self.read(|conn, _| {
+            let n: i64 = conn.query_row(
+                "SELECT COUNT(*) FROM attempts a JOIN agents g ON g.id = a.agent_id
+                 WHERE a.state = 'issued' AND a.claim_expires_ms > ?1 AND g.state = 'starting'",
+                [now],
+                |r| r.get(0),
+            )?;
+            Ok(usize::try_from(n).unwrap_or(usize::MAX))
+        })
+        .unwrap_or(0)
+    }
+
     /// Record a fact the SERVER observed (never the child). Text is sanitized and clipped to
     /// 512 bytes; text that looks like a secret is refused.
     pub fn record_fact(
@@ -126,11 +170,19 @@ impl Manager {
 
     /// One agent as its controller sees it; a foreign or unknown id is `None`.
     pub fn get(&self, controller: &str, agent_id: &str) -> Option<Value> {
-        self.read(|conn, _| Ok(load_agent(conn, agent_id)?))
-            .ok()
-            .flatten()
-            .filter(|a| a.controller == controller)
-            .map(|a| view(&a, false))
+        self.read(|conn, _| {
+            Ok(load_agent(conn, agent_id)?
+                .filter(|a| a.controller == controller)
+                .map(|a| {
+                    let mut v = view(&a, false);
+                    if let Some(o) = v.as_object_mut() {
+                        o.insert("attempts".into(), attempts_json(conn, &a.id));
+                    }
+                    v
+                }))
+        })
+        .ok()
+        .flatten()
     }
 
     /// The controller's agents, oldest first.
@@ -140,10 +192,17 @@ impl Manager {
 
     /// One agent for the local owner UI (any controller).
     pub fn owner_get(&self, agent_id: &str) -> Option<Value> {
-        self.read(|conn, _| Ok(load_agent(conn, agent_id)?))
-            .ok()
-            .flatten()
-            .map(|a| view(&a, true))
+        self.read(|conn, _| {
+            Ok(load_agent(conn, agent_id)?.map(|a| {
+                let mut v = view(&a, true);
+                if let Some(o) = v.as_object_mut() {
+                    o.insert("attempts".into(), attempts_json(conn, &a.id));
+                }
+                v
+            }))
+        })
+        .ok()
+        .flatten()
     }
 
     /// Every agent for the local owner UI.

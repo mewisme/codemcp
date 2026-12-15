@@ -3,6 +3,42 @@
 use super::*;
 
 impl Manager {
+    /// The runtime reports where an attempt actually runs (endpoint, account, model, effort).
+    /// Labels only; they are clipped and shown in views and the audit.
+    pub fn attempt_routed(
+        &self,
+        agent_id: &str,
+        attempt: i64,
+        route: &Route,
+    ) -> Result<(), ManagedError> {
+        let route = route.sanitized();
+        self.run(false, |c| {
+            if set_attempt_route(c.tx, agent_id, attempt, &route)? {
+                Ok(())
+            } else {
+                Err(ManagedError::NotFound)
+            }
+        })?;
+        Ok(())
+    }
+
+    /// The runtime reports usage of an attempt; reports add up.
+    pub fn attempt_usage(
+        &self,
+        agent_id: &str,
+        attempt: i64,
+        usage: &AttemptUsage,
+    ) -> Result<(), ManagedError> {
+        self.run(false, |c| {
+            if load_attempt(c.conn(), agent_id, attempt)?.is_none() {
+                return Err(ManagedError::NotFound);
+            }
+            add_attempt_usage(c.tx, agent_id, attempt, usage)?;
+            Ok::<_, ManagedError>(())
+        })?;
+        Ok(())
+    }
+
     /// The runtime started the process of an attempt; `resource` is its opaque reference
     /// (never a secret), kept so a kill or a follow-up can find it.
     pub fn attempt_started(

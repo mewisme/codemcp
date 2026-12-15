@@ -285,16 +285,72 @@ export interface ExecutionEnvelope {
   idempotencyKey?: string;
   /** Operation of the `eval` call whose code made this call through the capability bridge (set by the gateway). */
   parentOperationId?: string;
+  /** Path confinement the host enforces for this call (set by the gateway for agents with a path policy). */
+  pathPolicy?: PathPolicy;
+}
+
+/** One path policy; `read`/`write` absent = unrestricted, `[]` = nothing allowed. Mirrors `codemcp-path-policy`. */
+export interface PolicySpec {
+  read?: string[];
+  write?: string[];
+  deny?: string[];
+}
+
+/** Layers of path policy; a path is allowed only when every layer allows it. */
+export interface PathPolicy {
+  layers: PolicySpec[];
 }
 
 export const MAX_INTENT_CHARS = 200;
+/** Most layers in a path policy. */
+export const MAX_POLICY_LAYERS = 8;
+/** Most patterns in one list. */
+export const MAX_POLICY_PATTERNS = 64;
+/** Longest pattern in bytes. */
+export const MAX_POLICY_PATTERN_BYTES = 256;
+/** Longest JSON text of one layer in bytes. */
+export const MAX_POLICY_LAYER_BYTES = 8 * 1024;
 
 const EXEC_KEYS = new Set([
   "requestId", "operationId", "callerId", "windowInstanceId", "workspaceIdentity", "activationGeneration",
   "taskId", "tool", "category", "args", "deadlineUnixMs", "cancellationId",
   "agentId", "attemptGeneration", "executionWorkspaceId", "sourceRevision", "intent", "idempotencyKey",
-  "parentOperationId",
+  "parentOperationId", "pathPolicy",
 ]);
+const POLICY_KEYS = new Set(["read", "write", "deny"]);
+
+function utf8Len(s: string): number {
+  return new TextEncoder().encode(s).length;
+}
+
+/** Same checks and caps as the Rust `PathPolicy`: shape, list sizes, pattern length, layer JSON size. */
+function parsePathPolicy(value: unknown, bad: () => ProtocolError): PathPolicy {
+  if (!isObject(value)) throw bad();
+  for (const k of Object.keys(value)) if (k !== "layers") throw bad();
+  const raw = value["layers"];
+  if (!Array.isArray(raw) || raw.length > MAX_POLICY_LAYERS) throw bad();
+  const layers: PolicySpec[] = [];
+  for (const item of raw as unknown[]) {
+    if (!isObject(item)) throw bad();
+    for (const k of Object.keys(item)) if (!POLICY_KEYS.has(k)) throw bad();
+    const layer: PolicySpec = {};
+    for (const k of ["read", "write", "deny"] as const) {
+      const list = item[k];
+      // JSON null is an absent optional list in serde; it is never a list.
+      if (list === undefined || (list === null && k !== "deny")) continue;
+      if (!Array.isArray(list) || list.length > MAX_POLICY_PATTERNS) throw bad();
+      for (const p of list as unknown[]) {
+        if (typeof p !== "string" || utf8Len(p) > MAX_POLICY_PATTERN_BYTES) throw bad();
+      }
+      if (k === "deny" && list.length === 0) continue;
+      layer[k] = list as string[];
+    }
+    // Rust serialises read, write, deny in this order and skips an empty deny.
+    if (utf8Len(JSON.stringify(layer)) > MAX_POLICY_LAYER_BYTES) throw bad();
+    layers.push(layer);
+  }
+  return { layers };
+}
 
 export function parseExecution(value: unknown): ExecutionEnvelope {
   const bad = () => new ProtocolError("InvalidRequest", "not a valid execution envelope");
@@ -341,6 +397,7 @@ export function parseExecution(value: unknown): ExecutionEnvelope {
     if (typeof intent !== "string" || intent.length === 0 || [...intent].length > MAX_INTENT_CHARS || /[\u0000-\u001f\u007f]/.test(intent)) throw bad();
     env.intent = intent;
   }
+  if (value["pathPolicy"] !== undefined && value["pathPolicy"] !== null) env.pathPolicy = parsePathPolicy(value["pathPolicy"], bad);
   return env;
 }
 

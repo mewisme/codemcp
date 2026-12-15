@@ -16,8 +16,6 @@ pub mod hub;
 pub mod local_http;
 pub mod managed;
 pub mod managed_authority;
-pub mod managed_config;
-pub mod managed_tools;
 pub mod nested;
 pub mod oauth_hub;
 pub mod oauth_manager;
