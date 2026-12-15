@@ -225,6 +225,7 @@ export function BlockView({ b }: { b: Block }): React.ReactNode {
         <div role="region" aria-label={tr("Details")} tabIndex={0} className="cc-static-table cc-facts my-3 rounded-md border focus-visible:ring-2 focus-visible:ring-ring">
           <Table>
             <caption className="sr-only">{tr("Details")}</caption>
+            <TableHeader><TableRow><TableHead>{tr("Title")}</TableHead><TableHead>{tr("Value")}</TableHead></TableRow></TableHeader>
             <TableBody>{b.items.map((f, i) => (
               <TableRow key={i} className="cc-fact-pair">
                 <TableHead scope="row" className="cc-fact-label">{f.k}</TableHead>

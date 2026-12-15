@@ -466,7 +466,6 @@ const EVIDENCE: Record<string, Badge> = {
   verified: { label: tr("Verified edit"), tone: "ok", icon: "verified" },
   observed: { label: tr("Not confirmed"), tone: "warn", icon: "question" },
 };
-const base = (p: string): string => p.slice(p.lastIndexOf("/") + 1);
 
 function changes(st: UiState): Block[] {
   const blocks: Block[] = [tabs("tools.changes")];
@@ -497,7 +496,7 @@ function changes(st: UiState): Block[] {
         { text: paths },
       ],
       actions: r.files.slice(0, 3).filter((f) => f.kind === "modify" || f.kind === "create")
-        .map((f): Button => ({ label: tr("Diff {0}", plain(base(f.path), 40)), icon: "diff", action: "change.diff", target: `${f.root}:${f.path}` })),
+        .map((f): Button => ({ label: tr("Show diff"), icon: "diff", action: "change.diff", target: `${f.root}:${f.path}` })),
     };
   });
   blocks.push({ t: "grid", label: tr("Recent edits"),

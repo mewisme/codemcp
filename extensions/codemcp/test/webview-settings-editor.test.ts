@@ -115,6 +115,26 @@ describe("status notices and semantic reference tables", () => {
     expect(banner).toContain('<div className="min-w-0 flex-1');
   });
 
+  it("renders Title and Value headers with normal-weight values on all read-only tables", () => {
+    const blocks = source("webview/control-center/blocks.tsx");
+    const css = source("theme/console.css");
+    expect(blocks).toContain('<TableHead>{tr("Title")}</TableHead>');
+    expect(blocks).toContain('<TableHead>{tr("Value")}</TableHead>');
+    expect(css).toContain('.cc-facts .cc-fact-value { font-weight: 400; }');
+  });
+
+  it("uses stable connected number stepper geometry and a full-sized Radix switch thumb", () => {
+    const fields = source("webview/control-center/forms/fields.tsx");
+    const switchUi = source("components/ui/switch.tsx");
+    const css = source("theme/console.css");
+    expect(fields).toContain('stepped && "cc-number-stepper"');
+    expect(css).toContain("grid-template-columns: 32px minmax(60px, 78px) 32px");
+    expect(css).toContain(".cc-number-stepper .cc-field-number");
+    expect(css).toContain(".cc-field-controls-switch");
+    expect(switchUi).toContain('size-4 data-[state=checked]:translate-x-4');
+    expect(switchUi).toContain('h-5 w-9');
+  });
+
   it("draws facts and other read-only tables with the same accessible shadcn table design", () => {
     const blocks = source("webview/control-center/blocks.tsx");
     const css = source("theme/console.css");

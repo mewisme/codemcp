@@ -135,7 +135,7 @@ function Control(p: ControlProps) {
         if (value !== numeric) formsStore.setValue(formId, f, value, String(value));
       };
       return (
-        <div className={cn("cc-number-control", stepped && "cc-number-stepper")}>
+        <div role="group" aria-label={f.label} className={cn("cc-number-control", stepped && "cc-number-stepper")}>
           {stepped ? (
             <Button type="button" size="icon-sm" variant="outline" aria-label={tr("Decrease {0}", f.label)}
               disabled={disabled || numeric === undefined || numeric <= (f.min ?? numeric)}

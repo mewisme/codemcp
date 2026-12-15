@@ -798,22 +798,55 @@
 .cc-field-input { min-width: min(100%, 12rem); max-width: 100%; }
 .cc-field-number { width: min(100%, 10rem); }
 .cc-field-select { width: min(100%, 24rem); max-width: 100%; }
-.cc-number-control { display: inline-flex; align-items: stretch; gap: 0; width: fit-content; max-width: 100%; }
-.cc-number-control:not(.cc-number-stepper) { display: block; width: min(100%, 10rem); }
-.cc-number-stepper [data-slot="button"] { flex: none; border-radius: 0; }
-.cc-number-stepper [data-slot="button"]:first-child { border-radius: 7px 0 0 7px; }
-.cc-number-stepper [data-slot="button"]:last-child { border-radius: 0 7px 7px 0; }
-.cc-number-stepper .cc-field-number {
-  flex: 1 1 68px;
-  min-width: 54px;
-  width: 72px;
-  height: auto;
-  text-align: center;
+/* Number steppers are one segmented control: equally tall buttons, no
+   overlapping borders, no native spinner arrows, independent Reset action. */
+.cc-number-control { display: inline-flex; max-width: 100%; min-width: 0; }
+.cc-number-control:not(.cc-number-stepper) { width: min(100%, 10rem); }
+.cc-number-stepper {
+  display: inline-grid;
+  grid-template-columns: 32px minmax(60px, 78px) 32px;
+  align-items: stretch;
+  width: max-content;
+  max-width: 100%;
+  min-width: 0;
+  height: 32px;
+  gap: 0;
+  overflow: hidden;
+  border: 1px solid var(--cc-line-strong);
+  border-radius: 7px;
+  background: var(--cc-surface);
+}
+.cc-number-stepper [data-slot="button"] {
+  width: 32px;
+  height: 30px;
+  min-width: 0;
+  padding: 0;
+  border: 0;
   border-radius: 0;
-  margin-inline: -1px;
+  flex: none;
+  box-shadow: none;
+}
+.cc-number-stepper [data-slot="button"]:first-child { border-inline-end: 1px solid var(--cc-line); }
+.cc-number-stepper [data-slot="button"]:last-child { border-inline-start: 1px solid var(--cc-line); }
+.cc-number-stepper .cc-field-number {
+  width: 100%;
+  min-width: 0;
+  max-width: none;
+  height: 30px;
+  padding: 0 4px;
+  margin: 0;
+  text-align: center;
+  border: 0;
+  border-radius: 0;
+  box-shadow: none;
+  background: transparent;
+  appearance: textfield;
+  font-variant-numeric: tabular-nums;
 }
 .cc-number-stepper .cc-field-number::-webkit-inner-spin-button,
 .cc-number-stepper .cc-field-number::-webkit-outer-spin-button { appearance: none; margin: 0; }
+.cc-number-stepper:focus-within { outline: 2px solid var(--cc-focus); outline-offset: 1px; }
+.cc-number-stepper .cc-field-number:focus-visible { box-shadow: none; outline: none; }
 .cc-form-segmented {
   display: inline-flex;
   flex-wrap: nowrap;
@@ -945,7 +978,7 @@
   font-weight: 520;
   color: var(--foreground);
 }
-.cc-facts .cc-fact-value { font-weight: 500; }
+.cc-facts .cc-fact-value { font-weight: 400; }
 /* Workspace actions: the card owns the available width. Never let the generic
    item flex layout squeeze Deactivate/Choose Workspace down to icon-only. */
 .cc-workspace-actions {
@@ -1021,4 +1054,13 @@
     min-width: 0;
     white-space: normal;
   }
+}
+/* Boolean rows have an intrinsic-width switch, not a stretched form input. */
+.cc-field-controls-switch { justify-self: end; justify-items: end; width: max-content; max-width: 100%; }
+.cc-field-controls-switch .cc-field-control-line { width: max-content; gap: 10px; justify-content: flex-end; }
+.cc-field-switch { display: inline-flex; flex: 0 0 36px; width: 36px; height: 20px; margin: 0; vertical-align: middle; }
+@container form (max-width: 440px) {
+  .cc-field-row[data-kind="boolean"] { grid-template-columns: minmax(0,1fr) max-content; align-items: center; }
+  .cc-field-row[data-kind="boolean"] .cc-setting-copy { min-width: 0; }
+  .cc-field-controls-switch { align-self: center; }
 }

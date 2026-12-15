@@ -48,6 +48,7 @@ describe("Changes page", () => {
     expect(buttons.length).toBeGreaterThan(0);
     for (const b of buttons) {
       expect(b.action).toBe("change.diff");
+      expect(b.label).toBe("Show diff");
       expect(knownTarget("change", "codemcp.changes.openDiff", b.target!, st)).toBe(true);
     }
     expect(knownTarget("change", "codemcp.changes.openDiff", "0:not/listed.ts", st)).toBe(false);
