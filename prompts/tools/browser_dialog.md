@@ -1,0 +1,1 @@
+Chooses how page dialogs of a tab are answered: `auto` accepts alert and beforeunload and dismisses confirm and prompt, `accept` or `dismiss` answers all. Dialogs never block the page. Subject to the permission mode.

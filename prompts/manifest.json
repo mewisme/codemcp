@@ -1,6 +1,6 @@
 {
   "schema": 1,
-  "digest": "f1738821af7b4e4fa78f2f2aeacde8306b6fb54dabf7ffd29b317bcfbfdddba9",
+  "digest": "0846831bf184eb3b3c26ca5615bf4fbf2f3b299d0d8f586108bc63a852ffe113",
   "tools": [
     {
       "name": "agent_cancel",
@@ -88,43 +88,193 @@
       "bytes": 399
     },
     {
+      "name": "browser_actionables",
+      "revision": "225e23920f8956e124036ec3ef500b23a426d47537c19dc56abb95c3785f74af",
+      "bytes": 164
+    },
+    {
+      "name": "browser_activate",
+      "revision": "13a90f51a0afbe2f099f1db4a435c1c49fdfcd837ccd3f89abbc41a21b9446b1",
+      "bytes": 94
+    },
+    {
+      "name": "browser_ax",
+      "revision": "395d901505ffd8adf346b1b28954b7e0168ebff3272b743dafc1ab93196bf1eb",
+      "bytes": 166
+    },
+    {
+      "name": "browser_back",
+      "revision": "f18670d1e3575c8d3e4d5b59b771710070e871314f0835ec7bd44dcf5744415d",
+      "bytes": 91
+    },
+    {
       "name": "browser_click",
-      "revision": "8b9b3ec033068fa662a2e80f42a9a065f63aae61f31a97a2f1152b9617a6ad5b",
-      "bytes": 185
+      "revision": "8646c193b86c81d3c605b4b3f926b8061e880a02333c397cb9be38231c1aa530",
+      "bytes": 332
     },
     {
       "name": "browser_close",
-      "revision": "16e855b3bb58d3c38a98d04cccd96f50f442826bf55e6daa7262aeb484566fff",
-      "bytes": 71
+      "revision": "fd473a8ab70ed79c73b331204ce5c39d445133e0441b781f230745d82a0ba6ab",
+      "bytes": 117
+    },
+    {
+      "name": "browser_close_tab",
+      "revision": "517a6a750c613967d54c48ed4cb5c968c19935061d366ef427c23b0bd72f1d3e",
+      "bytes": 99
+    },
+    {
+      "name": "browser_console",
+      "revision": "76b3f0993e0a1d1a4a300687dd8d4a76d68e9bb76eade93fc196d409186c53b0",
+      "bytes": 95
+    },
+    {
+      "name": "browser_dialog",
+      "revision": "a5ed5d3de7bf073146b6e24b53a433661adf3e2a0925a9a31c0854333690f560",
+      "bytes": 216
+    },
+    {
+      "name": "browser_downloads",
+      "revision": "6196a6302a683401681bdd5ecd33ba00bebc31aa9afa467558456688c984ffe6",
+      "bytes": 110
+    },
+    {
+      "name": "browser_drag",
+      "revision": "e47c24492537e77d581fd14bc177e67fc052678b7415b837dade462c2b3fc4d3",
+      "bytes": 162
+    },
+    {
+      "name": "browser_evaluate",
+      "revision": "d2e86baf44f5b14f4f07935b6966dcb059a77feec5f06f469af0508706fe80f6",
+      "bytes": 363
+    },
+    {
+      "name": "browser_export_storage_state",
+      "revision": "2418b7e6fa317a1026ac723f27bf2aa096b121ea2c5e2ca2867523d52a236dc0",
+      "bytes": 216
+    },
+    {
+      "name": "browser_extract",
+      "revision": "ab32a5512cfa0cc7a7d551620e9dfae5099038b704a1718f964221f6bbc0c47d",
+      "bytes": 273
+    },
+    {
+      "name": "browser_forward",
+      "revision": "25e10433a23e0fdb253d5d62ebfd7cb4735ac736d215092905c3aea4245e1c3a",
+      "bytes": 94
+    },
+    {
+      "name": "browser_images",
+      "revision": "7e9fb437f5383d84ae8d311021f438fd475fd579f58610126b8430987be9d61d",
+      "bytes": 119
+    },
+    {
+      "name": "browser_import_cookies",
+      "revision": "7c8025d9d6d4aa81a6b28a5b1485d176378e6c76863e19bda2094d4ae9d8d9b6",
+      "bytes": 322
+    },
+    {
+      "name": "browser_import_local_storage",
+      "revision": "102d7cb584b3968e8d4e7ca38d1a024b22d5f0854ad5cfd482a86f1a42f21eb0",
+      "bytes": 191
+    },
+    {
+      "name": "browser_init_script",
+      "revision": "6f83b8a32548cdcf9f50afb5ae4b4f9cc5e04dafb68606518d803c7486091632",
+      "bytes": 312
+    },
+    {
+      "name": "browser_links",
+      "revision": "e46a1f0f3a3bd32dec86c56bea08b7307d57f84e3d5b013d3917df5621f3ce19",
+      "bytes": 100
     },
     {
       "name": "browser_list",
-      "revision": "57069b5bc2195fd6a0b06507931a3f0da7d0833386fe7fcf94f166a00bb2af1e",
-      "bytes": 71
+      "revision": "aca7a4be7e005c4e91baee8e734a021237d7f056906e3afbe73060032a83c925",
+      "bytes": 160
+    },
+    {
+      "name": "browser_list_tabs",
+      "revision": "556bf42bfee1829788b2c66a50525f883dacb7f2bb4d6061805145f2e54fb896",
+      "bytes": 94
+    },
+    {
+      "name": "browser_mouse_wheel",
+      "revision": "aa76dc920967f86eb8f42ffe6b6f531b1d229cde9cc33a83d5b0e0d5d3c529d6",
+      "bytes": 186
     },
     {
       "name": "browser_navigate",
-      "revision": "bf69fc838cb3794e2509e2350eb91b545336eac3be626ebe31f0a684d7f3040b",
-      "bytes": 159
+      "revision": "faef240a8ff251e2e211b2d1b8e32b46f45023b154d80206530e6d0faae1a1f4",
+      "bytes": 157
+    },
+    {
+      "name": "browser_network",
+      "revision": "cb2d9ebf1ea0fe97ea6e6364b8499bf5543258e1c0b465fca582dc606c6e1839",
+      "bytes": 189
+    },
+    {
+      "name": "browser_new_tab",
+      "revision": "fced35eddc7c6aabc136f1324d7cefa9f9190af3f6fe74d36bbf523a7e2abb55",
+      "bytes": 177
     },
     {
       "name": "browser_open",
-      "revision": "1e5346a8ab011ea63e5c4de27257aaafd19eea78ef4420d8bcf2824910a772ac",
-      "bytes": 392
+      "revision": "2486b5d00fff9637642ef186f8ab166d20c1d50da0f80a83976d40e4196096ce",
+      "bytes": 720
+    },
+    {
+      "name": "browser_press",
+      "revision": "d625333a39e5e483d41afaf100b4bde931377f0274e4db0e420ba1b8eb492854",
+      "bytes": 174
+    },
+    {
+      "name": "browser_refresh",
+      "revision": "03f41971e5e4c0f5b38443af9e096747dbbc6e18d74bc5647dfad93bfa6d6df7",
+      "bytes": 58
     },
     {
       "name": "browser_screenshot",
-      "revision": "c8747476d28c6fd507d8432e7b1a2e53465b8b79a81ee35d41521f1eed294085",
-      "bytes": 128
+      "revision": "b6f32d502ddd8890cc9fe72ada7560c8295562480494b6b7bb5bde7b9085bd1c",
+      "bytes": 96
+    },
+    {
+      "name": "browser_scroll",
+      "revision": "d6bc5fffccb294225bc4ed71b958661665a65af8def59af88c85471c83e24217",
+      "bytes": 137
+    },
+    {
+      "name": "browser_select",
+      "revision": "9184becf89b9aeaecb721f40029e408918945a6ec0d8f15b0f9d34036f7719a0",
+      "bytes": 126
     },
     {
       "name": "browser_snapshot",
-      "revision": "1d31030b19c5f0dfbef1a95e157f6bbf1d7727edfb1cdefaa8984627ddba85b2",
-      "bytes": 210
+      "revision": "42284f2f1374fb60ac555801c3f6594f53edb113c7eb4f73b3696aaa4a19a8e1",
+      "bytes": 354
+    },
+    {
+      "name": "browser_table_rows",
+      "revision": "b6cfa7990f3de8e5ffd7ef86191ee515e3771b783f63662fdd55b3cfb11991e0",
+      "bytes": 125
     },
     {
       "name": "browser_type",
-      "revision": "0a506ae31b475fb6451ce47e94eaa7d2241c6f725754b3deb84227b0641528c0",
+      "revision": "f429ab3d5075e7f6fc38c29fc0202284a2a9ec22286e1d390632771fdca1d56a",
+      "bytes": 185
+    },
+    {
+      "name": "browser_upload",
+      "revision": "0305e80bab89054e23369b7627d16e84e9723b67f0248f00e3264a4193be0097",
+      "bytes": 297
+    },
+    {
+      "name": "browser_viewport",
+      "revision": "934f6cc5bfc1535fae275dcc91f4734c18d38eb071f6bd7f711a4f15aa3defff",
+      "bytes": 83
+    },
+    {
+      "name": "browser_wait",
+      "revision": "755e74b993265c953fceec6537d573f3a62df5c4cfd94fe8ea928586c287bddc",
       "bytes": 196
     },
     {
@@ -579,7 +729,7 @@
       "id": "browser/safety",
       "uri": "codemcp://help/browser/safety",
       "title": "Browser tools and page safety",
-      "summary": "How the browser_* tools work, which backend they use, what pages may do to you, and the rules for typing and sign-in",
+      "summary": "How the browser_* tools work, profiles, tabs and refs, the privileged tools, what pages may do to you, and the rules for typing and sign-in",
       "tools": [
         "browser_open",
         "browser_navigate",
@@ -588,14 +738,44 @@
         "browser_click",
         "browser_type",
         "browser_list",
-        "browser_close"
+        "browser_close",
+        "browser_new_tab",
+        "browser_list_tabs",
+        "browser_activate",
+        "browser_close_tab",
+        "browser_upload",
+        "browser_scroll",
+        "browser_evaluate",
+        "browser_ax",
+        "browser_actionables",
+        "browser_table_rows",
+        "browser_mouse_wheel",
+        "browser_drag",
+        "browser_init_script",
+        "browser_export_storage_state",
+        "browser_import_local_storage",
+        "browser_back",
+        "browser_forward",
+        "browser_refresh",
+        "browser_press",
+        "browser_select",
+        "browser_viewport",
+        "browser_wait",
+        "browser_extract",
+        "browser_links",
+        "browser_images",
+        "browser_import_cookies",
+        "browser_console",
+        "browser_network",
+        "browser_dialog",
+        "browser_downloads"
       ],
       "guides": [
         "context/resources"
       ],
       "template": false,
-      "revision": "c564d61b5d1e48dd02661fd197ee86fcadf5530cf1e6c03fdb2b47019fab4437",
-      "bytes": 3877
+      "revision": "cca00228bd92adde5ebd1a9b6d36d03ba2d31fae4a84737fc4515ada2e271659",
+      "bytes": 5594
     },
     {
       "id": "code/navigation",

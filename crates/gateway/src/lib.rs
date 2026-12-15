@@ -6,6 +6,7 @@
 
 pub mod accounts;
 pub mod backend;
+pub mod browser_tools;
 pub mod cloudflare;
 pub mod config;
 pub mod conn;
@@ -24,6 +25,7 @@ pub mod oauth_origin;
 pub mod operations;
 pub mod origin;
 pub mod policy;
+pub(crate) mod profiles_ipc;
 pub mod resources;
 pub mod run;
 pub mod telegram;

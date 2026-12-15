@@ -58,7 +58,52 @@ listed does not exist; nothing reports success without doing the work.
 | `eval_sessions`, `eval_status` | read | no | the caller's own kernels (no code, no paths), the state, version and limits of each runtime, and with `jobId` one background job and its result |
 | `eval_interrupt`, `eval_reset` | control | no | stop the running cell of (or, with `jobId`, a background job of), or discard the globals of, one of the caller's own sessions; stopping one's own work never asks, and reports `ended`, `killed`, `survivors` or `unknown` |
 
-Deferred (not in the catalogue): task/agent tools, browser, network-category tools, skill installer.
+Deferred (not in the catalogue): task/agent tools, network-category tools, skill installer. The browser tools are described in [Browser tools](#browser-tools).
+
+## Browser tools
+
+The `browser_*` tools drive **Camoufox** (a privacy-hardened Firefox) over its Juggler pipe, in a window on the user's computer, from the gateway itself. There is no second browser server, no Node, Python or Playwright runtime and no fallback to another browser: when Camoufox is not provisioned every tool answers `UnsupportedCapability` with the reason. Ids are never mixed up: `sessionId` (one browser process), `tabId` (a page inside it, `t1`, `t2`, ...) and `profileId` (opaque, where cookies and storage live).
+
+| Tool | Camofox contract | Category | Asks | Notes |
+| --- | --- | --- | --- | --- |
+| `browser_open` | `create_tab` (new session) | network | yes | `profileId`, `headless`, `mainWorld`; a private profile and no window by default |
+| `browser_new_tab` | `create_tab` (existing session) | network | yes | same window, same storage; 10 tabs at most |
+| `browser_navigate` | `navigate` | network | yes | `url`, or `macro` (13 search macros) with `query`; `tabId` |
+| `browser_snapshot` | `snapshot` | read | no | text paged by `offset`, refs, table ids, optional element boxes |
+| `browser_click` | `click` | control | yes | one of `ref`, `selector`, `coordinates`; `expectedRole`, `expectedName` |
+| `browser_type` | `type` | control | yes | `ref` or `selector`; password fields refused |
+| `browser_upload` | `upload` | network | yes | plain file names from the uploads folder; the file chooser is intercepted, never shown |
+| `browser_scroll`, `browser_mouse_wheel`, `browser_drag`, `browser_press`, `browser_select`, `browser_viewport`, `browser_wait`, `browser_activate`, `browser_back`, `browser_forward`, `browser_refresh` | same names | control | yes | real input events (see the limits below) |
+| `browser_screenshot` | `screenshot` | read | no | viewport or `fullPage` |
+| `browser_close_tab`, `browser_close` | `close_tab` / session close | control | no | stopping one's own work never asks; the last tab of a session stays |
+| `browser_list_tabs` | `list_tabs` | read | no | |
+| `browser_ax`, `browser_actionables`, `browser_table_rows`, `browser_links`, `browser_images`, `browser_extract` | same names | read | no | bounded; `browser_extract` reads `x-ref` properties of a schema |
+| `browser_evaluate`, `browser_init_script` | `evaluate`, `init_script` | execute | yes, always | the complete script is shown (3000 characters at most); isolated world by default |
+| `browser_export_storage_state` | `export_storage_state` | execute | yes, always | writes a file in the exports folder; the result has counts only |
+| `browser_import_cookies` | `import_cookies` | execute | yes, always | reads a Netscape file by name from the cookies folder; the result has counts and domains only |
+| `browser_import_local_storage` | `import_local_storage` | execute | yes, always | the prompt lists origins and item names, never values |
+| `browser_list` | (legacy) | read | no | sessions with tabs and profiles, and the saved profiles granted to the caller |
+| `browser_console`, `browser_network`, `browser_downloads` | (extension) | read | no | event rings: console, errors, dialogs; requests without query strings or credential headers; blocked downloads |
+| `browser_dialog` | (extension) | control | yes | how dialogs are answered (a dialog never blocks the page) |
+
+Every call is bound to the caller, the workspace generation, the session and the tab, is fenced again before each side effect, is cancelled when the session closes and returns bounded output. Page content is untrusted: results start with an `[UNTRUSTED WEB CONTENT ...]` notice and structured results carry `untrusted: true`. Element references are bound to one tab and one snapshot: reference numbers continue across snapshots, a snapshot, `browser_actionables`, a navigation or a reload makes older references fail with "take a new browser_snapshot". Only `http` and `https` URLs without credentials are accepted.
+
+**Profiles.** `managed-agent` profiles belong to provider sign-ins and are reachable only by provider code; `tool-persisted` profiles are created by the user (`profiles.create`) and usable by `browser_open` only for a client the user granted (`profiles.grant`); `tool-private` profiles are the default and are deleted when the session ends or, after a crash, at the next start. A durable profile has one live owner across all windows (an operating-system file lock that dies with its holder). Revoking a grant closes the sessions that used it. A profile's headless or headed default can be changed by the user; it applies at the next launch (`restart` closes live sessions, losing their open pages). Manual sign-in always opens a visible window. A tool-persisted profile id can never address a managed-agent profile, and `browser_list` lists only profiles granted to the caller. The owner methods `profiles.list`, `profiles.create`, `profiles.delete`, `profiles.grant`, `profiles.revoke`, `profiles.setMode` and `browser.sessions` are window-only; they carry ids, labels and counts, never paths or secrets, and every change is audited.
+
+**Artifact folders.** Files and credentials cross only through host folders under the state directory, `browser-artifacts/uploads`, `cookies` and `exports`, in which the tools name plain files (no paths, no links, size limits). Exports are written once, never overwritten, and are not returned to the model or recorded in traces; the arguments of the credential tools and of the script tools are kept out of traces.
+
+**Limits and blockers** (each verified against Camoufox 152.0.4-beta.30 unless stated):
+
+- *Tabs are windows.* Juggler has no in-window tab call: `Browser.newPage` opens a new window (`TargetRegistry._newPageInternal`). Tab ids, listing, activation (`Page.bringToFront`) and closing (`Page.close`) work as tabs do; a headed user sees one window per tab.
+- *`browser_press` is single keys.* `Page.dispatchKeyEvent` has no modifiers field, so chords such as Ctrl+A cannot be sent. Named keys, function keys and characters work.
+- *`browser_select` is script-made.* No Juggler call drives a native select popup, so the option is set on the element and `input`/`change` are dispatched (not "trusted" events).
+- *`browser_init_script` runs before the document exists* (`Page.setInitScripts` evaluates at global-object creation), so it can define globals and hooks but not touch the DOM.
+- *Main world needs an opt-in.* The default world is a sandbox that sees the DOM but not variables the page defined. `mainWorld` starts the browser with `allowMainWorld` and runs scripts through the `mw:` escape hatch (`Runtime.callFunction` replaying Playwright's utility-script shape): synchronous expressions with JSON results only, and the page can observe them.
+- *Top document only.* Snapshots, refs, clicks and extraction do not enter iframes.
+- *Downloads are blocked and reported.* Every context is created with download behaviour `cancel`, so nothing a page serves lands in a person's folders; `browser_downloads` lists name and state only. Saving a download needs a credential-aware artifact contract that is not provided.
+- *`browser_extract` is deterministic:* properties name refs with `x-ref` (string, number, integer, boolean); there is no model-based extraction.
+- *Not ported:* the REST-only features of Camofox (tab groups and stats, YouTube transcript, SERP fallbacks, plugins, telemetry) are not part of the 31 tool contracts and have no designed, bounded model-facing contract here. Network interception, HAR export, permission grants and device emulation exist in Juggler (`Network.setRequestInterception`, `Browser.grantPermissions`, `Browser.setGeolocationOverride`, ...) but are not exposed as tools in this release; network observation is read-only. WebSocket and worker events are recorded internally (`observe.rs`) and not yet a tool.
+- *Private-network blocking is not in this layer.* `policy.rs` accepts any http(s) host, including loopback; there is no DNS-rebinding check yet.
 
 ## Approval flow
 

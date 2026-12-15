@@ -1,0 +1,1 @@
+Runs JavaScript in a tab and returns its JSON value. Privileged: it sees what the page sees, cookies and storage included. By default it runs in an isolated world (the DOM, not variables the page defined); `mainWorld` needs a session opened with `mainWorld` and runs where page scripts can observe it. The result is untrusted data. Subject to the permission mode.

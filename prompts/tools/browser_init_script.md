@@ -1,0 +1,1 @@
+Registers JavaScript that runs before each later page load of a tab (it runs before the document exists, so it can define globals or hooks, not touch the DOM). Scripts accumulate and end with the tab. Privileged like `browser_evaluate`; `mainWorld` needs a session opened with it. Subject to the permission mode.

@@ -412,6 +412,8 @@ impl Hub {
             "browser.detect" => self.browser_detect().await,
             m if m.starts_with("accounts.") => self.accounts_call(window, m, &req.payload).await,
             "browser.probe" => self.browser_probe(&req.payload).await,
+            "browser.sessions" => Ok(self.browser_sessions()),
+            m if m.starts_with("profiles.") => self.profiles_call(window, m, &req.payload).await,
             "tunnel.openai.configure" => self.tunnel_configure(&req.payload),
             "tunnel.openai.clear" => self.tunnels().map(|t| t.clear()),
             "tunnel.openai.status" => self.tunnels().map(|t| t.status()),
@@ -466,9 +468,8 @@ impl Hub {
         let bad = |m: &str| ProtocolError::new(ErrorCode::InvalidRequest, m);
         let backend = match p.get("backend").and_then(Value::as_str) {
             None => self.browser.settings().backend,
-            Some(b) => {
-                AdapterId::parse(b).ok_or_else(|| bad("backend must be integrated, external or camoufox"))?
-            }
+            Some(b) => AdapterId::parse(b)
+                .ok_or_else(|| bad("backend must be integrated, external or camoufox"))?,
         };
         let cur = self.browser.settings();
         let executable = match p.get("externalExecutable") {

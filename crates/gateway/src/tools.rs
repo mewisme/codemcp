@@ -80,7 +80,7 @@ pub fn catalogue_json() -> String {
 }
 
 fn catalogue() -> Vec<ToolDef> {
-    vec![
+    let mut all = vec![
         ToolDef {
             name: "workspace_info",
             title: "Workspace info",
@@ -745,63 +745,9 @@ fn catalogue() -> Vec<ToolDef> {
             input_schema: json!({"type": "object", "properties": {"status": {"type": "string", "enum": ["completed", "partial", "blocked", "cancelled"]}, "summary": {"type": "string", "minLength": 1, "maxLength": 1024}, "resultMarkdown": {"type": "string", "maxLength": 65536}, "result_markdown": {"type": "string", "maxLength": 65536}}, "required": ["status", "summary"], "additionalProperties": false}),
             category: Category::Read,
         },
-        ToolDef {
-            name: "browser_open",
-            title: "Open browser session",
-            description: doc("browser_open"),
-            input_schema: json!({"type": "object", "properties": {"url": {"type": "string", "minLength": 1, "maxLength": 2048, "description": "http or https URL without embedded credentials."}}, "required": [], "additionalProperties": false}),
-            category: Category::Network,
-        },
-        ToolDef {
-            name: "browser_navigate",
-            title: "Navigate browser",
-            description: doc("browser_navigate"),
-            input_schema: json!({"type": "object", "properties": {"sessionId": {"type": "string", "minLength": 1, "maxLength": 32}, "url": {"type": "string", "minLength": 1, "maxLength": 2048, "description": "http or https URL without embedded credentials."}}, "required": ["sessionId", "url"], "additionalProperties": false}),
-            category: Category::Network,
-        },
-        ToolDef {
-            name: "browser_snapshot",
-            title: "Snapshot page",
-            description: doc("browser_snapshot"),
-            input_schema: json!({"type": "object", "properties": {"sessionId": {"type": "string", "minLength": 1, "maxLength": 32}}, "required": ["sessionId"], "additionalProperties": false}),
-            category: Category::Read,
-        },
-        ToolDef {
-            name: "browser_screenshot",
-            title: "Screenshot page",
-            description: doc("browser_screenshot"),
-            input_schema: json!({"type": "object", "properties": {"sessionId": {"type": "string", "minLength": 1, "maxLength": 32}}, "required": ["sessionId"], "additionalProperties": false}),
-            category: Category::Read,
-        },
-        ToolDef {
-            name: "browser_click",
-            title: "Click element",
-            description: doc("browser_click"),
-            input_schema: json!({"type": "object", "properties": {"sessionId": {"type": "string", "minLength": 1, "maxLength": 32}, "ref": {"type": "string", "pattern": "^e[0-9]{1,6}$", "description": "Element ref from the latest browser_snapshot, for example e3."}}, "required": ["sessionId", "ref"], "additionalProperties": false}),
-            category: Category::Control,
-        },
-        ToolDef {
-            name: "browser_type",
-            title: "Type into element",
-            description: doc("browser_type"),
-            input_schema: json!({"type": "object", "properties": {"sessionId": {"type": "string", "minLength": 1, "maxLength": 32}, "ref": {"type": "string", "pattern": "^e[0-9]{1,6}$", "description": "Element ref from the latest browser_snapshot, for example e3."}, "text": {"type": "string", "maxLength": 4000}, "submit": {"type": "boolean"}}, "required": ["sessionId", "ref", "text"], "additionalProperties": false}),
-            category: Category::Control,
-        },
-        ToolDef {
-            name: "browser_list",
-            title: "List browser sessions",
-            description: doc("browser_list"),
-            input_schema: json!({"type": "object", "properties": {}, "required": [], "additionalProperties": false}),
-            category: Category::Read,
-        },
-        ToolDef {
-            name: "browser_close",
-            title: "Close browser session",
-            description: doc("browser_close"),
-            input_schema: json!({"type": "object", "properties": {"sessionId": {"type": "string", "minLength": 1, "maxLength": 32}}, "required": ["sessionId"], "additionalProperties": false}),
-            category: Category::Control,
-        },
-    ]
+    ];
+    all.extend(crate::browser_tools::defs());
+    all
 }
 
 /// Fixed resources: the fixed families of [`crate::resources::FAMILIES`] and one `text/markdown` help guide per file

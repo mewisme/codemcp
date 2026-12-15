@@ -56,7 +56,52 @@ Tên, schema và category được khai báo **một lần** tại `crates/gatew
 | `eval_sessions`, `eval_status` | read | no | Kernel của caller, trạng thái/version/limit mỗi runtime, và background job theo `jobId`. |
 | `eval_interrupt`, `eval_reset` | control | no | Dừng cell/background job hoặc reset globals của session thuộc caller; không hỏi khi dừng việc mình; báo `ended/killed/survivors/unknown`. |
 
-Các nhóm chưa liệt kê trong catalogue trên: agent/task, browser, tool mạng và skill installer. Những nhóm có tool riêng được mô tả phía dưới.
+Các nhóm chưa liệt kê trong catalogue trên: agent/task, tool mạng và skill installer. Công cụ trình duyệt được mô tả ở mục [Công cụ trình duyệt](#công-cụ-trình-duyệt).
+## Công cụ trình duyệt
+
+Nhóm `browser_*` điều khiển **Camoufox** (Firefox tăng cường riêng tư) qua Juggler pipe, trong cửa sổ trên máy của người dùng, ngay từ gateway. Không có server trình duyệt thứ hai, không dùng Node, Python hay Playwright, không fallback sang trình duyệt khác: khi chưa cài Camoufox mọi tool trả `UnsupportedCapability` kèm lý do. Các id không bị lẫn: `sessionId` (một tiến trình trình duyệt), `tabId` (một trang trong đó: `t1`, `t2`, ...) và `profileId` (mờ đục, nơi cookie và storage nằm).
+
+| Tool | Hợp đồng Camofox | Nhóm | Xác nhận | Ghi chú |
+| --- | --- | --- | --- | --- |
+| `browser_open` | `create_tab` (session mới) | network | có | `profileId`, `headless`, `mainWorld`; mặc định profile riêng và không cửa sổ |
+| `browser_new_tab` | `create_tab` (session có sẵn) | network | có | cùng cửa sổ, cùng storage; tối đa 10 tab |
+| `browser_navigate` | `navigate` | network | có | `url` hoặc `macro` (13 macro tìm kiếm) kèm `query`; `tabId` |
+| `browser_snapshot` | `snapshot` | read | không | văn bản phân trang bằng `offset`, ref, id bảng, khung phần tử tùy chọn |
+| `browser_click` | `click` | control | có | một trong `ref`, `selector`, `coordinates`; `expectedRole`, `expectedName` |
+| `browser_type` | `type` | control | có | `ref` hoặc `selector`; từ chối ô mật khẩu |
+| `browser_upload` | `upload` | network | có | tên file thuần trong thư mục uploads; hộp thoại chọn file bị chặn, không hiện |
+| `browser_scroll`, `browser_mouse_wheel`, `browser_drag`, `browser_press`, `browser_select`, `browser_viewport`, `browser_wait`, `browser_activate`, `browser_back`, `browser_forward`, `browser_refresh` | cùng tên | control | có | sự kiện nhập thật (xem giới hạn bên dưới) |
+| `browser_screenshot` | `screenshot` | read | không | viewport hoặc `fullPage` |
+| `browser_close_tab`, `browser_close` | `close_tab` / đóng session | control | không | dừng việc của chính mình không hỏi; tab cuối của session được giữ lại |
+| `browser_list_tabs` | `list_tabs` | read | không | |
+| `browser_ax`, `browser_actionables`, `browser_table_rows`, `browser_links`, `browser_images`, `browser_extract` | cùng tên | read | không | có giới hạn kích thước; `browser_extract` đọc các thuộc tính `x-ref` của schema |
+| `browser_evaluate`, `browser_init_script` | `evaluate`, `init_script` | execute | có, luôn | hiển thị đầy đủ script (tối đa 3000 ký tự); mặc định chạy trong world cô lập |
+| `browser_export_storage_state` | `export_storage_state` | execute | có, luôn | ghi file vào thư mục exports; kết quả chỉ có số lượng |
+| `browser_import_cookies` | `import_cookies` | execute | có, luôn | đọc file Netscape theo tên trong thư mục cookies; kết quả chỉ có số lượng và domain |
+| `browser_import_local_storage` | `import_local_storage` | execute | có, luôn | hộp xác nhận liệt kê origin và tên mục, không bao giờ hiện giá trị |
+| `browser_list` | (cũ) | read | không | session cùng tab và profile, và các profile đã lưu được cấp cho caller |
+| `browser_console`, `browser_network`, `browser_downloads` | (mở rộng) | read | không | vòng sự kiện: console, lỗi, hộp thoại; request không kèm query string hay header thông tin xác thực; download bị chặn |
+| `browser_dialog` | (mở rộng) | control | có | cách trả lời hộp thoại (hộp thoại không bao giờ chặn trang) |
+
+Mỗi lời gọi gắn với caller, generation của workspace, session và tab, được chặn lại trước từng tác động, bị hủy khi session đóng và trả về kết quả có giới hạn. Nội dung trang là không tin cậy: kết quả bắt đầu bằng `[UNTRUSTED WEB CONTENT ...]` và structured result mang `untrusted: true`. Ref phần tử gắn với một tab và một snapshot: số ref tiếp nối giữa các snapshot; snapshot mới, `browser_actionables`, điều hướng hoặc tải lại làm ref cũ lỗi ("take a new browser_snapshot"). Chỉ nhận URL `http` và `https` không kèm thông tin đăng nhập.
+
+**Profile.** Profile `managed-agent` thuộc về đăng nhập của provider và chỉ mã provider dùng được; profile `tool-persisted` do người dùng tạo (`profiles.create`) và `browser_open` chỉ dùng được cho client đã được cấp quyền (`profiles.grant`); profile `tool-private` là mặc định, bị xóa khi session kết thúc hoặc, sau sự cố, ở lần khởi động kế tiếp. Profile bền chỉ có một chủ đang chạy trên mọi cửa sổ (khóa file của hệ điều hành, tự mất khi tiến trình chủ chết). Thu hồi quyền sẽ đóng các session đang dùng profile. Người dùng đổi được chế độ headless/headed mặc định của profile; áp dụng ở lần mở kế tiếp (`restart` đóng các session đang chạy, mất các trang đang mở). Đăng nhập thủ công luôn mở cửa sổ hiển thị. Id của profile tool-persisted không bao giờ trỏ được tới profile managed-agent, và `browser_list` chỉ liệt kê profile đã cấp cho caller. Các method chủ sở hữu `profiles.list`, `profiles.create`, `profiles.delete`, `profiles.grant`, `profiles.revoke`, `profiles.setMode` và `browser.sessions` chỉ dành cho cửa sổ editor; chúng chỉ mang id, nhãn và số lượng, không có đường dẫn hay bí mật, và mọi thay đổi đều được ghi audit.
+
+**Thư mục artifact.** File và thông tin xác thực chỉ đi qua các thư mục của host dưới thư mục state: `browser-artifacts/uploads`, `cookies` và `exports`; tool chỉ gọi file thuần theo tên (không đường dẫn, không link, có giới hạn kích thước). File export chỉ được ghi một lần, không ghi đè, không trả về cho model và không nằm trong trace; tham số của các tool thông tin xác thực và tool script được giữ ngoài trace.
+
+**Giới hạn và điểm chặn** (đã kiểm chứng với Camoufox 152.0.4-beta.30 trừ khi ghi khác):
+
+- *Tab là cửa sổ.* Juggler không có lệnh tab trong cửa sổ: `Browser.newPage` mở cửa sổ mới (`TargetRegistry._newPageInternal`). Id tab, liệt kê, kích hoạt (`Page.bringToFront`) và đóng (`Page.close`) hoạt động như tab; người dùng thấy mỗi tab một cửa sổ khi chạy có giao diện.
+- *`browser_press` chỉ phím đơn.* `Page.dispatchKeyEvent` không có trường modifiers nên không gửi được tổ hợp như Ctrl+A. Phím có tên, phím chức năng và ký tự đều dùng được.
+- *`browser_select` do script thực hiện.* Không có lệnh Juggler nào điều khiển popup select gốc, nên tùy chọn được gán vào phần tử và phát `input`/`change` (không phải sự kiện "trusted").
+- *`browser_init_script` chạy trước khi document tồn tại* (`Page.setInitScripts` chạy khi tạo global object), nên định nghĩa được biến toàn cục và hook, không chạm được DOM.
+- *World chính cần bật rõ ràng.* World mặc định là sandbox thấy DOM nhưng không thấy biến do trang định nghĩa. `mainWorld` khởi động trình duyệt với `allowMainWorld` và chạy script qua cơ chế `mw:` (`Runtime.callFunction` phát lại hình dạng utility-script của Playwright): chỉ biểu thức đồng bộ, kết quả JSON, và trang quan sát được.
+- *Chỉ document trên cùng.* Snapshot, ref, click và extract không đi vào iframe.
+- *Download bị chặn và được báo cáo.* Mọi context được tạo với download behaviour `cancel`, nên không gì trang phát ra rơi vào thư mục của người dùng; `browser_downloads` chỉ liệt kê tên và trạng thái. Lưu download cần hợp đồng artifact nhận biết thông tin xác thực, hiện chưa có.
+- *`browser_extract` mang tính xác định:* thuộc tính trỏ tới ref bằng `x-ref` (string, number, integer, boolean); không có trích xuất bằng model.
+- *Chưa chuyển:* các tính năng chỉ có ở REST của Camofox (nhóm tab và thống kê, YouTube transcript, SERP fallback, plugin, telemetry) không nằm trong 31 hợp đồng tool và chưa có hợp đồng giới hạn, an toàn cho model ở đây. Chặn/sửa request mạng, xuất HAR, cấp quyền và giả lập thiết bị có trong Juggler (`Network.setRequestInterception`, `Browser.grantPermissions`, `Browser.setGeolocationOverride`, ...) nhưng chưa mở thành tool ở bản này; quan sát mạng là chỉ-đọc. Sự kiện WebSocket và worker được ghi nội bộ (`observe.rs`), chưa thành tool.
+- *Chặn mạng riêng chưa nằm ở lớp này.* `policy.rs` nhận mọi host http(s), kể cả loopback; chưa có kiểm tra DNS rebinding.
+
 ## Luồng approval
 
 Tool có tác dụng phụ (`write`, `execute`, `network`, `control`) tuân theo **permission mode** của workspace (mặc định **Ask for Approval**, xem [Operations](../guides/permissions-and-operations.md)). `ask` mở prompt trong cửa sổ giữ active workspace; `auto` chạy không hỏi; `deny` chặn trước khi chạy. Read không hỏi. Mode chỉ quyết định **bước approval**; sign-in, scopes, Workspace Trust, owner, schema, review, rate limit và audit vẫn áp dụng. Dừng tài nguyên của chính mình không cần prompt.

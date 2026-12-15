@@ -1,0 +1,1 @@
+Loads cookies from a Netscape cookies.txt in the user's browser cookies folder (`cookiesFile` is a plain name, never a path) into the session, optionally only for domains ending in `domainSuffix`. The session then acts as whoever the cookies belong to. Only counts and domains are returned. Subject to the permission mode.

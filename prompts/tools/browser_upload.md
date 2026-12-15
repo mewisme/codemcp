@@ -1,0 +1,1 @@
+Attaches files to a file input of a tab without the system dialog. `files` are plain file names inside the user's browser uploads folder, never paths; `ref` or `selector` names the input or a control that opens the chooser. The files are sent to the page's website. Subject to the permission mode.
