@@ -123,15 +123,30 @@ pub async fn start_with(cfg: Config, options: StartOptions) -> Result<Running, S
     // backend loads its own. A backend that is not registered here does not exist for the runtime.
     let managed_dir = cfg.state_dir.join("managed");
     let _ = std::fs::create_dir_all(&managed_dir);
-    let _ = crate::managed::config::migrate_v1(
-        &managed_dir,
-        crate::managed::backends::chatgpt::BACKEND_ID,
-    );
+    let _ =
+        crate::managed::config::migrate_v1(&managed_dir, crate::managed::backends::web::CHATGPT_ID);
     let mut backends = crate::managed::backends::BackendRegistry::new();
-    backends.register(crate::managed::backends::chatgpt::ChatGptBackend::open(
+    backends.register(crate::managed::backends::web::WebBackend::open(
+        crate::managed::backends::web::SiteProfile::chatgpt(),
         Arc::downgrade(&hub),
         &managed_dir,
         options.managed.chatgpt,
+    ));
+    backends.register(crate::managed::backends::web::WebBackend::open(
+        crate::managed::backends::web::SiteProfile::claude(),
+        Arc::downgrade(&hub),
+        &managed_dir,
+        crate::managed::backends::web::Seams::default(),
+    ));
+    backends.register(crate::managed::backends::web::WebBackend::open(
+        crate::managed::backends::web::SiteProfile::gemini(),
+        Arc::downgrade(&hub),
+        &managed_dir,
+        crate::managed::backends::web::Seams::default(),
+    ));
+    backends.register(crate::managed::backends::native::NativeBackend::open(
+        &managed_dir,
+        options.managed.native,
     ));
     for extra in options.managed.extra {
         backends.register(extra);
@@ -171,6 +186,16 @@ pub async fn start_with(cfg: Config, options: StartOptions) -> Result<Running, S
     };
     let backend = Arc::new(HubBackend::new(Arc::clone(&hub)).map_err(StartError::Storage)?);
     hub.set_backend(Arc::downgrade(&backend));
+    // Backends that run tools themselves use this very instance, so every call they make passes the same limiter,
+    // review, approvals, audit and fencing as a call from any ingress.
+    {
+        let pipeline: Arc<dyn codemcp_mcp::Backend> = backend.clone();
+        managed.attach(crate::managed::backends::BackendHost {
+            runtime: Arc::downgrade(&managed),
+            tools: Arc::downgrade(&pipeline),
+            tool_defs: tools::tools().into(),
+        });
+    }
     let mcp = Arc::new(McpServer::new(
         registry,
         backend,

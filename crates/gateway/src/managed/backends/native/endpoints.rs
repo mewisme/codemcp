@@ -1,0 +1,491 @@
+//! The non-secret description of model endpoints and of the owner's routing policy (`managed/endpoints.json`).
+//! Everything is validated strictly: unknown keys are refused, counts and lengths are capped.
+
+use crate::managed::config::write_json_atomic;
+use codemcp_agent_runtime::{ModelPolicy, ModelRef, Workload};
+use serde::{Deserialize, Serialize};
+use std::collections::BTreeMap;
+use std::path::Path;
+
+/// Most endpoints.
+pub const MAX_ENDPOINTS: usize = 16;
+/// Most accounts of one endpoint.
+pub const MAX_ACCOUNTS: usize = 8;
+/// Most extra headers of one endpoint.
+pub const MAX_HEADERS: usize = 8;
+/// Most manually entered models of one endpoint.
+pub const MAX_MODELS: usize = 64;
+/// Most models of one workload in the routing policy.
+pub const MAX_REFS: usize = 8;
+/// Longest model id.
+pub const MAX_MODEL_ID: usize = 128;
+/// Most requests one account runs at once.
+pub const MAX_CONCURRENT: usize = 8;
+/// Version of the file shape.
+pub const FILE_VERSION: u32 = 1;
+
+/// The wire protocol of an endpoint.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+pub enum FamilyId {
+    /// OpenAI Chat Completions (and compatible servers).
+    #[serde(rename = "openai-chat")]
+    OpenAiChat,
+    /// OpenAI Responses.
+    #[serde(rename = "openai-responses")]
+    OpenAiResponses,
+    /// Anthropic Messages.
+    #[serde(rename = "anthropic")]
+    Anthropic,
+}
+
+/// An extra request header; its value is a secret held in memory.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct HeaderDef {
+    /// Header name.
+    pub name: String,
+}
+
+/// One account (credential) of an endpoint.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct AccountDef {
+    /// Owner-chosen label.
+    pub label: String,
+    /// Requests this account runs at once.
+    #[serde(default = "one")]
+    pub max_concurrent: usize,
+}
+
+fn one() -> usize {
+    1
+}
+
+/// Capabilities the owner states for a model; they win over what the endpoint reports.
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct CapOverrides {
+    /// Accepts tools.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub tools: Option<bool>,
+    /// Accepts images.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub images: Option<bool>,
+    /// Supports thinking.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub thinking: Option<bool>,
+}
+
+/// A model the owner entered by hand.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct ManualModel {
+    /// Model id as the endpoint accepts it.
+    pub id: String,
+    /// Context window in tokens.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub context_window: Option<u64>,
+    /// Largest output in tokens.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub max_output: Option<u64>,
+    /// Stated capabilities.
+    #[serde(default)]
+    pub capabilities: CapOverrides,
+}
+
+fn default_timeout() -> u64 {
+    60_000
+}
+
+/// A model endpoint.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct EndpointDef {
+    /// Slug, the endpoint's name in routing.
+    pub id: String,
+    /// Display label.
+    pub label: String,
+    /// Wire protocol.
+    pub family: FamilyId,
+    /// Base URL (`https`, or `http` for a loopback host).
+    pub base_url: String,
+    /// Extra headers (names only).
+    #[serde(default)]
+    pub headers: Vec<HeaderDef>,
+    /// Accounts.
+    pub accounts: Vec<AccountDef>,
+    /// Models entered by hand or overridden.
+    #[serde(default)]
+    pub models: Vec<ManualModel>,
+    /// Request timeout.
+    #[serde(default = "default_timeout")]
+    pub timeout_ms: u64,
+    /// Anthropic only: the `anthropic-version` header.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub anthropic_version: Option<String>,
+}
+
+fn slug_ok(s: &str) -> bool {
+    let b = s.as_bytes();
+    (1..=32).contains(&b.len())
+        && b[0].is_ascii_alphanumeric()
+        && b.iter()
+            .all(|c| c.is_ascii_lowercase() || c.is_ascii_digit() || *c == b'-')
+}
+
+fn text_ok(s: &str, max: usize) -> bool {
+    !s.trim().is_empty() && s.chars().count() <= max && !s.chars().any(char::is_control)
+}
+
+fn header_name_ok(s: &str) -> bool {
+    (1..=64).contains(&s.len())
+        && s.bytes()
+            .all(|c| c.is_ascii_alphanumeric() || c == b'-' || c == b'_')
+}
+
+impl EndpointDef {
+    /// Normalizes (lowercase header names) and validates. The URL, header names and the version are checked by
+    /// building a client the way a request would, so the rules are the client's own.
+    pub fn validated(mut self) -> Result<Self, String> {
+        if !slug_ok(&self.id) {
+            return Err(
+                "an endpoint id is 1-32 characters: lowercase letters, digits and dashes"
+                    .to_owned(),
+            );
+        }
+        if !text_ok(&self.label, 64) {
+            return Err("the endpoint label must be text of at most 64 characters".to_owned());
+        }
+        if self.base_url.len() > 512 || self.base_url.chars().any(char::is_control) {
+            return Err("the base URL is not valid".to_owned());
+        }
+        if self.headers.len() > MAX_HEADERS {
+            return Err(format!(
+                "an endpoint has at most {MAX_HEADERS} extra headers"
+            ));
+        }
+        for h in &mut self.headers {
+            if !header_name_ok(&h.name) {
+                return Err("a header name is not valid".to_owned());
+            }
+            h.name.make_ascii_lowercase();
+        }
+        let mut names: Vec<&str> = self.headers.iter().map(|h| h.name.as_str()).collect();
+        names.sort_unstable();
+        if names.windows(2).any(|w| w[0] == w[1]) {
+            return Err("a header is listed twice".to_owned());
+        }
+        if self.accounts.is_empty() || self.accounts.len() > MAX_ACCOUNTS {
+            return Err(format!("an endpoint has 1 to {MAX_ACCOUNTS} accounts"));
+        }
+        for a in &self.accounts {
+            if !text_ok(&a.label, 32) {
+                return Err("an account label must be text of at most 32 characters".to_owned());
+            }
+            if !(1..=MAX_CONCURRENT).contains(&a.max_concurrent) {
+                return Err(format!(
+                    "maxConcurrent must be between 1 and {MAX_CONCURRENT}"
+                ));
+            }
+        }
+        let mut labels: Vec<&str> = self.accounts.iter().map(|a| a.label.as_str()).collect();
+        labels.sort_unstable();
+        if labels.windows(2).any(|w| w[0] == w[1]) {
+            return Err("an account label is used twice".to_owned());
+        }
+        if self.models.len() > MAX_MODELS {
+            return Err(format!("an endpoint has at most {MAX_MODELS} models"));
+        }
+        for m in &self.models {
+            if !text_ok(&m.id, MAX_MODEL_ID) {
+                return Err("a model id must be text of at most 128 characters".to_owned());
+            }
+            if m.context_window == Some(0) || m.max_output == Some(0) {
+                return Err(
+                    "a model's context window and output limit must be above zero".to_owned(),
+                );
+            }
+        }
+        let mut ids: Vec<&str> = self.models.iter().map(|m| m.id.as_str()).collect();
+        ids.sort_unstable();
+        if ids.windows(2).any(|w| w[0] == w[1]) {
+            return Err("a model is listed twice".to_owned());
+        }
+        if !(1_000..=600_000).contains(&self.timeout_ms) {
+            return Err("timeoutMs must be between 1000 and 600000".to_owned());
+        }
+        match (&self.anthropic_version, self.family) {
+            (None, _) => {}
+            (Some(v), FamilyId::Anthropic) if text_ok(v, 32) => {}
+            (Some(_), FamilyId::Anthropic) => {
+                return Err("anthropicVersion is not valid".to_owned());
+            }
+            (Some(_), _) => {
+                return Err("anthropicVersion applies to anthropic endpoints only".to_owned());
+            }
+        }
+        // The client's own rules for the URL and the headers (https or loopback, no user info, no managed headers).
+        let probe: BTreeMap<String, codemcp_llm_api::Secret> = self
+            .headers
+            .iter()
+            .map(|h| (h.name.clone(), codemcp_llm_api::Secret::new("x")))
+            .collect();
+        super::state::build_client(&self, codemcp_llm_api::Secret::new(""), probe)
+            .map_err(|e| e.message)?;
+        Ok(self)
+    }
+}
+
+/// One routed model.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct RefDef {
+    /// Endpoint id.
+    pub endpoint: String,
+    /// Model id.
+    pub model: String,
+    /// Reasoning effort.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub effort: Option<String>,
+}
+
+/// The owner's routing policy: preference lists per workload.
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct PolicyDef {
+    /// `light`, `coding`, `reasoning`, `multimodal` -> ordered models.
+    #[serde(default)]
+    pub workloads: BTreeMap<String, Vec<RefDef>>,
+    /// Effort for a model without one.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub default_effort: Option<String>,
+}
+
+/// The workload named by `s`.
+pub fn parse_workload(s: &str) -> Option<Workload> {
+    match s {
+        "light" => Some(Workload::Light),
+        "coding" => Some(Workload::Coding),
+        "reasoning" => Some(Workload::Reasoning),
+        "multimodal" => Some(Workload::Multimodal),
+        _ => None,
+    }
+}
+
+impl PolicyDef {
+    /// Validates the shape; `known` says whether an endpoint id exists.
+    pub fn validated(self, known: impl Fn(&str) -> bool) -> Result<Self, String> {
+        for (w, refs) in &self.workloads {
+            if parse_workload(w).is_none() {
+                return Err("workloads are light, coding, reasoning and multimodal".to_owned());
+            }
+            if refs.len() > MAX_REFS {
+                return Err(format!("a workload lists at most {MAX_REFS} models"));
+            }
+            for r in refs {
+                if !known(&r.endpoint) {
+                    return Err("a routed model names an endpoint that does not exist".to_owned());
+                }
+                if !text_ok(&r.model, MAX_MODEL_ID) {
+                    return Err("a routed model id is not valid".to_owned());
+                }
+                if r.effort.as_deref().is_some_and(|e| !text_ok(e, 32)) {
+                    return Err("an effort must be short text".to_owned());
+                }
+            }
+        }
+        if self
+            .default_effort
+            .as_deref()
+            .is_some_and(|e| !text_ok(e, 32))
+        {
+            return Err("the default effort must be short text".to_owned());
+        }
+        Ok(self)
+    }
+
+    /// The router's form.
+    pub fn to_policy(&self) -> ModelPolicy {
+        let mut p = ModelPolicy {
+            default_effort: self.default_effort.clone(),
+            ..ModelPolicy::default()
+        };
+        for (w, refs) in &self.workloads {
+            if let Some(w) = parse_workload(w) {
+                p.workloads.insert(
+                    w,
+                    refs.iter()
+                        .map(|r| ModelRef {
+                            endpoint: r.endpoint.clone(),
+                            model: r.model.clone(),
+                            effort: r.effort.clone(),
+                        })
+                        .collect(),
+                );
+            }
+        }
+        p
+    }
+}
+
+/// The file: endpoints and policy.
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct EndpointsDoc {
+    /// File version.
+    #[serde(default)]
+    pub version: u32,
+    /// The endpoints.
+    #[serde(default)]
+    pub endpoints: Vec<EndpointDef>,
+    /// The routing policy.
+    #[serde(default)]
+    pub policy: PolicyDef,
+}
+
+impl EndpointsDoc {
+    /// Reads and validates the file; a missing, damaged or invalid file is an empty document (nothing is routed).
+    pub fn load(path: &Path) -> Self {
+        let Ok(text) = std::fs::read_to_string(path) else {
+            return Self::default();
+        };
+        let Ok(doc) = serde_json::from_str::<EndpointsDoc>(&text) else {
+            return Self::default();
+        };
+        let mut out = EndpointsDoc {
+            version: FILE_VERSION,
+            ..Self::default()
+        };
+        for e in doc.endpoints.into_iter().take(MAX_ENDPOINTS) {
+            if let Ok(e) = e.validated()
+                && !out.endpoints.iter().any(|o| o.id == e.id)
+            {
+                out.endpoints.push(e);
+            }
+        }
+        let ids: Vec<String> = out.endpoints.iter().map(|e| e.id.clone()).collect();
+        if let Ok(p) = doc.policy.validated(|id| ids.iter().any(|i| i == id)) {
+            out.policy = p;
+        }
+        out
+    }
+
+    /// Writes the file atomically.
+    pub fn save(&self, path: &Path) -> std::io::Result<()> {
+        let mut doc = self.clone();
+        doc.version = FILE_VERSION;
+        write_json_atomic(path, &serde_json::to_value(&doc)?)
+    }
+
+    /// The endpoint with this id.
+    pub fn endpoint(&self, id: &str) -> Option<&EndpointDef> {
+        self.endpoints.iter().find(|e| e.id == id)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use serde_json::json;
+
+    fn def(v: serde_json::Value) -> Result<EndpointDef, String> {
+        serde_json::from_value::<EndpointDef>(v)
+            .map_err(|e| e.to_string())?
+            .validated()
+    }
+
+    fn base() -> serde_json::Value {
+        json!({"id": "main", "label": "Main", "family": "openai-chat", "baseUrl": "https://api.example.com/v1",
+               "accounts": [{"label": "a", "maxConcurrent": 2}]})
+    }
+
+    #[test]
+    fn a_valid_endpoint_is_normalized() {
+        let mut v = base();
+        v["headers"] = json!([{"name": "OpenAI-Organization"}]);
+        let e = def(v).unwrap();
+        assert_eq!(e.headers[0].name, "openai-organization");
+        assert_eq!(e.timeout_ms, 60_000);
+    }
+
+    #[test]
+    fn urls_follow_the_client_rules() {
+        for ok in [
+            "https://h/v1",
+            "http://127.0.0.1:8080/v1",
+            "http://localhost/v1",
+        ] {
+            let mut v = base();
+            v["baseUrl"] = json!(ok);
+            assert!(def(v).is_ok(), "{ok}");
+        }
+        for bad in [
+            "http://example.com/v1",
+            "https://u:p@h/v1",
+            "ftp://h",
+            "nope",
+        ] {
+            let mut v = base();
+            v["baseUrl"] = json!(bad);
+            assert!(def(v).is_err(), "{bad}");
+        }
+    }
+
+    #[test]
+    fn unknown_keys_bad_counts_and_managed_headers_are_refused() {
+        let mut v = base();
+        v["extra"] = json!(1);
+        assert!(def(v).is_err());
+        let mut v = base();
+        v["accounts"] = json!([]);
+        assert!(def(v).is_err());
+        let mut v = base();
+        v["accounts"] = json!([{"label": "a"}, {"label": "a"}]);
+        assert!(def(v).is_err());
+        let mut v = base();
+        v["headers"] = json!([{"name": "Authorization"}]);
+        assert!(def(v).is_err());
+        let mut v = base();
+        v["id"] = json!("Bad Id");
+        assert!(def(v).is_err());
+        let mut v = base();
+        v["models"] = json!([{"id": "m"}, {"id": "m"}]);
+        assert!(def(v).is_err());
+        let mut v = base();
+        v["anthropicVersion"] = json!("2023-06-01");
+        assert!(
+            def(v).is_err(),
+            "a version only applies to anthropic endpoints"
+        );
+    }
+
+    #[test]
+    fn the_policy_refuses_unknown_endpoints_and_workloads() {
+        let p: PolicyDef = serde_json::from_value(
+            json!({"workloads": {"coding": [{"endpoint": "main", "model": "m"}]}}),
+        )
+        .unwrap();
+        assert!(p.clone().validated(|id| id == "main").is_ok());
+        assert!(p.validated(|_| false).is_err());
+        let p: PolicyDef = serde_json::from_value(json!({"workloads": {"heavy": []}})).unwrap();
+        assert!(p.validated(|_| true).is_err());
+        assert!(serde_json::from_value::<PolicyDef>(json!({"other": 1})).is_err());
+    }
+
+    #[test]
+    fn the_file_round_trips_and_a_damaged_file_is_empty() {
+        let dir = std::env::temp_dir().join(format!("codemcp-endpoints-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let path = dir.join("endpoints.json");
+        let doc = EndpointsDoc {
+            endpoints: vec![def(base()).unwrap()],
+            ..EndpointsDoc::default()
+        };
+        doc.save(&path).unwrap();
+        let back = EndpointsDoc::load(&path);
+        assert_eq!(back.endpoints, doc.endpoints);
+        std::fs::write(&path, "{not json").unwrap();
+        assert!(EndpointsDoc::load(&path).endpoints.is_empty());
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+}

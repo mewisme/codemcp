@@ -1,0 +1,130 @@
+<!doctype html>
+<!-- TEST DOUBLE: a minimal imitation of the Gemini Web DOM contract used by the adapter's selectors. Only the guest
+     page's composer, mode picker and sign-in link were observed on the live site; the signed-in account control, the
+     @ app list and chip, send/stop buttons, turns and confirmation card are UNVERIFIED guesses. -->
+<html><head><meta charset="utf-8"><title>Google Gemini (mock)</title>
+<style>.hidden{display:none}user-query,model-response,message-content,rich-textarea{display:block}
+user-query,model-response{border:1px solid #ccc;margin:4px;padding:4px}
+[contenteditable]{white-space:pre-wrap;min-height:40px;border:1px solid #888;padding:4px;margin:4px}
+#mention-menu{position:fixed;left:20px;top:200px;border:1px solid #666;background:#fff}</style></head>
+<body>
+<header id="head"></header>
+<main id="app">
+<div id="thread"></div>
+<div id="alerts"></div>
+<div id="banner"></div>
+<div class="input-area">
+  <rich-textarea><div class="ql-editor" role="textbox" aria-label="Enter a prompt for Gemini" contenteditable="true"></div></rich-textarea>
+  <button type="button" data-test-id="bard-mode-menu-button" id="mode" aria-haspopup="true" aria-expanded="false" aria-label="Open mode picker, currently Auto">Auto</button>
+  <button type="button" class="stop hidden" id="stop" aria-label="Stop response">Stop</button>
+  <button type="button" class="send-button" id="send" aria-label="Send message">Send</button>
+</div>
+</main>
+<script>
+(function(){
+  let S = null;
+  for (let i = 0; i < 20 && !S; i++) {
+    try { const x = new XMLHttpRequest(); x.open('GET','/__script?'+Math.random(),false); x.send(); S = JSON.parse(x.responseText); } catch (e) {}
+  }
+  if (!S) { document.title = 'MOCK-SCRIPT-ERROR'; throw new Error('mock: /__script unavailable'); }
+  const $ = (id)=>document.getElementById(id);
+  const post = (path, body)=>{ const r=new XMLHttpRequest(); r.open('POST',path,false); r.send(JSON.stringify(body||{})); };
+  if (S.challenge) { document.body.innerHTML='<p>Our systems have detected unusual traffic from your computer network.</p>'; return; }
+  if (S.off_site) { location.replace('http://localhost:'+location.port+'/'); return; }
+  $('head').innerHTML = S.auth ? '<a aria-label="Google Account: Test User" href="https://accounts.google.com/SignOutOptions?hl=en">T</a>' : '<a href="https://accounts.google.com/ServiceLogin">Sign in</a>';
+  if (S.history_off) $('banner').textContent = 'Gemini Apps Activity is off';
+  const composer = document.querySelector('.ql-editor'), send = $('send'), stop = $('stop'), thread = $('thread');
+  if (S.two_composers) { const c2=document.createElement('div'); c2.setAttribute('role','textbox'); c2.setAttribute('aria-label','Enter a prompt for Gemini'); c2.contentEditable='true'; document.querySelector('rich-textarea').appendChild(c2); }
+  if (S.alert === 'expired') $('alerts').innerHTML='<div role="alert">Your session has expired. Please sign in again.</div>';
+  if (S.alert === 'rate') $('alerts').innerHTML='<div role="alert">You have reached your usage limit.</div>';
+  let turnNo = 0;
+  const add = (tag, html)=>{ turnNo++; const t=document.createElement(tag); t.innerHTML=html; thread.appendChild(t); return t; };
+  if (S.preexisting) { add('user-query','old question'); add('model-response','<message-content><div class="markdown">old answer</div></message-content>'); }
+
+  // Mode picker: clicking a row changes the aria-label ("currently X").
+  const mode = $('mode'); let modeMenu = null;
+  mode.addEventListener('click', ()=>{
+    if (modeMenu) { modeMenu.remove(); modeMenu=null; mode.setAttribute('aria-expanded','false'); return; }
+    mode.setAttribute('aria-expanded','true');
+    modeMenu = document.createElement('div'); modeMenu.style.cssText='position:fixed;left:300px;top:120px;background:#fff;border:1px solid #666';
+    ['Auto','Fast','Thinking'].forEach(n=>{ const r=document.createElement('div'); r.setAttribute('role','menuitemradio'); r.textContent=n; r.addEventListener('click',()=>{ mode.setAttribute('aria-label','Open mode picker, currently '+n); modeMenu.remove(); modeMenu=null; mode.setAttribute('aria-expanded','false'); }); modeMenu.appendChild(r); });
+    document.body.appendChild(modeMenu);
+  });
+
+  // @ app mention: typing "@Name" (real input events) opens a list; the chip is created ONLY when Enter chooses the
+  // highlighted entry. Script-synthesised insertion never makes one.
+  const menu = document.createElement('div'); menu.id='mention-menu'; menu.setAttribute('role','listbox'); menu.style.display='none'; document.body.appendChild(menu);
+  let entries = [];
+  const chipFor = (e)=>{ const c=document.createElement('span'); c.className='mention-chip'; c.setAttribute('data-app', e.id); c.contentEditable='false'; c.textContent='@'+e.name; return c; };
+  const hideMenu = ()=>{ menu.style.display='none'; menu.innerHTML=''; entries=[]; };
+  composer.addEventListener('input', (ev)=>{
+    if (!ev.isTrusted) return;
+    const chip = composer.querySelector('.mention-chip');
+    if (chip && S.chip_dropped && composer.innerText.replace(/\u00a0/g,' ').length > chip.textContent.length + 2) { chip.remove(); return; }
+    const m = /(?:^|\s)@(\S*)$/.exec(composer.innerText.replace(/\u00a0/g,' '));
+    if (!m) { hideMenu(); return; }
+    const mine = { name: S.connector, id: S.app_id }, other = { name: 'Google Maps', id: 'maps' };
+    entries = !S.connected ? [] : S.wrong_first ? [other, mine] : [mine];
+    if (!S.wrong_first) entries = entries.filter(e=>e.name.toLowerCase().startsWith(m[1].toLowerCase()));
+    if (!entries.length) { hideMenu(); return; }
+    if (S.generic_popup) { menu.removeAttribute('role'); menu.innerHTML='<div><span>'+entries[0].name+'</span> app</div>'; menu.style.display='block'; return; }
+    menu.setAttribute('role','listbox');
+    menu.innerHTML = entries.map((e,i)=>'<div role="option"'+(i===0?' aria-selected="true"':' aria-selected="false"')+'><span>'+e.name+'</span></div>').join('');
+    menu.style.display='block';
+  });
+  composer.addEventListener('keydown', (ev)=>{
+    if (ev.key !== 'Enter') return;
+    if (entries.length) {
+      ev.preventDefault(); post('/__enter_menu');
+      const e = entries[0];
+      const before = composer.innerText.replace(/\u00a0/g,' ').replace(/@\S*$/, '');
+      composer.textContent='';
+      if (before) composer.appendChild(document.createTextNode(before));
+      composer.appendChild(chipFor(e)); composer.appendChild(document.createTextNode(' '));
+      if (S.double_chip) composer.appendChild(chipFor(e));
+      hideMenu();
+      const range=document.createRange(); range.selectNodeContents(composer); range.collapse(false); const sel=getSelection(); sel.removeAllRanges(); sel.addRange(range);
+    } else { ev.preventDefault(); post('/__enter_unsafe'); }
+  });
+
+  let generating = false;
+  stop.addEventListener('click', ()=>{ post('/__stop'); generating=false; stop.classList.add('hidden'); const a=document.querySelector('.assistant-live'); if(a) a.remove(); });
+  window.__approve = ()=>{ const d=document.getElementById('approval'); if (d) d.remove(); window.__resume && window.__resume(); };
+  send.addEventListener('click', ()=>{
+    post('/__click');
+    if (S.ignore_send) return;
+    const text = composer.innerText.replace(/\u00a0/g,' ');
+    if (!text.trim()) return;
+    const chip = composer.querySelectorAll('.mention-chip').length;
+    post('/__send', { text, chips: chip });
+    composer.textContent='';
+    add('user-query', text.replace(/[<&]/g,''));
+    const a = add('model-response','<message-content><div class="markdown"></div></message-content>');
+    a.classList.add('assistant-live');
+    generating = true; stop.classList.remove('hidden');
+    const finish = ()=>{
+      if (!generating) return;
+      generating=false; stop.classList.add('hidden'); a.classList.remove('assistant-live');
+      if (S.upstream_error) { $('alerts').innerHTML='<div role="alert">Something went wrong. Try again.</div>'; return; }
+      a.querySelector('.markdown').textContent = (S.answer || 'mock answer') + ' #' + turnNo;
+      if (!S.no_completion) { const c=document.createElement('button'); c.setAttribute('data-test-id','copy-button'); c.textContent='Copy'; a.appendChild(c); }
+    };
+    if (S.forever) return;
+    const afterTool = ()=>{
+      if (S.approval) {
+        const d=document.createElement('div'); d.id='approval'; d.setAttribute('role','dialog');
+        d.innerHTML='<p>Gemini wants to change something.</p><button>Confirm</button><button>Cancel</button>';
+        d.querySelectorAll('button').forEach(b=>b.addEventListener('click',()=>post('/__approval_click')));
+        document.body.appendChild(d);
+        window.__resume = ()=>setTimeout(finish, 100);
+      } else finish();
+    };
+    const gen = S.gen_ms ?? 400;
+    if (S.tool) {
+      setTimeout(()=>{ const tl=document.createElement('div'); tl.setAttribute('data-test-id','tool-activity'); tl.textContent='Using app'; a.appendChild(tl);
+        setTimeout(()=>{ tl.remove(); afterTool(); }, S.tool_ms ?? 400); }, gen);
+    } else setTimeout(afterTool, gen);
+  });
+})();
+</script>
+</body></html>

@@ -5,15 +5,31 @@
 //! settings, readiness checks, approval text and the way it starts, continues and ends one attempt. Registering is
 //! done by the wiring that opens the runtime (`run.rs`), never by the runtime itself.
 
-pub mod chatgpt;
+pub mod native;
+pub mod web;
 
+use super::ManagedRuntime;
 use crate::governance::UnattendedReview;
 use codemcp_agents::managed::{AttemptPhase, BackendInfo, ExitInfo};
-use codemcp_protocol::Category;
+use codemcp_mcp::ToolDef;
+use codemcp_protocol::{Category, ProtocolError};
 use serde_json::Value;
 use std::pin::Pin;
-use std::sync::Arc;
+use std::sync::{Arc, Weak};
 use std::time::Duration;
+
+/// What a backend that runs tools itself needs from the gateway: the runtime (for the manager) and the one tool
+/// pipeline every other caller uses, so limits, review, approvals, audit and fencing are shared. Weak links: the
+/// gateway owns the backends, never the other way round.
+#[derive(Clone)]
+pub struct BackendHost {
+    /// The managed runtime the backend is registered in.
+    pub runtime: Weak<ManagedRuntime>,
+    /// The tool pipeline of the MCP server (the same instance).
+    pub tools: Weak<dyn codemcp_mcp::Backend>,
+    /// The tool catalogue the pipeline serves.
+    pub tool_defs: Arc<[ToolDef]>,
+}
 
 /// A boxed future, as the backend traits return them.
 pub type BoxFut<'a, T> = Pin<Box<dyn Future<Output = T> + Send + 'a>>;
@@ -187,6 +203,23 @@ pub trait ManagedBackend: Send + Sync {
     /// Releases what an attempt left behind that this process no longer holds (named by the `resource` its live
     /// attempt reported). True when it is confirmed gone.
     fn reap<'a>(&'a self, resource: &'a Value) -> BoxFut<'a, bool>;
+    /// Why a spawn with these arguments cannot run on this backend right now, in words for the caller, when that is
+    /// known before the owner is asked (for example no route resolves). `None` leaves the decision to the review and
+    /// the readiness check, which stay fail-closed.
+    fn spawn_blocker(&self, _args: &Value) -> Option<String> {
+        None
+    }
+    /// Called once the gateway's tool pipeline exists. A backend that runs tools itself keeps the host; it refuses to
+    /// start attempts without one.
+    fn attach(&self, _host: BackendHost) {}
+    /// An owner request (`managed.*` method) this backend answers itself; `None` when the method is not its own.
+    fn owner_call<'a>(
+        &'a self,
+        _method: &'a str,
+        _payload: &'a Value,
+    ) -> Option<BoxFut<'a, Result<Value, ProtocolError>>> {
+        None
+    }
 }
 
 /// One running attempt of a backend.

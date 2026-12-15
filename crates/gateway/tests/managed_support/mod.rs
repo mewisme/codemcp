@@ -5,14 +5,14 @@
 
 use codemcp_agents::managed::RecoveryPolicy;
 use codemcp_browser::BoxFut;
-use codemcp_browser::chatgpt::{
+use codemcp_gateway::http::Principal;
+use codemcp_gateway::managed::Seams;
+use codemcp_gateway::managed::backends::web::{self, AttemptDriver, AttemptSeam};
+use codemcp_gateway::run::{Running, StartOptions, start_with};
+use codemcp_web_agent::{
     ConnectorStatus, DriverError, ErrorCode as DriverCode, Phase, PhaseFn, PreflightReport,
     TurnRequest, TurnResult, TurnState,
 };
-use codemcp_gateway::http::Principal;
-use codemcp_gateway::managed::Seams;
-use codemcp_gateway::managed::backends::chatgpt::{self, AttemptDriver, AttemptSeam};
-use codemcp_gateway::run::{Running, StartOptions, start_with};
 use serde_json::{Value, json};
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::{Arc, Mutex};
@@ -448,6 +448,16 @@ impl Launch {
         self.finish.notify_one();
     }
 
+    /// The page asks the person to approve something; nothing is clicked.
+    pub fn approval_pending(&self) {
+        (self.on_phase)(Phase::ProviderApprovalPending);
+    }
+
+    /// The person decided on the page.
+    pub fn approval_cleared(&self) {
+        (self.on_phase)(Phase::ProviderApprovalCleared);
+    }
+
     /// The page breaks.
     pub fn fail_with(&self, code: DriverCode) {
         *self.fail.lock().unwrap() = Some(code);
@@ -479,10 +489,12 @@ pub fn good_report() -> PreflightReport {
     PreflightReport {
         authenticated: true,
         account: None,
-        temporary_chat_ok: true,
+        surface_ok: true,
         composer_ok: true,
         connector: ConnectorStatus::Verified,
         challenge: false,
+        provider_approval_pending: false,
+        privacy: String::new(),
         mention_attrs: Vec::new(),
         detail: String::new(),
     }
@@ -498,9 +510,9 @@ impl ScriptedSeam {
 
     pub fn seams(&self, policy: RecoveryPolicy) -> Seams {
         Seams {
-            chatgpt: chatgpt::Seams {
+            chatgpt: web::Seams {
                 attempt: Some(Arc::new(self.clone())),
-                ..chatgpt::Seams::default()
+                ..web::Seams::default()
             },
             policy: Some(policy),
             ..Seams::default()

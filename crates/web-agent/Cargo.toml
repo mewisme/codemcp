@@ -1,0 +1,21 @@
+[package]
+name = "codemcp-web-agent"
+description = "Site-independent web-chat turn driver for CodeMCP managed agents, with a SiteAdapter per chat site (ChatGPT first)"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+repository.workspace = true
+rust-version.workspace = true
+
+[dependencies]
+codemcp-browser = { path = "../browser" }
+serde.workspace = true
+serde_json.workspace = true
+thiserror.workspace = true
+tokio = { workspace = true, features = ["sync", "time"] }
+
+[dev-dependencies]
+tokio = { workspace = true, features = ["net", "io-util", "sync", "time", "rt-multi-thread", "macros"] }
+
+[lints]
+workspace = true

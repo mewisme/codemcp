@@ -33,7 +33,9 @@ pub struct Seams {
     /// Timers of the manager.
     pub policy: Option<RecoveryPolicy>,
     /// Hooks of the ChatGPT backend that production wiring always registers.
-    pub chatgpt: backends::chatgpt::Seams,
+    pub chatgpt: backends::web::Seams,
+    /// Hooks of the model-API backend.
+    pub native: backends::native::Seams,
     /// Further backends registered after the default one.
     pub extra: Vec<Arc<dyn backends::ManagedBackend>>,
 }

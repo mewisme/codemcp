@@ -7,7 +7,6 @@
 
 mod adapter;
 mod cdp;
-pub mod chatgpt;
 mod detect;
 mod error;
 mod launch;

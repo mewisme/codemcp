@@ -112,6 +112,22 @@ impl ManagedRuntime {
         Ok(json!({"agentId": id, "deleted": true}))
     }
 
+    /// An owner request that one of the backends answers itself (its endpoints, credentials, routing).
+    pub async fn backend_call(&self, method: &str, p: &Value) -> Result<Value, ProtocolError> {
+        for b in self.registry.iter() {
+            if let Some(answer) = b.owner_call(method, p) {
+                let out = answer.await;
+                // Settings may have changed what is ready.
+                self.invalidate();
+                return out;
+            }
+        }
+        Err(ProtocolError::new(
+            ErrorCode::UnknownMethod,
+            "unknown method",
+        ))
+    }
+
     /// Waits (bounded) for an agent to leave `fencing`; returns the state it is in.
     pub async fn settle_state(&self, id: &str, bound: Duration) -> String {
         let Some(m) = &self.manager else {
@@ -161,6 +177,9 @@ impl Hub {
             "managed.check" => {
                 rt.check(p.get("backend").and_then(Value::as_str), Some(window))
                     .await
+            }
+            m if m.starts_with("managed.endpoint.") || m == "managed.routing.set" => {
+                rt.backend_call(m, p).await
             }
             "agents.managed.list" => rt.owner_list(p),
             "agents.managed.get" => {

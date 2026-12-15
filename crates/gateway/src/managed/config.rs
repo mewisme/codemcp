@@ -31,7 +31,8 @@ pub struct CoreConfig {
     /// child proves itself with the claim).
     pub claim_guard: bool,
     /// Backend ids in the owner's order of preference. A spawn that names no backend runs on the first of them that is
-    /// ready; backends not listed come after, in registration order.
+    /// ready and may fail over along the list; a backend not listed is never chosen automatically. Empty: every backend
+    /// is a candidate, in registration order.
     pub routing_order: Vec<String>,
     /// A spawn that names a backend may fail over to the other ready backends of the routing order. Off by default:
     /// naming a backend means that backend.

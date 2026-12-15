@@ -74,6 +74,10 @@ pub enum BackendKind {
     /// calls the gateway through the user's connector.
     #[serde(rename = "managed-browser")]
     ManagedBrowser,
+    /// A model reached through its API: the gateway runs the agent loop itself and calls tools through the same
+    /// pipeline as every other caller.
+    #[serde(rename = "managed-native")]
+    ManagedNative,
 }
 
 impl BackendKind {
@@ -82,6 +86,7 @@ impl BackendKind {
         match self {
             BackendKind::ManagedAutonomous => "managed-autonomous",
             BackendKind::ManagedBrowser => "managed-browser",
+            BackendKind::ManagedNative => "managed-native",
         }
     }
 }

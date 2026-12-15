@@ -1,0 +1,207 @@
+//! The Claude Web and Gemini Web backends beside ChatGPT Web: all three are the same generic web backend with their
+//! own site profile. Each is optional (off by default, enabling needs the terms acknowledgement), and Gemini's scope
+//! ceiling is read-only because Google asks the person to confirm writes and the driver never clicks a confirmation.
+//! Real gateway and real MCP pipeline; the ChatGPT driver is the scripted test double of the other managed tests.
+#![allow(missing_docs, clippy::await_holding_lock)]
+
+mod common;
+mod managed_support;
+
+use managed_support::*;
+use serde_json::{Value, json};
+
+async fn backend(h: &Harness, id: &str) -> Value {
+    let s = h.ipc("managed.status", json!({})).await;
+    s["backends"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|b| b["id"] == id)
+        .unwrap_or_else(|| panic!("backend {id} is not registered: {s}"))
+        .clone()
+}
+
+fn gate_texts(b: &Value) -> String {
+    b["readiness"]
+        .as_array()
+        .map(|a| {
+            a.iter()
+                .filter_map(|i| i["detail"].as_str())
+                .collect::<Vec<_>>()
+                .join("\n")
+        })
+        .unwrap_or_default()
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn claude_and_gemini_register_after_chatgpt_off_by_default_with_their_terms() {
+    let h = harness(Opts::new(
+        "ws-register",
+        ScriptedSeam::new().seams(fast_policy()),
+    ))
+    .await;
+    let s = h.ipc("managed.status", json!({})).await;
+    let ids: Vec<&str> = s["backends"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|b| b["id"].as_str().unwrap())
+        .collect();
+    assert_eq!(
+        ids,
+        ["chatgpt-web", "claude-web", "gemini-web", "model-api"]
+    );
+    for (id, family, ceiling) in [
+        (
+            "claude-web",
+            "claude",
+            json!(["read", "write", "execute", "network"]),
+        ),
+        ("gemini-web", "gemini", json!(["read"])),
+    ] {
+        let b = backend(&h, id).await;
+        assert_eq!(
+            (b["family"].as_str(), b["kind"].as_str()),
+            (Some(family), Some("web"))
+        );
+        assert_eq!(b["enabled"], false, "{id} must be off by default");
+        assert_eq!(
+            b["terms"],
+            json!({"grade": "prohibited", "needsAcknowledge": true}),
+            "{id}"
+        );
+        assert_eq!(b["scopeCeiling"], ceiling, "{id}");
+        assert_eq!(b["config"]["connectorName"], "CodeMCP", "{id}");
+        assert!(b["config"]["termsAcknowledgedMs"].is_null(), "{id}");
+    }
+    h.shutdown().await;
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn enabling_needs_the_acknowledgement_and_shows_the_terms_line() {
+    let h = harness(Opts::new(
+        "ws-ack",
+        ScriptedSeam::new().seams(fast_policy()),
+    ))
+    .await;
+    for (id, host, owner) in [
+        ("claude-web", "claude.ai", "Anthropic"),
+        ("gemini-web", "gemini.google.com", "Google"),
+    ] {
+        let r = h
+            .win
+            .request(
+                "managed.configure",
+                json!({"backend": id, "patch": {"enabled": true}}),
+            )
+            .await;
+        let err = r
+            .error
+            .unwrap_or_else(|| panic!("{id} enabled without acknowledgement"));
+        let msg = err.message.to_string();
+        assert!(msg.contains("acknowledgeTerms"), "{msg}");
+        assert!(
+            msg.contains(&format!(
+                "automate {host}, which {owner}'s terms do not permit"
+            )),
+            "{msg}"
+        );
+        assert_eq!(backend(&h, id).await["enabled"], false, "{id} stayed off");
+        assert!(
+            gate_texts(&backend(&h, id).await).contains("off"),
+            "{}",
+            backend(&h, id).await
+        );
+
+        let r = h
+            .win
+            .request(
+                "managed.configure",
+                json!({"backend": id, "patch": {"enabled": true, "acknowledgeTerms": true}}),
+            )
+            .await;
+        assert!(r.error.is_none(), "{:?}", r.error);
+        let b = backend(&h, id).await;
+        assert_eq!(b["enabled"], true, "{id}");
+        assert!(b["config"]["termsAcknowledgedMs"].is_number(), "{id}");
+    }
+    // The settings of one backend never leak into another.
+    assert_eq!(
+        backend(&h, "chatgpt-web").await["config"]["connectorName"],
+        "PC"
+    );
+    for id in ["claude-web", "gemini-web"] {
+        assert!(
+            h.dir
+                .join("managed")
+                .join("backends")
+                .join(format!("{id}.json"))
+                .exists(),
+            "{id}"
+        );
+    }
+    h.shutdown().await;
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn a_write_spawn_is_never_routed_to_gemini_and_is_refused_when_named() {
+    let seam = ScriptedSeam::new();
+    let h = harness(Opts::new("ws-ceiling", seam.seams(fast_policy()))).await;
+    let r = h
+        .win
+        .request(
+            "managed.configure",
+            json!({"backend": "gemini-web", "patch": {"enabled": true, "acknowledgeTerms": true}}),
+        )
+        .await;
+    assert!(r.error.is_none(), "{:?}", r.error);
+    let mcp = h.local_mcp().init().await;
+
+    // Named: the ceiling is read, so a spawn that writes is refused before anything starts.
+    let r = mcp
+        .call(
+            "agent_spawn",
+            json!({"provider": "gemini-web", "automation": "unattended", "prompt": "change a.txt", "scopes": ["write"]}),
+        )
+        .await;
+    assert!(is_error(&r), "{}", text(&r));
+    assert!(
+        text(&r).contains("cannot take the write scope"),
+        "{}",
+        text(&r)
+    );
+    assert_eq!(seam.count(), 0);
+
+    // Unnamed: the write spawn goes to the backend whose ceiling covers it (ChatGPT Web here), never to Gemini.
+    let r = mcp
+        .call(
+            "agent_spawn",
+            json!({"automation": "unattended", "prompt": "change a.txt", "scopes": ["write"]}),
+        )
+        .await;
+    assert!(!is_error(&r), "{}", text(&r));
+    assert_eq!(structured(&r)["provider"], "chatgpt-web");
+
+    // With ChatGPT Web off and only Gemini on, nothing can take the write spawn.
+    let r = h
+        .win
+        .request(
+            "managed.configure",
+            json!({"backend": "chatgpt-web", "patch": {"enabled": false}}),
+        )
+        .await;
+    assert!(r.error.is_none(), "{:?}", r.error);
+    let r = mcp
+        .call(
+            "agent_spawn",
+            json!({"automation": "unattended", "prompt": "change b.txt", "scopes": ["write"]}),
+        )
+        .await;
+    assert!(is_error(&r), "{}", text(&r));
+    assert!(
+        text(&r).contains("no enabled managed agent backend can take the requested scopes"),
+        "{}",
+        text(&r)
+    );
+    h.shutdown().await;
+}

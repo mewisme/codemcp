@@ -1259,10 +1259,11 @@ mod tests {
 
     #[test]
     fn the_chatgpt_backend_keeps_its_autonomous_wording() {
-        use crate::managed::backends::chatgpt::{ChatGptBackend, Seams};
+        use crate::managed::backends::web::{Seams, SiteProfile, WebBackend};
         let dir = std::env::temp_dir().join(format!("cm-gov-chatgpt-{}", std::process::id()));
         let mut reg = BackendRegistry::new();
-        reg.register(ChatGptBackend::open(
+        reg.register(WebBackend::open(
+            SiteProfile::chatgpt(),
             std::sync::Weak::new(),
             &dir,
             Seams::default(),

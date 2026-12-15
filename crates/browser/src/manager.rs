@@ -1174,12 +1174,11 @@ impl Manager {
             .map_err(|_| BrowserError::Failed("unreadable page answer".to_owned()))
     }
 
-    /// Runs a script in a session's page and returns its JSON value (a returned promise is awaited). Crate-internal on
-    /// purpose: only the in-process ChatGPT driver (`crate::chatgpt`) uses it, with scripts it composes itself; no
-    /// MCP-reachable path takes a caller-supplied script. Owner, generation and liveness are re-checked exactly as for
-    /// every other operation, the answer is bounded by `max_bytes`, and a timeout is `Uncertain` because the script may
-    /// have clicked something.
-    pub(crate) async fn evaluate_value(
+    /// Runs a script in a session's page and returns its JSON value (a returned promise is awaited). Meant for
+    /// in-process page drivers (`codemcp-web-agent`) that compose their own scripts; no MCP-reachable path takes a
+    /// caller-supplied script. Owner, generation and liveness are re-checked exactly as for every other operation, the
+    /// answer is bounded by `max_bytes`, and a timeout is `Uncertain` because the script may have clicked something.
+    pub async fn evaluate_value(
         &self,
         owner: &str,
         generation: Option<u64>,
@@ -1217,9 +1216,9 @@ impl Manager {
         Ok(v)
     }
 
-    /// Types `text` into the focused element with real input events (`Input.insertText`). Crate-internal like
-    /// [`Self::evaluate_value`]: only the in-process ChatGPT driver composes what is typed. Fenced like every effect.
-    pub(crate) async fn insert_text_value(
+    /// Types `text` into the focused element with real input events (`Input.insertText`). Like
+    /// [`Self::evaluate_value`]: only in-process page drivers compose what is typed. Fenced like every effect.
+    pub async fn insert_text_value(
         &self,
         owner: &str,
         generation: Option<u64>,
@@ -1247,9 +1246,9 @@ impl Manager {
             .map_err(|e| self.failed(&s, &e, true))
     }
 
-    /// Presses and releases Enter in the focused element with real key events. Crate-internal (see
-    /// [`Self::insert_text_value`]).
-    pub(crate) async fn press_enter(
+    /// Presses and releases Enter in the focused element with real key events. Like
+    /// [`Self::insert_text_value`], for in-process page drivers only.
+    pub async fn press_enter(
         &self,
         owner: &str,
         generation: Option<u64>,

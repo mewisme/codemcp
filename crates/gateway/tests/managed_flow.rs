@@ -7,10 +7,10 @@
 mod common;
 mod managed_support;
 
-#[path = "../../browser/tests/support/chatgpt_fixture.rs"]
+#[path = "../../web-agent/tests/support/chatgpt_fixture.rs"]
 mod fixture;
 
-use codemcp_browser::chatgpt::DriverOptions;
+use codemcp_web_agent::DriverOptions;
 use fixture::Fixture;
 use managed_support::*;
 use serde_json::json;
@@ -29,7 +29,7 @@ async fn flow(
     let mut script = script;
     script["connector"] = json!("PC");
     fx.set(script);
-    let mut opts = DriverOptions::for_test_origin(&fx.origin);
+    let mut opts = DriverOptions::default();
     // Windows CI browser startup can exceed the default 20-second claim window.
     let mut policy = fast_policy();
     policy.claim_deadline = Duration::from_secs(90);
@@ -37,7 +37,7 @@ async fn flow(
     opts.surface_timeout = Duration::from_secs(8);
     opts.submit_timeout = Duration::from_secs(3);
     let seams = codemcp_gateway::managed::Seams {
-        chatgpt: codemcp_gateway::managed::backends::chatgpt::Seams {
+        chatgpt: codemcp_gateway::managed::backends::web::Seams {
             driver_origin: Some(fx.origin.clone()),
             driver_options: Some(opts),
             ..Default::default()

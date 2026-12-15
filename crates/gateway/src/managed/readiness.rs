@@ -87,7 +87,7 @@ impl ManagedRuntime {
         Some((ok, items, diagnostics, at_ms))
     }
 
-    fn invalidate(&self) {
+    pub(super) fn invalidate(&self) {
         lock(&self.ready).clear();
     }
 
@@ -208,7 +208,15 @@ impl ManagedRuntime {
         match self.registry.first() {
             Some(b) => {
                 let mut v = b.config();
-                v["fanoutMode"] = json!(cfg.fanout_mode.as_str());
+                // The backend-neutral keys are added next to the backend's own (the fan-out mode is neutral; a key
+                // both define, such as `maxAgents`, keeps the backend's value: the global cap is `limits`).
+                if let (Some(out), Value::Object(core)) = (v.as_object_mut(), cfg.to_json()) {
+                    for (k, val) in core {
+                        if k == "fanoutMode" || (k != "version" && !out.contains_key(&k)) {
+                            out.insert(k, val);
+                        }
+                    }
+                }
                 v
             }
             None => cfg.to_json(),

@@ -155,9 +155,42 @@ impl ManagedRuntime {
                     .map(|c| json!({"a": c.a, "b": c.b, "paths": c.paths}))
                     .collect::<Vec<_>>(),
                 "reasons": advice.reasons,
+                "routes": self.route_preview(a.get("tasks")),
             });
         }
         Ok(reply(text_out, out))
+    }
+}
+
+impl ManagedRuntime {
+    /// For each candidate task, the backend an unattended spawn of it would run on and where a failed attempt would
+    /// go next, by the owner's routing order and the backends' scope ceilings (a task that writes needs a backend
+    /// whose ceiling covers write). A task no backend can take is listed with the reason. Advice only.
+    fn route_preview(&self, tasks: Option<&Value>) -> Vec<Value> {
+        tasks
+            .and_then(Value::as_array)
+            .into_iter()
+            .flatten()
+            .map(|t| {
+                let writes = t["writes"].as_array().is_some_and(|w| !w.is_empty());
+                let mut args = json!({
+                    "automation": "unattended",
+                    "scopes": if writes { json!(["read", "write"]) } else { json!(["read"]) },
+                });
+                if let Some(w) = t.get("workload") {
+                    args["workload"] = w.clone();
+                }
+                match self.route_spawn(&mut args) {
+                    Ok(()) => json!({
+                        "id": t["id"],
+                        "workload": t.get("workload").cloned().unwrap_or(Value::Null),
+                        "backend": args["provider"],
+                        "failover": args.get("failover").cloned().unwrap_or_else(|| json!([])),
+                    }),
+                    Err(e) => json!({"id": t["id"], "backend": Value::Null, "unavailableBecause": e.message}),
+                }
+            })
+            .collect()
     }
 }
 

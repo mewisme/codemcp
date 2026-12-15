@@ -21,6 +21,7 @@ codemcp-protocol = { path = "../protocol" }
 codemcp-coordinator = { path = "../coordinator" }
 codemcp-trace = { path = "../trace" }
 codemcp-browser = { path = "../browser" }
+codemcp-web-agent = { path = "../web-agent" }
 codemcp-mcp = { path = "../mcp" }
 codemcp-prompts = { path = "../prompts" }
 codemcp-openai-tunnel = { path = "../openai-tunnel" }
@@ -32,6 +33,9 @@ bytes = "1"
 http = "1"
 codemcp-oauth = { path = "../oauth" }
 codemcp-agents = { path = "../agents" }
+codemcp-llm-api = { path = "../llm-api" }
+codemcp-agent-runtime = { path = "../agent-runtime" }
+async-trait = "0.1"
 codemcp-path-policy = { path = "../path-policy" }
 codemcp-shell-worker = { path = "../shell-worker" }
 axum = { version = "0.8", default-features = false, features = ["http1", "tokio"] }

@@ -209,12 +209,16 @@ impl Env<'_> {
                     for (_, c) in &batch {
                         self.sink.event("tool", &c.name);
                     }
-                    let outs: Vec<(usize, Outcome)> = stream::iter(batch.iter())
-                        .map(|&(idx, call)| async move {
-                            (
-                                idx,
-                                outcome(call, self.port.call(call.clone(), self.cancel).await),
-                            )
+                    // Owned calls: a closure that returns a future borrowing its argument cannot be shown `Send`
+                    // for every lifetime by the compiler once the loop is boxed behind a trait object.
+                    let owned: Vec<(usize, ToolCall)> = batch
+                        .iter()
+                        .map(|&(idx, call)| (idx, call.clone()))
+                        .collect();
+                    let outs: Vec<(usize, Outcome)> = stream::iter(owned)
+                        .map(|(idx, call)| async move {
+                            let r = self.port.call(call.clone(), self.cancel).await;
+                            (idx, outcome(&call, r))
                         })
                         .buffered(self.max_parallel.max(1))
                         .collect()

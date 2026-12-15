@@ -7,7 +7,7 @@
 mod common;
 mod managed_support;
 
-use codemcp_browser::chatgpt::ErrorCode as DriverCode;
+use codemcp_web_agent::ErrorCode as DriverCode;
 use common::*;
 use managed_support::*;
 use serde_json::{Value, json};
@@ -624,9 +624,25 @@ async fn spawn_is_gated_by_the_opt_in_the_readiness_and_the_provider() {
         .await;
     assert!(!is_error(&r), "{}", text(&r));
     assert_eq!(h.log.count("agent_spawn"), 1);
-    // claude-web is not a managed backend: an unattended spawn on it is refused before anyone is asked, and it is
-    // never shown as an ordinary chat task.
+    // A provider that is not a managed backend: an unattended spawn on it is refused before anyone is asked, and it
+    // is never shown as an ordinary chat task.
     let prompts_before = h.log.prompts.lock().unwrap().len();
+    let r = parent
+        .call(
+            "agent_spawn",
+            json!({"provider": "perplexity-web", "prompt": "alone", "automation": "unattended"}),
+        )
+        .await;
+    assert!(is_error(&r));
+    assert!(text(&r).contains("perplexity-web"), "{}", text(&r));
+    assert_eq!(h.log.count("agent_spawn"), 1, "nothing reached the host");
+    assert_eq!(
+        h.log.prompts.lock().unwrap().len(),
+        prompts_before,
+        "nobody was asked"
+    );
+    assert_eq!(seam.count(), 0);
+    // claude-web IS a managed backend, but off by default: the spawn is refused as off and nothing is started.
     let r = parent
         .call(
             "agent_spawn",
@@ -634,13 +650,7 @@ async fn spawn_is_gated_by_the_opt_in_the_readiness_and_the_provider() {
         )
         .await;
     assert!(is_error(&r));
-    assert!(text(&r).contains("claude-web"), "{}", text(&r));
-    assert_eq!(h.log.count("agent_spawn"), 1, "nothing reached the host");
-    assert_eq!(
-        h.log.prompts.lock().unwrap().len(),
-        prompts_before,
-        "nobody was asked"
-    );
+    assert!(text(&r).contains("claude-web is off"), "{}", text(&r));
     assert_eq!(seam.count(), 0);
     // scopes only make sense for a managed agent.
     let r = parent
@@ -664,7 +674,7 @@ async fn spawn_is_gated_by_the_opt_in_the_readiness_and_the_provider() {
     {
         let mut rep = seam.report.lock().unwrap();
         *rep = good_report();
-        rep.connector = codemcp_browser::chatgpt::ConnectorStatus::NotFound;
+        rep.connector = codemcp_web_agent::ConnectorStatus::NotFound;
     }
     h.ipc("managed.check", json!({})).await;
     let (r, _) = spawn_agent(&parent, "needs connector", json!({})).await;
@@ -895,5 +905,35 @@ async fn the_audit_trail_names_the_managed_agent_behind_a_child_call() {
         .unwrap();
     assert!(owner_call["agentId"].is_null(), "{owner_call}");
     assert!(!audit.to_string().contains("claimToken"));
+    h.shutdown().await;
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn a_page_that_waits_too_long_for_an_approval_ends_the_attempt_with_that_reason() {
+    let (h, seam, parent) = setup("m-approval").await;
+    let (_, a) = spawn_agent(&parent, "needs a click", json!({})).await;
+    let launch = seam.launch(0).await;
+    launch.approval_pending();
+    let v = h.wait_state(&a, &["failed"]).await;
+    assert_eq!(v["statusReason"], "provider_approval_pending");
+    assert_eq!(
+        seam.count(),
+        1,
+        "not retried: the person decides, nothing is clicked for them"
+    );
+    assert!(launch.cancelled.load(std::sync::atomic::Ordering::SeqCst));
+    h.shutdown().await;
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn an_approval_given_in_time_does_not_end_the_attempt() {
+    let (h, seam, parent) = setup("m-approval-ok").await;
+    let c = spawn_and_claim(&h, &seam, &parent, 0, json!({})).await;
+    c.launch.approval_pending();
+    tokio::time::sleep(Duration::from_millis(150)).await;
+    c.launch.approval_cleared();
+    tokio::time::sleep(Duration::from_millis(600)).await;
+    let v = h.managed_get(&c.id).await;
+    assert_ne!(v["state"], "failed", "{v}");
     h.shutdown().await;
 }

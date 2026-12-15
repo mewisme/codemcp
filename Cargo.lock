@@ -728,14 +728,17 @@ dependencies = [
 name = "codemcp-gateway"
 version = "0.3.0"
 dependencies = [
+ "async-trait",
  "axum",
  "base64",
  "bytes",
+ "codemcp-agent-runtime",
  "codemcp-agents",
  "codemcp-browser",
  "codemcp-cf-tunnel",
  "codemcp-cloudflare",
  "codemcp-coordinator",
+ "codemcp-llm-api",
  "codemcp-mcp",
  "codemcp-oauth",
  "codemcp-openai-tunnel",
@@ -745,6 +748,7 @@ dependencies = [
  "codemcp-shell-worker",
  "codemcp-telegram",
  "codemcp-trace",
+ "codemcp-web-agent",
  "getrandom 0.4.4",
  "http",
  "interprocess",
@@ -1113,6 +1117,17 @@ dependencies = [
  "serde",
  "sha2 0.11.3",
  "thiserror",
+]
+
+[[package]]
+name = "codemcp-web-agent"
+version = "0.3.0"
+dependencies = [
+ "codemcp-browser",
+ "serde",
+ "serde_json",
+ "thiserror",
+ "tokio",
 ]
 
 [[package]]

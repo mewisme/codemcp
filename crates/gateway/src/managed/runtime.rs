@@ -235,6 +235,13 @@ impl ManagedRuntime {
         &self.registry
     }
 
+    /// Hands every backend the gateway's tool pipeline (once it exists).
+    pub fn attach(&self, host: super::backends::BackendHost) {
+        for b in self.registry.iter() {
+            b.attach(host.clone());
+        }
+    }
+
     /// The backend a spawn names, or why none can take it.
     pub fn backend_for_spawn(&self, id: &str) -> Result<&Arc<dyn ManagedBackend>, ProtocolError> {
         let unavailable = |why: String| ProtocolError::new(ErrorCode::UnsupportedCapability, why);
@@ -449,11 +456,16 @@ mod tests {
         let mut a = spawn_args(serde_json::json!({"failover": ["evil"]}));
         rt.route_spawn(&mut a).unwrap();
         assert_eq!(a["provider"], "fake-b");
-        assert_eq!(
-            a["failover"],
-            serde_json::json!(["fake-a"]),
-            "a caller cannot choose the failover"
+        assert!(
+            a.get("failover").is_none(),
+            "fake-a is not in the owner's order, so it is never chosen automatically, and a caller cannot choose the failover"
         );
+        rt.configure(&serde_json::json!({"patch": {"routingOrder": ["fake-b", "fake-a"]}}))
+            .unwrap();
+        let mut b = spawn_args(serde_json::json!({}));
+        rt.route_spawn(&mut b).unwrap();
+        assert_eq!(b["provider"], "fake-b");
+        assert_eq!(b["failover"], serde_json::json!(["fake-a"]));
         let _ = std::fs::remove_dir_all(&dir);
     }
 

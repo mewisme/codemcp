@@ -153,10 +153,10 @@ impl ManagedRuntime {
             .iter()
             .filter_map(|id| self.registry.get(id).map(|b| b.id()))
             .collect();
-        for b in self.registry.iter() {
-            if !order.contains(&b.id()) {
-                order.push(b.id());
-            }
+        // An owner who ordered the backends chose which ones are automatic; with no order every backend is a
+        // candidate, in registration order.
+        if cfg.routing_order.is_empty() {
+            order = self.registry.iter().map(|b| b.id()).collect();
         }
         // A backend can take the agent only when every scope it asks for is within the backend's own ceiling.
         let wanted: Vec<Category> = match obj.get("scopes").and_then(Value::as_array) {
@@ -179,7 +179,27 @@ impl ManagedRuntime {
             .filter(|s| !s.is_empty())
             .map(str::to_owned);
         let (primary, spill) = match named {
-            Some(n) => (n, cfg.routing_spillover),
+            Some(n) => {
+                // The owner is never asked about a spawn that cannot run: a named backend must cover the scopes.
+                if let Some(b) = self.registry.get(&n) {
+                    let ceiling = b.descriptor().scope_ceiling;
+                    if let Some(c) = wanted.iter().find(|c| !ceiling.contains(c)) {
+                        return Err(ProtocolError::new(
+                            ErrorCode::InvalidRequest,
+                            format!(
+                                "managed agent backend {n} cannot take the {} scope (it is limited to: {})",
+                                c.as_str(),
+                                ceiling
+                                    .iter()
+                                    .map(|c| c.as_str())
+                                    .collect::<Vec<_>>()
+                                    .join(", ")
+                            ),
+                        ));
+                    }
+                }
+                (n, cfg.routing_spillover)
+            }
             None => {
                 let first = order.iter().copied().find(|id| enabled(id)).ok_or_else(|| {
                     ProtocolError::new(
@@ -200,6 +220,16 @@ impl ManagedRuntime {
         } else {
             Vec::new()
         };
+        if let Some(why) = self.registry.get(&primary).and_then(|b| {
+            b.enabled()
+                .then(|| b.spawn_blocker(&Value::Object(obj.clone())))
+                .flatten()
+        }) {
+            return Err(ProtocolError::new(
+                ErrorCode::UnsupportedCapability,
+                format!("managed agent backend {primary} cannot take this task: {why}"),
+            ));
+        }
         obj.insert("provider".to_owned(), json!(primary));
         if !failover.is_empty() {
             obj.insert("failover".to_owned(), json!(failover));
