@@ -53,17 +53,22 @@ pub(crate) struct ApprovalNotice {
 pub(crate) struct Recipient {
     pub user_id: i64,
     pub chat_id: i64,
-    /// The message holding the decision buttons, once it is sent.
+    /// The message holding the decision buttons, once it is sent. A press counts only on this message.
     pub message_id: Option<i64>,
     pub vi: bool,
+    /// "Allow once" is on this recipient's buttons: every part of the request reached this chat and the request
+    /// is shown completely. Stays `false` when any preview message failed to send.
+    allow_once: bool,
+    /// "Allow for the session" is on this recipient's buttons (implies `allow_once`).
+    allow_session: bool,
 }
 
 /// A request that can be decided here.
 pub(crate) struct PendingApproval {
     tx: Option<oneshot::Sender<Decision>>,
     pub recipients: Vec<Recipient>,
-    complete: bool,
-    session_offered: bool,
+    /// After this instant (ms) no button decides anything.
+    expires_ms: i64,
     tool: String,
 }
 
@@ -243,7 +248,9 @@ fn plan(l: L, n: &ApprovalNotice, workspace: Option<&str>) -> Plan {
     }
 }
 
-fn decision_view(l: L, n: &ApprovalNotice, p: &Plan, now: i64) -> View {
+/// The decision message. `allow` is whether the Allow buttons are offered: the request is complete and every
+/// message of it was delivered to this chat; otherwise only Deny is shown, with a warning.
+fn decision_view(l: L, n: &ApprovalNotice, p: &Plan, allow: bool, now: i64) -> View {
     let mut html = format!("<b>🛡 {}</b>", esc(&n.tool, 60));
     if let Some(d) = &p.digest {
         html.push_str(&format!("\n<code>{}</code>", esc(d, 80)));
@@ -254,7 +261,7 @@ fn decision_view(l: L, n: &ApprovalNotice, p: &Plan, now: i64) -> View {
         l.m("prompt.expires_in"),
         super::ui::span(l, left)
     ));
-    if p.complete {
+    if allow {
         if let Some(label) = n.session_label {
             html.push_str(&format!(
                 "\n{} “{}”",
@@ -270,7 +277,7 @@ fn decision_view(l: L, n: &ApprovalNotice, p: &Plan, now: i64) -> View {
     }
     let mut v = View::new(html);
     let id = &n.approval_id;
-    if p.complete {
+    if allow {
         let mut row = vec![
             InlineButton::callback(l.m("prompt.allow_once"), format!("d:o:{id}")).styled("success"),
         ];
@@ -361,6 +368,8 @@ impl TelegramManager {
                 chat_id: a.chat_id,
                 message_id: None,
                 vi: format::is_vi(self.lang(a.language_code.as_deref()).as_deref()),
+                allow_once: false,
+                allow_session: false,
             })
             .collect();
         let workspace = self
@@ -368,15 +377,12 @@ impl TelegramManager {
             .upgrade()
             .and_then(|h| h.telegram_workspace())
             .map(|w| w.0);
-        // The plan depends on the language only in its words; completeness does not.
-        let probe = plan(L { vi: false }, &n, workspace.as_deref());
         self.lock().approvals.insert(
             n.approval_id.clone(),
             PendingApproval {
                 tx: Some(tx),
                 recipients,
-                complete: probe.complete,
-                session_offered: probe.complete && n.session_label.is_some(),
+                expires_ms: n.expires_ms,
                 tool: n.tool.clone(),
             },
         );
@@ -411,11 +417,20 @@ impl TelegramManager {
             {
                 continue;
             }
+            // Allow exists only for a chat that received the header and every preview message; one lost piece
+            // leaves this chat with Deny alone.
+            let mut shown = p.complete;
             for chunk in &p.chunks {
-                let _ = self.send_view(chat_id, &View::new(chunk.clone())).await;
+                if self
+                    .send_view(chat_id, &View::new(chunk.clone()))
+                    .await
+                    .is_err()
+                {
+                    shown = false;
+                }
             }
             let Ok(message_id) = self
-                .send_view(chat_id, &decision_view(l, &n, &p, now_ms()))
+                .send_view(chat_id, &decision_view(l, &n, &p, shown, now_ms()))
                 .await
             else {
                 continue;
@@ -424,8 +439,14 @@ impl TelegramManager {
                 let mut g = self.lock();
                 match g.approvals.get_mut(&n.approval_id) {
                     Some(e) => {
-                        if let Some(r) = e.recipients.iter_mut().find(|r| r.user_id == user_id) {
+                        if let Some(r) = e
+                            .recipients
+                            .iter_mut()
+                            .find(|r| r.user_id == user_id && r.chat_id == chat_id)
+                        {
                             r.message_id = Some(message_id);
+                            r.allow_once = shown;
+                            r.allow_session = shown && n.session_label.is_some();
                         }
                         false
                     }
@@ -508,19 +529,27 @@ impl TelegramManager {
         }
         let taken = {
             let mut g = self.lock();
-            let mine = g.approvals.get(id).is_some_and(|e| {
+            // The press must come from the account and chat the request was sent to, on the very message that
+            // carries its buttons, before the request expires.
+            let now = now_ms();
+            let allowed = g.approvals.get(id).and_then(|e| {
+                if now >= e.expires_ms {
+                    return None;
+                }
                 e.recipients
                     .iter()
-                    .any(|r| r.user_id == account.user_id && r.chat_id == account.chat_id)
+                    .find(|r| {
+                        r.user_id == account.user_id
+                            && r.chat_id == account.chat_id
+                            && r.message_id == Some(message_id)
+                    })
+                    .map(|r| match decision {
+                        Decision::Deny => true,
+                        Decision::AllowOnce => r.allow_once,
+                        Decision::AllowSession => r.allow_session,
+                    })
             });
-            if !mine {
-                Taken::Gone
-            } else {
-                let allowed = g.approvals.get(id).is_some_and(|e| match decision {
-                    Decision::Deny => true,
-                    Decision::AllowOnce => e.complete,
-                    Decision::AllowSession => e.session_offered,
-                });
+            if let Some(allowed) = allowed {
                 if !allowed {
                     Taken::NotOffered
                 } else if let Some(mut e) = g.approvals.remove(id) {
@@ -531,6 +560,8 @@ impl TelegramManager {
                 } else {
                     Taken::Gone
                 }
+            } else {
+                Taken::Gone
             }
         };
         let (tx, recipients, tool) = match taken {
@@ -657,7 +688,7 @@ mod tests {
     fn deny_is_always_offered_and_allow_only_for_complete_requests() {
         let n = notice(vec!["x".into()], None, true);
         let p = plan(L { vi: false }, &n, None);
-        let v = decision_view(L { vi: false }, &n, &p, 0);
+        let v = decision_view(L { vi: false }, &n, &p, p.complete, 0);
         let data: Vec<String> = v
             .rows
             .iter()
@@ -667,7 +698,10 @@ mod tests {
         assert_eq!(data, vec!["d:d:apr-1-1".to_owned()]);
         let n = notice(vec!["x".into()], None, false);
         let p = plan(L { vi: false }, &n, None);
-        let v = decision_view(L { vi: false }, &n, &p, 0);
+        let v = decision_view(L { vi: false }, &n, &p, p.complete, 0);
         assert_eq!(v.rows.iter().flatten().count(), 3);
+        // A complete plan whose preview did not fully arrive is still Deny-only.
+        let v = decision_view(L { vi: false }, &n, &p, false, 0);
+        assert_eq!(v.rows.iter().flatten().count(), 1);
     }
 }

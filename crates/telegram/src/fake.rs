@@ -66,6 +66,8 @@ struct Book {
     /// Every call of a method the fake only records (`method`, args).
     recorded: Vec<(String, Value)>,
     failures: HashMap<String, VecDeque<(u16, Value)>>,
+    /// `sendMessage` calls whose text contains one of these fail with a 500 every time.
+    failing_texts: Vec<String>,
     webhook_url: String,
     blocked: HashSet<i64>,
     calls: HashMap<String, usize>,
@@ -155,6 +157,12 @@ async fn handle(
             .or_else(|| st.failures.get_mut("*").and_then(VecDeque::pop_front));
         if let Some((status, body)) = queued {
             return respond((status, body));
+        }
+        if method == "sendMessage" {
+            let text = args["text"].as_str().unwrap_or_default();
+            if st.failing_texts.iter().any(|n| text.contains(n.as_str())) {
+                return respond(envelope_error(500, "Internal Server Error: injected", None));
+            }
         }
     }
     respond(dispatch(&inner, &method, &args).await)
@@ -565,6 +573,11 @@ impl FakeTelegram {
             .entry(method.to_owned())
             .or_default()
             .push_back((status, body));
+    }
+
+    /// Makes every `sendMessage` whose text contains `needle` answer 500 (nothing is recorded as sent).
+    pub fn fail_sends_containing(&self, needle: &str) {
+        self.inner.lock().failing_texts.push(needle.to_owned());
     }
 
     /// Makes the next call of any method answer 429 with `retry_after`.
