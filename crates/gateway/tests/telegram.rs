@@ -1529,12 +1529,29 @@ async fn releasing_the_workspace_needs_its_capability_and_a_second_tap() {
     r.w1.activate().await;
     r.pair(111).await;
     r.fake.push_private_message(111, "/workspace");
-    until("the workspace screen", || async {
-        r.last_message(111)
-            .is_some_and(|m| m.text.contains("Active workspace"))
-    })
-    .await;
-    let ws = r.last_message(111).unwrap();
+    // The newest workspace screen, wherever a late notice landed among the messages.
+    let screen = || {
+        r.fake
+            .sent_messages()
+            .into_iter()
+            .rfind(|m| m.chat_id == 111 && m.text.contains("Active workspace"))
+    };
+    let mut waited = 0;
+    while screen().is_none() && waited < 1000 {
+        tokio::time::sleep(Duration::from_millis(30)).await;
+        waited += 1;
+    }
+    let ws = screen().unwrap_or_else(|| {
+        panic!(
+            "no workspace screen; messages to the chat: {:?}",
+            r.fake
+                .sent_messages()
+                .into_iter()
+                .filter(|m| m.chat_id == 111)
+                .map(|m| m.text)
+                .collect::<Vec<_>>()
+        )
+    });
     assert!(
         button(&ws, "Release").is_none(),
         "not offered without the capability"
