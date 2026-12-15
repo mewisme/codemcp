@@ -8,7 +8,7 @@ import { keyOfAccount, keyOfHeader } from "../endpoint-credentials.js";
 import type { AccountRow, UiState } from "../models.js";
 import type { Button } from "./actions.js";
 import type { Badge, Block, Forms, GridRow, Item, ItemSection, Tone } from "./blocks.js";
-import { agoBare, loginExplainer, modeWord, plain } from "./copy.js";
+import { agoBare, modeWord, plain } from "./copy.js";
 import { accountSummaries } from "./selectors.js";
 
 const badge = (label: string, tone: Tone, icon: string): Badge => ({ label, tone, icon });
@@ -285,24 +285,37 @@ function endpointsSection(st: UiState): Block[] {
   return blocks;
 }
 
-export function backendsBlocks(st: UiState, forms: Forms = new Map()): Block[] {
-  const blocks: Block[] = [{ t: "banner", tone: "neutral", icon: "info", title: t("presentation.backends_page.agents_run_on_the_backends_you_turn_on"), text: t("presentation.backends_page.every_backend_is_optional_with_none_on_the_rest_of_codemcp_works_as_before") }];
+export const BACKENDS_TABS = ["backends", "routing", "endpoints", "settings"] as const;
+export type BackendsTab = (typeof BACKENDS_TABS)[number];
+export const isBackendsTab = (v: unknown): v is BackendsTab => typeof v === "string" && (BACKENDS_TABS as readonly string[]).includes(v);
+const tabLabel = (tab: BackendsTab): string => (tab === "backends" ? t("presentation.backends_page.backends") : tab === "routing" ? t("presentation.backends_page.routing") : tab === "endpoints" ? t("presentation.backends_page.model_endpoints") : t("presentation.backends_page.account_settings"));
+const tabs = (tab: BackendsTab): Block => ({ t: "filters", tabs: true, label: t("presentation.backends_page.backend_sections"), items: BACKENDS_TABS.map((id) => ({ label: tabLabel(id), action: "ui.backends.tab" as const, target: id, active: id === tab })) });
+
+export function backendsBlocks(st: UiState, tab: BackendsTab = "backends", forms: Forms = new Map()): Block[] {
+  const blocks: Block[] = [tabs(tab)];
+  if (tab === "settings") {
+    blocks.push({ t: "text", small: true, text: t("presentation.pages.unattended_use_is_blocked_by_the") });
+    const form = forms.get("settings.providers");
+    if (form) blocks.push({ t: "form", form });
+    return blocks;
+  }
+  if (tab === "endpoints") return [...blocks, ...endpointsSection(st)];
   const s = st.managed;
   if (!s) {
     blocks.push({ t: "banner", tone: "neutral", icon: st.managedError ? "warning" : "sync", title: st.managedError ? t("presentation.backends_page.backends_unavailable") : t("common.checking"), ...(st.managedError ? { text: plain(st.managedError, 240) } : {}) });
     return blocks;
   }
   const { backends } = s;
+  if (tab === "routing") {
+    blocks.push({ t: "heading", text: t("presentation.backends_page.failover_order"), level: 2 });
+    blocks.push({ t: "text", small: true, text: routingExplainer() });
+    blocks.push(orderGrid(backends, s.config.routingOrder));
+    blocks.push(...coreBlocks(s));
+    return blocks;
+  }
+  blocks.push({ t: "banner", tone: "neutral", icon: "info", title: t("presentation.backends_page.agents_run_on_the_backends_you_turn_on"), text: t("presentation.backends_page.every_backend_is_optional_with_none_on_the_rest_of_codemcp_works_as_before") });
   if (backends.length > 0 && !backends.some((b) => b.enabled)) blocks.push({ t: "banner", tone: "warn", icon: "warning", title: t("presentation.backends_page.no_backend_is_on"), text: t("presentation.backends_page.managed_agents_cannot_start_until_you_turn_one_on") });
-  blocks.push({ t: "heading", text: t("presentation.backends_page.backends"), level: 2 });
   blocks.push({ t: "list", label: t("presentation.backends_page.backends"), items: backends.map((b) => backendItem(b, st)), layout: "rows", actionLayout: "card", empty: { title: t("presentation.backends_page.no_backend_to_order"), text: t("presentation.backends_page.the_gateway_reported_no_backend") } });
   if (backends.some((b) => b.readiness.length > 0)) blocks.push(readinessGrid(backends));
-  blocks.push({ t: "heading", text: t("presentation.backends_page.failover_order"), level: 2 });
-  blocks.push({ t: "text", small: true, text: routingExplainer() });
-  blocks.push(orderGrid(backends, s.config.routingOrder));
-  blocks.push(...coreBlocks(s));
-  blocks.push(...endpointsSection(st));
-  const form = forms.get("settings.providers");
-  if (form) blocks.push({ t: "heading", text: t("presentation.backends_page.account_settings"), level: 2 }, { t: "text", small: true, text: t("presentation.pages.unattended_use_is_blocked_by_the") }, { t: "disclosure", summary: t("presentation.pages.what_do_these_buttons_do"), open: false, blocks: [{ t: "terms", items: loginExplainer() }] }, { t: "form", form });
   return blocks;
 }

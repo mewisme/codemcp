@@ -19,6 +19,7 @@ import type { PresentationStore } from "./presentation/store.js";
 import { applyUi, knownTarget } from "./presentation/targets.js";
 import { FORM_OF_TAB, isConnTab } from "./presentation/connections-page.js";
 import { isAuthTab } from "./presentation/oauth-page.js";
+import { isBackendsTab } from "./presentation/backends-page.js";
 import { isTelegramTab } from "./presentation/telegram-page.js";
 import type { PairingView } from "./telegram.js";
 import { SETTINGS_FORMS } from "./presentation/settings-page.js";
@@ -121,6 +122,7 @@ export class ControlCenter implements vscode.Disposable, vscode.WebviewPanelSeri
     if (this.route === "agents" && typeof target === "string") this.selectAgent(target);
     if (this.route === "managed" && typeof target === "string") this.selectManaged(target);
     if (this.route === "connections" && isConnTab(target)) this.view = { ...this.view, connTab: target };
+    if (this.route === "backends" && isBackendsTab(target)) this.view = { ...this.view, backendsTab: target };
     if (this.route === "authentication" && isAuthTab(target)) this.view = { ...this.view, authTab: target };
     if (this.route === "telegram" && isTelegramTab(target)) this.view = { ...this.view, telegramTab: target };
     if (this.panel) {
@@ -205,7 +207,7 @@ export class ControlCenter implements vscode.Disposable, vscode.WebviewPanelSeri
 
   /** The forms the current page shows, resolved now (values, origins, whether a secret is stored; never a secret value). */
   private async formsFor(route: Route, view: ViewState): Promise<Map<string, ResolvedForm>> {
-    const ids: string[] = route === "connections" ? [FORM_OF_TAB[view.connTab]].flatMap((x) => (x ? [x] : [])) : route === "settings" ? [...SETTINGS_FORMS] : route === "browser" ? ["settings.browser"] : route === "runtimes" ? ["settings.runtimes"] : route === "backends" ? ["settings.providers"] : route === "telegram" && view.telegramTab === "overview" ? ["telegram.config"] : [];
+    const ids: string[] = route === "connections" ? [FORM_OF_TAB[view.connTab]].flatMap((x) => (x ? [x] : [])) : route === "settings" ? [...SETTINGS_FORMS] : route === "browser" ? ["settings.browser"] : route === "runtimes" ? ["settings.runtimes"] : route === "backends" ? (view.backendsTab === "settings" ? ["settings.providers"] : []) : route === "telegram" && view.telegramTab === "overview" ? ["telegram.config"] : [];
     const out = new Map<string, ResolvedForm>();
     for (const id of ids) { const f = await this.d.forms.resolve(id, route === "settings" ? view.settingsQuery : ""); if (f) out.set(id, f); }
     return out;
@@ -338,7 +340,7 @@ export class ControlCenter implements vscode.Disposable, vscode.WebviewPanelSeri
         if (spec.ui === "select-agent") this.route = "agents";
         if (spec.ui === "select-managed") { this.d.store.setManagedSelected(next.selectedManaged); await this.d.store.fetch(["managedDetail"]).catch(() => undefined); }
         if (spec.ui === "oauth-page") { this.d.store.setOAuthOffset(next.oauthOffset); await this.d.store.fetch(["oauthGrants"]).catch(() => undefined); }
-        if (spec.ui === "telegram-tab") { this.show(); return; }
+        if (spec.ui === "telegram-tab" || spec.ui === "backends-tab") { this.show(); return; }
         if (spec.ui === "telegram-activity-page") {
           const page = st.telegramActivity;
           this.d.store.setTelegramBefore(target === "older" ? page?.nextBefore : undefined);

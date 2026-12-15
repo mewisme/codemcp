@@ -8,7 +8,7 @@ import { integrationStateWord, manualChatNote, manualChatSteps, plain, plainFull
 import type { Badge, Block, Forms, GridRow, Item, NavGroup, Page, Shell, Tone } from "./blocks.js";
 import { operationsPage, permissionsPage } from "./pages-core.js";
 import { managedBlocks, managedDetailPage } from "./managed-page.js";
-import { backendsBlocks } from "./backends-page.js";
+import { backendsBlocks, type BackendsTab } from "./backends-page.js";
 import { traceCallPage, traceExplorer } from "./activity-page.js";
 import { authenticationBlocks, oauthView, type AuthTab } from "./oauth-page.js";
 import { connectionsBlocks, type ConnTab } from "./connections-page.js";
@@ -34,13 +34,14 @@ export interface ViewState {
   authTab: AuthTab;
   /** Connections page: the transport being shown. */
   connTab: ConnTab;
+  backendsTab: BackendsTab;
   /** Settings page: the search words. */
   settingsQuery: string;
   /** Telegram page: the section being shown, and the activity type filter (`all` or a type present on the page). */
   telegramTab: TelegramTab;
   telegramActivityType: string;
 }
-export const freshView = (): ViewState => ({ agentFilter: "all", activityFilter: "", opKind: "all", opState: "all", oauthOffset: 0, authTab: "overview", connTab: "overview", settingsQuery: "", telegramTab: "overview", telegramActivityType: "all" });
+export const freshView = (): ViewState => ({ agentFilter: "all", activityFilter: "", opKind: "all", opState: "all", oauthOffset: 0, authTab: "overview", connTab: "overview", backendsTab: "backends", settingsQuery: "", telegramTab: "overview", telegramActivityType: "all" });
 
 export function titleOf(route: Route): string {
   switch (route) {
@@ -606,7 +607,7 @@ export function pageOf(route: Route, st: UiState, v: ViewState, forms: Forms = n
       case "permissions": return permissionsPage(st);
       case "agents": return agents(st, v);
       case "managed": return [agentTabs("managed"), ...managedBlocks(st)];
-      case "backends": return backendsBlocks(st, forms);
+      case "backends": return backendsBlocks(st, v.backendsTab, forms);
       case "browser": return browser(st, forms);
       case "telegram": return telegramBlocks(st, v.telegramTab, forms, eph, v.telegramActivityType);
       case "connections": return connectionsBlocks(st, v.connTab, forms);

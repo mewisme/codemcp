@@ -17,7 +17,7 @@ export type ModeId = (typeof MODE_IDS)[number];
 export const isModeId = (v: unknown): v is ModeId => typeof v === "string" && (MODE_IDS as readonly string[]).includes(v);
 export type ActionSpec =
   | { kind: "command"; command: string; target?: TargetKind }
-  | { kind: "ui"; ui: "select-agent" | "filter-agents" | "filter-activity" | "select-trace" | "trace-tab" | "trace-status" | "trace-scope" | "trace-live" | "trace-more" | "select-operation" | "filter-operation-kind" | "filter-operation-state" | "oauth-page" | "select-managed" | "auth-tab" | "connections-tab" | "telegram-tab" | "telegram-activity-filter" | "telegram-activity-page" };
+  | { kind: "ui"; ui: "select-agent" | "filter-agents" | "filter-activity" | "select-trace" | "trace-tab" | "trace-status" | "trace-scope" | "trace-live" | "trace-more" | "select-operation" | "filter-operation-kind" | "filter-operation-state" | "oauth-page" | "select-managed" | "auth-tab" | "backends-tab" | "connections-tab" | "telegram-tab" | "telegram-activity-filter" | "telegram-activity-page" };
 
 const cmd = (command: string, target?: TargetKind): ActionSpec => (target ? { kind: "command", command, target } : { kind: "command", command });
 
@@ -178,6 +178,7 @@ export const ACTIONS = {
   "ui.managed.select": { kind: "ui", ui: "select-managed" },
   "ui.auth.tab": { kind: "ui", ui: "auth-tab" },
   "ui.connections.tab": { kind: "ui", ui: "connections-tab" },
+  "ui.backends.tab": { kind: "ui", ui: "backends-tab" },
   "ui.telegram.tab": { kind: "ui", ui: "telegram-tab" },
   "ui.telegram.activityFilter": { kind: "ui", ui: "telegram-activity-filter" },
   "ui.telegram.activityPage": { kind: "ui", ui: "telegram-activity-page" },

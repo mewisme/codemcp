@@ -434,6 +434,7 @@ export interface Messages {
   "presentation.backends_page.an_endpoint_is_an_api_address_with_one_or_more_accounts_and_the_models_it_serves": undefined;
   "presentation.backends_page.api_key": undefined;
   "presentation.backends_page.backend": undefined;
+  "presentation.backends_page.backend_sections": undefined;
   "presentation.backends_page.backends": undefined;
   "presentation.backends_page.backends_unavailable": undefined;
   "presentation.backends_page.browser_chat": undefined;
@@ -510,6 +511,7 @@ export interface Messages {
   "presentation.backends_page.remove_key": undefined;
   "presentation.backends_page.remove_the_endpoint": undefined;
   "presentation.backends_page.replace_key": undefined;
+  "presentation.backends_page.routing": undefined;
   "presentation.backends_page.running_of_capacity": { capacity: Arg; running: Arg };
   "presentation.backends_page.saved_and_sent": undefined;
   "presentation.backends_page.saved_not_sent_yet": undefined;
@@ -615,16 +617,13 @@ export interface Messages {
   "presentation.copy.chat_task": undefined;
   "presentation.copy.chatgpt_web": undefined;
   "presentation.copy.check_sign_in": undefined;
-  "presentation.copy.checks_again_later_until_a_check": undefined;
   "presentation.copy.claude_web": undefined;
-  "presentation.copy.closes_the_browser_session_your_saved": undefined;
   "presentation.copy.code_cell": undefined;
   "presentation.copy.code_kernel": undefined;
   "presentation.copy.codemcp_does_not_send_messages_for": undefined;
   "presentation.copy.commands_and_test_runs_start_without": undefined;
   "presentation.copy.copy_prompt_the_task_s_prompt": undefined;
   "presentation.copy.debug_session": undefined;
-  "presentation.copy.deletes_the_saved_sign_in_data": undefined;
   "presentation.copy.done_signing_in": undefined;
   "presentation.copy.forget": undefined;
   "presentation.copy.full_control": undefined;
@@ -639,7 +638,6 @@ export interface Messages {
   "presentation.copy.not_tested_in_this_window": undefined;
   "presentation.copy.nothing_asks_first_edits_commands_web": undefined;
   "presentation.copy.open_chat_codemcp_opens_a_new": undefined;
-  "presentation.copy.opens_the_provider_s_sign_in": undefined;
   "presentation.copy.ordinary_chat_the_provider_keeps_its": undefined;
   "presentation.copy.paste_reply_you_hand_the_reply": undefined;
   "presentation.copy.private_mode_not_confirmed": undefined;
@@ -652,7 +650,6 @@ export interface Messages {
   "presentation.copy.sign_in": undefined;
   "presentation.copy.stop_requested": undefined;
   "presentation.copy.stopping": undefined;
-  "presentation.copy.tell_codemcp_you_finished_it_then": undefined;
   "presentation.copy.temporary_chat": undefined;
   "presentation.copy.test_run": undefined;
   "presentation.copy.the_program_that_calls_codemcp_s": undefined;
@@ -1081,7 +1078,6 @@ export interface Messages {
   "presentation.pages.view_reply": undefined;
   "presentation.pages.visibility": undefined;
   "presentation.pages.what_asks_first_depends_on_the": undefined;
-  "presentation.pages.what_do_these_buttons_do": undefined;
   "presentation.pages.what_eval_runs_on_the_programs": undefined;
   "presentation.pages.when_an_mcp_client_starts_a": undefined;
   "presentation.pages.workflows_your_mcp_clients_start_you": undefined;

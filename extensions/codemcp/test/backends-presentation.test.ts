@@ -3,7 +3,7 @@ import { parseBackends, parseEndpoints, validateBaseUrl, validateEndpointId, val
 import { parseManagedAgent, parseManagedAgentPage, parseManagedStatus } from "../src/ui/managed.js";
 import { ACTIONS, ROUTES } from "../src/ui/presentation/actions.js";
 import type { Block } from "../src/ui/presentation/blocks.js";
-import { backendsBlocks, orderedBackends } from "../src/ui/presentation/backends-page.js";
+import { backendsBlocks as tabBlocks, BACKENDS_TABS, orderedBackends } from "../src/ui/presentation/backends-page.js";
 import { attemptBlocks, childBlocks } from "../src/ui/presentation/managed-page.js";
 import { freshView, pageOf, titleOf, topicsFor } from "../src/ui/presentation/pages.js";
 import { decodeWebviewMessage } from "../src/ui/presentation/protocol.js";
@@ -18,6 +18,8 @@ const endpoints = (raw: Record<string, unknown> = ENDPOINTS) => parseEndpoints(r
 const flat = (bs: Block[]): Block[] => bs.flatMap((b) => (b.t === "disclosure" ? [b, ...flat(b.blocks)] : [b]));
 const buttons = (bs: Block[]) => flat(bs).flatMap((b) => (b.t === "buttons" ? b.items : b.t === "list" ? b.items.flatMap((i) => i.actions ?? []) : b.t === "grid" ? b.rows.flatMap((r) => r.actions ?? []) : []));
 const grid = (bs: Block[], label: string) => { const g = flat(bs).find((b) => b.t === "grid" && b.label === label); return g?.t === "grid" ? g : undefined; };
+/** Every tab of the page in one list: most checks are about a block, not about the tab that shows it. */
+const backendsBlocks = (st: ReturnType<typeof state>) => BACKENDS_TABS.flatMap((tab) => tabBlocks(st, tab));
 const page = (over: Parameters<typeof state>[0] = {}) => backendsBlocks(state({ managed: status(), endpoints: endpoints(), ...over }));
 
 describe("what the gateway says is read strictly", () => {
@@ -73,6 +75,16 @@ describe("what a person types is checked before it goes anywhere", () => {
 });
 
 describe("the Agent backends page", () => {
+  it("splits the page into tabs, each holding only its own section", () => {
+    const st = state({ managed: status(), endpoints: endpoints() });
+    const has = (tab: (typeof BACKENDS_TABS)[number], text: string) => JSON.stringify(tabBlocks(st, tab)).includes(text);
+    expect(has("backends", "Failover order")).toBe(false);
+    expect(has("routing", "Failover order")).toBe(true);
+    expect(has("routing", "Default models")).toBe(false);
+    expect(has("endpoints", "Default models")).toBe(true);
+    expect(has("endpoints", "Failover order")).toBe(false);
+  });
+
   it("is a route of its own that fetches the status and the endpoints", () => {
     expect(ROUTES).toContain("backends");
     expect(topicsFor("backends")).toEqual(["managed", "endpoints", "accounts"]);

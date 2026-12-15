@@ -32,14 +32,6 @@ export const manualChatSteps = (): string[] => [
   t("presentation.copy.paste_reply_you_hand_the_reply"),
 ];
 
-export const loginExplainer = (): { term: string; text: string }[] => [
-  { term: t("presentation.copy.sign_in"), text: t("presentation.copy.opens_the_provider_s_sign_in") },
-  { term: t("presentation.copy.done_signing_in"), text: t("presentation.copy.tell_codemcp_you_finished_it_then") },
-  { term: t("presentation.copy.check_sign_in"), text: t("presentation.copy.checks_again_later_until_a_check") },
-  { term: t("common.disconnect"), text: t("presentation.copy.closes_the_browser_session_your_saved") },
-  { term: t("presentation.copy.forget"), text: t("presentation.copy.deletes_the_saved_sign_in_data") },
-];
-
 export function plainFull(text: string): string {
   // eslint-disable-next-line no-control-regex
   return text.replace(/[\u0000-\u001f\u007f-\u009f\u200e\u200f\u202a-\u202e\u2066-\u2069]/g, " ").replace(/\s+/g, " ").trim();

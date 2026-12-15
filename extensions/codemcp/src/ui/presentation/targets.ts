@@ -5,6 +5,7 @@ import { isBackendId, isEndpointId, WORKLOADS } from "../backends.js";
 import { isManagedAgentId } from "../managed.js";
 import { CLIENT_ID, GRANT_ID, isAuthMode, PAGE_SIZE } from "../oauth.js";
 import { isModeId, type ActionSpec, type TargetKind } from "./actions.js";
+import { isBackendsTab } from "./backends-page.js";
 import { isConnTab } from "./connections-page.js";
 import { isAuthTab } from "./oauth-page.js";
 import { activityTypeFor, isTelegramTab } from "./telegram-page.js";
@@ -73,6 +74,7 @@ export function applyUi(ui: Extract<ActionSpec, { kind: "ui" }>["ui"], target: s
     case "select-managed": return isManagedAgentId(target) && st.managedAgents?.agents.some((a) => a.id === target) === true ? { ...view, selectedManaged: view.selectedManaged === target ? undefined : target } : undefined;
     case "auth-tab": return isAuthTab(target) ? { ...view, authTab: target } : undefined;
     case "connections-tab": return isConnTab(target) ? { ...view, connTab: target } : undefined;
+    case "backends-tab": return isBackendsTab(target) ? { ...view, backendsTab: target } : undefined;
     case "telegram-tab": return isTelegramTab(target) ? { ...view, telegramTab: target } : undefined;
     case "telegram-activity-filter": { const t = activityTypeFor(st, target); return t !== undefined ? { ...view, telegramActivityType: t } : undefined; }
     case "telegram-activity-page": {
