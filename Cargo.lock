@@ -657,6 +657,18 @@ dependencies = [
 ]
 
 [[package]]
+name = "codemcp-camoufox"
+version = "0.3.0"
+dependencies = [
+ "base64",
+ "libc",
+ "serde_json",
+ "thiserror",
+ "tokio",
+ "windows-sys 0.101.0",
+]
+
+[[package]]
 name = "codemcp-cf-tunnel"
 version = "0.3.0"
 dependencies = [

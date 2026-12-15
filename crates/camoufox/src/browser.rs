@@ -1,0 +1,258 @@
+//! Launching Camoufox and managing its contexts and tabs.
+
+use crate::conn::Connection;
+use crate::error::{Error, Result};
+use crate::page::{COMMAND_TIMEOUT, Page};
+use crate::spawn::{Process, SpawnSpec, spawn};
+use serde_json::{Value, json};
+use std::collections::BTreeMap;
+use std::path::PathBuf;
+use std::sync::Arc;
+use std::time::Duration;
+use tokio::io::{AsyncBufReadExt, BufReader};
+use tokio::sync::watch;
+
+const READY_LINE: &str = "Juggler listening to the pipe";
+
+/// How to start one browser process.
+#[derive(Debug, Clone)]
+pub struct LaunchOptions {
+    /// Path of `camoufox` (or `camoufox.exe`).
+    pub executable: PathBuf,
+    /// Profile directory; the caller decides whether it is persistent or disposable.
+    pub profile_dir: PathBuf,
+    /// Run without a window.
+    pub headless: bool,
+    /// Extra browser arguments.
+    pub args: Vec<String>,
+    /// Environment for the browser (fingerprint configuration, display).
+    pub env: BTreeMap<String, String>,
+    /// Firefox preferences written to `user.js`.
+    pub prefs: Vec<(String, Value)>,
+    /// Time allowed for the browser to open its pipe.
+    pub ready_timeout: Duration,
+}
+
+/// A running Camoufox process.
+pub struct Browser {
+    conn: Arc<Connection>,
+    process: Process,
+    version: String,
+    user_agent: String,
+}
+
+impl Browser {
+    /// Starts the browser and completes the protocol handshake.
+    pub async fn launch(options: &LaunchOptions) -> Result<Self> {
+        std::fs::create_dir_all(&options.profile_dir)?;
+        write_user_js(options)?;
+        let mut args: Vec<String> = vec![
+            "-no-remote".into(),
+            "--profile".into(),
+            options.profile_dir.to_string_lossy().into_owned(),
+            "-juggler-pipe".into(),
+        ];
+        if options.headless {
+            args.push("--headless".into());
+        }
+        args.extend(options.args.iter().cloned());
+        args.push("-silent".into());
+        let spawned = spawn(&SpawnSpec {
+            executable: &options.executable,
+            args,
+            env: options.env.clone(),
+        })?;
+        let process = spawned.process.clone();
+
+        let (ready_tx, mut ready_rx) = watch::channel(false);
+        let stdout = spawned.stdout;
+        tokio::spawn(async move {
+            let mut lines = BufReader::new(stdout).lines();
+            while let Ok(Some(line)) = lines.next_line().await {
+                if line.contains(READY_LINE) {
+                    let _ = ready_tx.send(true);
+                }
+            }
+        });
+        let conn = Arc::new(Connection::new(spawned.write, spawned.read));
+
+        let deadline = tokio::time::Instant::now() + options.ready_timeout;
+        loop {
+            if *ready_rx.borrow() {
+                break;
+            }
+            if let Some(code) = process.try_wait() {
+                return Err(Error::Closed(format!(
+                    "the browser exited with code {code} before it was ready"
+                )));
+            }
+            if tokio::time::timeout_at(deadline, ready_rx.changed())
+                .await
+                .is_err()
+            {
+                process.kill_tree();
+                return Err(Error::Timeout("the browser did not open its pipe".into()));
+            }
+        }
+
+        let prefs: Vec<Value> = options
+            .prefs
+            .iter()
+            .filter(|(_, v)| v.is_boolean() || v.is_number() || v.is_string())
+            .map(|(name, value)| json!({"name": name, "value": value}))
+            .collect();
+        let handshake = async {
+            conn.call(
+                None,
+                "Browser.enable",
+                json!({"attachToDefaultContext": false, "userPrefs": prefs}),
+                COMMAND_TIMEOUT,
+            )
+            .await?;
+            conn.call(None, "Browser.getInfo", json!({}), COMMAND_TIMEOUT)
+                .await
+        }
+        .await;
+        let info = match handshake {
+            Ok(info) => info,
+            Err(error) => {
+                process.kill_tree();
+                return Err(error);
+            }
+        };
+        let text = |k: &str| {
+            info.get(k)
+                .and_then(Value::as_str)
+                .unwrap_or_default()
+                .to_owned()
+        };
+        Ok(Self {
+            conn,
+            process,
+            version: text("version"),
+            user_agent: text("userAgent"),
+        })
+    }
+
+    /// Browser build string, e.g. `Camoufox/152.0.4`.
+    pub fn version(&self) -> &str {
+        &self.version
+    }
+
+    /// User agent the browser reports.
+    pub fn user_agent(&self) -> &str {
+        &self.user_agent
+    }
+
+    /// Operating-system id of the browser process.
+    pub fn pid(&self) -> u32 {
+        self.process.id()
+    }
+
+    /// Whether the browser process is still alive.
+    pub fn is_running(&self) -> bool {
+        self.process.try_wait().is_none()
+    }
+
+    /// Opens a tab in a fresh, isolated browser context.
+    pub async fn new_page(&self) -> Result<Page> {
+        let context = self
+            .conn
+            .call(
+                None,
+                "Browser.createBrowserContext",
+                json!({"removeOnDetach": true}),
+                COMMAND_TIMEOUT,
+            )
+            .await?;
+        let context_id = context
+            .get("browserContextId")
+            .and_then(Value::as_str)
+            .map(str::to_owned);
+        self.open_in(context_id).await
+    }
+
+    /// Opens a tab in the default context (the one that owns the persistent profile storage).
+    pub async fn new_default_page(&self) -> Result<Page> {
+        self.open_in(None).await
+    }
+
+    async fn open_in(&self, context_id: Option<String>) -> Result<Page> {
+        let mut events = self.conn.subscribe();
+        let mut params = json!({});
+        if let Some(id) = context_id {
+            params["browserContextId"] = Value::String(id);
+        }
+        let reply = self
+            .conn
+            .call(None, "Browser.newPage", params, COMMAND_TIMEOUT)
+            .await?;
+        let target = reply
+            .get("targetId")
+            .and_then(Value::as_str)
+            .ok_or_else(|| Error::Protocol("newPage returned no targetId".into()))?
+            .to_owned();
+        let wait = async {
+            loop {
+                match events.recv().await {
+                    Ok(e)
+                        if e.method == "Browser.attachedToTarget"
+                            && e.params
+                                .pointer("/targetInfo/targetId")
+                                .and_then(Value::as_str)
+                                == Some(target.as_str()) =>
+                    {
+                        return e
+                            .params
+                            .get("sessionId")
+                            .and_then(Value::as_str)
+                            .map(str::to_owned);
+                    }
+                    Ok(_) | Err(tokio::sync::broadcast::error::RecvError::Lagged(_)) => {}
+                    Err(_) => return None,
+                }
+            }
+        };
+        let session = tokio::time::timeout(Duration::from_secs(15), wait)
+            .await
+            .map_err(|_| Error::Timeout("attachedToTarget".into()))?
+            .ok_or_else(|| Error::Closed("the pipe closed while opening a tab".into()))?;
+        Ok(Page::attach(self.conn.clone(), session, target))
+    }
+
+    /// Closes the browser: polite request first, then the whole process tree.
+    pub async fn close(&self) {
+        self.conn.send_close().await;
+        if tokio::time::timeout(Duration::from_secs(5), self.process.wait())
+            .await
+            .is_err()
+        {
+            self.process.kill_tree();
+            self.process.wait().await;
+        }
+        // Helper processes that outlive the main one die with the tree.
+        self.process.kill_tree();
+    }
+
+    /// Kills the process tree without a polite request.
+    pub fn kill(&self) {
+        self.process.kill_tree();
+    }
+}
+
+impl Drop for Browser {
+    fn drop(&mut self) {
+        self.process.kill_tree();
+    }
+}
+
+fn write_user_js(options: &LaunchOptions) -> Result<()> {
+    let mut text = String::new();
+    for (name, value) in &options.prefs {
+        let value = serde_json::to_string(value).map_err(|e| Error::Protocol(e.to_string()))?;
+        let name = serde_json::to_string(name).map_err(|e| Error::Protocol(e.to_string()))?;
+        text.push_str(&format!("user_pref({name}, {value});\n"));
+    }
+    std::fs::write(options.profile_dir.join("user.js"), text)?;
+    Ok(())
+}
